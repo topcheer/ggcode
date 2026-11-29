@@ -69,6 +69,27 @@ the project, `.ggcode/skills/` overrides `.agents/skills/`, and every
 native directory overrides a plugin-shipped skill of the same name
 (plugin skill targets are loaded first and are the lowest precedence).
 
+## MCP Prompt Skills
+
+MCP has no `skills` primitive, but every prompt a connected server exposes
+through `prompts/list` is registered as a skill named `<server>:<prompt>`
+(e.g. `appstore-connect:submit-for-review`, `github:issue_to_fix_workflow`).
+They appear in `/skills` under the "MCP prompt-backed skills" summary, are
+listed by `skill: "?keyword"`, and load through the normal skill path:
+
+```
+skill(skill="appstore-connect:find-latest-build")
+skill(skill="github:issue_to_fix_workflow", args="123")      # bare text → the prompt's "input" argument
+skill(skill="server:prompt", args='{"issue": 123}')          # JSON → named arguments
+```
+
+Loading calls `prompts/get` on the server and injects the returned messages
+as the skill body. The list follows the live server snapshot (a server that
+starts exposing prompts after launch is picked up without a restart), and
+`/skills` can disable an MCP prompt skill by name like any other skill.
+`list_mcp_capabilities` shows which connected servers expose prompts; a
+server with `prompts: (none)` contributes no skills.
+
 ## Fuzzy Name Matching
 
 When a skill name is slightly off -- different casing, hyphens vs underscores,

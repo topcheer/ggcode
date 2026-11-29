@@ -212,6 +212,10 @@ func BuildMCPSkillCommands(snapshots []tool.MCPServerSnapshot) []*commands.Comma
 			if name == ":" || strings.TrimSpace(promptName) == "" || strings.TrimSpace(snap.Name) == "" {
 				continue
 			}
+			// Enabled must be set explicitly: commands from extra providers do
+			// not pass through the file loader, and ApplyDisabledState only
+			// flips names the user persisted as disabled - the zero value left
+			// every MCP prompt skill dead ("skill ... is disabled").
 			out = append(out, &commands.Command{
 				Name:          name,
 				Description:   fmt.Sprintf("MCP prompt from %s", snap.Name),
@@ -219,6 +223,7 @@ func BuildMCPSkillCommands(snapshots []tool.MCPServerSnapshot) []*commands.Comma
 				Source:        commands.SourceMCP,
 				LoadedFrom:    commands.LoadedFromMCP,
 				UserInvocable: true,
+				Enabled:       true,
 			})
 		}
 	}
