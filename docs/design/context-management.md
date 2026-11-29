@@ -31,6 +31,15 @@ When context fills up, the following pipeline runs in order:
 3. **Background precompact** — `agent_precompact.go` starts an LLM summarization in a background goroutine with a 6-second delay and 180-second timeout. It triggers when token count reaches the precompact threshold (99% of the usable prompt budget).
 4. **Reactive compact fallback** — if precompact fails or context is still too high, `agent_compact.go` performs synchronous truncation as a fallback.
 
+### Summary generation (`summarizeMessages`)
+
+All three LLM summarization paths (manual `/compact`, reactive, background precompact) go through `context.Manager.Summarize` on `Agent.SummarizationProvider()` — the `aux_model` when one is configured, else the main model.
+
+- **Payload** (`buildSummaryPayload`): tool results are capped at 500 chars, tool inputs at 300, and text blocks at 4K (user) / 3K (assistant) / 2K (other); the verbatim user-requests preamble keeps the head of every user message.
+- **Blocks** (`splitPayloadBlocks`): payloads over ~12K tokens are cut at message boundaries into at most 4 blocks of roughly equal size, summarized concurrently (`summarizeParallel`); the per-block budget is the summary budget divided by the block count. Blocks are balanced on purpose — an earlier greedy split produced one block holding the whole remainder, which exceeded the gateway's non-streaming limit and burned the entire retry budget before the compaction failed.
+- **Transport**: summary requests are streamed (`chatTextStream`) and the text events concatenated. bigmodel and similar gateways reject long non-streamed requests ("streaming is required for operations that may take longer than 10 minutes"); retrying such a request can never succeed.
+- **Observability**: the `[ctx]` debug log carries per-phase timings (`Summarize: plan_built_in / summary generated in / post-compact state built in / total / apply`) and per-block timings (`summarizeParallel: block i/n done in …`), so a slow compaction can be attributed to prefill, generation or retries.
+
 > Note: the multi-tier progressive tool-result clearing schedule (50%/65%/75% thresholds, `ClearOldToolResults` + `ClearOldToolUseInputs`) was removed in v1.3.153 as an intentional simplification, and the two methods themselves were later deleted as dead code (they had zero callers repo-wide). See v1.3.153 release notes.
 
 ## Context-Fill-Aware Output Guard
