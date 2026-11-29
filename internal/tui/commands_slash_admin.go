@@ -132,7 +132,7 @@ func (m *Model) handleCompactCommand() tea.Cmd {
 			}); res.Err != nil {
 				debug.Log("hooks", "pre_compact hook error (non-fatal): %v", res.Err)
 			}
-			if err := cm.Summarize(context.Background(), m.agent.Provider()); err != nil {
+			if err := cm.Summarize(context.Background(), m.agent.SummarizationProvider()); err != nil {
 				return compactResultMsg{err: fmt.Sprintf(m.t("compact.failed"), err)}
 			}
 			newTokens := cm.TokenCount()

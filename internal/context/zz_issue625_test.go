@@ -35,9 +35,7 @@ func (p *issue625Provider) Chat(ctx context.Context, msgs []provider.Message, to
 	}, nil
 }
 func (p *issue625Provider) ChatStream(ctx context.Context, msgs []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
-	ch := make(chan provider.StreamEvent)
-	close(ch)
-	return ch, nil
+	return chatToStream(ctx, p.Chat, msgs, tools)
 }
 func (p *issue625Provider) CountTokens(ctx context.Context, msgs []provider.Message) (int, error) {
 	return 200, nil

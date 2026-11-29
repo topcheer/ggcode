@@ -61,6 +61,10 @@ type midChatMutatorProvider struct {
 	onChat func()
 }
 
+func (p midChatMutatorProvider) ChatStream(ctx context.Context, msgs []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
+	return chatToStream(ctx, p.Chat, msgs, tools)
+}
+
 func (p midChatMutatorProvider) Chat(ctx context.Context, msgs []provider.Message, tools []provider.ToolDefinition) (*provider.ChatResponse, error) {
 	if p.onChat != nil {
 		p.onChat()

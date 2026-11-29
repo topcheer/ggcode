@@ -133,6 +133,9 @@ func (a *Agent) StartPreCompact() {
 	}
 	a.precompact = pc
 	a.mu.Unlock()
+	// Same model routing as every other compaction path (aux model when
+	// configured) - the background summarizer used to hard-code the main one.
+	prov = a.SummarizationProvider()
 
 	debug.Log("precompact", "START: tokens=%d threshold=%d ratio=%.2f snapshotMsgs=%d snapshotLastMsgID=%s snapshotVersion=%d",
 		tokens, threshold, float64(tokens)/float64(threshold), len(snapshot.Messages), snapshot.LastMsgID, snapshot.Version)

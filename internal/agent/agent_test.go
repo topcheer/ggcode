@@ -96,6 +96,39 @@ type mockProvider struct {
 	eventInterval time.Duration
 }
 
+// isSummaryStreamRequest reports whether a streamed request is a compaction
+// summary: text-only, with the summarizer system prompt. Production routes
+// summaries over ChatStream too, so stubs that script the MAIN loop by stream
+// call count must serve these from their Chat side.
+func isSummaryStreamRequest(messages []provider.Message) bool {
+	for _, m := range messages {
+		if m.Role != "system" {
+			continue
+		}
+		for _, b := range m.Content {
+			if b.Type == "text" && strings.HasPrefix(strings.TrimSpace(b.Text), "You are summarizing") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// summaryStreamFromChat serves a summary stream request from a stub's Chat.
+func summaryStreamFromChat(ctx context.Context, chat func(context.Context, []provider.Message, []provider.ToolDefinition) (*provider.ChatResponse, error), messages []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
+	resp, err := chat(ctx, messages, tools)
+	if err != nil {
+		return nil, err
+	}
+	events := streamEventsFromResponse(resp)
+	ch := make(chan provider.StreamEvent, len(events))
+	for _, event := range events {
+		ch <- event
+	}
+	close(ch)
+	return ch, nil
+}
+
 type blockingSummaryProvider struct {
 	mu           sync.Mutex
 	chatStarted  chan struct{}
@@ -124,6 +157,9 @@ func (m *blockingSummaryProvider) Chat(ctx context.Context, messages []provider.
 }
 
 func (m *blockingSummaryProvider) ChatStream(ctx context.Context, messages []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
+	if isSummaryStreamRequest(messages) {
+		return summaryStreamFromChat(ctx, m.Chat, messages, tools)
+	}
 	m.mu.Lock()
 	m.streamCalls++
 	var events []provider.StreamEvent
@@ -192,6 +228,9 @@ func (m *delayedSummaryProvider) Chat(ctx context.Context, messages []provider.M
 }
 
 func (m *delayedSummaryProvider) ChatStream(ctx context.Context, messages []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
+	if isSummaryStreamRequest(messages) {
+		return summaryStreamFromChat(ctx, m.Chat, messages, tools)
+	}
 	m.mu.Lock()
 	m.streamCalls++
 	call := m.streamCalls
@@ -279,6 +318,9 @@ func (m *mockProvider) Chat(ctx context.Context, messages []provider.Message, to
 }
 
 func (m *mockProvider) ChatStream(ctx context.Context, messages []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
+	if isSummaryStreamRequest(messages) {
+		return summaryStreamFromChat(ctx, m.Chat, messages, tools)
+	}
 	m.mu.Lock()
 	m.streamCalls++
 	m.capturedMsgs = append(m.capturedMsgs, append([]provider.Message(nil), messages...))

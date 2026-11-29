@@ -1139,6 +1139,7 @@ func (m *Manager) PromptBudget() int {
 }
 
 func (m *Manager) Summarize(ctx context.Context, prov provider.Provider) error {
+	t0 := time.Now()
 	plan, ok := m.buildSummaryPlan()
 	if !ok {
 		debug.Log("ctx", "Summarize: no plan built, nothing to summarize")
@@ -1148,20 +1149,23 @@ func (m *Manager) Summarize(ctx context.Context, prov provider.Provider) error {
 		return nil
 	}
 
-	debug.Log("ctx", "Summarize: old_msgs=%d has_system=%t", len(plan.oldMsgs), plan.hasSystem)
+	debug.Log("ctx", "Summarize: old_msgs=%d has_system=%t plan_built_in=%s", len(plan.oldMsgs), plan.hasSystem, time.Since(t0).Round(time.Millisecond))
 
 	trigger := ""
 	if len(plan.recentMsgs) == 0 {
 		trigger = lastUserMessageText(plan.oldMsgs)
 	}
+	tLLM := time.Now()
 	summaryText, err := summarizeMessages(ctx, prov, plan.oldMsgs, m.onUsage, m.summaryReserveTokens(), trigger)
 	if err != nil {
-		debug.Log("ctx", "Summarize: summarizeMessages FAILED: %v", err)
+		debug.Log("ctx", "Summarize: summarizeMessages FAILED after %s: %v", time.Since(tLLM).Round(time.Millisecond), err)
 		return err
 	}
-	debug.Log("ctx", "Summarize: summary generated, len=%d chars limit=%d", len(summaryText), m.summaryReserveTokens())
+	debug.Log("ctx", "Summarize: summary generated in %s, len=%d chars limit=%d", time.Since(tLLM).Round(time.Millisecond), len(summaryText), m.summaryReserveTokens())
 
+	tState := time.Now()
 	stateText := m.buildPostCompactState(plan.allMsgs)
+	debug.Log("ctx", "Summarize: post-compact state built in %s (%d chars)", time.Since(tState).Round(time.Millisecond), len(stateText))
 
 	m.mu.Lock()
 	if m.nonTailMutSeq != plan.origVersion {
@@ -1217,8 +1221,9 @@ func (m *Manager) Summarize(ctx context.Context, prov provider.Provider) error {
 	m.version++
 	m.nonTailMutSeq++
 	m.recalcTokens()
-	debug.Log("ctx", "Summarize: msgs=%d→%d oldTokens=%d newTokens=%d summaryChars=%d summaryEstimatedTokens=%d extraMsgs=%d stateTextChars=%d",
-		oldLen, len(newMsgs), oldTokens, m.tokenCountLocked(), len(summaryText), EstimateTokens(summaryText), len(extraMsgs), len(stateText))
+	debug.Log("ctx", "Summarize: msgs=%d→%d oldTokens=%d newTokens=%d summaryChars=%d summaryEstimatedTokens=%d extraMsgs=%d stateTextChars=%d total=%s apply=%s",
+		oldLen, len(newMsgs), oldTokens, m.tokenCountLocked(), len(summaryText), EstimateTokens(summaryText), len(extraMsgs), len(stateText),
+		time.Since(t0).Round(time.Millisecond), time.Since(tState).Round(time.Millisecond))
 	m.mu.Unlock()
 	return nil
 }
@@ -1909,8 +1914,11 @@ Omit entirely:
 			}
 		}
 
-		resp, err := prov.Chat(ctx, summaryMsgs, nil)
+		tCall := time.Now()
+		summaryText, usage, err := chatTextStream(ctx, prov, summaryMsgs)
 		if err != nil {
+			debug.Log("ctx", "summarizeMessages: sequential call FAILED after %s (input~%d tokens): %v",
+				time.Since(tCall).Round(time.Millisecond), EstimateTokens(payload), err)
 			if !isPromptTooLongError(err) || attempt == maxPTLRetries {
 				return "", fmt.Errorf("summarization call failed: %w", err)
 			}
@@ -1922,20 +1930,10 @@ Omit entirely:
 			continue
 		}
 		if onUsage != nil {
-			onUsage(resp.Usage)
+			onUsage(usage)
 		}
-		summaryText := ""
-		for _, block := range resp.Message.Content {
-			if block.Type == "text" && block.Text != "" {
-				summaryText = block.Text
-				break
-			}
-		}
-		if summaryText == "" {
-			return "", fmt.Errorf("summarization returned empty text")
-		}
-		debug.Log("ctx", "summarizeMessages: summary len=%d chars estimated=%d tokens limit=%d usage=%+v",
-			len(summaryText), EstimateTokens(summaryText), summaryTokenLimit, resp.Usage)
+		debug.Log("ctx", "summarizeMessages: sequential call done in %s (input~%d tokens), summary len=%d chars estimated=%d tokens limit=%d usage=%+v",
+			time.Since(tCall).Round(time.Millisecond), EstimateTokens(payload), len(summaryText), EstimateTokens(summaryText), summaryTokenLimit, usage)
 		return applyFactRetention(summaryText, payload, userConstraintSource(msgs)), nil
 	}
 	return "", fmt.Errorf("summarization returned empty text")
@@ -2093,7 +2091,28 @@ func buildSummaryPayload(msgs []provider.Message) string {
 		payloadToolResultHead   = 200
 		payloadToolInputMaxLen  = 300
 		payloadUserMsgMaxLen    = 500
+		// Text blocks used to go in unbounded. A pasted log, an injected
+		// archive or a long assistant monologue then dominated the payload
+		// (and every token of it is paid again on every compaction). The
+		// verbatim-requests preamble already keeps the head of every user
+		// message; the log keeps a generous head of each block.
+		payloadUserTextMaxLen      = 4000
+		payloadAssistantTextMaxLen = 3000
+		payloadOtherTextMaxLen     = 2000
 	)
+	capText := func(role, text string) string {
+		maxLen := payloadOtherTextMaxLen
+		switch role {
+		case "user":
+			maxLen = payloadUserTextMaxLen
+		case "assistant":
+			maxLen = payloadAssistantTextMaxLen
+		}
+		if len(text) <= maxLen {
+			return text
+		}
+		return headRunesPlain(text, maxLen) + fmt.Sprintf("\n... (truncated, original %d chars)", len(text))
+	}
 
 	var sb strings.Builder
 
@@ -2111,7 +2130,7 @@ func buildSummaryPayload(msgs []provider.Message) string {
 		for _, block := range msg.Content {
 			switch block.Type {
 			case "text":
-				sb.WriteString(block.Text)
+				sb.WriteString(capText(msg.Role, block.Text))
 				sb.WriteByte('\n')
 			case "image":
 				sb.WriteString(formatImageBlockForSummary(block))

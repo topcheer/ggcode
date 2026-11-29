@@ -18,6 +18,26 @@ import (
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
 
+// chatToStream adapts a stub's non-streaming Chat to the streaming transport
+// the compaction code uses: the response text is emitted as text events
+// followed by a Done event carrying the usage.
+func chatToStream(ctx context.Context, chat func(context.Context, []provider.Message, []provider.ToolDefinition) (*provider.ChatResponse, error), msgs []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
+	resp, err := chat(ctx, msgs, tools)
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan provider.StreamEvent, len(resp.Message.Content)+1)
+	for _, b := range resp.Message.Content {
+		if b.Type == "text" && b.Text != "" {
+			ch <- provider.StreamEvent{Type: provider.StreamEventText, Text: b.Text}
+		}
+	}
+	usage := resp.Usage
+	ch <- provider.StreamEvent{Type: provider.StreamEventDone, Usage: &usage}
+	close(ch)
+	return ch, nil
+}
+
 type mockProvider struct {
 	mu        sync.Mutex
 	chatCalls int
@@ -46,9 +66,7 @@ func (m *mockProvider) Chat(ctx context.Context, msgs []provider.Message, tools 
 	}, nil
 }
 func (m *mockProvider) ChatStream(ctx context.Context, msgs []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
-	ch := make(chan provider.StreamEvent, 1)
-	close(ch)
-	return ch, nil
+	return chatToStream(ctx, m.Chat, msgs, tools)
 }
 func (m *mockProvider) CountTokens(ctx context.Context, msgs []provider.Message) (int, error) {
 	return 200, nil
@@ -61,9 +79,7 @@ func (b *blockingCountProvider) Chat(ctx context.Context, msgs []provider.Messag
 	return nil, errors.New("not implemented")
 }
 func (b *blockingCountProvider) ChatStream(ctx context.Context, msgs []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
-	ch := make(chan provider.StreamEvent)
-	close(ch)
-	return ch, nil
+	return chatToStream(ctx, b.Chat, msgs, tools)
 }
 func (b *blockingCountProvider) CountTokens(ctx context.Context, msgs []provider.Message) (int, error) {
 	<-ctx.Done()
@@ -88,9 +104,7 @@ func (p *promptTooLongOnceProvider) Chat(ctx context.Context, msgs []provider.Me
 	}, nil
 }
 func (p *promptTooLongOnceProvider) ChatStream(ctx context.Context, msgs []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
-	ch := make(chan provider.StreamEvent)
-	close(ch)
-	return ch, nil
+	return chatToStream(ctx, p.Chat, msgs, tools)
 }
 func (p *promptTooLongOnceProvider) CountTokens(ctx context.Context, msgs []provider.Message) (int, error) {
 	return 0, errors.New("not implemented")

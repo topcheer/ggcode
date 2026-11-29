@@ -44,6 +44,13 @@ func (a *Agent) auxProviderFor() provider.Provider {
 
 func (a *Agent) auxResolvedModelName() string { return a.auxModelName }
 
+// SummarizationProvider returns the provider compaction summaries should
+// run on: the configured aux model when one is set (a fast, cheap model is
+// usually enough for summarization), else the main model. Reactive
+// compaction already routes through auxProviderFor; the manual /compact
+// path used to hit the main provider directly, silently ignoring aux_model.
+func (a *Agent) SummarizationProvider() provider.Provider { return a.auxProviderFor() }
+
 func (a *Agent) auxChat(ctx context.Context, messages []provider.Message, tools []provider.ToolDefinition) (*provider.ChatResponse, error) {
 	return a.auxProviderFor().Chat(ctx, messages, tools)
 }

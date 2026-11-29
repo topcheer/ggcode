@@ -10,7 +10,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/sessions` | List and resume sessions |
 | `/search <query>` | Search message content across all saved sessions |
 | `/resume` | Resume a specific session |
-| `/compact` | Compact conversation to save context |
+| `/compact` | Compact conversation to save context. Summarizes the older part of the history with the `aux_model` when one is configured (else the main model), splitting payloads over ~12K tokens into up to 4 equal blocks summarized in parallel over the streaming transport; the debug log (`[ctx] Summarize:` / `summarizeParallel:` lines) carries per-phase and per-block timings. Long text blocks (pasted logs, injected archives) are capped in the summary payload; tool results already were. |
 | `/clear` | Clear conversation |
 | `/context` | Show context window usage, breakdown, and provenance (external-source/injection-flagged) summary |
 | `/copy` | Copy conversation to clipboard |

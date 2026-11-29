@@ -2,9 +2,11 @@ package context
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -16,10 +18,10 @@ const (
 	pccMinPayloadTokens = 12000
 )
 
-func splitPayloadBlocks(payload string, targetTokens int) []string {
-	if targetTokens <= 0 || EstimateTokens(payload) <= targetTokens {
-		return nil
-	}
+// splitPayloadUnits cuts the payload at message boundaries: a line that is
+// exactly "[role]" starts a new unit. The first unit (the verbatim user
+// requests preamble) keeps its own unit.
+func splitPayloadUnits(payload string) [][]string {
 	lines := strings.Split(payload, "\n")
 	units := [][]string{}
 	cur := []string{}
@@ -33,19 +35,52 @@ func splitPayloadBlocks(payload string, targetTokens int) []string {
 	if len(cur) > 0 {
 		units = append(units, cur)
 	}
+	return units
+}
+
+// splitPayloadBlocks splits a payload larger than targetTokens into at most
+// pccMaxBlocks blocks of roughly EQUAL size, cut at message boundaries.
+//
+// Blocks are balanced on purpose: an earlier greedy version filled each block
+// up to targetTokens and then dumped everything that was left into the last
+// one, so a 60x-target payload became blocks of ~1x, ~1x, ~1x and ~57x. That
+// giant block either exceeded the model's input window (prompt-too-long,
+// parallel path abandoned for the even bigger single call) or dominated the
+// wall time while the other three workers sat idle.
+func splitPayloadBlocks(payload string, targetTokens int) []string {
+	if targetTokens <= 0 || EstimateTokens(payload) <= targetTokens {
+		return nil
+	}
+	units := splitPayloadUnits(payload)
 	if len(units) <= 1 {
 		return nil
 	}
-	blocks := []string{}
+	unitTokens := make([]int, len(units))
+	total := 0
+	for i, u := range units {
+		unitTokens[i] = EstimateTokens(strings.Join(u, "\n"))
+		total += unitTokens[i]
+	}
+	n := (total + targetTokens - 1) / targetTokens
+	if n > pccMaxBlocks {
+		n = pccMaxBlocks
+	}
+	if n <= 1 {
+		return nil
+	}
+	share := (total + n - 1) / n
+	blocks := make([]string, 0, n)
 	var sb strings.Builder
-	for _, u := range units {
-		uText := strings.Join(u, "\n")
-		if sb.Len() > 0 && EstimateTokens(sb.String())+EstimateTokens(uText) > targetTokens && len(blocks) < pccMaxBlocks-1 {
+	acc := 0
+	for i, u := range units {
+		if sb.Len() > 0 && acc >= share && len(blocks) < n-1 && len(units)-i >= n-len(blocks) {
 			blocks = append(blocks, sb.String())
 			sb.Reset()
+			acc = 0
 		}
-		sb.WriteString(uText)
+		sb.WriteString(strings.Join(u, "\n"))
 		sb.WriteByte('\n')
+		acc += unitTokens[i]
 	}
 	if sb.Len() > 0 {
 		blocks = append(blocks, sb.String())
@@ -74,6 +109,46 @@ Structure your output as bullet points (skip categories that are empty):
 Omit: full source code, verbose command output, tool-call mechanics.`, blockBudget)
 }
 
+// chatTextStream runs a text-only summarization request over the STREAMING
+// transport and returns the concatenated text plus usage.
+//
+// Compaction summaries are long generations over large inputs. Several
+// OpenAI-compatible gateways (bigmodel among them) reject such calls unless
+// they are streamed - "streaming is required for operations that may take
+// longer than 10 minutes" - and the retry layer then burns its whole 2-minute
+// budget re-sending a request that can never succeed (measured: 6+ minutes
+// of pure backoff before the compaction gave up). Streaming also lets the
+// caller observe progress instead of staring at a spinner for minutes.
+func chatTextStream(ctx context.Context, prov provider.Provider, msgs []provider.Message) (string, provider.TokenUsage, error) {
+	ch, err := prov.ChatStream(ctx, msgs, nil)
+	if err != nil {
+		return "", provider.TokenUsage{}, err
+	}
+	var sb strings.Builder
+	var usage provider.TokenUsage
+	for ev := range ch {
+		switch ev.Type {
+		case provider.StreamEventText:
+			sb.WriteString(ev.Text)
+		case provider.StreamEventDone:
+			if ev.Usage != nil {
+				usage = *ev.Usage
+			}
+		case provider.StreamEventError:
+			if ev.Error != nil {
+				return "", usage, ev.Error
+			}
+		}
+	}
+	text := strings.TrimSpace(sb.String())
+	if text == "" {
+		return "", usage, errEmptySummary
+	}
+	return text, usage, nil
+}
+
+var errEmptySummary = errors.New("summarization returned empty text")
+
 func summarizeParallel(ctx context.Context, prov provider.Provider, blocks []string, summaryTokenLimit int, onUsage func(provider.TokenUsage)) (string, bool) {
 	numBlocks := len(blocks)
 	blockBudget := summaryTokenLimit / numBlocks
@@ -88,11 +163,13 @@ func summarizeParallel(ctx context.Context, prov provider.Provider, blocks []str
 	}
 	results := make([]blockResult, numBlocks)
 	var wg sync.WaitGroup
+	started := time.Now()
 	for i := range blocks {
 		wg.Add(1)
 		idx := i
 		safego.Go("ctx.pcc.block", func() {
 			defer wg.Done()
+			blockStart := time.Now()
 			summaryMsgs := []provider.Message{
 				{
 					Role: "system",
@@ -109,22 +186,20 @@ func summarizeParallel(ctx context.Context, prov provider.Provider, blocks []str
 					}},
 				},
 			}
-			resp, err := prov.Chat(ctx, summaryMsgs, nil)
+			respText, usage, err := chatTextStream(ctx, prov, summaryMsgs)
 			if err != nil {
+				debug.Log("ctx", "summarizeParallel: block %d/%d FAILED after %s (input~%d tokens): %v",
+					idx+1, numBlocks, time.Since(blockStart).Round(time.Millisecond), EstimateTokens(blocks[idx]), err)
 				results[idx] = blockResult{idx: idx, err: err}
 				return
 			}
-			text := ""
-			for _, block := range resp.Message.Content {
-				if block.Type == "text" && block.Text != "" {
-					text = block.Text
-					break
-				}
-			}
-			results[idx] = blockResult{idx: idx, text: text, usage: resp.Usage}
+			debug.Log("ctx", "summarizeParallel: block %d/%d done in %s (input~%d tokens, output %d tokens, %d chars)",
+				idx+1, numBlocks, time.Since(blockStart).Round(time.Millisecond), EstimateTokens(blocks[idx]), usage.OutputTokens, len(respText))
+			results[idx] = blockResult{idx: idx, text: respText, usage: usage}
 		})
 	}
 	wg.Wait()
+	debug.Log("ctx", "summarizeParallel: %d blocks finished in %s", numBlocks, time.Since(started).Round(time.Millisecond))
 	var parts []string
 	for _, r := range results {
 		if r.err != nil {

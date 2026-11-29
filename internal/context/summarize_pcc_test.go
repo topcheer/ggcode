@@ -73,9 +73,7 @@ func (p *pccTestProvider) Chat(ctx context.Context, msgs []provider.Message, too
 }
 
 func (p *pccTestProvider) ChatStream(ctx context.Context, msgs []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
-	ch := make(chan provider.StreamEvent)
-	close(ch)
-	return ch, nil
+	return chatToStream(ctx, p.Chat, msgs, tools)
 }
 
 func (p *pccTestProvider) CountTokens(ctx context.Context, msgs []provider.Message) (int, error) {
@@ -190,5 +188,69 @@ func TestSummarizeMessagesSmallPayloadSingleRequest(t *testing.T) {
 	}
 	if p.calls != 1 {
 		t.Fatalf("small payload must stay single-request, got %d calls", p.calls)
+	}
+}
+
+// A payload many times larger than the per-block target must be split into
+// blocks of roughly equal size. The old greedy packing produced ~1x/~1x/~1x/
+// ~57x for a 60x payload - the giant block exceeded the model input window
+// or dominated the wall time while the other workers idled.
+func TestSplitPayloadBlocksBalancedOnOversizedPayload(t *testing.T) {
+	payload := bigPayload(400, 400) // far above pccMaxBlocks * target
+	blocks := splitPayloadBlocks(payload, pccMinPayloadTokens)
+	if len(blocks) != pccMaxBlocks {
+		t.Fatalf("expected %d blocks for an oversized payload, got %d", pccMaxBlocks, len(blocks))
+	}
+	sizes := make([]int, len(blocks))
+	total := 0
+	maxSize := 0
+	for i, b := range blocks {
+		sizes[i] = EstimateTokens(b)
+		total += sizes[i]
+		if sizes[i] > maxSize {
+			maxSize = sizes[i]
+		}
+	}
+	avg := total / len(blocks)
+	if maxSize > avg*3/2 {
+		t.Fatalf("blocks unbalanced: sizes=%v (max %d vs avg %d)", sizes, maxSize, avg)
+	}
+	// Order and completeness are preserved: every marker appears exactly once.
+	seen := map[string]bool{}
+	for _, b := range blocks {
+		for i := 0; i < 400; i++ {
+			mark := fmt.Sprintf("MARK-%d ", i)
+			if strings.Contains(b, mark) {
+				if seen[mark] {
+					t.Fatalf("marker %d duplicated across blocks", i)
+				}
+				seen[mark] = true
+			}
+		}
+	}
+	if len(seen) != 400 {
+		t.Fatalf("expected all 400 markers across blocks, got %d", len(seen))
+	}
+}
+
+// Text blocks (user pastes, injected archives, long assistant text) must be
+// capped in the payload; tool results and inputs already were.
+func TestBuildSummaryPayloadCapsTextBlocks(t *testing.T) {
+	long := strings.Repeat("x", 20000)
+	msgs := []provider.Message{
+		{Role: "user", Content: []provider.ContentBlock{{Type: "text", Text: long}}},
+		{Role: "assistant", Content: []provider.ContentBlock{{Type: "text", Text: long}}},
+		{Role: "system", Content: []provider.ContentBlock{{Type: "text", Text: long}}},
+		{Role: "assistant", Content: []provider.ContentBlock{{Type: "text", Text: "short"}}},
+	}
+	payload := buildSummaryPayload(msgs)
+	if strings.Count(payload, "(truncated, original 20000 chars)") != 3 {
+		t.Fatalf("expected the three long text blocks to be truncated; got %d caps", strings.Count(payload, "(truncated, original 20000 chars)"))
+	}
+	if !strings.Contains(payload, "short") {
+		t.Fatal("short blocks must pass through untouched")
+	}
+	if n := strings.Count(payload, "xxxxx"); n > 3*(4000/5)+10 {
+		t.Fatalf("payload still carries too much of the long blocks: %d runs of 5 x", n)
 	}
 }

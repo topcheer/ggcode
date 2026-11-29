@@ -115,10 +115,8 @@ func (stubProvider) SetToolChoice(string)      {}
 func (stubProvider) CountTokens(_ context.Context, _ []provider.Message) (int, error) {
 	return 10, nil
 }
-func (stubProvider) ChatStream(_ context.Context, _ []provider.Message, _ []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
-	ch := make(chan provider.StreamEvent)
-	close(ch)
-	return ch, nil
+func (p stubProvider) ChatStream(ctx context.Context, msgs []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
+	return chatToStream(ctx, p.Chat, msgs, tools)
 }
 func (stubProvider) Chat(_ context.Context, _ []provider.Message, _ []provider.ToolDefinition) (*provider.ChatResponse, error) {
 	return &provider.ChatResponse{
