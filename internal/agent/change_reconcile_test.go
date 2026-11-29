@@ -400,9 +400,114 @@ func runGitCR(t *testing.T, dir string, args ...string) {
 	}
 }
 
+// mustWriteCRIn writes content creating parent directories (nested paths).
+func mustWriteCRIn(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
+	}
+	mustWriteCR(t, path, content)
+}
+
 func mustWriteCR(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// Production repro: .ggcode/tool-usage-hints.json - ggcode's own usage cache,
+// rewritten on nearly every turn - surfaced as "changed in git but NOT
+// explicitly edited by you". The whole .ggcode/ directory is runtime state
+// and must never be reconciled, whether untracked or tracked-and-modified.
+func TestChangeReconcile_GgcodeRuntimeDirIgnored(t *testing.T) {
+	dir := initGitRepo(t)
+
+	mainGo := filepath.Join(dir, "main.go")
+	trackedHints := filepath.Join(dir, ".ggcode", "tracked-hints.json")
+	mustWriteCR(t, mainGo, "package main\n")
+	mustWriteCRIn(t, trackedHints, `{"a":1}`)
+	runGitCR(t, dir, "add", ".")
+	runGitCR(t, dir, "commit", "-m", "init")
+
+	mustWriteCR(t, mainGo, "package main\n\nfunc main() {}\n")
+	// untracked runtime file (the exact case from the screenshot)
+	mustWriteCRIn(t, filepath.Join(dir, ".ggcode", "tool-usage-hints.json"), `{"b":2}`)
+	// tracked runtime file modified by ggcode
+	mustWriteCRIn(t, trackedHints, `{"a":2}`)
+	// a nested sibling worktree path too
+	mustWriteCRIn(t, filepath.Join(dir, ".ggcode", "worktrees", "w1", "x.go"), "package w1\n")
+
+	a := &Agent{
+		changeReconcile: newChangeReconcileState(),
+		workingDir:      dir,
+	}
+	stats := &RunStats{
+		ToolCalls:   map[string]int{"edit_file": 1},
+		FilesEdited: []string{"main.go"},
+	}
+	msg := a.checkChangeReconcile(stats)
+	if msg != "" {
+		t.Fatalf("expected no warning for .ggcode/ runtime files, got: %s", msg)
+	}
+}
+
+// Negative guard: the exclusion is scoped to the .ggcode/ directory, not to
+// anything merely containing "ggcode" in its name.
+func TestChangeReconcile_NonGgcodePathStillReported(t *testing.T) {
+	dir := initGitRepo(t)
+
+	mainGo := filepath.Join(dir, "main.go")
+	mustWriteCR(t, mainGo, "package main\n")
+	runGitCR(t, dir, "add", ".")
+	runGitCR(t, dir, "commit", "-m", "init")
+
+	mustWriteCR(t, mainGo, "package main\n\nfunc main() {}\n")
+	mustWriteCRIn(t, filepath.Join(dir, "ggcode", "config.json"), `{"x":1}`)     // sibling dir, NOT excluded
+	mustWriteCRIn(t, filepath.Join(dir, "src", ".ggcode-hints.json"), `{"y":2}`) // dotted file name, NOT excluded
+
+	a := &Agent{
+		changeReconcile: newChangeReconcileState(),
+		workingDir:      dir,
+	}
+	stats := &RunStats{
+		ToolCalls:   map[string]int{"edit_file": 1},
+		FilesEdited: []string{"main.go"},
+	}
+	msg := a.checkChangeReconcile(stats)
+	if msg == "" {
+		t.Fatal("expected warning for non-.ggcode unexpected files")
+	}
+	for _, want := range []string{filepath.Join("ggcode", "config.json"), filepath.Join("src", ".ggcode-hints.json")} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("expected %q in message, got: %s", want, msg)
+		}
+	}
+}
+
+func TestIsGgcodeRuntimePath(t *testing.T) {
+	yes := []string{
+		filepath.Join(".ggcode", "tool-usage-hints.json"),
+		filepath.Join(".ggcode", "worktrees", "fix", "a.go"),
+		filepath.Join(".ggcode", "skills", "deploy", "SKILL.md"),
+		filepath.Join("sub", ".ggcode", "state.json"),
+		filepath.Join("/abs", "ws", ".ggcode", "x.json"),
+	}
+	for _, p := range yes {
+		if !isGgcodeRuntimePath(p) {
+			t.Errorf("expected %q to be treated as ggcode runtime path", p)
+		}
+	}
+	no := []string{
+		"",
+		".ggcode-hints.json",
+		filepath.Join("ggcode", "config.json"),
+		filepath.Join("src", ".ggcode", "..", "out.json"), // cleaned by caller; cleaned form is not under .ggcode/
+	}
+	for _, p := range no {
+		clean := filepath.Clean(p)
+		if isGgcodeRuntimePath(clean) {
+			t.Errorf("expected %q NOT to be treated as ggcode runtime path", clean)
+		}
 	}
 }

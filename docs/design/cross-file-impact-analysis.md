@@ -10,7 +10,7 @@ effects on files it never opened.
 
 Existing checks address related but distinct concerns:
 - **Write integrity checks** validate syntax of individual files after each edit
-- **Change reconciliation** detects unexpected side-effect files from shell commands
+- **Change reconciliation** detects unexpected side-effect files from shell commands. It never reconciles files under the workspace's `.ggcode/` directory: that is ggcode's own runtime state (tool-usage hints, sibling worktrees, memories, training samples), rewritten on nearly every turn and never the user's source. Observed before that exclusion: `.ggcode/tool-usage-hints.json` — a `.json`, so it passed the source-extension filter — surfaced as "changed in git but NOT explicitly edited by you" after a run that never touched it.
 - **Batch conflict detection** warns about same-file multiple edits in one batch
 
 None of these detect **semantic breakage in OTHER files** caused by the agent's

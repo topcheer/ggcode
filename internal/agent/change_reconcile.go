@@ -42,7 +42,10 @@ func (c *changeReconcileState) capturePreRunState(workingDir string) {
 		// false "you have uncommitted changes" signals and misdirected
 		// stage/commit guidance in shared workspaces. Skip them here; the
 		// worktree's own advisory surfaces (if any) own their paths.
-		if isWorktreeScopedPath(rel) {
+		// The whole .ggcode/ directory is ggcode's own runtime state
+		// (tool-usage-hints.json, worktrees/, memories, training samples...) -
+		// never the user's source - so it is excluded from reconciliation.
+		if isGgcodeRuntimePath(rel) {
 			continue
 		}
 		c.preRunDirty[rel] = true
@@ -69,6 +72,22 @@ func isWorktreeScopedPath(rel string) bool {
 		return true
 	}
 	return false
+}
+
+// isGgcodeRuntimePath reports whether rel lives inside the workspace's
+// .ggcode/ directory: ggcode's own runtime state (tool-usage hints, sibling
+// worktrees, memories, training samples, skill bundles). Those files are
+// rewritten by ggcode itself on nearly every turn and are never the user's
+// source, so change reconciliation must not report them as "changed in git
+// but not edited by you". Observed: .ggcode/tool-usage-hints.json (a .json,
+// so it passed the source-extension filter) surfaced in the warning after a
+// run that never touched it. Subsumes isWorktreeScopedPath (#5524).
+func isGgcodeRuntimePath(rel string) bool {
+	if rel == "" {
+		return false
+	}
+	marker := ".ggcode" + string(filepath.Separator)
+	return strings.HasPrefix(rel, marker) || strings.Contains(rel, string(filepath.Separator)+marker)
 }
 
 func (c *changeReconcileState) reset() {
@@ -142,6 +161,11 @@ func (a *Agent) checkChangeReconcile(runStats *RunStats) string {
 
 	var unexpected []string
 	for _, f := range gitChanged {
+		// Same exclusion as capturePreRunState: .ggcode/ is ggcode's own
+		// runtime state, not a source change the agent must account for.
+		if isGgcodeRuntimePath(normalizeReconcilePath(workingDir, f)) {
+			continue
+		}
 		base := filepath.Base(f)
 		if sideEffectFiles[base] {
 			continue
