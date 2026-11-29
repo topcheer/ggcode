@@ -80,7 +80,7 @@ func (t SwarmTaskCreateTool) Execute(_ context.Context, input json.RawMessage) (
 
 		team, ok := t.Manager.GetTeam(args.TeamID)
 		if !ok {
-			return Result{IsError: true, Content: fmt.Sprintf("team %q not found", args.TeamID)}, nil
+			return Result{IsError: true, Content: t.Manager.TeamNotFoundErr(args.TeamID).Error()}, nil
 		}
 		found := false
 		for _, tmSnap := range team.Teammates {
@@ -220,7 +220,7 @@ func (t SwarmTaskListTool) Execute(_ context.Context, input json.RawMessage) (Re
 
 	snap, ok := t.Manager.GetTeam(args.TeamID)
 	if !ok {
-		return Result{IsError: true, Content: fmt.Sprintf("team %q not found", args.TeamID)}, nil
+		return Result{IsError: true, Content: t.Manager.TeamNotFoundErr(args.TeamID).Error()}, nil
 	}
 	if snap.TaskCount == 0 {
 		return Result{Content: "No tasks.\n"}, nil

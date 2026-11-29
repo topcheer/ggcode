@@ -14,7 +14,7 @@ func (m *Manager) NegotiateCapability(teamID, tmID string, requiredTools []strin
 	team, ok := m.teams[teamID]
 	if !ok {
 		m.mu.Unlock()
-		return nil, fmt.Errorf("team %q not found", teamID)
+		return nil, m.TeamNotFoundErr(teamID)
 	}
 	team.mu.RLock()
 	tm, ok := team.Teammates[tmID]

@@ -2,6 +2,7 @@ package swarm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -62,7 +63,14 @@ type Manager struct {
 	// user's real sessions directory.
 	JournalsEnabled bool
 
-	teams          map[string]*Team
+	teams map[string]*Team
+	// deletedTeams remembers recently deleted team IDs (bounded, FIFO) so a
+	// stale ID surfaces as an actionable error instead of a bare "not found".
+	// Observed: a model re-used the args of a teammate_spawn that had worked
+	// four hours earlier, after that team was deleted, and batched it with a
+	// fresh team_create - three identical failures with no hint.
+	deletedTeams   map[string]deletedTeam
+	deletedOrder   []string
 	provider       provider.Provider
 	providerGetter func() provider.Provider
 	cfg            config.SwarmConfig
@@ -184,6 +192,7 @@ func newManager(cfg config.SwarmConfig, sessionID string, prov provider.Provider
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	mgr := &Manager{
 		teams:           make(map[string]*Team),
+		deletedTeams:    make(map[string]deletedTeam),
 		provider:        prov,
 		providerGetter:  getter,
 		cfg:             cfg,
@@ -307,8 +316,9 @@ func (m *Manager) DeleteTeam(teamID string) error {
 	team, ok := m.teams[teamID]
 	if !ok {
 		m.mu.Unlock()
-		return fmt.Errorf("team %q not found", teamID)
+		return m.TeamNotFoundErr(teamID)
 	}
+	teamName := team.Name
 
 	var doneChs []<-chan struct{}
 	team.mu.Lock()
@@ -364,6 +374,7 @@ func (m *Manager) DeleteTeam(teamID string) error {
 		}
 		team.mu.Unlock()
 		delete(m.teams, teamID)
+		m.rememberDeletedTeamLocked(teamID, teamName)
 	}
 	m.mu.Unlock()
 
@@ -513,7 +524,7 @@ func (m *Manager) SpawnTeammate(teamID, name, color string, allowedTools []strin
 	team, ok := m.teams[teamID]
 	if !ok {
 		m.mu.Unlock()
-		return TeammateSnapshot{}, fmt.Errorf("team %q not found", teamID)
+		return TeammateSnapshot{}, m.TeamNotFoundErr(teamID)
 	}
 
 	m.nextTeamID++
@@ -523,7 +534,7 @@ func (m *Manager) SpawnTeammate(teamID, name, color string, allowedTools []strin
 	m.mu.Lock()
 	if _, ok := m.teams[teamID]; !ok {
 		m.mu.Unlock()
-		return TeammateSnapshot{}, fmt.Errorf("team %q not found", teamID)
+		return TeammateSnapshot{}, m.TeamNotFoundErr(teamID)
 	}
 	team.mu.Lock()
 	m.mu.Unlock()
@@ -672,7 +683,7 @@ func (m *Manager) ShutdownTeammate(teamID, tmID string) error {
 	team, ok := m.teams[teamID]
 	if !ok {
 		m.mu.Unlock()
-		return fmt.Errorf("team %q not found", teamID)
+		return m.TeamNotFoundErr(teamID)
 	}
 	m.mu.Unlock()
 
@@ -758,13 +769,14 @@ func (m *Manager) CancelAll() {
 func (m *Manager) SendToTeammate(teamID, tmID string, msg MailMessage) error {
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	team, ok := m.teams[teamID]
 	if !ok {
-		return fmt.Errorf("team %q not found", teamID)
+		m.mu.Unlock()
+		return m.TeamNotFoundErr(teamID)
 	}
 	team.mu.RLock()
 	defer team.mu.RUnlock()
+	m.mu.Unlock()
 	tm, ok := team.Teammates[tmID]
 	if !ok {
 		return fmt.Errorf("teammate %q not found in team %q", tmID, teamID)
@@ -826,7 +838,7 @@ func (m *Manager) EnsureTaskManager(teamID string) (*task.Manager, error) {
 	team, ok := m.teams[teamID]
 	if !ok {
 		m.mu.Unlock()
-		return nil, fmt.Errorf("team %q not found", teamID)
+		return nil, m.TeamNotFoundErr(teamID)
 	}
 	m.mu.Unlock()
 
@@ -1189,6 +1201,65 @@ func randomHex(n int) string {
 
 // newTeamID recovered from the deleted owner_lease.go (#5860): random
 // team-<6hex>, collision-checked in memory and on disk.
+// maxRememberedDeletedTeams bounds the deleted-team memory.
+const maxRememberedDeletedTeams = 64
+
+type deletedTeam struct {
+	Name string
+	At   time.Time
+}
+
+// rememberDeletedTeamLocked records a just-deleted team so a later reference
+// to its ID can be explained. Caller holds m.mu.
+func (m *Manager) rememberDeletedTeamLocked(id, name string) {
+	if m.deletedTeams == nil {
+		m.deletedTeams = make(map[string]deletedTeam)
+	}
+	m.deletedTeams[id] = deletedTeam{Name: name, At: time.Now()}
+	m.deletedOrder = append(m.deletedOrder, id)
+	for len(m.deletedOrder) > maxRememberedDeletedTeams {
+		oldest := m.deletedOrder[0]
+		m.deletedOrder = m.deletedOrder[1:]
+		delete(m.deletedTeams, oldest)
+	}
+}
+
+// TeamNotFoundErr builds the error returned when a team-scoped call names an
+// unknown team. The bare form gave the model nothing to act on: it re-sent
+// the same stale ID three times in one turn. The message now says whether
+// the ID belonged to a team deleted in this session, lists the live teams to
+// use instead, and - when there are none - spells out the create-then-spawn
+// ordering (team_create's ID does not exist until that call returns, so the
+// two cannot be batched in one message). Must be called WITHOUT m.mu held.
+func (m *Manager) TeamNotFoundErr(teamID string) error {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "team %q not found", teamID)
+	m.mu.Lock()
+	if info, ok := m.deletedTeams[teamID]; ok {
+		fmt.Fprintf(&sb, " (team %q was deleted at %s; a team ID is single-use - create a new team for new work)",
+			info.Name, info.At.Format("15:04:05"))
+	}
+	m.mu.Unlock()
+
+	live := m.ListTeams()
+	if len(live) == 0 {
+		sb.WriteString("; no live teams in this session: call team_create first and use the ID it returns in a LATER turn - teammate_spawn cannot be batched with team_create")
+		return errors.New(sb.String())
+	}
+	sort.Slice(live, func(i, j int) bool { return live[i].CreatedAt.Before(live[j].CreatedAt) })
+	sb.WriteString("; live teams: ")
+	for i, t := range live {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		fmt.Fprintf(&sb, "%s (%q, %d teammates)", t.ID, t.Name, len(t.Teammates))
+	}
+	if len(live) == 1 {
+		fmt.Fprintf(&sb, " - did you mean %s?", live[0].ID)
+	}
+	return errors.New(sb.String())
+}
+
 func (m *Manager) newTeamID() string {
 	for attempt := 0; attempt < 8; attempt++ {
 		id := "team-" + randomHex(3)

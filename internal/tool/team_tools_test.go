@@ -248,3 +248,57 @@ func TestTeammateSpawnDescriptionDocumentsLimit(t *testing.T) {
 		t.Errorf("teammate_spawn description must document the 16-per-team limit, got: %s", desc)
 	}
 }
+
+// Production repro: team_create + 3x teammate_spawn batched in ONE model
+// message, the spawns carrying the ID of a team deleted hours earlier. The
+// tool result must tell the model which team IS live so the retry is right.
+func TestTeammateSpawnTool_StaleTeamIDResultListsLiveTeam(t *testing.T) {
+	mgr := swarmTestManager(t)
+	old := mgr.CreateTeam("read-file-vision", "")
+	if err := mgr.DeleteTeam(old.ID); err != nil {
+		t.Fatalf("DeleteTeam: %v", err)
+	}
+	fresh := mgr.CreateTeam("delete-account", "")
+
+	spawn := TeammateSpawnTool{Manager: mgr}
+	input, _ := json.Marshal(map[string]string{"team_id": old.ID, "name": "ios-dev"})
+	result, err := spawn.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !result.IsError {
+		t.Fatal("spawning into a deleted team must be an error result")
+	}
+	for _, want := range []string{"was deleted at", "live teams: " + fresh.ID, "did you mean " + fresh.ID} {
+		if !strings.Contains(result.Content, want) {
+			t.Errorf("result should contain %q; got:\n%s", want, result.Content)
+		}
+	}
+
+	list := TeammateListTool{Manager: mgr}
+	input, _ = json.Marshal(map[string]string{"team_id": old.ID})
+	result, err = list.Execute(context.Background(), input)
+	if err != nil || !result.IsError || !strings.Contains(result.Content, "did you mean "+fresh.ID) {
+		t.Errorf("teammate_list should point at the live team; got err=%v result=%q", err, result.Content)
+	}
+
+	del := TeamDeleteTool{Manager: mgr}
+	input, _ = json.Marshal(map[string]string{"team_id": fresh.ID})
+	result, err = del.Execute(context.Background(), input)
+	if err != nil || result.IsError || !strings.Contains(result.Content, "Its ID is now invalid") {
+		t.Errorf("team_delete should state the ID is invalid; got err=%v result=%q", err, result.Content)
+	}
+}
+
+func TestTeamCreateTool_DescriptionForbidsBatchingSpawn(t *testing.T) {
+	d := TeamCreateTool{}.Description()
+	for _, want := range []string{"LATER turn", "never batch teammate_spawn", "deleted"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("team_create description should contain %q", want)
+		}
+	}
+	p := string(TeammateSpawnTool{}.Parameters())
+	if !strings.Contains(p, "COMPLETED team_create") || !strings.Contains(p, "IDs of deleted teams are invalid") {
+		t.Errorf("teammate_spawn team_id description should state the ordering and single-use rule; got:\n%s", p)
+	}
+}

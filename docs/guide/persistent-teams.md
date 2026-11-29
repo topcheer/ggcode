@@ -22,6 +22,17 @@ ownership; there is no separate ownership record, lease, or adoption path.
   structural (it's a different directory), not a policy check.
 - Creating a team before the session is confirmed fails at the tool layer
   (`team_create` reports the session is not confirmed).
+- **Team IDs are single-use and only exist after `team_create` returns.**
+  `teammate_spawn` needs the ID from a *completed* `team_create` (or
+  `team_list`) in an earlier turn - the two cannot be batched in one model
+  message, and the ID of a `team_delete`d team is invalid forever (a fresh
+  create never reuses it). Naming an unknown or stale ID returns an
+  actionable error instead of a bare "not found": it says when that team was
+  deleted in this session (if it was), lists the live teams to use instead
+  (`did you mean team-…?` when there is exactly one), or - with no live
+  team - spells out the create-then-spawn ordering. The same message comes
+  from every team-scoped tool (`teammate_*`, `swarm_task_*`, `team_delete`),
+  and `team_delete`'s result states that the ID is now invalid.
 - **Before the session is confirmed** (a fresh instance that has not sent its
   first message yet) the namespace is empty and nothing is listed, restored
   or deleted: `AutoRestoreSessionTeams` returns nothing, and `RestoreTeam` /

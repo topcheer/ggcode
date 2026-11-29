@@ -18,7 +18,8 @@ type TeamCreateTool struct {
 func (t TeamCreateTool) Name() string { return "team_create" }
 func (t TeamCreateTool) Description() string {
 	return "Create a collaboration team. Teammates can be spawned to work on tasks in parallel. " +
-		"Returns team info including ID."
+		"Returns team info including ID. The ID only exists once this call has returned: spawn teammates in a LATER turn with that exact ID - " +
+		"never batch teammate_spawn in the same message as team_create, and never reuse the ID of a team that was deleted."
 }
 func (t TeamCreateTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -109,7 +110,7 @@ func (t TeamDeleteTool) Execute(_ context.Context, input json.RawMessage) (Resul
 	if err := t.Manager.DeleteTeam(args.TeamID); err != nil {
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
-	return Result{Content: fmt.Sprintf("Team %s deleted.\n", args.TeamID)}, nil
+	return Result{Content: fmt.Sprintf("Team %s deleted. Its ID is now invalid - create a new team for new work.\n", args.TeamID)}, nil
 }
 
 type TeammateSpawnTool struct {
@@ -126,7 +127,7 @@ func (t TeammateSpawnTool) Parameters() json.RawMessage {
 	"properties": {
 		"team_id": {
 			"type": "string",
-			"description": "Team ID to spawn the teammate in"
+			"description": "Team ID exactly as returned by a COMPLETED team_create (or team_list) in an earlier turn. IDs of deleted teams are invalid; the error lists the live teams if this one is unknown."
 		},
 		"name": {
 			"type": "string",
@@ -223,7 +224,7 @@ func (t TeammateListTool) Execute(_ context.Context, input json.RawMessage) (Res
 
 	snap, ok := t.Manager.GetTeam(args.TeamID)
 	if !ok {
-		return Result{IsError: true, Content: fmt.Sprintf("team %q not found", args.TeamID)}, nil
+		return Result{IsError: true, Content: t.Manager.TeamNotFoundErr(args.TeamID).Error()}, nil
 	}
 	if len(snap.Teammates) == 0 {
 		return Result{Content: "No teammates.\n"}, nil
@@ -364,7 +365,7 @@ func (t TeammateResultsTool) Execute(_ context.Context, input json.RawMessage) (
 
 	team, ok := t.Manager.GetTeam(args.TeamID)
 	if !ok {
-		return Result{IsError: true, Content: fmt.Sprintf("team %q not found", args.TeamID)}, nil
+		return Result{IsError: true, Content: t.Manager.TeamNotFoundErr(args.TeamID).Error()}, nil
 	}
 
 	names := make(map[string]string)
