@@ -13,6 +13,9 @@ import (
 )
 
 func (m Model) handleSubAgentUpdateMsg(msg subAgentUpdateMsg) (Model, tea.Cmd) {
+	// Sidebar roster: every update message is a chance the status, current
+	// tool or terminal state changed. Cheap (see refreshSubAgentSnapshot).
+	m.refreshSubAgentSnapshot()
 	if msg.AgentID != "" && m.subAgentMgr != nil {
 		if snap, ok := m.subAgentMgr.Snapshot(msg.AgentID); ok {
 			sa := &subagent.SubAgent{
@@ -118,6 +121,12 @@ func (m *Model) refreshSwarmTeamsSnapshot() {
 }
 
 func (m Model) handleSubAgentDoneMsg(msg subAgentDoneMsg) (Model, tea.Cmd) {
+
+	// Teammates live in the swarm manager (own sidebar section); only
+	// one-shot sub-agent runs change this roster.
+	if msg.Kind != "teammate" {
+		m.refreshSubAgentSnapshot()
+	}
 
 	m.chatWriteSystem(nextSystemID(), m.formatSubAgentDoneNotice(msg))
 	m.chatListFollowOutput()

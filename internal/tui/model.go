@@ -356,7 +356,10 @@ type Model struct {
 	inspectorPanel        *inspectorPanelState
 	swarmMgr              *swarm.Manager
 	swarmTeams            []swarm.TeamSnapshot
-	acpClientMgr          *acpclient.ClientManager
+	// subAgentSnaps caches the one-shot sub-agent roster for the sidebar
+	// (refreshed from handleSubAgentUpdateMsg; never read live in Render).
+	subAgentSnaps []subagent.Snapshot
+	acpClientMgr  *acpclient.ClientManager
 
 	impersonatePanel       *impersonatePanelState
 	lanChatPanel           *lanChatPanelState
@@ -1659,6 +1662,7 @@ func asciiLogo() string {
 
 func (m *Model) SetSubAgentManager(mgr *subagent.Manager) {
 	m.subAgentMgr = mgr
+	m.refreshSubAgentSnapshot()
 }
 
 func (m *Model) SetJobManager(jm *toolpkg.CommandJobManager) {

@@ -33,14 +33,14 @@ func (m Model) renderSidebar() string {
 		// which silently hid the Swarm Teams section whenever todos were
 		// being tracked - teams looked "not restored" while being healthy
 		// in the manager. Render the swarm section alongside the tracker.
-		if swarmSection := m.renderSidebarSwarmSection(); swarmSection != "" {
-			swarmBox := lipgloss.NewStyle().
+		if live := m.renderSidebarLiveSections(); live != "" {
+			liveBox := lipgloss.NewStyle().
 				Border(lipgloss.RoundedBorder()).
 				BorderForeground(chromeBorderColor).
 				Padding(0, 1).
 				Width(m.boxInnerWidth(m.sidebarWidth())).
-				Render(swarmSection)
-			return tracker + "\n" + swarmBox
+				Render(live)
+			return tracker + "\n" + liveBox
 		}
 		return tracker
 	}
@@ -66,8 +66,8 @@ func (m Model) renderSidebar() string {
 		"",
 		m.renderSidebarA2ASection(),
 	}
-	if swarmSection := m.renderSidebarSwarmSection(); swarmSection != "" {
-		sections = append(sections, "", swarmSection)
+	if live := m.renderSidebarLiveSections(); live != "" {
+		sections = append(sections, "", live)
 	}
 	body := strings.Join(sections, "\n")
 
