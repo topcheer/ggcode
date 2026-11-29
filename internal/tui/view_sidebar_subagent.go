@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/util"
@@ -11,6 +14,20 @@ import (
 
 // maxSidebarSubAgents caps how many sub-agent rows the sidebar lists.
 const maxSidebarSubAgents = 8
+
+// subAgentSidebarLinger is how long a finished run (done / failed /
+// cancelled) stays listed before it is dropped from the sidebar. The section
+// exists to make live work visible; terminal rows only linger so the user can
+// see a run finish, then get out of the way.
+const subAgentSidebarLinger = 30 * time.Second
+
+func isTerminalSubAgentStatus(st subagent.Status) bool {
+	switch st {
+	case subagent.StatusCompleted, subagent.StatusFailed, subagent.StatusCancelled:
+		return true
+	}
+	return false
+}
 
 // subAgentSidebarIcon returns the status bullet shown before each sub-agent
 // row (same icon vocabulary as the Swarm Teams section).
@@ -80,9 +97,9 @@ func subAgentSidebarRows(sa subagent.Snapshot, width int) []string {
 	return rows
 }
 
-// sortSubAgentSnapsForSidebar orders live runs first (pending/running, oldest
-// first), then terminal ones newest-first, so a finished agent sinks below the
-// ones still working without vanishing the moment it completes.
+// sortSubAgentSnapsForSidebar orders live runs first (running before pending,
+// oldest first), then finished ones newest-first, so a run sinks below the
+// ones still working and leaves the list once its linger window ends.
 func sortSubAgentSnapsForSidebar(snaps []subagent.Snapshot) {
 	rank := func(s subagent.Snapshot) int {
 		switch s.Status {
@@ -125,34 +142,97 @@ func (m *Model) refreshSubAgentSnapshot() {
 	m.subAgentSnaps = snaps
 }
 
+// visibleSubAgentSnaps returns the cached snapshots the sidebar should show at
+// now: every live run plus finished runs still inside their linger window.
+func (m Model) visibleSubAgentSnaps(now time.Time) []subagent.Snapshot {
+	out := make([]subagent.Snapshot, 0, len(m.subAgentSnaps))
+	for _, sa := range m.subAgentSnaps {
+		if isTerminalSubAgentStatus(sa.Status) && !sa.EndedAt.IsZero() && now.Sub(sa.EndedAt) >= subAgentSidebarLinger {
+			continue
+		}
+		out = append(out, sa)
+	}
+	return out
+}
+
+// nextSubAgentExpiry returns the instant the oldest still-visible finished
+// row drops out, and whether any such row exists.
+func (m Model) nextSubAgentExpiry(now time.Time) (time.Time, bool) {
+	var next time.Time
+	for _, sa := range m.subAgentSnaps {
+		if !isTerminalSubAgentStatus(sa.Status) || sa.EndedAt.IsZero() {
+			continue
+		}
+		at := sa.EndedAt.Add(subAgentSidebarLinger)
+		if !at.After(now) {
+			at = now
+		}
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	return next, !next.IsZero()
+}
+
+// subAgentSidebarExpireCmd arms a one-shot tick for the next finished row to
+// leave the linger window, so the row disappears even when nothing else is
+// happening in the UI. Nil when there is nothing pending.
+func (m Model) subAgentSidebarExpireCmd() tea.Cmd {
+	now := time.Now()
+	at, ok := m.nextSubAgentExpiry(now)
+	if !ok {
+		return nil
+	}
+	delay := max(time.Until(at), time.Millisecond)
+	return tea.Tick(delay, func(time.Time) tea.Msg { return subAgentSidebarExpireMsg{} })
+}
+
+// handleSubAgentSidebarExpireMsg drops finished rows that have lingered long
+// enough and re-arms for the next one (several runs may finish at different
+// times while the parent stays idle).
+func (m Model) handleSubAgentSidebarExpireMsg(_ subAgentSidebarExpireMsg) (Model, tea.Cmd) {
+	now := time.Now()
+	kept := m.subAgentSnaps[:0]
+	for _, sa := range m.subAgentSnaps {
+		if isTerminalSubAgentStatus(sa.Status) && !sa.EndedAt.IsZero() && now.Sub(sa.EndedAt) >= subAgentSidebarLinger {
+			continue
+		}
+		kept = append(kept, sa)
+	}
+	m.subAgentSnaps = kept
+	return m, m.subAgentSidebarExpireCmd()
+}
+
 // renderSidebarSubAgentSection renders the Sub-agents sidebar section: the
 // one-shot runs from spawn_agent / delegate / use_namedagent / fork skills.
 // Persistent swarm teammates are NOT listed here - they have their own
-// Swarm Teams section. Hidden entirely while no runs exist.
+// Swarm Teams section. Hidden entirely while nothing is running and no run
+// finished within the last subAgentSidebarLinger.
 func (m Model) renderSidebarSubAgentSection() string {
-	if len(m.subAgentSnaps) == 0 {
+	snaps := m.visibleSubAgentSnaps(time.Now())
+	if len(snaps) == 0 {
 		return ""
 	}
 	width := max(12, m.sidebarWidth()-4)
 	active := 0
-	for _, sa := range m.subAgentSnaps {
-		if sa.Status == subagent.StatusRunning || sa.Status == subagent.StatusPending {
+	for _, sa := range snaps {
+		if !isTerminalSubAgentStatus(sa.Status) {
 			active++
 		}
 	}
-	title := fmt.Sprintf("Sub-agents (%d)", len(m.subAgentSnaps))
+	title := fmt.Sprintf("Sub-agents (%d)", len(snaps))
 	if active > 0 {
-		title = fmt.Sprintf("Sub-agents (%d active, %d total)", active, len(m.subAgentSnaps))
+		title = fmt.Sprintf("Sub-agents (%d active, %d total)", active, len(snaps))
 	}
 	rows := []string{m.renderSidebarSectionTitle(title)}
-	visible := m.subAgentSnaps
+	visible := snaps
 	if len(visible) > maxSidebarSubAgents {
 		visible = visible[:maxSidebarSubAgents]
 	}
 	for _, sa := range visible {
 		rows = append(rows, subAgentSidebarRows(sa, width)...)
 	}
-	if hidden := len(m.subAgentSnaps) - len(visible); hidden > 0 {
+	if hidden := len(snaps) - len(visible); hidden > 0 {
 		rows = append(rows, util.Truncate(fmt.Sprintf("  … +%d more", hidden), width))
 	}
 	return strings.Join(rows, "\n")

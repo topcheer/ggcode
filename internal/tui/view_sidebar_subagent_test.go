@@ -14,6 +14,14 @@ func snap(id, name string, st subagent.Status, created time.Time) subagent.Snaps
 	return subagent.Snapshot{ID: id, Name: name, Status: st, CreatedAt: created}
 }
 
+// finished returns a terminal snapshot that ended `ago` before now.
+func finished(id, name string, st subagent.Status, ago time.Duration) subagent.Snapshot {
+	now := time.Now()
+	s := snap(id, name, st, now.Add(-ago-time.Minute))
+	s.EndedAt = now.Add(-ago)
+	return s
+}
+
 func TestRenderSidebarSubAgentSection_Empty(t *testing.T) {
 	m := Model{}
 	if got := m.renderSidebarSubAgentSection(); got != "" {
@@ -24,11 +32,14 @@ func TestRenderSidebarSubAgentSection_Empty(t *testing.T) {
 func TestRenderSidebarSubAgentSection_ShowsStatusAndCurrentTool(t *testing.T) {
 	now := time.Now()
 	m := Model{subAgentSnaps: []subagent.Snapshot{
-		snap("sa-1", "reviewer", subagent.StatusCompleted, now.Add(-2*time.Minute)),
+		finished("sa-1", "reviewer", subagent.StatusCompleted, 2*time.Second),
 		snap("sa-2", "worker", subagent.StatusRunning, now.Add(-time.Minute)),
 	}}
 	// Same sort the refresh applies: live first, then terminal newest-first.
 	sortSubAgentSnapsForSidebar(m.subAgentSnaps)
+	if m.subAgentSnaps[0].Status != subagent.StatusRunning {
+		t.Fatalf("expected the live run first after sort, got %s", m.subAgentSnaps[0].Status)
+	}
 
 	out := m.renderSidebarSubAgentSection()
 	for _, want := range []string{"Sub-agents (1 active, 2 total)", "worker", "running", "reviewer", "done"} {
@@ -36,13 +47,7 @@ func TestRenderSidebarSubAgentSection_ShowsStatusAndCurrentTool(t *testing.T) {
 			t.Errorf("section should contain %q; got:\n%s", want, out)
 		}
 	}
-	if strings.Index(out, "worker") > strings.Index(out, "reviewer") {
-		t.Errorf("live run must be listed before a finished one; got:\n%s", out)
-	}
 
-	if m.subAgentSnaps[0].Status != subagent.StatusRunning {
-		t.Fatalf("expected the live run first after sort, got %s", m.subAgentSnaps[0].Status)
-	}
 	m.subAgentSnaps[0].CurrentTool = "read_file"
 	out = m.renderSidebarSubAgentSection()
 	if !strings.Contains(out, "read_file") {
@@ -52,7 +57,7 @@ func TestRenderSidebarSubAgentSection_ShowsStatusAndCurrentTool(t *testing.T) {
 
 func TestRenderSidebarSubAgentSection_FailureShowsError(t *testing.T) {
 	m := Model{subAgentSnaps: []subagent.Snapshot{
-		snap("sa-3", "worker", subagent.StatusFailed, time.Now()),
+		finished("sa-3", "worker", subagent.StatusFailed, time.Second),
 	}}
 	m.subAgentSnaps[0].Error = "context deadline exceeded"
 	out := m.renderSidebarSubAgentSection()
@@ -63,6 +68,30 @@ func TestRenderSidebarSubAgentSection_FailureShowsError(t *testing.T) {
 	}
 	if strings.Contains(out, "active") {
 		t.Errorf("no active count when nothing is live; got:\n%s", out)
+	}
+}
+
+// The section exists to show that work is happening: finished rows linger
+// for subAgentSidebarLinger so the user sees the run complete, then vanish;
+// with nothing running the whole section disappears.
+func TestRenderSidebarSubAgentSection_FinishedRowsLingerThenVanish(t *testing.T) {
+	m := Model{subAgentSnaps: []subagent.Snapshot{
+		finished("sa-old", "old", subagent.StatusCompleted, subAgentSidebarLinger+5*time.Second),
+		finished("sa-new", "fresh", subagent.StatusFailed, 2*time.Second),
+	}}
+	out := m.renderSidebarSubAgentSection()
+	if strings.Contains(out, "old") {
+		t.Errorf("row past the linger window must be hidden; got:\n%s", out)
+	}
+	if !strings.Contains(out, "fresh") {
+		t.Errorf("row inside the linger window must stay visible; got:\n%s", out)
+	}
+
+	m.subAgentSnaps = []subagent.Snapshot{
+		finished("sa-old", "old", subagent.StatusCancelled, subAgentSidebarLinger+time.Second),
+	}
+	if out := m.renderSidebarSubAgentSection(); out != "" {
+		t.Errorf("only expired rows: the whole section must hide; got:\n%s", out)
 	}
 }
 
@@ -77,6 +106,37 @@ func TestRenderSidebarSubAgentSection_CapsRows(t *testing.T) {
 	}
 	if !strings.Contains(out, "+3 more") {
 		t.Errorf("overflow must be summarized; got:\n%s", out)
+	}
+}
+
+func TestSubAgentSidebarExpire_DropsExpiredAndRearms(t *testing.T) {
+	m := Model{subAgentSnaps: []subagent.Snapshot{
+		finished("sa-old", "old", subagent.StatusCompleted, subAgentSidebarLinger+time.Second),
+		snap("sa-live", "live", subagent.StatusRunning, time.Now()),
+		finished("sa-new", "new", subagent.StatusCompleted, time.Second),
+	}}
+
+	// A freshly finished row arms a one-shot tick for when it expires.
+	if m.subAgentSidebarExpireCmd() == nil {
+		t.Fatal("pending finished row must arm an expire tick")
+	}
+
+	m, cmd := m.handleSubAgentSidebarExpireMsg(subAgentSidebarExpireMsg{})
+	ids := make([]string, 0, len(m.subAgentSnaps))
+	for _, sa := range m.subAgentSnaps {
+		ids = append(ids, sa.ID)
+	}
+	if strings.Join(ids, ",") != "sa-live,sa-new" {
+		t.Fatalf("only the expired row must be dropped; kept %v", ids)
+	}
+	if cmd == nil {
+		t.Error("another finished row is still inside its window: must re-arm")
+	}
+
+	// Nothing pending -> no tick.
+	m.subAgentSnaps = m.subAgentSnaps[:1] // live only
+	if m.subAgentSidebarExpireCmd() != nil {
+		t.Error("no finished rows pending: expire cmd must be nil")
 	}
 }
 

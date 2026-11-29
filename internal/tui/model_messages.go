@@ -267,6 +267,10 @@ type updateCheckTickMsg struct{}
 
 type gitBranchTickMsg struct{}
 
+// subAgentSidebarExpireMsg fires when the oldest finished sub-agent row in
+// the sidebar has lingered past subAgentSidebarLinger and must be dropped.
+type subAgentSidebarExpireMsg struct{}
+
 type imPanelRefreshMsg struct{}
 
 type webchatUserMsg struct {

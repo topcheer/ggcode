@@ -147,7 +147,13 @@ func init() {
 	regUpdatePlain(func(m Model, msg DiffConfirmMsg) (tea.Model, tea.Cmd) { return m.handleDiffConfirmMsg(msg) })
 	regUpdatePlain(func(m Model, msg AskUserMsg) (tea.Model, tea.Cmd) { return m.handleAskUserMsg(msg) })
 	regUpdatePlain(func(m Model, msg inputBellMsg) (tea.Model, tea.Cmd) { return m.handleInputBellMsg(msg) })
-	regUpdatePlain(func(m Model, msg subAgentUpdateMsg) (tea.Model, tea.Cmd) { return m.handleSubAgentUpdateMsg(msg) })
+	regUpdatePlain(func(m Model, msg subAgentUpdateMsg) (tea.Model, tea.Cmd) {
+		nm, cmd := m.handleSubAgentUpdateMsg(msg)
+		return nm, combineCmds(cmd, nm.subAgentSidebarExpireCmd())
+	})
+	regUpdatePlain(func(m Model, msg subAgentSidebarExpireMsg) (tea.Model, tea.Cmd) {
+		return m.handleSubAgentSidebarExpireMsg(msg)
+	})
 	regUpdatePlain(func(m Model, msg subAgentSystemMsg) (tea.Model, tea.Cmd) { return m.handleSubAgentSystemMsg(msg) })
 	regUpdatePlain(func(m Model, msg subAgentTunnelStreamTextMsg) (tea.Model, tea.Cmd) {
 		return m.handleSubAgentTunnelStreamTextMsg(msg)
@@ -163,7 +169,10 @@ func init() {
 	})
 	regUpdatePlain(func(m Model, msg swarmTunnelEventMsg) (tea.Model, tea.Cmd) { return m.handleSwarmTunnelEventMsg(msg) })
 	regUpdatePlain(func(m Model, msg systemNotifyMsg) (tea.Model, tea.Cmd) { return m.handleSystemNotifyMsg(msg) })
-	regUpdatePlain(func(m Model, msg subAgentDoneMsg) (tea.Model, tea.Cmd) { return m.handleSubAgentDoneMsg(msg) })
+	regUpdatePlain(func(m Model, msg subAgentDoneMsg) (tea.Model, tea.Cmd) {
+		nm, cmd := m.handleSubAgentDoneMsg(msg)
+		return nm, combineCmds(cmd, nm.subAgentSidebarExpireCmd())
+	})
 	regUpdatePlain(func(m Model, msg subAgentsCancelDoneMsg) (tea.Model, tea.Cmd) {
 		debug.Log("cancel", "subAgentsCancelDoneMsg received: clearing subAgentsCanceling=false")
 		m.subAgentsCanceling = false
