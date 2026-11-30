@@ -440,7 +440,7 @@ Use this checklist for every real release:
     - `Mobile Release` (verify → build & deploy Android / iOS; runs on every `v*` tag)
     - `Deploy Mac App Store` (GGCode Desktop: build, sign, upload, submit for review - see §4.1)
     - `docker-release` (container images)
-    - `store-submission` (Microsoft Store)
+    - `store-submission` (Microsoft Store). If the previous version's submission is still in Store certification, the run **defers** (exit 0 with a notice: "Windows publish for <version> deferred - re-dispatch store-submission after it publishes") instead of failing; once that submission publishes, run the workflow's `workflow_dispatch` from `main` with the four-part package version. Never delete a committed Store submission to make room - that skips a Store version irreversibly (`-DeletePendingSubmission` is the explicit opt-in; v1.3.300 postmortem)
     - on `main`: `CI` (build → vet → test) and `CodeQL` (security scan)
 13. If any workflow fails:
     - `gh run view <run-id> --log-failed` to identify root cause

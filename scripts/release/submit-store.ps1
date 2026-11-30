@@ -6,7 +6,11 @@ param(
   [Parameter(Mandatory=$true)][string]$ProductId,
   [string]$PackageDir,
   [string]$ReleaseNotes = "",
-  [string]$ResumeSubmissionId = ""
+  [string]$ResumeSubmissionId = "",
+  # Explicit opt-in only: delete a pending submission that is already committed to Store
+  # certification (empty fileUploadUrl) and create a fresh one. Skipping a Store version is
+  # irreversible, so this never happens automatically (v1.3.300 store-submission postmortem).
+  [switch]$DeletePendingSubmission
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +19,8 @@ $api = "https://manage.devcenter.microsoft.com"
 if (-not $PackageDir) { $PackageDir = (Get-Location).Path }
 $msixFiles = Get-ChildItem (Join-Path $PackageDir "*.msix") -ErrorAction SilentlyContinue
 if (-not $msixFiles -or $msixFiles.Count -eq 0) { throw "no .msix files found in $PackageDir" }
+# Package version (four-part) from the first msix file name: <Name>_<version>_<arch>.msix
+$pkgVersion = if ($msixFiles[0].Name -match '_(\d+\.\d+\.\d+\.\d+)_') { $Matches[1] } else { "<unknown>" }
 
 $tokenResp = Invoke-RestMethod -Method Post -Uri "https://login.microsoftonline.com/$TenantId/oauth2/v2.0/token" -Body @{
   grant_type = "client_credentials"; client_id = $ClientId
@@ -64,6 +70,35 @@ if ($ResumeSubmissionId) {
   }
   $subId = $sub.id
   Write-Host "submission created: $subId (state=$($sub.status))"
+}
+
+# A pending / in-flight submission whose fileUploadUrl is empty has already been committed to
+# Store certification: the SAS upload URL is consumed on commit, and the Ingestion API rejects
+# creating a second submission while one is pending. Resuming it would fail at the upload with
+# "Cannot validate argument on parameter 'Uri'" (v1.3.300 run 46333670014). Defer this version's
+# Windows publish instead of failing the whole release; deleting a committed submission - which
+# skips a Store version irreversibly - only happens on explicit request (-DeletePendingSubmission).
+if (-not $sub.fileUploadUrl) {
+  $since = if ($sub.creationDate) { $sub.creationDate } else { "<unknown>" }
+  if ($DeletePendingSubmission) {
+    Write-Host "submission $subId (created $since) is committed to Store certification; deleting it (-DeletePendingSubmission) and creating a new one"
+    $null = Invoke-RestMethod -Method Delete -Headers $hdr -Uri "$api/v1.0/my/applications/$ProductId/submissions/$subId"
+    try {
+      $sub = Invoke-RestMethod -Method Post -Headers $hdr -Uri "$api/v1.0/my/applications/$ProductId/submissions" -ContentType "application/json"
+    } catch {
+      Write-Host "create-submission failed after delete; app JSON for diagnosis:"
+      $app | ConvertTo-Json -Depth 8 | Write-Host
+      throw
+    }
+    $subId = $sub.id
+    Write-Host "submission created: $subId (state=$($sub.status))"
+  } elseif ($ResumeSubmissionId) {
+    throw "submission $subId (created $since) is already committed to Store certification and has no upload URL; nothing to resume"
+  } else {
+    Write-Host "submission $subId already committed to Store certification since $since (status=$($sub.status)); Windows publish for $pkgVersion deferred - re-dispatch store-submission after it publishes"
+    Write-Host "::notice title=Windows publish deferred::$pkgVersion - Store submission $subId ($since) is still in certification; re-dispatch store-submission later"
+    exit 0
+  }
 }
 
 $zipPath = Join-Path $env:TEMP "store-sub-$subId.zip"
