@@ -58,6 +58,7 @@ The loop monitors its own trajectory and injects guidance when patterns look pat
 | Scope drift | `scope_drift.go` | Semantic scope creep detection via file-diversity tracking |
 | Empty search spiral | `empty_search.go` | Detects futile search patterns and injects alternative strategies |
 | Recurring error | `recurring_error.go` | Recurring build/test error fingerprint detection across edit cycles |
+| Empty-turn guard | `chat_response_processing.go` | A turn that produced nothing visible (no text, no tool call, no non-thinking block) is retried with an explicit nudge - 3 in a row abort the run with a visible error. "Empty" is deliberately not tied to `OutputTokens == 0`: reasoning models bill their thinking as output tokens, and a reasoning-only turn (1.1K chars of thought, then `finish_reason=stop` with empty content) used to slip past the guard and end the run silently right after a tool result (2026-11-30). Truncated empty turns keep the truncation continuation; policy-blocked ones stay fatal. |
 | Unread edit guard | `unread_edit.go` | Warns when editing files that haven't been read first |
 | Edit fail recovery | `edit_fail_recovery.go` | Consecutive edit failure recovery guidance |
 | Todo staleness | `todo_staleness.go` | Mid-run stale todo detection (plan abandonment awareness) |

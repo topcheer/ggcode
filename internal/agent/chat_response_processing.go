@@ -37,8 +37,21 @@ type loopState struct {
 // RunStreamWithContent (#5543 knife-2); continue/return map to returned
 // chatTurnAction signals, runStats capture goes through st.
 func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatResponse, textBuf string, toolCalls []provider.ToolCallDelta, truncated bool, policyBlocked bool, reasoningChars int, onEvent func(provider.StreamEvent), iter int, runStats *RunStats, userPromptForStats string, st *loopState) (chatTurnAction, error) {
-	if resp.Usage.OutputTokens == 0 && len(toolCalls) == 0 &&
-		strings.TrimSpace(textBuf) == "" && !hasNonThinkingContent(resp.Message.Content) {
+	// "Empty" means the model produced nothing the user can see or act on:
+	// no text, no tool calls, no non-thinking blocks. It must NOT be tied to
+	// OutputTokens == 0. Reasoning models bill their thinking as output
+	// tokens, so a reasoning-only turn (thought for 1,124 chars, then stopped
+	// with an empty content array) carried a non-zero OutputTokens, slipped
+	// past the old guard, fell through every gate below and ended the run
+	// silently right after a tool result - the user saw the tool output and
+	// then "Finished", and had to type "继续" (GGAiAce session 2026-11-30
+	// 17:48:05). A truncated reasoning-only turn keeps the truncation
+	// continuation path below (it re-feeds the thinking and continues); a
+	// policy-blocked one still takes the fatal safety-filter branch inside.
+	nothingVisible := len(toolCalls) == 0 && strings.TrimSpace(textBuf) == "" &&
+		!hasNonThinkingContent(resp.Message.Content)
+	if nothingVisible && (!truncated || policyBlocked) {
+		reasoningOnly := resp.Usage.OutputTokens > 0 || reasoningChars > 0
 
 		if policyBlocked {
 			debug.Log("agent", "Iteration %d: response fully blocked by provider policy, not retrying", iter+1)
@@ -53,8 +66,16 @@ func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatRes
 			return chatTurnFatal, fmt.Errorf("agent: response blocked by provider safety filter (task did not complete)")
 		}
 		st.consecutiveEmptyResponses++
-		debug.Log("agent", "Iteration %d: empty response detected (consecutive=%d, input_tokens=%d)",
-			iter+1, st.consecutiveEmptyResponses, resp.Usage.InputTokens)
+		debug.Log("agent", "Iteration %d: empty response detected (consecutive=%d, input_tokens=%d, output_tokens=%d, reasoning_chars=%d, reasoning_only=%v)",
+			iter+1, st.consecutiveEmptyResponses, resp.Usage.InputTokens, resp.Usage.OutputTokens, reasoningChars, reasoningOnly)
+		if st.consecutiveEmptyResponses < 3 {
+			n := st.consecutiveEmptyResponses
+			note := fmt.Sprintf("[The model returned no visible answer or tool call - retrying (%d/3)] ", n)
+			if reasoningOnly {
+				note = fmt.Sprintf("[The model produced only internal reasoning and no answer or tool call - retrying (%d/3)] ", n)
+			}
+			onEvent(provider.StreamEvent{Type: provider.StreamEventSystem, Text: note})
+		}
 		if st.consecutiveEmptyResponses >= 3 {
 			debug.Log("agent", "too many consecutive empty responses (%d), aborting", st.consecutiveEmptyResponses)
 
@@ -65,11 +86,16 @@ func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatRes
 			return chatTurnFatal, fmt.Errorf("agent: aborted after %d consecutive empty responses", st.consecutiveEmptyResponses)
 		}
 
+		nudge := "The previous response was empty. Please try again."
+		if reasoningOnly {
+			nudge = "The previous response was empty: it contained only internal reasoning and no answer text or tool call. " +
+				"Continue the task - either call a tool or write your response text."
+		}
 		a.contextManager.Add(provider.Message{
 			Role: "user",
 			Content: []provider.ContentBlock{{
 				Type: "text",
-				Text: "The previous response was empty. Please try again.",
+				Text: nudge,
 			}},
 		})
 		return chatTurnContinue, nil
