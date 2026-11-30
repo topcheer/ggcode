@@ -124,10 +124,13 @@ func TestSandboxAllowlist_DescriptionMatchesAllowlist(t *testing.T) {
 			t.Errorf("description does not mention allowlisted tool %q", name)
 		}
 	}
-	for _, stale := range []string{"sleep", "config", "intention", "edit_file", "run_command", "browser"} {
+	for _, stale := range []string{"sleep", "config", "intention", "edit_file", "start_command", "browser"} {
 		if readOnlyToolNames[stale] {
 			t.Errorf("%q must not be callable in the sandbox", stale)
 		}
+	}
+	if !strings.Contains(desc, "shell: run_command") {
+		t.Error("description must list run_command as the sandbox shell tool")
 	}
 	if !strings.Contains(desc, "tools.names()") {
 		t.Error("description must point the model at tools.names()")

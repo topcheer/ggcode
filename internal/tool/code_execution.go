@@ -17,10 +17,10 @@ import (
 	"github.com/topcheer/ggcode/internal/util"
 )
 
-// sandboxToolGroups is the single source of truth for which built-in tools the
-// code_execution sandbox may call: it builds readOnlyToolNames (also the step
-// allowlist of define_tool / macro) AND the "Available tools" section of the
-// tool description, so the two can never drift apart again.
+// sandboxToolGroups is the single source of truth for which built-in read-only
+// tools the code_execution sandbox may call: it builds readOnlyToolNames (also
+// the step allowlist of define_tool / macro) AND the "Available tools" section
+// of the tool description, so the two can never drift apart again.
 //
 // Membership rule: a tool belongs here only if EVERY one of its actions is
 // read-only. Action-based tools whose write actions share the name with their
@@ -57,6 +57,63 @@ var sandboxToolGroups = []struct {
 
 var readOnlyToolNames = buildReadOnlyToolNames()
 
+// sandboxShellTools are callable inside code_execution on their own terms:
+// they are NOT read-only, so they are deliberately kept out of
+// readOnlyToolNames - that set also gates define_tool / macro steps, whose
+// replay must stay side-effect free. Owner decision 2026-11-30: the model is
+// reliable enough to batch shell commands with reads (e.g. "git log, then
+// build, then test" in one run) instead of paying a round trip per command.
+const sandboxShellTool = "run_command"
+
+// maxShellCallsPerRun bounds shell commands per sandbox run: a buggy JS
+// retry loop must not turn the 30 s budget into dozens of spawned processes.
+const maxShellCallsPerRun = 20
+
+// sandboxShellTimeoutSec clamps run_command's own timeout below the 30 s run
+// budget. run_command's JobManager path detaches the command context from the
+// caller, so an unclamped command would outlive the sandbox that started it.
+const sandboxShellTimeoutSec = 25
+
+func sandboxCallableNames() []string {
+	set := make(map[string]bool, len(readOnlyToolNames)+1)
+	for n := range readOnlyToolNames {
+		set[n] = true
+	}
+	set[sandboxShellTool] = true
+	names := make([]string, 0, len(set))
+	for n := range set {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func sandboxCallable(name string) bool {
+	return readOnlyToolNames[name] || name == sandboxShellTool
+}
+
+// sandboxInputAdjust rewrites a tool's arguments on the way in. Only
+// run_command needs it today (timeout clamp).
+var sandboxInputAdjust = map[string]func(json.RawMessage) json.RawMessage{
+	sandboxShellTool: clampRunCommandTimeout,
+}
+
+func clampRunCommandTimeout(input json.RawMessage) json.RawMessage {
+	var args map[string]any
+	if err := json.Unmarshal(input, &args); err != nil || args == nil {
+		return input
+	}
+	if t, ok := args["timeout"].(float64); ok && t > 0 && t <= sandboxShellTimeoutSec {
+		return input
+	}
+	args["timeout"] = sandboxShellTimeoutSec
+	b, err := json.Marshal(args)
+	if err != nil {
+		return input
+	}
+	return b
+}
+
 func buildReadOnlyToolNames() map[string]bool {
 	m := make(map[string]bool)
 	for _, g := range sandboxToolGroups {
@@ -68,15 +125,11 @@ func buildReadOnlyToolNames() map[string]bool {
 }
 
 // SandboxToolNames returns the built-in tools callable inside code_execution
-// (sorted). Tests and the self-check use it to assert the list against a real
-// registry; the model gets it at runtime through tools.names().
+// (sorted): the read-only allowlist plus the shell tool. Tests and the
+// self-check use it to assert the list against a real registry; the model gets
+// it at runtime through tools.names().
 func SandboxToolNames() []string {
-	names := make([]string, 0, len(readOnlyToolNames))
-	for n := range readOnlyToolNames {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
+	return sandboxCallableNames()
 }
 
 // sandboxNoMemberPattern matches goja's error for `tools.X` when X was never
@@ -143,7 +196,7 @@ func (CodeExecution) Name() string { return "code_execution" }
 
 func (CodeExecution) Description() string {
 	var b strings.Builder
-	b.WriteString(`Execute JavaScript code in a sandbox to batch-call read-only tools, reducing context usage for multi-step analysis.
+	b.WriteString(`Execute JavaScript code in a sandbox to batch-call tools, reducing context usage for multi-step analysis.
 
 Available tools (call via await tools.NAME(args)), generated from the sandbox allowlist:
 `)
@@ -154,9 +207,12 @@ Available tools (call via await tools.NAME(args)), generated from the sandbox al
 		b.WriteString(strings.Join(g.names, ", "))
 		b.WriteString("\n")
 	}
+	b.WriteString("  shell: " + sandboxShellTool + "\n")
 	b.WriteString(`
 Discover at runtime: JSON.parse(await tools.names()) -> sorted names; await tools.describe('grep') -> {name, description, parameters}.
 A tool missing from the list rejects with "not callable inside code_execution" (also inside try/catch) - call it as a direct tool call after the run.
+
+Shell commands inside a run: ` + "`await tools.run_command({command, description, timeout?})`" + ` executes a shell command (builds, tests, git, probes) and resolves to its output, so a read -> command -> read sequence costs one round trip. Its timeout is clamped to ` + fmt.Sprintf("%d", sandboxShellTimeoutSec) + ` s because it shares the 30 s run budget, and at most ` + fmt.Sprintf("%d", maxShellCallsPerRun) + ` commands run per code_execution; anything longer-running (dev servers, watchers, big builds) goes through a direct start_command call after the run.
 
 MCP tools: tools from read_only MCP servers are bridged into this sandbox:
   await tools['mcp__server__tool']({...})
@@ -172,7 +228,7 @@ Example:
   const r = await tools.grep({pattern: "TODO", path: "/workspace"});
   console.log(r.split("\\n").length + " matches");
 
-Rules: Only read-only tools (MCP tools only from read_only servers). Execution timeout: 30 seconds (tools that wait, e.g. wait_command, share that budget).`)
+Rules: read-only tools plus run_command (MCP tools only from read_only servers). Execution timeout: 30 seconds (tools that wait, e.g. wait_command, share that budget).`)
 	return b.String()
 }
 
@@ -341,6 +397,9 @@ func (c CodeExecution) runCode(ctx context.Context, code string) (*execResult, e
 			} else {
 				inputJSON = json.RawMessage(`{}`)
 			}
+			if adjust := sandboxInputAdjust[name]; adjust != nil {
+				inputJSON = adjust(inputJSON)
+			}
 
 			type toolOutcome struct {
 				result Result
@@ -385,13 +444,26 @@ func (c CodeExecution) runCode(ctx context.Context, code string) (*execResult, e
 		})
 	}
 
+	shellCalls := 0
 	var callableNames []string
-	for toolName := range readOnlyToolNames {
+	for _, toolName := range sandboxCallableNames() {
 		t, ok := c.Registry.Get(toolName)
 		if !ok {
 			continue
 		}
-		injectSandboxTool(toolName, t, nil)
+		var preCall func() error
+		if toolName == sandboxShellTool {
+			preCall = func() error {
+				toolCallsMu.Lock()
+				defer toolCallsMu.Unlock()
+				if shellCalls >= maxShellCallsPerRun {
+					return fmt.Errorf("shell command budget exceeded: at most %d run_command calls per code_execution run", maxShellCallsPerRun)
+				}
+				shellCalls++
+				return nil
+			}
+		}
+		injectSandboxTool(toolName, t, preCall)
 		callableNames = append(callableNames, toolName)
 	}
 	sort.Strings(callableNames)
@@ -412,7 +484,7 @@ func (c CodeExecution) runCode(ctx context.Context, code string) (*execResult, e
 			name = call.Arguments[0].ToString().String()
 		}
 		t, ok := c.Registry.Get(name)
-		if !ok || !readOnlyToolNames[name] {
+		if !ok || !sandboxCallable(name) {
 			return rejectPromise(vm, fmt.Errorf("%s is not callable inside code_execution (see tools.names())", name))
 		}
 		type toolDesc struct {
