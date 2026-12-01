@@ -313,6 +313,15 @@ time. If you really want a reminder that far ahead, spell out the full date
 (month and day) in the schedule. Recurring jobs (daily/weekly/...) are not
 affected by this limit.
 
+A one-shot whose explicit day and month already passed **this year** is
+rejected outright ("the specified date/time is in the past"), because cron
+semantics would roll it to the same date next year and `far: true` does not
+bypass that. The one exception is a next-year fire that is itself within the
+90-day horizon: writing `0 0 1 1 *` (January 1) on December 1 is a fire 31
+days out, not a stale date. Before 2026-12-01 that case was rejected too
+(every January expression written in December), which broke the cron
+regression test and main CI on the first of the month.
+
 To create a genuinely far-future one-shot on purpose, pass `far: true` at the tool layer (or `Scheduler.CreateAcknowledgedFar` in Go): the job is created and a WARNING is logged, so the far fire stays visible in diagnostics.
 
 

@@ -345,6 +345,17 @@ func oneShotPastDateRejection(expr string, now time.Time) (string, bool) {
 	if !found || latest.After(now) {
 		return "", false
 	}
+	// The this-year candidate has passed. That is only a stale date if the
+	// schedule would silently roll ~1 year forward: check the same
+	// explicit date in the NEXT year too. Within the far-future horizon it
+	// is a legitimate upcoming fire - e.g. "0 0 1 1 *" (Jan 1) written on
+	// Dec 1 fires in 31 days. Before this, the check looked at this year
+	// only and rejected every January expression from December on
+	// (2026-12-01: it broke CI and the #5673 regression test).
+	nextYearLatest := time.Date(now.Year()+1, latest.Month(), latest.Day(), latest.Hour(), latest.Minute(), 0, 0, now.Location())
+	if days := int(nextYearLatest.Sub(now).Hours() / 24); days <= oneShotFarFutureDays {
+		return "", false
+	}
 	daysAgo := int(now.Sub(latest).Hours() / 24)
 	when := "earlier today"
 	if daysAgo > 0 {
