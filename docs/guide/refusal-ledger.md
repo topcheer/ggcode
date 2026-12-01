@@ -64,8 +64,13 @@ agent: (edit_file on internal/auth/core.go) → hard error:
 
 you:  ok, you can modify internal/auth/core.go now   → released
 you:  /refusals                                        → list entries
+you:  /refusals forget 3                               → remove entry #3 only
 you:  /refusals clear                                  → wipe all
 ```
+
+### The ledger file is user-controlled
+
+`.ggcode/refusals.json` is never writable through agent tools. Any write-class call that targets it - `write_file` / `edit_file` / `file_ops`, or a non-read-only shell command naming the file (including `refusals.json.tmp`) - is blocked with "the ledger is user-controlled", **even when no recorded refusal matches the call**. Before 2026-12-01 the file was protected only incidentally (when some excerpt anchor happened to appear in the command text), so an agent could `write_file` `{"entries":[]}` and lift every refusal in it. Reading the file (`cat`, `grep`) stays allowed. Wrong entries are removed by the user with `/refusals forget <n>` - the surgical path for a poisoned entry (e.g. one recorded from cron-prompt text before the entry-point fix) without clearing the real ones.
 
 ## Relation to existing mechanisms
 

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1436,12 +1437,38 @@ func (m *Model) handleGoalCommand(parts []string) tea.Cmd {
 }
 
 func (m *Model) handleRefusalsCommand(parts []string) tea.Cmd {
-	if len(parts) > 1 && strings.ToLower(parts[1]) == "clear" {
-		if m.agent != nil {
-			m.agent.ClearRefusals()
+	if len(parts) > 1 {
+		switch strings.ToLower(parts[1]) {
+		case "clear":
+			if m.agent != nil {
+				m.agent.ClearRefusals()
+			}
+			m.chatWriteSystem(nextSystemID(), "Refusal ledger cleared.")
+			return nil
+		case "forget", "remove", "delete", "rm":
+			// Single-entry removal (user-only path): the tool gate blocks
+			// any agent write to the ledger file, so this is the surgical
+			// way to drop one wrong entry without clearing the real ones.
+			if m.agent == nil {
+				m.chatWriteSystem(nextSystemID(), "No agent session yet.")
+				return nil
+			}
+			if len(parts) < 3 {
+				m.chatWriteSystem(nextSystemID(), "Usage: /refusals forget <n>  (n = index from /refusals)")
+				return nil
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(parts[2]))
+			if err != nil {
+				m.chatWriteSystem(nextSystemID(), "Usage: /refusals forget <n>  (n must be a number from /refusals)")
+				return nil
+			}
+			if ex := m.agent.ForgetRefusal(n); ex != "" {
+				m.chatWriteSystem(nextSystemID(), fmt.Sprintf("Forgot refusal #%d: %q", n, ex))
+			} else {
+				m.chatWriteSystem(nextSystemID(), fmt.Sprintf("No refusal #%d - run /refusals to list entries.", n))
+			}
+			return nil
 		}
-		m.chatWriteSystem(nextSystemID(), "Refusal ledger cleared.")
-		return nil
 	}
 	if m.agent == nil {
 		m.chatWriteSystem(nextSystemID(), "No agent session yet.")

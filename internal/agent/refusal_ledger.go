@@ -664,9 +664,47 @@ func refusalDomainAllows(anchor, carriers string, callDomains map[string]bool) b
 	return callDomains[domain]
 }
 
+// refusalLedgerFilePattern matches any reference to the ledger file in tool
+// arguments, including the atomic-write temp name (refusals.json.tmp).
+var refusalLedgerFilePattern = regexp.MustCompile(`(?i)refusals\.json`)
+
+// targetsRefusalLedger reports whether a write-class call would modify the
+// ledger file itself. The ledger is user-controlled: an agent that can
+// rewrite it can lift every refusal in it, so the protection is explicit
+// instead of incidental (2026-12-01: it was only ever blocked when some
+// excerpt anchor happened to appear in the command text). Read-only shell
+// commands that merely print the file stay allowed.
+func targetsRefusalLedger(tool, args string) bool {
+	if tool == "run_command" || tool == "start_command" {
+		var rc struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal([]byte(args), &rc) != nil || rc.Command == "" {
+			return false
+		}
+		if refusalReadOnlyCmdPattern.MatchString(rc.Command) && !refusalCmdWriteEvidence.MatchString(rc.Command) {
+			return false
+		}
+		return refusalLedgerFilePattern.MatchString(rc.Command)
+	}
+	var root any
+	if err := json.Unmarshal([]byte(args), &root); err != nil {
+		return false
+	}
+	var b strings.Builder
+	collectPathValues(root, &b)
+	return refusalLedgerFilePattern.MatchString(b.String())
+}
+
 func (l *refusalLedger) checkBlocked(tool string, args string) string {
 	if l == nil || !refusalWriteTools[tool] {
 		return ""
+	}
+	if targetsRefusalLedger(tool, args) {
+		return "blocked: .ggcode/refusals.json is the persisted user-refusal ledger and is user-controlled - " +
+			"an agent edit here would lift the user's refusals. Only the user can change it: " +
+			"/refusals lists entries, /refusals forget <n> removes one, /refusals clear wipes all. " +
+			"Ask the user if a recorded refusal looks wrong."
 	}
 	lower := strings.ToLower(refusalMatchDomain(tool, args))
 
@@ -716,7 +754,8 @@ func (l *refusalLedger) checkBlocked(tool string, args string) string {
 				"blocked by persisted user refusal (%s): \"%s\". "+
 					"The user refused this action and that refusal is enforced across runs. "+
 					"Do not attempt it again unless the user explicitly lifts the refusal; "+
-					"ask them to confirm (they can also run /refusals clear).",
+					"ask them to confirm (they can also run /refusals to list entries, "+
+					"/refusals forget <n> to remove one, /refusals clear to wipe all).",
 				age, e.Excerpt)
 		}
 	}
@@ -793,6 +832,22 @@ func (l *refusalLedger) clear() {
 	l.saveLocked()
 }
 
+// forget removes the 1-based entry as listed by RefusalSummary and returns
+// its excerpt ("" when the index is out of range). User-only path (/refusals
+// forget <n>) - the tool gate never reaches this.
+func (l *refusalLedger) forget(index int) string {
+	if l == nil || index < 1 || index > len(l.data.Entries) {
+		return ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := index - 1
+	ex := l.data.Entries[i].Excerpt
+	l.data.Entries = append(l.data.Entries[:i], l.data.Entries[i+1:]...)
+	l.saveLocked()
+	return ex
+}
+
 func excerptLooksDiscussed(ex string) bool {
 	if strings.Contains(ex, "`") || strings.Contains(ex, "\"") {
 		return true
@@ -829,6 +884,9 @@ func (a *Agent) ReleaseMatchingRefusals(text string) int {
 
 func (a *Agent) ClearRefusals() { a.refusalLedger.clear() }
 
+// ForgetRefusal removes one persisted refusal by its /refusals index.
+func (a *Agent) ForgetRefusal(index int) string { return a.refusalLedger.forget(index) }
+
 func (a *Agent) RefusalSummary() string {
 	a.refusalLedger.mu.Lock()
 	defer a.refusalLedger.mu.Unlock()
@@ -848,6 +906,6 @@ func (a *Agent) RefusalSummary() string {
 		}
 		fmt.Fprintf(&sb, "  %d. [%s%s, %s] \"%s\"\n", i+1, e.Source, mark, refusalAgeWords(now-e.Ts), e.Excerpt)
 	}
-	sb.WriteString("Lift one by saying e.g. \"ok, you can modify X now\"; wipe all with /refusals clear.")
+	sb.WriteString("Remove one by index: /refusals forget <n>; lift one by saying e.g. \"ok, you can modify X now\"; wipe all with /refusals clear.")
 	return sb.String()
 }
