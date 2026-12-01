@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -80,6 +81,9 @@ type MemoryCurator struct {
 	sweepQueued []memory.ChangeEvent
 	sweepDone   bool
 	sweepPrimed bool // false until the first chunk is ever collected
+	// sweepRelease releases the pass-level per-store slot claims taken
+	// when the pass was primed (nil when nothing is held).
+	sweepRelease func()
 
 	events chan memory.ChangeEvent
 	stopCh chan struct{}
@@ -520,7 +524,72 @@ const (
 	memoryCuratorSweepBudget = 10 * time.Minute
 	memoryCuratorSweepEvery  = 6 * time.Hour
 	memoryCuratorSweepResume = 10 * time.Minute
+	// curatorSweepSlotFile is the multi-instance guard for the startup
+	// sweep, one per memory store directory (the #5519 weekly sweep uses
+	// the same slot file + flock scheme in memory_sweep.go).
+	curatorSweepSlotFile = "curator-sweep-slot.json"
 )
+
+// curatorSweepJitter is the initial delay before the first startup-sweep
+// chunk. Every instance of a fleet boots within seconds of each other and
+// the global store is shared by all of them; without a random delay each
+// one started curating the same backlog at t=0 (2026-12-01: a batch
+// restart produced N x ceil(backlog/40) concurrent LLM calls). Package
+// var for test injection.
+var curatorSweepJitter = SweepJitterDuration
+
+// acquireCuratorSweepSlots takes the per-store sweep slot for every
+// configured store. A scope whose slot is held by another live instance
+// (its state file is marked Running and younger than sweepSlotStaleAfter)
+// is skipped for this pass; the held instance curates that store. Returns
+// the scopes to sweep and a release func for the slots that were taken.
+func acquireCuratorSweepSlots(globalMem, projectMem *memory.AutoMemory, now func() time.Time) (sweepScopes map[string]bool, release func()) {
+	sweepScopes = map[string]bool{}
+	var releases []func()
+	for _, s := range []struct {
+		scope string
+		mem   *memory.AutoMemory
+	}{{"project", projectMem}, {"global", globalMem}} {
+		if s.mem == nil {
+			continue
+		}
+		rel, held, err := acquireSweepSlot(filepath.Join(s.mem.Dir(), curatorSweepSlotFile), now)
+		if err != nil {
+			debug.Log("memory", "curator sweep slot %s: %v (sweeping unlocked)", s.scope, err)
+			sweepScopes[s.scope] = true
+			continue
+		}
+		if held {
+			debug.Log("memory", "curator sweep: %s store is being curated by another instance - skipped this pass", s.scope)
+			continue
+		}
+		sweepScopes[s.scope] = true
+		releases = append(releases, rel)
+	}
+	return sweepScopes, func() {
+		for _, r := range releases {
+			r()
+		}
+	}
+}
+
+// refreshCuratorSweepSlots re-stamps the slot files mid-pass so a pass
+// longer than sweepSlotStaleAfter (several 10-minute budget windows) is not
+// mistaken for a crashed round and reclaimed by a booting instance.
+func refreshCuratorSweepSlots(globalMem, projectMem *memory.AutoMemory, now func() time.Time) {
+	for _, mem := range []*memory.AutoMemory{projectMem, globalMem} {
+		if mem == nil {
+			continue
+		}
+		path := filepath.Join(mem.Dir(), curatorSweepSlotFile)
+		st := readSweepSlotState(path)
+		if !st.Running {
+			continue
+		}
+		st.StartedAt = now()
+		_ = writeSweepSlot(path, st)
+	}
+}
 
 // startupSweep walks the ENTIRE backlog (both scopes, key-sorted, in
 // chunks of memoryCuratorSweepChunk) and runs one curation pass per chunk,
@@ -529,7 +598,19 @@ const (
 // resumes after memoryCuratorSweepResume; a completed pass restarts from
 // the beginning after memoryCuratorSweepEvery (maintenance re-pass, since
 // merge/merge-again judgements can change as entries evolve).
+//
+// Herd control (2026-12-01): the first chunk waits a random jitter (never
+// t=0 from boot), and each pass takes a per-store slot file so a store
+// already being curated by a live instance is skipped this pass - a fleet
+// restart no longer multiplies the backlog curation by the instance count.
 func (c *MemoryCurator) startupSweep(ctx context.Context, stopCh <-chan struct{}) {
+	defer c.releaseSweepSlots()
+	if d := curatorSweepJitter(); d > 0 {
+		debug.Log("memory", "curator startup sweep delayed by jitter %s", d.Round(time.Second))
+		if !sleepUntilCtx(ctx, stopCh, d) {
+			return
+		}
+	}
 	deadline := time.Now().Add(memoryCuratorSweepBudget)
 	for {
 		select {
@@ -549,13 +630,15 @@ func (c *MemoryCurator) startupSweep(ctx context.Context, stopCh <-chan struct{}
 		chunk, more := c.nextSweepChunk()
 		if len(chunk) == 0 {
 			if !more {
-				// Full pass complete: maintenance re-pass later.
+				// Full pass complete (slots released by nextSweepChunk on
+				// the completion signal): maintenance re-pass later.
 				if !sleepUntilCtx(ctx, stopCh, memoryCuratorSweepEvery) {
 					return
 				}
 			} else {
-				// Budget exhausted mid-pass: resume shortly at cursor.
-				if !sleepUntilCtx(ctx, stopCh, memoryCuratorSweepResume) {
+				// Budget exhausted mid-pass: resume shortly at cursor. The
+				// slot heartbeat keeps the pass's claim alive across the sleep.
+				if !c.sleepHoldingSweepSlots(ctx, stopCh, memoryCuratorSweepResume) {
 					return
 				}
 			}
@@ -565,7 +648,7 @@ func (c *MemoryCurator) startupSweep(ctx context.Context, stopCh <-chan struct{}
 		c.curateBatchLoop(ctx, chunk)
 		if time.Now().After(deadline) {
 			// Stop at the chunk boundary; cursor already advanced.
-			if !sleepUntilCtx(ctx, stopCh, memoryCuratorSweepResume) {
+			if !c.sleepHoldingSweepSlots(ctx, stopCh, memoryCuratorSweepResume) {
 				return
 			}
 			deadline = time.Now().Add(memoryCuratorSweepBudget)
@@ -573,8 +656,54 @@ func (c *MemoryCurator) startupSweep(ctx context.Context, stopCh <-chan struct{}
 	}
 }
 
+// sleepHoldingSweepSlots sleeps d in slices, re-stamping the slot files
+// between slices so a pass paused longer than sweepSlotStaleAfter is not
+// reclaimed by a booting instance. Aborts early (false) on stop/ctx.
+func (c *MemoryCurator) sleepHoldingSweepSlots(ctx context.Context, stopCh <-chan struct{}, d time.Duration) bool {
+	const slice = sweepSlotStaleAfter / 3
+	// No slots held (pass not primed / all scopes skipped): plain sleep.
+	c.sweepMu.Lock()
+	held := c.sweepRelease != nil
+	c.sweepMu.Unlock()
+	if !held {
+		return sleepUntilCtx(ctx, stopCh, d)
+	}
+	refresh := func() { refreshCuratorSweepSlots(c.globalMem, c.projectMem, time.Now) }
+	refresh()
+	remaining := d
+	for remaining > 0 {
+		step := slice
+		if remaining < step {
+			step = remaining
+		}
+		if !sleepUntilCtx(ctx, stopCh, step) {
+			return false
+		}
+		remaining -= step
+		refresh()
+	}
+	return true
+}
+
+// releaseSweepSlots drops the pass-level slot claims (idempotent).
+func (c *MemoryCurator) releaseSweepSlots() {
+	c.sweepMu.Lock()
+	defer c.sweepMu.Unlock()
+	c.releaseSweepSlotsLocked()
+}
+
+func (c *MemoryCurator) releaseSweepSlotsLocked() {
+	if c.sweepRelease != nil {
+		c.sweepRelease()
+		c.sweepRelease = nil
+	}
+}
+
 // nextSweepChunk returns the next unprocessed chunk of synthetic events
 // (key-sorted, both scopes) and whether the pass has more chunks pending.
+// Priming a pass takes the per-store sweep slots (held for the WHOLE pass,
+// released on the completion signal or by releaseSweepSlots); a scope whose
+// slot another live instance holds is left out of this pass.
 // It advances the cursor past the returned chunk. A COMPLETED pass
 // returns a single (nil, false) completion signal; the caller must then
 // sleep the maintenance interval; the next call re-collects fresh.
@@ -582,16 +711,22 @@ func (c *MemoryCurator) nextSweepChunk() ([]memory.ChangeEvent, bool) {
 	c.sweepMu.Lock()
 	defer c.sweepMu.Unlock()
 	if !c.sweepPrimed {
-		c.sweepQueued = c.collectSweepKeys()
+		// Pass start: claim the per-store slots; a store whose slot another
+		// live instance holds is left out of this pass.
+		sweepScopes, release := acquireCuratorSweepSlots(c.globalMem, c.projectMem, time.Now)
+		c.releaseSweepSlotsLocked()
+		c.sweepRelease = release
+		c.sweepQueued = c.collectSweepKeys(sweepScopes)
 		c.sweepPrimed = true
 		c.sweepDone = false
 	}
 	if len(c.sweepQueued) == 0 {
 		if c.sweepDone {
 			// already signalled completion: re-arm so the next call
-			// collects a fresh pass
+			// collects a fresh pass; the pass-level slots are released here.
 			c.sweepDone = false
 			c.sweepPrimed = false
+			c.releaseSweepSlotsLocked()
 		}
 		return nil, false
 	}
@@ -606,11 +741,14 @@ func (c *MemoryCurator) nextSweepChunk() ([]memory.ChangeEvent, bool) {
 	return chunk, !c.sweepDone
 }
 
-func (c *MemoryCurator) collectSweepKeys() []memory.ChangeEvent {
+func (c *MemoryCurator) collectSweepKeys(sweepScopes map[string]bool) []memory.ChangeEvent {
 	var out []memory.ChangeEvent
 	appendScope := func(scope string, mem *memory.AutoMemory) {
 		if mem == nil {
 			return
+		}
+		if sweepScopes != nil && !sweepScopes[scope] {
+			return // slot held by another live instance: not this pass
 		}
 		entries, err := mem.ListDetailed()
 		if err != nil {

@@ -445,6 +445,16 @@ memory:
   every 6h), so large stores converge instead of only curating new
   deltas. Consecutive failures trip a 10-minute breaker; nothing is
   retried on its own.
+- **Fleet behaviour of the startup sweep** (2026-12-01): the first chunk
+  waits a random jitter of 0-30 min after boot (never t=0), and each pass
+  claims a per-store slot file (`curator-sweep-slot.json` in the memory
+  directory, flock-guarded, stale after 10 min, heartbeat-refreshed
+  between chunks). A store another live instance is already curating is
+  left out of this instance's pass. Before this, every instance of a
+  batch-restarted fleet started curating the shared global backlog at
+  boot, i.e. N x ceil(backlog/40) concurrent LLM requests. The
+  event-driven loop (45s debounce on new saves) is not delayed by the
+  jitter.
 - `sweep: true` opts into the #5512 autonomous weekly adjudication round
   over global memory (`ggcode memory sweep` runs one on demand,
   `--gate` the double-run go-live self-certification). `dry_run_rounds: N`
