@@ -43,6 +43,15 @@ Not every negation-shaped phrase in a user message is the user's own instruction
 - **Entries carry a `kind`**: `user-direct` (enforced) or `fragment` (advisory-only — visible in `/refusals` marked `advisory-only`, never blocks).
 - **Legacy files are re-annotated at load**: pre-#4284 entries (no `kind`) are classified by excerpt shape — comment/quote/log-shaped excerpts are downgraded to `fragment`; anything else stays enforced (fail-closed for ambiguous prose). If a legacy downgrade looks wrong, `/refusals clear` resets the ledger.
 
+### Entry-point discrimination (2026-12-01)
+
+The ledger records only turns that the human typed at the keyboard. Every other entry point sets the one-shot inhibit flag (`InhibitNextRefusalLedgerWrite`) so neither recording nor releasing happens on that turn: lanchat DMs, IM/webchat/tunnel messages, and **cron firings**. A cron prompt is agent-authored text (written by `cron_create`); a decision record inside it such as "do not delete v1.3.299's submission" is not the user refusing anything. Before this fix exactly that sentence became a persisted refusal whose anchor `v1.3` also matched `v1.3.300`, and the daily Windows store-submission dispatch was blocked until someone ran `/refusals clear`.
+
+Two extraction fixes shipped with it:
+
+- The directive body no longer stops at a `.` that sits inside a token (`v1.3.299`, `release.lock`, `a.b.c`); it stops at a sentence-terminating dot (followed by space / newline / end). Previously `do not delete v1.3.299's submission` was cut to `do not delete v1.3`.
+- A dotted token is one anchor with all its segments (`v1.3.299`, not `v1.3`), so a refusal about one version cannot match a neighbouring one.
+
 ## Usage
 
 ```

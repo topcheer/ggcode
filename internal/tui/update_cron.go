@@ -27,13 +27,18 @@ func (m *Model) handleCronPromptMsg(msg cronPromptMsg) (Model, tea.Cmd) {
 			})
 		}
 		m.emitIMText(sysMsg)
+		// Agent-authored prompt text, not a human utterance: keep it out of
+		// the refusal ledger (same as the lanchat / IM / webchat paths).
+		if m.agent != nil {
+			m.agent.InhibitNextRefusalLedgerWrite()
+		}
 		return *m, m.submitHiddenText(prompt)
 	}
 	if msg.QueueIfBusy {
 		sysMsg := fmt.Sprintf("[cron] %s (%s)", m.t("cron.firing"), ts)
 		m.suppressNextTunnelSystem = sysMsg
 		m.chatWriteSystem(nextSystemID(), sysMsg)
-		m.queuePendingSubmissionHidden(prompt)
+		m.queuePendingSubmissionHiddenRemote(prompt)
 
 		debug.Log("cron", "queued firing (agent busy, queue_if_busy=true): %s", msg.Prompt)
 		return *m, nil

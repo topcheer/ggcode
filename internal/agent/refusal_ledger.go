@@ -84,8 +84,15 @@ func (l *refusalLedger) saveLocked() {
 	}
 }
 
+// refusalNegatePattern extracts the directive body after a negation. The body
+// consumes any non-newline char, including a '.' that is immediately
+// followed by a non-space char - i.e. a dot INSIDE a token (v1.3.299,
+// config.yaml, a.b.c) - and stops at a sentence-terminating '.' (followed by
+// space / newline / end). The earlier form `[^^\n.]` cut at the first dot,
+// so "do not delete v1.3.299's submission" became "do not delete v1.3"
+// (2026-12-01: that excerpt's anchor then matched v1.3.300).
 var refusalNegatePattern = regexp.MustCompile(
-	`(?i)(?:don'?t|do not|never|no new|avoid|must not|should not|stop using|leave\b[^\n]{0,40}alone|don'?t touch)\b[^\n.]{4,120}(?:\.[A-Za-z0-9]{1,8}\b)?`)
+	`(?i)(?:don'?t|do not|never|no new|avoid|must not|should not|stop using|leave\b[^\n]{0,40}alone|don'?t touch)\b(?:[^\n.]|\.[^\s]){4,120}`)
 
 var refusalReleasePattern = regexp.MustCompile(
 	`(?i)\b(?:ok|fine|alright|go ahead|you (?:may|can) now|you(?:'re| are) (?:allowed|free) to|it'?s ok|lift)\b[^\n.]{0,80}|解除|允许|可以了`)
@@ -111,7 +118,11 @@ var refusalCmdWriteEvidence = regexp.MustCompile(
 		`|(?:;|&&|\|\||\||\n)\s*(?:rm|rmdir|mv|cp|chmod|chown|truncate|shred|dd|tee|sponge|ln|mkdir|touch|sh|bash|zsh)\b` +
 		`|(?:\||\n|;|&&|\|\|)\s*(?:python\d?|perl|ruby|node|ssh)\b`)
 
-var refusalPathPattern = regexp.MustCompile(`\b[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)+|\b[A-Za-z0-9_-]+\.[A-Za-z0-9]{1,8}\b`)
+// refusalPathPattern: slash paths, or a dotted token taken as a WHOLE - all
+// dot-separated segments, so a version (v1.3.299) or multi-dot name (a.b.c)
+// is one anchor. The earlier form allowed a single `.ext` segment, which
+// turned "v1.3.299" into the anchor "v1.3" that also matched "v1.3.300".
+var refusalPathPattern = regexp.MustCompile(`\b[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)+|\b[A-Za-z0-9_-]+(?:\.[A-Za-z0-9]{1,8})+\b`)
 
 var refusalFlagBody = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*`)
 
@@ -200,6 +211,17 @@ func extractRefusalCandidates(text string) []refusalCandidate {
 	seen := map[string]bool{}
 	for _, loc := range locs {
 		e := strings.TrimSpace(text[loc[0]:loc[1]])
+		// A directive quoted inside a discussion ("we often see "don't touch
+		// config.yaml" in reviews") ends at its closing quote, so it dedups
+		// against the real directive of the same wording (#4398). The dot
+		// rule above no longer stops there, hence this explicit trim.
+		if loc[0] > 0 {
+			if q := text[loc[0]-1]; q == '"' || q == '`' {
+				if i := strings.IndexByte(e, q); i >= 0 {
+					e = strings.TrimSpace(e[:i])
+				}
+			}
+		}
 		if len(e) > refusalExcerptLen {
 			r := []rune(e)
 			cut := refusalExcerptLen

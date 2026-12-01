@@ -101,6 +101,20 @@ func (m *Model) queuePendingSubmissionHidden(text string) {
 	m.queuePendingSubmissionHiddenWithOverride(text, nil)
 }
 
+// queuePendingSubmissionHiddenRemote is the hidden variant for prompts that
+// did not come from the human at the keyboard (cron firings): the queue
+// marks them RemoteOrigin so submitPendingSubmissionCmd inhibits the
+// refusal ledger for that turn. A cron prompt is agent-authored text
+// (cron_create) - a sentence like "do not delete v1.3.299's submission"
+// inside it is a decision record, not the user refusing anything, and must
+// not become an enforceable cross-run refusal (2026-12-01: exactly that
+// blocked the Windows store-submission dispatch because the anchor "v1.3"
+// matched "v1.3.300").
+func (m *Model) queuePendingSubmissionHiddenRemote(text string) {
+	count := m.pending.enqueueHiddenRemote(text)
+	debug.Log("tui", "queuePendingSubmissionHiddenRemote: count=%d text=%s", count, util.Truncate(text, 100))
+}
+
 func (m *Model) queuePendingSubmissionHiddenWithOverride(text string, override *tunnel.MessageData) {
 	count := m.pending.enqueueHidden(text, override)
 	debug.Log("tui", "queuePendingSubmissionHidden: count=%d text=%s", count, util.Truncate(text, 100))
@@ -218,8 +232,7 @@ func (m *Model) submitPendingSubmissionCmd() tea.Cmd {
 	if !hidden && m.queueNotifyFn != nil {
 		m.queueNotifyFn("dequeue", text, m.pending.count())
 	}
-	if remote {
-
+	if remote && m.agent != nil {
 		m.agent.InhibitNextRefusalLedgerWrite()
 	}
 	if override != nil {
@@ -473,12 +486,26 @@ func (q *pendingQueue) enqueueWithImagesOrigin(text string, imgs []imageAttached
 }
 
 func (q *pendingQueue) enqueueHidden(text string, override *tunnel.MessageData) int {
+	return q.enqueueHiddenOrigin(text, override, false)
+}
+
+// enqueueHiddenOrigin enqueues a hidden (not shown in the input history)
+// submission; remote=true marks it as non-keyboard origin so the refusal
+// ledger is inhibited when it is consumed.
+func (q *pendingQueue) enqueueHiddenOrigin(text string, override *tunnel.MessageData, remote bool) int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	queue := q.ensureQueueLocked()
 	count := queue.Enqueue(text, true, cloneTunnelMessageData(override))
 	q.syncItemsFromQueueLocked(queue)
+	if remote && len(q.items) > 0 {
+		q.items[len(q.items)-1].RemoteOrigin = true
+	}
 	return count
+}
+
+func (q *pendingQueue) enqueueHiddenRemote(text string) int {
+	return q.enqueueHiddenOrigin(text, nil, true)
 }
 
 func (q *pendingQueue) count() int {
