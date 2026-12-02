@@ -238,12 +238,12 @@ export function PreviewPanel({ workspace, openSignal }: PreviewPanelProps) {
           <>
             {showStream && <img src={streamUrl} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', pointerEvents: 'none', background: '#000' }} />}
             {!state.mirror.active && (
-              <div style={{ ...centerStyle, gap: 8, background: 'rgba(0,0,0,.35)' }}>
-                <Bot size={18} style={{ color: 'var(--text-tertiary)' }} />
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              <div style={{ ...centerStyle, gap: 8, background: 'rgba(10, 12, 16, 0.72)', color: '#e6e8ee' }}>
+                <Bot size={18} style={{ color: '#c9cdd6' }} />
+                <div style={{ fontSize: 12, fontWeight: 500 }}>
                   {idleKey ? t(idleKey) : (state.mirror.closed || t('preview.idle.closed'))}
                 </div>
-                <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{t('preview.agentHint')}</div>
+                <div style={{ fontSize: 11, color: 'rgba(230, 232, 238, 0.7)' }}>{t('preview.agentHint')}</div>
               </div>
             )}
           </>
