@@ -49,6 +49,12 @@ type Browser struct {
 	gcStop   chan struct{}
 	gcClose  sync.Once
 	refs     *browserRefRegistry
+	// Live mirror (docs/design/desktop-preview-panel.md): viewers following the
+	// tab the latest action drives. viewTarget and viewers are guarded by mu.
+	viewTarget *browserViewTarget
+	viewers    browserViewRegistry
+	viewFPSMu  sync.Mutex
+	viewFPS    map[int64]time.Time
 	// #5215: Browser has local-file side effects (screenshot output_path
 	// write, upload path read) and previously bypassed the sandbox
 	// architecture entirely. Nil checkers = fail-open (matches
@@ -58,11 +64,15 @@ type Browser struct {
 }
 
 func NewBrowser() *Browser {
-	return &Browser{
+	b := &Browser{
 		profiles: make(map[string]*browserProfile),
 		gcStop:   make(chan struct{}),
 		refs:     newBrowserRefRegistry(),
 	}
+	// Process-wide instance for AttachBrowserViewer (the desktop Preview
+	// panel attaches from the same process; see browser_view.go).
+	activeBrowser.Store(b)
+	return b
 }
 
 func NewBrowserWithSandbox(writeCheck, readCheck AllowedPathChecker) *Browser {
@@ -407,12 +417,15 @@ func (b *Browser) Execute(ctx context.Context, input json.RawMessage) (Result, e
 	// #5209 D4: Execute-level errcode choke point - every IsError Result
 	// from any action leaves with exactly one [error_code=X] prefix
 	// (idempotent: browserActionFailure output passes through untouched).
+	b.recordViewTarget(args.Profile, args.Session)
 	b.setProfileLifecycle(args.Profile, page.SetWebLifecycleStateStateActive)
 	res, herr := handler(b, ctx, &args)
 	// Freeze every tab of the profile the moment the action is done: a headless
 	// page with animation / WebGL otherwise keeps the SwiftShader GPU process at
-	// 100% CPU per core for as long as the (never closed) browser lives.
-	b.setProfileLifecycle(args.Profile, page.SetWebLifecycleStateStateFrozen)
+	// 100% CPU per core for as long as the (never closed) browser lives. The
+	// tab a Preview viewer is mirroring stays awake (frozen pages emit no
+	// frames) - see browser_view.go.
+	b.freezeProfileAfterAction(args.Profile, args.Session)
 	// Idle accounting runs from the END of the last action, so a long wait /
 	// navigate is never reaped mid-flight by the idle reaper.
 	b.touchProfile(args.Profile)

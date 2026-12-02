@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"sync"
@@ -138,7 +139,8 @@ func main() {
 
 		Frameless: true,
 		AssetServer: &assetserver.Options{
-			Assets: assets,
+			Assets:  assets,
+			Handler: http.HandlerFunc(app.servePreviewStream), // Preview panel MJPEG stream (preview.go)
 		},
 		BackgroundColour: bgColor,
 		OnStartup:        app.startup,

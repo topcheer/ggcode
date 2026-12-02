@@ -68,12 +68,16 @@ type MCPOAuthStartResult struct {
 }
 
 type ChatBridge struct {
-	cfg            *config.Config
-	resolved       *config.ResolvedEndpoint
-	agent          *agent.Agent
-	registry       *tool.Registry
-	mcpManager     *plugin.MCPManager
-	workingDir     string
+	cfg        *config.Config
+	resolved   *config.ResolvedEndpoint
+	agent      *agent.Agent
+	registry   *tool.Registry
+	mcpManager *plugin.MCPManager
+	workingDir string
+	// preview: the desktop Preview panel hub (preview.go,
+	// docs/design/desktop-preview-panel.md); built lazily by Preview().
+	previewOnce    sync.Once
+	preview        *PreviewHub
 	sessionStore   session.Store
 	currentSes     *session.Session
 	permissionMode permission.PermissionMode

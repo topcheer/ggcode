@@ -86,9 +86,15 @@ func (b *Browser) reapIdleBrowserProfiles(now time.Time) {
 	b.mu.Lock()
 	var stale []cand
 	for name, p := range b.profiles {
-		if now.Sub(p.lastUsed) > idle {
-			stale = append(stale, cand{name, p})
+		if now.Sub(p.lastUsed) <= idle {
+			continue
 		}
+		if b.viewerFollowsLocked(name) {
+			// A Preview viewer is mirroring this profile: the user is looking at
+			// it, so the idle clock does not apply (docs/design/desktop-preview-panel.md).
+			continue
+		}
+		stale = append(stale, cand{name, p})
 	}
 	for _, c := range stale {
 		idleFor := now.Sub(c.p.lastUsed).Round(time.Second)
@@ -270,6 +276,12 @@ func (b *Browser) setProfileLifecycle(name string, state page.SetWebLifecycleSta
 		}
 	}
 	b.mu.Unlock()
+	setTabsLifecycle(tabs, state)
+}
+
+// setTabsLifecycle applies state to each live tab (3s per tab, errors
+// ignored - lifecycle is best effort).
+func setTabsLifecycle(tabs []*browserTab, state page.SetWebLifecycleStateState) {
 	for _, tab := range tabs {
 		if tab.ctx.Err() != nil {
 			continue

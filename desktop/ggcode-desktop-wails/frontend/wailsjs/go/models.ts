@@ -239,22 +239,6 @@ export namespace lanchat {
 
 export namespace main {
 	
-	export class EtunnelState {
-	    message?: string;
-	    active?: boolean;
-	    url?: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new EtunnelState(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.message = source["message"];
-	        this.active = source["active"];
-	        this.url = source["url"];
-	    }
-	}
 	export class ClipboardAttachment {
 	    path?: string;
 	    name: string;
@@ -279,6 +263,22 @@ export namespace main {
 	        this.content = source["content"];
 	        this.data = source["data"];
 	        this.error = source["error"];
+	    }
+	}
+	export class EtunnelState {
+	    message: string;
+	    active: boolean;
+	    url: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new EtunnelState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.message = source["message"];
+	        this.active = source["active"];
+	        this.url = source["url"];
 	    }
 	}
 	export class FileBinaryData {
@@ -309,6 +309,26 @@ export namespace main {
 	        this.mimeType = source["mimeType"];
 	        this.data = source["data"];
 	        this.name = source["name"];
+	    }
+	}
+	export class PreviewProbeResult {
+	    url: string;
+	    embeddable: boolean;
+	    reason?: string;
+	    statusCode: number;
+	    contentType?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewProbeResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.url = source["url"];
+	        this.embeddable = source["embeddable"];
+	        this.reason = source["reason"];
+	        this.statusCode = source["statusCode"];
+	        this.contentType = source["contentType"];
 	    }
 	}
 	export class ShareInfo {
@@ -893,6 +913,24 @@ export namespace wailskit {
 	        this.maxTokens = source["maxTokens"];
 	    }
 	}
+	export class PreviewState {
+	    attached: boolean;
+	    active: boolean;
+	    url: string;
+	    closed?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.attached = source["attached"];
+	        this.active = source["active"];
+	        this.url = source["url"];
+	        this.closed = source["closed"];
+	    }
+	}
 	export class ResolvedEndpointInfo {
 	    vendorId: string;
 	    vendorName: string;
@@ -1039,7 +1077,7 @@ export namespace wailskit {
 	    confidence: number;
 	    reinforced: number;
 	    general: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TrajConfidenceEntry(source);
 	    }

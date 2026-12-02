@@ -46,6 +46,8 @@ type App struct {
 	imManager        *im.Manager
 	imController     *im.AdapterController
 	imInstanceDetect *im.InstanceDetect
+	// previewToken guards the Preview panel's MJPEG stream (preview.go).
+	previewToken string
 
 	tunnelMu       sync.RWMutex
 	tunnelSession  *tunnel.Session
@@ -93,7 +95,7 @@ type StreamEventEnvelope struct {
 }
 
 func NewApp() *App {
-	return &App{}
+	return &App{previewToken: newPreviewToken()}
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -269,6 +271,9 @@ func (a *App) initWorkspace(dir string) error {
 	}
 	a.chat = chat
 	wailskit.SetChatBridge(chat)
+	// Install the dev-server detector hook now so servers started before the
+	// Preview panel is opened still produce preview:candidate events.
+	_ = chat.Preview()
 
 	a.logStream = wailskit.NewLogStream(2000)
 	debug.SetLiveSink(func(category, msg string) {

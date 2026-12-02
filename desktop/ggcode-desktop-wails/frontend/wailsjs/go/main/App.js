@@ -306,6 +306,26 @@ export function PauseCronJob(arg1) {
   return window['go']['main']['App']['PauseCronJob'](arg1);
 }
 
+export function PreviewAttach() {
+  return window['go']['main']['App']['PreviewAttach']();
+}
+
+export function PreviewDetach() {
+  return window['go']['main']['App']['PreviewDetach']();
+}
+
+export function PreviewProbeURL(arg1) {
+  return window['go']['main']['App']['PreviewProbeURL'](arg1);
+}
+
+export function PreviewState() {
+  return window['go']['main']['App']['PreviewState']();
+}
+
+export function PreviewStreamURL() {
+  return window['go']['main']['App']['PreviewStreamURL']();
+}
+
 export function ReadClipboardAttachments() {
   return window['go']['main']['App']['ReadClipboardAttachments']();
 }

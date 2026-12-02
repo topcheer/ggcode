@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Plus, Search, Share2, PanelRight, SunMoon, Settings, MessageSquare, PanelLeft, FolderOpen, Radio, Server, Bug, Terminal, ZoomIn, ZoomOut, FileDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Plus, Search, Share2, PanelRight, SunMoon, Settings, MessageSquare, PanelLeft, FolderOpen, Radio, Server, Bug, Terminal, ZoomIn, ZoomOut, FileDown, ChevronLeft, ChevronRight, MonitorPlay } from 'lucide-react'
 import { ViewMode, StatusBarData } from '../types'
 import { I18nProvider, useTranslation, detectSystemLocale, type Locale } from '../i18n'
 import { useTheme } from '../hooks/useTheme'
@@ -15,6 +15,7 @@ import { MCPServers } from './MCPServers'
 import { LanChatView } from './LanChatView'
 import { CronManagement } from './CronManagement'
 import { ContextPanel } from './ContextPanel'
+import { PreviewPanel } from './PreviewPanel'
 import { CommandPalette, type CommandAction } from './CommandPalette'
 import { KeyboardShortcuts } from './KeyboardShortcuts'
 import RealShareDialog from './ShareDialog'
@@ -88,6 +89,9 @@ function LayoutInner() {
     }
   }, [sidebarWidth])
   const [contextPanelOpen, setContextPanelOpen] = useState(false)
+  // Preview panel (docs/design/desktop-preview-panel.md): opened by the
+  // command palette or by itself (dev server detected / agent browsing).
+  const [previewSignal, setPreviewSignal] = useState(0)
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false)
   const [shareDialogOpen, setShareDialogOpen] = useState(false)
   const [aboutDialogOpen, setAboutDialogOpen] = useState(false)
@@ -449,6 +453,7 @@ function LayoutInner() {
       }).catch(() => {})
     } },
     { nameKey: 'cmd.toggleContext', shortcut: '⌘.', categoryKey: 'cmd.cat.chat', icon: PanelRight, action: () => setContextPanelOpen(prev => !prev) },
+    { nameKey: 'cmd.togglePreview', shortcut: '⌘⇧P', categoryKey: 'cmd.cat.view', icon: MonitorPlay, action: () => setPreviewSignal(n => n + 1) },
     { nameKey: 'cmd.toggleTheme', shortcut: '⌘⇧T', categoryKey: 'cmd.cat.settings', icon: SunMoon, action: () => toggleTheme() },
     { nameKey: 'cmd.zoomIn', shortcut: '⌘+', categoryKey: 'cmd.cat.settings', icon: ZoomIn, action: () => zoomIn() },
     { nameKey: 'cmd.zoomOut', shortcut: '⌘-', categoryKey: 'cmd.cat.settings', icon: ZoomOut, action: () => zoomOut() },
@@ -485,7 +490,7 @@ function LayoutInner() {
           <TopDragBar subtitle={currentWorkspace ? currentWorkspace.split('/').filter(Boolean).slice(-2).join(' / ') : undefined} />
 
           {}
-          <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+          <div style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}>
             <NavRail view={view} onViewChange={setView} onAbout={() => setAboutDialogOpen(true)} lanChatUnread={view === 'lanchat' ? 0 : lanChatUnread} sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
 
             {view === 'chat' && (
@@ -540,6 +545,9 @@ function LayoutInner() {
                 onClose={() => setContextPanelOpen(false)}
                 statusBarData={statusBarData}
               />
+            )}
+            {view === 'chat' && (
+              <PreviewPanel workspace={currentWorkspace} openSignal={previewSignal} />
             )}
           </div>
 

@@ -53,11 +53,16 @@ type CommandJob struct {
 	// safetyHint is set once at job completion (see waitForJob) and copied
 	// into snapshots by CommandJobManager.snapshot.
 	safetyHint string
-	cancel     context.CancelFunc
-	done       chan struct{}
-	partial    string
-	stdin      io.WriteCloser
-	mu         sync.Mutex
+	// devPorts: ports already sniffed from this job's output for dev-server
+	// detection (devserver_detect.go); one probe per port per job.
+	// sniffDev: only start_command jobs are sniffed (set by Start).
+	devPorts map[int]bool
+	sniffDev bool
+	cancel   context.CancelFunc
+	done     chan struct{}
+	partial  string
+	stdin    io.WriteCloser
+	mu       sync.Mutex
 }
 
 type CommandJobSnapshot struct {
@@ -292,12 +297,19 @@ func (m *CommandJobManager) Start(ctx context.Context, command string, detach bo
 		}
 	}
 
-	_, snapshot, err := m.startExisting(jobCtx, command, timeout, cancel, cmd)
+	job, snapshot, err := m.startExisting(jobCtx, command, timeout, cancel, cmd)
 	if err != nil {
 
 		cancel()
 		return nil, err
 	}
+	// start_command is the tool for background services (dev servers,
+	// watchers): its output is the dev-server detection source. Set after
+	// the writer is wired but before the process can print anything
+	// meaningful (the shell has not started yet at this point).
+	job.mu.Lock()
+	job.sniffDev = true
+	job.mu.Unlock()
 	return snapshot, nil
 }
 
@@ -619,7 +631,6 @@ func (j *CommandJob) appendOutput(chunk string) {
 	}
 
 	j.mu.Lock()
-	defer j.mu.Unlock()
 
 	chunk = strings.ReplaceAll(chunk, "\r\n", "\n")
 	chunk = strings.ReplaceAll(chunk, "\r", "\n")
@@ -636,6 +647,9 @@ func (j *CommandJob) appendOutput(chunk string) {
 	for _, line := range parts {
 		j.addLineLocked(line)
 	}
+	lines := parts
+	j.mu.Unlock()
+	j.sniffDevServers(lines)
 }
 
 func (j *CommandJob) flushPartial() {

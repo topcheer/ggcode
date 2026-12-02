@@ -60,11 +60,21 @@ Download from GitHub Releases:
 - **Team board** — manage swarm teammates and task assignments
 - **Sub-agent panels** — observe running sub-agents and their output
 
+### Preview panel
+
+A right-hand panel with two modes for everything you look at in a browser while coding:
+
+- **Live** — your dev server rendered in an embedded frame, with native latency and HMR. When the agent starts a server with `start_command` (Vite, Next, CRA, uvicorn, Rails, `python -m http.server`, ...), ggcode reads the URL from its output, confirms the port really serves an HTML page, and opens the panel once per server per session — never stealing focus. Closing the panel remembers that server for the workspace; the policy dropdown in the panel header switches between **Auto (once per server)**, **Ask first** (a small prompt instead of opening) and **Never**. Several servers show up as chips (`:5173 · npm run dev`). Paste any URL in the address bar to preview it; pages that refuse framing (`X-Frame-Options` / CSP `frame-ancestors`) say so instead of showing a blank frame.
+- **Agent** — a live mirror of the tab the agent drives with the built-in `browser` tool, so you watch exactly what it sees (same Chrome, same logins). Every `browser` call switches the panel to this mode; pin Live (the pin icon) when you want to keep watching your own app while the agent browses elsewhere. The mirror is read-only in this version; the agent's browser stays alive while you watch and is cleaned up three minutes after you close the panel.
+
+Detection only covers servers the agent starts; servers started in your own terminal can be previewed by pasting their URL.
+
 ### Power Features
 - **File browser** — fullscreen file browser with side-by-side preview
 - **Command palette** — quick access to commands
 - **Debug console** — view debug logs
 - **Context panel** — inspect conversation context and token usage
+- **Preview panel** (`⌘⇧P`) — see below
 - **Onboarding wizard** — guided setup for first-time users
 - **Session export** — export any session as Markdown or JSON via the sidebar context menu (right-click a session). Copy to clipboard or save to file. Also available from the command palette.
 - **Global hotkey** — show or hide GGCode from any application with Option+Command+G (macOS). Toggle in Settings > Appearance.
@@ -88,6 +98,7 @@ Desktop-specific shortcuts:
 | `⌘⇧F` | Focus session search |
 | `⌘B` | Toggle sidebar |
 | `⌘.` | Toggle context panel |
+| `⌘⇧P` | Toggle preview panel |
 | `⌘⇧T` | Toggle theme |
 | `⌘⇧S` | Share session (mobile tunnel) |
 | `⌥⌘G` | Toggle window visibility (global, any app) |
