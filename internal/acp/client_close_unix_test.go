@@ -49,13 +49,19 @@ func TestClientCloseDoesNotHangOnUnresponsiveSessionClose(t *testing.T) {
 		done <- client.Close()
 	}()
 
+	// The bound must leave room for the production close-session wait
+	// (defaultCloseSessionTimeout = 1s) plus tearing down two helper
+	// processes and a leaked grandchild. A flat 2s left ~1s of slack and
+	// failed under verify-ci's GOMAXPROCS=1 tier on a loaded machine; the
+	// invariant under test is "Close does not hang", not "Close in 2s".
+	closeBound := defaultCloseSessionTimeout + 5*time.Second
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatalf("Close error: %v", err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Close blocked on unresponsive session/close helper")
+	case <-time.After(closeBound):
+		t.Fatalf("Close blocked on unresponsive session/close helper for %s", closeBound)
 	}
 }
 
