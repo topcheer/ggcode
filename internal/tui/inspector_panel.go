@@ -56,6 +56,11 @@ type inspectorPanelItem struct {
 	Summary  string
 	Detail   string
 	Disabled bool
+
+	// holderPID is the flock holder of a locked session item (0 when unknown).
+	// flock is released by the kernel when the holder dies, so a non-zero PID
+	// is a live process - commonly one suspended with Ctrl-Z (state T).
+	holderPID int
 }
 
 func (m *Model) openInspectorPanel(kind inspectorPanelKind) {
@@ -378,7 +383,7 @@ func (m *Model) handleInspectorPrimaryAction(items []inspectorPanelItem) (Model,
 			return *m, nil
 		}
 		if item.Disabled {
-			m.setInspectorMessage(inspectorText(m.currentLanguage(), "session_locked"))
+			m.setInspectorMessage(inspectorLockedMessage(m.currentLanguage(), item.holderPID))
 			return *m, nil
 		}
 		m.closeInspectorPanel()
@@ -671,11 +676,12 @@ func buildSessionInspectorItems(sessions []*session.Session, lang Language, stor
 			title = "\u26d4 " + title
 		}
 		items = append(items, inspectorPanelItem{
-			ID:       ses.ID,
-			Title:    title,
-			Summary:  strings.Join(summaryParts, " • "),
-			Detail:   strings.Join(detail, "\n"),
-			Disabled: locked,
+			ID:        ses.ID,
+			Title:     title,
+			Summary:   strings.Join(summaryParts, " • "),
+			Detail:    strings.Join(detail, "\n"),
+			Disabled:  locked,
+			holderPID: lockedPID(storeDir, ses.ID, locked),
 		})
 	}
 	return items
@@ -1198,13 +1204,41 @@ func inspectorRuntimeDetail(m Model) string {
 	return strings.Join(lines, "\n")
 }
 
+// lockedPID returns the flock holder of a session lock (0 when free or
+// unknown). Only probed for items already known to be locked: the probe is a
+// non-blocking flock attempt and must not race a concurrent acquire.
+func lockedPID(storeDir, sessionID string, locked bool) int {
+	if !locked || storeDir == "" {
+		return 0
+	}
+	return session.ProbeLockHolderPID(storeDir, sessionID)
+}
+
+// inspectorLockedMessage turns "locked by another instance" into something the
+// user can act on. A flock is released by the kernel when its holder dies, so
+// the holder is always a live process; the common trap is a TUI suspended with
+// Ctrl-Z (ps state T) that looks like a crash from the outside.
+func inspectorLockedMessage(lang Language, pid int) string {
+	if pid <= 0 {
+		return inspectorText(lang, "session_locked")
+	}
+	if session.LockHolderSuspended(pid) {
+		return inspectorText(lang, "session_locked_suspended", pid, pid, pid)
+	}
+	return inspectorText(lang, "session_locked_holder", pid)
+}
+
 func inspectorText(lang Language, key string, args ...any) string {
 	msg := key
 	switch lang {
 	case LangZhCN:
 		switch key {
-		// #5281: search keys were missing from the zh branch - Go switch has no
-		// fallthrough to the outer default, so zh users saw raw key names.
+		case "session_locked_holder":
+			msg = "该会话已被其他实例锁定（PID %d）"
+		case "session_locked_suspended":
+			msg = "该会话被已挂起的实例锁定（PID %d）：在其终端 fg 或 kill -CONT %d 恢复，或 kill -KILL %d 结束它"
+			// #5281: search keys were missing from the zh branch - Go switch has no
+			// fallthrough to the outer default, so zh users saw raw key names.
 		case "search_no_query":
 			msg = "用法：/search <关键词> — 在所有会话的消息内容中搜索"
 		case "search_no_results":
@@ -1416,6 +1450,10 @@ func inspectorText(lang Language, key string, args ...any) string {
 			msg = "Loading sessions..."
 		case "session_locked":
 			msg = "This session is locked by another instance"
+		case "session_locked_holder":
+			msg = "This session is locked by another instance (PID %d)"
+		case "session_locked_suspended":
+			msg = "Locked by a SUSPENDED instance (PID %d): `fg` in its terminal or `kill -CONT %d` to resume it, `kill -KILL %d` to stop it"
 		case "agents_empty":
 			msg = "No sub-agents recorded."
 		case "checkpoints_empty":

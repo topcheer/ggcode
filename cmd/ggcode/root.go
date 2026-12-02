@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -888,6 +889,48 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 
 	var replPendingSessionLock *session.SessionLock
 
+	// Startup-time lock conflicts go out as startup notices (shown in the TUI
+	// chat and by the linear frontend). During TUI startup os.Stderr is
+	// redirected into the crash ring (cmd/ggcode/main.go redirectStderr), so a
+	// plain Fprintf(os.Stderr, ...) here never reaches the user - which is how
+	// "locked by another instance" used to be invisible on resume.
+	shortSessionID := func(id string) string {
+		if len(id) > 8 {
+			return id[:8]
+		}
+		return id
+	}
+	lockNotice := func(format string, a ...any) {
+		msg := fmt.Sprintf(format, a...)
+		startupNotices = append(startupNotices, msg)
+		debug.Log("root", "startup notice: %s", msg)
+	}
+	// describeLockHolders renders " (PIDs 1, 2)" plus a resume hint for any
+	// holder that is suspended. A flock is released by the kernel when its
+	// holder dies, so a non-zero holder PID is a live process - commonly a TUI
+	// suspended with Ctrl-Z (ps state T) that merely looks like a crash.
+	describeLockHolders := func(pids []int) string {
+		if len(pids) == 0 {
+			return ""
+		}
+		parts := make([]string, 0, len(pids))
+		var suspended []int
+		for _, pid := range pids {
+			parts = append(parts, strconv.Itoa(pid))
+			if session.LockHolderSuspended(pid) {
+				suspended = append(suspended, pid)
+			}
+		}
+		s := " (PIDs " + strings.Join(parts, ", ") + ")"
+		for _, pid := range suspended {
+			s += fmt.Sprintf(" - PID %d is suspended, not gone: run `fg` in its terminal or `kill -CONT %d` to resume it, or `kill -KILL %d` to stop it", pid, pid, pid)
+		}
+		return s
+	}
+	noticeLockHeld := func(shortID string, pid int) string {
+		return fmt.Sprintf("Session %s is locked by another instance%s. Starting a new session.", shortID, describeLockHolders([]int{pid}))
+	}
+
 	if resumeID == "picker" {
 
 		// #2245: mirror the conflict branch - without this reset the
@@ -902,20 +945,10 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		if lockErr == nil && lock != nil && lock.Acquired() {
 			replPendingSessionLock = lock
 		} else if lockErr != nil {
-
-			shortID := resumeID
-			if len(shortID) > 8 {
-				shortID = shortID[:8]
-			}
-			fmt.Fprintf(os.Stderr, "  Warning: session lock check for %s failed (%v). Starting a new session.\n", shortID, lockErr)
-
+			lockNotice("Warning: session lock check for %s failed (%v). Starting a new session.", shortSessionID(resumeID), lockErr)
 			resumeID = ""
 		} else {
-			shortID := resumeID
-			if len(shortID) > 8 {
-				shortID = shortID[:8]
-			}
-			fmt.Fprintf(os.Stderr, "  Session %s is locked by another instance. Starting a new session.\n", shortID)
+			lockNotice("%s", noticeLockHeld(shortSessionID(resumeID), lock.HolderPID()))
 			resumeID = ""
 		}
 	} else if resumeID == "" {
@@ -928,15 +961,11 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		if len(sessions) > 0 {
 			storeDir, _ := session.DefaultDir()
 			ioFailures := 0
+			heldPIDs := make([]int, 0, len(sessions))
 			for _, ses := range sessions {
 				lock, lockErr := session.TryAcquireSessionLock(storeDir, ses.ID)
 				if lockErr != nil {
-
-					shortID := ses.ID
-					if len(shortID) > 8 {
-						shortID = shortID[:8]
-					}
-					fmt.Fprintf(os.Stderr, "  Warning: session lock check for %s failed (%v).\n", shortID, lockErr)
+					lockNotice("Warning: session lock check for %s failed (%v).", shortSessionID(ses.ID), lockErr)
 					ioFailures++
 					continue
 				}
@@ -946,14 +975,15 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 					trace.Mark("auto-load session")
 					break
 				}
+				heldPIDs = append(heldPIDs, lock.HolderPID())
 			}
 			if resumeID == "" {
 				if ioFailures == len(sessions) {
-					fmt.Fprintf(os.Stderr, "\n  %d workspace session(s) failed lock checks (I/O errors). Starting a new session.\n", ioFailures)
+					lockNotice("%d workspace session(s) failed lock checks (I/O errors). Starting a new session.", ioFailures)
 				} else if ioFailures > 0 {
-					fmt.Fprintf(os.Stderr, "\n  All %d workspace session(s) unavailable (%d in use by other instances, %d lock-check failures). Starting a new session.\n", len(sessions), len(sessions)-ioFailures, ioFailures)
+					lockNotice("All %d workspace session(s) unavailable (%d in use by other instances, %d lock-check failures). Starting a new session.", len(sessions), len(sessions)-ioFailures, ioFailures)
 				} else {
-					fmt.Fprintf(os.Stderr, "\n  All %d workspace session(s) are in use by other instances. Starting a new session.\n", len(sessions))
+					lockNotice("All %d workspace session(s) are in use by other instances%s. Starting a new session.", len(sessions), describeLockHolders(heldPIDs))
 				}
 			}
 		}

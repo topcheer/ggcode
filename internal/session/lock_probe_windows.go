@@ -11,4 +11,14 @@ func ProbeLockHolderPID(storeDir, sessionID string) int {
 	return 0
 }
 
+// LockHolderState Windows 桩:无 ps 状态列可读,返回 ""(调用方退回到仅显示 PID)。
+func LockHolderState(pid int) string {
+	return ""
+}
+
+// LockHolderSuspended Windows 桩:同上,不做挂起判定。
+func LockHolderSuspended(pid int) bool {
+	return false
+}
+
 var _ = os.OpenFile // keep parity with unix imports if extended later
