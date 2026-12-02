@@ -141,10 +141,25 @@ func (a *qqAdapter) SendFile(ctx context.Context, binding ChannelBinding, file O
 	}
 
 	replyTo, replySeq := a.resolveReplyMode(binding)
+	reserved := false
+	if replyTo != "" {
+		// Media plus optional caption: reserve the whole span atomically on the
+		// live binding so concurrent send_file calls cannot derive the same
+		// msg_seq from stale binding snapshots (QQ rejects duplicates with 40054005).
+		n := 1
+		if strings.TrimSpace(caption) != "" {
+			n = 2
+		}
+		if start, ok := a.reserveReplySeqs(binding, replyTo, n); ok {
+			replySeq, reserved = start, true
+		}
+	}
 	if err := a.sendMediaMessage(ctx, path, chatType, fileInfo, replyTo, replySeq); err != nil {
 		return err
 	}
-	a.recordPassiveReplies(binding, replyTo, 1)
+	if !reserved {
+		a.recordPassiveReplies(binding, replyTo, 1)
+	}
 	if c := strings.TrimSpace(caption); c != "" {
 
 		nextSeq := replySeq + 1
@@ -154,7 +169,9 @@ func (a *qqAdapter) SendFile(ctx context.Context, binding ChannelBinding, file O
 		if _, err := a.sendTextMessage(ctx, path, chatType, c, replyTo, nextSeq); err != nil {
 			return err
 		}
-		a.recordPassiveReplies(binding, replyTo, 1)
+		if !reserved {
+			a.recordPassiveReplies(binding, replyTo, 1)
+		}
 	}
 	debug.Log("qq", "adapter=%s file delivered channel=%s file_type=%d bytes=%d caption=%t", a.name, channelID, fileType, len(file.Data), caption != "")
 	return nil

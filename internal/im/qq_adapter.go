@@ -252,15 +252,11 @@ func (a *qqAdapter) Send(ctx context.Context, binding ChannelBinding, event Outb
 	seq := replySeq
 
 	reserved := false
-	if replyTo != "" && a.manager != nil {
+	if replyTo != "" {
 		n := len(images) + qqChunkCount(a.markdownSupport, remainingText)
-		if n > 0 {
-			if start, err := a.manager.ReservePassiveSeqs(binding.Workspace, replyTo, n); err == nil {
-				seq = start
-				reserved = true
-			} else if err != ErrNoChannelBound {
-				debug.Log("qq", "adapter=%s reserve passive seqs failed (fallback to snapshot): %v", a.name, err)
-			}
+		if start, ok := a.reserveReplySeqs(binding, replyTo, n); ok {
+			seq = start
+			reserved = true
 		}
 	}
 	consumedSeqs := 0
@@ -1225,10 +1221,7 @@ func (a *qqAdapter) TriggerTyping(ctx context.Context, binding ChannelBinding) e
 	}
 
 	path := "/v2/users/" + channelID + "/messages"
-	seq := binding.PassiveReplyCount + 1
-	if seq < 1 {
-		seq = 1
-	}
+	seq, reserved := a.reserveReplySeqs(binding, msgID, 1)
 	body := map[string]any{
 		"msg_type": 6,
 		"input_notify": map[string]any{
@@ -1243,7 +1236,9 @@ func (a *qqAdapter) TriggerTyping(ctx context.Context, binding ChannelBinding) e
 		return err
 	}
 
-	a.recordPassiveReplies(binding, msgID, 1)
+	if !reserved {
+		a.recordPassiveReplies(binding, msgID, 1)
+	}
 	return nil
 }
 
@@ -1268,6 +1263,33 @@ func (a *qqAdapter) resolveReplyMode(binding ChannelBinding) (string, int) {
 		replySeq = 1
 	}
 	return replyTo, replySeq
+}
+
+// reserveReplySeqs returns the first msg_seq to use for n passive replies to
+// replyTo and whether the live PassiveReplyCount was advanced atomically by
+// Manager.ReservePassiveSeqs. QQ dedups passive replies on (msg_id, msg_seq),
+// so every passive send must obtain its seq here instead of deriving it from
+// the binding snapshot: the snapshot is stale as soon as any other send to the
+// same message reserves or records. When reserved is false the caller must
+// advance the counter itself with recordPassiveReplies after each successful
+// send (legacy record-after-send path).
+func (a *qqAdapter) reserveReplySeqs(binding ChannelBinding, replyTo string, n int) (int, bool) {
+	fallback := binding.PassiveReplyCount + 1
+	if fallback < 1 {
+		fallback = 1
+	}
+	replyTo = strings.TrimSpace(replyTo)
+	if replyTo == "" || n < 1 || a.manager == nil {
+		return fallback, false
+	}
+	start, err := a.manager.ReservePassiveSeqs(binding.Workspace, replyTo, n)
+	if err == nil {
+		return start, true
+	}
+	if !errors.Is(err, ErrNoChannelBound) {
+		debug.Log("qq", "adapter=%s reserve passive seqs failed (fallback to snapshot): %v", a.name, err)
+	}
+	return fallback, false
 }
 
 func (a *qqAdapter) recordPassiveReply(binding ChannelBinding, replyTo string) {
