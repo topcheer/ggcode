@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version (e.g. 1.3.16)'
+        description: 'Version (e.g. 1.3.16). Guards against pubspec.yaml on tag/full runs; with platform=ios + testflight_only=true it is written into ios/Runner/Info.plist instead (no repo bump needed, pair with build_number_override).'
         required: false
         type: string
       platform:
@@ -35,7 +35,7 @@ on:
         type: string
         default: ''
       testflight_only:
-        description: 'iOS only: upload to TestFlight and nothing else (no External Testing promote, no App Store review submission). Pair with a build-number-only bump.'
+        description: 'iOS only: upload to TestFlight and nothing else (no External Testing promote, no App Store review submission). Either pair with a build-number-only bump committed to the repo, or pass version + build_number_override to set both without touching the repo.'
         required: false
         type: boolean
         default: false
@@ -337,8 +337,52 @@ jobs:
           echo "PP_UUID=$PP_UUID" >> "$GITHUB_ENV"
           echo "PP_NAME=$PP_NAME" >> "$GITHUB_ENV"
 
+      # Manual TestFlight-only dispatch with an explicit `version`: write version +
+      # build number straight into ios/Runner/Info.plist. That plist carries LITERAL
+      # values (version_sync.sh maintains them) rather than $(FLUTTER_BUILD_NAME),
+      # so `flutter build --build-name/--build-number` cannot override it; Xcode
+      # bakes whatever is in the file into the IPA, and the already-uploaded check
+      # below reads the same file. Full runs keep the strict pubspec guard.
+      - name: Apply version override (TestFlight-only manual dispatch)
+        shell: bash
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+          BUILD_NUMBER_INPUT: ${{ inputs.build_number_override }}
+          TESTFLIGHT_ONLY: ${{ inputs.testflight_only }}
+        run: |
+          if [[ "$TESTFLIGHT_ONLY" != "true" || -z "$VERSION_INPUT" ]]; then
+            echo "no TestFlight-only version override (testflight_only=${TESTFLIGHT_ONLY:-false} version=${VERSION_INPUT:-<empty>})"
+            exit 0
+          fi
+          # Same normalisation as deploy-mas.yml: drop v prefix and -rc/+metadata so
+          # CFBundleShortVersionString is 1-3 period-separated integers.
+          SHORT="${VERSION_INPUT#v}"; SHORT="${SHORT%%-*}"; SHORT="${SHORT%%+*}"
+          if ! printf '%s' "$SHORT" | grep -qE '^[0-9]+(\.[0-9]+){0,2}$'; then
+            echo "::error::version '${VERSION_INPUT}' does not yield a numeric short version ('${SHORT}') - expected X.Y.Z, optionally v-prefixed or with a -rc suffix"; exit 1
+          fi
+          # Fail closed without an explicit build number: ASC rejects a build whose
+          # CFBundleVersion is not higher than the last upload of the same version,
+          # and a made-up default would also silently block the next version_sync.sh
+          # bump of that version. The operator knows the last uploaded number.
+          if [[ -z "$BUILD_NUMBER_INPUT" ]]; then
+            echo "::error::version override requires build_number_override (numeric, higher than the last uploaded build of ${SHORT}; e.g. 2026120202)"; exit 1
+          fi
+          if ! printf '%s' "$BUILD_NUMBER_INPUT" | grep -qE '^[0-9]+$'; then
+            echo "::error::build_number_override '${BUILD_NUMBER_INPUT}' must be numeric"; exit 1
+          fi
+          PLIST=ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SHORT" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER_INPUT" "$PLIST"
+          echo "IOS_VERSION_OVERRIDE=1" >> "$GITHUB_ENV"
+          echo "TestFlight-only override written to ${PLIST}:"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" "$PLIST"
+
       - name: Guard version consistency
         run: |
+          if [[ "${IOS_VERSION_OVERRIDE:-}" == "1" ]]; then
+            echo "TestFlight-only version override applied to ios/Runner/Info.plist - skipping pubspec.yaml guard (pubspec is intentionally untouched)"
+            exit 0
+          fi
           VERSION="${{ inputs.version }}"
           if [ -z "$VERSION" ]; then
             REF="${{ github.ref_name }}"
@@ -358,6 +402,7 @@ jobs:
             echo "::error::mobile version NOT synced: pubspec=${PUBSPEC_VERSION} but release=${EXPECTED}."
             echo "Run 'bash mobile/flutter/scripts/version_sync.sh ${EXPECTED}' and merge to main BEFORE tagging/dispatching"
             echo "(v1.3.279 shipped Android with a stale 1.3.278+2026111001 version code and Google Play rejected it)."
+            echo "For a TestFlight-only build pass platform=ios + testflight_only=true + version + build_number_override instead."
             exit 1
           fi
           # Version numbers are synced by pre-push hook / release process; no CI bump

@@ -14,6 +14,9 @@ name: Deploy Mac App Store
 #      appStoreVersionSubmissions endpoint is deprecated and 403s, see the
 #      2026-11-06 iOS/macOS submission round). Implemented in
 #      scripts/release/mas-submit-review.sh.
+#   4. Manual dispatch accepts testflight_only=true: upload to App Store
+#      Connect and poll the build to VALID, but skip the review submission
+#      (mas-submit-review.sh --no-submit). Tag pushes always submit.
 
 on:
   push:
@@ -21,9 +24,14 @@ on:
   workflow_dispatch:
     inputs:
       package_version:
-        description: "Version label for manual packaging runs"
+        description: "Version label for manual packaging runs (e.g. v1.3.279; a -rc suffix is stripped for CFBundleShortVersionString)"
         required: false
         default: "v0.0.0"
+      testflight_only:
+        description: "Upload to App Store Connect (TestFlight) and stop after the build is VALID - no App Store review submission."
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: deploy-mas-${{ github.ref }}
@@ -334,14 +342,21 @@ jobs:
           # reads identity, versions and bundle id from the pkg itself here.
           xcrun altool --upload-app -f "${PKG_PATH}" -t macOS \             --apiKey "${APPLE_API_KEY_ID}" --apiIssuer "${APPLE_API_ISSUER_ID}"
 
-      - name: Poll processing and submit for review
+      - name: Poll processing, then submit for review (unless testflight_only)
         if: env.MAS_READY == 'true' && env.APPLE_API_KEY_P8 != ''
         shell: bash
         env:
-          SUBMIT_FOR_REVIEW: "true"
+          # Tag pushes have no inputs and always submit; a manual dispatch
+          # with testflight_only=true stops after the processing poll.
+          SUBMIT_FOR_REVIEW: ${{ github.event_name != 'workflow_dispatch' || inputs.testflight_only != true }}
         run: |
           chmod +x scripts/release/mas-submit-review.sh
-          ./scripts/release/mas-submit-review.sh \
+          ARGS=()
+          if [[ "${SUBMIT_FOR_REVIEW}" != "true" ]]; then
+            echo "testflight_only: build stays in TestFlight - skipping App Store review submission"
+            ARGS+=(--no-submit)
+          fi
+          ./scripts/release/mas-submit-review.sh "${ARGS[@]}" \
             --bundle-id "gg.ai.ggcode" \
             --app-id "${MAS_APP_ID:-6771007556}" \
             --version "${MAS_SHORT_VERSION}" \

@@ -175,6 +175,13 @@ Stage all four files as part of the release commit. Each mobile release within t
 
 **TestFlight-only builds (no version bump).** To ship a new iOS build to internal TestFlight testers without a new version — e.g. to validate a change like a lowered deployment target before the next release — keep `X.Y.Z`, bump only the build number (`version_sync.sh X.Y.Z` with the current version; Apple rejects a `CFBundleVersion` that is not higher than the last upload, and the next release's auto-bump must also land above it, so commit the bump), push `main`, then dispatch `Mobile Release` with `platform=ios` and `testflight_only=true` (leave `version` / `build_number_override` empty so `pubspec.yaml` is the source of truth). `testflight_only` runs only `fastlane upload_testflight`: it does **not** expire other builds, submit a Beta App Review, or submit for App Store Review, so a version already waiting for review is untouched. Use `expire_and_promote` later if the build should go to External Testing.
 
+**TestFlight-only build from any branch, without a repo bump.** `Mobile Release` dispatch accepts `--ref <branch>` plus `platform=ios`, `testflight_only=true`, `version=X.Y.Z` (a `v` prefix or `-rc` suffix is stripped) **and** `build_number_override=YYYYMMDDNN`. In that mode the workflow writes both values straight into `ios/Runner/Info.plist` before the build - the plist carries literal values (see `version_sync.sh`), so this is the only place Xcode reads them from - and skips the `pubspec.yaml` guard. `build_number_override` is mandatory: Apple rejects a build whose `CFBundleVersion` is not above the last upload of that version, so pick the next number yourself (the run fails fast if you forget it). Nothing is committed; the next regular release must still go through `version_sync.sh`.
+
+```bash
+gh workflow run mobile-release.yml --ref main \
+  -f platform=ios -f testflight_only=true -f version=1.3.302 -f build_number_override=2026120202
+```
+
 ### 3.6 Know what the pre-commit hook will do
 
 If `.githooks/pre-commit` is installed, `git commit` will:
@@ -234,6 +241,12 @@ in the review slot at a time, and the script handles that slot itself:
   GGCode Desktop is actively being reviewed; wait for that review to finish first.
 
 Do not build "wait for approval, then release" automation around the desktop review state.
+
+**Desktop TestFlight-only build from any branch.** `Deploy Mac App Store` dispatch accepts `--ref <branch>` plus `package_version=vX.Y.Z` (mandatory - the `v0.0.0` default is rejected before anything touches ASC; a `-rc` suffix is stripped for `CFBundleShortVersionString`, the build number is a UTC timestamp) and `testflight_only=true`. The run builds, signs and uploads the pkg exactly like a tag run, polls the build until it is `VALID`, and then stops (`mas-submit-review.sh --no-submit`): the review slot is never touched, so a desktop version waiting for review is safe. Tag pushes always submit.
+
+```bash
+gh workflow run deploy-mas.yml --ref main -f package_version=v1.3.302 -f testflight_only=true
+```
 
 
 ## 5. What the release workflow does
@@ -589,6 +602,13 @@ In manual mode:
 - publish is skipped
 - release-note editing is skipped
 - the job is best treated as a packaging / validation path, not a real release
+
+The store pipelines also accept manual dispatch, always with `--ref <branch>` so the build comes from that branch's HEAD:
+
+| Workflow | Inputs | Effect |
+|---|---|---|
+| `Deploy Mac App Store` (`deploy-mas.yml`) | `package_version` (required in practice), `testflight_only` | Full MAS build + upload; `testflight_only=true` stops after the build is `VALID` and skips review submission (section 4.1) |
+| `Mobile Release` (`mobile-release.yml`) | `platform`, `testflight_only`, `version`, `build_number_override` | `platform=ios` + `testflight_only=true` uploads to TestFlight only; with `version` + `build_number_override` both are written into `ios/Runner/Info.plist` without a repo bump (section 3.5) |
 
 ## 13. Source of truth
 
