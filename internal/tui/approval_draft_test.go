@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -21,6 +22,21 @@ import (
 // composer on every resolution path.
 
 const draftText = "做完之后帮我做一个漂亮的演示视频"
+
+// awaitApprovalDecision reads the gate's answer with a bound. approvalRespond
+// delivers it from a safego goroutine, so a non-blocking receive right after
+// Update races the scheduler: under GOMAXPROCS=1 (verify-ci's low-load tier)
+// the goroutine never runs in between and the test failed 200/200.
+func awaitApprovalDecision(t *testing.T, ch <-chan permission.Decision) permission.Decision {
+	t.Helper()
+	select {
+	case d := <-ch:
+		return d
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the approval decision")
+		return permission.Decision(0)
+	}
+}
 
 func newDraftGateModel(t *testing.T) (Model, chan permission.Decision) {
 	t.Helper()
@@ -60,13 +76,8 @@ func TestApprovalGate_EnterConfirmsInsteadOfSendingDraft(t *testing.T) {
 	if m.pendingApproval != nil {
 		t.Fatal("Enter on the gate must confirm the highlighted option, not queue a submission")
 	}
-	select {
-	case d := <-ch:
-		if d != permission.Allow {
-			t.Fatalf("Enter confirms the first option (Allow); got %v", d)
-		}
-	default:
-		t.Fatal("Enter must answer the approval")
+	if d := awaitApprovalDecision(t, ch); d != permission.Allow {
+		t.Fatalf("Enter confirms the first option (Allow); got %v", d)
 	}
 	if got := m.pendingSubmissionCount(); got != 0 {
 		t.Fatalf("the stashed draft must NOT be sent as a prompt; queued %d submission(s)", got)
@@ -83,7 +94,7 @@ func TestApprovalGate_LetterShortcutsWorkWithStashedDraft(t *testing.T) {
 	if m.pendingApproval != nil {
 		t.Fatal("n must deny while the draft is stashed")
 	}
-	if d := <-ch; d != permission.Deny {
+	if d := awaitApprovalDecision(t, ch); d != permission.Deny {
 		t.Fatalf("expected Deny, got %v", d)
 	}
 	if got := m.input.Value(); got != draftText {
@@ -109,7 +120,7 @@ func TestApprovalGate_ModeSwitchRestoresDraft(t *testing.T) {
 	if got := m.input.Value(); got != draftText {
 		t.Fatalf("closing the gate without a decision must give the draft back, got %q", got)
 	}
-	if d := <-ch; d != permission.Deny {
+	if d := awaitApprovalDecision(t, ch); d != permission.Deny {
 		t.Fatalf("closing the gate still denies the pending tool call, got %v", d)
 	}
 }
