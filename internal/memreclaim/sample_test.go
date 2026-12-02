@@ -1,7 +1,6 @@
 package memreclaim
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,28 +36,47 @@ func TestSamplingEnabledWritesRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no stats file: %v", err)
 	}
-	var rec statsRecord
-	if err := json.Unmarshal(b, &rec); err != nil {
-		t.Fatalf("bad JSONL: %v\n%s", err, b)
-	}
-	if rec.HeapInuseB != 100<<20 || rec.HeapIdleB != 700<<20 {
-		t.Fatalf("summary fields wrong: %+v", rec)
-	}
 	if !strings.HasSuffix(string(b), "\n") {
 		t.Fatal("record must be newline-terminated")
 	}
+	// A reclaim loop started by an earlier test keeps ticking for the rest of
+	// the binary; with GGCODE_MEM_SAMPLE=1 now set process-wide it appends its
+	// own real records to this dir (seen under GOMAXPROCS=1 + load). Locate the
+	// synthetic record by its marker values instead of assuming one line.
+	var found bool
+	for _, r := range readIssue5751Records(t, dir) {
+		if r.HeapInuseB == 100<<20 && r.HeapIdleB == 700<<20 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("synthetic 100MB/700MB record missing from:\n%s", b)
+	}
+}
+
+// liveHeapPayload allocates a distinctive payload the caller MUST keep alive
+// (runtime.KeepAlive) until after the heap profile has been read. The in-use
+// profile only reports sampled sites still live at the last GC; a payload that
+// is dead by then is collected and contributes nothing, and on a tiny
+// single-P heap (GOMAXPROCS=1, verify-ci's loaded tier) the test binary's own
+// live heap samples to zero sites - the three live-profile tests failed that
+// way on 2026-12-02.
+func liveHeapPayload() [][]byte {
+	payload := make([][]byte, 64)
+	for i := range payload {
+		payload[i] = make([]byte, 1<<20)
+	}
+	return payload
 }
 
 // heapTopSites must aggregate real profile blocks into ranked sites with
 // non-zero bytes and a symbolized site name.
 func TestHeapTopSitesReal(t *testing.T) {
 	// allocate distinctively so the site shows up
-	payload := make([][]byte, 64)
-	for i := range payload {
-		payload[i] = make([]byte, 1<<20)
-	}
+	payload := liveHeapPayload()
 	runtime.GC()
 	sites := heapTopSites(10)
+	runtime.KeepAlive(payload)
 	if len(sites) == 0 {
 		t.Fatal("no sites aggregated from live heap profile")
 	}

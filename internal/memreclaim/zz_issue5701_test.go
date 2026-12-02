@@ -1,8 +1,6 @@
 package memreclaim
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -102,34 +100,39 @@ func TestIssue5701DefaultTopSitesDocPin(t *testing.T) {
 func TestIssue5701RecordCarriesTailAccounting(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GGCODE_MEM_SAMPLE_JSONL_DIR", dir)
+	payload := liveHeapPayload()
+	runtime.GC()
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	writeStatsLine(&ms, true)
+	runtime.KeepAlive(payload)
 
 	path := filepath.Join(dir, "memstats-*.jsonl")
 	matches, _ := filepath.Glob(path)
 	if len(matches) != 1 {
 		t.Fatalf("#5720: expected one JSONL file, got %v", matches)
 	}
-	data, err := os.ReadFile(matches[0])
-	if err != nil {
-		t.Fatal(err)
+	// Line-wise: the file is an append-only JSONL log (a reclaim loop from an
+	// earlier test may add records), never a single JSON document. The reader
+	// fatals when the file is missing.
+	recs := readIssue5751Records(t, dir)
+	sawSitesTotal := false
+	for _, rec := range recs {
+		var sum uint64
+		for _, s := range rec.TopSites {
+			sum += s.Bytes
+		}
+		if rec.TailSites != nil {
+			sum += rec.TailSites.InuseBytes
+		}
+		if rec.SitesTotal != 0 {
+			sawSitesTotal = true
+		}
+		if sum != 0 && sum != rec.SitesTotal {
+			t.Fatalf("#5720: record sitesTotal(%d) != Σtop+tail(%d)", rec.SitesTotal, sum)
+		}
 	}
-	var rec statsRecord
-	if err := json.Unmarshal(data, &rec); err != nil {
-		t.Fatalf("#5720: record not valid JSON: %v", err)
-	}
-	var sum uint64
-	for _, s := range rec.TopSites {
-		sum += s.Bytes
-	}
-	if rec.TailSites != nil {
-		sum += rec.TailSites.InuseBytes
-	}
-	if rec.SitesTotal == 0 {
+	if !sawSitesTotal {
 		t.Fatalf("#5720: sitesTotal missing from record")
-	}
-	if sum != 0 && sum != rec.SitesTotal {
-		t.Fatalf("#5720: record sitesTotal(%d) != Σtop+tail(%d)", rec.SitesTotal, sum)
 	}
 }

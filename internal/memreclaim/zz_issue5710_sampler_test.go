@@ -1,6 +1,7 @@
 package memreclaim
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -103,7 +104,10 @@ func TestIssue5710StripSymOff(t *testing.T) {
 // The live-profile path must still produce symbolized, offset-free keys
 // (end-to-end through pprof, not just the synthetic walker).
 func TestIssue5710HeapTopSitesLiveOffsetsStripped(t *testing.T) {
+	payload := liveHeapPayload()
+	runtime.GC()
 	sites := heapTopSites(5)
+	runtime.KeepAlive(payload)
 	if len(sites) == 0 {
 		t.Fatal("no sites from live heap profile")
 	}
