@@ -269,12 +269,17 @@ run_with_oom_retry() {
         fi
       fi
     fi
-    if "$@" >"${log}" 2>&1; then
+    # Capture the command's status directly: `status=$?` after an `if` with no
+    # else branch reads the if-compound's status (always 0), which turned every
+    # non-OOM test failure into a silent pass (2026-12-02: acp/memreclaim/tui
+    # failed on attempt 1, were never retried, and "core checks passed").
+    status=0
+    "$@" >"${log}" 2>&1 || status=$?
+    if [ "${status}" -eq 0 ]; then
       cat "${log}"
       rm -f "${log}"
       return 0
     fi
-    status=$?
 
     echo "[verify-ci] ${desc}: attempt ${attempt} failed, rc=${status}"
     if grep -q "signal: killed" "${log}" || [ "${status}" -eq 137 ]; then
