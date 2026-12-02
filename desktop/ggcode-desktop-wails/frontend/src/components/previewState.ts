@@ -17,6 +17,8 @@ export interface MirrorState {
   active: boolean
   url: string
   closed?: string
+  vw?: number
+  vh?: number
 }
 
 export interface PreviewState {

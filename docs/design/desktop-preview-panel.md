@@ -48,6 +48,19 @@ agent 驱动的那个 Chrome；Chrome 136+ 禁止对用户默认 profile 做 CDP
 - 帧参数：`maxWidth` 1920（等于不下采样，DPR=1 时帧像素 == CSS 像素）、
   ≤15fps 节流、JPEG q≈75；Chrome 只在页面变化时出帧，静态页近零开销。
 
+### 动作标注与接管（二期）
+
+- `Browser.annotateAction` 在 click/type/scroll/hover/select/press(:focus)/drag/upload 派发前
+  跑一次 JS 探针（第一个可见匹配元素中心，否则视口中心），带真实 `innerWidth/innerHeight`
+  发 `Annotate`；仅在有观察者时执行。前端按 `<img>` 的 `naturalWidth` 与 letterbox 偏移映射到叠加层，
+  红色涟漪 + `click #submit` 式短标题，900ms 消失。
+- 接管（co-browsing）是**显式开关**（标题栏鼠标图标），开启后镜像上的 pointer/wheel 事件按同一
+  映射反算为页面 CSS 像素，经 `PreviewInput` → `Input.dispatchMouseEvent`（move/down/up/wheel）
+  转发到 agent 的标签页；顶部横幅提示"你正在控制 agent 的浏览器"。agent 仍是权威（下一次动作
+  照常导航/点击）。键盘转发未做（焦点/IME 边界复杂，收益小）。视口尺寸通过 `Layout` 回调每秒上报。
+- 设备宽度切换复用 `doResize`（`Emulation.setDeviceMetricsOverride`），Desktop 1280x800 /
+  Tablet 820x1180 / Phone 390x844；agent 后续动作看到同一宽度。
+
 ## 4. 与 browser 工具生命周期的耦合（必须改）
 
 | 现状 | 有观察者时 |
@@ -102,7 +115,7 @@ profile 名用与工具相同的推导（会话 ID → `sess-<sid>`），保证�
 | 期 | 内容 | 状态 |
 |---|---|---|
 | **一期** | Preview 面板（Live/Agent 双模式）+ dev server 侦测 + 智能自动弹出 + 一律跟随 + 冻结/回收语义改造 + MJPEG 流 + 文档 | **已实现**（2026-12-02） |
-| 二期 | 接管与反向输入（`Input.dispatch*`）、点击前坐标涟漪标注、设备宽度切换（`Emulation.setDeviceMetricsOverride`）、`/preview <url>` 命令、"把当前页交给 agent" | 待排 |
+| **二期** | ~~动作坐标标注~~（已实现 2026-12-02）、~~设备宽度切换~~（已实现）、~~接管与反向输入~~（鼠标/滚轮，显式开关，已实现）、键盘转发、`/preview <url>` 命令、"把当前页交给 agent" | 部分完成 |
 
 ## 7. 决策记录（2026-12-02，与用户逐点确认）
 
@@ -115,12 +128,19 @@ profile 名用与工具相同的推导（会话 ID → `sess-<sid>`），保证�
 | 检测范围（实施中追加） | **只检测 agent 用 `start_command` 起的服务**；不做本机端口扫描 / 外部终端服务发现（用户裁定：外部无意义） | 外部服务可粘贴 URL 手动预览 |
 
 ## 8. 测试（已通过）
-
 - Go 单测（`internal/tool`，`-race`）：URL/port-N 嗅探与归一化、loopback 优先、探活只收 HTML、
   `sniffDev` 门控（run_command 任务永不触发）、观察者注册/计数、被镜像 tab 不冻结、
   观察者存在时空闲回收暂停、未初始化报错。
 - Go 集成（`-tags integration`，真 Chrome）：`TestBrowserIntegration_ViewerMirrorsAgentTab` ——
-  观察者附加后 `browser navigate` 本地动画页：帧到达、URL 上报、动作结束后帧持续（未被冻结）。
+  观察者附加后 `browser navigate` 本地动画页：帧到达、URL 上报、动作结束后帧持续（未被冻结）；
+  `browser click #b` 在派发前发出 `click` 标注，坐标落在按钮中心、携带真实 `innerWidth/innerHeight`；
+  `Layout` 上报 vw=1280；`DispatchViewInput("click", 按钮中心)` 使页面 `__clicks` 恰好 +1（接管点击真的点到）。
+- 前端 vitest（169 例）：含 `preview:annotate` 叠加层渲染、设备预设调用 `PreviewSetDevice(390, 844)`、
+  接管开关后 pointer/wheel 按映射转发为页面坐标（`down 640 200`、`wheel 640 200 120`）且未开启时不转发。
+- 动作标注：`Browser.annotateAction` 在 click/type/scroll/hover/select/press(:focus)/drag/upload 派发前跑一次 JS 探针
+  （第一个可见匹配元素的中心，否则视口中心），仅在有观察者时执行；前端按 `<img>` 的 `naturalWidth` 与
+  letterbox 偏移把页面 CSS 像素映射到叠加层，涟漪 900ms 后消失。设备宽度切换复用 `doResize`
+  （`Emulation.setDeviceMetricsOverride`），agent 后续动作看到同一宽度。
 - 前端 vitest（`previewState.test.ts`，7 例）：每端口每会话一次、不抢 agent 镜像、dismissed 记忆、
   ask/never 策略、一律跟随与钉住逃生口。
 - 端到端手动：面板 `⌘⇧P` 打开；`start_command` 起 Vite → 面板自动出现；让 agent `browser navigate`

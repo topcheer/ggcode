@@ -261,3 +261,7 @@ export function UnbindIMAdapter(arg1:string):Promise<void>;
 export function UpdateConfig(arg1:Record<string, any>):Promise<void>;
 
 export function UpdateCronJob(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<wailskit.CronJobInfo>;
+
+export function PreviewSetDevice(arg1:number,arg2:number):Promise<void>;
+
+export function PreviewInput(arg1:string,arg2:number,arg3:number,arg4:number):Promise<void>;

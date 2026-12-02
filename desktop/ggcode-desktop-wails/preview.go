@@ -63,6 +63,25 @@ func (a *App) PreviewDetach() {
 	}
 }
 
+// PreviewSetDevice sets the mirrored tab's viewport (agent mode): the
+// agent's following browser actions see the same width.
+func (a *App) PreviewSetDevice(width, height int) error {
+	if a.chat == nil {
+		return errors.New("chat is not ready")
+	}
+	return a.chat.Preview().SetDevice(width, height)
+}
+
+// PreviewInput forwards a pointer event from the mirror to the agent's tab
+// (co-browsing, agent mode): kind move|down|up|click|wheel, x/y in page
+// CSS pixels, deltaY for wheel.
+func (a *App) PreviewInput(kind string, x, y, deltaY float64) error {
+	if a.chat == nil {
+		return errors.New("chat is not ready")
+	}
+	return a.chat.Preview().Input(kind, x, y, deltaY)
+}
+
 // PreviewState snapshots the mirror for the panel.
 func (a *App) PreviewState() wailskit.PreviewState {
 	if a.chat == nil {

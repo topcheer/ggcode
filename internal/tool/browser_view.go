@@ -2,12 +2,15 @@ package tool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/topcheer/ggcode/internal/debug"
@@ -35,6 +38,25 @@ type BrowserViewer interface {
 	// closed by the agent, crashed). The viewer keeps following: the next
 	// browser action binds a fresh tab.
 	Closed(reason string)
+	// Annotate marks where the agent is about to act, in CSS pixels of the
+	// page viewport (VW x VH), so the panel can draw a ripple at the spot.
+	// Best effort: an unresolvable selector reports the viewport centre.
+	Annotate(ev ViewAnnotation)
+	// Layout reports the mirrored tab's viewport size in CSS pixels (so the
+	// panel can map pointer events back to page coordinates).
+	Layout(vw, vh float64)
+}
+
+// ViewAnnotation is one agent action about to happen on the mirrored tab.
+// Kind: click | type | scroll | hover | select | press | drag | upload.
+// Label is the selector (or "") for the panel's caption.
+type ViewAnnotation struct {
+	Kind  string  `json:"kind"`
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+	VW    float64 `json:"vw"`
+	VH    float64 `json:"vh"`
+	Label string  `json:"label,omitempty"`
 }
 
 // ViewDetach ends a viewer attachment. Detach is safe to call more than
@@ -131,6 +153,124 @@ func (b *Browser) recordViewTarget(profile, session string) {
 	b.mu.Lock()
 	b.viewTarget = &browserViewTarget{profile: profile, session: session}
 	b.mu.Unlock()
+}
+
+// annotateAction tells viewers where the agent is about to act. It runs one
+// JS probe on the page (centre of the first VISIBLE match of selector, or
+// the viewport centre) and returns immediately when nobody is watching.
+// Cosmetic: any failure is silent.
+func (b *Browser) annotateAction(ctx context.Context, kind, selector, label string) {
+	b.mu.Lock()
+	viewers := make([]BrowserViewer, 0, len(b.viewers.entries))
+	for _, v := range b.viewers.entries {
+		viewers = append(viewers, v)
+	}
+	b.mu.Unlock()
+	if len(viewers) == 0 {
+		return
+	}
+	q, _ := json.Marshal(selector)
+	expr := fmt.Sprintf(`(() => {
+		const vw = window.innerWidth, vh = window.innerHeight;
+		let x = vw / 2, y = vh / 2;
+		const sel = %s;
+		if (sel) {
+			const visible = e => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+			const e = [...document.querySelectorAll(sel)].find(visible);
+			if (e) { const r = e.getBoundingClientRect(); x = Math.min(Math.max(r.left + r.width / 2, 0), vw); y = Math.min(Math.max(r.top + r.height / 2, 0), vh); }
+		}
+		return { x, y, vw, vh };
+	})()`, string(q))
+	probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	pt, err := chromedp.Run(probeCtx, chromedp.Evaluate[annotPoint](expr))
+	if err != nil || pt.VW <= 0 {
+		return
+	}
+	ev := ViewAnnotation{Kind: kind, X: pt.X, Y: pt.Y, VW: pt.VW, VH: pt.VH, Label: label}
+	for _, v := range viewers {
+		v.Annotate(ev)
+	}
+}
+
+type annotPoint struct {
+	X  float64 `json:"x"`
+	Y  float64 `json:"y"`
+	VW float64 `json:"vw"`
+	VH float64 `json:"vh"`
+}
+
+// ApplyViewDevice resizes the mirrored tab's viewport (emulated device
+// metrics) so the user can watch the agent work at a phone/tablet width.
+// Requires a mirrored target; the agent's subsequent actions on that tab
+// (screenshots, content) see the same width.
+func (b *Browser) ApplyViewDevice(width, height int) error {
+	target, tab := b.currentViewTab()
+	if tab == nil {
+		return errors.New("no agent browser tab to resize yet - the agent has not browsed anything in this session")
+	}
+	if width < 200 || height < 200 || width > 7680 || height > 4320 {
+		return fmt.Errorf("unsupported viewport %dx%d", width, height)
+	}
+	res, err := b.doResize(context.Background(), target.profile, target.session, width, height, nil)
+	if err != nil {
+		return err
+	}
+	if res.IsError {
+		return errors.New(res.Content)
+	}
+	return nil
+}
+
+// DispatchViewInput forwards a user pointer event to the mirrored tab
+// (co-browsing): the user drives the agent's page while the agent watches.
+// kind: move | down | up | click | wheel; x, y in page CSS pixels; deltaY in
+// CSS pixels for wheel. The agent remains the authority - its next action
+// navigates or clicks wherever it decides.
+func (b *Browser) DispatchViewInput(kind string, x, y, deltaY float64) error {
+	_, tab := b.currentViewTab()
+	if tab == nil {
+		return errors.New("no agent browser tab to control yet")
+	}
+	type step struct {
+		evt    input.DispatchMouseEventType
+		button input.MouseButton
+		clicks int64
+	}
+	var steps []step
+	switch kind {
+	case "move":
+		steps = []step{{input.DispatchMouseEventTypeMouseMoved, input.MouseButtonNone, 0}}
+	case "down":
+		steps = []step{{input.DispatchMouseEventTypeMousePressed, input.MouseButtonLeft, 1}}
+	case "up":
+		steps = []step{{input.DispatchMouseEventTypeMouseReleased, input.MouseButtonLeft, 1}}
+	case "click":
+		steps = []step{
+			{input.DispatchMouseEventTypeMouseMoved, input.MouseButtonNone, 0},
+			{input.DispatchMouseEventTypeMousePressed, input.MouseButtonLeft, 1},
+			{input.DispatchMouseEventTypeMouseReleased, input.MouseButtonLeft, 1},
+		}
+	case "wheel":
+		steps = []step{{input.DispatchMouseEventTypeMouseWheel, input.MouseButtonNone, 0}}
+	default:
+		return fmt.Errorf("unsupported input kind %q", kind)
+	}
+	ctx, cancel := context.WithTimeout(tab.ctx, 3*time.Second)
+	defer cancel()
+	for _, s := range steps {
+		p := input.DispatchMouseEventParams{Type: s.evt, X: x, Y: y, Button: s.button, ClickCount: s.clicks}
+		if s.evt == input.DispatchMouseEventTypeMouseWheel {
+			p.DeltaX, p.DeltaY = 0, deltaY
+		}
+		if s.evt == input.DispatchMouseEventTypeMousePressed {
+			p.Buttons = 1
+		}
+		if _, err := cdp.Call(ctx, chromedp.FromContext(ctx).Target, input.DispatchMouseEvent, p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // freezeProfileAfterAction is the post-action freeze with the viewer
@@ -318,10 +458,11 @@ func (b *Browser) runBinding(id int64, v BrowserViewer, bind *browserViewBinding
 	}
 	debug.Log("browser", "viewer %d mirroring %s/%s", id, bind.target.profile, bind.target.session)
 
-	// URL tracker: Location once, then on change, 1/s.
+	// URL + viewport tracker: once, then on change, 1/s.
 	urlTick := time.NewTicker(browserViewURLEvery)
 	defer urlTick.Stop()
 	lastURL := ""
+	var lastLayout annotPoint
 	for {
 		select {
 		case <-stop:
@@ -338,6 +479,16 @@ func (b *Browser) runBinding(id int64, v BrowserViewer, bind *browserViewBinding
 			if url != lastURL {
 				lastURL = url
 				v.Navigated(url)
+			}
+			mctx, cancelM := context.WithTimeout(tabCtx, 2*time.Second)
+			metrics, merr := cdp.Call(mctx, chromedp.FromContext(mctx).Target, page.GetLayoutMetrics, cdp.Empty{})
+			cancelM()
+			if merr == nil && metrics.CSSVisualViewport != nil {
+				lp := annotPoint{VW: metrics.CSSVisualViewport.ClientWidth, VH: metrics.CSSVisualViewport.ClientHeight}
+				if lp != lastLayout {
+					lastLayout = lp
+					v.Layout(lp.VW, lp.VH)
+				}
 			}
 		}
 	}

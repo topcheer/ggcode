@@ -678,6 +678,13 @@ const en = {
   'preview.statusPinned': 'Pinned to Live  -  the agent\'s browsing will not take over',
   'preview.statusMirroring': 'Mirroring the agent\'s browser',
   'preview.statusWaiting': 'Agent mirror idle',
+  'preview.control.on': 'Take control: click and scroll in the agent\'s browser',
+  'preview.control.off': 'Stop controlling',
+  'preview.control.banner': 'You are controlling the agent\'s browser',
+  'preview.device.label': 'Viewport width for the agent\'s browser',
+  'preview.device.desktop': 'Desktop',
+  'preview.device.tablet': 'Tablet',
+  'preview.device.phone': 'Phone',
 } as const
 
 export type TranslationKey = keyof typeof en

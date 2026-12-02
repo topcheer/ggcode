@@ -24,6 +24,10 @@ type PreviewState struct {
 	Active   bool   `json:"active"`
 	URL      string `json:"url"`
 	Closed   string `json:"closed,omitempty"`
+	// VW/VH: the mirrored tab's viewport in CSS pixels (0 while unknown);
+	// the panel maps pointer events back to page coordinates with them.
+	VW float64 `json:"vw,omitempty"`
+	VH float64 `json:"vh,omitempty"`
 }
 
 // PreviewHub is the desktop's BrowserViewer (docs/design/desktop-preview-panel.md).
@@ -44,6 +48,7 @@ type PreviewHub struct {
 	url      string
 	active   bool
 	closed   string
+	vw, vh   float64
 }
 
 const previewFrameQueue = 2
@@ -112,7 +117,7 @@ func (h *PreviewHub) Frames() <-chan []byte {
 func (h *PreviewHub) State() PreviewState {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return PreviewState{Attached: h.attached, Active: h.active, URL: h.url, Closed: h.closed}
+	return PreviewState{Attached: h.attached, Active: h.active, URL: h.url, Closed: h.closed, VW: h.vw, VH: h.vh}
 }
 
 // NextFrame waits for the next screencast frame; false when ctx ended.
@@ -175,6 +180,46 @@ func (h *PreviewHub) Closed(reason string) {
 	h.closed = reason
 	h.mu.Unlock()
 	h.EmitState()
+}
+
+// Annotate relays an agent action marker (where the agent is about to
+// click / type / scroll) to the panel as `preview:annotate`.
+func (h *PreviewHub) Annotate(ev tool.ViewAnnotation) {
+	if h.bridge != nil && h.bridge.EmitEvent != nil {
+		h.bridge.EmitEvent("preview:annotate", ev)
+	}
+}
+
+// Layout stores the mirrored tab's viewport size (pointer mapping) and
+// pushes state; the first report also marks the mirror as active.
+func (h *PreviewHub) Layout(vw, vh float64) {
+	h.mu.Lock()
+	h.vw, h.vh = vw, vh
+	if vw > 0 {
+		h.active = true
+		h.closed = ""
+	}
+	h.mu.Unlock()
+	h.EmitState()
+}
+
+// Input forwards a user pointer event to the mirrored tab (co-browsing).
+func (h *PreviewHub) Input(kind string, x, y, deltaY float64) error {
+	b := tool.ActiveBrowser()
+	if b == nil {
+		return errors.New("the browser tool is not available in this session")
+	}
+	return b.DispatchViewInput(kind, x, y, deltaY)
+}
+
+// SetDevice resizes the mirrored tab's viewport (phone / tablet / desktop)
+// so the user can watch the agent work at that width.
+func (h *PreviewHub) SetDevice(width, height int) error {
+	b := tool.ActiveBrowser()
+	if b == nil {
+		return errors.New("the browser tool is not available in this session")
+	}
+	return b.ApplyViewDevice(width, height)
 }
 
 func (h *PreviewHub) EmitState() {

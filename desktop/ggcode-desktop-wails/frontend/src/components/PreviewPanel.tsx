@@ -1,5 +1,5 @@
-import { useEffect, useReducer, useRef, useState } from 'react'
-import { Bot, ExternalLink, Globe, MonitorPlay, Pin, PinOff, RefreshCw, X } from 'lucide-react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { Bot, ExternalLink, Globe, MonitorPlay, MousePointerClick, Pin, PinOff, RefreshCw, X } from 'lucide-react'
 import { EventsOn, BrowserOpenURL } from '../../wailsjs/runtime/runtime'
 import * as App from '../../wailsjs/go/main/App'
 import { useTranslation } from '../i18n'
@@ -7,6 +7,25 @@ import {
   initialPreviewState, loadAutoPolicy, loadDismissedPorts, mirrorIdleKey, previewPort, previewReducer,
   saveAutoPolicy, saveDismissedPort, type AutoPolicy, type MirrorState, type PreviewCandidate, type PreviewState,
 } from './previewState'
+
+// One agent action marker on the mirror (preview:annotate), in page CSS px.
+interface ViewMark {
+  id: number
+  kind: string
+  x: number
+  y: number
+  vw: number
+  vh: number
+  label?: string
+}
+
+// Viewport presets for the mirrored tab (agent mode): the agent's following
+// actions see the same width.
+const DEVICE_PRESETS = [
+  { id: 'desktop', w: 1280, h: 800, key: 'preview.device.desktop' },
+  { id: 'tablet', w: 820, h: 1180, key: 'preview.device.tablet' },
+  { id: 'phone', w: 390, h: 844, key: 'preview.device.phone' },
+] as const
 
 interface PreviewPanelProps {
   workspace: string
@@ -27,6 +46,16 @@ export function PreviewPanel({ workspace, openSignal }: PreviewPanelProps) {
   const [probe, setProbe] = useState<{ url: string; status: 'checking' | 'ok' | 'blocked'; reason?: string } | null>(null)
   const [streamUrl, setStreamUrl] = useState('')
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== 'hidden')
+  const [marks, setMarks] = useState<ViewMark[]>([])
+  const [device, setDevice] = useState<string>('desktop')
+  // Co-browsing: when on, pointer events on the mirror are forwarded to the
+  // agent's tab (opt-in, so watching never accidentally interferes).
+  const [control, setControl] = useState(false)
+  const lastMoveRef = useRef(0)
+  const imgRef = useRef<HTMLImageElement>(null)
+  const frameBoxRef = useRef({ left: 0, top: 0, width: 0, height: 0 })
+  const [, setFrameTick] = useState(0)
+  const markSeq = useRef(0)
   const dismissedRef = useRef<number[]>(loadDismissedPorts(workspace))
   const prevSignal = useRef(openSignal)
 
@@ -60,7 +89,7 @@ export function PreviewPanel({ workspace, openSignal }: PreviewPanelProps) {
     })
     const offState = EventsOn('preview:state', (ev: MirrorState) => {
       if (!ev || typeof ev !== 'object') return
-      dispatch({ type: 'mirror', mirror: { attached: !!ev.attached, active: !!ev.active, url: ev.url || '', closed: ev.closed } })
+      dispatch({ type: 'mirror', mirror: { attached: !!ev.attached, active: !!ev.active, url: ev.url || '', closed: ev.closed, vw: ev.vw, vh: ev.vh } })
     })
     const offStream = EventsOn('chat:stream', (evt: { type?: string; data?: unknown }) => {
       if (evt?.type !== 'tool_call_done') return
@@ -71,10 +100,17 @@ export function PreviewPanel({ workspace, openSignal }: PreviewPanelProps) {
       } catch { return }
       if (name === 'browser') dispatch({ type: 'browserToolCall' })
     })
+    const offMark = EventsOn('preview:annotate', (ev: Partial<ViewMark>) => {
+      if (!ev || typeof ev.x !== 'number' || typeof ev.y !== 'number' || !(ev.vw! > 0)) return
+      const id = ++markSeq.current
+      const mark: ViewMark = { id, kind: ev.kind || 'click', x: ev.x, y: ev.y, vw: ev.vw || 1, vh: ev.vh || 1, label: ev.label }
+      setMarks(prev => [...prev.slice(-5), mark])
+      setTimeout(() => setMarks(prev => prev.filter(m => m.id !== id)), 1500)
+    })
     // Cancel only OUR subscriptions: EventsOff(name) would drop every
     // listener for that event, including ChatView's own chat:stream
     // listener (ChatView stays mounted, hidden, when the view changes).
-    return () => { offCandidate?.(); offState?.(); offStream?.() }
+    return () => { offCandidate?.(); offState?.(); offStream?.(); offMark?.() }
   }, [policy])
 
   // Pause the MJPEG <img> while the window is hidden: the Go handler stops
@@ -125,6 +161,82 @@ export function PreviewPanel({ workspace, openSignal }: PreviewPanelProps) {
     return /^https?:\/\//i.test(s) ? s : `http://${s}`
   }
 
+  // Markers need the displayed frame box (the <img> letterboxes the JPEG
+  // with object-fit: contain); recompute on image load and on resizes.
+  const measureFrame = useCallback(() => {
+    const img = imgRef.current
+    if (!img || !img.naturalWidth) return
+    const r = img.getBoundingClientRect()
+    const scale = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight)
+    frameBoxRef.current = {
+      left: (r.width - img.naturalWidth * scale) / 2,
+      top: (r.height - img.naturalHeight * scale) / 2,
+      width: img.naturalWidth * scale,
+      height: img.naturalHeight * scale,
+    }
+    setFrameTick(n => n + 1)
+  }, [])
+
+  useEffect(() => {
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measureFrame) : null
+    if (ro && imgRef.current) ro.observe(imgRef.current)
+    window.addEventListener('resize', measureFrame)
+    return () => { ro?.disconnect(); window.removeEventListener('resize', measureFrame) }
+  }, [state.mode, streamUrl, state.mirror.active, pageVisible, measureFrame])
+
+  const applyDevice = (id: string) => {
+    const preset = DEVICE_PRESETS.find(p => p.id === id)
+    if (!preset) return
+    setDevice(id)
+    App.PreviewSetDevice(preset.w, preset.h).catch(() => { /* mirrored tab not up yet */ })
+  }
+
+  const markStyle = (m: ViewMark): React.CSSProperties => {
+    const box = frameBoxRef.current
+    return {
+      position: 'absolute',
+      left: box.left + (m.x / m.vw) * box.width,
+      top: box.top + (m.y / m.vh) * box.height,
+      transform: 'translate(-50%, -50%)',
+      pointerEvents: 'none',
+    }
+  }
+
+  // Map a pointer event on the mirror to page CSS pixels of the agent's tab.
+  const toPage = (e: React.PointerEvent | React.WheelEvent) => {
+    const box = frameBoxRef.current
+    const host = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const vw = state.mirror.vw || 1
+    const vh = state.mirror.vh || 1
+    return {
+      x: Math.max(0, Math.min(vw, ((e.clientX - host.left - box.left) / box.width) * vw)),
+      y: Math.max(0, Math.min(vh, ((e.clientY - host.top - box.top) / box.height) * vh)),
+    }
+  }
+  const send = (kind: string, x: number, y: number, deltaY = 0) => {
+    App.PreviewInput(kind, x, y, deltaY).catch(() => { /* mirrored tab not up yet */ })
+  }
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!control) return
+    const now = Date.now()
+    if (now - lastMoveRef.current < 40) return
+    lastMoveRef.current = now
+    const p = toPage(e); send('move', p.x, p.y)
+  }
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (!control) return
+    e.preventDefault()
+    const p = toPage(e); send('down', p.x, p.y)
+  }
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (!control) return
+    const p = toPage(e); send('up', p.x, p.y)
+  }
+  const onWheel = (e: React.WheelEvent) => {
+    if (!control) return
+    const p = toPage(e); send('wheel', p.x, p.y, e.deltaY)
+  }
+
   // --- render ---
 
   // 'ask' policy prompt: a small pill, never steals focus.
@@ -167,7 +279,19 @@ export function PreviewPanel({ workspace, openSignal }: PreviewPanelProps) {
             <Bot size={12} /> {t('preview.modeAgent')}
           </button>
         </div>
+        {state.mode === 'agent' && (
+          <div style={{ display: 'flex', marginLeft: 6, borderRadius: 'var(--radius-md)', background: 'var(--color-bg)', padding: 2 }} title={t('preview.device.label')}>
+            {DEVICE_PRESETS.map(p => (
+              <button key={p.id} style={{ ...modeBtnStyle, ...(device === p.id ? modeBtnActive : {}) }} onClick={() => applyDevice(p.id)}>{t(p.key)}</button>
+            ))}
+          </div>
+        )}
         <div style={{ flex: 1 }} />
+        {state.mode === 'agent' && (
+          <button style={{ ...iconBtnStyle, ...(control ? { color: 'var(--color-primary)', background: 'var(--color-bg)' } : {}) }} title={control ? t('preview.control.off') : t('preview.control.on')} onClick={() => setControl(c => !c)}>
+            <MousePointerClick size={13} />
+          </button>
+        )}
         {state.mode === 'live' && (
           <button style={iconBtnStyle} title={state.pinnedLive ? t('preview.unpinLive') : t('preview.pinLive')} onClick={() => dispatch({ type: 'togglePinLive' })}>
             {state.pinnedLive ? <PinOff size={13} /> : <Pin size={13} />}
@@ -236,7 +360,31 @@ export function PreviewPanel({ workspace, openSignal }: PreviewPanelProps) {
         )}
         {state.mode === 'agent' && (
           <>
-            {showStream && <img src={streamUrl} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', pointerEvents: 'none', background: '#000' }} />}
+            {showStream && <img ref={imgRef} onLoad={measureFrame} src={streamUrl} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', pointerEvents: 'none', background: '#000' }} />}
+            {showStream && control && state.mirror.active && (
+              <div
+                onPointerMove={onPointerMove} onPointerDown={onPointerDown} onPointerUp={onPointerUp} onWheel={onWheel}
+                style={{ position: 'absolute', inset: 0, cursor: 'crosshair', touchAction: 'none' }}
+              />
+            )}
+            {control && (
+              <div style={{ position: 'absolute', left: 0, right: 0, top: 0, padding: '4px 10px', fontSize: 11, background: 'rgba(17,24,39,.85)', color: '#e5e7eb', textAlign: 'center', pointerEvents: 'none' }}>
+                {t('preview.control.banner')}
+              </div>
+            )}
+            {showStream && marks.length > 0 && (
+              <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden' }}>
+                <style>{`@keyframes preview-ripple{0%{transform:translate(-50%,-50%) scale(.3);opacity:.95}100%{transform:translate(-50%,-50%) scale(1.6);opacity:0}}`}</style>
+                {marks.map(m => (
+                  <div key={m.id} style={markStyle(m)}>
+                    <div style={{ width: 44, height: 44, borderRadius: '50%', border: '2px solid #ef4444', boxShadow: '0 0 0 2px rgba(255,255,255,.55)', animation: 'preview-ripple 900ms ease-out forwards' }} />
+                    <div style={{ position: 'absolute', left: 26, top: -10, whiteSpace: 'nowrap', fontSize: 10, fontFamily: 'var(--font-mono)', padding: '1px 6px', borderRadius: 6, background: 'rgba(17,24,39,.85)', color: '#e5e7eb' }}>
+                      {m.kind}{m.label ? ` ${m.label.length > 28 ? m.label.slice(0, 28) + '...' : m.label}` : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             {!state.mirror.active && (
               <div style={{ ...centerStyle, gap: 8, background: 'rgba(10, 12, 16, 0.72)', color: '#e6e8ee' }}>
                 <Bot size={18} style={{ color: '#c9cdd6' }} />

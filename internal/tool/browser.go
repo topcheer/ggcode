@@ -790,6 +790,7 @@ func (b *Browser) doClick(ctx context.Context, profile, session, selector, waitF
 
 	timeoutCtx, cancel := context.WithTimeout(tab.ctx, time.Duration(waitTimeout+5)*time.Second)
 	defer cancel()
+	b.annotateAction(timeoutCtx, "click", selector, selector)
 
 	if res := b.runClickPrecheck(timeoutCtx, selector); res != nil && !res.OK {
 		return Result{IsError: true, Content: formatClickBlocked(selector, res)}, nil
@@ -898,6 +899,7 @@ func (b *Browser) doType(ctx context.Context, profile, session, selector, text, 
 
 	timeoutCtx, cancel := context.WithTimeout(tab.ctx, time.Duration(waitTimeout+5)*time.Second)
 	defer cancel()
+	b.annotateAction(timeoutCtx, "type", selector, selector)
 
 	// #5209 D1: disambiguation gate - same probe as click. When the unique
 	// visible match is not the first document-order match, the SendKeys chain
@@ -1257,6 +1259,7 @@ func (b *Browser) doScroll(ctx context.Context, profile, session, selector strin
 
 	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 15*time.Second)
 	defer cancel()
+	b.annotateAction(timeoutCtx, "scroll", selector, selector)
 
 	if selector != "" {
 		if err := chromedp.Do(timeoutCtx, chromedp.ScrollIntoView(chromedp.CSS(selector))); err != nil {
@@ -1443,6 +1446,7 @@ func (b *Browser) doSelect(ctx context.Context, profile, session, selector, valu
 
 	timeoutCtx, cancel := context.WithTimeout(tab.ctx, time.Duration(waitTimeout+5)*time.Second)
 	defer cancel()
+	b.annotateAction(timeoutCtx, "select", selector, selector)
 
 	// #5209 D1: disambiguation gate (report-only for select; exact
 	// retargeting follows the type-action pattern until D3).
@@ -1503,6 +1507,7 @@ func (b *Browser) doHover(ctx context.Context, profile, session, selector string
 
 	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 15*time.Second)
 	defer cancel()
+	b.annotateAction(timeoutCtx, "hover", selector, selector)
 
 	// #5209 D1: disambiguation gate - dispatch mouse events at the unique
 	// visible match, not the first document-order (possibly hidden) one.
@@ -1548,6 +1553,7 @@ func (b *Browser) doPress(ctx context.Context, profile, session, key string, hea
 
 	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 10*time.Second)
 	defer cancel()
+	b.annotateAction(timeoutCtx, "press", ":focus", "")
 
 	keyMap := map[string]string{
 		"enter":     "\r",
@@ -1615,6 +1621,7 @@ func (b *Browser) doUpload(ctx context.Context, profile, session, selector, file
 
 	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 15*time.Second)
 	defer cancel()
+	b.annotateAction(timeoutCtx, "upload", selector, selector)
 
 	if err := chromedp.Do(timeoutCtx,
 
@@ -1730,6 +1737,7 @@ func (b *Browser) doDrag(ctx context.Context, profile, session, sourceSel, targe
 
 	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 15*time.Second)
 	defer cancel()
+	b.annotateAction(timeoutCtx, "drag", sourceSel, "")
 
 	js := fmt.Sprintf(`(() => {
 		const src = document.querySelector(%q);

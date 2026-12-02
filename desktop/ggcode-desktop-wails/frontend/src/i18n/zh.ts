@@ -678,6 +678,13 @@ const zh: Record<TranslationKey, string> = {
   'preview.statusPinned': '已固定实时视图 — agent 的浏览不会接管',
   'preview.statusMirroring': '正在镜像 agent 的浏览器',
   'preview.statusWaiting': 'Agent 镜像空闲',
+  'preview.control.on': '接管：在 agent 的浏览器里点击、滚动',
+  'preview.control.off': '停止接管',
+  'preview.control.banner': '你正在控制 agent 的浏览器',
+  'preview.device.label': 'agent 浏览器的视口宽度',
+  'preview.device.desktop': '桌面',
+  'preview.device.tablet': '平板',
+  'preview.device.phone': '手机',
 }
 
 export default zh

@@ -13,6 +13,7 @@ type recordingViewer struct {
 	active []string
 	urls   []string
 	closed []string
+	marks  []ViewAnnotation
 }
 
 func (r *recordingViewer) Frame(jpeg []byte) {
@@ -38,6 +39,14 @@ func (r *recordingViewer) Closed(reason string) {
 	r.closed = append(r.closed, reason)
 	r.mu.Unlock()
 }
+
+func (r *recordingViewer) Annotate(ev ViewAnnotation) {
+	r.mu.Lock()
+	r.marks = append(r.marks, ev)
+	r.mu.Unlock()
+}
+
+func (r *recordingViewer) Layout(vw, vh float64) {}
 
 func (r *recordingViewer) closedReasons() []string {
 	r.mu.Lock()
