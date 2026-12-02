@@ -225,6 +225,9 @@ func (m *Model) clearPendingApprovals() {
 			}
 		}
 	}
+	// The gate is closing without a keyboard decision; whatever it stashed
+	// belongs back in the composer.
+	m.restoreComposerAfterApprovalGate()
 	if pd := m.pendingDiffConfirm; pd != nil {
 		m.pendingDiffConfirm = nil
 		if pd.Response != nil {
@@ -256,6 +259,7 @@ func (m *Model) handleApproval(d permission.Decision) tea.Cmd {
 	requestID := m.tunnelPendingApprovalID
 	m.pendingApproval = nil
 	m.tunnelPendingApprovalID = ""
+	m.restoreComposerAfterApprovalGate()
 	// Clear every remote copy first so a browser tab never keeps a dead
 	// request on screen, whatever happens to the local waiter below.
 	m.resolveWebUIApproval(tunnelDecisionString(d))
@@ -279,6 +283,7 @@ func (m *Model) handleApprovalAllowAlways() tea.Cmd {
 	requestID := m.tunnelPendingApprovalID
 	m.pendingApproval = nil
 	m.tunnelPendingApprovalID = ""
+	m.restoreComposerAfterApprovalGate()
 	if pa != nil && m.policy != nil {
 
 		if cmd := extractCommandFromInput(pa.Input); cmd != "" {

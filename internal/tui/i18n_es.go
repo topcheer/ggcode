@@ -70,6 +70,8 @@ func esCatalog(key string) string {
 		return "Aprobación requerida"
 	case "panel.bypass_approval":
 		return "Aprobación en modo bypass"
+	case "panel.approval_draft_stashed":
+		return "Borrador apartado (se restaura tras decidir): %s"
 	case "panel.review_file_change":
 		return "Revisar cambio de archivo"
 	case "label.vendor":

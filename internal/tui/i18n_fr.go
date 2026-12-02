@@ -70,6 +70,8 @@ func frCatalog(key string) string {
 		return "Approbation requise"
 	case "panel.bypass_approval":
 		return "Approbation mode bypass"
+	case "panel.approval_draft_stashed":
+		return "Brouillon mis de côté (restauré après votre décision) : %s"
 	case "panel.review_file_change":
 		return "Examinér modification de fichier"
 	case "label.vendor":

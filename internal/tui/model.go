@@ -271,10 +271,15 @@ type Model struct {
 	history                []string
 	historyIdx             int
 	pendingApproval        *ApprovalMsg
-	approvalNotifiedIM     bool
-	inputBellFired         bool
-	session                *session.Session
-	sessionStore           session.Store
+	// approvalDraftStash holds composer text lifted out of the input when an
+	// approval gate opened, so keystrokes aimed at the gate never mix with a
+	// half-written prompt. Merged back into the composer the moment the gate
+	// resolves (any path: keyboard, tunnel, browser, mode/session switch).
+	approvalDraftStash []string
+	approvalNotifiedIM bool
+	inputBellFired     bool
+	session            *session.Session
+	sessionStore       session.Store
 
 	tuiSend              func(tea.Msg)
 	costCache            *sessionCostCache

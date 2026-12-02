@@ -67,6 +67,8 @@ func deCatalog(key string) string {
 		return "Genehmigung erforderlich"
 	case "panel.bypass_approval":
 		return "Bypass-Modus-Genehmigung"
+	case "panel.approval_draft_stashed":
+		return "Entwurf beiseitegelegt (nach der Entscheidung wiederhergestellt): %s"
 	case "panel.review_file_change":
 		return "Dateiänderung prüfen"
 

@@ -74,6 +74,8 @@ func enCatalog(key string) string {
 		return "Approval required"
 	case "panel.bypass_approval":
 		return "Bypass mode approval"
+	case "panel.approval_draft_stashed":
+		return "Draft set aside (restored after you decide): %s"
 	case "panel.review_file_change":
 		return "Review file change"
 	case "label.vendor":

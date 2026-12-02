@@ -628,6 +628,8 @@ func ptCatalog(key string) string {
 		return "Aprovação necessária"
 	case "panel.bypass_approval":
 		return "Aprovação modo bypass"
+	case "panel.approval_draft_stashed":
+		return "Rascunho separado (restaurado após decidir): %s"
 	case "panel.commands":
 		return "Comandos:"
 	case "panel.files":

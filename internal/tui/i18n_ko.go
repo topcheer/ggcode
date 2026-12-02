@@ -70,6 +70,8 @@ func koCatalog(key string) string {
 		return "승인 필요"
 	case "panel.bypass_approval":
 		return "승인 바이패스"
+	case "panel.approval_draft_stashed":
+		return "입력 중인 초안을 임시 보관했습니다 (결정 후 복원): %s"
 	case "panel.review_file_change":
 		return "변경 확인"
 	case "label.vendor":

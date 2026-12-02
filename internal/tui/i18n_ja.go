@@ -70,6 +70,8 @@ func jaCatalog(key string) string {
 		return "承認が必要"
 	case "panel.bypass_approval":
 		return "承認バイパス"
+	case "panel.approval_draft_stashed":
+		return "入力中の下書きを退避しました（判定後に復元）: %s"
 	case "panel.review_file_change":
 		return "変更を確認"
 	case "label.vendor":

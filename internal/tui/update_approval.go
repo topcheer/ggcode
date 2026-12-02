@@ -30,6 +30,11 @@ func (m Model) handleApprovalMsg(msg ApprovalMsg) (Model, tea.Cmd) {
 		})
 	}
 
+	// The gate owns the keyboard from here: lift any half-written prompt out of
+	// the composer so keys aimed at the panel never mix with it (see
+	// approval_draft.go). Restored when the gate resolves.
+	m.stashComposerForApprovalGate()
+
 	m.pendingApproval = &msg
 
 	m.approvalOptions = defaultApprovalOptionsFor(m.currentLanguage())

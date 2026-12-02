@@ -68,6 +68,8 @@ func zhCatalog(key string) string {
 		return "需要确认"
 	case "panel.bypass_approval":
 		return "Bypass 模式确认"
+	case "panel.approval_draft_stashed":
+		return "已暂存输入框草稿（裁决后自动恢复）：%s"
 	case "panel.review_file_change":
 		return "审阅文件修改"
 	case "panel.im":

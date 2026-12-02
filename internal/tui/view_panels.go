@@ -92,10 +92,11 @@ func (m Model) renderContextPanel() string {
 		if subtitle != "" {
 			inputLines = []string{m.t("label.input"), subtitle, preview}
 		}
-		body := fmt.Sprintf(" %s   %s\n\n%s\n%s\n%s",
+		body := fmt.Sprintf(" %s   %s\n\n%s\n%s\n%s\n%s",
 			m.t("label.tool"),
 			toolLine,
 			strings.Join(inputLines, "\n "),
+			m.approvalDraftPreview(),
 			m.renderApprovalOptions(m.approvalOptions, m.approvalCursor),
 			lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Render(" Tab/j/k move • Enter confirm • y/n/a shortcuts"),
 		)

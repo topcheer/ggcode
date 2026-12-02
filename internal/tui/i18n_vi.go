@@ -70,6 +70,8 @@ func viCatalog(key string) string {
 		return "Cần phê duyệt"
 	case "panel.bypass_approval":
 		return "Phê duyệt chế độ bypass"
+	case "panel.approval_draft_stashed":
+		return "Nháp đã được cất tạm (khôi phục sau khi quyết định): %s"
 	case "panel.review_file_change":
 		return "Xem thay đổi tệp"
 	case "label.vendor":

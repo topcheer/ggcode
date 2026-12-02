@@ -67,6 +67,8 @@ func ruCatalog(key string) string {
 		return "Требуется подтверждение"
 	case "panel.bypass_approval":
 		return "Подтверждение в режиме обхода"
+	case "panel.approval_draft_stashed":
+		return "Черновик отложен (восстановится после решения): %s"
 	case "panel.review_file_change":
 		return "Проверка изменения файла"
 
