@@ -743,6 +743,11 @@ export function ChatView({ onShare, sessionId, workspace, onWorkspaceSelected, s
   const [slashOpen, setSlashOpen] = useState(false)
   const [slashIdx, setSlashIdx] = useState(0)
   const slashListRef = useRef<HTMLDivElement>(null)
+  // Declared BEFORE slashFiltered: the useMemo callback runs synchronously at
+  // its call site, so a ref declared further down the component body is still
+  // in its temporal dead zone there (typing "/" then threw ReferenceError and
+  // unmounted the whole tree). Keep this above every render-time reader.
+  const inputRef = useRef<HTMLTextAreaElement>(null)
 
   const slashFiltered = useMemo(() => {
     const trimmed = input.trimStart()
@@ -953,7 +958,6 @@ export function ChatView({ onShare, sessionId, workspace, onWorkspaceSelected, s
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLTextAreaElement>(null)
   const autoScrollByTabRef = useRef<Record<string, boolean>>({ main: true })
   const lastManualScrollAtByTabRef = useRef<Record<string, number>>({})
   const suppressNextScrollEventRef = useRef(false)
