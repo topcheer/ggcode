@@ -119,12 +119,18 @@ func (a *Agent) maybeInjectStableSystemHead() {
 // a trailing text block: the turn is an append, so the old prefix stays
 // byte-identical and only the tail block pays the cache write cost.
 func (a *Agent) renderVolatileTurnContext(runPrompt string) string {
-	a.mu.RLock()
+	a.mu.Lock()
+	// #5807: per-turn observations staged before the turn was built (turn
+	// impact, env drift) ride the volatile tail too - as system messages they
+	// would be folded into messages[0] and rewrite the cached head every turn.
+	queued := append([]string(nil), a.pendingTurnContext...)
+	a.pendingTurnContext = nil
 	fn := a.systemPromptInjector
 	layers := append([]systemPromptLayer(nil), a.systemPromptLayers...)
-	a.mu.RUnlock()
+	a.mu.Unlock()
 
 	var parts []string
+	parts = append(parts, queued...)
 
 	if fn != nil {
 		if extra := strings.TrimSpace(fn()); extra != "" {
@@ -152,6 +158,17 @@ func (a *Agent) renderVolatileTurnContext(runPrompt string) string {
 		return ""
 	}
 	return volatileTurnContextHeader + "\n\n" + strings.Join(parts, "\n\n")
+}
+
+// queueTurnContext stages a per-turn observation that must reach the model with
+// this prompt but must NOT enter the cached system prefix.
+func (a *Agent) queueTurnContext(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	a.mu.Lock()
+	a.pendingTurnContext = append(a.pendingTurnContext, text)
+	a.mu.Unlock()
 }
 
 func (a *Agent) temporalContextLine() string {

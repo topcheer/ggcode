@@ -362,6 +362,7 @@ type Agent struct {
 	baseSystemPrompt         string
 	lastInjectedSystemPrompt string
 	stableSystemSections     []string
+	pendingTurnContext       []string
 	harnessFPLast            string
 	temporalAnchor           time.Time
 	onVerifyProgress         func(text string)
