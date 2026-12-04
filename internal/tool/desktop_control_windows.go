@@ -217,6 +217,9 @@ func executeDesktopControl(ctx context.Context, p desktopParams) (Result, error)
 		return Result{Content: fmt.Sprintf("%d %d", pt.X, pt.Y)}, nil
 
 	case "type":
+		if err := desktopTypePrelude(ctx, p); err != nil {
+			return Result{}, err
+		}
 		return winType(ctx, p.Text)
 	case "key_press", "key_combo":
 		return winKeyCombo(ctx, p.Text)

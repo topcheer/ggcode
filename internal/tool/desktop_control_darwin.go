@@ -4,7 +4,6 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -38,6 +37,9 @@ func executeDesktopControl(ctx context.Context, p desktopParams) (Result, error)
 		return modifierClick(ctx, p.X, p.Y, p.Text, p.Button)
 
 	case "type":
+		if err := desktopTypePrelude(ctx, p); err != nil {
+			return Result{}, err
+		}
 		return typeText(ctx, p.Text)
 	case "key_press", "key_combo":
 		return keyComboResult(ctx, p.Text)
@@ -104,9 +106,9 @@ end tell`)
 	case "find_element":
 		return findElement(ctx, p.Text, p.MaxDepth)
 	case "find_and_click":
-		return findAndClick(ctx, p.Text, p.MaxDepth)
+		return findAndClick(ctx, p.Text, p.MaxDepth, p.Index)
 	case "wait_and_click":
-		return waitAndClick(ctx, p.Text, p.MaxDepth, p.TimeoutMs)
+		return waitAndClick(ctx, p.Text, p.MaxDepth, p.TimeoutMs, p.Index)
 	case "display_info":
 		return displayInfo(ctx)
 	case "mouse_position":
@@ -548,193 +550,95 @@ tell application "System Events"
 	return sb.String(), nil
 }
 
+// snapshotUI returns the frontmost app's accessibility tree through the
+// budgeted walker shared with observations (#observe): the pre-#observe
+// walk had no time bound and could hang for 80s on a terminal grid. Every
+// element carries a @d ref and a center so the next click can use ref=.
 func snapshotUI(ctx context.Context, maxDepth int) (Result, error) {
-	if maxDepth <= 0 {
-		maxDepth = 8
+	info, err := desktopFrontmostElements(ctx, maxDepth)
+	if err != nil {
+		return Result{}, err
 	}
-	script := fmt.Sprintf(`
-ObjC.import('AppKit');
-(function() {
-  var se = Application('System Events');
-  var proc = se.processes.whose({frontmost: true})[0];
-  if (!proc) return JSON.stringify({error: "no frontmost process"});
-  var results = [];
-  var maxDepth = %d;
-
-  function walk(elem, depth, parentPath) {
-    if (depth > maxDepth) return;
-    try {
-      var role = elem.role();
-      var name = "";
-      try { name = elem.name(); } catch(e) {}
-      var desc = "";
-      try { desc = elem.description(); } catch(e) {}
-      // #1321 (snapshotUI parity with findElement): static text often
-      // only exists in AXValue while AXTitle stays empty.
-      var value = "";
-      try {
-        var v = elem.value();
-        if (typeof v === "string") value = v;
-      } catch(e) {}
-
-      var frame = null;
-      try {
-        var pos = elem.position();
-        var size = elem.size();
-        if (pos && size) {
-          frame = {x: pos[0], y: pos[1], w: size[0], h: size[1]};
-        }
-      } catch(e) {}
-
-      var enabled = true;
-      try { enabled = elem.enabled(); } catch(e) {}
-
-      var path = parentPath + "/" + (role || "?");
-      var label = name || desc || value || "";
-
-      if (frame || label) {
-        results.push({
-          role: role || "",
-          label: label,
-          frame: frame,
-          enabled: enabled,
-          depth: depth,
-          path: path
-        });
-      }
-
-      try {
-        var children = elem.uiElements();
-        for (var i = 0; i < children.length && i < 200; i++) {
-          walk(children[i], depth + 1, path);
-        }
-      } catch(e) {}
-    } catch(e) {}
-  }
-
-  walk(proc, 0, "");
-  return JSON.stringify(results, null, 2);
-})();
-`, maxDepth)
-	return runJXA(ctx, script)
+	els := storeDesktopRefs(info.Elements)
+	content, err := renderDesktopSnapshotJSON(els, info.Truncated)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Content: content}, nil
 }
 
+// findElement returns the elements whose role/label/value contains the
+// search text (case-insensitive), numbered with @d refs.
 func findElement(ctx context.Context, searchText string, maxDepth int) (Result, error) {
-	if maxDepth <= 0 {
-		maxDepth = 8
+	info, err := desktopFrontmostElements(ctx, maxDepth)
+	if err != nil {
+		return Result{}, err
 	}
-	script := fmt.Sprintf(`
-ObjC.import('AppKit');
-(function() {
-  var se = Application('System Events');
-  var proc = se.processes.whose({frontmost: true})[0];
-  if (!proc) return JSON.stringify({error: "no frontmost process"});
-  var search = "%s";
-  var results = [];
-  var maxDepth = %d;
-
-  function walk(elem, depth) {
-    if (depth > maxDepth) return;
-    try {
-      var role = elem.role();
-      var name = "";
-      try { name = elem.name(); } catch(e) {}
-      var desc = "";
-      try { desc = elem.description(); } catch(e) {}
-      // #1321: static text lives in AXValue, AXTitle is often empty -
-      // without this, find_element by visible text returns nothing.
-      var value = "";
-      try {
-        var v = elem.value();
-        if (typeof v === "string") value = v;
-      } catch(e) {}
-      var label = (name + " " + desc + " " + value).toLowerCase();
-
-      if (label.indexOf(search.toLowerCase()) >= 0) {
-        var frame = null;
-        try {
-          var pos = elem.position();
-          var size = elem.size();
-          if (pos && size) {
-            frame = {x: pos[0], y: pos[1], w: size[0], h: size[1]};
-          }
-        } catch(e) {}
-        results.push({
-          role: role || "",
-          label: name || desc || value || "",
-          frame: frame,
-          depth: depth
-        });
-      }
-
-      try {
-        var children = elem.uiElements();
-        for (var i = 0; i < children.length && i < 200; i++) {
-          walk(children[i], depth + 1);
-        }
-      } catch(e) {}
-    } catch(e) {}
-  }
-
-  walk(proc, 0, "");
-  return JSON.stringify(results, null, 2);
-})();
-`, jxaStringLiteral(searchText), maxDepth)
-	return runJXA(ctx, script)
+	needle := strings.ToLower(strings.TrimSpace(searchText))
+	var matches []desktopElement
+	for _, e := range info.Elements {
+		hay := strings.ToLower(e.Role + " " + e.Label)
+		if needle != "" && strings.Contains(hay, needle) {
+			matches = append(matches, e)
+		}
+	}
+	// Refs are per snapshot: number the full tree so a ref from a concurrent
+	// snapshot_ui stays meaningful, then report the matching subset.
+	all := storeDesktopRefs(info.Elements)
+	byOriginal := make(map[desktopElement]string, len(all))
+	for _, e := range all {
+		byOriginal[desktopElement{Role: e.Role, Label: e.Label, X: e.X, Y: e.Y, W: e.W, H: e.H, Depth: e.Depth}] = e.Ref
+	}
+	for i := range matches {
+		key := desktopElement{Role: matches[i].Role, Label: matches[i].Label, X: matches[i].X, Y: matches[i].Y, W: matches[i].W, H: matches[i].H, Depth: matches[i].Depth}
+		matches[i].Ref = byOriginal[key]
+	}
+	if len(matches) == 0 {
+		return Result{Content: "[]"}, nil
+	}
+	content, err := renderDesktopSnapshotJSON(matches, info.Truncated)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Content: content}, nil
 }
 
-func findAndClick(ctx context.Context, searchText string, maxDepth int) (Result, error) {
+func findAndClick(ctx context.Context, searchText string, maxDepth, index int) (Result, error) {
 	findRes, err := findElement(ctx, searchText, maxDepth)
 	if err != nil {
 		return Result{}, fmt.Errorf("find_element failed: %w", err)
 	}
 
-	type elemInfo struct {
-		Role  string `json:"role"`
-		Label string `json:"label"`
-		Frame *struct {
-			X float64 `json:"x"`
-			Y float64 `json:"y"`
-			W float64 `json:"w"`
-			H float64 `json:"h"`
-		} `json:"frame"`
-	}
-	var matches []elemInfo
-	if err := json.Unmarshal([]byte(findRes.Content), &matches); err != nil || len(matches) == 0 {
+	matches, err := parseDesktopElementMatches(findRes.Content)
+	if err != nil || len(matches) == 0 {
 		return Result{Content: fmt.Sprintf("No UI element found matching %q", searchText)}, nil
 	}
 
-	best := -1
-	var bestArea float64
-	for i, m := range matches {
-		if m.Frame != nil && m.Frame.W > 0 && m.Frame.H > 0 {
-			area := m.Frame.W * m.Frame.H
-			if best == -1 || area < bestArea {
-				best, bestArea = i, area
-			}
-		}
+	m, ok := pickDesktopMatch(matches, index)
+	if !ok {
+		return Result{IsError: true, Content: fmt.Sprintf("%d framed matches for %q; index %d is out of range (index is 1-based, 0 = smallest)", countFramed(matches), searchText, index)}, nil
 	}
-	if best >= 0 {
-		m := matches[best]
-		cx := int(m.Frame.X + m.Frame.W/2)
-		cy := int(m.Frame.Y + m.Frame.H/2)
-		_, err := mouseClick(ctx, cx, cy, "left", 1)
-		if err != nil {
-			return Result{}, fmt.Errorf("click at (%d,%d) failed: %w", cx, cy, err)
-		}
-		return Result{Content: fmt.Sprintf("Found %q at (%d,%d) size %.0fx%.0f, clicked center (%d,%d)",
-			m.Label, int(m.Frame.X), int(m.Frame.Y), m.Frame.W, m.Frame.H, cx, cy)}, nil
+	if !ok || m.Frame == nil {
+		return Result{Content: fmt.Sprintf("Found %d matches for %q but none had clickable coordinates", len(matches), searchText)}, nil
 	}
-	return Result{Content: fmt.Sprintf("Found %d matches for %q but none had clickable coordinates", len(matches), searchText)}, nil
+
+	cx := int(m.Frame.X + m.Frame.W/2)
+	cy := int(m.Frame.Y + m.Frame.H/2)
+	_, err = mouseClick(ctx, cx, cy, "left", 1)
+	if err != nil {
+		return Result{}, fmt.Errorf("click at (%d,%d) failed: %w", cx, cy, err)
+	}
+	return Result{Content: fmt.Sprintf("Found %q at (%d,%d) size %.0fx%.0f among %d match(es), clicked center (%d,%d)",
+		m.Label, int(m.Frame.X), int(m.Frame.Y), m.Frame.W, m.Frame.H, countFramed(matches), cx, cy)}, nil
 }
 
-func waitAndClick(ctx context.Context, searchText string, maxDepth, timeoutMs int) (Result, error) {
+func waitAndClick(ctx context.Context, searchText string, maxDepth, timeoutMs, index int) (Result, error) {
 	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
 	pollInterval := 200 * time.Millisecond
 
 	lastDetail := ""
 	for first := true; first || time.Now().Before(deadline); first = false {
-		res, err := findAndClick(ctx, searchText, maxDepth)
+		res, err := findAndClick(ctx, searchText, maxDepth, index)
 		if err == nil && !strings.Contains(res.Content, "No UI element") && !strings.Contains(res.Content, "none had clickable") {
 			return res, nil
 		}

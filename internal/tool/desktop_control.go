@@ -49,6 +49,24 @@ hold_key presses a key/combo, holds it for duration_ms, then releases — e.g.
 set_window_bounds positions and sizes a window: x,y = top-left; to_x,to_y = width,height. Target selection: macOS always the frontmost window; Linux/Windows target by 'text' (window title substring; Linux falls back to the active window when omitted, Windows requires a title match). The 'app' param is not yet honored for this action.
 open launches a URL or file path with the default handler app (use "app" to force a specific app).
 
+Observation (saves a screenshot/snapshot_ui round trip after every step): actions that change state
+(click family, drag, scroll, type, key actions, window/app actions, menu_select, find_and_click,
+wait_and_click) return, after settle_ms, a screenshot scaled to the primary display's LOGICAL size -
+so image pixel (px,py) == click coordinate (x,y), no Retina 2x conversion - plus the frontmost
+app/window title and a compact list of its interactive elements with centers and @d refs:
+  @d3  button "Save"  center (412, 88)  120x28
+Pass ref="@d3" to click/type/scroll/drag/move/mouse_down/mouse_up instead of x/y (type clicks it
+first). Refs stay valid until the next snapshot_ui or observation (they are renumbered each time);
+on an unknown ref take a fresh snapshot_ui. observe: "auto" (default: screenshot + elements) |
+"screenshot" (only the image; skips the accessibility walk, faster) | "full" (screenshot + whole
+tree up to max_depth) | "none" (legacy behaviour, action text only). settle_ms (default 400) is how
+long to wait for the UI to react before observing; raise it for slow apps/launches.
+Read-only actions (list_windows, list_apps, active_app, display_info, mouse_position, snapshot_ui,
+find_element) never observe.
+find_element / find_and_click / wait_and_click accept index (1-based) to pick the nth match instead
+of the smallest one. type accepts clear_first=true to select-all before typing (form fields that
+already hold text).
+
 Platform support: all actions on macOS; on Linux both X11 (xdotool/wmctrl; UI-tree actions via AT-SPI python3-gi) and Wayland (ydotool + ydotoold for input; UI-tree actions via AT-SPI — display-server independent; scroll has no ydotool equivalent and window management has no Wayland protocol for external clients); on Windows mouse/keyboard/app plus window management (Win32: list/focus/close/minimize/maximize/set_window_bounds, display_info) via SendInput and EnumWindows — UI-tree and menu actions pending UI Automation. maximize_window is idempotent on every platform: a no-op when the window is already maximized/fullscreen, so retries never restore the window (#4058).`
 }
 
@@ -77,26 +95,36 @@ func (DesktopControlTool) Parameters() json.RawMessage {
     "to_y": {"type": "integer", "description": "Destination Y for drag."},
     "duration": {"type": "integer", "default": 0, "minimum": 0, "description": "Duration in milliseconds: drag animation time, or hold_key hold time."},
     "max_depth": {"type": "integer", "default": 8, "minimum": 1, "description": "Max depth for snapshot_ui accessibility tree traversal."},
-    "timeout_ms": {"type": "integer", "default": 5000, "minimum": 1, "description": "Timeout for wait_and_click (polls for element)."}
+    "timeout_ms": {"type": "integer", "default": 5000, "minimum": 1, "description": "Timeout for wait_and_click (polls for element)."},
+    "observe": {"type": "string", "enum": ["auto", "screenshot", "full", "none"], "default": "auto", "description": "What to return after a state-changing action: auto = screenshot (logical 1:1) + interactive elements with @d refs; screenshot = image only (faster); full = image + whole accessibility tree; none = action text only."},
+    "settle_ms": {"type": "integer", "default": 400, "minimum": 0, "maximum": 5000, "description": "Milliseconds to wait for the UI to react before observing (default 400; raise for slow apps/launches)."},
+    "ref": {"type": "string", "description": "Element reference from a previous snapshot_ui or observation, e.g. \"@d3\". click/double_click/triple_click/right_click/middle_click/modifier_click/type/scroll/move/drag/mouse_down/mouse_up then target the element's center instead of x/y (type clicks it first). Refs stay valid until the next snapshot."},
+    "index": {"type": "integer", "default": 0, "minimum": 0, "description": "For find_element/find_and_click/wait_and_click: 1-based match to use when several elements match; 0 = smallest-area match (default)."},
+    "clear_first": {"type": "boolean", "default": false, "description": "For type: select-all (cmd+a / ctrl+a) before typing so existing field content is replaced."}
   },
   "required": ["action"]
 }`)
 }
 
 type desktopParams struct {
-	Action    string `json:"action"`
-	X         int    `json:"x"`
-	Y         int    `json:"y"`
-	Text      string `json:"text"`
-	App       string `json:"app"`
-	Button    string `json:"button"`
-	Direction string `json:"direction"`
-	Amount    int    `json:"amount"`
-	ToX       int    `json:"to_x"`
-	ToY       int    `json:"to_y"`
-	Duration  int    `json:"duration"`
-	MaxDepth  int    `json:"max_depth"`
-	TimeoutMs int    `json:"timeout_ms"`
+	Action     string `json:"action"`
+	X          int    `json:"x"`
+	Y          int    `json:"y"`
+	Text       string `json:"text"`
+	App        string `json:"app"`
+	Button     string `json:"button"`
+	Direction  string `json:"direction"`
+	Amount     int    `json:"amount"`
+	ToX        int    `json:"to_x"`
+	ToY        int    `json:"to_y"`
+	Duration   int    `json:"duration"`
+	MaxDepth   int    `json:"max_depth"`
+	TimeoutMs  int    `json:"timeout_ms"`
+	Observe    string `json:"observe"`
+	SettleMs   int    `json:"settle_ms"`
+	Ref        string `json:"ref"`
+	Index      int    `json:"index"`
+	ClearFirst bool   `json:"clear_first"`
 }
 
 func normalizeModifiers(spec string) ([]string, error) {
@@ -304,12 +332,25 @@ func (t DesktopControlTool) Execute(ctx context.Context, input json.RawMessage) 
 		return Result{}, fmt.Errorf("parse params: %w", err)
 	}
 	clampDesktopDefaults(&params)
+	// A ref from a previous snapshot_ui / observation names an element; the
+	// registry holds its frame, so the action targets the element's center.
+	if params.Ref != "" {
+		if !desktopActionAcceptsRef(params.Action) {
+			return Result{IsError: true, Content: fmt.Sprintf("ref is not supported for action %q (use x/y or text)", params.Action)}, nil
+		}
+		x, y, ok := resolveDesktopRef(params.Ref)
+		if !ok {
+			return Result{IsError: true, Content: fmt.Sprintf("unknown element ref %q: refs come from snapshot_ui or the previous observation and are renumbered by each new snapshot - take a fresh snapshot_ui (or observe: auto) and retry", params.Ref)}, nil
+		}
+		params.X, params.Y = x, y
+	}
 	// #5209 D4: same Execute-level errcode choke point as the browser tool
 	// (narrow scope: browser + desktop_control only).
 	res, err := executeDesktopControl(ctx, params)
 	if err != nil {
 		return res, err
 	}
+	res = observeDesktopAfter(ctx, params, res)
 	return annotateErrcode(res), nil
 }
 
@@ -328,6 +369,20 @@ func clampDesktopDefaults(params *desktopParams) {
 	}
 	if params.TimeoutMs < 1 {
 		params.TimeoutMs = 5000
+	}
+	switch params.Observe {
+	case "screenshot", "full", "none":
+	default:
+		params.Observe = "auto"
+	}
+	if params.SettleMs < 0 {
+		params.SettleMs = 0
+	}
+	if params.SettleMs > 5000 {
+		params.SettleMs = 5000
+	}
+	if params.Index < 0 {
+		params.Index = 0
 	}
 }
 

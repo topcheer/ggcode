@@ -131,6 +131,9 @@ func executeDesktopControl(ctx context.Context, p desktopParams) (Result, error)
 		return xdotoolResult(ctx, "getmouselocation")
 
 	case "type":
+		if err := desktopTypePrelude(ctx, p); err != nil {
+			return Result{}, err
+		}
 		return xdotoolResult(ctx, "type", p.Text)
 	case "key_press", "key_combo":
 
@@ -458,6 +461,9 @@ func executeDesktopControlWayland(ctx context.Context, p desktopParams) (Result,
 		}
 		return Result{Content: "OK"}, nil
 	case "type":
+		if err := desktopTypePrelude(ctx, p); err != nil {
+			return Result{}, err
+		}
 		if err := runArgvSeq(ctx, [][]string{ydoTypeArgs(p.Text)}); err != nil {
 			return Result{}, err
 		}
