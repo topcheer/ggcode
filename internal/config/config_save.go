@@ -200,7 +200,12 @@ func (c *Config) vendorsForGlobalSave() map[string]VendorConfig {
 		// the caller just wrote (CLI /provider --add-endpoint mutates the map
 		// directly), and dropping them here would leave a dangling selection.
 		merged := snap
-		merged.Endpoints = make(map[string]EndpointConfig, len(snap.Endpoints)+len(cur.Endpoints))
+		// Capacity hint only. Sizing it from max() rather than len(a)+len(b)
+		// keeps the count a single length: the endpoint maps come from
+		// user-editable YAML, and an additive count in an allocation is
+		// reported as a potential integer overflow (CodeQL). The union may be
+		// larger; the map simply grows.
+		merged.Endpoints = make(map[string]EndpointConfig, max(len(snap.Endpoints), len(cur.Endpoints)))
 		for epName, ep := range snap.Endpoints {
 			merged.Endpoints[epName] = ep
 		}
