@@ -1,7 +1,17 @@
 // prefix_drift.go: LLM prefix drift pinpointing (#5807 follow-up).
 //
-// OFF by default. Enabled only when the anchor file ~/.ggcode/prefixdrifting
-// exists (checked per-write with a short stat cache so hot paths stay cheap).
+// Two layers:
+//
+//   - ALWAYS ON (near-zero cost): atomic counters for head rewrites, head
+//     inserts and bare system-role inserts, exposed via PrefixDriftCounters and
+//     attached to every "system head rewritten" log line. This is the metric for
+//     "is the prompt prefix stable?" - a healthy session stops growing after the
+//     first assembly.
+//   - DEEP DIVE (off by default): enabled only when the anchor file
+//     ~/.ggcode/prefixdrifting exists (checked per-write with a short stat cache
+//     so hot paths stay cheap). Fingerprinting a ~20K head per event is real
+//     I/O, so it stays opt-in.
+//
 // On a system-head rewrite/insert, records a detailed fingerprint of BOTH
 // old and new heads into ~/.ggcode/prefix-drift/drift-<pid>-<unixts>.jsonl:
 //
@@ -45,6 +55,14 @@ var (
 	prefixDriftEnabled   bool
 	prefixDriftLastCheck time.Time
 
+	// Always-on, allocation-free counters. They answer the only question that
+	// matters for cost - "is the prompt prefix stable?" - without the cost of
+	// fingerprinting a ~20K head on every event. The detailed JSONL sink stays
+	// gated behind the anchor file; these counters are always live.
+	prefixDriftHeadRewrites atomic.Int64 // stable head rewritten byte-differently
+	prefixDriftHeadInserts  atomic.Int64 // head inserted where there was none
+	prefixDriftBareInserts  atomic.Int64 // system-role Add onto an empty list
+
 	// #5892 round-4: per-process rate gate for insert-bare-add records.
 	// Ephemeral per-request Managers each fire one bare-add on their
 	// first system Add onto an empty list (112 records in 47s from two
@@ -56,6 +74,20 @@ var (
 	prefixDriftBareAddLast    time.Time
 	prefixDriftBareAddDropped int
 )
+
+// PrefixDriftCounters reports process-lifetime head-mutation counts: rewrites
+// of an existing head, head inserts, and bare system-role adds onto an empty
+// list. A stable session should show a non-growing set after the first
+// assembly; growth per turn means the cached prefix is being thrown away.
+func PrefixDriftCounters() (rewrites, inserts, bare int64) {
+	return prefixDriftHeadRewrites.Load(), prefixDriftHeadInserts.Load(), prefixDriftBareInserts.Load()
+}
+
+// prefixDriftCountersText renders the counters for a log line.
+func prefixDriftCountersText() string {
+	return fmt.Sprintf("head_rewrites=%d head_inserts=%d bare_inserts=%d",
+		prefixDriftHeadRewrites.Load(), prefixDriftHeadInserts.Load(), prefixDriftBareInserts.Load())
+}
 
 // prefixDriftBareAddEvent is the bare-head insert event from #5892
 // round-3, now rate-limited per process (round-4).
