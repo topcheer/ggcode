@@ -226,23 +226,7 @@ func (a *Agent) runConversationLoop(ctx context.Context, onEvent func(provider.S
 		}
 
 		if st.deferredMemoryContent != "" {
-			targetLabel := st.deferredMemoryTarget
-			if targetLabel == "" {
-				targetLabel = "the pending path"
-			}
-			a.contextManager.Add(provider.Message{
-				Role:    "system",
-				Content: []provider.ContentBlock{{Type: "text", Text: "## Project Memory\n" + st.deferredMemoryContent}},
-			})
-			a.contextManager.Add(provider.Message{
-				Role: "user",
-				Content: []provider.ContentBlock{{
-					Type: "text",
-					Text: fmt.Sprintf("Additional project memory now applies to %s. Review that guidance first, then continue the task with the updated constraints.", targetLabel),
-				}},
-			})
-			a.SetProjectMemoryFiles(st.deferredMemoryFiles)
-			debug.Log("agent", "injected deferred path-scoped project memory for %s (%d files)", targetLabel, len(st.deferredMemoryFiles))
+			a.injectDeferredProjectMemory(st)
 		}
 
 		// Only an explicit budget (config tool_call_budget / spawn max_tool_calls)

@@ -87,6 +87,7 @@ func (c *Config) SetEndpointAPIKey(vendor, endpoint, apiKey string, vendorScoped
 		vc.Endpoints[endpoint] = ep
 		c.Vendors[vendor] = vc
 	}
+	c.markVendorEdited(vendor)
 	return nil
 }
 
@@ -155,6 +156,7 @@ func (c *Config) SetVendorAPIKey(vendor, apiKey string) error {
 		vc.APIKey = "${" + envVarName + "}"
 	}
 	c.Vendors[vendor] = vc
+	c.markVendorEdited(vendor)
 	return nil
 }
 

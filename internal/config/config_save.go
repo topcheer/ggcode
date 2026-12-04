@@ -39,10 +39,7 @@ func (c *Config) Save() error {
 		extDir = ConfigDir()
 	}
 
-	vendorsToSave := c.Vendors
-	if c.globalSnap != nil {
-		vendorsToSave = globalOnlyVendors(c.Vendors, c.globalSnap.Vendors)
-	}
+	vendorsToSave := c.vendorsForGlobalSave()
 
 	if err := saveExternalSections(c, extDir, vendorsToSave); err != nil {
 		return fmt.Errorf("saving external sections: %w", err)
@@ -144,6 +141,13 @@ func (c *Config) Save() error {
 	} else if len(migrated) > 0 {
 		debug.Log("config", "Save: migrated %d plaintext API keys out of vendors.yaml", len(migrated))
 	}
+
+	// The snapshot mirrors what the global file now holds, so a later save in the
+	// same session does not revert these definitions again.
+	if c.globalSnap != nil {
+		c.globalSnap.Vendors = vendorsToSave
+		c.globalVendorEdits = nil
+	}
 	return nil
 }
 
@@ -159,6 +163,77 @@ func globalOnlyVendors(merged, globalSnapVendors map[string]VendorConfig) map[st
 		}
 	}
 	return out
+}
+
+// vendorsForGlobalSave returns the vendor definitions to write to the global
+// vendors.yaml at the end of Save.
+//
+// With an instance config attached, globalSnap decides WHICH vendors are global
+// (#4262: a workspace override must not leak into the shared file). But the
+// snapshot alone must not decide the VALUES: a vendor edited during this session
+// in the global scope is written from the live config. Writing the load-time
+// copy instead silently discarded the edit - most visibly a custom endpoint
+// added through the config tool, which vanished from vendors.yaml while the
+// selection pointing at it was persisted to ggcode.yaml, so the next start died
+// on `endpoint "x" is not configured for vendor "y"` with no way back in.
+func (c *Config) vendorsForGlobalSave() map[string]VendorConfig {
+	if c == nil {
+		return nil
+	}
+	if c.globalSnap == nil {
+		return c.Vendors
+	}
+	out := make(map[string]VendorConfig, len(c.Vendors))
+	for name, cur := range c.Vendors {
+		snap, isGlobal := c.globalSnap.Vendors[name]
+		if !isGlobal {
+			// A vendor that only ever came from the workspace instance file stays
+			// out of the shared config (#4262).
+			continue
+		}
+		if c.globalVendorEdits[name] {
+			out[name] = cur
+			continue
+		}
+		// Unedited vendor: the snapshot is the global truth, except for endpoints
+		// added to an already-global vendor after load. Those are new definitions
+		// the caller just wrote (CLI /provider --add-endpoint mutates the map
+		// directly), and dropping them here would leave a dangling selection.
+		merged := snap
+		// Capacity hint only. Sizing it from max() rather than len(a)+len(b)
+		// keeps the count a single length: the endpoint maps come from
+		// user-editable YAML, and an additive count in an allocation is
+		// reported as a potential integer overflow (CodeQL). The union may be
+		// larger; the map simply grows.
+		merged.Endpoints = make(map[string]EndpointConfig, max(len(snap.Endpoints), len(cur.Endpoints)))
+		for epName, ep := range snap.Endpoints {
+			merged.Endpoints[epName] = ep
+		}
+		for epName, ep := range cur.Endpoints {
+			if _, existed := snap.Endpoints[epName]; !existed {
+				merged.Endpoints[epName] = ep
+			}
+		}
+		out[name] = merged
+	}
+	return out
+}
+
+// markVendorEdited records that a vendor definition changed in the GLOBAL scope,
+// so the next Save writes it out instead of the stale load-time snapshot. Edits
+// made in the instance scope are persisted to the workspace instance file and
+// must keep the global snapshot value (#4262).
+func (c *Config) markVendorEdited(vendor string) {
+	if c == nil || vendor == "" {
+		return
+	}
+	if c.saveScope == "instance" {
+		return
+	}
+	if c.globalVendorEdits == nil {
+		c.globalVendorEdits = make(map[string]bool)
+	}
+	c.globalVendorEdits[vendor] = true
 }
 
 func deepMergeYAMLMaps(dst, src map[string]interface{}) {

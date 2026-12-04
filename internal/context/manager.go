@@ -298,6 +298,7 @@ func (m *Manager) Add(msg provider.Message) {
 		// #5892 round-4: this event is rate-limited per process inside
 		// recordPrefixDrift (ephemeral per-request Managers used to storm
 		// the sink); the dropped count travels on the next bare-add record.
+		prefixDriftBareInserts.Add(1)
 		recordPrefixDrift(prefixDriftBareAddEvent, provider.Message{}, msg, 0, msgTokens, m.version, m.nonTailMutSeq)
 	}
 	m.messages = append(m.messages, msg)
@@ -628,16 +629,18 @@ func (m *Manager) UpdateFirstSystemMessage(msg provider.Message) {
 			}
 			oldTokens := m.countTokens(existing)
 			newTokens := m.countTokens(msg)
+			prefixDriftHeadRewrites.Add(1)
 			recordPrefixDrift("rewrite", existing, msg, oldTokens, newTokens, m.version, m.nonTailMutSeq)
 			m.messages[i] = msg
 			m.tokens += newTokens - oldTokens
 			m.version++
 			m.nonTailMutSeq++
-			debug.Log("prompt-cache", "system head rewritten: prefix-cache invalidation event (est old=%d new=%d tokens)", oldTokens, newTokens)
+			debug.Log("prompt-cache", "system head rewritten: prefix-cache invalidation event (est old=%d new=%d tokens, %s)", oldTokens, newTokens, prefixDriftCountersText())
 			return
 		}
 	}
 	newTokens := m.countTokens(msg)
+	prefixDriftHeadInserts.Add(1)
 	recordPrefixDrift("insert", provider.Message{}, msg, 0, newTokens, m.version, m.nonTailMutSeq)
 	m.messages = append([]provider.Message{msg}, m.messages...)
 	m.version++

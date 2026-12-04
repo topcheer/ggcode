@@ -60,11 +60,12 @@ func (a *Agent) runStreamSetup(ctx context.Context, content []provider.ContentBl
 		if rep := a.turnImpact.report(); rep != nil {
 			if a.contextManager != nil {
 				if txt := rep.render(); txt != "" {
-					a.contextManager.Add(provider.Message{
-						Role:    "system",
-						Content: []provider.ContentBlock{{Type: "text", Text: txt}},
-					})
-					debug.Log("agent", "injected turn impact report (%d files, tier=%s)", len(rep.Files), rep.RiskTier)
+					// #5807: this report changes every turn - a system-role message
+					// would be folded into messages[0] by MergeSystemMessages and
+					// invalidate the whole prefix on every turn boundary. It rides
+					// the new user turn's volatile tail instead.
+					a.queueTurnContext(txt)
+					debug.Log("agent", "staged turn impact report for turn context (%d files, tier=%s)", len(rep.Files), rep.RiskTier)
 				}
 			}
 			a.turnImpact.reset()
@@ -74,11 +75,8 @@ func (a *Agent) runStreamSetup(ctx context.Context, content []provider.ContentBl
 	// build/test observations may be stale when manifests or toolchain
 	// shifted; baseline is persisted so it survives restarts.
 	if driftMsg := checkEnvDrift(a.WorkingDir()); driftMsg != "" && a.contextManager != nil {
-		a.contextManager.Add(provider.Message{
-			Role:    "system",
-			Content: []provider.ContentBlock{{Type: "text", Text: driftMsg}},
-		})
-		debug.Log("agent", "injected environment drift warning")
+		a.queueTurnContext(driftMsg)
+		debug.Log("agent", "staged environment drift warning for turn context")
 	}
 	return &runStreamCtx{userPromptForStats: userPromptForStats, runStats: runStats, asyncVerifyStats: asyncVerifyStats}, nil
 }
