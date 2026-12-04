@@ -359,6 +359,7 @@ type Config struct {
 	instanceWS        string            `yaml:"-" json:"-"`
 	saveScope         string            `yaml:"-" json:"-"`
 	globalSnap        *Config           `yaml:"-" json:"-"`
+	globalVendorEdits map[string]bool   `yaml:"-" json:"-"`
 	instanceFields    map[string]bool   `yaml:"-" json:"-"`
 	explicitKeys      map[string]bool   `yaml:"-" json:"-"`
 	diskStrSnap       map[string]string `yaml:"-" json:"-"`
@@ -1319,6 +1320,7 @@ func Load(path string) (*Config, error) {
 
 	cfg.expandEnvWithLookup(lookup)
 	cfg.normalizeActiveModel()
+	cfg.repairActiveProviderSelection()
 
 	cfg.normalizeIMAdapterPlatforms()
 	if err := cfg.Validate(); err != nil {
@@ -1638,6 +1640,78 @@ func (c *Config) normalizeActiveModel() {
 			}
 		}
 	}
+}
+
+// repairActiveProviderSelection replaces an active vendor/endpoint pair that no
+// longer exists with a usable one. A stale or hand-edited selection (an endpoint
+// removed from vendors.yaml, a config written by an older version, a partial
+// edit) must never keep ggcode from booting: Validate aborts Load, which leaves
+// no way to reach the config UI that could fix it. Returns true when it repaired
+// something; the repair is persisted by the save that follows Load.
+func (c *Config) repairActiveProviderSelection() bool {
+	if c == nil {
+		return false
+	}
+	// 1. Vendor still exists: keep it, move to one of its endpoints.
+	if vc, ok := c.Vendors[c.Vendor]; ok {
+		if _, found := vc.Endpoints[c.Endpoint]; found {
+			return false
+		}
+		if name, ep, ok := pickUsableEndpoint(vc); ok {
+			oldVendor, oldEndpoint := c.Vendor, c.Endpoint
+			c.Endpoint = name
+			c.Model = util.FirstNonEmpty(ep.SelectedModel, ep.DefaultModel)
+			warnRepairedSelection(oldVendor, oldEndpoint, c.Vendor, name)
+			return true
+		}
+	}
+
+	// 2. Vendor itself is unknown or has no usable endpoint: fall back to the
+	// first vendor that does, in stable order.
+	names := make([]string, 0, len(c.Vendors))
+	for name := range c.Vendors {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		vc := c.Vendors[name]
+		epName, ep, ok := pickUsableEndpoint(vc)
+		if !ok {
+			continue
+		}
+		oldVendor, oldEndpoint := c.Vendor, c.Endpoint
+		c.Vendor = name
+		c.Endpoint = epName
+		c.Model = util.FirstNonEmpty(ep.SelectedModel, ep.DefaultModel)
+		warnRepairedSelection(oldVendor, oldEndpoint, name, epName)
+		return true
+	}
+	return false
+}
+
+// pickUsableEndpoint returns the first endpoint (stable order) that declares a
+// protocol, i.e. one Validate would accept.
+func pickUsableEndpoint(vc VendorConfig) (string, EndpointConfig, bool) {
+	names := make([]string, 0, len(vc.Endpoints))
+	for name := range vc.Endpoints {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		ep := vc.Endpoints[name]
+		if strings.TrimSpace(ep.Protocol) == "" {
+			continue
+		}
+		return name, ep, true
+	}
+	return "", EndpointConfig{}, false
+}
+
+func warnRepairedSelection(oldVendor, oldEndpoint, newVendor, newEndpoint string) {
+	debug.Log("config", "active endpoint %s/%s is no longer configured; falling back to %s/%s",
+		oldVendor, oldEndpoint, newVendor, newEndpoint)
+	fmt.Fprintf(os.Stderr, "warning: endpoint %q is no longer configured for vendor %q; using %q / %q instead (run 'ggcode config' to review)\n",
+		oldEndpoint, oldVendor, newVendor, newEndpoint)
 }
 
 func hasLegacyProviderKeys(raw map[string]interface{}) bool {

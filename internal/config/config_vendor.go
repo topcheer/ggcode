@@ -313,6 +313,7 @@ func (c *Config) SetEndpointModels(vendor, endpoint string, models []string) err
 	if c.Vendor == vendor && c.Endpoint == endpoint {
 		c.normalizeActiveModel()
 	}
+	c.markVendorEdited(vendor)
 	return nil
 }
 
@@ -505,6 +506,7 @@ func (c *Config) AddEndpoint(vendor, endpointName, protocol, baseURL, apiKey str
 	}
 	vc.Endpoints[endpointName] = ep
 	c.Vendors[vendor] = vc
+	c.markVendorEdited(vendor)
 	return nil
 }
 
@@ -554,6 +556,7 @@ func (c *Config) RemoveEndpoint(vendor, endpoint string) error {
 			}
 		}
 	}
+	c.markVendorEdited(vendor)
 	return nil
 }
 
@@ -590,6 +593,7 @@ func (c *Config) AddVendor(name, displayName, apiKey string) error {
 		}
 	}
 	c.Vendors[name] = vc
+	c.markVendorEdited(name)
 	return nil
 }
 
@@ -633,6 +637,7 @@ func (c *Config) RemoveVendor(name string) error {
 			break
 		}
 	}
+	c.markVendorEdited(name)
 	return nil
 }
 
@@ -652,6 +657,7 @@ func (c *Config) SetEndpointModelLimits(vendor, endpoint string, contextWindow, 
 	ep.MaxTokens = maxTokens
 	vc.Endpoints[endpoint] = ep
 	c.Vendors[vendor] = vc
+	c.markVendorEdited(vendor)
 	return c.SaveScoped("global")
 }
 
