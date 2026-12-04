@@ -138,6 +138,7 @@ individual A2A auth configuration.
 | [LAN Chat](docs/guide/lan-chat.md) | Real-time messaging between instances on your LAN |
 | [Configuration](docs/guide/configuration.md) | Full config file reference |
 | [Adaptive Timeout](docs/design/adaptive-timeout.md) | Per-tool category-based timeout design |
+| [Prompt Prefix Cache](docs/design/prompt-prefix-cache.md) | Why the prompt prefix must stay append-only, how it breaks, and the drift counters that catch it |
 | [Project Memory](docs/guide/project-memory.md) | GGCODE.md, AGENTS.md, CLAUDE.md + .cursorrules, .windsurfrules, .clinerules compat |
 | [Skills](docs/guide/skills.md) | Reusable workflow patterns |
 | [Shell Completion](docs/guide/shell-completion.md) | bash, zsh, fish, powershell |
