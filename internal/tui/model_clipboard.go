@@ -13,25 +13,35 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 )
 
-func loadClipboardImage() (imageAttachedMsg, error) {
-	img, err := image.ReadClipboard()
+func loadClipboardImages() ([]imageAttachedMsg, error) {
+	imgs, err := image.ReadClipboardImages()
 	if err != nil {
-		return imageAttachedMsg{}, err
+		return nil, err
 	}
-	filename, err := newClipboardImageFilename()
-	if err != nil {
-		return imageAttachedMsg{}, err
+	return persistClipboardImages(imgs)
+}
+
+// persistClipboardImages turns decoded clipboard images into attachments, one
+// per image (a multi-select copy in Finder / Photos yields several).
+func persistClipboardImages(imgs []image.Image) ([]imageAttachedMsg, error) {
+	msgs := make([]imageAttachedMsg, 0, len(imgs))
+	for _, img := range imgs {
+		filename, err := newClipboardImageFilename()
+		if err != nil {
+			return nil, err
+		}
+		sourcePath, err := persistAttachedImage(filename, img)
+		if err != nil {
+			return nil, err
+		}
+		msgs = append(msgs, imageAttachedMsg{
+			placeholder: image.Placeholder(filename, img),
+			img:         img,
+			filename:    filename,
+			sourcePath:  sourcePath,
+		})
 	}
-	sourcePath, err := persistAttachedImage(filename, img)
-	if err != nil {
-		return imageAttachedMsg{}, err
-	}
-	return imageAttachedMsg{
-		placeholder: image.Placeholder(filename, img),
-		img:         img,
-		filename:    filename,
-		sourcePath:  sourcePath,
-	}, nil
+	return msgs, nil
 }
 
 func newClipboardImageFilename() (string, error) {

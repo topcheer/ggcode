@@ -293,6 +293,7 @@ func init() {
 	regUpdatePlain(func(m Model, msg setProgramMsg) (tea.Model, tea.Cmd) { return m.handleSetProgramMsg(msg) })
 	regUpdatePlain(func(m Model, msg inputDrainEndMsg) (tea.Model, tea.Cmd) { return m.handleInputDrainEndMsg(msg) })
 	regUpdatePlain(func(m Model, msg imageAttachedMsg) (tea.Model, tea.Cmd) { return m.handleImageAttachedMsg(msg) })
+	regUpdatePlain(func(m Model, msg imagesAttachedMsg) (tea.Model, tea.Cmd) { return m.handleImagesAttachedMsg(msg) })
 	regUpdatePlain(func(m Model, msg textPasteMsg) (tea.Model, tea.Cmd) { return m.handleTextPasteMsg(msg) })
 	regUpdate(func(m Model, msg statusMsg, spinnerCmd tea.Cmd) (tea.Model, tea.Cmd) {
 		return m.handleStatusMsg(msg, spinnerCmd)

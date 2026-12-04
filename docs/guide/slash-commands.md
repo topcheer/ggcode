@@ -59,7 +59,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/im` | Show IM adapter status |
 | `/skills` | Manage skills. The agent can also search skills by keyword via the skill tool (prefix `?`, e.g. `"?deploy"`). |
 | `/plugins` | Manage plugins |
-| `/image` | Image handling |
+| `/image` | Image handling: `/image paste` (or `Ctrl+V`) attaches every image on the clipboard — a multi-select copy in Finder / Photos / Explorer attaches all of them (up to 16), non-image files in the selection are skipped; `/image list`, `/image remove` (or `Ctrl+H`); `/image <path>` attaches a file |
 | `/todo` | View/manage todo list |
 | `/status` | Show current status |
 | `/files` | Open file browser |

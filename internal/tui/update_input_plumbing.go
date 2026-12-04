@@ -41,6 +41,14 @@ func (m *Model) handleImageAttachedMsg(msg imageAttachedMsg) (Model, tea.Cmd) {
 	return *m, nil
 }
 
+// handleImagesAttachedMsg is the multi-image form: one clipboard paste can
+// carry several images (Finder / Photos multi-select copy), and they all land
+// in the same submission.
+func (m *Model) handleImagesAttachedMsg(msg imagesAttachedMsg) (Model, tea.Cmd) {
+	m.pendingImages = append(m.pendingImages, msg.images...)
+	return *m, nil
+}
+
 func (m *Model) handleTextPasteMsg(msg textPasteMsg) (Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(tea.PasteMsg{Content: msg.Content})

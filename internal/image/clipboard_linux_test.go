@@ -73,3 +73,28 @@ func TestBuildGrimCommandRegionFormat(t *testing.T) {
 		t.Fatalf("grim -g value = %q, want %q", gVal, want)
 	}
 }
+
+// Files copied in a file manager reach the clipboard as text/uri-list (one
+// file:// per line) or the gnome variant with a leading "copy" action line.
+func TestParseClipboardURIListExtractsLocalFiles(t *testing.T) {
+	raw := "# comment\r\ncopy\r\nfile:///tmp/a.png\r\nfile:///tmp/with%20space%2Bplus.jpg\r\nhttps://example.com/x.png\r\nfile:///tmp/b.webp\r\n"
+	got := parseClipboardURIList(raw)
+	want := []string{"/tmp/a.png", "/tmp/with space+plus.jpg", "/tmp/b.webp"}
+	if len(got) != len(want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("path %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestParseClipboardURIListEmpty(t *testing.T) {
+	if got := parseClipboardURIList(""); got != nil {
+		t.Fatalf("got %q, want nil", got)
+	}
+	if got := parseClipboardURIList("file://%zz"); got != nil {
+		t.Fatalf("invalid escape must be dropped, got %q", got)
+	}
+}

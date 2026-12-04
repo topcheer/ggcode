@@ -114,14 +114,14 @@ func TestLiveProgramHarnessProcessesKeyEventsAndPersistsMode(t *testing.T) {
 
 func TestLiveProgramHarnessExecutesAsyncClipboardPasteCommand(t *testing.T) {
 	m := newTestModel()
-	m.clipboardLoader = func() (imageAttachedMsg, error) {
+	m.clipboardLoader = func() ([]imageAttachedMsg, error) {
 		img := image.Image{Data: []byte{0x89, 0x50, 0x4E, 0x47}, MIME: image.MIMEPNG, Width: 10, Height: 10}
-		return imageAttachedMsg{
+		return []imageAttachedMsg{{
 			placeholder: image.Placeholder("ggcode-image-deadbeef.png", img),
 			img:         img,
 			filename:    "ggcode-image-deadbeef.png",
 			sourcePath:  "/tmp/ggcode-image-deadbeef.png",
-		}, nil
+		}}, nil
 	}
 
 	h := startLiveProgramHarness(t, m)

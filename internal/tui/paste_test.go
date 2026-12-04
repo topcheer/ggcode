@@ -507,16 +507,20 @@ func TestPCPanelCreateModePaste(t *testing.T) {
 	}
 }
 
+func clipboardTestImage(name string, w, h int) imageAttachedMsg {
+	img := image.Image{Data: []byte{0x89, 0x50, 0x4E, 0x47}, MIME: image.MIMEPNG, Width: w, Height: h}
+	return imageAttachedMsg{
+		placeholder: image.Placeholder(name, img),
+		img:         img,
+		filename:    name,
+		sourcePath:  "clipboard",
+	}
+}
+
 func TestHandleClipboardPasteFallback_AttachesImage(t *testing.T) {
 	m := setupModelForPaste()
-	m.clipboardLoader = func() (imageAttachedMsg, error) {
-		img := image.Image{Data: []byte{0x89, 0x50, 0x4E, 0x47}, MIME: image.MIMEPNG, Width: 10, Height: 10}
-		return imageAttachedMsg{
-			placeholder: image.Placeholder("ggcode-image-cafe.png", img),
-			img:         img,
-			filename:    "ggcode-image-cafe.png",
-			sourcePath:  "clipboard",
-		}, nil
+	m.clipboardLoader = func() ([]imageAttachedMsg, error) {
+		return []imageAttachedMsg{clipboardTestImage("ggcode-image-cafe.png", 10, 10)}, nil
 	}
 
 	cmd := m.handleClipboardPasteFallback(tea.PasteMsg{Content: ""})
@@ -524,19 +528,56 @@ func TestHandleClipboardPasteFallback_AttachesImage(t *testing.T) {
 		t.Fatal("expected fallback command")
 	}
 	msg := cmd()
-	attached, ok := msg.(imageAttachedMsg)
+	attached, ok := msg.(imagesAttachedMsg)
 	if !ok {
-		t.Fatalf("expected imageAttachedMsg, got %T", msg)
+		t.Fatalf("expected imagesAttachedMsg, got %T", msg)
 	}
-	if attached.filename != "ggcode-image-cafe.png" {
-		t.Fatalf("unexpected filename %q", attached.filename)
+	if len(attached.images) != 1 || attached.images[0].filename != "ggcode-image-cafe.png" {
+		t.Fatalf("unexpected attachment list %+v", attached.images)
+	}
+}
+
+// A multi-select copy in Finder / Photos puts several images on the clipboard;
+// one Ctrl+V must attach all of them, in order, to the same submission.
+func TestHandleClipboardPaste_AttachesAllClipboardImages(t *testing.T) {
+	m := setupModelForPaste()
+	m.clipboardLoader = func() ([]imageAttachedMsg, error) {
+		return []imageAttachedMsg{
+			clipboardTestImage("ggcode-image-0001.png", 4, 4),
+			clipboardTestImage("ggcode-image-0002.png", 5, 5),
+			clipboardTestImage("ggcode-image-0003.png", 6, 6),
+		}, nil
+	}
+
+	cmd := m.handleClipboardPaste()
+	if cmd == nil {
+		t.Fatal("expected paste command")
+	}
+	msg := cmd()
+	attached, ok := msg.(imagesAttachedMsg)
+	if !ok {
+		t.Fatalf("expected imagesAttachedMsg, got %T", msg)
+	}
+	if len(attached.images) != 3 {
+		t.Fatalf("expected 3 attached images, got %d", len(attached.images))
+	}
+
+	updated, _ := m.Update(msg)
+	m = updated.(Model)
+	if len(m.pendingImages) != 3 {
+		t.Fatalf("expected 3 pending images after Update, got %d", len(m.pendingImages))
+	}
+	for i, want := range []string{"ggcode-image-0001.png", "ggcode-image-0002.png", "ggcode-image-0003.png"} {
+		if m.pendingImages[i].filename != want {
+			t.Fatalf("pending image %d = %q, want %q", i, m.pendingImages[i].filename, want)
+		}
 	}
 }
 
 func TestHandleClipboardPasteFallback_FallsBackToText(t *testing.T) {
 	m := setupModelForPaste()
-	m.clipboardLoader = func() (imageAttachedMsg, error) {
-		return imageAttachedMsg{}, image.ErrClipboardImageUnavailable
+	m.clipboardLoader = func() ([]imageAttachedMsg, error) {
+		return nil, image.ErrClipboardImageUnavailable
 	}
 
 	cmd := m.handleClipboardPasteFallback(tea.PasteMsg{Content: "hello from clipboard"})
@@ -553,10 +594,28 @@ func TestHandleClipboardPasteFallback_FallsBackToText(t *testing.T) {
 	}
 }
 
+func TestHandleClipboardPasteFallback_EmptyResultFallsBackToText(t *testing.T) {
+	m := setupModelForPaste()
+	m.clipboardLoader = func() ([]imageAttachedMsg, error) { return nil, nil }
+
+	cmd := m.handleClipboardPasteFallback(tea.PasteMsg{Content: "hello from clipboard"})
+	if cmd == nil {
+		t.Fatal("expected fallback command")
+	}
+	msg := cmd()
+	fallback, ok := msg.(textPasteMsg)
+	if !ok {
+		t.Fatalf("expected textPasteMsg for an empty image list, got %T", msg)
+	}
+	if fallback.Content != "hello from clipboard" {
+		t.Fatalf("expected text content preserved, got %q", fallback.Content)
+	}
+}
+
 func TestHandleClipboardPasteFallback_SaveErrorFallsBackToText(t *testing.T) {
 	m := setupModelForPaste()
-	m.clipboardLoader = func() (imageAttachedMsg, error) {
-		return imageAttachedMsg{}, fmt.Errorf("writing attached image: disk full")
+	m.clipboardLoader = func() ([]imageAttachedMsg, error) {
+		return nil, fmt.Errorf("writing attached image: disk full")
 	}
 
 	cmd := m.handleClipboardPasteFallback(tea.PasteMsg{Content: "hello from clipboard"})
@@ -575,8 +634,8 @@ func TestHandleClipboardPasteFallback_SaveErrorFallsBackToText(t *testing.T) {
 
 func TestHandleClipboardPasteFallback_SaveErrorEmptyContentNotifies(t *testing.T) {
 	m := setupModelForPaste()
-	m.clipboardLoader = func() (imageAttachedMsg, error) {
-		return imageAttachedMsg{}, fmt.Errorf("writing attached image: disk full")
+	m.clipboardLoader = func() ([]imageAttachedMsg, error) {
+		return nil, fmt.Errorf("writing attached image: disk full")
 	}
 
 	cmd := m.handleClipboardPasteFallback(tea.PasteMsg{Content: ""})
@@ -598,8 +657,8 @@ func TestHandleClipboardPaste_NoImageNotifiesOnNonWindows(t *testing.T) {
 		t.Skip("windows branch has its own message")
 	}
 	m := setupModelForPaste()
-	m.clipboardLoader = func() (imageAttachedMsg, error) {
-		return imageAttachedMsg{}, image.ErrClipboardImageUnavailable
+	m.clipboardLoader = func() ([]imageAttachedMsg, error) {
+		return nil, image.ErrClipboardImageUnavailable
 	}
 
 	cmd := m.handleClipboardPaste()

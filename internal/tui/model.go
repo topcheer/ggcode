@@ -456,7 +456,7 @@ type Model struct {
 
 	sessionCreatedCallback func(sessionID string)
 	remoteInboundAdapter   string
-	clipboardLoader        func() (imageAttachedMsg, error)
+	clipboardLoader        func() ([]imageAttachedMsg, error)
 	clipboardWriter        func(string) error
 	urlOpener              func(string) error
 	webuiURL               string           // WebUI 完整 URL(含 #token)；由 webuiReadyMsg 就绪时写入，/webui 命令消费
@@ -702,7 +702,7 @@ func NewModel(a *agent.Agent, policy permission.PermissionPolicy) Model {
 		hintsShownAt:           time.Now(),
 		sidebarVisible:         false,
 		activeMCPTools:         make(map[string]ToolStatusMsg),
-		clipboardLoader:        loadClipboardImage,
+		clipboardLoader:        loadClipboardImages,
 		clipboardWriter:        copyTextToClipboard,
 		urlOpener:              openSystemURL,
 		pending:                &pendingQueue{},
@@ -1739,6 +1739,12 @@ type imageAttachedMsg struct {
 	img         image.Image
 	filename    string
 	sourcePath  string
+}
+
+// imagesAttachedMsg carries every image one clipboard paste produced, so a
+// multi-select copy attaches as a unit instead of only its first item.
+type imagesAttachedMsg struct {
+	images []imageAttachedMsg
 }
 
 func (m Model) activeIMPanel() *string {

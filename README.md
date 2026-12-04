@@ -87,7 +87,7 @@ individual A2A auth configuration.
 - **Tech-debt scanner** — `scan_todos` surfaces TODO/FIXME/HACK markers with severity ranking and git-blame staleness
 - **Browser automation** — Go-native CDP for SPA/JS testing without Node.js or Playwright; instances shut down automatically after 3 minutes idle (`GGCODE_BROWSER_IDLE_SECS`)
 - **Screenshot capture** — full screen, window, or region screenshots for visual debugging
-- **Clipboard integration** — read from and write to the system clipboard
+- **Clipboard integration** — read from and write to the system clipboard; `Ctrl+V` / `/image paste` attaches every image the clipboard carries (a multi-select copy in Finder, Photos or Explorer, up to 16), not just the first one
 - **Editor launcher** — `open_editor` opens files in the user's IDE (VS Code, Cursor, JetBrains, Vim, etc.) at a specific line/column, auto-detected from env vars
 - **Agent-accessible undo** — `undo_edit` lets the LLM revert its own file edits via checkpoints, avoiding error-prone fix-forward when a previous change was wrong
 - **Batch file operations** — `file_ops` (delete, move/rename, mkdir with sandbox enforcement and file-tracker integration) and `batch_replace` (regex/literal find-and-replace across many files in one call) replace unsafe `run_command("rm/mv")` with first-class protected tools

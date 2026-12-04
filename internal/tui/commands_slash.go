@@ -491,42 +491,43 @@ func (m *Model) handleImageCommand(parts []string) tea.Cmd {
 	}
 }
 
-func (m *Model) handleClipboardPaste() tea.Cmd {
-	return func() tea.Msg {
-		loader := m.clipboardLoader
-		if loader == nil {
-			loader = loadClipboardImage
-		}
-		msg, err := loader()
-		if err != nil {
-
-			if errors.Is(err, image.ErrClipboardImageUnavailable) {
-				if runtime.GOOS == "windows" {
-					return systemNotifyMsg{Text: m.t("image.clipboard_no_image_windows")}
-				}
-				return systemNotifyMsg{Text: m.t("image.clipboard_no_image")}
-			}
-
-			return systemNotifyMsg{Text: fmt.Sprintf(m.t("image.clipboard_failed"), err)}
-		}
-		return msg
+func (m *Model) loadClipboardImages() tea.Msg {
+	loader := m.clipboardLoader
+	if loader == nil {
+		loader = loadClipboardImages
 	}
+	imgs, err := loader()
+	if err != nil {
+		if errors.Is(err, image.ErrClipboardImageUnavailable) {
+			if runtime.GOOS == "windows" {
+				return systemNotifyMsg{Text: m.t("image.clipboard_no_image_windows")}
+			}
+			return systemNotifyMsg{Text: m.t("image.clipboard_no_image")}
+		}
+		return systemNotifyMsg{Text: fmt.Sprintf(m.t("image.clipboard_failed"), err)}
+	}
+	if len(imgs) == 0 {
+		return systemNotifyMsg{Text: m.t("image.clipboard_no_image")}
+	}
+	return imagesAttachedMsg{images: imgs}
+}
+
+func (m *Model) handleClipboardPaste() tea.Cmd {
+	return m.loadClipboardImages
 }
 
 func (m *Model) handleClipboardPasteFallback(original tea.PasteMsg) tea.Cmd {
 	return func() tea.Msg {
-		loader := m.clipboardLoader
-		if loader == nil {
-			loader = loadClipboardImage
-		}
-		msg, err := loader()
-		if err == nil {
+		msg := m.loadClipboardImages()
+		if _, ok := msg.(imagesAttachedMsg); ok {
 			return msg
 		}
-		if errors.Is(err, image.ErrClipboardImageUnavailable) || strings.TrimSpace(original.Content) != "" {
+		// No image (or a failure): text on the clipboard takes precedence, and
+		// only a real failure with nothing to paste surfaces the error.
+		if strings.TrimSpace(original.Content) != "" {
 			return textPasteMsg{Content: original.Content}
 		}
-		return systemNotifyMsg{Text: fmt.Sprintf(m.t("image.clipboard_failed"), err)}
+		return msg
 	}
 }
 

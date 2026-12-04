@@ -7,6 +7,10 @@ import (
 	"os/exec"
 )
 
+// MaxClipboardImages bounds how many images one paste attaches: a Finder
+// "copy 40 files" must not turn into 40 attachments.
+const MaxClipboardImages = 16
+
 var ErrClipboardImageUnavailable = errors.New("clipboard does not contain an image")
 
 var clipboardImageMIMEs = []string{
