@@ -239,6 +239,17 @@ in the review slot at a time, and the script handles that slot itself:
 - an **`IN_REVIEW`** version cannot be developer-rejected - the script fails fast
   (`version X is IN_REVIEW ... wait for the review to complete, then re-run`). Do not tag while
   GGCode Desktop is actively being reviewed; wait for that review to finish first.
+- the build lookup pages through `/v1/apps/{id}/builds` (the endpoint is unsorted and caps a page
+  at 50; the app passed 50 builds with v1.3.302, whose build sat on page 2). `bash
+  scripts/release/mas-submit-review.sh --self-test` is the local check for any change to that flow.
+- **What's New is NOT set by the script on the long-lived review slot.** ASC keeps `whatsNew`
+  read-only (409 `STATE_ERROR`) on the version that gets renamed in place release after release
+  (measured on v1.3.302: 28 attempts over 5 minutes, while a `description` PATCH on the same
+  localization returned 200). The release still submits; the script only warns. Add the notes in
+  App Store Connect when they matter.
+- if the workflow fails **after** the upload step (the pkg is already in ASC), do not re-tag: run the
+  script locally against the uploaded build (`--app-id 6771007556 --version X.Y.Z --build <build
+  number from the run log>` with the team API key) and it submits for review without re-uploading.
 
 Do not build "wait for approval, then release" automation around the desktop review state.
 
@@ -453,7 +464,7 @@ Use this checklist for every real release:
     - `Mobile Release` (verify → build & deploy Android / iOS; runs on every `v*` tag)
     - `Deploy Mac App Store` (GGCode Desktop: build, sign, upload, submit for review - see §4.1)
     - `docker-release` (container images)
-    - `store-submission` (Microsoft Store). If the previous version's submission is still in Store certification, the run **defers** (exit 0 with a notice: "Windows publish for <version> deferred - re-dispatch store-submission after it publishes") instead of failing; once that submission publishes, run the workflow's `workflow_dispatch` from `main` with the four-part package version. Never delete a committed Store submission to make room - that skips a Store version irreversibly (`-DeletePendingSubmission` is the explicit opt-in; v1.3.300 postmortem)
+    - `store-submission` (Microsoft Store). If the previous version's submission is still in Store certification, the run **defers** (exit 0 with a notice: "Windows publish for <version> deferred - re-dispatch store-submission after it publishes") instead of failing; once that submission publishes, run the workflow's `workflow_dispatch` from `main` with the four-part package version. Never delete a committed Store submission to make room - that skips a Store version irreversibly (`-DeletePendingSubmission` is the explicit opt-in; v1.3.300 postmortem). A commit that fails with `InvalidState: Submission has active validation errors which cannot be exposed via API` is deterministic (v1.3.302: identical on a fresh submission, with the MSIX structurally equal to the last accepted package) and must be read in Partner Center; the script no longer PUTs the retired empty `pricing.sales` resource, and the MSIX is kept as the `submitted-msix` artifact even when the submit step fails.
     - on `main`: `CI` (build → vet → test) and `CodeQL` (security scan)
 13. If any workflow fails:
     - `gh run view <run-id> --log-failed` to identify root cause
