@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-// Write a Go file with a high-complexity function (many if-statements).
-
 // TestGitBaselineMetrics_TrackedFile exercises the real git baseline path
 // against this repository: the gate's own source file is tracked, so a
-// baseline must be available and non-empty.
+// baseline must be available and non-empty. The baseline is read from the
+// committed (HEAD) version of the file, so the anchor must be a function
+// that is part of the gate's own API rather than one that may be removed.
 func TestGitBaselineMetrics_TrackedFile(t *testing.T) {
 	wd, err := os.Getwd()
 	if err != nil {
@@ -27,13 +27,13 @@ func TestGitBaselineMetrics_TrackedFile(t *testing.T) {
 	}
 	found := false
 	for name := range baseline {
-		if strings.Contains(name, "checkComplexityGate") {
+		if strings.Contains(name, "gitBaselineMetrics") {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Errorf("expected checkComplexityGate in baseline, have %d functions: %v", len(baseline), baseline)
+		t.Errorf("expected gitBaselineMetrics in baseline, have %d functions: %v", len(baseline), baseline)
 	}
 }
 
