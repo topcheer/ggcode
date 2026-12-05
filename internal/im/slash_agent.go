@@ -224,6 +224,41 @@ func (b *DaemonBridge) GitDiff(args []string) (string, error) {
 	return trimmed, nil
 }
 
+// RefusalSummary backs the IM /refusals command: the persisted user-refusal
+// ledger exactly as the TUI command lists it.
+func (b *DaemonBridge) RefusalSummary() (string, error) {
+	a := b.liveAgent()
+	if a == nil {
+		return "No agent attached.", nil
+	}
+	return a.RefusalSummary(), nil
+}
+
+// ForgetRefusal drops the 1-based entry the user picked from /refusals. This is
+// the user-only surgical path: the tool gate blocks every agent write to the
+// ledger file, and an IM turn records nothing by itself (entry-point inhibit).
+func (b *DaemonBridge) ForgetRefusal(n int) (string, error) {
+	a := b.liveAgent()
+	if a == nil {
+		return "", fmt.Errorf("no agent attached")
+	}
+	if ex := a.ForgetRefusal(n); ex != "" {
+		return fmt.Sprintf("Forgot refusal #%d: %q", n, ex), nil
+	}
+	return fmt.Sprintf("No refusal #%d - run /refusals to list entries.", n), nil
+}
+
+// ClearRefusals wipes the persisted refusal ledger on the user's explicit
+// /refusals clear over IM (same semantics as the TUI command).
+func (b *DaemonBridge) ClearRefusals() (string, error) {
+	a := b.liveAgent()
+	if a == nil {
+		return "", fmt.Errorf("no agent attached")
+	}
+	a.ClearRefusals()
+	return "Refusal ledger cleared.", nil
+}
+
 var _ SlashDeps = (*DaemonBridge)(nil)
 
 var _ = provider.TokenUsage{}
