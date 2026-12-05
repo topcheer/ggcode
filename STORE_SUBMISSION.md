@@ -29,9 +29,12 @@ come from a one-time Azure AD / Partner Center configuration.
 ## Usage
 
 Actions → **store-submission** → Run workflow → enter the new four-part
-version (e.g. `1.3.269.0`) and optional release notes. The run builds the
-MSIX, uploads it, and commits the submission — certification then takes the
-usual 1–3 business days.
+version (e.g. `1.3.269.0`) and optional release notes. The run builds one
+MSIX per architecture (`x64` and `arm64`), uploads both and commits the
+submission — certification then takes the usual 1–3 business days. Both
+packages should appear in the run's `applicationPackages echoed by the API:`
+line; before 2026-12 the workflow built `x64` only, which left arm64
+customers on the last published arm64 build (1.3.268).
 
 ## Notes & constraints
 
