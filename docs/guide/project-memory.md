@@ -43,6 +43,10 @@ Rules:
   Memory from unrelated ancestor directories is never loaded.
 - Discovered files are injected lazily, the first time the agent touches a
   file in that subtree, and each file is injected at most once per session.
+  The injection is appended to the conversation as a user turn — it never
+  rewrites the system prompt, so the prompt prefix (and the provider's cache
+  of it) stays valid. See
+  [Prompt Prefix Cache](../design/prompt-prefix-cache.md).
 
 ## What to Put in These Files
 

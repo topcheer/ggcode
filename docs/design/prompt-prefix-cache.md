@@ -1,0 +1,155 @@
+# Prompt Prefix Cache
+
+Why a stable prompt prefix is worth designing for, what breaks it, and how to tell.
+
+---
+
+## Why it matters
+
+Providers bill cached input tokens at a fraction of fresh input tokens. On a long
+session the conversation prefix is re-sent on every model call, so a stable prefix
+is the single largest lever on cost: same work, a tenth of the input bill.
+
+A prefix survives only if everything the provider sees up to the cache breakpoint
+is **byte-identical** to the previous call. One changed byte early in the list and
+every token after it is billed as new input.
+
+Measured on a real session before the fixes described here: **17% cache hit rate**
+over ~20M input tokens, with the context pushed to 89% by duplicated content. The
+same session's traffic should have been >85% cached.
+
+## The invariant
+
+> The message list shipped to the provider must be **append-only** for the life of
+> a session. Nothing may be inserted, rewritten, or reordered before the current
+> tail.
+
+Two consequences that are easy to violate:
+
+1. **No system-role message may appear anywhere but index 0.** The openai-compatible
+   adapters call `provider.MergeSystemMessages`, which folds *every* system
+   message's blocks into `messages[0]`. A system message appended at the tail
+   therefore lands at the **head** and invalidates the entire conversation behind
+   it. This is not a provider quirk we can patch around; it is how the API is
+   shaped.
+2. **Content injected "for this turn" must not be re-injected per model call.**
+   A turn runs several model calls (one per tool round trip). Anything staged on
+   shared turn state must be *drained* on first use, or it is appended again on
+   every call and the head moves forward each time.
+
+## The three legitimate routes
+
+| Content lifetime | Route | Lands in |
+|---|---|---|
+| Session-stable (base prompt, project-memory hints, keyed instructions) | `Agent.AppendStableSystemSection`, assembled by `maybeInjectStableSystemHead` | the single head write, once |
+| Per-turn (prompt-scoped context, observations about the previous run) | `Agent.queueTurnContext` → `Agent.renderVolatileTurnContext` | trailing text block of the **new user turn** |
+| One-shot mid-turn (lazily discovered memory, injected file content) | `Agent.injectDeferredProjectMemory` | an appended **user** message, drained on use |
+
+The volatile tail is what makes per-turn content cheap: the turn itself is an
+append, so the prefix stays byte-identical and only the tail block pays a cache
+write.
+
+## Incidents fixed in #5993
+
+Both were bypasses of the routes above, and both looked locally correct.
+
+### Path-scoped project memory re-injected every model call
+
+`loopState` is shared for the whole turn. The producer (`pendingProjectMemoryForTool`)
+correctly emits a path's nested memory once per turn — but the consumer appended it
+as a **system** message and never cleared the deferred state. Every subsequent model
+call in that turn appended it again.
+
+Observed: the same path injected **93 times** in one turn (~254 tokens each, ~24K
+tokens of pure duplication). Two effects: the context hit 89% and kept triggering
+compaction — itself a full prefix rewrite — and defect (1) above moved the head on
+every call.
+
+Fix: `injectDeferredProjectMemory` merges the blocks into one **user** message and
+clears the deferred triple after injecting.
+
+### Turn-impact report and env-drift warning in the system role
+
+Both change every turn by design (files touched, risk tier, fingerprint drift) and
+were shipped as system messages at turn start. `MergeSystemMessages` hoisted them
+into the head, so **the head was rewritten at every turn boundary** and the whole
+conversation prefix was invalidated once per user prompt.
+
+Fix: both go through `queueTurnContext` and ride the new user turn's volatile tail.
+
+## Instrumentation
+
+Two layers, `internal/context/prefix_drift.go`.
+
+**Always on (near-zero cost).** Three atomic counters:
+
+| Counter | Meaning |
+|---|---|
+| `head_rewrites` | the stable head was rewritten with different bytes |
+| `head_inserts` | a head was inserted where there was none |
+| `bare_inserts` | a system-role `Add` onto an empty list |
+
+Read them with `context.PrefixDriftCounters()`; they are also attached to the
+`system head rewritten` debug line:
+
+```
+[prompt-cache] system head rewritten: prefix-cache invalidation event
+               (est old=18234 new=18390 tokens, head_rewrites=1 head_inserts=0 bare_inserts=0)
+```
+
+**What healthy looks like**: the counters stop growing after the first assembly.
+Growth per turn means a bypass is back. Growth per model call means something is
+not being drained.
+
+**Deep dive (opt-in).** Fingerprinting a ~20K head per event is real I/O, so it
+stays off:
+
+```bash
+touch ~/.ggcode/prefixdrifting    # enable; rm it to disable
+```
+
+Each head mutation then appends a JSONL record to `~/.ggcode/prefix-drift/` with
+per-block sha256, line maps, and a first-divergence line number with a diff
+bracket — enough to name the block and the line that moved.
+
+## Enforcement
+
+`internal/agent/zz_system_message_guard_test.go` parses the package and fails on
+any `provider.Message{Role: "system"}` literal outside an explicit allowlist:
+
+```
+system-role message outside the allowlist (it will be folded into messages[0]
+by MergeSystemMessages and invalidate the provider prefix cache):
+  internal/agent/some_file.go:51
+```
+
+The allowlist is keyed `file:func` with a reason per entry. It currently holds the
+single stable-head writer, the construction-time prompt, and four isolated one-shot
+LLM calls (evaluator, ratchet, verify, autopilot strategist) that build their own
+message slices. The test also fails on **stale** entries, so a site that moves or
+disappears cannot stay silently approved.
+
+Adding a legitimate site means adding it to the allowlist with a reason — a
+deliberate act, which is the point.
+
+## Known exceptions (correct, but prefix-breaking)
+
+These mutate earlier messages and do invalidate the prefix. They are not bypasses;
+each is required for correctness:
+
+- **Compaction** (`Manager` mechanical + LLM summarize) — replaces history by design.
+- **`removeOrphanToolResults`** — a tool result whose call is not open is rejected
+  by the API, so it must be dropped even from mid-history.
+- **PTL retry truncation** — after a context-length rejection, something must go.
+- **`ReconcileToolCalls`** — repairs interleaving, tail-first.
+
+Treat their *frequency* as a metric: a healthy session compacts because it filled
+up, not because duplicate injections filled it up.
+
+## Debugging a regression
+
+1. Watch `head_rewrites` across a few turns (`debug_log` category `prompt-cache`).
+2. Still growing? Enable the anchor file, then diff the recorded `FirstDiffLine` /
+   `DiffOld` / `DiffNew` to see exactly which block moved.
+3. Check the guard test's allowlist — a new entry is a new risk surface, and an
+   entry whose function now runs per-turn is a bug wearing a permission slip.
