@@ -112,6 +112,42 @@ Each head mutation then appends a JSONL record to `~/.ggcode/prefix-drift/` with
 per-block sha256, line maps, and a first-divergence line number with a diff
 bracket — enough to name the block and the line that moved.
 
+## Per-turn attribution: `ctxstats`
+
+Counters tell you *that* the head moved. They cannot tell you whether a **low hit
+rate** is your fault, because the head can be perfectly stable while the payload
+behind it changes — and the head is only the first few thousand tokens. The
+per-turn sampler settles it. Opt in with the marker file:
+
+```bash
+touch ~/.ggcode/ctx-sample     # one JSONL line per turn in ~/.ggcode/ctxstats-<pid>.jsonl
+```
+
+| Field | Meaning |
+|---|---|
+| `head_sha256` / `head_bytes` | fingerprint of `messages[0]` as stored (legacy, head-only view) |
+| `merged_head_sha256` | fingerprint of **all** system turns folded in order — what `MergeSystemMessages` actually puts in `messages[0]` |
+| `system_msgs` | count of system-role messages; a stable 2 is normal (base prompt + root project memory), a *growth* means someone bypassed the append-only routes |
+| `payload_sha256` / `payload_bytes` | fingerprint of the whole message list as the provider receives it |
+| `prefix_preserved` | **the invariant, measured**: is the previous payload still a byte-prefix of this one? |
+
+`prefix_preserved` is the field that makes the diagnosis unambiguous:
+
+| `prefix_preserved` | hit rate | Conclusion |
+|---|---|---|
+| `false` | low | **ours** — something was inserted, rewritten or reordered mid-history. Find it (`drift_reason`, then the drift JSONL). |
+| `true` | low | **provider-side** — the bytes were identical and the cache still evicted (idle TTL, retention). Not a code defect. |
+
+Measured on the session that motivated #5993, after the fix: every low-hit turn
+reported `prefix_preserved=true` — the remaining misses were cache expiry across
+idle gaps, not drift. Before the fix the same session sat at 28.9% hit with the
+head stable and the payload rewritten on nearly every call.
+
+One caveat worth knowing: `head_sha256` alone is blind to this whole failure
+class. Hashing only `messages[0]` looks perfectly clean while the provider folds
+a mid-conversation system message into the head and invalidates everything behind
+it. That is exactly why the merged and whole-payload fields exist.
+
 ## Enforcement
 
 `internal/agent/zz_system_message_guard_test.go` parses the package and fails on
@@ -148,8 +184,14 @@ up, not because duplicate injections filled it up.
 
 ## Debugging a regression
 
-1. Watch `head_rewrites` across a few turns (`debug_log` category `prompt-cache`).
-2. Still growing? Enable the anchor file, then diff the recorded `FirstDiffLine` /
+1. **Attribute first.** With `~/.ggcode/ctx-sample` present, read the last few
+   records: `prefix_preserved=false` means the mutation is ours (go to step 2);
+   `prefix_preserved=true` with a low hit means the provider evicted an identical
+   payload — stop, there is no code bug to chase.
+2. Watch `head_rewrites` across a few turns (`debug_log` category `prompt-cache`).
+3. Still growing? Enable the anchor file, then diff the recorded `FirstDiffLine` /
    `DiffOld` / `DiffNew` to see exactly which block moved.
-3. Check the guard test's allowlist — a new entry is a new risk surface, and an
+4. Check the guard test's allowlist — a new entry is a new risk surface, and an
    entry whose function now runs per-turn is a bug wearing a permission slip.
+5. `system_msgs` grew? A new system message appeared mid-session. The merged head
+   moved with it; find the writer with the guard test's failure output.
