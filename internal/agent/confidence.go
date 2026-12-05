@@ -88,62 +88,6 @@ func (c *confidenceState) recordResult(toolName string, isError bool, fileHint s
 	}
 }
 
-func (c *confidenceState) score() int {
-	if c.totalCalls < confidenceMinCalls {
-		return -1
-	}
-
-	overallRate := float64(c.successCount) / float64(c.totalCalls) * 100
-
-	recentRate := overallRate
-	if len(c.recentResults) > 0 {
-		recentSuccess := 0
-		for _, ok := range c.recentResults {
-			if ok {
-				recentSuccess++
-			}
-		}
-		recentRate = float64(recentSuccess) / float64(len(c.recentResults)) * 100
-	}
-
-	toolDiv := len(c.uniqueTools)
-	divBonus := 0
-	switch {
-	case toolDiv >= 7:
-		divBonus = 10
-	case toolDiv >= 4:
-		divBonus = 5
-	}
-
-	clusterPenalty := 0
-	if c.maxErrorCluster > 2 {
-		clusterPenalty = (c.maxErrorCluster - 2) * 3
-	}
-
-	editPenalty := 0
-	if c.editAttempts >= 3 {
-		editFailRate := 1.0 - float64(c.editSuccess)/float64(c.editAttempts)
-		if editFailRate > 0.5 {
-
-			editPenalty = int(editFailRate * 20)
-		}
-	}
-
-	momentumDiv := recentRate - overallRate
-	momentumAdj := int(momentumDiv * 0.3)
-
-	score := int(overallRate) + divBonus - clusterPenalty - editPenalty + momentumAdj
-
-	if score < 0 {
-		score = 0
-	}
-	if score > 100 {
-		score = 100
-	}
-
-	return score
-}
-
 // maybeIntervene (the "[trajectory confidence: N/100] ... N consecutive
 // errors detected" steering message) was removed as dead code: it had no
 // caller left, and it was a counter-driven "step back" nudge - the model

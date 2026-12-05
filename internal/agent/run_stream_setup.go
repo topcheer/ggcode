@@ -43,13 +43,6 @@ func (a *Agent) runStreamSetup(ctx context.Context, content []provider.ContentBl
 
 	runStats := newRunStats(userPromptForStats)
 
-	if a.contextManager != nil {
-
-		a.experienceFailureRecallFired = false
-
-		a.experienceInjectedCaseIDs = nil
-	}
-
 	asyncVerifyStats := (*RunStats)(nil)
 
 	a.resetTurnDetectors()

@@ -79,14 +79,6 @@ func mergePersistedPatterns(s *speculator) {
 	}
 }
 
-func resetSpecPersistForTest() {
-	specPersistMu.Lock()
-	defer specPersistMu.Unlock()
-	specLastPersist = time.Time{}
-	specPersistedPatterns = nil
-	specLoadOnce = sync.Once{}
-}
-
 func maybePersistSpecPatterns(s *speculator) {
 
 	if s == nil {

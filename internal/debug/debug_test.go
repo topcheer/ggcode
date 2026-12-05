@@ -142,35 +142,6 @@ func TestPerCategoryEnvIgnoredWhenGlobalSet(t *testing.T) {
 	}
 }
 
-func TestMessageTruncation(t *testing.T) {
-	EnableForTest(t)
-
-	pid := os.Getpid()
-
-	longMsg := strings.Repeat("x", 200)
-	Log("agent", longMsg)
-
-	time.Sleep(200 * time.Millisecond)
-
-	mainPath := filepath.Join(defaultLogDir, fmt.Sprintf("ggcode-debug-%d.log", pid))
-	data, err := os.ReadFile(mainPath)
-	if err != nil {
-		t.Fatalf("read main log: %v", err)
-	}
-
-	content := string(data)
-
-	for _, line := range strings.Split(content, "\n") {
-		if line == "" {
-			continue
-		}
-
-		if len(line) > maxMessageLen+5 {
-			t.Errorf("log line too long (%d chars): %q", len(line), line)
-		}
-	}
-}
-
 func TestRotationKeepsAtMostThreeFiles(t *testing.T) {
 	dir := t.TempDir()
 	basePath := filepath.Join(dir, "ggcode-debug.log")
@@ -191,77 +162,6 @@ func TestRotationKeepsAtMostThreeFiles(t *testing.T) {
 		_, err3 := os.Stat(basePath + ".3")
 		return err0 == nil && err1 == nil && err2 == nil && os.IsNotExist(err3)
 	})
-}
-
-func TestCloseRemovesAllLogs(t *testing.T) {
-	EnableForTest(t)
-
-	mu.RLock()
-	basePath := mainSink.basePath
-	mu.RUnlock()
-
-	for i := 0; i < 200; i++ {
-		Logf("%s", strings.Repeat("cleanup", 8))
-	}
-
-	waitFor(t, 2*time.Second, func() bool {
-		_, err := os.Stat(basePath)
-		return err == nil
-	})
-
-	Close()
-
-	matches, err := filepath.Glob(basePath + "*")
-	if err != nil {
-		t.Fatalf("glob logs: %v", err)
-	}
-	if len(matches) != 0 {
-		t.Fatalf("expected all logs removed, got %v", matches)
-	}
-}
-
-func TestCategoryLogFiles(t *testing.T) {
-	EnableForTest(t)
-
-	pid := os.Getpid()
-
-	Log("agent", "agent message")
-	Log("openai", "openai message")
-	Log("knight", "knight message")
-	Log("unknown_tag", "unknown tag message")
-
-	time.Sleep(200 * time.Millisecond)
-
-	agentPath := filepath.Join(defaultLogDir, fmt.Sprintf("ggcode-agent-%d.log", pid))
-	if _, err := os.Stat(agentPath); err != nil {
-		t.Errorf("expected agent log file: %v", err)
-	}
-
-	openaiPath := filepath.Join(defaultLogDir, fmt.Sprintf("ggcode-openai-%d.log", pid))
-	if _, err := os.Stat(openaiPath); err != nil {
-		t.Errorf("expected openai log file: %v", err)
-	}
-
-	knightPath := filepath.Join(defaultLogDir, fmt.Sprintf("ggcode-knight-%d.log", pid))
-	if _, err := os.Stat(knightPath); err != nil {
-		t.Errorf("expected knight log file: %v", err)
-	}
-
-	mainPath := filepath.Join(defaultLogDir, fmt.Sprintf("ggcode-debug-%d.log", pid))
-	data, err := os.ReadFile(mainPath)
-	if err != nil {
-		t.Fatalf("read main log: %v", err)
-	}
-	content := string(data)
-	if !strings.Contains(content, "[agent]") {
-		t.Error("main log should contain [agent] messages")
-	}
-	if !strings.Contains(content, "[openai]") {
-		t.Error("main log should contain [openai] messages")
-	}
-	if !strings.Contains(content, "[knight]") {
-		t.Error("main log should contain [knight] messages")
-	}
 }
 
 func TestTagFilter(t *testing.T) {
@@ -297,19 +197,6 @@ func TestTagFilter(t *testing.T) {
 	openaiPath := filepath.Join(defaultLogDir, fmt.Sprintf("ggcode-openai-%d.log", pid))
 	if _, err := os.Stat(openaiPath); !os.IsNotExist(err) {
 		t.Error("expected openai log to NOT exist when filtered")
-	}
-}
-
-func TestResolveLogPathsUsesPerProcessFileForDefaultPath(t *testing.T) {
-	basePath, compatPath := resolveLogPaths("/tmp/ggcode-debug.log", 4321)
-	if compatPath != "/tmp/ggcode-debug.log" {
-		t.Fatalf("expected compat path %q, got %q", "/tmp/ggcode-debug.log", compatPath)
-	}
-
-	expectedDir := resolveDebugDir()
-	expected := filepath.Join(expectedDir, "ggcode-debug-4321.log")
-	if basePath != expected {
-		t.Fatalf("expected base path %q, got %q", expected, basePath)
 	}
 }
 

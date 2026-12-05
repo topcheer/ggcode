@@ -29,27 +29,6 @@ func TestIssue1644LoadReturnsSnapshotNotSharedCache(t *testing.T) {
 	}
 }
 
-func TestIssue1644ConcurrentMixedActionsNoLostUpdate(t *testing.T) {
-	dir := t.TempDir()
-	tool := &CmdSnippetTool{WorkingDir: dir, filePath: filepath.Join(dir, "snippets.json")}
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			_, _ = tool.doSave(fmt.Sprintf("snip-%d", i), fmt.Sprintf("echo %d", i), "", nil)
-		}(i)
-	}
-	wg.Wait()
-	store, err := tool.load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(store.Entries) != 8 {
-		t.Fatalf("lost updates under concurrency: want 8 entries, got %d", len(store.Entries))
-	}
-}
-
 func TestIssue1644DoGetPersistsErrorSurfaced(t *testing.T) {
 	dir := t.TempDir()
 	tool := &CmdSnippetTool{WorkingDir: dir, filePath: filepath.Join(dir, "snippets.json")}
@@ -90,6 +69,27 @@ func TestIssue1644TagTruncationNoted(t *testing.T) {
 	}
 	if !strings.Contains(res.Content, "tags truncated") {
 		t.Fatalf("silent truncation: %s", res.Content)
+	}
+}
+
+func TestIssue1644ConcurrentMixedActionsNoLostUpdate(t *testing.T) {
+	dir := t.TempDir()
+	tool := &CmdSnippetTool{WorkingDir: dir, filePath: filepath.Join(dir, "snippets.json")}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, _ = tool.doSave(fmt.Sprintf("snip-%d", i), fmt.Sprintf("echo %d", i), "", nil)
+		}(i)
+	}
+	wg.Wait()
+	store, err := tool.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.Entries) != 8 {
+		t.Fatalf("lost updates under concurrency: want 8 entries, got %d", len(store.Entries))
 	}
 }
 

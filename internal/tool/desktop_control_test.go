@@ -17,15 +17,6 @@ func TestDesktopControlInvalidAction(t *testing.T) {
 	}
 }
 
-func TestDesktopControlParseParams(t *testing.T) {
-	tool := DesktopControlTool{}
-
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Fatal("expected non-empty parameters")
-	}
-}
-
 func TestDesktopControlDefaults(t *testing.T) {
 
 	input, _ := json.Marshal(map[string]any{
@@ -61,5 +52,14 @@ func TestDesktopControlSchemaMinimumConstraints(t *testing.T) {
 
 	if msg := ValidateSchemaConstraints(tool.Parameters(), json.RawMessage(`{"action": "scroll", "amount": 3}`)); msg != "" {
 		t.Errorf("valid scroll rejected: %s", msg)
+	}
+}
+
+func TestDesktopControlParseParams(t *testing.T) {
+	tool := DesktopControlTool{}
+
+	params := tool.Parameters()
+	if len(params) == 0 {
+		t.Fatal("expected non-empty parameters")
 	}
 }

@@ -656,6 +656,7 @@ func (b *DaemonBridge) HandleAskUser(ctx context.Context, req toolpkg.AskUserReq
 		b.mu.Unlock()
 		b.Interactions.PublishRequest(webui.InteractionEvent{Kind: webui.InteractionKindAskUser, ID: webuiID, Request: &req})
 		defer b.Interactions.PublishResult(webui.InteractionKindAskUser, webuiID, toolpkg.AskUserStatusSubmitted)
+
 		// Only a listening tab can answer the whole questionnaire up front;
 		// with none connected go straight to the IM flow (a tab that connects
 		// later still gets the replay and can answer per question below).
@@ -666,6 +667,7 @@ func (b *DaemonBridge) HandleAskUser(ctx context.Context, req toolpkg.AskUserReq
 			case <-ctx.Done():
 				return toolpkg.AskUserResponse{Status: toolpkg.AskUserStatusCancelled, Title: req.Title, QuestionCount: len(req.Questions)}, ctx.Err()
 			case <-time.After(webuiAskUserFirstAnswerWindow):
+
 				// nobody answered from the browser yet - fall through to IM
 			}
 		}
@@ -920,21 +922,6 @@ func persistAlwaysAllowGrant(ag *agent.Agent, toolName, input string) {
 	p.SetOverride(toolName, permission.Allow)
 }
 
-func formatToolInline(toolName, input string) string {
-	if input == "" {
-		return toolName
-	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(input), &m); err == nil {
-		for _, key := range []string{"command", "path", "file_path", "query", "url", "message"} {
-			if v, ok := m[key].(string); ok && v != "" {
-				return fmt.Sprintf("%s: %s", toolName, truncate(v, 60))
-			}
-		}
-	}
-	return fmt.Sprintf("%s: %s", toolName, truncate(input, 60))
-}
-
 func (b *DaemonBridge) runAgentStream(ctx context.Context, content []provider.ContentBlock) error {
 	round := &daemonRoundState{}
 	b.mu.Lock()
@@ -1066,13 +1053,6 @@ func (b *DaemonBridge) runAgentStream(ctx context.Context, content []provider.Co
 		memory.CapturePreferences(b.agent.WorkingDir(), extractText(content))
 	}
 	return err
-}
-
-func truncate(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen-3] + "..."
 }
 
 func (b *DaemonBridge) appendUserMessage(content []provider.ContentBlock) {

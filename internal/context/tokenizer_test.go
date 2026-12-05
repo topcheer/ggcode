@@ -3,8 +3,6 @@ package context
 import (
 	"strings"
 	"testing"
-
-	"github.com/topcheer/ggcode/internal/provider"
 )
 
 func TestEstimateTokens(t *testing.T) {
@@ -38,66 +36,6 @@ func TestEstimateTokens_CJKMoreThanASCII(t *testing.T) {
 	cjk := EstimateTokens("一二三四五六七八")
 	if cjk <= ascii {
 		t.Errorf("CJK tokens (%d) should be > ASCII tokens (%d)", cjk, ascii)
-	}
-}
-
-func TestEstimateTokensWithMessageOverhead(t *testing.T) {
-	pureText := "hello world this is a test"
-	estimatedText := EstimateTokens(pureText)
-
-	msg := provider.Message{
-		Role: "user",
-		Content: []provider.ContentBlock{
-			{Type: "text", Text: pureText},
-		},
-	}
-	got := estimateTokensStandalone(msg)
-	if got < estimatedText {
-		t.Errorf("estimateTokens with overhead (%d) should be >= raw text estimate (%d)", got, estimatedText)
-	}
-	if got < estimatedText+4 {
-		t.Errorf("expected at least %d (text+4 overhead), got %d", estimatedText+4, got)
-	}
-}
-
-func TestEstimateTokensWithToolCall(t *testing.T) {
-	msg := provider.Message{
-		Role: "assistant",
-		Content: []provider.ContentBlock{
-			{Type: "tool_use", ToolName: "read_file", Input: []byte(`{"path":"/foo.go"}`)},
-		},
-	}
-	got := estimateTokensStandalone(msg)
-	if got < 10 {
-		t.Errorf("expected significant token estimate for tool call, got %d", got)
-	}
-}
-
-func TestEstimateTokensWithImage(t *testing.T) {
-	msg := provider.Message{
-		Role: "user",
-		Content: []provider.ContentBlock{
-			{Type: "image", ImageMIME: "image/png", ImageData: "dGVzdA=="},
-		},
-	}
-	got := estimateTokensStandalone(msg)
-	if got < 170 {
-		t.Errorf("expected at least 174 tokens for image message, got %d", got)
-	}
-}
-
-func TestEstimateTokensMultipleToolCalls(t *testing.T) {
-	msg := provider.Message{
-		Role: "assistant",
-		Content: []provider.ContentBlock{
-			{Type: "tool_use", ToolName: "read_file", Input: []byte(`{"path":"/a.go"}`)},
-			{Type: "tool_use", ToolName: "read_file", Input: []byte(`{"path":"/b.go"}`)},
-			{Type: "tool_use", ToolName: "edit_file", Input: []byte(`{"path":"/c.go"}`)},
-		},
-	}
-	got := estimateTokensStandalone(msg)
-	if got < 18 {
-		t.Errorf("expected at least 18 tokens for 3 tool calls, got %d", got)
 	}
 }
 

@@ -130,29 +130,6 @@ func FormatToolInline(name, detail string) string {
 	return name + " " + detail
 }
 
-func FormatIMStatus(lang ToolLanguage, activity, toolName, toolArg string) string {
-	activity = strings.TrimSpace(activity)
-	toolSummary := strings.TrimSpace(FormatToolInline(toolName, toolArg))
-
-	thinking := localizedThinking(lang)
-	writing := localizedWriting(lang)
-
-	if toolSummary == "" && (activity == thinking || activity == writing) {
-		return ""
-	}
-
-	switch {
-	case toolSummary != "" && (activity == "" || activity == thinking || activity == writing):
-		return LocalizeIMProgress(lang, toolSummary)
-	case activity != "":
-		return LocalizeIMProgress(lang, activity)
-	case toolSummary != "":
-		return LocalizeIMProgress(lang, toolSummary)
-	default:
-		return ""
-	}
-}
-
 func LocalizeIMProgress(lang ToolLanguage, text string) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -198,20 +175,6 @@ func toolPresentationFor(lang ToolLanguage, action, target string) ToolPresentat
 		Detail:      target,
 		Activity:    localizedToolActivity(lang, action, target),
 	}
-}
-
-func localizedThinking(lang ToolLanguage) string {
-	if lang == ToolLangZhCN {
-		return "思考中..."
-	}
-	return "Thinking..."
-}
-
-func localizedWriting(lang ToolLanguage) string {
-	if lang == ToolLangZhCN {
-		return "输出中..."
-	}
-	return "Writing..."
 }
 
 func localizedToolLabel(lang ToolLanguage, action string) string {

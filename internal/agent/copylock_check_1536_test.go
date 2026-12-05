@@ -32,19 +32,3 @@ func f(caches []*Cache) {
 		}
 	}
 }
-
-func Test1536AckProximityNotWholeText(t *testing.T) {
-	s := newContradictionState()
-
-	s.recordContradictionClaims("the root cause is in auth.go", 1)
-
-	s.recordContradictionClaims("On second thought, I was wrong about auth.go being the cause. Separately, after full re-checking I now believe the real bug is in handler.go.", 2)
-	if n := len(s.contradictions); n != 0 {
-		t.Fatalf("acknowledged revision must not pair (got %d contradictions)", n)
-	}
-
-	s.recordContradictionClaims("I still believe the bug is in handler.go", 3)
-	if n := len(s.contradictions); n != 0 {
-		t.Fatalf("restating the corrected claim must not pair against the superseded one (got %d)", n)
-	}
-}

@@ -1,7 +1,6 @@
 package util
 
 import (
-	"sort"
 	"strings"
 	"sync"
 )
@@ -20,17 +19,6 @@ func RegisterSecretEnv(names ...string) {
 		}
 		secretEnvSet[n] = struct{}{}
 	}
-}
-
-func SecretEnvNames() []string {
-	secretEnvMu.RLock()
-	defer secretEnvMu.RUnlock()
-	out := make([]string, 0, len(secretEnvSet))
-	for n := range secretEnvSet {
-		out = append(out, n)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func StripSecretEnv(env []string) []string {
@@ -57,10 +45,4 @@ func StripSecretEnv(env []string) []string {
 		out = append(out, e)
 	}
 	return out
-}
-
-func ResetSecretEnvForTests() {
-	secretEnvMu.Lock()
-	defer secretEnvMu.Unlock()
-	secretEnvSet = map[string]struct{}{}
 }

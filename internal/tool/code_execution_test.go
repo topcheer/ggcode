@@ -211,22 +211,6 @@ func TestCodeExecution_ErrorHandling(t *testing.T) {
 	}
 }
 
-func TestCodeExecution_StdoutTruncation(t *testing.T) {
-	reg := NewRegistry()
-	ce := CodeExecution{Registry: reg}
-
-	code := "var s = \"\";\n" +
-		"for (var i = 0; i < 10000; i++) { s += \"x\" + \"\\n\"; }\n" +
-		"console.log(s);\n"
-
-	result, _ := ce.Execute(context.Background(), json.RawMessage(
-		fmt.Sprintf(`{"code": %q}`, code),
-	))
-	if len(result.Content) > maxStdoutLen+1000 {
-		t.Errorf("output too long: %d bytes (expected ~%d)", len(result.Content), maxStdoutLen)
-	}
-}
-
 func TestCodeExecution_WriteToolsExcluded(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(WriteFile{})
@@ -294,5 +278,21 @@ func TestCodeExecution_RuntimeErrorKeepsPartialOutput(t *testing.T) {
 	}
 	if !strings.Contains(result.Content, "before failure") {
 		t.Errorf("partial output before failure must be kept, got: %s", result.Content)
+	}
+}
+
+func TestCodeExecution_StdoutTruncation(t *testing.T) {
+	reg := NewRegistry()
+	ce := CodeExecution{Registry: reg}
+
+	code := "var s = \"\";\n" +
+		"for (var i = 0; i < 10000; i++) { s += \"x\" + \"\\n\"; }\n" +
+		"console.log(s);\n"
+
+	result, _ := ce.Execute(context.Background(), json.RawMessage(
+		fmt.Sprintf(`{"code": %q}`, code),
+	))
+	if len(result.Content) > maxStdoutLen+1000 {
+		t.Errorf("output too long: %d bytes (expected ~%d)", len(result.Content), maxStdoutLen)
 	}
 }

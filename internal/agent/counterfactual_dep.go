@@ -1,12 +1,8 @@
 package agent
 
 import (
-	"encoding/json"
 	"strings"
 	"sync"
-
-	"github.com/topcheer/ggcode/internal/debug"
-	"github.com/topcheer/ggcode/internal/provider"
 )
 
 type depPair struct {
@@ -185,97 +181,4 @@ func (s *cfDepState) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.warnCount = 0
-}
-
-func (s *cfDepState) recordBatch(toolNames []string, rawArgsList []json.RawMessage, batchID int) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.warnCount >= s.maxWarnings {
-		return ""
-	}
-
-	batch := make([]cfDepAction, 0, len(toolNames))
-	for i, name := range toolNames {
-		var args map[string]interface{}
-		if i < len(rawArgsList) {
-			_ = json.Unmarshal(rawArgsList[i], &args)
-		}
-		batch = append(batch, cfDepAction{tool: name, args: args, batchID: batchID})
-	}
-
-	return s.checkBatchLocked(batch)
-}
-
-func (s *cfDepState) checkBatchLocked(batch []cfDepAction) string {
-	var violations []string
-
-	for i := 0; i < len(batch); i++ {
-		for j := 0; j < len(batch); j++ {
-			if i == j {
-				continue
-			}
-			producer := batch[i]
-			consumer := batch[j]
-			if w := s.matchDepPair(producer, consumer); w != "" {
-				violations = append(violations, w)
-				break
-			}
-		}
-	}
-
-	if len(violations) > 0 {
-		s.warnCount++
-		return formatCFDepWarning(violations)
-	}
-
-	return ""
-}
-
-func (s *cfDepState) matchDepPair(producer, consumer cfDepAction) string {
-	for _, dp := range depPairs {
-		if dp.producer != producer.tool || dp.consumer != consumer.tool {
-			continue
-		}
-		if dp.argMatch == nil {
-
-			return dp.producer + " → " + dp.consumer
-		}
-		if dp.argMatch(producer.args, consumer.args) {
-			return dp.producer + " → " + dp.consumer
-		}
-	}
-	return ""
-}
-
-func formatCFDepWarning(violations []string) string {
-	var b strings.Builder
-	b.WriteString("[Counterfactual Dependency] You emitted dependent tool calls in the same batch. ")
-	b.WriteString("The second call assumes the first has completed, but parallel calls execute concurrently. ")
-	b.WriteString("This is a counterfactual assumption -- if the producer call fails or hasn't finished, ")
-	b.WriteString("the consumer operates on stale or nonexistent state, producing spurious errors.\n\n")
-	b.WriteString("Detected dependency violations (producer → consumer):\n")
-	for _, v := range violations {
-		b.WriteString("  - " + v + "\n")
-	}
-	b.WriteString("\nFix: emit the producer call first, verify its result, then emit the consumer call. ")
-	b.WriteString("If the calls are genuinely independent, ignore this warning.")
-	return b.String()
-}
-
-func (a *Agent) recordToolCallBatch(toolCalls []provider.ToolCallDelta, batchID int) string {
-	if a == nil || a.cfDep == nil {
-		return ""
-	}
-	names := make([]string, len(toolCalls))
-	args := make([]json.RawMessage, len(toolCalls))
-	for i, tc := range toolCalls {
-		names[i] = tc.Name
-		args[i] = tc.Arguments
-	}
-	warn := a.cfDep.recordBatch(names, args, batchID)
-	if warn != "" {
-		debug.Log("agent", "Counterfactual dependency assumption detected in batch %d", batchID)
-	}
-	return warn
 }

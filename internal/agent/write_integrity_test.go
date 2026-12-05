@@ -83,34 +83,6 @@ func TestCheckWriteIntegrity_WhitespaceOnlyContentLoss(t *testing.T) {
 	}
 }
 
-func TestCheckGoSyntax_MultipleErrors(t *testing.T) {
-
-	badGo := "package main\n\nfunc a( {\nfunc b( {\nfunc c( {\n"
-	warnings := checkGoSyntax("multi.go", badGo)
-	if len(warnings) == 0 {
-		t.Fatal("expected syntax errors")
-	}
-
-	if len(warnings) > maxGoSyntaxErrors+1 {
-		t.Errorf("too many warnings: %d (max should be %d+1)", len(warnings), maxGoSyntaxErrors)
-	}
-}
-
-func TestCheckGoSyntax_ValidFile(t *testing.T) {
-	goodGo := `package test
-
-import "fmt"
-
-func main() {
-	fmt.Println("hello")
-}
-`
-	warnings := checkGoSyntax("valid.go", goodGo)
-	if len(warnings) != 0 {
-		t.Errorf("expected no warnings for valid Go, got: %v", warnings)
-	}
-}
-
 func TestCheckWriteIntegrity_ErrorOrder(t *testing.T) {
 	newGo := `package main
 import "net/http"

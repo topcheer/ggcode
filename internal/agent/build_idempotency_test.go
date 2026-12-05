@@ -261,19 +261,6 @@ func TestBuildIdempot_Itoa(t *testing.T) {
 	}
 }
 
-func containsIdempot(s, substr string) bool {
-	return len(s) >= len(substr) && indexOfIdempot(s, substr) >= 0
-}
-
-func indexOfIdempot(s, substr string) int {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return i
-		}
-	}
-	return -1
-}
-
 func TestShellMutatesSourcesCommonWriteSurfaces(t *testing.T) {
 	mutating := []string{
 		"echo 'package main' > main.go",

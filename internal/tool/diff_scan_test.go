@@ -5,60 +5,6 @@ import (
 	"testing"
 )
 
-func TestScanStagedDiffForIssues_EmptyInput(t *testing.T) {
-	issues := ScanStagedDiffForIssues("")
-	if issues != nil {
-		t.Errorf("expected nil for empty input, got %d issues", len(issues))
-	}
-
-	issues = ScanStagedDiffForIssues("   \n  \n")
-	if issues != nil {
-		t.Errorf("expected nil for whitespace-only input, got %d issues", len(issues))
-	}
-}
-
-func TestScanStagedDiffForIssues_DebugStmt(t *testing.T) {
-	diff := `diff --git a/main.go b/main.go
---- a/main.go
-+++ b/main.go
-@@ -10,4 +10,6 @@
- func main() {
-+	fmt.Println("debug value:", x)
- 	doSomething()
-+	fmt.Printf("x=%d\n", x)
- }
-`
-	issues := ScanStagedDiffForIssues(diff)
-	if len(issues) != 2 {
-		t.Fatalf("expected 2 debug-stmt issues, got %d: %+v", len(issues), issues)
-	}
-
-	for _, iss := range issues {
-		if iss.Category != "debug-stmt" {
-			t.Errorf("expected category 'debug-stmt', got %q", iss.Category)
-		}
-		if iss.File != "main.go" {
-			t.Errorf("expected file 'main.go', got %q", iss.File)
-		}
-	}
-}
-
-func TestScanStagedDiffForIssues_DebugStmtJavaScript(t *testing.T) {
-	diff := `diff --git a/app.js b/app.js
---- a/app.js
-+++ b/app.js
-@@ -5,3 +5,5 @@
- function run() {
-+	console.log("starting app")
-+	console.debug("debug info")
- }
-`
-	issues := ScanStagedDiffForIssues(diff)
-	if len(issues) != 2 {
-		t.Fatalf("expected 2 issues, got %d", len(issues))
-	}
-}
-
 func TestScanStagedDiffForIssues_TestFileExcluded(t *testing.T) {
 	diff := `diff --git a/handler_test.go b/handler_test.go
 --- a/handler_test.go
@@ -191,67 +137,6 @@ func TestScanStagedDiffForIssues_RemovedLinesIgnored(t *testing.T) {
 	}
 }
 
-func TestScanStagedDiffForIssues_MultipleFiles(t *testing.T) {
-	diff := `diff --git a/a.go b/a.go
-+++ b/a.go
-@@ -1,1 +1,2 @@
- old
-+	fmt.Println("a")
-diff --git a/b.go b/b.go
-+++ b/b.go
-@@ -1,1 +1,2 @@
- old
-+	fmt.Println("b")
-`
-	issues := ScanStagedDiffForIssues(diff)
-	if len(issues) != 2 {
-		t.Fatalf("expected 2 issues across files, got %d", len(issues))
-	}
-
-	files := map[string]bool{}
-	for _, iss := range issues {
-		files[iss.File] = true
-	}
-	if len(files) != 2 {
-		t.Errorf("expected issues from 2 files, got %d: %v", len(files), files)
-	}
-}
-
-func TestScanStagedDiffForIssues_LineNumbers(t *testing.T) {
-
-	diff := `diff --git a/main.go b/main.go
-+++ b/main.go
-@@ -10,3 +10,5 @@
- line10
-+	fmt.Println("line11")
- line12
-+	fmt.Println("line13")
-`
-	issues := ScanStagedDiffForIssues(diff)
-	if len(issues) != 2 {
-		t.Fatalf("expected 2 issues, got %d", len(issues))
-	}
-
-	if issues[0].Line != 11 {
-		t.Errorf("expected first issue at line 11, got %d", issues[0].Line)
-	}
-	if issues[1].Line != 13 {
-		t.Errorf("expected second issue at line 13, got %d", issues[1].Line)
-	}
-}
-
-func TestScanStagedDiffForIssues_MaxIssuesCap(t *testing.T) {
-	var diff string
-	diff += "diff --git a/big.go b/big.go\n+++ b/big.go\n@@ -1,1 +1,1 @@\n old\n"
-	for i := 0; i < 50; i++ {
-		diff += "+	fmt.Println(\"debug\")\n"
-	}
-	issues := ScanStagedDiffForIssues(diff)
-	if len(issues) > maxDiffScanIssues {
-		t.Errorf("expected at most %d issues, got %d", maxDiffScanIssues, len(issues))
-	}
-}
-
 func TestFormatDiffIssues_NoIssues(t *testing.T) {
 	result := FormatDiffIssues(nil)
 	if result != "" {
@@ -349,22 +234,6 @@ func TestScanStagedDiffForIssues_DiffHeaderSkipped(t *testing.T) {
 	}
 }
 
-func TestScanStagedDiffForIssues_HunkWithoutLineCount(t *testing.T) {
-	diff := `diff --git a/main.go b/main.go
-+++ b/main.go
-@@ -5 +5 @@
- code
-+	fmt.Println("debug")
-`
-	issues := ScanStagedDiffForIssues(diff)
-	if len(issues) != 1 {
-		t.Fatalf("expected 1 issue, got %d", len(issues))
-	}
-	if issues[0].Category != "debug-stmt" {
-		t.Errorf("expected debug-stmt, got %q", issues[0].Category)
-	}
-}
-
 func TestScanStagedDiffForIssues_SecretNotStarvedByTodos(t *testing.T) {
 	var sb strings.Builder
 	sb.WriteString("diff --git a/f.txt b/f.txt\n")
@@ -407,5 +276,136 @@ func TestPythonFileReNoSubstringMatches(t *testing.T) {
 	}
 	if !diffTables().pythonFileRe.MatchString("python/main.py") {
 		t.Error("leading 'python' segment must match")
+	}
+}
+
+func TestScanStagedDiffForIssues_EmptyInput(t *testing.T) {
+	issues := ScanStagedDiffForIssues("")
+	if issues != nil {
+		t.Errorf("expected nil for empty input, got %d issues", len(issues))
+	}
+
+	issues = ScanStagedDiffForIssues("   \n  \n")
+	if issues != nil {
+		t.Errorf("expected nil for whitespace-only input, got %d issues", len(issues))
+	}
+}
+
+func TestScanStagedDiffForIssues_DebugStmt(t *testing.T) {
+	diff := `diff --git a/main.go b/main.go
+--- a/main.go
++++ b/main.go
+@@ -10,4 +10,6 @@
+ func main() {
++	fmt.Println("debug value:", x)
+ 	doSomething()
++	fmt.Printf("x=%d\n", x)
+ }
+`
+	issues := ScanStagedDiffForIssues(diff)
+	if len(issues) != 2 {
+		t.Fatalf("expected 2 debug-stmt issues, got %d: %+v", len(issues), issues)
+	}
+
+	for _, iss := range issues {
+		if iss.Category != "debug-stmt" {
+			t.Errorf("expected category 'debug-stmt', got %q", iss.Category)
+		}
+		if iss.File != "main.go" {
+			t.Errorf("expected file 'main.go', got %q", iss.File)
+		}
+	}
+}
+
+func TestScanStagedDiffForIssues_DebugStmtJavaScript(t *testing.T) {
+	diff := `diff --git a/app.js b/app.js
+--- a/app.js
++++ b/app.js
+@@ -5,3 +5,5 @@
+ function run() {
++	console.log("starting app")
++	console.debug("debug info")
+ }
+`
+	issues := ScanStagedDiffForIssues(diff)
+	if len(issues) != 2 {
+		t.Fatalf("expected 2 issues, got %d", len(issues))
+	}
+}
+
+func TestScanStagedDiffForIssues_MultipleFiles(t *testing.T) {
+	diff := `diff --git a/a.go b/a.go
++++ b/a.go
+@@ -1,1 +1,2 @@
+ old
++	fmt.Println("a")
+diff --git a/b.go b/b.go
++++ b/b.go
+@@ -1,1 +1,2 @@
+ old
++	fmt.Println("b")
+`
+	issues := ScanStagedDiffForIssues(diff)
+	if len(issues) != 2 {
+		t.Fatalf("expected 2 issues across files, got %d", len(issues))
+	}
+
+	files := map[string]bool{}
+	for _, iss := range issues {
+		files[iss.File] = true
+	}
+	if len(files) != 2 {
+		t.Errorf("expected issues from 2 files, got %d: %v", len(files), files)
+	}
+}
+
+func TestScanStagedDiffForIssues_LineNumbers(t *testing.T) {
+
+	diff := `diff --git a/main.go b/main.go
++++ b/main.go
+@@ -10,3 +10,5 @@
+ line10
++	fmt.Println("line11")
+ line12
++	fmt.Println("line13")
+`
+	issues := ScanStagedDiffForIssues(diff)
+	if len(issues) != 2 {
+		t.Fatalf("expected 2 issues, got %d", len(issues))
+	}
+
+	if issues[0].Line != 11 {
+		t.Errorf("expected first issue at line 11, got %d", issues[0].Line)
+	}
+	if issues[1].Line != 13 {
+		t.Errorf("expected second issue at line 13, got %d", issues[1].Line)
+	}
+}
+
+func TestScanStagedDiffForIssues_MaxIssuesCap(t *testing.T) {
+	var diff string
+	diff += "diff --git a/big.go b/big.go\n+++ b/big.go\n@@ -1,1 +1,1 @@\n old\n"
+	for i := 0; i < 50; i++ {
+		diff += "+	fmt.Println(\"debug\")\n"
+	}
+	issues := ScanStagedDiffForIssues(diff)
+	if len(issues) > maxDiffScanIssues {
+		t.Errorf("expected at most %d issues, got %d", maxDiffScanIssues, len(issues))
+	}
+}
+
+func TestScanStagedDiffForIssues_HunkWithoutLineCount(t *testing.T) {
+	diff := `diff --git a/main.go b/main.go
++++ b/main.go
+@@ -5 +5 @@
+ code
++	fmt.Println("debug")
+`
+	issues := ScanStagedDiffForIssues(diff)
+	if len(issues) != 1 {
+		t.Fatalf("expected 1 issue, got %d", len(issues))
+	}
+	if issues[0].Category != "debug-stmt" {
+		t.Errorf("expected debug-stmt, got %q", issues[0].Category)
 	}
 }

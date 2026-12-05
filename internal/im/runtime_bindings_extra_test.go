@@ -20,111 +20,8 @@ func (s *extraSink) Send(_ context.Context, _ ChannelBinding, event OutboundEven
 
 func (s *extraSink) count() int { return len(s.sent) }
 func (s *extraSink) reset()     { s.sent = nil }
-func (s *extraSink) lastText() string {
-	if len(s.sent) == 0 {
-		return ""
-	}
-	return s.sent[len(s.sent)-1].Text
-}
 
 var _ Sink = (*extraSink)(nil)
-
-func TestDeleteBinding(t *testing.T) {
-	store := NewMemoryBindingStore()
-	mgr := NewManager()
-	mgr.SetBindingStore(store)
-
-	binding := ChannelBinding{
-		Workspace: "/test/ws",
-		Adapter:   "qq",
-		ChannelID: "channel-1",
-	}
-	mgr.RegisterSink(&extraSink{nameVal: "qq"})
-	mgr.currentBindings["qq"] = &binding
-	_ = store.Save(binding)
-
-	if err := mgr.DeleteBinding("qq", "/test/ws"); err != nil {
-		t.Fatalf("DeleteBinding: %v", err)
-	}
-	if _, ok := mgr.currentBindings["qq"]; ok {
-		t.Error("binding should be removed from currentBindings")
-	}
-	list, _ := store.List()
-	if len(list) != 0 {
-		t.Errorf("store should be empty, got %d bindings", len(list))
-	}
-
-	mgr2 := NewManager()
-	if err := mgr2.DeleteBinding("qq", "/test/ws"); err == nil {
-		t.Error("expected error with no store")
-	}
-}
-
-func TestUnbindAdapter(t *testing.T) {
-	store := NewMemoryBindingStore()
-	mgr := NewManager()
-	mgr.SetBindingStore(store)
-
-	binding := ChannelBinding{
-		Workspace: "/test/ws",
-		Adapter:   "tg",
-		ChannelID: "ch-1",
-	}
-	mgr.RegisterSink(&extraSink{nameVal: "tg"})
-	mgr.currentBindings["tg"] = &binding
-	_ = store.Save(binding)
-
-	if err := mgr.UnbindAdapter("tg"); err != nil {
-		t.Fatalf("UnbindAdapter: %v", err)
-	}
-	if _, ok := mgr.currentBindings["tg"]; ok {
-		t.Error("binding should be removed")
-	}
-
-	list, _ := store.ListByAdapter("tg")
-	if len(list) != 0 {
-		t.Errorf("store should be empty, got %d", len(list))
-	}
-
-	if err := mgr.UnbindAdapter("nonexistent"); err != nil {
-		t.Errorf("expected idempotent nil for nonexistent adapter, got %v", err)
-	}
-}
-
-func TestClearChannelByAdapter(t *testing.T) {
-	store := NewMemoryBindingStore()
-	mgr := NewManager()
-	mgr.SetBindingStore(store)
-
-	binding := ChannelBinding{
-		Workspace:            "/test/ws",
-		Adapter:              "discord",
-		ChannelID:            "ch-1",
-		ThreadID:             "th-1",
-		LastInboundMessageID: "msg-1",
-	}
-	_ = store.Save(binding)
-	mgr.currentBindings["discord"] = &binding
-
-	if err := mgr.ClearChannelByAdapter("discord"); err != nil {
-		t.Fatalf("ClearChannelByAdapter: %v", err)
-	}
-
-	b := mgr.currentBindings["discord"]
-	if b.ChannelID != "" {
-		t.Error("ChannelID should be cleared")
-	}
-	if b.ThreadID != "" {
-		t.Error("ThreadID should be cleared")
-	}
-	if b.LastInboundMessageID != "" {
-		t.Error("LastInboundMessageID should be cleared")
-	}
-
-	if err := mgr.ClearChannelByAdapter("nonexistent"); err == nil {
-		t.Error("expected error for nonexistent adapter")
-	}
-}
 
 func TestDisableAll(t *testing.T) {
 	mgr := NewManager()
@@ -236,22 +133,6 @@ func TestBindingByAdapter(t *testing.T) {
 	}
 	if b := snap.BindingByAdapter("nonexistent"); b != nil {
 		t.Error("should return nil for nonexistent")
-	}
-}
-
-func TestAllPersistedBindings(t *testing.T) {
-	mgr := NewManager()
-	if bindings := mgr.AllPersistedBindings(); bindings != nil {
-		t.Error("nil store should return nil")
-	}
-
-	store := NewMemoryBindingStore()
-	mgr.SetBindingStore(store)
-	_ = store.Save(ChannelBinding{Workspace: "/ws", Adapter: "qq", ChannelID: "ch1"})
-
-	bindings := mgr.AllPersistedBindings()
-	if len(bindings) != 1 {
-		t.Errorf("expected 1 binding, got %d", len(bindings))
 	}
 }
 

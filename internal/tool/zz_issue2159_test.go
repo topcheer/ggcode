@@ -5,6 +5,24 @@ import (
 	"testing"
 )
 
+func TestExtractAttrMatchDoesNotMatchDataRole(t *testing.T) {
+	wrong := `<div data-role="main">` + strings.Repeat("WRONG ", 40) + `</div>`
+	real := `<div role="main">` + strings.Repeat("REAL ", 40) + `</div>`
+	html := "<body>" + wrong + real + "</body>"
+
+	got := extractAttrMatch(html, "role", "main")
+	if got == "" || !strings.Contains(got, "REAL") || strings.Contains(got, "WRONG") {
+		t.Fatalf("data-role container won: %q", got)
+	}
+}
+
+func zz2159min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func TestExtractFirstTagNestedSameName(t *testing.T) {
 	inner := "<article><p>" + strings.Repeat("comment ", 20) + "</p></article>"
 	main := "<p>MAINBODY " + strings.Repeat("real ", 40) + "</p>"
@@ -22,13 +40,6 @@ func TestExtractFirstTagNestedSameName(t *testing.T) {
 	}
 }
 
-func zz2159min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 func TestExtractByIDDoesNotMatchDataID(t *testing.T) {
 	wrong := `<div data-id="content">` + strings.Repeat("WRONG ", 40) + `</div>`
 	real := `<div id="content">` + strings.Repeat("REAL ", 40) + `</div>`
@@ -40,16 +51,5 @@ func TestExtractByIDDoesNotMatchDataID(t *testing.T) {
 	}
 	if strings.Contains(got, "WRONG") || !strings.Contains(got, "REAL") {
 		t.Fatalf("data-id container won over the real id container: %q...", got[:zz2159min(60, len(got))])
-	}
-}
-
-func TestExtractAttrMatchDoesNotMatchDataRole(t *testing.T) {
-	wrong := `<div data-role="main">` + strings.Repeat("WRONG ", 40) + `</div>`
-	real := `<div role="main">` + strings.Repeat("REAL ", 40) + `</div>`
-	html := "<body>" + wrong + real + "</body>"
-
-	got := extractAttrMatch(html, "role", "main")
-	if got == "" || !strings.Contains(got, "REAL") || strings.Contains(got, "WRONG") {
-		t.Fatalf("data-role container won: %q", got)
 	}
 }

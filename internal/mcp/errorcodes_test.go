@@ -37,21 +37,6 @@ func TestIsMCPReservedErrorCode(t *testing.T) {
 	}
 }
 
-func TestErrorClassificationHelpers(t *testing.T) {
-	if !isUnsupportedProtocolVersionCode(-32022) || !isUnsupportedProtocolVersionCode(-32004) {
-		t.Error("both renumbered -32022 and draft -32004 must be recognized as UnsupportedProtocolVersion")
-	}
-	if isUnsupportedProtocolVersionCode(-32001) {
-		t.Error("-32001 is HeaderMismatch, not UnsupportedProtocolVersion")
-	}
-	if !isResourceNotFoundCode(-32002) || !isResourceNotFoundCode(-32602) {
-		t.Error("both legacy -32002 and new -32602 must be recognized as not-found carriers")
-	}
-	if isResourceNotFoundCode(-32001) {
-		t.Error("-32001 must not classify as not-found")
-	}
-}
-
 func TestDecorateSpecError(t *testing.T) {
 
 	orig := &Error{Code: -32020, Message: "missing Mcp-Method header"}

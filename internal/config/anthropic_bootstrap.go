@@ -2,7 +2,6 @@ package config
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -206,87 +205,4 @@ func normalizeBaseURL(raw string) string {
 	parsed.RawQuery = ""
 	parsed.Fragment = ""
 	return strings.TrimRight(parsed.String(), "/")
-}
-
-func inferBootstrapVendorID(rawURL string) string {
-	host := strings.TrimSpace(rawURL)
-	if parsed, err := url.Parse(rawURL); err == nil && parsed.Hostname() != "" {
-		host = parsed.Hostname()
-	}
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return "anthropic-env"
-	}
-	parts := strings.Split(host, ".")
-	filtered := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		filtered = append(filtered, part)
-	}
-	if len(filtered) == 0 {
-		return "anthropic-env"
-	}
-	if len(filtered) >= 3 && len(filtered[len(filtered)-1]) == 2 && len(filtered[len(filtered)-2]) <= 3 {
-		filtered = filtered[:len(filtered)-1]
-	}
-	candidate := filtered[0]
-	if len(filtered) >= 2 {
-		candidate = filtered[len(filtered)-2]
-	}
-	if len(filtered) >= 3 && isCommonHostPrefix(candidate) {
-		candidate = filtered[len(filtered)-3]
-	}
-	candidate = sanitizeBootstrapVendorID(candidate)
-	if candidate == "" {
-		return "anthropic-env"
-	}
-	return candidate
-}
-
-func inferBootstrapVendorDisplayName(vendorID string) string {
-	if vendorID == "" {
-		return "Anthropic Env"
-	}
-	return strings.ToUpper(vendorID[:1]) + vendorID[1:]
-}
-
-func uniqueBootstrapVendorID(cfg *Config, base string) string {
-	if cfg == nil {
-		return base
-	}
-	id := sanitizeBootstrapVendorID(base)
-	if id == "" {
-		id = "anthropic-env"
-	}
-	if _, exists := cfg.Vendors[id]; !exists {
-		return id
-	}
-	for i := 2; ; i++ {
-		candidate := fmt.Sprintf("%s-%d", id, i)
-		if _, exists := cfg.Vendors[candidate]; !exists {
-			return candidate
-		}
-	}
-}
-
-func sanitizeBootstrapVendorID(value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	if value == "" {
-		return ""
-	}
-	value = bootstrapVendorIDSanitizer.ReplaceAllString(value, "-")
-	value = strings.Trim(value, "-")
-	return value
-}
-
-func isCommonHostPrefix(part string) bool {
-	switch part {
-	case "api", "open", "router", "gateway", "www":
-		return true
-	default:
-		return false
-	}
 }

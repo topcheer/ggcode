@@ -50,26 +50,6 @@ func TestCapStreamingBlockRestoresFenceBalance(t *testing.T) {
 	}
 }
 
-func TestRenderStreamingMarkdownCappedTailStillReusesEarlierBlocks(t *testing.T) {
-
-	base := "first paragraph\n\nsecond paragraph\n\n"
-	cache := streamRenderCache{}
-	_, cache = renderStreamingMarkdown(base+"short tail", 80, &cache)
-
-	long := strings.Repeat("line\n", maxStreamingBlockLines+10)
-	_, next := renderStreamingMarkdown(base+long, 80, &cache)
-
-	reuse := 0
-	fresh := splitMarkdownBlocks(normalizeStreamingMarkdown(base + long))
-	for reuse < len(cache.blocks) && reuse < len(fresh) && cache.blocks[reuse] == fresh[reuse] {
-		reuse++
-	}
-	if reuse < 2 {
-		t.Fatalf("expected first two blocks reused, got %d of %d", reuse, len(fresh))
-	}
-	_ = next
-}
-
 func TestCapStreamingBlockFourBacktickFence(t *testing.T) {
 	var sb strings.Builder
 	sb.WriteString("````go\n")

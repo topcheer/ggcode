@@ -1,13 +1,12 @@
 package tui
 
 import (
-	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-
 	"github.com/topcheer/ggcode/internal/permission"
+	"strings"
 )
 
 // Regression for the user report: while the approval panel (bypass mode
@@ -38,6 +37,40 @@ func awaitApprovalDecision(t *testing.T, ch <-chan permission.Decision) permissi
 	}
 }
 
+func TestApprovalGate_AlwaysAllowRestoresDraft(t *testing.T) {
+	m, _ := newDraftGateModel(t)
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "a"})
+	m = updated.(Model)
+	if m.pendingApproval != nil {
+		t.Fatal("a must resolve the gate")
+	}
+	if got := m.input.Value(); got != draftText {
+		t.Fatalf("draft must be restored after allow-always, got %q", got)
+	}
+}
+
+func TestApprovalGate_ModeSwitchRestoresDraft(t *testing.T) {
+	m, ch := newDraftGateModel(t)
+	m.clearPendingApprovals()
+	if got := m.input.Value(); got != draftText {
+		t.Fatalf("closing the gate without a decision must give the draft back, got %q", got)
+	}
+	if d := awaitApprovalDecision(t, ch); d != permission.Deny {
+		t.Fatalf("closing the gate still denies the pending tool call, got %v", d)
+	}
+}
+
+func TestApprovalGate_RestoreMergesWithTextTypedDuringGate(t *testing.T) {
+	m, _ := newDraftGateModel(t)
+
+	m.input.SetValue("typed during the gate")
+	m.handleApproval(permission.Allow)
+	got := m.input.Value()
+	if got != draftText+"\ntyped during the gate" {
+		t.Fatalf("restore must keep both the draft and the newer text, got %q", got)
+	}
+}
+
 func newDraftGateModel(t *testing.T) (Model, chan permission.Decision) {
 	t.Helper()
 	m := newTestModel()
@@ -50,23 +83,6 @@ func newDraftGateModel(t *testing.T) (Model, chan permission.Decision) {
 		t.Fatal("setup: approval gate did not open")
 	}
 	return m, ch
-}
-
-func TestApprovalGate_StashesComposerDraftOnOpen(t *testing.T) {
-	m, _ := newDraftGateModel(t)
-	if got := m.input.Value(); got != "" {
-		t.Fatalf("composer must be emptied while the gate owns the keyboard, got %q", got)
-	}
-	if len(m.approvalDraftStash) != 1 || m.approvalDraftStash[0] != draftText {
-		t.Fatalf("draft must be stashed verbatim, got %#v", m.approvalDraftStash)
-	}
-	panel := m.renderContextPanel()
-	if !strings.Contains(panel, "Draft set aside") && !strings.Contains(panel, "已暂存") {
-		t.Fatalf("panel must tell the user the draft was set aside:\n%s", panel)
-	}
-	if !strings.Contains(panel, "演示视频") {
-		t.Fatalf("panel must preview the stashed draft:\n%s", panel)
-	}
 }
 
 func TestApprovalGate_EnterConfirmsInsteadOfSendingDraft(t *testing.T) {
@@ -102,37 +118,20 @@ func TestApprovalGate_LetterShortcutsWorkWithStashedDraft(t *testing.T) {
 	}
 }
 
-func TestApprovalGate_AlwaysAllowRestoresDraft(t *testing.T) {
+func TestApprovalGate_StashesComposerDraftOnOpen(t *testing.T) {
 	m, _ := newDraftGateModel(t)
-	updated, _ := m.Update(tea.KeyPressMsg{Text: "a"})
-	m = updated.(Model)
-	if m.pendingApproval != nil {
-		t.Fatal("a must resolve the gate")
+	if got := m.input.Value(); got != "" {
+		t.Fatalf("composer must be emptied while the gate owns the keyboard, got %q", got)
 	}
-	if got := m.input.Value(); got != draftText {
-		t.Fatalf("draft must be restored after allow-always, got %q", got)
+	if len(m.approvalDraftStash) != 1 || m.approvalDraftStash[0] != draftText {
+		t.Fatalf("draft must be stashed verbatim, got %#v", m.approvalDraftStash)
 	}
-}
-
-func TestApprovalGate_ModeSwitchRestoresDraft(t *testing.T) {
-	m, ch := newDraftGateModel(t)
-	m.clearPendingApprovals() // what Shift+Tab / session switch do
-	if got := m.input.Value(); got != draftText {
-		t.Fatalf("closing the gate without a decision must give the draft back, got %q", got)
+	panel := m.renderContextPanel()
+	if !strings.Contains(panel, "Draft set aside") && !strings.Contains(panel, "已暂存") {
+		t.Fatalf("panel must tell the user the draft was set aside:\n%s", panel)
 	}
-	if d := awaitApprovalDecision(t, ch); d != permission.Deny {
-		t.Fatalf("closing the gate still denies the pending tool call, got %v", d)
-	}
-}
-
-func TestApprovalGate_RestoreMergesWithTextTypedDuringGate(t *testing.T) {
-	m, _ := newDraftGateModel(t)
-	// Remote decision (tunnel / browser) while the user has typed during the gate.
-	m.input.SetValue("typed during the gate")
-	m.handleApproval(permission.Allow)
-	got := m.input.Value()
-	if got != draftText+"\ntyped during the gate" {
-		t.Fatalf("restore must keep both the draft and the newer text, got %q", got)
+	if !strings.Contains(panel, "演示视频") {
+		t.Fatalf("panel must preview the stashed draft:\n%s", panel)
 	}
 }
 

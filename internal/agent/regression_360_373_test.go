@@ -5,21 +5,6 @@ import (
 	"time"
 )
 
-func TestSuccessDeclare_NegatedCaveatPlusLeadingHedge_Vetoed(t *testing.T) {
-
-	s := newSuccessDeclareState()
-	s.recordAssistantText("There are no remaining issues, but first we need to run the tests, then we're all done.", 0)
-	s.recordToolCall()
-	s.recordToolCall()
-
-	if msg := s.maybeWarn(3); msg != "" {
-		t.Errorf("negated caveat + trailing hedge should veto declaration, got warning: %s", msg)
-	}
-	if s.declarationIter != -1 {
-		t.Errorf("declaration should not be recorded, got declarationIter=%d", s.declarationIter)
-	}
-}
-
 func TestSuccessDeclare_DoneIdentifierNotDeclaration(t *testing.T) {
 	s := newSuccessDeclareState()
 	s.recordAssistantText("I renamed the helper func done() to finish() and fixed wg.done() missing its defer.", 0)
@@ -61,33 +46,6 @@ func TestComputeAdaptiveTimeout_MinSamplesThenTightens(t *testing.T) {
 
 	if got != adaptiveTimeoutFloor {
 		t.Errorf("after %d samples expected floor %v, got %v", adaptiveMinSamples, adaptiveTimeoutFloor, got)
-	}
-}
-
-func TestAmbiguityWordBoundary_RecentlyNotRecent(t *testing.T) {
-	if ambContainsPhrase("i recently rebased, now fix the failing tests", "recent") {
-		t.Error("'recent' must not match inside 'recently'")
-	}
-	if !ambContainsPhrase("show me the recent changes", "recent") {
-		t.Error("bare 'recent' should still match")
-	}
-}
-
-func TestAmbiguityWordBoundary_CleanupIdentifierNotPhrase(t *testing.T) {
-
-	for _, pat := range ambiguityPatterns {
-		if pat.phrase == "cleanup" {
-			t.Error("bare 'cleanup' should no longer be a pattern entry")
-		}
-	}
-	if !ambContainsPhrase("please clean up the old files", "clean up the") {
-		t.Error("'clean up the' should match")
-	}
-}
-
-func TestAmbiguityWordBoundary_PluralTolerated(t *testing.T) {
-	if !ambContainsPhrase("remove duplicates from the list", "remove duplicate") {
-		t.Error("plural 'duplicates' should match 'remove duplicate' pattern")
 	}
 }
 

@@ -2,12 +2,8 @@ package tui
 
 import (
 	"fmt"
-	"strings"
-	"testing"
-
 	"github.com/topcheer/ggcode/internal/chat"
-	"github.com/topcheer/ggcode/internal/provider"
-	"github.com/topcheer/ggcode/internal/session"
+	"strings"
 )
 
 func buildLongSessionModel(turns int) Model {
@@ -34,98 +30,4 @@ func buildLongSessionModel(turns int) Model {
 		})
 	}
 	return m
-}
-
-func BenchmarkView_LongSession(b *testing.B) {
-	m := buildLongSessionModel(200)
-	m.chatList.ScrollToEnd()
-	b.ResetTimer()
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		v := m.View()
-		_ = v
-	}
-}
-
-func BenchmarkView_LongSessionScrolledUp(b *testing.B) {
-	m := buildLongSessionModel(200)
-	m.chatList.SetSize(m.conversationInnerWidth(), 40)
-	m.chatList.ScrollUp(1500)
-	b.ResetTimer()
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		v := m.View()
-		_ = v
-	}
-}
-
-func BenchmarkView_VeryLongSession(b *testing.B) {
-	m := buildLongSessionModel(1500)
-	m.chatList.ScrollToEnd()
-	b.ResetTimer()
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		v := m.View()
-		_ = v
-	}
-}
-
-func BenchmarkView_LongSessionWithUsageHistory(b *testing.B) {
-	m := buildLongSessionModel(200)
-	m.session = &session.Session{
-		ID:       "bench",
-		Vendor:   "zai",
-		Endpoint: "cn-coding-anthropic",
-		Model:    "glm-5.2",
-	}
-	m.session.TokenUsage = provider.TokenUsage{InputTokens: 1000, OutputTokens: 100}
-	for i := 0; i < 74000; i++ {
-		m.session.UsageHistory = append(m.session.UsageHistory, session.UsageEntry{
-			Vendor:   "zai",
-			Endpoint: "cn-coding-anthropic",
-			Model:    "glm-5.2",
-			Usage:    provider.TokenUsage{InputTokens: 10, OutputTokens: 1},
-		})
-	}
-	m.chatList.ScrollToEnd()
-	b.ResetTimer()
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		v := m.View()
-		_ = v
-	}
-}
-
-func BenchmarkEstimateSessionCost(b *testing.B) {
-	m := newTestModel()
-	m.session = &session.Session{
-		ID:       "bench",
-		Vendor:   "zai",
-		Endpoint: "cn-coding-anthropic",
-		Model:    "glm-5.2",
-	}
-	for i := 0; i < 74000; i++ {
-		m.session.UsageHistory = append(m.session.UsageHistory, session.UsageEntry{
-			Vendor:   "zai",
-			Endpoint: "cn-coding-anthropic",
-			Model:    "glm-5.2",
-			Usage:    provider.TokenUsage{InputTokens: 10, OutputTokens: 1},
-		})
-	}
-	b.ResetTimer()
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		_ = m.estimateSessionCost()
-	}
-}
-
-func BenchmarkChatListRender_LongSession(b *testing.B) {
-	m := buildLongSessionModel(200)
-	m.chatList.SetSize(120, 40)
-	m.chatList.ScrollToEnd()
-	b.ResetTimer()
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		_ = m.chatList.Render()
-	}
 }

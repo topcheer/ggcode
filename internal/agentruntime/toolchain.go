@@ -89,12 +89,6 @@ func runVersionCmd(binary string, args []string) string {
 	return result
 }
 
-func resetToolchainCache() {
-	toolchainCacheMu.Lock()
-	toolchainCache = make(map[string]string)
-	toolchainCacheMu.Unlock()
-}
-
 func detectToolchain(workingDir string) []string {
 	if workingDir == "" {
 		return nil

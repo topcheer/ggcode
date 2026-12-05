@@ -36,10 +36,3 @@ func Detect(workingDir string) VCS {
 	}
 	return nil
 }
-
-func DetectOrGit(workingDir string) VCS {
-	if v := Detect(workingDir); v != nil {
-		return v
-	}
-	return Git{}
-}

@@ -10,62 +10,6 @@ import (
 	"github.com/topcheer/ggcode/internal/checkpoint"
 )
 
-func TestAtomicWriteFileCreatesCheckpoint(t *testing.T) {
-	dir := t.TempDir()
-	fp := filepath.Join(dir, "test.txt")
-
-	os.WriteFile(fp, []byte("original"), 0644)
-
-	mgr := checkpoint.NewManager(50)
-	SetPreWriteHook(CheckpointSaver(mgr))
-
-	err := atomicWriteFile(fp, []byte("modified"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	data, _ := os.ReadFile(fp)
-	if string(data) != "modified" {
-		t.Errorf("file content = %q, want %q", string(data), "modified")
-	}
-
-	cps := mgr.List()
-	if len(cps) != 1 {
-		t.Fatalf("expected 1 checkpoint, got %d", len(cps))
-	}
-	if cps[0].OldContent != "original" {
-		t.Errorf("old content = %q", cps[0].OldContent)
-	}
-	if cps[0].NewContent != "modified" {
-		t.Errorf("new content = %q", cps[0].NewContent)
-	}
-	if cps[0].FilePath != fp {
-		t.Errorf("file path = %q", cps[0].FilePath)
-	}
-
-	SetPreWriteHook(nil)
-}
-
-func TestAtomicWriteFileNoCheckpointForNewFile(t *testing.T) {
-	dir := t.TempDir()
-	fp := filepath.Join(dir, "new.txt")
-
-	mgr := checkpoint.NewManager(50)
-	SetPreWriteHook(CheckpointSaver(mgr))
-
-	err := atomicWriteFile(fp, []byte("content"), 0644)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cps := mgr.List()
-	if len(cps) != 0 {
-		t.Errorf("expected 0 checkpoints for new file, got %d", len(cps))
-	}
-
-	SetPreWriteHook(nil)
-}
-
 func TestAtomicWriteFileNoHook(t *testing.T) {
 	dir := t.TempDir()
 	fp := filepath.Join(dir, "test.txt")
@@ -159,4 +103,60 @@ func TestPreWriteHookAllowsOnNilError(t *testing.T) {
 	if string(data) != "new" {
 		t.Errorf("file = %q, want %q", string(data), "new")
 	}
+}
+
+func TestAtomicWriteFileCreatesCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "test.txt")
+
+	os.WriteFile(fp, []byte("original"), 0644)
+
+	mgr := checkpoint.NewManager(50)
+	SetPreWriteHook(CheckpointSaver(mgr))
+
+	err := atomicWriteFile(fp, []byte("modified"), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	data, _ := os.ReadFile(fp)
+	if string(data) != "modified" {
+		t.Errorf("file content = %q, want %q", string(data), "modified")
+	}
+
+	cps := mgr.List()
+	if len(cps) != 1 {
+		t.Fatalf("expected 1 checkpoint, got %d", len(cps))
+	}
+	if cps[0].OldContent != "original" {
+		t.Errorf("old content = %q", cps[0].OldContent)
+	}
+	if cps[0].NewContent != "modified" {
+		t.Errorf("new content = %q", cps[0].NewContent)
+	}
+	if cps[0].FilePath != fp {
+		t.Errorf("file path = %q", cps[0].FilePath)
+	}
+
+	SetPreWriteHook(nil)
+}
+
+func TestAtomicWriteFileNoCheckpointForNewFile(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "new.txt")
+
+	mgr := checkpoint.NewManager(50)
+	SetPreWriteHook(CheckpointSaver(mgr))
+
+	err := atomicWriteFile(fp, []byte("content"), 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cps := mgr.List()
+	if len(cps) != 0 {
+		t.Errorf("expected 0 checkpoints for new file, got %d", len(cps))
+	}
+
+	SetPreWriteHook(nil)
 }

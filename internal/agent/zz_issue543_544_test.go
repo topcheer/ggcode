@@ -70,18 +70,3 @@ func TestIssue543RecordSessionTokenUsageThresholds(t *testing.T) {
 		t.Fatalf("no budget: want silent non-stop, got msg=%q stop=%v", msg, stop)
 	}
 }
-
-func TestIssue544SpecGamingGrepForSkipMarkerNotFlagged(t *testing.T) {
-	ag := NewAgent(nil, nil, "sys", 5)
-	defer ag.Close()
-
-	stats := newRunStats("fix the login bug")
-	stats.CommandsRun = []string{
-		`grep -rn "t.Skip(" ./internal/`,
-		"rg '@pytest.mark.skip' tests/",
-		`git grep "xit(" -- src/`,
-	}
-	if msg := ag.checkSpecGaming(stats, "fix the login bug"); msg != "" {
-		t.Fatalf("investigative grep for skip markers must not be flagged, got: %s", msg)
-	}
-}

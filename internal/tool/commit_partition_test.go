@@ -5,6 +5,86 @@ import (
 	"testing"
 )
 
+func TestTestToSourceBase(t *testing.T) {
+	cases := []struct {
+		testBase string
+		want     string
+	}{
+		{"handler_test.go", "handler.go"},
+		{"auth.test.ts", "auth.ts"},
+		{"auth.spec.js", "auth.js"},
+		{"test_user.py", "user.py"},
+		{"user_test.py", "user.py"},
+		{"user_spec.rb", "user.rb"},
+		{"math_test.rs", "math.rs"},
+		{"notatest.go", ""},
+		{"random.txt", ""},
+		{"config.yaml", ""},
+	}
+	for _, tc := range cases {
+		got := testToSourceBase(tc.testBase)
+		if got != tc.want {
+			t.Errorf("testToSourceBase(%q) = %q, want %q", tc.testBase, got, tc.want)
+		}
+	}
+}
+
+func TestFormatCommitPartition_Empty(t *testing.T) {
+	if s := FormatCommitPartition(nil); s != "" {
+		t.Errorf("expected empty string for nil groups, got %q", s)
+	}
+}
+
+func TestFormatCommitPartition_Format(t *testing.T) {
+	diff := `diff --git a/handler.go b/handler.go
+--- a/handler.go
++++ b/handler.go
+@@ -1,1 +1,3 @@
+ code
++feat1
++feat2
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,1 +1,2 @@
+ docs
++new docs
+`
+	groups := SuggestCommitPartition(diff)
+	s := FormatCommitPartition(groups)
+	if !strings.Contains(s, "[Commit partition]") {
+		t.Errorf("expected header, got: %s", s)
+	}
+	if !strings.Contains(s, "2 focused commits") {
+		t.Errorf("expected mention of 2 commits: %s", s)
+	}
+	if !strings.Contains(s, "handler.go") {
+		t.Errorf("expected handler.go in output: %s", s)
+	}
+	if !strings.Contains(s, "README.md") {
+		t.Errorf("expected README.md in output: %s", s)
+	}
+	if !strings.Contains(s, "git_add") {
+		t.Errorf("expected git_add instruction: %s", s)
+	}
+}
+
+func TestSuggestCommitPartition_LargeGroupTruncation(t *testing.T) {
+	var diff string
+	for i := 0; i < 7; i++ {
+		diff += "diff --git a/pkg/file" + string(rune('a'+i)) + ".go b/pkg/file" + string(rune('a'+i)) + ".go\n"
+		diff += "+++ b/pkg/file" + string(rune('a'+i)) + ".go\n"
+		diff += "@@ -1,1 +1,2 @@\n old\n+change\n"
+	}
+	diff += "diff --git a/README.md b/README.md\n+++ b/README.md\n@@ -1,1 +1,2 @@\n old\n+change\n"
+
+	groups := SuggestCommitPartition(diff)
+	s := FormatCommitPartition(groups)
+	if !strings.Contains(s, "... and 2 more") {
+		t.Errorf("expected truncation indicator for >5 files in group: %s", s)
+	}
+}
+
 func TestParseFileChanges_Basic(t *testing.T) {
 	diff := `diff --git a/internal/agent/loop.go b/internal/agent/loop.go
 --- a/internal/agent/loop.go
@@ -49,30 +129,6 @@ func TestParseFileChanges_Empty(t *testing.T) {
 	files := parseFileChanges("")
 	if len(files) != 0 {
 		t.Errorf("expected 0 files for empty diff, got %d", len(files))
-	}
-}
-
-func TestTestToSourceBase(t *testing.T) {
-	cases := []struct {
-		testBase string
-		want     string
-	}{
-		{"handler_test.go", "handler.go"},
-		{"auth.test.ts", "auth.ts"},
-		{"auth.spec.js", "auth.js"},
-		{"test_user.py", "user.py"},
-		{"user_test.py", "user.py"},
-		{"user_spec.rb", "user.rb"},
-		{"math_test.rs", "math.rs"},
-		{"notatest.go", ""},
-		{"random.txt", ""},
-		{"config.yaml", ""},
-	}
-	for _, tc := range cases {
-		got := testToSourceBase(tc.testBase)
-		if got != tc.want {
-			t.Errorf("testToSourceBase(%q) = %q, want %q", tc.testBase, got, tc.want)
-		}
 	}
 }
 
@@ -224,62 +280,6 @@ func TestSuggestCommitPartition_SortedBySize(t *testing.T) {
 	if groups[0].TotalLines() < groups[1].TotalLines() {
 		t.Errorf("expected groups sorted by size descending: %d before %d",
 			groups[0].TotalLines(), groups[1].TotalLines())
-	}
-}
-
-func TestFormatCommitPartition_Empty(t *testing.T) {
-	if s := FormatCommitPartition(nil); s != "" {
-		t.Errorf("expected empty string for nil groups, got %q", s)
-	}
-}
-
-func TestFormatCommitPartition_Format(t *testing.T) {
-	diff := `diff --git a/handler.go b/handler.go
---- a/handler.go
-+++ b/handler.go
-@@ -1,1 +1,3 @@
- code
-+feat1
-+feat2
-diff --git a/README.md b/README.md
---- a/README.md
-+++ b/README.md
-@@ -1,1 +1,2 @@
- docs
-+new docs
-`
-	groups := SuggestCommitPartition(diff)
-	s := FormatCommitPartition(groups)
-	if !strings.Contains(s, "[Commit partition]") {
-		t.Errorf("expected header, got: %s", s)
-	}
-	if !strings.Contains(s, "2 focused commits") {
-		t.Errorf("expected mention of 2 commits: %s", s)
-	}
-	if !strings.Contains(s, "handler.go") {
-		t.Errorf("expected handler.go in output: %s", s)
-	}
-	if !strings.Contains(s, "README.md") {
-		t.Errorf("expected README.md in output: %s", s)
-	}
-	if !strings.Contains(s, "git_add") {
-		t.Errorf("expected git_add instruction: %s", s)
-	}
-}
-
-func TestSuggestCommitPartition_LargeGroupTruncation(t *testing.T) {
-	var diff string
-	for i := 0; i < 7; i++ {
-		diff += "diff --git a/pkg/file" + string(rune('a'+i)) + ".go b/pkg/file" + string(rune('a'+i)) + ".go\n"
-		diff += "+++ b/pkg/file" + string(rune('a'+i)) + ".go\n"
-		diff += "@@ -1,1 +1,2 @@\n old\n+change\n"
-	}
-	diff += "diff --git a/README.md b/README.md\n+++ b/README.md\n@@ -1,1 +1,2 @@\n old\n+change\n"
-
-	groups := SuggestCommitPartition(diff)
-	s := FormatCommitPartition(groups)
-	if !strings.Contains(s, "... and 2 more") {
-		t.Errorf("expected truncation indicator for >5 files in group: %s", s)
 	}
 }
 

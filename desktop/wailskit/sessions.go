@@ -152,14 +152,6 @@ func GetChatBridge() *ChatBridge {
 	return activeChatBridge
 }
 
-func LoadSession(id string) error {
-	bridge := GetChatBridge()
-	if bridge == nil {
-		return fmt.Errorf("no active chat bridge")
-	}
-	return bridge.LoadSession(id)
-}
-
 type SessionMessage struct {
 	ID          string `json:"id,omitempty"`
 	TurnID      string `json:"turn_id,omitempty"`
@@ -310,14 +302,6 @@ func buildSessionHistoryFromMessages(msgs []provider.Message) []SessionMessage {
 		}
 	}
 	return result
-}
-
-func GetSessionHistory() ([]SessionMessage, error) {
-	chat := GetChatBridge()
-	if chat == nil {
-		return nil, nil
-	}
-	return chat.CurrentSessionHistory(), nil
 }
 
 func ExportSessionToMarkdown(sessionID string) (string, error) {

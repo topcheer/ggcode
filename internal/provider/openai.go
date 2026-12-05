@@ -15,10 +15,11 @@ import (
 
 	openai "github.com/sashabaranov/go-openai"
 
+	"sync/atomic"
+
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/util"
-	"sync/atomic"
 )
 
 const (
@@ -309,11 +310,6 @@ func (t *headerInjectingTransport) snapshotHeaders() http.Header {
 		cp[k] = append([]string(nil), vs...)
 	}
 	return cp
-}
-
-func NewOpenAIProvider(apiKey string, model string, maxTokens int) *OpenAIProvider {
-	config := openai.DefaultConfig(apiKey)
-	return NewOpenAIProviderWithConfig(config, apiKey, model, maxTokens, "openai")
 }
 
 func NewOpenAIProviderWithBaseURL(apiKey string, model string, maxTokens int, baseURL string) *OpenAIProvider {

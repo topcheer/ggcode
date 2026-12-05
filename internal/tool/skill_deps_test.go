@@ -7,34 +7,6 @@ import (
 	"github.com/topcheer/ggcode/internal/commands"
 )
 
-func TestCheckRequiredTools_AllPresent(t *testing.T) {
-
-	missing := checkRequiredTools([]string{"go", "git"})
-	if len(missing) != 0 {
-		t.Errorf("expected no missing tools, got %v", missing)
-	}
-}
-
-func TestCheckRequiredTools_SomeMissing(t *testing.T) {
-	missing := checkRequiredTools([]string{"go", "this-tool-does-not-exist-xyz123", "another-fake-abc999"})
-	if len(missing) != 2 {
-		t.Fatalf("expected 2 missing tools, got %d: %v", len(missing), missing)
-	}
-
-	for _, m := range missing {
-		if m == "go" {
-			t.Errorf("go should not be in missing list")
-		}
-	}
-}
-
-func TestCheckRequiredTools_EmptyAndWhitespace(t *testing.T) {
-	missing := checkRequiredTools([]string{"", "  ", "go"})
-	if len(missing) != 0 {
-		t.Errorf("expected no missing for empty/ws/go, got %v", missing)
-	}
-}
-
 func TestBuildDependencyHint_NoDeps(t *testing.T) {
 	cmd := &commands.Command{Name: "simple"}
 	hint := buildDependencyHint(cmd, stubSkillLookup{})
@@ -105,5 +77,33 @@ func TestBuildDependencyHint_NilCmd(t *testing.T) {
 	hint := buildDependencyHint(nil, stubSkillLookup{})
 	if hint != "" {
 		t.Errorf("expected empty hint for nil cmd, got %q", hint)
+	}
+}
+
+func TestCheckRequiredTools_AllPresent(t *testing.T) {
+
+	missing := checkRequiredTools([]string{"go", "git"})
+	if len(missing) != 0 {
+		t.Errorf("expected no missing tools, got %v", missing)
+	}
+}
+
+func TestCheckRequiredTools_SomeMissing(t *testing.T) {
+	missing := checkRequiredTools([]string{"go", "this-tool-does-not-exist-xyz123", "another-fake-abc999"})
+	if len(missing) != 2 {
+		t.Fatalf("expected 2 missing tools, got %d: %v", len(missing), missing)
+	}
+
+	for _, m := range missing {
+		if m == "go" {
+			t.Errorf("go should not be in missing list")
+		}
+	}
+}
+
+func TestCheckRequiredTools_EmptyAndWhitespace(t *testing.T) {
+	missing := checkRequiredTools([]string{"", "  ", "go"})
+	if len(missing) != 0 {
+		t.Errorf("expected no missing for empty/ws/go, got %v", missing)
 	}
 }

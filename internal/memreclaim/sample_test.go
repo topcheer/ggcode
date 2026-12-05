@@ -69,38 +69,7 @@ func liveHeapPayload() [][]byte {
 	return payload
 }
 
-// heapTopSites must aggregate real profile blocks into ranked sites with
-// non-zero bytes and a symbolized site name.
-func TestHeapTopSitesReal(t *testing.T) {
-	// allocate distinctively so the site shows up
-	payload := liveHeapPayload()
-	runtime.GC()
-	sites := heapTopSites(10)
-	runtime.KeepAlive(payload)
-	if len(sites) == 0 {
-		t.Fatal("no sites aggregated from live heap profile")
-	}
-	if len(sites) > 10 {
-		t.Fatalf("top-N not honored: %d sites", len(sites))
-	}
-	var total uint64
-	for _, s := range sites {
-		if s.Bytes == 0 || s.Site == "" {
-			t.Fatalf("bad site entry: %+v", s)
-		}
-		total += s.Bytes
-	}
-	if total == 0 {
-		t.Fatal("aggregated zero bytes")
-	}
-	// descending order
-	for i := 1; i < len(sites); i++ {
-		if sites[i].Bytes > sites[i-1].Bytes {
-			t.Fatalf("sites not sorted desc: %d > %d at %d", sites[i].Bytes, sites[i-1].Bytes, i)
-		}
-	}
-	_ = payload // keep alive
-}
+// keep alive
 
 func TestTopSitesLimitEnv(t *testing.T) {
 	if got := topSitesLimit(); got != 10 {

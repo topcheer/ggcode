@@ -191,23 +191,6 @@ func TestOpenEditor_NoEditorDetected(t *testing.T) {
 	_ = detectEditor()
 }
 
-func TestOpenEditor_IdeLaunchers(t *testing.T) {
-	launchers := ideLaunchers()
-	if len(launchers) == 0 {
-		t.Error("expected non-empty IDE launcher list")
-	}
-
-	found := false
-	for _, l := range launchers {
-		if l == "code" {
-			found = true
-		}
-	}
-	if !found {
-		t.Error("expected 'code' in IDE launcher list")
-	}
-}
-
 func TestOpenEditor_LaunchAndVerify(t *testing.T) {
 
 	tmpDir := t.TempDir()
@@ -242,5 +225,22 @@ func TestOpenEditor_LaunchAndVerify(t *testing.T) {
 	}
 	if strings.TrimSpace(string(data)) != "launched" {
 		t.Errorf("expected 'launched', got %q", string(data))
+	}
+}
+
+func TestOpenEditor_IdeLaunchers(t *testing.T) {
+	launchers := ideLaunchers()
+	if len(launchers) == 0 {
+		t.Error("expected non-empty IDE launcher list")
+	}
+
+	found := false
+	for _, l := range launchers {
+		if l == "code" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected 'code' in IDE launcher list")
 	}
 }

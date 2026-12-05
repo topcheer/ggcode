@@ -20,7 +20,6 @@ import (
 // instance starts with an empty teammate_list and nothing in its prompt
 // points at the on-disk teams, so the feature is effectively invisible
 // until someone already knows the tool name.
-
 // PersistedTeamInfo is a prompt-facing summary of one persisted team.
 type PersistedTeamInfo struct {
 	TeamID     string
@@ -75,19 +74,10 @@ func DescribeVisibleTeams(sessionID string) []PersistedTeamDetail {
 	// #5860 rewrite: session namespace on disk - the visible set is simply
 	// everything under swarm/teams/<sessionID>/.
 	if sessionID == "" {
-		return nil
+		return nil // no teams dir yet — nothing to surface
 	}
 	root := util.ConfigDir()
 	return describePersistedTeamsUnder(filepath.Join(root, "swarm", "teams", sessionID))
-}
-
-func summarizePersistedTeamsUnder(root string) []PersistedTeamInfo {
-	details := describePersistedTeamsUnder(root)
-	infos := make([]PersistedTeamInfo, 0, len(details))
-	for _, d := range details {
-		infos = append(infos, d.PersistedTeamInfo)
-	}
-	return infos
 }
 
 // describePersistedTeamsUnder scans <root>/swarm/teams (test entry for
@@ -96,7 +86,7 @@ func describePersistedTeamsUnder(root string) []PersistedTeamDetail {
 	teamsDir := filepath.Join(root, "swarm", "teams")
 	entries, err := os.ReadDir(teamsDir)
 	if err != nil {
-		return nil // no teams dir yet — nothing to surface
+		return nil
 	}
 	var infos []PersistedTeamDetail
 	for _, e := range entries {

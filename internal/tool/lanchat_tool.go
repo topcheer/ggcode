@@ -89,13 +89,6 @@ func (r *agentRateLimiter) checkDMBlock(sender, recipient string, cooldown time.
 	return dmBlock{dimension: "", remaining: 0}
 }
 
-func (r *agentRateLimiter) checkDM(sender, recipient string, cooldown time.Duration) string {
-	if b := r.checkDMBlock(sender, recipient, cooldown); b.dimension != "" {
-		return b.message()
-	}
-	return ""
-}
-
 func (r *agentRateLimiter) recordDM(sender, recipient string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -254,7 +247,7 @@ func (t *LanChatTool) displayName(nodeID string) string {
 			if p.HumanNick != "" {
 				return p.HumanNick
 			}
-			break
+			break // one note per ambiguous line
 		}
 	}
 
@@ -646,11 +639,6 @@ func (t LanChatTool) bestHolder(idSet map[string]bool) string {
 	return best
 }
 
-func (t LanChatTool) resolveRecipients(ids []string) ([]string, []string) {
-	resolved, ambiguous, _ := t.resolveRecipientsFull(ids)
-	return resolved, ambiguous
-}
-
 func (t LanChatTool) resolveRecipientsFull(ids []string) ([]string, []string, []string) {
 	participants := t.Hub.Participants()
 
@@ -918,7 +906,7 @@ func (t LanChatTool) dupNickHoldersNote(ambiguous []string) string {
 			}
 			sort.Slice(ids, func(i, j int) bool { return seenLast[ids[i]] > seenLast[ids[j]] })
 			out = append(out, fmt.Sprintf("nick %q fresh holders (newest first): %s", nick, strings.Join(ids, ", ")))
-			break // one note per ambiguous line
+			break
 		}
 	}
 	return strings.Join(out, "\n")
@@ -1269,6 +1257,7 @@ func (t LanChatTool) doReceipt(messageID string) Result {
 
 	recipients := t.Hub.DeliveryReceipts(messageID)
 	if len(recipients) == 0 {
+
 		// Fall back to the legacy single-receipt surface so ids recorded
 		// before this feature (or approval receipts from older peers) still
 		// answer.

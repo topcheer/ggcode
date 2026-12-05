@@ -2,8 +2,6 @@ package safego
 
 import (
 	"errors"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -33,51 +31,6 @@ func TestRecoverDefer(t *testing.T) {
 		defer Recover("inline")
 		panic("inline boom")
 	}()
-}
-
-func TestPanicHookFires(t *testing.T) {
-	var calls atomic.Int32
-	var (
-		mu       sync.Mutex
-		gotName  string
-		gotValue any
-	)
-	done := make(chan struct{})
-	old := GetPanicHook()
-	SetPanicHook(func(name string, recovered any, stack []byte) {
-		calls.Add(1)
-		mu.Lock()
-		gotName = name
-		gotValue = recovered
-		mu.Unlock()
-		close(done)
-	})
-	defer SetPanicHook(old)
-	Run("hook-test", func() { panic("hooked") })
-
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("PanicHook never called")
-	}
-	if calls.Load() != 1 {
-		t.Fatalf("hook calls = %d, want 1", calls.Load())
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if gotName != "hook-test" {
-		t.Fatalf("hook name = %q, want %q", gotName, "hook-test")
-	}
-	if gotValue != "hooked" {
-		t.Fatalf("hook recovered = %v, want %q", gotValue, "hooked")
-	}
-}
-
-func TestPanicHookPanicSwallowed(t *testing.T) {
-	old := GetPanicHook()
-	SetPanicHook(func(name string, recovered any, stack []byte) { panic("hook boom") })
-	defer SetPanicHook(old)
-	Run("hook-panic-test", func() { panic("inner") })
 }
 
 func TestRunNoPanic(t *testing.T) {

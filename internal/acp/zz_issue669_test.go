@@ -1,47 +1,10 @@
 package acp
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/topcheer/ggcode/internal/debug"
 )
-
-func TestIssue669DeliverResponseLogsStringID(t *testing.T) {
-	debug.EnableForTest(t)
-	defer debug.Close()
-
-	tr := NewTransport(strings.NewReader(""), &strings.Builder{})
-
-	id := tr.nextID.Add(1)
-	registerPendingForTest(t, tr, id)
-
-	resp := &JSONRPCResponse{ID: json.Number("123")}
-	tr.DeliverResponse(resp)
-
-	dropped := &JSONRPCResponse{ID: "abc-123"}
-	tr.DeliverResponse(dropped)
-
-	entries := debug.RingHistory(2000, "acp")
-	found := false
-	for _, e := range entries {
-		if strings.Contains(e.Message, "non-numeric id") && strings.Contains(e.Message, "abc-123") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("DeliverResponse should log the dropped non-numeric id response; entries: %+v", entries)
-	}
-}
-
-func registerPendingForTest(t *testing.T, tr *Transport, id int64) {
-	t.Helper()
-	tr.pendingMu.Lock()
-	tr.pending[id] = make(chan *JSONRPCResponse, 1)
-	tr.pendingMu.Unlock()
-}
 
 func TestIssue669DeliverResponseNumericStillWorks(t *testing.T) {
 	tr := NewTransport(strings.NewReader(""), &strings.Builder{})

@@ -4,8 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/topcheer/ggcode/internal/config"
-	"github.com/topcheer/ggcode/internal/debug"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,6 +12,9 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/debug"
 )
 
 type ExperienceStore struct {
@@ -73,8 +74,6 @@ func NewProjectExperienceStore(workingDir string) *ExperienceStore {
 	}
 	return NewExperienceStore(filepath.Join(workingDir, ".ggcode", "memory", "experience"))
 }
-
-func (es *ExperienceStore) Dir() string { return es.dir }
 
 func (es *ExperienceStore) Record(task, approach, outcome string, files []string) (id string, updated bool, err error) {
 	if es == nil || es.dir == "" {
@@ -292,38 +291,10 @@ func (es *ExperienceStore) FormatIndexTracked(query string, max int) (string, []
 	return formatScoredExperiences(scored), ids
 }
 
-func (es *ExperienceStore) FormatIndexExcluding(query string, max int, excludeIDs map[string]bool) string {
-	scored, err := es.RetrieveExcluding(query, max, excludeIDs)
-	if err != nil || len(scored) == 0 {
-		return ""
-	}
-	return formatScoredExperiences(scored)
-}
-
 // FormatIndexPointerTruncated is the P1 prompt-slimming variant (#5446): one
 // line per case instead of the 3-line body (Task/Files/Approach), plus a
 // recall pointer. Full detail stays retrievable via the recall_experience
 // tool - the injection only seeds discovery.
-func (es *ExperienceStore) FormatIndexPointerTruncated(query string, max int) (string, []string) {
-	scored, err := es.Retrieve(query, max)
-	if err != nil || len(scored) == 0 {
-		return "", nil
-	}
-	ids := make([]string, 0, len(scored))
-	var b strings.Builder
-	b.WriteString("Past experience with similar tasks exists (case-based memory). One-line index only - for a case that looks like the current task, call the recall_experience tool with its keywords BEFORE re-deriving an approach:\n")
-	for _, s := range scored {
-		if s.Via != "" {
-			continue
-		}
-		ids = append(ids, s.ID)
-		b.WriteString(fmt.Sprintf("- [%s] %s\n", s.Outcome, oneLine(s.Task, 80)))
-	}
-	if len(ids) == 0 {
-		return "", nil
-	}
-	return b.String(), ids
-}
 
 func formatScoredExperiences(scored []ScoredExperience) string {
 	var b strings.Builder

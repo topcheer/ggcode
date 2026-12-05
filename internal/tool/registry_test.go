@@ -15,67 +15,12 @@ func registerTestTools(t *testing.T) *Registry {
 	return r
 }
 
-func TestToolRegistry_Tools(t *testing.T) {
-	r := registerTestTools(t)
-	names := r.ToolNames()
-	if len(names) == 0 {
-		t.Error("expected at least one tool")
-	}
-}
-
 func TestToolRegistry_ToolNames(t *testing.T) {
 	r := registerTestTools(t)
 	for _, name := range r.ToolNames() {
 		if name == "" {
 			t.Error("expected non-empty tool name")
 		}
-	}
-}
-
-func TestToolRegistry_ToDefinitions(t *testing.T) {
-	r := registerTestTools(t)
-	defs := r.ToDefinitions()
-	if len(defs) == 0 {
-		t.Error("expected at least one definition")
-	}
-	for _, def := range defs {
-		if def.Name == "" {
-			t.Error("expected non-empty name in definition")
-		}
-	}
-}
-
-func TestToolRegistry_ListDeterministicOrder(t *testing.T) {
-	r := registerTestTools(t)
-	first := r.ToDefinitions()
-	if len(first) < 2 {
-		t.Skipf("need multiple tools to test ordering, got %d", len(first))
-	}
-	for i := 0; i < 20; i++ {
-		again := r.ToDefinitions()
-		if len(again) != len(first) {
-			t.Fatalf("iteration %d: definition count changed: %d vs %d", i, len(again), len(first))
-		}
-		for j := range first {
-			if again[j].Name != first[j].Name {
-				t.Fatalf("iteration %d: order changed at position %d: %q vs %q (prompt-cache prefix instability)", i, j, first[j].Name, again[j].Name)
-			}
-		}
-	}
-	for i := 1; i < len(first); i++ {
-		if first[i-1].Name >= first[i].Name {
-			t.Fatalf("definitions not sorted by name at position %d: %q >= %q", i, first[i-1].Name, first[i].Name)
-		}
-	}
-}
-
-func TestToolRegistry_Unregister(t *testing.T) {
-	r := registerTestTools(t)
-	before := len(r.ToolNames())
-	r.Unregister("read_file")
-	after := len(r.ToolNames())
-	if after >= before {
-		t.Error("expected fewer tools after unregister")
 	}
 }
 
@@ -124,5 +69,60 @@ func TestCheckRequired(t *testing.T) {
 
 	if msg := CheckRequired(); msg != "" {
 		t.Errorf("expected empty message for no fields, got %q", msg)
+	}
+}
+
+func TestToolRegistry_Tools(t *testing.T) {
+	r := registerTestTools(t)
+	names := r.ToolNames()
+	if len(names) == 0 {
+		t.Error("expected at least one tool")
+	}
+}
+
+func TestToolRegistry_ToDefinitions(t *testing.T) {
+	r := registerTestTools(t)
+	defs := r.ToDefinitions()
+	if len(defs) == 0 {
+		t.Error("expected at least one definition")
+	}
+	for _, def := range defs {
+		if def.Name == "" {
+			t.Error("expected non-empty name in definition")
+		}
+	}
+}
+
+func TestToolRegistry_ListDeterministicOrder(t *testing.T) {
+	r := registerTestTools(t)
+	first := r.ToDefinitions()
+	if len(first) < 2 {
+		t.Skipf("need multiple tools to test ordering, got %d", len(first))
+	}
+	for i := 0; i < 20; i++ {
+		again := r.ToDefinitions()
+		if len(again) != len(first) {
+			t.Fatalf("iteration %d: definition count changed: %d vs %d", i, len(again), len(first))
+		}
+		for j := range first {
+			if again[j].Name != first[j].Name {
+				t.Fatalf("iteration %d: order changed at position %d: %q vs %q (prompt-cache prefix instability)", i, j, first[j].Name, again[j].Name)
+			}
+		}
+	}
+	for i := 1; i < len(first); i++ {
+		if first[i-1].Name >= first[i].Name {
+			t.Fatalf("definitions not sorted by name at position %d: %q >= %q", i, first[i-1].Name, first[i].Name)
+		}
+	}
+}
+
+func TestToolRegistry_Unregister(t *testing.T) {
+	r := registerTestTools(t)
+	before := len(r.ToolNames())
+	r.Unregister("read_file")
+	after := len(r.ToolNames())
+	if after >= before {
+		t.Error("expected fewer tools after unregister")
 	}
 }

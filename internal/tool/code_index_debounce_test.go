@@ -7,6 +7,26 @@ import (
 	"time"
 )
 
+func TestCodeIndexMarkDirtyNoPanicWhenNotStarted(t *testing.T) {
+	dir := t.TempDir()
+	m := NewCodeIndexManager(dir)
+	defer m.Stop()
+
+	m.MarkDirty([]string{filepath.Join(dir, "test.go")})
+}
+
+func waitForReady(t *testing.T, m *CodeIndexManager, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if m.IsReady() {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("index not ready within %v", timeout)
+}
+
 func TestCodeIndexDebouncedRebuild(t *testing.T) {
 
 	dir := t.TempDir()
@@ -50,24 +70,4 @@ func TestCodeIndexDebouncedRebuild(t *testing.T) {
 	if !found {
 		t.Fatal("expected 'logout' in search results after debounced rebuild, but got none")
 	}
-}
-
-func TestCodeIndexMarkDirtyNoPanicWhenNotStarted(t *testing.T) {
-	dir := t.TempDir()
-	m := NewCodeIndexManager(dir)
-	defer m.Stop()
-
-	m.MarkDirty([]string{filepath.Join(dir, "test.go")})
-}
-
-func waitForReady(t *testing.T, m *CodeIndexManager, timeout time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if m.IsReady() {
-			return
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	t.Fatalf("index not ready within %v", timeout)
 }

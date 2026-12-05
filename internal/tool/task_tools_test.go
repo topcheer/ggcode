@@ -9,48 +9,6 @@ import (
 	"github.com/topcheer/ggcode/internal/task"
 )
 
-func TestTaskToolDescriptionsClarifyScope(t *testing.T) {
-	createTool := TaskCreateTool{}
-	for _, want := range []string{"todo_write", "swarm_task_create", "meaningful multi-step work"} {
-		if !containsAny(createTool.Description(), want) {
-			t.Fatalf("task_create description should mention %q, got %q", want, createTool.Description())
-		}
-	}
-
-	stopTool := TaskStopTool{}
-	for _, want := range []string{"task-board state only", "does not cancel"} {
-		if !containsAny(stopTool.Description(), want) {
-			t.Fatalf("task_stop description should mention %q, got %q", want, stopTool.Description())
-		}
-	}
-
-	outputTool := TaskOutputTool{}
-	for _, want := range []string{"read_command_output/wait_command"} {
-		if !containsAny(outputTool.Description(), want) {
-			t.Fatalf("task_output description should mention %q, got %q", want, outputTool.Description())
-		}
-	}
-}
-
-func TestTaskCreate_Basic(t *testing.T) {
-	mgr := task.NewManager()
-	tk := TaskCreateTool{Manager: mgr}
-	input, _ := json.Marshal(map[string]interface{}{
-		"subject":     "Test task",
-		"description": "A test task description",
-	})
-	result, err := tk.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-	if !containsAny(result.Content, "task-1") {
-		t.Errorf("expected task ID, got: %s", result.Content)
-	}
-}
-
 func TestTaskCreate_MissingSubject(t *testing.T) {
 	mgr := task.NewManager()
 	tk := TaskCreateTool{Manager: mgr}
@@ -244,6 +202,50 @@ func TestTaskCreate_CJKSubjectRuneGate(t *testing.T) {
 	}
 	if !res.IsError {
 		t.Fatal("250-rune subject must be rejected")
+	}
+}
+
+// #5657: PendingSubjects feeds the turn-boundary pending-work guard.
+
+func TestTaskToolDescriptionsClarifyScope(t *testing.T) {
+	createTool := TaskCreateTool{}
+	for _, want := range []string{"todo_write", "swarm_task_create", "meaningful multi-step work"} {
+		if !containsAny(createTool.Description(), want) {
+			t.Fatalf("task_create description should mention %q, got %q", want, createTool.Description())
+		}
+	}
+
+	stopTool := TaskStopTool{}
+	for _, want := range []string{"task-board state only", "does not cancel"} {
+		if !containsAny(stopTool.Description(), want) {
+			t.Fatalf("task_stop description should mention %q, got %q", want, stopTool.Description())
+		}
+	}
+
+	outputTool := TaskOutputTool{}
+	for _, want := range []string{"read_command_output/wait_command"} {
+		if !containsAny(outputTool.Description(), want) {
+			t.Fatalf("task_output description should mention %q, got %q", want, outputTool.Description())
+		}
+	}
+}
+
+func TestTaskCreate_Basic(t *testing.T) {
+	mgr := task.NewManager()
+	tk := TaskCreateTool{Manager: mgr}
+	input, _ := json.Marshal(map[string]interface{}{
+		"subject":     "Test task",
+		"description": "A test task description",
+	})
+	result, err := tk.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+	if !containsAny(result.Content, "task-1") {
+		t.Errorf("expected task ID, got: %s", result.Content)
 	}
 }
 

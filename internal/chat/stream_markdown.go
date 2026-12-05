@@ -79,10 +79,6 @@ func renderStreamingMarkdown(text string, width int, cache *streamRenderCache) (
 	return strings.Join(next.rendered, "\n\n"), next
 }
 
-func normalizeStreamingMarkdown(text string) string {
-	return mdpkg.Normalize(closeOpenFences(text))
-}
-
 func trimLeadingLines(s string, n int) string {
 	if n <= 0 || s == "" {
 		return s

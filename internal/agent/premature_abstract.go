@@ -1,9 +1,7 @@
 package agent
 
 import (
-	"fmt"
 	"regexp"
-	"strings"
 )
 
 const (
@@ -82,93 +80,9 @@ func (s *prematureAbstrState) reset() {
 	s.warnings = 0
 }
 
-func scanPrematureAbstraction(text string) []prematureAbstrHit {
-	if len(text) == 0 {
-		return nil
-	}
+// #5776: byte-offset windows can land mid-rune in CJK runs,
+// producing invalid UTF-8. Expand to rune boundaries first.
 
-	var hits []prematureAbstrHit
-	seen := make(map[string]bool)
-
-	for _, ap := range prematureAbstrPatterns {
-		locs := ap.pattern.FindAllStringIndex(text, -1)
-		for _, loc := range locs {
-			start := loc[0]
-			excerptStart := start - 20
-			if excerptStart < 0 {
-				excerptStart = 0
-			}
-			excerptEnd := loc[1] + 40
-			if excerptEnd > len(text) {
-				excerptEnd = len(text)
-			}
-			// #5776: byte-offset windows can land mid-rune in CJK runs,
-			// producing invalid UTF-8. Expand to rune boundaries first.
-			excerptStart = runeBoundaryFloor(text, excerptStart)
-			excerptEnd = runeBoundaryCeil(text, excerptEnd)
-			// #5776 residual: the second cut excerpt[:80]+"..." was still a
-			// byte slice (a rune-safe 80-CJK-rune excerpt is ~240 bytes, so
-			// excerpt[:80] cut mid-rune again). Keep the whole chain rune-safe.
-			trimmed := strings.TrimSpace(text[excerptStart:excerptEnd])
-			excerpt := trimmed
-			if len([]rune(trimmed)) > 80 {
-				excerpt = truncateRunesSafe(trimmed, 77) + "..."
-			}
-
-			key := ap.category + ":" + excerpt
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-
-			hits = append(hits, prematureAbstrHit{
-				category: ap.category,
-				excerpt:  excerpt,
-			})
-		}
-	}
-
-	return hits
-}
-
-func (a *Agent) maybeWarnPrematureAbstraction(text string) string {
-	if a.prematureAbstr == nil {
-		return ""
-	}
-	if a.prematureAbstr.warnings >= prematureAbstrMaxWarnings {
-		return ""
-	}
-
-	hits := scanPrematureAbstraction(text)
-	if len(hits) < prematureAbstrWarnThreshold {
-		return ""
-	}
-
-	cats := make(map[string]int)
-	for _, h := range hits {
-		cats[h.category]++
-	}
-
-	a.prematureAbstr.warnings++
-
-	var excerpts []string
-	for _, h := range hits {
-		if len(excerpts) >= prematureAbstrMaxExcerpts {
-			break
-		}
-		excerpts = append(excerpts, fmt.Sprintf("  [%s] ...%s...", h.category, h.excerpt))
-	}
-
-	header := fmt.Sprintf(
-		"[over-engineering] Detected %d signal(s) of premature abstraction "+
-			"(%d pattern inflation, %d unnecessary abstraction layers, %d config/plugin systems). "+
-			"AI agents routinely over-engineer by introducing factory patterns, interface hierarchies, "+
-			"and configurable frameworks where simple code would suffice. "+
-			"This inflates the diff, wastes tokens, and creates maintenance burden. "+
-			"Prefer direct functions over factories, concrete types over interfaces with single implementations, "+
-			"and hardcoded values over config systems unless flexibility is explicitly needed. "+
-			"YAGNI (You Aren't Gonna Need It): build for the current requirement, not hypothetical future needs.\n",
-		len(hits), cats["pattern_inflation"], cats["abstraction_layers"], cats["config_systems"],
-	)
-	return header + "Detected signals:\n" + strings.Join(excerpts, "\n")
-}
+// #5776 residual: the second cut excerpt[:80]+"..." was still a
+// byte slice (a rune-safe 80-CJK-rune excerpt is ~240 bytes, so
+// excerpt[:80] cut mid-rune again). Keep the whole chain rune-safe.

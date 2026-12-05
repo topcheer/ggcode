@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -292,78 +291,6 @@ func sanitizeEnvVarSegment(value string) string {
 
 type plaintextAPIKeyWarningState struct {
 	IgnoredConfigPaths []string `json:"ignored_config_paths"`
-}
-
-func IsPlaintextAPIKeyWarningIgnored(configPath string) (bool, error) {
-	state, err := loadPlaintextAPIKeyWarningState()
-	if err != nil {
-		return false, err
-	}
-	normalized := normalizeWarningConfigPath(configPath)
-	for _, path := range state.IgnoredConfigPaths {
-		if path == normalized {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func IgnorePlaintextAPIKeyWarning(configPath string) error {
-	state, err := loadPlaintextAPIKeyWarningState()
-	if err != nil {
-		return err
-	}
-	normalized := normalizeWarningConfigPath(configPath)
-	for _, path := range state.IgnoredConfigPaths {
-		if path == normalized {
-			return nil
-		}
-	}
-	state.IgnoredConfigPaths = append(state.IgnoredConfigPaths, normalized)
-	data, err := json.MarshalIndent(state, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshaling plaintext api key warning state: %w", err)
-	}
-	if err := os.MkdirAll(ConfigDir(), 0o755); err != nil {
-		return fmt.Errorf("creating config directory: %w", err)
-	}
-	if err := os.WriteFile(plaintextAPIKeyWarningStatePath(), append(data, '\n'), 0o600); err != nil {
-		return fmt.Errorf("writing plaintext api key warning state: %w", err)
-	}
-	return nil
-}
-
-func loadPlaintextAPIKeyWarningState() (*plaintextAPIKeyWarningState, error) {
-	path := plaintextAPIKeyWarningStatePath()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return &plaintextAPIKeyWarningState{}, nil
-		}
-		return nil, fmt.Errorf("reading plaintext api key warning state: %w", err)
-	}
-	state := &plaintextAPIKeyWarningState{}
-	if len(data) == 0 {
-		return state, nil
-	}
-	if err := json.Unmarshal(data, state); err != nil {
-		return nil, fmt.Errorf("parsing plaintext api key warning state: %w", err)
-	}
-	return state, nil
-}
-
-func plaintextAPIKeyWarningStatePath() string {
-	return filepath.Join(ConfigDir(), "plaintext_api_key_warning.json")
-}
-
-func normalizeWarningConfigPath(path string) string {
-	if strings.TrimSpace(path) == "" {
-		return ""
-	}
-	if abs, err := filepath.Abs(path); err == nil {
-		return filepath.Clean(abs)
-	}
-	return filepath.Clean(path)
 }
 
 func MigratePlaintextAPIKeys(path string) ([]APIKeyFinding, error) {

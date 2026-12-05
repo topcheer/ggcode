@@ -75,12 +75,6 @@ func (b *peerBreaker) record(infraFailed bool) {
 	}
 }
 
-func (b *peerBreaker) stateSnapshot() peerBreakerState {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.state
-}
-
 var peerBreakers sync.Map
 
 func peerBreakerFor(baseURL string) *peerBreaker {
@@ -93,13 +87,6 @@ func peerBreakerFor(baseURL string) *peerBreaker {
 	b := &peerBreaker{}
 	actual, _ := peerBreakers.LoadOrStore(baseURL, b)
 	return actual.(*peerBreaker)
-}
-
-func resetPeerBreakers() {
-	peerBreakers.Range(func(k, _ any) bool {
-		peerBreakers.Delete(k)
-		return true
-	})
 }
 
 type peerCircuitOpenError struct {

@@ -28,23 +28,6 @@ type KnightConfig struct {
 	dailyTokenBudgetSet bool `yaml:"-"`
 }
 
-func DefaultKnightConfig() KnightConfig {
-	return KnightConfig{
-		Enabled:          false,
-		TrustLevel:       "staged",
-		DailyTokenBudget: 50_000_000,
-		Capabilities: []string{
-			"skill_creation",
-			"skill_validation",
-			"test_generation",
-			"regression_testing",
-			"doc_sync",
-		},
-		IdleDelaySec:        300,
-		dailyTokenBudgetSet: true,
-	}
-}
-
 func (kc *KnightConfig) UnmarshalYAML(value *yaml.Node) error {
 	type rawKnightConfig KnightConfig
 	var decoded rawKnightConfig

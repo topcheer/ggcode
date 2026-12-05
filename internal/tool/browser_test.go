@@ -36,6 +36,7 @@ func TestBrowserToolInterface(t *testing.T) {
 			t.Errorf("schema missing property %q", prop)
 		}
 	}
+
 	// The Chrome profile is fixed per ggcode session (context-derived), not a
 	// tool argument; only the explicit shared-profile opt-in remains.
 	if _, ok := props["profile"]; ok {
@@ -111,28 +112,6 @@ func TestBrowserNavigateRejectsFileScheme(t *testing.T) {
 	}
 }
 
-func TestBrowserFormatJSResult(t *testing.T) {
-	tests := []struct {
-		input    interface{}
-		contains string
-	}{
-		{nil, "undefined"},
-		{"hello", "hello"},
-		{float64(42), "42"},
-		{float64(3.14), "3.14"},
-		{true, "true"},
-		{false, "false"},
-		{[]interface{}{"a", "b", "c"}, "[a, b, c]"},
-	}
-
-	for _, tt := range tests {
-		result := formatJSResult(tt.input)
-		if !strings.Contains(result, tt.contains) {
-			t.Errorf("formatJSResult(%v) = %q, expected to contain %q", tt.input, result, tt.contains)
-		}
-	}
-}
-
 func TestBrowserProfileManagement(t *testing.T) {
 	b := NewBrowser()
 	if b == nil {
@@ -154,30 +133,6 @@ func TestBrowserCloserInterface(t *testing.T) {
 
 	if err := b.Close(); err != nil {
 		t.Errorf("Close() twice should be safe: %v", err)
-	}
-}
-
-func TestRegistryCloseAll(t *testing.T) {
-	r := NewRegistry()
-	browser := NewBrowser()
-	if err := r.Register(browser); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := r.Register(WebFetch{}); err != nil {
-		t.Fatal(err)
-	}
-
-	errs := r.CloseAll()
-	if len(errs) != 0 {
-		t.Errorf("CloseAll should not return errors, got: %v", errs)
-	}
-
-	browser.mu.Lock()
-	cleared := len(browser.profiles) == 0
-	browser.mu.Unlock()
-	if !cleared {
-		t.Error("CloseAll should have cleared browser profiles")
 	}
 }
 
@@ -250,5 +205,51 @@ func TestChromeNotFoundHelp(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(msg), "install") {
 		t.Errorf("error message should include install instructions: %s", msg)
+	}
+}
+
+func TestBrowserFormatJSResult(t *testing.T) {
+	tests := []struct {
+		input    interface{}
+		contains string
+	}{
+		{nil, "undefined"},
+		{"hello", "hello"},
+		{float64(42), "42"},
+		{float64(3.14), "3.14"},
+		{true, "true"},
+		{false, "false"},
+		{[]interface{}{"a", "b", "c"}, "[a, b, c]"},
+	}
+
+	for _, tt := range tests {
+		result := formatJSResult(tt.input)
+		if !strings.Contains(result, tt.contains) {
+			t.Errorf("formatJSResult(%v) = %q, expected to contain %q", tt.input, result, tt.contains)
+		}
+	}
+}
+
+func TestRegistryCloseAll(t *testing.T) {
+	r := NewRegistry()
+	browser := NewBrowser()
+	if err := r.Register(browser); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.Register(WebFetch{}); err != nil {
+		t.Fatal(err)
+	}
+
+	errs := r.CloseAll()
+	if len(errs) != 0 {
+		t.Errorf("CloseAll should not return errors, got: %v", errs)
+	}
+
+	browser.mu.Lock()
+	cleared := len(browser.profiles) == 0
+	browser.mu.Unlock()
+	if !cleared {
+		t.Error("CloseAll should have cleared browser profiles")
 	}
 }

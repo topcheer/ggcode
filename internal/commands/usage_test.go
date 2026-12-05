@@ -5,19 +5,6 @@ import (
 	"time"
 )
 
-func TestRecordUsageAndUsageScore(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Setenv("HOME", tmpDir)
-
-	if err := RecordUsage("deploy"); err != nil {
-		t.Fatalf("RecordUsage error = %v", err)
-	}
-	score := UsageScore("deploy")
-	if score <= 0 {
-		t.Fatalf("UsageScore = %v, want > 0", score)
-	}
-}
-
 func TestManagerListRanksFrequentlyUsedSkillsFirst(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("HOME", tmpDir)

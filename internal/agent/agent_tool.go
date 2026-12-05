@@ -44,10 +44,6 @@ func (a *Agent) permissionDeniedMessage(toolName string) string {
 	return b.String()
 }
 
-func (a *Agent) executeToolWithPermission(ctx context.Context, tc provider.ToolCallDelta) tool.Result {
-	return a.executeToolWithPermissionGate(ctx, tc, nil)
-}
-
 // approvedToolHeartbeatInterval spaces the liveness events emitted while a
 // user-approved tool executes (#5843): long approved tasks must keep the
 // streaming channel visibly alive instead of presenting a frozen UI.

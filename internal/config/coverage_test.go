@@ -6,78 +6,6 @@ import (
 	"github.com/topcheer/ggcode/internal/util"
 )
 
-func TestInferBootstrapVendorID(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"", "anthropic-env"},
-		{"https://api.mycloud.com/v1", "mycloud"},
-		{"https://openrouter.ai/api/v1", "openrouter"},
-	}
-	for _, tt := range tests {
-		got := inferBootstrapVendorID(tt.input)
-		if got != tt.want {
-			t.Errorf("inferBootstrapVendorID(%q) = %q, want %q", tt.input, got, tt.want)
-		}
-	}
-}
-
-func TestInferBootstrapVendorDisplayName(t *testing.T) {
-	if inferBootstrapVendorDisplayName("") != "Anthropic Env" {
-		t.Error("expected default name")
-	}
-	if inferBootstrapVendorDisplayName("mycloud") != "Mycloud" {
-		t.Error("expected capitalized")
-	}
-}
-
-func TestUniqueBootstrapVendorID(t *testing.T) {
-	cfg := &Config{Vendors: map[string]VendorConfig{}}
-	id := uniqueBootstrapVendorID(cfg, "test")
-	if id != "test" {
-		t.Errorf("expected 'test', got %q", id)
-	}
-	cfg.Vendors["test"] = VendorConfig{}
-	id = uniqueBootstrapVendorID(cfg, "test")
-	if id != "test-2" {
-		t.Errorf("expected 'test-2', got %q", id)
-	}
-}
-
-func TestUniqueBootstrapVendorID_Nil(t *testing.T) {
-	id := uniqueBootstrapVendorID(nil, "test")
-	if id != "test" {
-		t.Errorf("expected 'test', got %q", id)
-	}
-}
-
-func TestSanitizeBootstrapVendorID(t *testing.T) {
-	tests := []struct {
-		input    string
-		expected string
-	}{
-		{"My Cloud", "my-cloud"},
-		{"test@123", "test-123"},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		got := sanitizeBootstrapVendorID(tt.input)
-		if got != tt.expected {
-			t.Errorf("sanitizeBootstrapVendorID(%q) = %q, want %q", tt.input, got, tt.expected)
-		}
-	}
-}
-
-func TestIsCommonHostPrefix(t *testing.T) {
-	if !isCommonHostPrefix("api") {
-		t.Error("expected true for 'api'")
-	}
-	if isCommonHostPrefix("mycloud") {
-		t.Error("expected false for 'mycloud'")
-	}
-}
-
 func TestPreferredVendorAPIKeyEnvVar(t *testing.T) {
 	got := PreferredVendorAPIKeyEnvVar("anthropic")
 	if got == "" {
@@ -215,11 +143,6 @@ func TestRemoveVendor(t *testing.T) {
 
 func TestSetVendorAPIKey(t *testing.T) {
 
-}
-
-func TestDefaultKnightConfig(t *testing.T) {
-	kc := DefaultKnightConfig()
-	_ = kc
 }
 
 func TestExpandEnvRecursive(t *testing.T) {

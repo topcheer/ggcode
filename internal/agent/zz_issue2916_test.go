@@ -42,24 +42,3 @@ func TestIssue2916NonzeroCountsStillFailures(t *testing.T) {
 		}
 	}
 }
-
-func TestIssue2916ZeroErrorsDoesNotArmPendingFailure(t *testing.T) {
-	s := newOutcomeMisattribState()
-	s.recordResult("run_command", "ruff check .\nFound 0 errors\n", false, 1)
-	if s.pendingFailureIter != -1 {
-		t.Fatalf("#2916: \"Found 0 errors\" armed pendingFailureIter=%d (want -1)", s.pendingFailureIter)
-	}
-
-	if msg := s.checkMisattribution("lint passes, no errors — all set", 2); msg != "" {
-		t.Fatalf("#2916: false outcome-misattribution fired: %s", msg)
-	}
-
-	s2 := newOutcomeMisattribState()
-	s2.recordResult("run_command", "Found 3 errors\n", false, 1)
-	if s2.pendingFailureIter != 1 {
-		t.Fatalf("real \"3 errors\" must arm pendingFailureIter, got %d", s2.pendingFailureIter)
-	}
-	if msg := s2.checkMisattribution("all set, no errors remaining", 2); msg == "" {
-		t.Fatalf("genuine failure + success claim must warn")
-	}
-}

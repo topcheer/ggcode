@@ -22,13 +22,6 @@ const searchEmptyDegradeThreshold = 3
 
 var searchDegrade = &searchHealth{}
 
-func resetSearchHealth() {
-	searchDegrade.mu.Lock()
-	defer searchDegrade.mu.Unlock()
-	searchDegrade.consecutiveEmpties = 0
-	searchDegrade.advising = false
-}
-
 // recordSearchOutcome feeds the backend-level outcome of one web_search
 // call into the degrade counter (#5580). backendTotal is the result count
 // BEFORE domain filtering: >0 counts as a hit (even if the domain filter

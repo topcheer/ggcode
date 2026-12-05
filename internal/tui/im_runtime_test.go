@@ -2,13 +2,11 @@ package tui
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-
 	"github.com/topcheer/ggcode/internal/a2a"
 	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/config"
@@ -17,41 +15,8 @@ import (
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/tool"
+	"strings"
 )
-
-func waitForAskUserResponse(t *testing.T, ch <-chan tool.AskUserResponse) tool.AskUserResponse {
-	t.Helper()
-	select {
-	case resp := <-ch:
-		return resp
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for ask_user response")
-		return tool.AskUserResponse{}
-	}
-}
-
-type testIMSink struct {
-	mu     sync.Mutex
-	name   string
-	events []im.OutboundEvent
-}
-
-func (s *testIMSink) Name() string { return s.name }
-
-func (s *testIMSink) Send(_ context.Context, _ im.ChannelBinding, event im.OutboundEvent) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.events = append(s.events, event)
-	return nil
-}
-
-func (s *testIMSink) snapshot() []im.OutboundEvent {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	events := make([]im.OutboundEvent, len(s.events))
-	copy(events, s.events)
-	return events
-}
 
 type testStreamProvider struct {
 	events []provider.StreamEvent
@@ -74,6 +39,62 @@ func (p *testStreamProvider) ChatStream(context.Context, []provider.Message, []p
 
 func (p *testStreamProvider) CountTokens(context.Context, []provider.Message) (int, error) {
 	return 0, nil
+}
+
+func TestA2AEventBufferSurvivesModelCopies(t *testing.T) {
+	m := NewModel(nil, nil)
+	copyModel := m
+
+	copyModel.appendA2AEvent(a2a.TaskEventMessage{Type: "start", TaskID: "task-1", Message: "started"})
+
+	next, _ := m.Update(a2aEventUpdatedMsg{})
+	updated := next.(Model)
+	if len(updated.a2aEventBuf) != 1 {
+		t.Fatalf("expected copied-model A2A event to sync into latest model, got %d events", len(updated.a2aEventBuf))
+	}
+	if updated.a2aEventBuf[0].TaskID != "task-1" {
+		t.Fatalf("unexpected A2A event: %#v", updated.a2aEventBuf[0])
+	}
+}
+
+func TestToolOnlyRoundsDoNotProduceIMSummary(t *testing.T) {
+	round := agentIMRoundState{
+		IMRoundState: agentruntime.IMRoundState{
+			ToolCalls:     3,
+			ToolSuccesses: 2,
+			ToolFailures:  1,
+		},
+	}
+
+	if round.HasVisibleOutput() {
+		t.Fatal("expected tool-only rounds to stay out of IM output")
+	}
+}
+
+type stubBSForInitOrder struct{}
+
+func waitForAskUserResponse(t *testing.T, ch <-chan tool.AskUserResponse) tool.AskUserResponse {
+	t.Helper()
+	select {
+	case resp := <-ch:
+		return resp
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ask_user response")
+		return tool.AskUserResponse{}
+	}
+}
+
+type testIMSink struct {
+	mu     sync.Mutex
+	name   string
+	events []im.OutboundEvent
+}
+
+func (s *testIMSink) Send(_ context.Context, _ im.ChannelBinding, event im.OutboundEvent) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, event)
+	return nil
 }
 
 func TestSetSessionBindsIMRuntime(t *testing.T) {
@@ -114,26 +135,45 @@ func TestSetIMManagerSurvivesModelCopies(t *testing.T) {
 	}
 }
 
-func TestA2AEventBufferSurvivesModelCopies(t *testing.T) {
+func TestSetConfigAfterSetIMManagerRegistersOnRestart(t *testing.T) {
+	mgr := im.NewManager()
 	m := NewModel(nil, nil)
-	copyModel := m
 
-	copyModel.appendA2AEvent(a2a.TaskEventMessage{Type: "start", TaskID: "task-1", Message: "started"})
+	m.SetIMManager(mgr)
 
-	next, _ := m.Update(a2aEventUpdatedMsg{})
-	updated := next.(Model)
-	if len(updated.a2aEventBuf) != 1 {
-		t.Fatalf("expected copied-model A2A event to sync into latest model, got %d events", len(updated.a2aEventBuf))
+	mgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: "/tmp"})
+	mgr.SetBindingStore(&stubBSForInitOrder{})
+	_, _ = mgr.BindChannel(im.ChannelBinding{Workspace: "/tmp", Platform: im.PlatformQQ, Adapter: "test-qq", ChannelID: "ch-1"})
+	if err := mgr.MuteBinding("test-qq"); err != nil {
+		t.Fatal(err)
 	}
-	if updated.a2aEventBuf[0].TaskID != "task-1" {
-		t.Fatalf("unexpected A2A event: %#v", updated.a2aEventBuf[0])
+
+	if err := mgr.UnmuteBinding("test-qq"); err != nil {
+		t.Fatal(err)
+	}
+
+	m.SetConfig(&config.Config{
+		IM: config.IMConfig{
+			Adapters: map[string]config.IMAdapterConfig{
+				"test-qq": {Enabled: true, Platform: "qq"},
+			},
+		},
+	})
+
+	if err := mgr.MuteBinding("test-qq"); err != nil {
+		t.Fatal(err)
+	}
+
+	err := mgr.UnmuteBinding("test-qq")
+	if err != nil {
+		t.Fatalf("expected unmute with onRestart to succeed, got: %v", err)
 	}
 }
 
 func TestAgentDoneDoesNotEmitBufferedIMMessageWithoutRoundEvent(t *testing.T) {
 	m := NewModel(nil, nil)
 	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
+	store := newTestBindingStore(t)
 	if err := imMgr.SetBindingStore(store); err != nil {
 		t.Fatalf("SetBindingStore returned error: %v", err)
 	}
@@ -180,7 +220,7 @@ func TestAgentRoundSummaryEmitsRawAccumulatedText(t *testing.T) {
 	m := NewModel(nil, nil)
 	m.language = LangZhCN
 	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
+	store := newTestBindingStore(t)
 	if err := imMgr.SetBindingStore(store); err != nil {
 		t.Fatalf("SetBindingStore returned error: %v", err)
 	}
@@ -229,10 +269,10 @@ func TestAgentRoundSummaryEmitsRawAccumulatedText(t *testing.T) {
 
 func TestEscapeRejectsPendingIMPairing(t *testing.T) {
 	imMgr := im.NewManager()
-	if err := imMgr.SetBindingStore(im.NewMemoryBindingStore()); err != nil {
+	if err := imMgr.SetBindingStore(newTestBindingStore(t)); err != nil {
 		t.Fatalf("SetBindingStore returned error: %v", err)
 	}
-	if err := imMgr.SetPairingStore(im.NewMemoryPairingStore()); err != nil {
+	if err := imMgr.SetPairingStore(newTestPairingStore(t)); err != nil {
 		t.Fatalf("SetPairingStore returned error: %v", err)
 	}
 	imMgr.BindSession(im.SessionBinding{SessionID: "session-1", Workspace: "/tmp/project"})
@@ -289,7 +329,7 @@ func TestLocalInputEnterEmitsUserMirrorToIM(t *testing.T) {
 	m.language = LangZhCN
 	m.loading = true
 	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
+	store := newTestBindingStore(t)
 	if err := imMgr.SetBindingStore(store); err != nil {
 		t.Fatalf("SetBindingStore returned error: %v", err)
 	}
@@ -330,7 +370,7 @@ func TestAskUserRoundEmitsExplicitQuestionMessage(t *testing.T) {
 	m := NewModel(nil, nil)
 	m.language = LangZhCN
 	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
+	store := newTestBindingStore(t)
 	if err := imMgr.SetBindingStore(store); err != nil {
 		t.Fatalf("SetBindingStore returned error: %v", err)
 	}
@@ -427,7 +467,7 @@ func TestRemoteInboundAnswerAdvancesQuestionnaireAndEmitsNextQuestion(t *testing
 	m := NewModel(nil, nil)
 	m.language = LangZhCN
 	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
+	store := newTestBindingStore(t)
 	if err := imMgr.SetBindingStore(store); err != nil {
 		t.Fatalf("SetBindingStore returned error: %v", err)
 	}
@@ -503,7 +543,7 @@ func TestRemoteInboundSlashCommandWinsOverPendingQuestionnaire(t *testing.T) {
 	m := NewModel(nil, nil)
 	m.SetConfig(config.DefaultConfig())
 	imMgr := im.NewManager()
-	if err := imMgr.SetBindingStore(im.NewMemoryBindingStore()); err != nil {
+	if err := imMgr.SetBindingStore(newTestBindingStore(t)); err != nil {
 		t.Fatalf("SetBindingStore returned error: %v", err)
 	}
 	sink := &testIMSink{name: "qq"}
@@ -571,25 +611,11 @@ func TestRemoteInboundSlashCommandWinsOverPendingQuestionnaire(t *testing.T) {
 	}
 }
 
-func TestToolOnlyRoundsDoNotProduceIMSummary(t *testing.T) {
-	round := agentIMRoundState{
-		IMRoundState: agentruntime.IMRoundState{
-			ToolCalls:     3,
-			ToolSuccesses: 2,
-			ToolFailures:  1,
-		},
-	}
-
-	if round.HasVisibleOutput() {
-		t.Fatal("expected tool-only rounds to stay out of IM output")
-	}
-}
-
 func TestSubAgentUpdateDoesNotEmitIMStatus(t *testing.T) {
 	m := NewModel(nil, nil)
 	m.language = LangZhCN
 	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
+	store := newTestBindingStore(t)
 	if err := imMgr.SetBindingStore(store); err != nil {
 		t.Fatalf("SetBindingStore returned error: %v", err)
 	}
@@ -630,7 +656,7 @@ func TestIMEmitterPreservesStatusThenTextOrder(t *testing.T) {
 	m := NewModel(nil, nil)
 	m.language = LangZhCN
 	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
+	store := newTestBindingStore(t)
 	if err := imMgr.SetBindingStore(store); err != nil {
 		t.Fatalf("SetBindingStore returned error: %v", err)
 	}
@@ -672,47 +698,26 @@ func TestIMEmitterPreservesStatusThenTextOrder(t *testing.T) {
 	}
 }
 
-func TestSetConfigAfterSetIMManagerRegistersOnRestart(t *testing.T) {
-	mgr := im.NewManager()
-	m := NewModel(nil, nil)
+func (s *testIMSink) Name() string { return s.name }
 
-	m.SetIMManager(mgr)
-
-	mgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: "/tmp"})
-	mgr.SetBindingStore(&stubBSForInitOrder{})
-	_, _ = mgr.BindChannel(im.ChannelBinding{Workspace: "/tmp", Platform: im.PlatformQQ, Adapter: "test-qq", ChannelID: "ch-1"})
-	if err := mgr.MuteBinding("test-qq"); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := mgr.UnmuteBinding("test-qq"); err != nil {
-		t.Fatal(err)
-	}
-
-	m.SetConfig(&config.Config{
-		IM: config.IMConfig{
-			Adapters: map[string]config.IMAdapterConfig{
-				"test-qq": {Enabled: true, Platform: "qq"},
-			},
-		},
-	})
-
-	if err := mgr.MuteBinding("test-qq"); err != nil {
-		t.Fatal(err)
-	}
-
-	err := mgr.UnmuteBinding("test-qq")
-	if err != nil {
-		t.Fatalf("expected unmute with onRestart to succeed, got: %v", err)
-	}
+func (s *testIMSink) snapshot() []im.OutboundEvent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	events := make([]im.OutboundEvent, len(s.events))
+	copy(events, s.events)
+	return events
 }
 
-type stubBSForInitOrder struct{}
+func (s *stubBSForInitOrder) Save(_ im.ChannelBinding) error { return nil }
 
-func (s *stubBSForInitOrder) Save(_ im.ChannelBinding) error                        { return nil }
-func (s *stubBSForInitOrder) Delete(_, _ string) error                              { return nil }
-func (s *stubBSForInitOrder) List() ([]im.ChannelBinding, error)                    { return nil, nil }
+func (s *stubBSForInitOrder) Delete(_, _ string) error { return nil }
+
+func (s *stubBSForInitOrder) List() ([]im.ChannelBinding, error) { return nil, nil }
+
 func (s *stubBSForInitOrder) ListByWorkspace(_ string) ([]im.ChannelBinding, error) { return nil, nil }
-func (s *stubBSForInitOrder) ListByAdapter(_ string) ([]im.ChannelBinding, error)   { return nil, nil }
-func (s *stubBSForInitOrder) BindExclusive(_ im.ChannelBinding) error               { return nil }
-func (s *stubBSForInitOrder) UpdateSessionID(_, _, _ string) error                  { return nil }
+
+func (s *stubBSForInitOrder) ListByAdapter(_ string) ([]im.ChannelBinding, error) { return nil, nil }
+
+func (s *stubBSForInitOrder) BindExclusive(_ im.ChannelBinding) error { return nil }
+
+func (s *stubBSForInitOrder) UpdateSessionID(_, _, _ string) error { return nil }

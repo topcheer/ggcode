@@ -6,20 +6,6 @@ import (
 	"testing"
 )
 
-func TestSharedManagerReturnsSameManagerForWorkspace(t *testing.T) {
-	resetSharedManagersForTest()
-	workspace := t.TempDir()
-	first := SharedManager(workspace)
-	second := SharedManager(workspace)
-	if first != second {
-		t.Fatal("SharedManager should return the same manager for the same workspace")
-	}
-	other := SharedManager(t.TempDir())
-	if other == first {
-		t.Fatal("SharedManager should return different managers for different workspaces")
-	}
-}
-
 func TestManagerListAndManagedPaneText(t *testing.T) {
 	mgr := NewManagerWithStorePath(NewClient(), t.TempDir(), filepath.Join(t.TempDir(), "tmux-panes.json"))
 	mgr.panes["%2"] = Pane{ID: "%2", Purpose: "test", Command: "go test", Alive: false}

@@ -115,28 +115,6 @@ func TestAttachAttribution_MetadataRoundtrip(t *testing.T) {
 	}
 }
 
-func TestFormatAttribution_RendersOneLine(t *testing.T) {
-	tm := newAttributionTestTeammate()
-	tm.appendEvent(TeammateEvent{Type: TeammateEventToolCall, ToolName: "edit_file", ToolArgs: `{"file_path":"/src/b.go"}`})
-	tm.appendEvent(TeammateEvent{Type: TeammateEventToolCall, ToolName: "run_command", ToolArgs: `{"command":"go build"}`})
-	fa := buildFailureAttribution(tm, "task-3", errors.New("429 quota"))
-	meta := attachAttribution(nil, fa)
-
-	line := FormatAttribution(meta)
-	for _, want := range []string{"coder(tm-attr)", "step#2", "run_command", "go build", "429 quota"} {
-		if !strings.Contains(line, want) {
-			t.Errorf("FormatAttribution missing %q: %q", want, line)
-		}
-	}
-
-	if got := FormatAttribution(map[string]string{}); got != "" {
-		t.Errorf("empty metadata should render empty, got %q", got)
-	}
-	if got := FormatAttribution(map[string]string{AttributionMetaKey: "{bad json"}); got != "" {
-		t.Errorf("invalid blob should render empty, got %q", got)
-	}
-}
-
 func TestBuildFailureAttribution_LongValuesTruncated(t *testing.T) {
 	tm := newAttributionTestTeammate()
 	longCmd := strings.Repeat("x", 500)

@@ -307,8 +307,6 @@ func TestIMPanelPasteTakesPriorityOverMainInput(t *testing.T) {
 	}
 }
 
-var _ im.AdapterState
-
 func TestProviderPanelModelFilterPaste(t *testing.T) {
 	m := setupModelForPaste()
 	m.SetConfig(&config.Config{
@@ -685,3 +683,5 @@ func TestTextPasteMsgHandledByUpdate(t *testing.T) {
 		t.Fatalf("expected main input to contain text paste fallback, got %q", m.input.Value())
 	}
 }
+
+var _ im.AdapterState

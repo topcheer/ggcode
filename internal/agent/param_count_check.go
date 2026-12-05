@@ -84,10 +84,6 @@ func checkExcessiveParams(filePath, oldContent, newContent string) []string {
 	return warnings
 }
 
-func countExcessiveParams(src string, isTestFile bool) int {
-	return len(findExcessiveParams(src, isTestFile))
-}
-
 func findExcessiveParams(src string, isTestFile bool) []paramCountInstance {
 	if strings.TrimSpace(src) == "" {
 		return nil

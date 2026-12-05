@@ -72,6 +72,7 @@ type SweepOptions struct {
 	MaxActions    int
 	MinConfidence float64
 	Timeout       time.Duration
+
 	// AuditBase is the directory receiving sweep-audit.jsonl and
 	// sweep-state.json (the memory dir in production).
 	AuditBase string
@@ -82,6 +83,7 @@ type SweepOptions struct {
 	// zero store mutation; round N+1 onward applies normally. Zero keeps
 	// existing behavior byte-identical. Counts persist in sweep-state.json.
 	DryRunRounds int
+
 	// ForceDryRun pins observe-only mode regardless of rounds (debug).
 	// Unsetting it returns to the schedule.
 	ForceDryRun bool
@@ -133,12 +135,6 @@ type SweepJudgeFunc func(ctx context.Context, prompt string) (string, error)
 
 func (f SweepJudgeFunc) SweepCall(ctx context.Context, prompt string) (string, error) {
 	return f(ctx, prompt)
-}
-
-// ProviderSweepJudge adapts a provider.Provider (main-model pass) to
-// SweepJudge: one plain chat turn, text response only.
-func ProviderSweepJudge(chat func(ctx context.Context, prompt string) (string, error)) SweepJudge {
-	return SweepJudgeFunc(chat)
 }
 
 // RunMemorySweepGate is the machine self-certification gate (#5512 go-live
@@ -329,10 +325,6 @@ type sweepApplyResult struct {
 	Deferred []string
 }
 
-func (r *sweepApplyResult) toPublic() *SweepReport {
-	return &SweepReport{Applied: r.Applied, Kept: r.Kept, Noop: r.Noop, Deferred: r.Deferred}
-}
-
 // applySweepVerdicts executes verdicts idempotently:
 //   - keep: counted, free (does not consume budget)
 //   - archive: DeleteMemory (archive-only contract); missing key = noop
@@ -365,7 +357,7 @@ func applySweepVerdicts(am *memory.AutoMemory, verdicts []SweepVerdict, opts Swe
 			continue
 		case SweepArchive:
 			if !live[v.Key] {
-				res.Noop++ // idempotent re-apply
+				res.Noop++ // rewrite target vanished: fail-safe noop, not resurrect
 				continue
 			}
 			if res.Applied >= opts.MaxActions {
@@ -379,11 +371,11 @@ func applySweepVerdicts(am *memory.AutoMemory, verdicts []SweepVerdict, opts Swe
 		case SweepRewrite:
 			cur, err := am.LoadKey(v.Key)
 			if err == nil && strings.TrimSpace(cur) == strings.TrimSpace(v.NewText) {
-				res.Noop++
+				res.Noop++ // idempotent re-apply
 				continue
 			}
 			if !live[v.Key] {
-				res.Noop++ // rewrite target vanished: fail-safe noop, not resurrect
+				res.Noop++
 				continue
 			}
 			if res.Applied >= opts.MaxActions {
@@ -538,6 +530,7 @@ func acquireSweepSlot(statePath string, now func() time.Time) (release func(), h
 		if unlock, lerr := util.FileLock(statePath + ".lock"); lerr == nil {
 			defer unlock()
 		}
+
 		// Re-read fresh state: recordSweepRound may have advanced the
 		// round counters between acquire and release; a blind write of
 		// the captured struct would clobber them (#5527).
@@ -646,6 +639,7 @@ func RunMemorySweep(ctx context.Context, am *memory.AutoMemory, judge SweepJudge
 		return nil, fmt.Errorf("sweep verdicts invalid - failing the round loud: %w", err)
 	}
 	if dryRun {
+
 		// Observe-only: judge + validate + verdict table, but the store is
 		// left untouched and the audit trail records the round as dry_run
 		// (#5527). The round still counts toward sweep scheduling.

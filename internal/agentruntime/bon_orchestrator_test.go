@@ -206,29 +206,6 @@ func TestRunBestOfN_PartialOnCallerCancel(t *testing.T) {
 	}
 }
 
-func TestRunBestOfN_DegradedWhenNoConsensus(t *testing.T) {
-	sp := &fakeSpawner{}
-
-	sn := &fakeSnaps{m: map[string]subagent.Snapshot{
-		"cand-1": doneSnap("cand-1", "", true),
-		"cand-2": {ID: "cand-2", Status: subagent.StatusFailed, Error: "build timeout",
-			Events: []subagent.AgentEvent{{Type: subagent.AgentEventError, Text: "build timeout"}}},
-	}}
-	rep := RunBestOfN(context.Background(), sp, sn, BestOfNOptions{Task: "t", N: 2, Poll: time.Millisecond})
-	if rep.Err != "" {
-		t.Fatalf("unexpected error: %s", rep.Err)
-	}
-	if !rep.Degraded || rep.WinnerIndex >= 0 {
-		t.Fatalf("two distinct failures must degrade, got Degraded=%v WinnerIndex=%d", rep.Degraded, rep.WinnerIndex)
-	}
-	if rep.ConditioningHint == "" {
-		t.Fatal("degraded path must distill a conditioning hint")
-	}
-	if !strings.Contains(rep.Report, "Sequential-retry conditioning") {
-		t.Fatalf("report should explain the degradation, got: %q", rep.Report)
-	}
-}
-
 func TestBestOfNRunnerForBridgesToolShell(t *testing.T) {
 	sp := &fakeSpawner{}
 	sn := &fakeSnaps{m: map[string]subagent.Snapshot{
@@ -343,5 +320,28 @@ func TestPairwiseResultSimilarityEdges(t *testing.T) {
 	})
 	if len(got) != 1 || got[0] != "r1" {
 		t.Fatalf("successfulResults must keep only non-empty successes, got %v", got)
+	}
+}
+
+func TestRunBestOfN_DegradedWhenNoConsensus(t *testing.T) {
+	sp := &fakeSpawner{}
+
+	sn := &fakeSnaps{m: map[string]subagent.Snapshot{
+		"cand-1": doneSnap("cand-1", "", true),
+		"cand-2": {ID: "cand-2", Status: subagent.StatusFailed, Error: "build timeout",
+			Events: []subagent.AgentEvent{{Type: subagent.AgentEventError, Text: "build timeout"}}},
+	}}
+	rep := RunBestOfN(context.Background(), sp, sn, BestOfNOptions{Task: "t", N: 2, Poll: time.Millisecond})
+	if rep.Err != "" {
+		t.Fatalf("unexpected error: %s", rep.Err)
+	}
+	if !rep.Degraded || rep.WinnerIndex >= 0 {
+		t.Fatalf("two distinct failures must degrade, got Degraded=%v WinnerIndex=%d", rep.Degraded, rep.WinnerIndex)
+	}
+	if rep.ConditioningHint == "" {
+		t.Fatal("degraded path must distill a conditioning hint")
+	}
+	if !strings.Contains(rep.Report, "Sequential-retry conditioning") {
+		t.Fatalf("report should explain the degradation, got: %q", rep.Report)
 	}
 }

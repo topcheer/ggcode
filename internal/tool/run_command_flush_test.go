@@ -8,6 +8,17 @@ import (
 	"time"
 )
 
+func TestStreamingProgressWriterFlushEmptyNoEmit(t *testing.T) {
+	var count int
+	progress := func(_, _, _ string) { count++ }
+	var buf bytes.Buffer
+	w := newStreamingProgressWriter(&buf, nil, progress)
+	w.flush()
+	if count != 0 {
+		t.Fatalf("flush with no lines must not emit, got %d", count)
+	}
+}
+
 func TestStreamingProgressWriterFlushEmitsThrottledTail(t *testing.T) {
 	var mu sync.Mutex
 	var emissions []string
@@ -40,17 +51,6 @@ func TestStreamingProgressWriterFlushEmitsThrottledTail(t *testing.T) {
 	last := emissions[len(emissions)-1]
 	if !strings.Contains(last, "last burst line") {
 		t.Fatalf("flushed emission missing tail content: %q", last)
-	}
-}
-
-func TestStreamingProgressWriterFlushEmptyNoEmit(t *testing.T) {
-	var count int
-	progress := func(_, _, _ string) { count++ }
-	var buf bytes.Buffer
-	w := newStreamingProgressWriter(&buf, nil, progress)
-	w.flush()
-	if count != 0 {
-		t.Fatalf("flush with no lines must not emit, got %d", count)
 	}
 }
 

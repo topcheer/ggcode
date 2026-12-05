@@ -3,81 +3,12 @@ package tool
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 
+	"fmt"
 	"github.com/topcheer/ggcode/internal/task"
 )
-
-func TestSwarmTaskDependsOnCreatesChainAndGatesClaim(t *testing.T) {
-	mgr := swarmTestManager(t)
-	team := mgr.CreateTeam("deps", "leader")
-	tm, err := mgr.EnsureTaskManager(team.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dep := tm.Create("prerequisite", "", "", nil)
-
-	createTool := SwarmTaskCreateTool{Manager: mgr}
-	ci, _ := json.Marshal(map[string]interface{}{
-		"team_id":     team.ID,
-		"subject":     "downstream",
-		"description": "needs the prerequisite done first",
-		"depends_on":  []string{dep.ID},
-	})
-	cr, err := createTool.Execute(context.Background(), ci)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cr.IsError {
-		t.Fatalf("create with depends_on failed: %s", cr.Content)
-	}
-	var created struct {
-		ID string `json:"ID"`
-	}
-	if err := json.Unmarshal([]byte(strings.SplitN(cr.Content, "\n", 2)[0]), &created); err != nil {
-		t.Fatalf("parse created task: %v\ncontent: %s", err, cr.Content)
-	}
-	got, ok := tm.Get(created.ID)
-	if !ok || len(got.BlockedBy) != 1 || got.BlockedBy[0] != dep.ID {
-		t.Fatalf("dependency edge not established: %+v", got)
-	}
-	if !strings.Contains(cr.Content, "blocked by uncompleted dependencies") {
-		t.Fatalf("create output must explain the blocked state, got: %s", cr.Content)
-	}
-
-	claimTool := SwarmTaskClaimTool{Manager: mgr}
-	claimInput := func(taskID, owner string) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"team_id":%q,"task_id":%q,"owner":%q,"description":"x"}`, team.ID, taskID, owner))
-	}
-	res, _ := claimTool.Execute(context.Background(), claimInput(created.ID, "tm-9"))
-	if !res.IsError || !strings.Contains(res.Content, "blocked by uncompleted dependencies") {
-		t.Fatalf("claim must be gated while dependency pending, got: %+v", res)
-	}
-	if updated, _ := tm.Get(created.ID); updated.Status == task.StatusInProgress {
-		t.Fatal("gated claim must not move the task to in_progress")
-	}
-
-	listTool := SwarmTaskListTool{Manager: mgr}
-	li, _ := json.Marshal(map[string]string{"team_id": team.ID})
-	lr, _ := listTool.Execute(context.Background(), li)
-	if !strings.Contains(lr.Content, fmt.Sprintf("(blocked by: %s)", dep.ID)) {
-		t.Fatalf("list must annotate blocked tasks, got: %s", lr.Content)
-	}
-
-	completed := task.StatusCompleted
-	if _, err := tm.Update(dep.ID, task.UpdateOptions{Status: &completed}); err != nil {
-		t.Fatal(err)
-	}
-	res, _ = claimTool.Execute(context.Background(), claimInput(created.ID, "tm-9"))
-	if res.IsError {
-		t.Fatalf("claim after dependency completion must succeed, got: %s", res.Content)
-	}
-	if updated, _ := tm.Get(created.ID); updated.Status != task.StatusInProgress {
-		t.Fatalf("task must be in_progress after unblocked claim: %+v", updated)
-	}
-}
 
 func TestSwarmTaskDependsOnRejectsUnknownIDAndPassesCompletedDep(t *testing.T) {
 	mgr := swarmTestManager(t)
@@ -157,5 +88,74 @@ func TestSwarmTaskDependsOnSkipsAssigneeDeliveryWhileBlocked(t *testing.T) {
 	json.Unmarshal([]byte(strings.SplitN(cr.Content, "\n", 2)[0]), &created)
 	if created.Status != string(task.StatusPending) {
 		t.Fatalf("blocked task must stay pending, got %q", created.Status)
+	}
+}
+
+func TestSwarmTaskDependsOnCreatesChainAndGatesClaim(t *testing.T) {
+	mgr := swarmTestManager(t)
+	team := mgr.CreateTeam("deps", "leader")
+	tm, err := mgr.EnsureTaskManager(team.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep := tm.Create("prerequisite", "", "", nil)
+
+	createTool := SwarmTaskCreateTool{Manager: mgr}
+	ci, _ := json.Marshal(map[string]interface{}{
+		"team_id":     team.ID,
+		"subject":     "downstream",
+		"description": "needs the prerequisite done first",
+		"depends_on":  []string{dep.ID},
+	})
+	cr, err := createTool.Execute(context.Background(), ci)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cr.IsError {
+		t.Fatalf("create with depends_on failed: %s", cr.Content)
+	}
+	var created struct {
+		ID string `json:"ID"`
+	}
+	if err := json.Unmarshal([]byte(strings.SplitN(cr.Content, "\n", 2)[0]), &created); err != nil {
+		t.Fatalf("parse created task: %v\ncontent: %s", err, cr.Content)
+	}
+	got, ok := tm.Get(created.ID)
+	if !ok || len(got.BlockedBy) != 1 || got.BlockedBy[0] != dep.ID {
+		t.Fatalf("dependency edge not established: %+v", got)
+	}
+	if !strings.Contains(cr.Content, "blocked by uncompleted dependencies") {
+		t.Fatalf("create output must explain the blocked state, got: %s", cr.Content)
+	}
+
+	claimTool := SwarmTaskClaimTool{Manager: mgr}
+	claimInput := func(taskID, owner string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"team_id":%q,"task_id":%q,"owner":%q,"description":"x"}`, team.ID, taskID, owner))
+	}
+	res, _ := claimTool.Execute(context.Background(), claimInput(created.ID, "tm-9"))
+	if !res.IsError || !strings.Contains(res.Content, "blocked by uncompleted dependencies") {
+		t.Fatalf("claim must be gated while dependency pending, got: %+v", res)
+	}
+	if updated, _ := tm.Get(created.ID); updated.Status == task.StatusInProgress {
+		t.Fatal("gated claim must not move the task to in_progress")
+	}
+
+	listTool := SwarmTaskListTool{Manager: mgr}
+	li, _ := json.Marshal(map[string]string{"team_id": team.ID})
+	lr, _ := listTool.Execute(context.Background(), li)
+	if !strings.Contains(lr.Content, fmt.Sprintf("(blocked by: %s)", dep.ID)) {
+		t.Fatalf("list must annotate blocked tasks, got: %s", lr.Content)
+	}
+
+	completed := task.StatusCompleted
+	if _, err := tm.Update(dep.ID, task.UpdateOptions{Status: &completed}); err != nil {
+		t.Fatal(err)
+	}
+	res, _ = claimTool.Execute(context.Background(), claimInput(created.ID, "tm-9"))
+	if res.IsError {
+		t.Fatalf("claim after dependency completion must succeed, got: %s", res.Content)
+	}
+	if updated, _ := tm.Get(created.ID); updated.Status != task.StatusInProgress {
+		t.Fatalf("task must be in_progress after unblocked claim: %+v", updated)
 	}
 }

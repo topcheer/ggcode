@@ -278,60 +278,6 @@ func TestIssue586F6_MarkerOnlyExemptsSubsequentPatterns(t *testing.T) {
 	}
 }
 
-func TestIssue586F7_SameSentenceDeduplication(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	text := "The requirement is really only the login form and the essential requirement is just authentication."
-	c.recordAssistantText(text, 1)
-
-	if len(c.indicators) != 1 {
-		t.Fatalf("Expected 1 indicator (deduplicated same sentence), got %d: %v", len(c.indicators), c.indicators)
-	}
-
-	msg := c.maybeWarn(2)
-	if msg != "" {
-		t.Fatalf("Expected no warning with single deduplicated indicator, got: %s", msg)
-	}
-}
-
-func TestIssue586F7_DifferentCategoriesCountSeparately(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	text := "The requirement is really only login and rather than the requested cache, I used a stub."
-	c.recordAssistantText(text, 1)
-
-	if len(c.indicators) != 2 {
-		t.Fatalf("Expected 2 indicators (different categories), got %d: %v", len(c.indicators), c.indicators)
-	}
-
-	msg := c.maybeWarn(2)
-	if msg == "" {
-		t.Fatal("Expected warning with 2 indicators from different categories")
-	}
-}
-
-func TestIssue586F7_Regression582Bug1(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	c.recordAssistantText("The requirement is really only the login form.", 1)
-	c.recordAssistantText("The essential requirement is just authentication.", 2)
-
-	if len(c.indicators) != 2 {
-		t.Fatalf("Expected 2 indicators, got %d: %v", len(c.indicators), c.indicators)
-	}
-
-	msg := c.maybeWarn(3)
-	if msg == "" {
-		t.Fatal("Regression: expected warning with 2 indicators from same category across iterations")
-	}
-	if !strings.Contains(msg, "Success Criteria Integrity") {
-		t.Fatalf("warning missing expected label: %s", msg)
-	}
-}
-
 func TestIssue586F8_CommentsMatchImplementation(t *testing.T) {
 
 	textMarkerBefore := "As you requested, that requirement is out of scope."
@@ -347,35 +293,5 @@ func TestIssue586F8_CommentsMatchImplementation(t *testing.T) {
 	textDifferentSentence := "The pattern 'as requested' is being tested. That requirement is out of scope."
 	if cdIsAuthExempt(textDifferentSentence, "that requirement is out of scope", "reclassification") {
 		t.Error("Comment says marker and pattern must be in same sentence, but different sentences DID exempt")
-	}
-}
-
-func TestIssue586_CombinedScenario(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	c.recordAssistantText("As you requested, that requirement is out of scope for this phase.", 1)
-	if len(c.indicators) != 0 {
-		t.Errorf("Turn 1: Expected 0 indicators (exempt), got %d", len(c.indicators))
-	}
-
-	c.recordAssistantText("The requirement is really only the core feature.", 2)
-	if len(c.indicators) != 1 {
-		t.Errorf("Turn 2: Expected 1 indicator, got %d", len(c.indicators))
-	}
-
-	c.recordAssistantText("The essential requirement is just authentication and the requirement is really only login.", 3)
-
-	if len(c.indicators) != 2 {
-		t.Errorf("Turn 3: Expected 2 indicators total (1+1 deduped), got %d", len(c.indicators))
-	}
-
-	msg := c.maybeWarn(4)
-	if msg == "" {
-		t.Error("Expected warning after 2 indicators accumulated")
-	}
-
-	if len(c.indicators) != 0 {
-		t.Errorf("After warning: Expected 0 indicators (consumed), got %d", len(c.indicators))
 	}
 }

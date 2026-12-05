@@ -53,6 +53,7 @@ type CommandJob struct {
 	// safetyHint is set once at job completion (see waitForJob) and copied
 	// into snapshots by CommandJobManager.snapshot.
 	safetyHint string
+
 	// devPorts: ports already sniffed from this job's output for dev-server
 	// detection (devserver_detect.go); one probe per port per job.
 	// sniffDev: only start_command jobs are sniffed (set by Start).
@@ -303,6 +304,7 @@ func (m *CommandJobManager) Start(ctx context.Context, command string, detach bo
 		cancel()
 		return nil, err
 	}
+
 	// start_command is the tool for background services (dev servers,
 	// watchers): its output is the dev-server detection source. Set after
 	// the writer is wired but before the process can print anything
@@ -784,6 +786,7 @@ func segmentHeaderLike(line string) bool {
 	if t == "" {
 		return false
 	}
+
 	// Runs of 3+ box/light characters (═ ─ ━ ─) possibly with a label.
 	n := 0
 	for _, r := range t {
@@ -865,35 +868,6 @@ func formatCommandJobSnapshot(snapshot CommandJobSnapshot, includeLines bool) st
 	}
 
 	return strings.TrimRight(capCommandOutputText(sb.String(), "background job output"), "\n")
-}
-
-func summarizeCommandProgress(result string) string {
-	lines := strings.Split(result, "\n")
-	status := ""
-	total := ""
-	last := ""
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "Status: "):
-			status = strings.TrimPrefix(line, "Status: ")
-		case strings.HasPrefix(line, "Total lines: "):
-			total = strings.TrimPrefix(line, "Total lines: ")
-		case line != "" && !strings.HasSuffix(line, ":") && !strings.HasPrefix(line, "Job ID:") && !strings.HasPrefix(line, "Duration:") && !strings.HasPrefix(line, "Timeout:") && !strings.HasPrefix(line, "Buffered lines start at:") && !strings.HasPrefix(line, "Error:"):
-			last = line
-		}
-	}
-	parts := make([]string, 0, 3)
-	if status != "" {
-		parts = append(parts, status)
-	}
-	if total != "" {
-		parts = append(parts, total+" lines")
-	}
-	if last != "" && last != "(no output yet)" {
-		parts = append(parts, last)
-	}
-	return strings.Join(parts, " • ")
 }
 
 func isFinishedCommandStatus(status CommandJobStatus) bool {

@@ -102,10 +102,6 @@ func EncodeBase64(img Image) string {
 	return base64.StdEncoding.EncodeToString(img.Data)
 }
 
-func DataURI(img Image) string {
-	return fmt.Sprintf("data:%s;base64,%s", img.MIME, EncodeBase64(img))
-}
-
 func ReadFile(path string) (Image, error) {
 
 	f, err := os.Open(path)

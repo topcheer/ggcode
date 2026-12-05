@@ -109,47 +109,6 @@ func TestErrSandboxUnavailableSentinel(t *testing.T) {
 	}
 }
 
-func TestSandboxLaunchPayloadRoundTrip(t *testing.T) {
-	in := sandboxLaunchPayload{
-		WritePaths:   []string{"/tmp", "/home/user/workspace"},
-		AllowNetwork: true,
-	}
-	encoded, err := encodeSandboxLaunchPayload(in)
-	if err != nil {
-		t.Fatalf("encode: %v", err)
-	}
-	out, err := decodeSandboxLaunchPayload(encoded)
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if out.AllowNetwork != in.AllowNetwork {
-		t.Errorf("AllowNetwork = %v, want %v", out.AllowNetwork, in.AllowNetwork)
-	}
-	if len(out.WritePaths) != len(in.WritePaths) {
-		t.Fatalf("WritePaths = %v, want %v", out.WritePaths, in.WritePaths)
-	}
-	for i := range in.WritePaths {
-		if out.WritePaths[i] != in.WritePaths[i] {
-			t.Errorf("WritePaths[%d] = %q, want %q", i, out.WritePaths[i], in.WritePaths[i])
-		}
-	}
-}
-
-func TestDecodeSandboxLaunchPayloadRejectsBadInput(t *testing.T) {
-	cases := []struct {
-		name, payload string
-	}{
-		{"empty", ""},
-		{"invalid json", "{not json"},
-		{"oversized", strings.Repeat("a", sandboxLaunchPayloadMaxBytes+1)},
-	}
-	for _, tc := range cases {
-		if _, err := decodeSandboxLaunchPayload(tc.payload); err == nil {
-			t.Errorf("%s: decode must reject input of len %d", tc.name, len(tc.payload))
-		}
-	}
-}
-
 func TestSandboxLaunchMarkerExportContract(t *testing.T) {
 	if SandboxLaunchMarker != sandboxLaunchMarker {
 		t.Fatalf("export mismatch: %q != %q", SandboxLaunchMarker, sandboxLaunchMarker)
@@ -159,48 +118,5 @@ func TestSandboxLaunchMarkerExportContract(t *testing.T) {
 	}
 	if !strings.HasPrefix(SandboxLaunchMarker, "__ggcode_") {
 		t.Fatalf("marker must stay ggcode-namespaced, got %q", SandboxLaunchMarker)
-	}
-}
-
-func TestSandboxWriteAllowPaths(t *testing.T) {
-	workspace := t.TempDir()
-	extra := t.TempDir()
-	p := NewSandboxPolicy(true, nil, []string{extra, extra})
-	out := sandboxWriteAllowPaths(workspace, p)
-	if len(out) == 0 {
-		t.Fatal("allow paths must not be empty")
-	}
-	contains := func(path string) bool {
-		for _, got := range out {
-			if got == path {
-				return true
-			}
-		}
-		return false
-	}
-
-	seen := map[string]bool{}
-	for _, path := range out {
-		if !filepath.IsAbs(path) {
-			t.Errorf("entry %q must be absolute", path)
-		}
-		if seen[path] {
-			t.Errorf("entry %q duplicated", path)
-		}
-		seen[path] = true
-	}
-	realWorkspace, err := filepath.EvalSymlinks(workspace)
-	if err != nil {
-		t.Fatalf("EvalSymlinks(%q): %v", workspace, err)
-	}
-	if !contains(workspace) && !contains(realWorkspace) {
-		t.Errorf("workspace %q (or %q) missing from %v", workspace, realWorkspace, out)
-	}
-	realExtra, err := filepath.EvalSymlinks(extra)
-	if err != nil {
-		t.Fatalf("EvalSymlinks(%q): %v", extra, err)
-	}
-	if !contains(extra) && !contains(realExtra) {
-		t.Errorf("extra write path %q (or %q) missing from %v", extra, realExtra, out)
 	}
 }

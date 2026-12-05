@@ -237,47 +237,6 @@ func TestTGOutboundText_English(t *testing.T) {
 	}
 }
 
-func TestTGPayloadKeys(t *testing.T) {
-	tests := []struct {
-		name  string
-		input any
-		want  string
-	}{
-		{"nil", nil, "-"},
-		{"empty_map", map[string]any{}, "-"},
-		{"single", map[string]any{"b": 1, "a": 2}, "a,b"},
-		{"not_map", "string", "-"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := tgPayloadKeys(tc.input)
-			if got != tc.want {
-				t.Errorf("tgPayloadKeys() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestTGResolveReplyTo(t *testing.T) {
-	adapter := &tgAdapter{}
-	tests := []struct {
-		name    string
-		binding ChannelBinding
-		want    string
-	}{
-		{"has_message_id", ChannelBinding{LastInboundMessageID: "123"}, "123"},
-		{"empty", ChannelBinding{}, ""},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := adapter.resolveReplyTo(tc.binding)
-			if got != tc.want {
-				t.Errorf("resolveReplyTo() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestTGSeenUpdate(t *testing.T) {
 	adapter := &tgAdapter{seen: make(map[int]time.Time)}
 

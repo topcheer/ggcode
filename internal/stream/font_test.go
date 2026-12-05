@@ -42,15 +42,6 @@ func TestFindCJKFont(t *testing.T) {
 	}
 }
 
-func TestFindMonoFont(t *testing.T) {
-	path := FindMonoFont()
-	if path == "" {
-		t.Log("No mono font found")
-		return
-	}
-	t.Logf("Mono font: %s", path)
-}
-
 func TestFontDirectories(t *testing.T) {
 	dirs := fontDirectories()
 	if len(dirs) == 0 {

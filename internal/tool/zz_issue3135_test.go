@@ -5,13 +5,16 @@ import (
 	"testing"
 )
 
-func enums3135(vals ...string) []json.RawMessage {
-	out := make([]json.RawMessage, 0, len(vals))
-	for _, v := range vals {
-		out = append(out, json.RawMessage(`"`+v+`"`))
+func TestIssue3135_ExitCodeFromWrappedErr(t *testing.T) {
+
+	if got := exitCodeFromErr(errNonExit3135{}); got != -1 {
+		t.Fatalf("non-ExitError should give -1, got %d", got)
 	}
-	return out
 }
+
+type errNonExit3135 struct{}
+
+func (errNonExit3135) Error() string { return "not an exit error" }
 
 func TestIssue3135_OnNoFlipBlocked(t *testing.T) {
 	if got := findBestEnumMatch("on", enums3135("no", "off")); got != "" {
@@ -60,13 +63,10 @@ func TestIssue3135_UniqueClosestStillCorrected(t *testing.T) {
 	}
 }
 
-func TestIssue3135_ExitCodeFromWrappedErr(t *testing.T) {
-
-	if got := exitCodeFromErr(errNonExit3135{}); got != -1 {
-		t.Fatalf("non-ExitError should give -1, got %d", got)
+func enums3135(vals ...string) []json.RawMessage {
+	out := make([]json.RawMessage, 0, len(vals))
+	for _, v := range vals {
+		out = append(out, json.RawMessage(`"`+v+`"`))
 	}
+	return out
 }
-
-type errNonExit3135 struct{}
-
-func (errNonExit3135) Error() string { return "not an exit error" }

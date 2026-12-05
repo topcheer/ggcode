@@ -7,6 +7,21 @@ import (
 	"testing"
 )
 
+func TestIssue2604_AppleScriptEscaping(t *testing.T) {
+	cases := map[string]string{
+		`plain`:        `plain`,
+		`say "hi"`:     `say \"hi\"`,
+		`C:\Users\foo`: `C:\\Users\\foo`,
+		`a\nb`:         `a\\nb`,
+		`path\"and\\x`: `path\\\"and\\\\x`,
+	}
+	for in, want := range cases {
+		if got := escapeAppleScriptString(in); got != want {
+			t.Errorf("escapeAppleScriptString(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestIssue2604_ListAppsBundleIDExtraction(t *testing.T) {
 	lines := []string{
 		`CFBundleIdentifier = "com.apple.Bridge";`,
@@ -31,20 +46,5 @@ func TestIssue2604_ListAppsBundleIDExtraction(t *testing.T) {
 	}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("extracted = %v, want %v (com.apple.* must be filtered with clean IDs)", got, want)
-	}
-}
-
-func TestIssue2604_AppleScriptEscaping(t *testing.T) {
-	cases := map[string]string{
-		`plain`:        `plain`,
-		`say "hi"`:     `say \"hi\"`,
-		`C:\Users\foo`: `C:\\Users\\foo`,
-		`a\nb`:         `a\\nb`,
-		`path\"and\\x`: `path\\\"and\\\\x`,
-	}
-	for in, want := range cases {
-		if got := escapeAppleScriptString(in); got != want {
-			t.Errorf("escapeAppleScriptString(%q) = %q, want %q", in, got, want)
-		}
 	}
 }

@@ -124,9 +124,3 @@ func PersistEnabledState(name string, enabled bool) {
 	disabledCache = disabled
 	disabledCacheOK = true
 }
-
-func InvalidateDisabledCache() {
-	disabledMu.Lock()
-	disabledCacheOK = false
-	disabledMu.Unlock()
-}

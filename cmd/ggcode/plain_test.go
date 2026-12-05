@@ -11,22 +11,6 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 )
 
-func withEnv(t *testing.T, k, v string, fn func()) {
-	t.Helper()
-	old, had := os.LookupEnv(k)
-	if err := os.Setenv(k, v); err != nil {
-		t.Skipf("cannot set %s: %v", k, err)
-	}
-	defer func() {
-		if had {
-			_ = os.Setenv(k, old)
-		} else {
-			_ = os.Unsetenv(k)
-		}
-	}()
-	fn()
-}
-
 func TestIsDumbTerminal(t *testing.T) {
 	cases := []struct {
 		term string

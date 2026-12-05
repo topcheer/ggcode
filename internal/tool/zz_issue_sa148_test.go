@@ -58,45 +58,6 @@ func macroExec(t *testing.T, m *MacroTool, payload string) Result {
 	return res
 }
 
-func TestSA148_MacroDefineRunRoundTrip(t *testing.T) {
-	m, _ := newMacroTestEnv(t)
-	def := macroExec(t, m, `{"action":"define","name":"release-check","description":"pre-release checks","steps":[
-		{"tool":"zz_probe","args":{"q":"base"}},
-		{"tool":"zz_probe","args":{"q":"{{1}}"}}
-	]}`)
-	if def.IsError {
-		t.Fatalf("define failed: %s", def.Content)
-	}
-
-	run := macroExec(t, m, `{"action":"run","name":"release-check","args":["v1.2.3"]}`)
-	if run.IsError {
-		t.Fatalf("run failed: %s", run.Content)
-	}
-	if !strings.Contains(run.Content, "probe:base") || !strings.Contains(run.Content, "probe:v1.2.3") {
-		t.Fatalf("run output missing step results: %s", run.Content)
-	}
-	if !strings.Contains(run.Content, "2 step(s)") {
-		t.Fatalf("run output should report 2 steps: %s", run.Content)
-	}
-
-	lst := macroExec(t, m, `{"action":"list"}`)
-	if !strings.Contains(lst.Content, "release-check") || !strings.Contains(lst.Content, "pre-release checks") {
-		t.Fatalf("list missing macro: %s", lst.Content)
-	}
-	got := macroExec(t, m, `{"action":"get","name":"release-check"}`)
-	if !strings.Contains(got.Content, `"tool": "zz_probe"`) {
-		t.Fatalf("get output missing step: %s", got.Content)
-	}
-	del := macroExec(t, m, `{"action":"delete","name":"release-check"}`)
-	if del.IsError {
-		t.Fatalf("delete failed: %s", del.Content)
-	}
-	run2 := macroExec(t, m, `{"action":"run","name":"release-check"}`)
-	if !run2.IsError {
-		t.Fatal("run after delete must fail")
-	}
-}
-
 func TestSA148_MacroRejectsWriteTools(t *testing.T) {
 	m, _ := newMacroTestEnv(t)
 	for _, bad := range []string{"edit_file", "write_file", "run_command", "macro"} {
@@ -140,6 +101,65 @@ func TestSA148_MacroValidation(t *testing.T) {
 	}
 }
 
+func TestSA148_MacroCorruptStoreFailOpen(t *testing.T) {
+	m, _ := newMacroTestEnv(t)
+	if err := os.MkdirAll(filepath.Join(m.WorkingDir, ".ggcode"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.WorkingDir, ".ggcode", macroFileName), []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lst := macroExec(t, m, `{"action":"list"}`)
+	if lst.IsError {
+		t.Fatalf("corrupt store must fail open: %s", lst.Content)
+	}
+	if !strings.Contains(lst.Content, "no macros") {
+		t.Fatalf("expected empty store after quarantine: %s", lst.Content)
+	}
+	if _, err := os.Stat(filepath.Join(m.WorkingDir, ".ggcode", macroFileName)); !os.IsNotExist(err) {
+		t.Fatal("corrupt file should have been renamed to .corrupt")
+	}
+}
+
+func TestSA148_MacroDefineRunRoundTrip(t *testing.T) {
+	m, _ := newMacroTestEnv(t)
+	def := macroExec(t, m, `{"action":"define","name":"release-check","description":"pre-release checks","steps":[
+		{"tool":"zz_probe","args":{"q":"base"}},
+		{"tool":"zz_probe","args":{"q":"{{1}}"}}
+	]}`)
+	if def.IsError {
+		t.Fatalf("define failed: %s", def.Content)
+	}
+
+	run := macroExec(t, m, `{"action":"run","name":"release-check","args":["v1.2.3"]}`)
+	if run.IsError {
+		t.Fatalf("run failed: %s", run.Content)
+	}
+	if !strings.Contains(run.Content, "probe:base") || !strings.Contains(run.Content, "probe:v1.2.3") {
+		t.Fatalf("run output missing step results: %s", run.Content)
+	}
+	if !strings.Contains(run.Content, "2 step(s)") {
+		t.Fatalf("run output should report 2 steps: %s", run.Content)
+	}
+
+	lst := macroExec(t, m, `{"action":"list"}`)
+	if !strings.Contains(lst.Content, "release-check") || !strings.Contains(lst.Content, "pre-release checks") {
+		t.Fatalf("list missing macro: %s", lst.Content)
+	}
+	got := macroExec(t, m, `{"action":"get","name":"release-check"}`)
+	if !strings.Contains(got.Content, `"tool": "zz_probe"`) {
+		t.Fatalf("get output missing step: %s", got.Content)
+	}
+	del := macroExec(t, m, `{"action":"delete","name":"release-check"}`)
+	if del.IsError {
+		t.Fatalf("delete failed: %s", del.Content)
+	}
+	run2 := macroExec(t, m, `{"action":"run","name":"release-check"}`)
+	if !run2.IsError {
+		t.Fatal("run after delete must fail")
+	}
+}
+
 func TestSA148_MacroRunStopsAtFailure(t *testing.T) {
 	m, _ := newMacroTestEnv(t)
 	def := macroExec(t, m, `{"action":"define","name":"boom-macro","steps":[
@@ -175,26 +195,6 @@ func TestSA148_MacroPersistsAcrossInstances(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(m.WorkingDir, ".ggcode", macroFileName)); err != nil {
 		t.Fatalf("store file missing: %v", err)
-	}
-}
-
-func TestSA148_MacroCorruptStoreFailOpen(t *testing.T) {
-	m, _ := newMacroTestEnv(t)
-	if err := os.MkdirAll(filepath.Join(m.WorkingDir, ".ggcode"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(m.WorkingDir, ".ggcode", macroFileName), []byte("{not json"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	lst := macroExec(t, m, `{"action":"list"}`)
-	if lst.IsError {
-		t.Fatalf("corrupt store must fail open: %s", lst.Content)
-	}
-	if !strings.Contains(lst.Content, "no macros") {
-		t.Fatalf("expected empty store after quarantine: %s", lst.Content)
-	}
-	if _, err := os.Stat(filepath.Join(m.WorkingDir, ".ggcode", macroFileName)); !os.IsNotExist(err) {
-		t.Fatal("corrupt file should have been renamed to .corrupt")
 	}
 }
 

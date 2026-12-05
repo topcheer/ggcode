@@ -12,6 +12,21 @@ import (
 	"unicode/utf8"
 )
 
+func TestIssue4438_ActivityLabelRuneTruncation(t *testing.T) {
+
+	long := strings.Repeat("中", 70)
+	label := deriveActivityLabel("edit_file", map[string]json.RawMessage{
+		"path": json.RawMessage(`"` + long + `"`),
+	})
+	if !utf8.ValidString(label) {
+		t.Fatalf("activity label is not valid UTF-8: %q (#4438)", label)
+	}
+
+	if n := utf8.RuneCountInString(label); n > 10+60 {
+		t.Fatalf("label not truncated: %d runes (#4438)", n)
+	}
+}
+
 func TestIssue4438_BuildTaggedFilesExcludedFromGraph(t *testing.T) {
 	dir := setupTestModule(t)
 
@@ -62,20 +77,5 @@ func TestIssue4438_ReverseDepsAmbiguityAndNotFound(t *testing.T) {
 
 	if _, err := findReverseDeps(graph, "typo", 30); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("missing target must be explicit: %v (#4438)", err)
-	}
-}
-
-func TestIssue4438_ActivityLabelRuneTruncation(t *testing.T) {
-
-	long := strings.Repeat("中", 70)
-	label := deriveActivityLabel("edit_file", map[string]json.RawMessage{
-		"path": json.RawMessage(`"` + long + `"`),
-	})
-	if !utf8.ValidString(label) {
-		t.Fatalf("activity label is not valid UTF-8: %q (#4438)", label)
-	}
-
-	if n := utf8.RuneCountInString(label); n > 10+60 {
-		t.Fatalf("label not truncated: %d runes (#4438)", n)
 	}
 }

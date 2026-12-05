@@ -139,21 +139,6 @@ type statusSnapshot struct {
 	LastErr string
 }
 
-func (b *serverBreaker) snapshot() statusSnapshot {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var s string
-	switch b.state {
-	case breakerClosed:
-		s = "closed"
-	case breakerOpen:
-		s = "open"
-	case breakerHalfOpen:
-		s = "half-open"
-	}
-	return statusSnapshot{State: s, Failure: b.failures, LastErr: b.lastErr}
-}
-
 func debugLogBreaker(b *serverBreaker, event, format string, args ...interface{}) {
 	debug.Log("mcp", "breaker[%s]: %s: %s", b.server, event, fmt.Sprintf(format, args...))
 }

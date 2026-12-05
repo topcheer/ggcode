@@ -216,24 +216,6 @@ func TestCommandGate_CompoundCommandSafe(t *testing.T) {
 	}
 }
 
-func TestCommandGate_DestructiveWarnings(t *testing.T) {
-	gate := NewCommandGate()
-
-	warnings := gate.destructiveWarnings("git reset --hard HEAD")
-	if len(warnings) == 0 {
-		t.Error("expected destructive warning for git reset --hard")
-	}
-	found := false
-	for _, w := range warnings {
-		if strings.Contains(w, "uncommitted") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("expected 'uncommitted' warning, got %v", warnings)
-	}
-}
-
 func TestCommandGate_CleansDangerousEnvOverrides(t *testing.T) {
 	gate := NewCommandGate()
 
@@ -307,27 +289,6 @@ func TestGateResultHelpers(t *testing.T) {
 	}
 	if allow.IsBlocked() || ask.IsBlocked() || !block.IsBlocked() {
 		t.Error("IsBlocked() mismatch")
-	}
-}
-
-func TestSplitSemicolons(t *testing.T) {
-	tests := []struct {
-		cmd  string
-		want int
-	}{
-		{"echo hello; echo world", 2},
-		{"echo hello", 1},
-		{"echo 'hello; world'", 1},
-		{"echo \"hello; world\"", 1},
-		{"a; b; c", 3},
-		{"echo \\;test", 1},
-	}
-
-	for _, tc := range tests {
-		parts := splitSemicolons(tc.cmd)
-		if len(parts) != tc.want {
-			t.Errorf("splitSemicolons(%q) = %d parts, want %d: %v", tc.cmd, len(parts), tc.want, parts)
-		}
 	}
 }
 
@@ -579,5 +540,44 @@ func TestInteractiveCommandWarningPipeFedCatTee(t *testing.T) {
 
 	if w := g.InteractiveCommandWarning(`false || cat`); w == "" {
 		t.Fatal("cat after '||' (logical OR, not pipe) should still warn")
+	}
+}
+
+func TestCommandGate_DestructiveWarnings(t *testing.T) {
+	gate := NewCommandGate()
+
+	warnings := gate.destructiveWarnings("git reset --hard HEAD")
+	if len(warnings) == 0 {
+		t.Error("expected destructive warning for git reset --hard")
+	}
+	found := false
+	for _, w := range warnings {
+		if strings.Contains(w, "uncommitted") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("expected 'uncommitted' warning, got %v", warnings)
+	}
+}
+
+func TestSplitSemicolons(t *testing.T) {
+	tests := []struct {
+		cmd  string
+		want int
+	}{
+		{"echo hello; echo world", 2},
+		{"echo hello", 1},
+		{"echo 'hello; world'", 1},
+		{"echo \"hello; world\"", 1},
+		{"a; b; c", 3},
+		{"echo \\;test", 1},
+	}
+
+	for _, tc := range tests {
+		parts := splitSemicolons(tc.cmd)
+		if len(parts) != tc.want {
+			t.Errorf("splitSemicolons(%q) = %d parts, want %d: %v", tc.cmd, len(parts), tc.want, parts)
+		}
 	}
 }

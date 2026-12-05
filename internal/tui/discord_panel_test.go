@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -93,82 +92,6 @@ func TestDiscordPanelCreateModeInput(t *testing.T) {
 	}
 }
 
-func TestDiscordPanelBindSetsTargetFromWorkspace(t *testing.T) {
-	m := NewModel(nil, nil)
-	cfg := config.DefaultConfig()
-	cfg.IM = config.IMConfig{
-		Enabled: true,
-		Adapters: map[string]config.IMAdapterConfig{
-			"dc-b": {Enabled: true, Platform: "discord"},
-		},
-	}
-	m.SetConfig(cfg)
-	m.session = &session.Session{Workspace: filepath.Join(t.TempDir(), "workspace-alpha")}
-	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
-	if err := imMgr.SetBindingStore(store); err != nil {
-		t.Fatalf("SetBindingStore: %v", err)
-	}
-	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: m.currentWorkspacePath()})
-	imMgr.PublishAdapterState(im.AdapterState{Name: "dc-b", Platform: im.PlatformDiscord, Healthy: true, Status: "connected"})
-	m.SetIMManager(imMgr)
-
-	msg := m.bindDiscordEntry(discordBindingEntry{Adapter: "dc-b"})()
-	result, ok := msg.(discordBindResultMsg)
-	if !ok {
-		t.Fatalf("expected discordBindResultMsg, got %#v", msg)
-	}
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-	binding := imMgr.CurrentBinding()
-	if binding == nil {
-		t.Fatal("expected current binding")
-	}
-	if got := binding.TargetID; got != filepath.Base(m.currentWorkspacePath()) {
-		t.Fatalf("unexpected target id: %q", got)
-	}
-}
-
-func TestDiscordPanelUnbindRemovesChannel(t *testing.T) {
-	m := NewModel(nil, nil)
-	m.SetConfig(config.DefaultConfig())
-	m.session = &session.Session{Workspace: "/tmp/project"}
-	m.config.IM.Enabled = true
-	if m.config.IM.Adapters == nil {
-		m.config.IM.Adapters = make(map[string]config.IMAdapterConfig)
-	}
-	m.config.IM.Adapters["dc-test"] = config.IMAdapterConfig{Enabled: true, Platform: "discord"}
-	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
-	if err := imMgr.SetBindingStore(store); err != nil {
-		t.Fatalf("SetBindingStore: %v", err)
-	}
-	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: "/tmp/project"})
-	if _, err := imMgr.BindChannel(im.ChannelBinding{
-		Platform:  im.PlatformDiscord,
-		Adapter:   "dc-test",
-		TargetID:  "ops",
-		ChannelID: "chat-1",
-	}); err != nil {
-		t.Fatalf("BindChannel: %v", err)
-	}
-	m.SetIMManager(imMgr)
-	m.openDiscordPanel()
-	_, cmd := m.handleDiscordPanelKey(tea.KeyPressMsg{Text: "u"})
-	if cmd == nil {
-		t.Fatal("expected unbind command")
-	}
-	msg := cmd()
-	result, ok := msg.(discordBindResultMsg)
-	if !ok {
-		t.Fatalf("expected discordBindResultMsg, got %#v", msg)
-	}
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-}
-
 func TestDiscordPanelNoEntriesShowsMessage(t *testing.T) {
 	m := NewModel(nil, nil)
 	m.openDiscordPanel()
@@ -206,5 +129,44 @@ func TestDiscordBindingLabelsMutedActiveAvailable(t *testing.T) {
 	}
 	if !strings.Contains(labels[3], "Available") {
 		t.Fatalf("expected available, got %s", labels[3])
+	}
+}
+
+func TestDiscordPanelUnbindRemovesChannel(t *testing.T) {
+	m := NewModel(nil, nil)
+	m.SetConfig(config.DefaultConfig())
+	m.session = &session.Session{Workspace: "/tmp/project"}
+	m.config.IM.Enabled = true
+	if m.config.IM.Adapters == nil {
+		m.config.IM.Adapters = make(map[string]config.IMAdapterConfig)
+	}
+	m.config.IM.Adapters["dc-test"] = config.IMAdapterConfig{Enabled: true, Platform: "discord"}
+	imMgr := im.NewManager()
+	store := newTestBindingStore(t)
+	if err := imMgr.SetBindingStore(store); err != nil {
+		t.Fatalf("SetBindingStore: %v", err)
+	}
+	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: "/tmp/project"})
+	if _, err := imMgr.BindChannel(im.ChannelBinding{
+		Platform:  im.PlatformDiscord,
+		Adapter:   "dc-test",
+		TargetID:  "ops",
+		ChannelID: "chat-1",
+	}); err != nil {
+		t.Fatalf("BindChannel: %v", err)
+	}
+	m.SetIMManager(imMgr)
+	m.openDiscordPanel()
+	_, cmd := m.handleDiscordPanelKey(tea.KeyPressMsg{Text: "u"})
+	if cmd == nil {
+		t.Fatal("expected unbind command")
+	}
+	msg := cmd()
+	result, ok := msg.(discordBindResultMsg)
+	if !ok {
+		t.Fatalf("expected discordBindResultMsg, got %#v", msg)
+	}
+	if result.err != nil {
+		t.Fatal(result.err)
 	}
 }

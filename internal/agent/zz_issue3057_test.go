@@ -50,23 +50,3 @@ func TestIssue3057_CrossRunGateCanFireAgain(t *testing.T) {
 		t.Fatalf("run 2 message must report its own count: %s", msg2)
 	}
 }
-
-func TestIssue3057_RecordToolCallAccumulatesUntilReset(t *testing.T) {
-	o := newOverseerState()
-	o.recordToolCall("web_search", false, "", "", 999)
-	o.recordToolCall("web_search", true, "", "", 999)
-	o.recordToolCall("web_fetch", false, "", "", 999)
-	o.mu.Lock()
-	sc, fc := o.searchCalls, o.fetchCalls
-	o.mu.Unlock()
-	if sc != 1 || fc != 1 {
-		t.Fatalf("successful-only accumulation broken: search=%d fetch=%d", sc, fc)
-	}
-	o.reset()
-	o.mu.Lock()
-	sc, fc = o.searchCalls, o.fetchCalls
-	o.mu.Unlock()
-	if sc != 0 || fc != 0 {
-		t.Fatalf("#3057: accumulation must restart per run, got search=%d fetch=%d", sc, fc)
-	}
-}

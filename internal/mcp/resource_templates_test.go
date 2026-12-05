@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -125,50 +124,5 @@ func TestResourceTemplatesCacheInvalidatedByListChanged(t *testing.T) {
 	client.cacheInvalidateForNotification("notifications/resources/list_changed", nil)
 	if _, ok := client.listingCache.get(cacheResourceTemplates, ""); ok {
 		t.Fatal("cacheResourceTemplates must be invalidated by resources/list_changed")
-	}
-}
-
-func TestExpandURITemplate(t *testing.T) {
-	cases := []struct {
-		name string
-		tmpl string
-		vars map[string]string
-		want string
-	}{
-		{"simple", "db://tables/{name}", map[string]string{"name": "users"}, "db://tables/users"},
-		{"pct-encoding", "db://rows/{id}", map[string]string{"id": "a b/c"}, "db://rows/a%20b%2Fc"},
-		{"reserved keeps separators", "file:///{+path}", map[string]string{"path": "a/b"}, "file:///a/b"},
-		{"scalar comma pct-encoded (RFC 6570 §3.2.1, #3809)", "db://keys/{k}", map[string]string{"k": "a,b"}, "db://keys/a%2Cb"},
-		{"reserved keeps literal comma (#3809)", "file:///{+path}", map[string]string{"path": "a,b.txt"}, "file:///a,b.txt"},
-		{"literal passthrough", "scheme://host/{v}/tail", map[string]string{"v": "x"}, "scheme://host/x/tail"},
-	}
-	for _, tc := range cases {
-		got, err := ExpandURITemplate(tc.tmpl, tc.vars)
-		if err != nil {
-			t.Errorf("%s: unexpected error: %v", tc.name, err)
-			continue
-		}
-		if got != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
-		}
-	}
-
-	errCases := []struct {
-		name string
-		tmpl string
-		vars map[string]string
-	}{
-		{"missing var", "db://tables/{name}", map[string]string{}},
-		{"empty var", "db://tables/{name}", map[string]string{"name": " "}},
-		{"unclosed", "db://tables/{name", map[string]string{"name": "x"}},
-		{"unsupported operator", "db://search{?q}", map[string]string{"q": "x"}},
-		{"unsupported modifier", "db://tables/{name:3}", map[string]string{"name": "x"}},
-	}
-	for _, tc := range errCases {
-		if _, err := ExpandURITemplate(tc.tmpl, tc.vars); err == nil {
-			t.Errorf("%s: expected error, got none", tc.name)
-		} else if !strings.Contains(err.Error(), tc.tmpl) {
-			t.Errorf("%s: error should name the template, got: %v", tc.name, err)
-		}
 	}
 }

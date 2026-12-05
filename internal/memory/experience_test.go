@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/topcheer/ggcode/internal/config"
 )
 
 func newTestExperienceStore(t *testing.T) *ExperienceStore {
@@ -181,37 +179,6 @@ func TestExperienceFormatIndexEmptyWhenNoMatch(t *testing.T) {
 	}
 }
 
-func TestExperienceRoundTripPersistsFields(t *testing.T) {
-	es := newTestExperienceStore(t)
-	id, _, err := es.Record("Port the streaming parser to v2", "Strangler-fig migration behind a build tag.", "partial",
-		[]string{"parser/a.go", "parser/b.go"})
-	if err != nil {
-		t.Fatalf("Record failed: %v", err)
-	}
-
-	es2 := NewExperienceStore(es.Dir())
-	cases, err := es2.List()
-	if err != nil {
-		t.Fatalf("List failed: %v", err)
-	}
-	if len(cases) != 1 {
-		t.Fatalf("want 1 case, got %d", len(cases))
-	}
-	c := cases[0]
-	if c.ID != id || c.Outcome != "partial" {
-		t.Fatalf("round-trip mismatch: %+v", c)
-	}
-	if len(c.Files) != 2 || c.Files[0] != "parser/a.go" {
-		t.Fatalf("files lost in round-trip: %v", c.Files)
-	}
-	if !strings.Contains(c.Approach, "Strangler-fig") {
-		t.Fatalf("approach lost in round-trip: %q", c.Approach)
-	}
-	if c.Created.IsZero() || c.Updated.IsZero() {
-		t.Fatalf("timestamps lost: %+v", c)
-	}
-}
-
 func TestExperienceRecordValidation(t *testing.T) {
 	es := newTestExperienceStore(t)
 	if _, _, err := es.Record("   ", "approach", "success", nil); err == nil {
@@ -231,15 +198,6 @@ func TestExperienceRecordValidation(t *testing.T) {
 
 	if got := (&ExperienceStore{}).FormatIndex("q", 3); got != "" {
 		t.Fatalf("disabled store should format nothing")
-	}
-}
-
-func TestExperienceProjectStoreSkipsHome(t *testing.T) {
-	if NewProjectExperienceStore("") != nil {
-		t.Fatalf("empty workingDir should yield nil store")
-	}
-	if s := NewProjectExperienceStore(config.HomeDir()); s != nil {
-		t.Fatalf("HOME workingDir should yield nil store, got %v", s.Dir())
 	}
 }
 

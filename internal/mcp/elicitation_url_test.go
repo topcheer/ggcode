@@ -3,7 +3,6 @@ package mcp
 import (
 	"encoding/json"
 	"testing"
-	"time"
 )
 
 func TestParseElicitationParamsURLMode(t *testing.T) {
@@ -101,53 +100,5 @@ func TestElicitationCapabilityAdvertisesBothModes(t *testing.T) {
 	}
 	if probe.Elicitation.Form == nil || probe.Elicitation.URL == nil {
 		t.Fatalf("capability must declare both form and url modes, got %s", data)
-	}
-}
-
-func TestElicitationCompleteNotificationBookkeeping(t *testing.T) {
-	c := NewClient("test", "echo", nil)
-	c.trackURLElicitation("id-1")
-	if _, known := c.pendingURLElicitations["id-1"]; !known {
-		t.Fatal("id-1 should be tracked")
-	}
-	c.handleElicitationComplete(json.RawMessage(`{"elicitationId":"id-1"}`))
-	if _, known := c.pendingURLElicitations["id-1"]; known {
-		t.Fatal("id-1 should be retired after completion")
-	}
-
-	c.handleElicitationComplete(json.RawMessage(`{"elicitationId":"nope"}`))
-	c.handleElicitationComplete(json.RawMessage(`{}`))
-	c.handleElicitationComplete(nil)
-}
-
-func TestProcessNotificationInterceptsElicitationComplete(t *testing.T) {
-	c := NewClient("test", "echo", nil)
-
-	generic := make(chan string, 8)
-	c.SetNotificationHandler(func(method string, params json.RawMessage) {
-		generic <- method
-	})
-	c.trackURLElicitation("id-2")
-	c.processNotification(&Notification{
-		Method: "notifications/elicitation/complete",
-		Params: json.RawMessage(`{"elicitationId":"id-2"}`),
-	})
-	select {
-	case method := <-generic:
-		t.Fatalf("elicitation/complete must be handled internally, not forwarded (%s)", method)
-	case <-time.After(200 * time.Millisecond):
-	}
-	if _, known := c.pendingURLElicitations["id-2"]; known {
-		t.Fatal("id-2 should be retired via processNotification")
-	}
-
-	c.processNotification(&Notification{Method: "notifications/tools/list_changed"})
-	select {
-	case method := <-generic:
-		if method != "notifications/tools/list_changed" {
-			t.Fatalf("unexpected forwarded method %q", method)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("other notifications must still reach the generic handler")
 	}
 }

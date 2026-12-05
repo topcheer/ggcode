@@ -2,26 +2,30 @@ package tool
 
 import (
 	"context"
+	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/subagent"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/topcheer/ggcode/internal/config"
-	"github.com/topcheer/ggcode/internal/subagent"
 )
 
 type panickingAgentRegistry struct{ inner *mockACPAgentRegistry }
 
-func (p *panickingAgentRegistry) Available() []string { return p.inner.Available() }
+type panickingACPAgentClient struct{ mockACPAgentClient }
+
+// #5825: poll via SnapshotByID (lock-safe). Reading sa.Status off the
+// raw *SubAgent races Manager.SetCancel's write under sa.mu (full-package
+// -race run).
+
 func (p *panickingAgentRegistry) AgentInfo(name string) (string, string, bool) {
 	return p.inner.AgentInfo(name)
 }
+
 func (p *panickingAgentRegistry) SetWorkingDir(dir string) { p.inner.SetWorkingDir(dir) }
+
 func (p *panickingAgentRegistry) Get(ctx context.Context, name string) (ACPAgentClient, error) {
 	return &panickingACPAgentClient{}, nil
 }
-
-type panickingACPAgentClient struct{ mockACPAgentClient }
 
 func (c *panickingACPAgentClient) PromptStream(
 	ctx context.Context,
@@ -30,6 +34,8 @@ func (c *panickingACPAgentClient) PromptStream(
 ) (*ACPPromptResult, error) {
 	panic("boom from stream")
 }
+
+func (p *panickingAgentRegistry) Available() []string { return p.inner.Available() }
 
 func TestIssue4436DelegatePanicCompletesSubAgent(t *testing.T) {
 	reg := &mockACPAgentRegistry{
@@ -69,9 +75,7 @@ func TestIssue4436DelegatePanicCompletesSubAgent(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		// #5825: poll via SnapshotByID (lock-safe). Reading sa.Status off the
-		// raw *SubAgent races Manager.SetCancel's write under sa.mu (full-package
-		// -race run).
+
 		if snap, ok := mgr.SnapshotByID(id); ok {
 			if snap.Status != subagent.StatusRunning && snap.Status != subagent.StatusPending {
 

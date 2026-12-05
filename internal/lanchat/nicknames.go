@@ -89,11 +89,6 @@ func AgentNick(humanNick string) string {
 	return humanNick + "_agent"
 }
 
-func ParseNickRole(input string) (nick, role string) {
-	nick, role, _ = ParseNickRoleTeam(input)
-	return
-}
-
 func ParseNickRoleTeam(input string) (nick, role, team string) {
 	input = strings.TrimSpace(input)
 	parts := strings.Split(input, "@")

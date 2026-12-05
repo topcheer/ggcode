@@ -8,114 +8,6 @@ import (
 	"time"
 )
 
-func TestMemoryBindingStore_SaveListDelete(t *testing.T) {
-	store := NewMemoryBindingStore()
-
-	list, err := store.ListByWorkspace("/workspace/ws1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(list) != 0 {
-		t.Error("expected empty list for non-existent binding")
-	}
-
-	binding := ChannelBinding{
-		Workspace: "/workspace/ws1",
-		Platform:  PlatformQQ,
-		Adapter:   "qq-bot",
-		TargetID:  "user123",
-	}
-	if err := store.Save(binding); err != nil {
-		t.Fatal(err)
-	}
-
-	loaded, err := store.ListByWorkspace("/workspace/ws1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(loaded) != 1 || loaded[0].TargetID != "user123" {
-		t.Errorf("expected TargetID=user123, got %v", loaded)
-	}
-
-	byAdapter, err := store.ListByAdapter("qq-bot")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(byAdapter) != 1 || byAdapter[0].TargetID != "user123" {
-		t.Errorf("expected TargetID=user123 via adapter, got %v", byAdapter)
-	}
-
-	list, err = store.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(list) != 1 {
-		t.Errorf("expected 1 binding, got %d", len(list))
-	}
-
-	if err := store.Delete("/workspace/ws1", "qq-bot"); err != nil {
-		t.Fatal(err)
-	}
-
-	loaded, err = store.ListByWorkspace("/workspace/ws1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(loaded) != 0 {
-		t.Error("expected empty after delete")
-	}
-}
-
-func TestMemoryBindingStore_MultipleBindings(t *testing.T) {
-	store := NewMemoryBindingStore()
-
-	for i := 0; i < 5; i++ {
-		store.Save(ChannelBinding{
-			Workspace: "/ws1",
-			Platform:  PlatformQQ,
-			Adapter:   "bot" + string(rune('0'+i)),
-			TargetID:  "target" + string(rune('0'+i)),
-		})
-	}
-
-	list, err := store.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(list) != 5 {
-		t.Errorf("expected 5 bindings, got %d", len(list))
-	}
-
-	byWorkspace, err := store.ListByWorkspace("/ws1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(byWorkspace) != 5 {
-		t.Errorf("expected 5 bindings for /ws1, got %d", len(byWorkspace))
-	}
-
-	store.Delete("/ws1", "bot2")
-	list, _ = store.List()
-	if len(list) != 4 {
-		t.Errorf("expected 4 bindings after delete, got %d", len(list))
-	}
-}
-
-func TestMemoryBindingStore_BoundAtAutoSet(t *testing.T) {
-	store := NewMemoryBindingStore()
-	binding := ChannelBinding{
-		Workspace: "/ws1",
-		Platform:  PlatformQQ,
-		Adapter:   "bot1",
-	}
-	store.Save(binding)
-
-	loaded, _ := store.ListByWorkspace("/ws1")
-	if len(loaded) != 1 || loaded[0].BoundAt.IsZero() {
-		t.Error("expected BoundAt to be auto-set")
-	}
-}
-
 func TestJSONFileBindingStore_SaveListDelete(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "bindings.json")
@@ -340,17 +232,6 @@ func TestDefaultBindingsPath_WriteReadUnderOverrideHome(t *testing.T) {
 	}
 	if len(data) == 0 {
 		t.Error("bindings file is empty")
-	}
-}
-
-func TestCompositeKey(t *testing.T) {
-	key := compositeKey("/ws1", "bot1")
-	ws, adapter := splitCompositeKey(key)
-	if ws != normalizeWorkspace("/ws1") {
-		t.Errorf("expected workspace %q, got %q", normalizeWorkspace("/ws1"), ws)
-	}
-	if adapter != "bot1" {
-		t.Errorf("expected adapter bot1, got %q", adapter)
 	}
 }
 

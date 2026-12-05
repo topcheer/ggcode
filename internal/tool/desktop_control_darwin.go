@@ -375,31 +375,6 @@ func swiftStringLiteral(s string) string {
 	return b.String()
 }
 
-func jxaStringLiteral(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch r {
-		case '\\':
-			b.WriteString(`\\`)
-		case '"':
-			b.WriteString(`\"`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\r':
-			b.WriteString(`\r`)
-		case '\t':
-			b.WriteString(`\t`)
-		default:
-			if r < 0x20 {
-				fmt.Fprintf(&b, `\u%04X`, r)
-			} else {
-				b.WriteRune(r)
-			}
-		}
-	}
-	return b.String()
-}
-
 func runSwiftCGEvent(ctx context.Context, code string) (Result, error) {
 	cmd := exec.CommandContext(ctx, "swift", "-e", code)
 	out, err := cmd.CombinedOutput()
@@ -582,6 +557,7 @@ func findElement(ctx context.Context, searchText string, maxDepth int) (Result, 
 			matches = append(matches, e)
 		}
 	}
+
 	// Refs are per snapshot: number the full tree so a ref from a concurrent
 	// snapshot_ui stays meaningful, then report the matching subset.
 	all := storeDesktopRefs(info.Elements)

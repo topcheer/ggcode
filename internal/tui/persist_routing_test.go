@@ -9,45 +9,6 @@ import (
 	"github.com/topcheer/ggcode/internal/session"
 )
 
-func TestSwitchToSessionUpdatesCurrentSession(t *testing.T) {
-	dir, _ := os.MkdirTemp("", "ggcode_test_*")
-	defer os.RemoveAll(dir)
-
-	store, _ := session.NewJSONLStore(dir)
-
-	oldSes := session.NewSession("zai", "default", "model")
-	oldSes.Messages = []provider.Message{
-		{Role: "user", Content: []provider.ContentBlock{{Type: "text", Text: "old message"}}},
-	}
-	_ = store.Save(oldSes)
-	_ = store.AppendMetaToDisk(oldSes)
-	_ = store.AppendMessagesBatchToDisk(oldSes, oldSes.Messages)
-
-	newSes := session.NewSession("zai", "default", "model")
-
-	m := newTestModel()
-	m.sessionStore = store
-	m.SetSession(oldSes, store)
-
-	var callbackSession *session.Session
-	m.sessionUpdateCallback = func(s *session.Session) {
-		callbackSession = s
-	}
-
-	m.SetSession(newSes, store)
-
-	if callbackSession == nil {
-		t.Fatal("sessionUpdateCallback was not called")
-	}
-	if callbackSession.ID != newSes.ID {
-		t.Errorf("expected callback session %s, got %s", newSes.ID, callbackSession.ID)
-	}
-
-	if m.Session().ID != newSes.ID {
-		t.Errorf("expected m.session %s, got %s", newSes.ID, m.Session().ID)
-	}
-}
-
 func TestPersistHandlerRoutesToCorrectSession(t *testing.T) {
 	dir, _ := os.MkdirTemp("", "ggcode_test_*")
 	defer os.RemoveAll(dir)
@@ -106,5 +67,44 @@ func TestPersistHandlerRoutesToCorrectSession(t *testing.T) {
 	}
 	if info1.Size() == 0 || info2.Size() == 0 {
 		t.Errorf("both session files should have content: ses1=%d ses2=%d", info1.Size(), info2.Size())
+	}
+}
+
+func TestSwitchToSessionUpdatesCurrentSession(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "ggcode_test_*")
+	defer os.RemoveAll(dir)
+
+	store, _ := session.NewJSONLStore(dir)
+
+	oldSes := session.NewSession("zai", "default", "model")
+	oldSes.Messages = []provider.Message{
+		{Role: "user", Content: []provider.ContentBlock{{Type: "text", Text: "old message"}}},
+	}
+	_ = store.Save(oldSes)
+	_ = store.AppendMetaToDisk(oldSes)
+	_ = store.AppendMessagesBatchToDisk(oldSes, oldSes.Messages)
+
+	newSes := session.NewSession("zai", "default", "model")
+
+	m := newTestModel()
+	m.sessionStore = store
+	m.SetSession(oldSes, store)
+
+	var callbackSession *session.Session
+	m.sessionUpdateCallback = func(s *session.Session) {
+		callbackSession = s
+	}
+
+	m.SetSession(newSes, store)
+
+	if callbackSession == nil {
+		t.Fatal("sessionUpdateCallback was not called")
+	}
+	if callbackSession.ID != newSes.ID {
+		t.Errorf("expected callback session %s, got %s", newSes.ID, callbackSession.ID)
+	}
+
+	if m.Session().ID != newSes.ID {
+		t.Errorf("expected m.session %s, got %s", newSes.ID, m.Session().ID)
 	}
 }

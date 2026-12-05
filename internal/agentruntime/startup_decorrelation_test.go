@@ -1,13 +1,12 @@
 package agentruntime
 
 import (
+	"github.com/topcheer/ggcode/internal/memory"
 	"math/rand"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/topcheer/ggcode/internal/memory"
 )
 
 // newSeededRand gives tests a deterministic jitter source.
@@ -46,27 +45,6 @@ func TestShouldSkipStartupConsolidation(t *testing.T) {
 				t.Fatalf("since must be non-negative, got %v", since)
 			}
 		})
-	}
-}
-
-// end-to-end: Consolidate persists LastRun; LastConsolidationRun surfaces it.
-func TestLastConsolidationRun_Persisted(t *testing.T) {
-	dir := t.TempDir()
-	am := memory.NewAutoMemoryAt(dir)
-	if last := am.LastConsolidationRun(); !last.IsZero() {
-		t.Fatalf("fresh store must report zero LastRun, got %v", last)
-	}
-	am.Consolidate(dir)
-	last := am.LastConsolidationRun()
-	if last.IsZero() {
-		t.Fatal("after Consolidate, LastConsolidationRun must be non-zero")
-	}
-	if age := time.Since(last); age > time.Minute {
-		t.Fatalf("LastRun should be ~now, age %v", age)
-	}
-	// the startup gate consumes exactly this value
-	if skip, _ := shouldSkipStartupConsolidation(last, time.Now()); !skip {
-		t.Fatal("a run recorded now must gate a same-instant boot to skip")
 	}
 }
 
@@ -139,11 +117,35 @@ func TestSweepSlot_SingleWinnerAcross12Instances(t *testing.T) {
 	if losers != 11 {
 		t.Fatalf("11 instances must defer silently, got %d", losers)
 	}
-	// release the winner, then the slot must be claimable again
+
+	// release the winner, then the slot must be claimable agai
 	if releaseWinner != nil {
 		releaseWinner()
 	}
 	if _, held, err := acquireSweepSlot(statePath, func() time.Time { return now.Add(time.Minute) }); err != nil || held {
 		t.Fatalf("post-release acquire must proceed: held=%v err=%v", held, err)
+	}
+}
+
+// end-to-end: Consolidate persists LastRun; LastConsolidationRun surfaces it.
+
+// end-to-end: Consolidate persists LastRun; LastConsolidationRun surfaces it.
+func TestLastConsolidationRun_Persisted(t *testing.T) {
+	dir := t.TempDir()
+	am := memory.NewProjectAutoMemory(dir)
+	if last := am.LastConsolidationRun(); !last.IsZero() {
+		t.Fatalf("fresh store must report zero LastRun, got %v", last)
+	}
+	am.Consolidate(dir)
+	last := am.LastConsolidationRun()
+	if last.IsZero() {
+		t.Fatal("after Consolidate, LastConsolidationRun must be non-zero")
+	}
+	if age := time.Since(last); age > time.Minute {
+		t.Fatalf("LastRun should be ~now, age %v", age)
+	}
+
+	if skip, _ := shouldSkipStartupConsolidation(last, time.Now()); !skip {
+		t.Fatal("a run recorded now must gate a same-instant boot to skip")
 	}
 }

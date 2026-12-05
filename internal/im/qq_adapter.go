@@ -405,10 +405,6 @@ func (a *qqAdapter) outboundText(event OutboundEvent) string {
 	}
 }
 
-func (a *qqAdapter) buildTextBody(content, chatType, replyTo string, replySeq int) map[string]any {
-	return a.buildTextBodyWithMode(content, chatType, replyTo, replySeq, a.markdownSupport)
-}
-
 func (a *qqAdapter) buildTextBodyWithMode(content, chatType, replyTo string, replySeq int, markdown bool) map[string]any {
 	replyTo = strings.TrimSpace(replyTo)
 	if markdown {
@@ -434,10 +430,6 @@ func (a *qqAdapter) buildTextBodyWithMode(content, chatType, replyTo string, rep
 		}
 	}
 	return body
-}
-
-func (a *qqAdapter) formatOutboundContent(content string) string {
-	return content
 }
 
 func isQQMarkdownRejected(err error) bool {
@@ -1098,12 +1090,6 @@ func (a *qqAdapter) refreshTokenOnce(ctx context.Context) (string, error) {
 	return a.token, nil
 }
 
-func (a *qqAdapter) accessToken() string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.token
-}
-
 func (a *qqAdapter) clearToken() {
 	a.mu.Lock()
 	a.token = ""
@@ -1510,19 +1496,6 @@ func (a *qqAdapter) seenMessage(messageID string) bool {
 	}
 	a.seen[messageID] = now
 	return false
-}
-
-func qqPayloadKeys(value any) string {
-	d, ok := value.(map[string]any)
-	if !ok || len(d) == 0 {
-		return "-"
-	}
-	keys := make([]string, 0, len(d))
-	for key := range d {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return strings.Join(keys, ",")
 }
 
 func (a *qqAdapter) publishState(healthy bool, status, lastErr string) {

@@ -3,33 +3,15 @@ package tool
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"fmt"
 	"github.com/topcheer/ggcode/internal/lsp"
 )
-
-func TestNearbyIdentifierPositionsUsesClosestSymbolCandidates(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sample.cs")
-	source := "var message = new Message(author, body);\n"
-	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
-		t.Fatalf("WriteFile(sample.cs) error = %v", err)
-	}
-	positions := nearbyIdentifierPositions(path, lsp.Position{Line: 1, Character: 18})
-	if len(positions) < 3 {
-		t.Fatalf("expected multiple fallback positions, got %#v", positions)
-	}
-	if positions[0] != (lsp.Position{Line: 1, Character: 19}) {
-		t.Fatalf("expected right-side Message candidate first, got %#v", positions)
-	}
-	if positions[1] != (lsp.Position{Line: 1, Character: 15}) {
-		t.Fatalf("expected second candidate to be new, got %#v", positions)
-	}
-}
 
 func TestLSPSymbolsToolWithInstalledGopls(t *testing.T) {
 	if _, err := exec.LookPath("gopls"); err != nil {
@@ -243,43 +225,6 @@ func TestLSPToolsWithExternalPythonFixture(t *testing.T) {
 	}
 }
 
-func TestApplyLSPFileEdits_BlastRadiusWarning(t *testing.T) {
-	dir := t.TempDir()
-
-	files := make([]string, 4)
-	for i := range files {
-		files[i] = filepath.Join(dir, fmt.Sprintf("file%d.go", i))
-		content := fmt.Sprintf("package test\n\nvar OldName%d = %d\n", i, i)
-		if err := os.WriteFile(files[i], []byte(content), 0o644); err != nil {
-			t.Fatalf("WriteFile error = %v", err)
-		}
-	}
-
-	edits := make([]lsp.FileEdit, len(files))
-	for i, f := range files {
-		edits[i] = lsp.FileEdit{
-			Path: f,
-			Edits: []lsp.TextEdit{{
-				Range:   lsp.Range{Start: lsp.Position{Line: 3, Character: 5}, End: lsp.Position{Line: 3, Character: 12}},
-				NewText: fmt.Sprintf("NewName%d", i),
-			}},
-		}
-	}
-
-	allow := func(p string) bool { return strings.HasPrefix(p, dir) }
-	result, err := applyLSPFileEdits(edits, allow)
-	if err != nil {
-		t.Fatalf("applyLSPFileEdits error = %v", err)
-	}
-
-	if !strings.Contains(result, "WARNING: High blast-radius rename") {
-		t.Fatalf("expected blast-radius warning in result, got:\n%s", result)
-	}
-	if !strings.Contains(result, "4 files changed") {
-		t.Fatalf("expected '4 files changed' in result, got:\n%s", result)
-	}
-}
-
 func TestApplyLSPFileEdits_NoWarningForSingleFile(t *testing.T) {
 	dir := t.TempDir()
 	filePath := filepath.Join(dir, "single.go")
@@ -332,5 +277,42 @@ func TestApplyTextEditsRejectsOverlap(t *testing.T) {
 	}
 	if _, _, err := applyTextEdits("abcdef\n", edits); err == nil {
 		t.Fatal("overlapping edits must be rejected, got nil error")
+	}
+}
+
+func TestApplyLSPFileEdits_BlastRadiusWarning(t *testing.T) {
+	dir := t.TempDir()
+
+	files := make([]string, 4)
+	for i := range files {
+		files[i] = filepath.Join(dir, fmt.Sprintf("file%d.go", i))
+		content := fmt.Sprintf("package test\n\nvar OldName%d = %d\n", i, i)
+		if err := os.WriteFile(files[i], []byte(content), 0o644); err != nil {
+			t.Fatalf("WriteFile error = %v", err)
+		}
+	}
+
+	edits := make([]lsp.FileEdit, len(files))
+	for i, f := range files {
+		edits[i] = lsp.FileEdit{
+			Path: f,
+			Edits: []lsp.TextEdit{{
+				Range:   lsp.Range{Start: lsp.Position{Line: 3, Character: 5}, End: lsp.Position{Line: 3, Character: 12}},
+				NewText: fmt.Sprintf("NewName%d", i),
+			}},
+		}
+	}
+
+	allow := func(p string) bool { return strings.HasPrefix(p, dir) }
+	result, err := applyLSPFileEdits(edits, allow)
+	if err != nil {
+		t.Fatalf("applyLSPFileEdits error = %v", err)
+	}
+
+	if !strings.Contains(result, "WARNING: High blast-radius rename") {
+		t.Fatalf("expected blast-radius warning in result, got:\n%s", result)
+	}
+	if !strings.Contains(result, "4 files changed") {
+		t.Fatalf("expected '4 files changed' in result, got:\n%s", result)
 	}
 }

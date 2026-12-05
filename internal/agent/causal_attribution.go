@@ -120,11 +120,6 @@ func normalizeCausalPath(p string) string {
 	return filepath.ToSlash(filepath.Clean(p))
 }
 
-func computeCRS(edit causalEditStep, errorFiles []string, recencyRank int) int {
-	score, _, _ := computeCRSDetail(edit, errorFiles, recencyRank, nil)
-	return score
-}
-
 func computeCRSDetail(edit causalEditStep, errorFiles []string, recencyRank int, bareAmbiguous map[string]bool) (int, bool, bool) {
 	score := 0
 	fileMatch := false

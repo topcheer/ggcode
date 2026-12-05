@@ -80,6 +80,7 @@ const strongSearchRelevance = 40
 func relevanceScore(query string, results []searchResult) int {
 	terms := tokenizeQuery(query)
 	if len(terms) == 0 {
+
 		// CJK queries have no Latin terms: score Han bigrams instead, so a
 		// decoy SERP ("Google home page" for 投资词典) still scores 0.
 		terms = cjkBigrams(query)
@@ -107,6 +108,7 @@ func ddgSearchURL(query string) string {
 }
 
 func bingSearchURLFor(query string) string {
+
 	// CJK queries get the zh-CN market, otherwise Bing ranks by IP location.
 	if containsCJK(query) {
 		return bingSearchURL + url.QueryEscape(query) + "&mkt=zh-CN"
@@ -221,16 +223,6 @@ func (s *searchBackendState) deleteLocked(key string) {
 	}
 }
 
-// resetSearchBackends clears the breaker and cache (tests).
-func resetSearchBackends() {
-	searchBackends.mu.Lock()
-	defer searchBackends.mu.Unlock()
-	searchBackends.failures = map[string]int{}
-	searchBackends.skipUntil = map[string]time.Time{}
-	searchBackends.cache = map[string]searchCacheEntry{}
-	searchBackends.cacheKeys = nil
-}
-
 // querySearchBackends runs the query through the backend chain and returns
 // the first non-empty raw result set (pre domain filtering) plus the backend
 // it came from (prefixed with "cache:" on a cache hit). An empty result means
@@ -274,6 +266,7 @@ func querySearchBackends(ctx context.Context, query string, fetchLimit int) ([]s
 		score := relevanceScore(query, results)
 		debug.Log("websearch", "backend %s: %d results (relevance %d) for %q in %s", p.name, len(results), score, query, time.Since(start).Round(time.Millisecond))
 		if len(results) == 0 {
+
 			// Not counted as a failure: a rare query legitimately has no
 			// hits, and the next backend may still answer it.
 			continue

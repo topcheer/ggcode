@@ -179,37 +179,6 @@ func (s *successDeclareState) recordToolCall() {
 	}
 }
 
-func (s *successDeclareState) maybeWarn(currentIter int) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.fired || s.warnCount >= sdMaxWarns {
-		return ""
-	}
-	if s.declarationIter < 0 {
-		return ""
-	}
-
-	if s.actionsSince < sdMinActionsAfterDecl {
-		return ""
-	}
-	if currentIter <= s.declarationIter+1 {
-		return ""
-	}
-
-	s.fired = true
-	s.warnCount++
-
-	return `[Metacognitive Calibration] You declared task completion at iteration ` +
-		itoaSD(s.declarationIter+1) + `, but have since taken ` + itoaSD(s.actionsSince) +
-		` additional tool call actions. This indicates your success declaration was premature: ` +
-		`the task was not actually complete when you said it was. ` +
-		`Before declaring completion, verify: (1) the build passes, (2) tests pass, ` +
-		`(3) all requirements from the original request are met. ` +
-		`Avoid claiming "done" while unresolved work remains. ` +
-		`If additional work was discovered after your declaration, acknowledge the gap explicitly.`
-}
-
 func sdFindDeclaration(lowerText string) (string, int) {
 	for _, phrase := range sdDeclPhrases {
 
@@ -271,11 +240,6 @@ func sdIndexDone(lowerText string) int {
 		}
 		return i
 	}
-}
-
-func sdContainsDeclaration(lowerText string) bool {
-	_, idx := sdFindDeclaration(lowerText)
-	return idx >= 0
 }
 
 var sdContinuationPhrases = []string{
@@ -391,42 +355,4 @@ func sdHasCaveatWindowed(lowerText string, declStart, declEnd int) bool {
 
 	}
 	return false
-}
-
-func sdHasCaveat(lowerText string) bool {
-	for _, caveat := range sdCaveatPhrases {
-		if strings.Contains(lowerText, caveat) {
-			return true
-		}
-	}
-	return false
-}
-
-func itoaSD(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
-}
-
-func (s *successDeclareState) markUndelivered() {
-	s.fired = false
-	if s.warnCount > 0 {
-		s.warnCount--
-	}
 }

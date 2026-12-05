@@ -133,30 +133,6 @@ func TestDingtalkSendAddressesBindingUserWebhook(t *testing.T) {
 	}
 }
 
-func TestDingtalkTriggerTypingUsesBindingContext(t *testing.T) {
-	a := &dingtalkAdapter{
-		name:        "test",
-		accessToken: "fake-token",
-		reactedMsgs: make(map[string]bool),
-		httpClient:  &http.Client{Timeout: 5 * time.Second},
-	}
-	a.recordCallbackContext("staffB", dingtalkCallbackContext{convID: "convB", msgID: "midB"})
-
-	if err := a.TriggerTyping(context.Background(), ChannelBinding{ChannelID: "staffA"}); err != nil {
-		t.Fatalf("TriggerTyping for uncached staffA: %v", err)
-	}
-	if len(a.reactedMsgs) != 0 {
-		t.Fatalf("reactedMsgs = %v after uncached user, want empty (no cross-user reaction)", a.reactedMsgs)
-	}
-
-	if err := a.TriggerTyping(context.Background(), ChannelBinding{ChannelID: "staffB"}); err != nil {
-		t.Fatalf("TriggerTyping for staffB: %v", err)
-	}
-	if !a.reactedMsgs["midB"] {
-		t.Fatal("expected midB to be marked as reacted for staffB")
-	}
-}
-
 func TestDingtalkBotCallbackACKNotBlockedBySlowProcessing(t *testing.T) {
 
 	hangReleased := make(chan struct{})

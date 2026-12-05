@@ -36,31 +36,6 @@ func kgSetup(t *testing.T) *KnowledgeGraphTool {
 	return tool
 }
 
-func TestKGLinkSetsTemporalDefaults(t *testing.T) {
-	tool := kgSetup(t)
-	kgMustOK(t, tool, `{"action":"link","id":"a","to":"b","type":"relates-to"}`)
-
-	store, err := tool.load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(store.Edges) != 1 {
-		t.Fatalf("want 1 edge, got %d", len(store.Edges))
-	}
-	e := store.Edges[0]
-	if e.RecordedAt.IsZero() {
-		t.Error("recorded_at not set on link")
-	}
-	if e.ValidFrom == nil {
-		t.Error("#2595: valid_from must default to the link moment (schema: defaults to now), got nil")
-	} else if !e.ValidFrom.Equal(e.RecordedAt) {
-		t.Errorf("default valid_from should equal recorded_at (link moment), got %v vs %v", *e.ValidFrom, e.RecordedAt)
-	}
-	if e.ValidUntil != nil {
-		t.Errorf("fresh edge must not be invalidated, got %v", *e.ValidUntil)
-	}
-}
-
 func TestKGLinkBackdatedValidFrom(t *testing.T) {
 	tool := kgSetup(t)
 	kgMustOK(t, tool, `{"action":"link","id":"a","to":"b","type":"relates-to","valid_from":"2026-01-01T00:00:00Z"}`)
@@ -86,39 +61,6 @@ func TestKGLinkInvalidValidFrom(t *testing.T) {
 	}
 	if !strings.Contains(r.Content, "invalid valid_from") {
 		t.Errorf("error should mention invalid valid_from: %s", r.Content)
-	}
-}
-
-func TestKGDedupValidVsInvalidated(t *testing.T) {
-	tool := kgSetup(t)
-	link := `{"action":"link","id":"a","to":"b","type":"relates-to"}`
-
-	kgMustOK(t, tool, link)
-
-	r := kgExec(t, tool, link)
-	if r.IsError || !strings.Contains(r.Content, "already exists") {
-		t.Fatalf("duplicate should report already exists: %s", r.Content)
-	}
-
-	r = kgMustOK(t, tool, `{"action":"invalidate","id":"a","to":"b"}`)
-	if !strings.Contains(r.Content, "Invalidated 1 edge") {
-		t.Errorf("invalidate should report 1 edge: %s", r.Content)
-	}
-	r = kgMustOK(t, tool, link)
-	if !strings.Contains(r.Content, "Re-validated") {
-		t.Errorf("re-link after invalidate should re-assert: %s", r.Content)
-	}
-	store, err := tool.load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(store.Edges) != 2 {
-		t.Fatalf("want 2 intervals, got %d", len(store.Edges))
-	}
-
-	r = kgExec(t, tool, link)
-	if !strings.Contains(r.Content, "already exists") {
-		t.Errorf("valid duplicate should be rejected: %s", r.Content)
 	}
 }
 
@@ -232,5 +174,63 @@ func TestKGParseTime(t *testing.T) {
 	}
 	if _, err := kgParseTime("01/02/2026"); err == nil {
 		t.Fatal("non-RFC3339 must fail")
+	}
+}
+
+func TestKGLinkSetsTemporalDefaults(t *testing.T) {
+	tool := kgSetup(t)
+	kgMustOK(t, tool, `{"action":"link","id":"a","to":"b","type":"relates-to"}`)
+
+	store, err := tool.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.Edges) != 1 {
+		t.Fatalf("want 1 edge, got %d", len(store.Edges))
+	}
+	e := store.Edges[0]
+	if e.RecordedAt.IsZero() {
+		t.Error("recorded_at not set on link")
+	}
+	if e.ValidFrom == nil {
+		t.Error("#2595: valid_from must default to the link moment (schema: defaults to now), got nil")
+	} else if !e.ValidFrom.Equal(e.RecordedAt) {
+		t.Errorf("default valid_from should equal recorded_at (link moment), got %v vs %v", *e.ValidFrom, e.RecordedAt)
+	}
+	if e.ValidUntil != nil {
+		t.Errorf("fresh edge must not be invalidated, got %v", *e.ValidUntil)
+	}
+}
+
+func TestKGDedupValidVsInvalidated(t *testing.T) {
+	tool := kgSetup(t)
+	link := `{"action":"link","id":"a","to":"b","type":"relates-to"}`
+
+	kgMustOK(t, tool, link)
+
+	r := kgExec(t, tool, link)
+	if r.IsError || !strings.Contains(r.Content, "already exists") {
+		t.Fatalf("duplicate should report already exists: %s", r.Content)
+	}
+
+	r = kgMustOK(t, tool, `{"action":"invalidate","id":"a","to":"b"}`)
+	if !strings.Contains(r.Content, "Invalidated 1 edge") {
+		t.Errorf("invalidate should report 1 edge: %s", r.Content)
+	}
+	r = kgMustOK(t, tool, link)
+	if !strings.Contains(r.Content, "Re-validated") {
+		t.Errorf("re-link after invalidate should re-assert: %s", r.Content)
+	}
+	store, err := tool.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.Edges) != 2 {
+		t.Fatalf("want 2 intervals, got %d", len(store.Edges))
+	}
+
+	r = kgExec(t, tool, link)
+	if !strings.Contains(r.Content, "already exists") {
+		t.Errorf("valid duplicate should be rejected: %s", r.Content)
 	}
 }

@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 )
@@ -98,18 +97,6 @@ func newSpiralHallucinationState() *spiralHallucinationState {
 	return &spiralHallucinationState{
 		committedCounts: make(map[string]int),
 	}
-}
-
-func (s *spiralHallucinationState) topicsAreVerified() bool {
-	if len(s.topics) == 0 {
-		return false
-	}
-	for i := range s.topics {
-		if !s.topics[i].verified {
-			return false
-		}
-	}
-	return true
 }
 
 func (s *spiralHallucinationState) reset() {
@@ -236,48 +223,4 @@ func (a *Agent) recordSpiralTurn(text string) {
 			s.committedCounts[topic]++
 		}
 	}
-}
-
-func (a *Agent) maybeWarnSpiralHallucination() string {
-	if a.spiralState == nil || a.spiralState.warnings >= spiralMaxWarnings {
-		return ""
-	}
-	s := a.spiralState
-
-	var spiraled []string
-	for topic, count := range s.committedCounts {
-		if count >= spiralMinCommittedTurns {
-			spiraled = append(spiraled, topic)
-		}
-	}
-
-	if len(spiraled) == 0 {
-		return ""
-	}
-
-	s.warnings++
-
-	if len(spiraled) > 5 {
-		spiraled = spiraled[:5]
-	}
-
-	return fmt.Sprintf(
-		"[spiral-of-hallucination] You expressed uncertainty about certain "+
-			"topics in earlier turns, but are now treating them as established "+
-			"fact without verification. Topics spiraling: %s.\n"+
-			"This is the 'Spiral of Hallucination' pattern (arXiv:2601.15703): "+
-			"early epistemic errors, once committed to context, propagate "+
-			"irreversibly -- each subsequent turn deepens the commitment to an "+
-			"unverified foundation. The agent's own hedged guesses from turn N "+
-			"become treated as confirmed ground truth by turn N+2.\n"+
-			"Before continuing:\n"+
-			"1. Identify which prior assumptions still need verification\n"+
-			"2. Run a test, diagnostic, or check to confirm or refute the "+
-			"uncertain foundations\n"+
-			"3. If an assumption is wrong, course-correct NOW before the "+
-			"error propagates further into your edits\n"+
-			"If the foundations have already been verified (test passed, "+
-			"diagnostic confirmed), this warning can be safely ignored.",
-		strings.Join(spiraled, ", "),
-	)
 }

@@ -19,46 +19,6 @@ func (s *stubReloader) Get(name string) (*commands.Command, bool) {
 	return cmd, ok
 }
 
-func TestCreateSkill_Execute_Success(t *testing.T) {
-	dir := t.TempDir()
-	mgr := &commands.Manager{}
-	_ = mgr
-	tool := CreateSkillTool{
-		CommandMgr: &stubReloader{cmds: map[string]*commands.Command{}},
-		WorkingDir: dir,
-	}
-
-	input, _ := json.Marshal(map[string]string{
-		"name":        "deploy-app",
-		"description": "Deploy the application to production",
-		"content":     "Run deployment steps here",
-		"when_to_use": "When deploying to production",
-		"scope":       "project",
-	})
-
-	result, err := tool.Execute(t.Context(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.IsError {
-		t.Fatalf("expected success, got error: %s", result.Content)
-	}
-
-	skillFile := filepath.Join(dir, ".ggcode", "skills", "deploy-app", "SKILL.md")
-	if _, err := os.Stat(skillFile); os.IsNotExist(err) {
-		t.Fatal("expected SKILL.md to be created")
-	}
-
-	data, _ := os.ReadFile(skillFile)
-	content := string(data)
-	if !contains(content, "name: deploy-app") {
-		t.Errorf("expected frontmatter name, got: %s", content)
-	}
-	if !contains(content, "Run deployment steps here") {
-		t.Errorf("expected body content, got: %s", content)
-	}
-}
-
 func TestCreateSkill_Execute_InvalidName(t *testing.T) {
 	tool := CreateSkillTool{
 		CommandMgr: &stubReloader{cmds: map[string]*commands.Command{}},
@@ -167,6 +127,54 @@ func TestValidateSkillName(t *testing.T) {
 	}
 }
 
+func makeLongName(n int) string {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = 'a'
+	}
+	return string(b)
+}
+
+func TestCreateSkill_Execute_Success(t *testing.T) {
+	dir := t.TempDir()
+	mgr := &commands.Manager{}
+	_ = mgr
+	tool := CreateSkillTool{
+		CommandMgr: &stubReloader{cmds: map[string]*commands.Command{}},
+		WorkingDir: dir,
+	}
+
+	input, _ := json.Marshal(map[string]string{
+		"name":        "deploy-app",
+		"description": "Deploy the application to production",
+		"content":     "Run deployment steps here",
+		"when_to_use": "When deploying to production",
+		"scope":       "project",
+	})
+
+	result, err := tool.Execute(t.Context(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("expected success, got error: %s", result.Content)
+	}
+
+	skillFile := filepath.Join(dir, ".ggcode", "skills", "deploy-app", "SKILL.md")
+	if _, err := os.Stat(skillFile); os.IsNotExist(err) {
+		t.Fatal("expected SKILL.md to be created")
+	}
+
+	data, _ := os.ReadFile(skillFile)
+	content := string(data)
+	if !contains(content, "name: deploy-app") {
+		t.Errorf("expected frontmatter name, got: %s", content)
+	}
+	if !contains(content, "Run deployment steps here") {
+		t.Errorf("expected body content, got: %s", content)
+	}
+}
+
 func TestCreateSkill_Execute_WithDependencies(t *testing.T) {
 	dir := t.TempDir()
 	tool := CreateSkillTool{
@@ -207,12 +215,4 @@ func TestCreateSkill_Execute_WithDependencies(t *testing.T) {
 	if !contains(content, "check-env") || !contains(content, "build-app") {
 		t.Errorf("expected check-env and build-app in dependencies, got: %s", content)
 	}
-}
-
-func makeLongName(n int) string {
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = 'a'
-	}
-	return string(b)
 }

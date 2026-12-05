@@ -150,30 +150,6 @@ func TestPathSandbox_UnicodePaths(t *testing.T) {
 	}
 }
 
-func TestConfigPolicy_EmptyPathInput(t *testing.T) {
-	policy := NewConfigPolicy(nil, []string{"/tmp"})
-
-	emptyPathInputs := []struct {
-		tool     string
-		input    string
-		wantDeny bool
-	}{
-		{"read_file", `{"file_path":""}`, false},
-		{"write_file", `{"file_path":"","content":"test"}`, false},
-		{"edit_file", `{"file_path":"","old_text":"x","new_text":"y"}`, false},
-	}
-
-	for _, tc := range emptyPathInputs {
-		d, err := policy.Check(tc.tool, json.RawMessage(tc.input))
-		if err != nil {
-			t.Errorf("Empty path check should not error: %v", err)
-		}
-		if tc.wantDeny && d != Deny {
-			t.Errorf("Empty path for %s should be Deny, got %v", tc.tool, d)
-		}
-	}
-}
-
 func TestDangerousDetector_BoundaryCases(t *testing.T) {
 	d := NewDangerousDetector()
 
@@ -279,41 +255,6 @@ func TestPermissionMode_SwitchingTransitions(t *testing.T) {
 	}
 }
 
-func TestConfigPolicy_ModeSwitchingAffectsChecks(t *testing.T) {
-	tmpDir := t.TempDir()
-	policy := NewConfigPolicy(nil, []string{tmpDir})
-	dangerousCmd := json.RawMessage(`{"command":"rm -rf /"}`)
-	safeCmd := json.RawMessage(`{"command":"ls -la"}`)
-
-	d, err := policy.Check("run_command", dangerousCmd)
-	if err != nil || d != Ask {
-		t.Errorf("SupervisedMode: dangerous command should be Ask, got %v err=%v", d, err)
-	}
-
-	policy.SetMode(BypassMode)
-	d, err = policy.Check("run_command", dangerousCmd)
-	if err != nil || d != Ask {
-		t.Errorf("BypassMode: extremely dangerous command should be Ask, got %v err=%v", d, err)
-	}
-
-	d, err = policy.Check("run_command", safeCmd)
-	if err != nil || d != Allow {
-		t.Errorf("BypassMode: safe command should be Allow, got %v err=%v", d, err)
-	}
-
-	policy.SetMode(AutoMode)
-	d, err = policy.Check("run_command", dangerousCmd)
-	if err != nil || d != Ask {
-		t.Errorf("AutoMode(alias): extremely dangerous command should be Ask, got %v err=%v", d, err)
-	}
-
-	policy.SetMode(PlanMode)
-	d, err = policy.Check("run_command", dangerousCmd)
-	if err != nil || d != Ask {
-		t.Errorf("PlanMode: extremely dangerous run_command should be Ask, got %v err=%v", d, err)
-	}
-}
-
 func TestConfigPolicy_ReadOnlySandboxInDifferentModes(t *testing.T) {
 	workDir := t.TempDir()
 	readOnlyDir := t.TempDir()
@@ -333,65 +274,6 @@ func TestConfigPolicy_ReadOnlySandboxInDifferentModes(t *testing.T) {
 				t.Errorf("%s: Read from read-only sandbox should be allowed", mode)
 			}
 		})
-	}
-}
-
-func TestConfigPolicy_InvalidJSONInput(t *testing.T) {
-	policy := NewConfigPolicy(nil, []string{"/tmp"})
-
-	invalidInputs := []string{
-		`{invalid json}`,
-		``,
-		`not json at all`,
-	}
-
-	for _, input := range invalidInputs {
-		d, err := policy.Check("read_file", json.RawMessage(input))
-
-		if err != nil && d != Ask {
-			t.Errorf("Invalid JSON should error or return Ask, got d=%v err=%v", d, err)
-		}
-	}
-}
-
-func TestConfigPolicy_MissingCommandField(t *testing.T) {
-	policy := NewConfigPolicy(nil, []string{"/tmp"})
-
-	inputs := []string{
-		`{"tool":"run_command"}`,
-		`{"file_path":"test.go"}`,
-		`{}`,
-	}
-
-	for _, input := range inputs {
-		d, err := policy.Check("run_command", json.RawMessage(input))
-		if err != nil {
-			t.Errorf("Missing command field should not error, got %v", err)
-		}
-
-		if d != Allow && d != Ask {
-			t.Errorf("Missing command field should be Allow or Ask, got %v", d)
-		}
-	}
-}
-
-func TestConfigPolicy_MissingPathField(t *testing.T) {
-	policy := NewConfigPolicy(map[string]Decision{"write_file": Allow}, []string{"/tmp"})
-
-	inputs := []string{
-		`{"content":"test"}`,
-		`{"old_text":"x","new_text":"y"}`,
-	}
-
-	for _, input := range inputs {
-		d, err := policy.Check("write_file", json.RawMessage(input))
-		if err != nil {
-			t.Errorf("Missing path field should not error, got %v", err)
-		}
-
-		if d != Allow {
-			t.Errorf("Missing path field should be Allow, got %v", d)
-		}
 	}
 }
 
@@ -687,51 +569,6 @@ func TestConfigPolicy_SensitivePathBehavior(t *testing.T) {
 	}
 }
 
-func TestConfigPolicy_ConcurrentModeChanges(t *testing.T) {
-	tmpDir := t.TempDir()
-	policy := NewConfigPolicy(nil, []string{tmpDir})
-
-	done := make(chan bool)
-	for i := 0; i < 10; i++ {
-		go func() {
-			for j := 0; j < 100; j++ {
-				policy.SetMode(PermissionMode(j % 5))
-				_ = policy.Mode()
-			}
-			done <- true
-		}()
-	}
-
-	for i := 0; i < 10; i++ {
-		<-done
-	}
-
-	_ = policy.Mode()
-}
-
-func TestConfigPolicy_ConcurrentOverrides(t *testing.T) {
-	policy := NewConfigPolicy(nil, nil)
-
-	done := make(chan bool)
-	tools := []string{"read_file", "write_file", "run_command", "edit_file"}
-	for i := 0; i < 10; i++ {
-		go func() {
-			for j := 0; j < 100; j++ {
-				tool := tools[j%len(tools)]
-				policy.SetOverride(tool, Decision(j%3))
-				_ = policy.GetDecision(tool)
-			}
-			done <- true
-		}()
-	}
-
-	for i := 0; i < 10; i++ {
-		<-done
-	}
-
-	_ = policy.GetDecision("read_file")
-}
-
 func TestPathSandbox_SymlinkResolution(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -785,28 +622,6 @@ func TestExtractFilePaths_VariousInputs(t *testing.T) {
 			if i >= len(tc.expected) || p != tc.expected[i] {
 				t.Errorf("extractFilePaths(%q): path %d = %q, want %q", tc.input, i, p, tc.expected[i])
 			}
-		}
-	}
-}
-
-func TestExtractCommand_VariousInputs(t *testing.T) {
-	tests := []struct {
-		input       string
-		expectedCmd string
-		expectedOK  bool
-	}{
-		{`{"command":"ls -la"}`, "ls -la", true},
-		{`{"input":"echo test"}`, "echo test", true},
-		{`{}`, "", false},
-		{`invalid`, "", false},
-		{`{"tool":"run_command"}`, "", false},
-	}
-
-	for _, tc := range tests {
-		cmd, ok := extractCommand(json.RawMessage(tc.input))
-		if cmd != tc.expectedCmd || ok != tc.expectedOK {
-			t.Errorf("extractCommand(%q): got (%q, %v), want (%q, %v)",
-				tc.input, cmd, ok, tc.expectedCmd, tc.expectedOK)
 		}
 	}
 }

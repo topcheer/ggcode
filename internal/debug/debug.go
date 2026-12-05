@@ -779,15 +779,6 @@ func (s *asyncFileSink) cleanup() {
 	s.cleanupCompatPath()
 }
 
-func resolveLogPaths(requestedPath string, pid int) (basePath, compatPath string) {
-	logDir := resolveDebugDir()
-	compatDefault := "/tmp/ggcode-debug.log"
-	if requestedPath != compatDefault {
-		return requestedPath, ""
-	}
-	return filepath.Join(logDir, fmt.Sprintf("ggcode-debug-%d.log", pid)), compatDefault
-}
-
 func (s *asyncFileSink) refreshCompatPath() {
 	if s.compatPath == "" {
 		return
@@ -814,37 +805,4 @@ func (s *asyncFileSink) cleanupCompatPath() {
 
 func samePath(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
-}
-
-func EnableForTest(t interface{ Cleanup(func()) }, categories ...string) {
-	Close()
-	mu.Lock()
-	once = sync.Once{}
-	enabled = false
-	mainSink = nil
-	sinks = nil
-	loggers = nil
-	tagFilter = nil
-	mu.Unlock()
-
-	if len(categories) == 0 {
-		os.Setenv(envKey, "1")
-	} else {
-		os.Setenv(envKey, strings.Join(categories, ","))
-	}
-
-	t.Cleanup(func() {
-		Close()
-		mu.Lock()
-		once = sync.Once{}
-		enabled = false
-		mainSink = nil
-		sinks = nil
-		loggers = nil
-		tagFilter = nil
-		mu.Unlock()
-		os.Unsetenv(envKey)
-	})
-
-	Init()
 }

@@ -149,24 +149,6 @@ func TestFormatIMToolDisplayName(t *testing.T) {
 	}
 }
 
-func TestLocalizedThinking(t *testing.T) {
-	if got := localizedThinking(ToolLangEn); got != "Thinking..." {
-		t.Errorf("en: %q", got)
-	}
-	if got := localizedThinking(ToolLangZhCN); got != "思考中..." {
-		t.Errorf("zh: %q", got)
-	}
-}
-
-func TestLocalizedWriting(t *testing.T) {
-	if got := localizedWriting(ToolLangEn); got != "Writing..." {
-		t.Errorf("en: %q", got)
-	}
-	if got := localizedWriting(ToolLangZhCN); got != "输出中..." {
-		t.Errorf("zh: %q", got)
-	}
-}
-
 func TestLocalizedToolLabel(t *testing.T) {
 	tests := []struct {
 		lang   ToolLanguage

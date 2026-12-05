@@ -7,9 +7,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"time"
+
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/permission"
-	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -141,19 +142,6 @@ func TestCurrentHeartbeatEvery(t *testing.T) {
 	a.mu.Unlock()
 	if d := a.currentHeartbeatEvery(); d != 30*time.Second {
 		t.Errorf("expected 30s, got %v", d)
-	}
-}
-
-func TestQQPayloadKeys(t *testing.T) {
-	if got := qqPayloadKeys(nil); got != "-" {
-		t.Errorf("nil = %q, want -", got)
-	}
-	if got := qqPayloadKeys(map[string]any{}); got != "-" {
-		t.Errorf("empty = %q, want -", got)
-	}
-	got := qqPayloadKeys(map[string]any{"z": 1, "a": 2})
-	if got != "a,z" {
-		t.Errorf("got %q, want a,z", got)
 	}
 }
 
@@ -302,14 +290,6 @@ func TestOutboundText_AllKinds(t *testing.T) {
 				t.Errorf("outboundText() = %q, want %q", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestBuildTextBody(t *testing.T) {
-	adapter := &qqAdapter{markdownSupport: true}
-	body := adapter.buildTextBody("hello", "c2c", "", 0)
-	if body["msg_type"] != qqMsgTypeMarkdown {
-		t.Errorf("expected markdown msg_type, got %v", body["msg_type"])
 	}
 }
 

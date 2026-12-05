@@ -213,20 +213,6 @@ func TestUserSentimentState_Escalation(t *testing.T) {
 	}
 }
 
-func TestUserSentimentState_Reset(t *testing.T) {
-	s := newUserSentimentState()
-	s.analyzeAndUpdate("wrong")
-	s.analyzeAndUpdate("still wrong")
-	if s.consecutiveNegatives != 2 {
-		t.Fatalf("consecutiveNegatives=%d, want 2", s.consecutiveNegatives)
-	}
-
-	s.reset()
-	if s.consecutiveNegatives != 0 {
-		t.Errorf("after reset: consecutiveNegatives=%d, want 0", s.consecutiveNegatives)
-	}
-}
-
 func TestShouldResetMonitoringOnFeedback(t *testing.T) {
 	tests := []struct {
 		level int

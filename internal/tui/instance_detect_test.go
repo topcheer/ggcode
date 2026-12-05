@@ -1,17 +1,41 @@
 package tui
 
 import (
+	"testing"
+
 	"encoding/json"
 	"fmt"
+	"github.com/topcheer/ggcode/internal/im"
+	"github.com/topcheer/ggcode/internal/session"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"testing"
 	"time"
-
-	"github.com/topcheer/ggcode/internal/im"
-	"github.com/topcheer/ggcode/internal/session"
 )
+
+func TestDetectAndAutoMute_NoManager(t *testing.T) {
+	m := Model{}
+
+	m.detectAndAutoMute()
+}
+
+func TestDetectAndAutoMute_NoSession(t *testing.T) {
+	mgr := im.NewManager()
+	m := Model{imManager: mgr}
+
+	m.detectAndAutoMute()
+}
+
+func testModelWithIMManager(mgr *im.Manager, workspace string) *Model {
+	m := newTestModel()
+	m.SetSession(&session.Session{ID: "test-session", Workspace: workspace}, nil)
+	m.SetIMManager(mgr)
+	return &m
+}
+
+type stubBindingStore struct {
+	bindings []im.ChannelBinding
+}
 
 func TestDetectAndAutoMute_SingleInstance(t *testing.T) {
 	dir := t.TempDir()
@@ -95,19 +119,6 @@ func TestDetectAndAutoMute_SecondInstance(t *testing.T) {
 	m.instanceDetect.Unregister()
 }
 
-func TestDetectAndAutoMute_NoManager(t *testing.T) {
-	m := Model{}
-
-	m.detectAndAutoMute()
-}
-
-func TestDetectAndAutoMute_NoSession(t *testing.T) {
-	mgr := im.NewManager()
-	m := Model{imManager: mgr}
-
-	m.detectAndAutoMute()
-}
-
 func TestIMPanelInstancesSection(t *testing.T) {
 	dir := t.TempDir()
 	mgr := im.NewManager()
@@ -144,17 +155,6 @@ func TestIMPanelNoInstancesWhenNoDetect(t *testing.T) {
 
 }
 
-func testModelWithIMManager(mgr *im.Manager, workspace string) *Model {
-	m := newTestModel()
-	m.SetSession(&session.Session{ID: "test-session", Workspace: workspace}, nil)
-	m.SetIMManager(mgr)
-	return &m
-}
-
-type stubBindingStore struct {
-	bindings []im.ChannelBinding
-}
-
 func (s *stubBindingStore) Save(b im.ChannelBinding) error {
 	for i, existing := range s.bindings {
 		if existing.Workspace == b.Workspace && existing.Adapter == b.Adapter {
@@ -165,6 +165,7 @@ func (s *stubBindingStore) Save(b im.ChannelBinding) error {
 	s.bindings = append(s.bindings, b)
 	return nil
 }
+
 func (s *stubBindingStore) Delete(workspace, adapter string) error {
 	for i, b := range s.bindings {
 		if b.Workspace == workspace && b.Adapter == adapter {
@@ -174,9 +175,11 @@ func (s *stubBindingStore) Delete(workspace, adapter string) error {
 	}
 	return nil
 }
+
 func (s *stubBindingStore) List() ([]im.ChannelBinding, error) {
 	return append([]im.ChannelBinding{}, s.bindings...), nil
 }
+
 func (s *stubBindingStore) ListByWorkspace(ws string) ([]im.ChannelBinding, error) {
 	var result []im.ChannelBinding
 	for _, b := range s.bindings {
@@ -186,6 +189,7 @@ func (s *stubBindingStore) ListByWorkspace(ws string) ([]im.ChannelBinding, erro
 	}
 	return result, nil
 }
+
 func (s *stubBindingStore) ListByAdapter(adapter string) ([]im.ChannelBinding, error) {
 	var result []im.ChannelBinding
 	for _, b := range s.bindings {
@@ -195,6 +199,7 @@ func (s *stubBindingStore) ListByAdapter(adapter string) ([]im.ChannelBinding, e
 	}
 	return result, nil
 }
+
 func (s *stubBindingStore) BindExclusive(b im.ChannelBinding) error {
 	filtered := s.bindings[:0]
 	for _, existing := range s.bindings {
@@ -205,6 +210,7 @@ func (s *stubBindingStore) BindExclusive(b im.ChannelBinding) error {
 	s.bindings = append(filtered, b)
 	return nil
 }
+
 func (s *stubBindingStore) UpdateSessionID(workspace, adapter, sessionID string) error {
 	for i, b := range s.bindings {
 		if b.Workspace == workspace && b.Adapter == adapter {

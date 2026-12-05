@@ -1,35 +1,8 @@
 package agent
 
 import (
-	"strings"
 	"testing"
 )
-
-func TestIssue2752BareGitDiffDoesNotDischarge(t *testing.T) {
-	s := newReproducerLifecycleState()
-
-	s.observeText(1, "Let me build a reproducer for this.", false, "")
-
-	s.observeToolCalls(1, []string{"run_command"}, []string{"python3 repro.py"})
-	if !s.hasReproducer {
-		t.Fatal("reproducer should be established")
-	}
-
-	s.observeToolCalls(2, []string{"edit_file"}, []string{"src/main.go"})
-	if !s.editedAfterReproducer {
-		t.Fatal("edit after reproducer should be recorded")
-	}
-
-	s.observeToolCalls(3, []string{"run_command"}, []string{"git diff HEAD~1"})
-	if s.reranAfterEdit {
-		t.Fatal("bare 'git diff' must NOT count as reproducer re-run (#2752)")
-	}
-
-	hint := s.checkIncomplete(6)
-	if !strings.Contains(hint, "reproducer-lifecycle") {
-		t.Fatalf("expected lifecycle warning, got: %q", hint)
-	}
-}
 
 func TestIssue2752LsEchoDoNotDischarge(t *testing.T) {
 	s := newReproducerLifecycleState()
@@ -42,22 +15,6 @@ func TestIssue2752LsEchoDoNotDischarge(t *testing.T) {
 		if s.reranAfterEdit {
 			t.Fatalf("%q must NOT count as reproducer re-run", cmd)
 		}
-	}
-}
-
-func TestIssue2752ActualRerunDischarges(t *testing.T) {
-	s := newReproducerLifecycleState()
-
-	s.observeText(1, "Let me build a reproducer for this.", false, "")
-	s.observeToolCalls(1, []string{"run_command"}, []string{"python3 repro.py"})
-	s.observeToolCalls(2, []string{"edit_file"}, []string{"src/main.go"})
-
-	s.observeToolCalls(3, []string{"run_command"}, []string{"python3 repro.py"})
-	if !s.reranAfterEdit {
-		t.Fatal("re-running the reproducer script must discharge the obligation")
-	}
-	if hint := s.checkIncomplete(6); hint != "" {
-		t.Fatalf("no warning expected after genuine re-run, got: %q", hint)
 	}
 }
 
@@ -90,21 +47,5 @@ func TestIssue2752SnippetOverlapFallback(t *testing.T) {
 	s.observeToolCalls(3, []string{"run_command"}, []string{"go run ./cmd/reprogo"})
 	if !s.reranAfterEdit {
 		t.Fatal("snippet token overlap should discharge the obligation")
-	}
-}
-
-func TestIssue2752GracePeriodUnchanged(t *testing.T) {
-	s := newReproducerLifecycleState()
-
-	s.observeText(1, "Let me build a reproducer for this.", false, "")
-	s.observeToolCalls(1, []string{"run_command"}, []string{"python3 repro.py"})
-	s.observeToolCalls(2, []string{"edit_file"}, []string{"src/main.go"})
-
-	if hint := s.checkIncomplete(3); hint != "" {
-		t.Fatalf("grace period should suppress warning, got: %q", hint)
-	}
-
-	if hint := s.checkIncomplete(4); !strings.Contains(hint, "reproducer-lifecycle") {
-		t.Fatalf("expected warning at grace boundary, got: %q", hint)
 	}
 }

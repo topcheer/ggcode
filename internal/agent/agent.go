@@ -80,6 +80,7 @@ func rateLimitBackoffDelay(n int, cap time.Duration) time.Duration {
 	if cap <= time.Second {
 		return cap
 	}
+
 	// period = doublings strictly below cap, plus one capped step.
 	// cap 5m: 1..256 are 9 doublings < 300s, period = 10 (9 climbs + 1 cap).
 	period := 0
@@ -238,69 +239,67 @@ type Agent struct {
 	latencyTracker             *LatencyTracker
 	commandCache               *commandCache
 
-	toolSearch                   *toolSearchState
-	memoryTool                   *memoryToolState
-	serverToolSearch             bool
-	postEditVerify               postEditVerifyState
-	retraceGate                  retraceGateState
-	planner                      *planState
-	experienceFailureRecallFired bool
-	experienceInjectedCaseIDs    []string
-	driftRecurrence              *driftRecurrenceState
-	constraintAmnesia            *constraintAmnesiaState
-	exportGuard                  *exportGuardState
-	hubPackageGuard              *hubPackageState
-	fulfillmentGate              *fulfillmentGateState
-	constraintAudit              *constraintAuditState
-	constraintFollowup           *constraintFollowupState
-	ambiguityPoint               *ambiguityPointState
-	companionGuard               *companionGuardState
-	specGaming                   *specGamingState
-	scopeNarrow                  *scopeNarrowState
-	complexityGate               *complexityGateState
-	changeReconcile              *changeReconcileState
-	diffSummary                  *diffSummaryState
-	goalFinish                   *goalFinishState
-	oversightTriage              *oversightTriageState
-	autonomyDial                 *autonomyDialState
-	commitHint                   *commitHintState
-	docDrift                     *docDriftState
-	draftPRHint                  *draftPRHintState
-	staleReview                  *staleReviewState
-	verifyRegression             *verifyRegressionState
-	selfCorrectionGate           *selfCorrectionGateState
-	lastGoodCheckpoint           *lastGoodCheckpoint
-	sessionTimeout               *sessionTimeoutState
-	diskSpace                    *diskSpaceState
-	transientRetryBudget         int
-	mutateLedger                 *mutatingLedger
-	toolDedup                    *toolDedupLedger
-	toolDedupOnce                sync.Once
-	metadata                     map[string]string
-	argSizeGuardFires            int
-	refusalLedger                *refusalLedger
-	remoteRefusalInhibit         atomic.Bool
-	lastExecutedTool             string
-	planDrift                    *planDriftState
-	unverifiedClaim              *unverifiedClaimState
-	userSentiment                *userSentimentState
-	effortAdapter                *adaptiveEffortState
-	branchGuard                  *branchGuardState
-	destructiveGuard             *gitDestructiveState
-	turnImpact                   *turnImpactRecorder
-	errorBudget                  *errorBudget
-	buildIdempot                 *buildIdempotencyState
-	cfDep                        *cfDepState
-	guidanceBudget               guidanceBudget
-	guidanceStats                guidanceRunStats
-	guidanceHints                map[string]guidanceHintRec
-	reasoningRedund              *reasoningRedundancyState
-	serialRead                   *serialReadState
-	selfMod                      *selfModState
-	editCoverage                 *editCoverageState
-	toolEff                      *toolEffTracker
-	usageHints                   *toolUsageHintStore
-	bgVerifyJobs                 *bgVerifyRegistry
+	toolSearch           *toolSearchState
+	memoryTool           *memoryToolState
+	serverToolSearch     bool
+	postEditVerify       postEditVerifyState
+	retraceGate          retraceGateState
+	planner              *planState
+	driftRecurrence      *driftRecurrenceState
+	constraintAmnesia    *constraintAmnesiaState
+	exportGuard          *exportGuardState
+	hubPackageGuard      *hubPackageState
+	fulfillmentGate      *fulfillmentGateState
+	constraintAudit      *constraintAuditState
+	constraintFollowup   *constraintFollowupState
+	ambiguityPoint       *ambiguityPointState
+	companionGuard       *companionGuardState
+	specGaming           *specGamingState
+	scopeNarrow          *scopeNarrowState
+	complexityGate       *complexityGateState
+	changeReconcile      *changeReconcileState
+	diffSummary          *diffSummaryState
+	goalFinish           *goalFinishState
+	oversightTriage      *oversightTriageState
+	autonomyDial         *autonomyDialState
+	commitHint           *commitHintState
+	docDrift             *docDriftState
+	draftPRHint          *draftPRHintState
+	staleReview          *staleReviewState
+	verifyRegression     *verifyRegressionState
+	selfCorrectionGate   *selfCorrectionGateState
+	lastGoodCheckpoint   *lastGoodCheckpoint
+	sessionTimeout       *sessionTimeoutState
+	diskSpace            *diskSpaceState
+	transientRetryBudget int
+	mutateLedger         *mutatingLedger
+	toolDedup            *toolDedupLedger
+	toolDedupOnce        sync.Once
+	metadata             map[string]string
+	argSizeGuardFires    int
+	refusalLedger        *refusalLedger
+	remoteRefusalInhibit atomic.Bool
+	lastExecutedTool     string
+	planDrift            *planDriftState
+	unverifiedClaim      *unverifiedClaimState
+	userSentiment        *userSentimentState
+	effortAdapter        *adaptiveEffortState
+	branchGuard          *branchGuardState
+	destructiveGuard     *gitDestructiveState
+	turnImpact           *turnImpactRecorder
+	errorBudget          *errorBudget
+	buildIdempot         *buildIdempotencyState
+	cfDep                *cfDepState
+	guidanceBudget       guidanceBudget
+	guidanceStats        guidanceRunStats
+	guidanceHints        map[string]guidanceHintRec
+	reasoningRedund      *reasoningRedundancyState
+	serialRead           *serialReadState
+	selfMod              *selfModState
+	editCoverage         *editCoverageState
+	toolEff              *toolEffTracker
+	usageHints           *toolUsageHintStore
+	bgVerifyJobs         *bgVerifyRegistry
 
 	integrationMonitor *integrationState
 	crossFileImpact    *crossFileImpactState
@@ -539,6 +538,7 @@ func NewAgent(p provider.Provider, tools *tool.Registry, systemPrompt string, ma
 	a.memoryTool = newMemoryToolState()
 
 	if tools != nil {
+
 		// Share the registry's code index so edits made through this agent
 		// MarkDirty it. Before this only the TUI called SetCodeIndexManager, so
 		// headless / daemon / ACP / A2A agents never invalidated the index and
@@ -976,6 +976,7 @@ func (a *Agent) SetCheckpointManager(m *checkpoint.Manager) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.checkpoints = m
+
 	// Keep provenance tools (why) resolvable: mirror the manager onto the
 	// registry the same way sessionidx is attached.
 	if a.tools != nil {
@@ -1235,6 +1236,7 @@ func (a *Agent) RunStreamWithContent(ctx context.Context, content []provider.Con
 	a.mu.RLock()
 	sid := a.sessionID
 	a.mu.RUnlock()
+
 	// Carry the session id on the run context so per-session resources
 	// resolve from the call (the browser profile, internal/tool/browser.go).
 	// Ensure, not Set: a sub-agent's run inherits the spawning session's id

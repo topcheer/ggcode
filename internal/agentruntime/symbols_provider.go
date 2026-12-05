@@ -95,12 +95,3 @@ func (w workspaceSymbols) Symbols(lang, query string, limit int) ([]tool.Package
 	}
 	return out, nil
 }
-
-// multilangSourceDirs returns the root-level source dirs for a language
-// (the multilang builders scan a small set of well-known roots).
-func multilangSourceDirs(root string, has func(string) bool) []string {
-	if has(root) {
-		return []string{root}
-	}
-	return nil
-}

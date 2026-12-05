@@ -9,15 +9,6 @@ import (
 	"testing"
 )
 
-func hasBareLF(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\n' && (i == 0 || s[i-1] != '\r') {
-			return true
-		}
-	}
-	return false
-}
-
 func TestFileUsesCRLF(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -59,6 +50,34 @@ func TestNormalizeNewTextEOL(t *testing.T) {
 
 	if got := normalizeNewTextEOL(crlf, "a\r\nb\nc"); got != "a\r\nb\nc" {
 		t.Errorf("mixed new_text: rewritten: %q", got)
+	}
+}
+
+func TestEditFile_LFFileUntouched(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "notes.md")
+
+	os.WriteFile(fp, []byte("a\r\nb\nc\nd\nold body\n"), 0644)
+
+	ef := EditFile{}
+	input := json.RawMessage(`{
+		"file_path": "` + filepath.ToSlash(fp) + `",
+		"old_text": "old body",
+		"new_text": "new body\nsecond line"
+	}`)
+	result, err := ef.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("edit failed: %s", result.Content)
+	}
+	got, _ := os.ReadFile(fp)
+	if strings.Contains(string(got), "\r\nnew body\r\nsecond") {
+		t.Fatalf("LF file was rewritten to CRLF:\n%q", got)
+	}
+	if !strings.Contains(string(got), "new body\nsecond line") {
+		t.Fatalf("replacement text missing:\n%q", got)
 	}
 }
 
@@ -154,30 +173,11 @@ func TestMultiFileEdit_CRLFNewText(t *testing.T) {
 	}
 }
 
-func TestEditFile_LFFileUntouched(t *testing.T) {
-	dir := t.TempDir()
-	fp := filepath.Join(dir, "notes.md")
-
-	os.WriteFile(fp, []byte("a\r\nb\nc\nd\nold body\n"), 0644)
-
-	ef := EditFile{}
-	input := json.RawMessage(`{
-		"file_path": "` + filepath.ToSlash(fp) + `",
-		"old_text": "old body",
-		"new_text": "new body\nsecond line"
-	}`)
-	result, err := ef.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+func hasBareLF(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' && (i == 0 || s[i-1] != '\r') {
+			return true
+		}
 	}
-	if result.IsError {
-		t.Fatalf("edit failed: %s", result.Content)
-	}
-	got, _ := os.ReadFile(fp)
-	if strings.Contains(string(got), "\r\nnew body\r\nsecond") {
-		t.Fatalf("LF file was rewritten to CRLF:\n%q", got)
-	}
-	if !strings.Contains(string(got), "new body\nsecond line") {
-		t.Fatalf("replacement text missing:\n%q", got)
-	}
+	return false
 }

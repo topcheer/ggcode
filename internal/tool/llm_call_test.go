@@ -60,12 +60,6 @@ func (c *clonableFake) CloneWithModel(model string) provider.Provider {
 	return c
 }
 
-func lastUserMsg(f *fakeLLMProvider) provider.Message {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.gotMsgs[len(f.gotMsgs)-1]
-}
-
 // effortFake returns a DISTINCT clone (unlike clonableFake) so isolation
 // semantics - the shared provider is never mutated - can be asserted.
 type effortFake struct {
@@ -73,15 +67,6 @@ type effortFake struct {
 	effort string
 	clones []*effortFake
 }
-
-func (e *effortFake) CloneWithModel(model string) provider.Provider {
-	c := &effortFake{fakeLLMProvider: &fakeLLMProvider{name: model, replies: []string{"ok"}}}
-	e.clones = append(e.clones, c)
-	return c
-}
-func (e *effortFake) ModelName() string                { return "base-model" }
-func (e *effortFake) SetReasoningEffort(effort string) { e.effort = effort }
-func (e *effortFake) ReasoningEffort() string          { return e.effort }
 
 func TestLLMCall_ReasoningEffortInvalidRejected(t *testing.T) {
 	f := &fakeLLMProvider{name: "f", replies: []string{"ok"}}
@@ -99,57 +84,6 @@ func TestLLMCall_ReasoningEffortInvalidRejected(t *testing.T) {
 	}
 }
 
-func TestLLMCall_ReasoningEffortIsolatedSameModelClone(t *testing.T) {
-	base := &effortFake{fakeLLMProvider: &fakeLLMProvider{name: "base", replies: []string{"ok"}}}
-	tool := LLMCallTool{Provider: base}
-	res, err := tool.Execute(context.Background(), json.RawMessage(
-		`{"prompt":"hi","reasoning_effort":"low"}`))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("unexpected tool error: %s", res.Content)
-	}
-	if base.effort != "" {
-		t.Errorf("shared session provider was mutated: base.effort=%q", base.effort)
-	}
-	if len(base.clones) != 1 {
-		t.Fatalf("expected exactly 1 isolation clone, got %d", len(base.clones))
-	}
-	if base.clones[0].effort != "low" {
-		t.Errorf("clone effort = %q, want low", base.clones[0].effort)
-	}
-	if base.clones[0].chats != 1 {
-		t.Errorf("expected 1 chat on the clone, got %d", base.clones[0].chats)
-	}
-	if base.chats != 0 {
-		t.Errorf("session provider must not serve the call, got %d chats", base.chats)
-	}
-}
-
-func TestLLMCall_ReasoningEffortWithExplicitModel(t *testing.T) {
-	base := &effortFake{fakeLLMProvider: &fakeLLMProvider{name: "base", replies: []string{"ok"}}}
-	tool := LLMCallTool{Provider: base}
-	res, err := tool.Execute(context.Background(), json.RawMessage(
-		`{"prompt":"hi","model":"glm-5.3-flash","reasoning_effort":"high"}`))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("unexpected tool error: %s", res.Content)
-	}
-	if base.effort != "" {
-		t.Errorf("session provider mutated even with explicit model: %q", base.effort)
-	}
-	if len(base.clones) == 0 {
-		t.Fatal("expected a model clone, got none")
-	}
-	last := base.clones[len(base.clones)-1]
-	if last.effort != "high" || last.name != "glm-5.3-flash" {
-		t.Errorf("serving clone wrong: name=%q effort=%q, want glm-5.3-flash/high", last.name, last.effort)
-	}
-}
-
 func TestLLMCall_ReasoningEffortNonClonableGuarded(t *testing.T) {
 	f := &fakeLLMProvider{name: "plain", replies: []string{"ok"}} // no CloneWithModel
 	tool := LLMCallTool{Provider: f}
@@ -163,31 +97,6 @@ func TestLLMCall_ReasoningEffortNonClonableGuarded(t *testing.T) {
 	}
 	if f.chats != 0 {
 		t.Errorf("no call expected on guard failure, got %d", f.chats)
-	}
-}
-
-func TestLLMCall_PlainPromptPassthrough(t *testing.T) {
-	f := &fakeLLMProvider{name: "fake", replies: []string{"Bonjour"}}
-	res, err := LLMCallTool{Provider: f}.Execute(context.Background(),
-		json.RawMessage(`{"prompt":"translate to French: hello"}`))
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("unexpected error result: %s", res.Content)
-	}
-	if res.Content != "Bonjour" {
-		t.Fatalf("want model reply as content, got %q", res.Content)
-	}
-	msg := lastUserMsg(f)
-	if msg.Role != "user" || len(msg.Content) != 1 || msg.Content[0].Text != "translate to French: hello" {
-		t.Fatalf("prompt must be the sole user block, got %+v", msg)
-	}
-	if f.gotTools != nil {
-		t.Fatal("inner call must pass zero tools (bare completion)")
-	}
-	if len(f.gotMsgs) != 1 {
-		t.Fatalf("no system message expected without system/schema, got %d msgs", len(f.gotMsgs))
 	}
 }
 
@@ -223,34 +132,7 @@ func TestLLMCall_ModelOverrideUsesClone(t *testing.T) {
 	}
 }
 
-func TestLLMCall_ImagePathAttachedAsImageBlock(t *testing.T) {
-	dir := t.TempDir()
-	// Minimal valid PNG (1x1).
-	png := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
-	p := filepath.Join(dir, "img.png")
-	if err := os.WriteFile(p, png, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f := &fakeLLMProvider{name: "fake", replies: []string{"a cat"}}
-	res, _ := LLMCallTool{Provider: f, WorkingDir: dir}.Execute(context.Background(),
-		json.RawMessage(`{"prompt":"describe","image_paths":["img.png"]}`))
-	if res.IsError {
-		t.Fatalf("err: %s", res.Content)
-	}
-	blocks := lastUserMsg(f).Content
-	if len(blocks) != 2 || blocks[1].Type != "image" || blocks[1].ImageMIME != "image/png" {
-		t.Fatalf("expected text+image blocks, got %+v", blocks)
-	}
-	if blocks[1].ImageData != base64.StdEncoding.EncodeToString(png) {
-		t.Fatal("image data must be base64 of file contents")
-	}
-	// Unsupported extension must fail cleanly.
-	res, _ = LLMCallTool{Provider: f, WorkingDir: dir}.Execute(context.Background(),
-		json.RawMessage(`{"prompt":"x","image_paths":["img.bmp"]}`))
-	if !res.IsError {
-		t.Fatal("unsupported image type must be rejected")
-	}
-}
+// Unsupported extension must fail cleanly.
 
 func TestLLMCall_SchemaModeValidatesAndReasks(t *testing.T) {
 	f := &fakeLLMProvider{name: "fake", replies: []string{
@@ -284,6 +166,7 @@ func TestLLMCall_SchemaModeFailsAfterMaxAttempts(t *testing.T) {
 func TestLLMCall_ProviderErrorPropagates(t *testing.T) {
 	f := &fakeLLMProvider{name: "fake", chatErr: errors.New("boom")}
 	res, _ := LLMCallTool{Provider: f}.Execute(context.Background(), json.RawMessage(`{"prompt":"x"}`))
+
 	// New semantics: provider failures surface as an actionable IsError
 	// result (not a Go error) so the calling LLM gets retry guidance.
 	if !res.IsError || !strings.Contains(res.Content, "boom") {
@@ -316,43 +199,6 @@ func (m *multiModelFake) Chat(ctx context.Context, msgs []provider.Message, tool
 		return nil, errors.New("image input not supported by this model")
 	}
 	return m.fakeLLMProvider.Chat(ctx, msgs, tools)
-}
-
-func TestLLMCall_VisionFallbackSkipsNonVision(t *testing.T) {
-	png := writeTinyPNG(t)
-	m := &multiModelFake{fakeLLMProvider: fakeLLMProvider{name: "fake", replies: []string{"served"}}, failFor: map[string]bool{"text-model": true}}
-	res, _ := LLMCallTool{Provider: m, WorkingDir: filepath.Dir(png), AvailableModels: func() []string {
-		return []string{"text-model", "glm-4.5v"}
-	}}.Execute(context.Background(), json.RawMessage(
-		`{"prompt":"x","image_paths":["`+filepath.Base(png)+`"],"model":"text-model"}`))
-	if res.IsError {
-		t.Fatalf("fallback should have served the image, got %+v", res)
-	}
-	if !strings.Contains(res.Content, "fallback model glm-4.5v") {
-		t.Fatalf("expected fallback note naming glm-4.5v, got %q", res.Content)
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.modelsSeen) < 2 || m.modelsSeen[0] != "text-model" {
-		t.Fatalf("explicit model must be tried first, seen %v", m.modelsSeen)
-	}
-}
-
-func TestLLMCall_VisionNoModelTriesVisionOrdered(t *testing.T) {
-	png := writeTinyPNG(t)
-	m := &multiModelFake{fakeLLMProvider: fakeLLMProvider{name: "fake", replies: []string{"ok"}}, failFor: map[string]bool{"plain-text-model": true}}
-	res, _ := LLMCallTool{Provider: m, WorkingDir: filepath.Dir(png), AvailableModels: func() []string {
-		return []string{"plain-text-model", "glm-4.5v"}
-	}}.Execute(context.Background(), json.RawMessage(
-		`{"prompt":"x","image_paths":["`+filepath.Base(png)+`"]}`))
-	if res.IsError {
-		t.Fatalf("vision-ordered candidates should succeed, got %+v", res)
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.modelsSeen) == 0 || m.modelsSeen[0] != "glm-4.5v" {
-		t.Fatalf("vision-annotated model must be tried first, seen %v", m.modelsSeen)
-	}
 }
 
 func TestLLMCall_VisionAllCandidatesFail(t *testing.T) {
@@ -406,5 +252,165 @@ func TestLLMCall_ConcurrentCallsSafe(t *testing.T) {
 	close(errs)
 	for e := range errs {
 		t.Fatalf("concurrent call failed: %v", e)
+	}
+}
+
+func (e *effortFake) ModelName() string { return "base-model" }
+
+func (e *effortFake) SetReasoningEffort(effort string) { e.effort = effort }
+
+func (e *effortFake) ReasoningEffort() string { return e.effort }
+
+func (e *effortFake) CloneWithModel(model string) provider.Provider {
+	c := &effortFake{fakeLLMProvider: &fakeLLMProvider{name: model, replies: []string{"ok"}}}
+	e.clones = append(e.clones, c)
+	return c
+}
+
+func lastUserMsg(f *fakeLLMProvider) provider.Message {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.gotMsgs[len(f.gotMsgs)-1]
+}
+
+func TestLLMCall_ReasoningEffortIsolatedSameModelClone(t *testing.T) {
+	base := &effortFake{fakeLLMProvider: &fakeLLMProvider{name: "base", replies: []string{"ok"}}}
+	tool := LLMCallTool{Provider: base}
+	res, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"prompt":"hi","reasoning_effort":"low"}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", res.Content)
+	}
+	if base.effort != "" {
+		t.Errorf("shared session provider was mutated: base.effort=%q", base.effort)
+	}
+	if len(base.clones) != 1 {
+		t.Fatalf("expected exactly 1 isolation clone, got %d", len(base.clones))
+	}
+	if base.clones[0].effort != "low" {
+		t.Errorf("clone effort = %q, want low", base.clones[0].effort)
+	}
+	if base.clones[0].chats != 1 {
+		t.Errorf("expected 1 chat on the clone, got %d", base.clones[0].chats)
+	}
+	if base.chats != 0 {
+		t.Errorf("session provider must not serve the call, got %d chats", base.chats)
+	}
+}
+
+func TestLLMCall_ReasoningEffortWithExplicitModel(t *testing.T) {
+	base := &effortFake{fakeLLMProvider: &fakeLLMProvider{name: "base", replies: []string{"ok"}}}
+	tool := LLMCallTool{Provider: base}
+	res, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"prompt":"hi","model":"glm-5.3-flash","reasoning_effort":"high"}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected tool error: %s", res.Content)
+	}
+	if base.effort != "" {
+		t.Errorf("session provider mutated even with explicit model: %q", base.effort)
+	}
+	if len(base.clones) == 0 {
+		t.Fatal("expected a model clone, got none")
+	}
+	last := base.clones[len(base.clones)-1]
+	if last.effort != "high" || last.name != "glm-5.3-flash" {
+		t.Errorf("serving clone wrong: name=%q effort=%q, want glm-5.3-flash/high", last.name, last.effort)
+	}
+}
+
+func TestLLMCall_PlainPromptPassthrough(t *testing.T) {
+	f := &fakeLLMProvider{name: "fake", replies: []string{"Bonjour"}}
+	res, err := LLMCallTool{Provider: f}.Execute(context.Background(),
+		json.RawMessage(`{"prompt":"translate to French: hello"}`))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected error result: %s", res.Content)
+	}
+	if res.Content != "Bonjour" {
+		t.Fatalf("want model reply as content, got %q", res.Content)
+	}
+	msg := lastUserMsg(f)
+	if msg.Role != "user" || len(msg.Content) != 1 || msg.Content[0].Text != "translate to French: hello" {
+		t.Fatalf("prompt must be the sole user block, got %+v", msg)
+	}
+	if f.gotTools != nil {
+		t.Fatal("inner call must pass zero tools (bare completion)")
+	}
+	if len(f.gotMsgs) != 1 {
+		t.Fatalf("no system message expected without system/schema, got %d msgs", len(f.gotMsgs))
+	}
+}
+
+func TestLLMCall_ImagePathAttachedAsImageBlock(t *testing.T) {
+	dir := t.TempDir()
+
+	png := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+	p := filepath.Join(dir, "img.png")
+	if err := os.WriteFile(p, png, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeLLMProvider{name: "fake", replies: []string{"a cat"}}
+	res, _ := LLMCallTool{Provider: f, WorkingDir: dir}.Execute(context.Background(),
+		json.RawMessage(`{"prompt":"describe","image_paths":["img.png"]}`))
+	if res.IsError {
+		t.Fatalf("err: %s", res.Content)
+	}
+	blocks := lastUserMsg(f).Content
+	if len(blocks) != 2 || blocks[1].Type != "image" || blocks[1].ImageMIME != "image/png" {
+		t.Fatalf("expected text+image blocks, got %+v", blocks)
+	}
+	if blocks[1].ImageData != base64.StdEncoding.EncodeToString(png) {
+		t.Fatal("image data must be base64 of file contents")
+	}
+
+	res, _ = LLMCallTool{Provider: f, WorkingDir: dir}.Execute(context.Background(),
+		json.RawMessage(`{"prompt":"x","image_paths":["img.bmp"]}`))
+	if !res.IsError {
+		t.Fatal("unsupported image type must be rejected")
+	}
+}
+
+func TestLLMCall_VisionFallbackSkipsNonVision(t *testing.T) {
+	png := writeTinyPNG(t)
+	m := &multiModelFake{fakeLLMProvider: fakeLLMProvider{name: "fake", replies: []string{"served"}}, failFor: map[string]bool{"text-model": true}}
+	res, _ := LLMCallTool{Provider: m, WorkingDir: filepath.Dir(png), AvailableModels: func() []string {
+		return []string{"text-model", "glm-4.5v"}
+	}}.Execute(context.Background(), json.RawMessage(
+		`{"prompt":"x","image_paths":["`+filepath.Base(png)+`"],"model":"text-model"}`))
+	if res.IsError {
+		t.Fatalf("fallback should have served the image, got %+v", res)
+	}
+	if !strings.Contains(res.Content, "fallback model glm-4.5v") {
+		t.Fatalf("expected fallback note naming glm-4.5v, got %q", res.Content)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.modelsSeen) < 2 || m.modelsSeen[0] != "text-model" {
+		t.Fatalf("explicit model must be tried first, seen %v", m.modelsSeen)
+	}
+}
+
+func TestLLMCall_VisionNoModelTriesVisionOrdered(t *testing.T) {
+	png := writeTinyPNG(t)
+	m := &multiModelFake{fakeLLMProvider: fakeLLMProvider{name: "fake", replies: []string{"ok"}}, failFor: map[string]bool{"plain-text-model": true}}
+	res, _ := LLMCallTool{Provider: m, WorkingDir: filepath.Dir(png), AvailableModels: func() []string {
+		return []string{"plain-text-model", "glm-4.5v"}
+	}}.Execute(context.Background(), json.RawMessage(
+		`{"prompt":"x","image_paths":["`+filepath.Base(png)+`"]}`))
+	if res.IsError {
+		t.Fatalf("vision-ordered candidates should succeed, got %+v", res)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.modelsSeen) == 0 || m.modelsSeen[0] != "glm-4.5v" {
+		t.Fatalf("vision-annotated model must be tried first, seen %v", m.modelsSeen)
 	}
 }

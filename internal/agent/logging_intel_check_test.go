@@ -298,24 +298,6 @@ func TestStripStringLiterals(t *testing.T) {
 	}
 }
 
-func TestExtractGoCallArgs(t *testing.T) {
-	tests := []struct {
-		input  string
-		expect string
-	}{
-		{`log.Printf("hello", name)`, `"hello", name`},
-		{`log.Fatal("msg")`, `"msg"`},
-		{`noParens`, ``},
-		{`log.Printf(nested(a, b))`, `nested(a, b)`},
-	}
-	for _, tt := range tests {
-		got := extractGoCallArgs(tt.input)
-		if got != tt.expect {
-			t.Errorf("extractGoCallArgs(%q) = %q, want %q", tt.input, got, tt.expect)
-		}
-	}
-}
-
 func TestTruncateForLog(t *testing.T) {
 	short := "hello"
 	if got := truncateForLog(short, 80); got != short {

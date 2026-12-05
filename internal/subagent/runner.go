@@ -44,6 +44,7 @@ type RunnerConfig struct {
 	AllowedTools []string
 	Manager      *Manager
 	SubAgentID   string
+
 	// RootSessionID is the session that spawned this run (the parent agent's
 	// session id). It is stamped on the run context so per-session resources
 	// - the browser profile - are shared with the parent instead of created
@@ -54,6 +55,7 @@ type RunnerConfig struct {
 	Model         string
 	AgentType     string
 	WorkingDir    string
+
 	// RereadPolicy calibrates the #5013 same-file reread breaker for this
 	// run (#5737). Zero value (RereadPolicyAuto) keeps the strict #5013
 	// trip-after-3 behavior for every run that can edit files and grants
@@ -61,6 +63,7 @@ type RunnerConfig struct {
 	// to structurally read-only runs; RereadPolicyDefault forces strict,
 	// RereadPolicyResearch forces the research calibration.
 	RereadPolicy RereadPolicy
+
 	// MaxToolCalls bounds the sub-agent run on BOTH axes (#5013): it is
 	// passed to the AgentFactory maxTurns parameter (LLM-turn cap, each
 	// turn may issue several tool calls) AND, when N>0, wired through the
@@ -530,10 +533,6 @@ func Wait(ctx context.Context, mgr *Manager, id string) (string, error) {
 }
 
 type SnapshotProgressFunc func(summary string)
-
-func WaitForSnapshot(ctx context.Context, mgr *Manager, id string, wait time.Duration) (Snapshot, error) {
-	return WaitForSnapshotWithProgress(ctx, mgr, id, wait, nil)
-}
 
 func WaitForSnapshotWithProgress(ctx context.Context, mgr *Manager, id string, wait time.Duration, progressFn SnapshotProgressFunc) (Snapshot, error) {
 	sa, ok := mgr.Get(id)

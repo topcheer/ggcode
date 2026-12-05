@@ -6,10 +6,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
+
+func TestGrep_InvalidRegex(t *testing.T) {
+	tool := Grep{}
+
+	input, _ := json.Marshal(map[string]interface{}{
+		"pattern": "[invalid",
+	})
+
+	result, err := tool.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Error("expected error for invalid regex")
+	}
+}
 
 func TestGrepDescriptionClarifiesDefaultOutputMode(t *testing.T) {
 	tool := Grep{}
@@ -216,22 +231,6 @@ func TestGrep_NoMatches(t *testing.T) {
 	}
 }
 
-func TestGrep_InvalidRegex(t *testing.T) {
-	tool := Grep{}
-
-	input, _ := json.Marshal(map[string]interface{}{
-		"pattern": "[invalid",
-	})
-
-	result, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.IsError {
-		t.Error("expected error for invalid regex")
-	}
-}
-
 func TestGrep_CaseSensitive(t *testing.T) {
 	dir := setupGrepTestDir(t)
 	tool := Grep{}
@@ -313,20 +312,6 @@ func containsAll(s string, substrs ...string) bool {
 	return true
 }
 
-func containsAny(s string, substrs ...string) bool {
-	for _, sub := range substrs {
-		if len(s) >= len(sub) && (s == sub || len(sub) == 0) {
-			return true
-		}
-		for i := 0; i <= len(s)-len(sub); i++ {
-			if s[i:i+len(sub)] == sub {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func TestFormatCountReportsGlobalTotalsWithPagination(t *testing.T) {
 
 	counts := map[string]int{
@@ -405,33 +390,23 @@ func TestGrepFilesModeCappedWithHint(t *testing.T) {
 	}
 }
 
+func containsAny(s string, substrs ...string) bool {
+	for _, sub := range substrs {
+		if len(s) >= len(sub) && (s == sub || len(sub) == 0) {
+			return true
+		}
+		for i := 0; i <= len(s)-len(sub); i++ {
+			if s[i:i+len(sub)] == sub {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func tail(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
 	return s[len(s)-n:]
-}
-
-func TestGrep_LongLineNotSilentlySkipped(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "bundle.js")
-	var sb strings.Builder
-	sb.WriteString(strings.Repeat("a", 100_000))
-	sb.WriteString("\nconst zqneedle = 42\n")
-	sb.WriteString("zqneedle again\n")
-	if err := os.WriteFile(path, []byte(sb.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	re := regexp.MustCompile(`zqneedle`)
-	if !grepFileHasMatch(path, re) {
-		t.Fatal("hasMatch: matches after a >64KB line were silently missed")
-	}
-	if got := grepFileCount(path, re); got != 2 {
-		t.Fatalf("count: got %d, want 2", got)
-	}
-	matches := grepFileContent(path, re, grepArgs{})
-	if len(matches) != 2 {
-		t.Fatalf("content: got %d matches, want 2", len(matches))
-	}
 }

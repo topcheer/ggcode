@@ -342,29 +342,6 @@ vendors:
 	}
 }
 
-func TestPlaintextAPIKeyWarningIgnoreState(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	path := filepath.Join(t.TempDir(), "ggcode.yaml")
-	ignored, err := IsPlaintextAPIKeyWarningIgnored(path)
-	if err != nil {
-		t.Fatalf("IsPlaintextAPIKeyWarningIgnored() error = %v", err)
-	}
-	if ignored {
-		t.Fatal("expected no ignore state before persisting")
-	}
-	if err := IgnorePlaintextAPIKeyWarning(path); err != nil {
-		t.Fatalf("IgnorePlaintextAPIKeyWarning() error = %v", err)
-	}
-	ignored, err = IsPlaintextAPIKeyWarningIgnored(path)
-	if err != nil {
-		t.Fatalf("IsPlaintextAPIKeyWarningIgnored() error = %v", err)
-	}
-	if !ignored {
-		t.Fatal("expected config path to be ignored after persisting state")
-	}
-}
-
 func TestLoad_NonExistentBootstrapsAnthropicVendorFromEnv(t *testing.T) {
 	withTestHome(t)
 	home := t.TempDir()

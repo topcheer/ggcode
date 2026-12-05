@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
 )
@@ -120,26 +119,6 @@ func TestDingtalkBotCallbackDataParsing(t *testing.T) {
 	}
 }
 
-func TestDingtalkRefreshToken_MarshalError(t *testing.T) {
-	a := &dingtalkAdapter{
-		name:      "test",
-		appKey:    "key123",
-		appSecret: "secret456",
-	}
-	a.mu.Lock()
-	a.accessToken = ""
-	a.mu.Unlock()
-
-	err := a.refreshToken(context.Background())
-	if err == nil {
-		t.Fatal("expected error from refreshToken with no server")
-	}
-
-	if strings.Contains(err.Error(), "marshal") {
-		t.Errorf("should not be a marshal error, got: %v", err)
-	}
-}
-
 func TestDingtalkRefreshToken_SuccessfulMarshal(t *testing.T) {
 	var receivedBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -190,71 +169,6 @@ func TestDingtalkRefreshToken_SuccessfulMarshal(t *testing.T) {
 	resp.Body.Close()
 	if receivedBody["appKey"] != "myAppKey" {
 		t.Errorf("server received appKey = %v, want myAppKey", receivedBody["appKey"])
-	}
-}
-
-func TestDingtalkStreamOpen_MarshalError(t *testing.T) {
-
-	a := &dingtalkAdapter{
-		name:      "test",
-		appKey:    "key123",
-		appSecret: "secret456",
-	}
-	a.mu.Lock()
-	a.accessToken = "valid-token"
-	a.mu.Unlock()
-
-	ctx := context.Background()
-	_, err := a.streamOpen(ctx)
-
-	if err == nil {
-		t.Fatal("expected error from streamOpen with no server")
-	}
-}
-
-func TestDingtalkStreamOpen_SuccessfulMarshal(t *testing.T) {
-
-	a := &dingtalkAdapter{
-		name:      "test",
-		appKey:    "myKey",
-		appSecret: "mySecret",
-	}
-	a.mu.Lock()
-	a.accessToken = "test-token"
-	a.mu.Unlock()
-
-	body := map[string]any{
-		"clientId":     a.appKey,
-		"clientSecret": a.appSecret,
-		"subscriptions": []map[string]any{
-			{
-				"type":  "CALLBACK",
-				"topic": dingtalkBotCallbackTopic,
-			},
-		},
-	}
-	bodyJSON, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("json.Marshal stream open body: %v", err)
-	}
-
-	var decoded map[string]any
-	if err := json.Unmarshal(bodyJSON, &decoded); err != nil {
-		t.Fatalf("json.Unmarshal round-trip: %v", err)
-	}
-	if decoded["clientId"] != "myKey" {
-		t.Errorf("clientId = %v, want myKey", decoded["clientId"])
-	}
-	subs, ok := decoded["subscriptions"].([]any)
-	if !ok || len(subs) != 1 {
-		t.Fatalf("subscriptions = %v, want 1-element array", decoded["subscriptions"])
-	}
-	sub, ok := subs[0].(map[string]any)
-	if !ok {
-		t.Fatal("subscription element is not a map")
-	}
-	if sub["type"] != "CALLBACK" {
-		t.Errorf("subscription type = %v, want CALLBACK", sub["type"])
 	}
 }
 
@@ -351,6 +265,108 @@ func TestDingtalkSendMarkdownViaWebhook_SuccessfulMarshal(t *testing.T) {
 	}
 }
 
+func TestDingtalkMarkdownTitle(t *testing.T) {
+	got := dingtalkMarkdownTitle("# [Deploy report](https://example.com)\n\n![img](https://example.com/a.png)\n| col | value |")
+	if got != "Deploy report" {
+		t.Fatalf("dingtalkMarkdownTitle = %q, want %q", got, "Deploy report")
+	}
+}
+
+func TestDingtalkSendFrameResponse_MarshalError(t *testing.T) {
+
+	a := &dingtalkAdapter{
+		name: "test",
+	}
+
+	frame := dingtalkDataFrame{
+		SpecVersion: "1.0",
+		Type:        dingtalkSubCallback,
+		Headers: map[string]string{
+			dfHeaderMessageID:   "msg-123",
+			dfHeaderContentType: dfContentTypeJSON,
+		},
+		Data: "",
+	}
+
+	a.sendFrameResponse(nil, frame, dfStatusOK, "pong")
+}
+
+func TestDingtalkMarshalErrorWithUnmarshallableField(t *testing.T) {
+	type badStruct struct {
+		Ch chan int `json:"ch"`
+	}
+	bad := badStruct{Ch: make(chan int)}
+	_, err := json.Marshal(bad)
+	if err == nil {
+		t.Fatal("expected json.Marshal to fail for struct with chan field")
+	}
+
+	type goodStruct struct {
+		Name  string `json:"name"`
+		Value int    `json:"value"`
+	}
+	good := goodStruct{Name: "test", Value: 42}
+	data, err := json.Marshal(good)
+	if err != nil {
+		t.Fatalf("json.Marshal good struct: %v", err)
+	}
+	var decoded goodStruct
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal round-trip: %v", err)
+	}
+	if decoded.Name != "test" || decoded.Value != 42 {
+		t.Errorf("round-trip failed: %+v", decoded)
+	}
+}
+
+func TestDingtalkTriggerTyping_NoIncomingMessage(t *testing.T) {
+	a := &dingtalkAdapter{name: "test"}
+
+	err := a.TriggerTyping(context.Background(), ChannelBinding{})
+	if err != nil {
+		t.Errorf("TriggerTyping with no incoming message should be noop, got: %v", err)
+	}
+}
+
+func TestDingtalkRefreshToken_MarshalError(t *testing.T) {
+	a := &dingtalkAdapter{
+		name:      "test",
+		appKey:    "key123",
+		appSecret: "secret456",
+	}
+	a.mu.Lock()
+	a.accessToken = ""
+	a.mu.Unlock()
+
+	err := a.refreshToken(context.Background())
+	if err == nil {
+		t.Fatal("expected error from refreshToken with no server")
+	}
+
+	if strings.Contains(err.Error(), "marshal") {
+		t.Errorf("should not be a marshal error, got: %v", err)
+	}
+}
+
+func TestDingtalkStreamOpen_MarshalError(t *testing.T) {
+
+	a := &dingtalkAdapter{
+		name:      "test",
+		appKey:    "key123",
+		appSecret: "secret456",
+	}
+	a.mu.Lock()
+	a.accessToken = "valid-token"
+	a.mu.Unlock()
+
+	ctx := context.Background()
+	_, err := a.streamOpen(ctx)
+
+	if err == nil {
+		t.Fatal("expected error from streamOpen with no server")
+	}
+}
+
 func TestDingtalkSendMarkdownViaAPI_MarshalError(t *testing.T) {
 	a := &dingtalkAdapter{
 		name:      "test",
@@ -378,6 +394,52 @@ func TestDingtalkSendMarkdownViaAPI_MarshalError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "no userId") {
 		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestDingtalkStreamOpen_SuccessfulMarshal(t *testing.T) {
+
+	a := &dingtalkAdapter{
+		name:      "test",
+		appKey:    "myKey",
+		appSecret: "mySecret",
+	}
+	a.mu.Lock()
+	a.accessToken = "test-token"
+	a.mu.Unlock()
+
+	body := map[string]any{
+		"clientId":     a.appKey,
+		"clientSecret": a.appSecret,
+		"subscriptions": []map[string]any{
+			{
+				"type":  "CALLBACK",
+				"topic": dingtalkBotCallbackTopic,
+			},
+		},
+	}
+	bodyJSON, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("json.Marshal stream open body: %v", err)
+	}
+
+	var decoded map[string]any
+	if err := json.Unmarshal(bodyJSON, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal round-trip: %v", err)
+	}
+	if decoded["clientId"] != "myKey" {
+		t.Errorf("clientId = %v, want myKey", decoded["clientId"])
+	}
+	subs, ok := decoded["subscriptions"].([]any)
+	if !ok || len(subs) != 1 {
+		t.Fatalf("subscriptions = %v, want 1-element array", decoded["subscriptions"])
+	}
+	sub, ok := subs[0].(map[string]any)
+	if !ok {
+		t.Fatal("subscription element is not a map")
+	}
+	if sub["type"] != "CALLBACK" {
+		t.Errorf("subscription type = %v, want CALLBACK", sub["type"])
 	}
 }
 
@@ -447,90 +509,5 @@ func TestDingtalkSendMarkdownViaAPI_SuccessfulMarshal(t *testing.T) {
 	}
 	if msg["text"] != "# Hello world\n\n- item" {
 		t.Errorf("msgParam.text = %v, want markdown body", msg["text"])
-	}
-}
-
-func TestDingtalkMarkdownTitle(t *testing.T) {
-	got := dingtalkMarkdownTitle("# [Deploy report](https://example.com)\n\n![img](https://example.com/a.png)\n| col | value |")
-	if got != "Deploy report" {
-		t.Fatalf("dingtalkMarkdownTitle = %q, want %q", got, "Deploy report")
-	}
-}
-
-func TestDingtalkSendFrameResponse_MarshalError(t *testing.T) {
-
-	a := &dingtalkAdapter{
-		name: "test",
-	}
-
-	frame := dingtalkDataFrame{
-		SpecVersion: "1.0",
-		Type:        dingtalkSubCallback,
-		Headers: map[string]string{
-			dfHeaderMessageID:   "msg-123",
-			dfHeaderContentType: dfContentTypeJSON,
-		},
-		Data: "",
-	}
-
-	a.sendFrameResponse(nil, frame, dfStatusOK, "pong")
-}
-
-func TestDingtalkMarshalErrorWithUnmarshallableField(t *testing.T) {
-	type badStruct struct {
-		Ch chan int `json:"ch"`
-	}
-	bad := badStruct{Ch: make(chan int)}
-	_, err := json.Marshal(bad)
-	if err == nil {
-		t.Fatal("expected json.Marshal to fail for struct with chan field")
-	}
-
-	type goodStruct struct {
-		Name  string `json:"name"`
-		Value int    `json:"value"`
-	}
-	good := goodStruct{Name: "test", Value: 42}
-	data, err := json.Marshal(good)
-	if err != nil {
-		t.Fatalf("json.Marshal good struct: %v", err)
-	}
-	var decoded goodStruct
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("json.Unmarshal round-trip: %v", err)
-	}
-	if decoded.Name != "test" || decoded.Value != 42 {
-		t.Errorf("round-trip failed: %+v", decoded)
-	}
-}
-
-func TestDingtalkTriggerTyping_NoIncomingMessage(t *testing.T) {
-	a := &dingtalkAdapter{name: "test"}
-
-	err := a.TriggerTyping(context.Background(), ChannelBinding{})
-	if err != nil {
-		t.Errorf("TriggerTyping with no incoming message should be noop, got: %v", err)
-	}
-}
-
-func TestDingtalkTriggerTyping_DeduplicatesPerMessage(t *testing.T) {
-	a := &dingtalkAdapter{
-		name:        "test",
-		accessToken: "fake-token",
-		reactedMsgs: make(map[string]bool),
-		httpClient:  &http.Client{Timeout: 5 * time.Second},
-	}
-
-	a.recordCallbackContext("staff1", dingtalkCallbackContext{convID: "cid123", msgID: "mid456"})
-
-	_ = a.TriggerTyping(context.Background(), ChannelBinding{ChannelID: "staff1"})
-	if !a.reactedMsgs["mid456"] {
-		t.Error("expected mid456 to be marked as reacted")
-	}
-
-	_ = a.TriggerTyping(context.Background(), ChannelBinding{ChannelID: "staff1"})
-
-	if len(a.reactedMsgs) != 1 {
-		t.Errorf("expected 1 reacted message, got %d", len(a.reactedMsgs))
 	}
 }

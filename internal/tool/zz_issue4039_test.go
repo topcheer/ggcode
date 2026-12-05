@@ -26,6 +26,10 @@ func TestIssue4039PreviewRejectsOutOfRangeGroupRefs(t *testing.T) {
 	}
 }
 
+func osWriteFile4039(path, content string) error {
+	return os.WriteFile(path, []byte(content), 0o644)
+}
+
 func TestIssue4039PreviewKeepsValidRefsAndLimits(t *testing.T) {
 	dir := t.TempDir()
 	file := dir + "/y.go"
@@ -59,8 +63,4 @@ func TestIssue4039PreviewKeepsValidRefsAndLimits(t *testing.T) {
 	if _, err := br.PreviewChanges(args); err == nil {
 		t.Fatal("too many files must be rejected at preview time")
 	}
-}
-
-func osWriteFile4039(path, content string) error {
-	return os.WriteFile(path, []byte(content), 0o644)
 }

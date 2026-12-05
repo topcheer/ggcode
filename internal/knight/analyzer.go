@@ -12,10 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"unicode"
+
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
-	"unicode"
 )
 
 type SessionAnalyzer struct {
@@ -868,8 +869,4 @@ func finalizeCandidates(aggregated map[string]*candidateAggregate) []SkillCandid
 		return candidates[i].Name < candidates[j].Name
 	})
 	return candidates
-}
-
-func (sa *SessionAnalyzer) RecordUsage(usage provider.TokenUsage) {
-
 }

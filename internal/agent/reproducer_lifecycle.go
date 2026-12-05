@@ -2,7 +2,6 @@ package agent
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strings"
 	"sync"
@@ -203,31 +202,6 @@ func (s *reproducerLifecycleState) observeText(iteration int, text string, hasRu
 		}
 		debug.Log("agent", "reproducer-lifecycle: reproducer established via text at iter %d", iteration)
 	}
-}
-
-func (s *reproducerLifecycleState) checkIncomplete(iteration int) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.warned {
-		return ""
-	}
-
-	if !s.hasReproducer || !s.editedAfterReproducer || s.reranAfterEdit {
-		return ""
-	}
-	if iteration-s.editIteration < reproducerRerunGraceIterations {
-		return ""
-	}
-
-	s.warned = true
-	hint := "[reproducer-lifecycle] You established a reproducer (iteration " +
-		fmt.Sprintf("%d", s.reproducerIteration) + ") and then " +
-		"edited source code (iteration " + fmt.Sprintf("%d", s.editIteration) + "), but the reproducer has not been re-run " +
-		"to confirm the fix. Per SWE-bench best practices (Anthropic, 2025), always " +
-		"re-run your reproducer script after editing to verify the error is actually " +
-		"resolved before claiming success. Re-run: " + s.reproducerSnippet
-	return hint
 }
 
 func extractToolNamesAndInputs(toolCalls []provider.ToolCallDelta) ([]string, []string) {

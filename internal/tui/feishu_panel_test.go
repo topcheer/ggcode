@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -93,82 +92,6 @@ func TestFeishuPanelCreateModeInput(t *testing.T) {
 	}
 }
 
-func TestFeishuPanelBindSetsTargetFromWorkspace(t *testing.T) {
-	m := NewModel(nil, nil)
-	cfg := config.DefaultConfig()
-	cfg.IM = config.IMConfig{
-		Enabled: true,
-		Adapters: map[string]config.IMAdapterConfig{
-			"fs-b": {Enabled: true, Platform: "feishu"},
-		},
-	}
-	m.SetConfig(cfg)
-	m.session = &session.Session{Workspace: filepath.Join(t.TempDir(), "workspace-alpha")}
-	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
-	if err := imMgr.SetBindingStore(store); err != nil {
-		t.Fatalf("SetBindingStore: %v", err)
-	}
-	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: m.currentWorkspacePath()})
-	imMgr.PublishAdapterState(im.AdapterState{Name: "fs-b", Platform: im.PlatformFeishu, Healthy: true, Status: "connected"})
-	m.SetIMManager(imMgr)
-
-	msg := m.bindFeishuEntry(feishuBindingEntry{Adapter: "fs-b"})()
-	result, ok := msg.(feishuBindResultMsg)
-	if !ok {
-		t.Fatalf("expected feishuBindResultMsg, got %#v", msg)
-	}
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-	binding := imMgr.CurrentBinding()
-	if binding == nil {
-		t.Fatal("expected current binding")
-	}
-	if got := binding.TargetID; got != filepath.Base(m.currentWorkspacePath()) {
-		t.Fatalf("unexpected target id: %q", got)
-	}
-}
-
-func TestFeishuPanelUnbindRemovesChannel(t *testing.T) {
-	m := NewModel(nil, nil)
-	m.SetConfig(config.DefaultConfig())
-	m.session = &session.Session{Workspace: "/tmp/project"}
-	m.config.IM.Enabled = true
-	if m.config.IM.Adapters == nil {
-		m.config.IM.Adapters = make(map[string]config.IMAdapterConfig)
-	}
-	m.config.IM.Adapters["fs-test"] = config.IMAdapterConfig{Enabled: true, Platform: "feishu"}
-	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
-	if err := imMgr.SetBindingStore(store); err != nil {
-		t.Fatalf("SetBindingStore: %v", err)
-	}
-	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: "/tmp/project"})
-	if _, err := imMgr.BindChannel(im.ChannelBinding{
-		Platform:  im.PlatformFeishu,
-		Adapter:   "fs-test",
-		TargetID:  "ops",
-		ChannelID: "chat-1",
-	}); err != nil {
-		t.Fatalf("BindChannel: %v", err)
-	}
-	m.SetIMManager(imMgr)
-	m.openFeishuPanel()
-	_, cmd := m.handleFeishuPanelKey(tea.KeyPressMsg{Text: "u"})
-	if cmd == nil {
-		t.Fatal("expected unbind command")
-	}
-	msg := cmd()
-	result, ok := msg.(feishuBindResultMsg)
-	if !ok {
-		t.Fatalf("expected feishuBindResultMsg, got %#v", msg)
-	}
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-}
-
 func TestFeishuPanelNoEntriesShowsMessage(t *testing.T) {
 	m := NewModel(nil, nil)
 	m.openFeishuPanel()
@@ -223,5 +146,44 @@ func TestFeishuCreateRejectsExtraFields(t *testing.T) {
 	}
 	if _, has := m.config.IM.Adapters["fs-bot"]; has {
 		t.Fatal("truncated credential persisted")
+	}
+}
+
+func TestFeishuPanelUnbindRemovesChannel(t *testing.T) {
+	m := NewModel(nil, nil)
+	m.SetConfig(config.DefaultConfig())
+	m.session = &session.Session{Workspace: "/tmp/project"}
+	m.config.IM.Enabled = true
+	if m.config.IM.Adapters == nil {
+		m.config.IM.Adapters = make(map[string]config.IMAdapterConfig)
+	}
+	m.config.IM.Adapters["fs-test"] = config.IMAdapterConfig{Enabled: true, Platform: "feishu"}
+	imMgr := im.NewManager()
+	store := newTestBindingStore(t)
+	if err := imMgr.SetBindingStore(store); err != nil {
+		t.Fatalf("SetBindingStore: %v", err)
+	}
+	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: "/tmp/project"})
+	if _, err := imMgr.BindChannel(im.ChannelBinding{
+		Platform:  im.PlatformFeishu,
+		Adapter:   "fs-test",
+		TargetID:  "ops",
+		ChannelID: "chat-1",
+	}); err != nil {
+		t.Fatalf("BindChannel: %v", err)
+	}
+	m.SetIMManager(imMgr)
+	m.openFeishuPanel()
+	_, cmd := m.handleFeishuPanelKey(tea.KeyPressMsg{Text: "u"})
+	if cmd == nil {
+		t.Fatal("expected unbind command")
+	}
+	msg := cmd()
+	result, ok := msg.(feishuBindResultMsg)
+	if !ok {
+		t.Fatalf("expected feishuBindResultMsg, got %#v", msg)
+	}
+	if result.err != nil {
+		t.Fatal(result.err)
 	}
 }

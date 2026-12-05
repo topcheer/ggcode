@@ -7,17 +7,6 @@ import (
 	"testing"
 )
 
-func TestIssue4703CdOnlyArgvCarriesWorkingDir(t *testing.T) {
-	argv := ghosttyLinuxCdOnlyArgv("/tmp/with space")
-	if len(argv) != 3 || argv[0] != "sh" || argv[1] != "-c" {
-		t.Fatalf("cd-only argv = %v, want [sh -c \"cd ...\"]", argv)
-	}
-
-	if !strings.HasPrefix(argv[2], "cd ") || !strings.Contains(argv[2], "'/tmp/with space'") {
-		t.Fatalf("cd-only shell cmd = %q, want cd '<wd>' with shell quoting", argv[2])
-	}
-}
-
 func TestIssue4703CommandArgvStillCdsWithCommand(t *testing.T) {
 	argv := ghosttyLinuxCommandArgv("make test", "/proj")
 	joined := strings.Join(argv, " ")
@@ -45,5 +34,16 @@ func TestIssue4703ResolveWorkingDirFallsBackToProcessCwd(t *testing.T) {
 	explicit := g.resolveWorkingDir("/explicit")
 	if explicit != "/explicit" {
 		t.Fatalf("explicit working_dir = %q, want it preserved", explicit)
+	}
+}
+
+func TestIssue4703CdOnlyArgvCarriesWorkingDir(t *testing.T) {
+	argv := ghosttyLinuxCdOnlyArgv("/tmp/with space")
+	if len(argv) != 3 || argv[0] != "sh" || argv[1] != "-c" {
+		t.Fatalf("cd-only argv = %v, want [sh -c \"cd ...\"]", argv)
+	}
+
+	if !strings.HasPrefix(argv[2], "cd ") || !strings.Contains(argv[2], "'/tmp/with space'") {
+		t.Fatalf("cd-only shell cmd = %q, want cd '<wd>' with shell quoting", argv[2])
 	}
 }

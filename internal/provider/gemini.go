@@ -11,8 +11,9 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/safego"
 
-	"google.golang.org/genai"
 	"sync/atomic"
+
+	"google.golang.org/genai"
 )
 
 type GeminiProvider struct {
@@ -136,10 +137,6 @@ func (p *GeminiProvider) builtinGeminiTools() []*genai.Tool {
 
 func (p *GeminiProvider) SetAdaptiveCap(c *adaptiveCap) { p.cap = c }
 
-func NewGeminiProvider(apiKey string, model string, maxTokens int) (*GeminiProvider, error) {
-	return NewGeminiProviderWithBaseURL(apiKey, model, maxTokens, "")
-}
-
 func NewGeminiProviderWithBaseURL(apiKey string, model string, maxTokens int, baseURL string) (*GeminiProvider, error) {
 	headers := BuildHeadersForProvider("gemini")
 	transport := &headerInjectingTransport{
@@ -153,6 +150,7 @@ func NewGeminiProviderWithBaseURL(apiKey string, model string, maxTokens int, ba
 			Transport: transport,
 		},
 	}
+
 	// Pin the API version explicitly: the SDK default flipped from "v1beta"
 	// to "v1" in genai v1.78.0, which silently changes request paths
 	// (/v1beta/models/... -> /v1/models/...) for self-hosted gateways that

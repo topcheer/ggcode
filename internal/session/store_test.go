@@ -1384,13 +1384,6 @@ func TestMigrateSkipWhenLastCheckpointIsNewFormat(t *testing.T) {
 	}
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 func TestLoadCheckpointWithMissingLastMsgID(t *testing.T) {
 	dir, _ := os.MkdirTemp("", "ggcode_test_*")
 	defer os.RemoveAll(dir)

@@ -130,11 +130,6 @@ func firstClause(s string, max int) string {
 	return strings.TrimSpace(s)
 }
 
-func BuildSkillsSystemPrompt(skills []*commands.Command) string {
-	prompt, _ := BuildSkillsSystemPromptWithPromptRefs(skills)
-	return prompt
-}
-
 func BuildSkillsSystemPromptWithPromptRefs(skills []*commands.Command) (string, []string) {
 	var lines []string
 	lines = append(lines,
@@ -170,6 +165,7 @@ func BuildSkillsSystemPromptWithPromptRefs(skills []*commands.Command) (string, 
 			}
 			continue
 		}
+
 		// P4 (#5446): one line per skill = discovery seed only. Prefer the
 		// when_to_use first clause (the matching signal); fall back to the
 		// description first clause. With ~130 skills the 4K cap previously
@@ -212,6 +208,7 @@ func BuildMCPSkillCommands(snapshots []tool.MCPServerSnapshot) []*commands.Comma
 			if name == ":" || strings.TrimSpace(promptName) == "" || strings.TrimSpace(snap.Name) == "" {
 				continue
 			}
+
 			// Enabled must be set explicitly: commands from extra providers do
 			// not pass through the file loader, and ApplyDisabledState only
 			// flips names the user persisted as disabled - the zero value left

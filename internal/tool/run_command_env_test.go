@@ -25,6 +25,25 @@ func TestNormalizedCommandEnv_ContainsOverrides(t *testing.T) {
 	}
 }
 
+func TestNormalizedCommandEnv_PreservesUserEnv(t *testing.T) {
+
+	os.Setenv("GGCODE_TEST_VAR", "hello")
+	defer os.Unsetenv("GGCODE_TEST_VAR")
+
+	env := normalizedCommandEnv()
+
+	found := false
+	for _, e := range env {
+		if e == "GGCODE_TEST_VAR=hello" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("normalizedCommandEnv() should preserve user environment variables")
+	}
+}
+
 func TestNormalizedCommandEnv_OverridesTakePrecedence(t *testing.T) {
 
 	os.Setenv("TERM", "xterm-256color")
@@ -70,25 +89,6 @@ func TestNormalizedCommandEnv_OverridesTakePrecedence(t *testing.T) {
 	}
 	if ciValue != "true" {
 		t.Errorf("CI should be overridden to 'true', got %q", ciValue)
-	}
-}
-
-func TestNormalizedCommandEnv_PreservesUserEnv(t *testing.T) {
-
-	os.Setenv("GGCODE_TEST_VAR", "hello")
-	defer os.Unsetenv("GGCODE_TEST_VAR")
-
-	env := normalizedCommandEnv()
-
-	found := false
-	for _, e := range env {
-		if e == "GGCODE_TEST_VAR=hello" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Error("normalizedCommandEnv() should preserve user environment variables")
 	}
 }
 

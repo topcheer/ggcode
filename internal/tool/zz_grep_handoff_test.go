@@ -7,6 +7,44 @@ import (
 	"testing"
 )
 
+func TestRgExitResultClassifiesExitCode(t *testing.T) {
+
+	shPath, shErr := exec.LookPath("sh")
+	if shErr != nil {
+		t.Skip("no sh on PATH; exit-code classification covered by build only")
+	}
+
+	cmdErr := exec.Command(shPath, "-c", "echo ' error parsing glob ' >&2; exit 2")
+	_, err := cmdErr.Output()
+	if err == nil {
+		t.Fatalf("expected exit error from helper")
+	}
+	res, handled := rgExitResult(err)
+	if !handled {
+		t.Fatalf("exit 2 must be handled as an error")
+	}
+	if !res.IsError {
+		t.Fatalf("exit 2 result must be IsError, got: %q", res.Content)
+	}
+	if !strings.Contains(res.Content, "error parsing glob") || !strings.HasPrefix(res.Content, "ripgrep error:") {
+		t.Fatalf("exit 2 result should carry trimmed stderr, got: %q", res.Content)
+	}
+
+	cmdNo := exec.Command(shPath, "-c", "exit 1")
+	_, err = cmdNo.Output()
+	if err == nil {
+		t.Fatalf("expected exit error from helper")
+	}
+	if _, handled := rgExitResult(err); handled {
+		t.Fatalf("exit 1 must not be classified as an error")
+	}
+
+	res, handled = rgExitResult(errors.New("exec: not found"))
+	if !handled || !res.IsError {
+		t.Fatalf("spawn failure must surface as IsError, got handled=%v res=%+v", handled, res)
+	}
+}
+
 func TestRgCountModeAppliesHeadLimitAndOffset(t *testing.T) {
 	var sb strings.Builder
 	for i := 0; i < 600; i++ {
@@ -65,44 +103,6 @@ func TestRgFilesWithMatchesAppliesOffset(t *testing.T) {
 	}
 	if !strings.Contains(res.Content, "showing 3-4 of 6 files") {
 		t.Fatalf("offset summary missing or wrong: %q", tailOf(res.Content, 120))
-	}
-}
-
-func TestRgExitResultClassifiesExitCode(t *testing.T) {
-
-	shPath, shErr := exec.LookPath("sh")
-	if shErr != nil {
-		t.Skip("no sh on PATH; exit-code classification covered by build only")
-	}
-
-	cmdErr := exec.Command(shPath, "-c", "echo ' error parsing glob ' >&2; exit 2")
-	_, err := cmdErr.Output()
-	if err == nil {
-		t.Fatalf("expected exit error from helper")
-	}
-	res, handled := rgExitResult(err)
-	if !handled {
-		t.Fatalf("exit 2 must be handled as an error")
-	}
-	if !res.IsError {
-		t.Fatalf("exit 2 result must be IsError, got: %q", res.Content)
-	}
-	if !strings.Contains(res.Content, "error parsing glob") || !strings.HasPrefix(res.Content, "ripgrep error:") {
-		t.Fatalf("exit 2 result should carry trimmed stderr, got: %q", res.Content)
-	}
-
-	cmdNo := exec.Command(shPath, "-c", "exit 1")
-	_, err = cmdNo.Output()
-	if err == nil {
-		t.Fatalf("expected exit error from helper")
-	}
-	if _, handled := rgExitResult(err); handled {
-		t.Fatalf("exit 1 must not be classified as an error")
-	}
-
-	res, handled = rgExitResult(errors.New("exec: not found"))
-	if !handled || !res.IsError {
-		t.Fatalf("spawn failure must surface as IsError, got handled=%v res=%+v", handled, res)
 	}
 }
 

@@ -5,6 +5,22 @@ import (
 	"testing"
 )
 
+func TestContinueTaskInSlashCommandList(t *testing.T) {
+	for _, c := range SlashCommands {
+		if c == "/continue-task" {
+			if !strings.Contains(SlashCommandDescriptions["/continue-task"], "crash") {
+				t.Fatalf("/continue-task description missing 'crash': %q", SlashCommandDescriptions["/continue-task"])
+			}
+
+			if ph, ok := SlashCommandPlaceholders["/continue-task"]; !ok || ph != "" {
+				t.Fatalf("/continue-task placeholder must exist and be empty (no-arg command), got %q ok=%v", ph, ok)
+			}
+			return
+		}
+	}
+	t.Fatalf("/continue-task missing from SlashCommands completion list")
+}
+
 func TestContinueTaskEmpty(t *testing.T) {
 	m := newTestModel()
 	m.crashResumeTask = ""
@@ -37,20 +53,4 @@ func TestContinueTaskDispatchOneShot(t *testing.T) {
 	if m.crashResumeTask != "" {
 		t.Fatalf("dispatch must consume the task (one-shot), still holds %q", m.crashResumeTask)
 	}
-}
-
-func TestContinueTaskInSlashCommandList(t *testing.T) {
-	for _, c := range SlashCommands {
-		if c == "/continue-task" {
-			if !strings.Contains(SlashCommandDescriptions["/continue-task"], "crash") {
-				t.Fatalf("/continue-task description missing 'crash': %q", SlashCommandDescriptions["/continue-task"])
-			}
-
-			if ph, ok := SlashCommandPlaceholders["/continue-task"]; !ok || ph != "" {
-				t.Fatalf("/continue-task placeholder must exist and be empty (no-arg command), got %q ok=%v", ph, ok)
-			}
-			return
-		}
-	}
-	t.Fatalf("/continue-task missing from SlashCommands completion list")
 }

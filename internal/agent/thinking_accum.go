@@ -41,7 +41,3 @@ func (a *thinkingAccumulator) accumulated() []provider.ContentBlock {
 	}
 	return a.blocks
 }
-
-func (a *thinkingAccumulator) hasContent() bool {
-	return a.sawAny
-}

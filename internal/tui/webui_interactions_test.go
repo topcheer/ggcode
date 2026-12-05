@@ -1,14 +1,13 @@
 package tui
 
 import (
-	"testing"
-	"time"
-
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tunnel"
 	"github.com/topcheer/ggcode/internal/webui"
+	"testing"
+	"time"
 )
 
 // #5865: browser tabs answer ask-type gates like the mobile tunnel does.
@@ -19,9 +18,11 @@ type fakeWebUIBridge struct {
 }
 
 func (f *fakeWebUIBridge) BroadcastEvent(provider.StreamEvent) {}
+
 func (f *fakeWebUIBridge) PublishInteraction(ev webui.InteractionEvent) {
 	f.published = append(f.published, ev)
 }
+
 func (f *fakeWebUIBridge) ResolveInteraction(kind, id, decision string) {
 	f.resolved = append(f.resolved, kind+":"+id+":"+decision)
 }

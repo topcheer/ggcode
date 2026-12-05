@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -88,54 +87,6 @@ func TestToolEffTracker_SlidingWindow(t *testing.T) {
 		if !ev.successful {
 			t.Fatal("window should contain only successes after recovery")
 		}
-	}
-}
-
-func TestToolEffTracker_Summary(t *testing.T) {
-	tr := newToolEffTracker()
-
-	if s := tr.summary(); s != "" {
-		t.Fatalf("summary should be empty with no data, got: %s", s)
-	}
-
-	for i := 0; i < 5; i++ {
-		tr.recordCall("read_file", "file contents here", false)
-	}
-
-	for i := 0; i < 4; i++ {
-		tr.recordCall("grep", "error", true)
-	}
-
-	s := tr.summary()
-	if !strings.Contains(s, "grep") {
-		t.Errorf("summary should mention low-effectiveness tool, got: %s", s)
-	}
-	if strings.Contains(s, "read_file") {
-		t.Errorf("summary should not mention high-effectiveness tool, got: %s", s)
-	}
-}
-
-func TestIssue1213_SummaryCountsPoorResults(t *testing.T) {
-	tr := newToolEffTracker()
-
-	for i := 0; i < 8; i++ {
-		tr.recordCall("grep", "no matches found", false)
-	}
-
-	s := tr.summary()
-	if !strings.Contains(s, "grep") {
-		t.Fatalf("summary must report poor-result-only tool, got: %q", s)
-	}
-	if !strings.Contains(s, "0/8") {
-		t.Errorf("summary should show 0/8 successes, got: %s", s)
-	}
-
-	tr2 := newToolEffTracker()
-	for i := 0; i < 8; i++ {
-		tr2.recordCall("grep", "file.go:1:match", false)
-	}
-	if s2 := tr2.summary(); s2 != "" {
-		t.Errorf("all-success tool should not appear in summary, got: %q", s2)
 	}
 }
 

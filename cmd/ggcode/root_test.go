@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -37,15 +36,6 @@ func TestRootHelpUsesCompactLayout(t *testing.T) {
 	}
 	if strings.Contains(help, "\t") {
 		t.Fatalf("expected help to avoid tab-based alignment, got:\n%s", help)
-	}
-}
-
-func gitInitForRootTest(t *testing.T, dir string) {
-	t.Helper()
-	cmd := exec.Command("git", "init")
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git init failed: %v\n%s", err, out)
 	}
 }
 

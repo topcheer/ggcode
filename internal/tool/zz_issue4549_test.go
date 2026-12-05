@@ -9,6 +9,20 @@ import (
 	"testing"
 )
 
+//nolint:errcheck
+
+func TestIssue4549_SingleStarStarRegression(t *testing.T) {
+	if !matchStarStarSuffix("*.go", "sub/nested.go") {
+		t.Fatal("single-segment wildcard suffix must match base at any depth (#829)")
+	}
+	if !matchStarStarSuffix("docs/*.md", "x/docs/a.md") {
+		t.Fatal("multi-segment suffix must still align at the tail")
+	}
+	if matchStarStarSuffix("docs/*.md", "x/docs/deep/a.md") {
+		t.Fatal("single-level docs/*.md must NOT match a deeper file")
+	}
+}
+
 func mkIssue4549Tree(t *testing.T) string {
 	t.Helper()
 	base := t.TempDir()
@@ -78,7 +92,7 @@ func TestIssue4549_RelativePathContract(t *testing.T) {
 	if err := os.Chdir(base); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chdir(wd) //nolint:errcheck
+	defer os.Chdir(wd)
 	got := walkGlob(".", "**/*.go", nil)
 	if len(got) == 0 {
 		t.Fatal("expected matches")
@@ -94,17 +108,5 @@ func TestIssue4549_RelativePathContract(t *testing.T) {
 		if rel != m {
 			t.Fatalf("Rel(\".\", %q) = %q, expected identity", m, rel)
 		}
-	}
-}
-
-func TestIssue4549_SingleStarStarRegression(t *testing.T) {
-	if !matchStarStarSuffix("*.go", "sub/nested.go") {
-		t.Fatal("single-segment wildcard suffix must match base at any depth (#829)")
-	}
-	if !matchStarStarSuffix("docs/*.md", "x/docs/a.md") {
-		t.Fatal("multi-segment suffix must still align at the tail")
-	}
-	if matchStarStarSuffix("docs/*.md", "x/docs/deep/a.md") {
-		t.Fatal("single-level docs/*.md must NOT match a deeper file")
 	}
 }

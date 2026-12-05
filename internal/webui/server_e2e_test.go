@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,37 +27,6 @@ func authGet(serverURL string, token string) (*http.Response, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	return http.DefaultClient.Do(req)
-}
-
-func authPost(serverURL, token, contentType string, body io.Reader) (*http.Response, error) {
-	req, err := http.NewRequest("POST", serverURL, body)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	return http.DefaultClient.Do(req)
-}
-
-func authPut(serverURL, token string, body io.Reader) (*http.Request, error) {
-	req, err := http.NewRequest("PUT", serverURL, body)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	return req, nil
-}
-
-func authDelete(serverURL, token string) (*http.Request, error) {
-	req, err := http.NewRequest("DELETE", serverURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	return req, nil
 }
 
 func TestE2EConfigGetStructure(t *testing.T) {
@@ -1215,6 +1183,7 @@ func TestE2EAssetsStaticServing(t *testing.T) {
 		}
 	}
 	if jsName == "" || cssName == "" {
+
 		// assets 是入库的 tracked 制品(#5279 契约):缺失即回归,必须 FAIL
 		// 而非 skip——否则静态路由 MIME 断言在 CI 永不执行(spec-gaming 面)
 		t.Fatal("dist/assets missing from checkout: tracked artifacts regressed (PR #5279 contract)")

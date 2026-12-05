@@ -47,37 +47,6 @@ func TestDesktopRiskyActionGate(t *testing.T) {
 	}
 }
 
-func TestClampDesktopDefaultsNewFields(t *testing.T) {
-	var p desktopParams
-	p.SettleMode = "weird"
-	p.Capture = "weird"
-	p.Format = "png"
-	p.OCR = "on"
-	p.MaxWidth = 99999
-	p.State = "disappear"
-	p.Actions = make([]json.RawMessage, desktopBatchCap+5)
-	clampDesktopDefaults(&p)
-	if p.SettleMode != "fixed" || p.Capture != "auto" || p.Format != "png" || p.OCR != "on" || p.MaxWidth != 20000 || p.State != "disappear" {
-		t.Fatalf("clamp: %+v", p)
-	}
-	if len(p.Actions) != desktopBatchCap {
-		t.Fatalf("actions cap = %d", len(p.Actions))
-	}
-	p.Format = "gif"
-	clampDesktopDefaults(&p)
-	if p.Format != "jpeg" {
-		t.Fatalf("format default = %q", p.Format)
-	}
-	if !desktopAnnotate(p) {
-		t.Fatal("annotate defaults to on")
-	}
-	no := false
-	p.Annotate = &no
-	if desktopAnnotate(p) {
-		t.Fatal("annotate=false must be honoured")
-	}
-}
-
 func TestDesktopActionObserves(t *testing.T) {
 	yes := []desktopParams{{Action: "click"}, {Action: "wait_for"}, {Action: "observe"}, {Action: "batch"}, {Action: "menu_items", Open: true}}
 	no := []desktopParams{{Action: "list_windows"}, {Action: "snapshot_ui"}, {Action: "menu_items"}, {Action: "find_element"}}
@@ -105,34 +74,8 @@ func TestDesktopViewMapsScreenToImage(t *testing.T) {
 	}
 }
 
-func TestRenderDesktopElementsUsesView(t *testing.T) {
-	els := storeDesktopRefs([]desktopElement{{Role: "AXButton", Label: "Save", X: 220, Y: 160, W: 40, H: 20, Interactive: true}})
-	lines, _ := renderDesktopElements(els, 10, desktopView{ox: 120, oy: 60, scale: 2})
-	if len(lines) != 1 || !strings.Contains(lines[0], `"Save" center (60,55) 20x10`) {
-		t.Fatalf("line = %q", lines[0])
-	}
-}
-
-func TestElementsIntersectingAndDialogs(t *testing.T) {
-	target := desktopCaptureRect{X: 100, Y: 100, W: 200, H: 200}
-	els := []desktopElement{
-		{Role: "AXButton", X: 120, Y: 120, W: 10, H: 10},
-		{Role: "AXButton", X: 400, Y: 400, W: 10, H: 10}, // outside
-		{Role: "AXButton"}, // frameless
-		{Role: "AXSheet", X: 150, Y: 150, W: 50, H: 50, Label: "Sheet"},
-	}
-	got := elementsIntersecting(els, target)
-	if len(got) != 2 {
-		t.Fatalf("intersecting = %d", len(got))
-	}
-	dialogs := desktopDialogElements(els)
-	if len(dialogs) != 1 || dialogs[0].Label != "Sheet" {
-		t.Fatalf("dialogs = %+v", dialogs)
-	}
-	if len(elementsIntersecting(els, desktopCaptureRect{})) != 4 {
-		t.Fatal("no target = keep everything framed")
-	}
-}
+// outside
+// frameless
 
 func TestDesktopOCRThresholds(t *testing.T) {
 	interactive := func(n int) []desktopElement {
@@ -227,33 +170,6 @@ func TestFramesClose(t *testing.T) {
 	}
 }
 
-func TestGreyGrid(t *testing.T) {
-	img := goimage.NewRGBA(goimage.Rect(0, 0, 64, 36))
-	for x := 0; x < 64; x++ {
-		for y := 0; y < 36; y++ {
-			if x < 32 {
-				img.Set(x, y, color.White)
-			} else {
-				img.Set(x, y, color.Black)
-			}
-		}
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		t.Fatal(err)
-	}
-	grid := greyGrid(buf.Bytes())
-	if len(grid) != desktopStableGridW*desktopStableGridH {
-		t.Fatalf("grid len = %d", len(grid))
-	}
-	if grid[0] < 200 || grid[desktopStableGridW-1] > 50 {
-		t.Fatalf("grid sampling wrong: %d %d", grid[0], grid[desktopStableGridW-1])
-	}
-	if greyGrid([]byte("not an image")) != nil {
-		t.Fatal("garbage must yield nil")
-	}
-}
-
 func TestAnnotateDesktopImage(t *testing.T) {
 	img := goimage.NewRGBA(goimage.Rect(0, 0, 400, 300))
 	var buf bytes.Buffer
@@ -285,6 +201,7 @@ func TestAnnotateDesktopImage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			// Pink box edge of @d1 (left border, 2px thick) and its tag.
 			r, g, b, _ := decoded.At(10, 28).RGBA() // left border, below the @d1 tag
 			if r>>8 < 200 || g>>8 > 120 {
@@ -332,5 +249,92 @@ func TestDesktopMaskTypeResult(t *testing.T) {
 	}
 	if got := desktopMaskTypeResult(Result{IsError: true, Content: "failed"}, p, true); got.Content != "failed" {
 		t.Fatal("errors are not rewritten")
+	}
+}
+
+func TestClampDesktopDefaultsNewFields(t *testing.T) {
+	var p desktopParams
+	p.SettleMode = "weird"
+	p.Capture = "weird"
+	p.Format = "png"
+	p.OCR = "on"
+	p.MaxWidth = 99999
+	p.State = "disappear"
+	p.Actions = make([]json.RawMessage, desktopBatchCap+5)
+	clampDesktopDefaults(&p)
+	if p.SettleMode != "fixed" || p.Capture != "auto" || p.Format != "png" || p.OCR != "on" || p.MaxWidth != 20000 || p.State != "disappear" {
+		t.Fatalf("clamp: %+v", p)
+	}
+	if len(p.Actions) != desktopBatchCap {
+		t.Fatalf("actions cap = %d", len(p.Actions))
+	}
+	p.Format = "gif"
+	clampDesktopDefaults(&p)
+	if p.Format != "jpeg" {
+		t.Fatalf("format default = %q", p.Format)
+	}
+	if !desktopAnnotate(p) {
+		t.Fatal("annotate defaults to on")
+	}
+	no := false
+	p.Annotate = &no
+	if desktopAnnotate(p) {
+		t.Fatal("annotate=false must be honoured")
+	}
+}
+
+func TestRenderDesktopElementsUsesView(t *testing.T) {
+	els := storeDesktopRefs([]desktopElement{{Role: "AXButton", Label: "Save", X: 220, Y: 160, W: 40, H: 20, Interactive: true}})
+	lines, _ := renderDesktopElements(els, 10, desktopView{ox: 120, oy: 60, scale: 2})
+	if len(lines) != 1 || !strings.Contains(lines[0], `"Save" center (60,55) 20x10`) {
+		t.Fatalf("line = %q", lines[0])
+	}
+}
+
+func TestElementsIntersectingAndDialogs(t *testing.T) {
+	target := desktopCaptureRect{X: 100, Y: 100, W: 200, H: 200}
+	els := []desktopElement{
+		{Role: "AXButton", X: 120, Y: 120, W: 10, H: 10},
+		{Role: "AXButton", X: 400, Y: 400, W: 10, H: 10},
+		{Role: "AXButton"},
+		{Role: "AXSheet", X: 150, Y: 150, W: 50, H: 50, Label: "Sheet"},
+	}
+	got := elementsIntersecting(els, target)
+	if len(got) != 2 {
+		t.Fatalf("intersecting = %d", len(got))
+	}
+	dialogs := desktopDialogElements(els)
+	if len(dialogs) != 1 || dialogs[0].Label != "Sheet" {
+		t.Fatalf("dialogs = %+v", dialogs)
+	}
+	if len(elementsIntersecting(els, desktopCaptureRect{})) != 4 {
+		t.Fatal("no target = keep everything framed")
+	}
+}
+
+func TestGreyGrid(t *testing.T) {
+	img := goimage.NewRGBA(goimage.Rect(0, 0, 64, 36))
+	for x := 0; x < 64; x++ {
+		for y := 0; y < 36; y++ {
+			if x < 32 {
+				img.Set(x, y, color.White)
+			} else {
+				img.Set(x, y, color.Black)
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	grid := greyGrid(buf.Bytes())
+	if len(grid) != desktopStableGridW*desktopStableGridH {
+		t.Fatalf("grid len = %d", len(grid))
+	}
+	if grid[0] < 200 || grid[desktopStableGridW-1] > 50 {
+		t.Fatalf("grid sampling wrong: %d %d", grid[0], grid[desktopStableGridW-1])
+	}
+	if greyGrid([]byte("not an image")) != nil {
+		t.Fatal("garbage must yield nil")
 	}
 }

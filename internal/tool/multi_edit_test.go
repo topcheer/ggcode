@@ -8,33 +8,6 @@ import (
 	"testing"
 )
 
-func TestMultiEdit_Basic(t *testing.T) {
-	dir := t.TempDir()
-	fp := filepath.Join(dir, "test.go")
-	os.WriteFile(fp, []byte("package main\n\nfunc a() { }\nfunc b() { }\n"), 0644)
-
-	me := MultiEditFile{}
-	input, _ := json.Marshal(map[string]interface{}{
-		"file_path": fp,
-		"edits": []map[string]string{
-			{"old_text": "func a() { }", "new_text": "func a() int { return 1 }"},
-			{"old_text": "func b() { }", "new_text": "func b() int { return 2 }"},
-		},
-	})
-	result, err := me.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-
-	data, _ := os.ReadFile(fp)
-	if !containsAny(string(data), "return 1") || !containsAny(string(data), "return 2") {
-		t.Errorf("unexpected content: %s", string(data))
-	}
-}
-
 func TestMultiEdit_Overlapping(t *testing.T) {
 	dir := t.TempDir()
 	fp := filepath.Join(dir, "test.txt")
@@ -111,5 +84,32 @@ func TestMultiEdit_EmptyEdits(t *testing.T) {
 	}
 	if !result.IsError {
 		t.Error("expected error for empty edits")
+	}
+}
+
+func TestMultiEdit_Basic(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "test.go")
+	os.WriteFile(fp, []byte("package main\n\nfunc a() { }\nfunc b() { }\n"), 0644)
+
+	me := MultiEditFile{}
+	input, _ := json.Marshal(map[string]interface{}{
+		"file_path": fp,
+		"edits": []map[string]string{
+			{"old_text": "func a() { }", "new_text": "func a() int { return 1 }"},
+			{"old_text": "func b() { }", "new_text": "func b() int { return 2 }"},
+		},
+	})
+	result, err := me.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+
+	data, _ := os.ReadFile(fp)
+	if !containsAny(string(data), "return 1") || !containsAny(string(data), "return 2") {
+		t.Errorf("unexpected content: %s", string(data))
 	}
 }

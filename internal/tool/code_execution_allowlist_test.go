@@ -60,32 +60,6 @@ func builtinRegistryForAllowlist(t *testing.T) *Registry {
 	return reg
 }
 
-// Every sandbox name must be a real tool: registered by RegisterBuiltinTools,
-// or produced by the constructor named in nonBuiltinAllowlisted with exactly
-// that Name(). This is the test that would have caught the stale list before
-// `tools.list_memory` failed at run time.
-func TestSandboxAllowlist_EveryNameIsARealTool(t *testing.T) {
-	reg := builtinRegistryForAllowlist(t)
-	for _, name := range SandboxToolNames() {
-		if _, ok := reg.Get(name); ok {
-			continue
-		}
-		ctor, ok := nonBuiltinAllowlisted[name]
-		if !ok {
-			t.Errorf("%q is allowlisted but is neither built-in nor listed in nonBuiltinAllowlisted - add the constructor or drop the name", name)
-			continue
-		}
-		if got := ctor.Name(); got != name {
-			t.Errorf("constructor for %q produces Name() %q", name, got)
-		}
-	}
-	for name := range nonBuiltinAllowlisted {
-		if !readOnlyToolNames[name] {
-			t.Errorf("nonBuiltinAllowlisted carries %q but the allowlist does not - keep them in sync", name)
-		}
-	}
-}
-
 // The permission layer's read-only classification and the sandbox allowlist
 // must agree for every registered built-in. Anything read-only for the
 // permission layer but withheld from the sandbox needs an explicit reason.
@@ -112,28 +86,6 @@ func TestSandboxAllowlist_AgreesWithPermissionReadOnly(t *testing.T) {
 		if readOnlyToolNames[name] {
 			t.Errorf("%q is documented as withheld but is in the allowlist", name)
 		}
-	}
-}
-
-// The description is generated from the same groups, so it must list exactly
-// the callable names - no stale entries, no missing ones.
-func TestSandboxAllowlist_DescriptionMatchesAllowlist(t *testing.T) {
-	desc := CodeExecution{}.Description()
-	for _, name := range SandboxToolNames() {
-		if !strings.Contains(desc, name) {
-			t.Errorf("description does not mention allowlisted tool %q", name)
-		}
-	}
-	for _, stale := range []string{"sleep", "config", "intention", "edit_file", "start_command", "browser"} {
-		if readOnlyToolNames[stale] {
-			t.Errorf("%q must not be callable in the sandbox", stale)
-		}
-	}
-	if !strings.Contains(desc, "shell: run_command") {
-		t.Error("description must list run_command as the sandbox shell tool")
-	}
-	if !strings.Contains(desc, "tools.names()") {
-		t.Error("description must point the model at tools.names()")
 	}
 }
 

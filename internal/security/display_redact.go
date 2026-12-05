@@ -94,18 +94,3 @@ func RedactForDisplay(content string) string {
 
 	return redacted
 }
-
-func HasSecretPattern(content string) bool {
-	if len(content) < 10 {
-		return false
-	}
-	for _, sp := range displaySecretPatterns {
-		if !containsAnyGates(content, sp.gates) {
-			continue
-		}
-		if sp.pattern.MatchString(content) {
-			return true
-		}
-	}
-	return false
-}

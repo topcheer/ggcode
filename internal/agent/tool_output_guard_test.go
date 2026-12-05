@@ -6,93 +6,6 @@ import (
 	"testing"
 )
 
-func TestGuardToolOutput_NoTruncationLowFill(t *testing.T) {
-	content := strings.Repeat("x", 50000)
-	result := guardToolOutput(content, 0.30)
-	if len(result) != len(content) {
-		t.Errorf("at 30%% fill, should not truncate: got %d bytes, want %d", len(result), len(content))
-	}
-}
-
-func TestGuardToolOutput_NoTruncationSmallOutput(t *testing.T) {
-	content := "small output"
-	result := guardToolOutput(content, 0.80)
-	if result != content {
-		t.Errorf("small output should not be truncated even at high fill")
-	}
-}
-
-func TestGuardToolOutput_ModerateFill(t *testing.T) {
-	content := strings.Repeat("x", 60000)
-	result := guardToolOutput(content, 0.55)
-	if len(result) >= len(content) {
-		t.Errorf("at 55%% fill, 60KB should be truncated: got %d bytes", len(result))
-	}
-	if len(result) > 45000 {
-		t.Errorf("truncated result too large: got %d bytes, expected ~40KB", len(result))
-	}
-	if !strings.Contains(result, "truncated") {
-		t.Errorf("truncated result should contain truncation marker")
-	}
-}
-
-func TestGuardToolOutput_HighFill(t *testing.T) {
-	content := strings.Repeat("x", 30000)
-	result := guardToolOutput(content, 0.70)
-	if len(result) >= len(content) {
-		t.Errorf("at 70%% fill, 30KB should be truncated")
-	}
-	if len(result) > 25000 {
-		t.Errorf("truncated result too large at high fill: got %d", len(result))
-	}
-}
-
-func TestGuardToolOutput_CriticalFill(t *testing.T) {
-	content := strings.Repeat("x", 15000)
-	result := guardToolOutput(content, 0.85)
-	if len(result) >= len(content) {
-		t.Errorf("at 85%% fill, 15KB should be truncated")
-	}
-	if len(result) > 12000 {
-		t.Errorf("truncated result too large at critical fill: got %d", len(result))
-	}
-}
-
-func TestGuardToolOutput_ThresholdBoundary(t *testing.T) {
-
-	content := strings.Repeat("x", outputLimitModerate)
-	result := guardToolOutput(content, 0.50)
-	if len(result) != len(content) {
-		t.Errorf("exactly at limit should not truncate: got %d, want %d", len(result), len(content))
-	}
-
-	content = strings.Repeat("x", outputLimitModerate+1)
-	result = guardToolOutput(content, 0.50)
-	if len(result) >= len(content) {
-		t.Errorf("one byte over limit should truncate")
-	}
-}
-
-func TestGuardToolOutput_PreservesHeadAndTail(t *testing.T) {
-
-	head := "HEAD_MARKER_" + strings.Repeat("H", 20000)
-	middle := strings.Repeat("M", 30000)
-	tail := strings.Repeat("T", 20000) + "_TAIL_MARKER"
-	content := head + middle + tail
-
-	result := guardToolOutput(content, 0.55)
-
-	if !strings.HasPrefix(result, "HEAD_MARKER_") {
-		t.Errorf("truncated result should preserve head")
-	}
-	if !strings.HasSuffix(result, "_TAIL_MARKER") {
-		t.Errorf("truncated result should preserve tail")
-	}
-	if !strings.Contains(result, "truncated") {
-		t.Errorf("should contain truncation marker")
-	}
-}
-
 func TestTruncateHeadTail_LineSnapping(t *testing.T) {
 	lines := make([]string, 200)
 	for i := range lines {
@@ -134,22 +47,6 @@ func TestFormatBytes(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("formatBytes(%d) = %q, want %q", tt.input, got, tt.want)
 		}
-	}
-}
-
-func TestGuardToolOutput_Escalation(t *testing.T) {
-
-	content := strings.Repeat("x", 50000)
-
-	r1 := guardToolOutput(content, 0.55)
-	r2 := guardToolOutput(content, 0.70)
-	r3 := guardToolOutput(content, 0.85)
-
-	if len(r1) <= len(r2) {
-		t.Errorf("moderate fill should produce larger output than high fill: %d vs %d", len(r1), len(r2))
-	}
-	if len(r2) <= len(r3) {
-		t.Errorf("high fill should produce larger output than critical fill: %d vs %d", len(r2), len(r3))
 	}
 }
 
@@ -244,24 +141,6 @@ func TestTruncateHeadTail_NoHighlightsForRepetitiveContent(t *testing.T) {
 	result := truncateHeadTail(content, 10000)
 	if strings.Contains(result, "key lines") {
 		t.Errorf("should not contain highlight section for non-critical content")
-	}
-}
-
-func TestGuardToolOutput_PreservesCriticalLinesInMiddle(t *testing.T) {
-	var parts []string
-	parts = append(parts, strings.Repeat("build output line\n", 500))
-	parts = append(parts, "main.go:42:5: error: cannot use foo (type int) as type string\n")
-	parts = append(parts, "main.go:50:3: FAIL: TestExample - assertion failed\n")
-	parts = append(parts, strings.Repeat("more output\n", 500))
-	content := strings.Join(parts, "")
-
-	result := guardToolOutput(content, 0.55)
-
-	if !strings.Contains(result, "error: cannot use foo") {
-		t.Errorf("guardToolOutput should preserve error line from middle section")
-	}
-	if !strings.Contains(result, "FAIL: TestExample") {
-		t.Errorf("guardToolOutput should preserve FAIL line from middle section")
 	}
 }
 

@@ -86,27 +86,6 @@ func TestIsGitCommitCommand(t *testing.T) {
 	}
 }
 
-func TestInjectCoAuthorTrailer(t *testing.T) {
-
-	result := injectCoAuthorTrailer(`git commit -m "feat: add feature"`)
-	if !containsCoAuthor(result) {
-		t.Errorf("expected Co-Authored-By in result: %s", result)
-	}
-
-	result2 := injectCoAuthorTrailer(result)
-	if count := countCoAuthor(result2); count != 1 {
-		t.Errorf("expected exactly 1 Co-Authored-By, got %d: %s", count, result2)
-	}
-
-	result3 := injectCoAuthorTrailer(`git commit`)
-	if !containsCoAuthor(result3) {
-		t.Errorf("expected Co-Authored-By via --trailer: %s", result3)
-	}
-	if !containsString(result3, "--trailer") {
-		t.Errorf("expected --trailer in result: %s", result3)
-	}
-}
-
 func TestInjectCoAuthorTrailerDisabled(t *testing.T) {
 	t.Setenv("GGCODE_NO_COAUTHOR", "1")
 	if !coAuthorInjectionDisabled() {
@@ -158,36 +137,33 @@ func TestIsGitCommand(t *testing.T) {
 	}
 }
 
+func TestInjectCoAuthorTrailer(t *testing.T) {
+
+	result := injectCoAuthorTrailer(`git commit -m "feat: add feature"`)
+	if !containsCoAuthor(result) {
+		t.Errorf("expected Co-Authored-By in result: %s", result)
+	}
+
+	result2 := injectCoAuthorTrailer(result)
+	if count := countCoAuthor(result2); count != 1 {
+		t.Errorf("expected exactly 1 Co-Authored-By, got %d: %s", count, result2)
+	}
+
+	result3 := injectCoAuthorTrailer(`git commit`)
+	if !containsCoAuthor(result3) {
+		t.Errorf("expected Co-Authored-By via --trailer: %s", result3)
+	}
+	if !containsString(result3, "--trailer") {
+		t.Errorf("expected --trailer in result: %s", result3)
+	}
+}
+
 func containsCoAuthor(s string) bool {
 	return containsString(s, "Co-Authored-By: ggcode")
 }
 
-func countCoAuthor(s string) int {
-	count := 0
-	search := "Co-Authored-By: ggcode"
-	idx := 0
-	for {
-		pos := containsStringAt(s[idx:], search)
-		if pos < 0 {
-			break
-		}
-		count++
-		idx += pos + len(search)
-	}
-	return count
-}
-
 func containsString(s, substr string) bool {
 	return containsStringAt(s, substr) >= 0
-}
-
-func containsStringAt(s, substr string) int {
-	for i := 0; i+len(substr) <= len(s); i++ {
-		if s[i:i+len(substr)] == substr {
-			return i
-		}
-	}
-	return -1
 }
 
 func TestCheckProtectedBranch(t *testing.T) {
@@ -227,4 +203,28 @@ func TestCheckProtectedBranch(t *testing.T) {
 	if warning != "" {
 		t.Errorf("expected no warning on feature branch, got: %s", warning)
 	}
+}
+
+func containsStringAt(s, substr string) int {
+	for i := 0; i+len(substr) <= len(s); i++ {
+		if s[i:i+len(substr)] == substr {
+			return i
+		}
+	}
+	return -1
+}
+
+func countCoAuthor(s string) int {
+	count := 0
+	search := "Co-Authored-By: ggcode"
+	idx := 0
+	for {
+		pos := containsStringAt(s[idx:], search)
+		if pos < 0 {
+			break
+		}
+		count++
+		idx += pos + len(search)
+	}
+	return count
 }

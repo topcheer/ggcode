@@ -1,10 +1,7 @@
 package agent
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -60,89 +57,5 @@ func register(items []Item) map[string]bool {
 	}
 	if !strings.Contains(warnings[0], `"seen"`) {
 		t.Fatalf("#1121: expected the warning to name the local 'seen', got: %s", warnings[0])
-	}
-}
-
-func TestIssue1122_VersionResolvedFromEditedFileDir(t *testing.T) {
-	root := t.TempDir()
-	sub := filepath.Join(root, "submod")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module parent\n\ngo 1.21\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sub, "go.mod"), []byte("module submod\n\ngo 1.22\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	oldWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(oldWD) }()
-
-	if err := os.Chdir(root); err != nil {
-		t.Fatal(err)
-	}
-
-	target := filepath.Join(sub, "worker.go")
-	warnings := checkLoopVarCapture(target, "", rangeGoroutineCaptureSrc)
-	if len(warnings) == 0 {
-		t.Fatalf("#1122: expected at least one goroutine-capture warning")
-	}
-	for _, w := range warnings {
-		if strings.Contains(w, "classic Go gotcha") {
-			t.Fatalf("#1122: edited file lives in a go 1.22 submodule but got pre-1.22 semantics (cwd-based lookup?): %s", w)
-		}
-		if !strings.Contains(w, "may still be a bug") {
-			t.Fatalf("#1122: expected downgraded 1.22+ phrasing, got: %s", w)
-		}
-	}
-}
-
-func TestIssue1122_Pre122ModuleKeepsClassicGotcha(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module legacy\n\ngo 1.21\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(root, "legacy.go")
-	warnings := checkLoopVarCapture(target, "", rangeGoroutineCaptureSrc)
-	if len(warnings) == 0 {
-		t.Fatalf("#1122: expected at least one warning for a go 1.21 module")
-	}
-	foundClassic := false
-	for _, w := range warnings {
-		if strings.Contains(w, "classic Go gotcha") {
-			foundClassic = true
-		}
-	}
-	if !foundClassic {
-		t.Fatalf("#1122: expected classic-gotcha phrasing in a go 1.21 module, got: %v", warnings)
-	}
-}
-
-func TestIssue1122_ConcurrentFirstLookupNoRace(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module m\n\ngo 1.22\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(dir, "a.go")
-
-	const workers = 16
-	results := make([]bool, workers)
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			results[i] = go122PlusFor(file)
-		}(i)
-	}
-	wg.Wait()
-	for _, got := range results {
-		if !got {
-			t.Fatalf("#1122: concurrent lookups disagree; want true for a go 1.22 module")
-		}
 	}
 }

@@ -28,50 +28,6 @@ func buildSync(t *testing.T, m *CodeIndexManager) {
 	m.doBuild(context.Background())
 }
 
-// The periodic scan must compare against the in-memory index, not the disk
-// cache. When the cache is missing or was discarded (too large), the old code
-// marked every file dirty on every 5-minute tick and re-tokenized the whole
-// tree forever.
-func TestCodeIndexScanUsesInMemoryTruthWithoutDiskCache(t *testing.T) {
-	root := t.TempDir()
-	for _, f := range []string{"a.go", "b.go", "c.go"} {
-		if err := os.WriteFile(filepath.Join(root, f), []byte("package alpha\n\nfunc Login() {}\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	m := newTestIndexManager(t, root)
-	buildSync(t, m)
-	if !m.IsReady() || m.Stats().IndexedFiles != 3 {
-		t.Fatalf("expected 3 indexed docs, got ready=%v stats=%+v", m.IsReady(), m.Stats())
-	}
-
-	// Cache gone (discarded for size, cleaned, or never persisted).
-	if err := os.Remove(m.indexPath); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	m.scanForExternalChanges()
-	m.mu.RLock()
-	dirty := len(m.dirtyFiles)
-	m.mu.RUnlock()
-	if dirty != 0 {
-		t.Fatalf("unchanged tree must produce no dirty files without a disk cache, got %d", dirty)
-	}
-
-	// An external edit is still detected (mtime changes).
-	time.Sleep(1100 * time.Millisecond)
-	if err := os.WriteFile(filepath.Join(root, "b.go"), []byte("package alpha\n\nfunc Logout() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	m.scanForExternalChanges()
-	m.mu.RLock()
-	_, bDirty := m.dirtyFiles["b.go"]
-	dirty = len(m.dirtyFiles)
-	m.mu.RUnlock()
-	if dirty != 1 || !bDirty {
-		t.Fatalf("expected only b.go dirty after external edit, got %d entries, b.go=%v", dirty, bDirty)
-	}
-}
-
 // A tree with nothing to index is a terminal state, not an endless "being
 // built, try again" that re-walks the tree on every call.
 func TestCodeIndexEmptyTreeIsTerminal(t *testing.T) {
@@ -80,7 +36,7 @@ func TestCodeIndexEmptyTreeIsTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newTestIndexManager(t, root)
-	buildSync(t, m)
+	buildSync(t, m) // persist the cache
 
 	if !m.IsReady() {
 		t.Fatal("empty tree must report ready (terminal state)")
@@ -101,6 +57,54 @@ func TestCodeIndexEmptyTreeIsTerminal(t *testing.T) {
 	m.rebuildDirty("test")
 	if _, err := m.Search("zebracorn", 5); err != nil || m.Stats().IndexedFiles != 1 {
 		t.Fatalf("expected 1 doc after late file appeared, err=%v stats=%+v", err, m.Stats())
+	}
+}
+
+// A file that grows past the size cap after being indexed must drop out of
+// the index (doBuild would skip it) instead of serving stale terms forever.
+
+// WaitReady lets a warm-cache cold start answer the first search instead of
+// returning "being built" and burning a model round-trip.
+
+// The periodic scan must compare against the in-memory index, not the disk
+// cache. When the cache is missing or was discarded (too large), the old code
+// marked every file dirty on every 5-minute tick and re-tokenized the whole
+// tree forever.
+func TestCodeIndexScanUsesInMemoryTruthWithoutDiskCache(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"a.go", "b.go", "c.go"} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte("package alpha\n\nfunc Login() {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := newTestIndexManager(t, root)
+	buildSync(t, m)
+	if !m.IsReady() || m.Stats().IndexedFiles != 3 {
+		t.Fatalf("expected 3 indexed docs, got ready=%v stats=%+v", m.IsReady(), m.Stats())
+	}
+
+	if err := os.Remove(m.indexPath); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	m.scanForExternalChanges()
+	m.mu.RLock()
+	dirty := len(m.dirtyFiles)
+	m.mu.RUnlock()
+	if dirty != 0 {
+		t.Fatalf("unchanged tree must produce no dirty files without a disk cache, got %d", dirty)
+	}
+
+	time.Sleep(1100 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(root, "b.go"), []byte("package alpha\n\nfunc Logout() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.scanForExternalChanges()
+	m.mu.RLock()
+	_, bDirty := m.dirtyFiles["b.go"]
+	dirty = len(m.dirtyFiles)
+	m.mu.RUnlock()
+	if dirty != 1 || !bDirty {
+		t.Fatalf("expected only b.go dirty after external edit, got %d entries, b.go=%v", dirty, bDirty)
 	}
 }
 
@@ -147,7 +151,7 @@ func TestCodeIndexOversizeFileDroppedIncrementally(t *testing.T) {
 	if m.Stats().IndexedFiles != 1 {
 		t.Fatalf("expected 1 doc after dropping oversize file, got %+v", m.Stats())
 	}
-	// And the on-disk cache agrees, so a restart does not resurrect it.
+
 	m2 := newTestIndexManager(t, root)
 	m2.indexPath = m.indexPath
 	m2.loadDiskCache()
@@ -164,9 +168,8 @@ func TestCodeIndexWaitReadyWarmStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newTestIndexManager(t, root)
-	buildSync(t, m) // persist the cache
+	buildSync(t, m)
 
-	// Fresh manager over the same tree = warm cache, nothing in memory.
 	m2 := newTestIndexManager(t, root)
 	m2.indexPath = m.indexPath
 	m2.StartBackgroundIndex()

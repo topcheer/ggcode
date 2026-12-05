@@ -3,7 +3,6 @@ package tool
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/subagent"
+	"os"
 )
 
 func TestSpawnAgentIsolationParamValidation(t *testing.T) {
@@ -60,6 +60,26 @@ func TestSpawnAgentIsolationNoneAccepted(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 }
 
+func TestCreateAgentWorktreeNonGitDir(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, _, err := createAgentWorktree(ctx, dir, "sa-1"); err == nil {
+		t.Fatal("expected error for non-git working dir")
+	}
+}
+
+func TestAnnotateWorktree(t *testing.T) {
+	if got := annotateWorktree("result", subagent.Snapshot{}); got != "result" {
+		t.Errorf("annotateWorktree without worktree = %q", got)
+	}
+	snap := subagent.Snapshot{Worktree: filepath.Join("repo", ".ggcode", "worktrees", "agent-sa-1")}
+	got := annotateWorktree("result", snap)
+	if !strings.Contains(got, "Isolated worktree:") || !strings.Contains(got, "agent-sa-1") {
+		t.Errorf("annotateWorktree = %q, want worktree annotation", got)
+	}
+}
+
 func TestCreateAgentWorktree(t *testing.T) {
 	repo := initTestGitRepo(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -101,15 +121,6 @@ func TestCreateAgentWorktree(t *testing.T) {
 	}
 	if wtPath2 == wtPath {
 		t.Fatal("expected distinct worktree names for repeated spawns")
-	}
-}
-
-func TestCreateAgentWorktreeNonGitDir(t *testing.T) {
-	dir := t.TempDir()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, _, err := createAgentWorktree(ctx, dir, "sa-1"); err == nil {
-		t.Fatal("expected error for non-git working dir")
 	}
 }
 
@@ -156,15 +167,4 @@ func TestSpawnAgentWorktreeIsolationEndToEnd(t *testing.T) {
 	}
 
 	time.Sleep(100 * time.Millisecond)
-}
-
-func TestAnnotateWorktree(t *testing.T) {
-	if got := annotateWorktree("result", subagent.Snapshot{}); got != "result" {
-		t.Errorf("annotateWorktree without worktree = %q", got)
-	}
-	snap := subagent.Snapshot{Worktree: filepath.Join("repo", ".ggcode", "worktrees", "agent-sa-1")}
-	got := annotateWorktree("result", snap)
-	if !strings.Contains(got, "Isolated worktree:") || !strings.Contains(got, "agent-sa-1") {
-		t.Errorf("annotateWorktree = %q, want worktree annotation", got)
-	}
 }

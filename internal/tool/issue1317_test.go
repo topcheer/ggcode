@@ -27,6 +27,59 @@ func issue1317Manager(t *testing.T, files map[string]string) *CodeIndexManager {
 	return m
 }
 
+func TestIssue1317_ConcurrentSearchDuringRebuild(t *testing.T) {
+	m := issue1317Manager(t, map[string]string{
+		"a.go": "package a\n\nfunc alphaSearchTerm() {}\n",
+		"b.go": "package b\n\nfunc betaSearchTerm() {}\n",
+	})
+	defer m.Stop()
+
+	m.mu.Lock()
+	m.dirtyFiles = map[string]int64{
+		filepath.Join(m.workingDir, "a.go"): 1,
+		filepath.Join(m.workingDir, "b.go"): 1,
+	}
+	m.mu.Unlock()
+	m.rebuildDirty("test")
+
+	var wg sync.WaitGroup
+	stop := time.Now().Add(2 * time.Second)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		content := "package a\n\nfunc alphaSearchTerm() {}\n"
+		for time.Now().Before(stop) {
+			if content == "package a\n\nfunc alphaSearchTerm() {}\n" {
+				content = "package a\n\nfunc alphaSearchTermTwo() {}\n"
+			} else {
+				content = "package a\n\nfunc alphaSearchTerm() {}\n"
+			}
+			_ = os.WriteFile(filepath.Join(m.workingDir, "a.go"), []byte(content), 0o644)
+			m.mu.Lock()
+			m.dirtyFiles = map[string]int64{filepath.Join(m.workingDir, "a.go"): time.Now().Unix()}
+			m.mu.Unlock()
+			m.rebuildDirty("test")
+		}
+	}()
+
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for time.Now().Before(stop) {
+				if _, err := m.Search("searchterm", 10); err != nil {
+					t.Errorf("search: %v", err)
+					return
+				}
+				_ = m.FilePathFuzzy("a.go", 5)
+			}
+		}()
+	}
+
+	wg.Wait()
+}
+
 func TestIssue1317_RemoveThenUpdateSameBatch(t *testing.T) {
 	m := issue1317Manager(t, map[string]string{
 		"a.go": "package a\n\nfunc alpha() {}\n",
@@ -92,57 +145,4 @@ func TestIssue1317_RemoveThenUpdateSameBatch(t *testing.T) {
 		m.mu.Unlock()
 		m.rebuildDirty("test")
 	}
-}
-
-func TestIssue1317_ConcurrentSearchDuringRebuild(t *testing.T) {
-	m := issue1317Manager(t, map[string]string{
-		"a.go": "package a\n\nfunc alphaSearchTerm() {}\n",
-		"b.go": "package b\n\nfunc betaSearchTerm() {}\n",
-	})
-	defer m.Stop()
-
-	m.mu.Lock()
-	m.dirtyFiles = map[string]int64{
-		filepath.Join(m.workingDir, "a.go"): 1,
-		filepath.Join(m.workingDir, "b.go"): 1,
-	}
-	m.mu.Unlock()
-	m.rebuildDirty("test")
-
-	var wg sync.WaitGroup
-	stop := time.Now().Add(2 * time.Second)
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		content := "package a\n\nfunc alphaSearchTerm() {}\n"
-		for time.Now().Before(stop) {
-			if content == "package a\n\nfunc alphaSearchTerm() {}\n" {
-				content = "package a\n\nfunc alphaSearchTermTwo() {}\n"
-			} else {
-				content = "package a\n\nfunc alphaSearchTerm() {}\n"
-			}
-			_ = os.WriteFile(filepath.Join(m.workingDir, "a.go"), []byte(content), 0o644)
-			m.mu.Lock()
-			m.dirtyFiles = map[string]int64{filepath.Join(m.workingDir, "a.go"): time.Now().Unix()}
-			m.mu.Unlock()
-			m.rebuildDirty("test")
-		}
-	}()
-
-	for r := 0; r < 4; r++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for time.Now().Before(stop) {
-				if _, err := m.Search("searchterm", 10); err != nil {
-					t.Errorf("search: %v", err)
-					return
-				}
-				_ = m.FilePathFuzzy("a.go", 5)
-			}
-		}()
-	}
-
-	wg.Wait()
 }

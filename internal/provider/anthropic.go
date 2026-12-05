@@ -11,13 +11,14 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/safego"
 
-	anthropic "github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
-	"github.com/anthropics/anthropic-sdk-go/packages/param"
 	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	anthropic "github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 )
 
 type AnthropicProvider struct {
@@ -384,10 +385,6 @@ func asStatusCode(err error) (int, bool) {
 		return sc.StatusCode(), true
 	}
 	return 0, false
-}
-
-func NewAnthropicProvider(apiKey string, model string, maxTokens int) *AnthropicProvider {
-	return newAnthropicProvider(apiKey, model, maxTokens, "")
 }
 
 func NewAnthropicProviderWithBaseURL(apiKey string, model string, maxTokens int, baseURL string) *AnthropicProvider {

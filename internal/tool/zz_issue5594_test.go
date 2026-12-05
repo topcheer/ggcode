@@ -20,6 +20,36 @@ import (
 // creatable with far=true (DoD 3), and the rejection copy guides toward
 // recomputation or a recurring expression (DoD 4).
 
+// DoD 4 guidance
+
+func TestIssue5594EarlierTodayRejected(t *testing.T) {
+	s := cron.NewScheduler(func(string, bool) {}, "")
+	defer s.Shutdown()
+	tool := CronCreateTool{Scheduler: s}
+
+	// Today at 00:00 is always in the past (the current instant is at or
+	// after midnight), pinning the "including today's already-passed
+	// time-of-day" clause of DoD 1 regardless of wall-clock run time.
+	now := time.Now()
+	expr := fmt.Sprintf("0 0 %d %d *", now.Day(), int(now.Month()))
+	// DoD 3 pin: a wildcard-day far-future one-shot (no single specified
+	// date to go stale) keeps the #5353 far=true acknowledgement path.
+	result, err := tool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(
+		`{"cron": %q, "prompt": "earlier today", "one_shot": true}`, expr)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Fatalf("today-at-midnight one-shot must be rejected as past, got success: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "in the past") {
+		t.Errorf("rejection should mention the past date, got: %s", result.Content)
+	}
+}
+
+// A specified moment still ahead (now+1h, same day when it does not
+// cross midnight; tomorrow otherwise) is legitimate and must create.
+
 // explicitDateExpr mints a 5-field cron with an explicit single day+month
 // (the #5594 scope) at 09:05 local, offset by daysAgo days from now.
 func explicitDateExpr(daysAgo int) string {
@@ -43,7 +73,7 @@ func TestIssue5594PastDateOneShotRejected(t *testing.T) {
 	for _, want := range []string{
 		"in the past",
 		"silently roll the fire ~1 year forward",
-		"recurring expression", // DoD 4 guidance
+		"recurring expression",
 	} {
 		if !strings.Contains(result.Content, want) {
 			t.Errorf("rejection should mention %q, got: %s", want, result.Content)
@@ -75,36 +105,11 @@ func TestIssue5594FarFlagDoesNotBypassPastDate(t *testing.T) {
 	}
 }
 
-func TestIssue5594EarlierTodayRejected(t *testing.T) {
-	s := cron.NewScheduler(func(string, bool) {}, "")
-	defer s.Shutdown()
-	tool := CronCreateTool{Scheduler: s}
-
-	// Today at 00:00 is always in the past (the current instant is at or
-	// after midnight), pinning the "including today's already-passed
-	// time-of-day" clause of DoD 1 regardless of wall-clock run time.
-	now := time.Now()
-	expr := fmt.Sprintf("0 0 %d %d *", now.Day(), int(now.Month()))
-	result, err := tool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(
-		`{"cron": %q, "prompt": "earlier today", "one_shot": true}`, expr)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.IsError {
-		t.Fatalf("today-at-midnight one-shot must be rejected as past, got success: %s", result.Content)
-	}
-	if !strings.Contains(result.Content, "in the past") {
-		t.Errorf("rejection should mention the past date, got: %s", result.Content)
-	}
-}
-
 func TestIssue5594TodayLaterTimeCreatable(t *testing.T) {
 	s := cron.NewScheduler(func(string, bool) {}, "")
 	defer s.Shutdown()
 	tool := CronCreateTool{Scheduler: s}
 
-	// A specified moment still ahead (now+1h, same day when it does not
-	// cross midnight; tomorrow otherwise) is legitimate and must create.
 	target := time.Now().Add(1 * time.Hour)
 	expr := fmt.Sprintf("%d %d %d %d *", target.Minute(), target.Hour(), target.Day(), int(target.Month()))
 	result, err := tool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(
@@ -125,8 +130,6 @@ func TestIssue5594FarFutureWildcardDayStillLegal(t *testing.T) {
 	defer s.Shutdown()
 	tool := CronCreateTool{Scheduler: s}
 
-	// DoD 3 pin: a wildcard-day far-future one-shot (no single specified
-	// date to go stale) keeps the #5353 far=true acknowledgement path.
 	result, err := tool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(
 		`{"cron": %q, "prompt": "far follow-up", "one_shot": true, "far": true}`, farMonthExpr())))
 	if err != nil {
@@ -148,9 +151,6 @@ func TestIssue5594DayOnlyExplicitNotPastChecked(t *testing.T) {
 	defer s.Shutdown()
 	tool := CronCreateTool{Scheduler: s}
 
-	// Scoping pin: day-of-month explicit with a wildcard month is outside
-	// the #5594 rejection scope (a stale monthly day rolls at most ~31
-	// days, which the regular horizon guard scopes) and must create.
 	result, err := tool.Execute(context.Background(), json.RawMessage(
 		`{"cron": "5 9 13 * *", "prompt": "monthly 13th", "one_shot": true}`))
 	if err != nil {

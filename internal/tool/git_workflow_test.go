@@ -9,6 +9,48 @@ import (
 	"testing"
 )
 
+func TestGitRevert_NoCommitRequired(t *testing.T) {
+	tool := GitRevert{WorkingDir: "/tmp"}
+	input, _ := json.Marshal(map[string]interface{}{
+		"description": "test",
+	})
+	result, _ := tool.Execute(context.Background(), input)
+	if !result.IsError {
+		t.Fatal("expected error when commit is missing")
+	}
+}
+
+func TestGitReset_InvalidMode(t *testing.T) {
+	tool := GitReset{}
+	input, _ := json.Marshal(map[string]interface{}{
+		"mode":        "invalid",
+		"description": "test",
+	})
+	result, _ := tool.Execute(context.Background(), input)
+	if !result.IsError {
+		t.Fatal("expected error for invalid mode")
+	}
+}
+
+func TestGitTag_CreateRequiresName(t *testing.T) {
+	tool := GitTag{}
+	input, _ := json.Marshal(map[string]interface{}{
+		"action":      "create",
+		"description": "test",
+	})
+	result, _ := tool.Execute(context.Background(), input)
+	if !result.IsError {
+		t.Fatal("expected error when name is missing")
+	}
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
 func setupGitRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -69,17 +111,6 @@ func TestGitRevert_Execute(t *testing.T) {
 	}
 }
 
-func TestGitRevert_NoCommitRequired(t *testing.T) {
-	tool := GitRevert{WorkingDir: "/tmp"}
-	input, _ := json.Marshal(map[string]interface{}{
-		"description": "test",
-	})
-	result, _ := tool.Execute(context.Background(), input)
-	if !result.IsError {
-		t.Fatal("expected error when commit is missing")
-	}
-}
-
 func TestGitReset_SoftUnstage(t *testing.T) {
 	dir := setupGitRepo(t)
 
@@ -108,18 +139,6 @@ func TestGitReset_SoftUnstage(t *testing.T) {
 
 	if !fileExists(dir + "/new.txt") {
 		t.Fatal("file should still exist after mixed reset")
-	}
-}
-
-func TestGitReset_InvalidMode(t *testing.T) {
-	tool := GitReset{}
-	input, _ := json.Marshal(map[string]interface{}{
-		"mode":        "invalid",
-		"description": "test",
-	})
-	result, _ := tool.Execute(context.Background(), input)
-	if !result.IsError {
-		t.Fatal("expected error for invalid mode")
 	}
 }
 
@@ -206,25 +225,6 @@ func TestGitTag_ListCreateDelete(t *testing.T) {
 	result, _ = tool.Execute(context.Background(), input)
 	if result.Content != "No tags found." {
 		t.Fatalf("expected no tags after delete, got: %s", result.Content)
-	}
-}
-
-func TestGitTag_CreateRequiresName(t *testing.T) {
-	tool := GitTag{}
-	input, _ := json.Marshal(map[string]interface{}{
-		"action":      "create",
-		"description": "test",
-	})
-	result, _ := tool.Execute(context.Background(), input)
-	if !result.IsError {
-		t.Fatal("expected error when name is missing")
-	}
-}
-
-func writeTestFile(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		t.Fatalf("write %s: %v", path, err)
 	}
 }
 

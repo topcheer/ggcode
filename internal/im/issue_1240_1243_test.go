@@ -17,90 +17,6 @@ type recordingBridge1240 struct {
 	last  InboundMessage
 }
 
-func (r *recordingBridge1240) SubmitInboundMessage(_ context.Context, msg InboundMessage) error {
-	r.mu.Lock()
-	r.count++
-	r.last = msg
-	r.mu.Unlock()
-	return nil
-}
-
-func newTGAdapterFor1240(t *testing.T) (*tgAdapter, *recordingBridge1240, *Manager) {
-	t.Helper()
-	bridge := &recordingBridge1240{}
-	m := NewManager()
-	m.bridge = bridge
-	m.bindingStore = NewMemoryBindingStore()
-	m.BindSession(SessionBinding{Workspace: "/tmp/ws-1240", SessionID: "sess-1"})
-	m.currentBindings["tg"] = &ChannelBinding{Workspace: "/tmp/ws-1240", Adapter: "tg", ChannelID: "100"}
-	a := &tgAdapter{
-		name:       "tg",
-		manager:    m,
-		httpClient: &http.Client{Timeout: 5 * time.Second},
-		seen:       make(map[int]time.Time),
-	}
-	return a, bridge, m
-}
-
-func TestTGInboundCaptionMergedIntoText(t *testing.T) {
-	a, bridge, _ := newTGAdapterFor1240(t)
-
-	a.handleUpdate(context.Background(), map[string]any{
-		"update_id": 200,
-		"message": map[string]any{
-			"message_id": 10.0,
-			"date":       float64(time.Now().Unix()),
-			"chat":       map[string]any{"id": 100.0, "type": "private"},
-			"from":       map[string]any{"id": 7.0, "first_name": "Ada"},
-			"caption":    "看这个报错截图，是 panic 了",
-			"photo": []any{
-				map[string]any{"file_id": "f1", "width": 100.0, "height": 100.0},
-				map[string]any{"file_id": "f2", "width": 400.0, "height": 400.0},
-			},
-		},
-	})
-
-	bridge.mu.Lock()
-	defer bridge.mu.Unlock()
-	if bridge.count != 1 {
-		t.Fatalf("expected 1 inbound message, got %d", bridge.count)
-	}
-	if !strings.Contains(bridge.last.Text, "panic") {
-		t.Fatalf("#1240: caption must be merged into text, got %q", bridge.last.Text)
-	}
-
-}
-
-func TestTGInboundGroupCaptionMentionStripped(t *testing.T) {
-	a, bridge, _ := newTGAdapterFor1240(t)
-	a.mu.Lock()
-	a.botUsername = "mybot"
-	a.mu.Unlock()
-
-	a.handleUpdate(context.Background(), map[string]any{
-		"update_id": 201,
-		"message": map[string]any{
-			"message_id": 11.0,
-			"date":       float64(time.Now().Unix()),
-			"chat":       map[string]any{"id": 100.0, "type": "supergroup"},
-			"from":       map[string]any{"id": 7.0, "first_name": "Ada"},
-			"caption":    "@mybot check this log",
-			"photo": []any{
-				map[string]any{"file_id": "f3", "width": 10.0, "height": 10.0},
-			},
-		},
-	})
-
-	bridge.mu.Lock()
-	defer bridge.mu.Unlock()
-	if bridge.count != 1 {
-		t.Fatalf("expected 1 inbound message, got %d", bridge.count)
-	}
-	if got := bridge.last.Text; got != "check this log" {
-		t.Fatalf("group caption must have the bot mention stripped, got %q", got)
-	}
-}
-
 func TestTGFormatMessagesHTMLEscape(t *testing.T) {
 	a := newTGTestAdapter("", "HTML")
 	msgs, err := a.formatMessages("i < len(s) & a > b")
@@ -176,6 +92,65 @@ func TestTGSendImageLoopDelay(t *testing.T) {
 	}
 }
 
+func TestTGInboundCaptionMergedIntoText(t *testing.T) {
+	a, bridge, _ := newTGAdapterFor1240(t)
+
+	a.handleUpdate(context.Background(), map[string]any{
+		"update_id": 200,
+		"message": map[string]any{
+			"message_id": 10.0,
+			"date":       float64(time.Now().Unix()),
+			"chat":       map[string]any{"id": 100.0, "type": "private"},
+			"from":       map[string]any{"id": 7.0, "first_name": "Ada"},
+			"caption":    "看这个报错截图，是 panic 了",
+			"photo": []any{
+				map[string]any{"file_id": "f1", "width": 100.0, "height": 100.0},
+				map[string]any{"file_id": "f2", "width": 400.0, "height": 400.0},
+			},
+		},
+	})
+
+	bridge.mu.Lock()
+	defer bridge.mu.Unlock()
+	if bridge.count != 1 {
+		t.Fatalf("expected 1 inbound message, got %d", bridge.count)
+	}
+	if !strings.Contains(bridge.last.Text, "panic") {
+		t.Fatalf("#1240: caption must be merged into text, got %q", bridge.last.Text)
+	}
+
+}
+
+func TestTGInboundGroupCaptionMentionStripped(t *testing.T) {
+	a, bridge, _ := newTGAdapterFor1240(t)
+	a.mu.Lock()
+	a.botUsername = "mybot"
+	a.mu.Unlock()
+
+	a.handleUpdate(context.Background(), map[string]any{
+		"update_id": 201,
+		"message": map[string]any{
+			"message_id": 11.0,
+			"date":       float64(time.Now().Unix()),
+			"chat":       map[string]any{"id": 100.0, "type": "supergroup"},
+			"from":       map[string]any{"id": 7.0, "first_name": "Ada"},
+			"caption":    "@mybot check this log",
+			"photo": []any{
+				map[string]any{"file_id": "f3", "width": 10.0, "height": 10.0},
+			},
+		},
+	})
+
+	bridge.mu.Lock()
+	defer bridge.mu.Unlock()
+	if bridge.count != 1 {
+		t.Fatalf("expected 1 inbound message, got %d", bridge.count)
+	}
+	if got := bridge.last.Text; got != "check this log" {
+		t.Fatalf("group caption must have the bot mention stripped, got %q", got)
+	}
+}
+
 func TestTGMessageLevelErrorNoWarningState(t *testing.T) {
 	a, _, m := newTGAdapterFor1240(t)
 
@@ -200,4 +175,29 @@ func TestTGMessageLevelErrorNoWarningState(t *testing.T) {
 	if exists && state.Status == "warning" {
 		t.Fatalf("#1243: message-level error must not publish a sticky warning state, got %+v", state)
 	}
+}
+
+func (r *recordingBridge1240) SubmitInboundMessage(_ context.Context, msg InboundMessage) error {
+	r.mu.Lock()
+	r.count++
+	r.last = msg
+	r.mu.Unlock()
+	return nil
+}
+
+func newTGAdapterFor1240(t *testing.T) (*tgAdapter, *recordingBridge1240, *Manager) {
+	t.Helper()
+	bridge := &recordingBridge1240{}
+	m := NewManager()
+	m.bridge = bridge
+	m.bindingStore = mustTestBindingStore(t)
+	m.BindSession(SessionBinding{Workspace: "/tmp/ws-1240", SessionID: "sess-1"})
+	m.currentBindings["tg"] = &ChannelBinding{Workspace: "/tmp/ws-1240", Adapter: "tg", ChannelID: "100"}
+	a := &tgAdapter{
+		name:       "tg",
+		manager:    m,
+		httpClient: &http.Client{Timeout: 5 * time.Second},
+		seen:       make(map[int]time.Time),
+	}
+	return a, bridge, m
 }

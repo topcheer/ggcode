@@ -9,42 +9,6 @@ import (
 	"testing"
 )
 
-func TestGetWorkingTreeDiff(t *testing.T) {
-	dir := t.TempDir()
-	gitInitTest(t, dir)
-
-	original := "package main\n\nfunc main() {}\n"
-	writeFileTest(t, filepath.Join(dir, "main.go"), original)
-	gitAddAndCommitTest(t, dir, "initial")
-
-	modified := "package main\n\nfunc main() {\n	fmt.Println(\"debug\")\n}\n"
-	writeFileTest(t, filepath.Join(dir, "main.go"), modified)
-
-	diff := getWorkingTreeDiff(context.Background(), dir)
-	if diff == "" {
-		t.Fatal("expected non-empty diff from getWorkingTreeDiff")
-	}
-
-	if !strings.Contains(diff, "fmt.Println") {
-		t.Errorf("diff should contain added line, got:\n%s", diff)
-	}
-
-	issues := ScanStagedDiffForIssues(diff)
-	if len(issues) == 0 {
-		t.Errorf("expected issues from scan of working tree diff, got 0")
-	}
-
-	foundDebug := false
-	for _, iss := range issues {
-		if iss.Category == "debug-stmt" {
-			foundDebug = true
-		}
-	}
-	if !foundDebug {
-		t.Errorf("expected debug-stmt issue, got: %+v", issues)
-	}
-}
-
 func TestGetWorkingTreeDiff_NoHead(t *testing.T) {
 	dir := t.TempDir()
 	gitInitTest(t, dir)
@@ -111,5 +75,41 @@ func writeFileTest(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 		t.Fatalf("writeFile %s failed: %v", path, err)
+	}
+}
+
+func TestGetWorkingTreeDiff(t *testing.T) {
+	dir := t.TempDir()
+	gitInitTest(t, dir)
+
+	original := "package main\n\nfunc main() {}\n"
+	writeFileTest(t, filepath.Join(dir, "main.go"), original)
+	gitAddAndCommitTest(t, dir, "initial")
+
+	modified := "package main\n\nfunc main() {\n	fmt.Println(\"debug\")\n}\n"
+	writeFileTest(t, filepath.Join(dir, "main.go"), modified)
+
+	diff := getWorkingTreeDiff(context.Background(), dir)
+	if diff == "" {
+		t.Fatal("expected non-empty diff from getWorkingTreeDiff")
+	}
+
+	if !strings.Contains(diff, "fmt.Println") {
+		t.Errorf("diff should contain added line, got:\n%s", diff)
+	}
+
+	issues := ScanStagedDiffForIssues(diff)
+	if len(issues) == 0 {
+		t.Errorf("expected issues from scan of working tree diff, got 0")
+	}
+
+	foundDebug := false
+	for _, iss := range issues {
+		if iss.Category == "debug-stmt" {
+			foundDebug = true
+		}
+	}
+	if !foundDebug {
+		t.Errorf("expected debug-stmt issue, got: %+v", issues)
 	}
 }

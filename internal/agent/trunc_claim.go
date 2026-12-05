@@ -2,7 +2,6 @@ package agent
 
 import (
 	"regexp"
-	"strings"
 )
 
 const (
@@ -42,17 +41,6 @@ func (s *truncClaimState) recordTruncation(toolName string, iteration int) {
 	})
 }
 
-func (s *truncClaimState) hasRecentTruncation(iteration int) (truncationEvent, bool) {
-	for i := len(s.events) - 1; i >= 0; i-- {
-		ev := s.events[i]
-
-		if ev.iteration == iteration || ev.iteration == iteration-1 {
-			return ev, true
-		}
-	}
-	return truncationEvent{}, false
-}
-
 var completenessClaimPatterns = []*regexp.Regexp{
 
 	regexp.MustCompile(`(?i)\b(?:only|exactly|just|precisely)\s+\d+\s+(?:file|match|result|occurrence|reference|instance)(?:es|s)?\b`),
@@ -72,88 +60,4 @@ var completenessClaimPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b(?:search|grep|scan)\s+(?:found|returned|revealed)\s+(?:all|every)\b`),
 
 	regexp.MustCompile(`(?i)\b(?:here'?s|here is)\s+(?:the\s+)?(?:complete|full|comprehensive|exhaustive)\s+(?:list|set|overview|summary)s?\b`),
-}
-
-func truncationAcknowledged(text string) bool {
-	lower := strings.ToLower(text)
-	ackPhrases := []string{
-		"truncat",
-		"output was cut",
-		"results may be incomplete",
-		"may be missing",
-		"not exhaustive",
-		"partial results",
-		"some results may be missing",
-		"need to check if there are more",
-		"there might be more",
-		"could be more results",
-	}
-	for _, p := range ackPhrases {
-		if strings.Contains(lower, p) {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *truncClaimState) maybeWarnTruncClaim(text string, iteration int) string {
-	if s.warnings >= truncClaimMaxWarnings {
-		return ""
-	}
-	if len(text) == 0 {
-		return ""
-	}
-
-	if s.lastWarnIter == iteration {
-		return ""
-	}
-
-	ev, ok := s.hasRecentTruncation(iteration)
-	if !ok {
-		return ""
-	}
-
-	if truncationAcknowledged(text) {
-		return ""
-	}
-
-	claims := 0
-	var firstMatch string
-	for _, p := range completenessClaimPatterns {
-		loc := p.FindStringIndex(text)
-		if loc != nil {
-			claims++
-			if firstMatch == "" {
-				end := loc[1]
-				if end-loc[0] > truncClaimExcerptLimit {
-					end = loc[0] + truncClaimExcerptLimit
-				}
-				firstMatch = text[loc[0]:end]
-			}
-		}
-		if claims >= 2 {
-			break
-		}
-	}
-
-	if claims == 0 {
-		return ""
-	}
-
-	s.warnings++
-	s.lastWarnIter = iteration
-
-	toolLabel := ev.toolName
-	if toolLabel == "" {
-		toolLabel = "a previous tool"
-	}
-
-	return "[Truncated Output Completeness Check] The output from " + toolLabel +
-		" was truncated in a recent call, but your response makes a completeness/exhaustiveness claim (\"" +
-		strings.TrimSpace(firstMatch) + "...\". " +
-		"The truncation means some results may have been cut off. " +
-		"Before asserting exhaustive findings: (1) re-run the search with narrower scope " +
-		"or filters to get complete results, (2) use offset/pagination to check for additional matches, " +
-		"(3) explicitly acknowledge if results may be incomplete. " +
-		"Do not claim \"all\", \"only N\", or \"no other\" unless you've verified the full dataset."
 }

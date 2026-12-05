@@ -51,42 +51,6 @@ func wrapShareRoomKey(roomKey, roomID, clientID, serverPrivateHex, clientPublicH
 	return base64.StdEncoding.EncodeToString(nonce), base64.StdEncoding.EncodeToString(ciphertext), nil
 }
 
-func unwrapShareRoomKey(nonceB64, ciphertextB64, roomID, clientID, clientPrivateHex, serverPublicHex string) (string, error) {
-	clientPrivate, err := decodeSharePrivateKey(clientPrivateHex)
-	if err != nil {
-		return "", err
-	}
-	serverPublic, err := decodeSharePublicKey(serverPublicHex)
-	if err != nil {
-		return "", err
-	}
-	sharedSecret, err := clientPrivate.ECDH(serverPublic)
-	if err != nil {
-		return "", err
-	}
-	block, err := aes.NewCipher(deriveShareWrapKey(sharedSecret, roomID, clientID))
-	if err != nil {
-		return "", err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
-	}
-	nonce, err := base64.StdEncoding.DecodeString(nonceB64)
-	if err != nil {
-		return "", err
-	}
-	ciphertext, err := base64.StdEncoding.DecodeString(ciphertextB64)
-	if err != nil {
-		return "", err
-	}
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
-	if err != nil {
-		return "", err
-	}
-	return string(plaintext), nil
-}
-
 func deriveShareWrapKey(sharedSecret []byte, roomID, clientID string) []byte {
 	sum := sha256.Sum256([]byte(
 		shareKeyExchangeContext + "\x00" + hex.EncodeToString(sharedSecret) + "\x00" + roomID + "\x00" + clientID,

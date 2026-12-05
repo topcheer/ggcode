@@ -24,11 +24,6 @@ type scoredResult struct {
 	domain string
 }
 
-func assessSearchResults(query string, results []searchResult, allowedDomains []string) []searchResult {
-	out, _ := assessSearchResultsScored(query, results, allowedDomains)
-	return out
-}
-
 func assessSearchResultsScored(query string, results []searchResult, allowedDomains []string) ([]searchResult, int) {
 
 	allowed := make(map[string]bool, len(allowedDomains))

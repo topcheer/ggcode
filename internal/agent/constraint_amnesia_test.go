@@ -87,62 +87,6 @@ func TestConstraintAmnesiaState_MaxTracked(t *testing.T) {
 	}
 }
 
-func TestConstraintAmnesiaState_MaybeWarn_NoConstraints(t *testing.T) {
-	s := newConstraintAmnesiaState()
-	msg := s.maybeWarn(20)
-	if msg != "" {
-		t.Errorf("expected empty warning with no constraints, got: %s", msg)
-	}
-}
-
-func TestConstraintAmnesiaState_MaybeWarn_TooEarly(t *testing.T) {
-	s := newConstraintAmnesiaState()
-	s.recordConstraints("Don't modify the auth module", 1)
-	msg := s.maybeWarn(5)
-	if msg != "" {
-		t.Errorf("expected no warning at iteration 5 (too early), got: %s", msg)
-	}
-}
-
-func TestConstraintAmnesiaState_MaybeWarn_FiresAfterThreshold(t *testing.T) {
-	s := newConstraintAmnesiaState()
-	s.recordConstraints("Don't modify the auth module", 1)
-
-	s.noteEdit(constraintReminderMinIterations)
-	msg := s.maybeWarn(constraintReminderMinIterations + 1)
-	if msg == "" {
-		t.Error("expected warning after threshold, got empty string")
-	}
-	if !strings.Contains(msg, "constraint-reminder") {
-		t.Errorf("expected constraint-reminder in message, got: %s", msg)
-	}
-	if !strings.Contains(msg, "auth module") {
-		t.Errorf("expected constraint text in reminder, got: %s", msg)
-	}
-}
-
-func TestConstraintAmnesiaState_MaybeWarn_MaxWarnings(t *testing.T) {
-	s := newConstraintAmnesiaState()
-	s.recordConstraints("Don't modify the auth module", 1)
-
-	s.noteEdit(constraintReminderMinIterations)
-
-	msg1 := s.maybeWarn(constraintReminderMinIterations + 1)
-	if msg1 == "" {
-		t.Fatal("expected first warning")
-	}
-
-	msg2 := s.maybeWarn(constraintReminderMinIterations + 5)
-	if msg2 != "" {
-		t.Fatalf("expected second warning to be suppressed, got: %s", msg2)
-	}
-
-	msg3 := s.maybeWarn(constraintReminderMinIterations + 10)
-	if msg3 != "" {
-		t.Errorf("expected third warning to be suppressed, got: %s", msg3)
-	}
-}
-
 func TestConstraintAmnesiaState_Reset(t *testing.T) {
 	s := newConstraintAmnesiaState()
 	s.recordConstraints("Don't modify auth", 1)
@@ -153,32 +97,6 @@ func TestConstraintAmnesiaState_Reset(t *testing.T) {
 	}
 	if s.warnings != 0 {
 		t.Errorf("expected warnings cleared after reset, got %d", s.warnings)
-	}
-}
-
-func TestConstraintAmnesiaState_MultipleConstraints(t *testing.T) {
-	s := newConstraintAmnesiaState()
-	s.recordConstraints("Don't modify the auth module. Only use PostgreSQL. Avoid touching the config files.", 1)
-
-	s.noteEdit(constraintReminderMinIterations)
-	msg := s.maybeWarn(constraintReminderMinIterations + 1)
-	if msg == "" {
-		t.Fatal("expected warning")
-	}
-
-	for _, c := range s.constraints {
-		if !strings.Contains(msg, c.excerpt) {
-			t.Errorf("expected constraint '%s' in message", c.excerpt)
-		}
-	}
-}
-
-func TestConstraintAmnesiaState_MaybeWarn_NilSafe(t *testing.T) {
-	var s *constraintAmnesiaState
-
-	msg := s.maybeWarn(20)
-	if msg != "" {
-		t.Errorf("expected empty for nil state, got: %s", msg)
 	}
 }
 

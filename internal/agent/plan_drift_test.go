@@ -5,6 +5,84 @@ import (
 	"testing"
 )
 
+func TestCapturePlan_Empty(t *testing.T) {
+	s := newPlanDriftState()
+	s.capturePlan("")
+	if s.captured {
+		t.Error("empty plan should not set captured=true")
+	}
+}
+
+// #plan-repair-verdict: `fired` is now only set after the terminal
+// (abandon) verdict; monitoring escalates instead of fire-once. The
+// silence contract is pinned on the verdict cap instead.
+
+// cap reached: terminal verdict emitted
+
+func TestExtractPlanFromArgs(t *testing.T) {
+	args := json.RawMessage(`{"plan": "## Plan\n- Step 1\n- Step 2", "description": "test"}`)
+	plan := extractPlanFromArgs(args)
+	if plan == "" {
+		t.Fatal("expected non-empty plan")
+	}
+	if !containsPD(plan, "Step 1") {
+		t.Error("expected plan to contain 'Step 1'")
+	}
+}
+
+func TestExtractPlanFromArgs_Invalid(t *testing.T) {
+	args := json.RawMessage(`{invalid json}`)
+	plan := extractPlanFromArgs(args)
+	if plan != "" {
+		t.Error("expected empty plan for invalid JSON")
+	}
+}
+
+func TestExtractKeywords(t *testing.T) {
+	kw := extractKeywords("Edit `configLoader.go` and update Settings struct")
+	found := false
+	for _, k := range kw {
+		if k == "configloader.go" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("expected to find 'configloader.go' in keywords: %v", kw)
+	}
+}
+
+func TestStripNumberedPrefix(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"1. Hello", "Hello"},
+		{"2) World", "World"},
+		{"10. Test item", "Test item"},
+		{"No number", ""},
+		{"1.", ""},
+	}
+	for _, tt := range tests {
+		got := stripNumberedPrefix(tt.input)
+		if got != tt.want {
+			t.Errorf("stripNumberedPrefix(%q) = %q, want %q", tt.input, got, tt.want)
+		}
+	}
+}
+
+func containsPD(s, substr string) bool {
+	return len(s) >= len(substr) && (s == substr || len(s) > 0 && containsStrPD(s, substr))
+}
+
+func containsStrPD(s, substr string) bool {
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if s[i:i+len(substr)] == substr {
+			return true
+		}
+	}
+	return false
+}
+
 func TestCapturePlan_BulletItems(t *testing.T) {
 	s := newPlanDriftState()
 	plan := `## Implementation Plan
@@ -77,108 +155,6 @@ func TestCapturePlan_SkipsNonActionable(t *testing.T) {
 	}
 }
 
-func TestCapturePlan_Empty(t *testing.T) {
-	s := newPlanDriftState()
-	s.capturePlan("")
-	if s.captured {
-		t.Error("empty plan should not set captured=true")
-	}
-}
-
-func TestCheckPlanDrift_NoPlan(t *testing.T) {
-	s := newPlanDriftState()
-	stats := newRunStats("test")
-	msg := s.checkPlanDrift(stats, "")
-	if msg != "" {
-		t.Error("expected empty message when no plan captured")
-	}
-}
-
-func TestCheckPlanDrift_AlreadyFired(t *testing.T) {
-	// #plan-repair-verdict: `fired` is now only set after the terminal
-	// (abandon) verdict; monitoring escalates instead of fire-once. The
-	// silence contract is pinned on the verdict cap instead.
-	s := newPlanDriftState()
-	s.captured = true
-	s.verdictCount = pdMaxVerdicts // cap reached: terminal verdict emitted
-	s.items = []planItem{{Text: "test", Keywords: []string{"foo"}}}
-	stats := newRunStats("test")
-	msg := s.checkPlanDrift(stats, "")
-	if msg != "" {
-		t.Error("expected empty message after verdict cap")
-	}
-}
-
-func TestCheckPlanDrift_AllAddressed(t *testing.T) {
-	s := newPlanDriftState()
-	s.captured = true
-	s.items = []planItem{
-		{Text: "Edit agent.go", Keywords: []string{"agent.go"}},
-		{Text: "Create plan_drift.go", Keywords: []string{"plan_drift.go"}},
-	}
-	stats := newRunStats("test")
-	stats.FilesEdited = []string{"internal/agent/agent.go", "internal/agent/plan_drift.go"}
-	msg := s.checkPlanDrift(stats, "")
-	if msg != "" {
-		t.Error("expected empty message when all items addressed")
-	}
-}
-
-func TestCheckPlanDrift_PartialDrift(t *testing.T) {
-	s := newPlanDriftState()
-	s.captured = true
-	s.items = []planItem{
-		{Text: "Edit agent.go", Keywords: []string{"agent.go"}},
-		{Text: "Create new_file.go", Keywords: []string{"new_file.go"}},
-		{Text: "Update config.yaml", Keywords: []string{"config.yaml"}},
-	}
-	stats := newRunStats("test")
-	stats.FilesEdited = []string{"internal/agent/agent.go"}
-	msg := s.checkPlanDrift(stats, "I edited agent.go")
-	if msg == "" {
-		t.Fatal("expected drift message for 2 unaddressed items")
-	}
-	if !containsPD(msg, "2 of 3") && !containsPD(msg, "3 of 3") {
-		t.Errorf("expected count in message, got: %s", msg)
-	}
-}
-
-func TestCheckPlanDrift_SingleItemNoFire(t *testing.T) {
-	s := newPlanDriftState()
-	s.captured = true
-	s.items = []planItem{
-		{Text: "Item 1 done", Keywords: []string{"done"}},
-		{Text: "Item 2 missing", Keywords: []string{"missing"}},
-	}
-	stats := newRunStats("test")
-	stats.FilesEdited = []string{"done.go"}
-	msg := s.checkPlanDrift(stats, "done")
-
-	if msg == "" {
-
-		t.Error("expected drift to fire for 1 of 2 (50% threshold met)")
-	}
-}
-
-func TestExtractPlanFromArgs(t *testing.T) {
-	args := json.RawMessage(`{"plan": "## Plan\n- Step 1\n- Step 2", "description": "test"}`)
-	plan := extractPlanFromArgs(args)
-	if plan == "" {
-		t.Fatal("expected non-empty plan")
-	}
-	if !containsPD(plan, "Step 1") {
-		t.Error("expected plan to contain 'Step 1'")
-	}
-}
-
-func TestExtractPlanFromArgs_Invalid(t *testing.T) {
-	args := json.RawMessage(`{invalid json}`)
-	plan := extractPlanFromArgs(args)
-	if plan != "" {
-		t.Error("expected empty plan for invalid JSON")
-	}
-}
-
 func TestPlanDriftReset(t *testing.T) {
 	s := newPlanDriftState()
 	s.captured = true
@@ -187,70 +163,5 @@ func TestPlanDriftReset(t *testing.T) {
 	s.reset()
 	if s.captured || s.fired || len(s.items) != 0 {
 		t.Error("reset did not clear state")
-	}
-}
-
-func TestExtractKeywords(t *testing.T) {
-	kw := extractKeywords("Edit `configLoader.go` and update Settings struct")
-	found := false
-	for _, k := range kw {
-		if k == "configloader.go" {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("expected to find 'configloader.go' in keywords: %v", kw)
-	}
-}
-
-func TestStripNumberedPrefix(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"1. Hello", "Hello"},
-		{"2) World", "World"},
-		{"10. Test item", "Test item"},
-		{"No number", ""},
-		{"1.", ""},
-	}
-	for _, tt := range tests {
-		got := stripNumberedPrefix(tt.input)
-		if got != tt.want {
-			t.Errorf("stripNumberedPrefix(%q) = %q, want %q", tt.input, got, tt.want)
-		}
-	}
-}
-
-func containsPD(s, substr string) bool {
-	return len(s) >= len(substr) && (s == substr || len(s) > 0 && containsStrPD(s, substr))
-}
-
-func containsStrPD(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
-}
-
-func TestPlanDriftRestatedPlanDoesNotMute1850(t *testing.T) {
-	s := newPlanDriftState()
-	s.captured = true
-	s.items = []planItem{{Text: "update auth middleware", Keywords: []string{"auth", "middleware"}}}
-	stats := &RunStats{}
-
-	msg := s.checkPlanDrift(stats, "Next I will update the auth middleware.")
-	if msg == "" {
-		t.Fatal("restated-but-not-done plan must stay flagged")
-	}
-
-	stats2 := &RunStats{FilesEdited: []string{"internal/auth/middleware.go"}}
-	s2 := newPlanDriftState()
-	s2.captured = true
-	s2.items = s.items
-	if m := s2.checkPlanDrift(stats2, ""); m != "" {
-		t.Fatalf("edited-file evidence should address item, got: %s", m)
 	}
 }

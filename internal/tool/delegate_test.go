@@ -3,12 +3,11 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/subagent"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/topcheer/ggcode/internal/config"
-	"github.com/topcheer/ggcode/internal/subagent"
 )
 
 type mockACPAgentRegistry struct {
@@ -30,13 +29,7 @@ type mockACPAgentClient struct {
 	closed int
 }
 
-func (m *mockACPAgentRegistry) Available() []string {
-	names := make([]string, 0, len(m.agents))
-	for n := range m.agents {
-		names = append(names, n)
-	}
-	return names
-}
+type errAgentNotFound struct{ name string }
 
 func (m *mockACPAgentRegistry) AgentInfo(name string) (string, string, bool) {
 	e, ok := m.agents[name]
@@ -86,8 +79,6 @@ func (m *mockACPAgentClient) Close() error {
 	return nil
 }
 
-type errAgentNotFound struct{ name string }
-
 func (e errAgentNotFound) Error() string { return "agent not found: " + e.name }
 
 func TestDelegateToolName(t *testing.T) {
@@ -123,49 +114,6 @@ func TestDelegateToolDescription(t *testing.T) {
 	}
 }
 
-func TestDelegateToolParameters(t *testing.T) {
-	mgr := &mockACPAgentRegistry{
-		agents: map[string]agentEntry{
-			"copilot": {"GitHub Copilot", "AI assistant"},
-		},
-	}
-	tool := DelegateTool{Manager: mgr}
-	params := tool.Parameters()
-
-	var schema map[string]interface{}
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("failed to parse parameters JSON: %v", err)
-	}
-
-	props, ok := schema["properties"].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected 'properties' in schema")
-	}
-	if _, ok := props["agent"]; !ok {
-		t.Error("expected 'agent' property")
-	}
-	if _, ok := props["prompt"]; !ok {
-		t.Error("expected 'prompt' property")
-	}
-
-	promptProp, ok := props["prompt"].(map[string]interface{})
-	if !ok {
-		t.Fatal("expected prompt property schema")
-	}
-	promptDesc, _ := promptProp["description"].(string)
-	if !strings.Contains(promptDesc, "may not accept follow-up instructions reliably") {
-		t.Fatalf("prompt schema should require complete context, got %q", promptDesc)
-	}
-
-	required, ok := schema["required"].([]interface{})
-	if !ok {
-		t.Fatal("expected 'required' array")
-	}
-	if len(required) != 2 {
-		t.Errorf("expected 2 required fields, got %d", len(required))
-	}
-}
-
 func TestDelegateToolExecute(t *testing.T) {
 	mgr := &mockACPAgentRegistry{
 		agents: map[string]agentEntry{
@@ -191,128 +139,6 @@ func TestDelegateToolExecute(t *testing.T) {
 	}
 	if !strings.Contains(result.Content, "GitHub Copilot") {
 		t.Errorf("expected response to contain agent title, got: %s", result.Content)
-	}
-}
-
-func TestDelegateToolExecuteAsync(t *testing.T) {
-	mgr := &mockACPAgentRegistry{
-		agents: map[string]agentEntry{
-			"copilot": {"GitHub Copilot", "AI assistant"},
-		},
-		promptResult: &ACPPromptResult{
-			Text: "## Heading\n\nFinal markdown",
-			ToolCalls: []ACPToolCallSummary{
-				{Name: "Read file", Title: "Read file", Status: "completed"},
-			},
-		},
-		promptEvents: []ACPPromptEvent{
-			{Type: ACPPromptEventText, Text: "## Heading\n\n"},
-			{Type: ACPPromptEventToolCall, ToolID: "tool-1", ToolName: "Read file", ToolTitle: "Read file", ToolArgs: `{"path":"README.md"}`},
-			{Type: ACPPromptEventToolResult, ToolID: "tool-1", ToolName: "Read file", Result: "README contents"},
-			{Type: ACPPromptEventText, Text: "Final markdown"},
-		},
-	}
-	runMgr := subagent.NewManager(config.SubAgentConfig{MaxConcurrent: 1})
-	defer runMgr.Shutdown()
-	tool := DelegateTool{Manager: mgr, SubAgentManager: runMgr}
-
-	input, _ := json.Marshal(map[string]string{
-		"agent":       "copilot",
-		"prompt":      "render markdown",
-		"description": "Checking markdown output",
-	})
-
-	result, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error result: %s", result.Content)
-	}
-	if !strings.Contains(result.Content, "Started delegated agent") {
-		t.Fatalf("expected async start message, got %q", result.Content)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	agents := runMgr.List()
-	if len(agents) != 1 {
-		t.Fatalf("expected 1 agent run, got %d", len(agents))
-	}
-	snap, err := subagent.WaitForSnapshot(ctx, runMgr, agents[0].ID, 2*time.Second)
-	if err != nil {
-		t.Fatalf("wait failed: %v", err)
-	}
-	if snap.Status != subagent.StatusCompleted {
-		t.Fatalf("expected completed status, got %s", snap.Status)
-	}
-	if !strings.Contains(snap.Result, "## Heading") {
-		t.Fatalf("expected delegate output in result, got %q", snap.Result)
-	}
-	if len(snap.Events) < 3 {
-		t.Fatalf("expected streamed events to be recorded, got %d", len(snap.Events))
-	}
-	if snap.Events[1].ToolID != "tool-1" {
-		t.Fatalf("expected tool call id to be preserved, got %+v", snap.Events[1])
-	}
-}
-
-func TestDelegateToolExecuteAsyncUsesSelfContainedToolResultMetadata(t *testing.T) {
-	mgr := &mockACPAgentRegistry{
-		agents: map[string]agentEntry{
-			"copilot": {"GitHub Copilot", "AI assistant"},
-		},
-		promptResult: &ACPPromptResult{Text: "done"},
-		promptEvents: []ACPPromptEvent{
-			{
-				Type:      ACPPromptEventToolResult,
-				ToolID:    "tool-2",
-				ToolName:  "write_file",
-				ToolTitle: "Write /tmp/hello.txt",
-				ToolArgs:  `{"path":"/tmp/hello.txt","content":"hello"}`,
-				Result:    "completed",
-			},
-		},
-	}
-	runMgr := subagent.NewManager(config.SubAgentConfig{MaxConcurrent: 1})
-	defer runMgr.Shutdown()
-	tool := DelegateTool{Manager: mgr, SubAgentManager: runMgr}
-
-	input, _ := json.Marshal(map[string]string{
-		"agent":       "copilot",
-		"prompt":      "write file",
-		"description": "Checking tool result metadata",
-	})
-	result, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error result: %s", result.Content)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	agents := runMgr.List()
-	if len(agents) != 1 {
-		t.Fatalf("expected 1 agent run, got %d", len(agents))
-	}
-	snap, err := subagent.WaitForSnapshot(ctx, runMgr, agents[0].ID, 2*time.Second)
-	if err != nil {
-		t.Fatalf("wait failed: %v", err)
-	}
-	if len(snap.Events) == 0 {
-		t.Fatalf("expected tool result event to be recorded")
-	}
-	event := snap.Events[0]
-	if event.ToolDisplayName != "Write" {
-		t.Fatalf("expected self-contained tool title to be used, got %+v", event)
-	}
-	if event.ToolDetail != "/tmp/hello.txt" {
-		t.Fatalf("expected self-contained tool detail to be used, got %+v", event)
-	}
-	if event.ToolArgs != `{"path":"/tmp/hello.txt","content":"hello"}` {
-		t.Fatalf("expected self-contained tool args to be used, got %+v", event)
 	}
 }
 
@@ -365,4 +191,120 @@ func TestDelegateToolEmptyAgents(t *testing.T) {
 	if !strings.Contains(desc, "No agents currently available") {
 		t.Errorf("expected 'no agents' message when empty")
 	}
+}
+
+func (m *mockACPAgentRegistry) Available() []string {
+	names := make([]string, 0, len(m.agents))
+	for n := range m.agents {
+		names = append(names, n)
+	}
+	return names
+}
+
+func TestDelegateToolParameters(t *testing.T) {
+	mgr := &mockACPAgentRegistry{
+		agents: map[string]agentEntry{
+			"copilot": {"GitHub Copilot", "AI assistant"},
+		},
+	}
+	tool := DelegateTool{Manager: mgr}
+	params := tool.Parameters()
+
+	var schema map[string]interface{}
+	if err := json.Unmarshal(params, &schema); err != nil {
+		t.Fatalf("failed to parse parameters JSON: %v", err)
+	}
+
+	props, ok := schema["properties"].(map[string]interface{})
+	if !ok {
+		t.Fatal("expected 'properties' in schema")
+	}
+	if _, ok := props["agent"]; !ok {
+		t.Error("expected 'agent' property")
+	}
+	if _, ok := props["prompt"]; !ok {
+		t.Error("expected 'prompt' property")
+	}
+
+	promptProp, ok := props["prompt"].(map[string]interface{})
+	if !ok {
+		t.Fatal("expected prompt property schema")
+	}
+	promptDesc, _ := promptProp["description"].(string)
+	if !strings.Contains(promptDesc, "may not accept follow-up instructions reliably") {
+		t.Fatalf("prompt schema should require complete context, got %q", promptDesc)
+	}
+
+	required, ok := schema["required"].([]interface{})
+	if !ok {
+		t.Fatal("expected 'required' array")
+	}
+	if len(required) != 2 {
+		t.Errorf("expected 2 required fields, got %d", len(required))
+	}
+}
+
+func TestDelegateToolExecuteAsyncUsesSelfContainedToolResultMetadata(t *testing.T) {
+	mgr := &mockACPAgentRegistry{
+		agents: map[string]agentEntry{
+			"copilot": {"GitHub Copilot", "AI assistant"},
+		},
+		promptResult: &ACPPromptResult{Text: "done"},
+		promptEvents: []ACPPromptEvent{
+			{
+				Type:      ACPPromptEventToolResult,
+				ToolID:    "tool-2",
+				ToolName:  "write_file",
+				ToolTitle: "Write /tmp/hello.txt",
+				ToolArgs:  `{"path":"/tmp/hello.txt","content":"hello"}`,
+				Result:    "completed",
+			},
+		},
+	}
+	runMgr := subagent.NewManager(config.SubAgentConfig{MaxConcurrent: 1})
+	defer runMgr.Shutdown()
+	tool := DelegateTool{Manager: mgr, SubAgentManager: runMgr}
+
+	input, _ := json.Marshal(map[string]string{
+		"agent":       "copilot",
+		"prompt":      "write file",
+		"description": "Checking tool result metadata",
+	})
+	result, err := tool.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error result: %s", result.Content)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	agents := runMgr.List()
+	if len(agents) != 1 {
+		t.Fatalf("expected 1 agent run, got %d", len(agents))
+	}
+	snap, err := waitForSnapshotTestHelper(ctx, runMgr, agents[0].ID, 2*time.Second)
+	if err != nil {
+		t.Fatalf("wait failed: %v", err)
+	}
+	if len(snap.Events) == 0 {
+		t.Fatalf("expected tool result event to be recorded")
+	}
+	event := snap.Events[0]
+	if event.ToolDisplayName != "Write" {
+		t.Fatalf("expected self-contained tool title to be used, got %+v", event)
+	}
+	if event.ToolDetail != "/tmp/hello.txt" {
+		t.Fatalf("expected self-contained tool detail to be used, got %+v", event)
+	}
+	if event.ToolArgs != `{"path":"/tmp/hello.txt","content":"hello"}` {
+		t.Fatalf("expected self-contained tool args to be used, got %+v", event)
+	}
+}
+
+// waitForSnapshotTestHelper keeps the pre-refactor signature used by these
+// tests on top of the live WaitForSnapshotWithProgress.
+func waitForSnapshotTestHelper(ctx context.Context, mgr *subagent.Manager, id string, wait time.Duration) (subagent.Snapshot, error) {
+	return subagent.WaitForSnapshotWithProgress(ctx, mgr, id, wait, nil)
 }

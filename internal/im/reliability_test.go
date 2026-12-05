@@ -21,14 +21,6 @@ func (m *mockChannelBindingStore) Save(b ChannelBinding) error {
 	return nil
 }
 
-func (m *mockChannelBindingStore) Delete(workspace, adapter string) error { return nil }
-func (m *mockChannelBindingStore) Load(workspace, adapter string) (*ChannelBinding, error) {
-	return nil, nil
-}
-func (m *mockChannelBindingStore) List(workspace string) ([]ChannelBinding, error) {
-	return nil, nil
-}
-
 func TestBindingPersistBeforeMutate_ChannelID(t *testing.T) {
 	store := &mockChannelBindingStore{persistErr: errors.New("disk full")}
 	binding := ChannelBinding{Adapter: "test", ChannelID: ""}

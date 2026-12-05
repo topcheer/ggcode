@@ -1,8 +1,8 @@
 package agentruntime
 
-import "strings"
-
-import "testing"
+import (
+	"testing"
+)
 
 func rankedCandidates() []RolloutCandidate {
 	return []RolloutCandidate{
@@ -47,27 +47,5 @@ func TestRankSubagentResultsPicksWinner(t *testing.T) {
 	}
 	if summary.Verdict != "succeeded" {
 		t.Fatalf("winner summary verdict = %q, want succeeded", summary.Verdict)
-	}
-}
-
-func TestConditioningHintEmpty(t *testing.T) {
-	if got := ConditioningHint(nil); got != "" {
-		t.Fatalf("nil transcript must yield empty hint, got %q", got)
-	}
-	if got := ConditioningHint([]TrajectoryEntry{}); got != "" {
-		t.Fatalf("empty transcript must yield empty hint, got %q", got)
-	}
-}
-
-func TestConditioningHintDistillsFailure(t *testing.T) {
-	got := ConditioningHint([]TrajectoryEntry{
-		{Kind: "action", Text: "attempt naive fix"},
-		{Kind: "error", Text: "build failed: undefined x"},
-	})
-	if got == "" {
-		t.Fatal("failure transcript must yield a non-empty conditioning hint")
-	}
-	if !strings.Contains(got, "build failed") {
-		t.Fatalf("hint should carry the failure mode, got: %q", got)
 	}
 }

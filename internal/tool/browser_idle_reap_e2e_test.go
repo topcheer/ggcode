@@ -4,46 +4,24 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 
+	"os"
+	"testing"
+	"time"
+
+	"encoding/json"
+	"fmt"
 	"github.com/chromedp/cdproto/page"
 	chromedp "github.com/chromedp/chromedp"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
-	"testing"
-	"time"
 )
 
 // chromeBrowsersOwnedBy counts headless Chrome *browser* processes (not
 // helpers) whose parent is pid - i.e. launched by this test process.
-func chromeBrowsersOwnedBy(t *testing.T, pid int) int {
-	t.Helper()
-	out, err := exec.Command("ps", "-eo", "ppid=,args=").Output()
-	if err != nil {
-		t.Fatalf("ps: %v", err)
-	}
-	n := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		ppid, err := strconv.Atoi(fields[0])
-		if err != nil || ppid != pid {
-			continue
-		}
-		args := strings.Join(fields[1:], " ")
-		if strings.Contains(args, "Chrome") && strings.Contains(args, "--headless") && !strings.Contains(args, "--type=") {
-			n++
-		}
-	}
-	return n
-}
 
 func waitChromeBrowsersOwnedBy(t *testing.T, pid, want int, timeout time.Duration) bool {
 	t.Helper()
@@ -55,65 +33,6 @@ func waitChromeBrowsersOwnedBy(t *testing.T, pid, want int, timeout time.Duratio
 		time.Sleep(200 * time.Millisecond)
 	}
 	return false
-}
-
-// End to end on the real path: a browser the agent never closed is shut down
-// by the idle reaper - the Chrome process is gone, not just forgotten.
-func TestBrowserIdleReapKillsChromeProcess(t *testing.T) {
-	if findChromeExecutable() == "" {
-		t.Skip("Chrome/Chromium not available")
-	}
-	pid := os.Getpid()
-	if n := chromeBrowsersOwnedBy(t, pid); n != 0 {
-		t.Skipf("precondition: this test process already owns %d chrome browser(s)", n)
-	}
-
-	b := NewBrowser()
-	defer b.Close()
-
-	// The lifecycle under test is process teardown, not network reachability:
-	// on a loaded machine (or a flaky network) the first page load can exceed
-	// the navigate timeout, so give it a few attempts before skipping.
-	var res Result
-	var err error
-	loaded := false
-	for attempt := 1; attempt <= 3 && !loaded; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-		input, _ := json.Marshal(map[string]interface{}{
-			"action": "navigate", "url": "https://example.com/", "wait_timeout": 60,
-			"description": fmt.Sprintf("idle reap e2e: navigate (attempt %d)", attempt),
-		})
-		res, err = b.Execute(ctx, input)
-		cancel()
-		loaded = err == nil && !res.IsError
-		if !loaded {
-			t.Logf("navigate attempt %d failed: err=%v res=%s", attempt, err, res.Content)
-			time.Sleep(2 * time.Second)
-		}
-	}
-	if !loaded {
-		t.Skip("could not load a page in this environment; lifecycle assertion needs one successful navigate")
-	}
-	if !waitChromeBrowsersOwnedBy(t, pid, 1, 15*time.Second) {
-		t.Fatal("expected exactly one headless Chrome browser owned by this process after navigate")
-	}
-
-	// Simulate the profile having been idle past the threshold.
-	b.mu.Lock()
-	b.profiles["default"].lastUsed = time.Now().Add(-defaultBrowserIdleTimeout - time.Minute)
-	b.mu.Unlock()
-
-	b.reapIdleBrowserProfiles(time.Now())
-
-	if !waitChromeBrowsersOwnedBy(t, pid, 0, 15*time.Second) {
-		t.Fatalf("idle reaper must shut the Chrome process down (still %d alive)", chromeBrowsersOwnedBy(t, pid))
-	}
-	b.mu.Lock()
-	left := len(b.profiles)
-	b.mu.Unlock()
-	if left != 0 {
-		t.Fatalf("profile map must be empty after the reap, got %d", left)
-	}
 }
 
 // A profile whose Chrome process died (crash, OOM kill, operator cleanup) must
@@ -145,6 +64,7 @@ func TestBrowserSessionSelfHealsAfterBrowserDeath(t *testing.T) {
 	if tab == nil || tab.ctx.Err() != nil {
 		t.Fatal("expected a live tab on the fresh browser")
 	}
+	// Simulate the profile having been idle past the threshold.
 	b.mu.Lock()
 	fresh := b.profiles["default"]
 	b.mu.Unlock()
@@ -208,5 +128,89 @@ func TestBrowserFreezesHeadlessTabAfterAction(t *testing.T) {
 	}
 	if ok1 && c3 <= c2 {
 		t.Fatalf("timer must advance after resume: c2=%v c3=%v", c2, c3)
+	}
+}
+
+// chromeBrowsersOwnedBy counts headless Chrome *browser* processes (not
+// helpers) whose parent is pid - i.e. launched by this test process.
+func chromeBrowsersOwnedBy(t *testing.T, pid int) int {
+	t.Helper()
+	out, err := exec.Command("ps", "-eo", "ppid=,args=").Output()
+	if err != nil {
+		t.Fatalf("ps: %v", err)
+	}
+	n := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		ppid, err := strconv.Atoi(fields[0])
+		if err != nil || ppid != pid {
+			continue
+		}
+		args := strings.Join(fields[1:], " ")
+		if strings.Contains(args, "Chrome") && strings.Contains(args, "--headless") && !strings.Contains(args, "--type=") {
+			n++
+		}
+	}
+	return n
+}
+
+// End to end on the real path: a browser the agent never closed is shut down
+// by the idle reaper - the Chrome process is gone, not just forgotten.
+func TestBrowserIdleReapKillsChromeProcess(t *testing.T) {
+	if findChromeExecutable() == "" {
+		t.Skip("Chrome/Chromium not available")
+	}
+	pid := os.Getpid()
+	if n := chromeBrowsersOwnedBy(t, pid); n != 0 {
+		t.Skipf("precondition: this test process already owns %d chrome browser(s)", n)
+	}
+
+	b := NewBrowser()
+	defer b.Close()
+
+	// The lifecycle under test is process teardown, not network reachability:
+	// on a loaded machine (or a flaky network) the first page load can exceed
+	// the navigate timeout, so give it a few attempts before skipping.
+	var res Result
+	var err error
+	loaded := false
+	for attempt := 1; attempt <= 3 && !loaded; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		input, _ := json.Marshal(map[string]interface{}{
+			"action": "navigate", "url": "https://example.com/", "wait_timeout": 60,
+			"description": fmt.Sprintf("idle reap e2e: navigate (attempt %d)", attempt),
+		})
+		res, err = b.Execute(ctx, input)
+		cancel()
+		loaded = err == nil && !res.IsError
+		if !loaded {
+			t.Logf("navigate attempt %d failed: err=%v res=%s", attempt, err, res.Content)
+			time.Sleep(2 * time.Second)
+		}
+	}
+	if !loaded {
+		t.Skip("could not load a page in this environment; lifecycle assertion needs one successful navigate")
+	}
+	if !waitChromeBrowsersOwnedBy(t, pid, 1, 15*time.Second) {
+		t.Fatal("expected exactly one headless Chrome browser owned by this process after navigate")
+	}
+
+	b.mu.Lock()
+	b.profiles["default"].lastUsed = time.Now().Add(-defaultBrowserIdleTimeout - time.Minute)
+	b.mu.Unlock()
+
+	b.reapIdleBrowserProfiles(time.Now())
+
+	if !waitChromeBrowsersOwnedBy(t, pid, 0, 15*time.Second) {
+		t.Fatalf("idle reaper must shut the Chrome process down (still %d alive)", chromeBrowsersOwnedBy(t, pid))
+	}
+	b.mu.Lock()
+	left := len(b.profiles)
+	b.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("profile map must be empty after the reap, got %d", left)
 	}
 }

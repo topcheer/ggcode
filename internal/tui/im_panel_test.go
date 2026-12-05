@@ -193,6 +193,45 @@ func TestIMPanelOutputModeDisplayContainsHint(t *testing.T) {
 	}
 }
 
+func TestIMPanelEntries_MutedNotShownWhenDisabled(t *testing.T) {
+
+	cfg := &config.Config{
+		IM: config.IMConfig{
+			Enabled: true,
+			Adapters: map[string]config.IMAdapterConfig{
+				"qq-bot-1": {Platform: "qq", Enabled: false},
+			},
+		},
+	}
+
+	mgr := im.NewManager()
+	mgr.BindSession(im.SessionBinding{
+		SessionID: "test-session",
+		Workspace: "/workspace/test",
+	})
+	_, _ = mgr.BindChannel(im.ChannelBinding{
+		Workspace: "/workspace/test",
+		Platform:  im.PlatformQQ,
+		Adapter:   "qq-bot-1",
+		ChannelID: "channel-1",
+	})
+	_ = mgr.MuteBinding("qq-bot-1")
+
+	m := Model{config: cfg, imManager: mgr}
+
+	entries := m.imChannelEntries()
+	for _, e := range entries {
+		if e.Adapter == "qq-bot-1" {
+			if !e.Disabled {
+				t.Error("should be disabled")
+			}
+			if e.Muted {
+				t.Error("should NOT show muted when disabled takes precedence")
+			}
+		}
+	}
+}
+
 func TestIMPanelEntries_ConfigDisabled(t *testing.T) {
 
 	cfg := &config.Config{
@@ -278,45 +317,6 @@ func TestIMPanelEntries_ConfigDisabledOverridesRuntime(t *testing.T) {
 	}
 	if entries[0].Muted {
 		t.Error("qq-bot-1 should NOT be muted when disabled")
-	}
-}
-
-func TestIMPanelEntries_MutedNotShownWhenDisabled(t *testing.T) {
-
-	cfg := &config.Config{
-		IM: config.IMConfig{
-			Enabled: true,
-			Adapters: map[string]config.IMAdapterConfig{
-				"qq-bot-1": {Platform: "qq", Enabled: false},
-			},
-		},
-	}
-
-	mgr := im.NewManager()
-	mgr.BindSession(im.SessionBinding{
-		SessionID: "test-session",
-		Workspace: "/workspace/test",
-	})
-	_, _ = mgr.BindChannel(im.ChannelBinding{
-		Workspace: "/workspace/test",
-		Platform:  im.PlatformQQ,
-		Adapter:   "qq-bot-1",
-		ChannelID: "channel-1",
-	})
-	_ = mgr.MuteBinding("qq-bot-1")
-
-	m := Model{config: cfg, imManager: mgr}
-
-	entries := m.imChannelEntries()
-	for _, e := range entries {
-		if e.Adapter == "qq-bot-1" {
-			if !e.Disabled {
-				t.Error("should be disabled")
-			}
-			if e.Muted {
-				t.Error("should NOT show muted when disabled takes precedence")
-			}
-		}
 	}
 }
 

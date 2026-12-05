@@ -32,29 +32,6 @@ func TestFix3990FixIntentOverridesResearchVerbs(t *testing.T) {
 	}
 }
 
-func TestFix3990FileStuckRaisedNotDisabledInResearchMode(t *testing.T) {
-	o := newOverseerState()
-	o.researchMode = true
-
-	for i := 0; i < 4; i++ {
-		o.recordToolCall("read_file", false, "auth.go", "", i)
-	}
-	if msg := o.checkFileStuck(nil); msg != "" {
-		t.Fatalf("file_stuck fired below research threshold: %s", msg)
-	}
-
-	for i := 0; i < 4; i++ {
-		o.recordToolCall("read_file", false, "auth.go", "", i)
-	}
-	msg := o.checkFileStuck(nil)
-	if msg == "" {
-		t.Fatal("file_stuck must fire in research mode at the raised threshold (detector must not be disabled)")
-	}
-	if !strings.Contains(msg, "auth.go") || !strings.Contains(msg, "8") {
-		t.Fatalf("unexpected hint content: %s", msg)
-	}
-}
-
 func TestFix3989StartCommandExcludedFromSuccessfulCommands(t *testing.T) {
 	src, err := readAgentAndProcessingSources()
 	if err != nil {

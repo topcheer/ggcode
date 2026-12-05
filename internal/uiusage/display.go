@@ -2,8 +2,6 @@ package uiusage
 
 import (
 	"fmt"
-
-	"github.com/topcheer/ggcode/internal/provider"
 )
 
 type ContextDisplay struct {
@@ -55,17 +53,6 @@ func BuildContextDisplay(usedTokens, maxTokens, threshold int) (ContextDisplay, 
 		UsedLabel:        HumanizeTokenCount(usedTokens),
 		MaxLabel:         HumanizeTokenCount(maxTokens),
 	}, true
-}
-
-func BuildSessionUsageDisplay(usage provider.TokenUsage) SessionUsageDisplay {
-	return SessionUsageDisplay{
-		TotalLabel:      HumanizeTokenCount(usage.Total()),
-		InputLabel:      HumanizeTokenCount(usage.DisplayInputTokens()),
-		OutputLabel:     HumanizeTokenCount(usage.OutputTokens),
-		CacheReadLabel:  HumanizeTokenCount(usage.CacheRead),
-		CacheWriteLabel: HumanizeTokenCount(usage.CacheWrite),
-		CacheHitPercent: usage.CacheHitPercent(),
-	}
 }
 
 func HumanizeTokenCount(n int) string {

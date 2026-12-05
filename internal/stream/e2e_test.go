@@ -3,7 +3,6 @@ package stream
 import (
 	"bytes"
 	"fmt"
-	"image"
 	"image/png"
 	"os"
 	"testing"
@@ -173,19 +172,6 @@ func TestDirectRendererOutput(t *testing.T) {
 	}
 
 	t.Logf("DirectRenderer: %dx%d, grid=%dx%d ✓", img.Rect.Dx(), img.Rect.Dy(), dr.Cols(), dr.Rows())
-}
-
-func savePNG(t *testing.T, name string, img image.Image) {
-	t.Helper()
-	path := "/tmp/stream_compare_" + name + ".png"
-	f, err := os.Create(path)
-	if err != nil {
-		t.Logf("save %s: %v", name, err)
-		return
-	}
-	defer f.Close()
-	png.Encode(f, img)
-	t.Logf("Saved: %s", path)
 }
 
 func TestEncoderDirectRendererE2E(t *testing.T) {

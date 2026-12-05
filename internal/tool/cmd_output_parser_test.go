@@ -222,38 +222,6 @@ func TestSummarizeCommandOutput_ManyFailuresCapped(t *testing.T) {
 	}
 }
 
-func TestSummarizeCommandOutput_LargeTestRunSavesTokens(t *testing.T) {
-	var sb strings.Builder
-	for i := 0; i < 200; i++ {
-		sb.WriteString("--- PASS: TestBig_Pass_")
-		sb.WriteString(string(rune('A' + i%26)))
-		sb.WriteString(string(rune('a' + (i/26)%26)))
-		sb.WriteString(" (0.01s)\n")
-	}
-	sb.WriteString("--- FAIL: TestBig_FailA (0.02s)\n")
-	sb.WriteString("    file_test.go:100: assertion failed\n")
-	sb.WriteString("--- FAIL: TestBig_FailB (0.03s)\n")
-	sb.WriteString("    file_test.go:200: nil pointer\n")
-	sb.WriteString("PASS\nok\texample.com/pkg\t2.500s\nFAIL\n")
-
-	summary := summarizeCommandOutput("go test ./...", sb.String())
-
-	lines := strings.Split(summary, "\n")
-
-	if len(lines) > 15 {
-		t.Errorf("summary too long: %d lines for 2 failures out of 200 tests", len(lines))
-	}
-	if !strings.Contains(summary, "FAILED: 2 test(s)") {
-		t.Errorf("expected 2 failures, got:\n%s", summary)
-	}
-	if !strings.Contains(summary, "passed: 200") {
-		t.Errorf("expected 200 passed, got:\n%s", summary)
-	}
-	if !strings.Contains(summary, "TestBig_FailA") {
-		t.Errorf("expected TestBig_FailA, got:\n%s", summary)
-	}
-}
-
 func TestIsGoTestCommandWordBoundary(t *testing.T) {
 
 	positive := []string{"go test ./...", "go test", "cd x && go test ./y", "gotest ./..."}

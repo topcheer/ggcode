@@ -7,6 +7,31 @@ import (
 	"time"
 )
 
+func TestR484_StaleThresholds(t *testing.T) {
+	now := time.Now()
+	idx := skillUsageIndex{
+		"fresh":  {LastUsed: now.Add(-7 * 24 * time.Hour)},
+		"stale":  {LastUsed: now.Add(-45 * 24 * time.Hour)},
+		"zombie": {LastUsed: now.Add(-120 * 24 * time.Hour)},
+		"zero":   {},
+	}
+	if stalePenalty(idx, "fresh", now) != 0 {
+		t.Fatal("7-day-old skill is not stale")
+	}
+	if stalePenalty(idx, "stale", now) != 4 {
+		t.Fatal("45-day-old skill must take the 30-day penalty (knight notice threshold)")
+	}
+	if stalePenalty(idx, "zombie", now) != 8 {
+		t.Fatal("120-day-old skill must take the deep-stale penalty")
+	}
+	if stalePenalty(idx, "zero", now) != 0 {
+		t.Fatal("zero LastUsed record -> no penalty")
+	}
+	if stalePenalty(idx, "unknown", now) != 0 {
+		t.Fatal("unknown skill -> no penalty")
+	}
+}
+
 func writeSkillUsage(t *testing.T, dir string, entries map[string]time.Time) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, ".ggcode"), 0o755); err != nil {
@@ -39,31 +64,6 @@ func TestR484_NoUsageFileZeroImpact(t *testing.T) {
 	}
 	if stalePenalty(idx, "deploy-aws", time.Now()) != 0 {
 		t.Fatal("no record -> no penalty (new skills must not be buried)")
-	}
-}
-
-func TestR484_StaleThresholds(t *testing.T) {
-	now := time.Now()
-	idx := skillUsageIndex{
-		"fresh":  {LastUsed: now.Add(-7 * 24 * time.Hour)},
-		"stale":  {LastUsed: now.Add(-45 * 24 * time.Hour)},
-		"zombie": {LastUsed: now.Add(-120 * 24 * time.Hour)},
-		"zero":   {},
-	}
-	if stalePenalty(idx, "fresh", now) != 0 {
-		t.Fatal("7-day-old skill is not stale")
-	}
-	if stalePenalty(idx, "stale", now) != 4 {
-		t.Fatal("45-day-old skill must take the 30-day penalty (knight notice threshold)")
-	}
-	if stalePenalty(idx, "zombie", now) != 8 {
-		t.Fatal("120-day-old skill must take the deep-stale penalty")
-	}
-	if stalePenalty(idx, "zero", now) != 0 {
-		t.Fatal("zero LastUsed record -> no penalty")
-	}
-	if stalePenalty(idx, "unknown", now) != 0 {
-		t.Fatal("unknown skill -> no penalty")
 	}
 }
 

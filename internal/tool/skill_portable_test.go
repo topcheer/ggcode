@@ -2,131 +2,11 @@ package tool
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
-	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"github.com/topcheer/ggcode/internal/commands"
 )
-
-func createTestSkillDir(t *testing.T, parent, name string) string {
-	t.Helper()
-	dir := filepath.Join(parent, name)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	skillContent := "---\nname: " + name + "\ndescription: test skill\nversion: 1.0.0\n---\n# " + name + "\nThis is a test skill.\n"
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "helper.go"), []byte("package helper\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
-func TestExportSkill_DirectoryBased(t *testing.T) {
-	tmp := t.TempDir()
-	skillDir := createTestSkillDir(t, tmp, "my-skill")
-	outPath := filepath.Join(tmp, "my-skill.ggskill")
-
-	cmd := &commands.Command{
-		Name:    "my-skill",
-		Path:    filepath.Join(skillDir, "SKILL.md"),
-		Version: "1.0.0",
-	}
-
-	manifest, path, err := exportSkill(cmd, outPath)
-	if err != nil {
-		t.Fatalf("exportSkill failed: %v", err)
-	}
-	if path != outPath {
-		t.Errorf("expected path %s, got %s", outPath, path)
-	}
-	if manifest.Name != "my-skill" {
-		t.Errorf("expected manifest name 'my-skill', got %q", manifest.Name)
-	}
-	if manifest.Version != "1.0.0" {
-		t.Errorf("expected version '1.0.0', got %q", manifest.Version)
-	}
-	if len(manifest.Files) < 2 {
-		t.Errorf("expected at least 2 files in manifest, got %d", len(manifest.Files))
-	}
-
-	if _, err := os.Stat(outPath); os.IsNotExist(err) {
-		t.Error("output file was not created")
-	}
-}
-
-func TestExportSkill_SingleFile(t *testing.T) {
-	tmp := t.TempDir()
-	skillPath := filepath.Join(tmp, "standalone.md")
-	content := "---\nname: standalone\ndescription: standalone skill\n---\n# standalone\nBody here.\n"
-	if err := os.WriteFile(skillPath, []byte(content), 0644); err != nil {
-		t.Fatal(err)
-	}
-	outPath := filepath.Join(tmp, "standalone.ggskill")
-
-	cmd := &commands.Command{
-		Name: "standalone",
-		Path: skillPath,
-	}
-	manifest, _, err := exportSkill(cmd, outPath)
-	if err != nil {
-		t.Fatalf("exportSkill failed: %v", err)
-	}
-	if manifest.Name != "standalone" {
-		t.Errorf("expected name 'standalone', got %q", manifest.Name)
-	}
-	if len(manifest.Files) != 1 {
-		t.Errorf("expected 1 file, got %d", len(manifest.Files))
-	}
-}
-
-func TestImportSkill_RoundTrip(t *testing.T) {
-	tmp := t.TempDir()
-	skillDir := createTestSkillDir(t, tmp, "exportable")
-	outPath := filepath.Join(tmp, "exportable.ggskill")
-
-	cmd := &commands.Command{
-		Name:    "exportable",
-		Path:    filepath.Join(skillDir, "SKILL.md"),
-		Version: "2.1.0",
-	}
-
-	manifest, _, err := exportSkill(cmd, outPath)
-	if err != nil {
-		t.Fatalf("exportSkill failed: %v", err)
-	}
-	if len(manifest.Files) < 2 {
-		t.Fatalf("expected at least 2 files, got %d", len(manifest.Files))
-	}
-
-	destDir := filepath.Join(tmp, "imported")
-	importedManifest, importedDir, err := importSkill(outPath, destDir)
-	if err != nil {
-		t.Fatalf("importSkill failed: %v", err)
-	}
-	if importedManifest.Name != "exportable" {
-		t.Errorf("expected imported name 'exportable', got %q", importedManifest.Name)
-	}
-	if importedManifest.Version != "2.1.0" {
-		t.Errorf("expected version '2.1.0', got %q", importedManifest.Version)
-	}
-
-	if _, err := os.Stat(filepath.Join(importedDir, "SKILL.md")); os.IsNotExist(err) {
-		t.Error("SKILL.md not found in imported skill directory")
-	}
-
-	if _, err := os.Stat(filepath.Join(importedDir, "helper.go")); os.IsNotExist(err) {
-		t.Error("helper.go not found in imported skill directory")
-	}
-}
 
 func TestImportSkill_PathTraversalBlocked(t *testing.T) {
 	tmp := t.TempDir()
@@ -223,45 +103,5 @@ func TestSkillDirFromPath(t *testing.T) {
 	got = skillDirFromPath("")
 	if got != "" {
 		t.Errorf("expected empty for empty input, got %q", got)
-	}
-}
-
-func TestImportSkill_GzipBombRejected(t *testing.T) {
-	var buf bytes.Buffer
-	gw := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gw)
-
-	manifest, _ := json.Marshal(&SkillManifest{Name: "bomb", Version: "1"})
-	hdr := &tar.Header{Name: "manifest.json", Mode: 0o644, Size: int64(len(manifest))}
-	if err := tw.WriteHeader(hdr); err != nil {
-		t.Fatal(err)
-	}
-	tw.Write(manifest)
-	chunk := make([]byte, 1024*1024)
-	for i := 0; i < 40; i++ {
-		hdr := &tar.Header{Name: fmt.Sprintf("blob%d.bin", i), Mode: 0o644, Size: int64(len(chunk))}
-		if err := tw.WriteHeader(hdr); err != nil {
-			t.Fatal(err)
-		}
-		tw.Write(chunk)
-	}
-	tw.Close()
-	gw.Close()
-
-	if len(buf.Bytes()) > 1024*1024 {
-		t.Fatalf("test setup: bomb should compress small, got %d bytes", len(buf.Bytes()))
-	}
-
-	_, _, err := importSkill("nosuch.ggskill", t.TempDir())
-	if err == nil {
-		t.Fatal("expected error for missing file (sanity)")
-	}
-
-	m, files, err := readBundle(bytes.NewReader(buf.Bytes()))
-	if err == nil {
-		t.Fatalf("expected gzip bomb rejection, got manifest=%v files=%d", m != nil, len(files))
-	}
-	if !strings.Contains(err.Error(), "total decompressed size") {
-		t.Fatalf("expected cumulative-cap error, got: %v", err)
 	}
 }

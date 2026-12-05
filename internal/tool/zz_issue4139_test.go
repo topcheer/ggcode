@@ -10,6 +10,30 @@ import (
 	"github.com/topcheer/ggcode/internal/subagent"
 )
 
+func TestIssue4139_RunningRunStillReturnsSnapshot(t *testing.T) {
+	mgr := subagent.NewManager(config.SubAgentConfig{MaxConcurrent: 2})
+	defer mgr.Shutdown()
+	id := mgr.Spawn("busy", "task", "", nil, context.Background())
+	mgr.UpdateProgress(id, "still working")
+
+	wa := WaitAgentTool{Manager: mgr}
+	input, _ := json.Marshal(map[string]interface{}{
+		"agent_id":     id,
+		"wait_seconds": 1,
+		"description":  "waiting for busy",
+	})
+	res, err := wa.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("wait_agent execute: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected error result: %s", res.Content)
+	}
+	if !strings.Contains(res.Content, "still working") {
+		t.Fatalf("running run must keep the progress-snapshot output; got: %.200s", res.Content)
+	}
+}
+
 func TestIssue4139_CompletedRunWithResidualProgressReturnsFullResult(t *testing.T) {
 	mgr := subagent.NewManager(config.SubAgentConfig{MaxConcurrent: 2})
 	defer mgr.Shutdown()
@@ -59,29 +83,5 @@ func TestIssue4139_CleanCompletedRunKeepsFullResult(t *testing.T) {
 	}
 	if !strings.Contains(res.Content, "-CLEAN-TAIL") {
 		t.Fatalf("clean-completion fast path must keep returning the full result; got %d chars", len(res.Content))
-	}
-}
-
-func TestIssue4139_RunningRunStillReturnsSnapshot(t *testing.T) {
-	mgr := subagent.NewManager(config.SubAgentConfig{MaxConcurrent: 2})
-	defer mgr.Shutdown()
-	id := mgr.Spawn("busy", "task", "", nil, context.Background())
-	mgr.UpdateProgress(id, "still working")
-
-	wa := WaitAgentTool{Manager: mgr}
-	input, _ := json.Marshal(map[string]interface{}{
-		"agent_id":     id,
-		"wait_seconds": 1,
-		"description":  "waiting for busy",
-	})
-	res, err := wa.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("wait_agent execute: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("unexpected error result: %s", res.Content)
-	}
-	if !strings.Contains(res.Content, "still working") {
-		t.Fatalf("running run must keep the progress-snapshot output; got: %.200s", res.Content)
 	}
 }

@@ -67,14 +67,6 @@ func (d *drainHelper) drain() []GatewayMessage {
 	return msgs
 }
 
-func (d *drainHelper) getAll() []GatewayMessage {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	out := make([]GatewayMessage, len(d.msgs))
-	copy(out, d.msgs)
-	return out
-}
-
 func TestBrokerNextMessageID(t *testing.T) {
 	b, _ := newBrokerForTest()
 	defer b.Stop()

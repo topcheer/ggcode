@@ -80,16 +80,6 @@ func TestEnterPlanMode_FromAutopilot(t *testing.T) {
 	}
 }
 
-func TestEnterPlanModeDescriptionMatchesReadOnlyPolicy(t *testing.T) {
-	tool := EnterPlanModeTool{}
-	desc := tool.Description()
-	for _, want := range []string{"read-only", "LSP", "git", "web", "writes and shell execution are denied"} {
-		if !contains(desc, want) {
-			t.Fatalf("enter_plan_mode description should mention %q, got %q", want, desc)
-		}
-	}
-}
-
 func TestExitPlanMode_RestoresPreviousMode(t *testing.T) {
 	switcher := &mockModeSwitcher{
 		currentMode:  permission.PlanMode,
@@ -201,6 +191,25 @@ func TestPlanModeRoundTrip_Supervised(t *testing.T) {
 	}
 }
 
+func TestExitPlanModeDescriptionDocumentsPreMortem(t *testing.T) {
+	desc := ExitPlanModeTool{}.Description()
+	for _, want := range []string{"Pre-Mortem", "failure", "irreversible", "rollback"} {
+		if !strings.Contains(desc, want) {
+			t.Fatalf("exit_plan_mode description should mention %q for the pre-mortem contract, got %q", want, desc)
+		}
+	}
+}
+
+func TestEnterPlanModeDescriptionMatchesReadOnlyPolicy(t *testing.T) {
+	tool := EnterPlanModeTool{}
+	desc := tool.Description()
+	for _, want := range []string{"read-only", "LSP", "git", "web", "writes and shell execution are denied"} {
+		if !contains(desc, want) {
+			t.Fatalf("enter_plan_mode description should mention %q, got %q", want, desc)
+		}
+	}
+}
+
 func TestExitPlanMode_Description(t *testing.T) {
 	tool := ExitPlanModeTool{}
 	desc := tool.Description()
@@ -223,13 +232,4 @@ func containsHelper(s, substr string) bool {
 		}
 	}
 	return false
-}
-
-func TestExitPlanModeDescriptionDocumentsPreMortem(t *testing.T) {
-	desc := ExitPlanModeTool{}.Description()
-	for _, want := range []string{"Pre-Mortem", "failure", "irreversible", "rollback"} {
-		if !strings.Contains(desc, want) {
-			t.Fatalf("exit_plan_mode description should mention %q for the pre-mortem contract, got %q", want, desc)
-		}
-	}
 }

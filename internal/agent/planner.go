@@ -142,48 +142,6 @@ func (p *planState) setIsComplex(complex bool, prompt string) {
 	p.userPrompt = prompt
 }
 
-func (p *planState) shouldSuggestPlan(iteration int) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !p.isComplex || p.suggested || p.todoCreated {
-		return false
-	}
-	return iteration >= planSuggestionIter
-}
-
-func (p *planState) markSuggested() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.suggested = true
-}
-
-func (p *planState) shouldRemindPlan(iteration int) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !p.isComplex || !p.suggested || p.reminded || p.todoCreated {
-		return false
-	}
-	return iteration >= planReminderIter
-}
-
-func (p *planState) markReminded() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.reminded = true
-}
-
-func planSuggestionText() string {
-	return "Planning hint: This request appears to involve multiple steps or files. " +
-		"Consider using `todo_write` to create a structured plan before diving into implementation. " +
-		"Break the work into 3-7 concrete sub-tasks, work through them systematically, " +
-		"and mark each as complete as you finish. This improves quality and prevents missed steps."
-}
-
-func planReminderText() string {
-	return "Planning reminder: You haven't created a todo list yet for this multi-step task. " +
-		"Use `todo_write` to outline your remaining steps so nothing is missed."
-}
-
 func (a *Agent) plannerAnalyze(content string) {
 	if a.planner == nil {
 		return
@@ -194,27 +152,6 @@ func (a *Agent) plannerAnalyze(content string) {
 	if isComplex {
 		debug.Log("planner", "complex request detected (score=%d, threshold=%d)", score, complexityThreshold)
 	}
-}
-
-func (a *Agent) maybeSuggestPlan(iteration int) string {
-	if a.planner == nil {
-		return ""
-	}
-	if a.planner.shouldSuggestPlan(iteration) {
-		a.planner.markSuggested()
-		text := planSuggestionText()
-		if len(text) > maxPlanSuggestionLen {
-			text = text[:maxPlanSuggestionLen]
-		}
-		debug.Log("planner", "injecting plan suggestion at iteration %d", iteration)
-		return text
-	}
-	if a.planner.shouldRemindPlan(iteration) {
-		a.planner.markReminded()
-		debug.Log("planner", "injecting plan reminder at iteration %d", iteration)
-		return planReminderText()
-	}
-	return ""
 }
 
 func (a *Agent) plannerMarkTodoCreated() {

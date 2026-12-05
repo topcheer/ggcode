@@ -67,52 +67,6 @@ func (s *reasoningRedundancyState) recordReasoning(text string, toolCalled bool)
 	}
 }
 
-func (s *reasoningRedundancyState) markUndelivered() {
-	if s.warnCount > 0 {
-		s.warnCount--
-	}
-	if s.totalFire > 0 {
-		s.totalFire--
-	}
-}
-
-func (s *reasoningRedundancyState) maybeWarn(iter, maxIter int) string {
-	if s.warnCount >= rrMaxWarnings {
-		return ""
-	}
-	if len(s.turns) < rrWindow {
-		return ""
-	}
-
-	window := s.turns[len(s.turns)-rrWindow:]
-
-	totalWords := 0
-	for _, t := range window {
-		totalWords += len(t.wordList)
-	}
-	if totalWords < rrMinTotalWords {
-		return ""
-	}
-
-	similarPairs := 0
-	for i := 0; i < len(window)-1; i++ {
-		if jaccardSimilarity(window[i].words, window[i+1].words) >= rrSimilarityTh {
-			similarPairs++
-		}
-	}
-
-	if similarPairs < rrWindow-1 {
-		return ""
-	}
-
-	s.warnCount++
-	s.totalFire++
-
-	remaining := maxIter - iter
-	return "[reasoning-redundancy] " + itoaRR(rrWindow) + " analysis-only turns with " +
-		itoaRR(int(rrSimilarityTh*100)) + "%+ overlap. Stop deliberating and act. (" + itoaRR(remaining) + " iters left)"
-}
-
 func tokenizeForRR(text string) []string {
 
 	est := len(text) / 6
@@ -136,26 +90,4 @@ func tokenizeForRR(text string) []string {
 		tokens = append(tokens, sb.String())
 	}
 	return tokens
-}
-
-func itoaRR(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
 }

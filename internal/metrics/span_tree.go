@@ -207,14 +207,6 @@ func eventStart(ev MetricEvent) time.Time {
 	return ev.Timestamp
 }
 
-func CountSpans(node SpanNode) int {
-	count := 1
-	for _, child := range node.Children {
-		count += CountSpans(child)
-	}
-	return count
-}
-
 func FlattenSpans(node SpanNode) []SpanNode {
 	result := []SpanNode{node}
 	for _, child := range node.Children {

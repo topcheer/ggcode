@@ -15,6 +15,8 @@ const (
 	NetworkExfiltrate
 )
 
+// String is a fmt.Stringer method - invoked through interface dispatch by
+// fmt, invisible to deadcode.
 func (r NetworkRisk) String() string {
 	switch r {
 	case NetworkNone:
@@ -104,19 +106,8 @@ func checkNetworkPatterns(cmd string) NetworkCheck {
 	return NetworkCheck{Risk: NetworkNone}
 }
 
-func IsNetworkCommand(command string) bool {
-	return CheckNetwork(command).Risk != NetworkNone
-}
-
 func IsNetworkExfiltrate(command string) bool {
 	return CheckNetwork(command).Risk == NetworkExfiltrate
-}
-
-func (c NetworkCheck) Suggestion() string {
-	if c.Risk == NetworkNone {
-		return ""
-	}
-	return c.Reason
 }
 
 func scpRsyncDirection(cmd string) (NetworkCheck, bool) {

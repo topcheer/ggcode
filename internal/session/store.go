@@ -214,6 +214,7 @@ func topLevelStringField(line []byte, name string) (int, int) {
 		c := line[i]
 		switch c {
 		case '"':
+
 			// Scan the full string token [i, j] (closing quote at j).
 			j := i + 1
 			for j < n {
@@ -2868,31 +2869,6 @@ func (s *JSONLStore) backfillIDs(sessionID string, updates map[string]provider.M
 		return
 	}
 	debug.Log("session", "backfillIDsAsync: backfilled IDs in session %s", sessionID)
-}
-
-func firstMessageHasTimestamp(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
-		if !strings.Contains(line, `"message"`) {
-			continue
-		}
-		var rec jsonlRecord
-		if json.Unmarshal([]byte(line), &rec) != nil {
-			continue
-		}
-		if rec.Type == "message" {
-			return !rec.Timestamp.IsZero()
-		}
-	}
-	return false
 }
 
 func (s *JSONLStore) backfillTimestamps(sessionID string) {

@@ -6,27 +6,6 @@ import (
 	"testing"
 )
 
-func TestIssue556BindBeforeStartStillAllowed(t *testing.T) {
-	m := NewManager()
-
-	store := NewMemoryBindingStore()
-	if err := m.SetBindingStore(store); err != nil {
-		t.Fatalf("SetBindingStore: %v", err)
-	}
-
-	if err := m.BindAdapterToWorkspace("ghost-adapter", "/tmp/ws-556"); err != nil {
-		t.Fatalf("bind-before-start flow broken: %v", err)
-	}
-
-	bindings, err := store.ListByWorkspace(normalizeWorkspace("/tmp/ws-556"))
-	if err != nil {
-		t.Fatalf("ListByWorkspace: %v", err)
-	}
-	if len(bindings) != 1 || bindings[0].Adapter != "ghost-adapter" {
-		t.Fatalf("binding not persisted: %+v", bindings)
-	}
-}
-
 func TestIssue556BindAdapterContractNote(t *testing.T) {
 	src := readFileString556(t, "runtime_bindings.go")
 	for _, marker := range []string{

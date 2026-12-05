@@ -374,20 +374,6 @@ func TestStripLineNumberPrefix_NoFalsePositive(t *testing.T) {
 	}
 }
 
-func TestFindMatchLineNumbers(t *testing.T) {
-	content := "dup\nA\ndup\nB\ndup\n"
-	lines := findMatchLineNumbers(content, "dup")
-	want := []int{1, 3, 5}
-	if len(lines) != len(want) {
-		t.Fatalf("got %v, want %v", lines, want)
-	}
-	for i, n := range want {
-		if lines[i] != n {
-			t.Errorf("line[%d]=%d, want %d", i, lines[i], n)
-		}
-	}
-}
-
 func TestResolveOldText_FuzzyLineMatch(t *testing.T) {
 
 	content := "    fn main() {\n    \tprintln!(\"hello\");\n    }\n"
@@ -445,5 +431,19 @@ func TestLenientRecount_CRLFConverted(t *testing.T) {
 	n, _ := LenientRecount(content, "fn a() {}\n", "crlf-converted")
 	if n != 2 {
 		t.Fatalf("crlf-converted recount must convert the LF probe to CRLF; got %d", n)
+	}
+}
+
+func TestFindMatchLineNumbers(t *testing.T) {
+	content := "dup\nA\ndup\nB\ndup\n"
+	lines := findMatchLineNumbers(content, "dup")
+	want := []int{1, 3, 5}
+	if len(lines) != len(want) {
+		t.Fatalf("got %v, want %v", lines, want)
+	}
+	for i, n := range want {
+		if lines[i] != n {
+			t.Errorf("line[%d]=%d, want %d", i, lines[i], n)
+		}
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/subagent"
-	"github.com/topcheer/ggcode/internal/tunnel"
 	"github.com/topcheer/ggcode/internal/util"
 )
 
@@ -124,73 +123,6 @@ func TestTruncateString_Model(t *testing.T) {
 	}
 }
 
-func TestPolicyMode(t *testing.T) {
-
-	if got := policyMode(nil); got != permission.SupervisedMode {
-		t.Errorf("policyMode(nil) = %v, want SupervisedMode", got)
-	}
-
-	policy := permission.NewConfigPolicyWithMode(nil, []string{"."}, permission.AutoMode)
-	if got := policyMode(policy); got != permission.AutoMode {
-		t.Errorf("policyMode(auto) = %v, want AutoMode", got)
-	}
-
-	policy2 := permission.NewConfigPolicyWithMode(nil, []string{"."}, permission.SupervisedMode)
-	if got := policyMode(policy2); got != permission.SupervisedMode {
-		t.Errorf("policyMode(supervised) = %v, want SupervisedMode", got)
-	}
-
-	policy3 := permission.NewConfigPolicyWithMode(nil, []string{"."}, permission.AutopilotMode)
-	if got := policyMode(policy3); got != permission.AutopilotMode {
-		t.Errorf("policyMode(autopilot) = %v, want AutopilotMode", got)
-	}
-}
-
-func TestDefaultApprovalOptionsFor(t *testing.T) {
-	en := defaultApprovalOptionsFor(LangEnglish)
-	if len(en) != 3 {
-		t.Fatalf("expected 3 English approval options, got %d", len(en))
-	}
-
-	if en[0].decision != permission.Allow {
-		t.Errorf("expected first option Allow, got %v", en[0].decision)
-	}
-
-	if en[0].shortcut != "y" || en[2].shortcut != "n" {
-		t.Errorf("expected shortcuts y/a/n, got %s/%s/%s", en[0].shortcut, en[1].shortcut, en[2].shortcut)
-	}
-
-	zh := defaultApprovalOptionsFor(LangZhCN)
-	if len(zh) != 3 {
-		t.Fatalf("expected 3 Chinese approval options, got %d", len(zh))
-	}
-
-	if zh[0].label == en[0].label {
-		t.Error("expected Chinese labels to differ from English")
-	}
-}
-
-func TestDiffConfirmOptionsFor(t *testing.T) {
-	en := diffConfirmOptionsFor(LangEnglish)
-	if len(en) != 2 {
-		t.Fatalf("expected 2 English diff options, got %d", len(en))
-	}
-	if en[0].decision != permission.Allow {
-		t.Errorf("expected first option Allow, got %v", en[0].decision)
-	}
-	if en[1].decision != permission.Deny {
-		t.Errorf("expected second option Deny, got %v", en[1].decision)
-	}
-
-	zh := diffConfirmOptionsFor(LangZhCN)
-	if len(zh) != 2 {
-		t.Fatalf("expected 2 Chinese diff options, got %d", len(zh))
-	}
-	if zh[0].label == en[0].label {
-		t.Error("expected Chinese diff labels to differ from English")
-	}
-}
-
 func TestVendorNames_NilConfig(t *testing.T) {
 	m := NewModel(nil, nil)
 	if got := m.vendorNames(); got != "" {
@@ -246,33 +178,124 @@ func TestAsciiLogo(t *testing.T) {
 	}
 }
 
-func TestEnqueueAndConsumePendingSubmission(t *testing.T) {
-	m := newTestModel()
+func TestPendingImages_AppendAndCount(t *testing.T) {
+	m := NewModel(nil, nil)
+	if m.pendingImageCount() != 0 {
+		t.Fatalf("expected 0 images, got %d", m.pendingImageCount())
+	}
+	m.pendingImages = append(m.pendingImages, imageAttachedMsg{filename: "a.png"})
+	m.pendingImages = append(m.pendingImages, imageAttachedMsg{filename: "b.png"})
+	if m.pendingImageCount() != 2 {
+		t.Fatalf("expected 2 images, got %d", m.pendingImageCount())
+	}
+}
 
-	if m.pendingSubmissionCount() != 0 {
-		t.Fatal("expected 0 pending submissions initially")
+func TestPendingImages_PopLast(t *testing.T) {
+	m := NewModel(nil, nil)
+	m.pendingImages = append(m.pendingImages, imageAttachedMsg{filename: "a.png"})
+	m.pendingImages = append(m.pendingImages, imageAttachedMsg{filename: "b.png"})
+	img, ok := m.popPendingImage()
+	if !ok || img.filename != "b.png" {
+		t.Fatalf("expected b.png, got %v %v", img, ok)
+	}
+	if m.pendingImageCount() != 1 {
+		t.Fatalf("expected 1 remaining, got %d", m.pendingImageCount())
+	}
+}
+
+func TestPendingImages_Clear(t *testing.T) {
+	m := NewModel(nil, nil)
+	m.pendingImages = append(m.pendingImages, imageAttachedMsg{filename: "a.png"})
+	m.clearPendingImages()
+	if m.pendingImageCount() != 0 {
+		t.Fatalf("expected 0 after clear, got %d", m.pendingImageCount())
+	}
+}
+
+func TestPendingQueueConsumeDetailedKeepsHiddenEntriesSeparate(t *testing.T) {
+	var q pendingQueue
+	q.enqueue("visible one")
+	q.enqueueHidden("hidden cron", nil)
+	q.enqueue("visible two")
+
+	text, hidden, override, _, _ := q.consumeDetailed()
+	if text != "visible one" || hidden || override != nil {
+		t.Fatalf("unexpected first consume: text=%q hidden=%v override=%+v", text, hidden, override)
+	}
+	text, hidden, override, _, _ = q.consumeDetailed()
+	if text != "hidden cron" || !hidden || override != nil {
+		t.Fatalf("unexpected second consume: text=%q hidden=%v override=%+v", text, hidden, override)
+	}
+	text, hidden, override, _, _ = q.consumeDetailed()
+	if text != "visible two" || hidden || override != nil {
+		t.Fatalf("unexpected third consume: text=%q hidden=%v override=%+v", text, hidden, override)
+	}
+}
+
+func TestSessionMutexLazyInit(t *testing.T) {
+	m := Model{}
+	mu := m.sessionMutex()
+	if mu == nil {
+		t.Fatal("expected non-nil mutex after lazy init")
+	}
+	if m.sessionMutex() != mu {
+		t.Fatal("expected same mutex instance")
+	}
+}
+
+// The turn now also closes with a finished-at stamp; the queued cron
+// system message must still be there next to it.
+
+func TestPendingQueuePreservesImagesThroughConsume(t *testing.T) {
+	var q pendingQueue
+	imgs := []imageAttachedMsg{{placeholder: "[img1]", filename: "test.png"}}
+
+	q.enqueueWithImages("hello with image", imgs)
+	if q.count() != 1 {
+		t.Fatalf("expected 1 pending, got %d", q.count())
 	}
 
-	count := m.pending.enqueue("first message")
-	if count != 1 {
-		t.Fatalf("expected count 1, got %d", count)
-	}
-	m.pending.enqueue("second message")
-	if m.pendingSubmissionCount() != 2 {
-		t.Fatalf("expected count 2, got %d", m.pendingSubmissionCount())
-	}
-
-	snap := m.pendingSubmissionSnapshot()
-	if len(snap) != 2 || snap[0] != "first message" || snap[1] != "second message" {
-		t.Fatalf("unexpected snapshot: %v", snap)
+	if len(q.items) != 1 || len(q.items[0].Images) != 1 {
+		t.Fatalf("expected images stored in q.items[0], got items=%d imgs=%d",
+			len(q.items), func() int {
+				if len(q.items) > 0 {
+					return len(q.items[0].Images)
+				}
+				return -1
+			}())
 	}
 
-	joined := m.consumePendingSubmission()
-	if joined != "first message\n\nsecond message" {
-		t.Fatalf("unexpected joined result: %q", joined)
+	text, hidden, override, consumedImgs, _ := q.consumeDetailed()
+	if text != "hello with image" {
+		t.Fatalf("unexpected text: %q", text)
 	}
-	if m.pendingSubmissionCount() != 0 {
-		t.Fatalf("expected 0 after consume, got %d", m.pendingSubmissionCount())
+	if hidden || override != nil {
+		t.Fatalf("unexpected hidden/override: hidden=%v override=%v", hidden, override)
+	}
+	if len(consumedImgs) != 1 || consumedImgs[0].filename != "test.png" {
+		t.Fatalf("expected 1 image 'test.png', got %d images", len(consumedImgs))
+	}
+}
+
+func TestPolicyMode(t *testing.T) {
+
+	if got := policyMode(nil); got != permission.SupervisedMode {
+		t.Errorf("policyMode(nil) = %v, want SupervisedMode", got)
+	}
+
+	policy := permission.NewConfigPolicyWithMode(nil, []string{"."}, permission.AutoMode)
+	if got := policyMode(policy); got != permission.AutoMode {
+		t.Errorf("policyMode(auto) = %v, want AutoMode", got)
+	}
+
+	policy2 := permission.NewConfigPolicyWithMode(nil, []string{"."}, permission.SupervisedMode)
+	if got := policyMode(policy2); got != permission.SupervisedMode {
+		t.Errorf("policyMode(supervised) = %v, want SupervisedMode", got)
+	}
+
+	policy3 := permission.NewConfigPolicyWithMode(nil, []string{"."}, permission.AutopilotMode)
+	if got := policyMode(policy3); got != permission.AutopilotMode {
+		t.Errorf("policyMode(autopilot) = %v, want AutopilotMode", got)
 	}
 }
 
@@ -283,13 +306,6 @@ func TestClearPendingSubmissions(t *testing.T) {
 	m.clearPendingSubmissions()
 	if m.pendingSubmissionCount() != 0 {
 		t.Fatalf("expected 0 after clear, got %d", m.pendingSubmissionCount())
-	}
-}
-
-func TestPendingSubmissionSnapshot_Empty(t *testing.T) {
-	m := newTestModel()
-	if snap := m.pendingSubmissionSnapshot(); snap != nil {
-		t.Fatalf("expected nil for empty, got %v", snap)
 	}
 }
 
@@ -326,40 +342,6 @@ func TestRestorePendingInput_EmptyNoop(t *testing.T) {
 	m.restorePendingInput()
 	if m.input.Value() != "existing" {
 		t.Fatalf("expected unchanged input, got %q", m.input.Value())
-	}
-}
-
-func TestPendingImages_AppendAndCount(t *testing.T) {
-	m := NewModel(nil, nil)
-	if m.pendingImageCount() != 0 {
-		t.Fatalf("expected 0 images, got %d", m.pendingImageCount())
-	}
-	m.pendingImages = append(m.pendingImages, imageAttachedMsg{filename: "a.png"})
-	m.pendingImages = append(m.pendingImages, imageAttachedMsg{filename: "b.png"})
-	if m.pendingImageCount() != 2 {
-		t.Fatalf("expected 2 images, got %d", m.pendingImageCount())
-	}
-}
-
-func TestPendingImages_PopLast(t *testing.T) {
-	m := NewModel(nil, nil)
-	m.pendingImages = append(m.pendingImages, imageAttachedMsg{filename: "a.png"})
-	m.pendingImages = append(m.pendingImages, imageAttachedMsg{filename: "b.png"})
-	img, ok := m.popPendingImage()
-	if !ok || img.filename != "b.png" {
-		t.Fatalf("expected b.png, got %v %v", img, ok)
-	}
-	if m.pendingImageCount() != 1 {
-		t.Fatalf("expected 1 remaining, got %d", m.pendingImageCount())
-	}
-}
-
-func TestPendingImages_Clear(t *testing.T) {
-	m := NewModel(nil, nil)
-	m.pendingImages = append(m.pendingImages, imageAttachedMsg{filename: "a.png"})
-	m.clearPendingImages()
-	if m.pendingImageCount() != 0 {
-		t.Fatalf("expected 0 after clear, got %d", m.pendingImageCount())
 	}
 }
 
@@ -508,65 +490,6 @@ func TestCloseActivePanel_SkillsPanel(t *testing.T) {
 	}
 }
 
-func TestDrainPendingInterrupt_Empty(t *testing.T) {
-	m := newTestModel()
-	got := m.drainPendingInterrupt(42)
-	if len(got) != 0 {
-		t.Fatalf("expected empty string, got %+v", got)
-	}
-}
-
-func TestDrainPendingInterrupt_WithPending(t *testing.T) {
-	m := newTestModel()
-	m.pending.enqueue("user interrupt text")
-	got := m.drainPendingInterrupt(1)
-
-	if len(got) != 1 || got[0].Type != "text" || got[0].Text != "user interrupt text" {
-		t.Fatalf("expected one text block, got %+v", got)
-	}
-	if m.pendingSubmissionCount() != 0 {
-		t.Fatalf("expected pending cleared, got %d", m.pendingSubmissionCount())
-	}
-}
-
-func TestDrainPendingInterrupt_HiddenPendingStaysHidden(t *testing.T) {
-	m := newTunnelRecordingModel(t)
-	m.pending.enqueueHidden("scheduled hidden prompt", nil)
-
-	got := m.drainPendingInterrupt(1)
-	if len(got) != 1 || got[0].Text != "scheduled hidden prompt" {
-		t.Fatalf("expected hidden prompt, got %+v", got)
-	}
-	if len(m.session.Messages) != 0 {
-		t.Fatalf("expected hidden interrupt to skip session user message, got %d messages", len(m.session.Messages))
-	}
-	for _, ev := range m.session.TunnelEvents {
-		if ev.Type == tunnel.EventUserMessage {
-			t.Fatalf("expected hidden interrupt to skip tunnel user_message, got %+v", ev)
-		}
-	}
-}
-
-func TestPendingQueueConsumeDetailedKeepsHiddenEntriesSeparate(t *testing.T) {
-	var q pendingQueue
-	q.enqueue("visible one")
-	q.enqueueHidden("hidden cron", nil)
-	q.enqueue("visible two")
-
-	text, hidden, override, _, _ := q.consumeDetailed()
-	if text != "visible one" || hidden || override != nil {
-		t.Fatalf("unexpected first consume: text=%q hidden=%v override=%+v", text, hidden, override)
-	}
-	text, hidden, override, _, _ = q.consumeDetailed()
-	if text != "hidden cron" || !hidden || override != nil {
-		t.Fatalf("unexpected second consume: text=%q hidden=%v override=%+v", text, hidden, override)
-	}
-	text, hidden, override, _, _ = q.consumeDetailed()
-	if text != "visible two" || hidden || override != nil {
-		t.Fatalf("unexpected third consume: text=%q hidden=%v override=%+v", text, hidden, override)
-	}
-}
-
 func TestPendingQueueIsPointerShared(t *testing.T) {
 	m := newTestModel()
 	q := m.pending
@@ -582,41 +505,6 @@ func TestPendingQueueIsPointerShared(t *testing.T) {
 	m2.pending.enqueue("hello")
 	if q.count() != 1 || q.items[0].Text != "hello" {
 		t.Fatal("expected enqueue on copy to be visible on original")
-	}
-}
-
-func TestSessionMutexLazyInit(t *testing.T) {
-	m := Model{}
-	mu := m.sessionMutex()
-	if mu == nil {
-		t.Fatal("expected non-nil mutex after lazy init")
-	}
-	if m.sessionMutex() != mu {
-		t.Fatal("expected same mutex instance")
-	}
-}
-
-func TestCronPromptIdleSubmitsImmediately(t *testing.T) {
-	m := newTestModel()
-	m.loading = false
-
-	msg := cronPromptMsg{Prompt: "check progress"}
-	next, cmd := m.Update(msg)
-	m2 := next.(Model)
-
-	if cmd == nil {
-		t.Fatal("expected non-nil cmd when cron fires while agent is idle — prompt should be submitted immediately")
-	}
-
-	if m2.chatList == nil || m2.chatList.Len() == 0 {
-		t.Fatal("expected cron.firing system message in chatList")
-	}
-
-	if !m2.loading {
-		t.Error("expected loading=true after cron prompt submission")
-	}
-	if len(m2.history) != 0 {
-		t.Fatalf("expected hidden cron prompt to stay out of input history, got %#v", m2.history)
 	}
 }
 
@@ -663,8 +551,7 @@ func TestCronPromptBusyStaysHiddenWhenQueuedRunStarts(t *testing.T) {
 	if m3.chatList == nil || m3.chatList.Len() == 0 {
 		t.Fatalf("expected chat output after agentDone, got %d items", m3.chatList.Len())
 	}
-	// The turn now also closes with a finished-at stamp; the queued cron
-	// system message must still be there next to it.
+
 	foundCron := false
 	for i := 0; i < m3.chatList.Len(); i++ {
 		if sys, ok := m3.chatList.ItemAt(i).(*chat.SystemItem); ok && !strings.HasPrefix(sys.Text(), "Finished at ") {
@@ -767,33 +654,92 @@ func TestCancelActiveRun_CancelsSubAgents(t *testing.T) {
 	}
 }
 
-func TestPendingQueuePreservesImagesThroughConsume(t *testing.T) {
-	var q pendingQueue
-	imgs := []imageAttachedMsg{{placeholder: "[img1]", filename: "test.png"}}
-
-	q.enqueueWithImages("hello with image", imgs)
-	if q.count() != 1 {
-		t.Fatalf("expected 1 pending, got %d", q.count())
+func TestDefaultApprovalOptionsFor(t *testing.T) {
+	en := defaultApprovalOptionsFor(LangEnglish)
+	if len(en) != 3 {
+		t.Fatalf("expected 3 English approval options, got %d", len(en))
 	}
 
-	if len(q.items) != 1 || len(q.items[0].Images) != 1 {
-		t.Fatalf("expected images stored in q.items[0], got items=%d imgs=%d",
-			len(q.items), func() int {
-				if len(q.items) > 0 {
-					return len(q.items[0].Images)
-				}
-				return -1
-			}())
+	if en[0].decision != permission.Allow {
+		t.Errorf("expected first option Allow, got %v", en[0].decision)
 	}
 
-	text, hidden, override, consumedImgs, _ := q.consumeDetailed()
-	if text != "hello with image" {
-		t.Fatalf("unexpected text: %q", text)
+	if en[0].shortcut != "y" || en[2].shortcut != "n" {
+		t.Errorf("expected shortcuts y/a/n, got %s/%s/%s", en[0].shortcut, en[1].shortcut, en[2].shortcut)
 	}
-	if hidden || override != nil {
-		t.Fatalf("unexpected hidden/override: hidden=%v override=%v", hidden, override)
+
+	zh := defaultApprovalOptionsFor(LangZhCN)
+	if len(zh) != 3 {
+		t.Fatalf("expected 3 Chinese approval options, got %d", len(zh))
 	}
-	if len(consumedImgs) != 1 || consumedImgs[0].filename != "test.png" {
-		t.Fatalf("expected 1 image 'test.png', got %d images", len(consumedImgs))
+
+	if zh[0].label == en[0].label {
+		t.Error("expected Chinese labels to differ from English")
+	}
+}
+
+func TestDiffConfirmOptionsFor(t *testing.T) {
+	en := diffConfirmOptionsFor(LangEnglish)
+	if len(en) != 2 {
+		t.Fatalf("expected 2 English diff options, got %d", len(en))
+	}
+	if en[0].decision != permission.Allow {
+		t.Errorf("expected first option Allow, got %v", en[0].decision)
+	}
+	if en[1].decision != permission.Deny {
+		t.Errorf("expected second option Deny, got %v", en[1].decision)
+	}
+
+	zh := diffConfirmOptionsFor(LangZhCN)
+	if len(zh) != 2 {
+		t.Fatalf("expected 2 Chinese diff options, got %d", len(zh))
+	}
+	if zh[0].label == en[0].label {
+		t.Error("expected Chinese diff labels to differ from English")
+	}
+}
+
+func TestDrainPendingInterrupt_Empty(t *testing.T) {
+	m := newTestModel()
+	got := m.drainPendingInterrupt(42)
+	if len(got) != 0 {
+		t.Fatalf("expected empty string, got %+v", got)
+	}
+}
+
+func TestDrainPendingInterrupt_WithPending(t *testing.T) {
+	m := newTestModel()
+	m.pending.enqueue("user interrupt text")
+	got := m.drainPendingInterrupt(1)
+
+	if len(got) != 1 || got[0].Type != "text" || got[0].Text != "user interrupt text" {
+		t.Fatalf("expected one text block, got %+v", got)
+	}
+	if m.pendingSubmissionCount() != 0 {
+		t.Fatalf("expected pending cleared, got %d", m.pendingSubmissionCount())
+	}
+}
+
+func TestCronPromptIdleSubmitsImmediately(t *testing.T) {
+	m := newTestModel()
+	m.loading = false
+
+	msg := cronPromptMsg{Prompt: "check progress"}
+	next, cmd := m.Update(msg)
+	m2 := next.(Model)
+
+	if cmd == nil {
+		t.Fatal("expected non-nil cmd when cron fires while agent is idle — prompt should be submitted immediately")
+	}
+
+	if m2.chatList == nil || m2.chatList.Len() == 0 {
+		t.Fatal("expected cron.firing system message in chatList")
+	}
+
+	if !m2.loading {
+		t.Error("expected loading=true after cron prompt submission")
+	}
+	if len(m2.history) != 0 {
+		t.Fatalf("expected hidden cron prompt to stay out of input history, got %#v", m2.history)
 	}
 }

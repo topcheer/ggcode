@@ -9,58 +9,6 @@ import (
 	"testing"
 )
 
-func TestScaffoldProject_Go(t *testing.T) {
-	dir := t.TempDir()
-	tool := ScaffoldProject{WorkingDir: dir}
-
-	input := scaffoldMustMarshal(t, map[string]interface{}{
-		"language":     "go",
-		"project_name": "my-app",
-		"output_dir":   dir,
-		"options": map[string]interface{}{
-			"module_path": "github.com/test/my-app",
-			"ci":          true,
-		},
-	})
-
-	res, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("Execute error: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("tool returned error: %s", res.Content)
-	}
-
-	var out scaffoldResult
-	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
-		t.Fatalf("unmarshal result: %v", err)
-	}
-
-	if out.Created == 0 {
-		t.Error("expected at least 1 file created")
-	}
-
-	mustExist := []string{
-		"go.mod",
-		"cmd/my-app/main.go",
-		"cmd/my-app/main_test.go",
-		"Makefile",
-		".gitignore",
-		"README.md",
-		".github/workflows/ci.yml",
-	}
-	for _, f := range mustExist {
-		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
-			t.Errorf("expected file %s to exist: %v", f, err)
-		}
-	}
-
-	modData, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
-	if !scaffoldContains(string(modData), "github.com/test/my-app") {
-		t.Errorf("go.mod should contain module path")
-	}
-}
-
 func TestScaffoldProject_TypeScript(t *testing.T) {
 	dir := t.TempDir()
 	tool := ScaffoldProject{WorkingDir: dir}
@@ -271,6 +219,58 @@ func scaffoldMustMarshal(t *testing.T, v interface{}) json.RawMessage {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestScaffoldProject_Go(t *testing.T) {
+	dir := t.TempDir()
+	tool := ScaffoldProject{WorkingDir: dir}
+
+	input := scaffoldMustMarshal(t, map[string]interface{}{
+		"language":     "go",
+		"project_name": "my-app",
+		"output_dir":   dir,
+		"options": map[string]interface{}{
+			"module_path": "github.com/test/my-app",
+			"ci":          true,
+		},
+	})
+
+	res, err := tool.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("Execute error: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("tool returned error: %s", res.Content)
+	}
+
+	var out scaffoldResult
+	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
+		t.Fatalf("unmarshal result: %v", err)
+	}
+
+	if out.Created == 0 {
+		t.Error("expected at least 1 file created")
+	}
+
+	mustExist := []string{
+		"go.mod",
+		"cmd/my-app/main.go",
+		"cmd/my-app/main_test.go",
+		"Makefile",
+		".gitignore",
+		"README.md",
+		".github/workflows/ci.yml",
+	}
+	for _, f := range mustExist {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("expected file %s to exist: %v", f, err)
+		}
+	}
+
+	modData, _ := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if !scaffoldContains(string(modData), "github.com/test/my-app") {
+		t.Errorf("go.mod should contain module path")
+	}
 }
 
 func scaffoldContains(s, sub string) bool {

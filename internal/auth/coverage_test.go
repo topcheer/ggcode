@@ -7,20 +7,6 @@ import (
 	"github.com/topcheer/ggcode/internal/util"
 )
 
-func TestDefaultTokenCacheDir(t *testing.T) {
-	dir := DefaultTokenCacheDir()
-	if dir == "" {
-		t.Error("expected non-empty cache dir")
-	}
-}
-
-func TestDefaultPath(t *testing.T) {
-	path := DefaultPath()
-	if path == "" {
-		t.Error("expected non-empty default path")
-	}
-}
-
 func TestDefaultStore(t *testing.T) {
 	store := DefaultStore()
 	if store == nil {
@@ -117,92 +103,6 @@ func TestGenerateState(t *testing.T) {
 	}
 	if s1 == s2 {
 		t.Error("expected different states")
-	}
-}
-
-func TestTokenCacheSaveAndLoad(t *testing.T) {
-	cache := NewTokenCache(t.TempDir())
-
-	token := &PKCEToken{
-		AccessToken: "access-123",
-		TokenType:   "Bearer",
-	}
-
-	if err := cache.Save("test-provider", token, "test-client"); err != nil {
-		t.Fatalf("Save error: %v", err)
-	}
-
-	loaded := cache.Load("test-provider")
-	if loaded == nil {
-		t.Fatal("expected non-nil loaded token")
-	}
-	if loaded.AccessToken != "access-123" {
-		t.Errorf("expected 'access-123', got %q", loaded.AccessToken)
-	}
-}
-
-func TestTokenCacheLoadNonexistent(t *testing.T) {
-	cache := NewTokenCache(t.TempDir())
-	loaded := cache.Load("nonexistent")
-	if loaded != nil {
-		t.Error("expected nil for nonexistent provider")
-	}
-}
-
-func TestTokenCacheLoadValid_Expired(t *testing.T) {
-	cache := NewTokenCache(t.TempDir())
-
-	token := &PKCEToken{
-		AccessToken: "expired-token",
-		TokenType:   "Bearer",
-		Expiry:      time.Now().Add(-time.Hour),
-	}
-
-	if err := cache.Save("test-exp", token, "client"); err != nil {
-		t.Fatalf("Save error: %v", err)
-	}
-
-	loaded := cache.LoadValid("test-exp")
-	if loaded != nil {
-		t.Error("expected nil for expired token")
-	}
-}
-
-func TestStoreSaveAndLoad(t *testing.T) {
-	path := t.TempDir() + "/copilot.json"
-	store := NewStore(path)
-
-	info := &Info{
-		ProviderID:  "test",
-		Type:        "copilot",
-		AccessToken: "test-token",
-		ExpiresAt:   time.Now().Add(time.Hour),
-	}
-
-	if err := store.Save(info); err != nil {
-		t.Fatalf("Save error: %v", err)
-	}
-
-	loaded, err := store.Load("test")
-	if err != nil {
-		t.Fatalf("Load error: %v", err)
-	}
-	if loaded.AccessToken != "test-token" {
-		t.Errorf("expected 'test-token', got %q", loaded.AccessToken)
-	}
-}
-
-func TestStoreDelete(t *testing.T) {
-	path := t.TempDir() + "/copilot.json"
-	store := NewStore(path)
-
-	info := &Info{ProviderID: "test", Type: "copilot", AccessToken: "to-delete"}
-	if err := store.Save(info); err != nil {
-		t.Fatalf("Save error: %v", err)
-	}
-
-	if err := store.Delete("test"); err != nil {
-		t.Logf("Delete error (acceptable): %v", err)
 	}
 }
 

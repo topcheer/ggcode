@@ -28,34 +28,6 @@ func TestIssue3049_C1_SubsetValuesAreNotContradictions(t *testing.T) {
 	}
 }
 
-func TestIssue3049_C2_IncludeOnlyMakefileNoFalseDrift(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte("include mobile/flutter/Makefile.mk\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	content := "Build with:\n\n```make\nmake build\n```\n\nand test:\n\n```make\nmake test\n```\n"
-	findings := ScanConventionDrift(content, dir)
-	for _, f := range findings {
-		if strings.Contains(f, "is referenced but not defined in Makefile") {
-			t.Fatalf("#3049-C2: include-only Makefile produced a false drift finding: %s", f)
-		}
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte("build:\n\tgo build ./...\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	findings = ScanConventionDrift(content, dir)
-	found := false
-	for _, f := range findings {
-		if strings.Contains(f, `"test" is referenced`) {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("a real missing target must still be reported when the Makefile defines targets")
-	}
-}
-
 func TestIssue3049_C3_ExactMatchCarriesOwnContent(t *testing.T) {
 	dir := t.TempDir()
 

@@ -30,12 +30,6 @@ func newUserSentimentState() *userSentimentState {
 	return &userSentimentState{}
 }
 
-func (s *userSentimentState) reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.consecutiveNegatives = 0
-}
-
 const (
 	negCatRejection   = "rejection"
 	negCatFrustration = "frustration"

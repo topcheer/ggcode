@@ -7,13 +7,11 @@ package agent
 // injector - user-configured, fires only on merge-shaped commands.
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
-	"github.com/topcheer/ggcode/internal/permission"
 )
 
 type mergeGateState struct {
@@ -100,59 +98,9 @@ func (s *mergeGateState) preflightFresh(pr int, ttl time.Duration) (bool, string
 	return true, snap.headSHA
 }
 
-// checkCommand returns the REQUIREMENT prompt for a protected lifecycle
-// command without a fresh PASS snapshot, or "" when no requirement
-// applies (non-protected command, gate disabled, cruise/bypass mode, or
-// a fresh snapshot). Reuses the B-side first-token/subcommand extraction
-// infra (extractCommandFromArgs + stripLeadingShellComment).
-func (s *mergeGateState) checkCommand(mode permission.PermissionMode, toolName, args string) string {
-	switch toolName {
-	case "run_command", "start_command":
-	default:
-		return ""
-	}
-	if mode.IsCruiseMode() {
-		// bypass/cruise: pass through, never prompt, never block
-		return ""
-	}
-	cmd := extractCommandFromArgs(json.RawMessage(args))
-	if cmd == "" {
-		return ""
-	}
-	cfg := s.mergeGateConfig()
-	if !cfg.EffectiveEnabled() {
-		return ""
-	}
-	pr, hit := config.MatchMergeGateCommand(cmd, cfg.EffectiveCommands())
-	if !hit {
-		return ""
-	}
-	if fresh, _ := s.preflightFresh(pr, cfg.EffectivePreflightTTL()); fresh {
-		return ""
-	}
-	return mergeGateRequirement(cmd, pr, cfg.EffectivePreflightTTL())
-}
-
-func mergeGateRequirement(cmd string, pr int, ttl time.Duration) string {
-	// #5401: selector-less/branch forms ("gh pr merge", "gh pr merge <branch>")
-	// gate with PR 0 - the agent must resolve the target PR first instead of
-	// preflighting PR number 0.
-	step1 := "1. Call the merge_preflight tool with {\"pr_number\":" + strconv.Itoa(pr) +
-		"} and confirm the result line is PREFLIGHT: PASS.\n"
-	if pr <= 0 {
-		step1 = "1. Identify the target PR (the command carries no explicit PR number - " +
-			"e.g. from the current branch), then call the merge_preflight tool with that " +
-			"{\"pr_number\":N} and confirm the result line is PREFLIGHT: PASS.\n"
-	}
-	return "[completion-gate] The command \"" + cmd + "\" is a gated lifecycle action " +
-		"(gates.merge). REQUIREMENT before executing it:\n" +
-		step1 +
-		"2. Pin the action to the head SHA preflight reports by adding " +
-		"--match-head-commit <head_sha>.\n" +
-		"A PASS snapshot for this PR stays valid for " + ttl.String() +
-		" (preflight_ttl); while it is fresh this gate does not re-trigger. " +
-		"This gate states requirements only; it does not block execution."
-}
+// #5401: selector-less/branch forms ("gh pr merge", "gh pr merge <branch>")
+// gate with PR 0 - the agent must resolve the target PR first instead of
+// preflighting PR number 0.
 
 // SetMergeGateConfigProvider wires a live gates.merge config reader into
 // the agent's completion gate (called by the runtime after startup and on

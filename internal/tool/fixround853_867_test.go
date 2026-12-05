@@ -106,23 +106,6 @@ func TestTaskIDLessNumeric(t *testing.T) {
 	}
 }
 
-func TestDetectCommentBlocksFileAdjacency(t *testing.T) {
-	file := &reviewDiffFile{
-		path: "main.go",
-		addedLines: []reviewDiffLine{
-			{1, "//	if err != nil {"},
-			{2, "//		return fmt.Errorf(\"bad\")"},
-
-			{4, "//	for i := 0; i < 10; i++ {"},
-			{5, "//		_ = i"},
-		},
-	}
-	findings := detectCommentBlocks(file)
-	if len(findings) != 0 {
-		t.Fatalf("scattered comments flagged as block: %d findings", len(findings))
-	}
-}
-
 func TestZeroErrorsWordBoundary(t *testing.T) {
 	zero := regexp.MustCompile(`\b0 errors`)
 	if zero.MatchString(strings.ToLower("found 10 errors in 2 files.")) {

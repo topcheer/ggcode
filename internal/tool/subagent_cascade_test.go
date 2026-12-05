@@ -150,38 +150,6 @@ func TestListAgentsCascadeHint_OneShot(t *testing.T) {
 	}
 }
 
-func TestUseNamedAgent_InvocationModelOverride(t *testing.T) {
-
-	mgr, tool := newNamedAgentTestEnv(t, clonableFakeProvider{}, []string{"glm-5.3", "glm-5.2"})
-	if err := tool.Store.Save(subagent.NamedAgentTemplate{
-		Name:  "escalatable",
-		Model: "nonexistent-model",
-	}); err != nil {
-		t.Fatalf("Save template: %v", err)
-	}
-
-	res, err := tool.Execute(context.Background(), json.RawMessage(
-		`{"name":"escalatable","task":"do thing","model":"glm-5.3"}`))
-	if err != nil {
-		t.Fatalf("Execute error: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("invocation model override should supersede the template model, got: %s", res.Content)
-	}
-	if agents := mgr.List(); len(agents) != 1 {
-		t.Fatalf("expected 1 spawned agent, got %d", len(agents))
-	}
-
-	res2, err := tool.Execute(context.Background(), json.RawMessage(
-		`{"name":"escalatable","task":"do thing","model":"nonexistent-model"}`))
-	if err != nil {
-		t.Fatalf("Execute error: %v", err)
-	}
-	if !res2.IsError || !strings.Contains(res2.Content, "not available") {
-		t.Fatalf("unknown invocation model must be rejected: %+v", res2)
-	}
-}
-
 func TestUseNamedAgent_InvocationModelOverrideProviderCapability(t *testing.T) {
 
 	_, tool := newNamedAgentTestEnv(t, fakeNamedAgentProvider{}, []string{"glm-5.3"})

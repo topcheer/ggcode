@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/topcheer/ggcode/internal/config"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/config"
 )
 
 type PairingKind string
@@ -72,35 +73,6 @@ func (s PairingChannelState) IsBlacklisted() bool {
 type PairingStateStore interface {
 	LoadAll() (map[string]PairingChannelState, error)
 	SaveAll(map[string]PairingChannelState) error
-}
-
-type MemoryPairingStore struct {
-	mu     sync.RWMutex
-	states map[string]PairingChannelState
-}
-
-func NewMemoryPairingStore() *MemoryPairingStore {
-	return &MemoryPairingStore{states: make(map[string]PairingChannelState)}
-}
-
-func (s *MemoryPairingStore) LoadAll() (map[string]PairingChannelState, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make(map[string]PairingChannelState, len(s.states))
-	for key, value := range s.states {
-		out[key] = value
-	}
-	return out, nil
-}
-
-func (s *MemoryPairingStore) SaveAll(states map[string]PairingChannelState) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.states = make(map[string]PairingChannelState, len(states))
-	for key, value := range states {
-		s.states[key] = value
-	}
-	return nil
 }
 
 type JSONFilePairingStore struct {

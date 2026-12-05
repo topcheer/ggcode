@@ -38,13 +38,6 @@ func TestFormatCommandJobSnapshot(t *testing.T) {
 	}
 }
 
-func TestSummarizeCommandProgress(t *testing.T) {
-	got := summarizeCommandProgress("some result text here")
-	if got == "" {
-		t.Error("expected non-empty summary")
-	}
-}
-
 func TestCommandGateIsDestructive(t *testing.T) {
 	g := NewCommandGate()
 
@@ -64,18 +57,18 @@ func TestCommandJobManager_Start_Empty(t *testing.T) {
 	}
 }
 
-func TestCommandJobManager_List_Empty(t *testing.T) {
-	m := NewCommandJobManager(t.TempDir())
-	list := m.List()
-	if len(list) != 0 {
-		t.Errorf("expected empty list, got %d", len(list))
-	}
-}
-
 func TestAskUserTool_HasHandler(t *testing.T) {
 	tool := &AskUserTool{}
 
 	if tool.HasHandler() {
 		t.Error("expected false with no handler")
+	}
+}
+
+func TestCommandJobManager_List_Empty(t *testing.T) {
+	m := NewCommandJobManager(t.TempDir())
+	list := m.List()
+	if len(list) != 0 {
+		t.Errorf("expected empty list, got %d", len(list))
 	}
 }

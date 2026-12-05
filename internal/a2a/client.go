@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,35 +46,6 @@ type Client struct {
 }
 
 type ClientOption func(*Client)
-
-func WithBearerToken(token string) ClientOption {
-	return func(c *Client) {
-		c.bearerToken = token
-		c.authMethod = "bearer"
-	}
-}
-
-func WithMTLS(tlsConfig *tls.Config) ClientOption {
-	return func(c *Client) {
-		transport := util.WrapTransport(&http.Transport{
-			TLSClientConfig:   tlsConfig,
-			ForceAttemptHTTP2: false,
-		})
-		transport.TLSClientConfig.InsecureSkipVerify = false
-		transport.ResponseHeaderTimeout = 15 * time.Minute
-		c.httpClient = &http.Client{
-			Transport:     transport,
-			CheckRedirect: c.checkRedirect,
-		}
-		c.authMethod = "mtls"
-	}
-}
-
-func WithTokenProvider(p TokenProvider) ClientOption {
-	return func(c *Client) {
-		c.tokenProvider = p
-	}
-}
 
 func WithActivateExtensions(uris []string) ClientOption {
 	return func(c *Client) {
@@ -813,10 +783,6 @@ func decodeSSECtx(ctx context.Context, r io.Reader, ch chan<- JSONRPCResponse) {
 	if dataBuf.Len() > 0 {
 		emitSSEData(ctx, ch, strings.TrimRight(dataBuf.String(), "\n"))
 	}
-}
-
-func decodeSSE(r io.Reader, ch chan<- JSONRPCResponse) {
-	decodeSSECtx(context.Background(), r, ch)
 }
 
 func schemeNames(schemes map[string]Security) []string {

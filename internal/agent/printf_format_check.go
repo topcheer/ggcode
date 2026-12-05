@@ -380,34 +380,6 @@ func usesExplicitIndex(format string) bool {
 	return strings.Contains(format, "%[")
 }
 
-func countFormatVerbs(format string) int {
-	count := 0
-	i := 0
-	for i < len(format) {
-		if format[i] != '%' {
-			i++
-			continue
-		}
-		i++
-		if i >= len(format) {
-			break
-		}
-
-		if format[i] == '%' {
-			i++
-			continue
-		}
-
-		if verb, _, ok := parseFormatDirective(format, i); ok {
-			count++
-			i = verb
-		} else {
-			i++
-		}
-	}
-	return count
-}
-
 func countFormatArgs(format string) int {
 	args := 0
 	i := 0

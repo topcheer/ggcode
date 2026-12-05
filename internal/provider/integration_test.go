@@ -723,10 +723,3 @@ func TestOpenAIStreamingCacheUsage(t *testing.T) {
 		t.Fatalf("expected second openai request to report cache hits, got cache_read=%d", usage2.CacheRead)
 	}
 }
-
-func TestOpenAIProviderName(t *testing.T) {
-	prov := NewOpenAIProvider("test-key", "gpt-4", 100)
-	if prov.Name() != "openai" {
-		t.Fatalf("Expected 'openai', got '%s'", prov.Name())
-	}
-}

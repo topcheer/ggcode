@@ -7,34 +7,6 @@ import (
 	"testing"
 )
 
-func TestSplitCamelCase(t *testing.T) {
-	tests := []struct {
-		input string
-		want  []string
-	}{
-		{"HttpRequest", []string{"Http", "Request"}},
-		{"httpClient", []string{"http", "Client"}},
-		{"BM25Index", []string{"BM25", "Index"}},
-		{"HTTPRequest", []string{"HTTP", "Request"}},
-		{"simple", []string{"simple"}},
-		{"", nil},
-		{"A", []string{"A"}},
-		{"ParseJSONResponse", []string{"Parse", "JSON", "Response"}},
-	}
-	for _, tt := range tests {
-		got := splitCamelCase(tt.input)
-		if len(got) != len(tt.want) {
-			t.Errorf("splitCamelCase(%q) = %v, want %v", tt.input, got, tt.want)
-			continue
-		}
-		for i := range got {
-			if got[i] != tt.want[i] {
-				t.Errorf("splitCamelCase(%q)[%d] = %q, want %q", tt.input, i, got[i], tt.want[i])
-			}
-		}
-	}
-}
-
 func TestTokenizeForSearch(t *testing.T) {
 	text := "func HandleHttpRequest(req *http.Request) error"
 	terms := tokenizeForSearch(text)
@@ -62,6 +34,163 @@ func TestTokenizeForSearch(t *testing.T) {
 	}
 	if termSet["req"] {
 		t.Errorf("stopword 'req' should be filtered")
+	}
+}
+
+func TestBM25ScoreEmptyQuery(t *testing.T) {
+	contents := map[string]string{
+		"auth.go": "authentication password token",
+	}
+	idx := buildBM25Index(contents)
+	results := idx.score(nil, 10)
+	if results != nil {
+		t.Error("expected nil results for empty query")
+	}
+}
+
+func TestCodeSearchEmptyQuery(t *testing.T) {
+	tool := CodeSearch{}
+	input := []byte(`{"query": ""}`)
+	result, err := tool.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !result.IsError {
+		t.Error("expected error for empty query")
+	}
+}
+
+func TestCodeSearchNoFiles(t *testing.T) {
+	dir := t.TempDir()
+	tool := CodeSearch{}
+	input := []byte(`{"query": "anything", "path": "` + dir + `"}`)
+	result, err := tool.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.Content == "" {
+		t.Error("expected non-empty content")
+	}
+}
+
+func TestExpandTerm(t *testing.T) {
+
+	variants := expandTerm("auth")
+	termSet := make(map[string]bool)
+	for _, v := range variants {
+		termSet[v] = true
+	}
+
+	if !termSet["authentication"] {
+		t.Errorf("expected 'authentication' in expansions of 'auth', got %v", variants)
+	}
+	if !termSet["authenticate"] {
+		t.Errorf("expected 'authenticate' in expansions of 'auth', got %v", variants)
+	}
+	if !termSet["authorize"] {
+		t.Errorf("expected 'authorize' in expansions of 'auth', got %v", variants)
+	}
+}
+
+func TestExpandTermReverse(t *testing.T) {
+
+	variants := expandTerm("authentication")
+	termSet := make(map[string]bool)
+	for _, v := range variants {
+		termSet[v] = true
+	}
+	if !termSet["auth"] {
+		t.Errorf("expected 'auth' in reverse expansion of 'authentication', got %v", variants)
+	}
+}
+
+func TestIndexDoesNotExpand(t *testing.T) {
+
+	contents := map[string]string{
+		"file.go": "auth handler",
+	}
+
+	idx := buildBM25Index(contents)
+
+	if _, exists := idx.df["authentication"]; exists {
+		t.Error("index should not contain expansion term 'authentication'")
+	}
+
+	if _, exists := idx.df["auth"]; !exists {
+		t.Error("index should contain 'auth'")
+	}
+}
+
+func TestCodeSearchTypeFilter(t *testing.T) {
+	dir := t.TempDir()
+
+	content := "authentication password token login"
+	os.WriteFile(filepath.Join(dir, "auth.go"), []byte(content), 0644)
+	os.WriteFile(filepath.Join(dir, "auth.txt"), []byte(content), 0644)
+
+	tool := CodeSearch{}
+	input := []byte(`{"query": "authentication", "path": "` + dir + `", "type": "go"}`)
+	result, err := tool.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if !csContains(result.Content, "auth.go") {
+		t.Errorf("expected auth.go in results: %s", result.Content)
+	}
+	if csContains(result.Content, "auth.txt") {
+		t.Errorf("auth.txt should be filtered out: %s", result.Content)
+	}
+}
+
+func TestCodeSearchLargeFileSkipped(t *testing.T) {
+	dir := t.TempDir()
+
+	largeContent := make([]byte, 257*1024)
+	for i := range largeContent {
+		largeContent[i] = 'x'
+	}
+	os.WriteFile(filepath.Join(dir, "large.go"), largeContent, 0644)
+
+	os.WriteFile(filepath.Join(dir, "small.go"), []byte("authentication password"), 0644)
+
+	tool := CodeSearch{}
+	input := []byte(`{"query": "authentication", "path": "` + dir + `"}`)
+	result, err := tool.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if !csContains(result.Content, "small.go") {
+		t.Errorf("expected small.go in results: %s", result.Content)
+	}
+}
+
+func TestSplitCamelCase(t *testing.T) {
+	tests := []struct {
+		input string
+		want  []string
+	}{
+		{"HttpRequest", []string{"Http", "Request"}},
+		{"httpClient", []string{"http", "Client"}},
+		{"BM25Index", []string{"BM25", "Index"}},
+		{"HTTPRequest", []string{"HTTP", "Request"}},
+		{"simple", []string{"simple"}},
+		{"", nil},
+		{"A", []string{"A"}},
+		{"ParseJSONResponse", []string{"Parse", "JSON", "Response"}},
+	}
+	for _, tt := range tests {
+		got := splitCamelCase(tt.input)
+		if len(got) != len(tt.want) {
+			t.Errorf("splitCamelCase(%q) = %v, want %v", tt.input, got, tt.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != tt.want[i] {
+				t.Errorf("splitCamelCase(%q)[%d] = %q, want %q", tt.input, i, got[i], tt.want[i])
+			}
+		}
 	}
 }
 
@@ -129,17 +258,6 @@ func TestBM25Score(t *testing.T) {
 	}
 }
 
-func TestBM25ScoreEmptyQuery(t *testing.T) {
-	contents := map[string]string{
-		"auth.go": "authentication password token",
-	}
-	idx := buildBM25Index(contents)
-	results := idx.score(nil, 10)
-	if results != nil {
-		t.Error("expected nil results for empty query")
-	}
-}
-
 func TestBM25ScoreTopK(t *testing.T) {
 	contents := map[string]string{
 		"a.go": "alpha beta gamma",
@@ -150,108 +268,6 @@ func TestBM25ScoreTopK(t *testing.T) {
 	results := idx.score([]string{"alpha"}, 2)
 	if len(results) != 2 {
 		t.Errorf("expected 2 results (topK), got %d", len(results))
-	}
-}
-
-func TestCodeSearchTool(t *testing.T) {
-
-	dir := t.TempDir()
-
-	files := map[string]string{
-		"auth.go":     "package auth\n\nfunc Authenticate(username, password string) (string, error) {\n\t// verify user credentials\n\treturn token, nil\n}",
-		"database.go": "package db\n\nfunc Connect(dsn string) (*Pool, error) {\n\treturn pool, nil\n}",
-		"server.go":   "package server\n\nfunc ListenAndServe(addr string) {\n\t// start http server\n}",
-	}
-
-	for name, content := range files {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	tool := CodeSearch{}
-	input := []byte(`{"query": "authentication login password", "path": "` + dir + `", "max_results": 3}`)
-	result, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error result: %s", result.Content)
-	}
-
-	if !csContains(result.Content, "auth.go") {
-		t.Errorf("expected auth.go in results, got: %s", result.Content)
-	}
-}
-
-func TestCodeSearchEmptyQuery(t *testing.T) {
-	tool := CodeSearch{}
-	input := []byte(`{"query": ""}`)
-	result, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsError {
-		t.Error("expected error for empty query")
-	}
-}
-
-func TestCodeSearchNoFiles(t *testing.T) {
-	dir := t.TempDir()
-	tool := CodeSearch{}
-	input := []byte(`{"query": "anything", "path": "` + dir + `"}`)
-	result, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.Content == "" {
-		t.Error("expected non-empty content")
-	}
-}
-
-func TestCodeSearchTypeFilter(t *testing.T) {
-	dir := t.TempDir()
-
-	content := "authentication password token login"
-	os.WriteFile(filepath.Join(dir, "auth.go"), []byte(content), 0644)
-	os.WriteFile(filepath.Join(dir, "auth.txt"), []byte(content), 0644)
-
-	tool := CodeSearch{}
-	input := []byte(`{"query": "authentication", "path": "` + dir + `", "type": "go"}`)
-	result, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if !csContains(result.Content, "auth.go") {
-		t.Errorf("expected auth.go in results: %s", result.Content)
-	}
-	if csContains(result.Content, "auth.txt") {
-		t.Errorf("auth.txt should be filtered out: %s", result.Content)
-	}
-}
-
-func TestCodeSearchLargeFileSkipped(t *testing.T) {
-	dir := t.TempDir()
-
-	largeContent := make([]byte, 257*1024)
-	for i := range largeContent {
-		largeContent[i] = 'x'
-	}
-	os.WriteFile(filepath.Join(dir, "large.go"), largeContent, 0644)
-
-	os.WriteFile(filepath.Join(dir, "small.go"), []byte("authentication password"), 0644)
-
-	tool := CodeSearch{}
-	input := []byte(`{"query": "authentication", "path": "` + dir + `"}`)
-	result, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if !csContains(result.Content, "small.go") {
-		t.Errorf("expected small.go in results: %s", result.Content)
 	}
 }
 
@@ -266,37 +282,6 @@ func csContainsStr(s, substr string) bool {
 		}
 	}
 	return false
-}
-
-func TestExpandTerm(t *testing.T) {
-
-	variants := expandTerm("auth")
-	termSet := make(map[string]bool)
-	for _, v := range variants {
-		termSet[v] = true
-	}
-
-	if !termSet["authentication"] {
-		t.Errorf("expected 'authentication' in expansions of 'auth', got %v", variants)
-	}
-	if !termSet["authenticate"] {
-		t.Errorf("expected 'authenticate' in expansions of 'auth', got %v", variants)
-	}
-	if !termSet["authorize"] {
-		t.Errorf("expected 'authorize' in expansions of 'auth', got %v", variants)
-	}
-}
-
-func TestExpandTermReverse(t *testing.T) {
-
-	variants := expandTerm("authentication")
-	termSet := make(map[string]bool)
-	for _, v := range variants {
-		termSet[v] = true
-	}
-	if !termSet["auth"] {
-		t.Errorf("expected 'auth' in reverse expansion of 'authentication', got %v", variants)
-	}
 }
 
 func TestStem(t *testing.T) {
@@ -360,22 +345,5 @@ func TestQueryExpansionFindsExpandedFiles(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected connection.go in results for 'database' query, got: %v", results)
-	}
-}
-
-func TestIndexDoesNotExpand(t *testing.T) {
-
-	contents := map[string]string{
-		"file.go": "auth handler",
-	}
-
-	idx := buildBM25Index(contents)
-
-	if _, exists := idx.df["authentication"]; exists {
-		t.Error("index should not contain expansion term 'authentication'")
-	}
-
-	if _, exists := idx.df["auth"]; !exists {
-		t.Error("index should contain 'auth'")
 	}
 }

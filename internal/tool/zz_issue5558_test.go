@@ -47,58 +47,25 @@ func TestIssue5558_PairCooldownDimension(t *testing.T) {
 // #5558 Residual 1: bounded opt-in retry queue - one pending per pair, overall
 // cap, TTL expiry surfaced as explicit drop, replacement allowed.
 
-func TestIssue5558_QueueOfferReplaceAndCap(t *testing.T) {
-	q := newDMRetryQueue()
-	now := time.Now()
-	// fill one per pair
-	for i := 0; i < dmQueueOverallCap; i++ {
-		res := q.offer("s", string(rune('a'+i)), "m", true, now.Add(time.Second))
-		if !res.Queued || res.Overflow {
-			t.Fatalf("offer %d should queue, got %+v", i, res)
-		}
-	}
-	// replacement on an existing pair is allowed even at cap
-	res := q.offer("s", "a", "m2", true, now.Add(time.Second))
-	if !res.Queued || !res.Replaced || res.Overflow {
-		t.Fatalf("replacement expected: %+v", res)
-	}
-	// new pair at cap overflows - fail-safe rejection, never silent drop
-	res = q.offer("s", "zzz", "m", true, now.Add(time.Second))
-	if res.Queued || !res.Overflow {
-		t.Fatalf("overflow expected: %+v", res)
-	}
-	if q.len() != dmQueueOverallCap {
-		t.Fatalf("queue len = %d, want %d", q.len(), dmQueueOverallCap)
-	}
-}
-
-func TestIssue5558_QueueTTLExpirySurfacesDrop(t *testing.T) {
-	q := newDMRetryQueue()
-	now := time.Now()
-	q.offer("s", "r", "urgent", true, now.Add(50*time.Hour)) // cooldown far away
-	// TTL expires before the cooldown is reachable
-	key, _, ok, expired := q.takeDue("s", now.Add(dmQueueTTL+time.Minute))
-	if key == "" || ok || !expired {
-		t.Fatalf("expected TTL expiry (expired=true, ok=false), got key=%q ok=%v expired=%v", key, ok, expired)
-	}
-	if q.len() != 0 {
-		t.Fatalf("expired entry must be removed, len=%d", q.len())
-	}
-}
+// cooldown far away
+// TTL expires before the cooldown is reachable
 
 func TestIssue5558_QueueTakeDueRespectsCooldown(t *testing.T) {
 	q := newDMRetryQueue()
 	now := time.Now()
 	q.offer("s", "r", "m", true, now.Add(30*time.Second))
+
 	// before cooldown end: nothing due, not expired
 	if _, _, ok, expired := q.takeDue("s", now.Add(time.Second)); ok || expired {
 		t.Fatal("entry must not be due or expired before cooldown end")
 	}
+
 	// after cooldown end: due
 	key, e, ok, expired := q.takeDue("s", now.Add(31*time.Second))
 	if key != "s\u2192r" || !ok || expired || e.text != "m" {
 		t.Fatalf("expected due entry, got key=%q ok=%v expired=%v", key, ok, expired)
 	}
+
 	// other sender's entries untouched
 	q.offer("other", "r", "x", true, now.Add(time.Second))
 	if _, _, ok, _ = q.takeDue("s", now.Add(time.Minute)); ok {

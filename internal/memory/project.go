@@ -29,31 +29,6 @@ const DefaultProjectMemoryFilename = "AGENTS.md"
 
 const MaxInlineProjectMemoryChars = 2000
 
-func LoadProjectMemory(workingDir string) (content string, files []string, err error) {
-	absDir, err := filepath.Abs(workingDir)
-	if err != nil {
-		absDir = workingDir
-	}
-	paths := append(globalProjectMemoryFiles(), currentDirProjectMemoryFiles(absDir)...)
-	content, files, err = ReadProjectMemoryFiles(paths)
-	if err != nil {
-		return content, files, err
-	}
-
-	if drift := ScanConventionDrift(content, absDir); len(drift) > 0 {
-		content += "\n\n[convention-drift] WARNING: some build/test claims in the project memory files are stale:\n"
-		for _, d := range drift {
-			content += "- " + d + "\n"
-		}
-		content += "Verify before following the stale instructions."
-	}
-	return content, files, nil
-}
-
-func currentDirProjectMemoryFiles(dir string) []string {
-	return listProjectMemoryFiles(dir)
-}
-
 func ProjectMemoryFilesForPath(targetPath string) ([]string, error) {
 	absPath, err := filepath.Abs(targetPath)
 	if err != nil {

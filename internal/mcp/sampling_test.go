@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 )
@@ -49,43 +48,6 @@ func TestEffectiveMaxTokens(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("EffectiveMaxTokens(%d) = %d, want %d", tt.input, got, tt.want)
 		}
-	}
-}
-
-func TestSamplingHandlerAdvertising(t *testing.T) {
-	c := NewClient("test", "echo", nil)
-	if c.samplingHandler != nil {
-		t.Fatal("expected nil sampling handler by default")
-	}
-
-	c.SetSamplingHandler(func(ctx context.Context, p SamplingParams) (*SamplingResult, error) {
-		return &SamplingResult{
-			Model: "test-model",
-			Role:  "assistant",
-			Content: SamplingContent{
-				Type: "text",
-				Text: "response",
-			},
-			StopReason: "end_turn",
-		}, nil
-	})
-	if c.samplingHandler == nil {
-		t.Fatal("expected non-nil sampling handler after SetSamplingHandler")
-	}
-}
-
-func TestSamplingHandlerRejectsWhenNil(t *testing.T) {
-
-	c := NewClient("test", "echo", nil)
-	if c.samplingHandler != nil {
-		t.Fatal("expected nil sampling handler by default")
-	}
-
-	c.SetSamplingHandler(func(ctx context.Context, p SamplingParams) (*SamplingResult, error) {
-		return nil, nil
-	})
-	if c.samplingHandler == nil {
-		t.Fatal("expected non-nil sampling handler after SetSamplingHandler")
 	}
 }
 

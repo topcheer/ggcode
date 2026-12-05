@@ -59,19 +59,6 @@ func TestGeminiFinishReasonError(t *testing.T) {
 	}
 }
 
-func TestNewAnthropicProvider(t *testing.T) {
-	p := NewAnthropicProvider("test-key", "claude-4", 4096)
-	if p == nil {
-		t.Fatal("expected non-nil provider")
-	}
-	if p.Name() != "anthropic" {
-		t.Errorf("expected 'anthropic', got %q", p.Name())
-	}
-	if p.model != "claude-4" {
-		t.Errorf("expected model 'claude-4', got %q", p.model)
-	}
-}
-
 func TestNewAnthropicProviderWithBaseURL(t *testing.T) {
 	p := NewAnthropicProviderWithBaseURL("test-key", "claude-4", 4096, "http://localhost:8080")
 	if p == nil {
@@ -79,33 +66,10 @@ func TestNewAnthropicProviderWithBaseURL(t *testing.T) {
 	}
 }
 
-func TestNewOpenAIProvider(t *testing.T) {
-	p := NewOpenAIProvider("test-key", "gpt-4", 4096)
-	if p == nil {
-		t.Fatal("expected non-nil provider")
-	}
-	if p.Name() != "openai" {
-		t.Errorf("expected 'openai', got %q", p.Name())
-	}
-}
-
 func TestNewOpenAIProviderWithBaseURL(t *testing.T) {
 	p := NewOpenAIProviderWithBaseURL("test-key", "gpt-4", 4096, "http://localhost:8080/v1")
 	if p == nil {
 		t.Fatal("expected non-nil provider")
-	}
-}
-
-func TestNewGeminiProvider(t *testing.T) {
-	p, err := NewGeminiProvider("test-key", "gemini-2.0-flash", 4096)
-	if err != nil {
-		t.Fatalf("NewGeminiProvider error: %v", err)
-	}
-	if p == nil {
-		t.Fatal("expected non-nil provider")
-	}
-	if p.Name() != "gemini" {
-		t.Errorf("expected 'gemini', got %q", p.Name())
 	}
 }
 

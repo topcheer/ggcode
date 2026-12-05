@@ -46,96 +46,6 @@ func TestTrajectoryHealth_MultipleDegradedDimensions(t *testing.T) {
 	}
 }
 
-func TestTrajectoryHealth_AssessEditVolume(t *testing.T) {
-	s := newTrajectoryHealthState()
-
-	for i := 0; i < 4; i++ {
-		s.recordIteration(4, 0, 4, 0, 0)
-	}
-	dims, total := s.assess()
-	found := false
-	for _, d := range dims {
-		if d.name == "edit-volume" && d.score == 2 {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected edit-volume score 2, dims=%v total=%d", dims, total)
-	}
-}
-
-func TestTrajectoryHealth_AssessErrorLoad(t *testing.T) {
-	s := newTrajectoryHealthState()
-
-	for i := 0; i < 4; i++ {
-		s.recordIteration(0, 2, 3, 0, 0)
-	}
-	dims, _ := s.assess()
-	found := false
-	for _, d := range dims {
-		if d.name == "error-load" && d.score == 2 {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected error-load score 2, dims=%v", dims)
-	}
-}
-
-func TestTrajectoryHealth_AssessToolFailureRate(t *testing.T) {
-	s := newTrajectoryHealthState()
-
-	s.iterations = 6
-	s.totalTools = 10
-	s.totalErrors = 4
-	dims, _ := s.assess()
-	found := false
-	for _, d := range dims {
-		if d.name == "tool-failure" && d.score == 2 {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected tool-failure score 2, dims=%v", dims)
-	}
-}
-
-func TestTrajectoryHealth_AssessExploreHeavy(t *testing.T) {
-	s := newTrajectoryHealthState()
-
-	s.iterations = 6
-	s.totalTools = 10
-	s.totalReadTools = 8
-	dims, _ := s.assess()
-	found := false
-	for _, d := range dims {
-		if d.name == "explore-heavy" && d.score == 2 {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected explore-heavy score 2, dims=%v", dims)
-	}
-}
-
-func TestTrajectoryHealth_AssessAssumptionDensity(t *testing.T) {
-	s := newTrajectoryHealthState()
-
-	for i := 0; i < 4; i++ {
-		s.recordIteration(0, 0, 1, 0, 2)
-	}
-	dims, _ := s.assess()
-	found := false
-	for _, d := range dims {
-		if d.name == "assumption-load" && d.score == 2 {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected assumption-load score 2, dims=%v", dims)
-	}
-}
-
 func TestTrajectoryHealth_InsufficientIterations(t *testing.T) {
 	s := newTrajectoryHealthState()
 	s.recordIteration(10, 10, 10, 10, 10)
@@ -265,5 +175,95 @@ func TestCountToolTypes_Empty(t *testing.T) {
 	editCount, readCount := countToolTypes(nil)
 	if editCount != 0 || readCount != 0 {
 		t.Fatalf("expected 0,0 for nil input, got %d,%d", editCount, readCount)
+	}
+}
+
+func TestTrajectoryHealth_AssessEditVolume(t *testing.T) {
+	s := newTrajectoryHealthState()
+
+	for i := 0; i < 4; i++ {
+		s.recordIteration(4, 0, 4, 0, 0)
+	}
+	dims, total := s.assess()
+	found := false
+	for _, d := range dims {
+		if d.name == "edit-volume" && d.score == 2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected edit-volume score 2, dims=%v total=%d", dims, total)
+	}
+}
+
+func TestTrajectoryHealth_AssessErrorLoad(t *testing.T) {
+	s := newTrajectoryHealthState()
+
+	for i := 0; i < 4; i++ {
+		s.recordIteration(0, 2, 3, 0, 0)
+	}
+	dims, _ := s.assess()
+	found := false
+	for _, d := range dims {
+		if d.name == "error-load" && d.score == 2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected error-load score 2, dims=%v", dims)
+	}
+}
+
+func TestTrajectoryHealth_AssessToolFailureRate(t *testing.T) {
+	s := newTrajectoryHealthState()
+
+	s.iterations = 6
+	s.totalTools = 10
+	s.totalErrors = 4
+	dims, _ := s.assess()
+	found := false
+	for _, d := range dims {
+		if d.name == "tool-failure" && d.score == 2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected tool-failure score 2, dims=%v", dims)
+	}
+}
+
+func TestTrajectoryHealth_AssessExploreHeavy(t *testing.T) {
+	s := newTrajectoryHealthState()
+
+	s.iterations = 6
+	s.totalTools = 10
+	s.totalReadTools = 8
+	dims, _ := s.assess()
+	found := false
+	for _, d := range dims {
+		if d.name == "explore-heavy" && d.score == 2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected explore-heavy score 2, dims=%v", dims)
+	}
+}
+
+func TestTrajectoryHealth_AssessAssumptionDensity(t *testing.T) {
+	s := newTrajectoryHealthState()
+
+	for i := 0; i < 4; i++ {
+		s.recordIteration(0, 0, 1, 0, 2)
+	}
+	dims, _ := s.assess()
+	found := false
+	for _, d := range dims {
+		if d.name == "assumption-load" && d.score == 2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected assumption-load score 2, dims=%v", dims)
 	}
 }

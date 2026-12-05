@@ -167,45 +167,6 @@ func TestMultiFileEdit_AtomicPlanningFailureDoesNotWrite(t *testing.T) {
 	}
 }
 
-func TestMultiFileEdit_PartialSuccessWritesAndReports(t *testing.T) {
-	dir := t.TempDir()
-	a := filepath.Join(dir, "a.txt")
-	b := filepath.Join(dir, "b.txt")
-	if err := os.WriteFile(a, []byte("hello\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(b, []byte("world\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	input, _ := json.Marshal(map[string]any{
-		"mode": "partial_success",
-		"files": []map[string]any{
-			{"path": a, "edits": []map[string]string{{"old_text": "hello", "new_text": "HELLO"}}},
-			{"path": b, "edits": []map[string]string{{"old_text": "missing", "new_text": "WORLD"}}},
-		},
-	})
-	res, err := MultiFileEdit{}.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Fatalf("expected partial success with a failure to set IsError, got: %s", res.Content)
-	}
-	var out MultiFileEditContent
-	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
-		t.Fatalf("expected JSON content, got %q: %v", res.Content, err)
-	}
-	if out.WrittenFiles != 1 || out.FailedFiles != 1 || len(out.WrittenPaths) != 1 || out.WrittenPaths[0] != a {
-		t.Fatalf("unexpected partial-success result: %+v", out)
-	}
-	gotA, _ := os.ReadFile(a)
-	gotB, _ := os.ReadFile(b)
-	if string(gotA) != "HELLO\n" || string(gotB) != "world\n" {
-		t.Fatalf("unexpected file contents: a=%q b=%q", gotA, gotB)
-	}
-}
-
 func TestMultiFileEdit_IgnoresMultiFileReadWrappers(t *testing.T) {
 	dir := t.TempDir()
 	fp := filepath.Join(dir, "test.go")
@@ -300,5 +261,44 @@ func TestMultiFileRead_DuplicatePathSkipped(t *testing.T) {
 
 	if !strings.Contains(res.Content, "hello world") {
 		t.Errorf("expected file content in result, got: %s", res.Content)
+	}
+}
+
+func TestMultiFileEdit_PartialSuccessWritesAndReports(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.txt")
+	b := filepath.Join(dir, "b.txt")
+	if err := os.WriteFile(a, []byte("hello\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b, []byte("world\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	input, _ := json.Marshal(map[string]any{
+		"mode": "partial_success",
+		"files": []map[string]any{
+			{"path": a, "edits": []map[string]string{{"old_text": "hello", "new_text": "HELLO"}}},
+			{"path": b, "edits": []map[string]string{{"old_text": "missing", "new_text": "WORLD"}}},
+		},
+	})
+	res, err := MultiFileEdit{}.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError {
+		t.Fatalf("expected partial success with a failure to set IsError, got: %s", res.Content)
+	}
+	var out MultiFileEditContent
+	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
+		t.Fatalf("expected JSON content, got %q: %v", res.Content, err)
+	}
+	if out.WrittenFiles != 1 || out.FailedFiles != 1 || len(out.WrittenPaths) != 1 || out.WrittenPaths[0] != a {
+		t.Fatalf("unexpected partial-success result: %+v", out)
+	}
+	gotA, _ := os.ReadFile(a)
+	gotB, _ := os.ReadFile(b)
+	if string(gotA) != "HELLO\n" || string(gotB) != "world\n" {
+		t.Fatalf("unexpected file contents: a=%q b=%q", gotA, gotB)
 	}
 }

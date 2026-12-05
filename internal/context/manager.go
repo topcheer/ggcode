@@ -1676,10 +1676,6 @@ func extractReadCall(toolName string, input json.RawMessage) readCall {
 	return readCall{}
 }
 
-func extractReadPaths(toolName string, input json.RawMessage) []string {
-	return extractReadCall(toolName, input).paths
-}
-
 func normalizeFilePath(p string) string {
 	p = strings.TrimSpace(p)
 	p = strings.ReplaceAll(p, "\\", "/")
@@ -1716,11 +1712,6 @@ func (m *Manager) countTokens(msg provider.Message) int {
 			debug.Log("ctx", "countTokens: provider.CountTokens failed (%v), falling back to heuristic (will retry)", err)
 		}
 	}
-	return m.estimateTokens(msg)
-}
-
-func estimateTokensStandalone(msg provider.Message) int {
-	m := &Manager{calibrator: NewTokenCalibrator()}
 	return m.estimateTokens(msg)
 }
 
@@ -2094,6 +2085,7 @@ func buildSummaryPayload(msgs []provider.Message) string {
 		payloadToolResultHead   = 200
 		payloadToolInputMaxLen  = 300
 		payloadUserMsgMaxLen    = 500
+
 		// Text blocks used to go in unbounded. A pasted log, an injected
 		// archive or a long assistant monologue then dominated the payload
 		// (and every token of it is paid again on every compaction). The

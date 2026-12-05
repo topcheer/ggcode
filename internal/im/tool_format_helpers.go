@@ -566,66 +566,6 @@ func formatIMStartCommandResult(tr *ToolResultInfo) string {
 	return "⚡ " + tool.StartCommandResultText(redactResult(tr.Result), tr.IsError)
 }
 
-func formatIMStopCommandResult(tr *ToolResultInfo) string {
-	lang := toolLang(tr.Lang)
-	output := strings.TrimSpace(redactResult(tr.Result))
-	if tr.IsError {
-		return fmt.Sprintf("🛑 %s\n%s", imLabel(lang, "stop_command"), imCodeBlock(output))
-	}
-	if output == "" {
-		return fmt.Sprintf("🛑 %s", imLabel(lang, "command_stopped"))
-	}
-	return fmt.Sprintf("🛑\n%s", imCodeBlock(output))
-}
-
-func formatIMReadCmdOutputResult(tr *ToolResultInfo) string {
-	lang := toolLang(tr.Lang)
-	output := strings.TrimSpace(redactResult(tr.Result))
-	if tr.IsError {
-		return fmt.Sprintf("📄 %s\n%s", imLabel(lang, "read_output"), imCodeBlock(output))
-	}
-	if output == "" {
-		return fmt.Sprintf("📄 (%s)", imLabel(lang, "no_new_output"))
-	}
-	return fmt.Sprintf("📄\n%s", imCodeBlock(output))
-}
-
-func formatIMWaitCommandResult(tr *ToolResultInfo) string {
-	lang := toolLang(tr.Lang)
-	output := strings.TrimSpace(redactResult(tr.Result))
-	if tr.IsError {
-		return fmt.Sprintf("⏳ %s\n%s", imLabel(lang, "wait_command"), imCodeBlock(output))
-	}
-	if output == "" {
-		return fmt.Sprintf("⏳ %s", imLabel(lang, "command_done"))
-	}
-	return fmt.Sprintf("⏳\n%s", imCodeBlock(output))
-}
-
-func formatIMWriteCmdInputResult(tr *ToolResultInfo) string {
-	lang := toolLang(tr.Lang)
-	output := strings.TrimSpace(redactResult(tr.Result))
-	if tr.IsError {
-		return fmt.Sprintf("⌨ %s\n%s", imLabel(lang, "send_input"), imCodeBlock(output))
-	}
-	if output == "" {
-		return fmt.Sprintf("⌨ %s", imLabel(lang, "input_sent"))
-	}
-	return fmt.Sprintf("⌨\n%s", imCodeBlock(output))
-}
-
-func formatIMListCommandsResult(tr *ToolResultInfo) string {
-	lang := toolLang(tr.Lang)
-	output := strings.TrimSpace(redactResult(tr.Result))
-	if tr.IsError {
-		return fmt.Sprintf("📋 %s\n%s", imLabel(lang, "active_commands"), imCodeBlock(output))
-	}
-	if output == "" {
-		return fmt.Sprintf("📋 %s", imLabel(lang, "no_active_commands"))
-	}
-	return fmt.Sprintf("📋\n%s", imCodeBlock(output))
-}
-
 func formatIMSpawnAgentResult(tr *ToolResultInfo) string {
 	name := extractArgValue(tr.Args, "description")
 	if name == "" {
@@ -636,65 +576,6 @@ func formatIMSpawnAgentResult(tr *ToolResultInfo) string {
 		return fmt.Sprintf("🤖 %s\n%s", name, imCodeBlock(output))
 	}
 	return fmt.Sprintf("🤖 %s", name)
-}
-
-func formatIMWaitAgentResult(tr *ToolResultInfo) string {
-	lang := toolLang(tr.Lang)
-	output := strings.TrimSpace(redactResult(tr.Result))
-	if tr.IsError {
-		return fmt.Sprintf("🤖 %s\n%s", imLabel(lang, "sub_task"), imCodeBlock(output))
-	}
-	if output == "" {
-		return fmt.Sprintf("🤖 %s", imLabel(lang, "sub_task_done"))
-	}
-	return fmt.Sprintf("🤖\n%s", imCodeBlock(output))
-}
-
-func formatIMListAgentsResult(tr *ToolResultInfo) string {
-	lang := toolLang(tr.Lang)
-	output := strings.TrimSpace(redactResult(tr.Result))
-	if tr.IsError {
-		return fmt.Sprintf("🤖 %s\n%s", imLabel(lang, "sub_task_list"), imCodeBlock(output))
-	}
-	if output == "" {
-		return fmt.Sprintf("🤖 %s", imLabel(lang, "no_active_agents"))
-	}
-	return fmt.Sprintf("🤖\n%s", imCodeBlock(output))
-}
-
-func formatIMMCPCapabilitiesResult(tr *ToolResultInfo) string {
-	lang := toolLang(tr.Lang)
-	output := strings.TrimSpace(redactResult(tr.Result))
-	if tr.IsError {
-		return fmt.Sprintf("🔗 %s\n%s", imLabel(lang, "mcp_service"), imCodeBlock(output))
-	}
-	if output == "" {
-		return fmt.Sprintf("🔗 %s", imLabel(lang, "mcp_service_list"))
-	}
-	return fmt.Sprintf("🔗\n%s", imCodeBlock(output))
-}
-
-func formatIMMCPPromptResult(tr *ToolResultInfo) string {
-	output := strings.TrimSpace(redactResult(tr.Result))
-	if tr.IsError {
-		return fmt.Sprintf("🔗 MCP Prompt\n%s", imCodeBlock(output))
-	}
-	if output == "" {
-		return "🔗 MCP Prompt"
-	}
-	return fmt.Sprintf("🔗\n%s", imCodeBlock(output))
-}
-
-func formatIMMCPResourceResult(tr *ToolResultInfo) string {
-	lang := toolLang(tr.Lang)
-	output := strings.TrimSpace(redactResult(tr.Result))
-	if tr.IsError {
-		return fmt.Sprintf("🔗 %s\n%s", imLabel(lang, "resource_read"), imCodeBlock(output))
-	}
-	if output == "" {
-		return fmt.Sprintf("🔗 %s", imLabel(lang, "resource_content"))
-	}
-	return fmt.Sprintf("🔗\n%s", imCodeBlock(output))
 }
 
 func formatIMSkillResult(tr *ToolResultInfo) string {
@@ -755,24 +636,6 @@ func formatIMCronCreateResult(tr *ToolResultInfo) string {
 		return "⏰ Cron job created"
 	}
 	return fmt.Sprintf("⏰ Cron job created: `%s` → %q", job.CronExpr, truncateRunes(job.Prompt, 50, "..."))
-}
-
-func formatIMCronDeleteResult(tr *ToolResultInfo) string {
-	if tr.IsError {
-		return fmt.Sprintf("⏰ Cron\n%s", imCodeBlock(strings.TrimSpace(redactResult(tr.Result))))
-	}
-	return "⏰ Cron job deleted"
-}
-
-func formatIMCronListResult(tr *ToolResultInfo) string {
-	if tr.IsError {
-		return fmt.Sprintf("⏰ Cron\n%s", imCodeBlock(strings.TrimSpace(redactResult(tr.Result))))
-	}
-	output := strings.TrimSpace(redactResult(tr.Result))
-	if output == "" || strings.Contains(output, "No scheduled jobs") {
-		return "⏰ No scheduled cron jobs"
-	}
-	return fmt.Sprintf("⏰\n%s", imCodeBlock(output))
 }
 
 func formatIMTeammateResultsResult(tr *ToolResultInfo) string {
@@ -1228,24 +1091,6 @@ func formatIMMCPToolResult(tr *ToolResultInfo) string {
 	return "🔧 " + pretty
 }
 
-func summarizeIMResult(result string, maxLen int) string {
-	result = strings.TrimSpace(result)
-	if result == "" {
-		return ""
-	}
-	lines := strings.Split(result, "\n")
-	for _, line := range lines {
-		line = compactSingleLine(line)
-		if line != "" {
-			if len([]rune(line)) > maxLen {
-				return truncateRunes(line, maxLen, "...")
-			}
-			return line
-		}
-	}
-	return ""
-}
-
 func summarizeMCPArgs(rawArgs string, maxLen int) string {
 	var args map[string]any
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil || len(args) == 0 {
@@ -1376,14 +1221,6 @@ func imFileTypeLabel(path string) string {
 	default:
 		return ""
 	}
-}
-
-func imIsArchiveExt(ext string) bool {
-	switch ext {
-	case ".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz":
-		return true
-	}
-	return false
 }
 
 func firstLineOf(text string) string {

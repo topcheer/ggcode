@@ -24,17 +24,6 @@ type pccTestProvider struct {
 
 func (p *pccTestProvider) Name() string { return "pcc-mock" }
 
-func (p *pccTestProvider) requestMarker(msgs []provider.Message) string {
-	for _, m := range msgs {
-		for _, b := range m.Content {
-			if b.Type == "text" && strings.Contains(b.Text, "MARK-") {
-				return b.Text
-			}
-		}
-	}
-	return ""
-}
-
 func (p *pccTestProvider) Chat(ctx context.Context, msgs []provider.Message, tools []provider.ToolDefinition) (*provider.ChatResponse, error) {
 	p.mu.Lock()
 	p.calls++
@@ -215,6 +204,7 @@ func TestSplitPayloadBlocksBalancedOnOversizedPayload(t *testing.T) {
 	if maxSize > avg*3/2 {
 		t.Fatalf("blocks unbalanced: sizes=%v (max %d vs avg %d)", sizes, maxSize, avg)
 	}
+
 	// Order and completeness are preserved: every marker appears exactly once.
 	seen := map[string]bool{}
 	for _, b := range blocks {

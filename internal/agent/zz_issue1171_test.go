@@ -57,34 +57,3 @@ func TestIssue1171_FuncLiteralFormsDetected(t *testing.T) {
 		}
 	}
 }
-
-func TestIssue1171_UnderThresholdLiteralsNotFlagged(t *testing.T) {
-	src := `package sample
-
-var f = func(a, b, c, d, e int) {}
-
-func Go() {
-	go func(a, b, c, d, e int) {}()
-	defer func(a, b, c, d, e int) {}()
-}
-`
-	if got := countExcessiveParams(src, false); got != 0 {
-		t.Fatalf("got %d instances, want 0", got)
-	}
-}
-
-func TestIssue1171_NestedLiteralsCountedOnce(t *testing.T) {
-	src := `package sample
-
-func Outer() {
-	h := func(a, b, c, d, e, g int) {
-		inner := func(p, q, r, s2, u, v2 int) {}
-		_ = inner
-	}
-	_ = h
-}
-`
-	if got := countExcessiveParams(src, false); got != 2 {
-		t.Fatalf("got %d instances, want 2", got)
-	}
-}

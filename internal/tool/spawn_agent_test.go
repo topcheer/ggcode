@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
-	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/subagent"
 )
 
@@ -33,64 +31,6 @@ func TestSpawnAgentMissingTask(t *testing.T) {
 	}
 	if !result.IsError {
 		t.Error("expected error for empty task")
-	}
-}
-
-func TestSpawnAgentWithManager(t *testing.T) {
-	mgr := subagent.NewManager(config.SubAgentConfig{
-		MaxConcurrent: 2,
-		Timeout:       5 * time.Second,
-	})
-	defer mgr.Shutdown()
-
-	s := SpawnAgentTool{
-		Manager:  mgr,
-		Provider: nil,
-	}
-
-	input, _ := json.Marshal(map[string]interface{}{
-		"task":    "test task",
-		"context": "additional context",
-	})
-	result, err := s.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-	if !containsStr(result.Content, "Sub-agent spawned") {
-		t.Errorf("expected spawn message: %s", result.Content)
-	}
-
-	time.Sleep(100 * time.Millisecond)
-}
-
-func TestSpawnAgentWithModel(t *testing.T) {
-	mgr := subagent.NewManager(config.SubAgentConfig{
-		MaxConcurrent: 2,
-		Timeout:       5 * time.Second,
-	})
-	defer mgr.Shutdown()
-
-	s := SpawnAgentTool{
-		Manager:  mgr,
-		Provider: nil,
-	}
-
-	input, _ := json.Marshal(map[string]interface{}{
-		"task":  "test task with model",
-		"model": "sonnet",
-	})
-	result, err := s.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-	if !containsStr(result.Content, "Sub-agent spawned") {
-		t.Errorf("expected spawn message: %s", result.Content)
 	}
 }
 
@@ -250,6 +190,93 @@ func TestSpawnAgentLaunchDirectCompanion(t *testing.T) {
 	}
 }
 
+// A spawn has no default budget (the former conservative 60-call default
+// stopped productive runs mid-work): omitted => unbounded, explicit =>
+// respected verbatim.
+
+func TestNormalizeMaxToolCalls(t *testing.T) {
+	cases := []struct {
+		in   int
+		want int
+	}{
+		{0, 0},
+		{-7, 0},
+		{1, 1},
+		{42, 42},
+	}
+	for _, c := range cases {
+		if got := normalizeMaxToolCalls(c.in); got != c.want {
+			t.Errorf("normalizeMaxToolCalls(%d) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}
+
+// Omitted max_tool_calls: the spawn result must say the run is unbounded.
+
+type pinnedBudgetRunner struct{}
+
+// Launch is the defense-in-depth layer: even a direct Launch caller that
+// leaves MaxToolCalls at 0 must not produce an unbounded run. The normalized
+// default must reach the AgentFactory maxTurns argument.
+
+func TestSpawnAgentWithManager(t *testing.T) {
+	mgr := subagent.NewManager(config.SubAgentConfig{
+		MaxConcurrent: 2,
+		Timeout:       5 * time.Second,
+	})
+	defer mgr.Shutdown()
+
+	s := SpawnAgentTool{
+		Manager:  mgr,
+		Provider: nil,
+	}
+
+	input, _ := json.Marshal(map[string]interface{}{
+		"task":    "test task",
+		"context": "additional context",
+	})
+	result, err := s.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+	if !containsStr(result.Content, "Sub-agent spawned") {
+		t.Errorf("expected spawn message: %s", result.Content)
+	}
+
+	time.Sleep(100 * time.Millisecond)
+}
+
+func TestSpawnAgentWithModel(t *testing.T) {
+	mgr := subagent.NewManager(config.SubAgentConfig{
+		MaxConcurrent: 2,
+		Timeout:       5 * time.Second,
+	})
+	defer mgr.Shutdown()
+
+	s := SpawnAgentTool{
+		Manager:  mgr,
+		Provider: nil,
+	}
+
+	input, _ := json.Marshal(map[string]interface{}{
+		"task":  "test task with model",
+		"model": "sonnet",
+	})
+	result, err := s.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+	if !containsStr(result.Content, "Sub-agent spawned") {
+		t.Errorf("expected spawn message: %s", result.Content)
+	}
+}
+
 func TestSpawnAgentMaxToolCallsAccepted(t *testing.T) {
 	mgr := subagent.NewManager(config.SubAgentConfig{
 		MaxConcurrent: 2,
@@ -275,27 +302,6 @@ func TestSpawnAgentMaxToolCallsAccepted(t *testing.T) {
 	}
 }
 
-// A spawn has no default budget (the former conservative 60-call default
-// stopped productive runs mid-work): omitted => unbounded, explicit =>
-// respected verbatim.
-
-func TestNormalizeMaxToolCalls(t *testing.T) {
-	cases := []struct {
-		in   int
-		want int
-	}{
-		{0, 0},
-		{-7, 0},
-		{1, 1},
-		{42, 42},
-	}
-	for _, c := range cases {
-		if got := normalizeMaxToolCalls(c.in); got != c.want {
-			t.Errorf("normalizeMaxToolCalls(%d) = %d, want %d", c.in, got, c.want)
-		}
-	}
-}
-
 func TestSpawnAgentDefaultBudgetUnbounded(t *testing.T) {
 	mgr := subagent.NewManager(config.SubAgentConfig{
 		MaxConcurrent: 2,
@@ -305,7 +311,6 @@ func TestSpawnAgentDefaultBudgetUnbounded(t *testing.T) {
 
 	s := SpawnAgentTool{Manager: mgr, Provider: nil}
 
-	// Omitted max_tool_calls: the spawn result must say the run is unbounded.
 	input, _ := json.Marshal(map[string]interface{}{"task": "default budget task"})
 	result, err := s.Execute(context.Background(), input)
 	if err != nil {
@@ -347,69 +352,5 @@ func TestSpawnAgentExplicitBudgetRespected(t *testing.T) {
 	}
 	if containsStr(result.Content, "unbounded") {
 		t.Errorf("explicit budget must not be reported as unbounded, got: %s", result.Content)
-	}
-}
-
-type pinnedBudgetRunner struct{}
-
-func (r *pinnedBudgetRunner) RunStream(ctx context.Context, prompt string, onEvent func(provider.StreamEvent), origin ...string) error {
-	onEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "done"})
-	onEvent(provider.StreamEvent{Type: provider.StreamEventDone})
-	return nil
-}
-
-// Launch is the defense-in-depth layer: even a direct Launch caller that
-// leaves MaxToolCalls at 0 must not produce an unbounded run. The normalized
-// default must reach the AgentFactory maxTurns argument.
-func TestSpawnAgentLaunchDefaultBudgetReachesFactory(t *testing.T) {
-	mgr := subagent.NewManager(config.SubAgentConfig{
-		MaxConcurrent: 2,
-		Timeout:       5 * time.Second,
-	})
-	defer mgr.Shutdown()
-
-	var mu sync.Mutex
-	captured := []int{}
-	reg := NewRegistry()
-	reg.Register(ReadFile{})
-	reg.Register(WriteFile{})
-	s := SpawnAgentTool{
-		Manager:  mgr,
-		Provider: nil,
-		Tools:    reg,
-		AgentFactory: func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
-			mu.Lock()
-			captured = append(captured, maxTurns)
-			mu.Unlock()
-			return &pinnedBudgetRunner{}
-		},
-	}
-
-	if _, _, err := s.Launch(context.Background(), LaunchOptions{
-		Task: "launch default budget pin",
-		Name: "default budget launch",
-	}); err != nil {
-		t.Fatalf("Launch error: %v", err)
-	}
-
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		mu.Lock()
-		n := len(captured)
-		var got int
-		if n > 0 {
-			got = captured[0]
-		}
-		mu.Unlock()
-		if n > 0 {
-			if got != 0 {
-				t.Fatalf("AgentFactory maxTurns = %d, want 0 (Launch without max_tool_calls is unbounded)", got)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("AgentFactory was not called within 3s of Launch")
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }

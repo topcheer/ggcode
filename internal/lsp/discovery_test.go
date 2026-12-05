@@ -1254,21 +1254,6 @@ func findSymbolPosition(t *testing.T, symbols []Symbol, name string) *Position {
 	return nil
 }
 
-func symbolNames(symbols []Symbol) []string {
-	names := make([]string, len(symbols))
-	for i, s := range symbols {
-		names[i] = s.Name
-	}
-	return names
-}
-
-func truncateForLog(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max] + "..."
-}
-
 func TestParseDocumentHighlights(t *testing.T) {
 	raw, err := json.Marshal([]map[string]any{
 		{

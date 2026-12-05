@@ -81,17 +81,6 @@ func TestRerankResults_BoostCap(t *testing.T) {
 	}
 }
 
-func TestRerankResults_SingleResult(t *testing.T) {
-
-	results := []bm25Result{
-		{path: "a/b.go", score: 1.0},
-	}
-	rerankResults(results, []string{"foo"}, nil)
-	if len(results) != 1 || results[0].path != "a/b.go" {
-		t.Errorf("single result should be unchanged")
-	}
-}
-
 func TestRerankResults_NoQueryTerms(t *testing.T) {
 
 	results := []bm25Result{
@@ -155,6 +144,25 @@ console.log("auth module loaded")
 	}
 }
 
+func TestFirstIdentifier(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"Authenticate(token)", "Authenticate"},
+		{"NewCache", "NewCache"},
+		{"123abc", "123abc"},
+		{"(x int)", ""},
+		{"", ""},
+	}
+	for _, tc := range tests {
+		got := firstIdentifier(tc.input)
+		if got != tc.expected {
+			t.Errorf("firstIdentifier(%q): got %q, expected %q", tc.input, got, tc.expected)
+		}
+	}
+}
+
 func TestSplitPathSegment(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -175,25 +183,6 @@ func TestSplitPathSegment(t *testing.T) {
 			if got[i] != tc.expected[i] {
 				t.Errorf("splitPathSegment(%q)[%d]: got %q, expected %q", tc.input, i, got[i], tc.expected[i])
 			}
-		}
-	}
-}
-
-func TestFirstIdentifier(t *testing.T) {
-	tests := []struct {
-		input    string
-		expected string
-	}{
-		{"Authenticate(token)", "Authenticate"},
-		{"NewCache", "NewCache"},
-		{"123abc", "123abc"},
-		{"(x int)", ""},
-		{"", ""},
-	}
-	for _, tc := range tests {
-		got := firstIdentifier(tc.input)
-		if got != tc.expected {
-			t.Errorf("firstIdentifier(%q): got %q, expected %q", tc.input, got, tc.expected)
 		}
 	}
 }

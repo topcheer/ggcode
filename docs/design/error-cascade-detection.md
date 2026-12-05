@@ -2,9 +2,10 @@
 
 > **Status: removed in #5940 (2026-11-24).** The `[Error Cascade]` detector
 > and its in-loop hints (`[Error Cascade]`, `[: ROOT CAUSE]`, `[: ABORT]`)
-> were deleted as guidance noise; the only surviving piece is `isEditingTool`,
-> which now lives in `internal/agent/editing_tools.go`. Kept as a historical
-> design record - the code paths below no longer exist.
+> were deleted as guidance noise. The last remnant, `isEditingTool` in
+> `internal/agent/editing_tools.go`, had only test callers and was removed
+> in the 2026-12 dead-code sweep together with its tests. Kept as a
+> historical design record - the code paths below no longer exist.
 
 ## Overview
 

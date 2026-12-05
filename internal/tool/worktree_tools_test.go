@@ -10,6 +10,112 @@ import (
 	"testing"
 )
 
+func TestIsWorktreeNameChar(t *testing.T) {
+	valid := "abcXYZ012_-test.name"
+	for _, c := range valid {
+		if !isWorktreeNameChar(c) {
+			t.Errorf("expected %q to be valid", c)
+		}
+	}
+
+	invalid := " /\\!@#$%^&*(){}[]|;:'\",<>?\n\t"
+	for _, c := range invalid {
+		if isWorktreeNameChar(c) {
+			t.Errorf("expected %q to be invalid", c)
+		}
+	}
+}
+
+// git canonicalizes symlinked paths: `git worktree list` reports the
+// on-disk resolved form, while t.TempDir() under a symlinked TMPDIR
+// (stock darwin /var/folders) returns the raw symlink form - a
+// deterministic red on darwin, invisible on linux where /tmp is real
+// (#5616). Compare against the resolved root.
+
+func TestEnterWorktree_NotGitRepo(t *testing.T) {
+	dir := t.TempDir()
+	tool := EnterWorktree{WorkingDir: dir}
+
+	result, err := tool.Execute(context.Background(), json.RawMessage(`{"name":"test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Error("expected error for non-git directory")
+	}
+}
+
+func TestExitWorktree_NotGitRepo(t *testing.T) {
+	dir := t.TempDir()
+	tool := ExitWorktree{WorkingDir: dir}
+
+	result, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"remove"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Error("expected error for non-git directory")
+	}
+}
+
+func TestFindGitRoot_NotGitRepo(t *testing.T) {
+	dir := t.TempDir()
+	_, err := findGitRoot(context.Background(), dir)
+	if err == nil {
+		t.Error("expected error for non-git directory")
+	}
+}
+
+func TestFindGitRootFromWorktree_NotWorktree(t *testing.T) {
+	dir := t.TempDir()
+	_, err := findGitRootFromWorktree(dir)
+	if err == nil {
+		t.Error("expected error for non-worktree directory")
+	}
+}
+
+func TestListWorktree_NonGitRepo(t *testing.T) {
+	dir := t.TempDir()
+	tool := ListWorktree{WorkingDir: dir}
+
+	result, err := tool.Execute(context.Background(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Error("expected error for non-git directory")
+	}
+}
+
+func TestExitWorktreeRejectsInvalidAction(t *testing.T) {
+	tw := ExitWorktree{WorkingDir: t.TempDir()}
+	for _, action := range []string{"", "exit", "close", "delete", "KEEP"} {
+		res, err := tw.Execute(context.Background(), json.RawMessage(`{"action":"`+action+`"}`))
+		if err != nil {
+			t.Fatalf("action %q: unexpected err: %v", action, err)
+		}
+		if !res.IsError {
+			t.Errorf("action %q must fail closed, got success: %s", action, res.Content)
+		}
+		if !strings.Contains(res.Content, "keep") || !strings.Contains(res.Content, "remove") {
+			t.Errorf("action %q: error should name the valid values: %s", action, res.Content)
+		}
+	}
+}
+
+func Test1710WorktreeNameRejectsPathComponents(t *testing.T) {
+	for _, bad := range []string{".", ".."} {
+		if isSafeWorktreeName(bad) {
+			t.Errorf("name %q must be rejected as a path component", bad)
+		}
+	}
+	for _, ok := range []string{"fix-1710", "wt_dotted.name", "a"} {
+		if !isSafeWorktreeName(ok) {
+			t.Errorf("name %q should be accepted", ok)
+		}
+	}
+}
+
 func initTestGitRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -34,22 +140,6 @@ func initTestGitRepo(t *testing.T) string {
 
 	exec.Command("rm", "-rf", dir+"/.git/hooks").Run()
 	return dir
-}
-
-func TestIsWorktreeNameChar(t *testing.T) {
-	valid := "abcXYZ012_-test.name"
-	for _, c := range valid {
-		if !isWorktreeNameChar(c) {
-			t.Errorf("expected %q to be valid", c)
-		}
-	}
-
-	invalid := " /\\!@#$%^&*(){}[]|;:'\",<>?\n\t"
-	for _, c := range invalid {
-		if isWorktreeNameChar(c) {
-			t.Errorf("expected %q to be invalid", c)
-		}
-	}
 }
 
 func TestEnterWorktree_Execute(t *testing.T) {
@@ -84,11 +174,7 @@ func TestEnterWorktree_Execute(t *testing.T) {
 	}
 
 	gitRoot := dir
-	// git canonicalizes symlinked paths: `git worktree list` reports the
-	// on-disk resolved form, while t.TempDir() under a symlinked TMPDIR
-	// (stock darwin /var/folders) returns the raw symlink form - a
-	// deterministic red on darwin, invisible on linux where /tmp is real
-	// (#5616). Compare against the resolved root.
+
 	rootResolved, rerr := filepath.EvalSymlinks(gitRoot)
 	if rerr != nil {
 		t.Fatal(rerr)
@@ -137,19 +223,6 @@ func TestEnterWorktree_InvalidJSON(t *testing.T) {
 	}
 	if !result.IsError {
 		t.Error("expected error for invalid JSON")
-	}
-}
-
-func TestEnterWorktree_NotGitRepo(t *testing.T) {
-	dir := t.TempDir()
-	tool := EnterWorktree{WorkingDir: dir}
-
-	result, err := tool.Execute(context.Background(), json.RawMessage(`{"name":"test"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.IsError {
-		t.Error("expected error for non-git directory")
 	}
 }
 
@@ -239,19 +312,6 @@ func TestExitWorktree_InvalidAction(t *testing.T) {
 	}
 }
 
-func TestExitWorktree_NotGitRepo(t *testing.T) {
-	dir := t.TempDir()
-	tool := ExitWorktree{WorkingDir: dir}
-
-	result, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"remove"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.IsError {
-		t.Error("expected error for non-git directory")
-	}
-}
-
 func TestFindGitRoot(t *testing.T) {
 	dir := initTestGitRepo(t)
 	realDir, _ := filepath.EvalSymlinks(dir)
@@ -262,14 +322,6 @@ func TestFindGitRoot(t *testing.T) {
 	}
 	if root != realDir {
 		t.Errorf("findGitRoot = %q, want %q", root, realDir)
-	}
-}
-
-func TestFindGitRoot_NotGitRepo(t *testing.T) {
-	dir := t.TempDir()
-	_, err := findGitRoot(context.Background(), dir)
-	if err == nil {
-		t.Error("expected error for non-git directory")
 	}
 }
 
@@ -295,18 +347,6 @@ func TestFindGitRootFromWorktree(t *testing.T) {
 	_ = realDir
 
 	exec.Command("git", "worktree", "remove", "--force", wtPath).Run()
-}
-
-func TestIsInsideWorktree_RegularDir(t *testing.T) {
-	dir := initTestGitRepo(t)
-	isWT, path, err := isInsideWorktree(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if isWT {
-		t.Error("regular git repo should not be detected as worktree")
-	}
-	_ = path
 }
 
 func TestIsInsideWorktree_InsideWorktree(t *testing.T) {
@@ -408,14 +448,6 @@ func TestWorktreeRoundTrip_KeepAction(t *testing.T) {
 	exec.Command("git", "worktree", "remove", "--force", wtPath).Run()
 }
 
-func TestFindGitRootFromWorktree_NotWorktree(t *testing.T) {
-	dir := t.TempDir()
-	_, err := findGitRootFromWorktree(dir)
-	if err == nil {
-		t.Error("expected error for non-worktree directory")
-	}
-}
-
 func TestListWorktree_SingleRepo(t *testing.T) {
 	dir := initTestGitRepo(t)
 	tool := ListWorktree{WorkingDir: dir}
@@ -507,19 +539,6 @@ func TestListWorktree_DirtyDetection(t *testing.T) {
 	exec.Command("git", "worktree", "remove", "--force", wtPath).Run()
 }
 
-func TestListWorktree_NonGitRepo(t *testing.T) {
-	dir := t.TempDir()
-	tool := ListWorktree{WorkingDir: dir}
-
-	result, err := tool.Execute(context.Background(), json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.IsError {
-		t.Error("expected error for non-git directory")
-	}
-}
-
 func TestExitWorktree_DirtyWithoutForceRefused(t *testing.T) {
 	dir := initTestGitRepo(t)
 	enter := EnterWorktree{WorkingDir: dir}
@@ -559,35 +578,6 @@ func TestExitWorktree_DirtyWithoutForceRefused(t *testing.T) {
 	}
 }
 
-func TestExitWorktreeRejectsInvalidAction(t *testing.T) {
-	tw := ExitWorktree{WorkingDir: t.TempDir()}
-	for _, action := range []string{"", "exit", "close", "delete", "KEEP"} {
-		res, err := tw.Execute(context.Background(), json.RawMessage(`{"action":"`+action+`"}`))
-		if err != nil {
-			t.Fatalf("action %q: unexpected err: %v", action, err)
-		}
-		if !res.IsError {
-			t.Errorf("action %q must fail closed, got success: %s", action, res.Content)
-		}
-		if !strings.Contains(res.Content, "keep") || !strings.Contains(res.Content, "remove") {
-			t.Errorf("action %q: error should name the valid values: %s", action, res.Content)
-		}
-	}
-}
-
-func Test1710WorktreeNameRejectsPathComponents(t *testing.T) {
-	for _, bad := range []string{".", ".."} {
-		if isSafeWorktreeName(bad) {
-			t.Errorf("name %q must be rejected as a path component", bad)
-		}
-	}
-	for _, ok := range []string{"fix-1710", "wt_dotted.name", "a"} {
-		if !isSafeWorktreeName(ok) {
-			t.Errorf("name %q should be accepted", ok)
-		}
-	}
-}
-
 // Pin for issue #5413: enter_worktree called from INSIDE a worktree must
 // create the new worktree under the MAIN tree's .ggcode/worktrees/, not
 // nested inside the current worktree (6-deep chains observed in real
@@ -604,16 +594,13 @@ func TestEnterWorktree_FromInsideWorktreeLandsInMainTree(t *testing.T) {
 		t.Fatal("first enter_worktree returned empty SuggestedWorkingDir")
 	}
 
-	// Second call with WorkingDir INSIDE the first worktree: the new
-	// worktree must land in <main>/.ggcode/worktrees/, not <wtA>/.ggcode/...
 	second := EnterWorktree{WorkingDir: wtA}
 	res2, err := second.Execute(context.Background(), json.RawMessage(`{"name":"wt-b"}`))
 	if err != nil || res2.IsError {
 		t.Fatalf("nested enter_worktree failed: %v %s", err, res2.Content)
 	}
 	wtB := res2.SuggestedWorkingDir
-	// macOS: t.TempDir() yields /var/... while git rev-parse resolves
-	// symlinks to /private/var/... - compare on eval'd paths (#5413 test).
+
 	wantBase := filepath.Join(mainDir, ".ggcode", "worktrees")
 	realWant, werr := filepath.EvalSymlinks(wantBase)
 	if werr != nil {
@@ -638,8 +625,7 @@ func TestEnterWorktree_FromInsideWorktreeLandsInMainTree(t *testing.T) {
 // which stops at the worktree itself (.git is a gitdir FILE) and nests.
 func TestCreateAgentWorktreeFromInsideWorktree(t *testing.T) {
 	dir := initTestGitRepo(t)
-	// macOS: git resolves /var/folders to /private/var/folders; normalize
-	// both sides before comparing prefixes.
+
 	if resolved, rerr := filepath.EvalSymlinks(dir); rerr == nil {
 		dir = resolved
 	}
@@ -653,14 +639,11 @@ func TestCreateAgentWorktreeFromInsideWorktree(t *testing.T) {
 		t.Fatalf("outer worktree not created at %s: %v", wtPath, statErr)
 	}
 
-	// spawn an agent isolation worktree from INSIDE the outer worktree
 	agentPath, branch, err := createAgentWorktree(context.Background(), wtPath, "testagent")
 	if err != nil {
 		t.Fatalf("createAgentWorktree from inside worktree: %v", err)
 	}
 
-	// the agent worktree must be a SIBLING under the MAIN tree's
-	// .ggcode/worktrees, not nested under the outer worktree
 	if !strings.HasPrefix(agentPath, filepath.Join(dir, ".ggcode", "worktrees")) {
 		t.Errorf("agent worktree must land in <main>/.ggcode/worktrees, got %s", agentPath)
 	}

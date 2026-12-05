@@ -125,10 +125,6 @@ var imSlashRegistry = []SlashCommand{
 	{Name: "context", Help: "Context budget view (TUI-only)", Category: "tui", Interactive: true},
 }
 
-func IMSlashRegistry() []SlashCommand {
-	return imSlashRegistry
-}
-
 func LookupIMSlashCommand(name string) (SlashCommand, bool) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	for _, c := range imSlashRegistry {

@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -915,10 +914,6 @@ func (a *tgAdapter) triggerNativeTyping(ctx context.Context, channelID string) e
 	return err
 }
 
-func (a *tgAdapter) resolveReplyTo(binding ChannelBinding) string {
-	return strings.TrimSpace(binding.LastInboundMessageID)
-}
-
 func (a *tgAdapter) handleCallbackQuery(ctx context.Context, cb map[string]any) {
 	cbID, _ := cb["id"].(string)
 	data, _ := cb["data"].(string)
@@ -1372,19 +1367,6 @@ func resolveTGSTTConfig(global config.IMSTTConfig, extra map[string]interface{})
 		return nil
 	}
 	return &cfg
-}
-
-func tgPayloadKeys(value any) string {
-	d, ok := value.(map[string]any)
-	if !ok || len(d) == 0 {
-		return "-"
-	}
-	keys := make([]string, 0, len(d))
-	for key := range d {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return strings.Join(keys, ",")
 }
 
 func (a *tgAdapter) SendInteractive(ctx context.Context, binding ChannelBinding, msg InteractiveMessage) (string, error) {

@@ -7,6 +7,25 @@ import (
 	"github.com/topcheer/ggcode/internal/chat"
 )
 
+func stripAnsiCodes(s string) string {
+	var result strings.Builder
+	inEscape := false
+	for _, c := range s {
+		if c == '\x1b' {
+			inEscape = true
+			continue
+		}
+		if inEscape {
+			if c == 'm' {
+				inEscape = false
+			}
+			continue
+		}
+		result.WriteRune(c)
+	}
+	return result.String()
+}
+
 func TestChatListFullFlow(t *testing.T) {
 	m := newTestModel()
 	m.handleResize(120, 40)
@@ -151,23 +170,4 @@ func TestChatListAgentToolItem(t *testing.T) {
 	if !strings.Contains(rendered, "●") {
 		t.Errorf("agent should show success after finish: %q", rendered)
 	}
-}
-
-func stripAnsiCodes(s string) string {
-	var result strings.Builder
-	inEscape := false
-	for _, c := range s {
-		if c == '\x1b' {
-			inEscape = true
-			continue
-		}
-		if inEscape {
-			if c == 'm' {
-				inEscape = false
-			}
-			continue
-		}
-		result.WriteRune(c)
-	}
-	return result.String()
 }

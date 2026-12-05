@@ -3,8 +3,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"net/url"
-	"strings"
 
 	"github.com/topcheer/ggcode/internal/debug"
 )
@@ -56,47 +54,4 @@ func (c *Client) ListResourceTemplates(ctx context.Context) ([]ResourceTemplate,
 	}
 	debug.Log("mcp-client", "server=%s resources/templates/list exceeded %d pages; stopping pagination", c.name, maxPaginationPages)
 	return all, nil
-}
-
-func ExpandURITemplate(tmpl string, vars map[string]string) (string, error) {
-	var b strings.Builder
-	for i := 0; i < len(tmpl); {
-		if tmpl[i] != '{' {
-			b.WriteByte(tmpl[i])
-			i++
-			continue
-		}
-		end := strings.IndexByte(tmpl[i:], '}')
-		if end < 0 {
-			return "", fmt.Errorf("uri template %q: unclosed '{'", tmpl)
-		}
-		expr := tmpl[i+1 : i+end]
-		i += end + 1
-		if expr == "" {
-			return "", fmt.Errorf("uri template %q: empty expression", tmpl)
-		}
-		reserved := false
-		switch expr[0] {
-		case '+':
-			reserved = true
-			expr = expr[1:]
-		case '#', '.', '/', ';', '?', '&':
-			return "", fmt.Errorf("uri template %q: operator %q not supported", tmpl, string(expr[0]))
-		}
-		if strings.ContainsAny(expr, ":*") {
-			return "", fmt.Errorf("uri template %q: prefix/composite modifier on %q not supported", tmpl, expr)
-		}
-		val, ok := vars[expr]
-		if !ok || strings.TrimSpace(val) == "" {
-			return "", fmt.Errorf("uri template %q: missing value for variable %q", tmpl, expr)
-		}
-		if reserved {
-
-			b.WriteString(val)
-		} else {
-
-			b.WriteString(strings.ReplaceAll(url.QueryEscape(val), "+", "%20"))
-		}
-	}
-	return b.String(), nil
 }

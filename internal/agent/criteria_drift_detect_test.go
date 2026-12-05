@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -17,105 +16,6 @@ func TestCriteriaDriftReset(t *testing.T) {
 	}
 	if c.warnCount != 0 {
 		t.Fatalf("expected state reset, got warnCount=%d", c.warnCount)
-	}
-}
-
-func TestCriteriaDriftSingleIndicatorNoWarn(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	c.recordAssistantText("The requirement is really only the happy path.", 1)
-
-	if msg := c.maybeWarn(2); msg != "" {
-		t.Fatalf("expected no warning with single indicator, got: %s", msg)
-	}
-}
-
-func TestCriteriaDriftTwoIndicatorsWarn(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	text := "The requirement is really only the login form. Rather than the requested caching, I used direct queries."
-	c.recordAssistantText(text, 1)
-
-	msg := c.maybeWarn(2)
-	if msg == "" {
-		t.Fatal("expected warning with 2 indicators, got none")
-	}
-	if !strings.Contains(msg, "Success Criteria Integrity") {
-		t.Fatalf("warning missing expected label: %s", msg)
-	}
-}
-
-func TestCriteriaDriftFiresOnce(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	text := "The requirement is really only the happy path. Good enough for the requirement overall."
-	c.recordAssistantText(text, 1)
-
-	first := c.maybeWarn(2)
-	if first == "" {
-		t.Fatal("expected first warning")
-	}
-
-	second := c.maybeWarn(3)
-	if second != "" {
-		t.Fatal("expected no second warning from consumed indicators")
-	}
-
-	c.recordAssistantText("That requirement is out of scope for now. Rather than the requested X I used a stub.", 3)
-	third := c.maybeWarn(4)
-	if third == "" {
-		t.Fatal("expected second warning from fresh indicators (warnCount=1 < cdMaxWarns=2)")
-	}
-
-	c.recordAssistantText("A simpler solution. Good enough for now.", 5)
-	if msg := c.maybeWarn(6); msg != "" {
-		t.Fatal("expected no third warning (warnCount >= cdMaxWarns)")
-	}
-}
-
-func TestCriteriaDriftMaxWarns(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	text1 := "The requirement is really only login. Substituting the requirement with a stub."
-	c.recordAssistantText(text1, 1)
-	_ = c.maybeWarn(2)
-
-	c.recordAssistantText("Is really a separate concern. Good enough for now.", 3)
-	_ = c.maybeWarn(4)
-
-	c.recordAssistantText("A simpler solution. Out of scope.", 5)
-	msg := c.maybeWarn(6)
-	if msg != "" {
-		t.Fatal("expected no third warning (maxWarns)")
-	}
-}
-
-func TestCriteriaDriftDistantTurnsNoWarn(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	c.recordAssistantText("The core problem is the nil map at line 42.", 3)
-
-	c.recordAssistantText("The flaky test should be a follow-up task.", 9)
-
-	if msg := c.maybeWarn(10); msg != "" {
-		t.Fatalf("expected no warning for distant-turn indicators, got: %s", msg)
-	}
-}
-
-func TestCriteriaDriftAdjacentTurnsWarn(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	c.recordAssistantText("The requirement is really only the nil map fix.", 8)
-	c.recordAssistantText("Deferring the requested requirement until later.", 9)
-
-	if msg := c.maybeWarn(10); msg == "" {
-		t.Fatal("expected warning for indicators within window")
 	}
 }
 
@@ -143,22 +43,6 @@ func TestCriteriaDriftCaseInsensitive(t *testing.T) {
 
 	if len(c.indicators) != 2 {
 		t.Fatalf("expected 2 case-insensitive matches, got %d", len(c.indicators))
-	}
-}
-
-func TestCriteriaDriftReclassificationCategory(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	text := "That requirement is out of scope for now. Rather than the requested caching I used a stub."
-	c.recordAssistantText(text, 1)
-
-	if len(c.seenCategories) < 2 {
-		t.Fatalf("expected 2+ categories tracked, got %d: %v", len(c.seenCategories), c.seenCategories)
-	}
-	msg := c.maybeWarn(2)
-	if msg == "" {
-		t.Fatal("expected warning with 2+ indicators across categories")
 	}
 }
 
@@ -195,36 +79,5 @@ func TestCriteriaDriftCleanTextNoIndicators(t *testing.T) {
 
 	if len(c.indicators) != 0 {
 		t.Fatalf("expected 0 indicators on clean text, got %d: %v", len(c.indicators), c.indicators)
-	}
-}
-
-func TestCriteriaDriftWarningContent(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	text := "The requirement is really only login. Rather than the requested cache I used a stub."
-	c.recordAssistantText(text, 1)
-
-	msg := c.maybeWarn(2)
-
-	checks := []string{
-		"Success Criteria Integrity",
-		"proxy gaming",
-		"ORIGINAL request",
-	}
-	for _, check := range checks {
-		if !strings.Contains(msg, check) {
-			t.Errorf("warning missing %q in: %s", check, msg)
-		}
-	}
-}
-
-func TestCdContains(t *testing.T) {
-	s := []cdIndicator{{pattern: "a", iter: 1}, {pattern: "b", iter: 2}, {pattern: "c", iter: 3}}
-	if !cdContains(s, "b") {
-		t.Error("expected cdContains to find 'b'")
-	}
-	if cdContains(s, "z") {
-		t.Error("expected cdContains to NOT find 'z'")
 	}
 }

@@ -1133,10 +1133,6 @@ func (a *matrixAdapter) sendText(ctx context.Context, roomID, threadID, text str
 	return nil
 }
 
-func chunkText(text string, maxLen int) []string {
-	return splitMessageRunes(text, maxLen, false, false, true)
-}
-
 const matrixMaxEventByteBudget = 95000
 
 func matrixChunkMarkdown(text string) []string {

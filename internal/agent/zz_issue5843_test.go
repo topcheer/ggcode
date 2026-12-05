@@ -3,9 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"sync"
-	"testing"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/permission"
@@ -66,61 +64,4 @@ var tc5843 = provider.ToolCallDelta{Name: "run_probe", Arguments: json.RawMessag
 
 func allowAll5843(context.Context, string, string) permission.Decision {
 	return permission.Allow
-}
-
-func TestIssue5843_ApprovalBoundaryDrainsQueuedInput(t *testing.T) {
-	probe := &probe5843Tool{}
-	var mu sync.Mutex
-	drained := 0
-	onInterrupt := func() []provider.ContentBlock {
-		mu.Lock()
-		defer mu.Unlock()
-		drained++
-		if drained == 1 {
-			return []provider.ContentBlock{{Type: "text", Text: "also run the linter on the generated files"}}
-		}
-		return nil
-	}
-	a := new5843GateAgent(allowAll5843, onInterrupt, probe)
-
-	res := a.executeToolWithPermission(context.Background(), tc5843)
-	if res.IsError {
-		t.Fatalf("approved probe must execute cleanly, got error: %s", res.Content)
-	}
-	if probe.count() != 1 {
-		t.Fatalf("approved probe must execute exactly once, got %d", probe.count())
-	}
-	found := false
-	for _, msg := range a.contextManager.Messages() {
-		if msg.Role != "user" {
-			continue
-		}
-		for _, b := range msg.Content {
-			if b.Type == "text" && strings.Contains(b.Text, "also run the linter on the generated files") {
-				found = true
-			}
-		}
-	}
-	if !found {
-		t.Fatal("guidance queued during the approval wait must be drained at the approval boundary and land in the context for the next turn")
-	}
-}
-
-func TestIssue5843_RetractionDuringApprovalCancelsExecution(t *testing.T) {
-	probe := &probe5843Tool{}
-	onInterrupt := func() []provider.ContentBlock {
-		return []provider.ContentBlock{{Type: "text", Text: "stop"}}
-	}
-	a := new5843GateAgent(allowAll5843, onInterrupt, probe)
-
-	res := a.executeToolWithPermission(context.Background(), tc5843)
-	if probe.count() != 0 {
-		t.Fatalf("retraction queued during the approval wait must cancel execution, tool ran %d time(s)", probe.count())
-	}
-	if !res.IsError {
-		t.Fatal("retraction must yield an error result so the model sees the cancellation")
-	}
-	if !strings.Contains(strings.ToLower(res.Content), "retract") {
-		t.Fatalf("result should state the retraction, got: %s", res.Content)
-	}
 }

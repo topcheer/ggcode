@@ -124,14 +124,6 @@ func buildReadOnlyToolNames() map[string]bool {
 	return m
 }
 
-// SandboxToolNames returns the built-in tools callable inside code_execution
-// (sorted): the read-only allowlist plus the shell tool. Tests and the
-// self-check use it to assert the list against a real registry; the model gets
-// it at runtime through tools.names().
-func SandboxToolNames() []string {
-	return sandboxCallableNames()
-}
-
 // sandboxNoMemberPattern matches goja's error for `tools.X` when X was never
 // injected, e.g. "TypeError: Object has no member 'list_memory'".
 var sandboxNoMemberPattern = regexp.MustCompile(`Object has no member '([A-Za-z_$][A-Za-z0-9_$]*)'`)
@@ -171,6 +163,7 @@ var sandboxMemberNamePattern = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 // sandbox sees the actionable text too (the exit-point rewrite only covered
 // uncaught errors).
 func (c CodeExecution) wrapToolsInProxy(vm *goja.Runtime, toolsObj *goja.Object) goja.Value {
+
 	// goja.Proxy implements valueContainer, so ToValue lifts it into the runtime.
 	return vm.ToValue(vm.NewProxy(toolsObj, &goja.ProxyTrapConfig{
 		Get: func(target *goja.Object, property string, receiver goja.Value) goja.Value {

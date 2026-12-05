@@ -20,27 +20,6 @@ func TestValidateSchemaConstraints_EnumValid(t *testing.T) {
 	}
 }
 
-func TestValidateSchemaConstraints_EnumInvalid(t *testing.T) {
-	schema := json.RawMessage(`{
-		"type": "object",
-		"properties": {
-			"action": {"type": "string", "enum": ["read", "write", "delete"]}
-		},
-		"required": ["action"]
-	}`)
-	args := json.RawMessage(`{"action": "explode"}`)
-	msg := ValidateSchemaConstraints(schema, args)
-	if msg == "" {
-		t.Fatal("invalid enum should fail")
-	}
-	if !containsStr(msg, "read") || !containsStr(msg, "write") || !containsStr(msg, "delete") {
-		t.Errorf("error should list allowed values, got: %s", msg)
-	}
-	if !containsStr(msg, "explode") {
-		t.Errorf("error should mention the invalid value, got: %s", msg)
-	}
-}
-
 func TestValidateSchemaConstraints_EnumNumeric(t *testing.T) {
 	schema := json.RawMessage(`{
 		"type": "object",
@@ -52,23 +31,6 @@ func TestValidateSchemaConstraints_EnumNumeric(t *testing.T) {
 	msg := ValidateSchemaConstraints(schema, args)
 	if msg == "" {
 		t.Fatal("invalid numeric enum should fail")
-	}
-}
-
-func TestValidateSchemaConstraints_Minimum(t *testing.T) {
-	schema := json.RawMessage(`{
-		"type": "object",
-		"properties": {
-			"offset": {"type": "integer", "minimum": 0}
-		}
-	}`)
-	args := json.RawMessage(`{"offset": -5}`)
-	msg := ValidateSchemaConstraints(schema, args)
-	if msg == "" {
-		t.Fatal("value below minimum should fail")
-	}
-	if !containsStr(msg, "0") {
-		t.Errorf("error should mention minimum value, got: %s", msg)
 	}
 }
 
@@ -251,5 +213,43 @@ func TestStripUnknownParams_EmptyArgs(t *testing.T) {
 	out := StripUnknownParams(schema, nil)
 	if out != nil {
 		t.Errorf("nil args should return nil")
+	}
+}
+
+func TestValidateSchemaConstraints_EnumInvalid(t *testing.T) {
+	schema := json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"action": {"type": "string", "enum": ["read", "write", "delete"]}
+		},
+		"required": ["action"]
+	}`)
+	args := json.RawMessage(`{"action": "explode"}`)
+	msg := ValidateSchemaConstraints(schema, args)
+	if msg == "" {
+		t.Fatal("invalid enum should fail")
+	}
+	if !containsStr(msg, "read") || !containsStr(msg, "write") || !containsStr(msg, "delete") {
+		t.Errorf("error should list allowed values, got: %s", msg)
+	}
+	if !containsStr(msg, "explode") {
+		t.Errorf("error should mention the invalid value, got: %s", msg)
+	}
+}
+
+func TestValidateSchemaConstraints_Minimum(t *testing.T) {
+	schema := json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"offset": {"type": "integer", "minimum": 0}
+		}
+	}`)
+	args := json.RawMessage(`{"offset": -5}`)
+	msg := ValidateSchemaConstraints(schema, args)
+	if msg == "" {
+		t.Fatal("value below minimum should fail")
+	}
+	if !containsStr(msg, "0") {
+		t.Errorf("error should mention minimum value, got: %s", msg)
 	}
 }

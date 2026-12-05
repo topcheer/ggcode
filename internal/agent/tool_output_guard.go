@@ -29,11 +29,6 @@ type guardReport struct {
 	Fill      float64
 }
 
-func guardToolOutput(content string, contextFill float64) string {
-	out, _ := guardToolOutputReport(content, contextFill)
-	return out
-}
-
 func guardToolOutputReport(content string, contextFill float64) (string, guardReport) {
 	if contextFill < contextFillModerate {
 		_ = contextFill // Ring-noise control: pass-through fired per tool result; only truncation events log.

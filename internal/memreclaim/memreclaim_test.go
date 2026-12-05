@@ -27,6 +27,7 @@ func TestThresholdEnv(t *testing.T) {
 	if got := Threshold(); got != 1<<30 {
 		t.Fatalf("Threshold env -> %d, want 1GiB", got)
 	}
+
 	// below the minimum floor: falls back to default
 	t.Setenv("GGCODE_MEMRECLAIM_THRESHOLD", "1000")
 	if got := Threshold(); got != DefaultThreshold {
@@ -76,25 +77,4 @@ func TestLoopConditionalReclaim(t *testing.T) {
 	t.Setenv("GGCODE_MEMRECLAIM_INTERVAL", "0")
 	noStop := Start()
 	noStop() // must not panic on immediate stop
-}
-
-func TestIdleSpanBytes(t *testing.T) {
-	savedStats := *statsFn.Load()
-	t.Cleanup(func() { statsFn.Store(&savedStats) })
-	s := func(ms *runtime.MemStats) {
-		ms.HeapIdle = 900
-		ms.HeapInuse = 400
-	}
-	statsFn.Store(&s)
-	if got := idleSpanBytes(); got != 500 {
-		t.Fatalf("idleSpanBytes = %d, want 500", got)
-	}
-	s2 := func(ms *runtime.MemStats) { // inuse > idle: clamp to 0
-		ms.HeapIdle = 100
-		ms.HeapInuse = 900
-	}
-	statsFn.Store(&s2)
-	if got := idleSpanBytes(); got != 0 {
-		t.Fatalf("idleSpanBytes clamp = %d, want 0", got)
-	}
 }

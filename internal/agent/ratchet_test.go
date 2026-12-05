@@ -166,28 +166,3 @@ fatal error: cannot compile`
 		t.Fatalf("expected 4 error lines, got %d: %v", len(errors), errors)
 	}
 }
-
-func TestRecencyWeightedScore(t *testing.T) {
-	now := time.Now()
-
-	score := recencyWeightedScore(5, now, now)
-	if score < 4.9 || score > 5.1 {
-		t.Errorf("expected score ~5.0 for just-seen rule with 5 hits, got %.2f", score)
-	}
-
-	score = recencyWeightedScore(5, now.Add(-7*24*time.Hour), now)
-	if score < 2.0 || score > 3.0 {
-		t.Errorf("expected score ~2.5 for 7-day-old rule with 5 hits, got %.2f", score)
-	}
-
-	score = recencyWeightedScore(5, now.Add(-30*24*time.Hour), now)
-	if score > 1.5 {
-		t.Errorf("expected low score for 30-day-old rule, got %.2f", score)
-	}
-
-	recentLow := recencyWeightedScore(1, now, now)
-	staleHigh := recencyWeightedScore(10, now.Add(-14*24*time.Hour), now)
-	if recentLow >= staleHigh {
-		t.Errorf("expected stale high-hit (%.2f) to outrank recent low-hit (%.2f)", staleHigh, recentLow)
-	}
-}

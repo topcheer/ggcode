@@ -10,21 +10,6 @@ type TokenUsage struct {
 	PromptTokensTotal int `json:"prompt_tokens_total,omitempty"`
 }
 
-func (u TokenUsage) DisplayInputTokens() int {
-	if u.CacheRead <= 0 {
-		return u.InputTokens
-	}
-	if u.PromptTokensTotal > 0 {
-		if normalized := u.PromptTokensTotal - u.CacheRead; normalized >= 0 {
-			if normalized < u.InputTokens {
-				return normalized
-			}
-			return u.InputTokens
-		}
-	}
-	return u.InputTokens
-}
-
 func FormatCost(usd float64) string {
 	sign := ""
 	if usd < 0 {

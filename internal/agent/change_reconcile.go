@@ -59,21 +59,6 @@ func (c *changeReconcileState) dirtyFileCount() int {
 	return len(c.preRunDirty)
 }
 
-// isWorktreeScopedPath reports whether rel is inside a registered git
-// worktree directory (#5524): ".ggcode/worktrees/<name>/..." or an absolute
-// path containing that component. Such paths belong to the sibling
-// worktree, never to the main working tree.
-func isWorktreeScopedPath(rel string) bool {
-	if rel == "" {
-		return false
-	}
-	marker := filepath.Join(".ggcode", "worktrees") + string(filepath.Separator)
-	if strings.HasPrefix(rel, marker) || strings.Contains(rel, string(filepath.Separator)+marker) {
-		return true
-	}
-	return false
-}
-
 // isGgcodeRuntimePath reports whether rel lives inside the workspace's
 // .ggcode/ directory: ggcode's own runtime state (tool-usage hints, sibling
 // worktrees, memories, training samples, skill bundles). Those files are
@@ -161,6 +146,7 @@ func (a *Agent) checkChangeReconcile(runStats *RunStats) string {
 
 	var unexpected []string
 	for _, f := range gitChanged {
+
 		// Same exclusion as capturePreRunState: .ggcode/ is ggcode's own
 		// runtime state, not a source change the agent must account for.
 		if isGgcodeRuntimePath(normalizeReconcilePath(workingDir, f)) {

@@ -20,34 +20,6 @@ const detachedHelperEnv = "GGCODE_TEST_DETACHED_HELPER"
 const detachedChildEnv = "GGCODE_TEST_DETACHED_CHILD"
 const detachedIgnoreTermEnv = "GGCODE_TEST_DETACHED_IGNORE_TERM"
 
-func TestRunCommandDetachedHelper(t *testing.T) {
-	if os.Getenv(detachedHelperEnv) != "1" {
-		t.Skip("helper process only")
-	}
-
-	pidFile := os.Args[len(os.Args)-1]
-	if os.Getenv(detachedChildEnv) == "1" {
-		if os.Getenv(detachedIgnoreTermEnv) == "1" {
-			signal.Ignore(syscall.SIGTERM)
-		}
-		if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
-			t.Fatalf("write child pid: %v", err)
-		}
-		time.Sleep(60 * time.Second)
-		return
-	}
-
-	cmd := exec.Command(os.Args[0], "-test.run=TestRunCommandDetachedHelper", "--", pidFile)
-	cmd.Env = append(os.Environ(), detachedHelperEnv+"=1", detachedChildEnv+"=1")
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start detached child: %v", err)
-	}
-	time.Sleep(60 * time.Second)
-}
-
 func TestRunCommand_ContextCancelStopsDetachedDescendants(t *testing.T) {
 	testRunCommandContextCancelStopsDetachedDescendants(t, false)
 }
@@ -139,6 +111,34 @@ func testRunCommandContextCancelStopsDetachedDescendants(t *testing.T, ignoreTer
 	} else if err != syscall.ESRCH {
 		t.Fatalf("expected detached child lookup to return ESRCH, got %v", err)
 	}
+}
+
+func TestRunCommandDetachedHelper(t *testing.T) {
+	if os.Getenv(detachedHelperEnv) != "1" {
+		t.Skip("helper process only")
+	}
+
+	pidFile := os.Args[len(os.Args)-1]
+	if os.Getenv(detachedChildEnv) == "1" {
+		if os.Getenv(detachedIgnoreTermEnv) == "1" {
+			signal.Ignore(syscall.SIGTERM)
+		}
+		if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			t.Fatalf("write child pid: %v", err)
+		}
+		time.Sleep(60 * time.Second)
+		return
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=TestRunCommandDetachedHelper", "--", pidFile)
+	cmd.Env = append(os.Environ(), detachedHelperEnv+"=1", detachedChildEnv+"=1")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start detached child: %v", err)
+	}
+	time.Sleep(60 * time.Second)
 }
 
 func TestRunCommand_GUIAppNotKilledByTimeoutTimer(t *testing.T) {

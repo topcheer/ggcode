@@ -68,10 +68,6 @@ func hasCardSignatures(raw json.RawMessage) bool {
 
 type jwksFetcher func(ctx context.Context, jku string) (map[string]json.RawMessage, error)
 
-func VerifyAgentCardSignature(rawCard []byte) ([]CardSignatureResult, bool) {
-	return verifyAgentCardSignature(context.Background(), rawCard, fetchJWKS)
-}
-
 func verifyAgentCardSignature(ctx context.Context, rawCard []byte, fetcher jwksFetcher) ([]CardSignatureResult, bool) {
 	var cardMap map[string]json.RawMessage
 	if err := json.Unmarshal(rawCard, &cardMap); err != nil {

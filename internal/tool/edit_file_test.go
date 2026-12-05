@@ -9,15 +9,6 @@ import (
 	"testing"
 )
 
-func TestEditFileSchemaWarnsOldTextUniqueness(t *testing.T) {
-	params := string(EditFile{}.Parameters())
-	for _, want := range []string{"line-number prefixes", "byte-for-byte", "unique in the file"} {
-		if !containsAny(params, want) {
-			t.Fatalf("edit_file schema should mention %q, got %s", want, params)
-		}
-	}
-}
-
 func TestEditFile_Basic(t *testing.T) {
 	dir := t.TempDir()
 	fp := filepath.Join(dir, "test.go")
@@ -277,6 +268,33 @@ func TestEditFile_DiagnoseMatchFailure_NoMatchInFile(t *testing.T) {
 	}
 }
 
+func TestJaccardSimilarity(t *testing.T) {
+	a := tokenize("func processData")
+	b := tokenize("func processData data")
+
+	sim := jaccardSimilarity(a, b)
+	if sim < 0.6 || sim > 0.7 {
+		t.Errorf("expected ~0.667, got %f", sim)
+	}
+
+	if s := jaccardSimilarity(a, a); s != 1.0 {
+		t.Errorf("expected 1.0 for identical sets, got %f", s)
+	}
+
+	if s := jaccardSimilarity(a, tokenize("zzzzz")); s != 0 {
+		t.Errorf("expected 0 for disjoint sets, got %f", s)
+	}
+}
+
+func TestEditFileSchemaWarnsOldTextUniqueness(t *testing.T) {
+	params := string(EditFile{}.Parameters())
+	for _, want := range []string{"line-number prefixes", "byte-for-byte", "unique in the file"} {
+		if !containsAny(params, want) {
+			t.Fatalf("edit_file schema should mention %q, got %s", want, params)
+		}
+	}
+}
+
 func TestFindNearestLines(t *testing.T) {
 	fileLines := []string{
 		"package main",
@@ -339,24 +357,6 @@ func TestTokenize(t *testing.T) {
 		if _, ok := tokens[tok]; !ok {
 			t.Errorf("missing token %q", tok)
 		}
-	}
-}
-
-func TestJaccardSimilarity(t *testing.T) {
-	a := tokenize("func processData")
-	b := tokenize("func processData data")
-
-	sim := jaccardSimilarity(a, b)
-	if sim < 0.6 || sim > 0.7 {
-		t.Errorf("expected ~0.667, got %f", sim)
-	}
-
-	if s := jaccardSimilarity(a, a); s != 1.0 {
-		t.Errorf("expected 1.0 for identical sets, got %f", s)
-	}
-
-	if s := jaccardSimilarity(a, tokenize("zzzzz")); s != 0 {
-		t.Errorf("expected 0 for disjoint sets, got %f", s)
 	}
 }
 

@@ -5,63 +5,6 @@ import (
 	"time"
 )
 
-func TestSessionTimeoutDisabled(t *testing.T) {
-	s := newSessionTimeoutState(0)
-	s.start(false)
-
-	if msg := s.check(); msg != "" {
-		t.Fatalf("expected empty message for disabled timeout, got %q", msg)
-	}
-	if s.shouldStop() {
-		t.Fatal("expected shouldStop=false for disabled timeout")
-	}
-}
-
-func TestSessionTimeoutNotYetExpired(t *testing.T) {
-	s := newSessionTimeoutState(10 * time.Minute)
-	s.start(false)
-
-	if msg := s.check(); msg != "" {
-		t.Fatalf("expected empty message before timeout, got %q", msg)
-	}
-	if s.shouldStop() {
-		t.Fatal("expected shouldStop=false before timeout")
-	}
-}
-
-func TestSessionTimeoutExpired(t *testing.T) {
-	s := &sessionTimeoutState{
-		timeout: 1 * time.Nanosecond,
-	}
-	s.start(false)
-
-	time.Sleep(2 * time.Millisecond)
-
-	if !s.shouldStop() {
-		t.Fatal("expected shouldStop=true after timeout")
-	}
-	msg := s.check()
-	if msg == "" {
-		t.Fatal("expected non-empty message after timeout")
-	}
-}
-
-func TestSessionTimeoutWarnings(t *testing.T) {
-	s := &sessionTimeoutState{
-		timeout: 100 * time.Millisecond,
-	}
-	s.start(false)
-
-	time.Sleep(85 * time.Millisecond)
-	msg := s.check()
-	if msg == "" {
-		t.Fatal("expected warning message")
-	}
-	if !contains(msg, "80%") {
-		t.Fatalf("expected 80%% in message, got %q", msg)
-	}
-}
-
 func TestSessionTimeoutAutopilotDefault(t *testing.T) {
 	s := newSessionTimeoutState(0)
 
@@ -98,23 +41,5 @@ func TestEffectiveSessionTimeout(t *testing.T) {
 	got = EffectiveSessionTimeout(0, false)
 	if got != 0 {
 		t.Fatalf("expected 0, got %v", got)
-	}
-}
-
-func TestSessionTimeoutWarningOnce(t *testing.T) {
-	s := &sessionTimeoutState{
-		timeout: 100 * time.Millisecond,
-	}
-	s.start(false)
-
-	time.Sleep(85 * time.Millisecond)
-	msg1 := s.check()
-	if msg1 == "" {
-		t.Fatal("expected first warning")
-	}
-
-	msg2 := s.check()
-	if msg2 != "" {
-		t.Fatalf("expected empty second warning (already fired), got %q", msg2)
 	}
 }

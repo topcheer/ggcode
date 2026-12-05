@@ -107,10 +107,6 @@ func newAdaptiveEffortState() *adaptiveEffortState {
 	return &adaptiveEffortState{}
 }
 
-func (s *adaptiveEffortState) recordToolResult(toolName string, isError bool) {
-	s.recordToolResultErr(toolName, isError, "")
-}
-
 func (s *adaptiveEffortState) recordToolResultErr(toolName string, isError bool, errText string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -243,17 +239,4 @@ func (a *Agent) restoreEffort(previous string) {
 
 	a.setReasoningEffortInternal(previous)
 	debug.Log("adaptive-effort", "restored effort to: %q", previous)
-}
-
-func effortLevelDisplayName(effort string) string {
-	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "low":
-		return "Low (fast)"
-	case "medium":
-		return "Medium (balanced)"
-	case "high":
-		return "High (thorough)"
-	default:
-		return "Auto"
-	}
 }

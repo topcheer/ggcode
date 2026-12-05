@@ -7,25 +7,6 @@ import (
 	"testing"
 )
 
-func TestIssue3799_IndentedNumberedVerdictRecoversNum(t *testing.T) {
-	for _, tc := range []struct {
-		line string
-		want int
-	}{
-		{"  1. [not done] evidence tail", 1},
-		{"1. [not done] x", 1},
-		{"[not done] x", 0},
-	} {
-		m := verdictLineRe.FindStringSubmatch(tc.line)
-		if len(m) == 0 {
-			t.Fatalf("verdict line should match: %q", tc.line)
-		}
-		if got := numberedVerdictPrefix("", m[0]); got != tc.want {
-			t.Fatalf("%q: got %d, want %d", tc.line, got, tc.want)
-		}
-	}
-}
-
 func vrmParseExpr(t *testing.T, src string) ast.Expr {
 	t.Helper()
 	fset := token.NewFileSet()

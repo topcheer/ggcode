@@ -40,22 +40,6 @@ func (e *errorBudget) record(success bool) {
 	e.head = (e.head + 1) % e.window
 }
 
-// burnRate is the current failure rate inside the window (0 when empty).
-func (e *errorBudget) burnRate() float64 {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.filled == 0 && len(e.ring) == 0 {
-		return 0
-	}
-	fails := 0
-	for _, ok := range e.ring {
-		if !ok {
-			fails++
-		}
-	}
-	return float64(fails) / float64(len(e.ring))
-}
-
 // evaluate records the outcome. It never returns guidance: the former
 // fast-burn warning and breaker injection are gone (the AI decides when to
 // stop). Kept as the single recording entry point for the watcher.

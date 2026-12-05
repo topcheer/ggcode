@@ -38,6 +38,75 @@ func makeTestNotebook(t *testing.T) string {
 	return fp
 }
 
+func TestNotebookEdit_OutOfRange(t *testing.T) {
+	fp := makeTestNotebook(t)
+	ne := NotebookEdit{}
+
+	input, _ := json.Marshal(map[string]interface{}{
+		"notebook_path": fp,
+		"cell_number":   99,
+		"operation":     "replace",
+		"source":        "x",
+	})
+
+	result, err := ne.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Error("expected error for out of range cell_number")
+	}
+}
+
+func TestNotebookEdit_NotIpynb(t *testing.T) {
+	ne := NotebookEdit{}
+	input, _ := json.Marshal(map[string]interface{}{
+		"notebook_path": "/tmp/test.txt",
+		"operation":     "replace",
+	})
+	result, err := ne.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Error("expected error for non-.ipynb file")
+	}
+}
+
+func TestNotebookEdit_MissingCellNumber(t *testing.T) {
+	fp := makeTestNotebook(t)
+	ne := NotebookEdit{}
+
+	input, _ := json.Marshal(map[string]interface{}{
+		"notebook_path": fp,
+		"operation":     "replace",
+		"source":        "x",
+	})
+
+	result, err := ne.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Error("expected error for missing cell_number on replace")
+	}
+}
+
+func TestNotebookEditDescriptionClarifiesOutputsAreNotPreserved(t *testing.T) {
+	tool := NotebookEdit{}
+	for _, want := range []string{"Always use this tool for editing .ipynb files", "no outputs", "null execution_count"} {
+		if !strings.Contains(tool.Description(), want) {
+			t.Fatalf("notebook_edit description should mention %q, got %q", want, tool.Description())
+		}
+	}
+	params := string(tool.Parameters())
+	for _, want := range []string{"without outputs", "null execution_count"} {
+		if !strings.Contains(params, want) {
+			t.Fatalf("notebook_edit schema should mention %q, got %s", want, params)
+		}
+	}
+}
+
 func TestNotebookEdit_Replace(t *testing.T) {
 	fp := makeTestNotebook(t)
 	ne := NotebookEdit{}
@@ -109,60 +178,6 @@ func TestNotebookEdit_Delete(t *testing.T) {
 	}
 }
 
-func TestNotebookEdit_OutOfRange(t *testing.T) {
-	fp := makeTestNotebook(t)
-	ne := NotebookEdit{}
-
-	input, _ := json.Marshal(map[string]interface{}{
-		"notebook_path": fp,
-		"cell_number":   99,
-		"operation":     "replace",
-		"source":        "x",
-	})
-
-	result, err := ne.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.IsError {
-		t.Error("expected error for out of range cell_number")
-	}
-}
-
-func TestNotebookEdit_NotIpynb(t *testing.T) {
-	ne := NotebookEdit{}
-	input, _ := json.Marshal(map[string]interface{}{
-		"notebook_path": "/tmp/test.txt",
-		"operation":     "replace",
-	})
-	result, err := ne.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.IsError {
-		t.Error("expected error for non-.ipynb file")
-	}
-}
-
-func TestNotebookEdit_MissingCellNumber(t *testing.T) {
-	fp := makeTestNotebook(t)
-	ne := NotebookEdit{}
-
-	input, _ := json.Marshal(map[string]interface{}{
-		"notebook_path": fp,
-		"operation":     "replace",
-		"source":        "x",
-	})
-
-	result, err := ne.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.IsError {
-		t.Error("expected error for missing cell_number on replace")
-	}
-}
-
 func TestSourceToLines(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -185,21 +200,6 @@ func TestSourceToLines(t *testing.T) {
 			if got[i] != tt.expected[i] {
 				t.Errorf("sourceToLines(%q)[%d]: expected %q, got %q", tt.input, i, tt.expected[i], got[i])
 			}
-		}
-	}
-}
-
-func TestNotebookEditDescriptionClarifiesOutputsAreNotPreserved(t *testing.T) {
-	tool := NotebookEdit{}
-	for _, want := range []string{"Always use this tool for editing .ipynb files", "no outputs", "null execution_count"} {
-		if !strings.Contains(tool.Description(), want) {
-			t.Fatalf("notebook_edit description should mention %q, got %q", want, tool.Description())
-		}
-	}
-	params := string(tool.Parameters())
-	for _, want := range []string{"without outputs", "null execution_count"} {
-		if !strings.Contains(params, want) {
-			t.Fatalf("notebook_edit schema should mention %q, got %s", want, params)
 		}
 	}
 }

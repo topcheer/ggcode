@@ -6,39 +6,6 @@ import (
 	openai "github.com/sashabaranov/go-openai"
 )
 
-func TestAnthropicProvider_SetToolChoice(t *testing.T) {
-	p := NewAnthropicProvider("test-key", "claude-sonnet-4-20250514", 4096)
-
-	if got := p.ToolChoice(); got != "" {
-		t.Fatalf("expected empty tool_choice, got %q", got)
-	}
-
-	p.SetToolChoice("required")
-	if got := p.ToolChoice(); got != "required" {
-		t.Fatalf("expected %q, got %q", "required", got)
-	}
-
-	p.SetToolChoice("  NONE  ")
-	if got := p.ToolChoice(); got != "none" {
-		t.Fatalf("expected %q, got %q", "none", got)
-	}
-
-	p.SetToolChoice("Auto")
-	if got := p.ToolChoice(); got != "auto" {
-		t.Fatalf("expected %q, got %q", "auto", got)
-	}
-}
-
-func TestAnthropicProvider_ToolChoicePreservedInClone(t *testing.T) {
-	p := NewAnthropicProvider("test-key", "claude-sonnet-4-20250514", 4096)
-	p.SetToolChoice("required")
-
-	clone := p.CloneWithModel("claude-sonnet-4-20250514")
-	if got := clone.(*AnthropicProvider).ToolChoice(); got != "required" {
-		t.Fatalf("expected cloned tool_choice %q, got %q", "required", got)
-	}
-}
-
 func TestOpenAIProvider_SetToolChoice(t *testing.T) {
 	p := NewOpenAIProviderWithBaseURL("test-key", "gpt-4o", 4096, "https://api.openai.com/v1")
 

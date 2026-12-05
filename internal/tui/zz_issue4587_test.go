@@ -68,19 +68,19 @@ func TestIssue4587_WaitForResponseCtxCancelReturns(t *testing.T) {
 	}
 }
 
-func TestIssue4587_DetachedBridgeRejectsSubmit(t *testing.T) {
-	b := newTUIIMBridge(nil)
-	b.detach()
-	if err := b.SubmitInboundMessage(context.Background(), im.InboundMessage{}); err == nil {
-		t.Fatal("detached bridge must return an error on submit")
-	}
-}
-
 func TestIssue4587_DetachIdempotent(t *testing.T) {
 	b := newTUIIMBridge(nil)
 	b.detach()
 	b.detach()
 	if !b.isDetached() {
 		t.Fatal("bridge should report detached after detach()")
+	}
+}
+
+func TestIssue4587_DetachedBridgeRejectsSubmit(t *testing.T) {
+	b := newTUIIMBridge(nil)
+	b.detach()
+	if err := b.SubmitInboundMessage(context.Background(), im.InboundMessage{}); err == nil {
+		t.Fatal("detached bridge must return an error on submit")
 	}
 }

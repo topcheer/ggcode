@@ -22,6 +22,20 @@ func TestAskUserToolRequiresInteractiveHandler(t *testing.T) {
 	}
 }
 
+func TestAskUserToolDescriptionDiscouragesUnnecessaryQuestions(t *testing.T) {
+	tool := NewAskUserTool()
+	desc := tool.Description()
+	for _, want := range []string{"material clarification", "answer changes what you do next", "no safe best guess"} {
+		if !strings.Contains(desc, want) {
+			t.Fatalf("ask_user description should mention %q, got %q", want, desc)
+		}
+	}
+	params := string(tool.Parameters())
+	if !strings.Contains(params, "only ask material clarifications") {
+		t.Fatalf("ask_user schema should discourage unnecessary questions, got %s", params)
+	}
+}
+
 func TestAskUserToolExecutesWithNormalizedRequest(t *testing.T) {
 	tool := NewAskUserTool()
 	tool.SetHandler(func(ctx context.Context, req AskUserRequest) (AskUserResponse, error) {
@@ -86,19 +100,5 @@ func TestAskUserToolExecutesWithNormalizedRequest(t *testing.T) {
 	}
 	if response.AnsweredCount != 2 {
 		t.Fatalf("expected answered_count=2, got %d", response.AnsweredCount)
-	}
-}
-
-func TestAskUserToolDescriptionDiscouragesUnnecessaryQuestions(t *testing.T) {
-	tool := NewAskUserTool()
-	desc := tool.Description()
-	for _, want := range []string{"material clarification", "answer changes what you do next", "no safe best guess"} {
-		if !strings.Contains(desc, want) {
-			t.Fatalf("ask_user description should mention %q, got %q", want, desc)
-		}
-	}
-	params := string(tool.Parameters())
-	if !strings.Contains(params, "only ask material clarifications") {
-		t.Fatalf("ask_user schema should discourage unnecessary questions, got %s", params)
 	}
 }

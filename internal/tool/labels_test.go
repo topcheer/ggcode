@@ -716,35 +716,6 @@ func TestShortenID(t *testing.T) {
 	}
 }
 
-func TestParseStringSlice(t *testing.T) {
-	tests := []struct {
-		name string
-		args map[string]any
-		key  string
-		want []string
-	}{
-		{"nil args", nil, "files", nil},
-		{"missing key", map[string]any{"x": 1}, "files", nil},
-		{"[]string", map[string]any{"files": []string{"a.go", "b.go"}}, "files", []string{"a.go", "b.go"}},
-		{"[]any", map[string]any{"files": []any{"a.go", "b.go"}}, "files", []string{"a.go", "b.go"}},
-		{"wrong type", map[string]any{"files": "not a slice"}, "files", nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := parseStringSlice(tt.args, tt.key)
-			if len(got) != len(tt.want) {
-				t.Errorf("got %v, want %v", got, tt.want)
-				return
-			}
-			for i := range got {
-				if got[i] != tt.want[i] {
-					t.Errorf("got %v, want %v", got, tt.want)
-				}
-			}
-		})
-	}
-}
-
 func TestDescribeToolJSONRoundTrip(t *testing.T) {
 
 	present := DescribeTool("read_file", `{"path":"/tmp/test.go"}`)
@@ -1001,5 +972,34 @@ func TestDescribeSwarmTaskResultRendersFields(t *testing.T) {
 	}
 	if !strings.Contains(pres.Payload, "1. poll while active") || strings.Contains(pres.Payload, `\n`) {
 		t.Fatalf("payload must render brief with real breaks, got %q", pres.Payload)
+	}
+}
+
+func TestParseStringSlice(t *testing.T) {
+	tests := []struct {
+		name string
+		args map[string]any
+		key  string
+		want []string
+	}{
+		{"nil args", nil, "files", nil},
+		{"missing key", map[string]any{"x": 1}, "files", nil},
+		{"[]string", map[string]any{"files": []string{"a.go", "b.go"}}, "files", []string{"a.go", "b.go"}},
+		{"[]any", map[string]any{"files": []any{"a.go", "b.go"}}, "files", []string{"a.go", "b.go"}},
+		{"wrong type", map[string]any{"files": "not a slice"}, "files", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := parseStringSlice(tt.args, tt.key)
+			if len(got) != len(tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+				return
+			}
+			for i := range got {
+				if got[i] != tt.want[i] {
+					t.Errorf("got %v, want %v", got, tt.want)
+				}
+			}
+		})
 	}
 }

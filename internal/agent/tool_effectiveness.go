@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 
@@ -242,26 +241,4 @@ func (t *toolEffTracker) recordCall(toolName, content string, isError bool) stri
 
 	t.firedCount[toolName]++
 	return "" // the "[Tool Effectiveness]" advisory was removed as noise
-}
-
-func (t *toolEffTracker) summary() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if len(t.totals) == 0 {
-		return ""
-	}
-
-	var parts []string
-	for name, total := range t.totals {
-		succ := t.successes[name]
-		rate := float64(succ) / float64(total)
-		if total > 0 && rate < toolEffThreshold {
-			parts = append(parts, fmt.Sprintf("%s: %d/%d (%.0f%%)", name, succ, total, rate*100))
-		}
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "Low effectiveness tools: " + strings.Join(parts, ", ")
 }

@@ -143,10 +143,3 @@ func recordTeammateTaskResult(teammateID string, failed bool) {
 		debug.Log("swarm", "[teammate-breaker] %s circuit OPEN after consecutive failures", teammateID)
 	}
 }
-
-func resetTeammateBreakers() {
-	teammateBreakers.Range(func(k, _ any) bool {
-		teammateBreakers.Delete(k)
-		return true
-	})
-}

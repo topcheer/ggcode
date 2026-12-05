@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/topcheer/ggcode/internal/auth"
-	"github.com/topcheer/ggcode/internal/cost"
 	"log"
 	"os"
 	"path/filepath"
@@ -14,6 +12,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/auth"
+	"github.com/topcheer/ggcode/internal/cost"
 
 	"github.com/topcheer/ggcode/internal/a2a"
 	"github.com/topcheer/ggcode/internal/acpclient"
@@ -74,6 +75,7 @@ type ChatBridge struct {
 	registry   *tool.Registry
 	mcpManager *plugin.MCPManager
 	workingDir string
+
 	// preview: the desktop Preview panel hub (preview.go,
 	// docs/design/desktop-preview-panel.md); built lazily by Preview().
 	previewOnce    sync.Once
@@ -647,14 +649,6 @@ func (b *ChatBridge) refreshPersistTargetIfOwner(runGen uint64) {
 	if b.activeRunGen == runGen {
 		b.persistSession = b.runSes
 	}
-	b.mu.Unlock()
-}
-
-func (b *ChatBridge) setRunPersistSnapshot() {
-	b.mu.Lock()
-	b.runGeneration++
-	b.activeRunGen = b.runGeneration
-	b.persistSession = b.runSes
 	b.mu.Unlock()
 }
 
@@ -1564,6 +1558,7 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 	swarmFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) swarm.AgentRunner {
 		return agent.NewAgent(prov, tools.(*tool.Registry), systemPrompt, maxTurns)
 	}
+
 	// Single source of truth for what a teammate may hold (internal/tool/
 	// teammate_tools.go): denied-first, then allowedTools as a real allowlist.
 	toolBuilder := func(allowedTools []string) interface{} {
@@ -2500,10 +2495,6 @@ func (b *ChatBridge) currentTunnelBroker() *tunnel.Broker {
 	return nil
 }
 
-func (b *ChatBridge) currentShareTunnelBroker() *tunnel.Broker {
-	return b.currentTunnelBroker()
-}
-
 func (b *ChatBridge) bindTunnelProjectionSession() {
 	b.mu.Lock()
 	currentSes := b.currentSes
@@ -2539,29 +2530,9 @@ func (b *ChatBridge) CurrentTunnelActivity() string {
 	}
 }
 
-func (b *ChatBridge) ensureTunnelMsgID(broker *tunnel.Broker) string {
-	return ""
-}
-
-func (b *ChatBridge) tunnelReasoningMsgID(broker *tunnel.Broker) string {
-	return ""
-}
-
-func (b *ChatBridge) markTunnelMainStreamActive() {}
-
 func (b *ChatBridge) flushTunnelTextStream(broker *tunnel.Broker, force bool) {}
 
 func (b *ChatBridge) resetTunnelRoundState() {}
-
-func (b *ChatBridge) currentSessionTunnelAuthorityEpoch() uint64 {
-	b.mu.Lock()
-	th := b.tunnelHost
-	b.mu.Unlock()
-	if th != nil {
-		return th.AuthorityEpoch()
-	}
-	return 1
-}
 
 func (b *ChatBridge) CurrentSessionTunnelEvents() []tunnel.GatewayMessage {
 	b.mu.Lock()
@@ -2571,42 +2542,6 @@ func (b *ChatBridge) CurrentSessionTunnelEvents() []tunnel.GatewayMessage {
 		return th.TunnelEvents()
 	}
 	return nil
-}
-
-func (b *ChatBridge) pushTunnelSessionInfo(broker *tunnel.Broker) {
-	b.mu.Lock()
-	cfg := b.cfg
-	ses := b.currentSes
-	b.mu.Unlock()
-	if broker == nil || cfg == nil || ses == nil {
-		return
-	}
-	resolved, _ := cfg.ResolveActiveEndpoint()
-	model := ""
-	vendorName := ""
-	if resolved != nil {
-		model = resolved.Model
-		vendorName = resolved.VendorName
-	}
-	broker.SendSessionInfo(tunnel.SessionInfoData{
-		Title:     ses.Title,
-		Workspace: b.workingDir,
-		Model:     model,
-		Provider:  vendorName,
-		Mode:      cfg.DefaultMode,
-	})
-}
-
-func (b *ChatBridge) pushTunnelApprovalResult(id, decision string) {
-	agentruntime.PushTunnelApprovalResult(b.currentTunnelBroker(), id, decision, agentruntime.TunnelStateUpdate{})
-}
-
-func (b *ChatBridge) pushTunnelAskUserResponse(id string, response tool.AskUserResponse) {
-	agentruntime.PushTunnelAskUserResponse(b.currentTunnelBroker(), id, response, agentruntime.TunnelStateUpdate{})
-}
-
-func (b *ChatBridge) nextTunnelRequestID() string {
-	return fmt.Sprintf("req-%d", time.Now().UnixNano())
 }
 
 func (b *ChatBridge) ResetCurrentSessionTunnelLedger() {
@@ -3046,31 +2981,6 @@ func (b *ChatBridge) emitTurnDigest() {
 		})
 		b.OnStreamEvent("system", raw)
 	}
-}
-
-func tunnelSubagentTextID(agentID string) string {
-	return fmt.Sprintf("sa-%s", agentID)
-}
-
-func tunnelSubagentReasoningID(agentID string) string {
-	return fmt.Sprintf("sa-%s-reasoning", agentID)
-}
-
-func (b *ChatBridge) markTunnelSubagentSpawned(id string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.spawnedSet == nil {
-		b.spawnedSet = make(map[string]bool)
-	}
-	if b.spawnedSet[id] {
-		return false
-	}
-	b.spawnedSet[id] = true
-	return true
-}
-
-func (b *ChatBridge) pushTunnelSubagentEvent(sa *subagent.SubAgent) {
-	agentruntime.PushTunnelSubagentEvent(b.currentTunnelBroker, b.markTunnelSubagentSpawned, sa)
 }
 
 func (b *ChatBridge) GetPermissionMode() string {

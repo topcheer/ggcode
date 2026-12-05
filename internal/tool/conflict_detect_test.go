@@ -5,6 +5,63 @@ import (
 	"testing"
 )
 
+func TestFormatConflictWarning_empty(t *testing.T) {
+	if FormatConflictWarning(nil) != "" {
+		t.Error("expected empty string for nil regions")
+	}
+	if FormatConflictWarning([]ConflictRegion{}) != "" {
+		t.Error("expected empty string for empty regions")
+	}
+}
+
+func TestFormatConflictWarning_single(t *testing.T) {
+	regions := []ConflictRegion{
+		{StartLine: 5, MidLine: 7, EndLine: 9, Branch1: "HEAD", Branch2: "feature/x"},
+	}
+	warning := FormatConflictWarning(regions)
+	if !strings.Contains(warning, "an unresolved merge conflict") {
+		t.Errorf("warning should mention single conflict: %q", warning)
+	}
+	if !strings.Contains(warning, "lines 5-9") {
+		t.Errorf("warning should mention line range 5-9: %q", warning)
+	}
+	if !strings.Contains(warning, "HEAD") {
+		t.Errorf("warning should mention branch1: %q", warning)
+	}
+	if !strings.Contains(warning, "feature/x") {
+		t.Errorf("warning should mention branch2: %q", warning)
+	}
+}
+
+func TestFormatConflictWarning_multiple(t *testing.T) {
+	regions := []ConflictRegion{
+		{StartLine: 3, EndLine: 7, Branch1: "HEAD", Branch2: "dev"},
+		{StartLine: 10, EndLine: 14, Branch1: "HEAD", Branch2: "dev"},
+	}
+	warning := FormatConflictWarning(regions)
+	if !strings.Contains(warning, "2 unresolved merge conflicts") {
+		t.Errorf("warning should mention multiple conflicts: %q", warning)
+	}
+}
+
+func TestCheckContentForConflicts_clean(t *testing.T) {
+	content := "package main\nfunc main() {}\n"
+	if CheckContentForConflicts(content) != "" {
+		t.Error("expected empty warning for clean content")
+	}
+}
+
+func TestCheckContentForConflicts_withConflicts(t *testing.T) {
+	content := "package main\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> dev\n"
+	warning := CheckContentForConflicts(content)
+	if warning == "" {
+		t.Error("expected non-empty warning for conflicted content")
+	}
+	if !strings.Contains(warning, "[WARNING]") {
+		t.Errorf("warning should contain [WARNING] tag: %q", warning)
+	}
+}
+
 func TestDetectMergeConflicts_none(t *testing.T) {
 	content := `package main
 
@@ -134,62 +191,5 @@ func TestDetectMergeConflicts_crlf(t *testing.T) {
 	}
 	if regions[0].StartLine != 3 {
 		t.Errorf("StartLine: expected 3, got %d", regions[0].StartLine)
-	}
-}
-
-func TestFormatConflictWarning_empty(t *testing.T) {
-	if FormatConflictWarning(nil) != "" {
-		t.Error("expected empty string for nil regions")
-	}
-	if FormatConflictWarning([]ConflictRegion{}) != "" {
-		t.Error("expected empty string for empty regions")
-	}
-}
-
-func TestFormatConflictWarning_single(t *testing.T) {
-	regions := []ConflictRegion{
-		{StartLine: 5, MidLine: 7, EndLine: 9, Branch1: "HEAD", Branch2: "feature/x"},
-	}
-	warning := FormatConflictWarning(regions)
-	if !strings.Contains(warning, "an unresolved merge conflict") {
-		t.Errorf("warning should mention single conflict: %q", warning)
-	}
-	if !strings.Contains(warning, "lines 5-9") {
-		t.Errorf("warning should mention line range 5-9: %q", warning)
-	}
-	if !strings.Contains(warning, "HEAD") {
-		t.Errorf("warning should mention branch1: %q", warning)
-	}
-	if !strings.Contains(warning, "feature/x") {
-		t.Errorf("warning should mention branch2: %q", warning)
-	}
-}
-
-func TestFormatConflictWarning_multiple(t *testing.T) {
-	regions := []ConflictRegion{
-		{StartLine: 3, EndLine: 7, Branch1: "HEAD", Branch2: "dev"},
-		{StartLine: 10, EndLine: 14, Branch1: "HEAD", Branch2: "dev"},
-	}
-	warning := FormatConflictWarning(regions)
-	if !strings.Contains(warning, "2 unresolved merge conflicts") {
-		t.Errorf("warning should mention multiple conflicts: %q", warning)
-	}
-}
-
-func TestCheckContentForConflicts_clean(t *testing.T) {
-	content := "package main\nfunc main() {}\n"
-	if CheckContentForConflicts(content) != "" {
-		t.Error("expected empty warning for clean content")
-	}
-}
-
-func TestCheckContentForConflicts_withConflicts(t *testing.T) {
-	content := "package main\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> dev\n"
-	warning := CheckContentForConflicts(content)
-	if warning == "" {
-		t.Error("expected non-empty warning for conflicted content")
-	}
-	if !strings.Contains(warning, "[WARNING]") {
-		t.Errorf("warning should contain [WARNING] tag: %q", warning)
 	}
 }

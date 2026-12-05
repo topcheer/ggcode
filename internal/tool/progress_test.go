@@ -19,22 +19,6 @@ func TestEmitProgressStructuredConsumer(t *testing.T) {
 	}
 }
 
-func TestEmitProgressLegacyFallback(t *testing.T) {
-	var lines []string
-	ctx := context.WithValue(context.Background(), ToolProgressKey{}, ToolProgressFunc(func(id, name, out string) {
-		lines = append(lines, name+"|"+out)
-	}))
-	p := 42.5
-	eta := 30 * time.Second
-	EmitProgress(ctx, ProgressEvent{ToolName: "wait_agent", Phase: PhaseWaiting, Message: "building", Percent: &p, ETA: &eta})
-	if len(lines) != 1 {
-		t.Fatalf("legacy fallback must fire once, got %d", len(lines))
-	}
-	if !strings.Contains(lines[0], "[waiting] building (42%") || !strings.Contains(lines[0], "~30s remaining") {
-		t.Fatalf("rendered line missing structure: %q", lines[0])
-	}
-}
-
 func TestEmitProgressNoConsumer(t *testing.T) {
 
 	EmitProgress(context.Background(), ProgressEvent{Message: "x"})
@@ -55,5 +39,21 @@ func TestProgressEventRenderIndeterminate(t *testing.T) {
 	ev := ProgressEvent{Phase: PhaseRunning, Message: "scanning"}
 	if r := ev.Render(); r != "[running] scanning" {
 		t.Fatalf("indeterminate render wrong: %q", r)
+	}
+}
+
+func TestEmitProgressLegacyFallback(t *testing.T) {
+	var lines []string
+	ctx := context.WithValue(context.Background(), ToolProgressKey{}, ToolProgressFunc(func(id, name, out string) {
+		lines = append(lines, name+"|"+out)
+	}))
+	p := 42.5
+	eta := 30 * time.Second
+	EmitProgress(ctx, ProgressEvent{ToolName: "wait_agent", Phase: PhaseWaiting, Message: "building", Percent: &p, ETA: &eta})
+	if len(lines) != 1 {
+		t.Fatalf("legacy fallback must fire once, got %d", len(lines))
+	}
+	if !strings.Contains(lines[0], "[waiting] building (42%") || !strings.Contains(lines[0], "~30s remaining") {
+		t.Fatalf("rendered line missing structure: %q", lines[0])
 	}
 }

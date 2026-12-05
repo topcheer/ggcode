@@ -37,45 +37,6 @@ func newManagerWithBinding540(bridge Bridge, store BindingStore) *Manager {
 	return m
 }
 
-func TestHandleInboundDedupRollbackOnSubmitFailure(t *testing.T) {
-	bridge := &errBridge540{err: errors.New("agent busy")}
-	m := newManagerWithBinding540(bridge, NewMemoryBindingStore())
-	msg := InboundMessage{
-		Envelope: Envelope{Adapter: "slack", ChannelID: "C1", MessageID: "m1"},
-		Text:     "hello",
-	}
-
-	if err := m.HandleInbound(context.Background(), msg); err == nil {
-		t.Fatal("expected error from failing bridge")
-	}
-
-	if err := m.HandleInbound(context.Background(), msg); err == nil {
-		t.Fatal("expected error from failing bridge on retry")
-	}
-	bridge.mu.Lock()
-	calls := bridge.calls
-	bridge.mu.Unlock()
-	if calls != 2 {
-		t.Fatalf("retry after submit failure was swallowed by dedup: bridge called %d times, want 2", calls)
-	}
-
-	bridge.mu.Lock()
-	bridge.err = nil
-	bridge.mu.Unlock()
-	if err := m.HandleInbound(context.Background(), msg); err != nil {
-		t.Fatalf("third delivery should succeed: %v", err)
-	}
-	if err := m.HandleInbound(context.Background(), msg); err != nil {
-		t.Fatalf("fourth delivery should succeed: %v", err)
-	}
-	bridge.mu.Lock()
-	calls = bridge.calls
-	bridge.mu.Unlock()
-	if calls != 3 {
-		t.Fatalf("successful message was not deduped: bridge called %d times, want 3", calls)
-	}
-}
-
 func TestHandleInboundDedupRollbackOnEarlyFailures(t *testing.T) {
 	cases := []struct {
 		name    string

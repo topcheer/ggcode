@@ -19,19 +19,6 @@ func TestConfigSetDisplayValue_Whitelist(t *testing.T) {
 	}
 }
 
-func TestValidateRefName_GitRules(t *testing.T) {
-	for _, ref := range []string{"release$v2", "fix(typo)", "quote\"name", "a;b"} {
-		if err := validateRefName(ref); err != nil {
-			t.Errorf("legal ref %q rejected: %v", ref, err)
-		}
-	}
-	for _, ref := range []string{"..", "a~b", "a:b", "refs/heads/x.lock"} {
-		if err := validateRefName(ref); err == nil {
-			t.Errorf("forbidden ref %q accepted", ref)
-		}
-	}
-}
-
 func TestMatchDoubleStar_MultiSegmentSuffix(t *testing.T) {
 	ok, err := matchDoubleStar("src/**/gen/config.yaml", "src/a/gen/config.yaml")
 	if err != nil || !ok {

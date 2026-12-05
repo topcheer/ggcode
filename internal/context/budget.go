@@ -40,18 +40,6 @@ type BudgetBreakdown struct {
 	LargestToolResults []MessageTokenInfo
 }
 
-func (b *BudgetBreakdown) Percentage(cat BudgetCategory) float64 {
-	if b.TotalTokens == 0 {
-		return 0
-	}
-	for _, c := range b.Categories {
-		if c.Category == cat {
-			return float64(c.Tokens) / float64(b.TotalTokens) * 100
-		}
-	}
-	return 0
-}
-
 func (b *BudgetBreakdown) FormatHumanReadable() string {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Context Budget: %d tokens total\n", b.TotalTokens))
@@ -206,13 +194,6 @@ func estimateBlockTokens(block provider.ContentBlock) int {
 	}
 
 	return 0
-}
-
-func estimateTokensChars(s string) int {
-	if len(s) == 0 {
-		return 0
-	}
-	return (len(s) + 3) / 4
 }
 
 func messagePreview(msg provider.Message) string {

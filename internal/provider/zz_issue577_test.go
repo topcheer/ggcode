@@ -191,65 +191,6 @@ type scriptedProvider struct {
 	calls   atomic.Int32
 }
 
-func (s *scriptedProvider) Name() string { return s.name }
-func (s *scriptedProvider) Chat(ctx context.Context, messages []Message, tools []ToolDefinition) (*ChatResponse, error) {
-	return &ChatResponse{Message: Message{Role: "assistant"}}, nil
-}
-func (s *scriptedProvider) CountTokens(ctx context.Context, messages []Message) (int, error) {
-	return len(messages) * 10, nil
-}
-func (s *scriptedProvider) ChatStream(ctx context.Context, messages []Message, tools []ToolDefinition) (<-chan StreamEvent, error) {
-	n := int(s.calls.Add(1)) - 1
-	script := s.streams[0]
-	if n < len(s.streams) {
-		script = s.streams[n]
-	}
-	ch := make(chan StreamEvent, len(script)+1)
-	go func() {
-		for _, ev := range script {
-			ch <- ev
-		}
-		close(ch)
-	}()
-	return ch, nil
-}
-
-func TestIssue577D_ToolOnlyReplacementStreamClearsFailureCount(t *testing.T) {
-	primary := &scriptedProvider{name: "primary", streams: [][]StreamEvent{
-		{{Type: StreamEventError, Error: errors.New("insufficient_quota: quota exceeded")}},
-	}}
-
-	fallback := &scriptedProvider{name: "fallback", streams: [][]StreamEvent{
-		{
-			{Type: StreamEventToolCallDone, Tool: ToolCallDelta{Index: 0, ID: "call_1", Name: "grep"}},
-			{Type: StreamEventDone, Usage: &TokenUsage{InputTokens: 5, OutputTokens: 5}},
-		},
-	}}
-	fp := NewFallbackProvider(primary, fallback, "primary -> fallback")
-
-	fp.consecutiveFail.Store(2)
-
-	ch, err := fp.ChatStream(context.Background(), nil, nil)
-	if err != nil {
-		t.Fatalf("ChatStream returned error: %v", err)
-	}
-	timeout := time.After(10 * time.Second)
-	for draining := true; draining; {
-		select {
-		case _, ok := <-ch:
-			draining = ok
-		case <-timeout:
-			t.Fatal("BUG D: stream did not finish within 10s")
-		}
-	}
-	if !fp.HasFailedOver() {
-		t.Fatal("expected failover to have activated on quota error")
-	}
-	if got := fp.consecutiveFail.Load(); got != 0 {
-		t.Errorf("BUG D: consecutiveFail = %d after a successful tool-only fallback stream, want 0 — text-only sawOutput left the stale count in place (premature failover risk)", got)
-	}
-}
-
 func TestIssue577E_HTTPTimeoutClassifiedAsNetworkFailure(t *testing.T) {
 
 	httpTimeout := &url.Error{
@@ -267,35 +208,6 @@ func TestIssue577E_HTTPTimeoutClassifiedAsNetworkFailure(t *testing.T) {
 	wrapped := fmt.Errorf("stream request failed: %w", context.DeadlineExceeded)
 	if got := ClassifyLLMError(wrapped); got != FailureNone {
 		t.Errorf("ClassifyLLMError(fmt-wrapped DeadlineExceeded) = %v, want FailureNone (#528)", got)
-	}
-}
-
-func TestIssue577E_RepeatedHTTPTimeoutsTriggerFailover(t *testing.T) {
-	httpTimeout := &url.Error{Op: "Post", URL: "https://api.example.com/v1", Err: context.DeadlineExceeded}
-	primary := &mockProvider{name: "primary", chatErr: httpTimeout}
-	fallback := &mockProvider{name: "fallback"}
-	fp := NewFallbackProvider(primary, fallback, "primary -> fallback")
-
-	var notifyTrigger FailoverTrigger
-	fp.SetFailoverNotify(func(trigger FailoverTrigger, err error) { notifyTrigger = trigger })
-
-	for i := 0; i < failoverThreshold && !fp.HasFailedOver(); i++ {
-		_, _ = fp.Chat(context.Background(), nil, nil)
-	}
-	if !fp.HasFailedOver() {
-		t.Fatal("BUG E: repeated HTTP client timeouts never activated failover")
-	}
-	if notifyTrigger != FailoverTriggerRepeated {
-		t.Errorf("trigger = %s, want %s", notifyTrigger, FailoverTriggerRepeated)
-	}
-
-	primary2 := &mockProvider{name: "primary2", chatErr: fmt.Errorf("turn deadline: %w", context.DeadlineExceeded)}
-	fp2 := NewFallbackProvider(primary2, &mockProvider{name: "fallback2"}, "p2 -> f2")
-	for i := 0; i < failoverThreshold+2; i++ {
-		_, _ = fp2.Chat(context.Background(), nil, nil)
-	}
-	if fp2.HasFailedOver() {
-		t.Error("BUG E(control): agent-side DeadlineExceeded triggered failover — #528 exemption regressed")
 	}
 }
 

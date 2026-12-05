@@ -44,12 +44,6 @@ var (
 	panicHook   func(name string, recovered any, stack []byte)
 )
 
-func SetPanicHook(fn func(name string, recovered any, stack []byte)) {
-	panicHookMu.Lock()
-	panicHook = fn
-	panicHookMu.Unlock()
-}
-
 func GetPanicHook() func(name string, recovered any, stack []byte) {
 	panicHookMu.RLock()
 	defer panicHookMu.RUnlock()
@@ -71,6 +65,7 @@ func Recover(name string) {
 		return
 	}
 	stack := debug.Stack()
+
 	// PANIC is fatal-class: always mirror to stderr so the failure is
 	// visible even when debug logging is disabled or its sinks are nil
 	// (silent-swallow defect: a recovered panic that nobody can see turns

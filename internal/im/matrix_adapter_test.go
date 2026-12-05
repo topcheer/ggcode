@@ -7,10 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/topcheer/ggcode/internal/config"
 	"maunium.net/go/mautrix"
@@ -251,44 +249,6 @@ func TestMatrixAdapter_StripMention(t *testing.T) {
 		got := a.stripMention(tt.input)
 		if got != tt.want {
 			t.Errorf("stripMention(%q) = %q, want %q", tt.input, got, tt.want)
-		}
-	}
-}
-
-func TestSplitMatrixMessage(t *testing.T) {
-
-	chunks := chunkText("hello", 10)
-	if len(chunks) != 1 || chunks[0] != "hello" {
-		t.Errorf("short message: %v", chunks)
-	}
-
-	long := strings.Repeat("a", 100)
-	chunks = chunkText(long, 30)
-	if len(chunks) < 3 {
-		t.Errorf("expected >= 3 chunks, got %d", len(chunks))
-	}
-
-	longWithNewlines := "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10"
-	chunks = chunkText(longWithNewlines, 20)
-	for _, chunk := range chunks {
-		if len(chunk) > 25 {
-			t.Errorf("chunk too long (%d): %q", len(chunk), chunk)
-		}
-	}
-}
-
-func TestSplitMatrixMessage_DoesNotBreakUTF8(t *testing.T) {
-	msg := "你好世界🙂再见"
-	chunks := chunkText(msg, 3)
-	if strings.Join(chunks, "") != msg {
-		t.Fatalf("reassembled = %q, want %q", strings.Join(chunks, ""), msg)
-	}
-	for i, chunk := range chunks {
-		if !utf8.ValidString(chunk) {
-			t.Fatalf("chunk %d invalid UTF-8: %q", i, chunk)
-		}
-		if len([]rune(chunk)) > 3 {
-			t.Fatalf("chunk %d has %d runes, want <= 3", i, len([]rune(chunk)))
 		}
 	}
 }

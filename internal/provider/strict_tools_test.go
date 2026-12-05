@@ -92,50 +92,6 @@ func TestPrepareStrictToolSchema(t *testing.T) {
 	}
 }
 
-func TestOpenAIConvertToolsStrict(t *testing.T) {
-	p := NewOpenAIProvider("key", "gpt-test", 1024)
-	p.SetStrictTools(map[string]bool{"read_file": true})
-
-	tools := []ToolDefinition{
-		{
-			Name:        "read_file",
-			Description: "read",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`),
-		},
-		{
-			Name:        "grep",
-			Description: "search",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"]}`),
-		},
-	}
-	converted := p.convertTools(tools)
-	if len(converted) != 2 {
-		t.Fatalf("expected 2 tools, got %d", len(converted))
-	}
-
-	rf, err := json.Marshal(converted[0].Function)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(rf), `"strict":true`) {
-		t.Errorf("allowlisted tool missing strict:true: %s", rf)
-	}
-	if !strings.Contains(string(rf), `"additionalProperties":false`) {
-		t.Errorf("allowlisted tool missing injected additionalProperties:false: %s", rf)
-	}
-
-	gp, err := json.Marshal(converted[1].Function)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(gp), `"strict"`) {
-		t.Errorf("non-allowlisted tool must not carry a strict field: %s", gp)
-	}
-	if strings.Contains(string(gp), `"additionalProperties"`) {
-		t.Errorf("non-allowlisted tool schema must stay untouched: %s", gp)
-	}
-}
-
 func TestAnthropicStrictToolSerialization(t *testing.T) {
 	inputSchema := anthropic.ToolInputSchemaParam{Type: "object"}
 	inputSchema.ExtraFields = map[string]any{"additionalProperties": false}

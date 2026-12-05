@@ -6,24 +6,6 @@ import (
 	"testing"
 )
 
-func TestCIStatusTool_BasicFields(t *testing.T) {
-	tool := CIStatusTool{WorkingDir: "/tmp"}
-
-	if tool.Name() != "ci_status" {
-		t.Errorf("expected name 'ci_status', got %q", tool.Name())
-	}
-
-	desc := tool.Description()
-	if desc == "" {
-		t.Error("description should not be empty")
-	}
-
-	params := tool.Parameters()
-	if len(params) == 0 {
-		t.Error("parameters should not be empty")
-	}
-}
-
 // TestCIStatusTool_PRHeadParamPinned pins the PR-head query support: the
 // schema must expose a 'pr' parameter documented as resolving the PR's head
 // branch with precedence over 'branch'/current-branch default. This guards
@@ -96,6 +78,24 @@ func TestStatusIcon(t *testing.T) {
 		if got != tt.expected {
 			t.Errorf("statusIcon(%q, %q) = %q, want %q", tt.status, tt.conclusion, got, tt.expected)
 		}
+	}
+}
+
+func TestCIStatusTool_BasicFields(t *testing.T) {
+	tool := CIStatusTool{WorkingDir: "/tmp"}
+
+	if tool.Name() != "ci_status" {
+		t.Errorf("expected name 'ci_status', got %q", tool.Name())
+	}
+
+	desc := tool.Description()
+	if desc == "" {
+		t.Error("description should not be empty")
+	}
+
+	params := tool.Parameters()
+	if len(params) == 0 {
+		t.Error("parameters should not be empty")
 	}
 }
 

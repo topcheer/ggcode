@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -73,21 +72,6 @@ func TestAtomicWriteFile_BadDir(t *testing.T) {
 	err := AtomicWriteFile(filepath.Join(f, "sub", "file.txt"), []byte("data"), 0644)
 	if err == nil {
 		t.Fatal("expected error for nonexistent directory")
-	}
-}
-
-func TestNewShellCommand(t *testing.T) {
-	cmd, spec, err := NewShellCommand("echo hello")
-	if err != nil {
-		t.Fatalf("NewShellCommand error: %v", err)
-	}
-	if cmd == nil {
-		t.Fatal("expected non-nil cmd")
-	}
-	if runtime.GOOS != "windows" {
-		if spec.Path != "sh" {
-			t.Errorf("expected sh, got %s", spec.Path)
-		}
 	}
 }
 

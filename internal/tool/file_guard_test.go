@@ -6,37 +6,6 @@ import (
 	"testing"
 )
 
-func TestNewFileGuard_Defaults(t *testing.T) {
-	g := NewFileGuard(nil)
-	pats := g.Patterns()
-	if len(pats) != 3 {
-		t.Fatalf("expected 3 default patterns, got %d: %v", len(pats), pats)
-	}
-
-	found := map[string]bool{}
-	for _, p := range pats {
-		found[p] = true
-	}
-	if !found[".env"] {
-		t.Error("expected .env in defaults")
-	}
-	if !found[".env.*"] {
-		t.Error("expected .env.* in defaults")
-	}
-	if !found[".git/"] {
-		t.Error("expected .git/ in defaults")
-	}
-}
-
-func TestNewFileGuard_Explicit(t *testing.T) {
-	custom := []string{"*.lock", "secrets/**"}
-	g := NewFileGuard(custom)
-	pats := g.Patterns()
-	if len(pats) != 2 {
-		t.Fatalf("expected 2 custom patterns, got %d: %v", len(pats), pats)
-	}
-}
-
 func TestFileGuard_IsProtected(t *testing.T) {
 	dir := t.TempDir()
 	g := NewFileGuard(nil)
@@ -216,5 +185,36 @@ func TestProtectedPatternFoldsOnCaseInsensitiveFS(t *testing.T) {
 	}
 	if !matchProtectedPattern(".ENV", ".ENV", ".ENV") {
 		t.Fatal(".ENV glob must fold to the protected .env pattern on this FS")
+	}
+}
+
+func TestNewFileGuard_Defaults(t *testing.T) {
+	g := NewFileGuard(nil)
+	pats := g.Patterns()
+	if len(pats) != 3 {
+		t.Fatalf("expected 3 default patterns, got %d: %v", len(pats), pats)
+	}
+
+	found := map[string]bool{}
+	for _, p := range pats {
+		found[p] = true
+	}
+	if !found[".env"] {
+		t.Error("expected .env in defaults")
+	}
+	if !found[".env.*"] {
+		t.Error("expected .env.* in defaults")
+	}
+	if !found[".git/"] {
+		t.Error("expected .git/ in defaults")
+	}
+}
+
+func TestNewFileGuard_Explicit(t *testing.T) {
+	custom := []string{"*.lock", "secrets/**"}
+	g := NewFileGuard(custom)
+	pats := g.Patterns()
+	if len(pats) != 2 {
+		t.Fatalf("expected 2 custom patterns, got %d: %v", len(pats), pats)
 	}
 }

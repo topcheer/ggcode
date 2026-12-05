@@ -196,15 +196,6 @@ func ConsumeIntent() {
 // StampIntent records the pre-exec identity of the exec target. Both
 // production callers exec their own executable, so stat the target for
 // dev/inode and take the revision from the running build.
-func StampIntent(targetPath string) {
-	id, ok := StatIdentity(targetPath)
-	in := Intent{Path: targetPath, ArmedAt: time.Now()}
-	if ok {
-		in.Dev, in.Inode, in.Path = id.Dev, id.Inode, id.Path
-	}
-	in.Revision = SelfRevision()
-	_ = os.Setenv(IntentEnvKey, EncodeIntent(in))
-}
 
 func revisionOrUnknown(rev string) string {
 	if rev == "" {
