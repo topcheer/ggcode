@@ -138,6 +138,19 @@ touch ~/.ggcode/ctx-sample     # one JSONL line per turn in ~/.ggcode/ctxstats-<
 | `false` | low | **ours** — something was inserted, rewritten or reordered mid-history. Find it (`drift_reason`, then the drift JSONL). |
 | `true` | low | **provider-side** — the bytes were identical and the cache still evicted (idle TTL, retention). Not a code defect. |
 
+One `false` + low-hit shape is **expected, not drift**: once the context sits between the
+pre-send hard-guard budget (85% of the window) and the auto-compact threshold (90%), every
+send truncates the oldest tool-result groups to fit (`pre-send hard guard ... dropped_groups=N`
+in the debug log) and `non_tail_mut_seq` climbs on every turn until the compaction fires.
+Measured on v1.3.302 (327,680-token window): at 276K-288K input, 163 of 168 turns reported
+`prefix_preserved=false` with a 0.68 hit ratio, while the same session at under 278K input had
+a 59-turn unbroken `true` run at 0.97. If the debug log shows the hard guard, the remedy is an
+earlier compaction or a smaller working set, not a hunt for an injection route.
+
+The healthy baseline for comparison (v1.3.302 binary, fresh headless session, 13 turns): 13/13
+`prefix_preserved=true`, `system_msgs=1` on every turn, one `merged_head_sha256`, and 99.6-99.9%
+of input tokens served from cache on every turn after the first.
+
 Measured on the session that motivated #5993, after the fix: every low-hit turn
 reported `prefix_preserved=true` — the remaining misses were cache expiry across
 idle gaps, not drift. Before the fix the same session sat at 28.9% hit with the
