@@ -1,26 +1,34 @@
+// Observation pipeline of desktop_control (#observe): after a state-changing
+// action the result carries a screenshot of the capture target with every @d
+// element boxed and labelled on it, the frontmost app/window title, dialogs
+// if any, and a compact list of interactive elements with centres in IMAGE
+// coordinates, so the next step needs no extra screenshot / snapshot_ui
+// round trip.
 package tool
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	goimage "image"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/image"
+	"github.com/topcheer/ggcode/internal/ocr"
 	"github.com/topcheer/ggcode/internal/safego"
 )
-
-// Observation after a state-changing desktop action (#observe): the action's
-// result carries a screenshot at the primary display's LOGICAL resolution
-// (image pixel == click coordinate) plus a compact list of the frontmost
-// app's interactive elements with @d refs, so the next step needs no extra
-// screenshot / snapshot_ui round trip.
 
 // desktopObserveElementCap bounds the compact element list (tokens per step);
 // observe "full" returns the whole tree regardless.
 const desktopObserveElementCap = 40
+
+// desktopFullElementCap bounds observe "full" (whole tree, still finite).
+const desktopFullElementCap = 400
 
 type desktopElement struct {
 	Ref         string  `json:"ref,omitempty"`
@@ -84,11 +92,20 @@ func storeDesktopRefs(els []desktopElement) []desktopElement {
 	return els
 }
 
-func resolveDesktopRef(ref string) (int, int, bool) {
+// desktopRefElement returns the element a ref points at (screen frame).
+func desktopRefElement(ref string) (desktopElement, bool) {
 	desktopRefs.mu.Lock()
 	defer desktopRefs.mu.Unlock()
 	e, ok := desktopRefs.byRef[strings.TrimSpace(ref)]
 	if !ok || !e.hasFrame() {
+		return desktopElement{}, false
+	}
+	return e, true
+}
+
+func resolveDesktopRef(ref string) (int, int, bool) {
+	e, ok := desktopRefElement(ref)
+	if !ok {
 		return 0, 0, false
 	}
 	return e.centerX(), e.centerY(), true
@@ -126,6 +143,32 @@ func desktopTypePrelude(ctx context.Context, p desktopParams) error {
 	return nil
 }
 
+// desktopCaptureRect is the screen region an observation captures. X/Y/W/H
+// are logical points in screen coordinates (top-left origin of the main
+// display); Region is the same area in the units image.CaptureScreen expects
+// on this platform; MaxWidth is the image width that maps 1:1 onto logical
+// points.
+type desktopCaptureRect struct {
+	X, Y, W, H int
+	Region     image.ScreenshotRegion
+	MaxWidth   int
+	Scale      float64
+	Kind       string // "display" | "window"
+	Label      string
+}
+
+// desktopActionObserves reports whether a result carries an observation:
+// state-changing actions always, menu_items only when it opens the menu.
+func desktopActionObserves(p desktopParams) bool {
+	if p.Action == "observe" {
+		return true
+	}
+	if desktopActionChangesState(p.Action) {
+		return true
+	}
+	return p.Action == "menu_items" && p.Open
+}
+
 // desktopActionChangesState reports whether an action can alter what is on
 // screen and therefore deserves an observation.
 func desktopActionChangesState(action string) bool {
@@ -133,7 +176,8 @@ func desktopActionChangesState(action string) bool {
 	case "click", "double_click", "triple_click", "right_click", "middle_click", "modifier_click",
 		"drag", "scroll", "type", "key_press", "key_combo", "hold_key", "mouse_up",
 		"focus_window", "close_window", "minimize_window", "maximize_window", "set_window_bounds",
-		"launch_app", "quit_app", "open", "menu_select", "find_and_click", "wait_and_click":
+		"launch_app", "quit_app", "open", "menu_select", "find_and_click", "wait_and_click",
+		"wait_for", "batch":
 		return true
 	}
 	return false
@@ -143,30 +187,31 @@ func desktopActionChangesState(action string) bool {
 // action's result. Failures of the observation itself are reported inline and
 // never mask the action's own outcome.
 func observeDesktopAfter(ctx context.Context, p desktopParams, res Result) Result {
-	if res.IsError || p.Observe == "none" || !desktopActionChangesState(p.Action) {
+	if res.IsError || p.Observe == "none" || !desktopActionObserves(p) {
 		return res
 	}
 
-	if p.SettleMs > 0 {
-		select {
-		case <-ctx.Done():
-			return res
-		case <-time.After(time.Duration(p.SettleMs) * time.Millisecond):
-		}
-	}
+	waited := settleDesktop(ctx, p)
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "\n\nObserved %dms after %s", p.SettleMs, p.Action)
+	fmt.Fprintf(&sb, "\n\nObserved %dms after %s", waited.Milliseconds(), p.Action)
 	if p.Ref != "" {
 		fmt.Fprintf(&sb, " on %s (center %d,%d)", p.Ref, p.X, p.Y)
 	}
 
-	w, h, scale, sizeErr := desktopPrimaryLogicalSize(ctx)
-	if sizeErr == nil && w > 0 {
-		fmt.Fprintf(&sb, "\nPrimary display: %dx%d logical points", w, h)
-		if scale > 0 && scale != 1 {
-			fmt.Fprintf(&sb, " (scale %.1f)", scale)
+	target, targetErr := desktopCaptureTarget(ctx, p.Capture)
+	if targetErr != nil || target.W <= 0 || target.H <= 0 {
+		w, h, _, sizeErr := desktopPrimaryLogicalSize(ctx)
+		target = desktopCaptureRect{X: 0, Y: 0, W: w, H: h, Kind: "display", Label: "primary display"}
+		if targetErr == nil {
+			targetErr = errors.New("empty capture target")
 		}
+		if sizeErr != nil && w <= 0 {
+			targetErr = fmt.Errorf("capture target: %v (display size: %v)", targetErr, sizeErr)
+		}
+	}
+	if target.MaxWidth <= 0 {
+		target.MaxWidth = target.W
 	}
 
 	// The accessibility walk and the screenshot are independent read-only
@@ -181,13 +226,21 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result) Resul
 		})
 	}
 
-	shot, shotErr := captureDesktopObserve(ctx, w)
+	shot, imgScale, rawPath, rawScale, shotErr := captureDesktopObserve(ctx, target, p)
 	if shotErr != nil {
 		fmt.Fprintf(&sb, "\nScreenshot failed: %v", shotErr)
 	} else {
 		res.Images = append(res.Images, shot)
-		fmt.Fprintf(&sb, "\nScreenshot %dx%d: 1 image pixel = 1 logical point, so a pixel (px,py) in the image IS the click coordinate (x,y).",
-			shot.Width, shot.Height)
+		if rawPath != "" {
+			defer os.Remove(rawPath)
+		}
+	}
+
+	if targetErr != nil {
+		fmt.Fprintf(&sb, "\nCapture target unavailable (%v); using the primary display", targetErr)
+	}
+	if shotErr == nil {
+		sb.WriteString(describeDesktopCapture(target, shot, imgScale))
 	}
 
 	if walkCh == nil {
@@ -207,44 +260,339 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result) Resul
 			fmt.Fprintf(&sb, " %q", info.Window)
 		}
 	}
-	els := storeDesktopRefs(filterDesktopContainerRoles(info.Elements))
-	lines, hidden := renderDesktopElements(els, desktopObserveElementCap)
+	if dialogs := desktopDialogElements(info.Elements); len(dialogs) > 0 {
+		sb.WriteString("\nDIALOG DETECTED - handle it before the window behind it:")
+		for _, d := range dialogs {
+			fmt.Fprintf(&sb, "\n  %s %s", shortDesktopRole(d.Role), desktopLabelQuote(d.Label))
+		}
+	}
+	if info.Truncated {
+		sb.WriteString("\n  [element walk truncated by time/node budget]")
+	}
+
+	els := elementsIntersecting(filterDesktopContainerRoles(info.Elements), target)
+	if shotErr == nil {
+		els = mergeOCRElements(ctx, p, els, shot, rawPath, rawScale, target)
+	}
+	els = storeDesktopRefs(els)
+
+	// Boxes and @d labels are drawn on the image so the list and the picture
+	// can be read together.
+	if shotErr == nil && desktopAnnotate(p) && len(els) > 0 {
+		if annotated, err := annotateDesktopImage(shot, els, target, imgScale, p.Format); err == nil {
+			shot = annotated
+			res.Images[len(res.Images)-1] = shot
+		}
+	}
+
+	view := desktopView{ox: float64(target.X), oy: float64(target.Y), scale: imgScale}
+	cap := desktopObserveElementCap
+	if p.Observe == "full" {
+		cap = desktopFullElementCap
+	}
+	lines, hidden := renderDesktopElements(els, cap, view)
 	if len(lines) > 0 {
-		sb.WriteString("\nElements (center coordinates; refs valid until the next snapshot_ui/observation):")
+		sb.WriteString("\nElements (IMAGE coordinates - they match the picture; refs valid until the next snapshot_ui/observation):")
 		for _, l := range lines {
 			sb.WriteString("\n  " + l)
 		}
 	}
 	if hidden > 0 {
-		fmt.Fprintf(&sb, "\n  (+%d more elements; observe \"full\" for the whole tree)", hidden)
-	}
-	if info.Truncated {
-		sb.WriteString("\n  [element walk truncated by time/node budget]")
+		if p.Observe == "full" {
+			fmt.Fprintf(&sb, "\n  (+%d more elements beyond the %d-line full-tree cap)", hidden, desktopFullElementCap)
+		} else {
+			fmt.Fprintf(&sb, "\n  (+%d more elements; observe \"full\" for the whole tree)", hidden)
+		}
 	}
 	res.Content += sb.String()
 	return res
 }
 
-// captureDesktopObserve screenshots the primary display and downscales it to
-// the display's logical width so the image maps 1:1 onto click coordinates.
-func captureDesktopObserve(ctx context.Context, logicalW int) (ResultImage, error) {
-	opts := image.ScreenshotOptions{Format: "png"}
-	if logicalW > 0 {
-		opts.MaxWidth = logicalW
+// settleDesktop waits for the UI to react: a fixed settle_ms, or in "stable"
+// mode until two consecutive small frames match (bounded by settle_ms).
+func settleDesktop(ctx context.Context, p desktopParams) time.Duration {
+	start := time.Now()
+	if p.SettleMode == "stable" {
+		maxWait := time.Duration(p.SettleMs) * time.Millisecond
+		if maxWait < desktopStableMinWait {
+			maxWait = desktopStableMinWait
+		}
+		waitDesktopStable(ctx, maxWait)
+		return time.Since(start)
+	}
+	if p.SettleMs > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Duration(p.SettleMs) * time.Millisecond):
+		}
+	}
+	return time.Since(start)
+}
+
+// describeDesktopCapture states how image pixels map onto screen coordinates.
+func describeDesktopCapture(target desktopCaptureRect, shot ResultImage, imgScale float64) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "\nCapture: %s - origin (%d,%d) %dx%d logical", target.Label, target.X, target.Y, target.W, target.H)
+	if target.Scale > 0 && target.Scale != 1 {
+		fmt.Fprintf(&sb, " (display scale %.1f)", target.Scale)
+	}
+	fmt.Fprintf(&sb, "; image %dx%d", shot.Width, shot.Height)
+	if imgScale > 0 && (imgScale > 1.001 || imgScale < 0.999) {
+		fmt.Fprintf(&sb, " %.2fx: screen = image pixel x %.2f + origin (%d,%d)", imgScale, 1/imgScale, target.X, target.Y)
+	} else {
+		fmt.Fprintf(&sb, " 1.00x: screen = image pixel + origin (%d,%d)", target.X, target.Y)
+	}
+	if target.Kind == "window" {
+		sb.WriteString(" (window capture: coordinates outside the window are not shown)")
+	}
+	return sb.String()
+}
+
+// captureDesktopObserve screenshots the capture target and downscales it to
+// observe_max_width (or the target's logical width) so the image maps 1:1
+// onto click coordinates by default. It returns the image, the
+// logical-per-image-pixel scale, and the raw (unscaled) capture kept for
+// OCR - Vision reads small UI text far more reliably on the 2x original
+// than on the downscaled picture - with rawScale = logical per raw pixel.
+func captureDesktopObserve(ctx context.Context, target desktopCaptureRect, p desktopParams) (shot ResultImage, imgScale float64, rawPath string, rawScale float64, err error) {
+	opts := image.ScreenshotOptions{Format: "png", Quality: desktopJPEGQuality}
+	// Without annotation the capture can be encoded in the final format
+	// directly (one encode instead of two).
+	if !desktopAnnotate(p) {
+		opts.Format = p.Format
+	}
+	maxW := target.MaxWidth
+	if maxW <= 0 {
+		maxW = target.W
+	}
+	if p.MaxWidth > 0 && (maxW <= 0 || p.MaxWidth < maxW) {
+		maxW = p.MaxWidth
+	}
+	opts.MaxWidth = maxW
+	if target.Region.Width > 0 && target.Region.Height > 0 {
+		r := target.Region
+		opts.Region = &image.ScreenshotRegion{X: r.X, Y: r.Y, Width: r.Width, Height: r.Height}
+	} else {
 		opts.Display = desktopObserveDisplayIndex()
 	}
-	result, err := image.CaptureScreen(opts)
-	if err != nil {
-		return ResultImage{}, err
+	if desktopOCRWanted(p, nil) && ocr.Available() {
+		// Keep the full-resolution capture for OCR; removed by the caller.
+		if f, cerr := os.CreateTemp("", "ggcode-ocr-raw-*.png"); cerr == nil {
+			opts.RawOutputPath = f.Name()
+			f.Close()
+		}
+	}
+	result, cerr := image.CaptureScreen(opts)
+	if cerr != nil {
+		if opts.RawOutputPath != "" {
+			os.Remove(opts.RawOutputPath)
+		}
+		return shot, 0, "", 0, cerr
 	}
 	img := result.Image
+	scale := 1.0
+	if img.Width > 0 && target.W > 0 {
+		scale = float64(target.W) / float64(img.Width)
+	}
+	rawW := 0
+	if opts.RawOutputPath != "" {
+		rawW = imageWidthOf(opts.RawOutputPath)
+	}
+	if rawW > 0 && target.W > 0 {
+		return shotFromImage(img, result.SavedPath), scale, opts.RawOutputPath, float64(target.W) / float64(rawW), nil
+	}
+	if opts.RawOutputPath != "" {
+		os.Remove(opts.RawOutputPath)
+	}
+	return shotFromImage(img, result.SavedPath), scale, "", 0, nil
+}
+
+func shotFromImage(img image.Image, path string) ResultImage {
 	return ResultImage{
-		MIME:       img.MIME,
-		Base64:     image.EncodeBase64(img),
-		Width:      img.Width,
-		Height:     img.Height,
-		SourcePath: result.SavedPath,
-	}, nil
+		MIME: img.MIME, Base64: image.EncodeBase64(img),
+		Width: img.Width, Height: img.Height, SourcePath: path,
+	}
+}
+
+// imageWidthOf decodes only the header of an image file (0 on error).
+func imageWidthOf(path string) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	cfg, _, err := goimage.DecodeConfig(f)
+	if err != nil {
+		return 0
+	}
+	return cfg.Width
+}
+
+// desktopView maps element screen coordinates onto the observation image.
+type desktopView struct {
+	ox, oy float64
+	scale  float64 // logical points per image pixel
+}
+
+func (v desktopView) init(e desktopElement) (ix, iy, iw, ih float64) {
+	if v.scale <= 0 {
+		v.scale = 1
+	}
+	return (e.X - v.ox) / v.scale, (e.Y - v.oy) / v.scale, e.W / v.scale, e.H / v.scale
+}
+
+// elementsIntersecting keeps the elements that touch the capture target
+// (window captures show only that window's elements).
+func elementsIntersecting(els []desktopElement, target desktopCaptureRect) []desktopElement {
+	if target.W <= 0 {
+		return els
+	}
+	out := make([]desktopElement, 0, len(els))
+	for _, e := range els {
+		if !e.hasFrame() {
+			continue
+		}
+		if e.X < float64(target.X+target.W) && e.X+e.W > float64(target.X) &&
+			e.Y < float64(target.Y+target.H) && e.Y+e.H > float64(target.Y) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// desktopDialogRoles: modal surfaces that block the window behind them.
+var desktopDialogRoles = map[string]bool{
+	"sheet": true, "dialog": true, "alert": true, "dialogbox": true, "fileupload": true,
+	"alertdialog": true, "errormessage": true, "confirmdialog": true,
+}
+
+func desktopDialogElements(els []desktopElement) []desktopElement {
+	var out []desktopElement
+	for _, e := range els {
+		if desktopDialogRoles[shortDesktopRole(e.Role)] && e.hasFrame() {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// desktopOCRSparseThreshold: below this many interactive elements the
+// accessibility tree is treated as sparse and OCR fills the gap.
+const desktopOCRSparseThreshold = 5
+
+func desktopOCRWanted(p desktopParams, els []desktopElement) bool {
+	switch p.OCR {
+	case "on":
+		return true
+	case "off":
+		return false
+	}
+	interactive := 0
+	for _, e := range els {
+		if e.Interactive && e.hasFrame() {
+			interactive++
+		}
+	}
+	return interactive < desktopOCRSparseThreshold
+}
+
+// mergeOCRElements adds recognized text lines as (non-interactive, labelled)
+// elements with screen coordinates, skipping lines that already have an
+// accessibility element under them. OCR runs on the raw capture when the
+// caller kept one (rawScale = logical points per raw pixel), else on the
+// returned image (scale 1).
+func mergeOCRElements(ctx context.Context, p desktopParams, els []desktopElement, shot ResultImage, rawPath string, rawScale float64, target desktopCaptureRect) []desktopElement {
+	if !desktopOCRWanted(p, els) || !ocr.Available() {
+		return els
+	}
+	path, scale := rawPath, rawScale
+	if path == "" {
+		path = shot.SourcePath
+		scale = 1
+	}
+	if path == "" {
+		// Spill the returned image so the backend can read it.
+		if tmp, err := spillImage(shot); err == nil {
+			defer os.Remove(tmp)
+			path = tmp
+			scale = float64(target.W) / float64(maxInt(shot.Width, 1))
+		}
+	}
+	if path == "" {
+		return els
+	}
+	lines, err := ocr.RecognizeFile(ctx, path)
+	if err != nil {
+		return els
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	out := append([]desktopElement{}, els...)
+	for _, l := range lines {
+		if l.W <= 0 || l.H <= 0 {
+			continue
+		}
+		e := desktopElement{
+			Role:  "ocr_text",
+			Label: l.Text,
+			X:     float64(target.X) + l.X*scale,
+			Y:     float64(target.Y) + l.Y*scale,
+			W:     l.W * scale,
+			H:     l.H * scale,
+		}
+		if desktopElementCovered(e, out) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func spillImage(shot ResultImage) (string, error) {
+	ext := ".png"
+	if shot.MIME == imageMIMEJPEG {
+		ext = ".jpg"
+	}
+	tmp, err := os.CreateTemp("", "ggcode-ocr-*"+ext)
+	if err != nil {
+		return "", err
+	}
+	raw, err := base64.StdEncoding.DecodeString(shot.Base64)
+	if err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	tmp.Close()
+	return tmp.Name(), nil
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// desktopElementCovered reports whether an element's centre already lies on
+// a labelled accessibility element (the AX label is the better one).
+func desktopElementCovered(e desktopElement, els []desktopElement) bool {
+	cx, cy := e.X+e.W/2, e.Y+e.H/2
+	for _, o := range els {
+		if o.Label == "" || !o.hasFrame() {
+			continue
+		}
+		if cx >= o.X && cx <= o.X+o.W && cy >= o.Y && cy <= o.Y+o.H {
+			return true
+		}
+	}
+	return false
 }
 
 // desktopContainerRoles are structural nodes (windows, groups, scroll
@@ -257,6 +605,7 @@ var desktopContainerRoles = map[string]bool{
 	"browser": true, "outline": true, "list": true, "table": true, "tabgroup": true,
 	"drawer": true, "sheet": true, "radiogroup": true, "scrollbar": true, "valueindicator": true,
 	"busyindicator": true, "progressindicator": true, "ruler": true, "splitter": true,
+	"menu": true, "pane": true, "titlebar": true, "statusbar": true, "separator": true,
 }
 
 func filterDesktopContainerRoles(els []desktopElement) []desktopElement {
@@ -272,7 +621,8 @@ func filterDesktopContainerRoles(els []desktopElement) []desktopElement {
 
 // renderDesktopElements formats interactive elements first (then labelled
 // static text), capping the list and reporting how many were left out.
-func renderDesktopElements(els []desktopElement, cap int) ([]string, int) {
+// Coordinates are rendered in the observation image's frame (view).
+func renderDesktopElements(els []desktopElement, cap int, view desktopView) ([]string, int) {
 	var interactive, other []desktopElement
 	for _, e := range els {
 		if e.Ref == "" {
@@ -296,8 +646,9 @@ func renderDesktopElements(els []desktopElement, cap int) ([]string, int) {
 	lines := make([]string, 0, len(shown))
 	for _, e := range shown {
 		role := shortDesktopRole(e.Role)
+		ix, iy, iw, ih := view.init(e)
 		line := fmt.Sprintf("%s %-11s %s center (%d,%d) %dx%d",
-			e.Ref, role, desktopLabelQuote(e.Label), e.centerX(), e.centerY(), int(e.W), int(e.H))
+			e.Ref, role, desktopLabelQuote(e.Label), int(ix+iw/2), int(iy+ih/2), int(iw), int(ih))
 		lines = append(lines, line)
 	}
 	return lines, hidden

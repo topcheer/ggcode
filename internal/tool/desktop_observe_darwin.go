@@ -62,7 +62,10 @@ ObjC.import('AppKit');
       // a container with a huge child list (a terminal grid, a 500-row table)
       // would eat the whole budget: skip both and let the screenshot carry them.
       var kids = null;
-      if (!leafRoles[role]) kids = elem.uiElements();
+      // Closed menus report a 0x0 frame and their items sit off-screen: walking
+      // them costs an AX round-trip per item and eats the budget for nothing.
+      var closedMenu = (role === "AXMenu" || role === "AXMenuItem") && !(frame && frame.w > 0 && frame.h > 0);
+      if (!leafRoles[role] && !closedMenu) kids = elem.uiElements();
       if (kids && kids.length > childCap) { truncated = true; kids = null; }
       if (kids) for (var i = 0; i < kids.length; i++) walk(kids[i], depth + 1, path);
     } catch(e) {}
@@ -70,6 +73,23 @@ ObjC.import('AppKit');
   var app = "", win = "";
   try { app = proc.name(); } catch(e) {}
   try { win = proc.windows[0].name(); } catch(e) {}
+  // An open menu (menu bar item clicked, menu_items open=true, a popup) is a
+  // separate AX surface: walk it first so its items get refs even when the
+  // main window's tree eats the budget. A menu is open iff its frame is
+  // non-zero (closed menus report position 0,screenH and size 0x0).
+  try {
+    var bars = proc.menuBars();
+    for (var b = 0; b < bars.length; b++) {
+      var mbi = bars[b].menuBarItems();
+      for (var i = 0; i < mbi.length; i++) {
+        var menus = mbi[i].menus();
+        for (var m = 0; m < menus.length; m++) {
+          var ms = menus[m].size();
+          if (ms && ms[0] > 0 && ms[1] > 0) walk(menus[m], 0, "/AXMenuBar[" + b + "]/AXMenuBarItem[" + i + "]");
+        }
+      }
+    }
+  } catch(e) {}
   walk(proc, 0, "");
   var screen = $.NSScreen.screens.objectAtIndex(0);
   var f = screen.frame;

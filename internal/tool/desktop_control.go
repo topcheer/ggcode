@@ -28,7 +28,10 @@ Actions:
   App:     launch_app, quit_app, list_apps, active_app, open (open URL/file with default or specified app)
   UI Tree: snapshot_ui (get accessibility tree of frontmost app), find_element (locate UI element by text)
   Combo:   find_and_click (find element by text and click it), wait_and_click (wait for element then click)
-  Menus:   menu_select (click a menu bar item by path, e.g. "File > Export…")
+  Wait:    wait_for (wait until an element text appears/disappears or the window title matches)
+  Menus:   menu_select (click a menu bar item by path, e.g. "File > Export…"), menu_items (list a menu's items; open=true opens it so they get @d refs)
+  Batch:   batch (run actions: [ {action: ...}, ... ] in order, one observation at the end)
+  Look:    observe (screenshot + annotated element list without acting)
   Display: display_info (get logical/physical resolution and scale factor for HiDPI/Retina)
 
 For mouse actions, coordinates are in logical pixels (points) from top-left of the primary display.
@@ -51,23 +54,38 @@ open launches a URL or file path with the default handler app (use "app" to forc
 
 Observation (saves a screenshot/snapshot_ui round trip after every step): actions that change state
 (click family, drag, scroll, type, key actions, window/app actions, menu_select, find_and_click,
-wait_and_click) return, after settle_ms, a screenshot scaled to the primary display's LOGICAL size -
-so image pixel (px,py) == click coordinate (x,y), no Retina 2x conversion - plus the frontmost
-app/window title and a compact list of its interactive elements with centers and @d refs:
+wait_and_click, wait_for, menu_items with open=true, batch) return, after settle_ms, a screenshot of the
+capture target scaled to its LOGICAL size - so image pixel (px,py) == click coordinate (x,y) when the
+image is 1.00x, no Retina 2x conversion - with every @d element boxed and labelled ON the image, plus
+the frontmost app/window title and a compact list of its interactive elements with centers and @d refs:
   @d3  button "Save"  center (412, 88)  120x28
 Pass ref="@d3" to click/type/scroll/drag/move/mouse_down/mouse_up instead of x/y (type clicks it
 first). Refs stay valid until the next snapshot_ui or observation (they are renumbered each time);
-on an unknown ref take a fresh snapshot_ui. observe: "auto" (default: screenshot + elements) |
-"screenshot" (only the image; skips the accessibility walk, faster) | "full" (screenshot + whole
-tree up to max_depth) | "none" (legacy behaviour, action text only). settle_ms (default 400) is how
-long to wait for the UI to react before observing; raise it for slow apps/launches.
+on an unknown ref take a fresh snapshot_ui. Element centers in the list are IMAGE coordinates (they
+match the picture); the header states the capture origin and image scale for converting to screen
+coordinates - refs need no conversion.
+  observe: "auto" (default: screenshot + elements) | "screenshot" (only the image; skips the
+    accessibility walk, faster) | "full" (screenshot + whole tree up to max_depth) | "none".
+  settle_ms (default 400) is how long to wait before observing; settle_mode "stable" instead polls
+    until two consecutive frames match (bounded by settle_ms, min 1.5s) - use for slow apps.
+  capture: "auto" (default: the display under the mouse cursor, i.e. where you just acted) |
+    "window" (frontmost window only - far fewer tokens on big screens) | "display" (primary).
+  observe_format: "jpeg" (default, quality 85) | "png"; observe_max_width (default 0 = 1:1) downscales
+    the image for cheap overviews - the header then reports the scale to apply to coordinates.
+  ocr: "auto" (default: OCR text boxes are added as elements when the app exposes fewer than 5
+    interactive elements - Electron/Chromium/custom UIs) | "on" | "off". OCR lines get @d refs too.
+  annotate: false turns the @d boxes/labels off (default on).
+Dialogs: when a sheet/dialog/alert is on screen the observation starts with "DIALOG DETECTED" and
+its buttons lead the element list.
+Risky actions (quit_app, close_window, cmd+q / ctrl+q / alt+f4) refuse unless confirm_risky=true;
+typing into a password field never echoes the text.
 Read-only actions (list_windows, list_apps, active_app, display_info, mouse_position, snapshot_ui,
-find_element) never observe.
+find_element, menu_items without open) never observe.
 find_element / find_and_click / wait_and_click accept index (1-based) to pick the nth match instead
 of the smallest one. type accepts clear_first=true to select-all before typing (form fields that
 already hold text).
 
-Platform support: all actions on macOS; on Linux both X11 (xdotool/wmctrl; UI-tree actions via AT-SPI python3-gi) and Wayland (ydotool + ydotoold for input; UI-tree actions via AT-SPI — display-server independent; scroll has no ydotool equivalent and window management has no Wayland protocol for external clients); on Windows mouse/keyboard/app plus window management (Win32: list/focus/close/minimize/maximize/set_window_bounds, display_info) via SendInput and EnumWindows — UI-tree and menu actions pending UI Automation. maximize_window is idempotent on every platform: a no-op when the window is already maximized/fullscreen, so retries never restore the window (#4058).`
+Platform support: all actions on macOS; on Linux both X11 (xdotool/wmctrl; UI-tree actions via AT-SPI python3-gi) and Wayland (ydotool + ydotoold for input; UI-tree actions via AT-SPI — display-server independent; scroll has no ydotool equivalent and window management has no Wayland protocol for external clients); on Windows mouse/keyboard/app plus window management (Win32: list/focus/close/minimize/maximize/set_window_bounds, display_info) via SendInput and EnumWindows, element lists through UI Automation (PowerShell, System.Windows.Automation); menu_items is macOS-only. maximize_window is idempotent on every platform: a no-op when the window is already maximized/fullscreen, so retries never restore the window (#4058).`
 }
 
 func (DesktopControlTool) Parameters() json.RawMessage {
@@ -81,8 +99,8 @@ func (DesktopControlTool) Parameters() json.RawMessage {
                "list_windows", "focus_window", "close_window", "minimize_window", "maximize_window", "set_window_bounds",
                "launch_app", "quit_app", "list_apps", "active_app", "open",
                "snapshot_ui", "find_element", "find_and_click", "wait_and_click",
-               "menu_select", "display_info"],
-      "description": "The desktop action to perform."
+               "wait_for", "menu_select", "menu_items", "batch", "observe", "display_info"],
+      "description": "The desktop action to perform. batch runs the actions array in order."
     },
     "x": {"type": "integer", "description": "X coordinate (logical pixels from left). Required for mouse position actions."},
     "y": {"type": "integer", "description": "Y coordinate (logical pixels from top). Required for mouse position actions."},
@@ -100,7 +118,18 @@ func (DesktopControlTool) Parameters() json.RawMessage {
     "settle_ms": {"type": "integer", "default": 400, "minimum": 0, "maximum": 5000, "description": "Milliseconds to wait for the UI to react before observing (default 400; raise for slow apps/launches)."},
     "ref": {"type": "string", "description": "Element reference from a previous snapshot_ui or observation, e.g. \"@d3\". click/double_click/triple_click/right_click/middle_click/modifier_click/type/scroll/move/drag/mouse_down/mouse_up then target the element's center instead of x/y (type clicks it first). Refs stay valid until the next snapshot."},
     "index": {"type": "integer", "default": 0, "minimum": 0, "description": "For find_element/find_and_click/wait_and_click: 1-based match to use when several elements match; 0 = smallest-area match (default)."},
-    "clear_first": {"type": "boolean", "default": false, "description": "For type: select-all (cmd+a / ctrl+a) before typing so existing field content is replaced."}
+    "clear_first": {"type": "boolean", "default": false, "description": "For type: select-all (cmd+a / ctrl+a) before typing so existing field content is replaced."},
+    "settle_mode": {"type": "string", "enum": ["fixed", "stable"], "default": "fixed", "description": "fixed: wait settle_ms then observe. stable: poll until two consecutive frames match (bounded by settle_ms, min 1.5s) - for slow apps."},
+    "capture": {"type": "string", "enum": ["auto", "window", "display"], "default": "auto", "description": "Observation capture target: auto = display under the mouse cursor (where you just acted); window = frontmost window only (far fewer tokens); display = primary display."},
+    "observe_format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg", "description": "Observation image format (jpeg quality 85 by default; png for pixel-exact UI)."},
+    "observe_max_width": {"type": "integer", "default": 0, "minimum": 0, "description": "Downscale the observation image to at most this width (0 = 1:1 logical). Cheaper overviews; the header then reports the scale to apply to coordinates."},
+    "ocr": {"type": "string", "enum": ["auto", "on", "off"], "default": "auto", "description": "OCR fallback when the accessibility tree is sparse (auto: fewer than 5 interactive elements; Electron/Chromium/custom UIs). OCR text boxes become @d elements."},
+    "annotate": {"type": "boolean", "default": true, "description": "Draw @d boxes and labels on the observation image."},
+    "state": {"type": "string", "enum": ["appear", "disappear"], "default": "appear", "description": "wait_for: whether text must appear or disappear."},
+    "window": {"type": "string", "description": "wait_for: frontmost window title substring to wait for (case-insensitive)."},
+    "open": {"type": "boolean", "default": false, "description": "menu_items: also open the menu so its items appear in the observation with @d refs (macOS)."},
+    "actions": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "description": "One action object (same fields as a single call, without observe/settle/capture)."}, "description": "For action=batch: run these in order, stop at the first error, observe once at the end. Refs are resolved when each item runs."},
+    "confirm_risky": {"type": "boolean", "default": false, "description": "Required to run quit_app, close_window or a quit key combo (cmd+q / ctrl+q / alt+f4): the user confirmed unsaved work may be lost."}
   },
   "required": ["action"]
 }`)
@@ -122,9 +151,22 @@ type desktopParams struct {
 	TimeoutMs  int    `json:"timeout_ms"`
 	Observe    string `json:"observe"`
 	SettleMs   int    `json:"settle_ms"`
+	SettleMode string `json:"settle_mode"`
+	Capture    string `json:"capture"`
 	Ref        string `json:"ref"`
 	Index      int    `json:"index"`
 	ClearFirst bool   `json:"clear_first"`
+	Annotate   *bool  `json:"annotate"`
+	Format     string `json:"observe_format"`
+	MaxWidth   int    `json:"observe_max_width"`
+	OCR        string `json:"ocr"`
+	State      string `json:"state"`
+	Window     string `json:"window"`
+	Open       bool   `json:"open"`
+	// Actions is the batch form (action "batch"): each item is a full
+	// action object executed in order with one observation at the end.
+	Actions      []json.RawMessage `json:"actions"`
+	ConfirmRisky bool              `json:"confirm_risky"`
 }
 
 func normalizeModifiers(spec string) ([]string, error) {
@@ -332,26 +374,68 @@ func (t DesktopControlTool) Execute(ctx context.Context, input json.RawMessage) 
 		return Result{}, fmt.Errorf("parse params: %w", err)
 	}
 	clampDesktopDefaults(&params)
-	// A ref from a previous snapshot_ui / observation names an element; the
-	// registry holds its frame, so the action targets the element's center.
-	if params.Ref != "" {
-		if !desktopActionAcceptsRef(params.Action) {
-			return Result{IsError: true, Content: fmt.Sprintf("ref is not supported for action %q (use x/y or text)", params.Action)}, nil
+	if len(params.Actions) > 0 || params.Action == "batch" {
+		res, err := runDesktopBatch(ctx, params)
+		if err != nil {
+			return res, err
 		}
-		x, y, ok := resolveDesktopRef(params.Ref)
-		if !ok {
-			return Result{IsError: true, Content: fmt.Sprintf("unknown element ref %q: refs come from snapshot_ui or the previous observation and are renumbered by each new snapshot - take a fresh snapshot_ui (or observe: auto) and retry", params.Ref)}, nil
-		}
-		params.X, params.Y = x, y
+		return annotateDesktopErrcode(res), nil
 	}
-	// #5209 D4: same Execute-level errcode choke point as the browser tool
-	// (narrow scope: browser + desktop_control only).
-	res, err := executeDesktopControl(ctx, params)
+	if reason, risky := desktopRiskyAction(params); risky && !params.ConfirmRisky {
+		return Result{IsError: true, Content: desktopRiskyMessage(reason)}, nil
+	}
+	res, err := runDesktopSingle(ctx, params)
 	if err != nil {
 		return res, err
 	}
-	res = observeDesktopAfter(ctx, params, res)
-	return annotateErrcode(res), nil
+	return annotateDesktopErrcode(res), nil
+}
+
+// runDesktopSingle resolves the ref, runs one action (gating risky ones)
+// and appends the observation. Shared by the single-action path and every
+// item of a batch.
+func runDesktopSingle(ctx context.Context, p desktopParams) (Result, error) {
+	// A ref from a previous snapshot_ui / observation names an element; the
+	// registry holds its frame, so the action targets the element's center.
+	secure := false
+	if p.Ref != "" {
+		if !desktopActionAcceptsRef(p.Action) {
+			return Result{IsError: true, Content: fmt.Sprintf("ref is not supported for action %q (use x/y or text)", p.Action)}, nil
+		}
+		e, ok := desktopRefElement(p.Ref)
+		if !ok {
+			return Result{IsError: true, Content: fmt.Sprintf("unknown element ref %q: refs come from snapshot_ui or the previous observation and are renumbered by each new snapshot - take a fresh snapshot_ui (or observe: auto) and retry", p.Ref)}, nil
+		}
+		p.X, p.Y = e.centerX(), e.centerY()
+		secure = desktopSecureRole(e.Role)
+	}
+	if reason, risky := desktopRiskyAction(p); risky && !p.ConfirmRisky {
+		return Result{IsError: true, Content: desktopRiskyMessage(reason)}, nil
+	}
+	// #5209 D4: same Execute-level errcode choke point as the browser tool
+	// (narrow scope: browser + desktop_control only).
+	res, err := executeDesktopAction(ctx, p)
+	if err != nil {
+		return res, err
+	}
+	res = desktopMaskTypeResult(res, p, secure)
+	res = observeDesktopAfter(ctx, p, res)
+	return res, nil
+}
+
+// executeDesktopAction routes the common actions (wait_for, menu_items)
+// before the platform dispatch.
+func executeDesktopAction(ctx context.Context, p desktopParams) (Result, error) {
+	switch p.Action {
+	case "observe":
+		// Look without acting: the observation itself is the result.
+		return Result{Content: "OK"}, nil
+	case "wait_for":
+		return waitForDesktop(ctx, p)
+	case "menu_items":
+		return menuItems(ctx, p)
+	}
+	return executeDesktopControl(ctx, p)
 }
 
 func clampDesktopDefaults(params *desktopParams) {
@@ -384,7 +468,45 @@ func clampDesktopDefaults(params *desktopParams) {
 	if params.Index < 0 {
 		params.Index = 0
 	}
+	switch params.SettleMode {
+	case "stable":
+	default:
+		params.SettleMode = "fixed"
+	}
+	switch params.Capture {
+	case "window", "display":
+	default:
+		params.Capture = "auto"
+	}
+	switch params.Format {
+	case "png":
+	default:
+		params.Format = "jpeg"
+	}
+	switch params.OCR {
+	case "on", "off":
+	default:
+		params.OCR = "auto"
+	}
+	if params.MaxWidth < 0 {
+		params.MaxWidth = 0
+	}
+	if params.MaxWidth > 20000 {
+		params.MaxWidth = 20000
+	}
+	switch params.State {
+	case "disappear":
+	default:
+		params.State = "appear"
+	}
+	if len(params.Actions) > desktopBatchCap {
+		params.Actions = params.Actions[:desktopBatchCap]
+	}
 }
+
+// desktopAnnotate: boxes and @d labels are drawn on the observation image
+// unless the caller turns them off (nil = default on).
+func desktopAnnotate(p desktopParams) bool { return p.Annotate == nil || *p.Annotate }
 
 func unknownAlphaKeyName(key string) bool {
 	if len(key) <= 1 {

@@ -4,15 +4,119 @@ package tool
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/image"
 )
 
-// UI-tree actions are pending UI Automation on Windows; observations carry
-// the screenshot only.
+// desktopFrontmostElements walks the foreground window's UI Automation tree
+// (ControlView) through Windows PowerShell + System.Windows.Automation.
+// PowerShell is started WITHOUT DPI awareness on purpose: the Go process is
+// DPI-unaware too, so UIA rectangles and SendInput coordinates are both
+// virtualized to the same logical desktop.
+//
+// Bounds: desktopUIAMaxNodes elements, maxDepth levels, 6 s - UIA crosses a
+// process boundary per element, so a large window is cut off rather than hang.
+
+const desktopUIAMaxNodes = 400
+
+const desktopUIAWalkPS = `
+$ErrorActionPreference = 'Stop'
+try {
+  Add-Type -AssemblyName UIAutomationClient
+  Add-Type -AssemblyName UIAutomationTypes
+  Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public class Win32Fg { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); }
+'@
+  $h = [Win32Fg]::GetForegroundWindow()
+  if ($h -eq [IntPtr]::Zero) { Write-Output '{"error":"no foreground window"}'; exit 0 }
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+  $interactive = @('Button','CheckBox','ComboBox','Edit','Hyperlink','ListItem','MenuItem','RadioButton','Slider','Spinner','TabItem','TreeItem','DataItem','SplitButton','Thumb')
+  $containers = @('Pane','Group','Window','ToolBar','MenuBar','StatusBar','TitleBar','Menu','Separator','List','Tree','DataGrid','Tab','ScrollViewer','Custom')
+  $nodes = New-Object System.Collections.ArrayList
+  $queue = New-Object System.Collections.Queue
+  $queue.Enqueue(@{ el = $root; depth = 0 })
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  $maxNodes = __MAXNODES__; $maxDepth = __MAXDEPTH__
+  while ($queue.Count -gt 0 -and $nodes.Count -lt $maxNodes -and $sw.ElapsedMilliseconds -lt 6000) {
+    $item = $queue.Dequeue(); $el = $item.el; $d = $item.depth
+    try { $c = $el.Current } catch { continue }
+    $type = $c.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+    $role = 'AX' + $type
+    if ($type -eq 'Edit' -and $c.IsPassword) { $role = 'AXSecureTextField' }
+    if ($type -eq 'Window' -and $c.ClassName -eq '#32770') { $role = 'AXDialog' }
+    $r = $c.BoundingRectangle
+    $nodes.Add(@{ role = $role; label = $c.Name; x = [int]$r.X; y = [int]$r.Y; w = [int]$r.Width; h = [int]$r.Height;
+                  depth = $d; enabled = $c.IsEnabled; interactive = ($interactive -contains $type);
+                  container = ($containers -contains $type) }) | Out-Null
+    if ($d -lt $maxDepth) {
+      try {
+        $child = $walker.GetFirstChild($el)
+        while ($child -ne $null -and $nodes.Count -lt $maxNodes) {
+          $queue.Enqueue(@{ el = $child; depth = $d + 1 })
+          $child = $walker.GetNextSibling($child)
+        }
+      } catch {}
+    }
+  }
+  @{ app = $root.Current.Name; elements = $nodes } | ConvertTo-Json -Depth 3 -Compress
+} catch { Write-Output ('{"error":"' + ($_.Exception.Message -replace '"','''') + '"}'); exit 0 }
+`
+
+type desktopUIAFlat struct {
+	Role        string      `json:"role"`
+	Label       string      `json:"label"`
+	X           json.Number `json:"x"`
+	Y           json.Number `json:"y"`
+	W           json.Number `json:"w"`
+	H           json.Number `json:"h"`
+	Enabled     bool        `json:"enabled"`
+	Interactive bool        `json:"interactive"`
+	Container   bool        `json:"container"`
+}
+
 func desktopFrontmostElements(ctx context.Context, maxDepth int) (desktopFrontmostInfo, error) {
-	return desktopFrontmostInfo{}, errors.New("element list is not available on Windows yet (UI Automation pending); use x/y with the screenshot")
+	if maxDepth < 1 {
+		maxDepth = 8
+	}
+	script := strings.ReplaceAll(desktopUIAWalkPS, "__MAXNODES__", fmt.Sprint(desktopUIAMaxNodes))
+	script = strings.ReplaceAll(script, "__MAXDEPTH__", fmt.Sprint(maxDepth))
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
+	if err != nil {
+		return desktopFrontmostInfo{}, fmt.Errorf("ui automation walk: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	var res struct {
+		Error    string           `json:"error"`
+		App      string           `json:"app"`
+		Elements []desktopUIAFlat `json:"elements"`
+	}
+	if err := json.Unmarshal(trimToolOutput(out), &res); err != nil {
+		return desktopFrontmostInfo{}, fmt.Errorf("decode ui automation walk: %w", err)
+	}
+	if res.Error != "" {
+		return desktopFrontmostInfo{}, fmt.Errorf("ui automation walk: %s", res.Error)
+	}
+	els := make([]desktopElement, 0, len(res.Elements))
+	for _, f := range res.Elements {
+		x, _ := f.X.Float64()
+		y, _ := f.Y.Float64()
+		w, _ := f.W.Float64()
+		h, _ := f.H.Float64()
+		els = append(els, desktopElement{
+			Role: f.Role, Label: f.Label, X: x, Y: y, W: w, H: h,
+			Enabled: f.Enabled, Interactive: f.Interactive,
+		})
+	}
+	return desktopFrontmostInfo{App: res.App, Elements: els, Truncated: len(res.Elements) >= desktopUIAMaxNodes}, nil
 }
 
 func desktopPrimaryLogicalSize(ctx context.Context) (int, int, float64, error) {
@@ -28,7 +132,7 @@ func desktopPrimaryLogicalSize(ctx context.Context) (int, int, float64, error) {
 	if len(displays) > 0 {
 		return displays[0].Width, displays[0].Height, 0, nil
 	}
-	return 0, 0, 0, errors.New("no displays")
+	return 0, 0, 0, fmt.Errorf("no displays")
 }
 
 func desktopObserveDisplayIndex() int { return 0 }

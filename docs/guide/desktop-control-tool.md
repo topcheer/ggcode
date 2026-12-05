@@ -2,38 +2,70 @@
 
 The `desktop_control` tool lets the agent control native desktop applications
 outside the browser (Finder, System Settings, Xcode, terminal windows): click,
-type, scroll, manage windows, launch apps, read the accessibility tree and pick
-menu items. macOS has every action; Linux covers X11 and Wayland with
-different backends; Windows has mouse/keyboard/app/window management while
-UI-tree and menu actions are still pending UI Automation.
+type, scroll, manage windows, launch apps, read the accessibility tree, list
+and pick menu items, wait for the UI, and run several steps in one call. macOS
+has every action; Linux covers X11 and Wayland with different backends;
+Windows has mouse/keyboard/app/window management, element lists through UI
+Automation, and no menu enumeration yet.
 
-## Every step returns a picture of what happened
+## Every step returns an annotated picture of what happened
 
 Actions that change the screen - clicks, drags, scrolling, typing, key
-combos, window/app actions, `menu_select`, `find_and_click`, `wait_and_click` -
-do not stop at `OK`. After `settle_ms` (default 400 ms) the result carries:
+combos, window/app actions, `menu_select`, `find_and_click`, `wait_and_click`,
+`wait_for`, `menu_items` with `open=true`, `batch` - do not stop at `OK`.
+After `settle_ms` (default 400 ms) the result carries:
 
-- a screenshot of the primary display scaled to its **logical** size, so one
+- a screenshot of the capture target scaled to its **logical** size, so one
   image pixel is exactly one click coordinate - no Retina 2x conversion;
-- the frontmost app and window title;
-- a compact list of that app's interactive elements with centre coordinates
-  and `@d` refs:
+- every `@d` element **boxed and labelled on that image** (pink = clickable,
+  blue = labelled text / OCR, orange = dialog);
+- the frontmost app and window title, and `DIALOG DETECTED` when a sheet,
+  alert or dialog is on screen (its buttons lead the element list);
+- a compact list of that app's elements with centre coordinates in **image
+  coordinates** and `@d` refs:
 
 ```
 OK
 
 Observed 400ms after click
-Primary display: 1920x1080 logical points (scale 2.0)
-Screenshot 1920x1080: 1 image pixel = 1 logical point, so a pixel (px,py) in the image IS the click coordinate (x,y).
+Capture: primary display - origin (0,0) 1920x1080 logical (display scale 2.0); image 1920x1080 1.00x: screen = image pixel + origin (0,0)
 Frontmost: TextEdit "Untitled"
-Elements (center coordinates; refs valid until the next snapshot_ui/observation):
+Elements (IMAGE coordinates - they match the picture; refs valid until the next snapshot_ui/observation):
   @d1 button      "Close" center (28,52) 14x14
   @d2 textarea    "text entry area" center (960,519) 1920x979
 ```
 
 One tool call per step instead of action + `screenshot` + `snapshot_ui`.
+`action: "observe"` gives exactly this picture without acting.
 
-`observe` tunes it:
+### What to capture
+
+| `capture`   | Target                                                                      |
+| ----------- | --------------------------------------------------------------------------- |
+| `auto`      | the display under the mouse cursor - where you just acted (default)         |
+| `window`    | the frontmost window only - far fewer tokens on big screens                 |
+| `display`   | the primary display                                                         |
+
+The header states the capture origin and the image scale; refs need no
+conversion, and at the default size `screen = image pixel + origin`.
+
+### Settling, size and format
+
+| Parameter            | Effect                                                                                       |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| `settle_ms`          | 0-5000 ms to wait before observing (default 400); raise it when launching slow apps          |
+| `settle_mode`        | `fixed` (default) or `stable`: poll until two consecutive frames match (bounded by `settle_ms`, min 1.5 s) |
+| `observe_max_width`  | downscale the image to at most this width for cheap overviews (default 0 = 1:1); the header then reports the scale, e.g. `2.00x: screen = image pixel x 0.50 + origin (0,0)` |
+| `observe_format`     | `jpeg` (default, quality 85) or `png`                                                        |
+| `annotate`           | `false` turns the boxes and `@d` labels off (default on)                                     |
+| `ocr`                | `auto` (default: when the app exposes fewer than 5 interactive elements), `on`, `off`        |
+
+OCR runs on the full-resolution capture (macOS: Vision; Linux: `tesseract`
+when installed; Windows: `Windows.Media.Ocr` when the OCR language pack is
+installed), so Electron/Chromium/custom UIs whose accessibility tree is empty
+still yield clickable text boxes - they get `@d` refs like any other element.
+
+### `observe`
 
 | `observe`     | Returns                                                             |
 | ------------- | ------------------------------------------------------------------- |
@@ -42,10 +74,9 @@ One tool call per step instead of action + `screenshot` + `snapshot_ui`.
 | `full`        | screenshot + the whole tree up to `max_depth`                       |
 | `none`        | legacy behaviour: the action's text only                            |
 
-`settle_ms` (0-5000) is how long to wait for the UI to react before observing;
-raise it when launching slow apps. Read-only actions (`list_windows`,
-`list_apps`, `active_app`, `display_info`, `mouse_position`, `snapshot_ui`,
-`find_element`) never observe.
+Read-only actions (`list_windows`, `list_apps`, `active_app`, `display_info`,
+`mouse_position`, `snapshot_ui`, `find_element`, `menu_items` without `open`)
+never observe.
 
 ## Click by reference instead of coordinates
 
@@ -63,11 +94,67 @@ desktop_control action=scroll ref=@d2 direction=down amount=5
 `clear_first=true` selects the field's content (Cmd/Ctrl+A) before typing, so
 the text replaces what was there. Refs stay valid until the next
 `snapshot_ui` or observation renumbers them; an unknown ref is a soft error
-that asks for a fresh snapshot, never a click in the wrong place.
+(`[error_code=UNKNOWN]`) that asks for a fresh snapshot, never a click in the
+wrong place.
 
 `find_element` / `find_and_click` / `wait_and_click` take `index` (1-based) to
 pick the nth match when several elements carry the same label; `index=0` (the
 default) picks the smallest-area match, so a button inside a large panel wins.
+
+## Menus
+
+`menu_items text="File"` lists a menu bar menu with its items, shortcuts,
+disabled and submenu markers, and the whole menu bar; `app` targets a
+background app. `open=true` also opens the menu, and the observation then
+gives every item an `@d` ref to click:
+
+```
+desktop_control action=menu_items text="View" open=true
+desktop_control action=click ref=@d3        # "as Columns"
+desktop_control action=menu_select text="View > as Columns"   # or by name
+```
+
+An open menu (menu bar or `menu_items open=true`) is walked first by every
+observation, so its items are listed even when the window's tree is large.
+
+## Waiting: `wait_for`
+
+```
+desktop_control action=wait_for text="Done" timeout_ms=10000
+desktop_control action=wait_for text="Uploading…" state=disappear
+desktop_control action=wait_for window="Save"
+```
+
+Polls the frontmost accessibility tree every 250 ms (bounded by `timeout_ms`,
+default 5 s, max 60 s) until the element label appears or disappears and/or
+the window title matches; on success the result carries the matched element
+and the usual observation. A timeout names the element that is still there.
+
+## Batches
+
+```
+desktop_control action=batch actions='[
+  {"action":"click","ref":"@d2"},
+  {"action":"type","text":"report.pdf"},
+  {"action":"key_press","text":"enter"}
+]'
+```
+
+Runs the items in order, stops at the first error, and observes once at the
+end. Refs are resolved when each item runs (so a ref from the previous step
+stays valid), each item may set its own `timeout_ms`/`index`, and the
+transcript is one line per item. Up to 20 items; nesting `batch` is rejected.
+
+## Safety
+
+- `quit_app`, `close_window` and quit key combos (`cmd+q`, `ctrl+q`,
+  `alt+f4`, in any spelling) refuse with `confirm_risky` unless
+  `confirm_risky=true` is passed - ask the user first.
+- Typing into a password field (`ref` on a secure field) reports
+  `Typed N characters into password field @dN (value hidden)` - the secret
+  never reaches the transcript.
+- Errors carry `[error_code=X]` (`TIMEOUT`, `UNKNOWN`, `INVALID_INPUT`, ...)
+  with a desktop-specific hint.
 
 ## Coordinates
 
@@ -79,11 +166,19 @@ image is already logical, which is the easiest surface to reason over.
 ## Platform notes
 
 - macOS needs Accessibility permission for the app that runs ggcode (System
-  Settings > Privacy & Security). Input goes through CGEvent, the element
-  tree through System Events (JXA).
+  Settings > Privacy & Security) and Screen Recording for the observation.
+  Input goes through CGEvent, the element tree through System Events (JXA),
+  OCR through the Vision framework (zh-Hans / en-US, no language pack).
 - The element walk has a time and node budget; large containers (terminal
   grids, long tables) are skipped and the result says
   `[element walk truncated by time/node budget]`. Use the screenshot for
   them, or `observe: "full"` for a deeper tree.
-- On Linux the element list comes from AT-SPI (`python3-gi`); on Windows
-  observations carry the screenshot only.
+- On Linux the element list comes from AT-SPI (`python3-gi`), the cursor and
+  window geometry from `xdotool` (X11 only; Wayland captures the primary
+  display), OCR from `tesseract` (install `tesseract-ocr-chi-sim` for
+  Chinese). `menu_items` is macOS-only.
+- On Windows the element list comes from UI Automation through Windows
+  PowerShell (`System.Windows.Automation`, up to 400 elements); the capture
+  probe is DPI-aware while the UIA walk and input share the DPI-unaware
+  logical desktop, so one coordinate system covers both. OCR needs the
+  optional OCR language pack of the profile languages.

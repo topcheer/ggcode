@@ -68,7 +68,7 @@ func TestRenderDesktopElementsInteractiveFirstAndCap(t *testing.T) {
 	els = append(els, desktopElement{Role: "AXButton", Label: "Save", X: 10, Y: 10, W: 40, H: 20, Interactive: true})
 	els = append(els, desktopElement{Role: "AXGroup", Label: "", X: 0, Y: 0, W: 500, H: 500})
 	els = storeDesktopRefs(els)
-	lines, hidden := renderDesktopElements(els, 10)
+	lines, hidden := renderDesktopElements(els, 10, desktopView{scale: 1})
 	if len(lines) != 10 {
 		t.Fatalf("got %d lines, want cap 10", len(lines))
 	}
