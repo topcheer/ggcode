@@ -40,5 +40,16 @@ usual 1–3 business days.
   Partner Center if you need to abandon one.
 - `submit-store.ps1` follows the documented v1.0 submission shape; if the
   live API rejects a field, adjust the PUT body in step 5 of the script.
+- **An uploaded package must also be referenced in the submission body.** The
+  API-created draft only lists the already-published packages; a ZIP that no
+  `applicationPackages` entry refers to is ignored, so the run can commit and
+  certify while shipping nothing (v1.3.302, run 47460080067: 1.3.302.0 x64 was
+  uploaded but the submission carried only the published 1.3.268 pair). The
+  script adds each built `.msix` as a `PendingUpload` entry before the PUT and
+  logs `applicationPackages sent:` / `applicationPackages echoed by the API:`.
+  When checking a run, confirm the new version's file name appears in both
+  lines — "packages uploaded" alone does not mean it will ship.
+  `pwsh -NoProfile -File scripts/release/submit-store.test.ps1` pins this
+  contract without touching the Store API.
 - First run should be treated as a shakedown: watch the run log, and confirm
   the submission appears in Partner Center → Submissions.

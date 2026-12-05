@@ -101,6 +101,28 @@ if (-not $sub.fileUploadUrl) {
   }
 }
 
+# Reference the uploaded packages in the submission body. MS docs (Manage
+# app submissions, "Create an app submission", update step): "If you are
+# adding new files for the submission, make sure you update the submission
+# data to refer to the name and relative path of these files in the ZIP
+# archive." The API-created draft clones the published package list, and an
+# uploaded ZIP that no entry refers to is ignored: run 47460080067 attempt 2
+# uploaded 1.3.302.0 x64, committed and reached Certification with ONLY the
+# published 1.3.268 packages in the submission - a "successful" push that
+# shipped nothing. A new entry carries just the file name and fileStatus
+# PendingUpload; the Store fills in id / version / architecture when it
+# processes the upload. Existing entries are kept (other architectures stay
+# published) and a file already referenced is not duplicated (resume path).
+function Add-PendingPackages {
+  param($Submission, [string[]]$FileNames)
+  $existing = @($Submission.applicationPackages | Where-Object { $null -ne $_ -and $_.fileName })
+  $known = @($existing | ForEach-Object { $_.fileName })
+  $pending = @($FileNames | Where-Object { $_ -and ($_ -notin $known) } | ForEach-Object {
+    [PSCustomObject]@{ fileName = $_; fileStatus = 'PendingUpload' }
+  })
+  $Submission | Add-Member -NotePropertyName applicationPackages -NotePropertyValue (@($existing) + @($pending)) -Force
+}
+
 $zipPath = Join-Path $env:TEMP "store-sub-$subId.zip"
 Compress-Archive -Path ($msixFiles.FullName) -DestinationPath $zipPath -Force
 $az = $sub.fileUploadUrl
@@ -177,10 +199,13 @@ $sub.allowTargetFutureDeviceFamilies = [PSCustomObject]@{
   Holographic = $false
 }
 Write-Host "allowTargetFutureDeviceFamilies initialized (Desktop=true, others=false)"
-$null = Invoke-RestMethod -Method Put -Headers $hdr `
+Add-PendingPackages -Submission $sub -FileNames @($msixFiles | ForEach-Object { $_.Name })
+Write-Host "applicationPackages sent: $((@($sub.applicationPackages) | ForEach-Object { "$($_.fileName)=$($_.fileStatus)" }) -join ', ')"
+$updated = Invoke-RestMethod -Method Put -Headers $hdr `
   -Uri "$api/v1.0/my/applications/$ProductId/submissions/$subId" `
   -ContentType "application/json" -Body ($sub | ConvertTo-Json -Depth 32)
 Write-Host "submission body updated"
+Write-Host "applicationPackages echoed by the API: $((@($updated.applicationPackages) | ForEach-Object { "$($_.fileName)=$($_.fileStatus)" }) -join ', ')"
 
 # Run 41992932188: commit POST without a body let PowerShell send a
 # form content type -> "Only JSON content is accepted" (target=mediaType).
