@@ -16,34 +16,6 @@ import (
 	"github.com/topcheer/ggcode/internal/subagent"
 )
 
-func initTrialRepo(t *testing.T) string {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
-	}
-	if runtime.GOOS == "windows" {
-		t.Skip("trial fork integration tests require a POSIX shell")
-	}
-	dir := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
-		}
-	}
-	run("init")
-	run("config", "user.email", "test@test.com")
-	run("config", "user.name", "Test")
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "README.md")
-	run("commit", "--no-verify", "-m", "initial")
-	return dir
-}
-
 type trialStubRunner struct{}
 
 func (r *trialStubRunner) RunStream(ctx context.Context, prompt string, onEvent func(provider.StreamEvent), origin ...string) error {
@@ -149,17 +121,6 @@ func TestTrialForkValidation(t *testing.T) {
 	}
 }
 
-func TestTrialForkMissingDeps(t *testing.T) {
-	tl := newTrialTool(initTrialRepo(t), nil)
-	tl.Provider = nil
-	res, err := tl.Execute(context.Background(), trialInput(t, TrialForkInput{
-		Goal: "g", Strategies: []string{"a", "b"},
-	}))
-	if err != nil || !res.IsError || !strings.Contains(res.Content, "unavailable") {
-		t.Fatalf("want unavailable-deps error, got isError=%v err=%v content=%q", res.IsError, err, res.Content)
-	}
-}
-
 func TestTrialForkNotGitRepo(t *testing.T) {
 	tl := newTrialTool(t.TempDir(), nil)
 	res, err := tl.Execute(context.Background(), trialInput(t, TrialForkInput{
@@ -183,6 +144,78 @@ func TestTrialForkUnbornRepo(t *testing.T) {
 	}))
 	if err != nil || !res.IsError || !strings.Contains(res.Content, "unborn") {
 		t.Fatalf("want unborn-HEAD error, got isError=%v err=%v content=%q", res.IsError, err, res.Content)
+	}
+}
+
+func TestTrialSlug(t *testing.T) {
+
+	if got := trialSlug("Direct Approach!", 1, "42"); got != "direct-approach-t1-42" {
+		t.Fatalf("slug = %q", got)
+	}
+	if got := trialSlug("  --__// ", 2, "42"); got != "trial-t2-42" {
+		t.Fatalf("slug = %q", got)
+	}
+	if got := trialSlug("onesuperlongstrategywithmanycharsandmore", 3, "42"); got != "onesuperlongstrategywith-t3-42" {
+		t.Fatalf("slug = %q", got)
+	}
+}
+
+func TestScoreAndPickWinner(t *testing.T) {
+	base := trialResult{Status: "completed", Commits: 1, Files: 3, VerifyRun: true, VerifyPass: true}
+	if scoreTrial(base) <= scoreTrial(trialResult{Status: "failed"}) {
+		t.Fatal("verified trial must outrank failed trial")
+	}
+	results := []trialResult{
+		{Index: 1, Status: "completed", Commits: 1, Files: 2, VerifyRun: true, VerifyPass: false},
+		{Index: 2, Status: "completed", Commits: 2, Files: 5, VerifyRun: true, VerifyPass: true},
+		{Index: 3, Status: "failed"},
+	}
+	if got := pickWinner(results); got != 1 {
+		t.Fatalf("winner index = %d, want 1", got)
+	}
+
+	tie := []trialResult{{Index: 1, Status: "completed", Commits: 1}, {Index: 2, Status: "completed", Commits: 1}}
+	if got := pickWinner(tie); got != 0 {
+		t.Fatalf("tie winner index = %d, want 0", got)
+	}
+}
+
+func initTrialRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("trial fork integration tests require a POSIX shell")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	run("init")
+	run("config", "user.email", "test@test.com")
+	run("config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "README.md")
+	run("commit", "--no-verify", "-m", "initial")
+	return dir
+}
+
+func TestTrialForkMissingDeps(t *testing.T) {
+	tl := newTrialTool(initTrialRepo(t), nil)
+	tl.Provider = nil
+	res, err := tl.Execute(context.Background(), trialInput(t, TrialForkInput{
+		Goal: "g", Strategies: []string{"a", "b"},
+	}))
+	if err != nil || !res.IsError || !strings.Contains(res.Content, "unavailable") {
+		t.Fatalf("want unavailable-deps error, got isError=%v err=%v content=%q", res.IsError, err, res.Content)
 	}
 }
 
@@ -305,39 +338,6 @@ func TestTrialForkRunAllFailed(t *testing.T) {
 	out, _ := exec.Command("git", "-C", root, "worktree", "list", "--porcelain").CombinedOutput()
 	if n := strings.Count(string(out), "worktree "); n != 1 {
 		t.Fatalf("expected only the main worktree to remain, got %d:\n%s", n, out)
-	}
-}
-
-func TestTrialSlug(t *testing.T) {
-
-	if got := trialSlug("Direct Approach!", 1, "42"); got != "direct-approach-t1-42" {
-		t.Fatalf("slug = %q", got)
-	}
-	if got := trialSlug("  --__// ", 2, "42"); got != "trial-t2-42" {
-		t.Fatalf("slug = %q", got)
-	}
-	if got := trialSlug("onesuperlongstrategywithmanycharsandmore", 3, "42"); got != "onesuperlongstrategywith-t3-42" {
-		t.Fatalf("slug = %q", got)
-	}
-}
-
-func TestScoreAndPickWinner(t *testing.T) {
-	base := trialResult{Status: "completed", Commits: 1, Files: 3, VerifyRun: true, VerifyPass: true}
-	if scoreTrial(base) <= scoreTrial(trialResult{Status: "failed"}) {
-		t.Fatal("verified trial must outrank failed trial")
-	}
-	results := []trialResult{
-		{Index: 1, Status: "completed", Commits: 1, Files: 2, VerifyRun: true, VerifyPass: false},
-		{Index: 2, Status: "completed", Commits: 2, Files: 5, VerifyRun: true, VerifyPass: true},
-		{Index: 3, Status: "failed"},
-	}
-	if got := pickWinner(results); got != 1 {
-		t.Fatalf("winner index = %d, want 1", got)
-	}
-
-	tie := []trialResult{{Index: 1, Status: "completed", Commits: 1}, {Index: 2, Status: "completed", Commits: 1}}
-	if got := pickWinner(tie); got != 0 {
-		t.Fatalf("tie winner index = %d, want 0", got)
 	}
 }
 

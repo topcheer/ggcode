@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -227,32 +226,6 @@ func TestSA150_CanonicalTargetDirSymlinkDedupe(t *testing.T) {
 	}
 	if got := canonicalTargetDir(filepath.Join(tmp, "missing", "..", "alsonot")); got == "" {
 		t.Error("canonicalTargetDir returned empty for non-existent path")
-	}
-}
-
-func TestSA150_DisabledStateCorruptAndNormalize(t *testing.T) {
-	tmp := withIsolatedHome(t)
-	resetDisabledCache(t)
-	ggDir := filepath.Join(tmp, ".ggcode")
-	if err := os.MkdirAll(ggDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	statePath := filepath.Join(ggDir, "disabled_skills.json")
-
-	if err := os.WriteFile(statePath, []byte("{not json"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if set := loadDisabledSet(); len(set) != 0 {
-		t.Errorf("corrupt JSON should yield empty set, got %v", set)
-	}
-
-	if err := os.WriteFile(statePath, []byte(`["/deploy", "  spaced  "]`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	InvalidateDisabledCache()
-	set := loadDisabledSet()
-	if !set["deploy"] || !set["spaced"] {
-		t.Errorf("names not normalized: %v", set)
 	}
 }
 
@@ -514,82 +487,5 @@ func TestSA150_RecordUsageDebounceAndEmptyName(t *testing.T) {
 	}
 	if err := RecordUsage("/"); err != nil {
 		t.Errorf("slash-only RecordUsage should be nil, got %v", err)
-	}
-}
-
-func TestSA150_UsageScoreGuards(t *testing.T) {
-	now := time.Now()
-	if got := usageScore(skillUsageEntry{}, now); got != 0 {
-		t.Errorf("zero entry score = %v, want 0", got)
-	}
-	if got := usageScore(skillUsageEntry{UsageCount: 3}, now); got != 0 {
-		t.Errorf("missing timestamp score = %v, want 0", got)
-	}
-	if got := usageScore(skillUsageEntry{UsageCount: 3, LastUsedAt: now.UnixMilli() + 60000}, now); got != 3 {
-		t.Errorf("future timestamp score = %v, want 3 (recency clamped to 0)", got)
-	}
-	old := now.Add(-30 * 24 * time.Hour)
-	if got := usageScore(skillUsageEntry{UsageCount: 3, LastUsedAt: old.UnixMilli()}, now); math.Abs(got-0.3) > 1e-9 {
-		t.Errorf("aged entry score = %v, want ~0.3 (min recency floor)", got)
-	}
-	if got := usageScoreForCommand(nil, nil, now); got != 0 {
-		t.Errorf("nil command score = %v, want 0", got)
-	}
-	if got := UsageScore(""); got != 0 {
-		t.Errorf("UsageScore(empty) = %v, want 0", got)
-	}
-	if got := UsageScore("/"); got != 0 {
-		t.Errorf("UsageScore(slash) = %v, want 0", got)
-	}
-}
-
-func TestSA150_UsageLoadSaveErrorPaths(t *testing.T) {
-	tmp := withIsolatedHome(t)
-	resetUsageWriteLog(t)
-	ggDir := filepath.Join(tmp, ".ggcode")
-	if err := os.MkdirAll(ggDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	usageFile := filepath.Join(ggDir, "skill_usage.json")
-
-	if err := os.WriteFile(usageFile, []byte("not json"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	usage, err := loadUsageLocked()
-	if err == nil || usage != nil {
-		t.Errorf("corrupt usage JSON: got (%v, %v), want (nil, error)", usage, err)
-	}
-
-	if err := os.WriteFile(usageFile, []byte("null"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	usage, err = loadUsageLocked()
-	if err != nil || usage == nil {
-		t.Errorf("null usage JSON: got (%v, %v), want (non-nil empty, nil)", usage, err)
-	}
-
-	os.Remove(usageFile)
-	if err := os.MkdirAll(usageFile, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := loadUsageLocked(); err == nil {
-		t.Error("expected ReadFile error when usage path is a directory")
-	}
-	if err := RecordUsage("blocked"); err == nil {
-		t.Error("RecordUsage should surface load errors")
-	}
-	if got := UsageScore("blocked"); got != 0 {
-		t.Errorf("UsageScore on unreadable file = %v, want 0", got)
-	}
-	if got := loadUsageSnapshot(); len(got) != 0 {
-		t.Errorf("loadUsageSnapshot on unreadable file = %v, want empty", got)
-	}
-
-	os.RemoveAll(ggDir)
-	if err := os.WriteFile(ggDir, []byte("file"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := saveUsageLocked(map[string]skillUsageEntry{}); err == nil {
-		t.Error("expected MkdirAll error when ~/.ggcode is a file")
 	}
 }

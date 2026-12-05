@@ -302,10 +302,6 @@ func (a *whatsappAdapter) Stop() {
 	}
 }
 
-func (a *whatsappAdapter) waitRunStopped() {
-	a.runWG.Wait()
-}
-
 func (a *whatsappAdapter) Close() error {
 	a.Stop()
 	return nil

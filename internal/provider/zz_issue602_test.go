@@ -1,12 +1,10 @@
 package provider
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"testing"
-	"time"
 )
 
 func TestIssue602_R1_StringFallback402NotRetryable(t *testing.T) {
@@ -62,110 +60,8 @@ type mockStreamProvider struct {
 	events int
 }
 
-func (m *mockStreamProvider) Name() string { return m.name }
-func (m *mockStreamProvider) Chat(ctx context.Context, messages []Message, tools []ToolDefinition) (*ChatResponse, error) {
-	return &ChatResponse{Message: Message{Role: "assistant"}}, nil
-}
-func (m *mockStreamProvider) ChatStream(ctx context.Context, messages []Message, tools []ToolDefinition) (<-chan StreamEvent, error) {
-	ch := make(chan StreamEvent, m.events)
-	for i := 0; i < m.events; i++ {
-		ch <- StreamEvent{Type: StreamEventText, Text: "x"}
-	}
-
-	return ch, nil
-}
-func (m *mockStreamProvider) CountTokens(ctx context.Context, messages []Message) (int, error) {
-	return 10, nil
-}
-
-func TestIssue602_R2_CancelledConsumerDoesNotLeakWrapper(t *testing.T) {
-	primary := &mockStreamProvider{name: "primary", events: 3}
-	fallback := &mockStreamProvider{name: "fallback", events: 3}
-	fp := NewFallbackProvider(primary, fallback, "primary -> fallback")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	stream, err := fp.ChatStream(ctx, nil, nil)
-	if err != nil {
-		t.Fatalf("ChatStream: %v", err)
-	}
-
-	<-stream
-	cancel()
-
-	deadline := time.After(3 * time.Second)
-	for {
-		select {
-		case _, ok := <-stream:
-			if !ok {
-				return
-			}
-		case <-deadline:
-			t.Fatal("stream channel not closed within 3s of ctx cancellation — wrapper goroutine leaked (R2)")
-		}
-	}
-}
-
-func TestIssue602_R2_FailoverDrainSurvivesCancellation(t *testing.T) {
-
-	primary := &errThenHangProvider{name: "primary"}
-	fallback := &mockStreamProvider{name: "fallback", events: 1}
-	fp := NewFallbackProvider(primary, fallback, "primary -> fallback")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	stream, err := fp.ChatStream(ctx, nil, nil)
-	if err != nil {
-		t.Fatalf("ChatStream: %v", err)
-	}
-
-	gotSystem := false
-	for !gotSystem {
-		select {
-		case ev, ok := <-stream:
-			if !ok {
-				t.Fatal("stream closed before failover system event")
-			}
-			if ev.Type == StreamEventSystem {
-				gotSystem = true
-			}
-		case <-time.After(3 * time.Second):
-			t.Fatal("no failover system event within 3s")
-		}
-	}
-	cancel()
-
-	deadline := time.After(3 * time.Second)
-	for {
-		select {
-		case _, ok := <-stream:
-			if !ok {
-				return
-			}
-		case <-deadline:
-			t.Fatal("failover stream not closed within 3s of cancellation — wrapper/drain leaked (R2)")
-		}
-	}
-}
-
 type errThenHangProvider struct {
 	name string
-}
-
-func (m *errThenHangProvider) Name() string { return m.name }
-func (m *errThenHangProvider) Chat(ctx context.Context, messages []Message, tools []ToolDefinition) (*ChatResponse, error) {
-	return nil, errors.New("always fails")
-}
-func (m *errThenHangProvider) ChatStream(ctx context.Context, messages []Message, tools []ToolDefinition) (<-chan StreamEvent, error) {
-	ch := make(chan StreamEvent, 1)
-
-	ch <- StreamEvent{Type: StreamEventError, Error: errors.New("insufficient_quota: usage limit exceeded, upgrade your plan")}
-	return ch, nil
-}
-func (m *errThenHangProvider) CountTokens(ctx context.Context, messages []Message) (int, error) {
-	return 10, nil
 }
 
 func TestIssue602_R3_FiveDigitStatusDoesNotPierceAuthAnchor(t *testing.T) {

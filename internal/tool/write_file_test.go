@@ -9,15 +9,6 @@ import (
 	"testing"
 )
 
-func TestWriteFileSchemaWarnsOverwriteAndAbsolutePath(t *testing.T) {
-	params := string(WriteFile{}.Parameters())
-	for _, want := range []string{"Prefer an absolute path", "fully replaced", "use edit_file for targeted changes"} {
-		if !containsAny(params, want) {
-			t.Fatalf("write_file schema should mention %q, got %s", want, params)
-		}
-	}
-}
-
 func TestWriteFileBasic(t *testing.T) {
 	dir := t.TempDir()
 	fp := filepath.Join(dir, "output.txt")
@@ -56,26 +47,6 @@ func TestWriteFileOverwrite(t *testing.T) {
 	data, _ := os.ReadFile(fp)
 	if string(data) != "new content" {
 		t.Errorf("content mismatch: %q", string(data))
-	}
-}
-
-func TestWriteFileEmptyContent(t *testing.T) {
-	dir := t.TempDir()
-	fp := filepath.Join(dir, "empty.txt")
-
-	w := WriteFile{}
-	input, _ := json.Marshal(map[string]string{"path": fp, "content": ""})
-	result, err := w.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-
-	data, _ := os.ReadFile(fp)
-	if len(data) != 0 {
-		t.Errorf("expected empty file, got %q", string(data))
 	}
 }
 
@@ -184,5 +155,34 @@ func TestWriteFile_SecondWriteNotFlaggedStale(t *testing.T) {
 	}
 	if strings.Contains(res.Content, "modified externally") {
 		t.Fatalf("second write flagged as externally modified: %s", res.Content)
+	}
+}
+
+func TestWriteFileSchemaWarnsOverwriteAndAbsolutePath(t *testing.T) {
+	params := string(WriteFile{}.Parameters())
+	for _, want := range []string{"Prefer an absolute path", "fully replaced", "use edit_file for targeted changes"} {
+		if !containsAny(params, want) {
+			t.Fatalf("write_file schema should mention %q, got %s", want, params)
+		}
+	}
+}
+
+func TestWriteFileEmptyContent(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "empty.txt")
+
+	w := WriteFile{}
+	input, _ := json.Marshal(map[string]string{"path": fp, "content": ""})
+	result, err := w.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+
+	data, _ := os.ReadFile(fp)
+	if len(data) != 0 {
+		t.Errorf("expected empty file, got %q", string(data))
 	}
 }

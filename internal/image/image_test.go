@@ -22,17 +22,6 @@ func createTestPNG(t *testing.T, w, h int) []byte {
 	return buf.Bytes()
 }
 
-func createTestJPEG(t *testing.T) []byte {
-
-	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, 10, 10))
-	draw.Draw(img, img.Bounds(), &image.Uniform{color.RGBA{0, 128, 255, 255}}, image.Point{}, draw.Src)
-
-	var buf bytes.Buffer
-
-	return buf.Bytes()
-}
-
 func TestDetectMIME(t *testing.T) {
 	tests := []struct {
 		name string
@@ -106,15 +95,6 @@ func TestEncodeBase64(t *testing.T) {
 	}
 	if !bytes.Equal(decoded, data) {
 		t.Errorf("round-trip failed")
-	}
-}
-
-func TestDataURI(t *testing.T) {
-	img := Image{Data: []byte("test"), MIME: "image/png"}
-	uri := DataURI(img)
-	expected := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("test"))
-	if uri != expected {
-		t.Errorf("DataURI = %q, want %q", uri, expected)
 	}
 }
 

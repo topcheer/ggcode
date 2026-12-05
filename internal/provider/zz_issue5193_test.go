@@ -13,17 +13,6 @@ import (
 // stream used to leave count=2, so the next soft failure prematurely
 // failed over a recovered primary.
 
-func issue5193Provider(emptyOrEvents func() <-chan StreamEvent) *FallbackProvider {
-	primary := &streamProducerProvider{
-		mockProvider: mockProvider{name: "primary", chatErr: errors.New("soft transient")},
-		streamFn: func(ctx context.Context) (<-chan StreamEvent, error) {
-			return emptyOrEvents(), nil
-		},
-	}
-	fallback := &mockProvider{name: "fallback"}
-	return NewFallbackProvider(primary, fallback, "primary -> fallback")
-}
-
 func issue5193TwoSoftFailures(t *testing.T, fp *FallbackProvider) {
 	t.Helper()
 	for i := 0; i < 2; i++ {
@@ -33,28 +22,6 @@ func issue5193TwoSoftFailures(t *testing.T, fp *FallbackProvider) {
 	}
 	if fp.HasFailedOver() {
 		t.Fatal("seed must not fail over (2 < threshold)")
-	}
-}
-
-func TestIssue5193_EmptyStreamResetsCounter(t *testing.T) {
-	ch := make(chan StreamEvent)
-	close(ch) // clean close, zero output events
-	fp := issue5193Provider(func() <-chan StreamEvent { return ch })
-
-	issue5193TwoSoftFailures(t, fp)
-
-	stream, err := fp.ChatStream(context.Background(), nil, nil)
-	if err != nil {
-		t.Fatalf("ChatStream: %v", err)
-	}
-	for range stream { // drain; zero events expected
-	}
-
-	// Probe: another soft failure. Expected to fail; the question is
-	// whether the counter was reset (no failover) or not (failover).
-	_, _ = fp.Chat(context.Background(), nil, nil)
-	if fp.HasFailedOver() {
-		t.Fatal("clean-empty stream must reset consecutiveFail (premature failover)")
 	}
 }
 
@@ -97,5 +64,36 @@ func TestIssue5193_OutputStreamStillResets(t *testing.T) {
 	_, _ = fp.Chat(context.Background(), nil, nil)
 	if fp.HasFailedOver() {
 		t.Fatal("clean stream with output must still reset (regression guard)")
+	}
+}
+
+func issue5193Provider(emptyOrEvents func() <-chan StreamEvent) *FallbackProvider {
+	primary := &streamProducerProvider{
+		mockProvider: mockProvider{name: "primary", chatErr: errors.New("soft transient")},
+		streamFn: func(ctx context.Context) (<-chan StreamEvent, error) {
+			return emptyOrEvents(), nil
+		},
+	}
+	fallback := &mockProvider{name: "fallback"}
+	return NewCascadeProvider([]Provider{primary, fallback}, "primary -> fallback")
+}
+
+func TestIssue5193_EmptyStreamResetsCounter(t *testing.T) {
+	ch := make(chan StreamEvent)
+	close(ch)
+	fp := issue5193Provider(func() <-chan StreamEvent { return ch })
+
+	issue5193TwoSoftFailures(t, fp)
+
+	stream, err := fp.ChatStream(context.Background(), nil, nil)
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	for range stream {
+	}
+
+	_, _ = fp.Chat(context.Background(), nil, nil)
+	if fp.HasFailedOver() {
+		t.Fatal("clean-empty stream must reset consecutiveFail (premature failover)")
 	}
 }

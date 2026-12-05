@@ -153,48 +153,6 @@ func TestAnalyzeBudget_LargestToolResults(t *testing.T) {
 	}
 }
 
-func TestAnalyzeBudget_Percentage(t *testing.T) {
-	msgs := []provider.Message{
-		{Role: "system", Content: []provider.ContentBlock{provider.TextBlock("system prompt")}},
-		{Role: "user", Content: []provider.ContentBlock{provider.TextBlock("user message")}},
-	}
-
-	bd := AnalyzeBudget(msgs)
-
-	sysPct := bd.Percentage(CategorySystem)
-	userPct := bd.Percentage(CategoryUser)
-
-	if sysPct <= 0 {
-		t.Error("expected system percentage > 0")
-	}
-	if userPct <= 0 {
-		t.Error("expected user percentage > 0")
-	}
-	if sysPct+userPct < 99 || sysPct+userPct > 101 {
-		t.Errorf("expected percentages to sum to ~100%%, got %.1f%%", sysPct+userPct)
-	}
-}
-
-func TestAnalyzeBudget_TokenEstimation(t *testing.T) {
-	text := "abcdefgh"
-	tokens := estimateTokensChars(text)
-	if tokens != 2 {
-		t.Errorf("expected 2 tokens for 8 chars, got %d", tokens)
-	}
-
-	text = "abc"
-	tokens = estimateTokensChars(text)
-	if tokens != 1 {
-		t.Errorf("expected 1 token for 3 chars, got %d", tokens)
-	}
-
-	text = ""
-	tokens = estimateTokensChars(text)
-	if tokens != 0 {
-		t.Errorf("expected 0 tokens for empty string, got %d", tokens)
-	}
-}
-
 func TestBudgetBreakdown_FormatHumanReadable(t *testing.T) {
 	msgs := []provider.Message{
 		{Role: "system", Content: []provider.ContentBlock{provider.TextBlock("system prompt")}},

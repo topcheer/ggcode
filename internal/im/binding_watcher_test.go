@@ -142,68 +142,6 @@ func TestBindingWatcher_SkipsAlreadyMuted(t *testing.T) {
 	}
 }
 
-func TestCheckBindingOwnership_MemoryStore(t *testing.T) {
-	store := NewMemoryBindingStore()
-	mgr := NewManager()
-	mgr.SetBindingStore(store)
-	mgr.BindSession(SessionBinding{Workspace: "/ws1", SessionID: "session-A"})
-
-	binding := ChannelBinding{
-		Workspace: "/ws1",
-		Adapter:   "adapter1",
-		Platform:  "test",
-		ChannelID: "ch1",
-		BoundAt:   time.Now(),
-	}
-	binding.LastSessionID = "session-A"
-	mgr.BindChannel(binding)
-
-	store.UpdateSessionID("/ws1", "adapter1", "session-B")
-
-	mgr.checkBindingOwnership(store, "/ws1", "session-A")
-
-	if !mgr.IsMuted("adapter1") {
-		t.Fatal("adapter1 should be muted after ownership changed to session-B")
-	}
-}
-
-func TestBindingWatcher_RemovesOnCrossWorkspaceTakeover(t *testing.T) {
-	store := NewMemoryBindingStore()
-	mgr := NewManager()
-	mgr.SetBindingStore(store)
-	mgr.BindSession(SessionBinding{Workspace: "/ws1", SessionID: "session-A"})
-
-	binding := ChannelBinding{
-		Workspace: "/ws1",
-		Adapter:   "adapter1",
-		Platform:  "test",
-		ChannelID: "ch1",
-		BoundAt:   time.Now(),
-	}
-	binding.LastSessionID = "session-A"
-	mgr.BindChannel(binding)
-
-	mgr.mu.RLock()
-	_, exists := mgr.currentBindings["adapter1"]
-	mgr.mu.RUnlock()
-	if !exists {
-		t.Fatal("adapter1 should exist in currentBindings before takeover")
-	}
-
-	if err := store.Delete("/ws1", "adapter1"); err != nil {
-		t.Fatal(err)
-	}
-
-	mgr.checkBindingOwnership(store, "/ws1", "session-A")
-
-	mgr.mu.RLock()
-	_, exists = mgr.currentBindings["adapter1"]
-	mgr.mu.RUnlock()
-	if exists {
-		t.Fatal("adapter1 should be removed from currentBindings after cross-workspace takeover")
-	}
-}
-
 func TestBindingWatcher_RestartOnBindSession(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "bindings.json")

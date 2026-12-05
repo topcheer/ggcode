@@ -6,6 +6,8 @@ import (
 	"testing"
 )
 
+var ansiStripRe = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
 func TestIssue4793_SkippedCronFiringLeavesVisibleTrace(t *testing.T) {
 	m := newTestModel()
 	m.loading = true
@@ -65,7 +67,5 @@ func chatLastSystem(m Model) string {
 	}
 	return ansiStrip(it.Render(200))
 }
-
-var ansiStripRe = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
 func ansiStrip(s string) string { return ansiStripRe.ReplaceAllString(s, "") }

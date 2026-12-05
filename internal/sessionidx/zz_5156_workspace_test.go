@@ -69,17 +69,3 @@ func TestQueryScoped_WorkspaceIsolation(t *testing.T) {
 		}
 	}
 }
-
-func TestWorkspaceOf(t *testing.T) {
-	dir := t.TempDir()
-	idxJSON := `{"entries":[{"id":"x1","workspace":"/w/gamma"}]}`
-	if err := os.WriteFile(filepath.Join(dir, "index.json"), []byte(idxJSON), 0o600); err != nil {
-		t.Fatalf("write index.json: %v", err)
-	}
-	if got := WorkspaceOf(dir, "x1"); got != "/w/gamma" {
-		t.Fatalf("WorkspaceOf = %q, want /w/gamma", got)
-	}
-	if got := WorkspaceOf(dir, "missing"); got != "" {
-		t.Fatalf("WorkspaceOf(missing) = %q, want empty", got)
-	}
-}

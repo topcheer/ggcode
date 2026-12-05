@@ -48,14 +48,6 @@ func relayWouldClearHistory(roomEpoch, msgEpoch uint64) bool {
 	return e != roomEpoch
 }
 
-func drainOutbound(b *Broker) []GatewayMessage {
-	b.outMu.Lock()
-	msgs := b.outbound
-	b.outbound = nil
-	b.outMu.Unlock()
-	return msgs
-}
-
 func TestIssue534BugBControlAndSnapshotEventsCarryAuthorityEpoch(t *testing.T) {
 	b := NewBroker(nil)
 	defer b.Stop()

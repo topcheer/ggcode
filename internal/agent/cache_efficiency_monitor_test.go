@@ -166,20 +166,6 @@ func TestCacheEffMonitor_HitRatio(t *testing.T) {
 	}
 }
 
-func TestCacheEffMonitor_WindowSummary(t *testing.T) {
-	m := newCacheEffMonitor()
-	m.record(provider.TokenUsage{InputTokens: 1000, CacheRead: 9000})
-	m.record(provider.TokenUsage{InputTokens: 5000, CacheRead: 5000})
-
-	summary := m.windowSummary()
-	if !strings.Contains(summary, "in=1000") {
-		t.Errorf("window summary should contain first sample: %s", summary)
-	}
-	if !strings.Contains(summary, "in=5000") {
-		t.Errorf("window summary should contain second sample: %s", summary)
-	}
-}
-
 func TestCacheEfficiencyMonitorOpenAICompatSubset(t *testing.T) {
 	m := newCacheEffMonitor()
 

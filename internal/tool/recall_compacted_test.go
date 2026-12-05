@@ -7,31 +7,6 @@ import (
 	"testing"
 )
 
-func TestRecallCompactedToolMetadata(t *testing.T) {
-	tl := &RecallCompactedTool{}
-	if tl.Name() != "recall_compacted" {
-		t.Fatalf("unexpected tool name: %q", tl.Name())
-	}
-	if strings.TrimSpace(tl.Description()) == "" {
-		t.Fatal("description must not be empty")
-	}
-	var schema map[string]any
-	if err := json.Unmarshal(tl.Parameters(), &schema); err != nil {
-		t.Fatalf("parameters must be valid JSON: %v", err)
-	}
-	props, ok := schema["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("schema must have a properties object, got %T", schema["properties"])
-	}
-	if _, ok := props["query"]; !ok {
-		t.Fatal("schema must declare 'query'")
-	}
-	req, ok := schema["required"].([]any)
-	if !ok || len(req) == 0 || req[0] != "query" {
-		t.Fatalf("'query' must be required, got %v", schema["required"])
-	}
-}
-
 func TestRecallCompactedToolNoSearcher(t *testing.T) {
 	tl := &RecallCompactedTool{}
 	res, err := tl.Execute(context.Background(), nil)
@@ -100,5 +75,30 @@ func TestRecallCompactedToolRejectsMissingQuery(t *testing.T) {
 	}
 	if !res.IsError {
 		t.Fatal("missing query must be a tool error")
+	}
+}
+
+func TestRecallCompactedToolMetadata(t *testing.T) {
+	tl := &RecallCompactedTool{}
+	if tl.Name() != "recall_compacted" {
+		t.Fatalf("unexpected tool name: %q", tl.Name())
+	}
+	if strings.TrimSpace(tl.Description()) == "" {
+		t.Fatal("description must not be empty")
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(tl.Parameters(), &schema); err != nil {
+		t.Fatalf("parameters must be valid JSON: %v", err)
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("schema must have a properties object, got %T", schema["properties"])
+	}
+	if _, ok := props["query"]; !ok {
+		t.Fatal("schema must declare 'query'")
+	}
+	req, ok := schema["required"].([]any)
+	if !ok || len(req) == 0 || req[0] != "query" {
+		t.Fatalf("'query' must be required, got %v", schema["required"])
 	}
 }

@@ -88,7 +88,6 @@ func TestCommandJobSniffDevServers(t *testing.T) {
 	var events []DevServerEvent
 	defer SetDevServerHook(nil)
 
-	// No hook installed: nothing is probed, nothing is emitted.
 	job := &CommandJob{ID: "job-1", Command: "npm run dev", sniffDev: true}
 	job.appendOutput("  ➜  Local:   http://localhost:" + strconv.Itoa(port) + "/\n")
 	time.Sleep(100 * time.Millisecond)
@@ -96,7 +95,7 @@ func TestCommandJobSniffDevServers(t *testing.T) {
 	if len(events) != 0 {
 		t.Fatalf("no hook installed, got events: %+v", events)
 	}
-	// The port was NOT consumed while no hook was installed.
+
 	if len(job.devPorts) != 0 {
 		t.Fatalf("ports must not be marked sniffed without a hook: %v", job.devPorts)
 	}
@@ -107,7 +106,7 @@ func TestCommandJobSniffDevServers(t *testing.T) {
 		events = append(events, ev)
 		mu.Unlock()
 	})
-	// run_command-style jobs (sniffDev=false) are never sniffed, hook or not.
+
 	plain := &CommandJob{ID: "job-2", Command: "curl -s http://localhost:" + strconv.Itoa(port)}
 	plain.appendOutput("ok http://localhost:" + strconv.Itoa(port) + "/\n")
 	job.appendOutput("  ➜  Local:   http://localhost:" + strconv.Itoa(port) + "/\n")

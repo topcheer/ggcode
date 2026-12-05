@@ -27,24 +27,24 @@ import (
 //             rev expressions (HEAD~1, x^0)
 //   attaches: short local branch name, path-only form, -b/-B forms
 
-// The classifier feeds a PROBE, not a verdict: every two-positional form
-// without -b/-B/--detach is probe-worthy (the probe decides attached vs
-// detached on the real checkout).
-func TestIssue4995_EveryExplicitTargetIsProbeWorthy(t *testing.T) {
-	for _, cmd := range []string{
-		"git worktree add /tmp/x main",            // short local branch
-		"git worktree add /tmp/x refs/heads/main", // fully-qualified local ref
-		"git worktree add /tmp/x v1.0",            // tag name
-		"git worktree add /tmp/x origin/main",     // remote-tracking
-		"git worktree add /tmp/x 82f35bd",         // SHA
-	} {
-		if got := detectWorktreeAddSegments(cmd); len(got) == 0 {
-			t.Errorf("detectWorktreeAddSegments(%q) = none, want >=1 (probe-worthy)", cmd)
-		}
-	}
-}
-
 // --- creation-time advisory wiring ---
+
+// A bare tag name (no refs/tags/ prefix) also detaches; classifier marks it
+// ambiguous (could be a branch), the probe must still catch it.
+
+// -b form (what enter_worktree already does) is safe by construction.
+
+// --- push-time hint wiring ---
+
+// --- unit-level parser coverage ---
+
+// --- helpers ---
+
+// --- background job coverage (start_command/wait_command path; replaces
+// the #4996 agent-layer hook for start_command) ---
+
+// Wait for job completion, then read the snapshot back: the advisory
+// must surface via the finished-job snapshot (wait_command/read path).
 
 func TestIssue4995_WorktreeAddAdvisoryOnDetachedSHA(t *testing.T) {
 	dir := initTestGitRepo(t)
@@ -137,7 +137,6 @@ func TestIssue4995_NoAdvisoryForSafeForms(t *testing.T) {
 	dir := initTestGitRepo(t)
 	head := gitRevParseHead(t, dir)
 
-	// git worktree add <path> <local-branch> attaches; no advisory.
 	rc := RunCommand{WorkingDir: dir}
 	res, err := rc.Execute(context.Background(), mustJSON(t, map[string]any{
 		"command":     "git branch topic && git worktree add " + filepath.Join(dir, "wt-branch") + " topic",
@@ -153,7 +152,6 @@ func TestIssue4995_NoAdvisoryForSafeForms(t *testing.T) {
 		t.Errorf("attached-branch worktree must not trigger advisory:\n%s", res.Content)
 	}
 
-	// git worktree add <path> (no target) checks out current branch: safe.
 	res2, err := rc.Execute(context.Background(), mustJSON(t, map[string]any{
 		"command":     "git worktree add " + filepath.Join(dir, "wt-plain"),
 		"description": "create plain worktree",
@@ -168,7 +166,6 @@ func TestIssue4995_NoAdvisoryForSafeForms(t *testing.T) {
 		t.Errorf("default worktree must not trigger advisory:\n%s", res2.Content)
 	}
 
-	// -b form (what enter_worktree already does) is safe by construction.
 	res3, err := rc.Execute(context.Background(), mustJSON(t, map[string]any{
 		"command":     "git worktree add -b wt-b " + filepath.Join(dir, "wt-b-dir") + " " + head,
 		"description": "create worktree with -b",
@@ -204,18 +201,13 @@ func TestIssue4995_NoAdvisoryForExplicitDetach(t *testing.T) {
 	}
 }
 
-// --- push-time hint wiring ---
-
 func TestIssue4995_PushFailureHintFromDetachedHead(t *testing.T) {
 	dir := initTestGitRepo(t)
-	// Bare origin so `git push origin HEAD` reaches the refspec-resolution
-	// failure (the detached-HEAD fingerprint) instead of dying on a missing
-	// remote.
+
 	bare := filepath.Join(dir, "origin.git")
 	gitIn(t, dir, "init", "--bare", bare)
 	gitIn(t, dir, "remote", "add", "origin", bare)
-	// Create a detached worktree, commit on it, then push HEAD from inside
-	// it via WorkingDir - the exact session A/B failure chain.
+
 	gitIn(t, dir, "worktree", "add", "--detach", filepath.Join(dir, "wt-push"), "HEAD")
 	wt := filepath.Join(dir, "wt-push")
 	run := func(name string, args ...string) {
@@ -252,8 +244,7 @@ func TestIssue4995_PushFailureHintFromDetachedHead(t *testing.T) {
 // with an odd remote): the verified probe keeps the hint truthful.
 func TestIssue4995_NoPushHintWhenAttached(t *testing.T) {
 	dir := initTestGitRepo(t)
-	// The helper must stay silent on an attached HEAD even when handed the
-	// marker text directly: the filesystem probe keeps the hint truthful.
+
 	if hint := detectDetachedWorktreePush(context.Background(),
 		"git push origin HEAD",
 		"",
@@ -262,55 +253,6 @@ func TestIssue4995_NoPushHintWhenAttached(t *testing.T) {
 		t.Errorf("expected no hint on attached HEAD, got:\n%s", hint)
 	}
 }
-
-// --- unit-level parser coverage ---
-
-func TestIssue4995_ParserShapes(t *testing.T) {
-	prone := []string{
-		"git worktree add /tmp/x 82f35bd",
-		"git worktree add /tmp/x origin/main",
-		"git -c advice.detachedHead=false worktree add /tmp/x 82f35bd",
-		"GIT_PAGER=cat git worktree add /tmp/x refs/remotes/origin/main",
-		"git worktree add --checkout /tmp/x HEAD~1",
-		"git worktree add /tmp/x 82f35bd && echo done",
-		"cd repo; git worktree add /tmp/x origin/main",
-	}
-	for _, cmd := range prone {
-		if got := detectWorktreeAddSegments(cmd); len(got) == 0 {
-			t.Errorf("detectWorktreeAddSegments(%q) = none, want >=1", cmd)
-		}
-	}
-	safe := []string{
-		"git worktree add /tmp/x",               // path only
-		"git worktree add -b wt /tmp/x HEAD",    // -b
-		"git worktree add -B wt /tmp/x HEAD",    // -B
-		"git worktree add --detach /tmp/x HEAD", // explicit detach
-		"git status",
-		"go test ./...",
-	}
-	// These forms ATTACH but are still probe-worthy (probe, not verdict):
-	for _, cmd := range []string{
-		"git worktree add /tmp/x topic",           // short local branch - probe, stays silent when attached
-		"git worktree add /tmp/x refs/heads/main", // fully-qualified - DETACHES on git 2.56, must probe
-	} {
-		if got := detectWorktreeAddSegments(cmd); len(got) != 1 {
-			t.Errorf("detectWorktreeAddSegments(%q) = %v, want 1 (probe-worthy)", cmd, got)
-		}
-	}
-	for _, cmd := range safe {
-		if got := detectWorktreeAddSegments(cmd); len(got) != 0 {
-			t.Errorf("detectWorktreeAddSegments(%q) = %v, want none", cmd, got)
-		}
-	}
-	if !isGitPushSegment("git push origin HEAD") || !isGitPushSegment("cd x && git push") {
-		t.Error("isGitPushSegment missed push segments")
-	}
-	if isGitPushSegment("git status") {
-		t.Error("isGitPushSegment false positive")
-	}
-}
-
-// --- helpers ---
 
 func gitRevParseHead(t *testing.T, dir string) string {
 	t.Helper()
@@ -345,9 +287,6 @@ func firstCommandJobID(mgr *CommandJobManager) string {
 	return ""
 }
 
-// --- background job coverage (start_command/wait_command path; replaces
-// the #4996 agent-layer hook for start_command) ---
-
 func TestIssue4995_BackgroundJobWorktreeAddAdvisory(t *testing.T) {
 	dir := initTestGitRepo(t)
 	sha := gitRevParseHead(t, dir)
@@ -364,8 +303,7 @@ func TestIssue4995_BackgroundJobWorktreeAddAdvisory(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("start_command failed: %s", res.Content)
 	}
-	// Wait for job completion, then read the snapshot back: the advisory
-	// must surface via the finished-job snapshot (wait_command/read path).
+
 	jobID := firstCommandJobID(mgr)
 	if jobID == "" {
 		t.Fatal("no job id found after start_command")
@@ -433,7 +371,7 @@ func TestIssue4995_BackgroundJobPushFailureHint(t *testing.T) {
 			if !strings.Contains(snap.SafetyHint, worktreeSafetyMarker) || !strings.Contains(snap.SafetyHint, "switch -c") {
 				t.Fatalf("expected push-recovery hint in finished snapshot SafetyHint, got: %q", snap.SafetyHint)
 			}
-			// The formatted output must surface it too.
+
 			if out := formatCommandJobSnapshot(snap, true); !strings.Contains(out, worktreeSafetyMarker) {
 				t.Fatalf("formatCommandJobSnapshot must surface SafetyHint, got:\n%s", out)
 			}
@@ -446,5 +384,67 @@ func TestIssue4995_BackgroundJobPushFailureHint(t *testing.T) {
 			t.Fatalf("job did not finish in 15s (status %s)", snap.Status)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// The classifier feeds a PROBE, not a verdict: every two-positional form
+// without -b/-B/--detach is probe-worthy (the probe decides attached vs
+// detached on the real checkout).
+func TestIssue4995_EveryExplicitTargetIsProbeWorthy(t *testing.T) {
+	for _, cmd := range []string{
+		"git worktree add /tmp/x main",
+		"git worktree add /tmp/x refs/heads/main",
+		"git worktree add /tmp/x v1.0",
+		"git worktree add /tmp/x origin/main",
+		"git worktree add /tmp/x 82f35bd",
+	} {
+		if got := detectWorktreeAddSegments(cmd); len(got) == 0 {
+			t.Errorf("detectWorktreeAddSegments(%q) = none, want >=1 (probe-worthy)", cmd)
+		}
+	}
+}
+
+func TestIssue4995_ParserShapes(t *testing.T) {
+	prone := []string{
+		"git worktree add /tmp/x 82f35bd",
+		"git worktree add /tmp/x origin/main",
+		"git -c advice.detachedHead=false worktree add /tmp/x 82f35bd",
+		"GIT_PAGER=cat git worktree add /tmp/x refs/remotes/origin/main",
+		"git worktree add --checkout /tmp/x HEAD~1",
+		"git worktree add /tmp/x 82f35bd && echo done",
+		"cd repo; git worktree add /tmp/x origin/main",
+	}
+	for _, cmd := range prone {
+		if got := detectWorktreeAddSegments(cmd); len(got) == 0 {
+			t.Errorf("detectWorktreeAddSegments(%q) = none, want >=1", cmd)
+		}
+	}
+	safe := []string{
+		"git worktree add /tmp/x",
+		"git worktree add -b wt /tmp/x HEAD",
+		"git worktree add -B wt /tmp/x HEAD",
+		"git worktree add --detach /tmp/x HEAD",
+		"git status",
+		"go test ./...",
+	}
+
+	for _, cmd := range []string{
+		"git worktree add /tmp/x topic",
+		"git worktree add /tmp/x refs/heads/main",
+	} {
+		if got := detectWorktreeAddSegments(cmd); len(got) != 1 {
+			t.Errorf("detectWorktreeAddSegments(%q) = %v, want 1 (probe-worthy)", cmd, got)
+		}
+	}
+	for _, cmd := range safe {
+		if got := detectWorktreeAddSegments(cmd); len(got) != 0 {
+			t.Errorf("detectWorktreeAddSegments(%q) = %v, want none", cmd, got)
+		}
+	}
+	if !isGitPushSegment("git push origin HEAD") || !isGitPushSegment("cd x && git push") {
+		t.Error("isGitPushSegment missed push segments")
+	}
+	if isGitPushSegment("git status") {
+		t.Error("isGitPushSegment false positive")
 	}
 }

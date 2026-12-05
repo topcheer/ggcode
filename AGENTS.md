@@ -48,10 +48,20 @@ registers, `LLMCallTool` included - are invisible to a root-rooted
 roots (`./...` at the repo root and `./...` inside
 `desktop/ggcode-desktop-wails`) before acting on any verdict. Note that
 test-only symbols are still TRUE findings: `NewMemoryBindingStore` and
-`NewTokenProviderFromPreset` have zero non-test callers, so
-`MemoryBindingStore.Delete` / `PKCETokenProvider.GetToken` being flagged
-was correct - before deleting anything, grep the symbol AND its
+`NewTokenProviderFromPreset` had zero non-test callers (removed in the
+2026-12 dead-code sweep) - before deleting anything, grep the symbol AND its
 constructor/registration sites outside `*_test.go`.
+
+**Sweep hygiene** (2026-12 sweep): when a production symbol goes, its tests
+go with it - do not keep `*ForTest` seams in prod for them. A test that
+only needs the *behaviour* is adapted to the live API instead (e.g. memory
+stores -> `NewJSONFileBindingStore(t.TempDir())`, `NewConfigPolicy` ->
+`NewConfigPolicyWithMode(..., DefaultMode)`). Two false-positive classes
+bited the mechanical test pruning there: selector-based pruning deleted
+stub methods whose *name* matched a removed symbol (`Save`, `Execute`,
+`len`) even though the receiver was a test type, and a bare-ident check
+that ignores predeclared identifiers treats builtin `len` as a removed
+method. Match on `RecvType.method` and exempt predeclared names.
 
 **Key rule**: Always use `-tags goolm`. Without it, CGO-only packages (e.g. `go-olm`) will fail to compile.
 

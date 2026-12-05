@@ -143,73 +143,6 @@ func TestDeleteNamedAgentTool_InvalidInput(t *testing.T) {
 	}
 }
 
-func TestDeleteNamedAgentTool_Metadata(t *testing.T) {
-	store, _ := setupDeleteTestStore(t)
-	tool := DeleteNamedAgentTool{Store: store}
-
-	if tool.Name() != "delete_namedagent" {
-		t.Errorf("expected name 'delete_namedagent', got %q", tool.Name())
-	}
-	if tool.Description() == "" {
-		t.Error("expected non-empty description")
-	}
-
-	params := tool.Parameters()
-	var schema struct {
-		Type       string `json:"type"`
-		Properties struct {
-			Name struct {
-				Type string `json:"type"`
-			} `json:"name"`
-		} `json:"properties"`
-		Required []string `json:"required"`
-	}
-	if err := json.Unmarshal(params, &schema); err != nil {
-		t.Fatalf("parse parameters: %v", err)
-	}
-	if schema.Properties.Name.Type != "string" {
-		t.Errorf("expected name property type 'string', got %q", schema.Properties.Name.Type)
-	}
-	if len(schema.Required) != 1 || schema.Required[0] != "name" {
-		t.Errorf("expected required [name], got %v", schema.Required)
-	}
-}
-
-func TestDeleteNamedAgentTool_DeleteOneOfMultiple(t *testing.T) {
-	store, hashDir := setupDeleteTestStore(t)
-	createTestTemplate(t, store, "code-reviewer", "Code reviewer", "Review code.")
-	createTestTemplate(t, store, "test-writer", "Test writer", "Write tests.")
-
-	tool := DeleteNamedAgentTool{Store: store}
-	input, _ := json.Marshal(map[string]string{"name": "code-reviewer"})
-	result, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if result.IsError {
-		t.Errorf("expected success: %s", result.Content)
-	}
-
-	if _, err := os.Stat(filepath.Join(hashDir, "code-reviewer.json")); !os.IsNotExist(err) {
-		t.Errorf("code-reviewer should be deleted")
-	}
-
-	if _, err := os.Stat(filepath.Join(hashDir, "test-writer.json")); err != nil {
-		t.Errorf("test-writer should still exist: %v", err)
-	}
-
-	templates, err := store.List()
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if len(templates) != 1 {
-		t.Errorf("expected 1 template, got %d", len(templates))
-	}
-	if templates[0].Name != "test-writer" {
-		t.Errorf("expected 'test-writer', got %q", templates[0].Name)
-	}
-}
-
 func TestCreateNamedAgentTool_CreatedVsUpdated(t *testing.T) {
 	store, _ := setupDeleteTestStore(t)
 	tool := CreateNamedAgentTool{Store: store}
@@ -266,5 +199,40 @@ func TestTemplateStore_LoadExisting(t *testing.T) {
 	}
 	if tmpl.Name != "test" {
 		t.Errorf("expected name 'test', got %q", tmpl.Name)
+	}
+}
+
+func TestDeleteNamedAgentTool_DeleteOneOfMultiple(t *testing.T) {
+	store, hashDir := setupDeleteTestStore(t)
+	createTestTemplate(t, store, "code-reviewer", "Code reviewer", "Review code.")
+	createTestTemplate(t, store, "test-writer", "Test writer", "Write tests.")
+
+	tool := DeleteNamedAgentTool{Store: store}
+	input, _ := json.Marshal(map[string]string{"name": "code-reviewer"})
+	result, err := tool.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if result.IsError {
+		t.Errorf("expected success: %s", result.Content)
+	}
+
+	if _, err := os.Stat(filepath.Join(hashDir, "code-reviewer.json")); !os.IsNotExist(err) {
+		t.Errorf("code-reviewer should be deleted")
+	}
+
+	if _, err := os.Stat(filepath.Join(hashDir, "test-writer.json")); err != nil {
+		t.Errorf("test-writer should still exist: %v", err)
+	}
+
+	templates, err := store.List()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(templates) != 1 {
+		t.Errorf("expected 1 template, got %d", len(templates))
+	}
+	if templates[0].Name != "test-writer" {
+		t.Errorf("expected 'test-writer', got %q", templates[0].Name)
 	}
 }

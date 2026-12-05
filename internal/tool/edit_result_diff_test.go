@@ -39,6 +39,16 @@ func TestCompactDiff_Addition(t *testing.T) {
 	}
 }
 
+func TestCompactDiff_EmptyOld(t *testing.T) {
+	result := compactDiff("", "new content\n")
+	if result == "" {
+		t.Fatal("expected non-empty diff for new content")
+	}
+	if !strings.Contains(result, "+ new content") {
+		t.Errorf("diff should contain added line, got %q", result)
+	}
+}
+
 func TestCompactDiff_Truncation(t *testing.T) {
 	var oldLines, newLines []string
 	for i := 0; i < 100; i++ {
@@ -59,15 +69,5 @@ func TestCompactDiff_Truncation(t *testing.T) {
 	}
 	if !strings.Contains(result, "more changed lines") {
 		t.Errorf("diff should contain truncation notice, got %q", result)
-	}
-}
-
-func TestCompactDiff_EmptyOld(t *testing.T) {
-	result := compactDiff("", "new content\n")
-	if result == "" {
-		t.Fatal("expected non-empty diff for new content")
-	}
-	if !strings.Contains(result, "+ new content") {
-		t.Errorf("diff should contain added line, got %q", result)
 	}
 }

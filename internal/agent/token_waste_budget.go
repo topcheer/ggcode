@@ -78,10 +78,6 @@ func (s *tokenWasteBudgetState) reset() {
 	s.readPathsMulti = make(map[string][]int)
 }
 
-func estimateTokens(s string) int {
-	return estimateTokensLen(s, len(s))
-}
-
 func estimateTokensLen(s string, length int) int {
 	if length < 0 {
 		length = len(s)
@@ -94,10 +90,6 @@ func estimateTokensLen(s string, length int) int {
 		n = 1
 	}
 	return n
-}
-
-func (s *tokenWasteBudgetState) recordToolResult(toolName, content string, isError, isRedundant bool, pathsRead []string) {
-	s.recordToolResultLen(toolName, content, -1, isError, isRedundant, pathsRead)
 }
 
 func (s *tokenWasteBudgetState) recordToolResultLen(toolName, content string, originalLen int, isError, isRedundant bool, pathsRead []string) {

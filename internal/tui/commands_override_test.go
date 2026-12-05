@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+func TestOverrideVerbsAreNonNumeric(t *testing.T) {
+	for _, v := range []string{"suppress", "reset", "Suppress"} {
+		if isAllDigits(v) {
+			t.Errorf("%q must not be digits", v)
+		}
+	}
+	if !isAllDigits("200") {
+		t.Error("200 must be digits")
+	}
+}
+
 func TestResolveUniqueGuidanceTag(t *testing.T) {
 	m := newTestModel()
 	dir := t.TempDir()
@@ -40,17 +51,6 @@ func TestResolveUniqueGuidanceTag(t *testing.T) {
 
 	if tag, ok := m.resolveUniqueGuidanceTag(dir, "nonexistent"); ok || tag != "" {
 		t.Errorf("no-match must be (\"\", false), got %q ok=%v", tag, ok)
-	}
-}
-
-func TestOverrideVerbsAreNonNumeric(t *testing.T) {
-	for _, v := range []string{"suppress", "reset", "Suppress"} {
-		if isAllDigits(v) {
-			t.Errorf("%q must not be digits", v)
-		}
-	}
-	if !isAllDigits("200") {
-		t.Error("200 must be digits")
 	}
 }
 

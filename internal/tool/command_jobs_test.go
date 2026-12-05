@@ -8,32 +8,6 @@ import (
 	"time"
 )
 
-func TestCommandJobManagerLifecycle(t *testing.T) {
-	mgr := NewCommandJobManager(t.TempDir())
-
-	started, err := mgr.Start(context.Background(), "printf 'one\\ntwo\\n'", false, 5*time.Second)
-	if err != nil {
-		t.Fatalf("start command job: %v", err)
-	}
-	if started == nil || started.ID == "" {
-		t.Fatal("expected command job id")
-	}
-
-	snap, err := mgr.Wait(context.Background(), started.ID, 2*time.Second, 20, 0)
-	if err != nil {
-		t.Fatalf("wait command job: %v", err)
-	}
-	if snap.Status != CommandJobCompleted {
-		t.Fatalf("expected completed status, got %s", snap.Status)
-	}
-	if snap.TotalLines != 2 {
-		t.Fatalf("expected 2 lines, got %d", snap.TotalLines)
-	}
-	if len(snap.Lines) != 2 || snap.Lines[0] != "one" || snap.Lines[1] != "two" {
-		t.Fatalf("unexpected output lines: %#v", snap.Lines)
-	}
-}
-
 func TestCommandJobManagerStop(t *testing.T) {
 	mgr := NewCommandJobManager(t.TempDir())
 
@@ -103,30 +77,6 @@ func TestCommandJobManagerWaitHonoursCancelledContext(t *testing.T) {
 	}
 }
 
-func TestCommandJobManagerWriteInput(t *testing.T) {
-	mgr := NewCommandJobManager(t.TempDir())
-
-	started, err := mgr.Start(context.Background(), "read line; printf 'echo:%s\\n' \"$line\"", false, 5*time.Second)
-	if err != nil {
-		t.Fatalf("start command job: %v", err)
-	}
-
-	if _, err := mgr.Write(started.ID, "hello async", true); err != nil {
-		t.Fatalf("write command input: %v", err)
-	}
-
-	snap, err := mgr.Wait(context.Background(), started.ID, 2*time.Second, 20, 0)
-	if err != nil {
-		t.Fatalf("wait command job: %v", err)
-	}
-	if snap.Status != CommandJobCompleted {
-		t.Fatalf("expected completed status, got %s", snap.Status)
-	}
-	if len(snap.Lines) != 1 || snap.Lines[0] != "echo:hello async" {
-		t.Fatalf("unexpected output lines: %#v", snap.Lines)
-	}
-}
-
 func TestCommandJobManagerWriteInputFailsForStoppedJob(t *testing.T) {
 	mgr := NewCommandJobManager(t.TempDir())
 
@@ -183,6 +133,92 @@ func TestSecondsToDurationClampsOverflow(t *testing.T) {
 				t.Fatalf("secondsToDuration(%d) = %v, want %v", tt.seconds, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestCommandJobs_RunningJobNeverEvicted(t *testing.T) {
+	m := NewCommandJobManager(t.TempDir())
+	runner := m.newJob("sleep 100", time.Minute, func() {})
+
+	for i := 1; i <= maxFinishedJobs+5; i++ {
+		job := m.newJob("quick", time.Minute, func() {})
+		job.finish(CommandJobCompleted, "")
+		m.mu.Lock()
+		m.recordFinishLocked(job)
+		m.evictFinishedLocked()
+		m.mu.Unlock()
+	}
+
+	if _, err := m.get(runner.ID); err != nil {
+		t.Fatalf("running job evicted: %v", err)
+	}
+}
+
+func TestCommandJobManager_SandboxPolicyDisabled(t *testing.T) {
+	mgr := NewCommandJobManager(t.TempDir())
+
+	mgr.SetSandboxPolicy(NewSandboxPolicy(false, nil, nil))
+
+	started, err := mgr.Start(context.Background(), "printf 'job-ok'", false, 5*time.Second)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	snap, err := mgr.Wait(context.Background(), started.ID, 2*time.Second, 20, 0)
+	if err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if snap.Status != CommandJobCompleted || snap.TotalLines != 1 || snap.Lines[0] != "job-ok" {
+		t.Fatalf("unexpected job result: %+v", snap)
+	}
+}
+
+func TestCommandJobManagerLifecycle(t *testing.T) {
+	mgr := NewCommandJobManager(t.TempDir())
+
+	started, err := mgr.Start(context.Background(), "printf 'one\\ntwo\\n'", false, 5*time.Second)
+	if err != nil {
+		t.Fatalf("start command job: %v", err)
+	}
+	if started == nil || started.ID == "" {
+		t.Fatal("expected command job id")
+	}
+
+	snap, err := mgr.Wait(context.Background(), started.ID, 2*time.Second, 20, 0)
+	if err != nil {
+		t.Fatalf("wait command job: %v", err)
+	}
+	if snap.Status != CommandJobCompleted {
+		t.Fatalf("expected completed status, got %s", snap.Status)
+	}
+	if snap.TotalLines != 2 {
+		t.Fatalf("expected 2 lines, got %d", snap.TotalLines)
+	}
+	if len(snap.Lines) != 2 || snap.Lines[0] != "one" || snap.Lines[1] != "two" {
+		t.Fatalf("unexpected output lines: %#v", snap.Lines)
+	}
+}
+
+func TestCommandJobManagerWriteInput(t *testing.T) {
+	mgr := NewCommandJobManager(t.TempDir())
+
+	started, err := mgr.Start(context.Background(), "read line; printf 'echo:%s\\n' \"$line\"", false, 5*time.Second)
+	if err != nil {
+		t.Fatalf("start command job: %v", err)
+	}
+
+	if _, err := mgr.Write(started.ID, "hello async", true); err != nil {
+		t.Fatalf("write command input: %v", err)
+	}
+
+	snap, err := mgr.Wait(context.Background(), started.ID, 2*time.Second, 20, 0)
+	if err != nil {
+		t.Fatalf("wait command job: %v", err)
+	}
+	if snap.Status != CommandJobCompleted {
+		t.Fatalf("expected completed status, got %s", snap.Status)
+	}
+	if len(snap.Lines) != 1 || snap.Lines[0] != "echo:hello async" {
+		t.Fatalf("unexpected output lines: %#v", snap.Lines)
 	}
 }
 
@@ -277,41 +313,5 @@ func TestCommandJobs_FinishedJobEviction(t *testing.T) {
 	}
 	if _, err := m.get(fmt.Sprintf("cmd-%d", total)); err != nil {
 		t.Errorf("newest finished job must be retained: %v", err)
-	}
-}
-
-func TestCommandJobs_RunningJobNeverEvicted(t *testing.T) {
-	m := NewCommandJobManager(t.TempDir())
-	runner := m.newJob("sleep 100", time.Minute, func() {})
-
-	for i := 1; i <= maxFinishedJobs+5; i++ {
-		job := m.newJob("quick", time.Minute, func() {})
-		job.finish(CommandJobCompleted, "")
-		m.mu.Lock()
-		m.recordFinishLocked(job)
-		m.evictFinishedLocked()
-		m.mu.Unlock()
-	}
-
-	if _, err := m.get(runner.ID); err != nil {
-		t.Fatalf("running job evicted: %v", err)
-	}
-}
-
-func TestCommandJobManager_SandboxPolicyDisabled(t *testing.T) {
-	mgr := NewCommandJobManager(t.TempDir())
-
-	mgr.SetSandboxPolicy(NewSandboxPolicy(false, nil, nil))
-
-	started, err := mgr.Start(context.Background(), "printf 'job-ok'", false, 5*time.Second)
-	if err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	snap, err := mgr.Wait(context.Background(), started.ID, 2*time.Second, 20, 0)
-	if err != nil {
-		t.Fatalf("wait: %v", err)
-	}
-	if snap.Status != CommandJobCompleted || snap.TotalLines != 1 || snap.Lines[0] != "job-ok" {
-		t.Fatalf("unexpected job result: %+v", snap)
 	}
 }

@@ -745,13 +745,3 @@ func TestSummaryGitDirtyCount(t *testing.T) {
 		t.Errorf("Summary = %q, want dirty count 2", got)
 	}
 }
-
-func TestDetectOrGitReturnsDetectedVCS(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, ".hg"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if v := DetectOrGit(dir); v.Name() != "hg" {
-		t.Errorf("DetectOrGit = %v, want hg (detected, not fallback)", v)
-	}
-}

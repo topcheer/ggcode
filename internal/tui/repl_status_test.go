@@ -7,6 +7,27 @@ import (
 	"github.com/topcheer/ggcode/internal/permission"
 )
 
+func TestREPLSetWorkingDir(t *testing.T) {
+	r := &REPL{}
+	r.SetWorkingDir("/custom/path")
+	if r.workingDir != "/custom/path" {
+		t.Errorf("workingDir = %q, want /custom/path", r.workingDir)
+	}
+}
+
+func TestREPLSetConfigStoresCfg(t *testing.T) {
+	r := &REPL{}
+	cfg := config.DefaultConfig()
+	cfg.Vendor = "test-vendor"
+	r.SetConfig(cfg)
+	if r.cfg == nil {
+		t.Fatal("cfg should be set")
+	}
+	if r.cfg.Vendor != "test-vendor" {
+		t.Errorf("cfg.Vendor = %q, want test-vendor", r.cfg.Vendor)
+	}
+}
+
 func TestREPLRuntimeStatusBasic(t *testing.T) {
 	r := &REPL{
 		workingDir: "/test/workspace",
@@ -55,26 +76,5 @@ func TestREPLRuntimeStatusNilConfig(t *testing.T) {
 	}
 	if st.Workspace != "/test/ws" {
 		t.Errorf("Workspace = %q", st.Workspace)
-	}
-}
-
-func TestREPLSetWorkingDir(t *testing.T) {
-	r := &REPL{}
-	r.SetWorkingDir("/custom/path")
-	if r.workingDir != "/custom/path" {
-		t.Errorf("workingDir = %q, want /custom/path", r.workingDir)
-	}
-}
-
-func TestREPLSetConfigStoresCfg(t *testing.T) {
-	r := &REPL{}
-	cfg := config.DefaultConfig()
-	cfg.Vendor = "test-vendor"
-	r.SetConfig(cfg)
-	if r.cfg == nil {
-		t.Fatal("cfg should be set")
-	}
-	if r.cfg.Vendor != "test-vendor" {
-		t.Errorf("cfg.Vendor = %q, want test-vendor", r.cfg.Vendor)
 	}
 }

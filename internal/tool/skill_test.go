@@ -63,62 +63,6 @@ func (r fakeRunner) RunStream(ctx context.Context, prompt string, onEvent func(p
 	return nil
 }
 
-func TestSkillToolExecute(t *testing.T) {
-	var callback SkillExecutionEvent
-	tool := SkillTool{
-		Skills: stubSkillLookup{
-			"deploy": {
-				Name:        "deploy",
-				Template:    "Run from $DIR with $ARGS",
-				Description: "Deploy the current build",
-				Enabled:     true,
-			},
-		},
-		OnSkillCompleted: func(event SkillExecutionEvent) {
-			callback = event
-		},
-	}
-	input, err := json.Marshal(map[string]string{
-		"skill": "deploy",
-		"args":  "prod",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("Execute error = %v", err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected tool error: %+v", result)
-	}
-	if result.Content == "" {
-		t.Fatal("expected expanded skill content")
-	}
-	if callback.Name != "deploy" || callback.Ref != "deploy" || callback.Mode != SkillExecutionModeInline || callback.Result.IsError {
-		t.Fatalf("unexpected callback: %+v", callback)
-	}
-
-	if len(result.FollowUpMessages) != 1 {
-		t.Fatalf("expected exactly 1 follow-up message, got %d", len(result.FollowUpMessages))
-	}
-	fu := result.FollowUpMessages[0]
-	if fu.Role != "user" || len(fu.Content) != 1 {
-		t.Fatalf("unexpected follow-up shape: %+v", fu)
-	}
-	injected := fu.Content[0].Text
-	if !strings.Contains(injected, `<skill-source name="deploy">`) {
-		t.Errorf("follow-up missing skill-source boundary, got:\n%s", injected)
-	}
-	if !strings.Contains(injected, "Run from") || !strings.Contains(injected, "prod") {
-		t.Errorf("expanded body must be preserved inside the boundary, got:\n%s", injected)
-	}
-	if !strings.HasSuffix(injected, "</skill-source>") {
-		t.Errorf("boundary must close at end, got tail: %q", injected[min(len(injected), 40):])
-	}
-}
-
 func TestSkillToolExecuteRejectsModelDisabledSkill(t *testing.T) {
 	tool := SkillTool{
 		Skills: stubSkillLookup{

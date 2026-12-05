@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/commands"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/memory"
@@ -39,12 +38,14 @@ Skill body`
 func TestBuildWailsSystemPromptMatchesSharedSkillsPrompt(t *testing.T) {
 	projectDir := t.TempDir()
 	commandMgr := commands.NewManager(projectDir)
-	skillsPrompt := agentruntime.BuildSkillsSystemPrompt(commandMgr.List())
-	prompt := buildWailsSystemPrompt(config.DefaultConfig(), projectDir, permission.AutoMode, memory.NewAutoMemory(), memory.NewProjectAutoMemory(projectDir), commandMgr)
-	if skillsPrompt == "" {
+	skills := commandMgr.List()
+	if len(skills) == 0 {
 		t.Skip("no visible skills in this environment")
 	}
-	if !strings.Contains(prompt, skillsPrompt) {
-		t.Fatalf("expected prompt to contain shared skills prompt")
+	prompt := buildWailsSystemPrompt(config.DefaultConfig(), projectDir, permission.AutoMode, memory.NewAutoMemory(), memory.NewProjectAutoMemory(projectDir), commandMgr)
+	for _, sk := range skills {
+		if !strings.Contains(prompt, sk.Name) {
+			t.Fatalf("expected prompt to list visible skill %q", sk.Name)
+		}
 	}
 }

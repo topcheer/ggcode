@@ -34,53 +34,7 @@ func TestIntentionToolPutRequiresUtteranceExcerpt(t *testing.T) {
 	}
 }
 
-func TestIntentionToolLifecycleRoundTrip(t *testing.T) {
-	tool, store, engine := newIntentionTool(t)
-
-	res, _ := tool.Execute(context.Background(), json.RawMessage(`{
-		"action": "put",
-		"statement": "continue the release for #5257",
-		"cue_family": "event",
-		"cue_pattern": "CI green on #5257",
-		"origin_excerpt": "when CI is green on #5257, continue the release",
-		"origin_session": "sess-42"
-	}`))
-	if res.IsError {
-		t.Fatalf("put failed: %s", res.Content)
-	}
-	id := extractID(t, res.Content)
-
-	// list shows it
-	lres, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"list"}`))
-	if lres.IsError || !strings.Contains(lres.Content, "continue the release for #5257") {
-		t.Fatalf("list missing intention: %s", lres.Content)
-	}
-
-	// observe matching event fires it
-	ores, _ := tool.Execute(context.Background(), json.RawMessage(`{
-		"action": "observe",
-		"kind": "tool_result",
-		"text": "checks: CI green on #5257"
-	}`))
-	if ores.IsError {
-		t.Fatalf("observe failed: %s", ores.Content)
-	}
-	in, _ := store.FindByID(id)
-	if in.State != intentions.StateFired {
-		t.Fatalf("state = %s, want fired", in.State)
-	}
-	_ = engine
-
-	// realize
-	rres, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"realize","id":"`+id+`"}`))
-	if rres.IsError {
-		t.Fatalf("realize failed: %s", rres.Content)
-	}
-	in, _ = store.FindByID(id)
-	if in.State != intentions.StateRealized {
-		t.Fatalf("state = %s, want realized", in.State)
-	}
-}
+// realize
 
 func TestIntentionToolRetireAndErrors(t *testing.T) {
 	tool, _, _ := newIntentionTool(t)
@@ -101,6 +55,51 @@ func TestIntentionToolRetireAndErrors(t *testing.T) {
 	}
 	if !res.IsError {
 		t.Fatal("nil store should yield error result")
+	}
+}
+
+func TestIntentionToolLifecycleRoundTrip(t *testing.T) {
+	tool, store, engine := newIntentionTool(t)
+
+	res, _ := tool.Execute(context.Background(), json.RawMessage(`{
+		"action": "put",
+		"statement": "continue the release for #5257",
+		"cue_family": "event",
+		"cue_pattern": "CI green on #5257",
+		"origin_excerpt": "when CI is green on #5257, continue the release",
+		"origin_session": "sess-42"
+	}`))
+	if res.IsError {
+		t.Fatalf("put failed: %s", res.Content)
+	}
+	id := extractID(t, res.Content)
+
+	lres, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"list"}`))
+	if lres.IsError || !strings.Contains(lres.Content, "continue the release for #5257") {
+		t.Fatalf("list missing intention: %s", lres.Content)
+	}
+
+	ores, _ := tool.Execute(context.Background(), json.RawMessage(`{
+		"action": "observe",
+		"kind": "tool_result",
+		"text": "checks: CI green on #5257"
+	}`))
+	if ores.IsError {
+		t.Fatalf("observe failed: %s", ores.Content)
+	}
+	in, _ := store.FindByID(id)
+	if in.State != intentions.StateFired {
+		t.Fatalf("state = %s, want fired", in.State)
+	}
+	_ = engine
+
+	rres, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"realize","id":"`+id+`"}`))
+	if rres.IsError {
+		t.Fatalf("realize failed: %s", rres.Content)
+	}
+	in, _ = store.FindByID(id)
+	if in.State != intentions.StateRealized {
+		t.Fatalf("state = %s, want realized", in.State)
 	}
 }
 

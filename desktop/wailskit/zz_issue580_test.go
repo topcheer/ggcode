@@ -1,74 +1,8 @@
 package wailskit
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 )
-
-func TestIssue580_Bug2_RecursiveWalkErrors(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	normalDir := filepath.Join(tmpDir, "normal")
-	os.Mkdir(normalDir, 0755)
-	os.WriteFile(filepath.Join(normalDir, "file.txt"), []byte("test"), 0644)
-
-	nodeModules := filepath.Join(tmpDir, "node_modules")
-	os.Mkdir(nodeModules, 0755)
-	os.WriteFile(filepath.Join(nodeModules, "pkg.json"), []byte("{}"), 0644)
-
-	gitDir := filepath.Join(tmpDir, ".git")
-	os.Mkdir(gitDir, 0755)
-	os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main"), 0644)
-
-	vscodeDir := filepath.Join(tmpDir, ".vscode")
-	os.Mkdir(vscodeDir, 0755)
-	os.WriteFile(filepath.Join(vscodeDir, "settings.json"), []byte("{}"), 0644)
-
-	ideaDir := filepath.Join(tmpDir, ".idea")
-	os.Mkdir(ideaDir, 0755)
-	os.WriteFile(filepath.Join(ideaDir, "iml.xml"), []byte("<xml/>"), 0644)
-
-	entries, err := walkDirectoryEntries(tmpDir)
-	if err != nil {
-		t.Fatalf("walkDirectoryEntries failed: %v", err)
-	}
-
-	if len(entries) == 0 {
-		t.Fatal("expected at least one entry, got none")
-	}
-
-	for _, e := range entries {
-		if e.Name == "node_modules" || e.Name == ".git" || e.Name == ".vscode" || e.Name == ".idea" {
-			t.Errorf("excluded directory %q should not appear in results", e.Name)
-		}
-	}
-
-	t.Logf("walkDirectoryEntries returned %d entries (exclusions working)", len(entries))
-}
-
-func TestIssue580_Bug2_RecursiveWalkLimit(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	for i := 0; i < 100; i++ {
-		subDir := filepath.Join(tmpDir, "dir"+string(rune('a'+i)))
-		os.Mkdir(subDir, 0755)
-
-		os.WriteFile(filepath.Join(subDir, "file.txt"), []byte("test"), 0644)
-	}
-
-	entries, err := walkDirectoryEntries(tmpDir)
-
-	if err != nil {
-		t.Fatalf("walkDirectoryEntries failed unexpectedly: %v", err)
-	}
-
-	if len(entries) != 200 {
-		t.Errorf("expected 200 entries, got %d", len(entries))
-	}
-
-	t.Logf("walkDirectoryEntries correctly handled %d entries (below limit)", len(entries))
-}
 
 func TestIssue580_Bug6_OverflowNoticeSeqPositioning(t *testing.T) {
 	ls := NewLogStream(10)
@@ -119,23 +53,4 @@ func TestIssue580_Bug4_ListCronJobsNilScheduler(t *testing.T) {
 	}
 
 	t.Logf("ListCronJobs correctly returns error for nil scheduler: %v", err)
-}
-
-func TestIssue580_Bug1_DeadAPIsConfirmation(t *testing.T) {
-
-	entries, err := ListDirectory(".", false)
-	if err != nil {
-		t.Logf("ListDirectory error (expected, dead API): %v", err)
-	} else {
-		t.Logf("ListDirectory returned %d entries (dead API still functional)", len(entries))
-	}
-
-	wd := GetWorkingDir()
-	if wd == "" {
-		t.Log("GetWorkingDir returned empty string (dead API behavior)")
-	} else {
-		t.Logf("GetWorkingDir returned %q (dead API still functional)", wd)
-	}
-
-	t.Log("Bug 1: Dead APIs confirmed as-is per decision - no changes made")
 }

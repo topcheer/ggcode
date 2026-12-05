@@ -205,15 +205,3 @@ func TestAutopilotModeMatchesBypassPermissions(t *testing.T) {
 		t.Errorf("AutopilotMode: write_command_input should not be command-screened (#197), got %v err=%v", d, err)
 	}
 }
-
-func TestConfigPolicyModeGetSet(t *testing.T) {
-	policy := NewConfigPolicy(nil, []string{"."})
-	if policy.Mode() != SupervisedMode {
-		t.Errorf("default mode should be SupervisedMode, got %v", policy.Mode())
-	}
-
-	policy.SetMode(PlanMode)
-	if policy.Mode() != PlanMode {
-		t.Errorf("after SetMode(Plan), should be PlanMode, got %v", policy.Mode())
-	}
-}

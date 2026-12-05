@@ -81,6 +81,7 @@ type ServerConfig struct {
 
 	// #5597 v3: plain always-on introspector (trust machinery removed).
 	IntrospectorV3 RuntimeIntrospectorV3
+
 	// WorkspaceGate, when set, reverse-lookups the caller in the local
 	// roster and requires the same workspace (#5597 roster gate).
 	WorkspaceGate func(*http.Request) bool
@@ -396,11 +397,6 @@ func (s *Server) authenticateRequest(r *http.Request) (bool, string) {
 		return false, "unauthenticated_denied"
 	}
 	return true, ""
-}
-
-func (s *Server) authenticate(r *http.Request) bool {
-	ok, _ := s.authenticateRequest(r)
-	return ok
 }
 
 // challengeHeaders lists the acceptable schemes per RFC 7235 (#125/G1).

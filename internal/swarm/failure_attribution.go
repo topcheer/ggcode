@@ -2,7 +2,6 @@ package swarm
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 
@@ -99,25 +98,4 @@ func attachAttribution(meta map[string]string, fa *FailureAttribution) map[strin
 		meta[AttributionMetaKey] = blob
 	}
 	return meta
-}
-
-func FormatAttribution(meta map[string]string) string {
-	blob, ok := meta[AttributionMetaKey]
-	if !ok || blob == "" {
-		return ""
-	}
-	var fa FailureAttribution
-	if err := json.Unmarshal([]byte(blob), &fa); err != nil {
-		return ""
-	}
-	who := fa.AgentID
-	if fa.AgentName != "" {
-		who = fmt.Sprintf("%s(%s)", fa.AgentName, fa.AgentID)
-	}
-	target := ""
-	if fa.LastTarget != "" {
-		target = " " + fa.LastTarget
-	}
-	return fmt.Sprintf("[attribution] %s step#%d %s%s -> %s",
-		who, fa.Step, fa.LastTool, target, fa.ErrorDigest)
 }

@@ -2,9 +2,7 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/config"
@@ -27,10 +25,6 @@ func (fakeNamedAgentProvider) CountTokens(ctx context.Context, msgs []provider.M
 
 type clonableFakeProvider struct{ fakeNamedAgentProvider }
 
-func (clonableFakeProvider) CloneWithModel(model string) provider.Provider {
-	return clonableFakeProvider{}
-}
-
 func newNamedAgentTestEnv(t *testing.T, prov provider.Provider, available []string) (*subagent.Manager, UseNamedAgentTool) {
 	t.Helper()
 	ws := t.TempDir()
@@ -44,69 +38,4 @@ func newNamedAgentTestEnv(t *testing.T, prov provider.Provider, available []stri
 		AvailableModels: func() []string { return available },
 	}
 	return mgr, tool
-}
-
-func TestIssue551C_NamedAgentModelWhitelist(t *testing.T) {
-	mgr, tool := newNamedAgentTestEnv(t, clonableFakeProvider{}, []string{"glm-5.3", "glm-5.2"})
-
-	if err := tool.Store.Save(subagent.NamedAgentTemplate{
-		Name:  "probe",
-		Model: "nonexistent-model",
-	}); err != nil {
-		t.Fatalf("Save template: %v", err)
-	}
-
-	res, err := tool.Execute(context.Background(), json.RawMessage(`{"name":"probe","task":"do thing"}`))
-	if err != nil {
-		t.Fatalf("Execute error: %v", err)
-	}
-	if !res.IsError {
-		t.Fatalf("expected IsError result for unknown model, got: %s", res.Content)
-	}
-	if !strings.Contains(res.Content, "not available") || !strings.Contains(res.Content, "nonexistent-model") {
-		t.Fatalf("error message lacks model/availability info: %s", res.Content)
-	}
-
-	if agents := mgr.List(); len(agents) != 0 {
-		t.Fatalf("rejected model left %d zombie sub-agent entries", len(agents))
-	}
-
-	if err := tool.Store.Save(subagent.NamedAgentTemplate{
-		Name:  "probe-ok",
-		Model: "glm-5.3",
-	}); err != nil {
-		t.Fatalf("Save template: %v", err)
-	}
-	res2, err := tool.Execute(context.Background(), json.RawMessage(`{"name":"probe-ok","task":"do thing"}`))
-	if err != nil {
-		t.Fatalf("Execute error: %v", err)
-	}
-	if res2.IsError {
-		t.Fatalf("whitelisted model rejected: %s", res2.Content)
-	}
-}
-
-func TestIssue551C_NamedAgentProviderWithoutModelOverrideSupport(t *testing.T) {
-	mgr, tool := newNamedAgentTestEnv(t, fakeNamedAgentProvider{}, []string{"glm-5.3", "glm-5.3-air"})
-
-	if err := tool.Store.Save(subagent.NamedAgentTemplate{
-		Name:  "probe-noclone",
-		Model: "glm-5.3",
-	}); err != nil {
-		t.Fatalf("Save template: %v", err)
-	}
-
-	res, err := tool.Execute(context.Background(), json.RawMessage(`{"name":"probe-noclone","task":"do thing"}`))
-	if err != nil {
-		t.Fatalf("Execute error: %v", err)
-	}
-	if !res.IsError {
-		t.Fatalf("expected IsError result when provider lacks model override support, got: %s", res.Content)
-	}
-	if !strings.Contains(res.Content, "does not support model overrides") {
-		t.Fatalf("error message lacks capability explanation: %s", res.Content)
-	}
-	if agents := mgr.List(); len(agents) != 0 {
-		t.Fatalf("rejected override left %d zombie sub-agent entries", len(agents))
-	}
 }

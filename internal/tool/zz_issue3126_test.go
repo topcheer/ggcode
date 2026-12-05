@@ -7,37 +7,6 @@ import (
 	"time"
 )
 
-func TestIssue3126_ParseRenameOnlyDiff(t *testing.T) {
-	diff := "diff --git a/old.go b/new.go\n" +
-		"similarity index 100%\n" +
-		"rename from old.go\n" +
-		"rename to new.go\n"
-	files := parseFileChanges(diff)
-	if len(files) != 1 || files[0].Path != "new.go" {
-		t.Fatalf("rename-only file lost from partition plan: %+v", files)
-	}
-}
-
-func TestIssue3126_ParseBinaryDiff(t *testing.T) {
-	diff := "diff --git a/logo.png b/logo.png\n" +
-		"index 1234567..89abcde 100644\n" +
-		"Binary files a/logo.png and b/logo.png differ\n"
-	files := parseFileChanges(diff)
-	if len(files) != 1 || files[0].Path != "logo.png" {
-		t.Fatalf("binary file lost from partition plan: %+v", files)
-	}
-}
-
-func TestIssue3126_ParseModeChangeDiff(t *testing.T) {
-	diff := "diff --git a/script.sh b/script.sh\n" +
-		"old mode 100644\n" +
-		"new mode 100755\n"
-	files := parseFileChanges(diff)
-	if len(files) != 1 || files[0].Path != "script.sh" {
-		t.Fatalf("mode-only file lost from partition plan: %+v", files)
-	}
-}
-
 func TestIssue3126_MixedRenameAndTextDiff(t *testing.T) {
 	diff := "diff --git a/renamed.go b/renamed.go\n" +
 		"similarity index 90%\n" +
@@ -70,6 +39,37 @@ func TestIssue3126_MixedRenameAndTextDiff(t *testing.T) {
 	}
 	if !renamed || !other {
 		t.Fatalf("mixed diff parse lost files: %+v", files)
+	}
+}
+
+func TestIssue3126_ParseRenameOnlyDiff(t *testing.T) {
+	diff := "diff --git a/old.go b/new.go\n" +
+		"similarity index 100%\n" +
+		"rename from old.go\n" +
+		"rename to new.go\n"
+	files := parseFileChanges(diff)
+	if len(files) != 1 || files[0].Path != "new.go" {
+		t.Fatalf("rename-only file lost from partition plan: %+v", files)
+	}
+}
+
+func TestIssue3126_ParseBinaryDiff(t *testing.T) {
+	diff := "diff --git a/logo.png b/logo.png\n" +
+		"index 1234567..89abcde 100644\n" +
+		"Binary files a/logo.png and b/logo.png differ\n"
+	files := parseFileChanges(diff)
+	if len(files) != 1 || files[0].Path != "logo.png" {
+		t.Fatalf("binary file lost from partition plan: %+v", files)
+	}
+}
+
+func TestIssue3126_ParseModeChangeDiff(t *testing.T) {
+	diff := "diff --git a/script.sh b/script.sh\n" +
+		"old mode 100644\n" +
+		"new mode 100755\n"
+	files := parseFileChanges(diff)
+	if len(files) != 1 || files[0].Path != "script.sh" {
+		t.Fatalf("mode-only file lost from partition plan: %+v", files)
 	}
 }
 

@@ -23,14 +23,3 @@ func TestResearchReportGate(t *testing.T) {
 		t.Error("exactly at threshold must fire")
 	}
 }
-
-func TestOverseerRetrievalCounters(t *testing.T) {
-	o := newOverseerState()
-	o.recordToolCall("web_search", false, "", "", 999)
-	o.recordToolCall("web_search", true, "", "", 999)
-	o.recordToolCall("web_fetch", false, "", "", 999)
-	o.recordToolCall("read_file", false, "/x.go", "", 999)
-	if o.searchCalls != 1 || o.fetchCalls != 1 {
-		t.Fatalf("counters: search=%d fetch=%d, want 1/1 (errors excluded)", o.searchCalls, o.fetchCalls)
-	}
-}

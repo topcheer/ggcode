@@ -382,26 +382,6 @@ func extractGoCallArgsAt(src string, openIdx int) string {
 	return ""
 }
 
-func extractGoCallArgs(line string) string {
-	start := strings.Index(line, "(")
-	if start < 0 {
-		return ""
-	}
-	depth := 0
-	for i := start; i < len(line); i++ {
-		switch line[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return line[start+1 : i]
-			}
-		}
-	}
-	return line[start+1:]
-}
-
 func truncateForLog(s string, maxLen int) string {
 	s = strings.TrimSpace(s)
 	if len(s) <= maxLen {

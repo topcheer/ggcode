@@ -13,6 +13,36 @@ func TestScreenshotToolName(t *testing.T) {
 	}
 }
 
+func TestScreenshotToolInvalidAction(t *testing.T) {
+	tool := ScreenshotTool{}
+	result, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"frobnicate"}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !result.IsError {
+		t.Fatal("expected error for invalid action")
+	}
+}
+
+func TestScreenshotToolInvalidParams(t *testing.T) {
+	tool := ScreenshotTool{}
+	result, _ := tool.Execute(context.Background(), json.RawMessage(`{invalid json`))
+	if !result.IsError {
+		t.Fatal("expected error for invalid JSON")
+	}
+}
+
+func TestScreenshotToolListDisplaysAction(t *testing.T) {
+
+	tool := ScreenshotTool{}
+	result, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"list_displays"}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	_ = result
+}
+
 func TestScreenshotToolDescription(t *testing.T) {
 	tool := ScreenshotTool{}
 	desc := tool.Description()
@@ -46,34 +76,4 @@ func TestScreenshotToolParameters(t *testing.T) {
 			t.Errorf("missing parameter %q", required)
 		}
 	}
-}
-
-func TestScreenshotToolInvalidAction(t *testing.T) {
-	tool := ScreenshotTool{}
-	result, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"frobnicate"}`))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsError {
-		t.Fatal("expected error for invalid action")
-	}
-}
-
-func TestScreenshotToolInvalidParams(t *testing.T) {
-	tool := ScreenshotTool{}
-	result, _ := tool.Execute(context.Background(), json.RawMessage(`{invalid json`))
-	if !result.IsError {
-		t.Fatal("expected error for invalid JSON")
-	}
-}
-
-func TestScreenshotToolListDisplaysAction(t *testing.T) {
-
-	tool := ScreenshotTool{}
-	result, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"list_displays"}`))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	_ = result
 }

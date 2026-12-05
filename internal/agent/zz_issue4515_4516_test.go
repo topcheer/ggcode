@@ -7,37 +7,6 @@ import (
 	"testing"
 )
 
-func TestIssue4515_RecordIterationFeedsRealToolActivity(t *testing.T) {
-	b, err := readAgentAndProcessingSources()
-	if err != nil {
-		t.Skip("source not readable in this environment")
-	}
-	s := string(b)
-	recIdx := strings.Index(s, "a.trajectoryHealth.recordIteration(")
-	branchIdx := strings.Index(s, "if len(toolCalls) == 0 {")
-	if recIdx < 0 || branchIdx < 0 {
-		t.Fatal("agent.go structure changed: expected record site and empty-branch marker")
-	}
-	if recIdx > branchIdx {
-		t.Fatal("#4515 regression: recordIteration is back inside the empty-toolCalls branch")
-	}
-
-	st := newTrajectoryHealthState()
-	for i := 0; i < 4; i++ {
-		st.recordIteration(0, 0, 2, 2, 0)
-	}
-	dims, score := st.assess()
-	found := false
-	for _, d := range dims {
-		if d.name == "explore-heavy" {
-			found = true
-		}
-	}
-	if !found || score == 0 {
-		t.Fatalf("explore-heavy samples produced no explore dimension / zero score: dims=%v score=%d", dims, score)
-	}
-}
-
 func TestIssue4516_SubagentInjectionDoesNotFlagBudget(t *testing.T) {
 	b, err := readAgentAndProcessingSources()
 	if err != nil {

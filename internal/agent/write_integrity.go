@@ -296,11 +296,6 @@ func goSyntaxWarnings(filename string, parseErr error) []string {
 	return warnings
 }
 
-func checkGoSyntax(filename, src string) []string {
-	_, _, err := parseGoSource(filename, src, 0)
-	return goSyntaxWarnings(filename, err)
-}
-
 func checkEditBlastRadius(filePath, oldContent, newContent string) string {
 	if strings.TrimSpace(oldContent) == "" || strings.TrimSpace(newContent) == "" {
 		return ""

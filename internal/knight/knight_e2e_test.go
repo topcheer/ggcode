@@ -89,7 +89,7 @@ func TestEndToEnd_KnightLifecycle(t *testing.T) {
 		},
 	})
 
-	cfg := config.DefaultKnightConfig()
+	cfg := defaultKnightConfig()
 	cfg.Enabled = true
 	cfg.TrustLevel = "staged"
 	k := New(cfg, homeDir, projDir, store)

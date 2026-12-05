@@ -79,6 +79,7 @@ func (c *Config) Save() error {
 
 		existingRaw := map[string]interface{}{}
 		if yamlErr := yaml.Unmarshal(existingData, &existingRaw); yamlErr == nil {
+
 			// etunnel 全零值 = 显式清理（config delete etunnel 分支）。
 			// 零值节被 omitempty 省略后 deepMergeYAMLMaps 会把盘上旧键
 			// 当 dst-only 保留，导致"内存已清、盘上复活"；显式删除收敛。
@@ -151,20 +152,6 @@ func (c *Config) Save() error {
 	return nil
 }
 
-func globalOnlyVendors(merged, globalSnapVendors map[string]VendorConfig) map[string]VendorConfig {
-	if globalSnapVendors == nil {
-		return merged
-	}
-	out := make(map[string]VendorConfig, len(merged))
-	for name := range merged {
-		if gvc, isGlobal := globalSnapVendors[name]; isGlobal {
-
-			out[name] = gvc
-		}
-	}
-	return out
-}
-
 // vendorsForGlobalSave returns the vendor definitions to write to the global
 // vendors.yaml at the end of Save.
 //
@@ -187,19 +174,22 @@ func (c *Config) vendorsForGlobalSave() map[string]VendorConfig {
 	for name, cur := range c.Vendors {
 		snap, isGlobal := c.globalSnap.Vendors[name]
 		if !isGlobal {
-			// A vendor that only ever came from the workspace instance file stays
-			// out of the shared config (#4262).
+
 			continue
 		}
 		if c.globalVendorEdits[name] {
 			out[name] = cur
+			// A vendor that only ever came from the workspace instance file stays
+			// out of the shared config (#4262).
 			continue
 		}
+
 		// Unedited vendor: the snapshot is the global truth, except for endpoints
 		// added to an already-global vendor after load. Those are new definitions
 		// the caller just wrote (CLI /provider --add-endpoint mutates the map
 		// directly), and dropping them here would leave a dangling selection.
 		merged := snap
+
 		// Capacity hint only. Sizing it from max() rather than len(a)+len(b)
 		// keeps the count a single length: the endpoint maps come from
 		// user-editable YAML, and an additive count in an allocation is

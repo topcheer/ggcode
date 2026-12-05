@@ -5,6 +5,27 @@ import (
 	"testing"
 )
 
+func TestAssessScored_CJKFlat50NeverHints(t *testing.T) {
+	cjk := []searchResult{{
+		Title:   "完全无关的标题",
+		URL:     "https://example.com/x",
+		Snippet: "毫不相干的摘要",
+	}}
+	_, best := assessSearchResultsScored("如何部署微服务集群", cjk, nil)
+	if best != 50 {
+		t.Fatalf("CJK must keep neutral 50, got %d", best)
+	}
+	if best < weakSearchBestScore {
+		t.Fatal("CJK neutral score must not trigger the weak hint")
+	}
+}
+
+func TestWeakSearchHintCopy(t *testing.T) {
+	if !strings.Contains("[search-quality] best result matches only 0% of query terms", "[search-quality]") {
+		t.Fatal("sanity")
+	}
+}
+
 func TestAssessScored_BestScoreExposed(t *testing.T) {
 
 	strong := []searchResult{{
@@ -31,26 +52,5 @@ func TestAssessScored_BestScoreExposed(t *testing.T) {
 	}
 	if best >= weakSearchBestScore {
 		t.Fatal("sanity: 0 must be below the hint threshold")
-	}
-}
-
-func TestAssessScored_CJKFlat50NeverHints(t *testing.T) {
-	cjk := []searchResult{{
-		Title:   "完全无关的标题",
-		URL:     "https://example.com/x",
-		Snippet: "毫不相干的摘要",
-	}}
-	_, best := assessSearchResultsScored("如何部署微服务集群", cjk, nil)
-	if best != 50 {
-		t.Fatalf("CJK must keep neutral 50, got %d", best)
-	}
-	if best < weakSearchBestScore {
-		t.Fatal("CJK neutral score must not trigger the weak hint")
-	}
-}
-
-func TestWeakSearchHintCopy(t *testing.T) {
-	if !strings.Contains("[search-quality] best result matches only 0% of query terms", "[search-quality]") {
-		t.Fatal("sanity")
 	}
 }

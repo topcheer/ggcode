@@ -66,46 +66,6 @@ func TestIssue604_T1_MultiEditResolvesRelativePathAgainstWorkingDir(t *testing.T
 	restore()
 }
 
-func TestIssue604_T1_MultiEditSandboxCheckReceivesAbsolutePath(t *testing.T) {
-	workDir := t.TempDir()
-	issue604Write(t, filepath.Join(workDir, "rel.txt"), "alpha\nbeta\n")
-
-	var checked []string
-	tool := MultiEditFile{
-		WorkingDir: workDir,
-		SandboxCheck: func(p string) bool {
-			checked = append(checked, p)
-			return true
-		},
-	}
-	input, err := json.Marshal(map[string]any{
-		"file_path": "rel.txt",
-		"edits": []map[string]string{
-			{"old_text": "beta", "new_text": "gamma"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	res, err := tool.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("execute: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("unexpected error result: %s", res.Content)
-	}
-	if len(checked) != 1 {
-		t.Fatalf("SandboxCheck called %d times, want 1", len(checked))
-	}
-	if !filepath.IsAbs(checked[0]) {
-		t.Errorf("SandboxCheck received non-absolute path %q (edit_file basis mismatch)", checked[0])
-	}
-	want := filepath.Join(workDir, "rel.txt")
-	if checked[0] != want {
-		t.Errorf("SandboxCheck received %q, want %q", checked[0], want)
-	}
-}
-
 func issue604Chdir(t *testing.T, dir string) (restore func()) {
 	t.Helper()
 	old, err := os.Getwd()
@@ -279,5 +239,45 @@ func TestIssue604_T3_ClonePreservesJobManager(t *testing.T) {
 	}
 	if clone.OnPreExec == nil || clone.OnPostExec == nil {
 		t.Error("Clone() must keep OnPreExec/OnPostExec callbacks")
+	}
+}
+
+func TestIssue604_T1_MultiEditSandboxCheckReceivesAbsolutePath(t *testing.T) {
+	workDir := t.TempDir()
+	issue604Write(t, filepath.Join(workDir, "rel.txt"), "alpha\nbeta\n")
+
+	var checked []string
+	tool := MultiEditFile{
+		WorkingDir: workDir,
+		SandboxCheck: func(p string) bool {
+			checked = append(checked, p)
+			return true
+		},
+	}
+	input, err := json.Marshal(map[string]any{
+		"file_path": "rel.txt",
+		"edits": []map[string]string{
+			{"old_text": "beta", "new_text": "gamma"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	res, err := tool.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("unexpected error result: %s", res.Content)
+	}
+	if len(checked) != 1 {
+		t.Fatalf("SandboxCheck called %d times, want 1", len(checked))
+	}
+	if !filepath.IsAbs(checked[0]) {
+		t.Errorf("SandboxCheck received non-absolute path %q (edit_file basis mismatch)", checked[0])
+	}
+	want := filepath.Join(workDir, "rel.txt")
+	if checked[0] != want {
+		t.Errorf("SandboxCheck received %q, want %q", checked[0], want)
 	}
 }

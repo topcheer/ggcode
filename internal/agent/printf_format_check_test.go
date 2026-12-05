@@ -274,30 +274,6 @@ func broken( {
 	}
 }
 
-func TestCountFormatVerbs(t *testing.T) {
-	tests := []struct {
-		format string
-		want   int
-	}{
-		{"hello", 0},
-		{"%s", 1},
-		{"%s %d", 2},
-		{"%%", 0},
-		{"%%s", 0},
-		{"100%% done: %s", 1},
-		{"%[1]s", 1},
-		{"%-5.2f", 1},
-		{"%v %T %x", 3},
-		{"%", 0},
-	}
-	for _, tt := range tests {
-		got := countFormatVerbs(tt.format)
-		if got != tt.want {
-			t.Errorf("countFormatVerbs(%q) = %d, want %d", tt.format, got, tt.want)
-		}
-	}
-}
-
 func TestCheckPrintfFormat_LiteralPercentOK(t *testing.T) {
 
 	src := `package main

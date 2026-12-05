@@ -50,10 +50,3 @@ func sameSummary(a, b RolloutSummary) bool {
 	}
 	return true
 }
-
-func ConditioningHint(lastTranscript []TrajectoryEntry) string {
-	if len(lastTranscript) == 0 {
-		return ""
-	}
-	return DistillIntoPrompt([]RolloutSummary{SummarizeTrajectory(lastTranscript)})
-}

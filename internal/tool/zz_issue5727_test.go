@@ -1,12 +1,12 @@
 package tool
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
+	"context"
 	"github.com/topcheer/ggcode/internal/lanchat"
 )
 
@@ -80,6 +80,31 @@ func TestIssue5727ReceiptActionUnknownID(t *testing.T) {
 	}
 }
 
+// The tool parameters must advertise the receipt action so model callers
+// can discover it.
+func TestIssue5727ParametersAdvertiseReceiptAction(t *testing.T) {
+	tt := newTool5727(t)
+	var spec struct {
+		Properties struct {
+			Action struct {
+				Enum []string `json:"enum"`
+			} `json:"action"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(tt.Parameters()), &spec); err != nil {
+		t.Fatalf("parameters schema is not valid JSON: %v", err)
+	}
+	found := false
+	for _, a := range spec.Properties.Action.Enum {
+		if a == "receipt" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("receipt action missing from schema enum: %v", spec.Properties.Action.Enum)
+	}
+}
+
 // End-to-end wiring: a send (here to an unreachable peer, so the transport
 // refuses) still names the per-recipient message id in its result, records
 // a failed disposition, and the receipt query answers with that id.
@@ -117,8 +142,6 @@ func TestIssue5727SendResultNamesQueryableMessageID(t *testing.T) {
 		t.Fatal("empty message id in send result")
 	}
 
-	// The recent list surfaces it and the per-recipient query answers with
-	// the failed disposition and a not-delivered verdict.
 	if listRes := tt.doReceipt(""); !strings.Contains(listRes.Content, msgID) {
 		t.Errorf("recent receipt list does not mention %s: %s", msgID, listRes.Content)
 	}
@@ -128,30 +151,5 @@ func TestIssue5727SendResultNamesQueryableMessageID(t *testing.T) {
 	}
 	if !strings.Contains(queryRes.Content, "failed") || !strings.Contains(queryRes.Content, "Not delivered") {
 		t.Errorf("receipt query should show failed + Not delivered: %s", queryRes.Content)
-	}
-}
-
-// The tool parameters must advertise the receipt action so model callers
-// can discover it.
-func TestIssue5727ParametersAdvertiseReceiptAction(t *testing.T) {
-	tt := newTool5727(t)
-	var spec struct {
-		Properties struct {
-			Action struct {
-				Enum []string `json:"enum"`
-			} `json:"action"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal([]byte(tt.Parameters()), &spec); err != nil {
-		t.Fatalf("parameters schema is not valid JSON: %v", err)
-	}
-	found := false
-	for _, a := range spec.Properties.Action.Enum {
-		if a == "receipt" {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("receipt action missing from schema enum: %v", spec.Properties.Action.Enum)
 	}
 }

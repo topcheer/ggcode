@@ -5,16 +5,77 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
+	"charm.land/lipgloss/v2"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/plugin"
 	"github.com/topcheer/ggcode/internal/session"
 )
+
+func TestScenario_BusySafeCommandsExecuteImmediately(t *testing.T) {
+	safeCommands := []string{
+		"/help", "/model", "/provider", "/lang en",
+		"/mcp", "/skills", "/stats", "/sessions",
+		"/status", "/config", "/memory", "/todo", "/plugins", "/chat",
+		"/checkpoints", "/?", "/impersonate", "/qq", "/telegram",
+		"/tg", "/pc", "/discord", "/feishu", "/slack", "/dingtalk",
+		"/im",
+		"/share status", "/unshare",
+	}
+	for _, cmd := range safeCommands {
+		if !shouldExecuteWhileBusy(cmd) {
+			t.Errorf("expected %q to be safe while busy", cmd)
+		}
+	}
+}
+
+func TestScenario_BusyUnsafeCommandsAreQueued(t *testing.T) {
+	unsafeCommands := []string{
+		"/exit", "/quit", "/clear", "/compact", "/undo",
+		"/update", "/knight run", "/init",
+		"hello world", "",
+	}
+	for _, cmd := range unsafeCommands {
+		if shouldExecuteWhileBusy(cmd) {
+			t.Errorf("expected %q to be queued (not safe while busy)", cmd)
+		}
+	}
+}
+
+func TestScenario_UserTypesShellCommand(t *testing.T) {
+	tests := []struct {
+		input   string
+		isShell bool
+		command string
+	}{
+		{"$ ls -la", true, "ls -la"},
+		{"!git status", true, "git status"},
+		{"$echo hello", true, "echo hello"},
+		{"!npm test", true, "npm test"},
+		{"$ ", true, ""},
+		{"hello", false, ""},
+		{"/help", false, ""},
+		{"", false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			cmd, ok := parseShellCommand(tt.input)
+			if ok != tt.isShell {
+				t.Errorf("parseShellCommand(%q) ok=%v, want %v", tt.input, ok, tt.isShell)
+			}
+			if ok && cmd != tt.command {
+				t.Errorf("parseShellCommand(%q) cmd=%q, want %q", tt.input, cmd, tt.command)
+			}
+		})
+	}
+}
+
+var inputANSIRe = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x1b]*\x1b\\`)
 
 func TestScenario_UserExitsWithCtrlD(t *testing.T) {
 	m := newTestModel()
@@ -28,34 +89,6 @@ func TestScenario_UserExitsWithCtrlD(t *testing.T) {
 	msg := cmd()
 	if _, ok := msg.(tea.QuitMsg); !ok {
 		t.Errorf("expected tea.QuitMsg, got %T", msg)
-	}
-}
-
-func TestScenario_UserExitsWithCtrlCTwice(t *testing.T) {
-	m := newTestModel()
-
-	updated, _ := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
-	m = updated.(Model)
-	if !m.exitConfirmPending {
-		t.Fatal("step1: expected exitConfirmPending=true")
-	}
-	if m.input.Value() != "" {
-		t.Error("step1: expected input cleared when exit prompt appears")
-	}
-	output := stripAnsi(renderedOutput(&m))
-	if len(output) == 0 {
-		t.Error("step1: expected exit confirmation text in output")
-	}
-
-	updated, cmd := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
-	m = updated.(Model)
-	if !m.quitting {
-		t.Error("step2: expected quitting=true")
-	}
-	msg := cmd()
-	if _, ok := msg.(tea.QuitMsg); !ok {
-		t.Error("step2: expected tea.Quit")
-		_ = msg
 	}
 }
 
@@ -146,39 +179,6 @@ func TestScenario_EnterShellModeWhileLoading(t *testing.T) {
 	m = updated.(Model)
 	if !m.shellMode {
 		t.Error("should enter shell mode even while agent is loading")
-	}
-}
-
-func TestScenario_UserNavigatesHistory(t *testing.T) {
-	m := newTestModel()
-	m.history = []string{"first command", "second command", "third command"}
-	m.historyIdx = len(m.history)
-
-	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-	m = updated.(Model)
-	if m.historyIdx != 2 {
-		t.Errorf("step1: expected historyIdx=2, got %d", m.historyIdx)
-	}
-	if m.input.Value() != "third command" {
-		t.Errorf("step1: expected input 'third command', got %q", m.input.Value())
-	}
-
-	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-	m = updated.(Model)
-	if m.input.Value() != "second command" {
-		t.Errorf("step2: expected input 'second command', got %q", m.input.Value())
-	}
-
-	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	m = updated.(Model)
-	if m.input.Value() != "third command" {
-		t.Errorf("step3: expected input 'third command', got %q", m.input.Value())
-	}
-
-	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	m = updated.(Model)
-	if m.input.Value() != "" {
-		t.Errorf("step4: expected empty input at end of history, got %q", m.input.Value())
 	}
 }
 
@@ -352,21 +352,6 @@ func TestScenario_EnterWhileLoadingQueuesMessage(t *testing.T) {
 	}
 }
 
-func TestScenario_BusySafeCommandExecutesImmediately(t *testing.T) {
-	m := newTestModel()
-	m.loading = true
-	m.input.SetValue("/help")
-
-	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = updated.(Model)
-	if m.pending.count() != 0 {
-		t.Errorf("expected 0 pending for busy-safe command, got %d", m.pending.count())
-	}
-	if len(stripAnsi(renderedOutput(&m))) == 0 {
-		t.Error("expected help text in output")
-	}
-}
-
 func TestScenario_UserCancelsRunningTask(t *testing.T) {
 	m := newTestModel()
 	m.loading = true
@@ -445,179 +430,6 @@ func TestScenario_AutocompleteDismissThenExit(t *testing.T) {
 	m = updated.(Model)
 	if !m.quitting {
 		t.Error("expected quitting=true")
-	}
-}
-
-func TestScenario_UserApprovesWithY(t *testing.T) {
-	m := newTestModel()
-	ch := make(chan permission.Decision, 1)
-	m.pendingApproval = &ApprovalMsg{
-		ToolName: "run_command",
-		Input:    `{"command":"ls"}`,
-		Response: ch,
-	}
-	m.approvalOptions = defaultApprovalOptions()
-	m.approvalCursor = 0
-
-	updated, _ := m.Update(tea.KeyPressMsg{Text: "y"})
-	m = updated.(Model)
-	if m.pendingApproval != nil {
-		t.Error("expected pendingApproval=nil after approval")
-	}
-	decision := <-ch
-	if decision != permission.Allow {
-		t.Errorf("expected Allow decision, got %v", decision)
-	}
-}
-
-func TestScenario_UserDeniesWithN(t *testing.T) {
-	m := newTestModel()
-	ch := make(chan permission.Decision, 1)
-	m.pendingApproval = &ApprovalMsg{
-		ToolName: "run_command",
-		Input:    `{"command":"rm -rf /"}`,
-		Response: ch,
-	}
-	m.approvalOptions = defaultApprovalOptions()
-	m.approvalCursor = 0
-
-	updated, _ := m.Update(tea.KeyPressMsg{Text: "n"})
-	m = updated.(Model)
-	if m.pendingApproval != nil {
-		t.Error("expected pendingApproval=nil after denial")
-	}
-	decision := <-ch
-	if decision != permission.Deny {
-		t.Errorf("expected Deny decision, got %v", decision)
-	}
-}
-
-func TestScenario_UserDeniesWithEsc(t *testing.T) {
-	m := newTestModel()
-	ch := make(chan permission.Decision, 1)
-	m.pendingApproval = &ApprovalMsg{
-		ToolName: "edit_file",
-		Input:    `{"path":"main.go"}`,
-		Response: ch,
-	}
-	m.approvalOptions = defaultApprovalOptions()
-
-	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	m = updated.(Model)
-	decision := <-ch
-	if decision != permission.Deny {
-		t.Errorf("expected Deny on esc, got %v", decision)
-	}
-}
-
-func TestScenario_UserNavigatesApprovalOptions(t *testing.T) {
-	m := newTestModel()
-	ch := make(chan permission.Decision, 1)
-	m.pendingApproval = &ApprovalMsg{
-		ToolName: "run_command",
-		Input:    `{}`,
-		Response: ch,
-	}
-	m.approvalOptions = defaultApprovalOptions()
-	m.approvalCursor = 0
-
-	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
-	m = updated.(Model)
-	if m.approvalCursor != 1 {
-		t.Errorf("step1: expected cursor=1, got %d", m.approvalCursor)
-	}
-
-	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	m = updated.(Model)
-	if m.approvalCursor != 2 {
-		t.Errorf("step2: expected cursor=2, got %d", m.approvalCursor)
-	}
-
-	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-	m = updated.(Model)
-	if m.approvalCursor != 1 {
-		t.Errorf("step3: expected cursor=1, got %d", m.approvalCursor)
-	}
-
-	updated, _ = m.Update(tea.KeyPressMsg{Text: "shift+tab"})
-	m = updated.(Model)
-	if m.approvalCursor != 0 {
-		t.Errorf("step4: expected cursor=0, got %d", m.approvalCursor)
-	}
-
-	updated, _ = m.Update(tea.KeyPressMsg{Text: "k"})
-	m = updated.(Model)
-	if m.approvalCursor != 2 {
-		t.Errorf("step5: expected cursor=2 (wrap), got %d", m.approvalCursor)
-	}
-
-	updated, _ = m.Update(tea.KeyPressMsg{Text: "j"})
-	m = updated.(Model)
-	if m.approvalCursor != 0 {
-		t.Errorf("step6: expected cursor=0 (wrap), got %d", m.approvalCursor)
-	}
-}
-
-func TestScenario_UserAlwaysAllowsTool(t *testing.T) {
-	m := newTestModel()
-	ch := make(chan permission.Decision, 1)
-	m.pendingApproval = &ApprovalMsg{
-		ToolName: "run_command",
-		Input:    `{"command":"npm test"}`,
-		Response: ch,
-	}
-	m.approvalOptions = defaultApprovalOptions()
-	policy := permission.NewConfigPolicy(nil, nil)
-	m.policy = policy
-	m.approvalCursor = 0
-
-	updated, _ := m.Update(tea.KeyPressMsg{Text: "a"})
-	m = updated.(Model)
-	if m.pendingApproval != nil {
-		t.Error("expected pendingApproval=nil after always-allow")
-	}
-	decision := <-ch
-	if decision != permission.Allow {
-		t.Errorf("expected Allow, got %v", decision)
-	}
-
-	rs := policy.CommandRuleSet()
-	if rs == nil || len(rs.AllowPatterns()) == 0 {
-		t.Error("expected command allow pattern after 'always allow' on run_command")
-	}
-
-	d, matched := rs.Check("npm test")
-	if !matched || d != permission.Allow {
-		t.Errorf("expected 'npm test' to be allowed by command rule, got (%v, %v)", d, matched)
-	}
-
-	d2, matched2 := rs.Check("rm -rf /tmp")
-	if matched2 && d2 == permission.Allow {
-		t.Error("unrelated command should not be auto-allowed")
-	}
-	output := stripAnsi(renderedOutput(&m))
-	if !strings.Contains(output, "Always allow") && !strings.Contains(output, "已总是允许") {
-		t.Errorf("expected 'always allow' confirmation in output, got %q", output)
-	}
-}
-
-func TestScenario_UserSelectsApprovalOptionWithEnter(t *testing.T) {
-	m := newTestModel()
-	ch := make(chan permission.Decision, 1)
-	m.pendingApproval = &ApprovalMsg{
-		ToolName: "run_command",
-		Input:    `{}`,
-		Response: ch,
-	}
-	m.approvalOptions = defaultApprovalOptions()
-	m.approvalCursor = 2
-	m.policy = permission.NewConfigPolicy(nil, nil)
-
-	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = updated.(Model)
-	decision := <-ch
-	if decision != permission.Deny {
-		t.Errorf("expected Deny (cursor at 2), got %v", decision)
 	}
 }
 
@@ -725,24 +537,6 @@ func TestScenario_UserNavigatesLanguageSelector(t *testing.T) {
 	}
 }
 
-func TestScenario_UserSelectsEnglishQuickKey(t *testing.T) {
-	m := newTestModel()
-	m.langOptions = []languageOption{
-		{label: "English", shortcut: "e", lang: LangEnglish},
-		{label: "中文", shortcut: "z", lang: LangZhCN},
-	}
-	m.langCursor = 1
-
-	updated, _ := m.Update(tea.KeyPressMsg{Text: "e"})
-	m = updated.(Model)
-	if m.language != LangEnglish {
-		t.Errorf("expected language=English after pressing 'e', got %v", m.language)
-	}
-	if len(m.langOptions) != 0 {
-		t.Error("expected langOptions cleared after selection")
-	}
-}
-
 func TestScenario_UserSelectsChineseQuickKey(t *testing.T) {
 	m := newTestModel()
 	m.langOptions = []languageOption{
@@ -754,34 +548,6 @@ func TestScenario_UserSelectsChineseQuickKey(t *testing.T) {
 	m = updated.(Model)
 	if m.language != LangZhCN {
 		t.Errorf("expected language=ZhCN after pressing 'z', got %v", m.language)
-	}
-}
-
-func TestScenario_UserDismissesLanguageSelectorWithEsc(t *testing.T) {
-	m := newTestModel()
-	m.langOptions = []languageOption{
-		{label: "English", shortcut: "e", lang: LangEnglish},
-	}
-	m.languagePromptRequired = false
-
-	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	m = updated.(Model)
-	if len(m.langOptions) != 0 {
-		t.Error("expected langOptions cleared after esc dismiss")
-	}
-}
-
-func TestScenario_LanguageSelectorCannotDismissWhenRequired(t *testing.T) {
-	m := newTestModel()
-	m.langOptions = []languageOption{
-		{label: "English", shortcut: "e", lang: LangEnglish},
-	}
-	m.languagePromptRequired = true
-
-	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	m = updated.(Model)
-	if len(m.langOptions) == 0 {
-		t.Error("expected langOptions NOT cleared when selection is required")
 	}
 }
 
@@ -843,50 +609,6 @@ func TestScenario_UserRunsClearCommand(t *testing.T) {
 	_ = m2.handleCommand("/clear")
 	if !m2.loading {
 		t.Error("expected loading=true (blocked) when /clear while agent running")
-	}
-}
-
-func TestScenario_UserRunsHelpCommand(t *testing.T) {
-	m := newTestModel()
-	cmd := m.handleCommand("/help")
-	if cmd != nil {
-		t.Error("expected nil cmd after /help")
-	}
-	if len(stripAnsi(renderedOutput(&m))) == 0 {
-		t.Error("expected help text in output")
-	}
-}
-
-func TestScenario_UserRunsModeCommand(t *testing.T) {
-	m := newTestModel()
-
-	_ = m.handleCommand("/mode auto")
-	if m.mode != permission.SupervisedMode {
-		t.Errorf("expected mode=supervised (auto normalizes), got %v", m.mode)
-	}
-	_ = m.handleCommand("/mode autopilot")
-	if m.mode != permission.BypassMode {
-		t.Errorf("expected mode=bypass (autopilot normalizes), got %v", m.mode)
-	}
-}
-
-func TestScenario_UserRunsAllowCommand(t *testing.T) {
-	m := newTestModel()
-	policy := permission.NewConfigPolicy(nil, nil)
-	m.policy = policy
-	_ = m.handleCommand("/allow run_command")
-	if policy.GetDecision("run_command") != permission.Allow {
-		t.Error("expected run_command allowed after /allow")
-	}
-}
-
-func TestScenario_AllowCommandWithoutArgShowsUsage(t *testing.T) {
-	m := newTestModel()
-	m.policy = permission.NewConfigPolicy(nil, nil)
-	before := len(stripAnsi(renderedOutput(&m)))
-	_ = m.handleCommand("/allow")
-	if len(stripAnsi(renderedOutput(&m))) == before {
-		t.Error("expected usage message when /allow has no arg")
 	}
 }
 
@@ -993,80 +715,6 @@ func TestScenario_UserOpensIMPanels(t *testing.T) {
 	}
 }
 
-func TestScenario_BusySafeCommandsExecuteImmediately(t *testing.T) {
-	safeCommands := []string{
-		"/help", "/model", "/provider", "/lang en",
-		"/mcp", "/skills", "/stats", "/sessions",
-		"/status", "/config", "/memory", "/todo", "/plugins", "/chat",
-		"/checkpoints", "/?", "/impersonate", "/qq", "/telegram",
-		"/tg", "/pc", "/discord", "/feishu", "/slack", "/dingtalk",
-		"/im",
-		"/share status", "/unshare",
-	}
-	for _, cmd := range safeCommands {
-		if !shouldExecuteWhileBusy(cmd) {
-			t.Errorf("expected %q to be safe while busy", cmd)
-		}
-	}
-}
-
-func TestScenario_BusyUnsafeCommandsAreQueued(t *testing.T) {
-	unsafeCommands := []string{
-		"/exit", "/quit", "/clear", "/compact", "/undo",
-		"/update", "/knight run", "/init",
-		"hello world", "",
-	}
-	for _, cmd := range unsafeCommands {
-		if shouldExecuteWhileBusy(cmd) {
-			t.Errorf("expected %q to be queued (not safe while busy)", cmd)
-		}
-	}
-}
-
-func TestScenario_UserTypesShellCommand(t *testing.T) {
-	tests := []struct {
-		input   string
-		isShell bool
-		command string
-	}{
-		{"$ ls -la", true, "ls -la"},
-		{"!git status", true, "git status"},
-		{"$echo hello", true, "echo hello"},
-		{"!npm test", true, "npm test"},
-		{"$ ", true, ""},
-		{"hello", false, ""},
-		{"/help", false, ""},
-		{"", false, ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			cmd, ok := parseShellCommand(tt.input)
-			if ok != tt.isShell {
-				t.Errorf("parseShellCommand(%q) ok=%v, want %v", tt.input, ok, tt.isShell)
-			}
-			if ok && cmd != tt.command {
-				t.Errorf("parseShellCommand(%q) cmd=%q, want %q", tt.input, cmd, tt.command)
-			}
-		})
-	}
-}
-
-func TestScenario_PermissionModeCycleCompletes(t *testing.T) {
-
-	cycle := []permission.PermissionMode{
-		permission.BypassMode,
-		permission.SupervisedMode,
-	}
-	current := permission.SupervisedMode
-	for i := 0; i < len(cycle)*5; i++ {
-		current = current.Next()
-		expected := cycle[i%len(cycle)]
-		if current != expected {
-			t.Errorf("cycle step %d: got %v, want %v", i+1, current, expected)
-		}
-	}
-}
-
 func TestScenario_PasteBlockedWhenNotReady(t *testing.T) {
 	m := newTestModel()
 	m.inputReady = false
@@ -1106,22 +754,6 @@ func TestScenario_InputSpacesRenderInComposer(t *testing.T) {
 	plain := stripInputANSI(rendered)
 	if !strings.Contains(plain, "hello   world") {
 		t.Errorf("expected rendered input to contain 'hello   world', got %q", plain)
-	}
-}
-
-func TestScenario_InputTrailingSpacesPreserved(t *testing.T) {
-	m := newTestModel()
-	m.handleResize(120, 30)
-
-	for _, ch := range "test   " {
-		updated, _ := m.Update(tea.KeyPressMsg{Text: string(ch)})
-		m = updated.(Model)
-	}
-	if m.input.Value() != "test   " {
-		t.Fatalf("expected input 'test   ' (with trailing spaces), got %q", m.input.Value())
-	}
-	if len([]rune(m.input.Value())) != 7 {
-		t.Errorf("expected 7 runes in input, got %d", len([]rune(m.input.Value())))
 	}
 }
 
@@ -1177,8 +809,6 @@ func TestScenario_ComposerPanelRendersSpacesWithoutOverflow(t *testing.T) {
 		t.Errorf("expected rendered output to contain original text with spaces, got %q", plain)
 	}
 }
-
-var inputANSIRe = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x1b]*\x1b\\`)
 
 func stripInputANSI(s string) string {
 	return inputANSIRe.ReplaceAllString(s, "")
@@ -1242,41 +872,6 @@ func TestShiftEnterInsertsNewlineAtCursor(t *testing.T) {
 
 	if m.input.Line() != 1 {
 		t.Errorf("cursor should be on line 1 after shift+enter, got line %d", m.input.Line())
-	}
-}
-
-func TestShiftEnterCJK(t *testing.T) {
-
-	m := newTestModel()
-	m.inputReady = true
-
-	text := "测试测试，这是一个测试"
-	m.input.SetValue(text)
-
-	m.input.SetCursorColumn(4)
-
-	model, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
-	m = model.(Model)
-
-	val := m.input.Value()
-	lines := strings.Split(val, "\n")
-	if len(lines) != 2 {
-		t.Fatalf("expected 2 lines, got %d: %q", len(lines), val)
-	}
-
-	if lines[0] != "测试测试" {
-		t.Errorf("first line should be '测试测试', got %q", lines[0])
-	}
-
-	if lines[1] != "，这是一个测试" {
-		t.Errorf("second line should be '，这是一个测试', got %q", lines[1])
-	}
-
-	if m.input.Line() != 1 {
-		t.Errorf("cursor should be on line 1, got line %d", m.input.Line())
-	}
-	if m.input.Column() != 0 {
-		t.Errorf("cursor should be at col 0 on new line, got col %d", m.input.Column())
 	}
 }
 
@@ -1398,5 +993,411 @@ func TestPasteSetsCorrectHeight(t *testing.T) {
 	lines := strings.Count(val, "\n") + 1
 	if m.input.Height() < lines {
 		t.Errorf("expected height >= %d after pasting %d lines, got %d", lines, lines, m.input.Height())
+	}
+}
+
+func TestScenario_UserApprovesWithY(t *testing.T) {
+	m := newTestModel()
+	ch := make(chan permission.Decision, 1)
+	m.pendingApproval = &ApprovalMsg{
+		ToolName: "run_command",
+		Input:    `{"command":"ls"}`,
+		Response: ch,
+	}
+	m.approvalOptions = defaultApprovalOptions()
+	m.approvalCursor = 0
+
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "y"})
+	m = updated.(Model)
+	if m.pendingApproval != nil {
+		t.Error("expected pendingApproval=nil after approval")
+	}
+	decision := <-ch
+	if decision != permission.Allow {
+		t.Errorf("expected Allow decision, got %v", decision)
+	}
+}
+
+func TestScenario_UserDeniesWithN(t *testing.T) {
+	m := newTestModel()
+	ch := make(chan permission.Decision, 1)
+	m.pendingApproval = &ApprovalMsg{
+		ToolName: "run_command",
+		Input:    `{"command":"rm -rf /"}`,
+		Response: ch,
+	}
+	m.approvalOptions = defaultApprovalOptions()
+	m.approvalCursor = 0
+
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "n"})
+	m = updated.(Model)
+	if m.pendingApproval != nil {
+		t.Error("expected pendingApproval=nil after denial")
+	}
+	decision := <-ch
+	if decision != permission.Deny {
+		t.Errorf("expected Deny decision, got %v", decision)
+	}
+}
+
+func TestScenario_UserDeniesWithEsc(t *testing.T) {
+	m := newTestModel()
+	ch := make(chan permission.Decision, 1)
+	m.pendingApproval = &ApprovalMsg{
+		ToolName: "edit_file",
+		Input:    `{"path":"main.go"}`,
+		Response: ch,
+	}
+	m.approvalOptions = defaultApprovalOptions()
+
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	m = updated.(Model)
+	decision := <-ch
+	if decision != permission.Deny {
+		t.Errorf("expected Deny on esc, got %v", decision)
+	}
+}
+
+func TestScenario_UserNavigatesApprovalOptions(t *testing.T) {
+	m := newTestModel()
+	ch := make(chan permission.Decision, 1)
+	m.pendingApproval = &ApprovalMsg{
+		ToolName: "run_command",
+		Input:    `{}`,
+		Response: ch,
+	}
+	m.approvalOptions = defaultApprovalOptions()
+	m.approvalCursor = 0
+
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = updated.(Model)
+	if m.approvalCursor != 1 {
+		t.Errorf("step1: expected cursor=1, got %d", m.approvalCursor)
+	}
+
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m = updated.(Model)
+	if m.approvalCursor != 2 {
+		t.Errorf("step2: expected cursor=2, got %d", m.approvalCursor)
+	}
+
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	m = updated.(Model)
+	if m.approvalCursor != 1 {
+		t.Errorf("step3: expected cursor=1, got %d", m.approvalCursor)
+	}
+
+	updated, _ = m.Update(tea.KeyPressMsg{Text: "shift+tab"})
+	m = updated.(Model)
+	if m.approvalCursor != 0 {
+		t.Errorf("step4: expected cursor=0, got %d", m.approvalCursor)
+	}
+
+	updated, _ = m.Update(tea.KeyPressMsg{Text: "k"})
+	m = updated.(Model)
+	if m.approvalCursor != 2 {
+		t.Errorf("step5: expected cursor=2 (wrap), got %d", m.approvalCursor)
+	}
+
+	updated, _ = m.Update(tea.KeyPressMsg{Text: "j"})
+	m = updated.(Model)
+	if m.approvalCursor != 0 {
+		t.Errorf("step6: expected cursor=0 (wrap), got %d", m.approvalCursor)
+	}
+}
+
+func TestScenario_UserSelectsApprovalOptionWithEnter(t *testing.T) {
+	m := newTestModel()
+	ch := make(chan permission.Decision, 1)
+	m.pendingApproval = &ApprovalMsg{
+		ToolName: "run_command",
+		Input:    `{}`,
+		Response: ch,
+	}
+	m.approvalOptions = defaultApprovalOptions()
+	m.approvalCursor = 2
+	m.policy = permission.NewConfigPolicyWithMode(nil, nil, permission.DefaultMode)
+
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(Model)
+	decision := <-ch
+	if decision != permission.Deny {
+		t.Errorf("expected Deny (cursor at 2), got %v", decision)
+	}
+}
+
+func TestScenario_UserRunsModeCommand(t *testing.T) {
+	m := newTestModel()
+
+	_ = m.handleCommand("/mode auto")
+	if m.mode != permission.SupervisedMode {
+		t.Errorf("expected mode=supervised (auto normalizes), got %v", m.mode)
+	}
+	_ = m.handleCommand("/mode autopilot")
+	if m.mode != permission.BypassMode {
+		t.Errorf("expected mode=bypass (autopilot normalizes), got %v", m.mode)
+	}
+}
+
+func TestScenario_UserRunsAllowCommand(t *testing.T) {
+	m := newTestModel()
+	policy := permission.NewConfigPolicyWithMode(nil, nil, permission.DefaultMode)
+	m.policy = policy
+	_ = m.handleCommand("/allow run_command")
+	if policy.GetDecision("run_command") != permission.Allow {
+		t.Error("expected run_command allowed after /allow")
+	}
+}
+
+func TestScenario_UserExitsWithCtrlCTwice(t *testing.T) {
+	m := newTestModel()
+
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
+	m = updated.(Model)
+	if !m.exitConfirmPending {
+		t.Fatal("step1: expected exitConfirmPending=true")
+	}
+	if m.input.Value() != "" {
+		t.Error("step1: expected input cleared when exit prompt appears")
+	}
+	output := stripAnsi(renderedOutput(&m))
+	if len(output) == 0 {
+		t.Error("step1: expected exit confirmation text in output")
+	}
+
+	updated, cmd := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
+	m = updated.(Model)
+	if !m.quitting {
+		t.Error("step2: expected quitting=true")
+	}
+	msg := cmd()
+	if _, ok := msg.(tea.QuitMsg); !ok {
+		t.Error("step2: expected tea.Quit")
+		_ = msg
+	}
+}
+
+func TestScenario_UserNavigatesHistory(t *testing.T) {
+	m := newTestModel()
+	m.history = []string{"first command", "second command", "third command"}
+	m.historyIdx = len(m.history)
+
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	m = updated.(Model)
+	if m.historyIdx != 2 {
+		t.Errorf("step1: expected historyIdx=2, got %d", m.historyIdx)
+	}
+	if m.input.Value() != "third command" {
+		t.Errorf("step1: expected input 'third command', got %q", m.input.Value())
+	}
+
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	m = updated.(Model)
+	if m.input.Value() != "second command" {
+		t.Errorf("step2: expected input 'second command', got %q", m.input.Value())
+	}
+
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m = updated.(Model)
+	if m.input.Value() != "third command" {
+		t.Errorf("step3: expected input 'third command', got %q", m.input.Value())
+	}
+
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m = updated.(Model)
+	if m.input.Value() != "" {
+		t.Errorf("step4: expected empty input at end of history, got %q", m.input.Value())
+	}
+}
+
+func TestScenario_BusySafeCommandExecutesImmediately(t *testing.T) {
+	m := newTestModel()
+	m.loading = true
+	m.input.SetValue("/help")
+
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = updated.(Model)
+	if m.pending.count() != 0 {
+		t.Errorf("expected 0 pending for busy-safe command, got %d", m.pending.count())
+	}
+	if len(stripAnsi(renderedOutput(&m))) == 0 {
+		t.Error("expected help text in output")
+	}
+}
+
+func TestScenario_UserAlwaysAllowsTool(t *testing.T) {
+	m := newTestModel()
+	ch := make(chan permission.Decision, 1)
+	m.pendingApproval = &ApprovalMsg{
+		ToolName: "run_command",
+		Input:    `{"command":"npm test"}`,
+		Response: ch,
+	}
+	m.approvalOptions = defaultApprovalOptions()
+	policy := permission.NewConfigPolicyWithMode(nil, nil, permission.DefaultMode)
+	m.policy = policy
+	m.approvalCursor = 0
+
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "a"})
+	m = updated.(Model)
+	if m.pendingApproval != nil {
+		t.Error("expected pendingApproval=nil after always-allow")
+	}
+	decision := <-ch
+	if decision != permission.Allow {
+		t.Errorf("expected Allow, got %v", decision)
+	}
+
+	rs := policy.CommandRuleSet()
+	if rs == nil || len(rs.AllowPatterns()) == 0 {
+		t.Error("expected command allow pattern after 'always allow' on run_command")
+	}
+
+	d, matched := rs.Check("npm test")
+	if !matched || d != permission.Allow {
+		t.Errorf("expected 'npm test' to be allowed by command rule, got (%v, %v)", d, matched)
+	}
+
+	d2, matched2 := rs.Check("rm -rf /tmp")
+	if matched2 && d2 == permission.Allow {
+		t.Error("unrelated command should not be auto-allowed")
+	}
+	output := stripAnsi(renderedOutput(&m))
+	if !strings.Contains(output, "Always allow") && !strings.Contains(output, "已总是允许") {
+		t.Errorf("expected 'always allow' confirmation in output, got %q", output)
+	}
+}
+
+func TestScenario_UserSelectsEnglishQuickKey(t *testing.T) {
+	m := newTestModel()
+	m.langOptions = []languageOption{
+		{label: "English", shortcut: "e", lang: LangEnglish},
+		{label: "中文", shortcut: "z", lang: LangZhCN},
+	}
+	m.langCursor = 1
+
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "e"})
+	m = updated.(Model)
+	if m.language != LangEnglish {
+		t.Errorf("expected language=English after pressing 'e', got %v", m.language)
+	}
+	if len(m.langOptions) != 0 {
+		t.Error("expected langOptions cleared after selection")
+	}
+}
+
+func TestScenario_UserDismissesLanguageSelectorWithEsc(t *testing.T) {
+	m := newTestModel()
+	m.langOptions = []languageOption{
+		{label: "English", shortcut: "e", lang: LangEnglish},
+	}
+	m.languagePromptRequired = false
+
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	m = updated.(Model)
+	if len(m.langOptions) != 0 {
+		t.Error("expected langOptions cleared after esc dismiss")
+	}
+}
+
+func TestScenario_LanguageSelectorCannotDismissWhenRequired(t *testing.T) {
+	m := newTestModel()
+	m.langOptions = []languageOption{
+		{label: "English", shortcut: "e", lang: LangEnglish},
+	}
+	m.languagePromptRequired = true
+
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	m = updated.(Model)
+	if len(m.langOptions) == 0 {
+		t.Error("expected langOptions NOT cleared when selection is required")
+	}
+}
+
+func TestScenario_UserRunsHelpCommand(t *testing.T) {
+	m := newTestModel()
+	cmd := m.handleCommand("/help")
+	if cmd != nil {
+		t.Error("expected nil cmd after /help")
+	}
+	if len(stripAnsi(renderedOutput(&m))) == 0 {
+		t.Error("expected help text in output")
+	}
+}
+
+func TestScenario_AllowCommandWithoutArgShowsUsage(t *testing.T) {
+	m := newTestModel()
+	m.policy = permission.NewConfigPolicyWithMode(nil, nil, permission.DefaultMode)
+	before := len(stripAnsi(renderedOutput(&m)))
+	_ = m.handleCommand("/allow")
+	if len(stripAnsi(renderedOutput(&m))) == before {
+		t.Error("expected usage message when /allow has no arg")
+	}
+}
+
+func TestScenario_PermissionModeCycleCompletes(t *testing.T) {
+
+	cycle := []permission.PermissionMode{
+		permission.BypassMode,
+		permission.SupervisedMode,
+	}
+	current := permission.SupervisedMode
+	for i := 0; i < len(cycle)*5; i++ {
+		current = current.Next()
+		expected := cycle[i%len(cycle)]
+		if current != expected {
+			t.Errorf("cycle step %d: got %v, want %v", i+1, current, expected)
+		}
+	}
+}
+
+func TestScenario_InputTrailingSpacesPreserved(t *testing.T) {
+	m := newTestModel()
+	m.handleResize(120, 30)
+
+	for _, ch := range "test   " {
+		updated, _ := m.Update(tea.KeyPressMsg{Text: string(ch)})
+		m = updated.(Model)
+	}
+	if m.input.Value() != "test   " {
+		t.Fatalf("expected input 'test   ' (with trailing spaces), got %q", m.input.Value())
+	}
+	if len([]rune(m.input.Value())) != 7 {
+		t.Errorf("expected 7 runes in input, got %d", len([]rune(m.input.Value())))
+	}
+}
+
+func TestShiftEnterCJK(t *testing.T) {
+
+	m := newTestModel()
+	m.inputReady = true
+
+	text := "测试测试，这是一个测试"
+	m.input.SetValue(text)
+
+	m.input.SetCursorColumn(4)
+
+	model, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
+	m = model.(Model)
+
+	val := m.input.Value()
+	lines := strings.Split(val, "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d: %q", len(lines), val)
+	}
+
+	if lines[0] != "测试测试" {
+		t.Errorf("first line should be '测试测试', got %q", lines[0])
+	}
+
+	if lines[1] != "，这是一个测试" {
+		t.Errorf("second line should be '，这是一个测试', got %q", lines[1])
+	}
+
+	if m.input.Line() != 1 {
+		t.Errorf("cursor should be on line 1, got line %d", m.input.Line())
+	}
+	if m.input.Column() != 0 {
+		t.Errorf("cursor should be at col 0 on new line, got col %d", m.input.Column())
 	}
 }

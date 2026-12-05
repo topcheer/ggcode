@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
@@ -168,33 +167,6 @@ func TestIssue603_WhatsAppTerminalOnlyLoggedOut(t *testing.T) {
 	if waTerminal(errors.New("EOF")) {
 		t.Fatal("EOF must not be terminal")
 	}
-}
-
-func TestIssue603_WhatsAppStartStopConcurrent(t *testing.T) {
-	a := &whatsappAdapter{
-		name:     "race-probe",
-		storeDir: t.TempDir(),
-	}
-
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-			a.Start(ctx)
-			time.Sleep(time.Millisecond)
-			cancel()
-		}()
-		go func() {
-			defer wg.Done()
-			a.Stop()
-		}()
-	}
-	wg.Wait()
-	a.Stop()
-
-	a.waitRunStopped()
 }
 
 func TestIssue603_SlackTerminalAuthStopsRetrying(t *testing.T) {

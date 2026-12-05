@@ -1,9 +1,7 @@
 package agent
 
 import (
-	"fmt"
 	"regexp"
-	"strings"
 )
 
 const (
@@ -52,95 +50,10 @@ func (s *scopeCreepState) reset() {
 	s.warnings = 0
 }
 
-func scanScopeCreep(text string) []scopeCreepHit {
-	if len(text) == 0 {
-		return nil
-	}
+// #5793: byte-offset windows can land mid-rune in CJK runs,
+// producing invalid UTF-8 injected into the provider stream, and
+// the corrupted byte strings poison the dedup key below (same
+// family as #5775/#5776). Expand to rune boundaries first.
 
-	var hits []scopeCreepHit
-	seen := make(map[string]bool)
-
-	for _, sp := range scopeCreepPatterns {
-		locs := sp.pattern.FindAllStringIndex(text, -1)
-		for _, loc := range locs {
-			start := loc[0]
-			excerptStart := start - 20
-			if excerptStart < 0 {
-				excerptStart = 0
-			}
-			excerptEnd := loc[1] + 40
-			if excerptEnd > len(text) {
-				excerptEnd = len(text)
-			}
-			// #5793: byte-offset windows can land mid-rune in CJK runs,
-			// producing invalid UTF-8 injected into the provider stream, and
-			// the corrupted byte strings poison the dedup key below (same
-			// family as #5775/#5776). Expand to rune boundaries first.
-			excerptStart = runeBoundaryFloor(text, excerptStart)
-			excerptEnd = runeBoundaryCeil(text, excerptEnd)
-			// #5793 second cut: len>80 + excerpt[:80] was also a byte slice;
-			// keep the whole chain rune-safe like premature_abstract #5776.
-			trimmed := strings.TrimSpace(text[excerptStart:excerptEnd])
-			excerpt := trimmed
-			if len([]rune(trimmed)) > 80 {
-				excerpt = truncateRunesSafe(trimmed, 77) + "..."
-			}
-
-			key := sp.category + ":" + excerpt
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-
-			hits = append(hits, scopeCreepHit{
-				category: sp.category,
-				excerpt:  excerpt,
-			})
-		}
-	}
-
-	return hits
-}
-
-func (a *Agent) maybeWarnScopeCreep(text string) string {
-	if a.scopeCreep == nil {
-		return ""
-	}
-	if a.scopeCreep.warnings >= scopeCreepMaxWarnings {
-		return ""
-	}
-
-	hits := scanScopeCreep(text)
-	if len(hits) < scopeCreepWarnThreshold {
-		return ""
-	}
-
-	actionCount := 0
-	for _, h := range hits {
-		if h.category == "action" {
-			actionCount++
-		}
-	}
-
-	a.scopeCreep.warnings++
-
-	var excerpts []string
-	for _, h := range hits {
-		if len(excerpts) >= scopeCreepMaxExcerpts {
-			break
-		}
-		excerpts = append(excerpts, fmt.Sprintf("  [%s] ...%s...", h.category, h.excerpt))
-	}
-
-	header := fmt.Sprintf(
-		"[scope-creep] Detected %d signal(s) of unsolicited scope expansion "+
-			"(%d unsolicited actions, %d justifications for expanding scope). "+
-			"Making changes beyond the user's request increases diff size, review burden, "+
-			"and regression risk in code the user didn't ask to modify. "+
-			"Stick to the requested task. If you spot a genuinely related issue, note it "+
-			"for the user rather than fixing it unprompted. "+
-			"Avoid 'while I'm at it' expansions.\n",
-		len(hits), actionCount, len(hits)-actionCount,
-	)
-	return header + "Detected signals:\n" + strings.Join(excerpts, "\n")
-}
+// #5793 second cut: len>80 + excerpt[:80] was also a byte slice;
+// keep the whole chain rune-safe like premature_abstract #5776.

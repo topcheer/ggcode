@@ -24,10 +24,6 @@ type migrationSource struct {
 	pluginDataDir string
 }
 
-func MergeStartupServers(workingDir string, explicit []config.MCPServerConfig) ([]config.MCPServerConfig, []string) {
-	return mergeServers(explicit, knownClaudeSources(workingDir), nil)
-}
-
 func MergeStartupServersWithDeleted(workingDir string, explicit []config.MCPServerConfig, deleted []string) ([]config.MCPServerConfig, []string) {
 	return mergeServers(explicit, knownClaudeSources(workingDir), deleted)
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/tool"
@@ -86,27 +85,4 @@ func TestIssue645_RegistryCloneGivesTeammatesOwnMCPInstances(t *testing.T) {
 	if len(cloneRes.Content) <= 10*1024 {
 		t.Fatal("teammate result truncated by main agent's fill — clone not independent")
 	}
-}
-
-func TestIssue645_SetHandlerConcurrent(t *testing.T) {
-	c := NewClient("race-srv", "true", nil)
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(2)
-		go func(i int) {
-			defer wg.Done()
-			c.SetSamplingHandler(func(ctx context.Context, p SamplingParams) (*SamplingResult, error) {
-				return &SamplingResult{}, nil
-			})
-			c.SetElicitationHandler(func(ctx context.Context, p ElicitationParams) (*ElicitationResult, error) {
-				return &ElicitationResult{}, nil
-			})
-		}(i)
-		go func() {
-			defer wg.Done()
-			_ = c.samplingHandlerLocked() != nil
-			_ = c.elicitationHandlerLocked() != nil
-		}()
-	}
-	wg.Wait()
 }

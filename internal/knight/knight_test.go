@@ -18,6 +18,14 @@ import (
 	"github.com/topcheer/ggcode/internal/session"
 )
 
+// defaultKnightConfig mirrors config.DefaultKnightConfig() (test-only) via the
+// live SetDefaults path so knight tests get the same defaults production uses.
+func defaultKnightConfig() config.KnightConfig {
+	var kc config.KnightConfig
+	kc.SetDefaults()
+	return kc
+}
+
 type stubKnightRunner struct {
 	output string
 	err    error
@@ -54,52 +62,6 @@ func (e *stubKnightEmitter) EmitKnightReport(report string) {
 }
 
 func (e *stubKnightEmitter) HasTargets() bool { return true }
-
-func TestBudgetRecordAndCheck(t *testing.T) {
-	dir, _ := os.MkdirTemp("", "knight-budget-*")
-	defer os.RemoveAll(dir)
-
-	b := NewBudget(dir, config.DefaultKnightConfig())
-	b.EnsureDir()
-
-	if !b.CanSpend() {
-		t.Fatal("expected to be able to spend initially")
-	}
-
-	if err := b.Record("test-task", 100, 200); err != nil {
-		t.Fatalf("Record failed: %v", err)
-	}
-
-	if used := b.Used(); used != 300 {
-		t.Fatalf("expected used=300, got %d", used)
-	}
-
-	if rem := b.Remaining(); rem != 50_000_000-300 {
-		t.Fatalf("expected remaining=%d, got %d", 50_000_000-300, rem)
-	}
-}
-
-func TestBudgetExhaustion(t *testing.T) {
-	dir, _ := os.MkdirTemp("", "knight-budget-*")
-	defer os.RemoveAll(dir)
-
-	cfg := config.DefaultKnightConfig()
-	cfg.DailyTokenBudget = 1000
-	b := NewBudget(dir, cfg)
-	b.EnsureDir()
-
-	b.Record("task1", 500, 400)
-
-	if !b.CanSpend() {
-		t.Fatal("should still be able to spend (100 remaining)")
-	}
-
-	b.Record("task2", 100, 100)
-
-	if b.Remaining() >= 0 {
-
-	}
-}
 
 func TestBudgetExplicitZeroDisablesLimit(t *testing.T) {
 	dir := t.TempDir()
@@ -142,24 +104,6 @@ vendors:
 	}
 }
 
-func TestKnightStartInitializesIdleTimer(t *testing.T) {
-	dir := t.TempDir()
-	cfg := config.DefaultKnightConfig()
-	cfg.Enabled = true
-	k := New(cfg, dir, dir, nil)
-	if err := k.Start(t.Context()); err != nil {
-		t.Fatalf("Start() error = %v", err)
-	}
-	defer k.Stop()
-
-	if k.lastIdle.IsZero() {
-		t.Fatal("expected lastIdle to be initialized on start")
-	}
-	if k.isIdle(time.Now()) {
-		t.Fatal("expected freshly started Knight to wait for idle delay")
-	}
-}
-
 func TestShouldRunScheduledTaskUsesRetryBackoff(t *testing.T) {
 	now := time.Date(2026, 4, 20, 3, 0, 0, 0, time.UTC)
 	if !shouldRunScheduledTask(now, time.Time{}, time.Time{}, time.Hour, 15*time.Minute) {
@@ -173,51 +117,6 @@ func TestShouldRunScheduledTaskUsesRetryBackoff(t *testing.T) {
 	}
 	if shouldRunScheduledTask(now, now.Add(-30*time.Minute), now.Add(-20*time.Minute), time.Hour, 15*time.Minute) {
 		t.Fatal("expected recent successful run to suppress rerun")
-	}
-}
-
-func TestTickRetriesNightlyMaintenanceAfterFailureBackoff(t *testing.T) {
-	dir := t.TempDir()
-	cfg := config.DefaultKnightConfig()
-	cfg.Enabled = true
-	cfg.Capabilities = []string{"regression_testing"}
-	k := New(cfg, dir, dir, nil)
-	k.SetEmitter(&stubKnightEmitter{})
-
-	first := time.Date(2026, 4, 20, 2, 0, 0, 0, time.UTC)
-	k.tick(context.Background(), first)
-	if !k.lastMaintenance.IsZero() {
-		t.Fatal("expected failed maintenance to avoid recording success time")
-	}
-	if !k.lastMaintenanceAttempt.Equal(first) {
-		t.Fatalf("expected first maintenance attempt at %v, got %v", first, k.lastMaintenanceAttempt)
-	}
-
-	k.tick(context.Background(), first.Add(10*time.Minute))
-	if !k.lastMaintenanceAttempt.Equal(first) {
-		t.Fatal("expected retry backoff to suppress another maintenance attempt")
-	}
-
-	retry := first.Add(20 * time.Minute)
-	k.tick(context.Background(), retry)
-	if !k.lastMaintenanceAttempt.Equal(retry) {
-		t.Fatalf("expected maintenance retry at %v, got %v", retry, k.lastMaintenanceAttempt)
-	}
-}
-
-func TestBudgetPersistence(t *testing.T) {
-	dir, _ := os.MkdirTemp("", "knight-budget-*")
-	defer os.RemoveAll(dir)
-
-	b1 := NewBudget(dir, config.DefaultKnightConfig())
-	b1.EnsureDir()
-
-	b1.Record("test", 100, 200)
-
-	b2 := NewBudget(dir, config.DefaultKnightConfig())
-
-	if used := b2.Used(); used != 300 {
-		t.Fatalf("expected persisted used=300, got %d", used)
 	}
 }
 
@@ -535,62 +434,6 @@ func TestSkillValidatorDuplicateDetection(t *testing.T) {
 	}
 }
 
-func TestAnalyzeRecentAggregatesAcrossSessions(t *testing.T) {
-	dir, _ := os.MkdirTemp("", "knight-aggregate-*")
-	defer os.RemoveAll(dir)
-
-	homeDir := filepath.Join(dir, "home")
-	projDir := filepath.Join(dir, "project")
-	storeDir := filepath.Join(homeDir, ".ggcode", "sessions")
-	os.MkdirAll(storeDir, 0755)
-	store, err := session.NewJSONLStore(storeDir)
-	if err != nil {
-		t.Fatalf("NewJSONLStore: %v", err)
-	}
-
-	for i := 0; i < 2; i++ {
-		ses := session.NewSession("zai", "test", "test-model")
-
-		store.AppendMessage(ses, provider.Message{
-			Role: "user",
-			Content: []provider.ContentBlock{
-				{Type: "text", Text: "build the project"},
-			},
-		})
-		store.AppendMessage(ses, provider.Message{
-			Role: "assistant",
-			Content: []provider.ContentBlock{
-				{Type: "text", Text: "I will create a debug binary"},
-				{Type: "tool_use", ToolName: "run_command", ToolID: "build"},
-			},
-		})
-		store.AppendMessage(ses, provider.Message{
-			Role: "user",
-			Content: []provider.ContentBlock{
-				{Type: "text", Text: "你需要编译的是正式的 ggcode 二进制而不是什么 debug 二进制，用 make build"},
-			},
-		})
-		store.AppendMessage(ses, provider.Message{
-			Role: "assistant",
-			Content: []provider.ContentBlock{
-				{Type: "text", Text: "Understood, using make build"},
-			},
-		})
-	}
-
-	k := New(config.DefaultKnightConfig(), homeDir, projDir, store)
-	result, err := NewSessionAnalyzer(k).AnalyzeRecent(context.Background())
-	if err != nil {
-		t.Fatalf("AnalyzeRecent: %v", err)
-	}
-	if len(result.SkillCandidates) == 0 {
-		t.Fatal("expected aggregated candidates")
-	}
-	if result.SkillCandidates[0].EvidenceCount < 2 {
-		t.Fatalf("expected top candidate to converge across sessions, got %+v", result.SkillCandidates[0])
-	}
-}
-
 func TestSkillNameFromFile(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -706,69 +549,6 @@ platforms: ["darwin", "linux", "windows"]
 	}
 	if !strings.Contains(normalizedContent, "created_by: knight") {
 		t.Fatalf("normalized content should mark created_by knight:\n%s", normalizedContent)
-	}
-}
-
-func TestNormalizeActiveSkillLayoutMigratesKnightLooseMarkdown(t *testing.T) {
-	dir := t.TempDir()
-	homeDir := filepath.Join(dir, "home")
-	projDir := filepath.Join(dir, "project")
-	skillsDir := filepath.Join(projDir, ".ggcode", "skills")
-	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	loosePath := filepath.Join(skillsDir, "build-flow.md")
-	looseContent := `---
-name: "build-flow"
-description: "Build flow"
-scope: "project"
-created_by: "knight"
----
-
-# Build Flow
-
-## Steps
-1. Run make verify-ci.`
-	if err := os.WriteFile(loosePath, []byte(looseContent), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	userLoosePath := filepath.Join(skillsDir, "user-note.md")
-	if err := os.WriteFile(userLoosePath, []byte(`---
-name: "user-note"
-description: "User note"
-scope: "project"
-created_by: "user"
----
-
-# User Note`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	k := New(config.DefaultKnightConfig(), homeDir, projDir, nil)
-	migrated, err := k.normalizeActiveSkillLayout()
-	if err != nil {
-		t.Fatalf("normalizeActiveSkillLayout: %v", err)
-	}
-	if migrated != 1 {
-		t.Fatalf("migrated = %d, want 1", migrated)
-	}
-	standardPath := filepath.Join(skillsDir, "build-flow", "SKILL.md")
-	if _, err := os.Stat(standardPath); err != nil {
-		t.Fatalf("standard skill missing: %v", err)
-	}
-	if _, err := os.Stat(loosePath); !os.IsNotExist(err) {
-		t.Fatalf("loose knight skill should be removed, stat err=%v", err)
-	}
-	if _, err := os.Stat(userLoosePath); err != nil {
-		t.Fatalf("user-authored loose markdown should be left untouched: %v", err)
-	}
-
-	cmds := commands.NewLoader(projDir).Load()
-	if _, ok := cmds["build-flow"]; !ok {
-		t.Fatal("migrated standard skill should be loadable by ggcode loader")
-	}
-	if _, ok := cmds["user-note"]; ok {
-		t.Fatal("loose user markdown should not be loadable by ggcode loader")
 	}
 }
 
@@ -1633,21 +1413,6 @@ Do not use for documentation-only changes.
 	}
 }
 
-func TestParseAutoPromoteEvalOutputRequiresReplayPass(t *testing.T) {
-	allowed, rationale := parseAutoPromoteEvalOutput("PROMOTE: yes\nREPLAY: pass\nRATIONALE: clear trigger")
-	if !allowed || rationale != "clear trigger" {
-		t.Fatalf("expected allowed with rationale, got allowed=%v rationale=%q", allowed, rationale)
-	}
-	allowed, _ = parseAutoPromoteEvalOutput("PROMOTE: yes\nRATIONALE: missing replay")
-	if allowed {
-		t.Fatal("expected missing replay pass to block auto-promotion")
-	}
-	allowed, _ = parseAutoPromoteEvalOutput("PROMOTE: yes\nREPLAY: fail\nRATIONALE: negative scenarios are noisy")
-	if allowed {
-		t.Fatal("expected replay fail to block auto-promotion")
-	}
-}
-
 func TestAutoPromoteEvalDecisionRequiresSavedReplayWhenScenariosExist(t *testing.T) {
 	decision := parseAutoPromoteEvalDecision("PROMOTE: yes\nREPLAY: pass\nSAVED_REPLAY: pass\nFALSE_POSITIVES: 0\nFALSE_NEGATIVES: 0\nRATIONALE: clean")
 	decision.SavedReplayRequired = true
@@ -1999,72 +1764,6 @@ func TestMergeSkillCandidatesPrefersFreshHigherSignal(t *testing.T) {
 	}
 }
 
-func TestAnalyzeRecentSessionsProcessesDeferredQueueWithoutStore(t *testing.T) {
-	dir := t.TempDir()
-	homeDir := filepath.Join(dir, "home")
-	projDir := filepath.Join(dir, "project")
-	if err := os.MkdirAll(filepath.Join(homeDir, ".ggcode"), 0o755); err != nil {
-		t.Fatalf("MkdirAll(home) error = %v", err)
-	}
-	if err := os.MkdirAll(filepath.Join(projDir, ".ggcode"), 0o755); err != nil {
-		t.Fatalf("MkdirAll(project) error = %v", err)
-	}
-	cfg := config.DefaultKnightConfig()
-	cfg.Enabled = true
-	k := New(cfg, homeDir, projDir, nil)
-	if err := k.queue.EnsureDir(); err != nil {
-		t.Fatalf("queue.EnsureDir() error = %v", err)
-	}
-	for i := 0; i < 4; i++ {
-		if err := k.queue.Upsert(SkillCandidate{
-			Name:          fmt.Sprintf("build-flow-%d", i),
-			Scope:         "project",
-			Description:   "Build flow",
-			Score:         4.0 - float64(i)*0.1,
-			EvidenceCount: 3,
-			Reason:        "deferred",
-		}); err != nil {
-			t.Fatalf("queue.Upsert(%d) error = %v", i, err)
-		}
-	}
-	generated := 0
-	k.SetFactory(func(systemPrompt string, maxTurns int, onUsage func(provider.TokenUsage)) (AgentRunner, error) {
-		generated++
-		return stubKnightRunner{output: fmt.Sprintf(`---
-name: generated-skill-%d
-description: "Generated skill"
-scope: project
-created_by: knight
----
-# Generated Skill
-
-## When to Use
-Use it.
-
-## Steps
-1. Do the thing
-`, generated)}, nil
-	})
-
-	if err := k.analyzeRecentSessions(context.Background()); err != nil {
-		t.Fatalf("analyzeRecentSessions() error = %v", err)
-	}
-	staging, err := k.index.StagingSkills()
-	if err != nil {
-		t.Fatalf("StagingSkills() error = %v", err)
-	}
-	if len(staging) != knightMaxGeneratedSkills {
-		t.Fatalf("expected %d staged skills, got %d", knightMaxGeneratedSkills, len(staging))
-	}
-	remaining, err := k.queue.List()
-	if err != nil {
-		t.Fatalf("queue.List() error = %v", err)
-	}
-	if len(remaining) != 1 {
-		t.Fatalf("expected 1 deferred candidate to remain queued, got %+v", remaining)
-	}
-}
-
 func TestFuncSink(t *testing.T) {
 	var startName, completeName, completeReport string
 	var completeDuration time.Duration
@@ -2269,6 +1968,211 @@ func TestEmitReport_QuietHours_SkipsSink(t *testing.T) {
 	}
 }
 
+func TestDeleteSkillRemovesDirectory(t *testing.T) {
+	home := t.TempDir()
+
+	skillsDir := filepath.Join(home, ".ggcode", "skills")
+	skillDir := filepath.Join(skillsDir, "test-skill")
+	if err := os.MkdirAll(skillDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	skillPath := filepath.Join(skillDir, "SKILL.md")
+	content := "---\nname: test-skill\ndescription: test\nscope: global\n---\n# test\n"
+	if err := os.WriteFile(skillPath, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	k := &Knight{
+		homeDir: home,
+		projDir: home,
+		index:   NewSkillIndex(home, home),
+	}
+
+	if err := k.DeleteSkill("global:test-skill"); err != nil {
+		t.Fatalf("DeleteSkill failed: %v", err)
+	}
+
+	if _, err := os.Stat(skillPath); !os.IsNotExist(err) {
+		t.Error("skill file should be deleted")
+	}
+
+	if _, err := os.Stat(skillDir); !os.IsNotExist(err) {
+		t.Errorf("skill directory %s should be deleted", skillDir)
+	}
+}
+
+func TestBudgetRecordAndCheck(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "knight-budget-*")
+	defer os.RemoveAll(dir)
+
+	b := NewBudget(dir, defaultKnightConfig())
+	b.EnsureDir()
+
+	if !b.CanSpend() {
+		t.Fatal("expected to be able to spend initially")
+	}
+
+	if err := b.Record("test-task", 100, 200); err != nil {
+		t.Fatalf("Record failed: %v", err)
+	}
+
+	if used := b.Used(); used != 300 {
+		t.Fatalf("expected used=300, got %d", used)
+	}
+
+	if rem := b.Remaining(); rem != 50_000_000-300 {
+		t.Fatalf("expected remaining=%d, got %d", 50_000_000-300, rem)
+	}
+}
+
+func TestBudgetExhaustion(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "knight-budget-*")
+	defer os.RemoveAll(dir)
+
+	cfg := defaultKnightConfig()
+	cfg.DailyTokenBudget = 1000
+	b := NewBudget(dir, cfg)
+	b.EnsureDir()
+
+	b.Record("task1", 500, 400)
+
+	if !b.CanSpend() {
+		t.Fatal("should still be able to spend (100 remaining)")
+	}
+
+	b.Record("task2", 100, 100)
+
+	if b.Remaining() >= 0 {
+
+	}
+}
+
+func TestKnightStartInitializesIdleTimer(t *testing.T) {
+	dir := t.TempDir()
+	cfg := defaultKnightConfig()
+	cfg.Enabled = true
+	k := New(cfg, dir, dir, nil)
+	if err := k.Start(t.Context()); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	defer k.Stop()
+
+	if k.lastIdle.IsZero() {
+		t.Fatal("expected lastIdle to be initialized on start")
+	}
+	if k.isIdle(time.Now()) {
+		t.Fatal("expected freshly started Knight to wait for idle delay")
+	}
+}
+
+func TestTickRetriesNightlyMaintenanceAfterFailureBackoff(t *testing.T) {
+	dir := t.TempDir()
+	cfg := defaultKnightConfig()
+	cfg.Enabled = true
+	cfg.Capabilities = []string{"regression_testing"}
+	k := New(cfg, dir, dir, nil)
+	k.SetEmitter(&stubKnightEmitter{})
+
+	first := time.Date(2026, 4, 20, 2, 0, 0, 0, time.UTC)
+	k.tick(context.Background(), first)
+	if !k.lastMaintenance.IsZero() {
+		t.Fatal("expected failed maintenance to avoid recording success time")
+	}
+	if !k.lastMaintenanceAttempt.Equal(first) {
+		t.Fatalf("expected first maintenance attempt at %v, got %v", first, k.lastMaintenanceAttempt)
+	}
+
+	k.tick(context.Background(), first.Add(10*time.Minute))
+	if !k.lastMaintenanceAttempt.Equal(first) {
+		t.Fatal("expected retry backoff to suppress another maintenance attempt")
+	}
+
+	retry := first.Add(20 * time.Minute)
+	k.tick(context.Background(), retry)
+	if !k.lastMaintenanceAttempt.Equal(retry) {
+		t.Fatalf("expected maintenance retry at %v, got %v", retry, k.lastMaintenanceAttempt)
+	}
+}
+
+func TestBudgetPersistence(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "knight-budget-*")
+	defer os.RemoveAll(dir)
+
+	b1 := NewBudget(dir, defaultKnightConfig())
+	b1.EnsureDir()
+
+	b1.Record("test", 100, 200)
+
+	b2 := NewBudget(dir, defaultKnightConfig())
+
+	if used := b2.Used(); used != 300 {
+		t.Fatalf("expected persisted used=300, got %d", used)
+	}
+}
+
+func TestNormalizeActiveSkillLayoutMigratesKnightLooseMarkdown(t *testing.T) {
+	dir := t.TempDir()
+	homeDir := filepath.Join(dir, "home")
+	projDir := filepath.Join(dir, "project")
+	skillsDir := filepath.Join(projDir, ".ggcode", "skills")
+	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	loosePath := filepath.Join(skillsDir, "build-flow.md")
+	looseContent := `---
+name: "build-flow"
+description: "Build flow"
+scope: "project"
+created_by: "knight"
+---
+
+# Build Flow
+
+## Steps
+1. Run make verify-ci.`
+	if err := os.WriteFile(loosePath, []byte(looseContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	userLoosePath := filepath.Join(skillsDir, "user-note.md")
+	if err := os.WriteFile(userLoosePath, []byte(`---
+name: "user-note"
+description: "User note"
+scope: "project"
+created_by: "user"
+---
+
+# User Note`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	k := New(defaultKnightConfig(), homeDir, projDir, nil)
+	migrated, err := k.normalizeActiveSkillLayout()
+	if err != nil {
+		t.Fatalf("normalizeActiveSkillLayout: %v", err)
+	}
+	if migrated != 1 {
+		t.Fatalf("migrated = %d, want 1", migrated)
+	}
+	standardPath := filepath.Join(skillsDir, "build-flow", "SKILL.md")
+	if _, err := os.Stat(standardPath); err != nil {
+		t.Fatalf("standard skill missing: %v", err)
+	}
+	if _, err := os.Stat(loosePath); !os.IsNotExist(err) {
+		t.Fatalf("loose knight skill should be removed, stat err=%v", err)
+	}
+	if _, err := os.Stat(userLoosePath); err != nil {
+		t.Fatalf("user-authored loose markdown should be left untouched: %v", err)
+	}
+
+	cmds := commands.NewLoader(projDir).Load()
+	if _, ok := cmds["build-flow"]; !ok {
+		t.Fatal("migrated standard skill should be loadable by ggcode loader")
+	}
+	if _, ok := cmds["user-note"]; ok {
+		t.Fatal("loose user markdown should not be loadable by ggcode loader")
+	}
+}
+
 func TestAnalyzeRecentDedupAcrossCalls(t *testing.T) {
 	dir, _ := os.MkdirTemp("", "knight-dedup-*")
 	defer os.RemoveAll(dir)
@@ -2297,7 +2201,7 @@ func TestAnalyzeRecentDedupAcrossCalls(t *testing.T) {
 		Content: []provider.ContentBlock{{Type: "text", Text: "OK"}},
 	})
 
-	k := New(config.DefaultKnightConfig(), homeDir, projDir, store)
+	k := New(defaultKnightConfig(), homeDir, projDir, store)
 
 	r1, err := NewSessionAnalyzer(k).AnalyzeRecent(context.Background())
 	if err != nil {
@@ -2334,35 +2238,58 @@ func TestAnalyzeRecentDedupAcrossCalls(t *testing.T) {
 	}
 }
 
-func TestDeleteSkillRemovesDirectory(t *testing.T) {
-	home := t.TempDir()
+func TestAnalyzeRecentAggregatesAcrossSessions(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "knight-aggregate-*")
+	defer os.RemoveAll(dir)
 
-	skillsDir := filepath.Join(home, ".ggcode", "skills")
-	skillDir := filepath.Join(skillsDir, "test-skill")
-	if err := os.MkdirAll(skillDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	skillPath := filepath.Join(skillDir, "SKILL.md")
-	content := "---\nname: test-skill\ndescription: test\nscope: global\n---\n# test\n"
-	if err := os.WriteFile(skillPath, []byte(content), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	k := &Knight{
-		homeDir: home,
-		projDir: home,
-		index:   NewSkillIndex(home, home),
+	homeDir := filepath.Join(dir, "home")
+	projDir := filepath.Join(dir, "project")
+	storeDir := filepath.Join(homeDir, ".ggcode", "sessions")
+	os.MkdirAll(storeDir, 0755)
+	store, err := session.NewJSONLStore(storeDir)
+	if err != nil {
+		t.Fatalf("NewJSONLStore: %v", err)
 	}
 
-	if err := k.DeleteSkill("global:test-skill"); err != nil {
-		t.Fatalf("DeleteSkill failed: %v", err)
+	for i := 0; i < 2; i++ {
+		ses := session.NewSession("zai", "test", "test-model")
+
+		store.AppendMessage(ses, provider.Message{
+			Role: "user",
+			Content: []provider.ContentBlock{
+				{Type: "text", Text: "build the project"},
+			},
+		})
+		store.AppendMessage(ses, provider.Message{
+			Role: "assistant",
+			Content: []provider.ContentBlock{
+				{Type: "text", Text: "I will create a debug binary"},
+				{Type: "tool_use", ToolName: "run_command", ToolID: "build"},
+			},
+		})
+		store.AppendMessage(ses, provider.Message{
+			Role: "user",
+			Content: []provider.ContentBlock{
+				{Type: "text", Text: "你需要编译的是正式的 ggcode 二进制而不是什么 debug 二进制，用 make build"},
+			},
+		})
+		store.AppendMessage(ses, provider.Message{
+			Role: "assistant",
+			Content: []provider.ContentBlock{
+				{Type: "text", Text: "Understood, using make build"},
+			},
+		})
 	}
 
-	if _, err := os.Stat(skillPath); !os.IsNotExist(err) {
-		t.Error("skill file should be deleted")
+	k := New(defaultKnightConfig(), homeDir, projDir, store)
+	result, err := NewSessionAnalyzer(k).AnalyzeRecent(context.Background())
+	if err != nil {
+		t.Fatalf("AnalyzeRecent: %v", err)
 	}
-
-	if _, err := os.Stat(skillDir); !os.IsNotExist(err) {
-		t.Errorf("skill directory %s should be deleted", skillDir)
+	if len(result.SkillCandidates) == 0 {
+		t.Fatal("expected aggregated candidates")
+	}
+	if result.SkillCandidates[0].EvidenceCount < 2 {
+		t.Fatalf("expected top candidate to converge across sessions, got %+v", result.SkillCandidates[0])
 	}
 }

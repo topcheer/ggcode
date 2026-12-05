@@ -187,15 +187,6 @@ func inlineQuotedContext(text string, start, end int) bool {
 	return false
 }
 
-func extractRefusals(text string) []string {
-	out := extractRefusalCandidates(text)
-	excerpts := make([]string, 0, len(out))
-	for _, c := range out {
-		excerpts = append(excerpts, c.Excerpt)
-	}
-	return excerpts
-}
-
 type refusalCandidate struct {
 	Excerpt   string
 	Discussed bool

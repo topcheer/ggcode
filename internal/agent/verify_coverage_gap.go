@@ -259,14 +259,6 @@ func coverageExtractCommand(args string) string {
 	return ""
 }
 
-func coverageExtractVerifyScope(cmd string) string {
-	scopes := coverageExtractVerifyScopes(cmd)
-	if len(scopes) == 0 {
-		return ""
-	}
-	return scopes[0]
-}
-
 func coverageExtractVerifyScopes(cmd string) []string {
 	lc := strings.ToLower(cmd)
 

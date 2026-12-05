@@ -81,9 +81,3 @@ func LoadWorkspaceMap(sessionsDir string) map[string]string {
 	wsCacheMu.Unlock()
 	return m
 }
-
-// WorkspaceOf returns the recorded workspace for a session id, or "" when
-// the sessions index does not attribute it (pre-workspace-era sessions).
-func WorkspaceOf(sessionsDir, sessionID string) string {
-	return LoadWorkspaceMap(sessionsDir)[sessionID]
-}

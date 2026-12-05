@@ -47,6 +47,7 @@ type idbLocator struct {
 	mu     sync.Mutex
 	path   string
 	reason string
+
 	// done marks a definitive outcome (client found, or installer finished
 	// without producing one) so a failure is not retried on every action.
 	done bool
@@ -102,10 +103,6 @@ func (l *idbLocator) companionCandidates() []string {
 	return []string{"/opt/homebrew/bin/idb_companion", "/usr/local/bin/idb_companion"}
 }
 
-func (l *idbLocator) brewCandidates() []string {
-	return []string{"/opt/homebrew/bin/brew", "/usr/local/bin/brew"}
-}
-
 func (l *idbLocator) find(name string, extra []string) string {
 	if l.lookPath != nil {
 		if p, err := l.lookPath(name); err == nil && p != "" {
@@ -123,13 +120,7 @@ func (l *idbLocator) find(name string, extra []string) string {
 	return ""
 }
 
-func (l *idbLocator) findClient() string    { return l.find("idb", l.idbClientCandidates()) }
-func (l *idbLocator) findCompanion() string { return l.find("idb_companion", l.companionCandidates()) }
-func (l *idbLocator) findBrew() string      { return l.find("brew", l.brewCandidates()) }
-func (l *idbLocator) idbOnPath() bool {
-	p, err := l.lookPath("idb")
-	return err == nil && p != ""
-}
+func (l *idbLocator) findClient() string { return l.find("idb", l.idbClientCandidates()) }
 
 // resolve returns the idb client path ("" when unavailable) and the reason.
 func (l *idbLocator) resolve(ctx context.Context) (string, string) {
@@ -368,7 +359,7 @@ type focusedIDBField struct {
 func idbFocusedField(out string) *focusedIDBField {
 	var items []idbElement
 	if err := json.Unmarshal([]byte(out), &items); err != nil {
-		return nil
+		return nil // on PATH: the client finds it by name
 	}
 	for _, it := range items {
 		editing := false
@@ -509,6 +500,7 @@ func (b *iosBackend) idbTypeText(ctx context.Context, idbPath, device, text stri
 			return "pasteboard, Paste callout confirmed", nil
 		}
 	} else {
+
 		// Populated field: a long press may select a word; try Cmd+V first and
 		// only fall back to the edit menu when no callout shows up.
 		if _, stderr, err := b.idb(ctx, idbPath, device, 15*time.Second, "ui", "key", strconv.Itoa(idbKeyCodeV), "--command"); err != nil {
@@ -656,7 +648,7 @@ func (b *iosBackend) idbPrefix(locator *idbLocator) []string {
 		return nil
 	}
 	if _, err := locator.lookPath("idb_companion"); err == nil {
-		return nil // on PATH: the client finds it by name
+		return nil
 	}
 	for _, c := range locator.companionCandidates() {
 		if locator.stat(c) {
@@ -723,6 +715,7 @@ func (b *iosBackend) idb(ctx context.Context, idbPath, device string, timeout ti
 	if !idbConnectError(stderr + " " + err.Error()) {
 		return out, stderr, fmt.Errorf("%v %s", err, strings.TrimSpace(stderr))
 	}
+
 	// Reconnect once and retry.
 	b.markIDBDisconnected(device)
 	if cerr := b.connectIDB(ctx, locator, idbPath, device); cerr != nil {

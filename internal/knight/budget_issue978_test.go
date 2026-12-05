@@ -1,13 +1,10 @@
 package knight
 
 import (
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
-	"github.com/topcheer/ggcode/internal/debug"
 )
 
 func TestBucketBudgetIsolationUnderDefaultConfig(t *testing.T) {
@@ -67,45 +64,5 @@ func TestKnightConstructionBudgetParity(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestCandidateQueueRemoveSanitizesNameAndSignalsMiss(t *testing.T) {
-	debug.EnableForTest(t, "knight")
-	queue := NewCandidateQueue(filepath.Join(t.TempDir(), "queue.json"))
-	if err := queue.EnsureDir(); err != nil {
-		t.Fatalf("EnsureDir() error = %v", err)
-	}
-
-	stored := SkillCandidate{Name: "Build_Flow", Scope: "project", Score: 4.2, EvidenceCount: 3}
-	if err := queue.Upsert(stored); err != nil {
-		t.Fatalf("Upsert() error = %v", err)
-	}
-
-	raw := SkillCandidate{Name: "Build_Flow", Scope: "project"}
-	if err := queue.Remove(raw); err != nil {
-		t.Fatalf("Remove(raw name) error = %v", err)
-	}
-	items, err := queue.List()
-	if err != nil {
-		t.Fatalf("List() error = %v", err)
-	}
-	if len(items) != 0 {
-		t.Fatalf("expected sanitized Remove to delete the stored candidate, got %+v", items)
-	}
-
-	missing := SkillCandidate{Name: "never-queued-candidate", Scope: "project"}
-	if err := queue.Remove(missing); err != nil {
-		t.Fatalf("Remove(missing) error = %v", err)
-	}
-	found := false
-	for _, entry := range debug.RingHistory(200, "knight") {
-		if strings.Contains(entry.Message, "no entry matched") && strings.Contains(entry.Message, "never-queued-candidate") {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected debug log for Remove miss on never-queued-candidate")
 	}
 }

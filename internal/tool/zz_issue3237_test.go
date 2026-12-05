@@ -29,16 +29,6 @@ func TestIssue3237_NudgeDoesNotPolluteExtraction(t *testing.T) {
 	}
 }
 
-func TestIssue3237_AcceptanceExtractionSeesOriginalCriteria(t *testing.T) {
-	clean := "## Task\nfix the bug\n\n## Acceptance Criteria\n- all unit tests pass\n- go vet is clean"
-	stored := clean + readBackNudge(clean)
-
-	got := extractAcceptanceCriteria(stored)
-	if len(got) != 2 {
-		t.Fatalf("extracted %d criteria from a nudged task, want 2 (nudge swallowed as criteria): %v", len(got), got)
-	}
-}
-
 func TestIssue3237_StripReadBackNudge(t *testing.T) {
 	clean := "## Task\nbody\n\n## Acceptance Criteria\n- tests pass"
 	stored := clean + readBackNudge(clean)
@@ -47,5 +37,15 @@ func TestIssue3237_StripReadBackNudge(t *testing.T) {
 	}
 	if s := stripReadBackNudge(clean); s != clean {
 		t.Fatalf("strip must be a no-op on a clean task")
+	}
+}
+
+func TestIssue3237_AcceptanceExtractionSeesOriginalCriteria(t *testing.T) {
+	clean := "## Task\nfix the bug\n\n## Acceptance Criteria\n- all unit tests pass\n- go vet is clean"
+	stored := clean + readBackNudge(clean)
+
+	got := extractAcceptanceCriteria(stored)
+	if len(got) != 2 {
+		t.Fatalf("extracted %d criteria from a nudged task, want 2 (nudge swallowed as criteria): %v", len(got), got)
 	}
 }

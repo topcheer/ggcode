@@ -108,55 +108,6 @@ func TestCronCreateTool_EmptyPrompt(t *testing.T) {
 	}
 }
 
-func TestCronCreateTool_DefaultRecurring(t *testing.T) {
-	s := cron.NewScheduler(nil, "")
-	defer s.Shutdown()
-	tool := CronCreateTool{Scheduler: s}
-
-	result, err := tool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-
-	jobs := s.List()
-	if len(jobs) != 1 {
-		t.Fatalf("expected 1 job, got %d", len(jobs))
-	}
-	if !jobs[0].Recurring {
-		t.Error("expected default recurring=true")
-	}
-}
-
-func TestCronDeleteTool_Execute(t *testing.T) {
-	s := cron.NewScheduler(nil, "")
-	defer s.Shutdown()
-	tool := CronDeleteTool{Scheduler: s}
-
-	createTool := CronCreateTool{Scheduler: s}
-	result, _ := createTool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test"}`))
-
-	var job struct{ ID string }
-	json.Unmarshal([]byte(strings.TrimSpace(result.Content)), &job)
-
-	delResult, err := tool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+job.ID+`"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if delResult.IsError {
-		t.Fatalf("unexpected error: %s", delResult.Content)
-	}
-	if !strings.Contains(delResult.Content, "deleted") {
-		t.Errorf("expected 'deleted' in result, got: %s", delResult.Content)
-	}
-
-	if len(s.List()) != 0 {
-		t.Error("job should be deleted")
-	}
-}
-
 func TestCronDeleteTool_NotFound(t *testing.T) {
 	s := cron.NewScheduler(nil, "")
 	defer s.Shutdown()
@@ -227,37 +178,6 @@ func TestCronListTool_NilScheduler(t *testing.T) {
 	}
 	if !result.IsError {
 		t.Error("expected error for nil scheduler")
-	}
-}
-
-func TestCronCreateTool_ExecuteFiresOneShot(t *testing.T) {
-	var fired []string
-	s := cron.NewScheduler(func(prompt string, _ bool) { fired = append(fired, prompt) }, "")
-	defer s.Shutdown()
-	tool := CronCreateTool{Scheduler: s}
-
-	result, err := tool.Execute(context.Background(), json.RawMessage(`{
-		"cron": "*/5 * * * *",
-		"prompt": "hello from cron",
-		"recurring": true
-	}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-
-	jobs := s.List()
-	if len(jobs) != 1 {
-		t.Errorf("expected 1 job, got %d", len(jobs))
-	}
-	if !jobs[0].Recurring {
-		t.Error("expected recurring=true")
-	}
-
-	if jobs[0].NextFire.IsZero() {
-		t.Error("expected NextFire to be set")
 	}
 }
 
@@ -353,62 +273,11 @@ func TestCronUpdateTool_NoFieldsProvided(t *testing.T) {
 	}
 }
 
-func TestCronUpdateTool_InvalidCronExpr(t *testing.T) {
-	s := cron.NewScheduler(nil, "")
-	defer s.Shutdown()
-
-	createTool := CronCreateTool{Scheduler: s}
-	createTool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test"}`))
-	jobID := firstJobID(t, s)
-
-	updateTool := CronUpdateTool{Scheduler: s}
-	result, _ := updateTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`","cron":"invalid expr"}`))
-	if !result.IsError {
-		t.Error("expected error for invalid cron expression")
-	}
-
-	got, _ := s.Get(jobID)
-	if got.CronExpr != "*/5 * * * *" {
-		t.Errorf("cron expression should be unchanged after failed update, got %q", got.CronExpr)
-	}
-}
-
 func TestCronUpdateTool_NilScheduler(t *testing.T) {
 	tool := CronUpdateTool{}
 	result, _ := tool.Execute(context.Background(), json.RawMessage(`{"jobId":"cron-1","prompt":"test"}`))
 	if !result.IsError {
 		t.Error("expected error for nil scheduler")
-	}
-}
-
-func TestCronPauseResumeTool(t *testing.T) {
-	s := cron.NewScheduler(nil, "")
-	defer s.Shutdown()
-
-	createTool := CronCreateTool{Scheduler: s}
-	createTool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test","recurring":true}`))
-	jobID := firstJobID(t, s)
-
-	pauseTool := CronPauseTool{Scheduler: s}
-	result, _ := pauseTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
-	if result.IsError {
-		t.Fatalf("pause failed: %s", result.Content)
-	}
-
-	got, _ := s.Get(jobID)
-	if !got.Paused {
-		t.Error("expected Paused=true after pause")
-	}
-
-	resumeTool := CronResumeTool{Scheduler: s}
-	result, _ = resumeTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
-	if result.IsError {
-		t.Fatalf("resume failed: %s", result.Content)
-	}
-
-	got, _ = s.Get(jobID)
-	if got.Paused {
-		t.Error("expected Paused=false after resume")
 	}
 }
 
@@ -450,29 +319,6 @@ func TestCronResumeTool_NilScheduler(t *testing.T) {
 	}
 }
 
-func TestCronPauseResume_Idempotent(t *testing.T) {
-	s := cron.NewScheduler(nil, "")
-	defer s.Shutdown()
-
-	createTool := CronCreateTool{Scheduler: s}
-	createTool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test","recurring":true}`))
-	jobID := firstJobID(t, s)
-
-	pauseTool := CronPauseTool{Scheduler: s}
-	pauseTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
-	result, _ := pauseTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
-	if result.IsError {
-		t.Error("double pause should not error")
-	}
-
-	resumeTool := CronResumeTool{Scheduler: s}
-	resumeTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
-	result, _ = resumeTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
-	if result.IsError {
-		t.Error("double resume should not error")
-	}
-}
-
 func TestCronGetTool_ShowsFullPrompt(t *testing.T) {
 	s := cron.NewScheduler(nil, "")
 	defer s.Shutdown()
@@ -499,24 +345,6 @@ func TestCronGetTool_ShowsFullPrompt(t *testing.T) {
 	}
 }
 
-func TestCronGetTool_ShowsPausedState(t *testing.T) {
-	s := cron.NewScheduler(nil, "")
-	defer s.Shutdown()
-
-	createTool := CronCreateTool{Scheduler: s}
-	createTool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test","recurring":true}`))
-	jobID := firstJobID(t, s)
-
-	pauseTool := CronPauseTool{Scheduler: s}
-	pauseTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
-
-	getTool := CronGetTool{Scheduler: s}
-	result, _ := getTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
-	if !strings.Contains(result.Content, "paused") {
-		t.Errorf("result should show 'paused' state, got: %s", result.Content)
-	}
-}
-
 func TestCronGetTool_NotFound(t *testing.T) {
 	s := cron.NewScheduler(nil, "")
 	defer s.Shutdown()
@@ -536,15 +364,6 @@ func TestCronGetTool_NilScheduler(t *testing.T) {
 	}
 }
 
-func firstJobID(t *testing.T, s *cron.Scheduler) string {
-	t.Helper()
-	jobs := s.List()
-	if len(jobs) == 0 {
-		t.Fatal("no jobs created")
-	}
-	return jobs[0].ID
-}
-
 // #5356: the tool-layer far guard and the scheduler-layer horizon guard
 // cooperate - far=false is rejected with the educational message, far=true
 // routes through CreateAcknowledgedFar (no double rejection) and surfaces
@@ -552,6 +371,7 @@ func firstJobID(t *testing.T, s *cron.Scheduler) string {
 func TestCronCreateTool_FarHorizonAckDualLayer(t *testing.T) {
 	s := cron.NewScheduler(nil, "")
 	tool := CronCreateTool{Scheduler: s}
+
 	// Day-of-month wildcard: the #5594 past-date gate scopes single
 	// specified dates; these fixtures exercise the far horizon layers, so
 	// the month-explicit/wildcard-day form keeps the ~5-month distance
@@ -591,9 +411,11 @@ func TestCronCreateTool_FarParamContract(t *testing.T) {
 	}
 	s := cron.NewScheduler(nil, "")
 	tool := CronCreateTool{Scheduler: s}
+
 	// Wildcard day per #5594 scoping (see FarHorizonAckDualLayer note).
 	target := time.Now().AddDate(0, 5, 0)
 	expr := fmt.Sprintf("0 9 * %d *", int(target.Month()))
+
 	// legacy alias payload alone must pass both layers
 	in := fmt.Sprintf(`{"cron":%q,"prompt":"r","one_shot":true,"far_horizon_ack":true,"description":"t"}`, expr)
 	res, err := tool.Execute(context.Background(), json.RawMessage(in))
@@ -602,5 +424,186 @@ func TestCronCreateTool_FarParamContract(t *testing.T) {
 	}
 	if res.IsError {
 		t.Fatalf("legacy far_horizon_ack payload must acknowledge, got: %v", res.Content)
+	}
+}
+
+func TestCronPauseResumeTool(t *testing.T) {
+	s := cron.NewScheduler(nil, "")
+	defer s.Shutdown()
+
+	createTool := CronCreateTool{Scheduler: s}
+	createTool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test","recurring":true}`))
+	jobID := firstJobID(t, s)
+
+	pauseTool := CronPauseTool{Scheduler: s}
+	result, _ := pauseTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
+	if result.IsError {
+		t.Fatalf("pause failed: %s", result.Content)
+	}
+
+	got, _ := s.Get(jobID)
+	if !got.Paused {
+		t.Error("expected Paused=true after pause")
+	}
+
+	resumeTool := CronResumeTool{Scheduler: s}
+	result, _ = resumeTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
+	if result.IsError {
+		t.Fatalf("resume failed: %s", result.Content)
+	}
+
+	got, _ = s.Get(jobID)
+	if got.Paused {
+		t.Error("expected Paused=false after resume")
+	}
+}
+
+func TestCronPauseResume_Idempotent(t *testing.T) {
+	s := cron.NewScheduler(nil, "")
+	defer s.Shutdown()
+
+	createTool := CronCreateTool{Scheduler: s}
+	createTool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test","recurring":true}`))
+	jobID := firstJobID(t, s)
+
+	pauseTool := CronPauseTool{Scheduler: s}
+	pauseTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
+	result, _ := pauseTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
+	if result.IsError {
+		t.Error("double pause should not error")
+	}
+
+	resumeTool := CronResumeTool{Scheduler: s}
+	resumeTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
+	result, _ = resumeTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
+	if result.IsError {
+		t.Error("double resume should not error")
+	}
+}
+
+func TestCronGetTool_ShowsPausedState(t *testing.T) {
+	s := cron.NewScheduler(nil, "")
+	defer s.Shutdown()
+
+	createTool := CronCreateTool{Scheduler: s}
+	createTool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test","recurring":true}`))
+	jobID := firstJobID(t, s)
+
+	pauseTool := CronPauseTool{Scheduler: s}
+	pauseTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
+
+	getTool := CronGetTool{Scheduler: s}
+	result, _ := getTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`"}`))
+	if !strings.Contains(result.Content, "paused") {
+		t.Errorf("result should show 'paused' state, got: %s", result.Content)
+	}
+}
+
+func firstJobID(t *testing.T, s *cron.Scheduler) string {
+	t.Helper()
+	jobs := s.List()
+	if len(jobs) == 0 {
+		t.Fatal("no jobs created")
+	}
+	return jobs[0].ID
+}
+
+func TestCronUpdateTool_InvalidCronExpr(t *testing.T) {
+	s := cron.NewScheduler(nil, "")
+	defer s.Shutdown()
+
+	createTool := CronCreateTool{Scheduler: s}
+	createTool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test"}`))
+	jobID := firstJobID(t, s)
+
+	updateTool := CronUpdateTool{Scheduler: s}
+	result, _ := updateTool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+jobID+`","cron":"invalid expr"}`))
+	if !result.IsError {
+		t.Error("expected error for invalid cron expression")
+	}
+
+	got, _ := s.Get(jobID)
+	if got.CronExpr != "*/5 * * * *" {
+		t.Errorf("cron expression should be unchanged after failed update, got %q", got.CronExpr)
+	}
+}
+
+func TestCronCreateTool_DefaultRecurring(t *testing.T) {
+	s := cron.NewScheduler(nil, "")
+	defer s.Shutdown()
+	tool := CronCreateTool{Scheduler: s}
+
+	result, err := tool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+
+	jobs := s.List()
+	if len(jobs) != 1 {
+		t.Fatalf("expected 1 job, got %d", len(jobs))
+	}
+	if !jobs[0].Recurring {
+		t.Error("expected default recurring=true")
+	}
+}
+
+func TestCronDeleteTool_Execute(t *testing.T) {
+	s := cron.NewScheduler(nil, "")
+	defer s.Shutdown()
+	tool := CronDeleteTool{Scheduler: s}
+
+	createTool := CronCreateTool{Scheduler: s}
+	result, _ := createTool.Execute(context.Background(), json.RawMessage(`{"cron":"*/5 * * * *","prompt":"test"}`))
+
+	var job struct{ ID string }
+	json.Unmarshal([]byte(strings.TrimSpace(result.Content)), &job)
+
+	delResult, err := tool.Execute(context.Background(), json.RawMessage(`{"jobId":"`+job.ID+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delResult.IsError {
+		t.Fatalf("unexpected error: %s", delResult.Content)
+	}
+	if !strings.Contains(delResult.Content, "deleted") {
+		t.Errorf("expected 'deleted' in result, got: %s", delResult.Content)
+	}
+
+	if len(s.List()) != 0 {
+		t.Error("job should be deleted")
+	}
+}
+
+func TestCronCreateTool_ExecuteFiresOneShot(t *testing.T) {
+	var fired []string
+	s := cron.NewScheduler(func(prompt string, _ bool) { fired = append(fired, prompt) }, "")
+	defer s.Shutdown()
+	tool := CronCreateTool{Scheduler: s}
+
+	result, err := tool.Execute(context.Background(), json.RawMessage(`{
+		"cron": "*/5 * * * *",
+		"prompt": "hello from cron",
+		"recurring": true
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+
+	jobs := s.List()
+	if len(jobs) != 1 {
+		t.Errorf("expected 1 job, got %d", len(jobs))
+	}
+	if !jobs[0].Recurring {
+		t.Error("expected recurring=true")
+	}
+
+	if jobs[0].NextFire.IsZero() {
+		t.Error("expected NextFire to be set")
 	}
 }

@@ -281,16 +281,6 @@ func (a *Agent) routeWeaknessSignals() {
 	routeMatureSignalsLocked(wd, store)
 }
 
-func routeMatureSignals(workingDir string, store weaknessSignalStore) {
-	unlock, lockErr := util.FileLock(filepath.Join(workingDir, ".ggcode", weaknessStoreFile) + ".lock")
-	if lockErr != nil {
-		debug.Log("weakness", "store lock unavailable, proceeding unlocked: %v", lockErr)
-	} else {
-		defer unlock()
-	}
-	routeMatureSignalsLocked(workingDir, store)
-}
-
 func weaknessDecayFactor(lastTS, now time.Time) float64 {
 	if lastTS.IsZero() || !lastTS.Before(now) {
 		return 1

@@ -28,25 +28,6 @@ const (
 	toolNameToken = `"tool_name":"`
 )
 
-func ExtractToolSequence(body string) []string {
-	var seq []string
-	for {
-		i := strings.Index(body, toolNameToken)
-		if i < 0 {
-			return seq
-		}
-		rest := body[i+len(toolNameToken):]
-		end := strings.IndexByte(rest, '"')
-		if end < 0 {
-			return seq
-		}
-		if name := rest[:end]; name != "" {
-			seq = append(seq, name)
-		}
-		body = rest[end:]
-	}
-}
-
 // appendToolNamesFromLine is the per-line form of ExtractToolSequence
 // (#3699): it pulls every `"tool_name":"..."` value out of ONE JSONL line
 // so AnalyzeToolFlows can stream sessions file-by-file without ever holding

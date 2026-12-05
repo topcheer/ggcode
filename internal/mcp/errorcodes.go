@@ -33,10 +33,6 @@ func isUnsupportedProtocolVersionCode(code int) bool {
 		code == legacyErrCodeUnsupportedProtocolVersion
 }
 
-func isResourceNotFoundCode(code int) bool {
-	return code == legacyErrCodeResourceNotFound || code == ErrCodeInvalidParams
-}
-
 func specErrorCodeHint(code int) (name, hint string) {
 	switch code {
 	case ErrCodeHeaderMismatch, legacyErrCodeHeaderMismatch:

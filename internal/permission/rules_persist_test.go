@@ -48,61 +48,6 @@ func TestRulesPersist_LoadMissing(t *testing.T) {
 	}
 }
 
-func TestRulesPersist_ApplyToPolicy(t *testing.T) {
-	data := &PermissionRulesFile{
-		ToolOverrides: map[string]string{
-			"run_command": "allow",
-			"edit_file":   "deny",
-		},
-		CommandAllowPatterns: []string{"git diff*"},
-		CommandDenyPatterns:  []string{"rm*"},
-	}
-
-	p := NewConfigPolicy(nil, nil)
-	data.ApplyToPolicy(p)
-
-	if d, _ := p.Check("run_command", json.RawMessage(`{"command":"git diff"}`)); d != Allow {
-		t.Errorf("expected run_command git diff to be allowed")
-	}
-	if d, _ := p.Check("edit_file", json.RawMessage(`{"file_path":"/tmp/x"}`)); d != Deny {
-		t.Errorf("expected edit_file to be denied")
-	}
-}
-
-func TestRulesPersist_SnapshotRoundTrip(t *testing.T) {
-	p := NewConfigPolicy(nil, []string{"/tmp"})
-	p.SetOverride("write_file", Allow)
-	p.AllowCommandPattern("go build*")
-
-	data := SnapshotRules(p, "/tmp")
-	if data == nil {
-		t.Fatal("expected non-nil snapshot")
-	}
-	if data.ToolOverrides["write_file"] != "allow" {
-		t.Errorf("expected write_file=allow, got %s", data.ToolOverrides["write_file"])
-	}
-
-	found := false
-	for _, pat := range data.CommandAllowPatterns {
-		if pat == "go build*" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Errorf("expected 'go build*' in allow patterns, got %v", data.CommandAllowPatterns)
-	}
-
-	p2 := NewConfigPolicy(nil, []string{"/tmp"})
-	data.ApplyToPolicy(p2)
-	if d, _ := p2.Check("write_file", json.RawMessage(`{"file_path":"/tmp/x","content":"y"}`)); d != Allow {
-		t.Errorf("expected write_file Allow after round-trip, got %s", d)
-	}
-	if d, _ := p2.Check("run_command", json.RawMessage(`{"command":"go build ./..."}`)); d != Allow {
-		t.Errorf("expected 'go build' allowed via command pattern, got %s", d)
-	}
-}
-
 func TestUserFriendlyPatterns(t *testing.T) {
 	tests := []struct {
 		regex string

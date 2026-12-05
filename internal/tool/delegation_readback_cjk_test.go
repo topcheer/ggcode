@@ -2,6 +2,27 @@ package tool
 
 import "testing"
 
+func TestContentWordSet_CJKBigramsWellFormed(t *testing.T) {
+	ws := contentWordSet("测试必须")
+	for _, bg := range []string{"测试", "试必", "必须"} {
+		if !ws[bg] {
+			t.Fatalf("missing bigram %q in %v", bg, ws)
+		}
+	}
+
+	ws = contentWordSet("跑 tests 跑")
+	if !ws["跑"] {
+		t.Fatal("single-char CJK run must register the lone character")
+	}
+	if !ws["test"] && !ws["tests"] {
+		t.Fatalf("latin token in mixed input lost: %v", ws)
+	}
+
+	if ws := contentWordSet("pass"); !ws["pass"] {
+		t.Fatal("latin-only regression")
+	}
+}
+
 func TestContentWordSet_CJKParaphraseNotMissing(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -46,26 +67,5 @@ func TestContentWordSet_CJKParaphraseNotMissing(t *testing.T) {
 				t.Fatalf("coverage = %v, want %v", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestContentWordSet_CJKBigramsWellFormed(t *testing.T) {
-	ws := contentWordSet("测试必须")
-	for _, bg := range []string{"测试", "试必", "必须"} {
-		if !ws[bg] {
-			t.Fatalf("missing bigram %q in %v", bg, ws)
-		}
-	}
-
-	ws = contentWordSet("跑 tests 跑")
-	if !ws["跑"] {
-		t.Fatal("single-char CJK run must register the lone character")
-	}
-	if !ws["test"] && !ws["tests"] {
-		t.Fatalf("latin token in mixed input lost: %v", ws)
-	}
-
-	if ws := contentWordSet("pass"); !ws["pass"] {
-		t.Fatal("latin-only regression")
 	}
 }

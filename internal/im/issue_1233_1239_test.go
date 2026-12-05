@@ -7,176 +7,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-func TestDisableAllSkipsForeignLiveAndMuted(t *testing.T) {
-	m, store := newManager967(t, true)
-	ws := m.session.Workspace
-	if err := store.Save(ChannelBinding{Workspace: ws, Adapter: "adp-ours", ChannelID: "c1", LastSessionID: "sess-A"}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if err := store.Save(ChannelBinding{Workspace: ws, Adapter: "adp-foreign", ChannelID: "c2", LastSessionID: "sess-B"}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if err := store.Save(ChannelBinding{Workspace: ws, Adapter: "adp-race", ChannelID: "c3", LastSessionID: "sess-B"}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	m.currentBindings["adp-ours"] = &ChannelBinding{Workspace: ws, Adapter: "adp-ours", ChannelID: "c1", LastSessionID: "sess-A"}
-
-	m.currentBindings["adp-foreign"] = &ChannelBinding{Workspace: ws, Adapter: "adp-foreign", ChannelID: "c2", LastSessionID: "sess-B", Muted: true}
-
-	m.currentBindings["adp-race"] = &ChannelBinding{Workspace: ws, Adapter: "adp-race", ChannelID: "c3", LastSessionID: "sess-B"}
-
-	n, err := m.DisableAll()
-	if err != nil || n != 1 {
-		t.Fatalf("DisableAll = %d, %v; want 1 (only our own binding), nil", n, err)
-	}
-	if _, ok := m.currentBindings["adp-ours"]; ok {
-		t.Fatal("own binding must be disabled")
-	}
-	for _, adp := range []string{"adp-foreign", "adp-race"} {
-		if _, ok := m.currentBindings[adp]; !ok {
-			t.Fatalf("%s must stay in currentBindings (foreign-live skip)", adp)
-		}
-		if m.IsBindingDisabled(adp) {
-			t.Fatalf("%s must not be disabled", adp)
-		}
-	}
-	bindings, _ := store.ListByWorkspace(normalizeWorkspace(ws))
-	for _, b := range bindings {
-		if b.Adapter == "adp-foreign" || b.Adapter == "adp-race" {
-			if b.LastSessionID != "sess-B" {
-				t.Fatalf("DisableAll must not clear foreign owner's claim for %s; got %q", b.Adapter, b.LastSessionID)
-			}
-		}
-	}
-}
-
-func TestDisableBindingRejectsForeignLiveOwner(t *testing.T) {
-	m, store := newManager967(t, true)
-	ws := m.session.Workspace
-	if err := store.Save(ChannelBinding{Workspace: ws, Adapter: "adp-x", ChannelID: "c1", LastSessionID: "sess-B"}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	m.currentBindings["adp-x"] = &ChannelBinding{Workspace: ws, Adapter: "adp-x", ChannelID: "c1", LastSessionID: "sess-B"}
-
-	err := m.DisableBinding("adp-x")
-	if err == nil || !strings.Contains(err.Error(), "another live session") {
-		t.Fatalf("DisableBinding must reject foreign-live owner, got: %v", err)
-	}
-	if _, ok := m.currentBindings["adp-x"]; !ok {
-		t.Fatal("rejected DisableBinding must leave the binding in currentBindings")
-	}
-	bindings, _ := store.ListByWorkspace(normalizeWorkspace(ws))
-	for _, b := range bindings {
-		if b.Adapter == "adp-x" && b.LastSessionID != "sess-B" {
-			t.Fatalf("rejected DisableBinding must not clear the persisted claim; got %q", b.LastSessionID)
-		}
-	}
-}
-
-func TestDisableAllEnableAllSyncInstanceChannels(t *testing.T) {
-	m, _ := newManager967(t, false)
-	ws := m.session.Workspace
-	m.currentBindings["adp-1"] = &ChannelBinding{Workspace: ws, Adapter: "adp-1", ChannelID: "c1", LastSessionID: "sess-A"}
-	m.syncInstanceActiveChannels()
-
-	hasActive := func() bool {
-		d := m.InstanceDetect()
-		if d == nil {
-			t.Fatal("instance detect is nil")
-		}
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return d.info.HasActiveChannels
-	}
-	if !hasActive() {
-		t.Fatal("precondition: snapshot should be true with an active binding")
-	}
-
-	if n, err := m.DisableAll(); err != nil || n != 1 {
-		t.Fatalf("DisableAll = %d, %v", n, err)
-	}
-	if hasActive() {
-		t.Fatal("#1234: DisableAll must sync HasActiveChannels=false (stale true wrongly gates other instances' im_send)")
-	}
-
-	if n, err := m.EnableAll(); err != nil || n != 1 {
-		t.Fatalf("EnableAll = %d, %v", n, err)
-	}
-	if !hasActive() {
-		t.Fatal("#1234: EnableAll must sync HasActiveChannels=true")
-	}
-}
-
 type recordingBridge1236 struct {
 	mu    sync.Mutex
 	count int
 	last  InboundMessage
-}
-
-func (r *recordingBridge1236) SubmitInboundMessage(_ context.Context, msg InboundMessage) error {
-	r.mu.Lock()
-	r.count++
-	r.last = msg
-	r.mu.Unlock()
-	return nil
-}
-
-func newSlackSelfFilterAdapter1236(t *testing.T) (*slackAdapter, *recordingBridge1236) {
-	t.Helper()
-	bridge := &recordingBridge1236{}
-	m := NewManager()
-	m.bridge = bridge
-	m.bindingStore = NewMemoryBindingStore()
-	m.BindSession(SessionBinding{Workspace: "/tmp/ws-1236", SessionID: "sess-1"})
-	m.currentBindings["slack"] = &ChannelBinding{Workspace: "/tmp/ws-1236", Adapter: "slack", ChannelID: "ch-1"}
-	return &slackAdapter{
-		name:      "slack",
-		manager:   m,
-		botUserID: "U-me",
-		botID:     "B-me",
-		seen:      map[string]time.Time{},
-	}, bridge
-}
-
-func TestSlackSkipsOwnBotFileShareLoopback(t *testing.T) {
-	a, bridge := newSlackSelfFilterAdapter1236(t)
-
-	a.handleMessage(context.Background(), map[string]any{
-		"channel": "ch-1",
-		"ts":      "1700000000.000100",
-		"subtype": "file_share",
-		"bot_id":  "B-me",
-		"text":    "here is your image",
-	})
-	if bridge.count != 0 {
-		t.Fatalf("own bot file_share must be dropped, got %d inbound", bridge.count)
-	}
-
-	a.handleMessage(context.Background(), map[string]any{
-		"channel": "ch-1",
-		"ts":      "1700000000.000200",
-		"user":    "U-other",
-		"text":    "hello agent",
-	})
-	if bridge.count != 1 || bridge.last.Text != "hello agent" {
-		t.Fatalf("user message must reach the bridge once, got %d msgs, last=%+v", bridge.count, bridge.last)
-	}
-
-	a.handleMessage(context.Background(), map[string]any{
-		"channel": "ch-1",
-		"ts":      "1700000000.000300",
-		"bot_id":  "B-other",
-		"text":    "from another bot",
-	})
-	if bridge.count != 2 {
-		t.Fatalf("foreign bot message must not be filtered by our bot_id, got %d", bridge.count)
-	}
 }
 
 func TestSlackSendInteractiveRetriesRateLimitedBody(t *testing.T) {
@@ -248,4 +87,64 @@ func TestSignalTriggerTypingGroupRecipientForm(t *testing.T) {
 	if recipient != want {
 		t.Fatalf("recipient = %q, want %q", recipient, want)
 	}
+}
+
+func TestSlackSkipsOwnBotFileShareLoopback(t *testing.T) {
+	a, bridge := newSlackSelfFilterAdapter1236(t)
+
+	a.handleMessage(context.Background(), map[string]any{
+		"channel": "ch-1",
+		"ts":      "1700000000.000100",
+		"subtype": "file_share",
+		"bot_id":  "B-me",
+		"text":    "here is your image",
+	})
+	if bridge.count != 0 {
+		t.Fatalf("own bot file_share must be dropped, got %d inbound", bridge.count)
+	}
+
+	a.handleMessage(context.Background(), map[string]any{
+		"channel": "ch-1",
+		"ts":      "1700000000.000200",
+		"user":    "U-other",
+		"text":    "hello agent",
+	})
+	if bridge.count != 1 || bridge.last.Text != "hello agent" {
+		t.Fatalf("user message must reach the bridge once, got %d msgs, last=%+v", bridge.count, bridge.last)
+	}
+
+	a.handleMessage(context.Background(), map[string]any{
+		"channel": "ch-1",
+		"ts":      "1700000000.000300",
+		"bot_id":  "B-other",
+		"text":    "from another bot",
+	})
+	if bridge.count != 2 {
+		t.Fatalf("foreign bot message must not be filtered by our bot_id, got %d", bridge.count)
+	}
+}
+
+func (r *recordingBridge1236) SubmitInboundMessage(_ context.Context, msg InboundMessage) error {
+	r.mu.Lock()
+	r.count++
+	r.last = msg
+	r.mu.Unlock()
+	return nil
+}
+
+func newSlackSelfFilterAdapter1236(t *testing.T) (*slackAdapter, *recordingBridge1236) {
+	t.Helper()
+	bridge := &recordingBridge1236{}
+	m := NewManager()
+	m.bridge = bridge
+	m.bindingStore = mustTestBindingStore(t)
+	m.BindSession(SessionBinding{Workspace: "/tmp/ws-1236", SessionID: "sess-1"})
+	m.currentBindings["slack"] = &ChannelBinding{Workspace: "/tmp/ws-1236", Adapter: "slack", ChannelID: "ch-1"}
+	return &slackAdapter{
+		name:      "slack",
+		manager:   m,
+		botUserID: "U-me",
+		botID:     "B-me",
+		seen:      map[string]time.Time{},
+	}, bridge
 }

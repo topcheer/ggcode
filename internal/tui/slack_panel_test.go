@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -93,82 +92,6 @@ func TestSlackPanelCreateModeInput(t *testing.T) {
 	}
 }
 
-func TestSlackPanelBindSetsTargetFromWorkspace(t *testing.T) {
-	m := NewModel(nil, nil)
-	cfg := config.DefaultConfig()
-	cfg.IM = config.IMConfig{
-		Enabled: true,
-		Adapters: map[string]config.IMAdapterConfig{
-			"sl-b": {Enabled: true, Platform: "slack"},
-		},
-	}
-	m.SetConfig(cfg)
-	m.session = &session.Session{Workspace: filepath.Join(t.TempDir(), "workspace-alpha")}
-	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
-	if err := imMgr.SetBindingStore(store); err != nil {
-		t.Fatalf("SetBindingStore: %v", err)
-	}
-	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: m.currentWorkspacePath()})
-	imMgr.PublishAdapterState(im.AdapterState{Name: "sl-b", Platform: im.PlatformSlack, Healthy: true, Status: "connected"})
-	m.SetIMManager(imMgr)
-
-	msg := m.bindSlackEntry(slackBindingEntry{Adapter: "sl-b"})()
-	result, ok := msg.(slackBindResultMsg)
-	if !ok {
-		t.Fatalf("expected slackBindResultMsg, got %#v", msg)
-	}
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-	binding := imMgr.CurrentBinding()
-	if binding == nil {
-		t.Fatal("expected current binding")
-	}
-	if got := binding.TargetID; got != filepath.Base(m.currentWorkspacePath()) {
-		t.Fatalf("unexpected target id: %q", got)
-	}
-}
-
-func TestSlackPanelUnbindRemovesChannel(t *testing.T) {
-	m := NewModel(nil, nil)
-	m.SetConfig(config.DefaultConfig())
-	m.session = &session.Session{Workspace: "/tmp/project"}
-	m.config.IM.Enabled = true
-	if m.config.IM.Adapters == nil {
-		m.config.IM.Adapters = make(map[string]config.IMAdapterConfig)
-	}
-	m.config.IM.Adapters["sl-test"] = config.IMAdapterConfig{Enabled: true, Platform: "slack"}
-	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
-	if err := imMgr.SetBindingStore(store); err != nil {
-		t.Fatalf("SetBindingStore: %v", err)
-	}
-	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: "/tmp/project"})
-	if _, err := imMgr.BindChannel(im.ChannelBinding{
-		Platform:  im.PlatformSlack,
-		Adapter:   "sl-test",
-		TargetID:  "ops",
-		ChannelID: "chat-1",
-	}); err != nil {
-		t.Fatalf("BindChannel: %v", err)
-	}
-	m.SetIMManager(imMgr)
-	m.openSlackPanel()
-	_, cmd := m.handleSlackPanelKey(tea.KeyPressMsg{Text: "u"})
-	if cmd == nil {
-		t.Fatal("expected unbind command")
-	}
-	msg := cmd()
-	result, ok := msg.(slackBindResultMsg)
-	if !ok {
-		t.Fatalf("expected slackBindResultMsg, got %#v", msg)
-	}
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-}
-
 func TestSlackPanelNoEntriesShowsMessage(t *testing.T) {
 	m := NewModel(nil, nil)
 	m.openSlackPanel()
@@ -230,5 +153,44 @@ func TestSlackCreateRejectsBadTokenPrefixes(t *testing.T) {
 
 	if _, has := m.config.IM.Adapters["slk"]; has {
 		t.Fatal("invalid credentials persisted")
+	}
+}
+
+func TestSlackPanelUnbindRemovesChannel(t *testing.T) {
+	m := NewModel(nil, nil)
+	m.SetConfig(config.DefaultConfig())
+	m.session = &session.Session{Workspace: "/tmp/project"}
+	m.config.IM.Enabled = true
+	if m.config.IM.Adapters == nil {
+		m.config.IM.Adapters = make(map[string]config.IMAdapterConfig)
+	}
+	m.config.IM.Adapters["sl-test"] = config.IMAdapterConfig{Enabled: true, Platform: "slack"}
+	imMgr := im.NewManager()
+	store := newTestBindingStore(t)
+	if err := imMgr.SetBindingStore(store); err != nil {
+		t.Fatalf("SetBindingStore: %v", err)
+	}
+	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: "/tmp/project"})
+	if _, err := imMgr.BindChannel(im.ChannelBinding{
+		Platform:  im.PlatformSlack,
+		Adapter:   "sl-test",
+		TargetID:  "ops",
+		ChannelID: "chat-1",
+	}); err != nil {
+		t.Fatalf("BindChannel: %v", err)
+	}
+	m.SetIMManager(imMgr)
+	m.openSlackPanel()
+	_, cmd := m.handleSlackPanelKey(tea.KeyPressMsg{Text: "u"})
+	if cmd == nil {
+		t.Fatal("expected unbind command")
+	}
+	msg := cmd()
+	result, ok := msg.(slackBindResultMsg)
+	if !ok {
+		t.Fatalf("expected slackBindResultMsg, got %#v", msg)
+	}
+	if result.err != nil {
+		t.Fatal(result.err)
 	}
 }

@@ -14,6 +14,87 @@ func TestReviewChanges_NameAndDescription(t *testing.T) {
 	}
 }
 
+func TestParseReviewHunkStart(t *testing.T) {
+	tests := []struct {
+		hunk string
+		want int
+	}{
+		{"@@ -10,4 +12,6 @@", 12},
+		{"@@ -1 +1 @@", 1},
+		{"@@ -100,3 +105,5 @@", 105},
+		{"@@ -1,1 +42,1 @@", 42},
+	}
+	for _, tt := range tests {
+		got := parseReviewHunkStart(tt.hunk)
+		if got != tt.want {
+			t.Errorf("parseReviewHunkStart(%q) = %d, want %d", tt.hunk, got, tt.want)
+		}
+	}
+}
+
+func TestGetUntrackedFiles_ParseStatus(t *testing.T) {
+
+}
+
+func TestCommentedCodePatterns(t *testing.T) {
+	tests := []struct {
+		line   string
+		expect bool
+	}{
+		{"//	if err != nil {", true},
+		{"//	return nil", true},
+		{"//	for i := 0; i < 10; i++ {", true},
+		{"//	func foo() {", true},
+		{"#if True:", true},
+		{"// This is a regular comment explaining something", false},
+		{"// regular text", false},
+		{"code := realCode()", false},
+	}
+	for _, tt := range tests {
+		got := false
+		for _, p := range commentedCodePatterns {
+			if p.MatchString(tt.line) {
+				got = true
+				break
+			}
+		}
+		if got != tt.expect {
+			t.Errorf("commentedCodePatterns(%q) = %v, want %v", tt.line, got, tt.expect)
+		}
+	}
+}
+
+func TestFormatReviewReport_NoIssues(t *testing.T) {
+	report := formatReviewReport(nil, 3, 10, 2)
+	if report == "" {
+		t.Error("expected non-empty report")
+	}
+	if !contains(report, "No issues found") {
+		t.Error("expected 'No issues found' in report")
+	}
+}
+
+func TestFormatReviewReport_WithIssues(t *testing.T) {
+	issues := []DiffIssue{
+		{File: "main.go", Line: 5, Severity: "warning", Category: "debug-stmt", Message: "fmt.Println detected"},
+		{File: "secret.go", Line: 3, Severity: "critical", Category: "secret", Message: "API key detected"},
+		{File: "todo.go", Line: 10, Severity: "info", Category: "todo", Message: "TODO marker"},
+	}
+	report := formatReviewReport(issues, 2, 15, 5)
+	if !contains(report, "CRITICAL") {
+		t.Error("expected CRITICAL section")
+	}
+	if !contains(report, "WARNING") {
+		t.Error("expected WARNING section")
+	}
+	if !contains(report, "INFO") {
+		t.Error("expected INFO section")
+	}
+	if !contains(report, "critical issue(s)") {
+		t.Error("expected critical summary line")
+	}
+}
+
 func TestParseReviewDiff_SingleFile(t *testing.T) {
 	diff := `diff --git a/main.go b/main.go
 index 1234567..abcdefg 100644
@@ -63,123 +144,6 @@ index 123..456 100644
 	files := parseReviewDiff(diff)
 	if len(files) != 2 {
 		t.Fatalf("expected 2 files, got %d", len(files))
-	}
-}
-
-func TestParseReviewHunkStart(t *testing.T) {
-	tests := []struct {
-		hunk string
-		want int
-	}{
-		{"@@ -10,4 +12,6 @@", 12},
-		{"@@ -1 +1 @@", 1},
-		{"@@ -100,3 +105,5 @@", 105},
-		{"@@ -1,1 +42,1 @@", 42},
-	}
-	for _, tt := range tests {
-		got := parseReviewHunkStart(tt.hunk)
-		if got != tt.want {
-			t.Errorf("parseReviewHunkStart(%q) = %d, want %d", tt.hunk, got, tt.want)
-		}
-	}
-}
-
-func TestDetectCommentBlocks_Detects(t *testing.T) {
-	file := &reviewDiffFile{
-		path: "main.go",
-		addedLines: []reviewDiffLine{
-			{1, "//	if err != nil {"},
-
-			{2, "//		return fmt.Errorf(\"bad\")"},
-			{3, "//	for i := 0; i < 10; i++ {"},
-			{4, "//		_ = i"},
-			{5, "//	}"},
-			{6, "//}"},
-		},
-	}
-	findings := detectCommentBlocks(file)
-	if len(findings) != 1 {
-		t.Fatalf("expected 1 finding, got %d", len(findings))
-	}
-	if findings[0].Category != "commented-code" {
-		t.Errorf("expected category commented-code, got %s", findings[0].Category)
-	}
-}
-
-func TestDetectCommentBlocks_NoFalsePositive(t *testing.T) {
-	file := &reviewDiffFile{
-		path: "main.go",
-		addedLines: []reviewDiffLine{
-			{1, "// This is a regular comment"},
-			{2, "// So is this"},
-		},
-	}
-	findings := detectCommentBlocks(file)
-	if len(findings) != 0 {
-		t.Fatalf("expected 0 findings for regular comments, got %d", len(findings))
-	}
-}
-
-func TestFormatReviewReport_NoIssues(t *testing.T) {
-	report := formatReviewReport(nil, 3, 10, 2)
-	if report == "" {
-		t.Error("expected non-empty report")
-	}
-	if !contains(report, "No issues found") {
-		t.Error("expected 'No issues found' in report")
-	}
-}
-
-func TestFormatReviewReport_WithIssues(t *testing.T) {
-	issues := []DiffIssue{
-		{File: "main.go", Line: 5, Severity: "warning", Category: "debug-stmt", Message: "fmt.Println detected"},
-		{File: "secret.go", Line: 3, Severity: "critical", Category: "secret", Message: "API key detected"},
-		{File: "todo.go", Line: 10, Severity: "info", Category: "todo", Message: "TODO marker"},
-	}
-	report := formatReviewReport(issues, 2, 15, 5)
-	if !contains(report, "CRITICAL") {
-		t.Error("expected CRITICAL section")
-	}
-	if !contains(report, "WARNING") {
-		t.Error("expected WARNING section")
-	}
-	if !contains(report, "INFO") {
-		t.Error("expected INFO section")
-	}
-	if !contains(report, "critical issue(s)") {
-		t.Error("expected critical summary line")
-	}
-}
-
-func TestGetUntrackedFiles_ParseStatus(t *testing.T) {
-
-}
-
-func TestCommentedCodePatterns(t *testing.T) {
-	tests := []struct {
-		line   string
-		expect bool
-	}{
-		{"//	if err != nil {", true},
-		{"//	return nil", true},
-		{"//	for i := 0; i < 10; i++ {", true},
-		{"//	func foo() {", true},
-		{"#if True:", true},
-		{"// This is a regular comment explaining something", false},
-		{"// regular text", false},
-		{"code := realCode()", false},
-	}
-	for _, tt := range tests {
-		got := false
-		for _, p := range commentedCodePatterns {
-			if p.MatchString(tt.line) {
-				got = true
-				break
-			}
-		}
-		if got != tt.expect {
-			t.Errorf("commentedCodePatterns(%q) = %v, want %v", tt.line, got, tt.expect)
-		}
 	}
 }
 

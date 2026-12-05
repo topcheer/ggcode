@@ -109,27 +109,6 @@ func TestWebFetch_MissingURL(t *testing.T) {
 	}
 }
 
-func TestWebFetch_Truncation(t *testing.T) {
-	longContent := "<p>" + string(make([]byte, 60000)) + "</p>"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, longContent)
-	}))
-	defer ts.Close()
-
-	wf := WebFetch{AllowPrivate: true}
-	input := json.RawMessage(fmt.Sprintf(`{"url": "%s"}`, ts.URL))
-	result, err := wf.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected tool error: %s", result.Content)
-	}
-	if len(result.Content) > 51000 {
-		t.Errorf("expected truncation, got length %d", len(result.Content))
-	}
-}
-
 func TestWebFetch_PrivateIPBlocked(t *testing.T) {
 	wf := WebFetch{AllowPrivate: false}
 
@@ -276,6 +255,117 @@ func TestWebSearch_InvalidInput(t *testing.T) {
 	}
 }
 
+func TestTodoWrite_EmptyList(t *testing.T) {
+	withTestHome(t)
+	sessionID := "test-session-empty"
+	tw := NewTodoWrite(sessionID)
+
+	todos, err := tw.ListTodos()
+	if err != nil {
+		t.Fatalf("ListTodos failed: %v", err)
+	}
+	if todos != nil {
+		t.Errorf("expected nil for missing file, got %+v", todos)
+	}
+}
+
+func TestTodoWrite_ClearsFileOnEmptyUpdate(t *testing.T) {
+	withTestHome(t)
+	sessionID := "test-session-clear"
+	tw := NewTodoWrite(sessionID)
+
+	if _, err := tw.Execute(context.Background(), json.RawMessage(`{"todos":[{"id":"1","content":"Task 1","status":"pending"}]}`)); err != nil {
+		t.Fatalf("seed execute failed: %v", err)
+	}
+	if _, err := tw.Execute(context.Background(), json.RawMessage(`{"todos":[]}`)); err != nil {
+		t.Fatalf("clear execute failed: %v", err)
+	}
+	if _, err := os.Stat(TodoFilePath(sessionID)); !os.IsNotExist(err) {
+		t.Fatalf("expected todo file to be removed, err=%v", err)
+	}
+}
+
+func TestTodoWrite_InvalidStatus(t *testing.T) {
+	withTestHome(t)
+	sessionID := "test-session-invalid"
+	tw := NewTodoWrite(sessionID)
+
+	input := json.RawMessage(`{"todos": [{"id": "1", "content": "Bad", "status": "invalid"}]}`)
+	result, err := tw.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !result.IsError {
+		t.Error("expected error for invalid status")
+	}
+}
+
+func TestTodoWrite_MissingID(t *testing.T) {
+	withTestHome(t)
+	sessionID := "test-session-missing"
+	tw := NewTodoWrite(sessionID)
+
+	input := json.RawMessage(`{"todos": [{"content": "No ID", "status": "pending"}]}`)
+	result, err := tw.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !result.IsError {
+		t.Error("expected error for missing id")
+	}
+}
+
+func TestTodoWrite_RejectsDuplicateIDs(t *testing.T) {
+	withTestHome(t)
+	sessionID := "test-session-dup"
+	tw := NewTodoWrite(sessionID)
+
+	input := json.RawMessage(`{"todos":[{"id":"1","content":"Task 1","status":"pending"},{"id":"1","content":"Task 2","status":"done"}]}`)
+	result, err := tw.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !result.IsError {
+		t.Fatal("expected duplicate id error")
+	}
+}
+
+func TestTodoWrite_AllowsMultipleInProgress(t *testing.T) {
+	withTestHome(t)
+	sessionID := "test-session-multi"
+	tw := NewTodoWrite(sessionID)
+
+	input := json.RawMessage(`{"todos":[{"id":"1","content":"Task 1","status":"in_progress"},{"id":"2","content":"Task 2","status":"in_progress"}]}`)
+	result, err := tw.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("multiple in_progress should be allowed, got error: %s", result.Content)
+	}
+}
+
+func TestWebFetch_Truncation(t *testing.T) {
+	longContent := "<p>" + string(make([]byte, 60000)) + "</p>"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, longContent)
+	}))
+	defer ts.Close()
+
+	wf := WebFetch{AllowPrivate: true}
+	input := json.RawMessage(fmt.Sprintf(`{"url": "%s"}`, ts.URL))
+	result, err := wf.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected tool error: %s", result.Content)
+	}
+	if len(result.Content) > 51000 {
+		t.Errorf("expected truncation, got length %d", len(result.Content))
+	}
+}
+
 func TestWebSearch_DDGMock(t *testing.T) {
 	html := `<div class="result">
 <a class="result__a" href="https://example.com">Example Domain</a>
@@ -396,96 +486,6 @@ func TestTodoWrite_ListTodos(t *testing.T) {
 	}
 	if len(todos) != 1 || todos[0].ID != "1" {
 		t.Errorf("unexpected todos: %+v", todos)
-	}
-}
-
-func TestTodoWrite_EmptyList(t *testing.T) {
-	withTestHome(t)
-	sessionID := "test-session-empty"
-	tw := NewTodoWrite(sessionID)
-
-	todos, err := tw.ListTodos()
-	if err != nil {
-		t.Fatalf("ListTodos failed: %v", err)
-	}
-	if todos != nil {
-		t.Errorf("expected nil for missing file, got %+v", todos)
-	}
-}
-
-func TestTodoWrite_ClearsFileOnEmptyUpdate(t *testing.T) {
-	withTestHome(t)
-	sessionID := "test-session-clear"
-	tw := NewTodoWrite(sessionID)
-
-	if _, err := tw.Execute(context.Background(), json.RawMessage(`{"todos":[{"id":"1","content":"Task 1","status":"pending"}]}`)); err != nil {
-		t.Fatalf("seed execute failed: %v", err)
-	}
-	if _, err := tw.Execute(context.Background(), json.RawMessage(`{"todos":[]}`)); err != nil {
-		t.Fatalf("clear execute failed: %v", err)
-	}
-	if _, err := os.Stat(TodoFilePath(sessionID)); !os.IsNotExist(err) {
-		t.Fatalf("expected todo file to be removed, err=%v", err)
-	}
-}
-
-func TestTodoWrite_InvalidStatus(t *testing.T) {
-	withTestHome(t)
-	sessionID := "test-session-invalid"
-	tw := NewTodoWrite(sessionID)
-
-	input := json.RawMessage(`{"todos": [{"id": "1", "content": "Bad", "status": "invalid"}]}`)
-	result, err := tw.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsError {
-		t.Error("expected error for invalid status")
-	}
-}
-
-func TestTodoWrite_MissingID(t *testing.T) {
-	withTestHome(t)
-	sessionID := "test-session-missing"
-	tw := NewTodoWrite(sessionID)
-
-	input := json.RawMessage(`{"todos": [{"content": "No ID", "status": "pending"}]}`)
-	result, err := tw.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsError {
-		t.Error("expected error for missing id")
-	}
-}
-
-func TestTodoWrite_RejectsDuplicateIDs(t *testing.T) {
-	withTestHome(t)
-	sessionID := "test-session-dup"
-	tw := NewTodoWrite(sessionID)
-
-	input := json.RawMessage(`{"todos":[{"id":"1","content":"Task 1","status":"pending"},{"id":"1","content":"Task 2","status":"done"}]}`)
-	result, err := tw.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsError {
-		t.Fatal("expected duplicate id error")
-	}
-}
-
-func TestTodoWrite_AllowsMultipleInProgress(t *testing.T) {
-	withTestHome(t)
-	sessionID := "test-session-multi"
-	tw := NewTodoWrite(sessionID)
-
-	input := json.RawMessage(`{"todos":[{"id":"1","content":"Task 1","status":"in_progress"},{"id":"2","content":"Task 2","status":"in_progress"}]}`)
-	result, err := tw.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.IsError {
-		t.Fatalf("multiple in_progress should be allowed, got error: %s", result.Content)
 	}
 }
 

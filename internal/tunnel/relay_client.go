@@ -97,10 +97,6 @@ func relayReconnectDelay(attempt int) time.Duration {
 	}
 }
 
-func NewRelayClient(_, _ string) (*RelayClient, error) {
-	return nil, fmt.Errorf("legacy relay clients are unsupported; use an issued share v3 descriptor")
-}
-
 func NewRelayClientWithDescriptor(relayURL string, desc ShareDescriptor, role string, meta RelayClientMetadata) (*RelayClient, error) {
 	if err := validateRelayURLSecurity(relayURL); err != nil {
 		return nil, err

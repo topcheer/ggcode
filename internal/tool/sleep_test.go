@@ -7,19 +7,6 @@ import (
 	"time"
 )
 
-func TestSleepToolDescriptionClarifiesDelayUse(t *testing.T) {
-	tool := SleepTool{}
-	for _, want := range []string{"Hard cap 3 minutes", "wait_command", "never sleep the full expected duration", "15-60s", "start_command", "one_shot=true"} {
-		if !containsAny(tool.Description(), want) {
-			t.Fatalf("sleep description should mention %q, got %q", want, tool.Description())
-		}
-	}
-	params := string(tool.Parameters())
-	if !containsAny(params, "Hard cap 180s") {
-		t.Fatalf("sleep schema should mention max duration, got %s", params)
-	}
-}
-
 func TestSleep_Basic(t *testing.T) {
 	s := SleepTool{}
 	input, _ := json.Marshal(map[string]interface{}{
@@ -79,6 +66,19 @@ func TestSleep_NegativeSeconds(t *testing.T) {
 	}
 	if !result.IsError {
 		t.Error("expected error for negative seconds")
+	}
+}
+
+func TestSleepToolDescriptionClarifiesDelayUse(t *testing.T) {
+	tool := SleepTool{}
+	for _, want := range []string{"Hard cap 3 minutes", "wait_command", "never sleep the full expected duration", "15-60s", "start_command", "one_shot=true"} {
+		if !containsAny(tool.Description(), want) {
+			t.Fatalf("sleep description should mention %q, got %q", want, tool.Description())
+		}
+	}
+	params := string(tool.Parameters())
+	if !containsAny(params, "Hard cap 180s") {
+		t.Fatalf("sleep schema should mention max duration, got %s", params)
 	}
 }
 

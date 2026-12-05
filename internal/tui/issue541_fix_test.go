@@ -1,54 +1,13 @@
 package tui
 
 import (
-	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/topcheer/ggcode/internal/checkpoint"
 	"github.com/topcheer/ggcode/internal/session"
+	"strings"
 )
-
-func TestStartNormalTextRunStoresLastUserSubmission(t *testing.T) {
-	m := newTestModel()
-	if m.lastUserSubmission != "" {
-		t.Fatalf("precondition: expected empty lastUserSubmission, got %q", m.lastUserSubmission)
-	}
-	_ = m.startNormalTextRun("fix the login bug", "fix the login bug", true)
-	if m.lastUserSubmission != "fix the login bug" {
-		t.Fatalf("startNormalTextRun did not store submission: got %q", m.lastUserSubmission)
-	}
-}
-
-func TestEditCommandLoadsStoredSubmission(t *testing.T) {
-	m := newTestModel()
-	m.lastUserSubmission = "original prompt"
-	cmd := m.handleEditCommand()
-	if cmd != nil {
-		t.Fatalf("handleEditCommand returned a command, expected nil")
-	}
-	if got := m.input.Value(); got != "original prompt" {
-		t.Fatalf("input not populated from lastUserSubmission: got %q", got)
-	}
-}
-
-func TestUndoRunBlockedWhileAgentRunning(t *testing.T) {
-	m := newTestModel()
-	m.setLoading(true)
-	cmd := m.handleUndoRunCommand()
-	if cmd != nil {
-		t.Fatalf("handleUndoRunCommand must be a no-op while loading, got cmd %v", cmd)
-	}
-}
-
-func TestUndoRunAllowedWhenIdle(t *testing.T) {
-	m := newTestModel()
-
-	cmd := m.handleUndoRunCommand()
-	if cmd == nil {
-		t.Fatalf("handleUndoRunCommand must proceed when idle, got nil cmd")
-	}
-}
 
 func TestUndoRunNotWhitelistedWhileBusy(t *testing.T) {
 	if shouldExecuteWhileBusy("/undo-run") {
@@ -159,6 +118,65 @@ func TestNextSessionInCycleOnlyCurrentSession(t *testing.T) {
 	}
 }
 
+func TestUsageAllowedWhileBusy(t *testing.T) {
+	if !shouldExecuteWhileBusy("/usage") {
+		t.Fatalf("/usage must execute while busy (pure UI panel, no agent dependency)")
+	}
+}
+
+func TestStartNormalTextRunStoresLastUserSubmission(t *testing.T) {
+	m := newTestModel()
+	if m.lastUserSubmission != "" {
+		t.Fatalf("precondition: expected empty lastUserSubmission, got %q", m.lastUserSubmission)
+	}
+	_ = m.startNormalTextRun("fix the login bug", "fix the login bug", true)
+	if m.lastUserSubmission != "fix the login bug" {
+		t.Fatalf("startNormalTextRun did not store submission: got %q", m.lastUserSubmission)
+	}
+}
+
+func TestEditCommandLoadsStoredSubmission(t *testing.T) {
+	m := newTestModel()
+	m.lastUserSubmission = "original prompt"
+	cmd := m.handleEditCommand()
+	if cmd != nil {
+		t.Fatalf("handleEditCommand returned a command, expected nil")
+	}
+	if got := m.input.Value(); got != "original prompt" {
+		t.Fatalf("input not populated from lastUserSubmission: got %q", got)
+	}
+}
+
+func TestUndoRunBlockedWhileAgentRunning(t *testing.T) {
+	m := newTestModel()
+	m.setLoading(true)
+	cmd := m.handleUndoRunCommand()
+	if cmd != nil {
+		t.Fatalf("handleUndoRunCommand must be a no-op while loading, got cmd %v", cmd)
+	}
+}
+
+func TestUndoRunAllowedWhenIdle(t *testing.T) {
+	m := newTestModel()
+
+	cmd := m.handleUndoRunCommand()
+	if cmd == nil {
+		t.Fatalf("handleUndoRunCommand must proceed when idle, got nil cmd")
+	}
+}
+
+func TestMouseWheelFallsBackToChatListWithoutPanel(t *testing.T) {
+	m := newTestModel()
+	if vp := m.activePanelViewport(); vp != nil {
+		t.Fatalf("expected nil viewport when no panel is open")
+	}
+
+	updated, _ := m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	if _, ok := updated.(Model); !ok {
+		t.Fatalf("Update did not return a Model")
+	}
+}
+
 func TestMouseWheelScrollsActivePanelViewport(t *testing.T) {
 	m := newTestModel()
 	m.statsPanel = &statsPanelState{viewport: newViewport()}
@@ -178,23 +196,5 @@ func TestMouseWheelScrollsActivePanelViewport(t *testing.T) {
 	}
 	if um.statsPanel.viewport.YOffset() == 0 {
 		t.Fatalf("mouse wheel down did not scroll the active panel viewport (YOffset still 0)")
-	}
-}
-
-func TestMouseWheelFallsBackToChatListWithoutPanel(t *testing.T) {
-	m := newTestModel()
-	if vp := m.activePanelViewport(); vp != nil {
-		t.Fatalf("expected nil viewport when no panel is open")
-	}
-
-	updated, _ := m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
-	if _, ok := updated.(Model); !ok {
-		t.Fatalf("Update did not return a Model")
-	}
-}
-
-func TestUsageAllowedWhileBusy(t *testing.T) {
-	if !shouldExecuteWhileBusy("/usage") {
-		t.Fatalf("/usage must execute while busy (pure UI panel, no agent dependency)")
 	}
 }

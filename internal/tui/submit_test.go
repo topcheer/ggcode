@@ -61,19 +61,6 @@ func TestBuildAgentSubmissionContentMultipleImages(t *testing.T) {
 	}
 }
 
-func TestActiveEndpointSupportsVisionUsesResolvedConfig(t *testing.T) {
-	m := newTestModel()
-	cfg := config.DefaultConfig()
-	cfg.Vendor = "openai"
-	cfg.Endpoint = "api"
-	cfg.Model = "gpt-4o"
-	m.config = cfg
-
-	if !m.activeEndpointSupportsVision() {
-		t.Fatal("expected active endpoint to report vision support")
-	}
-}
-
 func TestPersistAttachedImageWritesStableFile(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	img := image.Image{Data: []byte{0x89, 0x50, 0x4E, 0x47}, MIME: image.MIMEPNG}
@@ -94,19 +81,16 @@ func TestPersistAttachedImageWritesStableFile(t *testing.T) {
 	}
 }
 
-func TestRestorePendingImagesMsgHandler(t *testing.T) {
+func TestActiveEndpointSupportsVisionUsesResolvedConfig(t *testing.T) {
 	m := newTestModel()
-	m.activeAgentRunID = 7
-	imgs := []imageAttachedMsg{{sourcePath: "shot.png"}}
+	cfg := config.DefaultConfig()
+	cfg.Vendor = "openai"
+	cfg.Endpoint = "api"
+	cfg.Model = "gpt-4o"
+	m.config = cfg
 
-	m2, _ := m.Update(restorePendingImagesMsg{RunID: 7, Images: imgs})
-	if got := m2.(Model).pendingImages; len(got) != 1 || got[0].sourcePath != "shot.png" {
-		t.Fatalf("images not restored: %#v", got)
-	}
-
-	m3, _ := m.Update(restorePendingImagesMsg{RunID: 6, Images: imgs})
-	if got := m3.(Model).pendingImages; len(got) != 0 {
-		t.Fatalf("stale-run restore interleaved: %#v", got)
+	if !m.activeEndpointSupportsVision() {
+		t.Fatal("expected active endpoint to report vision support")
 	}
 }
 
@@ -152,5 +136,21 @@ func TestVisionFallbackRestoresModelWhenActivationFails(t *testing.T) {
 	m.restoreUserModelAfterVisionTurn(userModel)
 	if cfg.Model != userModel {
 		t.Fatalf("idempotent restore mutated model: %q", cfg.Model)
+	}
+}
+
+func TestRestorePendingImagesMsgHandler(t *testing.T) {
+	m := newTestModel()
+	m.activeAgentRunID = 7
+	imgs := []imageAttachedMsg{{sourcePath: "shot.png"}}
+
+	m2, _ := m.Update(restorePendingImagesMsg{RunID: 7, Images: imgs})
+	if got := m2.(Model).pendingImages; len(got) != 1 || got[0].sourcePath != "shot.png" {
+		t.Fatalf("images not restored: %#v", got)
+	}
+
+	m3, _ := m.Update(restorePendingImagesMsg{RunID: 6, Images: imgs})
+	if got := m3.(Model).pendingImages; len(got) != 0 {
+		t.Fatalf("stale-run restore interleaved: %#v", got)
 	}
 }

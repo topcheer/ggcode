@@ -91,43 +91,6 @@ func TestClipboardTool_InvalidJSON(t *testing.T) {
 	}
 }
 
-func TestClipboardTool_ReadWriteRoundTrip(t *testing.T) {
-	if !ClipboardAvailable() {
-		t.Skip("no clipboard utility available on this platform")
-	}
-	tool := ClipboardTool{}
-	ctx := context.Background()
-
-	text := "ggcode clipboard test 12345"
-	writeInput, _ := json.Marshal(map[string]string{
-		"action":      "write",
-		"text":        text,
-		"description": "writing test text",
-	})
-	res, err := tool.Execute(ctx, writeInput)
-	if err != nil {
-		t.Fatalf("write failed: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("write returned error: %s", res.Content)
-	}
-
-	readInput, _ := json.Marshal(map[string]string{
-		"action":      "read",
-		"description": "reading test text",
-	})
-	res, err = tool.Execute(ctx, readInput)
-	if err != nil {
-		t.Fatalf("read failed: %v", err)
-	}
-	if res.IsError {
-		t.Fatalf("read returned error: %s", res.Content)
-	}
-	if !strings.Contains(res.Content, text) {
-		t.Errorf("clipboard read did not contain written text %q, got: %s", text, res.Content)
-	}
-}
-
 func TestClipboardReadCmd_NoPanic(t *testing.T) {
 
 	ctx := context.Background()

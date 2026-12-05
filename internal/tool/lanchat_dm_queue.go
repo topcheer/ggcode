@@ -47,6 +47,7 @@ func (b *senderDMBudget) check(sender string) time.Duration {
 	if len(st) < b.max {
 		return 0
 	}
+
 	// earliest stamp + window = when a slot frees
 	return st[0].Add(b.window).Sub(now)
 }
@@ -85,6 +86,7 @@ func (d dmBlock) message() string {
 	return fmt.Sprintf(
 		"rate-limited (%s remaining) - use sleep tool with seconds=%d to defer retry",
 		formatCooldown(d.remaining), int(d.remaining.Seconds())+1)
+	// senderKey identifies the local seat for cap accounting.
 }
 
 // dmRetryQueue is a bounded sender-local holding area for agent DMs that hit
@@ -93,7 +95,7 @@ func (d dmBlock) message() string {
 type dmRetryQueue struct {
 	mu      sync.Mutex
 	pending map[string]dmQueueEntry // "sender→recipient" -> entry
-	// senderKey identifies the local seat for cap accounting.
+
 }
 
 type dmQueueEntry struct {
@@ -151,26 +153,7 @@ func (q *dmRetryQueue) takeDue(sender string, now time.Time) (key string, e dmQu
 	return "", dmQueueEntry{}, false, false
 }
 
-func (q *dmRetryQueue) len() int {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return len(q.pending)
-}
-
 // peekFlushIn reports how long until the given pair's pending entry may flush.
-func (q *dmRetryQueue) peekFlushIn(sender, recipient string, now time.Time) time.Duration {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	e, ok := q.pending[dmPairKey(sender, recipient)]
-	if !ok {
-		return 0
-	}
-	d := e.cooldownEnd.Sub(now)
-	if d < 0 {
-		return 0
-	}
-	return d
-}
 
 func dmPairKey(sender, recipient string) string { return sender + "\u2192" + recipient }
 
@@ -186,7 +169,7 @@ func (t *LanChatTool) flushPending(ctx context.Context, selfID string) []string 
 	for {
 		key, e, ok, expired := t.dmQueue.takeDue(selfID, time.Now())
 		if key == "" {
-			break
+			break // all further entries face the same budget; stop this round
 		}
 		recipient := strings.SplitN(key, "\u2192", 2)[1]
 		if expired {
@@ -196,14 +179,16 @@ func (t *LanChatTool) flushPending(ctx context.Context, selfID string) []string 
 		if !ok {
 			continue
 		}
+
 		// respect the dual-dimension budget before flushing
 		if wait := t.rateLimiter.senderBudget.check(selfID); wait > 0 {
+
 			// re-queue behind the sender budget with updated cooldown end
 			t.dmQueue.mu.Lock()
 			t.dmQueue.pending[key] = e
 			t.dmQueue.pending[key] = dmQueueEntry{text: e.text, asAgent: e.asAgent, queuedAt: e.queuedAt, cooldownEnd: time.Now().Add(wait), attempts: e.attempts}
 			t.dmQueue.mu.Unlock()
-			break // all further entries face the same budget; stop this round
+			break
 		}
 		var msg lanchat.Message
 		var err error

@@ -131,17 +131,6 @@ func (c *Client) setNegotiatedState(version string, caps ServerCaps) {
 	c.listingCache.clear()
 }
 
-func NewClient(name, command string, args []string) *Client {
-	return &Client{
-		name:             name,
-		transport:        "stdio",
-		command:          command,
-		args:             args,
-		notificationCh:   make(chan *Notification, notificationChanSize),
-		notificationDone: make(chan struct{}),
-	}
-}
-
 func NewClientFromConfig(cfg config.MCPServerConfig) *Client {
 	transport := strings.ToLower(strings.TrimSpace(cfg.Type))
 	if transport == "" {
@@ -844,17 +833,6 @@ func (c *Client) sendNotification(ctx context.Context, notif Notification) error
 	return nil
 }
 
-func (c *Client) readResponseWithCancel(ctx context.Context, reqID *ID) (*Response, error) {
-
-	var waiter chan *Response
-	if reqID != nil {
-		waiter = make(chan *Response, 1)
-		c.registerWaiter(reqID, waiter)
-		defer c.unregisterWaiter(reqID, waiter)
-	}
-	return c.readResponseWithWaiter(ctx, reqID, waiter)
-}
-
 func (c *Client) readResponseWithWaiter(ctx context.Context, reqID *ID, waiter chan *Response) (*Response, error) {
 	type result struct {
 		resp *Response
@@ -1357,10 +1335,6 @@ func (c *Client) sendWSNotification(ctx context.Context, msg interface{}) (*Resp
 		return nil, fmt.Errorf("mcp[%s]: websocket write: %w", c.name, err)
 	}
 	return &Response{JSONRPC: "2.0"}, nil
-}
-
-func parseHTTPResponse(body []byte, contentType string) (*Response, error) {
-	return parseHTTPResponseForID(body, contentType, nil)
 }
 
 func parseHTTPResponseForID(body []byte, contentType string, reqID *ID) (*Response, error) {

@@ -22,7 +22,6 @@
 //     capped unified-diff-style context window
 //
 // One JSON line per record; append-only, rotated at 32MB.
-
 package context
 
 import (
@@ -74,14 +73,6 @@ var (
 	prefixDriftBareAddLast    time.Time
 	prefixDriftBareAddDropped int
 )
-
-// PrefixDriftCounters reports process-lifetime head-mutation counts: rewrites
-// of an existing head, head inserts, and bare system-role adds onto an empty
-// list. A stable session should show a non-growing set after the first
-// assembly; growth per turn means the cached prefix is being thrown away.
-func PrefixDriftCounters() (rewrites, inserts, bare int64) {
-	return prefixDriftHeadRewrites.Load(), prefixDriftHeadInserts.Load(), prefixDriftBareInserts.Load()
-}
 
 // prefixDriftCountersText renders the counters for a log line.
 func prefixDriftCountersText() string {
@@ -271,6 +262,7 @@ func openPrefixDriftFileLocked(dir string) error {
 		}
 		_ = os.Remove(victim)
 	}
+
 	// Timestamp-major naming (drift-<unixts>-<pid>) so lexicographic order
 	// approximates age order across processes; the pid-major form used to
 	// let a long-lived low-pid process's active file sort "oldest".
@@ -339,30 +331,5 @@ func recordPrefixDrift(event string, old, new provider.Message, oldTokens, newTo
 	prefixDriftWrite(rec)
 }
 
-// prefixDriftActivePath exposes the current sink path for tests.
-func prefixDriftActivePath() string {
-	prefixDriftMu.Lock()
-	defer prefixDriftMu.Unlock()
-	return prefixDriftPath
-}
-
-// ResetPrefixDriftForTest clears the anchor-gate cache and closes any
-// open sink so a test can control HOME/anchor state deterministically.
-// Needed because the 2s stat cache otherwise carries a stale verdict
-// from whichever test in the package touched it first (CI failure on
-// #5895: earlier tests cached disabled under the real HOME).
-func ResetPrefixDriftForTest() {
-	prefixDriftMu.Lock()
-	defer prefixDriftMu.Unlock()
-	if prefixDriftFile != nil {
-		_ = prefixDriftFile.Close()
-		prefixDriftFile = nil
-	}
-	prefixDriftPath = ""
-	prefixDriftEnabled = false
-	prefixDriftLastCheck = time.Time{}
-	// #5892 round-4: reset the bare-add rate gate so tests start with an
-	// open window (round-3's single bare head must always be recorded).
-	prefixDriftBareAddLast = time.Time{}
-	prefixDriftBareAddDropped = 0
-}
+// #5892 round-4: reset the bare-add rate gate so tests start with an
+// open window (round-3's single bare head must always be recorded).

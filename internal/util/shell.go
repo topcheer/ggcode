@@ -25,10 +25,6 @@ var (
 	shellDetected bool
 )
 
-func NewShellCommand(command string) (*exec.Cmd, ShellSpec, error) {
-	return NewShellCommandContext(context.Background(), command)
-}
-
 func NewShellCommandContext(ctx context.Context, command string) (*exec.Cmd, ShellSpec, error) {
 	spec, err := DetectShell()
 	if err != nil {
@@ -65,14 +61,6 @@ func DetectShell() (ShellSpec, error) {
 		}
 	}
 	return shellCache, shellCacheErr
-}
-
-func ResetShellCache() {
-	shellMu.Lock()
-	defer shellMu.Unlock()
-	shellDetected = false
-	shellCache = ShellSpec{}
-	shellCacheErr = nil
 }
 
 const ShellHealthProbeCommand = "echo ggcode-shell-health-probe-ok"

@@ -214,19 +214,6 @@ func FindCJKFont() string {
 	return ""
 }
 
-func FindMonoFont() string {
-	fonts := FindSystemFonts()
-	for _, f := range fonts {
-		if !f.IsCJK {
-			return f.Path
-		}
-	}
-	if len(fonts) > 0 {
-		return fonts[0].Path
-	}
-	return ""
-}
-
 func searchCJKFonts() []string {
 	dirs := fontDirectories()
 	var results []string

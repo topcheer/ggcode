@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -175,11 +174,4 @@ func clipboardWriteCmd(ctx context.Context) (cmd *exec.Cmd, err error) {
 		}
 		return nil, fmt.Errorf("no clipboard utility found (install xclip, xsel, or wl-clipboard)")
 	}
-}
-
-func ClipboardAvailable() bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_, err := clipboardReadCmd(ctx)
-	return err == nil
 }

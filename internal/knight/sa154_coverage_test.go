@@ -329,10 +329,6 @@ func TestSa154IsValidCandidateName(t *testing.T) {
 	}
 }
 
-func TestSa154AnalyzerRecordUsageNoop(t *testing.T) {
-	(&SessionAnalyzer{}).RecordUsage(provider.TokenUsage{})
-}
-
 func TestSa154CheckDependencies(t *testing.T) {
 	r := &ValidationResult{}
 	entry := &SkillEntry{Meta: SkillMeta{Requires: []string{"sa154-no-such-binary-xyz", "go"}}}

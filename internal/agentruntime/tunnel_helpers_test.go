@@ -26,41 +26,6 @@ func TestMarkTunnelMainStreamActiveRequiresMessageID(t *testing.T) {
 	}
 }
 
-func TestAttachTunnelBrokerSetsBrokerState(t *testing.T) {
-	broker := tunnel.NewBroker(nil)
-	defer broker.Stop()
-
-	status := tunnel.StatusData{Status: tunnel.StatusBusy, Message: "working"}
-	activity := "processing"
-	cfg := TunnelAttachConfig{
-		ReplayProvider: func() []tunnel.GatewayMessage {
-			return []tunnel.GatewayMessage{{EventID: "ev-1", Type: tunnel.EventText}}
-		},
-		SessionID:      "sess-1",
-		AuthorityEpoch: 7,
-		SessionInfo:    &tunnel.SessionInfoData{Workspace: "/tmp/repo", Model: "glm", Provider: "zai", Mode: "default"},
-		Status:         &status,
-		Activity:       &activity,
-	}
-
-	AttachTunnelBroker(broker, cfg)
-
-	if got := broker.SessionID(); got != "sess-1" {
-		t.Fatalf("SessionID() = %q", got)
-	}
-	if got := broker.AuthorityEpoch(); got != 7 {
-		t.Fatalf("AuthorityEpoch() = %d", got)
-	}
-	gotStatus, ok := broker.CurrentStatus()
-	if !ok || gotStatus.Status != tunnel.StatusBusy || gotStatus.Message != "working" {
-		t.Fatalf("CurrentStatus() = %+v, ok=%v", gotStatus, ok)
-	}
-	gotActivity, ok := broker.CurrentActivity()
-	if !ok || gotActivity.Activity != "processing" {
-		t.Fatalf("CurrentActivity() = %+v, ok=%v", gotActivity, ok)
-	}
-}
-
 func TestFlushTunnelMainStreamRotatesMessageID(t *testing.T) {
 	broker := tunnel.NewBroker(nil)
 	defer broker.Stop()

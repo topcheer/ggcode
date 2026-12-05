@@ -50,16 +50,6 @@ func readArgv(t *testing.T, path string) []string {
 	return lines
 }
 
-func readArgvAt(t *testing.T, path, want string) int {
-	t.Helper()
-	for i, a := range readArgv(t, path) {
-		if a == want {
-			return i
-		}
-	}
-	return -1
-}
-
 func writeAudio(t *testing.T, dir string) string {
 	t.Helper()
 	p := filepath.Join(dir, "voice.wav")

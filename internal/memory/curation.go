@@ -187,11 +187,6 @@ func curateEntries(metas []MemoryMeta, now time.Time) (active []MemoryMeta, expi
 	return active, expiredCount, dedupedCount, cappedCount
 }
 
-func capByCount(active []MemoryMeta, max int) ([]MemoryMeta, int) {
-	kept, evicted := capByCountSplit(active, max)
-	return kept, len(evicted)
-}
-
 func capByCountSplit(active []MemoryMeta, max int) (kept, evicted []MemoryMeta) {
 	if len(active) <= max {
 		return active, nil

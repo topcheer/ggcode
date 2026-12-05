@@ -76,69 +76,9 @@ func TestMemoryCurator_StartupSweepNeverRunsAtBoot(t *testing.T) {
 
 // A store whose slot a live instance holds (fresh Running mark) is left out
 // of this instance's pass; its own store is still swept.
-func TestMemoryCurator_SweepSkipsStoreHeldByAnotherInstance(t *testing.T) {
-	withTestHome(t)
-	project := memory.NewProjectAutoMemory(t.TempDir())
-	global := memory.NewAutoMemoryAt(t.TempDir())
-	for _, k := range []string{"proj-a", "proj-b"} {
-		if err := project.SaveMemory(k, "body"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := global.SaveMemory("glob-a", "body"); err != nil {
-		t.Fatal(err)
-	}
-	// another instance is curating the GLOBAL store right now
-	writeCuratorSlot(t, global, sweepSlotState{Running: true, StartedAt: time.Now()})
-
-	cur := NewMemoryCurator(global, project, &fakeCuratorProvider{response: `{"actions":[]}`}, MemoryCuratorOptions{})
-	chunk, more := cur.nextSweepChunk()
-	if len(chunk) != 2 || more {
-		t.Fatalf("expected the 2 project keys only (single chunk), got %d keys more=%v: %+v", len(chunk), more, chunk)
-	}
-	for _, ev := range chunk {
-		if ev.Scope != "project" {
-			t.Fatalf("global scope must be skipped while another instance holds its slot, got %+v", ev)
-		}
-	}
-	// the other instance's mark is untouched
-	if st := readCuratorSlot(t, global); !st.Running {
-		t.Fatal("held slot must not be released by the instance that did not acquire it")
-	}
-	if st := readCuratorSlot(t, project); !st.Running {
-		t.Fatal("project slot must be held for the duration of the pass")
-	}
-	// pass completes -> the slot we took is released
-	if c, _ := cur.nextSweepChunk(); len(c) != 0 {
-		t.Fatalf("expected completion signal, got %d keys", len(c))
-	}
-	if st := readCuratorSlot(t, project); st.Running {
-		t.Fatal("project slot must be released when the pass completes")
-	}
-	if st := readCuratorSlot(t, global); !st.Running {
-		t.Fatal("global slot must still be marked running (owned by the other instance)")
-	}
-}
 
 // A stale Running mark (crashed instance, older than sweepSlotStaleAfter) is
 // reclaimable, so a dead holder cannot starve the store forever.
-func TestMemoryCurator_SweepReclaimsStaleSlot(t *testing.T) {
-	withTestHome(t)
-	global := memory.NewAutoMemoryAt(t.TempDir())
-	if err := global.SaveMemory("glob-a", "body"); err != nil {
-		t.Fatal(err)
-	}
-	writeCuratorSlot(t, global, sweepSlotState{Running: true, StartedAt: time.Now().Add(-2 * sweepSlotStaleAfter)})
-
-	cur := NewMemoryCurator(global, nil, &fakeCuratorProvider{response: `{"actions":[]}`}, MemoryCuratorOptions{})
-	chunk, _ := cur.nextSweepChunk()
-	if len(chunk) != 1 || chunk[0].Scope != "global" {
-		t.Fatalf("stale slot must be reclaimed: %+v", chunk)
-	}
-	if st := readCuratorSlot(t, global); !st.Running || time.Since(st.StartedAt) > time.Minute {
-		t.Fatalf("slot must be re-stamped by the new holder: %+v", st)
-	}
-}
 
 // Slots stay held for the WHOLE pass (several chunks), and the heartbeat
 // re-stamps them so a pass longer than sweepSlotStaleAfter is not reclaimed.
@@ -163,6 +103,7 @@ func TestMemoryCurator_SlotsHeldAcrossChunksAndHeartbeat(t *testing.T) {
 	if st := readCuratorSlot(t, project); time.Since(st.StartedAt) > time.Minute {
 		t.Fatalf("heartbeat must re-stamp a running slot: started %s", st.StartedAt)
 	}
+
 	// a non-running slot is left alone by the heartbeat
 	writeCuratorSlot(t, project, sweepSlotState{Running: false, StartedAt: old})
 	refreshCuratorSweepSlots(nil, project, time.Now)
@@ -172,4 +113,70 @@ func TestMemoryCurator_SlotsHeldAcrossChunksAndHeartbeat(t *testing.T) {
 	// releaseSweepSlots is idempotent
 	cur.releaseSweepSlots()
 	cur.releaseSweepSlots()
+}
+
+// A store whose slot a live instance holds (fresh Running mark) is left out
+// of this instance's pass; its own store is still swept.
+func TestMemoryCurator_SweepSkipsStoreHeldByAnotherInstance(t *testing.T) {
+	withTestHome(t)
+	project := memory.NewProjectAutoMemory(t.TempDir())
+	global := memory.NewProjectAutoMemory(t.TempDir())
+	for _, k := range []string{"proj-a", "proj-b"} {
+		if err := project.SaveMemory(k, "body"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := global.SaveMemory("glob-a", "body"); err != nil {
+		t.Fatal(err)
+	}
+
+	writeCuratorSlot(t, global, sweepSlotState{Running: true, StartedAt: time.Now()})
+
+	cur := NewMemoryCurator(global, project, &fakeCuratorProvider{response: `{"actions":[]}`}, MemoryCuratorOptions{})
+	chunk, more := cur.nextSweepChunk()
+	if len(chunk) != 2 || more {
+		t.Fatalf("expected the 2 project keys only (single chunk), got %d keys more=%v: %+v", len(chunk), more, chunk)
+	}
+	for _, ev := range chunk {
+		if ev.Scope != "project" {
+			t.Fatalf("global scope must be skipped while another instance holds its slot, got %+v", ev)
+		}
+	}
+
+	if st := readCuratorSlot(t, global); !st.Running {
+		t.Fatal("held slot must not be released by the instance that did not acquire it")
+	}
+	if st := readCuratorSlot(t, project); !st.Running {
+		t.Fatal("project slot must be held for the duration of the pass")
+	}
+
+	if c, _ := cur.nextSweepChunk(); len(c) != 0 {
+		t.Fatalf("expected completion signal, got %d keys", len(c))
+	}
+	if st := readCuratorSlot(t, project); st.Running {
+		t.Fatal("project slot must be released when the pass completes")
+	}
+	if st := readCuratorSlot(t, global); !st.Running {
+		t.Fatal("global slot must still be marked running (owned by the other instance)")
+	}
+}
+
+// A stale Running mark (crashed instance, older than sweepSlotStaleAfter) is
+// reclaimable, so a dead holder cannot starve the store forever.
+func TestMemoryCurator_SweepReclaimsStaleSlot(t *testing.T) {
+	withTestHome(t)
+	global := memory.NewProjectAutoMemory(t.TempDir())
+	if err := global.SaveMemory("glob-a", "body"); err != nil {
+		t.Fatal(err)
+	}
+	writeCuratorSlot(t, global, sweepSlotState{Running: true, StartedAt: time.Now().Add(-2 * sweepSlotStaleAfter)})
+
+	cur := NewMemoryCurator(global, nil, &fakeCuratorProvider{response: `{"actions":[]}`}, MemoryCuratorOptions{})
+	chunk, _ := cur.nextSweepChunk()
+	if len(chunk) != 1 || chunk[0].Scope != "global" {
+		t.Fatalf("stale slot must be reclaimed: %+v", chunk)
+	}
+	if st := readCuratorSlot(t, global); !st.Running || time.Since(st.StartedAt) > time.Minute {
+		t.Fatalf("slot must be re-stamped by the new holder: %+v", st)
+	}
 }

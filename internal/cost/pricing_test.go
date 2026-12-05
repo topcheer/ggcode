@@ -55,30 +55,6 @@ func TestPricingTable_NoFakePerTokenPrices(t *testing.T) {
 	}
 }
 
-func TestPricingTable_Merge(t *testing.T) {
-	base := DefaultPricingTable()
-	custom := PricingTable{
-		"anthropic": {
-			"claude-sonnet-4-6": {Type: PricingPerToken, InputPerM: 3.0, OutputPerM: 15.0},
-		},
-	}
-	merged := base.Merge(custom)
-	rate, ok := merged.Get("github-copilot", "gpt-4o")
-	if !ok {
-		t.Error("base entries should survive merge")
-	}
-	if rate.Type != PricingSubscription {
-		t.Error("copilot should still be subscription after merge")
-	}
-	rate, ok = merged.Get("anthropic", "claude-sonnet-4-6")
-	if !ok {
-		t.Error("custom entries should be added")
-	}
-	if !rate.IsMetered() {
-		t.Error("custom anthropic entry should be metered")
-	}
-}
-
 func TestIsCodingPlanEndpoint(t *testing.T) {
 	tests := []struct {
 		endpoint string

@@ -4,55 +4,12 @@ package wailskit
 
 import (
 	"encoding/json"
+	"github.com/topcheer/ggcode/internal/security"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/topcheer/ggcode/internal/security"
 )
-
-func TestIssue583_RedactForDisplay(t *testing.T) {
-	tests := []struct {
-		name         string
-		input        string
-		wantRedacted bool
-	}{
-		{
-			name:         "stripe sk-live key",
-			input:        "api_key: sk-live-1234567890abcdef1234567890abcdef1234567890",
-			wantRedacted: true,
-		},
-		{
-			name:         "openai sk- key",
-			input:        `{"api_key":"sk-proj-AbCdEf1234567890abcdefghijklmnopqrstuvwxyz"}`,
-			wantRedacted: true,
-		},
-		{
-			name:         "anthropic key",
-			input:        "ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz1234567890123456789012345678901234567890",
-			wantRedacted: true,
-		},
-		{
-			name:         "no secrets",
-			input:        "hello world",
-			wantRedacted: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			redacted := security.RedactForDisplay(tt.input)
-			hasSecret := security.HasSecretPattern(tt.input)
-			if hasSecret != tt.wantRedacted {
-				t.Errorf("HasSecretPattern(%q) = %v, want %v", tt.input, hasSecret, tt.wantRedacted)
-			}
-			if hasSecret && redacted == tt.input {
-				t.Error("RedactForDisplay did not modify secret content")
-			}
-		})
-	}
-}
 
 func TestIssue583_MarkdownExportRedaction(t *testing.T) {
 	msgs := []SessionMessage{
@@ -212,4 +169,45 @@ func TestIssue583_ListSessionsLockErrorFailClosed(t *testing.T) {
 		t.Logf("ListSessions returned error (expected in test env): %v", err)
 	}
 	_ = list
+}
+
+func TestIssue583_RedactForDisplay(t *testing.T) {
+	tests := []struct {
+		name         string
+		input        string
+		wantRedacted bool
+	}{
+		{
+			name:         "stripe sk-live key",
+			input:        "api_key: sk-live-1234567890abcdef1234567890abcdef1234567890",
+			wantRedacted: true,
+		},
+		{
+			name:         "openai sk- key",
+			input:        `{"api_key":"sk-proj-AbCdEf1234567890abcdefghijklmnopqrstuvwxyz"}`,
+			wantRedacted: true,
+		},
+		{
+			name:         "anthropic key",
+			input:        "ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz1234567890123456789012345678901234567890",
+			wantRedacted: true,
+		},
+		{
+			name:         "no secrets",
+			input:        "hello world",
+			wantRedacted: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			redacted := security.RedactForDisplay(tt.input)
+			if tt.wantRedacted && redacted == tt.input {
+				t.Error("RedactForDisplay did not modify secret content")
+			}
+			if !tt.wantRedacted && redacted != tt.input {
+				t.Errorf("RedactForDisplay modified secret-free content: %q", redacted)
+			}
+		})
+	}
 }

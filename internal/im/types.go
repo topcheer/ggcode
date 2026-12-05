@@ -311,16 +311,6 @@ type Closer interface {
 	Close() error
 }
 
-func LastMessageID(b ChannelBinding) string {
-	if id := strings.TrimSpace(b.LastOutboundMessageID); id != "" {
-		return id
-	}
-	if id := strings.TrimSpace(b.LastInboundMessageID); id != "" {
-		return id
-	}
-	return ""
-}
-
 func LastReactionTargetMessageID(b ChannelBinding) string {
 	if id := strings.TrimSpace(b.LastInboundMessageID); id != "" {
 		return id

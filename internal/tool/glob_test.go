@@ -8,47 +8,6 @@ import (
 	"testing"
 )
 
-func TestGlobBasicPattern(t *testing.T) {
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package main"), 0o644)
-	os.WriteFile(filepath.Join(dir, "b.go"), []byte("package main"), 0o644)
-	os.WriteFile(filepath.Join(dir, "c.txt"), []byte("hello"), 0o644)
-
-	g := Glob{}
-	input, _ := json.Marshal(map[string]string{"pattern": "*.go", "directory": dir})
-	result, err := g.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-	if !containsAll(result.Content, "a.go", "b.go") {
-		t.Errorf("expected a.go and b.go in output: %s", result.Content)
-	}
-	if containsStr(result.Content, "c.txt") {
-		t.Error("c.txt should not match *.go")
-	}
-}
-
-func TestGlobNoMatch(t *testing.T) {
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello"), 0o644)
-
-	g := Glob{}
-	input, _ := json.Marshal(map[string]string{"pattern": "*.go", "directory": dir})
-	result, err := g.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-	if !containsStr(result.Content, "No files matched") {
-		t.Errorf("expected no match message: %s", result.Content)
-	}
-}
-
 func TestGlobInvalidInput(t *testing.T) {
 	g := Glob{}
 	result, err := g.Execute(context.Background(), json.RawMessage(`not json`))
@@ -94,6 +53,47 @@ func TestGlobNonexistentDirectory(t *testing.T) {
 	t.Logf("result: %s", result.Content)
 }
 
+func TestGlobBasicPattern(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package main"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.go"), []byte("package main"), 0o644)
+	os.WriteFile(filepath.Join(dir, "c.txt"), []byte("hello"), 0o644)
+
+	g := Glob{}
+	input, _ := json.Marshal(map[string]string{"pattern": "*.go", "directory": dir})
+	result, err := g.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+	if !containsAll(result.Content, "a.go", "b.go") {
+		t.Errorf("expected a.go and b.go in output: %s", result.Content)
+	}
+	if containsStr(result.Content, "c.txt") {
+		t.Error("c.txt should not match *.go")
+	}
+}
+
+func TestGlobNoMatch(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello"), 0o644)
+
+	g := Glob{}
+	input, _ := json.Marshal(map[string]string{"pattern": "*.go", "directory": dir})
+	result, err := g.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+	if !containsStr(result.Content, "No files matched") {
+		t.Errorf("expected no match message: %s", result.Content)
+	}
+}
+
 func TestGlobRecursivePattern(t *testing.T) {
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "sub")
@@ -114,6 +114,18 @@ func TestGlobRecursivePattern(t *testing.T) {
 	}
 }
 
+func TestGlobDescriptionClarifiesPathOnlyUse(t *testing.T) {
+	tool := Glob{}
+	for _, want := range []string{"only need file paths", "search_files or grep", "search file contents"} {
+		if !containsStr(tool.Description(), want) {
+			t.Fatalf("glob description should mention %q, got %q", want, tool.Description())
+		}
+	}
+	if !containsStr(string(tool.Parameters()), "path matching only") {
+		t.Fatalf("glob schema should clarify path-only matching, got %s", string(tool.Parameters()))
+	}
+}
+
 func TestFilterByTrackedExactKeyNotSuffix(t *testing.T) {
 	dir := t.TempDir()
 
@@ -126,17 +138,5 @@ func TestFilterByTrackedExactKeyNotSuffix(t *testing.T) {
 	got := filterByTracked(matches, dir, tracked)
 	if len(got) != 1 || got[0] != filepath.Join(dir, "main.go") {
 		t.Errorf("expected only root main.go, got %v", got)
-	}
-}
-
-func TestGlobDescriptionClarifiesPathOnlyUse(t *testing.T) {
-	tool := Glob{}
-	for _, want := range []string{"only need file paths", "search_files or grep", "search file contents"} {
-		if !containsStr(tool.Description(), want) {
-			t.Fatalf("glob description should mention %q, got %q", want, tool.Description())
-		}
-	}
-	if !containsStr(string(tool.Parameters()), "path matching only") {
-		t.Fatalf("glob schema should clarify path-only matching, got %s", string(tool.Parameters()))
 	}
 }

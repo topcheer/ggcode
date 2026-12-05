@@ -48,12 +48,6 @@ func (r *recordingViewer) Annotate(ev ViewAnnotation) {
 
 func (r *recordingViewer) Layout(vw, vh float64) {}
 
-func (r *recordingViewer) closedReasons() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.closed...)
-}
-
 func fakeProfile(lastUsed time.Time) *browserProfile {
 	return &browserProfile{
 		allocCancel: func() {},
@@ -79,6 +73,7 @@ func TestBrowserView_ReaperSkipsProfileViewerFollows(t *testing.T) {
 	time.Sleep(50 * time.Millisecond) // let the follow loop register
 
 	b.reapIdleBrowserProfiles(time.Now())
+	// No viewer: both tabs freeze (pre-existing behaviour).
 	b.mu.Lock()
 	_, still := b.profiles["sess-rc"]
 	b.mu.Unlock()
@@ -114,6 +109,37 @@ func TestBrowserView_ReaperUnchangedWithoutViewer(t *testing.T) {
 	}
 }
 
+// A viewer following a DIFFERENT tab does not keep this one awake.
+
+// A tab appears (no real Chrome behind it: the bind fails fast and the
+// loop keeps running), then the tab dies -> closed.
+
+func TestBrowserView_AttachWithoutBrowserFails(t *testing.T) {
+	prev := activeBrowser.Load()
+	activeBrowser.Store(nil)
+	defer activeBrowser.Store(prev)
+	if _, err := AttachBrowserViewer(&recordingViewer{}); err == nil {
+		t.Fatal("expected an error when the browser tool is not initialised")
+	}
+}
+
+func (r *recordingViewer) closedReasons() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.closed...)
+}
+
+func waitFor(t *testing.T, d time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // Post-action freeze: the mirrored tab stays awake, every other tab sleeps.
 func TestBrowserView_FreezeSkipsMirroredTab(t *testing.T) {
 	b := NewBrowser()
@@ -130,7 +156,6 @@ func TestBrowserView_FreezeSkipsMirroredTab(t *testing.T) {
 	b.viewTarget = &browserViewTarget{profile: "sess-fz", session: "default"}
 	b.mu.Unlock()
 
-	// No viewer: both tabs freeze (pre-existing behaviour).
 	b.mu.Lock()
 	got := b.tabsToFreezeAfterActionLocked(p, "sess-fz", "default")
 	b.mu.Unlock()
@@ -148,7 +173,6 @@ func TestBrowserView_FreezeSkipsMirroredTab(t *testing.T) {
 		t.Fatalf("mirrored tab must stay awake; expected only the other tab, got %d", len(got))
 	}
 
-	// A viewer following a DIFFERENT tab does not keep this one awake.
 	b.mu.Lock()
 	got = b.tabsToFreezeAfterActionLocked(p, "sess-fz", "other")
 	b.mu.Unlock()
@@ -166,20 +190,17 @@ func TestBrowserView_FollowLoopReportsWaitingAndClosed(t *testing.T) {
 	detach := b.attachViewer(v)
 	defer detach.Detach()
 
-	// No browser action yet -> waiting (first action).
 	waitFor(t, 2*time.Second, func() bool { return len(v.closedReasons()) > 0 })
 	if r := v.closedReasons(); r[len(r)-1] != "waiting for the agent's first browser action" {
 		t.Fatalf("expected first-action waiting reason, got %v", r)
 	}
-	// Action recorded but its tab not started yet -> waiting (tab).
+
 	b.recordViewTarget("sess-wait", "default")
 	waitFor(t, 2*time.Second, func() bool {
 		r := v.closedReasons()
 		return len(r) > 0 && r[len(r)-1] == "waiting for the agent's browser tab"
 	})
 
-	// A tab appears (no real Chrome behind it: the bind fails fast and the
-	// loop keeps running), then the tab dies -> closed.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	b.mu.Lock()
@@ -193,24 +214,4 @@ func TestBrowserView_FollowLoopReportsWaitingAndClosed(t *testing.T) {
 		r := v.closedReasons()
 		return len(r) > 0 && r[len(r)-1] == "the agent's browser was closed"
 	})
-}
-
-func TestBrowserView_AttachWithoutBrowserFails(t *testing.T) {
-	prev := activeBrowser.Load()
-	activeBrowser.Store(nil)
-	defer activeBrowser.Store(prev)
-	if _, err := AttachBrowserViewer(&recordingViewer{}); err == nil {
-		t.Fatal("expected an error when the browser tool is not initialised")
-	}
-}
-
-func waitFor(t *testing.T, d time.Duration, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 }

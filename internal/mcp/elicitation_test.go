@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 )
@@ -141,54 +140,5 @@ func TestElicitationResultJSON(t *testing.T) {
 	declineJSON, _ := json.Marshal(declineResult)
 	if string(declineJSON) != `{"action":"decline"}` {
 		t.Errorf("decline result should have no content, got %s", string(declineJSON))
-	}
-}
-
-func TestElicitationHandlerSetter(t *testing.T) {
-	c := NewClient("test", "echo", nil)
-	if c.elicitationHandler != nil {
-		t.Fatal("expected nil elicitation handler by default")
-	}
-
-	c.SetElicitationHandler(func(ctx context.Context, p ElicitationParams) (*ElicitationResult, error) {
-		return &ElicitationResult{Action: ElicitationActionAccept}, nil
-	})
-	if c.elicitationHandler == nil {
-		t.Fatal("expected non-nil elicitation handler after SetElicitationHandler")
-	}
-
-	c.SetElicitationHandler(nil)
-	if c.elicitationHandler != nil {
-		t.Fatal("expected nil elicitation handler after setting nil")
-	}
-}
-
-func TestElicitationHandlerRejectsWhenNil(t *testing.T) {
-
-	c := NewClient("test", "echo", nil)
-	if c.elicitationHandler != nil {
-		t.Fatal("expected nil elicitation handler by default")
-	}
-
-	caps := ClientCaps{
-		Roots: struct {
-			ListChanged bool `json:"listChanged,omitempty"`
-		}{ListChanged: true},
-	}
-	if c.elicitationHandler != nil {
-		caps.Elicitation = &ElicitationCapability{Form: &struct{}{}, URL: &struct{}{}}
-	}
-	if caps.Elicitation != nil {
-		t.Fatal("elicitation capability should not be advertised when handler is nil")
-	}
-
-	c.SetElicitationHandler(func(ctx context.Context, p ElicitationParams) (*ElicitationResult, error) {
-		return &ElicitationResult{Action: ElicitationActionAccept}, nil
-	})
-	if c.elicitationHandler != nil {
-		caps.Elicitation = &ElicitationCapability{Form: &struct{}{}, URL: &struct{}{}}
-	}
-	if caps.Elicitation == nil {
-		t.Fatal("elicitation capability should be advertised when handler is set")
 	}
 }

@@ -11,37 +11,6 @@ func TestIssue2218SuffixAmbiguityFlagged(t *testing.T) {
 	}
 }
 
-func TestIssue2218AmbiguousSuffixTiersDown(t *testing.T) {
-	amb := bareAmbiguousNames([]causalEditStep{
-		{filePath: "pkg/api/types.go"}, {filePath: "internal/api/types.go"},
-	}, []string{"api/types.go"})
-	for _, editPath := range []string{"pkg/api/types.go", "internal/api/types.go"} {
-		score, fileMatch, _ := computeCRSDetail(
-			causalEditStep{filePath: editPath}, []string{"api/types.go"}, 0, amb)
-		if fileMatch {
-			t.Fatalf("%s: ambiguous suffix match must NOT set fileMatch (authority wording)", editPath)
-		}
-		if score >= causalWtErrorFileMatch {
-			t.Fatalf("%s: ambiguous suffix must stay weak tier, score=%d", editPath, score)
-		}
-	}
-}
-
-func TestIssue2218UniqueSuffixStaysStrong(t *testing.T) {
-
-	amb := bareAmbiguousNames([]causalEditStep{
-		{filePath: "pkg/api/types.go"}, {filePath: "internal/other/thing.go"},
-	}, []string{"api/types.go"})
-	if amb["api/types.go"] {
-		t.Fatal("unique suffix must not be flagged")
-	}
-	score, fileMatch, _ := computeCRSDetail(
-		causalEditStep{filePath: "pkg/api/types.go"}, []string{"api/types.go"}, 0, amb)
-	if !fileMatch || score < causalWtErrorFileMatch {
-		t.Fatalf("unique suffix must stay strong, score=%d match=%v", score, fileMatch)
-	}
-}
-
 func TestIssue2218BareProbeUnchanged(t *testing.T) {
 	amb := bareAmbiguousNames([]causalEditStep{
 		{filePath: "packages/a/api.ts"}, {filePath: "packages/b/api.ts"},

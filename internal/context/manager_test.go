@@ -968,22 +968,6 @@ func TestContextManager_RecordUsageOverridesCheckpointBaseline(t *testing.T) {
 	}
 }
 
-func retainedConversationMessages(msgs []provider.Message) int {
-	count := 0
-	for i, msg := range msgs {
-		if msg.Role == "system" {
-			if i == 0 {
-				continue
-			}
-			if containsSummaryMarker(msg) {
-				continue
-			}
-		}
-		count++
-	}
-	return count
-}
-
 func containsSummaryMarker(msg provider.Message) bool {
 	for _, block := range msg.Content {
 		if block.Type == "text" && strings.Contains(block.Text, "[Previous conversation summary]") {
@@ -1054,19 +1038,6 @@ func TestRemoveLastAssistantGroup_Empty(t *testing.T) {
 	if result != "" {
 		t.Errorf("expected empty string for empty context, got %q", result)
 	}
-}
-
-func findToolResult(t *testing.T, msgs []provider.Message, toolID string) provider.ContentBlock {
-	t.Helper()
-	for _, msg := range msgs {
-		for _, b := range msg.Content {
-			if b.Type == "tool_result" && b.ToolID == toolID {
-				return b
-			}
-		}
-	}
-	t.Fatalf("tool_result with id %s not found", toolID)
-	return provider.ContentBlock{}
 }
 
 func TestFormatToolInputForSummary(t *testing.T) {
@@ -1295,13 +1266,6 @@ func TestExtractUserRequests_Empty(t *testing.T) {
 	if len(requests) != 0 {
 		t.Errorf("expected 0 user requests, got %d", len(requests))
 	}
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "..."
 }
 
 func TestCompactSupersededReads_SingleRead(t *testing.T) {
@@ -1730,28 +1694,6 @@ func TestNormalizeFilePath(t *testing.T) {
 		if got != tc.expected {
 			t.Errorf("normalizeFilePath(%q) = %q, want %q", tc.input, got, tc.expected)
 		}
-	}
-}
-
-func TestExtractReadPaths(t *testing.T) {
-	paths := extractReadPaths("read_file", json.RawMessage(`{"path":"/foo.go"}`))
-	if len(paths) != 1 || paths[0] != "/foo.go" {
-		t.Errorf("read_file: expected [/foo.go], got %v", paths)
-	}
-
-	paths = extractReadPaths("multi_file_read", json.RawMessage(`{"files":[{"path":"/a.go"},{"path":"/b.go"}]}`))
-	if len(paths) != 2 || paths[0] != "/a.go" || paths[1] != "/b.go" {
-		t.Errorf("multi_file_read: expected [/a.go /b.go], got %v", paths)
-	}
-
-	paths = extractReadPaths("edit_file", json.RawMessage(`{"file_path":"/foo.go"}`))
-	if len(paths) != 0 {
-		t.Errorf("edit_file: expected [], got %v", paths)
-	}
-
-	paths = extractReadPaths("read_file", nil)
-	if len(paths) != 0 {
-		t.Errorf("empty input: expected [], got %v", paths)
 	}
 }
 

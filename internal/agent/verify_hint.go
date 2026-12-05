@@ -33,51 +33,6 @@ var sourceMutatingTools = map[string]bool{
 
 var fileEditingTools = sourceMutatingTools
 
-func assertEditToolMapsInSync() bool {
-	if !(len(sourceMutatingTools) == 9 && fileEditingTools["batch_replace"] &&
-		strategyFixationIsMutation("file_ops") && strategyFixationIsMutation("multi_file_write")) {
-		return false
-	}
-
-	for _, m := range []map[string]bool{
-		editTools,
-		causalEditTools,
-		outcomeCorrectiveTools,
-		productiveEditTools,
-		editToolSet,
-		reproducerEditToolNames,
-	} {
-		if len(m) != len(sourceMutatingTools) {
-			return false
-		}
-		for t := range sourceMutatingTools {
-			if !m[t] {
-				return false
-			}
-		}
-	}
-
-	for _, m := range []map[string]bool{
-		privilegedSinkTools,
-		mutatingToolNamesFrag,
-		qcActionTools,
-		integrationMutatingTools,
-	} {
-		for t := range sourceMutatingTools {
-			if !m[t] {
-				return false
-			}
-		}
-	}
-
-	for t := range sourceMutatingTools {
-		if !isEditingTool(t) {
-			return false
-		}
-	}
-	return true
-}
-
 var fileReadingTools = map[string]bool{
 	"read_file":       true,
 	"multi_file_read": true,
@@ -450,65 +405,6 @@ func extractFilePathFromArgs(toolName string, args json.RawMessage) string {
 	}
 
 	return ""
-}
-
-func sfExtractMutationPaths(args json.RawMessage) []string {
-	if len(args) == 0 {
-		return nil
-	}
-
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(args, &raw); err != nil {
-		return nil
-	}
-
-	var out []string
-	seen := make(map[string]bool)
-	add := func(s string) {
-		if s != "" && !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-
-	sfAddStringFields(add, raw, "file_path", "path", "notebook_path")
-
-	if filesRaw, ok := raw["files"]; ok {
-		sfAddMapListStringFields(add, filesRaw, "file_path", "path")
-		var plainFiles []string
-		if json.Unmarshal(filesRaw, &plainFiles) == nil {
-			for _, s := range plainFiles {
-				add(s)
-			}
-		}
-	}
-
-	if opsRaw, ok := raw["operations"]; ok {
-		sfAddMapListStringFields(add, opsRaw, "source", "destination")
-	}
-
-	return out
-}
-
-func sfAddStringFields(add func(string), raw map[string]json.RawMessage, fields ...string) {
-	for _, field := range fields {
-		if v, ok := raw[field]; ok {
-			var s string
-			if json.Unmarshal(v, &s) == nil {
-				add(s)
-			}
-		}
-	}
-}
-
-func sfAddMapListStringFields(add func(string), rawJSON json.RawMessage, fields ...string) {
-	var list []map[string]json.RawMessage
-	if json.Unmarshal(rawJSON, &list) != nil {
-		return
-	}
-	for _, entry := range list {
-		sfAddStringFields(add, entry, fields...)
-	}
 }
 
 func isSourceCodeFile(path string) bool {

@@ -1,119 +1,23 @@
 package knight
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/topcheer/ggcode/internal/config"
+	"context"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
+	"sync"
+	"time"
 )
 
 type barrierStore struct {
 	session.Store
 	lists atomic.Int32
 	loads atomic.Int32
-}
-
-func (s *barrierStore) List() ([]*session.Session, error) {
-	s.lists.Add(1)
-	deadline := time.Now().Add(750 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if s.loads.Load() >= 0 && s.lists.Load() >= 2 {
-			break
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	return s.Store.List()
-}
-
-func (s *barrierStore) Load(id string) (*session.Session, error) {
-	s.loads.Add(1)
-	return s.Store.Load(id)
-}
-
-func TestAnalyzeRecentSessionsInFlightMutualExclusion(t *testing.T) {
-
-	dir, err := os.MkdirTemp("", "knight-issue977-")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	t.Cleanup(func() {
-		deadline := time.Now().Add(3 * time.Second)
-		for {
-			if err := os.RemoveAll(dir); err == nil || time.Now().After(deadline) {
-				return
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	})
-	homeDir := filepath.Join(dir, "home")
-	projDir := filepath.Join(dir, "project")
-	storeDir := filepath.Join(homeDir, ".ggcode", "sessions")
-	if err := os.MkdirAll(storeDir, 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	base, err := session.NewJSONLStore(storeDir)
-	if err != nil {
-		t.Fatalf("NewJSONLStore: %v", err)
-	}
-	ses := session.NewSession("zai", "test", "test-model")
-	base.AppendMessage(ses, provider.Message{
-		Role:    "user",
-		Content: []provider.ContentBlock{{Type: "text", Text: "run the build"}},
-	})
-	base.AppendMessage(ses, provider.Message{
-		Role: "assistant",
-		Content: []provider.ContentBlock{
-			{Type: "text", Text: "I will create a debug binary"},
-			{Type: "tool_use", ToolName: "run_command", ToolID: "b1"},
-		},
-	})
-	base.AppendMessage(ses, provider.Message{
-		Role: "user",
-		Content: []provider.ContentBlock{
-			{Type: "text", Text: "你需要编译的是正式的 ggcode 二进制而不是什么 debug 二进制，用 make build"},
-		},
-	})
-	base.AppendMessage(ses, provider.Message{
-		Role:    "assistant",
-		Content: []provider.ContentBlock{{Type: "text", Text: "Understood, using make build"}},
-	})
-
-	store := &barrierStore{Store: base}
-	cfg := config.DefaultKnightConfig()
-	cfg.Enabled = true
-	k := New(cfg, homeDir, projDir, store)
-
-	k.mu.Lock()
-	k.running = true
-	k.mu.Unlock()
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		if err := k.analyzeRecentSessions(context.Background()); err != nil {
-			t.Errorf("tick-path analyzeRecentSessions: %v", err)
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		if err := k.PerformSkillAnalysis(context.Background()); err != nil {
-			t.Errorf("daemon-path PerformSkillAnalysis: %v", err)
-		}
-	}()
-	wg.Wait()
-
-	if got := store.loads.Load(); got != 1 {
-		t.Fatalf("session analyzed %d times across concurrent entry points; want exactly 1 (in-flight guard missing or ineffective)", got)
-	}
 }
 
 func TestBaselineReplayBodyIncludesNameAndDescription(t *testing.T) {
@@ -179,27 +83,87 @@ func TestParseAutoPromoteEvalDecisionTruncatesRawOutput(t *testing.T) {
 	}
 }
 
-func TestAppendAutoPromoteEvalTruncatesRawOutput(t *testing.T) {
-	dir := t.TempDir()
-	k := New(config.DefaultKnightConfig(), dir, dir, nil)
-	entry := &SkillEntry{Name: "s", Scope: "project", Path: "p"}
-	decision := autoPromoteEvalDecision{Promote: true, RawOutput: strings.Repeat("x", 300*1024)}
-	k.appendAutoPromoteEval(entry, decision)
-	ev, err := k.RecentAutoPromoteEvals(10)
+func TestAnalyzeRecentSessionsInFlightMutualExclusion(t *testing.T) {
+
+	dir, err := os.MkdirTemp("", "knight-issue977-")
 	if err != nil {
-		t.Fatalf("RecentAutoPromoteEvals: %v", err)
+		t.Fatalf("MkdirTemp: %v", err)
 	}
-	if len(ev) != 1 {
-		t.Fatalf("entries = %d, want 1", len(ev))
+	t.Cleanup(func() {
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			if err := os.RemoveAll(dir); err == nil || time.Now().After(deadline) {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	homeDir := filepath.Join(dir, "home")
+	projDir := filepath.Join(dir, "project")
+	storeDir := filepath.Join(homeDir, ".ggcode", "sessions")
+	if err := os.MkdirAll(storeDir, 0755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
 	}
-	if max := evalLogMaxRawOutput + 64; len(ev[0].RawOutput) > max {
-		t.Fatalf("persisted RawOutput len = %d, want <= %d", len(ev[0].RawOutput), max)
+	base, err := session.NewJSONLStore(storeDir)
+	if err != nil {
+		t.Fatalf("NewJSONLStore: %v", err)
+	}
+	ses := session.NewSession("zai", "test", "test-model")
+	base.AppendMessage(ses, provider.Message{
+		Role:    "user",
+		Content: []provider.ContentBlock{{Type: "text", Text: "run the build"}},
+	})
+	base.AppendMessage(ses, provider.Message{
+		Role: "assistant",
+		Content: []provider.ContentBlock{
+			{Type: "text", Text: "I will create a debug binary"},
+			{Type: "tool_use", ToolName: "run_command", ToolID: "b1"},
+		},
+	})
+	base.AppendMessage(ses, provider.Message{
+		Role: "user",
+		Content: []provider.ContentBlock{
+			{Type: "text", Text: "你需要编译的是正式的 ggcode 二进制而不是什么 debug 二进制，用 make build"},
+		},
+	})
+	base.AppendMessage(ses, provider.Message{
+		Role:    "assistant",
+		Content: []provider.ContentBlock{{Type: "text", Text: "Understood, using make build"}},
+	})
+
+	store := &barrierStore{Store: base}
+	cfg := defaultKnightConfig()
+	cfg.Enabled = true
+	k := New(cfg, homeDir, projDir, store)
+
+	k.mu.Lock()
+	k.running = true
+	k.mu.Unlock()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := k.analyzeRecentSessions(context.Background()); err != nil {
+			t.Errorf("tick-path analyzeRecentSessions: %v", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if err := k.PerformSkillAnalysis(context.Background()); err != nil {
+			t.Errorf("daemon-path PerformSkillAnalysis: %v", err)
+		}
+	}()
+	wg.Wait()
+
+	if got := store.loads.Load(); got != 1 {
+		t.Fatalf("session analyzed %d times across concurrent entry points; want exactly 1 (in-flight guard missing or ineffective)", got)
 	}
 }
 
 func TestRecentAutoPromoteEvalsSkipsOversizedLines(t *testing.T) {
 	dir := t.TempDir()
-	k := New(config.DefaultKnightConfig(), dir, dir, nil)
+	k := New(defaultKnightConfig(), dir, dir, nil)
 	logPath := filepath.Join(dir, ".ggcode", "skill-auto-promote-evals.jsonl")
 	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
@@ -219,38 +183,19 @@ func TestRecentAutoPromoteEvalsSkipsOversizedLines(t *testing.T) {
 	}
 }
 
-func TestAutoPromoteEvalLogRotation(t *testing.T) {
-	dir := t.TempDir()
-	k := New(config.DefaultKnightConfig(), dir, dir, nil)
-	logPath := filepath.Join(dir, ".ggcode", "skill-auto-promote-evals.jsonl")
-	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
+func (s *barrierStore) List() ([]*session.Session, error) {
+	s.lists.Add(1)
+	deadline := time.Now().Add(750 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if s.loads.Load() >= 0 && s.lists.Load() >= 2 {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
-	old := strings.Repeat("{\"skill\":\"old\"}\n", 32)
-	if err := os.WriteFile(logPath, []byte(old), 0600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-	origThreshold := evalLogRotateBytes
-	evalLogRotateBytes = 64
-	defer func() { evalLogRotateBytes = origThreshold }()
+	return s.Store.List()
+}
 
-	k.appendAutoPromoteEval(&SkillEntry{Name: "s", Scope: "project"}, autoPromoteEvalDecision{Promote: true})
-
-	rotated, err := os.ReadFile(logPath + ".1")
-	if err != nil {
-		t.Fatalf("rotated generation missing: %v", err)
-	}
-	if !strings.Contains(string(rotated), `"old"`) {
-		t.Fatal("rotated file should hold the previous entries")
-	}
-	cur, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatalf("ReadFile current log: %v", err)
-	}
-	if strings.Contains(string(cur), `"old"`) {
-		t.Fatal("current log should contain only the new entry after rotation")
-	}
-	if !strings.Contains(string(cur), `"skill":"s"`) {
-		t.Fatal("current log should contain the newly appended entry")
-	}
+func (s *barrierStore) Load(id string) (*session.Session, error) {
+	s.loads.Add(1)
+	return s.Store.Load(id)
 }

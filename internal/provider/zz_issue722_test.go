@@ -126,53 +126,6 @@ func TestIssue722_RetryWithBackoffCtx_UnbudgetedStillRetries(t *testing.T) {
 	}
 }
 
-func TestIssue722_FailoverImmediateOnBudgetExhausted(t *testing.T) {
-
-	primaryErr := fmt.Errorf("%w: %w", errRetryBudgetExhausted, errors.New("status code: 503 Service Unavailable"))
-	primary := &mockProvider{name: "primary", chatErr: primaryErr}
-	fallback := &mockProvider{name: "fallback"}
-	fp := NewFallbackProvider(primary, fallback, "primary -> fallback")
-
-	var notifyTrigger FailoverTrigger
-	fp.SetFailoverNotify(func(trigger FailoverTrigger, err error) {
-		notifyTrigger = trigger
-	})
-
-	resp, err := fp.Chat(context.Background(), nil, nil)
-	if err != nil {
-		t.Fatalf("expected fallback to succeed, got: %v", err)
-	}
-	if resp == nil {
-		t.Fatal("expected fallback response")
-	}
-	if !fp.HasFailedOver() {
-		t.Fatal("budget-exhausted failure should fail over immediately")
-	}
-	if fallback.chatCalls.Load() != 1 {
-		t.Fatalf("fallback called %d times, want 1", fallback.chatCalls.Load())
-	}
-	if notifyTrigger != FailoverTriggerRepeated {
-		t.Fatalf("expected trigger repeated, got %s", notifyTrigger)
-	}
-}
-
-func TestIssue722_FailoverThresholdUnchangedForPlainTransient(t *testing.T) {
-
-	primary := &mockProvider{name: "primary", chatErr: errors.New("429 rate limit exceeded")}
-	fallback := &mockProvider{name: "fallback"}
-	fp := NewFallbackProvider(primary, fallback, "primary -> fallback")
-
-	if _, err := fp.Chat(context.Background(), nil, nil); err == nil {
-		t.Fatal("expected error from primary (no failover yet)")
-	}
-	if fp.HasFailedOver() {
-		t.Fatal("plain transient error must NOT fail over below the threshold")
-	}
-	if fallback.chatCalls.Load() != 0 {
-		t.Fatalf("fallback called %d times, want 0", fallback.chatCalls.Load())
-	}
-}
-
 func TestIssue722_ChatUsageFallbackWhenOmitted(t *testing.T) {
 	cases := []struct {
 		name           string

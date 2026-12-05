@@ -34,31 +34,6 @@ func TestValidateBrowserProfileName(t *testing.T) {
 	}
 }
 
-func TestEvictLRUBrowserProfiles(t *testing.T) {
-	b := &Browser{profiles: make(map[string]*browserProfile)}
-	base := time.Now().Add(-time.Hour)
-
-	for i, name := range []string{"p1", "p2", "p3", "p4", "p5"} {
-		b.profiles[name] = &browserProfile{
-			lastUsed:    base.Add(time.Duration(i) * time.Minute),
-			allocCancel: func() {},
-			tabs:        make(map[string]*browserTab),
-		}
-	}
-	b.evictLRUBrowserProfiles()
-	if len(b.profiles) != maxBrowserProfiles {
-		t.Fatalf("expected %d profiles after eviction, got %d", maxBrowserProfiles, len(b.profiles))
-	}
-	if _, ok := b.profiles["p1"]; ok {
-		t.Error("oldest profile p1 should have been evicted (5 > cap 4)")
-	}
-	for _, keep := range []string{"p2", "p3", "p4", "p5"} {
-		if _, ok := b.profiles[keep]; !ok {
-			t.Errorf("recent profile %s must survive", keep)
-		}
-	}
-}
-
 func TestSingletonLockPID(t *testing.T) {
 	dir := t.TempDir()
 	if pid := singletonLockPID(dir); pid != 0 {
@@ -268,6 +243,31 @@ func TestBrowserIdleTimeoutEnvParsing(t *testing.T) {
 	}
 }
 
+func TestEvictLRUBrowserProfiles(t *testing.T) {
+	b := &Browser{profiles: make(map[string]*browserProfile)}
+	base := time.Now().Add(-time.Hour)
+
+	for i, name := range []string{"p1", "p2", "p3", "p4", "p5"} {
+		b.profiles[name] = &browserProfile{
+			lastUsed:    base.Add(time.Duration(i) * time.Minute),
+			allocCancel: func() {},
+			tabs:        make(map[string]*browserTab),
+		}
+	}
+	b.evictLRUBrowserProfiles()
+	if len(b.profiles) != maxBrowserProfiles {
+		t.Fatalf("expected %d profiles after eviction, got %d", maxBrowserProfiles, len(b.profiles))
+	}
+	if _, ok := b.profiles["p1"]; ok {
+		t.Error("oldest profile p1 should have been evicted (5 > cap 4)")
+	}
+	for _, keep := range []string{"p2", "p3", "p4", "p5"} {
+		if _, ok := b.profiles[keep]; !ok {
+			t.Errorf("recent profile %s must survive", keep)
+		}
+	}
+}
+
 // Idle accounting runs from the end of an action, so a long action is not
 // reaped mid-flight by the idle reaper.
 func TestTouchProfileAfterAction(t *testing.T) {
@@ -280,7 +280,7 @@ func TestTouchProfileAfterAction(t *testing.T) {
 	if !p.lastUsed.After(old.Add(30 * time.Minute)) {
 		t.Fatal("touchProfile must refresh lastUsed")
 	}
-	b.touchProfile("does-not-exist") // must not panic / create anything
+	b.touchProfile("does-not-exist")
 	if len(b.profiles) != 1 {
 		t.Fatal("touchProfile must not create profiles")
 	}

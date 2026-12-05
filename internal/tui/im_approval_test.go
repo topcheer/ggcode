@@ -1,15 +1,80 @@
 package tui
 
 import (
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/session"
+	"strings"
+	"time"
 )
+
+func TestEmitIMApproval_NoPanicWithoutEmitter(t *testing.T) {
+	m := NewModel(nil, nil)
+	m.SetConfig(config.DefaultConfig())
+
+	m.emitIMApproval("run_command", "ls")
+	m.emitIMApprovalResult("run_command", "allow")
+}
+
+func TestApprovalNotifiedIMField(t *testing.T) {
+	m := NewModel(nil, nil)
+	if m.approvalNotifiedIM {
+		t.Error("should default to false")
+	}
+	m.approvalNotifiedIM = true
+	if !m.approvalNotifiedIM {
+		t.Error("should be settable")
+	}
+}
+
+func TestApprovalOptionsFollowLanguage1741(t *testing.T) {
+	var m Model
+	m.language = LangZhCN
+	m, _ = m.handleApprovalMsg(ApprovalMsg{ToolName: "run_command"})
+	if len(m.approvalOptions) == 0 {
+		t.Fatal("expected approval options to be set")
+	}
+
+	en := defaultApprovalOptionsFor(LangEnglish)
+	zh := defaultApprovalOptionsFor(LangZhCN)
+	if len(en) == len(zh) && en[0].label == zh[0].label {
+		t.Skip("catalogs identical for first label - nothing to distinguish")
+	}
+	sawZh := false
+	for _, opt := range m.approvalOptions {
+		if opt.label == zh[0].label {
+			sawZh = true
+			break
+		}
+	}
+	if !sawZh {
+		t.Fatalf("approval options must carry Chinese labels, got: %v", m.approvalOptions)
+	}
+
+	m.language = LangZhCN
+	m, _ = m.handleDiffConfirmMsg(DiffConfirmMsg{FilePath: "x.go", DiffText: "+ 1"})
+	if len(m.diffOptions) == 0 {
+		t.Fatal("expected diff options to be set")
+	}
+	enD := diffConfirmOptionsFor(LangEnglish)
+	zhD := diffConfirmOptionsFor(LangZhCN)
+	if len(enD) == len(zhD) && enD[0].label == zhD[0].label {
+		t.Skip("diff catalogs identical for first label")
+	}
+	sawZhD := false
+	for _, opt := range m.diffOptions {
+		if opt.label == zhD[0].label {
+			sawZhD = true
+			break
+		}
+	}
+	if !sawZhD {
+		t.Fatalf("diff options must carry Chinese labels, got: %v", m.diffOptions)
+	}
+}
 
 func TestParseApprovalReply(t *testing.T) {
 	tests := []struct {
@@ -80,7 +145,7 @@ func newTestModelWithIM(t *testing.T) (Model, *tuiTestSink) {
 	m := NewModel(nil, nil)
 	m.SetConfig(config.DefaultConfig())
 	imMgr := im.NewManager()
-	if err := imMgr.SetBindingStore(im.NewMemoryBindingStore()); err != nil {
+	if err := imMgr.SetBindingStore(newTestBindingStore(t)); err != nil {
 		t.Fatal(err)
 	}
 	sink := &tuiTestSink{name: "test-sink"}
@@ -112,14 +177,6 @@ func waitForEvents(sink *tuiTestSink, n int) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-}
-
-func TestEmitIMApproval_NoPanicWithoutEmitter(t *testing.T) {
-	m := NewModel(nil, nil)
-	m.SetConfig(config.DefaultConfig())
-
-	m.emitIMApproval("run_command", "ls")
-	m.emitIMApprovalResult("run_command", "allow")
 }
 
 func TestEmitIMApproval_English(t *testing.T) {
@@ -214,61 +271,4 @@ func TestEmitIMApprovalResult(t *testing.T) {
 			t.Errorf("got: %s", events[0].Text)
 		}
 	})
-}
-
-func TestApprovalNotifiedIMField(t *testing.T) {
-	m := NewModel(nil, nil)
-	if m.approvalNotifiedIM {
-		t.Error("should default to false")
-	}
-	m.approvalNotifiedIM = true
-	if !m.approvalNotifiedIM {
-		t.Error("should be settable")
-	}
-}
-
-func TestApprovalOptionsFollowLanguage1741(t *testing.T) {
-	var m Model
-	m.language = LangZhCN
-	m, _ = m.handleApprovalMsg(ApprovalMsg{ToolName: "run_command"})
-	if len(m.approvalOptions) == 0 {
-		t.Fatal("expected approval options to be set")
-	}
-
-	en := defaultApprovalOptionsFor(LangEnglish)
-	zh := defaultApprovalOptionsFor(LangZhCN)
-	if len(en) == len(zh) && en[0].label == zh[0].label {
-		t.Skip("catalogs identical for first label - nothing to distinguish")
-	}
-	sawZh := false
-	for _, opt := range m.approvalOptions {
-		if opt.label == zh[0].label {
-			sawZh = true
-			break
-		}
-	}
-	if !sawZh {
-		t.Fatalf("approval options must carry Chinese labels, got: %v", m.approvalOptions)
-	}
-
-	m.language = LangZhCN
-	m, _ = m.handleDiffConfirmMsg(DiffConfirmMsg{FilePath: "x.go", DiffText: "+ 1"})
-	if len(m.diffOptions) == 0 {
-		t.Fatal("expected diff options to be set")
-	}
-	enD := diffConfirmOptionsFor(LangEnglish)
-	zhD := diffConfirmOptionsFor(LangZhCN)
-	if len(enD) == len(zhD) && enD[0].label == zhD[0].label {
-		t.Skip("diff catalogs identical for first label")
-	}
-	sawZhD := false
-	for _, opt := range m.diffOptions {
-		if opt.label == zhD[0].label {
-			sawZhD = true
-			break
-		}
-	}
-	if !sawZhD {
-		t.Fatalf("diff options must carry Chinese labels, got: %v", m.diffOptions)
-	}
 }

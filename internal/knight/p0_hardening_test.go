@@ -10,23 +10,6 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 )
 
-func TestSanitizeScenarioTextRedactsSecrets(t *testing.T) {
-	cases := []string{
-		"contact alice@example.com",
-		"key sk-AAAAAAAAAAAAAAAAAA",
-		"github token ghp_AAAAAAAAAAAAAAAAAAAAA",
-		"aws AKIAIOSFODNN7EXAMPLE",
-		"server 192.168.1.42",
-		"Bearer abcdefghijklmnopqrstuvwx",
-	}
-	for _, in := range cases {
-		out := sanitizeScenarioText(in)
-		if !containsRedactedSensitive(out) {
-			t.Fatalf("expected sanitization for %q, got %q", in, out)
-		}
-	}
-}
-
 func TestTruncateSanitizedRespectsRuneLimit(t *testing.T) {
 	in := strings.Repeat("a", 2000)
 	out := truncateSanitized(in, 100)

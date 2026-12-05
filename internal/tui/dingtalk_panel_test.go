@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -93,82 +92,6 @@ func TestDingtalkPanelCreateModeInput(t *testing.T) {
 	}
 }
 
-func TestDingtalkPanelBindSetsTargetFromWorkspace(t *testing.T) {
-	m := NewModel(nil, nil)
-	cfg := config.DefaultConfig()
-	cfg.IM = config.IMConfig{
-		Enabled: true,
-		Adapters: map[string]config.IMAdapterConfig{
-			"dt-b": {Enabled: true, Platform: "dingtalk"},
-		},
-	}
-	m.SetConfig(cfg)
-	m.session = &session.Session{Workspace: filepath.Join(t.TempDir(), "workspace-alpha")}
-	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
-	if err := imMgr.SetBindingStore(store); err != nil {
-		t.Fatalf("SetBindingStore: %v", err)
-	}
-	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: m.currentWorkspacePath()})
-	imMgr.PublishAdapterState(im.AdapterState{Name: "dt-b", Platform: im.PlatformDingTalk, Healthy: true, Status: "connected"})
-	m.SetIMManager(imMgr)
-
-	msg := m.bindDingtalkEntry(dingtalkBindingEntry{Adapter: "dt-b"})()
-	result, ok := msg.(dingtalkBindResultMsg)
-	if !ok {
-		t.Fatalf("expected dingtalkBindResultMsg, got %#v", msg)
-	}
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-	binding := imMgr.CurrentBinding()
-	if binding == nil {
-		t.Fatal("expected current binding")
-	}
-	if got := binding.TargetID; got != filepath.Base(m.currentWorkspacePath()) {
-		t.Fatalf("unexpected target id: %q", got)
-	}
-}
-
-func TestDingtalkPanelUnbindRemovesChannel(t *testing.T) {
-	m := NewModel(nil, nil)
-	m.SetConfig(config.DefaultConfig())
-	m.session = &session.Session{Workspace: "/tmp/project"}
-	m.config.IM.Enabled = true
-	if m.config.IM.Adapters == nil {
-		m.config.IM.Adapters = make(map[string]config.IMAdapterConfig)
-	}
-	m.config.IM.Adapters["dt-test"] = config.IMAdapterConfig{Enabled: true, Platform: "dingtalk"}
-	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
-	if err := imMgr.SetBindingStore(store); err != nil {
-		t.Fatalf("SetBindingStore: %v", err)
-	}
-	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: "/tmp/project"})
-	if _, err := imMgr.BindChannel(im.ChannelBinding{
-		Platform:  im.PlatformDingTalk,
-		Adapter:   "dt-test",
-		TargetID:  "ops",
-		ChannelID: "chat-1",
-	}); err != nil {
-		t.Fatalf("BindChannel: %v", err)
-	}
-	m.SetIMManager(imMgr)
-	m.openDingtalkPanel()
-	_, cmd := m.handleDingtalkPanelKey(tea.KeyPressMsg{Text: "u"})
-	if cmd == nil {
-		t.Fatal("expected unbind command")
-	}
-	msg := cmd()
-	result, ok := msg.(dingtalkBindResultMsg)
-	if !ok {
-		t.Fatalf("expected dingtalkBindResultMsg, got %#v", msg)
-	}
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-}
-
 func TestDingtalkPanelNoEntriesShowsMessage(t *testing.T) {
 	m := NewModel(nil, nil)
 	m.openDingtalkPanel()
@@ -238,5 +161,44 @@ func TestCreateDingtalkAdapterMutationFlow(t *testing.T) {
 	final := cmd()
 	if _, ok := final.(dingtalkBindResultMsg); !ok {
 		t.Fatalf("follow-up chain ended in %#v, want dingtalkBindResultMsg", final)
+	}
+}
+
+func TestDingtalkPanelUnbindRemovesChannel(t *testing.T) {
+	m := NewModel(nil, nil)
+	m.SetConfig(config.DefaultConfig())
+	m.session = &session.Session{Workspace: "/tmp/project"}
+	m.config.IM.Enabled = true
+	if m.config.IM.Adapters == nil {
+		m.config.IM.Adapters = make(map[string]config.IMAdapterConfig)
+	}
+	m.config.IM.Adapters["dt-test"] = config.IMAdapterConfig{Enabled: true, Platform: "dingtalk"}
+	imMgr := im.NewManager()
+	store := newTestBindingStore(t)
+	if err := imMgr.SetBindingStore(store); err != nil {
+		t.Fatalf("SetBindingStore: %v", err)
+	}
+	imMgr.BindSession(im.SessionBinding{SessionID: "s1", Workspace: "/tmp/project"})
+	if _, err := imMgr.BindChannel(im.ChannelBinding{
+		Platform:  im.PlatformDingTalk,
+		Adapter:   "dt-test",
+		TargetID:  "ops",
+		ChannelID: "chat-1",
+	}); err != nil {
+		t.Fatalf("BindChannel: %v", err)
+	}
+	m.SetIMManager(imMgr)
+	m.openDingtalkPanel()
+	_, cmd := m.handleDingtalkPanelKey(tea.KeyPressMsg{Text: "u"})
+	if cmd == nil {
+		t.Fatal("expected unbind command")
+	}
+	msg := cmd()
+	result, ok := msg.(dingtalkBindResultMsg)
+	if !ok {
+		t.Fatalf("expected dingtalkBindResultMsg, got %#v", msg)
+	}
+	if result.err != nil {
+		t.Fatal(result.err)
 	}
 }

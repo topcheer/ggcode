@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -57,32 +56,6 @@ func TestBreakerOpensAfterThresholdAndFastFails(t *testing.T) {
 	}
 	if !strings.Contains(msg, `"srv"`) || !strings.Contains(msg, "Do NOT retry") {
 		t.Errorf("fast-fail message missing actionable guidance: %q", msg)
-	}
-}
-
-func TestBreakerHalfOpenProbeThenClose(t *testing.T) {
-	b := newServerBreaker("srv")
-	b.cooldown = 10 * time.Millisecond
-	for i := 0; i < b.threshold; i++ {
-		b.recordFailure(errors.New("i/o timeout"))
-	}
-	if blocked, _ := b.gate(); !blocked {
-		t.Fatal("expected OPEN")
-	}
-	time.Sleep(15 * time.Millisecond)
-	if blocked, _ := b.gate(); blocked {
-		t.Fatal("after cooldown the call must become the half-open probe")
-	}
-
-	if blocked, msg := b.gate(); !blocked || !strings.Contains(msg, "probe") {
-		t.Errorf("expected probe-in-flight fast-fail, got blocked=%v msg=%q", blocked, msg)
-	}
-	b.recordSuccess()
-	if b.snapshot().State != "closed" {
-		t.Fatalf("success after probe must close, got %s", b.snapshot().State)
-	}
-	if b.snapshot().Failure != 0 {
-		t.Errorf("failure count must reset, got %d", b.snapshot().Failure)
 	}
 }
 
@@ -153,24 +126,6 @@ func TestMCPTripWireAcrossSiblingTools(t *testing.T) {
 	}
 }
 
-func TestMCPSemanticErrorsNeverTripBreaker(t *testing.T) {
-	var calls atomic.Int32
-	failing := &countingCaller{calls: &calls, err: errors.New("mcp[srv]: tools/call x: Tool not found: x")}
-	br := newServerBreaker("srv")
-	mt := &mcpTool{name: "mcp__srv__x", caller: failing, toolName: "x", srvName: "srv", breaker: br}
-	for i := 0; i < br.threshold*2; i++ {
-		if res, _ := mt.Execute(context.Background(), json.RawMessage(`{}`)); !res.IsError {
-			t.Fatal("expected error result")
-		}
-	}
-	if got := calls.Load(); got != int32(br.threshold*2) {
-		t.Fatalf("semantic errors must always reach transport; calls=%d", got)
-	}
-	if br.snapshot().State != "closed" {
-		t.Fatalf("semantic failures must not open the breaker, got %s", br.snapshot().State)
-	}
-}
-
 func TestAdapterSharesBreakerAcrossRegisteredTools(t *testing.T) {
 	adapter := NewAdapter("srv", nil, []ToolDefinition{
 		{Name: "a"}, {Name: "b"},
@@ -183,54 +138,6 @@ func TestAdapterSharesBreakerAcrossRegisteredTools(t *testing.T) {
 	blocked, msg := adapter.breaker.gate()
 	if !blocked || !strings.Contains(msg, "OPEN") {
 		t.Fatalf("expected open circuit, blocked=%v msg=%q", blocked, msg)
-	}
-}
-
-func TestBreakerConcurrentGateDuringOpen(t *testing.T) {
-	b := newServerBreaker("srv")
-	for i := 0; i < b.threshold; i++ {
-		b.recordFailure(errors.New("connection refused"))
-	}
-	var wg sync.WaitGroup
-	var fastFailed atomic.Int32
-	for i := 0; i < 50; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if blocked, _ := b.gate(); blocked {
-				fastFailed.Add(1)
-			}
-		}()
-	}
-	wg.Wait()
-	if fastFailed.Load() != 50 {
-		t.Fatalf("all 50 concurrent gates must fast-fail while OPEN, got %d", fastFailed.Load())
-	}
-	if b.snapshot().State != "open" {
-		t.Fatalf("state must remain open, got %s", b.snapshot().State)
-	}
-}
-
-func TestBreakerCloneSharesBreaker(t *testing.T) {
-	br := newServerBreaker("srv")
-	mt := &mcpTool{name: "mcp__srv__a", caller: nil, toolName: "a", srvName: "srv", breaker: br}
-	c, ok := mt.Clone().(*mcpTool)
-	if !ok {
-		t.Fatal("Clone must return *mcpTool")
-	}
-	if c.breaker != br {
-		t.Fatal("Clone must share the per-server breaker pointer")
-	}
-
-	for i := 0; i < br.threshold; i++ {
-		c.Execute(context.Background(), json.RawMessage(`{}`))
-	}
-	if br.snapshot().State != "open" {
-		t.Fatalf("nil-caller failures must trip the breaker, got %s", br.snapshot().State)
-	}
-	res, _ := mt.Execute(context.Background(), json.RawMessage(`{}`))
-	if !strings.Contains(res.Content, "circuit breaker is OPEN") {
-		t.Errorf("original tool must also fast-fail, got: %q", res.Content)
 	}
 }
 

@@ -41,11 +41,6 @@ type errorTransition struct {
 	resolvedCount    int
 }
 
-func (v *verifyRegressionState) classifyErrors(errors []string) string {
-	_, summary := v.classifyErrorsWithTransition(errors, "")
-	return summary
-}
-
 func (v *verifyRegressionState) classifyErrorsWithTransition(errors []string, scope string) (errorTransition, string) {
 	var tr errorTransition
 	if v == nil {

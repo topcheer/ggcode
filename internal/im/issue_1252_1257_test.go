@@ -4,132 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
+	"strings"
 )
-
-func wecomInboundPayload(msgType string, bodyExtras map[string]any) map[string]any {
-	body := map[string]any{
-		"msgid":    "m-1",
-		"chatid":   "chat-1",
-		"chattype": "single",
-		"msgtype":  msgType,
-		"from":     map[string]any{"userid": "user-1"},
-	}
-	for k, v := range bodyExtras {
-		body[k] = v
-	}
-	return map[string]any{
-		"headers": map[string]any{"req_id": "req-1"},
-		"body":    body,
-	}
-}
-
-func newWecomInboundHarness(t *testing.T) (*wecomAdapter, *stubInboundBridge, *Manager) {
-	t.Helper()
-	mgr := NewManager()
-	bridge := &stubInboundBridge{}
-	mgr.SetBridge(bridge)
-	mgr.SetBindingStore(NewMemoryBindingStore())
-	mgr.BindSession(SessionBinding{Workspace: "/ws"})
-	mgr.currentBindings["wc"] = &ChannelBinding{
-		Workspace: "/ws",
-		Platform:  PlatformWeCom,
-		Adapter:   "wc",
-		ChannelID: "chat-1",
-	}
-	a := &wecomAdapter{
-		name:        "wc",
-		manager:     mgr,
-		seen:        map[string]time.Time{},
-		replyReqIDs: map[string]string{},
-	}
-	return a, bridge, mgr
-}
-
-func TestWecomPureImageMessageRoutedWithAttachment(t *testing.T) {
-	a, bridge, _ := newWecomInboundHarness(t)
-
-	a.handleMessage(context.Background(), wecomInboundPayload("image", map[string]any{
-		"image": map[string]any{"url": "https://example.com/shot.png"},
-	}))
-
-	msg := bridge.last()
-	if msg.Text != "" {
-		t.Fatalf("pure image message should carry no text, got %q", msg.Text)
-	}
-	if len(msg.Attachments) != 1 {
-		t.Fatalf("#1252: pure image message dropped its attachment (got %d); must route with 1", len(msg.Attachments))
-	}
-	if msg.Attachments[0].Kind != AttachmentImage || msg.Attachments[0].URL != "https://example.com/shot.png" {
-		t.Fatalf("unexpected attachment: %+v", msg.Attachments[0])
-	}
-}
-
-func TestWecomPureFileMessageRouted(t *testing.T) {
-	a, bridge, _ := newWecomInboundHarness(t)
-
-	a.handleMessage(context.Background(), wecomInboundPayload("file", map[string]any{
-		"file": map[string]any{"url": "https://example.com/doc.pdf"},
-	}))
-
-	if len(bridge.last().Attachments) != 1 {
-		t.Fatalf("#1252: pure file message must route with its attachment")
-	}
-}
-
-func TestWecomMixedMessageImageCollected(t *testing.T) {
-	a, bridge, _ := newWecomInboundHarness(t)
-
-	a.handleMessage(context.Background(), wecomInboundPayload("mixed", map[string]any{
-		"mixed": map[string]any{
-			"msg_item": []any{
-				map[string]any{
-					"msgtype": "text",
-					"text":    map[string]any{"content": "这是报错截图"},
-				},
-				map[string]any{
-					"msgtype": "image",
-					"image":   map[string]any{"url": "https://example.com/mixed-shot.png"},
-				},
-			},
-		},
-	}))
-
-	msg := bridge.last()
-	if !strings.Contains(msg.Text, "这是报错截图") {
-		t.Fatalf("mixed text missing: %q", msg.Text)
-	}
-	if len(msg.Attachments) != 1 || msg.Attachments[0].URL != "https://example.com/mixed-shot.png" {
-		t.Fatalf("#1253: mixed image item lost, attachments = %+v", msg.Attachments)
-	}
-}
-
-func TestWecomPairingFlowNoWarningState(t *testing.T) {
-	mgr := NewManager()
-	mgr.SetBindingStore(NewMemoryBindingStore())
-	a := &wecomAdapter{
-		name:        "wc",
-		manager:     mgr,
-		seen:        map[string]time.Time{},
-		replyReqIDs: map[string]string{},
-	}
-
-	a.handleMessage(context.Background(), wecomInboundPayload("text", map[string]any{
-		"text": map[string]any{"content": "hello"},
-	}))
-
-	mgr.mu.RLock()
-	state, ok := mgr.adapters["wc"]
-	mgr.mu.RUnlock()
-	if ok && state.Status == "warning" {
-		t.Fatalf("#1255: pairing flow must not pin a warning state: %+v", state)
-	}
-}
 
 func TestWecomUploadChunkAckRetried(t *testing.T) {
 	f := newFakeWeComServer(t)
@@ -204,5 +85,124 @@ func TestWhatsappMediaCaption(t *testing.T) {
 				t.Fatalf("whatsappMediaCaption = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func wecomInboundPayload(msgType string, bodyExtras map[string]any) map[string]any {
+	body := map[string]any{
+		"msgid":    "m-1",
+		"chatid":   "chat-1",
+		"chattype": "single",
+		"msgtype":  msgType,
+		"from":     map[string]any{"userid": "user-1"},
+	}
+	for k, v := range bodyExtras {
+		body[k] = v
+	}
+	return map[string]any{
+		"headers": map[string]any{"req_id": "req-1"},
+		"body":    body,
+	}
+}
+
+func TestWecomPureImageMessageRoutedWithAttachment(t *testing.T) {
+	a, bridge, _ := newWecomInboundHarness(t)
+
+	a.handleMessage(context.Background(), wecomInboundPayload("image", map[string]any{
+		"image": map[string]any{"url": "https://example.com/shot.png"},
+	}))
+
+	msg := bridge.last()
+	if msg.Text != "" {
+		t.Fatalf("pure image message should carry no text, got %q", msg.Text)
+	}
+	if len(msg.Attachments) != 1 {
+		t.Fatalf("#1252: pure image message dropped its attachment (got %d); must route with 1", len(msg.Attachments))
+	}
+	if msg.Attachments[0].Kind != AttachmentImage || msg.Attachments[0].URL != "https://example.com/shot.png" {
+		t.Fatalf("unexpected attachment: %+v", msg.Attachments[0])
+	}
+}
+
+func TestWecomPureFileMessageRouted(t *testing.T) {
+	a, bridge, _ := newWecomInboundHarness(t)
+
+	a.handleMessage(context.Background(), wecomInboundPayload("file", map[string]any{
+		"file": map[string]any{"url": "https://example.com/doc.pdf"},
+	}))
+
+	if len(bridge.last().Attachments) != 1 {
+		t.Fatalf("#1252: pure file message must route with its attachment")
+	}
+}
+
+func TestWecomMixedMessageImageCollected(t *testing.T) {
+	a, bridge, _ := newWecomInboundHarness(t)
+
+	a.handleMessage(context.Background(), wecomInboundPayload("mixed", map[string]any{
+		"mixed": map[string]any{
+			"msg_item": []any{
+				map[string]any{
+					"msgtype": "text",
+					"text":    map[string]any{"content": "这是报错截图"},
+				},
+				map[string]any{
+					"msgtype": "image",
+					"image":   map[string]any{"url": "https://example.com/mixed-shot.png"},
+				},
+			},
+		},
+	}))
+
+	msg := bridge.last()
+	if !strings.Contains(msg.Text, "这是报错截图") {
+		t.Fatalf("mixed text missing: %q", msg.Text)
+	}
+	if len(msg.Attachments) != 1 || msg.Attachments[0].URL != "https://example.com/mixed-shot.png" {
+		t.Fatalf("#1253: mixed image item lost, attachments = %+v", msg.Attachments)
+	}
+}
+
+func newWecomInboundHarness(t *testing.T) (*wecomAdapter, *stubInboundBridge, *Manager) {
+	t.Helper()
+	mgr := NewManager()
+	bridge := &stubInboundBridge{}
+	mgr.SetBridge(bridge)
+	mgr.SetBindingStore(mustTestBindingStore(t))
+	mgr.BindSession(SessionBinding{Workspace: "/ws"})
+	mgr.currentBindings["wc"] = &ChannelBinding{
+		Workspace: "/ws",
+		Platform:  PlatformWeCom,
+		Adapter:   "wc",
+		ChannelID: "chat-1",
+	}
+	a := &wecomAdapter{
+		name:        "wc",
+		manager:     mgr,
+		seen:        map[string]time.Time{},
+		replyReqIDs: map[string]string{},
+	}
+	return a, bridge, mgr
+}
+
+func TestWecomPairingFlowNoWarningState(t *testing.T) {
+	mgr := NewManager()
+	mgr.SetBindingStore(mustTestBindingStore(t))
+	a := &wecomAdapter{
+		name:        "wc",
+		manager:     mgr,
+		seen:        map[string]time.Time{},
+		replyReqIDs: map[string]string{},
+	}
+
+	a.handleMessage(context.Background(), wecomInboundPayload("text", map[string]any{
+		"text": map[string]any{"content": "hello"},
+	}))
+
+	mgr.mu.RLock()
+	state, ok := mgr.adapters["wc"]
+	mgr.mu.RUnlock()
+	if ok && state.Status == "warning" {
+		t.Fatalf("#1255: pairing flow must not pin a warning state: %+v", state)
 	}
 }

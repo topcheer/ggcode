@@ -2,10 +2,6 @@ package im
 
 import "testing"
 
-func postLine(text string) []any {
-	return []any{map[string]any{"text": text}}
-}
-
 func TestIssue2309MultiLangPrefersNonEmpty(t *testing.T) {
 	a := &feishuAdapter{}
 	content := `{"post":{"en_us":{"content":[]},"zh_cn":{"content":[` +

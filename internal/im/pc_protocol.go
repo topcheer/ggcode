@@ -112,22 +112,6 @@ func pcPayloadString(p pcPayload, key string) string {
 	return v
 }
 
-func pcPayloadBool(p pcPayload, key string) bool {
-	v, _ := p[key].(bool)
-	return v
-}
-
-func pcPayloadInt(p pcPayload, key string) int {
-	switch v := p[key].(type) {
-	case float64:
-		return int(v)
-	case int:
-		return v
-	default:
-		return 0
-	}
-}
-
 const (
 	pcTypeCreateSession  = "provider:create_session"
 	pcTypeRenewSession   = "provider:renew_session"

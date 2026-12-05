@@ -16,28 +16,6 @@ func TestBuildTLSConfig_MissingCert(t *testing.T) {
 	}
 }
 
-func TestExchangeCodeForToken_BadURL(t *testing.T) {
-	cfg := A2AOAuth2Config{
-		TokenURL: "http://127.0.0.1:1/token",
-		ClientID: "test",
-	}
-	_, err := exchangeCodeForToken(context.Background(), cfg, "code", "redirect", "verifier")
-	if err == nil {
-		t.Error("expected error for unreachable URL")
-	}
-}
-
-func TestPollDeviceToken_BadURL(t *testing.T) {
-	cfg := A2AOAuth2Config{
-		TokenURL: "http://127.0.0.1:1/token",
-		ClientID: "test",
-	}
-	_, err := pollDeviceToken(context.Background(), cfg, "device-code")
-	if err == nil {
-		t.Error("expected error for unreachable URL")
-	}
-}
-
 func TestValidateJWT_EmptyToken(t *testing.T) {
 	tv, err := NewTokenValidator("test-client", "http://127.0.0.1:1")
 	if err != nil {

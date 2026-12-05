@@ -3,7 +3,6 @@ package agent
 // Shared helpers that used to live in guidance-detector files removed in the
 // #5940 follow-up trim. They are generic (path extraction, tag parsing, tool
 // sets) and still have non-guidance consumers.
-
 import (
 	"encoding/json"
 	"regexp"
@@ -41,6 +40,7 @@ func extractCreateFilePaths(toolName string, args json.RawMessage) []string {
 			return []string{p}
 		}
 	case "apply_patch": // #5249: create_file targets a brand-new file - exempt from the
+
 		// unread-edit nag exactly like write_file (recordCreated parity); update_file
 		// and delete_file keep returning nothing so the guard still applies to them.
 		if t, _ := m["type"].(string); t == "create_file" {
@@ -104,28 +104,6 @@ func extractReadFilePaths(toolName string, args json.RawMessage) []string {
 		}
 	}
 	return nil
-}
-
-func itoaPivot(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		b[i] = '-'
-	}
-	return string(b[i:])
 }
 
 func dirSignature(dir string) string {
@@ -228,32 +206,10 @@ var (
 	wsPattern         = regexp.MustCompile(`\s+`)
 )
 
-func strategyFixationIsMutation(toolName string) bool {
-	return sourceMutatingTools[toolName]
-}
-
-func foresightResultFailureSignal(content string, isError bool) bool {
-	if isError {
-		return true
-	}
-	first := firstContentLine(content)
-	if first == "" {
-		return false
-	}
-	return foresightResultFailureRe.MatchString(first)
-}
-
-func foresightResultEmpty(content string) bool {
-	trimmed := strings.TrimSpace(content)
-	if trimmed == "" {
-		return true
-	}
-	// Line-aware (#5023): with (?m) anchors, any line that is an explicit
-	// empty-signal ("No matches found", "0 results", ...) marks the result as
-	// empty even inside multi-line output (e.g. "searched 12 files\nNo matches
-	// found"), so a declared >=1_match no longer passes with zero matches.
-	return foresightResultEmptyRe.MatchString(trimmed)
-}
+// Line-aware (#5023): with (?m) anchors, any line that is an explicit
+// empty-signal ("No matches found", "0 results", ...) marks the result as
+// empty even inside multi-line output (e.g. "searched 12 files\nNo matches
+// found"), so a declared >=1_match no longer passes with zero matches.
 
 func extractEditPaths(toolName string, args json.RawMessage, includeFileOps bool) []string {
 	if len(args) == 0 {
@@ -287,22 +243,13 @@ func extractEditPaths(toolName string, args json.RawMessage, includeFileOps bool
 	case "notebook_edit":
 		return extractSinglePath(m, "notebook_path")
 	}
+
 	// file_ops reaches here only in the guard view (includeFileOps=false):
 	// its delete/move/mkdir operations are not content edits, so the
 	// unread-edit guard ("you are editing without reading") does not apply
 	// - it was misfiring twice on every batch delete (delete paths are
 	// never previously read). The tracker view handled it above.
-
 	return nil
-}
-
-func firstContentLine(content string) string {
-	for _, ln := range strings.Split(content, "\n") {
-		if t := strings.TrimSpace(ln); t != "" {
-			return t
-		}
-	}
-	return ""
 }
 
 func stripPathToBasename(s string) string {

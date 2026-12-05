@@ -15,6 +15,7 @@ import (
 type FileIntegrityTracker struct {
 	mu       sync.RWMutex
 	modtimes map[string]time.Time
+
 	// vacated records tracked paths that disappeared during a run_command
 	// (external mv/rm), keyed by normalized path. Writes to such paths are
 	// refused until the vacancy is acknowledged via read_file (#5026,
@@ -54,6 +55,7 @@ func normalizePath(path string) string {
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		return resolved
 	}
+
 	// The file itself may be missing (stat-gated lookups, vacated paths): a
 	// bare abs fallback resolves differently than when the file existed on
 	// macOS (/var -> /private/var tmpdirs), breaking key equality between
@@ -88,6 +90,7 @@ func (t *FileIntegrityTracker) RecordWrite(path string) {
 	key := normalizePath(path)
 	t.mu.Lock()
 	t.modtimes[key] = info.ModTime()
+
 	// The write gate only refuses paths that are still missing; once the
 	// file exists again the vacancy is stale and must not block future runs.
 	delete(t.vacated, key)
@@ -185,28 +188,6 @@ func (t *FileIntegrityTracker) SnapshotTrackedWithDigests() map[string]TrackedFi
 	return out
 }
 
-// ChangedSince reports tracked files whose mtime is newer than the
-// snapshot (mtime-only, no content confirmation). Prefer
-// SnapshotTrackedWithDigests + ChangedSinceDigests on the run_command
-// post-exec path (#5268 item 2); this mtime-only variant remains for
-// callers that only need stat-level reconciliation.
-func (t *FileIntegrityTracker) ChangedSince(snapshot map[string]time.Time) []string {
-	var changed []string
-	for path, oldMtime := range snapshot {
-		info, err := os.Stat(path)
-		if err != nil {
-			continue
-		}
-		if info.ModTime().After(oldMtime) {
-			changed = append(changed, path)
-			t.mu.Lock()
-			t.modtimes[path] = info.ModTime()
-			t.mu.Unlock()
-		}
-	}
-	return changed
-}
-
 // ChangedSinceDigests is the digest-confirming counterpart of ChangedSince:
 // a file counts as changed only when its mtime moved AND (when a snapshot
 // digest exists) its content digest differs. Identical-content mtime bumps
@@ -224,6 +205,7 @@ func (t *FileIntegrityTracker) ChangedSinceDigests(snapshot map[string]TrackedFi
 		}
 		if old.Digest != 0 {
 			if d, ok := trackedFileDigest(path); ok && d == old.Digest {
+
 				// mtime moved but content is byte-identical - not a command
 				// write. Advance the baseline so the delta is not re-seen.
 				t.mu.Lock()
@@ -245,13 +227,6 @@ func (t *FileIntegrityTracker) RemoveTracking(path string) {
 	t.mu.Lock()
 	delete(t.modtimes, key)
 	delete(t.vacated, key)
-	t.mu.Unlock()
-}
-
-func (t *FileIntegrityTracker) Reset() {
-	t.mu.Lock()
-	t.modtimes = make(map[string]time.Time)
-	t.vacated = make(map[string]struct{})
 	t.mu.Unlock()
 }
 
@@ -309,6 +284,7 @@ func (t *FileIntegrityTracker) ClearVacated(path string) {
 }
 
 func detectChangedFilesFromCommand(snapshot map[string]TrackedFile) string {
+
 	// Vacancy recording is deterministic and stat-based: any pre-command
 	// tracked key that no longer exists afterwards was vacated by the
 	// command (mv/rm) — the write gate refuses it until acknowledged

@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -121,90 +120,6 @@ func TestSa144SetMRTRRetryAllParams(t *testing.T) {
 	}
 	if len(responses) != 1 {
 		t.Fatal("responses map must not be mutated")
-	}
-}
-
-func TestSa144ResolveMRTElicitation(t *testing.T) {
-	c := NewClient("sa144", "echo", nil)
-	ctx := context.Background()
-
-	if _, err := c.resolveMRTElicitation(ctx, json.RawMessage(`{"message":"m"}`)); err == nil || !strings.Contains(err.Error(), "not supported") {
-		t.Fatalf("expected not-supported error, got %v", err)
-	}
-
-	c.SetElicitationHandler(func(ctx context.Context, params ElicitationParams) (*ElicitationResult, error) {
-		return &ElicitationResult{Action: ElicitationActionAccept, Content: map[string]any{"name": "val"}}, nil
-	})
-
-	if _, err := c.resolveMRTElicitation(ctx, json.RawMessage(`{bad json`)); err == nil || !strings.Contains(err.Error(), "invalid elicitation params") {
-		t.Fatalf("expected invalid-params error, got %v", err)
-	}
-
-	form := json.RawMessage(`{"message":"name?","requestedSchema":{"type":"object","properties":{"name":{"type":"string"}}}}`)
-	out, err := c.resolveMRTElicitation(ctx, form)
-	if err != nil {
-		t.Fatalf("form resolve: %v", err)
-	}
-	if !strings.Contains(string(out), "accept") {
-		t.Fatalf("expected accept action in %s", out)
-	}
-
-	bad := json.RawMessage(`{"message":"name?","requestedSchema":{"type":"object"}}`)
-	if _, err := c.resolveMRTElicitation(ctx, bad); err == nil || !strings.Contains(err.Error(), "invalid elicitation params") {
-		t.Fatalf("expected schema validation error, got %v", err)
-	}
-
-	urlMode := json.RawMessage(`{"mode":"url","message":"auth","url":"https://example.com/link","elicitationId":"e1"}`)
-	out, err = c.resolveMRTElicitation(ctx, urlMode)
-	if err != nil {
-		t.Fatalf("url resolve: %v", err)
-	}
-	if strings.Contains(string(out), "content") {
-		t.Fatalf("URL-mode response must not carry content: %s", out)
-	}
-	if !strings.Contains(string(out), "accept") {
-		t.Fatalf("expected accept action in %s", out)
-	}
-
-	c.SetElicitationHandler(func(ctx context.Context, params ElicitationParams) (*ElicitationResult, error) {
-		return nil, context.DeadlineExceeded
-	})
-	if _, err := c.resolveMRTElicitation(ctx, form); err == nil || !strings.Contains(err.Error(), "elicitation failed") {
-		t.Fatalf("expected handler error, got %v", err)
-	}
-}
-
-func TestSa144ResolveMRTSampling(t *testing.T) {
-	c := NewClient("sa144", "echo", nil)
-	ctx := context.Background()
-
-	if _, err := c.resolveMRTSampling(ctx, json.RawMessage(`{"messages":[]}`)); err == nil || !strings.Contains(err.Error(), "not supported") {
-		t.Fatalf("expected not-supported error, got %v", err)
-	}
-
-	c.SetSamplingHandler(func(ctx context.Context, params SamplingParams) (*SamplingResult, error) {
-		return &SamplingResult{Model: "m", StopReason: "end_turn", Role: "assistant", Content: SamplingContent{Type: "text", Text: "ok"}}, nil
-	})
-
-	invalid := json.RawMessage(`{"messages":[{"role":"user","content":{"type":"text","text":"hi"}}],"toolChoice":{"mode":"auto"}}`)
-	if _, err := c.resolveMRTSampling(ctx, invalid); err == nil || !strings.Contains(err.Error(), "invalid sampling params") {
-		t.Fatalf("expected validation error, got %v", err)
-	}
-
-	valid := json.RawMessage(`{"messages":[{"role":"user","content":{"type":"text","text":"hi"}}],"maxTokens":100}`)
-	out, err := c.resolveMRTSampling(ctx, valid)
-	if err != nil {
-		t.Fatalf("sampling resolve: %v", err)
-	}
-	if !strings.Contains(string(out), `"text":"ok"`) {
-		t.Fatalf("unexpected sampling result: %s", out)
-	}
-
-	c.SetSamplingHandler(func(ctx context.Context, params SamplingParams) (*SamplingResult, error) {
-		return nil, context.Canceled
-	})
-	if _, err := c.resolveMRTSampling(ctx, valid); err == nil || !strings.Contains(err.Error(), "sampling failed") {
-		t.Fatalf("expected handler error, got %v", err)
 	}
 }
 

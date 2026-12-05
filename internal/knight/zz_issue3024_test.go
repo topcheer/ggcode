@@ -44,9 +44,20 @@ func TestIssue3024_LongSlugIDsSharePrefixButDifferInSuffix(t *testing.T) {
 	if ids[0] == ids[1] {
 		t.Fatalf("ids must differ: %q", ids[0])
 	}
-	prefix := ids[0][:len(ids[0])-9]
-	if !strings.HasPrefix(ids[1], prefix) {
-		t.Fatalf("ids should share the timestamp+slug prefix, got %q vs %q", ids[0], ids[1])
+	split := func(id string) (stamp, slug, suffix string) {
+		// <timestamp>-<slug>-<9-digit nanosecond suffix>
+		return id[:15], id[16 : len(id)-10], id[len(id)-9:]
+	}
+	stamp0, slug0, suffix0 := split(ids[0])
+	stamp1, slug1, suffix1 := split(ids[1])
+	if slug0 != slug1 {
+		t.Fatalf("long slug must be truncated identically, got %q vs %q", slug0, slug1)
+	}
+	if stamp0 == stamp1 && suffix0 == suffix1 {
+		t.Fatalf("ids generated in the same second must differ in suffix: %q", ids[0])
+	}
+	if stamp0 != stamp1 {
+		t.Logf("ids crossed a second boundary (%s vs %s); slug/suffix still differ as designed", stamp0, stamp1)
 	}
 }
 

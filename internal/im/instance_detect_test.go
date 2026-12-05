@@ -239,24 +239,3 @@ func TestUnregisterIdempotent(t *testing.T) {
 	d.Unregister()
 	d.Unregister()
 }
-
-func TestParsePIDFromFilename(t *testing.T) {
-	tests := []struct {
-		name    string
-		want    int
-		wantErr bool
-	}{
-		{"12345-abc12345.json", 12345, false},
-		{"1-a.json", 1, false},
-		{"badfile.json", 0, true},
-	}
-	for _, tt := range tests {
-		got, err := parsePIDFromFilename(tt.name)
-		if (err != nil) != tt.wantErr {
-			t.Errorf("parsePIDFromFilename(%q) error = %v, wantErr %v", tt.name, err, tt.wantErr)
-		}
-		if got != tt.want {
-			t.Errorf("parsePIDFromFilename(%q) = %d, want %d", tt.name, got, tt.want)
-		}
-	}
-}

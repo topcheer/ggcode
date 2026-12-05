@@ -2,30 +2,6 @@ package cost
 
 import "testing"
 
-func TestTokenUsage_DisplayInputTokens(t *testing.T) {
-	tests := []struct {
-		name string
-		u    TokenUsage
-		want int
-	}{
-		{"zero value", TokenUsage{}, 0},
-		{"no cache read", TokenUsage{InputTokens: 100}, 100},
-		{"negative cache read treated as absent", TokenUsage{InputTokens: 100, CacheRead: -5}, 100},
-		{"no total, cache read separate", TokenUsage{InputTokens: 100, CacheRead: 40}, 100},
-		{"subset normalization", TokenUsage{InputTokens: 100, CacheRead: 40, PromptTokensTotal: 100}, 60},
-		{"subset fully cached", TokenUsage{InputTokens: 100, CacheRead: 100, PromptTokensTotal: 100}, 0},
-		{"subset normalization floor", TokenUsage{InputTokens: 50, CacheRead: 20, PromptTokensTotal: 100}, 50},
-		{"subset inconsistent totals", TokenUsage{InputTokens: 100, CacheRead: 150, PromptTokensTotal: 100}, 100},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.u.DisplayInputTokens(); got != tt.want {
-				t.Errorf("DisplayInputTokens() = %d, want %d (u=%+v)", got, tt.want, tt.u)
-			}
-		})
-	}
-}
-
 func TestFormatCost(t *testing.T) {
 	tests := []struct {
 		usd  float64

@@ -17,14 +17,6 @@ func (f fakeSkillLookup) Get(name string) (*commands.Command, bool) {
 	return cmd, ok
 }
 
-func (f fakeSkillLookup) SkillNames() []string {
-	names := make([]string, 0, len(f.skills))
-	for name := range f.skills {
-		names = append(names, name)
-	}
-	return names
-}
-
 func (f fakeSkillLookup) RecordUsage(name string) {}
 
 func makeFakeSkills() fakeSkillLookup {
@@ -59,6 +51,24 @@ func makeFakeSkills() fakeSkillLookup {
 				Enabled:     false,
 			},
 		},
+	}
+}
+
+func TestSkillSearch_NilLister(t *testing.T) {
+	tool := SkillTool{
+		Skills:     makeFakeSkills(),
+		NameLister: nil,
+	}
+	input, _ := json.Marshal(map[string]string{
+		"skill":       "?deploy",
+		"description": "test",
+	})
+	result, err := tool.Execute(t.Context(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !result.IsError {
+		t.Errorf("expected error when lister is nil")
 	}
 }
 
@@ -134,78 +144,10 @@ func TestSkillSearch_NoMatch(t *testing.T) {
 	}
 }
 
-func TestSkillSearch_ExactNameRanking(t *testing.T) {
-	skills := fakeSkillLookup{
-		skills: map[string]*commands.Command{
-			"deploy": {
-				Name:        "deploy",
-				Description: "Deploy application",
-				Enabled:     true,
-			},
-			"deploy-advanced": {
-				Name:        "deploy-advanced",
-				Description: "Advanced deploy options",
-				Enabled:     true,
-			},
-		},
+func (f fakeSkillLookup) SkillNames() []string {
+	names := make([]string, 0, len(f.skills))
+	for name := range f.skills {
+		names = append(names, name)
 	}
-	tool := SkillTool{
-		Skills:     skills,
-		NameLister: skills,
-	}
-	input, _ := json.Marshal(map[string]string{
-		"skill":       "?deploy",
-		"description": "test",
-	})
-	result, _ := tool.Execute(t.Context(), input)
-
-	deployIdx := strings.Index(result.Content, "- deploy:")
-	advancedIdx := strings.Index(result.Content, "deploy-advanced")
-	if deployIdx < 0 || advancedIdx < 0 {
-		t.Fatalf("expected both skills in results, got: %s", result.Content)
-	}
-	if deployIdx > advancedIdx {
-		t.Errorf("exact match should rank first, got: %s", result.Content)
-	}
-}
-
-func TestSkillSearch_NilLister(t *testing.T) {
-	tool := SkillTool{
-		Skills:     makeFakeSkills(),
-		NameLister: nil,
-	}
-	input, _ := json.Marshal(map[string]string{
-		"skill":       "?deploy",
-		"description": "test",
-	})
-	result, err := tool.Execute(t.Context(), input)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !result.IsError {
-		t.Errorf("expected error when lister is nil")
-	}
-}
-
-func TestSkillSearch_MaxResults(t *testing.T) {
-	skills := fakeSkillLookup{skills: map[string]*commands.Command{}}
-	for i := 0; i < 30; i++ {
-		skills.skills[string(rune('a'+i))] = &commands.Command{
-			Name:        string(rune('a' + i)),
-			Description: "test skill",
-			Enabled:     true,
-		}
-	}
-	tool := SkillTool{
-		Skills:     skills,
-		NameLister: skills,
-	}
-	input, _ := json.Marshal(map[string]string{
-		"skill":       "?",
-		"description": "test",
-	})
-	result, _ := tool.Execute(t.Context(), input)
-	if !strings.Contains(result.Content, "more") {
-		t.Errorf("expected truncation message for >25 results, got: %s", result.Content)
-	}
+	return names
 }

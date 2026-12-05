@@ -175,76 +175,6 @@ func TestFanOutSend_TimeoutOnSlowSink(t *testing.T) {
 	}
 }
 
-func TestEnqueue_NonBlocking(t *testing.T) {
-	mgr, sink := newManagerWithBinding(t)
-
-	s := newIMEmitterState()
-
-	unblock := make(chan struct{})
-	sink.sendBlock = unblock
-
-	for i := 0; i < 256; i++ {
-		event := OutboundEvent{Kind: OutboundEventText, Text: "fill"}
-		s.enqueue(mgr, event, "")
-	}
-
-	done := make(chan struct{})
-	go func() {
-		s.enqueue(mgr, OutboundEvent{Kind: OutboundEventStatus, Status: "overflow"}, "")
-		close(done)
-	}()
-
-	select {
-	case <-done:
-
-	case <-time.After(time.Second):
-		t.Fatal("enqueue blocked when channel was full — non-blocking write broken")
-	}
-
-	close(unblock)
-}
-
-func TestEnqueue_NormalDelivery(t *testing.T) {
-	mgr, sink := newManagerWithBinding(t)
-
-	s := newIMEmitterState()
-
-	event := OutboundEvent{Kind: OutboundEventText, Text: "normal"}
-	s.enqueue(mgr, event, "")
-
-	deadline := time.After(2 * time.Second)
-	for {
-		sink.mu.Lock()
-		n := len(sink.events)
-		sink.mu.Unlock()
-		if n >= 1 {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatal("timed out waiting for event delivery")
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-
-	sink.mu.Lock()
-	defer sink.mu.Unlock()
-	if sink.events[0].Text != "normal" {
-		t.Fatalf("expected 'normal', got %q", sink.events[0].Text)
-	}
-}
-
-func newManagerWithBinding(t *testing.T) (*Manager, *blockingStubSink) {
-	t.Helper()
-	mgr := NewManager()
-	_ = mgr.SetBindingStore(NewMemoryBindingStore())
-	mgr.BindSession(SessionBinding{Workspace: "/ws1"})
-	mgr.BindChannel(ChannelBinding{Workspace: "/ws1", Adapter: "qq", TargetID: "t1", ChannelID: "c1"})
-	sink := &blockingStubSink{name: "qq"}
-	mgr.RegisterSink(sink)
-	return mgr, sink
-}
-
 type retrySink struct {
 	name string
 	fn   func() error
@@ -286,7 +216,35 @@ type blockingStubSink struct {
 	sendBlock chan struct{}
 }
 
-func (s *blockingStubSink) Name() string { return s.name }
+func TestEnqueue_NonBlocking(t *testing.T) {
+	mgr, sink := newManagerWithBinding(t)
+
+	s := newIMEmitterState()
+
+	unblock := make(chan struct{})
+	sink.sendBlock = unblock
+
+	for i := 0; i < 256; i++ {
+		event := OutboundEvent{Kind: OutboundEventText, Text: "fill"}
+		s.enqueue(mgr, event, "")
+	}
+
+	done := make(chan struct{})
+	go func() {
+		s.enqueue(mgr, OutboundEvent{Kind: OutboundEventStatus, Status: "overflow"}, "")
+		close(done)
+	}()
+
+	select {
+	case <-done:
+
+	case <-time.After(time.Second):
+		t.Fatal("enqueue blocked when channel was full — non-blocking write broken")
+	}
+
+	close(unblock)
+}
+
 func (s *blockingStubSink) Send(_ context.Context, _ ChannelBinding, event OutboundEvent) error {
 	if s.sendBlock != nil {
 		<-s.sendBlock
@@ -295,4 +253,47 @@ func (s *blockingStubSink) Send(_ context.Context, _ ChannelBinding, event Outbo
 	s.events = append(s.events, event)
 	s.mu.Unlock()
 	return nil
+}
+
+func TestEnqueue_NormalDelivery(t *testing.T) {
+	mgr, sink := newManagerWithBinding(t)
+
+	s := newIMEmitterState()
+
+	event := OutboundEvent{Kind: OutboundEventText, Text: "normal"}
+	s.enqueue(mgr, event, "")
+
+	deadline := time.After(2 * time.Second)
+	for {
+		sink.mu.Lock()
+		n := len(sink.events)
+		sink.mu.Unlock()
+		if n >= 1 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("timed out waiting for event delivery")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if sink.events[0].Text != "normal" {
+		t.Fatalf("expected 'normal', got %q", sink.events[0].Text)
+	}
+}
+
+func (s *blockingStubSink) Name() string { return s.name }
+
+func newManagerWithBinding(t *testing.T) (*Manager, *blockingStubSink) {
+	t.Helper()
+	mgr := NewManager()
+	_ = mgr.SetBindingStore(mustTestBindingStore(t))
+	mgr.BindSession(SessionBinding{Workspace: "/ws1"})
+	mgr.BindChannel(ChannelBinding{Workspace: "/ws1", Adapter: "qq", TargetID: "t1", ChannelID: "c1"})
+	sink := &blockingStubSink{name: "qq"}
+	mgr.RegisterSink(sink)
+	return mgr, sink
 }

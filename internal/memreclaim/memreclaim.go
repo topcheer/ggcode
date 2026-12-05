@@ -98,11 +98,6 @@ func Start() (stop func()) {
 
 // idleSpanBytes reports HeapIdle-HeapInuse: spans the runtime has freed
 // (or reserved) but not yet returned to the OS.
-func idleSpanBytes() uint64 {
-	var ms runtime.MemStats
-	(*statsFn.Load())(&ms)
-	return idleOf(&ms)
-}
 
 func idleOf(ms *runtime.MemStats) uint64 {
 	if ms.HeapIdle > ms.HeapInuse {

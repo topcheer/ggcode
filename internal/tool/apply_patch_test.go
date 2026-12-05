@@ -9,98 +9,6 @@ import (
 	"testing"
 )
 
-func TestParseV4APatch(t *testing.T) {
-	diff := "*** Begin Patch\n" +
-		"*** Update File: src/app.go\n" +
-		"@@ func main()\n" +
-		"-old()\n" +
-		"+new()\n" +
-		"*** Move to: src/main.go\n" +
-		"*** Add File: docs/new.md\n" +
-		"+# Title\n" +
-		"+body\n" +
-		"*** Delete File: junk.txt\n" +
-		"*** End Patch\n"
-	secs, err := parseV4APatch(diff)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if len(secs) != 3 {
-		t.Fatalf("want 3 sections, got %d", len(secs))
-	}
-	if secs[0].kind != "update" || secs[0].path != "src/app.go" || secs[0].moveTo != "src/main.go" {
-		t.Errorf("update section wrong: %+v", secs[0])
-	}
-	if secs[1].kind != "add" || len(secs[1].lines) != 2 {
-		t.Errorf("add section wrong: %+v", secs[1])
-	}
-	if secs[2].kind != "delete" || secs[2].path != "junk.txt" {
-		t.Errorf("delete section wrong: %+v", secs[2])
-	}
-
-	secs, err = parseV4APatch("*** Add File: a.txt\n+hi\n")
-	if err != nil || len(secs) != 1 {
-		t.Fatalf("envelopeless patch: %v %+v", err, secs)
-	}
-
-	if _, err := parseV4APatch("*** Rewrite World: x\n+q\n"); err == nil {
-		t.Fatal("want error for unknown directive")
-	}
-
-	if _, err := parseV4APatch("+stray\n"); err == nil {
-		t.Fatal("want error for stray content")
-	}
-}
-
-func TestApplyV4AHunks(t *testing.T) {
-	src := "line1\nline2\nline3\nline2\nline5\n"
-	hunks := []v4aHunk{
-		{lines: []v4aLine{
-			{kind: ' ', text: "line1"},
-			{kind: '-', text: "line2"},
-			{kind: '+', text: "TWO"},
-		}},
-
-		{lines: []v4aLine{
-			{kind: ' ', text: "line2"},
-			{kind: ' ', text: "line5"},
-			{kind: '+', text: "inserted"},
-		}},
-	}
-	got, err := applyV4AHunks(src, hunks)
-	if err != nil {
-		t.Fatalf("apply: %v", err)
-	}
-	want := "line1\nTWO\nline3\nline2\nline5\ninserted\n"
-	if got != want {
-		t.Fatalf("got %q want %q", got, want)
-	}
-
-	h := []v4aHunk{{lines: []v4aLine{
-		{kind: ' ', text: "line1  "},
-		{kind: '-', text: "line2"},
-		{kind: '+', text: "X"},
-	}}}
-	if got, err := applyV4AHunks(src, h); err != nil {
-		t.Fatalf("ws-tolerant match: %v", err)
-	} else {
-		lines := strings.Split(got, "\n")
-		if len(lines) < 2 || !strings.HasPrefix(lines[0], "line1") || lines[1] != "X" {
-			t.Fatalf("ws-tolerant result: %q", got)
-		}
-	}
-
-	bad := []v4aHunk{{lines: []v4aLine{{kind: ' ', text: "nope"}}}}
-	if _, err := applyV4AHunks(src, bad); err == nil || !strings.Contains(err.Error(), "context not found") {
-		t.Fatalf("want context-not-found error, got %v", err)
-	}
-
-	pure := []v4aHunk{{lines: []v4aLine{{kind: '+', text: "x"}}}}
-	if _, err := applyV4AHunks(src, pure); err == nil {
-		t.Fatal("want error for context-less hunk")
-	}
-}
-
 func TestApplyPatchExecute(t *testing.T) {
 	dir := t.TempDir()
 	p := ApplyPatch{WorkingDir: dir}
@@ -191,4 +99,96 @@ func TestApplyPatchSandboxAndHidden(t *testing.T) {
 func quote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func TestParseV4APatch(t *testing.T) {
+	diff := "*** Begin Patch\n" +
+		"*** Update File: src/app.go\n" +
+		"@@ func main()\n" +
+		"-old()\n" +
+		"+new()\n" +
+		"*** Move to: src/main.go\n" +
+		"*** Add File: docs/new.md\n" +
+		"+# Title\n" +
+		"+body\n" +
+		"*** Delete File: junk.txt\n" +
+		"*** End Patch\n"
+	secs, err := parseV4APatch(diff)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(secs) != 3 {
+		t.Fatalf("want 3 sections, got %d", len(secs))
+	}
+	if secs[0].kind != "update" || secs[0].path != "src/app.go" || secs[0].moveTo != "src/main.go" {
+		t.Errorf("update section wrong: %+v", secs[0])
+	}
+	if secs[1].kind != "add" || len(secs[1].lines) != 2 {
+		t.Errorf("add section wrong: %+v", secs[1])
+	}
+	if secs[2].kind != "delete" || secs[2].path != "junk.txt" {
+		t.Errorf("delete section wrong: %+v", secs[2])
+	}
+
+	secs, err = parseV4APatch("*** Add File: a.txt\n+hi\n")
+	if err != nil || len(secs) != 1 {
+		t.Fatalf("envelopeless patch: %v %+v", err, secs)
+	}
+
+	if _, err := parseV4APatch("*** Rewrite World: x\n+q\n"); err == nil {
+		t.Fatal("want error for unknown directive")
+	}
+
+	if _, err := parseV4APatch("+stray\n"); err == nil {
+		t.Fatal("want error for stray content")
+	}
+}
+
+func TestApplyV4AHunks(t *testing.T) {
+	src := "line1\nline2\nline3\nline2\nline5\n"
+	hunks := []v4aHunk{
+		{lines: []v4aLine{
+			{kind: ' ', text: "line1"},
+			{kind: '-', text: "line2"},
+			{kind: '+', text: "TWO"},
+		}},
+
+		{lines: []v4aLine{
+			{kind: ' ', text: "line2"},
+			{kind: ' ', text: "line5"},
+			{kind: '+', text: "inserted"},
+		}},
+	}
+	got, err := applyV4AHunks(src, hunks)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	want := "line1\nTWO\nline3\nline2\nline5\ninserted\n"
+	if got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+
+	h := []v4aHunk{{lines: []v4aLine{
+		{kind: ' ', text: "line1  "},
+		{kind: '-', text: "line2"},
+		{kind: '+', text: "X"},
+	}}}
+	if got, err := applyV4AHunks(src, h); err != nil {
+		t.Fatalf("ws-tolerant match: %v", err)
+	} else {
+		lines := strings.Split(got, "\n")
+		if len(lines) < 2 || !strings.HasPrefix(lines[0], "line1") || lines[1] != "X" {
+			t.Fatalf("ws-tolerant result: %q", got)
+		}
+	}
+
+	bad := []v4aHunk{{lines: []v4aLine{{kind: ' ', text: "nope"}}}}
+	if _, err := applyV4AHunks(src, bad); err == nil || !strings.Contains(err.Error(), "context not found") {
+		t.Fatalf("want context-not-found error, got %v", err)
+	}
+
+	pure := []v4aHunk{{lines: []v4aLine{{kind: '+', text: "x"}}}}
+	if _, err := applyV4AHunks(src, pure); err == nil {
+		t.Fatal("want error for context-less hunk")
+	}
 }

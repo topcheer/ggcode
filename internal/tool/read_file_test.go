@@ -10,47 +10,6 @@ import (
 	"testing"
 )
 
-func TestReadFileBasic(t *testing.T) {
-	dir := t.TempDir()
-	fp := filepath.Join(dir, "test.txt")
-	os.WriteFile(fp, []byte("hello world\nline 2\n"), 0o644)
-
-	r := ReadFile{}
-	input, _ := json.Marshal(map[string]string{"path": fp})
-	result, err := r.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-	if !containsStr(result.Content, "hello world") {
-		t.Errorf("expected file content: %s", result.Content)
-	}
-}
-
-func TestReadFileWithOffsetLimit(t *testing.T) {
-	dir := t.TempDir()
-	fp := filepath.Join(dir, "lines.txt")
-	var content string
-	for i := 0; i < 100; i++ {
-		content += "line content\n"
-	}
-	os.WriteFile(fp, []byte(content), 0o644)
-
-	r := ReadFile{}
-	input, _ := json.Marshal(map[string]interface{}{"path": fp, "offset": 10, "limit": 5})
-	result, err := r.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-
-	t.Logf("result length: %d", len(result.Content))
-}
-
 func TestReadFileNotFound(t *testing.T) {
 	r := ReadFile{}
 	input, _ := json.Marshal(map[string]string{"path": "/nonexistent/file.txt"})
@@ -108,42 +67,6 @@ func TestReadFileSandboxCheck(t *testing.T) {
 	}
 	if !result.IsError {
 		t.Error("expected sandbox error")
-	}
-}
-
-func TestReadFileLargeFileWithOffsetLimit(t *testing.T) {
-
-	dir := t.TempDir()
-	fp := filepath.Join(dir, "large.txt")
-	var sb strings.Builder
-	for i := 0; i < 200000; i++ {
-		sb.WriteString("this is a line of content for testing\n")
-	}
-
-	for i := 0; i < 100000; i++ {
-		sb.WriteString("extra padding line to make this file very large indeed\n")
-	}
-	os.WriteFile(fp, []byte(sb.String()), 0o644)
-
-	info, _ := os.Stat(fp)
-	if info.Size() <= maxFileSize {
-		t.Fatalf("test file too small: %d bytes (need > %d)", info.Size(), maxFileSize)
-	}
-
-	r := ReadFile{}
-	input, _ := json.Marshal(map[string]string{"path": fp})
-	result, _ := r.Execute(context.Background(), input)
-	if !result.IsError {
-		t.Fatal("expected error for large file without offset/limit")
-	}
-
-	input, _ = json.Marshal(map[string]interface{}{"path": fp, "offset": 100, "limit": 10})
-	result, _ = r.Execute(context.Background(), input)
-	if result.IsError {
-		t.Fatalf("streaming read should succeed, got error: %s", result.Content)
-	}
-	if !strings.Contains(result.Content, "line of content") {
-		t.Errorf("expected line content in result: %s", result.Content[:min(200, len(result.Content))])
 	}
 }
 
@@ -212,4 +135,81 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func TestReadFileBasic(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "test.txt")
+	os.WriteFile(fp, []byte("hello world\nline 2\n"), 0o644)
+
+	r := ReadFile{}
+	input, _ := json.Marshal(map[string]string{"path": fp})
+	result, err := r.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+	if !containsStr(result.Content, "hello world") {
+		t.Errorf("expected file content: %s", result.Content)
+	}
+}
+
+func TestReadFileWithOffsetLimit(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "lines.txt")
+	var content string
+	for i := 0; i < 100; i++ {
+		content += "line content\n"
+	}
+	os.WriteFile(fp, []byte(content), 0o644)
+
+	r := ReadFile{}
+	input, _ := json.Marshal(map[string]interface{}{"path": fp, "offset": 10, "limit": 5})
+	result, err := r.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+
+	t.Logf("result length: %d", len(result.Content))
+}
+
+func TestReadFileLargeFileWithOffsetLimit(t *testing.T) {
+
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "large.txt")
+	var sb strings.Builder
+	for i := 0; i < 200000; i++ {
+		sb.WriteString("this is a line of content for testing\n")
+	}
+
+	for i := 0; i < 100000; i++ {
+		sb.WriteString("extra padding line to make this file very large indeed\n")
+	}
+	os.WriteFile(fp, []byte(sb.String()), 0o644)
+
+	info, _ := os.Stat(fp)
+	if info.Size() <= maxFileSize {
+		t.Fatalf("test file too small: %d bytes (need > %d)", info.Size(), maxFileSize)
+	}
+
+	r := ReadFile{}
+	input, _ := json.Marshal(map[string]string{"path": fp})
+	result, _ := r.Execute(context.Background(), input)
+	if !result.IsError {
+		t.Fatal("expected error for large file without offset/limit")
+	}
+
+	input, _ = json.Marshal(map[string]interface{}{"path": fp, "offset": 100, "limit": 10})
+	result, _ = r.Execute(context.Background(), input)
+	if result.IsError {
+		t.Fatalf("streaming read should succeed, got error: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "line of content") {
+		t.Errorf("expected line content in result: %s", result.Content[:min(200, len(result.Content))])
+	}
 }

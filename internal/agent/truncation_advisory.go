@@ -4,10 +4,6 @@ import (
 	"strings"
 )
 
-func truncationAdvisory(toolName string, originalLen int) string {
-	return truncationAdvisoryWithGuard(toolName, originalLen, 0)
-}
-
 // truncationAdvisoryWithGuard renders the post-guard advisory. When the
 // guard byte limit is known (>0) the advice names the constraint that
 // actually bound (#5268 item 3): a context-pressure byte cap applied AFTER
@@ -101,19 +97,11 @@ func truncationAdvisoryWithGuard(toolName string, originalLen, guardLimit int) s
 	return "\n[Truncation advisory: " + advice + "]"
 }
 
-func advisoryForTruncation(toolName string, originalLen int) string {
-	return advisoryForTruncationGuard(toolName, originalLen, 0)
-}
-
 func advisoryForTruncationGuard(toolName string, originalLen, guardLimit int) string {
 	if originalLen < 8*1024 {
 		return ""
 	}
 	return truncationAdvisoryWithGuard(toolName, originalLen, guardLimit)
-}
-
-func withTruncationAdvisory(truncatedContent, toolName string, originalLen int) string {
-	return withTruncationAdvisoryGuard(truncatedContent, toolName, originalLen, 0)
 }
 
 func withTruncationAdvisoryGuard(truncatedContent, toolName string, originalLen, guardLimit int) string {

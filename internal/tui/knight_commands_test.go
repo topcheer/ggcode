@@ -10,6 +10,26 @@ import (
 	"github.com/topcheer/ggcode/internal/knight"
 )
 
+func TestKnightUsageHelpSubcommandsAllHaveHandlers(t *testing.T) {
+	body := strings.TrimPrefix(knightUsageHelp, "Knight commands: ")
+	for _, segment := range strings.Split(body, ", ") {
+		fields := strings.Fields(segment)
+		if len(fields) == 0 {
+			continue
+		}
+		name := fields[0]
+		if _, ok := knightSubcommands[name]; !ok {
+			t.Errorf("usage help lists %q but knightSubcommands has no handler for it", name)
+		}
+	}
+
+	for _, name := range []string{"", "reject-history"} {
+		if _, ok := knightSubcommands[name]; !ok {
+			t.Errorf("knightSubcommands is missing implicit/alias entry %q", name)
+		}
+	}
+}
+
 func knightTestWriteStagingSkill(t *testing.T, baseDir, scope, name string) {
 	t.Helper()
 	stagingDir := filepath.Join(baseDir, ".ggcode", "skills-staging")
@@ -142,6 +162,39 @@ func TestKnightUnknownSubcommandShowsUsage(t *testing.T) {
 	}
 }
 
+func TestKnightScenariosAndRejectsClear(t *testing.T) {
+	k, _, _ := knightTestStartKnight(t)
+	m := newTestModel()
+	m.SetKnight(k)
+
+	if cmd := m.handleKnightCommand([]string{"/knight", "scenarios", "clear"}); cmd != nil {
+		t.Fatal("expected scenarios clear to complete synchronously")
+	}
+	if out := renderedOutput(&m); !strings.Contains(out, "Cleared saved replay scenarios") {
+		t.Fatalf("expected scenarios-clear message, got %q", out)
+	}
+	if cmd := m.handleKnightCommand([]string{"/knight", "rejects", "clear"}); cmd != nil {
+		t.Fatal("expected rejects clear to complete synchronously")
+	}
+	if out := renderedOutput(&m); !strings.Contains(out, "Cleared reject feedback log") {
+		t.Fatalf("expected rejects-clear message, got %q", out)
+	}
+}
+
+func TestKnightBareCommandOpensPanel(t *testing.T) {
+	k, _, _ := knightTestStartKnight(t)
+	m := newTestModel()
+	m.SetKnight(k)
+
+	if cmd := m.handleKnightCommand([]string{"/knight"}); cmd != nil {
+		t.Fatal("expected bare command to complete synchronously")
+	}
+	if m.knightPanel == nil {
+		out := renderedOutput(&m)
+		t.Fatalf("expected knight panel to open, got output %q", out)
+	}
+}
+
 func TestKnightApproveGlobalScopeRequiresConfirm(t *testing.T) {
 	k, homeDir, _ := knightTestStartKnight(t)
 	knightTestWriteStagingSkill(t, homeDir, "global", "gskill")
@@ -185,58 +238,5 @@ func TestKnightRejectCommandRejectsStagingSkill(t *testing.T) {
 	}
 	if staging, _ := k.Index().StagingSkills(); len(staging) != 0 {
 		t.Fatalf("expected staging skill to be removed, got %d entries", len(staging))
-	}
-}
-
-func TestKnightScenariosAndRejectsClear(t *testing.T) {
-	k, _, _ := knightTestStartKnight(t)
-	m := newTestModel()
-	m.SetKnight(k)
-
-	if cmd := m.handleKnightCommand([]string{"/knight", "scenarios", "clear"}); cmd != nil {
-		t.Fatal("expected scenarios clear to complete synchronously")
-	}
-	if out := renderedOutput(&m); !strings.Contains(out, "Cleared saved replay scenarios") {
-		t.Fatalf("expected scenarios-clear message, got %q", out)
-	}
-	if cmd := m.handleKnightCommand([]string{"/knight", "rejects", "clear"}); cmd != nil {
-		t.Fatal("expected rejects clear to complete synchronously")
-	}
-	if out := renderedOutput(&m); !strings.Contains(out, "Cleared reject feedback log") {
-		t.Fatalf("expected rejects-clear message, got %q", out)
-	}
-}
-
-func TestKnightUsageHelpSubcommandsAllHaveHandlers(t *testing.T) {
-	body := strings.TrimPrefix(knightUsageHelp, "Knight commands: ")
-	for _, segment := range strings.Split(body, ", ") {
-		fields := strings.Fields(segment)
-		if len(fields) == 0 {
-			continue
-		}
-		name := fields[0]
-		if _, ok := knightSubcommands[name]; !ok {
-			t.Errorf("usage help lists %q but knightSubcommands has no handler for it", name)
-		}
-	}
-
-	for _, name := range []string{"", "reject-history"} {
-		if _, ok := knightSubcommands[name]; !ok {
-			t.Errorf("knightSubcommands is missing implicit/alias entry %q", name)
-		}
-	}
-}
-
-func TestKnightBareCommandOpensPanel(t *testing.T) {
-	k, _, _ := knightTestStartKnight(t)
-	m := newTestModel()
-	m.SetKnight(k)
-
-	if cmd := m.handleKnightCommand([]string{"/knight"}); cmd != nil {
-		t.Fatal("expected bare command to complete synchronously")
-	}
-	if m.knightPanel == nil {
-		out := renderedOutput(&m)
-		t.Fatalf("expected knight panel to open, got output %q", out)
 	}
 }

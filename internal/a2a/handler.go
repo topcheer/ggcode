@@ -78,10 +78,6 @@ func WithTimeout(d time.Duration) HandlerOption {
 	return func(h *TaskHandler) { h.timeout = d }
 }
 
-func WithAuditSink(sink func(audit.Event)) HandlerOption {
-	return func(h *TaskHandler) { h.auditSink = sink }
-}
-
 func (h *TaskHandler) SetOnTaskEvent(fn func(TaskEventMessage)) {
 	h.mu.Lock()
 	h.onTaskEvent = fn

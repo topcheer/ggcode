@@ -40,12 +40,6 @@ func (a *mockAgent) RunStream(_ context.Context, prompt string, onEvent func(pro
 	return nil
 }
 
-func (a *mockAgent) getCalls() []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]string(nil), a.calls...)
-}
-
 type usageAwareMockAgent struct {
 	*mockAgent
 	onUsage func(provider.TokenUsage)

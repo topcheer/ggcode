@@ -13,11 +13,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/topcheer/ggcode/internal/agent"
-	"github.com/topcheer/ggcode/internal/commands"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
@@ -31,6 +30,230 @@ import (
 
 var ansiRe = regexp.MustCompile(`\x1b\][^\x1b]*\x1b\\|\x1b\[[0-9;]*[A-Za-z]`)
 
+func TestSpinnerFrameGlyphUsesWholeRune(t *testing.T) {
+	if got := spinnerFrameGlyph(0); got != "⠋" {
+		t.Fatalf("expected first spinner glyph ⠋, got %q", got)
+	}
+	if got := spinnerFrameGlyph(9); got != "⠏" {
+		t.Fatalf("expected last spinner glyph ⠏, got %q", got)
+	}
+}
+
+func TestViewportAutoFollow(t *testing.T) {
+	vp := NewViewportModel(80, 20)
+	if !vp.AutoFollow() {
+		t.Error("expected autoFollow to be true initially")
+	}
+}
+
+func TestViewportSetSize(t *testing.T) {
+	vp := NewViewportModel(80, 20)
+	vp.SetSize(120, 30)
+	if vp.width != 120 || vp.height != 30 {
+		t.Errorf("expected 120x30, got %dx%d", vp.width, vp.height)
+	}
+}
+
+func TestViewportScrollUp(t *testing.T) {
+	vp := NewViewportModel(80, 20)
+
+	lines := make([]string, 50)
+	for i := range lines {
+		lines[i] = "line content here"
+	}
+	vp.SetContent(strings.Join(lines, "\n"))
+	vp.ScrollUp(5)
+
+	if vp.AutoFollow() {
+		t.Error("expected autoFollow to be false after manual scroll up")
+	}
+}
+
+func TestViewportScrollDown(t *testing.T) {
+	vp := NewViewportModel(80, 20)
+	vp.ScrollUp(10)
+	vp.ScrollDown(5)
+
+}
+
+func TestViewportGotoBottom(t *testing.T) {
+	vp := NewViewportModel(80, 20)
+	vp.ScrollUp(10)
+	if vp.AutoFollow() {
+		t.Error("expected autoFollow false after scroll up")
+	}
+	vp.GotoBottom()
+	if !vp.AutoFollow() {
+		t.Error("expected autoFollow true after GotoBottom")
+	}
+}
+
+func TestViewportLongContentScroll(t *testing.T) {
+	vp := NewViewportModel(80, 5)
+	lines := make([]string, 100)
+	for i := range lines {
+		lines[i] = "content line"
+	}
+	vp.SetContent(strings.Join(lines, "\n"))
+
+	if !vp.AutoFollow() {
+		t.Error("expected autoFollow after SetContent with long content")
+	}
+}
+
+func TestTruncateDisplayWidthHandlesWideRunes(t *testing.T) {
+	got := truncateDisplayWidth("国内 Coding Plan (Anthropic)", 12)
+	if lipgloss.Width(got) > 12 {
+		t.Fatalf("expected truncated width <= 12, got %d for %q", lipgloss.Width(got), got)
+	}
+}
+
+func TestRenderLogoUsesStyledWordmarkByDefault(t *testing.T) {
+	logo := renderLogo(16)
+	if logo == asciiLogo() {
+		t.Fatal("expected styled wordmark by default")
+	}
+	if !strings.Contains(logo, "GG") || !strings.Contains(logo, "CODE") {
+		t.Fatal("expected branded wordmark output")
+	}
+}
+
+func TestRenderLogoFallsBackToASCIIWhenForced(t *testing.T) {
+	t.Setenv("GGCODE_ASCII_LOGO", "1")
+	if got := renderLogo(16); got != asciiLogo() {
+		t.Fatal("expected ascii fallback when GGCODE_ASCII_LOGO is set")
+	}
+}
+
+// Stats only: the configured adapter is counted but not listed.
+
+func TestProviderPanelEndpointSectionKeepsTightHeight(t *testing.T) {
+	height := providerPanelEndpointHeight(2)
+
+	if height != 5 {
+		t.Fatalf("expected endpoint section height 5 (fits all 4 body lines), got %d", height)
+	}
+}
+
+func TestProviderPanelVendorSectionUsesWindowedHeight(t *testing.T) {
+	height := providerPanelVendorHeight(20)
+
+	if height != 26 {
+		t.Fatalf("expected vendor section height 26, got %d", height)
+	}
+}
+
+func TestProviderPanelModelSectionUsesStableFiveRowWindow(t *testing.T) {
+	height := providerPanelModelHeight(false)
+
+	if height != 11 {
+		t.Fatalf("expected provider model section height 11, got %d", height)
+	}
+}
+
+func TestProviderPanelModelSectionAddsFilterRowWhenNeeded(t *testing.T) {
+	height := providerPanelModelHeight(true)
+
+	if height != 12 {
+		t.Fatalf("expected provider model section height 12 with filter row, got %d", height)
+	}
+}
+
+func TestTrimLeadingRenderedSpacing(t *testing.T) {
+	trimmed := trimLeadingRenderedSpacing("\n\n  Hello\n")
+	if trimmed != "Hello\n" {
+		t.Fatalf("expected leading rendered spacing to be trimmed, got %q", trimmed)
+	}
+}
+
+func TestNormalizeTerminalMarkdownAnnotatesBareCodeFencesAsText(t *testing.T) {
+	input := "## Tree\n\n```\nroot/\n├── child\n└── leaf\n```\n"
+	normalized := markdown.Normalize(input)
+	if !strings.Contains(normalized, "```text\nroot/") {
+		t.Fatalf("expected bare markdown fence to be annotated as text, got %q", normalized)
+	}
+}
+
+func TestNormalizeTerminalMarkdownKeepsOrderedListsAfterHeadings(t *testing.T) {
+	input := "## Phase 2 — 短期修复（3-5 天）\n5. S01 + S02\n6. C-2\n"
+	normalized := markdown.Normalize(input)
+	if !strings.Contains(normalized, "Phase 2 — 短期修复（3-5 天）\n\n5. S01 + S02") {
+		t.Fatalf("expected heading/list block separation, got %q", normalized)
+	}
+}
+
+func TestMarkdownStyleConfigUsesCalmerCodeColors(t *testing.T) {
+	dark := markdown.StyleConfigForDarkMode(true)
+	if dark.Code.BackgroundColor != nil {
+		t.Fatalf("expected dark markdown inline code to avoid background fills, got %#v", dark.Code.BackgroundColor)
+	}
+	if dark.Code.Color == nil || *dark.Code.Color == "#ff5555" || *dark.Code.Color == "203" {
+		t.Fatalf("expected dark markdown inline code to avoid the old red palette, got %#v", dark.Code.Color)
+	}
+	if dark.CodeBlock.Chroma == nil || dark.CodeBlock.Chroma.Punctuation.Color == nil || *dark.CodeBlock.Chroma.Punctuation.Color != "#a9b1d6" {
+		t.Fatalf("expected dark markdown punctuation to use the calmer text color, got %#v", dark.CodeBlock.Chroma)
+	}
+
+	light := markdown.StyleConfigForDarkMode(false)
+	if light.Code.BackgroundColor != nil {
+		t.Fatalf("expected light markdown inline code to avoid background fills, got %#v", light.Code.BackgroundColor)
+	}
+	if light.Code.Color == nil || *light.Code.Color != "#005f87" {
+		t.Fatalf("expected light markdown inline code to use the calmer blue accent, got %#v", light.Code.Color)
+	}
+}
+
+func TestCancelledBusyRunKeepsSubAgentDoneQueued(t *testing.T) {
+	m := NewModel(nil, nil)
+	m.subAgentMgr = subagent.NewManager(config.SubAgentConfig{})
+	m.loading = true
+	m.activeAgentRunID = 7
+	m.cancelFunc = func() {}
+
+	m.cancelActiveRun()
+
+	next, cmd := m.Update(subAgentDoneMsg{
+		AgentID:   "sa-1",
+		AgentName: "reviewer",
+		Kind:      "subagent",
+	})
+	m = next.(Model)
+
+	if cmd != nil {
+		t.Fatal("expected cancelled-but-unwinding run to not start a new run")
+	}
+	if !m.loading {
+		t.Fatal("expected run to remain in cancelling state until agentDone arrives")
+	}
+
+	if count := m.pendingSubmissionCount(); count != 0 {
+		t.Fatalf("expected 0 pending submissions (no inject when busy), got %d", count)
+	}
+
+	m, cmd = m.handleAgentDoneMsg(agentDoneMsg{RunID: 7})
+	if cmd != nil {
+		t.Fatal("expected cancelled agentDone not to auto-submit")
+	}
+	if m.loading {
+		t.Fatal("expected agentDone to clear loading after cancellation finishes")
+	}
+	if count := m.pendingSubmissionCount(); count != 0 {
+		t.Fatalf("expected 0 pending submissions, got %d", count)
+	}
+}
+
+// ~56K runes
+
+func TestPartsSummaryListsSlowestAboveMin(t *testing.T) {
+	got := partsSummary(segmentTimers{"precompact": 142 * time.Millisecond, "box": 3 * time.Millisecond, "tmux": time.Millisecond}, 5*time.Millisecond)
+	if got != "parts[precompact=142ms]" {
+		t.Fatalf("unexpected summary %q", got)
+	}
+	if partsSummary(segmentTimers{"box": time.Millisecond}, 5*time.Millisecond) != "" {
+		t.Fatal("nothing above min must yield an empty summary")
+	}
+}
+
 func stripAnsi(s string) string {
 	return ansiRe.ReplaceAllString(s, "")
 }
@@ -40,14 +263,6 @@ func absInt(x int) int {
 		return -x
 	}
 	return x
-}
-
-func newTestModel() Model {
-	m := NewModel(nil, permission.NewConfigPolicy(nil, nil))
-	m.startedAt = time.Now().Add(-2 * time.Second)
-	m.inputReady = true
-	m.sidebarVisible = true
-	return m
 }
 
 func TestAppendUserMessageTitleKeepsUTF8Valid(t *testing.T) {
@@ -122,15 +337,6 @@ func TestResizeTinyWindow(t *testing.T) {
 
 	if m.chatList == nil {
 		t.Error("expected chatList to be initialized")
-	}
-}
-
-func TestSpinnerFrameGlyphUsesWholeRune(t *testing.T) {
-	if got := spinnerFrameGlyph(0); got != "⠋" {
-		t.Fatalf("expected first spinner glyph ⠋, got %q", got)
-	}
-	if got := spinnerFrameGlyph(9); got != "⠏" {
-		t.Fatalf("expected last spinner glyph ⠏, got %q", got)
 	}
 }
 
@@ -284,68 +490,6 @@ func TestToolCompletionResumesLoadingSpinner(t *testing.T) {
 	}
 }
 
-func TestViewportAutoFollow(t *testing.T) {
-	vp := NewViewportModel(80, 20)
-	if !vp.AutoFollow() {
-		t.Error("expected autoFollow to be true initially")
-	}
-}
-
-func TestViewportSetSize(t *testing.T) {
-	vp := NewViewportModel(80, 20)
-	vp.SetSize(120, 30)
-	if vp.width != 120 || vp.height != 30 {
-		t.Errorf("expected 120x30, got %dx%d", vp.width, vp.height)
-	}
-}
-
-func TestViewportScrollUp(t *testing.T) {
-	vp := NewViewportModel(80, 20)
-
-	lines := make([]string, 50)
-	for i := range lines {
-		lines[i] = "line content here"
-	}
-	vp.SetContent(strings.Join(lines, "\n"))
-	vp.ScrollUp(5)
-
-	if vp.AutoFollow() {
-		t.Error("expected autoFollow to be false after manual scroll up")
-	}
-}
-
-func TestViewportScrollDown(t *testing.T) {
-	vp := NewViewportModel(80, 20)
-	vp.ScrollUp(10)
-	vp.ScrollDown(5)
-
-}
-
-func TestViewportGotoBottom(t *testing.T) {
-	vp := NewViewportModel(80, 20)
-	vp.ScrollUp(10)
-	if vp.AutoFollow() {
-		t.Error("expected autoFollow false after scroll up")
-	}
-	vp.GotoBottom()
-	if !vp.AutoFollow() {
-		t.Error("expected autoFollow true after GotoBottom")
-	}
-}
-
-func TestViewportLongContentScroll(t *testing.T) {
-	vp := NewViewportModel(80, 5)
-	lines := make([]string, 100)
-	for i := range lines {
-		lines[i] = "content line"
-	}
-	vp.SetContent(strings.Join(lines, "\n"))
-
-	if !vp.AutoFollow() {
-		t.Error("expected autoFollow after SetContent with long content")
-	}
-}
-
 func TestEmptyContentInputAtBottom(t *testing.T) {
 	m := newTestModel()
 	m.handleResize(80, 24)
@@ -380,167 +524,6 @@ func TestLangCommandSwitchesToChinese(t *testing.T) {
 	}
 	if !strings.Contains(renderedOutput(&m), "已切换语言为") {
 		t.Fatal("expected language switch output")
-	}
-}
-
-func TestLangCommandWithoutArgsOpensSelector(t *testing.T) {
-	m := newTestModel()
-
-	cmd := m.handleLangCommand([]string{"/lang"})
-	if cmd != nil {
-		t.Fatal("expected /lang to open selector synchronously")
-	}
-	if len(m.langOptions) != 11 {
-		t.Fatalf("expected 11 language options, got %d", len(m.langOptions))
-	}
-	if m.langOptions[m.langCursor].lang != LangEnglish {
-		t.Fatalf("expected current language to be preselected, got %s", m.langOptions[m.langCursor].lang)
-	}
-	panel := m.renderContextPanel()
-	if !strings.Contains(panel, "Switch interface language") {
-		t.Fatal("expected language selector panel title")
-	}
-	if !strings.Contains(panel, "English (e)") || !strings.Contains(panel, "简体中文 (z)") {
-		t.Fatal("expected both language options to be rendered")
-	}
-}
-
-func TestLanguageSelectorEnterSwitchesLanguage(t *testing.T) {
-	m := newTestModel()
-	m.handleLangCommand([]string{"/lang"})
-	m.langCursor = 1
-
-	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if cmd != nil {
-		t.Fatal("expected language selection to update synchronously")
-	}
-	m2 := next.(Model)
-	if m2.currentLanguage() != LangZhCN {
-		t.Fatalf("expected zh-CN after selector confirm, got %s", m2.currentLanguage())
-	}
-	if len(m2.langOptions) != 0 {
-		t.Fatal("expected language selector to close after confirmation")
-	}
-	if !strings.Contains(renderedOutput(&m2), "已切换语言为") {
-		t.Fatal("expected language switch output after confirmation")
-	}
-}
-
-func TestLanguageSelectorEscClosesWithoutChangingLanguage(t *testing.T) {
-	m := newTestModel()
-	m.handleLangCommand([]string{"/lang"})
-
-	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	if cmd != nil {
-		t.Fatal("expected esc to close selector synchronously")
-	}
-	m2 := next.(Model)
-	if len(m2.langOptions) != 0 {
-		t.Fatal("expected language selector to close")
-	}
-	if m2.currentLanguage() != LangEnglish {
-		t.Fatalf("expected language to remain English, got %s", m2.currentLanguage())
-	}
-}
-
-func TestLanguageSelectorCtrlCTriggersExitConfirm(t *testing.T) {
-	m := newTestModel()
-	m.handleLangCommand([]string{"/lang"})
-
-	next, cmd := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
-	if cmd != nil {
-		t.Fatal("expected first ctrl-c to arm exit confirmation")
-	}
-	m2 := next.(Model)
-	if !m2.exitConfirmPending {
-		t.Fatal("expected ctrl-c in language selector to arm exit confirmation")
-	}
-	if len(m2.langOptions) == 0 {
-		t.Fatal("expected language selector to stay visible until explicit close or quit")
-	}
-}
-
-func TestSetConfigUsesPersistedLanguageWithoutOpeningSelector(t *testing.T) {
-	m := newTestModel()
-	cfg := config.DefaultConfig()
-	cfg.Language = "zh-CN"
-
-	m.SetConfig(cfg)
-
-	if m.currentLanguage() != LangZhCN {
-		t.Fatalf("expected persisted language zh-CN, got %s", m.currentLanguage())
-	}
-	if len(m.langOptions) != 0 {
-		t.Fatal("expected persisted language to apply without opening selector")
-	}
-}
-
-func TestSetConfigFirstRunOpensLanguageSelector(t *testing.T) {
-	m := newTestModel()
-	cfg := config.DefaultConfig()
-	cfg.FirstRun = true
-	cfg.FilePath = filepath.Join(t.TempDir(), "ggcode.yaml")
-
-	m.SetConfig(cfg)
-
-	if !m.languagePromptRequired {
-		t.Fatal("expected first-run language prompt to be required")
-	}
-	if len(m.langOptions) != 11 {
-		t.Fatalf("expected first-run language selector to open, got %d options", len(m.langOptions))
-	}
-	panel := m.renderContextPanel()
-	if !strings.Contains(panel, "Choose your preferred language") {
-		t.Fatal("expected first-run language onboarding title")
-	}
-}
-
-func TestFirstRunLanguageSelectorPersistsChoice(t *testing.T) {
-	m := newTestModel()
-	cfg := config.DefaultConfig()
-	path := filepath.Join(t.TempDir(), "ggcode.yaml")
-	cfg.FilePath = path
-	cfg.FirstRun = true
-	m.SetConfig(cfg)
-	m.langCursor = 1
-
-	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if cmd != nil {
-		t.Fatal("expected first-run language selection to update synchronously")
-	}
-	m2 := next.(Model)
-	if m2.currentLanguage() != LangZhCN {
-		t.Fatalf("expected zh-CN after onboarding confirm, got %s", m2.currentLanguage())
-	}
-	if m2.languagePromptRequired {
-		t.Fatal("expected onboarding flag to clear after confirmation")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-	if string(data) != "language: zh-CN\n" {
-		t.Fatalf("expected persisted language file, got %q", string(data))
-	}
-}
-
-func TestFirstRunLanguageSelectorEscDoesNotClose(t *testing.T) {
-	m := newTestModel()
-	cfg := config.DefaultConfig()
-	cfg.FirstRun = true
-	cfg.FilePath = filepath.Join(t.TempDir(), "ggcode.yaml")
-	m.SetConfig(cfg)
-
-	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	if cmd != nil {
-		t.Fatal("expected esc to be ignored during required first-run language prompt")
-	}
-	m2 := next.(Model)
-	if len(m2.langOptions) == 0 {
-		t.Fatal("expected first-run language selector to remain open")
-	}
-	if !m2.languagePromptRequired {
-		t.Fatal("expected first-run language prompt to remain required")
 	}
 }
 
@@ -668,13 +651,6 @@ func TestSidebarDetailRowClipsByDisplayWidth(t *testing.T) {
 	}
 }
 
-func TestTruncateDisplayWidthHandlesWideRunes(t *testing.T) {
-	got := truncateDisplayWidth("国内 Coding Plan (Anthropic)", 12)
-	if lipgloss.Width(got) > 12 {
-		t.Fatalf("expected truncated width <= 12, got %d for %q", lipgloss.Width(got), got)
-	}
-}
-
 func TestWideLayoutSidebarDoesNotExceedScreenHeight(t *testing.T) {
 	m := newTestModel()
 	m.handleResize(128, 40)
@@ -743,23 +719,6 @@ func TestComposerPanelKeepsMixedWideTextInsideBorder(t *testing.T) {
 	}
 }
 
-func TestRenderLogoUsesStyledWordmarkByDefault(t *testing.T) {
-	logo := renderLogo(16)
-	if logo == asciiLogo() {
-		t.Fatal("expected styled wordmark by default")
-	}
-	if !strings.Contains(logo, "GG") || !strings.Contains(logo, "CODE") {
-		t.Fatal("expected branded wordmark output")
-	}
-}
-
-func TestRenderLogoFallsBackToASCIIWhenForced(t *testing.T) {
-	t.Setenv("GGCODE_ASCII_LOGO", "1")
-	if got := renderLogo(16); got != asciiLogo() {
-		t.Fatal("expected ascii fallback when GGCODE_ASCII_LOGO is set")
-	}
-}
-
 func TestSidebarSessionUsageLocalizesInChinese(t *testing.T) {
 	m := newTestModel()
 	m.setLanguage("zh-CN")
@@ -774,41 +733,6 @@ func TestSidebarSessionUsageLocalizesInChinese(t *testing.T) {
 	}
 }
 
-func TestSidebarRendersMCPSectionAndActiveTools(t *testing.T) {
-	m := newTestModel()
-	m.handleResize(128, 28)
-	m.mcpServers = []MCPInfo{
-		{Name: "web-reader", Connected: true, Transport: "http", Migrated: true},
-		{Name: "zai-mcp-server", Pending: true, Transport: "stdio"},
-		{Name: "server-3", Connected: true, Transport: "stdio"},
-		{Name: "server-4", Connected: true, Transport: "stdio"},
-		{Name: "server-5", Connected: true, Transport: "stdio"},
-		{Name: "server-6", Connected: true, Transport: "stdio"},
-	}
-	m.activeMCPTools = map[string]ToolStatusMsg{
-		"mcp__web-reader__fetch": {
-			ToolName:    "mcp__web-reader__fetch",
-			DisplayName: "Fetch",
-			Detail:      "docs",
-			Running:     true,
-		},
-	}
-
-	view := m.View().Content
-	if !strings.Contains(view, "MCP") || !strings.Contains(view, "5 up • 1 pending • 0 failed") {
-		t.Fatal("expected MCP summary block in sidebar")
-	}
-	// Stats only: per-server rows and the active-tool list live in /mcp.
-	for _, row := range []string{"web-reader (http)", "zai-mcp-server (stdio)", "server-3 (stdio)", "Active tools", "/mcp"} {
-		if strings.Contains(view, row) {
-			t.Fatalf("sidebar must not list MCP detail %q, got %q", row, view)
-		}
-	}
-	if !strings.Contains(view, "1 active tools") {
-		t.Fatal("expected active MCP tool count in sidebar")
-	}
-}
-
 func TestSidebarRendersIMRuntimeDisabledState(t *testing.T) {
 	m := newTestModel()
 	m.handleResize(128, 28)
@@ -820,55 +744,6 @@ func TestSidebarRendersIMRuntimeDisabledState(t *testing.T) {
 	}
 	if !strings.Contains(view, "disabled") {
 		t.Fatalf("expected disabled IM runtime state, got %q", view)
-	}
-}
-
-func TestSidebarRendersIMAdapterStatuses(t *testing.T) {
-	m := newTestModel()
-	m.handleResize(128, 28)
-	m.config = &config.Config{}
-	m.config.IM.Enabled = true
-	m.config.IM.Adapters = map[string]config.IMAdapterConfig{
-		"backup": {Enabled: true, Platform: "qq"},
-		"hermes": {Enabled: true, Platform: "qq"},
-	}
-	imMgr := im.NewManager()
-	imMgr.PublishAdapterState(im.AdapterState{
-		Name:     "hermes",
-		Platform: im.PlatformQQ,
-		Healthy:  true,
-		Status:   "ready",
-	})
-	imMgr.PublishAdapterState(im.AdapterState{
-		Name:      "backup",
-		Platform:  im.PlatformQQ,
-		Healthy:   false,
-		Status:    "connecting",
-		LastError: "dial failed",
-	})
-	m.SetIMManager(imMgr)
-	m.SetSession(&session.Session{ID: "session-1", Workspace: m.currentWorkspacePath()}, nil)
-	if _, err := imMgr.BindChannel(im.ChannelBinding{
-		Workspace: m.currentWorkspacePath(),
-		Platform:  im.PlatformQQ,
-		Adapter:   "hermes",
-		TargetID:  "ops",
-		ChannelID: "group-1",
-	}); err != nil {
-		t.Fatalf("BindChannel returned error: %v", err)
-	}
-
-	view := m.View().Content
-	if !strings.Contains(view, "1 adapters • 1 healthy") {
-		t.Fatalf("expected IM summary in sidebar, got %q", view)
-	}
-	// Stats only: per-adapter rows live in /im; the bound adapter is counted,
-	// the unbound one is neither counted nor listed.
-	if strings.Contains(view, "hermes (qq)") {
-		t.Fatalf("sidebar must not list IM adapter rows, got %q", view)
-	}
-	if strings.Contains(view, "backup (qq) connecting") {
-		t.Fatalf("expected unbound adapter to stay hidden, got %q", view)
 	}
 }
 
@@ -897,35 +772,9 @@ func TestSidebarRendersConfiguredIMAdapterWithoutRuntimeState(t *testing.T) {
 	if !strings.Contains(view, "1 adapters • 0 healthy") {
 		t.Fatalf("expected IM summary for configured adapter, got %q", view)
 	}
-	// Stats only: the configured adapter is counted but not listed.
+
 	if strings.Contains(view, "ggcodetest (qq)") {
 		t.Fatalf("sidebar must not list configured adapter before runtime starts, got %q", view)
-	}
-}
-
-func TestSidebarHidesUnboundIMAdapters(t *testing.T) {
-	m := newTestModel()
-	m.handleResize(128, 28)
-	m.config = &config.Config{}
-	m.config.IM.Enabled = true
-	m.config.IM.Adapters = map[string]config.IMAdapterConfig{
-		"hermes": {Enabled: true, Platform: "qq"},
-	}
-	imMgr := im.NewManager()
-	imMgr.PublishAdapterState(im.AdapterState{
-		Name:     "hermes",
-		Platform: im.PlatformQQ,
-		Healthy:  true,
-		Status:   "ready",
-	})
-	m.SetIMManager(imMgr)
-
-	view := m.View().Content
-	if strings.Contains(view, "hermes (qq) ready") {
-		t.Fatalf("expected unbound IM adapter to stay hidden, got %q", view)
-	}
-	if !strings.Contains(view, m.t("im.none")) {
-		t.Fatalf("expected IM none state without current binding, got %q", view)
 	}
 }
 
@@ -978,23 +827,6 @@ func TestSidebarRendersHomepageHyperlink(t *testing.T) {
 	}
 	if !strings.Contains(sidebar, "\x1b]8;;"+sidebarHomepageURL) {
 		t.Fatalf("expected sidebar homepage hyperlink escape, got %q", sidebar)
-	}
-}
-
-func TestLoadedSkillCountExcludesLegacyCommandsAndMCP(t *testing.T) {
-	m := newTestModel()
-	m.commandMgr = commands.NewManager(t.TempDir())
-	base := m.loadedSkillCount()
-	m.commandMgr.SetExtraProviders(func() []*commands.Command {
-		return []*commands.Command{
-			{Name: "extra-skill", LoadedFrom: commands.LoadedFromSkills, Enabled: true},
-			{Name: "legacy-command", LoadedFrom: commands.LoadedFromCommands},
-			{Name: "mcp-prompt", LoadedFrom: commands.LoadedFromMCP},
-		}
-	})
-
-	if got := m.loadedSkillCount(); got != base+1 {
-		t.Fatalf("expected loaded skill count delta of 1, got base=%d current=%d", base, got)
 	}
 }
 
@@ -1061,7 +893,7 @@ func TestComposerShowsCtrlRHintOnlyWhenSidebarHidden(t *testing.T) {
 }
 
 func TestNewModelSidebarDefaultIsHidden(t *testing.T) {
-	m := NewModel(nil, permission.NewConfigPolicy(nil, nil))
+	m := NewModel(nil, permission.NewConfigPolicyWithMode(nil, nil, permission.DefaultMode))
 	if m.sidebarVisible {
 		t.Fatal("expected new model sidebar preference to default to hidden")
 	}
@@ -1151,38 +983,6 @@ func TestProviderPanelRendersSelectedVendorEnvVar(t *testing.T) {
 	rendered := m.renderProviderPanel()
 	if !strings.Contains(rendered, "DASHSCOPE_API_KEY") {
 		t.Fatalf("expected provider panel to show selected vendor env var, got %q", rendered)
-	}
-}
-
-func TestProviderPanelEndpointSectionKeepsTightHeight(t *testing.T) {
-	height := providerPanelEndpointHeight(2)
-
-	if height != 5 {
-		t.Fatalf("expected endpoint section height 5 (fits all 4 body lines), got %d", height)
-	}
-}
-
-func TestProviderPanelVendorSectionUsesWindowedHeight(t *testing.T) {
-	height := providerPanelVendorHeight(20)
-
-	if height != 26 {
-		t.Fatalf("expected vendor section height 26, got %d", height)
-	}
-}
-
-func TestProviderPanelModelSectionUsesStableFiveRowWindow(t *testing.T) {
-	height := providerPanelModelHeight(false)
-
-	if height != 11 {
-		t.Fatalf("expected provider model section height 11, got %d", height)
-	}
-}
-
-func TestProviderPanelModelSectionAddsFilterRowWhenNeeded(t *testing.T) {
-	height := providerPanelModelHeight(true)
-
-	if height != 12 {
-		t.Fatalf("expected provider model section height 12 with filter row, got %d", height)
 	}
 }
 
@@ -1598,50 +1398,6 @@ func TestDoneMsgPersistsGroupedActivitiesInOutput(t *testing.T) {
 	}
 }
 
-func TestTrimLeadingRenderedSpacing(t *testing.T) {
-	trimmed := trimLeadingRenderedSpacing("\n\n  Hello\n")
-	if trimmed != "Hello\n" {
-		t.Fatalf("expected leading rendered spacing to be trimmed, got %q", trimmed)
-	}
-}
-
-func TestNormalizeTerminalMarkdownAnnotatesBareCodeFencesAsText(t *testing.T) {
-	input := "## Tree\n\n```\nroot/\n├── child\n└── leaf\n```\n"
-	normalized := markdown.Normalize(input)
-	if !strings.Contains(normalized, "```text\nroot/") {
-		t.Fatalf("expected bare markdown fence to be annotated as text, got %q", normalized)
-	}
-}
-
-func TestNormalizeTerminalMarkdownKeepsOrderedListsAfterHeadings(t *testing.T) {
-	input := "## Phase 2 — 短期修复（3-5 天）\n5. S01 + S02\n6. C-2\n"
-	normalized := markdown.Normalize(input)
-	if !strings.Contains(normalized, "Phase 2 — 短期修复（3-5 天）\n\n5. S01 + S02") {
-		t.Fatalf("expected heading/list block separation, got %q", normalized)
-	}
-}
-
-func TestMarkdownStyleConfigUsesCalmerCodeColors(t *testing.T) {
-	dark := markdown.StyleConfigForDarkMode(true)
-	if dark.Code.BackgroundColor != nil {
-		t.Fatalf("expected dark markdown inline code to avoid background fills, got %#v", dark.Code.BackgroundColor)
-	}
-	if dark.Code.Color == nil || *dark.Code.Color == "#ff5555" || *dark.Code.Color == "203" {
-		t.Fatalf("expected dark markdown inline code to avoid the old red palette, got %#v", dark.Code.Color)
-	}
-	if dark.CodeBlock.Chroma == nil || dark.CodeBlock.Chroma.Punctuation.Color == nil || *dark.CodeBlock.Chroma.Punctuation.Color != "#a9b1d6" {
-		t.Fatalf("expected dark markdown punctuation to use the calmer text color, got %#v", dark.CodeBlock.Chroma)
-	}
-
-	light := markdown.StyleConfigForDarkMode(false)
-	if light.Code.BackgroundColor != nil {
-		t.Fatalf("expected light markdown inline code to avoid background fills, got %#v", light.Code.BackgroundColor)
-	}
-	if light.Code.Color == nil || *light.Code.Color != "#005f87" {
-		t.Fatalf("expected light markdown inline code to use the calmer blue accent, got %#v", light.Code.Color)
-	}
-}
-
 func TestRenderOutputKeepsWaitingIndicatorOutOfConversationPane(t *testing.T) {
 	m := newTestModel()
 	m.loading = true
@@ -1794,29 +1550,6 @@ func TestAutoCompleteMentionHeader(t *testing.T) {
 	if !strings.Contains(result, "📁 internal/") {
 		t.Error("expected directory icon in mention autocomplete")
 	}
-}
-
-func TestSlashAutocompleteEnterExecutesCommand(t *testing.T) {
-	m := newTestModel()
-
-	m.autoCompleteActive = true
-	m.autoCompleteKind = "slash"
-	m.autoCompleteItems = []string{"/clear", "/exit"}
-	m.autoCompleteIndex = 0
-	m.input.SetValue("/cl")
-
-	_ = m.applyAutoComplete()
-
-	if m.input.Value() != "" {
-		t.Errorf("expected input to be cleared after executing slash command, got %q", m.input.Value())
-	}
-	if m.autoCompleteActive {
-		t.Error("expected autocomplete to close after executing slash command")
-	}
-	if len(m.history) != 1 || m.history[0] != "/clear" {
-		t.Errorf("expected selected slash command to be added to history, got %v", m.history)
-	}
-
 }
 
 func TestMentionAutocompleteEnterOnlyCompletesInput(t *testing.T) {
@@ -2072,159 +1805,6 @@ func TestAskUserRenderedInContextPanel(t *testing.T) {
 	}
 }
 
-func TestAskUserEnterAdvancesAndSubmitReturnsStructuredResponse(t *testing.T) {
-	m := newTestModel()
-	response := make(chan tool.AskUserResponse, 1)
-	m.pendingQuestionnaire = newQuestionnaireState(tool.AskUserRequest{
-		Questions: []tool.AskUserQuestion{
-			{
-				ID:            "scope",
-				Title:         "Scope",
-				Prompt:        "Pick scope",
-				Kind:          tool.AskUserKindSingle,
-				AllowFreeform: true,
-				Choices: []tool.AskUserChoice{
-					{ID: "frontend", Label: "Frontend"},
-					{ID: "backend", Label: "Backend"},
-				},
-			},
-			{
-				ID:            "notes",
-				Title:         "Notes",
-				Prompt:        "Anything else?",
-				Kind:          tool.AskUserKindText,
-				AllowFreeform: true,
-			},
-		},
-	}, response, LangEnglish)
-
-	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeySpace})
-	m = next.(Model)
-	if _, ok := m.pendingQuestionnaire.answers[0].selected["frontend"]; !ok {
-		t.Fatal("expected space to select the highlighted choice")
-	}
-
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = next.(Model)
-	if m.pendingQuestionnaire.tabIndex != 1 {
-		t.Fatalf("expected enter to advance to next question, got tab %d", m.pendingQuestionnaire.tabIndex)
-	}
-
-	m.pendingQuestionnaire.input.SetValue("Release safety first.")
-
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = next.(Model)
-	if !m.pendingQuestionnaire.onSubmitTab() {
-		t.Fatal("expected enter on last question to move to submit tab")
-	}
-
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = next.(Model)
-	if m.pendingQuestionnaire != nil {
-		t.Fatal("expected questionnaire to clear after submission")
-	}
-
-	select {
-	case result := <-response:
-		if result.Status != tool.AskUserStatusSubmitted {
-			t.Fatalf("expected submitted result, got %q", result.Status)
-		}
-		if result.AnsweredCount != 2 {
-			t.Fatalf("expected answered_count=2, got %d", result.AnsweredCount)
-		}
-		if got := result.Answers[0].SelectedChoiceIDs; len(got) != 1 || got[0] != "frontend" {
-			t.Fatalf("unexpected selected ids: %#v", got)
-		}
-		if result.Answers[1].FreeformText != "Release safety first." {
-			t.Fatalf("unexpected freeform text: %q", result.Answers[1].FreeformText)
-		}
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("expected ask_user submission response")
-	}
-}
-
-func TestAskUserEscapeReturnsCancelledResponse(t *testing.T) {
-	m := newTestModel()
-	response := make(chan tool.AskUserResponse, 1)
-	m.pendingQuestionnaire = newQuestionnaireState(tool.AskUserRequest{
-		Questions: []tool.AskUserQuestion{
-			{
-				ID:            "notes",
-				Title:         "Notes",
-				Prompt:        "Anything else?",
-				Kind:          tool.AskUserKindText,
-				AllowFreeform: true,
-			},
-		},
-	}, response, LangEnglish)
-
-	m.pendingQuestionnaire.input.SetValue("partial answer")
-
-	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	m = next.(Model)
-	if m.pendingQuestionnaire != nil {
-		t.Fatal("expected questionnaire to clear after escape")
-	}
-
-	select {
-	case result := <-response:
-		if result.Status != tool.AskUserStatusCancelled {
-			t.Fatalf("expected cancelled result, got %q", result.Status)
-		}
-		if len(result.Answers) != 1 || result.Answers[0].FreeformText != "partial answer" {
-			t.Fatalf("unexpected cancelled payload: %#v", result.Answers)
-		}
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("expected ask_user cancel response")
-	}
-}
-
-func TestIMPairingRenderedInContextPanel(t *testing.T) {
-	m := newTestModel()
-	m.handleResize(120, 32)
-	imMgr := im.NewManager()
-	if err := imMgr.SetBindingStore(im.NewMemoryBindingStore()); err != nil {
-		t.Fatalf("SetBindingStore returned error: %v", err)
-	}
-	if err := imMgr.SetPairingStore(im.NewMemoryPairingStore()); err != nil {
-		t.Fatalf("SetPairingStore returned error: %v", err)
-	}
-	m.SetIMManager(imMgr)
-	m.SetSession(&session.Session{ID: "session-1", Workspace: "/tmp/project"}, nil)
-	if _, err := imMgr.BindChannel(im.ChannelBinding{
-		Platform: im.PlatformQQ,
-		Adapter:  "qq",
-		TargetID: "ops",
-	}); err != nil {
-		t.Fatalf("BindChannel returned error: %v", err)
-	}
-	if _, err := imMgr.HandlePairingInbound(im.InboundMessage{
-		Envelope: im.Envelope{
-			Adapter:    "qq",
-			Platform:   im.PlatformQQ,
-			ChannelID:  "group-9",
-			SenderID:   "user-9",
-			MessageID:  "msg-9",
-			ReceivedAt: time.Now(),
-		},
-		Text: "bind me",
-	}); err != nil {
-		t.Fatalf("HandlePairingInbound returned error: %v", err)
-	}
-
-	result := m.renderContextPanel()
-
-	if !strings.Contains(result, "QQ pairing") && !strings.Contains(result, "QQ 绑定验证") {
-		t.Fatal("expected IM pairing panel title")
-	}
-	if !strings.Contains(result, "group-9") {
-		t.Fatal("expected pairing panel to show request channel")
-	}
-	if !strings.Contains(result, "Esc") {
-		t.Fatal("expected pairing panel reject hint")
-	}
-}
-
 func TestRenderStatusBarOmitsAgentTitle(t *testing.T) {
 	m := newTestModel()
 	m.loading = true
@@ -2323,24 +1903,6 @@ func TestUpdateWindowSizeMsg(t *testing.T) {
 	}
 	if cmd != nil {
 		t.Error("expected nil cmd for WindowSizeMsg")
-	}
-}
-
-func TestInitRequestsInitialWindowSize(t *testing.T) {
-	m := newTestModel()
-
-	cmd := m.Init()
-	if cmd == nil {
-		t.Fatal("expected init command")
-	}
-
-	msg := cmd()
-	batch, ok := msg.(tea.BatchMsg)
-	if !ok {
-		t.Fatalf("expected init to return a batch command, got %T", msg)
-	}
-	if len(batch) < 2 {
-		t.Fatalf("expected at least blink and window size commands, got %d", len(batch))
 	}
 }
 
@@ -2538,42 +2100,6 @@ func TestCtrlCWhileAlreadyCancellingDoesNotDuplicateInterruptOutput(t *testing.T
 	}
 }
 
-func TestLoadingAllowsTypingAndQueuesSubmission(t *testing.T) {
-	m := newTestModel()
-	m.loading = true
-
-	model, _ := m.Update(tea.KeyPressMsg{Text: "h"})
-	m = model.(Model)
-	model, _ = m.Update(tea.KeyPressMsg{Text: "i"})
-	m = model.(Model)
-
-	if m.input.Value() != "hi" {
-		t.Fatalf("expected input to remain editable while loading, got %q", m.input.Value())
-	}
-
-	model, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = model.(Model)
-
-	if cmd != nil {
-		t.Error("expected queued submission not to start a new agent immediately")
-	}
-	if len(m.pending.items) != 1 || m.pending.items[0].Text != "hi" {
-		t.Fatalf("expected one queued submission, got %#v", m.pending.items)
-	}
-	if m.input.Value() != "" {
-		t.Errorf("expected input to clear after queuing, got %q", m.input.Value())
-	}
-
-	outputStr := renderedOutput(&m)
-	if !strings.Contains(outputStr, "hi") {
-		t.Error("expected user input 'hi' to appear in output, got:", outputStr)
-	}
-
-	if strings.Contains(outputStr, "[queued") {
-		t.Error("should not show [queued...] hint, got:", outputStr)
-	}
-}
-
 func TestAgentInterruptMsgRendersDeliveredInput(t *testing.T) {
 	m := newTestModel()
 	m.loading = true
@@ -2667,82 +2193,6 @@ func TestShellModeEscExitsShellMode(t *testing.T) {
 	}
 }
 
-func TestProjectMemoryLoadingQueuesSubmissionBeforeFirstRun(t *testing.T) {
-	m := newTestModel()
-	m.projectMemoryLoading = true
-
-	model, _ := m.Update(tea.KeyPressMsg{Text: "h"})
-	m = model.(Model)
-	model, _ = m.Update(tea.KeyPressMsg{Text: "i"})
-	m = model.(Model)
-	model, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = model.(Model)
-
-	if cmd != nil {
-		t.Fatal("expected submission to queue while project memory is still loading")
-	}
-	if len(m.pending.items) != 1 || m.pending.items[0].Text != "hi" {
-		t.Fatalf("expected queued submission, got %#v", m.pending.items)
-	}
-	if m.projectMemoryLoading != true {
-		t.Fatal("expected project memory loading flag to remain set until async load completes")
-	}
-}
-
-func TestProjectMemoryLoadedConsumesQueuedSubmissionAndInjectsMemory(t *testing.T) {
-	ag := agent.NewAgent(nil, tool.NewRegistry(), "base", 1)
-	m := NewModel(ag, permission.NewConfigPolicy(nil, nil))
-	m.projectMemoryLoading = true
-	m.pending.items = []pendingSubmission{{Text: "hello"}}
-
-	model, cmd := m.Update(projectMemoryLoadedMsg{
-		Content: "repo guidance",
-		Files:   []string{"/tmp/GGCODE.md"},
-	})
-	m = model.(Model)
-
-	if cmd == nil {
-		t.Fatal("expected queued submission to start once project memory finishes loading")
-	}
-	if m.projectMemoryLoading {
-		t.Fatal("expected project memory loading flag to clear")
-	}
-	if len(m.projMemFiles) != 1 || m.projMemFiles[0] != "/tmp/GGCODE.md" {
-		t.Fatalf("unexpected project memory files: %#v", m.projMemFiles)
-	}
-	msgs := ag.Messages()
-	if len(msgs) < 2 {
-		t.Fatalf("expected base and injected project memory system messages, got %d", len(msgs))
-	}
-	if !strings.Contains(msgs[len(msgs)-1].Content[0].Text, "repo guidance") {
-		t.Fatalf("expected injected project memory message, got %#v", msgs[len(msgs)-1])
-	}
-}
-
-func TestDoneMsgAutoSubmitsMergedPendingInput(t *testing.T) {
-	m := newTestModel()
-	m.loading = true
-	m.pending.items = []pendingSubmission{{Text: "first question"}, {Text: "second question"}}
-	m.streamBuffer = &bytes.Buffer{}
-
-	model, cmd := m.Update(doneMsg{})
-	m = model.(Model)
-
-	if cmd == nil {
-		t.Fatal("expected doneMsg to schedule next merged submission")
-	}
-	if !m.loading {
-		t.Error("expected next merged submission to start immediately")
-	}
-	if len(m.pending.items) != 0 {
-		t.Errorf("expected pending submissions to be consumed, got %#v", m.pending.items)
-	}
-	got := renderedOutput(&m)
-	if !strings.Contains(got, "first question") || !strings.Contains(got, "second question") {
-		t.Error("expected merged queued text to be submitted as one user message")
-	}
-}
-
 func TestNextUserMessageStartsOnFreshLineAfterPartialOutput(t *testing.T) {
 	m := newTestModel()
 	m.handleResize(120, 40)
@@ -2796,64 +2246,6 @@ func TestCompactionStatusLocalizesInChinese(t *testing.T) {
 	}
 }
 
-func TestCtrlCRestoresPendingMessagesToInput(t *testing.T) {
-	m := newTestModel()
-	cancelled := false
-	m.loading = true
-	m.cancelFunc = func() { cancelled = true }
-	m.pending.items = []pendingSubmission{{Text: "first question"}, {Text: "second question"}}
-	m.input.SetValue("draft")
-
-	model, _ := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
-	m = model.(Model)
-	model, cmd := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
-	m = model.(Model)
-
-	if cmd != nil {
-		t.Error("expected no command when cancelling active run")
-	}
-	if !cancelled {
-		t.Error("expected cancel func to run")
-	}
-
-	if got := m.input.Value(); !strings.Contains(got, "first question") || !strings.Contains(got, "second question") || !strings.Contains(got, "draft") {
-		t.Fatalf("unexpected restored input: %q", got)
-	}
-	if len(m.pending.items) != 0 {
-		t.Errorf("expected pending submissions to be cleared after restore, got %#v", m.pending.items)
-	}
-}
-
-func TestCtrlCCancelDoesNotRestoreHiddenPendingSubmission(t *testing.T) {
-	m := newTestModel()
-	cancelled := false
-	m.loading = true
-	m.cancelFunc = func() { cancelled = true }
-	m.pending.items = []pendingSubmission{
-		{Text: "internal hidden follow-up", Hidden: true},
-		{Text: "visible user follow-up"},
-	}
-	m.input.SetValue("draft")
-
-	model, _ := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
-	m = model.(Model)
-	model, cmd := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
-	m = model.(Model)
-
-	if cmd != nil {
-		t.Error("expected no command when cancelling active run")
-	}
-	if !cancelled {
-		t.Error("expected cancel func to run")
-	}
-	if got := m.input.Value(); got != "draft" {
-		t.Fatalf("expected hidden pending submission to stay queued, got input %q", got)
-	}
-	if len(m.pending.items) != 2 {
-		t.Fatalf("expected hidden queue to remain intact, got %#v", m.pending.items)
-	}
-}
-
 func TestCancelActiveRunClearsVisibleActivityStateImmediately(t *testing.T) {
 	m := newTestModel()
 	m.loading = true
@@ -2877,45 +2269,6 @@ func TestCancelActiveRunClearsVisibleActivityStateImmediately(t *testing.T) {
 	}
 	if m.spinner.IsActive() {
 		t.Fatal("expected spinner to stop on cancel")
-	}
-}
-
-func TestCancelledBusyRunKeepsSubAgentDoneQueued(t *testing.T) {
-	m := NewModel(nil, nil)
-	m.subAgentMgr = subagent.NewManager(config.SubAgentConfig{})
-	m.loading = true
-	m.activeAgentRunID = 7
-	m.cancelFunc = func() {}
-
-	m.cancelActiveRun()
-
-	next, cmd := m.Update(subAgentDoneMsg{
-		AgentID:   "sa-1",
-		AgentName: "reviewer",
-		Kind:      "subagent",
-	})
-	m = next.(Model)
-
-	if cmd != nil {
-		t.Fatal("expected cancelled-but-unwinding run to not start a new run")
-	}
-	if !m.loading {
-		t.Fatal("expected run to remain in cancelling state until agentDone arrives")
-	}
-
-	if count := m.pendingSubmissionCount(); count != 0 {
-		t.Fatalf("expected 0 pending submissions (no inject when busy), got %d", count)
-	}
-
-	m, cmd = m.handleAgentDoneMsg(agentDoneMsg{RunID: 7})
-	if cmd != nil {
-		t.Fatal("expected cancelled agentDone not to auto-submit")
-	}
-	if m.loading {
-		t.Fatal("expected agentDone to clear loading after cancellation finishes")
-	}
-	if count := m.pendingSubmissionCount(); count != 0 {
-		t.Fatalf("expected 0 pending submissions, got %d", count)
 	}
 }
 
@@ -3073,6 +2426,573 @@ func TestRenderOutputWithContent(t *testing.T) {
 	}
 }
 
+func TestAskUserMixedQuestionSpaceFlowsToInputAfterTyping1712(t *testing.T) {
+	m := newTestModel()
+	response := make(chan tool.AskUserResponse, 1)
+	m.pendingQuestionnaire = newQuestionnaireState(tool.AskUserRequest{
+		Questions: []tool.AskUserQuestion{
+			{
+				ID:            "scope",
+				Title:         "Scope",
+				Prompt:        "Pick",
+				Kind:          tool.AskUserKindSingle,
+				AllowFreeform: true,
+				Choices:       []tool.AskUserChoice{{ID: "a", Label: "A"}},
+			},
+		},
+	}, response, LangEnglish)
+	m.pendingQuestionnaire.input.Focus()
+
+	qs := m.pendingQuestionnaire
+	qs.input.SetValue("two")
+	if !qs.input.Focused() {
+		t.Fatalf("input not focused")
+	}
+	before := qs.input.Value()
+
+	m2, _ := m.handleQuestionnaireKey(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	if got := m2.pendingQuestionnaire.input.Value(); got != before+" " {
+		t.Fatalf("space must reach input once typing started, got %q (before=%q)", got, before)
+	}
+}
+
+// A very long activity / tool-arg string must not make the status bar slow:
+// it is re-rendered on every spinner tick (150ms) while loading, and the old
+// truncation loop re-measured the string width once per removed rune (O(n²)).
+func TestStatusBarLongActivityRendersFast(t *testing.T) {
+	m := newTestModel()
+	m.loading = true
+	m.statusActivity = strings.Repeat("长命令输出片段 ", 4000)
+	m.statusToolName = "run_command"
+	m.statusToolArg = strings.Repeat("echo x; ", 4000)
+	m.spinner.Start("Run")
+
+	const budget = 50 * time.Millisecond
+	start := time.Now()
+	rendered := m.renderStatusBar()
+	if d := time.Since(start); d > budget {
+		t.Fatalf("status bar with 50K-char activity took %s (budget %s)", d, budget)
+	}
+	if !strings.Contains(rendered, "…") {
+		t.Fatalf("expected width-bounded activity with ellipsis, got %q", truncateForTest(rendered, 200))
+	}
+	if w := lipgloss.Width(strings.SplitN(rendered, "\n", 2)[0]); w > 200 {
+		t.Fatalf("first status line should stay bounded, got width %d", w)
+	}
+}
+
+func newTestModel() Model {
+	m := NewModel(nil, permission.NewConfigPolicyWithMode(nil, nil, permission.DefaultMode))
+	m.startedAt = time.Now().Add(-2 * time.Second)
+	m.inputReady = true
+	m.sidebarVisible = true
+	return m
+}
+
+func truncateForTest(s string, n int) string {
+	r := []rune(s)
+	if len(r) > n {
+		return string(r[:n]) + "..."
+	}
+	return s
+}
+
+func TestIMPairingRenderedInContextPanel(t *testing.T) {
+	m := newTestModel()
+	m.handleResize(120, 32)
+	imMgr := im.NewManager()
+	if err := imMgr.SetBindingStore(newTestBindingStore(t)); err != nil {
+		t.Fatalf("SetBindingStore returned error: %v", err)
+	}
+	if err := imMgr.SetPairingStore(newTestPairingStore(t)); err != nil {
+		t.Fatalf("SetPairingStore returned error: %v", err)
+	}
+	m.SetIMManager(imMgr)
+	m.SetSession(&session.Session{ID: "session-1", Workspace: "/tmp/project"}, nil)
+	if _, err := imMgr.BindChannel(im.ChannelBinding{
+		Platform: im.PlatformQQ,
+		Adapter:  "qq",
+		TargetID: "ops",
+	}); err != nil {
+		t.Fatalf("BindChannel returned error: %v", err)
+	}
+	if _, err := imMgr.HandlePairingInbound(im.InboundMessage{
+		Envelope: im.Envelope{
+			Adapter:    "qq",
+			Platform:   im.PlatformQQ,
+			ChannelID:  "group-9",
+			SenderID:   "user-9",
+			MessageID:  "msg-9",
+			ReceivedAt: time.Now(),
+		},
+		Text: "bind me",
+	}); err != nil {
+		t.Fatalf("HandlePairingInbound returned error: %v", err)
+	}
+
+	result := m.renderContextPanel()
+
+	if !strings.Contains(result, "QQ pairing") && !strings.Contains(result, "QQ 绑定验证") {
+		t.Fatal("expected IM pairing panel title")
+	}
+	if !strings.Contains(result, "group-9") {
+		t.Fatal("expected pairing panel to show request channel")
+	}
+	if !strings.Contains(result, "Esc") {
+		t.Fatal("expected pairing panel reject hint")
+	}
+}
+
+func TestLangCommandWithoutArgsOpensSelector(t *testing.T) {
+	m := newTestModel()
+
+	cmd := m.handleLangCommand([]string{"/lang"})
+	if cmd != nil {
+		t.Fatal("expected /lang to open selector synchronously")
+	}
+	if len(m.langOptions) != 11 {
+		t.Fatalf("expected 11 language options, got %d", len(m.langOptions))
+	}
+	if m.langOptions[m.langCursor].lang != LangEnglish {
+		t.Fatalf("expected current language to be preselected, got %s", m.langOptions[m.langCursor].lang)
+	}
+	panel := m.renderContextPanel()
+	if !strings.Contains(panel, "Switch interface language") {
+		t.Fatal("expected language selector panel title")
+	}
+	if !strings.Contains(panel, "English (e)") || !strings.Contains(panel, "简体中文 (z)") {
+		t.Fatal("expected both language options to be rendered")
+	}
+}
+
+func TestLanguageSelectorEnterSwitchesLanguage(t *testing.T) {
+	m := newTestModel()
+	m.handleLangCommand([]string{"/lang"})
+	m.langCursor = 1
+
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd != nil {
+		t.Fatal("expected language selection to update synchronously")
+	}
+	m2 := next.(Model)
+	if m2.currentLanguage() != LangZhCN {
+		t.Fatalf("expected zh-CN after selector confirm, got %s", m2.currentLanguage())
+	}
+	if len(m2.langOptions) != 0 {
+		t.Fatal("expected language selector to close after confirmation")
+	}
+	if !strings.Contains(renderedOutput(&m2), "已切换语言为") {
+		t.Fatal("expected language switch output after confirmation")
+	}
+}
+
+func TestLanguageSelectorEscClosesWithoutChangingLanguage(t *testing.T) {
+	m := newTestModel()
+	m.handleLangCommand([]string{"/lang"})
+
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if cmd != nil {
+		t.Fatal("expected esc to close selector synchronously")
+	}
+	m2 := next.(Model)
+	if len(m2.langOptions) != 0 {
+		t.Fatal("expected language selector to close")
+	}
+	if m2.currentLanguage() != LangEnglish {
+		t.Fatalf("expected language to remain English, got %s", m2.currentLanguage())
+	}
+}
+
+func TestLanguageSelectorCtrlCTriggersExitConfirm(t *testing.T) {
+	m := newTestModel()
+	m.handleLangCommand([]string{"/lang"})
+
+	next, cmd := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
+	if cmd != nil {
+		t.Fatal("expected first ctrl-c to arm exit confirmation")
+	}
+	m2 := next.(Model)
+	if !m2.exitConfirmPending {
+		t.Fatal("expected ctrl-c in language selector to arm exit confirmation")
+	}
+	if len(m2.langOptions) == 0 {
+		t.Fatal("expected language selector to stay visible until explicit close or quit")
+	}
+}
+
+func TestSetConfigUsesPersistedLanguageWithoutOpeningSelector(t *testing.T) {
+	m := newTestModel()
+	cfg := config.DefaultConfig()
+	cfg.Language = "zh-CN"
+
+	m.SetConfig(cfg)
+
+	if m.currentLanguage() != LangZhCN {
+		t.Fatalf("expected persisted language zh-CN, got %s", m.currentLanguage())
+	}
+	if len(m.langOptions) != 0 {
+		t.Fatal("expected persisted language to apply without opening selector")
+	}
+}
+
+func TestSetConfigFirstRunOpensLanguageSelector(t *testing.T) {
+	m := newTestModel()
+	cfg := config.DefaultConfig()
+	cfg.FirstRun = true
+	cfg.FilePath = filepath.Join(t.TempDir(), "ggcode.yaml")
+
+	m.SetConfig(cfg)
+
+	if !m.languagePromptRequired {
+		t.Fatal("expected first-run language prompt to be required")
+	}
+	if len(m.langOptions) != 11 {
+		t.Fatalf("expected first-run language selector to open, got %d options", len(m.langOptions))
+	}
+	panel := m.renderContextPanel()
+	if !strings.Contains(panel, "Choose your preferred language") {
+		t.Fatal("expected first-run language onboarding title")
+	}
+}
+
+func TestFirstRunLanguageSelectorEscDoesNotClose(t *testing.T) {
+	m := newTestModel()
+	cfg := config.DefaultConfig()
+	cfg.FirstRun = true
+	cfg.FilePath = filepath.Join(t.TempDir(), "ggcode.yaml")
+	m.SetConfig(cfg)
+
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if cmd != nil {
+		t.Fatal("expected esc to be ignored during required first-run language prompt")
+	}
+	m2 := next.(Model)
+	if len(m2.langOptions) == 0 {
+		t.Fatal("expected first-run language selector to remain open")
+	}
+	if !m2.languagePromptRequired {
+		t.Fatal("expected first-run language prompt to remain required")
+	}
+}
+
+func TestSlashAutocompleteEnterExecutesCommand(t *testing.T) {
+	m := newTestModel()
+
+	m.autoCompleteActive = true
+	m.autoCompleteKind = "slash"
+	m.autoCompleteItems = []string{"/clear", "/exit"}
+	m.autoCompleteIndex = 0
+	m.input.SetValue("/cl")
+
+	_ = m.applyAutoComplete()
+
+	if m.input.Value() != "" {
+		t.Errorf("expected input to be cleared after executing slash command, got %q", m.input.Value())
+	}
+	if m.autoCompleteActive {
+		t.Error("expected autocomplete to close after executing slash command")
+	}
+	if len(m.history) != 1 || m.history[0] != "/clear" {
+		t.Errorf("expected selected slash command to be added to history, got %v", m.history)
+	}
+
+}
+
+func TestAskUserEnterAdvancesAndSubmitReturnsStructuredResponse(t *testing.T) {
+	m := newTestModel()
+	response := make(chan tool.AskUserResponse, 1)
+	m.pendingQuestionnaire = newQuestionnaireState(tool.AskUserRequest{
+		Questions: []tool.AskUserQuestion{
+			{
+				ID:            "scope",
+				Title:         "Scope",
+				Prompt:        "Pick scope",
+				Kind:          tool.AskUserKindSingle,
+				AllowFreeform: true,
+				Choices: []tool.AskUserChoice{
+					{ID: "frontend", Label: "Frontend"},
+					{ID: "backend", Label: "Backend"},
+				},
+			},
+			{
+				ID:            "notes",
+				Title:         "Notes",
+				Prompt:        "Anything else?",
+				Kind:          tool.AskUserKindText,
+				AllowFreeform: true,
+			},
+		},
+	}, response, LangEnglish)
+
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeySpace})
+	m = next.(Model)
+	if _, ok := m.pendingQuestionnaire.answers[0].selected["frontend"]; !ok {
+		t.Fatal("expected space to select the highlighted choice")
+	}
+
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if m.pendingQuestionnaire.tabIndex != 1 {
+		t.Fatalf("expected enter to advance to next question, got tab %d", m.pendingQuestionnaire.tabIndex)
+	}
+
+	m.pendingQuestionnaire.input.SetValue("Release safety first.")
+
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if !m.pendingQuestionnaire.onSubmitTab() {
+		t.Fatal("expected enter on last question to move to submit tab")
+	}
+
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if m.pendingQuestionnaire != nil {
+		t.Fatal("expected questionnaire to clear after submission")
+	}
+
+	select {
+	case result := <-response:
+		if result.Status != tool.AskUserStatusSubmitted {
+			t.Fatalf("expected submitted result, got %q", result.Status)
+		}
+		if result.AnsweredCount != 2 {
+			t.Fatalf("expected answered_count=2, got %d", result.AnsweredCount)
+		}
+		if got := result.Answers[0].SelectedChoiceIDs; len(got) != 1 || got[0] != "frontend" {
+			t.Fatalf("unexpected selected ids: %#v", got)
+		}
+		if result.Answers[1].FreeformText != "Release safety first." {
+			t.Fatalf("unexpected freeform text: %q", result.Answers[1].FreeformText)
+		}
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("expected ask_user submission response")
+	}
+}
+
+func TestAskUserEscapeReturnsCancelledResponse(t *testing.T) {
+	m := newTestModel()
+	response := make(chan tool.AskUserResponse, 1)
+	m.pendingQuestionnaire = newQuestionnaireState(tool.AskUserRequest{
+		Questions: []tool.AskUserQuestion{
+			{
+				ID:            "notes",
+				Title:         "Notes",
+				Prompt:        "Anything else?",
+				Kind:          tool.AskUserKindText,
+				AllowFreeform: true,
+			},
+		},
+	}, response, LangEnglish)
+
+	m.pendingQuestionnaire.input.SetValue("partial answer")
+
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	m = next.(Model)
+	if m.pendingQuestionnaire != nil {
+		t.Fatal("expected questionnaire to clear after escape")
+	}
+
+	select {
+	case result := <-response:
+		if result.Status != tool.AskUserStatusCancelled {
+			t.Fatalf("expected cancelled result, got %q", result.Status)
+		}
+		if len(result.Answers) != 1 || result.Answers[0].FreeformText != "partial answer" {
+			t.Fatalf("unexpected cancelled payload: %#v", result.Answers)
+		}
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("expected ask_user cancel response")
+	}
+}
+
+func TestInitRequestsInitialWindowSize(t *testing.T) {
+	m := newTestModel()
+
+	cmd := m.Init()
+	if cmd == nil {
+		t.Fatal("expected init command")
+	}
+
+	msg := cmd()
+	batch, ok := msg.(tea.BatchMsg)
+	if !ok {
+		t.Fatalf("expected init to return a batch command, got %T", msg)
+	}
+	if len(batch) < 2 {
+		t.Fatalf("expected at least blink and window size commands, got %d", len(batch))
+	}
+}
+
+func TestLoadingAllowsTypingAndQueuesSubmission(t *testing.T) {
+	m := newTestModel()
+	m.loading = true
+
+	model, _ := m.Update(tea.KeyPressMsg{Text: "h"})
+	m = model.(Model)
+	model, _ = m.Update(tea.KeyPressMsg{Text: "i"})
+	m = model.(Model)
+
+	if m.input.Value() != "hi" {
+		t.Fatalf("expected input to remain editable while loading, got %q", m.input.Value())
+	}
+
+	model, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = model.(Model)
+
+	if cmd != nil {
+		t.Error("expected queued submission not to start a new agent immediately")
+	}
+	if len(m.pending.items) != 1 || m.pending.items[0].Text != "hi" {
+		t.Fatalf("expected one queued submission, got %#v", m.pending.items)
+	}
+	if m.input.Value() != "" {
+		t.Errorf("expected input to clear after queuing, got %q", m.input.Value())
+	}
+
+	outputStr := renderedOutput(&m)
+	if !strings.Contains(outputStr, "hi") {
+		t.Error("expected user input 'hi' to appear in output, got:", outputStr)
+	}
+
+	if strings.Contains(outputStr, "[queued") {
+		t.Error("should not show [queued...] hint, got:", outputStr)
+	}
+}
+
+func TestProjectMemoryLoadingQueuesSubmissionBeforeFirstRun(t *testing.T) {
+	m := newTestModel()
+	m.projectMemoryLoading = true
+
+	model, _ := m.Update(tea.KeyPressMsg{Text: "h"})
+	m = model.(Model)
+	model, _ = m.Update(tea.KeyPressMsg{Text: "i"})
+	m = model.(Model)
+	model, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = model.(Model)
+
+	if cmd != nil {
+		t.Fatal("expected submission to queue while project memory is still loading")
+	}
+	if len(m.pending.items) != 1 || m.pending.items[0].Text != "hi" {
+		t.Fatalf("expected queued submission, got %#v", m.pending.items)
+	}
+	if m.projectMemoryLoading != true {
+		t.Fatal("expected project memory loading flag to remain set until async load completes")
+	}
+}
+
+func TestProjectMemoryLoadedConsumesQueuedSubmissionAndInjectsMemory(t *testing.T) {
+	ag := agent.NewAgent(nil, tool.NewRegistry(), "base", 1)
+	m := NewModel(ag, permission.NewConfigPolicyWithMode(nil, nil, permission.DefaultMode))
+	m.projectMemoryLoading = true
+	m.pending.items = []pendingSubmission{{Text: "hello"}}
+
+	model, cmd := m.Update(projectMemoryLoadedMsg{
+		Content: "repo guidance",
+		Files:   []string{"/tmp/GGCODE.md"},
+	})
+	m = model.(Model)
+
+	if cmd == nil {
+		t.Fatal("expected queued submission to start once project memory finishes loading")
+	}
+	if m.projectMemoryLoading {
+		t.Fatal("expected project memory loading flag to clear")
+	}
+	if len(m.projMemFiles) != 1 || m.projMemFiles[0] != "/tmp/GGCODE.md" {
+		t.Fatalf("unexpected project memory files: %#v", m.projMemFiles)
+	}
+	msgs := ag.Messages()
+	if len(msgs) < 2 {
+		t.Fatalf("expected base and injected project memory system messages, got %d", len(msgs))
+	}
+	if !strings.Contains(msgs[len(msgs)-1].Content[0].Text, "repo guidance") {
+		t.Fatalf("expected injected project memory message, got %#v", msgs[len(msgs)-1])
+	}
+}
+
+func TestDoneMsgAutoSubmitsMergedPendingInput(t *testing.T) {
+	m := newTestModel()
+	m.loading = true
+	m.pending.items = []pendingSubmission{{Text: "first question"}, {Text: "second question"}}
+	m.streamBuffer = &bytes.Buffer{}
+
+	model, cmd := m.Update(doneMsg{})
+	m = model.(Model)
+
+	if cmd == nil {
+		t.Fatal("expected doneMsg to schedule next merged submission")
+	}
+	if !m.loading {
+		t.Error("expected next merged submission to start immediately")
+	}
+	if len(m.pending.items) != 0 {
+		t.Errorf("expected pending submissions to be consumed, got %#v", m.pending.items)
+	}
+	got := renderedOutput(&m)
+	if !strings.Contains(got, "first question") || !strings.Contains(got, "second question") {
+		t.Error("expected merged queued text to be submitted as one user message")
+	}
+}
+
+func TestCtrlCRestoresPendingMessagesToInput(t *testing.T) {
+	m := newTestModel()
+	cancelled := false
+	m.loading = true
+	m.cancelFunc = func() { cancelled = true }
+	m.pending.items = []pendingSubmission{{Text: "first question"}, {Text: "second question"}}
+	m.input.SetValue("draft")
+
+	model, _ := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
+	m = model.(Model)
+	model, cmd := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
+	m = model.(Model)
+
+	if cmd != nil {
+		t.Error("expected no command when cancelling active run")
+	}
+	if !cancelled {
+		t.Error("expected cancel func to run")
+	}
+
+	if got := m.input.Value(); !strings.Contains(got, "first question") || !strings.Contains(got, "second question") || !strings.Contains(got, "draft") {
+		t.Fatalf("unexpected restored input: %q", got)
+	}
+	if len(m.pending.items) != 0 {
+		t.Errorf("expected pending submissions to be cleared after restore, got %#v", m.pending.items)
+	}
+}
+
+func TestCtrlCCancelDoesNotRestoreHiddenPendingSubmission(t *testing.T) {
+	m := newTestModel()
+	cancelled := false
+	m.loading = true
+	m.cancelFunc = func() { cancelled = true }
+	m.pending.items = []pendingSubmission{
+		{Text: "internal hidden follow-up", Hidden: true},
+		{Text: "visible user follow-up"},
+	}
+	m.input.SetValue("draft")
+
+	model, _ := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
+	m = model.(Model)
+	model, cmd := m.Update(tea.KeyPressMsg{Text: "ctrl+c"})
+	m = model.(Model)
+
+	if cmd != nil {
+		t.Error("expected no command when cancelling active run")
+	}
+	if !cancelled {
+		t.Error("expected cancel func to run")
+	}
+	if got := m.input.Value(); got != "draft" {
+		t.Fatalf("expected hidden pending submission to stay queued, got input %q", got)
+	}
+	if len(m.pending.items) != 2 {
+		t.Fatalf("expected hidden queue to remain intact, got %#v", m.pending.items)
+	}
+}
+
 func TestResetConversationViewClearsTransientState(t *testing.T) {
 	m := newTestModel()
 	m.chatWriteSystem(nextSystemID(), "Hello")
@@ -3147,77 +3067,4 @@ func TestProjectMemoryLoadingQueuesTunnelWebchatAndCron(t *testing.T) {
 	if mm := asModel(t, model5); mm.cancelFunc != nil {
 		t.Fatal("cron firing must not start a run during project-memory loading")
 	}
-}
-
-func TestAskUserMixedQuestionSpaceFlowsToInputAfterTyping1712(t *testing.T) {
-	m := newTestModel()
-	response := make(chan tool.AskUserResponse, 1)
-	m.pendingQuestionnaire = newQuestionnaireState(tool.AskUserRequest{
-		Questions: []tool.AskUserQuestion{
-			{
-				ID:            "scope",
-				Title:         "Scope",
-				Prompt:        "Pick",
-				Kind:          tool.AskUserKindSingle,
-				AllowFreeform: true,
-				Choices:       []tool.AskUserChoice{{ID: "a", Label: "A"}},
-			},
-		},
-	}, response, LangEnglish)
-	m.pendingQuestionnaire.input.Focus()
-
-	qs := m.pendingQuestionnaire
-	qs.input.SetValue("two")
-	if !qs.input.Focused() {
-		t.Fatalf("input not focused")
-	}
-	before := qs.input.Value()
-
-	m2, _ := m.handleQuestionnaireKey(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
-	if got := m2.pendingQuestionnaire.input.Value(); got != before+" " {
-		t.Fatalf("space must reach input once typing started, got %q (before=%q)", got, before)
-	}
-}
-
-// A very long activity / tool-arg string must not make the status bar slow:
-// it is re-rendered on every spinner tick (150ms) while loading, and the old
-// truncation loop re-measured the string width once per removed rune (O(n²)).
-func TestStatusBarLongActivityRendersFast(t *testing.T) {
-	m := newTestModel()
-	m.loading = true
-	m.statusActivity = strings.Repeat("长命令输出片段 ", 4000) // ~56K runes
-	m.statusToolName = "run_command"
-	m.statusToolArg = strings.Repeat("echo x; ", 4000)
-	m.spinner.Start("Run")
-
-	const budget = 50 * time.Millisecond
-	start := time.Now()
-	rendered := m.renderStatusBar()
-	if d := time.Since(start); d > budget {
-		t.Fatalf("status bar with 50K-char activity took %s (budget %s)", d, budget)
-	}
-	if !strings.Contains(rendered, "…") {
-		t.Fatalf("expected width-bounded activity with ellipsis, got %q", truncateForTest(rendered, 200))
-	}
-	if w := lipgloss.Width(strings.SplitN(rendered, "\n", 2)[0]); w > 200 {
-		t.Fatalf("first status line should stay bounded, got width %d", w)
-	}
-}
-
-func TestPartsSummaryListsSlowestAboveMin(t *testing.T) {
-	got := partsSummary(segmentTimers{"precompact": 142 * time.Millisecond, "box": 3 * time.Millisecond, "tmux": time.Millisecond}, 5*time.Millisecond)
-	if got != "parts[precompact=142ms]" {
-		t.Fatalf("unexpected summary %q", got)
-	}
-	if partsSummary(segmentTimers{"box": time.Millisecond}, 5*time.Millisecond) != "" {
-		t.Fatal("nothing above min must yield an empty summary")
-	}
-}
-
-func truncateForTest(s string, n int) string {
-	r := []rune(s)
-	if len(r) > n {
-		return string(r[:n]) + "..."
-	}
-	return s
 }

@@ -156,17 +156,3 @@ func TestParseA2ATimeout_ValidMinutes(t *testing.T) {
 		t.Fatalf("expected 10m, got %v", got)
 	}
 }
-
-func TestTunnelSubagentTextID(t *testing.T) {
-	got := tunnelSubagentTextID("agent-123")
-	if got != "sa-agent-123" {
-		t.Fatalf("expected 'sa-agent-123', got %q", got)
-	}
-}
-
-func TestTunnelSubagentReasoningID(t *testing.T) {
-	got := tunnelSubagentReasoningID("agent-456")
-	if got != "sa-agent-456-reasoning" {
-		t.Fatalf("expected 'sa-agent-456-reasoning', got %q", got)
-	}
-}

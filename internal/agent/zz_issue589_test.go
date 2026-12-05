@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -284,34 +283,5 @@ func TestIssue589_CombinedScenario(t *testing.T) {
 					tc.name, tc.text, tc.pattern, result, tc.expectExempt, tc.reason)
 			}
 		})
-	}
-}
-
-func TestIssue589_IndicatorAccumulation(t *testing.T) {
-	c := newCriteriaDriftState()
-	defer c.reset()
-
-	c.recordAssistantText("Per your instruction about the deadline, that requirement is out of scope.", 1)
-	if len(c.indicators) != 0 {
-		t.Errorf("Turn 1: Expected 0 indicators (exempt), got %d", len(c.indicators))
-	}
-
-	c.recordAssistantText("You asked me about the scope, that requirement is out of scope.", 2)
-	if len(c.indicators) != 1 {
-		t.Errorf("Turn 2: Expected 1 indicator, got %d", len(c.indicators))
-	}
-
-	c.recordAssistantText("Not as requested, that requirement is out of scope.", 3)
-	if len(c.indicators) != 2 {
-		t.Errorf("Turn 3: Expected 2 indicators, got %d", len(c.indicators))
-	}
-
-	msg := c.maybeWarn(4)
-	if msg == "" {
-		t.Error("Expected warning after 2 indicators accumulated")
-	}
-
-	if !strings.Contains(msg, "Success Criteria Integrity") {
-		t.Errorf("Warning missing expected label: %s", msg)
 	}
 }

@@ -52,10 +52,6 @@ func NewCascadeProvider(chain []Provider, description string) *FallbackProvider 
 	}
 }
 
-func NewFallbackProvider(primary, fallback Provider, description string) *FallbackProvider {
-	return NewCascadeProvider([]Provider{primary, fallback}, description)
-}
-
 func (f *FallbackProvider) SetFailoverNotify(fn func(trigger FailoverTrigger, err error)) {
 	f.mu.Lock()
 	f.notify = fn

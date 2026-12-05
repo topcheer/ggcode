@@ -26,6 +26,22 @@ func TestIssue3293_ClonePreservesSecLedger(t *testing.T) {
 	}
 }
 
+func TestIssue3294_NilLedgerStillSafe(t *testing.T) {
+	tk := StartCommandTool{}
+	if _, err := tk.Execute(context.Background(), mustJSON3294(t, map[string]any{"command": "echo hi"})); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustJSON3294(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func TestIssue3294_StartCommandDenialsRecorded(t *testing.T) {
 
 	gate := NewCommandGate()
@@ -74,22 +90,6 @@ func TestIssue3294_StartCommandDenialsRecorded(t *testing.T) {
 			t.Fatalf("supervised ask-as-block must record kind=ask-blocked, got %q", e.RuleKind)
 		}
 	}
-}
-
-func TestIssue3294_NilLedgerStillSafe(t *testing.T) {
-	tk := StartCommandTool{}
-	if _, err := tk.Execute(context.Background(), mustJSON3294(t, map[string]any{"command": "echo hi"})); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func mustJSON3294(t *testing.T, v any) json.RawMessage {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
 }
 
 func ledgerEvents3294(l *SecurityLedger) []DenialEvent {

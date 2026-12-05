@@ -235,51 +235,7 @@ func isAlpha(s string) bool {
 	return s != ""
 }
 
-func (p *planDriftState) checkPlanDrift(runStats *RunStats, _ string) string {
-	if !p.captured || p.verdictCount >= pdMaxVerdicts || len(p.items) == 0 {
-		return ""
-	}
-
-	workCorpus := buildPlanWorkCorpus(runStats)
-
-	var unaddressed []string
-	for _, item := range p.items {
-		if len(item.Keywords) == 0 {
-			continue
-		}
-
-		matched := 0
-		for _, kw := range item.Keywords {
-			if strings.Contains(workCorpus, kw) {
-				matched++
-			}
-		}
-
-		threshold := (len(item.Keywords) + 1) / 2
-		if matched < threshold {
-			unaddressed = append(unaddressed, truncatePlanItem(item.Text, 80))
-		}
-	}
-
-	totalItems := len(p.items)
-	unaddrRatio := float64(len(unaddressed)) / float64(totalItems)
-	drifted := len(unaddressed) >= 2 || unaddrRatio >= 0.5
-
-	// Fix of the fire-once bug: the old code set p.fired before evaluating,
-	// so a clean first check burned the only warning for the whole run.
-	if !drifted {
-		p.stallStreak = 0
-		return ""
-	}
-	p.stallStreak++
-
-	v := planVerdictFor(p.stallStreak)
-	p.verdictCount++
-	if p.verdictCount >= pdMaxVerdicts {
-		p.fired = true // terminal verdict emitted; stop watching
-	}
-	return renderPlanVerdict(v, unaddressed, totalItems)
-}
+// terminal verdict emitted; stop watching
 
 func buildPlanWorkCorpus(runStats *RunStats) string {
 	var b strings.Builder
@@ -298,15 +254,9 @@ func buildPlanWorkCorpus(runStats *RunStats) string {
 	return b.String()
 }
 
-func truncatePlanItem(s string, max int) string {
-	// #5775: byte-slice truncation produced invalid UTF-8 on CJK-mixed plan
-	// items; reuse the shared rune-safe helper (same as #1506) and account
-	// for the ellipsis suffix within the rune budget.
-	if len([]rune(s)) <= max {
-		return s
-	}
-	return truncateRunesSafe(s, max-3) + "..."
-}
+// #5775: byte-slice truncation produced invalid UTF-8 on CJK-mixed plan
+// items; reuse the shared rune-safe helper (same as #1506) and account
+// for the ellipsis suffix within the rune budget.
 
 func extractPlanFromArgs(args json.RawMessage) string {
 	var v struct {

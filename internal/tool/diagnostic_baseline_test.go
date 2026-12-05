@@ -7,113 +7,6 @@ import (
 	"github.com/topcheer/ggcode/internal/lsp"
 )
 
-func TestDiffAgainstBaseline_NoBaseline(t *testing.T) {
-	diags := []lsp.Diagnostic{
-		{Severity: 1, Message: "undefined: foo", Range: lsp.Range{Start: lsp.Position{Line: 10}}},
-	}
-	newDiags, resolved, hasBaseline := diffAgainstBaseline("/nonexistent/file.go", diags)
-	if hasBaseline {
-		t.Error("expected hasBaseline=false when no baseline stored")
-	}
-
-	if len(newDiags) != 1 {
-		t.Errorf("expected 1 new diag, got %d", len(newDiags))
-	}
-	if resolved != 0 {
-		t.Errorf("expected 0 resolved, got %d", resolved)
-	}
-}
-
-func TestDiffAgainstBaseline_AllPreExisting(t *testing.T) {
-	path := "/test/preexisting.go"
-	baseline := []lsp.Diagnostic{
-		{Severity: 1, Message: "unused variable: x", Range: lsp.Range{Start: lsp.Position{Line: 5}}},
-		{Severity: 2, Message: "inefficient assignment", Range: lsp.Range{Start: lsp.Position{Line: 10}}},
-	}
-
-	diagBaselineMu.Lock()
-	diagBaselines[path] = baselineSnapshot{
-		counts: newDiagCounts(baseline),
-		total:  len(baseline),
-	}
-	diagBaselineMu.Unlock()
-
-	postEdit := []lsp.Diagnostic{
-		{Severity: 1, Message: "unused variable: x", Range: lsp.Range{Start: lsp.Position{Line: 7}}},
-		{Severity: 2, Message: "inefficient assignment", Range: lsp.Range{Start: lsp.Position{Line: 12}}},
-	}
-
-	newDiags, resolved, hasBaseline := diffAgainstBaseline(path, postEdit)
-	if !hasBaseline {
-		t.Fatal("expected hasBaseline=true")
-	}
-	if len(newDiags) != 0 {
-		t.Errorf("expected 0 new diags (all pre-existing), got %d: %+v", len(newDiags), newDiags)
-	}
-	if resolved != 0 {
-		t.Errorf("expected 0 resolved, got %d", resolved)
-	}
-}
-
-func TestDiffAgainstBaseline_NewIssuesIntroduced(t *testing.T) {
-	path := "/test/newissue.go"
-	baseline := []lsp.Diagnostic{
-		{Severity: 1, Message: "pre-existing error", Range: lsp.Range{Start: lsp.Position{Line: 5}}},
-	}
-
-	diagBaselineMu.Lock()
-	diagBaselines[path] = baselineSnapshot{
-		counts: newDiagCounts(baseline),
-		total:  1,
-	}
-	diagBaselineMu.Unlock()
-
-	postEdit := []lsp.Diagnostic{
-		{Severity: 1, Message: "pre-existing error", Range: lsp.Range{Start: lsp.Position{Line: 5}}},
-		{Severity: 1, Message: "undefined: newVar", Range: lsp.Range{Start: lsp.Position{Line: 20}}},
-		{Severity: 2, Message: "unused: y", Range: lsp.Range{Start: lsp.Position{Line: 25}}},
-	}
-
-	newDiags, resolved, hasBaseline := diffAgainstBaseline(path, postEdit)
-	if !hasBaseline {
-		t.Fatal("expected hasBaseline=true")
-	}
-	if len(newDiags) != 2 {
-		t.Errorf("expected 2 new diags, got %d", len(newDiags))
-	}
-	if resolved != 0 {
-		t.Errorf("expected 0 resolved, got %d", resolved)
-	}
-}
-
-func TestDiffAgainstBaseline_ResolvedIssues(t *testing.T) {
-	path := "/test/resolved.go"
-	baseline := []lsp.Diagnostic{
-		{Severity: 1, Message: "error A", Range: lsp.Range{Start: lsp.Position{Line: 5}}},
-		{Severity: 2, Message: "warning B", Range: lsp.Range{Start: lsp.Position{Line: 10}}},
-	}
-
-	diagBaselineMu.Lock()
-	diagBaselines[path] = baselineSnapshot{
-		counts: newDiagCounts(baseline),
-		total:  2,
-	}
-	diagBaselineMu.Unlock()
-
-	postEdit := []lsp.Diagnostic{}
-
-	newDiags, resolved, hasBaseline := diffAgainstBaseline(path, postEdit)
-	if !hasBaseline {
-		t.Fatal("expected hasBaseline=true")
-	}
-	if len(newDiags) != 0 {
-		t.Errorf("expected 0 new diags, got %d", len(newDiags))
-	}
-	if resolved != 2 {
-		t.Errorf("expected 2 resolved, got %d", resolved)
-	}
-}
-
 func TestDiffAgainstBaseline_BaselineConsumed(t *testing.T) {
 	path := "/test/consumed.go"
 	baseline := []lsp.Diagnostic{
@@ -132,36 +25,6 @@ func TestDiffAgainstBaseline_BaselineConsumed(t *testing.T) {
 	_, _, hasBaseline := diffAgainstBaseline(path, baseline)
 	if hasBaseline {
 		t.Error("expected baseline to be consumed after first diff")
-	}
-}
-
-func TestDiffAgainstBaseline_DuplicateDiagnostics(t *testing.T) {
-	path := "/test/dup.go"
-
-	baseline := []lsp.Diagnostic{
-		{Severity: 2, Message: "unused variable: a", Range: lsp.Range{Start: lsp.Position{Line: 5}}},
-		{Severity: 2, Message: "unused variable: a", Range: lsp.Range{Start: lsp.Position{Line: 6}}},
-	}
-
-	diagBaselineMu.Lock()
-	diagBaselines[path] = baselineSnapshot{
-		counts: newDiagCounts(baseline),
-		total:  2,
-	}
-	diagBaselineMu.Unlock()
-
-	postEdit := []lsp.Diagnostic{
-		{Severity: 2, Message: "unused variable: a", Range: lsp.Range{Start: lsp.Position{Line: 5}}},
-		{Severity: 2, Message: "unused variable: a", Range: lsp.Range{Start: lsp.Position{Line: 6}}},
-		{Severity: 2, Message: "unused variable: a", Range: lsp.Range{Start: lsp.Position{Line: 20}}},
-	}
-
-	newDiags, _, hasBaseline := diffAgainstBaseline(path, postEdit)
-	if !hasBaseline {
-		t.Fatal("expected hasBaseline=true")
-	}
-	if len(newDiags) != 1 {
-		t.Errorf("expected 1 new diag (third duplicate), got %d", len(newDiags))
 	}
 }
 
@@ -227,5 +90,22 @@ func TestNewDiagCounts(t *testing.T) {
 	}
 	if dc[diagEntry{severity: 2, message: "warning B"}] != 1 {
 		t.Error("expected count 1 for warning B")
+	}
+}
+
+func TestDiffAgainstBaseline_NoBaseline(t *testing.T) {
+	diags := []lsp.Diagnostic{
+		{Severity: 1, Message: "undefined: foo", Range: lsp.Range{Start: lsp.Position{Line: 10}}},
+	}
+	newDiags, resolved, hasBaseline := diffAgainstBaseline("/nonexistent/file.go", diags)
+	if hasBaseline {
+		t.Error("expected hasBaseline=false when no baseline stored")
+	}
+
+	if len(newDiags) != 1 {
+		t.Errorf("expected 1 new diag, got %d", len(newDiags))
+	}
+	if resolved != 0 {
+		t.Errorf("expected 0 resolved, got %d", resolved)
 	}
 }

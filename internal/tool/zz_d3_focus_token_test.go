@@ -25,6 +25,7 @@ func TestFocusTokenGuardJSClearsOnErrorPath(t *testing.T) {
 		t.Fatal("acceptance (3): hijack path does not clear the planted token")
 	}
 	_ = hijack
+
 	// The ok path leaves the token in place for the caller's deferred clear.
 	okIdx := strings.Index(focusTokenGuardJS, "{stage: 'ok'}")
 	hijackIdx := strings.Index(focusTokenGuardJS, "delete target.dataset.ggTk")
@@ -35,6 +36,7 @@ func TestFocusTokenGuardJSClearsOnErrorPath(t *testing.T) {
 	if !strings.Contains(focusTokenGuardJS, "readBack !== __TOKEN__ || active !== target") {
 		t.Error("guard must compare token AND element identity on read-back")
 	}
+
 	// The active element description carries tag + optional #id (verdict ③
 	// message shape requirement).
 	if !strings.Contains(focusTokenGuardJS, "active.tagName.toLowerCase() + id") {
@@ -43,6 +45,7 @@ func TestFocusTokenGuardJSClearsOnErrorPath(t *testing.T) {
 }
 
 func TestFocusTokenClearJSSweeps(t *testing.T) {
+
 	// The clear sweep must cover all matches AND the (possibly different)
 	// active element - zero residue on both paths.
 	for _, want := range []string{
@@ -71,19 +74,7 @@ func TestFocusHijackedErrorShape(t *testing.T) {
 	}
 }
 
-func TestMintFocusToken(t *testing.T) {
-	seen := make(map[string]bool)
-	for i := 0; i < 32; i++ {
-		tok := mintFocusToken()
-		if len(tok) != 16 { // 8 bytes hex-encoded
-			t.Fatalf("token length = %d, want 16", len(tok))
-		}
-		if seen[tok] {
-			t.Fatalf("token collision on iteration %d", i)
-		}
-		seen[tok] = true
-	}
-}
+// 8 bytes hex-encoded
 
 // Transport degradation: a cancelled context must surface as a transport
 // error (guard failed), not as a hijack - doType degrades to legacy.
@@ -106,6 +97,7 @@ func TestFocusTokenGuardTransportDegradation(t *testing.T) {
 // Acceptance ④ (press bypass, negative pin): the press action path must
 // not reference the focus-token guard - global keys have no target.
 func TestPressActionBypassesFocusGuard(t *testing.T) {
+
 	// The guard lives only in doType's action wiring; doPress must not call
 	// runFocusTokenGuard. Assert via source inspection of browser.go in the
 	// test binary's own package source is overkill for a unit pin - instead
@@ -113,5 +105,19 @@ func TestPressActionBypassesFocusGuard(t *testing.T) {
 	// that focusTokenDatasetKey is only referenced by the guard files.
 	if focusTokenDatasetKey != "ggTk" {
 		t.Errorf("focus token dataset key drifted: %q", focusTokenDatasetKey)
+	}
+}
+
+func TestMintFocusToken(t *testing.T) {
+	seen := make(map[string]bool)
+	for i := 0; i < 32; i++ {
+		tok := mintFocusToken()
+		if len(tok) != 16 {
+			t.Fatalf("token length = %d, want 16", len(tok))
+		}
+		if seen[tok] {
+			t.Fatalf("token collision on iteration %d", i)
+		}
+		seen[tok] = true
 	}
 }

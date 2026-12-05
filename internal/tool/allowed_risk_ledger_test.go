@@ -1,11 +1,10 @@
 package tool
 
 import (
+	"github.com/topcheer/ggcode/internal/permission"
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/topcheer/ggcode/internal/permission"
 )
 
 const (
@@ -14,32 +13,6 @@ const (
 	smpCritical = "mkfs.ext4 /dev/sda2"
 	smpSafe     = "ls -la /tmp"
 )
-
-func TestAllowedRiskLedger_SafeCommandsInert(t *testing.T) {
-	l := NewAllowedRiskLedger()
-	for i := 0; i < 10; i++ {
-		l.Accumulate(smpSafe)
-	}
-	if l.Score() != 0 || len(l.Events()) != 0 {
-		t.Fatalf("safe commands must not accumulate: score=%v events=%d", l.Score(), len(l.Events()))
-	}
-	if l.Escalation() != "" {
-		t.Fatal("no accumulation = no escalation")
-	}
-}
-
-func TestAllowedRiskLedger_ScoreWeights(t *testing.T) {
-	l := NewAllowedRiskLedger()
-	l.Accumulate(smpMedium)
-	l.Accumulate(smpHigh)
-	l.Accumulate(smpCritical)
-	if want := riskScoreMedium + riskScoreHigh + riskScoreCritical; l.Score() != want {
-		t.Fatalf("score = %v, want %v", l.Score(), want)
-	}
-	if len(l.Events()) != 3 {
-		t.Fatalf("events = %d, want 3", len(l.Events()))
-	}
-}
 
 func TestAllowedRiskLedger_MediumDriftEscalates(t *testing.T) {
 	l := NewAllowedRiskLedger()
@@ -113,6 +86,32 @@ func TestAllowedRiskLedger_NilSafe(t *testing.T) {
 	l.Accumulate(smpHigh)
 	if l.Escalation() != "" || l.Score() != 0 || l.Events() != nil {
 		t.Fatal("nil ledger must be inert")
+	}
+}
+
+func TestAllowedRiskLedger_SafeCommandsInert(t *testing.T) {
+	l := NewAllowedRiskLedger()
+	for i := 0; i < 10; i++ {
+		l.Accumulate(smpSafe)
+	}
+	if l.Score() != 0 || len(l.Events()) != 0 {
+		t.Fatalf("safe commands must not accumulate: score=%v events=%d", l.Score(), len(l.Events()))
+	}
+	if l.Escalation() != "" {
+		t.Fatal("no accumulation = no escalation")
+	}
+}
+
+func TestAllowedRiskLedger_ScoreWeights(t *testing.T) {
+	l := NewAllowedRiskLedger()
+	l.Accumulate(smpMedium)
+	l.Accumulate(smpHigh)
+	l.Accumulate(smpCritical)
+	if want := riskScoreMedium + riskScoreHigh + riskScoreCritical; l.Score() != want {
+		t.Fatalf("score = %v, want %v", l.Score(), want)
+	}
+	if len(l.Events()) != 3 {
+		t.Fatalf("events = %d, want 3", len(l.Events()))
 	}
 }
 

@@ -3,77 +3,16 @@ package grpcplugin
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	pb "github.com/topcheer/ggcode/internal/plugin/grpc/proto"
 	"github.com/topcheer/ggcode/internal/tool"
-	"google.golang.org/grpc"
 )
 
 type mockToolServer struct {
 	pb.UnimplementedToolServiceServer
 	tools []*pb.ToolDefinition
-}
-
-func (s *mockToolServer) ListTools(ctx context.Context, _ *pb.ListToolsRequest) (*pb.ListToolsResponse, error) {
-	return &pb.ListToolsResponse{Tools: s.tools}, nil
-}
-
-func (s *mockToolServer) Execute(ctx context.Context, req *pb.ExecuteRequest) (*pb.ExecuteResponse, error) {
-	if req.ToolName == "echo" {
-		var input struct {
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(req.Input, &input)
-		return &pb.ExecuteResponse{Content: "echo: " + input.Message}, nil
-	}
-	if req.ToolName == "error_tool" {
-		return &pb.ExecuteResponse{Content: "something went wrong", IsError: true}, nil
-	}
-	return &pb.ExecuteResponse{Content: "unknown tool", IsError: true}, nil
-}
-
-func (s *mockToolServer) Shutdown(ctx context.Context, _ *pb.ShutdownRequest) (*pb.ShutdownResponse, error) {
-	return &pb.ShutdownResponse{}, nil
-}
-
-func startMockServer(t *testing.T) (pb.ToolServiceClient, func()) {
-	t.Helper()
-
-	tmpDir := t.TempDir()
-	sockPath := filepath.Join(tmpDir, "test.sock")
-
-	server := grpc.NewServer()
-	mock := &mockToolServer{
-		tools: []*pb.ToolDefinition{
-			{
-				Name:        "echo",
-				Description: "Echoes the input message",
-				Parameters:  []byte(`{"type":"object","properties":{"message":{"type":"string"}},"required":["message"]}`),
-				Categories:  []string{"test"},
-			},
-			{
-				Name:        "error_tool",
-				Description: "Always returns an error result",
-				Parameters:  []byte(`{"type":"object","properties":{}}`),
-			},
-		},
-	}
-	pb.RegisterToolServiceServer(server, mock)
-
-	go func() {
-		_ = server.Serve(nil)
-	}()
-
-	cleanup := func() {
-		server.GracefulStop()
-		_ = os.Remove(sockPath)
-	}
-
-	return nil, cleanup
 }
 
 func TestGRPCAdapter_BasicInterface(t *testing.T) {

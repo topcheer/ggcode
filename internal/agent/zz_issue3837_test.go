@@ -3,10 +3,7 @@
 package agent
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -41,28 +38,5 @@ func TestIssue3837_RoutedFingerprintExtract(t *testing.T) {
 	}
 	if fp := routedFingerprint("unrelated line"); fp != "" {
 		t.Fatalf("non-routed shape must yield empty, got %q", fp)
-	}
-}
-
-func TestIssue3837_ConcurrentRouteNoCorruption(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, ".ggcode"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-
-			cp := weaknessSignalStore{
-				"fp.X": {Class: WeakForgetting, Count: 3, Evidence: "e"},
-			}
-			routeMatureSignals(dir, cp)
-		}()
-	}
-	wg.Wait()
-	if _, err := os.Stat(filepath.Join(dir, ".ggcode", weaknessStoreFile) + ".lock"); err != nil {
-		t.Logf("lock file lifecycle note (flock may unlink): %v", err)
 	}
 }

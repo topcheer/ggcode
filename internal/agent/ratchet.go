@@ -374,15 +374,6 @@ func (rs *RuleStore) Rules() []Rule {
 	return result
 }
 
-func recencyWeightedScore(hitCount int, lastSeen, now time.Time) float64 {
-	daysSince := now.Sub(lastSeen).Hours() / 24
-	if daysSince < 0 {
-		daysSince = 0
-	}
-	recencyWeight := 1.0 / (1.0 + daysSince/7.0)
-	return float64(hitCount) * recencyWeight
-}
-
 func (rs *RuleStore) MatchingRulesForTool(toolName, args string) []Rule {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()

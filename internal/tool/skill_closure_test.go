@@ -18,70 +18,6 @@ func mkSkill(name string, deps ...string) *commands.Command {
 	return &commands.Command{Name: name, Enabled: true, Dependencies: deps}
 }
 
-func TestSkillClosure_Chain(t *testing.T) {
-	lookup := closureSkillLookup{
-		"a": mkSkill("a"),
-		"b": mkSkill("b", "a"),
-		"c": mkSkill("c", "b"),
-	}
-	c := DependencyClosure(mkSkill("c", "b"), lookup, 0)
-	if len(c.Order) != 2 || c.Order[0] != "b" || c.Order[1] != "a" {
-		t.Fatalf("closure must reach b->a, got %+v", c.Order)
-	}
-	if strings.Join(c.Chain, "->") != "c->b->a" {
-		t.Fatalf("chain render wrong: %v", c.Chain)
-	}
-}
-
-func TestSkillClosure_Cycle(t *testing.T) {
-	lookup := closureSkillLookup{
-		"a": mkSkill("a", "b"),
-		"b": mkSkill("b", "a"),
-	}
-	c := DependencyClosure(mkSkill("a", "b"), lookup, 0)
-	if len(c.Order) != 1 || c.Order[0] != "b" {
-		t.Fatalf("cycle must terminate reporting b once, got %+v", c.Order)
-	}
-}
-
-func TestSkillClosure_MissingAndDisabled(t *testing.T) {
-	lookup := closureSkillLookup{
-		"c":   mkSkill("c", "ghost", "off"),
-		"off": {Name: "off", Enabled: false},
-	}
-	c := DependencyClosure(mkSkill("c", "ghost", "off"), lookup, 0)
-	if len(c.Missing) != 2 || c.Missing[0] != "ghost" || c.Missing[1] != "off" {
-		t.Fatalf("ghost and disabled must be reported missing, got %+v", c.Missing)
-	}
-}
-
-func TestSkillClosure_VersionMismatch(t *testing.T) {
-	lookup := closureSkillLookup{
-		"root": mkSkill("root", "dep@>=2.0.0"),
-		"dep":  {Name: "dep", Enabled: true, Version: "1.2.3"},
-	}
-	c := DependencyClosure(mkSkill("root", "dep@>=2.0.0"), lookup, 0)
-	if len(c.Mismatch) != 1 || !strings.Contains(c.Mismatch[0], "dep") {
-		t.Fatalf("mismatch must be reported, got %+v", c.Mismatch)
-	}
-	if len(c.Order) != 0 {
-		t.Fatalf("mismatched dep must not join the chain, got %+v", c.Order)
-	}
-}
-
-func TestSkillClosure_DepthCap(t *testing.T) {
-	lookup := closureSkillLookup{
-		"s1": mkSkill("s1", "s2"),
-		"s2": mkSkill("s2", "s3"),
-		"s3": mkSkill("s3", "s4"),
-		"s4": mkSkill("s4"),
-	}
-	c := DependencyClosure(mkSkill("s1", "s2"), lookup, 0)
-	if len(c.Order) != skillClosureMaxDepth || c.Truncated {
-		t.Fatalf("expected depth cap at %d members with NO Truncated (s4 is a leaf), got %+v (trunc=%v)", skillClosureMaxDepth, c.Order, c.Truncated)
-	}
-}
-
 func TestSkillClosure_String(t *testing.T) {
 	lookup := closureSkillLookup{"b": mkSkill("b")}
 	c := DependencyClosure(mkSkill("c", "b"), lookup, 0)
@@ -126,5 +62,44 @@ func TestSkillClosure_NilSafe(t *testing.T) {
 	}
 	if s := skillClosureForSearch("x", nil); s != "" {
 		t.Fatalf("nil lookup must yield empty, got %s", s)
+	}
+}
+
+func TestSkillClosure_Chain(t *testing.T) {
+	lookup := closureSkillLookup{
+		"a": mkSkill("a"),
+		"b": mkSkill("b", "a"),
+		"c": mkSkill("c", "b"),
+	}
+	c := DependencyClosure(mkSkill("c", "b"), lookup, 0)
+	if len(c.Order) != 2 || c.Order[0] != "b" || c.Order[1] != "a" {
+		t.Fatalf("closure must reach b->a, got %+v", c.Order)
+	}
+	if strings.Join(c.Chain, "->") != "c->b->a" {
+		t.Fatalf("chain render wrong: %v", c.Chain)
+	}
+}
+
+func TestSkillClosure_Cycle(t *testing.T) {
+	lookup := closureSkillLookup{
+		"a": mkSkill("a", "b"),
+		"b": mkSkill("b", "a"),
+	}
+	c := DependencyClosure(mkSkill("a", "b"), lookup, 0)
+	if len(c.Order) != 1 || c.Order[0] != "b" {
+		t.Fatalf("cycle must terminate reporting b once, got %+v", c.Order)
+	}
+}
+
+func TestSkillClosure_DepthCap(t *testing.T) {
+	lookup := closureSkillLookup{
+		"s1": mkSkill("s1", "s2"),
+		"s2": mkSkill("s2", "s3"),
+		"s3": mkSkill("s3", "s4"),
+		"s4": mkSkill("s4"),
+	}
+	c := DependencyClosure(mkSkill("s1", "s2"), lookup, 0)
+	if len(c.Order) != skillClosureMaxDepth || c.Truncated {
+		t.Fatalf("expected depth cap at %d members with NO Truncated (s4 is a leaf), got %+v (trunc=%v)", skillClosureMaxDepth, c.Order, c.Truncated)
 	}
 }

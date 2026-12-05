@@ -313,59 +313,6 @@ func containsStr(s, substr string) bool {
 	return false
 }
 
-func TestRunStatsSummary(t *testing.T) {
-
-	s := newRunStats("test")
-	s.Iterations = 5
-	summary := s.Summary()
-	if !contains(summary, "5 iterations") {
-		t.Errorf("expected '5 iterations' in summary: %s", summary)
-	}
-
-	s.recordToolCall("read_file")
-	s.recordToolCall("edit_file")
-	s.recordToolCall("edit_file")
-	summary = s.Summary()
-	if !contains(summary, "3 tool calls") {
-		t.Errorf("expected '3 tool calls' in summary: %s", summary)
-	}
-
-	s.recordToolError("run_command", "exit status 1")
-	summary = s.Summary()
-	if !contains(summary, "1 errors") {
-		t.Errorf("expected '1 errors' in summary: %s", summary)
-	}
-
-	s.recordFileEdit("/foo.go")
-	s.recordFileEdit("/bar.go")
-	summary = s.Summary()
-	if !contains(summary, "2 files edited") {
-		t.Errorf("expected '2 files edited' in summary: %s", summary)
-	}
-
-	s.recordCommand("go build ./...")
-	summary = s.Summary()
-	if !contains(summary, "1 commands run") {
-		t.Errorf("expected '1 commands run' in summary: %s", summary)
-	}
-}
-
-func TestRunStatsSummaryDuration(t *testing.T) {
-	s := newRunStats("test")
-	s.Iterations = 3
-	s.Duration = 2 * time.Minute
-	summary := s.Summary()
-	if !contains(summary, "2m0s") {
-		t.Errorf("expected '2m0s' in summary: %s", summary)
-	}
-
-	s.Duration = 30 * time.Second
-	summary = s.Summary()
-	if !contains(summary, "30.0s") {
-		t.Errorf("expected '30.0s' in summary: %s", summary)
-	}
-}
-
 func TestTotalToolCalls(t *testing.T) {
 	s := &RunStats{ToolCalls: map[string]int{
 		"read_file":   5,

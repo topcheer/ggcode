@@ -3,7 +3,6 @@ package memreclaim
 import (
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 )
 
@@ -36,57 +35,6 @@ const issue5701Profile = `heap profile: 21: 2100 [21: 2100] @ heap/524288
 #	0xc  pkg.caller6+0x1  /p/c.go:7
 `
 
-// Tail bucket math: with n=3 the tail must sum exactly the three sites
-// past the cut, and sitesTotal must cover all six.
-func TestIssue5701TailBucketSumsLongTail(t *testing.T) {
-	top, tail, total := parseHeapTopSitesFull(strings.NewReader(issue5701Profile), 3)
-	if len(top) != 3 {
-		t.Fatalf("#5720: top must hold exactly n rows, got %d", len(top))
-	}
-	if top[0].Bytes != 600 || top[2].Bytes != 400 {
-		t.Fatalf("#5720: wrong ranking: %+v", top)
-	}
-	if tail.Sites != 3 {
-		t.Fatalf("#5720: tail must aggregate 3 sites past the cut, got %d", tail.Sites)
-	}
-	if tail.InuseBytes != 300+200+100 {
-		t.Fatalf("#5720: tail bytes want 600, got %d", tail.InuseBytes)
-	}
-	if tail.LiveObjects != 3+2+1 {
-		t.Fatalf("#5720: tail objects want 6, got %d", tail.LiveObjects)
-	}
-	if total != 2100 {
-		t.Fatalf("#5720: sitesTotal want 2100 (all six sites), got %d", total)
-	}
-}
-
-// sitesTotal must equal Σ(top) + tail even under uneven cuts.
-func TestIssue5701SitesTotalEqualsTopPlusTail(t *testing.T) {
-	for _, n := range []int{1, 3, 6, 10} {
-		top, tail, total := parseHeapTopSitesFull(strings.NewReader(issue5701Profile), n)
-		var sum uint64
-		for _, s := range top {
-			sum += s.Bytes
-		}
-		sum += tail.InuseBytes
-		if total != sum || total != 2100 {
-			t.Fatalf("#5720: n=%d sitesTotal(%d) != Σtop+tail(%d)", n, total, sum)
-		}
-		if n >= 6 && tail.Sites != 0 {
-			t.Fatalf("#5720: n>=site-count must leave an empty tail, got %d sites", tail.Sites)
-		}
-	}
-}
-
-// parseHeapTopSites keeps its documented truncation semantics (#5710 pins
-// depend on them): same ranking, same cut, no tail leakage into the slice.
-func TestIssue5701ParseHeapTopSitesSemanticsUnchanged(t *testing.T) {
-	sites := parseHeapTopSites(strings.NewReader(issue5701Profile), 3)
-	if len(sites) != 3 || sites[0].Bytes != 600 {
-		t.Fatalf("#5720: parseHeapTopSites semantics drifted: %+v", sites)
-	}
-}
-
 // Header doc drift pin: the documented default must match the code default
 // (the doc claimed 20 for a 10 default — #5701 claim-seat finding).
 func TestIssue5701DefaultTopSitesDocPin(t *testing.T) {
@@ -112,6 +60,7 @@ func TestIssue5701RecordCarriesTailAccounting(t *testing.T) {
 	if len(matches) != 1 {
 		t.Fatalf("#5720: expected one JSONL file, got %v", matches)
 	}
+
 	// Line-wise: the file is an append-only JSONL log (a reclaim loop from an
 	// earlier test may add records), never a single JSON document. The reader
 	// fatals when the file is missing.

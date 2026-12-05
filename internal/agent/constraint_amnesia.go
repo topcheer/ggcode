@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 )
@@ -110,49 +109,5 @@ func (s *constraintAmnesiaState) recordConstraints(text string, messageIdx int) 
 			excerpt:    ex,
 			messageIdx: messageIdx,
 		})
-	}
-}
-
-func (s *constraintAmnesiaState) maybeWarn(iteration int) string {
-	if s == nil || len(s.constraints) == 0 {
-		return ""
-	}
-	if s.warnings >= constraintMaxWarnings {
-		return ""
-	}
-
-	s.currentIter = iteration
-
-	earliestMsgIdx := s.constraints[0].messageIdx
-	iterationsSince := iteration - earliestMsgIdx
-	if iterationsSince < constraintReminderMinIterations {
-		return ""
-	}
-
-	if s.lastEditIter < 0 || iteration-s.lastEditIter > constraintEditRecencyTurns {
-		return ""
-	}
-
-	s.warnings++
-
-	var lines []string
-	for i, c := range s.constraints {
-		lines = append(lines, fmt.Sprintf("  %d. \"%s\"", i+1, c.excerpt))
-	}
-
-	return fmt.Sprintf(
-		"[constraint-reminder] You are %d iterations into this task. "+
-			"Constraints established early in the conversation may have "+
-			"scrolled out of your active attention. Before making your next "+
-			"edit, verify compliance with these user-specified constraints:\n%s\n"+
-			"If any pending action would violate a constraint, stop and reconsider.",
-		iterationsSince,
-		strings.Join(lines, "\n"),
-	)
-}
-
-func (s *constraintAmnesiaState) markUndelivered() {
-	if s.warnings > 0 {
-		s.warnings--
 	}
 }

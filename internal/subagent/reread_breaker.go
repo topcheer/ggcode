@@ -65,10 +65,12 @@ const (
 	// RereadPolicyAuto resolves from the run's effective toolset: no
 	// edit-class tool available => research calibration, else strict.
 	RereadPolicyAuto RereadPolicy = iota
+
 	// RereadPolicyDefault forces the strict #5013 breaker (trip after
 	// rereadBreakerLimit same-path reads with no intervening edit)
 	// regardless of the toolset.
 	RereadPolicyDefault
+
 	// RereadPolicyResearch raises the per-path threshold, warns once
 	// before acting, and terminates only past rereadResearchTripLimit.
 	RereadPolicyResearch
@@ -87,10 +89,6 @@ type rereadBreaker struct {
 	tripped string
 	warned  map[string]bool
 	policy  RereadPolicy
-}
-
-func newRereadBreaker() *rereadBreaker {
-	return newRereadBreakerWithPolicy(RereadPolicyDefault)
 }
 
 func newRereadBreakerWithPolicy(policy RereadPolicy) *rereadBreaker {
@@ -127,13 +125,6 @@ func rereadBreakerPaths(toolName, rawArgs string) []string {
 	return paths
 }
 
-// record observes one tool call. It returns the tripped path and its read
-// count when the breaker fires (first time only).
-func (b *rereadBreaker) record(toolName, rawArgs string) (path string, count int, tripped bool) {
-	p, n, action := b.recordAction(toolName, rawArgs)
-	return p, n, action == rereadTrip
-}
-
 // recordAction observes one tool call and reports the breaker's verdict:
 // rereadWarn (research calibration crossed its warn threshold - the run may
 // continue), rereadTrip (terminate), or rereadNone.
@@ -142,6 +133,7 @@ func (b *rereadBreaker) recordAction(toolName, rawArgs string) (path string, cou
 		return "", 0, rereadNone
 	}
 	if rereadBreakerEditTools[toolName] {
+
 		// A mutation makes subsequent reads of the same file legitimate
 		// verification - reset the window (and any pending warning).
 		b.counts = make(map[string]int)

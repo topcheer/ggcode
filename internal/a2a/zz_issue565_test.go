@@ -3,7 +3,6 @@ package a2a
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -199,94 +198,9 @@ func TestIssue565F_ScannerBufferSizePresent(t *testing.T) {
 	}
 }
 
-func TestIssue565F_LargeSSEEventsNotTruncated(t *testing.T) {
-	var sb strings.Builder
-	sb.WriteString("data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"kind\":\"status-update\",\"status\":{\"state\":\"working\"}}}\n\n")
-
-	huge := strings.Repeat("x", 70*1024)
-	artifact, _ := json.Marshal(map[string]interface{}{
-		"jsonrpc": "2.0", "id": 1,
-		"result": map[string]interface{}{
-			"kind": "artifact-update",
-			"artifact": map[string]interface{}{
-				"artifactId": "big",
-				"parts":      []map[string]interface{}{{"kind": "text", "text": huge}},
-			},
-			"final": false,
-		},
-	})
-	fmt.Fprintf(&sb, "data: %s\n\n", artifact)
-
-	final, _ := json.Marshal(map[string]interface{}{
-		"jsonrpc": "2.0", "id": 1,
-		"result": map[string]interface{}{
-			"kind":   "status-update",
-			"status": map[string]interface{}{"state": "completed"},
-			"final":  true,
-		},
-	})
-	fmt.Fprintf(&sb, "data: %s\n\n", final)
-
-	ch := make(chan JSONRPCResponse, 8)
-	decodeSSE(strings.NewReader(sb.String()), ch)
-	close(ch)
-
-	var got []JSONRPCResponse
-	for r := range ch {
-		if r.Error != nil {
-			t.Fatalf("unexpected error event: %v", r.Error)
-		}
-		got = append(got, r)
-	}
-	if len(got) != 3 {
-		t.Fatalf("BUG F: expected 3 SSE events, decoded %d — scanner truncated the stream", len(got))
-	}
-	resultJSON, err := json.Marshal(got[len(got)-1].Result)
-	if err != nil {
-		t.Fatalf("re-marshal final result: %v", err)
-	}
-	var payload struct {
-		Status struct {
-			State string `json:"state"`
-		} `json:"status"`
-		Final bool `json:"final"`
-	}
-	if err := json.Unmarshal(resultJSON, &payload); err != nil {
-		t.Fatalf("decode final event: %v", err)
-	}
-	if payload.Status.State != "completed" || !payload.Final {
-		t.Fatalf("terminal event lost or wrong: state=%q final=%v", payload.Status.State, payload.Final)
-	}
-}
-
 type errReader struct {
 	payload string
 	done    bool
-}
-
-func (r *errReader) Read(p []byte) (int, error) {
-	if !r.done {
-		r.done = true
-		return copy(p, r.payload), nil
-	}
-	return 0, fmt.Errorf("connection reset by peer")
-}
-
-func TestIssue565F_ScannerErrorSurfaced(t *testing.T) {
-	r := &errReader{payload: "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"kind\":\"status-update\",\"status\":{\"state\":\"working\"}}}\n\n"}
-	ch := make(chan JSONRPCResponse, 8)
-	decodeSSE(r, ch)
-	close(ch)
-
-	var sawErr bool
-	for resp := range ch {
-		if resp.Error != nil && resp.Error.Code == -32603 {
-			sawErr = true
-		}
-	}
-	if !sawErr {
-		t.Fatal("BUG F: scanner error was swallowed — consumer saw clean EOF on a failed stream")
-	}
 }
 
 func TestIssue565C_CardConcurrentReadsAndWrites(t *testing.T) {

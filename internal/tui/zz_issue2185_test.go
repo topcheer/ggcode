@@ -17,6 +17,30 @@ func new2185Model(t *testing.T, gate bool) *Model {
 	return &m
 }
 
+func TestIssue2185ShellPassthroughGate(t *testing.T) {
+	if new2185Model(t, false).remoteShellAllowed() {
+		t.Fatal("gate closed: shell passthrough must be denied (fail closed, default off)")
+	}
+	if !new2185Model(t, true).remoteShellAllowed() {
+		t.Fatal("gate open: shell passthrough must be allowed")
+	}
+
+	var bare Model
+	if bare.remoteShellAllowed() {
+		t.Fatal("nil config must fail closed")
+	}
+}
+
+func TestIssue2185NilConfigFailsClosed(t *testing.T) {
+
+	var m Model
+	deps := tuiSlashDeps{m: &m}
+	err := deps.SwitchMode("bypass")
+	if err == nil {
+		t.Fatal("nil config must deny escalation (fail closed, family invariant)")
+	}
+}
+
 func TestIssue2185SwitchModeEscalationGated(t *testing.T) {
 	m := new2185Model(t, false)
 	deps := tuiSlashDeps{m: m}
@@ -68,29 +92,5 @@ func TestIssue2185SwitchModeRejectsGarbage(t *testing.T) {
 	}
 	if m.mode != permission.SupervisedMode {
 		t.Fatalf("garbage input must not change mode, got %v", m.mode)
-	}
-}
-
-func TestIssue2185ShellPassthroughGate(t *testing.T) {
-	if new2185Model(t, false).remoteShellAllowed() {
-		t.Fatal("gate closed: shell passthrough must be denied (fail closed, default off)")
-	}
-	if !new2185Model(t, true).remoteShellAllowed() {
-		t.Fatal("gate open: shell passthrough must be allowed")
-	}
-
-	var bare Model
-	if bare.remoteShellAllowed() {
-		t.Fatal("nil config must fail closed")
-	}
-}
-
-func TestIssue2185NilConfigFailsClosed(t *testing.T) {
-
-	var m Model
-	deps := tuiSlashDeps{m: &m}
-	err := deps.SwitchMode("bypass")
-	if err == nil {
-		t.Fatal("nil config must deny escalation (fail closed, family invariant)")
 	}
 }

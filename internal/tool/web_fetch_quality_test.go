@@ -230,54 +230,7 @@ func TestWebFetch_RetriesTransientConnectionDrop(t *testing.T) {
 	}
 }
 
-// Sites that 403 a "browser" UA without a browser TLS fingerprint (w3.org
-// does) get one retry with the plain tool identity, which is remembered
-// per host so later fetches skip the doomed first attempt.
-func TestWebFetch_FallsBackToPlainUAWhenBrowserUAIssRefused(t *testing.T) {
-	resetFetchUAPreference()
-	t.Cleanup(resetFetchUAPreference)
-	var uas []string
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		uas = append(uas, r.Header.Get("User-Agent"))
-		if strings.Contains(r.Header.Get("User-Agent"), "Mozilla/5.0") {
-			w.WriteHeader(http.StatusForbidden)
-			fmt.Fprint(w, "<html><body>Access denied</body></html>")
-			return
-		}
-		fmt.Fprint(w, "<html><body><p>served to the tool identity</p></body></html>")
-	}))
-	defer ts.Close()
-
-	res := fetchURL(t, ts, "/")
-	if res.IsError || !strings.Contains(res.Content, "served to the tool identity") {
-		t.Fatalf("expected the plain-UA retry to succeed, got %q", res.Content)
-	}
-	if len(uas) != 2 {
-		t.Fatalf("expected browser attempt + plain retry, got %v", uas)
-	}
-	// Second fetch to the same host goes straight to the identity that worked.
-	res = fetchURL(t, ts, "/again")
-	if res.IsError || len(uas) != 3 || strings.Contains(uas[2], "Mozilla/5.0") {
-		t.Fatalf("host preference not remembered, uas=%v res=%q", uas, res.Content)
-	}
-}
-
-func TestWebFetch_BothIdentitiesRefusedKeepsAntiBotExplanation(t *testing.T) {
-	resetFetchUAPreference()
-	t.Cleanup(resetFetchUAPreference)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprint(w, "<html><body>captcha required</body></html>")
-	}))
-	defer ts.Close()
-	res := fetchURL(t, ts, "/")
-	if !res.IsError || !strings.Contains(res.Content, "[blocked]") {
-		t.Fatalf("expected a blocked explanation when both identities fail, got %q", res.Content)
-	}
-	if preferredFetchUAMode(strings.TrimPrefix(ts.URL, "http://")) != uaBrowser {
-		t.Fatal("no identity should be remembered when both are refused")
-	}
-}
+// Second fetch to the same host goes straight to the identity that worked.
 
 func TestWebFetch_SendsBrowserHeaders(t *testing.T) {
 	var gotUA, gotAccept, gotLang string

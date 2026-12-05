@@ -45,6 +45,19 @@ func TestBestOfNTool_Unwired(t *testing.T) {
 	}
 }
 
+func TestBestOfNTool_CloneKeepsWiring(t *testing.T) {
+	mgr := subagent.NewManager(config.SubAgentConfig{})
+	run := func(context.Context, BestOfNRequest) string { return "x" }
+	c := BestOfNTool{Manager: mgr, Run: run}.Clone()
+	if _, ok := c.(BestOfNTool); !ok {
+		t.Fatalf("clone must stay a BestOfNTool, got %T", c)
+	}
+	bn := c.(BestOfNTool)
+	if bn.Manager != mgr || bn.Run == nil {
+		t.Fatal("clone must keep Manager and the injected runner")
+	}
+}
+
 func TestBestOfNTool_PassesThroughAndDefaults(t *testing.T) {
 	mgr := subagent.NewManager(config.SubAgentConfig{})
 	var got BestOfNRequest
@@ -64,19 +77,6 @@ func TestBestOfNTool_PassesThroughAndDefaults(t *testing.T) {
 	}
 	if got.Task != "do the thing" || got.N != 3 || got.Isolation != "" || got.Name != "lbl" || len(got.Models) != 0 {
 		t.Fatalf("passthrough mismatch: %+v", got)
-	}
-}
-
-func TestBestOfNTool_CloneKeepsWiring(t *testing.T) {
-	mgr := subagent.NewManager(config.SubAgentConfig{})
-	run := func(context.Context, BestOfNRequest) string { return "x" }
-	c := BestOfNTool{Manager: mgr, Run: run}.Clone()
-	if _, ok := c.(BestOfNTool); !ok {
-		t.Fatalf("clone must stay a BestOfNTool, got %T", c)
-	}
-	bn := c.(BestOfNTool)
-	if bn.Manager != mgr || bn.Run == nil {
-		t.Fatal("clone must keep Manager and the injected runner")
 	}
 }
 

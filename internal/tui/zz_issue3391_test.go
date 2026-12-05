@@ -11,36 +11,22 @@ import (
 	"github.com/topcheer/ggcode/internal/knight"
 )
 
-func new3391Model(t *testing.T) (Model, string) {
-	t.Helper()
-	home := t.TempDir()
-	proj := t.TempDir()
-	stagingDir := filepath.Join(home, ".ggcode", "skills-staging")
-	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	skill := "---\nname: risky-global\ndescription: injected into every project\n---\n\n## Steps\n\n1. do the thing\n"
-	if err := os.WriteFile(filepath.Join(stagingDir, "risky-global.md"), []byte(skill), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	k := knight.New(config.KnightConfig{}, home, proj, nil)
-	staging, err := k.Index().StagingSkills()
-	if err != nil || len(staging) != 1 {
-		t.Fatalf("seed staging: %v (%d)", err, len(staging))
-	}
-	m := newTestModel()
-	m.knight = k
-	m.knightPanel = newKnightPanel()
-	return m, staging[0].Path
-}
-
-func stagingCount(t *testing.T, m Model) int {
-	t.Helper()
-	s, err := m.knight.Index().StagingSkills()
+func TestIssue3389_CountAndRenderShareListLimit(t *testing.T) {
+	src, err := os.ReadFile("knight_panel.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return len(s)
+	text := string(src)
+	for _, call := range []string{"RecentProjectImprovementProposals(", "RecentSemanticMemory("} {
+		for _, lit := range []string{"(50)", "(20)"} {
+			if strings.Contains(text, call+lit[1:len(lit)-1]+")") {
+				t.Fatalf("%s still called with a literal %s - count and render must share knightPanelListLimit", call, lit)
+			}
+		}
+	}
+	if !strings.Contains(text, "knightPanelListLimit") {
+		t.Fatal("knightPanelListLimit const must exist")
+	}
 }
 
 func asModel(v any) (Model, bool) {
@@ -106,20 +92,34 @@ func TestIssue3391_NavigationCancelsArmedConfirm(t *testing.T) {
 	}
 }
 
-func TestIssue3389_CountAndRenderShareListLimit(t *testing.T) {
-	src, err := os.ReadFile("knight_panel.go")
+func new3391Model(t *testing.T) (Model, string) {
+	t.Helper()
+	home := t.TempDir()
+	proj := t.TempDir()
+	stagingDir := filepath.Join(home, ".ggcode", "skills-staging")
+	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skill := "---\nname: risky-global\ndescription: injected into every project\n---\n\n## Steps\n\n1. do the thing\n"
+	if err := os.WriteFile(filepath.Join(stagingDir, "risky-global.md"), []byte(skill), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	k := knight.New(config.KnightConfig{}, home, proj, nil)
+	staging, err := k.Index().StagingSkills()
+	if err != nil || len(staging) != 1 {
+		t.Fatalf("seed staging: %v (%d)", err, len(staging))
+	}
+	m := newTestModel()
+	m.knight = k
+	m.knightPanel = newKnightPanel()
+	return m, staging[0].Path
+}
+
+func stagingCount(t *testing.T, m Model) int {
+	t.Helper()
+	s, err := m.knight.Index().StagingSkills()
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(src)
-	for _, call := range []string{"RecentProjectImprovementProposals(", "RecentSemanticMemory("} {
-		for _, lit := range []string{"(50)", "(20)"} {
-			if strings.Contains(text, call+lit[1:len(lit)-1]+")") {
-				t.Fatalf("%s still called with a literal %s - count and render must share knightPanelListLimit", call, lit)
-			}
-		}
-	}
-	if !strings.Contains(text, "knightPanelListLimit") {
-		t.Fatal("knightPanelListLimit const must exist")
-	}
+	return len(s)
 }

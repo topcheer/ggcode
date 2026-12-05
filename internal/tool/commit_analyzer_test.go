@@ -100,41 +100,6 @@ func TestCategorizeFile(t *testing.T) {
 	}
 }
 
-func TestParseDiffStats(t *testing.T) {
-	diff := `diff --git a/main.go b/main.go
---- a/main.go
-+++ b/main.go
-@@ -1,3 +1,5 @@
- existing
-+added line 1
-+added line 2
--removed line
-diff --git a/config.yaml b/config.yaml
---- a/config.yaml
-+++ b/config.yaml
-@@ -1,1 +1,2 @@
- existing
-+new: value
-`
-	stats := parseDiffStats(diff)
-	if len(stats.files) != 2 {
-		t.Fatalf("expected 2 files, got %d", len(stats.files))
-	}
-	if stats.additions != 3 {
-		t.Errorf("expected 3 additions, got %d", stats.additions)
-	}
-	if stats.deletions != 1 {
-		t.Errorf("expected 1 deletion, got %d", stats.deletions)
-	}
-}
-
-func TestParseDiffStats_Empty(t *testing.T) {
-	stats := parseDiffStats("")
-	if len(stats.files) != 0 || stats.additions != 0 || stats.deletions != 0 {
-		t.Errorf("expected zero stats for empty diff, got %+v", stats)
-	}
-}
-
 func TestAnalyzeCommitScope_CleanDiff(t *testing.T) {
 	diff := `diff --git a/main.go b/main.go
 --- a/main.go
@@ -250,5 +215,40 @@ func TestCombineScopeWarnings(t *testing.T) {
 	s = combineScopeWarnings("a", "b")
 	if !strings.Contains(s, "a") || !strings.Contains(s, "b") {
 		t.Errorf("expected both warnings combined, got %q", s)
+	}
+}
+
+func TestParseDiffStats(t *testing.T) {
+	diff := `diff --git a/main.go b/main.go
+--- a/main.go
++++ b/main.go
+@@ -1,3 +1,5 @@
+ existing
++added line 1
++added line 2
+-removed line
+diff --git a/config.yaml b/config.yaml
+--- a/config.yaml
++++ b/config.yaml
+@@ -1,1 +1,2 @@
+ existing
++new: value
+`
+	stats := parseDiffStats(diff)
+	if len(stats.files) != 2 {
+		t.Fatalf("expected 2 files, got %d", len(stats.files))
+	}
+	if stats.additions != 3 {
+		t.Errorf("expected 3 additions, got %d", stats.additions)
+	}
+	if stats.deletions != 1 {
+		t.Errorf("expected 1 deletion, got %d", stats.deletions)
+	}
+}
+
+func TestParseDiffStats_Empty(t *testing.T) {
+	stats := parseDiffStats("")
+	if len(stats.files) != 0 || stats.additions != 0 || stats.deletions != 0 {
+		t.Errorf("expected zero stats for empty diff, got %+v", stats)
 	}
 }

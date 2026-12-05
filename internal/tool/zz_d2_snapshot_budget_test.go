@@ -32,6 +32,7 @@ func TestSnapshotTopLevelBudget(t *testing.T) {
 }
 
 func TestSnapshotBudgetJSContract(t *testing.T) {
+
 	// Budget constants from the design (§1): 1s shared iframe budget,
 	// 500ms per child frame.
 	for _, want := range []string{
@@ -42,6 +43,7 @@ func TestSnapshotBudgetJSContract(t *testing.T) {
 			t.Errorf("snapshot JS missing budget constant %q", want)
 		}
 	}
+
 	// Timed-out frames must report (frames.push timeout:true) and must NOT
 	// collect elements: the timeout branch appears before any collectInto
 	// call for that frame. The marker branch and the zero-ref guarantee are
@@ -49,6 +51,7 @@ func TestSnapshotBudgetJSContract(t *testing.T) {
 	if !strings.Contains(browserSnapshotJS, "timeout: true") {
 		t.Error("snapshot JS never reports timed-out frames")
 	}
+
 	// The payload shape the Go decoder expects (JS object literal keys are
 	// unquoted; the decoder quotes them via its JSON tags).
 	for _, want := range []string{"entries: out", "frames: frames", "timedOut: timedOut"} {
@@ -77,6 +80,7 @@ func TestRenderSnapshotOutputMarker(t *testing.T) {
 	if !strings.Contains(slow, "NO refs") {
 		t.Error("marker must state that skipped frames carry no refs")
 	}
+
 	// Timed-out frames keep collected top-level entries (partial results
 	// beat total failure).
 	if !strings.Contains(slow, "@e1") {
@@ -101,8 +105,7 @@ func TestSnapshotRefMintingBoundToEntries(t *testing.T) {
 	if len(entries) != 1 || entries[0].Ref != "@e1" {
 		t.Fatalf("expected exactly one ref from the single entry, got %+v", entries)
 	}
-	// The timed-out frame (ok:false, timeout:true) contributed no entry:
-	// entry count == entries array length, no synthesized refs.
+
 	if len(entries) != 1 {
 		t.Errorf("timed-out frame leaked refs: %+v", entries)
 	}

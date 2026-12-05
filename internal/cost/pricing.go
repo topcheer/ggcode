@@ -28,6 +28,8 @@ type ModelRate struct {
 	CacheWriteSet bool `json:"-"`
 }
 
+// UnmarshalJSON is invoked by encoding/json through reflection - deadcode
+// cannot see the caller, so it must not be pruned as unreachable.
 func (r *ModelRate) UnmarshalJSON(data []byte) error {
 	type rawModelRate ModelRate
 	var raw rawModelRate
@@ -112,25 +114,6 @@ func (t PricingTable) Get(provider, model string) (ModelRate, bool) {
 	}
 
 	return ModelRate{}, false
-}
-
-func (t PricingTable) Merge(other PricingTable) PricingTable {
-	result := make(PricingTable)
-	for p, models := range t {
-		result[p] = make(map[string]ModelRate)
-		for m, rate := range models {
-			result[p][m] = rate
-		}
-	}
-	for p, models := range other {
-		if result[p] == nil {
-			result[p] = make(map[string]ModelRate)
-		}
-		for m, rate := range models {
-			result[p][m] = rate
-		}
-	}
-	return result
 }
 
 func IsCodingPlanEndpoint(endpoint string) bool {

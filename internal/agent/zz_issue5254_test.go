@@ -42,19 +42,7 @@ func TestIssue5254_BatchConflictExtractorPullsApplyPatchPath(t *testing.T) {
 	}
 }
 
-func TestIssue5254_RepetitionTrackerCountsApplyPatch(t *testing.T) {
-	rt := newRepetitionTracker()
-	// failures on the same apply_patch target accumulate through the gate
-	for i := 0; i < 3; i++ {
-		rt.recordEditAttempt("apply_patch", json.RawMessage(`{"path":"internal/e.go","diff":"x"}`), true)
-	}
-	rt.mu.Lock()
-	n := rt.failedEditsByFile[repetitionFileKey("internal/e.go")]
-	rt.mu.Unlock()
-	if n != 3 {
-		t.Fatalf("3 failed apply_patch attempts on one file must count, got %d", n)
-	}
-}
+// failures on the same apply_patch target accumulate through the gate
 
 func TestIssue5254_TodoCheckCountsApplyPatchAsCodeChange(t *testing.T) {
 	rs := &RunStats{ToolCalls: map[string]int{"apply_patch": 1}}

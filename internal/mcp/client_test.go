@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -22,21 +21,6 @@ import (
 
 	"github.com/topcheer/ggcode/internal/config"
 )
-
-func TestClientRequestBuild(t *testing.T) {
-	c := NewClient("test", "echo", nil)
-	id1 := c.nextRequestID()
-	id2 := c.nextRequestID()
-	if id1 == nil || id2 == nil {
-		t.Fatal("expected non-nil IDs")
-	}
-
-	b1, _ := json.Marshal(id1)
-	b2, _ := json.Marshal(id2)
-	if string(b1) == string(b2) {
-		t.Error("expected different IDs")
-	}
-}
 
 func TestToolDefinitionJSON(t *testing.T) {
 	td := ToolDefinition{
@@ -160,44 +144,6 @@ func TestInitializeParams(t *testing.T) {
 	json.Unmarshal(data, &m)
 	if m["protocolVersion"] != latestMCPProtocolVersion {
 		t.Errorf("protocolVersion = %v", m["protocolVersion"])
-	}
-}
-
-func TestClientCloseIdempotent(t *testing.T) {
-	c := NewClient("test", "echo", nil)
-
-	if err := c.Close(); err != nil {
-		t.Error("first close:", err)
-	}
-	if err := c.Close(); err != nil {
-		t.Error("second close:", err)
-	}
-}
-
-func TestClientCloseOAuthCleanup(t *testing.T) {
-	c := NewClient("test", "echo", nil)
-
-	h := NewOAuthHandler("test", "https://example.com", nil)
-	c.mu.Lock()
-	c.oauthHandler = h
-	c.mu.Unlock()
-
-	if err := c.Close(); err != nil {
-		t.Fatalf("Close() error: %v", err)
-	}
-
-	c.mu.Lock()
-	cleared := c.oauthHandler == nil
-	c.mu.Unlock()
-	if !cleared {
-		t.Error("oauthHandler was not cleared by Close() — cleanup block did not execute")
-	}
-}
-
-func TestClientName(t *testing.T) {
-	c := NewClient("myserver", "cmd", nil)
-	if c.Name() != "myserver" {
-		t.Errorf("Name() = %q", c.Name())
 	}
 }
 
@@ -479,70 +425,6 @@ func TestReadMessageSupportsHeaderFraming(t *testing.T) {
 	}
 }
 
-func TestCallToolCancelAbortsHungStdioServer(t *testing.T) {
-	command := "sleep"
-	args := []string{"60"}
-	if runtime.GOOS == "windows" {
-		command = "powershell"
-		args = []string{"-NoProfile", "-Command", "Start-Sleep -Seconds 60"}
-	}
-
-	client := NewClient("hung-stdio", command, args)
-	if err := client.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		_, err := client.CallTool(ctx, "analyze_image", map[string]interface{}{"image_source": "https://example.com/image.png"})
-		done <- err
-	}()
-
-	time.Sleep(20 * time.Millisecond)
-	cancel()
-
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("expected cancellation error")
-		}
-		if ctx.Err() == nil || !containsAny(err.Error(), []string{"context canceled", "context cancelled"}) {
-			t.Fatalf("expected context cancellation, got %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("expected hung stdio call to abort promptly on cancel")
-	}
-}
-
-func TestStartKeepsStdioProcessAliveAfterConnectContextCancel(t *testing.T) {
-	command := "sleep"
-	args := []string{"60"}
-	if runtime.GOOS == "windows" {
-		command = "powershell"
-		args = []string{"-NoProfile", "-Command", "Start-Sleep -Seconds 60"}
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	client := NewClient("stdio-lifecycle", command, args)
-	if err := client.Start(ctx); err != nil {
-		cancel()
-		t.Fatal(err)
-	}
-	defer client.Close()
-
-	cancel()
-	time.Sleep(50 * time.Millisecond)
-
-	if client.cmd == nil || client.cmd.Process == nil {
-		t.Fatal("expected started stdio process")
-	}
-	if err := client.cmd.Process.Kill(); err != nil {
-		t.Fatalf("expected stdio process to still be alive after connect context cancellation, got %v", err)
-	}
-}
-
 func encodeStdioMessages(t *testing.T, messages ...interface{}) []byte {
 	t.Helper()
 	var out bytes.Buffer
@@ -584,15 +466,6 @@ func decodeFirstStdioMessage(t *testing.T, data []byte) interface{} {
 	return msg
 }
 
-func containsAny(text string, candidates []string) bool {
-	for _, candidate := range candidates {
-		if strings.Contains(text, candidate) {
-			return true
-		}
-	}
-	return false
-}
-
 type nopWriteCloser struct {
 	io.Writer
 }
@@ -602,58 +475,6 @@ func (n nopWriteCloser) Write(p []byte) (int, error) {
 }
 
 func (nopWriteCloser) Close() error { return nil }
-
-func TestClientErrorContext_ConnectionClosed(t *testing.T) {
-	c := NewClient("my-mcp-server", "nonexistent_cmd", nil)
-
-	c.mu.Lock()
-	c.closed.Store(true)
-	c.mu.Unlock()
-
-	ctx := context.Background()
-	_, err := c.Initialize(ctx)
-	if err == nil {
-		t.Fatal("expected error from Initialize on closed client")
-	}
-	errMsg := err.Error()
-	if !strings.Contains(errMsg, "my-mcp-server") {
-		t.Errorf("error message should contain server name 'my-mcp-server', got: %s", errMsg)
-	}
-}
-
-func TestClientErrorContext_ListToolsOnClosed(t *testing.T) {
-	c := NewClient("tool-server", "cmd", nil)
-	c.mu.Lock()
-	c.closed.Store(true)
-	c.mu.Unlock()
-
-	ctx := context.Background()
-	_, err := c.ListTools(ctx)
-	if err == nil {
-		t.Fatal("expected error from ListTools on closed client")
-	}
-	errMsg := err.Error()
-	if !strings.Contains(errMsg, "tool-server") {
-		t.Errorf("error message should contain server name 'tool-server', got: %s", errMsg)
-	}
-}
-
-func TestClientErrorContext_CallToolOnClosed(t *testing.T) {
-	c := NewClient("call-server", "cmd", nil)
-	c.mu.Lock()
-	c.closed.Store(true)
-	c.mu.Unlock()
-
-	ctx := context.Background()
-	_, err := c.CallTool(ctx, "my_tool", map[string]interface{}{"arg": "val"})
-	if err == nil {
-		t.Fatal("expected error from CallTool on closed client")
-	}
-	errMsg := err.Error()
-	if !strings.Contains(errMsg, "call-server") {
-		t.Errorf("error message should contain server name 'call-server', got: %s", errMsg)
-	}
-}
 
 func TestClientErrorContext_HTTPConnectionError(t *testing.T) {
 	client := NewClientFromConfig(config.MCPServerConfig{
@@ -702,24 +523,6 @@ func TestClientErrorContext_UnsupportedTransport(t *testing.T) {
 	}
 	if !strings.Contains(errMsg, "grpc") {
 		t.Errorf("error message should contain transport name 'grpc', got: %s", errMsg)
-	}
-}
-
-func TestClientErrorContext_SendRequestClosed(t *testing.T) {
-	c := NewClient("closed-srv", "cmd", nil)
-	ctx := context.Background()
-
-	c.mu.Lock()
-	c.closed.Store(true)
-	c.mu.Unlock()
-
-	err := c.sendRequest(ctx, "test/method", nil, nil)
-	if err == nil {
-		t.Fatal("expected error from sendRequest on closed client")
-	}
-	errMsg := err.Error()
-	if !strings.Contains(errMsg, "closed-srv") {
-		t.Errorf("error should contain server name 'closed-srv', got: %s", errMsg)
 	}
 }
 
@@ -939,149 +742,6 @@ func TestHasResourceSubscribe(t *testing.T) {
 	client.serverCaps.Resources = &ResourcesCapability{Subscribe: false}
 	if client.HasResourceSubscribe() {
 		t.Error("expected HasResourceSubscribe=false")
-	}
-}
-
-func TestClientWSMuFieldExists(t *testing.T) {
-	c := NewClient("test", "ws", nil)
-
-	c.wsMu.Lock()
-	c.wsMu.Unlock()
-}
-
-func TestClientProcessNotificationNoLock(t *testing.T) {
-	c := NewClient("test", "ws", nil)
-	called := make(chan struct{}, 1)
-	c.SetNotificationHandler(func(method string, params json.RawMessage) {
-		called <- struct{}{}
-	})
-
-	c.mu.Lock()
-	c.readMu.Lock()
-	c.processNotification(&Notification{Method: "test/notify"})
-	c.readMu.Unlock()
-	c.mu.Unlock()
-	select {
-	case <-called:
-	case <-time.After(5 * time.Second):
-		t.Error("expected notification handler to be called")
-	}
-}
-
-func TestStdioConcurrentReadsSerialized(t *testing.T) {
-
-	stream := encodeStdioMessages(
-		t,
-		Response{JSONRPC: "2.0", ID: json.RawMessage(`2`), Result: json.RawMessage(`{"who":"two"}`)},
-		Response{JSONRPC: "2.0", ID: json.RawMessage(`1`), Result: json.RawMessage(`{"who":"one"}`)},
-	)
-	client := &Client{
-		name:   "stdio-test",
-		reader: bufio.NewReader(bytes.NewReader(stream)),
-	}
-
-	id1 := NewIntID(1)
-	id2 := NewIntID(2)
-
-	var wg sync.WaitGroup
-	results := make(map[int64]string)
-	var mu sync.Mutex
-	for _, tc := range []struct {
-		id  ID
-		key int64
-	}{
-		{id: id1, key: 1},
-		{id: id2, key: 2},
-	} {
-		wg.Add(1)
-		go func(id ID, key int64) {
-			defer wg.Done()
-			resp, err := client.readResponseWithCancel(context.Background(), &id)
-			if err != nil {
-				t.Errorf("readResponse id %d: %v", key, err)
-				return
-			}
-			var payload struct {
-				Who string `json:"who"`
-			}
-			if err := json.Unmarshal(resp.Result, &payload); err != nil {
-				t.Errorf("unmarshal id %d: %v", key, err)
-				return
-			}
-			mu.Lock()
-			results[key] = payload.Who
-			mu.Unlock()
-		}(tc.id, tc.key)
-	}
-	wg.Wait()
-
-	if results[1] != "one" || results[2] != "two" {
-		t.Fatalf("responses misrouted: got %v, want {1:one 2:two}", results)
-	}
-}
-
-func TestResponseIDMatches(t *testing.T) {
-	intID := NewIntID(5)
-	strID := NewStringID("abc")
-	if !responseIDMatches(json.RawMessage(`5`), &intID) {
-		t.Error("int ID 5 should match")
-	}
-	if responseIDMatches(json.RawMessage(`6`), &intID) {
-		t.Error("int ID 6 should not match 5")
-	}
-	if !responseIDMatches(json.RawMessage(`"abc"`), &strID) {
-		t.Error("string ID abc should match")
-	}
-	if responseIDMatches(json.RawMessage(`"xyz"`), &strID) {
-		t.Error("string ID xyz should not match abc")
-	}
-	if !responseIDMatches(json.RawMessage(``), &intID) {
-		t.Error("empty response ID should match (legacy)")
-	}
-	if !responseIDMatches(json.RawMessage(`5`), nil) {
-		t.Error("nil reqID should match")
-	}
-}
-
-func TestParseHTTPResponseNDJSON(t *testing.T) {
-	body := []byte("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":\"hello\"}}\n" +
-		"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"serverInfo\":{\"name\":\"srv\",\"version\":\"1\"}}}\n")
-	resp, err := parseHTTPResponse(body, "application/json")
-	if err != nil {
-		t.Fatalf("parseHTTPResponse NDJSON: %v", err)
-	}
-	var info struct {
-		ServerInfo struct {
-			Name string `json:"name"`
-		} `json:"serverInfo"`
-	}
-	if err := json.Unmarshal(resp.Result, &info); err != nil {
-		t.Fatalf("unmarshal result: %v", err)
-	}
-	if info.ServerInfo.Name != "srv" {
-		t.Errorf("serverInfo.name = %q, want %q", info.ServerInfo.Name, "srv")
-	}
-}
-
-func TestParseHTTPResponseNDJSONOnlyNotifications(t *testing.T) {
-	body := []byte("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\"}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n")
-	_, err := parseHTTPResponse(body, "application/json")
-	if err == nil {
-		t.Fatal("expected error when body contains only notifications")
-	}
-}
-
-func TestParseHTTPResponseGatewayError(t *testing.T) {
-	body := []byte(`{"code":1000,"msg":"身份验证失败。","success":false}`)
-	_, err := parseHTTPResponse(body, "application/json")
-	if err == nil {
-		t.Fatal("expected error for gateway error body")
-	}
-	if !strings.Contains(err.Error(), "身份验证失败") {
-		t.Errorf("error should include original body, got: %v", err)
-	}
-	if strings.Contains(err.Error(), "*mcp.Notification") {
-		t.Errorf("error should not mention Notification type, got: %v", err)
 	}
 }
 

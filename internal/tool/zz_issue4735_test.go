@@ -9,6 +9,20 @@ import (
 	"time"
 )
 
+func TestIssue4735_EmptyCacheKeepsExcluded(t *testing.T) {
+	dir := t.TempDir()
+	m := NewCodeIndexManager(dir)
+
+	m.loadDiskCache()
+	m.mu.RLock()
+	ready := m.ready
+	m.mu.RUnlock()
+	if ready {
+		t.Fatal("missing cache must leave manager not-ready")
+	}
+	_ = filepath.Join(dir, "unused")
+}
+
 func TestIssue4735_LoadDiskCachePublishesExcludedUnderLock(t *testing.T) {
 	dir := t.TempDir()
 	m := NewCodeIndexManager(dir)
@@ -53,18 +67,4 @@ func TestIssue4735_LoadDiskCachePublishesExcludedUnderLock(t *testing.T) {
 		go func() { defer wg.Done(); m.Search("main", 10) }()
 	}
 	wg.Wait()
-}
-
-func TestIssue4735_EmptyCacheKeepsExcluded(t *testing.T) {
-	dir := t.TempDir()
-	m := NewCodeIndexManager(dir)
-
-	m.loadDiskCache()
-	m.mu.RLock()
-	ready := m.ready
-	m.mu.RUnlock()
-	if ready {
-		t.Fatal("missing cache must leave manager not-ready")
-	}
-	_ = filepath.Join(dir, "unused")
 }

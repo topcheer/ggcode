@@ -15,6 +15,51 @@ func newKGTool(t *testing.T) (*KnowledgeGraphTool, string) {
 	return tool, dir
 }
 
+func TestKGInvalidNodeType(t *testing.T) {
+	tool, _ := newKGTool(t)
+	r, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"add","type":"invalid","title":"Test"}`))
+	if !r.IsError {
+		t.Error("expected error for invalid node type")
+	}
+}
+
+func TestKGInvalidEdgeType(t *testing.T) {
+	tool, _ := newKGTool(t)
+	tool.Execute(context.Background(), json.RawMessage(`{"action":"add","id":"a","type":"entity","title":"A"}`))
+	tool.Execute(context.Background(), json.RawMessage(`{"action":"add","id":"b","type":"entity","title":"B"}`))
+
+	r, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"link","id":"a","to":"b","type":"invalid-edge"}`))
+	if !r.IsError {
+		t.Error("expected error for invalid edge type")
+	}
+}
+
+func TestKGAddMissingTitle(t *testing.T) {
+	tool, _ := newKGTool(t)
+	r, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"add","type":"note"}`))
+	if !r.IsError {
+		t.Error("expected error for missing title")
+	}
+}
+
+func TestKGSlugify(t *testing.T) {
+	cases := []struct {
+		input    string
+		expected string
+	}{
+		{"Use Go for Backend", "use-go-for-backend"},
+		{"Test_Node", "test-node"},
+		{"Path/To/Module", "path-to-module"},
+		{"Double  Space", "double-space"},
+	}
+	for _, c := range cases {
+		got := slugify(c.input)
+		if got != c.expected {
+			t.Errorf("slugify(%q) = %q, want %q", c.input, got, c.expected)
+		}
+	}
+}
+
 func TestKGAddAndList(t *testing.T) {
 	tool, _ := newKGTool(t)
 
@@ -173,25 +218,6 @@ func TestKGStats(t *testing.T) {
 	}
 }
 
-func TestKGInvalidNodeType(t *testing.T) {
-	tool, _ := newKGTool(t)
-	r, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"add","type":"invalid","title":"Test"}`))
-	if !r.IsError {
-		t.Error("expected error for invalid node type")
-	}
-}
-
-func TestKGInvalidEdgeType(t *testing.T) {
-	tool, _ := newKGTool(t)
-	tool.Execute(context.Background(), json.RawMessage(`{"action":"add","id":"a","type":"entity","title":"A"}`))
-	tool.Execute(context.Background(), json.RawMessage(`{"action":"add","id":"b","type":"entity","title":"B"}`))
-
-	r, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"link","id":"a","to":"b","type":"invalid-edge"}`))
-	if !r.IsError {
-		t.Error("expected error for invalid edge type")
-	}
-}
-
 func TestKGEmptyList(t *testing.T) {
 	tool, _ := newKGTool(t)
 	r, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"list"}`))
@@ -231,14 +257,6 @@ func TestKGPersistenceAcrossInstances(t *testing.T) {
 	}
 }
 
-func TestKGAddMissingTitle(t *testing.T) {
-	tool, _ := newKGTool(t)
-	r, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"add","type":"note"}`))
-	if !r.IsError {
-		t.Error("expected error for missing title")
-	}
-}
-
 func TestKGTraceNoOutgoing(t *testing.T) {
 	tool, _ := newKGTool(t)
 	tool.Execute(context.Background(), json.RawMessage(`{"action":"add","id":"solo","type":"entity","title":"Solo Entity"}`))
@@ -246,24 +264,6 @@ func TestKGTraceNoOutgoing(t *testing.T) {
 	r, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"trace","id":"solo"}`))
 	if !contains(r.Content, "no outgoing") {
 		t.Errorf("expected no relationships: %s", r.Content)
-	}
-}
-
-func TestKGSlugify(t *testing.T) {
-	cases := []struct {
-		input    string
-		expected string
-	}{
-		{"Use Go for Backend", "use-go-for-backend"},
-		{"Test_Node", "test-node"},
-		{"Path/To/Module", "path-to-module"},
-		{"Double  Space", "double-space"},
-	}
-	for _, c := range cases {
-		got := slugify(c.input)
-		if got != c.expected {
-			t.Errorf("slugify(%q) = %q, want %q", c.input, got, c.expected)
-		}
 	}
 }
 

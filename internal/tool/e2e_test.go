@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/provider"
+	"strings"
 )
 
 const (
@@ -71,70 +71,32 @@ func e2eRegistry(t *testing.T, dir string) *Registry {
 	return reg
 }
 
-func e2eCallToolLoop(ctx context.Context, t *testing.T, prov provider.Provider, reg *Registry, userPrompt string) string {
-	t.Helper()
-	messages := []provider.Message{
-		{Role: "user", Content: []provider.ContentBlock{provider.TextBlock(userPrompt)}},
+func TestE2EJSONRoundtrip(t *testing.T) {
+	prov := e2eProvider(t)
+	dir := t.TempDir()
+	reg := e2eRegistry(t, dir)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	prompt := fmt.Sprintf(
+		"Use write_file to create %s/config.json with this exact JSON content:\n"+
+			"{\"name\": \"test\", \"version\": 1, \"enabled\": true}\n"+
+			"Then read it back and confirm the JSON is valid.",
+		dir)
+
+	result := e2eCallToolLoop(ctx, t, prov, reg, prompt)
+
+	data, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatalf("file not created: %v", err)
 	}
 
-	defs := reg.ToDefinitions()
-
-	for round := 0; round < 5; round++ {
-		resp, err := prov.Chat(ctx, messages, defs)
-		if err != nil {
-			t.Fatalf("LLM chat round %d: %v", round, err)
-		}
-
-		var toolCalls []provider.ContentBlock
-		var textParts []string
-		for _, block := range resp.Message.Content {
-			switch block.Type {
-			case "text":
-				textParts = append(textParts, block.Text)
-			case "tool_use":
-				toolCalls = append(toolCalls, block)
-			}
-		}
-
-		if len(toolCalls) == 0 {
-			return strings.Join(textParts, "")
-		}
-
-		messages = append(messages, resp.Message)
-
-		for _, tc := range toolCalls {
-			tool, ok := reg.Get(tc.ToolName)
-			if !ok {
-				messages = append(messages, provider.Message{
-					Role: "user",
-					Content: []provider.ContentBlock{
-						provider.ToolResultBlock(tc.ToolID, fmt.Sprintf("unknown tool: %s", tc.ToolName), true),
-					},
-				})
-				continue
-			}
-
-			result, err := tool.Execute(ctx, tc.Input)
-			if err != nil {
-				messages = append(messages, provider.Message{
-					Role: "user",
-					Content: []provider.ContentBlock{
-						provider.ToolResultBlock(tc.ToolID, fmt.Sprintf("execution error: %v", err), true),
-					},
-				})
-				continue
-			}
-
-			messages = append(messages, provider.Message{
-				Role: "user",
-				Content: []provider.ContentBlock{
-					provider.ToolResultBlock(tc.ToolID, result.Content, result.IsError),
-				},
-			})
-		}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Errorf("file content is not valid JSON: %q — %v", string(data), err)
 	}
-
-	return "max tool rounds reached"
+	t.Logf("LLM response: %s", result)
 }
 
 func TestE2EWriteAndReadFile(t *testing.T) {
@@ -307,6 +269,72 @@ func TestE2EWriteSpecialContent(t *testing.T) {
 	t.Logf("LLM response: %s", result)
 }
 
+func e2eCallToolLoop(ctx context.Context, t *testing.T, prov provider.Provider, reg *Registry, userPrompt string) string {
+	t.Helper()
+	messages := []provider.Message{
+		{Role: "user", Content: []provider.ContentBlock{provider.TextBlock(userPrompt)}},
+	}
+
+	defs := reg.ToDefinitions()
+
+	for round := 0; round < 5; round++ {
+		resp, err := prov.Chat(ctx, messages, defs)
+		if err != nil {
+			t.Fatalf("LLM chat round %d: %v", round, err)
+		}
+
+		var toolCalls []provider.ContentBlock
+		var textParts []string
+		for _, block := range resp.Message.Content {
+			switch block.Type {
+			case "text":
+				textParts = append(textParts, block.Text)
+			case "tool_use":
+				toolCalls = append(toolCalls, block)
+			}
+		}
+
+		if len(toolCalls) == 0 {
+			return strings.Join(textParts, "")
+		}
+
+		messages = append(messages, resp.Message)
+
+		for _, tc := range toolCalls {
+			tool, ok := reg.Get(tc.ToolName)
+			if !ok {
+				messages = append(messages, provider.Message{
+					Role: "user",
+					Content: []provider.ContentBlock{
+						provider.ToolResultBlock(tc.ToolID, fmt.Sprintf("unknown tool: %s", tc.ToolName), true),
+					},
+				})
+				continue
+			}
+
+			result, err := tool.Execute(ctx, tc.Input)
+			if err != nil {
+				messages = append(messages, provider.Message{
+					Role: "user",
+					Content: []provider.ContentBlock{
+						provider.ToolResultBlock(tc.ToolID, fmt.Sprintf("execution error: %v", err), true),
+					},
+				})
+				continue
+			}
+
+			messages = append(messages, provider.Message{
+				Role: "user",
+				Content: []provider.ContentBlock{
+					provider.ToolResultBlock(tc.ToolID, result.Content, result.IsError),
+				},
+			})
+		}
+	}
+
+	return "max tool rounds reached"
+}
+
 func TestE2EStreamingToolCall(t *testing.T) {
 	prov := e2eProvider(t)
 	dir := t.TempDir()
@@ -384,32 +412,4 @@ func TestE2EStreamingToolCall(t *testing.T) {
 		}
 		t.Logf("Tool %s result: %s", tc.ToolName, result.Content)
 	}
-}
-
-func TestE2EJSONRoundtrip(t *testing.T) {
-	prov := e2eProvider(t)
-	dir := t.TempDir()
-	reg := e2eRegistry(t, dir)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-
-	prompt := fmt.Sprintf(
-		"Use write_file to create %s/config.json with this exact JSON content:\n"+
-			"{\"name\": \"test\", \"version\": 1, \"enabled\": true}\n"+
-			"Then read it back and confirm the JSON is valid.",
-		dir)
-
-	result := e2eCallToolLoop(ctx, t, prov, reg, prompt)
-
-	data, err := os.ReadFile(filepath.Join(dir, "config.json"))
-	if err != nil {
-		t.Fatalf("file not created: %v", err)
-	}
-
-	var parsed map[string]interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		t.Errorf("file content is not valid JSON: %q — %v", string(data), err)
-	}
-	t.Logf("LLM response: %s", result)
 }

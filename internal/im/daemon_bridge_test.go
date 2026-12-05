@@ -581,25 +581,6 @@ func TestParseDaemonApprovalReply(t *testing.T) {
 	}
 }
 
-func TestFormatToolInlineDaemon(t *testing.T) {
-	tests := []struct {
-		name, toolName, input, want string
-	}{
-		{"empty input", "run_command", "", "run_command"},
-		{"json command", "run_command", `{"command":"ls -la"}`, "run_command: ls -la"},
-		{"json path", "write_file", `{"path":"/etc/hosts"}`, "write_file: /etc/hosts"},
-		{"raw input", "foo", "bar baz", "foo: bar baz"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := formatToolInline(tt.toolName, tt.input)
-			if !strings.HasPrefix(got, tt.want[:min(len(tt.want), 20)]) {
-				t.Errorf("got %q, want prefix of %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestDaemonApproval_IMReply(t *testing.T) {
 	mgr := NewManager()
 	emitter := NewIMEmitter(mgr, "en", t.TempDir())

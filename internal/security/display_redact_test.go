@@ -43,16 +43,6 @@ func TestRedactForDisplay_AWSKey(t *testing.T) {
 	}
 }
 
-func TestHasSecretPattern(t *testing.T) {
-	if HasSecretPattern("hello world") {
-		t.Error("Plain text should not trigger secret pattern")
-	}
-	key := "sk-" + strings.Repeat("a", 30)
-	if !HasSecretPattern("key: " + key) {
-		t.Error("OpenAI key should trigger secret pattern")
-	}
-}
-
 func TestRedactForDisplay_GitHubFineGrainedPAT(t *testing.T) {
 	token := "github_pat_" + strings.Repeat("A1b2C3d4E5f6G7h8I9j0", 4) + "Zz"
 	if len(token) != len("github_pat_")+82 {

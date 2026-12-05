@@ -53,9 +53,3 @@ func TestIssue607_B1_BudgetBypassForPascalCriticalHint(t *testing.T) {
 		t.Error("[CRITICAL] hint suppressed after budget exhausted; want budget bypass")
 	}
 }
-
-func issue607Agent() *Agent {
-	a := &Agent{}
-	a.guidanceBudget.reset()
-	return a
-}

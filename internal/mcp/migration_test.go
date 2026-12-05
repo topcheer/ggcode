@@ -8,59 +8,6 @@ import (
 	"github.com/topcheer/ggcode/internal/config"
 )
 
-func TestMergeStartupServers_DedupsClaudeSources(t *testing.T) {
-	tmp := t.TempDir()
-	home := filepath.Join(tmp, "home")
-	project := filepath.Join(tmp, "project")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(project, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-
-	globalConfig := `{"mcpServers":{"same-cmd":{"type":"stdio","command":"npx","args":["-y","pkg"]},"remote":{"type":"http","url":"https://example.com/mcp"}}}`
-	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(globalConfig), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	projectConfig := `{"mcpServers":{"project-only":{"type":"stdio","command":"node","args":["server.js"]}}}`
-	if err := os.WriteFile(filepath.Join(project, ".mcp.json"), []byte(projectConfig), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	explicit := []config.MCPServerConfig{
-		{Name: "local-explicit", Command: "bin/server"},
-		{Name: "explicit-dup", Command: "npx", Args: []string{"-y", "pkg"}},
-	}
-
-	merged, warnings := MergeStartupServers(project, explicit)
-	if len(merged) != 4 {
-		t.Fatalf("expected 4 merged servers, got %d", len(merged))
-	}
-	if len(warnings) == 0 {
-		t.Fatal("expected dedup warning for duplicate Claude server")
-	}
-	foundProject := false
-	foundRemoteMigrated := false
-	for _, server := range merged {
-		switch server.Name {
-		case "project-only":
-			foundProject = server.Migrated && server.Source == "claude-project"
-		case "remote":
-			foundRemoteMigrated = server.Migrated && server.Source == "claude-user"
-		case "same-cmd":
-			t.Fatal("duplicate Claude stdio server should have been suppressed")
-		}
-	}
-	if !foundProject {
-		t.Fatal("expected project .mcp.json server to be migrated")
-	}
-	if !foundRemoteMigrated {
-		t.Fatal("expected global Claude HTTP server to be migrated")
-	}
-}
-
 func TestPersistUserClaudeServers_WritesIntoConfig(t *testing.T) {
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
@@ -166,24 +113,5 @@ func TestMergeStartupServersWithDeleted_TombstoneSemantics(t *testing.T) {
 	}
 	if other == nil {
 		t.Fatal("non-tombstoned migration-source server must still merge in")
-	}
-}
-
-func TestMergeStartupServers_NoDeleted_MigratesNormally(t *testing.T) {
-	tmp := t.TempDir()
-	home := filepath.Join(tmp, "home")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-
-	claudeJSON := `{"mcpServers":{"pen-app":{"type":"stdio","command":"/Pen.app/mcp-server"}}}`
-	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(claudeJSON), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	merged, _ := MergeStartupServers(tmp, nil)
-	if len(merged) != 1 || merged[0].Name != "pen-app" || !merged[0].Migrated {
-		t.Fatalf("expected pen-app to migrate without tombstone, got %+v", merged)
 	}
 }

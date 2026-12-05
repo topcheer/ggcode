@@ -64,29 +64,7 @@ func TestSubagentContext_LiveRunHeaderAndEvents(t *testing.T) {
 	}
 }
 
-func TestManagerRecentEvents_Clamp(t *testing.T) {
-	mgr := subagent.NewManager(config.SubAgentConfig{})
-	defer mgr.Shutdown()
-	id := mgr.Spawn("probe2", "", "t", nil, context.Background())
-	evs := make([]subagent.AgentEvent, 30)
-	for i := range evs {
-		evs[i] = subagent.AgentEvent{Type: subagent.AgentEventText, Text: "e" + string(rune('a'+i%26))}
-	}
-	mgr.EmitForTest(id, evs...)
-
-	got, ok := mgr.RecentEvents(id, 5)
-	if !ok || len(got) != 5 {
-		t.Fatalf("want 5 events, got %d (ok=%v)", len(got), ok)
-	}
-	all, _ := mgr.RecentEvents(id, 0) // 0 => default 20
-	if len(all) != 20 {
-		t.Fatalf("n=0 should apply the default 20, got %d", len(all))
-	}
-	full, _ := mgr.RecentEvents(id, 400)
-	if len(full) != 30 {
-		t.Fatalf("n=400 should return all 30, got %d", len(full))
-	}
-}
+// 0 => default 20
 
 // The leader must be able to watch a swarm teammate (tm-*) the same way it
 // watches an agent-* run: before this, tm-* resolved to "unknown agent run"
@@ -138,5 +116,29 @@ func TestSubagentContext_TeammateLiveContext(t *testing.T) {
 	res, _ = sc.Execute(context.Background(), json.RawMessage(`{"agent_id":"tm-999","description":"t"}`))
 	if !res.IsError || !strings.Contains(res.Content, "unknown worker") || !strings.Contains(res.Content, "teammate_list") {
 		t.Errorf("expected unknown-worker error naming teammate_list, got: %+v", res)
+	}
+}
+
+func TestManagerRecentEvents_Clamp(t *testing.T) {
+	mgr := subagent.NewManager(config.SubAgentConfig{})
+	defer mgr.Shutdown()
+	id := mgr.Spawn("probe2", "", "t", nil, context.Background())
+	evs := make([]subagent.AgentEvent, 30)
+	for i := range evs {
+		evs[i] = subagent.AgentEvent{Type: subagent.AgentEventText, Text: "e" + string(rune('a'+i%26))}
+	}
+	mgr.EmitForTest(id, evs...)
+
+	got, ok := mgr.RecentEvents(id, 5)
+	if !ok || len(got) != 5 {
+		t.Fatalf("want 5 events, got %d (ok=%v)", len(got), ok)
+	}
+	all, _ := mgr.RecentEvents(id, 0)
+	if len(all) != 20 {
+		t.Fatalf("n=0 should apply the default 20, got %d", len(all))
+	}
+	full, _ := mgr.RecentEvents(id, 400)
+	if len(full) != 30 {
+		t.Fatalf("n=400 should return all 30, got %d", len(full))
 	}
 }

@@ -2,32 +2,7 @@ package knight
 
 import (
 	"testing"
-
-	"github.com/topcheer/ggcode/internal/config"
 )
-
-func BenchmarkSkillIndexScan(b *testing.B) {
-	dir := b.TempDir()
-	cfg := config.DefaultKnightConfig()
-	k := New(cfg, dir, dir, nil)
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_, _ = k.index.Scan()
-	}
-}
-
-func BenchmarkCollectProjectConventions(b *testing.B) {
-	dir := b.TempDir()
-	cfg := config.DefaultKnightConfig()
-	k := New(cfg, dir, dir, nil)
-	sa := NewSessionAnalyzer(k)
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		sa.CollectProjectConventions()
-	}
-}
 
 func BenchmarkCandidateQueueUpsert(b *testing.B) {
 	dir := b.TempDir()
@@ -68,17 +43,6 @@ func BenchmarkUsageTrackerEffectiveness(b *testing.B) {
 	}
 }
 
-func BenchmarkBudgetRecord(b *testing.B) {
-	dir := b.TempDir()
-	budget := NewBudget(dir, config.DefaultKnightConfig())
-	budget.EnsureDir()
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_ = budget.Record("bench-task", 100, 200)
-	}
-}
-
 func BenchmarkValidateSkill(b *testing.B) {
 	entry := &SkillEntry{
 		Name:  "bench-skill",
@@ -88,5 +52,39 @@ func BenchmarkValidateSkill(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = ValidateSkill(entry)
+	}
+}
+
+func BenchmarkSkillIndexScan(b *testing.B) {
+	dir := b.TempDir()
+	cfg := defaultKnightConfig()
+	k := New(cfg, dir, dir, nil)
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _ = k.index.Scan()
+	}
+}
+
+func BenchmarkCollectProjectConventions(b *testing.B) {
+	dir := b.TempDir()
+	cfg := defaultKnightConfig()
+	k := New(cfg, dir, dir, nil)
+	sa := NewSessionAnalyzer(k)
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		sa.CollectProjectConventions()
+	}
+}
+
+func BenchmarkBudgetRecord(b *testing.B) {
+	dir := b.TempDir()
+	budget := NewBudget(dir, defaultKnightConfig())
+	budget.EnsureDir()
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = budget.Record("bench-task", 100, 200)
 	}
 }

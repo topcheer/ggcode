@@ -10,6 +10,23 @@ import (
 	"github.com/topcheer/ggcode/internal/subagent"
 )
 
+// #5700 idle wake: N children finishing while the parent is idle produce
+// exactly ONE digest turn, not one turn per report.
+
+// #5700 mid-turn delivery: while the parent is mid-run the done msg must
+// not submit anything; the report stays queued for the in-run completion
+// feed (consume-once drain).
+
+// #5700 finished-parent silence: reports already pending when the previous
+// run ended must not self-wake the idle parent; they stay queued for the
+// next run's in-run delivery.
+
+// #5700 cancel-silence at the surface: while CancelAll is in flight the
+// done msg must never start a new run.
+
+// #5700 teammate wake keeps its legacy direct-hint shape (swarm has its
+// own event bus, outside the subagent idle-report queue).
+
 func new5700ModelWithManager(t *testing.T) (Model, *subagent.Manager) {
 	t.Helper()
 	m := newTestModel()
@@ -43,35 +60,6 @@ func TestIssue5700IdleWakeCoalescesConcurrentReports(t *testing.T) {
 	}
 	if pending, _ := mgr.IdleReportStats(); pending != 0 {
 		t.Fatalf("wake drain must empty the queue, pending=%d", pending)
-	}
-}
-
-// #5700 mid-turn delivery: while the parent is mid-run the done msg must
-// not submit anything; the report stays queued for the in-run completion
-// feed (consume-once drain).
-func TestIssue5700BusyParentDefersToInRunDelivery(t *testing.T) {
-	m, mgr := new5700ModelWithManager(t)
-	m.setLoading(true)
-	id := mgr.Spawn("alpha", "task", "task", nil, context.Background())
-	mgr.Complete(id, "result", nil)
-
-	m2, _ := m.handleSubAgentDoneMsg(subAgentDoneMsg{AgentID: id, AgentName: "alpha", Kind: "subagent"})
-
-	if m2.lastUserSubmission != "" {
-		t.Fatalf("busy parent must not be woken, submitted %q", m2.lastUserSubmission)
-	}
-	pending, _ := mgr.IdleReportStats()
-	if pending != 1 {
-		t.Fatalf("report must stay queued for in-run delivery, pending=%d", pending)
-	}
-
-	feed := subagentCompletionFeed(mgr)
-	completions := feed()
-	if len(completions) != 1 || completions[0].ID != id || completions[0].Summary != "result" {
-		t.Fatalf("in-run feed must drain the queued report once, got %+v", completions)
-	}
-	if again := feed(); len(again) != 0 {
-		t.Fatalf("feed drain must be consume-once, got %d", len(again))
 	}
 }
 
@@ -117,5 +105,34 @@ func TestIssue5700TeammateWakeKeepsDirectHint(t *testing.T) {
 
 	if !strings.Contains(m2.lastUserSubmission, "worker") {
 		t.Fatalf("teammate done must keep the direct agentHint wake, got %q", m2.lastUserSubmission)
+	}
+}
+
+// #5700 mid-turn delivery: while the parent is mid-run the done msg must
+// not submit anything; the report stays queued for the in-run completion
+// feed (consume-once drain).
+func TestIssue5700BusyParentDefersToInRunDelivery(t *testing.T) {
+	m, mgr := new5700ModelWithManager(t)
+	m.setLoading(true)
+	id := mgr.Spawn("alpha", "task", "task", nil, context.Background())
+	mgr.Complete(id, "result", nil)
+
+	m2, _ := m.handleSubAgentDoneMsg(subAgentDoneMsg{AgentID: id, AgentName: "alpha", Kind: "subagent"})
+
+	if m2.lastUserSubmission != "" {
+		t.Fatalf("busy parent must not be woken, submitted %q", m2.lastUserSubmission)
+	}
+	pending, _ := mgr.IdleReportStats()
+	if pending != 1 {
+		t.Fatalf("report must stay queued for in-run delivery, pending=%d", pending)
+	}
+
+	feed := subagentCompletionFeed(mgr)
+	completions := feed()
+	if len(completions) != 1 || completions[0].ID != id || completions[0].Summary != "result" {
+		t.Fatalf("in-run feed must drain the queued report once, got %+v", completions)
+	}
+	if again := feed(); len(again) != 0 {
+		t.Fatalf("feed drain must be consume-once, got %d", len(again))
 	}
 }

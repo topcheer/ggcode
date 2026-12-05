@@ -119,19 +119,3 @@ func PresetByID(id string) *PlatformPreset {
 	}
 	return nil
 }
-
-func PresetNames() []string {
-	names := make([]string, len(Presets))
-	for i, p := range Presets {
-		names[i] = p.Name
-	}
-	return names
-}
-
-func PresetsByRegion() map[string][]PlatformPreset {
-	m := make(map[string][]PlatformPreset)
-	for _, p := range Presets {
-		m[p.Region] = append(m[p.Region], p)
-	}
-	return m
-}

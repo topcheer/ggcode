@@ -160,35 +160,6 @@ func TestCoveragePkgInScope(t *testing.T) {
 	}
 }
 
-func TestCoverageExtractVerifyScope(t *testing.T) {
-	cases := []struct {
-		cmd, scope string
-	}{
-		{"go test ./...", "ALL"},
-		{"go test ./internal/agent/", "internal/agent"},
-		{"go build ./internal/config", "internal/config"},
-		{"go test", "."},
-
-		{"npm test", ""},
-		{"make test", ""},
-		{"make verify-ci", ""},
-		{"pytest", ""},
-		{"cargo test", ""},
-		{"pytest tests/unit/test_x.py", ""},
-		{"ls -la", ""},
-
-		{"go vet ./internal/...", "internal"},
-		{"go test github.com/topcheer/ggcode/internal/agent", ""},
-		{"git commit -m 'make test pass'", ""},
-	}
-	for _, c := range cases {
-		got := coverageExtractVerifyScope(c.cmd)
-		if got != c.scope {
-			t.Errorf("coverageExtractVerifyScope(%q) = %q, want %q", c.cmd, got, c.scope)
-		}
-	}
-}
-
 func TestCoverageReset(t *testing.T) {
 	s := newEditCoverageState()
 	s.recordToolCall("edit_file", jsonStr(t, map[string]string{"file_path": "/workspace/internal/agent/foo.go"}))
@@ -252,11 +223,5 @@ func TestCoverageBareDotSlashIsCwdNotAll(t *testing.T) {
 	}
 	if !strings.Contains(warn, "internal/config") && !strings.Contains(warn, "internal/agent") {
 		t.Fatalf("warning should name the unverified package, got: %s", warn)
-	}
-}
-
-func TestCoverageExtractBareDotSlashScope(t *testing.T) {
-	if got := coverageExtractVerifyScope("go test ./"); got != "." {
-		t.Fatalf("coverageExtractVerifyScope(`go test ./`) = %q, want \".\"", got)
 	}
 }

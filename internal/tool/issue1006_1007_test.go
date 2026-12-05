@@ -8,21 +8,6 @@ import (
 	"testing"
 )
 
-func TestIssue1006ParseGitBlameTrailingEmptyLine(t *testing.T) {
-
-	out := "a1b2c3d 1 1\nauthor Alice\nauthor-mail <a@x.com>\nauthor-time 1700000000\nauthor-tz +0800\nsummary init\n\tline one\n\n"
-	if m := parseGitBlame([]byte(out)); len(m) == 0 || m[1].author == "" {
-		t.Errorf("expected blame for line 1 with author, got %v", m)
-	}
-
-	if m := parseGitBlame([]byte("")); len(m) != 0 {
-		t.Errorf("empty input must yield no entries, got %v", m)
-	}
-	if m := parseGitBlame([]byte("\n")); len(m) != 0 {
-		t.Errorf("newline-only input must yield no entries, got %v", m)
-	}
-}
-
 func TestIssue1007PythonInitPyRealNewline(t *testing.T) {
 	dir := t.TempDir()
 	tool := ScaffoldProject{WorkingDir: dir}
@@ -44,5 +29,20 @@ func TestIssue1007PythonInitPyRealNewline(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, "package.\"\"\"\n") {
 		t.Errorf("__init__.py must end with docstring + real newline, got %q", got)
+	}
+}
+
+func TestIssue1006ParseGitBlameTrailingEmptyLine(t *testing.T) {
+
+	out := "a1b2c3d 1 1\nauthor Alice\nauthor-mail <a@x.com>\nauthor-time 1700000000\nauthor-tz +0800\nsummary init\n\tline one\n\n"
+	if m := parseGitBlame([]byte(out)); len(m) == 0 || m[1].author == "" {
+		t.Errorf("expected blame for line 1 with author, got %v", m)
+	}
+
+	if m := parseGitBlame([]byte("")); len(m) != 0 {
+		t.Errorf("empty input must yield no entries, got %v", m)
+	}
+	if m := parseGitBlame([]byte("\n")); len(m) != 0 {
+		t.Errorf("newline-only input must yield no entries, got %v", m)
 	}
 }

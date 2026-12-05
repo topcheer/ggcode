@@ -98,37 +98,6 @@ func TestExecuteRegistrySlashCommand_HandlerError(t *testing.T) {
 	}
 }
 
-func TestIMSlashRegistry_Integrity(t *testing.T) {
-	seen := map[string]bool{}
-	for _, c := range IMSlashRegistry() {
-		if c.Name == "" {
-			t.Fatal("registry entry with empty name")
-		}
-		if seen[c.Name] {
-			t.Fatalf("duplicate registry name: %s", c.Name)
-		}
-		seen[c.Name] = true
-		if c.Interactive && c.Handler != nil {
-			t.Fatalf("%s: interactive entries must not carry handlers", c.Name)
-		}
-		if !c.Interactive && c.Handler == nil {
-			t.Fatalf("%s: one-shot entry missing handler", c.Name)
-		}
-		if c.Help == "" {
-			t.Fatalf("%s: missing help text", c.Name)
-		}
-
-		if _, ok := LookupIMSlashCommand(c.Name); !ok {
-			t.Fatalf("lookup cannot find %s", c.Name)
-		}
-
-		help := strings.Join(IMSlashHelpLines(), "\n")
-		if !c.Interactive && !strings.Contains(help, "/"+c.Name+" ") {
-			t.Fatalf("help lines missing one-shot command %s", c.Name)
-		}
-	}
-}
-
 func TestIMSlashHelpLines_TUISummary(t *testing.T) {
 	help := strings.Join(IMSlashHelpLines(), "\n")
 	if !strings.Contains(help, "TUI-only") {

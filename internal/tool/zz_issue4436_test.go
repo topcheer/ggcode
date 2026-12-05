@@ -5,6 +5,19 @@ import (
 	"testing"
 )
 
+func TestIssue4436RenameOldNameNotPhantom(t *testing.T) {
+	diff := "diff --git a/handler.go b/api.go\nsimilarity index 95%\nrename from handler.go\nrename to api.go\n"
+	warn := AnalyzeMessageDiffConsistency("rename handler.go to api.go", diff)
+	if strings.Contains(warn, "phantom") || strings.Contains(strings.ToLower(warn), "handler.go") {
+		t.Fatalf("old rename name flagged as phantom:\n%s", warn)
+	}
+
+	warn2 := AnalyzeMessageDiffConsistency("rename handler.go to api.go, also touches unrelated.go", diff)
+	if !strings.Contains(warn2, "unrelated.go") {
+		t.Fatalf("unrelated file not flagged:\n%s", warn2)
+	}
+}
+
 func TestIssue4436DiffGitHeaderQuotedPaths(t *testing.T) {
 	cases := []struct {
 		line string
@@ -39,19 +52,6 @@ func TestIssue4436QuotedPathAttribution(t *testing.T) {
 	}
 	if issues[0].File != "my file.go" {
 		t.Fatalf("issue attributed to %q, want %q (quote debris not stripped)", issues[0].File, "my file.go")
-	}
-}
-
-func TestIssue4436RenameOldNameNotPhantom(t *testing.T) {
-	diff := "diff --git a/handler.go b/api.go\nsimilarity index 95%\nrename from handler.go\nrename to api.go\n"
-	warn := AnalyzeMessageDiffConsistency("rename handler.go to api.go", diff)
-	if strings.Contains(warn, "phantom") || strings.Contains(strings.ToLower(warn), "handler.go") {
-		t.Fatalf("old rename name flagged as phantom:\n%s", warn)
-	}
-
-	warn2 := AnalyzeMessageDiffConsistency("rename handler.go to api.go, also touches unrelated.go", diff)
-	if !strings.Contains(warn2, "unrelated.go") {
-		t.Fatalf("unrelated file not flagged:\n%s", warn2)
 	}
 }
 

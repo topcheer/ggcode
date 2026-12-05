@@ -5,6 +5,42 @@ import (
 	"testing"
 )
 
+func TestIssue4479_MergePrefersMemOnCollision(t *testing.T) {
+	_, dir := newKGTool(t)
+	a := &KnowledgeGraphTool{WorkingDir: dir}
+	sa, _ := a.load()
+	sa.Nodes["shared"] = &kgNode{Title: "disk version", Type: "note"}
+	if err := a.save(sa); err != nil {
+		t.Fatal(err)
+	}
+
+	b := &KnowledgeGraphTool{WorkingDir: dir}
+	sb, _ := b.load()
+	sb.Nodes["shared"] = &kgNode{Title: "mem version", Type: "note"}
+	sb.Nodes["disk-only"] = &kgNode{Title: "kept", Type: "note"}
+	if err := b.save(sb); err != nil {
+		t.Fatal(err)
+	}
+
+	c := &KnowledgeGraphTool{WorkingDir: dir}
+	sc, _ := c.load()
+	if sc.Nodes["shared"].Title != "mem version" {
+		t.Fatalf("saving seat's same-id write must win, got %q", sc.Nodes["shared"].Title)
+	}
+	if _, ok := sc.Nodes["disk-only"]; !ok {
+		t.Fatalf("disk-only node must survive merge: %v", sc.Nodes)
+	}
+}
+
+func TestIssue4479_MergedStoreRoundTrips(t *testing.T) {
+	disk := &kgStore{Nodes: nil, Edges: nil}
+	mem := &kgStore{Nodes: map[string]*kgNode{"x": {Title: "x"}}, Edges: []kgEdge{}}
+	out := mergeKGStores(disk, mem)
+	if _, err := json.Marshal(out); err != nil {
+		t.Fatalf("merged store not serializable: %v", err)
+	}
+}
+
 func TestIssue4479_CrossInstanceLostUpdateMerged(t *testing.T) {
 	a, dir := newKGTool(t)
 	b := &KnowledgeGraphTool{WorkingDir: dir}
@@ -42,41 +78,5 @@ func TestIssue4479_CrossInstanceLostUpdateMerged(t *testing.T) {
 	}
 	if len(sc.Edges) != 1 || sc.Edges[0].From != "node-b" {
 		t.Fatalf("seat B's edge lost or mangled: %+v", sc.Edges)
-	}
-}
-
-func TestIssue4479_MergePrefersMemOnCollision(t *testing.T) {
-	_, dir := newKGTool(t)
-	a := &KnowledgeGraphTool{WorkingDir: dir}
-	sa, _ := a.load()
-	sa.Nodes["shared"] = &kgNode{Title: "disk version", Type: "note"}
-	if err := a.save(sa); err != nil {
-		t.Fatal(err)
-	}
-
-	b := &KnowledgeGraphTool{WorkingDir: dir}
-	sb, _ := b.load()
-	sb.Nodes["shared"] = &kgNode{Title: "mem version", Type: "note"}
-	sb.Nodes["disk-only"] = &kgNode{Title: "kept", Type: "note"}
-	if err := b.save(sb); err != nil {
-		t.Fatal(err)
-	}
-
-	c := &KnowledgeGraphTool{WorkingDir: dir}
-	sc, _ := c.load()
-	if sc.Nodes["shared"].Title != "mem version" {
-		t.Fatalf("saving seat's same-id write must win, got %q", sc.Nodes["shared"].Title)
-	}
-	if _, ok := sc.Nodes["disk-only"]; !ok {
-		t.Fatalf("disk-only node must survive merge: %v", sc.Nodes)
-	}
-}
-
-func TestIssue4479_MergedStoreRoundTrips(t *testing.T) {
-	disk := &kgStore{Nodes: nil, Edges: nil}
-	mem := &kgStore{Nodes: map[string]*kgNode{"x": {Title: "x"}}, Edges: []kgEdge{}}
-	out := mergeKGStores(disk, mem)
-	if _, err := json.Marshal(out); err != nil {
-		t.Fatalf("merged store not serializable: %v", err)
 	}
 }

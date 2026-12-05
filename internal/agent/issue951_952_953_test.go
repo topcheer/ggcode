@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -140,68 +138,4 @@ func TestSyncVerifyAndGateReturnContract(t *testing.T) {
 	if passed {
 		t.Fatal("expected passed=false when verification cannot run (not a pass)")
 	}
-}
-
-func runFutileCycleScenario(t *testing.T, editPath, oldText, newText string) *Agent {
-	t.Helper()
-
-	dir := t.TempDir()
-	if err := os.MkdirAll(dir+"/src", 0o755); err != nil {
-		t.Fatalf("mkdir src: %v", err)
-	}
-	for _, p := range []string{"a.go", "b.go", "c.go", "d.go"} {
-		if err := os.WriteFile(dir+"/src/"+p, []byte("package src\n\nconst X = 1\n"), 0o644); err != nil {
-			t.Fatalf("write %s: %v", p, err)
-		}
-	}
-
-	registry := tool.NewRegistry()
-
-	if err := registry.Register(mockTool{
-		name:   "read_file",
-		result: tool.Result{Content: "package main\n\nfunc main() {}"},
-	}); err != nil {
-		t.Fatalf("register read_file: %v", err)
-	}
-
-	if err := registry.Register(mockTool{name: "edit_file"}); err != nil {
-		t.Fatalf("register edit_file: %v", err)
-	}
-
-	reads := func(prefix string) []provider.ContentBlock {
-		var blocks []provider.ContentBlock
-		for _, p := range []string{"src/a.go", "src/b.go", "src/c.go", "src/d.go"} {
-			blocks = append(blocks, provider.ToolUseBlock(prefix+p, "read_file",
-				[]byte(`{"path":"`+p+`"}`)))
-		}
-		return blocks
-	}
-	editJSON := `{"file_path":"` + filepath.Join(dir, editPath) +
-		`","old_text":"` + oldText + `","new_text":"` + newText + `"}`
-	edit := provider.ToolUseBlock("edit_1", "edit_file", []byte(editJSON))
-
-	mp := &mockProvider{
-		chatResponses: []*provider.ChatResponse{
-			{Message: provider.Message{Role: "assistant", Content: reads("r1-")}},
-			{Message: provider.Message{Role: "assistant", Content: []provider.ContentBlock{edit}}},
-			{Message: provider.Message{Role: "assistant", Content: reads("r2-")}},
-			{Message: provider.Message{Role: "assistant", Content: []provider.ContentBlock{provider.TextBlock("done")}}},
-		},
-	}
-
-	a := NewAgent(mp, registry, dir, 10)
-	var events []provider.StreamEvent
-	if err := a.RunStream(context.Background(), "fix it", func(ev provider.StreamEvent) {
-		events = append(events, ev)
-	}); err != nil {
-		t.Fatalf("RunStream failed: %v", err)
-	}
-	t.Cleanup(func() {
-		if t.Failed() {
-			for _, ev := range events {
-				t.Logf("event: type=%d tool=%q text=%q result=%q", int(ev.Type), ev.Tool.Name, ev.Text, ev.Result)
-			}
-		}
-	})
-	return a
 }

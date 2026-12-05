@@ -246,6 +246,7 @@ func maxNestingDepth(body *ast.BlockStmt, current int) int {
 func nestingDepthOfStmt(stmt ast.Stmt, current int) int {
 	switch s := stmt.(type) {
 	case *ast.IfStmt:
+
 		// Two-way max: the deepest of the then-branch and the else-branch
 		// (else-if chains recurse naturally through this case). The previous
 		// early-return shape made the else traversal unreachable dead code
@@ -439,8 +440,6 @@ func AnalyzeSource(filename string, src []byte, opts Options) (*Report, error) {
 	}
 	return buildReport(filename, funcs, fileSummaries, 1, opts), nil
 }
-
-func IsGenerated(path string) bool { return isGenerated(path) }
 
 func isGenerated(path string) bool {
 	base := filepath.Base(path)

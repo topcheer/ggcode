@@ -22,10 +22,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/topcheer/ggcode/internal/auth"
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/auth"
 )
 
 func newTestRequest(method, url string, body io.Reader) *http.Request {
@@ -683,38 +684,6 @@ func TestMCPBridgeGetTaskValidation(t *testing.T) {
 	}
 }
 
-func TestDecodeSSE(t *testing.T) {
-	ch := make(chan JSONRPCResponse, 10)
-	input := "data: {\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"id\":\"task-1\",\"status\":{\"state\":\"working\"}}}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"id\":\"task-1\",\"status\":{\"state\":\"completed\"}}}\n\n"
-	go decodeSSE(newStringReader(input), ch)
-
-	resp1 := <-ch
-	if resp1.JSONRPC != "2.0" {
-		t.Errorf("unexpected jsonrpc: %s", resp1.JSONRPC)
-	}
-
-	resp2 := <-ch
-	resultMap, ok := resp2.Result.(map[string]interface{})
-	if !ok {
-		t.Fatal("expected map result")
-	}
-	statusMap := resultMap["status"].(map[string]interface{})
-	if statusMap["state"] != "completed" {
-		t.Errorf("expected completed, got %v", statusMap["state"])
-	}
-}
-
-func TestDecodeSSESkipNonDataLines(t *testing.T) {
-	ch := make(chan JSONRPCResponse, 10)
-	input := "event: status\nid: 1\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{}}\n\ncomment line\n\n"
-	go decodeSSE(newStringReader(input), ch)
-
-	resp := <-ch
-	if resp.JSONRPC != "2.0" {
-		t.Errorf("unexpected jsonrpc: %s", resp.JSONRPC)
-	}
-}
-
 func TestGenerateInstanceID(t *testing.T) {
 	ids := make(map[string]bool)
 	for i := 0; i < 100; i++ {
@@ -1229,36 +1198,6 @@ func TestClientDisconnectCancelsWait(t *testing.T) {
 	_, err := client.SendMessage(ctx, SkillFullTask, "test")
 	if err == nil {
 		t.Log("task completed before cancel (acceptable)")
-	}
-}
-
-func TestSSEMultiLineData(t *testing.T) {
-	input := "data: {\"jsonrpc\":\"2.0\"\ndata: ,\"result\":{\"status\":\"ok\"}}\n\n"
-	ch := make(chan JSONRPCResponse, 1)
-	decodeSSE(strings.NewReader(input), ch)
-
-	select {
-	case resp := <-ch:
-		if resp.Result == nil {
-			t.Error("expected result in SSE response")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("timeout waiting for SSE event")
-	}
-}
-
-func TestSSECommentLines(t *testing.T) {
-	input := ": this is a comment\ndata: {\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
-	ch := make(chan JSONRPCResponse, 1)
-	decodeSSE(strings.NewReader(input), ch)
-
-	select {
-	case resp := <-ch:
-		if resp.ID == nil {
-			t.Error("expected id in SSE response")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("timeout waiting for SSE event")
 	}
 }
 
@@ -2041,70 +1980,6 @@ func TestOAuthFlowsSerialization(t *testing.T) {
 	}
 }
 
-func TestServerAuthenticateNoAuth(t *testing.T) {
-	handler := NewTaskHandler(".", nil, nil)
-	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "test-key"}, handler)
-	req, _ := http.NewRequest("POST", "/", nil)
-	req.RemoteAddr = "127.0.0.1:12345"
-	if srv.authenticate(req) {
-		t.Error("expected no-auth to deny even localhost")
-	}
-
-	req2, _ := http.NewRequest("POST", "/", nil)
-	req2.RemoteAddr = "10.0.0.1:12345"
-	if srv.authenticate(req2) {
-		t.Error("expected no-auth to deny remote")
-	}
-}
-
-func TestServerAuthenticateAPIKey(t *testing.T) {
-	handler := NewTaskHandler(".", nil, nil)
-	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "secret123"}, handler)
-
-	req, _ := http.NewRequest("POST", "/", nil)
-	if srv.authenticate(req) {
-		t.Error("expected rejection without API key")
-	}
-
-	req.Header.Set("X-API-Key", "wrong")
-	if srv.authenticate(req) {
-		t.Error("expected rejection with wrong key")
-	}
-
-	req.Header.Set("X-API-Key", "secret123")
-	if !srv.authenticate(req) {
-		t.Error("expected allow with correct key")
-	}
-}
-
-func TestServerAuthenticateBearerToken(t *testing.T) {
-	handler := NewTaskHandler(".", nil, nil)
-	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "fallback-key"}, handler)
-	req, _ := http.NewRequest("POST", "/", nil)
-	req.Header.Set("Authorization", "Bearer some-token")
-	if srv.authenticate(req) {
-		t.Error("expected rejection when no token validator configured")
-	}
-}
-
-func TestServerAuthenticateMTLS(t *testing.T) {
-	handler := NewTaskHandler(".", nil, nil)
-	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "test-key"}, handler)
-	srv.SetMTLSEnabled(true)
-
-	req, _ := http.NewRequest("POST", "/", nil)
-	if srv.authenticate(req) {
-		t.Error("expected rejection without TLS client cert")
-	}
-
-	req.TLS = &tls.ConnectionState{
-		PeerCertificates: []*x509.Certificate{{}},
-	}
-	if !srv.authenticate(req) {
-		t.Error("expected allow with peer cert")
-	}
-}
-
 func TestA2AAuthConfigYAML(t *testing.T) {
 	yaml := `
 a2a:
@@ -2159,24 +2034,6 @@ func TestClientNegotiateAuthAPIKey(t *testing.T) {
 	}
 }
 
-func TestClientNegotiateAuthBearerToken(t *testing.T) {
-	client := NewClient("http://example.com", "", WithBearerToken("test-token"))
-	client.card.Store(&AgentCard{
-		SecuritySchemes: map[string]Security{
-			"oauth2": {Type: "oauth2"},
-		},
-		Security: []map[string][]string{
-			{"oauth2": {}},
-		},
-	})
-	if err := client.NegotiateAuth(); err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if client.AuthMethod() != "bearer" {
-		t.Errorf("expected bearer, got %q", client.AuthMethod())
-	}
-}
-
 func TestClientNegotiateAuthNoMatchingCredential(t *testing.T) {
 	client := NewClient("http://example.com", "")
 	client.card.Store(&AgentCard{
@@ -2220,16 +2077,6 @@ func TestClientSetAPIKey(t *testing.T) {
 	client.SetAPIKey("new-key")
 	if client.AuthMethod() != "apiKey" {
 		t.Errorf("expected apiKey, got %q", client.AuthMethod())
-	}
-}
-
-func TestClientWithMTLS(t *testing.T) {
-	tlsConfig := &tls.Config{
-		Certificates: []tls.Certificate{},
-	}
-	client := NewClient("https://example.com", "", WithMTLS(tlsConfig))
-	if client.AuthMethod() != "mtls" {
-		t.Errorf("expected mtls, got %q", client.AuthMethod())
 	}
 }
 
@@ -2349,24 +2196,6 @@ func TestServerMultiAuth(t *testing.T) {
 	}
 }
 
-func TestClientNegotiateAuthOIDCScheme(t *testing.T) {
-	client := NewClient("http://example.com", "", WithBearerToken("oidc-token"))
-	client.card.Store(&AgentCard{
-		SecuritySchemes: map[string]Security{
-			"oidc": {Type: "openIdConnect"},
-		},
-		Security: []map[string][]string{
-			{"oidc": {}},
-		},
-	})
-	if err := client.NegotiateAuth(); err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if client.AuthMethod() != "bearer" {
-		t.Errorf("expected bearer for OIDC, got %q", client.AuthMethod())
-	}
-}
-
 func TestClientNegotiateAuthMultiScheme(t *testing.T) {
 	client := NewClient("http://example.com", "my-key")
 	client.card.Store(&AgentCard{
@@ -2387,26 +2216,6 @@ func TestClientNegotiateAuthMultiScheme(t *testing.T) {
 	}
 }
 
-func TestClientNegotiateAuthMultiSchemeFallback(t *testing.T) {
-	client := NewClient("http://example.com", "", WithBearerToken("token"))
-	client.card.Store(&AgentCard{
-		SecuritySchemes: map[string]Security{
-			"apiKeyScheme": {Type: "apiKey"},
-			"oauth2":       {Type: "oauth2"},
-		},
-		Security: []map[string][]string{
-			{"apiKeyScheme": {}},
-			{"oauth2": {}},
-		},
-	})
-	if err := client.NegotiateAuth(); err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if client.AuthMethod() != "bearer" {
-		t.Errorf("expected bearer (fallback), got %q", client.AuthMethod())
-	}
-}
-
 func TestSendMessageE2E(t *testing.T) {
 	handler := NewTaskHandler(".", nil, nil)
 	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "test-key"}, handler)
@@ -2424,24 +2233,6 @@ func TestSendMessageE2E(t *testing.T) {
 	if task == nil || task.ID == "" {
 		t.Error("expected task with ID")
 	}
-}
-
-func TestBearerTokenSentToServer(t *testing.T) {
-	handler := NewTaskHandler(".", nil, nil)
-	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "ignore-this"}, handler)
-	tv, _ := auth.NewTokenValidator("test", "https://example.com")
-	srv.SetTokenValidator(tv)
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Stop()
-
-	client := NewClient("http://127.0.0.1:"+fmt.Sprintf("%d", srv.Port()), "",
-		WithBearerToken("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.sig"))
-
-	task, err := client.SendMessage(context.Background(), SkillFileSearch, "test")
-	_ = task
-	_ = err
 }
 
 func TestSSEStreamE2E(t *testing.T) {
@@ -2679,42 +2470,6 @@ func (m *mockTokenProvider) GetToken(ctx context.Context) (string, string, time.
 	return m.token, m.refresh, m.expiry, m.err
 }
 
-func TestClientAutoTokenAcquisition(t *testing.T) {
-	handler := NewTaskHandler(".", nil, nil)
-	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "test-key"}, handler)
-	tv, _ := auth.NewTokenValidator("test-client", "https://example.com")
-	srv.SetTokenValidator(tv)
-	srv.Start()
-	defer srv.Stop()
-
-	provider := &mockTokenProvider{
-		token:   "auto-acquired-token",
-		expiry:  time.Now().Add(time.Hour),
-		refresh: "refresh-123",
-	}
-
-	client := NewClient(srv.Endpoint(), "", WithTokenProvider(provider))
-	_, err := client.Discover(context.Background())
-	if err != nil {
-		t.Fatalf("discover: %v", err)
-	}
-
-	err = client.NegotiateAuth()
-	if err != nil {
-		t.Fatalf("negotiate: %v", err)
-	}
-
-	if !provider.called {
-		t.Error("token provider should have been called")
-	}
-	if client.authMethod != "bearer" {
-		t.Errorf("expected bearer, got %s", client.authMethod)
-	}
-	if client.bearerToken != "auto-acquired-token" {
-		t.Errorf("expected auto-acquired-token, got %s", client.bearerToken)
-	}
-}
-
 func TestClientNoTokenProviderFailsBearer(t *testing.T) {
 	handler := NewTaskHandler(".", nil, nil)
 	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "test-key"}, handler)
@@ -2735,98 +2490,66 @@ func TestClientNoTokenProviderFailsBearer(t *testing.T) {
 	}
 }
 
-func TestClientExistingTokenSkipsProvider(t *testing.T) {
+func TestServerAuthenticateNoAuth(t *testing.T) {
 	handler := NewTaskHandler(".", nil, nil)
 	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "test-key"}, handler)
-	tv, _ := auth.NewTokenValidator("test-client", "https://example.com")
-	srv.SetTokenValidator(tv)
-	srv.Start()
-	defer srv.Stop()
-
-	provider := &mockTokenProvider{}
-	client := NewClient(srv.Endpoint(), "",
-		WithBearerToken("pre-existing-token"),
-		WithTokenProvider(provider),
-	)
-	_, err := client.Discover(context.Background())
-	if err != nil {
-		t.Fatalf("discover: %v", err)
+	req, _ := http.NewRequest("POST", "/", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	if srv.authenticate(req) {
+		t.Error("expected no-auth to deny even localhost")
 	}
 
-	err = client.NegotiateAuth()
-	if err != nil {
-		t.Fatalf("negotiate: %v", err)
-	}
-
-	if provider.called {
-		t.Error("provider should NOT be called when existing token is present")
+	req2, _ := http.NewRequest("POST", "/", nil)
+	req2.RemoteAddr = "10.0.0.1:12345"
+	if srv.authenticate(req2) {
+		t.Error("expected no-auth to deny remote")
 	}
 }
 
-func TestClientTokenProviderError(t *testing.T) {
+func TestServerAuthenticateAPIKey(t *testing.T) {
 	handler := NewTaskHandler(".", nil, nil)
-	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "test-key"}, handler)
-	tv, _ := auth.NewTokenValidator("test-client", "https://example.com")
-	srv.SetTokenValidator(tv)
-	srv.Start()
-	defer srv.Stop()
+	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "secret123"}, handler)
 
-	provider := &mockTokenProvider{err: fmt.Errorf("user cancelled")}
-	client := NewClient(srv.Endpoint(), "", WithTokenProvider(provider))
-	_, err := client.Discover(context.Background())
-	if err != nil {
-		t.Fatalf("discover: %v", err)
+	req, _ := http.NewRequest("POST", "/", nil)
+	if srv.authenticate(req) {
+		t.Error("expected rejection without API key")
 	}
 
-	err = client.NegotiateAuth()
-	if err == nil {
-		t.Fatal("expected error when provider fails")
+	req.Header.Set("X-API-Key", "wrong")
+	if srv.authenticate(req) {
+		t.Error("expected rejection with wrong key")
+	}
+
+	req.Header.Set("X-API-Key", "secret123")
+	if !srv.authenticate(req) {
+		t.Error("expected allow with correct key")
 	}
 }
 
-func TestClientServerMultiAuthDifferentClients(t *testing.T) {
+func TestServerAuthenticateBearerToken(t *testing.T) {
 	handler := NewTaskHandler(".", nil, nil)
-	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "shared-key"}, handler)
-	tv, _ := auth.NewTokenValidator("test-client", "https://example.com")
-	srv.SetTokenValidator(tv)
-	srv.Start()
-	defer srv.Stop()
+	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "fallback-key"}, handler)
+	req, _ := http.NewRequest("POST", "/", nil)
+	req.Header.Set("Authorization", "Bearer some-token")
+	if srv.authenticate(req) {
+		t.Error("expected rejection when no token validator configured")
+	}
+}
 
-	clientA := NewClient(srv.Endpoint(), "shared-key")
-	card, err := clientA.Discover(context.Background())
-	if err != nil {
-		t.Fatalf("clientA discover: %v", err)
-	}
-	if err := clientA.NegotiateAuth(); err != nil {
-		t.Fatalf("clientA negotiate: %v", err)
-	}
-	if clientA.authMethod != "apiKey" {
-		t.Errorf("clientA expected apiKey, got %s", clientA.authMethod)
-	}
+func TestServerAuthenticateMTLS(t *testing.T) {
+	handler := NewTaskHandler(".", nil, nil)
+	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "test-key"}, handler)
+	srv.SetMTLSEnabled(true)
 
-	provider := &mockTokenProvider{
-		token:  "bearer-token-for-B",
-		expiry: time.Now().Add(time.Hour),
-	}
-	clientB := NewClient(srv.Endpoint(), "", WithTokenProvider(provider))
-	_, err = clientB.Discover(context.Background())
-	if err != nil {
-		t.Fatalf("clientB discover: %v", err)
-	}
-	if err := clientB.NegotiateAuth(); err != nil {
-		t.Fatalf("clientB negotiate: %v", err)
-	}
-	if clientB.authMethod != "bearer" {
-		t.Errorf("clientB expected bearer, got %s", clientB.authMethod)
+	req, _ := http.NewRequest("POST", "/", nil)
+	if srv.authenticate(req) {
+		t.Error("expected rejection without TLS client cert")
 	}
 
-	if len(card.SecuritySchemes) != 2 {
-		t.Errorf("expected 2 schemes, got %d: %v", len(card.SecuritySchemes), card.SecuritySchemes)
+	req.TLS = &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{{}},
 	}
-	if _, ok := card.SecuritySchemes["apiKey"]; !ok {
-		t.Error("missing apiKey scheme")
-	}
-	if _, ok := card.SecuritySchemes["bearer"]; !ok {
-		t.Error("missing bearer scheme")
+	if !srv.authenticate(req) {
+		t.Error("expected allow with peer cert")
 	}
 }

@@ -42,29 +42,6 @@ func TestLookupVendorModels(t *testing.T) {
 	}
 }
 
-func TestLookupVendorDefaultModel(t *testing.T) {
-
-	model := lookupVendorDefaultModel("openai")
-	if model == "" {
-		t.Error("expected non-empty default model for openai")
-	}
-
-	model = lookupVendorDefaultModel("anthropic")
-	if model == "" {
-		t.Error("expected non-empty default model for anthropic")
-	}
-
-	model = lookupVendorDefaultModel("xiaomi-mimo")
-	if model != "MiMo-V2.5-Pro" {
-		t.Fatalf("expected MiMo-V2.5-Pro for xiaomi-mimo, got %q", model)
-	}
-
-	model = lookupVendorDefaultModel("nonexistent-provider-xyz")
-	if model != "" {
-		t.Errorf("expected empty string for unknown provider, got %q", model)
-	}
-}
-
 func TestPopulateDefaultModels_FillsEmptyEndpoints(t *testing.T) {
 	cfg := DefaultConfig()
 

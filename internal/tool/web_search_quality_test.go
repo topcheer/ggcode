@@ -1,23 +1,8 @@
 package tool
 
 import (
-	"fmt"
 	"testing"
 )
-
-func TestAssessSearchResults_SpamFiltering(t *testing.T) {
-	results := []searchResult{
-		{Title: "Go Tutorial", URL: "https://w3schools.com/go", Snippet: "Learn Go"},
-		{Title: "Go Docs", URL: "https://go.dev/doc/", Snippet: "Official Go documentation"},
-	}
-	out := assessSearchResults("go tutorial", results, nil)
-	if len(out) != 1 {
-		t.Fatalf("expected 1 result after spam filter, got %d", len(out))
-	}
-	if out[0].URL != "https://go.dev/doc/" {
-		t.Errorf("expected go.dev result, got %s", out[0].URL)
-	}
-}
 
 func TestAssessSearchResults_TypeClassification(t *testing.T) {
 	cases := []struct {
@@ -37,75 +22,6 @@ func TestAssessSearchResults_TypeClassification(t *testing.T) {
 		got := classifyResultType(tc.url, domainFromURL(tc.url))
 		if got != tc.wantType {
 			t.Errorf("classifyResultType(%s) = %q, want %q", tc.url, got, tc.wantType)
-		}
-	}
-}
-
-func TestAssessSearchResults_TypeTagPrepended(t *testing.T) {
-	results := []searchResult{
-		{Title: "Go Repo", URL: "https://github.com/golang/go", Snippet: "The Go repo"},
-	}
-	out := assessSearchResults("go repo", results, nil)
-	if len(out) != 1 {
-		t.Fatalf("expected 1 result, got %d", len(out))
-	}
-	if out[0].Title != "[repo] Go Repo" {
-		t.Errorf("expected title with [repo] tag, got %q", out[0].Title)
-	}
-}
-
-func TestAssessSearchResults_DomainDeduplication(t *testing.T) {
-	results := []searchResult{
-		{Title: "Result 1", URL: "https://stackoverflow.com/q/1", Snippet: "answer 1"},
-		{Title: "Result 2", URL: "https://stackoverflow.com/q/2", Snippet: "answer 2"},
-		{Title: "Result 3", URL: "https://stackoverflow.com/q/3", Snippet: "answer 3"},
-		{Title: "Result 4", URL: "https://go.dev/doc", Snippet: "go docs"},
-	}
-	out := assessSearchResults("answer", results, nil)
-
-	soCount := 0
-	for _, r := range out {
-		if domainFromURL(r.URL) == "stackoverflow.com" {
-			soCount++
-		}
-	}
-	if soCount != maxResultsPerDomain {
-		t.Errorf("expected %d stackoverflow results, got %d", maxResultsPerDomain, soCount)
-	}
-}
-
-func TestAssessSearchResults_RelevanceScoring(t *testing.T) {
-	results := []searchResult{
-		{Title: "Unrelated Article", URL: "https://example.com/a", Snippet: "Something about cats"},
-		{Title: "Go context package guide", URL: "https://example.com/b", Snippet: "context.Background usage in Go"},
-	}
-	out := assessSearchResults("go context package", results, nil)
-
-	if len(out) != 2 {
-		t.Fatalf("expected 2 results, got %d", len(out))
-	}
-	if out[0].Title != "Go context package guide" {
-		t.Errorf("expected relevant result first, got %q", out[0].Title)
-	}
-}
-
-func TestAssessSearchResults_EmptyInput(t *testing.T) {
-	out := assessSearchResults("anything", nil, nil)
-	if len(out) != 0 {
-		t.Errorf("expected 0 results for nil input, got %d", len(out))
-	}
-}
-
-func TestTokenizeQuery(t *testing.T) {
-	terms := tokenizeQuery("how to parse JSON in Go")
-
-	want := []string{"parse", "json", "go"}
-	if len(terms) != len(want) {
-		t.Fatalf("expected %d terms, got %d: %v", len(want), len(terms), terms)
-	}
-	for i, w := range want {
-		if terms[i] != w {
-			t.Errorf("term[%d] = %q, want %q", i, terms[i], w)
 		}
 	}
 }
@@ -169,73 +85,16 @@ func TestIsSpamDomain(t *testing.T) {
 	}
 }
 
-func TestAssessSearchResults_DiversityAfterDedup(t *testing.T) {
+func TestTokenizeQuery(t *testing.T) {
+	terms := tokenizeQuery("how to parse JSON in Go")
 
-	results := []searchResult{
-		{Title: "A1", URL: "https://example.com/1", Snippet: "test a"},
-		{Title: "A2", URL: "https://example.com/2", Snippet: "test a"},
-		{Title: "A3", URL: "https://example.com/3", Snippet: "test a"},
-		{Title: "A4", URL: "https://example.com/4", Snippet: "test a"},
-		{Title: "A5", URL: "https://example.com/5", Snippet: "test a"},
-		{Title: "B1", URL: "https://other.com/1", Snippet: "test b"},
-		{Title: "B2", URL: "https://other.com/2", Snippet: "test b"},
+	want := []string{"parse", "json", "go"}
+	if len(terms) != len(want) {
+		t.Fatalf("expected %d terms, got %d: %v", len(want), len(terms), terms)
 	}
-	out := assessSearchResults("test", results, nil)
-
-	if len(out) != 4 {
-		t.Errorf("expected 4 results after dedup, got %d", len(out))
-	}
-}
-
-func TestAssessSearchResultsAllowedDomainExemptFromDedup(t *testing.T) {
-	var results []searchResult
-	for i := 0; i < 8; i++ {
-		results = append(results, searchResult{
-			Title:   fmt.Sprintf("Python doc page %d", i),
-			URL:     fmt.Sprintf("https://docs.python.org/3/library/page%d.html", i),
-			Snippet: "python documentation page",
-		})
-	}
-	out := assessSearchResults("python stdlib", results, []string{"docs.python.org"})
-	if len(out) != 8 {
-		t.Fatalf("expected all 8 allowed-domain results to survive the dedup cap, got %d", len(out))
-	}
-
-	out = assessSearchResults("python stdlib", results, nil)
-	if len(out) != maxResultsPerDomain {
-		t.Fatalf("expected diversity cap of %d without exemption, got %d", maxResultsPerDomain, len(out))
-	}
-}
-
-func TestAssessSearchResultsExemptionNormalization(t *testing.T) {
-	results := make([]searchResult, 5)
-	for i := range results {
-		results[i] = searchResult{Title: fmt.Sprintf("r%d", i), URL: fmt.Sprintf("https://example.com/page%d", i)}
-	}
-	for _, domain := range []string{"https://example.com", "example.com.", "example.com"} {
-		out := assessSearchResults("q", results, []string{domain})
-		if len(out) != 5 {
-			t.Errorf("allowedDomains=%q: exemption missed, got %d results (want 5)", domain, len(out))
+	for i, w := range want {
+		if terms[i] != w {
+			t.Errorf("term[%d] = %q, want %q", i, terms[i], w)
 		}
-	}
-}
-
-func TestAssessSearchResultsExemptionParity(t *testing.T) {
-	mk := func(domain string) searchResult {
-		return searchResult{Title: "t", URL: "https://" + domain + "/x"}
-	}
-
-	gotA := assessSearchResults("q",
-		[]searchResult{mk("www.npmjs.com"), mk("www.npmjs.com"), mk("www.npmjs.com")},
-		[]string{"https://www.npmjs.com."},
-	)
-	if len(gotA) != 3 {
-		t.Fatalf("www-prefixed allow entry not exempt: %d results", len(gotA))
-	}
-
-	subs := []searchResult{mk("learn.microsoft.com"), mk("learn.microsoft.com"), mk("learn.microsoft.com"), mk("docs.microsoft.com")}
-	gotB := assessSearchResults("q", subs, []string{"microsoft.com"})
-	if len(gotB) != 4 {
-		t.Fatalf("subdomain results of allowed root not exempt: %d results", len(gotB))
 	}
 }

@@ -21,27 +21,6 @@ type fakeGatesAccess struct {
 	unsetErr    error
 }
 
-func (f *fakeGatesAccess) Describe() (string, error) { return f.describeOut, nil }
-func (f *fakeGatesAccess) Set(key, value string) error {
-	if f.setErr != nil {
-		return f.setErr
-	}
-	f.setCalls = append(f.setCalls, key+"="+value)
-	return nil
-}
-func (f *fakeGatesAccess) Unset(key, value string) error {
-	if f.unsetErr != nil {
-		return f.unsetErr
-	}
-	f.unsetCalls = append(f.unsetCalls, key+"|"+value)
-	return nil
-}
-func (f *fakeGatesAccess) Test(command string) (string, error) {
-	f.testCalls = append(f.testCalls, command)
-	return "test output", nil
-}
-func (f *fakeGatesAccess) HoldPatterns() ([]*regexp.Regexp, error) { return f.patterns, nil }
-
 // ghScript routes gh invocations to canned outputs by matching the first
 // meaningful argument tokens. This pins predicate logic without network.
 type ghScript struct {
@@ -49,6 +28,7 @@ type ghScript struct {
 	prView  string // for --json number,headRefOid,statusCheckRollup,labels,comments
 	pinView string // for --json headRefOid
 	reviews string
+
 	// reviewPages, when set, routes paged review calls (per_page=100&page=N)
 	// to the Nth entry (1-based); index 0 maps to page 1. Calls beyond the
 	// last entry return "[]" (empty page terminates the loop).
@@ -57,54 +37,53 @@ type ghScript struct {
 	repoErr     error
 }
 
-func (s *ghScript) run(_ context.Context, _ string, args ...string) (string, error) {
-	joined := strings.Join(args, " ")
-	s.calls = append(s.calls, joined)
-	switch {
-	case strings.HasPrefix(joined, "repo view"):
-		if s.repoErr != nil {
-			return "", s.repoErr
-		}
-		return s.repo, nil
-	case strings.Contains(joined, "statusCheckRollup"):
-		return s.prView, nil
-	case strings.Contains(joined, "headRefOid"):
-		return s.pinView, nil
-	case strings.HasPrefix(joined, "api repos/"):
-		if strings.Contains(joined, "page=") && len(s.reviewPages) > 0 {
-			page := 1
-			// "&page=" (not "page=") - per_page=100 also contains "page="
-			if idx := strings.Index(joined, "&page="); idx >= 0 {
-				p, err := strconv.Atoi(joined[idx+len("&page="):])
-				if err == nil {
-					page = p
-				}
-			}
-			if page >= 1 && page <= len(s.reviewPages) {
-				return s.reviewPages[page-1], nil
-			}
-			return "[]", nil
-		}
-		return s.reviews, nil
+// "&page=" (not "page=") - per_page=100 also contains "page="
+
+// describe
+
+// CRUD unavailable without access
+
+func TestMergePreflightRequiresPRNumber(t *testing.T) {
+	tool := MergePreflightTool{}
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"description":"x"}`))
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
 	}
-	return "", fmt.Errorf("unexpected gh call: %s", joined)
+	if !res.IsError {
+		t.Error("missing pr_number and action must be rejected")
+	}
 }
+
+func (f *fakeGatesAccess) Describe() (string, error) { return f.describeOut, nil }
+
+func (f *fakeGatesAccess) Set(key, value string) error {
+	if f.setErr != nil {
+		return f.setErr
+	}
+	f.setCalls = append(f.setCalls, key+"="+value)
+	return nil
+}
+
+func (f *fakeGatesAccess) Unset(key, value string) error {
+	if f.unsetErr != nil {
+		return f.unsetErr
+	}
+	f.unsetCalls = append(f.unsetCalls, key+"|"+value)
+	return nil
+}
+
+func (f *fakeGatesAccess) Test(command string) (string, error) {
+	f.testCalls = append(f.testCalls, command)
+	return "test output", nil
+}
+
+func (f *fakeGatesAccess) HoldPatterns() ([]*regexp.Regexp, error) { return f.patterns, nil }
 
 func happyPRView(head string) string {
 	return fmt.Sprintf(`{"number":5356,"headRefOid":%q,"statusCheckRollup":[`+
 		`{"__typename":"CheckRun","name":"CI","status":"COMPLETED","conclusion":"SUCCESS"},`+
 		`{"__typename":"StatusContext","context":"codecov","state":"SUCCESS"}`+
 		`],"labels":[{"name":"bug"}],"comments":[{"body":"looks good"}]}`, head)
-}
-
-func runPreflight(t *testing.T, script *ghScript, pr int) Result {
-	t.Helper()
-	tool := MergePreflightTool{GHRun: script.run}
-	res, err := tool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(`{"pr_number":%d,"description":"x"}`, pr)))
-	if err != nil {
-		t.Fatalf("Execute error: %v", err)
-	}
-	return res
 }
 
 func parseReportLine(t *testing.T, content string) preflightReport {
@@ -150,8 +129,7 @@ func TestMergePreflightAllGreen(t *testing.T) {
 }
 
 func TestMergePreflightChecksStaleHeadFails(t *testing.T) {
-	// Rollup is all-SUCCESS, but the head moved between the two reads:
-	// those checks belong to an older head -> checks_green must be false.
+
 	script := &ghScript{
 		repo:    "acme/widgets\n",
 		prView:  happyPRView("aaabbbcccddd000"),
@@ -169,28 +147,9 @@ func TestMergePreflightChecksStaleHeadFails(t *testing.T) {
 	if !strings.Contains(res.Content, "PREFLIGHT: HOLD(") {
 		t.Errorf("missing HOLD conclusion:\n%s", res.Content)
 	}
-	// Re-pin: report must carry the FRESH head for the retry.
+
 	if r.HeadSHA != "fff000111222333" {
 		t.Errorf("head must re-pin to fresh head, got %s", r.HeadSHA)
-	}
-}
-
-func TestMergePreflightChecksNotSuccess(t *testing.T) {
-	script := &ghScript{
-		repo: "acme/widgets\n",
-		prView: `{"number":1,"headRefOid":"abc","statusCheckRollup":[` +
-			`{"__typename":"CheckRun","name":"CI","status":"COMPLETED","conclusion":"FAILURE"},` +
-			`{"__typename":"CheckRun","name":"Lint","status":"IN_PROGRESS","conclusion":""}],"labels":[],"comments":[]}`,
-		pinView: `{"headRefOid":"abc"}`,
-		reviews: `[]`,
-	}
-	res := runPreflight(t, script, 1)
-	r := parseReportLine(t, res.Content)
-	if r.ChecksGreen {
-		t.Error("checks_green must be false with FAILURE/IN_PROGRESS checks")
-	}
-	if len(r.Reasons) != 2 {
-		t.Errorf("expected 2 check reasons, got %v", r.Reasons)
 	}
 }
 
@@ -211,8 +170,7 @@ func TestMergePreflightReviewPagingBeyondPage1(t *testing.T) {
 		fmt.Fprintf(&page1, `{"user":{"login":"reviewer%d"},"state":"APPROVED","submitted_at":"2026-01-01T00:00:%02dZ"}`, i, i%60)
 	}
 	page1.WriteString("]")
-	// page 2: the NEWEST review, CHANGES_REQUESTED from a reviewer whose
-	// older APPROVED sits on page 1 - latest-per-author must win
+
 	page2 := `[{"user":{"login":"reviewer0"},"state":"CHANGES_REQUESTED","submitted_at":"2026-02-01T00:00:00Z"}]`
 	script := &ghScript{
 		repo:        "acme/widgets\n",
@@ -237,7 +195,7 @@ func TestMergePreflightReviewPagingBeyondPage1(t *testing.T) {
 	if !found {
 		t.Fatalf("unresolved reason must name reviewer0's latest CHANGES_REQUESTED, got %v", r.Reasons)
 	}
-	// the paged query must actually have been issued
+
 	sawPaged := false
 	for _, c := range script.calls {
 		if strings.Contains(c, "per_page=100&page=") {
@@ -277,7 +235,7 @@ func TestMergePreflightReviewUnresolved(t *testing.T) {
 }
 
 func TestMergePreflightReviewSupersededResolves(t *testing.T) {
-	// bob requested changes, then a later review superseded it.
+
 	script := &ghScript{
 		repo:    "acme/widgets\n",
 		prView:  happyPRView("abc"),
@@ -289,6 +247,24 @@ func TestMergePreflightReviewSupersededResolves(t *testing.T) {
 	if !r.ReviewsResolved {
 		t.Errorf("superseded CHANGES_REQUESTED must resolve, reasons %v", r.Reasons)
 	}
+}
+
+func TestMergePreflightGhError(t *testing.T) {
+	script := &ghScript{repoErr: fmt.Errorf("no auth")}
+	res := runPreflight(t, script, 5)
+	if !res.IsError {
+		t.Errorf("expected error result, got %s", res.Content)
+	}
+}
+
+func runPreflight(t *testing.T, script *ghScript, pr int) Result {
+	t.Helper()
+	tool := MergePreflightTool{GHRun: script.run}
+	res, err := tool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(`{"pr_number":%d,"description":"x"}`, pr)))
+	if err != nil {
+		t.Fatalf("Execute error: %v", err)
+	}
+	return res
 }
 
 func TestMergePreflightHoldHit(t *testing.T) {
@@ -314,11 +290,55 @@ func TestMergePreflightHoldHit(t *testing.T) {
 	}
 }
 
-func TestMergePreflightGhError(t *testing.T) {
-	script := &ghScript{repoErr: fmt.Errorf("no auth")}
-	res := runPreflight(t, script, 5)
-	if !res.IsError {
-		t.Errorf("expected error result, got %s", res.Content)
+func (s *ghScript) run(_ context.Context, _ string, args ...string) (string, error) {
+	joined := strings.Join(args, " ")
+	s.calls = append(s.calls, joined)
+	switch {
+	case strings.HasPrefix(joined, "repo view"):
+		if s.repoErr != nil {
+			return "", s.repoErr
+		}
+		return s.repo, nil
+	case strings.Contains(joined, "statusCheckRollup"):
+		return s.prView, nil
+	case strings.Contains(joined, "headRefOid"):
+		return s.pinView, nil
+	case strings.HasPrefix(joined, "api repos/"):
+		if strings.Contains(joined, "page=") && len(s.reviewPages) > 0 {
+			page := 1
+
+			if idx := strings.Index(joined, "&page="); idx >= 0 {
+				p, err := strconv.Atoi(joined[idx+len("&page="):])
+				if err == nil {
+					page = p
+				}
+			}
+			if page >= 1 && page <= len(s.reviewPages) {
+				return s.reviewPages[page-1], nil
+			}
+			return "[]", nil
+		}
+		return s.reviews, nil
+	}
+	return "", fmt.Errorf("unexpected gh call: %s", joined)
+}
+
+func TestMergePreflightChecksNotSuccess(t *testing.T) {
+	script := &ghScript{
+		repo: "acme/widgets\n",
+		prView: `{"number":1,"headRefOid":"abc","statusCheckRollup":[` +
+			`{"__typename":"CheckRun","name":"CI","status":"COMPLETED","conclusion":"FAILURE"},` +
+			`{"__typename":"CheckRun","name":"Lint","status":"IN_PROGRESS","conclusion":""}],"labels":[],"comments":[]}`,
+		pinView: `{"headRefOid":"abc"}`,
+		reviews: `[]`,
+	}
+	res := runPreflight(t, script, 1)
+	r := parseReportLine(t, res.Content)
+	if r.ChecksGreen {
+		t.Error("checks_green must be false with FAILURE/IN_PROGRESS checks")
+	}
+	if len(r.Reasons) != 2 {
+		t.Errorf("expected 2 check reasons, got %v", r.Reasons)
 	}
 }
 
@@ -326,7 +346,6 @@ func TestMergePreflightCRUDActions(t *testing.T) {
 	fake := &fakeGatesAccess{describeOut: `{"enabled":true}`}
 	tool := MergePreflightTool{Access: fake}
 
-	// describe
 	res, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"describe","description":"x"}`))
 	if err != nil || res.IsError {
 		t.Fatalf("describe failed: %v %s", err, res.Content)
@@ -335,7 +354,6 @@ func TestMergePreflightCRUDActions(t *testing.T) {
 		t.Errorf("describe passthrough = %q", res.Content)
 	}
 
-	// set happy path
 	res, err = tool.Execute(context.Background(), json.RawMessage(`{"action":"set","key":"preflight_ttl","value":"\"90s\"","description":"x"}`))
 	if err != nil || res.IsError {
 		t.Fatalf("set failed: %v %s", err, res.Content)
@@ -344,7 +362,6 @@ func TestMergePreflightCRUDActions(t *testing.T) {
 		t.Errorf("set calls = %v", fake.setCalls)
 	}
 
-	// set validation rejection propagates as an error result naming the key
 	fake.setErr = fmt.Errorf("regex does not compile: [")
 	res, err = tool.Execute(context.Background(), json.RawMessage(`{"action":"set","key":"hold_patterns","value":"[\"[\"]","description":"x"}`))
 	if err != nil {
@@ -354,13 +371,11 @@ func TestMergePreflightCRUDActions(t *testing.T) {
 		t.Errorf("rejection must name the key: %s", res.Content)
 	}
 
-	// set without key/value rejected
 	res, _ = tool.Execute(context.Background(), json.RawMessage(`{"action":"set","description":"x"}`))
 	if !res.IsError {
 		t.Error("set without key must be rejected")
 	}
 
-	// unset list entry by value
 	res, err = tool.Execute(context.Background(), json.RawMessage(`{"action":"unset","key":"hold_patterns","value":"HOLD: awaiting owner","description":"x"}`))
 	if err != nil || res.IsError {
 		t.Fatalf("unset failed: %v %s", err, res.Content)
@@ -369,7 +384,6 @@ func TestMergePreflightCRUDActions(t *testing.T) {
 		t.Errorf("unset calls = %v", fake.unsetCalls)
 	}
 
-	// test dry-run routes through access
 	res, err = tool.Execute(context.Background(), json.RawMessage(`{"action":"test","command":"gh pr merge 5356","description":"x"}`))
 	if err != nil || res.IsError {
 		t.Fatalf("test failed: %v %s", err, res.Content)
@@ -378,27 +392,14 @@ func TestMergePreflightCRUDActions(t *testing.T) {
 		t.Errorf("test calls = %v", fake.testCalls)
 	}
 
-	// unknown action rejected
 	res, _ = tool.Execute(context.Background(), json.RawMessage(`{"action":"zap","description":"x"}`))
 	if !res.IsError {
 		t.Error("unknown action must be rejected")
 	}
 
-	// CRUD unavailable without access
 	bare := MergePreflightTool{}
 	res, _ = bare.Execute(context.Background(), json.RawMessage(`{"action":"describe","description":"x"}`))
 	if !res.IsError || !strings.Contains(res.Content, "unavailable") {
 		t.Errorf("describe without access must degrade to an explicit error, got %s", res.Content)
-	}
-}
-
-func TestMergePreflightRequiresPRNumber(t *testing.T) {
-	tool := MergePreflightTool{}
-	res, err := tool.Execute(context.Background(), json.RawMessage(`{"description":"x"}`))
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if !res.IsError {
-		t.Error("missing pr_number and action must be rejected")
 	}
 }

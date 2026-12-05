@@ -25,25 +25,6 @@ func (c *AdapterController) Stop() {
 	c.cancel()
 }
 
-func StartConfiguredAdapters(parent context.Context, cfg config.IMConfig, mgr *Manager) (*AdapterController, error) {
-	if mgr == nil {
-		return nil, fmt.Errorf("IM manager is nil")
-	}
-	ctx, cancel := context.WithCancel(parent)
-	controller := &AdapterController{cancel: cancel}
-	for name, adapterCfg := range cfg.Adapters {
-		if !adapterCfg.Enabled {
-			continue
-		}
-		if err := startConfiguredAdapter(ctx, cfg, name, adapterCfg, mgr); err != nil {
-			cancel()
-			return nil, err
-		}
-	}
-
-	return controller, nil
-}
-
 func StartCurrentBindingAdapter(parent context.Context, cfg config.IMConfig, mgr *Manager) (*AdapterController, error) {
 	if mgr == nil {
 		return nil, fmt.Errorf("IM manager is nil")

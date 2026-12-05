@@ -6,6 +6,12 @@ import (
 	"testing"
 )
 
+func TestWebFetchDescriptionMatchesCap(t *testing.T) {
+	if !strings.Contains(WebFetch{}.Description(), "20000") {
+		t.Fatal("description does not mention the real 20000-char cap")
+	}
+}
+
 func TestPrivateNetworksCoversBypassCIDRs(t *testing.T) {
 	nets, err := getPrivateNetworks()
 	if err != nil {
@@ -24,11 +30,5 @@ func TestPrivateNetworksCoversBypassCIDRs(t *testing.T) {
 	}
 	if !contains(net.ParseIP("fd00::1")) {
 		t.Fatal("fc00::/7 missing from private networks")
-	}
-}
-
-func TestWebFetchDescriptionMatchesCap(t *testing.T) {
-	if !strings.Contains(WebFetch{}.Description(), "20000") {
-		t.Fatal("description does not mention the real 20000-char cap")
 	}
 }

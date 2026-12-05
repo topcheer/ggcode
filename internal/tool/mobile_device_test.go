@@ -6,37 +6,6 @@ import (
 	"testing"
 )
 
-func TestAndroidXMLParsing(t *testing.T) {
-	xmlData := `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
-<hierarchy rotation="0">
-  <node text="" resource-id="" class="android.widget.FrameLayout" package="com.example.app" content-desc="" bounds="[0,0][1080,2400]">
-    <node text="Login" resource-id="com.example.app:id/loginButton" class="android.widget.Button" content-desc="Login Button" bounds="[100,500][400,600]" />
-    <node text="" resource-id="com.example.app:id/emailField" class="android.widget.EditText" content-desc="Email" bounds="[100,300][800,400]" />
-    <node text="Welcome" resource-id="com.example.app:id/title" class="android.widget.TextView" content-desc="" bounds="[100,100][800,200]" />
-  </node>
-</hierarchy>`
-
-	root := parseAndroidUIXML(xmlData)
-	if root == nil {
-		t.Fatal("expected non-nil root element")
-	}
-	if len(root.Children) == 0 {
-		t.Fatal("expected root to have children")
-	}
-	foundButton := false
-	for _, child := range root.Children {
-		if child.Label == "Login" && child.Type == "button" {
-			foundButton = true
-			if child.Rect == nil {
-				t.Error("button should have a rect")
-			}
-		}
-	}
-	if !foundButton {
-		t.Error("expected to find Login button")
-	}
-}
-
 func TestFormatSnapshot(t *testing.T) {
 	root := &uiElement{
 		Type: "view",
@@ -147,6 +116,37 @@ func TestXMLAttr(t *testing.T) {
 	}
 	if v := xmlAttr(attrs, "nonexistent"); v != "" {
 		t.Errorf("expected empty, got %s", v)
+	}
+}
+
+func TestAndroidXMLParsing(t *testing.T) {
+	xmlData := `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+  <node text="" resource-id="" class="android.widget.FrameLayout" package="com.example.app" content-desc="" bounds="[0,0][1080,2400]">
+    <node text="Login" resource-id="com.example.app:id/loginButton" class="android.widget.Button" content-desc="Login Button" bounds="[100,500][400,600]" />
+    <node text="" resource-id="com.example.app:id/emailField" class="android.widget.EditText" content-desc="Email" bounds="[100,300][800,400]" />
+    <node text="Welcome" resource-id="com.example.app:id/title" class="android.widget.TextView" content-desc="" bounds="[100,100][800,200]" />
+  </node>
+</hierarchy>`
+
+	root := parseAndroidUIXML(xmlData)
+	if root == nil {
+		t.Fatal("expected non-nil root element")
+	}
+	if len(root.Children) == 0 {
+		t.Fatal("expected root to have children")
+	}
+	foundButton := false
+	for _, child := range root.Children {
+		if child.Label == "Login" && child.Type == "button" {
+			foundButton = true
+			if child.Rect == nil {
+				t.Error("button should have a rect")
+			}
+		}
+	}
+	if !foundButton {
+		t.Error("expected to find Login button")
 	}
 }
 

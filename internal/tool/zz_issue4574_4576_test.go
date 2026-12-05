@@ -37,6 +37,27 @@ func TestIssue4574_DanglingSymlinkMove(t *testing.T) {
 	}
 }
 
+func TestIssue4576_SwipeMissingEndsRefused(t *testing.T) {
+	a := &androidBackend{}
+
+	res, err := a.swipe(context.Background(), "", "@e5", 0, 0, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError {
+		t.Fatalf("missing end_x/end_y must be refused, got: %s", res.Content)
+	}
+
+	res2, err := a.swipe(context.Background(), "", "", 10, 10, intPtr4576(0), intPtr4576(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = res2
+}
+
+func intPtr4576(v int) *int { return &v }
+
 func TestIssue4575_ScreenshotLabelsPNGTruthfully(t *testing.T) {
 	pngMagic := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
 	res := imageResult(pngMagic, "png", 60, "Screenshot captured (8 bytes, PNG).")
@@ -58,24 +79,3 @@ func TestIssue4575_ScreenshotLabelsPNGTruthfully(t *testing.T) {
 		t.Fatal("Android screenshot must pin format to \"png\" (#4575): PNG-only capture must never be labeled image/jpeg")
 	}
 }
-
-func TestIssue4576_SwipeMissingEndsRefused(t *testing.T) {
-	a := &androidBackend{}
-
-	res, err := a.swipe(context.Background(), "", "@e5", 0, 0, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Fatalf("missing end_x/end_y must be refused, got: %s", res.Content)
-	}
-
-	res2, err := a.swipe(context.Background(), "", "", 10, 10, intPtr4576(0), intPtr4576(0))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_ = res2
-}
-
-func intPtr4576(v int) *int { return &v }

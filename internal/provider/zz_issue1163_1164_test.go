@@ -93,38 +93,3 @@ func TestIssue1164_SyncFailoverRetryStreamIsWatched(t *testing.T) {
 		t.Fatal("expected c to receive the retried request (chained failover)")
 	}
 }
-
-func TestIssue1163_AsyncFailoverPreservesFallbackSyncError(t *testing.T) {
-	a := &zz116xProvider{name: "a", asyncErr: errQuotaA}
-	b := &zz116xProvider{name: "b", syncErr: errAuthB}
-	fp := NewFallbackProvider(a, b, "a->b")
-
-	out, err := fp.ChatStream(context.Background(), nil, nil)
-	if err != nil {
-		t.Fatalf("unexpected sync error: %v", err)
-	}
-
-	var gotErrors []error
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for ev := range out {
-			if ev.Type == StreamEventError && ev.Error != nil {
-				gotErrors = append(gotErrors, ev.Error)
-			}
-		}
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out consuming stream")
-	}
-
-	if len(gotErrors) == 0 {
-		t.Fatal("expected at least one propagated error event")
-	}
-	last := gotErrors[len(gotErrors)-1]
-	if !errors.Is(last, errQuotaA) || !errors.Is(last, errAuthB) {
-		t.Fatalf("expected joined root causes (quota + auth), got: %v", last)
-	}
-}

@@ -1,7 +1,6 @@
 package metrics
 
 import (
-	"fmt"
 	"sort"
 	"time"
 )
@@ -272,29 +271,4 @@ func findCriticalPath(spans []ToolSpan) []ToolSpan {
 		chain[i], chain[j] = chain[j], chain[i]
 	}
 	return chain
-}
-
-func FormatWaterfallSummary(turns []WaterfallAnalysis) string {
-	if len(turns) == 0 {
-		return ""
-	}
-	var sb []byte
-	for _, t := range turns {
-		sb = append(sb, fmt.Sprintf("Turn %d: wall=%s tools=%s llm=%s overlap=%.0f%% critical=%s",
-			t.TurnIndex,
-			t.WallClock.Round(time.Millisecond),
-			t.TotalToolTime.Round(time.Millisecond),
-			t.LLMTime.Round(time.Millisecond),
-			t.OverlapRatio*100,
-			t.CriticalPathDuration.Round(time.Millisecond))...)
-		if t.BottleneckTool != "" {
-			sb = append(sb, fmt.Sprintf(" bottleneck=%s(%s)", t.BottleneckTool,
-				t.BottleneckDuration.Round(time.Millisecond))...)
-		}
-		if len(t.ParallelToolGroups) > 0 {
-			sb = append(sb, fmt.Sprintf(" parallel_groups=%d", len(t.ParallelToolGroups))...)
-		}
-		sb = append(sb, '\n')
-	}
-	return string(sb)
 }

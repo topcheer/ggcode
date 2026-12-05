@@ -48,13 +48,6 @@ Do not use for local development builds.
 2. Push the artifact to the staging registry endpoint.
 `
 
-func verifyStagingPath(homeDir, projDir, scope, name string) string {
-	if scope == "global" {
-		return filepath.Join(homeDir, ".ggcode", "skills-staging", name+".md")
-	}
-	return filepath.Join(projDir, ".ggcode", "skills-staging", name+".md")
-}
-
 func TestSuspect1_StagingFailCountConcurrentWithUserPromoteReject(t *testing.T) {
 	homeDir, projDir := verifyDirs(t)
 	k := New(config.KnightConfig{Enabled: true, TrustLevel: "staged"}, homeDir, projDir, nil)

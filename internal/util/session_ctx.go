@@ -11,15 +11,6 @@ import "context"
 // tool instance.
 type sessionKeyType struct{}
 
-// WithSessionID returns a context that carries id as the session id. An empty
-// id returns ctx unchanged.
-func WithSessionID(ctx context.Context, id string) context.Context {
-	if ctx == nil || id == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, sessionKeyType{}, id)
-}
-
 // EnsureSessionID stamps id on ctx only when ctx does not carry a session id
 // yet. A sub-agent's run inherits the spawning session's id through its
 // context; its own (sub-agent) id must not replace it, or every spawn would

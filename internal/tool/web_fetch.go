@@ -117,13 +117,6 @@ func rememberFetchUAMode(host string, mode fetchUAMode) {
 	fetchUAPrefSeenAt[host] = time.Now()
 }
 
-func resetFetchUAPreference() {
-	fetchUAPrefMu.Lock()
-	defer fetchUAPrefMu.Unlock()
-	fetchUAPref = map[string]fetchUAMode{}
-	fetchUAPrefSeenAt = map[string]time.Time{}
-}
-
 const (
 	webFetchAccept        = "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,text/plain;q=0.8,*/*;q=0.7"
 	webFetchAcceptLang    = "en-US,en;q=0.9,zh-CN;q=0.8"
@@ -184,6 +177,7 @@ func (t WebFetch) Execute(ctx context.Context, input json.RawMessage) (Result, e
 	}
 
 	client := &http.Client{}
+
 	// The agent wraps tool calls in an adaptive deadline (web: 120s default,
 	// growing with observed latency). Honour it instead of a shorter fixed
 	// client timeout, so slow-but-alive sites are not cut off at 30s; only
@@ -298,6 +292,7 @@ func (t WebFetch) Execute(ctx context.Context, input json.RawMessage) (Result, e
 
 	mediaType, params, _ := mime.ParseMediaType(contentType)
 	if len(params) == 0 {
+
 		// ParseMediaType fails on malformed headers; fall back to the bare
 		// type so charset handling still works.
 		if i := strings.IndexByte(contentType, ';'); i >= 0 {
@@ -312,6 +307,7 @@ func (t WebFetch) Execute(ctx context.Context, input json.RawMessage) (Result, e
 	case bodyBinary:
 		return Result{IsError: true, Content: fmt.Sprintf("unsupported content type %q (%d bytes). Download it with run_command (curl -L -o <file> %s) and inspect it locally; read_file can read PDF and Office documents.", mediaType, len(body), args.URL)}, nil
 	case bodyText:
+
 		// JSON / text / XML: never run the HTML stripper - it would eat
 		// "<" in code, generics and markup and turn structured data into mush.
 		text := truncateFetchText(decodeTextBody(body, charsetLabel, contentType), maxWebFetchChars)
@@ -408,6 +404,7 @@ func classifyBody(mediaType string, body []byte) bodyKind {
 	case isTextualMediaType(mediaType):
 		return bodyText
 	case mediaType == "" || mediaType == "application/octet-stream" || strings.HasPrefix(mediaType, "text/"):
+
 		// Unknown or mislabelled: let Go sniff the first bytes.
 		n := len(body)
 		if n > 512 {
@@ -718,6 +715,7 @@ func stripHTML(s string) string {
 		re := rexcache.Must(`(?is)<` + tag + `\b[^>]*>.*?</` + tag + `\s*>`)
 		s = re.ReplaceAllString(s, "")
 	}
+
 	// SVG icons leak <path d="..."> into error pages when the <svg> is
 	// self-closing or never closed; drop the element either way.
 	s = rexcache.Must(`(?is)<svg\b[^>]*/>`).ReplaceAllString(s, "")

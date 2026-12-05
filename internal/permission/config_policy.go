@@ -25,10 +25,6 @@ type ConfigPolicy struct {
 	mu              sync.RWMutex
 }
 
-func NewConfigPolicy(rules map[string]Decision, allowedDirs []string) *ConfigPolicy {
-	return NewConfigPolicyWithMode(rules, allowedDirs, DefaultMode)
-}
-
 func NewConfigPolicyWithMode(rules map[string]Decision, allowedDirs []string, mode PermissionMode) *ConfigPolicy {
 	return NewConfigPolicyWithModeAndReadOnlyDirs(rules, allowedDirs, nil, mode)
 }
@@ -602,26 +598,6 @@ func extractCommandsForTool(toolName string, input json.RawMessage) []string {
 	return cmds
 }
 
-func extractCommand(input json.RawMessage) (string, bool) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(input, &m); err != nil {
-		return "", false
-	}
-	if v, ok := m["command"]; ok {
-		var s string
-		if err := json.Unmarshal(v, &s); err == nil {
-			return s, true
-		}
-	}
-	if v, ok := m["input"]; ok {
-		var s string
-		if err := json.Unmarshal(v, &s); err == nil {
-			return s, true
-		}
-	}
-	return "", false
-}
-
 func credentialPayloadExfil(cmd string) bool {
 	if !IsNetworkExfiltrate(cmd) {
 		return false
@@ -721,6 +697,7 @@ func extractRedirectTargets(cmd string) []string {
 		if c != '>' {
 			continue
 		}
+
 		// Measure the '>' run (>, >>); longer runs are not redirections.
 		j := i
 		for j < len(runes) && runes[j] == '>' {
@@ -822,13 +799,16 @@ func isWebEgressTool(name string) bool {
 // request payload carries secret/credential material: key file paths,
 // private-key block headers, known token prefixes (#712).
 var exfilPayloadMarkers = []string{
+
 	// Secret file paths commonly cat'd then embedded in a URL/body
 	"id_rsa", "id_ed25519", "authorized_keys", "known_hosts",
 	".aws/credentials", "credentials.json", "keys.env", ".netrc",
 	".npmrc", ".pypirc", ".ssh/",
+
 	// PEM/OpenSSH private-key block headers
 	"begin rsa private key", "begin ec private key", "begin openssh private key",
 	"begin private key", "begin dsa private key",
+
 	// Known token prefixes
 	"ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "sk-ant-api",
 	"xoxb-", "xoxp-", "xapp-", "akia", // GitHub / Slack / AWS prefixes
@@ -847,8 +827,8 @@ func hasDataEgressSignature(input json.RawMessage) bool {
 		if err := json.Unmarshal(v, &s); err != nil || s == "" {
 			continue
 		}
-		// URL query strings encode spaces as '+', so "-----BEGIN+RSA+PRIVATE
 
+		// URL query strings encode spaces as '+', so "-----BEGIN+RSA+PRIVATE
 		lower := strings.ReplaceAll(strings.ToLower(s), "+", " ")
 		for _, marker := range exfilPayloadMarkers {
 			if strings.Contains(lower, marker) {

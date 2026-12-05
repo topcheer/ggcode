@@ -27,12 +27,6 @@ func SharedManager(workspace string) *Manager {
 	return mgr
 }
 
-func resetSharedManagersForTest() {
-	sharedManagersMu.Lock()
-	defer sharedManagersMu.Unlock()
-	sharedManagers = make(map[string]*Manager)
-}
-
 type Manager struct {
 	client    *Client
 	workspace string

@@ -12,21 +12,6 @@ import (
 	"github.com/topcheer/ggcode/internal/tool"
 )
 
-func TestAuditLedgerOffByDefault(t *testing.T) {
-	t.Setenv(auditLedgerEnv, "")
-	st := newAuditLedgerState()
-	if st == nil {
-		t.Fatal("state must never be nil")
-	}
-	if st.ledger != nil {
-		t.Error("ledger should be nil when the env var is unset/empty")
-	}
-
-	a := &Agent{auditLedger: st}
-	a.auditToolResult("read_file", json.RawMessage(`{}`), audit.StatusOK, "", time.Millisecond)
-	a.auditAnchor()
-}
-
 func TestAuditLedgerOpensFromEnv(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	t.Setenv(auditLedgerEnv, path)

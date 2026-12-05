@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -230,13 +228,4 @@ func (d *InstanceDetect) readInstanceFile(path string) (InstanceInfo, error) {
 
 func isProcessAlive(pid int) bool {
 	return util.IsProcessAlive(pid)
-}
-
-func parsePIDFromFilename(name string) (int, error) {
-	base := strings.TrimSuffix(name, ".json")
-	parts := strings.SplitN(base, "-", 2)
-	if len(parts) < 1 {
-		return 0, fmt.Errorf("invalid filename: %s", name)
-	}
-	return strconv.Atoi(parts[0])
 }

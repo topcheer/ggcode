@@ -83,17 +83,6 @@ func TestIDMarshalInt(t *testing.T) {
 	}
 }
 
-func TestIDMarshalString(t *testing.T) {
-	id := NewStringID("abc")
-	b, err := json.Marshal(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(b) != `"abc"` {
-		t.Errorf("marshaled = %q, want %q", b, `"abc"`)
-	}
-}
-
 func TestErrorString(t *testing.T) {
 	e := &Error{Code: -32601, Message: "Method not found"}
 	s := e.Error()

@@ -23,6 +23,22 @@ func lastSystemText(t *testing.T, m *Model) string {
 	return item.Text()
 }
 
+// End to end: the agentDone handler (the real end-of-turn path) leaves the
+// stamp as the last chat item.
+func TestAgentDoneAppendsFinishedStampLast(t *testing.T) {
+	m := NewModel(nil, nil)
+	m.loading = true
+	m.activeAgentRunID = 1
+	next, _ := m.handleAgentDoneMsg(agentDoneMsg{RunID: 1})
+	got := lastSystemText(t, &next)
+	if !strings.HasPrefix(got, "Finished at ") || stampRe.FindString(got) == "" {
+		t.Fatalf("last chat line = %q, want the finished-at stamp", got)
+	}
+	if next.loading {
+		t.Fatal("expected loading cleared")
+	}
+}
+
 // Every agent turn ends with a system line carrying the wall-clock time the
 // loop finished, so someone returning later can see when work stopped.
 func TestRunFinishedStampPerOutcome(t *testing.T) {
@@ -69,22 +85,6 @@ func TestRunFinishedStampUsesNowWhenNoRunEnd(t *testing.T) {
 	}
 	if parsed.Before(before) {
 		t.Fatalf("stamp %s predates the call (%s)", stamp, before)
-	}
-}
-
-// End to end: the agentDone handler (the real end-of-turn path) leaves the
-// stamp as the last chat item.
-func TestAgentDoneAppendsFinishedStampLast(t *testing.T) {
-	m := NewModel(nil, nil)
-	m.loading = true
-	m.activeAgentRunID = 1
-	next, _ := m.handleAgentDoneMsg(agentDoneMsg{RunID: 1})
-	got := lastSystemText(t, &next)
-	if !strings.HasPrefix(got, "Finished at ") || stampRe.FindString(got) == "" {
-		t.Fatalf("last chat line = %q, want the finished-at stamp", got)
-	}
-	if next.loading {
-		t.Fatal("expected loading cleared")
 	}
 }
 

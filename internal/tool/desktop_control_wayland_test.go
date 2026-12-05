@@ -24,64 +24,11 @@ func TestWindowTitleMatches(t *testing.T) {
 	}
 }
 
-func TestATSPIFindAndFormat(t *testing.T) {
-	els := []ATSPIElement{
-		{Role: "push button", Name: "Save", X: 10, Y: 20, W: 60, H: 30},
-		{Role: "text", Name: "", X: 0, Y: 0, W: 0, H: 0},
-		{Role: "label", Name: "AutoSave interval", X: 5, Y: 5, W: 90, H: 12},
-	}
-
-	m := atspiFind(els, "save")
-	if len(m) != 2 {
-		t.Fatalf("expected 2 matches for 'save', got %d", len(m))
-	}
-
-	if m := atspiFind(els, ""); len(m) != 0 {
-		t.Fatalf("empty needle must match nothing, got %d", len(m))
-	}
-
-	cx, cy := atspiCenter(m[0])
-	if cx != 40 || cy != 35 {
-		t.Errorf("center = (%d,%d), want (40,35)", cx, cy)
-	}
-
-	s := atspiFormat(m)
-	if !strings.Contains(s, `push button "Save" at (40,35)`) {
-		t.Errorf("format missing expected line: %s", s)
-	}
-}
-
 func TestYdoMoveArgs(t *testing.T) {
 	got := ydoMoveArgs(100, 200)
 	want := []string{"ydotool", "move", "-a", "100", "200"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("ydoMoveArgs = %v, want %v", got, want)
-	}
-}
-
-func TestYdoClickArgs(t *testing.T) {
-
-	got, err := ydoClickArgs("left", 1)
-	if err != nil || len(got) != 1 || strings.Join(got[0], " ") != "ydotool click 0xC0" {
-		t.Fatalf("left single = %v (err %v)", got, err)
-	}
-
-	got, err = ydoClickArgs("right", 1)
-	if err != nil || len(got) != 1 || strings.Join(got[0], " ") != "ydotool click 0xC1" {
-		t.Fatalf("right single = %v (err %v)", got, err)
-	}
-
-	if got, err := ydoClickArgs("middle", 1); err != nil || strings.Join(got[0], " ") != "ydotool click 0xC2" {
-		t.Fatalf("middle single = %v (err %v)", got, err)
-	}
-
-	got, err = ydoClickArgs("left", 3)
-	if err != nil || len(got) != 3 {
-		t.Fatalf("triple should produce 3 commands, got %d (err %v)", len(got), err)
-	}
-
-	if got, err := ydoClickArgs("left", 0); err != nil || len(got) != 1 {
-		t.Fatalf("zero clicks should clamp to 1, got %d (err %v)", len(got), err)
 	}
 }
 
@@ -109,27 +56,6 @@ func TestYdoModifierKeyArgs(t *testing.T) {
 
 	if _, _, ok := ydoModifierKeyArgs("fn"); ok {
 		t.Fatal("fn should have no ydotool mapping")
-	}
-}
-
-func TestYdoDragArgsSequence(t *testing.T) {
-	cmds := ydoDragArgs(10, 20, 30, 40)
-	if len(cmds) != 4 {
-		t.Fatalf("drag should be 4 commands (move, down, move, up), got %d", len(cmds))
-	}
-
-	if !strings.HasSuffix(strings.Join(cmds[0], " "), "10 20") {
-		t.Errorf("first move should target source (10,20): %v", cmds[0])
-	}
-	if !strings.HasSuffix(strings.Join(cmds[2], " "), "30 40") {
-		t.Errorf("second move should target destination (30,40): %v", cmds[2])
-	}
-
-	if !(len(cmds[1]) > 2 && cmds[1][2] == "0x40") {
-		t.Errorf("second command should be button-down (click 0x40): %v", cmds[1])
-	}
-	if !(len(cmds[3]) > 2 && cmds[3][2] == "0x80") {
-		t.Errorf("fourth command should be button-up (click 0x80): %v", cmds[3])
 	}
 }
 

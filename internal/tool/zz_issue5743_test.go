@@ -32,33 +32,7 @@ import (
 // always tomorrow 00:00 (the current minute is excluded, matching
 // cron.NextTime's search start).
 
-func TestIssue5743SameDayOvershootRejectedWithoutAck(t *testing.T) {
-	s := cron.NewScheduler(func(string, bool) {}, "")
-	defer s.Shutdown()
-	tool := CronCreateTool{Scheduler: s}
-
-	result, err := tool.Execute(context.Background(), json.RawMessage(
-		`{"cron": "0 0 * * *", "prompt": "tonight follow-up", "one_shot": true}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.IsError {
-		t.Fatalf("same-day overshoot one-shot must be rejected without tomorrow=true, got success: %s", result.Content)
-	}
-	for _, want := range []string{
-		"already passed today",
-		"roll to tomorrow",
-		`"tomorrow": true`, // ack guidance
-		"far=true does not acknowledge",
-	} {
-		if !strings.Contains(result.Content, want) {
-			t.Errorf("rejection should mention %q, got: %s", want, result.Content)
-		}
-	}
-	if jobs := s.List(); len(jobs) != 0 {
-		t.Errorf("rejected rollover one-shot must not be created, found %d job(s)", len(jobs))
-	}
-}
+// ack guidance
 
 func TestIssue5743RejectionSurfacesNextFireDelta(t *testing.T) {
 	s := cron.NewScheduler(func(string, bool) {}, "")
@@ -76,6 +50,8 @@ func TestIssue5743RejectionSurfacesNextFireDelta(t *testing.T) {
 	if !result.IsError {
 		t.Fatalf("expected rejection, got success: %s", result.Content)
 	}
+	// Ask 1: the next-fire echo must state tomorrow's date at the target
+	// time so the accepted deferral stays visible.
 	tomorrow := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
 	if !strings.Contains(result.Content, tomorrow) {
 		t.Errorf("rejection should state tomorrow's fire date %s, got: %s", tomorrow, result.Content)
@@ -85,77 +61,11 @@ func TestIssue5743RejectionSurfacesNextFireDelta(t *testing.T) {
 	}
 }
 
-func TestIssue5743TomorrowAckCreatesWithLoudWarning(t *testing.T) {
-	s := cron.NewScheduler(func(string, bool) {}, "")
-	defer s.Shutdown()
-	tool := CronCreateTool{Scheduler: s}
-
-	result, err := tool.Execute(context.Background(), json.RawMessage(
-		`{"cron": "0 0 * * *", "prompt": "next-midnight follow-up", "one_shot": true, "tomorrow": true}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("tomorrow-acknowledged rollover must create, got rejection: %s", result.Content)
-	}
-	for _, want := range []string{
-		"WARNING: same-day overshoot accepted via tomorrow=true",
-		"already passed today",
-	} {
-		if !strings.Contains(result.Content, want) {
-			t.Errorf("acknowledged create should carry %q, got: %s", want, result.Content)
-		}
-	}
-	// Ask 1: the next-fire echo must state tomorrow's date at the target
-	// time so the accepted deferral stays visible.
-	tomorrow := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
-	if !strings.Contains(result.Content, "next fire: "+tomorrow+" 00:00") {
-		t.Errorf("result should echo 'next fire: %s 00:00', got: %s", tomorrow, result.Content)
-	}
-	if !strings.Contains(result.Content, "from now") {
-		t.Errorf("next-fire echo should include the delta from now, got: %s", result.Content)
-	}
-	// The suffix lines must stay behind the JSON job object so
-	// first-line unmarshalling keeps working (#5673 contract).
-	var job struct {
-		Recurring bool `json:"recurring"`
-	}
-	if err := json.Unmarshal([]byte(strings.SplitN(result.Content, "\n", 2)[0]), &job); err != nil {
-		t.Fatalf("job JSON parse (suffix must not break the JSON prefix): %v", err)
-	}
-	if job.Recurring {
-		t.Error("one_shot=true must create a non-recurring job")
-	}
-	if jobs := s.List(); len(jobs) != 1 {
-		t.Fatalf("expected 1 created job, got %d", len(jobs))
-	}
-}
-
-func TestIssue5743FarDoesNotAcknowledgeRollover(t *testing.T) {
-	s := cron.NewScheduler(func(string, bool) {}, "")
-	defer s.Shutdown()
-	tool := CronCreateTool{Scheduler: s}
-
-	// A +24h rollover is never a far-horizon question; far=true must not
-	// double as its acknowledgement (same precedence rule as #5594).
-	result, err := tool.Execute(context.Background(), json.RawMessage(
-		`{"cron": "0 0 * * *", "prompt": "tonight follow-up", "one_shot": true, "far": true}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.IsError {
-		t.Fatalf("far=true must not acknowledge a same-day overshoot, got success: %s", result.Content)
-	}
-	if !strings.Contains(result.Content, "far=true does not acknowledge a same-day overshoot") {
-		t.Errorf("rejection should close the far bypass explicitly, got: %s", result.Content)
-	}
-	if jobs := s.List(); len(jobs) != 0 {
-		t.Errorf("rejected rollover must not be created, found %d job(s)", len(jobs))
-	}
-}
+// A +24h rollover is never a far-horizon question; far=true must not
+// double as its acknowledgement (same precedence rule as #5594).
 
 func TestIssue5743DayRolloverDetector(t *testing.T) {
-	// The R4-5 incident shape: built 22:52 for 22:40 "same evening".
+
 	now := time.Date(2026, 11, 17, 22, 52, 10, 0, time.Local)
 	evening := time.Date(2026, 11, 17, 21, 5, 0, 0, time.Local)
 	cases := []struct {
@@ -198,9 +108,11 @@ func TestIssue5743DayRolloverDetector(t *testing.T) {
 }
 
 func TestIssue5743DetectorAgreesWithNextTime(t *testing.T) {
+
 	// Boundary equivalence: for explicit-minute+hour time-only forms the
 	// detector's computed next fire must equal cron.NextTime's answer, and
 	// a not-rolled verdict must mean NextTime still resolves to today.
+	// The R4-5 incident shape: built 22:52 for 22:40 "same evening".
 	now := time.Date(2026, 11, 17, 22, 52, 10, 0, time.Local)
 	for _, expr := range []string{"40 22 * * *", "0 0 * * *", "53 22 * * *", "30 23 * * *", "0,30 8-20 * * *"} {
 		_, next, rolled := oneShotDayRollover(expr, now)
@@ -279,9 +191,6 @@ func TestIssue5743UpdateRescheduleRolloverGuarded(t *testing.T) {
 	create := CronCreateTool{Scheduler: s}
 	update := CronUpdateTool{Scheduler: s}
 
-	// The #5353 far guard already covered reschedules; the #5743 same-day
-	// overshoot guard must too - re-pointing an existing one-shot at a
-	// passed time-only expression is the same silent day-long deferral.
 	created, err := create.Execute(context.Background(), json.RawMessage(
 		`{"cron": "*/5 * * * *", "prompt": "reschedule me", "one_shot": true}`))
 	if err != nil {
@@ -318,5 +227,99 @@ func TestIssue5743UpdateRescheduleRolloverGuarded(t *testing.T) {
 	tomorrow := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
 	if !strings.Contains(ack.Content, "Next fire: "+tomorrow+" 00:00") {
 		t.Errorf("reschedule result should echo tomorrow's fire, got: %s", ack.Content)
+	}
+}
+
+func TestIssue5743SameDayOvershootRejectedWithoutAck(t *testing.T) {
+	s := cron.NewScheduler(func(string, bool) {}, "")
+	defer s.Shutdown()
+	tool := CronCreateTool{Scheduler: s}
+
+	result, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"cron": "0 0 * * *", "prompt": "tonight follow-up", "one_shot": true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Fatalf("same-day overshoot one-shot must be rejected without tomorrow=true, got success: %s", result.Content)
+	}
+	for _, want := range []string{
+		"already passed today",
+		"roll to tomorrow",
+		`"tomorrow": true`,
+		"far=true does not acknowledge",
+	} {
+		if !strings.Contains(result.Content, want) {
+			t.Errorf("rejection should mention %q, got: %s", want, result.Content)
+		}
+	}
+	if jobs := s.List(); len(jobs) != 0 {
+		t.Errorf("rejected rollover one-shot must not be created, found %d job(s)", len(jobs))
+	}
+}
+
+func TestIssue5743TomorrowAckCreatesWithLoudWarning(t *testing.T) {
+	s := cron.NewScheduler(func(string, bool) {}, "")
+	defer s.Shutdown()
+	tool := CronCreateTool{Scheduler: s}
+
+	result, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"cron": "0 0 * * *", "prompt": "next-midnight follow-up", "one_shot": true, "tomorrow": true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("tomorrow-acknowledged rollover must create, got rejection: %s", result.Content)
+	}
+	for _, want := range []string{
+		"WARNING: same-day overshoot accepted via tomorrow=true",
+		"already passed today",
+	} {
+		if !strings.Contains(result.Content, want) {
+			t.Errorf("acknowledged create should carry %q, got: %s", want, result.Content)
+		}
+	}
+
+	tomorrow := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	if !strings.Contains(result.Content, "next fire: "+tomorrow+" 00:00") {
+		t.Errorf("result should echo 'next fire: %s 00:00', got: %s", tomorrow, result.Content)
+	}
+	if !strings.Contains(result.Content, "from now") {
+		t.Errorf("next-fire echo should include the delta from now, got: %s", result.Content)
+	}
+	// The suffix lines must stay behind the JSON job object so
+	// first-line unmarshalling keeps working (#5673 contract).
+	var job struct {
+		Recurring bool `json:"recurring"`
+	}
+	if err := json.Unmarshal([]byte(strings.SplitN(result.Content, "\n", 2)[0]), &job); err != nil {
+		t.Fatalf("job JSON parse (suffix must not break the JSON prefix): %v", err)
+	}
+	if job.Recurring {
+		t.Error("one_shot=true must create a non-recurring job")
+	}
+	if jobs := s.List(); len(jobs) != 1 {
+		t.Fatalf("expected 1 created job, got %d", len(jobs))
+	}
+}
+
+func TestIssue5743FarDoesNotAcknowledgeRollover(t *testing.T) {
+	s := cron.NewScheduler(func(string, bool) {}, "")
+	defer s.Shutdown()
+	tool := CronCreateTool{Scheduler: s}
+
+	result, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"cron": "0 0 * * *", "prompt": "tonight follow-up", "one_shot": true, "far": true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Fatalf("far=true must not acknowledge a same-day overshoot, got success: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "far=true does not acknowledge a same-day overshoot") {
+		t.Errorf("rejection should close the far bypass explicitly, got: %s", result.Content)
+	}
+	if jobs := s.List(); len(jobs) != 0 {
+		t.Errorf("rejected rollover must not be created, found %d job(s)", len(jobs))
 	}
 }

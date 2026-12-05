@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -169,46 +168,6 @@ func TestQQPanelCreateAdapterPersistsCredentials(t *testing.T) {
 	}
 }
 
-func TestQQPanelBindUsesCurrentDirectoryTargetByDefault(t *testing.T) {
-	m := NewModel(nil, nil)
-	cfg := config.DefaultConfig()
-	cfg.IM = config.IMConfig{
-		Enabled: true,
-		Adapters: map[string]config.IMAdapterConfig{
-			"qq-b": {Enabled: true, Platform: "qq"},
-		},
-	}
-	m.SetConfig(cfg)
-	m.session = &session.Session{Workspace: filepath.Join(t.TempDir(), "workspace-alpha")}
-	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
-	if err := imMgr.SetBindingStore(store); err != nil {
-		t.Fatalf("SetBindingStore returned error: %v", err)
-	}
-	imMgr.BindSession(im.SessionBinding{SessionID: "session-1", Workspace: m.currentWorkspacePath()})
-	imMgr.PublishAdapterState(im.AdapterState{Name: "qq-b", Platform: im.PlatformQQ, Healthy: true, Status: "connected"})
-	m.SetIMManager(imMgr)
-
-	msg := m.bindQQEntry(qqBindingEntry{Adapter: "qq-b"})()
-	result, ok := msg.(qqBindResultMsg)
-	if !ok {
-		t.Fatalf("expected qqBindResultMsg, got %#v", msg)
-	}
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-	binding := imMgr.CurrentBinding()
-	if binding == nil {
-		t.Fatal("expected current binding")
-	}
-	if got := binding.TargetID; got != filepath.Base(m.currentWorkspacePath()) {
-		t.Fatalf("unexpected bound target id: %q", got)
-	}
-	if binding.ChannelID != "" {
-		t.Fatalf("expected channel to stay empty before pairing, got %q", binding.ChannelID)
-	}
-}
-
 func TestQQPanelRenderCreateHint(t *testing.T) {
 	m := NewModel(nil, nil)
 
@@ -315,76 +274,6 @@ func TestQQPanelBindAutoStartsRuntime(t *testing.T) {
 	}
 }
 
-func TestQQPanelClearChannelKeepsBotBinding(t *testing.T) {
-	m := NewModel(nil, nil)
-	m.SetConfig(config.DefaultConfig())
-	m.session = &session.Session{Workspace: "/tmp/project"}
-	imMgr := im.NewManager()
-	store := im.NewMemoryBindingStore()
-	if err := imMgr.SetBindingStore(store); err != nil {
-		t.Fatalf("SetBindingStore returned error: %v", err)
-	}
-	imMgr.BindSession(im.SessionBinding{SessionID: "session-1", Workspace: "/tmp/project"})
-	if _, err := imMgr.BindChannel(im.ChannelBinding{
-		Platform:  im.PlatformQQ,
-		Adapter:   "hermes",
-		TargetID:  "ops",
-		ChannelID: "group-1",
-	}); err != nil {
-		t.Fatalf("BindChannel returned error: %v", err)
-	}
-	m.SetIMManager(imMgr)
-	m.openQQPanel()
-
-	_, cmd := m.handleQQPanelKey(tea.KeyPressMsg{Text: "x"})
-	if cmd == nil {
-		t.Fatal("expected clear channel command")
-	}
-	msg := cmd()
-	result, ok := msg.(qqBindResultMsg)
-	if !ok {
-		t.Fatalf("expected qqBindResultMsg, got %#v", msg)
-	}
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-
-	binding := imMgr.CurrentBinding()
-	if binding == nil || binding.Adapter != "hermes" || binding.ChannelID != "" {
-		t.Fatalf("expected binding to remain and channel cleared, got %#v", binding)
-	}
-}
-
-func TestStartQQAdapterIfNeededStartsConfiguredAdapterInRuntime(t *testing.T) {
-	m := NewModel(nil, nil)
-	m.SetConfig(&config.Config{
-		IM: config.IMConfig{
-			Enabled: true,
-			Adapters: map[string]config.IMAdapterConfig{
-				"ggcodetest": {Enabled: true, Platform: "qq"},
-			},
-		},
-	})
-	imMgr := im.NewManager()
-	m.SetIMManager(imMgr)
-
-	if err := m.startQQAdapterIfNeeded("ggcodetest"); err != nil {
-		t.Fatalf("startQQAdapterIfNeeded returned error: %v", err)
-	}
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		snapshot := imMgr.Snapshot()
-		for _, state := range snapshot.Adapters {
-			if state.Name == "ggcodetest" {
-				return
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("expected QQ adapter state to be published after dynamic start")
-}
-
 func TestQQPanelCtrlCClosesPanel(t *testing.T) {
 	m := NewModel(nil, nil)
 	m.openQQPanel()
@@ -447,5 +336,45 @@ func TestQQBindDisabledAdapterRoutesMutation(t *testing.T) {
 	}
 	if followUp == nil {
 		t.Fatal("follow-up Cmd missing")
+	}
+}
+
+func TestQQPanelClearChannelKeepsBotBinding(t *testing.T) {
+	m := NewModel(nil, nil)
+	m.SetConfig(config.DefaultConfig())
+	m.session = &session.Session{Workspace: "/tmp/project"}
+	imMgr := im.NewManager()
+	store := newTestBindingStore(t)
+	if err := imMgr.SetBindingStore(store); err != nil {
+		t.Fatalf("SetBindingStore returned error: %v", err)
+	}
+	imMgr.BindSession(im.SessionBinding{SessionID: "session-1", Workspace: "/tmp/project"})
+	if _, err := imMgr.BindChannel(im.ChannelBinding{
+		Platform:  im.PlatformQQ,
+		Adapter:   "hermes",
+		TargetID:  "ops",
+		ChannelID: "group-1",
+	}); err != nil {
+		t.Fatalf("BindChannel returned error: %v", err)
+	}
+	m.SetIMManager(imMgr)
+	m.openQQPanel()
+
+	_, cmd := m.handleQQPanelKey(tea.KeyPressMsg{Text: "x"})
+	if cmd == nil {
+		t.Fatal("expected clear channel command")
+	}
+	msg := cmd()
+	result, ok := msg.(qqBindResultMsg)
+	if !ok {
+		t.Fatalf("expected qqBindResultMsg, got %#v", msg)
+	}
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+
+	binding := imMgr.CurrentBinding()
+	if binding == nil || binding.Adapter != "hermes" || binding.ChannelID != "" {
+		t.Fatalf("expected binding to remain and channel cleared, got %#v", binding)
 	}
 }

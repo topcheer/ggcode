@@ -1,7 +1,6 @@
 package permission
 
 import (
-	"encoding/json"
 	"testing"
 )
 
@@ -118,108 +117,6 @@ func TestSandbox_ExactMatch(t *testing.T) {
 	}
 }
 
-func TestConfigPolicy_DefaultAsk(t *testing.T) {
-	p := NewConfigPolicy(nil, nil)
-
-	d, err := p.Check("edit_file", json.RawMessage(`{"file_path":"/tmp/test"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d != Allow {
-		t.Errorf("expected Allow for ordinary unlisted write (#4279), got %s", d)
-	}
-	d2, err2 := p.Check("edit_file", json.RawMessage(`{"file_path":"/etc/hosts"}`))
-	if err2 != nil {
-		t.Fatal(err2)
-	}
-	if d2 != Ask {
-		t.Errorf("expected Ask for sensitive-path write, got %s", d2)
-	}
-}
-
-func TestConfigPolicy_ExplicitAllow(t *testing.T) {
-	rules := map[string]Decision{"read_file": Allow}
-	p := NewConfigPolicy(rules, []string{"/tmp"})
-	d, err := p.Check("read_file", json.RawMessage(`{"file_path":"/tmp/test"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d != Allow {
-		t.Errorf("expected Allow, got %s", d)
-	}
-}
-
-func TestConfigPolicy_SandboxAsk(t *testing.T) {
-	rules := map[string]Decision{"write_file": Allow}
-	p := NewConfigPolicy(rules, []string{"/tmp"})
-	d, err := p.Check("write_file", json.RawMessage(`{"file_path":"/etc/passwd"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d != Ask {
-		t.Errorf("expected Ask for write path outside sandbox, got %s", d)
-	}
-}
-
-func TestConfigPolicy_DangerousCommand(t *testing.T) {
-	rules := map[string]Decision{"run_command": Allow}
-	p := NewConfigPolicy(rules, nil)
-	d, err := p.Check("run_command", json.RawMessage(`{"command":"rm -rf /"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if d != Ask {
-		t.Errorf("expected Ask for dangerous command, got %s", d)
-	}
-}
-
-func TestConfigPolicy_DangerousTmuxCommand(t *testing.T) {
-	rules := map[string]Decision{"tmux": Allow}
-	p := NewConfigPolicy(rules, nil)
-	d, err := p.Check("tmux", json.RawMessage(`{"action":"split","command":"rm -rf /"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if d != Ask {
-		t.Errorf("expected Ask for dangerous tmux command, got %s", d)
-	}
-}
-
-func TestConfigPolicy_SetOverride(t *testing.T) {
-	p := NewConfigPolicy(nil, nil)
-	if p.GetDecision("read_file") != Ask {
-		t.Error("expected default Ask")
-	}
-	p.SetOverride("read_file", Allow)
-	if p.GetDecision("read_file") != Allow {
-		t.Error("expected Allow after override")
-	}
-}
-
-func TestConfigPolicy_ClearOverride(t *testing.T) {
-	p := NewConfigPolicy(nil, nil)
-	p.SetOverride("write_file", Deny)
-	if p.GetDecision("write_file") != Deny {
-		t.Error("expected Deny after override")
-	}
-	p.ClearOverride("write_file")
-	if p.GetDecision("write_file") == Deny {
-		t.Error("expected Deny to be cleared")
-	}
-}
-
-func TestConfigPolicy_IsDangerous(t *testing.T) {
-	p := NewConfigPolicy(nil, nil)
-	if !p.IsDangerous("rm -rf /") {
-		t.Error("expected rm -rf / to be dangerous")
-	}
-	if p.IsDangerous("ls") {
-		t.Error("expected ls to not be dangerous")
-	}
-}
-
 func TestConfigPolicy_ReadOnlySandboxAppliesOnlyToReadTools(t *testing.T) {
 	p := NewConfigPolicyWithModeAndReadOnlyDirs(nil, []string{"/tmp/worktree"}, []string{"/tmp/project/.ggcode"}, AutoMode)
 	if !p.AllowedPathForTool("read_file", "/tmp/project/.ggcode/harness.yaml") {
@@ -242,43 +139,6 @@ func TestConfigPolicy_ReadOnlySandboxAppliesOnlyToReadTools(t *testing.T) {
 	}
 	if pp.AllowedPathForTool("edit_file", "/tmp/project/.ggcode/harness.yaml") {
 		t.Fatal("expected edit_file to deny read-only sandbox path in PlanMode")
-	}
-}
-
-func TestConfigPolicy_MultiFileToolPaths(t *testing.T) {
-	rules := map[string]Decision{
-		"multi_file_read": Allow,
-		"multi_file_edit": Allow,
-	}
-	p := NewConfigPolicy(rules, []string{"/tmp/work"})
-
-	readInput := json.RawMessage(`{"files":[{"path":"/tmp/work/a.txt"},{"path":"/tmp/work/b.txt"}]}`)
-	d, err := p.Check("multi_file_read", readInput)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d != Allow {
-		t.Fatalf("expected multi_file_read allow, got %s", d)
-	}
-
-	outsideRead := json.RawMessage(`{"files":[{"path":"/tmp/work/a.txt"},{"path":"/root/.ssh/id_rsa"}]}`)
-	d, err = p.Check("multi_file_read", outsideRead)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if d != Allow {
-		t.Fatalf("expected multi_file_read Allow for sensitive path outside sandbox (two-mode refactor), got %s", d)
-	}
-
-	outsideWrite := json.RawMessage(`{"files":[{"path":"/tmp/work/a.txt","edits":[{"old_text":"x","new_text":"y"}]},{"path":"/etc/passwd","edits":[{"old_text":"x","new_text":"y"}]}]}`)
-	d, err = p.Check("multi_file_edit", outsideWrite)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if d != Ask {
-		t.Fatalf("expected multi_file_edit Ask for outside path, got %s", d)
 	}
 }
 

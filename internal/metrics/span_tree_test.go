@@ -99,22 +99,6 @@ func TestBuildSpanTree_DeterministicSpanIDs(t *testing.T) {
 	}
 }
 
-func TestCountSpans(t *testing.T) {
-	tree := SpanNode{
-		SpanID: "root",
-		Kind:   "session",
-		Children: []SpanNode{
-			{SpanID: "t1", Kind: "turn", Children: []SpanNode{
-				{SpanID: "l1", Kind: "llm"},
-				{SpanID: "s1", Kind: "tool"},
-			}},
-		},
-	}
-	if n := CountSpans(tree); n != 4 {
-		t.Errorf("expected 4 spans, got %d", n)
-	}
-}
-
 func TestFlattenSpans(t *testing.T) {
 	tree := SpanNode{
 		SpanID: "root",

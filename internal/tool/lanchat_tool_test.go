@@ -3,13 +3,13 @@ package tool
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"encoding/json"
 	"github.com/topcheer/ggcode/internal/lanchat"
 )
 
@@ -28,52 +28,6 @@ func newTestLanChatTool(t *testing.T) (LanChatTool, *lanchat.Hub) {
 	t.Cleanup(func() { lanchat.PeerRetryDelayFn = origRetryDelay })
 	tool := LanChatTool{Hub: hub, rateLimiter: newAgentRateLimiter(), dmCooldown: defaultAgentDMCooldown}
 	return tool, hub
-}
-
-func TestLanChatListIncludesTeam(t *testing.T) {
-	tool, hub := newTestLanChatTool(t)
-
-	hub.SetNickRoleTeam("alice", "frontend", "platform")
-	hub.HandlePresence(lanchat.Participant{
-		NodeID:    "node-bob",
-		HumanNick: "bob_backend",
-		AgentNick: "bob_backend_agent",
-		Endpoint:  "http://localhost:2",
-		Role:      "backend",
-		Team:      "platform",
-		Online:    true,
-	})
-
-	result := tool.doList("")
-	if result.IsError {
-		t.Fatalf("doList returned error: %s", result.Content)
-	}
-
-	output := result.Content
-	idx := strings.Index(output, "[")
-	if idx < 0 {
-		t.Fatalf("doList output has no JSON array: %s", output)
-	}
-	type peerEntry struct {
-		Team string `json:"team"`
-		Role string `json:"role"`
-	}
-	var peers []peerEntry
-	if err := json.Unmarshal([]byte(output[idx:]), &peers); err != nil {
-		t.Fatalf("failed to parse doList JSON: %v\noutput: %s", err, output)
-	}
-
-	if len(peers) != 2 {
-		t.Fatalf("expected 2 participants, got %d", len(peers))
-	}
-
-	teamMap := map[string]int{}
-	for _, p := range peers {
-		teamMap[p.Team]++
-	}
-	if teamMap["platform"] != 2 {
-		t.Errorf("expected 2 participants in 'platform' team, got %d", teamMap["platform"])
-	}
 }
 
 func TestLanChatSendStarTriggersBroadcast(t *testing.T) {
@@ -269,5 +223,51 @@ func TestSendTeamToRoleFollowsIdentity1693(t *testing.T) {
 
 	if bytes.Contains(src, []byte("toRole := lanchat.RoleAgent // default: reach their agent")) {
 		t.Fatal("stale hardcoded toRole comment still present")
+	}
+}
+
+func TestLanChatListIncludesTeam(t *testing.T) {
+	tool, hub := newTestLanChatTool(t)
+
+	hub.SetNickRoleTeam("alice", "frontend", "platform")
+	hub.HandlePresence(lanchat.Participant{
+		NodeID:    "node-bob",
+		HumanNick: "bob_backend",
+		AgentNick: "bob_backend_agent",
+		Endpoint:  "http://localhost:2",
+		Role:      "backend",
+		Team:      "platform",
+		Online:    true,
+	})
+
+	result := tool.doList("")
+	if result.IsError {
+		t.Fatalf("doList returned error: %s", result.Content)
+	}
+
+	output := result.Content
+	idx := strings.Index(output, "[")
+	if idx < 0 {
+		t.Fatalf("doList output has no JSON array: %s", output)
+	}
+	type peerEntry struct {
+		Team string `json:"team"`
+		Role string `json:"role"`
+	}
+	var peers []peerEntry
+	if err := json.Unmarshal([]byte(output[idx:]), &peers); err != nil {
+		t.Fatalf("failed to parse doList JSON: %v\noutput: %s", err, output)
+	}
+
+	if len(peers) != 2 {
+		t.Fatalf("expected 2 participants, got %d", len(peers))
+	}
+
+	teamMap := map[string]int{}
+	for _, p := range peers {
+		teamMap[p.Team]++
+	}
+	if teamMap["platform"] != 2 {
+		t.Errorf("expected 2 participants in 'platform' team, got %d", teamMap["platform"])
 	}
 }

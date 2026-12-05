@@ -8,29 +8,6 @@ import (
 	"testing"
 )
 
-func TestIssue3699_LineExtractionEquivalence(t *testing.T) {
-	body := strings.Join([]string{
-		`{"type":"tool","tool_name":"read_file","path":"a.go"}`,
-		`{"type":"tool","tool_name":"grep"} extra "tool_name":"lsp_hover" tail`,
-		`no tool here`,
-		`{"type":"tool","tool_name":""}`,
-		`{"type":"tool","tool_name":"run_command"}`,
-	}, "\n")
-
-	want := ExtractToolSequence(body)
-
-	var got []string
-	for _, line := range strings.Split(body, "\n") {
-		got = appendToolNamesFromLine(got, []byte(line))
-	}
-	if strings.Join(got, "|") != strings.Join(want, "|") {
-		t.Fatalf("streamed sequence diverged:\n got  %v\n want %v", got, want)
-	}
-	if len(got) == 0 || got[0] != "read_file" || got[len(got)-1] != "run_command" {
-		t.Fatalf("unexpected sequence: %v", got)
-	}
-}
-
 func TestIssue3699_AnalyzeDoesNotRetainFileText(t *testing.T) {
 	dir := t.TempDir()
 

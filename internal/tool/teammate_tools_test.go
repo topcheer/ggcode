@@ -13,6 +13,20 @@ func teammateTestRegistry(names ...string) *Registry {
 	return r
 }
 
+// Regression: the teammate_spawn "tools" argument used to be discarded by
+// the CLI builder, so an allowlist was never enforced.
+
+func TestTeammateRegistry_DoesNotMutateSource(t *testing.T) {
+	src := teammateTestRegistry("team_review_decide", "read_file")
+	_ = TeammateRegistry(src, []string{"read_file"})
+	if _, ok := src.Get("team_review_decide"); !ok {
+		t.Fatal("source registry must keep leader-only tools")
+	}
+	if TeammateRegistry(nil, nil) != nil {
+		t.Fatal("nil source must return nil")
+	}
+}
+
 func namesOf(r *Registry) []string {
 	out := r.ToolNames()
 	sort.Strings(out)
@@ -55,16 +69,5 @@ func TestTeammateRegistry_DenyWinsOverAllowlist(t *testing.T) {
 	got := namesOf(TeammateRegistry(src, []string{"a2a_remote", "spawn_agent", "read_file"}))
 	if len(got) != 1 || got[0] != "read_file" {
 		t.Fatalf("denied tools must be dropped even when explicitly allowed, got %v", got)
-	}
-}
-
-func TestTeammateRegistry_DoesNotMutateSource(t *testing.T) {
-	src := teammateTestRegistry("team_review_decide", "read_file")
-	_ = TeammateRegistry(src, []string{"read_file"})
-	if _, ok := src.Get("team_review_decide"); !ok {
-		t.Fatal("source registry must keep leader-only tools")
-	}
-	if TeammateRegistry(nil, nil) != nil {
-		t.Fatal("nil source must return nil")
 	}
 }

@@ -132,35 +132,3 @@ func TestIssue994StdioWriteFailureNoWaiterLeak(t *testing.T) {
 		t.Fatalf("waiter leaked after write failure: %d entries remain", leaked)
 	}
 }
-
-func TestIssue994SendWSUnlockedNilConnNoPanic(t *testing.T) {
-	c := NewClient("ws-nil", "ws", nil)
-	if c.wsConn != nil {
-		t.Fatal("precondition: fresh ws client should have nil wsConn")
-	}
-	id := NewIntID(1)
-	req := Request{JSONRPC: "2.0", Method: "test/method", Params: json.RawMessage(`{}`), ID: &id}
-	resp, err := c.sendWSUnlocked(context.Background(), req)
-	if err == nil {
-		t.Fatalf("expected error for nil wsConn, got resp=%v", resp)
-	}
-	if c.wsConn != nil {
-		t.Fatal("wsConn must remain nil")
-	}
-
-	c.mu.Lock()
-	leaked := len(c.waiters)
-	c.mu.Unlock()
-	if leaked != 0 {
-		t.Fatalf("waiter leaked after failed ws write: %d entries remain", leaked)
-	}
-}
-
-func TestIssue994RespondToServerRequestWSNilConnNoPanic(t *testing.T) {
-	c := NewClient("ws-nil", "ws", nil)
-	id := NewIntID(7)
-	req := &Request{JSONRPC: "2.0", Method: "sampling/createMessage", ID: &id}
-	if err := c.respondToServerRequestWS(req); err == nil {
-		t.Fatal("expected error for nil wsConn, not nil")
-	}
-}

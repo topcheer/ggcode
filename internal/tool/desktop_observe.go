@@ -103,14 +103,6 @@ func desktopRefElement(ref string) (desktopElement, bool) {
 	return e, true
 }
 
-func resolveDesktopRef(ref string) (int, int, bool) {
-	e, ok := desktopRefElement(ref)
-	if !ok {
-		return 0, 0, false
-	}
-	return e.centerX(), e.centerY(), true
-}
-
 func desktopActionAcceptsRef(action string) bool {
 	switch action {
 	case "click", "double_click", "triple_click", "right_click", "middle_click", "modifier_click",
@@ -356,6 +348,7 @@ func describeDesktopCapture(target desktopCaptureRect, shot ResultImage, imgScal
 // than on the downscaled picture - with rawScale = logical per raw pixel.
 func captureDesktopObserve(ctx context.Context, target desktopCaptureRect, p desktopParams) (shot ResultImage, imgScale float64, rawPath string, rawScale float64, err error) {
 	opts := image.ScreenshotOptions{Format: "png", Quality: desktopJPEGQuality}
+
 	// Without annotation the capture can be encoded in the final format
 	// directly (one encode instead of two).
 	if !desktopAnnotate(p) {
@@ -376,6 +369,7 @@ func captureDesktopObserve(ctx context.Context, target desktopCaptureRect, p des
 		opts.Display = desktopObserveDisplayIndex()
 	}
 	if desktopOCRWanted(p, nil) && ocr.Available() {
+
 		// Keep the full-resolution capture for OCR; removed by the caller.
 		if f, cerr := os.CreateTemp("", "ggcode-ocr-raw-*.png"); cerr == nil {
 			opts.RawOutputPath = f.Name()
@@ -511,6 +505,7 @@ func mergeOCRElements(ctx context.Context, p desktopParams, els []desktopElement
 		scale = 1
 	}
 	if path == "" {
+
 		// Spill the returned image so the backend can read it.
 		if tmp, err := spillImage(shot); err == nil {
 			defer os.Remove(tmp)
@@ -634,6 +629,7 @@ func renderDesktopElements(els []desktopElement, cap int, view desktopView) ([]s
 			other = append(other, e)
 		}
 	}
+
 	// Document order inside each group; interactive elements come first.
 	shown := append(append([]desktopElement{}, interactive...), other...)
 	hidden := len(shown) - cap

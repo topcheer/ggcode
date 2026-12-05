@@ -327,15 +327,6 @@ func TestDetectLangExt(t *testing.T) {
 	}
 }
 
-func ptContainsStr(slice []string, substr string) bool {
-	for _, s := range slice {
-		if ptHasSubstring(s, substr) {
-			return true
-		}
-	}
-	return false
-}
-
 func ptHasSubstring(s, substr string) bool {
 	for i := 0; i <= len(s)-len(substr); i++ {
 		if s[i:i+len(substr)] == substr {

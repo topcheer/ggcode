@@ -1,8 +1,6 @@
 package mcp
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -39,35 +37,6 @@ func TestIssue3790_SSESignatureCaseInsensitive(t *testing.T) {
 		if serverSignature(p[0]) != serverSignature(p[1]) {
 			t.Fatalf("pair %d: case-variant sse types must yield identical signatures: %q vs %q",
 				i, serverSignature(p[0]), serverSignature(p[1]))
-		}
-	}
-}
-
-func TestIssue3790_TwoSSEServersBothMigrate(t *testing.T) {
-	tmp := t.TempDir()
-	home := filepath.Join(tmp, "home")
-	project := filepath.Join(tmp, "project")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(project, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-	writeClaudeConfig(t, filepath.Join(home, ".claude.json"), `{
-  "mcpServers": {
-    "sse-one": {"type": "sse", "url": "https://one.example/sse"},
-    "sse-two": {"type": "sse", "url": "https://two.example/sse"}
-  }
-}`)
-	merged, _ := MergeStartupServers(project, nil)
-	found := map[string]bool{}
-	for _, s := range merged {
-		found[strings.TrimSpace(s.URL)] = true
-	}
-	for _, want := range []string{"https://one.example/sse", "https://two.example/sse"} {
-		if !found[want] {
-			t.Errorf("sse server %s was dropped by dedup (both must migrate)", want)
 		}
 	}
 }

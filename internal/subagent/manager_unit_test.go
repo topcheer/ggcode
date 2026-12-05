@@ -902,84 +902,6 @@ func TestWaitFailed(t *testing.T) {
 	}
 }
 
-func TestWaitForSnapshotNotFound(t *testing.T) {
-	mgr := NewManager(config.SubAgentConfig{})
-	_, err := WaitForSnapshot(context.Background(), mgr, "nonexistent", 0)
-	if err == nil {
-		t.Error("expected error for nonexistent agent")
-	}
-}
-
-func TestWaitForSnapshotImmediate(t *testing.T) {
-	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 5})
-	id := mgr.Spawn("snap", "task", "", nil, context.Background())
-
-	snap, err := WaitForSnapshot(context.Background(), mgr, id, 0)
-	if err != nil {
-		t.Fatalf("WaitForSnapshot error: %v", err)
-	}
-	if snap.ID != id {
-		t.Errorf("snap.ID = %q, want %q", snap.ID, id)
-	}
-}
-
-func TestWaitForSnapshotCompletedBeforeTimeout(t *testing.T) {
-	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 5})
-	id := mgr.Spawn("snap", "task", "", nil, context.Background())
-
-	_, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	mgr.SetCancel(id, cancel)
-
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		mgr.Complete(id, "done", nil)
-	}()
-
-	snap, err := WaitForSnapshot(context.Background(), mgr, id, 2*time.Second)
-	if err != nil {
-		t.Fatalf("WaitForSnapshot error: %v", err)
-	}
-	if snap.Status != StatusCompleted {
-		t.Errorf("status = %q, want completed", snap.Status)
-	}
-}
-
-func TestWaitForSnapshotTimeout(t *testing.T) {
-	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 5})
-	id := mgr.Spawn("slow", "task", "", nil, context.Background())
-
-	_, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	mgr.SetCancel(id, cancel)
-
-	snap, err := WaitForSnapshot(context.Background(), mgr, id, 200*time.Millisecond)
-	if err != nil {
-		t.Fatalf("WaitForSnapshot error: %v", err)
-	}
-	if snap.Status != StatusRunning {
-		t.Errorf("status = %q, want running (timeout returns current snapshot)", snap.Status)
-	}
-}
-
-func TestWaitForSnapshotCtxCancelled(t *testing.T) {
-	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 5})
-	id := mgr.Spawn("ctx", "task", "", nil, context.Background())
-
-	ctx2, cancel := context.WithCancel(context.Background())
-	mgr.SetCancel(id, cancel)
-
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
-
-	_, err := WaitForSnapshot(ctx2, mgr, id, 2*time.Second)
-	if err == nil {
-		t.Error("expected error from cancelled context")
-	}
-}
-
 func TestAgentEventTypeValues(t *testing.T) {
 	if AgentEventText != 0 {
 		t.Errorf("AgentEventText = %d, want 0", AgentEventText)
@@ -1114,5 +1036,89 @@ func TestNotifyUpdateThrottleDeliversDuringStreaming(t *testing.T) {
 
 	if count < 2 {
 		t.Errorf("expected at least 2 deliveries during ~300ms streaming, got %d (throttle bug: lastNotify advanced on skipped calls)", count)
+	}
+}
+
+// waitForSnapshotTestHelper keeps the pre-refactor signature used by these
+// tests on top of the live WaitForSnapshotWithProgress.
+func waitForSnapshotTestHelper(ctx context.Context, mgr *Manager, id string, wait time.Duration) (Snapshot, error) {
+	return WaitForSnapshotWithProgress(ctx, mgr, id, wait, nil)
+}
+
+func TestWaitForSnapshotNotFound(t *testing.T) {
+	mgr := NewManager(config.SubAgentConfig{})
+	_, err := waitForSnapshotTestHelper(context.Background(), mgr, "nonexistent", 0)
+	if err == nil {
+		t.Error("expected error for nonexistent agent")
+	}
+}
+
+func TestWaitForSnapshotImmediate(t *testing.T) {
+	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 5})
+	id := mgr.Spawn("snap", "task", "", nil, context.Background())
+
+	snap, err := waitForSnapshotTestHelper(context.Background(), mgr, id, 0)
+	if err != nil {
+		t.Fatalf("WaitForSnapshot error: %v", err)
+	}
+	if snap.ID != id {
+		t.Errorf("snap.ID = %q, want %q", snap.ID, id)
+	}
+}
+
+func TestWaitForSnapshotCompletedBeforeTimeout(t *testing.T) {
+	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 5})
+	id := mgr.Spawn("snap", "task", "", nil, context.Background())
+
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mgr.SetCancel(id, cancel)
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		mgr.Complete(id, "done", nil)
+	}()
+
+	snap, err := waitForSnapshotTestHelper(context.Background(), mgr, id, 2*time.Second)
+	if err != nil {
+		t.Fatalf("WaitForSnapshot error: %v", err)
+	}
+	if snap.Status != StatusCompleted {
+		t.Errorf("status = %q, want completed", snap.Status)
+	}
+}
+
+func TestWaitForSnapshotTimeout(t *testing.T) {
+	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 5})
+	id := mgr.Spawn("slow", "task", "", nil, context.Background())
+
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mgr.SetCancel(id, cancel)
+
+	snap, err := waitForSnapshotTestHelper(context.Background(), mgr, id, 200*time.Millisecond)
+	if err != nil {
+		t.Fatalf("WaitForSnapshot error: %v", err)
+	}
+	if snap.Status != StatusRunning {
+		t.Errorf("status = %q, want running (timeout returns current snapshot)", snap.Status)
+	}
+}
+
+func TestWaitForSnapshotCtxCancelled(t *testing.T) {
+	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 5})
+	id := mgr.Spawn("ctx", "task", "", nil, context.Background())
+
+	ctx2, cancel := context.WithCancel(context.Background())
+	mgr.SetCancel(id, cancel)
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+
+	_, err := waitForSnapshotTestHelper(ctx2, mgr, id, 2*time.Second)
+	if err == nil {
+		t.Error("expected error from cancelled context")
 	}
 }

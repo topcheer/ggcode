@@ -206,35 +206,6 @@ func TestCausalAttribution_MultiLineGrepNotCmdOutput(t *testing.T) {
 	}
 }
 
-func TestComputeCRSRecencyAloneInsufficient(t *testing.T) {
-	edit := causalEditStep{filePath: "/w/main.go", dirPath: "/w"}
-
-	if got := computeCRS(edit, nil, 10); got != 0 {
-		t.Fatalf("recency without file evidence must score 0, got %d", got)
-	}
-
-	if got := computeCRS(edit, []string{"/w/main.go"}, 5); got < causalWtErrorFileMatch {
-		t.Fatalf("exact match + recency must include the file-match weight, got %d", got)
-	}
-}
-
-func TestComputeCRSDetail_FileMatchNotInferableFromScore(t *testing.T) {
-	edit := causalEditStep{filePath: "internal/agent/my_edit.go", dirPath: "internal/agent"}
-
-	score, matched, _ := computeCRSDetail(edit, []string{"cmd/app/main.go:12: oops"}, 8, nil)
-	if matched {
-		t.Fatal("unrelated error file must not set fileMatch")
-	}
-	if score < causalWtErrorFileMatch {
-		t.Logf("note: recency-heavy score %d still exceeds 50 - wording must rely on fileMatch only", score)
-	}
-
-	score2, matched2, _ := computeCRSDetail(edit, []string{"internal/agent/my_edit.go"}, 1, nil)
-	if !matched2 || score2 < causalWtErrorFileMatch {
-		t.Fatalf("exact match must set fileMatch with weight, got matched=%v score=%d", matched2, score2)
-	}
-}
-
 func TestCausalAttribution_SuffixAmbiguityEndToEnd(t *testing.T) {
 	s := newCausalAttributionState()
 	s.recordEdit("edit_file", "pkg/api/types.go", 1)

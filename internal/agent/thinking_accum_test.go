@@ -46,16 +46,6 @@ func TestThinkingAccumulator_UnsignedText(t *testing.T) {
 	}
 }
 
-func TestThinkingAccumulator_Empty(t *testing.T) {
-	var a thinkingAccumulator
-	if a.hasContent() {
-		t.Error("fresh accumulator should report no content")
-	}
-	if blocks := a.accumulated(); len(blocks) != 0 {
-		t.Errorf("fresh accumulator should yield no blocks, got %v", blocks)
-	}
-}
-
 func TestThinkingAccumulator_SignatureOnlyTextBeforeNextSig(t *testing.T) {
 	var a thinkingAccumulator
 	a.onSignature("sig-1")

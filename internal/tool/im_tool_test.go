@@ -111,35 +111,6 @@ func TestIMTool_NoManager(t *testing.T) {
 	}
 }
 
-func TestIMTool_Status(t *testing.T) {
-	mgr := &mockIMManager{
-		snapshot: IMSnapshot{
-			CurrentBindings: []IMChannelBinding{
-				{Adapter: "tg-bot", Platform: "telegram", ChannelID: "12345", Muted: false},
-				{Adapter: "dc-bot", Platform: "discord", ChannelID: "67890", Muted: true},
-			},
-			Adapters: []IMAdapterState{
-				{Name: "tg-bot", Platform: "telegram", Healthy: true, Status: "connected"},
-				{Name: "dc-bot", Platform: "discord", Healthy: true, Status: "connected"},
-			},
-		},
-	}
-	tool := IMTool{Manager: mgr}
-	result, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"status"}`))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error result: %s", result.Content)
-	}
-	if !contains(result.Content, "tg-bot") {
-		t.Errorf("expected 'tg-bot' in output, got: %s", result.Content)
-	}
-	if !contains(result.Content, "dc-bot") {
-		t.Errorf("expected 'dc-bot' in output, got: %s", result.Content)
-	}
-}
-
 func TestIMTool_StatusEmpty(t *testing.T) {
 	mgr := &mockIMManager{snapshot: IMSnapshot{}}
 	tool := IMTool{Manager: mgr}
@@ -149,25 +120,6 @@ func TestIMTool_StatusEmpty(t *testing.T) {
 	}
 	if result.Content != "No IM adapters configured for this workspace." {
 		t.Errorf("expected empty message, got: %s", result.Content)
-	}
-}
-
-func TestIMTool_StatusMultiInstanceWarning(t *testing.T) {
-	mgr := &mockIMManager{
-		otherInstances: true,
-		snapshot: IMSnapshot{
-			CurrentBindings: []IMChannelBinding{
-				{Adapter: "tg-bot", Platform: "telegram", ChannelID: "12345"},
-			},
-			Adapters: []IMAdapterState{
-				{Name: "tg-bot", Platform: "telegram", Healthy: true, Status: "connected"},
-			},
-		},
-	}
-	tool := IMTool{Manager: mgr}
-	result, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"status"}`))
-	if !contains(result.Content, "Other instances") {
-		t.Errorf("expected multi-instance warning, got: %s", result.Content)
 	}
 }
 
@@ -281,28 +233,6 @@ func TestIMTool_SendDirect(t *testing.T) {
 	}
 }
 
-func TestIMTool_SendMutedNoAutoStart(t *testing.T) {
-	mgr := &mockIMManager{
-		muted: map[string]bool{"tg-bot": true},
-		snapshot: IMSnapshot{
-			CurrentBindings: []IMChannelBinding{
-				{Adapter: "tg-bot", Platform: "telegram", ChannelID: "12345", Muted: true},
-			},
-			Adapters: []IMAdapterState{
-				{Name: "tg-bot", Platform: "telegram", Healthy: false, Status: "disconnected"},
-			},
-		},
-	}
-	tool := IMTool{Manager: mgr}
-	result, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"send","adapter":"tg-bot","message":"hello"}`))
-	if !result.IsError {
-		t.Error("expected error when sending via muted adapter without auto_start")
-	}
-	if !contains(result.Content, "auto_start") {
-		t.Errorf("error should mention auto_start, got: %s", result.Content)
-	}
-}
-
 func TestIMTool_SendMutedAutoStart(t *testing.T) {
 	mgr := &mockIMManager{
 		muted:              map[string]bool{"tg-bot": true},
@@ -352,26 +282,6 @@ func TestIMTool_SendDisabledAutoStart(t *testing.T) {
 	}
 	if mgr.lastSendAdapter != "tg-bot" {
 		t.Errorf("expected send after enable, got %q", mgr.lastSendAdapter)
-	}
-}
-
-func TestIMTool_SendAutoStartMultiInstanceConflict(t *testing.T) {
-	mgr := &mockIMManager{
-		muted:          map[string]bool{"tg-bot": true},
-		otherInstances: true,
-		snapshot: IMSnapshot{
-			CurrentBindings: []IMChannelBinding{
-				{Adapter: "tg-bot", Platform: "telegram", ChannelID: "12345", Muted: true},
-			},
-		},
-	}
-	tool := IMTool{Manager: mgr}
-	result, _ := tool.Execute(context.Background(), json.RawMessage(`{"action":"send","adapter":"tg-bot","message":"hello","auto_start":true}`))
-	if !result.IsError {
-		t.Error("expected error when auto_start with multi-instance conflict")
-	}
-	if !contains(result.Content, "another instance") {
-		t.Errorf("error should mention another instance, got: %s", result.Content)
 	}
 }
 

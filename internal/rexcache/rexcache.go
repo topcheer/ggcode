@@ -61,10 +61,3 @@ func Must(pattern string) *regexp.Regexp {
 	}
 	return re
 }
-
-// Len reports the number of cached patterns (test hook).
-func Len() int {
-	mu.RLock()
-	defer mu.RUnlock()
-	return len(cache)
-}

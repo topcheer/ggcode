@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/debug"
@@ -48,16 +47,6 @@ func (t *planAdherenceTrend) Samples() []planAdherenceSample {
 		return nil
 	}
 	return t.samples
-}
-
-func (t *planAdherenceTrend) trendSummary() string {
-	if t == nil || len(t.samples) == 0 {
-		return ""
-	}
-	first := t.samples[0].Score
-	last := t.samples[len(t.samples)-1].Score
-	return fmt.Sprintf("plan adherence trend: %.2f -> %.2f (n=%d, %d tool calls)",
-		first, last, len(t.samples), t.toolCalls)
 }
 
 func computePlanAdherence(items []planItem, runStats *RunStats) float64 {

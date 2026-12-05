@@ -9,6 +9,12 @@ import (
 	"testing"
 )
 
+func TestSandboxLaunchEntryWiredOnLinux(t *testing.T) {
+	if SandboxLaunchEntry == nil {
+		t.Fatal("SandboxLaunchEntry must be wired by the linux init")
+	}
+}
+
 func TestSandboxWrapLinuxLauncherShape(t *testing.T) {
 	shell, err := exec.LookPath("sh")
 	if err != nil {
@@ -71,12 +77,6 @@ func TestSandboxWrapLinuxLauncherShape(t *testing.T) {
 		if gotTail[i] != wantTail[i] {
 			t.Errorf("tail[%d] = %q, want %q", i, gotTail[i], wantTail[i])
 		}
-	}
-}
-
-func TestSandboxLaunchEntryWiredOnLinux(t *testing.T) {
-	if SandboxLaunchEntry == nil {
-		t.Fatal("SandboxLaunchEntry must be wired by the linux init")
 	}
 }
 

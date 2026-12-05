@@ -70,17 +70,6 @@ func TestGitStatusNonexistentPath(t *testing.T) {
 	}
 }
 
-func TestGitDiffBasic(t *testing.T) {
-	gd := GitDiff{}
-	input, _ := json.Marshal(map[string]string{"path": "."})
-	result, err := gd.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Logf("git diff: %d chars", len(result.Content))
-}
-
 func TestGitDiffInvalidInput(t *testing.T) {
 	gd := GitDiff{}
 	result, err := gd.Execute(context.Background(), json.RawMessage(`bad json`))
@@ -90,17 +79,6 @@ func TestGitDiffInvalidInput(t *testing.T) {
 	if !result.IsError {
 		t.Error("expected error for invalid input")
 	}
-}
-
-func TestGitDiffCached(t *testing.T) {
-	gd := GitDiff{}
-	input, _ := json.Marshal(map[string]interface{}{"path": ".", "cached": true})
-	result, err := gd.Execute(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Logf("git diff --cached: %d chars", len(result.Content))
 }
 
 func TestGitLogBasic(t *testing.T) {
@@ -190,4 +168,26 @@ func TestGitToolDescriptionsDiscourageBroadOrDestructiveActions(t *testing.T) {
 			t.Fatalf("git_stash schema should mention %q, got %s", want, params)
 		}
 	}
+}
+
+func TestGitDiffBasic(t *testing.T) {
+	gd := GitDiff{}
+	input, _ := json.Marshal(map[string]string{"path": "."})
+	result, err := gd.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Logf("git diff: %d chars", len(result.Content))
+}
+
+func TestGitDiffCached(t *testing.T) {
+	gd := GitDiff{}
+	input, _ := json.Marshal(map[string]interface{}{"path": ".", "cached": true})
+	result, err := gd.Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Logf("git diff --cached: %d chars", len(result.Content))
 }

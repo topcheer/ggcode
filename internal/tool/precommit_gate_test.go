@@ -49,25 +49,6 @@ func TestPrecommitBuildCheck_GoPasses(t *testing.T) {
 	}
 }
 
-func TestPrecommitBuildCheck_GoFails(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module testpkg\n\ngo 1.21\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {\n\tx = undefinedVar\n}\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	got := precommitBuildCheck(context.Background(), dir)
-	if got == "" {
-		t.Fatal("expected warning for failing build, got empty string")
-	}
-	if !contains(got, "FAILED") && !contains(got, "failed") {
-		t.Errorf("expected failure indicator, got %q", got)
-	}
-}
-
 func TestPrecommitBuildCheck_Makefile(t *testing.T) {
 	dir := t.TempDir()
 
@@ -134,6 +115,51 @@ func TestDetectPrecommitBuildCommand(t *testing.T) {
 	})
 }
 
+func TestIsBuildErrorLine(t *testing.T) {
+	tests := []struct {
+		line string
+		want bool
+	}{
+		{"main.go:5:2: undefined: x", true},
+		{"main.go:5:2: error: expected semicolon", true},
+		{"error[E0425]: cannot find value `x`", true},
+		{"error: mismatched types", true},
+		{"src/main.c:10:5: error: use of undeclared identifier", true},
+		{"app.ts(10,5): error TS2322: Type 'string' is not assignable", true},
+		{"SyntaxError: invalid syntax", true},
+		{"warning: unused variable", false},
+		{"Building project...", false},
+		{"", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			if got := isBuildErrorLine(tt.line); got != tt.want {
+				t.Errorf("isBuildErrorLine(%q) = %v, want %v", tt.line, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPrecommitBuildCheck_GoFails(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module testpkg\n\ngo 1.21\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {\n\tx = undefinedVar\n}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	got := precommitBuildCheck(context.Background(), dir)
+	if got == "" {
+		t.Fatal("expected warning for failing build, got empty string")
+	}
+	if !contains(got, "FAILED") && !contains(got, "failed") {
+		t.Errorf("expected failure indicator, got %q", got)
+	}
+}
+
 func TestExtractBuildErrors(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -168,32 +194,6 @@ main.go:6:3: cannot use foo (type int) as type string`,
 			errors := extractBuildErrors(tt.output)
 			if len(errors) < tt.wantMin {
 				t.Errorf("expected at least %d errors, got %d: %v", tt.wantMin, len(errors), errors)
-			}
-		})
-	}
-}
-
-func TestIsBuildErrorLine(t *testing.T) {
-	tests := []struct {
-		line string
-		want bool
-	}{
-		{"main.go:5:2: undefined: x", true},
-		{"main.go:5:2: error: expected semicolon", true},
-		{"error[E0425]: cannot find value `x`", true},
-		{"error: mismatched types", true},
-		{"src/main.c:10:5: error: use of undeclared identifier", true},
-		{"app.ts(10,5): error TS2322: Type 'string' is not assignable", true},
-		{"SyntaxError: invalid syntax", true},
-		{"warning: unused variable", false},
-		{"Building project...", false},
-		{"", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.line, func(t *testing.T) {
-			if got := isBuildErrorLine(tt.line); got != tt.want {
-				t.Errorf("isBuildErrorLine(%q) = %v, want %v", tt.line, got, tt.want)
 			}
 		})
 	}

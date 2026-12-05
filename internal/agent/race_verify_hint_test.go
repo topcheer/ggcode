@@ -214,11 +214,3 @@ func TestCountConcurrencyPrimitives_Empty(t *testing.T) {
 		t.Error("expected 0 for empty string")
 	}
 }
-
-func TestCountConcurrencyPrimitives_InvalidGo(t *testing.T) {
-
-	score := countConcurrencyPrimitives("this is not valid Go code at all")
-	if score < 0 {
-		t.Errorf("score should be non-negative, got %d", score)
-	}
-}

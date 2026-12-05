@@ -79,13 +79,3 @@ func (a *Agent) auditToolExecution(name string, args json.RawMessage, result too
 		a.auditToolResult(name, args, audit.StatusOK, "", dur)
 	}
 }
-
-func (a *Agent) auditAnchor() {
-	st := a.auditLedger
-	if st == nil || st.ledger == nil {
-		return
-	}
-	if err := st.ledger.Anchor(); err != nil {
-		debug.Log("agent", "[audit-ledger] anchor failed: %v", err)
-	}
-}

@@ -15,56 +15,12 @@ func newRefusalTestLedger(t *testing.T) *refusalLedger {
 	return newRefusalLedger(t.TempDir())
 }
 
-func TestExtractRefusalsNegationOnly(t *testing.T) {
-	text := "don't touch internal/auth/anything.go. Only use pattern Y. Never run git push --force."
-	got := extractRefusals(text)
-	if len(got) < 2 {
-		t.Fatalf("expected >=2 refusals, got %v", got)
-	}
-	joined := strings.Join(got, "|")
-	if !strings.Contains(joined, "internal/auth") {
-		t.Errorf("path refusal missing: %v", got)
-	}
-	if !strings.Contains(joined, "--force") {
-		t.Errorf("flag refusal missing: %v", got)
-	}
-
-	if strings.Contains(strings.ToLower(joined), "only use") {
-		t.Errorf("exclusivity directive leaked into refusal ledger: %v", got)
-	}
-}
-
 func TestRefusalRecordIdempotent(t *testing.T) {
 	l := newRefusalTestLedger(t)
 	l.record("don't touch internal/auth/core.go", "nl", refusalKindDirect)
 	l.record("don't touch internal/auth/core.go", "nl", refusalKindDirect)
 	if n := len(l.data.Entries); n != 1 {
 		t.Fatalf("expected 1 entry after dup record, got %d", n)
-	}
-}
-
-func TestIssue4284NonDirectiveTextFiltered(t *testing.T) {
-	text := "look at this:\n" +
-		"```go\n// don't touch config/production.yaml manually\n```\n" +
-		"> note: never use --force push here\n" +
-		"2026-10-17 12:00:00 [ERROR] must not retry the deploy\n" +
-		"# avoid touching release.lock in scripts\n" +
-		"but seriously, don't touch secrets/prod.env anymore"
-	got := extractRefusals(text)
-	joined := strings.Join(got, " || ")
-	for _, junk := range []string{"production.yaml", "--force", "retry the deploy", "release.lock"} {
-		if strings.Contains(joined, junk) {
-			t.Errorf("non-directive fragment leaked into ledger: %q in %q", junk, joined)
-		}
-	}
-	hit := false
-	for _, e := range got {
-		if strings.Contains(e, "secrets/prod") {
-			hit = true
-		}
-	}
-	if !hit {
-		t.Errorf("direct refusal must still be extracted, got %q", joined)
 	}
 }
 

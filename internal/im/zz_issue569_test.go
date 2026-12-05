@@ -1,7 +1,6 @@
 package im
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -30,49 +29,10 @@ func (m *mockEmitter) EmitAskUserInteractive(title string, q toolpkg.AskUserQues
 	return map[string]string{"discord": "msg_123", "feishu": "msg_456"}
 }
 
-func (m *mockEmitter) EmitAskUser(text string) {
-	m.emitTextCalls = append(m.emitTextCalls, text)
-}
-
-func (m *mockEmitter) FormatAskUserPrompt(argsJSON string) string {
-	return "Mock AskUser Prompt"
-}
-
-func (m *mockEmitter) TriggerTyping() {}
-
-func (m *mockEmitter) HasTargets() bool                                                         { return true }
-func (m *mockEmitter) Manager() *Manager                                                        { return nil }
-func (m *mockEmitter) Language() string                                                         { return "en" }
-func (m *mockEmitter) SetOutputMode(mode string)                                                {}
-func (m *mockEmitter) OutputMode() string                                                       { return "verbose" }
-func (m *mockEmitter) EmitEvent(event OutboundEvent)                                            {}
-func (m *mockEmitter) EmitUserText(text string)                                                 {}
-func (m *mockEmitter) EmitUserTextExcept(text, excludeAdapter string)                           {}
-func (m *mockEmitter) EmitStatus(status string)                                                 {}
-func (m *mockEmitter) EmitToolStatus(toolName, rawArgs string)                                  {}
-func (m *mockEmitter) EmitRoundSummary(text string, toolCalls, toolSuccesses, toolFailures int) {}
-func (m *mockEmitter) EmitKnightReport(report string)                                           {}
-
 type mockAdapter struct {
 	name                 string
 	interactiveSupported bool
 }
-
-func (m *mockAdapter) Name() string                    { return m.name }
-func (m *mockAdapter) Platform() Platform              { return PlatformDiscord }
-func (m *mockAdapter) Start(ctx context.Context) error { return nil }
-func (m *mockAdapter) Stop(ctx context.Context) error  { return nil }
-func (m *mockAdapter) Send(ctx context.Context, binding ChannelBinding, event OutboundEvent) error {
-	return nil
-}
-func (m *mockAdapter) SendInteractive(ctx context.Context, binding ChannelBinding, msg InteractiveMessage) (string, error) {
-	if !m.interactiveSupported {
-		return "", errors.New("interactive not supported")
-	}
-	return "msg_id", nil
-}
-func (m *mockAdapter) Ping(ctx context.Context) error { return nil }
-func (m *mockAdapter) Close() error                   { return nil }
 
 func TestBugD_EmitTextReturnsError(t *testing.T) {
 	mockEm := &mockEmitter{}

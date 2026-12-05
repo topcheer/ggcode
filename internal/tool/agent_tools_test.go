@@ -10,21 +10,6 @@ import (
 	"github.com/topcheer/ggcode/internal/subagent"
 )
 
-func TestListAgents_Empty(t *testing.T) {
-	mgr := subagent.NewManager(config.SubAgentConfig{})
-	la := ListAgentsTool{Manager: mgr}
-	result, err := la.Execute(context.Background(), json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("unexpected error: %s", result.Content)
-	}
-	if !containsAny(result.Content, "No agent runs") {
-		t.Errorf("expected empty message, got: %s", result.Content)
-	}
-}
-
 func TestSendMessage_MissingTo(t *testing.T) {
 	mgr := subagent.NewManager(config.SubAgentConfig{})
 	sm := SendMessageTool{Manager: mgr}
@@ -184,5 +169,20 @@ func TestAgentToolDescriptionsClarifyOneShotRuns(t *testing.T) {
 	listDesc := ListAgentsTool{}.Description()
 	if !strings.Contains(listDesc, "one-shot") || !strings.Contains(listDesc, "Completed runs remain visible") {
 		t.Fatalf("list_agents description should clarify run lifecycle, got %q", listDesc)
+	}
+}
+
+func TestListAgents_Empty(t *testing.T) {
+	mgr := subagent.NewManager(config.SubAgentConfig{})
+	la := ListAgentsTool{Manager: mgr}
+	result, err := la.Execute(context.Background(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+	if !containsAny(result.Content, "No agent runs") {
+		t.Errorf("expected empty message, got: %s", result.Content)
 	}
 }

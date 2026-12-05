@@ -368,47 +368,6 @@ func sa146WriteLegacyJSONL(t *testing.T, s *JSONLStore, id string, lines []strin
 	}
 }
 
-func TestSA146BackfillTimestampsAssignsMonotonicTimes(t *testing.T) {
-	s := sa146TestStore(t)
-	id := generateID()
-	meta := `{"type":"meta","session_id":"` + id + `"}`
-	m1 := `{"type":"message","session_id":"` + id + `","message":{"role":"user","content":[{"type":"text","text":"legacy a"}]}}`
-	m2 := `{"type":"message","session_id":"` + id + `","message":{"role":"assistant","content":[{"type":"text","text":"legacy b"}]}}`
-	sa146WriteLegacyJSONL(t, s, id, []string{meta, m1, m2})
-
-	if firstMessageHasTimestamp(s.sessionPath(id)) {
-		t.Fatal("legacy session should report no timestamp before backfill")
-	}
-	s.backfillTimestamps(id)
-
-	if !firstMessageHasTimestamp(s.sessionPath(id)) {
-		t.Fatal("first message still has no timestamp after backfill")
-	}
-	data, err := os.ReadFile(s.sessionPath(id))
-	if err != nil {
-		t.Fatalf("read backfilled file: %v", err)
-	}
-	var last time.Time
-	msgs := 0
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		var rec jsonlRecord
-		if json.Unmarshal([]byte(line), &rec) != nil || rec.Type != "message" {
-			continue
-		}
-		msgs++
-		if rec.Timestamp.IsZero() {
-			t.Error("message record still has zero timestamp after backfill")
-		}
-		if !last.IsZero() && !rec.Timestamp.After(last) {
-			t.Errorf("timestamps not strictly increasing: %v not after %v", rec.Timestamp, last)
-		}
-		last = rec.Timestamp
-	}
-	if msgs != 2 {
-		t.Errorf("scanned %d message records, want 2", msgs)
-	}
-}
-
 func TestSA146BackfillTimestampsSkipsTimestampedSessions(t *testing.T) {
 	s := sa146TestStore(t)
 	id := generateID()
@@ -964,23 +923,6 @@ func TestSA146CleanupOlderThanDeleteErrorSurfaces(t *testing.T) {
 	if err == nil {
 		t.Error("Delete failure must surface, not be swallowed")
 	}
-}
-
-func TestSA146BackfillTimestampsOpenFailure(t *testing.T) {
-	s := sa146TestStore(t)
-	id := generateID()
-	m1 := `{"type":"message","session_id":"` + id + `","message":{"role":"user","content":[{"type":"text","text":"no ts"}]}}`
-	sa146WriteLegacyJSONL(t, s, id, []string{m1})
-
-	if err := os.Chmod(s.sessionPath(id), 0o000); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	defer func() { _ = os.Chmod(s.sessionPath(id), 0o600) }()
-
-	if firstMessageHasTimestamp(s.sessionPath(id)) {
-		t.Error("unreadable file should report false, not true")
-	}
-	s.backfillTimestamps(id)
 }
 
 func TestSA146LoadIndexPermError(t *testing.T) {

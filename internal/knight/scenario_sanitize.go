@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"regexp"
-	"strings"
 )
 
 type sanitizationRule struct {
@@ -33,10 +32,6 @@ func sanitizeScenarioText(s string) string {
 		s = rule.pattern.ReplaceAllString(s, rule.repl)
 	}
 	return s
-}
-
-func containsRedactedSensitive(s string) bool {
-	return strings.Contains(s, "[REDACTED_")
 }
 
 func (k *Knight) ClearSkillScenarios() error {

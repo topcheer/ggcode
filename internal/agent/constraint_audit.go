@@ -238,30 +238,3 @@ func (c *constraintAuditState) observe(prompt string) {
 	}
 	c.constraints = buildConstraints(prompt)
 }
-
-func (c *constraintAuditState) checkAndInject() string {
-	if c == nil {
-		return ""
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.fired || len(c.constraints) < constraintAuditMinItems {
-		return ""
-	}
-	c.fired = true
-	var b strings.Builder
-	b.WriteString("[constraint-audit] The task listed ")
-	b.WriteString(itoaPivot(len(c.constraints)))
-	b.WriteString(" explicit requirements:\n")
-	for i, item := range c.constraints {
-		b.WriteString("  ")
-		b.WriteString(itoaPivot(i + 1))
-		b.WriteString(". ")
-		b.WriteString(item)
-		b.WriteString("\n")
-	}
-	b.WriteString("Before finishing, output one line per item above: `[done]` or `[not done]` with a word of evidence. " +
-		"For every [not done] item, either complete it now or state concretely why it is out of scope. " +
-		"Do not summarize around items you skip.")
-	return b.String()
-}

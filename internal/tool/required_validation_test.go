@@ -34,25 +34,6 @@ func TestValidateRequiredParams_OneMissing(t *testing.T) {
 	}
 }
 
-func TestValidateRequiredParams_MultipleMissing(t *testing.T) {
-	schema := json.RawMessage(`{
-		"type": "object",
-		"properties": {"path": {"type": "string"}, "pattern": {"type": "string"}, "description": {"type": "string"}},
-		"required": ["path", "pattern", "description"]
-	}`)
-	args := json.RawMessage(`{"path": "/tmp"}`)
-	msg := ValidateRequiredParams(schema, args, "")
-	if msg == "" {
-		t.Fatal("expected missing params error, got empty")
-	}
-
-	for _, s := range []string{"pattern", "description"} {
-		if !containsStr(msg, s) {
-			t.Errorf("expected %q in message, got: %s", s, msg)
-		}
-	}
-}
-
 func TestValidateRequiredParams_EmptyString(t *testing.T) {
 	schema := json.RawMessage(`{
 		"type": "object",
@@ -215,6 +196,25 @@ func TestIsEmptyValue(t *testing.T) {
 		got := isEmptyValue(json.RawMessage(tt.input))
 		if got != tt.want {
 			t.Errorf("isEmptyValue(%s) = %v, want %v", tt.input, got, tt.want)
+		}
+	}
+}
+
+func TestValidateRequiredParams_MultipleMissing(t *testing.T) {
+	schema := json.RawMessage(`{
+		"type": "object",
+		"properties": {"path": {"type": "string"}, "pattern": {"type": "string"}, "description": {"type": "string"}},
+		"required": ["path", "pattern", "description"]
+	}`)
+	args := json.RawMessage(`{"path": "/tmp"}`)
+	msg := ValidateRequiredParams(schema, args, "")
+	if msg == "" {
+		t.Fatal("expected missing params error, got empty")
+	}
+
+	for _, s := range []string{"pattern", "description"} {
+		if !containsStr(msg, s) {
+			t.Errorf("expected %q in message, got: %s", s, msg)
 		}
 	}
 }

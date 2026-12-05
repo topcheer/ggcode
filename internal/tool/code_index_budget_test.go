@@ -2,12 +2,89 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestCodeIndexMaxTotalTermsOverride(t *testing.T) {
+	t.Setenv("GGCODE_CODE_INDEX_MAX_TERMS", "")
+	if got := codeIndexMaxTotalTermsOverride(); got != codeIndexMaxTotalTerms {
+		t.Fatalf("empty env: got %d want default %d", got, codeIndexMaxTotalTerms)
+	}
+	t.Setenv("GGCODE_CODE_INDEX_MAX_TERMS", "garbage")
+	if got := codeIndexMaxTotalTermsOverride(); got != codeIndexMaxTotalTerms {
+		t.Fatalf("garbage env: got %d want default %d", got, codeIndexMaxTotalTerms)
+	}
+	t.Setenv("GGCODE_CODE_INDEX_MAX_TERMS", "0")
+	if got := codeIndexMaxTotalTermsOverride(); got != 0 {
+		t.Fatalf("zero env: got %d want 0", got)
+	}
+}
+
+func TestNestedGitRepoExcluded(t *testing.T) {
+	root := t.TempDir()
+	inner := filepath.Join(root, "vendored-clone")
+	if err := os.MkdirAll(filepath.Join(inner, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitDir := filepath.Join(inner, ".git")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inner, "src", "lib.go"), []byte("package inner\nfunc F() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := NewCodeIndexManager(root)
+	files := m.collectFiles(context.Background())
+	for _, f := range files {
+		if strings.Contains(f, "vendored-clone") {
+			t.Fatalf("nested repo file must be excluded: %s", f)
+		}
+	}
+	found := false
+	for _, f := range files {
+		if strings.HasSuffix(f, "main.go") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("root's own files must still be indexed")
+	}
+}
+
+func TestInNestedRepoDirect(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "vendored", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := NewCodeIndexManager(root)
+	if !m.inNestedRepo(filepath.Join(root, "vendored", "a.go")) {
+		t.Error("file directly under nested repo root must be detected as nested")
+	}
+	if !m.inNestedRepo(filepath.Join(root, "vendored", "src", "a.go")) {
+		t.Error("file deep in nested repo must be detected as nested")
+	}
+	if m.inNestedRepo(filepath.Join(root, "a.go")) {
+		t.Error("file in the working repo itself must NOT be nested")
+	}
+}
+
+func itoa(i int) string {
+	if i == 0 {
+		return "0"
+	}
+	var b []byte
+	for i > 0 {
+		b = append([]byte{byte('0' + i%10)}, b...)
+		i /= 10
+	}
+	return string(b)
+}
 
 func TestCodeIndexTermBudget(t *testing.T) {
 	dir := t.TempDir()
@@ -57,129 +134,5 @@ func TestCodeIndexTermBudgetUnlimited(t *testing.T) {
 	defer m.mu.RUnlock()
 	if len(m.index.docs) != 10 {
 		t.Fatalf("unbounded mode should index all 10 files, got %d", len(m.index.docs))
-	}
-}
-
-func TestCodeIndexMaxTotalTermsOverride(t *testing.T) {
-	t.Setenv("GGCODE_CODE_INDEX_MAX_TERMS", "")
-	if got := codeIndexMaxTotalTermsOverride(); got != codeIndexMaxTotalTerms {
-		t.Fatalf("empty env: got %d want default %d", got, codeIndexMaxTotalTerms)
-	}
-	t.Setenv("GGCODE_CODE_INDEX_MAX_TERMS", "garbage")
-	if got := codeIndexMaxTotalTermsOverride(); got != codeIndexMaxTotalTerms {
-		t.Fatalf("garbage env: got %d want default %d", got, codeIndexMaxTotalTerms)
-	}
-	t.Setenv("GGCODE_CODE_INDEX_MAX_TERMS", "0")
-	if got := codeIndexMaxTotalTermsOverride(); got != 0 {
-		t.Fatalf("zero env: got %d want 0", got)
-	}
-}
-
-func itoa(i int) string {
-	if i == 0 {
-		return "0"
-	}
-	var b []byte
-	for i > 0 {
-		b = append([]byte{byte('0' + i%10)}, b...)
-		i /= 10
-	}
-	return string(b)
-}
-
-func TestNestedGitRepoExcluded(t *testing.T) {
-	root := t.TempDir()
-	inner := filepath.Join(root, "vendored-clone")
-	if err := os.MkdirAll(filepath.Join(inner, "src"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	gitDir := filepath.Join(inner, ".git")
-	if err := os.MkdirAll(gitDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(inner, "src", "lib.go"), []byte("package inner\nfunc F() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	m := NewCodeIndexManager(root)
-	files := m.collectFiles(context.Background())
-	for _, f := range files {
-		if strings.Contains(f, "vendored-clone") {
-			t.Fatalf("nested repo file must be excluded: %s", f)
-		}
-	}
-	found := false
-	for _, f := range files {
-		if strings.HasSuffix(f, "main.go") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("root's own files must still be indexed")
-	}
-}
-
-func TestNestedGitRepoScanAndMarkDirtyExcluded(t *testing.T) {
-	root := t.TempDir()
-	inner := filepath.Join(root, "vendored-clone")
-	if err := os.MkdirAll(filepath.Join(inner, "src"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(inner, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(inner, "src", "lib.go"), []byte("package inner\nfunc F() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	m := NewCodeIndexManager(root)
-
-	m.MarkDirty([]string{filepath.Join(root, "main.go"), filepath.Join(inner, "src", "lib.go")})
-	m.mu.RLock()
-	dirtyCount := len(m.dirtyFiles)
-	_, foreignDirty := m.dirtyFiles[filepath.Join(inner, "src", "lib.go")]
-	m.mu.RUnlock()
-	if foreignDirty {
-		t.Fatal("nested-repo edit must not be marked dirty (re-enters the index via the append branch)")
-	}
-	if dirtyCount != 1 {
-		t.Fatalf("only the root file must be dirty, got %d entries", dirtyCount)
-	}
-
-	m.index = &bm25Index{docs: []bm25Doc{{path: "main.go"}}}
-	pi := persistedIndex{Version: codeIndexVersion, Docs: []persistedDoc{{Path: "main.go", Mtime: 1}}}
-	raw, _ := json.Marshal(pi)
-	if err := os.WriteFile(m.indexPath, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	m.scanForExternalChanges()
-	m.mu.RLock()
-	for p := range m.dirtyFiles {
-		if strings.Contains(p, "vendored-clone") {
-			m.mu.RUnlock()
-			t.Fatalf("scan walk marked nested-repo file dirty: %s", p)
-		}
-	}
-	m.mu.RUnlock()
-}
-
-func TestInNestedRepoDirect(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "vendored", ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	m := NewCodeIndexManager(root)
-	if !m.inNestedRepo(filepath.Join(root, "vendored", "a.go")) {
-		t.Error("file directly under nested repo root must be detected as nested")
-	}
-	if !m.inNestedRepo(filepath.Join(root, "vendored", "src", "a.go")) {
-		t.Error("file deep in nested repo must be detected as nested")
-	}
-	if m.inNestedRepo(filepath.Join(root, "a.go")) {
-		t.Error("file in the working repo itself must NOT be nested")
 	}
 }

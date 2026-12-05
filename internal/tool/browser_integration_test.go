@@ -74,28 +74,6 @@ func runBrowserAction(t *testing.T, b *Browser, action string, extra map[string]
 
 const testSite = "https://www.facebook.com"
 
-func TestBrowserIntegration_NavigateContent(t *testing.T) {
-	skipIfNoChrome(t)
-	b := NewBrowser()
-	defer b.doCloseSession("default", "itest")
-
-	result := runBrowserAction(t, b, "navigate", map[string]interface{}{
-		"url": testSite,
-	})
-	if result.IsError {
-		t.Fatalf("navigate failed: %s", result.Content)
-	}
-
-	result = runBrowserAction(t, b, "content", nil)
-	if result.IsError {
-		t.Fatalf("content failed: %s", result.Content)
-	}
-
-	if len(result.Content) < 50 {
-		t.Errorf("content too short for a SPA page: %s", result.Content)
-	}
-}
-
 func TestBrowserIntegration_NavigateWaitFor(t *testing.T) {
 	skipIfNoChrome(t)
 	b := NewBrowser()
@@ -107,33 +85,6 @@ func TestBrowserIntegration_NavigateWaitFor(t *testing.T) {
 	})
 	if result.IsError {
 		t.Fatalf("navigate with wait_for failed: %s", result.Content)
-	}
-}
-
-func TestBrowserIntegration_Extract(t *testing.T) {
-	skipIfNoChrome(t)
-	b := NewBrowser()
-	defer b.doCloseSession("default", "itest")
-
-	runBrowserAction(t, b, "navigate", map[string]interface{}{"url": testSite})
-
-	result := runBrowserAction(t, b, "extract", map[string]interface{}{
-		"selector": "a",
-	})
-	if result.IsError {
-		t.Fatalf("extract a failed: %s", result.Content)
-	}
-
-	if !strings.Contains(result.Content, "[a") {
-		t.Errorf("extract a should find link elements: %s", result.Content)
-	}
-
-	result = runBrowserAction(t, b, "extract", nil)
-	if result.IsError {
-		t.Fatalf("extract full page failed: %s", result.Content)
-	}
-	if len(result.Content) < 50 {
-		t.Errorf("full page extract too short: %s", result.Content)
 	}
 }
 
@@ -229,26 +180,6 @@ func TestBrowserIntegration_Scroll(t *testing.T) {
 	if !strings.Contains(result.Content, "Scrolled") {
 		t.Errorf("scroll output: %s", result.Content)
 	}
-}
-
-func TestBrowserIntegration_Screenshot(t *testing.T) {
-	skipIfNoChrome(t)
-	b := NewBrowser()
-	defer b.doCloseSession("default", "itest")
-
-	runBrowserAction(t, b, "navigate", map[string]interface{}{"url": testSite})
-
-	result := runBrowserAction(t, b, "screenshot", nil)
-	if result.IsError {
-		t.Fatalf("screenshot failed: %s", result.Content)
-	}
-	if len(result.Images) == 0 {
-		t.Fatal("screenshot should return an image")
-	}
-	if len(result.Images[0].Base64) < 1000 {
-		t.Errorf("screenshot base64 data too small: %d chars", len(result.Images[0].Base64))
-	}
-	t.Logf("captured %d chars of base64 image data", len(result.Images[0].Base64))
 }
 
 func TestBrowserIntegration_WaitTimeout(t *testing.T) {
@@ -411,4 +342,73 @@ func TestBrowserEvaluateFramePureExpression(t *testing.T) {
 	if !strings.Contains(result.Content, "frame-content") {
 		t.Errorf("frame extract should find #inside in the iframe, got: %s", result.Content)
 	}
+}
+
+func TestBrowserIntegration_NavigateContent(t *testing.T) {
+	skipIfNoChrome(t)
+	b := NewBrowser()
+	defer b.doCloseSession("default", "itest")
+
+	result := runBrowserAction(t, b, "navigate", map[string]interface{}{
+		"url": testSite,
+	})
+	if result.IsError {
+		t.Fatalf("navigate failed: %s", result.Content)
+	}
+
+	result = runBrowserAction(t, b, "content", nil)
+	if result.IsError {
+		t.Fatalf("content failed: %s", result.Content)
+	}
+
+	if len(result.Content) < 50 {
+		t.Errorf("content too short for a SPA page: %s", result.Content)
+	}
+}
+
+func TestBrowserIntegration_Extract(t *testing.T) {
+	skipIfNoChrome(t)
+	b := NewBrowser()
+	defer b.doCloseSession("default", "itest")
+
+	runBrowserAction(t, b, "navigate", map[string]interface{}{"url": testSite})
+
+	result := runBrowserAction(t, b, "extract", map[string]interface{}{
+		"selector": "a",
+	})
+	if result.IsError {
+		t.Fatalf("extract a failed: %s", result.Content)
+	}
+
+	if !strings.Contains(result.Content, "[a") {
+		t.Errorf("extract a should find link elements: %s", result.Content)
+	}
+
+	result = runBrowserAction(t, b, "extract", nil)
+	if result.IsError {
+		t.Fatalf("extract full page failed: %s", result.Content)
+	}
+	if len(result.Content) < 50 {
+		t.Errorf("full page extract too short: %s", result.Content)
+	}
+}
+
+func TestBrowserIntegration_Screenshot(t *testing.T) {
+	skipIfNoChrome(t)
+	b := NewBrowser()
+	defer b.doCloseSession("default", "itest")
+
+	runBrowserAction(t, b, "navigate", map[string]interface{}{"url": testSite})
+
+	result := runBrowserAction(t, b, "screenshot", nil)
+	if result.IsError {
+		t.Fatalf("screenshot failed: %s", result.Content)
+	}
+	if len(result.Images) == 0 {
+		t.Fatal("screenshot should return an image")
+	}
+	if len(result.Images[0].Base64) < 1000 {
+		t.Errorf("screenshot base64 data too small: %d chars", len(result.Images[0].Base64))
+	}
+	t.Logf("captured %d chars of base64 image data", len(result.Images[0].Base64))
 }

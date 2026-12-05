@@ -1,11 +1,5 @@
 package agent
 
-// Residual pure helpers recovered from the removed advisory-gate files
-// (irrev_gate.go, premature_success.go, tool_arg_complexity.go) during the
-// advisory-gate removal sweep. These are pure command-classification /
-// arg-sanitization functions still referenced by non-gate call sites
-// (branch_delete_probe, bare_edit_streak, agent_tool arg-rationale
-// stripping) and their regression tests. No advisory state, no injection.
 import (
 	"encoding/json"
 	"regexp"
@@ -23,16 +17,6 @@ func psExtractJobID(content string) string {
 	for _, ln := range strings.Split(content, "\n") {
 		ln = strings.TrimSpace(ln)
 		if v, ok := strings.CutPrefix(ln, "Job ID: "); ok && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
-}
-
-func psExtractAgentID(content string) string {
-	for _, ln := range strings.Split(content, "\n") {
-		ln = strings.TrimSpace(ln)
-		if v, ok := strings.CutPrefix(ln, "Sub-agent spawned with ID: "); ok && strings.TrimSpace(v) != "" {
 			return strings.TrimSpace(v)
 		}
 	}
@@ -63,160 +47,6 @@ func psTerminalVerifyOutcome(status string) (terminal bool, passed bool) {
 	default:
 		return false, false
 	}
-}
-
-func psStripCdPrefix(tokens []string) []string {
-	for len(tokens) > 0 && tokens[0] == "cd" {
-		tokens = tokens[1:]
-
-		if len(tokens) > 0 && tokens[0] != "&&" {
-			tokens = tokens[1:]
-		}
-
-		if len(tokens) > 0 && tokens[0] == "&&" {
-			tokens = tokens[1:]
-		}
-	}
-	return tokens
-}
-
-func psIsVerifyCommand(cmd string) bool {
-	if cmd == "" {
-		return false
-	}
-	lower := strings.ToLower(cmd)
-	tokens := strings.Fields(lower)
-	tokens = psStripCdPrefix(tokens)
-	if len(tokens) == 0 {
-		return false
-	}
-
-	if isVerify, handled := psBuildSystemVerify(tokens); handled {
-		return isVerify
-	}
-
-	for _, pat := range verifyCmdPatterns {
-		if strings.Contains(pat, " ") {
-
-			cmdPosTokens := psCommandPositionTokens(tokens)
-			for t := range cmdPosTokens {
-
-				if i := indexOfToken(tokens, t); i >= 0 {
-					if i+len(strings.Fields(pat)) <= len(tokens) {
-						substr := strings.Join(tokens[i:i+len(strings.Fields(pat))], " ")
-						if substr == pat {
-							return true
-						}
-					}
-				}
-			}
-			continue
-		}
-
-		for t := range psCommandPositionTokens(tokens) {
-			if t == pat {
-				return true
-			}
-
-			if psSegmentFirstTokens(tokens)[t] && (strings.HasPrefix(t, pat+"-") || strings.HasPrefix(t, pat+"_")) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func psBuildSystemVerify(tokens []string) (isVerify, handled bool) {
-	switch tokens[0] {
-	case "make", "gmake", "mingw32-make":
-
-		for _, t := range tokens[1:] {
-			if strings.HasPrefix(t, "-") || strings.Contains(t, "=") {
-				continue
-			}
-			if makeVerifyTargets[t] {
-				return true, true
-			}
-		}
-		return false, true
-	case "npm", "yarn", "pnpm", "bun":
-
-		if len(tokens) >= 2 {
-			script := ""
-			if tokens[1] == "run" && len(tokens) >= 3 {
-				script = tokens[2]
-			} else if tokens[1] != "run" {
-				script = tokens[1]
-			}
-			if script != "" && npmVerifyScripts[script] {
-				return true, true
-			}
-		}
-		return false, true
-	case "mvn", "mvnw", "./mvnw":
-		for _, t := range tokens[1:] {
-			if mvnVerifyPhases[t] {
-				return true, true
-			}
-		}
-		return false, true
-	case "gradle", "gradlew", "./gradlew":
-		for _, t := range tokens[1:] {
-			if gradleVerifyTasks[t] {
-				return true, true
-			}
-		}
-		return false, true
-	case "cmake":
-		for _, t := range tokens[1:] {
-			if cmakeVerifyTargets[t] || strings.HasPrefix(t, "--target=") {
-				return true, true
-			}
-		}
-		return false, true
-	}
-	return false, false
-}
-
-func psSegmentFirstTokens(tokens []string) map[string]bool {
-	cmds := make(map[string]bool)
-	segFirst := true
-	for _, t := range tokens {
-		if t == "|" || t == "||" || t == "&&" || t == ";" {
-			segFirst = true
-			continue
-		}
-		if segFirst {
-			cmds[t] = true
-		}
-		segFirst = false
-	}
-	return cmds
-}
-
-func psCommandPositionTokens(tokens []string) map[string]bool {
-	cmds := make(map[string]bool)
-	segFirst := true
-	prevRunner := false
-	prevM := false
-	for _, t := range tokens {
-		if t == "|" || t == "||" || t == "&&" || t == ";" {
-			segFirst = true
-			prevRunner = false
-			prevM = false
-			continue
-		}
-		switch {
-		case segFirst:
-			cmds[t] = true
-		case prevRunner || prevM:
-			cmds[t] = true
-		}
-		segFirst = false
-		prevRunner = psRunnerPrefixes[t]
-		prevM = t == "-m"
-	}
-	return cmds
 }
 
 func irrevSplitShellSegments(cmd string) []string {
@@ -351,37 +181,6 @@ var cmakeVerifyTargets = map[string]bool{
 	"--build": true, "--target": true,
 }
 
-func intToStr(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	pos := len(buf)
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	for n > 0 {
-		pos--
-		buf[pos] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		pos--
-		buf[pos] = '-'
-	}
-	return string(buf[pos:])
-}
-
-func indexOfToken(tokens []string, token string) int {
-	for i, t := range tokens {
-		if t == token {
-			return i
-		}
-	}
-	return -1
-}
-
 var psRunnerPrefixes = map[string]bool{
 	"go": true, "cargo": true, "uv": true, "poetry": true, "npx": true,
 	"bunx": true, "dotnet": true, "deno": true, "ruby": true, "bundle": true,
@@ -497,14 +296,6 @@ func classifyDebtAction(toolName, args string) debtAction {
 		return action
 	}
 	return debtNeutral
-}
-
-func isCommandChannelTool(name string) bool {
-	switch name {
-	case "run_command", "bash", "powershell", "start_command", "wait_command", "read_command_output":
-		return true
-	}
-	return false
 }
 
 func isVerificationCommand(args string) bool {

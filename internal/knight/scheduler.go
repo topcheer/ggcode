@@ -1155,11 +1155,6 @@ func (d *autoPromoteEvalDecision) finalizeFailureMode() {
 	}
 }
 
-func parseAutoPromoteEvalOutput(output string) (bool, string) {
-	decision := parseAutoPromoteEvalDecision(output)
-	return decision.Allowed(), decision.Rationale
-}
-
 func parseAutoPromoteEvalDecision(output string) autoPromoteEvalDecision {
 	decision := autoPromoteEvalDecision{RawOutput: truncateEvalRawOutput(output)}
 	for _, line := range strings.Split(output, "\n") {

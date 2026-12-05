@@ -190,6 +190,24 @@ func TestLevenshteinForEnum(t *testing.T) {
 	}
 }
 
+func TestValidateSchemaConstraints_EnumNoSuggestion(t *testing.T) {
+	schema := json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"action": {"type": "string", "enum": ["read", "write", "delete"]}
+		}
+	}`)
+	args := json.RawMessage(`{"action": "explode"}`)
+	msg := ValidateSchemaConstraints(schema, args)
+	if msg == "" {
+		t.Fatal("invalid enum should fail")
+	}
+
+	if containsStr(msg, "Did you mean") {
+		t.Errorf("should not suggest for distant match, got: %s", msg)
+	}
+}
+
 func TestValidateSchemaConstraints_EnumSuggestion(t *testing.T) {
 	schema := json.RawMessage(`{
 		"type": "object",
@@ -211,23 +229,5 @@ func TestValidateSchemaConstraints_EnumSuggestion(t *testing.T) {
 
 	if !containsStr(msg, "Did you mean") {
 		t.Errorf("error should include suggestion for close match, got: %s", msg)
-	}
-}
-
-func TestValidateSchemaConstraints_EnumNoSuggestion(t *testing.T) {
-	schema := json.RawMessage(`{
-		"type": "object",
-		"properties": {
-			"action": {"type": "string", "enum": ["read", "write", "delete"]}
-		}
-	}`)
-	args := json.RawMessage(`{"action": "explode"}`)
-	msg := ValidateSchemaConstraints(schema, args)
-	if msg == "" {
-		t.Fatal("invalid enum should fail")
-	}
-
-	if containsStr(msg, "Did you mean") {
-		t.Errorf("should not suggest for distant match, got: %s", msg)
 	}
 }

@@ -67,7 +67,6 @@ package memreclaim
 // N defaults to 10 (GGCODE_MEM_SAMPLE_TOP). Dir override:
 // GGCODE_MEM_SAMPLE_JSONL_DIR. Full profiles remain available on demand
 // via the built-in pprof port.
-
 import (
 	"bufio"
 	"bytes"
@@ -220,18 +219,6 @@ type samplerState struct {
 
 var sampler samplerState
 
-// reset clears interval-delta state; the next written record behaves like
-// a first sample (no deltas). In-package tests use it for hermetic runs.
-func (s *samplerState) reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.havePrev = false
-	s.prevTotalAlloc = 0
-	s.prevNumGC = 0
-	s.prevHeapInuse = 0
-	s.prevAllocBySite = nil
-}
-
 // classifyInterval labels one sampling interval from its exact deltas
 // (#5751):
 //
@@ -269,7 +256,7 @@ func writeStatsLine(ms *runtime.MemStats, force bool) {
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return
+			return // unsymbolized block
 		}
 		dir = filepath.Join(home, ".ggcode")
 	}
@@ -372,34 +359,6 @@ func writeStatsLine(ms *runtime.MemStats, force bool) {
 	f.Write(append(b, '\n'))
 }
 
-// heapTopSites aggregates the runtime heap profile (pprof debug=1 text
-// form) by allocation site and returns the top-N by in-use bytes.
-//
-// Block form:
-//
-//	12: 4096 [12: 4096] @ 0x1 0x2 0x3
-//	#	0x1  pkg.Func+0x10  /path/file.go:42
-//	#	0x2  pkg.Caller+0x20  /path/other.go:7
-//
-// #5710 widening: the innermost symbolized frame (first # line) names the
-// site and the SECOND frame names its immediate caller. The pair is the
-// aggregation key, both with +0x PC offsets stripped, so one function
-// sampled at several PCs merges into a single row (the old key split
-// addPostings+0x3cf from +0x3a3) and workload paths stay distinguishable
-// (who called the allocator).
-func heapTopSites(n int) []siteStat {
-	top, _, _ := heapTopSitesFull(n)
-	return top
-}
-
-// heapTopSitesFull additionally returns the #5720 tail bucket (sites past
-// the top-N cut, aggregated) and sitesTotal (sampled in-use bytes over all
-// aggregated sites), so records can account for the long tail.
-func heapTopSitesFull(n int) ([]siteStat, tailStat, uint64) {
-	agg := heapProfileAgg(n)
-	return agg.Top, agg.Tail, agg.Total
-}
-
 // heapProfileAgg renders the runtime heap profile (debug=1 text form) once
 // and aggregates BOTH views it carries (#5751): the primary block values
 // are in-use sampled bytes/objects (topSites since #5682), the bracket
@@ -436,25 +395,6 @@ func siteKey(fn, caller string) string {
 	return fn + " <- " + caller
 }
 
-// parseHeapTopSites walks the pprof debug=1 heap-profile text form and
-// aggregates blocks by (innermost frame, immediate caller), both
-// offset-stripped. Blocks with no symbolized frame are skipped. Split
-// from heapTopSites so the walk is testable on synthetic profiles.
-func parseHeapTopSites(r io.Reader, n int) []siteStat {
-	top, _, _ := parseHeapTopSitesFull(r, n)
-	return top
-}
-
-// parseHeapTopSitesFull is parseHeapTopSites plus the #5720 tail bucket:
-// the sites past the top-N cut, aggregated into one tailStat, and
-// sitesTotal - the sampled in-use bytes summed over ALL aggregated sites
-// (top + tail). Truncation semantics for the top slice are identical to
-// parseHeapTopSites (the #5710 pins depend on them).
-func parseHeapTopSitesFull(r io.Reader, n int) ([]siteStat, tailStat, uint64) {
-	agg := parseHeapProfile(r, n)
-	return agg.Top, agg.Tail, agg.Total
-}
-
 // profileAgg is the fully aggregated heap profile: the in-use view
 // (legacy topSites ranking + tail + total) and the alloc view derived
 // from the same walk's bracket pairs (#5751).
@@ -488,7 +428,7 @@ func parseHeapProfile(r io.Reader, n int) profileAgg {
 	var rate uint64
 	flush := func(fn, caller string, objs, bts, allocObjs, allocBts uint64) {
 		if fn == "" {
-			return // unsymbolized block
+			return
 		}
 		key := siteKey(fn, caller)
 		e := agg[key]
@@ -511,6 +451,7 @@ func parseHeapProfile(r io.Reader, n int) profileAgg {
 		line := sc.Text()
 		switch {
 		case strings.HasPrefix(line, "heap profile:"):
+
 			// header: "heap profile: N: B [N: B] @ heap/RATE" (#5751)
 			if i := strings.Index(line, "@ heap/"); i >= 0 {
 				rest := strings.TrimSpace(line[i+len("@ heap/"):])
@@ -536,6 +477,7 @@ func parseHeapProfile(r io.Reader, n int) profileAgg {
 		case strings.HasPrefix(line, "#"), line == "":
 			continue // MemStats dump or blank
 		default:
+
 			// new block header: "objs: bytes [allocobjs: allocbytes] @ ..."
 			flush(curFn, curCaller, curObjs, curBytes, curAllocObjs, curAllocBytes)
 			curFn, curCaller, curObjs, curBytes = "", "", 0, 0
@@ -558,6 +500,7 @@ func parseHeapProfile(r io.Reader, n int) profileAgg {
 				continue
 			}
 			curObjs, curBytes, haveBlock = objs, bts, true
+
 			// bracket pair: cumulative alloc view (#5751); parse failures
 			// leave alloc at zero - the in-use view still aggregates.
 			if ap := strings.Split(strings.TrimSpace(bracket), ": "); len(ap) == 2 {

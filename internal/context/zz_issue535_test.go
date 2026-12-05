@@ -167,34 +167,6 @@ func TestIssue535_EstimateTokensCalibratedScriptTiers(t *testing.T) {
 	}
 }
 
-func TestIssue535_EstimateMessagesTokensCountsReasoningAndToolUse(t *testing.T) {
-	reasoning := strings.Repeat("r", 10000)
-	content := []provider.ContentBlock{{Type: "text", Text: reasoning}}
-	for i := 0; i < 10; i++ {
-		content = append(content, provider.ContentBlock{
-			Type:     "tool_use",
-			ToolID:   "call",
-			ToolName: "read_file",
-			Input:    []byte(`{"path":"/a.go"}`),
-		})
-	}
-	msg := provider.Message{Role: "assistant", Content: content}
-
-	sliceEstimate := estimateMessagesTokens([]provider.Message{msg})
-	perMsgEstimate := estimateTokensStandalone(msg)
-
-	if sliceEstimate != perMsgEstimate {
-		t.Errorf("estimateMessagesTokens (%d) != estimateTokens (%d) — accounting paths diverged (Bug B)",
-			sliceEstimate, perMsgEstimate)
-	}
-	if sliceEstimate < 2858 {
-		t.Errorf("estimateMessagesTokens = %d, want ≥ 2858 (10K reasoning chars must be counted)", sliceEstimate)
-	}
-	if sliceEstimate < 2920 {
-		t.Errorf("estimateMessagesTokens = %d, tool_use ×6 overhead appears missing", sliceEstimate)
-	}
-}
-
 func TestIssue535_EstimateMessagesTokensReasoningSensitivity(t *testing.T) {
 	plain := []provider.Message{{Role: "assistant", Content: []provider.ContentBlock{
 		{Type: "text", Text: "answer"},

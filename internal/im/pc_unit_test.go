@@ -140,55 +140,6 @@ func TestPCEncodeInviteToURI(t *testing.T) {
 	}
 }
 
-func TestPCDecodeInvite_URI(t *testing.T) {
-	invite := PCInvite{
-		Version:    1,
-		SessionID:  "sess-123",
-		SessionKey: "key-abc",
-	}
-	uri, _ := PCEncodeInviteToURI(invite)
-
-	decoded, err := pcDecodeInviteString(uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if decoded.SessionID != "sess-123" {
-		t.Errorf("expected SessionID=sess-123, got %q", decoded.SessionID)
-	}
-}
-
-func TestPCDecodeInvite_JSON(t *testing.T) {
-	input := `{"version":1,"sessionId":"json-sess","sessionKey":"json-key"}`
-	decoded, err := pcDecodeInviteString(input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if decoded.SessionID != "json-sess" {
-		t.Errorf("expected json-sess, got %q", decoded.SessionID)
-	}
-}
-
-func TestPCDecodeInvite_InvalidURI(t *testing.T) {
-	_, err := pcDecodeInviteString("privateclaw://connect?noplayload=bad")
-	if err == nil {
-		t.Error("expected error for missing payload")
-	}
-}
-
-func TestPCDecodeInvite_InvalidBase64(t *testing.T) {
-	_, err := pcDecodeInviteString("!!!not-base64!!!")
-	if err == nil {
-		t.Error("expected error for invalid base64")
-	}
-}
-
-func TestPCDecodeInvite_InvalidJSON(t *testing.T) {
-	_, err := pcDecodeInviteString("{bad json}")
-	if err == nil {
-		t.Error("expected error for invalid JSON")
-	}
-}
-
 func TestPCBuildMessageID(t *testing.T) {
 	id := pcBuildMessageID("test")
 	if !strings.HasPrefix(id, "test-") {
@@ -205,43 +156,6 @@ func TestPCNowISO(t *testing.T) {
 	_, err := time.Parse("2006-01-02T15:04:05.000Z", result)
 	if err != nil {
 		t.Errorf("expected valid ISO timestamp, got %q: %v", result, err)
-	}
-}
-
-func TestPCPayloadAccessors(t *testing.T) {
-	p := pcPayload{
-		"kind":  "user_message",
-		"text":  "hello",
-		"flag":  true,
-		"count": float64(42),
-	}
-
-	if pcPayloadKind(p) != "user_message" {
-		t.Errorf("kind = %q", pcPayloadKind(p))
-	}
-	if pcPayloadString(p, "text") != "hello" {
-		t.Errorf("text = %q", pcPayloadString(p, "text"))
-	}
-	if !pcPayloadBool(p, "flag") {
-		t.Error("flag should be true")
-	}
-	if pcPayloadInt(p, "count") != 42 {
-		t.Errorf("count = %d", pcPayloadInt(p, "count"))
-	}
-
-	if pcPayloadString(p, "missing") != "" {
-		t.Error("expected empty for missing string")
-	}
-	if pcPayloadBool(p, "missing") {
-		t.Error("expected false for missing bool")
-	}
-	if pcPayloadInt(p, "missing") != 0 {
-		t.Error("expected 0 for missing int")
-	}
-
-	p["int_val"] = 99
-	if pcPayloadInt(p, "int_val") != 99 {
-		t.Errorf("int_val = %d", pcPayloadInt(p, "int_val"))
 	}
 }
 

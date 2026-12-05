@@ -11,6 +11,19 @@ import (
 
 const zaiCodingURL = "https://open.bigmodel.cn/api/coding/paas/v4"
 
+type keyCaptureProbe struct {
+	called int
+	gotKey string
+	gotURL string
+	usage.UsageInfo
+}
+
+type kimiCaptureProbe struct {
+	called int
+	gotKey string
+	gotURL string
+}
+
 func TestSidebarUsageAttributionByExactURL(t *testing.T) {
 	m := newTestModel()
 	cfg := config.DefaultConfig()
@@ -119,17 +132,12 @@ func TestExplainUsageSidebarBranches(t *testing.T) {
 	}
 }
 
-type keyCaptureProbe struct {
-	called int
-	gotKey string
-	gotURL string
-	usage.UsageInfo
-}
-
 func (p *keyCaptureProbe) Vendor() string { return "zai" }
+
 func (p *keyCaptureProbe) MatchesURL(baseURL string) bool {
 	return strings.Contains(baseURL, "open.bigmodel.cn")
 }
+
 func (p *keyCaptureProbe) Fetch(ctx context.Context, baseURL, apiKey string) (*usage.UsageInfo, error) {
 	p.called++
 	p.gotKey = apiKey
@@ -216,16 +224,12 @@ func TestFetchCmdReturnsRealMsg(t *testing.T) {
 	}
 }
 
-type kimiCaptureProbe struct {
-	called int
-	gotKey string
-	gotURL string
-}
-
 func (p *kimiCaptureProbe) Vendor() string { return "kimi" }
+
 func (p *kimiCaptureProbe) MatchesURL(baseURL string) bool {
 	return strings.Contains(baseURL, "api.kimi.com")
 }
+
 func (p *kimiCaptureProbe) Fetch(ctx context.Context, baseURL, apiKey string) (*usage.UsageInfo, error) {
 	p.called++
 	p.gotKey = apiKey

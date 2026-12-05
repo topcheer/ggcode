@@ -1,12 +1,8 @@
 package agent
 
 import (
-	"fmt"
 	"regexp"
-	"strings"
 	"sync"
-
-	"github.com/topcheer/ggcode/internal/debug"
 )
 
 type ambiguityPointState struct {
@@ -130,32 +126,6 @@ var quickTaskPhrases = []string{
 	"is there", "are there", "where is", "where are",
 }
 
-func ambPhraseIndex(text, phrase string) int {
-	for from := 0; ; {
-		idx := strings.Index(text[from:], phrase)
-		if idx < 0 {
-			return -1
-		}
-		i := from + idx
-		end := i + len(phrase)
-		beforeOK := i == 0 || !isWordByte(text[i-1])
-		afterOK := end >= len(text) || !isWordByte(text[end])
-		if !afterOK && end < len(text) && text[end] == 's' &&
-			(end+1 >= len(text) || !isWordByte(text[end+1])) {
-
-			afterOK = true
-		}
-		if beforeOK && afterOK {
-			return i
-		}
-		from = end
-	}
-}
-
-func ambContainsPhrase(text, phrase string) bool {
-	return ambPhraseIndex(text, phrase) >= 0
-}
-
 var ambDirectionRe = regexp.MustCompile(`(?i)\b(asc|desc|ascending|descending)\b`)
 
 var ambiguitySuppressors = map[string][]*regexp.Regexp{
@@ -174,109 +144,4 @@ var ambiguitySuppressors = map[string][]*regexp.Regexp{
 	"帮我排序":  {regexp.MustCompile(`升序|降序|倒序|正序|从大到小|从小到大`)},
 	"重命名一下": {regexp.MustCompile(`改成|改为|重命名为`)},
 	"改个名":   {regexp.MustCompile(`改成|改为|重命名为`)},
-}
-
-func ambBreakAt(text string, i int) bool {
-	b := text[i]
-	if b == '.' && i+1 < len(text) && isWordByte(text[i+1]) {
-		return false
-	}
-	return b == '.' || b == '!' || b == '?' || b == '\n' || b == ';'
-}
-
-func ambSentenceAt(text string, start, end int) string {
-	left := start
-	for left > 0 && !ambBreakAt(text, left-1) {
-		left--
-	}
-	right := end
-	for right < len(text) && !ambBreakAt(text, right) {
-		right++
-	}
-	return text[left:right]
-}
-
-func ambDisambiguated(phrase, sentence string) bool {
-	for _, re := range ambiguitySuppressors[phrase] {
-		if re.MatchString(sentence) {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *Agent) checkAmbiguityPoints(userPrompt string) string {
-	a.ambiguityPoint.mu.Lock()
-	defer a.ambiguityPoint.mu.Unlock()
-
-	if a.ambiguityPoint.fired {
-		return ""
-	}
-
-	if len(userPrompt) == 0 {
-		return ""
-	}
-
-	if len(strings.TrimSpace(userPrompt)) < 6 {
-		return ""
-	}
-
-	lower := strings.ToLower(userPrompt)
-	trimmed := strings.TrimSpace(lower)
-
-	for _, q := range quickTaskPhrases {
-		if strings.HasPrefix(trimmed, q) {
-			return ""
-		}
-	}
-
-	var signals []AmbiguitySignal
-	seen := make(map[string]bool)
-	for _, pat := range ambiguityPatterns {
-		i := ambPhraseIndex(lower, pat.phrase)
-		if i < 0 {
-			continue
-		}
-
-		if ambDisambiguated(pat.phrase, ambSentenceAt(lower, i, i+len(pat.phrase))) {
-			continue
-		}
-		key := pat.category
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		signals = append(signals, AmbiguitySignal{
-			Phrase:     pat.phrase,
-			Category:   pat.category,
-			Suggestion: pat.suggestion,
-		})
-	}
-
-	if len(signals) == 0 {
-		return ""
-	}
-
-	if len(signals) > 3 {
-		signals = signals[:3]
-	}
-
-	a.ambiguityPoint.fired = true
-
-	var sb strings.Builder
-	sb.WriteString("[Ambiguity Detection] The request contains phrases with multiple valid interpretations. ")
-	sb.WriteString("Research shows that silently choosing one interpretation is a leading cause of intent mismatch ")
-	sb.WriteString("(Lahiri, arXiv:2603.17150). Before proceeding, briefly clarify:\n\n")
-
-	for i, sig := range signals {
-		sb.WriteString(fmt.Sprintf("  %d. \"%s\" -- clarify %s\n", i+1, sig.Phrase, sig.Suggestion))
-	}
-
-	sb.WriteString("\n")
-	sb.WriteString("If the user's intent is already clear from context, proceed without asking. ")
-	sb.WriteString("But if the above points genuinely have multiple valid answers, a brief clarification ")
-	sb.WriteString("prevents wasted iterations from choosing the wrong interpretation.")
-
-	debug.Log("agent", "ambiguity point detector: %d signals detected, injecting guidance", len(signals))
-	return sb.String()
 }

@@ -709,11 +709,6 @@ func TestIdleRunner_SkipsTaskWithUnmetDependency(t *testing.T) {
 
 type panicAgent struct{}
 
-func (a *panicAgent) RunStream(_ context.Context, _ string, onEvent func(provider.StreamEvent), origin ...string) error {
-	onEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "boom"})
-	panic("agent exploded mid-stream")
-}
-
 func TestRollbackClaimedTask(t *testing.T) {
 	mgr := newTestManager()
 	snap := mgr.CreateTeam("rollback-unit", "leader")
@@ -816,6 +811,7 @@ func TestIdleRunner_CoalescesReasoningDeltas(t *testing.T) {
 	if reasoning[0] != "is implicitly in" || reasoning[1] != "Final answer:" {
 		t.Fatalf("reasoning segments not coalesced per segment: %q", reasoning)
 	}
+
 	// the live TUI stream still gets every delta (passthrough unchanged)
 	mu.Lock()
 	defer mu.Unlock()

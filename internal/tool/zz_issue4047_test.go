@@ -4,6 +4,23 @@ import (
 	"testing"
 )
 
+func TestIssue4047AddedBinaryRegistersInStats(t *testing.T) {
+	diff := "diff --git a/new.png b/new.png\n" +
+		"new file mode 100644\n" +
+		"index 0000000..1234567\n" +
+		"Binary files /dev/null and b/new.png differ\n"
+	stats := parseDiffStats(diff)
+	found := false
+	for _, f := range stats.files {
+		if f == "new.png" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("added binary must be registered in stats.files, got: %v", stats.files)
+	}
+}
+
 func TestIssue4047BinaryHeaderAllThreeForms(t *testing.T) {
 	modify := "Binary files a/x.png and b/x.png differ"
 	added := "Binary files /dev/null and b/new.png differ"
@@ -26,22 +43,5 @@ func TestIssue4047BinaryHeaderAllThreeForms(t *testing.T) {
 	}
 	if diffBinaryHeader.MatchString("Binary files a/x.png and b/y.png differences") {
 		t.Fatal("truncated marker must not match")
-	}
-}
-
-func TestIssue4047AddedBinaryRegistersInStats(t *testing.T) {
-	diff := "diff --git a/new.png b/new.png\n" +
-		"new file mode 100644\n" +
-		"index 0000000..1234567\n" +
-		"Binary files /dev/null and b/new.png differ\n"
-	stats := parseDiffStats(diff)
-	found := false
-	for _, f := range stats.files {
-		if f == "new.png" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("added binary must be registered in stats.files, got: %v", stats.files)
 	}
 }

@@ -59,22 +59,6 @@ func RecordUsage(name string) error {
 	return nil
 }
 
-func UsageScore(name string) float64 {
-	trimmed := normalizeSkillName(name)
-	if trimmed == "" {
-		return 0
-	}
-
-	skillUsageMu.Lock()
-	defer skillUsageMu.Unlock()
-
-	usage, err := loadUsageLocked()
-	if err != nil {
-		return 0
-	}
-	return usageScore(usage[trimmed], time.Now())
-}
-
 func usageScore(entry skillUsageEntry, now time.Time) float64 {
 	if entry.UsageCount <= 0 || entry.LastUsedAt <= 0 {
 		return 0

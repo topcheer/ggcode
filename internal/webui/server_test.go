@@ -1,7 +1,6 @@
 package webui
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -438,46 +437,6 @@ type mockAgent struct {
 	events      []provider.StreamEvent
 	messages    []provider.Message
 	delay       time.Duration
-}
-
-func (m *mockAgent) RunStream(ctx context.Context, userMsg string, onEvent func(provider.StreamEvent), origin ...string) error {
-	m.lastMsg = userMsg
-	return m.RunStreamWithContent(ctx, []provider.ContentBlock{provider.TextBlock(userMsg)}, onEvent)
-}
-
-func (m *mockAgent) RunStreamWithContent(ctx context.Context, content []provider.ContentBlock, onEvent func(provider.StreamEvent), origin ...string) error {
-	m.lastContent = content
-	if len(content) > 0 && content[0].Type == "text" {
-		m.lastMsg = content[0].Text
-	}
-	m.messages = append(m.messages, provider.Message{Role: "user", Content: content})
-	time.Sleep(m.delay)
-	for _, e := range m.events {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-			onEvent(e)
-		}
-	}
-
-	var textContent string
-	for _, e := range m.events {
-		if e.Type == provider.StreamEventText {
-			textContent += e.Text
-		}
-	}
-	if textContent != "" {
-		m.messages = append(m.messages, provider.Message{
-			Role:    "assistant",
-			Content: []provider.ContentBlock{{Type: "text", Text: textContent}},
-		})
-	}
-	return nil
-}
-
-func (m *mockAgent) Messages() []provider.Message {
-	return m.messages
 }
 
 type mockChatBridge struct {

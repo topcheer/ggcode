@@ -183,6 +183,28 @@ func TestReadMCPResourceRuneBoundary(t *testing.T) {
 	}
 }
 
+func TestCoerceNestedUnchangedWhenTyped(t *testing.T) {
+	schema := json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"list": {
+				"type": "array",
+				"items": {
+					"type": "object",
+					"properties": {"n": {"type": "integer"}}
+				}
+			}
+		}
+	}`)
+	args := json.RawMessage(`{"list":[{"n":1},{"n":"2"}]}`)
+	out := CoerceArguments(schema, args)
+
+	want := `{"list":[{"n":1},{"n":2}]}`
+	if got := string(out); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
 func TestCoerceNestedValues(t *testing.T) {
 	schema := json.RawMessage(`{
 		"type": "object",
@@ -235,27 +257,5 @@ func TestCoerceNestedValues(t *testing.T) {
 	}
 	if got.Opts.Depth != 3 || !got.Opts.Force {
 		t.Errorf("opts not coerced: %+v", got.Opts)
-	}
-}
-
-func TestCoerceNestedUnchangedWhenTyped(t *testing.T) {
-	schema := json.RawMessage(`{
-		"type": "object",
-		"properties": {
-			"list": {
-				"type": "array",
-				"items": {
-					"type": "object",
-					"properties": {"n": {"type": "integer"}}
-				}
-			}
-		}
-	}`)
-	args := json.RawMessage(`{"list":[{"n":1},{"n":"2"}]}`)
-	out := CoerceArguments(schema, args)
-
-	want := `{"list":[{"n":1},{"n":2}]}`
-	if got := string(out); got != want {
-		t.Fatalf("got %s, want %s", got, want)
 	}
 }

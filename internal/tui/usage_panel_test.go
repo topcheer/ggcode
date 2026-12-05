@@ -1,12 +1,14 @@
 package tui
 
 import (
-	"github.com/topcheer/ggcode/internal/config"
 	"strings"
 	"testing"
 
+	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/usage"
 )
+
+type errString string
 
 func TestUsagePanelRendersAnchors(t *testing.T) {
 	if got := usagePercentColorCode(79); got != "10" {
@@ -110,7 +112,5 @@ func TestUsageInfoUpdatedMsgFlowsPanelAndSidebar(t *testing.T) {
 		t.Fatal("error must clear sidebar snapshot (no stale data)")
 	}
 }
-
-type errString string
 
 func (e errString) Error() string { return string(e) }

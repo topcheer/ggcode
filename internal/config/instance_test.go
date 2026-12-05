@@ -522,10 +522,6 @@ func containsLine(s, substr string) bool {
 	return false
 }
 
-func containsYAMLValue(s, value string) bool {
-	return containsLine(s, value) || containsLine(s, "\""+value+"\"")
-}
-
 func TestInstanceAccessors_NoInstance(t *testing.T) {
 	cfg := &Config{}
 	if cfg.InstanceDirPath() != "" {

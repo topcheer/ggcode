@@ -5,41 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/config"
 )
-
-func TestCompletionCapabilityGateAndValidation(t *testing.T) {
-	c := NewClient("cap-test", "true", nil)
-
-	c.setNegotiatedState("2025-06-18", ServerCaps{})
-	if c.HasCompletion() {
-		t.Fatal("HasCompletion = true with empty capabilities")
-	}
-
-	_, err := c.Complete(context.Background(), CompleteRequest{Ref: CompleteReference{Name: "deploy"}, Argument: "env"})
-	if err == nil || !strings.Contains(err.Error(), "does not advertise completions") {
-		t.Fatalf("Complete on uncapable server: got %v, want capability gate error", err)
-	}
-
-	c.setNegotiatedState("2025-06-18", ServerCaps{Completions: &struct{}{}})
-	if !c.HasCompletion() {
-		t.Fatal("HasCompletion = false with completions capability advertised")
-	}
-
-	_, err = c.Complete(context.Background(), CompleteRequest{Ref: CompleteReference{}, Argument: "env"})
-	if err == nil || !strings.Contains(err.Error(), "requires a prompt name or resource URI") {
-		t.Fatalf("Complete with empty reference: got %v, want validation error", err)
-	}
-
-	_, err = c.Complete(context.Background(), CompleteRequest{Ref: CompleteReference{Name: "deploy", URI: "file:///tpl/{x}"}, Argument: "env"})
-	if err == nil || !strings.Contains(err.Error(), "not both") {
-		t.Fatalf("Complete with both reference kinds: got %v, want validation error", err)
-	}
-}
 
 func TestCompletionWireFormatPromptRef(t *testing.T) {
 	testCompletionWireFormat(t, CompleteRequest{

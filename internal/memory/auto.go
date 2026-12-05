@@ -39,10 +39,6 @@ func NewAutoMemory() *AutoMemory {
 
 // NewAutoMemoryAt builds an AutoMemory rooted at an explicit directory
 // (tests, sweeps over isolated stores).
-func NewAutoMemoryAt(dir string) *AutoMemory {
-	_ = os.MkdirAll(dir, 0755)
-	return &AutoMemory{dir: dir}
-}
 
 func NewProjectAutoMemory(workingDir string) *AutoMemory {
 	home := config.HomeDir()
@@ -249,6 +245,7 @@ type MemoryEntryInfo struct {
 	Uses      int
 	LastUsed  time.Time
 	Preview   string
+
 	// UpdatedAt is the entry file's modification time, i.e. when the entry
 	// content was last written.
 	UpdatedAt time.Time

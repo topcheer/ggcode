@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -64,25 +63,6 @@ func TestIssue593_P3(t *testing.T) {
 
 	if !s.categoriesRun[phantomCatCI] {
 		t.Error("P3 failed: ci_status should arm CI category")
-	}
-}
-
-func TestIssue593_P4(t *testing.T) {
-
-	if psIsVerifyCommand(`grep -n "go test" Makefile`) {
-		t.Error("P4 failed: grep with quoted 'go test' should not count as verification")
-	}
-
-	if !psIsVerifyCommand(`go test ./...`) {
-		t.Error("P4 failed: 'go test' at command position should count")
-	}
-
-	if !psIsVerifyCommand(`make test`) {
-		t.Error("P4 failed: 'make test' should count")
-	}
-
-	if psIsVerifyCommand(`make clean`) {
-		t.Error("P4 failed: 'make clean' should not count")
 	}
 }
 
@@ -184,77 +164,6 @@ func TestIssue593_ExtractCommandArg(t *testing.T) {
 			got := extractCommandArg(tt.argsJSON)
 			if got != tt.want {
 				t.Errorf("extractCommandArg() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestIssue593_IndexOfToken(t *testing.T) {
-	tokens := []string{"go", "test", "./...", "-v"}
-
-	tests := []struct {
-		name  string
-		token string
-		want  int
-	}{
-		{"found first", "go", 0},
-		{"found middle", "test", 1},
-		{"found last", "-v", 3},
-		{"not found", "cargo", -1},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := indexOfToken(tokens, tt.token)
-			if got != tt.want {
-				t.Errorf("indexOfToken() = %d, want %d", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestIssue593_PsCommandPositionTokens(t *testing.T) {
-	tests := []struct {
-		name     string
-		cmd      string
-		wantCmds []string
-	}{
-		{
-			name:     "simple command",
-			cmd:      "go test ./...",
-			wantCmds: []string{"go", "test"},
-		},
-		{
-			name:     "grep with quoted test",
-			cmd:      "grep -n \"go test\" Makefile",
-			wantCmds: []string{"grep"},
-		},
-		{
-			name:     "pipeline",
-			cmd:      "go build | go test",
-			wantCmds: []string{"go", "build", "go", "test"},
-		},
-		{
-			name:     "cargo test",
-			cmd:      "cargo test",
-			wantCmds: []string{"cargo", "test"},
-		},
-		{
-			name:     "python -m pytest",
-			cmd:      "python -m pytest",
-			wantCmds: []string{"python", "pytest"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tokens := strings.Fields(tt.cmd)
-			cmdPosTokens := psCommandPositionTokens(tokens)
-
-			for _, wantCmd := range tt.wantCmds {
-				if !cmdPosTokens[wantCmd] {
-					t.Errorf("expected command position token %q not found", wantCmd)
-				}
 			}
 		})
 	}

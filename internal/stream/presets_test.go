@@ -51,44 +51,6 @@ func TestPresetByIDReturnsPointer(t *testing.T) {
 	}
 }
 
-func TestPresetNames(t *testing.T) {
-	names := PresetNames()
-	if len(names) != len(Presets) {
-		t.Errorf("PresetNames() returned %d names, expected %d", len(names), len(Presets))
-	}
-
-	found := false
-	for _, n := range names {
-		if n == "YouTube" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Error("PresetNames() should contain 'YouTube'")
-	}
-}
-
-func TestPresetsByRegion(t *testing.T) {
-	byRegion := PresetsByRegion()
-
-	intl, ok := byRegion["international"]
-	if !ok {
-		t.Fatal("expected 'international' region")
-	}
-	if len(intl) == 0 {
-		t.Error("international region should have presets")
-	}
-
-	china, ok := byRegion["china"]
-	if !ok {
-		t.Fatal("expected 'china' region")
-	}
-	if len(china) == 0 {
-		t.Error("china region should have presets")
-	}
-}
-
 func TestAllPresetsHaveRequiredFields(t *testing.T) {
 	for _, p := range Presets {
 		t.Run(p.ID, func(t *testing.T) {

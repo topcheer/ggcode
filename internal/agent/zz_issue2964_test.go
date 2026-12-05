@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -38,22 +37,5 @@ func TestIssue2964MarkerToolsStillDetected(t *testing.T) {
 	}
 	if !isPoorResult("mcp__probe__tool", "\n\n[... MCP result truncated: 9000 bytes total, showing first 4000 ...]") {
 		t.Error("isPoorResult(mcp__probe__tool, MCP marker) = false, want true")
-	}
-}
-
-func TestIssue2964TrackerEndToEnd(t *testing.T) {
-	tr := newToolEffTracker()
-	for i := 0; i < 3; i++ {
-		content := strings.Repeat("line of real file content\n", 10) +
-			"\ttrimmed = truncateUTF8Safe(trimmed, maxOutputSize) + \"\\n... [output truncated]\""
-		guidance := tr.recordCall("read_file", content, false)
-		if guidance != "" {
-			t.Fatalf("call %d: guidance fired for successful read_file: %q", i+1, guidance)
-		}
-	}
-
-	s := tr.summary()
-	if strings.Contains(s, "read_file") {
-		t.Errorf("summary() mentions read_file after 3 successful reads:\n%s", s)
 	}
 }

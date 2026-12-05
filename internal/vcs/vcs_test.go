@@ -62,13 +62,6 @@ func TestDetectNested(t *testing.T) {
 	}
 }
 
-func TestDetectOrGitFallback(t *testing.T) {
-	v := DetectOrGit(t.TempDir())
-	if v == nil || v.Name() != "git" {
-		t.Fatalf("expected git fallback, got %v", v)
-	}
-}
-
 func TestGitPreferenceOverJj(t *testing.T) {
 	dir := t.TempDir()
 	os.Mkdir(filepath.Join(dir, ".git"), 0755)
@@ -296,27 +289,4 @@ func TestGitStatus_NotARepo(t *testing.T) {
 	if err == nil {
 		t.Error("expected error for non-repo")
 	}
-}
-
-func setupHgRepo(t *testing.T) string {
-	t.Helper()
-	if !hasBinary("hg") {
-		t.Skip("hg not installed")
-	}
-	dir := t.TempDir()
-	run := func(args ...string) {
-		cmd := exec.Command("hg", args...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("hg %v: %v\n%s", args, err, out)
-		}
-	}
-	run("init")
-
-	os.MkdirAll(filepath.Join(dir, ".hg"), 0755)
-	os.WriteFile(filepath.Join(dir, ".hg", "hgrc"), []byte("[ui]\nusername = Test <test@test.com>\n"), 0644)
-	writeFile(t, dir, "README.md", "# hg repo\n")
-	run("add", "README.md")
-	run("commit", "-m", "initial commit")
-	return dir
 }

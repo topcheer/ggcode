@@ -187,36 +187,6 @@ func validateRevspec(rev string) error {
 	return nil
 }
 
-func validateRefName(ref string) error {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return fmt.Errorf("start_point cannot be empty")
-	}
-	if len(ref) > 200 {
-		return fmt.Errorf("start_point too long")
-	}
-	if strings.Contains(ref, "..") {
-		return fmt.Errorf("start_point %q must not contain '..'", ref)
-	}
-	if strings.HasPrefix(ref, "@{") || strings.HasSuffix(ref, ".lock") {
-		return fmt.Errorf("start_point %q uses a reserved form", ref)
-	}
-
-	for _, ch := range ref {
-		switch ch {
-		case ' ', '~', '^', ':', '?', '*', '[', '\n', '\r', '\\':
-			return fmt.Errorf("start_point %q contains invalid character %q", ref, ch)
-		}
-		if ch < 0x20 || ch == 0x7f {
-			return fmt.Errorf("start_point %q contains control character", ref)
-		}
-	}
-	if strings.HasPrefix(ref, "-") {
-		return fmt.Errorf("start_point %q starts with '-'", ref)
-	}
-	return nil
-}
-
 func checkWorkingTreeDirty(ctx context.Context, dir string, vcsName string) string {
 	var cmd *exec.Cmd
 	if vcsName == "git" {
@@ -270,16 +240,6 @@ func checkWorkingTreeDirty(ctx context.Context, dir string, vcsName string) stri
 			"Use git_stash if you want a clean switch, or commit them first.",
 		strings.Join(parts, ", "),
 	)
-}
-
-func currentBranchName(ctx context.Context, dir string) string {
-	cmd := gitCommand(ctx, "symbolic-ref", "--short", "HEAD")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
 }
 
 func (t GitCheckout) Clone() Tool {

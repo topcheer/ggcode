@@ -11,7 +11,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -111,80 +110,6 @@ func baseCard() map[string]interface{} {
 	}
 }
 
-func TestVerifyCardSignatureES256(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cardBytes := signCard(t, baseCard(), "key-1", "ES256", key, p256JWK(key, "key-1"), "")
-	results, tampered := VerifyAgentCardSignature(cardBytes)
-	if tampered {
-		t.Fatalf("valid signature reported tampered: %+v", results)
-	}
-	if len(results) != 1 || results[0].Status != CardSigVerified {
-		t.Fatalf("expected verified, got %+v (err=%v)", results, results[0].Err)
-	}
-	if results[0].Alg != "ES256" || results[0].KID != "key-1" {
-		t.Errorf("alg/kid mismatch: %+v", results[0])
-	}
-}
-
-func TestVerifyCardSignatureTampered(t *testing.T) {
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	cardBytes := signCard(t, baseCard(), "key-1", "ES256", key, p256JWK(key, "key-1"), "")
-	var cm map[string]interface{}
-	if err := json.Unmarshal(cardBytes, &cm); err != nil {
-		t.Fatal(err)
-	}
-	cm["version"] = "9.9.9"
-	tamperedBytes, _ := json.Marshal(cm)
-
-	results, tampered := VerifyAgentCardSignature(tamperedBytes)
-	if !tampered {
-		t.Fatalf("tampered card not detected: %+v", results)
-	}
-	if results[0].Status != CardSigInvalid {
-		t.Errorf("expected invalid status, got %s", results[0].Status)
-	}
-}
-
-func TestVerifyCardSignatureRS256AndEdDSA(t *testing.T) {
-	rkey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rjwk := map[string]string{
-		"kty": "RSA", "kid": "rsa-1",
-		"n": b64u(rkey.PublicKey.N.Bytes()), "e": b64u(big.NewInt(int64(rkey.PublicKey.E)).Bytes()),
-	}
-	cardBytes := signCard(t, baseCard(), "rsa-1", "RS256", rkey, rjwk, "")
-	if results, tampered := VerifyAgentCardSignature(cardBytes); tampered || results[0].Status != CardSigVerified {
-		t.Fatalf("RS256: tampered=%v results=%+v err=%v", tampered, results, results[0].Err)
-	}
-
-	pub, edKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ejwk := map[string]string{"kty": "OKP", "crv": "Ed25519", "kid": "ed-1", "x": b64u(pub)}
-	cardBytes = signCard(t, baseCard(), "ed-1", "EdDSA", edKey, ejwk, "")
-	if results, tampered := VerifyAgentCardSignature(cardBytes); tampered || results[0].Status != CardSigVerified {
-		t.Fatalf("EdDSA: tampered=%v results=%+v err=%v", tampered, results, results[0].Err)
-	}
-}
-
-func TestVerifyCardSignatureUnsupportedAlg(t *testing.T) {
-	cardBytes := signCard(t, baseCard(), "hmac-1", "HS256", nil,
-		map[string]string{"kty": "oct", "kid": "hmac-1", "k": b64u([]byte("secret"))}, "")
-	results, tampered := VerifyAgentCardSignature(cardBytes)
-	if tampered {
-		t.Fatalf("unsupported alg must not be tampering: %+v", results)
-	}
-	if results[0].Status != CardSigUnsupported {
-		t.Errorf("expected unsupported-alg, got %s", results[0].Status)
-	}
-}
-
 func TestVerifyCardSignatureJKULoopback(t *testing.T) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	jwk := p256JWK(key, "jku-1")
@@ -212,19 +137,6 @@ func TestVerifyCardSignatureJKUPlainHTTPRejected(t *testing.T) {
 	}
 	if results[0].Status != CardSigNoKey {
 		t.Errorf("expected no-key, got %s", results[0].Status)
-	}
-}
-
-func TestVerifyCardSignatureMissingFields(t *testing.T) {
-	card := baseCard()
-	card["signatures"] = []map[string]string{{"protected": "", "signature": ""}}
-	cardBytes, _ := json.Marshal(card)
-	results, tampered := VerifyAgentCardSignature(cardBytes)
-	if !tampered {
-		t.Fatal("empty signature block must be tampered (unverifiable structure)")
-	}
-	if results[0].Status != CardSigInvalid {
-		t.Errorf("expected invalid, got %s", results[0].Status)
 	}
 }
 

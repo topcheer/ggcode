@@ -40,127 +40,10 @@ func farMonthExpr() string {
 	return fmt.Sprintf("%d %d * %d *", target.Minute(), target.Hour(), int(target.Month()))
 }
 
-func TestCronCreateOneShotRejectsFarFutureNextFire(t *testing.T) {
-	s := cron.NewScheduler(func(string, bool) {}, "")
-	defer s.Shutdown()
-	tool := CronCreateTool{Scheduler: s}
+// ~200 days out, deterministic
 
-	farExpr := oneShotExprFor(200) // ~200 days out, deterministic
-	next, err := cron.NextTime(farExpr, time.Now())
-	if err != nil {
-		t.Fatalf("fixture expression must parse: %v", err)
-	}
-	if d := time.Until(next).Hours() / 24; d <= float64(90) {
-		t.Fatalf("fixture must produce a >%d-day NextFire for a meaningful rejection test, got %.0f days", 90, d)
-	}
-
-	result, execErr := tool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(
-		`{"cron": %q, "prompt": "far follow-up", "one_shot": true}`, farExpr)))
-	if execErr != nil {
-		t.Fatal(execErr)
-	}
-	if !result.IsError {
-		t.Fatalf("far-future one-shot must be rejected, got success: %s", result.Content)
-	}
-	for _, want := range []string{
-		"one-shot cron rejected",
-		fmt.Sprintf("beyond the %d-day horizon", 90),
-		"cron parsing slip",
-		`"far": true`,
-	} {
-		if !strings.Contains(result.Content, want) {
-			t.Errorf("rejection should mention %q, got: %s", want, result.Content)
-		}
-	}
-	if !strings.Contains(result.Content, next.Format(time.RFC3339)) {
-		t.Errorf("rejection should surface the computed NextFire %s, got: %s", next.Format(time.RFC3339), result.Content)
-	}
-	if jobs := s.List(); len(jobs) != 0 {
-		t.Errorf("rejected one-shot must not be created, found %d job(s)", len(jobs))
-	}
-}
-
-func TestCronCreateOneShotFarFutureAllowedWithFarFlagAndWarns(t *testing.T) {
-	s := cron.NewScheduler(func(string, bool) {}, "")
-	defer s.Shutdown()
-	tool := CronCreateTool{Scheduler: s}
-
-	result, err := tool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(
-		`{"cron": %q, "prompt": "far follow-up", "one_shot": true, "far": true}`, oneShotExprFor(200))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Fatalf("far=true must allow far-future one-shot, got error: %s", result.Content)
-	}
-	if !strings.Contains(result.Content, "WARNING: far-future one-shot accepted via far=true") {
-		t.Errorf("far=true success should carry the loud warning, got: %s", result.Content)
-	}
-	jobs := s.List()
-	if len(jobs) != 1 {
-		t.Fatalf("expected 1 job with far=true, got %d", len(jobs))
-	}
-}
-
-func TestCronCreateOneShotNearFutureUnaffected(t *testing.T) {
-	s := cron.NewScheduler(func(string, bool) {}, "")
-	defer s.Shutdown()
-	tool := CronCreateTool{Scheduler: s}
-
-	// Near-future one-shot (both one_shot=true and the legacy
-	// recurring=false spelling) must keep working without the far flag.
-	// #5743 note: the legacy time-only "tomorrow morning" fixture now
-	// needs tomorrow=true - after 09:00 local its target time has passed
-	// and the unacknowledged next-day rollover is rejected. The
-	// deterministic always-rolled form "0 0 * * *" replaces it (today
-	// 00:00 has passed at any wall clock), pinning the acked path.
-	near, err := tool.Execute(context.Background(), json.RawMessage(
-		`{"cron": "*/5 * * * *", "prompt": "near", "one_shot": true}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if near.IsError {
-		t.Errorf("near-future one-shot must succeed without far=true: %s", near.Content)
-	}
-	if strings.Contains(near.Content, "WARNING") {
-		t.Errorf("near-future one-shot must not warn, got: %s", near.Content)
-	}
-
-	legacy, err := tool.Execute(context.Background(), json.RawMessage(
-		`{"cron": "0 0 * * *", "prompt": "tomorrow morning", "recurring": false, "tomorrow": true}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if legacy.IsError {
-		t.Errorf("acked next-day one-shot must succeed: %s", legacy.Content)
-	}
-	if !strings.Contains(legacy.Content, "WARNING: same-day overshoot accepted via tomorrow=true") {
-		t.Errorf("acked next-day one-shot must carry the #5743 rollover warning, got: %s", legacy.Content)
-	}
-	if jobs := s.List(); len(jobs) != 2 {
-		t.Fatalf("expected 2 one-shot jobs, got %d", len(jobs))
-	}
-}
-
-func TestCronCreateRecurringFarFirstFireUnaffected(t *testing.T) {
-	s := cron.NewScheduler(func(string, bool) {}, "")
-	defer s.Shutdown()
-	tool := CronCreateTool{Scheduler: s}
-
-	// Recurring jobs are out of scope of the trap: a legitimately rare
-	// recurring schedule (e.g. yearly) must not be rejected.
-	result, err := tool.Execute(context.Background(), json.RawMessage(
-		`{"cron": "0 0 1 1 *", "prompt": "yearly", "recurring": true}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError {
-		t.Errorf("recurring far-first-fire must not be rejected, got: %s", result.Content)
-	}
-	if jobs := s.List(); len(jobs) != 1 {
-		t.Fatalf("expected 1 recurring job, got %d", len(jobs))
-	}
-}
+// Recurring jobs are out of scope of the trap: a legitimately rare
+// recurring schedule (e.g. yearly) must not be rejected.
 
 func TestCronCreateOneShotHorizonBoundary(t *testing.T) {
 	s := cron.NewScheduler(func(string, bool) {}, "")
@@ -224,7 +107,6 @@ func TestCronUpdateOneShotRejectsFarFutureNextFire(t *testing.T) {
 		t.Errorf("update rejection should use the far-future rejection copy, got: %s", result.Content)
 	}
 
-	// far=true overrides, with the loud warning in the update output.
 	result, err = updateTool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(
 		`{"jobId": %q, "cron": %q, "far": true}`, job.ID, oneShotExprFor(200))))
 	if err != nil {
@@ -249,6 +131,7 @@ func TestCronUpdateOneShotRejectsFarFutureNextFire(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.SplitN(strings.TrimSpace(recResult.Content), "\n", 2)[0]), &recJob); err != nil {
 		t.Fatalf("parse recurring job JSON: %v (content: %s)", err, recResult.Content)
 	}
+	// far=true overrides, with the loud warning in the update output.
 	result, err = updateTool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(
 		`{"jobId": %q, "cron": %q}`, recJob.ID, oneShotExprFor(200))))
 	if err != nil {
@@ -273,5 +156,118 @@ func TestCronCreateSchemaDocumentsFarAndOneShot(t *testing.T) {
 	desc := CronCreateTool{}.Description()
 	if !strings.Contains(desc, "far-future one-shot schedules are almost always a cron field parsing slip") {
 		t.Errorf("cron_create description should disclose the far-future guard, got: %q", desc)
+	}
+}
+
+func TestCronCreateOneShotRejectsFarFutureNextFire(t *testing.T) {
+	s := cron.NewScheduler(func(string, bool) {}, "")
+	defer s.Shutdown()
+	tool := CronCreateTool{Scheduler: s}
+
+	farExpr := oneShotExprFor(200)
+	next, err := cron.NextTime(farExpr, time.Now())
+	if err != nil {
+		t.Fatalf("fixture expression must parse: %v", err)
+	}
+	if d := time.Until(next).Hours() / 24; d <= float64(90) {
+		t.Fatalf("fixture must produce a >%d-day NextFire for a meaningful rejection test, got %.0f days", 90, d)
+	}
+
+	result, execErr := tool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(
+		`{"cron": %q, "prompt": "far follow-up", "one_shot": true}`, farExpr)))
+	if execErr != nil {
+		t.Fatal(execErr)
+	}
+	if !result.IsError {
+		t.Fatalf("far-future one-shot must be rejected, got success: %s", result.Content)
+	}
+	for _, want := range []string{
+		"one-shot cron rejected",
+		fmt.Sprintf("beyond the %d-day horizon", 90),
+		"cron parsing slip",
+		`"far": true`,
+	} {
+		if !strings.Contains(result.Content, want) {
+			t.Errorf("rejection should mention %q, got: %s", want, result.Content)
+		}
+	}
+	if !strings.Contains(result.Content, next.Format(time.RFC3339)) {
+		t.Errorf("rejection should surface the computed NextFire %s, got: %s", next.Format(time.RFC3339), result.Content)
+	}
+	if jobs := s.List(); len(jobs) != 0 {
+		t.Errorf("rejected one-shot must not be created, found %d job(s)", len(jobs))
+	}
+}
+
+func TestCronCreateOneShotFarFutureAllowedWithFarFlagAndWarns(t *testing.T) {
+	s := cron.NewScheduler(func(string, bool) {}, "")
+	defer s.Shutdown()
+	tool := CronCreateTool{Scheduler: s}
+
+	result, err := tool.Execute(context.Background(), json.RawMessage(fmt.Sprintf(
+		`{"cron": %q, "prompt": "far follow-up", "one_shot": true, "far": true}`, oneShotExprFor(200))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("far=true must allow far-future one-shot, got error: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "WARNING: far-future one-shot accepted via far=true") {
+		t.Errorf("far=true success should carry the loud warning, got: %s", result.Content)
+	}
+	jobs := s.List()
+	if len(jobs) != 1 {
+		t.Fatalf("expected 1 job with far=true, got %d", len(jobs))
+	}
+}
+
+func TestCronCreateOneShotNearFutureUnaffected(t *testing.T) {
+	s := cron.NewScheduler(func(string, bool) {}, "")
+	defer s.Shutdown()
+	tool := CronCreateTool{Scheduler: s}
+
+	near, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"cron": "*/5 * * * *", "prompt": "near", "one_shot": true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if near.IsError {
+		t.Errorf("near-future one-shot must succeed without far=true: %s", near.Content)
+	}
+	if strings.Contains(near.Content, "WARNING") {
+		t.Errorf("near-future one-shot must not warn, got: %s", near.Content)
+	}
+
+	legacy, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"cron": "0 0 * * *", "prompt": "tomorrow morning", "recurring": false, "tomorrow": true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.IsError {
+		t.Errorf("acked next-day one-shot must succeed: %s", legacy.Content)
+	}
+	if !strings.Contains(legacy.Content, "WARNING: same-day overshoot accepted via tomorrow=true") {
+		t.Errorf("acked next-day one-shot must carry the #5743 rollover warning, got: %s", legacy.Content)
+	}
+	if jobs := s.List(); len(jobs) != 2 {
+		t.Fatalf("expected 2 one-shot jobs, got %d", len(jobs))
+	}
+}
+
+func TestCronCreateRecurringFarFirstFireUnaffected(t *testing.T) {
+	s := cron.NewScheduler(func(string, bool) {}, "")
+	defer s.Shutdown()
+	tool := CronCreateTool{Scheduler: s}
+
+	result, err := tool.Execute(context.Background(), json.RawMessage(
+		`{"cron": "0 0 1 1 *", "prompt": "yearly", "recurring": true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Errorf("recurring far-first-fire must not be rejected, got: %s", result.Content)
+	}
+	if jobs := s.List(); len(jobs) != 1 {
+		t.Fatalf("expected 1 recurring job, got %d", len(jobs))
 	}
 }
