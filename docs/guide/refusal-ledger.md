@@ -47,6 +47,8 @@ Not every negation-shaped phrase in a user message is the user's own instruction
 
 The ledger records only turns that the human typed at the keyboard. Every other entry point sets the one-shot inhibit flag (`InhibitNextRefusalLedgerWrite`) so neither recording nor releasing happens on that turn: lanchat DMs, IM/webchat/tunnel messages, and **cron firings**. A cron prompt is agent-authored text (written by `cron_create`); a decision record inside it such as "do not delete v1.3.299's submission" is not the user refusing anything. Before this fix exactly that sentence became a persisted refusal whose anchor `v1.3` also matched `v1.3.300`, and the daily Windows store-submission dispatch was blocked until someone ran `/refusals clear`.
 
+The explicit `/refusals` slash command is the exception: it is handled by the slash dispatcher before any agent turn, so it reaches the ledger directly and the command text itself is neither recorded nor matched for release.
+
 Two extraction fixes shipped with it:
 
 - The directive body no longer stops at a `.` that sits inside a token (`v1.3.299`, `release.lock`, `a.b.c`); it stops at a sentence-terminating dot (followed by space / newline / end). Previously `do not delete v1.3.299's submission` was cut to `do not delete v1.3`.
@@ -67,6 +69,8 @@ you:  /refusals                                        → list entries
 you:  /refusals forget 3                               → remove entry #3 only
 you:  /refusals clear                                  → wipe all
 ```
+
+The same three forms work over IM inbound in daemon mode (`/refusals`, `/refusals forget <n>`, `/refusals clear`), so a blocked run can be inspected or unblocked from a phone without a terminal. The command is answered by the daemon and never becomes an agent turn; see [IM integration](im-integration.md#daemon-mode-slash-commands).
 
 ### The ledger file is user-controlled
 

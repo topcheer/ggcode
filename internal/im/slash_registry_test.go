@@ -2,6 +2,7 @@ package im
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,9 @@ type stubDeps struct {
 	diff      string
 	switched  string
 	switchErr error
+	refusals  string
+	forgot    []int
+	cleared   int
 }
 
 func (s *stubDeps) SessionCostSummary() (string, error)  { return s.cost, nil }
@@ -30,6 +34,15 @@ func (s *stubDeps) SwitchMode(name string) error {
 func (s *stubDeps) ToolList() (string, error)             { return s.tools, nil }
 func (s *stubDeps) ModifiedFiles() (string, error)        { return s.files, nil }
 func (s *stubDeps) GitDiff(args []string) (string, error) { return s.diff, nil }
+func (s *stubDeps) RefusalSummary() (string, error)       { return s.refusals, nil }
+func (s *stubDeps) ForgetRefusal(n int) (string, error) {
+	s.forgot = append(s.forgot, n)
+	return fmt.Sprintf("forgot %d", n), nil
+}
+func (s *stubDeps) ClearRefusals() (string, error) {
+	s.cleared++
+	return "cleared", nil
+}
 
 var _ SlashDeps = (*stubDeps)(nil)
 
@@ -161,4 +174,58 @@ func TestRegistryEtCommand(t *testing.T) {
 	if out, err := (*stubDeps)(nil).EtunnelControl(nil); err != nil || out != "et:" {
 		t.Fatalf("bare /et should forward empty args: %q %v", out, err)
 	}
+}
+
+// IM inbound /refusals: same subcommands as the TUI command.
+func TestExecuteRegistrySlashCommand_Refusals(t *testing.T) {
+	t.Run("bare lists, case-insensitive", func(t *testing.T) {
+		d := &stubDeps{refusals: "summary-text"}
+		for _, cmd := range []string{"/refusals", "/REFUSALS"} {
+			resp, handled := ExecuteRegistrySlashCommand(d, cmd)
+			if !handled || resp != "summary-text" {
+				t.Fatalf("%s: handled=%v resp=%q", cmd, handled, resp)
+			}
+		}
+	})
+	t.Run("forget and aliases pass the parsed index", func(t *testing.T) {
+		d := &stubDeps{}
+		for _, cmd := range []string{"/refusals forget 2", "/REFUSALS FORGET 3", "/refusals remove 1", "/refusals delete 4", "/refusals rm 5"} {
+			resp, handled := ExecuteRegistrySlashCommand(d, cmd)
+			if !handled || !strings.HasPrefix(resp, "forgot ") {
+				t.Fatalf("%s: handled=%v resp=%q", cmd, handled, resp)
+			}
+		}
+		if fmt.Sprint(d.forgot) != "[2 3 1 4 5]" || d.cleared != 0 {
+			t.Fatalf("forget indices not applied as parsed: forgot=%v cleared=%d", d.forgot, d.cleared)
+		}
+	})
+	t.Run("clear wipes once", func(t *testing.T) {
+		d := &stubDeps{}
+		resp, handled := ExecuteRegistrySlashCommand(d, "/refusals CLEAR")
+		if !handled || resp != "cleared" || d.cleared != 1 {
+			t.Fatalf("handled=%v resp=%q cleared=%d", handled, resp, d.cleared)
+		}
+	})
+	t.Run("usage errors never reach the ledger", func(t *testing.T) {
+		d := &stubDeps{}
+		cases := map[string]string{
+			"/refusals forget":     "usage: /refusals forget <n>",
+			"/refusals forget abc": "must be a number",
+			"/refusals bogus":      "unknown subcommand \"bogus\"",
+		}
+		for cmd, want := range cases {
+			resp, handled := ExecuteRegistrySlashCommand(d, cmd)
+			if !handled || !strings.Contains(resp, want) || !strings.Contains(resp, "refusals failed") {
+				t.Fatalf("%s: handled=%v resp=%q want %q", cmd, handled, resp, want)
+			}
+		}
+		if len(d.forgot) != 0 || d.cleared != 0 {
+			t.Fatalf("invalid input must not mutate the ledger: forgot=%v cleared=%d", d.forgot, d.cleared)
+		}
+	})
+	t.Run("listed in IM help", func(t *testing.T) {
+		if help := strings.Join(IMSlashHelpLines(), "\n"); !strings.Contains(help, "/refusals [forget <n> | clear]") {
+			t.Fatalf("/help must advertise /refusals: %q", help)
+		}
+	})
 }

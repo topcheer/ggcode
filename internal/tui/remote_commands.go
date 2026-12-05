@@ -445,3 +445,30 @@ func (d tuiSlashDeps) GitDiff(args []string) (string, error) {
 	}
 	return trimmed, nil
 }
+
+// Remote /refusals (mobile tunnel / webui reuse the IM slash registry): same
+// three forms as the keyboard command in commands_slash_info.go.
+func (d tuiSlashDeps) RefusalSummary() (string, error) {
+	if d.m.agent == nil {
+		return "Agent not initialized.", nil
+	}
+	return d.m.agent.RefusalSummary(), nil
+}
+
+func (d tuiSlashDeps) ForgetRefusal(n int) (string, error) {
+	if d.m.agent == nil {
+		return "", fmt.Errorf("agent not initialized")
+	}
+	if ex := d.m.agent.ForgetRefusal(n); ex != "" {
+		return fmt.Sprintf("Forgot refusal #%d: %q", n, ex), nil
+	}
+	return fmt.Sprintf("No refusal #%d - run /refusals to list entries.", n), nil
+}
+
+func (d tuiSlashDeps) ClearRefusals() (string, error) {
+	if d.m.agent == nil {
+		return "", fmt.Errorf("agent not initialized")
+	}
+	d.m.agent.ClearRefusals()
+	return "Refusal ledger cleared.", nil
+}

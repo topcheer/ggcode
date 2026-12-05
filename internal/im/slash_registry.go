@@ -2,6 +2,7 @@ package im
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/lanchat"
@@ -17,6 +18,9 @@ type SlashDeps interface {
 	ModifiedFiles() (string, error)
 	GitDiff(args []string) (string, error)
 	EtunnelControl(args []string) (string, error)
+	RefusalSummary() (string, error)
+	ForgetRefusal(n int) (string, error)
+	ClearRefusals() (string, error)
 }
 
 type SlashCommand struct {
@@ -93,6 +97,32 @@ var imSlashRegistry = []SlashCommand{
 		Category: "query",
 		Handler: func(d SlashDeps, args []string) (string, error) {
 			return d.GitDiff(args)
+		},
+	},
+	{
+		Name:     "refusals",
+		Help:     "[forget <n> | clear] Persisted user refusals: list, drop entry <n>, or clear all",
+		Category: "control",
+		Handler: func(d SlashDeps, args []string) (string, error) {
+			if len(args) == 0 {
+				return d.RefusalSummary()
+			}
+			// Same subcommands as the TUI command (commands_slash_info.go).
+			switch strings.ToLower(args[0]) {
+			case "clear":
+				return d.ClearRefusals()
+			case "forget", "remove", "delete", "rm":
+				if len(args) < 2 {
+					return "", fmt.Errorf("usage: /refusals forget <n>  (n = index from /refusals)")
+				}
+				n, err := strconv.Atoi(strings.TrimSpace(args[1]))
+				if err != nil {
+					return "", fmt.Errorf("usage: /refusals forget <n>  (n must be a number from /refusals)")
+				}
+				return d.ForgetRefusal(n)
+			default:
+				return "", fmt.Errorf("unknown subcommand %q (usage: /refusals [forget <n> | clear])", args[0])
+			}
 		},
 	},
 	{
