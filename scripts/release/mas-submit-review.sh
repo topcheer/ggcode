@@ -152,27 +152,28 @@ find_build_match() { # app_id build_version
   FIND_MATCH="$match"; FIND_N_BUILDS="$total"; FIND_PAGES="$pages"; FIND_LAST_BODY="$b"
 }
 
-# PATCH whatsNew on one appStoreVersionLocalization, retrying a transient 409.
-# The attribute is `whatsNew`: `whatsNewText` was rejected as
-# ATTRIBUTE.UNKNOWN on every earlier release, which silently shipped EMPTY
-# What's New sections (only a ::warning::). Right after a developer reject ASC
-# keeps answering 409 STATE_ERROR ("Attribute 'whatsNew' cannot be edited at
-# this time") for a while even though the version already reads
-# DEVELOPER_REJECTED - hence the bounded retry. Result: SET_WHATS_NEW_CODE.
+# PATCH whatsNew on one appStoreVersionLocalization. Result: SET_WHATS_NEW_CODE.
+# The attribute is `whatsNew`: `whatsNewText` was rejected as ATTRIBUTE.UNKNOWN
+# on every earlier release, which silently shipped EMPTY What's New sections
+# (only a ::warning::).
+# Only transport failures / 429 / 5xx are retried (shortly). A 409 is NOT a
+# settle window: on 2026-12-05 the 1.3.302 slot answered 409 STATE_ERROR
+# ("Attribute 'whatsNew' cannot be edited at this time") for 28 attempts over
+# 5 minutes while a description PATCH on the SAME localization returned 200 -
+# ASC keeps whatsNew read-only on that (renamed-in-place, previously
+# submitted) version. Retrying it would only stall every release by minutes.
 set_whats_new() { # localization_id
-  local loc="$1" deadline
-  deadline=$(( $(date +%s) + ${MAS_SET_WHATS_RETRY_SECS:-300} ))
-  while :; do
+  local loc="$1" attempt
+  for attempt in 1 2 3; do
     refresh_jwt_if_needed
     asc "-" PATCH "/v1/appStoreVersionLocalizations/${loc}" '{"data":{"type":"appStoreVersionLocalizations","id":"'"${loc}"'","attributes":{"whatsNew":"'"${WHATS_NEW}"'"}}}' > /dev/null || true
     SET_WHATS_NEW_CODE=$(cat /tmp/asc-last-code 2>/dev/null || echo 000)
     case "$SET_WHATS_NEW_CODE" in
       2*) return 0;;
-      409|429|5??|000) ;;  # transient: post-reject state lock, rate limit, server, transport
-      *) return 0;;        # other 4xx cannot be out-waited (e.g. ATTRIBUTE.UNKNOWN)
+      429|5??|000) ;;       # transient: rate limit, server, transport
+      *) return 0;;         # other 4xx cannot be out-waited (409 state lock, bad attribute)
     esac
-    (( $(date +%s) >= deadline )) && return 0
-    sleep "${MAS_SET_WHATS_RETRY_SLEEP:-10}"
+    (( attempt < 3 )) && sleep "${MAS_SET_WHATS_RETRY_SLEEP:-10}"
   done
 }
 
@@ -312,17 +313,22 @@ ${two}"
   LEFT=$(cat "$ASC_STUB_FILE"); [[ -z "$LEFT" ]] || { echo "F10 unconsumed: $LEFT"; fails=$((fails+1)); }
   [[ ! -s "${ASC_STUB_FILE}.drift" ]] || { echo "F10 FAIL request drift: $(cat "${ASC_STUB_FILE}.drift")"; fails=$((fails+1)); }
 
-  # F11: whatsNew PATCH retries a transient 409 STATE_ERROR, then succeeds;
-  # the attribute name must stay `whatsNew` (ASC rejects `whatsNewText`).
+  # F11: a transport failure (HTTP 000) is retried, then succeeds; the
+  # attribute name must stay `whatsNew` (ASC rejects `whatsNewText`).
   WHATS_NEW="release note"
-  printf '%s\n' '409|PATCH /v1/appStoreVersionLocalizations/LOC|{"errors":[{"code":"STATE_ERROR"}]}' '200|PATCH /v1/appStoreVersionLocalizations/LOC|{"data":{"id":"LOC"}}' > "$ASC_STUB_FILE"
+  printf '%s\n' '000|PATCH /v1/appStoreVersionLocalizations/LOC|' '200|PATCH /v1/appStoreVersionLocalizations/LOC|{"data":{"id":"LOC"}}' > "$ASC_STUB_FILE"
   set_whats_new LOC
-  [[ "$SET_WHATS_NEW_CODE" == 200 ]] || { echo "F11 FAIL code=$SET_WHATS_NEW_CODE (must retry past 409)"; fails=$((fails+1)); }
+  [[ "$SET_WHATS_NEW_CODE" == 200 ]] || { echo "F11 FAIL code=$SET_WHATS_NEW_CODE (must retry past a transport failure)"; fails=$((fails+1)); }
   LEFT=$(cat "$ASC_STUB_FILE"); [[ -z "$LEFT" ]] || { echo "F11 unconsumed: $LEFT"; fails=$((fails+1)); }
   [[ ! -s "${ASC_STUB_FILE}.drift" ]] || { echo "F11 FAIL request drift: $(cat "${ASC_STUB_FILE}.drift")"; fails=$((fails+1)); }
 
-  # F12: a non-transient 4xx (unknown attribute) must stop after ONE call
+  # F12: a non-transient 4xx must stop after ONE call - both the 409 STATE_ERROR
+  # state lock and an unknown attribute (retrying only stalls the release).
   : > "${ASC_STUB_FILE}.drift"
+  printf '%s\n' '409|PATCH /v1/appStoreVersionLocalizations/LOC|{"errors":[{"code":"STATE_ERROR"}]}' > "$ASC_STUB_FILE"
+  set_whats_new LOC
+  [[ "$SET_WHATS_NEW_CODE" == 409 ]] || { echo "F12 FAIL code=$SET_WHATS_NEW_CODE (must not retry the 409 state lock)"; fails=$((fails+1)); }
+  LEFT=$(cat "$ASC_STUB_FILE"); [[ -z "$LEFT" ]] || { echo "F12 unconsumed: $LEFT"; fails=$((fails+1)); }
   printf '%s\n' '400|PATCH /v1/appStoreVersionLocalizations/LOC|{"errors":[{"code":"ATTRIBUTE.UNKNOWN"}]}' > "$ASC_STUB_FILE"
   set_whats_new LOC
   [[ "$SET_WHATS_NEW_CODE" == 400 ]] || { echo "F12 FAIL code=$SET_WHATS_NEW_CODE (must not retry other 4xx)"; fails=$((fails+1)); }
@@ -578,6 +584,10 @@ for LOC_ID in $LOC_IDS; do
   set_whats_new "$LOC_ID"
   if [[ "$SET_WHATS_NEW_CODE" == 2* ]]; then
     echo "whats-new set on ${LOC_ID}"
+  elif [[ "$SET_WHATS_NEW_CODE" == "409" ]]; then
+    # Known ASC limitation, not a timing problem (see set_whats_new): the release
+    # still submits; the notes can be added in App Store Connect if needed.
+    echo "::warning::whats-new is read-only on this version (HTTP 409 STATE_ERROR) - submitting without What's New"
   else
     echo "::warning::whats-new patch failed on ${LOC_ID} (HTTP ${SET_WHATS_NEW_CODE}) - continuing"
   fi
