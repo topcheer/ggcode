@@ -151,6 +151,18 @@ Write-Host "pricing shape (raw, pre-normalize): $pricingShape"
 $sub.pricing.priceId = "Free"
 Write-Host "priceId set to 'Free' (original visible in the raw shape line above)"
 
+# Run 47460080067: the Store commit fails with "InvalidState: Submission has
+# active validation errors which cannot be exposed via API" plus the warning
+# "SalesUnsupportedWarning: The sales resource is no longer supported. To view
+# or edit the sales data for this submission, use the Dev Center dashboard."
+# The GET body still echoes an EMPTY `sales` array which this script PUTs back
+# verbatim. Stop sending the retired resource when it carries nothing (a
+# non-empty array is left untouched so dashboard-configured data is never lost).
+if ($null -ne $sub.pricing -and $null -ne $sub.pricing.sales -and @($sub.pricing.sales).Count -eq 0) {
+  $sub.pricing.PSObject.Properties.Remove('sales')
+  Write-Host "pricing.sales removed (retired by the Store API; it was empty)"
+}
+
 # Run 41989824196: with priceId settled ('Free' accepted), the API moved to
 # the next gap: "AllowTargetFutureDeviceFamilies needs to be initialized
 # for all supported platform, [Desktop, Mobile, Xbox, Holographic]".

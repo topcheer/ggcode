@@ -116,14 +116,77 @@ ensure_appstore_version() { # $1=APP_ID $2=VERSION $3=PLATFORM -> echoes AV_ID
   return 1
 }
 
+# Walk the (unsorted, unfiltered) builds relationship page by page and find
+# the newest build whose CFBundleVersion equals $2. ASC caps a page at
+# limit=50 and rejects filter/sort on this endpoint (see the poll below), so
+# the target can sit on ANY page (run 47460079788: the app's 51st build landed
+# on page 2). Called in the caller's scope (NOT via $(...)) - results are
+# returned through FIND_MATCH / FIND_N_BUILDS / FIND_PAGES / FIND_LAST_BODY.
+find_build_match() { # app_id build_version
+  local app_id="$1" want="$2" page_path b next n match="" pages=0 total=0
+  FIND_MATCH=""; FIND_N_BUILDS=0; FIND_PAGES=0; FIND_LAST_BODY=""
+  page_path="/v1/apps/${app_id}/builds?limit=50"
+  while [[ -n "$page_path" && $pages -lt 12 ]]; do
+    b=$(asc "-" GET "$page_path")
+    pages=$((pages+1))
+    # jq exits 0 with NO output when the body is empty or not JSON (a failed
+    # page fetch) - "N + <empty>" is an arithmetic syntax error (run
+    # 47460079788, old line 374). Default the count, never trust the pipeline.
+    n=$(printf '%s' "$b" | jq -r '.data | length' 2>/dev/null); n="${n:-0}"
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    total=$((total + n))
+    if [[ -n "$want" ]]; then
+      match=$(printf '%s' "$b" | jq -c "[.data[] | select(.attributes.version == \"${want}\")] | sort_by(.attributes.uploadedDate) | reverse | .[0] // empty" 2>/dev/null || true)
+    elif [[ $pages -eq 1 ]]; then
+      match=$(printf '%s' "$b" | jq -c '.data | sort_by(.attributes.uploadedDate) | reverse | .[0] // empty' 2>/dev/null || true)
+    fi
+    [[ -n "$match" && "$match" != "null" ]] && break
+    match=""
+    # links.next is an ABSOLUTE URL (https://api.appstoreconnect.apple.com/v1/...)
+    # while asc() prefixes API_BASE - concatenating both fetched
+    # "api.appstoreconnect.apple.comhttps" (curl 6, run 47460079788). Strip
+    # the origin; a relative link (if ASC ever emits one) passes unchanged.
+    next=$(printf '%s' "$b" | jq -r '.links.next // empty' 2>/dev/null || true)
+    page_path="${next#"$API_BASE"}"
+  done
+  FIND_MATCH="$match"; FIND_N_BUILDS="$total"; FIND_PAGES="$pages"; FIND_LAST_BODY="$b"
+}
+
+# PATCH whatsNew on one appStoreVersionLocalization, retrying a transient 409.
+# The attribute is `whatsNew`: `whatsNewText` was rejected as
+# ATTRIBUTE.UNKNOWN on every earlier release, which silently shipped EMPTY
+# What's New sections (only a ::warning::). Right after a developer reject ASC
+# keeps answering 409 STATE_ERROR ("Attribute 'whatsNew' cannot be edited at
+# this time") for a while even though the version already reads
+# DEVELOPER_REJECTED - hence the bounded retry. Result: SET_WHATS_NEW_CODE.
+set_whats_new() { # localization_id
+  local loc="$1" deadline
+  deadline=$(( $(date +%s) + ${MAS_SET_WHATS_RETRY_SECS:-300} ))
+  while :; do
+    refresh_jwt_if_needed
+    asc "-" PATCH "/v1/appStoreVersionLocalizations/${loc}" '{"data":{"type":"appStoreVersionLocalizations","id":"'"${loc}"'","attributes":{"whatsNew":"'"${WHATS_NEW}"'"}}}' > /dev/null || true
+    SET_WHATS_NEW_CODE=$(cat /tmp/asc-last-code 2>/dev/null || echo 000)
+    case "$SET_WHATS_NEW_CODE" in
+      2*) return 0;;
+      409|429|5??|000) ;;  # transient: post-reject state lock, rate limit, server, transport
+      *) return 0;;        # other 4xx cannot be out-waited (e.g. ATTRIBUTE.UNKNOWN)
+    esac
+    (( $(date +%s) >= deadline )) && return 0
+    sleep "${MAS_SET_WHATS_RETRY_SLEEP:-10}"
+  done
+}
+
 # ---------- local self-test (--self-test): strict fixture verification ------
 # Sequential-consuming ASC stub: every scripted call must be consumed in the
 # exact order the logic issues it; surplus/missing calls fail the case. This
 # is the mandated local verification path for any change to the flow above.
 mas_selftest() {
   local fails=0 rc out err OF EF
-  MAS_POLL_SLEEP=0 MAS_RETRY_SLEEP=0
+  MAS_POLL_SLEEP=0 MAS_RETRY_SLEEP=0 MAS_SET_WHATS_RETRY_SLEEP=0
   ASC_STUB_FILE=$(mktemp)
+  : > "${ASC_STUB_FILE}.drift"   # call drift is recorded in a FILE: the asc() stub runs
+  # inside $(...) subshells, where an in-memory fails++ would be lost (run
+  # 47460079788 follow-up: the old pagination code passed F8 with drift).
   refresh_jwt_if_needed() { :; }
   asc() {
     # File-backed fixture cursor: every call from ensure_appstore_version runs
@@ -142,6 +205,7 @@ mas_selftest() {
     if [[ "$want" != "$2 $3" ]]; then
       echo "STUB-ERROR: call drift: wanted [$want] got [$2 $3] (label $1)" >&2
       fails=$((fails+1))
+      echo "call drift: wanted [$want] got [$2 $3] (label $1)" >> "${ASC_STUB_FILE}.drift"
     fi
     printf '%s' "$code" > /tmp/asc-last-code
     printf '%s' "$resp"
@@ -223,7 +287,51 @@ ${two}"
   [[ $rc -eq 0 && "$out" == "vOLD" ]] || { echo "F7 FAIL rc=$rc out=$out err=$err"; fails=$((fails+1)); }
   LEFT=$(cat "$ASC_STUB_FILE"); [[ -z "$LEFT" ]] || { echo "F7: $LEFT"; fails=$((fails+1)); }
 
-  if (( fails == 0 )); then echo "self-test: ALL PASS (F1,F2,F2b,F3,F4,F5,F7)"; return 0; fi
+  # F8: builds pagination - target on page 2 behind an ABSOLUTE links.next
+  # (run 47460079788: 51st build; the old code fetched "...apple.comhttps").
+  local P1 P2
+  P1='{"data":[{"id":"bOLD","attributes":{"version":"20261116043241","uploadedDate":"2026-11-16T20:43:26-08:00"}}],"links":{"next":"https://api.appstoreconnect.apple.com/v1/apps/APP/builds?cursor=Mg&limit=50"}}'
+  P2='{"data":[{"id":"bNEW","attributes":{"version":"20261205013046","uploadedDate":"2026-12-05T01:38:46-08:00","processingState":"VALID"}}],"links":{}}'
+  printf '%s\n' "200|GET /v1/apps/APP/builds?limit=50|${P1}" "200|GET /v1/apps/APP/builds?cursor=Mg&limit=50|${P2}" > "$ASC_STUB_FILE"
+  find_build_match APP 20261205013046
+  [[ "$FIND_MATCH" == *'"id":"bNEW"'* && "$FIND_PAGES" == 2 && "$FIND_N_BUILDS" == 2 ]] || { echo "F8 FAIL match=$FIND_MATCH pages=$FIND_PAGES builds=$FIND_N_BUILDS"; fails=$((fails+1)); }
+  LEFT=$(cat "$ASC_STUB_FILE"); [[ -z "$LEFT" ]] || { echo "F8 unconsumed (page 2 must be requested by its stripped path): $LEFT"; fails=$((fails+1)); }
+  [[ ! -s "${ASC_STUB_FILE}.drift" ]] || { echo "F8 FAIL page-2 request drift: $(cat "${ASC_STUB_FILE}.drift")"; fails=$((fails+1)); }
+
+  # F9: single-page match - no second request even when links.next is present
+  printf '%s\n' "200|GET /v1/apps/APP/builds?limit=50|${P2}" > "$ASC_STUB_FILE"
+  find_build_match APP 20261205013046
+  [[ "$FIND_MATCH" == *'"id":"bNEW"'* && "$FIND_PAGES" == 1 ]] || { echo "F9 FAIL early-break match=$FIND_MATCH pages=$FIND_PAGES"; fails=$((fails+1)); }
+  LEFT=$(cat "$ASC_STUB_FILE"); [[ -z "$LEFT" ]] || { echo "F9 unconsumed: $LEFT"; fails=$((fails+1)); }
+  [[ ! -s "${ASC_STUB_FILE}.drift" ]] || { echo "F9 FAIL request drift: $(cat "${ASC_STUB_FILE}.drift")"; fails=$((fails+1)); }
+
+  # F10: failed page fetch (HTTP 000, empty body) must not crash the counter
+  printf '%s\n' "000|GET /v1/apps/APP/builds?limit=50|" > "$ASC_STUB_FILE"
+  find_build_match APP 20261205013046
+  [[ -z "$FIND_MATCH" && "$FIND_N_BUILDS" == 0 && "$FIND_PAGES" == 1 ]] || { echo "F10 FAIL match=$FIND_MATCH builds=$FIND_N_BUILDS pages=$FIND_PAGES"; fails=$((fails+1)); }
+  LEFT=$(cat "$ASC_STUB_FILE"); [[ -z "$LEFT" ]] || { echo "F10 unconsumed: $LEFT"; fails=$((fails+1)); }
+  [[ ! -s "${ASC_STUB_FILE}.drift" ]] || { echo "F10 FAIL request drift: $(cat "${ASC_STUB_FILE}.drift")"; fails=$((fails+1)); }
+
+  # F11: whatsNew PATCH retries a transient 409 STATE_ERROR, then succeeds;
+  # the attribute name must stay `whatsNew` (ASC rejects `whatsNewText`).
+  WHATS_NEW="release note"
+  printf '%s\n' '409|PATCH /v1/appStoreVersionLocalizations/LOC|{"errors":[{"code":"STATE_ERROR"}]}' '200|PATCH /v1/appStoreVersionLocalizations/LOC|{"data":{"id":"LOC"}}' > "$ASC_STUB_FILE"
+  set_whats_new LOC
+  [[ "$SET_WHATS_NEW_CODE" == 200 ]] || { echo "F11 FAIL code=$SET_WHATS_NEW_CODE (must retry past 409)"; fails=$((fails+1)); }
+  LEFT=$(cat "$ASC_STUB_FILE"); [[ -z "$LEFT" ]] || { echo "F11 unconsumed: $LEFT"; fails=$((fails+1)); }
+  [[ ! -s "${ASC_STUB_FILE}.drift" ]] || { echo "F11 FAIL request drift: $(cat "${ASC_STUB_FILE}.drift")"; fails=$((fails+1)); }
+
+  # F12: a non-transient 4xx (unknown attribute) must stop after ONE call
+  : > "${ASC_STUB_FILE}.drift"
+  printf '%s\n' '400|PATCH /v1/appStoreVersionLocalizations/LOC|{"errors":[{"code":"ATTRIBUTE.UNKNOWN"}]}' > "$ASC_STUB_FILE"
+  set_whats_new LOC
+  [[ "$SET_WHATS_NEW_CODE" == 400 ]] || { echo "F12 FAIL code=$SET_WHATS_NEW_CODE (must not retry other 4xx)"; fails=$((fails+1)); }
+  LEFT=$(cat "$ASC_STUB_FILE"); [[ -z "$LEFT" ]] || { echo "F12 unconsumed: $LEFT"; fails=$((fails+1)); }
+  # (the guard below targets the real PATCH call so it cannot match itself)
+  local bad_attr='whatsNew'; bad_attr="${bad_attr}Text"
+  if grep -q "\"attributes\":{\"${bad_attr}\":" "$0" || ! grep -q 'PATCH "/v1/appStoreVersionLocalizations/${loc}" .*"attributes":{"whatsNew":"' "$0"; then echo "F11 FAIL attribute name must be whatsNew"; fails=$((fails+1)); fi
+
+  if (( fails == 0 )); then echo "self-test: ALL PASS (F1,F2,F2b,F3,F4,F5,F7,F8,F9,F10,F11,F12)"; return 0; fi
   echo "self-test: ${fails} failure(s)" >&2; return 1
 }
 
@@ -362,25 +470,13 @@ for i in $(seq 1 "$((MAX_WAIT*2))"); do
   # builds-in-app relationship endpoint (HTTP 400 PARAMETER_ERROR.ILLEGAL,
   # one error per parameter) - the 401 chain previously masked this. Fetch a
   # page without filter/sort and match client-side instead.
-  # Paginate client-side: first page only truncated at limit=50 (run
-  # 42988168677 saw total=300 nextCursor=Mg and matched nothing, #5431).
-  # ASC rejects filter/sort on this endpoint (see run 42351262813), so walk
-  # meta.paging.next instead. Early-break once the build version matches.
-  PAGE_PATH="/v1/apps/${APP_ID}/builds?limit=50"
-  MATCH=""; N_BUILDS=0; PAGES=0
-  while [[ -n "$PAGE_PATH" && $PAGES -lt 12 ]]; do
-    B=$(asc "-" GET "$PAGE_PATH")
-    PAGES=$((PAGES+1))
-    N_BUILDS=$((N_BUILDS + $(echo "$B" | jq '.data | length' 2>/dev/null || echo 0)))
-    if [[ -n "$BUILD_VERSION" ]]; then
-      PAGE_MATCH=$(echo "$B" | jq -c "[.data[] | select(.attributes.version == \"${BUILD_VERSION}\")] | sort_by(.attributes.uploadedDate) | reverse | .[0] // empty" 2>/dev/null)
-      if [[ -n "$PAGE_MATCH" && "$PAGE_MATCH" != "null" ]]; then MATCH="$PAGE_MATCH"; fi
-    elif [[ $PAGES -eq 1 ]]; then
-      MATCH=$(echo "$B" | jq -c '.data | sort_by(.attributes.uploadedDate) | reverse | .[0] // empty' 2>/dev/null)
-    fi
-    [[ -n "$MATCH" ]] && break
-    PAGE_PATH=$(echo "$B" | jq -r '.links.next // empty' 2>/dev/null)
-  done
+  # Paginate client-side: the endpoint truncates at limit=50 (run 42988168677
+  # saw total=300 nextCursor=Mg and matched nothing, #5431) and is UNSORTED,
+  # so the newest build can sit on page 2 (run 47460079788: 51st build).
+  # ASC rejects filter/sort here (run 42351262813), so find_build_match walks
+  # links.next (absolute URLs) and early-breaks on a version match.
+  find_build_match "$APP_ID" "$BUILD_VERSION"
+  MATCH="$FIND_MATCH"; N_BUILDS="$FIND_N_BUILDS"; B="$FIND_LAST_BODY"
   STATE=$(echo "$MATCH" | jq -r '.attributes.processingState // empty' 2>/dev/null)
   BUILD_ID=$(echo "$MATCH" | jq -r '.id // empty' 2>/dev/null)
   LAST_CODE=$(cat /tmp/asc-last-code 2>/dev/null || echo 000)
@@ -464,34 +560,26 @@ if [[ -z "${LOC_IDS// }" ]]; then
   NLC=$(asc "-" POST "/v1/appStoreVersionLocalizations" '{"data":{"type":"appStoreVersionLocalizations","attributes":{"locale":"en-US"},"relationships":{"appStoreVersion":{"data":{"type":"appStoreVersions","id":"'"${AV_ID}"'"}}}}}')
   LOC_IDS=$(echo "$NLC" | jq -r '.data.id // empty')
   if [[ -n "$LOC_IDS" ]]; then
-    refresh_jwt_if_needed
-    asc "-" PATCH "/v1/appStoreVersionLocalizations/${LOC_IDS}" '{"data":{"type":"appStoreVersionLocalizations","id":"'"${LOC_IDS}"'","attributes":{"whatsNewText":"'"${WHATS_NEW}"'"}}}' > /dev/null || true
-    LOC_PATCH_CODE=$(cat /tmp/asc-last-code 2>/dev/null || echo 000)
-    if [[ "$LOC_PATCH_CODE" == 2* ]]; then
+    set_whats_new "$LOC_IDS"
+    if [[ "$SET_WHATS_NEW_CODE" == 2* ]]; then
       echo "whats-new set on created en-US localization ${LOC_IDS}"
     else
-      echo "::warning::whats-new patch failed on created en-US (HTTP ${LOC_PATCH_CODE}) - continuing"
+      echo "::warning::whats-new patch failed on created en-US (HTTP ${SET_WHATS_NEW_CODE}) - continuing"
     fi
   else
     echo "::warning::could not create en-US localization: ${NLC:0:300} - continuing without What's New"
   fi
 fi
 for LOC_ID in $LOC_IDS; do
-  refresh_jwt_if_needed
-  # Soft asc() cannot fail its caller: it warns on non-2xx and still ends
-  # with `printf '%s' "$resp"`, so it always returns exit 0 - the old
-  # `if asc ...` always took the then-branch and printed "whats-new set on"
-  # after a failed PATCH (HTTP 409, run 42359007107), leaving the warning
-  # branch below dead code (#5234). Judge success by the HTTP status asc()
-  # records in /tmp/asc-last-code (same source the poll loop trusts for its
-  # 401 streak); `|| true` keeps set -e out of this arm, and "000" covers
+  # Judge success by the HTTP status asc() records in /tmp/asc-last-code (same
+  # source the poll loop trusts for its 401 streak); set_whats_new retries the
+  # post-reject 409 STATE_ERROR and keeps set -e out of this arm, "000" covers
   # curl transport failures where no HTTP status exists at all.
-  asc "-" PATCH "/v1/appStoreVersionLocalizations/${LOC_ID}" '{"data":{"type":"appStoreVersionLocalizations","id":"'"${LOC_ID}"'","attributes":{"whatsNewText":"'"${WHATS_NEW}"'"}}}' > /dev/null || true
-  LOC_PATCH_CODE=$(cat /tmp/asc-last-code 2>/dev/null || echo 000)
-  if [[ "$LOC_PATCH_CODE" == 2* ]]; then
+  set_whats_new "$LOC_ID"
+  if [[ "$SET_WHATS_NEW_CODE" == 2* ]]; then
     echo "whats-new set on ${LOC_ID}"
   else
-    echo "::warning::whats-new patch failed on ${LOC_ID} (HTTP ${LOC_PATCH_CODE}) - continuing"
+    echo "::warning::whats-new patch failed on ${LOC_ID} (HTTP ${SET_WHATS_NEW_CODE}) - continuing"
   fi
 done
 
