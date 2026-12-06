@@ -336,9 +336,13 @@ func TestToolSearchDefaultOn(t *testing.T) {
 		t.Fatalf("expected only %s, got %s", ToolSearchToolName, got[0].Name)
 	}
 	// The definition advertises what is hidden so the model can search on
-	// purpose instead of guessing, and stays stable across activations.
-	if !strings.Contains(got[0].Description, "Deferred MCP servers: srv (25).") {
-		t.Fatalf("tool_search definition must list deferred servers: %q", got[0].Description)
+	// purpose instead of guessing, and stays stable across activations. The
+	// server entry indexes the tool names, capped past the summary limit.
+	if !strings.Contains(got[0].Description, "Deferred MCP servers: srv (25): tool_00, tool_01, tool_02") {
+		t.Fatalf("tool_search definition must index the deferred server's tools: %q", got[0].Description)
+	}
+	if !strings.Contains(got[0].Description, " +13 more.") {
+		t.Fatalf("tool names past the per-server cap must fold into '+N more': %q", got[0].Description)
 	}
 	if strings.Contains(got[0].Description, "opt-in") {
 		t.Fatalf("stale opt-in wording in default-on description: %q", got[0].Description)
@@ -427,6 +431,58 @@ func TestToolSearchSummaryListsAllDeferredServers(t *testing.T) {
 	}
 	if strings.Count(s.serverSummary, "(") != 3 {
 		t.Fatalf("one entry per server, got %q", s.serverSummary)
+	}
+}
+
+// The server summary is the model's table of contents: tool names give it the
+// vocabulary to search for, or to call by name, when the conversation never
+// names the service; the opening sentence of the server's notes says what the
+// alias stands for. A bare alias ("cf (7)") told it nothing.
+func TestToolSearchSummaryIndexesToolNamesAndNote(t *testing.T) {
+	const notes = tool.ServerNotesMarker + "The user's deployed Cloudflare resources (Workers, D1, R2, KV, DNS). For what is deployed, look here."
+	def := func(name, desc string) provider.ToolDefinition {
+		return provider.ToolDefinition{Name: name, Description: desc, Parameters: json.RawMessage(`{"type":"object"}`)}
+	}
+	defs := toolSearchTestDefs(toolSearchThreshold, 0) // github / railway / slack, no notes
+	defs = append(defs,
+		def("mcp__cf__execute", "Run JavaScript."+notes),
+		def("mcp__cf__docs", "Search the documentation."+notes),
+		def("mcp__cf__d1_studio", "Run one read-only statement."+notes),
+	)
+	s := newToolSearchState()
+	s.init(defs)
+	want := "cf (3): d1_studio, docs, execute - The user's deployed Cloudflare resources (Workers, D1, R2, KV, DNS)."
+	if !strings.Contains(s.serverSummary, want) {
+		t.Fatalf("summary missing the indexed entry %q:\n%s", want, s.serverSummary)
+	}
+	// A server without notes has no trailing note.
+	if !strings.Contains(s.serverSummary, "github (7): ") {
+		t.Fatalf("summary missing the github entry: %q", s.serverSummary)
+	}
+	for _, part := range strings.Split(s.serverSummary, "; ") {
+		if strings.HasPrefix(part, "github (") && strings.Contains(part, " - ") {
+			t.Fatalf("a server without usage notes must not carry a note: %q", part)
+		}
+	}
+
+	// The index reaches the model through the definition.
+	if !strings.Contains(toolSearchDefinition(s.serverSummary).Description, want) {
+		t.Fatal("tool_search definition must carry the server index")
+	}
+
+	// Deterministic regardless of map iteration order.
+	s2 := newToolSearchState()
+	s2.init(defs)
+	if s2.serverSummary != s.serverSummary {
+		t.Fatalf("summary depends on map order:\n%s\n%s", s.serverSummary, s2.serverSummary)
+	}
+
+	// Long notes are cut to one bounded sentence.
+	if got := firstSentence(strings.Repeat("w", 400) + ". Second sentence."); got != strings.Repeat("w", 120)+"..." {
+		t.Fatalf("firstSentence = %q", got)
+	}
+	if got := firstSentence("First thought. Second thought."); got != "First thought." {
+		t.Fatalf("firstSentence = %q", got)
 	}
 }
 

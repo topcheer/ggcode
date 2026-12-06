@@ -30,6 +30,11 @@ const (
 	toolSearchThreshold = 20
 
 	toolSearchMaxResults = 10
+
+	// The server summary lists at most this many tool names per server before
+	// "+N more", and caps a server's note at this many runes.
+	toolSearchSummaryMaxTools  = 12
+	toolSearchSummaryHintRunes = 120
 )
 
 type toolSearchState struct {
@@ -278,21 +283,69 @@ func (s *toolSearchState) executeResult(args json.RawMessage) tool.Result {
 
 // summarizeServers lists every deferred server with its tool count, e.g.
 // "cf (7), pen (5)". Counts cover all deferred tools, activated included.
+// summarizeServers builds the table of contents the model plans against. A bare
+// alias ("cf (7)") gives the model nothing to act on when the conversation never
+// names the service, so each entry also carries the server's tool names - the
+// vocabulary to search for, or to call by full name with no search at all - and
+// the first sentence of the server's usage notes. Fixed once at init, so it
+// never rewrites the tools array.
 func summarizeServers(deferred map[string]provider.ToolDefinition) string {
-	counts := make(map[string]int)
-	for name := range deferred {
-		counts[mcpServerName(name)]++
+	type entry struct {
+		names []string
+		hint  string
 	}
-	servers := make([]string, 0, len(counts))
-	for server := range counts {
+	entries := make(map[string]*entry)
+	for name, d := range deferred {
+		server := mcpServerName(name)
+		e := entries[server]
+		if e == nil {
+			e = &entry{}
+			entries[server] = e
+		}
+		e.names = append(e.names, strings.TrimPrefix(name, mcpToolPrefix+server+"__"))
+		if e.hint == "" {
+			if _, notes, ok := strings.Cut(d.Description, tool.ServerNotesMarker); ok {
+				e.hint = firstSentence(notes)
+			}
+		}
+	}
+	servers := make([]string, 0, len(entries))
+	for server := range entries {
 		servers = append(servers, server)
 	}
 	sort.Strings(servers)
 	parts := make([]string, len(servers))
 	for i, server := range servers {
-		parts[i] = fmt.Sprintf("%s (%d)", server, counts[server])
+		e := entries[server]
+		// Map iteration order must not leak into the definition.
+		sort.Strings(e.names)
+		shown := e.names
+		more := ""
+		if len(shown) > toolSearchSummaryMaxTools {
+			more = fmt.Sprintf(" +%d more", len(shown)-toolSearchSummaryMaxTools)
+			shown = shown[:toolSearchSummaryMaxTools]
+		}
+		s := fmt.Sprintf("%s (%d): %s%s", server, len(e.names), strings.Join(shown, ", "), more)
+		if e.hint != "" {
+			s += " - " + e.hint
+		}
+		parts[i] = s
 	}
-	return strings.Join(parts, ", ")
+	return strings.Join(parts, "; ")
+}
+
+// firstSentence reduces a server's usage notes to their opening sentence so the
+// summary stays short.
+func firstSentence(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
+	if i := strings.Index(s, ". "); i >= 0 {
+		s = s[:i+1]
+	}
+	r := []rune(s)
+	if len(r) > toolSearchSummaryHintRunes {
+		return string(r[:toolSearchSummaryHintRunes]) + "..."
+	}
+	return s
 }
 
 // mcpServerName returns the server segment of an MCP tool name.
@@ -318,7 +371,7 @@ func toolSearchDefinition(servers string) provider.ToolDefinition {
   "properties": {
     "query": {
       "type": "string",
-      "description": "Space-separated keywords matched against MCP tool names and descriptions (all keywords must match). E.g. 'github pull request' or 'railway deploy'."
+      "description": "Space-separated keywords matched against MCP tool names and descriptions (a strict majority of the keywords must match; name hits rank first). E.g. 'github pull request' or 'railway deploy'."
     },
     "limit": {
       "type": "integer",
@@ -327,7 +380,7 @@ func toolSearchDefinition(servers string) provider.ToolDefinition {
   },
   "required": ["query"]
 }`
-	desc := "Search and activate deferred MCP tool schemas. MCP tools are hidden when the registry is large; keyword search returns full schemas, then call the tool directly by name (e.g. mcp__github__create_issue) with no re-search. Calling an MCP tool you already know by name also works: it is activated automatically. When a deferred server covers the task, search for its tool before working around it by hand."
+	desc := "Search and activate deferred MCP tool schemas. MCP tools are hidden when the registry is large; keyword search returns full schemas, then call the tool directly by name (e.g. mcp__github__create_issue) with no re-search. Calling an MCP tool you already know by name also works: it is activated automatically. The server list below names every deferred server's tools: when the task touches one of them, pick the tool from that list and call mcp__<server>__<tool> directly, or search by those keywords when you need the full schema first. When a deferred server covers the task, use it before working around it by hand."
 	if servers != "" {
 		desc += "\nDeferred MCP servers: " + servers + "."
 	}
