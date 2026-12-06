@@ -44,10 +44,14 @@ Two consequences that are easy to violate:
 | Session-stable (base prompt, project-memory hints, keyed instructions) | `Agent.AppendStableSystemSection`, assembled by `maybeInjectStableSystemHead` | the single head write, once |
 | Per-turn (prompt-scoped context, observations about the previous run) | `Agent.queueTurnContext` → `Agent.renderVolatileTurnContext` | trailing text block of the **new user turn** |
 | One-shot mid-turn (lazily discovered memory, injected file content) | `Agent.injectDeferredProjectMemory` | an appended **user** message, drained on use |
+| Live but rarely changing (shared-workspace roster) | `Agent.AddTurnContextSection` → `Agent.renderVolatileTurnContext` | trailing text block of the **new user turn**, only when the text changes |
 
 The volatile tail is what makes per-turn content cheap: the turn itself is an
 append, so the prefix stays byte-identical and only the tail block pays a cache
-write.
+write. Change-gated sections take that one step further: an unchanged roster is
+not re-sent, so a long session does not accumulate one copy per turn. Their
+provider must render byte-identical text for unchanged state, or the block looks
+changed and is re-sent.
 
 ## Incidents fixed in #5993
 
@@ -76,6 +80,16 @@ into the head, so **the head was rewritten at every turn boundary** and the whol
 conversation prefix was invalidated once per user prompt.
 
 Fix: both go through `queueTurnContext` and ride the new user turn's volatile tail.
+
+### Shared-workspace roster in the stable head
+
+`lanchat.FormatWorkspaceAgents` lists same-workspace peers with an `idle`/`busy`
+flag and was appended to the system head, which is rebuilt per run. Every peer
+flip or membership change therefore rewrote the cached prefix, and because the
+two status words have the same byte length the rewrite did not even change the
+head size. Fix: the roster is a change-gated tail section
+(`Agent.AddTurnContextSection`) and `BuildInteractiveSystemPrompt*` takes no
+roster input, so the head cannot carry it again.
 
 ## Instrumentation
 

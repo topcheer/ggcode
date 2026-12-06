@@ -10,11 +10,14 @@ import (
 // cannot balloon the system prompt.
 const maxWorkspaceAgentLines = 16
 
-// FormatWorkspaceAgents renders a concise, deterministic system-prompt
-// section listing OTHER online agents working in the same workspace.
+// FormatWorkspaceAgents renders a concise, deterministic section listing
+// OTHER online agents working in the same workspace.
 //
-// Prompt-cache stability contract (violating any bullet produces
-// per-rebuild prompt drift and invalidates the provider KV-cache prefix):
+// The section carries LIVE state (membership, idle/busy flags), so it must
+// not be part of the cached system head: it rides the per-turn volatile tail
+// and is re-sent only when its bytes change (Agent.AddTurnContextSection).
+// Determinism contract (violating any bullet makes an unchanged roster look
+// changed, so it is re-sent and re-enters the prompt):
 //   - the same input set always renders byte-identical text regardless of
 //     slice order: entries are sorted by AgentNick, then NodeID (byte order);
 //   - fixed line shape and field order; no timestamps, durations, or
@@ -27,7 +30,7 @@ const maxWorkspaceAgentLines = 16
 //     a single stable summary line.
 //
 // It returns "" when no same-workspace peers are online; the caller then
-// injects nothing, so solo workspaces see zero prompt drift.
+// attaches nothing, so solo workspaces carry no roster at all.
 func FormatWorkspaceAgents(participants []Participant, workspace, selfNodeID string) string {
 	peers := make([]Participant, 0, len(participants))
 	for _, p := range participants {
@@ -53,7 +56,7 @@ func FormatWorkspaceAgents(participants []Participant, workspace, selfNodeID str
 
 	var sb strings.Builder
 	sb.WriteString("## Shared workspace agents\n\n")
-	sb.WriteString("Other agents are active in this workspace (startup snapshot; use `lanchat action=list` for live state). Follow the Shared workspace safety rules: work in an isolated worktree for changes, stage only your own files, and DM the owner before touching their in-flight files.\n")
+	sb.WriteString("Other agents are active in this workspace (snapshot at the start of this turn, re-sent only when it changes; use `lanchat action=list` for live state). Follow the Shared workspace safety rules: work in an isolated worktree for changes, stage only your own files, and DM the owner before touching their in-flight files.\n")
 	shown := peers
 	hidden := 0
 	if len(peers) > maxWorkspaceAgentLines {

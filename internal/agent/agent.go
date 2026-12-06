@@ -353,6 +353,7 @@ type Agent struct {
 	qualityScorer            *ResponseQualityScorer
 	systemPromptInjector     func() string
 	systemPromptLayers       []systemPromptLayer
+	turnContextSections      []turnContextSection
 	keyedInstrMu             sync.Mutex
 	keyedInstr               map[string]keyedInstructionEntry
 	keyedInstrSink           KeyedInstructionSink
@@ -666,6 +667,33 @@ func (a *Agent) AddSystemPromptLayer(name string, fn func() string) {
 		}
 	}
 	a.systemPromptLayers = append(a.systemPromptLayers, systemPromptLayer{name: name, fn: fn})
+}
+
+// turnContextSection is a per-turn context block that rides the volatile tail
+// only when its rendered text changes. For state that is live but rarely
+// differs from one turn to the next (the shared-workspace roster), this keeps
+// it out of the cached system head without paying a tail block on every turn.
+type turnContextSection struct {
+	name string
+	fn   func() string
+	last string
+}
+
+// AddTurnContextSection registers a named section provider for the volatile
+// tail. The provider is called once per turn; its output is attached to the new
+// user turn only when it differs from the last attached text. Re-registering the
+// same name replaces the provider and keeps the last-attached text, so an
+// unchanged block is still not re-sent.
+func (a *Agent) AddTurnContextSection(name string, fn func() string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := range a.turnContextSections {
+		if a.turnContextSections[i].name == name {
+			a.turnContextSections[i].fn = fn
+			return
+		}
+	}
+	a.turnContextSections = append(a.turnContextSections, turnContextSection{name: name, fn: fn})
 }
 
 func (a *Agent) SetVerifyCallbacks(progress func(string), result func(VerifyResult)) {

@@ -230,17 +230,14 @@ func TestBuildSubAgentSystemPrompt_ExploreContract(t *testing.T) {
 	}
 }
 
-// #5340: the shared-workspace agents section is appended verbatim when
-// provided and omitted entirely when empty (zero drift for solo runs).
-func TestBuildInteractiveSystemPromptSharedWorkspaceAgents(t *testing.T) {
-	section := "## Shared workspace agents\n\n- alpha (ggcode): busy\n"
-	with := BuildInteractiveSystemPrompt(&config.Config{}, "/w", permission.SupervisedMode, nil, nil, nil, nil, "", "", section)
-	if !strings.Contains(with, strings.TrimSpace(section)) {
-		t.Fatal("section missing from prompt when provided")
-	}
-	without := BuildInteractiveSystemPrompt(&config.Config{}, "/w", permission.SupervisedMode, nil, nil, nil, nil, "", "", "")
-	if strings.Contains(without, "Shared workspace agents") {
-		t.Fatal("section must be omitted when empty")
+// #5339 / prefix-cache: the same-workspace roster carries live state (idle/busy
+// flips, peers joining) and must never be part of the rebuilt system head - it
+// rides the per-turn volatile tail instead (Agent.AddTurnContextSection). The
+// head builder takes no roster input at all.
+func TestBuildInteractiveSystemPromptOmitsSharedWorkspaceRoster(t *testing.T) {
+	p := BuildInteractiveSystemPrompt(&config.Config{}, "/w", permission.SupervisedMode, nil, nil, nil, nil, "", "")
+	if strings.Contains(p, "Shared workspace agents") {
+		t.Fatal("live shared-workspace roster must not be part of the cached system head")
 	}
 }
 
@@ -248,7 +245,7 @@ func TestBuildInteractiveSystemPromptSharedWorkspaceAgents(t *testing.T) {
 // EVERY mode (they used to be cruise-only / absent).
 func TestBuildInteractiveSystemPromptModeHintsEveryMode(t *testing.T) {
 	for _, mode := range []permission.PermissionMode{permission.SupervisedMode, permission.BypassMode, permission.AutoMode, permission.PlanMode} {
-		p := BuildInteractiveSystemPrompt(&config.Config{}, "/w", mode, nil, nil, nil, nil, "", "", "")
+		p := BuildInteractiveSystemPrompt(&config.Config{}, "/w", mode, nil, nil, nil, nil, "", "")
 		if !strings.Contains(p, "Phase loop (every mode)") {
 			t.Fatalf("mode %v: phase-loop section missing", mode)
 		}
@@ -266,7 +263,7 @@ func TestBuildInteractiveSystemPromptModeHintsEveryMode(t *testing.T) {
 // confirmation") would be factually wrong there. Plan mode must get an
 // accurate plan-specific section instead.
 func TestIssue5657PlanModeGetsPlanHintNotSupervised(t *testing.T) {
-	p := BuildInteractiveSystemPrompt(&config.Config{}, "/w", permission.PlanMode, nil, nil, nil, nil, "", "", "")
+	p := BuildInteractiveSystemPrompt(&config.Config{}, "/w", permission.PlanMode, nil, nil, nil, nil, "", "")
 	if strings.Contains(p, "Current mode: supervised") {
 		t.Fatal("plan mode must not receive the supervised hint: plan policy denies write-file tools, so the hint would be factually wrong")
 	}
@@ -280,7 +277,7 @@ func TestIssue5657PlanModeGetsPlanHintNotSupervised(t *testing.T) {
 		t.Fatal("phase-loop discipline must still appear in plan mode")
 	}
 	// Cruise modes keep their own section, untouched.
-	b := BuildInteractiveSystemPrompt(&config.Config{}, "/w", permission.BypassMode, nil, nil, nil, nil, "", "", "")
+	b := BuildInteractiveSystemPrompt(&config.Config{}, "/w", permission.BypassMode, nil, nil, nil, nil, "", "")
 	if !strings.Contains(b, "## Autopilot") {
 		t.Fatal("bypass autopilot section must remain intact")
 	}
