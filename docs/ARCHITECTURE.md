@@ -79,8 +79,8 @@ internal/
   agent/                   # Core agent loop
     agent.go               # Agent struct, Run/RunStream, provider call orchestration
     agent_autopilot.go     # Autopilot continuation logic (auto-resume on ask_user)
-    agent_compact.go       # Auto-compaction: microcompact + summarize
-    agent_precompact.go    # Pre-compaction heuristics and context inference
+    agent_compact.go       # Reactive compaction on prompt-too-long, fallback checkpoints
+    agent_precompact.go    # Background precompact: LLM summary started near the context limit
     agent_memory.go        # Memory management helpers (project/auto memory)
     agent_tool.go          # Tool execution, diff confirmation, pre/post hooks
     agent_prompt_inject.go  # Dynamic system prompt injection (lanchat peers, playbook hints)
@@ -662,19 +662,15 @@ See [`docs/a2a-auth.md`](a2a-auth.md) for the full authentication guide.
 
 ### Auto-Compact Strategy
 
-The agent monitors conversation token usage and triggers a multi-stage pipeline when context approaches the model's limit. The pipeline favors cheap mechanical operations first and only falls back to an LLM call when necessary:
+The agent monitors conversation token usage and compacts the context when it approaches the model's limit. An LLM summary is the only thing that shrinks a near-limit context; local truncation is a last resort that is reached only after the provider reports prompt-too-long. Nothing rewrites the conversation on a token-count threshold before a request: the mechanical folds and the pre-send hard guard that used to do so were removed in 2026-12, because every mid-history rewrite makes the next request re-read the whole context uncached:
 
-1. **Superseded-read compaction** — replaces stale re-reads of the same file with placeholders before tier-based clearing (safest, mechanical).
-2. **Progressive tool-result clearing** — at 50%/65%/75% of the compaction threshold, replaces older non-error `tool_result` outputs with placeholders while keeping the last 12/8/4 results respectively.
-3. **Tool-use input clearing** — truncates the matching `tool_use` Input arguments (>200 chars) to minimal placeholders after the corresponding result has been cleared.
-4. **Precompact (background)** — when tokens reach the **precompact threshold** (99% of the usable prompt budget: context window minus output reserve and safety margin), an LLM summarizes the conversation in a background goroutine. The result is applied atomically at the next safe run boundary.
-5. **Reactive compact (synchronous)** — if a prompt-too-long error occurs, a compact is attempted immediately; if no precompact result is ready, a local truncation fallback is used.
+1. **Precompact (background)** — when tokens reach the **compaction threshold** (`AutoCompactThreshold()`: the context window minus the output reserve), an LLM summarizes the conversation in a background goroutine. The result is applied at the next safe run boundary, or as soon as it has finished during a long run.
+2. **Reactive compact (prompt-too-long only)** — when the provider rejects a request, `agent_compact.go` applies a finished precompact result if there is one, otherwise runs a synchronous summarization, and only if that is unavailable or leaves the context over the prompt budget drops the oldest conversation groups (the last resort) before retrying.
 
 Thresholds and heuristics:
-- The compaction threshold is 99% of the usable prompt budget. The default budget reserves 10% of the context window for output (up to 25% when configured) and a 5% safety margin.
+- The compaction threshold is the context window minus the output reserve (10% by default, up to 25% when configured), optionally capped by a configured early-compact ratio. The prompt budget that bounds the last-resort truncation is that threshold minus a 5% safety margin.
 - The summary output is capped at 5% of the context window, with a hard maximum of 12,000 tokens.
 - The background precompact goroutine has a 180-second timeout and a 6-second start delay to avoid rate-limit collisions with the main LLM turn.
-- Mechanical clearing tiers are skipped if the estimated token savings are below 2% of the threshold (cache-break awareness).
 - A fallback checkpoint is forced when the conversation exceeds 500 messages even if compaction fails. It only fires again after at least 50 further messages since the last checkpoint (anti-spam, #2905) and anchors at the real last message ID so resume positioning stays precise.
 
 ### Session Checkpoints
@@ -715,9 +711,6 @@ The agent loop (`internal/agent/`) includes multiple research-inspired optimizat
 | Speculative execution | `speculate.go` | PASTE (arXiv:2603.18897) | Pre-execute likely next read-only tools during LLM generation |
 | Tool memoization | `memoize.go` | ToolCaching (arXiv:2601.15335) | Cache read-only tool results with mtime/TTL invalidation |
 | Parallel execution | `parallel_tools.go` | LLMCompiler (ICML 2024) | Concurrent read-only tools per LLM batch (max 3) |
-| Tool-result clearing | `agent_precompact.go` | Anthropic context engineering | Replace old tool_result outputs with placeholders |
-| Tool-use input clearing | `agent_precompact.go` | Anthropic context engineering | Truncate old edit/write Input args after result cleared |
-| Superseded reads | `manager.go` (context) | Headroom | Compact stale re-reads of same file |
 | Tool output guard | `tool_output_guard.go` | Chroma context fill study | Progressive truncation by context fill % |
 | Error classifier | `error_classifier.go` | AgentDebug (arXiv:2509.25370) | 10-category tool-error classification; state only - feeds the weakness signal / Turn Impact (the per-error guidance hint was removed with the advisory sweep) |
 | Confidence scorer | `confidence.go` | HTC (arXiv:2601.15778) | Holistic 6-signal trajectory quality metric |
@@ -731,13 +724,7 @@ The agent loop (`internal/agent/`) includes multiple research-inspired optimizat
 
 ### Context Window Management Pipeline
 
-When context approaches the compaction threshold, a multi-stage pipeline activates:
-
-1. **Superseded reads compaction** — replace stale re-reads of same file (safest, mechanical)
-2. **Tool-result clearing tiers** — at 50%/65%/75% of threshold, replace old tool_result outputs
-3. **Tool-use input clearing** — truncate old edit/write Input args matching cleared results
-4. **Precompact (background)** — LLM-based summarization in background goroutine
-5. **Reactive compact (synchronous)** — if precompact fails, truncation as fallback
+When context approaches the compaction threshold, an LLM summary shrinks it — see [Auto-Compact Strategy](#auto-compact-strategy) for the two routes (background precompact, prompt-too-long retry). The mechanical folds this pipeline used to list were removed in 2026-12: each one rewrote mid-history and made the next request re-read the whole context uncached.
 
 ## WebUI Architecture
 

@@ -89,7 +89,7 @@ Two layers, `internal/context/prefix_drift.go`.
 | `head_inserts` | a head was inserted where there was none |
 | `bare_inserts` | a system-role `Add` onto an empty list |
 
-Read them with `context.PrefixDriftCounters()`; they are also attached to the
+There is no exported accessor: the rewrite path attaches them to the
 `system head rewritten` debug line:
 
 ```
@@ -138,14 +138,17 @@ touch ~/.ggcode/ctx-sample     # one JSONL line per turn in ~/.ggcode/ctxstats-<
 | `false` | low | **ours** — something was inserted, rewritten or reordered mid-history. Find it (`drift_reason`, then the drift JSONL). |
 | `true` | low | **provider-side** — the bytes were identical and the cache still evicted (idle TTL, retention). Not a code defect. |
 
-One `false` + low-hit shape is **expected, not drift**: once the context sits between the
-pre-send hard-guard budget (85% of the window) and the auto-compact threshold (90%), every
-send truncates the oldest tool-result groups to fit (`pre-send hard guard ... dropped_groups=N`
-in the debug log) and `non_tail_mut_seq` climbs on every turn until the compaction fires.
-Measured on v1.3.302 (327,680-token window): at 276K-288K input, 163 of 168 turns reported
-`prefix_preserved=false` with a 0.68 hit ratio, while the same session at under 278K input had
-a 59-turn unbroken `true` run at 0.97. If the debug log shows the hard guard, the remedy is an
-earlier compaction or a smaller working set, not a hunt for an injection route.
+One `false` + low-hit shape **is ours, and used to be systematic**: with the context sitting between the
+prompt budget (85% of the window) and the auto-compact threshold (90%), a pre-send hard guard
+truncated the oldest conversation groups on every send (`pre-send hard guard ... dropped_groups=N`
+in the debug log, `non_tail_mut_seq` climbing by exactly N each turn), so the prompt prefix was
+rewritten on every request while the cut kept the context below the threshold and the LLM summary
+never ran. Measured on the v1.3.302 binary (327,680-token window): 163 of 168 turns at 276K-288K
+input reported `prefix_preserved=false` with a 0.68 hit ratio, while the same session under 278K
+input had a 59-turn unbroken `true` run at 0.97. The guard was removed in 2026-12 together with the
+pre-compact folds, so a stable head plus `prefix_preserved=false` is a real mutation again — find
+it (`drift_reason`, then the drift JSONL). The one legitimate case is an LLM compaction landing,
+which shows up once, with the token count dropping.
 
 The healthy baseline for comparison (v1.3.302 binary, fresh headless session, 13 turns): 13/13
 `prefix_preserved=true`, `system_msgs=1` on every turn, one `merged_head_sha256`, and 99.6-99.9%

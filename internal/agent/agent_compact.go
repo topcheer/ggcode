@@ -134,9 +134,11 @@ func (a *Agent) tryReactiveCompact(ctx context.Context, onEvent func(provider.St
 		debug.Log("agent", "reactive compact: summarization failed (%v), falling back to truncation", compactErr)
 	}
 
-	// Group-drop last resort (#5807): only fires when summarization was
-	// unavailable or left the context over budget — compactLocallyForSendBudget
-	// self-guards below budget, so a successful compact never drops a group.
+	// Group-drop last resort (#5807): the only route to local truncation -
+	// nothing drops groups on a token-count threshold before a request. It
+	// fires when summarization was unavailable or left the context over
+	// budget: compactLocallyForSendBudget self-guards below budget, so a
+	// successful compact never drops a group.
 	if a.compactLocallyForSendBudget("reactive compact (group-drop last resort)") {
 		changed = true
 	}
@@ -208,29 +210,6 @@ func (a *Agent) maybeAutoCompact(ctx context.Context, onEvent func(provider.Stre
 	return nil
 }
 
-func (a *Agent) ensurePromptSendable() {
-	if a.promptBudget() <= 0 {
-		return
-	}
-	if a.contextManager.TokenCount() < a.promptBudget() {
-		return
-	}
-
-	if a.consumeReadyPreCompact(nil) && a.contextManager.TokenCount() < a.promptBudget() {
-		return
-	}
-
-	a.mu.RLock()
-	precompactRunning := a.precompact != nil
-	a.mu.RUnlock()
-	if precompactRunning {
-		debug.Log("agent", "ensurePromptSendable: SKIP (precompact running, will PTL if needed)")
-		return
-	}
-
-	a.compactLocallyForSendBudget("pre-send hard guard")
-}
-
 func (a *Agent) promptBudget() int {
 	if cm, ok := a.contextManager.(promptBudgeter); ok {
 		return cm.PromptBudget()
@@ -238,6 +217,15 @@ func (a *Agent) promptBudget() int {
 	return a.contextManager.ContextWindow()
 }
 
+// compactLocallyForSendBudget drops the oldest conversation groups until the
+// context fits the prompt budget. It is the last resort of the PTL retry path
+// (tryReactiveCompact) and has no other caller: it must not be run on a
+// token-count threshold before a request. The "pre-send hard guard" that did
+// so fired whenever the token count reached the prompt budget, which sits
+// below the auto-compact threshold - so a near-limit turn dropped 6-14 groups
+// on every request, each drop rewriting the prompt prefix (0% cache hit for
+// the whole turn), and the cut always landed back below the threshold, so the
+// LLM summary it was meant to bridge never ran.
 func (a *Agent) compactLocallyForSendBudget(reason string) bool {
 	budget := a.promptBudget()
 	if budget <= 0 {

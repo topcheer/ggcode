@@ -77,7 +77,6 @@ func (a *Agent) runConversationLoop(ctx context.Context, onEvent func(provider.S
 			onEvent(provider.StreamEvent{Type: provider.StreamEventError, Error: err})
 			return err
 		}
-		a.ensurePromptSendable()
 		msgs := a.contextManager.Messages()
 		runStats.recordContextUsage(a.contextManager.TokenCount())
 		if runStats.ContextWindow == 0 {

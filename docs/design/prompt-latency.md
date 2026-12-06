@@ -2,6 +2,7 @@
 
 From the moment the user presses Enter to when the first LLM token arrives, what happens?
 
+> Status (2026-12): the compaction-related steps were refreshed to the current pipeline. Reaching the compaction threshold now schedules a background summary instead of summarizing on the submit path, and a synchronous summarization happens only in the prompt-too-long retry. The other line references and timings were measured on an older build and may have drifted.
 ---
 
 ## Full Call Chain
@@ -62,15 +63,11 @@ User presses Enter (TUI Update goroutine)
   │     │   │   └─ timeout: 100ms, fallback to local estimate
   │     │   └─ mu.Unlock()
   │     │
-  │     ├─ 8b. ⚠️ maybeAutoCompact(ctx, onEvent)
-  │     │   ├─ Check if tokenCount >= autoCompactThreshold
-  │     │   ├─ If triggered: CheckAndSummarize()
-  │     │   │   ├─ Microcompact() — in-memory truncation of old tool results
-  │     │   │   └─ If still over threshold: Summarize()
-  │     │   │       └─ ⚠️⚠️ summarizeMessages()             ← FULL LLM CALL
-  │     │   │           └─ prov.Chat(ctx, summaryMsgs, nil) — non-streaming!
-  │     │   └─ If compacted significantly: maybeSaveCheckpoint()
-  │     │       └─ repl.go checkpoint handler → store.AppendCheckpoint ← FILE I/O
+  │     ├─ 8b. maybeAutoCompact(ctx, onEvent)
+  │     │   ├─ Check if tokenCount >= AutoCompactThreshold()   ← token-count check only, ~0ms
+  │     │   ├─ If triggered: StartPreCompact() — background LLM summary (6s start delay),
+  │     │   │   returns at once; the summary is applied at the top of a later loop iteration
+  │     │   └─ no synchronous compaction on this path: the request below goes out as it stands
   │     │
   │     ├─ 8c. tools.ToDefinitions()
   │     │   └─ Iterates all registered tools, builds JSON schema defs
@@ -120,7 +117,7 @@ User presses Enter (TUI Update goroutine)
 | 1-4 | TUI: appendUserMessage + spinner | ~1-5ms |
 | 6 | ExpandMentions (if @file used) | ~1-50ms per file |
 | 8a | contextManager.Add — countTokens (may call API if provider set) | **0-100ms** |
-| 8b | maybeAutoCompact — **MAY TRIGGER** if tokens > threshold | **0ms OR 2-10s+** |
+| 8b | maybeAutoCompact — may **schedule** a background summary if tokens > threshold | ~0ms (no wait) |
 | 8c | tools.ToDefinitions | ~0.1ms |
 | 8d | Messages() — deep copy (large message list) | **0.1-5ms** |
 | 9a | convertMessages — JSON serialize large history | **1-50ms** |
@@ -130,19 +127,18 @@ User presses Enter (TUI Update goroutine)
 
 ## Hotspots — Potentially Slow Operations
 
-### 🔴 1. Auto-Compact Summarization — THE BIG ONE
-**File:** `internal/agent/agent_compact.go:83-125` → `internal/context/manager.go:308-348` → `manager.go:593-632`
+### 🟢 1. Auto-Compact — no longer on this path
+**File:** `conversation_loop.go` (`maybeAutoCompact`) → `agent_precompact.go` (`StartPreCompact`)
 
 ```
-maybeAutoCompact → CheckAndSummarize → Summarize → summarizeMessages → prov.Chat()
+maybeAutoCompact → StartPreCompact → background goroutine → CheckAndSummarize → summarizeMessages
 ```
 
-- **When:** Token count exceeds `autoCompactThreshold` (typically ~70% of context window)
-- **What:** Makes a **full synchronous LLM call** (non-streaming `prov.Chat`) to summarize conversation history
-- **Duration:** **2-30 seconds** depending on history size and LLM speed
-- **Impact:** User sees "thinking" spinner but no tokens are being generated. Appears as if the app froze.
+- **When:** Token count reaches `AutoCompactThreshold()` (the context window minus the output reserve: 90% of the window by default)
+- **What:** Schedules an LLM summary in a background goroutine (6s start delay) and returns immediately
+- **On this path:** the token-count check only, ~0ms. The summary runs while the main request is in flight and is applied at the top of the next loop iteration, before the next request
+- **Still synchronous, by design:** the prompt-too-long retry (`agent_compact.go`, `tryReactiveCompact` → `CheckAndSummarize`), 2-30s, and only after the provider has already rejected a request
 - **First run:** Never triggers (empty context)
-- **Subsequent:** Triggers every N turns once context fills up
 
 ### 🟠 2. Token Counting via Provider API
 **File:** `internal/context/manager.go:372-382`
@@ -243,12 +239,12 @@ Network:                                                            [POST → LL
                                                                                   first token
 ```
 
-### 20th message (context ~75%, triggers auto-compact)
+### 20th message (context past the compaction threshold: background summary scheduled)
 ```
 TUI thread:  [input] [appendMsg~2ms] [spinner] ─────────────────────────────────────────────────────────────────►
                                                                                                                 ↑
-Agent goroutine:                    [expand] [add+count] [⚠️ AUTO-COMPACT: summarize → LLM call 2-10s]
-                                    [checkpoint save~5ms] [toDefs] [copy msgs~0.5ms] [serialize~2ms]
+Agent goroutine:                    [expand] [add+count] [auto-compact: background summary scheduled, no wait]
+                                    [toDefs] [copy msgs~0.5ms] [serialize~2ms]
                                                                                                                 ↓
 Network:                                                                                               [POST → LLM API]
                                                                                                         ←── 1-3s ──→
@@ -275,7 +271,7 @@ Network:                                                                    [POS
 | appendUserMessage | ~2ms (create new JSONL) | ~2ms (append to existing) |
 | ExpandMentions | Usually no mentions | May have @files |
 | contextManager.Add | ~0ms (local estimate) | ~0ms (local estimate) or 0-100ms (API) |
-| maybeAutoCompact | **Always skipped** (empty) | **May trigger full LLM call** (2-30s) |
+| maybeAutoCompact | **Always skipped** (empty) | May **schedule a background summary** (~0ms on this path) |
 | Messages() copy | ~0ms (1-2 msgs) | ~0.1-5ms (grows linearly) |
 | convertMessages | ~0ms (tiny payload) | ~1-50ms (grows linearly) |
 | HTTP POST size | ~1-2KB | **10-500KB+** |
@@ -287,8 +283,8 @@ Network:                                                                    [POS
 
 | Priority | Hotspot | Fix | Expected Improvement |
 |----------|---------|-----|---------------------|
-| P0 | Auto-compact summarization blocking user | Show "Compacting..." status before/during summarize; consider proactive compact during idle | User awareness, not faster |
+| P0 | Auto-compact summarization blocking user | Show "Compacting..." status before/during summarize; consider proactive compact during idle. **Shipped**: background precompact (`agent_precompact.go`) took the summary off the submit path | User awareness, not faster |
 | P1 | appendUserMessage on TUI thread | Move to async tea.Cmd or background goroutine | Eliminate ~2-5ms TUI freeze |
 | P2 | Token counting API calls | Always use local estimate; skip provider API | Eliminate 0-100ms stalls per Add() |
 | P2 | Messages() deep copy every iteration | Cache the copy, invalidate on Add() only | Reduce per-iteration overhead |
-| P3 | Large payload upload to LLM | Compress or truncate old messages before send | Reduce first-byte latency |
+| P3 | Large payload upload to LLM | Compress old messages before send — **not** by truncating them: a pre-send cut rewrites the prompt prefix and costs a full cache miss on every request (see `prompt-prefix-cache.md`) | Reduce first-byte latency |
