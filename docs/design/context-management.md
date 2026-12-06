@@ -24,12 +24,16 @@ Key responsibilities:
 
 ## Compaction Pipeline
 
-When context fills up, the following pipeline runs in order:
+When context fills up, this is the whole pipeline:
 
-1. **Background precompact** — `agent_precompact.go` starts an LLM summarization in a background goroutine with a 6-second delay and 180-second timeout. It triggers when token count reaches the precompact threshold (99% of the usable prompt budget).
-2. **Reactive compact fallback** — if precompact fails or context is still too high, `agent_compact.go` performs synchronous truncation as a fallback.
+1. **Background precompact** — `agent_precompact.go` starts an LLM summarization in a background goroutine with a 6-second delay and 180-second timeout. It triggers when the token count reaches the precompact threshold (see [Compaction Threshold](#compaction-threshold)). The result is applied at the next run boundary, or before the next request of a long run once it has finished — `conversation_loop.go` calls `consumeReadyPreCompact` at the top of every iteration.
+2. **Reactive compact — prompt-too-long only** — when the provider rejects a request, `agent_compact.go` (`tryReactiveCompact`) applies a finished precompact result if there is one, otherwise runs a synchronous summarization, and only if that is unavailable or leaves the context over the prompt budget drops the oldest conversation groups (`compactLocallyForSendBudget`, the last resort) before retrying.
+
+Nothing else shrinks or rewrites the context. There is no pre-send truncation: a request goes out with the conversation as it stands, and the local group-drop is reached only through the prompt-too-long retry.
 
 > Note: until 2026-12 the pipeline began with two mechanical folds — *reasoning block compaction* (`CompactOldReasoningBlocks`, placeholders over old reasoning text) and *superseded reads / commands compaction* (`CompactSupersededReads` / `CompactSupersededCommands`, placeholders over outputs that a later read or re-run had superseded). `StartPreCompact` ran them on every call, i.e. on every turn once the context neared the threshold, and skipped the LLM summary whenever a fold dipped the count back below it. They were removed for what that did to the prompt prefix: a fold rewrites mid-history, so the next request re-read the whole context uncached. On a measured ~275K-token session each fold freed ~15 KB and was followed by a request with 0% cached input, while requests inside an unchanged window ran at 87% cached. The LLM summary is now the only thing that shrinks a near-limit context; it invalidates the prefix too, but once per compaction instead of once per turn (see [`prompt-prefix-cache.md`](prompt-prefix-cache.md)).
+
+> The same month removed the **pre-send hard guard**, for the same reason. `ensurePromptSendable` dropped the oldest conversation groups whenever the token count reached the prompt budget — and that budget sits *below* the auto-compact threshold, so a turn running in that band dropped 6-14 groups on *every* request. Each drop rewrote the prompt prefix (0% cached input for the whole turn), and because the cut always landed back below the threshold the LLM summary never ran at all.
 
 ### Summary generation (`summarizeMessages`)
 
@@ -70,7 +74,9 @@ The guard fires at most once per run to avoid repetition. It resets at the start
 
 ## Compaction Threshold
 
-The precompact trigger is `AutoCompactThreshold()` = 99% of the usable prompt budget. The usable budget is `contextWindow - outputReserve - safetyMargin`. Defaults: 10% output reserve (capped at 25% if configured), 5% safety margin, and a minimum of 64 tokens. This means the default trigger for a 128k-window manager is roughly 84% of the total context window, but it varies with the configured output reserve.
+The precompact trigger is `AutoCompactThreshold()` = `contextWindow - outputReserve`. The default output reserve is 10% of the context window (capped at 25% when configured), and a configured early-compact ratio can cap the trigger further. For a 128k window with the default reserve that is 115,200 tokens — 90% of the window.
+
+`PromptBudget()` = `contextWindow - outputReserve - safetyMargin` (5% safety margin) is the line the last-resort truncation of the prompt-too-long retry cuts down to. It is deliberately *below* the trigger, and nothing acts on it before a request.
 
 ## Post-Compact State
 

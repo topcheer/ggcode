@@ -1,5 +1,7 @@
 # Background Pre-Compaction Design
 
+> Status (2026-12): historical design note — the shipped shape differs in the details. The result is consumed at the top of every loop iteration as soon as it has finished (`consumeReadyPreCompact`), not only at the next run boundary, and no mechanical fold or pre-send truncation runs alongside it: an LLM summary is the only thing that shrinks a near-limit context.
+
 ## Problem
 
 When token count exceeds `autoCompactThreshold`, `maybeAutoCompact` runs synchronously inside `RunStreamWithContent`, making a full LLM call (`prov.Chat`) to summarize history. This blocks the user for **2-30 seconds** before their prompt is even sent to the LLM.

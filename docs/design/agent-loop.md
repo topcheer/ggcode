@@ -17,7 +17,7 @@ Key files:
 - `agent_tool.go` — tool execution, diff confirmation, pre/post hooks.
 - `agent_autopilot.go` — autopilot continuation and goal-directed execution. When the model ends its turn with a goal still active, the strategist (`autopilot_strategist.go`, an auxiliary LLM call) either injects the next instruction or declares the goal achieved (`<GOAL_ACHIEVED/>`), which ends the run. There is no deterministic termination on "no progress": the former "3 consecutive no-progress rounds -> terminate" gate was removed — the AI decides when to stop (strategist completion, the model's own end of turn, or the user cancelling). The no-progress streak is still surfaced as a status statistic (`no_progress_streak`). The only remaining bound is the per-run strategist call budget (100): once reached, the model gets one continuation and its next end of turn ends the run.
 - `agent_compact.go` — reactive compaction, context budget analysis, fallback checkpoints.
-- `agent_precompact.go` — progressive tool-result clearing and background precompact.
+- `agent_precompact.go` — background precompact: an LLM summary started near the context limit and applied when it has finished.
 - `agent_prompt_inject.go` — dynamic system prompt injection (lanchat peers, playbook hints).
 
 ## Performance Optimization Stack
@@ -32,10 +32,6 @@ All optimization layers are deterministic and run in-process without extra LLM c
 | Dynamic tool pruning | `tool/relevance.go` | Filter low-relevance MCP tools when total tool count >30, using BM25 relevance scoring (RAG-MCP-inspired) |
 | Tool output guard | `tool_output_guard.go` | Progressive output truncation by context fill level |
 | Exit code intelligence | `exit_code_intel.go` | Translates signal-based exit codes (137=OOM, 139=segfault, 134=abort, etc.) into actionable diagnostic hints appended to command failure messages |
-| Superseded reads | `internal/context/manager.go` | Replace stale re-reads of the same file |
-| Tool-result clearing | `agent_precompact.go` | Mechanical placeholder replacement at 50/65/75% fill |
-| Tool-use input clearing | `agent_precompact.go` | Truncate old edit/write inputs after results are cleared |
-| Reasoning block compaction | `internal/context/manager.go` | Clear old thinking/reasoning_content blocks |
 | Pre-compaction memory flush | `agent_preflush.go` + `internal/memory/preflush.go` | Persist constraint-line facts to the `compaction-facts` project memory key BEFORE summarization folds the slice (idempotent, deterministic; survives compaction chains) |
 | Adaptive effort | `adaptive_effort.go` | Per-turn reasoning effort adaptation based on tool complexity (Opus 5 effort toggle pattern) |
 | Adaptive sampling | `adaptive_sampling.go` | Per-turn temperature adaptation based on task phase: low for edits/errors, higher for exploration/creative |
