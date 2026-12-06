@@ -169,9 +169,14 @@ func BuildInteractiveSystemPromptWithPromptRefs(
 
 	// #5446 prompt-budget ledger: per-stage char sizes (~4 chars/token) so
 	// slimming work cuts where the bytes actually are.
+	// 8 verbs, 8 args: total, ~tok, base, skills, remote, automem (reserved,
+	// always 0), namedagents, snapshot. debug.Log is a variadic wrapper, so
+	// go vet's printf check does not cover this call - a dropped argument
+	// shifts every later verb (once shipped as namedagents=%!d(string=...));
+	// TestPromptBudgetLedgerLineRendersCleanly reads the line back.
 	debug.Log("prompt-budget", "total=%d (~%dtok) base=%d skills=%d remote=%d automem=%d namedagents=%d snapshot{%s}",
 		len(prompt), len(prompt)/4, baseLen, skillsLen,
-		len(remoteAgentsInfo), len(namedAgentInfo), snapLens)
+		len(remoteAgentsInfo), 0, len(namedAgentInfo), snapLens)
 	return prompt, promptSkillRefs
 }
 
