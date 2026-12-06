@@ -42,9 +42,13 @@ type toolSearchState struct {
 	enabled   bool
 	deferred  map[string]provider.ToolDefinition
 	activated map[string]bool
-	// serverSummary lists the deferred servers with their tool counts. It is
-	// fixed at init so the tool_search definition does not change on activation.
+	// serverSummary indexes the deferred servers (tool names and a one-line
+	// note). It is fixed at init so the tool_search definition does not change
+	// on activation.
 	serverSummary string
+	// initialized records whether init ran; run setup runs it before every
+	// request, but a status query can arrive before the first request.
+	initialized bool
 }
 
 func newToolSearchState() *toolSearchState {
@@ -73,6 +77,7 @@ func (s *toolSearchState) init(defs []provider.ToolDefinition) {
 
 	s.enabled = (toolSearchEnabledDefault || toolSearchEnvEnabled()) &&
 		len(deferred) >= toolSearchThreshold && !toolSearchEnvDisabled()
+	s.initialized = true
 }
 
 func (s *toolSearchState) disable() {
@@ -228,6 +233,17 @@ func (a *Agent) ToolSearchStatus() (enabled bool, deferred, activated int, serve
 		return false, 0, 0, ""
 	}
 	s.mu.Lock()
+	initialized := s.initialized
+	s.mu.Unlock()
+	// /tools can run before the first request assembles the tool list, and
+	// the state only initializes there. Derive it from the registry on demand
+	// so the listing is not silently blank at startup: init keeps activations
+	// and runs again before every request. A state that was disabled by the
+	// server-side handoff is already initialized and is left alone.
+	if !initialized && a.tools != nil {
+		s.init(a.tools.ToDefinitions())
+	}
+	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.enabled {
 		return false, 0, 0, ""
@@ -335,12 +351,14 @@ func summarizeServers(deferred map[string]provider.ToolDefinition) string {
 }
 
 // firstSentence reduces a server's usage notes to their opening sentence so the
-// summary stays short.
+// summary stays short. The closing period is dropped: entries are separated by
+// "; " and the consumers terminate the list.
 func firstSentence(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
 	if i := strings.Index(s, ". "); i >= 0 {
-		s = s[:i+1]
+		s = s[:i]
 	}
+	s = strings.TrimSuffix(strings.TrimSpace(s), ".")
 	r := []rune(s)
 	if len(r) > toolSearchSummaryHintRunes {
 		return string(r[:toolSearchSummaryHintRunes]) + "..."

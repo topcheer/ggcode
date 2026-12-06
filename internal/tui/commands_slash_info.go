@@ -323,11 +323,11 @@ func toolSearchListing(enabled bool, deferred, activated int, servers string) st
 		return ""
 	}
 	return fmt.Sprintf("  %-20s %s\n"+
-		"  Dynamic tool search is on: %d MCP tool schemas are hidden from the model until searched for.\n"+
-		"  Deferred servers: %s\n"+
-		"  Activated so far: %d. Set GGCODE_TOOL_SEARCH=off to always send the full list.\n\n",
+		"  Dynamic tool search is on: %d MCP tool schemas are hidden from the model until searched for. "+
+		"Activated so far: %d. Set GGCODE_TOOL_SEARCH=off to always send the full list.\n"+
+		"  Deferred servers: %s.\n\n",
 		"tool_search", "Search and activate deferred MCP tool schemas (meta-tool, dispatched by name).",
-		deferred, servers, activated)
+		deferred, activated, servers)
 }
 
 func (m *Model) handleFilesCommand() tea.Cmd {

@@ -451,7 +451,7 @@ func TestToolSearchSummaryIndexesToolNamesAndNote(t *testing.T) {
 	)
 	s := newToolSearchState()
 	s.init(defs)
-	want := "cf (3): d1_studio, docs, execute - The user's deployed Cloudflare resources (Workers, D1, R2, KV, DNS)."
+	want := "cf (3): d1_studio, docs, execute - The user's deployed Cloudflare resources (Workers, D1, R2, KV, DNS)"
 	if !strings.Contains(s.serverSummary, want) {
 		t.Fatalf("summary missing the indexed entry %q:\n%s", want, s.serverSummary)
 	}
@@ -481,7 +481,7 @@ func TestToolSearchSummaryIndexesToolNamesAndNote(t *testing.T) {
 	if got := firstSentence(strings.Repeat("w", 400) + ". Second sentence."); got != strings.Repeat("w", 120)+"..." {
 		t.Fatalf("firstSentence = %q", got)
 	}
-	if got := firstSentence("First thought. Second thought."); got != "First thought." {
+	if got := firstSentence("First thought. Second thought."); got != "First thought" {
 		t.Fatalf("firstSentence = %q", got)
 	}
 }
@@ -601,4 +601,40 @@ func defNames(defs []provider.ToolDefinition) []string {
 		out = append(out, d.Name)
 	}
 	return out
+}
+
+// /tools is the natural way to check the feature, and it can run before the
+// first request assembles the tool list. In the real TUI that listing was
+// silently blank at startup because the state only initializes at request
+// setup; the status query must derive it from the registry on demand.
+func TestToolSearchStatusBeforeFirstRequest(t *testing.T) {
+	t.Setenv("GGCODE_TOOL_SEARCH", "")
+	reg := tool.NewRegistry()
+	for i := 0; i < toolSearchThreshold+1; i++ {
+		if err := reg.Register(&fakeMCPTool{name: fmt.Sprintf("mcp__srv__tool_%02d", i)}); err != nil {
+			t.Fatalf("register fake tool: %v", err)
+		}
+	}
+	a := NewAgent(&mockProvider{}, reg, "sys", 1)
+	if a.toolSearch.initialized {
+		t.Fatal("fixture must start uninitialized")
+	}
+	enabled, deferred, activated, servers := a.ToolSearchStatus()
+	if !enabled || deferred != toolSearchThreshold+1 || activated != 0 || !strings.Contains(servers, "srv (") {
+		t.Fatalf("ToolSearchStatus before first request = (%v, %d, %d, %q)", enabled, deferred, activated, servers)
+	}
+	// A disabled state (server-side handoff) stays disabled.
+	a.toolSearch.disable()
+	if enabled, _, _, _ = a.ToolSearchStatus(); enabled {
+		t.Fatal("status query must not re-enable a disabled state")
+	}
+	// Below the gate the query reports off without touching the full list.
+	small := tool.NewRegistry()
+	if err := small.Register(&fakeMCPTool{name: "mcp__srv__only"}); err != nil {
+		t.Fatalf("register fake tool: %v", err)
+	}
+	b := NewAgent(&mockProvider{}, small, "sys", 1)
+	if enabled, deferred, _, _ := b.ToolSearchStatus(); enabled || deferred != 0 {
+		t.Fatalf("below the gate: (%v, %d), want off", enabled, deferred)
+	}
 }
