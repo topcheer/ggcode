@@ -92,6 +92,51 @@ func TestAdapterNoInstructionsKeepsDescUntouched(t *testing.T) {
 	}
 }
 
+func TestAdapterNotesCollapseToOneCarrierPerServer(t *testing.T) {
+	// The adapter keeps every registered definition self-contained; request
+	// assembly (tool.DedupeServerNotes) collapses the copies. This pins the
+	// contract between the two: a marker change on either side must fail here.
+	adapter := NewAdapter("demo", nil, []ToolDefinition{
+		{Name: "list_items", Description: "List items.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		{Name: "get_item", Description: "Get an item.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+	})
+	adapter.SetServerInstructions("Always call list_items first.")
+	registry := tool.NewRegistry()
+	if err := adapter.RegisterTools(registry); err != nil {
+		t.Fatalf("RegisterTools: %v", err)
+	}
+	all := registry.ToDefinitions()
+	for _, d := range all {
+		if !strings.Contains(d.Description, tool.ServerNotesMarker) {
+			t.Fatalf("registered definition %s must carry the marker", d.Name)
+		}
+	}
+	got := tool.DedupeServerNotes(all)
+	if len(got) != 2 {
+		t.Fatalf("definition count changed: %d", len(got))
+	}
+	// The registry lists tools by name, so do not assume which one is first.
+	carriers := 0
+	for i, d := range got {
+		switch {
+		case strings.HasSuffix(d.Description, tool.ServerNotesMarker+"Always call list_items first."):
+			carriers++
+		case d.Description == all[i].Description[:len(all[i].Description)-len(tool.ServerNotesMarker+"Always call list_items first.")]:
+			// stripped to its own description
+		default:
+			t.Fatalf("unexpected description after dedupe: %q", d.Description)
+		}
+	}
+	if carriers != 1 {
+		t.Fatalf("expected exactly one notes carrier, got %d", carriers)
+	}
+	for _, d := range all {
+		if !strings.Contains(d.Description, tool.ServerNotesMarker) {
+			t.Fatalf("dedupe mutated the registered definition %s", d.Name)
+		}
+	}
+}
+
 func TestClientInstructionsAccessorDefaultsEmpty(t *testing.T) {
 	c := &Client{name: "t"}
 	if got := c.Instructions(); got != "" {

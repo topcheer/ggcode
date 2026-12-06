@@ -14,10 +14,16 @@ import (
 
 type fakeMCPTool struct {
 	name string
+	desc string
 }
 
-func (f *fakeMCPTool) Name() string        { return f.name }
-func (f *fakeMCPTool) Description() string { return "fake MCP tool for integration tests" }
+func (f *fakeMCPTool) Name() string { return f.name }
+func (f *fakeMCPTool) Description() string {
+	if f.desc != "" {
+		return f.desc
+	}
+	return "fake MCP tool for integration tests"
+}
 func (f *fakeMCPTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{}}`)
 }
@@ -312,14 +318,231 @@ func TestServerToolSearchHandoff(t *testing.T) {
 	}
 }
 
-func TestToolSearchDefaultOff(t *testing.T) {
+// Default-on ruling 2026-12-06 (reverses the 2026-09-21 opt-in): a registry at or
+// above the threshold defers MCP schemas with no env set. Below the threshold
+// and GGCODE_TOOL_SEARCH=off keep the full list (tests above).
+func TestToolSearchDefaultOn(t *testing.T) {
+	t.Setenv("GGCODE_TOOL_SEARCH", "")
 	a, reg := newToolSearchTestAgent(t, toolSearchThreshold+5)
-	if a.toolSearch.enabled {
-		t.Fatal("deferred disclosure must be off by default (ruling 2026-09-21)")
+	if !a.toolSearch.enabled {
+		t.Fatal("deferred disclosure must be on by default at/above the threshold")
 	}
 	all := reg.ToDefinitions()
 	got := a.toolSearch.activeDefs(all)
-	if len(got) != len(all) {
-		t.Fatalf("default path must send the full list: got %d defs, want %d", len(got), len(all))
+	if len(got) != 1 {
+		t.Fatalf("default path must defer MCP schemas: got %d defs, want just %s", len(got), ToolSearchToolName)
 	}
+	if got[0].Name != ToolSearchToolName {
+		t.Fatalf("expected only %s, got %s", ToolSearchToolName, got[0].Name)
+	}
+	// The definition advertises what is hidden so the model can search on
+	// purpose instead of guessing, and stays stable across activations.
+	if !strings.Contains(got[0].Description, "Deferred MCP servers: srv (25).") {
+		t.Fatalf("tool_search definition must list deferred servers: %q", got[0].Description)
+	}
+	if strings.Contains(got[0].Description, "opt-in") {
+		t.Fatalf("stale opt-in wording in default-on description: %q", got[0].Description)
+	}
+	a.toolSearch.maybeAutoActivate("mcp__srv__tool_03")
+	got2 := a.toolSearch.activeDefs(all)
+	if got2[0].Description != got[0].Description {
+		t.Fatal("tool_search definition must not change on activation (it would rewrite the tools array)")
+	}
+	if len(got2) != 2 || got2[1].Name != "mcp__srv__tool_03" {
+		t.Fatalf("activated tool missing from active list: %+v", got2)
+	}
+}
+
+// Request assembly collapses the per-tool copy of a server's usage notes to
+// one carrier, both on the full list and on a tool-search activated subset.
+func TestActiveToolDefinitionsDedupeServerNotes(t *testing.T) {
+	const notes = tool.ServerNotesMarker + "Always call list first."
+	reg := tool.NewRegistry()
+	for i := 0; i < 3; i++ {
+		if err := reg.Register(&fakeMCPTool{name: fmt.Sprintf("mcp__srv__tool_%02d", i), desc: "op " + notes}); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+	}
+	t.Setenv("GGCODE_TOOL_SEARCH", "") // below threshold: full list is sent
+	a := NewAgent(&mockProvider{}, reg, "sys", 1)
+	all := reg.ToDefinitions()
+	full := a.activeToolDefinitions(all)
+	if got := strings.Count(strings.Join([]string{full[0].Description, full[1].Description, full[2].Description}, "\n"), notes); got != 1 {
+		t.Fatalf("full list must carry the notes once, got %d", got)
+	}
+	fullBytes := estimateToolDefinitionOverhead(full)
+	if fullBytes >= estimateToolDefinitionOverhead(all) {
+		t.Fatal("estimator must see the deduplicated definitions (smaller overhead)")
+	}
+
+	// With tool search on, a search result and its activated subset carry the
+	// notes once per server as well.
+	big := tool.NewRegistry()
+	for i := 0; i < toolSearchThreshold+2; i++ {
+		if err := big.Register(&fakeMCPTool{name: fmt.Sprintf("mcp__srv__tool_%02d", i), desc: "op " + notes}); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+	}
+	t.Setenv("GGCODE_TOOL_SEARCH", "on")
+	b := NewAgent(&mockProvider{}, big, "sys", 1)
+	bigAll := big.ToDefinitions()
+	b.toolSearch.init(bigAll)
+	if !b.toolSearch.enabled {
+		t.Fatal("expected tool search enabled")
+	}
+	res := b.toolSearch.executeResult(json.RawMessage(`{"query":"op","limit":3}`))
+	if res.IsError {
+		t.Fatalf("unexpected error result: %s", res.Content)
+	}
+	if got := strings.Count(res.Content, "Always call list first."); got != 1 {
+		t.Fatalf("search result must carry the notes once per server, got %d: %s", got, res.Content)
+	}
+	active := b.activeToolDefinitions(bigAll)
+	mcp := active[1:] // [0] is tool_search
+	if len(mcp) != 3 {
+		t.Fatalf("expected 3 activated tools, got %d", len(mcp))
+	}
+	if got := strings.Count(strings.Join([]string{mcp[0].Description, mcp[1].Description, mcp[2].Description}, "\n"), notes); got != 1 {
+		t.Fatalf("activated subset must carry the notes once, got %d", got)
+	}
+
+	// A lone activated tool is its server's carrier and keeps the notes.
+	loneA := NewAgent(&mockProvider{}, big, "sys", 1)
+	loneA.toolSearch.init(bigAll)
+	loneA.toolSearch.activated["mcp__srv__tool_01"] = true
+	lone := loneA.activeToolDefinitions(bigAll)
+	if len(lone) != 2 || lone[1].Name != "mcp__srv__tool_01" || !strings.HasSuffix(lone[1].Description, notes) {
+		t.Fatalf("a lone activated tool must keep its notes: %+v", lone)
+	}
+}
+
+func TestToolSearchSummaryListsAllDeferredServers(t *testing.T) {
+	s := newToolSearchState()
+	defs := toolSearchTestDefs(toolSearchThreshold, 0) // github / railway / slack rotation
+	s.init(defs)
+	for _, want := range []string{"github (", "railway (", "slack ("} {
+		if !strings.Contains(s.serverSummary, want) {
+			t.Fatalf("summary %q missing %q", s.serverSummary, want)
+		}
+	}
+	if strings.Count(s.serverSummary, "(") != 3 {
+		t.Fatalf("one entry per server, got %q", s.serverSummary)
+	}
+}
+
+// Ranked matching tolerates one stray keyword. Blind test 2026-12-06: the
+// query "cloudflare d1 database list" must surface mcp__cf__execute even
+// though its text never says "list" - it was the only tool able to run the
+// query, and all-tokens-required matching hid it. A tool that hits only half
+// of the keywords (docs: 2 of 4) stays below the majority bar.
+func TestToolSearchRankedMatchToleratesStrayKeyword(t *testing.T) {
+	s := newToolSearchState()
+	def := func(name, desc string) provider.ToolDefinition {
+		return provider.ToolDefinition{Name: name, Description: desc, Parameters: json.RawMessage(`{"type":"object"}`)}
+	}
+	defs := append(toolSearchTestDefs(toolSearchThreshold, 0),
+		def("mcp__cf__execute", "Run JavaScript against the Cloudflare API. Paths mention accounts and the d1 database."),
+		def("mcp__cf__docs", "Search the Cloudflare documentation. Covers d1 and workers."),
+		def("mcp__cf__d1_studio", "Run one read-only SQLite statement against a Cloudflare D1 database and list its tables."),
+	)
+	s.init(defs)
+
+	got := s.search("cloudflare d1 database list", 0)
+	want := []string{"mcp__cf__d1_studio", "mcp__cf__execute"}
+	if len(got) != len(want) {
+		t.Fatalf("got %d results, want %v", len(got), want)
+	}
+	for i := range want {
+		if got[i].Name != want[i] {
+			t.Fatalf("result %d = %s, want %s", i, got[i].Name, want[i])
+		}
+	}
+
+	// The retry from the same blind test: a vendor alias plus a term only one
+	// tool's description knows must find that tool instead of nothing.
+	s2 := newToolSearchState()
+	s2.init(defs)
+	got2 := s2.search("cf d1_list accounts", 0)
+	if len(got2) != 1 || got2[0].Name != "mcp__cf__execute" {
+		t.Fatalf("alias query: want only mcp__cf__execute, got %v", defNames(got2))
+	}
+}
+
+// A name hit outranks a description hit, and a description-only hit on half
+// of the keywords is not a match: every tool of a server carries the notes, so
+// a lone keyword must not drag in the whole server.
+func TestToolSearchRankingPrefersNameHits(t *testing.T) {
+	s := newToolSearchState()
+	defs := toolSearchTestDefs(toolSearchThreshold, 0)
+	s.init(defs)
+	want := 0
+	for _, d := range defs {
+		if strings.HasPrefix(d.Name, "mcp__github__") {
+			want++
+		}
+	}
+	got := s.search("github pull", 0)
+	if len(got) != want {
+		t.Fatalf("got %d results, want the %d github tools only: %v", len(got), want, defNames(got))
+	}
+	for _, d := range got {
+		if !strings.HasPrefix(d.Name, "mcp__github__") {
+			t.Fatalf("description-only match leaked in: %s", d.Name)
+		}
+	}
+
+	// A query that mostly misses returns nothing rather than noise.
+	s2 := newToolSearchState()
+	s2.init(defs)
+	if hits := s2.search("deploy zebra", 0); len(hits) != 0 {
+		t.Fatalf("1 of 2 keywords must not match, got %v", defNames(hits))
+	}
+}
+
+// tool_search is a per-agent meta-tool, not a registry entry: its definition
+// depends on per-run state, so activeDefs exposes it and executeToolInner
+// dispatches it by name. Pin that contract - deferred disclosure is on by
+// default, and "not registered" must never turn into "not callable".
+func TestToolSearchIsCallableWithoutRegistryMembership(t *testing.T) {
+	t.Setenv("GGCODE_TOOL_SEARCH", "")
+	a, reg := newToolSearchTestAgent(t, toolSearchThreshold)
+	if _, ok := reg.Get(ToolSearchToolName); ok {
+		t.Fatal("tool_search must not be a registry entry")
+	}
+	exposed := 0
+	for _, d := range a.toolSearch.activeDefs(reg.ToDefinitions()) {
+		if d.Name == ToolSearchToolName {
+			exposed++
+		}
+	}
+	if exposed != 1 {
+		t.Fatalf("tool_search definition exposed %d times, want exactly 1", exposed)
+	}
+
+	enabled, deferred, activated, servers := a.ToolSearchStatus()
+	if !enabled || deferred != toolSearchThreshold || activated != 0 || servers == "" {
+		t.Fatalf("ToolSearchStatus = (%v, %d, %d, %q)", enabled, deferred, activated, servers)
+	}
+	res := a.executeTool(context.Background(), provider.ToolCallDelta{
+		ID: "call-meta", Name: ToolSearchToolName, Arguments: json.RawMessage(`{"query":"srv tool","limit":2}`),
+	})
+	if res.IsError {
+		t.Fatalf("meta-tool dispatch failed: %s", res.Content)
+	}
+	if _, _, activated, _ = a.ToolSearchStatus(); activated != 2 {
+		t.Fatalf("activated = %d, want 2", activated)
+	}
+
+	a.toolSearch.disable()
+	if enabled, _, _, _ = a.ToolSearchStatus(); enabled {
+		t.Fatal("ToolSearchStatus must report off after the server-side handoff")
+	}
+}
+
+func defNames(defs []provider.ToolDefinition) []string {
+	out := make([]string, 0, len(defs))
+	for _, d := range defs {
+		out = append(out, d.Name)
+	}
+	return out
 }

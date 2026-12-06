@@ -84,6 +84,14 @@ mcp_servers:
 
 When `read_only: true`, ggcode blocks any MCP tool whose name matches a write/create/delete/execute keyword: short roots (`set`, `put`, `post`, `run`, `exec`, `edit`, `move`) must match a whole underscore- or camelCase-delimited word segment (`set_value`, `setValue` blocked; `get_dataset` allowed), while longer keywords (`write`, `delete`, `create`, `update`, `insert`, `patch`, `execute`, `shell`, `rename`, `upload`, `install`, `deploy`, `upsert`) match anywhere in the name. Read-only tools such as `read`, `get`, `list`, `search`, `fetch`, `query`, `stat`, and `show` are still allowed. Blocked tool calls return an error result explaining that the server is in read-only mode.
 
+## Large Registries: Dynamic Tool Search
+
+Every MCP tool schema is sent with every request, so a large mount eats context on each turn. When a workspace registers 20 or more MCP tools, ggcode hides their schemas and exposes a `tool_search` meta-tool instead. The `tool_search` description lists the hidden servers and their tool counts; a keyword search returns the full schemas of the matching tools (up to 10 per search) and activates them, after which they are called directly by name. Calling a hidden MCP tool by a name the model already knows also activates it without a search. Matching ranks tools whose name contains a keyword above tools that only mention it in their description, and surfaces every tool that matches a strict majority of the keywords, so one stray keyword does not hide the right tool. In the TUI, `/tools` lists `tool_search` together with the number of hidden schemas (it is dispatched by name rather than registered, so it appears there only through that status line).
+
+The trade-off is round-trips versus schema size: each search is a full LLM turn, and each activation rewrites the tools array, which misses the prompt cache once. For a small mount that is a net loss, which is why the registry-size gate exists. Set `GGCODE_TOOL_SEARCH=off` to always send the full list; `GGCODE_TOOL_SEARCH=on` opts in explicitly. The 20-tool gate applies either way (see [Environment Variables](environment-variables.md)).
+
+Independently of this switch, an MCP server's usage notes are sent once per server instead of being repeated on every tool the server contributes.
+
 ## Tool Definition Drift Alerts (Anti-Rug-Pull)
 
 A compromised or updated MCP server can silently change its tool definitions after you approved them — swapped descriptions, added tools, or rolled-back versions (the "rug pull" pattern). ggcode content-hashes each server's tool definitions at first connection, persists the baseline to `mcp_baselines.json` under the config directory, and re-checks it on every reconnect and `tools/list_changed` refresh, surviving restarts.
