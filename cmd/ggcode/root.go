@@ -656,14 +656,11 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	var shiftHandoffBrief string
 
 	buildCurrentSystemPrompt := func() (string, []string) {
-		// #5339: same-workspace active agents snapshot. lanchatHub is a
-		// closure variable assigned later in startup; the first build may
-		// see nil (empty section, no drift), later rebuilds pick it up.
-		sharedAgents := ""
-		if lanchatHub != nil {
-			sharedAgents = lanchat.FormatWorkspaceAgents(lanchatHub.Participants(), workingDir, lanchatHub.NodeID())
-		}
-		prompt, promptRefs := agentruntime.BuildInteractiveSystemPromptWithPromptRefs(cfg, workingDir, mode, registry, commandMgr, autoMem, projectAutoMem, detectGitStatus(workingDir), "", sharedAgents)
+		// #5339: the same-workspace roster carries live state (membership,
+		// idle/busy flags) and used to ride the head, so every peer flip
+		// rewrote the cached prefix. It now rides the per-turn volatile tail
+		// (see AddTurnContextSection below).
+		prompt, promptRefs := agentruntime.BuildInteractiveSystemPromptWithPromptRefs(cfg, workingDir, mode, registry, commandMgr, autoMem, projectAutoMem, detectGitStatus(workingDir), "")
 		if shiftHandoffBrief != "" {
 			prompt += "\n\n" + shiftHandoffBrief
 		}
@@ -725,6 +722,16 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 
 	maxIter := cfg.MaxIterations
 	ag = agent.NewAgent(prov, registry, systemPrompt, maxIter)
+	// #5339: same-workspace agents ride the per-turn tail, attached only when the
+	// roster changes, so a peer going busy never rewrites the cached system
+	// head. lanchatHub is a closure variable assigned later in startup; until
+	// then the provider yields nothing.
+	ag.AddTurnContextSection("shared-workspace-agents", func() string {
+		if lanchatHub == nil {
+			return ""
+		}
+		return lanchat.FormatWorkspaceAgents(lanchatHub.Participants(), workingDir, lanchatHub.NodeID())
+	})
 	agentruntime.RegisterCompactContextTool(registry, ag)
 	agentruntime.RegisterRecallCompactedTool(registry, ag)
 	core.SetConfigAgent(ag)

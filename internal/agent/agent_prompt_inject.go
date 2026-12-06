@@ -127,6 +127,7 @@ func (a *Agent) renderVolatileTurnContext(runPrompt string) string {
 	a.pendingTurnContext = nil
 	fn := a.systemPromptInjector
 	layers := append([]systemPromptLayer(nil), a.systemPromptLayers...)
+	sections := append([]turnContextSection(nil), a.turnContextSections...)
 	a.mu.Unlock()
 
 	var parts []string
@@ -145,6 +146,31 @@ func (a *Agent) renderVolatileTurnContext(runPrompt string) string {
 		if extra := strings.TrimSpace(layer.fn()); extra != "" {
 			parts = append(parts, extra)
 		}
+	}
+
+	// Live-but-rarely-changing sections (the shared-workspace roster) attach
+	// only when their text changes: first turn, then on every change. An
+	// unchanged roster must render byte-identical or it would be re-sent.
+	attached := make(map[string]string, len(sections))
+	for _, section := range sections {
+		if section.fn == nil {
+			continue
+		}
+		text := strings.TrimSpace(section.fn())
+		if text == "" || text == section.last {
+			continue
+		}
+		attached[section.name] = text
+		parts = append(parts, text)
+	}
+	if len(attached) > 0 {
+		a.mu.Lock()
+		for i := range a.turnContextSections {
+			if text, ok := attached[a.turnContextSections[i].name]; ok {
+				a.turnContextSections[i].last = text
+			}
+		}
+		a.mu.Unlock()
 	}
 
 	if workingDir := a.WorkingDir(); workingDir != "" {

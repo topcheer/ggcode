@@ -26,9 +26,8 @@ func BuildInteractiveSystemPrompt(
 	projectAutoMem *memory.AutoMemory,
 	gitStatus string,
 	remoteAgentsInfo string,
-	sharedWorkspaceAgents string,
 ) string {
-	prompt, _ := BuildInteractiveSystemPromptWithPromptRefs(cfg, workingDir, mode, registry, commandMgr, globalAutoMem, projectAutoMem, gitStatus, remoteAgentsInfo, sharedWorkspaceAgents)
+	prompt, _ := BuildInteractiveSystemPromptWithPromptRefs(cfg, workingDir, mode, registry, commandMgr, globalAutoMem, projectAutoMem, gitStatus, remoteAgentsInfo)
 	return prompt
 }
 
@@ -42,7 +41,6 @@ func BuildInteractiveSystemPromptWithPromptRefs(
 	projectAutoMem *memory.AutoMemory,
 	gitStatus string,
 	remoteAgentsInfo string,
-	sharedWorkspaceAgents string,
 ) (string, []string) {
 	toolNames := sortedToolNames(registry)
 	customCmdNames := make([]string, 0)
@@ -152,12 +150,11 @@ func BuildInteractiveSystemPromptWithPromptRefs(
 		prompt += "\n\n## Remote Agents\n" + strings.TrimSpace(remoteAgentsInfo)
 	}
 
-	// #5339 (shared-workspace agents): rendered as its own pre-formatted
-	// section so the caller (lanchat formatter) owns determinism — a stable
-	// byte layout keeps the KV-cache prefix valid across prompt rebuilds.
-	if strings.TrimSpace(sharedWorkspaceAgents) != "" {
-		prompt += "\n\n" + strings.TrimSpace(sharedWorkspaceAgents)
-	}
+	// #5339 (shared-workspace agents): the same-workspace roster used to be
+	// appended here, but it carries live state (membership, idle/busy flags)
+	// and the head is rebuilt per run, so every peer flip rewrote the cached
+	// system head and invalidated the whole conversation prefix. It now rides
+	// the per-turn volatile tail via Agent.AddTurnContextSection.
 
 	prompt = appendAutoMemory(prompt, globalAutoMem, projectAutoMem, "")
 
@@ -172,9 +169,9 @@ func BuildInteractiveSystemPromptWithPromptRefs(
 
 	// #5446 prompt-budget ledger: per-stage char sizes (~4 chars/token) so
 	// slimming work cuts where the bytes actually are.
-	debug.Log("prompt-budget", "total=%d (~%dtok) base=%d skills=%d remote=%d sharedws=%d automem=%d namedagents=%d snapshot{%s}",
+	debug.Log("prompt-budget", "total=%d (~%dtok) base=%d skills=%d remote=%d automem=%d namedagents=%d snapshot{%s}",
 		len(prompt), len(prompt)/4, baseLen, skillsLen,
-		len(remoteAgentsInfo), len(sharedWorkspaceAgents), 0, len(namedAgentInfo), snapLens)
+		len(remoteAgentsInfo), len(namedAgentInfo), snapLens)
 	return prompt, promptSkillRefs
 }
 
