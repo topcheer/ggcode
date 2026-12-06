@@ -92,29 +92,15 @@ func (a *Agent) StartPreCompact() {
 	threshold := cm.AutoCompactThreshold()
 	tokens := cm.TokenCount()
 
-	if threshold > 0 {
-		if mgr, ok := cm.(*ctxpkg.Manager); ok {
-
-			freed := mgr.CompactOldReasoningBlocks()
-			if freed > 0 {
-				debug.Log("precompact", "REASONING: freed %d tokens from old reasoning blocks", freed)
-				tokens = cm.TokenCount()
-			}
-			freed = mgr.CompactSupersededReads()
-			debug.Log("precompact", "SUPERSEDED: freed %d tokens from superseded reads, tokens now %d (threshold=%d)",
-				freed, tokens, threshold)
-			if freed > 0 {
-				tokens = cm.TokenCount()
-			}
-
-			freed = mgr.CompactSupersededCommands()
-			if freed > 0 {
-				debug.Log("precompact", "SUPERSEDED-CMD: freed %d tokens from re-run commands", freed)
-				tokens = cm.TokenCount()
-			}
-		}
-	}
-
+	// No mechanical folding before the LLM summary. The pre-compact pass used
+	// to rewrite old reasoning blocks and superseded read / command results in
+	// place first, and skipped the summary whenever that dipped below the
+	// threshold. A mid-conversation rewrite changes the prompt prefix, so the
+	// next request re-read the whole context at full price: on the measured
+	// session each fold freed ~15 KB and cost a ~275K-token cache miss (0%
+	// cached on the folded requests vs 87% on the others), and because the
+	// context grows straight back over the threshold it repeated every turn.
+	// The summary below is the only thing that shrinks a near-limit context now.
 	if threshold <= 0 || tokens < threshold {
 		a.mu.Unlock()
 		debug.Log("precompact", "SKIP: tokens=%d threshold=%d", tokens, threshold)

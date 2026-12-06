@@ -57,19 +57,6 @@ func (m *Manager) archiveCompactedMessages(msgs []provider.Message) {
 	m.trimCompactedArchiveLocked()
 }
 
-func (m *Manager) archiveSupersededToolOutput(role, toolID, reason, output string) {
-	if strings.TrimSpace(output) == "" {
-		return
-	}
-	m.compactedArchive = append(m.compactedArchive, CompactedEntry{
-		Role:   role,
-		ToolID: toolID,
-		Reason: reason,
-		Text:   output,
-	})
-	m.trimCompactedArchiveLocked()
-}
-
 func (m *Manager) trimCompactedArchiveLocked() {
 	total := 0
 	for i := range m.compactedArchive {

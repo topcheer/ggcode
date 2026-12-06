@@ -186,7 +186,11 @@ deliberate act, which is the point.
 These mutate earlier messages and do invalidate the prefix. They are not bypasses;
 each is required for correctness:
 
-- **Compaction** (`Manager` mechanical + LLM summarize) — replaces history by design.
+- **Compaction** (LLM summarize) — replaces history by design, once per
+  compaction. The pre-compact mechanical folds were removed: they rewrote
+  mid-history on every turn near the threshold, which made each turn a
+  full-price cache miss instead of a saving (see
+  [`context-management.md`](context-management.md), *Compaction Pipeline*).
 - **`removeOrphanToolResults`** — a tool result whose call is not open is rejected
   by the API, so it must be dropped even from mid-history.
 - **PTL retry truncation** — after a context-length rejection, something must go.

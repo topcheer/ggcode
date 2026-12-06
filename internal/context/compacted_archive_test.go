@@ -3,8 +3,6 @@ package context
 import (
 	"strings"
 	"testing"
-
-	"github.com/topcheer/ggcode/internal/provider"
 )
 
 func TestCompactedArchiveSummaryReplacesButArchiveKeeps(t *testing.T) {
@@ -64,37 +62,6 @@ func TestCompactedArchiveSkipsSystemPrompt(t *testing.T) {
 	hits := cm.SearchCompactedArchive("System prompt.", 5)
 	if len(hits) != 0 {
 		t.Fatal("system prompt must never be archived")
-	}
-}
-
-func TestCompactedArchiveSupersededToolResult(t *testing.T) {
-	cm := NewManager(10000)
-	long := strings.Repeat("make: *** [target] Error 1\n", 40)
-	cm.Add(provider.Message{
-		Role: "user",
-		Content: []provider.ContentBlock{
-			{
-				Type:     "tool_result",
-				ToolID:   "toolu_old_1",
-				ToolName: "run_command",
-				Output:   long,
-			},
-		},
-	})
-	freed, compacted := cm.compactSupersededToolResults(
-		map[string]bool{"toolu_old_1": true}, "newer read")
-	if compacted != 1 || freed == 0 {
-		t.Fatalf("expected 1 compacted result, got compacted=%d freed=%d", compacted, freed)
-	}
-	hits := cm.SearchCompactedArchive("Error 1", 5)
-	if len(hits) == 0 {
-		t.Fatal("superseded tool output must be retrievable from the archive")
-	}
-	if hits[0].ToolID != "toolu_old_1" {
-		t.Fatalf("hit must carry the tool ID, got %q", hits[0].ToolID)
-	}
-	if hits[0].Reason != "newer read" {
-		t.Fatalf("hit reason must be the supersession reason, got %q", hits[0].Reason)
 	}
 }
 

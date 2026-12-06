@@ -4,7 +4,7 @@ This document describes how ggcode manages conversation context, token budgets, 
 
 ## Context Manager
 
-`internal/context/manager.go` implements `ContextManager` (imported as `ctxpkg` to avoid shadowing the standard `context` package). It stores `provider.Message` records, tracks estimated token usage, and performs mechanical + LLM-based compaction.
+`internal/context/manager.go` implements `ContextManager` (imported as `ctxpkg` to avoid shadowing the standard `context` package). It stores `provider.Message` records, tracks estimated token usage, and performs LLM-based compaction.
 
 Key responsibilities:
 
@@ -14,7 +14,7 @@ Key responsibilities:
 - `Summarize(ctx, prov)` — LLM-based summarization of older conversation turns.
 - `CheckAndSummarize(ctx, prov)` — check threshold and summarize if needed.
 - `ReconcileToolCalls()` — ensure every `tool_use` has a matching `tool_result`.
-- `CompactSupersededReads()` — replace stale re-reads of the same file.
+- ~~`CompactOldReasoningBlocks()` / `CompactSupersededReads()` / `CompactSupersededCommands()`~~ — **removed as harmful** (2026-12): each was a mid-conversation rewrite that broke the prompt prefix on every turn near the threshold. See *Compaction Pipeline*.
 - ~~`ClearOldToolResults(keepN)`~~ / ~~`ClearOldToolUseInputs()`~~ — **removed as dead code** (see v1.3.153 / #718): never wired into `Compact` or any other call path; compaction uses the summary-payload path instead.
 - `buildPostCompactState(msgs)` — build a short post-compact state string (recent files + todo summary).
 
@@ -26,10 +26,10 @@ Key responsibilities:
 
 When context fills up, the following pipeline runs in order:
 
-1. **Reasoning block compaction** — replace verbose reasoning text from old turns with compact placeholders (`CompactOldReasoningBlocks`).
-2. **Superseded reads compaction** — replace earlier reads of the same file with placeholders. Safest because the newer read already has current content.
-3. **Background precompact** — `agent_precompact.go` starts an LLM summarization in a background goroutine with a 6-second delay and 180-second timeout. It triggers when token count reaches the precompact threshold (99% of the usable prompt budget).
-4. **Reactive compact fallback** — if precompact fails or context is still too high, `agent_compact.go` performs synchronous truncation as a fallback.
+1. **Background precompact** — `agent_precompact.go` starts an LLM summarization in a background goroutine with a 6-second delay and 180-second timeout. It triggers when token count reaches the precompact threshold (99% of the usable prompt budget).
+2. **Reactive compact fallback** — if precompact fails or context is still too high, `agent_compact.go` performs synchronous truncation as a fallback.
+
+> Note: until 2026-12 the pipeline began with two mechanical folds — *reasoning block compaction* (`CompactOldReasoningBlocks`, placeholders over old reasoning text) and *superseded reads / commands compaction* (`CompactSupersededReads` / `CompactSupersededCommands`, placeholders over outputs that a later read or re-run had superseded). `StartPreCompact` ran them on every call, i.e. on every turn once the context neared the threshold, and skipped the LLM summary whenever a fold dipped the count back below it. They were removed for what that did to the prompt prefix: a fold rewrites mid-history, so the next request re-read the whole context uncached. On a measured ~275K-token session each fold freed ~15 KB and was followed by a request with 0% cached input, while requests inside an unchanged window ran at 87% cached. The LLM summary is now the only thing that shrinks a near-limit context; it invalidates the prefix too, but once per compaction instead of once per turn (see [`prompt-prefix-cache.md`](prompt-prefix-cache.md)).
 
 ### Summary generation (`summarizeMessages`)
 

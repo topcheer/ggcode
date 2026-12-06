@@ -1,7 +1,6 @@
 package context
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -174,89 +173,6 @@ func TestApplyCompactResult_AnchorPresentStillApplies(t *testing.T) {
 	}
 	if !messageContainsTextInList(msgs, "[Previous conversation summary]") {
 		t.Fatal("summary must be applied")
-	}
-}
-
-func addReadPair(m *Manager, id, input string, output string) {
-	m.Add(provider.Message{
-		Role: "assistant",
-		Content: []provider.ContentBlock{
-			{
-				Type:     "tool_use",
-				ToolID:   id,
-				ToolName: "read_file",
-				Input:    json.RawMessage(input),
-			},
-		},
-	})
-	m.Add(provider.Message{
-		Role: "user",
-		Content: []provider.ContentBlock{
-			provider.ToolResultBlock(id, output, false),
-		},
-	})
-}
-
-func TestCompactSupersededReads_OffsetRangesDoNotSupersede(t *testing.T) {
-	m := NewManager(100000)
-	addReadPair(m, "read-head", `{"path":"/big.go","offset":1,"limit":2000}`, strings.Repeat("H", 500))
-	addReadPair(m, "read-tail", `{"path":"/big.go","offset":5000,"limit":2000}`, strings.Repeat("T", 500))
-
-	freed := m.CompactSupersededReads()
-	if freed != 0 {
-		t.Fatalf("expected 0 tokens freed — non-overlapping segments must not supersede, got %d", freed)
-	}
-	for _, msg := range m.Messages() {
-		for _, b := range msg.Content {
-			if b.Type == "tool_result" && strings.HasPrefix(b.Output, "[superseded:") {
-				t.Fatalf("output %s must not be marked superseded", b.ToolID)
-			}
-		}
-	}
-}
-
-func TestCompactSupersededReads_WholeReadSupersedesPartial(t *testing.T) {
-	m := NewManager(100000)
-	addReadPair(m, "read-part", `{"path":"/whole.go","offset":100,"limit":50}`, strings.Repeat("P", 500))
-	addReadPair(m, "read-full", `{"path":"/whole.go"}`, strings.Repeat("F", 500))
-
-	freed := m.CompactSupersededReads()
-	if freed <= 0 {
-		t.Fatal("expected tokens freed — whole read covers the partial read")
-	}
-	partSuperseded := false
-	for _, msg := range m.Messages() {
-		for _, b := range msg.Content {
-			if b.Type == "tool_result" && b.ToolID == "read-part" {
-				if !strings.HasPrefix(b.Output, "[superseded:") {
-					t.Fatal("partial read must be superseded by later whole read")
-				}
-				partSuperseded = true
-			}
-		}
-	}
-	if !partSuperseded {
-		t.Fatal("expected to find read-part result")
-	}
-}
-
-func TestCompactSupersededReads_CoveringPartialReadSupersedes(t *testing.T) {
-	m := NewManager(100000)
-	addReadPair(m, "narrow", `{"path":"/cov.go","offset":100,"limit":50}`, strings.Repeat("N", 500))
-	addReadPair(m, "wide", `{"path":"/cov.go","offset":1,"limit":300}`, strings.Repeat("W", 500))
-
-	if freed := m.CompactSupersededReads(); freed <= 0 {
-		t.Fatal("expected tokens freed — wider window covers the narrow read")
-	}
-}
-
-func TestCompactSupersededReads_WholeReadsStillSupersede(t *testing.T) {
-	m := NewManager(100000)
-	addReadPair(m, "whole-0", `{"path":"/compat.go"}`, strings.Repeat("x", 500))
-	addReadPair(m, "whole-1", `{"path":"/compat.go"}`, strings.Repeat("y", 500))
-
-	if freed := m.CompactSupersededReads(); freed <= 0 {
-		t.Fatal("expected whole-file re-read to still supersede (pre-#718 semantics)")
 	}
 }
 
