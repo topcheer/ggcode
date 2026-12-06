@@ -79,8 +79,8 @@ internal/
   agent/                   # Core agent loop
     agent.go               # Agent struct, Run/RunStream, provider call orchestration
     agent_autopilot.go     # Autopilot continuation logic (auto-resume on ask_user)
-    agent_compact.go       # Auto-compaction: microcompact + summarize
-    agent_precompact.go    # Pre-compaction heuristics and context inference
+    agent_compact.go       # Reactive compaction on prompt-too-long, fallback checkpoints
+    agent_precompact.go    # Background precompact: LLM summary started near the context limit
     agent_memory.go        # Memory management helpers (project/auto memory)
     agent_tool.go          # Tool execution, diff confirmation, pre/post hooks
     agent_prompt_inject.go  # Dynamic system prompt injection (lanchat peers, playbook hints)
