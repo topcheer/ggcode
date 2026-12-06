@@ -298,6 +298,7 @@ func (m *Model) handleToolsCommand() tea.Cmd {
 	})
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("Available tools (%d):\n\n", len(tools)))
+	b.WriteString(toolSearchListing(m.agent.ToolSearchStatus()))
 	for _, t := range tools {
 		name := t.Name()
 		desc := t.Description()
@@ -310,6 +311,23 @@ func (m *Model) handleToolsCommand() tea.Cmd {
 	return func() tea.Msg {
 		return streamMsg(b.String())
 	}
+}
+
+// toolSearchListing renders the tool_search section of /tools. tool_search is a
+// per-agent meta-tool dispatched by name, not a registry entry, so the registry
+// listing below never shows it; without this section a user checking /tools
+// would conclude the feature is not registered at all. Returns "" when
+// deferred disclosure is off.
+func toolSearchListing(enabled bool, deferred, activated int, servers string) string {
+	if !enabled {
+		return ""
+	}
+	return fmt.Sprintf("  %-20s %s\n"+
+		"  Dynamic tool search is on: %d MCP tool schemas are hidden from the model until searched for. "+
+		"Activated so far: %d. Set GGCODE_TOOL_SEARCH=off to always send the full list.\n"+
+		"  Deferred servers: %s.\n\n",
+		"tool_search", "Search and activate deferred MCP tool schemas (meta-tool, dispatched by name).",
+		deferred, activated, servers)
 }
 
 func (m *Model) handleFilesCommand() tea.Cmd {

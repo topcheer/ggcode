@@ -155,7 +155,7 @@ func (a *Agent) buildRunTurnContextD1(ctx context.Context, content []provider.Co
 		debug.Log("agent", "tool search: %d MCP tool schemas deferred behind %s", len(a.toolSearch.deferred), ToolSearchToolName)
 	}
 	if cm, ok := a.contextManager.(interface{ SetToolDefinitionOverhead(int) }); ok {
-		cm.SetToolDefinitionOverhead(estimateToolDefinitionOverhead(toolDefs))
+		cm.SetToolDefinitionOverhead(estimateToolDefinitionOverhead(a.activeToolDefinitions(toolDefs)))
 	}
 	a.autopilotStrategistCount = 0
 	a.strategistBudgetAnnounced = false

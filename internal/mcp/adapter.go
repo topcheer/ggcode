@@ -90,7 +90,7 @@ func (a *Adapter) RegisterTools(registry *tool.Registry) error {
 		}
 		if notes != "" {
 
-			desc = desc + "\n\nServer usage notes: " + util.Truncate(notes, serverInstructionsMaxRunes)
+			desc = desc + tool.ServerNotesMarker + util.Truncate(notes, serverInstructionsMaxRunes)
 		}
 		t := &mcpTool{
 			name:     name,

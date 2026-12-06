@@ -93,7 +93,7 @@ func (a *Agent) runConversationLoop(ctx context.Context, onEvent func(provider.S
 
 		cascadeSwapped := a.applyModelCascade()
 
-		activeToolDefs := a.toolSearch.activeDefs(toolDefs)
+		activeToolDefs := a.activeToolDefinitions(toolDefs)
 		if a.serverToolSearch {
 
 			markServerDeferred(activeToolDefs)
