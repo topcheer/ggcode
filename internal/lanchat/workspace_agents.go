@@ -7,7 +7,7 @@ import (
 )
 
 // maxWorkspaceAgentLines bounds the injected list so very large fleets
-// cannot balloon the system prompt.
+// cannot balloon the prompt (the section rides the per-turn tail).
 const maxWorkspaceAgentLines = 16
 
 // FormatWorkspaceAgents renders a concise, deterministic section listing
