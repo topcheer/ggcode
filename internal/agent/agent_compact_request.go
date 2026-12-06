@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/debug"
@@ -30,11 +29,9 @@ func (a *Agent) RequestAutoCompact(reason string) string {
 		b.WriteString("Usage is below the auto-compact threshold: full summarization not scheduled. ")
 	}
 
-	if m, ok := cm.(interface{ CompactSupersededReads() int }); ok {
-		if freed := m.CompactSupersededReads(); freed > 0 {
-			b.WriteString(fmt.Sprintf("Mechanical reclaim dropped superseded file reads (-%d tokens). ", freed))
-		}
-	}
+	// No mechanical reclaim here either: folding superseded reads in place
+	// changes the prompt prefix and makes the next request a full-price cache
+	// miss (see StartPreCompact).
 	b.WriteString("Continue the task; no further action needed.")
 	return b.String()
 }
