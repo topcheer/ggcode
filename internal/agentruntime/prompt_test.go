@@ -1,10 +1,12 @@
 package agentruntime
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/memory"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/tool"
@@ -238,6 +240,33 @@ func TestBuildInteractiveSystemPromptOmitsSharedWorkspaceRoster(t *testing.T) {
 	p := BuildInteractiveSystemPrompt(&config.Config{}, "/w", permission.SupervisedMode, nil, nil, nil, nil, "", "")
 	if strings.Contains(p, "Shared workspace agents") {
 		t.Fatal("live shared-workspace roster must not be part of the cached system head")
+	}
+}
+
+// The #5446 ledger line goes through debug.Log, a variadic wrapper, so go
+// vet's printf check does not cover it. A dropped argument shifts every later
+// verb: this shipped once as `namedagents=%!d(string=overview=927 ...)
+// snapshot{%!s(MISSING)}` and every check was green. The ring is written
+// regardless of the debug switch, so the rendered line can be read back.
+func TestPromptBudgetLedgerLineRendersCleanly(t *testing.T) {
+	BuildInteractiveSystemPrompt(&config.Config{}, "/w", permission.SupervisedMode, nil, nil, nil, nil, "", "")
+	// The ring files the entry under its internal category, not the log tag,
+	// so locate it by the "[prompt-budget] " prefix of the rendered message.
+	var msg string
+	for _, e := range debug.RingHistory(200, "") {
+		if strings.HasPrefix(e.Message, "[prompt-budget] ") {
+			msg = e.Message
+		}
+	}
+	if msg == "" {
+		t.Fatal("no prompt-budget entry in the debug ring")
+	}
+	if strings.Contains(msg, "%!") {
+		t.Fatalf("ledger line has malformed verbs: %s", msg)
+	}
+	ledger := regexp.MustCompile(`^\[prompt-budget\] total=\d+ \(~\d+tok\) base=\d+ skills=\d+ remote=\d+ automem=0 namedagents=\d+ snapshot\{(overview=\d+ modified=\d+ repoHead=\d+ commands=\d+ toolchain=\d+ SYMBOLS=\d+ deps=\d+)?\}$`)
+	if !ledger.MatchString(msg) {
+		t.Fatalf("ledger line does not match the 8-verb layout: %s", msg)
 	}
 }
 
