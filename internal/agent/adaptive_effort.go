@@ -10,6 +10,21 @@ import (
 
 const (
 	adaptiveEffortWindow = 6
+
+	// adaptiveEffortDwell is how many consecutive evaluations a recommendation
+	// must hold before it is applied. The provider keeps a separate prompt
+	// cache per reasoning_effort value (verified 2026-12-07 against the live
+	// endpoint: byte-identical messages, one changed parameter, cached_tokens
+	// drops to zero), so every switch sends a cold request and the restore
+	// after it lands one turn behind. A recommendation that flickers with the
+	// tool-result window must not be followed request by request.
+	adaptiveEffortDwell = 3
+
+	// adaptiveEffortSwitchBudget caps the automatic non-error adjustments per
+	// run. Each costs a cold request; past the budget the run keeps its
+	// current effort. Escalations after a failed edit are exempt: recovery is
+	// a correctness matter, not an optimization.
+	adaptiveEffortSwitchBudget = 2
 )
 
 type toolComplexity int
@@ -101,6 +116,12 @@ type adaptiveEffortState struct {
 	mu              sync.Mutex
 	entries         []effortEntry
 	userOverrideSet bool
+
+	// Hysteresis bookkeeping, all per run (cleared by reset).
+	candidate      string // recommendation being tracked for dwell
+	candidateSince int    // consecutive evaluations recommending candidate
+	switches       int    // non-error adjustments applied this run
+	lastHold       string // last held recommendation, for one log line per change
 }
 
 func newAdaptiveEffortState() *adaptiveEffortState {
@@ -152,17 +173,18 @@ func (s *adaptiveEffortState) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.entries = s.entries[:0]
+	s.candidate, s.candidateSince = "", 0
+	s.switches = 0
+	s.lastHold = ""
 }
 
-func (s *adaptiveEffortState) recommendedEffort() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.userOverrideSet {
-		return ""
-	}
-	if len(s.entries) == 0 {
-		return ""
+// recommendLocked derives the recommendation from the tool-result window:
+// "high" while an edit failed on something other than its parameters
+// (recovery needs reasoning), "medium" while edits are in flight, "low"
+// only when a FULL window is read-only, "" otherwise. The caller holds s.mu.
+func (s *adaptiveEffortState) recommendLocked() (effort string, reason string) {
+	if s.userOverrideSet || len(s.entries) == 0 {
+		return "", ""
 	}
 
 	recentErrors := 0
@@ -171,7 +193,6 @@ func (s *adaptiveEffortState) recommendedEffort() string {
 
 	for _, e := range s.entries {
 		if e.isError {
-
 			if errorRecoverySignals[e.toolName] && !isParamFormatEditFailure(e.toolName, e.errText) {
 				recentErrors++
 			}
@@ -184,17 +205,72 @@ func (s *adaptiveEffortState) recommendedEffort() string {
 		}
 	}
 
-	if recentErrors > 0 {
-		return "high"
+	switch {
+	case recentErrors > 0:
+		return "high", "error-recovery"
+	case editCount > 0:
+		return "medium", "editing"
+	case len(s.entries) == adaptiveEffortWindow && readOnlyCount == adaptiveEffortWindow:
+		// A downgrade pays the same switch cost as an escalation and only
+		// saves reasoning tokens, so it takes a full window of read-only
+		// results, not a partially filled one.
+		return "low", "read-only"
 	}
-	if editCount > 0 {
-		return "medium"
-	}
+	return "", ""
+}
 
-	if readOnlyCount == len(s.entries) {
-		return "low"
+// decide is the hysteresis gate: it reports the recommendation, why, and
+// whether it may be applied now.
+func (s *adaptiveEffortState) decide() (effort string, reason string, apply bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	effort, reason = s.recommendLocked()
+	if effort == "" {
+		s.candidate, s.candidateSince, s.lastHold = "", 0, ""
+		return "", "", false
 	}
-	return ""
+	// Recovery from a failed edit escalates at once, dwell and budget
+	// notwithstanding.
+	if reason == "error-recovery" {
+		return effort, reason, true
+	}
+	if s.switches >= adaptiveEffortSwitchBudget {
+		s.holdLocked(effort, "switch budget spent")
+		return "", "", false
+	}
+	if effort != s.candidate {
+		s.candidate, s.candidateSince = effort, 1
+	} else {
+		s.candidateSince++
+	}
+	if s.candidateSince < adaptiveEffortDwell {
+		s.holdLocked(effort, "dwell")
+		return "", "", false
+	}
+	return effort, reason, true
+}
+
+// applied records that an adjustment went out and returns the run's usage.
+func (s *adaptiveEffortState) applied() (used int, budget int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.switches++
+	// The next adjustment has to prove stability again, so two budgeted
+	// switches do not land on consecutive requests.
+	s.candidateSince = 0
+	s.lastHold = ""
+	return s.switches, adaptiveEffortSwitchBudget
+}
+
+// holdLocked notes a recommendation that was not applied, once per distinct
+// recommendation. The caller holds s.mu.
+func (s *adaptiveEffortState) holdLocked(effort, why string) {
+	if s.lastHold == effort {
+		return
+	}
+	s.lastHold = effort
+	debug.Log("adaptive-effort", "holding effort: recommendation %q not applied (%s)", effort, why)
 }
 
 func (a *Agent) applyAdaptiveEffort() (applied string, previous string) {
@@ -202,12 +278,8 @@ func (a *Agent) applyAdaptiveEffort() (applied string, previous string) {
 		return "", ""
 	}
 
-	if a.effortAdapter.hasUserOverride() {
-		return "", ""
-	}
-
-	recommended := a.effortAdapter.recommendedEffort()
-	if recommended == "" {
+	recommended, reason, apply := a.effortAdapter.decide()
+	if !apply {
 		return "", ""
 	}
 
@@ -224,7 +296,15 @@ func (a *Agent) applyAdaptiveEffort() (applied string, previous string) {
 	}
 
 	if a.setReasoningEffortInternal(recommended) {
-		debug.Log("adaptive-effort", "adjusted effort: %s → %s", previous, recommended)
+		used, budget := a.effortAdapter.applied()
+		// history is what a cold request costs here: the whole prefix is
+		// re-sent uncached when the effort value changes.
+		history := 0
+		if a.contextManager != nil {
+			history = a.contextManager.TokenCount()
+		}
+		debug.Log("adaptive-effort", "adjusted effort: %s → %s (reason=%s, history=%d tokens, switches=%d/%d)",
+			previous, recommended, reason, history, used, budget)
 		return recommended, previous
 	}
 	return "", ""
