@@ -159,7 +159,7 @@ func (s *toolSearchState) search(query string, limit int) []provider.ToolDefinit
 	if limit > toolSearchMaxResults {
 		limit = toolSearchMaxResults
 	}
-	tokens := strings.Fields(strings.ToLower(query))
+	q := newToolSearchQuery(query, s.candidates())
 	type ranked struct {
 		name  string
 		score int
@@ -169,7 +169,7 @@ func (s *toolSearchState) search(query string, limit int) []provider.ToolDefinit
 		if s.activated[name] {
 			continue
 		}
-		if score, ok := toolSearchMatchScore(tokens, name, d.Description); ok {
+		if score, ok := q.match(name, d.Description); ok {
 			matches = append(matches, ranked{name: name, score: score})
 		}
 	}
@@ -191,36 +191,19 @@ func (s *toolSearchState) search(query string, limit int) []provider.ToolDefinit
 	return out
 }
 
-// toolSearchMatchScore ranks one deferred tool against the query tokens. A
-// token found in the tool name counts 3, one found only in the description
-// counts 1: every tool of a server carries that server's notes, so a vendor
-// keyword hits all of them and says nothing about which one is wanted. The
-// tool matches when a strict majority of the tokens hit somewhere. Blind test
-// 2026-12-06 showed why: with all-tokens-required matching, "cloudflare d1
-// database list" activated only the two tools whose text happened to contain
-// "list" and hid mcp__cf__execute, the only tool able to run the query, and
-// the retry "cf d1_list accounts" matched nothing. One stray keyword must not
-// hide the right tool, while a query that mostly misses still returns nothing.
-// An empty query (browse mode) matches everything at score 0, i.e. by name.
-const toolSearchNameHitWeight = 3
+// Query matching (majority bar, whole-word short tokens, common-token
+// ranking) lives in tool_search_match.go: toolSearchQuery.
 
-func toolSearchMatchScore(tokens []string, name, description string) (score int, ok bool) {
-	if len(tokens) == 0 {
-		return 0, true
-	}
-	n, d := strings.ToLower(name), strings.ToLower(description)
-	hits := 0
-	for _, tok := range tokens {
-		switch {
-		case strings.Contains(n, tok):
-			score += toolSearchNameHitWeight
-			hits++
-		case strings.Contains(d, tok):
-			score++
-			hits++
+// candidates lists the deferred tools a search can still activate. The
+// caller holds s.mu.
+func (s *toolSearchState) candidates() []provider.ToolDefinition {
+	out := make([]provider.ToolDefinition, 0, len(s.deferred))
+	for name, d := range s.deferred {
+		if !s.activated[name] {
+			out = append(out, d)
 		}
 	}
-	return score, hits*2 > len(tokens)
+	return out
 }
 
 // ToolSearchStatus reports whether deferred disclosure is active for the next
@@ -389,7 +372,7 @@ func toolSearchDefinition(servers string) provider.ToolDefinition {
   "properties": {
     "query": {
       "type": "string",
-      "description": "Space-separated keywords matched against MCP tool names and descriptions (a strict majority of the keywords must match; name hits rank first). E.g. 'github pull request' or 'railway deploy'."
+      "description": "Space-separated keywords matched against MCP tool names and descriptions (a strict majority of the keywords must match; keywords of up to 3 characters match whole words only; generic keywords add no rank; name hits rank first). E.g. 'github pull request' or 'railway deploy'."
     },
     "limit": {
       "type": "integer",
@@ -398,7 +381,7 @@ func toolSearchDefinition(servers string) provider.ToolDefinition {
   },
   "required": ["query"]
 }`
-	desc := "Search and activate deferred MCP tool schemas. MCP tools are hidden when the registry is large; keyword search returns full schemas, then call the tool directly by name (e.g. mcp__github__create_issue) with no re-search. Calling an MCP tool you already know by name also works: it is activated automatically. The server list below names every deferred server's tools: when the task touches one of them, pick the tool from that list and call mcp__<server>__<tool> directly, or search by those keywords when you need the full schema first. When a deferred server covers the task, use it before working around it by hand."
+	desc := "Search and activate deferred MCP tool schemas. MCP tools are hidden when the registry is large; keyword search returns full schemas, then call the tool directly by name (e.g. mcp__github__create_issue) with no re-search. Each search changes the request's tool list and invalidates the prompt cache, so search once per task with one complete, specific query rather than several narrow ones. Calling an MCP tool you already know by name also works: it is activated automatically. The server list below names every deferred server's tools: when the task touches one of them, pick the tool from that list and call mcp__<server>__<tool> directly, or search by those keywords when you need the full schema first. When a deferred server covers the task, use it before working around it by hand."
 	if servers != "" {
 		desc += "\nDeferred MCP servers: " + servers + "."
 	}
