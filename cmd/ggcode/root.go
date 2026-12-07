@@ -732,6 +732,10 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		}
 		return lanchat.FormatWorkspaceAgents(lanchatHub.Participants(), workingDir, lanchatHub.NodeID())
 	})
+	// Live repo state (HEAD, uncommitted files) rides the tail for the same
+	// reason: the head is rebuilt and byte-compared at every run start, so a
+	// commit or checkout in an open session used to rewrite the cached prefix.
+	ag.AddTurnContextSection(agentruntime.RepoStateTailName, agentruntime.RepoStateTurnSection(workingDir))
 	agentruntime.RegisterCompactContextTool(registry, ag)
 	agentruntime.RegisterRecallCompactedTool(registry, ag)
 	core.SetConfigAgent(ag)

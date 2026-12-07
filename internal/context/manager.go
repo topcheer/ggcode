@@ -634,7 +634,7 @@ func (m *Manager) UpdateFirstSystemMessage(msg provider.Message) {
 			m.tokens += newTokens - oldTokens
 			m.version++
 			m.nonTailMutSeq++
-			debug.Log("prompt-cache", "system head rewritten: prefix-cache invalidation event (est old=%d new=%d tokens, %s)", oldTokens, newTokens, prefixDriftCountersText())
+			debug.Log("prompt-cache", "system head rewritten: prefix-cache invalidation event (est old=%d new=%d tokens, %s, changed-section=%s)", oldTokens, newTokens, prefixDriftCountersText(), firstChangedHeadSection(existing, msg))
 			return
 		}
 	}

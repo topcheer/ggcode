@@ -1784,6 +1784,16 @@ func uniqueNonEmptyStrings(values ...string) []string {
 }
 
 func BuildSystemPrompt(extraPrompt, workingDir, language string, toolNames []string, gitStatus string, customCmds []string, availableModels []string) string {
+	return BuildSystemPromptWithProfile(extraPrompt, workingDir, language, toolNames, gitStatus, customCmds, availableModels, detectProfileText(workingDir))
+}
+
+// BuildSystemPromptWithProfile is BuildSystemPrompt with the project-profile
+// line supplied by the caller. The cached system head passes a profile that
+// is frozen for the session: the live detection flips as soon as a marker
+// file such as go.mod appears, and that would rewrite the head and the
+// cache of the whole history. One-shot prompts use BuildSystemPrompt, which
+// detects the profile from the working directory.
+func BuildSystemPromptWithProfile(extraPrompt, workingDir, language string, toolNames []string, gitStatus string, customCmds []string, availableModels []string, profileText string) string {
 	toolNames = append([]string(nil), toolNames...)
 	sort.Strings(toolNames)
 	customCmds = append([]string(nil), customCmds...)
@@ -1838,7 +1848,7 @@ func BuildSystemPrompt(extraPrompt, workingDir, language string, toolNames []str
 		sb.WriteString(fmt.Sprintf("- Custom slash commands: %s\n", summarizeNames(customCmds, 8)))
 	}
 
-	if profileText := detectProfileText(workingDir); profileText != "" {
+	if profileText != "" {
 		sb.WriteString("\n")
 		sb.WriteString(profileText)
 	}

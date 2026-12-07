@@ -84,18 +84,37 @@ The precompact trigger is `AutoCompactThreshold()` = `contextWindow - outputRese
 
 ## System Prompt Sections (Background SectionCollector)
 
-`internal/agentruntime/section_collector.go` runs a background goroutine that pre-computes I/O-heavy system-prompt sections every 10 seconds, so prompt construction never blocks on subprocess calls. The following sections are injected into both the main agent prompt and sub-agent/teammate prompts:
+`internal/agentruntime/section_collector.go` runs a background goroutine that pre-computes I/O-heavy system-prompt sections every 10 seconds, so prompt construction never blocks on subprocess calls. The sections below feed the system prompts. Which prompt carries what follows two policies, because the interactive head is rebuilt and byte-compared at every run start (see [prompt-prefix-cache.md](prompt-prefix-cache.md)):
 
 | Section | Source | Purpose |
 |---------|--------|---------|
-| **Project layout** | Directory walk (depth 2, max 60 entries) | Codebase structure awareness without tool calls |
-| **Modified files** | `git status --short` (max 20 files; `.ggcode/` harness state excluded - see below) | Working-tree state visibility |
-| **Repo HEAD** | `git rev-parse --abbrev-ref HEAD` + `git log -1` sha + upstream behind-count | Single-line change-detection marker; commit context is on-demand via `git_log` (#5370) |
+| **Project layout** | Directory walk (depth 2, max 60 entries); in a git work tree **tracked paths only**, falling back to the disk listing while nothing is tracked yet | Codebase structure awareness without tool calls |
+| **Modified files** | `git status --short` (max 20 files; `.ggcode/` harness state excluded - see below) | Working-tree state; one-shot prompts only, interactive sessions get it from the live **Repo state** tail |
+| **Repo HEAD** | `git rev-parse --abbrev-ref HEAD` + `git log -1` sha + upstream behind-count | Single-line change-detection marker in one-shot prompts; interactive sessions get the live one from the **Repo state** tail. Commit context is on-demand via `git_log` (#5370) |
 | **Project commands** | Build/test/lint command detection | Verify command suggestions |
 | **Toolchain** | Go/Node/Python version detection | Compatible code generation |
 | **Package symbols** | Go exported declarations per package | API surface awareness for Go projects |
 
 Each section has a 2-second timeout and fails silently (returns empty string) on error. The collector is initialized once and shared globally; pipe/test mode falls back to direct computation.
+
+### Two refresh policies
+
+One changed byte in the cached head invalidates the provider cache of the
+whole history, so the collector treats its sections differently:
+
+- **Frozen for the process** (recomputed after 6 hours): project layout,
+  project profile, project commands, toolchain, package symbols and package
+  dependencies. They all follow the project's marker files or source tree,
+  so a commit, a scaffolded `go.mod` or an ordinary edit would otherwise
+  rewrite the head. They are orientation aids; live detail comes from the
+  tools they point at. Once they are frozen, an idle refresh runs only the
+  git pass.
+- **Live on every refresh**: HEAD and uncommitted files. They render as the
+  change-gated **Repo state** tail paragraph (`agentruntime.VolatileRepoState`),
+  which the interactive, daemon and desktop entries register. The tail is an
+  append and is re-sent only when its text changes. One-shot prompts
+  (sub-agents, pipe mode) still embed `## Modified files` and `## Repo HEAD`
+  as built.
 
 ### Harness state never reaches a review surface
 
@@ -108,7 +127,7 @@ not the user's working-tree change and every review surface leaves it out
 
 | Surface | Exclusion |
 |---|---|
-| **Modified files** prompt section | harness porcelain lines dropped before the 20-line window; no section when only harness state changed |
+| **Modified files** section and **Repo state** tail | harness porcelain lines dropped before the 20-line window; no section when only harness state changed |
 | Self-review summary (`diff_summary_gate.go`) | `.ggcode/` and gitignored paths dropped before the min-files check |
 | Adversarial evaluator diff (`evaluator.go`) | `.ggcode/` scopes dropped; whole-tree fallback uses `:(exclude,top).ggcode`; untracked `.ggcode/` lines skipped |
 | `review_changes` tool | diff pathspec `:(exclude,top).ggcode`; untracked scan skips `.ggcode/` |

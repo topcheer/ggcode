@@ -1654,6 +1654,8 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 	systemPrompt := buildWailsSystemPrompt(b.cfg, b.workingDir, b.permissionMode, autoMem, projectAutoMem, commandMgr)
 	maxIter := b.cfg.MaxIterations
 	a := agent.NewAgent(p, b.registry, systemPrompt, maxIter)
+	// Live repo state rides the per-turn tail, never the rebuilt system head.
+	a.AddTurnContextSection(agentruntime.RepoStateTailName, agentruntime.RepoStateTurnSection(b.workingDir))
 
 	if sid := b.CurrentSessionID(); sid != "" {
 		a.SetSessionID(sid)

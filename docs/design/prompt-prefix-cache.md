@@ -44,7 +44,7 @@ Two consequences that are easy to violate:
 | Session-stable (base prompt, project-memory hints, keyed instructions) | `Agent.AppendStableSystemSection`, assembled by `maybeInjectStableSystemHead` | the single head write, once |
 | Per-turn (prompt-scoped context, observations about the previous run) | `Agent.queueTurnContext` → `Agent.renderVolatileTurnContext` | trailing text block of the **new user turn** |
 | One-shot mid-turn (lazily discovered memory, injected file content) | `Agent.injectDeferredProjectMemory` | an appended **user** message, drained on use |
-| Live but rarely changing (shared-workspace roster) | `Agent.AddTurnContextSection` → `Agent.renderVolatileTurnContext` | trailing text block of the **new user turn**, only when the text changes |
+| Live but rarely changing (shared-workspace roster, repo state: HEAD and uncommitted files) | `Agent.AddTurnContextSection` → `Agent.renderVolatileTurnContext` | trailing text block of the **new user turn**, only when the text changes |
 
 The volatile tail is what makes per-turn content cheap: the turn itself is an
 append, so the prefix stays byte-identical and only the tail block pays a cache
@@ -52,6 +52,14 @@ write. Change-gated sections take that one step further: an unchanged roster is
 not re-sent, so a long session does not accumulate one copy per turn. Their
 provider must render byte-identical text for unchanged state, or the block looks
 changed and is re-sent.
+
+The head side of the same rule: every section the head carries must be
+session-stable. `SectionCollector` computes the marker- and tree-derived
+sections (project layout, project profile, project commands, toolchain,
+package symbols, dependencies) once per process and reuses them, and the
+`Git:` line of `## Environment` says only that the directory is a repository.
+Nothing that follows the working tree may be added to the head; put it in a
+change-gated tail section instead.
 
 ## Incidents fixed in #5993
 
@@ -90,6 +98,59 @@ two status words have the same byte length the rewrite did not even change the
 head size. Fix: the roster is a change-gated tail section
 (`Agent.AddTurnContextSection`) and `BuildInteractiveSystemPrompt*` takes no
 roster input, so the head cannot carry it again.
+
+### Live repository state in the stable head (2026-12-07)
+
+More head sections followed the working tree: `## Modified files`,
+`## Repo HEAD`, the `Git: on branch …, N uncommitted file(s)` line of
+`## Environment`, and through the project-profile detection also
+`Project: lang=…`, `## Project commands`, `## Toolchain`,
+`## Package symbols` and `## Package dependencies`. A commit, a checkout, a
+scaffolded marker file or an ordinary edit changed one of them, and the next
+run rewrote the head and with it the cache of the whole history. Fix:
+
+- HEAD and uncommitted files are a change-gated tail section
+  (`agentruntime.RepoStateTurnSection`). The interactive, daemon and desktop
+  entries register it; pipe mode appends it to its one-shot prompt.
+- `SectionCollector` freezes the marker- and tree-derived sections for the
+  process and lists tracked paths only in the layout, so an untracked file
+  does not move the head across restarts either. One-shot (sub-agent)
+  prompts still read the live state: they are built once.
+- `system head rewritten …` ends in `changed-section=<first differing
+  "## " section>`, so the log line names the next drifting input.
+
+`head_stability_test.go` pins the head byte-for-byte across untracked files,
+commits, branch switches and marker-file changes.
+
+## Two prefix breakers outside the message list (measured 2026-12-07)
+
+A controlled probe against the live `zai/cn-coding-openai` endpoint
+(glm-5.4; 12.7K tokens of byte-identical messages, streaming, fixed
+`prompt_cache_key`):
+
+| Only this changed | `cached_tokens` |
+|---|---|
+| nothing (identical repeat) | 12672 of 12714 |
+| one tool definition **appended** to the tools array | 0 |
+| tools reordered, or dropped entirely | 0 |
+| `reasoning_effort` set to `low`, then to `medium` | 0 |
+| the same value again, or back to a value used before | 12672 |
+
+- **The tools array sits at the head of the cached prefix**, before the
+  system prompt and the messages. A `tool_search` activation is a pure
+  tail-append to the array and still a complete miss: the insertion point
+  precedes everything, and what remains a valid prefix (the built-in tools)
+  is below the provider's minimum cacheable block. Reordering buys nothing.
+  The cost is one cold request per activation; the request after it hits
+  again. The lever is fewer activations: stricter matching and one complete
+  query per task (`tool_search_match.go`).
+- **The cache is partitioned by `reasoning_effort`.** The parameter never
+  enters the messages, yet a changed value is a cold request, and returning
+  to a value used before hits that value's own, older entry. Adaptive effort
+  therefore switches rarely (`adaptive_effort.go`): a recommendation must
+  hold for three evaluations, a run gets two automatic switches, a downgrade
+  needs a full read-only window, and only recovery from a failed edit
+  escalates at once.
 
 ## Instrumentation
 
@@ -223,6 +284,7 @@ up, not because duplicate injections filled it up.
    `prefix_preserved=true` with a low hit means the provider evicted an identical
    payload — stop, there is no code bug to chase.
 2. Watch `head_rewrites` across a few turns (`debug_log` category `prompt-cache`).
+   Each line names the first section that differs (`changed-section=`).
 3. Still growing? Enable the anchor file, then diff the recorded `FirstDiffLine` /
    `DiffOld` / `DiffNew` to see exactly which block moved.
 4. Check the guard test's allowlist — a new entry is a new risk surface, and an

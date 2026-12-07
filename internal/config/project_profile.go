@@ -217,6 +217,13 @@ func (p *ProjectProfile) FormatForSystemPrompt() string {
 	return "Project: " + strings.Join(parts, " | ")
 }
 
+// DetectProfileText is the exported form of detectProfileText for callers
+// outside the package (the background SectionCollector freezes it for the
+// lifetime of a session).
+func DetectProfileText(workingDir string) string {
+	return detectProfileText(workingDir)
+}
+
 func detectProfileText(workingDir string) string {
 	if workingDir == "" {
 		return ""
