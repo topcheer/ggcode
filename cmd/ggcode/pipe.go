@@ -156,6 +156,11 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 	buildCurrentSystemPrompt := func() string {
 		gitStatus := detectGitStatus(workingDir)
 		systemPrompt := agentruntime.BuildInteractiveSystemPrompt(cfg, workingDir, mode, registry, commandMgr, autoMem, projectAutoMem, gitStatus, "")
+		// One-shot prompt: there is no later turn to attach the repo-state tail
+		// to, so the live state is appended here. No cache to protect.
+		if repoState := agentruntime.VolatileRepoState(workingDir); repoState != "" {
+			systemPrompt += "\n\n" + repoState
+		}
 		if hint := memory.BuildProjectMemoryHint(projectMemFiles, workingDir); hint != "" {
 			systemPrompt += "\n\n" + hint
 		}

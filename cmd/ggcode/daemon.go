@@ -330,6 +330,8 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 	var cronSchedulerRef atomic.Pointer[cron.Scheduler]
 
 	ag = agent.NewAgent(prov, registry, systemPrompt, cfg.MaxIterations)
+	// Live repo state rides the per-turn tail, never the rebuilt system head.
+	ag.AddTurnContextSection(agentruntime.RepoStateTailName, agentruntime.RepoStateTurnSection(workingDir))
 
 	core.SetConfigAgent(ag)
 	refreshAgentSystemPrompt := func() {

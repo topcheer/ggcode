@@ -42,6 +42,26 @@ func BuildInteractiveSystemPromptWithPromptRefs(
 	gitStatus string,
 	remoteAgentsInfo string,
 ) (string, []string) {
+	snap, hasSnap := GlobalSectionSnapshot()
+	var snapPtr *sectionSnapshot
+	if hasSnap {
+		snapPtr = &snap
+	}
+	return buildInteractiveSystemPrompt(cfg, workingDir, mode, registry, commandMgr, globalAutoMem, projectAutoMem, gitStatus, remoteAgentsInfo, snapPtr)
+}
+
+// buildInteractiveSystemPrompt assembles the head from a section snapshot
+// supplied by the caller (nil = no collector: read the working directory).
+// Split from BuildInteractiveSystemPromptWithPromptRefs so tests can pin the
+// snapshot instead of racing the process-global collector.
+func buildInteractiveSystemPrompt(
+	cfg *config.Config, workingDir string, mode permission.PermissionMode, registry *tool.Registry, commandMgr *commands.Manager,
+	globalAutoMem *memory.AutoMemory,
+	projectAutoMem *memory.AutoMemory,
+	gitStatus string,
+	remoteAgentsInfo string,
+	snap *sectionSnapshot,
+) (string, []string) {
 	toolNames := sortedToolNames(registry)
 	customCmdNames := make([]string, 0)
 	if commandMgr != nil {
@@ -58,7 +78,14 @@ func BuildInteractiveSystemPromptWithPromptRefs(
 			}
 		}
 	}
-	prompt := config.BuildSystemPrompt(cfg.ExtraPrompt, workingDir, cfg.Language, toolNames, gitStatus, customCmdNames, availableModels)
+	// The project-profile line ("Project: lang=Go | ...") is frozen with the
+	// collector for the same reason as the layout: the live detection flips as
+	// soon as a marker file such as go.mod appears.
+	profileText := config.DetectProfileText(workingDir)
+	if snap != nil {
+		profileText = snap.Profile
+	}
+	prompt := config.BuildSystemPromptWithProfile(cfg.ExtraPrompt, workingDir, cfg.Language, toolNames, stableGitStatus(workingDir, gitStatus), customCmdNames, availableModels, profileText)
 	baseLen := len(prompt)
 	snapLens := ""
 
@@ -66,20 +93,21 @@ func BuildInteractiveSystemPromptWithPromptRefs(
 		prompt += "\n\n" + styleGuidance
 	}
 
-	if snap, ok := GlobalSectionSnapshot(); ok {
+	// The head carries session-stable sections only: it is rebuilt and
+	// byte-compared at every run start, so one changed byte invalidates the
+	// cache of the whole history. Live repository state ("## Modified files",
+	// "## Repo HEAD") therefore stays out of it and rides the per-turn tail
+	// instead (VolatileRepoState / AddTurnContextSection).
+	if snap != nil {
 		prompt += snap.Overview
-		prompt += snap.Modified
-		prompt += snap.RepoHead
 		prompt += snap.Commands
 		prompt += snap.Toolchain
 		prompt += snap.Symbols
 		prompt += snap.Deps
-		snapLens = fmt.Sprintf("overview=%d modified=%d repoHead=%d commands=%d toolchain=%d SYMBOLS=%d deps=%d",
-			len(snap.Overview), len(snap.Modified), len(snap.RepoHead), len(snap.Commands), len(snap.Toolchain), len(snap.Symbols), len(snap.Deps))
+		snapLens = fmt.Sprintf("overview=%d commands=%d toolchain=%d SYMBOLS=%d deps=%d",
+			len(snap.Overview), len(snap.Commands), len(snap.Toolchain), len(snap.Symbols), len(snap.Deps))
 	} else {
 		prompt += projectOverviewSection(workingDir)
-		prompt += modifiedFilesSection(workingDir)
-		prompt += repoHeadSection(workingDir)
 		prompt += projectCommandsSection(workingDir)
 		prompt += toolchainSection(workingDir)
 		prompt += buildGoPackageSymbolsSection(workingDir)

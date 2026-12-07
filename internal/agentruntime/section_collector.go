@@ -1,12 +1,15 @@
 package agentruntime
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/vcs"
 )
 
 const (
@@ -15,8 +18,28 @@ const (
 	sectionIdleInterval = 30 * time.Second
 
 	firstRefreshBudget = 800 * time.Millisecond
+
+	// stableRefreezeInterval bounds how long the marker- and tree-derived
+	// head sections may go stale in a long-lived session. Recomputing them
+	// rewrites the cached system head once, which is negligible over hours.
+	stableRefreezeInterval = 6 * time.Hour
 )
 
+// SectionCollector feeds the cached system head and the per-turn repo-state
+// tail.
+//
+// Two classes of content, two refresh policies:
+//
+//   - Marker- and tree-derived head sections (project layout, project
+//     profile, project commands, toolchain, package symbols, dependencies)
+//     are computed once and frozen for stableRefreezeInterval. The head is
+//     rebuilt and byte-compared at every run start, so any of them following
+//     the working tree would rewrite the cached prefix - and with it the
+//     cache of the whole history - on every commit, scaffold or edit. They
+//     are orientation aids; live detail comes from the tools they point at.
+//   - Live repository state (HEAD, uncommitted files) is read on every
+//     refresh: it rides the per-turn tail, which is an append, and the
+//     frozen-at-build sections of one-shot (sub-agent) prompts.
 type SectionCollector struct {
 	mu      sync.RWMutex
 	working string
@@ -28,6 +51,17 @@ type SectionCollector struct {
 	symbols   string
 	repoHead  string
 	deps      string
+	profile   string
+
+	// repoState is the live repo-state paragraph of the per-turn tail
+	// (VolatileRepoState), refreshed in the background so a turn pays no git
+	// call.
+	repoState string
+
+	// stableFrozenAt is when the frozen head sections were last computed
+	// (zero = not yet: keep recomputing until the layout is non-empty, so a
+	// brand-new empty project still gets one as soon as files appear).
+	stableFrozenAt time.Time
 
 	lastSnapshot string
 	idle         bool
@@ -62,6 +96,7 @@ type sectionSnapshot struct {
 	Symbols   string
 	RepoHead  string
 	Deps      string
+	Profile   string
 }
 
 func InitGlobalSectionCollector(workingDir string) {
@@ -162,53 +197,99 @@ func (sc *SectionCollector) Snapshot() sectionSnapshot {
 		Symbols:   sc.symbols,
 		RepoHead:  sc.repoHead,
 		Deps:      sc.deps,
+		Profile:   sc.profile,
 	}
 }
 
 func (sc *SectionCollector) refresh() {
 	start := time.Now()
 
-	var (
-		overview, modified, commands, toolchain, symbols, deps, repoHead string
-		wg                                                               sync.WaitGroup
-	)
-	wg.Add(7)
+	// Frozen head sections: reuse them, or recompute when they went stale.
+	sc.mu.RLock()
+	stable := sectionSnapshot{
+		Overview:  sc.overview,
+		Commands:  sc.commands,
+		Toolchain: sc.toolchain,
+		Symbols:   sc.symbols,
+		Deps:      sc.deps,
+		Profile:   sc.profile,
+	}
+	frozen := !sc.stableFrozenAt.IsZero() && time.Since(sc.stableFrozenAt) < stableRefreezeInterval
+	sc.mu.RUnlock()
 
-	go safego.Run("section.overview", func() { defer wg.Done(); overview = projectOverviewSection(sc.working) })
-	go safego.Run("section.modified", func() { defer wg.Done(); modified = computeModifiedFilesSection(sc.working) })
-	go safego.Run("section.commands", func() { defer wg.Done(); commands = projectCommandsSection(sc.working) })
-	go safego.Run("section.toolchain", func() { defer wg.Done(); toolchain = toolchainSection(sc.working) })
-	go safego.Run("section.symbols", func() {
+	var (
+		live      sectionSnapshot
+		repoState string
+		wg        sync.WaitGroup
+	)
+
+	// One pass over git serves the live tail paragraph and the
+	// frozen-at-build sections of one-shot (sub-agent) prompts.
+	wg.Add(1)
+	go safego.Run("section.repo", func() {
 		defer wg.Done()
-		symbols = buildGoPackageSymbolsSection(sc.working)
-		symbols += buildTSSymbolsSection(sc.working)
-		symbols += buildPythonSymbolsSection(sc.working)
+		if v := vcs.Detect(sc.working); v != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), repoStateTimeout)
+			defer cancel()
+			rs := collectRepoStateWith(ctx, v, sc.working)
+			live.Modified = renderModifiedFilesSection(rs.modified)
+			live.RepoHead = renderRepoHeadSection(rs)
+			repoState = renderRepoState(rs)
+		}
 	})
-	go safego.Run("section.deps", func() { defer wg.Done(); deps = buildPackageDepsSection(sc.working) })
-	go safego.Run("section.repoHead", func() { defer wg.Done(); repoHead = computeRepoHeadSection(sc.working) })
+
+	if !frozen {
+		wg.Add(5)
+		go safego.Run("section.overview", func() {
+			defer wg.Done()
+			stable.Overview = projectOverviewSection(sc.working)
+			stable.Profile = config.DetectProfileText(sc.working)
+		})
+		go safego.Run("section.commands", func() { defer wg.Done(); stable.Commands = projectCommandsSection(sc.working) })
+		go safego.Run("section.toolchain", func() { defer wg.Done(); stable.Toolchain = toolchainSection(sc.working) })
+		go safego.Run("section.symbols", func() {
+			defer wg.Done()
+			stable.Symbols = buildGoPackageSymbolsSection(sc.working)
+			stable.Symbols += buildTSSymbolsSection(sc.working)
+			stable.Symbols += buildPythonSymbolsSection(sc.working)
+		})
+		go safego.Run("section.deps", func() { defer wg.Done(); stable.Deps = buildPackageDepsSection(sc.working) })
+	}
 
 	done := make(chan struct{})
 	go safego.Run("section.waitAndClose", func() { wg.Wait(); close(done) })
 	select {
 	case <-done:
-		sc.store(overview, modified, commands, toolchain, symbols, deps, repoHead, start)
+		stable.Modified, stable.RepoHead = live.Modified, live.RepoHead
+		sc.store(stable, repoState, start, !frozen)
 	case <-time.After(10 * time.Minute):
 		debug.Log("agentruntime", "section collector refresh hung >10m; skipping update")
 	}
 }
 
-func (sc *SectionCollector) store(overview, modified, commands, toolchain, symbols, deps, repoHead string, start time.Time) {
+// store publishes a refresh. freezeStable marks the head sections of snap as
+// freshly computed, to be reused until they go stale.
+func (sc *SectionCollector) store(snap sectionSnapshot, repoState string, start time.Time, freezeStable bool) {
 	sc.mu.Lock()
-	sc.overview = overview
-	sc.modified = modified
-	sc.commands = commands
-	sc.toolchain = toolchain
-	sc.symbols = symbols
-	sc.deps = deps
-	sc.repoHead = repoHead
+	sc.overview = snap.Overview
+	sc.modified = snap.Modified
+	sc.commands = snap.Commands
+	sc.toolchain = snap.Toolchain
+	sc.symbols = snap.Symbols
+	sc.deps = snap.Deps
+	sc.repoHead = snap.RepoHead
+	sc.repoState = repoState
+	sc.profile = snap.Profile
 
-	currentSig := overview + "\x00" + modified + "\x00" + commands + "\x00" +
-		toolchain + "\x00" + symbols + "\x00" + deps + "\x00" + repoHead
+	// An empty layout means there was nothing to describe yet (a brand-new
+	// project): keep looking instead of freezing the emptiness.
+	if freezeStable && snap.Overview != "" {
+		sc.stableFrozenAt = start
+	}
+
+	currentSig := snap.Overview + "\x00" + snap.Modified + "\x00" + snap.Commands + "\x00" +
+		snap.Toolchain + "\x00" + snap.Symbols + "\x00" + snap.Deps + "\x00" + snap.RepoHead + "\x00" +
+		snap.Profile + "\x00" + repoState
 
 	if currentSig == sc.lastSnapshot {
 		sc.idle = true
