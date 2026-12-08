@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/debug"
@@ -28,7 +29,7 @@ func (a *Agent) clearGoalIfNotAutopilot() {
 	if !a.currentMode().IsCruiseMode() {
 		a.mu.Lock()
 		if a.autopilotGoal != "" || a.autopilotGoalSet || a.autopilotGoalAsked {
-			a.autopilotGoal = ""
+			a.setAutopilotGoalLocked("")
 			a.autopilotGoalSet = false
 			a.autopilotGoalAsked = false
 			debug.Log("agent", "autopilot goal cleared (mode no longer autopilot)")
@@ -111,7 +112,7 @@ func (a *Agent) maybeSetAutopilotGoalFromLLMOutput(text string) {
 	}
 
 	a.mu.Lock()
-	a.autopilotGoal = goal
+	a.setAutopilotGoalLocked(goal)
 	a.autopilotGoalSet = true
 	a.mu.Unlock()
 	debug.Log("agent", "autopilot goal extracted from LLM output: %s", goal)
@@ -120,7 +121,7 @@ func (a *Agent) maybeSetAutopilotGoalFromLLMOutput(text string) {
 func (a *Agent) SetAutopilotGoal(goal string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.autopilotGoal = goal
+	a.setAutopilotGoalLocked(goal)
 	a.autopilotGoalSet = true
 	debug.Log("agent", "autopilot goal set: %s", goal)
 }
@@ -144,7 +145,48 @@ func (a *Agent) hasAutopilotGoal() bool {
 func (a *Agent) ClearAutopilotGoal() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.autopilotGoal = ""
+	a.setAutopilotGoalLocked("")
 	a.autopilotGoalSet = false
 	debug.Log("agent", "autopilot goal cleared")
+}
+
+// setAutopilotGoalLocked stores the goal and its lock-free snapshot in one
+// step. Every writer of autopilotGoal goes through here, so the post-compaction
+// note can never restore a goal that was already cleared. Caller holds a.mu.
+func (a *Agent) setAutopilotGoalLocked(goal string) {
+	a.autopilotGoal = goal
+	a.updatePostCompactNoteLocked(func(s *postCompactNoteSources) { s.goal = goal })
+}
+
+// autopilotGoalTailHeading heads the goal section wherever the open goal is
+// restated: the turn-context tail and the post-compaction note.
+const autopilotGoalTailHeading = "## Active autopilot goal"
+
+// autopilotGoalTurnContext renders the open goal for the volatile turn tail
+// (#5807). The goal used to be a system-head segment: it appears and
+// disappears mid-session, and each change rewrote messages[0] into a full
+// prefix-cache miss. Riding the new user turn is an append, so the cached
+// prefix survives both the declaration and the clearing.
+func (a *Agent) autopilotGoalTurnContext() string {
+	if !a.currentMode().IsCruiseMode() {
+		return ""
+	}
+	goal := strings.TrimSpace(a.getAutopilotGoal())
+	if goal == "" {
+		return ""
+	}
+	return autopilotGoalTailHeading + "\n\n" + goal + "\n\n" +
+		"Keep working toward this goal until the strategist declares it achieved. " +
+		"Do not ask the user for confirmation unless genuinely blocked; use best judgment for implementation decisions."
+}
+
+// autopilotGuidanceText leads strategist guidance with the open goal, so the
+// model re-reads the goal in the most recent message at every iteration
+// instead of relying on a segment far back in the prefix.
+func (a *Agent) autopilotGuidanceText(guidance string) string {
+	goal := strings.TrimSpace(a.getAutopilotGoal())
+	if goal == "" {
+		return guidance
+	}
+	return fmt.Sprintf("[Autopilot goal: %s]\n\n%s", goal, guidance)
 }
