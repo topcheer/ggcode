@@ -157,6 +157,7 @@ func buildInteractiveSystemPrompt(
 			"**Goal-directed execution:**\n" +
 			"- At the start of each autopilot session, you will be asked to declare your goal. Work toward it fully autonomously.\n" +
 			"- The Goal defines what 'done' looks like. All your work must serve this Goal.\n" +
+			"- The active Goal is stated in the conversation, not in this prompt: in the `## Active autopilot goal` section of the turn context and in the `[Autopilot goal: ...]` line at the top of the strategist's guidance. Treat it as binding for every step.\n" +
 			"- A separate strategist process monitors your progress and decides when the Goal is achieved. Keep working until then.\n" +
 			"\n" +
 			"**Staying on task:**\n" +

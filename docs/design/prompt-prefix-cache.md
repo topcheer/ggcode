@@ -45,13 +45,16 @@ Two consequences that are easy to violate:
 | Per-turn (prompt-scoped context, observations about the previous run) | `Agent.queueTurnContext` → `Agent.renderVolatileTurnContext` | trailing text block of the **new user turn** |
 | One-shot mid-turn (lazily discovered memory, injected file content) | `Agent.injectDeferredProjectMemory` | an appended **user** message, drained on use |
 | Live but rarely changing (shared-workspace roster, repo state: HEAD and uncommitted files) | `Agent.AddTurnContextSection` → `Agent.renderVolatileTurnContext` | trailing text block of the **new user turn**, only when the text changes |
+| Open for a while but appearing and disappearing mid-session (the autopilot goal) | `Agent.autopilotGoalTurnContext` → `Agent.renderVolatileTurnContext`, plus `Agent.autopilotGuidanceText` and the post-compaction note | trailing text block of the **new user turn**, on every turn while open |
 
 The volatile tail is what makes per-turn content cheap: the turn itself is an
 append, so the prefix stays byte-identical and only the tail block pays a cache
 write. Change-gated sections take that one step further: an unchanged roster is
 not re-sent, so a long session does not accumulate one copy per turn. Their
 provider must render byte-identical text for unchanged state, or the block looks
-changed and is re-sent.
+changed and is re-sent. The goal is deliberately not change-gated: while it is
+open every user turn carries it, because the tail is the only place a new run
+can learn the goal without touching the head.
 
 The head side of the same rule: every section the head carries must be
 session-stable. `SectionCollector` computes the marker- and tree-derived
@@ -121,6 +124,35 @@ run rewrote the head and with it the cache of the whole history. Fix:
 
 `head_stability_test.go` pins the head byte-for-byte across untracked files,
 commits, branch switches and marker-file changes.
+
+### Autopilot goal in the stable head (2026-12-08)
+
+`maybeInjectStableSystemHead` rendered the open cruise-mode goal as a head
+segment, on the assumption that a goal is session-stable. It is not: the head is
+assembled once per run, the goal is parsed from the model's first response, and
+the strategist clears it once the goal is achieved. The goal therefore entered
+the head at the first user turn after its declaration and left it at the first
+user turn after completion — up to two head rewrites per autopilot session, each
+a full-price re-read of the whole history. Measured in a 130K-171K-token
+session: 129K and 171K input tokens with nothing cached.
+
+Fix — the goal reaches the model through appends only:
+
+- Every new user turn while the goal is open carries it in the volatile tail
+  (`## Active autopilot goal`).
+- Every strategist guidance message leads with `[Autopilot goal: …]`, so the
+  goal is the first line of the most recent message at each iteration.
+- Compaction restores it deterministically: the post-compaction note composes
+  the goal with the task-board digest (`Agent.renderPostCompactNote`) instead
+  of hoping the summarizer keeps it.
+- The base prompt carries one stable sentence saying where the goal lives, so
+  the instruction itself never changes.
+
+The run that declares the goal never had it in the head to begin with, which is
+the evidence that the strategist guidance drives the loop, not the head segment.
+
+`autopilot_goal_prefix_test.go` pins the head byte-for-byte across goal
+declaration, clearing and a run boundary, and pins the three append points.
 
 ## Two prefix breakers outside the message list (measured 2026-12-07)
 

@@ -82,6 +82,8 @@ The precompact trigger is `AutoCompactThreshold()` = `contextWindow - outputRese
 
 `buildPostCompactState()` currently preserves the most recent file paths (up to 5) and a todo summary, if any. It does **not** currently preserve arbitrary user constraint sentences across compaction; those still live only in the summarization prompt and the summarized text.
 
+Separately from that state block, the context manager injects a `[Session State Note - refreshed after compaction]` system message after every compaction, on every compaction path. The agent owns its content (`Agent.renderPostCompactNote`): the open autopilot goal comes first, then the task-board digest. The goal rides the conversation rather than the system head (see [prompt-prefix-cache.md](prompt-prefix-cache.md)), so without this note a compaction would drop it and the run would lose sight of what it was working toward.
+
 ## System Prompt Sections (Background SectionCollector)
 
 `internal/agentruntime/section_collector.go` runs a background goroutine that pre-computes I/O-heavy system-prompt sections every 10 seconds, so prompt construction never blocks on subprocess calls. The sections below feed the system prompts. Which prompt carries what follows two policies, because the interactive head is rebuilt and byte-compared at every run start (see [prompt-prefix-cache.md](prompt-prefix-cache.md)):

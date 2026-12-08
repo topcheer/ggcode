@@ -222,6 +222,7 @@ type Agent struct {
 	autopilotGoal              string
 	autopilotGoalAsked         bool
 	autopilotGoalSet           bool
+	postCompactNote            atomic.Pointer[postCompactNoteSources]
 	autopilotStrategistCount   int
 	suppressAutopilotInjection bool
 	strategistBudgetAnnounced  bool
@@ -563,6 +564,7 @@ func NewAgent(p provider.Provider, tools *tool.Registry, systemPrompt string, ma
 	a.syncContextManagerProviderLocked()
 	a.syncContextManagerUsageHandlerLocked()
 	a.syncContextManagerTodoPathLocked()
+	a.registerPostCompactNote()
 	if systemPrompt != "" {
 		a.contextManager.Add(provider.Message{
 			Role:    "system",
@@ -596,13 +598,13 @@ func (a *Agent) SetPermissionPolicy(policy permission.PermissionPolicy) {
 	}
 
 	if newMode.IsCruiseMode() && !oldMode.IsCruiseMode() {
-		a.autopilotGoal = ""
+		a.setAutopilotGoalLocked("")
 		a.autopilotGoalAsked = false
 		a.autopilotGoalSet = false
 	}
 
 	if oldMode.IsCruiseMode() && !newMode.IsCruiseMode() {
-		a.autopilotGoal = ""
+		a.setAutopilotGoalLocked("")
 		a.autopilotGoalAsked = false
 		a.autopilotGoalSet = false
 	}
@@ -773,6 +775,7 @@ func (a *Agent) SetContextManager(cm ctxpkg.ContextManager) {
 	a.syncContextManagerProviderLocked()
 	a.syncContextManagerUsageHandlerLocked()
 	a.syncContextManagerTodoPathLocked()
+	a.syncContextManagerPostCompactNoteLocked()
 }
 
 func (a *Agent) AddMessage(msg provider.Message) {

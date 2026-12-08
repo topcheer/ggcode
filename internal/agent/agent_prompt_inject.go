@@ -18,12 +18,14 @@ const volatileTurnContextHeader = "[Turn context - agent-assembled for this prom
 // maybeInjectStableSystemHead assembles the STABLE system head (messages[0]).
 //
 // #5807: the head only carries session-stable segments - base prompt,
-// temporal anchor, cruise-mode goal, keyed instruction blocks (#5698) and
-// trajectory learnings - so a new user prompt never rewrites it and the
-// provider prefix cache survives across turns. Per-prompt segments
-// (intent-filtered ratchet rules, playbook hints, failure attribution
-// memory, injector/layer output) render into the new user turn instead:
-// see renderVolatileTurnContext.
+// temporal anchor, keyed instruction blocks (#5698) and trajectory
+// learnings - so a new user prompt never rewrites it and the provider
+// prefix cache survives across turns. The autopilot goal is deliberately
+// NOT a head segment: it appears and disappears mid-session, and each
+// change used to rewrite the head into a full cache miss. Per-prompt
+// segments (intent-filtered ratchet rules, playbook hints, failure
+// attribution memory, injector/layer output, the open autopilot goal)
+// render into the new user turn instead: see renderVolatileTurnContext.
 func (a *Agent) maybeInjectStableSystemHead() {
 	defer a.logHarnessFingerprint()
 
@@ -35,17 +37,6 @@ func (a *Agent) maybeInjectStableSystemHead() {
 	var headParts []string
 	for _, s := range stableSections {
 		headParts = append(headParts, s)
-	}
-
-	if a.currentMode().IsCruiseMode() {
-		if goal := a.getAutopilotGoal(); goal != "" {
-			headParts = append(headParts, fmt.Sprintf(
-				"⏵ ACTIVE GOAL (persistent — do not lose sight of this):\n%s\n\n"+
-					"Continue working toward this goal. Do not ask the user for confirmation "+
-					"unless genuinely blocked. Use best judgment for implementation decisions.",
-				goal,
-			))
-		}
 	}
 
 	// #5698: durable keyed session instructions render as stable keyed
@@ -132,6 +123,12 @@ func (a *Agent) renderVolatileTurnContext(runPrompt string) string {
 
 	var parts []string
 	parts = append(parts, queued...)
+
+	// The open autopilot goal rides every user turn while it is open - never
+	// change-gated, and never a head segment (see maybeInjectStableSystemHead).
+	if goal := a.autopilotGoalTurnContext(); goal != "" {
+		parts = append(parts, goal)
+	}
 
 	if fn != nil {
 		if extra := strings.TrimSpace(fn()); extra != "" {

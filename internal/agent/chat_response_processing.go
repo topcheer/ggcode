@@ -280,7 +280,7 @@ func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatRes
 					Role: "user",
 					Content: []provider.ContentBlock{{
 						Type: "text",
-						Text: result.Guidance,
+						Text: a.autopilotGuidanceText(result.Guidance),
 					}},
 				})
 				return chatTurnContinue, nil
@@ -292,7 +292,7 @@ func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatRes
 					Role: "user",
 					Content: []provider.ContentBlock{{
 						Type: "text",
-						Text: "Continue the task autonomously: check the remaining work and run build/tests to verify it.",
+						Text: a.autopilotGuidanceText("Continue the task autonomously: check the remaining work and run build/tests to verify it."),
 					}},
 				})
 				return chatTurnContinue, nil
@@ -306,7 +306,7 @@ func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatRes
 				Role: "user",
 				Content: []provider.ContentBlock{{
 					Type: "text",
-					Text: "Strategist budget exhausted. Continue remaining tasks autonomously - build, test, verify, then summarize.",
+					Text: a.autopilotGuidanceText("Strategist budget exhausted. Continue remaining tasks autonomously - build, test, verify, then summarize."),
 				}},
 			})
 			return chatTurnContinue, nil
