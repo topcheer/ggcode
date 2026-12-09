@@ -693,10 +693,13 @@ type LoadSessionRequest struct {
 	SessionID string          `json:"sessionId"`
 }
 
+// LoadSessionResponse is the result of session/load. Per the ACP schema it
+// carries the session's modes and config options; the conversation itself is
+// replayed as session/update notifications before the response goes out.
 type LoadSessionResponse struct {
-	Meta      json.RawMessage `json:"_meta,omitempty"`
-	SessionID string          `json:"sessionId"`
-	Messages  []Message       `json:"messages"`
+	Meta          json.RawMessage       `json:"_meta,omitempty"`
+	Modes         *SessionModeState     `json:"modes,omitempty"`
+	ConfigOptions []SessionConfigOption `json:"configOptions,omitempty"`
 }
 
 type ExtNotification struct {

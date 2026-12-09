@@ -1289,6 +1289,12 @@ func extractFileTarget(toolName, rawArgs string) string {
 	return ""
 }
 
+// ToolArgsPath returns the filesystem path a tool call operates on, read from
+// the conventional argument names, or "" when the call has no file target.
+func ToolArgsPath(toolName, rawArgs string) string {
+	return extractFileTarget(toolName, rawArgs)
+}
+
 func compactArgsPreview(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if isTrivialDetail(raw) {
