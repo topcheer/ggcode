@@ -3,6 +3,7 @@ package acp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -51,12 +52,33 @@ func issue1145ModeValue(t *testing.T, res interface{}) SessionConfigValueId {
 		t.Fatalf("unexpected response type %T", res)
 	}
 	for _, opt := range resp.ConfigOptions {
-		if opt.ID == "mode" {
+		if opt.ID == sessionConfigMode {
 			return opt.CurrentValue
 		}
 	}
 	t.Fatal("mode config option missing from response")
 	return ""
+}
+
+func issue1145SessionMode(t *testing.T, h *Handler, sessionID string) string {
+	t.Helper()
+	h.sessionsMu.RLock()
+	session := h.sessions[sessionID]
+	h.sessionsMu.RUnlock()
+	if session == nil {
+		t.Fatalf("session %s is not registered", sessionID)
+	}
+	return session.Mode()
+}
+
+// issue1145RequestError is the JSON-RPC code a handler error carries.
+func issue1145RequestError(t *testing.T, err error) int {
+	t.Helper()
+	var re *RequestError
+	if !errors.As(err, &re) {
+		t.Fatalf("expected a *RequestError, got %T: %v", err, err)
+	}
+	return re.Code
 }
 
 func TestIssue1145ConfigOptionModeDowngradeReallyApplies(t *testing.T) {
@@ -66,7 +88,19 @@ func TestIssue1145ConfigOptionModeDowngradeReallyApplies(t *testing.T) {
 
 	params, _ := json.Marshal(SetSessionConfigOptionRequest{
 		SessionID: sessionID,
-		ConfigID:  "mode",
+		ConfigID:  sessionConfigMode,
+		Value:     "bypass",
+	})
+	if _, err := h.handleSetConfigOption(params); err != nil {
+		t.Fatalf("set_config_option bypass error: %v", err)
+	}
+	if got := loop.PermissionMode().String(); got != "bypass" {
+		t.Fatalf("active loop mode = %q, want bypass", got)
+	}
+
+	params, _ = json.Marshal(SetSessionConfigOptionRequest{
+		SessionID: sessionID,
+		ConfigID:  sessionConfigMode,
 		Value:     "supervised",
 	})
 	res, err := h.handleSetConfigOption(params)
@@ -74,17 +108,12 @@ func TestIssue1145ConfigOptionModeDowngradeReallyApplies(t *testing.T) {
 		t.Fatalf("set_config_option error: %v", err)
 	}
 
-	h.sessionsMu.RLock()
-	got, ok := h.sessionModes[sessionID]
-	h.sessionsMu.RUnlock()
-	if !ok || got != "supervised" {
-		t.Fatalf("h.sessionModes[%s] = (%q, %v), want (supervised, true)", sessionID, got, ok)
+	if got := issue1145SessionMode(t, h, sessionID); got != "supervised" {
+		t.Fatalf("session mode = %q, want supervised", got)
 	}
-
 	if applied := loop.Mode(); applied != "supervised" {
-		t.Errorf("active loop mode = %q, want supervised (loop.SetMode must be called for #1145)", applied)
+		t.Errorf("active loop mode = %q, want supervised (the loop must follow for #1145)", applied)
 	}
-
 	if echo := issue1145ModeValue(t, res); echo != "supervised" {
 		t.Errorf("response CurrentValue for mode = %q, want supervised", echo)
 	}
@@ -95,20 +124,19 @@ func TestIssue1145ConfigOptionUnknownSessionErrors(t *testing.T) {
 
 	params, _ := json.Marshal(SetSessionConfigOptionRequest{
 		SessionID: "does-not-exist",
-		ConfigID:  "mode",
-		Value:     "auto",
+		ConfigID:  sessionConfigMode,
+		Value:     "supervised",
 	})
-	if _, err := h.handleSetConfigOption(params); err == nil {
+	_, err := h.handleSetConfigOption(params)
+	if err == nil {
 		t.Fatal("set_config_option on unknown session should return an error")
-	} else if !strings.Contains(err.Error(), "not found") {
+	}
+	if !strings.Contains(err.Error(), "not found") {
 		t.Errorf("error should mention missing session, got: %v", err)
 	}
-
-	h.sessionsMu.RLock()
-	_, recorded := h.sessionModes["does-not-exist"]
-	h.sessionsMu.RUnlock()
-	if recorded {
-		t.Error("no mode must be recorded for an unknown session")
+	// The ACP spec asks for "resource not found" with data.sessionId.
+	if code := issue1145RequestError(t, err); code != ErrCodeResourceNotFound {
+		t.Errorf("error code = %d, want %d", code, ErrCodeResourceNotFound)
 	}
 }
 
@@ -119,21 +147,22 @@ func TestIssue1145ConfigOptionInvalidModeValueRejected(t *testing.T) {
 
 	params, _ := json.Marshal(SetSessionConfigOptionRequest{
 		SessionID: sessionID,
-		ConfigID:  "mode",
+		ConfigID:  sessionConfigMode,
 		Value:     "banana",
 	})
-	if _, err := h.handleSetConfigOption(params); err == nil {
+	_, err := h.handleSetConfigOption(params)
+	if err == nil {
 		t.Fatal("set_config_option with undeclared value \"banana\" should return an error")
 	}
-
-	h.sessionsMu.RLock()
-	_, recorded := h.sessionModes[sessionID]
-	h.sessionsMu.RUnlock()
-	if recorded {
-		t.Error("invalid value must not be persisted into h.sessionModes")
+	if code := issue1145RequestError(t, err); code != ErrCodeInvalidParams {
+		t.Errorf("error code = %d, want %d (invalid params)", code, ErrCodeInvalidParams)
 	}
-	if applied := loop.Mode(); applied != "auto" {
-		t.Errorf("active loop mode = %q after invalid value, want unchanged auto", applied)
+
+	if got := issue1145SessionMode(t, h, sessionID); got != "" {
+		t.Errorf("invalid value must not be persisted, session mode = %q", got)
+	}
+	if applied := loop.Mode(); applied != "supervised" {
+		t.Errorf("active loop mode = %q after invalid value, want unchanged supervised", applied)
 	}
 }
 
@@ -143,7 +172,7 @@ func TestIssue1145ConfigOptionValidEchoConsistentWithoutLoop(t *testing.T) {
 
 	params, _ := json.Marshal(SetSessionConfigOptionRequest{
 		SessionID: sessionID,
-		ConfigID:  "mode",
+		ConfigID:  sessionConfigMode,
 		Value:     "bypass",
 	})
 	res, err := h.handleSetConfigOption(params)
@@ -151,19 +180,21 @@ func TestIssue1145ConfigOptionValidEchoConsistentWithoutLoop(t *testing.T) {
 		t.Fatalf("set_config_option error: %v", err)
 	}
 
-	h.sessionsMu.RLock()
-	got, ok := h.sessionModes[sessionID]
-	h.sessionsMu.RUnlock()
-	if !ok || got != "bypass" {
-		t.Fatalf("h.sessionModes[%s] = (%q, %v), want (bypass, true)", sessionID, got, ok)
+	if got := issue1145SessionMode(t, h, sessionID); got != "bypass" {
+		t.Fatalf("session mode = %q, want bypass", got)
 	}
-
 	if echo := issue1145ModeValue(t, res); echo != "bypass" {
 		t.Errorf("response CurrentValue for mode = %q, want bypass (echo must match applied value)", echo)
 	}
+
+	// The mode chosen before the first turn is the one the turn runs with.
+	loop := h.agentLoopForSession(h.sessions[sessionID])
+	if applied := loop.Mode(); applied != "bypass" {
+		t.Errorf("loop created after set_config_option runs in %q, want bypass", applied)
+	}
 }
 
-func TestIssue1145NonModeConfigOptionBehaviorUnchanged(t *testing.T) {
+func TestIssue1145NonModeConfigOptionRejected(t *testing.T) {
 	h := newIssue1145Handler(t)
 	sessionID := issue1145RegisterSession(t, h)
 
@@ -172,26 +203,38 @@ func TestIssue1145NonModeConfigOptionBehaviorUnchanged(t *testing.T) {
 		ConfigID:  "model",
 		Value:     "some-model-id",
 	})
+	_, err := h.handleSetConfigOption(params)
+	if err == nil {
+		t.Fatal("set_config_option for an option the agent did not declare should return an error")
+	}
+	if code := issue1145RequestError(t, err); code != ErrCodeInvalidParams {
+		t.Errorf("error code = %d, want %d (invalid params)", code, ErrCodeInvalidParams)
+	}
+	if !strings.Contains(err.Error(), "model") {
+		t.Errorf("error should name the unknown option, got: %v", err)
+	}
+	if got := issue1145SessionMode(t, h, sessionID); got != "" {
+		t.Errorf("a rejected config update must not change the mode, got %q", got)
+	}
+}
+
+func TestIssue1145LegacyAliasModeValueNormalizes(t *testing.T) {
+	h := newIssue1145Handler(t)
+	sessionID := issue1145RegisterSession(t, h)
+
+	params, _ := json.Marshal(SetSessionConfigOptionRequest{
+		SessionID: sessionID,
+		ConfigID:  sessionConfigMode,
+		Value:     "auto",
+	})
 	res, err := h.handleSetConfigOption(params)
 	if err != nil {
-		t.Fatalf("set_config_option non-mode error: %v", err)
+		t.Fatalf("set_config_option with legacy alias: %v", err)
 	}
-
-	resp, ok := res.(SetSessionConfigOptionResponse)
-	if !ok {
-		t.Fatalf("unexpected response type %T", res)
+	if got := issue1145SessionMode(t, h, sessionID); got != "supervised" {
+		t.Errorf("legacy alias 'auto' must be stored as supervised, got %q", got)
 	}
-	if len(resp.ConfigOptions) != 1 || resp.ConfigOptions[0].ID != "mode" {
-		t.Fatalf("response must echo only the declared mode option unchanged, got %+v", resp.ConfigOptions)
-	}
-	if resp.ConfigOptions[0].CurrentValue != "auto" {
-		t.Errorf("mode option must stay untouched by non-mode updates, got %q", resp.ConfigOptions[0].CurrentValue)
-	}
-
-	h.sessionsMu.RLock()
-	_, recorded := h.sessionModes[sessionID]
-	h.sessionsMu.RUnlock()
-	if recorded {
-		t.Error("non-mode config update must not write h.sessionModes")
+	if echo := issue1145ModeValue(t, res); echo != "supervised" {
+		t.Errorf("response CurrentValue for mode = %q, want supervised", echo)
 	}
 }

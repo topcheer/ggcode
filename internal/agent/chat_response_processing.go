@@ -63,7 +63,7 @@ func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatRes
 				a.contextManager.Add(resp.Message)
 			}
 
-			return chatTurnFatal, fmt.Errorf("agent: response blocked by provider safety filter (task did not complete)")
+			return chatTurnFatal, ErrPolicyBlocked
 		}
 		st.consecutiveEmptyResponses++
 		debug.Log("agent", "Iteration %d: empty response detected (consecutive=%d, input_tokens=%d, output_tokens=%d, reasoning_chars=%d, reasoning_only=%v)",

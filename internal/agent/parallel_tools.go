@@ -143,6 +143,8 @@ func (a *Agent) usePreExecutedWithPermission(ctx context.Context, tc provider.To
 	if err := ctx.Err(); err != nil {
 		return tool.Result{Content: err.Error(), IsError: true}
 	}
+	// Name the call for the approval handler, as the serial gate does.
+	ctx = withToolCallID(ctx, tc.ID)
 	a.mu.RLock()
 	policy := a.policy
 	onApproval := a.onApproval

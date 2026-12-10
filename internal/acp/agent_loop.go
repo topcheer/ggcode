@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
@@ -29,10 +30,35 @@ type AgentLoop struct {
 	cancelMu   sync.Mutex
 	cancel     context.CancelFunc
 	cancelGen  uint64
-	modeMu     sync.Mutex
-	mode       string
-	modeLocked bool
+
+	modeMu sync.Mutex
+	// mode is the session's permission mode in canonical-id form; policy is
+	// the session's permission policy, whose mode is kept equal to it.
+	mode   string
+	policy *permission.ConfigPolicy
+
+	// onModeChanged is called after the mode changed through the agent itself
+	// (the switch_mode tool), so the handler can persist it and tell the
+	// client. It is set once at construction and never written afterwards.
+	onModeChanged func(mode string)
+
+	// permSeq numbers permission requests that name no tool call.
+	permSeq atomic.Uint64
+
+	// How the current turn ended, as told by the stream's done event: the
+	// model hit its output limit, or the provider refused. Read after the
+	// turn through StopReason.
+	turnTruncated     atomic.Bool
+	turnPolicyBlocked atomic.Bool
 }
+
+// Permission option ids of a tool-call request. The ids travel back in the
+// client's answer.
+const (
+	permissionOptionAllow       = "allow"
+	permissionOptionAllowAlways = "allow_always"
+	permissionOptionReject      = "reject"
+)
 
 func NewAgentLoop(
 	cfg *config.Config,
@@ -61,8 +87,6 @@ func NewAgentLoop(
 
 	a.SetCheckpointManager(checkpoint.NewPersistentManager(50, session.CWD))
 
-	defaultMode := "auto"
-
 	al := &AgentLoop{
 		cfg:        cfg,
 		registry:   registry,
@@ -70,59 +94,51 @@ func NewAgentLoop(
 		session:    session,
 		clientCaps: clientCaps,
 		agent:      a,
-		mode:       defaultMode,
 	}
 
-	permMode := permission.SupervisedMode
-	policy := permission.NewConfigPolicyWithMode(nil, cfg.AllowedDirs, permMode)
-	a.SetPermissionPolicy(policy)
+	// One policy object serves the whole session. It comes from the
+	// application's interactive builder, so an ACP session gates the same
+	// calls the TUI does: configured tool rules, allowed dirs, and the
+	// always-allow rules the user already persisted.
+	al.policy = sessionPermissionPolicy(cfg, session.CWD)
+	// The session starts in the mode chosen for it, else in the configured
+	// default - the rule the interactive app applies too.
+	mode := session.Mode()
+	if mode == "" {
+		mode = agentruntime.InteractivePermissionMode(cfg, false).String()
+	}
+	al.mode = permission.ParsePermissionMode(mode).String()
+	al.policy.SetMode(permission.ParsePermissionMode(al.mode))
+	a.SetPermissionPolicy(al.policy)
 
 	a.SetApprovalHandler(func(ctx context.Context, toolName string, input string) permission.Decision {
 		currentPolicy := al.agent.PermissionPolicy()
 		if currentPolicy == nil {
-			currentPolicy = policy
+			currentPolicy = al.policy
 		}
-		decision, _ := currentPolicy.Check(toolName, json.RawMessage(input))
+		rawInput := json.RawMessage(input)
+		decision, _ := currentPolicy.Check(toolName, rawInput)
 		if decision == permission.Allow {
 			return permission.Allow
 		}
 		if decision == permission.Deny {
 			return permission.Deny
 		}
-
-		approved, err := al.RequestPermission(ctx, "tool_use",
-			ToolCallUpdate{
-				Title: fmt.Sprintf("Execute tool: %s", toolName),
-				Kind:  ToolKindExecute,
-			},
-		)
-		if err != nil {
-			debug.Log("acp", "permission request error: %v", err)
-			return permission.Deny
-		}
-		if approved {
-			return permission.Allow
-		}
-		return permission.Deny
+		return al.requestToolPermission(ctx, toolName, rawInput)
 	})
 
+	// The interactive app confirms a file write with a diff preview; cruise
+	// modes write without asking.
 	a.SetDiffConfirm(func(ctx context.Context, filePath, diffText string) bool {
-		mode := al.Mode()
-		if mode == "bypass" || mode == "autopilot" {
+		if al.PermissionMode().IsCruiseMode() {
 			return true
 		}
-		approved, err := al.RequestPermission(ctx, "fs_write",
-			ToolCallUpdate{
-				Title:     fmt.Sprintf("Write file: %s", filePath),
-				Kind:      ToolKindEdit,
-				Locations: []ToolCallLocation{{Path: filePath}},
-			},
-		)
+		answer, err := al.RequestPermission(ctx, writePermissionRequest(ctx, al, filePath, diffText))
 		if err != nil {
 			debug.Log("acp", "diff permission error: %v", err)
 			return false
 		}
-		return approved
+		return answer.approved()
 	})
 
 	a.SetUsageHandler(func(usage provider.TokenUsage) {
@@ -145,6 +161,16 @@ func NewAgentLoop(
 	al.setupAskUserHandler()
 
 	return al
+}
+
+// sessionPermissionPolicy is the permission policy of one ACP session: the
+// application's interactive policy for the session's directory.
+func sessionPermissionPolicy(cfg *config.Config, cwd string) *permission.ConfigPolicy {
+	policy, _ := agentruntime.BuildInteractivePermissionPolicy(cfg, cwd, false).(*permission.ConfigPolicy)
+	if policy == nil {
+		policy = permission.NewConfigPolicyWithMode(nil, nil, permission.SupervisedMode)
+	}
+	return policy
 }
 
 func (al *AgentLoop) loadProjectMemory() {
@@ -177,24 +203,80 @@ func (al *AgentLoop) RestoreConversation(messages []Message) {
 	debug.Log("acp", "restored %d messages to agent context", len(messages))
 }
 
-func (al *AgentLoop) SetMode(mode string) {
+// SetMode switches the session to mode, given by canonical id or by one of
+// the legacy aliases, and applies it to the session's policy. The policy
+// object itself stays: a switch must keep the session's rules and its
+// always-allow overrides.
+func (al *AgentLoop) SetMode(mode string) error {
+	if !permission.IsSwitchableModeID(mode) {
+		return invalidParams("unknown mode %q; available modes: %s", mode, strings.Join(switchableModeIDs(), ", "))
+	}
+	canonical := permission.ParsePermissionMode(mode).String()
 	al.modeMu.Lock()
-	al.mode = mode
-	al.modeLocked = true
+	al.mode = canonical
 	al.modeMu.Unlock()
-	al.applyModePolicy(mode)
+	al.policy.SetMode(permission.ParsePermissionMode(canonical))
+	debug.Log("acp", "session %s permission mode: %s", al.session.ID, canonical)
+	return nil
 }
 
+// Mode is the session's permission mode in canonical-id form.
 func (al *AgentLoop) Mode() string {
 	al.modeMu.Lock()
 	defer al.modeMu.Unlock()
 	return al.mode
 }
 
-func (al *AgentLoop) applyModePolicy(mode string) {
-	permMode := permission.ParsePermissionMode(mode)
-	policy := permission.NewConfigPolicyWithMode(nil, al.cfg.AllowedDirs, permMode)
-	al.agent.SetPermissionPolicy(policy)
+// PermissionMode and SetPermissionMode are the session as a
+// tool.SessionModeSwitcher: the switch_mode tool and the command tools
+// resolve them from the context of the call.
+func (al *AgentLoop) PermissionMode() permission.PermissionMode {
+	al.modeMu.Lock()
+	mode := al.mode
+	al.modeMu.Unlock()
+	return permission.ParsePermissionMode(mode)
+}
+
+func (al *AgentLoop) SetPermissionMode(mode permission.PermissionMode) {
+	canonical := mode.String()
+	if err := al.SetMode(canonical); err != nil {
+		debug.Log("acp", "switch_mode rejected: %v", err)
+		return
+	}
+	if al.onModeChanged != nil {
+		al.onModeChanged(canonical)
+	}
+}
+
+// sessionModeSwitcher adapts a loop to tool.SessionModeSwitcher.
+type sessionModeSwitcher struct {
+	al *AgentLoop
+}
+
+func (s sessionModeSwitcher) Mode() permission.PermissionMode { return s.al.PermissionMode() }
+
+func (s sessionModeSwitcher) SetMode(mode permission.PermissionMode) { s.al.SetPermissionMode(mode) }
+
+func switchableModeIDs() []string {
+	modes := permission.SwitchableModes()
+	ids := make([]string, 0, len(modes))
+	for _, m := range modes {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
+
+// StopReason is why the last turn that ended without an error stopped. A
+// cancelled turn is reported by the handler, not here.
+func (al *AgentLoop) StopReason() StopReason {
+	switch {
+	case al.turnPolicyBlocked.Load():
+		return StopReasonRefusal
+	case al.turnTruncated.Load():
+		return StopReasonMaxTokens
+	default:
+		return StopReasonEndTurn
+	}
 }
 
 func (al *AgentLoop) ExecutePrompt(ctx context.Context, prompt []ContentBlock) error {
@@ -220,6 +302,10 @@ func (al *AgentLoop) ExecutePrompt(ctx context.Context, prompt []ContentBlock) e
 
 	al.session.AddMessage("user", prompt)
 
+	// How the turn can end besides "the model stopped" (see StopReason).
+	al.turnTruncated.Store(false)
+	al.turnPolicyBlocked.Store(false)
+
 	var assistantText string
 	var toolCalls []ContentBlock
 
@@ -228,6 +314,9 @@ func (al *AgentLoop) ExecutePrompt(ctx context.Context, prompt []ContentBlock) e
 			debug.Log("acp", "error handling stream event: %v", err)
 		}
 		switch event.Type {
+		case provider.StreamEventDone:
+			al.turnTruncated.Store(event.Truncated)
+			al.turnPolicyBlocked.Store(event.PolicyBlocked)
 		case provider.StreamEventText:
 			assistantText += event.Text
 		case provider.StreamEventToolCallDone:
@@ -249,6 +338,8 @@ func (al *AgentLoop) ExecutePrompt(ctx context.Context, prompt []ContentBlock) e
 	}
 
 	ctx = context.WithValue(ctx, acpAskUserSessionKey{}, al.session.ID)
+	// switch_mode and the command tools resolve the session's mode from ctx.
+	ctx = tool.WithModeSwitcher(ctx, sessionModeSwitcher{al: al})
 
 	err := al.agent.RunStreamWithContent(ctx, providerContent, onEvent, "human")
 	if err != nil {
@@ -314,6 +405,19 @@ func (al *AgentLoop) handleStreamEvent(event provider.StreamEvent) error {
 		return al.transport.WriteNotification("session/update", SessionUpdateParams{
 			SessionID: al.session.ID,
 			Update:    newToolCallResultUpdate(event.Tool.Name, event.Tool.ID, event.Tool.Arguments, event.Result, event.IsError),
+		})
+
+	// The model's reasoning is shown as thought, the way the TUI shows it.
+	case provider.StreamEventReasoning:
+		return al.transport.WriteNotification("session/update", SessionUpdateParams{
+			SessionID: al.session.ID,
+			Update: SessionUpdate{
+				Type: UpdateAgentThoughtChunk,
+				Content: &ContentBlock{
+					Type: "text",
+					Text: event.Text,
+				},
+			},
 		})
 
 	case provider.StreamEventDone:
@@ -405,32 +509,155 @@ func providerToACPMessage(msgs []provider.Message) []Message {
 	return out
 }
 
-func (al *AgentLoop) RequestPermission(ctx context.Context, permType string, toolCall ToolCallUpdate) (bool, error) {
-	options := []PermissionOption{
-		{OptionID: "allow", Name: "Allow", Kind: PermissionOptionAllowOnce},
-		{OptionID: "reject", Name: "Reject", Kind: PermissionOptionRejectOnce},
-	}
+// permissionRequestTimeout bounds how long a permission request waits for the
+// user; past it the call ends without a decision.
+const permissionRequestTimeout = 5 * time.Minute
 
-	result, err := al.transport.SendRequest(
-		ctx,
-		"session/request_permission",
-		RequestPermissionRequest{
-			SessionID: al.session.ID,
-			ToolCall:  &toolCall,
-			Options:   options,
-		},
-		5*time.Minute,
-	)
+// permissionAnswer is the client's answer to a permission request: the id of
+// the option the user picked, or "" when the request was dismissed.
+type permissionAnswer struct {
+	optionID string
+}
+
+// approved reports whether the user allowed the call, once or always.
+func (a permissionAnswer) approved() bool {
+	return a.optionID == permissionOptionAllow || a.optionID == permissionOptionAllowAlways
+}
+
+// RequestPermission sends one session/request_permission and returns the
+// option the client selected. A dismissed request is an empty answer, not an
+// error; only a failed exchange is.
+func (al *AgentLoop) RequestPermission(ctx context.Context, req RequestPermissionRequest) (permissionAnswer, error) {
+	req.SessionID = al.session.ID
+	result, err := al.transport.SendRequest(ctx, "session/request_permission", req, permissionRequestTimeout)
 	if err != nil {
-		return false, fmt.Errorf("requesting permission: %w", err)
+		return permissionAnswer{}, fmt.Errorf("requesting permission: %w", err)
 	}
 
 	var response RequestPermissionResponse
 	if err := json.Unmarshal(result, &response); err != nil {
-		return false, fmt.Errorf("parsing permission response: %w", err)
+		return permissionAnswer{}, fmt.Errorf("parsing permission response: %w", err)
 	}
 
-	return response.Outcome.Outcome == "selected" && response.Outcome.SelectedOption != nil && response.Outcome.SelectedOption.OptionID == "allow", nil
+	optionID, _ := requestPermissionSelectedID(response)
+	return permissionAnswer{optionID: optionID}, nil
+}
+
+// requestToolPermission asks the client about one gated tool call and applies
+// the answer to the session. No answer at all (the request failed, timed out
+// or was cancelled) leaves no decision behind, so the agent does not record a
+// rejection the user never made.
+func (al *AgentLoop) requestToolPermission(ctx context.Context, toolName string, rawInput json.RawMessage) permission.Decision {
+	answer, err := al.RequestPermission(ctx, toolPermissionRequest(ctx, al, toolName, rawInput))
+	if err != nil {
+		debug.Log("acp", "permission request error: %v", err)
+		return permission.Cancelled
+	}
+	switch answer.optionID {
+	case permissionOptionAllow:
+		return permission.Allow
+	case permissionOptionAllowAlways:
+		al.rememberAlwaysAllow(toolName, rawInput)
+		return permission.Allow
+	default:
+		return permission.Deny
+	}
+}
+
+// toolPermissionRequest is what the client shows for a gated tool call: the
+// call's id, a human title, its kind and its arguments.
+func toolPermissionRequest(ctx context.Context, al *AgentLoop, toolName string, rawInput json.RawMessage) RequestPermissionRequest {
+	return RequestPermissionRequest{
+		ToolCall: &ToolCallUpdate{
+			ToolCallID: al.permissionCallID(ctx, toolName),
+			Title:      toolCallTitle(toolName, rawInput),
+			Name:       toolName,
+			Kind:       ToolKind(toolKind(toolName)),
+			Status:     ToolCallStatusPending,
+			RawInput:   rawInput,
+			Locations:  toolCallLocations(toolName, rawInput),
+		},
+		Options: toolPermissionOptions(toolName),
+	}
+}
+
+// toolPermissionOptions offers what the interactive app offers: allow, always
+// allow, reject. switch_mode gets no "always": escalating to bypass asks every
+// time by design, so the choice would promise something that cannot happen.
+func toolPermissionOptions(toolName string) []PermissionOption {
+	if toolName == "switch_mode" {
+		return []PermissionOption{
+			{OptionID: permissionOptionAllow, Name: "Allow", Kind: PermissionOptionAllowOnce},
+			{OptionID: permissionOptionReject, Name: "Reject", Kind: PermissionOptionRejectOnce},
+		}
+	}
+	return []PermissionOption{
+		{OptionID: permissionOptionAllow, Name: "Allow", Kind: PermissionOptionAllowOnce},
+		{OptionID: permissionOptionAllowAlways, Name: "Always allow", Kind: PermissionOptionAllowAlways},
+		{OptionID: permissionOptionReject, Name: "Reject", Kind: PermissionOptionRejectOnce},
+	}
+}
+
+// writePreviewMaxBytes caps the diff a write confirmation carries, so that a
+// huge file does not turn the request into megabytes on the wire.
+const writePreviewMaxBytes = 64 * 1024
+
+// writePermissionRequest is the confirmation of one file write. Like the
+// interactive app's diff confirmation it offers allow and reject only.
+func writePermissionRequest(ctx context.Context, al *AgentLoop, filePath, diffText string) RequestPermissionRequest {
+	if len(diffText) > writePreviewMaxBytes {
+		diffText = strings.ToValidUTF8(diffText[:writePreviewMaxBytes], "") + "\n... (diff truncated)"
+	}
+	rawInput, _ := json.Marshal(map[string]string{"file_path": filePath, "diff": diffText})
+	return RequestPermissionRequest{
+		ToolCall: &ToolCallUpdate{
+			ToolCallID: al.permissionCallID(ctx, "write_file"),
+			Title:      fmt.Sprintf("Write file: %s", filePath),
+			Kind:       ToolKindEdit,
+			Status:     ToolCallStatusPending,
+			RawInput:   rawInput,
+			Locations:  []ToolCallLocation{{Path: filePath}},
+		},
+		Options: []PermissionOption{
+			{OptionID: permissionOptionAllow, Name: "Allow", Kind: PermissionOptionAllowOnce},
+			{OptionID: permissionOptionReject, Name: "Reject", Kind: PermissionOptionRejectOnce},
+		},
+	}
+}
+
+// permissionCallID is the id of the tool call the request is about, taken from
+// ctx; a request raised outside any call gets an id of its own, because the
+// schema requires one.
+func (al *AgentLoop) permissionCallID(ctx context.Context, toolName string) string {
+	if id := agent.ToolCallIDFromContext(ctx); id != "" {
+		return id
+	}
+	return fmt.Sprintf("%s-%d", toolName, al.permSeq.Add(1))
+}
+
+// rememberAlwaysAllow applies an "always allow" answer the way the interactive
+// app does: a call that carries a command is remembered as a command-prefix
+// rule, any other call as a tool override. Either way the rules file is
+// rewritten, so every ggcode front-end shares the decision.
+func (al *AgentLoop) rememberAlwaysAllow(toolName string, rawInput json.RawMessage) {
+	if cmd := permission.ExtractCommandFromInput(string(rawInput)); cmd != "" {
+		if pattern := permission.CommandPrefixToPattern(cmd); pattern != "" {
+			al.policy.AllowCommandPattern(pattern)
+			al.persistPermissionRules()
+			debug.Log("acp", "always allow: command pattern %q", pattern)
+			return
+		}
+	}
+	al.policy.SetOverride(toolName, permission.Allow)
+	al.persistPermissionRules()
+	debug.Log("acp", "always allow: tool %s", toolName)
+}
+
+func (al *AgentLoop) persistPermissionRules() {
+	configDir := config.ConfigDir()
+	if err := permission.SaveRules(permission.RulesFilePath(configDir), permission.SnapshotRules(al.policy, configDir)); err != nil {
+		debug.Log("acp", "failed to persist permission rules: %v", err)
+	}
 }
 
 type acpAskUserSessionKey struct{}
@@ -600,18 +827,13 @@ func (al *AgentLoop) setupAskUserHandler() {
 			}
 			options := askUserOptionsFor(question)
 
-			result, err := al.sendAskUserPermission(ctx, title, options)
+			answer, err := al.sendAskUserPermission(ctx, title, options)
 			if err != nil {
 				return tool.AskUserResponse{}, fmt.Errorf("ask_user permission request for question %q: %w", question.ID, err)
 			}
 
-			var response RequestPermissionResponse
-			if err := json.Unmarshal(result, &response); err != nil {
-				return tool.AskUserResponse{}, fmt.Errorf("ask_user parse response for question %q: %w", question.ID, err)
-			}
-
-			selectedID, ok := requestPermissionSelectedID(response)
-			if !ok {
+			selectedID := answer.optionID
+			if selectedID == "" {
 				return tool.AskUserResponse{}, fmt.Errorf(
 					"ask_user: the user dismissed the question in the IDE. " +
 						"Please ask the user directly in your response text instead.",
@@ -654,20 +876,17 @@ func (al *AgentLoop) setupAskUserHandler() {
 	debug.Log("acp", "ask_user handler registered for session %s", al.session.ID)
 }
 
-func (al *AgentLoop) sendAskUserPermission(ctx context.Context, title string, options []PermissionOption) (json.RawMessage, error) {
-	return al.transport.SendRequest(
-		ctx,
-		"session/request_permission",
-		RequestPermissionRequest{
-			SessionID: al.session.ID,
-			ToolCall: &ToolCallUpdate{
-				Title: title,
-				Kind:  ToolKindExecute,
-			},
-			Options: options,
+func (al *AgentLoop) sendAskUserPermission(ctx context.Context, title string, options []PermissionOption) (permissionAnswer, error) {
+	return al.RequestPermission(ctx, RequestPermissionRequest{
+		ToolCall: &ToolCallUpdate{
+			ToolCallID: al.permissionCallID(ctx, "ask_user"),
+			Title:      title,
+			Name:       "ask_user",
+			Kind:       ToolKindExecute,
+			Status:     ToolCallStatusPending,
 		},
-		5*time.Minute,
-	)
+		Options: options,
+	})
 }
 
 func askUserOptionsFor(question tool.AskUserQuestion) []PermissionOption {

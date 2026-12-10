@@ -33,6 +33,16 @@ type Transport struct {
 	pendingMu sync.Mutex
 }
 
+// Incoming is one message read from the transport's input: a request, a
+// response to one of ours, a line that is not JSON-RPC (ParseErr), or the end
+// of the input (Err).
+type Incoming struct {
+	Request  *JSONRPCRequest
+	Response *JSONRPCResponse
+	ParseErr error
+	Err      error
+}
+
 type outboundMsg struct {
 	data []byte
 	ack  chan error
@@ -52,6 +62,37 @@ func NewTransport(r io.Reader, w io.Writer) *Transport {
 	}
 	t.startWriter()
 	return t
+}
+
+// Messages reads the input in its own goroutine and hands back what arrives.
+// A read that waits on stdin cannot be interrupted, not even by closing it,
+// so a caller whose context ended stops reading and returns; the goroutine
+// ends with the process. Err is delivered once, when the input is over.
+func (t *Transport) Messages() <-chan Incoming {
+	ch := make(chan Incoming, 1)
+	safego.Go("acp.transport.read", func() {
+		for {
+			if !t.Scanner.Scan() {
+				err := io.EOF
+				if scanErr := t.Scanner.Err(); scanErr != nil {
+					err = fmt.Errorf("reading message: %w", scanErr)
+				}
+				ch <- Incoming{Err: err}
+				return
+			}
+			req, resp, err := parseAnyMessage(t.Scanner.Bytes())
+			if err != nil {
+				// A line that is not JSON-RPC does not end the connection.
+				ch <- Incoming{ParseErr: err}
+				continue
+			}
+			if req == nil && resp == nil {
+				continue
+			}
+			ch <- Incoming{Request: req, Response: resp}
+		}
+	})
+	return ch
 }
 
 func (t *Transport) WriteRaw(data []byte) error {
@@ -112,7 +153,12 @@ func (t *Transport) ReadAnyMessage() (*JSONRPCRequest, *JSONRPCResponse, error) 
 		}
 		return nil, nil, io.EOF
 	}
-	line := t.Scanner.Bytes()
+	return parseAnyMessage(t.Scanner.Bytes())
+}
+
+// parseAnyMessage decodes one line of input into a request or a response. An
+// empty line decodes to nothing.
+func parseAnyMessage(line []byte) (*JSONRPCRequest, *JSONRPCResponse, error) {
 	if len(line) == 0 {
 		return nil, nil, nil
 	}
@@ -262,12 +308,18 @@ func (t *Transport) WriteResponse(id RequestID, result interface{}) error {
 }
 
 func (t *Transport) WriteError(id RequestID, code int, msg string) error {
+	return t.WriteErrorData(id, code, msg, nil)
+}
+
+// WriteErrorData is WriteError with the error object's optional `data`.
+func (t *Transport) WriteErrorData(id RequestID, code int, msg string, data interface{}) error {
 	resp := JSONRPCResponse{
 		JSONRPC: "2.0",
 		ID:      id,
 		Error: &JSONRPCError{
 			Code:    code,
 			Message: msg,
+			Data:    data,
 		},
 	}
 	return t.writeJSON(resp)
