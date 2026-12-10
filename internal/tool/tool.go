@@ -73,7 +73,10 @@ type SandboxSafe interface {
 }
 
 type Registry struct {
-	tools        map[string]Tool
+	tools map[string]Tool
+	// parent is the registry a scope falls back to for the names it does not
+	// hold itself (see NewScope); nil for a top-level registry.
+	parent       *Registry
 	codeIndex    *CodeIndexManager
 	jobManager   *CommandJobManager
 	descAugment  func(toolName string) string
@@ -86,23 +89,46 @@ func NewRegistry() *Registry {
 	return &Registry{tools: make(map[string]Tool)}
 }
 
+// NewScope returns a registry scoped to r. A name is looked up in the scope
+// first and in r otherwise: a tool registered in the scope replaces r's tool
+// of that name for users of the scope, while everything else r holds stays
+// visible - including tools registered in r after the scope was made, and a
+// tool of r that the scope removed again. A scope is how one session gets
+// tools of its own on top of the process-wide set (its MCP servers, tools
+// bound to its agent) without other sessions seeing them.
+func (r *Registry) NewScope() *Registry {
+	return &Registry{tools: make(map[string]Tool), parent: r}
+}
+
 func (r *Registry) CodeIndex() *CodeIndexManager {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.codeIndex
+	c, parent := r.codeIndex, r.parent
+	r.mu.RUnlock()
+	if c == nil && parent != nil {
+		return parent.CodeIndex()
+	}
+	return c
 }
 
 func (r *Registry) JobManager() *CommandJobManager {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.jobManager
+	j, parent := r.jobManager, r.parent
+	r.mu.RUnlock()
+	if j == nil && parent != nil {
+		return parent.JobManager()
+	}
+	return j
 }
 
 // SessionIndex returns the session-recall index manager (nil until set).
 func (r *Registry) SessionIndex() *sessionidx.Manager {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.sessionIndex
+	m, parent := r.sessionIndex, r.parent
+	r.mu.RUnlock()
+	if m == nil && parent != nil {
+		return parent.SessionIndex()
+	}
+	return m
 }
 
 // SetSessionIndex attaches the session-recall index manager.
@@ -115,8 +141,12 @@ func (r *Registry) SetSessionIndex(m *sessionidx.Manager) {
 // Checkpoints returns the checkpoint provenance manager (nil until set).
 func (r *Registry) Checkpoints() *checkpoint.Manager {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.checkpoints
+	m, parent := r.checkpoints, r.parent
+	r.mu.RUnlock()
+	if m == nil && parent != nil {
+		return parent.Checkpoints()
+	}
+	return m
 }
 
 // SetCheckpoints attaches the checkpoint provenance manager so provenance
@@ -127,6 +157,9 @@ func (r *Registry) SetCheckpoints(m *checkpoint.Manager) {
 	r.mu.Unlock()
 }
 
+// Register adds t under its name. The name must be free in this registry: in
+// a scope that means it may replace the parent's tool of the same name, which
+// the scope's users then see instead of the original.
 func (r *Registry) Register(t Tool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -137,13 +170,22 @@ func (r *Registry) Register(t Tool) error {
 	return nil
 }
 
+// Get returns the tool of that name: the one registered here, else the one
+// this registry's parent holds (see NewScope).
 func (r *Registry) Get(name string) (Tool, bool) {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	t, ok := r.tools[name]
-	return t, ok
+	parent := r.parent
+	r.mu.RUnlock()
+	if ok || parent == nil {
+		return t, ok
+	}
+	return parent.Get(name)
 }
 
+// Unregister removes the tool of that name from this registry and reports
+// whether it held one. In a scope it is the scope's own tool that goes; the
+// parent's tool of that name, if any, is visible again afterwards.
 func (r *Registry) Unregister(name string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -154,12 +196,26 @@ func (r *Registry) Unregister(name string) bool {
 	return true
 }
 
+// List is every tool visible here, sorted by name: the registry's own tools
+// followed by those it inherits from its parent that it does not override.
 func (r *Registry) List() []Tool {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	out := make([]Tool, 0, len(r.tools))
 	for _, t := range r.tools {
 		out = append(out, t)
+	}
+	parent := r.parent
+	r.mu.RUnlock()
+	if parent != nil {
+		own := make(map[string]struct{}, len(out))
+		for _, t := range out {
+			own[t.Name()] = struct{}{}
+		}
+		for _, t := range parent.List() {
+			if _, overridden := own[t.Name()]; !overridden {
+				out = append(out, t)
+			}
+		}
 	}
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Name() < out[j].Name() })
@@ -191,10 +247,20 @@ func (r *Registry) SetDescriptionAugmenter(fn func(toolName string) string) {
 	r.mu.Unlock()
 }
 
-func (r *Registry) ToDefinitions() []provider.ToolDefinition {
+// descriptionAugmenter is the description augmenter in effect here: the
+// registry's own, else the one inherited from its parent.
+func (r *Registry) descriptionAugmenter() func(toolName string) string {
 	r.mu.RLock()
-	augment := r.descAugment
+	augment, parent := r.descAugment, r.parent
 	r.mu.RUnlock()
+	if augment == nil && parent != nil {
+		return parent.descriptionAugmenter()
+	}
+	return augment
+}
+
+func (r *Registry) ToDefinitions() []provider.ToolDefinition {
+	augment := r.descriptionAugmenter()
 	tools := r.List()
 	defs := make([]provider.ToolDefinition, 0, len(tools))
 	for _, t := range tools {
@@ -243,16 +309,21 @@ type Cloner interface {
 	Clone() Tool
 }
 
+// Clone is a standalone copy of everything visible in this registry at call
+// time: own tools and inherited ones alike. Tools that implement Cloner are
+// cloned, the rest are shared. The copy has no parent, so later changes to
+// this registry do not reach it.
 func (r *Registry) Clone() *Registry {
+	tools := r.List()
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	newReg := &Registry{tools: make(map[string]Tool, len(r.tools)), codeIndex: r.codeIndex, descAugment: r.descAugment}
-	for name, t := range r.tools {
+	codeIndex, descAugment := r.codeIndex, r.descAugment
+	r.mu.RUnlock()
+	newReg := &Registry{tools: make(map[string]Tool, len(tools)), codeIndex: codeIndex, descAugment: descAugment}
+	for _, t := range tools {
 		if c, ok := t.(Cloner); ok {
-			newReg.tools[name] = c.Clone()
+			newReg.tools[t.Name()] = c.Clone()
 		} else {
-
-			newReg.tools[name] = t
+			newReg.tools[t.Name()] = t
 		}
 	}
 	return newReg

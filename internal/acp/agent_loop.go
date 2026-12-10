@@ -43,6 +43,15 @@ type AgentLoop struct {
 	// client. It is set once at construction and never written afterwards.
 	onModeChanged func(mode string)
 
+	// onTitleChanged is called when the session got or refined its title.
+	onTitleChanged func(title string)
+
+	// ownsTurnTools is set when the loop registered the tools bound to its
+	// agent (compact_context, recall_compacted) in the session's scope; askUser
+	// is the dispatcher it handed its ask_user handler to. Dispose undoes both.
+	ownsTurnTools bool
+	askUser       *acpAskUserSession
+
 	// permSeq numbers permission requests that name no tool call.
 	permSeq atomic.Uint64
 
@@ -69,24 +78,22 @@ func NewAgentLoop(
 	clientCaps ClientCapabilities,
 	prov provider.Provider,
 ) *AgentLoop {
-	systemPrompt := config.BuildSystemPrompt(cfg.ExtraPrompt, session.CWD, "", nil, "", nil, nil)
-	// max_iterations 0 means unlimited, same as the main loop: no forced cap.
-	a := agent.NewAgent(prov, registry, systemPrompt, cfg.MaxIterations)
-	a.SetWorkingDir(session.CWD)
-
-	resolved, resolveErr := cfg.ResolveActiveEndpoint()
-	if resolveErr != nil {
-		debug.Log("acp", "warning: could not resolve endpoint: %v", resolveErr)
+	// A session with a runtime runs on the provider its model selection
+	// resolved to, fallback chain included; the caller's provider is what a
+	// session without one uses.
+	var resolved *config.ResolvedEndpoint
+	if rt := session.Runtime(); rt != nil {
+		if p, r := rt.Provider(); p != nil {
+			prov, resolved = p, r
+		}
 	}
-	if resolveErr == nil {
-		agentruntime.ApplyResolvedLimitsToAgent(a, resolved)
-		agentruntime.StartAsyncRelayModelLimitRefresh(cfg, resolved, a, nil)
-		a.SetSupportsVision(resolved.SupportsVision)
+	if resolved == nil {
+		if r, err := cfg.ResolveActiveEndpoint(); err == nil {
+			resolved = r
+		} else {
+			debug.Log("acp", "warning: could not resolve endpoint: %v", err)
+		}
 	}
-
-	a.SetHookConfig(cfg.Hooks)
-
-	a.SetCheckpointManager(checkpoint.NewPersistentManager(50, session.CWD))
 
 	al := &AgentLoop{
 		cfg:        cfg,
@@ -94,7 +101,6 @@ func NewAgentLoop(
 		transport:  transport,
 		session:    session,
 		clientCaps: clientCaps,
-		agent:      a,
 	}
 
 	// One policy object serves the whole session. It comes from the
@@ -110,7 +116,42 @@ func NewAgentLoop(
 	}
 	al.mode = permission.ParsePermissionMode(mode).String()
 	al.policy.SetMode(permission.ParsePermissionMode(al.mode))
+
+	// The agent is assembled the way the interactive app assembles its own, so
+	// the model is configured, limited and verified identically.
+	// max_iterations 0 means unlimited, same as the main loop: no forced cap.
+	a := agent.NewAgent(prov, registry, al.systemPrompt(), cfg.MaxIterations)
+	a.SetWorkingDir(session.CWD)
+	a.SetSessionID("acp-" + session.ID)
 	a.SetPermissionPolicy(al.policy)
+	if resolved != nil {
+		agentruntime.ApplyProviderToAgent(a, prov, resolved)
+		agentruntime.StartAsyncRelayModelLimitRefresh(cfg, resolved, a, nil)
+	}
+	if effort := session.ReasoningEffort(); effort != nil {
+		a.SetReasoningEffort(*effort)
+	}
+	agentruntime.ApplyVerifyConfigToAgent(a, cfg)
+	if resolved != nil {
+		a.SetAuxModel(resolved, cfg.AuxModel)
+	}
+
+	a.SetHookConfig(cfg.Hooks)
+
+	a.SetCheckpointManager(checkpoint.NewPersistentManager(50, session.CWD))
+	al.agent = a
+
+	// The session's runtime adds what a turn carries beyond the head: the live
+	// repository state, and the tools bound to this turn's agent.
+	if session.Runtime() != nil {
+		a.AddTurnContextSection(agentruntime.RepoStateTailName, agentruntime.RepoStateTurnSection(session.CWD))
+		agentruntime.RegisterCompactContextTool(al.registry, a)
+		agentruntime.RegisterRecallCompactedTool(al.registry, a)
+		al.ownsTurnTools = true
+		// The prompt names the session's tools, the two this turn just added
+		// included.
+		a.UpdateSystemPrompt(al.systemPrompt())
+	}
 
 	a.SetApprovalHandler(func(ctx context.Context, toolName string, input string) permission.Decision {
 		currentPolicy := al.agent.PermissionPolicy()
@@ -143,7 +184,7 @@ func NewAgentLoop(
 	})
 
 	a.SetUsageHandler(func(usage provider.TokenUsage) {
-		debug.Log("acp", "token usage: input=%d output=%d total=%d", usage.InputTokens, usage.OutputTokens, usage.InputTokens+usage.OutputTokens)
+		al.recordUsage(usage)
 	})
 
 	a.SetCheckpointHandler(func(summaryMsgID, lastMsgID string, tokenCount int) {
@@ -163,6 +204,95 @@ func NewAgentLoop(
 
 	return al
 }
+
+// systemPrompt is the prompt a turn starts with. A session with a runtime
+// gets the interactive app's own head - its tools, skills, mode guidance,
+// project sections and memory pointer; without one the plain default.
+func (al *AgentLoop) systemPrompt() string {
+	rt := al.session.Runtime()
+	if rt == nil {
+		return config.BuildSystemPrompt(al.cfg.ExtraPrompt, al.session.CWD, "", nil, "", nil, nil)
+	}
+	mode := permission.ParsePermissionMode(al.mode)
+	prompt, _ := agentruntime.BuildInteractiveSystemPromptWithPromptRefs(
+		al.cfg, al.session.CWD, mode, al.registry, rt.commands, rt.globalMemory, rt.projectMemory,
+		agentruntime.GitStatusSummary(al.session.CWD), "")
+	return prompt
+}
+
+// Dispose releases what the loop registered for its turn: the tools bound to
+// its agent and its share of the ask_user dispatcher. The handler calls it
+// when the turn is over and the loop is dropped.
+func (al *AgentLoop) Dispose() {
+	if al.ownsTurnTools {
+		al.registry.Unregister((&tool.CompactContextTool{}).Name())
+		al.registry.Unregister((&tool.RecallCompactedTool{}).Name())
+		al.ownsTurnTools = false
+	}
+	if al.askUser != nil {
+		al.askUser.removeHandler(al.session.ID)
+		al.askUser = nil
+	}
+}
+
+// ApplyProvider makes the session continue on another model: the turn in
+// flight from its next model call, later turns from their start, as in the
+// interactive app when the user switches the model mid-run.
+func (al *AgentLoop) ApplyProvider(prov provider.Provider, resolved *config.ResolvedEndpoint) {
+	if al.agent == nil || prov == nil || resolved == nil {
+		return
+	}
+	agentruntime.ApplyProviderToAgent(al.agent, prov, resolved)
+	agentruntime.StartAsyncRelayModelLimitRefresh(al.cfg, resolved, al.agent, nil)
+}
+
+// ApplyReasoningEffort sets the thought level for the turn in flight.
+func (al *AgentLoop) ApplyReasoningEffort(effort string) {
+	if al.agent != nil {
+		al.agent.SetReasoningEffort(effort)
+	}
+}
+
+// recordUsage books one model response onto the session and tells the client
+// what the context holds now and what the session has cost so far.
+func (al *AgentLoop) recordUsage(usage provider.TokenUsage) {
+	vendor, endpoint, model := "", "", ""
+	if rt := al.session.Runtime(); rt != nil {
+		if _, resolved := rt.Provider(); resolved != nil {
+			vendor, endpoint, model = resolved.VendorID, resolved.EndpointID, resolved.Model
+		}
+	}
+	if vendor == "" {
+		vendor, endpoint, model = al.cfg.Vendor, al.cfg.Endpoint, al.cfg.Model
+	}
+	al.session.AddUsage(vendor, endpoint, model, usage)
+	debug.Log("acp", "token usage: input=%d output=%d total=%d", usage.InputTokens, usage.OutputTokens, usage.InputTokens+usage.OutputTokens)
+	al.emitUsage()
+}
+
+// emitUsage sends the usage_update for the context as it stands.
+func (al *AgentLoop) emitUsage() {
+	cm := al.agent.ContextManager()
+	if cm == nil {
+		return
+	}
+	used, size := cm.TokenCount(), cm.ContextWindow()
+	if size > 0 {
+		al.session.SetContextUsage(used, size)
+	}
+	update := usageUpdate(used, size, al.session.UsageSnapshot())
+	if update == nil {
+		return
+	}
+	if err := al.transport.WriteNotification("session/update", SessionUpdateParams{
+		SessionID: al.session.ID,
+		Update:    *update,
+	}); err != nil {
+		debug.Log("acp", "usage_update for session %s failed: %v", al.session.ID, err)
+	}
+}
+
+func uint64Ptr(n uint64) *uint64 { return &n }
 
 // sessionPermissionPolicy is the permission policy of one ACP session: the
 // application's interactive policy for the session's directory.
@@ -307,8 +437,15 @@ func (al *AgentLoop) ExecutePrompt(ctx context.Context, prompt []ContentBlock) e
 	al.turnTruncated.Store(false)
 	al.turnPolicyBlocked.Store(false)
 
+	// The first user message titles the session, as it does in the app; the
+	// client hears of the title at once rather than at the end of the turn.
+	if title, isNew := al.session.EnsureTitle(); isNew && al.onTitleChanged != nil {
+		al.onTitleChanged(title)
+	}
+
 	var assistantText string
 	var toolCalls []ContentBlock
+	toolCallCount := 0
 
 	onEvent := func(event provider.StreamEvent) {
 		if err := al.handleStreamEvent(event); err != nil {
@@ -327,6 +464,7 @@ func (al *AgentLoop) ExecutePrompt(ctx context.Context, prompt []ContentBlock) e
 				ToolID:   event.Tool.ID,
 				Input:    event.Tool.Arguments,
 			})
+			toolCallCount++
 		case provider.StreamEventToolResult:
 			toolCalls = append(toolCalls, ContentBlock{
 				Type:     "tool_result",
@@ -365,6 +503,15 @@ func (al *AgentLoop) ExecutePrompt(ctx context.Context, prompt []ContentBlock) e
 	if len(toolResultBlocks) > 0 {
 		al.session.AddMessage("user", toolResultBlocks)
 	}
+
+	// A run that was only tool calls has no text for a better title: the
+	// title names the amount of work instead, as the app's does.
+	if al.session.RefineTitle(toolCallCount) && al.onTitleChanged != nil {
+		al.onTitleChanged(al.session.Title())
+	}
+
+	// The context as the turn left it (a compaction may have shrunk it).
+	al.emitUsage()
 
 	if err := al.session.Save(al.session.SaveDir()); err != nil {
 		debug.Log("acp", "session save error: %v", err)
@@ -689,6 +836,14 @@ func (s *acpAskUserSession) setHandler(sessionID string, h tool.AskUserHandler) 
 	s.handlers[sessionID] = h
 }
 
+// removeHandler drops the handler of a session that is over: a call that
+// names it afterwards must not reach a loop that no longer exists.
+func (s *acpAskUserSession) removeHandler(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.handlers, sessionID)
+}
+
 func (s *acpAskUserSession) handlerFor(ctx context.Context) (tool.AskUserHandler, bool) {
 	sessionID, _ := ctx.Value(acpAskUserSessionKey{}).(string)
 	if sessionID == "" {
@@ -751,6 +906,10 @@ func (s *acpAskUserSession) Execute(ctx context.Context, input json.RawMessage) 
 	return tool.Result{Content: string(data)}, nil
 }
 
+// ensureAskUserDispatcher installs the session-keyed ask_user dispatcher in
+// registry, over the plain tool it finds there. In a session's scope the
+// dispatcher is the session's own; in a shared registry it is the one all
+// its sessions go through.
 func ensureAskUserDispatcher(registry *tool.Registry, base *tool.AskUserTool) *acpAskUserSession {
 	acpAskUserMu.Lock()
 	defer acpAskUserMu.Unlock()
@@ -760,11 +919,11 @@ func ensureAskUserDispatcher(registry *tool.Registry, base *tool.AskUserTool) *a
 		return disp
 	}
 	disp := newACPAskUserSession(base)
-	if !registry.Unregister("ask_user") {
-		return nil
-	}
+	// No-op for a scope: the tool it replaces lives in the parent, and
+	// registering over it is what a scope is for.
+	registry.Unregister("ask_user")
 	if err := registry.Register(disp); err != nil {
-		_ = registry.Register(base)
+		debug.Log("acp", "ask_user dispatcher registration failed: %v", err)
 		return nil
 	}
 	return disp
@@ -877,6 +1036,7 @@ func (al *AgentLoop) setupAskUserHandler() {
 		debug.Log("acp", "ask_user dispatcher installation failed for session %s", al.session.ID)
 		return
 	}
+	al.askUser = disp
 	disp.setHandler(al.session.ID, handler)
 	base.SetHandler(handler)
 	debug.Log("acp", "ask_user handler registered for session %s", al.session.ID)

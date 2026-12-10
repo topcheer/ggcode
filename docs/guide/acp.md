@@ -101,6 +101,20 @@ When you open a chat panel in your IDE, the IDE starts a `ggcode acp` process an
 
 Opening a saved session (`session/load`) replays its history first: every message and tool call comes back as the same `session/update` notifications, and only then is `session/load` answered with the session's modes and config options.
 
+Once the response to `session/new`, `session/load` or `session/resume` is out, two more notifications follow: an `available_commands_update` with the slash commands the session offers (when it has any) and a `usage_update` with the context the session starts with.
+
+### What a Session Runs On
+
+An ACP session runs on the same runtime as the interactive app, not on a reduced one:
+
+- **System prompt**: the application's own prompt. It names the session's tools, carries the skills section, the reply-language and output-style settings, the mode guidance, the project sections (overview, commands, toolchain, symbols, dependencies) and the memory pointer; the live repository state (branch, HEAD, uncommitted files) rides each turn.
+- **Tools**: the built-in tools plus memory (`save_memory`, `delete_memory`, `list_memory`, `memory_recall`), recall (`recall_experience`, `recall_toolflow`, `recall_compacted`), `symbols`, `config`, compaction (`compact_context`), skills (`skill`, `create_skill`) and the sub-agent family (`spawn_agent`, `wait_agent`, `list_agents`, `cancel_agent`, `llm_call`, `best_of_n`, `workflow_run`, the named-agent tools).
+- **Skills**: the skill directories the TUI reads - bundled, `~/.ggcode/skills`, `~/.ggcode/commands`, the project's `.ggcode/skills` and `.ggcode/commands`, plugins - for the session's own directory.
+- **MCP servers and plugins**: the `mcp_servers` of `ggcode.yaml` (after the project gate), in-process and gRPC plugins, and the MCP meta tools (`list_mcp_capabilities`, `get_mcp_prompt`, `read_mcp_resource`). The servers a client passes to `session/new` or `session/load` belong to that session alone.
+- **Model setup**: the configured fallback chain, the endpoint's limits, the auxiliary model, reasoning level and verification settings.
+
+Each session holds its own tool scope. What it adds - its MCP servers, the tools bound to the turn's agent, its `ask_user` dispatcher - is invisible to the other sessions of the process, and a session that lives in another directory than the process gets that directory's skills and project memory.
+
 ### Tool Call Display
 
 Tool calls appear in the IDE with human-readable titles, the same format as the TUI:
@@ -139,7 +153,19 @@ The picker (`modes.availableModes` and the `mode` config option) is the applicat
 
 A session's permissions are the application's interactive ones: `tool_permissions`, `allowed_dirs` and `~/.ggcode/permission_rules.json` apply exactly as in the TUI, and an **Always allow** answer in the IDE is written to that same file, so every ggcode front-end shares it.
 
-Switching sends a `current_mode_update` notification, whichever side changed the mode: the client through `session/set_mode` or `session/set_config_option`, or the model through its `switch_mode` tool.
+Switching sends a `current_mode_update` notification, whichever side changed the mode: the client through `session/set_mode` or `session/set_config_option`, or the model through its `switch_mode` tool. A `config_option_update` with the complete configuration state follows, so that a client reading `configOptions` sees the new value too.
+
+### Configuration Options
+
+`session/new`, `session/load` and `session/resume` answer with the session's configuration state, and `session/set_config_option` changes it:
+
+| Option | Category | Values |
+|--------|----------|--------|
+| `mode` | `mode` | The modes above |
+| `model` | `model` | Every model the configuration can run, the session's endpoint first. A value is `vendor/endpoint/model`; a model name alone is accepted when exactly one endpoint has it |
+| `thought_level` | `thought_level` | `auto`, `low`, `medium`, `high` - offered where the model takes a reasoning level (the TUI's `/effort`) |
+
+The model choice belongs to the session. It applies to the turn in flight from its next model call, to every later turn, and it is stored with the session; `ggcode.yaml` is not rewritten, so other sessions and the TUI keep their model. An endpoint that cannot run (no credentials) is not listed, and a value that is not one of the listed choices, or a model that cannot run, is `-32602`.
 
 ### Errors
 
@@ -171,17 +197,32 @@ ggcode implements ACP protocol version 1 with the following capabilities:
 | `session/close` | ✅ Supported (idempotent) |
 | `session/list` | ✅ Supported (with titles) |
 | `session/set_mode` | ✅ Supported (`modeId`) |
-| `session/set_config_option` | ✅ Supported (`mode` selector) |
-| `session/update` notifications | ✅ `agent_message_chunk`, `agent_thought_chunk`, `user_message_chunk`, `tool_call`, `tool_call_update`, `current_mode_update`, `session_info_update` |
+| `session/set_config_option` | ✅ Supported: `mode`, `model` and `thought_level` selectors |
+| `session/set_title` | ✅ Supported (`sessionCapabilities.title`); also renames a session that is not active |
+| `session/update` notifications | ✅ `agent_message_chunk`, `agent_thought_chunk`, `user_message_chunk`, `tool_call`, `tool_call_update`, `current_mode_update`, `config_option_update`, `session_info_update`, `available_commands_update`, `usage_update` |
 | `session/request_permission` | ✅ Names the tool call (`toolCallId`, arguments, locations); allow / always allow / reject |
-| MCP servers | ✅ Dynamic connection |
+| MCP servers | ✅ The configuration's servers and the servers a session is given |
 | Tool calls | ✅ Full tool system with formatted display |
 | ask_user | ✅ Routed through IDE permission dialog |
 | Image support | ✅ Advertised when the configured model takes images |
+| Usage and cost | ✅ `usage_update` with the context in use, its window and the cumulative cost |
+| Slash commands | ✅ `available_commands_update`; a command sent as `/name args` runs as its template |
 
 The wire follows the ACP v1 schema: `modes.currentModeId` / `modes.availableModes`, select options as `{value, name}`, images as `{type, mimeType, data}`. The pre-conformance keys (`modes` / `current`, option `id`, `imageMime` / `imageData`, `authMethodId`, set_mode's `mode`) are no longer sent and are still accepted on input.
 
-The first user message titles the session; the title is announced once as a `session_info_update` and returned by `session/list`.
+### Session Titles
+
+The first user message titles the session the way the TUI titles it (markup, links and code are stripped, the first sentence is kept); the title is announced at once as a `session_info_update` and returned by `session/list`. A message that says nothing about the task (`hi`, `test`) is titled from the first run instead (`Agent task (N tool calls)`).
+
+`session/set_title` lets the client name a session. The title is trimmed, collapsed and capped, the stored title is returned, and from then on the agent leaves it alone. The session need not be active: one found through `session/list` is renamed where it is stored. A title without text is `-32602`, an unknown session `-32002`. `session_info_update` carries an `updatedAt` timestamp next to the title.
+
+### Usage and Cost
+
+A `usage_update` reports the context a session has in use: `used` tokens of a window of `size`, plus the session's cumulative `cost` in USD when its models have metered rates (a subscription or coding plan has no per-token price, so no cost is sent). One goes out when a session is set up, after each model response and at the end of a turn. The figures are the session's - they carry over from turn to turn and are stored with the session, so a loaded session reports what its last turn left.
+
+### Slash Commands
+
+A session tells the client the commands the user may send it (`available_commands_update`): the user's own commands, by name without the slash, with a hint of what follows the name. A command the user picks arrives as the prompt `/name args` and runs as the command's template, as it does when typed into the TUI. A command file added or removed while the IDE is open shows up in the list without a restart.
 
 ## Authentication
 
@@ -267,7 +308,7 @@ ggcode acp --vendor anthropic --model claude-sonnet-4-20250514
 
 ### Per-Workspace MCP Servers
 
-Each `session/new` request can specify its own MCP servers:
+Each `session/new` request can specify its own MCP servers, next to the ones `ggcode.yaml` names:
 
 ```json
 {
@@ -291,6 +332,8 @@ Each `session/new` request can specify its own MCP servers:
 - Sessions are persisted per-workspace under `~/.ggcode/acp-sessions/<workspace-hash>/`
 - Session IDs are cryptographically random (128-bit) — no collision risk
 - Each process instance manages its own sessions independently
+- Each session has its own tool scope, skills, sub-agents, model and thought level; nothing one session registers is visible to another
+- The process stays out of the machine-wide session-index host election: one agent process serves one editor window and goes away with it
 
 ## What ACP Does NOT Include
 
@@ -303,6 +346,11 @@ ACP mode is a focused IDE integration. The following features from daemon/TUI mo
 | WebUI | ❌ | IDE provides the interface |
 | A2A (agent-to-agent) | ❌ | Single-agent per IDE window |
 | Daemon bridge | ❌ | Stateless process per IDE window |
+| Swarms and persistent teams (`team_*`, `teammate_*`, `swarm_task_*`) | ❌ | Their surfaces are TUI panels; the prompt does not advertise them here |
+| Plan mode (`enter_plan_mode` / `exit_plan_mode`) | ❌ | Plan mode is a TUI workflow; the modes above are the ones offered |
+| Cron jobs, file-watch triggers, intentions, the task board | ❌ | They need a session that outlives the IDE window |
+| The resident memory curator | ❌ | Only the TUI starts one; a memory an ACP session saves through `save_memory` is curated by the next TUI start |
+| `lanchat`, `delegate` to external CLI agents | ❌ | LAN and multi-agent setups of the TUI |
 
 If you need IM, WebUI, or A2A features, use `ggcode` (TUI) or `ggcode daemon` mode instead.
 
@@ -325,7 +373,7 @@ ACP uses stdout exclusively for JSON-RPC messages. If you see non-JSON output on
 
 ### Checking a build against the wire
 
-`scripts/acp_e2e/run.sh` builds the binary and drives the real `ggcode acp` process over stdio against a fake model. It checks the handshake, the mode state and switching, the error codes above, permission requests (including an **Always allow** landing in the rules file), session titles, `session/load`, and that SIGTERM ends the process. It needs Python 3 and nothing else; pass a binary path to check a build you already have.
+`scripts/acp_e2e/run.sh` builds the binary and drives the real `ggcode acp` process over stdio against a fake model. It checks the handshake, the mode state and switching, the error codes above, permission requests (including an **Always allow** landing in the rules file), session titles, `session/load`, and that SIGTERM ends the process; then, with a fake MCP server as well, that a session runs on the app's runtime: its prompt and tools, slash commands, usage updates, the model and thought-level selectors, `session/set_title`, a configured MCP server reaching the session, and two sessions keeping their own state. With `ACP_E2E_SDK_DIR` pointing at the official `@agentclientprotocol/sdk` package, the same checks run through that SDK, which validates every message with the schemas real clients use. It needs Python 3 (and Node for the SDK part); pass a binary path to check a build you already have.
 
 ### Tool calls not showing in IDE
 
