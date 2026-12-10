@@ -641,6 +641,37 @@ func TestReasoningIsStreamedAsThought(t *testing.T) {
 	}
 }
 
+func TestStoppingATurnLeavesNoErrorLineInTheReply(t *testing.T) {
+	// The user pressed Stop: the turn ends with stopReason "cancelled". The
+	// reply must not gain a "context canceled" line on top of that.
+	w := newConformanceWire(t, &conformanceScript{events: []provider.StreamEvent{
+		{Type: provider.StreamEventText, Text: "partial answer"},
+		{Type: provider.StreamEventError, Error: context.Canceled},
+	}})
+	resp, before := w.call("session/prompt", w.promptParams())
+	for _, msg := range before {
+		if msg["method"] == "session/update" && strings.Contains(fmt.Sprint(msg["params"]), "canceled") {
+			t.Errorf("a stopped turn must not put the cancellation into the reply: %v", msg["params"])
+		}
+	}
+	if _, hasErr := resp["error"]; !hasErr && issue6009StopReason(t, resp) != string(StopReasonCancelled) {
+		t.Errorf("a stopped turn ends as cancelled, got %v", resp)
+	}
+}
+
+func TestAFailedTurnStillSaysWhy(t *testing.T) {
+	// A real failure is different: the cause stays visible in the chat.
+	w := newConformanceWire(t, &conformanceScript{events: []provider.StreamEvent{
+		{Type: provider.StreamEventError, Error: errors.New("provider exploded")},
+	}})
+	_, before := w.call("session/prompt", w.promptParams())
+	chunk := issue6009Find(t, before, UpdateAgentMessageChunk)
+	content, _ := chunk["content"].(map[string]interface{})
+	if !strings.Contains(fmt.Sprint(content["text"]), "provider exploded") {
+		t.Errorf("a failed turn must show its cause, got %v", chunk)
+	}
+}
+
 func TestFirstUserMessageTitlesTheSession(t *testing.T) {
 	w := newConformanceWire(t, &conformanceScript{events: []provider.StreamEvent{{Type: provider.StreamEventText, Text: "ok"}, {Type: provider.StreamEventDone}}})
 	w.h.sessions[w.sessionID].AddMessage("user", []ContentBlock{{Type: "text", Text: "  Fix the   login bug\nplease"}})

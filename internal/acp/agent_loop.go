@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -424,6 +425,11 @@ func (al *AgentLoop) handleStreamEvent(event provider.StreamEvent) error {
 		return nil
 
 	case provider.StreamEventError:
+		// A turn that was stopped ends with stopReason "cancelled"; a
+		// "context canceled" line in the reply would only be noise on top.
+		if event.Error == nil || errors.Is(event.Error, context.Canceled) {
+			return nil
+		}
 		return al.transport.WriteNotification("session/update", SessionUpdateParams{
 			SessionID: al.session.ID,
 			Update: SessionUpdate{
