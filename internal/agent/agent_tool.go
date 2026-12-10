@@ -63,6 +63,11 @@ func (a *Agent) executeToolWithPermissionGate(ctx context.Context, tc provider.T
 		return tool.Result{Content: err.Error(), IsError: true}
 	}
 
+	// Name the call for everything run under this gate: the approval handler
+	// and the file-write confirmation both need the id of the call they are
+	// approving (see ToolCallIDFromContext).
+	ctx = withToolCallID(ctx, tc.ID)
+
 	a.mu.RLock()
 	policy := a.policy
 	onApproval := a.onApproval

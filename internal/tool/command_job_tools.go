@@ -56,7 +56,13 @@ func (t StartCommandTool) Parameters() json.RawMessage {
 }`)
 }
 
-func (t StartCommandTool) isBypassMode() bool {
+// isBypassMode reports whether the call runs under a cruise mode. A host that
+// serves several sessions through one Registry publishes the session's mode on
+// ctx; otherwise the policy the tool was built with decides.
+func (t StartCommandTool) isBypassMode(ctx context.Context) bool {
+	if m, ok := ContextMode(ctx); ok {
+		return m == permission.BypassMode || m == permission.AutopilotMode
+	}
 	if t.Policy == nil {
 		return false
 	}
@@ -89,7 +95,7 @@ func (t StartCommandTool) Execute(ctx context.Context, input json.RawMessage) (R
 		return Result{IsError: true, Content: content}, nil
 	}
 	if gateResult.NeedsConfirmation() {
-		if t.isBypassMode() {
+		if t.isBypassMode(ctx) {
 			debug.Log("command-gate", "ASK→ALLOW (bypass mode): %s", gateResult.Reason)
 
 		} else {

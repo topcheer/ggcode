@@ -774,15 +774,6 @@ func (c *Client) writeError(id interface{}, code int, message string) error {
 	return transport.WriteError(id, code, message)
 }
 
-func terminalStopReason(r StopReason) bool {
-	switch r {
-	case StopReasonEndTurn, StopReasonMaxTurns, StopReasonMaxTokens,
-		StopReasonCancelled, StopReasonError:
-		return true
-	}
-	return false
-}
-
 func (c *Client) handleSessionUpdate(req *JSONRPCRequest) {
 	var notif SessionNotification
 	if err := json.Unmarshal(req.Params, &notif); err != nil {
@@ -848,13 +839,6 @@ func (c *Client) handleSessionUpdate(req *JSONRPCRequest) {
 		}
 	}
 	onEvent := c.promptOnEvent
-	if terminalStopReason(notif.Update.StopReason) &&
-		c.activePromptID != "" && notif.SessionID == c.activePromptID && c.promptDone != nil {
-		select {
-		case c.promptDone <- PromptResponse{StopReason: notif.Update.StopReason}:
-		default:
-		}
-	}
 	c.promptMu.Unlock()
 	for _, event := range emitted {
 		if onEvent != nil {

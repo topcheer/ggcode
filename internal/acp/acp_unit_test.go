@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/tool"
 )
 
@@ -148,34 +149,54 @@ func TestWorkspaceSessionsDirWithCWD(t *testing.T) {
 	}
 }
 
-func TestGetDefaultSessionModeStateValues(t *testing.T) {
-	modes := getDefaultSessionModeState()
-	if modes.Current != "auto" {
-		t.Errorf("expected current 'auto', got %q", modes.Current)
+func TestAvailableSessionModesMatchApplication(t *testing.T) {
+	modes := availableSessionModes()
+	// The picker is the application's switchable list, in canonical ids: the
+	// legacy aliases are accepted on input but are not offered.
+	if len(modes) != len(permission.SwitchableModes()) {
+		t.Fatalf("expected %d modes, got %d", len(permission.SwitchableModes()), len(modes))
 	}
-	if len(modes.Modes) != 4 {
-		t.Fatalf("expected 4 modes, got %d", len(modes.Modes))
-	}
-	expected := []string{"supervised", "auto", "bypass", "autopilot"}
-	for i, m := range modes.Modes {
+	expected := []string{"supervised", "bypass"}
+	for i, m := range modes {
 		if m.ID != expected[i] {
 			t.Errorf("mode[%d].ID = %q, want %q", i, m.ID, expected[i])
+		}
+		if m.Name == "" || m.Description == "" {
+			t.Errorf("mode %q needs a name and a description, got %+v", m.ID, m)
 		}
 	}
 }
 
-func TestGetDefaultSessionModeStatePtrNotNil(t *testing.T) {
-	ptr := getDefaultSessionModeStatePtr()
-	if ptr == nil {
-		t.Fatal("expected non-nil pointer")
+func TestModeStateFollowsConfiguredDefault(t *testing.T) {
+	transport := NewTransport(strings.NewReader(""), io.Discard)
+	h := NewHandler(&config.Config{DefaultMode: "bypass"}, tool.NewRegistry(), transport, nil)
+	state := h.modeStateFor(NewSession("/tmp", nil))
+	if state == nil {
+		t.Fatal("expected a mode state")
 	}
-	if ptr.Current != "auto" {
-		t.Errorf("expected current 'auto', got %q", ptr.Current)
+	if state.CurrentModeID != "bypass" {
+		t.Errorf("expected current 'bypass' from the configured default, got %q", state.CurrentModeID)
+	}
+	if len(state.AvailableModes) != 2 {
+		t.Errorf("expected 2 available modes, got %d", len(state.AvailableModes))
+	}
+
+	// A mode chosen for the session wins over the configured default.
+	session := NewSession("/tmp", nil)
+	session.SetMode("supervised")
+	if got := h.sessionMode(session); got != "supervised" {
+		t.Errorf("expected the session's mode 'supervised', got %q", got)
+	}
+
+	// A legacy alias in the config normalizes.
+	alias := NewHandler(&config.Config{DefaultMode: "autopilot"}, tool.NewRegistry(), transport, nil)
+	if got := alias.defaultSessionMode(); got != "bypass" {
+		t.Errorf("expected default_mode autopilot to normalize to 'bypass', got %q", got)
 	}
 }
 
-func TestGetDefaultConfigOptionsValues(t *testing.T) {
-	opts := getDefaultConfigOptions()
+func TestConfigOptionsValues(t *testing.T) {
+	opts := (&Handler{}).configOptionsFor(NewSession("/tmp", nil))
 	if len(opts) == 0 {
 		t.Fatal("expected at least one config option")
 	}
@@ -186,11 +207,11 @@ func TestGetDefaultConfigOptionsValues(t *testing.T) {
 	if modeOpt.Type != "select" {
 		t.Errorf("expected type 'select', got %q", modeOpt.Type)
 	}
-	if modeOpt.CurrentValue != "auto" {
-		t.Errorf("expected currentValue 'auto', got %q", modeOpt.CurrentValue)
+	if modeOpt.CurrentValue != "supervised" {
+		t.Errorf("expected currentValue 'supervised', got %q", modeOpt.CurrentValue)
 	}
-	if len(modeOpt.Options) != 4 {
-		t.Errorf("expected 4 options, got %d", len(modeOpt.Options))
+	if len(modeOpt.Options) != 2 {
+		t.Errorf("expected 2 options, got %d", len(modeOpt.Options))
 	}
 }
 
@@ -409,7 +430,7 @@ func TestHandlerAuthenticateUnknownMethod(t *testing.T) {
 	transport := NewTransport(strings.NewReader(""), &buf)
 	h := NewHandler(&config.Config{}, tool.NewRegistry(), transport, nil)
 
-	params := AuthenticateParams{AuthMethodID: "unknown_method"}
+	params := AuthenticateParams{MethodID: "unknown_method"}
 	paramsJSON, _ := json.Marshal(params)
 	_, err := h.handleAuthenticate(paramsJSON)
 	if err == nil {
@@ -445,7 +466,7 @@ func TestHandlerSessionSetModeNotInit(t *testing.T) {
 	transport := NewTransport(strings.NewReader(""), &buf)
 	h := NewHandler(&config.Config{}, tool.NewRegistry(), transport, nil)
 
-	params := SessionSetModeParams{SessionID: "x", Mode: "auto"}
+	params := SessionSetModeParams{SessionID: "x", ModeID: "auto"}
 	paramsJSON, _ := json.Marshal(params)
 	_, err := h.handleSessionSetMode(paramsJSON)
 	if err == nil {
@@ -534,6 +555,7 @@ func TestHandlerHandleRequestMethodNotFound(t *testing.T) {
 	var buf bytes.Buffer
 	transport := NewTransport(strings.NewReader(""), &buf)
 	h := NewHandler(&config.Config{}, tool.NewRegistry(), transport, nil)
+	h.initialized = true
 
 	req := &JSONRPCRequest{
 		JSONRPC: "2.0",
@@ -586,7 +608,7 @@ func TestHandlerAuthenticateAPIKeyMissingEnvVar(t *testing.T) {
 
 	os.Unsetenv("GGCODE_API_KEY")
 
-	params := AuthenticateParams{AuthMethodID: "api-key"}
+	params := AuthenticateParams{MethodID: "api-key"}
 	paramsJSON, _ := json.Marshal(params)
 	_, err := h.handleAuthenticate(paramsJSON)
 	if err == nil {
@@ -602,7 +624,7 @@ func TestHandlerAuthenticateAPIKeyEnvVarSet(t *testing.T) {
 	os.Setenv("GGCODE_API_KEY", "test-key-123")
 	defer os.Unsetenv("GGCODE_API_KEY")
 
-	params := AuthenticateParams{AuthMethodID: "api-key"}
+	params := AuthenticateParams{MethodID: "api-key"}
 	paramsJSON, _ := json.Marshal(params)
 	_, err := h.handleAuthenticate(paramsJSON)
 	if err != nil {
@@ -859,10 +881,9 @@ func TestStopReasonValues(t *testing.T) {
 	}{
 		{StopReasonEndTurn, "end_turn"},
 		{StopReasonMaxTokens, "max_tokens"},
-		{StopReasonMaxTurns, "max_turns"},
+		{StopReasonMaxTurnRequests, "max_turn_requests"},
+		{StopReasonRefusal, "refusal"},
 		{StopReasonCancelled, "cancelled"},
-		{StopReasonError, "error"},
-		{StopReasonToolUse, "tool_use"},
 	}
 	for _, tt := range tests {
 		if string(tt.val) != tt.str {
@@ -954,7 +975,7 @@ func TestHandlerSessionLoadWithSavedSession(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected SessionLoadResult, got %T", result)
 	}
-	if loadResult.Modes == nil || len(loadResult.Modes.Modes) == 0 {
+	if loadResult.Modes == nil || len(loadResult.Modes.AvailableModes) == 0 {
 		t.Errorf("session/load must advertise the session modes, got %+v", loadResult.Modes)
 	}
 	if len(loadResult.ConfigOptions) == 0 {
@@ -1016,8 +1037,8 @@ func TestHandlerSessionResumeWithSavedSession(t *testing.T) {
 	if !ok {
 		t.Fatal("expected ResumeSessionResponse")
 	}
-	if resp.Modes == nil || resp.Modes.Current != "auto" {
-		t.Error("expected modes with current 'auto'")
+	if resp.Modes == nil || resp.Modes.CurrentModeID != "supervised" {
+		t.Error("expected modes with current 'supervised'")
 	}
 }
 

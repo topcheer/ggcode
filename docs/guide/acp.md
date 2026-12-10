@@ -128,11 +128,32 @@ When the LLM needs to ask a question, it uses the `ask_user` tool. In ACP mode t
 
 ### Permission Model
 
+A session runs in one of two modes, the same two the TUI offers:
+
 | Mode | Behavior |
 |------|----------|
-| `auto` (default) | Normalizes to `supervised`: default-Allow with safety floors (extremely dangerous commands, credential exfiltration, persistence-backdoor writes ask via IDE permission dialog) |
-| `bypass` / `autopilot` | Both normalize to `bypass`: all tools auto-approved except system-level destructive commands and persistence-backdoor writes (no dialogs otherwise) |
-| `manual` | Every tool call requires IDE approval |
+| `supervised` (default) | Most tool calls flow. What asks is what the TUI asks for: a tool gated by `tool_permissions`, an extremely dangerous command, credential exfiltration, a persistence-backdoor write - and every file write, which is confirmed with its diff |
+| `bypass` | Nothing is gated except system-level destructive commands and persistence-backdoor writes |
+
+The picker (`modes.availableModes` and the `mode` config option) is the application's own list, so `auto` and `autopilot` are not offered. They are still accepted as legacy aliases (`auto` → `supervised`, `autopilot` → `bypass`) and reported back in that form. A session starts in `default_mode`.
+
+A session's permissions are the application's interactive ones: `tool_permissions`, `allowed_dirs` and `~/.ggcode/permission_rules.json` apply exactly as in the TUI, and an **Always allow** answer in the IDE is written to that same file, so every ggcode front-end shares it.
+
+Switching sends a `current_mode_update` notification, whichever side changed the mode: the client through `session/set_mode` or `session/set_config_option`, or the model through its `switch_mode` tool.
+
+### Errors
+
+Failed requests are answered with the JSON-RPC codes the ACP spec defines:
+
+| Code | When |
+|------|------|
+| `-32600` | A request other than `initialize` arrived before initialization |
+| `-32601` | A method ggcode does not implement |
+| `-32602` | Malformed parameters; an unknown mode id; a config option or value ggcode did not declare |
+| `-32002` | A request names a session that is not active, with `data.sessionId` |
+| `-32000` | A prompt arrived before the negotiated authentication completed |
+
+Closing a session that does not exist succeeds.
 
 ## Protocol Support
 
@@ -142,18 +163,25 @@ ggcode implements ACP protocol version 1 with the following capabilities:
 |---------|--------|
 | `initialize` | ✅ Supported |
 | `authenticate` | ✅ Supported (env_var + agent) |
-| `session/new` | ✅ Supported (with CWD validation) |
+| `session/new` | ✅ Supported (with CWD validation); answers the mode state and config options |
 | `session/prompt` | ✅ Supported (streaming) |
 | `session/cancel` | ✅ Supported |
-| `session/load` | ✅ Supported |
-| `session/set_mode` | ✅ Supported |
-| `session/update` notifications | ✅ Streaming (flat spec v1 format) |
-| `session/request_permission` | ✅ Supported (tool approval + ask_user) |
+| `session/load` | ✅ Supported (replays history first; follows the client's `cwd`) |
+| `session/resume` | ✅ Supported |
+| `session/close` | ✅ Supported (idempotent) |
+| `session/list` | ✅ Supported (with titles) |
+| `session/set_mode` | ✅ Supported (`modeId`) |
+| `session/set_config_option` | ✅ Supported (`mode` selector) |
+| `session/update` notifications | ✅ `agent_message_chunk`, `agent_thought_chunk`, `user_message_chunk`, `tool_call`, `tool_call_update`, `current_mode_update`, `session_info_update` |
+| `session/request_permission` | ✅ Names the tool call (`toolCallId`, arguments, locations); allow / always allow / reject |
 | MCP servers | ✅ Dynamic connection |
 | Tool calls | ✅ Full tool system with formatted display |
 | ask_user | ✅ Routed through IDE permission dialog |
-| Image support | ✅ Vision models |
-| Session persistence | ✅ JSON-based |
+| Image support | ✅ Advertised when the configured model takes images |
+
+The wire follows the ACP v1 schema: `modes.currentModeId` / `modes.availableModes`, select options as `{value, name}`, images as `{type, mimeType, data}`. The pre-conformance keys (`modes` / `current`, option `id`, `imageMime` / `imageData`, `authMethodId`, set_mode's `mode`) are no longer sent and are still accepted on input.
+
+The first user message titles the session; the title is announced once as a `session_info_update` and returned by `session/list`.
 
 ## Authentication
 
@@ -187,7 +215,7 @@ system_prompt: "You are a helpful coding assistant."
 
 ### Tool Permissions
 
-In ACP mode, ggcode uses auto permissions by default. Safe operations (read, search, list) are auto-approved; dangerous operations (write, execute) require IDE approval via `session/request_permission`.
+In ACP mode a session's permissions come from the same settings as the TUI's: `tool_permissions` (ask / allow / deny per tool), `allowed_dirs` and the persisted always-allow rules (see [Permission Model](#permission-model)). A tool set to `ask` is approved in the IDE before it runs.
 
 ## Multiple Instances & Workspaces
 
@@ -294,6 +322,10 @@ ggcode acp 2>acp.log
 ### Protocol errors
 
 ACP uses stdout exclusively for JSON-RPC messages. If you see non-JSON output on stdout, please report it as a bug.
+
+### Checking a build against the wire
+
+`scripts/acp_e2e/run.sh` builds the binary and drives the real `ggcode acp` process over stdio against a fake model. It checks the handshake, the mode state and switching, the error codes above, permission requests (including an **Always allow** landing in the rules file), session titles, `session/load`, and that SIGTERM ends the process. It needs Python 3 and nothing else; pass a binary path to check a build you already have.
 
 ### Tool calls not showing in IDE
 

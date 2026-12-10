@@ -266,18 +266,19 @@ func extractSessionID(resp map[string]interface{}) string {
 
 // assertPromptResponseEndsTurn waits for the session/prompt response and
 // checks what a spec-following client relies on (#6009): the response carries
-// a stopReason and arrives after the turn's own session/prompt_complete, i.e.
-// after every update of the turn.
+// a stopReason and is the last word of the turn. The agent must not announce
+// the end with a notification of its own: session/prompt_complete is not in
+// the ACP schema, and official clients report it as an unknown method.
 func assertPromptResponseEndsTurn(t *testing.T, pt *pipeTransport, id int, timeout time.Duration) {
 	t.Helper()
 	if pt.collector.waitForResponse(id, timeout) == nil {
 		t.Fatalf("timed out waiting for session/prompt response id %d", id)
 	}
 	msgs := pt.collector.all()
-	responseIdx, completeIdx := messageIndexByID(msgs, id), -1
+	responseIdx := messageIndexByID(msgs, id)
 	for i, msg := range msgs {
-		if msg["method"] == "session/prompt_complete" && completeIdx < 0 {
-			completeIdx = i
+		if msg["method"] == "session/prompt_complete" {
+			t.Errorf("the agent sent session/prompt_complete (message %d), which is not in the ACP schema", i)
 		}
 	}
 	result, hasResult := msgs[responseIdx]["result"].(map[string]interface{})
@@ -286,8 +287,11 @@ func assertPromptResponseEndsTurn(t *testing.T, pt *pipeTransport, id int, timeo
 	} else if reason, _ := result["stopReason"].(string); reason == "" {
 		t.Errorf("session/prompt response has no stopReason: %v", msgs[responseIdx])
 	}
-	if completeIdx < 0 || completeIdx > responseIdx {
-		t.Errorf("session/prompt_complete must precede the response: complete at %d, response at %d", completeIdx, responseIdx)
+	// No later prompt was sent, so nothing of the turn may trail the response.
+	for _, msg := range msgs[responseIdx+1:] {
+		if msg["method"] == "session/update" {
+			t.Errorf("a session/update followed the response: %v", msg)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -19,6 +20,11 @@ type Session struct {
 	Cancel     func()
 	mcpManager *MCPManager
 	saveDir    string
+
+	// mode is the session's permission mode in canonical-id form ("" until
+	// one is chosen for it); title is what session/list and the client show.
+	mode  string
+	title string
 
 	conversation []Message
 	mu           sync.Mutex
@@ -43,6 +49,85 @@ func NewSession(cwd string, mcpServers []MCPServer) *Session {
 
 func (s *Session) SetSaveDir(dir string) {
 	s.saveDir = dir
+}
+
+// Mode is the permission mode chosen for the session, in canonical-id form,
+// or "" when none was chosen yet (the configured default then applies).
+func (s *Session) Mode() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mode
+}
+
+func (s *Session) SetMode(mode string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mode = mode
+}
+
+// SetCWD moves the session to the directory the client loaded it in.
+func (s *Session) SetCWD(cwd string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cwd != "" {
+		s.CWD = cwd
+	}
+}
+
+// Title is the session's title: the stored one, else one derived from the
+// first user message, else "".
+func (s *Session) Title() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.title != "" {
+		return s.title
+	}
+	return deriveSessionTitle(s.conversation)
+}
+
+// EnsureTitle derives and stores the title from the first user message once
+// there is one. It reports whether the title is new, i.e. the client has not
+// been told about it yet.
+func (s *Session) EnsureTitle() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.title != "" {
+		return s.title, false
+	}
+	title := deriveSessionTitle(s.conversation)
+	if title == "" {
+		return "", false
+	}
+	s.title = title
+	return title, true
+}
+
+const sessionTitleMaxRunes = 60
+
+// deriveSessionTitle titles a conversation by its first user text: the first
+// non-empty line, capped, with runs of whitespace collapsed.
+func deriveSessionTitle(msgs []Message) string {
+	for _, m := range msgs {
+		if m.Role != "user" {
+			continue
+		}
+		for _, b := range m.Content {
+			if b.Type != "" && b.Type != "text" {
+				continue
+			}
+			for _, line := range strings.Split(b.Text, "\n") {
+				line = strings.Join(strings.Fields(line), " ")
+				if line == "" {
+					continue
+				}
+				if r := []rune(line); len(r) > sessionTitleMaxRunes {
+					return string(r[:sessionTitleMaxRunes]) + "..."
+				}
+				return line
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Session) SaveDir() string {
@@ -130,6 +215,8 @@ type SessionData struct {
 	UpdatedAt  time.Time   `json:"updatedAt"`
 	Messages   []Message   `json:"messages"`
 	MCPServers []MCPServer `json:"mcpServers,omitempty"`
+	Mode       string      `json:"mode,omitempty"`
+	Title      string      `json:"title,omitempty"`
 }
 
 func (s *Session) HasMessages() bool {
@@ -166,6 +253,8 @@ func (s *Session) Save(dir string) error {
 		UpdatedAt:  time.Now(),
 		Messages:   s.conversation,
 		MCPServers: s.MCPServers,
+		Mode:       s.mode,
+		Title:      s.title,
 	}
 
 	tmp := path + ".tmp"
@@ -208,6 +297,8 @@ func LoadSession(dir, id string) (*Session, error) {
 		CWD:          sd.CWD,
 		CreatedAt:    sd.CreatedAt,
 		MCPServers:   sd.MCPServers,
+		mode:         sd.Mode,
+		title:        sd.Title,
 		conversation: sd.Messages,
 	}, nil
 }

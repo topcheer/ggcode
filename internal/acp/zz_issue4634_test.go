@@ -24,8 +24,10 @@ func TestIssue4634_DiffConfirmDoesNotAutoApproveLegacyAuto(t *testing.T) {
 	if strings.Contains(body, `if mode == "auto"`) {
 		t.Fatal("DiffConfirm must not special-case legacy auto mode (#4634)")
 	}
-	if !strings.Contains(body, `mode == "bypass" || mode == "autopilot"`) {
-		t.Fatal("explicit bypass/autopilot auto-approve must remain (#4634)")
+	// The cruise check reads the session's mode: bypass, and the legacy alias
+	// autopilot, are cruise modes; auto is not.
+	if !strings.Contains(body, "al.PermissionMode().IsCruiseMode()") {
+		t.Fatal("explicit bypass auto-approve must remain (#4634)")
 	}
 	if !strings.Contains(body, "RequestPermission") {
 		t.Fatal("default path must route through RequestPermission (#4634)")
