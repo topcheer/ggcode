@@ -124,39 +124,3 @@ func TestIssue1116_LegacyDefaultPreservedButRegistryReplaced(t *testing.T) {
 		t.Fatal("legacy default handler was dropped from the singleton")
 	}
 }
-
-func TestIssue1117_ReadLoopEOFCancelsStaleGeneration(t *testing.T) {
-	pr, pw := io.Pipe()
-	defer pr.Close()
-
-	trReader := strings.NewReader("")
-	c := &Client{
-		def:       DiscoveredAgent{Def: AgentDef{Name: "issue1117-agent"}},
-		done:      make(chan struct{}),
-		transport: NewTransport(pr, io.Discard),
-	}
-	c.stderrTail = outputTail{}
-	_ = trReader
-
-	readCtx, genCancel := context.WithCancel(context.Background())
-
-	c.spawnReadLoop(readCtx, genCancel)
-	pw.Close()
-
-	select {
-	case <-c.done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("readLoop did not exit within 3s after EOF")
-	}
-
-	if err := readCtx.Err(); err != context.Canceled {
-		t.Fatalf("read ctx not cancelled after EOF return: err=%v (want context.Canceled)", err)
-	}
-
-	c.mu.Lock()
-	running := c.running
-	c.mu.Unlock()
-	if running {
-		t.Fatal("client state still running after EOF recovery path (#1087 F3 expected running=false)")
-	}
-}

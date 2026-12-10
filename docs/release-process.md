@@ -122,7 +122,6 @@ Tier assignment by file:
 
 **Tier 1** (`integration` — CI-safe):
 - `cmd/e2e_test/worktree_e2e_test.go` — git worktree operations
-- `internal/acp/acp_e2e_test.go` — ACP pipe transport
 - `internal/context/integration_test.go` — context summarization
 - `internal/im/adapter_close_e2e_test.go` — adapter lifecycle
 - `internal/im/pc_e2e_test.go` — PC adapter
@@ -141,7 +140,10 @@ Tier assignment by file:
 - `internal/a2a/multi_agent_test.go` — multi-agent
 - `internal/provider/integration_test.go` — provider integration
 - `internal/tool/e2e_test.go` — tool execution with LLM
+- `internal/acp/acp_e2e_test.go` — ACP agent half over an in-process pipe transport
 - `tests/acp_integration/acp_integration_test.go` — full ACP lifecycle
+
+The real `ggcode acp` binary on the wire, against a fake model, is checked by `scripts/acp_e2e/run.sh` (see [ACP](guide/acp.md)); it is not a `go test` tier.
 
 **Tier 3** (`integration_service` — needs external service):
 - `internal/im/qq_e2e_test.go` — QQ adapter

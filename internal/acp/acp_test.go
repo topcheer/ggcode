@@ -1235,16 +1235,6 @@ func TestHandlerSessionNewRejectsInvalidCWD(t *testing.T) {
 	}
 }
 
-type askUserTestHarness struct {
-	agentInput  *io.PipeWriter
-	agentOutput *io.PipeReader
-	registry    *tool.Registry
-	session     *Session
-	agentLoop   *AgentLoop
-	handler     *Handler
-	cancel      context.CancelFunc
-}
-
 func readAgentRequest(t *testing.T, reader *io.PipeReader) map[string]interface{} {
 	t.Helper()
 	scanner := bufio.NewScanner(reader)
