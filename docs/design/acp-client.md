@@ -1,6 +1,6 @@
 # ACP Client: External Agents as Built-in Tools
 
-> Status: Draft
+> Status: Implemented - the client runtime lives in `github.com/topcheer/ggcode-acp-go` and reaches ggcode through `internal/acpclient`; the code this design sketched inside `internal/acp` was removed. Current wiring: [ggcode-acp-go integration](../guide/acp-go-integration.md). The sections below are the original design, kept as the record of why.
 > Author: ggcode
 > Date: 2025-06-14
 

@@ -558,34 +558,6 @@ func TestIssue6009_ToolOutputIsCappedOnTheWire(t *testing.T) {
 	}
 }
 
-// The human title is for IDEs. ggcode's own client must still get the raw tool
-// name, and agents that do not send _meta must keep working as before.
-func TestIssue6009_ClientKeepsRawToolNameBesideHumanTitle(t *testing.T) {
-	update := newToolCallUpdate("read_file", "c1", json.RawMessage(`{"path":"/w/a.go"}`))
-	if got := acpToolName(&update); got != "read_file" {
-		t.Errorf("acpToolName = %q, want read_file from _meta", got)
-	}
-	if got := acpToolTitle(&update, "read_file"); got != "Read /w/a.go" {
-		t.Errorf("acpToolTitle = %q, want the agent's title", got)
-	}
-
-	foreign := SessionUpdate{Title: "Bash", Kind: ToolKindExecute}
-	if got := acpToolName(&foreign); got != "Bash" {
-		t.Errorf("acpToolName(other agent) = %q, want its title", got)
-	}
-	legacy := SessionUpdate{Title: "read_file"}
-	if got := acpToolName(&legacy); got != "read_file" {
-		t.Errorf("acpToolName(older ggcode) = %q, want read_file", got)
-	}
-	kindOnly := SessionUpdate{Kind: ToolKindSearch}
-	if got := acpToolName(&kindOnly); got != "search" {
-		t.Errorf("acpToolName(kind only) = %q, want search", got)
-	}
-	if got := acpToolName(&SessionUpdate{}); got != "tool" {
-		t.Errorf("acpToolName(empty) = %q, want tool", got)
-	}
-}
-
 func TestIssue6009_NilResponseResultIsJSONNull(t *testing.T) {
 	buf := &zzSyncBuffer{}
 	transport := NewTransport(strings.NewReader(""), buf)

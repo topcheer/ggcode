@@ -124,37 +124,6 @@ func TestIssue1086_PreserveToolResultWithError(t *testing.T) {
 	}
 }
 
-func TestIssue1087_F3_StateClearedOnEOF(t *testing.T) {
-	c := &Client{}
-	c.mu.Lock()
-	c.running = true
-	c.sessionID = "old-session"
-	c.sessionCWD = "/old/path"
-	c.mu.Unlock()
-
-	c.mu.Lock()
-	c.running = false
-	c.sessionID = ""
-	c.sessionCWD = ""
-	c.mu.Unlock()
-
-	c.mu.Lock()
-	running := c.running
-	sessionID := c.sessionID
-	sessionCWD := c.sessionCWD
-	c.mu.Unlock()
-
-	if running {
-		t.Error("running flag should be cleared")
-	}
-	if sessionID != "" {
-		t.Error("sessionID should be cleared")
-	}
-	if sessionCWD != "" {
-		t.Error("sessionCWD should be cleared")
-	}
-}
-
 func TestIssue1086_TextBlocksPreserved(t *testing.T) {
 	blocks := []ContentBlock{
 		{Type: "text", Text: "hello"},
