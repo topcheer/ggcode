@@ -215,7 +215,9 @@ try:
     check(os.path.exists(out_file), "bypass turn wrote the file")
     kinds = [u.get("sessionUpdate") for u in updates(before)]
     check("tool_call" in kinds and "tool_call_update" in kinds, "tool call and its result are announced", kinds)
-    check(bool(kinds) and kinds[-1] == "session_info_update", "the title is announced before the turn ends", kinds)
+    # The title goes out as soon as the first message arrives, as in the app,
+    # and so before the turn ends; usage follows each model response.
+    check(bool(kinds) and kinds[0] == "session_info_update", "the title is announced as soon as the first message arrives", kinds)
     check(any(u.get("sessionUpdate") == "tool_call" and u.get("name") == "write_file" for u in updates(before)),
           "tool_call carries the tool's name")
 

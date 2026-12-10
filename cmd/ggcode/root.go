@@ -51,7 +51,6 @@ import (
 	"github.com/topcheer/ggcode/internal/tui"
 	"github.com/topcheer/ggcode/internal/update"
 	"github.com/topcheer/ggcode/internal/usage"
-	"github.com/topcheer/ggcode/internal/vcs"
 	"github.com/topcheer/ggcode/internal/version"
 	"github.com/topcheer/ggcode/internal/webui"
 
@@ -2424,10 +2423,12 @@ func init() {
 	util.SetDebugLogFn(debug.Log)
 }
 
+// detectGitStatus is the live repository summary the prompt builders take.
+// Outside a repository it is "": vcs.Summary's \"not a version-controlled
+// repository\" would have the head claim a repository (any non-empty status
+// does), which is how non-repository workspaces read as repositories.
 func detectGitStatus(workingDir string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	return vcs.Summary(ctx, workingDir)
+	return agentruntime.GitStatusSummary(workingDir)
 }
 
 func toTuiMCPInfos(infos []plugin.MCPServerInfo) []tui.MCPInfo {

@@ -7,9 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/agentruntime"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type Session struct {
@@ -19,17 +24,44 @@ type Session struct {
 	CreatedAt  time.Time
 	Cancel     func()
 	mcpManager *MCPManager
-	saveDir    string
+	// runtime is what the session runs on (tool scope, skills, sub-agents).
+	// The handler sets it when it sets the session up; it is nil for a loop
+	// that was built by hand.
+	runtime *SessionRuntime
+	saveDir string
 
 	// mode is the session's permission mode in canonical-id form ("" until
 	// one is chosen for it); title is what session/list and the client show.
 	mode  string
 	title string
+	// titleByClient is set when the client named the session: a title the
+	// agent generates never replaces it.
+	titleByClient bool
+	// assistantTurns is how many turns ended with a reply. A generated title
+	// is only refined while the session is new.
+	assistantTurns int
+
+	// selection is the vendor/endpoint/model the client chose for the
+	// session; nil while the session follows the process configuration.
+	selection *ModelSelection
+	// effort is the thought level the client chose ("" = the model's own
+	// adaptive level); nil while the endpoint's configured level applies.
+	effort *string
+
+	// usage is the session's token accounting: across turns and restarts.
+	usage usageState
 
 	conversation []Message
 	mu           sync.Mutex
 
 	runActive bool
+}
+
+// ModelSelection is the vendor, endpoint and model a session runs on.
+type ModelSelection struct {
+	Vendor   string `json:"vendor"`
+	Endpoint string `json:"endpoint"`
+	Model    string `json:"model"`
 }
 
 type Message struct {
@@ -65,6 +97,43 @@ func (s *Session) SetMode(mode string) {
 	s.mode = mode
 }
 
+// Selection is the model selection the client chose for the session, or nil
+// while the session follows the process configuration.
+func (s *Session) Selection() *ModelSelection {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.selection == nil {
+		return nil
+	}
+	sel := *s.selection
+	return &sel
+}
+
+func (s *Session) SetSelection(sel ModelSelection) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.selection = &sel
+}
+
+// ReasoningEffort is the thought level the client chose: "" for the model's
+// adaptive level. Nil means no level was chosen, and the one configured for
+// the endpoint applies.
+func (s *Session) ReasoningEffort() *string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.effort == nil {
+		return nil
+	}
+	effort := *s.effort
+	return &effort
+}
+
+func (s *Session) SetReasoningEffort(effort string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.effort = &effort
+}
+
 // SetCWD moves the session to the directory the client loaded it in.
 func (s *Session) SetCWD(cwd string) {
 	s.mu.Lock()
@@ -82,10 +151,10 @@ func (s *Session) Title() string {
 	if s.title != "" {
 		return s.title
 	}
-	return deriveSessionTitle(s.conversation)
+	return titleFromMessages(s.conversation)
 }
 
-// EnsureTitle derives and stores the title from the first user message once
+// EnsureTitle gives the session its title from the first user message once
 // there is one. It reports whether the title is new, i.e. the client has not
 // been told about it yet.
 func (s *Session) EnsureTitle() (string, bool) {
@@ -94,7 +163,7 @@ func (s *Session) EnsureTitle() (string, bool) {
 	if s.title != "" {
 		return s.title, false
 	}
-	title := deriveSessionTitle(s.conversation)
+	title := titleFromMessages(s.conversation)
 	if title == "" {
 		return "", false
 	}
@@ -102,11 +171,73 @@ func (s *Session) EnsureTitle() (string, bool) {
 	return title, true
 }
 
-const sessionTitleMaxRunes = 60
+// RefineTitle does what the interactive app does when the first run of a
+// session has ended: a title that says nothing about the task ("hi", "test",
+// or none at all) is replaced by the cleaned-up first message, and failing
+// that by a summary of the run. It reports whether the title changed.
+func (s *Session) RefineTitle(toolCalls int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.assistantTurns++
+	if s.titleByClient || s.assistantTurns > 1 {
+		return false
+	}
+	first := firstUserText(s.conversation)
+	if first == "" {
+		return false
+	}
+	summary := ""
+	if toolCalls > 0 {
+		summary = fmt.Sprintf("Agent task (%d tool calls)", toolCalls)
+	}
+	newTitle := agentruntime.RefineTitleAfterRun(s.title, first, summary)
+	if newTitle == "" || newTitle == s.title {
+		return false
+	}
+	s.title = newTitle
+	return true
+}
 
-// deriveSessionTitle titles a conversation by its first user text: the first
-// non-empty line, capped, with runs of whitespace collapsed.
-func deriveSessionTitle(msgs []Message) string {
+// SetTitleByClient stores the title the client gave the session. From here on
+// the agent leaves the title alone: a client's name outranks a generated one.
+func (s *Session) SetTitleByClient(title string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.title = title
+	s.titleByClient = true
+}
+
+// clientTitleMaxRunes caps a title the client sends.
+const clientTitleMaxRunes = 120
+
+var titleWhitespace = regexp.MustCompile(`\s+`)
+
+// normalizeTitle prepares a client-supplied title for storage: surrounding
+// whitespace goes, line breaks and runs of blanks become one space, and long
+// titles are cut. It returns "" when nothing is left, which the caller
+// rejects: a session cannot go back to having no title.
+func normalizeTitle(title string) string {
+	title = strings.TrimSpace(titleWhitespace.ReplaceAllString(title, " "))
+	if title == "" {
+		return ""
+	}
+	return util.Truncate(title, clientTitleMaxRunes)
+}
+
+// titleFromMessages titles a conversation by its first user text, the way
+// the interactive app titles a session (agentruntime.GenerateTitle strips
+// code, links and markup and keeps the first sentence). "" when there is no
+// such text or it says too little for a title.
+func titleFromMessages(msgs []Message) string {
+	first := firstUserText(msgs)
+	if first == "" {
+		return ""
+	}
+	return agentruntime.GenerateTitle(first)
+}
+
+// firstUserText is the text of the first user message that has any.
+func firstUserText(msgs []Message) string {
 	for _, m := range msgs {
 		if m.Role != "user" {
 			continue
@@ -115,19 +246,90 @@ func deriveSessionTitle(msgs []Message) string {
 			if b.Type != "" && b.Type != "text" {
 				continue
 			}
-			for _, line := range strings.Split(b.Text, "\n") {
-				line = strings.Join(strings.Fields(line), " ")
-				if line == "" {
-					continue
-				}
-				if r := []rune(line); len(r) > sessionTitleMaxRunes {
-					return string(r[:sessionTitleMaxRunes]) + "..."
-				}
-				return line
+			if text := strings.TrimSpace(b.Text); text != "" {
+				return text
 			}
 		}
 	}
 	return ""
+}
+
+// UsageRecord is the usage one model accumulated in a session. The cost of a
+// session is the sum over its records, each at its model's rate.
+type UsageRecord struct {
+	Vendor   string              `json:"vendor"`
+	Endpoint string              `json:"endpoint"`
+	Model    string              `json:"model"`
+	Usage    provider.TokenUsage `json:"usage"`
+}
+
+// usageState is a session's token accounting. It lives on the session, not on
+// the agent: an ACP turn builds its own agent, and the figures a client sees
+// (context in use, cumulative cost) must carry over from turn to turn.
+type usageState struct {
+	Records     []UsageRecord `json:"records,omitempty"`
+	ContextUsed int           `json:"contextUsed,omitempty"`
+	ContextSize int           `json:"contextSize,omitempty"`
+}
+
+// UsageSnapshot is what a usage_update reports.
+type UsageSnapshot struct {
+	// Total is the session's token usage across its turns.
+	Total provider.TokenUsage
+	// Cost is the session's cost in USD, or nil while none of its models has
+	// a metered rate (a subscription has no per-token price to add up).
+	Cost *float64
+	// ContextUsed and ContextSize are the context figures reported last.
+	ContextUsed int
+	ContextSize int
+}
+
+// usageCostUSD prices a usage at its model's rate. A test replaces it to
+// exercise the metered path: the built-in pricing table has no metered model.
+var usageCostUSD = agentruntime.UsageCostUSD
+
+// AddUsage books a model's usage of one LLM response onto the session.
+func (s *Session) AddUsage(vendor, endpoint, model string, usage provider.TokenUsage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.usage.Records {
+		r := &s.usage.Records[i]
+		if r.Vendor == vendor && r.Endpoint == endpoint && r.Model == model {
+			r.Usage = r.Usage.Add(usage)
+			return
+		}
+	}
+	s.usage.Records = append(s.usage.Records, UsageRecord{Vendor: vendor, Endpoint: endpoint, Model: model, Usage: usage})
+}
+
+// SetContextUsage records the context figures the session reports last.
+func (s *Session) SetContextUsage(used, size int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.usage.ContextUsed = used
+	s.usage.ContextSize = size
+}
+
+// UsageSnapshot sums up the session's usage and cost.
+func (s *Session) UsageSnapshot() UsageSnapshot {
+	s.mu.Lock()
+	records := append([]UsageRecord(nil), s.usage.Records...)
+	snap := UsageSnapshot{ContextUsed: s.usage.ContextUsed, ContextSize: s.usage.ContextSize}
+	s.mu.Unlock()
+
+	var cost float64
+	metered := false
+	for _, r := range records {
+		snap.Total = snap.Total.Add(r.Usage)
+		if usd, ok := usageCostUSD(r.Vendor, r.Endpoint, r.Model, r.Usage); ok {
+			cost += usd
+			metered = true
+		}
+	}
+	if metered {
+		snap.Cost = &cost
+	}
+	return snap
 }
 
 func (s *Session) SaveDir() string {
@@ -209,14 +411,18 @@ func generateSessionID() string {
 }
 
 type SessionData struct {
-	ID         string      `json:"id"`
-	CWD        string      `json:"cwd"`
-	CreatedAt  time.Time   `json:"createdAt"`
-	UpdatedAt  time.Time   `json:"updatedAt"`
-	Messages   []Message   `json:"messages"`
-	MCPServers []MCPServer `json:"mcpServers,omitempty"`
-	Mode       string      `json:"mode,omitempty"`
-	Title      string      `json:"title,omitempty"`
+	ID              string          `json:"id"`
+	CWD             string          `json:"cwd"`
+	CreatedAt       time.Time       `json:"createdAt"`
+	UpdatedAt       time.Time       `json:"updatedAt"`
+	Messages        []Message       `json:"messages"`
+	MCPServers      []MCPServer     `json:"mcpServers,omitempty"`
+	Mode            string          `json:"mode,omitempty"`
+	Title           string          `json:"title,omitempty"`
+	TitleByClient   bool            `json:"titleByClient,omitempty"`
+	Model           *ModelSelection `json:"model,omitempty"`
+	ReasoningEffort *string         `json:"reasoningEffort,omitempty"`
+	Usage           *usageState     `json:"usage,omitempty"`
 }
 
 func (s *Session) HasMessages() bool {
@@ -247,14 +453,23 @@ func (s *Session) Save(dir string) error {
 	defer s.mu.Unlock()
 
 	data := SessionData{
-		ID:         s.ID,
-		CWD:        s.CWD,
-		CreatedAt:  s.CreatedAt,
-		UpdatedAt:  time.Now(),
-		Messages:   s.conversation,
-		MCPServers: s.MCPServers,
-		Mode:       s.mode,
-		Title:      s.title,
+		ID:              s.ID,
+		CWD:             s.CWD,
+		CreatedAt:       s.CreatedAt,
+		UpdatedAt:       time.Now(),
+		Messages:        s.conversation,
+		MCPServers:      s.MCPServers,
+		Mode:            s.mode,
+		Title:           s.title,
+		TitleByClient:   s.titleByClient,
+		Model:           s.selection,
+		ReasoningEffort: s.effort,
+	}
+
+	if len(s.usage.Records) > 0 || s.usage.ContextSize > 0 {
+		usage := s.usage
+		usage.Records = append([]UsageRecord(nil), s.usage.Records...)
+		data.Usage = &usage
 	}
 
 	tmp := path + ".tmp"
@@ -292,13 +507,26 @@ func LoadSession(dir, id string) (*Session, error) {
 	if !validSessionID(sd.ID) {
 		return nil, fmt.Errorf("session file contains invalid id %q", sd.ID)
 	}
-	return &Session{
-		ID:           sd.ID,
-		CWD:          sd.CWD,
-		CreatedAt:    sd.CreatedAt,
-		MCPServers:   sd.MCPServers,
-		mode:         sd.Mode,
-		title:        sd.Title,
-		conversation: sd.Messages,
-	}, nil
+	s := &Session{
+		ID:            sd.ID,
+		CWD:           sd.CWD,
+		CreatedAt:     sd.CreatedAt,
+		MCPServers:    sd.MCPServers,
+		mode:          sd.Mode,
+		title:         sd.Title,
+		titleByClient: sd.TitleByClient,
+		selection:     sd.Model,
+		effort:        sd.ReasoningEffort,
+		conversation:  sd.Messages,
+	}
+	if sd.Usage != nil {
+		s.usage = *sd.Usage
+	}
+	// A stored session has had its replies: its title is not refined again.
+	for _, m := range s.conversation {
+		if m.Role == "assistant" {
+			s.assistantTurns++
+		}
+	}
+	return s, nil
 }

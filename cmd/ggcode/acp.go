@@ -12,8 +12,6 @@ import (
 	"github.com/topcheer/ggcode/internal/acp"
 	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/config"
-	"github.com/topcheer/ggcode/internal/provider"
-	"github.com/topcheer/ggcode/internal/tool"
 )
 
 func newACPCommand(cfgFile *string) *cobra.Command {
@@ -54,17 +52,9 @@ func newACPCommand(cfgFile *string) *cobra.Command {
 				cfg.Model = acpModel
 			}
 
-			resolved, err := cfg.ResolveActiveEndpoint()
+			_, prov, err := agentruntime.ResolveCurrentSelection(cfg)
 			if err != nil {
 				return fmt.Errorf("resolving endpoint: %w", err)
-			}
-			if resolved.APIKey == "" {
-				return fmt.Errorf("missing API key for vendor %s endpoint %s", resolved.VendorID, resolved.EndpointID)
-			}
-
-			prov, err := provider.NewProvider(resolved)
-			if err != nil {
-				return fmt.Errorf("creating provider: %w", err)
 			}
 
 			workingDir, err := os.Getwd()
@@ -72,19 +62,30 @@ func newACPCommand(cfgFile *string) *cobra.Command {
 				return fmt.Errorf("resolving working directory: %w", err)
 			}
 
-			registry := tool.NewRegistry()
 			// The tools' own policy is the application's interactive one for
 			// this directory, as in the TUI: configured rules and expanded
 			// allowed dirs. Per-call decisions come from the session's policy
 			// (see acp.NewAgentLoop); this one is what a tool consults
 			// directly, such as its path checks.
 			policy := agentruntime.BuildInteractivePermissionPolicy(cfg, workingDir, false)
-			if err := tool.RegisterBuiltinTools(registry, policy, workingDir, cfg.ProtectedPaths, tool.NewSandboxPolicy(cfg.Sandbox.Enabled, cfg.Sandbox.AllowNetwork, cfg.Sandbox.ExtraWritePaths)); err != nil {
-				return fmt.Errorf("registering tools: %w", err)
+			// An ACP process runs on the application's runtime core: the same
+			// tools, the MCP servers of its configuration, plugins, memory
+			// stores and skills the interactive app starts with. It only stays
+			// out of the session-index host election - one agent process serves
+			// one editor window and goes away with it - and keeps the project
+			// sections of its prompts current, as the interactive app does.
+			core, err := agentruntime.BuildInteractiveRuntimeCore(cfg, workingDir, policy, agentruntime.WithoutSessionIndexHost())
+			if err != nil {
+				return fmt.Errorf("building runtime: %w", err)
 			}
+			core.StartBackgroundServices()
+			defer core.Close()
+			agentruntime.InitGlobalSectionCollector(workingDir)
+			defer agentruntime.StopGlobalSectionCollector()
 
 			transport := acp.NewTransport(os.Stdin, os.Stdout)
-			handler := acp.NewHandler(cfg, registry, transport, prov)
+			handler := acp.NewHandler(cfg, core.Registry, transport, prov)
+			handler.SetRuntime(core, workingDir)
 
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
@@ -92,7 +93,7 @@ func newACPCommand(cfgFile *string) *cobra.Command {
 			// SIGTERM/SIGINT cancels ctx and Run returns at once: it does not sit
 			// in the read on stdin (see Transport.Messages).
 			runErr := handler.Run(ctx)
-			if jm := registry.JobManager(); jm != nil {
+			if jm := core.Registry.JobManager(); jm != nil {
 				jm.ShutdownAll(2 * time.Second)
 			}
 			return runErr

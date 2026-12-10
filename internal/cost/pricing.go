@@ -57,6 +57,20 @@ func (r ModelRate) IsKnown() bool {
 	return r.Type != PricingUnknown || r.InputPerM > 0 || r.OutputPerM > 0
 }
 
+// CostUSD prices a usage at this rate. The second result is false when the
+// rate is unknown or not metered (a subscription or a free tier): such usage
+// has no per-token price to add up. inputTokens is what was billed as fresh
+// input, cache reads excluded.
+func (r ModelRate) CostUSD(inputTokens, outputTokens, cacheRead, cacheWrite int) (float64, bool) {
+	if !r.IsKnown() || !r.IsMetered() {
+		return 0, false
+	}
+	return (float64(inputTokens)*r.InputPerM +
+		float64(outputTokens)*r.OutputPerM +
+		float64(cacheRead)*r.CacheReadPerM +
+		float64(cacheWrite)*r.CacheWritePerM) / 1e6, true
+}
+
 type PricingTable map[string]map[string]ModelRate
 
 func (t PricingTable) Get(provider, model string) (ModelRate, bool) {
@@ -175,4 +189,21 @@ func IsSubscriptionVendor(vendor string) string {
 		return plan
 	}
 	return ""
+}
+
+// ResolveRate is the rate a model is billed at on an endpoint: the pricing
+// table's entry for the model, else the plan its endpoint or vendor belongs
+// to. A model nobody priced on a metered endpoint yields the zero rate, which
+// IsKnown reports as unknown.
+func ResolveRate(vendor, endpoint, model string) ModelRate {
+	if rate, ok := DefaultPricingTable().Get(vendor, model); ok {
+		return rate
+	}
+	if IsCodingPlanEndpoint(endpoint) {
+		return ModelRate{Type: PricingSubscription, Plan: "Coding Plan"}
+	}
+	if plan := IsSubscriptionVendor(vendor); plan != "" {
+		return ModelRate{Type: PricingSubscription, Plan: plan}
+	}
+	return ModelRate{}
 }

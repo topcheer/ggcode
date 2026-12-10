@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/util"
@@ -257,6 +258,21 @@ func stableGitStatus(workingDir, gitStatus string) string {
 		return stableGitRepoMarker
 	}
 	return ""
+}
+
+// GitStatusSummary is the live VCS summary of workingDir (branch and
+// uncommitted-file count), or "" when the directory is not under version
+// control or the lookup times out. It is what the interactive app hands the
+// prompt builders as gitStatus.
+func GitStatusSummary(workingDir string) string {
+	// vcs.Summary would say "not a version-controlled repository", which the
+	// head's stable-git check takes for a repository (any non-empty status).
+	if vcs.Detect(workingDir) == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return vcs.Summary(ctx, workingDir)
 }
 
 // VolatileRepoState renders the live repository-state paragraph for the

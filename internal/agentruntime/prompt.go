@@ -42,7 +42,7 @@ func BuildInteractiveSystemPromptWithPromptRefs(
 	gitStatus string,
 	remoteAgentsInfo string,
 ) (string, []string) {
-	snap, hasSnap := GlobalSectionSnapshot()
+	snap, hasSnap := globalSectionSnapshotFor(workingDir)
 	var snapPtr *sectionSnapshot
 	if hasSnap {
 		snapPtr = &snap
@@ -187,13 +187,21 @@ func buildInteractiveSystemPrompt(
 
 	prompt = appendAutoMemory(prompt, globalAutoMem, projectAutoMem, "")
 
-	namedAgentInfo := buildNamedAgentHint(workingDir)
+	// A hint that names tools is only truthful where those tools exist: a
+	// front-end whose registry has no sub-agent or swarm tools must not send
+	// the model after them.
+	var namedAgentInfo string
+	if registryOffers(registry, "use_namedagent") {
+		namedAgentInfo = buildNamedAgentHint(workingDir)
+	}
 	if namedAgentInfo != "" {
 		prompt += "\n\n" + namedAgentInfo
 	}
 
-	if teamsHint := buildPersistentTeamsHint(); teamsHint != "" {
-		prompt += "\n\n" + teamsHint
+	if registryOffers(registry, "team_restore") {
+		if teamsHint := buildPersistentTeamsHint(); teamsHint != "" {
+			prompt += "\n\n" + teamsHint
+		}
 	}
 
 	// #5446 prompt-budget ledger: per-stage char sizes (~4 chars/token) so
@@ -355,7 +363,7 @@ func buildSharedAgentPrompt(ctx SubAgentPromptContext, task string) string {
 		}
 	}
 
-	if snap, ok := GlobalSectionSnapshot(); ok {
+	if snap, ok := globalSectionSnapshotFor(workingDir); ok {
 		prompt += snap.Overview
 		prompt += snap.Modified
 		prompt += snap.RepoHead
@@ -405,6 +413,17 @@ func sortedToolNames(registry *tool.Registry) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// registryOffers reports whether the prompt's tool list includes the tool
+// name. Without a registry nothing is known about the tools, so the answer
+// stays yes: callers that pass nil keep every hint.
+func registryOffers(registry *tool.Registry, name string) bool {
+	if registry == nil {
+		return true
+	}
+	_, ok := registry.Get(name)
+	return ok
 }
 
 // memoryRecallPointerSection is the fixed two-line Memory section — the

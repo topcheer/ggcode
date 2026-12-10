@@ -15,7 +15,19 @@ func ResolveCurrentSelection(cfg *config.Config) (*config.ResolvedEndpoint, prov
 	if cfg == nil {
 		return nil, nil, fmt.Errorf("config is nil")
 	}
-	resolved, err := cfg.ResolveActiveEndpoint()
+	return ResolveSelection(cfg, cfg.Vendor, cfg.Endpoint, cfg.Model)
+}
+
+// ResolveSelection resolves one explicit selection - vendor, endpoint and
+// model - and builds its provider, with the configured fallback chain behind
+// it, exactly as ResolveCurrentSelection does for the configured selection.
+// The configuration is only read: which selection is active stays as it was,
+// so two sessions of one process may each run their own selection.
+func ResolveSelection(cfg *config.Config, vendor, endpoint, model string) (*config.ResolvedEndpoint, provider.Provider, error) {
+	if cfg == nil {
+		return nil, nil, fmt.Errorf("config is nil")
+	}
+	resolved, err := cfg.ResolveEndpointSelection(vendor, endpoint, model)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -35,6 +47,14 @@ func ResolveCurrentSelection(cfg *config.Config) (*config.ResolvedEndpoint, prov
 	}
 
 	return resolved, prov, nil
+}
+
+// UsageCostUSD prices a usage at the rate its model is billed at. The second
+// result is false when the model has no metered rate (unknown, or covered by
+// a subscription): such usage has no per-token price to add up.
+func UsageCostUSD(vendor, endpoint, model string, usage provider.TokenUsage) (float64, bool) {
+	return cost.ResolveRate(vendor, endpoint, model).CostUSD(
+		usage.DisplayInputTokens(), usage.OutputTokens, usage.CacheRead, usage.CacheWrite)
 }
 
 func ActivateCurrentSelection(cfg *config.Config, vendor, endpoint, model string) (*config.ResolvedEndpoint, provider.Provider, error) {
