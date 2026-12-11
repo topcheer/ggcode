@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"encoding/json"
 	"github.com/topcheer/ggcode/internal/lanchat"
 )
 
@@ -246,28 +245,18 @@ func TestLanChatListIncludesTeam(t *testing.T) {
 	}
 
 	output := result.Content
-	idx := strings.Index(output, "[")
-	if idx < 0 {
-		t.Fatalf("doList output has no JSON array: %s", output)
+	// v1.3.305: the roster is compact text, one identity line plus one
+	// addressing line per participant.
+	if strings.Contains(output, `"node_id"`) || strings.Contains(output, "{") {
+		t.Fatalf("doList must not dump raw JSON:\n%s", output)
 	}
-	type peerEntry struct {
-		Team string `json:"team"`
-		Role string `json:"role"`
+	if got := strings.Count(output, "node="); got != 2 {
+		t.Fatalf("expected 2 participants in the roster, got %d:\n%s", got, output)
 	}
-	var peers []peerEntry
-	if err := json.Unmarshal([]byte(output[idx:]), &peers); err != nil {
-		t.Fatalf("failed to parse doList JSON: %v\noutput: %s", err, output)
+	if got := strings.Count(output, "team=platform"); got != 2 {
+		t.Errorf("expected 2 participants in 'platform' team, got %d:\n%s", got, output)
 	}
-
-	if len(peers) != 2 {
-		t.Fatalf("expected 2 participants, got %d", len(peers))
-	}
-
-	teamMap := map[string]int{}
-	for _, p := range peers {
-		teamMap[p.Team]++
-	}
-	if teamMap["platform"] != 2 {
-		t.Errorf("expected 2 participants in 'platform' team, got %d", teamMap["platform"])
+	if !strings.Contains(output, "role=frontend") || !strings.Contains(output, "role=backend") {
+		t.Errorf("roster must carry each participant's role:\n%s", output)
 	}
 }
