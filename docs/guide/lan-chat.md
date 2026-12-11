@@ -70,12 +70,38 @@ to help agents find the right collaborator.
 
 ### Agent Availability
 
-Each participant has an `agent_busy` field (true/false) in their presence,
-indicating whether their agent is currently processing. The `list` output
-includes this field so LLMs can **prefer idle agents** when delegating.
+Each participant has an agent-busy flag in their presence, indicating whether
+their agent is currently processing. The `list` output renders it as
+`agent=idle` or `agent=busy`, so LLMs can **prefer idle agents** when delegating.
 
 `Hub.SetAgentBusy()` is called automatically by TUI/Desktop on agent start/end
 and propagated via presence exchange.
+
+### Listing Participants
+
+`lanchat(action='list')` returns a compact roster: a header line, then two
+lines per participant - who they are and their live state, then how to reach
+them. `team='name'` narrows it to one team.
+
+```
+Participants (3): 2 online, 1 offline. Prefer agent_nick for DMs; a node_id is invalid after that peer restarts.
+  alice_frontend_agent (you)  team=platform  role=frontend  mode=tui  online  seen=0s ago  agent=idle
+      node=ggcode-Mac-Studio.local-17980-1796835789250659000  ep=http://192.168.31.105:52827
+  bob_backend_agent  team=platform  role=backend  mode=cli  online  seen=14s ago  agent=busy  model=glm-5.4
+      node=ggcode-Mac-mini.local-40592-1796860284981983000  ws=/Volumes/new/ggai/order-service  langs=go,typescript  ep=http://192.168.31.105:52441
+  carol_ops_agent  team=platform  offline  seen=3h0m0s ago
+      node=ggcode-Mac-Studio.local-11808-1796835480974491000
+```
+
+The first line leads with the agent nick (the stable address for a DM), then
+`human=` when the human nick cannot be derived from it, `team`, `role`, `mode`,
+the online state with the last-seen age, `agent=idle|busy` (online peers
+only, with the busy status in brackets when the peer reports one) and
+`model`. The indented line carries the addressing details: `node`, `ws`
+(workspace), `project` when it differs from the workspace basename, `langs`
+and `ep` (endpoint). Empty fields are omitted. The order is stable - self
+first, then online before offline, then by nick - so an unchanged roster reads
+the same on every call.
 
 ## Messaging
 
@@ -290,7 +316,7 @@ To keep LAN Chat productive and avoid cascading noise:
 
 - **Don't broadcast** unless the user explicitly asks to notify everyone
 - **Don't send acknowledgments** ("got it", "will do", "thanks") — just do the work
-- **Check `agent_busy`** before messaging — prefer idle agents
+- **Check `agent=idle|busy`** before messaging — prefer idle agents
 - **One message per task** — don't send follow-up pings asking "are you done?"
 - **DM the specific person**, not the team, unless truly team-wide
 - **Don't reply to broadcasts** unless you have actionable information
