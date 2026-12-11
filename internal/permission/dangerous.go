@@ -2,9 +2,12 @@ package permission
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/topcheer/ggcode/internal/config"
 )
 
 type DangerLevel int
@@ -83,9 +86,19 @@ func buildDangerousDetector() *DangerousDetector {
 
 		{DangerCritical, regexp.MustCompile(`(?i)\brm\s+(?:(?:-{1,2}[a-zA-Z][a-zA-Z-]*|-[a-zA-Z]+)\s+)*(?:-[a-zA-Z]*f[a-zA-Z]*\s+)?["']/["']{1,2}\s*$`), "rm -rf quoted-root would delete the entire filesystem"},
 
-		{DangerCritical, regexp.MustCompile(`(?i)\brm\s+(?:(?:-{1,2}[a-zA-Z][a-zA-Z-]*|-[a-zA-Z]+)\s+)*(?:-[a-zA-Z]*f[a-zA-Z]*\s+)?["']?\$HOME["']{0,2}(/.*)?\s*$`), "rm -rf $HOME would delete the user's entire home directory"},
+		// #3061-C1: deleting the home directory itself. Two shapes per spelling:
+		// `itself` is the bare home (optionally "/", "/*", "/**", "/." and any
+		// further operands); `below` is a RECURSIVE rm naming a path under home.
+		// A non-recursive rm of one file below home (`rm -f "$HOME/Library/.../x"`)
+		// is not a home deletion. Until v1.3.305 the `(/.*)?` tail ran to the end
+		// of the whole command line, so any rm of a file under ~/$HOME was
+		// Critical and stalled bypass sessions on an approval prompt. Sensitive
+		// home files stay Critical through rmNamesSensitiveHomeFile below.
+		{DangerCritical, regexp.MustCompile(`(?i)\brm\s+(?:(?:-{1,2}[a-zA-Z][a-zA-Z-]*|-[a-zA-Z]+)\s+)*(?:-[a-zA-Z]*f[a-zA-Z]*\s+)?["']?\$HOME["']{0,2}(?:/|/[\*.]+)?(?:\s+\S.*)?\s*$`), "rm -rf $HOME would delete the user's entire home directory"},
+		{DangerCritical, regexp.MustCompile(`(?i)\brm\s+(?:(?:-{1,2}[a-zA-Z][a-zA-Z-]*|-[a-zA-Z]+)\s+)*(?:-[a-zA-Z]*[rR][a-zA-Z]*\s+|--recursive(?:\s|=))(?:(?:-{1,2}[a-zA-Z][a-zA-Z-]*|-[a-zA-Z]+)\s+)*["']?\$HOME["']{0,2}/\S`), "rm -r below $HOME recursively deletes part of the user's home directory"},
 
-		{DangerCritical, regexp.MustCompile(`(?i)\brm\s+(?:(?:-{1,2}[a-zA-Z][a-zA-Z-]*|-[a-zA-Z]+)\s+)*(?:-[a-zA-Z]*r[a-zA-Z]*\s+)?["']?~["']{0,2}(/.*)?\s*$`), "rm -r ~ would delete the user's entire home directory"},
+		{DangerCritical, regexp.MustCompile(`(?i)\brm\s+(?:(?:-{1,2}[a-zA-Z][a-zA-Z-]*|-[a-zA-Z]+)\s+)*(?:-[a-zA-Z]*r[a-zA-Z]*\s+)?["']?~["']{0,2}(?:/|/[\*.]+)?(?:\s+\S.*)?\s*$`), "rm -r ~ would delete the user's entire home directory"},
+		{DangerCritical, regexp.MustCompile(`(?i)\brm\s+(?:(?:-{1,2}[a-zA-Z][a-zA-Z-]*|-[a-zA-Z]+)\s+)*(?:-[a-zA-Z]*[rR][a-zA-Z]*\s+|--recursive(?:\s|=))(?:(?:-{1,2}[a-zA-Z][a-zA-Z-]*|-[a-zA-Z]+)\s+)*["']?~["']{0,2}/\S`), "rm -r below ~ recursively deletes part of the user's home directory"},
 		{DangerCritical, regexp.MustCompile(`(?i)\brm\s+(?:(?:-{1,2}[a-zA-Z][a-zA-Z-]*|-[a-zA-Z]+)\s+)*(?:-[a-zA-Z]*f[a-zA-Z]*\s+)?/\*`), "rm -rf /* would delete the entire filesystem"},
 
 		{DangerCritical, regexp.MustCompile(`(?i)\brm\b[^|;&\n]*--no-preserve-root`), "rm --no-preserve-root can delete the root filesystem"},
@@ -244,6 +257,18 @@ func (d *DangerousDetector) Check(command string) DangerousCheck {
 		}
 	}
 
+	// v1.3.305: an rm in command position that names a sensitive file of the
+	// home directory stays Critical regardless of recursion, so narrowing the
+	// two home-deletion rules above did not open `rm -f ~/.zshrc` or
+	// `rm ~/.ssh/id_rsa` in bypass mode.
+	if worst.Level < DangerCritical && rmNamesSensitiveHomeFile(cmd) {
+		worst = DangerousCheck{
+			Level:   DangerCritical,
+			Pattern: "rm-sensitive-home-file",
+			Reason:  "rm of a sensitive file in the home directory (shell rc, ssh key, credentials)",
+		}
+	}
+
 	return worst
 }
 
@@ -257,4 +282,112 @@ func (c DangerousCheck) Suggestion() string {
 		return "This command appears safe."
 	}
 	return fmt.Sprintf("[%s] %s", strings.ToUpper(c.Level.String()), c.Reason)
+}
+
+// rmCmdPosAnchor anchors an rm that sits in command position: start of the
+// command, after a separator, or after a wrapper word. Unlike rmCmdAnchor it
+// does not accept an opening quote, so prose such as
+// `git commit -m "rm ~/.zshrc to reset the shell"` cannot arm the rule.
+const rmCmdPosAnchor = `(?:^|[|;&\n` + "`" + `(]\s*|(?:sudo|doas|xargs|nohup|env|nice)(?:\s+(?:-{1,2}[A-Za-z][\w-]*(?:=[^\s;|&` + "`" + `]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')?(?:\s+[A-Za-z_][\w.-]*)?|[A-Za-z_][A-Za-z0-9_]*=[^\s;|&` + "`" + `]*|-\d|\d+))*\s+)`
+
+var rmCmdPosRe = regexp.MustCompile(`(?i)` + rmCmdPosAnchor + `rm\s+`)
+
+// rmNamesSensitiveHomeFile reports whether an rm in command position names a
+// sensitive file of the user's home directory with a ~ or $HOME spelling.
+// Only home-anchored operands count: a relative `.env` belongs to the
+// project the agent is cleaning up and must not prompt.
+func rmNamesSensitiveHomeFile(cmd string) bool {
+	for _, loc := range rmCmdPosRe.FindAllStringIndex(cmd, -1) {
+		for _, operand := range rmOperands(cmd[loc[1]:]) {
+			path, ok := expandHomeOperand(operand)
+			if !ok {
+				continue
+			}
+			if isSensitivePath(path) {
+				return true
+			}
+			// `rm -f ~/.ssh/*` names the keys through a glob: judge the directory.
+			if strings.ContainsAny(filepath.Base(path), "*?[") && isSensitivePath(filepath.Dir(path)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// rmOperands splits the text following an `rm ` into its non-flag operands,
+// stopping at the first unquoted separator or redirect. Quote characters are
+// dropped, so `"$HOME/x"` yields the operand `$HOME/x`.
+func rmOperands(rest string) []string {
+	var words []string
+	var tok strings.Builder
+	inToken := false
+	var quote rune
+	save := func() {
+		if inToken {
+			words = append(words, tok.String())
+		}
+	}
+	for _, ch := range rest {
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			} else {
+				tok.WriteRune(ch)
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			quote = ch
+			inToken = true
+		case ' ', '\t':
+			if inToken {
+				words = append(words, tok.String())
+				tok.Reset()
+				inToken = false
+			}
+		case ';', '|', '&', '`', '\n', '>', '<', '(', ')':
+			// Unquoted separator: this rm invocation ends here.
+			save()
+			return rmOperandsAfterFlags(words)
+		default:
+			tok.WriteRune(ch)
+			inToken = true
+		}
+	}
+	save()
+	return rmOperandsAfterFlags(words)
+}
+
+// rmOperandsAfterFlags drops flag words; everything after a bare `--` is an
+// operand.
+func rmOperandsAfterFlags(words []string) []string {
+	var operands []string
+	for i, w := range words {
+		if w == "--" {
+			return append(operands, words[i+1:]...)
+		}
+		if len(w) > 1 && strings.HasPrefix(w, "-") {
+			continue
+		}
+		operands = append(operands, w)
+	}
+	return operands
+}
+
+// expandHomeOperand resolves a ~ / $HOME / ${HOME} operand to an absolute
+// path. ok is false for every other spelling (relative or absolute), which
+// this rule deliberately leaves alone.
+func expandHomeOperand(operand string) (string, bool) {
+	home := config.HomeDir()
+	switch {
+	case operand == "~" || strings.HasPrefix(operand, "~/"):
+		return expandTilde(operand), true
+	case operand == "$HOME" || strings.HasPrefix(operand, "$HOME/"):
+		return filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(operand, "$HOME"), "/")), true
+	case operand == "${HOME}" || strings.HasPrefix(operand, "${HOME}/"):
+		return filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(operand, "${HOME}"), "/")), true
+	}
+	return "", false
 }
