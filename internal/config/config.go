@@ -575,6 +575,13 @@ type A2AConfig struct {
 	// off, "metadata" | "full" = on with descending detail.
 	Introspection string `yaml:"introspection,omitempty"`
 
+	// IntrospectSameWorkspaceOnly opts back into the #5597 same-workspace
+	// boundary for peer introspection (runtime/snapshot): when true, callers
+	// outside this workspace are denied with -32003. Default false =
+	// cross-workspace introspection is open, the same reach message/send
+	// already has behind the auth gate.
+	IntrospectSameWorkspaceOnly bool `yaml:"introspect_same_workspace_only,omitempty"`
+
 	disabledExplicit bool
 }
 
