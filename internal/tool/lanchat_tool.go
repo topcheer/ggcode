@@ -55,7 +55,10 @@ type agentRateLimiter struct {
 	senderBudget *senderDMBudget
 }
 
-const defaultAgentDMCooldown = 150 * time.Second
+// defaultAgentDMCooldown backs the per-pair gate when the tool was built with
+// a zero cooldown. config.DefaultLanChatDMCooldown is the single source of the
+// default, so the config layer and the gate cannot drift apart.
+const defaultAgentDMCooldown = config.DefaultLanChatDMCooldown
 
 func newAgentRateLimiter() *agentRateLimiter {
 	return &agentRateLimiter{
