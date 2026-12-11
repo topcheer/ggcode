@@ -228,8 +228,8 @@ func TestContextManager_Summarize_RetainsRecentGroup(t *testing.T) {
 	}
 
 	msgs := cm.Messages()
-	if len(msgs) != 4 {
-		t.Fatalf("expected system + summary + 2 recent = 4 messages, got %d", len(msgs))
+	if len(msgs) < 4 || len(msgs)%2 != 0 {
+		t.Fatalf("expected system + summary + whole recent turns (even count), got %d messages", len(msgs))
 	}
 	if msgs[0].Role != "system" {
 		t.Fatalf("expected first message to be system, got %s", msgs[0].Role)
@@ -237,11 +237,22 @@ func TestContextManager_Summarize_RetainsRecentGroup(t *testing.T) {
 	if !containsSummaryMarker(msgs[1]) {
 		t.Fatalf("expected second message to be summary")
 	}
-	if msgs[2].Role != "user" || !strings.Contains(msgs[2].Content[0].Text, "user-49") {
-		t.Fatalf("expected retained user-49, got role=%s text=%q", msgs[2].Role, msgs[2].Content[0].Text)
+
+	// The verbatim tail is whole interaction groups, newest last, and never
+	// more than half of the conversation.
+	recent := msgs[2:]
+	if len(recent) > 50 {
+		t.Fatalf("kept %d recent messages: a compaction may not keep more than half of the conversation", len(recent))
 	}
-	if msgs[3].Role != "assistant" || !strings.Contains(msgs[3].Content[0].Text, "assistant-49") {
-		t.Fatalf("expected retained assistant-49, got role=%s text=%q", msgs[3].Role, msgs[3].Content[0].Text)
+	firstTurn := 50 - len(recent)/2
+	for i, msg := range recent {
+		wantRole, wantText := "user", fmt.Sprintf("user-%d", firstTurn+i/2)
+		if i%2 == 1 {
+			wantRole, wantText = "assistant", fmt.Sprintf("assistant-%d", firstTurn+i/2)
+		}
+		if msg.Role != wantRole || !strings.Contains(msg.Content[0].Text, wantText) {
+			t.Fatalf("recent[%d]: expected retained %s %q, got role=%s text=%q", i, wantRole, wantText, msg.Role, msg.Content[0].Text)
+		}
 	}
 }
 

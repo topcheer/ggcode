@@ -35,6 +35,16 @@ Nothing else shrinks or rewrites the context. There is no pre-send truncation: a
 
 > The same month removed the **pre-send hard guard**, for the same reason. `ensurePromptSendable` dropped the oldest conversation groups whenever the token count reached the prompt budget — and that budget sits *below* the auto-compact threshold, so a turn running in that band dropped 6-14 groups on *every* request. Each drop rewrote the prompt prefix (0% cached input for the whole turn), and because the cut always landed back below the threshold the LLM summary never ran at all.
 
+### What stays verbatim (`buildSummaryPlan`)
+
+A compaction replaces everything before a verbatim tail with the summary. The tail is the newest whole interaction groups (a user turn plus everything up to the next user turn) that fit in `maxRecentGroupTokenRatio` (15%) of the window, and never more than half of the conversation - a compaction that kept most of what it was asked to shrink would not be one. The newest group always survives (issue #324: the live request is never summarized away).
+
+When that newest group is itself bigger than the budget - one long turn, a request plus hundreds of tool calls - it is cut inside: the opening user turn stays, the newest part of the turn that fits the budget stays, and everything in between goes to the summary. The cut only lands on an assistant message with no tool call still awaiting a result on the summarized side, so neither side ends up with half of a tool exchange. With no valid cut the group is kept whole.
+
+> Until 2026-12 the planner looked at the newest group only and kept it whole whatever its size. In a long turn that group *was* the context: on a measured session auto-compact fired ten times in 22 minutes at ~345K tokens and every pass left 345-374K, because the only thing outside the group was the previous summary (~1.4K tokens), which each pass then re-summarized at full price with a 0% cache hit.
+
+`Manager.CompactGain()` is the size of that summarized part minus the summary budget. `maybeAutoCompact` skips the background pass while it is `<= 0`, so a context that cannot shrink no longer re-runs the summarization on every cooldown expiry.
+
 ### Summary generation (`summarizeMessages`)
 
 All three LLM summarization paths (manual `/compact`, reactive, background precompact) go through `context.Manager.Summarize` on `Agent.SummarizationProvider()` — the `aux_model` when one is configured, else the main model.
