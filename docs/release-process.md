@@ -16,6 +16,9 @@ The main release workflow is `.github/workflows/release-mas.yml` ("Release MAS";
 - `push.tags: ["v*"]` for real releases
 - `workflow_dispatch` for manual packaging / dry-run style jobs
 
+The VS Code extension has its own tag series, `vscode-vX.Y.Z`, and its own workflow (section 13);
+those tags do not trigger `Release MAS`.
+
 ## 2. Files that usually change in a normal release
 
 At a minimum, check these files before tagging:
@@ -621,7 +624,27 @@ The store pipelines also accept manual dispatch, always with `--ref <branch>` so
 | `Deploy Mac App Store` (`deploy-mas.yml`) | `package_version` (required in practice), `testflight_only` | Full MAS build + upload; `testflight_only=true` stops after the build is `VALID` and skips review submission (section 4.1) |
 | `Mobile Release` (`mobile-release.yml`) | `platform`, `testflight_only`, `version`, `build_number_override` | `platform=ios` + `testflight_only=true` uploads to TestFlight only; with `version` + `build_number_override` both are written into `ios/Runner/Info.plist` without a repo bump (section 3.5) |
 
-## 13. Source of truth
+## 13. VS Code extension releases
+
+The VS Code extension (`vscode/`) is released by `.github/workflows/vscode-extension.yml`, separately from the core release:
+
+| Trigger | Effect |
+|---|---|
+| `pull_request` touching `vscode/**`, the workflow or `internal/webui/dist/**` | Unit tests, then one `.vsix` per target (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`) with the runtime cross-compiled for it; nothing is published |
+| `push.tags: ["vscode-v*"]` | The same build, then a GitHub release `vscode-v<version>` carrying the five packages, then a publish of all five to [Open VSX](https://open-vsx.org/extension/topcheer/ggcode) (`topcheer.ggcode`) |
+| `workflow_dispatch` | Build only, unless the `publish` input is set |
+
+Notes:
+
+- `vscode-v*` does not match the `v*` pattern of `Release MAS`; the two tag series are independent, and the GitHub release of an extension tag is never marked as the repository's latest release.
+- The build fails when the tag version differs from `version` in `vscode/package.json`, and when a package is not marked with its target platform: the registry would file it as `universal` and the five packages would collide.
+- A version already on the registry is skipped on a re-run. A published version cannot be replaced; fix forward with a new `vscode-v<version>` tag.
+- Publishing needs one of:
+  - a [trusted publisher](https://open-vsx.org/user-settings/trusted-publishers) registered for this repository and workflow by an owner of the `topcheer` namespace: the workflow's OIDC ID token is exchanged for a short-lived token (`id-token: write` on the publish job);
+  - the `OVSX_PAT` repository secret, an Open VSX [access token](https://open-vsx.org/user-settings/tokens). It takes precedence.
+- The `topcheer` namespace has to exist on Open VSX before the first publish (`npx ovsx create-namespace topcheer`, or once through the web UI).
+
+## 14. Source of truth
 
 If this document and the automation disagree, trust the code in:
 
@@ -633,3 +656,4 @@ If this document and the automation disagree, trust the code in:
 6. `scripts/dev/verify-ci.sh`
 7. `scripts/release/render-notes.sh`
 8. `scripts/release/publish-site-branch.sh`
+9. `.github/workflows/vscode-extension.yml`

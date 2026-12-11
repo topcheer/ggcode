@@ -7,11 +7,12 @@ import ShareModal from "@/pages/ShareModal";
 import TunnelModal from "@/pages/TunnelModal";
 import { useChat } from "@/store/chat";
 import { usePane } from "@/store/pane";
+import { initialView, THEME_EVENT } from "./embed";
 
-type Theme = "dark" | "light" | "system";
+export type Theme = "dark" | "light" | "system";
 type View = "chat" | "settings";
 
-function applyTheme(t: Theme) {
+export function applyTheme(t: Theme) {
   localStorage.setItem("ggcode-theme", t);
   const effective =
     t === "system"
@@ -31,7 +32,13 @@ const THEME_LABEL: Record<Theme, string> = { dark: "暗色", light: "亮色", sy
 
 export default function App() {
   const [theme, setThemeState] = useState<Theme>(currentTheme());
-  const [view, setView] = useState<View>("chat");
+  const [view, setView] = useState<View>(initialView());
+  // Embed mode: the host pushes theme changes as events (embed.ts).
+  useEffect(() => {
+    const onHostTheme = (ev: Event) => setThemeState((ev as CustomEvent<Theme>).detail);
+    window.addEventListener(THEME_EVENT, onHostTheme);
+    return () => window.removeEventListener(THEME_EVENT, onHostTheme);
+  }, []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const resetChat = useChat((s) => s.reset);
   const loadHistory = useChat((s) => s.loadHistory);

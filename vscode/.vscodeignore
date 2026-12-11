@@ -1,0 +1,16 @@
+# Everything that is not needed at runtime stays out of the VSIX.
+.vscode/**
+src/**
+test/**
+test-runner/**
+scripts/**
+node_modules/**
+dist/test/**
+*.vsix
+*.log
+esbuild.mjs
+tsconfig.json
+pnpm-lock.yaml
+**/*.map
+**/*.ts
+.gitignore

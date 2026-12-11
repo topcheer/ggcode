@@ -1,0 +1,180 @@
+name: VS Code extension
+
+# Builds the ggcode VS Code extension (vscode/) - the extension plus the
+# bundled ggcode runtime - as one platform-specific .vsix per target.
+#
+#   pull_request touching vscode/      build + unit tests, no release
+#   workflow_dispatch                  build; publish too when `publish` is set
+#   tag vscode-v<version>              build, attach the packages to a GitHub
+#                                      release, publish them to Open VSX
+#
+# The extension is versioned independently of the core v* tags (which run
+# release-mas.yml): a tag must be `vscode-v<version>` and match the `version`
+# in vscode/package.json (checked in the build job).
+
+on:
+  push:
+    tags: ["vscode-v*"]
+  pull_request:
+    paths:
+      - "vscode/**"
+      - ".github/workflows/vscode-extension.yml"
+      # The bundled runtime embeds this directory.
+      - "internal/webui/dist/**"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Also publish the built packages to Open VSX"
+        type: boolean
+        default: false
+
+concurrency:
+  group: vscode-extension-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: 0
+  GOTOOLCHAIN: local
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [darwin-arm64, darwin-x64, linux-x64, linux-arm64, win32-x64]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          # Node 22: the major the publish job needs for ovsx; keep both jobs on it.
+          node-version: 22
+      # vscode/ has no `packageManager` pin (it would end up in the published
+      # extension manifest), so pnpm is installed explicitly. Keep this in
+      # step with the pnpm that generated vscode/pnpm-lock.yaml (9.15.x).
+      - name: Install pnpm
+        run: npm install -g pnpm@9.15.9
+      - name: Check the tag against vscode/package.json
+        if: startsWith(github.ref, 'refs/tags/vscode-v')
+        run: |
+          set -eu
+          manifest="$(node -p "require('./vscode/package.json').version")"
+          tag="${GITHUB_REF_NAME#vscode-v}"
+          if [ "$manifest" != "$tag" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME but vscode/package.json says $manifest - set the manifest version to $tag and move the tag"
+            exit 1
+          fi
+          echo "releasing ggcode for VS Code $tag"
+      - name: Unit tests
+        working-directory: vscode
+        run: |
+          set -eu
+          pnpm install --frozen-lockfile --prefer-offline
+          pnpm run typecheck
+          pnpm test
+      # Cross-compiles the runtime for the target and packages it with the
+      # extension: out/ggcode-vscode-<version>-<target>.vsix
+      - name: Build the package
+        run: bash vscode/scripts/package.sh "${{ matrix.target }}"
+      # The registry tells the platforms apart by this marker; a package built
+      # without it counts as "universal" and five of them would collide.
+      - name: Check the package is marked for the target
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -eu
+          manifest="$(unzip -p vscode/out/ggcode-vscode-*-"${TARGET}".vsix extension.vsixmanifest)"
+          case "$manifest" in
+            *"TargetPlatform=\"${TARGET}\""*) echo "the package is marked for ${TARGET}" ;;
+            *) echo "::error::the package is not marked for target ${TARGET}"; exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix-${{ matrix.target }}
+          path: vscode/out/*.vsix
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/vscode-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vsix-*
+          path: dist
+          merge-multiple: true
+      - name: Attach the packages to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#vscode-v}"
+          {
+            echo "ggcode for VS Code $version. Each package bundles the ggcode runtime for its platform:"
+            echo
+            for package in dist/*.vsix; do echo "- $(basename "$package")"; done
+            echo
+            echo "Install the package for your platform from the Extensions view (... menu > Install from VSIX...) or with:"
+            echo
+            echo "    code --install-extension ggcode-vscode-$version-<target>.vsix"
+            echo
+            echo "The same packages are published on Open VSX: https://open-vsx.org/extension/topcheer/ggcode"
+          } > /tmp/vscode-release-notes.md
+          # Idempotent on a re-run: the release of a re-pushed tag already exists.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.vsix --clobber
+          else
+            # --latest=false keeps the core v* release as the repository's "Latest".
+            gh release create "$tag" --title "ggcode for VS Code $version" --verify-tag --latest=false --notes-file /tmp/vscode-release-notes.md dist/*.vsix
+          fi
+
+  publish:
+    name: Publish to Open VSX
+    needs: [build, release]
+    if: >-
+      (startsWith(github.ref, 'refs/tags/vscode-v') && needs.release.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Open VSX trusted publishing: the registry exchanges the workflow's
+      # OIDC ID token for a short-lived publishing token, so no PAT is needed
+      # when a trusted publisher is registered for the namespace
+      # (https://open-vsx.org/user-settings/trusted-publishers).
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vsix-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # A repository secret OVSX_PAT (https://open-vsx.org/user-settings/tokens)
+      # takes precedence over trusted publishing when it is set.
+      # --skip-duplicate keeps a re-run after a partial publish from failing
+      # on the versions that made it to the registry. --packagePath takes
+      # several already packaged files; each is published once for the
+      # target platform baked into it.
+      - name: Publish each package
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx --yes ovsx@1.5.0 publish --skip-duplicate --packagePath dist/*.vsix

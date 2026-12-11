@@ -1530,6 +1530,19 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 		return st
 	})
 
+	// `ggcode serve`: hand the listening endpoint to the supervising frontend
+	// only once every handler above is wired, so a frontend that attaches on
+	// the handshake never races a half-initialised API.
+	if serveReadyHook != nil {
+		serveReadyHook(serveReady{
+			Addr:      webuiSrv.Addr(),
+			URL:       "http://" + webuiSrv.Addr(),
+			Token:     webuiSrv.Token(),
+			SessionID: ses.ID,
+			Mode:      cfg.DefaultMode,
+		})
+	}
+
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 

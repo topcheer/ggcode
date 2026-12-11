@@ -264,6 +264,33 @@ Multiple instances in the same workspace each appear as separate entries.
 
 Stale port files (from crashed or killed processes) are automatically cleaned up on read.
 
+### serve
+
+Run the backend that GUI frontends use, headlessly, and announce it on stdout:
+
+```bash
+ggcode serve                                # print the JSON handshake once the API is listening
+ggcode serve --ready-file /run/ggcode.json  # also write the handshake to a file
+ggcode serve --resume <sessionID>           # resume a previous session (full mode only)
+```
+
+`serve` hosts the same HTTP+WebSocket API as the daemon on `127.0.0.1` (random port), protected by a
+random bearer token. The VS Code extension starts it; other frontends can use it the same way. The
+handshake is one JSON line on stdout:
+
+```json
+{"type": "ggcode.serve.ready", "addr": "127.0.0.1:52341", "url": "http://127.0.0.1:52341", "token": "...", "pid": 1234, "configured": true, "first_run": false}
+```
+
+- `configured` is `false` when no usable provider is selected (a machine that never ran ggcode, or
+  a key that was never entered). The process then serves only the configuration API, so a frontend
+  can run its first-run setup through the same endpoints the CLI uses, and restarts the process
+  afterwards to get an agent.
+- `first_run` is `true` when no config file existed before this start.
+- `--ready-file` writes the same object atomically (readable by the owner only) to the given path,
+  for a parent process that does not read stdout.
+- The process exits with code `75` when the API requested a restart.
+
 ### bom
 
 Print a bill of materials for the agent's learning artifacts (see [Learning-Artifact BOM](learning-artifact-bom.md)):

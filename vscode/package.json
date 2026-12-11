@@ -1,0 +1,158 @@
+{
+  "name": "ggcode",
+  "displayName": "ggcode",
+  "description": "The ggcode coding agent in VS Code: chat, tools, sessions and settings, backed by the bundled ggcode runtime.",
+  "version": "0.1.0",
+  "publisher": "topcheer",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/topcheer/ggcode.git",
+    "directory": "vscode"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other",
+    "Machine Learning"
+  ],
+  "keywords": [
+    "ggcode",
+    "ai",
+    "agent",
+    "coding assistant"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./dist/extension.js",
+  "icon": "icons/ggcode.png",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "ggcode",
+          "title": "ggcode",
+          "icon": "icons/activitybar.svg"
+        }
+      ]
+    },
+    "views": {
+      "ggcode": [
+        {
+          "type": "webview",
+          "id": "ggcode.chat",
+          "name": "Chat",
+          "icon": "icons/chat.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "ggcode.openChat",
+        "title": "Open Chat",
+        "category": "ggcode",
+        "icon": "icons/chat.svg"
+      },
+      {
+        "command": "ggcode.openSettings",
+        "title": "Settings",
+        "category": "ggcode"
+      },
+      {
+        "command": "ggcode.configureProvider",
+        "title": "Configure Provider (API Key, Model)",
+        "category": "ggcode"
+      },
+      {
+        "command": "ggcode.restartBackend",
+        "title": "Restart Backend",
+        "category": "ggcode"
+      },
+      {
+        "command": "ggcode.showOutput",
+        "title": "Show Backend Output",
+        "category": "ggcode"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "ggcode.openSettings",
+          "when": "view == ggcode.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "ggcode.restartBackend",
+          "when": "view == ggcode.chat",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "ggcode.openChat"
+        },
+        {
+          "command": "ggcode.openSettings"
+        },
+        {
+          "command": "ggcode.configureProvider"
+        },
+        {
+          "command": "ggcode.restartBackend"
+        },
+        {
+          "command": "ggcode.showOutput"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "ggcode",
+      "properties": {
+        "ggcode.binaryPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Path to a `ggcode` executable to use instead of the one bundled with the extension. Leave empty to use the bundled runtime."
+        },
+        "ggcode.theme": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "dark",
+            "light"
+          ],
+          "default": "auto",
+          "description": "Theme of the ggcode panel. `auto` follows the VS Code color theme."
+        },
+        "ggcode.startupTimeoutSeconds": {
+          "type": "number",
+          "default": 60,
+          "minimum": 10,
+          "maximum": 600,
+          "description": "How long to wait for the ggcode backend to come up before reporting a startup failure."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs --production",
+    "dev": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node scripts/test.mjs",
+    "package": "bash scripts/package.sh",
+    "e2e": "bash scripts/e2e-vscode.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "@types/vscode": "^1.95.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

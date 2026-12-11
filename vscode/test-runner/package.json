@@ -1,0 +1,14 @@
+{
+  "name": "ggcode-test-runner",
+  "displayName": "ggcode test runner",
+  "description": "Hosts the ggcode integration tests inside VS Code while the extension under test stays exactly as packaged (VSIX). Never published.",
+  "version": "0.0.0",
+  "publisher": "ggcode",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "main": "./index.js",
+  "extensionDependencies": [
+    "topcheer.ggcode"
+  ]
+}
