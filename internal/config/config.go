@@ -537,9 +537,16 @@ type LanChatConfig struct {
 	APIKey string `yaml:"api_key,omitempty" json:"api_key,omitempty"`
 }
 
+// DefaultLanChatDMCooldown is the per-pair cooldown between two
+// agent-originated lanchat DMs when lanchat.dm_cooldown is unset. Short enough
+// that an agent reply does not stall a multi-step handoff, long enough that
+// the per-pair gate still stops a chatty loop from pinging one peer
+// continuously (the per-sender rolling budget is the second gate).
+const DefaultLanChatDMCooldown = 30 * time.Second
+
 func (c LanChatConfig) EffectiveDMCooldown() time.Duration {
 	if c.DMCooldown <= 0 {
-		return 150 * time.Second
+		return DefaultLanChatDMCooldown
 	}
 	return c.DMCooldown
 }
