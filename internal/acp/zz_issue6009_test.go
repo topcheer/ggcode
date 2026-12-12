@@ -252,14 +252,19 @@ func TestIssue6009_PromptResponseEndsTheTurn(t *testing.T) {
 	resp, before := w.call("session/prompt", w.promptParams())
 
 	// A client ends the turn as soon as it reads the response, so everything
-	// the turn produced has to be on the wire before it.
-	want := []string{"agent_message_chunk", "tool_call", "tool_call_update", "agent_message_chunk"}
+	// the turn produced has to be on the wire before it - the title derived
+	// from the first user message included.
+	want := []string{"agent_message_chunk", "tool_call", "tool_call_update", "agent_message_chunk", "session_info_update"}
 	if got := issue6009UpdateTypes(before); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("updates before the response = %v, want %v", got, want)
 	}
-	last := before[len(before)-1]
-	if last["method"] != "session/prompt_complete" {
-		t.Fatalf("message right before the response = %v, want session/prompt_complete", last["method"])
+	// The response ends the turn. The agent must not announce that with a
+	// notification of its own: session/prompt_complete was never in the ACP
+	// schema, and official clients report it as an unknown method.
+	for _, msg := range before {
+		if msg["method"] == "session/prompt_complete" {
+			t.Fatalf("the agent still sends session/prompt_complete: %v", msg)
+		}
 	}
 	if got := issue6009StopReason(t, resp); got != "end_turn" {
 		t.Errorf("stopReason = %q, want end_turn", got)
@@ -306,25 +311,17 @@ func TestIssue6009_PromptResponseReportsCancellation(t *testing.T) {
 		t.Fatalf("session/cancel: %v", cancelResp["error"])
 	}
 
-	resp, before := w.await(promptID)
+	resp, _ := w.await(promptID)
 	if got := issue6009StopReason(t, resp); got != "cancelled" {
 		t.Errorf("stopReason = %q, want cancelled", got)
-	}
-	last := before[len(before)-1]
-	if last["method"] != "session/prompt_complete" {
-		t.Errorf("message right before the response = %v, want session/prompt_complete", last["method"])
 	}
 }
 
 func TestIssue6009_PromptResponseReportsFailure(t *testing.T) {
 	w := newIssue6009Wire(t, &issue6009Provider{fail: errors.New("provider exploded")})
 
-	resp, before := w.call("session/prompt", w.promptParams())
+	resp, _ := w.call("session/prompt", w.promptParams())
 
-	last := before[len(before)-1]
-	if last["method"] != "session/prompt_complete" {
-		t.Fatalf("message right before the response = %v, want session/prompt_complete", last["method"])
-	}
 	// "error" is not a StopReason the ACP schema knows, so a failed turn is
 	// reported the JSON-RPC way instead of with an invented stop reason.
 	rpcErr, _ := resp["error"].(map[string]interface{})
@@ -381,9 +378,21 @@ func TestIssue6009_LoadAnswersWithModesAndReplaysToolCalls(t *testing.T) {
 	if !ok {
 		t.Fatalf("session/load response has no result object (this is what left the client on \"Loading session…\" forever): %v", resp)
 	}
+	// The keys are the ACP schema's: currentModeId / availableModes.
 	modes, _ := result["modes"].(map[string]interface{})
-	if list, _ := modes["modes"].([]interface{}); len(list) == 0 || modes["current"] == "" {
+	list, _ := modes["availableModes"].([]interface{})
+	if len(list) == 0 || modes["currentModeId"] == "" {
 		t.Errorf("session/load modes = %v, want the session's modes and the current one", modes)
+	}
+	for _, m := range list {
+		mode, ok := m.(map[string]interface{})
+		if !ok {
+			t.Fatalf("a mode must be an object, got %T", m)
+		}
+		id, _ := mode["id"].(string)
+		if id != "supervised" && id != "bypass" {
+			t.Errorf("the picker must offer only canonical switchable modes, got %v", list)
+		}
 	}
 	if opts, _ := result["configOptions"].([]interface{}); len(opts) == 0 {
 		t.Error("session/load returned no configOptions")
@@ -459,8 +468,12 @@ func TestIssue6009_ReplayKeepsMediaAndSkipsUnknownBlocks(t *testing.T) {
 	if updates[0]["sessionUpdate"] != "user_message_chunk" || updates[1]["sessionUpdate"] != "user_message_chunk" {
 		t.Errorf("user chunks = %v %v", updates[0], updates[1])
 	}
-	if image, _ := updates[1]["content"].(map[string]interface{}); image["type"] != "image" || image["imageData"] != "aGk=" {
+	// An image chunk is the schema's {type, mimeType, data}.
+	if image, _ := updates[1]["content"].(map[string]interface{}); image["type"] != "image" || image["data"] != "aGk=" || image["mimeType"] != "image/png" {
 		t.Errorf("image block = %v, want it replayed as an image chunk", updates[1]["content"])
+	}
+	if image, _ := updates[1]["content"].(map[string]interface{}); image["imageData"] != nil {
+		t.Errorf("image block uses a pre-conformance key: %v", image)
 	}
 	if strings.Contains(buf.String(), "not part of the ACP content model") {
 		t.Error("a block type the ACP schema does not define was replayed")

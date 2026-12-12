@@ -51,19 +51,13 @@ func TestIssue1051_CloseAfterEarlyStartFailure(t *testing.T) {
 	}
 }
 
-func TestIssue1053_SessionUpdateStopReasonFeedsPromptDone(t *testing.T) {
+// #1053 was about a session/update carrying a stop reason that ended the
+// turn. That field was never part of the ACP schema: a turn ends with the
+// response of session/prompt, and an update must not end it.
+func TestIssue1053_SessionUpdateDoesNotEndPrompt(t *testing.T) {
 	c := NewClient(DiscoveredAgent{
 		Def: AgentDef{Name: "x", ACPCommand: []string{"x"}},
 	}, t.TempDir(), nil, nil)
-
-	for _, r := range []StopReason{StopReasonEndTurn, StopReasonMaxTurns, StopReasonCancelled, StopReasonError} {
-		if !terminalStopReason(r) {
-			t.Fatalf("%s must be terminal", r)
-		}
-	}
-	if terminalStopReason(StopReasonToolUse) || terminalStopReason("") {
-		t.Fatal("tool_use/empty must not be terminal")
-	}
 
 	c.promptMu.Lock()
 	c.activePromptID = "sess-1"
@@ -72,16 +66,13 @@ func TestIssue1053_SessionUpdateStopReasonFeedsPromptDone(t *testing.T) {
 
 	params, _ := json.Marshal(SessionNotification{
 		SessionID: "sess-1",
-		Update:    SessionUpdate{Type: UpdateAgentMessageChunk, StopReason: StopReasonEndTurn},
+		Update:    SessionUpdate{Type: UpdateAgentMessageChunk, Content: &ContentBlock{Type: "text", Text: "done"}},
 	})
 	c.handleSessionUpdate(&JSONRPCRequest{Method: "session/update", Params: params})
 
 	select {
 	case resp := <-c.promptDone:
-		if resp.StopReason != StopReasonEndTurn {
-			t.Fatalf("got stop reason %q", resp.StopReason)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("terminal session/update stopReason never fed promptDone (#1053)")
+		t.Fatalf("a session/update must not end the turn, got stop reason %q", resp.StopReason)
+	case <-time.After(150 * time.Millisecond):
 	}
 }

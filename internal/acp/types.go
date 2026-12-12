@@ -126,9 +126,28 @@ type AuthEnvVar struct {
 	Optional *bool           `json:"optional,omitempty"`
 }
 
+// AuthenticateRequest is session/authenticate. The method id is `methodId` on
+// the wire; `authMethodId` is the pre-conformance key and is still accepted.
 type AuthenticateRequest struct {
-	Meta         json.RawMessage `json:"_meta,omitempty"`
-	AuthMethodID string          `json:"authMethodId"`
+	Meta     json.RawMessage `json:"_meta,omitempty"`
+	MethodID string          `json:"methodId"`
+}
+
+func (r *AuthenticateRequest) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Meta         json.RawMessage `json:"_meta"`
+		MethodID     string          `json:"methodId"`
+		AuthMethodID string          `json:"authMethodId"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	r.Meta = wire.Meta
+	r.MethodID = wire.MethodID
+	if r.MethodID == "" {
+		r.MethodID = wire.AuthMethodID
+	}
+	return nil
 }
 
 type AuthenticateResponse struct {
@@ -209,15 +228,41 @@ type SessionMode struct {
 	Description string          `json:"description,omitempty"`
 }
 
+// SessionModeState is the `modes` object of session/new, session/load and
+// session/resume (ACP "Session Modes"). Both fields are required: a client
+// reads the picker from availableModes and the selection from currentModeId.
 type SessionModeState struct {
-	Modes   []SessionMode `json:"modes"`
-	Current SessionModeId `json:"current"`
+	Meta           json.RawMessage `json:"_meta,omitempty"`
+	CurrentModeID  SessionModeId   `json:"currentModeId"`
+	AvailableModes []SessionMode   `json:"availableModes"`
 }
 
+// SetSessionModeRequest is session/set_mode. The mode travels as `modeId`
+// (the mode's id from availableModes); `mode` is the pre-conformance key and
+// is still accepted.
 type SetSessionModeRequest struct {
 	Meta      json.RawMessage `json:"_meta,omitempty"`
 	SessionID string          `json:"sessionId"`
-	Mode      SessionModeId   `json:"mode"`
+	ModeID    SessionModeId   `json:"modeId"`
+}
+
+func (r *SetSessionModeRequest) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Meta      json.RawMessage `json:"_meta"`
+		SessionID string          `json:"sessionId"`
+		ModeID    SessionModeId   `json:"modeId"`
+		Mode      SessionModeId   `json:"mode"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	r.Meta = wire.Meta
+	r.SessionID = wire.SessionID
+	r.ModeID = wire.ModeID
+	if r.ModeID == "" {
+		r.ModeID = wire.Mode
+	}
+	return nil
 }
 
 type SetSessionModeResponse struct {
@@ -243,16 +288,19 @@ type SessionConfigOption struct {
 
 type SessionConfigSelectOptions []interface{}
 
+// SessionConfigSelectOption is one choice of a select option: `value` is what
+// session/set_config_option sends back, `name` is what the client shows.
 type SessionConfigSelectOption struct {
-	Meta    json.RawMessage      `json:"_meta,omitempty"`
-	ID      SessionConfigValueId `json:"id"`
-	Name    string               `json:"name"`
-	GroupID SessionConfigGroupId `json:"groupId,omitempty"`
+	Meta        json.RawMessage      `json:"_meta,omitempty"`
+	Value       SessionConfigValueId `json:"value"`
+	Name        string               `json:"name"`
+	Description string               `json:"description,omitempty"`
 }
 
+// SessionConfigSelectGroup is a named group of choices inside a select option.
 type SessionConfigSelectGroup struct {
 	Meta    json.RawMessage             `json:"_meta,omitempty"`
-	ID      SessionConfigGroupId        `json:"id"`
+	Group   SessionConfigGroupId        `json:"group"`
 	Name    string                      `json:"name"`
 	Options []SessionConfigSelectOption `json:"options"`
 }
@@ -275,26 +323,33 @@ type PromptRequest struct {
 	Prompt    []ContentBlock  `json:"prompt"`
 }
 
+// PromptResponse answers session/prompt. stopReason is required by the schema
+// and always set: a turn that failed is answered with the JSON-RPC error
+// instead, the schema having no stop reason for "error".
 type PromptResponse struct {
 	Meta       json.RawMessage `json:"_meta,omitempty"`
 	StopReason StopReason      `json:"stopReason"`
 }
 
+// PromptCompleteNotification is a pre-conformance notification that older
+// ggcode agents sent at turn end. The agent no longer sends it: it is not in
+// the ACP schema and official clients report an unknown method for it. The
+// client half still reads it, for talk with those older agents.
 type PromptCompleteNotification struct {
 	Meta      json.RawMessage `json:"_meta,omitempty"`
 	SessionID string          `json:"sessionId"`
 	Response  PromptResponse  `json:"response"`
 }
 
+// StopReason is the reason a turn ended. The values are the ACP schema's.
 type StopReason string
 
 const (
-	StopReasonEndTurn   StopReason = "end_turn"
-	StopReasonMaxTokens StopReason = "max_tokens"
-	StopReasonMaxTurns  StopReason = "max_turns"
-	StopReasonCancelled StopReason = "cancelled"
-	StopReasonError     StopReason = "error"
-	StopReasonToolUse   StopReason = "tool_use"
+	StopReasonEndTurn         StopReason = "end_turn"
+	StopReasonMaxTokens       StopReason = "max_tokens"
+	StopReasonMaxTurnRequests StopReason = "max_turn_requests"
+	StopReasonRefusal         StopReason = "refusal"
+	StopReasonCancelled       StopReason = "cancelled"
 )
 
 type CancelNotification struct {
@@ -302,16 +357,17 @@ type CancelNotification struct {
 	SessionID string          `json:"sessionId"`
 }
 
+// ContentBlock is one block of a prompt or of a message chunk. The JSON keys
+// follow the ACP ContentBlock union (text / image / audio / resource /
+// resource_link); the tool* fields are ggcode's own storage shape for the
+// tool_use and tool_result blocks of a saved conversation and never go on the
+// wire (history replay turns them into tool_call updates).
 type ContentBlock struct {
 	Type      string            `json:"type"`
 	Meta      json.RawMessage   `json:"_meta,omitempty"`
 	Text      string            `json:"text,omitempty"`
-	ImageURL  string            `json:"imageUrl,omitempty"`
-	ImageMIME string            `json:"imageMime,omitempty"`
-	ImageData string            `json:"imageData,omitempty"`
-	AudioURL  string            `json:"audioUrl,omitempty"`
-	AudioMIME string            `json:"audioMime,omitempty"`
-	AudioData string            `json:"audioData,omitempty"`
+	ImageMIME string            `json:"mimeType,omitempty"`
+	ImageData string            `json:"data,omitempty"`
 	Resource  *EmbeddedResource `json:"resource,omitempty"`
 	URI       string            `json:"uri,omitempty"`
 	ToolName  string            `json:"toolName,omitempty"`
@@ -319,6 +375,35 @@ type ContentBlock struct {
 	Input     json.RawMessage   `json:"input,omitempty"`
 	Output    string            `json:"output,omitempty"`
 	IsError   bool              `json:"isError,omitempty"`
+}
+
+func (b *ContentBlock) UnmarshalJSON(data []byte) error {
+	type plain ContentBlock
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*b = ContentBlock(decoded)
+
+	// Pre-conformance keys (imageMime / imageData / imageUrl) still occur in
+	// session files written by older builds.
+	var legacy struct {
+		ImageMIME string `json:"imageMime"`
+		ImageData string `json:"imageData"`
+		ImageURL  string `json:"imageUrl"`
+	}
+	if err := json.Unmarshal(data, &legacy); err == nil {
+		if b.ImageMIME == "" {
+			b.ImageMIME = legacy.ImageMIME
+		}
+		if b.ImageData == "" {
+			b.ImageData = legacy.ImageData
+		}
+		if b.URI == "" {
+			b.URI = legacy.ImageURL
+		}
+	}
+	return nil
 }
 
 type EmbeddedResource struct {
@@ -346,31 +431,43 @@ type SessionNotification struct {
 	Update    SessionUpdate   `json:"update"`
 }
 
+// SessionUpdate is the `update` object of a session/update notification. The
+// fields are the union of the update variants; which ones apply depends on
+// sessionUpdate (see the Update* constants).
 type SessionUpdate struct {
 	Type string          `json:"sessionUpdate"`
 	Meta json.RawMessage `json:"_meta,omitempty"`
 
 	Content interface{} `json:"content,omitempty"`
 
+	// tool_call / tool_call_update
 	ToolCallID string             `json:"toolCallId,omitempty"`
 	Title      string             `json:"title,omitempty"`
+	Name       string             `json:"name,omitempty"`
 	Kind       ToolKind           `json:"kind,omitempty"`
 	Status     ToolCallStatus     `json:"status,omitempty"`
 	Locations  []ToolCallLocation `json:"locations,omitempty"`
 	RawInput   json.RawMessage    `json:"rawInput,omitempty"`
 	RawOutput  json.RawMessage    `json:"rawOutput,omitempty"`
 
-	Plan *Plan `json:"plan,omitempty"`
+	// plan
+	Entries []PlanEntry `json:"entries,omitempty"`
 
-	StopReason StopReason `json:"stopReason,omitempty"`
+	// current_mode_update
+	CurrentModeID SessionModeId `json:"currentModeId,omitempty"`
 }
 
 const (
 	UpdateAgentMessageChunk = "agent_message_chunk"
 	UpdateUserMessageChunk  = "user_message_chunk"
+	UpdateAgentThoughtChunk = "agent_thought_chunk"
 	UpdateToolCall          = "tool_call"
 	UpdateToolCallUpdate    = "tool_call_update"
 	UpdatePlan              = "plan"
+	UpdateAvailableCommands = "available_commands_update"
+	UpdateCurrentMode       = "current_mode_update"
+	UpdateSessionInfo       = "session_info_update"
+	UpdateUsage             = "usage_update"
 )
 
 type ToolCallContentEntry struct {
@@ -388,13 +485,16 @@ type ToolCallId = string
 type ToolKind string
 
 const (
-	ToolKindRead    ToolKind = "read"
-	ToolKindEdit    ToolKind = "edit"
-	ToolKindExecute ToolKind = "execute"
-	ToolKindSearch  ToolKind = "search"
-	ToolKindBrowser ToolKind = "browser"
-	ToolKindThink   ToolKind = "think"
-	ToolKindOther   ToolKind = "other"
+	ToolKindRead       ToolKind = "read"
+	ToolKindEdit       ToolKind = "edit"
+	ToolKindDelete     ToolKind = "delete"
+	ToolKindMove       ToolKind = "move"
+	ToolKindExecute    ToolKind = "execute"
+	ToolKindSearch     ToolKind = "search"
+	ToolKindThink      ToolKind = "think"
+	ToolKindFetch      ToolKind = "fetch"
+	ToolKindSwitchMode ToolKind = "switch_mode"
+	ToolKindOther      ToolKind = "other"
 )
 
 type ToolCallStatus string
@@ -406,10 +506,13 @@ const (
 	ToolCallStatusFailed     ToolCallStatus = "failed"
 )
 
+// ToolCallUpdate describes a tool call in a tool_call_update and in the
+// toolCall of a permission request, where toolCallId is required.
 type ToolCallUpdate struct {
 	Meta       json.RawMessage    `json:"_meta,omitempty"`
 	ToolCallID ToolCallId         `json:"toolCallId"`
 	Title      string             `json:"title,omitempty"`
+	Name       string             `json:"name,omitempty"`
 	Kind       ToolKind           `json:"kind,omitempty"`
 	Status     ToolCallStatus     `json:"status,omitempty"`
 	Content    *ToolCallContent   `json:"content,omitempty"`
@@ -632,10 +735,11 @@ type SessionInfoUpdate struct {
 	Title     string          `json:"title,omitempty"`
 }
 
+// CurrentModeUpdate is the `update` object of a current_mode_update: the agent
+// changed its own mode and tells the client.
 type CurrentModeUpdate struct {
-	Meta      json.RawMessage `json:"_meta,omitempty"`
-	SessionID string          `json:"sessionId"`
-	Mode      SessionModeId   `json:"mode"`
+	Meta          json.RawMessage `json:"_meta,omitempty"`
+	CurrentModeID SessionModeId   `json:"currentModeId"`
 }
 
 type ConfigOptionUpdate struct {
@@ -688,9 +792,14 @@ type Annotations struct {
 	LastModified string          `json:"lastModified,omitempty"`
 }
 
+// LoadSessionRequest is session/load. cwd and mcpServers are required by the
+// schema (the client states where the session now lives and which MCP servers
+// to connect); sessionId is what session/new returned.
 type LoadSessionRequest struct {
-	Meta      json.RawMessage `json:"_meta,omitempty"`
-	SessionID string          `json:"sessionId"`
+	Meta       json.RawMessage `json:"_meta,omitempty"`
+	SessionID  string          `json:"sessionId"`
+	CWD        string          `json:"cwd,omitempty"`
+	MCPServers []MCPServer     `json:"mcpServers,omitempty"`
 }
 
 // LoadSessionResponse is the result of session/load. Per the ACP schema it

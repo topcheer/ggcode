@@ -605,28 +605,43 @@ func TestAgentLoopSetMode(t *testing.T) {
 	transport := NewTransport(strings.NewReader(""), &buf)
 
 	al := NewAgentLoop(cfg, registry, transport, session, ClientCapabilities{}, nil)
-	if al.mode != "auto" {
-		t.Errorf("expected default mode 'auto', got %q", al.mode)
+	if al.Mode() != "supervised" {
+		t.Errorf("expected default mode 'supervised', got %q", al.Mode())
 	}
 
-	al.SetMode("bypass")
-	if al.mode != "bypass" {
-		t.Errorf("expected mode 'bypass' after SetMode, got %q", al.mode)
+	if err := al.SetMode("bypass"); err != nil {
+		t.Fatalf("SetMode(bypass): %v", err)
+	}
+	if al.Mode() != "bypass" {
+		t.Errorf("expected mode 'bypass' after SetMode, got %q", al.Mode())
+	}
+	if got := al.policy.Mode(); got != permission.BypassMode {
+		t.Errorf("expected the session policy to follow into bypass, got %v", got)
 	}
 
-	al.SetMode("autopilot")
-	if al.mode != "autopilot" {
-		t.Errorf("expected mode 'autopilot' after SetMode, got %q", al.mode)
+	// Legacy aliases are accepted and stored in canonical form.
+	for alias, canonical := range map[string]string{"autopilot": "bypass", "auto": "supervised"} {
+		if err := al.SetMode(alias); err != nil {
+			t.Fatalf("SetMode(%s): %v", alias, err)
+		}
+		if al.Mode() != canonical {
+			t.Errorf("expected mode %q after SetMode(%s), got %q", canonical, alias, al.Mode())
+		}
 	}
 
-	al.SetMode("auto")
-	if al.mode != "auto" {
-		t.Errorf("expected mode 'auto' after SetMode, got %q", al.mode)
+	if err := al.SetMode("supervised"); err != nil {
+		t.Fatalf("SetMode(supervised): %v", err)
+	}
+	if al.Mode() != "supervised" {
+		t.Errorf("expected mode 'supervised' after SetMode, got %q", al.Mode())
 	}
 
-	al.SetMode("supervised")
-	if al.mode != "supervised" {
-		t.Errorf("expected mode 'supervised' after SetMode, got %q", al.mode)
+	// A mode the user cannot switch to is rejected and changes nothing.
+	if err := al.SetMode("plan"); err == nil {
+		t.Error("expected an error for a mode that is not switchable")
+	}
+	if al.Mode() != "supervised" {
+		t.Errorf("a rejected SetMode must not change the mode, got %q", al.Mode())
 	}
 }
 
@@ -692,7 +707,7 @@ func TestHandlerSessionSetMode(t *testing.T) {
 	}
 	sessionID := newResult.(SessionNewResult).SessionID
 
-	modeParams := SessionSetModeParams{SessionID: sessionID, Mode: "bypass"}
+	modeParams := SessionSetModeParams{SessionID: sessionID, ModeID: "bypass"}
 	modeParamsJSON, _ := json.Marshal(modeParams)
 	_, err = h.handleSessionSetMode(modeParamsJSON)
 	if err != nil {
@@ -767,11 +782,11 @@ func TestHandlerSessionClose(t *testing.T) {
 		t.Error("session should be removed after close")
 	}
 
+	// Closing a session that does not exist succeeds (ACP "Errors").
 	closeParams2 := CloseSessionRequest{SessionID: "nonexistent"}
 	closeParamsJSON2, _ := json.Marshal(closeParams2)
-	_, err = h.handleSessionClose(closeParamsJSON2)
-	if err == nil {
-		t.Error("expected error closing nonexistent session")
+	if _, err = h.handleSessionClose(closeParamsJSON2); err != nil {
+		t.Errorf("closing a session that does not exist should succeed, got %v", err)
 	}
 }
 
@@ -836,32 +851,50 @@ func TestHandlerSessionSetConfigOption(t *testing.T) {
 	}
 	found := false
 	for _, opt := range configResult.ConfigOptions {
-		if opt.ID == "mode" && opt.CurrentValue == "auto" {
+		// "auto" is a legacy alias: it is accepted and answered in canonical form.
+		if opt.ID == "mode" && opt.CurrentValue == "supervised" {
 			found = true
 		}
 	}
 	if !found {
-		t.Error("expected mode config option with currentValue 'auto'")
+		t.Error("expected mode config option with currentValue 'supervised'")
 	}
 }
 
 func TestSessionModeStateJSON(t *testing.T) {
-	state := getDefaultSessionModeState()
+	state := SessionModeState{CurrentModeID: "supervised", AvailableModes: availableSessionModes()}
 	data, err := json.Marshal(state)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
+	// The keys are the ACP schema's: currentModeId / availableModes.
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("unmarshal to map: %v", err)
+	}
+	if _, ok := raw["currentModeId"]; !ok {
+		t.Errorf("expected key currentModeId, got %s", data)
+	}
+	if _, ok := raw["availableModes"]; !ok {
+		t.Errorf("expected key availableModes, got %s", data)
+	}
+	for _, legacy := range []string{"modes", "current"} {
+		if _, ok := raw[legacy]; ok {
+			t.Errorf("did not expect pre-conformance key %q, got %s", legacy, data)
+		}
+	}
+
 	var decoded SessionModeState
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(decoded.Modes) != 4 {
-		t.Errorf("expected 4 modes, got %d", len(decoded.Modes))
+	if len(decoded.AvailableModes) != 2 {
+		t.Errorf("expected 2 modes (supervised, bypass), got %d", len(decoded.AvailableModes))
 	}
-	if decoded.Current != "auto" {
-		t.Errorf("expected current 'auto', got %q", decoded.Current)
+	if decoded.CurrentModeID != "supervised" {
+		t.Errorf("expected current 'supervised', got %q", decoded.CurrentModeID)
 	}
-	for _, m := range decoded.Modes {
+	for _, m := range decoded.AvailableModes {
 		if m.ID == "" {
 			t.Error("mode ID should not be empty")
 		}
@@ -941,11 +974,34 @@ func TestRequestPermissionOutcomeJSON(t *testing.T) {
 }
 
 func TestSessionConfigOptionJSON(t *testing.T) {
-	opts := getDefaultConfigOptions()
+	opts := (&Handler{}).configOptionsFor(NewSession("/tmp", nil))
 	data, err := json.Marshal(opts)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
+	// Each choice is the schema's {value, name}: `value` is what
+	// session/set_config_option sends back.
+	var raw []map[string]interface{}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("unmarshal to maps: %v", err)
+	}
+	choices, _ := raw[0]["options"].([]interface{})
+	if len(choices) != 2 {
+		t.Fatalf("expected 2 mode choices, got %v", raw[0]["options"])
+	}
+	for _, c := range choices {
+		choice, ok := c.(map[string]interface{})
+		if !ok {
+			t.Fatalf("expected an object for a mode choice, got %T", c)
+		}
+		if choice["value"] == "" || choice["name"] == "" {
+			t.Errorf("expected a select option with value and name, got %v", choice)
+		}
+		if _, ok := choice["id"]; ok {
+			t.Errorf("did not expect pre-conformance key \"id\", got %v", choice)
+		}
+	}
+
 	var decoded []SessionConfigOption
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		t.Fatalf("unmarshal: %v", err)
@@ -960,8 +1016,11 @@ func TestSessionConfigOptionJSON(t *testing.T) {
 	if modeOpt.ID != "mode" {
 		t.Errorf("expected ID 'mode', got %q", modeOpt.ID)
 	}
-	if modeOpt.CurrentValue != "auto" {
-		t.Errorf("expected currentValue 'bypass', got %q", modeOpt.CurrentValue)
+	if modeOpt.Category != "mode" {
+		t.Errorf("expected category 'mode', got %q", modeOpt.Category)
+	}
+	if modeOpt.CurrentValue != "supervised" {
+		t.Errorf("expected currentValue 'supervised', got %q", modeOpt.CurrentValue)
 	}
 }
 
@@ -1038,11 +1097,11 @@ func TestSessionNewReturnsModesAndConfig(t *testing.T) {
 	if newResult.Modes == nil {
 		t.Error("expected Modes to be set")
 	}
-	if len(newResult.Modes.Modes) != 4 {
-		t.Errorf("expected 4 modes, got %d", len(newResult.Modes.Modes))
+	if len(newResult.Modes.AvailableModes) != 2 {
+		t.Errorf("expected 2 modes (supervised, bypass), got %d", len(newResult.Modes.AvailableModes))
 	}
-	if newResult.Modes.Current != "auto" {
-		t.Errorf("expected current mode 'bypass', got %q", newResult.Modes.Current)
+	if newResult.Modes.CurrentModeID != "supervised" {
+		t.Errorf("expected current mode 'supervised', got %q", newResult.Modes.CurrentModeID)
 	}
 	if len(newResult.ConfigOptions) == 0 {
 		t.Error("expected ConfigOptions to be set")

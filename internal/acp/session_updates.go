@@ -114,7 +114,8 @@ type ggcodeToolCallMeta struct {
 
 // newToolCallUpdate is the session/update that announces a tool call. The
 // title is the same human-readable label the TUI shows (and the one the
-// matching tool_call_update carries), not the raw tool name.
+// matching tool_call_update carries); `name` is the tool's own name, as the
+// schema's tool-call name field.
 func newToolCallUpdate(toolName, toolCallID string, rawInput json.RawMessage) SessionUpdate {
 	meta := ggcodeToolCallMeta{}
 	meta.GGCode.ToolName = toolName
@@ -127,6 +128,7 @@ func newToolCallUpdate(toolName, toolCallID string, rawInput json.RawMessage) Se
 		Meta:       rawMeta,
 		ToolCallID: toolCallID,
 		Title:      toolCallTitle(toolName, rawInput),
+		Name:       toolName,
 		Kind:       ToolKind(toolKind(toolName)),
 		Status:     ToolCallStatusPending,
 		RawInput:   rawInput,
@@ -146,6 +148,7 @@ func newToolCallResultUpdate(toolName, toolCallID string, rawInput json.RawMessa
 		Type:       UpdateToolCallUpdate,
 		ToolCallID: toolCallID,
 		Title:      toolCallTitle(toolName, rawInput),
+		Name:       toolName,
 		Status:     status,
 		Locations:  toolCallLocations(toolName, rawInput),
 	}

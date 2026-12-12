@@ -127,43 +127,38 @@ func TestIssue548SetModeSurvivesPromptGap(t *testing.T) {
 	}
 	sessionID := newRes.(SessionNewResult).SessionID
 
+	// A turn is in flight: the loop exists and must follow the switch.
 	loop := NewAgentLoop(h.cfg, h.toolRegistry, h.transport, h.sessions[sessionID], h.clientCaps, nil)
 	h.sessionsMu.Lock()
 	h.agentLoops[sessionID] = loop
 	h.sessionsMu.Unlock()
-	defer func() {
-		h.sessionsMu.Lock()
-		delete(h.agentLoops, sessionID)
-		h.sessionsMu.Unlock()
-	}()
 
-	modeParams, _ := json.Marshal(SessionSetModeParams{SessionID: sessionID, Mode: "supervised"})
+	modeParams, _ := json.Marshal(SessionSetModeParams{SessionID: sessionID, ModeID: "bypass"})
 	if _, err := h.handleSessionSetMode(modeParams); err != nil {
 		t.Fatalf("set_mode error: %v", err)
 	}
+	if got := loop.Mode(); got != "bypass" {
+		t.Fatalf("running loop mode = %q, want bypass", got)
+	}
 
+	// The turn ended: the loop is dropped, as after every turn.
 	h.sessionsMu.Lock()
 	delete(h.agentLoops, sessionID)
 	h.sessionsMu.Unlock()
 
-	h.sessionsMu.Lock()
-	recreated := NewAgentLoop(h.cfg, h.toolRegistry, h.transport, h.sessions[sessionID], h.clientCaps, nil)
-	h.agentLoops[sessionID] = recreated
-	mode, ok := h.sessionModes[sessionID]
-	h.sessionsMu.Unlock()
+	// The loop created for the next turn starts in the session's mode by
+	// itself: nobody re-applies it at prompt time.
+	recreated := h.agentLoopForSession(h.sessions[sessionID])
 	defer func() {
 		h.sessionsMu.Lock()
 		delete(h.agentLoops, sessionID)
 		h.sessionsMu.Unlock()
 	}()
-
-	if !ok || mode != "supervised" {
-		t.Fatalf("sessionModes after prompt gap = (%q, %v), want (supervised, true)", mode, ok)
+	if got := recreated.Mode(); got != "bypass" {
+		t.Fatalf("recreated loop mode = %q, want bypass", got)
 	}
-
-	recreated.SetMode(mode)
-	if got := recreated.Mode(); got != "supervised" {
-		t.Fatalf("recreated loop mode = %q, want supervised", got)
+	if got := recreated.policy.Mode().String(); got != "bypass" {
+		t.Errorf("recreated loop policy mode = %q, want bypass", got)
 	}
 }
 
@@ -173,36 +168,40 @@ func TestIssue548SetModeWithoutLoopStillRecorded(t *testing.T) {
 	newRes, _ := h.handleSessionNew(newParams)
 	sessionID := newRes.(SessionNewResult).SessionID
 
-	modeParams, _ := json.Marshal(SessionSetModeParams{SessionID: sessionID, Mode: "bypass"})
+	modeParams, _ := json.Marshal(SessionSetModeParams{SessionID: sessionID, ModeID: "bypass"})
 	if _, err := h.handleSessionSetMode(modeParams); err != nil {
 		t.Fatalf("set_mode without loop should succeed, got %v", err)
 	}
-	h.sessionsMu.RLock()
-	mode, ok := h.sessionModes[sessionID]
-	h.sessionsMu.RUnlock()
-	if !ok || mode != "bypass" {
-		t.Fatalf("sessionModes = (%q, %v), want (bypass, true)", mode, ok)
+	if got := issue1145SessionMode(t, h, sessionID); got != "bypass" {
+		t.Fatalf("session mode = %q, want bypass", got)
 	}
 }
 
-func TestIssue548ModeForgottenAfterClose(t *testing.T) {
+func TestIssue548CloseDropsSessionAndIsIdempotent(t *testing.T) {
 	h := newIssue548Handler(t)
 	newParams, _ := json.Marshal(SessionNewParams{CWD: t.TempDir()})
 	newRes, _ := h.handleSessionNew(newParams)
 	sessionID := newRes.(SessionNewResult).SessionID
 
-	modeParams, _ := json.Marshal(SessionSetModeParams{SessionID: sessionID, Mode: "auto"})
-	h.handleSessionSetMode(modeParams)
+	modeParams, _ := json.Marshal(SessionSetModeParams{SessionID: sessionID, ModeID: "auto"})
+	if _, err := h.handleSessionSetMode(modeParams); err != nil {
+		t.Fatalf("set_mode error: %v", err)
+	}
 
 	closeParams, _ := json.Marshal(CloseSessionRequest{SessionID: sessionID})
 	if _, err := h.handleSessionClose(closeParams); err != nil {
 		t.Fatal(err)
 	}
 	h.sessionsMu.RLock()
-	_, ok := h.sessionModes[sessionID]
+	_, stillThere := h.sessions[sessionID]
 	h.sessionsMu.RUnlock()
-	if ok {
-		t.Error("sessionModes should be cleared on session/close")
+	if stillThere {
+		t.Error("session/close must drop the session")
+	}
+
+	// Closing a session that does not exist succeeds (ACP "Errors").
+	if _, err := h.handleSessionClose(closeParams); err != nil {
+		t.Errorf("closing a closed session should succeed, got %v", err)
 	}
 }
 
@@ -380,14 +379,12 @@ func TestIssue548PromptAllowedAfterSuccessfulAuth(t *testing.T) {
 
 func TestIssue548SetModeUnknownSessionStillErrors(t *testing.T) {
 	h := newIssue548Handler(t)
-	modeParams, _ := json.Marshal(SessionSetModeParams{SessionID: "nope", Mode: "auto"})
-	if _, err := h.handleSessionSetMode(modeParams); err == nil {
-		t.Error("set_mode on unknown session must error")
+	modeParams, _ := json.Marshal(SessionSetModeParams{SessionID: "nope", ModeID: "supervised"})
+	_, err := h.handleSessionSetMode(modeParams)
+	if err == nil {
+		t.Fatal("set_mode on unknown session must error")
 	}
-	h.sessionsMu.RLock()
-	_, ok := h.sessionModes["nope"]
-	h.sessionsMu.RUnlock()
-	if ok {
-		t.Error("set_mode must not record a mode for an unknown session")
+	if code := issue1145RequestError(t, err); code != ErrCodeResourceNotFound {
+		t.Errorf("error code = %d, want %d (resource not found)", code, ErrCodeResourceNotFound)
 	}
 }

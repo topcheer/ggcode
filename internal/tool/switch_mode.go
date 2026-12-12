@@ -79,12 +79,19 @@ func (t *SwitchModeTool) Execute(ctx context.Context, input json.RawMessage) (Re
 
 	newMode := permission.ParsePermissionMode(mode)
 
-	if t.Switcher != nil {
-		oldMode := t.Switcher.Mode()
+	// A host that shares this Registry between sessions (ACP) publishes the
+	// session's switcher on ctx; it wins over the switcher wired at startup.
+	var switcher SessionModeSwitcher = t.Switcher
+	if sw := contextModeSwitcher(ctx); sw != nil {
+		switcher = sw
+	}
+
+	if switcher != nil {
+		oldMode := switcher.Mode()
 		if oldMode == newMode {
 			return Result{Content: fmt.Sprintf("Already in %s mode.", newMode.String())}, nil
 		}
-		t.Switcher.SetMode(newMode)
+		switcher.SetMode(newMode)
 		debug.Log("permission", "switch_mode: %s → %s (via Switcher)", oldMode.String(), newMode.String())
 		return Result{Content: fmt.Sprintf("Switched permission mode: %s → %s", oldMode.String(), newMode.String())}, nil
 	}

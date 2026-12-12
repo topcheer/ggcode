@@ -153,7 +153,13 @@ func (t RunCommand) Parameters() json.RawMessage {
 }`)
 }
 
-func (t RunCommand) isBypassMode() bool {
+// isBypassMode reports whether the call runs under a cruise mode. A host that
+// serves several sessions through one Registry publishes the session's mode on
+// ctx; otherwise the policy the tool was built with decides.
+func (t RunCommand) isBypassMode(ctx context.Context) bool {
+	if m, ok := ContextMode(ctx); ok {
+		return m == permission.BypassMode || m == permission.AutopilotMode
+	}
 	if t.Policy == nil {
 		return false
 	}
@@ -191,7 +197,7 @@ func (t RunCommand) Execute(ctx context.Context, input json.RawMessage) (Result,
 
 	gate := NewCommandGate()
 	var cleanedCmd, preWarn string
-	cleanedCmd, preWarn, blocked := t.applyCommandGate(gate, args.Command)
+	cleanedCmd, preWarn, blocked := t.applyCommandGateCtx(ctx, gate, args.Command)
 	if blocked != "" {
 		t.SecLedger.Record("gate", "block", args.Command)
 		if esc := t.SecLedger.Escalation(); esc != "" {
@@ -777,6 +783,12 @@ func snapshotJobLines(job *CommandJob, n int) string {
 }
 
 func (t RunCommand) applyCommandGate(gate *CommandGate, command string) (cleanedCmd, preWarning, blocked string) {
+	return t.applyCommandGateCtx(context.Background(), gate, command)
+}
+
+// applyCommandGateCtx is applyCommandGate with the calling session's mode
+// taken from ctx when the host published one.
+func (t RunCommand) applyCommandGateCtx(ctx context.Context, gate *CommandGate, command string) (cleanedCmd, preWarning, blocked string) {
 	gateResult := gate.Check(command)
 	if gateResult.IsBlocked() {
 		debug.Log("run_command", "BLOCKED: %s", gateResult.Reason)
@@ -784,7 +796,7 @@ func (t RunCommand) applyCommandGate(gate *CommandGate, command string) (cleaned
 	}
 	if gateResult.NeedsConfirmation() {
 
-		if t.isBypassMode() {
+		if t.isBypassMode(ctx) {
 			debug.Log("run_command", "ASK→ALLOW (bypass mode): %s", gateResult.Reason)
 
 		} else {

@@ -56,6 +56,48 @@ var ValidPermissionModes = []PermissionMode{
 	SupervisedMode, PlanMode, AutoMode, BypassMode, AutopilotMode,
 }
 
+// ModeInfo describes a permission mode in the shape a user or a protocol
+// client selects it: the canonical id is PermissionMode.String(), so a mode
+// picked from this list round-trips through ParsePermissionMode unchanged.
+type ModeInfo struct {
+	ID          string
+	Name        string
+	Description string
+}
+
+// SwitchableModes lists the permission modes a user can switch between, in
+// canonical-id form. "auto" and "autopilot" are not listed: they are legacy
+// aliases of supervised and bypass that ParsePermissionMode still accepts.
+func SwitchableModes() []ModeInfo {
+	return []ModeInfo{
+		{
+			ID:          SupervisedMode.String(),
+			Name:        "Supervised",
+			Description: "Default. Most tool calls flow; only extremely dangerous ones are gated.",
+		},
+		{
+			ID:          BypassMode.String(),
+			Name:        "Bypass",
+			Description: "Nothing is gated except system-level destructive commands.",
+		},
+	}
+}
+
+// IsSwitchableModeID reports whether id names one of the SwitchableModes
+// (compared in canonical form, so legacy aliases count).
+func IsSwitchableModeID(id string) bool {
+	if !IsValidPermissionMode(id) {
+		return false
+	}
+	canonical := ParsePermissionMode(id).String()
+	for _, m := range SwitchableModes() {
+		if m.ID == canonical {
+			return true
+		}
+	}
+	return false
+}
+
 func IsValidPermissionMode(s string) bool {
 	switch strings.ToLower(s) {
 	case "supervised", "plan", "auto", "bypass", "autopilot":
