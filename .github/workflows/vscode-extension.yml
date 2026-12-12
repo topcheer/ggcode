@@ -148,9 +148,14 @@ jobs:
   publish:
     name: Publish to Open VSX
     needs: [build, release]
+    # !cancelled() is what lets this job run on workflow_dispatch: the
+    # release job is skipped there, and a job that needs a skipped job is
+    # skipped itself unless its condition carries a status-check function.
+    # The tag path still requires the release job to have succeeded.
     if: >-
+      !cancelled() && needs.build.result == 'success' && (
       (startsWith(github.ref, 'refs/tags/vscode-v') && needs.release.result == 'success') ||
-      (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+      (github.event_name == 'workflow_dispatch' && inputs.publish == true))
     runs-on: ubuntu-latest
     permissions:
       contents: read
