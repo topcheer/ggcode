@@ -43,7 +43,7 @@ func newToolSearchTestAgent(t *testing.T, nMCP int) (*Agent, *tool.Registry) {
 	if a == nil {
 		t.Fatal("NewAgent returned nil")
 	}
-	a.toolSearch.init(reg.ToDefinitions())
+	a.toolSearch.initAt(reg.ToDefinitions(), reg.Generation())
 	return a, reg
 }
 

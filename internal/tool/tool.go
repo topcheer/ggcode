@@ -80,6 +80,10 @@ type Registry struct {
 	sessionIndex *sessionidx.Manager
 	checkpoints  *checkpoint.Manager
 	mu           sync.RWMutex
+	// gen counts registrations and removals. A reader that caches a view of
+	// the tool list compares it with Generation to know whether the view is
+	// still current: an MCP server can be hot-loaded into a running agent.
+	gen uint64
 }
 
 func NewRegistry() *Registry {
@@ -134,7 +138,17 @@ func (r *Registry) Register(t Tool) error {
 		return fmt.Errorf("tool %q already registered", t.Name())
 	}
 	r.tools[t.Name()] = t
+	r.gen++
 	return nil
+}
+
+// Generation reports how many registrations and removals the registry has
+// seen. A view of the tool list built at one generation is stale at a higher
+// one.
+func (r *Registry) Generation() uint64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.gen
 }
 
 func (r *Registry) Get(name string) (Tool, bool) {
@@ -151,6 +165,7 @@ func (r *Registry) Unregister(name string) bool {
 		return false
 	}
 	delete(r.tools, name)
+	r.gen++
 	return true
 }
 
