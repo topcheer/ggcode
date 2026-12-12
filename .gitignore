@@ -22,6 +22,8 @@ test_config.yaml
 .zread/
 .idea/
 .vscode/
+# Cloudflare Wrangler's local state (cache, account name): machine-local, never committed
+.wrangler/
 *.swp
 *.swo
 *~
