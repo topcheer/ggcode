@@ -106,11 +106,12 @@ the same on every call.
 Only seats that joined LAN Chat are listed. mDNS reports every ggcode instance
 on the LAN, whether or not it runs LAN Chat, and a long-lived process keeps
 seeing instance ids of seats that went away without a goodbye packet (crash,
-`kill -9`, sleep). Such an instance is a lead until it answers a presence
-probe: it has no nick to address, its node_id answers nowhere, so it is not
-listed. A seat that goes offline stays listed for 10 minutes - `seen=` shows
-when it was last heard from - and is dropped after that until it answers
-again.
+`kill -9`, sleep) until their mDNS records expire — about two minutes with mdns
+v1.4.0, for as long as the peers run when an older build is involved. Such an
+instance is a lead until it answers a presence probe: it has no nick to
+address, its node_id answers nowhere, so it is not listed. A seat that goes
+offline stays listed for 10 minutes - `seen=` shows when it was last heard
+from - and is dropped after that until it answers again.
 
 ## Messaging
 

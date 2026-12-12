@@ -178,15 +178,15 @@ func (m *mdnsService) lookup() []InstanceInfo {
 	}
 
 	// An instance is discovered only while its endpoint accepts connections.
-	// The browser drops an instance only when a goodbye packet reaches it, so
-	// an advertiser that went away without one (crash, SIGKILL, sleep, or a
-	// goodbye packet that was lost - it is sent once) stays in Instances() for
-	// the life of the process. Waiting for its records to expire does not
-	// help on a LAN of long-lived peers: each one caches every record it sees
-	// and answers the others' refresh queries from that cache, at the full
-	// original TTL, so the records of a dead instance never expire (measured:
-	// SRV remaining TTL jumping from 24s back to 118s 100 seconds after the
-	// advertiser was killed). The port of a dead instance is closed, though.
+	// A crashed or killed advertiser sends no goodbye packet, so the records
+	// that announce it outlive it. mdns v1.4.0 lets them expire (at most two
+	// minutes, then the browser drops the instance), but ggcode instances on
+	// an older build still answer queries from their record cache at the
+	// original TTL, which keeps those records alive for as long as they run
+	// (measured before the fix: SRV remaining TTL jumping from 24s back to
+	// 118s 100 seconds after the advertiser was killed). An instance can also
+	// be announced while its port is closed (starting up, wedged, asleep).
+	// So the endpoint is probed rather than the records trusted.
 	alive := make([]bool, len(candidates))
 	var wg sync.WaitGroup
 	for i := range candidates {
