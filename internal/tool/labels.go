@@ -618,7 +618,8 @@ func describeLanchatListResult(trimmed string) (ToolResultPresentation, bool) {
 
 	jsonStart := strings.Index(trimmed, "[")
 	if jsonStart < 0 {
-		return ToolResultPresentation{}, false
+		// v1.3.305+: the tool itself returns the compact roster text.
+		return describeLanchatRosterText(trimmed)
 	}
 	jsonStr := trimmed[jsonStart:]
 
@@ -637,7 +638,9 @@ func describeLanchatListResult(trimmed string) (ToolResultPresentation, bool) {
 		Self        bool     `json:"self"`
 	}
 	if err := json.Unmarshal([]byte(jsonStr), &peers); err != nil || len(peers) == 0 {
-		return ToolResultPresentation{}, false
+		// Not the legacy JSON roster (a peer on an older binary can still send
+		// one through the tunnel): fall back to the compact roster text.
+		return describeLanchatRosterText(trimmed)
 	}
 
 	header := fmt.Sprintf("Participants (%d)", len(peers))
@@ -691,6 +694,18 @@ func describeLanchatListResult(trimmed string) (ToolResultPresentation, bool) {
 	return ToolResultPresentation{
 		Summary:     header,
 		Payload:     strings.Join(lines, "\n"),
+		PayloadMode: "text",
+	}, true
+}
+
+// describeLanchatRosterText passes the compact roster text (the lanchat list
+// format since v1.3.305) through unchanged: the header line is the summary,
+// the participant lines are the payload.
+func describeLanchatRosterText(trimmed string) (ToolResultPresentation, bool) {
+	header, rest, _ := strings.Cut(trimmed, "\n")
+	return ToolResultPresentation{
+		Summary:     header,
+		Payload:     strings.TrimSpace(rest),
 		PayloadMode: "text",
 	}, true
 }

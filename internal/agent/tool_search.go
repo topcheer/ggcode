@@ -43,12 +43,24 @@ type toolSearchState struct {
 	deferred  map[string]provider.ToolDefinition
 	activated map[string]bool
 	// serverSummary indexes the deferred servers (tool names and a one-line
-	// note). It is fixed at init so the tool_search definition does not change
-	// on activation.
+	// note). It only changes when the index is rebuilt, so the tool_search
+	// definition does not change on activation.
 	serverSummary string
-	// initialized records whether init ran; run setup runs it before every
-	// request, but a status query can arrive before the first request.
+	// initialized records whether the index was built; run setup builds it
+	// before every request, but a status query can arrive before the first.
 	initialized bool
+	// generation is the registry generation the index was built from. The
+	// index follows the live registry: tools registered or removed since
+	// (an MCP server hot-loaded mid-run) leave it stale until its next use
+	// rebuilds it.
+	generation uint64
+	// defs is the registry snapshot the index was built from, or nil when it
+	// was built from a list that is not tied to a registry. Whoever rebuilt
+	// the index last, the loop takes its tool list from here.
+	defs []provider.ToolDefinition
+	// handedOff records the server-side tool search handoff. A rebuild keeps
+	// the index current but must not turn the client meta-tool back on.
+	handedOff bool
 }
 
 func newToolSearchState() *toolSearchState {
@@ -58,15 +70,51 @@ func newToolSearchState() *toolSearchState {
 	}
 }
 
+// init builds the index from defs that are not tied to a registry.
 func (s *toolSearchState) init(defs []provider.ToolDefinition) {
+	s.build(defs, 0, true)
+}
+
+// initAt builds the index for a new request from defs read from a registry at
+// generation gen. The server-side handoff is cleared: request setup decides
+// it again for the new request.
+func (s *toolSearchState) initAt(defs []provider.ToolDefinition, gen uint64) {
+	s.build(defs, gen, true)
+}
+
+// refreshAt rebuilds a stale index from defs read at generation gen and keeps
+// the server-side handoff. It reports false when the index already holds a
+// snapshot at least as new, as when another caller rebuilt while this one was
+// reading the registry.
+func (s *toolSearchState) refreshAt(defs []provider.ToolDefinition, gen uint64) bool {
+	return s.build(defs, gen, false)
+}
+
+// stale reports whether the index was never built, or was built from a
+// registry generation other than gen.
+func (s *toolSearchState) stale(gen uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.initialized || s.generation != gen
+}
+
+// build stores the index for the registry snapshot defs read at generation
+// gen. A new request decides the server-side handoff again.
+func (s *toolSearchState) build(defs []provider.ToolDefinition, gen uint64, newRequest bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A refresh only moves the index forward. The generation is monotonic,
+	// so an older snapshot belongs to a rebuild that another caller has
+	// already finished; storing it would hide tools and drop activations.
+	if !newRequest && s.initialized && gen <= s.generation {
+		return false
+	}
 	deferred := make(map[string]provider.ToolDefinition)
 	for _, d := range defs {
 		if strings.HasPrefix(d.Name, mcpToolPrefix) {
 			deferred[d.Name] = d
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.deferred = deferred
 	s.serverSummary = summarizeServers(deferred)
 	for name := range s.activated {
@@ -74,16 +122,41 @@ func (s *toolSearchState) init(defs []provider.ToolDefinition) {
 			delete(s.activated, name)
 		}
 	}
-
-	s.enabled = (toolSearchEnabledDefault || toolSearchEnvEnabled()) &&
+	if newRequest {
+		s.handedOff = false
+	}
+	s.generation = gen
+	s.defs = defs
+	s.enabled = !s.handedOff && (toolSearchEnabledDefault || toolSearchEnvEnabled()) &&
 		len(deferred) >= toolSearchThreshold && !toolSearchEnvDisabled()
 	s.initialized = true
+	return true
 }
 
 func (s *toolSearchState) disable() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.enabled = false
+	s.handedOff = true
+}
+
+// deferredCount reports how many tools the index hides and whether the client
+// meta-tool is on.
+func (s *toolSearchState) deferredCount() (n int, enabled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.deferred), s.enabled
+}
+
+// currentDefs returns the registry snapshot the index holds, or fallback when
+// the index was built from a list that is not tied to a registry.
+func (s *toolSearchState) currentDefs(fallback []provider.ToolDefinition) []provider.ToolDefinition {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.defs != nil {
+		return s.defs
+	}
+	return fallback
 }
 
 func markServerDeferred(defs []provider.ToolDefinition) {
@@ -111,11 +184,14 @@ func toolSearchEnvDisabled() bool {
 }
 
 func (s *toolSearchState) activeDefs(all []provider.ToolDefinition) []provider.ToolDefinition {
-	if s == nil || !s.enabled {
+	if s == nil {
 		return all
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.enabled {
+		return all
+	}
 	out := make([]provider.ToolDefinition, 0, len(all)+1)
 	for _, d := range all {
 		if !strings.HasPrefix(d.Name, mcpToolPrefix) {
@@ -135,11 +211,14 @@ func (s *toolSearchState) activeDefs(all []provider.ToolDefinition) []provider.T
 }
 
 func (s *toolSearchState) maybeAutoActivate(name string) bool {
-	if s == nil || !s.enabled || !strings.HasPrefix(name, mcpToolPrefix) {
+	if s == nil || !strings.HasPrefix(name, mcpToolPrefix) {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.enabled {
+		return false
+	}
 	if s.activated[name] {
 		return false
 	}
@@ -206,6 +285,32 @@ func (s *toolSearchState) candidates() []provider.ToolDefinition {
 	return out
 }
 
+// syncToolSearch keeps the deferred index attached to the live registry.
+// When tools were registered or removed since the index was built (an MCP
+// server hot-loaded mid-run), it rebuilds the index. It always returns the
+// registry snapshot the index holds: the one it just took, or the one an
+// earlier rebuild stored (a status query or a tool dispatch can rebuild
+// before the loop gets there, and the loop's own slice is then out of date).
+// Callers that only need the index pass nil.
+func (a *Agent) syncToolSearch(toolDefs []provider.ToolDefinition) []provider.ToolDefinition {
+	s := a.toolSearch
+	if s == nil || a.tools == nil {
+		return toolDefs
+	}
+	gen := a.tools.Generation()
+	if !s.stale(gen) {
+		return s.currentDefs(toolDefs)
+	}
+	// Read the generation before the list: a registration that lands during
+	// the snapshot leaves the index stale, so the next use rebuilds again.
+	defs := a.tools.ToDefinitions()
+	if s.refreshAt(defs, gen) {
+		n, _ := s.deferredCount()
+		debug.Log("agent", "tool search: registry changed since the index was built, rebuilt with %d MCP tool(s) deferred", n)
+	}
+	return s.currentDefs(defs)
+}
+
 // ToolSearchStatus reports whether deferred disclosure is active for the next
 // request and what it hides. tool_search is a per-agent meta-tool dispatched by
 // name (like memory), not a registry entry, so registry-driven listings such as
@@ -215,17 +320,12 @@ func (a *Agent) ToolSearchStatus() (enabled bool, deferred, activated int, serve
 	if s == nil {
 		return false, 0, 0, ""
 	}
-	s.mu.Lock()
-	initialized := s.initialized
-	s.mu.Unlock()
 	// /tools can run before the first request assembles the tool list, and
-	// the state only initializes there. Derive it from the registry on demand
-	// so the listing is not silently blank at startup: init keeps activations
-	// and runs again before every request. A state that was disabled by the
-	// server-side handoff is already initialized and is left alone.
-	if !initialized && a.tools != nil {
-		s.init(a.tools.ToDefinitions())
-	}
+	// an MCP server can be hot-loaded between requests: derive the index
+	// from the registry whenever it is out of date. A state handed to the
+	// server-side tool search is rebuilt too, and stays off.
+	a.syncToolSearch(nil)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.enabled {
@@ -235,7 +335,10 @@ func (a *Agent) ToolSearchStatus() (enabled bool, deferred, activated int, serve
 }
 
 func (s *toolSearchState) executeResult(args json.RawMessage) tool.Result {
-	if s == nil || !s.enabled {
+	if s == nil {
+		return tool.Result{Content: "tool_search is not active.", IsError: true}
+	}
+	if _, on := s.deferredCount(); !on {
 		return tool.Result{Content: "tool_search is not active.", IsError: true}
 	}
 	var params struct {
@@ -286,8 +389,8 @@ func (s *toolSearchState) executeResult(args json.RawMessage) tool.Result {
 // alias ("cf (7)") gives the model nothing to act on when the conversation never
 // names the service, so each entry also carries the server's tool names - the
 // vocabulary to search for, or to call by full name with no search at all - and
-// the first sentence of the server's usage notes. Fixed once at init, so it
-// never rewrites the tools array.
+// the first sentence of the server's usage notes. Fixed between rebuilds of
+// the index, so an activation never rewrites the tools array.
 func summarizeServers(deferred map[string]provider.ToolDefinition) string {
 	type entry struct {
 		names []string

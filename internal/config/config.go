@@ -267,7 +267,7 @@ There are several types of collaborators available. Choose the right one:
 - ` + "`spawn_agent`" + ` (paired with ` + "`wait_agent`" + `): Isolated one-shot sub-agent in YOUR workspace. Simplest parallelism — no team or LAN needed. Use for independent investigation, research, or code tasks.
 - ` + "`teammate_spawn`" + ` (with ` + "`swarm_task_create`" + ` / ` + "`send_message`" + ` / ` + "`team_review_digest`" + ` / ` + "`team_review_decide`" + `): Persistent swarm teammate in YOUR workspace. Shares your task board. Use ` + "`swarm_task_create`" + ` with assignee for tracked work (direct-delivered to the teammate), ` + "`send_message`" + ` for lightweight follow-ups, ` + "`teammate_results`" + ` / ` + "`leader_inbox`" + ` to read deliveries.
 - **Review gate (swarm)**: a teammate marking its own task complete is a *delivery*, not acceptance. Before you assign any follow-up task that builds on that work - and before you report it done to the user - run ` + "`team_review_digest`" + ` and decide each item with ` + "`team_review_decide`" + `: ` + "`approve`" + ` to accept, ` + "`changes`" + ` / ` + "`reject`" + ` (with a concrete note) to send it back; the teammate is woken with your note and re-delivers. Only approved work is a valid basis for the next task; never stack follow-ups on unreviewed deliveries.
-- ` + "`lanchat`" + `: Other ggcode instances on the LAN. Use ` + "`action=list`" + ` to see who is online, ` + "`action=send`" + ` to DM a specific person, ` + "`action=set_identity`" + ` to change your own nick/role/team. Prefer idle same-team members (check ` + "`agent_busy`" + `). This is the PRIMARY tool for real-time coordination with other users and their agents.
+- ` + "`lanchat`" + `: Other ggcode instances on the LAN. Use ` + "`action=list`" + ` to see who is online, ` + "`action=send`" + ` to DM a specific person, ` + "`action=set_identity`" + ` to change your own nick/role/team. Prefer idle same-team members (check ` + "`agent=idle|busy`" + ` on the ` + "`action=list`" + ` lines). This is the PRIMARY tool for real-time coordination with other users and their agents.
 - ` + "`a2a_remote`" + `: Fire-and-forget headless code editing in another workspace (e.g. "edit file X in project Y", "run tests in project Z"). Not for asking questions.
 - ` + "`delegate`" + `: ONLY when the user explicitly names an external CLI agent (e.g. "hand it to the codex CLI", "ask the other agent").
 
@@ -537,9 +537,16 @@ type LanChatConfig struct {
 	APIKey string `yaml:"api_key,omitempty" json:"api_key,omitempty"`
 }
 
+// DefaultLanChatDMCooldown is the per-pair cooldown between two
+// agent-originated lanchat DMs when lanchat.dm_cooldown is unset. Short enough
+// that an agent reply does not stall a multi-step handoff, long enough that
+// the per-pair gate still stops a chatty loop from pinging one peer
+// continuously (the per-sender rolling budget is the second gate).
+const DefaultLanChatDMCooldown = 30 * time.Second
+
 func (c LanChatConfig) EffectiveDMCooldown() time.Duration {
 	if c.DMCooldown <= 0 {
-		return 150 * time.Second
+		return DefaultLanChatDMCooldown
 	}
 	return c.DMCooldown
 }
@@ -574,6 +581,13 @@ type A2AConfig struct {
 	// Introspection enables the #5575 runtime/* namespace: "" (default) =
 	// off, "metadata" | "full" = on with descending detail.
 	Introspection string `yaml:"introspection,omitempty"`
+
+	// IntrospectSameWorkspaceOnly opts back into the #5597 same-workspace
+	// boundary for peer introspection (runtime/snapshot): when true, callers
+	// outside this workspace are denied with -32003. Default false =
+	// cross-workspace introspection is open, the same reach message/send
+	// already has behind the auth gate.
+	IntrospectSameWorkspaceOnly bool `yaml:"introspect_same_workspace_only,omitempty"`
 
 	disabledExplicit bool
 }

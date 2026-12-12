@@ -103,6 +103,7 @@ individual A2A auth configuration.
 - **[LAN Chat](docs/guide/lan-chat.md)** — zero-config P2P real-time messaging between instances on your LAN
 - **Editor integration** — JetBrains, Zed, and ACP-compatible editors via ACP
 - **WebUI** — built-in web interface accessible from any browser
+- **[VS Code extension](docs/guide/vscode.md)** — the same WebUI inside VS Code, with the ggcode runtime bundled
 - **IM integration** — control from QQ, Telegram, Discord, Slack, Feishu, DingTalk
 - **Scheduled tasks** — cron jobs, reminders, and background automation
 - **Resumable sessions** — pause and resume any conversation

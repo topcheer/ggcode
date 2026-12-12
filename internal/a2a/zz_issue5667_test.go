@@ -256,10 +256,9 @@ func issue5667Server(t *testing.T, apiKey string, key []byte) *Server {
 	if apiKey != "" {
 		srv.apiKeys = []string{apiKey}
 	}
-	// Mirror the root.go wiring exactly.
-	srv.SetWorkspaceGate(func(r *http.Request) bool {
-		return WorkspaceGateDecisionWithDecl(r.RemoteAddr, r.Header.Get("X-Ggcode-Workspace"), r.Header.Get(WorkspaceProofHeader), nil, "/w", srv.DomainKey(), time.Now())
-	})
+	// The a2a.introspect_same_workspace_only opt-in: root.go installs this
+	// same production constructor (the default installs no gate at all).
+	srv.SetWorkspaceGate(NewWorkspaceGate(func() []InstanceInfo { return nil }, "/w", key))
 	return srv
 }
 

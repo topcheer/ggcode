@@ -34,6 +34,7 @@ cmd/ggcode/                # CLI entrypoint
   root.go                  # Root command: tool registration, agent wiring, permission modes
   pipe.go                  # Non-interactive pipe mode (-p flag)
   daemon.go                # Daemon mode: headless agent, follow display, tunnel/IM, lanchat Hub, session auto-load
+  serve.go                 # Backend for GUI frontends (`ggcode serve`): setup mode, JSON handshake, ready file
   im_cmd.go                # IM adapter management CLI
   mcp_cmd.go               # MCP server management CLI
   report.go                # Session analytics report generator (HTML output)
@@ -497,6 +498,11 @@ python/                    # Deprecated PyPI wrapper (no longer published)
 scripts/                   # Build, release, and development scripts
   dev/                     # Development helpers (verify-ci.sh)
   release/                 # Release automation (winget, scoop, etc.)
+
+vscode/                    # VS Code extension (TypeScript, no runtime npm dependencies)
+  src/                     # Backend process manager, webview hosts, onboarding wizard, API client
+  test/                    # Unit tests; integration suite and fake model server for the e2e run
+  scripts/                 # VSIX packaging (bundles the ggcode runtime) and the real-VS-Code e2e
 ```
 
 ## Build Tags
@@ -728,7 +734,7 @@ When context approaches the compaction threshold, an LLM summary shrinks it — 
 
 ## WebUI Architecture
 
-The WebUI subsystem provides an HTTP+WebSocket interface for browser-based interaction with ggcode. It starts in both TUI and daemon modes on `127.0.0.1:0` (random port). In TUI mode, the URL is displayed as a system message inside the chat area.
+The WebUI subsystem provides an HTTP+WebSocket interface for browser-based interaction with ggcode. It starts in both TUI and daemon modes on `127.0.0.1:0` (random port). In TUI mode, the URL is displayed as a system message inside the chat area. `ggcode serve` hosts the same API for an embedded GUI frontend (the VS Code extension in `vscode/`) and announces the address and bearer token as a JSON handshake on stdout; without a usable provider it serves only the configuration API (setup mode).
 
 ### ChatBridge Interface
 

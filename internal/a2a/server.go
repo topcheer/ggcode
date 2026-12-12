@@ -83,7 +83,9 @@ type ServerConfig struct {
 	IntrospectorV3 RuntimeIntrospectorV3
 
 	// WorkspaceGate, when set, reverse-lookups the caller in the local
-	// roster and requires the same workspace (#5597 roster gate).
+	// roster and requires the same workspace (#5597 roster gate). nil (the
+	// default) leaves cross-workspace introspection open; only the
+	// a2a.introspect_same_workspace_only opt-in installs it (post-construction).
 	WorkspaceGate func(*http.Request) bool
 }
 
@@ -453,8 +455,10 @@ func (s *Server) routeRPC(w http.ResponseWriter, r *http.Request, req *JSONRPCRe
 // (#5597 v3 ruling: trust machinery removed; the legacy auth middleware
 // has already run - identical trust to message/send).
 func (s *Server) handleRuntimeRPC(w http.ResponseWriter, r *http.Request, req *JSONRPCRequest) {
+	// nil gate (the default) = cross-workspace introspection is open. Only
+	// the a2a.introspect_same_workspace_only opt-in installs one.
 	if s.workspaceGate != nil && !s.workspaceGate(r) {
-		writeRPCError(w, req.ID, &JSONRPCError{Code: -32003, Message: "Cross-workspace introspection denied"})
+		writeRPCError(w, req.ID, &JSONRPCError{Code: ErrCodeCrossWorkspaceIntrospect, Message: "Cross-workspace introspection denied"})
 		return
 	}
 	if s.introspectorV3 == nil {
@@ -1279,3 +1283,15 @@ func WorkspaceGateDecision(remoteAddr string, roster []InstanceInfo, selfWorkspa
 
 // SetWorkspaceGate installs the roster reverse-lookup gate post-construction.
 func (s *Server) SetWorkspaceGate(gate func(*http.Request) bool) { s.workspaceGate = gate }
+
+// NewWorkspaceGate builds the same-workspace introspection gate that the
+// a2a.introspect_same_workspace_only opt-in installs: #5605 A loopback arm
+// + roster reverse-lookup, #5655 declared-workspace arm, #5667 domain-key
+// proof binding. roster is read per request (the background refresh keeps
+// it warm); selfKey is the workspace domain key (nil closes the declared
+// arm and leaves loopback + roster).
+func NewWorkspaceGate(roster func() []InstanceInfo, selfWorkspace string, selfKey []byte) func(*http.Request) bool {
+	return func(r *http.Request) bool {
+		return WorkspaceGateDecisionWithDecl(r.RemoteAddr, r.Header.Get(WorkspaceHeader), r.Header.Get(WorkspaceProofHeader), roster(), selfWorkspace, selfKey, time.Now())
+	}
+}

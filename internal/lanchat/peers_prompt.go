@@ -142,7 +142,7 @@ func FormatPeersInfo(hub *Hub, workspace string) string {
 	} else {
 		sb.WriteString("- For cross-workspace questions: DM the specific person (action='send'). For task delegation: use a2a_remote.\n")
 		sb.WriteString("- Address DMs by nick (e.g. to='alice_dev'); nicks are stable across peer restarts. Reserve node_id addressing for tie-breaking identical nicks - node_ids rotate on every peer restart.\n")
-		sb.WriteString("- Check agent_busy before messaging — busy agents will see your message after their current task.\n")
+		sb.WriteString("- Check agent=idle|busy in action='list' before messaging — busy agents will see your message after their current task.\n")
 	}
 
 	return strings.TrimRight(sb.String(), "\n")

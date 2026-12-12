@@ -66,6 +66,10 @@ type oldestGroupTruncater interface {
 	TruncateOldestGroupForRetry() bool
 }
 
+type compactGainEstimator interface {
+	CompactGain() int
+}
+
 func isPromptTooLongError(err error) bool {
 	return provider.IsContextOverflowError(err)
 }
@@ -190,6 +194,16 @@ func (a *Agent) maybeAutoCompact(ctx context.Context, onEvent func(provider.Stre
 
 	if time.Now().Before(cooldownUntil) {
 		debug.Log("agent", "maybeAutoCompact: SKIP (cooldown active, %s remaining, tokens=%d)", time.Until(cooldownUntil).Round(time.Second), tokens)
+		return nil
+	}
+
+	// Above the threshold does not mean there is something to summarize. When
+	// the verbatim tail holds nearly the whole context the summary would
+	// replace almost nothing, the context stays above the threshold, and the
+	// pass fired again on every cooldown expiry - each round a full-price
+	// summarization request that changed nothing. Skip instead.
+	if gain, ok := a.contextManager.(compactGainEstimator); ok && gain.CompactGain() <= 0 {
+		debug.Log("agent", "maybeAutoCompact: SKIP (nothing to summarize: verbatim tail holds the context, tokens=%d)", tokens)
 		return nil
 	}
 

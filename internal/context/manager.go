@@ -1459,23 +1459,15 @@ func (m *Manager) buildSummaryPlan() (summaryPlan, bool) {
 		return summaryPlan{}, false
 	}
 
-	recentCount := 0
+	// The verbatim tail may use at most maxRecentGroupTokenRatio of the window
+	// and at most half of the conversation: a compaction that kept most of
+	// what it was asked to shrink would not be one. Token counts here are
+	// estimates, like the rest of the plan.
 	maxRecentTokens := int(float64(m.contextWindow) * maxRecentGroupTokenRatio)
-	if len(groups) > minRecentGroups {
-		accumulatedTokens := 0
-		for i := 0; i < minRecentGroups && i < len(groups); i++ {
-			g := groups[len(groups)-1-i]
-			groupTokens := estimateMessagesTokens(m.messages[g.start:g.end])
-			if accumulatedTokens+groupTokens > maxRecentTokens {
-				break
-			}
-			accumulatedTokens += groupTokens
-			recentCount++
-		}
-		if recentCount == 0 {
-			recentCount = 1
-		}
+	if half := estimateMessagesTokens(m.messages[start:]) / 2; half < maxRecentTokens {
+		maxRecentTokens = half
 	}
+	recentCount, oversizedLastGroup := planRecentGroups(m.messages, groups, maxRecentTokens)
 
 	if recentCount > 0 {
 		splitIdx := groups[len(groups)-recentCount].start
@@ -1483,12 +1475,154 @@ func (m *Manager) buildSummaryPlan() (summaryPlan, bool) {
 		plan.recentMsgs = append([]provider.Message(nil), m.messages[splitIdx:]...)
 		debug.Log("ctx", "buildSummaryPlan: summarizing %d msgs, keeping %d recent msgs (%d groups, ~%d tokens, budget=%d)",
 			len(plan.oldMsgs), len(plan.recentMsgs), recentCount, estimateMessagesTokens(plan.recentMsgs), maxRecentTokens)
+		if oversizedLastGroup {
+			m.boundOversizedLastGroup(&plan, groups[len(groups)-1], maxRecentTokens)
+		}
 	} else {
 		plan.oldMsgs = append([]provider.Message(nil), m.messages[start:]...)
 		plan.recentMsgs = nil
 		debug.Log("ctx", "buildSummaryPlan: summarizing all %d messages (groups=%d, recent=0 budget_exceeded)", len(plan.oldMsgs), len(groups))
 	}
 	return plan, len(plan.oldMsgs) > 0
+}
+
+// planRecentGroups returns how many of the newest whole interaction groups
+// stay verbatim so that together they fit in maxRecentTokens, and whether the
+// newest group alone is over that budget.
+//
+// The newest group is never dropped: the live request must reach the model
+// verbatim (issue #324). When it is too big it is reported as oversized and
+// buildSummaryPlan bounds it with boundOversizedLastGroup instead of keeping
+// all of it. A context that holds a single interaction group (minRecentGroups)
+// is summarized as a whole; Summarize carries its request verbatim through the
+// trigger line.
+//
+// Older groups join the tail while they fit. The loop used to stop after
+// minRecentGroups (1) groups, so the budget was only ever a cap on the newest
+// group and the "summary plus the last few turns" it describes never existed.
+func planRecentGroups(messages []provider.Message, groups []messageGroup, maxRecentTokens int) (recentCount int, oversizedLastGroup bool) {
+	if len(groups) <= minRecentGroups {
+		return 0, false
+	}
+
+	newest := groups[len(groups)-1]
+	accumulatedTokens := estimateMessagesTokens(messages[newest.start:newest.end])
+	if accumulatedTokens > maxRecentTokens {
+		return 1, true
+	}
+
+	recentCount = 1
+	for i := len(groups) - 2; i >= 0; i-- {
+		g := groups[i]
+		groupTokens := estimateMessagesTokens(messages[g.start:g.end])
+		if accumulatedTokens+groupTokens > maxRecentTokens {
+			break
+		}
+		accumulatedTokens += groupTokens
+		recentCount++
+	}
+	return recentCount, false
+}
+
+// boundOversizedLastGroup rewrites a plan whose newest interaction group is
+// bigger than the whole recent budget. Such a group is one long turn - a
+// request followed by hundreds of tool calls - and keeping it whole turned
+// compaction into a no-op: on the measured session the context sat at ~345K
+// tokens, auto-compact fired ten times in 22 minutes, and every pass left
+// ~345-374K tokens because the only thing outside the group was the previous
+// summary (~1.4K tokens), which each pass then re-summarized.
+//
+// The plan keeps the group's opening user turn (the request itself) plus the
+// newest part of the turn that fits the budget, and hands everything in
+// between to the summary. Without a structurally valid cut the group is kept
+// whole, as before.
+func (m *Manager) boundOversizedLastGroup(plan *summaryPlan, g messageGroup, budget int) {
+	tailStart, ok := m.splitOversizedGroupLocked(g, budget)
+	if !ok {
+		debug.Log("ctx", "buildSummaryPlan: newest group ~%d tokens exceeds budget %d but has no valid cut - keeping it whole",
+			estimateMessagesTokens(m.messages[g.start:g.end]), budget)
+		return
+	}
+	plan.oldMsgs = append(plan.oldMsgs, m.messages[g.start+1:tailStart]...)
+	plan.recentMsgs = append([]provider.Message{m.messages[g.start]}, m.messages[tailStart:]...)
+	debug.Log("ctx", "buildSummaryPlan: newest group ~%d tokens exceeds budget %d - keeping its opening turn + newest %d msgs (~%d tokens), summarizing %d msgs of the same turn",
+		estimateMessagesTokens(m.messages[g.start:g.end]), budget, g.end-tailStart,
+		estimateMessagesTokens(m.messages[tailStart:]), tailStart-g.start-1)
+}
+
+// splitOversizedGroupLocked finds where the verbatim tail of an oversized
+// interaction group starts. The group's opening user turn is never part of the
+// tail (the caller keeps it on its own), so only indices after g.start are
+// candidates.
+//
+// A cut is valid only at an assistant message that has no tool call still
+// waiting for a result on the summarized side: cutting between a call and its
+// result would leave an orphan tool_result at the head of the tail. The
+// longest valid tail that fits the budget wins; when none fits (one giant
+// exchange) the shortest valid tail is used rather than an invalid cut.
+// ok=false means the group has no valid cut at all.
+func (m *Manager) splitOversizedGroupLocked(g messageGroup, budget int) (tailStart int, ok bool) {
+	msgs := m.messages
+	if g.end-g.start < 2 {
+		return 0, false
+	}
+
+	// toolCallsLeft[i] = tool calls in msgs[:i] that have no result yet.
+	toolCallsLeft := make([]int, g.end+1)
+	for i := 0; i < g.end; i++ {
+		balance := toolCallsLeft[i]
+		for _, b := range msgs[i].Content {
+			switch b.Type {
+			case "tool_use":
+				balance++
+			case "tool_result":
+				balance--
+			}
+		}
+		toolCallsLeft[i+1] = balance
+	}
+	isCutPoint := func(i int) bool {
+		return msgs[i].Role == "assistant" && toolCallsLeft[i] == 0
+	}
+
+	tokens := make([]int, g.end-g.start)
+	for i := g.start; i < g.end; i++ {
+		tokens[i-g.start] = m.estimateTokensCalibrated(msgs[i])
+	}
+
+	// Longest tail that fits: extend it backwards one message at a time.
+	tailTokens := 0
+	earliest := g.end
+	for i := g.end - 1; i > g.start; i-- {
+		if tailTokens+tokens[i-g.start] > budget {
+			break
+		}
+		tailTokens += tokens[i-g.start]
+		earliest = i
+	}
+	for i := earliest; i < g.end; i++ {
+		if isCutPoint(i) {
+			return i, true
+		}
+	}
+	for i := g.end - 1; i > g.start; i-- {
+		if isCutPoint(i) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// CompactGain estimates how many tokens the next compaction takes out of the
+// context: what gets replaced by the summary, minus the room the summary may
+// occupy. A value <= 0 means nothing outside the verbatim tail is worth a
+// summarization request.
+func (m *Manager) CompactGain() int {
+	plan, ok := m.buildSummaryPlan()
+	if !ok {
+		return 0
+	}
+	return estimateMessagesTokens(plan.oldMsgs) - m.summaryReserveTokens()
 }
 
 func estimateMessagesTokens(msgs []provider.Message) int {

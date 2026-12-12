@@ -808,6 +808,9 @@ plugins:
 #                               # When enabled, ggcode broadcasts its presence on the LAN
 #                               # and discovers other instances automatically. This powers
 #                               # the LAN Chat feature and A2A peer discovery.
+#   introspect_same_workspace_only: false  # true = only same-workspace callers may read
+#                               # this seat's context (a2a_introspect). Default false: any
+#                               # peer that passes the auth gate can read it, like message/send.
 #
 #   # mDNS discovery is always on - no configuration needed.
 #   # ggcode uses a built-in community key (ggcode-lan-a2a-v1) that lets

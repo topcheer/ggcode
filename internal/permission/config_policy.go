@@ -3,6 +3,7 @@ package permission
 import (
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -599,6 +600,7 @@ func extractCommandsForTool(toolName string, input json.RawMessage) []string {
 }
 
 func credentialPayloadExfil(cmd string) bool {
+	cmd = stripShellComments(cmd)
 	if !IsNetworkExfiltrate(cmd) {
 		return false
 	}
@@ -662,57 +664,146 @@ func trimQuoteRunes(tok string) string {
 }
 
 func extractRedirectTargets(cmd string) []string {
-	var targets []string
-	var quote rune
+	targets, ambiguous := shellRedirectTargets(cmd, true)
+	if !ambiguous {
+		return targets
+	}
+	// `\"` inside a double-quoted string is an escaped quote for a POSIX shell
+	// and ends the string in PowerShell (`"C:\build\"`). When the text holds
+	// one, judge both readings: a target that either one finds is gated.
+	other, _ := shellRedirectTargets(cmd, false)
+	seen := make(map[string]bool, len(targets))
+	for _, tgt := range targets {
+		seen[tgt] = true
+	}
+	for _, tgt := range other {
+		if !seen[tgt] {
+			seen[tgt] = true
+			targets = append(targets, tgt)
+		}
+	}
+	return targets
+}
+
+// shellRedirectTargets lists the files a command's `>`/`>>` redirections write on
+// this host, read with the given meaning of `\"` inside a double-quoted
+// string. A redirect inside single quotes counts only where a shell on this
+// host runs the quoted text (see quotedRedirectRunsOnHost), and then only
+// with an absolute or home-relative target. A redirect inside a comment or an
+// escaped `>` is not one. ambiguous reports a `"` read as escaped inside a
+// double-quoted string.
+func shellRedirectTargets(cmd string, dquoteEscape bool) (targets []string, ambiguous bool) {
 	runes := []rune(cmd)
-	for i := 0; i < len(runes); i++ {
-		c := runes[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-				continue
+	quoteOnHost := true
+	skip := 0
+	walkShell(cmd, dquoteEscape, func(t shellTok) {
+		if t.esc {
+			if t.quote == '"' && t.r == '"' {
+				ambiguous = true
 			}
-
-			if c == '>' && quote == '\'' {
-				j := i
-				for j < len(runes) && runes[j] == '>' {
-					j++
-				}
-				if j-i <= 2 {
-					if tok := scanRedirectToken(runes, j); isAbsolutePathish(tok) {
-
-						targets = append(targets, trimQuoteRunes(tok))
-					}
-				}
-				if j > i {
-					i = j - 1
-				}
-			}
-			continue
+			return
 		}
-		if c == '\'' || c == '"' {
-			quote = c
-			continue
+		if t.i < skip {
+			return
 		}
-		if c != '>' {
-			continue
+		if t.quote == 0 && t.r == '\'' {
+			quoteOnHost = quotedRedirectRunsOnHost(string(runes[:t.i]), dquoteEscape)
+			return
+		}
+		if t.r != '>' || (t.quote != 0 && (t.quote != '\'' || !quoteOnHost)) {
+			return
 		}
 
 		// Measure the '>' run (>, >>); longer runs are not redirections.
-		j := i
+		j := t.i
 		for j < len(runes) && runes[j] == '>' {
 			j++
 		}
-		if j-i > 2 {
-			i = j - 1
-			continue
+		skip = j
+		if j-t.i > 2 {
+			return
 		}
-		if tok := scanRedirectToken(runes, j); tok != "" {
-			targets = append(targets, tok)
+		tok := scanRedirectToken(runes, j)
+		if tok == "" {
+			return
 		}
-		i = j - 1
+		if t.quote == '\'' {
+			if isAbsolutePathish(tok) {
+				targets = append(targets, trimQuoteRunes(tok))
+			}
+			return
+		}
+		targets = append(targets, tok)
+	})
+	return targets, ambiguous
+}
+
+// commandWordPrefix matches what may stand between the start of a command
+// segment and its command word: privilege and environment wrappers with
+// their options, and NAME=value assignments.
+const commandWordPrefix = `(?:(?:sudo|doas|command|nohup|time|nice|env)(?:\s+(?:-{1,2}[A-Za-z][\w-]*(?:[ =](?:"[^"]*"|'[^']*'|[^\s]+))?|[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)))*\s+|(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s+)*)`
+
+// offHostWrapperRe anchors a container engine or a remote-shell client as the
+// command word of a segment. A script handed to it is run by the container's
+// or the remote host's shell, so a redirect inside it does not name a file on
+// this host.
+var offHostWrapperRe = regexp.MustCompile(`^\s*` + commandWordPrefix + `(?:docker|podman|nerdctl|lxc|ssh|kubectl|oc|minikube|vagrant|multipass|limactl|gcloud|az|sshpass)(?:\s|$|["'(])`)
+
+// bindMountFlagRe matches a flag that maps a host directory into the
+// container. Behind such a flag the same path can be this host's file again.
+var bindMountFlagRe = regexp.MustCompile(`(?:^|\s)(?:-v|--volume|--mount|--volumes-from)(?:\s|=|$)`)
+
+// literalArgConsumerRe anchors echo/printf with flags only before the quoted
+// argument, through an optional `$` (`echo $'...'`): the quoted text is
+// printed, never executed.
+var literalArgConsumerRe = regexp.MustCompile(`^\s*` + commandWordPrefix + `(?:echo|printf)(?:\s+-{1,2}[A-Za-z][\w=]*)*\s*\$?$`)
+
+// gitMessageCommandRe anchors `git <subcommand>` for the subcommands that take
+// a message; gitMessageTailRe then requires the quoted text to be that message.
+var gitMessageCommandRe = regexp.MustCompile(`^\s*` + commandWordPrefix + `git\s+(?:commit|tag|merge|revert)\s`)
+var gitMessageTailRe = regexp.MustCompile(`(?:^|\s)(?:-m|--message)=$|(?:^|\s)(?:-m|--message)$`)
+
+// quotedRedirectRunsOnHost reports whether a shell on this host can evaluate
+// the redirects of a single-quoted string that opens at the end of prefix.
+//
+// #573-C gates `>`/`>>` inside single quotes because
+// `sh -c 'echo x >> /etc/hosts'` runs the redirect on this host. The same text
+// does not run here when it is handed to a container engine or a remote shell
+// (`docker run ... sh -c '... >> /etc/opkg/customfeeds.conf'` writes the
+// container's own filesystem), or when it is a plain argument such as a commit
+// message. Until v1.3.306 both were gated and stalled bypass sessions on an
+// approval prompt. dquoteEscape is the reading of `\"` inside a
+// double-quoted string (see walkShell).
+func quotedRedirectRunsOnHost(prefix string, dquoteEscape bool) bool {
+	seg := strings.TrimSpace(lastCommandSegment(prefix, dquoteEscape))
+	if offHostWrapperRe.MatchString(seg) {
+		return bindMountFlagRe.MatchString(seg)
 	}
-	return targets
+	if literalArgConsumerRe.MatchString(seg) {
+		return false
+	}
+	if gitMessageCommandRe.MatchString(seg) {
+		return !gitMessageTailRe.MatchString(seg)
+	}
+	return true
+}
+
+// lastCommandSegment returns the text after the last unquoted command
+// separator (; | & newline backtick and parentheses), where the command word
+// of the segment that owns the following argument lives. Comment text holds
+// no separator, and an escaped character is never one.
+func lastCommandSegment(cmd string, dquoteEscape bool) string {
+	start := 0
+	walkShell(cmd, dquoteEscape, func(t shellTok) {
+		if t.quote != 0 || t.esc {
+			return
+		}
+		switch t.r {
+		case ';', '|', '&', '\n', '\r', '`', '(', ')':
+			start = t.i + 1
+		}
+	})
+	return string([]rune(cmd)[start:])
 }
 
 // scanRedirectToken reads the target token following a redirection operator
