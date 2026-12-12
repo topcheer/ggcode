@@ -43,8 +43,8 @@ android {
         applicationId = "gg.ai.ggcode.mobile"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2026121202
-        versionName = "1.3.307"
+        versionCode = 2026121301
+        versionName = "1.3.308"
     }
 
     buildTypes {
