@@ -38,6 +38,8 @@ ggcode/internal/acp
   └─ MCP bridge / ask_user / host-side behavior
 ```
 
+`internal/acp` holds the agent side only. A copy of the client runtime used to live next to it (`Client`, `ClientManager`, discovery, the agent adapters); it was removed once nothing in ggcode called it, so `ggcode-acp-go` is the one client implementation.
+
 ## Runtime flow inside ggcode
 
 When ggcode wants to delegate to an external ACP agent:
@@ -91,22 +93,25 @@ reusable library.
 
 ## Local development wiring
 
-Right now the root `go.mod` uses a local replace while the two repositories evolve together:
+`go.mod` requires a published version of the module:
 
 ```go
-replace github.com/topcheer/ggcode-acp-go => ../topcheer-ggcode-acp-go
+require github.com/topcheer/ggcode-acp-go v0.1.6
 ```
 
-That keeps local development fast while the library API is still settling.
+To work against a local checkout of the library, add a `replace` for the session and leave it out of the commit:
+
+```sh
+go mod edit -replace github.com/topcheer/ggcode-acp-go=../topcheer-ggcode-acp-go
+```
 
 ## Publishing / release flow
 
-Once the library API is stable:
+A library release reaches ggcode through the normal dependency path:
 
 1. tag a release in `topcheer/ggcode-acp-go`
-2. remove the local `replace`
-3. update ggcode's `require github.com/topcheer/ggcode-acp-go ...` to the tagged version
-4. run `make verify-ci`
+2. in ggcode: `go get github.com/topcheer/ggcode-acp-go@vX.Y.Z && go mod tidy`
+3. run `make verify-ci`
 
 ## Supported discovered ACP targets
 

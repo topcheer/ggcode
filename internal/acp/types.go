@@ -359,16 +359,6 @@ type PromptResponse struct {
 	StopReason StopReason      `json:"stopReason"`
 }
 
-// PromptCompleteNotification is a pre-conformance notification that older
-// ggcode agents sent at turn end. The agent no longer sends it: it is not in
-// the ACP schema and official clients report an unknown method for it. The
-// client half still reads it, for talk with those older agents.
-type PromptCompleteNotification struct {
-	Meta      json.RawMessage `json:"_meta,omitempty"`
-	SessionID string          `json:"sessionId"`
-	Response  PromptResponse  `json:"response"`
-}
-
 // StopReason is the reason a turn ended. The values are the ACP schema's.
 type StopReason string
 

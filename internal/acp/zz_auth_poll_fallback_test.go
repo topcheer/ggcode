@@ -1,40 +1,11 @@
 package acp
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 )
-
-func TestCloseSessionConcurrentCloseNoRace(t *testing.T) {
-	c := &Client{transport: NewTransport(&bytes.Buffer{}, &bytes.Buffer{})}
-
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-				_ = c.Close()
-			}
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		for i := 0; i < 200000; i++ {
-			c.closeSession("")
-		}
-		close(stop)
-	}()
-	wg.Wait()
-}
 
 func TestPollForTokenZeroExpiresInFallsBack(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
