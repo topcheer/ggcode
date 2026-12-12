@@ -31,6 +31,7 @@ go build -tags goolm ./cmd/ggcode   # 重新编译使新 dist 生效
 - **会话切换**：左侧栏列示本 workspace 全量会话；当前会话高亮锁定，其余点击即切——实际切换由后端 TUI resume 全链执行（`POST /api/sessions/switch`），agent 运行中（busy）会话返回 409 锁定不可切；被他实例持有 flock 的会话显示 🔒 并禁点（`GET /api/sessions` 的 `locked_by_pid` 字段，tooltip 显示持有者 PID；`locked_by_self`=本实例自己打开的会话，不计入锁定态），真实锁竞争拒绝由切换时 `TryAcquireSessionLock` 兜底
 - **设置页**：配置（JSON 编辑）、常规（主题/字号/模型/effort/mode/端点配置）、供应商、MCP、IM、A2A、会话、定时任务（只读）八域
 - **双主题**：暗色/亮色/跟随系统（主题选择先于首帧渲染，无闪白）；侧栏字号循环按钮（12/13/14/16px，localStorage 持久化）
+- **嵌入模式**：带 `?embed=<host>` 参数加载时进入（当前宿主：[VS Code 扩展](vscode.md)，后端由 `ggcode serve` 提供）——`?theme=dark|light` 在首帧前按宿主主题着色（此后由宿主经 postMessage `{source:"ggcode-vscode", type:"theme"}` 推送），`?view=settings` 深链直达设置页；沙箱 frame 无法自行打开文件或外链，链接点击转发 `{source:"ggcode-webui", type:"open"}` 交宿主处理（`web/src/embed.ts`）。鉴权脚本的 `history.replaceState` 保留 query string，`#token=` 片段照旧不下发服务端
 - **移动端适配**：右活动面板 lg 以下改为顶栏“☰ 面板”唤起的全屏抽屉（遮罩点击关闭）；设置页流式 padding + 网格小屏收单列；命令面板 92vw 封顶；触屏设备（pointer: coarse）输入框回车直发、提示文案同步切换，顶栏 ⌘ 钮等价唤起命令面板（无组合键场景）
 - **右栏可隐藏（桌面）**：lg+ 顶栏 pin 钮收起/展开右侧活动面板（状态持久化 localStorage `ggcode-pane-pinned`，收起后主聊天区占满全宽）；移动端 overlay 语义不受影响
 - **品牌标识**：侧栏品牌位、顶栏与 favicon 使用与 mobile app 同款 icon（`web/public/icon.png`）
