@@ -630,19 +630,22 @@ The VS Code extension (`vscode/`) is released by `.github/workflows/vscode-exten
 
 | Trigger | Effect |
 |---|---|
-| `pull_request` touching `vscode/**`, the workflow or `internal/webui/dist/**` | Unit tests, then one `.vsix` per target (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`) with the runtime cross-compiled for it; nothing is published |
-| `push.tags: ["vscode-v*"]` | The same build, then a GitHub release `vscode-v<version>` carrying the five packages, then a publish of all five to [Open VSX](https://open-vsx.org/extension/topcheer/ggcode) (`topcheer.ggcode`) |
+| `pull_request` touching `vscode/**`, the workflow or `internal/webui/dist/**` | Unit tests, then one `.vsix` per target (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`) with the runtime cross-compiled for it; nothing is published |
+| `push.tags: ["vscode-v*"]` | The same build, then a GitHub release `vscode-v<version>` carrying the six packages, then a publish of all six to [Open VSX](https://open-vsx.org/extension/topcheer/ggcode) (`topcheer.ggcode`) |
 | `workflow_dispatch` | Build only, unless the `publish` input is set |
 
 Notes:
 
+- To cut a release: set `version` in `vscode/package.json` to the version being released, get that commit onto `main`, and push the tag `vscode-v<version>` at it. A pushed tag is never moved; a fix ships as the next version.
+- Each package carries the `ggcode` runtime built from the tagged commit. The runtime reports the core release it was built from (`git describe` of the nearest core tag, for example `1.3.307-6-g1a2b3c4`), not the extension version.
 - `vscode-v*` does not match the `v*` pattern of `Release MAS`; the two tag series are independent, and the GitHub release of an extension tag is never marked as the repository's latest release.
-- The build fails when the tag version differs from `version` in `vscode/package.json`, and when a package is not marked with its target platform: the registry would file it as `universal` and the five packages would collide.
+- The build fails when the tag version differs from `version` in `vscode/package.json`, and when a package is not marked with its target platform: the registry would file it as `universal` and the packages would collide.
 - A version already on the registry is skipped on a re-run. A published version cannot be replaced; fix forward with a new `vscode-v<version>` tag.
 - Publishing needs one of:
   - a [trusted publisher](https://open-vsx.org/user-settings/trusted-publishers) registered for this repository and workflow by an owner of the `topcheer` namespace: the workflow's OIDC ID token is exchanged for a short-lived token (`id-token: write` on the publish job);
   - the `OVSX_PAT` repository secret, an Open VSX [access token](https://open-vsx.org/user-settings/tokens). It takes precedence.
 - The `topcheer` namespace has to exist on Open VSX before the first publish (`npx ovsx create-namespace topcheer`, or once through the web UI).
+- A trusted publisher is registered per extension and only once that extension has an active version: the first version of a new extension is published once with an access token (`npx ovsx publish <file>.vsix -p <token>`), then the registration is made under Settings > Trusted Publishers with the repository `topcheer/ggcode` and the workflow filename `vscode-extension.yml`.
 
 ## 14. Source of truth
 

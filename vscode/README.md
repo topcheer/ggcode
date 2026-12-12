@@ -86,8 +86,8 @@ VS Code window
 
 ## Releases
 
-`.github/workflows/vscode-extension.yml` builds the extension for the five targets (`darwin-arm64`,
-`darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`) on every pull request that touches it. On a
+`.github/workflows/vscode-extension.yml` builds the extension for the six targets (`darwin-arm64`,
+`darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`) on every pull request that touches it. On a
 `vscode-v<version>` tag it also attaches the packages to a GitHub release and publishes them to
 [Open VSX](https://open-vsx.org/extension/topcheer/ggcode) as `topcheer.ggcode`. Each package
 carries the runtime for its own platform only, so every user is served the matching one.
