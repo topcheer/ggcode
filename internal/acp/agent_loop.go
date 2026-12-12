@@ -305,34 +305,15 @@ func (al *AgentLoop) handleStreamEvent(event provider.StreamEvent) error {
 		})
 
 	case provider.StreamEventToolCallDone:
-		kind := toolKind(event.Tool.Name)
 		return al.transport.WriteNotification("session/update", SessionUpdateParams{
 			SessionID: al.session.ID,
-			Update: SessionUpdate{
-				Type:       "tool_call",
-				ToolCallID: event.Tool.ID,
-				Title:      event.Tool.Name,
-				Kind:       ToolKind(kind),
-				Status:     "pending",
-				RawInput:   event.Tool.Arguments,
-			},
+			Update:    newToolCallUpdate(event.Tool.Name, event.Tool.ID, event.Tool.Arguments),
 		})
 
 	case provider.StreamEventToolResult:
-		status := "completed"
-		if event.IsError {
-			status = "failed"
-		}
-		present := tool.DescribeTool(event.Tool.Name, string(event.Tool.Arguments))
-		title := tool.FormatToolInline(present.DisplayName, present.Detail)
 		return al.transport.WriteNotification("session/update", SessionUpdateParams{
 			SessionID: al.session.ID,
-			Update: SessionUpdate{
-				Type:       "tool_call_update",
-				ToolCallID: event.Tool.ID,
-				Title:      title,
-				Status:     ToolCallStatus(status),
-			},
+			Update:    newToolCallResultUpdate(event.Tool.Name, event.Tool.ID, event.Tool.Arguments, event.Result, event.IsError),
 		})
 
 	case provider.StreamEventDone:
@@ -352,18 +333,6 @@ func (al *AgentLoop) handleStreamEvent(event provider.StreamEvent) error {
 	}
 
 	return nil
-}
-
-func toolKind(toolName string) string {
-	switch toolName {
-	case "read_file", "list_directory", "search_files", "glob", "grep", "code_search",
-		"git_status", "git_diff", "git_log":
-		return "read"
-	case "write_file", "edit_file", "multi_edit_file", "batch_replace", "diff_apply":
-		return "write"
-	default:
-		return "execute"
-	}
 }
 
 func acpToProviderContent(blocks []ContentBlock) []provider.ContentBlock {

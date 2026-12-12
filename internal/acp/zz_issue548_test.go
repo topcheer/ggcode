@@ -346,8 +346,16 @@ func TestIssue548PromptAllowedAfterSuccessfulAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prompt should proceed once authenticated, got %v", err)
 	}
-	if _, ok := res.(SessionPromptResult); !ok {
-		t.Fatalf("expected SessionPromptResult, got %T", res)
+	deferred, ok := res.(*deferredPrompt)
+	if !ok {
+		t.Fatalf("expected *deferredPrompt, got %T", res)
+	}
+	// The response is only written after the turn ends, and the run slot has
+	// to be free by then (#6009).
+	select {
+	case <-deferred.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("prompt turn did not report its completion")
 	}
 	h.sessionsMu.RLock()
 	loop := h.agentLoops[sessionID]

@@ -423,7 +423,7 @@ func TestHandlerDispatchNotification(t *testing.T) {
 	h := NewHandler(&config.Config{}, tool.NewRegistry(), transport, nil)
 
 	called := false
-	h.dispatch(&JSONRPCRequest{
+	h.dispatch(context.Background(), &JSONRPCRequest{
 		JSONRPC: "2.0",
 		ID:      nil,
 		Method:  "test",
@@ -948,8 +948,17 @@ func TestHandlerSessionLoadWithSavedSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handleSessionLoad error: %v", err)
 	}
-	if result != nil {
-		t.Errorf("expected nil result after message replay, got %+v", result)
+	// A response without `result` is neither success nor failure for a
+	// JSON-RPC client; it left session/load hanging forever (#6009).
+	loadResult, ok := result.(SessionLoadResult)
+	if !ok {
+		t.Fatalf("expected SessionLoadResult, got %T", result)
+	}
+	if loadResult.Modes == nil || len(loadResult.Modes.Modes) == 0 {
+		t.Errorf("session/load must advertise the session modes, got %+v", loadResult.Modes)
+	}
+	if len(loadResult.ConfigOptions) == 0 {
+		t.Error("session/load must advertise config options")
 	}
 
 	output := ""

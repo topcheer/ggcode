@@ -938,7 +938,7 @@ func TestE2EClientPromptTimeoutCapturesStderrWithoutTerminalLeak(t *testing.T) {
 		t.Fatalf("NewSession error: %v", err)
 	}
 
-	_, err = client.sendRequest("session/prompt", PromptRequest{
+	_, err = client.sendRequest(context.Background(), "session/prompt", PromptRequest{
 		SessionID: client.sessionID,
 		Prompt:    []ContentBlock{{Type: "text", Text: "please hang"}},
 	}, 200*time.Millisecond)

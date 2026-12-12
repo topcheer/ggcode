@@ -37,8 +37,12 @@ type PermissionHandler func(ctx context.Context, req RequestPermissionRequest) (
 type ApprovalHandler func(ctx context.Context, toolName string, input string) permission.Decision
 
 const (
-	defaultPromptIdleTimeout    = 5 * time.Minute
-	defaultPromptRequestTimeout = 30 * time.Minute
+	defaultPromptIdleTimeout = 5 * time.Minute
+	// A spec-conformant agent answers session/prompt only once the turn ends,
+	// so the wait for that response has to outlive any turn. Progress is
+	// bounded by defaultPromptIdleTimeout instead, and promptInternal releases
+	// the request as soon as prompt_complete ends the turn.
+	defaultPromptRequestTimeout = 365 * 24 * time.Hour
 	defaultCloseSessionTimeout  = 1 * time.Second
 )
 
@@ -374,8 +378,12 @@ func (c *Client) promptInternal(
 		err      error
 	}
 	promptRespCh := make(chan promptRequestResult, 1)
+	// Released when promptInternal returns, so the request does not linger
+	// until its timeout after prompt_complete has already ended the turn.
+	reqCtx, cancelReq := context.WithCancel(ctx)
+	defer cancelReq()
 	safego.Go("acp.sendPromptRequest", func() {
-		result, err := c.sendRequest(ctx, "session/prompt", promptReq, c.promptReqTime)
+		result, err := c.sendRequest(reqCtx, "session/prompt", promptReq, c.promptReqTime)
 		if err != nil {
 			promptRespCh <- promptRequestResult{err: err}
 			return
@@ -803,10 +811,10 @@ func (c *Client) handleSessionUpdate(req *JSONRPCRequest) {
 		}
 
 	case UpdateToolCall:
-		toolName := acpToolName(notif.Update.Title, notif.Update.Kind)
+		toolName := acpToolName(&notif.Update)
 		c.promptTools = append(c.promptTools, ToolCallSummary{
 			Name:   notif.Update.ToolCallID,
-			Title:  toolName,
+			Title:  acpToolTitle(&notif.Update, toolName),
 			Status: string(notif.Update.Status),
 		})
 		emitted = append(emitted, toolpkg.ACPPromptEvent{
@@ -818,11 +826,11 @@ func (c *Client) handleSessionUpdate(req *JSONRPCRequest) {
 		})
 
 	case UpdateToolCallUpdate:
-		toolName := acpToolName(notif.Update.Title, notif.Update.Kind)
+		toolName := acpToolName(&notif.Update)
 		for i := range c.promptTools {
 			if c.promptTools[i].Name == notif.Update.ToolCallID {
-				if toolName != "" {
-					c.promptTools[i].Title = toolName
+				if title := acpToolTitle(&notif.Update, toolName); title != "" {
+					c.promptTools[i].Title = title
 				}
 				c.promptTools[i].Status = string(notif.Update.Status)
 				break
@@ -986,14 +994,45 @@ func summarizePermissionOptions(options []PermissionOption) string {
 	return "option_ids=" + strings.Join(parts, ",")
 }
 
-func acpToolName(title string, kind ToolKind) string {
-	if strings.TrimSpace(title) != "" {
-		return strings.TrimSpace(title)
+// acpToolName is the name a tool call is reported under. ggcode's own agents
+// put the raw tool name in `_meta`, because their `title` is a human label
+// ("Read /src/main.go") that TUI-side rendering cannot look a tool up by.
+// Other agents, and older ggcode agents, carry the name in the title itself.
+func acpToolName(update *SessionUpdate) string {
+	if name := metaToolName(update.Meta); name != "" {
+		return name
 	}
-	if strings.TrimSpace(string(kind)) != "" {
-		return strings.TrimSpace(string(kind))
+	if title := strings.TrimSpace(update.Title); title != "" {
+		return title
+	}
+	if kind := strings.TrimSpace(string(update.Kind)); kind != "" {
+		return kind
 	}
 	return "tool"
+}
+
+// acpToolTitle is the label shown for a tool call: the agent's title when it
+// gives one, otherwise the name.
+func acpToolTitle(update *SessionUpdate, toolName string) string {
+	if title := strings.TrimSpace(update.Title); title != "" {
+		return title
+	}
+	return toolName
+}
+
+func metaToolName(meta json.RawMessage) string {
+	if len(meta) == 0 {
+		return ""
+	}
+	var parsed struct {
+		GGCode struct {
+			ToolName string `json:"toolName"`
+		} `json:"ggcode"`
+	}
+	if err := json.Unmarshal(meta, &parsed); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(parsed.GGCode.ToolName)
 }
 
 func toolCallUpdateResult(update SessionUpdate) string {
