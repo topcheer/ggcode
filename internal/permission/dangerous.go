@@ -240,7 +240,11 @@ func (d *DangerousDetector) IsDangerous(command string) bool {
 
 func (d *DangerousDetector) Check(command string) DangerousCheck {
 
-	cmd := strings.TrimSpace(command)
+	// Comment text is not command text: a comment that mentions dd, mkfs or a
+	// redirect names nothing that runs. Skipping it also keeps a trailing
+	// comment from hiding a command from the end-anchored patterns
+	// (`rm -rf / # wipe`).
+	cmd := strings.TrimSpace(stripShellComments(strings.TrimSpace(command)))
 
 	var worst DangerousCheck
 	worst.Level = DangerNone
