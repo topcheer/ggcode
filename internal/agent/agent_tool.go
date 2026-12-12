@@ -469,6 +469,7 @@ func (a *Agent) executeToolInner(ctx context.Context, tc provider.ToolCallDelta)
 	}
 
 	if tc.Name == ToolSearchToolName && a.toolSearch != nil {
+		a.syncToolSearch(nil)
 		return a.toolSearch.executeResult(tc.Arguments)
 	}
 
@@ -481,6 +482,9 @@ func (a *Agent) executeToolInner(ctx context.Context, tc provider.ToolCallDelta)
 		return tool.Result{Content: tool.FormatUnknownToolError(a.tools, tc.Name), IsError: true}
 	}
 
+	// The registry is live, so a tool registered mid-run is callable here;
+	// its schema must be activated like any other deferred tool's.
+	a.syncToolSearch(nil)
 	if a.toolSearch != nil && a.toolSearch.maybeAutoActivate(tc.Name) {
 		debug.Log("agent", "tool search: auto-activated schema for %s called by name", tc.Name)
 	}

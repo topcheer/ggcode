@@ -93,6 +93,9 @@ func (a *Agent) runConversationLoop(ctx context.Context, onEvent func(provider.S
 
 		cascadeSwapped := a.applyModelCascade()
 
+		// A server hot-loaded since the last iteration must be searchable in
+		// this run, not from the next request on.
+		toolDefs = a.syncToolSearch(toolDefs)
 		activeToolDefs := a.activeToolDefinitions(toolDefs)
 		if a.serverToolSearch {
 
