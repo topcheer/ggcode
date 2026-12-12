@@ -173,8 +173,12 @@ func (t *RemoteTool) listInstances(ctx context.Context, all bool) (tool.Result, 
 		}
 	}
 
+	scope := " in this workspace (pass all=true to include other workspaces)"
+	if all {
+		scope = " across all workspaces"
+	}
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Found %d ggcode instance(s) in this workspace%s:\n\n", len(shown), map[bool]string{true: "", false: " (pass all=true to include other workspaces)"}[all]))
+	sb.WriteString(fmt.Sprintf("Found %d ggcode instance(s)%s:\n\n", len(shown), scope))
 	for _, inst := range shown {
 		sb.WriteString(fmt.Sprintf("• %s\n", inst.DisplayName()))
 		if inst.Nick != "" {
@@ -191,7 +195,7 @@ func (t *RemoteTool) listInstances(ctx context.Context, all bool) (tool.Result, 
 			parts = append(parts, fmt.Sprintf("%s×%d", ws, n))
 		}
 		sort.Strings(parts)
-		sb.WriteString(fmt.Sprintf("External workspaces (address via name:port): %s\n", strings.Join(parts, " | ")))
+		sb.WriteString(fmt.Sprintf("External workspaces (addressable by project name, seat nick or name:port; pass all=true to list them in full): %s\n", strings.Join(parts, " | ")))
 	}
 	return tool.Result{Content: sb.String()}, nil
 }

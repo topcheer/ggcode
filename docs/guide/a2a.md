@@ -96,7 +96,13 @@ through four tiers, first match wins:
 
 `a2a_introspect --target list` renders each instance with its
 `Seat: nick (role=...)` line when identity is known, so agents can pick
-nick targets straight from the roster.
+nick targets straight from the roster. The default list view shows this
+workspace's fleet and collapses the other workspaces into one summary
+line; `all=true` expands every seat.
+
+Targets resolve over the whole LAN roster, not only the local workspace:
+`a2a_introspect` and `a2a_remote` both reach seats in other workspaces
+by project name, seat nick or `name:port`.
 
 ## Remote Execution
 
@@ -130,6 +136,7 @@ a2a:
       key_file: ".ggcode/certs/server.key"
       ca_file: ".ggcode/certs/ca.pem"
   lan_discovery: false                     # mDNS broadcast for LAN discovery
+  introspect_same_workspace_only: false    # true = only same-workspace callers may read this seat's context
 ```
 
 ### LAN Team Mode (Zero Config)
@@ -183,6 +190,7 @@ Per-workspace A2A config via `.ggcode/a2a.yaml` in the workspace root.
 - Without custom auth or lan_discovery, only localhost connections are accepted
 - 401 responses carry a machine-readable `X-Auth-Reason` header (`api_key_missing` / `api_key_invalid` / `bearer_validator_absent` / `bearer_invalid` / `mtls_client_cert_missing` / `unauthenticated_denied`) plus an RFC 7235 `WWW-Authenticate` challenge listing the accepted schemes — the CLI `a2a introspect` surfaces these as an actionable remediation hint
 - `a2a.require_auth: true` refuses even unauthenticated same-machine (loopback) callers; default `false` preserves the legacy open arm
+- `a2a.introspect_same_workspace_only: true` restricts peer introspection (`runtime/snapshot`) to callers in the server's own workspace; default `false` lets any peer that passes the auth gate read the snapshot - the same reach `message/send` has
 - API keys support `${ENV_VAR}` expansion and are stored in `keys.env`
 - OAuth2 supports PKCE and Device Flow
 - OIDC adds identity layer on top of OAuth2 with JWKS key rotation
@@ -259,20 +267,31 @@ ggcode stays interoperable with both 0.2.x/0.3.x peers and A2A v1.0 (2026-03) ag
 
 ## Peer runtime introspection (v3, #5597)
 
-Eight faces, one hop, verbatim (same-workspace = trust domain, no
-redaction; the v1/v2 HMAC/domain-key machinery was REMOVED by the final
-design ruling - runtime/snapshot is a plain JSON-RPC method behind the
-server's existing auth, plus a workspace gate with three arms
-(#5667 tightened the declared arm): the caller's `X-Ggcode-Workspace`
-self-declaration matching the peer's own workspace path passes ONLY
-together with a valid `X-Ggcode-Workspace-Proof` - a stateless
-HMAC-SHA256 possession proof of the workspace DOMAIN KEY (#5655 made
-the declaration alone sufficient, which gated cross-workspace
-introspection on two public constants: the well-known default API key
-and the path string; #5667 binds the declaration to a per-workspace
-random credential); otherwise the caller's endpoint must resolve in
-the local mDNS roster to an instance of the SAME workspace (older
-peers, unchanged); loopback always passes.
+Eight faces, one hop, verbatim, no redaction (the v1/v2 HMAC/domain-key
+machinery was REMOVED by the final design ruling - runtime/snapshot is a
+plain JSON-RPC method behind the server's existing auth).
+
+**Cross-workspace is open by default.** A seat in any workspace on the
+LAN can read any other seat's snapshot - the same reach `message/send` /
+`a2a_remote` already have behind the first auth gate. (Earlier builds
+installed a same-workspace gate on every server and answered `-32003
+Cross-workspace introspection denied`, which left a coordinator seat
+unable to read peers outside its own workspace.)
+
+`a2a.introspect_same_workspace_only: true` opts a server back into that
+boundary. The gate then has three arms (#5667 tightened the declared
+arm): the caller's `X-Ggcode-Workspace` self-declaration matching the
+peer's own workspace path passes ONLY together with a valid
+`X-Ggcode-Workspace-Proof` - a stateless HMAC-SHA256 possession proof of
+the workspace DOMAIN KEY (#5655 made the declaration alone sufficient,
+which gated cross-workspace introspection on two public constants: the
+well-known default API key and the path string; #5667 binds the
+declaration to a per-workspace random credential); otherwise the
+caller's endpoint must resolve in the local mDNS roster to an instance
+of the SAME workspace; loopback always passes. A caller never sends its
+own workspace declaration or proof to a seat it knows to sit in another
+workspace - the peer only verifies the declaration against its own
+workspace, so the credential would be useless there.
 
 The domain key is a 32-byte secret at `<gitdir>/a2a.key` (the linked
 worktree family shares the main gitdir's key; non-git workspaces use
@@ -282,8 +301,9 @@ instance advertises the key ID and key material (`wkid`/`wkkey`) in
 its mDNS TXT record and the workspace roster file, so same-workspace
 peers mint proofs with ZERO manual config - including independent
 clones at identical paths on different hosts (the #5655 field shape).
-Trust scope: this blocks non-ggcode callers and foreign-workspace
-instances that only hold public constants; it is not a defense
+Trust scope (with the opt-in on): this blocks non-ggcode callers and
+foreign-workspace instances that only hold public constants; it is not
+a defense
 against an active LAN attacker spoofing discovery declarations
 (trust-on-first-use, same class as the rest of the LAN a2a stack -
 plaintext HTTP, static API keys). Proof timestamps allow ±10 minutes
@@ -327,6 +347,9 @@ static API-key first gate).
 - Agent tool `a2a_introspect`: `target` (or `list`), `depth`, `faces`,
   `category`, `cursor_conversation`, `cursor_activity`.
 - CLI: `ggcode a2a introspect <peer> [--depth brief|full] [--faces ...] [--category mounts|state|content]`.
-- Zero config: introspection is always ON (`a2a.introspection` is
-  deprecated and ignored). `message/send` / `a2a_remote` keep
-  cross-workspace reach - that is a feature, not a gap.
+- Zero config: introspection is always ON and reaches every workspace
+  (`a2a.introspection` is deprecated and ignored). `message/send` /
+  `a2a_remote` keep cross-workspace reach - that is a feature, not a gap.
+  Mixed fleets: a peer still on an older build, or one that opted in,
+  answers `-32003`; the tool error names the cause so the agent does not
+  retry blindly.

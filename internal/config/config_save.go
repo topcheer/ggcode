@@ -172,15 +172,20 @@ func (c *Config) vendorsForGlobalSave() map[string]VendorConfig {
 	}
 	out := make(map[string]VendorConfig, len(c.Vendors))
 	for name, cur := range c.Vendors {
-		snap, isGlobal := c.globalSnap.Vendors[name]
-		if !isGlobal {
-
-			continue
-		}
+		// Edited in the global scope this session: the live definition is the
+		// truth. This check comes first because a vendor CREATED after load
+		// (ggcode onboard custom provider, POST /api/vendors) has no snapshot
+		// entry at all - testing the snapshot first dropped it, the selection
+		// pointing at it was still persisted, and the next start died on
+		// `vendor "x" is not configured`.
 		if c.globalVendorEdits[name] {
 			out[name] = cur
-			// A vendor that only ever came from the workspace instance file stays
-			// out of the shared config (#4262).
+			continue
+		}
+		snap, isGlobal := c.globalSnap.Vendors[name]
+		if !isGlobal {
+			// Only ever came from the workspace instance file: stays out of
+			// the shared config (#4262).
 			continue
 		}
 

@@ -125,20 +125,74 @@ func (s Styles) ToolIconStyle(status ToolStatus) string {
 	}
 }
 
-const toolHeaderMaxRenderWidth = 120
+const (
+	toolHeaderMaxRenderWidth = 120
+
+	// toolHeaderParamDivisor and toolHeaderMinParamWidth decide how much room
+	// the params get next to the name: a third of the width, but never less
+	// than toolHeaderMinParamWidth cells. A name that would leave less gets
+	// the row to itself and the params start on the row below.
+	toolHeaderParamDivisor  = 3
+	toolHeaderMinParamWidth = 20
+
+	// toolHeaderMaxRows bounds the whole header: the name row plus at most
+	// one row of params.
+	toolHeaderMaxRows = 2
+)
 
 func (s Styles) ToolHeader(status ToolStatus, name string, width int, params ...string) string {
-	icon := s.ToolIconStyle(status)
 	paramStr := strings.Join(params, " ")
-
-	prefix, prefixW := s.toolHeaderPrefix(icon, name, width)
-	paramStr = capHeaderParams(paramStr, prefixW)
-
-	fullLine := prefix + paramStr
-	if lipgloss.Width(fullLine) <= width {
-		return fullLine
+	prefix, prefixW := s.toolHeaderPrefix(s.ToolIconStyle(status), name, width)
+	if strings.TrimSpace(paramStr) == "" {
+		return prefix
 	}
-	return wrapHeaderParams(prefix, paramStr, prefixW, width)
+	// Ceiling for the params whatever the layout, so a huge command cannot
+	// flood the header.
+	budget := max(toolHeaderMaxRenderWidth-prefixW, toolHeaderMinParamWidth)
+
+	switch paramW := width - prefixW; {
+	case width <= 0:
+		return prefix + cutWithEllipsis(paramStr, budget)
+	case paramW >= toolHeaderParamShare(width):
+		return inlineHeader(prefix, paramStr, prefixW, paramW, budget)
+	default:
+		return stackedHeader(prefix, paramStr, width)
+	}
+}
+
+// inlineHeader puts the params after the name on its row, running on for at
+// most one more row aligned under their own start.
+func inlineHeader(prefix, paramStr string, prefixW, paramW, budget int) string {
+	if rows := paramW * toolHeaderMaxRows; rows < budget {
+		budget = rows
+	}
+	paramStr = cutWithEllipsis(paramStr, budget)
+	if lipgloss.Width(paramStr) <= paramW {
+		return prefix + paramStr
+	}
+	return wrapHeaderRows(prefix, strings.Repeat(" ", prefixW), paramStr, paramW, toolHeaderMaxRows)
+}
+
+// stackedHeader gives a long name the row to itself and starts the params on
+// the next row, indented past the icon, where they get the rest of the width.
+// Squeezing them into the sliver left beside the name would stack them a
+// rune per row.
+func stackedHeader(title, paramStr string, width int) string {
+	title = strings.TrimRight(title, " ")
+	if width-2 < 1 {
+		return title
+	}
+	return title + "\n  " + cutWithEllipsis(paramStr, min(width-2, toolHeaderMaxRenderWidth))
+}
+
+// toolHeaderParamShare is how many cells the params need beside the name
+// before they are better off on a row of their own.
+func toolHeaderParamShare(width int) int {
+	share := width / toolHeaderParamDivisor
+	if share < toolHeaderMinParamWidth {
+		share = toolHeaderMinParamWidth
+	}
+	return share
 }
 
 const toolNameTruncSuffix = "..."
@@ -181,39 +235,41 @@ func (s Styles) toolHeaderPrefix(icon, name string, width int) (prefix string, p
 	return prefix, lipgloss.Width(prefix)
 }
 
-func capHeaderParams(paramStr string, prefixW int) string {
-	if lipgloss.Width(paramStr)+prefixW <= toolHeaderMaxRenderWidth {
-		return paramStr
+// cutWithEllipsis narrows s to maxW cells; whatever is dropped is marked
+// with an ellipsis.
+func cutWithEllipsis(s string, maxW int) string {
+	if lipgloss.Width(s) <= maxW {
+		return s
 	}
-	avail := toolHeaderMaxRenderWidth - prefixW - 1
-	if avail < 10 {
-		avail = 10
+	if maxW < 1 {
+		maxW = 1
 	}
-
-	cut := truncateRunesByWidth(paramStr, avail)
-	return paramStr[:cut] + "…"
+	return strings.TrimRight(s[:truncateRunesByWidth(s, maxW-1)], " ") + "…"
 }
 
-func wrapHeaderParams(prefix, paramStr string, prefixW, width int) string {
-	indent := strings.Repeat(" ", prefixW)
-	var lines []string
-	remaining := paramStr
-	first := true
-	for remaining != "" {
-		linePrefix := indent
-		if first {
-			linePrefix = prefix
-			first = false
-		}
-		avail := width - prefixW
-		if avail < 1 {
-			avail = 1
-		}
-		fit, rest := splitAtWidth(remaining, avail)
-		lines = append(lines, linePrefix+fit)
-		remaining = rest
+// wrapHeaderRows spreads the params over rows of avail cells: the first row
+// starts with first, the rest with indent. At most maxRows rows come back;
+// whatever does not fit is cut and the last row ends with an ellipsis.
+func wrapHeaderRows(first, indent, paramStr string, avail, maxRows int) string {
+	if avail < 1 {
+		avail = 1
 	}
-	return strings.Join(lines, "\n")
+	var rows []string
+	remaining := paramStr
+	for remaining != "" {
+		row := indent
+		if len(rows) == 0 {
+			row = first
+		}
+		if len(rows) == maxRows-1 {
+			rows = append(rows, row+cutWithEllipsis(remaining, avail))
+			break
+		}
+		var fit string
+		fit, remaining = splitAtWidth(remaining, avail)
+		rows = append(rows, row+fit)
+	}
+	return strings.Join(rows, "\n")
 }
 
 func splitAtWidth(s string, maxW int) (string, string) {

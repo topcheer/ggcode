@@ -81,7 +81,8 @@ var networkPatterns = []networkPattern{
 }
 
 func CheckNetwork(command string) NetworkCheck {
-	cmd := strings.TrimSpace(command)
+	// A comment that mentions an upload is not one (see stripShellComments).
+	cmd := strings.TrimSpace(stripShellComments(strings.TrimSpace(command)))
 	if cmd == "" {
 		return NetworkCheck{Risk: NetworkNone}
 	}

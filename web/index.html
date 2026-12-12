@@ -6,9 +6,10 @@
     <link rel="icon" type="image/png" href="/icon.png" />
     <title>ggcode</title>
     <script>
-      // 主题先行:localStorage → system,避免闪白
+      // 主题先行:嵌入宿主(VS Code)经 ?theme= 指定 → localStorage → system,避免闪白
       try {
-        var t = localStorage.getItem("ggcode-theme") || "dark";
+        var forced = new URLSearchParams(location.search).get("theme");
+        var t = forced === "dark" || forced === "light" ? forced : localStorage.getItem("ggcode-theme") || "dark";
         if (t === "system") t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
         document.documentElement.classList.add(t);
       } catch (e) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -55,7 +56,10 @@ type agentRateLimiter struct {
 	senderBudget *senderDMBudget
 }
 
-const defaultAgentDMCooldown = 150 * time.Second
+// defaultAgentDMCooldown backs the per-pair gate when the tool was built with
+// a zero cooldown. config.DefaultLanChatDMCooldown is the single source of the
+// default, so the config layer and the gate cannot drift apart.
+const defaultAgentDMCooldown = config.DefaultLanChatDMCooldown
 
 func newAgentRateLimiter() *agentRateLimiter {
 	return &agentRateLimiter{
@@ -278,7 +282,7 @@ func (t LanChatTool) Description() string {
 		"ANTINOISE RULES:\n" +
 		"- Prefer targeted DMs (action='send') over broadcasts. Only broadcast when the user explicitly asks.\n" +
 		"- Do NOT send acknowledgments (\"got it\", \"thanks\"). Do the work silently.\n" +
-		"- Check action='list' for agent_busy status before messaging. Don't message busy agents unless urgent.\n" +
+		"- Check action='list' for agent=idle|busy before messaging. Don't message busy agents unless urgent.\n" +
 		"- One message per task. No follow-up pings - check action='list' or wait.\n\n" +
 		"Actions: list, send (DM), broadcast (your team), broadcast_all (everyone), send_team, history, receipt (query per-recipient delivery), pending, approve, reject, set_identity. " +
 		"Nick format: <name>_<role>. Prefer addressing DMs by nick (survives peer restarts); use node_id only to break ties between identical nicks."
@@ -795,73 +799,152 @@ func (t LanChatTool) resolveRecipientsFull(ids []string) ([]string, []string, []
 	return resolved, ambiguous, stillUnresolved
 }
 
+// doList renders the roster as compact text: a header line, then two lines per
+// participant - identity and live state first, the addressing details
+// (node_id, workspace, languages, endpoint) indented below. It replaced the
+// raw JSON dump (about 17 lines per participant, 12.9KB on a busy LAN) that
+// every surface printed verbatim and every list call paid for in context.
+//
+// Field contract (tests pin it):
+//   - line 1: <name>[(you)] [human=<human_nick>] [team=..] [role=..] [mode=..]
+//     online|offline seen=<age> [agent=idle|busy[(<status>)]] [model=..];
+//     empty fields are omitted, agent= appears for online peers only, and
+//     human= only when the human nick is not derivable from the agent nick
+//     (the usual seat publishes <human_nick>_agent);
+//   - line 2: node=<node_id> [ws=<workspace>] [project=<name unless it is the
+//     workspace basename>] [langs=<a,b>] [ep=<endpoint>];
+//   - name is the agent nick, else the human nick, else the node_id - the
+//     same values recipient resolution accepts;
+//   - deterministic order: self first, then online before offline, then name
+//     and node_id (Hub.Participants returns the peers in map order).
 func (t LanChatTool) doList(teamFilter string) Result {
 	participants := t.Hub.Participants()
 	selfNodeID := t.Hub.NodeID()
 
-	type peerInfo struct {
-		NodeID      string   `json:"node_id"`
-		HumanNick   string   `json:"human_nick"`
-		AgentNick   string   `json:"agent_nick"`
-		Role        string   `json:"role"`
-		Team        string   `json:"team"`
-		Mode        string   `json:"mode"`
-		Online      bool     `json:"online"`
-		LastSeen    string   `json:"last_seen"`
-		Endpoint    string   `json:"endpoint,omitempty"`
-		Workspace   string   `json:"workspace,omitempty"`
-		ProjectName string   `json:"project_name,omitempty"`
-		Languages   []string `json:"languages,omitempty"`
-		AgentBusy   bool     `json:"agent_busy"`
-		AgentStatus string   `json:"agent_status,omitempty"`
-		Model       string   `json:"model,omitempty"`
-		Self        bool     `json:"self"`
-	}
-
-	var peers []peerInfo
+	shown := make([]lanchat.Participant, 0, len(participants))
+	online := 0
 	for _, p := range participants {
-
 		if teamFilter != "" && !strings.EqualFold(p.Team, teamFilter) {
 			continue
 		}
-		lastSeen := "never"
-		if p.LastSeen > 0 {
-			lastSeen = time.Since(time.Unix(p.LastSeen, 0)).Round(time.Second).String() + " ago"
+		if p.Online {
+			online++
 		}
-		peers = append(peers, peerInfo{
-			NodeID:      p.NodeID,
-			HumanNick:   p.HumanNick,
-			AgentNick:   p.AgentNick,
-			Role:        p.Role,
-			Team:        p.Team,
-			Mode:        p.Mode,
-			Online:      p.Online,
-			LastSeen:    lastSeen,
-			Endpoint:    p.Endpoint,
-			Workspace:   p.Workspace,
-			ProjectName: p.ProjectName,
-			Languages:   p.Languages,
-			AgentBusy:   p.AgentBusy,
-			AgentStatus: p.AgentStatus,
-			Model:       p.Model,
-			Self:        p.NodeID == selfNodeID,
-		})
+		shown = append(shown, p)
 	}
 
-	label := ""
-	if teamFilter != "" {
-		label = fmt.Sprintf(" (team: %s)", teamFilter)
-	}
-
-	if len(peers) == 0 {
+	if len(shown) == 0 {
 		if teamFilter != "" {
 			return Result{Content: fmt.Sprintf("No participants in team '%s'.\n", teamFilter)}
 		}
 		return Result{Content: "No LAN Chat participants discovered.\n"}
 	}
 
-	out, _ := json.MarshalIndent(peers, "", "  ")
-	return Result{Content: fmt.Sprintf("Participants (%d)%s:\n%s\n", len(peers), label, string(out))}
+	sort.SliceStable(shown, func(i, j int) bool {
+		a, b := shown[i], shown[j]
+		if (a.NodeID == selfNodeID) != (b.NodeID == selfNodeID) {
+			return a.NodeID == selfNodeID
+		}
+		if a.Online != b.Online {
+			return a.Online
+		}
+		if an, bn := rosterName(a), rosterName(b); an != bn {
+			return an < bn
+		}
+		return a.NodeID < b.NodeID
+	})
+
+	scope := ""
+	if teamFilter != "" {
+		scope = fmt.Sprintf(" in team %q", teamFilter)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Participants%s (%d): %d online, %d offline. Prefer agent_nick for DMs; a node_id is invalid after that peer restarts.\n",
+		scope, len(shown), online, len(shown)-online)
+	for _, p := range shown {
+		b.WriteString(formatRosterLine(p, selfNodeID))
+		b.WriteByte('\n')
+		b.WriteString(formatRosterDetail(p))
+		b.WriteByte('\n')
+	}
+	return Result{Content: b.String()}
+}
+
+// rosterName is the name a roster line leads with: agent nick, else human
+// nick, else node_id.
+func rosterName(p lanchat.Participant) string {
+	if p.AgentNick != "" {
+		return p.AgentNick
+	}
+	if p.HumanNick != "" {
+		return p.HumanNick
+	}
+	return p.NodeID
+}
+
+func rosterSeen(p lanchat.Participant) string {
+	if p.LastSeen <= 0 {
+		return "never"
+	}
+	return time.Since(time.Unix(p.LastSeen, 0)).Round(time.Second).String() + " ago"
+}
+
+// formatRosterLine renders the identity/state line of one participant.
+func formatRosterLine(p lanchat.Participant, selfNodeID string) string {
+	name := rosterName(p)
+	fields := []string{name}
+	if p.NodeID == selfNodeID {
+		fields[0] += " (you)"
+	}
+	if p.HumanNick != "" && p.HumanNick != name && p.AgentNick != lanchat.AgentNick(p.HumanNick) {
+		fields = append(fields, "human="+p.HumanNick)
+	}
+	if p.Team != "" {
+		fields = append(fields, "team="+p.Team)
+	}
+	if p.Role != "" {
+		fields = append(fields, "role="+p.Role)
+	}
+	if p.Mode != "" {
+		fields = append(fields, "mode="+p.Mode)
+	}
+	state := "offline"
+	if p.Online {
+		state = "online"
+	}
+	fields = append(fields, state, "seen="+rosterSeen(p))
+	if p.Online {
+		agent := "agent=idle"
+		if p.AgentBusy {
+			agent = "agent=busy"
+			if p.AgentStatus != "" {
+				agent += " (" + p.AgentStatus + ")"
+			}
+		}
+		fields = append(fields, agent)
+	}
+	if p.Model != "" {
+		fields = append(fields, "model="+p.Model)
+	}
+	return "  " + strings.Join(fields, "  ")
+}
+
+// formatRosterDetail renders the addressing line of one participant.
+func formatRosterDetail(p lanchat.Participant) string {
+	fields := []string{"node=" + p.NodeID}
+	if p.Workspace != "" {
+		fields = append(fields, "ws="+p.Workspace)
+	}
+	if p.ProjectName != "" && p.ProjectName != filepath.Base(p.Workspace) {
+		fields = append(fields, "project="+p.ProjectName)
+	}
+	if len(p.Languages) > 0 {
+		fields = append(fields, "langs="+strings.Join(p.Languages, ","))
+	}
+	if p.Endpoint != "" {
+		fields = append(fields, "ep="+p.Endpoint)
+	}
+	return "      " + strings.Join(fields, "  ")
 }
 
 // dupNickHoldersNote builds the compact holder note for ambiguous-nick

@@ -14,7 +14,9 @@ const authScript = `<script>
 	var t=m?m[1]:sessionStorage.getItem('ggcode-ws-token');
 	if(!t)return;
 	if(m)try{sessionStorage.setItem('ggcode-ws-token',t)}catch(e){}
-	history.replaceState(null,'',location.pathname);
+	// Keep the query string: embedded hosts (VS Code webview) pass
+	// ?embed=...&view=... alongside the #token= fragment.
+	history.replaceState(null,'',location.pathname+location.search);
 	var origFetch=window.fetch;
 	window.fetch=function(url,opts){
 		opts=opts||{};

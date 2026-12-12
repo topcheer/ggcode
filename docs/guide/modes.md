@@ -12,7 +12,7 @@ Default mode. Most tool calls flow **without prompting** — the old "ask for an
 
 - **System-level destructive commands** (`rm -rf /`, disk/device wipes): Ask
 - **Credential exfiltration** (`curl -d @~/.ssh/id_rsa ...`, `scp ~/.aws/credentials ...`): Ask
-- **Shell redirects to out-of-sandbox or sensitive paths** (`echo x > ~/.ssh/authorized_keys`): Ask — a redirect is a file write and must not bypass the write-tool sandbox floor
+- **Shell redirects to out-of-sandbox or sensitive paths** (`echo x > ~/.ssh/authorized_keys`): Ask — a redirect is a file write and must not bypass the write-tool sandbox floor. A redirect inside a quoted script is judged by what runs the script: handed to a container engine or a remote shell it writes off-host and is not gated (see the comparison table)
 - **File-writing tools targeting paths outside the writable sandbox**: Ask
 
 Explicit per-tool rules (`permission_rules.json`, `/allow`) still take precedence when present.
@@ -28,7 +28,7 @@ Best for everyday work: near-zero interruptions, with hard floors against prompt
 Cruise control (goal + strategist oversight) rides on this mode. When the agent ends its turn while an autopilot goal is still open, a strategist model decides whether the goal is achieved (run ends) or injects the next instruction (run continues). Nothing terminates the run on a "no progress" counter — the agent and the strategist decide when to stop; you can always cancel manually. Nothing is gated except:
 
 - **System-level destructive commands**: Ask
-- **Persistence-backdoor writes**: shell redirects to out-of-sandbox **or** sensitive paths (`~/.ssh/authorized_keys`, `~/.bashrc`, `/etc/**`) and file-tool writes outside the sandbox - Ask. These are rare by construction and never a daily-interruption source.
+- **Persistence-backdoor writes**: shell redirects to out-of-sandbox **or** sensitive paths (`~/.ssh/authorized_keys`, `~/.bashrc`, `/etc/**`) and file-tool writes outside the sandbox - Ask. These are rare by construction and never a daily-interruption source. A redirect inside a script handed to a container engine or a remote shell (`docker exec c sh -c '... >> /etc/app.conf'`, `ssh host '...'`) writes off-host, not to this machine, and is not gated.
 - **Credential-payload uploads** (narrow watchdog floor): upload-direction transfers whose own command text references a credential location (`scp ~/.ssh/id_rsa host:`, `curl -d @~/.aws/credentials`) - Ask. Ordinary uploads are unaffected.
 
 Network exfiltration and sensitive-path **reads** are no longer gated in bypass (they were the top false-positive sources; the exfiltration floor remains in supervised).
@@ -52,12 +52,15 @@ Tool-entered read-orientation mode. Denies explicit file-writing tools only; rea
 | Write inside workspace | Allow | Allow |
 | Write outside workspace | Ask (file tools and shell redirects) | Ask (file tools and shell redirects) |
 | Redirect to `~/.ssh/authorized_keys` (incl. `sh -c '... > path'`) | Ask | Ask |
+| Redirect inside a container or remote-shell script (`docker exec c sh -c '... >> /etc/app.conf'`, `ssh host '... > /etc/hosts'`) | Allow | Allow |
+| Same, when the container mounts a directory of this host (`docker run -v /etc:/etc ...`, `--mount type=bind`, `--volumes-from`) | Ask | Ask |
 | Read `~/.aws/credentials` | Allow | Allow |
 
 ## Mode-independent controls
 
 - **Deny rules** (`permission_rules.json`, ACP/A2A deny) win in every mode, including bypass. Explicit **ask** rules (per-tool or command-pattern) are also honored in every mode - the two-mode default-Allow never silently overrides a rule the user pinned. Explicit **allow** rules cannot cross the safety floors (a floor always asks regardless).
 - **Dangerous-but-not-extreme commands** (`IsDangerous` tier: `git push --force`, `sudo` file ops, etc.) are **allowed** in both modes - deliberate: the interruption budget is reserved for system-level destruction and persistence backdoors. Deny/ask rules can still pin them.
+- **Comment text is not command text.** A `#` comment is skipped before the detectors read a command, in every mode: a comment that mentions a redirect (`# restore with: cat bak > /etc/hosts`), `dd`, `mkfs` or a credential path gates nothing. The command after or beside the comment is judged as usual, and the body of a heredoc is still read as code.
 - **`switch_mode` escalation gate**: switching to `bypass` always asks for user consent, from any mode.
 - **Shift+Tab / status-bar click** cycles `supervised` ↔ `bypass`.
 

@@ -54,8 +54,10 @@ func rosterLines(instances []a2a.InstanceInfo) string {
 }
 
 // newA2AIntrospectCmd builds `ggcode a2a introspect <peer>` (#5597 v3 /
-// #5602 roster fix): plain one-hop runtime/snapshot - no HMAC, the
-// server's roster gate and first auth factor apply.
+// #5602 roster fix): plain one-hop runtime/snapshot - no HMAC; the server's
+// first auth factor applies (cross-workspace peers are readable by default,
+// a2a.introspect_same_workspace_only opts a server back into its workspace
+// gate).
 func newA2AIntrospectCmd() *cobra.Command {
 	var depth string
 	var faces []string
@@ -123,12 +125,24 @@ func newA2AIntrospectCmd() *cobra.Command {
 				return nil
 			}
 
+			// A target in another workspace never receives this workspace's
+			// declaration or proof (WorkspaceTrustDeclaration); cross-workspace
+			// reads ride the peer's first auth gate alone, like message/send.
+			callPeer := func(endpoint, targetWorkspace string) (*a2a.RuntimeSnapshotV3, error) {
+				declared := a2a.WorkspaceTrustDeclaration(wd, targetWorkspace)
+				var key []byte
+				if declared != "" {
+					key = peerKey(endpoint)
+				}
+				return a2a.IntrospectPeerV3(ctx, endpoint, apiKey, declared, key, a2a.SnapshotRequest{Depth: depth, Faces: faces, Category: category})
+			}
+
 			if looksLikeEndpoint(target) {
 				endpoint := target
 				if !strings.Contains(endpoint, "://") {
 					endpoint = "http://" + endpoint
 				}
-				snap, err := a2a.IntrospectPeerV3(ctx, endpoint, apiKey, func() string { wd, _ := os.Getwd(); return wd }(), peerKey(endpoint), a2a.SnapshotRequest{Depth: depth, Faces: faces, Category: category})
+				snap, err := callPeer(endpoint, a2a.WorkspaceForEndpoint(instances, endpoint))
 				if err != nil {
 					return err
 				}
@@ -142,7 +156,7 @@ func newA2AIntrospectCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("seat %q not found in the discovered roster:\n%s\n(discovery: %v)", target, rosterLines(instances), derr)
 			}
-			snap, err := a2a.IntrospectPeerV3(ctx, inst.Endpoint, apiKey, func() string { wd, _ := os.Getwd(); return wd }(), peerKey(inst.Endpoint), a2a.SnapshotRequest{Depth: depth, Faces: faces, Category: category})
+			snap, err := callPeer(inst.Endpoint, inst.Workspace)
 			if err != nil {
 				return err
 			}

@@ -143,16 +143,19 @@ func (a *Agent) buildRunTurnContextD1(ctx context.Context, content []provider.Co
 		a.usageHints.attach(filepath.Join(uhDir, ".ggcode"))
 		a.tools.SetDescriptionAugmenter(a.usageHints.OverlayFor)
 	}
+	// Read the generation before the list: a registration that lands during
+	// the snapshot leaves the index stale, so its next use rebuilds again.
+	gen := a.tools.Generation()
 	toolDefs = a.tools.ToDefinitions()
-	a.toolSearch.init(toolDefs)
+	a.toolSearch.initAt(toolDefs, gen)
 
 	if enabler, ok := a.provider.(interface{ ServerToolSearchActive() bool }); ok && enabler.ServerToolSearchActive() {
 		a.toolSearch.disable()
 		a.serverToolSearch = true
 		debug.Log("agent", "server-side tool search active: MCP schemas deferred via defer_loading")
 	}
-	if a.toolSearch.enabled {
-		debug.Log("agent", "tool search: %d MCP tool schemas deferred behind %s", len(a.toolSearch.deferred), ToolSearchToolName)
+	if deferred, on := a.toolSearch.deferredCount(); on {
+		debug.Log("agent", "tool search: %d MCP tool schemas deferred behind %s", deferred, ToolSearchToolName)
 	}
 	if cm, ok := a.contextManager.(interface{ SetToolDefinitionOverhead(int) }); ok {
 		cm.SetToolDefinitionOverhead(estimateToolDefinitionOverhead(a.activeToolDefinitions(toolDefs)))
