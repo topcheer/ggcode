@@ -44,7 +44,7 @@ func IntrospectPeerV3(ctx context.Context, endpoint, apiKey, selfWorkspace strin
 	// #5655: self-declare the caller's workspace so the peer's gate can
 	// apply the same-workspace trust arm across hosts.
 	if selfWorkspace != "" {
-		hreq.Header.Set("X-Ggcode-Workspace", selfWorkspace)
+		hreq.Header.Set(WorkspaceHeader, selfWorkspace)
 	}
 	// #5667: bind the declaration to a credential - a stateless proof of
 	// possession of the PEER's workspace domain key (resolved from the
@@ -75,7 +75,13 @@ func IntrospectPeerV3(ctx context.Context, endpoint, apiKey, selfWorkspace strin
 		return nil, fmt.Errorf("a2a introspect: decode: %w", err)
 	}
 	if rpcResp.Error != nil {
-		return nil, fmt.Errorf("a2a introspect: peer error (code %d): %s", rpcResp.Error.Code, rpcResp.Error.Message)
+		// A -32003 peer restricts introspection to its own workspace; name
+		// the two possible causes so an agent does not retry blindly.
+		detail := rpcResp.Error.Message
+		if rpcResp.Error.Code == ErrCodeCrossWorkspaceIntrospect {
+			detail += " (the peer limits introspection to its own workspace: a2a.introspect_same_workspace_only is on there, or it runs an older build that denied cross-workspace callers by default)"
+		}
+		return nil, fmt.Errorf("a2a introspect: peer error (code %d): %s", rpcResp.Error.Code, detail)
 	}
 	raw, err := json.Marshal(rpcResp.Result)
 	if err != nil {
@@ -86,6 +92,33 @@ func IntrospectPeerV3(ctx context.Context, endpoint, apiKey, selfWorkspace strin
 		return nil, fmt.Errorf("a2a introspect: snapshot decode: %w", err)
 	}
 	return &snap, nil
+}
+
+// WorkspaceForEndpoint returns the workspace of the discovered seat at
+// endpoint, or "" when no roster entry matches.
+func WorkspaceForEndpoint(instances []InstanceInfo, endpoint string) string {
+	ep := normEndpoint(endpoint)
+	for _, inst := range instances {
+		if normEndpoint(inst.Endpoint) == ep {
+			return inst.Workspace
+		}
+	}
+	return ""
+}
+
+// WorkspaceTrustDeclaration returns the workspace path a caller in
+// selfWorkspace self-declares (X-Ggcode-Workspace, backed by the domain-key
+// proof) when introspecting a target that sits in targetWorkspace. The peer
+// only ever verifies the declaration against its OWN workspace, so a target
+// known to live in another workspace gets "" - send no declaration and mint
+// no proof; a valid proof for ours would only hand a foreign workspace a
+// replayable credential it has no use for. An unknown target workspace keeps
+// the legacy behavior (declare self, the peer decides).
+func WorkspaceTrustDeclaration(selfWorkspace, targetWorkspace string) string {
+	if selfWorkspace == "" || (targetWorkspace != "" && targetWorkspace != selfWorkspace) {
+		return ""
+	}
+	return selfWorkspace
 }
 
 // IntrospectTool is the agent-facing peer context client (#5597 v3):
@@ -167,7 +200,8 @@ func (t *IntrospectTool) Name() string { return "a2a_introspect" }
 
 func (t *IntrospectTool) Description() string {
 	return "Read a peer ggcode instance's full current context (eight faces: status / inflight / conversation verbatim with cursor / activity / children / schedule / env / plan) in ONE hop over the A2A runtime/snapshot method. " +
-		"Same-workspace trust domain: raw verbatim content, no redaction. Use target='list' to enumerate peers; depth='brief' for headers only; cursors paginate conversation/activity; faces=['plan'] filters to the declared working set (todos / goal graph / task board). " +
+		"Cross-workspace: seats in OTHER workspaces on the LAN are readable too (same reach as a2a_remote); content is raw verbatim, no redaction. " +
+		"Use target='list' to enumerate peers; depth='brief' for headers only; cursors paginate conversation/activity; faces=['plan'] filters to the declared working set (todos / goal graph / task board). " +
 		"Use 'a2a_remote' to delegate work, 'lanchat' to talk."
 }
 
@@ -177,7 +211,7 @@ func (t *IntrospectTool) Parameters() json.RawMessage {
 		"properties": {
 			"target": {
 				"type": "string",
-				"description": "Target seat: project name, seat nick in a shared-workspace fleet (e.g. 'dev_ggcode'), or 'name:port' to pin an exact instance; or 'list' to enumerate peers (default: this workspace only; set all=true to include other workspaces)."
+				"description": "Target seat in ANY workspace on the LAN: project name, seat nick in a shared-workspace fleet (e.g. 'dev_ggcode'), or 'name:port' to pin an exact instance; or 'list' to enumerate peers (default: this workspace only; set all=true to include other workspaces)."
 			},
 			"all": {
 				"type": "boolean",
@@ -228,7 +262,7 @@ func (t *IntrospectTool) Execute(ctx context.Context, input json.RawMessage) (to
 	if _, _, herr := net.SplitHostPort(target); herr != nil && strings.Contains(target, ":") {
 		target = "http://" + target
 	}
-	var endpoint string
+	var endpoint, peerWorkspace string
 	if _, _, herr := net.SplitHostPort(strings.TrimPrefix(target, "http://")); herr == nil {
 		endpoint = target
 		if !strings.Contains(endpoint, "://") {
@@ -240,13 +274,30 @@ func (t *IntrospectTool) Execute(ctx context.Context, input json.RawMessage) (to
 			return tool.Result{Content: err.Error(), IsError: true}, nil
 		}
 		endpoint = inst.Endpoint
+		peerWorkspace = inst.Workspace
+	}
+	if peerWorkspace == "" {
+		// A pinned endpoint may still be a roster-known seat: its workspace
+		// decides whether it receives this workspace's trust headers and
+		// labels the snapshot. Unknown endpoints keep the legacy behavior.
+		if instances, err := t.localTool.discover(); err == nil {
+			peerWorkspace = WorkspaceForEndpoint(instances, endpoint)
+		}
 	}
 	if params.Category != "" {
 		if _, ok := ExpandCategoryFaces(params.Category); !ok {
 			return tool.Result{Content: fmt.Sprintf("Invalid input: unknown category %q (want mounts|state|content)", params.Category), IsError: true}, nil
 		}
 	}
-	snap, err := IntrospectPeerV3(ctx, endpoint, t.apiKey, t.selfWorkspace(), t.peerDomainKey(endpoint), SnapshotRequest{
+	// A target in another workspace never sees this workspace's declaration
+	// or proof (WorkspaceTrustDeclaration); cross-workspace reads ride the
+	// peer's first auth gate alone, like message/send.
+	declared := WorkspaceTrustDeclaration(t.selfWorkspace(), peerWorkspace)
+	var proofKey []byte
+	if declared != "" {
+		proofKey = t.peerDomainKey(endpoint)
+	}
+	snap, err := IntrospectPeerV3(ctx, endpoint, t.apiKey, declared, proofKey, SnapshotRequest{
 		Depth:      params.Depth,
 		Faces:      params.Faces,
 		Category:   params.Category,
@@ -256,7 +307,13 @@ func (t *IntrospectTool) Execute(ctx context.Context, input json.RawMessage) (to
 	if err != nil {
 		return tool.Result{Content: err.Error(), IsError: true}, nil
 	}
-	return tool.Result{Content: FormatSnapshotV3(params.Target, t.selfWorkspace(), snap)}, nil
+	// Label the snapshot with the PEER's workspace: with cross-workspace
+	// targets our own path next to the peer's name would mislead.
+	label := peerWorkspace
+	if label == "" {
+		label = t.selfWorkspace()
+	}
+	return tool.Result{Content: FormatSnapshotV3(params.Target, label, snap)}, nil
 }
 
 // FormatSnapshotV3 renders the eight faces for an agent consumer.

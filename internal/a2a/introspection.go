@@ -316,6 +316,11 @@ func (f RuntimeIntrospectorV3Func) RuntimeSnapshotV3(req SnapshotRequest) (*Runt
 // MethodRuntimeSnapshot is the plain JSON-RPC method name.
 const MethodRuntimeSnapshot = "runtime/snapshot"
 
+// ErrCodeCrossWorkspaceIntrospect is the runtime/snapshot error code for a
+// caller rejected by the same-workspace gate (installed only by the
+// a2a.introspect_same_workspace_only opt-in; the default has no gate).
+const ErrCodeCrossWorkspaceIntrospect = -32003
+
 // NewRuntimeSnapshotHandlerV3 builds the plain method handler: no second
 // gate, no nonce/signature - the legacy auth middleware has already run.
 // The params (depth/faces/cursors/limits) arrive as the JSON-RPC params

@@ -58,6 +58,9 @@ const WorkspaceDomainKeyFile = "a2a-domain.key"
 // WorkspaceProofHeader carries the declared-workspace credential.
 const WorkspaceProofHeader = "X-Ggcode-Workspace-Proof"
 
+// WorkspaceHeader carries the caller's self-declared workspace path (#5655).
+const WorkspaceHeader = "X-Ggcode-Workspace"
+
 // workspaceProofWindow bounds proof timestamp freshness (LAN clock skew).
 const workspaceProofWindow = 10 * time.Minute
 

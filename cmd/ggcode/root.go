@@ -55,7 +55,6 @@ import (
 	"github.com/topcheer/ggcode/internal/version"
 	"github.com/topcheer/ggcode/internal/webui"
 
-	"net/http"
 	"os/exec"
 )
 
@@ -2210,8 +2209,8 @@ func startA2AServer(cfg *config.Config, ag *agent.Agent, reg *tool.Registry, wor
 			MaxDepth:          cfg.A2A.Delegation.MaxDepth,
 		},
 		// #5597 v3: introspection always ON (config key deprecated), plain
-		// method, no trust machinery. Workspace gate (roster reverse-lookup)
-		// replaces the deleted domain-key trust; set post-construction.
+		// method, no trust machinery. The same-workspace gate is installed
+		// post-construction, only for the introspect_same_workspace_only opt-in.
 		IntrospectorV3: a2a.RuntimeIntrospectorV3Func(func(req a2a.SnapshotRequest) (*a2a.RuntimeSnapshotV3, error) {
 			return &a2a.RuntimeSnapshotV3{}, nil
 		}),
@@ -2345,21 +2344,16 @@ func startA2AServer(cfg *config.Config, ag *agent.Agent, reg *tool.Registry, wor
 		instance.DomainKey = a2a.EncodeDomainKey(domainKey)
 	}
 	a2aReg.SetInterfaces(cfg.A2A.Interfaces)
-	// #5597 workspace gate: roster reverse-lookup replaces the deleted
-	// domain-key trust. runtime/snapshot resolves the caller's endpoint in
-	// the local mDNS roster and requires the same workspace as self;
-	// message/send keeps cross-workspace reach (a feature).
-	srv.SetWorkspaceGate(func(r *http.Request) bool {
-		// #5605 A: loopback arm + roster match - decision pinned in a2a.
-		// #5655: declared-workspace arm - same workspace path is the trust
-		// domain even across hosts (tool path was 0% usable on the
-		// multi-host LAN because the roster reverse-lookup never saw the
-		// remote caller).
-		// #5667: the declaration alone is no longer sufficient - it must
-		// carry a proof of possession of the workspace domain key (the
-		// path string is public data, not a credential).
-		return a2a.WorkspaceGateDecisionWithDecl(r.RemoteAddr, r.Header.Get("X-Ggcode-Workspace"), r.Header.Get(a2a.WorkspaceProofHeader), a2aReg.CachedInstances(), workingDir, domainKey, time.Now())
-	})
+	// Cross-workspace introspection is OPEN by default: runtime/snapshot has
+	// the same reach as message/send, which already accepts foreign-workspace
+	// callers behind the first auth gate (a feature) - and a coordinator seat
+	// routinely reads peers that live in other workspaces.
+	// a2a.introspect_same_workspace_only opts back into the #5597 boundary
+	// (loopback arm + roster reverse-lookup + the #5655/#5667 declared-
+	// workspace arm bound to the domain-key proof).
+	if cfg.A2A.IntrospectSameWorkspaceOnly {
+		srv.SetWorkspaceGate(a2a.NewWorkspaceGate(a2aReg.CachedInstances, workingDir, domainKey))
+	}
 
 	// #125/G3: explicit switch to refuse the unauthenticated loopback arm.
 	if cfg.A2A.RequireAuth {
