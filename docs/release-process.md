@@ -476,6 +476,7 @@ Use this checklist for every real release:
     - Re-monitor all workflows from step 11
 14. Confirm the release assets exist on GitHub (`gh release view vX.Y.Z`).
 15. Confirm `https://download.ggcode.dev/latest/manifest.json` reports the new tag and `https://download.ggcode.dev/latest/checksums.txt` matches the release's `checksums.txt` (the mirror is a Worker and needs no publishing; if it does not update, check `/healthz` and the Worker deploy).
+16. ACP Registry entry (`acp-registry/agent.json`): no per-release step. Once ggcode is listed, the registry follows GitHub Releases on its own (hourly: it rewrites `/vX.Y.Z/` in the archive URLs and takes SHA-256 from the GitHub asset digests). If the entry is stale or the release asset naming changes, run `scripts/release/acp-registry-entry.py vX.Y.Z --verify-urls` and commit the result; `--check` is the read-only form.
 
 ## 10. Recommended monitoring commands
 

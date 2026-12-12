@@ -61,6 +61,23 @@ Add to your Zed `settings.json`:
 }
 ```
 
+### 5. Use with Visual Studio Code
+
+Install an ACP client extension such as [ACP Client](https://marketplace.visualstudio.com/items?itemName=formulahendry.acp-client) (MIT; also on Open VSX for Cursor, Windsurf and Trae). Run the command **ACP: Add Agent Configuration** with the name `GGCode`, the command `ggcode` and the argument `acp` - or add the entry to `acp.agents` in `settings.json` yourself:
+
+```json
+"acp.agents": {
+  "GGCode": {
+    "command": "ggcode",
+    "args": ["acp"]
+  }
+}
+```
+
+Open the ACP panel, pick **GGCode** and start a conversation.
+
+> **Known in v1.3.304 and earlier, fixed by [#6012](https://github.com/topcheer/ggcode/pull/6012)** - on those versions `ggcode acp` answers `session/prompt` before the turn ends, so a client that follows the ACP spec strictly (this extension bundles the official SDK) shows the turn as finished immediately. The reply still streams into the panel, but it is not rendered as Markdown or kept in the panel history (it is gone after the window is reloaded), and a running turn cannot be stopped from the UI. Opening a saved session from the **Agents** view never finishes: `session/load` gets a response with neither `result` nor `error`, so the panel stays on "Loading session...". Both were observed in VS Code with ACP Client 0.2.0 against v1.3.304. #6012 makes `session/prompt` answer only once the turn has ended and gives `session/load` a proper result. See [#6009](https://github.com/topcheer/ggcode/issues/6009).
+
 ## How It Works
 
 When you open a chat panel in your IDE, the IDE starts a `ggcode acp` process and communicates via JSON-RPC 2.0 over stdin/stdout:
@@ -301,3 +318,4 @@ Make sure your IDE supports ACP v1 and displays `session/update` notifications w
 - [ACP Official Documentation](https://agentclientprotocol.com/)
 - [ACP GitHub](https://github.com/agentclientprotocol/agent-client-protocol)
 - [ACP Registry](https://github.com/agentclientprotocol/registry)
+- ggcode's registry entry lives in `acp-registry/agent.json`; regenerate it for a release with `scripts/release/acp-registry-entry.py vX.Y.Z`
