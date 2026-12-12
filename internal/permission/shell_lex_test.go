@@ -153,6 +153,9 @@ func TestStripShellComments(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"# a comment", ""},
 		{"# it's a's > /etc/hosts\necho ok", "\necho ok"},
+		{"# a's\n# b's\necho c", "\n\necho c"},
+		{"echo 'héllo # wörld' # tail's", "echo 'héllo # wörld' "},
+		{"# 中文注释's\necho ok", "\necho ok"},
 		{"echo ok # then: cat x > /etc/hosts", "echo ok "},
 		{"echo a | # nothing else\necho c", "echo a | \necho c"},
 		{"echo a &#b\necho c", "echo a &\necho c"},

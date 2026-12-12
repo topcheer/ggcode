@@ -187,19 +187,27 @@ func stripShellComments(cmd string) string {
 	if read.syncLost || len(read.comments) == 0 {
 		return cmd
 	}
-	// Rune index -> byte offset.
-	offsets := make([]int, 0, len([]rune(cmd))+1)
-	for i := range cmd {
-		offsets = append(offsets, i)
-	}
-	offsets = append(offsets, len(cmd))
-
+	// One pass over the bytes. The spans are rune indexes in increasing order.
 	var b strings.Builder
-	b.Grow(len(cmd))
-	last := 0
-	for _, span := range read.comments {
-		b.WriteString(cmd[last:offsets[span[0]]])
-		last = offsets[span[1]]
+	last := 0 // bytes of cmd already written
+	k := 0    // comment spans passed
+	open := false
+	n := 0 // rune index
+	for i := range cmd {
+		switch {
+		case !open && k < len(read.comments) && n == read.comments[k][0]:
+			b.WriteString(cmd[last:i])
+			open = true
+		case open && n == read.comments[k][1]:
+			last = i
+			open = false
+			k++
+		}
+		n++
+	}
+	if open {
+		// The last comment runs to the end of the command.
+		last = len(cmd)
 	}
 	b.WriteString(cmd[last:])
 	return b.String()
