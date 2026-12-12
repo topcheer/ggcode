@@ -247,6 +247,12 @@ func (t *Transport) DeliverResponse(resp *JSONRPCResponse) {
 }
 
 func (t *Transport) WriteResponse(id RequestID, result interface{}) error {
+	if result == nil {
+		// An untyped nil is dropped by `json:"result,omitempty"`, leaving a
+		// message with neither result nor error. JSON-RPC 2.0 requires one of
+		// the two and clients reject anything else (#6009).
+		result = json.RawMessage("null")
+	}
 	resp := JSONRPCResponse{
 		JSONRPC: "2.0",
 		ID:      id,
@@ -279,6 +285,27 @@ func (t *Transport) WriteErrorNilID(code int, msg string) error {
 }
 
 func (t *Transport) WriteNotification(method string, params interface{}) error {
+	data, err := marshalNotification(method, params)
+	if err != nil {
+		return err
+	}
+	t.writeDroppable(data)
+	return nil
+}
+
+// WriteNotificationReliable queues a notification on the blocking path. Unlike
+// WriteNotification it never drops the message when the outbound queue is
+// full; it fails after the outbound deadline instead. Use it where a dropped
+// message would corrupt what the client sees, such as a history replay.
+func (t *Transport) WriteNotificationReliable(method string, params interface{}) error {
+	data, err := marshalNotification(method, params)
+	if err != nil {
+		return err
+	}
+	return t.writeBlocking(data)
+}
+
+func marshalNotification(method string, params interface{}) ([]byte, error) {
 	notif := JSONRPCNotification{
 		JSONRPC: "2.0",
 		Method:  method,
@@ -286,16 +313,11 @@ func (t *Transport) WriteNotification(method string, params interface{}) error {
 	if params != nil {
 		raw, err := json.Marshal(params)
 		if err != nil {
-			return fmt.Errorf("marshaling notification params: %w", err)
+			return nil, fmt.Errorf("marshaling notification params: %w", err)
 		}
 		notif.Params = raw
 	}
-	data, err := marshalOutbound(notif)
-	if err != nil {
-		return err
-	}
-	t.writeDroppable(data)
-	return nil
+	return marshalOutbound(notif)
 }
 
 func (t *Transport) startWriter() {

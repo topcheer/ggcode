@@ -104,30 +104,30 @@ func (h *Handler) Run(ctx context.Context) error {
 	}
 }
 
-func (h *Handler) handleRequest(_ context.Context, req *JSONRPCRequest) {
+func (h *Handler) handleRequest(ctx context.Context, req *JSONRPCRequest) {
 	switch req.Method {
 	case "initialize":
-		h.dispatch(req, h.handleInitialize)
+		h.dispatch(ctx, req, h.handleInitialize)
 	case "session/authenticate":
-		h.dispatch(req, h.handleAuthenticate)
+		h.dispatch(ctx, req, h.handleAuthenticate)
 	case "session/new":
-		h.dispatch(req, h.handleSessionNew)
+		h.dispatch(ctx, req, h.handleSessionNew)
 	case "session/prompt":
-		h.dispatch(req, h.handleSessionPrompt)
+		h.dispatch(ctx, req, h.handleSessionPrompt)
 	case "session/cancel":
-		h.dispatch(req, h.handleSessionCancel)
+		h.dispatch(ctx, req, h.handleSessionCancel)
 	case "session/load":
-		h.dispatch(req, h.handleSessionLoad)
+		h.dispatch(ctx, req, h.handleSessionLoad)
 	case "session/set_mode":
-		h.dispatch(req, h.handleSessionSetMode)
+		h.dispatch(ctx, req, h.handleSessionSetMode)
 	case "session/close":
-		h.dispatch(req, h.handleSessionClose)
+		h.dispatch(ctx, req, h.handleSessionClose)
 	case "session/list":
-		h.dispatch(req, h.handleSessionList)
+		h.dispatch(ctx, req, h.handleSessionList)
 	case "session/resume":
-		h.dispatch(req, h.handleSessionResume)
+		h.dispatch(ctx, req, h.handleSessionResume)
 	case "session/set_config_option":
-		h.dispatch(req, h.handleSetConfigOption)
+		h.dispatch(ctx, req, h.handleSetConfigOption)
 	default:
 		if req.ID != nil {
 			_ = h.transport.WriteError(req.ID, ErrCodeMethodNotFound, fmt.Sprintf("method not found: %s", req.Method))
@@ -135,7 +135,10 @@ func (h *Handler) handleRequest(_ context.Context, req *JSONRPCRequest) {
 	}
 }
 
-func (h *Handler) dispatch(req *JSONRPCRequest, handler func(json.RawMessage) (interface{}, error)) {
+// dispatch runs a request handler and writes its JSON-RPC response. A handler
+// may hand back a *deferredPrompt instead of a plain result, in which case the
+// response is written by a separate goroutine once the agent turn ends.
+func (h *Handler) dispatch(ctx context.Context, req *JSONRPCRequest, handler func(json.RawMessage) (interface{}, error)) {
 	result, err := handler(req.Params)
 	if err != nil {
 		if req.ID != nil {
@@ -143,8 +146,47 @@ func (h *Handler) dispatch(req *JSONRPCRequest, handler func(json.RawMessage) (i
 		}
 		return
 	}
-	if req.ID != nil {
-		_ = h.transport.WriteResponse(req.ID, result)
+	if req.ID == nil {
+		return
+	}
+	if deferred, ok := result.(*deferredPrompt); ok {
+		safego.Go("acp.handler.promptResponse", func() {
+			h.awaitPromptCompletion(ctx, req.ID, deferred.done)
+		})
+		return
+	}
+	_ = h.transport.WriteResponse(req.ID, result)
+}
+
+// promptCompletion is how the agent-turn goroutine reports the end of a turn
+// to the goroutine that answers session/prompt.
+type promptCompletion struct {
+	stopReason StopReason
+	err        error
+}
+
+// deferredPrompt is what handleSessionPrompt returns in place of a plain
+// result. ACP clients treat the session/prompt response as the end-of-turn
+// signal, so it must not be written before the turn is over: answered early
+// (#6009), a standard client ends the turn before any update arrives.
+type deferredPrompt struct {
+	done <-chan promptCompletion
+}
+
+// awaitPromptCompletion writes the session/prompt response for one turn. A
+// failed turn is reported as a JSON-RPC error: "error" is not a StopReason the
+// ACP schema knows, and the turn's error text, when there is any, has already
+// been streamed as an agent_message_chunk.
+func (h *Handler) awaitPromptCompletion(ctx context.Context, id RequestID, done <-chan promptCompletion) {
+	select {
+	case completion := <-done:
+		if completion.err != nil {
+			_ = h.transport.WriteError(id, ErrCodeInternalError, completion.err.Error())
+			return
+		}
+		_ = h.transport.WriteResponse(id, SessionPromptResult{StopReason: completion.stopReason})
+	case <-ctx.Done():
+		// The connection is going away; there is nothing left to answer.
 	}
 }
 
@@ -344,7 +386,14 @@ func (h *Handler) handleSessionPrompt(params json.RawMessage) (interface{}, erro
 	ctx, cancel := context.WithCancel(context.Background())
 	session.SetCancel(cancel)
 
+	done := make(chan promptCompletion, 1)
 	safego.Go("acp.handler.agentLoop", func() {
+		completion := promptCompletion{stopReason: StopReasonEndTurn}
+
+		// Deferred calls run in reverse order, so the response is the very last
+		// thing to happen: a client may send its next prompt as soon as it
+		// reads the response, and by then the run slot must be free.
+		defer func() { done <- completion }()
 		defer cancel()
 		defer session.EndRun()
 		defer func() {
@@ -352,19 +401,22 @@ func (h *Handler) handleSessionPrompt(params json.RawMessage) (interface{}, erro
 			delete(h.agentLoops, promptParams.SessionID)
 			h.sessionsMu.Unlock()
 		}()
-		stopReason := StopReasonEndTurn
 		if err := loop.ExecutePrompt(ctx, promptParams.Prompt); err != nil {
 			debug.Log("acp", "agent loop error: %v", err)
 			if errors.Is(err, context.Canceled) {
-				stopReason = StopReasonCancelled
+				completion.stopReason = StopReasonCancelled
 			} else {
-				stopReason = StopReasonError
+				completion.stopReason = StopReasonError
+				completion.err = err
 			}
+		} else if ctx.Err() != nil {
+			// Cancelled, and the agent stopped without an error of its own.
+			completion.stopReason = StopReasonCancelled
 		}
 		_ = h.transport.WriteNotification("session/prompt_complete", PromptCompleteNotification{
 			SessionID: promptParams.SessionID,
 			Response: PromptResponse{
-				StopReason: stopReason,
+				StopReason: completion.stopReason,
 			},
 		})
 		h.sessionsMu.RLock()
@@ -380,7 +432,7 @@ func (h *Handler) handleSessionPrompt(params json.RawMessage) (interface{}, erro
 		}
 	})
 
-	return SessionPromptResult{}, nil
+	return &deferredPrompt{done: done}, nil
 }
 
 func (h *Handler) handleSessionCancel(params json.RawMessage) (interface{}, error) {
@@ -446,23 +498,14 @@ func (h *Handler) handleSessionLoad(params json.RawMessage) (interface{}, error)
 	h.workspaceDirs[session.ID] = sessionDir
 	h.sessionsMu.Unlock()
 
-	for _, msg := range session.Messages() {
-		for _, block := range msg.Content {
-			updateType := "agent_message_chunk"
-			if msg.Role == "user" {
-				updateType = "user_message_chunk"
-			}
-			_ = h.transport.WriteNotification("session/update", SessionUpdateParams{
-				SessionID: session.ID,
-				Update: SessionUpdate{
-					Type:    updateType,
-					Content: &block,
-				},
-			})
-		}
-	}
+	// History is replayed before the response, so a client that waits for the
+	// response and then renders has every chunk in order (#6009).
+	h.replaySessionHistory(session)
 
-	return nil, nil
+	return SessionLoadResult{
+		Modes:         getDefaultSessionModeStatePtr(),
+		ConfigOptions: getDefaultConfigOptions(),
+	}, nil
 }
 
 func (h *Handler) handleSessionSetMode(params json.RawMessage) (interface{}, error) {

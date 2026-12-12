@@ -547,7 +547,7 @@ func TestSessionUpdateWithToolCall(t *testing.T) {
 		Type:       "tool_call",
 		ToolCallID: "call-456",
 		Title:      "write_file",
-		Kind:       "write",
+		Kind:       "edit",
 		Status:     "pending",
 	}
 	data, err := json.Marshal(update)
@@ -564,8 +564,8 @@ func TestSessionUpdateWithToolCall(t *testing.T) {
 	if decoded.ToolCallID != "call-456" {
 		t.Errorf("expected ToolCallID 'call-456', got %q", decoded.ToolCallID)
 	}
-	if decoded.Kind != "write" {
-		t.Errorf("expected Kind 'write', got %q", decoded.Kind)
+	if decoded.Kind != "edit" {
+		t.Errorf("expected Kind 'edit', got %q", decoded.Kind)
 	}
 }
 
@@ -574,17 +574,20 @@ func TestToolKind(t *testing.T) {
 		toolName string
 		want     string
 	}{
+		// Every value here must be one the ACP schema defines: anything else
+		// makes a standard client drop the tool_call update (#6009).
 		{"read_file", "read"},
 		{"list_directory", "read"},
-		{"search_files", "read"},
-		{"glob", "read"},
-		{"grep", "read"},
+		{"search_files", "search"},
+		{"glob", "search"},
+		{"grep", "search"},
 		{"git_status", "read"},
-		{"write_file", "write"},
-		{"edit_file", "write"},
+		{"write_file", "edit"},
+		{"edit_file", "edit"},
 		{"run_command", "execute"},
-		{"web_fetch", "execute"},
+		{"web_fetch", "fetch"},
 		{"ask_user", "execute"},
+		{"some_mcp_tool", "execute"},
 	}
 	for _, tt := range tests {
 		got := toolKind(tt.toolName)
@@ -1632,14 +1635,31 @@ func TestHandleStreamEventToolCallFormat(t *testing.T) {
 	if update["sessionUpdate"] != "tool_call" {
 		t.Errorf("sessionUpdate = %v", update["sessionUpdate"])
 	}
-	if update["title"] != "read_file" {
-		t.Errorf("title = %v, want plain 'read_file'", update["title"])
+	// The title is the label the TUI shows too; the raw tool name says
+	// nothing about what is being read (#6009).
+	if update["title"] != "Read /tmp/test.go" {
+		t.Errorf("title = %v, want 'Read /tmp/test.go'", update["title"])
 	}
 	if update["kind"] != "read" {
 		t.Errorf("kind = %v", update["kind"])
 	}
 	if update["status"] != "pending" {
 		t.Errorf("status = %v", update["status"])
+	}
+	rawInput, _ := update["rawInput"].(map[string]interface{})
+	if rawInput["path"] != "/tmp/test.go" {
+		t.Errorf("rawInput = %v, want the call arguments", update["rawInput"])
+	}
+	locations, _ := update["locations"].([]interface{})
+	if len(locations) != 1 || locations[0].(map[string]interface{})["path"] != "/tmp/test.go" {
+		t.Errorf("locations = %v, want the file being read", update["locations"])
+	}
+	// ggcode's own client looks a tool up by raw name, so the name travels in
+	// _meta beside the human title.
+	meta, _ := update["_meta"].(map[string]interface{})
+	ggcode, _ := meta["ggcode"].(map[string]interface{})
+	if ggcode["toolName"] != "read_file" {
+		t.Errorf("_meta = %v, want ggcode.toolName read_file", update["_meta"])
 	}
 }
 
@@ -1683,8 +1703,19 @@ func TestHandleStreamEventToolCallUpdateFormat(t *testing.T) {
 	if update["status"] != "completed" {
 		t.Errorf("status = %v", update["status"])
 	}
-	if _, hasContent := update["content"]; hasContent {
-		t.Errorf("tool_call_update should not have content, got: %v", update["content"])
+	// Without the output a client can only show that a tool ran, never
+	// what it returned (#6009).
+	content, _ := update["content"].([]interface{})
+	if len(content) != 1 {
+		t.Fatalf("content = %v, want one content entry", update["content"])
+	}
+	entry, _ := content[0].(map[string]interface{})
+	text, _ := entry["content"].(map[string]interface{})
+	if entry["type"] != "content" || text["text"] != "file contents" {
+		t.Errorf("content entry = %v, want the tool output as text", content[0])
+	}
+	if update["rawOutput"] != "file contents" {
+		t.Errorf("rawOutput = %v, want the verbatim output", update["rawOutput"])
 	}
 }
 

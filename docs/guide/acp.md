@@ -96,7 +96,10 @@ When you open a chat panel in your IDE, the IDE starts a `ggcode acp` process an
 5. **ggcode → IDE**: `session/update` (tool_call) → tool starts executing
 6. **ggcode → IDE**: `session/update` (tool_call_update) → tool completed/failed with formatted title
 7. **ggcode → IDE**: `session/request_permission` → ask for approval (dangerous tools)
-8. **Repeat 3–7** until the task is done
+8. **ggcode → IDE**: response to `session/prompt` (`stopReason` `end_turn`, or `cancelled` after `session/cancel`) → the turn is over. It is sent only after the last update of the turn, so a client can treat it as the end-of-turn signal. A turn that fails is answered with a JSON-RPC error instead.
+9. **Repeat 3–8** until the task is done
+
+Opening a saved session (`session/load`) replays its history first: every message and tool call comes back as the same `session/update` notifications, and only then is `session/load` answered with the session's modes and config options.
 
 ### Tool Call Display
 

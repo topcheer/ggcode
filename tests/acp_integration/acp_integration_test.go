@@ -264,6 +264,79 @@ func extractSessionID(resp map[string]interface{}) string {
 	return r.SessionID
 }
 
+// assertPromptResponseEndsTurn waits for the session/prompt response and
+// checks what a spec-following client relies on (#6009): the response carries
+// a stopReason and arrives after the turn's own session/prompt_complete, i.e.
+// after every update of the turn.
+func assertPromptResponseEndsTurn(t *testing.T, pt *pipeTransport, id int, timeout time.Duration) {
+	t.Helper()
+	if pt.collector.waitForResponse(id, timeout) == nil {
+		t.Fatalf("timed out waiting for session/prompt response id %d", id)
+	}
+	msgs := pt.collector.all()
+	responseIdx, completeIdx := messageIndexByID(msgs, id), -1
+	for i, msg := range msgs {
+		if msg["method"] == "session/prompt_complete" && completeIdx < 0 {
+			completeIdx = i
+		}
+	}
+	result, hasResult := msgs[responseIdx]["result"].(map[string]interface{})
+	if !hasResult {
+		t.Errorf("session/prompt response has no result object: %v", msgs[responseIdx])
+	} else if reason, _ := result["stopReason"].(string); reason == "" {
+		t.Errorf("session/prompt response has no stopReason: %v", msgs[responseIdx])
+	}
+	if completeIdx < 0 || completeIdx > responseIdx {
+		t.Errorf("session/prompt_complete must precede the response: complete at %d, response at %d", completeIdx, responseIdx)
+	}
+}
+
+func messageIndexByID(msgs []map[string]interface{}, id int) int {
+	for i, msg := range msgs {
+		if _, hasMethod := msg["method"]; hasMethod {
+			continue
+		}
+		if got, ok := msg["id"].(float64); ok && int(got) == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// countUpdatesBefore counts session/update notifications of one type that
+// reached the client before messages[end].
+func countUpdatesBefore(msgs []map[string]interface{}, end int, updateType string) int {
+	count := 0
+	for i := 0; i < end && i < len(msgs); i++ {
+		params, _ := msgs[i]["params"].(map[string]interface{})
+		update, _ := params["update"].(map[string]interface{})
+		if update["sessionUpdate"] == updateType {
+			count++
+		}
+	}
+	return count
+}
+
+// dropStoredSession removes the session file a test created under the real
+// ~/.ggcode/acp-sessions store, so repeated runs do not pile up there.
+func dropStoredSession(t *testing.T, sessionID string) {
+	t.Helper()
+	if len(sessionID) != 32 {
+		return
+	}
+	root := filepath.Join(config.HomeDir(), ".ggcode", "acp-sessions")
+	workspaces, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, ws := range workspaces {
+		if !ws.IsDir() {
+			continue
+		}
+		_ = os.Remove(filepath.Join(root, ws.Name(), sessionID+".json"))
+	}
+}
+
 // =====================================================================
 // Test 1: Initialize handshake
 // =====================================================================
@@ -378,9 +451,8 @@ func TestIntegrationPromptWithRealLLM(t *testing.T) {
 
 	// Wait for actual notifications (session/update) — LLM takes time to respond
 	notifications := readNotificationsOnly(pt, 1, 30*time.Second)
-	if len(notifications) < 4 { // at least init resp + session/new resp + prompt resp + 1 notification
-		t.Fatalf("expected at least 4 messages, got %d", len(notifications))
-	}
+	// The response is the end-of-turn signal, so it arrives last (#6009).
+	assertPromptResponseEndsTurn(t, pt, 3, 60*time.Second)
 
 	var fullText string
 	for _, notif := range notifications {
@@ -428,7 +500,7 @@ func TestIntegrationPermissionApproved(t *testing.T) {
 	// Agent sends permission request
 	done := make(chan bool, 1)
 	go func() {
-		result, err := pt.agent.SendRequest(
+		result, err := pt.agent.SendRequest(context.Background(),
 			"session/request_permission",
 			acp.RequestPermissionRequest{
 				SessionID: "test-session",
@@ -501,7 +573,7 @@ func TestIntegrationPermissionDenied(t *testing.T) {
 
 	done := make(chan bool, 1)
 	go func() {
-		result, err := pt.agent.SendRequest(
+		result, err := pt.agent.SendRequest(context.Background(),
 			"session/request_permission",
 			acp.RequestPermissionRequest{
 				SessionID: "test-denied",
@@ -572,7 +644,7 @@ func TestIntegrationFSReadFile(t *testing.T) {
 
 	done := make(chan string, 1)
 	go func() {
-		result, err := pt.agent.SendRequest(
+		result, err := pt.agent.SendRequest(context.Background(),
 			"fs/read_text_file",
 			acp.FSReadTextFileParams{Path: testFile},
 			10*time.Second,
@@ -638,7 +710,7 @@ func TestIntegrationFSWriteFile(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := pt.agent.SendRequest(
+		_, err := pt.agent.SendRequest(context.Background(),
 			"fs/write_text_file",
 			acp.FSWriteTextFileParams{Path: writePath, Content: "written by agent"},
 			10*time.Second,
@@ -690,7 +762,7 @@ func TestIntegrationSendRequestTimeout(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := at.SendRequest(
+		_, err := at.SendRequest(context.Background(),
 			"session/request_permission",
 			acp.RequestPermissionRequest{SessionID: "timeout"},
 			200*time.Millisecond,
@@ -759,20 +831,31 @@ func TestIntegrationSessionLoad(t *testing.T) {
 	clientSendAndRead(t, pt, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}`)
 	resp := clientSendAndRead(t, pt, `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp"}}`)
 	sessionID := extractSessionID(resp)
+	t.Cleanup(func() { dropStoredSession(t, sessionID) })
 
-	// Send prompt
+	// A full turn first, so the session has history to reload.
 	clientSend(t, pt, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":"Say OK."}]}}`, sessionID))
-	// Wait for actual notifications from LLM
-	readNotificationsOnly(pt, 1, 30*time.Second)
+	assertPromptResponseEndsTurn(t, pt, 3, 60*time.Second)
 
-	// Cancel
-	clientSendAndRead(t, pt, fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"session/cancel","params":{"sessionId":%q}}`, sessionID))
+	// An active session cannot be loaded; close it first.
+	clientSendAndRead(t, pt, fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":%q}}`, sessionID))
 
 	// Load
 	clientSend(t, pt, fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"session/load","params":{"sessionId":%q}}`, sessionID))
-	loadResp := pt.collector.waitForResponse(5, 5*time.Second)
+	loadResp := pt.collector.waitForResponse(5, 10*time.Second)
 	if loadResp == nil {
 		t.Fatal("timed out waiting for session/load response")
+	}
+	if loadResp["error"] != nil {
+		t.Fatalf("session/load: %v", loadResp["error"])
+	}
+	result, _ := loadResp["result"].(map[string]interface{})
+	if _, ok := result["modes"].(map[string]interface{}); !ok {
+		t.Errorf("session/load result = %v, want the session modes", loadResp["result"])
+	}
+	msgs := pt.collector.all()
+	if replayed := countUpdatesBefore(msgs, messageIndexByID(msgs, 5), "agent_message_chunk"); replayed == 0 {
+		t.Error("session/load replayed no agent_message_chunk before its response")
 	}
 	t.Logf("session/load completed for %s", sessionID)
 }
@@ -884,7 +967,7 @@ func TestIntegrationRealLLMToolUse(t *testing.T) {
 		switch update["sessionUpdate"] {
 		case "tool_call":
 			hasToolCall = true
-		case "tool_result":
+		case "tool_call_update":
 			hasToolResult = true
 		}
 	}
@@ -892,7 +975,7 @@ func TestIntegrationRealLLMToolUse(t *testing.T) {
 		t.Log("No tool_call — LLM may have answered directly")
 	}
 	if !hasToolResult {
-		t.Log("No tool_result")
+		t.Log("No tool_call_update")
 	}
 
 	clientSend(t, pt, fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"session/cancel","params":{"sessionId":%q}}`, sessionID))
@@ -979,7 +1062,7 @@ func TestIntegrationBidirectionalConcurrent(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		pt.agent.SendRequest(
+		pt.agent.SendRequest(context.Background(),
 			"session/request_permission",
 			acp.RequestPermissionRequest{
 				SessionID: "concurrent",
