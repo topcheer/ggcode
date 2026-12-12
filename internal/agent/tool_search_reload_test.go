@@ -400,3 +400,42 @@ func toolSearchDescription(defs []provider.ToolDefinition) string {
 	}
 	return ""
 }
+
+// An ACP session runs on a scope of the process registry. A server
+// hot-loaded into the process registry must be searchable in that session's
+// running request too, so a scope's generation follows its parent's.
+func TestRunStreamToolSearchFindsServerHotLoadedIntoParentRegistry(t *testing.T) {
+	t.Setenv("GGCODE_TOOL_SEARCH", "")
+	process := tool.NewRegistry()
+	for i := 0; i < toolSearchThreshold; i++ {
+		if err := process.Register(&fakeMCPTool{name: fmt.Sprintf("mcp__srv__tool_%02d", i)}); err != nil {
+			t.Fatalf("register fake tool: %v", err)
+		}
+	}
+	scope := process.NewScope()
+	if err := scope.Register(&hotLoadTool{reg: process, name: hotLoadedTool}); err != nil {
+		t.Fatalf("register hot load tool: %v", err)
+	}
+	rec := &toolsRecorder{mockProvider: &mockProvider{
+		streamEvents: [][]provider.StreamEvent{
+			script(call("c1", "hot_load", `{}`), ""),
+			script(call("c2", ToolSearchToolName, `{"query":"blender scene"}`), ""),
+			script(nil, "done"),
+		},
+	}}
+	a := NewAgent(rec, scope, "", 8)
+
+	results := map[string]provider.StreamEvent{}
+	err := a.RunStream(context.Background(), "use the server that is being hot-loaded", func(ev provider.StreamEvent) {
+		if ev.Type == provider.StreamEventToolResult {
+			results[ev.Tool.Name] = ev
+		}
+	})
+	if err != nil {
+		t.Fatalf("RunStream() error = %v", err)
+	}
+	search := results[ToolSearchToolName]
+	if search.Tool.Name == "" || search.IsError || !strings.Contains(search.Result, hotLoadedTool) {
+		t.Fatalf("tool_search must find a server hot-loaded into the parent registry, got: %s", search.Result)
+	}
+}

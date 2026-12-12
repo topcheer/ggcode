@@ -182,7 +182,9 @@ try {
   // schema field and strips it.)
   check(taken.updates.some((u) => u.sessionUpdate === "session_info_update" && u.title === "write it"),
     "SDK: the session is titled by its first user message", kinds());
-  check(taken.updates.at(-1)?.sessionUpdate === "session_info_update",
+  // The title goes out as soon as the first message arrives, as in the app,
+  // and so before the turn ends.
+  check(taken.updates[0]?.sessionUpdate === "session_info_update",
     "SDK: everything the turn produced arrives before the response", kinds());
 
   // 6. Back to supervised through the config option: approval, then the write

@@ -311,3 +311,18 @@ func GlobalSectionSnapshot() (sectionSnapshot, bool) {
 	}
 	return sc.Snapshot(), true
 }
+
+// globalSectionSnapshotFor is the collector's snapshot when the collector
+// serves workingDir - the directory the caller builds a prompt for. A
+// snapshot of another directory describes the wrong project, so for any
+// other directory the answer is "none": the caller then reads the directory
+// itself (a process may serve several directories, one ACP session each).
+func globalSectionSnapshotFor(workingDir string) (sectionSnapshot, bool) {
+	globalCollectorMu.Lock()
+	sc := globalSectionCollector
+	globalCollectorMu.Unlock()
+	if sc == nil || sc.working != workingDir {
+		return sectionSnapshot{}, false
+	}
+	return sc.Snapshot(), true
+}

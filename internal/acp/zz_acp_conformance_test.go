@@ -635,8 +635,10 @@ func TestReasoningIsStreamedAsThought(t *testing.T) {
 		t.Errorf("agent_thought_chunk = %v, want the reasoning text", thought)
 	}
 	types := issue6009UpdateTypes(before)
-	// The title the first user message yields is announced before the turn ends.
-	if want := "agent_thought_chunk,agent_message_chunk,session_info_update"; strings.Join(types, ",") != want {
+	// The title the first user message yields is announced as soon as the
+	// message arrives, before the model's first token; what follows is the
+	// turn itself.
+	if want := "session_info_update,agent_thought_chunk,agent_message_chunk"; strings.Join(issue6009WithoutUsage(types), ",") != want {
 		t.Errorf("update order = %v, want %v", types, want)
 	}
 }

@@ -43,6 +43,13 @@ type Handler struct {
 	sessionsDir    string
 	workspaceDirs  map[string]string
 	agentLoops     map[string]*AgentLoop
+	// process is the application's runtime core the sessions run on; nil
+	// until SetRuntime and then for tests that build loops by hand.
+	process *processRuntime
+	// lastCommands is the slash-command list each session was last told it
+	// has, so that a change on disk is announced once.
+	lastCommands map[string]string
+	commandsMu   sync.Mutex
 }
 
 func NewHandler(cfg *config.Config, registry *tool.Registry, transport *Transport, prov provider.Provider) *Handler {
@@ -59,6 +66,7 @@ func NewHandler(cfg *config.Config, registry *tool.Registry, transport *Transpor
 		sessionsDir:   sessionsDir,
 		workspaceDirs: make(map[string]string),
 		agentLoops:    make(map[string]*AgentLoop),
+		lastCommands:  make(map[string]string),
 	}
 }
 
@@ -67,6 +75,9 @@ func isAuthMethodRequired(methodID string) bool {
 }
 
 func (h *Handler) Run(ctx context.Context) error {
+	if h.process != nil {
+		h.watchSkills(ctx)
+	}
 	msgs := h.transport.Messages()
 	for {
 		var in Incoming
@@ -139,6 +150,8 @@ func (h *Handler) handleRequest(ctx context.Context, req *JSONRPCRequest) {
 		h.dispatch(ctx, req, h.handleSessionResume)
 	case "session/set_config_option":
 		h.dispatch(ctx, req, h.handleSetConfigOption)
+	case "session/set_title":
+		h.dispatch(ctx, req, h.handleSessionSetTitle)
 	default:
 		if req.ID != nil {
 			_ = h.transport.WriteError(req.ID, ErrCodeMethodNotFound, fmt.Sprintf("method not found: %s", req.Method))
@@ -167,7 +180,44 @@ func (h *Handler) dispatch(ctx context.Context, req *JSONRPCRequest, handler fun
 		})
 		return
 	}
-	_ = h.transport.WriteResponse(req.ID, result)
+	if err := h.transport.WriteResponse(req.ID, result); err != nil {
+		debug.Log("acp", "writing response to %s: %v", req.Method, err)
+		return
+	}
+	// What the client may hear about a session only once the response that
+	// establishes it has gone out.
+	if session := h.sessionOfResult(req, result); session != nil {
+		h.announceSession(session)
+	}
+}
+
+// sessionOfResult is the session a successful request established, for the
+// requests that do: session/new, session/load and session/resume. Its
+// notifications (the session's slash commands, its context) go out after the
+// response: until the client has that, the session does not exist for it.
+func (h *Handler) sessionOfResult(req *JSONRPCRequest, result interface{}) *Session {
+	var id string
+	switch req.Method {
+	case "session/new":
+		if created, ok := result.(NewSessionResponse); ok {
+			id = created.SessionID
+		}
+	case "session/load", "session/resume":
+		var params struct {
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal(req.Params, &params) == nil {
+			id = params.SessionID
+		}
+	default:
+		return nil
+	}
+	if id == "" {
+		return nil
+	}
+	h.sessionsMu.RLock()
+	defer h.sessionsMu.RUnlock()
+	return h.sessions[id]
 }
 
 // promptCompletion is how the agent-turn goroutine reports the end of a turn
@@ -230,6 +280,7 @@ func (h *Handler) handleInitialize(params json.RawMessage) (interface{}, error) 
 				Close:  &SessionCloseCapabilities{},
 				List:   &SessionListCapabilities{},
 				Resume: &SessionResumeCapabilities{},
+				Title:  &SessionTitleCapabilities{},
 			},
 		},
 		AgentInfo: ImplementationInfo{
@@ -320,19 +371,34 @@ func (h *Handler) handleSessionNew(params json.RawMessage) (interface{}, error) 
 	h.workspaceDirs[session.ID] = sessionDir
 	h.sessionsMu.Unlock()
 
-	if len(sessionParams.MCPServers) > 0 {
-		mgr := NewMCPManager(h.toolRegistry)
-		if err := mgr.ConnectServers(context.Background(), sessionParams.MCPServers); err != nil {
-			debug.Log("acp", "MCP server connection errors: %v", err)
-		}
-		session.mcpManager = mgr
-	}
+	h.setUpSession(session)
 
 	return SessionNewResult{
 		SessionID:     session.ID,
 		Modes:         h.modeStateFor(session),
 		ConfigOptions: h.configOptionsFor(session),
 	}, nil
+}
+
+// setUpSession gives a session its runtime - tool scope, skills, memory,
+// sub-agents, provider - and connects the MCP servers the client sent for
+// it, before the client hears of the session.
+func (h *Handler) setUpSession(session *Session) {
+	session.setRuntime(h.newSessionRuntime(session))
+	if len(session.MCPServers) > 0 {
+		if err := h.connectMCPServers(context.Background(), session, session.MCPServers); err != nil {
+			debug.Log("acp", "MCP server connection errors: %v", err)
+		}
+	}
+}
+
+// sessionRegistry is the session's tool scope: its own when it has a
+// runtime, else the registry every session of the process shares.
+func (h *Handler) sessionRegistry(session *Session) *tool.Registry {
+	if rt := session.Runtime(); rt != nil {
+		return rt.registry
+	}
+	return h.toolRegistry
 }
 
 func (h *Handler) checkPromptAuth() error {
@@ -362,7 +428,7 @@ func (h *Handler) agentLoopForSession(session *Session) *AgentLoop {
 	if loop, ok := h.agentLoops[session.ID]; ok {
 		return loop
 	}
-	loop := NewAgentLoop(h.cfg, h.toolRegistry, h.transport, session, h.clientCaps, h.prov)
+	loop := NewAgentLoop(h.cfg, h.sessionRegistry(session), h.transport, session, h.clientCaps, h.prov)
 	if msgs := session.Messages(); len(msgs) > 0 {
 		loop.RestoreConversation(msgs)
 	}
@@ -375,7 +441,13 @@ func (h *Handler) agentLoopForSession(session *Session) *AgentLoop {
 		h.sessionsMu.RUnlock()
 		if active {
 			h.notifyModeChanged(session.ID, mode)
+			h.notifyConfigOptions(session)
 		}
+	}
+	// The session titled itself from its first message, or refined its title
+	// after its first run.
+	loop.onTitleChanged = func(title string) {
+		h.notifySessionInfo(session.ID, title)
 	}
 	h.agentLoops[session.ID] = loop
 	return loop
@@ -407,6 +479,13 @@ func (h *Handler) handleSessionPrompt(params json.RawMessage) (interface{}, erro
 		return nil, fmt.Errorf("session %s already has a prompt in flight; wait for its response or send session/cancel first", promptParams.SessionID)
 	}
 
+	// A slash command the user picked arrives as "/name args"; it runs as the
+	// command's template, as it does when typed into the interactive app.
+	prompt := promptParams.Prompt
+	if rt := session.Runtime(); rt != nil {
+		prompt = rt.expandSlashCommand(prompt)
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	session.SetCancel(cancel)
 
@@ -424,8 +503,10 @@ func (h *Handler) handleSessionPrompt(params json.RawMessage) (interface{}, erro
 			h.sessionsMu.Lock()
 			delete(h.agentLoops, promptParams.SessionID)
 			h.sessionsMu.Unlock()
+			// The turn is over: the tools bound to its agent go with it.
+			loop.Dispose()
 		}()
-		if err := loop.ExecutePrompt(ctx, promptParams.Prompt); err != nil {
+		if err := loop.ExecutePrompt(ctx, prompt); err != nil {
 			debug.Log("acp", "agent loop error: %v", err)
 			switch {
 			case errors.Is(err, context.Canceled):
@@ -445,14 +526,6 @@ func (h *Handler) handleSessionPrompt(params json.RawMessage) (interface{}, erro
 			completion.stopReason = StopReasonCancelled
 		} else {
 			completion.stopReason = loop.StopReason()
-		}
-		// The first user message titles the session; tell the client once. It
-		// goes out before the response, as everything the turn produces must.
-		if title, isNew := session.EnsureTitle(); isNew {
-			_ = h.transport.WriteNotificationReliable("session/update", SessionUpdateParams{
-				SessionID: promptParams.SessionID,
-				Update:    SessionUpdate{Type: UpdateSessionInfo, Title: title},
-			})
 		}
 		h.sessionsMu.RLock()
 		_, stillActive := h.sessions[promptParams.SessionID]
@@ -558,6 +631,9 @@ func (h *Handler) handleSessionLoad(params json.RawMessage) (interface{}, error)
 		}
 	}
 
+	// The session gets its runtime here, before anything may run in it.
+	session.setRuntime(h.newSessionRuntime(session))
+
 	if len(loadParams.MCPServers) > 0 {
 		if err := h.connectMCPServers(context.Background(), session, loadParams.MCPServers); err != nil {
 			debug.Log("acp", "MCP server connection errors: %v", err)
@@ -598,7 +674,11 @@ func (h *Handler) handleSessionSetMode(params json.RawMessage) (interface{}, err
 	if err := h.applySessionMode(session, loop, modeParams.ModeID); err != nil {
 		return nil, err
 	}
+	h.persistSession(session)
+	// Both API generations stay in sync: the mode for clients on the modes
+	// field, the configuration state for clients on config options.
 	h.notifyModeChanged(session.ID, h.sessionMode(session))
+	h.notifyConfigOptions(session)
 
 	return SessionSetModeResult{}, nil
 }
@@ -747,12 +827,17 @@ func (h *Handler) handleSessionClose(params json.RawMessage) (interface{}, error
 			debug.Log("acp", "MCP cleanup error on session close: %v", err)
 		}
 	}
+	// Sub-agents the session spawned are its own: they go with it.
+	session.Runtime().Close()
 
 	h.sessionsMu.Lock()
 	delete(h.sessions, req.SessionID)
 	delete(h.agentLoops, req.SessionID)
 	delete(h.workspaceDirs, req.SessionID)
 	h.sessionsMu.Unlock()
+	h.commandsMu.Lock()
+	delete(h.lastCommands, req.SessionID)
+	h.commandsMu.Unlock()
 
 	debug.Log("acp", "session %s closed", req.SessionID)
 	return CloseSessionResponse{}, nil
@@ -826,7 +911,7 @@ func readSessionInfos(dir string) []SessionInfo {
 		}
 		title := sd.Title
 		if title == "" {
-			title = deriveSessionTitle(sd.Messages)
+			title = titleFromMessages(sd.Messages)
 		}
 		infos = append(infos, SessionInfo{
 			SessionID: sd.ID,
@@ -872,6 +957,9 @@ func (h *Handler) handleSessionResume(params json.RawMessage) (interface{}, erro
 	ctx, cancel := context.WithCancel(context.Background())
 	session.SetCancel(cancel)
 
+	// The session gets its runtime first: the servers the client sent are
+	// connected into its own tool scope.
+	session.setRuntime(h.newSessionRuntime(session))
 	if len(req.MCPServers) > 0 {
 		if err := h.connectMCPServers(ctx, session, req.MCPServers); err != nil {
 			debug.Log("acp", "MCP server connection errors: %v", err)
@@ -915,18 +1003,34 @@ func (h *Handler) handleSetConfigOption(params json.RawMessage) (interface{}, er
 			return nil, invalidParams("config option %q: %v", req.ConfigID, err)
 		}
 		h.notifyModeChanged(session.ID, h.sessionMode(session))
+	case sessionConfigModel:
+		if err := h.applySessionModel(session, loop, string(req.Value)); err != nil {
+			return nil, invalidParams("config option %q: %v", req.ConfigID, err)
+		}
+	case sessionConfigThoughtLevel:
+		// The level is only the session's to set where it was offered.
+		if _, offered := h.thoughtLevelOption(session); !offered {
+			return nil, invalidParams("config option %q is not available: the session's model takes no thought level", req.ConfigID)
+		}
+		if err := h.applyThoughtLevel(session, loop, string(req.Value)); err != nil {
+			return nil, invalidParams("config option %q: %v", req.ConfigID, err)
+		}
 	default:
 		return nil, invalidParams("unknown config option %q", req.ConfigID)
 	}
+	h.persistSession(session)
 
 	return SetSessionConfigOptionResponse{
 		ConfigOptions: h.configOptionsFor(session),
 	}, nil
 }
 
-// sessionConfigMode is the id of the mode selector among the session's
-// config options (category "mode" in the ACP schema).
-const sessionConfigMode = "mode"
+// The session's configuration options, most important first.
+const (
+	sessionConfigMode         = "mode"
+	sessionConfigModel        = "model"
+	sessionConfigThoughtLevel = "thought_level"
+)
 
 // availableSessionModes is the mode picker every session gets: the modes a
 // user can switch between, taken from the application's own list.
@@ -962,9 +1066,22 @@ func (h *Handler) modeStateFor(session *Session) *SessionModeState {
 	}
 }
 
-// configOptionsFor is the session's config state. It holds the mode selector
-// today; session/set_config_option answers with the same shape.
+// configOptionsFor is the session's configuration state, most important
+// first: the mode selector, the model selector, and the thought level where
+// the model has one. session/set_config_option answers with the same shape.
 func (h *Handler) configOptionsFor(session *Session) []SessionConfigOption {
+	options := []SessionConfigOption{h.modeOption(session)}
+	if option, ok := h.modelOption(session); ok {
+		options = append(options, option)
+	}
+	if option, ok := h.thoughtLevelOption(session); ok {
+		options = append(options, option)
+	}
+	return options
+}
+
+// modeOption is the mode selector: the modes a user can switch between.
+func (h *Handler) modeOption(session *Session) SessionConfigOption {
 	modes := availableSessionModes()
 	options := make(SessionConfigSelectOptions, 0, len(modes))
 	for _, m := range modes {
@@ -974,16 +1091,14 @@ func (h *Handler) configOptionsFor(session *Session) []SessionConfigOption {
 			Description: m.Description,
 		})
 	}
-	return []SessionConfigOption{
-		{
-			Type:         "select",
-			ID:           sessionConfigMode,
-			Name:         "Mode",
-			Description:  "Permission mode for the session",
-			Category:     "mode",
-			CurrentValue: h.sessionMode(session),
-			Options:      options,
-		},
+	return SessionConfigOption{
+		Type:         "select",
+		ID:           sessionConfigMode,
+		Name:         "Mode",
+		Description:  "Permission mode for the session",
+		Category:     ConfigCategoryMode,
+		CurrentValue: h.sessionMode(session),
+		Options:      options,
 	}
 }
 
@@ -1009,7 +1124,7 @@ func (h *Handler) connectMCPServers(ctx context.Context, session *Session, serve
 			debug.Log("acp", "MCP close on manager replacement: %v", err)
 		}
 	}
-	mgr := NewMCPManager(h.toolRegistry)
+	mgr := NewMCPManager(h.sessionRegistry(session))
 	if err := mgr.ConnectServers(ctx, servers); err != nil {
 		debug.Log("acp", "MCP server connection errors: %v", err)
 	}

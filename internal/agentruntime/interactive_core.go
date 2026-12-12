@@ -57,7 +57,33 @@ type InteractiveRuntimeCore struct {
 	samplingProvider provider.Provider
 }
 
-func BuildInteractiveRuntimeCore(cfg *config.Config, workingDir string, policy permission.PermissionPolicy) (*InteractiveRuntimeCore, error) {
+// CoreOption shapes what BuildInteractiveRuntimeCore sets up beyond the tools
+// and services every front-end needs.
+type CoreOption func(*coreOptions)
+
+type coreOptions struct {
+	// sessionIndexHost is whether this instance may serve as the
+	// machine-wide session-index host.
+	sessionIndexHost bool
+}
+
+// WithoutSessionIndexHost keeps this instance out of the machine-wide
+// session-index host election. It still uses the index - as a client of a
+// live host, else with a local build of its own - but never serves siblings:
+// a process whose lifetime another program controls (one agent per editor
+// window) would otherwise win the election and take the host down with it
+// when its window closes.
+func WithoutSessionIndexHost() CoreOption {
+	return func(o *coreOptions) { o.sessionIndexHost = false }
+}
+
+func BuildInteractiveRuntimeCore(cfg *config.Config, workingDir string, policy permission.PermissionPolicy, opts ...CoreOption) (*InteractiveRuntimeCore, error) {
+	options := coreOptions{sessionIndexHost: true}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
 
 	lsp.SetServerOverrides(cfg.LSPServers)
 
@@ -143,7 +169,7 @@ func BuildInteractiveRuntimeCore(cfg *config.Config, workingDir string, policy p
 		// Under `go test` the home dir is the developer's REAL ~/.ggcode:
 		// never bind the machine-wide endpoint or enumerate the live idx
 		// dir from a test binary.
-		if !testing.Testing() {
+		if options.sessionIndexHost && !testing.Testing() {
 			safego.Go("agentruntime.sessionidxHost", func() {
 				stop, err := sessionidxd.StartHost(sessDir, home)
 				if err != nil && !errors.Is(err, sessionidx.ErrLeaderAlive) {

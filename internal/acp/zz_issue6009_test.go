@@ -246,6 +246,19 @@ func issue6009Find(t *testing.T, msgs []map[string]interface{}, updateType strin
 	return nil
 }
 
+// issue6009WithoutUsage drops the usage_update notifications: they report
+// context and cost after each model response and are not part of the
+// conversation's order.
+func issue6009WithoutUsage(types []string) []string {
+	var out []string
+	for _, kind := range types {
+		if kind != UpdateUsage {
+			out = append(out, kind)
+		}
+	}
+	return out
+}
+
 func TestIssue6009_PromptResponseEndsTheTurn(t *testing.T) {
 	w := newIssue6009Wire(t, &issue6009Provider{})
 
@@ -253,9 +266,10 @@ func TestIssue6009_PromptResponseEndsTheTurn(t *testing.T) {
 
 	// A client ends the turn as soon as it reads the response, so everything
 	// the turn produced has to be on the wire before it - the title derived
-	// from the first user message included.
-	want := []string{"agent_message_chunk", "tool_call", "tool_call_update", "agent_message_chunk", "session_info_update"}
-	if got := issue6009UpdateTypes(before); strings.Join(got, ",") != strings.Join(want, ",") {
+	// from the first user message included, which goes out as soon as the
+	// message arrives rather than at the end of the turn.
+	want := []string{"session_info_update", "agent_message_chunk", "tool_call", "tool_call_update", "agent_message_chunk"}
+	if got := issue6009WithoutUsage(issue6009UpdateTypes(before)); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("updates before the response = %v, want %v", got, want)
 	}
 	// The response ends the turn. The agent must not announce that with a

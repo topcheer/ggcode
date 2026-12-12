@@ -85,10 +85,30 @@ type SessionCapabilities struct {
 	Close  *SessionCloseCapabilities  `json:"close,omitempty"`
 	List   *SessionListCapabilities   `json:"list,omitempty"`
 	Resume *SessionResumeCapabilities `json:"resume,omitempty"`
+	Title  *SessionTitleCapabilities  `json:"title,omitempty"`
 }
 
 type SessionCloseCapabilities struct {
 	Meta json.RawMessage `json:"_meta,omitempty"`
+}
+
+// SessionTitleCapabilities advertises session/set_title ("{}": supported).
+type SessionTitleCapabilities struct {
+	Meta json.RawMessage `json:"_meta,omitempty"`
+}
+
+// SetSessionTitleRequest is session/set_title: the client names a session.
+type SetSessionTitleRequest struct {
+	Meta      json.RawMessage `json:"_meta,omitempty"`
+	SessionID string          `json:"sessionId"`
+	Title     string          `json:"title"`
+}
+
+// SetSessionTitleResponse carries the title the agent stored, which is the
+// requested one after normalization.
+type SetSessionTitleResponse struct {
+	Meta  json.RawMessage `json:"_meta,omitempty"`
+	Title string          `json:"title"`
 }
 
 type SessionListCapabilities struct {
@@ -288,6 +308,14 @@ type SessionConfigOption struct {
 
 type SessionConfigSelectOptions []interface{}
 
+// The categories of the session config options ggcode offers (values of the
+// ACP SessionConfigOptionCategory union).
+const (
+	ConfigCategoryMode         = "mode"
+	ConfigCategoryModel        = "model"
+	ConfigCategoryThoughtLevel = "thought_level"
+)
+
 // SessionConfigSelectOption is one choice of a select option: `value` is what
 // session/set_config_option sends back, `name` is what the client shows.
 type SessionConfigSelectOption struct {
@@ -455,6 +483,20 @@ type SessionUpdate struct {
 
 	// current_mode_update
 	CurrentModeID SessionModeId `json:"currentModeId,omitempty"`
+
+	// session_info_update (ISO 8601)
+	UpdatedAt string `json:"updatedAt,omitempty"`
+
+	// available_commands_update
+	AvailableCommands []AvailableCommand `json:"availableCommands,omitempty"`
+
+	// config_option_update: the complete configuration state
+	ConfigOptions []SessionConfigOption `json:"configOptions,omitempty"`
+
+	// usage_update. Pointers, because 0 is a value to report, not one to leave out.
+	Used *uint64 `json:"used,omitempty"`
+	Size *uint64 `json:"size,omitempty"`
+	Cost *Cost   `json:"cost,omitempty"`
 }
 
 const (
@@ -466,9 +508,17 @@ const (
 	UpdatePlan              = "plan"
 	UpdateAvailableCommands = "available_commands_update"
 	UpdateCurrentMode       = "current_mode_update"
+	UpdateConfigOption      = "config_option_update"
 	UpdateSessionInfo       = "session_info_update"
 	UpdateUsage             = "usage_update"
 )
+
+// Cost is the cumulative cost of a session, as usage_update carries it.
+type Cost struct {
+	Meta     json.RawMessage `json:"_meta,omitempty"`
+	Amount   float64         `json:"amount"`
+	Currency string          `json:"currency"`
+}
 
 type ToolCallContentEntry struct {
 	Meta       json.RawMessage `json:"_meta,omitempty"`
@@ -755,10 +805,17 @@ type AvailableCommandsUpdate struct {
 }
 
 type AvailableCommand struct {
-	Meta        json.RawMessage `json:"_meta,omitempty"`
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Input       interface{}     `json:"input,omitempty"`
+	Meta        json.RawMessage           `json:"_meta,omitempty"`
+	Name        string                    `json:"name"`
+	Description string                    `json:"description"`
+	Input       *UnstructuredCommandInput `json:"input,omitempty"`
+}
+
+// UnstructuredCommandInput says that everything typed after the command's
+// name is the command's input; hint is shown until the user typed some.
+type UnstructuredCommandInput struct {
+	Meta json.RawMessage `json:"_meta,omitempty"`
+	Hint string          `json:"hint"`
 }
 
 type MCPServer struct {
