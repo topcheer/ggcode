@@ -2,7 +2,7 @@
   "name": "ggcode",
   "displayName": "ggcode",
   "description": "The ggcode coding agent in VS Code: chat, tools, sessions and settings, backed by the bundled ggcode runtime.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "topcheer",
   "license": "MIT",
   "repository": {
