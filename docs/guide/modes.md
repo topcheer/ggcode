@@ -60,6 +60,7 @@ Tool-entered read-orientation mode. Denies explicit file-writing tools only; rea
 
 - **Deny rules** (`permission_rules.json`, ACP/A2A deny) win in every mode, including bypass. Explicit **ask** rules (per-tool or command-pattern) are also honored in every mode - the two-mode default-Allow never silently overrides a rule the user pinned. Explicit **allow** rules cannot cross the safety floors (a floor always asks regardless).
 - **Dangerous-but-not-extreme commands** (`IsDangerous` tier: `git push --force`, `sudo` file ops, etc.) are **allowed** in both modes - deliberate: the interruption budget is reserved for system-level destruction and persistence backdoors. Deny/ask rules can still pin them.
+- **Comment text is not command text.** A `#` comment is skipped before the detectors read a command, in every mode: a comment that mentions a redirect (`# restore with: cat bak > /etc/hosts`), `dd`, `mkfs` or a credential path gates nothing. The command after or beside the comment is judged as usual, and the body of a heredoc is still read as code.
 - **`switch_mode` escalation gate**: switching to `bypass` always asks for user consent, from any mode.
 - **Shift+Tab / status-bar click** cycles `supervised` ↔ `bypass`.
 
