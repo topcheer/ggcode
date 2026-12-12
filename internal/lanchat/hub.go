@@ -710,7 +710,14 @@ func (h *Hub) UpdatePeers(participants []Participant) {
 		if !ok {
 
 			cp := p
-			cp.Online = true
+			// The registry tick reports every discovered A2A instance, with an
+			// id and an endpoint and nothing else. That is a lead for the presence
+			// probe below, not a sighting: the peer is online once it answered (or
+			// once the registry already carried its seat identity). Counting the
+			// discovery as a sighting reported dead instance ids - which a
+			// long-lived mDNS browser cache keeps listing - as online for
+			// ageOffline on every registry tick, forever.
+			cp.Online = p.HumanNick != "" || p.AgentNick != ""
 			cp.LastSeen = time.Now().Unix()
 			h.peers[p.NodeID] = &cp
 			newPeers = append(newPeers, cp)

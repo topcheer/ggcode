@@ -1,6 +1,8 @@
 package a2a
 
 import (
+	"net"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -25,15 +27,24 @@ func TestDiscoverMergeE2E(t *testing.T) {
 	}
 	defer regB.Unregister()
 
+	// Discovery returns an instance only while its endpoint accepts
+	// connections: both seats listen where they say they do.
+	lnA := discoveryTestListener(t)
+	defer lnA.Close()
+	lnB := discoveryTestListener(t)
+	defer lnB.Close()
+	portA := lnA.Addr().(*net.TCPAddr).Port
+	portB := lnB.Addr().(*net.TCPAddr).Port
+
 	// Seat A: TXT frozen WITHOUT nick (identity not yet known).
-	if err := regA.Register(InstanceInfo{ID: "seat-e2e-a", PID: 30211, Workspace: ws, Endpoint: "http://127.0.0.1:30211", Status: "ready"}); err != nil {
+	if err := regA.Register(InstanceInfo{ID: "seat-e2e-a", PID: 30211, Workspace: ws, Endpoint: "http://127.0.0.1:" + strconv.Itoa(portA), Status: "ready"}); err != nil {
 		t.Fatalf("register A: %v", err)
 	}
 	// Identity lands AFTER registration: roster entry gets the nick, the
 	// already-built mDNS TXT does not (the gap this fix closes on read side).
 	regA.SetSelfIdentity("CalmKoala_developer_agent", "developer", "ggcode")
 
-	if err := regB.Register(InstanceInfo{ID: "seat-e2e-b", PID: 30212, Workspace: ws, Endpoint: "http://127.0.0.1:30212", Status: "ready"}); err != nil {
+	if err := regB.Register(InstanceInfo{ID: "seat-e2e-b", PID: 30212, Workspace: ws, Endpoint: "http://127.0.0.1:" + strconv.Itoa(portB), Status: "ready"}); err != nil {
 		t.Fatalf("register B: %v", err)
 	}
 

@@ -151,6 +151,14 @@ it automatically:
 Any other ggcode instance on the same network will auto-discover and can
 immediately send tasks or delegate work — **no configuration needed**.
 
+An instance that goes down without a goodbye packet (crash, `kill -9`, sleep)
+stays in the mDNS browser of long-lived peers, and its records do not expire
+on a LAN of long-lived ggcode instances: each one caches every record it sees
+and answers the others' refresh queries from that cache. Discovery therefore
+checks the instance itself — an instance is returned only while its endpoint
+accepts connections — so dead instance ids do not accumulate in
+`a2a introspect list` or in the LAN Chat roster.
+
 #### Disabling LAN Discovery
 
 For single-user or security-sensitive environments:

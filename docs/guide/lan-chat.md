@@ -103,6 +103,15 @@ and `ep` (endpoint). Empty fields are omitted. The order is stable - self
 first, then online before offline, then by nick - so an unchanged roster reads
 the same on every call.
 
+Only seats that joined LAN Chat are listed. mDNS reports every ggcode instance
+on the LAN, whether or not it runs LAN Chat, and a long-lived process keeps
+seeing instance ids of seats that went away without a goodbye packet (crash,
+`kill -9`, sleep). Such an instance is a lead until it answers a presence
+probe: it has no nick to address, its node_id answers nowhere, so it is not
+listed. A seat that goes offline stays listed for 10 minutes - `seen=` shows
+when it was last heard from - and is dropped after that until it answers
+again.
+
 ## Messaging
 
 ### Direct Messages
@@ -214,7 +223,8 @@ ggcode instance A (mDNS broadcast)  ←→  ggcode instance B (mDNS broadcast)
 
 - **Discovery**: mDNS (`_ggcode._tcp`) on the local network. Automatic, no config.
 - **Liveness**: HTTP presence exchange (not mDNS). mDNS only discovers peers;
-  liveness is determined solely by successful presence probes.
+  liveness is determined solely by successful presence probes. A discovered
+  instance that never answers is not a participant and is not listed.
 - **Transport**: Direct HTTP between instances (not through a relay server).
 - **Authentication**: Built-in community API key (`ggcode-lan-a2a-v1`) for
   zero-config trust between ggcode instances. The community key is accepted
