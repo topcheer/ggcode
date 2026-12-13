@@ -600,7 +600,7 @@ func jaCatalog(key string) string {
 	case "image.usage":
 		return "使用法: /image <ファイルパス> または /image paste\n"
 	case "image.formats":
-		return "対応形式: PNG, JPEG, GIF, WebP（最大20MB）\n\n"
+		return "対応形式: PNG, JPEG, GIF, WebP（最大20MB）。macOS では HEIC/HEIF 写真と TIFF ファイルを自動変換します。\n\n"
 	case "image.clipboard_failed":
 		return "クリップボードから画像を貼り付けできませんでした: %v"
 	case "image.clipboard_no_image":

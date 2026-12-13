@@ -26,7 +26,7 @@ func loadClipboardImages() ([]imageAttachedMsg, error) {
 func persistClipboardImages(imgs []image.Image) ([]imageAttachedMsg, error) {
 	msgs := make([]imageAttachedMsg, 0, len(imgs))
 	for _, img := range imgs {
-		filename, err := newClipboardImageFilename()
+		filename, err := newClipboardImageFilename(img.MIME)
 		if err != nil {
 			return nil, err
 		}
@@ -44,12 +44,14 @@ func persistClipboardImages(imgs []image.Image) ([]imageAttachedMsg, error) {
 	return msgs, nil
 }
 
-func newClipboardImageFilename() (string, error) {
+// newClipboardImageFilename returns a fresh name for an attached image, with
+// the extension of its actual format: the file is handed on by this name.
+func newClipboardImageFilename(mime string) (string, error) {
 	var suffix [4]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return "", fmt.Errorf("generating clipboard image filename: %w", err)
 	}
-	return "ggcode-image-" + hex.EncodeToString(suffix[:]) + ".png", nil
+	return "ggcode-image-" + hex.EncodeToString(suffix[:]) + image.ExtensionForMIME(mime), nil
 }
 
 func persistAttachedImage(filename string, img image.Image) (string, error) {
@@ -94,7 +96,7 @@ func buildWebchatImageAttachment(blk provider.ContentBlock) (imageAttachedMsg, e
 	if err != nil {
 		return imageAttachedMsg{}, fmt.Errorf("decoding image: %w", err)
 	}
-	filename, err := newClipboardImageFilename()
+	filename, err := newClipboardImageFilename(img.MIME)
 	if err != nil {
 		return imageAttachedMsg{}, err
 	}

@@ -711,7 +711,7 @@ func zhCatalog(key string) string {
 	case "image.usage":
 		return "用法：/image <path/to/file.png> 或 /image paste\n"
 	case "image.formats":
-		return "支持格式：PNG、JPEG、GIF、WebP（最大 20MB）\n\n"
+		return "支持格式：PNG、JPEG、GIF、WebP（最大 20MB）。macOS 上 HEIC/HEIF 照片和 TIFF 文件会自动转换。\n\n"
 	case "image.clipboard_failed":
 		return "无法从剪贴板粘贴图片：%v"
 	case "image.clipboard_no_image":

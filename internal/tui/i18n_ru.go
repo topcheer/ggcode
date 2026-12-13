@@ -584,7 +584,7 @@ func ruCatalog(key string) string {
 	case "image.usage":
 		return "Использование: /image <путь/к/файлу.png> или /image paste\n"
 	case "image.formats":
-		return "Поддерживаемые форматы: PNG, JPEG, GIF, WebP (макс. 20МБ)\n\n"
+		return "Поддерживаемые форматы: PNG, JPEG, GIF, WebP (макс. 20МБ). В macOS фотографии HEIC/HEIF и файлы TIFF конвертируются автоматически.\n\n"
 	case "image.clipboard_failed":
 		return "Не удалось вставить изображение из буфера обмена: %v"
 	case "image.clipboard_no_image":

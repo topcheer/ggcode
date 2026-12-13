@@ -311,7 +311,7 @@ func ptCatalog(key string) string {
 	case "image.clipboard_no_image_windows":
 		return "Nenhuma imagem encontrada na área de transferência. No Windows, Ctrl+V é frequentemente interceptado pelo terminal. Tente Ctrl+Shift+V ou /image paste."
 	case "image.formats":
-		return "Formatos suportados: PNG, JPEG, GIF, WebP (máx 20MB)\n\n"
+		return "Formatos suportados: PNG, JPEG, GIF, WebP (máx 20MB). No macOS, fotos HEIC/HEIF e arquivos TIFF são convertidos automaticamente.\n\n"
 	case "image.usage":
 		return "Uso: /image <caminho/arquivo.png> ou /image paste\n"
 

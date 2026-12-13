@@ -592,7 +592,7 @@ func deCatalog(key string) string {
 	case "image.usage":
 		return "Verwendung: /image <pfad/zur/datei.png> oder /image paste\n"
 	case "image.formats":
-		return "Unterstützte Formate: PNG, JPEG, GIF, WebP (max. 20MB)\n\n"
+		return "Unterstützte Formate: PNG, JPEG, GIF, WebP (max. 20MB). Unter macOS werden HEIC/HEIF-Fotos und TIFF-Dateien automatisch konvertiert.\n\n"
 	case "image.clipboard_failed":
 		return "Bild konnte nicht aus der Zwischenablage eingefügt werden: %v"
 	case "image.clipboard_no_image":

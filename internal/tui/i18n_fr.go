@@ -561,7 +561,7 @@ func frCatalog(key string) string {
 	case "image.usage":
 		return "Usâge: /imâge <chemin/vers/fichier.png> ou /imâge paste\n"
 	case "image.formats":
-		return "Formats supportes: PNG, JPEG, GIF, WebP (max 20MB)\n\n"
+		return "Formats supportes: PNG, JPEG, GIF, WebP (max 20MB). Sur macOS, les photos HEIC/HEIF et les fichiers TIFF sont convertis automatiquement.\n\n"
 	case "image.clipboard_failed":
 		return "Impossible de coller une imâge du presse-papiers: %v"
 	case "image.clipboard_no_image":
