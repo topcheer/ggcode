@@ -704,7 +704,7 @@ func enCatalog(key string) string {
 	case "image.usage":
 		return "Usage: /image <path/to/file.png> or /image paste\n"
 	case "image.formats":
-		return "Supported formats: PNG, JPEG, GIF, WebP (max 20MB)\n\n"
+		return "Supported formats: PNG, JPEG, GIF, WebP (max 20MB). On macOS, HEIC/HEIF photos and TIFF files are converted automatically.\n\n"
 	case "image.clipboard_failed":
 		return "Could not paste an image from the clipboard: %v"
 	case "image.clipboard_no_image":

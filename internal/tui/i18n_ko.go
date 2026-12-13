@@ -561,7 +561,7 @@ func koCatalog(key string) string {
 	case "image.usage":
 		return "사용법: /image <경로/파일.png> 또는 /image paste\n"
 	case "image.formats":
-		return "지원 형식: PNG, JPEG, GIF, WebP (최대 20MB)\n\n"
+		return "지원 형식: PNG, JPEG, GIF, WebP (최대 20MB). macOS에서는 HEIC/HEIF 사진과 TIFF 파일을 자동 변환합니다.\n\n"
 	case "image.clipboard_failed":
 		return "클립보드에서 이미지를 붙여널 수 없습니다: %v"
 	case "image.clipboard_no_image":

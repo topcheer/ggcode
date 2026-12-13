@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -43,7 +44,8 @@ function run(argv) {
   if (items.isNil()) return '';
   var reps = [['public.png', 'png'], ['public.jpeg', 'jpg'],
               ['com.compuserve.gif', 'gif'], ['public.gif', 'gif'],
-              ['public.heic', 'heic'], ['public.tiff', 'tiff']];
+              ['public.heic', 'heic'], ['public.heif', 'heic'], ['public.heics', 'heic'],
+              ['public.tiff', 'tiff']];
   for (var i = 0; i < items.count; i++) {
     var item = items.objectAtIndex(i);
     var types = item.types, has = {};
@@ -96,8 +98,10 @@ func ReadClipboard() (Image, error) {
 
 // ReadClipboardImages returns every image the clipboard carries, in pasteboard
 // order, capped at MaxClipboardImages. Non-image items (a PDF among copied
-// Finder files, plain text) are skipped. When nothing usable is found it
-// returns ErrClipboardImageUnavailable so callers can fall back to text paste.
+// Finder files, plain text) are skipped. A file in a format image.Decode
+// cannot read - a HEIC photo, a TIFF scan - is converted with sips, like the
+// raw bitmap of the same format. When nothing usable is found it returns
+// ErrClipboardImageUnavailable so callers can fall back to text paste.
 func ReadClipboardImages() ([]Image, error) {
 	tmpDir, err := os.MkdirTemp("", "ggcode-clipboard-*")
 	if err != nil {
@@ -176,28 +180,96 @@ func readDarwinClipboardItems(outDir string) ([]darwinClipboardItem, error) {
 func loadDarwinClipboardItem(tmpDir string, it darwinClipboardItem) (Image, error) {
 	switch it.Kind {
 	case "file":
-		img, err := ReadFile(it.Path)
-		if err != nil {
-			return Image{}, err
-		}
-		return img, nil
+		// Includes a Finder copy of a HEIC photo or a TIFF scan: ReadFile
+		// converts what image.Decode cannot read.
+		return ReadFile(it.Path)
 	case "png", "jpg", "gif":
 		return ReadFile(it.File)
 	case "heic", "tiff":
-		pngPath := filepath.Join(tmpDir, fmt.Sprintf("item-%d.png", it.I))
-		if err := convertToPNG(it.File, pngPath); err != nil {
-			return Image{}, err
-		}
-		return ReadFile(pngPath)
+		return readConverted(it.File, tmpDir, it.I, sipsOutputForKind(it.Kind))
 	default:
 		return Image{}, fmt.Errorf("unknown clipboard item kind %q", it.Kind)
 	}
 }
 
-func convertToPNG(srcPath, dstPath string) error {
+// sipsOutput is what a format image.Decode cannot read is converted to.
+type sipsOutput struct {
+	format  string // argument of sips -s format
+	quality int    // argument of sips -s formatOptions; 0 leaves it to sips
+	ext     string // extension of the converted file
+}
+
+// sipsOutputForKind picks it for raw pasteboard data. HEIC and HEIF are
+// photographic and lossy already: they become JPEG, because the PNG of a
+// 12 megapixel photo is larger than MaxSize. TIFF is lossless and usually a
+// screenshot or a scan, so it stays PNG.
+func sipsOutputForKind(kind string) sipsOutput {
+	if kind == "tiff" {
+		return sipsOutput{format: "png", ext: "png"}
+	}
+	return sipsOutput{format: "jpeg", quality: pastedJPEGQuality, ext: "jpg"}
+}
+
+// sipsOutputForExt is the same decision by file extension, for a file copied
+// in Finder: the name decides, so a PDF or a text file that sits in the same
+// selection is not handed to sips.
+func sipsOutputForExt(ext string) (sipsOutput, bool) {
+	switch strings.ToLower(ext) {
+	case ".heic", ".heif", ".heics":
+		return sipsOutput{format: "jpeg", quality: pastedJPEGQuality, ext: "jpg"}, true
+	case ".tiff", ".tif":
+		return sipsOutput{format: "png", ext: "png"}, true
+	}
+	return sipsOutput{}, false
+}
+
+// readConvertibleFile reads a HEIC/HEIF or TIFF file through sips. Any other
+// file is left to the caller, and so is a conversion that fails: the plain
+// read then gives the error that describes the file.
+func readConvertibleFile(path string) (Image, error) {
+	out, ok := sipsOutputForExt(filepath.Ext(path))
+	if !ok {
+		return Image{}, errNotConvertible
+	}
+	tmpDir, err := os.MkdirTemp("", "ggcode-convert-*")
+	if err != nil {
+		return Image{}, err
+	}
+	defer os.RemoveAll(tmpDir)
+	return readConverted(path, tmpDir, 0, out)
+}
+
+// readConverted converts src with sips and returns it upright. A JPEG that
+// comes out larger than MaxSize (a 48 megapixel photo) is written again at a
+// lower quality.
+func readConverted(srcPath, tmpDir string, i int, out sipsOutput) (Image, error) {
+	dstPath := filepath.Join(tmpDir, fmt.Sprintf("item-%d-converted.%s", i, out.ext))
+	qualities := []int{out.quality}
+	if out.quality != 0 {
+		qualities = append(qualities, pastedJPEGQualityFallback)
+	}
+	var lastErr error
+	for _, q := range qualities {
+		if err := convertWithSips(srcPath, dstPath, out.format, q); err != nil {
+			return Image{}, err
+		}
+		img, err := ReadFile(dstPath)
+		if err == nil {
+			return upright(img), nil
+		}
+		lastErr = err
+	}
+	return Image{}, lastErr
+}
+
+func convertWithSips(srcPath, dstPath, format string, quality int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sips", "-s", "format", "png", srcPath, "--out", dstPath)
+	args := []string{"-s", "format", format}
+	if quality != 0 {
+		args = append(args, "-s", "formatOptions", strconv.Itoa(quality))
+	}
+	cmd := exec.CommandContext(ctx, "sips", append(args, srcPath, "--out", dstPath)...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return commandOutputError("converting clipboard image", err, output)

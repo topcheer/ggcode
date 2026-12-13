@@ -561,7 +561,7 @@ func viCatalog(key string) string {
 	case "image.usage":
 		return "Cách dùng: /image <đường/dẫn/tệp.png> hoặc /image paste\n"
 	case "image.formats":
-		return "Định dạng hỗ trợ: PNG, JPEG, GIF, WebP (tối đa 20MB)\n\n"
+		return "Định dạng hỗ trợ: PNG, JPEG, GIF, WebP (tối đa 20MB). Trên macOS, ảnh HEIC/HEIF và tệp TIFF được chuyển đổi tự động.\n\n"
 	case "image.clipboard_failed":
 		return "Không thể dán ảnh từ clipboard: %v"
 	case "image.clipboard_no_image":

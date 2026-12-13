@@ -561,7 +561,7 @@ func esCatalog(key string) string {
 	case "image.usage":
 		return "Uso: /image <ruta/al/archivo.png> o /image paste\n"
 	case "image.formats":
-		return "Formatos soportados: PNG, JPEG, GIF, WebP (max 20MB)\n\n"
+		return "Formatos soportados: PNG, JPEG, GIF, WebP (max 20MB). En macOS, las fotos HEIC/HEIF y los archivos TIFF se convierten automáticamente.\n\n"
 	case "image.clipboard_failed":
 		return "No se pudo pegar una imagen del portapapeles: %v"
 	case "image.clipboard_no_image":

@@ -3,6 +3,7 @@ package image
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	"io"
@@ -102,8 +103,22 @@ func EncodeBase64(img Image) string {
 	return base64.StdEncoding.EncodeToString(img.Data)
 }
 
-func ReadFile(path string) (Image, error) {
+// errNotConvertible marks a file no conversion applies to, so ReadFile goes
+// on with the plain read.
+var errNotConvertible = errors.New("not a convertible image file")
 
+// ReadFile decodes the image file at path. On macOS a HEIC/HEIF photo or a
+// TIFF file - formats image.Decode cannot read - is converted first, to a
+// JPEG or a PNG, the way the same file is converted when it is pasted.
+func ReadFile(path string) (Image, error) {
+	if img, err := readConvertibleFile(path); err == nil {
+		return img, nil
+	}
+	return readDecodedFile(path)
+}
+
+// readDecodedFile reads and decodes a file image.Decode understands.
+func readDecodedFile(path string) (Image, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Image{}, fmt.Errorf("reading image file: %w", err)
@@ -161,6 +176,23 @@ func IsImageFile(path string) bool {
 		return true
 	}
 	return false
+}
+
+// ExtensionForMIME is the extension an image of this type is saved under.
+// The name is what a reader that goes by the file name - a person, a tool,
+// a chat app uploading the file - takes the format from, so it has to follow
+// the bytes: a converted HEIC photo is a JPEG, not a PNG.
+func ExtensionForMIME(mime string) string {
+	switch mime {
+	case MIMEJPEG:
+		return ".jpg"
+	case MIMEGIF:
+		return ".gif"
+	case MIMEWEBP:
+		return ".webp"
+	default:
+		return ".png"
+	}
 }
 
 func matchWindowQuery(windows []WindowInfo, query string) (int, error) {
