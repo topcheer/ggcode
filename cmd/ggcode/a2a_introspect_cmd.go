@@ -137,6 +137,17 @@ func newA2AIntrospectCmd() *cobra.Command {
 				return a2a.IntrospectPeerV3(ctx, endpoint, apiKey, declared, key, a2a.SnapshotRequest{Depth: depth, Faces: faces, Category: category})
 			}
 
+			// A "name:port" the roster knows is that seat, not a host to look
+			// up in DNS.
+			if inst := a2a.FindPinnedInstance(instances, target); inst != nil {
+				snap, err := callPeer(inst.Endpoint, inst.Workspace)
+				if err != nil {
+					return err
+				}
+				fmt.Print(a2a.FormatSnapshotV3(target, inst.Workspace, snap))
+				return nil
+			}
+
 			if looksLikeEndpoint(target) {
 				endpoint := target
 				if !strings.Contains(endpoint, "://") {

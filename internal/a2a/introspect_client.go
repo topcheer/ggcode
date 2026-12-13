@@ -106,6 +106,33 @@ func WorkspaceForEndpoint(instances []InstanceInfo, endpoint string) string {
 	return ""
 }
 
+// FindPinnedInstance returns the roster entry a target names exactly: the
+// "name:port" the list prints for a seat (its project and port), the seat's
+// id, or its endpoint. nil when the roster has no such seat - a host:port
+// that is no roster name is a direct address, not something to guess at, and
+// a bare name is FindInstance's tier (nick first).
+//
+// One seat can sit in the roster under several rows (one per interface); the
+// row seen most recently wins.
+func FindPinnedInstance(instances []InstanceInfo, target string) *InstanceInfo {
+	want := normEndpoint(strings.ToLower(strings.TrimSpace(target)))
+	if want == "" {
+		return nil
+	}
+	var best *InstanceInfo
+	for i := range instances {
+		inst := &instances[i]
+		if !strings.EqualFold(inst.DisplayName(), want) && !strings.EqualFold(inst.ID, want) &&
+			!strings.EqualFold(normEndpoint(inst.Endpoint), want) {
+			continue
+		}
+		if best == nil || inst.LastSeen > best.LastSeen {
+			best = inst
+		}
+	}
+	return best
+}
+
 // WorkspaceTrustDeclaration returns the workspace path a caller in
 // selfWorkspace self-declares (X-Ggcode-Workspace, backed by the domain-key
 // proof) when introspecting a target that sits in targetWorkspace. The peer
@@ -211,7 +238,7 @@ func (t *IntrospectTool) Parameters() json.RawMessage {
 		"properties": {
 			"target": {
 				"type": "string",
-				"description": "Target seat in ANY workspace on the LAN: project name, seat nick in a shared-workspace fleet (e.g. 'dev_ggcode'), or 'name:port' to pin an exact instance; or 'list' to enumerate peers (default: this workspace only; set all=true to include other workspaces)."
+				"description": "Target seat in ANY workspace on the LAN: project name, seat nick in a shared-workspace fleet (e.g. 'dev_ggcode'), or 'name:port' exactly as a list line prints it to pin an exact instance; or 'list' to enumerate peers (default: this workspace only; set all=true to include other workspaces)."
 			},
 			"all": {
 				"type": "boolean",
@@ -255,33 +282,33 @@ func (t *IntrospectTool) Execute(ctx context.Context, input json.RawMessage) (to
 	if params.Target == "" || params.Target == "list" {
 		return t.localTool.listInstances(ctx, params.All)
 	}
-	// #5655: explicit host:port targets must work without a populated
-	// discovery roster (pipe/headless sessions browse no mDNS). Mirror the
-	// CLI's direct-endpoint arm instead of failing at FindInstance.
-	target := params.Target
-	if _, _, herr := net.SplitHostPort(target); herr != nil && strings.Contains(target, ":") {
-		target = "http://" + target
-	}
 	var endpoint, peerWorkspace string
-	if _, _, herr := net.SplitHostPort(strings.TrimPrefix(target, "http://")); herr == nil {
-		endpoint = target
-		if !strings.Contains(endpoint, "://") {
-			endpoint = "http://" + endpoint
+	// The "name:port" the list prints for a seat is that seat. A host:port
+	// the roster does not know is read as a direct address instead (#5655:
+	// it must keep working with no roster at all, pipe and headless sessions
+	// browse no mDNS).
+	if instances, err := t.localTool.discover(); err == nil {
+		if inst := FindPinnedInstance(instances, params.Target); inst != nil {
+			endpoint, peerWorkspace = inst.Endpoint, inst.Workspace
 		}
-	} else {
-		inst, err := t.localTool.FindInstance(params.Target)
-		if err != nil {
-			return tool.Result{Content: err.Error(), IsError: true}, nil
-		}
-		endpoint = inst.Endpoint
-		peerWorkspace = inst.Workspace
 	}
-	if peerWorkspace == "" {
-		// A pinned endpoint may still be a roster-known seat: its workspace
-		// decides whether it receives this workspace's trust headers and
-		// labels the snapshot. Unknown endpoints keep the legacy behavior.
-		if instances, err := t.localTool.discover(); err == nil {
-			peerWorkspace = WorkspaceForEndpoint(instances, endpoint)
+	if endpoint == "" {
+		target := params.Target
+		if _, _, herr := net.SplitHostPort(target); herr != nil && strings.Contains(target, ":") {
+			target = "http://" + target
+		}
+		if _, _, herr := net.SplitHostPort(strings.TrimPrefix(target, "http://")); herr == nil {
+			endpoint = target
+			if !strings.Contains(endpoint, "://") {
+				endpoint = "http://" + endpoint
+			}
+		} else {
+			inst, err := t.localTool.FindInstance(params.Target)
+			if err != nil {
+				return tool.Result{Content: err.Error(), IsError: true}, nil
+			}
+			endpoint = inst.Endpoint
+			peerWorkspace = inst.Workspace
 		}
 	}
 	if params.Category != "" {
