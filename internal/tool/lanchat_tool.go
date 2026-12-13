@@ -815,6 +815,11 @@ func (t LanChatTool) resolveRecipientsFull(ids []string) ([]string, []string, []
 //     workspace basename>] [langs=<a,b>] [ep=<endpoint>];
 //   - name is the agent nick, else the human nick, else the node_id - the
 //     same values recipient resolution accepts;
+//   - offline rows are seats that joined LAN Chat and left: a peer without a
+//     nick never joined (an A2A instance the registry reported and nothing
+//     answered), so it is not listed while offline - it cannot be addressed
+//     by nick and its node_id answers nowhere. An online peer without a nick
+//     is reachable and stays listed;
 //   - deterministic order: self first, then online before offline, then name
 //     and node_id (Hub.Participants returns the peers in map order).
 func (t LanChatTool) doList(teamFilter string) Result {
@@ -825,6 +830,9 @@ func (t LanChatTool) doList(teamFilter string) Result {
 	online := 0
 	for _, p := range participants {
 		if teamFilter != "" && !strings.EqualFold(p.Team, teamFilter) {
+			continue
+		}
+		if !p.Online && p.HumanNick == "" && p.AgentNick == "" {
 			continue
 		}
 		if p.Online {

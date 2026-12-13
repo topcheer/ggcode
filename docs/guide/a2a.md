@@ -151,6 +151,18 @@ it automatically:
 Any other ggcode instance on the same network will auto-discover and can
 immediately send tasks or delegate work — **no configuration needed**.
 
+An instance that goes down without a goodbye packet (crash, `kill -9`, sleep)
+stays announced until its mDNS records expire. The mdns library (v1.4.0) lets
+them expire — within about two minutes — and then drops the instance, and no
+longer answers queries from its record cache, which used to re-issue a dead
+instance's records at their original TTL for as long as the peers ran. ggcode
+instances that still run an older build keep doing that until they restart,
+and an instance can be announced while its port is closed (starting up,
+wedged, asleep). Discovery therefore checks the instance itself — an
+instance is returned only while its endpoint accepts connections — so dead
+instance ids do not accumulate in `a2a introspect list` or in the LAN Chat
+roster.
+
 #### Disabling LAN Discovery
 
 For single-user or security-sensitive environments:

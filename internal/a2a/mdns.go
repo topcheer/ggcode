@@ -5,17 +5,25 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/safego"
 	mdnslib "github.com/topcheer/mdns"
-	"sync"
 )
 
 const (
 	mDNSServiceType = "_ggcode._tcp"
 	mDNSDomain      = "local" // no trailing dot: lib appends "." itself; "local." yielded "_ggcode._tcp.local.." and zero dns-sd hits (#5605 B)
+
+	// How long one endpoint probe is believed. A reachable endpoint is
+	// re-probed after a few seconds; an unreachable one is left alone for
+	// about a registry tick, so a dead instance sitting in the browser cache
+	// costs the probe timeout once per tick instead of once per lookup.
+	endpointAliveTTL = 3 * time.Second
+	endpointDeadTTL  = 15 * time.Second
 )
 
 type mdnsService struct {
@@ -23,10 +31,20 @@ type mdnsService struct {
 	server  *mdnslib.Server
 	browser *mdnslib.Browser
 	info    *InstanceInfo
+	// serviceType is what this service advertises and browses. It is
+	// mDNSServiceType; tests point it at a type no running instance browses.
+	serviceType string
+	// reach holds the last endpoint probe per instance endpoint.
+	reach map[string]endpointReach
+}
+
+type endpointReach struct {
+	alive   bool
+	checked time.Time
 }
 
 func newMDNSService() *mdnsService {
-	return &mdnsService{}
+	return &mdnsService{serviceType: mDNSServiceType}
 }
 
 func (m *mdnsService) start(info InstanceInfo, interfaces []string) error {
@@ -36,7 +54,9 @@ func (m *mdnsService) start(info InstanceInfo, interfaces []string) error {
 	// tearing endpoint-keyed roster/mdns identity merges apart (fleet-
 	// verified: same-pid double roster entries, nick lookups no-match).
 	m.stop()
+	m.mu.Lock()
 	m.info = &info
+	m.mu.Unlock()
 
 	effectiveIfaces := ResolveInterfaces(interfaces)
 
@@ -76,7 +96,7 @@ func (m *mdnsService) start(info InstanceInfo, interfaces []string) error {
 	}
 
 	svc := &mdnslib.ServiceInstance{
-		Type: mDNSServiceType,
+		Type: m.serviceType,
 		Name: name,
 		Port: uint16(port),
 		Text: txt,
@@ -88,7 +108,7 @@ func (m *mdnsService) start(info InstanceInfo, interfaces []string) error {
 		return fmt.Errorf("mDNS register: %w", err)
 	}
 
-	browser, err := srv.Browse(mDNSServiceType)
+	browser, err := srv.Browse(m.serviceType)
 	if err != nil {
 		srv.Close()
 		return fmt.Errorf("mDNS browse: %w", err)
@@ -112,8 +132,10 @@ func (m *mdnsService) start(info InstanceInfo, interfaces []string) error {
 		}
 	})
 
+	m.mu.Lock()
 	m.server = srv
 	m.browser = browser
+	m.mu.Unlock()
 
 	debug.Log("a2a.mdns", "registered as %s port=%d ifaces=%v ips=%v, browser started",
 		name, port, effectiveIfaces, advertiseIPs)
@@ -136,30 +158,93 @@ func (m *mdnsService) stop() {
 func (m *mdnsService) lookup() []InstanceInfo {
 	m.mu.Lock()
 	browser := m.browser
+	selfID := ""
+	if m.info != nil {
+		selfID = m.info.ID
+	}
 	m.mu.Unlock()
 	if browser == nil {
 		return nil
 	}
 
 	instances := browser.Instances()
-	var result []InstanceInfo
-	selfID := ""
-	if m.info != nil {
-		selfID = m.info.ID
-	}
-
+	var candidates []InstanceInfo
 	for _, inst := range instances {
 		info := serviceInfoToInstance(inst)
 		if info == nil || info.ID == selfID {
 			continue
 		}
-		result = append(result, *info)
+		candidates = append(candidates, *info)
+	}
+
+	// An instance is discovered only while its endpoint accepts connections.
+	// A crashed or killed advertiser sends no goodbye packet, so the records
+	// that announce it outlive it. mdns v1.4.0 lets them expire (at most two
+	// minutes, then the browser drops the instance), but ggcode instances on
+	// an older build still answer queries from their record cache at the
+	// original TTL, which keeps those records alive for as long as they run
+	// (measured before the fix: SRV remaining TTL jumping from 24s back to
+	// 118s 100 seconds after the advertiser was killed). An instance can also
+	// be announced while its port is closed (starting up, wedged, asleep).
+	// So the endpoint is probed rather than the records trusted.
+	alive := make([]bool, len(candidates))
+	var wg sync.WaitGroup
+	for i := range candidates {
+		wg.Add(1)
+		safego.Go("a2a.mdns.endpointAlive", func() {
+			defer wg.Done()
+			alive[i] = m.endpointAlive(candidates[i].Endpoint)
+		})
+	}
+	wg.Wait()
+
+	var result []InstanceInfo
+	for i, candidate := range candidates {
+		if alive[i] {
+			result = append(result, candidate)
+		}
 	}
 
 	if debug.IsVerbose("a2a.mdns") {
-		debug.Log("a2a.mdns", "lookup: browser has %d instances (after self-filter: %d)", len(instances), len(result))
+		debug.Log("a2a.mdns", "lookup: browser has %d instances (%d not self, %d with a live endpoint)",
+			len(instances), len(candidates), len(result))
 	}
 	return result
+}
+
+// endpointAlive reports whether the instance's A2A endpoint accepts TCP
+// connections, taken from the last probe while that is still fresh.
+func (m *mdnsService) endpointAlive(endpoint string) bool {
+	m.mu.Lock()
+	if st, ok := m.reach[endpoint]; ok && time.Since(st.checked) < endpointTTL(st.alive) {
+		m.mu.Unlock()
+		return st.alive
+	}
+	m.mu.Unlock()
+
+	alive := probeAlive(endpoint)
+
+	m.mu.Lock()
+	if m.reach == nil {
+		m.reach = make(map[string]endpointReach)
+	}
+	// Endpoints of instances that are long gone never come back: drop
+	// their entries so the map stays the size of the live fleet.
+	for ep, st := range m.reach {
+		if time.Since(st.checked) >= endpointDeadTTL {
+			delete(m.reach, ep)
+		}
+	}
+	m.reach[endpoint] = endpointReach{alive: alive, checked: time.Now()}
+	m.mu.Unlock()
+	return alive
+}
+
+func endpointTTL(alive bool) time.Duration {
+	if alive {
+		return endpointAliveTTL
+	}
+	return endpointDeadTTL
 }
 
 func serviceInfoToInstance(inst *mdnslib.ServiceInstanceInfo) *InstanceInfo {

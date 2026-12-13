@@ -255,3 +255,74 @@ func TestDescribeLanchatListLegacyJSONStillRendered(t *testing.T) {
 		t.Fatalf("legacy rendering changed\n got: %s\nwant: %s", pres.Payload, want)
 	}
 }
+
+// seedRosterGhosts adds the rows a long-lived process accumulates besides
+// the seats: dead instance ids an mDNS browser cache still lists (copied from
+// a live LAN) and an instance whose TXT record carried no id. None of them
+// joined LAN Chat.
+func seedRosterGhosts(t *testing.T, hub *lanchat.Hub) {
+	t.Helper()
+	for _, ghost := range []lanchat.Participant{
+		{NodeID: "ggcode-Mac-Studio-33567.local-15882-1796835736277322000", Endpoint: "http://192.168.31.105:52500"},
+		{NodeID: "mdns-ggcode-hdr-ws-51386-51386", Endpoint: "http://192.168.31.105:51386"},
+	} {
+		hub.UpdatePeers([]lanchat.Participant{ghost})
+		hub.SetPeerOfflineForTest(ghost.NodeID, time.Now().Add(-8*time.Minute))
+	}
+}
+
+// Offline rows are seats that left recently. A row without a nick never
+// joined: it cannot be addressed by nick and its node_id answers nowhere, so
+// listing it only buries the seats (a fleet of 25 seats showed 28 of them).
+func TestLanChatListHidesOfflinePeersWithoutIdentity(t *testing.T) {
+	tool, hub := newTestLanChatTool(t)
+	// The registry tick sweeps, so the rows that must survive the sweep
+	// (carol left three hours ago) are seeded after it ran.
+	seedRosterGhosts(t, hub)
+	seedRosterPeers(t, hub)
+	// A seat that left is different: it joined, so it stays listed for a while.
+	hub.HandlePresence(lanchat.Participant{NodeID: "node-frank", HumanNick: "frank_ops", AgentNick: "frank_ops_agent", Team: "platform"})
+	hub.SetPeerOfflineForTest("node-frank", time.Now().Add(-4*time.Minute))
+
+	out := tool.doList("").Content
+	header, _, _ := strings.Cut(out, "\n")
+	const wantHeader = "Participants (6): 4 online, 2 offline. Prefer agent_nick for DMs; a node_id is invalid after that peer restarts."
+	if header != wantHeader {
+		t.Fatalf("header must count participants only\n got: %s\nwant: %s", header, wantHeader)
+	}
+	for _, ghost := range []string{"1796835736277322000", "mdns-ggcode-hdr-ws"} {
+		if strings.Contains(out, ghost) {
+			t.Fatalf("offline peer without identity %s is listed:\n%s", ghost, out)
+		}
+	}
+	for _, seat := range []string{"frank_ops_agent", "carol_ops_agent"} {
+		if !strings.Contains(out, seat) {
+			t.Fatalf("seat %s that joined LAN Chat must stay listed while offline:\n%s", seat, out)
+		}
+	}
+}
+
+// The team filter counts the same way.
+func TestLanChatListTeamFilterIgnoresPeersWithoutIdentity(t *testing.T) {
+	tool, hub := newTestLanChatTool(t)
+	seedRosterGhosts(t, hub)
+	seedRosterPeers(t, hub)
+
+	header, _, _ := strings.Cut(tool.doList("platform").Content, "\n")
+	const wantHeader = `Participants in team "platform" (3): 2 online, 1 offline. Prefer agent_nick for DMs; a node_id is invalid after that peer restarts.`
+	if header != wantHeader {
+		t.Fatalf("team-filtered header:\n got: %s\nwant: %s", header, wantHeader)
+	}
+}
+
+// A reachable peer whose nick is not resolved yet is still a participant: it
+// answers on its node_id.
+func TestLanChatListKeepsOnlinePeerWithoutIdentity(t *testing.T) {
+	tool, hub := newTestLanChatTool(t)
+	hub.HandlePresence(lanchat.Participant{NodeID: "node-bare", Endpoint: "http://localhost:7"})
+
+	out := tool.doList("").Content
+	if !strings.Contains(out, "\n  node-bare  online  seen=") {
+		t.Fatalf("an online peer without a nick must stay listed:\n%s", out)
+	}
+}

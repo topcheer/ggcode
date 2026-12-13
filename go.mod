@@ -37,7 +37,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/topcheer/ggcode-acp-go v0.1.6
-	github.com/topcheer/mdns v1.3.0
+	github.com/topcheer/mdns v1.4.0
 	github.com/young2j/oxmltotext v1.0.3
 	github.com/yuin/goldmark v1.8.7
 	go.mau.fi/util v0.11.1
