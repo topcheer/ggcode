@@ -103,7 +103,12 @@ func (s *Shell) entrySearchText(e *Entry) string {
 	}
 	switch e.Kind {
 	case EntryTool:
-		return strings.Join([]string{e.Tool.Name, e.Tool.Args, e.Tool.Result}, " ")
+		return strings.Join([]string{
+			e.Tool.Name,
+			toolDisplayLabel(e.Tool.Name, e.Tool.Args),
+			e.Tool.Args,
+			e.Tool.Result,
+		}, " ")
 	default:
 		return e.Text
 	}

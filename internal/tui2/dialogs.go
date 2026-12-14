@@ -364,7 +364,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 			Scrollbar:     core.Style{Fg: th.Border, Dim: true},
 			ShowScrollbar: true,
 		})
-		scroll.Node.Style.Height = core.Px(8)
+		scroll.Node.Style.Height = core.Px(6)
 		diffView := widgets.NewDiff("approval.diff", widgets.DiffOptions{
 			Text:  preview,
 			Style: core.Style{Fg: th.Text, Bg: th.Panel},
