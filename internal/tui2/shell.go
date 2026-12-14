@@ -97,6 +97,7 @@ type Shell struct {
 	cancel          context.CancelFunc
 	cancelRequested bool
 	queued          []queuedPrompt
+	lastPrompt      string
 	nextTurn        int
 	activeTurn      atomic.Int64
 	spinnerStop     func()
@@ -786,6 +787,7 @@ func (s *Shell) Submit(text string) {
 	s.composer.Clear()
 	s.appendEntry(&Entry{Kind: EntryUser, Text: text}, true)
 	if s.backend == nil {
+		s.lastPrompt = text
 		if s.opts.OnSubmit != nil {
 			s.opts.OnSubmit(text)
 		}
@@ -1559,6 +1561,7 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 }
 
 func (s *Shell) startTurn(prompt string) {
+	s.lastPrompt = prompt
 	s.nextTurn++
 	turn := s.nextTurn
 	s.activeTurn.Store(int64(turn))

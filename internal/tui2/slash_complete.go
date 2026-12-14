@@ -26,6 +26,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/history", "Recall an earlier prompt"},
 	{"/info", "Show session model, mode and usage"},
 	{"/copy", "Copy the last assistant response"},
+	{"/retry", "Resend the last prompt"},
 	{"/export", "Copy the transcript as Markdown"},
 	{"/rename", "Rename the current session"},
 	{"/title", "Show or set the session title"},
@@ -73,9 +74,16 @@ func (s *Shell) onComposerChange(text string) {
 		return
 	}
 	s.slashList = matches
-	// Reset to the first match whenever the typed text changes; only the
-	// Up/Down handlers move the selection without changing the text.
+	// Prefer an exact command match (for example /mode over /model), then
+	// the first prefix match. Up/Down move the selection without changing
+	// the typed text.
 	s.slashIdx = 0
+	for i, c := range matches {
+		if strings.TrimPrefix(c.name, "/") == prefix {
+			s.slashIdx = i
+			break
+		}
+	}
 	s.slashBar.Node.Visible = true
 	s.renderSlashBar()
 	s.slashBar.Node.MarkDirty()
@@ -117,6 +125,11 @@ func (s *Shell) handleSlashNavKey(ev *core.KeyEvent) bool {
 		return false
 	}
 	switch ev.Key {
+	case core.KeyEsc:
+		// Dismiss suggestions without clearing the typed text; returning
+		// false lets the composer still cancel a running turn on Esc.
+		s.hideSlashSuggestions()
+		return false
 	case core.KeyUp:
 		s.slashIdx = (s.slashIdx - 1 + len(s.slashList)) % len(s.slashList)
 		s.renderSlashBar()

@@ -37,6 +37,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenHistory()
 	case "/copy":
 		s.copyLastResponse()
+	case "/retry":
+		s.retryLastPrompt()
 	case "/export":
 		s.copyTranscriptMarkdown()
 	case "/sidebar":
@@ -136,4 +138,19 @@ func (s *Shell) handleEffortSlash(arg string) {
 	}
 	s.toast("Reasoning effort: "+label, s.theme.Cyan)
 	s.SetStatus("Reasoning effort: " + label)
+}
+
+// retryLastPrompt resends the most recent user prompt (legacy /retry).
+func (s *Shell) retryLastPrompt() {
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return
+	}
+	prompt := strings.TrimSpace(s.lastPrompt)
+	if prompt == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Nothing to retry yet."}, true)
+		s.SetStatus("Nothing to retry")
+		return
+	}
+	s.Submit(prompt)
 }

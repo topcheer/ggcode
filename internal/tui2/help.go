@@ -38,6 +38,7 @@ const helpText = `# Keyboard shortcuts
 - **/title [title]** — show or set the session title
 - **/delete** — delete the current session
 - **/copy** — copy the last assistant response
+- **/retry** — resend the last prompt
 - **/export** — copy the transcript as Markdown
 - **/expand** — expand/collapse the newest tool or thinking row
 - **/sidebar** — toggle the session sidebar

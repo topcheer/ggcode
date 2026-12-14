@@ -75,6 +75,44 @@ func TestSlashCompletionTabAndArrows(t *testing.T) {
 	waitForUI(t, app, "Tab completes /mode with space", func() bool {
 		return sh.composer.Value() == "/mode " && !sh.slashBar.Node.Visible
 	})
+	// Exact matches are preferred over other prefix matches (/mode vs /model).
+	sim.InjectKey(tcell.KeyCtrlU, 0, 0)
+	waitForUI(t, app, "composer cleared before exact test", func() bool { return sh.composer.Value() == "" })
+	sim.InjectKeyBytes([]byte("/mode"))
+	waitForUI(t, app, "exact /mode selected over /model", func() bool {
+		return sh.slashBar.Node.Visible && len(sh.slashList) == 2 &&
+			sh.slashList[sh.slashIdx].name == "/mode"
+	})
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "exact match completes directly", func() bool {
+		return sh.composer.Value() == "/mode " && !sh.slashBar.Node.Visible
+	})
+
+	// Esc dismisses suggestions while keeping the typed text.
+	sim.InjectKey(tcell.KeyCtrlU, 0, 0)
+	waitForUI(t, app, "composer cleared before esc test", func() bool { return sh.composer.Value() == "" })
+	sim.InjectKeyBytes([]byte("/he"))
+	waitForUI(t, app, "suggestion visible before esc", func() bool {
+		return sh.slashBar.Node.Visible && len(sh.slashList) == 1
+	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "esc hides suggestions and keeps text", func() bool {
+		return !sh.slashBar.Node.Visible && sh.composer.Value() == "/he"
+	})
+	sim.InjectKey(tcell.KeyCtrlU, 0, 0)
+	waitForUI(t, app, "composer cleared after esc test", func() bool { return sh.composer.Value() == "" })
+	sim.InjectKeyBytes([]byte("/mod"))
+	waitForUI(t, app, "suggestion visible for /mod", func() bool {
+		return sh.slashBar.Node.Visible && len(sh.slashList) == 2
+	})
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	waitForUI(t, app, "down highlights /mode", func() bool {
+		return sh.slashList[sh.slashIdx].name == "/mode"
+	})
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "completed /mode for argument test", func() bool {
+		return sh.composer.Value() == "/mode " && !sh.slashBar.Node.Visible
+	})
 	// Adding an argument keeps suggestions hidden.
 	sim.InjectKeyBytes([]byte("bypass"))
 	waitForUI(t, app, "argument keeps suggestions hidden", func() bool {
