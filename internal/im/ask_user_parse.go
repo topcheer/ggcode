@@ -2,6 +2,7 @@ package im
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -71,7 +72,7 @@ func SplitNonEmptyLines(text string) []string {
 }
 
 func BuildAskUserAnswer(question toolpkg.AskUserQuestion, selected map[string]struct{}, freeform string) toolpkg.AskUserAnswer {
-	selectedIDs := sortedKeys(selected)
+	selectedIDs := orderedSelectedChoiceIDs(question.Choices, selected)
 	answer := toolpkg.AskUserAnswer{
 		ID:                question.ID,
 		Title:             question.Title,
@@ -303,7 +304,33 @@ func sortedKeys(m map[string]struct{}) []string {
 	for k := range m {
 		keys = append(keys, k)
 	}
+	sort.Strings(keys)
 	return keys
+}
+
+// orderedSelectedChoiceIDs returns selected choice IDs in the question's
+// choice order, so answer IDs and labels stay deterministic and aligned.
+// IDs not present in the question are appended in sorted order.
+func orderedSelectedChoiceIDs(choices []toolpkg.AskUserChoice, selected map[string]struct{}) []string {
+	if len(selected) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(selected))
+	seen := make(map[string]bool, len(selected))
+	for _, c := range choices {
+		if _, ok := selected[c.ID]; ok && !seen[c.ID] {
+			ids = append(ids, c.ID)
+			seen[c.ID] = true
+		}
+	}
+	var extra []string
+	for id := range selected {
+		if !seen[id] {
+			extra = append(extra, id)
+		}
+	}
+	sort.Strings(extra)
+	return append(ids, extra...)
 }
 
 func labelsForIDs(choices []toolpkg.AskUserChoice, selected map[string]struct{}) []string {

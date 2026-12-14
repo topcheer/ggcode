@@ -3,6 +3,7 @@ package tui2
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -129,6 +130,10 @@ func TestAskUserMultiTextKeyboardAndMouse(t *testing.T) {
 	sim.InjectKey(tcell.KeyRune, ' ', 0)
 	sim.InjectKey(tcell.KeyDown, 0, 0)
 	sim.InjectKey(tcell.KeyRune, ' ', 0)
+	waitForUI(t, app, "keyboard toggles first two choices", func() bool {
+		st := sh.askUser
+		return st != nil && st.selected[0][0] && st.selected[0][1]
+	})
 	// Mouse click toggles the third choice row.
 	text = waitText(t, app, sim, "Export")
 	y := rowContaining(text, "Export")
@@ -138,7 +143,30 @@ func TestAskUserMultiTextKeyboardAndMouse(t *testing.T) {
 	line := strings.Split(text, "\n")[y]
 	x := strings.Index(line, "Export")
 	clickCell(t, sim, x+2, y)
-	time.Sleep(40 * time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if uiEval(t, app, func() bool {
+			st := sh.askUser
+			return st != nil && len(st.selected[0]) == 3
+		}) {
+			break
+		}
+		if time.Now().After(deadline) {
+			bounds := uiEval(t, app, func() string {
+				st := sh.askUser
+				var b strings.Builder
+				if st != nil {
+					for i, r := range st.rows {
+						fmt.Fprintf(&b, "row%d=%+v ", i, r.Bounds)
+					}
+					b.WriteString(fmt.Sprintf("hit=%v", st.dialog.Root.HitTest(x+2, y)))
+				}
+				return b.String()
+			})
+			t.Fatalf("mouse click did not toggle Export (x=%d y=%d line=%q); %s\n%s", x+2, y, line, bounds, uiText(t, app, sim))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	// Enter advances to the text question.
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	text = waitText(t, app, sim, "Project name?")

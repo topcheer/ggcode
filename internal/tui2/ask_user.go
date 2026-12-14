@@ -30,17 +30,20 @@ type askUserState struct {
 	selected []map[int]bool
 	freeform []string
 
-	tabs       []*widgets.Button
-	progress   *widgets.Text
-	qtitle     *widgets.Text
-	prompt     *widgets.Text
-	choicesBox *core.Node
-	rows       []*core.Node
-	input      *widgets.Input
-	hint       *widgets.Text
-	back       *widgets.Button
-	primary    *widgets.Button
-	cancelBtn  *widgets.Button
+	tabs         []*widgets.Button
+	progress     *widgets.Text
+	qtitle       *widgets.Text
+	prompt       *widgets.Text
+	choicesBox   *core.Node
+	rows         []*core.Node
+	rowsQuestion int
+	rowsStart    int
+	rowsTotal    int
+	input        *widgets.Input
+	hint         *widgets.Text
+	back         *widgets.Button
+	primary      *widgets.Button
+	cancelBtn    *widgets.Button
 }
 
 // RequestAskUser asks the user a structured questionnaire and blocks until it
@@ -651,9 +654,11 @@ func (s *Shell) askUserRebuildChoices(st *askUserState) {
 		return
 	}
 	q := st.current()
-	st.choicesBox.ClearChildren()
-	st.rows = nil
 	if len(q.Choices) == 0 {
+		if len(st.rows) > 0 || len(st.choicesBox.ChildNodes) > 0 {
+			st.choicesBox.ClearChildren()
+			st.rows = nil
+		}
 		st.choicesBox.Visible = false
 		return
 	}
@@ -674,6 +679,19 @@ func (s *Shell) askUserRebuildChoices(st *askUserState) {
 		end = start + askMaxVisibleChoices
 	}
 	qidx := st.index
+	// Reuse row nodes while the window and question are unchanged so a
+	// toggle does not invalidate hit targets mid-click.
+	if st.rowsQuestion == qidx && st.rowsStart == start && st.rowsTotal == total && len(st.rows) == end-start {
+		for _, r := range st.rows {
+			r.MarkDirty()
+		}
+		return
+	}
+	st.choicesBox.ClearChildren()
+	st.rows = nil
+	st.rowsQuestion = qidx
+	st.rowsStart = start
+	st.rowsTotal = total
 	for ci := start; ci < end; ci++ {
 		ci := ci
 		row := core.NewNode(fmt.Sprintf("ask.choice.%d.%d", qidx, ci))
