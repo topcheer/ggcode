@@ -7,6 +7,16 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 )
 
+// ModelOption is one selectable vendor/endpoint/model combination for the
+// model picker.
+type ModelOption struct {
+	Vendor       string
+	Endpoint     string
+	Model        string
+	VendorName   string
+	EndpointName string
+}
+
 // SessionSummary is one entry in the session sidebar.
 type SessionSummary struct {
 	ID     string

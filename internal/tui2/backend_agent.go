@@ -72,7 +72,19 @@ func (b *AgentBackend) Info() SessionInfo {
 	}
 	b.mu.Lock()
 	usage := b.usage
+	ses := b.ses
 	b.mu.Unlock()
+	if ses != nil {
+		if strings.TrimSpace(info.Vendor) == "" {
+			info.Vendor = ses.Vendor
+		}
+		if strings.TrimSpace(info.Endpoint) == "" {
+			info.Endpoint = ses.Endpoint
+		}
+		if strings.TrimSpace(info.Model) == "" {
+			info.Model = ses.Model
+		}
+	}
 	info.InputTokens = usage.InputTokens
 	info.OutputTokens = usage.OutputTokens
 	return info

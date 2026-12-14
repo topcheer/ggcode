@@ -132,6 +132,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenHistory,
 		},
 		{
+			id: "model.open", title: "Switch model", desc: "Current: " + s.modelSummary() + " (Alt+M)",
+			run: s.OpenModelPicker,
+		},
+		{
 			id: "effort.cycle", title: "Cycle reasoning effort", desc: "Switch auto / low / medium / high (Ctrl+G)",
 			run: s.cycleReasoningEffort,
 		},

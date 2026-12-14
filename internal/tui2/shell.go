@@ -45,6 +45,8 @@ type Options struct {
 	OnNewSession    func()
 	OnSessionRename func(id, title string) error
 	OnSessionDelete func(id string) error
+	OnModelSwitch   func(vendor, endpoint, model string) error
+	ModelOptions    []ModelOption
 	OnTurnComplete  func()
 	Theme           *Theme
 }
@@ -134,6 +136,14 @@ type Shell struct {
 	renameDLG  *widgets.Dialog
 	renameIn   *widgets.Input
 	deleteSess *deleteSessionState
+
+	modelOpen    bool
+	modelDLG     *widgets.Dialog
+	modelIn      *widgets.Input
+	modelSel     *widgets.Select
+	modelHint    *widgets.Text
+	modelHits    []int
+	modelOptions []ModelOption
 }
 
 // New builds the shell tree and focuses the composer.
@@ -159,6 +169,7 @@ func New(opts Options) *Shell {
 		backend:      opts.Backend,
 		nav:          opentui.NewNavigator(opts.App),
 		sidebarShown: true,
+		modelOptions: append([]ModelOption(nil), opts.ModelOptions...),
 	}
 	s.initSessions()
 	if s.backend == nil && opts.OnSubmit == nil {
@@ -511,6 +522,8 @@ func (s *Shell) bindKeys() {
 	km.On("session.prev", func() { s.CycleSession(-1) })
 	km.Bind("alt+down", "session.next")
 	km.On("session.next", func() { s.CycleSession(1) })
+	km.Bind("alt+m", "model.open")
+	km.On("model.open", s.OpenModelPicker)
 	km.Bind("ctrl+shift+c", "selection.copy")
 	km.On("selection.copy", func() { s.app.CopySelection() })
 	km.Bind("pgup", "transcript.page_up")

@@ -1,0 +1,257 @@
+package tui2
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/opentui"
+	"github.com/topcheer/go-opentui/route"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+func (s *Shell) modelSummary() string {
+	info := s.info()
+	vendor := info.Vendor
+	if vendor == "" {
+		vendor = s.opts.Vendor
+	}
+	model := info.Model
+	if model == "" {
+		model = s.opts.Model
+	}
+	if model == "" && vendor == "" {
+		return "not configured"
+	}
+	if vendor != "" && model != "" {
+		return model + " \u00b7 " + vendor
+	}
+	if model != "" {
+		return model
+	}
+	return vendor
+}
+
+func modelOptionVendorName(o ModelOption) string {
+	if strings.TrimSpace(o.VendorName) != "" {
+		return o.VendorName
+	}
+	return o.Vendor
+}
+
+func modelOptionEndpointName(o ModelOption) string {
+	if strings.TrimSpace(o.EndpointName) != "" {
+		return o.EndpointName
+	}
+	return o.Endpoint
+}
+
+func modelOptionDetail(o ModelOption, current bool) string {
+	vendor := modelOptionVendorName(o)
+	endpoint := modelOptionEndpointName(o)
+	detail := vendor
+	if endpoint != "" {
+		if detail != "" {
+			detail += " / " + endpoint
+		} else {
+			detail = endpoint
+		}
+	}
+	if current {
+		if detail != "" {
+			detail += " \u00b7 current"
+		} else {
+			detail = "current"
+		}
+	}
+	return detail
+}
+
+func (s *Shell) isCurrentModel(o ModelOption) bool {
+	info := s.info()
+	model := strings.TrimSpace(info.Model)
+	if model == "" {
+		model = strings.TrimSpace(s.opts.Model)
+	}
+	if model != "" && !strings.EqualFold(strings.TrimSpace(o.Model), model) {
+		return false
+	}
+	if o.Vendor != "" {
+		vendor := strings.TrimSpace(info.Vendor)
+		if vendor == "" {
+			vendor = strings.TrimSpace(s.opts.Vendor)
+		}
+		if vendor != "" && !strings.EqualFold(o.Vendor, vendor) {
+			return false
+		}
+	}
+	if o.Endpoint != "" {
+		endpoint := strings.TrimSpace(info.Endpoint)
+		if endpoint != "" && !strings.EqualFold(o.Endpoint, endpoint) {
+			return false
+		}
+	}
+	return true
+}
+
+// OpenModelPicker opens the model switcher modal.
+func (s *Shell) OpenModelPicker() {
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return
+	}
+	if s.modelOpen || s.approval != nil || s.liveTopLayer() != nil {
+		return
+	}
+	if len(s.modelOptions) == 0 {
+		s.toast("No configured models are available", s.theme.Warning)
+		return
+	}
+	s.modelOpen = true
+	th := s.theme
+	cleanup := func() {
+		s.modelOpen = false
+		s.modelDLG = nil
+		s.modelIn = nil
+		s.modelSel = nil
+		s.modelHint = nil
+		s.modelHits = nil
+	}
+	dlg := widgets.NewDialog(widgets.DialogOptions{
+		ID:          "model-picker",
+		Title:       "Switch model",
+		Width:       68,
+		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
+		BorderStyle: core.Style{Fg: th.Accent},
+		OnClose:     cleanup,
+	})
+	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
+	}
+	filter := widgets.NewInput("model.filter", widgets.InputOptions{
+		Style:       core.Style{Bg: th.Panel, Fg: th.Text},
+		FocusStyle:  core.Style{Bg: th.Panel, Fg: th.Text},
+		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
+		Placeholder: "Filter models, vendors or endpoints\u2026",
+		OnChange:    s.filterModels,
+		OnSubmit:    func(string) { s.selectModelFromPicker() },
+		OnCancel:    func() { dlg.Close() },
+	})
+	sel := widgets.NewSelect("model.list", widgets.SelectOptions{
+		Style:         core.Style{Fg: th.Text},
+		SelectedStyle: core.Style{Bg: th.AccentSoft, Fg: th.Text, Bold: true},
+		HoverStyle:    core.Style{Bg: th.Hover},
+		Description:   core.Style{Fg: th.Muted},
+		Padding:       core.Symmetric(0, 1),
+		MaxVisible:    8,
+		OnSelect: func(item widgets.SelectItem, index int) {
+			s.selectModelFromPicker()
+		},
+	})
+	origFilterKey := filter.Node.KeyFunc
+	filter.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		switch ev.Key {
+		case core.KeyUp, core.KeyDown, core.KeyHome, core.KeyEnd:
+			if sel.Node.KeyFunc != nil && sel.Node.KeyFunc(sel.Node, ev) {
+				return true
+			}
+		}
+		if origFilterKey != nil {
+			return origFilterKey(n, ev)
+		}
+		return false
+	}
+	dlg.Body.Style.Gap = 1
+	dlg.Body.AddChild(filter.Node)
+	dlg.Body.AddChild(sel.Node)
+	hint := widgets.NewText("model.hint", widgets.TextOptions{
+		Style: core.Style{Fg: th.Muted},
+		Wrap:  textutil.NoWrap,
+	})
+	hint.Node.Style.Height = core.Px(1)
+	dlg.Footer.AddChild(hint.Node)
+
+	s.modelDLG = dlg
+	s.modelIn = filter
+	s.modelSel = sel
+	s.modelHint = hint
+	s.filterModels("")
+	r := route.Route{Kind: route.Dialog, ID: "model.picker"}
+	s.nav.Bind(r, opentui.ViewBinding{
+		Node: dlg.Root, Focus: filter.Node, Modal: true,
+		Close: dlg.Close, OnClose: cleanup,
+	})
+	if !s.nav.Push(r) {
+		cleanup()
+		dlg.Close()
+	}
+}
+
+func (s *Shell) filterModels(query string) {
+	if s.modelSel == nil {
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	s.modelHits = nil
+	items := make([]widgets.SelectItem, 0, len(s.modelOptions))
+	currentIdx := -1
+	for i, opt := range s.modelOptions {
+		hay := strings.ToLower(strings.Join([]string{opt.Model, opt.Vendor, opt.VendorName, opt.Endpoint, opt.EndpointName}, " "))
+		if q != "" && !strings.Contains(hay, q) {
+			continue
+		}
+		cur := s.isCurrentModel(opt)
+		if cur && currentIdx < 0 {
+			currentIdx = len(s.modelHits)
+		}
+		s.modelHits = append(s.modelHits, i)
+		items = append(items, widgets.SelectItem{
+			ID:          fmt.Sprintf("model-%d", i),
+			Label:       opt.Model,
+			Description: modelOptionDetail(opt, cur),
+		})
+	}
+	s.modelSel.SetItems(items)
+	if currentIdx >= 0 {
+		s.modelSel.SetSelected(currentIdx)
+	}
+	if s.modelHint != nil {
+		switch {
+		case len(items) == 0:
+			s.modelHint.SetText("No matching models \u00b7 esc close")
+		case len(items) == 1:
+			s.modelHint.SetText("1 model \u00b7 enter switch \u00b7 esc close")
+		default:
+			s.modelHint.SetText(fmt.Sprintf("%d models \u00b7 \u2191\u2193 navigate \u00b7 enter switch \u00b7 esc close", len(items)))
+		}
+	}
+}
+
+func (s *Shell) selectModelFromPicker() {
+	if s.modelSel == nil || s.modelDLG == nil || len(s.modelHits) == 0 {
+		return
+	}
+	idx := s.modelSel.SelectedIndex()
+	if idx < 0 || idx >= len(s.modelHits) {
+		return
+	}
+	opt := s.modelOptions[s.modelHits[idx]]
+	if s.isCurrentModel(opt) {
+		s.modelDLG.Close()
+		s.SetStatus("Already using " + opt.Model)
+		return
+	}
+	if s.opts.OnModelSwitch == nil {
+		s.toast("Model switching is unavailable in this session", s.theme.Warning)
+		return
+	}
+	if err := s.opts.OnModelSwitch(opt.Vendor, opt.Endpoint, opt.Model); err != nil {
+		s.toast("Switch failed: "+err.Error(), s.theme.Danger)
+		return
+	}
+	s.modelDLG.Close()
+	s.updateInfo()
+	s.SetStatus(fmt.Sprintf("Model: %s \u00b7 %s", opt.Model, modelOptionDetail(opt, false)))
+	s.toast("Switched model to "+opt.Model, s.theme.Success)
+}

@@ -70,6 +70,7 @@ func runOpenTUI(
 		Messages:        msgs,
 		Sessions:        loadSessionSummaries(store, workingDir, ses.ID, ses.Title),
 		ActiveSessionID: ses.ID,
+		ModelOptions:    openTUIModelOptions(cfg),
 		OnSessionSelect: func(id string) {
 			loaded, err := store.Load(id)
 			if err != nil || loaded == nil {
@@ -116,6 +117,37 @@ func runOpenTUI(
 			}
 			return nil
 		},
+		OnModelSwitch: func(vendor, endpoint, model string) error {
+			if cfg == nil {
+				return fmt.Errorf("config unavailable")
+			}
+			if err := cfg.SetActiveSelection(vendor, endpoint, model); err != nil {
+				return err
+			}
+			resolved, prov, err := agentruntime.ResolveCurrentSelection(cfg)
+			if err != nil {
+				return err
+			}
+			if ag != nil {
+				agentruntime.ApplyProviderToAgent(ag, prov, resolved)
+			}
+			if err := cfg.Save(); err != nil {
+				debug.Log("tui2", "save config after model switch: %v", err)
+			}
+			if cur := backend.Session(); cur != nil {
+				cur.Vendor = vendor
+				cur.Endpoint = endpoint
+				cur.Model = model
+				cur.UpdatedAt = time.Now()
+				if store != nil {
+					if err := store.AppendMetaToDisk(cur); err != nil {
+						debug.Log("tui2", "persist model switch: %v", err)
+					}
+				}
+				sh.SetSessions(loadSessionSummaries(store, workingDir, cur.ID, cur.Title), cur.ID)
+			}
+			return nil
+		},
 		OnSessionDelete: func(id string) error {
 			if store == nil {
 				return fmt.Errorf("session store unavailable")
@@ -158,6 +190,66 @@ func runOpenTUI(
 		backend.SyncSession()
 	}
 	return err
+}
+
+// openTUIModelOptions enumerates every configured vendor/endpoint model for
+// the tui2 model picker, preserving config order while deduplicating.
+func openTUIModelOptions(cfg *config.Config) []tui2.ModelOption {
+	if cfg == nil {
+		return nil
+	}
+	vendors := make([]string, 0, len(cfg.Vendors))
+	for vendor := range cfg.Vendors {
+		vendors = append(vendors, vendor)
+	}
+	sort.Strings(vendors)
+	out := make([]tui2.ModelOption, 0)
+	for _, vendor := range vendors {
+		vc := cfg.Vendors[vendor]
+		endpoints := make([]string, 0, len(vc.Endpoints))
+		for endpoint := range vc.Endpoints {
+			endpoints = append(endpoints, endpoint)
+		}
+		sort.Strings(endpoints)
+		for _, endpoint := range endpoints {
+			ep := vc.Endpoints[endpoint]
+			models := make([]string, 0, len(ep.Models)+3)
+			add := func(m string) {
+				m = strings.TrimSpace(m)
+				if m == "" {
+					return
+				}
+				for _, existing := range models {
+					if existing == m {
+						return
+					}
+				}
+				models = append(models, m)
+			}
+			for _, m := range ep.Models {
+				add(m)
+			}
+			add(ep.SelectedModel)
+			add(ep.DefaultModel)
+			if cfg.Vendor == vendor && cfg.Endpoint == endpoint {
+				add(cfg.Model)
+			}
+			vendorName := strings.TrimSpace(vc.DisplayName)
+			if vendorName == "" {
+				vendorName = vendor
+			}
+			for _, model := range models {
+				out = append(out, tui2.ModelOption{
+					Vendor:       vendor,
+					Endpoint:     endpoint,
+					Model:        model,
+					VendorName:   vendorName,
+					EndpointName: endpoint,
+				})
+			}
+		}
+	}
+	return out
 }
 
 // newOpenTUISession builds a fresh session seeded with the workspace/model and
