@@ -1638,7 +1638,9 @@ func (s *Shell) finishTurn(turn int, err error) {
 	if s.opts.OnTurnComplete != nil {
 		s.opts.OnTurnComplete()
 	}
-	s.app.Focus(s.composer.Node)
+	if s.liveTopLayer() == nil {
+		s.app.Focus(s.composer.Node)
+	}
 	s.startNextQueued()
 }
 
