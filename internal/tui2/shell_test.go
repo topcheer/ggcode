@@ -43,6 +43,7 @@ func screenText(sim tcell.SimulationScreen) string {
 type fakeBackend struct {
 	mu     sync.Mutex
 	info   SessionInfo
+	effort string
 	allow  []string
 	runFn  func(context.Context, string, TurnRequest) error
 	runErr error
@@ -80,6 +81,24 @@ func (f *fakeBackend) CyclePermissionMode() (string, error) {
 		f.info.Mode = "bypass"
 	}
 	return f.info.Mode, nil
+}
+
+func (f *fakeBackend) CycleReasoningEffort() (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	next := "low"
+	switch f.effort {
+	case "":
+		next = "low"
+	case "low":
+		next = "medium"
+	case "medium":
+		next = "high"
+	case "high":
+		next = ""
+	}
+	f.effort = next
+	return next, true
 }
 
 func (f *fakeBackend) allowedTools() []string {

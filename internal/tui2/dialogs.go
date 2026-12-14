@@ -132,6 +132,22 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenHistory,
 		},
 		{
+			id: "effort.cycle", title: "Cycle reasoning effort", desc: "Switch auto / low / medium / high (Ctrl+G)",
+			run: s.cycleReasoningEffort,
+		},
+		{
+			id: "transcript.toggle_last", title: "Toggle latest expandable row", desc: "Expand or collapse the newest tool/thinking row (Alt+E)",
+			run: func() { s.ToggleLastExpandable() },
+		},
+		{
+			id: "session.prev", title: "Previous session", desc: "Switch to the previous sidebar session (Alt+\u2191)",
+			run: func() { s.CycleSession(-1) },
+		},
+		{
+			id: "session.next", title: "Next session", desc: "Switch to the next sidebar session (Alt+\u2193)",
+			run: func() { s.CycleSession(1) },
+		},
+		{
 			id: "session.rename", title: "Rename current session", desc: "Change the title of \"" + s.activeSession().Title + "\"",
 			run: s.OpenRenameSession,
 		},

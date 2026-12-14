@@ -48,3 +48,9 @@ type Backend interface {
 type ModeController interface {
 	CyclePermissionMode() (string, error)
 }
+
+// ReasoningEffortController is implemented by backends that can cycle the
+// live model reasoning effort (Ctrl+G / palette command).
+type ReasoningEffortController interface {
+	CycleReasoningEffort() (string, bool)
+}

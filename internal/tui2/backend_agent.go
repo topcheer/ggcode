@@ -104,6 +104,28 @@ func (b *AgentBackend) CyclePermissionMode() (string, error) {
 	return next.String(), nil
 }
 
+var reasoningEffortCycle = []string{"", "low", "medium", "high"}
+
+// CycleReasoningEffort advances the live agent reasoning effort through
+// auto -> low -> medium -> high and reports the new effort.
+func (b *AgentBackend) CycleReasoningEffort() (string, bool) {
+	if b.ag == nil {
+		return "", false
+	}
+	cur := strings.ToLower(strings.TrimSpace(b.ag.ReasoningEffort()))
+	next := reasoningEffortCycle[1]
+	for i, effort := range reasoningEffortCycle {
+		if effort == cur {
+			next = reasoningEffortCycle[(i+1)%len(reasoningEffortCycle)]
+			break
+		}
+	}
+	if !b.ag.SetReasoningEffort(next) {
+		return cur, false
+	}
+	return next, true
+}
+
 func (b *AgentBackend) AllowToolAlways(toolName string) {
 	if strings.TrimSpace(toolName) == "" {
 		return

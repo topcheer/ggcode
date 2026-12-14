@@ -503,6 +503,14 @@ func (s *Shell) bindKeys() {
 	km.On("find.open", s.OpenFind)
 	km.Bind("ctrl+r", "history.open")
 	km.On("history.open", s.OpenHistory)
+	km.Bind("ctrl+g", "effort.cycle")
+	km.On("effort.cycle", s.cycleReasoningEffort)
+	km.Bind("alt+e", "transcript.toggle_last")
+	km.On("transcript.toggle_last", func() { s.ToggleLastExpandable() })
+	km.Bind("alt+up", "session.prev")
+	km.On("session.prev", func() { s.CycleSession(-1) })
+	km.Bind("alt+down", "session.next")
+	km.On("session.next", func() { s.CycleSession(1) })
 	km.Bind("ctrl+shift+c", "selection.copy")
 	km.On("selection.copy", func() { s.app.CopySelection() })
 	km.Bind("pgup", "transcript.page_up")
@@ -577,7 +585,7 @@ const (
 	composerBusyPlaceholder = "Follow-up\u2026  (enter queues \u00b7 esc cancels run)"
 )
 
-const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- **Ctrl+F** find \u00b7 **Ctrl+R** prompt history\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
+const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- **Ctrl+F** find \u00b7 **Ctrl+R** prompt history\n- **Alt+\u2191/\u2193** sessions \u00b7 **Alt+E** expand \u00b7 **Ctrl+G** effort\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
 
 func entryFromMessage(m Message) *Entry {
 	switch strings.ToLower(m.Role) {
@@ -836,6 +844,94 @@ func (s *Shell) cycleMode() {
 	}
 	s.toast("Permission mode: "+label, fg)
 	s.SetStatus("Permission mode: " + label)
+}
+
+// cycleReasoningEffort cycles auto/low/medium/high via the backend.
+func (s *Shell) cycleReasoningEffort() {
+	if s.backend == nil {
+		s.toast("No model is attached", s.theme.Warning)
+		return
+	}
+	rc, ok := s.backend.(ReasoningEffortController)
+	if !ok {
+		s.toast("Reasoning effort is not supported in this session", s.theme.Warning)
+		return
+	}
+	effort, ok := rc.CycleReasoningEffort()
+	if !ok {
+		s.toast("Reasoning effort is not supported by this model", s.theme.Warning)
+		return
+	}
+	label := strings.ToLower(strings.TrimSpace(effort))
+	if label == "" {
+		label = "auto (adaptive)"
+	}
+	s.toast("Reasoning effort: "+label, s.theme.Cyan)
+	s.SetStatus("Reasoning effort: " + label)
+}
+
+// CycleSession activates the next/previous sidebar session, wrapping around.
+func (s *Shell) CycleSession(delta int) bool {
+	if delta == 0 || len(s.sessions) == 0 {
+		return false
+	}
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return false
+	}
+	if s.liveTopLayer() != nil || s.approval != nil {
+		return false
+	}
+	if len(s.sessions) < 2 {
+		s.toast("No other sessions", s.theme.Muted)
+		return false
+	}
+	idx := 0
+	for i, sess := range s.sessions {
+		if sess.ID == s.activeSess {
+			idx = i
+			break
+		}
+	}
+	next := (idx + delta) % len(s.sessions)
+	if next < 0 {
+		next += len(s.sessions)
+	}
+	return s.SelectSession(s.sessions[next].ID)
+}
+
+// ToggleLastExpandable expands or collapses the newest tool/thinking row so
+// keyboard-only users get the same detail toggle as mouse clicks.
+func (s *Shell) ToggleLastExpandable() bool {
+	for i := len(s.entries) - 1; i >= 0; i-- {
+		e := s.entries[i]
+		if e.Kind != EntryTool && e.Kind != EntryReasoning {
+			continue
+		}
+		expanded := false
+		what := "thinking"
+		if e.Kind == EntryTool {
+			what = e.Tool.Name
+			if what == "" {
+				what = "tool"
+			}
+			e.Tool.Expanded = !e.Tool.Expanded
+			expanded = e.Tool.Expanded
+		} else {
+			e.Expanded = !e.Expanded
+			expanded = e.Expanded
+		}
+		s.list.Refresh(i)
+		s.list.ScrollToIndex(i)
+		action := "Collapsed"
+		if expanded {
+			action = "Expanded"
+		}
+		s.SetStatus(fmt.Sprintf("%s %s row", action, what))
+		return true
+	}
+	s.toast("No tool or thinking row to expand", s.theme.Muted)
+	return false
 }
 
 // ToggleSidebar shows or hides the session sidebar.
