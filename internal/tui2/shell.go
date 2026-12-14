@@ -81,12 +81,14 @@ type Shell struct {
 	modeText     *widgets.Text
 	meter        *widgets.Meter
 
-	entries      []*Entry
-	nextEntryID  int
-	sessions     []SessionSummary
-	activeSess   string
-	newSessSeq   int
-	sidebarShown bool
+	entries           []*Entry
+	nextEntryID       int
+	sessions          []SessionSummary
+	activeSess        string
+	newSessSeq        int
+	sidebarShown      bool
+	autoSidebarHidden bool
+	wasNarrow         bool
 
 	running         bool
 	cancel          context.CancelFunc
@@ -210,7 +212,48 @@ func New(opts Options) *Shell {
 	}
 	s.updateInfo()
 	s.app.Focus(s.composer.Node)
+	s.app.OnResize(s.handleResize)
+	if w, _ := s.app.Size(); w > 0 {
+		s.applySidebarAuto(w)
+	}
 	return s
+}
+
+const responsiveSidebarMinWidth = 64
+
+// handleResize applies responsive layout rules after a terminal resize.
+func (s *Shell) handleResize(w, h int) {
+	if w <= 0 {
+		return
+	}
+	s.applySidebarAuto(w)
+}
+
+// applySidebarAuto hides the sidebar when crossing into a narrow terminal and
+// restores it when widening again, unless the user explicitly toggled it.
+func (s *Shell) applySidebarAuto(w int) {
+	narrow := w < responsiveSidebarMinWidth
+	if narrow {
+		if !s.wasNarrow {
+			s.wasNarrow = true
+			if s.sidebarShown {
+				s.sidebarShown = false
+				s.autoSidebarHidden = true
+				s.sidebarWrap.Visible = false
+				s.sidebarWrap.MarkDirty()
+				s.app.RequestRender()
+			}
+		}
+		return
+	}
+	s.wasNarrow = false
+	if s.autoSidebarHidden {
+		s.autoSidebarHidden = false
+		s.sidebarShown = true
+		s.sidebarWrap.Visible = true
+		s.sidebarWrap.MarkDirty()
+		s.app.RequestRender()
+	}
 }
 
 func (s *Shell) initSessions() {
@@ -992,6 +1035,7 @@ func (s *Shell) ToggleSidebar() {
 	if s.liveTopLayer() != nil {
 		return
 	}
+	s.autoSidebarHidden = false
 	s.sidebarShown = !s.sidebarShown
 	s.sidebarWrap.Visible = s.sidebarShown
 	s.sidebarWrap.MarkDirty()
