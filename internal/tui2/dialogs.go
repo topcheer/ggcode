@@ -131,6 +131,14 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			id: "history.open", title: "Prompt history", desc: "Recall and edit an earlier prompt (Ctrl+R)",
 			run: s.OpenHistory,
 		},
+		{
+			id: "session.rename", title: "Rename current session", desc: "Change the title of \"" + s.activeSession().Title + "\"",
+			run: s.OpenRenameSession,
+		},
+		{
+			id: "session.delete", title: "Delete current session", desc: "Permanently remove \"" + s.activeSession().Title + "\"",
+			run: s.OpenDeleteSession,
+		},
 	}
 	for _, sess := range s.sessions {
 		if sess.ID == s.activeSess {

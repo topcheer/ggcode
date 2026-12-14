@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -36,11 +37,7 @@ func runOpenTUI(
 		}
 	}
 	if ses == nil {
-		ses = session.NewSession(cfg.Vendor, cfg.Endpoint, cfg.Model)
-		ses.Workspace = workingDir
-		if cfg.DefaultMode != "" {
-			ses.PermissionMode = cfg.DefaultMode
-		}
+		ses = newOpenTUISession(cfg, workingDir)
 		if store != nil {
 			if err := store.Save(ses); err != nil {
 				debug.Log("tui2", "save new session: %v", err)
@@ -86,18 +83,66 @@ func runOpenTUI(
 			sh.SetStatus("Switched to " + loaded.Title)
 		},
 		OnNewSession: func() {
-			ns := session.NewSession(cfg.Vendor, cfg.Endpoint, cfg.Model)
-			ns.Workspace = workingDir
-			if cfg.DefaultMode != "" {
-				ns.PermissionMode = cfg.DefaultMode
-			}
-			if err := store.Save(ns); err != nil {
-				debug.Log("tui2", "save new session: %v", err)
+			ns := newOpenTUISession(cfg, workingDir)
+			if store != nil {
+				if err := store.Save(ns); err != nil {
+					debug.Log("tui2", "save new session: %v", err)
+				}
 			}
 			activateTUISession(ag, backend, store, ns)
 			sh.SetMessages(nil)
 			sh.SetSessions(loadSessionSummaries(store, workingDir, ns.ID, ns.Title), ns.ID)
 			sh.SetStatus("Started new session")
+		},
+		OnSessionRename: func(id, title string) error {
+			if store == nil {
+				return fmt.Errorf("session store unavailable")
+			}
+			target, err := store.Load(id)
+			if err != nil {
+				return err
+			}
+			if target == nil {
+				return fmt.Errorf("session not found")
+			}
+			target.Title = title
+			target.UpdatedAt = time.Now()
+			if err := store.AppendMetaToDisk(target); err != nil {
+				return err
+			}
+			if cur := backend.Session(); cur != nil && cur.ID == id {
+				cur.Title = title
+				cur.UpdatedAt = target.UpdatedAt
+			}
+			return nil
+		},
+		OnSessionDelete: func(id string) error {
+			if store == nil {
+				return fmt.Errorf("session store unavailable")
+			}
+			cur := backend.Session()
+			deletingActive := cur != nil && cur.ID == id
+			if err := store.Delete(id); err != nil {
+				return err
+			}
+			if deletingActive {
+				ns := newOpenTUISession(cfg, workingDir)
+				if err := store.Save(ns); err != nil {
+					debug.Log("tui2", "save replacement session: %v", err)
+				}
+				activateTUISession(ag, backend, store, ns)
+				sh.SetMessages(nil)
+				sh.SetSessions(loadSessionSummaries(store, workingDir, ns.ID, ns.Title), ns.ID)
+				sh.SetStatus("Deleted session \u00b7 started new session")
+				return nil
+			}
+			if cur != nil {
+				sh.SetSessions(loadSessionSummaries(store, workingDir, cur.ID, cur.Title), cur.ID)
+			} else {
+				sh.SetSessions(loadSessionSummaries(store, workingDir, "", ""), "")
+			}
+			sh.SetStatus("Deleted session")
+			return nil
 		},
 		OnTurnComplete: func() {
 			cur := backend.Session()
@@ -113,6 +158,17 @@ func runOpenTUI(
 		backend.SyncSession()
 	}
 	return err
+}
+
+// newOpenTUISession builds a fresh session seeded with the workspace/model and
+// configured default permission mode.
+func newOpenTUISession(cfg *config.Config, workingDir string) *session.Session {
+	ns := session.NewSession(cfg.Vendor, cfg.Endpoint, cfg.Model)
+	ns.Workspace = workingDir
+	if cfg.DefaultMode != "" {
+		ns.PermissionMode = cfg.DefaultMode
+	}
+	return ns
 }
 
 // wireOpenTUIAskUser routes the ask_user tool (and MCP elicitation, which

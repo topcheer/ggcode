@@ -43,6 +43,8 @@ type Options struct {
 	OnSubmit        func(string)
 	OnSessionSelect func(string)
 	OnNewSession    func()
+	OnSessionRename func(id, title string) error
+	OnSessionDelete func(id string) error
 	OnTurnComplete  func()
 	Theme           *Theme
 }
@@ -127,6 +129,11 @@ type Shell struct {
 	historyHint *widgets.Text
 	historyHits []int
 	history     []string
+
+	renameOpen bool
+	renameDLG  *widgets.Dialog
+	renameIn   *widgets.Input
+	deleteSess *deleteSessionState
 }
 
 // New builds the shell tree and focuses the composer.
