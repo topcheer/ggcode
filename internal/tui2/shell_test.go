@@ -71,6 +71,17 @@ func (f *fakeBackend) AllowToolAlways(toolName string) {
 	f.allow = append(f.allow, toolName)
 }
 
+func (f *fakeBackend) CyclePermissionMode() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if strings.EqualFold(f.info.Mode, "bypass") {
+		f.info.Mode = "supervised"
+	} else {
+		f.info.Mode = "bypass"
+	}
+	return f.info.Mode, nil
+}
+
 func (f *fakeBackend) allowedTools() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -589,5 +600,33 @@ func TestShellKeyboardPageScroll(t *testing.T) {
 	sim.InjectKey(tcell.KeyPgDn, 0, 0)
 	waitForUI(t, app, "pgdn scrolls down", func() bool {
 		return sh.list.Offset() > up
+	})
+}
+
+func TestShellCyclePermissionModeShiftTabAndPalette(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "auto"}}
+	sh := New(Options{App: app, SessionName: "demo", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "AUTO")
+
+	sim.InjectKey(tcell.KeyBacktab, 0, 0)
+	waitForUI(t, app, "shift+tab switches to bypass", func() bool {
+		return backend.Info().Mode == "bypass" && sh.modeText.Value == "BYPASS"
+	})
+	waitText(t, app, sim, "Permission mode: BYPASS")
+	if strings.Contains(waitText(t, app, sim, "BYPASS"), "SUPERVISED") {
+		t.Fatalf("mode text still shows old mode:\n%s", uiText(t, app, sim))
+	}
+
+	// The palette exposes the same command and switches back.
+	sim.InjectKey(tcell.KeyCtrlP, 0, 0)
+	waitText(t, app, sim, "Commands")
+	sim.InjectKeyBytes([]byte("cycle permission"))
+	waitText(t, app, sim, "Cycle permission mode")
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "palette cycles back to supervised", func() bool {
+		return backend.Info().Mode == "supervised" && sh.modeText.Value == "SUPERVISED"
 	})
 }

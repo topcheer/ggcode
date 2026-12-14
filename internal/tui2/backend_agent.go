@@ -78,6 +78,32 @@ func (b *AgentBackend) Info() SessionInfo {
 	return info
 }
 
+// CyclePermissionMode switches the live policy between supervised and bypass
+// modes and records the new mode on the attached session.
+func (b *AgentBackend) CyclePermissionMode() (string, error) {
+	pol := b.policy
+	if pol == nil && b.ag != nil {
+		pol = b.ag.PermissionPolicy()
+	}
+	if pol == nil {
+		return "", fmt.Errorf("tui2: no permission policy")
+	}
+	next := pol.Mode().Next()
+	setter, ok := pol.(interface {
+		SetMode(permission.PermissionMode)
+	})
+	if !ok {
+		return pol.Mode().String(), fmt.Errorf("tui2: permission policy does not support mode switching")
+	}
+	setter.SetMode(next)
+	b.mu.Lock()
+	if b.ses != nil {
+		b.ses.PermissionMode = next.String()
+	}
+	b.mu.Unlock()
+	return next.String(), nil
+}
+
 func (b *AgentBackend) AllowToolAlways(toolName string) {
 	if strings.TrimSpace(toolName) == "" {
 		return

@@ -42,3 +42,9 @@ type Backend interface {
 	RunTurn(ctx context.Context, prompt string, req TurnRequest) error
 	AllowToolAlways(toolName string)
 }
+
+// ModeController is implemented by backends that can cycle the live
+// permission mode (Shift+Tab / palette command).
+type ModeController interface {
+	CyclePermissionMode() (string, error)
+}

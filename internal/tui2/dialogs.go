@@ -136,7 +136,15 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run:   func() { s.SelectSession(sess.ID) },
 		})
 	}
+	mode := strings.ToUpper(strings.TrimSpace(s.info().Mode))
+	if mode == "" {
+		mode = "DEFAULT"
+	}
 	cmds = append(cmds,
+		paletteCommand{
+			id: "mode.cycle", title: "Cycle permission mode", desc: "Current: " + mode + " \u00b7 switch supervised/bypass",
+			run: s.cycleMode,
+		},
 		paletteCommand{
 			id: "composer.focus", title: "Focus composer", desc: "Return keyboard focus to the message input",
 			run: func() { s.app.Focus(s.composer.Node) },

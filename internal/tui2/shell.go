@@ -468,6 +468,8 @@ func (s *Shell) bindKeys() {
 	km.On("app.quit", quit)
 	km.Bind("ctrl+c", "app.interrupt")
 	km.On("app.interrupt", interrupt)
+	km.Bind("shift+tab", "mode.cycle")
+	km.On("mode.cycle", s.cycleMode)
 	km.Bind("ctrl+shift+c", "selection.copy")
 	km.On("selection.copy", func() { s.app.CopySelection() })
 	km.Bind("pgup", "transcript.page_up")
@@ -530,7 +532,7 @@ const (
 	composerBusyPlaceholder = "Running\u2026  (esc or ctrl+c cancels)"
 )
 
-const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n**Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n**Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n\nDrag to select text \u00b7 **Ctrl+Shift+C** copy"
+const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
 
 func entryFromMessage(m Message) *Entry {
 	switch strings.ToLower(m.Role) {
@@ -698,6 +700,38 @@ func (s *Shell) stopSpinner() {
 		s.statusIcon.Style = core.Style{Fg: s.theme.Success, Bg: s.theme.Panel}
 		s.statusIcon.Node.MarkDirty()
 	}
+}
+
+// cycleMode switches the live permission mode (supervised <-> bypass).
+func (s *Shell) cycleMode() {
+	if s.backend == nil {
+		s.toast("No permission policy is attached", s.theme.Warning)
+		return
+	}
+	mc, ok := s.backend.(ModeController)
+	if !ok {
+		s.toast("Permission mode is not switchable in this session", s.theme.Warning)
+		return
+	}
+	mode, err := mc.CyclePermissionMode()
+	if err != nil {
+		s.toast(err.Error(), s.theme.Danger)
+		return
+	}
+	s.updateInfo()
+	label := strings.ToUpper(strings.TrimSpace(mode))
+	if label == "" {
+		label = "DEFAULT"
+	}
+	fg := s.theme.Success
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "bypass":
+		fg = s.theme.Warning
+	case "plan":
+		fg = s.theme.Cyan
+	}
+	s.toast("Permission mode: "+label, fg)
+	s.SetStatus("Permission mode: " + label)
 }
 
 // ToggleSidebar shows or hides the session sidebar.
