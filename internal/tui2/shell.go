@@ -352,6 +352,7 @@ func (s *Shell) buildHeader(root *core.Node) {
 	})
 	s.headerHint.Node.Style.Height = core.Px(1)
 	s.headerHint.Node.Style.FlexShrink = 0
+	s.headerHint.Node.Style.Margin = core.Insets{Left: 1}
 	header.AddChild(s.headerHint.Node)
 }
 
@@ -398,7 +399,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarWrap.AddChild(spacer)
 
 	s.sidebarHint = widgets.NewText("tui2.sidebar.hint", widgets.TextOptions{
-		Text:     "ctrl+n new \u00b7 ctrl+b hide",
+		Text:     "ctrl+n new \u00b7 ctrl+b",
 		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
 		Wrap:     textutil.NoWrap,
 		Truncate: true,
