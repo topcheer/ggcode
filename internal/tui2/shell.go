@@ -47,6 +47,11 @@ type Options struct {
 	Theme           *Theme
 }
 
+type queuedPrompt struct {
+	text  string
+	entry *Entry
+}
+
 // Shell is the opentui ggcode shell: header, session sidebar, transcript,
 // composer, status/usage bar, command palette, and approval dialogs.
 type Shell struct {
@@ -82,6 +87,7 @@ type Shell struct {
 	running         bool
 	cancel          context.CancelFunc
 	cancelRequested bool
+	queued          []queuedPrompt
 	nextTurn        int
 	activeTurn      atomic.Int64
 	spinnerStop     func()
@@ -529,7 +535,7 @@ func (s *Shell) markdownOpts(text string) widgets.MarkdownOptions {
 
 const (
 	composerIdlePlaceholder = "Message\u2026  (enter send \u00b7 ctrl+j newline)"
-	composerBusyPlaceholder = "Running\u2026  (esc or ctrl+c cancels)"
+	composerBusyPlaceholder = "Follow-up\u2026  (enter queues \u00b7 esc cancels run)"
 )
 
 const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
@@ -602,10 +608,14 @@ func (s *Shell) AppendMessage(m Message) {
 	s.appendEntry(entryFromMessage(m), true)
 }
 
-// SetStatus updates the bottom status line.
+// SetStatus updates the bottom status line, appending the queued follow-up
+// count while a run is in flight.
 func (s *Shell) SetStatus(text string) {
 	if s.statusText == nil {
 		return
+	}
+	if s.running && len(s.queued) > 0 && !strings.Contains(strings.ToLower(text), "queued") {
+		text = fmt.Sprintf("%s \u00b7 %d queued", text, len(s.queued))
 	}
 	s.statusText.SetText(text)
 }
@@ -621,8 +631,14 @@ func (s *Shell) Submit(text string) {
 		return
 	}
 	if s.running {
-		s.SetStatus("Run in progress \u00b7 esc to cancel")
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		// Queue follow-ups instead of rejecting them: the message shows up as
+		// a dimmed user row and starts automatically when the current turn ends.
+		s.composer.Clear()
+		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: text, Queued: true}, true)
+		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry})
+		s.updateHeaderHint()
+		s.SetStatus("Queued")
+		s.toast(fmt.Sprintf("Queued \u00b7 %d waiting", len(s.queued)), s.theme.Accent)
 		return
 	}
 	s.composer.Clear()
@@ -636,13 +652,61 @@ func (s *Shell) Submit(text string) {
 	s.startTurn(text)
 }
 
-// CancelRun cancels the in-flight turn, if any.
+// CancelRun cancels the in-flight turn and any follow-ups queued behind it.
 func (s *Shell) CancelRun() {
 	if s.running && s.cancel != nil {
 		s.cancelRequested = true
+		s.cancelQueued()
 		s.cancel()
 		s.SetStatus("Cancelling\u2026")
 	}
+}
+
+// cancelQueued marks queued follow-up rows as cancelled and clears the queue.
+func (s *Shell) cancelQueued() {
+	if len(s.queued) == 0 {
+		return
+	}
+	for _, q := range s.queued {
+		if q.entry == nil {
+			continue
+		}
+		q.entry.Queued = false
+		q.entry.Cancelled = true
+		s.refreshEntry(q.entry)
+	}
+	s.queued = nil
+	s.updateHeaderHint()
+}
+
+// updateHeaderHint refreshes the right-side header hint with the queue count.
+func (s *Shell) updateHeaderHint() {
+	if s.headerHint == nil {
+		return
+	}
+	text := "ctrl+p commands"
+	if n := len(s.queued); n > 0 {
+		text = fmt.Sprintf("ctrl+p commands \u00b7 %d queued", n)
+	}
+	s.headerHint.SetText(text)
+	s.headerHint.Node.MarkDirty()
+}
+
+// startNextQueued promotes and starts the oldest queued follow-up, if any.
+func (s *Shell) startNextQueued() bool {
+	if len(s.queued) == 0 || s.running {
+		s.updateHeaderHint()
+		return false
+	}
+	next := s.queued[0]
+	s.queued = s.queued[1:]
+	if next.entry != nil {
+		next.entry.Queued = false
+		s.refreshEntry(next.entry)
+	}
+	s.updateHeaderHint()
+	s.startTurn(next.text)
+	return true
 }
 
 func (s *Shell) cancelIfRunning() {
@@ -1303,6 +1367,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 		s.opts.OnTurnComplete()
 	}
 	s.app.Focus(s.composer.Node)
+	s.startNextQueued()
 }
 
 // Ensure Backend implementations can rely on this compile-time seam.

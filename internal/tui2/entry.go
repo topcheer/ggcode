@@ -36,12 +36,14 @@ type ToolState struct {
 // Entry is one transcript row. Assistant/reasoning text is mutated as stream
 // deltas arrive and rebuilt with VirtualList.Refresh.
 type Entry struct {
-	ID       string
-	Kind     EntryKind
-	Text     string
-	Tool     ToolState
-	Expanded bool
-	Done     bool
+	ID        string
+	Kind      EntryKind
+	Text      string
+	Tool      ToolState
+	Expanded  bool
+	Done      bool
+	Queued    bool
+	Cancelled bool
 }
 
 const maxToolText = 4000
@@ -108,6 +110,12 @@ func (s *Shell) contentWidth(width int) int {
 func (s *Shell) entryHeader(e *Entry) string {
 	switch e.Kind {
 	case EntryUser:
+		if e.Cancelled {
+			return "YOU \u00b7 cancelled"
+		}
+		if e.Queued {
+			return "YOU \u00b7 queued \u00b7 sends after this run"
+		}
 		return "YOU"
 	case EntryAssistant:
 		if e.Done {
@@ -199,6 +207,12 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 	th := s.theme
 	switch e.Kind {
 	case EntryUser:
+		if e.Cancelled {
+			return th.Muted
+		}
+		if e.Queued {
+			return th.Warning
+		}
 		return th.Accent
 	case EntryAssistant:
 		return th.Success

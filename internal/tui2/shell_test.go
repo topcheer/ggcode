@@ -630,3 +630,105 @@ func TestShellCyclePermissionModeShiftTabAndPalette(t *testing.T) {
 		return backend.Info().Mode == "supervised" && sh.modeText.Value == "SUPERVISED"
 	})
 }
+
+func TestShellQueuesFollowUpWhileRunning(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	release := make(chan struct{})
+	backend := &fakeBackend{}
+	var mu sync.Mutex
+	var prompts []string
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		mu.Lock()
+		prompts = append(prompts, prompt)
+		mu.Unlock()
+		if prompt == "first" {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
+	sh := New(Options{App: app, SessionName: "queue", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "first")
+	waitForUI(t, app, "first turn running", func() bool { return sh.running })
+
+	typeAndEnter(sim, "second")
+	waitForUI(t, app, "second prompt queued", func() bool { return len(sh.queued) == 1 })
+	text := waitText(t, app, sim, "YOU · queued")
+	if !strings.Contains(text, "second") || !strings.Contains(text, "1 queued") {
+		t.Fatalf("queued prompt not surfaced in UI:\n%s", text)
+	}
+	// The composer is cleared and ready for further follow-ups.
+	if got := uiEval(t, app, func() string { return sh.composer.Value() }); got != "" {
+		t.Fatalf("composer not cleared after queueing: %q", got)
+	}
+	typeAndEnter(sim, "third")
+	waitForUI(t, app, "third prompt queued", func() bool { return len(sh.queued) == 2 })
+	text = waitText(t, app, sim, "2 queued")
+	if !strings.Contains(text, "third") {
+		t.Fatalf("third queued prompt not surfaced:\n%s", text)
+	}
+
+	close(release)
+	waitForUI(t, app, "queued prompts auto-started in FIFO order", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(prompts) == 3 && prompts[1] == "second" && prompts[2] == "third" &&
+			!sh.running && len(sh.queued) == 0
+	})
+	text = uiText(t, app, sim)
+	if strings.Contains(text, "YOU · queued") {
+		t.Fatalf("queued label persisted after promotion:\n%s", text)
+	}
+	waitForUI(t, app, "queued entries promoted", func() bool {
+		return len(sh.entries) == 3 && !sh.entries[1].Queued && !sh.entries[1].Cancelled &&
+			!sh.entries[2].Queued && !sh.entries[2].Cancelled
+	})
+}
+
+func TestShellCancelRunDropsQueuedFollowUps(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{}
+	var mu sync.Mutex
+	var prompts []string
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		mu.Lock()
+		prompts = append(prompts, prompt)
+		mu.Unlock()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	sh := New(Options{App: app, SessionName: "queue", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "first")
+	waitForUI(t, app, "first turn running", func() bool { return sh.running })
+	typeAndEnter(sim, "second")
+	waitForUI(t, app, "second prompt queued", func() bool { return len(sh.queued) == 1 })
+	waitText(t, app, sim, "1 queued")
+
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "cancel finishes and queued entry is marked cancelled", func() bool {
+		return !sh.running && len(sh.queued) == 0 && len(sh.entries) >= 2 &&
+			sh.entries[1].Cancelled && !sh.entries[1].Queued
+	})
+	waitText(t, app, sim, "YOU · cancelled")
+	text := waitText(t, app, sim, "Cancelled")
+	if strings.Contains(text, "YOU · queued") {
+		t.Fatalf("cancelled queued label still visible:\n%s", text)
+	}
+	mu.Lock()
+	got := append([]string(nil), prompts...)
+	mu.Unlock()
+	if len(got) != 1 || got[0] != "first" {
+		t.Fatalf("queued prompt started after cancel: %v", got)
+	}
+}
