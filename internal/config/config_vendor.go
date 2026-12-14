@@ -125,6 +125,16 @@ func (c *Config) ResolveEndpointSelection(vendor, endpoint, model string) (*Reso
 			}
 		}
 	}
+	if authType == "oauth" && vendor == auth.ProviderDevEco && apiKey == "" {
+		// The channel has no API key: the token is minted from the DevEco Code CLI's
+		// login and renewed by the provider while the session runs. A static api_key,
+		// when one is set, is left alone.
+		token, err := auth.DefaultDevEcoTokenSource().Token(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		apiKey = token
+	}
 	if baseURL == "" {
 		return nil, fmt.Errorf("endpoint %q for vendor %q has no base_url configured", endpoint, vendor)
 	}

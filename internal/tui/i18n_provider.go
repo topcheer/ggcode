@@ -7,6 +7,8 @@ func init() {
 func enProviderModule() map[string]string {
 	return map[string]string{
 		"panel.provider.hint.anthropic_oauth":      "Anthropic OAuth: l login • x logout",
+		"panel.provider.auth.deveco_login":         "DevEco Code login (via deveco auth login)",
+		"panel.provider.auth.deveco_missing":       "not logged in: run deveco auth login (DevEco Code CLI)",
 		"panel.provider.login.claude_starting":     "Starting Anthropic login...",
 		"panel.provider.login.claude_instructions": "Opening browser for Anthropic login...",
 		"panel.provider.login.claude_manual":       "If browser didn't open, visit: %s",
@@ -19,6 +21,8 @@ func enProviderModule() map[string]string {
 func zhProviderModule() map[string]string {
 	return map[string]string{
 		"panel.provider.hint.anthropic_oauth":      "Anthropic OAuth：l 登录 • x 登出",
+		"panel.provider.auth.deveco_login":         "DevEco Code 登录（deveco auth login）",
+		"panel.provider.auth.deveco_missing":       "未登录：请先运行 deveco auth login（DevEco Code CLI）",
 		"panel.provider.login.claude_starting":     "正在启动 Anthropic 登录...",
 		"panel.provider.login.claude_instructions": "正在打开浏览器进行 Anthropic 登录...",
 		"panel.provider.login.claude_manual":       "如果浏览器未打开，请访问：%s",

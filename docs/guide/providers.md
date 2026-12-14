@@ -22,6 +22,7 @@ ggcode ships with presets for common providers. Each preset includes a default e
 | Kimi Coding | `kimi` | `https://api.moonshot.cn/v1` |
 | Volcengine Ark | `ark` | `https://ark.cn-beijing.volces.com/api/v3` |
 | GitHub Copilot | `github-copilot` | (uses GitHub OAuth) |
+| DevEco Code | `deveco` | (uses the DevEco Code CLI login) |
 | AI Gateway | `ai-gateway` | `https://aihubmix.com/v1` |
 
 > Note: Moonshot/Kimi endpoints validate tool JSON Schemas more strictly than
@@ -116,6 +117,38 @@ vendors:
 ```
 
 With `request_timeout` set, the deadline is a **fail-fast contract**: when it fires the call stops retrying and the fallback provider (if configured) takes over — a persistently slow relay must not block the session. Related keys are documented in `docs/releases/v1.3.243.md` (per-endpoint call policy).
+
+## DevEco Code (HUAWEI ID login)
+
+`deveco` is DevEco Code's built-in model channel. It issues no API key: the
+channel is opened by the login of the DevEco Code CLI (`deveco`).
+
+1. Install the DevEco Code CLI and log in once: `deveco auth login` (a HUAWEI ID browser login).
+2. Point ggcode at the vendor:
+
+```yaml
+vendor: deveco
+endpoint: cn
+model: DeepSeek-V4.1-Flash-1017   # or GLM-5.3
+```
+
+That is all. ggcode reads the CLI's login where the CLI keeps it
+(`~/.config/deveco`, or `DEVECO_CONFIG_DIR`), mints the channel's 30-minute
+access token itself and renews it while a session runs. Nothing is copied into
+ggcode's own credential store.
+
+| Model | Context | Max output | Notes |
+|-------|---------|------------|-------|
+| `DeepSeek-V4.1-Flash-1017` (default) | 1,048,576 | 131,072 | text, image and video input; `reasoning_effort` `low` / `high` / `max` |
+| `GLM-5.3` | 170,000 | 32,000 | text input; `reasoning_effort` `low` / `high` / `max` |
+
+Limits are DevEco's published model catalog at the time of writing. The channel
+has no `/models` route, so the model list is the one above. A static `api_key`
+set on the endpoint is sent as is.
+
+> The integration follows the CLI's private login storage and its token
+> endpoint; neither is a documented contract. If a CLI update changes them,
+> log in again with the current CLI and update ggcode.
 
 ## Custom Vendors
 

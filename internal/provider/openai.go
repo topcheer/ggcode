@@ -348,6 +348,10 @@ func NewOpenAIProviderWithConfig(config openai.ClientConfig, apiKey, model strin
 		headers:    extraHeaders,
 		rateLimits: newRateLimitTracker(),
 	}
+	if isDevEcoEndpoint(config.BaseURL) {
+		// The channel authenticates every request and refreshes its own token; see deveco.go.
+		transport.base = newDevEcoRoundTripper(baseTransport, apiKey)
+	}
 
 	newClient := &http.Client{
 		Transport: transport,
