@@ -26,6 +26,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/history", "Recall an earlier prompt"},
 	{"/info", "Show session model, mode and usage"},
 	{"/copy", "Copy the last assistant response"},
+	{"/edit", "Edit the last prompt in the composer"},
 	{"/retry", "Resend the last prompt"},
 	{"/export", "Copy the transcript as Markdown"},
 	{"/rename", "Rename the current session"},

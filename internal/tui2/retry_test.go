@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -57,5 +58,47 @@ func TestSlashRetryResendsLastPrompt(t *testing.T) {
 			}
 		}
 		return users == 2
+	})
+}
+
+func TestSlashEditLoadsLastPromptForEditing(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{}
+	var mu sync.Mutex
+	var prompts []string
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		mu.Lock()
+		prompts = append(prompts, prompt)
+		mu.Unlock()
+		return nil
+	}
+	sh := New(Options{App: app, SessionName: "edit", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/edit")
+	waitText(t, app, sim, "Nothing to edit yet.")
+
+	typeAndEnter(sim, "original prompt")
+	waitForUI(t, app, "first prompt done", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(prompts) == 1 && !sh.running
+	})
+	waitForUI(t, app, "composer focused before /edit", func() bool {
+		return app.Focused() == sh.composer.Node
+	})
+	typeAndEnter(sim, "/edit")
+	waitForUI(t, app, "/edit loads last prompt into composer", func() bool {
+		return sh.composer.Value() == "original prompt" && app.Focused() == sh.composer.Node
+	})
+	waitText(t, app, sim, "Editing last prompt")
+	sim.InjectKeyBytes([]byte(" revised"))
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "edited prompt sent", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(prompts) == 2 && prompts[1] == "original prompt revised" && !sh.running
 	})
 }

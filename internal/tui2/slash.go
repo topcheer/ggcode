@@ -39,6 +39,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.copyLastResponse()
 	case "/retry":
 		s.retryLastPrompt()
+	case "/edit":
+		s.editLastPrompt()
 	case "/export":
 		s.copyTranscriptMarkdown()
 	case "/sidebar":
@@ -153,4 +155,25 @@ func (s *Shell) retryLastPrompt() {
 		return
 	}
 	s.Submit(prompt)
+}
+
+// editLastPrompt loads the last user prompt into the composer for editing.
+func (s *Shell) editLastPrompt() {
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return
+	}
+	prompt := strings.TrimSpace(s.lastPrompt)
+	if prompt == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Nothing to edit yet."}, true)
+		s.SetStatus("Nothing to edit")
+		return
+	}
+	if s.composer != nil {
+		s.composer.SetValue(prompt)
+		s.composer.Node.MarkDirty()
+		s.onComposerChange(prompt)
+	}
+	s.app.Focus(s.composer.Node)
+	s.SetStatus("Editing last prompt \u00b7 enter to send")
 }

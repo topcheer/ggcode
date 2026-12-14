@@ -803,10 +803,14 @@ func (s *Shell) Submit(text string) {
 		return
 	}
 	s.hideSlashSuggestions()
-	if strings.HasPrefix(text, "/") && s.handleSlashCommand(text) {
+	if strings.HasPrefix(text, "/") {
+		// Clear before dispatch so commands like /edit or /history can put
+		// new text back into the composer without it being wiped afterwards.
 		s.composer.Clear()
 		s.recordHistory(text)
-		return
+		if s.handleSlashCommand(text) {
+			return
+		}
 	}
 	s.recordHistory(text)
 	if s.running {
