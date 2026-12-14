@@ -36,14 +36,15 @@ type ToolState struct {
 // Entry is one transcript row. Assistant/reasoning text is mutated as stream
 // deltas arrive and rebuilt with VirtualList.Refresh.
 type Entry struct {
-	ID        string
-	Kind      EntryKind
-	Text      string
-	Tool      ToolState
-	Expanded  bool
-	Done      bool
-	Queued    bool
-	Cancelled bool
+	ID          string
+	Kind        EntryKind
+	Text        string
+	Tool        ToolState
+	Expanded    bool
+	Done        bool
+	Queued      bool
+	Cancelled   bool
+	Highlighted bool
 }
 
 const maxToolText = 4000
@@ -235,6 +236,9 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 
 func (s *Shell) entryBackground(e *Entry, hovered bool) core.Color {
 	th := s.theme
+	if e.Highlighted {
+		return th.AccentSoft
+	}
 	if hovered && e.clickable() {
 		return th.Hover
 	}

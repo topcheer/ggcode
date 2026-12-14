@@ -112,6 +112,13 @@ type Shell struct {
 
 	askUserID atomic.Int64
 	askUser   *askUserState
+
+	findOpen bool
+	findDLG  *widgets.Dialog
+	findIn   *widgets.Input
+	findSel  *widgets.Select
+	findHint *widgets.Text
+	findHits []int
 }
 
 // New builds the shell tree and focuses the composer.
@@ -476,6 +483,8 @@ func (s *Shell) bindKeys() {
 	km.On("app.interrupt", interrupt)
 	km.Bind("shift+tab", "mode.cycle")
 	km.On("mode.cycle", s.cycleMode)
+	km.Bind("ctrl+f", "find.open")
+	km.On("find.open", s.OpenFind)
 	km.Bind("ctrl+shift+c", "selection.copy")
 	km.On("selection.copy", func() { s.app.CopySelection() })
 	km.Bind("pgup", "transcript.page_up")
@@ -493,6 +502,18 @@ func (s *Shell) scrollTranscriptPage(dir int) {
 		page = 10
 	}
 	s.list.ScrollBy(dir * page)
+}
+
+// liveTopLayer returns the top modal layer when its node is still attached.
+// Dialog.Close detaches immediately while layer reconciliation happens on the
+// next navigator push/render, so a stale layer must not block opening a new
+// modal from a palette command.
+func (s *Shell) liveTopLayer() *opentui.Layer {
+	top := s.app.TopLayer()
+	if top == nil || top.Node == nil || top.Node.ParentNode == nil {
+		return nil
+	}
+	return top
 }
 
 // App returns the underlying opentui application.

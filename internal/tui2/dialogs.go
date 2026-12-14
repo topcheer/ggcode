@@ -22,7 +22,7 @@ type paletteCommand struct {
 
 // OpenPalette opens the command palette modal unless another modal is active.
 func (s *Shell) OpenPalette() {
-	if s.paletteOpen || s.approval != nil || s.app.TopLayer() != nil {
+	if s.paletteOpen || s.approval != nil || s.liveTopLayer() != nil {
 		return
 	}
 	s.paletteCmds = s.paletteCommands()
@@ -122,6 +122,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 		{
 			id: "message.copy_last", title: "Copy last response", desc: "Copy the latest assistant reply to the clipboard",
 			run: s.copyLastResponse,
+		},
+		{
+			id: "find.open", title: "Find in transcript", desc: "Search messages, thinking and tool output",
+			run: s.OpenFind,
 		},
 	}
 	for _, sess := range s.sessions {
