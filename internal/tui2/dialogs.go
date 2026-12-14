@@ -132,6 +132,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.copyLastResponse,
 		},
 		{
+			id: "transcript.export", title: "Copy transcript as Markdown", desc: "Export the visible transcript to the clipboard (/export)",
+			run: s.copyTranscriptMarkdown,
+		},
+		{
 			id: "find.open", title: "Find in transcript", desc: "Search messages, thinking and tool output",
 			run: s.OpenFind,
 		},

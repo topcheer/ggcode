@@ -37,6 +37,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenHistory()
 	case "/copy":
 		s.copyLastResponse()
+	case "/export":
+		s.copyTranscriptMarkdown()
 	case "/sidebar":
 		s.ToggleSidebar()
 	case "/expand":
