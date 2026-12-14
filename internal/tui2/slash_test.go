@@ -33,6 +33,21 @@ func TestSlashHelpUnknownAndDialogCommands(t *testing.T) {
 	if got := uiEval(t, app, func() string { return sh.composer.Value() }); got != "" {
 		t.Fatalf("composer not cleared after /help: %q", got)
 	}
+	waitForUI(t, app, "help body has scrollable overflow", func() bool {
+		return sh.helpDLG != nil && sh.helpDLG.Scroll != nil && sh.helpDLG.Scroll.MaxOffset() > 0
+	})
+	sim.InjectKey(tcell.KeyPgDn, 0, 0)
+	waitForUI(t, app, "pgdn scrolls help", func() bool {
+		return sh.helpDLG != nil && sh.helpDLG.Scroll.Offset() > 0
+	})
+	sim.InjectKey(tcell.KeyRune, 'G', 0)
+	waitForUI(t, app, "G jumps to bottom of help", func() bool {
+		return sh.helpDLG != nil && sh.helpDLG.Scroll.Offset() == sh.helpDLG.Scroll.MaxOffset()
+	})
+	sim.InjectKey(tcell.KeyHome, 0, 0)
+	waitForUI(t, app, "Home returns to top of help", func() bool {
+		return sh.helpDLG != nil && sh.helpDLG.Scroll.Offset() == 0
+	})
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "help dialog closed", func() bool { return !sh.helpOpen })
 	waitForUI(t, app, "composer focus after help", func() bool { return app.Focused() == sh.composer.Node })

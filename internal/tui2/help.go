@@ -75,8 +75,9 @@ func (s *Shell) OpenHelp() {
 	md := widgets.NewMarkdown("help.body", s.markdownOpts(helpText))
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
+	bindDialogScrollKeys(dlg)
 	hint := widgets.NewText("help.hint", widgets.TextOptions{
-		Text:  "esc close",
+		Text:  "\u2191\u2193 pgup/pgdn scroll \u00b7 esc close",
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})

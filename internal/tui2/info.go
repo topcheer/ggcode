@@ -125,8 +125,9 @@ func (s *Shell) OpenSessionInfo() {
 	md := widgets.NewMarkdown("session.info.body", s.markdownOpts(s.sessionInfoText()))
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
+	bindDialogScrollKeys(dlg)
 	hint := widgets.NewText("session.info.hint", widgets.TextOptions{
-		Text:  "esc close",
+		Text:  "\u2191\u2193 pgup/pgdn scroll \u00b7 esc close",
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
