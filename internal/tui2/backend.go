@@ -64,3 +64,15 @@ type ModeController interface {
 type ReasoningEffortController interface {
 	CycleReasoningEffort() (string, bool)
 }
+
+// PermissionModeSetter is implemented by backends that accept an explicit
+// permission mode (for example /mode bypass).
+type PermissionModeSetter interface {
+	SetPermissionMode(mode string) (string, error)
+}
+
+// ReasoningEffortSetter is implemented by backends that accept an explicit
+// reasoning effort (for example /effort high).
+type ReasoningEffortSetter interface {
+	SetReasoningEffort(effort string) (string, bool)
+}

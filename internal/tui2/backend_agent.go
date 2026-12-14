@@ -116,6 +116,63 @@ func (b *AgentBackend) CyclePermissionMode() (string, error) {
 	return next.String(), nil
 }
 
+// SetPermissionMode applies an explicit supervised/bypass mode.
+func (b *AgentBackend) SetPermissionMode(raw string) (string, error) {
+	want := strings.ToLower(strings.TrimSpace(raw))
+	switch want {
+	case "auto":
+		want = "supervised"
+	case "autopilot":
+		want = "bypass"
+	case "plan":
+		return "", fmt.Errorf("plan mode cannot be entered directly; it is managed by the enter_plan_mode/exit_plan_mode tools")
+	case "supervised", "bypass":
+	default:
+		return "", fmt.Errorf("invalid mode %q (valid: supervised | bypass)", raw)
+	}
+	pol := b.policy
+	if pol == nil && b.ag != nil {
+		pol = b.ag.PermissionPolicy()
+	}
+	if pol == nil {
+		return "", fmt.Errorf("tui2: no permission policy")
+	}
+	setter, ok := pol.(interface {
+		SetMode(permission.PermissionMode)
+	})
+	if !ok {
+		return "", fmt.Errorf("tui2: permission policy does not support mode switching")
+	}
+	next := permission.ParsePermissionMode(want)
+	setter.SetMode(next)
+	b.mu.Lock()
+	if b.ses != nil {
+		b.ses.PermissionMode = next.String()
+	}
+	b.mu.Unlock()
+	return next.String(), nil
+}
+
+// SetReasoningEffort applies an explicit effort (auto/empty, minimal, low,
+// medium, high) and reports whether the agent accepted it.
+func (b *AgentBackend) SetReasoningEffort(raw string) (string, bool) {
+	if b.ag == nil {
+		return "", false
+	}
+	want := strings.ToLower(strings.TrimSpace(raw))
+	switch want {
+	case "auto", "adaptive", "default":
+		want = ""
+	case "", "minimal", "low", "medium", "high":
+	default:
+		return "", false
+	}
+	if !b.ag.SetReasoningEffort(want) {
+		return "", false
+	}
+	return want, true
+}
+
 var reasoningEffortCycle = []string{"", "low", "medium", "high"}
 
 // CycleReasoningEffort advances the live agent reasoning effort through

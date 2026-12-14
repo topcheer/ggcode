@@ -116,6 +116,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.ClearTranscript,
 		},
 		{
+			id: "help.open", title: "Help & shortcuts", desc: "Show keyboard shortcuts and slash commands (/help)",
+			run: s.OpenHelp,
+		},
+		{
 			id: "sidebar.toggle", title: "Toggle sidebar", desc: "Show or hide the session list",
 			run: s.ToggleSidebar,
 		},

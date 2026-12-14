@@ -1,0 +1,135 @@
+package tui2
+
+import (
+	"fmt"
+	"strings"
+)
+
+// handleSlashCommand executes local slash commands typed in the composer.
+// It returns true when text was a slash command (known or unknown) so it is
+// never forwarded to the model as a prompt.
+func (s *Shell) handleSlashCommand(text string) bool {
+	fields := strings.Fields(text)
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
+		return false
+	}
+	cmd := strings.ToLower(fields[0])
+	arg := strings.TrimSpace(text[len(fields[0]):])
+	switch cmd {
+	case "/help", "/?", "/commands":
+		s.OpenHelp()
+	case "/clear", "/reset":
+		s.ClearTranscript()
+	case "/new":
+		s.NewSession()
+	case "/quit", "/exit":
+		if s.running {
+			s.CancelRun()
+		}
+		s.app.Quit()
+	case "/model", "/models":
+		s.OpenModelPicker()
+	case "/find":
+		s.OpenFind()
+	case "/history":
+		s.OpenHistory()
+	case "/copy":
+		s.copyLastResponse()
+	case "/sidebar":
+		s.ToggleSidebar()
+	case "/expand":
+		s.ToggleLastExpandable()
+	case "/delete":
+		s.OpenDeleteSession()
+	case "/rename", "/title":
+		s.handleRenameSlash(cmd, arg)
+	case "/mode":
+		s.handleModeSlash(arg)
+	case "/effort":
+		s.handleEffortSlash(arg)
+	default:
+		s.appendEntry(&Entry{
+			Kind: EntrySystem,
+			Text: fmt.Sprintf("Unknown command %s. Type /help or press Ctrl+P for commands.", fields[0]),
+		}, true)
+		s.SetStatus("Unknown command")
+	}
+	return true
+}
+
+func (s *Shell) handleRenameSlash(cmd, arg string) {
+	if cmd == "/title" && arg == "" {
+		title := strings.TrimSpace(s.activeSession().Title)
+		if title == "" {
+			title = "(untitled)"
+		}
+		s.appendEntry(&Entry{
+			Kind: EntrySystem,
+			Text: fmt.Sprintf("Current session title: %s\nUsage: /title <new title>", title),
+		}, true)
+		s.SetStatus("Session title: " + title)
+		return
+	}
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return
+	}
+	if arg == "" {
+		s.OpenRenameSession()
+		return
+	}
+	s.applySessionRename(s.activeSession().ID, arg)
+}
+
+func (s *Shell) handleModeSlash(arg string) {
+	if arg == "" {
+		mode := strings.ToUpper(strings.TrimSpace(s.info().Mode))
+		if mode == "" {
+			mode = "DEFAULT"
+		}
+		s.appendEntry(&Entry{
+			Kind: EntrySystem,
+			Text: fmt.Sprintf("Permission mode: %s\nUsage: /mode supervised | bypass (Shift+Tab cycles)", mode),
+		}, true)
+		s.SetStatus("Permission mode: " + mode)
+		return
+	}
+	setter, ok := s.backend.(PermissionModeSetter)
+	if !ok {
+		s.toast("Permission mode is not switchable in this session", s.theme.Warning)
+		return
+	}
+	mode, err := setter.SetPermissionMode(arg)
+	if err != nil {
+		s.toast(err.Error(), s.theme.Danger)
+		s.SetStatus("Mode: " + err.Error())
+		return
+	}
+	s.updateInfo()
+	label := strings.ToUpper(strings.TrimSpace(mode))
+	s.toast("Permission mode: "+label, s.theme.Success)
+	s.SetStatus("Permission mode: " + label)
+}
+
+func (s *Shell) handleEffortSlash(arg string) {
+	if arg == "" {
+		s.cycleReasoningEffort()
+		return
+	}
+	setter, ok := s.backend.(ReasoningEffortSetter)
+	if !ok {
+		s.toast("Reasoning effort is not supported in this session", s.theme.Warning)
+		return
+	}
+	effort, ok := setter.SetReasoningEffort(arg)
+	if !ok {
+		s.toast(fmt.Sprintf("Invalid or unsupported reasoning effort %q (use auto, minimal, low, medium, high)", arg), s.theme.Danger)
+		return
+	}
+	label := strings.ToLower(strings.TrimSpace(effort))
+	if label == "" {
+		label = "auto (adaptive)"
+	}
+	s.toast("Reasoning effort: "+label, s.theme.Cyan)
+	s.SetStatus("Reasoning effort: " + label)
+}

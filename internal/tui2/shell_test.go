@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -99,6 +100,38 @@ func (f *fakeBackend) CycleReasoningEffort() (string, bool) {
 	}
 	f.effort = next
 	return next, true
+}
+
+func (f *fakeBackend) SetPermissionMode(mode string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	want := strings.ToLower(strings.TrimSpace(mode))
+	switch want {
+	case "auto":
+		want = "supervised"
+	case "autopilot":
+		want = "bypass"
+	case "supervised", "bypass":
+	default:
+		return "", fmt.Errorf("invalid mode %q (valid: supervised | bypass)", mode)
+	}
+	f.info.Mode = want
+	return want, nil
+}
+
+func (f *fakeBackend) SetReasoningEffort(effort string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	want := strings.ToLower(strings.TrimSpace(effort))
+	switch want {
+	case "auto", "adaptive", "default":
+		want = ""
+	case "", "minimal", "low", "medium", "high":
+	default:
+		return "", false
+	}
+	f.effort = want
+	return want, true
 }
 
 func (f *fakeBackend) allowedTools() []string {
@@ -242,7 +275,7 @@ func TestShellRendersLayoutWelcomeAndMeter(t *testing.T) {
 	text := screenText(sim)
 	for _, want := range []string{
 		"ggcode", "SESSIONS", "demo", "other", "demo-model",
-		"Ask a question", "Ctrl+P", "Message\u2026", "Ready",
+		"Ask a question", "Ctrl+P", "Message or /command\u2026", "Ready",
 		"SUPERVISED", "ctx", "23%", "30k/128k",
 	} {
 		if !strings.Contains(text, want) {

@@ -1,0 +1,96 @@
+package tui2
+
+import (
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/opentui"
+	"github.com/topcheer/go-opentui/route"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+const helpText = `# Keyboard shortcuts
+
+- **Ctrl+P** command palette · **Ctrl+B** sidebar
+- **Enter** send · **Ctrl+J** newline · **Esc** cancel run
+- **Ctrl+R** prompt history · **Ctrl+F** find in transcript
+- **PgUp/PgDn** scroll transcript · **Alt+E** expand newest tool/thinking row
+- **Shift+Tab** cycle permission mode
+- **Alt+M** switch model · **Ctrl+G** cycle reasoning effort
+- **Alt+↑/↓** previous/next session
+- **Ctrl+N** new session · **Ctrl+L** clear transcript
+- **Ctrl+Shift+C** copy selection · **Ctrl+Q** quit
+- Approvals: **y** allow · **a** always allow · **n/Esc** deny
+- Questionnaires: **↑↓** move · **Space** toggle · **Enter** next/submit · **Esc** cancel
+
+# Slash commands
+
+- **/help** — this help
+- **/clear** — clear the transcript
+- **/new** — start a new session
+- **/find** — search the transcript
+- **/history** — recall an earlier prompt
+- **/model** — switch model
+- **/mode [supervised|bypass]** — show or set permission mode
+- **/effort [auto|low|medium|high]** — cycle or set reasoning effort
+- **/rename [title]** — rename the current session
+- **/title [title]** — show or set the session title
+- **/delete** — delete the current session
+- **/copy** — copy the last assistant response
+- **/expand** — expand/collapse the newest tool or thinking row
+- **/sidebar** — toggle the session sidebar
+- **/quit** — exit ggcode
+
+# Dialog navigation
+
+- **Tab / Shift+Tab** move focus between inputs, lists and buttons
+- **Enter / Space** activate a focused button
+- **Esc** close the dialog or cancel
+`
+
+// OpenHelp opens the keyboard shortcut and slash-command reference.
+func (s *Shell) OpenHelp() {
+	if s.helpOpen || s.approval != nil || s.liveTopLayer() != nil {
+		return
+	}
+	s.helpOpen = true
+	th := s.theme
+	cleanup := func() {
+		s.helpOpen = false
+		s.helpDLG = nil
+		s.helpMD = nil
+	}
+	dlg := widgets.NewDialog(widgets.DialogOptions{
+		ID:          "help",
+		Title:       "Help & shortcuts",
+		Width:       74,
+		ScrollBody:  true,
+		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
+		BorderStyle: core.Style{Fg: th.Accent},
+		OnClose:     cleanup,
+	})
+	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
+	}
+	md := widgets.NewMarkdown("help.body", s.markdownOpts(helpText))
+	md.Node.Style.Width = core.Percent(100)
+	dlg.Body.AddChild(md.Node)
+	hint := widgets.NewText("help.hint", widgets.TextOptions{
+		Text:  "esc close",
+		Style: core.Style{Fg: th.Muted},
+		Wrap:  textutil.NoWrap,
+	})
+	hint.Node.Style.Height = core.Px(1)
+	dlg.Footer.AddChild(hint.Node)
+
+	s.helpDLG = dlg
+	s.helpMD = md
+	r := route.Route{Kind: route.Dialog, ID: "help"}
+	s.nav.Bind(r, opentui.ViewBinding{
+		Node: dlg.Root, Focus: dlg.Root, Modal: true,
+		Close: dlg.Close, OnClose: cleanup,
+	})
+	if !s.nav.Push(r) {
+		cleanup()
+		dlg.Close()
+	}
+}

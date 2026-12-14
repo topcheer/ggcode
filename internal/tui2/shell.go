@@ -144,6 +144,10 @@ type Shell struct {
 	modelHint    *widgets.Text
 	modelHits    []int
 	modelOptions []ModelOption
+
+	helpOpen bool
+	helpDLG  *widgets.Dialog
+	helpMD   *widgets.Markdown
 }
 
 // New builds the shell tree and focuses the composer.
@@ -602,7 +606,7 @@ func (s *Shell) markdownOpts(text string) widgets.MarkdownOptions {
 }
 
 const (
-	composerIdlePlaceholder = "Message\u2026  (enter send \u00b7 ctrl+j newline \u00b7 ctrl+r history)"
+	composerIdlePlaceholder = "Message or /command\u2026  (enter send \u00b7 ctrl+j newline \u00b7 ctrl+p palette)"
 	composerBusyPlaceholder = "Follow-up\u2026  (enter queues \u00b7 esc cancels run)"
 )
 
@@ -696,6 +700,11 @@ func (s *Shell) Running() bool { return s.running }
 func (s *Shell) Submit(text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
+		return
+	}
+	if strings.HasPrefix(text, "/") && s.handleSlashCommand(text) {
+		s.composer.Clear()
+		s.recordHistory(text)
 		return
 	}
 	s.recordHistory(text)

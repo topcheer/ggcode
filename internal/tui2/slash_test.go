@@ -1,0 +1,169 @@
+package tui2
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+func TestSlashHelpUnknownAndDialogCommands(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error { return nil }
+	sh := New(Options{
+		App: app, SessionName: "slash", Backend: backend,
+		Messages:     []Message{{Role: "user", Text: "hello"}},
+		ModelOptions: []ModelOption{{Vendor: "v", Endpoint: "e", Model: "m"}},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "hello")
+
+	// /help opens the shortcut reference without calling the model.
+	typeAndEnter(sim, "/help")
+	waitForUI(t, app, "help dialog open", func() bool { return sh.helpOpen })
+	text := waitText(t, app, sim, "Keyboard shortcuts")
+	if !strings.Contains(text, "Slash commands") {
+		t.Fatalf("help dialog missing slash commands section:\n%s", text)
+	}
+	if got := uiEval(t, app, func() string { return sh.composer.Value() }); got != "" {
+		t.Fatalf("composer not cleared after /help: %q", got)
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "help dialog closed", func() bool { return !sh.helpOpen })
+	waitForUI(t, app, "composer focus after help", func() bool { return app.Focused() == sh.composer.Node })
+
+	// Dialog-opening slash commands route to their modals.
+	typeAndEnter(sim, "/find")
+	waitForUI(t, app, "/find opens find", func() bool { return sh.findOpen })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "find closed", func() bool { return !sh.findOpen })
+	typeAndEnter(sim, "/history")
+	waitForUI(t, app, "/history opens history", func() bool { return sh.historyOpen })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "history closed", func() bool { return !sh.historyOpen })
+	waitForUI(t, app, "composer focus before /model", func() bool { return app.Focused() == sh.composer.Node })
+	typeAndEnter(sim, "/model")
+	waitForUI(t, app, "/model opens model picker", func() bool { return sh.modelOpen })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "model picker closed", func() bool { return !sh.modelOpen })
+
+	// Unknown commands become a system row and never reach the model.
+	typeAndEnter(sim, "/nope")
+	waitText(t, app, sim, "Unknown command /nope")
+	waitForUI(t, app, "unknown command system entry", func() bool {
+		last := sh.entries[len(sh.entries)-1]
+		return last.Kind == EntrySystem && strings.Contains(last.Text, "Unknown command /nope")
+	})
+}
+
+func TestSlashModeEffortRenameTitleSidebarClear(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised"}}
+	var mu sync.Mutex
+	var renamed string
+	sh := New(Options{
+		App: app, SessionName: "Original", Backend: backend,
+		Messages: []Message{{Role: "user", Text: "hello"}},
+		OnSessionRename: func(id, title string) error {
+			mu.Lock()
+			renamed = id + "=" + title
+			mu.Unlock()
+			return nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Original")
+	waitText(t, app, sim, "SUPERVISED")
+
+	typeAndEnter(sim, "/mode bypass")
+	waitForUI(t, app, "/mode sets bypass", func() bool {
+		return backend.info.Mode == "bypass" && sh.modeText.Value == "BYPASS"
+	})
+	waitText(t, app, sim, "Permission mode: BYPASS")
+
+	typeAndEnter(sim, "/mode")
+	waitForUI(t, app, "/mode no args adds system usage row", func() bool {
+		last := sh.entries[len(sh.entries)-1]
+		return last.Kind == EntrySystem && strings.Contains(last.Text, "Permission mode: BYPASS") &&
+			strings.Contains(last.Text, "Usage: /mode")
+	})
+
+	typeAndEnter(sim, "/mode bogus")
+	waitText(t, app, sim, "invalid mode")
+	if got := uiEval(t, app, func() string { return backend.info.Mode }); got != "bypass" {
+		t.Fatalf("invalid mode changed mode to %q", got)
+	}
+
+	typeAndEnter(sim, "/effort high")
+	waitForUI(t, app, "/effort high applied", func() bool { return backend.effort == "high" })
+	waitText(t, app, sim, "Reasoning effort: high")
+
+	typeAndEnter(sim, "/effort")
+	waitForUI(t, app, "/effort cycles high to auto", func() bool { return backend.effort == "" })
+	waitText(t, app, sim, "Reasoning effort: auto (adaptive)")
+
+	typeAndEnter(sim, "/effort bogus")
+	waitText(t, app, sim, "Invalid or unsupported reasoning effort")
+	if got := uiEval(t, app, func() string { return backend.effort }); got != "" {
+		t.Fatalf("invalid effort changed effort to %q", got)
+	}
+
+	typeAndEnter(sim, "/rename My Slash Title")
+	waitNoText(t, app, sim, "Rename session")
+	waitForUI(t, app, "/rename applies title and callback", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return renamed == sh.activeSess+"=My Slash Title" && strings.Contains(sh.headerTitle.Value, "My Slash Title")
+	})
+	waitText(t, app, sim, "Renamed session to My Slash Title")
+
+	typeAndEnter(sim, "/title")
+	waitText(t, app, sim, "Current session title: My Slash Title")
+	waitForUI(t, app, "/title adds system row", func() bool {
+		last := sh.entries[len(sh.entries)-1]
+		return last.Kind == EntrySystem && strings.Contains(last.Text, "Current session title: My Slash Title")
+	})
+
+	if !uiEval(t, app, func() bool { return sh.sidebarShown }) {
+		t.Fatal("sidebar should start visible")
+	}
+	typeAndEnter(sim, "/sidebar")
+	waitForUI(t, app, "/sidebar hides sidebar", func() bool { return !sh.sidebarShown })
+	typeAndEnter(sim, "/sidebar")
+	waitForUI(t, app, "/sidebar shows sidebar again", func() bool { return sh.sidebarShown })
+
+	typeAndEnter(sim, "/clear")
+	waitForUI(t, app, "/clear empties transcript", func() bool { return len(sh.entries) == 0 })
+	waitText(t, app, sim, "Transcript cleared")
+}
+
+func TestSlashCommandWhileRunningIsNotQueuedAsPrompt(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised"}}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	sh := New(Options{App: app, SessionName: "busy", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "work")
+	waitForUI(t, app, "turn running", func() bool { return sh.running })
+
+	typeAndEnter(sim, "/mode bypass")
+	waitForUI(t, app, "slash command executes while running", func() bool {
+		return backend.info.Mode == "bypass" && len(sh.queued) == 0 && len(sh.entries) == 1
+	})
+	if got := uiEval(t, app, func() string { return sh.composer.Value() }); got != "" {
+		t.Fatalf("composer not cleared after busy slash command: %q", got)
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "running turn cancelled", func() bool { return !sh.running })
+}
