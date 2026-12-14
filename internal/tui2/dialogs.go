@@ -127,6 +127,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			id: "find.open", title: "Find in transcript", desc: "Search messages, thinking and tool output",
 			run: s.OpenFind,
 		},
+		{
+			id: "history.open", title: "Prompt history", desc: "Recall and edit an earlier prompt (Ctrl+R)",
+			run: s.OpenHistory,
+		},
 	}
 	for _, sess := range s.sessions {
 		if sess.ID == s.activeSess {

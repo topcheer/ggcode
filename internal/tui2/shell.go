@@ -119,6 +119,14 @@ type Shell struct {
 	findSel  *widgets.Select
 	findHint *widgets.Text
 	findHits []int
+
+	historyOpen bool
+	historyDLG  *widgets.Dialog
+	historyIn   *widgets.Input
+	historySel  *widgets.Select
+	historyHint *widgets.Text
+	historyHits []int
+	history     []string
 }
 
 // New builds the shell tree and focuses the composer.
@@ -165,6 +173,7 @@ func New(opts Options) *Shell {
 	s.buildStatus(root)
 	s.bindKeys()
 
+	s.resetHistoryFromMessages(opts.Messages)
 	for _, m := range opts.Messages {
 		s.appendEntry(entryFromMessage(m), false)
 	}
@@ -485,6 +494,8 @@ func (s *Shell) bindKeys() {
 	km.On("mode.cycle", s.cycleMode)
 	km.Bind("ctrl+f", "find.open")
 	km.On("find.open", s.OpenFind)
+	km.Bind("ctrl+r", "history.open")
+	km.On("history.open", s.OpenHistory)
 	km.Bind("ctrl+shift+c", "selection.copy")
 	km.On("selection.copy", func() { s.app.CopySelection() })
 	km.Bind("pgup", "transcript.page_up")
@@ -555,11 +566,11 @@ func (s *Shell) markdownOpts(text string) widgets.MarkdownOptions {
 }
 
 const (
-	composerIdlePlaceholder = "Message\u2026  (enter send \u00b7 ctrl+j newline)"
+	composerIdlePlaceholder = "Message\u2026  (enter send \u00b7 ctrl+j newline \u00b7 ctrl+r history)"
 	composerBusyPlaceholder = "Follow-up\u2026  (enter queues \u00b7 esc cancels run)"
 )
 
-const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
+const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- **Ctrl+F** find \u00b7 **Ctrl+R** prompt history\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
 
 func entryFromMessage(m Message) *Entry {
 	switch strings.ToLower(m.Role) {
@@ -651,6 +662,7 @@ func (s *Shell) Submit(text string) {
 	if text == "" {
 		return
 	}
+	s.recordHistory(text)
 	if s.running {
 		// Queue follow-ups instead of rejecting them: the message shows up as
 		// a dimmed user row and starts automatically when the current turn ends.
@@ -861,6 +873,7 @@ func (s *Shell) SetMessages(msgs []Message) {
 	s.currentAssistant = nil
 	s.currentReasoning = nil
 	s.nextEntryID = 0
+	s.resetHistoryFromMessages(msgs)
 	for _, m := range msgs {
 		e := entryFromMessage(m)
 		e.ID = fmt.Sprintf("entry-%d", s.nextEntryID)
