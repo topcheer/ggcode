@@ -69,7 +69,7 @@ type Shell struct {
 	headerTitle  *widgets.Text
 	headerHint   *widgets.Text
 	sidebarWrap  *core.Node
-	sidebarList  *core.Node
+	sidebarList  *widgets.VirtualList
 	sidebarHint  *widgets.Text
 	welcomeWrap  *core.Node
 	welcome      *widgets.Markdown
@@ -388,15 +388,15 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	sideTitle.Node.Style.Margin = core.Insets{Bottom: 1}
 	s.sidebarWrap.AddChild(sideTitle.Node)
 
-	s.sidebarList = core.NewNode("tui2.sidebar.list")
-	s.sidebarList.Style.Direction = core.Column
-	s.sidebarList.Style.AlignItems = core.AlignStretch
-	s.sidebarList.Style.FlexShrink = 1
-	s.sidebarWrap.AddChild(s.sidebarList)
-
-	spacer := core.NewNode("tui2.sidebar.spacer")
-	spacer.Style.FlexGrow = 1
-	s.sidebarWrap.AddChild(spacer)
+	s.sidebarList = widgets.NewVirtualList("tui2.sidebar.list", widgets.VirtualListOptions{
+		FixedItemHeight: 2,
+		ShowScrollbar:   true,
+		Scrollbar:       core.Style{Fg: th.Border, Dim: true},
+		Build:           s.buildSidebarRow,
+	})
+	s.sidebarList.Node.Style.FlexGrow = 1
+	s.sidebarList.Node.Style.FlexShrink = 1
+	s.sidebarWrap.AddChild(s.sidebarList.Node)
 
 	s.sidebarHint = widgets.NewText("tui2.sidebar.hint", widgets.TextOptions{
 		Text:     "ctrl+n new \u00b7 ctrl+b",
@@ -1166,69 +1166,78 @@ func (s *Shell) ClearTranscript() {
 	s.SetStatus("Transcript cleared")
 }
 
+func (s *Shell) buildSidebarRow(index int) *core.Node {
+	if index < 0 || index >= len(s.sessions) {
+		return core.NewNode(fmt.Sprintf("tui2.sidebar.item.%d", index))
+	}
+	th := s.theme
+	sess := s.sessions[index]
+	active := sess.ID == s.activeSess
+	row := core.NewNode("tui2.sidebar.item." + sess.ID)
+	row.Style.Height = core.Px(2)
+	row.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		bg := th.Panel
+		if active {
+			bg = th.AccentSoft
+		} else if n.Hovered {
+			bg = th.Hover
+		}
+		ctx.Fill(n.Bounds, core.Style{Bg: bg})
+		x := n.Bounds.X
+		if active {
+			ctx.Text(x, n.Bounds.Y, "\u258e", core.Style{Fg: th.Accent, Bg: bg, Bold: true}, "")
+		}
+		tx := x + 1
+		tw := max(0, n.Bounds.Right()-tx)
+		title := textutil.Truncate(sess.Title, tw, "\u2026")
+		titleStyle := core.Style{Fg: th.Text, Bg: bg}
+		if active {
+			titleStyle.Bold = true
+		}
+		ctx.Text(tx, n.Bounds.Y, title, titleStyle, "")
+		detail := textutil.Truncate(sess.Detail, tw, "\u2026")
+		if detail == "" {
+			detail = "opentui"
+		}
+		ctx.Text(tx, n.Bounds.Y+1, detail, core.Style{Fg: th.Muted, Bg: bg}, "")
+	}
+	row.EventFunc = func(n *core.Node, ev *core.Event) bool {
+		if ev.Type != core.EventMouse {
+			return false
+		}
+		switch ev.Mouse.Action {
+		case core.MouseEnter:
+			n.Hovered = true
+			n.MarkDirty()
+			return false
+		case core.MouseLeave:
+			n.Hovered = false
+			n.MarkDirty()
+			return false
+		case core.MouseClick:
+			s.SelectSession(sess.ID)
+			return true
+		}
+		return false
+	}
+	return row
+}
+
 func (s *Shell) rebuildSidebar() {
 	if s.sidebarList == nil {
 		return
 	}
-	for _, c := range append([]*core.Node(nil), s.sidebarList.ChildNodes...) {
-		s.sidebarList.RemoveChild(c)
-	}
-	th := s.theme
-	for _, sess := range s.sessions {
-		sess := sess
-		active := sess.ID == s.activeSess
-		row := core.NewNode("tui2.sidebar.item." + sess.ID)
-		row.Style.Height = core.Px(2)
-		row.Style.FlexShrink = 0
-		row.Bounds.H = 2
-		row.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
-			bg := th.Panel
-			if active {
-				bg = th.AccentSoft
-			} else if n.Hovered {
-				bg = th.Hover
-			}
-			ctx.Fill(n.Bounds, core.Style{Bg: bg})
-			x := n.Bounds.X
-			if active {
-				ctx.Text(x, n.Bounds.Y, "\u258e", core.Style{Fg: th.Accent, Bg: bg, Bold: true}, "")
-			}
-			tx := x + 1
-			tw := max(0, n.Bounds.Right()-tx)
-			title := textutil.Truncate(sess.Title, tw, "\u2026")
-			titleStyle := core.Style{Fg: th.Text, Bg: bg}
-			if active {
-				titleStyle.Bold = true
-			}
-			ctx.Text(tx, n.Bounds.Y, title, titleStyle, "")
-			detail := textutil.Truncate(sess.Detail, tw, "\u2026")
-			if detail == "" {
-				detail = "opentui"
-			}
-			ctx.Text(tx, n.Bounds.Y+1, detail, core.Style{Fg: th.Muted, Bg: bg}, "")
+	s.sidebarList.Reload(len(s.sessions))
+	activeIdx := -1
+	for i, sess := range s.sessions {
+		if sess.ID == s.activeSess {
+			activeIdx = i
+			break
 		}
-		row.EventFunc = func(n *core.Node, ev *core.Event) bool {
-			if ev.Type != core.EventMouse {
-				return false
-			}
-			switch ev.Mouse.Action {
-			case core.MouseEnter:
-				n.Hovered = true
-				n.MarkDirty()
-				return false
-			case core.MouseLeave:
-				n.Hovered = false
-				n.MarkDirty()
-				return false
-			case core.MouseClick:
-				s.SelectSession(sess.ID)
-				return true
-			}
-			return false
-		}
-		s.sidebarList.AddChild(row)
 	}
-	s.sidebarList.MarkDirty()
+	if activeIdx >= 0 {
+		s.sidebarList.ScrollToIndex(activeIdx)
+	}
 }
 
 func (s *Shell) updateHeader() {
