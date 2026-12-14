@@ -11,6 +11,7 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/session"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
 )
 
@@ -24,6 +25,7 @@ func runOpenTUI(
 	store session.Store,
 	workingDir, resumeID string,
 	startupNotices []string,
+	registry *toolpkg.Registry,
 ) error {
 	var ses *session.Session
 	if store != nil && resumeID != "" && resumeID != "__new__" {
@@ -105,11 +107,29 @@ func runOpenTUI(
 			sh.SetSessions(loadSessionSummaries(store, workingDir, cur.ID, cur.Title), cur.ID)
 		},
 	})
+	wireOpenTUIAskUser(registry, sh)
 	err := sh.Run()
 	if !sh.Running() {
 		backend.SyncSession()
 	}
 	return err
+}
+
+// wireOpenTUIAskUser routes the ask_user tool (and MCP elicitation, which
+// shares the same handler) to the opentui questionnaire modal.
+func wireOpenTUIAskUser(registry *toolpkg.Registry, sh *tui2.Shell) {
+	if registry == nil || sh == nil {
+		return
+	}
+	tl, ok := registry.Get("ask_user")
+	if !ok {
+		return
+	}
+	ask, ok := tl.(*toolpkg.AskUserTool)
+	if !ok {
+		return
+	}
+	ask.SetHandler(sh.RequestAskUser)
 }
 
 // activateTUISession swaps the agent context and backend store reference to ses.

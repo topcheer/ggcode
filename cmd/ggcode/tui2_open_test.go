@@ -8,6 +8,8 @@ import (
 
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
+	"github.com/topcheer/ggcode/internal/tui2"
 )
 
 func TestMessagesFromSessionFiltersTextAndSkipsToolOnly(t *testing.T) {
@@ -118,4 +120,19 @@ func TestLoadSessionSummariesActiveFirstCapAndWorkspace(t *testing.T) {
 	if len(out3) != 10 || out3[0].ID != "missing" || out3[0].Title != "Missing" {
 		t.Fatalf("missing active summary = %+v", out3)
 	}
+}
+
+func TestWireOpenTUIAskUserInstallsHandler(t *testing.T) {
+	registry := toolpkg.NewRegistry()
+	ask := toolpkg.NewAskUserTool()
+	if err := registry.Register(ask); err != nil {
+		t.Fatal(err)
+	}
+	sh := tui2.New(tui2.Options{SessionName: "wire"})
+	wireOpenTUIAskUser(registry, sh)
+	if !ask.HasHandler() {
+		t.Fatal("wireOpenTUIAskUser did not install the ask_user handler")
+	}
+	// A registry without ask_user is a no-op rather than a panic.
+	wireOpenTUIAskUser(toolpkg.NewRegistry(), sh)
 }

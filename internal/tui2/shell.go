@@ -103,6 +103,9 @@ type Shell struct {
 	approvalSeq int
 	approvalID  atomic.Int64
 	approval    *approvalState
+
+	askUserID atomic.Int64
+	askUser   *askUserState
 }
 
 // New builds the shell tree and focuses the composer.
