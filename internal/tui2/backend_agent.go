@@ -75,14 +75,17 @@ func (b *AgentBackend) Info() SessionInfo {
 	ses := b.ses
 	b.mu.Unlock()
 	if ses != nil {
-		if strings.TrimSpace(info.Vendor) == "" {
-			info.Vendor = ses.Vendor
+		// The attached session records the configured vendor/endpoint/model
+		// selection; the provider only knows its protocol name (for example
+		// "openai"), which is not enough to identify the config entry.
+		if v := strings.TrimSpace(ses.Vendor); v != "" {
+			info.Vendor = v
 		}
-		if strings.TrimSpace(info.Endpoint) == "" {
-			info.Endpoint = ses.Endpoint
+		if e := strings.TrimSpace(ses.Endpoint); e != "" {
+			info.Endpoint = e
 		}
-		if strings.TrimSpace(info.Model) == "" {
-			info.Model = ses.Model
+		if m := strings.TrimSpace(ses.Model); m != "" {
+			info.Model = m
 		}
 	}
 	info.InputTokens = usage.InputTokens

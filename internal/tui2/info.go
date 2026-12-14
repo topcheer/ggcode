@@ -44,7 +44,6 @@ func (s *Shell) sessionInfoText() string {
 		wd = "(unknown)"
 	}
 	var b strings.Builder
-	b.WriteString("# Session info\n\n")
 	fmt.Fprintf(&b, "- **Session:** %s\n", title)
 	fmt.Fprintf(&b, "- **Session ID:** %s\n", sid)
 	modelDetail := model
@@ -88,7 +87,11 @@ func (s *Shell) sessionInfoText() string {
 			others++
 		}
 	}
-	fmt.Fprintf(&b, "- **Transcript:** %d rows (%d user, %d assistant, %d tool, %d other)\n", len(s.entries), users, assistants, tools, others)
+	rows := fmt.Sprintf("%d rows", len(s.entries))
+	if len(s.entries) == 1 {
+		rows = "1 row"
+	}
+	fmt.Fprintf(&b, "- **Transcript:** %s (%d user, %d assistant, %d tool, %d other)\n", rows, users, assistants, tools, others)
 	if n := len(s.queued); n > 0 {
 		fmt.Fprintf(&b, "- **Queued prompts:** %d\n", n)
 	}
