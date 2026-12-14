@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
@@ -108,6 +109,41 @@ func (s *Shell) contentWidth(width int) int {
 	return width - 2
 }
 
+// toolDisplayLabel renders a friendly tool presentation (for example
+// "Read README.md" or "List files") while falling back to the raw tool name.
+func toolDisplayLabel(name, args string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "tool"
+	}
+	pres := toolpkg.DescribeTool(name, args)
+	if strings.TrimSpace(pres.DisplayName) == "" {
+		return name
+	}
+	return toolpkg.FormatToolInline(pres.DisplayName, pres.Detail)
+}
+
+// toolResultDisplay favours the structured result presentation when the tool
+// layer provides one, otherwise it falls back to the truncated raw result.
+func toolResultDisplay(t ToolState) string {
+	if strings.TrimSpace(t.Result) == "" {
+		return ""
+	}
+	if pres, ok := toolpkg.DescribeToolResult(t.Name, t.Args, t.Result, t.IsError); ok {
+		summary := strings.TrimSpace(pres.Summary)
+		payload := strings.TrimSpace(truncateToolText(pres.Payload))
+		switch {
+		case summary != "" && payload != "" && payload != summary:
+			return truncateToolText(summary) + "\n" + payload
+		case summary != "":
+			return truncateToolText(summary)
+		case payload != "":
+			return payload
+		}
+	}
+	return truncateToolText(t.Result)
+}
+
 func (s *Shell) entryHeader(e *Entry) string {
 	switch e.Kind {
 	case EntryUser:
@@ -136,16 +172,9 @@ func (s *Shell) entryHeader(e *Entry) string {
 		} else if e.Tool.IsError {
 			status = "failed"
 		}
-		name := e.Tool.Name
-		if name == "" {
-			name = "tool"
-		}
-		head := fmt.Sprintf("TOOL \u00b7 %s \u00b7 %s", name, status)
+		head := fmt.Sprintf("TOOL \u00b7 %s \u00b7 %s", toolDisplayLabel(e.Tool.Name, e.Tool.Args), status)
 		if e.Tool.Expanded {
 			return head + " \u00b7 click to collapse"
-		}
-		if preview := compactArgs(e.Tool.Args); preview != "" {
-			return head + " \u00b7 " + preview
 		}
 		return head
 	case EntrySystem:
@@ -183,7 +212,7 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 			ah = wrappedHeight("args  "+args, cw, textutil.WrapWord)
 		}
 		rh := 0
-		if res := truncateToolText(e.Tool.Result); res != "" {
+		if res := toolResultDisplay(e.Tool); res != "" {
 			rh = wrappedHeight("result  "+res, cw, textutil.WrapWord)
 		}
 		if ah == 0 && rh == 0 {
@@ -357,7 +386,7 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 				add(body.Node)
 				added = true
 			}
-			if res := truncateToolText(e.Tool.Result); res != "" {
+			if res := toolResultDisplay(e.Tool); res != "" {
 				st := core.Style{Fg: th.Success}
 				if e.Tool.IsError {
 					st = core.Style{Fg: th.Danger}

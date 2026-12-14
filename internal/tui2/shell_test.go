@@ -375,7 +375,7 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 		t.Fatalf("approval decision = %v want allow", got)
 	}
 	text = waitText(t, app, sim, "All done.")
-	if !strings.Contains(text, "TOOL \u00b7 bash \u00b7 done") {
+	if !strings.Contains(text, "TOOL \u00b7 ls -la \u00b7 done") {
 		t.Fatalf("tool did not finish:\n%s", text)
 	}
 	if !strings.Contains(text, "Let me inspect") {
@@ -384,7 +384,7 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 	waitForUI(t, app, "turn finished", func() bool { return !sh.Running() })
 
 	// Click the tool row to expand args + result.
-	y := rowContaining(text, "TOOL \u00b7 bash")
+	y := rowContaining(text, "TOOL \u00b7 ls -la")
 	if y < 0 {
 		t.Fatalf("tool row not found:\n%s", text)
 	}

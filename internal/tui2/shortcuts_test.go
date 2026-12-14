@@ -90,7 +90,7 @@ func TestAltETogglesNewestExpandableRow(t *testing.T) {
 		}, true)
 		return true
 	})
-	waitText(t, app, sim, "TOOL · read_file")
+	waitText(t, app, sim, "TOOL · Read README.md")
 
 	sim.InjectKey(tcell.KeyRune, 'e', tcell.ModAlt)
 	waitForUI(t, app, "alt+e expands latest tool row", func() bool {
@@ -100,14 +100,14 @@ func TestAltETogglesNewestExpandableRow(t *testing.T) {
 	if !strings.Contains(text, "hello") {
 		t.Fatalf("expanded tool row missing result:\n%s", text)
 	}
-	waitText(t, app, sim, "Expanded read_file row")
+	waitText(t, app, sim, "Expanded Read README.md row")
 
 	sim.InjectKey(tcell.KeyRune, 'e', tcell.ModAlt)
 	waitForUI(t, app, "second alt+e collapses tool row", func() bool {
 		return len(sh.entries) == 1 && !sh.entries[0].Tool.Expanded
 	})
 	waitNoText(t, app, sim, "args")
-	waitText(t, app, sim, "Collapsed read_file row")
+	waitText(t, app, sim, "Collapsed Read README.md row")
 }
 
 func TestShiftTabInsideModalTraversesFocusInsteadOfCyclingMode(t *testing.T) {

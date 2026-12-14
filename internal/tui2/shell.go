@@ -1026,10 +1026,7 @@ func (s *Shell) ToggleLastExpandable() bool {
 		expanded := false
 		what := "thinking"
 		if e.Kind == EntryTool {
-			what = e.Tool.Name
-			if what == "" {
-				what = "tool"
-			}
+			what = toolDisplayLabel(e.Tool.Name, e.Tool.Args)
 			e.Tool.Expanded = !e.Tool.Expanded
 			expanded = e.Tool.Expanded
 		} else {
@@ -1472,11 +1469,7 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 				Done: false,
 			}, false)
 			_ = e
-			name := tc.Name
-			if name == "" {
-				name = "tool"
-			}
-			s.SetStatus("Running " + name + "\u2026")
+			s.SetStatus("Running " + toolDisplayLabel(tc.Name, string(tc.Arguments)) + "\u2026")
 		})
 	case provider.StreamEventToolResult:
 		tc := ev.Tool
@@ -1505,10 +1498,11 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			target.Tool.Running = false
 			target.Done = true
 			s.refreshEntry(target)
+			label := toolDisplayLabel(target.Tool.Name, target.Tool.Args)
 			if isErr {
-				s.SetStatus("Tool failed: " + target.Tool.Name)
+				s.SetStatus("Tool failed: " + label)
 			} else {
-				s.SetStatus("Tool finished: " + target.Tool.Name)
+				s.SetStatus("Tool finished: " + label)
 			}
 		})
 	case provider.StreamEventDone:
