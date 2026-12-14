@@ -1,0 +1,179 @@
+package tui2
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/session"
+)
+
+// AgentBackend bridges the tui2 shell to the existing ggcode agent, session
+// store, and permission policy.
+type AgentBackend struct {
+	ag     *agent.Agent
+	policy permission.PermissionPolicy
+
+	mu    sync.Mutex
+	usage provider.TokenUsage
+	store session.Store
+	ses   *session.Session
+}
+
+// NewAgentBackend wraps ag and its live permission policy.
+func NewAgentBackend(ag *agent.Agent, policy permission.PermissionPolicy) *AgentBackend {
+	return &AgentBackend{ag: ag, policy: policy}
+}
+
+// AttachSession associates the backend with the store and session whose
+// metadata/messages should be persisted after each completed turn.
+func (b *AgentBackend) AttachSession(store session.Store, ses *session.Session) {
+	b.mu.Lock()
+	b.store = store
+	b.ses = ses
+	b.mu.Unlock()
+}
+
+// Session returns the currently attached session (if any).
+func (b *AgentBackend) Session() *session.Session {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.ses
+}
+
+func (b *AgentBackend) Info() SessionInfo {
+	info := SessionInfo{}
+	if b.ag != nil {
+		info.SessionID = b.ag.SessionID()
+		info.WorkingDir = b.ag.WorkingDir()
+		if prov := b.ag.Provider(); prov != nil {
+			info.Vendor = prov.Name()
+			if mp, ok := prov.(interface{ ModelName() string }); ok {
+				info.Model = mp.ModelName()
+			}
+		}
+		if cm := b.ag.ContextManager(); cm != nil {
+			info.ContextUsed = cm.TokenCount()
+			info.ContextWindow = cm.ContextWindow()
+		}
+	}
+	pol := b.policy
+	if pol == nil && b.ag != nil {
+		pol = b.ag.PermissionPolicy()
+	}
+	if pol != nil {
+		info.Mode = pol.Mode().String()
+	}
+	b.mu.Lock()
+	usage := b.usage
+	b.mu.Unlock()
+	info.InputTokens = usage.InputTokens
+	info.OutputTokens = usage.OutputTokens
+	return info
+}
+
+func (b *AgentBackend) AllowToolAlways(toolName string) {
+	if strings.TrimSpace(toolName) == "" {
+		return
+	}
+	pol := b.policy
+	if pol == nil && b.ag != nil {
+		pol = b.ag.PermissionPolicy()
+	}
+	if pol != nil {
+		pol.SetOverride(toolName, permission.Allow)
+	}
+}
+
+func (b *AgentBackend) RunTurn(ctx context.Context, prompt string, req TurnRequest) error {
+	if b.ag == nil {
+		return fmt.Errorf("tui2: agent backend is not initialized")
+	}
+	b.ag.SetApprovalHandler(func(ctx context.Context, toolName, input string) permission.Decision {
+		if req.OnApproval != nil {
+			return req.OnApproval(ctx, toolName, input)
+		}
+		return permission.Deny
+	})
+	b.mu.Lock()
+	b.usage = provider.TokenUsage{}
+	b.mu.Unlock()
+
+	err := b.ag.RunStream(ctx, prompt, func(ev provider.StreamEvent) {
+		if ev.Usage != nil {
+			b.mu.Lock()
+			b.usage = b.usage.Add(*ev.Usage)
+			b.mu.Unlock()
+		}
+		if req.OnEvent != nil {
+			req.OnEvent(ev)
+		}
+	})
+	b.saveSession(prompt)
+	return err
+}
+
+// saveSession snapshots the agent context into the attached session and writes
+// it through the store. Errors are logged rather than interrupting the turn.
+func (b *AgentBackend) saveSession(prompt string) {
+	b.mu.Lock()
+	store := b.store
+	ses := b.ses
+	b.mu.Unlock()
+	if store == nil || ses == nil || b.ag == nil {
+		return
+	}
+	if cm := b.ag.ContextManager(); cm != nil {
+		msgs := append([]provider.Message(nil), cm.Messages()...)
+		b.mu.Lock()
+		ses.Messages = msgs
+		ses.ContextMessages = msgs
+		b.mu.Unlock()
+	}
+	if strings.TrimSpace(ses.Title) == "" || ses.Title == "New session" {
+		title := strings.TrimSpace(prompt)
+		if i := strings.IndexByte(title, '\n'); i >= 0 {
+			title = title[:i]
+		}
+		if title != "" {
+			b.mu.Lock()
+			ses.Title = compactTitle(title, 48)
+			b.mu.Unlock()
+		}
+	}
+	b.mu.Lock()
+	if prompt != "" {
+		ses.Preview = compactTitle(strings.TrimSpace(prompt), 120)
+	}
+	ses.UpdatedAt = time.Now()
+	if b.policy != nil {
+		ses.PermissionMode = b.policy.Mode().String()
+	}
+	b.mu.Unlock()
+	if err := store.Save(ses); err != nil {
+		debug.Log("tui2", "save session %s: %v", ses.ID, err)
+	}
+}
+
+// SyncSession writes the attached session metadata/messages through the store
+// without starting a turn (used on exit and after session switches).
+func (b *AgentBackend) SyncSession() {
+	b.saveSession("")
+}
+
+func compactTitle(s string, maxRunes int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes]) + "\u2026"
+}
+
+var _ Backend = (*AgentBackend)(nil)

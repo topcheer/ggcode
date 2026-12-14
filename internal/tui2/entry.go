@@ -1,0 +1,366 @@
+package tui2
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+// EntryKind distinguishes transcript block renderers.
+type EntryKind int
+
+const (
+	EntryUser EntryKind = iota
+	EntryAssistant
+	EntryReasoning
+	EntryTool
+	EntrySystem
+	EntryError
+)
+
+// ToolState is the mutable state of one tool call block.
+type ToolState struct {
+	ID       string
+	Name     string
+	Args     string
+	Result   string
+	Running  bool
+	IsError  bool
+	Expanded bool
+}
+
+// Entry is one transcript row. Assistant/reasoning text is mutated as stream
+// deltas arrive and rebuilt with VirtualList.Refresh.
+type Entry struct {
+	ID       string
+	Kind     EntryKind
+	Text     string
+	Tool     ToolState
+	Expanded bool
+	Done     bool
+}
+
+const maxToolText = 4000
+
+func wrappedHeight(text string, width int, mode textutil.Mode) int {
+	if width < 1 {
+		width = 1
+	}
+	lines := textutil.Wrap(text, width, mode)
+	if len(lines) < 1 {
+		return 1
+	}
+	return len(lines)
+}
+
+func truncateToolText(s string) string {
+	s = strings.TrimRight(s, "\n")
+	if len([]rune(s)) <= maxToolText {
+		return s
+	}
+	return string([]rune(s)[:maxToolText]) + "\n\u2026"
+}
+
+func toolArgsText(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err == nil {
+		if b, err := json.MarshalIndent(v, "", "  "); err == nil {
+			raw = string(b)
+		}
+	}
+	return truncateToolText(raw)
+}
+
+func compactArgs(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err == nil {
+		if b, err := json.Marshal(v); err == nil {
+			raw = string(b)
+		}
+	}
+	raw = strings.Join(strings.Fields(raw), " ")
+	return textutil.Truncate(raw, 80, "\u2026")
+}
+
+func (e *Entry) clickable() bool {
+	return e != nil && (e.Kind == EntryTool || e.Kind == EntryReasoning)
+}
+
+func (s *Shell) contentWidth(width int) int {
+	if width-2 < 1 {
+		return 1
+	}
+	return width - 2
+}
+
+func (s *Shell) entryHeader(e *Entry) string {
+	switch e.Kind {
+	case EntryUser:
+		return "YOU"
+	case EntryAssistant:
+		if e.Done {
+			return "ASSISTANT"
+		}
+		return "ASSISTANT \u00b7 streaming"
+	case EntryReasoning:
+		action := "expand"
+		if e.Expanded {
+			action = "collapse"
+		}
+		return fmt.Sprintf("THINKING \u00b7 %d chars \u00b7 click to %s", len([]rune(strings.TrimSpace(e.Text))), action)
+	case EntryTool:
+		status := "done"
+		if e.Tool.Running {
+			status = "running"
+		} else if e.Tool.IsError {
+			status = "failed"
+		}
+		name := e.Tool.Name
+		if name == "" {
+			name = "tool"
+		}
+		head := fmt.Sprintf("TOOL \u00b7 %s \u00b7 %s", name, status)
+		if e.Tool.Expanded {
+			return head + " \u00b7 click to collapse"
+		}
+		if preview := compactArgs(e.Tool.Args); preview != "" {
+			return head + " \u00b7 " + preview
+		}
+		return head
+	case EntrySystem:
+		return "SYSTEM"
+	case EntryError:
+		return "ERROR"
+	}
+	return ""
+}
+
+func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
+	if e == nil {
+		return 0
+	}
+	switch e.Kind {
+	case EntryUser, EntrySystem, EntryError:
+		return wrappedHeight(e.Text, cw, textutil.WrapWord)
+	case EntryAssistant:
+		h := widgets.MarkdownHeight(e.Text, cw, s.markdownOpts(e.Text))
+		if h < 1 {
+			h = 1
+		}
+		return h
+	case EntryReasoning:
+		if !e.Expanded {
+			return 0
+		}
+		return wrappedHeight(e.Text, cw, textutil.WrapWord)
+	case EntryTool:
+		if !e.Tool.Expanded {
+			return 0
+		}
+		ah := 0
+		if args := toolArgsText(e.Tool.Args); args != "" {
+			ah = wrappedHeight("args  "+args, cw, textutil.WrapWord)
+		}
+		rh := 0
+		if res := truncateToolText(e.Tool.Result); res != "" {
+			rh = wrappedHeight("result  "+res, cw, textutil.WrapWord)
+		}
+		if ah == 0 && rh == 0 {
+			ah = 1
+		}
+		return ah + rh
+	}
+	return 0
+}
+
+func (s *Shell) entryHeight(index, width int) int {
+	if index < 0 || index >= len(s.entries) {
+		return 1
+	}
+	e := s.entries[index]
+	cw := s.contentWidth(width)
+	bodyH := s.entryBodyHeight(e, cw)
+	return 1 + bodyH + 1
+}
+
+func (s *Shell) entryRoleColor(e *Entry) core.Color {
+	th := s.theme
+	switch e.Kind {
+	case EntryUser:
+		return th.Accent
+	case EntryAssistant:
+		return th.Success
+	case EntryReasoning:
+		return th.Thinking
+	case EntryTool:
+		if e.Tool.IsError {
+			return th.Danger
+		}
+		if e.Tool.Running {
+			return th.Warning
+		}
+		return th.Cyan
+	case EntryError:
+		return th.Danger
+	default:
+		return th.Muted
+	}
+}
+
+func (s *Shell) entryBackground(e *Entry, hovered bool) core.Color {
+	th := s.theme
+	if hovered && e.clickable() {
+		return th.Hover
+	}
+	switch e.Kind {
+	case EntryUser:
+		return th.Surface
+	case EntryTool, EntryError:
+		return th.Panel
+	default:
+		return th.Bg
+	}
+}
+
+func (s *Shell) buildEntryRow(index int) *core.Node {
+	th := s.theme
+	row := core.NewNode(fmt.Sprintf("tui2.entry.%d", index))
+	row.Style.Direction = core.Column
+	row.Style.AlignItems = core.AlignStretch
+	row.Style.Padding = core.Symmetric(0, 1)
+	if index < 0 || index >= len(s.entries) {
+		return row
+	}
+	e := s.entries[index]
+	roleColor := s.entryRoleColor(e)
+	row.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		bg := s.entryBackground(e, n.Hovered)
+		ctx.Fill(n.Bounds, core.Style{Bg: bg})
+		barStyle := core.Style{Fg: roleColor, Bg: bg, Bold: true}
+		for y := n.Bounds.Y; y < n.Bounds.Bottom(); y++ {
+			ctx.Text(n.Bounds.X, y, "\u258e", barStyle, "")
+		}
+	}
+	if e.clickable() {
+		row.EventFunc = func(n *core.Node, ev *core.Event) bool {
+			if ev.Type != core.EventMouse {
+				return false
+			}
+			switch ev.Mouse.Action {
+			case core.MouseEnter:
+				n.Hovered = true
+				n.MarkDirty()
+				return false
+			case core.MouseLeave:
+				n.Hovered = false
+				n.MarkDirty()
+				return false
+			case core.MouseClick:
+				if e.Kind == EntryTool {
+					e.Tool.Expanded = !e.Tool.Expanded
+				} else {
+					e.Expanded = !e.Expanded
+				}
+				s.list.Refresh(index)
+				n.MarkDirty()
+				return true
+			}
+			return false
+		}
+	}
+
+	headerStyle := core.Style{Fg: roleColor, Bold: true}
+	header := widgets.NewText(row.ID+".header", widgets.TextOptions{
+		Text:     s.entryHeader(e),
+		Style:    headerStyle,
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	header.Node.Style.Height = core.Px(1)
+	header.Node.Style.FlexShrink = 0
+	row.AddChild(header.Node)
+
+	add := func(n *core.Node) { row.AddChild(n) }
+	switch e.Kind {
+	case EntryUser:
+		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
+			Text:  e.Text,
+			Style: core.Style{Fg: th.Text},
+			Wrap:  textutil.WrapWord,
+		})
+		add(body.Node)
+	case EntryAssistant:
+		body := widgets.NewMarkdown(row.ID+".body", s.markdownOpts(e.Text))
+		add(body.Node)
+	case EntryReasoning:
+		if e.Expanded {
+			body := widgets.NewText(row.ID+".body", widgets.TextOptions{
+				Text:  e.Text,
+				Style: core.Style{Fg: th.Muted, Italic: true},
+				Wrap:  textutil.WrapWord,
+			})
+			add(body.Node)
+		}
+	case EntrySystem:
+		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
+			Text:  e.Text,
+			Style: core.Style{Fg: th.Muted},
+			Wrap:  textutil.WrapWord,
+		})
+		add(body.Node)
+	case EntryError:
+		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
+			Text:  e.Text,
+			Style: core.Style{Fg: th.Danger},
+			Wrap:  textutil.WrapWord,
+		})
+		add(body.Node)
+	case EntryTool:
+		if e.Tool.Expanded {
+			added := false
+			if args := toolArgsText(e.Tool.Args); args != "" {
+				body := widgets.NewText(row.ID+".args", widgets.TextOptions{
+					Text:  "args  " + args,
+					Style: core.Style{Fg: th.Warning},
+					Wrap:  textutil.WrapWord,
+				})
+				add(body.Node)
+				added = true
+			}
+			if res := truncateToolText(e.Tool.Result); res != "" {
+				st := core.Style{Fg: th.Success}
+				if e.Tool.IsError {
+					st = core.Style{Fg: th.Danger}
+				}
+				body := widgets.NewText(row.ID+".result", widgets.TextOptions{
+					Text:  "result  " + res,
+					Style: st,
+					Wrap:  textutil.WrapWord,
+				})
+				add(body.Node)
+				added = true
+			}
+			if !added {
+				body := widgets.NewText(row.ID+".waiting", widgets.TextOptions{
+					Text:  "waiting for result\u2026",
+					Style: core.Style{Fg: th.Muted, Italic: true},
+					Wrap:  textutil.WrapWord,
+				})
+				add(body.Node)
+			}
+		}
+	}
+	return row
+}

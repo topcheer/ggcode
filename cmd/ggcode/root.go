@@ -58,6 +58,7 @@ import (
 )
 
 var persistSessionFlag bool
+var tuiFrontendFlag = "bubbletea"
 
 func NewRootCmd() *cobra.Command {
 	var cfgFile string
@@ -221,6 +222,7 @@ func NewRootCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&bypassFlag, "bypass", false, "start in bypass permission mode (auto-approve safe ops, warn on dangerous)")
 	cmd.Flags().BoolVar(&plainFlag, "plain", false, "linear frontend: no TUI frames, line-oriented IO for dumb terminals/screen readers (sets NO_COLOR; TERM=dumb auto-selects)")
 	cmd.Flags().BoolVar(&persistSessionFlag, "persist-session", false, "persist each message of a --plain session to the session store (write-only; no auto-resume)")
+	cmd.Flags().StringVar(&tuiFrontendFlag, "tui", "bubbletea", "interactive TUI frontend: bubbletea (default) or opentui (experimental)")
 	cmd.Flags().StringVar(&outputPath, "output", "", "output file path (default: stdout)")
 	cmd.Flags().StringVar(&outputSchemaPath, "output-schema", "", "path to a JSON Schema the final response must conform to (structured outputs; supported endpoints constrain decoding, others fall back to prompt guidance)")
 
@@ -479,6 +481,12 @@ func firstNonEmpty(values ...string) string {
 func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error {
 	trace := newStartupTrace("root.run")
 	defer trace.Mark("return")
+	switch tuiFrontendFlag {
+	case "", "bubbletea":
+	case "opentui":
+	default:
+		return fmt.Errorf("unknown --tui frontend %q (want bubbletea or opentui)", tuiFrontendFlag)
+	}
 
 	prov, resolved, err := ResolveProvider(cfg)
 	if err != nil {
@@ -1156,6 +1164,14 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 			renewAfterNetworkChange(a2aServer, a2aRegistry, lanchatHub)
 		}}
 		safego.Go("lanchat.netwatch", func() { netwatch.Run(netwatchCtx) })
+	}
+
+	if tuiFrontendFlag == "opentui" {
+		if replPendingSessionLock != nil {
+			defer replPendingSessionLock.Release()
+		}
+		trace.Mark("opentui frontend fork")
+		return runOpenTUI(ag, policy, cfg, store, workingDir, resumeID, startupNotices)
 	}
 
 	repl := tui.NewREPL(ag, policy, startupNotices)

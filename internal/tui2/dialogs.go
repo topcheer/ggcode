@@ -1,0 +1,418 @@
+package tui2
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/opentui"
+	"github.com/topcheer/go-opentui/route"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+type paletteCommand struct {
+	id    string
+	title string
+	desc  string
+	run   func()
+}
+
+// OpenPalette opens the command palette modal unless another modal is active.
+func (s *Shell) OpenPalette() {
+	if s.paletteOpen || s.approval != nil || s.app.TopLayer() != nil {
+		return
+	}
+	s.paletteCmds = s.paletteCommands()
+	s.paletteOpen = true
+	th := s.theme
+	cleanup := func() {
+		s.paletteOpen = false
+		s.paletteDLG = nil
+		s.paletteIn = nil
+		s.paletteSel = nil
+		s.paletteCmds = nil
+	}
+	dlg := widgets.NewDialog(widgets.DialogOptions{
+		ID:          "palette",
+		Title:       "Commands",
+		Width:       68,
+		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
+		BorderStyle: core.Style{Fg: th.Accent},
+		OnClose:     cleanup,
+	})
+	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
+	}
+	filter := widgets.NewInput("palette.filter", widgets.InputOptions{
+		Style:       core.Style{Bg: th.Panel, Fg: th.Text},
+		FocusStyle:  core.Style{Bg: th.Panel, Fg: th.Text},
+		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
+		Placeholder: "Filter commands\u2026",
+		OnChange:    s.filterPalette,
+		OnSubmit:    func(string) { s.runSelectedPalette() },
+		OnCancel:    func() { dlg.Close() },
+	})
+	sel := widgets.NewSelect("palette.list", widgets.SelectOptions{
+		Style:         core.Style{Fg: th.Text},
+		SelectedStyle: core.Style{Bg: th.AccentSoft, Fg: th.Text, Bold: true},
+		HoverStyle:    core.Style{Bg: th.Hover},
+		Description:   core.Style{Fg: th.Muted},
+		Padding:       core.Symmetric(0, 1),
+		MaxVisible:    8,
+		OnSelect: func(item widgets.SelectItem, index int) {
+			s.runPalette(item.ID)
+		},
+	})
+	origFilterKey := filter.Node.KeyFunc
+	filter.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		switch ev.Key {
+		case core.KeyUp, core.KeyDown, core.KeyHome, core.KeyEnd:
+			if sel.Node.KeyFunc != nil && sel.Node.KeyFunc(sel.Node, ev) {
+				return true
+			}
+		}
+		if origFilterKey != nil {
+			return origFilterKey(n, ev)
+		}
+		return false
+	}
+	dlg.Body.Style.Gap = 1
+	dlg.Body.AddChild(filter.Node)
+	dlg.Body.AddChild(sel.Node)
+	hint := widgets.NewText("palette.hint", widgets.TextOptions{
+		Text:  "\u2191\u2193 move \u00b7 enter run \u00b7 esc close",
+		Style: core.Style{Fg: th.Muted},
+		Wrap:  textutil.NoWrap,
+	})
+	dlg.Footer.AddChild(hint.Node)
+
+	s.paletteDLG = dlg
+	s.paletteIn = filter
+	s.paletteSel = sel
+	s.filterPalette("")
+	r := route.Route{Kind: route.Dialog, ID: "palette"}
+	s.nav.Bind(r, opentui.ViewBinding{
+		Node: dlg.Root, Focus: filter.Node, Modal: true,
+		Close: dlg.Close, OnClose: cleanup,
+	})
+	if !s.nav.Push(r) {
+		cleanup()
+		dlg.Close()
+		return
+	}
+}
+
+func (s *Shell) paletteCommands() []paletteCommand {
+	cmds := []paletteCommand{
+		{
+			id: "session.new", title: "New session", desc: "Start a fresh conversation",
+			run: s.NewSession,
+		},
+		{
+			id: "chat.clear", title: "Clear transcript", desc: "Remove all rows from the current view",
+			run: s.ClearTranscript,
+		},
+		{
+			id: "sidebar.toggle", title: "Toggle sidebar", desc: "Show or hide the session list",
+			run: s.ToggleSidebar,
+		},
+		{
+			id: "message.copy_last", title: "Copy last response", desc: "Copy the latest assistant reply to the clipboard",
+			run: s.copyLastResponse,
+		},
+	}
+	for _, sess := range s.sessions {
+		if sess.ID == s.activeSess {
+			continue
+		}
+		sess := sess
+		cmds = append(cmds, paletteCommand{
+			id:    "session.switch." + sess.ID,
+			title: "Switch session: " + sess.Title,
+			desc:  "Open the session \"" + sess.Title + "\"",
+			run:   func() { s.SelectSession(sess.ID) },
+		})
+	}
+	cmds = append(cmds,
+		paletteCommand{
+			id: "composer.focus", title: "Focus composer", desc: "Return keyboard focus to the message input",
+			run: func() { s.app.Focus(s.composer.Node) },
+		},
+		paletteCommand{
+			id: "app.quit", title: "Quit ggcode", desc: "Exit the opentui shell",
+			run: s.app.Quit,
+		},
+	)
+	return cmds
+}
+
+func (s *Shell) filterPalette(query string) {
+	if s.paletteSel == nil {
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	items := make([]widgets.SelectItem, 0, len(s.paletteCmds))
+	for _, c := range s.paletteCmds {
+		hay := strings.ToLower(c.title + " " + c.desc)
+		if q != "" && !strings.Contains(hay, q) {
+			continue
+		}
+		items = append(items, widgets.SelectItem{
+			ID:          c.id,
+			Label:       c.title,
+			Description: c.desc,
+		})
+	}
+	s.paletteSel.SetItems(items)
+}
+
+func (s *Shell) runSelectedPalette() {
+	if s.paletteSel == nil {
+		return
+	}
+	item, ok := s.paletteSel.SelectedItem()
+	if !ok {
+		return
+	}
+	s.runPalette(item.ID)
+}
+
+func (s *Shell) runPalette(id string) {
+	if !s.paletteOpen || s.paletteDLG == nil {
+		return
+	}
+	var chosen *paletteCommand
+	for i := range s.paletteCmds {
+		if s.paletteCmds[i].id == id {
+			c := s.paletteCmds[i]
+			chosen = &c
+			break
+		}
+	}
+	s.paletteDLG.Close()
+	if chosen != nil && chosen.run != nil {
+		chosen.run()
+	}
+}
+
+func (s *Shell) copyLastResponse() {
+	for i := len(s.entries) - 1; i >= 0; i-- {
+		e := s.entries[i]
+		if e.Kind != EntryAssistant || strings.TrimSpace(e.Text) == "" {
+			continue
+		}
+		if s.app.CopyText(e.Text) {
+			s.SetStatus("Copied last response")
+		}
+		return
+	}
+	s.toast("No assistant response to copy", s.theme.Warning)
+}
+
+// --- permission approval modal -------------------------------------------
+
+type approvalState struct {
+	id       string
+	toolName string
+	input    string
+	decision chan permission.Decision
+	dialog   *widgets.Dialog
+	resolved bool
+}
+
+// requestApproval blocks the calling backend goroutine until the user resolves
+// the permission modal or the run context is cancelled.
+func (s *Shell) requestApproval(ctx context.Context, toolName, input string) permission.Decision {
+	id := fmt.Sprintf("approval-%d", s.approvalID.Add(1))
+	resp := make(chan permission.Decision, 1)
+	s.ui(func() { s.openApprovalDialog(id, toolName, input, resp) })
+	select {
+	case d := <-resp:
+		return d
+	case <-ctx.Done():
+		d := permission.DecisionFromContext(ctx.Err())
+		s.ui(func() { s.resolveApproval(id, d, false) })
+		return d
+	}
+}
+
+func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permission.Decision) {
+	// A palette may have been opened while the agent was streaming; close it so
+	// the approval modal has unobstructed focus.
+	if s.paletteOpen && s.paletteDLG != nil {
+		s.paletteDLG.Close()
+	}
+	th := s.theme
+	var st *approvalState
+	cleanup := func() {
+		if st != nil && !st.resolved {
+			st.resolved = true
+			select {
+			case st.decision <- permission.Deny:
+			default:
+			}
+		}
+		if s.approval != nil && s.approval.id == id {
+			s.approval = nil
+		}
+	}
+	dlg := widgets.NewDialog(widgets.DialogOptions{
+		ID:          "approval",
+		Title:       "Permission required",
+		Width:       78,
+		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
+		BorderStyle: core.Style{Fg: th.Warning},
+		OnClose:     cleanup,
+	})
+	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
+	}
+	dlg.Body.Style.Gap = 1
+	name := toolName
+	if name == "" {
+		name = "tool"
+	}
+	what := widgets.NewText("approval.what", widgets.TextOptions{
+		Text:  fmt.Sprintf("Allow %s to run?", name),
+		Style: core.Style{Fg: th.Text, Bold: true},
+		Wrap:  textutil.WrapWord,
+	})
+	dlg.Body.AddChild(what.Node)
+	risk := widgets.NewText("approval.risk", widgets.TextOptions{
+		Text:  "Review the arguments before allowing. Esc denies and keeps the run safe.",
+		Style: core.Style{Fg: th.Muted},
+		Wrap:  textutil.WrapWord,
+	})
+	dlg.Body.AddChild(risk.Node)
+	shown := toolArgsText(input)
+	if shown != "" {
+		if len([]rune(shown)) > 1400 {
+			shown = string([]rune(shown)[:1400]) + "\n\u2026"
+		}
+		scroll := widgets.NewScrollBox("approval.args.scroll", widgets.ScrollBoxOptions{
+			Background:    core.Style{Bg: th.Panel},
+			Scrollbar:     core.Style{Fg: th.Border, Dim: true},
+			ShowScrollbar: true,
+		})
+		scroll.Node.Style.Height = core.Px(6)
+		args := widgets.NewText("approval.args", widgets.TextOptions{
+			Text:  shown,
+			Style: core.Style{Fg: th.Warning},
+			Wrap:  textutil.WrapWord,
+		})
+		args.Node.Style.Width = core.Percent(100)
+		scroll.Content.AddChild(args.Node)
+		dlg.Body.AddChild(scroll.Node)
+	}
+	hint := widgets.NewText("approval.hint", widgets.TextOptions{
+		Text:  "y allow \u00b7 a always allow this tool \u00b7 n / esc deny",
+		Style: core.Style{Fg: th.Muted},
+		Wrap:  textutil.NoWrap,
+	})
+	dlg.Body.AddChild(hint.Node)
+
+	allowBtn := widgets.NewButton("approval.allow", widgets.ButtonOptions{
+		Label:   "Allow",
+		Style:   core.Style{Fg: th.Bg, Bg: th.Success, Bold: true},
+		Hover:   core.Style{Fg: th.Bg, Bg: th.Success, Bold: true, Reverse: true},
+		Padding: core.Symmetric(0, 1),
+		OnClick: func() { s.resolveApproval(id, permission.Allow, false) },
+	})
+	alwaysBtn := widgets.NewButton("approval.always", widgets.ButtonOptions{
+		Label:   "Always allow tool",
+		Style:   core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
+		Hover:   core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
+		Padding: core.Symmetric(0, 1),
+		OnClick: func() { s.resolveApproval(id, permission.Allow, true) },
+	})
+	denyBtn := widgets.NewButton("approval.deny", widgets.ButtonOptions{
+		Label:   "Deny",
+		Style:   core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true},
+		Hover:   core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true, Reverse: true},
+		Padding: core.Symmetric(0, 1),
+		OnClick: func() { s.resolveApproval(id, permission.Deny, false) },
+	})
+	dlg.Footer.AddChild(allowBtn.Node)
+	dlg.Footer.AddChild(alwaysBtn.Node)
+	dlg.Footer.AddChild(denyBtn.Node)
+
+	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		switch ev.Key {
+		case core.KeyEsc:
+			s.resolveApproval(id, permission.Deny, false)
+			return true
+		case core.KeyEnter:
+			s.resolveApproval(id, permission.Allow, false)
+			return true
+		case core.KeyRune:
+			switch ev.Rune {
+			case 'y', 'Y':
+				s.resolveApproval(id, permission.Allow, false)
+				return true
+			case 'a', 'A':
+				s.resolveApproval(id, permission.Allow, true)
+				return true
+			case 'n', 'N':
+				s.resolveApproval(id, permission.Deny, false)
+				return true
+			}
+		}
+		return false
+	}
+
+	st = &approvalState{id: id, toolName: toolName, input: input, decision: resp, dialog: dlg}
+	s.approval = st
+	s.SetStatus("Waiting for approval: " + name)
+	r := route.Route{Kind: route.Dialog, ID: "approval." + id}
+	s.nav.Bind(r, opentui.ViewBinding{
+		Node: dlg.Root, Focus: dlg.Root, Modal: true,
+		Close: dlg.Close, OnClose: cleanup,
+	})
+	if !s.nav.Push(r) {
+		cleanup()
+		dlg.Close()
+	}
+}
+
+func (s *Shell) resolveApproval(id string, decision permission.Decision, always bool) {
+	st := s.approval
+	if st == nil || st.id != id || st.resolved {
+		return
+	}
+	st.resolved = true
+	if always && decision == permission.Allow && s.backend != nil {
+		s.backend.AllowToolAlways(st.toolName)
+	}
+	select {
+	case st.decision <- decision:
+	default:
+	}
+	defer func() {
+		switch decision {
+		case permission.Allow:
+			if always {
+				s.toast("Always allowing "+st.toolName, s.theme.Success)
+			} else {
+				s.toast("Allowed "+st.toolName, s.theme.Success)
+			}
+		case permission.Deny:
+			s.toast("Denied "+st.toolName, s.theme.Danger)
+		default:
+			s.toast("Approval "+decision.String(), s.theme.Warning)
+		}
+		if s.running {
+			s.SetStatus("Resuming run\u2026")
+		} else {
+			s.SetStatus("Ready")
+		}
+	}()
+	if !s.nav.Pop() && st.dialog != nil {
+		st.dialog.Close()
+	}
+	if s.approval != nil && s.approval.id == id {
+		s.approval = nil
+	}
+}

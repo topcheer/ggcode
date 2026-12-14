@@ -1,0 +1,44 @@
+package tui2
+
+import (
+	"context"
+
+	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/ggcode/internal/provider"
+)
+
+// SessionSummary is one entry in the session sidebar.
+type SessionSummary struct {
+	ID     string
+	Title  string
+	Detail string
+}
+
+// SessionInfo is the read-only metadata rendered in the header, status bar,
+// and context/usage meter.
+type SessionInfo struct {
+	Vendor        string
+	Endpoint      string
+	Model         string
+	Mode          string
+	WorkingDir    string
+	SessionID     string
+	ContextUsed   int
+	ContextWindow int
+	InputTokens   int
+	OutputTokens  int
+}
+
+// TurnRequest carries the per-turn callbacks the shell hands to a backend.
+type TurnRequest struct {
+	OnEvent    func(provider.StreamEvent)
+	OnApproval func(ctx context.Context, toolName, input string) permission.Decision
+}
+
+// Backend is the narrow seam between the opentui shell and the agent layer.
+// Production uses AgentBackend; tests use a fake implementing the same calls.
+type Backend interface {
+	Info() SessionInfo
+	RunTurn(ctx context.Context, prompt string, req TurnRequest) error
+	AllowToolAlways(toolName string)
+}

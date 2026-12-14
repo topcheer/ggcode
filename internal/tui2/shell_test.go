@@ -1,0 +1,556 @@
+package tui2
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+func newSim(t *testing.T, w, h int) tcell.SimulationScreen {
+	t.Helper()
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(w, h)
+	t.Cleanup(sim.Fini)
+	return sim
+}
+
+func screenText(sim tcell.SimulationScreen) string {
+	w, h := sim.Size()
+	var b strings.Builder
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			r, _, _, _ := sim.GetContent(x, y)
+			if r == 0 {
+				r = ' '
+			}
+			b.WriteRune(r)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+type fakeBackend struct {
+	mu     sync.Mutex
+	info   SessionInfo
+	allow  []string
+	runFn  func(context.Context, string, TurnRequest) error
+	runErr error
+}
+
+func (f *fakeBackend) Info() SessionInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.info
+}
+
+func (f *fakeBackend) RunTurn(ctx context.Context, prompt string, req TurnRequest) error {
+	f.mu.Lock()
+	fn := f.runFn
+	err := f.runErr
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, prompt, req)
+	}
+	return err
+}
+
+func (f *fakeBackend) AllowToolAlways(toolName string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.allow = append(f.allow, toolName)
+}
+
+func (f *fakeBackend) allowedTools() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.allow...)
+}
+
+func startRun(t *testing.T, app *opentui.App) func() {
+	t.Helper()
+	errCh := make(chan error, 1)
+	go func() { errCh <- app.Run() }()
+	select {
+	case <-app.Ready():
+	case err := <-errCh:
+		t.Fatalf("app.Run failed before ready: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("app.Run not ready in time")
+	}
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			app.Quit()
+			select {
+			case err := <-errCh:
+				if err != nil {
+					t.Errorf("app.Run returned error: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Errorf("app.Run did not exit after Quit")
+			}
+		})
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
+func uiEval[T any](t *testing.T, app *opentui.App, fn func() T) T {
+	t.Helper()
+	ch := make(chan T, 1)
+	app.Post(func() { ch <- fn() })
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(2 * time.Second):
+		t.Fatal("ui callback timed out")
+		var zero T
+		return zero
+	}
+}
+
+func uiText(t *testing.T, app *opentui.App, sim tcell.SimulationScreen) string {
+	t.Helper()
+	return uiEval(t, app, func() string { return screenText(sim) })
+}
+
+func waitForUI(t *testing.T, app *opentui.App, desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if uiEval(t, app, cond) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", desc)
+}
+
+func waitText(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, want string) string {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	var last string
+	for time.Now().Before(deadline) {
+		last = uiText(t, app, sim)
+		if strings.Contains(last, want) {
+			return last
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %q; screen:\n%s", want, last)
+	return last
+}
+
+func waitNoText(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, unwanted string) string {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	var last string
+	for time.Now().Before(deadline) {
+		last = uiText(t, app, sim)
+		if !strings.Contains(last, unwanted) {
+			return last
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %q to disappear; screen:\n%s", unwanted, last)
+	return last
+}
+
+func rowContaining(text, want string) int {
+	for i, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, want) {
+			return i
+		}
+	}
+	return -1
+}
+
+func clickCell(t *testing.T, sim tcell.SimulationScreen, x, y int) {
+	t.Helper()
+	sim.InjectMouse(x, y, tcell.Button1, 0)
+	sim.InjectMouse(x, y, tcell.ButtonNone, 0)
+}
+
+func typeAndEnter(sim tcell.SimulationScreen, text string) {
+	sim.InjectKeyBytes([]byte(text))
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+}
+
+func TestShellRendersLayoutWelcomeAndMeter(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{
+		Vendor:        "test",
+		Model:         "demo-model",
+		Mode:          "supervised",
+		SessionID:     "sess-1",
+		ContextUsed:   30000,
+		ContextWindow: 128000,
+	}}
+	sh := New(Options{
+		App:             app,
+		SessionName:     "demo",
+		Backend:         backend,
+		ActiveSessionID: "sess-1",
+		Sessions: []SessionSummary{
+			{ID: "sess-1", Title: "demo", Detail: "demo-model"},
+			{ID: "sess-2", Title: "other", Detail: "opentui"},
+		},
+	})
+	app.RenderFrame()
+	text := screenText(sim)
+	for _, want := range []string{
+		"ggcode", "SESSIONS", "demo", "other", "demo-model",
+		"Ask a question", "Ctrl+P", "Message\u2026", "Ready",
+		"SUPERVISED", "ctx", "23%", "30k/128k",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("rendered shell missing %q:\n%s", want, text)
+		}
+	}
+	if app.Focused() != sh.composer.Node {
+		t.Fatalf("focused = %v want composer", app.Focused())
+	}
+	if b := sh.composer.Node.Bounds; b.W <= 0 || b.H <= 0 {
+		t.Fatalf("composer bounds %+v", b)
+	}
+	if b := sh.meter.Node.Bounds; b.W != 36 || b.H != 1 {
+		t.Fatalf("meter bounds %+v want width 36", b)
+	}
+	if sh.list.Node.Visible {
+		t.Fatal("list visible with no entries")
+	}
+}
+
+func TestShellLocalEchoWithoutBridge(t *testing.T) {
+	sim := newSim(t, 70, 14)
+	app := opentui.New(opentui.Options{Screen: sim})
+	sh := New(Options{App: app, SessionName: "local"})
+	sh.Submit("echo me")
+	if len(sh.entries) != 1 || sh.entries[0].Kind != EntryUser || sh.entries[0].Text != "echo me" {
+		t.Fatalf("entries = %#v", sh.entries)
+	}
+	app.RenderFrame()
+	text := screenText(sim)
+	if !strings.Contains(text, "YOU") || !strings.Contains(text, "echo me") {
+		t.Fatalf("local echo row not rendered:\n%s", text)
+	}
+	if sh.list.Node.Visible != true {
+		t.Fatal("list should be visible after local echo")
+	}
+	if sh.welcomeWrap.Visible {
+		t.Fatal("welcome should hide once transcript has entries")
+	}
+}
+
+func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	approvals := make(chan permission.Decision, 2)
+	backend := &fakeBackend{info: SessionInfo{
+		Model: "demo-model", Mode: "supervised",
+		ContextUsed: 1024, ContextWindow: 4096,
+	}}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		switch prompt {
+		case "hello shell":
+			req.OnEvent(provider.StreamEvent{Type: provider.StreamEventReasoning, Text: "checking the workspace first"})
+			req.OnEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "Let me inspect **README**.\n\n"})
+			req.OnEvent(provider.StreamEvent{
+				Type: provider.StreamEventToolCallDone,
+				Tool: provider.ToolCallDelta{ID: "t1", Name: "bash", Arguments: []byte(`{"command":"ls -la"}`)},
+			})
+			d := req.OnApproval(ctx, "bash", `{"command":"ls -la"}`)
+			approvals <- d
+			if d == permission.Allow {
+				req.OnEvent(provider.StreamEvent{
+					Type:   provider.StreamEventToolResult,
+					Tool:   provider.ToolCallDelta{ID: "t1", Name: "bash"},
+					Result: "README.md\nmain.go",
+				})
+			} else {
+				req.OnEvent(provider.StreamEvent{
+					Type:   provider.StreamEventToolResult,
+					Tool:   provider.ToolCallDelta{ID: "t1", Name: "bash"},
+					Result: "denied by user", IsError: true,
+				})
+			}
+			req.OnEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "All done."})
+			req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+			return nil
+		case "block me":
+			<-ctx.Done()
+			return ctx.Err()
+		default:
+			return nil
+		}
+	}
+	sh := New(Options{App: app, SessionName: "demo", Backend: backend})
+	_ = sh
+	startRun(t, app)
+
+	typeAndEnter(sim, "hello shell")
+	text := waitText(t, app, sim, "Permission required")
+	for _, want := range []string{"Allow bash to run?", "Review the arguments"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("during approval missing %q:\n%s", want, text)
+		}
+	}
+	sim.InjectKey(tcell.KeyRune, 'y', 0)
+	if got := <-approvals; got != permission.Allow {
+		t.Fatalf("approval decision = %v want allow", got)
+	}
+	text = waitText(t, app, sim, "All done.")
+	if !strings.Contains(text, "TOOL \u00b7 bash \u00b7 done") {
+		t.Fatalf("tool did not finish:\n%s", text)
+	}
+	if !strings.Contains(text, "Let me inspect") {
+		t.Fatalf("assistant markdown missing:\n%s", text)
+	}
+	waitForUI(t, app, "turn finished", func() bool { return !sh.Running() })
+
+	// Click the tool row to expand args + result.
+	y := rowContaining(text, "TOOL \u00b7 bash")
+	if y < 0 {
+		t.Fatalf("tool row not found:\n%s", text)
+	}
+	clickCell(t, sim, 40, y)
+	text = waitText(t, app, sim, "README.md")
+	if !strings.Contains(text, "ls -la") {
+		t.Fatalf("expanded tool args missing:\n%s", text)
+	}
+
+	// Click the thinking row to expand reasoning.
+	y = rowContaining(text, "THINKING")
+	if y < 0 {
+		t.Fatalf("thinking row not found:\n%s", text)
+	}
+	clickCell(t, sim, 40, y)
+	waitText(t, app, sim, "checking the workspace first")
+
+	// Second turn: cancel with Esc from the composer.
+	waitForUI(t, app, "composer focus after turn", func() bool {
+		return app.Focused() == sh.composer.Node
+	})
+	typeAndEnter(sim, "block me")
+	waitForUI(t, app, "second turn running", func() bool { return sh.Running() })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	text = waitText(t, app, sim, "Cancelled")
+	if !strings.Contains(text, "block me") {
+		t.Fatalf("cancelled turn transcript missing prompt:\n%s", text)
+	}
+	waitForUI(t, app, "cancelled turn finished", func() bool { return !sh.Running() })
+
+	// Third turn: Ctrl+C also cancels the running turn without quitting.
+	before := uiEval(t, app, func() int { return len(sh.entries) })
+	waitForUI(t, app, "composer focus after cancel", func() bool {
+		return app.Focused() == sh.composer.Node
+	})
+	typeAndEnter(sim, "block me")
+	waitForUI(t, app, "third turn running", func() bool { return sh.Running() })
+	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
+	waitForUI(t, app, "third turn cancelled", func() bool {
+		if sh.Running() || len(sh.entries) <= before {
+			return false
+		}
+		last := sh.entries[len(sh.entries)-1]
+		return last.Kind == EntrySystem && last.Text == "Cancelled"
+	})
+}
+
+func TestShellPaletteSessionsSidebarAndResize(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	selected := make(chan string, 4)
+	backend := &fakeBackend{info: SessionInfo{
+		Model: "demo-model", Mode: "auto", ContextUsed: 2048, ContextWindow: 8192,
+	}}
+	sh := New(Options{
+		App:             app,
+		SessionName:     "demo",
+		Backend:         backend,
+		ActiveSessionID: "sess-1",
+		Messages:        []Message{{Role: "system", Text: "Welcome message"}},
+		Sessions: []SessionSummary{
+			{ID: "sess-1", Title: "demo", Detail: "demo-model"},
+			{ID: "sess-2", Title: "other", Detail: "opentui"},
+		},
+		OnSessionSelect: func(id string) { selected <- id },
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Welcome message")
+
+	// Keyboard palette: arrow navigation selects the second command (Clear
+	// transcript) and Enter runs it.
+	sim.InjectKey(tcell.KeyCtrlP, 0, 0)
+	text := waitText(t, app, sim, "Commands")
+	if !strings.Contains(text, "Filter commands") {
+		t.Fatalf("palette filter missing:\n%s", text)
+	}
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	text = waitText(t, app, sim, "Ask a question")
+	if strings.Contains(text, "Welcome message") {
+		t.Fatalf("transcript not cleared:\n%s", text)
+	}
+	waitForUI(t, app, "transcript cleared", func() bool { return len(sh.entries) == 0 })
+
+	// Palette filtering narrows to a command; Enter runs it (Toggle sidebar).
+	sim.InjectKey(tcell.KeyCtrlP, 0, 0)
+	waitText(t, app, sim, "Commands")
+	sim.InjectKeyBytes([]byte("sidebar"))
+	waitText(t, app, sim, "Toggle sidebar")
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitNoText(t, app, sim, "SESSIONS")
+	sim.InjectKey(tcell.KeyCtrlB, 0, 0)
+	waitText(t, app, sim, "SESSIONS")
+
+	// Mouse click the second sidebar session row.
+	clickCell(t, sim, 5, 6)
+	select {
+	case got := <-selected:
+		if got != "sess-2" {
+			t.Fatalf("selected session = %q want sess-2", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("sidebar click did not invoke OnSessionSelect")
+	}
+	waitForUI(t, app, "header updated to other", func() bool {
+		return strings.Contains(sh.headerTitle.Value, "other")
+	})
+
+	// Resize keeps layout valid and the shell rendered.
+	beforeW := uiEval(t, app, func() int { return sh.welcomeWrap.Bounds.W })
+	sim.SetSize(78, 22)
+	waitForUI(t, app, "app resized", func() bool {
+		return app.Root().Bounds.W == 78 && sh.composer.Node.Bounds.W > 0
+	})
+	afterW := uiEval(t, app, func() int { return sh.welcomeWrap.Bounds.W })
+	if afterW >= beforeW {
+		t.Fatalf("list width did not shrink on resize: before=%d after=%d", beforeW, afterW)
+	}
+	text = uiText(t, app, sim)
+	for _, want := range []string{"ggcode", "Transcript cleared", "ctx"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("after resize missing %q:\n%s", want, text)
+		}
+	}
+
+	// Ctrl+N creates a local session.
+	sim.InjectKey(tcell.KeyCtrlN, 0, 0)
+	waitText(t, app, sim, "New session 1")
+	waitForUI(t, app, "new session active", func() bool {
+		return strings.Contains(sh.headerTitle.Value, "New session 1")
+	})
+
+	// Keyboard session switch through the command palette.
+	sim.InjectKey(tcell.KeyCtrlP, 0, 0)
+	waitText(t, app, sim, "Commands")
+	sim.InjectKeyBytes([]byte("Switch session: demo"))
+	waitText(t, app, sim, "Switch session: demo")
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	select {
+	case got := <-selected:
+		if got != "sess-1" {
+			t.Fatalf("palette session switch = %q want sess-1", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("palette session switch did not invoke OnSessionSelect")
+	}
+	waitForUI(t, app, "header switched back to demo", func() bool {
+		return strings.Contains(sh.headerTitle.Value, "demo")
+	})
+}
+
+func TestShellApprovalDenyAndAlwaysAllow(t *testing.T) {
+	sim := newSim(t, 96, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	decisions := make(chan permission.Decision, 4)
+	backend := &fakeBackend{info: SessionInfo{Model: "demo-model", Mode: "auto"}}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		d := req.OnApproval(ctx, "write_file", `{"path":"secret.txt","content":"x"}`)
+		decisions <- d
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "approval=" + d.String()})
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sh := New(Options{App: app, SessionName: "demo", Backend: backend})
+	startRun(t, app)
+
+	typeAndEnter(sim, "first")
+	text := waitText(t, app, sim, "Permission required")
+	if !strings.Contains(text, "Allow write_file to run?") {
+		t.Fatalf("approval dialog body missing:\n%s", text)
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	select {
+	case got := <-decisions:
+		if got != permission.Deny {
+			t.Fatalf("Esc decision = %v want deny", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Esc did not resolve approval")
+	}
+	waitText(t, app, sim, "approval=deny")
+	waitForUI(t, app, "first turn done", func() bool { return !sh.Running() })
+	waitForUI(t, app, "approval cleared", func() bool { return sh.approval == nil })
+	waitForUI(t, app, "composer focused after denial", func() bool {
+		return app.Focused() == sh.composer.Node
+	})
+
+	typeAndEnter(sim, "second")
+	waitText(t, app, sim, "Permission required")
+	sim.InjectKey(tcell.KeyRune, 'a', 0)
+	select {
+	case got := <-decisions:
+		if got != permission.Allow {
+			t.Fatalf("'a' decision = %v want allow", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("'a' did not resolve approval")
+	}
+	waitText(t, app, sim, "approval=allow")
+	waitForUI(t, app, "always allowed recorded", func() bool {
+		got := backend.allowedTools()
+		return len(got) == 1 && got[0] == "write_file"
+	})
+	waitForUI(t, app, "second turn done", func() bool { return !sh.Running() })
+	waitForUI(t, app, "composer focused after allow", func() bool {
+		return app.Focused() == sh.composer.Node
+	})
+
+	// Mouse click the Allow button in the approval footer.
+	typeAndEnter(sim, "third")
+	text = waitText(t, app, sim, "Permission required")
+	y := rowContaining(text, "Always allow tool")
+	if y < 0 {
+		t.Fatalf("approval footer not found:\n%s", text)
+	}
+	line := strings.Split(text, "\n")[y]
+	x := strings.Index(line, "Allow")
+	if x < 0 {
+		t.Fatalf("Allow button not found on row %q", line)
+	}
+	clickCell(t, sim, x+2, y)
+	select {
+	case got := <-decisions:
+		if got != permission.Allow {
+			t.Fatalf("Allow click decision = %v want allow", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Allow click did not resolve approval")
+	}
+	waitText(t, app, sim, "approval=allow")
+	waitForUI(t, app, "third turn done", func() bool { return !sh.Running() })
+}
