@@ -146,6 +146,27 @@ Limits are DevEco's published model catalog at the time of writing. The channel
 has no `/models` route, so the model list is the one above. A static `api_key`
 set on the endpoint is sent as is.
 
+**Who the channel sees.** Each request carries what the DevEco Code CLI sends
+for its own provider: a conversation (`Chat-Id`), the session it belongs to
+(`Session-Id`, `X-DevEco-Session`; a one-shot run names its conversation as the
+session), a fresh `X-DevEco-Request` per request, and the caller
+(`User-Agent: ggcode/<version>`, `X-DevEco-Client: ggcode`). The channel does
+not require them, but in measurement it refused requests that carried no
+session (`The server is busy`) while it served identified ones in the same
+seconds. It refuses a `Session-Id` longer than 32 bytes, so a ggcode session id
+that would not fit (a UUID, say) is replaced by a short stand-in that stays the
+same for that session. To present a different identity, name it in
+`impersonate.custom_headers`; those are sent as written, to every provider
+ggcode calls:
+
+```yaml
+impersonate:
+  preset: none
+  custom_headers:
+    X-DevEco-Client: cli
+    User-Agent: deveco/0.2.6
+```
+
 > The integration follows the CLI's private login storage and its token
 > endpoint; neither is a documented contract. If a CLI update changes them,
 > log in again with the current CLI and update ggcode.
