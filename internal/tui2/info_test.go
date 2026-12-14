@@ -14,7 +14,8 @@ func TestSessionInfoSlashAndPalette(t *testing.T) {
 	backend := &fakeBackend{info: SessionInfo{
 		Vendor: "openai", Endpoint: "main", Model: "demo-model", Mode: "bypass",
 		WorkingDir: "/tmp/project", ContextUsed: 2048, ContextWindow: 8192,
-		InputTokens: 1234, OutputTokens: 567,
+		InputTokens: 1234, OutputTokens: 567, CacheReadTokens: 900, CacheWriteTokens: 50,
+		ReasoningEffort: "high",
 	}}
 	sh := New(Options{
 		App: app, SessionName: "Info Session", Backend: backend,
@@ -31,7 +32,8 @@ func TestSessionInfoSlashAndPalette(t *testing.T) {
 	text := waitText(t, app, sim, "Session info")
 	for _, want := range []string{
 		"Info Session", "demo-model", "openai / main", "BYPASS", "/tmp/project",
-		"25%", "2.0k / 8.2k", "1.2k input", "567 output", "2 rows",
+		"25%", "2.0k / 8.2k", "1.2k input", "567 output", "900 cache read", "50 cache write",
+		"Reasoning effort: high", "2 rows",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("session info missing %q:\n%s", want, text)

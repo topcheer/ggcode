@@ -62,6 +62,7 @@ func (b *AgentBackend) Info() SessionInfo {
 			info.ContextUsed = cm.TokenCount()
 			info.ContextWindow = cm.ContextWindow()
 		}
+		info.ReasoningEffort = strings.TrimSpace(b.ag.ReasoningEffort())
 	}
 	pol := b.policy
 	if pol == nil && b.ag != nil {
@@ -90,6 +91,8 @@ func (b *AgentBackend) Info() SessionInfo {
 	}
 	info.InputTokens = usage.InputTokens
 	info.OutputTokens = usage.OutputTokens
+	info.CacheReadTokens = usage.CacheRead
+	info.CacheWriteTokens = usage.CacheWrite
 	return info
 }
 

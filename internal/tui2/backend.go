@@ -27,16 +27,19 @@ type SessionSummary struct {
 // SessionInfo is the read-only metadata rendered in the header, status bar,
 // and context/usage meter.
 type SessionInfo struct {
-	Vendor        string
-	Endpoint      string
-	Model         string
-	Mode          string
-	WorkingDir    string
-	SessionID     string
-	ContextUsed   int
-	ContextWindow int
-	InputTokens   int
-	OutputTokens  int
+	Vendor           string
+	Endpoint         string
+	Model            string
+	Mode             string
+	WorkingDir       string
+	SessionID        string
+	ContextUsed      int
+	ContextWindow    int
+	InputTokens      int
+	OutputTokens     int
+	CacheReadTokens  int
+	CacheWriteTokens int
+	ReasoningEffort  string
 }
 
 // TurnRequest carries the per-turn callbacks the shell hands to a backend.

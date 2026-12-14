@@ -58,6 +58,11 @@ func (s *Shell) sessionInfoText() string {
 	}
 	fmt.Fprintf(&b, "- **Model:** %s\n", modelDetail)
 	fmt.Fprintf(&b, "- **Permission mode:** %s\n", mode)
+	effort := strings.ToLower(strings.TrimSpace(info.ReasoningEffort))
+	if effort == "" {
+		effort = "auto (adaptive)"
+	}
+	fmt.Fprintf(&b, "- **Reasoning effort:** %s\n", effort)
 	fmt.Fprintf(&b, "- **Working directory:** %s\n", wd)
 	if info.ContextWindow > 0 {
 		ratio := float64(info.ContextUsed) / float64(info.ContextWindow)
@@ -69,8 +74,12 @@ func (s *Shell) sessionInfoText() string {
 	} else {
 		b.WriteString("- **Context:** not reported\n")
 	}
-	if info.InputTokens > 0 || info.OutputTokens > 0 {
-		fmt.Fprintf(&b, "- **Last turn usage:** %s input \u00b7 %s output tokens\n", compactTokens(info.InputTokens), compactTokens(info.OutputTokens))
+	if info.InputTokens > 0 || info.OutputTokens > 0 || info.CacheReadTokens > 0 || info.CacheWriteTokens > 0 {
+		usage := fmt.Sprintf("%s input \u00b7 %s output tokens", compactTokens(info.InputTokens), compactTokens(info.OutputTokens))
+		if info.CacheReadTokens > 0 || info.CacheWriteTokens > 0 {
+			usage += fmt.Sprintf(" \u00b7 %s cache read \u00b7 %s cache write", compactTokens(info.CacheReadTokens), compactTokens(info.CacheWriteTokens))
+		}
+		fmt.Fprintf(&b, "- **Last turn usage:** %s\n", usage)
 	} else {
 		b.WriteString("- **Last turn usage:** no usage data yet\n")
 	}
