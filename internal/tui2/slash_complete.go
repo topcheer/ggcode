@@ -1,0 +1,143 @@
+package tui2
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+type slashCommandSpec struct {
+	name string
+	desc string
+}
+
+// slashCommandSpecs is the completion order shown while typing a slash
+// command. Aliases (/?, /reset, /models, ...) are still accepted when run.
+var slashCommandSpecs = []slashCommandSpec{
+	{"/help", "Show keyboard shortcuts and slash commands"},
+	{"/new", "Start a new session"},
+	{"/model", "Switch model"},
+	{"/mode", "Show or set permission mode"},
+	{"/effort", "Cycle or set reasoning effort"},
+	{"/find", "Search the transcript"},
+	{"/history", "Recall an earlier prompt"},
+	{"/info", "Show session model, mode and usage"},
+	{"/copy", "Copy the last assistant response"},
+	{"/export", "Copy the transcript as Markdown"},
+	{"/rename", "Rename the current session"},
+	{"/title", "Show or set the session title"},
+	{"/delete", "Delete the current session"},
+	{"/clear", "Clear the transcript"},
+	{"/sidebar", "Toggle the session sidebar"},
+	{"/expand", "Expand or collapse the newest tool/thinking row"},
+	{"/quit", "Exit ggcode"},
+}
+
+func (s *Shell) buildSlashBar(root *core.Node) {
+	th := s.theme
+	s.slashBar = widgets.NewText("tui2.slashbar", widgets.TextOptions{
+		Style:    core.Style{Fg: th.Accent, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.slashBar.Node.Style.Height = core.Px(1)
+	s.slashBar.Node.Style.FlexShrink = 0
+	s.slashBar.Node.Style.Padding = core.Symmetric(0, 1)
+	s.slashBar.Node.Style.Width = core.Percent(100)
+	s.slashBar.Node.Visible = false
+	root.AddChild(s.slashBar.Node)
+}
+
+// onComposerChange refreshes inline slash-command suggestions.
+func (s *Shell) onComposerChange(text string) {
+	if s.slashBar == nil {
+		return
+	}
+	if !strings.HasPrefix(text, "/") || strings.ContainsAny(text, " \t\n\r") {
+		s.hideSlashSuggestions()
+		return
+	}
+	prefix := strings.ToLower(strings.TrimPrefix(text, "/"))
+	matches := make([]slashCommandSpec, 0, len(slashCommandSpecs))
+	for _, c := range slashCommandSpecs {
+		name := strings.TrimPrefix(c.name, "/")
+		if strings.HasPrefix(strings.ToLower(name), prefix) {
+			matches = append(matches, c)
+		}
+	}
+	if len(matches) == 0 {
+		s.hideSlashSuggestions()
+		return
+	}
+	s.slashList = matches
+	// Reset to the first match whenever the typed text changes; only the
+	// Up/Down handlers move the selection without changing the text.
+	s.slashIdx = 0
+	s.slashBar.Node.Visible = true
+	s.renderSlashBar()
+	s.slashBar.Node.MarkDirty()
+	s.app.RequestRender()
+}
+
+func (s *Shell) renderSlashBar() {
+	if s.slashBar == nil || len(s.slashList) == 0 {
+		return
+	}
+	if s.slashIdx < 0 || s.slashIdx >= len(s.slashList) {
+		s.slashIdx = 0
+	}
+	c := s.slashList[s.slashIdx]
+	text := fmt.Sprintf("\u25b8 %s  %s", c.name, c.desc)
+	if len(s.slashList) > 1 {
+		text += fmt.Sprintf("  (%d/%d \u00b7 \u2191\u2193 \u00b7 tab complete)", s.slashIdx+1, len(s.slashList))
+	} else {
+		text += "  (tab complete)"
+	}
+	s.slashBar.SetText(text)
+}
+
+func (s *Shell) hideSlashSuggestions() {
+	if s.slashBar != nil && s.slashBar.Node.Visible {
+		s.slashBar.Node.Visible = false
+		s.slashBar.Node.MarkDirty()
+		if s.app != nil {
+			s.app.RequestRender()
+		}
+	}
+	s.slashList = nil
+	s.slashIdx = 0
+}
+
+// handleSlashNavKey intercepts Up/Down/Tab while suggestions are visible.
+func (s *Shell) handleSlashNavKey(ev *core.KeyEvent) bool {
+	if s.slashBar == nil || !s.slashBar.Node.Visible || len(s.slashList) == 0 {
+		return false
+	}
+	switch ev.Key {
+	case core.KeyUp:
+		s.slashIdx = (s.slashIdx - 1 + len(s.slashList)) % len(s.slashList)
+		s.renderSlashBar()
+		s.slashBar.Node.MarkDirty()
+		return true
+	case core.KeyDown:
+		s.slashIdx = (s.slashIdx + 1) % len(s.slashList)
+		s.renderSlashBar()
+		s.slashBar.Node.MarkDirty()
+		return true
+	case core.KeyTab:
+		if ev.Mods != 0 {
+			return false
+		}
+		cmd := s.slashList[s.slashIdx].name
+		s.hideSlashSuggestions()
+		if s.composer != nil {
+			s.composer.SetValue(cmd + " ")
+			s.composer.Node.MarkDirty()
+		}
+		return true
+	}
+	return false
+}

@@ -24,6 +24,7 @@ const helpText = `# Keyboard shortcuts
 
 # Slash commands
 
+- Type **/** for inline command suggestions · **↑↓** choose · **Tab** complete
 - **/help** — this help
 - **/clear** — clear the transcript
 - **/new** — start a new session

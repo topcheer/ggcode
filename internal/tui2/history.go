@@ -196,6 +196,7 @@ func (s *Shell) loadSelectedHistory() {
 	if s.composer != nil {
 		s.composer.SetValue(text)
 		s.composer.Node.MarkDirty()
+		s.onComposerChange(text)
 	}
 	s.app.Focus(s.composer.Node)
 	s.SetStatus("Recalled prompt \u00b7 edit or enter to send")

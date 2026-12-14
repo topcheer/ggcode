@@ -76,6 +76,9 @@ type Shell struct {
 	list         *widgets.VirtualList
 	composerWrap *core.Node
 	composer     *widgets.Textarea
+	slashBar     *widgets.Text
+	slashList    []slashCommandSpec
+	slashIdx     int
 	statusIcon   *widgets.Spinner
 	statusText   *widgets.Text
 	modeText     *widgets.Text
@@ -197,6 +200,7 @@ func New(opts Options) *Shell {
 	s.buildHeader(root)
 	body := s.buildBody(root)
 	_ = body
+	s.buildSlashBar(root)
 	s.buildComposer(root)
 	s.buildStatus(root)
 	s.bindKeys()
@@ -471,11 +475,22 @@ func (s *Shell) buildComposer(root *core.Node) {
 		MinLines:     1,
 		MaxLines:     6,
 		EnterSubmits: true,
+		OnChange:     s.onComposerChange,
 		OnSubmit:     s.Submit,
 		OnCancel:     s.cancelIfRunning,
 	})
 	s.composer.Node.Style.FlexGrow = 1
 	s.composer.Node.Style.FlexShrink = 1
+	origComposerKey := s.composer.Node.KeyFunc
+	s.composer.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		if s.handleSlashNavKey(ev) {
+			return true
+		}
+		if origComposerKey != nil {
+			return origComposerKey(n, ev)
+		}
+		return false
+	}
 	s.composerWrap.AddChild(s.composer.Node)
 }
 
@@ -750,6 +765,7 @@ func (s *Shell) Submit(text string) {
 	if text == "" {
 		return
 	}
+	s.hideSlashSuggestions()
 	if strings.HasPrefix(text, "/") && s.handleSlashCommand(text) {
 		s.composer.Clear()
 		s.recordHistory(text)
