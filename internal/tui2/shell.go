@@ -509,7 +509,7 @@ func (s *Shell) bindKeys() {
 	km.Bind("ctrl+c", "app.interrupt")
 	km.On("app.interrupt", interrupt)
 	km.Bind("shift+tab", "mode.cycle")
-	km.On("mode.cycle", s.cycleMode)
+	km.On("mode.cycle", s.handleModeCycleKey)
 	km.Bind("ctrl+f", "find.open")
 	km.On("find.open", s.OpenFind)
 	km.Bind("ctrl+r", "history.open")
@@ -527,9 +527,17 @@ func (s *Shell) bindKeys() {
 	km.Bind("ctrl+shift+c", "selection.copy")
 	km.On("selection.copy", func() { s.app.CopySelection() })
 	km.Bind("pgup", "transcript.page_up")
-	km.On("transcript.page_up", func() { s.scrollTranscriptPage(-1) })
+	km.On("transcript.page_up", func() {
+		if s.liveTopLayer() == nil {
+			s.scrollTranscriptPage(-1)
+		}
+	})
 	km.Bind("pgdn", "transcript.page_down")
-	km.On("transcript.page_down", func() { s.scrollTranscriptPage(1) })
+	km.On("transcript.page_down", func() {
+		if s.liveTopLayer() == nil {
+			s.scrollTranscriptPage(1)
+		}
+	})
 }
 
 func (s *Shell) scrollTranscriptPage(dir int) {
@@ -827,8 +835,21 @@ func (s *Shell) stopSpinner() {
 	}
 }
 
+// handleModeCycleKey dispatches Shift+Tab: with a modal open it traverses
+// focus inside the dialog; otherwise it cycles the permission mode.
+func (s *Shell) handleModeCycleKey() {
+	if s.liveTopLayer() != nil {
+		s.app.CycleFocus(-1)
+		return
+	}
+	s.cycleMode()
+}
+
 // cycleMode switches the live permission mode (supervised <-> bypass).
 func (s *Shell) cycleMode() {
+	if s.liveTopLayer() != nil {
+		return
+	}
 	if s.backend == nil {
 		s.toast("No permission policy is attached", s.theme.Warning)
 		return
@@ -861,6 +882,9 @@ func (s *Shell) cycleMode() {
 
 // cycleReasoningEffort cycles auto/low/medium/high via the backend.
 func (s *Shell) cycleReasoningEffort() {
+	if s.liveTopLayer() != nil {
+		return
+	}
 	if s.backend == nil {
 		s.toast("No model is attached", s.theme.Warning)
 		return
@@ -916,6 +940,9 @@ func (s *Shell) CycleSession(delta int) bool {
 // ToggleLastExpandable expands or collapses the newest tool/thinking row so
 // keyboard-only users get the same detail toggle as mouse clicks.
 func (s *Shell) ToggleLastExpandable() bool {
+	if s.liveTopLayer() != nil {
+		return false
+	}
 	for i := len(s.entries) - 1; i >= 0; i-- {
 		e := s.entries[i]
 		if e.Kind != EntryTool && e.Kind != EntryReasoning {
@@ -949,6 +976,9 @@ func (s *Shell) ToggleLastExpandable() bool {
 
 // ToggleSidebar shows or hides the session sidebar.
 func (s *Shell) ToggleSidebar() {
+	if s.liveTopLayer() != nil {
+		return
+	}
 	s.sidebarShown = !s.sidebarShown
 	s.sidebarWrap.Visible = s.sidebarShown
 	s.sidebarWrap.MarkDirty()
@@ -1007,6 +1037,9 @@ func (s *Shell) SetMessages(msgs []Message) {
 // SelectSession activates the sidebar entry with id, invokes OnSessionSelect,
 // and updates the header/status.
 func (s *Shell) SelectSession(id string) bool {
+	if s.liveTopLayer() != nil {
+		return false
+	}
 	if s.running {
 		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
 		return false
@@ -1036,6 +1069,9 @@ func (s *Shell) SelectSession(id string) bool {
 
 // NewSession starts a fresh session or delegates to OnNewSession.
 func (s *Shell) NewSession() {
+	if s.liveTopLayer() != nil {
+		return
+	}
 	if s.running {
 		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
 		return
@@ -1057,6 +1093,9 @@ func (s *Shell) NewSession() {
 
 // ClearTranscript empties the transcript without cancelling a run.
 func (s *Shell) ClearTranscript() {
+	if s.liveTopLayer() != nil {
+		return
+	}
 	if s.running {
 		s.toast("Cannot clear while running \u00b7 esc to cancel", s.theme.Warning)
 		return

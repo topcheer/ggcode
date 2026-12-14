@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -107,4 +108,99 @@ func TestAltETogglesNewestExpandableRow(t *testing.T) {
 	})
 	waitNoText(t, app, sim, "args")
 	waitText(t, app, sim, "Collapsed read_file row")
+}
+
+func TestShiftTabInsideModalTraversesFocusInsteadOfCyclingMode(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised"}}
+	sh := New(Options{App: app, SessionName: "modal", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "SUPERVISED")
+
+	// Open the delete confirmation modal: shift+tab must move focus between
+	// its keyboard-focusable buttons instead of cycling the permission mode.
+	openPaletteCommand(t, sim, app, "delete current session")
+	waitForUI(t, app, "delete modal open with cancel focused", func() bool {
+		return sh.deleteSess != nil && app.Focused() != nil && app.Focused().ID == "delete.cancel"
+	})
+	beforeFocusID := uiEval(t, app, func() string { return app.Focused().ID })
+	sim.InjectKey(tcell.KeyBacktab, 0, 0)
+	waitForUI(t, app, "shift+tab moved focus inside modal", func() bool {
+		return app.Focused() != nil && app.Focused().ID != beforeFocusID && sh.deleteSess != nil
+	})
+	if got := uiEval(t, app, func() string { return sh.modeText.Value }); got != "SUPERVISED" {
+		t.Fatalf("mode changed behind modal: %s", got)
+	}
+	if got := uiEval(t, app, func() string { return backend.info.Mode }); got != "supervised" {
+		t.Fatalf("backend mode changed behind modal: %s", got)
+	}
+	// Esc still closes the modal and restores composer focus.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitNoText(t, app, sim, "Delete session")
+	waitForUI(t, app, "composer focus restored", func() bool {
+		return app.Focused() == sh.composer.Node
+	})
+	// Outside a modal shift+tab still cycles the permission mode.
+	sim.InjectKey(tcell.KeyBacktab, 0, 0)
+	waitForUI(t, app, "shift+tab cycles mode outside modal", func() bool {
+		return backend.info.Mode == "bypass" && sh.modeText.Value == "BYPASS"
+	})
+}
+
+func TestKeyboardButtonActivationInDeleteDialog(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "keys", Backend: &fakeBackend{},
+		Sessions:        []SessionSummary{{ID: "k1", Title: "Keys", Detail: "demo"}},
+		ActiveSessionID: "k1",
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Keys")
+	openPaletteCommand(t, sim, app, "delete current session")
+	waitForUI(t, app, "delete dialog cancel button focused", func() bool {
+		return sh.deleteSess != nil && app.Focused() != nil && app.Focused().ID == "delete.cancel"
+	})
+	// Tab one step at a time until the Delete button is focused.
+	focusedID := ""
+	for i := 0; i < 6; i++ {
+		focusedID = uiEval(t, app, func() string {
+			if app.Focused() == nil {
+				return ""
+			}
+			return app.Focused().ID
+		})
+		if focusedID == "delete.confirm" {
+			break
+		}
+		prev := focusedID
+		sim.InjectKey(tcell.KeyTab, 0, 0)
+		waitForUI(t, app, "tab moves focus between dialog controls", func() bool {
+			return app.Focused() != nil && app.Focused().ID != prev
+		})
+	}
+	if focusedID != "delete.confirm" {
+		t.Fatalf("never focused Delete button, last %q", focusedID)
+	}
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if uiEval(t, app, func() bool {
+			return sh.deleteSess == nil && len(sh.sessions) == 1 && sh.sessions[0].Title == "New session"
+		}) {
+			break
+		}
+		if time.Now().After(deadline) {
+			state := uiEval(t, app, func() string {
+				fid := ""
+				if app.Focused() != nil {
+					fid = app.Focused().ID
+				}
+				return fmt.Sprintf("focus=%s deleteSess=%v sessions=%+v active=%s status=%s", fid, sh.deleteSess != nil, sh.sessions, sh.activeSess, sh.statusText.Value)
+			})
+			t.Fatalf("enter did not activate Delete button: %s", state)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
