@@ -77,3 +77,25 @@ func TestSidebarVirtualListScrollsAndKeepsActiveVisible(t *testing.T) {
 	})
 	waitText(t, app, sim, "Switched to Session 00")
 }
+
+func TestSidebarNewSessionRowClick(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "Only", Backend: &fakeBackend{},
+		Sessions:        []SessionSummary{{ID: "s1", Title: "Only", Detail: "demo"}},
+		ActiveSessionID: "s1",
+	})
+	startRun(t, app)
+	text := waitText(t, app, sim, "+ New session")
+	y := rowContaining(text, "+ New session")
+	if y < 0 {
+		t.Fatalf("new session row missing:\n%s", text)
+	}
+	clickCell(t, sim, 5, y)
+	waitForUI(t, app, "clicking + New session creates a session", func() bool {
+		return len(sh.sessions) == 2 && sh.activeSess == "local-1" &&
+			sh.activeSession().Title == "New session 1"
+	})
+	waitText(t, app, sim, "New session 1")
+}

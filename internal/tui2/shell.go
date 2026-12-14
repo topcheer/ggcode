@@ -69,6 +69,7 @@ type Shell struct {
 	headerTitle  *widgets.Text
 	headerHint   *widgets.Text
 	sidebarWrap  *core.Node
+	sidebarNew   *core.Node
 	sidebarList  *widgets.VirtualList
 	sidebarHint  *widgets.Text
 	welcomeWrap  *core.Node
@@ -392,6 +393,41 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	sideTitle.Node.Style.FlexShrink = 0
 	sideTitle.Node.Style.Margin = core.Insets{Bottom: 1}
 	s.sidebarWrap.AddChild(sideTitle.Node)
+
+	s.sidebarNew = core.NewNode("tui2.sidebar.new")
+	s.sidebarNew.Style.Height = core.Px(1)
+	s.sidebarNew.Style.FlexShrink = 0
+	s.sidebarNew.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		bg := th.Panel
+		fg := th.Accent
+		if n.Hovered {
+			bg = th.Hover
+			fg = th.Text
+		}
+		ctx.Fill(n.Bounds, core.Style{Bg: bg})
+		label := textutil.Truncate("+ New session", n.Bounds.W, "\u2026")
+		ctx.Text(n.Bounds.X, n.Bounds.Y, label, core.Style{Fg: fg, Bg: bg, Bold: true}, "")
+	}
+	s.sidebarNew.EventFunc = func(n *core.Node, ev *core.Event) bool {
+		if ev.Type != core.EventMouse {
+			return false
+		}
+		switch ev.Mouse.Action {
+		case core.MouseEnter:
+			n.Hovered = true
+			n.MarkDirty()
+			return true
+		case core.MouseLeave:
+			n.Hovered = false
+			n.MarkDirty()
+			return true
+		case core.MouseClick:
+			s.NewSession()
+			return true
+		}
+		return false
+	}
+	s.sidebarWrap.AddChild(s.sidebarNew)
 
 	s.sidebarList = widgets.NewVirtualList("tui2.sidebar.list", widgets.VirtualListOptions{
 		FixedItemHeight: 2,

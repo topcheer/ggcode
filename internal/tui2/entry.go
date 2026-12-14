@@ -83,21 +83,6 @@ func toolArgsText(raw string) string {
 	return truncateToolText(raw)
 }
 
-func compactArgs(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	var v any
-	if err := json.Unmarshal([]byte(raw), &v); err == nil {
-		if b, err := json.Marshal(v); err == nil {
-			raw = string(b)
-		}
-	}
-	raw = strings.Join(strings.Fields(raw), " ")
-	return textutil.Truncate(raw, 80, "\u2026")
-}
-
 func (e *Entry) clickable() bool {
 	return e != nil && (e.Kind == EntryTool || e.Kind == EntryReasoning)
 }
