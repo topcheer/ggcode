@@ -1,0 +1,121 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/session"
+)
+
+func TestMessagesFromSessionFiltersTextAndSkipsToolOnly(t *testing.T) {
+	ses := &session.Session{
+		Messages: []provider.Message{
+			{Role: "system", Content: []provider.ContentBlock{{Type: "text", Text: "ignored"}}},
+			{Role: "user", Content: []provider.ContentBlock{
+				{Type: "text", Text: "hello"},
+				{Type: "tool_result", Text: "not shown"},
+			}},
+			{Role: "assistant", Content: []provider.ContentBlock{{Type: "text", Text: "world"}}},
+			{Role: "assistant", Content: []provider.ContentBlock{{Type: "tool_use", Text: "no text"}}},
+		},
+	}
+	got := messagesFromSession(ses)
+	if len(got) != 2 || got[0].Role != "user" || got[0].Text != "hello" || got[1].Role != "assistant" || got[1].Text != "world" {
+		t.Fatalf("messagesFromSession = %+v", got)
+	}
+	// Falls back to ContextMessages when Messages is empty.
+	ses2 := &session.Session{
+		ContextMessages: []provider.Message{{Role: "assistant", Content: []provider.ContentBlock{{Type: "text", Text: "ctx"}}}},
+	}
+	got2 := messagesFromSession(ses2)
+	if len(got2) != 1 || got2[0].Text != "ctx" {
+		t.Fatalf("messagesFromSession context fallback = %+v", got2)
+	}
+	if len(messagesFromSession(nil)) != 0 {
+		t.Fatal("nil session should yield no messages")
+	}
+}
+
+type fakeSessionStore struct {
+	session.Store
+	sessions map[string]*session.Session
+}
+
+func (f *fakeSessionStore) Save(s *session.Session) error {
+	if f.sessions == nil {
+		f.sessions = map[string]*session.Session{}
+	}
+	f.sessions[s.ID] = s
+	return nil
+}
+
+func (f *fakeSessionStore) ListForWorkspace(workspace string) ([]*session.Session, error) {
+	var out []*session.Session
+	for _, s := range f.sessions {
+		if s.Workspace == workspace {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func TestLoadSessionSummariesActiveFirstCapAndWorkspace(t *testing.T) {
+	store := &fakeSessionStore{}
+	workspace := "/tmp/opentui-workspace-a"
+	base := time.Now().Add(-time.Hour)
+	mk := func(id, title, model, ws string, updated time.Time) {
+		s := session.NewSession("vendor", "endpoint", model)
+		s.ID = id
+		s.Title = title
+		s.Workspace = ws
+		s.UpdatedAt = updated
+		s.CreatedAt = updated
+		if err := store.Save(s); err != nil {
+			t.Fatalf("save %s: %v", id, err)
+		}
+	}
+	mk("active", "", "model-active", workspace, base.Add(30*time.Minute))
+	for i := 0; i < 12; i++ {
+		mk(fmt.Sprintf("s%02d", i), fmt.Sprintf("Session %02d", i), "model-other", workspace, base.Add(time.Duration(i)*time.Minute))
+	}
+	mk("foreign", "Foreign workspace", "model-foreign", "/tmp/opentui-workspace-b", base.Add(2*time.Hour))
+
+	out := loadSessionSummaries(store, workspace, "active", "Active live")
+	if len(out) != 10 {
+		t.Fatalf("summary count = %d want 10: %+v", len(out), out)
+	}
+	if out[0].ID != "active" || out[0].Title != "Active live" {
+		t.Fatalf("active summary = %+v", out[0])
+	}
+	if !strings.Contains(out[0].Detail, "model-active") {
+		t.Fatalf("active detail = %q", out[0].Detail)
+	}
+	for _, s := range out {
+		if s.ID == "foreign" {
+			t.Fatalf("foreign workspace session leaked into summaries: %+v", out)
+		}
+	}
+	seen := map[string]bool{}
+	for _, s := range out {
+		if seen[s.ID] {
+			t.Fatalf("duplicate summary %q", s.ID)
+		}
+		seen[s.ID] = true
+	}
+
+	// When the active title is empty, the summary from the store is used and
+	// the active session still lands first.
+	out2 := loadSessionSummaries(store, workspace, "active", "")
+	if len(out2) == 0 || out2[0].ID != "active" || out2[0].Title != "New session" {
+		// The fixture session has an empty title, so it falls back to New session.
+		t.Fatalf("active fallback summary = %+v", out2)
+	}
+	// Active missing from the store still gets a placeholder entry.
+	out3 := loadSessionSummaries(store, workspace, "missing", "Missing")
+	if len(out3) != 10 || out3[0].ID != "missing" || out3[0].Title != "Missing" {
+		t.Fatalf("missing active summary = %+v", out3)
+	}
+}

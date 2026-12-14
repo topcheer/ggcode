@@ -554,3 +554,40 @@ func TestShellApprovalDenyAndAlwaysAllow(t *testing.T) {
 	waitText(t, app, sim, "approval=allow")
 	waitForUI(t, app, "third turn done", func() bool { return !sh.Running() })
 }
+
+func TestShellKeyboardPageScroll(t *testing.T) {
+	sim := newSim(t, 100, 20)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	msgs := make([]Message, 0, 30)
+	for i := 0; i < 30; i++ {
+		msgs = append(msgs, Message{Role: "user", Text: strings.Repeat("row content ", 8)})
+	}
+	sh := New(Options{
+		App:         app,
+		SessionName: "scroll",
+		Backend:     &fakeBackend{},
+		Messages:    msgs,
+	})
+	done := make(chan error, 1)
+	go func() { done <- app.Run() }()
+	t.Cleanup(func() {
+		app.Quit()
+		<-done
+	})
+	<-app.Ready()
+	waitText(t, app, sim, "row content")
+	waitForUI(t, app, "list scrolled to bottom initially", func() bool {
+		return sh.list.MaxOffset() > 0 && sh.list.Offset() == sh.list.MaxOffset()
+	})
+	bottom := uiEval(t, app, func() int { return sh.list.Offset() })
+	sim.InjectKey(tcell.KeyPgUp, 0, 0)
+	waitForUI(t, app, "pgup scrolls up", func() bool {
+		off := sh.list.Offset()
+		return off < bottom && off >= 0
+	})
+	up := uiEval(t, app, func() int { return sh.list.Offset() })
+	sim.InjectKey(tcell.KeyPgDn, 0, 0)
+	waitForUI(t, app, "pgdn scrolls down", func() bool {
+		return sh.list.Offset() > up
+	})
+}

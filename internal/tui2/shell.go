@@ -372,7 +372,7 @@ func (s *Shell) buildComposer(root *core.Node) {
 		Style:        core.Style{Bg: th.Panel, Fg: th.Text},
 		FocusStyle:   core.Style{Bg: th.Panel, Fg: th.Text},
 		CursorStyle:  core.Style{Bg: th.AccentSoft, Fg: th.Text},
-		Placeholder:  "Message\u2026  (enter send \u00b7 ctrl+j newline)",
+		Placeholder:  composerIdlePlaceholder,
 		MinLines:     1,
 		MaxLines:     6,
 		EnterSubmits: true,
@@ -467,6 +467,21 @@ func (s *Shell) bindKeys() {
 	km.On("app.interrupt", interrupt)
 	km.Bind("ctrl+shift+c", "selection.copy")
 	km.On("selection.copy", func() { s.app.CopySelection() })
+	km.Bind("pgup", "transcript.page_up")
+	km.On("transcript.page_up", func() { s.scrollTranscriptPage(-1) })
+	km.Bind("pgdn", "transcript.page_down")
+	km.On("transcript.page_down", func() { s.scrollTranscriptPage(1) })
+}
+
+func (s *Shell) scrollTranscriptPage(dir int) {
+	if s.list == nil {
+		return
+	}
+	page := s.list.Node.Bounds.H - 2
+	if page < 1 {
+		page = 10
+	}
+	s.list.ScrollBy(dir * page)
 }
 
 // App returns the underlying opentui application.
@@ -507,7 +522,12 @@ func (s *Shell) markdownOpts(text string) widgets.MarkdownOptions {
 	}
 }
 
-const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n**Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n**Enter** send \u00b7 **Ctrl+J** newline\n\nDrag to select text \u00b7 **Ctrl+Shift+C** copy"
+const (
+	composerIdlePlaceholder = "Message\u2026  (enter send \u00b7 ctrl+j newline)"
+	composerBusyPlaceholder = "Running\u2026  (esc or ctrl+c cancels)"
+)
+
+const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n**Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n**Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n\nDrag to select text \u00b7 **Ctrl+Shift+C** copy"
 
 func entryFromMessage(m Message) *Entry {
 	switch strings.ToLower(m.Role) {
@@ -1176,6 +1196,8 @@ func (s *Shell) startTurn(prompt string) {
 	s.cancelRequested = false
 	s.currentAssistant = nil
 	s.currentReasoning = nil
+	s.composer.Placeholder = composerBusyPlaceholder
+	s.composer.Node.MarkDirty()
 	s.SetStatus("Thinking\u2026")
 	s.startSpinner()
 	s.list.ScrollToBottom()
@@ -1226,6 +1248,10 @@ func (s *Shell) finishTurn(turn int, err error) {
 		}
 	}
 	s.running = false
+	if s.composer != nil && s.composer.Placeholder != composerIdlePlaceholder {
+		s.composer.Placeholder = composerIdlePlaceholder
+		s.composer.Node.MarkDirty()
+	}
 	if s.cancel != nil {
 		s.cancel()
 		s.cancel = nil
