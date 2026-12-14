@@ -29,6 +29,7 @@ const helpText = `# Keyboard shortcuts
 - **/new** — start a new session
 - **/find** — search the transcript
 - **/history** — recall an earlier prompt
+- **/info** — session model, mode, context usage and transcript stats
 - **/model** — switch model
 - **/mode [supervised|bypass]** — show or set permission mode
 - **/effort [auto|low|medium|high]** — cycle or set reasoning effort

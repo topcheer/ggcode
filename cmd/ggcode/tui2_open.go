@@ -47,6 +47,7 @@ func runOpenTUI(
 
 	backend := tui2.NewAgentBackend(ag, policy)
 	activateTUISession(ag, backend, store, ses)
+	applySessionProvider(ag, cfg, ses)
 
 	msgs := make([]tui2.Message, 0, 1+len(ses.Messages))
 	var notices []string
@@ -79,6 +80,7 @@ func runOpenTUI(
 				return
 			}
 			activateTUISession(ag, backend, store, loaded)
+			applySessionProvider(ag, cfg, loaded)
 			sh.SetMessages(messagesFromSession(loaded))
 			sh.SetSessions(loadSessionSummaries(store, workingDir, loaded.ID, loaded.Title), loaded.ID)
 			sh.SetStatus("Switched to " + loaded.Title)
@@ -278,6 +280,40 @@ func wireOpenTUIAskUser(registry *toolpkg.Registry, sh *tui2.Shell) {
 		return
 	}
 	ask.SetHandler(sh.RequestAskUser)
+}
+
+// applySessionProvider switches the live agent provider when a resumed or
+// selected session was created with a different vendor/endpoint/model than
+// the global config selection. The config itself is left untouched so other
+// sessions keep their own selection.
+func applySessionProvider(ag *agent.Agent, cfg *config.Config, ses *session.Session) {
+	if ag == nil || cfg == nil || ses == nil {
+		return
+	}
+	vendor := strings.TrimSpace(ses.Vendor)
+	endpoint := strings.TrimSpace(ses.Endpoint)
+	model := strings.TrimSpace(ses.Model)
+	if vendor == "" && endpoint == "" && model == "" {
+		return
+	}
+	if vendor == "" {
+		vendor = cfg.Vendor
+	}
+	if endpoint == "" {
+		endpoint = cfg.Endpoint
+	}
+	if model == "" {
+		model = cfg.Model
+	}
+	if vendor == cfg.Vendor && endpoint == cfg.Endpoint && model == cfg.Model {
+		return
+	}
+	resolved, prov, err := agentruntime.ResolveSelection(cfg, vendor, endpoint, model)
+	if err != nil {
+		debug.Log("tui2", "session provider %s/%s/%s: %v", vendor, endpoint, model, err)
+		return
+	}
+	agentruntime.ApplyProviderToAgent(ag, prov, resolved)
 }
 
 // activateTUISession swaps the agent context and backend store reference to ses.

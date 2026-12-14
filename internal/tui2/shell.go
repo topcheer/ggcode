@@ -148,6 +148,10 @@ type Shell struct {
 	helpOpen bool
 	helpDLG  *widgets.Dialog
 	helpMD   *widgets.Markdown
+
+	infoOpen bool
+	infoDLG  *widgets.Dialog
+	infoMD   *widgets.Markdown
 }
 
 // New builds the shell tree and focuses the composer.

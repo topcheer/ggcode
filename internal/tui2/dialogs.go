@@ -120,6 +120,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenHelp,
 		},
 		{
+			id: "info.open", title: "Session info", desc: "Show model, mode, context usage and transcript stats (/info)",
+			run: s.OpenSessionInfo,
+		},
+		{
 			id: "sidebar.toggle", title: "Toggle sidebar", desc: "Show or hide the session list",
 			run: s.ToggleSidebar,
 		},
