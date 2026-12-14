@@ -337,14 +337,43 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		Wrap:  textutil.WrapWord,
 	})
 	dlg.Body.AddChild(what.Node)
+	if label := toolDisplayLabel(toolName, input); label != "" && !strings.EqualFold(label, toolName) {
+		summary := widgets.NewText("approval.summary", widgets.TextOptions{
+			Text:  label,
+			Style: core.Style{Fg: th.Text},
+			Wrap:  textutil.WrapWord,
+		})
+		dlg.Body.AddChild(summary.Node)
+	}
 	risk := widgets.NewText("approval.risk", widgets.TextOptions{
 		Text:  "Review the arguments before allowing. Esc denies and keeps the run safe.",
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.WrapWord,
 	})
 	dlg.Body.AddChild(risk.Node)
-	shown := toolArgsText(input)
-	if shown != "" {
+	if path, preview, ok := approvalPreview(toolName, input); ok && preview != "" {
+		previewLabel := widgets.NewText("approval.diff.label", widgets.TextOptions{
+			Text:     "Changes to " + path,
+			Style:    core.Style{Fg: th.Muted},
+			Wrap:     textutil.NoWrap,
+			Truncate: true,
+		})
+		dlg.Body.AddChild(previewLabel.Node)
+		scroll := widgets.NewScrollBox("approval.diff.scroll", widgets.ScrollBoxOptions{
+			Background:    core.Style{Bg: th.Panel},
+			Scrollbar:     core.Style{Fg: th.Border, Dim: true},
+			ShowScrollbar: true,
+		})
+		scroll.Node.Style.Height = core.Px(8)
+		diffView := widgets.NewDiff("approval.diff", widgets.DiffOptions{
+			Text:  preview,
+			Style: core.Style{Fg: th.Text, Bg: th.Panel},
+			Wrap:  true,
+		})
+		diffView.Node.Style.Width = core.Percent(100)
+		scroll.Content.AddChild(diffView.Node)
+		dlg.Body.AddChild(scroll.Node)
+	} else if shown := toolArgsText(input); shown != "" {
 		if len([]rune(shown)) > 1400 {
 			shown = string([]rune(shown)[:1400]) + "\n\u2026"
 		}

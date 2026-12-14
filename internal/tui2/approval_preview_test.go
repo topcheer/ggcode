@@ -1,0 +1,63 @@
+package tui2
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+func TestApprovalPreviewEditFileDiffAndWriteFile(t *testing.T) {
+	label, preview, ok := approvalPreview("edit_file", `{"file_path":"demo.go","old_text":"old line\n","new_text":"new line\n"}`)
+	if !ok || label != "demo.go" || !strings.Contains(preview, "- old line") || !strings.Contains(preview, "+ new line") {
+		t.Fatalf("edit preview = %q %q ok=%v", label, preview, ok)
+	}
+	label, preview, ok = approvalPreview("write_file", `{"path":"new.txt","content":"hello\nworld\n"}`)
+	if !ok || label != "new.txt" || !strings.Contains(preview, "+ hello") || !strings.Contains(preview, "+ world") {
+		t.Fatalf("write preview = %q %q ok=%v", label, preview, ok)
+	}
+	if _, _, ok := approvalPreview("bash", `{"command":"ls"}`); ok {
+		t.Fatal("bash should not produce a file preview")
+	}
+	// Existing tool presentation helper still gives friendly labels.
+	if got := toolDisplayLabel("edit_file", `{"file_path":"demo.go"}`); !strings.Contains(got, "demo.go") || !(strings.Contains(got, "Edit") || strings.Contains(got, "Create")) {
+		t.Fatalf("toolDisplayLabel edit_file = %q", got)
+	}
+}
+
+func TestApprovalDialogShowsEditDiffPreview(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	decisions := make(chan permission.Decision, 1)
+	backend := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised"}}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		d := req.OnApproval(ctx, "edit_file", `{"file_path":"demo.go","old_text":"old line\n","new_text":"new line\n"}`)
+		decisions <- d
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "done"})
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	New(Options{App: app, SessionName: "approval", Backend: backend})
+	startRun(t, app)
+	typeAndEnter(sim, "edit it")
+	text := waitText(t, app, sim, "Permission required")
+	for _, want := range []string{"Allow edit_file to run?", "Changes to demo.go", "- old line", "+ new line"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("approval dialog missing %q:\n%s", want, text)
+		}
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	select {
+	case d := <-decisions:
+		if d != permission.Deny {
+			t.Fatalf("decision = %v want deny", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Esc did not resolve approval")
+	}
+}
