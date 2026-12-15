@@ -103,6 +103,7 @@ type Options struct {
 	OnIMBind          func(name string) error
 	OnIMUnbind        func(name string) error
 	OnIMClearChannel  func(name string) error
+	OnIMQR            func(name string) (qr, uri string, err error)
 	SettingsProvider  func() SettingsInput
 	OnSettingsSave    func(SettingsInput) error
 	PluginProvider    func() []PluginInfo

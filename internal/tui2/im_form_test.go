@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
@@ -33,6 +34,7 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 	saved := []IMAdapterConfigInfo{}
 	deleted := []string{}
 	bindActions := []string{}
+	qrShown := ""
 	sh := New(Options{
 		App: app, SessionName: "im-form", Backend: &fakeBackend{},
 		IMProvider: func() []IMAdapterInfo {
@@ -55,6 +57,10 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 			}
 			configs = append(configs, in)
 			return nil
+		},
+		OnIMQR: func(name string) (string, string, error) {
+			qrShown = name
+			return "IM-QR-LINE", "https://discord.com/users/123", nil
 		},
 		OnIMAction: func(action, name string) error {
 			switch action {
@@ -118,6 +124,11 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 	waitForUI(t, app, "panel reopened", func() bool { return sh.imPanel != nil })
 	uiEval(t, app, func() bool { sh.imPanelAction("toggle", "slack-team"); return true })
 	waitForUI(t, app, "existing disable action", func() bool { return len(configs) == 1 && !configs[0].Enabled })
+
+	clickText(t, sim, app, "Show QR")
+	waitForUI(t, app, "IM QR shown", func() bool {
+		return qrShown == "slack-team" && strings.Contains(strings.Join(entriesText(sh), "\n"), "IM-QR-LINE")
+	})
 
 	clickText(t, sim, app, "Bind workspace")
 	waitForUI(t, app, "bind action", func() bool { return len(bindActions) == 1 && bindActions[0] == "bind:slack-team" })

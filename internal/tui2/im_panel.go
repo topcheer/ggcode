@@ -190,6 +190,14 @@ func (s *Shell) OpenIM() {
 				},
 			},
 			{
+				Label: func(*listPanelState) string { return "Show QR" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.showIMQR(item.ID)
+					}
+				},
+			},
+			{
 				Label: func(*listPanelState) string { return "Bind workspace" },
 				OnClick: func(pl *listPanelState) {
 					if item, ok := pl.selected(); ok {
@@ -255,6 +263,28 @@ func (s *Shell) imInfoByName(name string) *IMAdapterInfo {
 		}
 	}
 	return nil
+}
+
+func (s *Shell) showIMQR(name string) {
+	if s.opts.OnIMQR == nil {
+		s.toast("IM pairing QR is unavailable", s.theme.Warning)
+		return
+	}
+	qr, uri, err := s.opts.OnIMQR(name)
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "IM pairing QR failed: " + err.Error()}, true)
+		s.toast("IM pairing QR failed", s.theme.Danger)
+		return
+	}
+	text := "IM pairing · " + name
+	if uri != "" {
+		text += "\nContact: " + uri
+	}
+	if qr != "" {
+		text += "\n\n" + qr
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: text}, true)
+	s.SetStatus("IM pairing QR: " + name)
 }
 
 func (s *Shell) imPanelAction(action, name string) {
