@@ -124,6 +124,14 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenSessionInfo,
 		},
 		{
+			id: "inspector.open", title: "Panel hub", desc: "Open any panel from one place (/inspector)",
+			run: s.OpenInspector,
+		},
+		{
+			id: "goal.open", title: "Goal graph", desc: "Show the workspace goal graph (/goal)",
+			run: s.OpenGoal,
+		},
+		{
 			id: "usage.open", title: "Vendor usage", desc: "Check vendor quota and balance usage (/usage)",
 			run: s.OpenUsage,
 		},

@@ -2,7 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
@@ -95,4 +100,94 @@ func openTUIUsageInfos(cfg *config.Config) []tui2.UsageInfo {
 		out.Windows = append(out.Windows, win)
 	}
 	return []tui2.UsageInfo{out}
+}
+
+// openTUIGoalReport renders .ggcode/goal-graph.json as Markdown for /goal.
+func openTUIGoalReport(workingDir string) string {
+	path := filepath.Join(workingDir, ".ggcode", "goal-graph.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var file struct {
+		Nodes map[string]*struct {
+			ID       string    `json:"id"`
+			Level    string    `json:"level"`
+			Title    string    `json:"title"`
+			Parent   string    `json:"parent"`
+			Status   string    `json:"status"`
+			NextStep string    `json:"next_step"`
+			Created  time.Time `json:"created_at"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil || len(file.Nodes) == 0 {
+		return ""
+	}
+	type node = struct {
+		ID       string    `json:"id"`
+		Level    string    `json:"level"`
+		Title    string    `json:"title"`
+		Parent   string    `json:"parent"`
+		Status   string    `json:"status"`
+		NextStep string    `json:"next_step"`
+		Created  time.Time `json:"created_at"`
+	}
+	nodes := map[string]*node{}
+	for id, n := range file.Nodes {
+		if n == nil {
+			continue
+		}
+		nn := &node{ID: n.ID, Level: n.Level, Title: n.Title, Parent: n.Parent, Status: n.Status, NextStep: n.NextStep, Created: n.Created}
+		if nn.ID == "" {
+			nn.ID = id
+		}
+		nodes[nn.ID] = nn
+	}
+	kids := map[string][]*node{}
+	var roots []*node
+	for _, n := range nodes {
+		if n.Parent == "" || nodes[n.Parent] == nil {
+			roots = append(roots, n)
+		} else {
+			kids[n.Parent] = append(kids[n.Parent], n)
+		}
+	}
+	sort.Slice(roots, func(i, j int) bool { return roots[i].Created.Before(roots[j].Created) })
+	for id := range kids {
+		list := kids[id]
+		sort.Slice(list, func(i, j int) bool { return list[i].Created.Before(list[j].Created) })
+	}
+	var b strings.Builder
+	done, total := 0, 0
+	for _, n := range nodes {
+		total++
+		if n.Status == "done" || n.Status == "dropped" {
+			done++
+		}
+	}
+	fmt.Fprintf(&b, "# Goal graph\n\n%d/%d nodes complete\n\n", done, total)
+	var walk func(n *node, depth int)
+	walk = func(n *node, depth int) {
+		marker := " "
+		switch n.Status {
+		case "done":
+			marker = "x"
+		case "in_progress":
+			marker = ">"
+		case "dropped":
+			marker = "-"
+		}
+		indent := strings.Repeat("  ", depth)
+		fmt.Fprintf(&b, "%s- [%s] **%s** `%s` · %s\n", indent, marker, n.Title, n.Level, n.Status)
+		if strings.TrimSpace(n.NextStep) != "" {
+			fmt.Fprintf(&b, "%s  - next: %s\n", indent, n.NextStep)
+		}
+		for _, c := range kids[n.ID] {
+			walk(c, depth+1)
+		}
+	}
+	for _, r := range roots {
+		walk(r, 0)
+	}
+	return strings.TrimSpace(b.String())
 }

@@ -57,6 +57,7 @@ type Options struct {
 	ConfigProvider  func() []SettingInfo
 	StatsProvider   func() string
 	UsageProvider   func() []UsageInfo
+	GoalProvider    func() string
 	OnModelSwitch   func(vendor, endpoint, model string) error
 	ModelOptions    []ModelOption
 	OnTurnComplete  func()
@@ -166,6 +167,10 @@ type Shell struct {
 	statsOpen        bool
 	statsDLG         *widgets.Dialog
 	statsMD          *widgets.Markdown
+	goalOpen         bool
+	goalDLG          *widgets.Dialog
+	goalMD           *widgets.Markdown
+	inspectorPanel   *listPanelState
 	contextOpen      bool
 	contextDLG       *widgets.Dialog
 	contextMD        *widgets.Markdown

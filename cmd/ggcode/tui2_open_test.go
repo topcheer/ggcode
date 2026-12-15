@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -247,5 +249,29 @@ func TestMessagesFromSessionKeepsImageAttachments(t *testing.T) {
 	}
 	if got[2].Role != "assistant" || got[2].Text != "A screenshot." {
 		t.Fatalf("assistant = %+v", got[2])
+	}
+}
+
+func TestOpenTUIGoalReportReadsGoalGraph(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".ggcode"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"nodes":{
+		"root":{"id":"root","level":"goal","title":"Ship TUI","status":"in_progress","created_at":"2026-12-01T00:00:00Z"},
+		"m1":{"id":"m1","level":"milestone","title":"Panels","parent":"root","status":"done","created_at":"2026-12-02T00:00:00Z"},
+		"m2":{"id":"m2","level":"milestone","title":"Polish","parent":"root","status":"pending","next_step":"add goal view","created_at":"2026-12-03T00:00:00Z"}
+	}}`
+	if err := os.WriteFile(filepath.Join(dir, ".ggcode", "goal-graph.json"), []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := openTUIGoalReport(dir)
+	for _, want := range []string{"# Goal graph", "1/3 nodes complete", "Ship TUI", "[x] **Panels**", "[ ] **Polish**", "next: add goal view"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("goal report missing %q:\n%s", want, got)
+		}
+	}
+	if got := openTUIGoalReport(t.TempDir()); got != "" {
+		t.Fatalf("missing goal graph should render empty, got %q", got)
 	}
 }
