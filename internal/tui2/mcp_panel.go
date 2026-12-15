@@ -156,6 +156,49 @@ func (s *Shell) OpenMCP() {
 			return false
 		},
 		OnClose: func() { s.mcpPanel = nil },
+		Actions: []listPanelAction{
+			{
+				Label: func(*listPanelState) string { return "Reconnect" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.mcpPanelAction("reconnect", item.ID)
+					}
+				},
+			},
+			{
+				Label: func(pl *listPanelState) string {
+					if item, ok := pl.selected(); ok {
+						if info := s.mcpInfoByName(item.ID); info != nil && info.Disabled {
+							return "Enable"
+						}
+					}
+					return "Disable"
+				},
+				OnClick: func(pl *listPanelState) {
+					item, ok := pl.selected()
+					if !ok {
+						return
+					}
+					info := s.mcpInfoByName(item.ID)
+					if info == nil {
+						return
+					}
+					action := "disable"
+					if info.Disabled {
+						action = "enable"
+					}
+					s.mcpPanelAction(action, item.ID)
+				},
+			},
+			{
+				Label: func(*listPanelState) string { return "Refresh" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.mcpPanelAction("refresh", item.ID)
+					}
+				},
+			},
+		},
 	})
 	s.mcpPanel = p
 }

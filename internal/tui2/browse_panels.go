@@ -88,12 +88,17 @@ func (s *Shell) OpenSkills() {
 			return fmt.Sprintf("%d/%d skills \u00b7 enter insert prompt \u00b7 esc close", n, len(s.skillsList))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
-			prompt := fmt.Sprintf("Use the %q skill: ", item.ID)
-			s.composer.SetValue(prompt)
-			s.composer.Node.MarkDirty()
-			s.app.Focus(s.composer.Node)
-			pl.close()
-			s.SetStatus("Inserted skill prompt: " + item.ID)
+			s.insertSkillPrompt(pl, item)
+		},
+		Actions: []listPanelAction{
+			{
+				Label: func(*listPanelState) string { return "Insert prompt" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.insertSkillPrompt(pl, item)
+					}
+				},
+			},
 		},
 		OnClose: func() { s.skillsPanel = nil },
 	})
@@ -156,13 +161,17 @@ func (s *Shell) OpenTools() {
 			return fmt.Sprintf("%d/%d tools \u00b7 enter copy tool name \u00b7 esc close", n, len(s.toolsList))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
-			if s.app.CopyText(item.ID) {
-				s.toast("Copied tool name: "+item.ID, s.theme.Success)
-			} else {
-				s.toast("Tool: "+item.ID, s.theme.Success)
-			}
-			pl.close()
-			s.SetStatus("Tool: " + item.ID)
+			s.copyToolName(pl, item)
+		},
+		Actions: []listPanelAction{
+			{
+				Label: func(*listPanelState) string { return "Copy name" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.copyToolName(pl, item)
+					}
+				},
+			},
 		},
 		OnClose: func() { s.toolsPanel = nil },
 	})
@@ -335,29 +344,30 @@ func (s *Shell) OpenFiles() {
 			return fmt.Sprintf("%d entries \u00b7 %s \u00b7 enter open/insert \u00b7 backspace up \u00b7 esc close", n, s.fileDisplayDir())
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
-			switch {
-			case strings.HasPrefix(item.ID, "dir:"):
-				name := strings.TrimPrefix(item.ID, "dir:")
-				if name == ".." {
-					s.fileGoParent()
-				} else {
-					s.fileEnterDir(filepath.Join(s.fileDir, name))
-				}
-			case strings.HasPrefix(item.ID, "file:"):
-				name := strings.TrimPrefix(item.ID, "file:")
-				rel := filepath.ToSlash(filepath.Join(s.fileDir, name))
-				cur := strings.TrimSpace(s.composer.Value())
-				if cur == "" {
-					s.composer.SetValue(rel)
-				} else {
-					s.composer.SetValue(strings.TrimRight(cur, " \n") + " " + rel)
-				}
-				s.composer.Node.MarkDirty()
-				s.app.Focus(s.composer.Node)
-				pl.close()
-				s.toast("Inserted path: "+rel, s.theme.Success)
-				s.SetStatus("Inserted path: " + rel)
-			}
+			s.activateFileItem(pl, item)
+		},
+		Actions: []listPanelAction{
+			{
+				Label: func(*listPanelState) string { return "Up" },
+				OnClick: func(pl *listPanelState) {
+					if s.fileDir != "" {
+						s.fileGoParent()
+					}
+				},
+			},
+			{
+				Label: func(pl *listPanelState) string {
+					if item, ok := pl.selected(); ok && strings.HasPrefix(item.ID, "dir:") {
+						return "Open"
+					}
+					return "Insert path"
+				},
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.activateFileItem(pl, item)
+					}
+				},
+			},
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
 			if ev.Key == core.KeyBackspace && strings.TrimSpace(pl.query()) == "" && s.fileDir != "" {
@@ -376,4 +386,49 @@ func sortToolInfos(list []ToolInfo) {
 	sort.Slice(list, func(i, j int) bool {
 		return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name)
 	})
+}
+
+func (s *Shell) insertSkillPrompt(pl *listPanelState, item widgets.SelectItem) {
+	prompt := fmt.Sprintf("Use the %q skill: ", item.ID)
+	s.composer.SetValue(prompt)
+	s.composer.Node.MarkDirty()
+	s.app.Focus(s.composer.Node)
+	pl.close()
+	s.SetStatus("Inserted skill prompt: " + item.ID)
+}
+
+func (s *Shell) copyToolName(pl *listPanelState, item widgets.SelectItem) {
+	if s.app.CopyText(item.ID) {
+		s.toast("Copied tool name: "+item.ID, s.theme.Success)
+	} else {
+		s.toast("Tool: "+item.ID, s.theme.Success)
+	}
+	pl.close()
+	s.SetStatus("Tool: " + item.ID)
+}
+
+func (s *Shell) activateFileItem(pl *listPanelState, item widgets.SelectItem) {
+	switch {
+	case strings.HasPrefix(item.ID, "dir:"):
+		name := strings.TrimPrefix(item.ID, "dir:")
+		if name == ".." {
+			s.fileGoParent()
+		} else {
+			s.fileEnterDir(filepath.Join(s.fileDir, name))
+		}
+	case strings.HasPrefix(item.ID, "file:"):
+		name := strings.TrimPrefix(item.ID, "file:")
+		rel := filepath.ToSlash(filepath.Join(s.fileDir, name))
+		cur := strings.TrimSpace(s.composer.Value())
+		if cur == "" {
+			s.composer.SetValue(rel)
+		} else {
+			s.composer.SetValue(strings.TrimRight(cur, " \n") + " " + rel)
+		}
+		s.composer.Node.MarkDirty()
+		s.app.Focus(s.composer.Node)
+		pl.close()
+		s.toast("Inserted path: "+rel, s.theme.Success)
+		s.SetStatus("Inserted path: " + rel)
+	}
 }

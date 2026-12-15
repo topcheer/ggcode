@@ -132,6 +132,38 @@ func (s *Shell) OpenIM() {
 			return false
 		},
 		OnClose: func() { s.imPanel = nil },
+		Actions: []listPanelAction{
+			{
+				Label: func(pl *listPanelState) string {
+					if item, ok := pl.selected(); ok {
+						if info := s.imInfoByName(item.ID); info != nil && info.Muted {
+							return "Unmute"
+						}
+					}
+					return "Mute"
+				},
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.imPanelAction("mute", item.ID)
+					}
+				},
+			},
+			{
+				Label: func(pl *listPanelState) string {
+					if item, ok := pl.selected(); ok {
+						if info := s.imInfoByName(item.ID); info != nil && info.Enabled {
+							return "Disable"
+						}
+					}
+					return "Enable"
+				},
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.imPanelAction("toggle", item.ID)
+					}
+				},
+			},
+		},
 	})
 	s.imPanel = p
 }

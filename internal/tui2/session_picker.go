@@ -67,13 +67,17 @@ func (s *Shell) OpenSessions() {
 			return fmt.Sprintf("%d/%d sessions \u00b7 enter switch \u00b7 esc close", n, len(s.sessions))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
-			id := item.ID
-			if id == s.activeSess {
-				pl.close()
-				return
-			}
-			pl.close()
-			s.SelectSession(id)
+			s.switchSessionFromPicker(pl, item)
+		},
+		Actions: []listPanelAction{
+			{
+				Label: func(*listPanelState) string { return "Switch" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.switchSessionFromPicker(pl, item)
+					}
+				},
+			},
 		},
 		OnClose: func() { s.sessionsPanel = nil },
 	})
@@ -82,3 +86,13 @@ func (s *Shell) OpenSessions() {
 
 // suppress unused core import if no key hooks are needed currently.
 var _ = core.KeyRune
+
+func (s *Shell) switchSessionFromPicker(pl *listPanelState, item widgets.SelectItem) {
+	id := item.ID
+	if id == s.activeSess {
+		pl.close()
+		return
+	}
+	pl.close()
+	s.SelectSession(id)
+}

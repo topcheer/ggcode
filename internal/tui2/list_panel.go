@@ -1,12 +1,22 @@
 package tui2
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 	"github.com/topcheer/go-opentui/route"
 	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
 )
+
+// listPanelAction is a clickable footer button for a list panel. Label is
+// evaluated on refresh so buttons can reflect the current selection.
+type listPanelAction struct {
+	Label   func(p *listPanelState) string
+	OnClick func(p *listPanelState)
+}
 
 // listPanelConfig describes a searchable list dialog used by panels such as
 // MCP servers, IM adapters, skills, tools, and the file browser.
@@ -21,17 +31,20 @@ type listPanelConfig struct {
 	OnSelect    func(p *listPanelState, item widgets.SelectItem, index int)
 	OnKey       func(p *listPanelState, ev *core.KeyEvent) bool
 	OnClose     func()
+	Actions     []listPanelAction
 }
 
 // listPanelState holds the widgets of one open searchable list panel.
 type listPanelState struct {
-	id     string
-	cfg    listPanelConfig
-	dlg    *widgets.Dialog
-	filter *widgets.Input
-	sel    *widgets.Select
-	detail *widgets.Text
-	hint   *widgets.Text
+	id      string
+	cfg     listPanelConfig
+	dlg     *widgets.Dialog
+	filter  *widgets.Input
+	sel     *widgets.Select
+	detail  *widgets.Text
+	hint    *widgets.Text
+	actions []listPanelAction
+	buttons []*widgets.Button
 }
 
 // openListPanel builds and pushes a searchable list dialog. The caller checks
@@ -41,7 +54,7 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		cfg.Width = 80
 	}
 	th := s.theme
-	p := &listPanelState{id: cfg.ID, cfg: cfg}
+	p := &listPanelState{id: cfg.ID, cfg: cfg, actions: cfg.Actions}
 	cleanup := func() {
 		if cb := p.cfg.OnClose; cb != nil {
 			cb()
@@ -51,6 +64,7 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		p.sel = nil
 		p.detail = nil
 		p.hint = nil
+		p.buttons = nil
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          cfg.ID,
@@ -122,8 +136,29 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		Truncate: true,
 	})
 	hint.Node.Style.Height = core.Px(1)
+	hint.Node.Style.FlexGrow = 1
+	hint.Node.Style.FlexShrink = 1
+	hint.Node.Style.MinWidth = core.Px(4)
 	dlg.Footer.AddChild(hint.Node)
 	p.hint = hint
+	for i := range cfg.Actions {
+		idx := i
+		btn := widgets.NewButton(fmt.Sprintf("%s.action.%d", cfg.ID, i), widgets.ButtonOptions{
+			Label:   " ",
+			Style:   core.Style{Fg: th.Accent, Bold: true},
+			Hover:   core.Style{Fg: th.Accent, Bold: true, Reverse: true},
+			Padding: core.Symmetric(0, 1),
+			OnClick: func() {
+				if idx < len(p.actions) && p.actions[idx].OnClick != nil {
+					p.actions[idx].OnClick(p)
+					p.syncActions()
+				}
+			},
+		})
+		btn.Node.Style.FlexShrink = 0
+		dlg.Footer.AddChild(btn.Node)
+		p.buttons = append(p.buttons, btn)
+	}
 
 	origRootKey := dlg.Root.KeyFunc
 	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
@@ -170,6 +205,38 @@ func (p *listPanelState) applyFilter(query string, keepSel bool) {
 	if p.hint != nil && p.cfg.Hint != nil {
 		p.hint.SetText(p.cfg.Hint(len(items)))
 	}
+	p.syncActions()
+}
+
+func (p *listPanelState) syncActions() {
+	if p == nil {
+		return
+	}
+	for i, btn := range p.buttons {
+		if i >= len(p.actions) || btn == nil || p.actions[i].Label == nil {
+			continue
+		}
+		label := strings.TrimSpace(p.actions[i].Label(p))
+		if label == "" {
+			label = "·"
+		}
+		if btn.Label != label {
+			btn.SetLabel(label)
+		}
+	}
+}
+
+// actionButton exposes a footer action button (used in tests).
+func (p *listPanelState) actionButton(label string) *widgets.Button {
+	if p == nil {
+		return nil
+	}
+	for _, b := range p.buttons {
+		if b != nil && strings.Contains(b.Label, label) {
+			return b
+		}
+	}
+	return nil
 }
 
 func (p *listPanelState) updateDetail() {

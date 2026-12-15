@@ -118,6 +118,37 @@ func (s *Shell) OpenCron() {
 			return false
 		},
 		OnClose: func() { s.cronPanel = nil },
+		Actions: []listPanelAction{
+			{
+				Label: func(pl *listPanelState) string {
+					if item, ok := pl.selected(); ok {
+						if j := s.cronInfoByID(item.ID); j != nil && j.Paused {
+							return "Resume"
+						}
+					}
+					return "Pause"
+				},
+				OnClick: func(pl *listPanelState) {
+					item, ok := pl.selected()
+					if !ok {
+						return
+					}
+					action := "pause"
+					if j := s.cronInfoByID(item.ID); j != nil && j.Paused {
+						action = "resume"
+					}
+					s.cronPanelAction(pl, action, item.ID)
+				},
+			},
+			{
+				Label: func(*listPanelState) string { return "Delete" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.cronPanelAction(pl, "delete", item.ID)
+					}
+				},
+			},
+		},
 	})
 }
 

@@ -158,6 +158,48 @@ func (s *Shell) OpenTasks() {
 			return false
 		},
 		OnClose: func() { s.tasksPanel = nil },
+		Actions: []listPanelAction{
+			{
+				Label: func(pl *listPanelState) string {
+					if item, ok := pl.selected(); ok && strings.HasPrefix(item.ID, "task:") {
+						id := strings.TrimPrefix(item.ID, "task:")
+						if s.opts.TaskProvider != nil {
+							for _, tk := range s.opts.TaskProvider() {
+								if tk.ID == id && strings.EqualFold(tk.Status, "completed") {
+									return "Reopen"
+								}
+							}
+						}
+						return "Complete"
+					}
+					return "Complete"
+				},
+				OnClick: func(pl *listPanelState) {
+					item, ok := pl.selected()
+					if !ok || !strings.HasPrefix(item.ID, "task:") {
+						return
+					}
+					id := strings.TrimPrefix(item.ID, "task:")
+					next := "completed"
+					for _, tk := range s.opts.TaskProvider() {
+						if tk.ID == id && strings.EqualFold(tk.Status, "completed") {
+							next = "pending"
+						}
+					}
+					s.setTaskStatus(pl, id, next)
+				},
+			},
+			{
+				Label: func(*listPanelState) string { return "In progress" },
+				OnClick: func(pl *listPanelState) {
+					item, ok := pl.selected()
+					if !ok || !strings.HasPrefix(item.ID, "task:") {
+						return
+					}
+					s.setTaskStatus(pl, strings.TrimPrefix(item.ID, "task:"), "in_progress")
+				},
+			},
+		},
 	})
 }
 

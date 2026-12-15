@@ -88,18 +88,41 @@ func (s *Shell) OpenCheckpoints() {
 			return fmt.Sprintf("%d checkpoints \u00b7 enter revert selected \u00b7 ctrl+z undo latest \u00b7 ctrl+y redo \u00b7 esc close", n)
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
-			files, err := ctrl.RevertCheckpoint(item.ID)
-			if err != nil {
-				s.toast("Revert failed: "+err.Error(), s.theme.Danger)
-				return
-			}
-			label := item.Label
-			if len(files) == 1 {
-				label = filepath.Base(files[0])
-			}
-			s.toast("Reverted "+label, s.theme.Success)
-			s.SetStatus("Reverted checkpoint " + item.Label)
-			pl.refresh(true)
+			s.revertCheckpointItem(pl, ctrl, item)
+		},
+		Actions: []listPanelAction{
+			{
+				Label: func(*listPanelState) string { return "Revert" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.revertCheckpointItem(pl, ctrl, item)
+					}
+				},
+			},
+			{
+				Label: func(*listPanelState) string { return "Undo" },
+				OnClick: func(pl *listPanelState) {
+					if path, err := ctrl.UndoLastCheckpoint(); err != nil {
+						s.toast("Undo failed: "+err.Error(), s.theme.Danger)
+					} else {
+						s.toast("Undid "+filepath.Base(path), s.theme.Success)
+						s.SetStatus("Undid " + path)
+					}
+					pl.refresh(true)
+				},
+			},
+			{
+				Label: func(*listPanelState) string { return "Redo" },
+				OnClick: func(pl *listPanelState) {
+					if path, err := ctrl.RedoCheckpoint(); err != nil {
+						s.toast("Redo failed: "+err.Error(), s.theme.Danger)
+					} else {
+						s.toast("Redid "+filepath.Base(path), s.theme.Success)
+						s.SetStatus("Redid " + path)
+					}
+					pl.refresh(true)
+				},
+			},
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
 			if ev.Key != core.KeyRune || ev.Mods&core.ModCtrl == 0 {
@@ -194,4 +217,19 @@ func (s *Shell) redoCheckpoint() {
 	}
 	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Redid checkpoint: " + path}, true)
 	s.SetStatus("Redid " + path)
+}
+
+func (s *Shell) revertCheckpointItem(pl *listPanelState, ctrl CheckpointController, item widgets.SelectItem) {
+	files, err := ctrl.RevertCheckpoint(item.ID)
+	if err != nil {
+		s.toast("Revert failed: "+err.Error(), s.theme.Danger)
+		return
+	}
+	label := item.Label
+	if len(files) == 1 {
+		label = filepath.Base(files[0])
+	}
+	s.toast("Reverted "+label, s.theme.Success)
+	s.SetStatus("Reverted checkpoint " + item.Label)
+	pl.refresh(true)
 }

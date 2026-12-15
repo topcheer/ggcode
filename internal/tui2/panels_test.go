@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -430,4 +431,104 @@ func TestPluginsAndHooksPanels(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitNoText(t, app, sim, "Hooks")
 	waitForUI(t, app, "focus after hooks", func() bool { return app.Focused() == sh.composer.Node })
+}
+
+func clickText(t *testing.T, sim tcell.SimulationScreen, app *opentui.App, label string) {
+	t.Helper()
+	text := waitText(t, app, sim, label)
+	lines := strings.Split(text, "\n")
+	y := -1
+	x := -1
+	needle := []rune(label)
+	for i, line := range lines {
+		if !strings.Contains(line, label) {
+			continue
+		}
+		runes := []rune(line)
+		for j := 0; j+len(needle) <= len(runes); j++ {
+			match := true
+			for k := range needle {
+				if runes[j+k] != needle[k] {
+					match = false
+					break
+				}
+			}
+			if match {
+				y = i
+				x = j
+				break
+			}
+		}
+		if y >= 0 {
+			break
+		}
+	}
+	if y < 0 || x < 0 {
+		t.Fatalf("text %q not found for click:\n%s", label, text)
+	}
+	clickCell(t, sim, x+1, y)
+}
+
+func TestPanelMouseFooterActions(t *testing.T) {
+	sim := newSim(t, 110, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var mu sync.Mutex
+	infos := []MCPInfo{{Name: "web-reader", Transport: "http", Connected: true, ToolNames: []string{"fetch"}}}
+	var actions []string
+	NewOptions := Options{
+		App: app, SessionName: "mouse-panel", Backend: &fakeBackend{},
+		MCPProvider: func() []MCPInfo {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]MCPInfo(nil), infos...)
+		},
+		OnMCPAction: func(action, name string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			actions = append(actions, action+":"+name)
+			for i := range infos {
+				if infos[i].Name != name {
+					continue
+				}
+				switch action {
+				case "disable":
+					infos[i].Disabled = true
+				case "enable":
+					infos[i].Disabled = false
+				case "refresh":
+					infos[i].ToolNames = append(infos[i].ToolNames, "search")
+				}
+			}
+			return nil
+		},
+	}
+	sh := New(NewOptions)
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/mcp")
+	waitText(t, app, sim, "MCP servers")
+	waitText(t, app, sim, "web-reader")
+	// Click the Disable footer button with the mouse.
+	clickText(t, sim, app, "Disable")
+	waitForUI(t, app, "mouse disable action", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(actions) == 1 && actions[0] == "disable:web-reader" && sh.mcpInfoByName("web-reader").Disabled
+	})
+	// Button label flips to Enable; click it.
+	clickText(t, sim, app, "Enable")
+	waitForUI(t, app, "mouse enable action", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(actions) == 2 && actions[1] == "enable:web-reader" && !sh.mcpInfoByName("web-reader").Disabled
+	})
+	// Click Refresh.
+	clickText(t, sim, app, "Refresh")
+	waitForUI(t, app, "mouse refresh action", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(actions) == 3 && actions[2] == "refresh:web-reader"
+	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "focus after mouse panel", func() bool { return app.Focused() == sh.composer.Node })
 }
