@@ -61,3 +61,72 @@ func TestApprovalDialogShowsEditDiffPreview(t *testing.T) {
 		t.Fatal("Esc did not resolve approval")
 	}
 }
+
+func TestApprovalDialogPreviewKeyboardScrolls(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	decisions := make(chan permission.Decision, 1)
+	var oldText, newText strings.Builder
+	for i := 0; i < 40; i++ {
+		oldText.WriteString("old line " + string(rune('A'+i%26)) + "\n")
+		newText.WriteString("new line " + string(rune('A'+i%26)) + "\n")
+	}
+	input := `{"file_path":"big.go","old_text":` + quoteJSON(oldText.String()) + `,"new_text":` + quoteJSON(newText.String()) + `}`
+	backend := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised"}}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		d := req.OnApproval(ctx, "edit_file", input)
+		decisions <- d
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "done"})
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sh := New(Options{App: app, SessionName: "approval", Backend: backend})
+	startRun(t, app)
+	typeAndEnter(sim, "edit big")
+	waitText(t, app, sim, "Permission required")
+	waitForUI(t, app, "approval preview scrollable", func() bool {
+		return sh.approval != nil && sh.approval.scroll != nil && sh.approval.scroll.MaxOffset() > 0
+	})
+	sim.InjectKey(tcell.KeyPgDn, 0, 0)
+	waitForUI(t, app, "pgdn scrolls approval preview", func() bool {
+		return sh.approval != nil && sh.approval.scroll.Offset() > 0
+	})
+	before := uiEval(t, app, func() int { return sh.approval.scroll.Offset() })
+	sim.InjectKey(tcell.KeyRune, 'j', 0)
+	waitForUI(t, app, "j scrolls approval preview", func() bool {
+		return sh.approval != nil && sh.approval.scroll.Offset() == before+1
+	})
+	// Approval decisions still work while preview is scrolled.
+	sim.InjectKey(tcell.KeyRune, 'y', 0)
+	select {
+	case d := <-decisions:
+		if d != permission.Allow {
+			t.Fatalf("decision = %v want allow", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("y did not resolve approval after scrolling")
+	}
+}
+
+func quoteJSON(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}

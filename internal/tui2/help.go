@@ -13,7 +13,8 @@ const helpText = `# Keyboard shortcuts
 - **Ctrl+P** command palette · **Ctrl+B** sidebar
 - **Enter** send · **Ctrl+J** newline · **Esc** cancel run
 - **Ctrl+R** prompt history · **Ctrl+F** find in transcript
-- **PgUp/PgDn** scroll transcript · **Alt+E** expand newest tool/thinking row
+- **PgUp/PgDn** scroll transcript · **Alt+Home/End** jump to top/bottom
+- **Alt+E** expand newest tool/thinking row
 - **Shift+Tab** cycle permission mode
 - **Alt+M** switch model · **Ctrl+G** cycle reasoning effort
 - **Alt+↑/↓** previous/next session

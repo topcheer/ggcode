@@ -642,6 +642,18 @@ func (s *Shell) bindKeys() {
 			s.scrollTranscriptPage(1)
 		}
 	})
+	km.Bind("alt+home", "transcript.top")
+	km.On("transcript.top", func() {
+		if s.liveTopLayer() == nil && s.list != nil {
+			s.list.ScrollToTop()
+		}
+	})
+	km.Bind("alt+end", "transcript.bottom")
+	km.On("transcript.bottom", func() {
+		if s.liveTopLayer() == nil && s.list != nil {
+			s.list.ScrollToBottom()
+		}
+	})
 }
 
 func (s *Shell) scrollTranscriptPage(dir int) {

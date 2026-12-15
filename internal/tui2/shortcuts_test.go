@@ -204,3 +204,26 @@ func TestKeyboardButtonActivationInDeleteDialog(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestAltHomeEndJumpsTranscript(t *testing.T) {
+	msgs := make([]Message, 0, 40)
+	for i := 0; i < 40; i++ {
+		msgs = append(msgs, Message{
+			Role: "assistant",
+			Text: "row with enough words to wrap across several lines in the transcript viewport for scrolling tests " + string(rune('A'+i%26)),
+		})
+	}
+	sim := newSim(t, 100, 24)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "scroll", Backend: &fakeBackend{}, Messages: msgs})
+	startRun(t, app)
+	waitForUI(t, app, "starts scrolled to bottom", func() bool {
+		return sh.list.Offset() > 0 && sh.list.Offset() == sh.list.MaxOffset()
+	})
+	sim.InjectKey(tcell.KeyHome, 0, tcell.ModAlt)
+	waitForUI(t, app, "alt+home jumps to top", func() bool { return sh.list.Offset() == 0 })
+	sim.InjectKey(tcell.KeyEnd, 0, tcell.ModAlt)
+	waitForUI(t, app, "alt+end jumps to bottom", func() bool {
+		return sh.list.Offset() == sh.list.MaxOffset() && sh.list.MaxOffset() > 0
+	})
+}

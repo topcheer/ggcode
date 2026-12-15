@@ -276,6 +276,7 @@ type approvalState struct {
 	input    string
 	decision chan permission.Decision
 	dialog   *widgets.Dialog
+	scroll   *widgets.ScrollBox
 	resolved bool
 }
 
@@ -351,6 +352,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		Wrap:  textutil.WrapWord,
 	})
 	dlg.Body.AddChild(risk.Node)
+	var approvalScroll *widgets.ScrollBox
 	if path, preview, ok := approvalPreview(toolName, input); ok && preview != "" {
 		previewLabel := widgets.NewText("approval.diff.label", widgets.TextOptions{
 			Text:     "Changes to " + path,
@@ -373,6 +375,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		diffView.Node.Style.Width = core.Percent(100)
 		scroll.Content.AddChild(diffView.Node)
 		dlg.Body.AddChild(scroll.Node)
+		approvalScroll = scroll
 	} else if shown := toolArgsText(input); shown != "" {
 		if len([]rune(shown)) > 1400 {
 			shown = string([]rune(shown)[:1400]) + "\n\u2026"
@@ -391,6 +394,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		args.Node.Style.Width = core.Percent(100)
 		scroll.Content.AddChild(args.Node)
 		dlg.Body.AddChild(scroll.Node)
+		approvalScroll = scroll
 	}
 	hint := widgets.NewText("approval.hint", widgets.TextOptions{
 		Text:  "y allow \u00b7 a always allow this tool \u00b7 n / esc deny",
@@ -424,7 +428,11 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	dlg.Footer.AddChild(alwaysBtn.Node)
 	dlg.Footer.AddChild(denyBtn.Node)
 
+	scrollKeys := scrollBoxKeyHandler(approvalScroll)
 	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		if scrollKeys != nil && scrollKeys(ev) {
+			return true
+		}
 		switch ev.Key {
 		case core.KeyEsc:
 			s.resolveApproval(id, permission.Deny, false)
@@ -448,7 +456,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		return false
 	}
 
-	st = &approvalState{id: id, toolName: toolName, input: input, decision: resp, dialog: dlg}
+	st = &approvalState{id: id, toolName: toolName, input: input, decision: resp, dialog: dlg, scroll: approvalScroll}
 	s.approval = st
 	s.SetStatus("Waiting for approval: " + name)
 	r := route.Route{Kind: route.Dialog, ID: "approval." + id}
