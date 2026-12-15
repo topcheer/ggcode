@@ -101,6 +101,10 @@ func (s *Shell) OpenModelPicker() {
 		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
 		return
 	}
+	if s.compacting {
+		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		return
+	}
 	if s.modelOpen || s.approval != nil || s.liveTopLayer() != nil {
 		return
 	}

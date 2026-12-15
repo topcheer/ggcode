@@ -1019,6 +1019,10 @@ func (s *Shell) cycleReasoningEffort() {
 	if s.liveTopLayer() != nil {
 		return
 	}
+	if s.compacting {
+		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		return
+	}
 	if s.backend == nil {
 		s.toast("No model is attached", s.theme.Warning)
 		return
