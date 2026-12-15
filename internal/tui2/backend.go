@@ -156,6 +156,17 @@ type MCPInfo struct {
 	OAuthRequired bool
 }
 
+// MCPServerConfigInfo is the editable configuration of one MCP server.
+type MCPServerConfigInfo struct {
+	Name    string
+	Type    string
+	Command string
+	URL     string
+	Args    []string
+	Env     map[string]string
+	Headers map[string]string
+}
+
 // IMAdapterInfo describes one IM adapter for the /im panel.
 type IMAdapterInfo struct {
 	Name      string

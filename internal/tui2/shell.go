@@ -84,6 +84,8 @@ type Options struct {
 	OnShareStatus     func() string
 	OnRestart         func(debug bool)
 	OnUpdateCheck     func() (string, error)
+	MCPConfigProvider func() []MCPServerConfigInfo
+	OnMCPSave         func(MCPServerConfigInfo) error
 	PluginProvider    func() []PluginInfo
 	Theme             *Theme
 }
@@ -202,6 +204,7 @@ type Shell struct {
 	tasksPanel       *listPanelState
 	cronPanel        *listPanelState
 	cronForm         *cronFormState
+	mcpForm          *mcpFormState
 	pluginsPanel     *listPanelState
 	hooksPanel       *listPanelState
 

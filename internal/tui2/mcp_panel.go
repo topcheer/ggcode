@@ -139,6 +139,18 @@ func (s *Shell) OpenMCP() {
 			s.mcpPanelAction("reconnect", item.ID)
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
+			if ev.Key == core.KeyRune && ev.Mods == 0 && s.app.Focused() != pl.filter.Node {
+				switch ev.Rune {
+				case 'n', 'N':
+					s.OpenMCPForm("")
+					return true
+				case 'e', 'E':
+					if item, ok := pl.selected(); ok {
+						s.OpenMCPForm(item.ID)
+					}
+					return true
+				}
+			}
 			if ev.Key != core.KeyRune || ev.Mods&core.ModCtrl == 0 {
 				return false
 			}
@@ -181,6 +193,18 @@ func (s *Shell) OpenMCP() {
 		PollInterval: 4 * time.Second,
 		OnClose:      func() { s.mcpPanel = nil },
 		Actions: []listPanelAction{
+			{
+				Label:   func(*listPanelState) string { return "New server" },
+				OnClick: func(*listPanelState) { s.OpenMCPForm("") },
+			},
+			{
+				Label: func(*listPanelState) string { return "Edit" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.OpenMCPForm(item.ID)
+					}
+				},
+			},
 			{
 				Label: func(*listPanelState) string { return "Reconnect" },
 				OnClick: func(pl *listPanelState) {

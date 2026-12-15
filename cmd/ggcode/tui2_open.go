@@ -432,6 +432,29 @@ func runOpenTUI(
 		OnMCPAction: func(action, name string) error {
 			return openTUIMCPAction(deps.mcpMgr, workingDir, action, name)
 		},
+		MCPConfigProvider: func() []tui2.MCPServerConfigInfo {
+			out := make([]tui2.MCPServerConfigInfo, 0, len(cfg.MCPServers))
+			for _, c := range cfg.MCPServers {
+				out = append(out, tui2.MCPServerConfigInfo{
+					Name: c.Name, Type: c.Type, Command: c.Command, URL: c.URL,
+					Args: append([]string(nil), c.Args...), Env: c.Env, Headers: c.Headers,
+				})
+			}
+			return out
+		},
+		OnMCPSave: func(in tui2.MCPServerConfigInfo) error {
+			cfg.UpsertMCPServer(config.MCPServerConfig{
+				Name: in.Name, Type: in.Type, Command: in.Command, URL: in.URL,
+				Args: in.Args, Env: in.Env, Headers: in.Headers,
+			})
+			if err := cfg.SaveMCPServers(); err != nil {
+				return err
+			}
+			if deps.mcpMgr != nil {
+				deps.mcpMgr.Reload(context.Background(), cfg.MCPServers)
+			}
+			return nil
+		},
 		IMProvider: func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr) },
 		OnIMAction: func(action, name string) error {
 			return openTUIIMAction(cfg, deps.imMgr, action, name)
