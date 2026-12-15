@@ -84,6 +84,7 @@ type Options struct {
 	OnShareStatus     func() string
 	OnRestart         func(debug bool)
 	OnUpdateCheck     func() (string, error)
+	OnUpdateApply     func() (string, error)
 	MCPConfigProvider func() []MCPServerConfigInfo
 	OnMCPSave         func(MCPServerConfigInfo) error
 	IMConfigProvider  func() []IMAdapterConfigInfo

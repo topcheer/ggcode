@@ -12,6 +12,7 @@ func TestLifecycleSlashCommandsWireRuntimeCallbacks(t *testing.T) {
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	var started, stopped, restarted, debugRestart bool
 	var updateResult string
+	var updateApplied bool
 	sh := New(Options{
 		App: app, SessionName: "lifecycle", Backend: &fakeBackend{},
 		OnWebUIURL: func() string { return "http://127.0.0.1:9999#token=tok" },
@@ -30,6 +31,10 @@ func TestLifecycleSlashCommandsWireRuntimeCallbacks(t *testing.T) {
 		OnUpdateCheck: func() (string, error) {
 			updateResult = "ggcode is up to date (dev)"
 			return updateResult, nil
+		},
+		OnUpdateApply: func() (string, error) {
+			updateApplied = true
+			return "Update v1.2.3 prepared; restarting ggcode…", nil
 		},
 	})
 	startRun(t, app)
@@ -61,7 +66,11 @@ func TestLifecycleSlashCommandsWireRuntimeCallbacks(t *testing.T) {
 	})
 
 	typeAndEnter(sim, "/update")
-	waitForUI(t, app, "update callback", func() bool {
+	waitForUI(t, app, "update apply callback", func() bool {
+		return updateApplied && strings.Contains(strings.Join(entriesText(sh), "\n"), "Update v1.2.3 prepared")
+	})
+	typeAndEnter(sim, "/update check")
+	waitForUI(t, app, "update check callback", func() bool {
 		return updateResult != "" && strings.Contains(strings.Join(entriesText(sh), "\n"), "ggcode is up to date (dev)")
 	})
 }

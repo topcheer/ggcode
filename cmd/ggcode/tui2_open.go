@@ -296,6 +296,34 @@ func runOpenTUI(
 			}
 			return fmt.Sprintf("Update available: %s -> %s", res.CurrentVersion, res.LatestVersion), nil
 		},
+		OnUpdateApply: func() (string, error) {
+			execPath, _ := os.Executable()
+			svc := update.NewService(version.Display(), execPath, deps.configPath, workingDir)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			resume := ""
+			if ses != nil {
+				resume = ses.ID
+			}
+			prepared, err := svc.Prepare(ctx, resume)
+			if err != nil {
+				return "", err
+			}
+			args := make([]string, 0, 4)
+			if deps.configPath != "" {
+				args = append(args, "--config", deps.configPath)
+			}
+			if resume != "" {
+				args = append(args, "--resume", resume)
+			}
+			if ag != nil && ag.IsAutopilotMode() {
+				args = append(args, "--bypass")
+			}
+			if err := restart.ExecRestart(execPath, args, os.Environ()); err != nil {
+				return "", fmt.Errorf("update prepared but restart failed: %w", err)
+			}
+			return fmt.Sprintf("Update %s prepared; restarting ggcode…", prepared.Version), nil
+		},
 		SessionSearch: func(query string, limit int) []tui2.SessionSearchHit {
 			if store == nil {
 				return nil

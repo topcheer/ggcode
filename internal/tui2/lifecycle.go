@@ -55,22 +55,53 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 		s.SetStatus("Restarting")
 		s.opts.OnRestart(debugMode)
 	case "/update":
-		if s.opts.OnUpdateCheck == nil {
-			s.appendEntry(&Entry{Kind: EntryError, Text: "Update checking is not available in this session."}, true)
-			s.SetStatus("Update unavailable")
+		if arg == "check" {
+			if s.opts.OnUpdateCheck == nil {
+				s.appendEntry(&Entry{Kind: EntryError, Text: "Update checking is not available in this session."}, true)
+				s.SetStatus("Update unavailable")
+				return
+			}
+			s.SetStatus("Checking for updates")
+			result, err := s.opts.OnUpdateCheck()
+			if err != nil {
+				s.appendEntry(&Entry{Kind: EntryError, Text: "Update check failed: " + err.Error()}, true)
+				s.SetStatus("Update check failed")
+				s.toast("Update check failed", s.theme.Danger)
+				return
+			}
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+			s.SetStatus("Update check complete")
+			s.toast(strings.SplitN(result, "\n", 2)[0], s.theme.Success)
 			return
 		}
-		s.SetStatus("Checking for updates")
-		result, err := s.opts.OnUpdateCheck()
+		if s.opts.OnUpdateApply == nil {
+			if s.opts.OnUpdateCheck == nil {
+				s.appendEntry(&Entry{Kind: EntryError, Text: "Update is not available in this session."}, true)
+				s.SetStatus("Update unavailable")
+				return
+			}
+			s.SetStatus("Checking for updates")
+			result, err := s.opts.OnUpdateCheck()
+			if err != nil {
+				s.appendEntry(&Entry{Kind: EntryError, Text: "Update check failed: " + err.Error()}, true)
+				s.SetStatus("Update check failed")
+				return
+			}
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+			s.SetStatus("Update check complete")
+			return
+		}
+		s.SetStatus("Preparing update")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Preparing update…"}, true)
+		result, err := s.opts.OnUpdateApply()
 		if err != nil {
-			s.appendEntry(&Entry{Kind: EntryError, Text: "Update check failed: " + err.Error()}, true)
-			s.SetStatus("Update check failed")
-			s.toast("Update check failed", s.theme.Danger)
+			s.appendEntry(&Entry{Kind: EntryError, Text: "Update failed: " + err.Error()}, true)
+			s.SetStatus("Update failed")
+			s.toast("Update failed", s.theme.Danger)
 			return
 		}
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
-		s.SetStatus("Update check complete")
-		s.toast(strings.SplitN(result, "\n", 2)[0], s.theme.Success)
+		s.SetStatus("Update prepared")
 	}
 }
 
