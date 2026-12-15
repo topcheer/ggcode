@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -20,12 +22,16 @@ import (
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/plugin"
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/swarm"
 	"github.com/topcheer/ggcode/internal/task"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/update"
+	"github.com/topcheer/ggcode/internal/version"
+	"github.com/topcheer/ggcode/internal/webui"
 )
 
 // tui2RuntimeDeps carries runtime services from root into the opentui shell.
@@ -41,6 +47,7 @@ type tui2RuntimeDeps struct {
 	pluginMgr           *plugin.Manager
 	knight              *knight.Knight
 	lanchat             *lanchat.Hub
+	configPath          string
 }
 
 // runOpenTUI is the opt-in --tui=opentui frontend. It reuses the same agent,
@@ -108,6 +115,23 @@ func runOpenTUI(
 		themeName = envTheme
 	}
 	theme, themeName := tui2.ThemeByName(themeName)
+	webuiURL := ""
+	var webuiSrv *webui.Server
+	var tunnelCtl *webui.TunnelCtl
+	if cfg != nil {
+		srv := webui.NewServer(cfg)
+		srv.SetSessionStore(store, workingDir)
+		if addr, err := srv.Start("127.0.0.1:0"); err == nil {
+			webuiSrv = srv
+			tunnelCtl = &webui.TunnelCtl{}
+			webuiURL = fmt.Sprintf("http://%s#token=%s", addr, srv.Token())
+		} else {
+			debug.Log("tui2", "webui start failed: %v", err)
+		}
+	}
+	if webuiSrv != nil {
+		defer webuiSrv.Close()
+	}
 	var sh *tui2.Shell
 	sh = tui2.New(tui2.Options{
 		Theme:           &theme,
@@ -182,6 +206,68 @@ func runOpenTUI(
 		},
 		OnDiagnostic: func(kind, arg string) (string, error) {
 			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.knight, deps.lanchat, cfg)
+		},
+		OnWebUIURL: func() string { return webuiURL },
+		OnShareStart: func() (string, error) {
+			if tunnelCtl == nil || webuiURL == "" {
+				return "", fmt.Errorf("WebUI server is not running")
+			}
+			u, err := url.Parse(webuiURL)
+			if err != nil || u.Host == "" {
+				return "", fmt.Errorf("invalid WebUI address")
+			}
+			shareURL, _, err := tunnelCtl.StartTunnelOpts(u.Host, cfg.ETunnel.Subdomain, cfg.ETunnel.Token)
+			if err != nil {
+				return "", err
+			}
+			if idx := strings.Index(webuiURL, "#token="); idx >= 0 {
+				shareURL += webuiURL[idx:]
+			}
+			return shareURL, nil
+		},
+		OnShareStop: func() error {
+			if tunnelCtl == nil {
+				return fmt.Errorf("share tunnel is not active")
+			}
+			tunnelCtl.StopTunnel()
+			return nil
+		},
+		OnShareStatus: func() string {
+			if tunnelCtl == nil {
+				return ""
+			}
+			return tunnelCtl.TunnelURL()
+		},
+		OnRestart: func(debugMode bool) {
+			execPath, _ := os.Executable()
+			args := make([]string, 0, 4)
+			if deps.configPath != "" {
+				args = append(args, "--config", deps.configPath)
+			}
+			if ses != nil && ses.ID != "" {
+				args = append(args, "--resume", ses.ID)
+			}
+			if ag != nil && ag.IsAutopilotMode() {
+				args = append(args, "--bypass")
+			}
+			if debugMode {
+				_ = os.Setenv("GGCODE_DEBUG", "1")
+			}
+			_ = restart.ExecRestart(execPath, args, os.Environ())
+		},
+		OnUpdateCheck: func() (string, error) {
+			execPath, _ := os.Executable()
+			svc := update.NewService(version.Display(), execPath, deps.configPath, workingDir)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			res, err := svc.Check(ctx)
+			if err != nil {
+				return "", err
+			}
+			if !res.HasUpdate {
+				return fmt.Sprintf("ggcode is up to date (%s)", res.CurrentVersion), nil
+			}
+			return fmt.Sprintf("Update available: %s -> %s", res.CurrentVersion, res.LatestVersion), nil
 		},
 		SessionSearch: func(query string, limit int) []tui2.SessionSearchHit {
 			if store == nil {

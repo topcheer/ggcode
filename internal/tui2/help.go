@@ -56,6 +56,8 @@ const helpText = `# Keyboard shortcuts
 - **/branch-switch <id>** — switch to another branch
 - **/rewind [N]** — rewind N turns and revert recent checkpoints
 - **/goal [text|clear|off]** — set/clear the strategist autopilot goal; no argument shows the goal + workspace graph
+- **/share [start|status|stop]** — start/stop the share tunnel; **/webui** shows the local WebUI URL
+- **/restart [debug]** — restart ggcode; **/update** — check for a newer release
 - **/evidence** — cite claims in the last answer backed by tool evidence
 - **/why [N]** — explain recent agent decisions
 - **/refusals [clear|forget N]** — show or manage the refusal ledger

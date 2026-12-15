@@ -78,6 +78,12 @@ type Options struct {
 	OnCronCreate      func(schedule, prompt string, recurring, queueIfBusy bool) error
 	OnCronUpdate      func(id, schedule, prompt string, queueIfBusy bool) error
 	OnCronValidate    func(schedule string) (string, error)
+	OnWebUIURL        func() string
+	OnShareStart      func() (string, error)
+	OnShareStop       func() error
+	OnShareStatus     func() string
+	OnRestart         func(debug bool)
+	OnUpdateCheck     func() (string, error)
 	PluginProvider    func() []PluginInfo
 	Theme             *Theme
 }

@@ -94,6 +94,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.showSessionTags()
 	case "/goal":
 		s.handleGoalSlash(arg)
+	case "/share", "/tunnel", "/unshare", "/webui", "/restart", "/update":
+		s.handleLifecycleSlash(cmd, arg)
 	case "/evidence":
 		s.runDiagnostic("evidence", arg)
 	case "/why":
