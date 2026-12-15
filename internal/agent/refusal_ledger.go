@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -39,6 +40,9 @@ type refusalLedger struct {
 	mu         sync.Mutex
 	workingDir string
 	data       refusalLedgerData
+	// seen is the file as this ledger last read or wrote it; a different
+	// file means another writer was at work since (see syncLocked).
+	seen []byte
 }
 
 func newRefusalLedger(workingDir string) *refusalLedger {
@@ -56,20 +60,55 @@ func (l *refusalLedger) load() {
 	if err != nil {
 		return
 	}
-	var rawLedger refusalLedgerData
-	if json.Unmarshal(raw, &rawLedger) == nil {
+	l.adopt(raw)
+}
 
-		for i := range rawLedger.Entries {
-			if rawLedger.Entries[i].Kind == "" {
-				if refusalExcerptLooksNonDirective(rawLedger.Entries[i].Excerpt) {
-					rawLedger.Entries[i].Kind = refusalKindFragment
-				} else {
-					rawLedger.Entries[i].Kind = refusalKindDirect
-				}
+// adopt takes a file's contents as this ledger's state, annotating entries
+// written before kinds existed.
+func (l *refusalLedger) adopt(raw []byte) {
+	var rawLedger refusalLedgerData
+	if json.Unmarshal(raw, &rawLedger) != nil {
+		return
+	}
+	for i := range rawLedger.Entries {
+		if rawLedger.Entries[i].Kind == "" {
+			if refusalExcerptLooksNonDirective(rawLedger.Entries[i].Excerpt) {
+				rawLedger.Entries[i].Kind = refusalKindFragment
+			} else {
+				rawLedger.Entries[i].Kind = refusalKindDirect
 			}
 		}
-		l.data = rawLedger
 	}
+	l.data = rawLedger
+	l.seen = raw
+}
+
+// syncLocked takes up what other writers saved since this ledger last read
+// the file. Several agents can be alive in one workspace (a session and a
+// pipe run, a parent and a teammate), each with its own copy, and saves
+// replace the whole file: a ledger that skipped this would overwrite the
+// others' entries with its older copy, enforce refusals the user already
+// lifted elsewhere, and miss the ones given there. The file is the record
+// of the user's refusals whoever wrote it. The caller holds l.mu.
+func (l *refusalLedger) syncLocked() {
+	raw, err := os.ReadFile(l.path())
+	if err != nil {
+		if os.IsNotExist(err) && l.seen != nil {
+			// the user removed the file: nothing is persisted any more
+			l.data = refusalLedgerData{}
+			l.seen = nil
+		}
+		return
+	}
+	if l.seen != nil && bytes.Equal(raw, l.seen) {
+		return
+	}
+	var probe refusalLedgerData
+	if json.Unmarshal(raw, &probe) != nil {
+		// not a ledger this build can read: leave it for the user
+		return
+	}
+	l.adopt(raw)
 }
 
 func (l *refusalLedger) saveLocked() {
@@ -81,6 +120,7 @@ func (l *refusalLedger) saveLocked() {
 	tmp := l.path() + ".tmp"
 	if os.WriteFile(tmp, raw, 0o600) == nil {
 		_ = os.Rename(tmp, l.path())
+		l.seen = raw
 	}
 }
 
@@ -240,6 +280,7 @@ func (l *refusalLedger) record(excerpt, source, kind string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.syncLocked()
 	key := refusalKey(excerpt)
 	for i, e := range l.data.Entries {
 		if refusalKey(e.Excerpt) == key {
@@ -287,6 +328,7 @@ func (l *refusalLedger) release(text string) int {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.syncLocked()
 	kept := l.data.Entries[:0]
 	removed := 0
 	for _, e := range l.data.Entries {
@@ -320,6 +362,9 @@ var refusalWriteTools = map[string]bool{
 	"start_command": true, "git_add": true, "git_commit": true,
 	"git_checkout": true, "git_reset": true, "git_revert": true,
 	"git_tag": true, "git_stash": true, "apply_patch": true,
+	// these carry a path or a command under another name
+	"merge_worktree": true, "undo_edit": true,
+	"write_command_input": true, "scaffold_project": true,
 }
 
 func refusalTargets(excerpt string) []string {
@@ -716,6 +761,7 @@ func (l *refusalLedger) checkBlocked(tool string, args string) string {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.syncLocked()
 	now := time.Now().Unix()
 	for _, e := range l.data.Entries {
 		if e.Kind == refusalKindFragment {
@@ -780,6 +826,7 @@ var refusalPathKeys = map[string]bool{
 	"file_path": true, "path": true, "file": true,
 	"notebook_path": true, "notebook": true,
 	"source": true, "destination": true, "to_path": true,
+	"worktree": true, "output_dir": true, "input": true,
 }
 
 func collectPathValues(node any, b *strings.Builder) {
@@ -827,11 +874,17 @@ func (l *refusalLedger) clear() {
 // its excerpt ("" when the index is out of range). User-only path (/refusals
 // forget <n>) - the tool gate never reaches this.
 func (l *refusalLedger) forget(index int) string {
-	if l == nil || index < 1 || index > len(l.data.Entries) {
+	if l == nil {
 		return ""
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// the index is the one the user saw in /refusals, i.e. a position in
+	// the file: take up what other writers changed before using it
+	l.syncLocked()
+	if index < 1 || index > len(l.data.Entries) {
+		return ""
+	}
 	i := index - 1
 	ex := l.data.Entries[i].Excerpt
 	l.data.Entries = append(l.data.Entries[:i], l.data.Entries[i+1:]...)
@@ -881,6 +934,7 @@ func (a *Agent) ForgetRefusal(index int) string { return a.refusalLedger.forget(
 func (a *Agent) RefusalSummary() string {
 	a.refusalLedger.mu.Lock()
 	defer a.refusalLedger.mu.Unlock()
+	a.refusalLedger.syncLocked()
 	if len(a.refusalLedger.data.Entries) == 0 {
 		return "No persisted user refusals. Saying \"don't/never/avoid X\" records an enforceable refusal that blocks matching write actions across runs (arXiv 2605.00055)."
 	}

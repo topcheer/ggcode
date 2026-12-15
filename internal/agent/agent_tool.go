@@ -550,6 +550,11 @@ func (a *Agent) executeToolInner(ctx context.Context, tc provider.ToolCallDelta)
 			IsError: true,
 		}
 	}
+	// code_execution calls tools itself instead of coming back through this
+	// function, so hand it this gate to ask before each one it runs.
+	ctx = tool.WithToolGate(ctx, func(toolName string, args json.RawMessage) string {
+		return a.refusalLedger.checkBlocked(toolName, string(args))
+	})
 
 	destructiveWarning := a.checkGitDestructive(tc.Name, tc.Arguments)
 
