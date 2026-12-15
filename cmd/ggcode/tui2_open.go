@@ -459,6 +459,57 @@ func runOpenTUI(
 		OnIMAction: func(action, name string) error {
 			return openTUIIMAction(cfg, deps.imMgr, action, name)
 		},
+		IMConfigProvider: func() []tui2.IMAdapterConfigInfo {
+			out := make([]tui2.IMAdapterConfigInfo, 0, len(cfg.IM.Adapters))
+			for name, acfg := range cfg.IM.Adapters {
+				envNames := make([]string, 0, len(acfg.Env))
+				for k := range acfg.Env {
+					envNames = append(envNames, k)
+				}
+				sort.Strings(envNames)
+				workspace := ""
+				if acfg.Extra != nil {
+					if w, ok := acfg.Extra["workspace"].(string); ok {
+						workspace = w
+					}
+				}
+				out = append(out, tui2.IMAdapterConfigInfo{
+					Name: name, Platform: acfg.Platform, Enabled: acfg.Enabled,
+					Workspace: workspace, EnvNames: envNames,
+				})
+			}
+			return out
+		},
+		OnIMSave: func(original string, in tui2.IMAdapterConfigInfo) error {
+			env := make(map[string]string, len(in.EnvNames))
+			for _, name := range in.EnvNames {
+				if name = strings.TrimSpace(name); name != "" {
+					env[name] = os.Getenv(name)
+				}
+			}
+			adapter := config.IMAdapterConfig{
+				Enabled: in.Enabled, Platform: in.Platform, Env: env,
+				Extra: map[string]interface{}{"workspace": in.Workspace},
+			}
+			if original != "" {
+				if err := cfg.RemoveIMAdapter(original); err != nil {
+					return err
+				}
+			}
+			if err := cfg.AddIMAdapter(in.Name, adapter); err != nil {
+				return err
+			}
+			if deps.imMgr != nil {
+				deps.imMgr.StartUnstartedOwnedAdapters()
+			}
+			return nil
+		},
+		OnIMDelete: func(name string) error {
+			if err := cfg.RemoveIMAdapter(name); err != nil {
+				return err
+			}
+			return nil
+		},
 		PluginProvider: func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
 		TaskProvider: func() []tui2.TaskInfo {
 			if taskMgr == nil {

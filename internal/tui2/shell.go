@@ -86,6 +86,9 @@ type Options struct {
 	OnUpdateCheck     func() (string, error)
 	MCPConfigProvider func() []MCPServerConfigInfo
 	OnMCPSave         func(MCPServerConfigInfo) error
+	IMConfigProvider  func() []IMAdapterConfigInfo
+	OnIMSave          func(original string, in IMAdapterConfigInfo) error
+	OnIMDelete        func(name string) error
 	PluginProvider    func() []PluginInfo
 	Theme             *Theme
 }
@@ -205,6 +208,7 @@ type Shell struct {
 	cronPanel        *listPanelState
 	cronForm         *cronFormState
 	mcpForm          *mcpFormState
+	imForm           *imFormState
 	pluginsPanel     *listPanelState
 	hooksPanel       *listPanelState
 

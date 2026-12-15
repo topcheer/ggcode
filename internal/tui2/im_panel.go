@@ -126,6 +126,18 @@ func (s *Shell) OpenIM() {
 			s.imPanelAction("mute", item.ID)
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
+			if ev.Key == core.KeyRune && ev.Mods == 0 && s.app.Focused() != pl.filter.Node {
+				switch ev.Rune {
+				case 'n', 'N':
+					s.OpenIMForm("")
+					return true
+				case 'e', 'E':
+					if item, ok := pl.selected(); ok {
+						s.OpenIMForm(item.ID)
+					}
+					return true
+				}
+			}
 			if ev.Key != core.KeyRune || ev.Mods&core.ModCtrl == 0 {
 				return false
 			}
@@ -157,6 +169,26 @@ func (s *Shell) OpenIM() {
 		PollInterval: 4 * time.Second,
 		OnClose:      func() { s.imPanel = nil },
 		Actions: []listPanelAction{
+			{
+				Label:   func(*listPanelState) string { return "New adapter" },
+				OnClick: func(*listPanelState) { s.OpenIMForm("") },
+			},
+			{
+				Label: func(*listPanelState) string { return "Edit" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.OpenIMForm(item.ID)
+					}
+				},
+			},
+			{
+				Label: func(*listPanelState) string { return "Delete" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.deleteIMAdapter(item.ID)
+					}
+				},
+			},
 			{
 				Label: func(pl *listPanelState) string {
 					if item, ok := pl.selected(); ok {
@@ -242,3 +274,22 @@ func (s *Shell) imPanelAction(action, name string) {
 
 // IMInfoSnapshot returns the currently loaded IM adapter infos (used in tests).
 func (s *Shell) IMInfoSnapshot() []IMAdapterInfo { return append([]IMAdapterInfo(nil), s.imInfos...) }
+
+func (s *Shell) deleteIMAdapter(name string) {
+	if s.opts.OnIMDelete == nil {
+		s.toast("IM deletion is unavailable", s.theme.Warning)
+		return
+	}
+	if err := s.opts.OnIMDelete(name); err != nil {
+		s.toast("IM delete failed: "+err.Error(), s.theme.Danger)
+		return
+	}
+	if s.opts.IMProvider != nil {
+		s.imInfos = s.opts.IMProvider()
+	}
+	s.toast("Deleted IM adapter "+name, s.theme.Success)
+	s.SetStatus("IM adapter deleted")
+	if s.imPanel != nil {
+		s.imPanel.refresh(true)
+	}
+}

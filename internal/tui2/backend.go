@@ -167,6 +167,17 @@ type MCPServerConfigInfo struct {
 	Headers map[string]string
 }
 
+// IMAdapterConfigInfo is the editable configuration of one IM adapter.
+// EnvNames holds variable names only; secret values are resolved from the
+// process environment at save time and are never displayed by the form.
+type IMAdapterConfigInfo struct {
+	Name      string
+	Platform  string
+	Enabled   bool
+	Workspace string
+	EnvNames  []string
+}
+
 // IMAdapterInfo describes one IM adapter for the /im panel.
 type IMAdapterInfo struct {
 	Name      string
