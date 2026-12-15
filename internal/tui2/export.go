@@ -101,3 +101,8 @@ func (s *Shell) copyTranscriptMarkdown() {
 	s.SetStatus(fmt.Sprintf("Copied transcript as Markdown (%d chars)", n))
 	s.toast("Transcript copied as Markdown", s.theme.Success)
 }
+
+// TranscriptMarkdown returns the visible transcript as portable Markdown.
+// Exported for hosts that need a stream view without reaching into shell
+// internals.
+func (s *Shell) TranscriptMarkdown() string { return s.transcriptMarkdown() }

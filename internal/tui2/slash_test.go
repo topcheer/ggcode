@@ -380,3 +380,46 @@ func TestBatchThreeReviewAndContinueTaskSubmitPrompts(t *testing.T) {
 		t.Fatal("continue prompt not submitted")
 	}
 }
+
+func TestBatchFourSlashCommandsAndPanels(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	shareStarted := false
+	notifyArg, tmuxArg := "", ""
+	streamAction := ""
+	sh := New(Options{
+		App: app, SessionName: "batch4", Backend: &fakeBackend{},
+		OnShareStart: func() (ShareInvite, error) {
+			shareStarted = true
+			return ShareInvite{URL: "https://share.example"}, nil
+		},
+		OnNotifyChange: func(arg string) (string, error) { notifyArg = arg; return "notifications updated", nil },
+		OnTmuxCommand:  func(arg string) (string, error) { tmuxArg = arg; return "tmux status", nil },
+		OnImpersonateReport: func() string {
+			return "## Current identity\n\nProvider: test\nModel: demo"
+		},
+		OnStreamReport: func() string { return "## Live stream\n\nStatus: stopped" },
+		OnStreamAction: func(action string) error { streamAction = action; return nil },
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/et")
+	waitForUI(t, app, "share alias started", func() bool {
+		return shareStarted && strings.Contains(strings.Join(entriesText(sh), "\n"), "Share URL: https://share.example")
+	})
+	typeAndEnter(sim, "/notify mode all")
+	waitForUI(t, app, "notify hook", func() bool { return notifyArg == "mode all" })
+	typeAndEnter(sim, "/tmux status")
+	waitForUI(t, app, "tmux hook", func() bool { return tmuxArg == "status" })
+	typeAndEnter(sim, "/impersonate")
+	waitForUI(t, app, "impersonate panel", func() bool { return sh.impersonatePanel != nil })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "impersonate closed", func() bool { return sh.impersonatePanel == nil })
+	typeAndEnter(sim, "/stream")
+	waitForUI(t, app, "stream panel", func() bool { return sh.streamPanel != nil })
+	clickText(t, sim, app, "Start")
+	waitForUI(t, app, "stream start action", func() bool { return streamAction == "start" })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "stream closed", func() bool { return sh.streamPanel == nil })
+}

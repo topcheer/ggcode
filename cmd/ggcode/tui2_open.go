@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/stream"
 	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/swarm"
 	"github.com/topcheer/ggcode/internal/task"
@@ -128,6 +130,7 @@ func runOpenTUI(
 	theme, themeName := tui2.ThemeByName(themeName)
 	webuiURL := ""
 	var webuiSrv *webui.Server
+	streamMgr := stream.NewManager(cfg.Stream)
 	shareHost := &agentruntime.TunnelHost{}
 	defer shareHost.StopShare()
 	var shareMu sync.Mutex
@@ -397,6 +400,161 @@ func runOpenTUI(
 				return "Reflection memory is empty.", nil
 			}
 			return "Project reflection memory:\n\n" + content + "\n\nLocation: " + autoMem.Dir(), nil
+		},
+		OnNotifyChange: func(arg string) (string, error) {
+			fields := strings.Fields(arg)
+			if len(fields) == 0 {
+				n := cfg.Notifications
+				bell := "off"
+				if n.ShouldBell() {
+					bell = "on"
+				}
+				desktop := "off"
+				if n.Desktop {
+					desktop = "on"
+				}
+				return fmt.Sprintf("Notification settings:\n  mode: %s\n  bell: %s\n  desktop: %s\n  min_duration_sec: %d\n\nUsage: /notify mode <all|long|errors|off> | bell <on|off> | desktop <on|off> | min_duration <seconds>", n.EffectiveMode(), bell, desktop, n.EffectiveMinDuration()), nil
+			}
+			changed := false
+			for i := 0; i < len(fields); i++ {
+				switch fields[i] {
+				case "mode":
+					if i+1 >= len(fields) {
+						return "", fmt.Errorf("usage: /notify mode <all|long|errors|off>")
+					}
+					val := fields[i+1]
+					if val != "all" && val != "long" && val != "errors" && val != "off" {
+						return "", fmt.Errorf("invalid notification mode %q", val)
+					}
+					cfg.Notifications.Mode = val
+					changed = true
+					i++
+				case "bell", "desktop":
+					if i+1 >= len(fields) {
+						return "", fmt.Errorf("usage: /notify %s <on|off>", fields[i])
+					}
+					on := strings.EqualFold(fields[i+1], "on") || strings.EqualFold(fields[i+1], "true")
+					if fields[i] == "bell" {
+						cfg.Notifications.Bell = &on
+					} else {
+						cfg.Notifications.Desktop = on
+					}
+					changed = true
+					i++
+				case "min_duration":
+					if i+1 >= len(fields) {
+						return "", fmt.Errorf("usage: /notify min_duration <seconds>")
+					}
+					sec, err := strconv.Atoi(fields[i+1])
+					if err != nil || sec < 0 {
+						return "", fmt.Errorf("invalid seconds value %q", fields[i+1])
+					}
+					cfg.Notifications.MinDuration = sec
+					changed = true
+					i++
+				default:
+					return "", fmt.Errorf("unknown notification setting %q", fields[i])
+				}
+			}
+			if changed {
+				if err := cfg.Save(); err != nil {
+					return "", err
+				}
+			}
+			return "Notification settings updated.", nil
+		},
+		OnTmuxCommand: func(arg string) (string, error) {
+			if os.Getenv("TMUX") == "" {
+				return "tmux is not available in this terminal session", nil
+			}
+			fields := strings.Fields(arg)
+			sub := "status"
+			if len(fields) > 0 {
+				sub = strings.ToLower(fields[0])
+			}
+			if sub == "status" {
+				out, err := exec.Command("tmux", "display-message", "-p", "#{session_name}:#{window_index}.#{pane_index}").CombinedOutput()
+				if err != nil {
+					return "", err
+				}
+				return "tmux session: " + strings.TrimSpace(string(out)), nil
+			}
+			if sub == "list" {
+				out, err := exec.Command("tmux", "list-panes", "-F", "#{pane_id} #{pane_current_command} #{pane_current_path}").CombinedOutput()
+				if err != nil {
+					return "", err
+				}
+				return "tmux panes:\n" + strings.TrimSpace(string(out)), nil
+			}
+			var name, command string
+			switch sub {
+			case "split", "shell":
+				name = "shell"
+				command = strings.TrimSpace(strings.Join(fields[1:], " "))
+			case "test":
+				name = "test"
+				command = "go test -tags goolm ./..."
+			case "build":
+				name = "build"
+				command = "go build -tags goolm ./..."
+			case "verify":
+				name = "verify"
+				command = "make verify-ci"
+			default:
+				return "Usage: /tmux [status|list|split <cmd>|test|build|verify]", nil
+			}
+			args := []string{"split-window", "-h", "-c", workingDir}
+			if command != "" {
+				args = append(args, command)
+			}
+			if out, err := exec.Command("tmux", args...).CombinedOutput(); err != nil {
+				return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+			}
+			return "Opened tmux split: " + name, nil
+		},
+		OnImpersonateReport: func() string {
+			info := backend.Info()
+			return fmt.Sprintf("## Current identity\n\nProvider: %s\nModel: %s\nMode: %s\nSession: %s\n\n## Version\n\n%s\n\n## Custom headers\n\nNo custom impersonation headers are active in tui2. Use the model picker to test another provider/model without changing the saved default.", info.Vendor, info.Model, info.Mode, info.SessionID, version.Display())
+		},
+		OnStreamReport: func() string {
+			if streamMgr == nil {
+				return "## Live stream\n\nStatus: unavailable"
+			}
+			if !streamMgr.IsRunning() {
+				return "## Live stream\n\nStatus: stopped\n\nConfigure stream targets, then use Start."
+			}
+			var b strings.Builder
+			b.WriteString("## Live stream\n\nStatus: running\n\n")
+			for _, target := range streamMgr.Status() {
+				b.WriteString(fmt.Sprintf("- **%s**: %s", target.Name, target.State))
+				if target.URL != "" {
+					b.WriteString(" · " + target.URL)
+				}
+				if target.LastError != "" {
+					b.WriteString(" · " + target.LastError)
+				}
+				b.WriteByte('\n')
+			}
+			return b.String()
+		},
+		OnStreamAction: func(action string) error {
+			if streamMgr == nil {
+				return fmt.Errorf("stream manager unavailable")
+			}
+			switch action {
+			case "start":
+				return streamMgr.Start(func() (string, stream.TerminalSize) {
+					if sh != nil {
+						return sh.TranscriptMarkdown(), stream.TerminalSize{Cols: 100, Rows: 40}
+					}
+					return "ggcode", stream.TerminalSize{Cols: 100, Rows: 40}
+				})
+			case "stop":
+				streamMgr.Stop()
+				return nil
+			default:
+				return fmt.Errorf("unknown stream action %q", action)
+			}
 		},
 		OnInitProject: func() (string, error) {
 			targetPath, _, err := memory.ResolveProjectMemoryInitTarget(workingDir)

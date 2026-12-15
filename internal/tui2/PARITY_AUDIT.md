@@ -37,13 +37,13 @@ commands. Platform aliases are counted separately because a user typing
 | `/ding` | superseded-by `/im` (DingTalk platform wizard) |
 | `/dingtalk` | superseded-by `/im` (DingTalk platform wizard) |
 | `/discord` | superseded-by `/im` (Discord platform wizard) |
-| `/et` | missing |
+| `/et` | done (alias of /share; same relay tunnel + QR + URL path) |
 | `/export-trace` | done |
 | `/feishu` | superseded-by `/im` (Feishu platform wizard) |
 | `/forecast` | done |
 | `/guidance` | done |
 | `/image` | dropped (tui2 has no image content-block pipeline; /files remains for path insertion; needs a dedicated image attach milestone) |
-| `/impersonate` | missing |
+| `/impersonate` | done (opens impersonate workbench) |
 | `/init` | done |
 | `/irc` | superseded-by `/im` (IRC platform wizard) |
 | `/lang` | done (config + settings workbench; tui2 panel strings remain English) |
@@ -53,7 +53,7 @@ commands. Platform aliases are counted separately because a user typing
 | `/mm` | superseded-by `/im` (Mattermost platform wizard) |
 | `/nick` | done (live lanchat.Hub SetNickRole) |
 | `/nostr` | superseded-by `/im` (Nostr platform wizard) |
-| `/notify` | missing |
+| `/notify` | done (mode/bell/desktop/min_duration persisted to config) |
 | `/pc` | superseded-by `/im` (PrivateClaw platform wizard) |
 | `/pin-session` | superseded-by `/pin` |
 | `/qq` | superseded-by `/im` (QQ platform wizard) |
@@ -64,11 +64,11 @@ commands. Platform aliases are counted separately because a user typing
 | `/signal` | superseded-by `/im` (Signal platform wizard) |
 | `/skill` | done (reuses SkillCatalog insert-prompt path) |
 | `/slack` | superseded-by `/im` (Slack platform wizard) |
-| `/stream` | missing |
+| `/stream` | done (opens live stream workbench) |
 | `/style` | done |
 | `/telegram` | superseded-by `/im` (Telegram platform wizard) |
 | `/tg` | superseded-by `/im` (Telegram platform wizard) |
-| `/tmux` | missing |
+| `/tmux` | done (status/list/split/test/build/verify; layout manager remains legacy-only) |
 | `/twitch` | superseded-by `/im` (Twitch platform wizard) |
 | `/unpin-session` | superseded-by `/unpin` |
 | `/wa` | superseded-by `/im` (WhatsApp platform wizard) |
@@ -123,12 +123,13 @@ panels; those are called out separately below.
 | `hooks_panel.go` | done | `/hooks` workbench; secrets/headers are not exposed. |
 | `inspector_panel.go` | done | `/inspector` hub with 20 registered panels. |
 | `model_panel.go`, `provider_panel.go` | superseded-by combined model picker | `/model`, `/models`, `/provider` open one vendor/endpoint/model workbench. |
-| `impersonate_panel.go` | missing | No `/impersonate` panel or command. |
+| `impersonate_panel.go` | done | `/impersonate` opens a master-detail workbench with model-picker and copy actions. |
 | `knight_panel.go` | missing | `/knight` is a diagnostic text command, not the legacy dedicated panel. |
 | `lanchat_panel.go` | done | `/chat` opens a LAN chat section workbench backed by the live hub report. |
-| `stream_panel.go`, `stream_view_state.go` | missing | No `/stream` live-stream workbench. |
+| `stream_panel.go`, `stream_view_state.go` | done | `/stream` opens a live-refresh workbench backed by the stream manager with Start/Stop/Refresh actions. |
 | `update_review.go` | missing | `/update` can prepare/restart, but there is no review/confirmation workbench. |
 | `onboard_view.go` | missing | No first-run onboarding flow in tui2. |
+| i18n catalog coverage | missing | Legacy has a full zh/en catalog (`m.t(...)`); tui2 panel chrome is still English. Core composer/footer/panel-title/toast/status strings need a zh/en table wired to `/lang`. |
 | `view.go`, `view_chat.go`, `view_panels.go`, `view_sidebar*.go`, `view_status.go`, `viewport.go`, `panel_helpers.go` | superseded-by opentui shell | Rendering, sidebar, status and viewport are reimplemented by the opentui shell; these are not user-facing panel gaps. |
 
 ## E2E stall triage (2026-12-15)

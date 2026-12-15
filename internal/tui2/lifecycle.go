@@ -28,7 +28,7 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 		}
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "WebUI: " + url}, true)
 		s.SetStatus("WebUI: " + url)
-	case "/share", "/tunnel":
+	case "/share", "/tunnel", "/et":
 		if arg == "stop" || arg == "off" {
 			s.stopShare()
 			return

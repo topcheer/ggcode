@@ -102,6 +102,14 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.handleContinueTaskSlash()
 	case "/image":
 		s.handleImageSlash(arg)
+	case "/notify":
+		s.handleNotifySlash(arg)
+	case "/tmux":
+		s.handleTmuxSlash(arg)
+	case "/impersonate":
+		s.OpenImpersonate()
+	case "/stream":
+		s.OpenStream()
 	case "/tools":
 		s.OpenTools()
 	case "/files":
@@ -128,7 +136,7 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.showSessionTags()
 	case "/goal":
 		s.handleGoalSlash(arg)
-	case "/share", "/tunnel", "/unshare", "/webui", "/restart", "/update":
+	case "/share", "/tunnel", "/et", "/unshare", "/webui", "/restart", "/update":
 		s.handleLifecycleSlash(cmd, arg)
 	case "/evidence":
 		s.runDiagnostic("evidence", arg)
@@ -634,4 +642,32 @@ func (s *Shell) handleContinueTaskSlash() {
 
 func (s *Shell) handleImageSlash(arg string) {
 	s.appendEntry(&Entry{Kind: EntryError, Text: "Image attachment is not implemented in tui2 yet; use /files to insert a path. Tracked as a dropped parity row pending a real image content-block pipeline."}, true)
+}
+
+func (s *Shell) handleNotifySlash(arg string) {
+	if s.opts.OnNotifyChange == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Notification settings are not available in this session."}, true)
+		return
+	}
+	result, err := s.opts.OnNotifyChange(arg)
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Notification update failed: " + err.Error()}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+	s.SetStatus("Notifications")
+}
+
+func (s *Shell) handleTmuxSlash(arg string) {
+	if s.opts.OnTmuxCommand == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "tmux integration is not available in this session."}, true)
+		return
+	}
+	result, err := s.opts.OnTmuxCommand(arg)
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "tmux command failed: " + err.Error()}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+	s.SetStatus("tmux")
 }
