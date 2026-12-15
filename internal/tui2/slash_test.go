@@ -302,3 +302,81 @@ func TestCommitSlashBuildsPromptAndSubmitsIt(t *testing.T) {
 		t.Fatal("commit prompt was not submitted")
 	}
 }
+
+func TestBatchThreeSlashCommandsUseHooks(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{skills: []SkillInfo{{Name: "build-flow", Description: "build"}}}
+	var language, style, nick string
+	sh := New(Options{
+		App: app, SessionName: "batch3", Backend: backend,
+		OnLanguageChange: func(lang string) error { language = lang; return nil },
+		OnStyleChange:    func(s string) error { style = s; return nil },
+		OnNickChange:     func(n string) error { nick = n; return nil },
+		OnReflect:        func() (string, error) { return "reflection text", nil },
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/lang zh")
+	waitForUI(t, app, "language hook", func() bool { return language == "zh" })
+	typeAndEnter(sim, "/style concise")
+	waitForUI(t, app, "style hook", func() bool { return style == "concise" })
+	typeAndEnter(sim, "/nick alice")
+	waitForUI(t, app, "nick hook", func() bool { return nick == "alice" })
+	typeAndEnter(sim, "/reflect")
+	waitForUI(t, app, "reflect hook", func() bool {
+		return strings.Contains(strings.Join(entriesText(sh), "\n"), "reflection text")
+	})
+	typeAndEnter(sim, "/skill build-flow")
+	waitForUI(t, app, "skill prompt inserted", func() bool {
+		return strings.Contains(sh.composer.Value(), `Use the "build-flow" skill:`)
+	})
+	uiEval(t, app, func() bool { sh.composer.SetValue(""); return true })
+	typeAndEnter(sim, "/image /tmp/x.png")
+	waitForUI(t, app, "image dropped notice", func() bool {
+		return strings.Contains(strings.Join(entriesText(sh), "\n"), "Image attachment is not implemented")
+	})
+}
+
+func TestBatchThreeReviewAndContinueTaskSubmitPrompts(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{}
+	prompts := make(chan string, 4)
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		prompts <- prompt
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sh := New(Options{
+		App: app, SessionName: "batch3-submit", Backend: backend,
+		OnReviewPrompt: func() (string, error) { return "review prompt", nil },
+		TaskProvider: func() []TaskInfo {
+			return []TaskInfo{{ID: "t1", Subject: "port panels", Description: "finish them", Status: "in_progress"}}
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/review")
+	select {
+	case got := <-prompts:
+		if got != "review prompt" {
+			t.Fatalf("review prompt = %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("review prompt not submitted")
+	}
+	waitForUI(t, app, "review finished", func() bool { return !sh.Running() })
+
+	typeAndEnter(sim, "/continue-task")
+	select {
+	case got := <-prompts:
+		if !strings.Contains(got, "port panels") {
+			t.Fatalf("continue prompt = %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("continue prompt not submitted")
+	}
+}

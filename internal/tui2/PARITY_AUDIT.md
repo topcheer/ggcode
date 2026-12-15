@@ -33,7 +33,7 @@ commands. Platform aliases are counted separately because a user typing
 | `/bug` | done |
 | `/chat` | done |
 | `/commit` | done |
-| `/continue-task` | missing |
+| `/continue-task` | done (submits most recent pending/in-progress task) |
 | `/ding` | superseded-by `/im` (DingTalk platform wizard) |
 | `/dingtalk` | superseded-by `/im` (DingTalk platform wizard) |
 | `/discord` | superseded-by `/im` (Discord platform wizard) |
@@ -42,30 +42,30 @@ commands. Platform aliases are counted separately because a user typing
 | `/feishu` | superseded-by `/im` (Feishu platform wizard) |
 | `/forecast` | done |
 | `/guidance` | done |
-| `/image` | missing |
+| `/image` | dropped (tui2 has no image content-block pipeline; /files remains for path insertion; needs a dedicated image attach milestone) |
 | `/impersonate` | missing |
 | `/init` | done |
 | `/irc` | superseded-by `/im` (IRC platform wizard) |
-| `/lang` | missing |
+| `/lang` | done (config + settings workbench; tui2 panel strings remain English) |
 | `/lark` | superseded-by `/im` (Feishu platform wizard) |
 | `/matrix` | superseded-by `/im` (Matrix platform wizard) |
 | `/mattermost` | superseded-by `/im` (Mattermost platform wizard) |
 | `/mm` | superseded-by `/im` (Mattermost platform wizard) |
-| `/nick` | missing |
+| `/nick` | done (live lanchat.Hub SetNickRole) |
 | `/nostr` | superseded-by `/im` (Nostr platform wizard) |
 | `/notify` | missing |
 | `/pc` | superseded-by `/im` (PrivateClaw platform wizard) |
 | `/pin-session` | superseded-by `/pin` |
 | `/qq` | superseded-by `/im` (QQ platform wizard) |
-| `/reflect` | missing |
+| `/reflect` | done (project auto-memory reflection) |
 | `/regen` | done (alias of `/retry`) |
 | `/regenerate` | done (alias of `/retry`) |
-| `/review` | missing |
+| `/review` | done (git diff prompt submitted to agent) |
 | `/signal` | superseded-by `/im` (Signal platform wizard) |
-| `/skill` | missing |
+| `/skill` | done (reuses SkillCatalog insert-prompt path) |
 | `/slack` | superseded-by `/im` (Slack platform wizard) |
 | `/stream` | missing |
-| `/style` | missing |
+| `/style` | done |
 | `/telegram` | superseded-by `/im` (Telegram platform wizard) |
 | `/tg` | superseded-by `/im` (Telegram platform wizard) |
 | `/tmux` | missing |

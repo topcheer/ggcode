@@ -345,6 +345,59 @@ func runOpenTUI(
 			return fmt.Sprintf("Usage forecast\nProvider: %s\nModel: %s\nMode: %s\nSession: %s\nNo quota forecast is available for this endpoint yet.",
 				info.Vendor, info.Model, info.Mode, info.SessionID)
 		},
+		OnLanguageChange: func(lang string) error {
+			cfg.Language = lang
+			return cfg.Save()
+		},
+		OnStyleChange: func(style string) error {
+			normalized := config.NormalizeOutputStyle(style)
+			if normalized == "" && style != "" && style != "default" && style != "off" {
+				return fmt.Errorf("unknown output style %q", style)
+			}
+			cfg.OutputStyle = normalized
+			return cfg.Save()
+		},
+		OnNickChange: func(nick string) error {
+			if deps.lanchat == nil {
+				return fmt.Errorf("LAN chat is not active")
+			}
+			return deps.lanchat.SetNickRole(nick, deps.lanchat.Role())
+		},
+		OnReviewPrompt: func() (string, error) {
+			rev := exec.Command("git", "rev-parse", "--is-inside-work-tree")
+			rev.Dir = workingDir
+			if out, err := rev.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "true" {
+				return "", fmt.Errorf("not a git repository")
+			}
+			diff := exec.Command("git", "diff", "HEAD")
+			diff.Dir = workingDir
+			diffOut, _ := diff.CombinedOutput()
+			if strings.TrimSpace(string(diffOut)) == "" {
+				return "", fmt.Errorf("no working-tree changes to review")
+			}
+			status := exec.Command("git", "status", "--porcelain")
+			status.Dir = workingDir
+			statusOut, _ := status.CombinedOutput()
+			lines := strings.Split(string(diffOut), "\n")
+			if len(lines) > 800 {
+				diffOut = []byte(strings.Join(lines[:800], "\n") + fmt.Sprintf("\n(diff truncated: showing first 800 of %d lines)", len(lines)))
+			}
+			return "Review the current working-tree changes. Focus on correctness, regressions, missing tests and security. Do not edit files; report findings with file and line references.\n\nStatus:\n```\n" + strings.TrimSpace(string(statusOut)) + "\n```\n\nDiff:\n```diff\n" + string(diffOut) + "\n```", nil
+		},
+		OnReflect: func() (string, error) {
+			autoMem := memory.NewProjectAutoMemory(workingDir)
+			if autoMem == nil {
+				return "", fmt.Errorf("project auto-memory is unavailable")
+			}
+			content, _, err := autoMem.LoadAll()
+			if err != nil {
+				return "", err
+			}
+			if content == "" {
+				return "Reflection memory is empty.", nil
+			}
+			return "Project reflection memory:\n\n" + content + "\n\nLocation: " + autoMem.Dir(), nil
+		},
 		OnInitProject: func() (string, error) {
 			targetPath, _, err := memory.ResolveProjectMemoryInitTarget(workingDir)
 			if err != nil {

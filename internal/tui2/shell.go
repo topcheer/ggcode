@@ -77,6 +77,11 @@ type Options struct {
 	OnLanChatReport   func() string
 	OnGuidance        func(arg string) string
 	OnForecast        func(arg string) string
+	OnLanguageChange  func(lang string) error
+	OnStyleChange     func(style string) error
+	OnNickChange      func(nick string) error
+	OnReviewPrompt    func() (string, error)
+	OnReflect         func() (string, error)
 	OnThemeSelect     func(name string) error
 	ThemeName         string
 	OnModelSwitch     func(vendor, endpoint, model string) error

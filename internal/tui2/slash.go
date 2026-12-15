@@ -86,6 +86,22 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.handleGuidanceSlash(arg)
 	case "/forecast":
 		s.handleForecastSlash(arg)
+	case "/lang":
+		s.handleLanguageSlash(arg)
+	case "/style":
+		s.handleStyleSlash(arg)
+	case "/nick":
+		s.handleNickSlash(arg)
+	case "/review":
+		s.handleReviewSlash()
+	case "/reflect":
+		s.handleReflectSlash()
+	case "/skill":
+		s.handleSkillSlash(arg)
+	case "/continue-task":
+		s.handleContinueTaskSlash()
+	case "/image":
+		s.handleImageSlash(arg)
 	case "/tools":
 		s.OpenTools()
 	case "/files":
@@ -478,4 +494,144 @@ func (s *Shell) handleForecastSlash(arg string) {
 	}
 	s.appendEntry(&Entry{Kind: EntrySystem, Text: s.opts.OnForecast(arg)}, true)
 	s.SetStatus("Forecast")
+}
+
+func (s *Shell) handleLanguageSlash(arg string) {
+	lang := strings.ToLower(strings.TrimSpace(arg))
+	if lang == "" {
+		s.OpenSettingsForm()
+		return
+	}
+	switch lang {
+	case "zh", "zh-cn", "chinese":
+		lang = "zh"
+	case "en", "en-us", "english":
+		lang = "en"
+	default:
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Usage: /lang zh|en"}, true)
+		return
+	}
+	if s.opts.OnLanguageChange == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Language switching is not available in this session."}, true)
+		return
+	}
+	if err := s.opts.OnLanguageChange(lang); err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Language change failed: " + err.Error()}, true)
+		return
+	}
+	if lang == "zh" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "界面语言已切换为中文（部分面板文本仍为英文）。"}, true)
+	} else {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Language set to English (some panel text may remain English)."}, true)
+	}
+	s.SetStatus("Language: " + lang)
+}
+
+func (s *Shell) handleStyleSlash(arg string) {
+	style := strings.ToLower(strings.TrimSpace(arg))
+	if style == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Output styles: default | concise | detailed | socratic\nUsage: /style <name>"}, true)
+		return
+	}
+	if s.opts.OnStyleChange == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Output style switching is not available in this session."}, true)
+		return
+	}
+	if err := s.opts.OnStyleChange(style); err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Style change failed: " + err.Error()}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Output style: " + style}, true)
+	s.SetStatus("Output style: " + style)
+}
+
+func (s *Shell) handleNickSlash(arg string) {
+	nick := strings.TrimSpace(arg)
+	if nick == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /nick <name>"}, true)
+		return
+	}
+	if s.opts.OnNickChange == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "LAN chat nickname change is not available in this session."}, true)
+		return
+	}
+	if err := s.opts.OnNickChange(nick); err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Nickname change failed: " + err.Error()}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "LAN chat nickname: " + nick}, true)
+	s.SetStatus("LAN chat nickname: " + nick)
+}
+
+func (s *Shell) handleReviewSlash() {
+	if s.opts.OnReviewPrompt == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Code review workflow is not available in this session."}, true)
+		return
+	}
+	prompt, err := s.opts.OnReviewPrompt()
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Review preparation failed: " + err.Error()}, true)
+		return
+	}
+	s.Submit(prompt)
+}
+
+func (s *Shell) handleReflectSlash() {
+	if s.opts.OnReflect == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Reflection is not available in this session."}, true)
+		return
+	}
+	text, err := s.opts.OnReflect()
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Reflection failed: " + err.Error()}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: text}, true)
+	s.SetStatus("Reflection")
+}
+
+func (s *Shell) handleSkillSlash(arg string) {
+	name := strings.TrimSpace(arg)
+	if name == "" {
+		s.OpenSkills()
+		return
+	}
+	cat, ok := s.backend.(SkillCatalog)
+	if !ok {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Skill catalog is not available in this session."}, true)
+		return
+	}
+	for _, skill := range cat.Skills() {
+		if strings.EqualFold(skill.Name, name) {
+			s.composer.SetValue(fmt.Sprintf("Use the %q skill: ", skill.Name))
+			s.app.Focus(s.composer.Node)
+			s.SetStatus("Skill prompt inserted: " + skill.Name)
+			return
+		}
+	}
+	s.appendEntry(&Entry{Kind: EntryError, Text: "Unknown skill: " + name}, true)
+}
+
+func (s *Shell) handleContinueTaskSlash() {
+	if s.opts.TaskProvider == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Task board is not available in this session."}, true)
+		return
+	}
+	var task *TaskInfo
+	for i := range s.opts.TaskProvider() {
+		t := s.opts.TaskProvider()[i]
+		if t.Status == "in_progress" || t.Status == "pending" {
+			task = &t
+			break
+		}
+	}
+	if task == nil {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "No in-progress task to continue."}, true)
+		return
+	}
+	s.Submit(fmt.Sprintf("Continue task %q: %s", task.Subject, task.Description))
+}
+
+func (s *Shell) handleImageSlash(arg string) {
+	s.appendEntry(&Entry{Kind: EntryError, Text: "Image attachment is not implemented in tui2 yet; use /files to insert a path. Tracked as a dropped parity row pending a real image content-block pipeline."}, true)
 }
