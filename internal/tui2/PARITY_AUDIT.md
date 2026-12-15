@@ -42,7 +42,7 @@ commands. Platform aliases are counted separately because a user typing
 | `/feishu` | superseded-by `/im` (Feishu platform wizard) |
 | `/forecast` | done |
 | `/guidance` | done |
-| `/image` | done (native image content-block pipeline: `/image <path>`, `paste`, `list`, `remove`, `clear`; backend sends text + image blocks and retries text-only when the endpoint rejects image blocks) |
+| `/image` | done (native image content-block pipeline: `/image <path>`, `paste`, `list`, `remove`, `clear`; backend sends text + image blocks and retries text-only when the endpoint rejects image blocks; real-model submit verified in session `20261215-234953-44097cf1631e5b4c`) |
 | `/impersonate` | done (opens impersonate workbench) |
 | `/init` | done |
 | `/irc` | superseded-by `/im` (IRC platform wizard) |
@@ -269,3 +269,4 @@ returned to `zsh` with the TUI process gone. The stall is provider-side
 | 2026-12-15 | Published module + clean clone build | `topcheer/go-opentui` public, tag `v0.1.0`; ggcode `12626f25a`; clean clone `go build -tags goolm ./cmd/ggcode` passed with isolated module cache. |
 | 2026-12-15 | Published-module real-model E2E (`20261215-223942-98ce3a6e4ff60065`) | Two 30s provider stall warnings, then THINKING + `TOOL · Run echo E2E_OK · done` + `DONE`; 0 think markers; `/quit` returned to zsh. |
 | 2026-12-15 | `/image` real-TUI smoke | Attached a 1x1 PNG; composer placeholder/status updated, `/image list` showed it, `/image clear` reset placeholder/status, `/quit` returned to zsh. |
+| 2026-12-15 | `/image` real-model submit (`20261215-234953-44097cf1631e5b4c`) | User message persisted a `image/png` content block; only one user message, so no text-only fallback retry was recorded. Assistant replied `DONE`; one 30s provider stall warning; no error entry; `/quit` returned to zsh. |
