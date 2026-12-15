@@ -38,6 +38,8 @@ const helpText = `# Keyboard shortcuts
 - **/skills** — browse skills and insert an invocation prompt
 - **/tools** — browse registered tools and copy a tool name
 - **/files** — workspace file browser (insert paths)
+- **/instructions** — inspect system prompt, memory files and keyed instructions
+- **/diff** — scrollable working-tree git diff
 - **/info** — session model, mode, context usage and transcript stats
 - **/model** — switch model
 - **/mode [supervised|bypass]** — show or set permission mode

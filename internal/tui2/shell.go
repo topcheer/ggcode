@@ -139,6 +139,13 @@ type Shell struct {
 	fileRoot      string
 	fileDir       string
 	sessionsPanel *listPanelState
+	contextOpen   bool
+	contextDLG    *widgets.Dialog
+	contextMD     *widgets.Markdown
+	diffOpen      bool
+	diffDLG       *widgets.Dialog
+	diffView      *widgets.Diff
+	diffRoot      string
 
 	paletteOpen bool
 	paletteDLG  *widgets.Dialog

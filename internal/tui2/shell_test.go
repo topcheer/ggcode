@@ -49,8 +49,9 @@ type fakeBackend struct {
 	runFn  func(context.Context, string, TurnRequest) error
 	runErr error
 
-	skills []SkillInfo
-	tools  []ToolInfo
+	skills      []SkillInfo
+	tools       []ToolInfo
+	contextDocs ContextDocs
 
 	compactBefore int
 	compactAfter  int
@@ -86,6 +87,12 @@ func (f *fakeBackend) Tools() []ToolInfo {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]ToolInfo(nil), f.tools...)
+}
+
+func (f *fakeBackend) ContextDocs() ContextDocs {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.contextDocs
 }
 
 func (f *fakeBackend) CompactContext(ctx context.Context) (int, int, error) {

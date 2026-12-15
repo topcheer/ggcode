@@ -152,6 +152,14 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenFiles,
 		},
 		{
+			id: "instructions.open", title: "Instructions & memory", desc: "Inspect system prompt, project memory files and keyed instructions (/instructions)",
+			run: s.OpenInstructions,
+		},
+		{
+			id: "diff.open", title: "View git diff", desc: "Scrollable working-tree diff (/diff)",
+			run: s.OpenGitDiff,
+		},
+		{
 			id: "sidebar.toggle", title: "Toggle sidebar", desc: "Show or hide the session list",
 			run: s.ToggleSidebar,
 		},

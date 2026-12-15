@@ -31,6 +31,8 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/skills", "Browse and insert skills"},
 	{"/tools", "Browse registered tools"},
 	{"/files", "Browse workspace files and insert paths"},
+	{"/instructions", "Show system prompt, memory files and keyed instructions"},
+	{"/diff", "Open working-tree git diff"},
 	{"/info", "Show session model, mode and usage"},
 	{"/copy", "Copy the last assistant response"},
 	{"/edit", "Edit the last prompt in the composer"},

@@ -133,6 +133,21 @@ type ToolInfo struct {
 	Description string
 }
 
+// KeyedInstructionInfo is one session keyed instruction for /instructions.
+type KeyedInstructionInfo struct {
+	Key   string
+	Value string
+	Actor string
+}
+
+// ContextDocs is the instruction/memory context rendered by /instructions.
+type ContextDocs struct {
+	WorkingDir         string
+	SystemPrompt       string
+	ProjectMemoryFiles []string
+	KeyedInstructions  []KeyedInstructionInfo
+}
+
 // SkillCatalog is implemented by backends that can enumerate skills.
 type SkillCatalog interface {
 	Skills() []SkillInfo
@@ -141,4 +156,10 @@ type SkillCatalog interface {
 // ToolCatalog is implemented by backends that can enumerate registered tools.
 type ToolCatalog interface {
 	Tools() []ToolInfo
+}
+
+// ContextCatalog is implemented by backends that can expose instructions and
+// memory context (/instructions).
+type ContextCatalog interface {
+	ContextDocs() ContextDocs
 }

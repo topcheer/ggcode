@@ -400,5 +400,28 @@ func (b *AgentBackend) Tools() []ToolInfo {
 	return out
 }
 
+// ContextDocs returns the active system prompt, project memory files and
+// keyed instructions for the /instructions panel.
+func (b *AgentBackend) ContextDocs() ContextDocs {
+	docs := ContextDocs{}
+	if b.ag == nil {
+		return docs
+	}
+	docs.WorkingDir = b.ag.WorkingDir()
+	docs.SystemPrompt = b.ag.SystemPrompt()
+	docs.ProjectMemoryFiles = append([]string(nil), b.ag.ProjectMemoryFiles()...)
+	for _, ki := range b.ag.KeyedInstructions() {
+		actor := string(ki.Actor.Kind)
+		if ki.Actor.Source != "" {
+			actor += ":" + ki.Actor.Source
+		}
+		docs.KeyedInstructions = append(docs.KeyedInstructions, KeyedInstructionInfo{
+			Key: ki.Key, Value: ki.Value, Actor: actor,
+		})
+	}
+	return docs
+}
+
 var _ SkillCatalog = (*AgentBackend)(nil)
 var _ ToolCatalog = (*AgentBackend)(nil)
+var _ ContextCatalog = (*AgentBackend)(nil)
