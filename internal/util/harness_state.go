@@ -10,8 +10,8 @@ import (
 // (<dir>/memory/*.md, written and pruned by the memory curator), usage and
 // guidance statistics, compaction facts, skills, worktrees. Its churn is
 // never the user's task change, so every review surface (the "Modified
-// files" prompt section, the self-review diff summary, the adversarial
-// evaluator's diff, review_changes) leaves it out.
+// files" prompt section, the self-review diff summary, the retrace gate's
+// diff, the adversarial evaluator's diff, review_changes) leaves it out.
 const HarnessStateDir = ".ggcode"
 
 // HarnessStateExcludePathspec is the git pathspec that drops the harness
@@ -19,6 +19,19 @@ const HarnessStateDir = ".ggcode"
 // it at the repo root; a bare ":!.ggcode" would be cwd-relative and miss
 // the root directory when the working dir is a subdirectory).
 const HarnessStateExcludePathspec = ":(exclude,top)" + HarnessStateDir
+
+// HarnessStateExcludePathspecs drops every harness directory from a diff or a
+// status, the one at the repository root and any nested one (a subdirectory of
+// a bigger repository, run as its own workspace, keeps its own). Dropping the
+// directory in git already is what makes the exclusion hold however git then
+// prints the paths that are left: a long .ggcode/ path in a --stat is cut to
+// ".../tail.go" and no longer carries its prefix for a line filter to see.
+func HarnessStateExcludePathspecs() []string {
+	return []string{
+		HarnessStateExcludePathspec,
+		":(exclude,glob)**/" + HarnessStateDir + "/**",
+	}
+}
 
 // IsHarnessStatePath reports whether path is the harness directory or
 // anything inside it. Any path segment named .ggcode counts, so absolute
@@ -72,6 +85,17 @@ func PorcelainPath(line string) string {
 // harness state.
 func IsHarnessStatePorcelainLine(line string) bool {
 	return IsHarnessStatePath(PorcelainPath(line))
+}
+
+// UnquoteGitPath is path as git printed it in a diffstat or a status line,
+// with its C-style quoting undone when it is quoted ("a b\t.c", octal escapes
+// for names that are not ASCII); a path that is not quoted comes back trimmed.
+func UnquoteGitPath(path string) string {
+	unq, err := unquotePorcelain(strings.TrimSpace(path))
+	if err != nil {
+		return strings.TrimSpace(path)
+	}
+	return unq
 }
 
 // unquotePorcelain undoes git's C-style quoting of unusual paths ("a b\tc"

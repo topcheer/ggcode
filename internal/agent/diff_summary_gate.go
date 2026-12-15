@@ -97,10 +97,6 @@ func (a *Agent) checkDiffSummaryGate(runStats *RunStats) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
-// harnessStateDirPrefixes are maintained by the harness itself as a side
-// effect of running (refreshed on tool calls), never by the task.
-var harnessStateDirPrefixes = []string{".ggcode/"}
-
 func isHarnessStatePath(path string) bool {
 	return util.IsHarnessStatePath(path)
 }
@@ -113,12 +109,11 @@ func filterDiffSummaryNoise(workingDir string, lines []string) []string {
 	kept := make([]string, 0, len(lines))
 	var candidates []string
 	for _, line := range lines {
-		path := strings.TrimSpace(strings.SplitN(line, "|", 2)[0])
-		if isHarnessStatePath(path) {
+		if isHarnessStateStatLine(line) {
 			continue
 		}
 		kept = append(kept, line)
-		candidates = append(candidates, path)
+		candidates = append(candidates, diffStatPath(line))
 	}
 	ignored := gitIgnoredPaths(workingDir, candidates)
 	if len(ignored) == 0 {
@@ -126,13 +121,30 @@ func filterDiffSummaryNoise(workingDir string, lines []string) []string {
 	}
 	out := kept[:0]
 	for _, line := range kept {
-		path := strings.TrimSpace(strings.SplitN(line, "|", 2)[0])
-		if ignored[path] {
+		if ignored[diffStatPath(line)] {
 			continue
 		}
 		out = append(out, line)
 	}
 	return out
+}
+
+// diffStatPath is the path of a `git diff --stat` line: what stands before the
+// last " | ", with git's quoting undone. A rename reads "old => new".
+func diffStatPath(line string) string {
+	path := strings.TrimSpace(line)
+	if i := strings.LastIndex(line, " | "); i >= 0 {
+		path = strings.TrimSpace(line[:i])
+	}
+	return util.UnquoteGitPath(path)
+}
+
+// isHarnessStateStatLine reports whether a diff-stat line is about the harness
+// directory, whichever side of a rename it is on: "old => new" and
+// "{old => new}/rest" both read as paths once the notation is cut apart.
+func isHarnessStateStatLine(line string) bool {
+	path := strings.NewReplacer(" => ", "/", "{", "/", "}", "/").Replace(diffStatPath(line))
+	return isHarnessStatePath(path)
 }
 
 // gitIgnoredPaths returns the subset of paths matched by any .gitignore rule
@@ -159,30 +171,34 @@ func gitIgnoredPaths(workingDir string, paths []string) map[string]bool {
 }
 
 func gitDiffStat(workingDir string) (string, error) {
-	output, err := runGitCommandWithTimeout(
-		gitCommand(workingDir, "diff", "--stat", "HEAD"),
-		gitDiffTimeout,
-	)
-	if err != nil {
-
-		output, err = runGitCommandWithTimeout(
-			gitCommand(workingDir, "diff", "--stat"),
+	// The harness directory is left out in git already. git diff would list it
+	// otherwise however it prints a path - quoted, cut to ".../tail.go" when
+	// long, "old => new" for a rename - and the line filter can only catch
+	// what still reads as a .ggcode path.
+	exclude := util.HarnessStateExcludePathspecs()
+	stat := func(args ...string) (string, error) {
+		return runGitCommandWithTimeout(
+			gitCommand(workingDir, append(append(args, "--"), exclude...)...),
 			gitDiffTimeout,
 		)
-		if err != nil {
+	}
+	output, err := stat("diff", "--stat", "HEAD")
+	if err != nil {
+		if output, err = stat("diff", "--stat"); err != nil {
 			return "", err
 		}
 	}
 
-	if st, err := runGitCommandWithTimeout(
-		gitCommand(workingDir, "status", "--porcelain"),
-		gitDiffTimeout,
-	); err == nil {
-		for _, line := range strings.Split(st, "\n") {
-			if strings.HasPrefix(line, "??") {
-				output += "\n" + strings.TrimSpace(line[2:]) + " | 0 +"
-			}
+	st, err := stat("status", "--porcelain")
+	if err != nil {
+		return output, nil
+	}
+	for _, line := range strings.Split(st, "\n") {
+		if !strings.HasPrefix(line, "??") || util.IsHarnessStatePorcelainLine(line) {
+			continue
 		}
+		path := util.UnquoteGitPath(strings.TrimSpace(line[2:]))
+		output += "\n" + path + " | 0 +"
 	}
 	return output, nil
 }

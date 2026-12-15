@@ -8,6 +8,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -28,7 +29,13 @@ func retraceShouldCheck(pv postEditVerifyState, researchMode, fired bool) bool {
 }
 
 func uncommittedDiff(workingDir string) string {
-	out, err := exec.Command("git", "-C", workingDir, "diff", "HEAD").Output()
+	// The harness directory is ggcode's own runtime state, never the change
+	// under review; it is left out in git already, however git prints a path.
+	exclude := util.HarnessStateExcludePathspecs()
+	// quotePath=false: a name that is not ASCII is written as it is, not as
+	// octal escapes the verifier cannot read back.
+	args := append([]string{"-c", "core.quotePath=false", "-C", workingDir, "diff", "HEAD", "--"}, exclude...)
+	out, err := exec.Command("git", args...).Output()
 	if err != nil {
 		debug.Log("agent", "retrace: git diff failed (%v), passing through", err)
 		return ""
@@ -49,17 +56,20 @@ func uncommittedDiff(workingDir string) string {
 }
 
 func untrackedDiff(workingDir string) string {
-	ls, err := exec.Command("git", "-C", workingDir, "ls-files", "--others", "--exclude-standard").Output()
+	// -z gives one real path per NUL. A newline-separated list carries a name
+	// that is not ASCII C-quoted, and a quoted name neither matches the harness
+	// filter nor exists on disk.
+	ls, err := exec.Command("git", "-C", workingDir, "ls-files", "-z", "--others", "--exclude-standard").Output()
 	if err != nil {
 		return ""
 	}
 	var sb strings.Builder
-	for _, f := range strings.Split(strings.TrimRight(string(ls), "\n"), "\n") {
+	for _, f := range strings.Split(string(ls), "\x00") {
 		f = strings.TrimSpace(f)
-		if f == "" {
+		if f == "" || util.IsHarnessStatePath(f) {
 			continue
 		}
-		out, derr := exec.Command("git", "-C", workingDir, "diff", "--no-index", "--", "/dev/null", f).Output()
+		out, derr := exec.Command("git", "-c", "core.quotePath=false", "-C", workingDir, "diff", "--no-index", "--", "/dev/null", f).Output()
 
 		if derr != nil {
 			if ee, ok := derr.(*exec.ExitError); !ok || ee.ExitCode() != 1 {

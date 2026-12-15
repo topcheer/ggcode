@@ -207,3 +207,53 @@ func TestUncommittedDiffIgnoresIgnored(t *testing.T) {
 		t.Fatalf("ignored file leaked into retrace diff:\n%s", got)
 	}
 }
+
+// The harness directory is ggcode's own runtime state, never the change under
+// review. A tracked .ggcode/ file that differs from HEAD, and the files a run
+// leaves in .ggcode/ when the directory is not ignored (a name that is not
+// ASCII, a name with a space), must not reach the verifier's reconstruction.
+func TestUncommittedDiffExcludesHarnessState(t *testing.T) {
+	dir := newGitRepo(t)
+	write := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	for _, rel := range []string{".ggcode/state.json", ".ggcode/memory/经验/记录.md"} {
+		write(rel, "v1\n")
+	}
+	run("add", "-f", ".")
+	run("commit", "-q", "-m", "harness tracked")
+	write(".ggcode/state.json", "v2\n")
+	write(".ggcode/memory/经验/记录.md", "v2\n")
+	write(".ggcode/tool-usage-hints.json", "harness churn\n")
+	write(".ggcode/untracked dir/u file.md", "harness churn\n")
+	write("tracked.txt", "base\nedited\n")
+	write("helper.go", "package helper\n")
+	// An untracked task file whose name is not ASCII is still the task's.
+	write("docs/说明.md", "task note\n")
+
+	got := uncommittedDiff(dir)
+	for _, want := range []string{"edited", "helper.go", "package helper", "说明.md", "task note"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("task change %q missing from the retrace diff:\n%s", want, got)
+		}
+	}
+	for _, noise := range []string{"ggcode", "state.json", "记录", "harness churn", "untracked dir"} {
+		if strings.Contains(got, noise) {
+			t.Errorf("harness state %q reached the retrace diff:\n%s", noise, got)
+		}
+	}
+}
