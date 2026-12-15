@@ -19,7 +19,7 @@ func (m Model) handleReviewReadyMsg(msg reviewReadyMsg) (tea.Model, tea.Cmd) {
 	// The command's prompt text, not the user's own words: keep it out of
 	// the refusal ledger (same as the cron / lanchat / remote paths).
 	if m.agent != nil {
-		m.agent.InhibitNextRefusalLedgerWrite()
+		m.agent.InhibitNextRefusalRuleWrite()
 	}
 	m.streamBuffer = &bytes.Buffer{}
 	m.streamPrefixWritten = false
@@ -44,7 +44,7 @@ func (m Model) handleCommitReadyMsg(msg commitReadyMsg) (tea.Model, tea.Cmd) {
 	// The command's prompt text, not the user's own words: keep it out of
 	// the refusal ledger (same as the cron / lanchat / remote paths).
 	if m.agent != nil {
-		m.agent.InhibitNextRefusalLedgerWrite()
+		m.agent.InhibitNextRefusalRuleWrite()
 	}
 	m.streamBuffer = &bytes.Buffer{}
 	m.streamPrefixWritten = false

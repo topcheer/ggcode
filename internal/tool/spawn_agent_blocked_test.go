@@ -56,6 +56,8 @@ func TestSubAgentBlockedTools(t *testing.T) {
 
 		"compact_context":   true,
 		"set_goal":          true,
+		"remember_refusal":  true,
+		"forget_refusal":    true,
 		"wait_agent":        true,
 		"list_agents":       true,
 		"cancel_agent":      true,

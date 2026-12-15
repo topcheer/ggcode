@@ -478,7 +478,7 @@ var SlashCommandDescriptions = map[string]string{
 	"/checkpoints":     "List checkpoints",
 	"/plugins":         "List loaded plugins",
 	"/inspector":       "Open inspector panel (sessions|checkpoints|memory|plugins|config|status)",
-	"/refusals":        "Show persisted user refusals enforced on write tools (/refusals forget <n> removes one, /refusals clear wipes all)",
+	"/refusals":        "Show this session's refusal rules, enforced on write tools (/refusals forget <n> ends one, /refusals clear ends all)",
 	"/chat":            "Open LAN chat panel",
 	"/nick":            "Set LAN chat nickname, role, and team",
 	"/image":           "Attach an image",

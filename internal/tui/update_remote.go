@@ -188,7 +188,8 @@ func (m Model) handleRemoteInbound(msg remoteInboundMsg, spinnerCmd tea.Cmd) (te
 		return m, nil
 	}
 
-	m.agent.InhibitNextRefusalLedgerWrite()
+	// the prompt is the user's own words (IM, remote): it may state a
+	// standing prohibition like a keyboard turn does
 	return m, m.submitText(prompt, false)
 
 }

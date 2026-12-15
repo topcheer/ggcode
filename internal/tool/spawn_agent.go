@@ -19,6 +19,8 @@ var subAgentBlockedTools = []string{
 
 	"compact_context",
 	"set_goal",
+	"remember_refusal",
+	"forget_refusal",
 	"spawn_agent",
 	"best_of_n",
 
@@ -329,6 +331,7 @@ func (t SpawnAgentTool) Launch(ctx context.Context, opts LaunchOptions) (string,
 			defer func() { backflow(mainWD, worktreePath) }()
 		}
 		subagent.Run(runCtx, subagent.RunnerConfig{
+			RefusalRules:        refusalRuleStateOf(ctx),
 			Provider:            prov,
 			AllTools:            allToolInfo,
 			Task:                opts.Task,

@@ -1576,6 +1576,10 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 	swarms.SetPermissionPolicyGetter(func() permission.PermissionPolicy {
 		return agentruntime.BuildInteractivePermissionPolicy(b.cfg, b.workingDir, false)
 	})
+	// teammates hold a read-only copy of the session's refusal rules
+	swarms.SetRefusalRuleGetter(func() ([]session.RefusalRule, []string) {
+		return b.agent.RefusalRuleState()
+	})
 	b.mu.Lock()
 	b.swarmMgr = swarms
 	b.mu.Unlock()
@@ -1663,6 +1667,7 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 	// Live repo state rides the per-turn tail, never the rebuilt system head.
 	a.AddTurnContextSection(agentruntime.RepoStateTailName, agentruntime.RepoStateTurnSection(b.workingDir))
 	agentruntime.RegisterSetGoalTool(b.registry, a)
+	agentruntime.RegisterRefusalRuleTools(b.registry, a)
 
 	if sid := b.CurrentSessionID(); sid != "" {
 		a.SetSessionID(sid)

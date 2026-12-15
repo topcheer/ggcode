@@ -58,6 +58,12 @@ var approvedToolHeartbeatInterval = 30 * time.Second
 // prompt was open is drained the moment the gate resolves (delivered to the
 // model at the next turn), and a retraction typed during the wait cancels
 // the execution outright instead of running an unwanted long task.
+// mandatoryApprovalTools are asked of the user whatever the mode and the
+// permission rules say.
+var mandatoryApprovalTools = map[string]bool{
+	"forget_refusal": true,
+}
+
 func (a *Agent) executeToolWithPermissionGate(ctx context.Context, tc provider.ToolCallDelta, onEvent func(provider.StreamEvent)) tool.Result {
 	if err := ctx.Err(); err != nil {
 		return tool.Result{Content: err.Error(), IsError: true}
@@ -73,11 +79,18 @@ func (a *Agent) executeToolWithPermissionGate(ctx context.Context, tc provider.T
 	onApproval := a.onApproval
 	a.mu.RUnlock()
 	userApproved := false
-	if policy != nil {
-		decision, err := policy.Check(tc.Name, tc.Arguments)
-
-		if err != nil {
-			return tool.Result{Content: fmt.Sprintf("permission check error: %v", err), IsError: true}
+	// mandatoryApprovalTools ask the user in every mode and under every
+	// rule, and no learned approval stands in for them: ending a refusal
+	// rule is the user's move, not the model's.
+	mandatory := mandatoryApprovalTools[tc.Name]
+	if policy != nil || mandatory {
+		decision := permission.Ask
+		if policy != nil && !mandatory {
+			var err error
+			decision, err = policy.Check(tc.Name, tc.Arguments)
+			if err != nil {
+				return tool.Result{Content: fmt.Sprintf("permission check error: %v", err), IsError: true}
+			}
 		}
 
 		switch decision {
@@ -91,11 +104,11 @@ func (a *Agent) executeToolWithPermissionGate(ctx context.Context, tc provider.T
 			}
 		case permission.Ask:
 
-			if a.approvalMemory != nil && policy != nil {
+			if !mandatory && a.approvalMemory != nil && policy != nil {
 				a.approvalMemory.EnsureModeScope(policy.Mode())
 			}
 
-			if a.approvalMemory != nil && a.approvalMemory.ShouldAutoApprove(tc.Name, tc.Arguments) &&
+			if !mandatory && a.approvalMemory != nil && a.approvalMemory.ShouldAutoApprove(tc.Name, tc.Arguments) &&
 				!(policy != nil && policy.BlocksAutoApprove(tc.Name, tc.Arguments)) {
 				debug.Log("approval-memory", "auto-approved %s (learned pattern)", tc.Name)
 
@@ -314,7 +327,8 @@ func (a *Agent) executeToolWithTimeout(ctx context.Context, tc provider.ToolCall
 
 func (a *Agent) executeTool(ctx context.Context, tc provider.ToolCallDelta) tool.Result {
 
-	tc = a.inheritDelegationConstraints(tc)
+	tc = a.inheritDelegationRules(tc)
+	ctx = a.withDelegationRules(ctx, tc.Name)
 
 	runTraced := func() tool.Result {
 		res := a.executeToolInner(ctx, tc)
@@ -543,8 +557,8 @@ func (a *Agent) executeToolInner(ctx context.Context, tc provider.ToolCallDelta)
 		}
 	}
 
-	if blockMsg := a.refusalLedger.checkBlocked(tc.Name, string(tc.Arguments)); blockMsg != "" {
-		debug.Log("agent", "refusal ledger blocked %s", tc.Name)
+	if blockMsg := a.refusalBlock(tc.Name, string(tc.Arguments)); blockMsg != "" {
+		debug.Log("agent", "refusal rule blocked %s", tc.Name)
 		return tool.Result{
 			Content: blockMsg,
 			IsError: true,
@@ -553,7 +567,7 @@ func (a *Agent) executeToolInner(ctx context.Context, tc provider.ToolCallDelta)
 	// code_execution calls tools itself instead of coming back through this
 	// function, so hand it this gate to ask before each one it runs.
 	ctx = tool.WithToolGate(ctx, func(toolName string, args json.RawMessage) string {
-		return a.refusalLedger.checkBlocked(toolName, string(args))
+		return a.refusalBlock(toolName, string(args))
 	})
 
 	destructiveWarning := a.checkGitDestructive(tc.Name, tc.Arguments)

@@ -161,14 +161,14 @@ func (a *Agent) flushStagedMidToolInterruptions(iter int) (bool, InterruptionKin
 		return false, InterruptionAddition
 	}
 	for _, s := range staged {
-		a.addInterruptionMessage(s.blocks, s.kind, iter)
+		a.addInterruptionMessage(s.blocks, s.kind)
 	}
 	return true, staged[len(staged)-1].kind
 }
 
 // addInterruptionMessage injects one interjection with its preamble into
 // the conversation. Agent goroutine only.
-func (a *Agent) addInterruptionMessage(blocks []provider.ContentBlock, kind InterruptionKind, iter int) {
+func (a *Agent) addInterruptionMessage(blocks []provider.ContentBlock, kind InterruptionKind) {
 	content := []provider.ContentBlock{{
 		Type: "text",
 		Text: interruptionPreamble(kind),
@@ -178,7 +178,6 @@ func (a *Agent) addInterruptionMessage(blocks []provider.ContentBlock, kind Inte
 		Role:    "user",
 		Content: content,
 	})
-	a.constraintAmnesia.recordConstraints(firstTextBlock(blocks), iter)
 }
 
 // interruptionBlocksNonBlank reports whether a drained interjection carries

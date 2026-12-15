@@ -327,7 +327,6 @@ func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatRes
 			}
 		}
 
-		a.constraintAudit.observe(userPromptForStats)
 		if fulfillmentMsg := a.checkFulfillmentGate(userPromptForStats, runStats, textBuf); fulfillmentMsg != "" {
 			debug.Log("agent", "Iteration %d: fulfillment gate detected gap, injecting reminder", iter+1)
 			a.contextManager.Add(provider.Message{

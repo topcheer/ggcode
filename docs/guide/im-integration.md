@@ -54,7 +54,7 @@ In daemon mode, the following slash commands are available in any connected IM c
 | `/muteall` | Mute all adapters except the one you're messaging from |
 | `/muteself` | Mute the current adapter — stops all replies |
 | `/restart` | Restart daemon (unmutes all — mute is in-memory) |
-| `/refusals [forget <n> \| clear]` | List persisted user refusals, drop entry `<n>`, or clear the ledger (same subcommands as the TUI command) |
+| `/refusals [forget <n> \| clear]` | List this session's refusal rules, end rule `<n>`, or end all of them (same subcommands as the TUI command) - see [Session refusal rules](session-refusal-rules.md) |
 | `/help` | Show available commands |
 
 ## LLM Tool: `im`

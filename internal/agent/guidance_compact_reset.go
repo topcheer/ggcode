@@ -45,12 +45,6 @@ var guidanceCounterResets = []func(*Agent){
 	},
 
 	func(a *Agent) {
-		if a.constraintAmnesia != nil {
-			a.constraintAmnesia.warnings = 0
-		}
-	},
-
-	func(a *Agent) {
 		if a.successDeclare != nil {
 			a.successDeclare.mu.Lock()
 			a.successDeclare.warnCount = 0

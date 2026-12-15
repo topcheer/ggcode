@@ -8,7 +8,9 @@ package tool
 //   - no interactive user, no nested agents, no session-scoped control:
 //     ask_user / spawn_agent-family / best_of_n / workflow_run /
 //     use_namedagent / delegate / wait_agent / list_agents / cancel_agent /
-//     compact_context / team lifecycle / teammate_spawn / teammate_shutdown
+//     compact_context / team lifecycle / teammate_spawn / teammate_shutdown /
+//     remember_refusal / forget_refusal (the session's refusal rules are the
+//     user's to set and to lift; a teammate holds a read-only copy)
 //     (teammate_list stays: read-only roster, needed to address peers)
 //   - leader-seat identity: lanchat (#5917), a2a_remote / a2a_send_task
 //     (they act as this workspace's leader toward other instances)
@@ -16,6 +18,8 @@ package tool
 var TeammateDeniedTools = []string{
 	"ask_user",
 	"compact_context",
+	"remember_refusal",
+	"forget_refusal",
 	"spawn_agent",
 	"best_of_n",
 	"workflow_run",

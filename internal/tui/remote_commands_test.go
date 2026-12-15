@@ -1,16 +1,13 @@
 package tui
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/lanchat"
+	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/tool"
 )
 
@@ -114,24 +111,33 @@ func TestExecuteRemoteSlashCommand_Refusals(t *testing.T) {
 			}
 		}
 	})
-	t.Run("forget drops the entry and persists", func(t *testing.T) {
-		ws := t.TempDir()
-		seed, _ := json.Marshal(map[string]any{"entries": []map[string]any{
-			{"excerpt": "don't touch internal/auth/core.go", "kind": "user-direct", "ts": time.Now().Unix()},
-			{"excerpt": "never run rm -rf", "kind": "user-direct", "ts": time.Now().Unix()},
-		}})
-		if err := os.MkdirAll(filepath.Join(ws, ".ggcode"), 0o755); err != nil {
+	t.Run("forget ends the entry and stores that", func(t *testing.T) {
+		store, err := session.NewJSONLStore(t.TempDir())
+		if err != nil {
 			t.Fatal(err)
 		}
-		ledger := filepath.Join(ws, ".ggcode", "refusals.json")
-		if err := os.WriteFile(ledger, seed, 0o600); err != nil {
+		ses := session.NewSession("v", "e", "m")
+		if err := store.Save(ses); err != nil {
 			t.Fatal(err)
 		}
 
 		m := NewModel(nil, nil)
 		m.SetConfig(config.DefaultConfig())
 		m.agent = agent.NewAgent(nil, tool.NewRegistry(), "", 1)
-		m.agent.SetWorkingDir(ws)
+		m.agent.SetWorkingDir(t.TempDir())
+		for _, ev := range []session.RefusalEvent{
+			{ID: 1, Rule: "don't touch internal/auth/core.go"},
+			{ID: 2, Rule: "never run rm -rf"},
+		} {
+			if err := store.AppendRefusalEvent(ses.ID, ev); err != nil {
+				t.Fatal(err)
+			}
+		}
+		loaded, err := store.Load(ses.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.agent.AttachSessionRefusals(ses.ID, loaded.Refusals, store)
 
 		resp, handled := m.ExecuteRemoteSlashCommand("/refusals forget 1")
 		if !handled || !strings.Contains(resp, "Forgot refusal #1") || !strings.Contains(resp, "core.go") {
@@ -140,18 +146,15 @@ func TestExecuteRemoteSlashCommand_Refusals(t *testing.T) {
 		if s := m.agent.RefusalSummary(); strings.Contains(s, "core.go") || !strings.Contains(s, "rm -rf") {
 			t.Fatalf("entry #1 not dropped: %q", s)
 		}
-		raw, _ := os.ReadFile(ledger)
-		var onDisk struct {
-			Entries []struct{ Excerpt string } `json:"entries"`
-		}
-		if json.Unmarshal(raw, &onDisk) != nil || len(onDisk.Entries) != 1 || onDisk.Entries[0].Excerpt != "never run rm -rf" {
-			t.Fatalf("forget not persisted: %s", raw)
+		after, err := store.Load(ses.ID)
+		if err != nil || len(after.Refusals) != 1 || after.Refusals[0].Rule != "never run rm -rf" {
+			t.Fatalf("forget not stored with the session: %v %+v", err, after)
 		}
 
 		if resp, handled := m.ExecuteRemoteSlashCommand("/refusals clear"); !handled || !strings.Contains(resp, "cleared") {
 			t.Fatalf("clear: handled=%v resp=%q", handled, resp)
 		}
-		if s := m.agent.RefusalSummary(); !strings.Contains(s, "No persisted user refusals") {
+		if s := m.agent.RefusalSummary(); !strings.Contains(s, "No refusal rules in this session") {
 			t.Fatalf("clear left entries behind: %q", s)
 		}
 	})

@@ -14,6 +14,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/provider"
+	coreSession "github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/util"
 )
 
@@ -50,6 +51,10 @@ type Session struct {
 
 	// usage is the session's token accounting: across turns and restarts.
 	usage usageState
+
+	// refusals is the session's refusal rules (refusal_rules.go), saved with
+	// the conversation.
+	refusals []coreSession.RefusalRule
 
 	conversation []Message
 	mu           sync.Mutex
@@ -411,18 +416,19 @@ func generateSessionID() string {
 }
 
 type SessionData struct {
-	ID              string          `json:"id"`
-	CWD             string          `json:"cwd"`
-	CreatedAt       time.Time       `json:"createdAt"`
-	UpdatedAt       time.Time       `json:"updatedAt"`
-	Messages        []Message       `json:"messages"`
-	MCPServers      []MCPServer     `json:"mcpServers,omitempty"`
-	Mode            string          `json:"mode,omitempty"`
-	Title           string          `json:"title,omitempty"`
-	TitleByClient   bool            `json:"titleByClient,omitempty"`
-	Model           *ModelSelection `json:"model,omitempty"`
-	ReasoningEffort *string         `json:"reasoningEffort,omitempty"`
-	Usage           *usageState     `json:"usage,omitempty"`
+	ID              string                    `json:"id"`
+	CWD             string                    `json:"cwd"`
+	CreatedAt       time.Time                 `json:"createdAt"`
+	UpdatedAt       time.Time                 `json:"updatedAt"`
+	Messages        []Message                 `json:"messages"`
+	MCPServers      []MCPServer               `json:"mcpServers,omitempty"`
+	Mode            string                    `json:"mode,omitempty"`
+	Title           string                    `json:"title,omitempty"`
+	TitleByClient   bool                      `json:"titleByClient,omitempty"`
+	Model           *ModelSelection           `json:"model,omitempty"`
+	ReasoningEffort *string                   `json:"reasoningEffort,omitempty"`
+	Usage           *usageState               `json:"usage,omitempty"`
+	Refusals        []coreSession.RefusalRule `json:"refusals,omitempty"`
 }
 
 func (s *Session) HasMessages() bool {
@@ -464,6 +470,7 @@ func (s *Session) Save(dir string) error {
 		TitleByClient:   s.titleByClient,
 		Model:           s.selection,
 		ReasoningEffort: s.effort,
+		Refusals:        append([]coreSession.RefusalRule(nil), s.refusals...),
 	}
 
 	if len(s.usage.Records) > 0 || s.usage.ContextSize > 0 {
@@ -518,6 +525,7 @@ func LoadSession(dir, id string) (*Session, error) {
 		selection:     sd.Model,
 		effort:        sd.ReasoningEffort,
 		conversation:  sd.Messages,
+		refusals:      append([]coreSession.RefusalRule(nil), sd.Refusals...),
 	}
 	if sd.Usage != nil {
 		s.usage = *sd.Usage

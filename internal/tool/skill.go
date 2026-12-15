@@ -246,6 +246,7 @@ func (t SkillTool) executeForkedSkill(ctx context.Context, cmd *commands.Command
 	}
 	safego.Go("tool.skill.subagent", func() {
 		subagent.Run(ctx, subagent.RunnerConfig{
+			RefusalRules:        refusalRuleStateOf(ctx),
 			Provider:            t.Provider,
 			AllTools:            allToolInfo,
 			Task:                task,

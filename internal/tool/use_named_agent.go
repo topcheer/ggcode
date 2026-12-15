@@ -193,6 +193,7 @@ func (t UseNamedAgentTool) Execute(ctx context.Context, input json.RawMessage) (
 
 	safego.Go("tool.useNamedAgent", func() {
 		subagent.Run(runCtx, subagent.RunnerConfig{
+			RefusalRules:        refusalRuleStateOf(ctx),
 			Provider:            runProv,
 			AllTools:            allToolInfo,
 			Task:                task,

@@ -341,20 +341,6 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 				a.causalAttribution.attributeFailureCmd(result.Content, causalCmdForGate(tc, result.Content), result.IsError)
 			}
 		}
-		editPaths := extractEditedPaths(tc)
-		if result.IsError {
-			if written := extractWrittenPaths(result.Content); len(written) > 0 {
-				editPaths = written
-			} else {
-				editPaths = nil
-			}
-		}
-		if isEditTool(tc.Name) && len(editPaths) > 0 {
-
-			a.constraintAmnesia.noteEdit(iter + 1)
-
-		}
-
 		a.maybeResetVerifyOnCommand(tc.Name, tc.Arguments, result.IsError)
 
 		if tc.Name == "start_command" && !result.IsError {
