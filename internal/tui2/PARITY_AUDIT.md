@@ -1,0 +1,147 @@
+# opentui TUI parity audit (M14)
+
+Generated 2026-12-15 from the live source trees. This is the acceptance
+ledger for the replacement goal: every row must end in `done`,
+`superseded-by`, or `dropped` with evidence. A row is not closed by a
+milestone being marked done.
+
+## Method
+
+```sh
+# legacy command surface: switch cases + completion.SlashCommands
+grep -RohE 'case "[^"]+"' internal/tui/*.go | sort -u
+# plus completion.go var SlashCommands
+
+# tui2 command surface
+grep -RohE 'case "/?[a-z-]+"' internal/tui2 --include='*.go' | sort -u
+
+# panel surface
+ls internal/tui/*panel*.go internal/tui/*view*.go
+# tui2 registry: internal/tui2/goal_inspector.go OpenInspector entries
+```
+
+Counts: legacy 112 commands, tui2 88 commands,
+46 legacy commands absent from tui2, 22 tui2-only
+commands. Platform aliases are counted separately because a user typing
+`/qq` expects the same outcome as legacy.
+
+## Missing command ledger
+
+| Command | Status / replacement |
+|---|---|
+| `/allow` | missing |
+| `/bug` | missing |
+| `/chat` | missing |
+| `/commit` | missing |
+| `/continue-task` | missing |
+| `/ding` | superseded-by `/im` (DingTalk platform wizard) |
+| `/dingtalk` | superseded-by `/im` (DingTalk platform wizard) |
+| `/discord` | superseded-by `/im` (Discord platform wizard) |
+| `/et` | missing |
+| `/export-trace` | missing |
+| `/feishu` | superseded-by `/im` (Feishu platform wizard) |
+| `/forecast` | missing |
+| `/guidance` | missing |
+| `/image` | missing |
+| `/impersonate` | missing |
+| `/init` | missing |
+| `/irc` | superseded-by `/im` (IRC platform wizard) |
+| `/lang` | missing |
+| `/lark` | superseded-by `/im` (Feishu platform wizard) |
+| `/matrix` | superseded-by `/im` (Matrix platform wizard) |
+| `/mattermost` | superseded-by `/im` (Mattermost platform wizard) |
+| `/mm` | superseded-by `/im` (Mattermost platform wizard) |
+| `/nick` | missing |
+| `/nostr` | superseded-by `/im` (Nostr platform wizard) |
+| `/notify` | missing |
+| `/pc` | superseded-by `/im` (PrivateClaw platform wizard) |
+| `/pin-session` | superseded-by `/pin` |
+| `/qq` | superseded-by `/im` (QQ platform wizard) |
+| `/reflect` | missing |
+| `/regen` | missing |
+| `/regenerate` | missing |
+| `/review` | missing |
+| `/signal` | superseded-by `/im` (Signal platform wizard) |
+| `/skill` | missing |
+| `/slack` | superseded-by `/im` (Slack platform wizard) |
+| `/stream` | missing |
+| `/style` | missing |
+| `/telegram` | superseded-by `/im` (Telegram platform wizard) |
+| `/tg` | superseded-by `/im` (Telegram platform wizard) |
+| `/tmux` | missing |
+| `/twitch` | superseded-by `/im` (Twitch platform wizard) |
+| `/unpin-session` | superseded-by `/unpin` |
+| `/wa` | superseded-by `/im` (WhatsApp platform wizard) |
+| `/wechat` | superseded-by `/im` (WeChat platform wizard) |
+| `/wecom` | superseded-by `/im` (WeCom platform wizard) |
+| `/whatsapp` | superseded-by `/im` (WhatsApp platform wizard) |
+
+## tui2-only commands (not legacy gaps)
+
+These are intentional opentui additions or aliases; they do not reduce the
+missing count above.
+
+| Command |
+|---|
+| `/agents` |
+| `/cancel` |
+| `/commands` |
+| `/delete` |
+| `/expand` |
+| `/find` |
+| `/history` |
+| `/info` |
+| `/lanchat` |
+| `/models` |
+| `/new` |
+| `/panels` |
+| `/rename` |
+| `/reset` |
+| `/sidebar` |
+| `/stop` |
+| `/subagents` |
+| `/swarm` |
+| `/tasks` |
+| `/teammates` |
+| `/theme` |
+| `/unpin` |
+
+## Panel / capability ledger
+
+Inventory: 42 unique legacy `*panel*.go` / `*view*.go` files (tests
+excluded) mapped onto the 20 panels registered by tui2's `/inspector`.
+Several legacy files are rendering infrastructure rather than user-facing
+panels; those are called out separately below.
+
+| Legacy surface | tui2 status | Evidence / note |
+|---|---|---|
+| `dingtalk_panel.go`, `discord_panel.go`, `feishu_panel.go`, `irc_panel.go`, `matrix_panel.go`, `mattermost_panel.go`, `nostr_panel.go`, `pc_panel.go`, `qq_panel.go`, `signal_panel.go`, `slack_panel.go`, `tg_panel.go`, `twitch_panel.go`, `wechat_panel.go`, `wecom_panel.go`, `whatsapp_panel.go`, `im_panel.go` | superseded-by unified IM workbench | `/im` platform wizard, create/edit/delete, bind/unbind/clear-channel, contact QR. Per-platform panels are consolidated rather than reproduced one-for-one. |
+| `mcp_panel.go` | done | `/mcp` workbench with reconnect/enable/disable/refresh and server detail. |
+| `skills_panel.go` | done | `/skills` workbench with insert-prompt action. |
+| `stats_panel.go` | done | `/stats` session metrics workbench. |
+| `usage_panel.go` | done | `/usage` quota meter workbench. |
+| `hooks_panel.go` | done | `/hooks` workbench; secrets/headers are not exposed. |
+| `inspector_panel.go` | done | `/inspector` hub with 20 registered panels. |
+| `model_panel.go`, `provider_panel.go` | superseded-by combined model picker | `/model`, `/models`, `/provider` open one vendor/endpoint/model workbench. |
+| `impersonate_panel.go` | missing | No `/impersonate` panel or command. |
+| `knight_panel.go` | missing | `/knight` is a diagnostic text command, not the legacy dedicated panel. |
+| `lanchat_panel.go` | missing | `/lanchat` is a diagnostic text command; no peer/message workbench. |
+| `stream_panel.go`, `stream_view_state.go` | missing | No `/stream` live-stream workbench. |
+| `update_review.go` | missing | `/update` can prepare/restart, but there is no review/confirmation workbench. |
+| `onboard_view.go` | missing | No first-run onboarding flow in tui2. |
+| `view.go`, `view_chat.go`, `view_panels.go`, `view_sidebar*.go`, `view_status.go`, `viewport.go`, `panel_helpers.go` | superseded-by opentui shell | Rendering, sidebar, status and viewport are reimplemented by the opentui shell; these are not user-facing panel gaps. |
+
+## Open acceptance items
+
+- [ ] Close every `missing` command row above with an implementation or a
+      documented drop decision approved against the ultimate goal.
+- [ ] Close the missing panel rows: impersonate, knight, lanchat, stream,
+      update review, onboarding.
+- [ ] Add a soak test with >=5000 mixed entries (text, tool_use,
+      tool_result, thinking) and assert `SetMessages` + first render under
+      the agreed threshold under `-race`.
+- [ ] Record a real 600-block session startup/scroll measurement.
+- [ ] Run a real-model E2E turn with `~/.ggcode/config.yaml`: streaming
+      reply, tool-call row, clean exit; 1-2 turns maximum.
+- [ ] Verify a fresh clone builds `--tui=opentui` without local replace
+      paths, then record the released module version.
