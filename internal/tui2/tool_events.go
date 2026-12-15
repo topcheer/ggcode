@@ -1,0 +1,180 @@
+package tui2
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/topcheer/ggcode/internal/provider"
+)
+
+// findRunningTool locates the running tool entry matching a tool-call delta.
+// It prefers an exact ID match, then falls back to the newest running entry
+// with the same name (for providers that omit IDs on chunk/result events).
+func (s *Shell) findRunningTool(tc provider.ToolCallDelta) *Entry {
+	id := strings.TrimSpace(tc.ID)
+	name := strings.TrimSpace(tc.Name)
+	for i := len(s.entries) - 1; i >= 0; i-- {
+		e := s.entries[i]
+		if e.Kind != EntryTool || !e.Tool.Running {
+			continue
+		}
+		if id != "" && e.Tool.ID == id {
+			return e
+		}
+	}
+	if id == "" {
+		for i := len(s.entries) - 1; i >= 0; i-- {
+			e := s.entries[i]
+			if e.Kind != EntryTool || !e.Tool.Running {
+				continue
+			}
+			if name == "" || e.Tool.Name == name {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+// applyToolChunk renders a tool call as soon as its name/arguments stream in
+// so long tool-call generation is visible before ToolCallDone arrives.
+func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
+	if tc.ID == "" && tc.Name == "" && len(tc.Arguments) == 0 {
+		return
+	}
+	target := s.findRunningTool(tc)
+	if target == nil {
+		s.currentAssistant = nil
+		s.currentReasoning = nil
+		target = s.appendEntry(&Entry{
+			Kind: EntryTool,
+			Tool: ToolState{
+				ID:      tc.ID,
+				Name:    tc.Name,
+				Args:    string(tc.Arguments),
+				Running: true,
+			},
+		}, false)
+	} else {
+		if tc.ID != "" {
+			target.Tool.ID = tc.ID
+		}
+		if tc.Name != "" {
+			target.Tool.Name = tc.Name
+		}
+		if len(tc.Arguments) > 0 {
+			target.Tool.Args = string(tc.Arguments)
+		}
+		s.refreshEntry(target)
+	}
+	s.SetStatus("Preparing " + toolDisplayLabel(target.Tool.Name, target.Tool.Args) + "\u2026")
+}
+
+// applyToolCallDone finalizes the tool-call arguments; if a chunk entry exists
+// it is updated in place (never duplicated), otherwise a new running row is
+// appended.
+func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
+	target := s.findRunningTool(tc)
+	if target == nil {
+		s.currentAssistant = nil
+		s.currentReasoning = nil
+		target = s.appendEntry(&Entry{
+			Kind: EntryTool,
+			Tool: ToolState{
+				ID:      tc.ID,
+				Name:    tc.Name,
+				Args:    string(tc.Arguments),
+				Running: true,
+			},
+		}, false)
+	} else {
+		if tc.ID != "" {
+			target.Tool.ID = tc.ID
+		}
+		if tc.Name != "" {
+			target.Tool.Name = tc.Name
+		}
+		if len(tc.Arguments) > 0 {
+			target.Tool.Args = string(tc.Arguments)
+		}
+		s.refreshEntry(target)
+	}
+	s.SetStatus("Running " + toolDisplayLabel(target.Tool.Name, target.Tool.Args) + "\u2026")
+}
+
+// applyToolResult marks the matching running tool finished. If no running row
+// exists (for example a provider/runtime emitted only a result event), a
+// completed tool row is still rendered so tool activity never disappears.
+func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr bool) {
+	target := s.findRunningTool(tc)
+	if target == nil {
+		s.currentAssistant = nil
+		s.currentReasoning = nil
+		target = s.appendEntry(&Entry{
+			Kind: EntryTool,
+			Tool: ToolState{
+				ID:      tc.ID,
+				Name:    tc.Name,
+				Args:    string(tc.Arguments),
+				Result:  result,
+				IsError: isErr,
+				Running: false,
+			},
+			Done: true,
+		}, false)
+	} else {
+		if tc.ID != "" {
+			target.Tool.ID = tc.ID
+		}
+		if target.Tool.Name == "" && tc.Name != "" {
+			target.Tool.Name = tc.Name
+		}
+		if strings.TrimSpace(target.Tool.Args) == "" && len(tc.Arguments) > 0 {
+			target.Tool.Args = string(tc.Arguments)
+		}
+		target.Tool.Result = result
+		target.Tool.IsError = isErr
+		target.Tool.Running = false
+		target.Done = true
+		s.refreshEntry(target)
+	}
+	label := toolDisplayLabel(target.Tool.Name, target.Tool.Args)
+	if label == "" || label == "tool" {
+		if tc.Name != "" {
+			label = tc.Name
+		}
+	}
+	if isErr {
+		s.SetStatus("Tool failed: " + label)
+	} else {
+		s.SetStatus("Tool finished: " + label)
+	}
+}
+
+// serverToolText extracts a readable description from a server-tool event.
+func serverToolText(ev provider.StreamEvent) string {
+	if strings.TrimSpace(ev.Text) != "" {
+		return ev.Text
+	}
+	b := ev.Block
+	if b.ServerTool != "" {
+		if b.Output != "" {
+			return fmt.Sprintf("Server tool %s\n%s", b.ServerTool, b.Output)
+		}
+		return "Server tool: " + b.ServerTool
+	}
+	if b.ToolName != "" {
+		text := "Server tool: " + b.ToolName
+		if b.Output != "" {
+			text += "\n" + b.Output
+		}
+		return text
+	}
+	if b.Text != "" {
+		return b.Text
+	}
+	if b.Type != "" {
+		return "Server tool event: " + b.Type
+	}
+	return ""
+}

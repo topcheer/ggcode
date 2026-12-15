@@ -86,3 +86,59 @@ type ReasoningEffortSetter interface {
 type ContextCompactor interface {
 	CompactContext(ctx context.Context) (before, after int, err error)
 }
+
+// MCPInfo describes one configured MCP server for the /mcp panel.
+type MCPInfo struct {
+	Name          string
+	Transport     string
+	Status        string
+	Error         string
+	ToolNames     []string
+	PromptNames   []string
+	ResourceNames []string
+	Connected     bool
+	Pending       bool
+	Disabled      bool
+	Migrated      bool
+	OAuthRequired bool
+}
+
+// IMAdapterInfo describes one IM adapter for the /im panel.
+type IMAdapterInfo struct {
+	Name      string
+	Platform  string
+	Status    string
+	Error     string
+	ChannelID string
+	Enabled   bool
+	Healthy   bool
+	Bound     bool
+	Muted     bool
+	Disabled  bool
+}
+
+// SkillInfo is one reusable skill shown in the /skills browser.
+type SkillInfo struct {
+	Name         string
+	Description  string
+	Source       string
+	Path         string
+	WhenToUse    string
+	ArgumentHint string
+}
+
+// ToolInfo is one registered tool shown in the /tools browser.
+type ToolInfo struct {
+	Name        string
+	Description string
+}
+
+// SkillCatalog is implemented by backends that can enumerate skills.
+type SkillCatalog interface {
+	Skills() []SkillInfo
+}
+
+// ToolCatalog is implemented by backends that can enumerate registered tools.
+type ToolCatalog interface {
+	Tools() []ToolInfo
+}

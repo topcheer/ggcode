@@ -49,6 +49,10 @@ type Options struct {
 	OnModelSwitch   func(vendor, endpoint, model string) error
 	ModelOptions    []ModelOption
 	OnTurnComplete  func()
+	MCPProvider     func() []MCPInfo
+	OnMCPAction     func(action, name string) error
+	IMProvider      func() []IMAdapterInfo
+	OnIMAction      func(action, name string) error
 	Theme           *Theme
 }
 
@@ -97,6 +101,8 @@ type Shell struct {
 
 	running         bool
 	compacting      bool
+	confirmAction   string
+	confirmUntil    time.Time
 	cancel          context.CancelFunc
 	cancelRequested bool
 	queued          []queuedPrompt
@@ -112,6 +118,27 @@ type Shell struct {
 
 	currentAssistant *Entry
 	currentReasoning *Entry
+
+	agents       map[string]*AgentState
+	agentOrder   []string
+	agentEntries map[string]*Entry
+	agentsOpen   bool
+	agentsDLG    *widgets.Dialog
+	agentsMD     *widgets.Markdown
+	agentsHint   *widgets.Text
+
+	mcpPanel      *listPanelState
+	mcpInfos      []MCPInfo
+	imPanel       *listPanelState
+	imInfos       []IMAdapterInfo
+	skillsPanel   *listPanelState
+	skillsList    []SkillInfo
+	toolsPanel    *listPanelState
+	toolsList     []ToolInfo
+	filesPanel    *listPanelState
+	fileRoot      string
+	fileDir       string
+	sessionsPanel *listPanelState
 
 	paletteOpen bool
 	paletteDLG  *widgets.Dialog
@@ -604,17 +631,10 @@ func (s *Shell) bindKeys() {
 		}
 		s.app.Quit()
 	}
-	interrupt := func() {
-		if s.running {
-			s.CancelRun()
-			return
-		}
-		s.app.Quit()
-	}
 	km.Bind("ctrl+q", "app.quit")
 	km.On("app.quit", quit)
 	km.Bind("ctrl+c", "app.interrupt")
-	km.On("app.interrupt", interrupt)
+	km.On("app.interrupt", s.handleInterrupt)
 	km.Bind("shift+tab", "mode.cycle")
 	km.On("mode.cycle", s.handleModeCycleKey)
 	km.Bind("ctrl+f", "find.open")
@@ -1083,7 +1103,7 @@ func (s *Shell) ToggleLastExpandable() bool {
 	}
 	for i := len(s.entries) - 1; i >= 0; i-- {
 		e := s.entries[i]
-		if e.Kind != EntryTool && e.Kind != EntryReasoning {
+		if e.Kind != EntryTool && e.Kind != EntryReasoning && e.Kind != EntrySubagent {
 			continue
 		}
 		expanded := false
@@ -1092,6 +1112,16 @@ func (s *Shell) ToggleLastExpandable() bool {
 			what = toolDisplayLabel(e.Tool.Name, e.Tool.Args)
 			e.Tool.Expanded = !e.Tool.Expanded
 			expanded = e.Tool.Expanded
+		} else if e.Kind == EntrySubagent {
+			what = "agent " + e.Agent.ID
+			if e.Agent.Name != "" {
+				what = "agent " + e.Agent.Name
+			}
+			e.Agent.Expanded = !e.Agent.Expanded
+			if st := s.agents[e.Agent.ID]; st != nil {
+				st.Expanded = e.Agent.Expanded
+			}
+			expanded = e.Agent.Expanded
 		} else {
 			e.Expanded = !e.Expanded
 			expanded = e.Expanded
@@ -1105,7 +1135,7 @@ func (s *Shell) ToggleLastExpandable() bool {
 		s.SetStatus(fmt.Sprintf("%s %s row", action, what))
 		return true
 	}
-	s.toast("No tool or thinking row to expand", s.theme.Muted)
+	s.toast("No tool, thinking or agent row to expand", s.theme.Muted)
 	return false
 }
 
@@ -1528,26 +1558,24 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			s.appendEntry(&Entry{Kind: EntryError, Text: msg, Done: true}, false)
 			s.SetStatus("Error")
 		})
+	case provider.StreamEventToolCallChunk:
+		tc := ev.Tool
+		if tc.ID == "" && tc.Name == "" && len(tc.Arguments) == 0 {
+			return
+		}
+		s.ui(func() {
+			if int64(turn) != s.activeTurn.Load() {
+				return
+			}
+			s.applyToolChunk(tc)
+		})
 	case provider.StreamEventToolCallDone:
 		tc := ev.Tool
 		s.ui(func() {
 			if int64(turn) != s.activeTurn.Load() {
 				return
 			}
-			s.currentAssistant = nil
-			s.currentReasoning = nil
-			e := s.appendEntry(&Entry{
-				Kind: EntryTool,
-				Tool: ToolState{
-					ID:      tc.ID,
-					Name:    tc.Name,
-					Args:    string(tc.Arguments),
-					Running: true,
-				},
-				Done: false,
-			}, false)
-			_ = e
-			s.SetStatus("Running " + toolDisplayLabel(tc.Name, string(tc.Arguments)) + "\u2026")
+			s.applyToolCallDone(tc)
 		})
 	case provider.StreamEventToolResult:
 		tc := ev.Tool
@@ -1557,31 +1585,7 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			if int64(turn) != s.activeTurn.Load() {
 				return
 			}
-			var target *Entry
-			for i := len(s.entries) - 1; i >= 0; i-- {
-				e := s.entries[i]
-				if e.Kind != EntryTool || !e.Tool.Running {
-					continue
-				}
-				if (tc.ID != "" && e.Tool.ID == tc.ID) || (tc.ID == "" && (tc.Name == "" || e.Tool.Name == tc.Name)) {
-					target = e
-					break
-				}
-			}
-			if target == nil {
-				return
-			}
-			target.Tool.Result = result
-			target.Tool.IsError = isErr
-			target.Tool.Running = false
-			target.Done = true
-			s.refreshEntry(target)
-			label := toolDisplayLabel(target.Tool.Name, target.Tool.Args)
-			if isErr {
-				s.SetStatus("Tool failed: " + label)
-			} else {
-				s.SetStatus("Tool finished: " + label)
-			}
+			s.applyToolResult(tc, result, isErr)
 		})
 	case provider.StreamEventDone:
 		s.ui(func() {
@@ -1591,13 +1595,19 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			s.updateInfo()
 		})
 	case provider.StreamEventSubagentDelta:
-		if ev.Subagent != nil && ev.Subagent.Text != "" {
-			s.queueDelta(turn, "", "")
+		if ev.Subagent != nil && (ev.Subagent.Text != "" || ev.Subagent.Kind != "") {
+			sub := ev.Subagent
 			s.ui(func() {
 				if int64(turn) != s.activeTurn.Load() {
 					return
 				}
-				s.SetStatus("Sub-agent " + ev.Subagent.ID + " working\u2026")
+				s.applyAgentUpdate(AgentUpdate{
+					ID:         sub.ID,
+					Kind:       "subagent",
+					Status:     "streaming",
+					StreamKind: sub.Kind,
+					Text:       sub.Text,
+				})
 			})
 		}
 	case provider.StreamEventSubagentDone:
@@ -1611,17 +1621,18 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 				if text == "" {
 					text = "sub-agent " + sub.ID + " finished"
 				}
-				kind := EntrySystem
-				if sub.IsError {
-					kind = EntryError
-				}
-				s.appendEntry(&Entry{Kind: kind, Text: text, Done: true}, false)
+				s.applyAgentUpdate(AgentUpdate{
+					ID:      sub.ID,
+					Kind:    "subagent",
+					Status:  "done",
+					Result:  text,
+					IsError: sub.IsError,
+					Done:    true,
+				})
 			})
 		}
 	case provider.StreamEventServerTool:
-		if ev.Text != "" {
-			s.queueDelta(turn, "", "")
-			text := ev.Text
+		if text := serverToolText(ev); text != "" {
 			s.ui(func() {
 				if int64(turn) != s.activeTurn.Load() {
 					return
@@ -1642,6 +1653,8 @@ func (s *Shell) startTurn(prompt string) {
 	s.cancel = cancel
 	s.running = true
 	s.cancelRequested = false
+	s.confirmAction = ""
+	s.confirmUntil = time.Time{}
 	s.currentAssistant = nil
 	s.currentReasoning = nil
 	s.composer.Placeholder = composerBusyPlaceholder

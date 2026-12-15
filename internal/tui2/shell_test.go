@@ -49,6 +49,9 @@ type fakeBackend struct {
 	runFn  func(context.Context, string, TurnRequest) error
 	runErr error
 
+	skills []SkillInfo
+	tools  []ToolInfo
+
 	compactBefore int
 	compactAfter  int
 	compactErr    error
@@ -71,6 +74,18 @@ func (f *fakeBackend) RunTurn(ctx context.Context, prompt string, req TurnReques
 		return fn(ctx, prompt, req)
 	}
 	return err
+}
+
+func (f *fakeBackend) Skills() []SkillInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]SkillInfo(nil), f.skills...)
+}
+
+func (f *fakeBackend) Tools() []ToolInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ToolInfo(nil), f.tools...)
 }
 
 func (f *fakeBackend) CompactContext(ctx context.Context) (int, int, error) {
@@ -450,6 +465,11 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 	})
 	typeAndEnter(sim, "block me")
 	waitForUI(t, app, "third turn running", func() bool { return sh.Running() })
+	// Ctrl+C is a two-step cancel while a run is active: the first press
+	// only arms the confirmation, the second cancels the turn.
+	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
+	waitText(t, app, sim, "Press Ctrl+C again to stop")
+	waitForUI(t, app, "first ctrl+c keeps run active", func() bool { return sh.Running() })
 	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
 	waitForUI(t, app, "third turn cancelled", func() bool {
 		if sh.Running() || len(sh.entries) <= before {

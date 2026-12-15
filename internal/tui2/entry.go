@@ -19,6 +19,7 @@ const (
 	EntryAssistant
 	EntryReasoning
 	EntryTool
+	EntrySubagent
 	EntrySystem
 	EntryError
 )
@@ -41,6 +42,7 @@ type Entry struct {
 	Kind        EntryKind
 	Text        string
 	Tool        ToolState
+	Agent       AgentState
 	Expanded    bool
 	Done        bool
 	Queued      bool
@@ -84,7 +86,7 @@ func toolArgsText(raw string) string {
 }
 
 func (e *Entry) clickable() bool {
-	return e != nil && (e.Kind == EntryTool || e.Kind == EntryReasoning)
+	return e != nil && (e.Kind == EntryTool || e.Kind == EntryReasoning || e.Kind == EntrySubagent)
 }
 
 func (s *Shell) contentWidth(width int) int {
@@ -162,6 +164,37 @@ func (s *Shell) entryHeader(e *Entry) string {
 			return head + " \u00b7 click to collapse"
 		}
 		return head
+	case EntrySubagent:
+		kind := e.Agent.Kind
+		if kind == "" {
+			kind = "subagent"
+		}
+		status := e.Agent.Status
+		if status == "" {
+			if e.Agent.Done {
+				status = "done"
+			} else {
+				status = "streaming"
+			}
+		}
+		name := e.Agent.Name
+		if name == "" {
+			name = e.Agent.ID
+		}
+		if name == "" {
+			name = "agent"
+		}
+		head := fmt.Sprintf("AGENT \u00b7 %s \u00b7 %s \u00b7 %s", kind, name, status)
+		if e.Agent.CurrentTool != "" && !e.Agent.Done {
+			head += " \u00b7 tool: " + e.Agent.CurrentTool
+		}
+		if e.Agent.IsError {
+			head += " \u00b7 failed"
+		}
+		if e.Agent.Expanded {
+			return head + " \u00b7 click to collapse"
+		}
+		return head
 	case EntrySystem:
 		return "SYSTEM"
 	case EntryError:
@@ -188,6 +221,19 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 			return 0
 		}
 		return wrappedHeight(e.Text, cw, textutil.WrapWord)
+	case EntrySubagent:
+		if !e.Agent.Expanded {
+			return 0
+		}
+		body := subagentBodyText(e.Agent)
+		if strings.TrimSpace(body) == "" {
+			return 1
+		}
+		h := widgets.MarkdownHeight(body, cw, s.markdownOpts(body))
+		if h < 1 {
+			h = 1
+		}
+		return h
 	case EntryTool:
 		if !e.Tool.Expanded {
 			return 0
@@ -241,6 +287,14 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 			return th.Warning
 		}
 		return th.Cyan
+	case EntrySubagent:
+		if e.Agent.IsError {
+			return th.Danger
+		}
+		if e.Agent.Done {
+			return th.Success
+		}
+		return th.Thinking
 	case EntryError:
 		return th.Danger
 	default:
@@ -259,7 +313,7 @@ func (s *Shell) entryBackground(e *Entry, hovered bool) core.Color {
 	switch e.Kind {
 	case EntryUser:
 		return th.Surface
-	case EntryTool, EntryError:
+	case EntryTool, EntrySubagent, EntryError:
 		return th.Panel
 	default:
 		return th.Bg
@@ -302,6 +356,8 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 			case core.MouseClick:
 				if e.Kind == EntryTool {
 					e.Tool.Expanded = !e.Tool.Expanded
+				} else if e.Kind == EntrySubagent {
+					e.Agent.Expanded = !e.Agent.Expanded
 				} else {
 					e.Expanded = !e.Expanded
 				}
@@ -359,6 +415,15 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 			Wrap:  textutil.WrapWord,
 		})
 		add(body.Node)
+	case EntrySubagent:
+		if e.Agent.Expanded {
+			bodyText := subagentBodyText(e.Agent)
+			if strings.TrimSpace(bodyText) == "" {
+				bodyText = "waiting for output\u2026"
+			}
+			body := widgets.NewMarkdown(row.ID+".body", s.markdownOpts(bodyText))
+			add(body.Node)
+		}
 	case EntryTool:
 		if e.Tool.Expanded {
 			added := false
