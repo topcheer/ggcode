@@ -70,9 +70,11 @@ func TestCronFormCreateEditAndDelete(t *testing.T) {
 	clickText(t, sim, app, "New job")
 	waitText(t, app, sim, "New cron job")
 	sim.InjectKeyBytes([]byte("*/10 * * * *"))
+	waitForUI(t, app, "schedule typed", func() bool { return sh.cronFormSchedule() == "*/10 * * * *" })
 	waitText(t, app, sim, "next fire: 2026-12-16 09:00:00 CST")
 	uiEval(t, app, func() bool { sh.app.Focus(sh.cronForm.prompt.Node); return true })
 	sim.InjectKeyBytes([]byte("run the deployment check"))
+	waitForUI(t, app, "prompt typed", func() bool { return sh.cronFormPrompt() == "run the deployment check" })
 	clickText(t, sim, app, "Save")
 	waitForUI(t, app, "cron created", func() bool {
 		mu.Lock()
@@ -116,4 +118,18 @@ func TestCronFormCreateEditAndDelete(t *testing.T) {
 	})
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "cron panel closed", func() bool { return sh.cronPanel == nil })
+}
+
+func (s *Shell) cronFormSchedule() string {
+	if s.cronForm == nil || s.cronForm.schedule == nil {
+		return ""
+	}
+	return s.cronForm.schedule.Value()
+}
+
+func (s *Shell) cronFormPrompt() string {
+	if s.cronForm == nil || s.cronForm.prompt == nil {
+		return ""
+	}
+	return s.cronForm.prompt.Value()
 }
