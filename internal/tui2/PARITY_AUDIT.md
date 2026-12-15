@@ -147,8 +147,14 @@ panels; those are called out separately below.
       2.58s from process launch to Ready (includes config/webui/session load),
       181ms to first changed frame after PageUp, 590ms for a 50-key PageUp burst
       in tmux (polling granularity 20-50ms).
-- [ ] Run a real-model E2E turn with `~/.ggcode/config.yaml`: streaming
+- [ ] Run a real-model E2E turn with the user's real config: streaming
       reply, tool-call row, clean exit; 1-2 turns maximum.
+      Attempted 2026-12-15 with GLM-5.3 and the real config
+      (`default_mode: autopilot`): streaming assistant and
+      `TOOL · Run echo E2E_OK · running` rendered, but the stream stalled
+      for 30s and the tmux harness typed `y` repeatedly into the composer,
+      so the turn and exit were not clean. A supervised temp-config retry
+      did not render before the timeout. This item remains open.
 - [ ] Verify a fresh clone builds `--tui=opentui` without local replace
       paths, then record the released module version.
 
@@ -158,3 +164,4 @@ panels; those are called out separately below.
 |---|---|---|
 | 2026-12-15 | 5000-entry mixed soak (`SetMessages` + first render) | 61ms normal; 326ms under `-race`; threshold 500ms. |
 | 2026-12-15 | Real 634-line session in tmux | 2.58s to Ready; 181ms first PageUp frame; 590ms for 50-key PageUp burst. |
+| 2026-12-15 | Real-model E2E (GLM-5.3, real config) | Partial: streaming + TOOL row rendered; 30s stream stall; harness contamination; clean exit not proven. Open. |
