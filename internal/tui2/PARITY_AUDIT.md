@@ -164,12 +164,25 @@ local replace must be replaced by a published module version (or the
 source must be vendored) before `--tui=opentui` can be considered a
 default-quality release.
 
+Bounded investigation 2026-12-15:
+
+- `gh auth status` shows two authenticated accounts: `ggaidev` (active)
+  and `topcheer` (inactive), both with `repo` scope.
+- `gh repo view topcheer/go-opentui` reports the repository does not
+  exist. No remote was created and nothing was pushed because the
+  user's own org namespace was not confirmed.
+- Local fallback works: in a scratch worktree with the current
+  `go.mod`/`go.sum`, `go mod vendor` produced a 259MB `vendor/` tree and
+  `go build -tags goolm -mod=vendor ./cmd/ggcode` succeeded. Vendoring is
+  a viable stopgap until a remote module version is published.
+
 ## Open acceptance items
 
 - [ ] Close every `missing` command row above with an implementation or a
       documented drop decision approved against the ultimate goal.
-- [ ] Close the missing panel rows: impersonate, knight, lanchat, stream,
-      update review, onboarding.
+- [ ] Close the missing panel rows: impersonate, knight, stream,
+      update review, onboarding. Current open ledger: 10 rows
+      (5 commands + 5 panels).
 - [x] Add a soak test with >=5000 mixed entries (text, tool_use,
       tool_result, thinking) and assert `SetMessages` + first render under
       the agreed threshold under `-race`.
