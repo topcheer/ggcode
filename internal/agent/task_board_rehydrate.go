@@ -84,5 +84,9 @@ func (a *Agent) renderPostCompactNote() string {
 			}
 		}
 	}
+	// compaction also drops the turn that carried the session's refusal rules
+	if block := a.refusalRules.renderBlock(); block != "" {
+		sections = append(sections, block)
+	}
 	return strings.Join(sections, "\n\n")
 }

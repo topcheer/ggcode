@@ -85,6 +85,10 @@ type Manager struct {
 	// default); wired call sites (CLI + desktop) always provide it.
 	policyGetter func() permission.PermissionPolicy
 
+	// refusalRuleGetter supplies the refusal rules of the session that owns
+	// the team, for teammates spawned afterwards: they hold a read-only copy.
+	refusalRuleGetter func() (rules []session.RefusalRule, protectedFiles []string)
+
 	results map[string]string
 
 	resultsOrder []string
@@ -223,6 +227,14 @@ func (m *Manager) SetPermissionPolicyGetter(fn func() permission.PermissionPolic
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.policyGetter = fn
+}
+
+// SetRefusalRuleGetter wires the source of the owning session's refusal
+// rules for teammates spawned afterwards. Nil = teammates hold none.
+func (m *Manager) SetRefusalRuleGetter(fn func() ([]session.RefusalRule, []string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.refusalRuleGetter = fn
 }
 
 func (m *Manager) RootContext() context.Context {
@@ -642,7 +654,17 @@ func (m *Manager) constructTeammateAgent(team *Team, tm *Teammate) AgentRunner {
 		// (tests / headless runners) or the runner has no policy setter.
 		m.mu.Lock()
 		policyGetter := m.policyGetter
+		ruleGetter := m.refusalRuleGetter
 		m.mu.Unlock()
+		if ruleGetter != nil {
+			if rules, files := ruleGetter(); len(rules) > 0 || len(files) > 0 {
+				if inh, ok := agent.(interface {
+					InheritRefusalRuleList([]session.RefusalRule, []string)
+				}); ok {
+					inh.InheritRefusalRuleList(rules, files)
+				}
+			}
+		}
 		if policyGetter != nil {
 			if pol := policyGetter(); pol != nil {
 				if polSetter, ok := agent.(permissionPolicySetter); ok {

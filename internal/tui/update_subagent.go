@@ -158,7 +158,7 @@ func (m Model) handleSubAgentDoneMsg(msg subAgentDoneMsg) (Model, tea.Cmd) {
 				// its words must not lift a refusal either: keep the turn out
 				// of the ledger (same as the cron / lanchat / remote paths).
 				if m.agent != nil {
-					m.agent.InhibitNextRefusalLedgerWrite()
+					m.agent.InhibitNextRefusalRuleWrite()
 				}
 				return m, m.submitText(formatIdleReportDigest(fresh), true)
 			}
@@ -166,7 +166,7 @@ func (m Model) handleSubAgentDoneMsg(msg subAgentDoneMsg) (Model, tea.Cmd) {
 		}
 
 		if m.agent != nil {
-			m.agent.InhibitNextRefusalLedgerWrite()
+			m.agent.InhibitNextRefusalRuleWrite()
 		}
 		return m, m.submitText(agentHint, true)
 	}

@@ -47,7 +47,6 @@ func (m *Model) handleWebchatUserMsg(msg webchatUserMsg) (Model, tea.Cmd) {
 		m.statusToolArg = ""
 		m.statusToolCount = 0
 
-		m.agent.InhibitNextRefusalLedgerWrite()
 		cmd := m.startAgent(text)
 		return *m, tea.Batch(m.startLoadingSpinner(m.statusActivity), cmd)
 	}

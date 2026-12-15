@@ -167,7 +167,7 @@ func (m *Model) draftSkillSuggestion(idxArg string, nameArgs []string) tea.Cmd {
 	// The draft's prompt text, not the user's own words: keep it out of the
 	// refusal ledger (same as the cron / lanchat / remote paths).
 	if m.agent != nil {
-		m.agent.InhibitNextRefusalLedgerWrite()
+		m.agent.InhibitNextRefusalRuleWrite()
 	}
 	return m.submitHiddenText(skillDraftPrompt(lines[idx-1], idx, name))
 }

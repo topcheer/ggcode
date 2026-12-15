@@ -30,7 +30,7 @@ func (m *Model) handleCronPromptMsg(msg cronPromptMsg) (Model, tea.Cmd) {
 		// Agent-authored prompt text, not a human utterance: keep it out of
 		// the refusal ledger (same as the lanchat / IM / webchat paths).
 		if m.agent != nil {
-			m.agent.InhibitNextRefusalLedgerWrite()
+			m.agent.InhibitNextRefusalRuleWrite()
 		}
 		return *m, m.submitHiddenText(prompt)
 	}

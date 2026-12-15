@@ -167,6 +167,7 @@ func (t *TrialForkTool) Execute(ctx context.Context, input json.RawMessage) (Res
 		res := &results[i]
 		res.Index, res.Strategy, res.Branch, res.Worktree = i+1, strategy, branches[i], dirs[i]
 		cfg := subagent.RunnerConfig{
+			RefusalRules:  refusalRuleStateOf(ctx),
 			Provider:      t.Provider,
 			AllTools:      allToolInfo,
 			Task:          task,

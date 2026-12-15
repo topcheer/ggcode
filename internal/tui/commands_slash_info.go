@@ -1461,12 +1461,11 @@ func (m *Model) handleRefusalsCommand(parts []string) tea.Cmd {
 			if m.agent != nil {
 				m.agent.ClearRefusals()
 			}
-			m.chatWriteSystem(nextSystemID(), "Refusal ledger cleared.")
+			m.chatWriteSystem(nextSystemID(), "Refusal rules of this session cleared.")
 			return nil
 		case "forget", "remove", "delete", "rm":
-			// Single-entry removal (user-only path): the tool gate blocks
-			// any agent write to the ledger file, so this is the surgical
-			// way to drop one wrong entry without clearing the real ones.
+			// Single-entry removal: the user's move. A model call to
+			// forget_refusal asks the user first; this is the direct way.
 			if m.agent == nil {
 				m.chatWriteSystem(nextSystemID(), "No agent session yet.")
 				return nil

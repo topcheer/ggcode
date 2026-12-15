@@ -738,6 +738,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	agentruntime.RegisterCompactContextTool(registry, ag)
 	agentruntime.RegisterRecallCompactedTool(registry, ag)
 	agentruntime.RegisterSetGoalTool(registry, ag)
+	agentruntime.RegisterRefusalRuleTools(registry, ag)
 	core.SetConfigAgent(ag)
 
 	// Review B-2 (sa-1 full audit): the persistent-teams prompt surface
@@ -1606,6 +1607,8 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	swarmMgr.SetPermissionPolicyGetter(func() permission.PermissionPolicy {
 		return policy
 	})
+	// teammates hold a read-only copy of the session's refusal rules
+	swarmMgr.SetRefusalRuleGetter(ag.RefusalRuleState)
 	swarmMgr.SetSystemPromptBuilder(func(name, teamName, wd string) string {
 		remoteAgentsInfo := ""
 		if a2aRegistry != nil {

@@ -13,11 +13,10 @@ func weaknessTestAgent(t *testing.T) (*Agent, string) {
 	t.Helper()
 	dir := t.TempDir()
 	a := &Agent{
-		workingDir:        dir,
-		driftRecurrence:   newDriftRecurrenceState(),
-		constraintAmnesia: newConstraintAmnesiaState(),
-		repetition:        newRepetitionTracker(),
-		errorClassifier:   NewErrorClassifier(),
+		workingDir:      dir,
+		driftRecurrence: newDriftRecurrenceState(),
+		repetition:      newRepetitionTracker(),
+		errorClassifier: NewErrorClassifier(),
 	}
 	return a, dir
 }

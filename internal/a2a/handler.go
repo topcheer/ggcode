@@ -386,6 +386,9 @@ func (h *TaskHandler) executeAgent(ctx context.Context, perm *SkillPermission, s
 	}
 	a := agent.NewAgent(h.agent.Provider(), reg, h.agent.SystemPrompt(), maxIter)
 	h.propagateWorkingDir(a)
+	// a remote peer's request is bound by the refusal rules of the host's
+	// session, read-only
+	a.InheritRefusalRules(h.agent)
 
 	prompt := buildAgentPrompt(skill, text)
 

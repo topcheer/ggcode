@@ -88,7 +88,7 @@ ggcode audit viz --session <id> --max-entries 500 --no-open
 
 ## 设计边界
 
-- 引擎是**确定性护栏**，不替代权限系统（permission）或对话层约束提醒（constraint_amnesia）
+- 引擎是**确定性护栏**，不替代权限系统（permission）或会话拒绝规则（[session refusal rules](session-refusal-rules.md)）
 - 坏 JSON 文件降级为该作用域无规则（另一作用域不受影响），不会阻断会话
 - 与 AgentSpec（arXiv 2505.04447）的声明式 spec + 确定性运行时监视器思路对齐
 

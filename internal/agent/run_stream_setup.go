@@ -98,20 +98,16 @@ func (a *Agent) buildRunTurnContextD1(ctx context.Context, content []provider.Co
 		}
 	}
 
-	a.constraintAmnesia.reset()
-	a.constraintAmnesia.recordConstraints(userText, 1)
-
-	// Only the user's own words may add to or lift from the persisted refusal
-	// ledger (OriginHuman). The one-shot inhibit flag still covers the TUI
-	// paths that submit non-keyboard text - an expanded skill, a sub-agent's
-	// report - through the keyboard's own run, and is consumed either way so
-	// a flag armed for one turn never reaches the next.
-	if userOrigin == OriginHuman && !a.consumeRemoteRefusalInhibit() {
-		a.ReleaseMatchingRefusals(userText)
-		a.recordUserRefusals(userText)
-	} else {
-		a.consumeRemoteRefusalInhibit()
-	}
+	// the session a run continues names the refusal rules that bind it
+	a.syncRefusalRules()
+	// A run may record a refusal rule only when its text is the user's own
+	// words (OriginHuman). The one-shot inhibit flag still covers the TUI
+	// paths that submit other text through the keyboard's run - a cron
+	// firing, an expanded skill, a sub-agent's report - and is consumed
+	// either way so a flag armed for one turn never reaches the next.
+	a.mu.Lock()
+	a.rulesWritableForRun = userOrigin == OriginHuman && !a.consumeRemoteRefusalInhibit()
+	a.mu.Unlock()
 	a.mu.RLock()
 	hookCfg := a.hookConfig
 	workDir := a.workingDir
@@ -235,8 +231,6 @@ func (a *Agent) buildRunTurnContextD1(ctx context.Context, content []provider.Co
 // so the named return cannot silently hand back a nil slice (#5549
 // regression: LLM got zero tool definitions, so it never emitted tool calls).
 func (a *Agent) buildRunTurnContextD2(ctx context.Context, content []provider.ContentBlock, sid string, msgs []provider.Message, userText string, toolDefs []provider.ToolDefinition, rsc *runStreamCtx, onEvent func(provider.StreamEvent)) (outMsgs []provider.Message, outToolDefs []provider.ToolDefinition, outUserText string) {
-	a.constraintAudit.reset()
-	a.constraintFollowup.reset()
 	a.ambiguityPoint.reset()
 	a.planDrift.reset()
 	a.unverifiedClaim.reset()

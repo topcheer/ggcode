@@ -123,6 +123,8 @@ func NewAgentLoop(
 	a := agent.NewAgent(prov, registry, al.systemPrompt(), cfg.MaxIterations)
 	a.SetWorkingDir(session.CWD)
 	a.SetSessionID("acp-" + session.ID)
+	// the session's refusal rules live in the session's own file
+	a.SetRefusalRuleSource(refusalRuleSource{s: session})
 	a.SetPermissionPolicy(al.policy)
 	if resolved != nil {
 		agentruntime.ApplyProviderToAgent(a, prov, resolved)
@@ -148,6 +150,7 @@ func NewAgentLoop(
 		agentruntime.RegisterCompactContextTool(al.registry, a)
 		agentruntime.RegisterRecallCompactedTool(al.registry, a)
 		agentruntime.RegisterSetGoalTool(al.registry, a)
+		agentruntime.RegisterRefusalRuleTools(al.registry, a)
 		al.ownsTurnTools = true
 		// The prompt names the session's tools, the ones this turn just added
 		// included.
@@ -160,12 +163,16 @@ func NewAgentLoop(
 			currentPolicy = al.policy
 		}
 		rawInput := json.RawMessage(input)
-		decision, _ := currentPolicy.Check(toolName, rawInput)
-		if decision == permission.Allow {
-			return permission.Allow
-		}
-		if decision == permission.Deny {
-			return permission.Deny
+		// a tool that asks in every mode (forget_refusal) is put to the
+		// client even where the rules would allow it
+		if !agent.ToolNeedsUserApproval(toolName) {
+			decision, _ := currentPolicy.Check(toolName, rawInput)
+			if decision == permission.Allow {
+				return permission.Allow
+			}
+			if decision == permission.Deny {
+				return permission.Deny
+			}
 		}
 		return al.requestToolPermission(ctx, toolName, rawInput)
 	})

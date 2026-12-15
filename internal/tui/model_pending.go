@@ -233,7 +233,7 @@ func (m *Model) submitPendingSubmissionCmd() tea.Cmd {
 		m.queueNotifyFn("dequeue", text, m.pending.count())
 	}
 	if remote && m.agent != nil {
-		m.agent.InhibitNextRefusalLedgerWrite()
+		m.agent.InhibitNextRefusalRuleWrite()
 	}
 	if override != nil {
 		m.setNextTunnelUserMessageOverride(*override)

@@ -985,9 +985,6 @@ func (m *Model) handleTunnelInboundMsg(msg tunnelInboundMsg) (tea.Model, tea.Cmd
 		m.statusToolArg = ""
 		m.statusToolCount = 0
 
-		if m.agent != nil {
-			m.agent.InhibitNextRefusalLedgerWrite()
-		}
 		cmd := m.startAgent(text)
 		return m, tea.Batch(m.startLoadingSpinner(m.statusActivity), cmd)
 	}

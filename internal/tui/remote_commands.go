@@ -470,5 +470,5 @@ func (d tuiSlashDeps) ClearRefusals() (string, error) {
 		return "", fmt.Errorf("agent not initialized")
 	}
 	d.m.agent.ClearRefusals()
-	return "Refusal ledger cleared.", nil
+	return "Refusal rules of this session cleared.", nil
 }

@@ -247,12 +247,9 @@ type Agent struct {
 	retraceGate          retraceGateState
 	planner              *planState
 	driftRecurrence      *driftRecurrenceState
-	constraintAmnesia    *constraintAmnesiaState
 	exportGuard          *exportGuardState
 	hubPackageGuard      *hubPackageState
 	fulfillmentGate      *fulfillmentGateState
-	constraintAudit      *constraintAuditState
-	constraintFollowup   *constraintFollowupState
 	ambiguityPoint       *ambiguityPointState
 	companionGuard       *companionGuardState
 	specGaming           *specGamingState
@@ -278,29 +275,32 @@ type Agent struct {
 	toolDedupOnce        sync.Once
 	metadata             map[string]string
 	argSizeGuardFires    int
-	refusalLedger        *refusalLedger
+	refusalRules         *refusalRuleStore
 	remoteRefusalInhibit atomic.Bool
-	lastExecutedTool     string
-	planDrift            *planDriftState
-	unverifiedClaim      *unverifiedClaimState
-	userSentiment        *userSentimentState
-	effortAdapter        *adaptiveEffortState
-	branchGuard          *branchGuardState
-	destructiveGuard     *gitDestructiveState
-	turnImpact           *turnImpactRecorder
-	errorBudget          *errorBudget
-	buildIdempot         *buildIdempotencyState
-	cfDep                *cfDepState
-	guidanceBudget       guidanceBudget
-	guidanceStats        guidanceRunStats
-	guidanceHints        map[string]guidanceHintRec
-	reasoningRedund      *reasoningRedundancyState
-	serialRead           *serialReadState
-	selfMod              *selfModState
-	editCoverage         *editCoverageState
-	toolEff              *toolEffTracker
-	usageHints           *toolUsageHintStore
-	bgVerifyJobs         *bgVerifyRegistry
+	// rulesWritableForRun: the current run is the user's own words, so the
+	// model may record a refusal rule on it (decided once per run).
+	rulesWritableForRun bool
+	lastExecutedTool    string
+	planDrift           *planDriftState
+	unverifiedClaim     *unverifiedClaimState
+	userSentiment       *userSentimentState
+	effortAdapter       *adaptiveEffortState
+	branchGuard         *branchGuardState
+	destructiveGuard    *gitDestructiveState
+	turnImpact          *turnImpactRecorder
+	errorBudget         *errorBudget
+	buildIdempot        *buildIdempotencyState
+	cfDep               *cfDepState
+	guidanceBudget      guidanceBudget
+	guidanceStats       guidanceRunStats
+	guidanceHints       map[string]guidanceHintRec
+	reasoningRedund     *reasoningRedundancyState
+	serialRead          *serialReadState
+	selfMod             *selfModState
+	editCoverage        *editCoverageState
+	toolEff             *toolEffTracker
+	usageHints          *toolUsageHintStore
+	bgVerifyJobs        *bgVerifyRegistry
 
 	integrationMonitor *integrationState
 	crossFileImpact    *crossFileImpactState
@@ -446,7 +446,6 @@ func NewAgent(p provider.Provider, tools *tool.Registry, systemPrompt string, ma
 		planner:                newPlanState(),
 		falsePremise:           newFalsePremiseState(),
 		driftRecurrence:        newDriftRecurrenceState(),
-		constraintAmnesia:      newConstraintAmnesiaState(),
 		exportGuard:            newExportGuardState(),
 		hubPackageGuard:        newHubPackageState(),
 		branchGuard:            newBranchGuardState(),
@@ -459,8 +458,6 @@ func NewAgent(p provider.Provider, tools *tool.Registry, systemPrompt string, ma
 		taintInfluence:         newTaintInfluenceState(),
 		exfilChain:             newExfilChainState(),
 		fulfillmentGate:        newFulfillmentGateState(),
-		constraintAudit:        newConstraintAuditState(),
-		constraintFollowup:     newConstraintFollowupState(),
 		ambiguityPoint:         newAmbiguityPointState(),
 		planDrift:              newPlanDriftState(),
 		unverifiedClaim:        newUnverifiedClaimState(),
@@ -484,7 +481,7 @@ func NewAgent(p provider.Provider, tools *tool.Registry, systemPrompt string, ma
 		selfCorrectionGate:     newSelfCorrectionGateState(),
 		lastGoodCheckpoint:     newLastGoodCheckpoint(),
 		toolDedup:              newToolDedupLedger(),
-		refusalLedger:          newRefusalLedger(""),
+		refusalRules:           newRefusalRuleStore(),
 		effortAdapter:          newAdaptiveEffortStateDetectOverride(p),
 		sessionTimeout:         newSessionTimeoutState(0),
 		userSentiment:          newUserSentimentState(),
@@ -565,6 +562,10 @@ func NewAgent(p provider.Provider, tools *tool.Registry, systemPrompt string, ma
 	a.syncContextManagerUsageHandlerLocked()
 	a.syncContextManagerTodoPathLocked()
 	a.registerPostCompactNote()
+
+	// The session's refusal rules reach the model as a block on the tail of a
+	// user turn, attached only when they change (#5807).
+	a.AddTurnContextSection(refusalRulesSectionName, a.renderRefusalRulesTail)
 	if systemPrompt != "" {
 		a.contextManager.Add(provider.Message{
 			Role:    "system",
@@ -1129,10 +1130,6 @@ func (a *Agent) SetWorkingDir(dir string) {
 	dirChanged := a.workingDir != dir
 	a.workingDir = dir
 
-	if a.refusalLedger == nil || a.refusalLedger.workingDir != dir {
-		a.refusalLedger = newRefusalLedger(dir)
-	}
-
 	// #5498: both persistent stores were previously pinned to the process
 	// working directory ("."), so in ACP/daemon deployments (cwd != workspace)
 	// every read/write landed beside the binary. Rebind on workspace change,
@@ -1195,6 +1192,8 @@ func (a *Agent) syncContextManagerTodoPathLocked() {
 func (a *Agent) Clear() {
 	a.CancelPreCompact()
 	a.contextManager.Clear()
+	// the conversation that carried the rules is gone: say them again
+	a.resetRefusalRulesTail()
 }
 
 // OriginHuman marks a run whose text is the user's own words - typed at this
@@ -1452,7 +1451,7 @@ func (a *Agent) injectPendingInterruptions(iter int) (bool, InterruptionKind) {
 	kind := classifyInterruption(firstTextBlock(blocks))
 	debug.Log("agent", "injecting mid-run user guidance (kind=%s)", kind)
 
-	a.addInterruptionMessage(blocks, kind, iter)
+	a.addInterruptionMessage(blocks, kind)
 	return true, kind
 }
 

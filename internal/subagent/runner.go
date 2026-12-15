@@ -3,6 +3,7 @@ package subagent
 import (
 	"context"
 	"fmt"
+	"github.com/topcheer/ggcode/internal/session"
 	"os"
 	"path/filepath"
 	runtimedebug "runtime/debug"
@@ -76,6 +77,10 @@ type RunnerConfig struct {
 	OnUsage             func(provider.TokenUsage)
 	OnMetric            func(metrics.MetricEvent)
 	SystemPromptBuilder func(task, agentType string) string
+
+	// RefusalRules yields the refusal rules of the session that delegated
+	// this work, for the gate of the agent that runs it; nil for none.
+	RefusalRules func() (rules []session.RefusalRule, protectedFiles []string)
 }
 
 func Run(ctx context.Context, cfg RunnerConfig) {
@@ -154,6 +159,18 @@ func Run(ctx context.Context, cfg RunnerConfig) {
 		debug.Log("subagent", "Run: model override id=%s model=%s", cfg.SubAgentID, cfg.Model)
 	}
 	subAgent := cfg.AgentFactory(runProv, toolSet, systemPrompt, cfg.MaxToolCalls)
+
+	// the refusal rules of the session that delegated the work bind the
+	// agent that runs it (a read-only copy: it can neither add nor lift one)
+	if cfg.RefusalRules != nil {
+		if rules, files := cfg.RefusalRules(); len(rules) > 0 || len(files) > 0 {
+			if inh, ok := subAgent.(interface {
+				InheritRefusalRuleList([]session.RefusalRule, []string)
+			}); ok {
+				inh.InheritRefusalRuleList(rules, files)
+			}
+		}
+	}
 
 	// #5013 call-semantics: max_tool_calls must bound actual tool
 	// invocations, not just LLM turns (parallel batching lets one turn

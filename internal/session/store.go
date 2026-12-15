@@ -79,6 +79,12 @@ type Session struct {
 	// only (json:"-") — the record log is the source of truth.
 	KeyedInstructions map[string]KeyedInstruction `json:"-"`
 
+	// Refusals is the folded runtime view of the session's refusal rules
+	// (refusals.go): persisted as append-only "refusal" records, folded in
+	// order at load; runtime only (json:"-") - the record log is the source
+	// of truth.
+	Refusals []RefusalRule `json:"-"`
+
 	endpointStatsMu sync.RWMutex
 }
 
@@ -729,6 +735,8 @@ type jsonlRecord struct {
 
 	Instruction *InstructionEvent `json:"instruction,omitempty"`
 
+	Refusal *RefusalEvent `json:"refusal,omitempty"`
+
 	CheckpointSummaryMsgID string `json:"checkpoint_summary_msg_id,omitempty"`
 	CheckpointLastMsgID    string `json:"checkpoint_last_msg_id,omitempty"`
 	CheckpointTokens       int    `json:"checkpoint_tokens,omitempty"`
@@ -1008,6 +1016,7 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 		allUsage           []jsonlRecord
 		allMetrics         []jsonlRecord
 		instructionRecords []jsonlRecord
+		refusalRecords     []jsonlRecord
 		haveCheckpoint     bool
 	)
 
@@ -1070,6 +1079,8 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 			allUsage = append(allUsage, rec)
 		case "instruction":
 			instructionRecords = append(instructionRecords, rec)
+		case "refusal":
+			refusalRecords = append(refusalRecords, rec)
 		case "metric":
 
 			allMetrics = append(allMetrics, rec)
@@ -1160,6 +1171,7 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 	// #5698: keyed instructions fold independently of the message/checkpoint
 	// replay paths, so compaction and revert leave them intact.
 	foldInstructionRecords(ses, instructionRecords)
+	foldRefusalRecords(ses, refusalRecords)
 
 	if ses.Workspace == "" {
 		ses.Workspace = CurrentWorkspacePath()

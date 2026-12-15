@@ -173,10 +173,6 @@ func (a *Agent) collectWeaknessSignals() []runSignal {
 		out = append(out, runSignal{"drift-recurrence", WeakForgetting,
 			"scope drift recurred after in-run warning"})
 	}
-	if a.constraintAmnesia != nil && a.constraintAmnesia.warnings > 0 {
-		out = append(out, runSignal{"constraint-amnesia", WeakForgetting,
-			"user-set constraint violated after being recorded"})
-	}
 	if a.repetition != nil {
 		for file, n := range a.repetition.failedEditSnapshot() {
 			fp := "edit-fail:" + file

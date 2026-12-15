@@ -5,6 +5,48 @@ import (
 	"testing"
 )
 
+func TestRepairJSON_BareStringValueMissingOpeningQuote(t *testing.T) {
+	// seen on the real path: a model labelled its remember_refusal call
+	// with a "description" value whose opening quote it never wrote
+	input := []byte(`{"description": 登记用户设定的长期禁令：不修改 aa.txt", "rule": "不要修改 aa.txt", "targets": [{"kind": "path", "value": "aa.txt"}]}`)
+	result, repaired := RepairJSON(input)
+	if !repaired {
+		t.Fatalf("expected the bare value to be quoted, got %s", result)
+	}
+	var m struct {
+		Description string `json:"description"`
+		Rule        string `json:"rule"`
+		Targets     []struct {
+			Kind  string `json:"kind"`
+			Value string `json:"value"`
+		} `json:"targets"`
+	}
+	if err := json.Unmarshal(result, &m); err != nil {
+		t.Fatalf("result should be valid JSON: %v", err)
+	}
+	if m.Description != "登记用户设定的长期禁令：不修改 aa.txt" || m.Rule != "不要修改 aa.txt" || len(m.Targets) != 1 || m.Targets[0].Value != "aa.txt" {
+		t.Fatalf("wrong repair: %+v", m)
+	}
+
+	// the value may also end the object
+	result, repaired = RepairJSON([]byte(`{"a": some words"}`))
+	if !repaired {
+		t.Fatalf("expected a repair, got %s", result)
+	}
+	if string(result) != `{"a": "some words"}` {
+		t.Fatalf("got %s", result)
+	}
+}
+
+func TestRepairJSON_BareStringValueLeftAlone(t *testing.T) {
+	// no quote ends the bare value: nothing sensible can be done
+	for _, in := range []string{`{"a": some words}`, `{"a": some "words" here}`, `{"a": true, "b": [1, 2]}`} {
+		if _, repaired := RepairJSON([]byte(in)); repaired {
+			t.Errorf("%s must not be repaired", in)
+		}
+	}
+}
+
 func TestRepairJSON_AlreadyValid(t *testing.T) {
 	input := json.RawMessage(`{"name":"read_file","arguments":{"path":"/tmp/test.go"}}`)
 	result, repaired := RepairJSON(input)

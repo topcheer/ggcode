@@ -264,6 +264,9 @@ func (a *Agent) compactLocallyForSendBudget(reason string) bool {
 	if changed {
 		debug.Log("agent", "%s: truncation reduced context %d→%d tokens budget=%d dropped_groups=%d",
 			reason, before, tokens, budget, dropped)
+		// the turn that carried the session's refusal rules may be among the
+		// dropped groups: have them attached again on the next turn
+		a.resetRefusalRulesTail()
 		a.maybeSaveCheckpoint()
 	} else {
 		debug.Log("agent", "%s: truncation unavailable/ineffective tokens=%d budget=%d", reason, before, budget)

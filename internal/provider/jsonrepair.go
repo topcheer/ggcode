@@ -37,6 +37,8 @@ func RepairJSON(raw []byte) ([]byte, bool) {
 
 	repaired = normalizeSingleQuotedStrings(repaired)
 
+	repaired = quoteBareStringValues(repaired)
+
 	if json.Valid([]byte(repaired)) {
 		debug.Log("jsonrepair", "repaired by literal/key/quote normalization: %s -> %s", truncateForLog(original), truncateForLog(repaired))
 		return []byte(repaired), true
@@ -388,6 +390,87 @@ func normalizeSingleQuotedStrings(s string) string {
 		b.WriteByte(c)
 	}
 	return b.String()
+}
+
+// quoteBareStringValues closes a string value whose opening quote is
+// missing: `"description: the rule", "rule": ...` - the model wrote the
+// closing quote but not the first one. Only a value that cannot start any
+// JSON value is touched, and only when a quote that ends it is found, so a
+// bare true, a number or an object is left alone.
+func quoteBareStringValues(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inString := false
+	escaped := false
+	expectValue := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			escaped = false
+			b.WriteByte(c)
+			continue
+		}
+		if inString {
+			if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			b.WriteByte(c)
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+			expectValue = false
+			b.WriteByte(c)
+			continue
+		case ':':
+			expectValue = true
+			b.WriteByte(c)
+			continue
+		case ' ', '\t', '\n', '\r':
+			b.WriteByte(c)
+			continue
+		case ',', '{', '[', '}', ']':
+			expectValue = false
+			b.WriteByte(c)
+			continue
+		}
+		if expectValue && !isJSONValueStart(c) {
+			// the bare value runs to the quote the model wrote to end it
+			for k := i; k < len(s); k++ {
+				if s[k] != '"' {
+					continue
+				}
+				j := k + 1
+				for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
+					j++
+				}
+				if j == len(s) || s[j] == ',' || s[j] == '}' || s[j] == ']' {
+					b.WriteByte('"')
+					b.WriteString(s[i:k])
+					b.WriteByte('"')
+					i = k
+					expectValue = false
+					break
+				}
+			}
+			expectValue = false
+			continue
+		}
+		expectValue = false
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func isJSONValueStart(c byte) bool {
+	switch c {
+	case '{', '[', '-', '"', 't', 'f', 'n':
+		return true
+	}
+	return c >= '0' && c <= '9'
 }
 
 func isIdentStart(c byte) bool {

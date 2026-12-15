@@ -615,7 +615,7 @@ func (m *Model) handleCommandWithDisplay(text string, displayInChat bool) tea.Cm
 					// The template's words, not the user's: keep them out of the
 					// refusal ledger (same as the cron / lanchat / remote paths).
 					if m.agent != nil {
-						m.agent.InhibitNextRefusalLedgerWrite()
+						m.agent.InhibitNextRefusalRuleWrite()
 					}
 					m.chatWriteSystem(nextSystemID(), expanded)
 					m.appendUserMessage(expanded)
@@ -675,7 +675,7 @@ func (m *Model) submitLanChatAgentText(text string) tea.Cmd {
 
 	m.appendUserMessage(text)
 
-	m.agent.InhibitNextRefusalLedgerWrite()
+	m.agent.InhibitNextRefusalRuleWrite()
 
 	return m.continueDisplayedNormalTextRun(text)
 }
@@ -740,7 +740,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	// A built-in template, not the user's own words: keep it out of the
 	// refusal ledger (same as the cron / lanchat / remote paths).
 	if m.agent != nil {
-		m.agent.InhibitNextRefusalLedgerWrite()
+		m.agent.InhibitNextRefusalRuleWrite()
 	}
 
 	m.streamBuffer = &bytes.Buffer{}
