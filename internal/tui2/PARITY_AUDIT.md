@@ -146,6 +146,24 @@ already rendered before the stall, which is consistent with this
 classification. No tui2 rendering fix is indicated; the clean-exit E2E
 item remains open because the tmux harness contaminated the composer.
 
+## Release usability check (2026-12-15)
+
+`go.mod` currently adds:
+
+```go
+require github.com/topcheer/go-opentui v0.0.0
+replace github.com/topcheer/go-opentui => /Volumes/new/ggai/go-opentui
+```
+
+The go-opentui checkout at `/Volumes/new/ggai/go-opentui` has **no git
+remote and no tags**, and `go list -m -versions
+github.com/topcheer/go-opentui` returns no versions. A fresh clone cannot
+resolve the module, so `go build -tags goolm ./cmd/ggcode` is not
+reproducible outside this machine. This is a **release blocker**; the
+local replace must be replaced by a published module version (or the
+source must be vendored) before `--tui=opentui` can be considered a
+default-quality release.
+
 ## Open acceptance items
 
 - [ ] Close every `missing` command row above with an implementation or a
@@ -164,12 +182,13 @@ item remains open because the tmux harness contaminated the composer.
       in tmux (polling granularity 20-50ms).
 - [ ] Run a real-model E2E turn with the user's real config: streaming
       reply, tool-call row, clean exit; 1-2 turns maximum.
-      Attempted 2026-12-15 with GLM-5.3 and the real config
-      (`default_mode: autopilot`): streaming assistant and
-      `TOOL · Run echo E2E_OK · running` rendered, but the stream stalled
-      for 30s and the tmux harness typed `y` repeatedly into the composer,
-      so the turn and exit were not clean. A supervised temp-config retry
-      did not render before the timeout. This item remains open.
+      Harness fixed 2026-12-15: `--new-session` + `/allow bash` avoid the
+      auto-loaded session and the approval dialog. Clean run reached
+      `TOOL · Run echo E2E_OK · done` and `/quit` closed the tmux session,
+      but GLM-5.3 repeatedly emitted the 30s stream stall after the tool
+      result and never produced the final `DONE` reply. Final-reply
+      rendering is therefore still unproven; the stall is provider-side
+      (see triage above), not a tui2 render failure.
 - [ ] Verify a fresh clone builds `--tui=opentui` without local replace
       paths, then record the released module version.
 
