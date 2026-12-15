@@ -184,46 +184,26 @@ two `</think>` markers, but reloading it with `--resume` rendered THINKING +
 
 ## Release usability check (2026-12-15)
 
-`go.mod` currently adds:
+**Resolved 2026-12-15.** The go-opentui source was published as a public
+module under the `topcheer` account:
 
-```go
-require github.com/topcheer/go-opentui v0.0.0
-replace github.com/topcheer/go-opentui => /Volumes/new/ggai/go-opentui
-```
+- Repository: `https://github.com/topcheer/go-opentui` (`PUBLIC`)
+- Module tag: `v0.1.0` at commit `fb44018`
+- ggcode dependency commit: `12626f25a` — `require
+  github.com/topcheer/go-opentui v0.1.0`; the local absolute-path
+  `replace` was removed.
+- `go mod tidy` completed and `go.sum` contains the published module
+  hashes.
 
-The go-opentui checkout at `/Volumes/new/ggai/go-opentui` has **no git
-remote and no tags**, and `go list -m -versions
-github.com/topcheer/go-opentui` returns no versions. A fresh clone cannot
-resolve the module, so `go build -tags goolm ./cmd/ggcode` is not
-reproducible outside this machine. This is a **release blocker**; the
-local replace must be replaced by a published module version (or the
-source must be vendored) before `--tui=opentui` can be considered a
-default-quality release.
+Fresh-clone verification:
 
-Bounded investigation 2026-12-15:
+- Cloned `feat/opentui-tui2-shell` from the local repository into
+  `/tmp/ggcode-clean-clone`; `go.mod` contains no `replace`.
+- `go build -tags goolm ./cmd/ggcode` succeeded.
+- Repeated with an isolated empty `GOMODCACHE` and `GOPATH`; Go downloaded
+  the published module and the build succeeded again.
 
-- `gh auth status` shows two authenticated accounts: `ggaidev` (active)
-  and `topcheer` (inactive), both with `repo` scope.
-- `gh repo view topcheer/go-opentui` reports the repository does not
-  exist. No remote was created and nothing was pushed because the
-  user's own org namespace was not confirmed.
-- Local fallback works: in a scratch worktree with the current
-  `go.mod`/`go.sum`, `go mod vendor` produced a 259MB `vendor/` tree and
-  `go build -tags goolm -mod=vendor ./cmd/ggcode` succeeded. Vendoring is
-  a viable stopgap until a remote module version is published.
-- `gh repo view topcheer/ggcode --json visibility` reports `PUBLIC`.
-  The instruction allowed creating a private `go-opentui` repo only if
-  ggcode itself was private; that condition is not met, so no repository
-  was created and nothing was pushed. Release remains
-  **blocked-by-user-decision**: provide the intended remote URL or approve
-  vendoring as the release mechanism.
-- Recommended option for approval (not implemented): move the go-opentui
-  source into `third_party/go-opentui` inside ggcode and point the
-  `replace` at that relative path (`replace github.com/topcheer/go-opentui
-  => ./third_party/go-opentui`). That makes the branch self-buildable
-  without publishing a module, but because ggcode is PUBLIC it would also
-  publish the go-opentui source through the public repository. Treat this
-  as a pending decision, not a completed step.
+The earlier local-vendoring fallback is no longer needed for release.
 
 ## Open acceptance items
 
@@ -257,8 +237,11 @@ Bounded investigation 2026-12-15:
       Evidence: commit `50612c6b3`; `TestThinkMarkupIsRoutedToReasoningEntry`,
       `TestLeakedThinkCloseMarkerIsStripped`, `TestSplitThinkMarkerAcrossDeltasIsBuffered`,
       `TestLeakedClosePromotesAccumulatedAssistantText`, and the E2E capture above.
-- [ ] Verify a fresh clone builds `--tui=opentui` without local replace
+- [x] Verify a fresh clone builds `--tui=opentui` without local replace
       paths, then record the released module version.
+      Evidence: published `github.com/topcheer/go-opentui v0.1.0`;
+      ggcode commit `12626f25a`; clean clone build passed with and without
+      an isolated module cache.
 
 ## Evidence log
 
@@ -268,3 +251,4 @@ Bounded investigation 2026-12-15:
 | 2026-12-15 | Real 634-line session in tmux | 2.58s to Ready; 181ms first PageUp frame; 590ms for 50-key PageUp burst. |
 | 2026-12-15 | Real-model E2E (GLM-5.3, supervised config) | THINKING + `TOOL · Echo E2E_OK · done` + assistant `DONE.` rendered; 0 think markers; `/quit` returned to zsh. |
 | 2026-12-15 | Stored-session reload (`20261215-211935-e205e47284522116`) | Raw JSONL has 2 `</think>` markers; rendered history has 0 markers (THINKING + `DONE.`). |
+| 2026-12-15 | Published module + clean clone build | `topcheer/go-opentui` public, tag `v0.1.0`; ggcode `12626f25a`; clean clone `go build -tags goolm ./cmd/ggcode` passed with isolated module cache. |
