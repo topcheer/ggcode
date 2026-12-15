@@ -10,6 +10,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/debug"
+	hookspkg "github.com/topcheer/ggcode/internal/hooks"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
@@ -525,3 +526,33 @@ func (b *AgentBackend) RedoCheckpoint() (string, error) {
 }
 
 var _ CheckpointController = (*AgentBackend)(nil)
+
+// HookInfos enumerates configured hooks without exposing secrets or headers.
+func (b *AgentBackend) HookInfos() []HookInfo {
+	if b.ag == nil {
+		return nil
+	}
+	cfg := b.ag.GetHookConfig()
+	var out []HookInfo
+	add := func(event string, hooks []hookspkg.Hook) {
+		for _, h := range hooks {
+			out = append(out, HookInfo{
+				Event: event, Match: h.Match, MatchMode: h.MatchMode,
+				Type: string(h.HasType()), Command: h.Command, URL: h.URL,
+				Method: h.Method, Timeout: h.Timeout, InjectOutput: h.InjectOutput,
+			})
+		}
+	}
+	add("on_user_message", cfg.OnUserMessage)
+	add("pre_tool_use", cfg.PreToolUse)
+	add("post_tool_use", cfg.PostToolUse)
+	add("on_agent_stop", cfg.OnAgentStop)
+	add("on_stream_stop", cfg.OnStreamStop)
+	add("on_compaction", cfg.OnCompaction)
+	add("pre_compact", cfg.PreCompact)
+	add("on_session_start", cfg.OnSessionStart)
+	add("on_session_end", cfg.OnSessionEnd)
+	return out
+}
+
+var _ HookCatalog = (*AgentBackend)(nil)

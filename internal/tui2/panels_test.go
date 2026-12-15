@@ -383,3 +383,51 @@ func TestCronPanelListsTogglesAndDeletes(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "composer focus after cron", func() bool { return app.Focused() == sh.composer.Node })
 }
+
+func TestPluginsAndHooksPanels(t *testing.T) {
+	sim := newSim(t, 110, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{hooks: []HookInfo{
+		{Event: "pre_tool_use", Match: "bash*", MatchMode: "glob", Type: "command", Command: "scripts/check.sh", Timeout: "5s"},
+		{Event: "post_tool_use", Type: "http", URL: "https://hooks.example.test/done", Method: "POST", InjectOutput: true},
+	}}
+	sh := New(Options{
+		App: app, SessionName: "plugins-hooks", Backend: backend,
+		PluginProvider: func() []PluginInfo {
+			return []PluginInfo{
+				{Name: "gitea", Success: true, Tools: []string{"gitea_search", "gitea_create"}},
+				{Name: "broken-plugin", Success: false, Error: "init failed: missing token"},
+			}
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/plugins")
+	waitText(t, app, sim, "Plugins")
+	waitText(t, app, sim, "gitea")
+	waitText(t, app, sim, "broken-plugin")
+	waitText(t, app, sim, "gitea_search")
+	sim.InjectKeyBytes([]byte("broken"))
+	waitForUI(t, app, "plugin filter", func() bool {
+		return sh.pluginsPanel != nil && len(sh.pluginsPanel.sel.Items) == 1
+	})
+	waitText(t, app, sim, "init failed: missing token")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitNoText(t, app, sim, "Plugins")
+	waitForUI(t, app, "focus after plugins", func() bool { return app.Focused() == sh.composer.Node })
+
+	typeAndEnter(sim, "/hooks")
+	waitText(t, app, sim, "Hooks")
+	waitText(t, app, sim, "pre_tool_use · command")
+	waitText(t, app, sim, "scripts/check.sh")
+	waitText(t, app, sim, "post_tool_use · http")
+	sim.InjectKeyBytes([]byte("post_tool"))
+	waitForUI(t, app, "hooks filter", func() bool {
+		return sh.hooksPanel != nil && len(sh.hooksPanel.sel.Items) == 1
+	})
+	waitText(t, app, sim, "https://hooks.example.test/done")
+	waitText(t, app, sim, "inject output: yes")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitNoText(t, app, sim, "Hooks")
+	waitForUI(t, app, "focus after hooks", func() bool { return app.Focused() == sh.composer.Node })
+}

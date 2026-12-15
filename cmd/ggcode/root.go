@@ -1202,6 +1202,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		trace.Mark("opentui frontend fork")
 		return runOpenTUI(ag, policy, cfg, store, workingDir, resumeID, startupNotices, registry, tui2RuntimeDeps{
 			mcpMgr:     mcpMgr,
+			pluginMgr:  pluginMgr,
 			imMgr:      imMgr,
 			subMgr:     subMgr,
 			prov:       prov,

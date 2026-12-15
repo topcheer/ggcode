@@ -70,7 +70,7 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenFiles()
 	case "/sessions", "/resume":
 		s.OpenSessions()
-	case "/instructions", "/context":
+	case "/instructions", "/context", "/memory":
 		s.OpenInstructions()
 	case "/diff":
 		s.OpenGitDiff()
@@ -88,6 +88,10 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenTasks()
 	case "/cron":
 		s.OpenCron()
+	case "/plugins":
+		s.OpenPlugins()
+	case "/hooks":
+		s.OpenHooks()
 	case "/stop", "/cancel":
 		if s.running {
 			s.CancelRun()

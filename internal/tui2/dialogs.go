@@ -176,6 +176,14 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenCron,
 		},
 		{
+			id: "plugins.open", title: "Plugins", desc: "Browse loaded plugins and their tools (/plugins)",
+			run: s.OpenPlugins,
+		},
+		{
+			id: "hooks.open", title: "Hooks", desc: "Browse configured hook events and actions (/hooks)",
+			run: s.OpenHooks,
+		},
+		{
 			id: "sidebar.toggle", title: "Toggle sidebar", desc: "Show or hide the session list",
 			run: s.ToggleSidebar,
 		},

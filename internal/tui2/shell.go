@@ -57,6 +57,7 @@ type Options struct {
 	OnTaskStatus    func(id, status string) error
 	CronProvider    func() []CronInfo
 	OnCronAction    func(action, id string) error
+	PluginProvider  func() []PluginInfo
 	Theme           *Theme
 }
 
@@ -156,6 +157,8 @@ type Shell struct {
 	debugText        *widgets.Text
 	tasksPanel       *listPanelState
 	cronPanel        *listPanelState
+	pluginsPanel     *listPanelState
+	hooksPanel       *listPanelState
 
 	paletteOpen bool
 	paletteDLG  *widgets.Dialog

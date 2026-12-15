@@ -34,6 +34,7 @@ type tui2RuntimeDeps struct {
 	systemPromptBuilder func(task, agentType string) string
 	taskMgr             *task.Manager
 	cronScheduler       *cron.Scheduler
+	pluginMgr           *plugin.Manager
 }
 
 // runOpenTUI is the opt-in --tui=opentui frontend. It reuses the same agent,
@@ -249,6 +250,7 @@ func runOpenTUI(
 		OnIMAction: func(action, name string) error {
 			return openTUIIMAction(cfg, deps.imMgr, action, name)
 		},
+		PluginProvider: func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
 		TaskProvider: func() []tui2.TaskInfo {
 			if taskMgr == nil {
 				return nil
@@ -1067,4 +1069,24 @@ func (s *openTUIModeSwitcher) RestoreMode(fallback permission.PermissionMode) pe
 		return s.previous
 	}
 	return fallback
+}
+
+// openTUIPluginInfos converts plugin manager load results into panel data.
+func openTUIPluginInfos(mgr *plugin.Manager) []tui2.PluginInfo {
+	if mgr == nil {
+		return nil
+	}
+	results := mgr.Results()
+	out := make([]tui2.PluginInfo, 0, len(results))
+	for _, r := range results {
+		errText := ""
+		if r.Error != nil {
+			errText = r.Error.Error()
+		}
+		out = append(out, tui2.PluginInfo{
+			Name: r.Name, Success: r.Success,
+			Tools: append([]string(nil), r.Tools...), Error: errText,
+		})
+	}
+	return out
 }

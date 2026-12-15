@@ -39,6 +39,8 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/debug", "Open the in-memory debug log"},
 	{"/tasks", "Browse the task board and todo list"},
 	{"/cron", "Browse scheduled cron jobs"},
+	{"/plugins", "Browse loaded plugins"},
+	{"/hooks", "Browse configured hooks"},
 	{"/info", "Show session model, mode and usage"},
 	{"/copy", "Copy the last assistant response"},
 	{"/edit", "Edit the last prompt in the composer"},

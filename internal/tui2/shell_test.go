@@ -55,6 +55,7 @@ type fakeBackend struct {
 	contextDocs   ContextDocs
 	checkpoints   []CheckpointInfo
 	checkpointOps []string
+	hooks         []HookInfo
 
 	compactBefore int
 	compactAfter  int
@@ -96,6 +97,12 @@ func (f *fakeBackend) ContextDocs() ContextDocs {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.contextDocs
+}
+
+func (f *fakeBackend) HookInfos() []HookInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]HookInfo(nil), f.hooks...)
 }
 
 func (f *fakeBackend) Checkpoints() []CheckpointInfo {

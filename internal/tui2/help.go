@@ -44,6 +44,8 @@ const helpText = `# Keyboard shortcuts
 - **/debug** — in-memory debug log
 - **/tasks** / **/todo** — task board and todo list
 - **/cron** — scheduled cron jobs (pause/resume/delete)
+- **/plugins** — loaded plugins and their tools
+- **/hooks** — configured hook events and actions
 - **/info** — session model, mode, context usage and transcript stats
 - **/model** — switch model
 - **/mode [supervised|bypass]** — show or set permission mode

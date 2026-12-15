@@ -165,6 +165,32 @@ type ContextCatalog interface {
 	ContextDocs() ContextDocs
 }
 
+// PluginInfo is one loaded plugin rendered by the /plugins panel.
+type PluginInfo struct {
+	Name    string
+	Success bool
+	Tools   []string
+	Error   string
+}
+
+// HookInfo is one configured hook rendered by the /hooks panel.
+type HookInfo struct {
+	Event        string
+	Match        string
+	MatchMode    string
+	Type         string
+	Command      string
+	URL          string
+	Method       string
+	Timeout      string
+	InjectOutput bool
+}
+
+// HookCatalog is implemented by backends that can enumerate configured hooks.
+type HookCatalog interface {
+	HookInfos() []HookInfo
+}
+
 // CronInfo is one scheduled job rendered by the /cron panel.
 type CronInfo struct {
 	ID           string
