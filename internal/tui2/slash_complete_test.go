@@ -128,3 +128,35 @@ func TestSlashCompletionTabAndArrows(t *testing.T) {
 		return !sh.slashBar.Node.Visible
 	})
 }
+
+func TestPaletteExposesEditRetryAndScrollCommands(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "palette", Backend: &fakeBackend{}})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	openPaletteCommand(t, sim, app, "edit last prompt")
+	waitText(t, app, sim, "Nothing to edit yet.")
+	waitForUI(t, app, "composer focused after palette edit", func() bool {
+		return app.Focused() == sh.composer.Node
+	})
+
+	openPaletteCommand(t, sim, app, "retry last prompt")
+	waitText(t, app, sim, "Nothing to retry yet.")
+	waitForUI(t, app, "composer focused after palette retry", func() bool {
+		return app.Focused() == sh.composer.Node
+	})
+
+	for _, title := range []string{"Scroll transcript to top", "Scroll transcript to bottom"} {
+		sim.InjectKey(tcell.KeyCtrlP, 0, 0)
+		waitText(t, app, sim, "Commands")
+		sim.InjectKeyBytes([]byte(strings.ToLower(title)))
+		waitText(t, app, sim, title)
+		sim.InjectKey(tcell.KeyEsc, 0, 0)
+		waitNoText(t, app, sim, "Commands")
+		waitForUI(t, app, "composer focused after palette "+title, func() bool {
+			return app.Focused() == sh.composer.Node
+		})
+	}
+}

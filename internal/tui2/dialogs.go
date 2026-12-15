@@ -136,6 +136,14 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.copyTranscriptMarkdown,
 		},
 		{
+			id: "prompt.edit_last", title: "Edit last prompt", desc: "Load the last prompt into the composer (/edit)",
+			run: s.editLastPrompt,
+		},
+		{
+			id: "prompt.retry_last", title: "Retry last prompt", desc: "Resend the last prompt (/retry)",
+			run: s.retryLastPrompt,
+		},
+		{
 			id: "find.open", title: "Find in transcript", desc: "Search messages, thinking and tool output",
 			run: s.OpenFind,
 		},
@@ -154,6 +162,22 @@ func (s *Shell) paletteCommands() []paletteCommand {
 		{
 			id: "transcript.toggle_last", title: "Toggle latest expandable row", desc: "Expand or collapse the newest tool/thinking row (Alt+E)",
 			run: func() { s.ToggleLastExpandable() },
+		},
+		{
+			id: "transcript.top", title: "Scroll transcript to top", desc: "Jump to the oldest messages (Alt+Home)",
+			run: func() {
+				if s.list != nil {
+					s.list.ScrollToTop()
+				}
+			},
+		},
+		{
+			id: "transcript.bottom", title: "Scroll transcript to bottom", desc: "Jump to the newest messages (Alt+End)",
+			run: func() {
+				if s.list != nil {
+					s.list.ScrollToBottom()
+				}
+			},
 		},
 		{
 			id: "session.prev", title: "Previous session", desc: "Switch to the previous sidebar session (Alt+\u2191)",
