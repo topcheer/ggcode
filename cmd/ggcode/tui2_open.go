@@ -156,6 +156,8 @@ func runOpenTUI(
 			}
 			return nil
 		},
+		ConfigProvider: func() []tui2.SettingInfo { return openTUISettingInfos(cfg) },
+		StatsProvider:  func() string { return backend.SessionStatsMarkdown() },
 		SessionSearch: func(query string, limit int) []tui2.SessionSearchHit {
 			if store == nil {
 				return nil

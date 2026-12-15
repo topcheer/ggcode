@@ -48,6 +48,8 @@ const helpText = `# Keyboard shortcuts
 - **/plugins** — loaded plugins and their tools
 - **/hooks** — configured hook events and actions
 - **/info** — session model, mode, context usage and transcript stats
+- **/stats** — session latency, token, tool and per-turn metrics
+- **/config** — browse safe configuration settings
 - **/model** — switch model
 - **/mode [supervised|bypass]** — show or set permission mode
 - **/effort [auto|low|medium|high]** — cycle or set reasoning effort

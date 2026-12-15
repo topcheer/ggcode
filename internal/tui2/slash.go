@@ -19,8 +19,10 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	switch cmd {
 	case "/help", "/?", "/commands":
 		s.OpenHelp()
-	case "/info", "/status", "/usage", "/stats":
+	case "/info", "/status", "/usage":
 		s.OpenSessionInfo()
+	case "/stats":
+		s.OpenStats()
 	case "/clear", "/reset":
 		s.ClearTranscript()
 	case "/new":
@@ -30,7 +32,7 @@ func (s *Shell) handleSlashCommand(text string) bool {
 			s.CancelRun()
 		}
 		s.app.Quit()
-	case "/model", "/models":
+	case "/model", "/models", "/provider":
 		s.OpenModelPicker()
 	case "/find":
 		s.OpenFind()
@@ -72,7 +74,9 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenSessions()
 	case "/search":
 		s.OpenSessionSearch(arg)
-	case "/instructions", "/context", "/memory":
+	case "/config":
+		s.OpenConfig()
+	case "/instructions", "/context", "/memory", "/rules":
 		s.OpenInstructions()
 	case "/diff":
 		s.OpenGitDiff()

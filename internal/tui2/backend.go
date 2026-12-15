@@ -27,6 +27,14 @@ type SessionSummary struct {
 	Pinned  bool
 }
 
+// SettingInfo is one safe key/value entry shown in the /config panel.
+// Secrets must never be included by providers.
+type SettingInfo struct {
+	Group string
+	Key   string
+	Value string
+}
+
 // SessionSearchHit is one cross-session content match shown by /search.
 type SessionSearchHit struct {
 	SessionID string

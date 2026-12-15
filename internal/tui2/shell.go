@@ -54,6 +54,8 @@ type Options struct {
 	OnSessionDelete func(id string) error
 	OnSessionPin    func(id string, pinned bool) error
 	SessionSearch   func(query string, limit int) []SessionSearchHit
+	ConfigProvider  func() []SettingInfo
+	StatsProvider   func() string
 	OnModelSwitch   func(vendor, endpoint, model string) error
 	ModelOptions    []ModelOption
 	OnTurnComplete  func()
@@ -155,6 +157,10 @@ type Shell struct {
 	searchPanel      *listPanelState
 	searchCache      map[string][]SessionSearchHit
 	searchInflight   map[string]bool
+	configPanel      *listPanelState
+	statsOpen        bool
+	statsDLG         *widgets.Dialog
+	statsMD          *widgets.Markdown
 	contextOpen      bool
 	contextDLG       *widgets.Dialog
 	contextMD        *widgets.Markdown

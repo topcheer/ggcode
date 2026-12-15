@@ -11,6 +11,7 @@ import (
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/debug"
 	hookspkg "github.com/topcheer/ggcode/internal/hooks"
+	"github.com/topcheer/ggcode/internal/metrics"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
@@ -23,15 +24,24 @@ type AgentBackend struct {
 	ag     *agent.Agent
 	policy permission.PermissionPolicy
 
-	mu    sync.Mutex
-	usage provider.TokenUsage
-	store session.Store
-	ses   *session.Session
+	mu          sync.Mutex
+	usage       provider.TokenUsage
+	store       session.Store
+	ses         *session.Session
+	liveMetrics []metrics.MetricEvent
 }
 
 // NewAgentBackend wraps ag and its live permission policy.
 func NewAgentBackend(ag *agent.Agent, policy permission.PermissionPolicy) *AgentBackend {
-	return &AgentBackend{ag: ag, policy: policy}
+	b := &AgentBackend{ag: ag, policy: policy}
+	if ag != nil {
+		ag.SetMetricHandler(func(ev metrics.MetricEvent) {
+			b.mu.Lock()
+			b.liveMetrics = append(b.liveMetrics, ev)
+			b.mu.Unlock()
+		})
+	}
+	return b
 }
 
 // AttachSession associates the backend with the store and session whose
@@ -40,6 +50,7 @@ func (b *AgentBackend) AttachSession(store session.Store, ses *session.Session) 
 	b.mu.Lock()
 	b.store = store
 	b.ses = ses
+	b.liveMetrics = nil
 	b.mu.Unlock()
 }
 
@@ -556,3 +567,60 @@ func (b *AgentBackend) HookInfos() []HookInfo {
 }
 
 var _ HookCatalog = (*AgentBackend)(nil)
+
+// SessionStatsMarkdown renders the session's persisted + live metrics as a
+// Markdown report for the /stats dialog.
+func (b *AgentBackend) SessionStatsMarkdown() string {
+	b.mu.Lock()
+	ses := b.ses
+	live := append([]metrics.MetricEvent(nil), b.liveMetrics...)
+	b.mu.Unlock()
+	var events []metrics.MetricEvent
+	if ses != nil {
+		events = append(events, ses.Metrics...)
+	}
+	events = append(events, live...)
+	sum := metrics.Summarize(events)
+	if !sum.HasData() {
+		return ""
+	}
+	var out strings.Builder
+	out.WriteString("# Session metrics\n\n")
+	out.WriteString("| Metric | Value |\n|---|---|\n")
+	fmt.Fprintf(&out, "| Turns | %d |\n", sum.TurnCount)
+	fmt.Fprintf(&out, "| LLM calls | %d |\n", sum.LLMCallCount)
+	fmt.Fprintf(&out, "| Tool calls | %d (%d failed, %d%%) |\n", sum.ToolCallCount, sum.ToolFailureCount, sum.ToolFailureRate())
+	fmt.Fprintf(&out, "| Tokens | %s in / %s out |\n", compactTokens(sum.TotalInputTokens), compactTokens(sum.TotalOutputTokens))
+	if sum.TotalCacheRead > 0 || sum.TotalCacheWrite > 0 {
+		fmt.Fprintf(&out, "| Cache | %s read / %s write |\n", compactTokens(sum.TotalCacheRead), compactTokens(sum.TotalCacheWrite))
+	}
+	fmt.Fprintf(&out, "| TTFT avg / p95 | %s / %s |\n", formatMetricDuration(sum.AvgTTFT), formatMetricDuration(sum.P95TTFT))
+	fmt.Fprintf(&out, "| Duration avg / p95 | %s / %s |\n", formatMetricDuration(sum.AvgDuration), formatMetricDuration(sum.P95Duration))
+	fmt.Fprintf(&out, "| Thinking avg | %s |\n", formatMetricDuration(sum.AvgThink))
+	if sum.AvgOutputTPS > 0 || sum.P95OutputTPS > 0 {
+		fmt.Fprintf(&out, "| Output speed avg / p95 | %.1f / %.1f tok/s |\n", sum.AvgOutputTPS, sum.P95OutputTPS)
+	}
+	if len(sum.SlowTools) > 0 {
+		out.WriteString("\n## Slow tools\n\n| Tool | Calls | Failures | Avg | Max |\n|---|---|---|---|---|\n")
+		for _, st := range sum.SlowTools {
+			fmt.Fprintf(&out, "| %s | %d | %d | %s | %s |\n", st.Name, st.Calls, st.Failures, formatMetricDuration(st.AvgDuration), formatMetricDuration(st.MaxDuration))
+		}
+	}
+	if len(sum.Turns) > 0 {
+		out.WriteString("\n## Recent turns\n\n")
+		for i := len(sum.Turns) - 1; i >= 0 && i >= len(sum.Turns)-20; i-- {
+			t := sum.Turns[i]
+			line := fmt.Sprintf("- **#%d** · ttft %s · %s · think %s · %d tools", t.TurnIndex, formatMetricDuration(t.TTFT), formatMetricDuration(t.Duration), formatMetricDuration(t.ThinkTime), t.ToolCallCount)
+			if t.ToolFailureCount > 0 {
+				line += fmt.Sprintf(" (%d failed)", t.ToolFailureCount)
+			}
+			if t.SlowestTool != "" {
+				line += fmt.Sprintf(" · slowest %s %s", t.SlowestTool, formatMetricDuration(t.SlowestToolDuration))
+			}
+			out.WriteString(line + "\n")
+		}
+	}
+	return strings.TrimSpace(out.String())
+}
+
+var _ = time.Now

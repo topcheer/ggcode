@@ -124,6 +124,14 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenSessionInfo,
 		},
 		{
+			id: "stats.open", title: "Session metrics", desc: "Latency, token, tool and per-turn metrics (/stats)",
+			run: s.OpenStats,
+		},
+		{
+			id: "config.open", title: "Configuration", desc: "Browse safe configuration settings (/config)",
+			run: s.OpenConfig,
+		},
+		{
 			id: "search.sessions", title: "Search all sessions", desc: "Search message text across session history (/search)",
 			run: func() { s.OpenSessionSearch("") },
 		},
