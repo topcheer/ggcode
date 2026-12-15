@@ -268,3 +268,4 @@ returned to `zsh` with the TUI process gone. The stall is provider-side
 | 2026-12-15 | Stored-session reload (`20261215-211935-e205e47284522116`) | Raw JSONL has 2 `</think>` markers; rendered history has 0 markers (THINKING + `DONE.`). |
 | 2026-12-15 | Published module + clean clone build | `topcheer/go-opentui` public, tag `v0.1.0`; ggcode `12626f25a`; clean clone `go build -tags goolm ./cmd/ggcode` passed with isolated module cache. |
 | 2026-12-15 | Published-module real-model E2E (`20261215-223942-98ce3a6e4ff60065`) | Two 30s provider stall warnings, then THINKING + `TOOL · Run echo E2E_OK · done` + `DONE`; 0 think markers; `/quit` returned to zsh. |
+| 2026-12-15 | `/image` real-TUI smoke | Attached a 1x1 PNG; composer placeholder/status updated, `/image list` showed it, `/image clear` reset placeholder/status, `/quit` returned to zsh. |
