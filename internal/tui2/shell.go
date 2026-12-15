@@ -1358,6 +1358,7 @@ func (s *Shell) SetMessages(msgs []Message) {
 	s.currentAssistant = nil
 	s.currentReasoning = nil
 	s.pendingImages = nil
+	s.refreshComposerPlaceholder()
 	s.nextEntryID = 0
 	s.resetHistoryFromMessages(msgs)
 	s.lastPrompt = lastUserPromptFromMessages(msgs)
@@ -1460,6 +1461,7 @@ func (s *Shell) ClearTranscript() {
 	s.currentAssistant = nil
 	s.currentReasoning = nil
 	s.pendingImages = nil
+	s.refreshComposerPlaceholder()
 	s.list.Reload(0)
 	s.updateTranscriptVisibility()
 	s.SetStatus("Transcript cleared")
@@ -2046,10 +2048,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 		}
 	}
 	s.running = false
-	if s.composer != nil && s.composer.Placeholder != composerIdlePlaceholder {
-		s.composer.Placeholder = composerIdlePlaceholder
-		s.composer.Node.MarkDirty()
-	}
+	s.refreshComposerPlaceholder()
 	if s.cancel != nil {
 		s.cancel()
 		s.cancel = nil
@@ -2092,6 +2091,7 @@ func (s *Shell) SetLanguage(lang string) {
 		if s.sidebarHint != nil {
 			s.sidebarHint.SetText("ctrl+n 新建 · ctrl+b 侧栏")
 		}
+		s.refreshComposerPlaceholder()
 		return
 	}
 	s.composer.Placeholder = composerIdlePlaceholder
@@ -2101,4 +2101,5 @@ func (s *Shell) SetLanguage(lang string) {
 	if s.sidebarHint != nil {
 		s.sidebarHint.SetText("ctrl+n new · ctrl+b")
 	}
+	s.refreshComposerPlaceholder()
 }

@@ -45,11 +45,13 @@ func (s *Shell) handleImageSlash(arg string) {
 		}
 		img := s.pendingImages[len(s.pendingImages)-1]
 		s.pendingImages = s.pendingImages[:len(s.pendingImages)-1]
+		s.refreshComposerPlaceholder()
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Removed: " + img.filename}, true)
 		return
 	case "clear", "reset":
 		n := len(s.pendingImages)
 		s.pendingImages = nil
+		s.refreshComposerPlaceholder()
 		if n == 0 {
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: "No images attached."}, true)
 			return
@@ -79,6 +81,7 @@ func (s *Shell) handleImageSlash(arg string) {
 			})
 		}
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Attached %d clipboard image(s).", len(imgs))}, true)
+		s.refreshComposerPlaceholder()
 		s.SetStatus(fmt.Sprintf("Images attached · %d", len(s.pendingImages)))
 		return
 	}
@@ -104,6 +107,7 @@ func (s *Shell) handleImageSlash(arg string) {
 		img:         img,
 	}
 	s.pendingImages = append(s.pendingImages, attached)
+	s.refreshComposerPlaceholder()
 	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Attached image: " + attached.placeholder}, true)
 	s.SetStatus(fmt.Sprintf("Image attached · %d pending", len(s.pendingImages)))
 }
@@ -112,6 +116,30 @@ func (s *Shell) takePendingImages() []attachedImage {
 	imgs := s.pendingImages
 	s.pendingImages = nil
 	return imgs
+}
+
+func (s *Shell) refreshComposerPlaceholder() {
+	if s.composer == nil {
+		return
+	}
+	if s.running {
+		s.composer.Placeholder = composerBusyPlaceholder
+		s.composer.Node.MarkDirty()
+		return
+	}
+	base := composerIdlePlaceholder
+	if s.language == "zh" {
+		base = "输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板）"
+	}
+	if n := len(s.pendingImages); n > 0 {
+		if s.language == "zh" {
+			base = fmt.Sprintf("%s · 已附加 %d 张图片", base, n)
+		} else {
+			base = fmt.Sprintf("%s · %d image(s) attached", base, n)
+		}
+	}
+	s.composer.Placeholder = base
+	s.composer.Node.MarkDirty()
 }
 
 func displayPromptWithImages(text string, imgs []attachedImage) string {
