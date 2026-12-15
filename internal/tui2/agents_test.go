@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
@@ -61,4 +62,41 @@ func TestSwarmTeammateUpdateStreamsInTranscript(t *testing.T) {
 		snaps := sh.AgentSnapshot()
 		return len(snaps) == 1 && snaps[0].Done && snaps[0].Kind == "teammate" && snaps[0].TeamID == "team-1"
 	})
+}
+
+func TestSubagentEntriesIncludedInExportFindAndInfo(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "agents-export", Backend: &fakeBackend{}})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	sh.HandleAgentUpdate(AgentUpdate{ID: "sa-9", Name: "researcher", Kind: "subagent", Status: "streaming", StreamKind: "text", Text: "searching docs"})
+	sh.HandleAgentUpdate(AgentUpdate{ID: "sa-9", Name: "researcher", Kind: "subagent", Status: "done", Result: "found answer", Done: true})
+	waitForUI(t, app, "agent done", func() bool {
+		snaps := sh.AgentSnapshot()
+		return len(snaps) == 1 && snaps[0].Done && snaps[0].Result == "found answer"
+	})
+	md := uiEval(t, app, func() string { return sh.transcriptMarkdown() })
+	for _, want := range []string{"### Agent", "researcher", "searching docs", "found answer"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("export missing %q:\n%s", want, md)
+		}
+	}
+	hay := uiEval(t, app, func() string {
+		for _, e := range sh.entries {
+			if e.Kind == EntrySubagent {
+				return sh.entrySearchText(e) + " " + sh.searchRoleLabel(e)
+			}
+		}
+		return ""
+	})
+	for _, want := range []string{"researcher", "searching docs", "found answer", "AGENT"} {
+		if !strings.Contains(hay, want) {
+			t.Fatalf("find search text missing %q: %q", want, hay)
+		}
+	}
+	info := uiEval(t, app, func() string { return sh.sessionInfoText() })
+	if !strings.Contains(info, "1 agent") {
+		t.Fatalf("session info missing agent count:\n%s", info)
+	}
 }

@@ -83,7 +83,7 @@ func (s *Shell) sessionInfoText() string {
 	} else {
 		b.WriteString("- **Last turn usage:** no usage data yet\n")
 	}
-	users, assistants, tools, others := 0, 0, 0, 0
+	users, assistants, tools, agents, others := 0, 0, 0, 0, 0
 	for _, e := range s.entries {
 		switch e.Kind {
 		case EntryUser:
@@ -92,6 +92,8 @@ func (s *Shell) sessionInfoText() string {
 			assistants++
 		case EntryTool:
 			tools++
+		case EntrySubagent:
+			agents++
 		default:
 			others++
 		}
@@ -100,7 +102,7 @@ func (s *Shell) sessionInfoText() string {
 	if len(s.entries) == 1 {
 		rows = "1 row"
 	}
-	fmt.Fprintf(&b, "- **Transcript:** %s (%d user, %d assistant, %d tool, %d other)\n", rows, users, assistants, tools, others)
+	fmt.Fprintf(&b, "- **Transcript:** %s (%d user, %d assistant, %d tool, %d agent, %d other)\n", rows, users, assistants, tools, agents, others)
 	if n := len(s.queued); n > 0 {
 		fmt.Fprintf(&b, "- **Queued prompts:** %d\n", n)
 	}

@@ -54,6 +54,21 @@ func (s *Shell) transcriptMarkdown() string {
 				b.WriteString(res)
 				b.WriteString("\n```\n\n")
 			}
+		case EntrySubagent:
+			kind := e.Agent.Kind
+			if kind == "" {
+				kind = "agent"
+			}
+			name := e.Agent.Name
+			if name == "" {
+				name = e.Agent.ID
+			}
+			status := statusWord(&e.Agent)
+			fmt.Fprintf(&b, "### Agent · %s %s · %s\n\n", kind, name, status)
+			if body := strings.TrimSpace(subagentBodyText(e.Agent)); body != "" {
+				b.WriteString(body)
+				b.WriteString("\n\n")
+			}
 		case EntrySystem:
 			text := strings.TrimSpace(e.Text)
 			if text != "" {

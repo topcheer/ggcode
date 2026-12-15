@@ -109,6 +109,11 @@ func (s *Shell) entrySearchText(e *Entry) string {
 			e.Tool.Args,
 			e.Tool.Result,
 		}, " ")
+	case EntrySubagent:
+		return strings.Join([]string{
+			e.Agent.ID, e.Agent.Name, e.Agent.Kind, e.Agent.Status, e.Agent.CurrentTool,
+			e.Agent.Text, e.Agent.Reasoning, e.Agent.Result,
+		}, " ")
 	default:
 		return e.Text
 	}
@@ -128,6 +133,15 @@ func (s *Shell) searchRoleLabel(e *Entry) string {
 			name = "tool"
 		}
 		return "TOOL · " + name
+	case EntrySubagent:
+		name := e.Agent.Name
+		if name == "" {
+			name = e.Agent.ID
+		}
+		if name == "" {
+			name = "agent"
+		}
+		return "AGENT · " + name
 	case EntrySystem:
 		return "SYSTEM"
 	case EntryError:
