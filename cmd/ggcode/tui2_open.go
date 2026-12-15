@@ -18,6 +18,7 @@ import (
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/swarm"
+	"github.com/topcheer/ggcode/internal/task"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
 )
@@ -30,6 +31,7 @@ type tui2RuntimeDeps struct {
 	prov                provider.Provider
 	commandMgr          *commandspkg.Manager
 	systemPromptBuilder func(task, agentType string) string
+	taskMgr             *task.Manager
 }
 
 // runOpenTUI is the opt-in --tui=opentui frontend. It reuses the same agent,
@@ -63,6 +65,11 @@ func runOpenTUI(
 	}
 
 	backend := tui2.NewAgentBackend(ag, policy)
+	taskMgr := task.NewManager()
+	deps.taskMgr = taskMgr
+	if ag != nil {
+		ag.SetTaskBoardSnapshotter(func() string { return taskMgr.Digest(20, 1200) })
+	}
 	activateTUISession(ag, backend, store, ses)
 	applySessionProvider(ag, cfg, ses)
 
@@ -230,6 +237,29 @@ func runOpenTUI(
 		IMProvider: func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr) },
 		OnIMAction: func(action, name string) error {
 			return openTUIIMAction(cfg, deps.imMgr, action, name)
+		},
+		TaskProvider: func() []tui2.TaskInfo {
+			if taskMgr == nil {
+				return nil
+			}
+			list := taskMgr.List()
+			out := make([]tui2.TaskInfo, 0, len(list))
+			for _, tk := range list {
+				out = append(out, tui2.TaskInfo{
+					ID: tk.ID, Subject: tk.Subject, Description: tk.Description,
+					ActiveForm: tk.ActiveForm, Status: string(tk.Status), Owner: tk.Owner,
+					BlockedBy: append([]string(nil), tk.BlockedBy...),
+				})
+			}
+			return out
+		},
+		OnTaskStatus: func(id, status string) error {
+			if taskMgr == nil {
+				return fmt.Errorf("task manager unavailable")
+			}
+			st := task.TaskStatus(status)
+			_, err := taskMgr.Update(id, task.UpdateOptions{Status: &st})
+			return err
 		},
 	})
 	wireOpenTUIAskUser(registry, sh)
@@ -759,6 +789,13 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		deps.subMgr.SetOnSystem(func(id, text string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Text: "\n" + text + "\n"})
 		})
+	}
+	if registry != nil && deps.taskMgr != nil {
+		_ = registry.Register(toolpkg.TaskCreateTool{Manager: deps.taskMgr})
+		_ = registry.Register(toolpkg.TaskGetTool{Manager: deps.taskMgr})
+		_ = registry.Register(toolpkg.TaskListTool{Manager: deps.taskMgr})
+		_ = registry.Register(toolpkg.TaskUpdateTool{Manager: deps.taskMgr})
+		_ = registry.Register(toolpkg.TaskStopTool{Manager: deps.taskMgr})
 	}
 	if registry != nil && deps.subMgr != nil {
 		sysPrompt := deps.systemPromptBuilder

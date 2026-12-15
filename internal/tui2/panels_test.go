@@ -256,3 +256,61 @@ func TestMCPPanelActionErrorsShowToast(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "composer focused after esc", func() bool { return app.Focused() == sh.composer.Node })
 }
+
+func TestTasksPanelShowsAndUpdatesStatus(t *testing.T) {
+	sim := newSim(t, 110, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var mu sync.Mutex
+	tasks := []TaskInfo{
+		{ID: "task-1", Subject: "First task", Description: "Do the first thing", Status: "pending"},
+		{ID: "task-2", Subject: "Second task", ActiveForm: "Working on second", Status: "in_progress", Owner: "tm-2"},
+	}
+	var ops []string
+	sh := New(Options{
+		App: app, SessionName: "tasks", Backend: &fakeBackend{},
+		TaskProvider: func() []TaskInfo {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]TaskInfo(nil), tasks...)
+		},
+		OnTaskStatus: func(id, status string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			ops = append(ops, id+"="+status)
+			for i := range tasks {
+				if tasks[i].ID == id {
+					tasks[i].Status = status
+				}
+			}
+			return nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/tasks")
+	waitText(t, app, sim, "Tasks & todo")
+	waitText(t, app, sim, "First task")
+	waitText(t, app, sim, "Second task")
+	// Enter toggles pending -> completed.
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "task completed", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(ops) == 1 && ops[0] == "task-1=completed"
+	})
+	waitText(t, app, sim, "completed")
+	// Ctrl+I sets in_progress.
+	sim.InjectKey(tcell.KeyCtrlI, 0, 0)
+	waitForUI(t, app, "task in progress", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(ops) == 2 && ops[1] == "task-1=in_progress"
+	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitNoText(t, app, sim, "Tasks & todo")
+	// /todo is an alias for the same panel.
+	typeAndEnter(sim, "/todo")
+	waitText(t, app, sim, "Tasks & todo")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "composer focus after tasks", func() bool { return app.Focused() == sh.composer.Node })
+}
