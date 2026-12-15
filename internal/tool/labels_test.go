@@ -482,9 +482,9 @@ func TestDescribeTool(t *testing.T) {
 		{
 			name: "set_goal", toolName: "set_goal",
 			rawArgs:     `{"goal":"ship the goal tool"}`,
-			wantName:    "Goal",
+			wantName:    "Set Goal",
 			wantDetail:  "ship the goal tool",
-			wantDisplay: "Goal ship the goal tool",
+			wantDisplay: "Set Goal ship the goal tool",
 		},
 	}
 

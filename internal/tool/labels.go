@@ -52,7 +52,7 @@ func DescribeTool(toolName, rawArgs string) ToolPresentation {
 	case "compact_context":
 		return toolPres("Compact", "")
 	case "set_goal":
-		return toolPres("Goal", displayTarget(argStr(args, "goal")))
+		return toolPres("Set Goal", displayTarget(argStr(args, "goal")))
 	case "read_file":
 		return toolPres("Read", fileTarget)
 	case "edit_file":
