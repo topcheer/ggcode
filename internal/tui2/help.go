@@ -64,6 +64,7 @@ const helpText = `# Keyboard shortcuts
 - **/cost** — show token cost breakdown for the current session
 - **/knight [status|budget|queue|skills|staging|policies|memory|audit|reflect|on|off]** — Knight guardian
 - **/lanchat [status|peers|messages]** — LAN chat node/peers/recent messages
+- **/theme [dark|light|high-contrast]** — show or persist the TUI theme
 - **/export-training** — export a training sample from this session
 - **/inspector** — panel hub listing every available view
 - **/usage** — fetch vendor quota / balance usage for the current endpoint

@@ -70,6 +70,18 @@ func (s *Shell) OpenSessions() {
 			}
 			return ""
 		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			item, ok := pl.selected()
+			if !ok {
+				return ""
+			}
+			for _, sess := range s.sessions {
+				if sess.ID == item.ID {
+					return sessionDetailMarkdown(sess)
+				}
+			}
+			return ""
+		},
 		Hint: func(n int) string {
 			if len(s.sessions) == 0 {
 				return "no sessions \u00b7 esc close"

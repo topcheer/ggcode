@@ -109,6 +109,21 @@ func (s *Shell) OpenTasks() {
 			}
 			return item.Label + "\n" + item.Description
 		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			item, ok := pl.selected()
+			if !ok {
+				return ""
+			}
+			if strings.HasPrefix(item.ID, "task:") && s.opts.TaskProvider != nil {
+				id := strings.TrimPrefix(item.ID, "task:")
+				for _, tk := range s.opts.TaskProvider() {
+					if tk.ID == id {
+						return taskDetailMarkdown(tk)
+					}
+				}
+			}
+			return "## " + item.Label + "\n\n" + item.Description + "\n"
+		},
 		Hint: func(n int) string {
 			if n == 0 {
 				return "no tasks or todos yet \u00b7 task_create / todo_write populate this board \u00b7 esc close"

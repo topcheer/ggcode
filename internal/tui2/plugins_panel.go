@@ -69,6 +69,18 @@ func (s *Shell) OpenPlugins() {
 			}
 			return ""
 		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			item, ok := pl.selected()
+			if !ok {
+				return ""
+			}
+			for _, p := range s.opts.PluginProvider() {
+				if p.Name == item.ID {
+					return pluginDetailMarkdown(p)
+				}
+			}
+			return ""
+		},
 		Hint: func(n int) string {
 			if n == 0 {
 				return "no plugins loaded \u00b7 esc close"
@@ -159,6 +171,21 @@ func (s *Shell) OpenHooks() {
 				lines = append(lines, "inject output: yes")
 			}
 			return strings.Join(lines, "\n")
+		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			item, ok := pl.selected()
+			if !ok {
+				return ""
+			}
+			var n int
+			if _, err := fmt.Sscanf(item.ID, "hook-%d", &n); err != nil {
+				return ""
+			}
+			hooks := catalog.HookInfos()
+			if n < 0 || n >= len(hooks) {
+				return ""
+			}
+			return hookDetailMarkdown(hooks[n])
 		},
 		Hint: func(n int) string {
 			if n == 0 {

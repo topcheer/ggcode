@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -102,8 +103,15 @@ func runOpenTUI(
 	}
 	msgs = append(msgs, messagesFromSession(ses)...)
 
+	themeName := strings.TrimSpace(cfg.UI.Theme)
+	if envTheme := strings.TrimSpace(os.Getenv("GGCODE_TUI_THEME")); envTheme != "" {
+		themeName = envTheme
+	}
+	theme, themeName := tui2.ThemeByName(themeName)
 	var sh *tui2.Shell
 	sh = tui2.New(tui2.Options{
+		Theme:           &theme,
+		ThemeName:       themeName,
 		Title:           "ggcode \u00b7 opentui",
 		SessionName:     ses.Title,
 		Model:           cfg.Model,
@@ -164,6 +172,14 @@ func runOpenTUI(
 		StatsProvider:  func() string { return backend.SessionStatsMarkdown() },
 		UsageProvider:  func() []tui2.UsageInfo { return openTUIUsageInfos(cfg) },
 		GoalProvider:   func() string { return openTUIGoalReport(workingDir) },
+		OnThemeSelect: func(name string) error {
+			canon, ok := tui2.CanonicalThemeName(name)
+			if !ok {
+				return fmt.Errorf("unknown theme %q", name)
+			}
+			cfg.UI.Theme = canon
+			return cfg.Save()
+		},
 		OnDiagnostic: func(kind, arg string) (string, error) {
 			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.knight, deps.lanchat, cfg)
 		},

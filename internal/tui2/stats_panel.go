@@ -117,6 +117,13 @@ func (s *Shell) OpenConfig() {
 			lines = append(lines, "value: "+st.Value)
 			return strings.Join(lines, "\n")
 		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			st, ok := s.configSettingForItem(pl)
+			if !ok {
+				return ""
+			}
+			return settingDetailMarkdown(st)
+		},
 		Hint: func(n int) string {
 			return fmt.Sprintf("%d settings \u00b7 c copy value \u00b7 esc close", n)
 		},

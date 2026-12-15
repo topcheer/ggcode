@@ -104,6 +104,16 @@ func (s *Shell) OpenIM() {
 			}
 			return ""
 		},
+		DetailMarkdown: func(p *listPanelState, idx int) string {
+			item, ok := p.sel.SelectedItem()
+			if !ok {
+				return ""
+			}
+			if info := s.imInfoByName(item.ID); info != nil {
+				return imDetailMarkdown(*info)
+			}
+			return ""
+		},
 		Hint: func(n int) string {
 			if len(s.imInfos) == 0 {
 				return "no IM adapters configured \u00b7 add one in config im.adapters \u00b7 esc close"

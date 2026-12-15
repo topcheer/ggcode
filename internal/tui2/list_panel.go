@@ -23,35 +23,49 @@ type listPanelAction struct {
 type listPanelConfig struct {
 	ID          string
 	Title       string
+	ListTitle   string
 	Placeholder string
 	Width       int
 	Items       func(query string) []widgets.SelectItem
-	Detail      func(p *listPanelState, index int) string
-	Hint        func(count int) string
-	OnSelect    func(p *listPanelState, item widgets.SelectItem, index int)
-	OnKey       func(p *listPanelState, ev *core.KeyEvent) bool
-	OnClose     func()
-	Actions     []listPanelAction
+	// Detail renders plain text in the right pane; DetailMarkdown renders rich
+	// Markdown (headings, lists, code blocks) instead.
+	Detail         func(p *listPanelState, index int) string
+	DetailMarkdown func(p *listPanelState, index int) string
+	Hint           func(count int) string
+	OnSelect       func(p *listPanelState, item widgets.SelectItem, index int)
+	OnKey          func(p *listPanelState, ev *core.KeyEvent) bool
+	OnClose        func()
+	Actions        []listPanelAction
 }
 
 // listPanelState holds the widgets of one open searchable list panel.
 type listPanelState struct {
-	id      string
-	cfg     listPanelConfig
-	dlg     *widgets.Dialog
-	filter  *widgets.Input
-	sel     *widgets.Select
-	detail  *widgets.Text
-	hint    *widgets.Text
-	actions []listPanelAction
-	buttons []*widgets.Button
+	id           string
+	cfg          listPanelConfig
+	dlg          *widgets.Dialog
+	filter       *widgets.Input
+	sel          *widgets.Select
+	detail       *widgets.Text
+	detailMD     *widgets.Markdown
+	detailScroll *widgets.ScrollBox
+	leftTitle    *widgets.Text
+	rightTitle   *widgets.Text
+	hint         *widgets.Text
+	actions      []listPanelAction
+	buttons      []*widgets.Button
 }
 
 // openListPanel builds and pushes a searchable list dialog. The caller checks
 // liveTopLayer before invoking it.
 func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 	if cfg.Width <= 0 {
-		cfg.Width = 80
+		cfg.Width = 96
+	}
+	if cfg.Width < 90 {
+		cfg.Width = 90
+	}
+	if cfg.ListTitle == "" {
+		cfg.ListTitle = "Items"
 	}
 	th := s.theme
 	p := &listPanelState{id: cfg.ID, cfg: cfg, actions: cfg.Actions}
@@ -63,6 +77,10 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		p.filter = nil
 		p.sel = nil
 		p.detail = nil
+		p.detailMD = nil
+		p.detailScroll = nil
+		p.leftTitle = nil
+		p.rightTitle = nil
 		p.hint = nil
 		p.buttons = nil
 	}
@@ -77,6 +95,32 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
+	// Fill most of the terminal height so the panel behaves like a two-pane
+	// workspace rather than a small popup.
+	dlg.Card.Style.Height = core.Percent(88)
+	dlg.Body.Style.Direction = core.Row
+	dlg.Body.Style.Gap = 1
+	dlg.Body.Style.FlexGrow = 1
+	dlg.Body.Style.FlexShrink = 1
+	dlg.Body.Style.MinHeight = core.Px(8)
+
+	left := core.NewNode(cfg.ID + ".left")
+	left.Style.Direction = core.Column
+	left.Style.Width = core.Percent(42)
+	left.Style.MinWidth = core.Px(28)
+	left.Style.FlexShrink = 0
+	left.Style.Height = core.Percent(100)
+
+	leftTitle := widgets.NewText(cfg.ID+".left.title", widgets.TextOptions{
+		Text:  cfg.ListTitle,
+		Style: core.Style{Fg: th.Accent, Bold: true},
+		Wrap:  textutil.NoWrap, Truncate: true,
+	})
+	leftTitle.Node.Style.Height = core.Px(1)
+	leftTitle.Node.Style.Padding = core.Symmetric(0, 1)
+	left.AddChild(leftTitle.Node)
+	p.leftTitle = leftTitle
+
 	filter := widgets.NewInput(cfg.ID+".filter", widgets.InputOptions{
 		Style:       core.Style{Bg: th.Panel, Fg: th.Text},
 		FocusStyle:  core.Style{Bg: th.Panel, Fg: th.Text},
@@ -88,18 +132,72 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		OnSubmit: func(string) { p.selectCurrent() },
 		OnCancel: func() { dlg.Close() },
 	})
+	filter.Node.Style.FlexShrink = 0
+	left.AddChild(filter.Node)
+
 	sel := widgets.NewSelect(cfg.ID+".list", widgets.SelectOptions{
 		Style:         core.Style{Fg: th.Text},
 		SelectedStyle: core.Style{Bg: th.AccentSoft, Fg: th.Text, Bold: true},
 		HoverStyle:    core.Style{Bg: th.Hover},
 		Description:   core.Style{Fg: th.Muted},
 		Padding:       core.Symmetric(0, 1),
-		MaxVisible:    10,
+		MaxVisible:    18,
 		OnSelect: func(item widgets.SelectItem, index int) {
 			p.selectCurrent()
 		},
 		OnMove: func(int) { p.updateDetail() },
 	})
+	sel.Node.Focusable = true
+	sel.Node.Style.FlexGrow = 1
+	sel.Node.Style.FlexShrink = 1
+	sel.Node.Style.MinHeight = core.Px(3)
+	left.AddChild(sel.Node)
+	dlg.Body.AddChild(left)
+
+	right := core.NewNode(cfg.ID + ".right")
+	right.Style.Direction = core.Column
+	right.Style.FlexGrow = 1
+	right.Style.FlexShrink = 1
+	right.Style.MinWidth = core.Px(20)
+	right.Style.Height = core.Percent(100)
+
+	rightTitle := widgets.NewText(cfg.ID+".right.title", widgets.TextOptions{
+		Text:  "Details",
+		Style: core.Style{Fg: th.Muted, Bold: true},
+		Wrap:  textutil.NoWrap, Truncate: true,
+	})
+	rightTitle.Node.Style.Height = core.Px(1)
+	rightTitle.Node.Style.Padding = core.Symmetric(0, 1)
+	right.AddChild(rightTitle.Node)
+	p.rightTitle = rightTitle
+
+	detailScroll := widgets.NewScrollBox(cfg.ID+".detail.scroll", widgets.ScrollBoxOptions{
+		Background:    core.Style{Bg: th.Panel},
+		ShowScrollbar: true,
+		Step:          1,
+	})
+	detailScroll.Node.Style.FlexGrow = 1
+	detailScroll.Node.Style.FlexShrink = 1
+	detailScroll.Node.Style.MinHeight = core.Px(4)
+	detailScroll.Content.Style.Padding = core.Symmetric(1, 1)
+	if cfg.DetailMarkdown != nil {
+		md := widgets.NewMarkdown(cfg.ID+".detail.md", s.markdownOpts(""))
+		md.Node.Style.Width = core.Percent(100)
+		detailScroll.Append(md.Node)
+		p.detailMD = md
+	} else {
+		detail := widgets.NewText(cfg.ID+".detail", widgets.TextOptions{
+			Style: core.Style{Fg: th.Text},
+			Wrap:  textutil.WrapWord,
+		})
+		detail.Node.Style.Width = core.Percent(100)
+		detailScroll.Append(detail.Node)
+		p.detail = detail
+	}
+	right.AddChild(detailScroll.Node)
+	p.detailScroll = detailScroll
+	dlg.Body.AddChild(right)
+
 	origFilterKey := filter.Node.KeyFunc
 	filter.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
 		if p.cfg.OnKey != nil && p.cfg.OnKey(p, ev) {
@@ -117,19 +215,21 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		}
 		return false
 	}
+	origSelKey := sel.Node.KeyFunc
+	sel.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		if p.cfg.OnKey != nil && p.cfg.OnKey(p, ev) {
+			return true
+		}
+		if origSelKey != nil {
+			return origSelKey(n, ev)
+		}
+		return false
+	}
+
 	p.dlg = dlg
 	p.filter = filter
 	p.sel = sel
-	dlg.Body.Style.Gap = 1
-	dlg.Body.AddChild(filter.Node)
-	dlg.Body.AddChild(sel.Node)
-	detail := widgets.NewText(cfg.ID+".detail", widgets.TextOptions{
-		Style: core.Style{Fg: th.Muted},
-		Wrap:  textutil.WrapWord,
-	})
-	detail.Node.Style.Height = core.Px(4)
-	dlg.Body.AddChild(detail.Node)
-	p.detail = detail
+
 	hint := widgets.NewText(cfg.ID+".hint", widgets.TextOptions{
 		Style:    core.Style{Fg: th.Muted},
 		Wrap:     textutil.NoWrap,
@@ -165,8 +265,12 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		if p.cfg.OnKey != nil && p.cfg.OnKey(p, ev) {
 			return true
 		}
-		if ev.Key == core.KeyEsc {
-			dlg.Close()
+		switch ev.Key {
+		case core.KeyPgUp:
+			detailScroll.ScrollBy(-6)
+			return true
+		case core.KeyPgDn:
+			detailScroll.ScrollBy(6)
 			return true
 		}
 		if origRootKey != nil {
@@ -240,7 +344,31 @@ func (p *listPanelState) actionButton(label string) *widgets.Button {
 }
 
 func (p *listPanelState) updateDetail() {
-	if p == nil || p.detail == nil || p.sel == nil {
+	if p == nil || p.sel == nil {
+		return
+	}
+	item, ok := p.sel.SelectedItem()
+	if p.rightTitle != nil {
+		if ok && strings.TrimSpace(item.Label) != "" {
+			p.rightTitle.SetText(strings.TrimSpace(item.Label))
+		} else {
+			p.rightTitle.SetText("Details")
+		}
+	}
+	if p.detailMD != nil {
+		text := ""
+		if p.cfg.DetailMarkdown != nil {
+			text = p.cfg.DetailMarkdown(p, p.sel.SelectedIndex())
+		} else if p.cfg.Detail != nil {
+			text = p.cfg.Detail(p, p.sel.SelectedIndex())
+		}
+		p.detailMD.SetText(text)
+		if p.detailScroll != nil {
+			p.detailScroll.ScrollToTop()
+		}
+		return
+	}
+	if p.detail == nil {
 		return
 	}
 	text := ""
@@ -248,6 +376,9 @@ func (p *listPanelState) updateDetail() {
 		text = p.cfg.Detail(p, p.sel.SelectedIndex())
 	}
 	p.detail.SetText(text)
+	if p.detailScroll != nil {
+		p.detailScroll.ScrollToTop()
+	}
 }
 
 func (p *listPanelState) selectCurrent() {

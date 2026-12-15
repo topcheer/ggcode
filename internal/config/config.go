@@ -446,7 +446,8 @@ type LSPServerConfig struct {
 }
 
 type UIConfig struct {
-	SidebarVisible *bool `yaml:"sidebar_visible,omitempty"`
+	SidebarVisible *bool  `yaml:"sidebar_visible,omitempty"`
+	Theme          string `yaml:"theme,omitempty"`
 }
 
 type IMConfig struct {

@@ -87,6 +87,18 @@ func (s *Shell) OpenSkills() {
 			}
 			return fmt.Sprintf("%d/%d skills \u00b7 enter insert prompt \u00b7 esc close", n, len(s.skillsList))
 		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			item, ok := pl.selected()
+			if !ok {
+				return ""
+			}
+			for _, sk := range s.skillsList {
+				if sk.Name == item.ID {
+					return skillDetailMarkdown(sk)
+				}
+			}
+			return ""
+		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.insertSkillPrompt(pl, item)
 		},
@@ -159,6 +171,18 @@ func (s *Shell) OpenTools() {
 				return "no tools registered \u00b7 esc close"
 			}
 			return fmt.Sprintf("%d/%d tools \u00b7 enter copy tool name \u00b7 esc close", n, len(s.toolsList))
+		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			item, ok := pl.selected()
+			if !ok {
+				return ""
+			}
+			for _, ti := range s.toolsList {
+				if ti.Name == item.ID {
+					return toolDetailMarkdown(ti)
+				}
+			}
+			return ""
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.copyToolName(pl, item)

@@ -51,6 +51,7 @@ func openTUISettingInfos(cfg *config.Config) []tui2.SettingInfo {
 		tui2.SettingInfo{Group: "limits", Key: "tool_call_budget", Value: fmt.Sprint(cfg.ToolCallBudget)},
 		tui2.SettingInfo{Group: "limits", Key: "session_timeout", Value: cfg.SessionTimeout.String()},
 		tui2.SettingInfo{Group: "ui", Key: "sidebar_visible", Value: fmt.Sprint(sidebarVisible)},
+		tui2.SettingInfo{Group: "ui", Key: "theme", Value: cfg.UI.Theme},
 		tui2.SettingInfo{Group: "stream", Key: "fps", Value: fmt.Sprint(cfg.Stream.FPS)},
 		tui2.SettingInfo{Group: "stream", Key: "width", Value: fmt.Sprint(cfg.Stream.Width)},
 		tui2.SettingInfo{Group: "stream", Key: "height", Value: fmt.Sprint(cfg.Stream.Height)},

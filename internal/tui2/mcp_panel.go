@@ -117,6 +117,16 @@ func (s *Shell) OpenMCP() {
 			}
 			return ""
 		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			item, ok := pl.selected()
+			if !ok {
+				return ""
+			}
+			if info := s.mcpInfoByName(item.ID); info != nil {
+				return mcpDetailMarkdown(*info)
+			}
+			return ""
+		},
 		Hint: func(n int) string {
 			if len(s.mcpInfos) == 0 {
 				return "no MCP servers configured \u00b7 add one with `ggcode mcp install` \u00b7 esc close"

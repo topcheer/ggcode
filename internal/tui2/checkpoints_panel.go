@@ -81,6 +81,18 @@ func (s *Shell) OpenCheckpoints() {
 			}
 			return ""
 		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			item, ok := pl.selected()
+			if !ok {
+				return ""
+			}
+			for _, cp := range ctrl.Checkpoints() {
+				if cp.ID == item.ID {
+					return checkpointDetailMarkdown(cp)
+				}
+			}
+			return ""
+		},
 		Hint: func(n int) string {
 			if n == 0 {
 				return "no checkpoints yet \u00b7 esc close"

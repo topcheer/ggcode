@@ -156,6 +156,18 @@ func (s *Shell) OpenBranches() {
 			}
 			return ""
 		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			item, ok := pl.selected()
+			if !ok {
+				return ""
+			}
+			for _, info := range s.opts.OnSessionBranches() {
+				if info.ID == item.ID {
+					return branchDetailMarkdown(info)
+				}
+			}
+			return ""
+		},
 		Hint: func(n int) string { return fmt.Sprintf("%d branches · enter switch · esc close", n) },
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.switchBranchFromPanel(pl, item)

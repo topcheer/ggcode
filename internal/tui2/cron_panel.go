@@ -89,6 +89,16 @@ func (s *Shell) OpenCron() {
 			}
 			return ""
 		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			item, ok := pl.selected()
+			if !ok {
+				return ""
+			}
+			if j := s.cronInfoByID(item.ID); j != nil {
+				return cronDetailMarkdown(*j)
+			}
+			return ""
+		},
 		Hint: func(n int) string {
 			if n == 0 {
 				return "no scheduled jobs \u00b7 use cron_create or /cron in chat to add one \u00b7 esc close"

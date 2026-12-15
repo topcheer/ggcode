@@ -62,6 +62,8 @@ type Options struct {
 	UsageProvider     func() []UsageInfo
 	GoalProvider      func() string
 	OnDiagnostic      func(kind, arg string) (string, error)
+	OnThemeSelect     func(name string) error
+	ThemeName         string
 	OnModelSwitch     func(vendor, endpoint, model string) error
 	ModelOptions      []ModelOption
 	OnTurnComplete    func()
@@ -85,11 +87,12 @@ type queuedPrompt struct {
 // Shell is the opentui ggcode shell: header, session sidebar, transcript,
 // composer, status/usage bar, command palette, and approval dialogs.
 type Shell struct {
-	app     *opentui.App
-	opts    Options
-	theme   Theme
-	backend Backend
-	nav     *opentui.Navigator
+	app       *opentui.App
+	opts      Options
+	theme     Theme
+	themeName string
+	backend   Backend
+	nav       *opentui.Navigator
 
 	brand        *widgets.Text
 	headerTitle  *widgets.Text
@@ -260,10 +263,15 @@ func New(opts Options) *Shell {
 	if opts.Theme != nil {
 		th = *opts.Theme
 	}
+	themeName := strings.TrimSpace(opts.ThemeName)
+	if themeName == "" {
+		themeName = "dark"
+	}
 	s := &Shell{
 		app:          opts.App,
 		opts:         opts,
 		theme:        th,
+		themeName:    themeName,
 		backend:      opts.Backend,
 		nav:          opentui.NewNavigator(opts.App),
 		sidebarShown: true,

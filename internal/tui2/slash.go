@@ -112,6 +112,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.runDiagnostic("knight", arg)
 	case "/lanchat":
 		s.runDiagnostic("lanchat", arg)
+	case "/theme":
+		s.applyTheme(arg)
 	case "/inspector", "/panels":
 		s.OpenInspector()
 	case "/instructions", "/context", "/memory", "/rules":

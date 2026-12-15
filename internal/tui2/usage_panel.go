@@ -112,6 +112,20 @@ func (s *Shell) OpenUsage() {
 			}
 			return strings.Join(lines, "\n")
 		},
+		DetailMarkdown: func(pl *listPanelState, idx int) string {
+			item, ok := pl.selected()
+			if !ok || !strings.HasPrefix(item.ID, "usage:") {
+				return ""
+			}
+			var n int
+			if _, err := fmt.Sscanf(item.ID, "usage:%d", &n); err != nil {
+				return ""
+			}
+			if n < 0 || n >= len(s.usageCache) {
+				return ""
+			}
+			return usageDetailMarkdown(s.usageCache[n])
+		},
 		Hint: func(n int) string {
 			if !s.usageLoaded {
 				return "checking usage\u2026 \u00b7 esc close"

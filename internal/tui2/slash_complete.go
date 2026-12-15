@@ -63,6 +63,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/cost", "Show token cost breakdown for this session"},
 	{"/knight", "Inspect or toggle the Knight self-evolution guardian"},
 	{"/lanchat", "Show LAN chat node status, peers and recent messages"},
+	{"/theme", "Show or select the TUI theme (dark/light/high-contrast)"},
 	{"/export-training", "Export a training sample from this session"},
 	{"/inspector", "Open the panel hub for all views"},
 	{"/usage", "Check vendor quota and balance usage"},
