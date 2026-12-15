@@ -160,6 +160,18 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenGitDiff,
 		},
 		{
+			id: "checkpoints.open", title: "File checkpoints", desc: "Inspect and revert file checkpoints (/checkpoints)",
+			run: s.OpenCheckpoints,
+		},
+		{
+			id: "debug.open", title: "Debug log", desc: "Show recent in-memory debug entries (/debug)",
+			run: s.OpenDebug,
+		},
+		{
+			id: "tasks.open", title: "Tasks & todo", desc: "Inspect and update the task board and todo list (/tasks)",
+			run: s.OpenTasks,
+		},
+		{
 			id: "sidebar.toggle", title: "Toggle sidebar", desc: "Show or hide the session list",
 			run: s.ToggleSidebar,
 		},

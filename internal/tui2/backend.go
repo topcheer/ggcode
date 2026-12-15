@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -162,4 +163,36 @@ type ToolCatalog interface {
 // memory context (/instructions).
 type ContextCatalog interface {
 	ContextDocs() ContextDocs
+}
+
+// TaskInfo is one task-board entry rendered by the /tasks panel.
+type TaskInfo struct {
+	ID          string
+	Subject     string
+	Description string
+	ActiveForm  string
+	Status      string
+	Owner       string
+	BlockedBy   []string
+}
+
+// CheckpointInfo describes one file checkpoint for the /checkpoints panel.
+type CheckpointInfo struct {
+	ID        string
+	Path      string
+	ToolCall  string
+	RunID     string
+	Timestamp time.Time
+	Existed   bool
+	Intent    string
+}
+
+// CheckpointController is implemented by backends that expose file
+// checkpoints (undo / revert / redo).
+type CheckpointController interface {
+	Checkpoints() []CheckpointInfo
+	UndoLastCheckpoint() (string, error)
+	UndoCheckpointRun() ([]string, error)
+	RevertCheckpoint(id string) ([]string, error)
+	RedoCheckpoint() (string, error)
 }

@@ -425,3 +425,103 @@ func (b *AgentBackend) ContextDocs() ContextDocs {
 var _ SkillCatalog = (*AgentBackend)(nil)
 var _ ToolCatalog = (*AgentBackend)(nil)
 var _ ContextCatalog = (*AgentBackend)(nil)
+
+// Checkpoints lists the agent's file checkpoints (newest first).
+func (b *AgentBackend) Checkpoints() []CheckpointInfo {
+	if b.ag == nil {
+		return nil
+	}
+	cm := b.ag.CheckpointManager()
+	if cm == nil {
+		return nil
+	}
+	list := cm.List()
+	out := make([]CheckpointInfo, 0, len(list))
+	for i := len(list) - 1; i >= 0; i-- {
+		cp := list[i]
+		intent := strings.TrimSpace(cp.Intent.Rationale)
+		if intent == "" {
+			intent = strings.TrimSpace(cp.Intent.TaskDesc)
+		}
+		out = append(out, CheckpointInfo{
+			ID: cp.ID, Path: cp.FilePath, ToolCall: cp.ToolCall, RunID: cp.RunID,
+			Timestamp: cp.Timestamp, Existed: cp.Existed, Intent: intent,
+		})
+	}
+	return out
+}
+
+// UndoLastCheckpoint restores the most recent checkpoint.
+func (b *AgentBackend) UndoLastCheckpoint() (string, error) {
+	if b.ag == nil {
+		return "", fmt.Errorf("agent unavailable")
+	}
+	cm := b.ag.CheckpointManager()
+	if cm == nil {
+		return "", fmt.Errorf("checkpoints unavailable")
+	}
+	cp, err := cm.Undo("user")
+	if err != nil {
+		return "", err
+	}
+	b.ag.RecordUserUndo(cp.FilePath)
+	return cp.FilePath, nil
+}
+
+// UndoCheckpointRun restores all files changed by the current/latest run.
+func (b *AgentBackend) UndoCheckpointRun() ([]string, error) {
+	if b.ag == nil {
+		return nil, fmt.Errorf("agent unavailable")
+	}
+	cm := b.ag.CheckpointManager()
+	if cm == nil {
+		return nil, fmt.Errorf("checkpoints unavailable")
+	}
+	cps, err := cm.UndoRun()
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(cps))
+	for _, cp := range cps {
+		b.ag.RecordUserUndo(cp.FilePath)
+		paths = append(paths, cp.FilePath)
+	}
+	return paths, nil
+}
+
+// RevertCheckpoint restores files back to the selected checkpoint.
+func (b *AgentBackend) RevertCheckpoint(id string) ([]string, error) {
+	if b.ag == nil {
+		return nil, fmt.Errorf("agent unavailable")
+	}
+	cm := b.ag.CheckpointManager()
+	if cm == nil {
+		return nil, fmt.Errorf("checkpoints unavailable")
+	}
+	cp, files, err := cm.RevertWithFiles(id)
+	if err != nil {
+		return nil, err
+	}
+	if cp != nil {
+		b.ag.RecordUserUndo(cp.FilePath)
+	}
+	return files, nil
+}
+
+// RedoCheckpoint reapplies the most recently undone checkpoint.
+func (b *AgentBackend) RedoCheckpoint() (string, error) {
+	if b.ag == nil {
+		return "", fmt.Errorf("agent unavailable")
+	}
+	cm := b.ag.CheckpointManager()
+	if cm == nil {
+		return "", fmt.Errorf("checkpoints unavailable")
+	}
+	cp, err := cm.Redo()
+	if err != nil {
+		return "", err
+	}
+	return cp.FilePath, nil
+}
+
+var _ CheckpointController = (*AgentBackend)(nil)

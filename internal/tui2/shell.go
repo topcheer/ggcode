@@ -53,6 +53,8 @@ type Options struct {
 	OnMCPAction     func(action, name string) error
 	IMProvider      func() []IMAdapterInfo
 	OnIMAction      func(action, name string) error
+	TaskProvider    func() []TaskInfo
+	OnTaskStatus    func(id, status string) error
 	Theme           *Theme
 }
 
@@ -127,25 +129,30 @@ type Shell struct {
 	agentsMD     *widgets.Markdown
 	agentsHint   *widgets.Text
 
-	mcpPanel      *listPanelState
-	mcpInfos      []MCPInfo
-	imPanel       *listPanelState
-	imInfos       []IMAdapterInfo
-	skillsPanel   *listPanelState
-	skillsList    []SkillInfo
-	toolsPanel    *listPanelState
-	toolsList     []ToolInfo
-	filesPanel    *listPanelState
-	fileRoot      string
-	fileDir       string
-	sessionsPanel *listPanelState
-	contextOpen   bool
-	contextDLG    *widgets.Dialog
-	contextMD     *widgets.Markdown
-	diffOpen      bool
-	diffDLG       *widgets.Dialog
-	diffView      *widgets.Diff
-	diffRoot      string
+	mcpPanel         *listPanelState
+	mcpInfos         []MCPInfo
+	imPanel          *listPanelState
+	imInfos          []IMAdapterInfo
+	skillsPanel      *listPanelState
+	skillsList       []SkillInfo
+	toolsPanel       *listPanelState
+	toolsList        []ToolInfo
+	filesPanel       *listPanelState
+	fileRoot         string
+	fileDir          string
+	sessionsPanel    *listPanelState
+	contextOpen      bool
+	contextDLG       *widgets.Dialog
+	contextMD        *widgets.Markdown
+	diffOpen         bool
+	diffDLG          *widgets.Dialog
+	diffView         *widgets.Diff
+	diffRoot         string
+	checkpointsPanel *listPanelState
+	debugOpen        bool
+	debugDLG         *widgets.Dialog
+	debugText        *widgets.Text
+	tasksPanel       *listPanelState
 
 	paletteOpen bool
 	paletteDLG  *widgets.Dialog
@@ -167,13 +174,15 @@ type Shell struct {
 	findHint *widgets.Text
 	findHits []int
 
-	historyOpen bool
-	historyDLG  *widgets.Dialog
-	historyIn   *widgets.Input
-	historySel  *widgets.Select
-	historyHint *widgets.Text
-	historyHits []int
-	history     []string
+	historyOpen    bool
+	historyDLG     *widgets.Dialog
+	historyIn      *widgets.Input
+	historySel     *widgets.Select
+	historyHint    *widgets.Text
+	historyHits    []int
+	history        []string
+	historyNav     int
+	historyLoading bool
 
 	renameOpen bool
 	renameDLG  *widgets.Dialog
@@ -244,6 +253,7 @@ func New(opts Options) *Shell {
 	s.bindKeys()
 
 	s.resetHistoryFromMessages(opts.Messages)
+	s.historyNav = -1
 	s.lastPrompt = lastUserPromptFromMessages(opts.Messages)
 	for _, m := range opts.Messages {
 		s.appendEntry(entryFromMessage(m), false)
@@ -558,6 +568,9 @@ func (s *Shell) buildComposer(root *core.Node) {
 	origComposerKey := s.composer.Node.KeyFunc
 	s.composer.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
 		if s.handleSlashNavKey(ev) {
+			return true
+		}
+		if s.handleComposerHistoryKey(ev) {
 			return true
 		}
 		if origComposerKey != nil {

@@ -74,6 +74,18 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenInstructions()
 	case "/diff":
 		s.OpenGitDiff()
+	case "/checkpoints":
+		s.OpenCheckpoints()
+	case "/undo":
+		s.undoLastCheckpoint()
+	case "/undo-run":
+		s.undoCheckpointRun()
+	case "/redo":
+		s.redoCheckpoint()
+	case "/debug":
+		s.OpenDebug()
+	case "/tasks", "/todo":
+		s.OpenTasks()
 	case "/stop", "/cancel":
 		if s.running {
 			s.CancelRun()

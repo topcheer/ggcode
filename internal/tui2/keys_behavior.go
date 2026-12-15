@@ -1,7 +1,10 @@
 package tui2
 
 import (
+	"strings"
 	"time"
+
+	"github.com/topcheer/go-opentui/core"
 )
 
 const interruptConfirmWindow = 2 * time.Second
@@ -53,4 +56,61 @@ func (s *Shell) handleInterrupt() {
 	}
 	s.toast("Press Ctrl+C again to quit", s.theme.Warning)
 	s.SetStatus("Press Ctrl+C again to quit")
+}
+
+// handleComposerHistoryKey lets Up/Down recall submitted prompts when the
+// composer is empty (or while browsing history). Slash completion gets first
+// refusal via handleSlashNavKey, so command suggestions still navigate.
+func (s *Shell) handleComposerHistoryKey(ev *core.KeyEvent) bool {
+	if s.composer == nil || len(s.history) == 0 || ev.Mods != 0 {
+		return false
+	}
+	switch ev.Key {
+	case core.KeyUp:
+		if s.historyNav < 0 {
+			if strings.TrimSpace(s.composer.Value()) != "" {
+				return false
+			}
+			s.historyNav = len(s.history) - 1
+		} else if s.historyNav > 0 {
+			s.historyNav--
+		} else {
+			return true
+		}
+		s.loadHistoryAt(s.historyNav)
+		return true
+	case core.KeyDown:
+		if s.historyNav < 0 {
+			return false
+		}
+		if s.historyNav < len(s.history)-1 {
+			s.historyNav++
+			s.loadHistoryAt(s.historyNav)
+			return true
+		}
+		s.historyNav = -1
+		s.historyLoading = true
+		s.composer.SetValue("")
+		s.historyLoading = false
+		s.hideSlashSuggestions()
+		return true
+	}
+	return false
+}
+
+func (s *Shell) loadHistoryAt(i int) {
+	if i < 0 || i >= len(s.history) {
+		return
+	}
+	s.historyLoading = true
+	s.composer.SetValue(s.history[i])
+	s.historyLoading = false
+	s.hideSlashSuggestions()
+	s.NodeMarkDirty()
+}
+
+func (s *Shell) NodeMarkDirty() {
+	if s.composer != nil {
+		s.composer.Node.MarkDirty()
+	}
 }

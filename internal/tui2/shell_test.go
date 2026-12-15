@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -49,9 +50,11 @@ type fakeBackend struct {
 	runFn  func(context.Context, string, TurnRequest) error
 	runErr error
 
-	skills      []SkillInfo
-	tools       []ToolInfo
-	contextDocs ContextDocs
+	skills        []SkillInfo
+	tools         []ToolInfo
+	contextDocs   ContextDocs
+	checkpoints   []CheckpointInfo
+	checkpointOps []string
 
 	compactBefore int
 	compactAfter  int
@@ -93,6 +96,65 @@ func (f *fakeBackend) ContextDocs() ContextDocs {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.contextDocs
+}
+
+func (f *fakeBackend) Checkpoints() []CheckpointInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]CheckpointInfo(nil), f.checkpoints...)
+}
+
+func (f *fakeBackend) UndoLastCheckpoint() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.checkpoints) == 0 {
+		return "", errors.New("nothing to undo")
+	}
+	cp := f.checkpoints[0]
+	f.checkpoints = f.checkpoints[1:]
+	f.checkpointOps = append(f.checkpointOps, "undo:"+cp.ID)
+	return cp.Path, nil
+}
+
+func (f *fakeBackend) UndoCheckpointRun() ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.checkpoints) == 0 {
+		return nil, errors.New("nothing to undo")
+	}
+	var paths []string
+	for _, cp := range f.checkpoints {
+		paths = append(paths, cp.Path)
+	}
+	f.checkpoints = nil
+	f.checkpointOps = append(f.checkpointOps, "undo-run")
+	return paths, nil
+}
+
+func (f *fakeBackend) RevertCheckpoint(id string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	idx := -1
+	for i, cp := range f.checkpoints {
+		if cp.ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, errors.New("not found")
+	}
+	cp := f.checkpoints[idx]
+	f.checkpoints = f.checkpoints[idx+1:]
+	f.checkpointOps = append(f.checkpointOps, "revert:"+id)
+	return []string{cp.Path}, nil
+}
+
+func (f *fakeBackend) RedoCheckpoint() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checkpointOps = append(f.checkpointOps, "redo")
+	return "/tmp/redo.go", nil
 }
 
 func (f *fakeBackend) CompactContext(ctx context.Context) (int, int, error) {

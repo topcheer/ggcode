@@ -33,6 +33,11 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/files", "Browse workspace files and insert paths"},
 	{"/instructions", "Show system prompt, memory files and keyed instructions"},
 	{"/diff", "Open working-tree git diff"},
+	{"/checkpoints", "Browse and revert file checkpoints"},
+	{"/undo", "Undo the latest file checkpoint"},
+	{"/redo", "Redo the last undone checkpoint"},
+	{"/debug", "Open the in-memory debug log"},
+	{"/tasks", "Browse the task board and todo list"},
 	{"/info", "Show session model, mode and usage"},
 	{"/copy", "Copy the last assistant response"},
 	{"/edit", "Edit the last prompt in the composer"},
@@ -70,6 +75,9 @@ func (s *Shell) buildSlashBar(root *core.Node) {
 func (s *Shell) onComposerChange(text string) {
 	if s.slashBar == nil {
 		return
+	}
+	if !s.historyLoading {
+		s.historyNav = -1
 	}
 	if !strings.HasPrefix(text, "/") || strings.ContainsAny(text, " \t\n\r") {
 		s.hideSlashSuggestions()

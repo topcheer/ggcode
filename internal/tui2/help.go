@@ -40,6 +40,9 @@ const helpText = `# Keyboard shortcuts
 - **/files** — workspace file browser (insert paths)
 - **/instructions** — inspect system prompt, memory files and keyed instructions
 - **/diff** — scrollable working-tree git diff
+- **/checkpoints** — browse/revert file checkpoints (/undo, /redo, /undo-run)
+- **/debug** — in-memory debug log
+- **/tasks** / **/todo** — task board and todo list
 - **/info** — session model, mode, context usage and transcript stats
 - **/model** — switch model
 - **/mode [supervised|bypass]** — show or set permission mode
