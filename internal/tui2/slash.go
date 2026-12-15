@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -53,6 +54,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.SetSessionPinned(true)
 	case "/unpin":
 		s.SetSessionPinned(false)
+	case "/compact":
+		s.compactContext()
 	case "/rename", "/title":
 		s.handleRenameSlash(cmd, arg)
 	case "/mode":
@@ -193,4 +196,56 @@ func (s *Shell) editLastPrompt() {
 	}
 	s.app.Focus(s.composer.Node)
 	s.SetStatus("Editing last prompt \u00b7 enter to send")
+}
+
+// compactContext summarizes older messages asynchronously and reports the
+// token savings in a system row.
+func (s *Shell) compactContext() {
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return
+	}
+	if s.compacting {
+		s.toast("Already compacting context", s.theme.Warning)
+		return
+	}
+	compactor, ok := s.backend.(ContextCompactor)
+	if !ok {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Context compaction is unavailable in this session."}, true)
+		s.SetStatus("Compaction unavailable")
+		return
+	}
+	s.compacting = true
+	s.SetStatus("Compacting context\u2026")
+	s.startSpinner()
+	go func() {
+		before, after, err := compactor.CompactContext(context.Background())
+		s.ui(func() {
+			if !s.compacting {
+				return
+			}
+			s.compacting = false
+			if !s.running {
+				s.stopSpinner()
+			}
+			if err != nil {
+				s.appendEntry(&Entry{Kind: EntryError, Text: "Compact failed: " + err.Error()}, true)
+				s.SetStatus("Compact failed")
+				s.toast("Compact failed", s.theme.Danger)
+				return
+			}
+			saved := before - after
+			if saved < 0 {
+				saved = 0
+			}
+			s.appendEntry(&Entry{
+				Kind: EntrySystem,
+				Text: fmt.Sprintf("Context compacted: %s \u2192 %s tokens (saved %s)",
+					compactTokens(before), compactTokens(after), compactTokens(saved)),
+			}, true)
+			s.updateInfo()
+			s.SetStatus("Context compacted \u00b7 saved " + compactTokens(saved) + " tokens")
+			s.toast("Context compacted", s.theme.Success)
+		})
+	}()
 }

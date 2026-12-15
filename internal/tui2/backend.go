@@ -80,3 +80,9 @@ type PermissionModeSetter interface {
 type ReasoningEffortSetter interface {
 	SetReasoningEffort(effort string) (string, bool)
 }
+
+// ContextCompactor is implemented by backends that can summarize older
+// messages to free context space (/compact).
+type ContextCompactor interface {
+	CompactContext(ctx context.Context) (before, after int, err error)
+}

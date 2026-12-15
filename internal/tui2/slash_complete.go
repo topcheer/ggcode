@@ -34,6 +34,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/delete", "Delete the current session"},
 	{"/pin", "Pin the current session to the sidebar top"},
 	{"/unpin", "Unpin the current session"},
+	{"/compact", "Compress older conversation context"},
 	{"/clear", "Clear the transcript"},
 	{"/sidebar", "Toggle the session sidebar"},
 	{"/expand", "Expand or collapse the newest tool/thinking row"},

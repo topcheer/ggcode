@@ -48,6 +48,12 @@ type fakeBackend struct {
 	allow  []string
 	runFn  func(context.Context, string, TurnRequest) error
 	runErr error
+
+	compactBefore int
+	compactAfter  int
+	compactErr    error
+	compactBlock  <-chan struct{}
+	compactBegun  chan struct{}
 }
 
 func (f *fakeBackend) Info() SessionInfo {
@@ -65,6 +71,28 @@ func (f *fakeBackend) RunTurn(ctx context.Context, prompt string, req TurnReques
 		return fn(ctx, prompt, req)
 	}
 	return err
+}
+
+func (f *fakeBackend) CompactContext(ctx context.Context) (int, int, error) {
+	f.mu.Lock()
+	begun := f.compactBegun
+	block := f.compactBlock
+	before, after, err := f.compactBefore, f.compactAfter, f.compactErr
+	f.mu.Unlock()
+	if begun != nil {
+		select {
+		case begun <- struct{}{}:
+		default:
+		}
+	}
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return 0, 0, ctx.Err()
+		}
+	}
+	return before, after, err
 }
 
 func (f *fakeBackend) AllowToolAlways(toolName string) {

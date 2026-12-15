@@ -172,6 +172,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			},
 		},
 		{
+			id: "context.compact", title: "Compact context", desc: "Summarize older messages to free context (/compact)",
+			run: s.compactContext,
+		},
+		{
 			id: "transcript.bottom", title: "Scroll transcript to bottom", desc: "Jump to the newest messages (Alt+End)",
 			run: func() {
 				if s.list != nil {

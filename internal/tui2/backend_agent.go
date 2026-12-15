@@ -179,6 +179,29 @@ func (b *AgentBackend) SetReasoningEffort(raw string) (string, bool) {
 	return want, true
 }
 
+// CompactContext summarizes older conversation messages and returns the
+// token counts before and after compaction.
+func (b *AgentBackend) CompactContext(ctx context.Context) (int, int, error) {
+	if b.ag == nil {
+		return 0, 0, fmt.Errorf("tui2: agent backend is not initialized")
+	}
+	cm := b.ag.ContextManager()
+	if cm == nil {
+		return 0, 0, fmt.Errorf("tui2: context manager is unavailable")
+	}
+	if len(cm.Messages()) == 0 {
+		return cm.TokenCount(), cm.TokenCount(), fmt.Errorf("nothing to compact")
+	}
+	b.ag.CancelPreCompact()
+	before := cm.TokenCount()
+	if err := cm.Summarize(ctx, b.ag.SummarizationProvider()); err != nil {
+		return before, before, err
+	}
+	after := cm.TokenCount()
+	b.saveSession("")
+	return before, after, nil
+}
+
 var reasoningEffortCycle = []string{"", "low", "medium", "high"}
 
 // CycleReasoningEffort advances the live agent reasoning effort through

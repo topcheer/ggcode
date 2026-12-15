@@ -96,6 +96,7 @@ type Shell struct {
 	wasNarrow         bool
 
 	running         bool
+	compacting      bool
 	cancel          context.CancelFunc
 	cancelRequested bool
 	queued          []queuedPrompt
@@ -816,6 +817,10 @@ func (s *Shell) Submit(text string) {
 	if text == "" {
 		return
 	}
+	if s.compacting {
+		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		return
+	}
 	s.hideSlashSuggestions()
 	if strings.HasPrefix(text, "/") {
 		// Clear before dispatch so commands like /edit or /history can put
@@ -945,7 +950,7 @@ func (s *Shell) startSpinner() {
 	s.statusIcon.Style = core.Style{Fg: s.theme.Accent, Bg: s.theme.Panel}
 	s.statusIcon.Node.MarkDirty()
 	s.spinnerStop = s.app.AddTicker(90*time.Millisecond, func(time.Time) {
-		if s.running {
+		if s.running || s.compacting {
 			s.statusIcon.Advance()
 		}
 	})
@@ -1168,6 +1173,10 @@ func (s *Shell) SelectSession(id string) bool {
 	if s.liveTopLayer() != nil {
 		return false
 	}
+	if s.compacting {
+		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		return false
+	}
 	if s.running {
 		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
 		return false
@@ -1198,6 +1207,10 @@ func (s *Shell) SelectSession(id string) bool {
 // NewSession starts a fresh session or delegates to OnNewSession.
 func (s *Shell) NewSession() {
 	if s.liveTopLayer() != nil {
+		return
+	}
+	if s.compacting {
+		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
 		return
 	}
 	if s.running {

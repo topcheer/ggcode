@@ -39,6 +39,7 @@ const helpText = `# Keyboard shortcuts
 - **/title [title]** — show or set the session title
 - **/delete** — delete the current session
 - **/pin** / **/unpin** — pin or unpin the current session
+- **/compact** — summarize older messages to free context
 - **/copy** — copy the last assistant response
 - **/edit** — load the last prompt into the composer for editing
 - **/retry** — resend the last prompt
