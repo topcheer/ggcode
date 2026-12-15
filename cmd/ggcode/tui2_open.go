@@ -524,6 +524,11 @@ func runOpenTUI(
 			}
 			if deps.imMgr != nil {
 				deps.imMgr.StartUnstartedOwnedAdapters()
+				if in.Enabled {
+					if err := im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), in.Name, deps.imMgr); err != nil {
+						return fmt.Errorf("saved, but adapter failed to start: %w", err)
+					}
+				}
 			}
 			return nil
 		},
