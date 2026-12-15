@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -171,5 +172,54 @@ func TestLoadSessionSummariesPinnedFirst(t *testing.T) {
 	}
 	if out[3].Pinned || out[4].Pinned || out[3].ID != "new-unpinned" || out[4].ID != "older-unpinned" {
 		t.Fatalf("unpinned order wrong: %+v", out)
+	}
+}
+
+func TestMessagesFromSessionReconstructsToolCallsAndReasoning(t *testing.T) {
+	ses := &session.Session{
+		Messages: []provider.Message{
+			{Role: "user", Content: []provider.ContentBlock{{Type: "text", Text: "check files"}}},
+			{Role: "assistant", Content: []provider.ContentBlock{
+				{Type: "text", Text: "Let me inspect.", ReasoningContent: "I should list the directory."},
+				{Type: "tool_use", ToolID: "call_1", ToolName: "bash", Input: json.RawMessage(`{"command":"ls -la"}`)},
+				{Type: "tool_use", ToolID: "call_2", ToolName: "read_file", Input: json.RawMessage(`{"path":"README.md"}`)},
+			}},
+			{Role: "user", Content: []provider.ContentBlock{
+				{Type: "tool_result", ToolID: "call_1", ToolName: "bash", Output: "fileA\nfileB"},
+				{Type: "tool_result", ToolID: "call_2", ToolName: "read_file", Output: "permission denied", IsError: true},
+			}},
+			{Role: "assistant", Content: []provider.ContentBlock{{Type: "text", Text: "All done."}}},
+			{Role: "user", Content: []provider.ContentBlock{
+				{Type: "tool_result", ToolID: "call_orphan", ToolName: "grep", Output: "orphan output"},
+			}},
+		},
+	}
+	got := messagesFromSession(ses)
+	wantRoles := []string{"user", "reasoning", "assistant", "tool", "tool", "assistant", "tool"}
+	if len(got) != len(wantRoles) {
+		t.Fatalf("messagesFromSession len = %d want %d: %+v", len(got), len(wantRoles), got)
+	}
+	for i, role := range wantRoles {
+		if got[i].Role != role {
+			t.Fatalf("message[%d].Role = %q want %q (%+v)", i, got[i].Role, role, got)
+		}
+	}
+	if got[1].Text != "I should list the directory." {
+		t.Fatalf("reasoning = %q", got[1].Text)
+	}
+	if got[2].Text != "Let me inspect." {
+		t.Fatalf("assistant text = %q", got[2].Text)
+	}
+	if got[3].ToolID != "call_1" || got[3].ToolName != "bash" || !strings.Contains(got[3].ToolArgs, "ls -la") || got[3].ToolResult != "fileA\nfileB" || got[3].ToolError {
+		t.Fatalf("tool call 1 = %+v", got[3])
+	}
+	if got[4].ToolID != "call_2" || got[4].ToolName != "read_file" || !got[4].ToolError || got[4].ToolResult != "permission denied" {
+		t.Fatalf("tool call 2 = %+v", got[4])
+	}
+	if got[5].Text != "All done." {
+		t.Fatalf("final assistant = %+v", got[5])
+	}
+	if got[6].ToolID != "call_orphan" || got[6].ToolName != "grep" || got[6].ToolResult != "orphan output" {
+		t.Fatalf("orphan tool result = %+v", got[6])
 	}
 }

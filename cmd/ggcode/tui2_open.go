@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -474,23 +475,158 @@ func messagesFromSession(ses *session.Session) []tui2.Message {
 	if len(src) == 0 {
 		src = ses.ContextMessages
 	}
-	out := make([]tui2.Message, 0, len(src))
+	// Pre-index tool results by call ID so each tool_use row can be emitted
+	// once, in transcript order, with its final output attached.
+	results := map[string]provider.ContentBlock{}
+	calls := map[string]bool{}
 	for _, m := range src {
-		var parts []string
 		for _, b := range m.Content {
-			if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
-				parts = append(parts, b.Text)
+			switch b.Type {
+			case "tool_use":
+				id := b.ToolID
+				if id == "" {
+					id = b.ID
+				}
+				if id != "" {
+					calls[id] = true
+				}
+			case "tool_result":
+				id := b.ToolID
+				if id == "" {
+					id = b.ID
+				}
+				if id != "" {
+					results[id] = b
+				}
 			}
 		}
-		text := strings.Join(parts, "\n\n")
-		if strings.TrimSpace(text) == "" {
-			continue
+	}
+	out := make([]tui2.Message, 0, len(src))
+	emitted := map[string]bool{}
+	toolOutput := func(b provider.ContentBlock) string {
+		if strings.TrimSpace(b.Output) != "" {
+			return b.Output
 		}
+		if strings.TrimSpace(b.ToolName) != "" || strings.TrimSpace(b.ToolID) != "" || strings.TrimSpace(b.ID) != "" {
+			return b.Text
+		}
+		return ""
+	}
+	appendTool := func(id, name, args string, res provider.ContentBlock, hasResult bool) {
+		msg := tui2.Message{Role: "tool", ToolID: id, ToolName: name, ToolArgs: args}
+		if hasResult {
+			msg.ToolResult = toolOutput(res)
+			msg.ToolError = res.IsError
+		}
+		if id != "" {
+			emitted[id] = true
+		}
+		out = append(out, msg)
+	}
+	for _, m := range src {
 		switch m.Role {
-		case "user":
-			out = append(out, tui2.Message{Role: "user", Text: text})
+		case "system":
+			continue
 		case "assistant":
-			out = append(out, tui2.Message{Role: "assistant", Text: text})
+			var textParts []string
+			flushText := func() {
+				if len(textParts) == 0 {
+					return
+				}
+				if text := strings.TrimSpace(strings.Join(textParts, "\n\n")); text != "" {
+					out = append(out, tui2.Message{Role: "assistant", Text: text})
+				}
+				textParts = nil
+			}
+			for _, b := range m.Content {
+				switch b.Type {
+				case "text":
+					if r := strings.TrimSpace(b.ReasoningContent); r != "" {
+						out = append(out, tui2.Message{Role: "reasoning", Text: r})
+					}
+					if strings.TrimSpace(b.Text) != "" {
+						textParts = append(textParts, b.Text)
+					}
+				case "thinking", "reasoning":
+					r := b.ReasoningContent
+					if strings.TrimSpace(r) == "" {
+						r = b.Text
+					}
+					if strings.TrimSpace(r) != "" {
+						out = append(out, tui2.Message{Role: "reasoning", Text: r})
+					}
+				case "tool_use":
+					flushText()
+					id := b.ToolID
+					if id == "" {
+						id = b.ID
+					}
+					name := b.ToolName
+					args := strings.TrimSpace(string(b.Input))
+					if name == "" && id == "" && args == "" {
+						continue
+					}
+					res, ok := results[id]
+					if id != "" && emitted[id] && !ok {
+						continue
+					}
+					appendTool(id, name, args, res, ok)
+				case "server_tool":
+					flushText()
+					var payload []string
+					if len(b.ServerResults) > 0 {
+						if raw, err := json.Marshal(b.ServerResults); err == nil {
+							payload = append(payload, string(raw))
+						}
+					}
+					if b.ServerFetch != nil {
+						if raw, err := json.Marshal(b.ServerFetch); err == nil {
+							payload = append(payload, string(raw))
+						}
+					}
+					if b.ServerError != "" {
+						payload = append(payload, b.ServerError)
+					}
+					name := b.ServerTool
+					if name == "" {
+						name = "server_tool"
+					}
+					appendTool(b.ToolID, name, "", provider.ContentBlock{Output: strings.Join(payload, "\n"), IsError: b.ServerError != ""}, len(payload) > 0)
+				}
+			}
+			flushText()
+		case "user", "tool":
+			var textParts []string
+			for _, b := range m.Content {
+				switch b.Type {
+				case "text":
+					if m.Role == "user" && strings.TrimSpace(b.Text) != "" {
+						textParts = append(textParts, b.Text)
+					}
+				case "tool_result":
+					id := b.ToolID
+					if id == "" {
+						id = b.ID
+					}
+					if id != "" && (calls[id] || emitted[id]) {
+						continue
+					}
+					if id == "" && strings.TrimSpace(b.ToolName) == "" {
+						continue
+					}
+					appendTool(id, b.ToolName, "", b, true)
+				case "tool":
+					// Legacy role/tool payload nested in a user message.
+					if m.Role == "tool" {
+						appendTool(b.ToolID, b.ToolName, "", b, true)
+					}
+				}
+			}
+			if m.Role == "user" {
+				if text := strings.TrimSpace(strings.Join(textParts, "\n\n")); text != "" {
+					out = append(out, tui2.Message{Role: "user", Text: text})
+				}
+			}
 		}
 	}
 	return out

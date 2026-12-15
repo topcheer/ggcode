@@ -26,6 +26,13 @@ import (
 type Message struct {
 	Role string
 	Text string
+	// Tool-row fields (Role == "tool") preserve historical tool calls and
+	// results when a session transcript is reloaded.
+	ToolID     string
+	ToolName   string
+	ToolArgs   string
+	ToolResult string
+	ToolError  bool
 }
 
 // Options configures the opentui shell. App is optional for tests; when nil the
@@ -781,6 +788,14 @@ func entryFromMessage(m Message) *Entry {
 		return &Entry{Kind: EntryAssistant, Text: m.Text, Done: true}
 	case "reasoning", "thinking":
 		return &Entry{Kind: EntryReasoning, Text: m.Text, Expanded: true}
+	case "tool", "tool_call", "function":
+		return &Entry{
+			Kind: EntryTool, Done: true,
+			Tool: ToolState{
+				ID: m.ToolID, Name: m.ToolName, Args: m.ToolArgs,
+				Result: m.ToolResult, IsError: m.ToolError,
+			},
+		}
 	case "error":
 		return &Entry{Kind: EntryError, Text: m.Text}
 	default:
