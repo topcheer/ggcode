@@ -624,3 +624,27 @@ func (b *AgentBackend) SessionStatsMarkdown() string {
 }
 
 var _ = time.Now
+
+// SetAutopilotGoal stores the strategist-visible autopilot goal on the agent.
+func (b *AgentBackend) SetAutopilotGoal(goal string) {
+	if b.ag != nil {
+		b.ag.SetAutopilotGoal(goal)
+	}
+}
+
+// AutopilotGoal returns the current strategist-visible autopilot goal.
+func (b *AgentBackend) AutopilotGoal() string {
+	if b.ag == nil {
+		return ""
+	}
+	return b.ag.GetAutopilotGoal()
+}
+
+// ClearAutopilotGoal removes the autopilot goal.
+func (b *AgentBackend) ClearAutopilotGoal() {
+	if b.ag != nil {
+		b.ag.ClearAutopilotGoal()
+	}
+}
+
+var _ AutopilotGoalController = (*AgentBackend)(nil)

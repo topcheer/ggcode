@@ -22,6 +22,9 @@ func (s *Shell) OpenGoal() {
 		return
 	}
 	report := strings.TrimSpace(s.opts.GoalProvider())
+	if goal := strings.TrimSpace(s.autopilotGoal()); goal != "" {
+		report = "## Active autopilot goal\n\n" + goal + "\n\n---\n\n" + report
+	}
 	if report == "" {
 		report = "No goal graph in this workspace yet.\n\nUse the `goal_graph` tool to create goals, milestones and tasks."
 	}
@@ -181,4 +184,60 @@ func (s *Shell) openInspectorEntry(pl *listPanelState, item widgets.SelectItem) 
 	}
 	pl.close()
 	s.ui(func() { open() })
+}
+
+// handleGoalSlash sets, clears or displays the strategist-visible autopilot
+// goal. With no argument it opens the goal graph dialog with the active
+// autopilot goal shown at the top.
+func (s *Shell) handleGoalSlash(arg string) {
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		if goal := strings.TrimSpace(s.autopilotGoal()); goal != "" {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "Active autopilot goal: " + goal}, true)
+		} else {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "No autopilot goal is set. Use /goal <objective> to declare one for the strategist."}, true)
+		}
+		s.OpenGoal()
+		return
+	}
+	if strings.EqualFold(arg, "clear") || strings.EqualFold(arg, "off") {
+		if ctrl := s.autopilotGoalController(); ctrl != nil {
+			ctrl.ClearAutopilotGoal()
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "Autopilot goal cleared."}, true)
+			s.SetStatus("Autopilot goal cleared")
+			s.toast("Autopilot goal cleared", s.theme.Muted)
+		} else {
+			s.appendEntry(&Entry{Kind: EntryError, Text: "Autopilot goal control is unavailable in this session."}, true)
+			s.SetStatus("Autopilot goal unavailable")
+		}
+		return
+	}
+	ctrl := s.autopilotGoalController()
+	if ctrl == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Autopilot goal control is unavailable in this session."}, true)
+		s.SetStatus("Autopilot goal unavailable")
+		return
+	}
+	if len([]rune(arg)) > 500 {
+		arg = string([]rune(arg)[:497]) + "..."
+	}
+	ctrl.SetAutopilotGoal(arg)
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Autopilot goal set: " + arg}, true)
+	s.SetStatus("Autopilot goal set")
+	s.toast("Autopilot goal set", s.theme.Success)
+}
+
+func (s *Shell) autopilotGoalController() AutopilotGoalController {
+	if s.backend == nil {
+		return nil
+	}
+	ctrl, _ := s.backend.(AutopilotGoalController)
+	return ctrl
+}
+
+func (s *Shell) autopilotGoal() string {
+	if ctrl := s.autopilotGoalController(); ctrl != nil {
+		return ctrl.AutopilotGoal()
+	}
+	return ""
 }

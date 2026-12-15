@@ -56,6 +56,7 @@ type fakeBackend struct {
 	checkpoints   []CheckpointInfo
 	checkpointOps []string
 	hooks         []HookInfo
+	goal          string
 
 	compactBefore int
 	compactAfter  int
@@ -97,6 +98,24 @@ func (f *fakeBackend) ContextDocs() ContextDocs {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.contextDocs
+}
+
+func (f *fakeBackend) SetAutopilotGoal(goal string) {
+	f.mu.Lock()
+	f.goal = goal
+	f.mu.Unlock()
+}
+
+func (f *fakeBackend) AutopilotGoal() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.goal
+}
+
+func (f *fakeBackend) ClearAutopilotGoal() {
+	f.mu.Lock()
+	f.goal = ""
+	f.mu.Unlock()
 }
 
 func (f *fakeBackend) HookInfos() []HookInfo {

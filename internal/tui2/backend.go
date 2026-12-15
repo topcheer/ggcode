@@ -238,6 +238,14 @@ type HookInfo struct {
 	InjectOutput bool
 }
 
+// AutopilotGoalController is implemented by backends that can set the
+// strategist-visible autopilot goal (/goal <text>).
+type AutopilotGoalController interface {
+	SetAutopilotGoal(goal string)
+	AutopilotGoal() string
+	ClearAutopilotGoal()
+}
+
 // HookCatalog is implemented by backends that can enumerate configured hooks.
 type HookCatalog interface {
 	HookInfos() []HookInfo

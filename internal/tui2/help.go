@@ -55,7 +55,7 @@ const helpText = `# Keyboard shortcuts
 - **/branches** — browse parent, sibling and child branches
 - **/branch-switch <id>** — switch to another branch
 - **/rewind [N]** — rewind N turns and revert recent checkpoints
-- **/goal** — show the workspace goal graph
+- **/goal [text|clear|off]** — set/clear the strategist autopilot goal; no argument shows the goal + workspace graph
 - **/evidence** — cite claims in the last answer backed by tool evidence
 - **/why [N]** — explain recent agent decisions
 - **/refusals [clear|forget N]** — show or manage the refusal ledger

@@ -54,7 +54,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/tag", "Add one or more tags to the current session"},
 	{"/untag", "Remove tags from the current session"},
 	{"/tags", "Show the current session tags"},
-	{"/goal", "Show the workspace goal graph"},
+	{"/goal", "Set the strategist autopilot goal, or show it with no argument"},
 	{"/evidence", "Cite claims in the last answer backed by tool evidence"},
 	{"/why", "Explain recent agent decisions"},
 	{"/refusals", "Show or manage the persisted refusal ledger"},
