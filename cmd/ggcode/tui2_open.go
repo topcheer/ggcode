@@ -390,6 +390,31 @@ func runOpenTUI(
 			}
 			return out
 		},
+		OnCronCreate: func(schedule, prompt string, recurring, queueIfBusy bool) error {
+			if cronScheduler == nil {
+				return fmt.Errorf("cron scheduler unavailable")
+			}
+			_, err := cronScheduler.Create(schedule, prompt, recurring, queueIfBusy)
+			return err
+		},
+		OnCronUpdate: func(id, schedule, prompt string, queueIfBusy bool) error {
+			if cronScheduler == nil {
+				return fmt.Errorf("cron scheduler unavailable")
+			}
+			_, err := cronScheduler.Update(id, &schedule, &prompt, &queueIfBusy)
+			return err
+		},
+		OnCronValidate: func(schedule string) (string, error) {
+			next, err := cron.NextTime(schedule, time.Now())
+			if err != nil {
+				return "", err
+			}
+			second, _ := cron.NextTime(schedule, next)
+			if interval := second.Sub(next); interval > 0 && interval < time.Minute {
+				return "", fmt.Errorf("interval too short: %v (minimum 1 minute)", interval)
+			}
+			return next.Local().Format("2006-01-02 15:04:05 MST"), nil
+		},
 		OnCronAction: func(action, id string) error {
 			if cronScheduler == nil {
 				return fmt.Errorf("cron scheduler unavailable")

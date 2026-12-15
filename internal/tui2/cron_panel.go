@@ -113,6 +113,18 @@ func (s *Shell) OpenCron() {
 			s.cronPanelAction(pl, action, item.ID)
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
+			if ev.Key == core.KeyRune && ev.Mods == 0 && s.app.Focused() != pl.filter.Node {
+				switch ev.Rune {
+				case 'n', 'N':
+					s.OpenCronForm("")
+					return true
+				case 'e', 'E':
+					if item, ok := pl.selected(); ok {
+						s.OpenCronForm(item.ID)
+					}
+					return true
+				}
+			}
 			if ev.Key != core.KeyRune || ev.Mods&core.ModCtrl == 0 {
 				return false
 			}
@@ -129,6 +141,18 @@ func (s *Shell) OpenCron() {
 		},
 		OnClose: func() { s.cronPanel = nil },
 		Actions: []listPanelAction{
+			{
+				Label:   func(*listPanelState) string { return "New job" },
+				OnClick: func(*listPanelState) { s.OpenCronForm("") },
+			},
+			{
+				Label: func(*listPanelState) string { return "Edit" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.OpenCronForm(item.ID)
+					}
+				},
+			},
 			{
 				Label: func(pl *listPanelState) string {
 					if item, ok := pl.selected(); ok {

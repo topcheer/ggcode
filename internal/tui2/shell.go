@@ -75,6 +75,9 @@ type Options struct {
 	OnTaskStatus      func(id, status string) error
 	CronProvider      func() []CronInfo
 	OnCronAction      func(action, id string) error
+	OnCronCreate      func(schedule, prompt string, recurring, queueIfBusy bool) error
+	OnCronUpdate      func(id, schedule, prompt string, queueIfBusy bool) error
+	OnCronValidate    func(schedule string) (string, error)
 	PluginProvider    func() []PluginInfo
 	Theme             *Theme
 }
@@ -192,6 +195,7 @@ type Shell struct {
 	debugText        *widgets.Text
 	tasksPanel       *listPanelState
 	cronPanel        *listPanelState
+	cronForm         *cronFormState
 	pluginsPanel     *listPanelState
 	hooksPanel       *listPanelState
 
