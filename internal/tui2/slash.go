@@ -74,6 +74,18 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenSkills()
 	case "/init":
 		s.handleInitSlash()
+	case "/export-trace":
+		s.handleExportTraceSlash(arg)
+	case "/bug":
+		s.handleBugSlash()
+	case "/commit":
+		s.handleCommitSlash(arg)
+	case "/chat":
+		s.OpenLanChat()
+	case "/guidance":
+		s.handleGuidanceSlash(arg)
+	case "/forecast":
+		s.handleForecastSlash(arg)
 	case "/tools":
 		s.OpenTools()
 	case "/files":
@@ -393,4 +405,77 @@ func (s *Shell) handleInitSlash() {
 	s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
 	s.SetStatus("Project memory initialized")
 	s.toast("Project memory initialized", s.theme.Success)
+}
+
+func (s *Shell) handleExportTraceSlash(arg string) {
+	if s.opts.OnExportTrace == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Trace export is not available in this session."}, true)
+		return
+	}
+	otel := false
+	fields := strings.Fields(arg)
+	if len(fields) > 0 && (fields[0] == "--otel" || fields[0] == "--otlp") {
+		otel = true
+		fields = fields[1:]
+	}
+	id := strings.TrimSpace(strings.Join(fields, " "))
+	result, err := s.opts.OnExportTrace(id, otel)
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Trace export failed: " + err.Error()}, true)
+		s.SetStatus("Trace export failed")
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+	s.SetStatus("Trace exported")
+}
+
+func (s *Shell) handleBugSlash() {
+	if s.opts.OnBugReport == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Bug report is not available in this session."}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: s.opts.OnBugReport()}, true)
+	s.SetStatus("Bug report")
+}
+
+func (s *Shell) handleCommitSlash(arg string) {
+	if s.opts.OnCommitPrompt == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Commit workflow is not available in this session."}, true)
+		return
+	}
+	amend := false
+	custom := strings.Builder{}
+	for _, field := range strings.Fields(arg) {
+		if field == "--amend" {
+			amend = true
+			continue
+		}
+		custom.WriteString(field)
+		custom.WriteByte(' ')
+	}
+	prompt, err := s.opts.OnCommitPrompt(amend, strings.TrimSpace(custom.String()))
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Commit preparation failed: " + err.Error()}, true)
+		s.SetStatus("Commit preparation failed")
+		return
+	}
+	s.Submit(prompt)
+}
+
+func (s *Shell) handleGuidanceSlash(arg string) {
+	if s.opts.OnGuidance == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Guidance stats are not available in this session."}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: s.opts.OnGuidance(arg)}, true)
+	s.SetStatus("Guidance stats")
+}
+
+func (s *Shell) handleForecastSlash(arg string) {
+	if s.opts.OnForecast == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Forecast is not available in this session."}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: s.opts.OnForecast(arg)}, true)
+	s.SetStatus("Forecast")
 }

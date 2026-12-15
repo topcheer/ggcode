@@ -30,18 +30,18 @@ commands. Platform aliases are counted separately because a user typing
 | Command | Status / replacement |
 |---|---|
 | `/allow` | done |
-| `/bug` | missing |
-| `/chat` | missing |
-| `/commit` | missing |
+| `/bug` | done |
+| `/chat` | done |
+| `/commit` | done |
 | `/continue-task` | missing |
 | `/ding` | superseded-by `/im` (DingTalk platform wizard) |
 | `/dingtalk` | superseded-by `/im` (DingTalk platform wizard) |
 | `/discord` | superseded-by `/im` (Discord platform wizard) |
 | `/et` | missing |
-| `/export-trace` | missing |
+| `/export-trace` | done |
 | `/feishu` | superseded-by `/im` (Feishu platform wizard) |
-| `/forecast` | missing |
-| `/guidance` | missing |
+| `/forecast` | done |
+| `/guidance` | done |
 | `/image` | missing |
 | `/impersonate` | missing |
 | `/init` | done |
@@ -125,11 +125,26 @@ panels; those are called out separately below.
 | `model_panel.go`, `provider_panel.go` | superseded-by combined model picker | `/model`, `/models`, `/provider` open one vendor/endpoint/model workbench. |
 | `impersonate_panel.go` | missing | No `/impersonate` panel or command. |
 | `knight_panel.go` | missing | `/knight` is a diagnostic text command, not the legacy dedicated panel. |
-| `lanchat_panel.go` | missing | `/lanchat` is a diagnostic text command; no peer/message workbench. |
+| `lanchat_panel.go` | done | `/chat` opens a LAN chat section workbench backed by the live hub report. |
 | `stream_panel.go`, `stream_view_state.go` | missing | No `/stream` live-stream workbench. |
 | `update_review.go` | missing | `/update` can prepare/restart, but there is no review/confirmation workbench. |
 | `onboard_view.go` | missing | No first-run onboarding flow in tui2. |
 | `view.go`, `view_chat.go`, `view_panels.go`, `view_sidebar*.go`, `view_status.go`, `viewport.go`, `panel_helpers.go` | superseded-by opentui shell | Rendering, sidebar, status and viewport are reimplemented by the opentui shell; these are not user-facing panel gaps. |
+
+## E2E stall triage (2026-12-15)
+
+The persisted E2E session is
+`20261215-192320-7bee237d7c65d986.jsonl` (9 blocks). Its batch write
+timestamps are 19:23:21 and 19:24:57, and it contains no persisted
+`tool_result`; the only assistant block is `</think>GOAL: Run`. The
+"stream stall: no data for 30s" message comes from
+`internal/agent/stream_health.go`, which wraps the provider stream and
+fires only when no `provider.StreamEvent` arrives for 30 seconds. That is
+upstream of tui2, so the stall is classified as provider/network latency,
+not a UI render/throttle defect. The tui2 `TOOL · ... · running` row was
+already rendered before the stall, which is consistent with this
+classification. No tui2 rendering fix is indicated; the clean-exit E2E
+item remains open because the tmux harness contaminated the composer.
 
 ## Open acceptance items
 

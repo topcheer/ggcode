@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"github.com/topcheer/ggcode/internal/knight"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/memory"
+	"github.com/topcheer/ggcode/internal/metrics"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/plugin"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -237,6 +240,110 @@ func runOpenTUI(
 		},
 		OnDiagnostic: func(kind, arg string) (string, error) {
 			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.knight, deps.lanchat, cfg)
+		},
+		OnExportTrace: func(id string, otel bool) (string, error) {
+			ses := backend.Session()
+			if strings.TrimSpace(id) != "" {
+				loaded, err := store.Load(strings.TrimSpace(id))
+				if err != nil {
+					return "", err
+				}
+				ses = loaded
+			}
+			if ses == nil {
+				return "", fmt.Errorf("no session available")
+			}
+			events := ses.MetricsSnapshot()
+			if len(events) == 0 {
+				return "", fmt.Errorf("no metrics recorded for session %s", ses.ID)
+			}
+			var data []byte
+			var err error
+			filename := fmt.Sprintf("trace-%s.json", ses.ID)
+			if otel {
+				data, err = metrics.ExportTraceOTLP(ses.ID, ses.Vendor, ses.Endpoint, ses.Model, ses.CreatedAt, events)
+				filename = fmt.Sprintf("trace-%s.otel.json", ses.ID)
+			} else {
+				data, err = metrics.ExportTrace(ses.ID, ses.Vendor, ses.Endpoint, ses.Model, ses.CreatedAt, events)
+			}
+			if err != nil {
+				return "", err
+			}
+			path := filepath.Join(workingDir, filename)
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				return "", err
+			}
+			summary := metrics.Summarize(events)
+			return fmt.Sprintf("Exported trace to %s\nTurns: %d · LLM calls: %d · Tool calls: %d\nTokens in/out: %d/%d",
+				path, summary.TurnCount, summary.LLMCallCount, summary.ToolCallCount, summary.TotalInputTokens, summary.TotalOutputTokens), nil
+		},
+		OnBugReport: func() string {
+			info := backend.Info()
+			ses := backend.Session()
+			msgs := 0
+			if ses != nil {
+				msgs = len(ses.Messages)
+			}
+			report := fmt.Sprintf("ggcode bug report\nVersion: %s\nOS: %s/%s\nGo: %s\nProvider: %s\nModel: %s\nSession: %s (%d messages)\n",
+				version.Display(), runtime.GOOS, runtime.GOARCH, runtime.Version(), info.Vendor, info.Model, info.SessionID, msgs)
+			report += "\nOpen an issue at https://github.com/topcheer/ggcode/issues with this report and reproduction steps."
+			return report
+		},
+		OnCommitPrompt: func(amend bool, custom string) (string, error) {
+			rev := exec.Command("git", "rev-parse", "--is-inside-work-tree")
+			rev.Dir = workingDir
+			if out, err := rev.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "true" {
+				return "", fmt.Errorf("not a git repository")
+			}
+			staged := exec.Command("git", "diff", "--cached", "--stat")
+			staged.Dir = workingDir
+			stagedStat, _ := staged.CombinedOutput()
+			status := exec.Command("git", "status", "--porcelain")
+			status.Dir = workingDir
+			statusOut, _ := status.CombinedOutput()
+			if strings.TrimSpace(string(stagedStat)) == "" && strings.TrimSpace(string(statusOut)) == "" {
+				return "", fmt.Errorf("nothing to commit: working tree clean")
+			}
+			fullDiff := exec.Command("git", "diff", "--cached")
+			fullDiff.Dir = workingDir
+			fullDiffOut, _ := fullDiff.CombinedOutput()
+			var b strings.Builder
+			b.WriteString("Create a git commit for the current changes. Follow these steps:\n\n")
+			b.WriteString("1. Review the staged and unstaged changes below\n")
+			b.WriteString("2. Use git_add for unstaged files that belong in this commit\n")
+			b.WriteString("3. Generate a conventional commit message (type(scope): description)\n")
+			b.WriteString("4. Use git_commit with the generated message\n")
+			if amend {
+				b.WriteString("5. This is an --amend: update the previous commit\n")
+			}
+			if custom != "" {
+				b.WriteString("\nUser-specified commit message:\n" + custom + "\n")
+			}
+			b.WriteString("\nStatus:\n```\n" + strings.TrimSpace(string(statusOut)) + "\n```\n")
+			if s := strings.TrimSpace(string(stagedStat)); s != "" {
+				b.WriteString("\nStaged --stat:\n```\n" + s + "\n```\n")
+			}
+			if d := strings.TrimSpace(string(fullDiffOut)); d != "" {
+				lines := strings.Split(d, "\n")
+				if len(lines) > 500 {
+					d = strings.Join(lines[:500], "\n") + fmt.Sprintf("\n(diff truncated: showing first 500 of %d lines)", len(lines))
+				}
+				b.WriteString("\nStaged diff:\n```diff\n" + d + "\n```\n")
+			}
+			return b.String(), nil
+		},
+		OnLanChatReport: func() string {
+			return openTUILanChatReport(deps.lanchat, "")
+		},
+		OnGuidance: func(arg string) string {
+			stats := ag.RuntimeStats()
+			return fmt.Sprintf("Guidance stats\nIterations: %d\nTokens in/out: %d/%d\nContext: %.1f%%\nStrategist calls: %d\nNo-progress streak: %d\nGoal: %s",
+				stats.Iterations, stats.TokensIn, stats.TokensOut, stats.ContextPct, stats.StrategistCalls, stats.NoProgressStreak, stats.Goal)
+		},
+		OnForecast: func(arg string) string {
+			info := backend.Info()
+			return fmt.Sprintf("Usage forecast\nProvider: %s\nModel: %s\nMode: %s\nSession: %s\nNo quota forecast is available for this endpoint yet.",
+				info.Vendor, info.Model, info.Mode, info.SessionID)
 		},
 		OnInitProject: func() (string, error) {
 			targetPath, _, err := memory.ResolveProjectMemoryInitTarget(workingDir)

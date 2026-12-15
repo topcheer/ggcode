@@ -71,6 +71,12 @@ type Options struct {
 	GoalProvider      func() string
 	OnDiagnostic      func(kind, arg string) (string, error)
 	OnInitProject     func() (string, error)
+	OnExportTrace     func(id string, otel bool) (string, error)
+	OnBugReport       func() string
+	OnCommitPrompt    func(amend bool, custom string) (string, error)
+	OnLanChatReport   func() string
+	OnGuidance        func(arg string) string
+	OnForecast        func(arg string) string
 	OnThemeSelect     func(name string) error
 	ThemeName         string
 	OnModelSwitch     func(vendor, endpoint, model string) error
@@ -188,6 +194,7 @@ type Shell struct {
 	imPanel          *listPanelState
 	imInfos          []IMAdapterInfo
 	skillsPanel      *listPanelState
+	lanChatPanel     *listPanelState
 	skillsList       []SkillInfo
 	toolsPanel       *listPanelState
 	toolsList        []ToolInfo

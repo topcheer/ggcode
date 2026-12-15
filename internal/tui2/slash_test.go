@@ -2,11 +2,14 @@ package tui2
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -225,4 +228,77 @@ func TestInitSlashCallsProjectMemoryInitializer(t *testing.T) {
 	waitForUI(t, app, "init callback", func() bool {
 		return called && strings.Contains(strings.Join(entriesText(sh), "\n"), "Created project memory: /tmp/AGENTS.md")
 	})
+}
+
+func TestBatchTwoSlashCommandsUseRuntimeHooks(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	traceExported := false
+	sh := New(Options{
+		App: app, SessionName: "batch2", Backend: &fakeBackend{},
+		OnExportTrace: func(id string, otel bool) (string, error) {
+			traceExported = true
+			return "Exported trace to trace-test.json", nil
+		},
+		OnBugReport:     func() string { return "ggcode bug report\nVersion: test" },
+		OnLanChatReport: func() string { return "LAN chat status\n\nPeers\nnone" },
+		OnGuidance:      func(arg string) string { return "Guidance stats\nIterations: 2" },
+		OnForecast:      func(arg string) string { return "Usage forecast\nProvider: test" },
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/export-trace --otel")
+	waitForUI(t, app, "trace exported", func() bool {
+		return traceExported && strings.Contains(strings.Join(entriesText(sh), "\n"), "Exported trace")
+	})
+	typeAndEnter(sim, "/bug")
+	waitForUI(t, app, "bug report", func() bool {
+		return strings.Contains(strings.Join(entriesText(sh), "\n"), "ggcode bug report")
+	})
+	typeAndEnter(sim, "/chat")
+	waitForUI(t, app, "lanchat panel", func() bool { return sh.lanChatPanel != nil })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "lanchat closed", func() bool { return sh.lanChatPanel == nil })
+	typeAndEnter(sim, "/guidance")
+	waitForUI(t, app, "guidance", func() bool {
+		return strings.Contains(strings.Join(entriesText(sh), "\n"), "Guidance stats")
+	})
+	typeAndEnter(sim, "/forecast")
+	waitForUI(t, app, "forecast", func() bool {
+		return strings.Contains(strings.Join(entriesText(sh), "\n"), "Usage forecast")
+	})
+}
+
+func TestCommitSlashBuildsPromptAndSubmitsIt(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{}
+	promptCh := make(chan string, 1)
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		promptCh <- prompt
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sh := New(Options{
+		App: app, SessionName: "commit", Backend: backend,
+		OnCommitPrompt: func(amend bool, custom string) (string, error) {
+			if !amend || custom != "fix: test" {
+				return "", fmt.Errorf("bad args")
+			}
+			return "commit prompt with staged diff", nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	_ = sh
+	typeAndEnter(sim, "/commit --amend fix: test")
+	select {
+	case got := <-promptCh:
+		if got != "commit prompt with staged diff" {
+			t.Fatalf("prompt = %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("commit prompt was not submitted")
+	}
 }
