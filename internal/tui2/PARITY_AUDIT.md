@@ -29,7 +29,7 @@ commands. Platform aliases are counted separately because a user typing
 
 | Command | Status / replacement |
 |---|---|
-| `/allow` | missing |
+| `/allow` | done |
 | `/bug` | missing |
 | `/chat` | missing |
 | `/commit` | missing |
@@ -44,7 +44,7 @@ commands. Platform aliases are counted separately because a user typing
 | `/guidance` | missing |
 | `/image` | missing |
 | `/impersonate` | missing |
-| `/init` | missing |
+| `/init` | done |
 | `/irc` | superseded-by `/im` (IRC platform wizard) |
 | `/lang` | missing |
 | `/lark` | superseded-by `/im` (Feishu platform wizard) |
@@ -58,8 +58,8 @@ commands. Platform aliases are counted separately because a user typing
 | `/pin-session` | superseded-by `/pin` |
 | `/qq` | superseded-by `/im` (QQ platform wizard) |
 | `/reflect` | missing |
-| `/regen` | missing |
-| `/regenerate` | missing |
+| `/regen` | done (alias of `/retry`) |
+| `/regenerate` | done (alias of `/retry`) |
 | `/review` | missing |
 | `/signal` | superseded-by `/im` (Signal platform wizard) |
 | `/skill` | missing |

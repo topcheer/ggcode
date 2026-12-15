@@ -44,6 +44,10 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.copyLastResponse()
 	case "/retry":
 		s.retryLastPrompt()
+	case "/regen", "/regenerate":
+		s.retryLastPrompt()
+	case "/allow":
+		s.handleAllowSlash(arg)
 	case "/edit":
 		s.editLastPrompt()
 	case "/export":
@@ -68,6 +72,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenIM()
 	case "/skills":
 		s.OpenSkills()
+	case "/init":
+		s.handleInitSlash()
 	case "/tools":
 		s.OpenTools()
 	case "/files":
@@ -349,4 +355,42 @@ func (s *Shell) compactContext() {
 			s.toast("Context compacted", s.theme.Success)
 		})
 	}()
+}
+
+func (s *Shell) handleAllowSlash(arg string) {
+	toolName := strings.TrimSpace(arg)
+	if toolName == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /allow <tool>\nExample: /allow bash"}, true)
+		s.SetStatus("Allow tool: missing tool name")
+		return
+	}
+	allower, ok := s.backend.(ToolAllower)
+	if !ok {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Tool allow overrides are not available in this session."}, true)
+		s.SetStatus("Allow tool unavailable")
+		return
+	}
+	allower.AllowToolAlways(toolName)
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Always allowing tool: " + toolName}, true)
+	s.SetStatus("Always allowing tool: " + toolName)
+	s.toast("Always allowing "+toolName, s.theme.Success)
+}
+
+func (s *Shell) handleInitSlash() {
+	if s.opts.OnInitProject == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Project initialization is not available in this session."}, true)
+		s.SetStatus("Init unavailable")
+		return
+	}
+	s.SetStatus("Initializing project memory")
+	result, err := s.opts.OnInitProject()
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Init failed: " + err.Error()}, true)
+		s.SetStatus("Init failed")
+		s.toast("Init failed", s.theme.Danger)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+	s.SetStatus("Project memory initialized")
+	s.toast("Project memory initialized", s.theme.Success)
 }

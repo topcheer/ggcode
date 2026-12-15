@@ -70,6 +70,7 @@ type Options struct {
 	UsageProvider     func() []UsageInfo
 	GoalProvider      func() string
 	OnDiagnostic      func(kind, arg string) (string, error)
+	OnInitProject     func() (string, error)
 	OnThemeSelect     func(name string) error
 	ThemeName         string
 	OnModelSwitch     func(vendor, endpoint, model string) error

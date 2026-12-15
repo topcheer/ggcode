@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/knight"
 	"github.com/topcheer/ggcode/internal/lanchat"
+	"github.com/topcheer/ggcode/internal/memory"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/plugin"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -235,6 +237,27 @@ func runOpenTUI(
 		},
 		OnDiagnostic: func(kind, arg string) (string, error) {
 			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.knight, deps.lanchat, cfg)
+		},
+		OnInitProject: func() (string, error) {
+			targetPath, _, err := memory.ResolveProjectMemoryInitTarget(workingDir)
+			if err != nil {
+				return "", err
+			}
+			existed := false
+			if _, statErr := os.Stat(targetPath); statErr == nil {
+				existed = true
+			}
+			content, err := memory.GenerateProjectMemory(filepath.Dir(targetPath))
+			if err != nil {
+				return "", err
+			}
+			if err := os.WriteFile(targetPath, []byte(content), 0o644); err != nil {
+				return "", err
+			}
+			if existed {
+				return "Updated project memory: " + targetPath, nil
+			}
+			return "Created project memory: " + targetPath, nil
 		},
 		OnWebUIURL: func() string { return webuiURL },
 		OnShareStart: func() (tui2.ShareInvite, error) {

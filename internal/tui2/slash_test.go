@@ -182,3 +182,47 @@ func TestSlashCommandWhileRunningIsNotQueuedAsPrompt(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "running turn cancelled", func() bool { return !sh.running })
 }
+
+type allowBackend struct {
+	*fakeBackend
+	allowed []string
+}
+
+func (b *allowBackend) AllowToolAlways(name string) {
+	b.allowed = append(b.allowed, name)
+}
+
+func TestAllowSlashAddsAlwaysAllowOverride(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &allowBackend{fakeBackend: &fakeBackend{}}
+	sh := New(Options{App: app, SessionName: "allow", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/allow bash")
+	waitForUI(t, app, "allow override recorded", func() bool {
+		return len(backend.allowed) == 1 && backend.allowed[0] == "bash" &&
+			strings.Contains(strings.Join(entriesText(sh), "\n"), "Always allowing tool: bash")
+	})
+}
+
+func TestInitSlashCallsProjectMemoryInitializer(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	called := false
+	sh := New(Options{
+		App: app, SessionName: "init", Backend: &fakeBackend{},
+		OnInitProject: func() (string, error) {
+			called = true
+			return "Created project memory: /tmp/AGENTS.md", nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/init")
+	waitForUI(t, app, "init callback", func() bool {
+		return called && strings.Contains(strings.Join(entriesText(sh), "\n"), "Created project memory: /tmp/AGENTS.md")
+	})
+}

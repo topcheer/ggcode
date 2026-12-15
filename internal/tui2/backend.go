@@ -232,6 +232,12 @@ type ContextDocs struct {
 	KeyedInstructions  []KeyedInstructionInfo
 }
 
+// ToolAllower is implemented by backends that can persist a per-tool
+// always-allow override on the live permission policy.
+type ToolAllower interface {
+	AllowToolAlways(toolName string)
+}
+
 // SkillCatalog is implemented by backends that can enumerate skills.
 type SkillCatalog interface {
 	Skills() []SkillInfo
