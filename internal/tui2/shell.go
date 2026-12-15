@@ -54,6 +54,7 @@ type Options struct {
 	OnSessionDelete func(id string) error
 	OnSessionPin    func(id string, pinned bool) error
 	SessionSearch   func(query string, limit int) []SessionSearchHit
+	OnSessionTags   func(id string, add, remove []string) ([]string, error)
 	ConfigProvider  func() []SettingInfo
 	StatsProvider   func() string
 	UsageProvider   func() []UsageInfo
@@ -1388,7 +1389,11 @@ func (s *Shell) buildSidebarRow(index int) *core.Node {
 			titleStyle.Bold = true
 		}
 		ctx.Text(tx, n.Bounds.Y, title, titleStyle, "")
-		detail := textutil.Truncate(sess.Detail, tw, "\u2026")
+		detail := sess.Detail
+		if len(sess.Tags) > 0 {
+			detail = "#" + strings.Join(sess.Tags, " #") + " \u00b7 " + detail
+		}
+		detail = textutil.Truncate(detail, tw, "\u2026")
 		if detail == "" {
 			detail = "opentui"
 		}

@@ -184,6 +184,48 @@ func runOpenTUI(
 			}
 			return hits
 		},
+		OnSessionTags: func(id string, add, remove []string) ([]string, error) {
+			if store == nil {
+				return nil, fmt.Errorf("session store unavailable")
+			}
+			target, err := store.Load(id)
+			if err != nil {
+				return nil, err
+			}
+			if target == nil {
+				return nil, fmt.Errorf("session not found")
+			}
+			tags := append([]string(nil), target.Tags...)
+			if len(add) > 0 {
+				tags = append(tags, add...)
+			}
+			if len(remove) > 0 {
+				rm := make(map[string]bool, len(remove))
+				for _, r := range remove {
+					rm[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(r), "#"))] = true
+				}
+				kept := tags[:0]
+				for _, t := range tags {
+					if !rm[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(t), "#"))] {
+						kept = append(kept, t)
+					}
+				}
+				tags = kept
+			}
+			setter, ok := store.(interface {
+				SetTags(ses *session.Session, tags []string) error
+			})
+			if !ok {
+				return nil, fmt.Errorf("session store does not support tags")
+			}
+			if err := setter.SetTags(target, tags); err != nil {
+				return nil, err
+			}
+			if cur := backend.Session(); cur != nil && cur.ID == id {
+				cur.Tags = append([]string(nil), target.Tags...)
+			}
+			return append([]string(nil), target.Tags...), nil
+		},
 		OnSessionPin: func(id string, pinned bool) error {
 			if store == nil {
 				return fmt.Errorf("session store unavailable")
@@ -710,12 +752,13 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 				out[0].Detail = detail
 				out[0].Preview = s.Preview
 				out[0].Pinned = s.Pinned
+				out[0].Tags = append([]string(nil), s.Tags...)
 			} else {
 				title := s.Title
 				if strings.TrimSpace(title) == "" {
 					title = "New session"
 				}
-				out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: detail, Preview: s.Preview, Pinned: s.Pinned}}, out...)
+				out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: detail, Preview: s.Preview, Pinned: s.Pinned, Tags: append([]string(nil), s.Tags...)}}, out...)
 				if len(out) > maxSidebarSessions {
 					out = out[:maxSidebarSessions]
 				}
@@ -740,6 +783,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 			Detail:  detail + " \u00b7 " + shortSessionLabel(s.UpdatedAt),
 			Preview: s.Preview,
 			Pinned:  s.Pinned,
+			Tags:    append([]string(nil), s.Tags...),
 		})
 	}
 	if !seenActive && activeID != "" {

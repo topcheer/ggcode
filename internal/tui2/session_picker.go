@@ -22,7 +22,7 @@ func (s *Shell) OpenSessions() {
 			q = strings.ToLower(strings.TrimSpace(q))
 			items := make([]widgets.SelectItem, 0, len(s.sessions))
 			for _, sess := range s.sessions {
-				hay := strings.ToLower(sess.ID + " " + sess.Title + " " + sess.Detail + " " + sess.Preview)
+				hay := strings.ToLower(sess.ID + " " + sess.Title + " " + sess.Detail + " " + sess.Preview + " " + strings.Join(sess.Tags, " "))
 				if q != "" && !strings.Contains(hay, q) {
 					continue
 				}
@@ -36,7 +36,11 @@ func (s *Shell) OpenSessions() {
 				if sess.ID == s.activeSess {
 					label += "  (current)"
 				}
-				items = append(items, widgets.SelectItem{ID: sess.ID, Label: label, Description: sess.Detail})
+				desc := sess.Detail
+				if len(sess.Tags) > 0 {
+					desc = "#" + strings.Join(sess.Tags, " #") + " \u00b7 " + desc
+				}
+				items = append(items, widgets.SelectItem{ID: sess.ID, Label: label, Description: desc})
 			}
 			return items
 		},
@@ -52,6 +56,9 @@ func (s *Shell) OpenSessions() {
 				lines := []string{"title: " + sess.Title}
 				if strings.TrimSpace(sess.Preview) != "" {
 					lines = append(lines, "preview: "+compactOneLine(sess.Preview, 120))
+				}
+				if len(sess.Tags) > 0 {
+					lines = append(lines, "tags: "+strings.Join(sess.Tags, ", "))
 				}
 				if sess.Detail != "" {
 					lines = append(lines, "detail: "+sess.Detail)

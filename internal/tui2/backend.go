@@ -25,6 +25,7 @@ type SessionSummary struct {
 	Detail  string
 	Preview string
 	Pinned  bool
+	Tags    []string
 }
 
 // UsageInfo is one vendor quota/balance entry shown by /usage.

@@ -50,6 +50,7 @@ const helpText = `# Keyboard shortcuts
 - **/info** — session model, mode, context usage and transcript stats
 - **/stats** — session latency, token, tool and per-turn metrics
 - **/config** — browse safe configuration settings
+- **/tag <tag>...** / **/untag <tag>...** / **/tags** — manage session tags
 - **/goal** — show the workspace goal graph
 - **/inspector** — panel hub listing every available view
 - **/usage** — fetch vendor quota / balance usage for the current endpoint

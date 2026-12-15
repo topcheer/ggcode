@@ -78,6 +78,12 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenSessionSearch(arg)
 	case "/config":
 		s.OpenConfig()
+	case "/tag":
+		s.applySessionTags(strings.Fields(arg), nil)
+	case "/untag":
+		s.applySessionTags(nil, strings.Fields(arg))
+	case "/tags":
+		s.showSessionTags()
 	case "/goal":
 		s.OpenGoal()
 	case "/inspector", "/panels":
