@@ -32,7 +32,9 @@ func TestUsagePanelAsyncRefreshAndDetails(t *testing.T) {
 	waitText(t, app, sim, "Vendor usage")
 	waitText(t, app, sim, "deepseek")
 	waitText(t, app, sim, "balance: 42.50")
-	waitText(t, app, sim, "5h: 35.0% used · resets 12-15 18:00")
+	waitText(t, app, sim, "5h")
+	waitText(t, app, sim, "35%")
+	waitText(t, app, sim, "resets 12-15 18:00")
 	waitForUI(t, app, "first usage fetch", func() bool {
 		mu.Lock()
 		defer mu.Unlock()

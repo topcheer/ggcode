@@ -338,6 +338,9 @@ func (s *Shell) OpenFiles() {
 		Items: func(q string) []widgets.SelectItem {
 			return s.fileListItems(q)
 		},
+		DetailBuilder: func(pl *listPanelState, idx int) *core.Node {
+			return s.fileDetailNode(pl)
+		},
 		Detail: func(pl *listPanelState, idx int) string {
 			item, ok := pl.selected()
 			if !ok {

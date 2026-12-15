@@ -3,6 +3,7 @@ package tui2
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
@@ -31,11 +32,18 @@ type listPanelConfig struct {
 	// Markdown (headings, lists, code blocks) instead.
 	Detail         func(p *listPanelState, index int) string
 	DetailMarkdown func(p *listPanelState, index int) string
-	Hint           func(count int) string
-	OnSelect       func(p *listPanelState, item widgets.SelectItem, index int)
-	OnKey          func(p *listPanelState, ev *core.KeyEvent) bool
-	OnClose        func()
-	Actions        []listPanelAction
+	// DetailBuilder renders a custom widget subtree in the detail pane
+	// (meters, code blocks, previews) instead of text/Markdown.
+	DetailBuilder func(p *listPanelState, index int) *core.Node
+	// Poll is called every PollInterval while the panel is open; returning
+	// true refreshes the list/detail in place (live dashboards).
+	Poll         func(p *listPanelState) bool
+	PollInterval time.Duration
+	Hint         func(count int) string
+	OnSelect     func(p *listPanelState, item widgets.SelectItem, index int)
+	OnKey        func(p *listPanelState, ev *core.KeyEvent) bool
+	OnClose      func()
+	Actions      []listPanelAction
 }
 
 // listPanelState holds the widgets of one open searchable list panel.
@@ -47,7 +55,9 @@ type listPanelState struct {
 	sel          *widgets.Select
 	detail       *widgets.Text
 	detailMD     *widgets.Markdown
+	detailHost   *core.Node
 	detailScroll *widgets.ScrollBox
+	pollStop     func()
 	leftTitle    *widgets.Text
 	rightTitle   *widgets.Text
 	hint         *widgets.Text
@@ -78,7 +88,12 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		p.sel = nil
 		p.detail = nil
 		p.detailMD = nil
+		p.detailHost = nil
 		p.detailScroll = nil
+		if p.pollStop != nil {
+			p.pollStop()
+			p.pollStop = nil
+		}
 		p.leftTitle = nil
 		p.rightTitle = nil
 		p.hint = nil
@@ -180,7 +195,14 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 	detailScroll.Node.Style.FlexShrink = 1
 	detailScroll.Node.Style.MinHeight = core.Px(4)
 	detailScroll.Content.Style.Padding = core.Symmetric(1, 1)
-	if cfg.DetailMarkdown != nil {
+	if cfg.DetailBuilder != nil {
+		host := core.NewNode(cfg.ID + ".detail.host")
+		host.Style.Direction = core.Column
+		host.Style.Width = core.Percent(100)
+		host.Style.FlexShrink = 0
+		detailScroll.Append(host)
+		p.detailHost = host
+	} else if cfg.DetailMarkdown != nil {
 		md := widgets.NewMarkdown(cfg.ID+".detail.md", s.markdownOpts(""))
 		md.Node.Style.Width = core.Percent(100)
 		detailScroll.Append(md.Node)
@@ -279,6 +301,17 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		return false
 	}
 	p.applyFilter("", false)
+	if cfg.Poll != nil {
+		interval := cfg.PollInterval
+		if interval <= 0 {
+			interval = 2 * time.Second
+		}
+		p.pollStop = s.app.AddTicker(interval, func(time.Time) {
+			if p.cfg.Poll != nil && p.cfg.Poll(p) {
+				p.refresh(true)
+			}
+		})
+	}
 	r := route.Route{Kind: route.Dialog, ID: cfg.ID}
 	s.nav.Bind(r, opentui.ViewBinding{
 		Node: dlg.Root, Focus: filter.Node, Modal: true,
@@ -354,6 +387,16 @@ func (p *listPanelState) updateDetail() {
 		} else {
 			p.rightTitle.SetText("Details")
 		}
+	}
+	if p.detailHost != nil && p.cfg.DetailBuilder != nil {
+		p.detailHost.ClearChildren()
+		if node := p.cfg.DetailBuilder(p, p.sel.SelectedIndex()); node != nil {
+			p.detailHost.AddChild(node)
+		}
+		if p.detailScroll != nil {
+			p.detailScroll.ScrollToTop()
+		}
+		return
 	}
 	if p.detailMD != nil {
 		text := ""

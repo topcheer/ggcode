@@ -2,7 +2,9 @@ package tui2
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
+	"time"
 
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/widgets"
@@ -165,7 +167,19 @@ func (s *Shell) OpenMCP() {
 			}
 			return false
 		},
-		OnClose: func() { s.mcpPanel = nil },
+		Poll: func(pl *listPanelState) bool {
+			if s.opts.MCPProvider == nil {
+				return false
+			}
+			next := s.opts.MCPProvider()
+			if reflect.DeepEqual(next, s.mcpInfos) {
+				return false
+			}
+			s.mcpInfos = next
+			return true
+		},
+		PollInterval: 4 * time.Second,
+		OnClose:      func() { s.mcpPanel = nil },
 		Actions: []listPanelAction{
 			{
 				Label: func(*listPanelState) string { return "Reconnect" },

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
 )
 
@@ -112,6 +113,9 @@ func (s *Shell) OpenUsage() {
 			}
 			return strings.Join(lines, "\n")
 		},
+		DetailBuilder: func(pl *listPanelState, idx int) *core.Node {
+			return s.usageDetailNode(pl)
+		},
 		DetailMarkdown: func(pl *listPanelState, idx int) string {
 			item, ok := pl.selected()
 			if !ok || !strings.HasPrefix(item.ID, "usage:") {
@@ -165,4 +169,74 @@ func formatUsageWindows(windows []UsageWindowInfo, max int) string {
 		parts = append(parts, fmt.Sprintf("%s %.0f%%", w.Label, w.UsedPercent))
 	}
 	return compactOneLine(strings.Join(parts, " \u00b7 "), max)
+}
+
+// usageDetailNode renders quota windows with Meter bars instead of plain text.
+func (s *Shell) usageDetailNode(pl *listPanelState) *core.Node {
+	root := core.NewNode("usage.detail")
+	root.Style.Direction = core.Column
+	root.Style.Width = core.Percent(100)
+	root.Style.Gap = 1
+	item, ok := pl.selected()
+	if !ok || !strings.HasPrefix(item.ID, "usage:") {
+		return root
+	}
+	var n int
+	if _, err := fmt.Sscanf(item.ID, "usage:%d", &n); err != nil || n < 0 || n >= len(s.usageCache) {
+		return root
+	}
+	u := s.usageCache[n]
+	th := s.theme
+	title := widgets.NewText("usage.detail.vendor", widgets.TextOptions{
+		Text: u.Vendor, Style: core.Style{Fg: th.Accent, Bold: true}, Wrap: textutil.NoWrap, Truncate: true,
+	})
+	root.AddChild(title.Node)
+	if u.Balance != "" {
+		bal := widgets.NewText("usage.detail.balance", widgets.TextOptions{
+			Text: "Balance  " + u.Balance, Style: core.Style{Fg: th.Success, Bold: true}, Wrap: textutil.NoWrap,
+		})
+		root.AddChild(bal.Node)
+	}
+	if u.Source != "" {
+		src := widgets.NewText("usage.detail.source", widgets.TextOptions{
+			Text: "Source  " + u.Source, Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
+		})
+		root.AddChild(src.Node)
+	}
+	for i, w := range u.Windows {
+		label := widgets.NewText(fmt.Sprintf("usage.detail.window.%d", i), widgets.TextOptions{
+			Text: w.Label, Style: core.Style{Fg: th.Text, Bold: true}, Wrap: textutil.NoWrap,
+		})
+		root.AddChild(label.Node)
+		pct := w.UsedPercent
+		fill := th.Success
+		switch {
+		case pct >= 90:
+			fill = th.Danger
+		case pct >= 70:
+			fill = th.Warning
+		}
+		meter := widgets.NewMeter(fmt.Sprintf("usage.detail.meter.%d", i), widgets.MeterOptions{
+			Value:       pct / 100,
+			ShowPercent: true,
+			Style:       core.Style{Fg: th.Text},
+			FillStyle:   core.Style{Fg: fill},
+			TrackStyle:  core.Style{Fg: th.Border},
+		})
+		meter.Node.Style.Width = core.Percent(100)
+		root.AddChild(meter.Node)
+		if w.ResetsAt != "" {
+			reset := widgets.NewText(fmt.Sprintf("usage.detail.reset.%d", i), widgets.TextOptions{
+				Text: "resets " + w.ResetsAt, Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
+			})
+			root.AddChild(reset.Node)
+		}
+	}
+	if u.Error != "" {
+		errText := widgets.NewText("usage.detail.error", widgets.TextOptions{
+			Text: u.Error, Style: core.Style{Fg: th.Danger}, Wrap: textutil.WrapWord,
+		})
+		root.AddChild(errText.Node)
+	}
+	return root
 }

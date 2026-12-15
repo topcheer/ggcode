@@ -2,7 +2,9 @@ package tui2
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
+	"time"
 
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/widgets"
@@ -141,7 +143,19 @@ func (s *Shell) OpenIM() {
 			}
 			return false
 		},
-		OnClose: func() { s.imPanel = nil },
+		Poll: func(pl *listPanelState) bool {
+			if s.opts.IMProvider == nil {
+				return false
+			}
+			next := s.opts.IMProvider()
+			if reflect.DeepEqual(next, s.imInfos) {
+				return false
+			}
+			s.imInfos = next
+			return true
+		},
+		PollInterval: 4 * time.Second,
+		OnClose:      func() { s.imPanel = nil },
 		Actions: []listPanelAction{
 			{
 				Label: func(pl *listPanelState) string {
