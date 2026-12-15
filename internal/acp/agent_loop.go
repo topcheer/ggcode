@@ -147,8 +147,9 @@ func NewAgentLoop(
 		a.AddTurnContextSection(agentruntime.RepoStateTailName, agentruntime.RepoStateTurnSection(session.CWD))
 		agentruntime.RegisterCompactContextTool(al.registry, a)
 		agentruntime.RegisterRecallCompactedTool(al.registry, a)
+		agentruntime.RegisterSetGoalTool(al.registry, a)
 		al.ownsTurnTools = true
-		// The prompt names the session's tools, the two this turn just added
+		// The prompt names the session's tools, the ones this turn just added
 		// included.
 		a.UpdateSystemPrompt(al.systemPrompt())
 	}
@@ -227,6 +228,7 @@ func (al *AgentLoop) Dispose() {
 	if al.ownsTurnTools {
 		al.registry.Unregister((&tool.CompactContextTool{}).Name())
 		al.registry.Unregister((&tool.RecallCompactedTool{}).Name())
+		al.registry.Unregister((&tool.SetGoalTool{}).Name())
 		al.ownsTurnTools = false
 	}
 	if al.askUser != nil {

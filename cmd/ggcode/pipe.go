@@ -172,6 +172,7 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 	ag = agent.NewAgent(prov, registry, systemPrompt, maxIter)
 	agentruntime.RegisterCompactContextTool(registry, ag)
 	agentruntime.RegisterRecallCompactedTool(registry, ag)
+	agentruntime.RegisterSetGoalTool(registry, ag)
 	core.SetConfigAgent(ag)
 	ag.SetProjectMemoryFiles(projectMemFiles)
 	agentruntime.ApplyResolvedLimitsToAgent(ag, resolved)

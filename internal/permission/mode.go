@@ -153,7 +153,7 @@ func IsAlwaysAllowedTool(name string) bool {
 	case "compact_context":
 		return true
 
-	case "recall_compacted":
+	case "recall_compacted", "set_goal":
 		return true
 	}
 	return false

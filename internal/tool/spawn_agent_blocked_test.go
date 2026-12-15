@@ -55,6 +55,7 @@ func TestSubAgentBlockedTools(t *testing.T) {
 		"best_of_n": true,
 
 		"compact_context":   true,
+		"set_goal":          true,
 		"wait_agent":        true,
 		"list_agents":       true,
 		"cancel_agent":      true,

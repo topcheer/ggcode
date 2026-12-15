@@ -479,6 +479,13 @@ func TestDescribeTool(t *testing.T) {
 			wantDetail:  "",
 			wantDisplay: "Run",
 		},
+		{
+			name: "set_goal", toolName: "set_goal",
+			rawArgs:     `{"goal":"ship the goal tool"}`,
+			wantName:    "Goal",
+			wantDetail:  "ship the goal tool",
+			wantDisplay: "Goal ship the goal tool",
+		},
 	}
 
 	for _, tt := range tests {

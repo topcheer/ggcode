@@ -404,6 +404,9 @@ func TestIsAlwaysAllowedTool_All(t *testing.T) {
 
 	alwaysAllowed := []string{
 		"lanchat", "switch_mode", "runtime",
+		// The goal of an autopilot session is conversation state, like
+		// compaction: nothing to approve, allowed in every mode.
+		"set_goal",
 	}
 
 	for _, tool := range alwaysAllowed {
