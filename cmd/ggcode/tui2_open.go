@@ -1259,6 +1259,44 @@ func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store sessi
 	backend.AttachSession(store, ses)
 }
 
+// splitAssistantThink separates inline <think>...</think> markup from
+// stored assistant text. A leaked closing marker promotes everything before
+// it into reasoning, matching the live streaming path.
+func splitAssistantThink(text string) (reasoning, visible string) {
+	var r, v strings.Builder
+	inThink := false
+	for text != "" {
+		if inThink {
+			if idx := strings.Index(text, "</think>"); idx >= 0 {
+				r.WriteString(text[:idx])
+				text = text[idx+len("</think>"):]
+				inThink = false
+				continue
+			}
+			r.WriteString(text)
+			break
+		}
+		open := strings.Index(text, "<think>")
+		close := strings.Index(text, "</think>")
+		if open >= 0 && (close < 0 || open < close) {
+			v.WriteString(text[:open])
+			text = text[open+len("<think>"):]
+			inThink = true
+			continue
+		}
+		if close >= 0 {
+			r.WriteString(v.String())
+			v.Reset()
+			r.WriteString(text[:close])
+			text = text[close+len("</think>"):]
+			continue
+		}
+		v.WriteString(text)
+		break
+	}
+	return strings.TrimSpace(r.String()), strings.TrimSpace(v.String())
+}
+
 func messagesFromSession(ses *session.Session) []tui2.Message {
 	if ses == nil {
 		return nil
@@ -1325,10 +1363,18 @@ func messagesFromSession(ses *session.Session) []tui2.Message {
 				if len(textParts) == 0 {
 					return
 				}
-				if text := strings.TrimSpace(strings.Join(textParts, "\n\n")); text != "" {
-					out = append(out, tui2.Message{Role: "assistant", Text: text})
-				}
+				raw := strings.TrimSpace(strings.Join(textParts, "\n\n"))
 				textParts = nil
+				if raw == "" {
+					return
+				}
+				reasoning, visible := splitAssistantThink(raw)
+				if reasoning != "" {
+					out = append(out, tui2.Message{Role: "reasoning", Text: reasoning})
+				}
+				if visible != "" {
+					out = append(out, tui2.Message{Role: "assistant", Text: visible})
+				}
 			}
 			for _, b := range m.Content {
 				switch b.Type {

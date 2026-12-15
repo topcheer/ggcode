@@ -203,6 +203,8 @@ type Shell struct {
 
 	currentAssistant *Entry
 	currentReasoning *Entry
+	thinkMode        bool
+	thinkPartial     string
 
 	agents       map[string]*AgentState
 	agentOrder   []string
@@ -1680,17 +1682,162 @@ func (s *Shell) flushDeltas(turn int) {
 		}
 	}
 	if text != "" {
-		s.currentReasoning = nil
-		if s.currentAssistant == nil {
-			s.currentAssistant = s.appendEntry(&Entry{Kind: EntryAssistant, Text: text}, false)
-		} else {
-			s.currentAssistant.Text += text
-			s.refreshEntry(s.currentAssistant)
-		}
+		s.applyTextWithThink(text)
 	}
 	if reasoning != "" || text != "" {
 		s.SetStatus("Receiving response\u2026")
 	}
+}
+
+// applyTextWithThink routes inline <think>...</think> markup out of the
+// visible assistant text. Some providers consume the opening marker but leak
+// the closing one, so a close marker also promotes text accumulated in the
+// current assistant entry into a THINKING row. Partial markers are buffered
+// across streaming deltas.
+func (s *Shell) applyTextWithThink(text string) {
+	if s.thinkPartial != "" {
+		text = s.thinkPartial + text
+		s.thinkPartial = ""
+	}
+	for text != "" {
+		if s.thinkMode {
+			if idx := strings.Index(text, "</think>"); idx >= 0 {
+				if idx > 0 {
+					s.appendReasoningText(text[:idx])
+				}
+				text = text[idx+len("</think>"):]
+				s.thinkMode = false
+				continue
+			}
+			keep := thinkMarkerSuffixLen(text)
+			if keep > 0 {
+				if len(text) > keep {
+					s.appendReasoningText(text[:len(text)-keep])
+				}
+				s.thinkPartial = text[len(text)-keep:]
+			} else {
+				s.appendReasoningText(text)
+			}
+			return
+		}
+
+		open := strings.Index(text, "<think>")
+		close := strings.Index(text, "</think>")
+		if open >= 0 && (close < 0 || open < close) {
+			if open > 0 {
+				s.appendAssistantText(text[:open])
+			}
+			text = text[open+len("<think>"):]
+			s.thinkMode = true
+			continue
+		}
+		if close >= 0 {
+			s.promoteAssistantToReasoning(text[:close])
+			text = text[close+len("</think>"):]
+			continue
+		}
+		keep := thinkMarkerSuffixLen(text)
+		if keep > 0 {
+			if len(text) > keep {
+				s.appendAssistantText(text[:len(text)-keep])
+			}
+			s.thinkPartial = text[len(text)-keep:]
+		} else {
+			s.appendAssistantText(text)
+		}
+		return
+	}
+}
+
+func (s *Shell) appendAssistantText(text string) {
+	if text == "" {
+		return
+	}
+	s.currentReasoning = nil
+	if s.currentAssistant == nil {
+		s.currentAssistant = s.appendEntry(&Entry{Kind: EntryAssistant, Text: text}, false)
+		return
+	}
+	s.currentAssistant.Text += text
+	s.refreshEntry(s.currentAssistant)
+}
+
+func (s *Shell) appendReasoningText(text string) {
+	if text == "" {
+		return
+	}
+	s.currentAssistant = nil
+	if s.currentReasoning == nil {
+		s.currentReasoning = s.appendEntry(&Entry{Kind: EntryReasoning, Text: text}, false)
+		return
+	}
+	s.currentReasoning.Text += text
+	s.refreshEntry(s.currentReasoning)
+}
+
+func (s *Shell) promoteAssistantToReasoning(prefix string) {
+	moved := prefix
+	if s.currentAssistant != nil {
+		moved = s.currentAssistant.Text + moved
+	}
+	if strings.TrimSpace(moved) == "" {
+		if s.currentAssistant != nil {
+			s.removeEntry(s.currentAssistant)
+			s.currentAssistant = nil
+		}
+		return
+	}
+	if s.currentReasoning != nil && s.currentReasoning != s.currentAssistant {
+		s.currentReasoning.Text += moved
+		s.refreshEntry(s.currentReasoning)
+		if s.currentAssistant != nil {
+			s.removeEntry(s.currentAssistant)
+		}
+	} else if s.currentAssistant != nil {
+		s.currentAssistant.Kind = EntryReasoning
+		s.currentAssistant.Text = moved
+		s.currentAssistant.Expanded = true
+		s.currentReasoning = s.currentAssistant
+		s.refreshEntry(s.currentAssistant)
+	} else {
+		s.appendReasoningText(moved)
+	}
+	s.currentAssistant = nil
+}
+
+func (s *Shell) flushThinkPartial() {
+	if s.thinkPartial == "" {
+		return
+	}
+	rem := s.thinkPartial
+	s.thinkPartial = ""
+	if s.thinkMode {
+		s.appendReasoningText(rem)
+		return
+	}
+	s.appendAssistantText(rem)
+}
+
+func (s *Shell) removeEntry(e *Entry) {
+	for i := range s.entries {
+		if s.entries[i] == e {
+			s.entries = append(s.entries[:i], s.entries[i+1:]...)
+			s.list.Reload(len(s.entries))
+			return
+		}
+	}
+}
+
+func thinkMarkerSuffixLen(text string) int {
+	max := 0
+	for _, marker := range []string{"<think>", "</think>"} {
+		for l := 1; l < len(marker) && l <= len(text); l++ {
+			if strings.HasSuffix(text, marker[:l]) && l > max {
+				max = l
+			}
+		}
+	}
+	return max
 }
 
 // onBackendEvent is called from the backend goroutine and marshals onto the UI
@@ -1833,6 +1980,8 @@ func (s *Shell) startTurn(prompt string) {
 	s.confirmUntil = time.Time{}
 	s.currentAssistant = nil
 	s.currentReasoning = nil
+	s.thinkMode = false
+	s.thinkPartial = ""
 	s.composer.Placeholder = composerBusyPlaceholder
 	s.composer.Node.MarkDirty()
 	s.SetStatus("Thinking\u2026")
@@ -1874,6 +2023,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 	} else {
 		s.SetStatus("Ready")
 	}
+	s.flushThinkPartial()
 	if s.currentAssistant != nil {
 		s.currentAssistant.Done = true
 		s.refreshEntry(s.currentAssistant)
