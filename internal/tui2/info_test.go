@@ -45,6 +45,17 @@ func TestSessionInfoSlashAndPalette(t *testing.T) {
 		return app.Focused() == sh.composer.Node
 	})
 
+	// Legacy aliases open the same dialog.
+	for _, alias := range []string{"/usage", "/stats"} {
+		typeAndEnter(sim, alias)
+		waitForUI(t, app, alias+" opens session info", func() bool { return sh.infoOpen })
+		sim.InjectKey(tcell.KeyEsc, 0, 0)
+		waitForUI(t, app, alias+" closed info", func() bool { return !sh.infoOpen })
+		waitForUI(t, app, "composer focused after "+alias, func() bool {
+			return app.Focused() == sh.composer.Node
+		})
+	}
+
 	// Palette command opens the same dialog.
 	openPaletteCommand(t, sim, app, "session info")
 	waitForUI(t, app, "session info opened from palette", func() bool { return sh.infoOpen })
