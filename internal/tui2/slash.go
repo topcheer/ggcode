@@ -93,7 +93,7 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/tags":
 		s.showSessionTags()
 	case "/goal":
-		s.OpenGoal()
+		s.handleGoalSlash(arg)
 	case "/evidence":
 		s.runDiagnostic("evidence", arg)
 	case "/why":
@@ -227,7 +227,10 @@ func (s *Shell) handleEffortSlash(arg string) {
 	}
 	effort, ok := setter.SetReasoningEffort(arg)
 	if !ok {
-		s.toast(fmt.Sprintf("Invalid or unsupported reasoning effort %q (use auto, minimal, low, medium, high)", arg), s.theme.Danger)
+		msg := fmt.Sprintf("Invalid or unsupported reasoning effort %q (use auto, minimal, low, medium, high)", arg)
+		s.appendEntry(&Entry{Kind: EntryError, Text: msg}, true)
+		s.toast(msg, s.theme.Danger)
+		s.SetStatus("Invalid reasoning effort")
 		return
 	}
 	label := strings.ToLower(strings.TrimSpace(effort))

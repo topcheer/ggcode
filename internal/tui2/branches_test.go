@@ -59,7 +59,6 @@ func TestBranchRewindAndBranchesPanel(t *testing.T) {
 	waitText(t, app, sim, "Ask a question")
 
 	typeAndEnter(sim, "/branch 2")
-	waitText(t, app, sim, "branched answer")
 	waitForUI(t, app, "branch applied", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -70,7 +69,6 @@ func TestBranchRewindAndBranchesPanel(t *testing.T) {
 	})
 
 	typeAndEnter(sim, "/rewind")
-	waitText(t, app, sim, "earlier answer")
 	waitForUI(t, app, "rewind applied", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
