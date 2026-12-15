@@ -94,6 +94,18 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.showSessionTags()
 	case "/goal":
 		s.OpenGoal()
+	case "/evidence":
+		s.runDiagnostic("evidence", arg)
+	case "/why":
+		s.runDiagnostic("why", arg)
+	case "/refusals":
+		s.runDiagnostic("refusals", arg)
+	case "/traj":
+		s.runDiagnostic("traj", arg)
+	case "/export-training":
+		s.runDiagnostic("export-training", arg)
+	case "/runreport":
+		s.runDiagnostic("runreport", arg)
 	case "/inspector", "/panels":
 		s.OpenInspector()
 	case "/instructions", "/context", "/memory", "/rules":

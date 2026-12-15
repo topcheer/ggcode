@@ -160,6 +160,9 @@ func runOpenTUI(
 		StatsProvider:  func() string { return backend.SessionStatsMarkdown() },
 		UsageProvider:  func() []tui2.UsageInfo { return openTUIUsageInfos(cfg) },
 		GoalProvider:   func() string { return openTUIGoalReport(workingDir) },
+		OnDiagnostic: func(kind, arg string) (string, error) {
+			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg)
+		},
 		SessionSearch: func(query string, limit int) []tui2.SessionSearchHit {
 			if store == nil {
 				return nil

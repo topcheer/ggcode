@@ -56,6 +56,12 @@ const helpText = `# Keyboard shortcuts
 - **/branch-switch <id>** — switch to another branch
 - **/rewind [N]** — rewind N turns and revert recent checkpoints
 - **/goal** — show the workspace goal graph
+- **/evidence** — cite claims in the last answer backed by tool evidence
+- **/why [N]** — explain recent agent decisions
+- **/refusals [clear|forget N]** — show or manage the refusal ledger
+- **/traj [list|clear [global]|export [path]|import [path]]** — trajectory learnings
+- **/runreport [all]** — evaluate session or cross-session run quality
+- **/export-training** — export a training sample from this session
 - **/inspector** — panel hub listing every available view
 - **/usage** — fetch vendor quota / balance usage for the current endpoint
 - **/model** — switch model

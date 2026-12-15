@@ -61,6 +61,7 @@ type Options struct {
 	StatsProvider     func() string
 	UsageProvider     func() []UsageInfo
 	GoalProvider      func() string
+	OnDiagnostic      func(kind, arg string) (string, error)
 	OnModelSwitch     func(vendor, endpoint, model string) error
 	ModelOptions      []ModelOption
 	OnTurnComplete    func()
