@@ -375,7 +375,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 	sort.SliceStable(list, func(i, j int) bool {
 		return list[i].UpdatedAt.After(list[j].UpdatedAt)
 	})
-	const maxSidebarSessions = 10
+	const maxSidebarSessions = 50
 	out := make([]tui2.SessionSummary, 0, maxSidebarSessions)
 	seenActive := false
 	if activeID != "" && activeTitle != "" {

@@ -80,14 +80,14 @@ func TestLoadSessionSummariesActiveFirstCapAndWorkspace(t *testing.T) {
 		}
 	}
 	mk("active", "", "model-active", workspace, base.Add(30*time.Minute))
-	for i := 0; i < 12; i++ {
+	for i := 0; i < 60; i++ {
 		mk(fmt.Sprintf("s%02d", i), fmt.Sprintf("Session %02d", i), "model-other", workspace, base.Add(time.Duration(i)*time.Minute))
 	}
 	mk("foreign", "Foreign workspace", "model-foreign", "/tmp/opentui-workspace-b", base.Add(2*time.Hour))
 
 	out := loadSessionSummaries(store, workspace, "active", "Active live")
-	if len(out) != 10 {
-		t.Fatalf("summary count = %d want 10: %+v", len(out), out)
+	if len(out) != 50 {
+		t.Fatalf("summary count = %d want 50: %+v", len(out), out)
 	}
 	if out[0].ID != "active" || out[0].Title != "Active live" {
 		t.Fatalf("active summary = %+v", out[0])
@@ -117,7 +117,7 @@ func TestLoadSessionSummariesActiveFirstCapAndWorkspace(t *testing.T) {
 	}
 	// Active missing from the store still gets a placeholder entry.
 	out3 := loadSessionSummaries(store, workspace, "missing", "Missing")
-	if len(out3) != 10 || out3[0].ID != "missing" || out3[0].Title != "Missing" {
+	if len(out3) != 50 || out3[0].ID != "missing" || out3[0].Title != "Missing" {
 		t.Fatalf("missing active summary = %+v", out3)
 	}
 }
