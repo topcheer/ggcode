@@ -101,9 +101,16 @@ func (a *Agent) buildRunTurnContextD1(ctx context.Context, content []provider.Co
 	a.constraintAmnesia.reset()
 	a.constraintAmnesia.recordConstraints(userText, 1)
 
-	if !a.consumeRemoteRefusalInhibit() {
+	// Only the user's own words may add to or lift from the persisted refusal
+	// ledger (OriginHuman). The one-shot inhibit flag still covers the TUI
+	// paths that submit non-keyboard text - an expanded skill, a sub-agent's
+	// report - through the keyboard's own run, and is consumed either way so
+	// a flag armed for one turn never reaches the next.
+	if userOrigin == OriginHuman && !a.consumeRemoteRefusalInhibit() {
 		a.ReleaseMatchingRefusals(userText)
 		a.recordUserRefusals(userText)
+	} else {
+		a.consumeRemoteRefusalInhibit()
 	}
 	a.mu.RLock()
 	hookCfg := a.hookConfig

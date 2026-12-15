@@ -16,6 +16,11 @@ func (m Model) handleReviewReadyMsg(msg reviewReadyMsg) (tea.Model, tea.Cmd) {
 
 	m.chatWriteUser(nextChatID(), "/review")
 	m.appendUserMessage("/review")
+	// The command's prompt text, not the user's own words: keep it out of
+	// the refusal ledger (same as the cron / lanchat / remote paths).
+	if m.agent != nil {
+		m.agent.InhibitNextRefusalLedgerWrite()
+	}
 	m.streamBuffer = &bytes.Buffer{}
 	m.streamPrefixWritten = false
 	m.setLoading(true)
@@ -36,6 +41,11 @@ func (m Model) handleCommitReadyMsg(msg commitReadyMsg) (tea.Model, tea.Cmd) {
 
 	m.chatWriteUser(nextChatID(), "/commit")
 	m.appendUserMessage("/commit")
+	// The command's prompt text, not the user's own words: keep it out of
+	// the refusal ledger (same as the cron / lanchat / remote paths).
+	if m.agent != nil {
+		m.agent.InhibitNextRefusalLedgerWrite()
+	}
 	m.streamBuffer = &bytes.Buffer{}
 	m.streamPrefixWritten = false
 	m.setLoading(true)

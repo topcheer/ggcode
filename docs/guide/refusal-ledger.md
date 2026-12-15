@@ -16,10 +16,10 @@ A refusal that lives only as a message in the conversation window will be scroll
 
 | Layer | Mechanism | Scope |
 |---|---|---|
-| Extract | Negation-form patterns (`don't / never / avoid / stop using / don't touch / leave alone`) from user messages | Every user message |
+| Extract | Negation-form patterns (`don't / never / avoid / stop using / don't touch / leave alone`) from user messages | Only a turn that is the user's own words (see entry-point discrimination below) |
 | Persist | `<workspace>/.ggcode/refusals.json`, atomic write, 50-entry rolling window, 30-day recency | Across runs and compaction |
 | Enforce | `checkBlocked()` before **write-class** tool execution (edit/write/file_ops/run_command/git_*); a deterministic target match returns a **hard tool error**, not a reminder | Machine-enforced |
-| Release | Conversational lift phrases ("ok, you can modify X now") overlapping a entry's targets remove it; `/refusals clear` wipes all | User-controlled |
+| Release | Conversational lift phrases ("ok, you can modify X now") overlapping a entry's targets remove it; `/refusals clear` wipes all | User-controlled: only the user's own turn can lift |
 
 ### Matching is deliberately conservative
 
@@ -48,6 +48,20 @@ Not every negation-shaped phrase in a user message is the user's own instruction
 The ledger records only turns that the human typed at the keyboard. Every other entry point sets the one-shot inhibit flag (`InhibitNextRefusalLedgerWrite`) so neither recording nor releasing happens on that turn: lanchat DMs, IM/webchat/tunnel messages, and **cron firings**. A cron prompt is agent-authored text (written by `cron_create`); a decision record inside it such as "do not delete v1.3.299's submission" is not the user refusing anything. Before this fix exactly that sentence became a persisted refusal whose anchor `v1.3` also matched `v1.3.300`, and the daily Windows store-submission dispatch was blocked until someone ran `/refusals clear`.
 
 The explicit `/refusals` slash command is the exception: it is handled by the slash dispatcher before any agent turn, so it reaches the ledger directly and the command text itself is neither recorded nor matched for release.
+
+### The rule lives in the agent: only the user's own words count (2026-12-15)
+
+The one-shot flag is opt-out, and only the TUI set it. Every other runtime started turns without it, so their text was taken for the user's: a sub-agent or teammate task written by the parent model, an A2A request from a remote peer, a knight run, the desktop app's cron firings, and - inside the TUI itself - expanded custom commands and skills, the `/init`, `/review` and `/commit` prompts, sub-agent completion hints and idle-report digests. Recorded, those became 30-day blocks on the user's own writes (the recurring poisoning class); released, a parent that had just been blocked could lift the refusal by handing a sub-agent "go ahead and edit X".
+
+Now the agent itself decides. A run states who wrote its text through the `origin` the `RunStream` family already carried: `agent.OriginHuman` (`"human"`) is the user's own words, and **only such a turn may add to or lift from the ledger**. Anything unmarked leaves it alone, so a new entry point is safe by construction.
+
+| Turn | Reaches the ledger? |
+|---|---|
+| TUI keyboard input; desktop prompt; CLI pipe (`-p`); plain REPL; the IDE's prompt over ACP; the web UI; the daemon's IM bridge | yes - these mark their turns human |
+| TUI paths that submit other text through the keyboard's run - lanchat, IM/webchat/tunnel messages, cron firings, expanded custom commands and skills, `/init` `/review` `/commit`, sub-agent completion hints and idle-report digests, skill drafts | no - they arm the one-shot inhibit flag |
+| Sub-agent and teammate tasks, A2A requests, knight runs, desktop cron firings | no - unmarked |
+
+The daemon's IM bridge marks its turns human, so a refusal typed from the phone persists and a lift phrase there releases; the TUI's IM adapters inhibit instead. That difference predates this change and is left for the owner to rule on.
 
 Two extraction fixes shipped with it:
 

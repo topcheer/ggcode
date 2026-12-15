@@ -539,10 +539,16 @@ func (b *ChatBridge) sendMessageData(data tunnel.MessageData, source string, exc
 		b.lanchatHub.SetAgentBusy(true)
 	}
 
+	// The desktop prompt is the user's own words. A cron firing through this
+	// path is agent-authored text and must not reach the refusal ledger.
+	origin := agent.OriginHuman
+	if source == "cron" {
+		origin = ""
+	}
 	err := b.agent.RunStream(ctx, userMsg, func(ev provider.StreamEvent) {
 
 		b.emitIfCurrent(runGen, ev)
-	})
+	}, origin)
 	if err != nil && !errors.Is(err, context.Canceled) {
 
 		b.appendLiveErrorIfCurrent(runGen, err.Error())
@@ -4060,7 +4066,7 @@ func (b *ChatBridge) SendContent(content []provider.ContentBlock) error {
 
 	err := b.agent.RunStreamWithContent(ctx, content, func(ev provider.StreamEvent) {
 		b.emitIfCurrent(runGen, ev)
-	})
+	}, agent.OriginHuman)
 
 	if err != nil && restoreVision != nil && provider.IsImageBlockFallbackCandidate(err) && contentHasImageBlocks(content) {
 		debug.Log("chat", "vision turn model rejected image content, retrying text-only: %v", err)
@@ -4077,7 +4083,7 @@ func (b *ChatBridge) SendContent(content []provider.ContentBlock) error {
 			b.persistUserMessageRemoval()
 			retryErr := b.agent.RunStreamWithContent(ctx, textOnly, func(ev provider.StreamEvent) {
 				b.emitIfCurrent(runGen, ev)
-			})
+			}, agent.OriginHuman)
 			b.finishRun(retryErr)
 			return retryErr
 		}

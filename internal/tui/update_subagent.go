@@ -154,11 +154,20 @@ func (m Model) handleSubAgentDoneMsg(msg subAgentDoneMsg) (Model, tea.Cmd) {
 			// completions coalesce into this single turn.
 			if fresh := m.subAgentMgr.DrainIdleReportsSince(m.runEndedAt); len(fresh) > 0 {
 				debug.Log("agent", "idle-report wake: %d fresh report(s), submitting one digest turn", len(fresh))
+				// A sub-agent's report is not the user refusing anything, and
+				// its words must not lift a refusal either: keep the turn out
+				// of the ledger (same as the cron / lanchat / remote paths).
+				if m.agent != nil {
+					m.agent.InhibitNextRefusalLedgerWrite()
+				}
 				return m, m.submitText(formatIdleReportDigest(fresh), true)
 			}
 			return m, nil
 		}
 
+		if m.agent != nil {
+			m.agent.InhibitNextRefusalLedgerWrite()
+		}
 		return m, m.submitText(agentHint, true)
 	}
 

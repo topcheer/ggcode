@@ -1047,7 +1047,7 @@ func (b *DaemonBridge) runAgentStream(ctx context.Context, content []provider.Co
 				sink.OnError(event.Error)
 			}
 		}
-	}, "human")
+	}, agent.OriginHuman)
 
 	if ctx.Err() == nil {
 		memory.CapturePreferences(b.agent.WorkingDir(), extractText(content))

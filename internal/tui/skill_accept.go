@@ -164,6 +164,11 @@ func (m *Model) draftSkillSuggestion(idxArg string, nameArgs []string) tea.Cmd {
 		m.chatWriteSystem(nextSystemID(), "Could not derive a skill name; pass one: /skill accept <idx> draft <name>")
 		return nil
 	}
+	// The draft's prompt text, not the user's own words: keep it out of the
+	// refusal ledger (same as the cron / lanchat / remote paths).
+	if m.agent != nil {
+		m.agent.InhibitNextRefusalLedgerWrite()
+	}
 	return m.submitHiddenText(skillDraftPrompt(lines[idx-1], idx, name))
 }
 

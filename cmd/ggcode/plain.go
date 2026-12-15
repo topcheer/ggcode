@@ -593,7 +593,7 @@ func runLinearTurn(ctx context.Context, ag *agent.Agent, line string) {
 
 	pendingToolCalls := make(map[string]bool)
 	printer, closeTurn := plainStreamPrinter(pendingToolCalls)
-	err := ag.RunStream(ctx, line, printer, "human")
+	err := ag.RunStream(ctx, line, printer, agent.OriginHuman)
 	closeTurn()
 	if err != nil {
 		fmt.Printf("\n[error] turn failed: %v\n", err)

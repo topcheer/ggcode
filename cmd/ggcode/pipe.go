@@ -263,7 +263,7 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 				fmt.Fprintf(os.Stderr, "error: %v\n", event.Error)
 				hasError = true
 			}
-		}, "human")
+		}, agent.OriginHuman)
 	} else {
 		agentErr = ag.RunStream(ctx, fullPrompt, func(event provider.StreamEvent) {
 			switch event.Type {
@@ -284,7 +284,7 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 				fmt.Fprintf(os.Stderr, "error: %v\n", event.Error)
 				hasError = true
 			}
-		}, "human")
+		}, agent.OriginHuman)
 	}
 
 	if ctx.Err() == nil {
