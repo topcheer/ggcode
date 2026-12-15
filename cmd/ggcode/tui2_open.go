@@ -184,6 +184,12 @@ func runOpenTUI(
 			}
 			return hits
 		},
+		OnSessionBranch: func(dropRounds int, rewind bool) (tui2.BranchResult, error) {
+			return openTUIBranchSession(ag, backend, cfg, store, workingDir, dropRounds, rewind)
+		},
+		OnSessionBranches: func() []tui2.BranchInfo {
+			return openTUIBranchList(backend, store)
+		},
 		OnSessionTags: func(id string, add, remove []string) ([]string, error) {
 			if store == nil {
 				return nil, fmt.Errorf("session store unavailable")

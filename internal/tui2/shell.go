@@ -38,40 +38,42 @@ type Message struct {
 // Options configures the opentui shell. App is optional for tests; when nil the
 // shell creates its own opentui app.
 type Options struct {
-	App             *opentui.App
-	Title           string
-	SessionName     string
-	Model           string
-	Vendor          string
-	Backend         Backend
-	Messages        []Message
-	Sessions        []SessionSummary
-	ActiveSessionID string
-	OnSubmit        func(string)
-	OnSessionSelect func(string)
-	OnNewSession    func()
-	OnSessionRename func(id, title string) error
-	OnSessionDelete func(id string) error
-	OnSessionPin    func(id string, pinned bool) error
-	SessionSearch   func(query string, limit int) []SessionSearchHit
-	OnSessionTags   func(id string, add, remove []string) ([]string, error)
-	ConfigProvider  func() []SettingInfo
-	StatsProvider   func() string
-	UsageProvider   func() []UsageInfo
-	GoalProvider    func() string
-	OnModelSwitch   func(vendor, endpoint, model string) error
-	ModelOptions    []ModelOption
-	OnTurnComplete  func()
-	MCPProvider     func() []MCPInfo
-	OnMCPAction     func(action, name string) error
-	IMProvider      func() []IMAdapterInfo
-	OnIMAction      func(action, name string) error
-	TaskProvider    func() []TaskInfo
-	OnTaskStatus    func(id, status string) error
-	CronProvider    func() []CronInfo
-	OnCronAction    func(action, id string) error
-	PluginProvider  func() []PluginInfo
-	Theme           *Theme
+	App               *opentui.App
+	Title             string
+	SessionName       string
+	Model             string
+	Vendor            string
+	Backend           Backend
+	Messages          []Message
+	Sessions          []SessionSummary
+	ActiveSessionID   string
+	OnSubmit          func(string)
+	OnSessionSelect   func(string)
+	OnNewSession      func()
+	OnSessionRename   func(id, title string) error
+	OnSessionDelete   func(id string) error
+	OnSessionPin      func(id string, pinned bool) error
+	SessionSearch     func(query string, limit int) []SessionSearchHit
+	OnSessionTags     func(id string, add, remove []string) ([]string, error)
+	OnSessionBranch   func(dropRounds int, rewind bool) (BranchResult, error)
+	OnSessionBranches func() []BranchInfo
+	ConfigProvider    func() []SettingInfo
+	StatsProvider     func() string
+	UsageProvider     func() []UsageInfo
+	GoalProvider      func() string
+	OnModelSwitch     func(vendor, endpoint, model string) error
+	ModelOptions      []ModelOption
+	OnTurnComplete    func()
+	MCPProvider       func() []MCPInfo
+	OnMCPAction       func(action, name string) error
+	IMProvider        func() []IMAdapterInfo
+	OnIMAction        func(action, name string) error
+	TaskProvider      func() []TaskInfo
+	OnTaskStatus      func(id, status string) error
+	CronProvider      func() []CronInfo
+	OnCronAction      func(action, id string) error
+	PluginProvider    func() []PluginInfo
+	Theme             *Theme
 }
 
 type queuedPrompt struct {
@@ -172,6 +174,7 @@ type Shell struct {
 	goalDLG          *widgets.Dialog
 	goalMD           *widgets.Markdown
 	inspectorPanel   *listPanelState
+	branchesPanel    *listPanelState
 	contextOpen      bool
 	contextDLG       *widgets.Dialog
 	contextMD        *widgets.Markdown

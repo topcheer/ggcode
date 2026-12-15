@@ -78,6 +78,14 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenSessionSearch(arg)
 	case "/config":
 		s.OpenConfig()
+	case "/branch", "/fork":
+		s.branchSession(false, arg)
+	case "/rewind":
+		s.branchSession(true, arg)
+	case "/branches":
+		s.OpenBranches()
+	case "/branch-switch":
+		s.switchBranchByID(strings.TrimSpace(arg))
 	case "/tag":
 		s.applySessionTags(strings.Fields(arg), nil)
 	case "/untag":

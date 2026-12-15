@@ -124,6 +124,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenSessionInfo,
 		},
 		{
+			id: "branches.open", title: "Branches", desc: "Browse parent, sibling and child branches (/branches)",
+			run: s.OpenBranches,
+		},
+		{
 			id: "inspector.open", title: "Panel hub", desc: "Open any panel from one place (/inspector)",
 			run: s.OpenInspector,
 		},

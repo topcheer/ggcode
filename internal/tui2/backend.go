@@ -28,6 +28,23 @@ type SessionSummary struct {
 	Tags    []string
 }
 
+// BranchResult is returned by OnSessionBranch after creating a fork/rewind
+// session so the shell can switch its transcript immediately.
+type BranchResult struct {
+	Summary  SessionSummary
+	Messages []Message
+}
+
+// BranchInfo is one related session (parent, sibling or child) shown by
+// /branches.
+type BranchInfo struct {
+	ID       string
+	Title    string
+	Detail   string
+	Current  bool
+	Relation string
+}
+
 // UsageInfo is one vendor quota/balance entry shown by /usage.
 type UsageInfo struct {
 	Vendor  string

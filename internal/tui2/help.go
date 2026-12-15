@@ -51,6 +51,10 @@ const helpText = `# Keyboard shortcuts
 - **/stats** — session latency, token, tool and per-turn metrics
 - **/config** — browse safe configuration settings
 - **/tag <tag>...** / **/untag <tag>...** / **/tags** — manage session tags
+- **/branch [N]** / **/fork [N]** — fork this session, optionally dropping N turns
+- **/branches** — browse parent, sibling and child branches
+- **/branch-switch <id>** — switch to another branch
+- **/rewind [N]** — rewind N turns and revert recent checkpoints
 - **/goal** — show the workspace goal graph
 - **/inspector** — panel hub listing every available view
 - **/usage** — fetch vendor quota / balance usage for the current endpoint
