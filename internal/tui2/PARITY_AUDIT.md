@@ -142,7 +142,11 @@ panels; those are called out separately below.
       the agreed threshold under `-race`.
       Evidence: `TestSoakLargeMixedTranscriptSetMessages` — 5000 entries /
       2000 tool rows; 61ms normal, 326ms under `-race` (threshold 500ms).
-- [ ] Record a real 600-block session startup/scroll measurement.
+- [x] Record a real 600-block session startup/scroll measurement.
+      Evidence: 634-line session `20261128-121849-0b5122ce-tm-team-f980d8-ios-dev`;
+      2.58s from process launch to Ready (includes config/webui/session load),
+      181ms to first changed frame after PageUp, 590ms for a 50-key PageUp burst
+      in tmux (polling granularity 20-50ms).
 - [ ] Run a real-model E2E turn with `~/.ggcode/config.yaml`: streaming
       reply, tool-call row, clean exit; 1-2 turns maximum.
 - [ ] Verify a fresh clone builds `--tui=opentui` without local replace
@@ -153,3 +157,4 @@ panels; those are called out separately below.
 | Date | Check | Result |
 |---|---|---|
 | 2026-12-15 | 5000-entry mixed soak (`SetMessages` + first render) | 61ms normal; 326ms under `-race`; threshold 500ms. |
+| 2026-12-15 | Real 634-line session in tmux | 2.58s to Ready; 181ms first PageUp frame; 590ms for 50-key PageUp burst. |
