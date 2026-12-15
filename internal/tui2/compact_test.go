@@ -101,3 +101,30 @@ func TestCompactGuardsSubmitAndAllowsAfterFinish(t *testing.T) {
 		return len(prompts) == 1 && prompts[0] == "works after compact" && !sh.running
 	})
 }
+
+func TestSlashCompactWhenNoSavings(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{
+		info:          SessionInfo{Model: "demo", Mode: "supervised", ContextUsed: 6800, ContextWindow: 100000},
+		compactBefore: 6800,
+		compactAfter:  6800,
+	}
+	sh := New(Options{App: app, SessionName: "compact-none", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/compact")
+	waitForUI(t, app, "nothing-to-compact row", func() bool {
+		for i := len(sh.entries) - 1; i >= 0; i-- {
+			if sh.entries[i].Kind == EntrySystem && strings.Contains(sh.entries[i].Text, "Context already compact") {
+				return strings.Contains(sh.entries[i].Text, "6.8k tokens")
+			}
+		}
+		return false
+	})
+	waitForUI(t, app, "nothing-to-compact clears busy", func() bool { return !sh.compacting })
+	waitText(t, app, sim, "Nothing to compact")
+	waitForUI(t, app, "composer focused after no-op compact", func() bool {
+		return app.Focused() == sh.composer.Node
+	})
+}

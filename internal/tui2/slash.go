@@ -234,10 +234,17 @@ func (s *Shell) compactContext() {
 				s.toast("Compact failed", s.theme.Danger)
 				return
 			}
-			saved := before - after
-			if saved < 0 {
-				saved = 0
+			if after >= before {
+				s.appendEntry(&Entry{
+					Kind: EntrySystem,
+					Text: fmt.Sprintf("Context already compact (%s tokens) \u2014 nothing to summarize", compactTokens(before)),
+				}, true)
+				s.updateInfo()
+				s.SetStatus("Nothing to compact")
+				s.toast("Nothing to compact", s.theme.Muted)
+				return
 			}
+			saved := before - after
 			s.appendEntry(&Entry{
 				Kind: EntrySystem,
 				Text: fmt.Sprintf("Context compacted: %s \u2192 %s tokens (saved %s)",
