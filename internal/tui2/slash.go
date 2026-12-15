@@ -142,6 +142,19 @@ func (s *Shell) handleEffortSlash(arg string) {
 	s.SetStatus("Reasoning effort: " + label)
 }
 
+// lastUserPromptFromMessages returns the newest non-empty user prompt in a
+// loaded transcript, so /edit and /retry work right after switching sessions.
+func lastUserPromptFromMessages(msgs []Message) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if strings.EqualFold(strings.TrimSpace(msgs[i].Role), "user") {
+			if text := strings.TrimSpace(msgs[i].Text); text != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
 // retryLastPrompt resends the most recent user prompt (legacy /retry).
 func (s *Shell) retryLastPrompt() {
 	if s.running {

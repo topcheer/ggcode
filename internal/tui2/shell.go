@@ -208,6 +208,7 @@ func New(opts Options) *Shell {
 	s.bindKeys()
 
 	s.resetHistoryFromMessages(opts.Messages)
+	s.lastPrompt = lastUserPromptFromMessages(opts.Messages)
 	for _, m := range opts.Messages {
 		s.appendEntry(entryFromMessage(m), false)
 	}
@@ -1145,6 +1146,7 @@ func (s *Shell) SetMessages(msgs []Message) {
 	s.currentReasoning = nil
 	s.nextEntryID = 0
 	s.resetHistoryFromMessages(msgs)
+	s.lastPrompt = lastUserPromptFromMessages(msgs)
 	for _, m := range msgs {
 		e := entryFromMessage(m)
 		e.ID = fmt.Sprintf("entry-%d", s.nextEntryID)
@@ -1211,6 +1213,8 @@ func (s *Shell) NewSession() {
 	s.sessions = append(s.sessions, SessionSummary{ID: id, Title: title, Detail: s.sessionDetail()})
 	s.activeSess = id
 	s.ClearTranscript()
+	s.lastPrompt = ""
+	s.history = nil
 	s.rebuildSidebar()
 	s.updateHeader()
 	s.SetStatus("Started " + title)
