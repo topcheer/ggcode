@@ -1,8 +1,10 @@
 package tui2
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/opentui"
@@ -67,4 +69,58 @@ func BenchmarkShellStreamingRefresh(b *testing.B) {
 		sh.refreshEntry(e)
 		app.RenderFrame()
 	}
+}
+
+func soakMixedMessages(n int) []Message {
+	msgs := make([]Message, 0, n)
+	for i := 0; i < n; i++ {
+		switch i % 5 {
+		case 0:
+			msgs = append(msgs, Message{Role: "user", Text: fmt.Sprintf("prompt %d: inspect the repository and explain the change", i)})
+		case 1:
+			msgs = append(msgs, Message{Role: "assistant", Text: strings.Repeat("summary of the change with markdown detail. ", 4)})
+		case 2:
+			msgs = append(msgs, Message{Role: "thinking", Text: fmt.Sprintf("thinking %d: compare the legacy and new implementations", i)})
+		case 3:
+			msgs = append(msgs, Message{Role: "tool", ToolID: fmt.Sprintf("call-%d", i), ToolName: "grep", ToolArgs: fmt.Sprintf(`{"pattern":"symbol-%d"}`, i), ToolResult: strings.Repeat("match line\n", 3)})
+		default:
+			msgs = append(msgs, Message{Role: "tool", ToolID: fmt.Sprintf("call-%d", i), ToolName: "bash", ToolArgs: fmt.Sprintf(`{"command":"echo %d"}`, i), ToolResult: "ok", ToolError: i%10 == 0})
+		}
+	}
+	return msgs
+}
+
+func TestSoakLargeMixedTranscriptSetMessages(t *testing.T) {
+	const entries = 5000
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 40)
+	app := opentui.New(opentui.Options{Screen: sim})
+	sh := New(Options{App: app, SessionName: "soak", Backend: &fakeBackend{}})
+	msgs := soakMixedMessages(entries)
+
+	start := time.Now()
+	sh.SetMessages(msgs)
+	app.RenderFrame()
+	elapsed := time.Since(start)
+
+	if len(sh.entries) != entries {
+		t.Fatalf("entries = %d, want %d", len(sh.entries), entries)
+	}
+	tools := 0
+	for _, e := range sh.entries {
+		if e.Kind == EntryTool {
+			tools++
+		}
+	}
+	if tools == 0 {
+		t.Fatal("soak transcript contains no tool entries")
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("SetMessages + first render took %s, want <500ms", elapsed)
+	}
+	t.Logf("soak %d entries (%d tools): SetMessages + first render in %s", entries, tools, elapsed)
 }

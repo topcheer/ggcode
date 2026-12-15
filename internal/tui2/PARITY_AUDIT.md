@@ -137,11 +137,19 @@ panels; those are called out separately below.
       documented drop decision approved against the ultimate goal.
 - [ ] Close the missing panel rows: impersonate, knight, lanchat, stream,
       update review, onboarding.
-- [ ] Add a soak test with >=5000 mixed entries (text, tool_use,
+- [x] Add a soak test with >=5000 mixed entries (text, tool_use,
       tool_result, thinking) and assert `SetMessages` + first render under
       the agreed threshold under `-race`.
+      Evidence: `TestSoakLargeMixedTranscriptSetMessages` — 5000 entries /
+      2000 tool rows; 61ms normal, 326ms under `-race` (threshold 500ms).
 - [ ] Record a real 600-block session startup/scroll measurement.
 - [ ] Run a real-model E2E turn with `~/.ggcode/config.yaml`: streaming
       reply, tool-call row, clean exit; 1-2 turns maximum.
 - [ ] Verify a fresh clone builds `--tui=opentui` without local replace
       paths, then record the released module version.
+
+## Evidence log
+
+| Date | Check | Result |
+|---|---|---|
+| 2026-12-15 | 5000-entry mixed soak (`SetMessages` + first render) | 61ms normal; 326ms under `-race`; threshold 500ms. |
