@@ -172,6 +172,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenTasks,
 		},
 		{
+			id: "cron.open", title: "Scheduled jobs", desc: "Inspect, pause, resume or delete cron jobs (/cron)",
+			run: s.OpenCron,
+		},
+		{
 			id: "sidebar.toggle", title: "Toggle sidebar", desc: "Show or hide the session list",
 			run: s.ToggleSidebar,
 		},

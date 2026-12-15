@@ -113,7 +113,7 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.WrapWord,
 	})
-	detail.Node.Style.Height = core.Px(2)
+	detail.Node.Style.Height = core.Px(4)
 	dlg.Body.AddChild(detail.Node)
 	p.detail = detail
 	hint := widgets.NewText(cfg.ID+".hint", widgets.TextOptions{

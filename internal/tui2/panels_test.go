@@ -314,3 +314,72 @@ func TestTasksPanelShowsAndUpdatesStatus(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "composer focus after tasks", func() bool { return app.Focused() == sh.composer.Node })
 }
+
+func TestCronPanelListsTogglesAndDeletes(t *testing.T) {
+	sim := newSim(t, 110, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var mu sync.Mutex
+	jobs := []CronInfo{
+		{ID: "cron-1", CronExpr: "*/5 * * * *", Prompt: "check builds", Recurring: true, FireCount: 2},
+		{ID: "cron-2", CronExpr: "0 9 * * *", Prompt: "daily summary", Recurring: true, Paused: true},
+	}
+	var ops []string
+	sh := New(Options{
+		App: app, SessionName: "cron", Backend: &fakeBackend{},
+		CronProvider: func() []CronInfo {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]CronInfo(nil), jobs...)
+		},
+		OnCronAction: func(action, id string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			ops = append(ops, action+":"+id)
+			for i := range jobs {
+				if jobs[i].ID != id {
+					continue
+				}
+				switch action {
+				case "pause":
+					jobs[i].Paused = true
+				case "resume":
+					jobs[i].Paused = false
+				case "delete":
+					jobs = append(jobs[:i], jobs[i+1:]...)
+					return nil
+				}
+			}
+			return nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/cron")
+	waitText(t, app, sim, "Scheduled jobs")
+	waitText(t, app, sim, "cron-1")
+	waitText(t, app, sim, "check builds")
+	waitText(t, app, sim, "cron-2")
+	// Enter pauses the selected active job.
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "cron paused", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(ops) == 1 && ops[0] == "pause:cron-1" && jobs[0].Paused
+	})
+	// Enter resumes the now-paused job.
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "cron resumed", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(ops) == 2 && ops[1] == "resume:cron-1" && !jobs[0].Paused
+	})
+	// Ctrl+X deletes the selected job.
+	sim.InjectKey(tcell.KeyCtrlX, 0, 0)
+	waitForUI(t, app, "cron deleted", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(ops) == 3 && ops[2] == "delete:cron-1" && len(jobs) == 1 && jobs[0].ID == "cron-2"
+	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "composer focus after cron", func() bool { return app.Focused() == sh.composer.Node })
+}

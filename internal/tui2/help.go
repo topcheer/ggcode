@@ -43,6 +43,7 @@ const helpText = `# Keyboard shortcuts
 - **/checkpoints** — browse/revert file checkpoints (/undo, /redo, /undo-run)
 - **/debug** — in-memory debug log
 - **/tasks** / **/todo** — task board and todo list
+- **/cron** — scheduled cron jobs (pause/resume/delete)
 - **/info** — session model, mode, context usage and transcript stats
 - **/model** — switch model
 - **/mode [supervised|bypass]** — show or set permission mode

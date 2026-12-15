@@ -165,6 +165,21 @@ type ContextCatalog interface {
 	ContextDocs() ContextDocs
 }
 
+// CronInfo is one scheduled job rendered by the /cron panel.
+type CronInfo struct {
+	ID           string
+	CronExpr     string
+	Prompt       string
+	Recurring    bool
+	QueueIfBusy  bool
+	Paused       bool
+	NextFire     time.Time
+	LastFire     time.Time
+	FireCount    int
+	MissedCount  int
+	PausedReason string
+}
+
 // TaskInfo is one task-board entry rendered by the /tasks panel.
 type TaskInfo struct {
 	ID          string

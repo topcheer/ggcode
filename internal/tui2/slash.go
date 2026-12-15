@@ -86,6 +86,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenDebug()
 	case "/tasks", "/todo":
 		s.OpenTasks()
+	case "/cron":
+		s.OpenCron()
 	case "/stop", "/cancel":
 		if s.running {
 			s.CancelRun()

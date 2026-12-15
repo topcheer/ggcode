@@ -55,6 +55,8 @@ type Options struct {
 	OnIMAction      func(action, name string) error
 	TaskProvider    func() []TaskInfo
 	OnTaskStatus    func(id, status string) error
+	CronProvider    func() []CronInfo
+	OnCronAction    func(action, id string) error
 	Theme           *Theme
 }
 
@@ -153,6 +155,7 @@ type Shell struct {
 	debugDLG         *widgets.Dialog
 	debugText        *widgets.Text
 	tasksPanel       *listPanelState
+	cronPanel        *listPanelState
 
 	paletteOpen bool
 	paletteDLG  *widgets.Dialog
@@ -849,6 +852,15 @@ func (s *Shell) SetStatus(text string) {
 
 // Running reports whether a turn is in flight.
 func (s *Shell) Running() bool { return s.running }
+
+// SubmitExternal queues/submits a prompt from a background scheduler (cron)
+// onto the UI thread.
+func (s *Shell) SubmitExternal(text string) {
+	if s == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	s.ui(func() { s.Submit(text) })
+}
 
 // Submit clears the composer and starts a turn on the backend (or forwards to
 // the legacy OnSubmit hook / local echo when no backend is attached).

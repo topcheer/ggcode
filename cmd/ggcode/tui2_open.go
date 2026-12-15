@@ -10,6 +10,7 @@ import (
 	"github.com/topcheer/ggcode/internal/agentruntime"
 	commandspkg "github.com/topcheer/ggcode/internal/commands"
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/cron"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/permission"
@@ -32,6 +33,7 @@ type tui2RuntimeDeps struct {
 	commandMgr          *commandspkg.Manager
 	systemPromptBuilder func(task, agentType string) string
 	taskMgr             *task.Manager
+	cronScheduler       *cron.Scheduler
 }
 
 // runOpenTUI is the opt-in --tui=opentui frontend. It reuses the same agent,
@@ -67,6 +69,15 @@ func runOpenTUI(
 	backend := tui2.NewAgentBackend(ag, policy)
 	taskMgr := task.NewManager()
 	deps.taskMgr = taskMgr
+	cronSessionID := resumeID
+	if cronSessionID == "__new__" {
+		cronSessionID = ""
+	}
+	cronScheduler := agentruntime.NewSessionCronScheduler(cronSessionID, workingDir, nil)
+	if cronScheduler != nil {
+		defer cronScheduler.Shutdown()
+		deps.cronScheduler = cronScheduler
+	}
 	if ag != nil {
 		ag.SetTaskBoardSnapshotter(func() string { return taskMgr.Digest(20, 1200) })
 	}
@@ -261,8 +272,50 @@ func runOpenTUI(
 			_, err := taskMgr.Update(id, task.UpdateOptions{Status: &st})
 			return err
 		},
+		CronProvider: func() []tui2.CronInfo {
+			if cronScheduler == nil {
+				return nil
+			}
+			jobs := cronScheduler.List()
+			out := make([]tui2.CronInfo, 0, len(jobs))
+			for _, j := range jobs {
+				out = append(out, tui2.CronInfo{
+					ID: j.ID, CronExpr: j.CronExpr, Prompt: j.Prompt, Recurring: j.Recurring,
+					QueueIfBusy: j.QueueIfBusy, Paused: j.Paused, NextFire: j.NextFire,
+					LastFire: j.LastFire, FireCount: j.FireCount, MissedCount: j.MissedCount,
+					PausedReason: j.PausedReason,
+				})
+			}
+			return out
+		},
+		OnCronAction: func(action, id string) error {
+			if cronScheduler == nil {
+				return fmt.Errorf("cron scheduler unavailable")
+			}
+			switch action {
+			case "pause":
+				return cronScheduler.Pause(id)
+			case "resume":
+				return cronScheduler.Resume(id)
+			case "delete":
+				found, err := cronScheduler.DeleteWithError(id)
+				if err != nil {
+					return err
+				}
+				if !found {
+					return fmt.Errorf("job not found: %s", id)
+				}
+				return nil
+			}
+			return fmt.Errorf("unknown cron action %q", action)
+		},
 	})
 	wireOpenTUIAskUser(registry, sh)
+	if cronScheduler != nil {
+		cronScheduler.SetEnqueue(func(prompt string, queueIfBusy bool) {
+			sh.SubmitExternal(prompt)
+		})
+	}
 	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps)
 	err := sh.Run()
 	if !sh.Running() {
@@ -790,6 +843,25 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Text: "\n" + text + "\n"})
 		})
 	}
+	if registry != nil && policy != nil {
+		switcher := &openTUIModeSwitcher{policy: policy}
+		_ = registry.Register(toolpkg.EnterPlanModeTool{Switcher: switcher})
+		_ = registry.Register(toolpkg.ExitPlanModeTool{Switcher: switcher, DefaultMode: permission.SupervisedMode})
+		if sm, ok := registry.Get("switch_mode"); ok {
+			if smt, ok := sm.(*toolpkg.SwitchModeTool); ok {
+				smt.SetSwitcher(switcher)
+			}
+		}
+	}
+	if registry != nil && deps.cronScheduler != nil {
+		_ = registry.Register(toolpkg.CronCreateTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronDeleteTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronListTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronUpdateTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronPauseTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronResumeTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronGetTool{Scheduler: deps.cronScheduler})
+	}
 	if registry != nil && deps.taskMgr != nil {
 		_ = registry.Register(toolpkg.TaskCreateTool{Manager: deps.taskMgr})
 		_ = registry.Register(toolpkg.TaskGetTool{Manager: deps.taskMgr})
@@ -950,4 +1022,49 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		_ = registry.Register(toolpkg.SendMessageTool{Manager: deps.subMgr, SwarmMgr: swarmMgr})
 		_ = registry.Register(toolpkg.SubagentContextTool{Manager: deps.subMgr, Swarm: swarmMgr})
 	}
+}
+
+// openTUIModeSwitcher adapts the permission policy to tool.ModeSwitcher for
+// plan-mode tools on the opentui frontend.
+type openTUIModeSwitcher struct {
+	policy   permission.PermissionPolicy
+	previous permission.PermissionMode
+}
+
+func (s *openTUIModeSwitcher) Mode() permission.PermissionMode {
+	if s == nil || s.policy == nil {
+		return permission.SupervisedMode
+	}
+	return s.policy.Mode()
+}
+
+func (s *openTUIModeSwitcher) SetMode(mode permission.PermissionMode) {
+	if s == nil || s.policy == nil {
+		return
+	}
+	if setter, ok := s.policy.(interface {
+		SetMode(permission.PermissionMode)
+	}); ok {
+		s.previous = s.Mode()
+		setter.SetMode(mode)
+	}
+}
+
+func (s *openTUIModeSwitcher) RememberMode(current permission.PermissionMode) permission.PermissionMode {
+	actual := current
+	if s != nil && s.policy != nil {
+		actual = s.policy.Mode()
+		s.previous = actual
+	}
+	return actual
+}
+
+func (s *openTUIModeSwitcher) RestoreMode(fallback permission.PermissionMode) permission.PermissionMode {
+	if s == nil {
+		return fallback
+	}
+	if s.previous != permission.SupervisedMode && s.previous != permission.PlanMode {
+		return s.previous
+	}
+	return fallback
 }
