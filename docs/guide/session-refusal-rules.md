@@ -139,9 +139,10 @@ build stays where it is and is ignored).
 A rule of the session binds the agents the session starts:
 
 - **Sub-agents** (`spawn_agent`, `use_namedagent`, a skill run as a sub-agent,
-  `trial_fork`) hold a read-only copy for their gate and are told the rules in
-  the tail block on their first turn; `spawn_agent` and `use_namedagent` also
-  state them in the task text.
+  `trial_fork`, and each candidate of `best_of_n` and `workflow_run`) hold a
+  read-only copy for their gate and are told the rules in the tail block on
+  their first turn; `spawn_agent` and `use_namedagent` also state them in the
+  task text.
 - **`delegate`** (another CLI agent) gets the rules in the prompt text, which
   is all that reaches another runtime.
 - **Swarm teammates** hold a read-only copy and are not offered the two tools.
