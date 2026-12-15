@@ -106,6 +106,12 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.runDiagnostic("export-training", arg)
 	case "/runreport":
 		s.runDiagnostic("runreport", arg)
+	case "/cost":
+		s.runDiagnostic("cost", arg)
+	case "/knight":
+		s.runDiagnostic("knight", arg)
+	case "/lanchat":
+		s.runDiagnostic("lanchat", arg)
 	case "/inspector", "/panels":
 		s.OpenInspector()
 	case "/instructions", "/context", "/memory", "/rules":

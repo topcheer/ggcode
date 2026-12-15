@@ -14,6 +14,8 @@ import (
 	"github.com/topcheer/ggcode/internal/cron"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
+	"github.com/topcheer/ggcode/internal/knight"
+	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/plugin"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -36,6 +38,8 @@ type tui2RuntimeDeps struct {
 	taskMgr             *task.Manager
 	cronScheduler       *cron.Scheduler
 	pluginMgr           *plugin.Manager
+	knight              *knight.Knight
+	lanchat             *lanchat.Hub
 }
 
 // runOpenTUI is the opt-in --tui=opentui frontend. It reuses the same agent,
@@ -161,7 +165,7 @@ func runOpenTUI(
 		UsageProvider:  func() []tui2.UsageInfo { return openTUIUsageInfos(cfg) },
 		GoalProvider:   func() string { return openTUIGoalReport(workingDir) },
 		OnDiagnostic: func(kind, arg string) (string, error) {
-			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg)
+			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.knight, deps.lanchat, cfg)
 		},
 		SessionSearch: func(query string, limit int) []tui2.SessionSearchHit {
 			if store == nil {
