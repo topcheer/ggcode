@@ -176,11 +176,23 @@ func (s *Shell) undoLastCheckpoint() {
 		return
 	}
 	if s.running {
-		s.toast("Run in progress \u00b7 stop the run before undo", s.theme.Warning)
+		s.toast("Run in progress · stop the run before undo", s.theme.Warning)
+		return
+	}
+	if len(ctrl.Checkpoints()) == 0 {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Nothing to undo."}, true)
+		s.SetStatus("Nothing to undo")
+		s.toast("Nothing to undo", s.theme.Muted)
 		return
 	}
 	path, err := ctrl.UndoLastCheckpoint()
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "nothing to undo") {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "Nothing to undo."}, true)
+			s.SetStatus("Nothing to undo")
+			s.toast("Nothing to undo", s.theme.Muted)
+			return
+		}
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Undo failed: " + err.Error()}, true)
 		s.SetStatus("Undo failed")
 		return

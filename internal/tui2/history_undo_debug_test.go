@@ -74,9 +74,9 @@ func TestCheckpointsPanelAndUndoCommands(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "composer focus after checkpoints", func() bool { return app.Focused() == sh.composer.Node })
 
-	// /undo with no checkpoints reports an error row (no panic).
+	// /undo with no checkpoints reports a clear no-op (no panic).
 	typeAndEnter(sim, "/undo")
-	waitText(t, app, sim, "Undo failed: nothing to undo")
+	waitText(t, app, sim, "Nothing to undo")
 	waitForUI(t, app, "composer focus after undo", func() bool { return app.Focused() == sh.composer.Node })
 }
 
