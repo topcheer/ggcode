@@ -124,6 +124,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenSessionInfo,
 		},
 		{
+			id: "usage.open", title: "Vendor usage", desc: "Check vendor quota and balance usage (/usage)",
+			run: s.OpenUsage,
+		},
+		{
 			id: "stats.open", title: "Session metrics", desc: "Latency, token, tool and per-turn metrics (/stats)",
 			run: s.OpenStats,
 		},

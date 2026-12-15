@@ -46,7 +46,7 @@ func TestSessionInfoSlashAndPalette(t *testing.T) {
 	})
 
 	// Legacy aliases open the same dialog.
-	for _, alias := range []string{"/usage"} {
+	for _, alias := range []string{"/status"} {
 		typeAndEnter(sim, alias)
 		waitForUI(t, app, alias+" opens session info", func() bool { return sh.infoOpen })
 		sim.InjectKey(tcell.KeyEsc, 0, 0)

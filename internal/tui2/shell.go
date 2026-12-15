@@ -56,6 +56,7 @@ type Options struct {
 	SessionSearch   func(query string, limit int) []SessionSearchHit
 	ConfigProvider  func() []SettingInfo
 	StatsProvider   func() string
+	UsageProvider   func() []UsageInfo
 	OnModelSwitch   func(vendor, endpoint, model string) error
 	ModelOptions    []ModelOption
 	OnTurnComplete  func()
@@ -158,6 +159,10 @@ type Shell struct {
 	searchCache      map[string][]SessionSearchHit
 	searchInflight   map[string]bool
 	configPanel      *listPanelState
+	usagePanel       *listPanelState
+	usageCache       []UsageInfo
+	usageLoaded      bool
+	usageInflight    bool
 	statsOpen        bool
 	statsDLG         *widgets.Dialog
 	statsMD          *widgets.Markdown

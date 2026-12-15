@@ -27,6 +27,22 @@ type SessionSummary struct {
 	Pinned  bool
 }
 
+// UsageInfo is one vendor quota/balance entry shown by /usage.
+type UsageInfo struct {
+	Vendor  string
+	Balance string
+	Windows []UsageWindowInfo
+	Source  string
+	Error   string
+}
+
+// UsageWindowInfo describes one quota window (for example a 5h or weekly cap).
+type UsageWindowInfo struct {
+	Label       string
+	UsedPercent float64
+	ResetsAt    string
+}
+
 // SettingInfo is one safe key/value entry shown in the /config panel.
 // Secrets must never be included by providers.
 type SettingInfo struct {

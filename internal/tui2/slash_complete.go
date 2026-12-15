@@ -46,6 +46,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/info", "Show session model, mode and usage"},
 	{"/stats", "Show session latency, tool and turn metrics"},
 	{"/config", "Browse safe configuration settings"},
+	{"/usage", "Check vendor quota and balance usage"},
 	{"/copy", "Copy the last assistant response"},
 	{"/edit", "Edit the last prompt in the composer"},
 	{"/retry", "Resend the last prompt"},

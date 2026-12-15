@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/usage"
 )
 
 // openTUISettingInfos exposes safe, read-only configuration values to the
@@ -53,4 +56,43 @@ func openTUISettingInfos(cfg *config.Config) []tui2.SettingInfo {
 		tui2.SettingInfo{Group: "runtime", Key: "sandbox_enabled", Value: fmt.Sprint(cfg.Sandbox.Enabled)},
 	)
 	return settings
+}
+
+// openTUIUsageInfos fetches quota/balance usage for the active endpoint using
+// the same usage probes as the legacy Bubble Tea TUI. It is called from a
+// background goroutine by the usage panel.
+func openTUIUsageInfos(cfg *config.Config) []tui2.UsageInfo {
+	if cfg == nil {
+		return nil
+	}
+	resolved, err := cfg.ResolveEndpointSelection(cfg.Vendor, cfg.Endpoint, cfg.Model)
+	if err != nil || resolved == nil || resolved.APIKey == "" {
+		return nil
+	}
+	svc := usage.DefaultService()
+	vendor := svc.Resolve(resolved.BaseURL)
+	if vendor == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	info, err := svc.Get(ctx, vendor, resolved.BaseURL, resolved.APIKey)
+	if err != nil {
+		return []tui2.UsageInfo{{Vendor: vendor, Error: err.Error()}}
+	}
+	if info == nil {
+		return []tui2.UsageInfo{{Vendor: vendor}}
+	}
+	out := tui2.UsageInfo{Vendor: info.Vendor, Source: info.Source}
+	if info.Balance != nil {
+		out.Balance = fmt.Sprintf("%.2f", *info.Balance)
+	}
+	for _, w := range info.Windows {
+		win := tui2.UsageWindowInfo{Label: w.Label, UsedPercent: w.UsedPercent}
+		if !w.ResetsAt.IsZero() {
+			win.ResetsAt = w.ResetsAt.Local().Format("01-02 15:04")
+		}
+		out.Windows = append(out.Windows, win)
+	}
+	return []tui2.UsageInfo{out}
 }
