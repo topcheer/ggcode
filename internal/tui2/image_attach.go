@@ -1,0 +1,152 @@
+package tui2
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	ggimage "github.com/topcheer/ggcode/internal/image"
+	"github.com/topcheer/ggcode/internal/provider"
+)
+
+// attachedImage is one image waiting to be sent with the next prompt.
+type attachedImage struct {
+	filename    string
+	sourcePath  string
+	placeholder string
+	img         ggimage.Image
+}
+
+func (s *Shell) handleImageSlash(arg string) {
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /image <path> | paste | list | remove | clear"}, true)
+		return
+	}
+	fields := strings.Fields(arg)
+	switch strings.ToLower(fields[0]) {
+	case "list":
+		if len(s.pendingImages) == 0 {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "No images attached."}, true)
+			return
+		}
+		var b strings.Builder
+		b.WriteString("Attached images:\n")
+		for i, img := range s.pendingImages {
+			fmt.Fprintf(&b, "  %d. %s\n", i+1, img.filename)
+		}
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: strings.TrimRight(b.String(), "\n")}, true)
+		return
+	case "remove", "rm", "del", "delete":
+		if len(s.pendingImages) == 0 {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "No images attached."}, true)
+			return
+		}
+		img := s.pendingImages[len(s.pendingImages)-1]
+		s.pendingImages = s.pendingImages[:len(s.pendingImages)-1]
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Removed: " + img.filename}, true)
+		return
+	case "clear", "reset":
+		n := len(s.pendingImages)
+		s.pendingImages = nil
+		if n == 0 {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "No images attached."}, true)
+			return
+		}
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Cleared %d image(s).", n)}, true)
+		return
+	case "paste":
+		imgs, err := ggimage.ReadClipboardImages()
+		if err != nil {
+			s.appendEntry(&Entry{Kind: EntryError, Text: "Clipboard image paste failed: " + err.Error()}, true)
+			return
+		}
+		if len(imgs) == 0 {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "No image found in the clipboard."}, true)
+			return
+		}
+		for i, img := range imgs {
+			ext := strings.TrimPrefix(img.MIME, "image/")
+			if ext == "" || ext == img.MIME {
+				ext = "png"
+			}
+			filename := fmt.Sprintf("clipboard-%d-%d.%s", time.Now().UnixNano(), i, ext)
+			s.pendingImages = append(s.pendingImages, attachedImage{
+				filename:    filename,
+				placeholder: ggimage.Placeholder(filename, img),
+				img:         img,
+			})
+		}
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Attached %d clipboard image(s).", len(imgs))}, true)
+		s.SetStatus(fmt.Sprintf("Images attached · %d", len(s.pendingImages)))
+		return
+	}
+
+	path := strings.Trim(arg, `"`)
+	if path == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /image <path> | paste | list | remove | clear"}, true)
+		return
+	}
+	img, err := ggimage.ReadFile(path)
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Reading image failed: " + err.Error()}, true)
+		return
+	}
+	sourcePath, err := filepath.Abs(path)
+	if err != nil {
+		sourcePath = path
+	}
+	attached := attachedImage{
+		filename:    filepath.Base(path),
+		sourcePath:  sourcePath,
+		placeholder: ggimage.Placeholder(path, img),
+		img:         img,
+	}
+	s.pendingImages = append(s.pendingImages, attached)
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Attached image: " + attached.placeholder}, true)
+	s.SetStatus(fmt.Sprintf("Image attached · %d pending", len(s.pendingImages)))
+}
+
+func (s *Shell) takePendingImages() []attachedImage {
+	imgs := s.pendingImages
+	s.pendingImages = nil
+	return imgs
+}
+
+func displayPromptWithImages(text string, imgs []attachedImage) string {
+	display := strings.TrimSpace(text)
+	for _, img := range imgs {
+		display = strings.TrimSpace(img.placeholder + " " + display)
+	}
+	return display
+}
+
+// buildTurnContent returns nil for a text-only turn. With images it returns
+// the text block plus native image blocks; the path hints keep the turn
+// useful if the endpoint rejects image blocks and the backend retries
+// text-only.
+func (s *Shell) buildTurnContent(prompt string, imgs []attachedImage) []provider.ContentBlock {
+	if len(imgs) == 0 {
+		return nil
+	}
+	text := strings.TrimSpace(prompt)
+	var hints []string
+	for _, img := range imgs {
+		path := strings.TrimSpace(img.sourcePath)
+		if path == "" {
+			path = img.filename
+		}
+		if path != "" {
+			hints = append(hints, path)
+		}
+	}
+	if len(hints) > 0 {
+		text = strings.TrimSpace(text + "\n\n[Attached image path(s): " + strings.Join(hints, ", ") + "]")
+	}
+	content := []provider.ContentBlock{provider.TextBlock(text)}
+	for _, img := range imgs {
+		content = append(content, provider.ImageBlock(img.img.MIME, ggimage.EncodeBase64(img.img)))
+	}
+	return content
+}

@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -272,7 +273,7 @@ func (b *AgentBackend) RunTurn(ctx context.Context, prompt string, req TurnReque
 	b.usage = provider.TokenUsage{}
 	b.mu.Unlock()
 
-	err := b.ag.RunStream(ctx, prompt, func(ev provider.StreamEvent) {
+	onEvent := func(ev provider.StreamEvent) {
 		if ev.Usage != nil {
 			b.mu.Lock()
 			b.usage = b.usage.Add(*ev.Usage)
@@ -281,7 +282,19 @@ func (b *AgentBackend) RunTurn(ctx context.Context, prompt string, req TurnReque
 		if req.OnEvent != nil {
 			req.OnEvent(ev)
 		}
-	})
+	}
+
+	var err error
+	if len(req.Content) > 0 {
+		err = b.ag.RunStreamWithContent(ctx, req.Content, onEvent)
+		if err != nil && !errors.Is(err, context.Canceled) && provider.IsImageBlockFallbackCandidate(err) {
+			// The endpoint rejected native image blocks; retry the same turn
+			// text-only so the user still gets a response.
+			err = b.ag.RunStream(ctx, prompt, onEvent)
+		}
+	} else {
+		err = b.ag.RunStream(ctx, prompt, onEvent)
+	}
 	b.saveSession(prompt)
 	return err
 }

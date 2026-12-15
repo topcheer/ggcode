@@ -334,8 +334,8 @@ func TestBatchThreeSlashCommandsUseHooks(t *testing.T) {
 	})
 	uiEval(t, app, func() bool { sh.composer.SetValue(""); return true })
 	typeAndEnter(sim, "/image /tmp/x.png")
-	waitForUI(t, app, "image dropped notice", func() bool {
-		return strings.Contains(strings.Join(entriesText(sh), "\n"), "Image attachment is not implemented")
+	waitForUI(t, app, "image read error", func() bool {
+		return strings.Contains(strings.Join(entriesText(sh), "\n"), "Reading image failed")
 	})
 }
 

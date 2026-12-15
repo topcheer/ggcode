@@ -42,7 +42,7 @@ commands. Platform aliases are counted separately because a user typing
 | `/feishu` | superseded-by `/im` (Feishu platform wizard) |
 | `/forecast` | done |
 | `/guidance` | done |
-| `/image` | dropped (tui2 has no image content-block pipeline; /files remains for path insertion; needs a dedicated image attach milestone) |
+| `/image` | done (native image content-block pipeline: `/image <path>`, `paste`, `list`, `remove`, `clear`; backend sends text + image blocks and retries text-only when the endpoint rejects image blocks) |
 | `/impersonate` | done (opens impersonate workbench) |
 | `/init` | done |
 | `/irc` | superseded-by `/im` (IRC platform wizard) |
@@ -241,6 +241,12 @@ returned to `zsh` with the TUI process gone. The stall is provider-side
       `zsh`. Reloading the stored session also rendered clean history.
       E2E is closed as validated-with-provider-caveat (earlier 30s stall
       warning was provider-side; no stall warning appeared in this run).
+- [x] Implement native image attachments for `/image`.
+      Evidence: `image_attach.go` adds pending-image state, path/clipboard
+      attach, list/remove/clear, and text + image `provider.ContentBlock`
+      construction; `AgentBackend.RunTurn` uses `RunStreamWithContent` and
+      retries text-only on image-block rejection. Tests:
+      `TestImageSlashAttachesImageToNextTurn`, `TestImageSlashListAndClear`.
 - [x] Strip leaked `<think>`/`</think>` markup from streamed assistant
       text and from stored-history reconstruction.
       Evidence: commit `50612c6b3`; `TestThinkMarkupIsRoutedToReasoningEntry`,

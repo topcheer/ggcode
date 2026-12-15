@@ -100,6 +100,10 @@ type SessionInfo struct {
 type TurnRequest struct {
 	OnEvent    func(provider.StreamEvent)
 	OnApproval func(ctx context.Context, toolName, input string) permission.Decision
+	// Content, when non-empty, is the full user message (text plus image
+	// blocks). It is used for image attachments; ordinary text turns leave it
+	// nil and send only the prompt string.
+	Content []provider.ContentBlock
 }
 
 // Backend is the narrow seam between the opentui shell and the agent layer.

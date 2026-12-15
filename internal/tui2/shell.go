@@ -141,8 +141,9 @@ type Options struct {
 }
 
 type queuedPrompt struct {
-	text  string
-	entry *Entry
+	text   string
+	entry  *Entry
+	images []attachedImage
 }
 
 // Shell is the opentui ggcode shell: header, session sidebar, transcript,
@@ -195,6 +196,7 @@ type Shell struct {
 	nextTurn        int
 	activeTurn      atomic.Int64
 	spinnerStop     func()
+	pendingImages   []attachedImage
 
 	streamMu         sync.Mutex
 	pendingText      string
@@ -1022,16 +1024,20 @@ func (s *Shell) Submit(text string) {
 	if s.running {
 		// Queue follow-ups instead of rejecting them: the message shows up as
 		// a dimmed user row and starts automatically when the current turn ends.
+		imgs := s.takePendingImages()
+		display := displayPromptWithImages(text, imgs)
 		s.composer.Clear()
-		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: text, Queued: true}, true)
-		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry})
+		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true}, true)
+		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs})
 		s.updateHeaderHint()
 		s.SetStatus("Queued")
 		s.toast(fmt.Sprintf("Queued \u00b7 %d waiting", len(s.queued)), s.theme.Accent)
 		return
 	}
+	imgs := s.takePendingImages()
+	display := displayPromptWithImages(text, imgs)
 	s.composer.Clear()
-	s.appendEntry(&Entry{Kind: EntryUser, Text: text}, true)
+	s.appendEntry(&Entry{Kind: EntryUser, Text: display}, true)
 	if s.backend == nil {
 		s.lastPrompt = text
 		if s.opts.OnSubmit != nil {
@@ -1039,7 +1045,7 @@ func (s *Shell) Submit(text string) {
 		}
 		return
 	}
-	s.startTurn(text)
+	s.startTurn(text, imgs)
 }
 
 // CancelRun cancels the in-flight turn and any follow-ups queued behind it.
@@ -1095,7 +1101,7 @@ func (s *Shell) startNextQueued() bool {
 		s.refreshEntry(next.entry)
 	}
 	s.updateHeaderHint()
-	s.startTurn(next.text)
+	s.startTurn(next.text, next.images)
 	return true
 }
 
@@ -1451,6 +1457,7 @@ func (s *Shell) ClearTranscript() {
 	s.entries = nil
 	s.currentAssistant = nil
 	s.currentReasoning = nil
+	s.pendingImages = nil
 	s.list.Reload(0)
 	s.updateTranscriptVisibility()
 	s.SetStatus("Transcript cleared")
@@ -1966,7 +1973,7 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 	}
 }
 
-func (s *Shell) startTurn(prompt string) {
+func (s *Shell) startTurn(prompt string, images []attachedImage) {
 	s.lastPrompt = prompt
 	s.nextTurn++
 	turn := s.nextTurn
@@ -1987,12 +1994,14 @@ func (s *Shell) startTurn(prompt string) {
 	s.SetStatus("Thinking\u2026")
 	s.startSpinner()
 	s.list.ScrollToBottom()
-	go s.runBackendTurn(ctx, turn, prompt)
+	content := s.buildTurnContent(prompt, images)
+	go s.runBackendTurn(ctx, turn, prompt, content)
 }
 
-func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string) {
+func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, content []provider.ContentBlock) {
 	backend := s.backend
 	req := TurnRequest{
+		Content: content,
 		OnEvent: func(ev provider.StreamEvent) {
 			s.onBackendEvent(turn, ev)
 		},

@@ -645,10 +645,6 @@ func (s *Shell) handleContinueTaskSlash() {
 	s.Submit(fmt.Sprintf("Continue task %q: %s", task.Subject, task.Description))
 }
 
-func (s *Shell) handleImageSlash(arg string) {
-	s.appendEntry(&Entry{Kind: EntryError, Text: "Image attachment is not implemented in tui2 yet; use /files to insert a path. Tracked as a dropped parity row pending a real image content-block pipeline."}, true)
-}
-
 func (s *Shell) handleNotifySlash(arg string) {
 	if s.opts.OnNotifyChange == nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Notification settings are not available in this session."}, true)
