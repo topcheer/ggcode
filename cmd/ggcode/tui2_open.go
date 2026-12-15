@@ -566,6 +566,27 @@ func runOpenTUI(
 			}
 			return nil
 		},
+		OnIMBind: func(name string) error {
+			if deps.imMgr == nil {
+				return fmt.Errorf("IM runtime unavailable")
+			}
+			if err := deps.imMgr.BindAdapterToWorkspace(name, workingDir); err != nil {
+				return err
+			}
+			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, deps.imMgr)
+		},
+		OnIMUnbind: func(name string) error {
+			if deps.imMgr == nil {
+				return fmt.Errorf("IM runtime unavailable")
+			}
+			return deps.imMgr.UnbindAdapter(name)
+		},
+		OnIMClearChannel: func(name string) error {
+			if deps.imMgr == nil {
+				return fmt.Errorf("IM runtime unavailable")
+			}
+			return deps.imMgr.ClearChannelByAdapter(name)
+		},
 		PluginProvider: func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
 		TaskProvider: func() []tui2.TaskInfo {
 			if taskMgr == nil {

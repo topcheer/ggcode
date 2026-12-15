@@ -190,6 +190,30 @@ func (s *Shell) OpenIM() {
 				},
 			},
 			{
+				Label: func(*listPanelState) string { return "Bind workspace" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.imPanelAction("bind", item.ID)
+					}
+				},
+			},
+			{
+				Label: func(*listPanelState) string { return "Unbind" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.imPanelAction("unbind", item.ID)
+					}
+				},
+			},
+			{
+				Label: func(*listPanelState) string { return "Clear channel" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.imPanelAction("clear", item.ID)
+					}
+				},
+			},
+			{
 				Label: func(pl *listPanelState) string {
 					if item, ok := pl.selected(); ok {
 						if info := s.imInfoByName(item.ID); info != nil && info.Muted {
@@ -253,6 +277,11 @@ func (s *Shell) imPanelAction(action, name string) {
 		s.imInfos = s.opts.IMProvider()
 	}
 	switch action {
+	case "bind", "unbind", "clear":
+		s.SetStatus("IM: " + action + " " + name)
+		if s.imPanel != nil {
+			s.imPanel.refresh(true)
+		}
 	case "toggle":
 		if info := s.imInfoByName(name); info != nil && info.Enabled {
 			s.toast("Enabled "+name, s.theme.Success)

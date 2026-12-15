@@ -90,6 +90,9 @@ type Options struct {
 	IMConfigProvider  func() []IMAdapterConfigInfo
 	OnIMSave          func(original string, in IMAdapterConfigInfo) error
 	OnIMDelete        func(name string) error
+	OnIMBind          func(name string) error
+	OnIMUnbind        func(name string) error
+	OnIMClearChannel  func(name string) error
 	SettingsProvider  func() SettingsInput
 	OnSettingsSave    func(SettingsInput) error
 	PluginProvider    func() []PluginInfo

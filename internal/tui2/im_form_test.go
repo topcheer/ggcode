@@ -32,6 +32,7 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 	configs := []IMAdapterConfigInfo{}
 	saved := []IMAdapterConfigInfo{}
 	deleted := []string{}
+	bindActions := []string{}
 	sh := New(Options{
 		App: app, SessionName: "im-form", Backend: &fakeBackend{},
 		IMProvider: func() []IMAdapterInfo {
@@ -56,12 +57,15 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 			return nil
 		},
 		OnIMAction: func(action, name string) error {
-			if action == "toggle" {
+			switch action {
+			case "toggle":
 				for i := range configs {
 					if configs[i].Name == name {
 						configs[i].Enabled = !configs[i].Enabled
 					}
 				}
+			case "bind", "unbind", "clear":
+				bindActions = append(bindActions, action+":"+name)
 			}
 			return nil
 		},
@@ -114,6 +118,9 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 	waitForUI(t, app, "panel reopened", func() bool { return sh.imPanel != nil })
 	uiEval(t, app, func() bool { sh.imPanelAction("toggle", "slack-team"); return true })
 	waitForUI(t, app, "existing disable action", func() bool { return len(configs) == 1 && !configs[0].Enabled })
+
+	clickText(t, sim, app, "Bind workspace")
+	waitForUI(t, app, "bind action", func() bool { return len(bindActions) == 1 && bindActions[0] == "bind:slack-team" })
 
 	clickText(t, sim, app, "Delete")
 	waitForUI(t, app, "im deleted", func() bool { return len(deleted) == 1 && len(configs) == 0 })
