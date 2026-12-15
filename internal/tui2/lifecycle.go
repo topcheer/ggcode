@@ -112,16 +112,29 @@ func (s *Shell) startShare() {
 		return
 	}
 	s.SetStatus("Starting share tunnel")
-	url, err := s.opts.OnShareStart()
-	if err != nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "Share failed: " + err.Error()}, true)
-		s.SetStatus("Share failed")
-		s.toast("Share failed", s.theme.Danger)
-		return
-	}
-	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Share URL: " + url}, true)
-	s.SetStatus("Sharing: " + url)
-	s.toast("Share tunnel active", s.theme.Success)
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Starting share tunnel…"}, true)
+	start := s.opts.OnShareStart
+	go func() {
+		invite, err := start()
+		s.ui(func() {
+			if err != nil {
+				s.appendEntry(&Entry{Kind: EntryError, Text: "Share failed: " + err.Error()}, true)
+				s.SetStatus("Share failed")
+				s.toast("Share failed", s.theme.Danger)
+				return
+			}
+			text := "Share URL: " + invite.URL
+			if strings.TrimSpace(invite.QRCode) != "" {
+				text += "\n\nScan with GGCode Mobile:\n" + invite.QRCode
+			}
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: text}, true)
+			if invite.URL != "" {
+				_ = s.app.CopyText(invite.URL)
+			}
+			s.SetStatus("Sharing: " + invite.URL)
+			s.toast("Share tunnel active", s.theme.Success)
+		})
+	}()
 }
 
 func (s *Shell) stopShare() {

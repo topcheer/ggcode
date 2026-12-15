@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
@@ -29,6 +29,7 @@ import (
 	"github.com/topcheer/ggcode/internal/task"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/tunnel"
 	"github.com/topcheer/ggcode/internal/update"
 	"github.com/topcheer/ggcode/internal/version"
 	"github.com/topcheer/ggcode/internal/webui"
@@ -122,13 +123,13 @@ func runOpenTUI(
 	theme, themeName := tui2.ThemeByName(themeName)
 	webuiURL := ""
 	var webuiSrv *webui.Server
-	var tunnelCtl *webui.TunnelCtl
+	shareHost := &agentruntime.TunnelHost{}
+	var shareMu sync.Mutex
 	if cfg != nil {
 		srv := webui.NewServer(cfg)
 		srv.SetSessionStore(store, workingDir)
 		if addr, err := srv.Start("127.0.0.1:0"); err == nil {
 			webuiSrv = srv
-			tunnelCtl = &webui.TunnelCtl{}
 			webuiURL = fmt.Sprintf("http://%s#token=%s", addr, srv.Token())
 		} else {
 			debug.Log("tui2", "webui start failed: %v", err)
@@ -235,35 +236,82 @@ func runOpenTUI(
 			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.knight, deps.lanchat, cfg)
 		},
 		OnWebUIURL: func() string { return webuiURL },
-		OnShareStart: func() (string, error) {
-			if tunnelCtl == nil || webuiURL == "" {
-				return "", fmt.Errorf("WebUI server is not running")
-			}
-			u, err := url.Parse(webuiURL)
-			if err != nil || u.Host == "" {
-				return "", fmt.Errorf("invalid WebUI address")
-			}
-			shareURL, _, err := tunnelCtl.StartTunnelOpts(u.Host, cfg.ETunnel.Subdomain, cfg.ETunnel.Token)
+		OnShareStart: func() (tui2.ShareInvite, error) {
+			shareMu.Lock()
+			host := shareHost
+			shareMu.Unlock()
+			info := backend.Info()
+			res, err := host.StartShare(agentruntime.ShareConfig{
+				Workspace: workingDir,
+				Model:     info.Model,
+				Provider:  info.Vendor,
+				Mode:      info.Mode,
+				Version:   version.Version,
+				Language:  cfg.Language,
+				ClientTag: "tui2",
+				SnapshotProvider: func() tunnel.BrokerSnapshot {
+					return tunnel.BrokerSnapshot{
+						SessionInfo: tunnel.SessionInfoData{
+							Workspace: workingDir,
+							Model:     info.Model,
+							Provider:  info.Vendor,
+							Mode:      info.Mode,
+							Version:   version.Version,
+							Language:  cfg.Language,
+						},
+						Status: tunnel.StatusData{Status: tunnel.StatusIdle, Message: "ready"},
+					}
+				},
+				OnCommand: func(cmd tunnel.GatewayMessage) {
+					agentruntime.RouteTunnelCommand(cmd, agentruntime.TunnelCommandHooks{
+						OnUserMessage: func(data tunnel.MessageData) {
+							if sh != nil {
+								sh.SubmitExternal(data.Text)
+							}
+						},
+						OnInterrupt: func() {
+							if sh != nil {
+								sh.CancelRun()
+							}
+						},
+						OnModeChange: func(data tunnel.ModeChangeData) {
+							_, _ = backend.SetPermissionMode(data.Mode)
+						},
+					})
+				},
+			})
 			if err != nil {
-				return "", err
+				return tui2.ShareInvite{}, err
 			}
-			if idx := strings.Index(webuiURL, "#token="); idx >= 0 {
-				shareURL += webuiURL[idx:]
-			}
-			return shareURL, nil
+			return tui2.ShareInvite{URL: res.ConnectURL, QRCode: res.QRCode, QRCodePNG: res.QRCodePNG}, nil
 		},
 		OnShareStop: func() error {
-			if tunnelCtl == nil {
-				return fmt.Errorf("share tunnel is not active")
-			}
-			tunnelCtl.StopTunnel()
+			shareMu.Lock()
+			host := shareHost
+			shareMu.Unlock()
+			host.StopShare()
 			return nil
 		},
 		OnShareStatus: func() string {
-			if tunnelCtl == nil {
-				return ""
+			shareMu.Lock()
+			host := shareHost
+			shareMu.Unlock()
+			if info := host.GetShareInfo(); info != nil {
+				return info.ConnectURL
 			}
-			return tunnelCtl.TunnelURL()
+			return ""
+		},
+		OnStreamEvent: func(ev provider.StreamEvent) {
+			shareMu.Lock()
+			host := shareHost
+			shareMu.Unlock()
+			host.PushStreamEvent(ev)
+		},
+		OnUserPrompt: func(text string) {
+			shareMu.Lock()
+			host := shareHost
+			shareMu.Unlock()
+			host.PushUserMessage(text)
 		},
 		OnRestart: func(debugMode bool) {
 			execPath, _ := os.Executable()

@@ -35,6 +35,14 @@ type Message struct {
 	ToolError  bool
 }
 
+// ShareInvite is the mobile-share invitation surfaced by the shell. The QR
+// text is rendered inline so the user can scan it from the terminal.
+type ShareInvite struct {
+	URL       string
+	QRCode    string
+	QRCodePNG []byte
+}
+
 // Options configures the opentui shell. App is optional for tests; when nil the
 // shell creates its own opentui app.
 type Options struct {
@@ -79,9 +87,11 @@ type Options struct {
 	OnCronUpdate      func(id, schedule, prompt string, queueIfBusy bool) error
 	OnCronValidate    func(schedule string) (string, error)
 	OnWebUIURL        func() string
-	OnShareStart      func() (string, error)
+	OnShareStart      func() (ShareInvite, error)
 	OnShareStop       func() error
 	OnShareStatus     func() string
+	OnStreamEvent     func(provider.StreamEvent)
+	OnUserPrompt      func(string)
 	OnRestart         func(debug bool)
 	OnUpdateCheck     func() (string, error)
 	OnUpdateApply     func() (string, error)
@@ -942,6 +952,9 @@ func (s *Shell) SubmitExternal(text string) {
 // the legacy OnSubmit hook / local echo when no backend is attached).
 func (s *Shell) Submit(text string) {
 	text = strings.TrimSpace(text)
+	if s.opts.OnUserPrompt != nil && text != "" {
+		s.opts.OnUserPrompt(text)
+	}
 	if text == "" {
 		return
 	}
@@ -1639,6 +1652,9 @@ func (s *Shell) flushDeltas(turn int) {
 // onBackendEvent is called from the backend goroutine and marshals onto the UI
 // loop. Text/reasoning deltas are coalesced by queueDelta.
 func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
+	if s.opts.OnStreamEvent != nil {
+		s.opts.OnStreamEvent(ev)
+	}
 	switch ev.Type {
 	case provider.StreamEventText:
 		if ev.Text != "" {
