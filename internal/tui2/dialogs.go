@@ -124,6 +124,34 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenSessionInfo,
 		},
 		{
+			id: "sessions.open", title: "Switch session", desc: "Search and switch between open sessions (/sessions)",
+			run: s.OpenSessions,
+		},
+		{
+			id: "mcp.open", title: "MCP servers", desc: "Inspect, reconnect, refresh or toggle MCP servers (/mcp)",
+			run: s.OpenMCP,
+		},
+		{
+			id: "im.open", title: "IM adapters", desc: "Inspect, mute or toggle IM adapters (/im)",
+			run: s.OpenIM,
+		},
+		{
+			id: "agents.open", title: "Agents & teams", desc: "Live subagent and swarm teammate streaming output (/agents)",
+			run: s.OpenAgents,
+		},
+		{
+			id: "skills.open", title: "Browse skills", desc: "Search skills and insert a ready-to-send prompt (/skills)",
+			run: s.OpenSkills,
+		},
+		{
+			id: "tools.open", title: "Browse tools", desc: "Search registered tools and copy a tool name (/tools)",
+			run: s.OpenTools,
+		},
+		{
+			id: "files.open", title: "Browse files", desc: "Browse the workspace and insert file paths (/files)",
+			run: s.OpenFiles,
+		},
+		{
 			id: "sidebar.toggle", title: "Toggle sidebar", desc: "Show or hide the session list",
 			run: s.ToggleSidebar,
 		},

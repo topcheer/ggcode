@@ -1,0 +1,208 @@
+package tui2
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+func mcpStatusSummary(info MCPInfo) string {
+	state := "disconnected"
+	switch {
+	case info.Disabled:
+		state = "disabled"
+	case info.OAuthRequired || info.Pending:
+		state = "auth required"
+	case info.Connected:
+		state = "connected"
+	case strings.TrimSpace(info.Error) != "":
+		state = "error"
+	case strings.TrimSpace(info.Status) != "":
+		state = info.Status
+	}
+	parts := []string{state}
+	if info.Transport != "" {
+		parts = append(parts, info.Transport)
+	}
+	if n := len(info.ToolNames); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d tools", n))
+	}
+	if n := len(info.PromptNames); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d prompts", n))
+	}
+	if n := len(info.ResourceNames); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d resources", n))
+	}
+	return strings.Join(parts, " \u00b7 ")
+}
+
+func mcpSelectItem(info MCPInfo) widgets.SelectItem {
+	icon := "\u25cb"
+	if info.Connected && !info.Disabled {
+		icon = "\u25cf"
+	} else if info.Error != "" && !info.Disabled {
+		icon = "\u2717"
+	}
+	label := icon + " " + info.Name
+	desc := mcpStatusSummary(info)
+	if info.Error != "" {
+		desc += " \u00b7 " + compactOneLine(info.Error, 60)
+	}
+	return widgets.SelectItem{ID: info.Name, Label: label, Description: desc}
+}
+
+func compactOneLine(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	if max < 2 {
+		return string(r[:max])
+	}
+	return string(r[:max-1]) + "\u2026"
+}
+
+// OpenMCP opens the MCP servers panel.
+func (s *Shell) OpenMCP() {
+	if s.mcpPanel != nil || s.approval != nil || s.liveTopLayer() != nil {
+		return
+	}
+	if s.opts.MCPProvider == nil {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "MCP is unavailable in this session."}, true)
+		s.SetStatus("MCP unavailable")
+		return
+	}
+	s.mcpInfos = s.opts.MCPProvider()
+	p := s.openListPanel(listPanelConfig{
+		ID:          "mcp.panel",
+		Title:       "MCP servers",
+		Placeholder: "Filter MCP servers\u2026",
+		Width:       82,
+		Items: func(q string) []widgets.SelectItem {
+			q = strings.ToLower(strings.TrimSpace(q))
+			items := make([]widgets.SelectItem, 0, len(s.mcpInfos))
+			for _, info := range s.mcpInfos {
+				hay := strings.ToLower(info.Name + " " + info.Transport + " " + info.Status + " " + strings.Join(info.ToolNames, " "))
+				if q != "" && !strings.Contains(hay, q) {
+					continue
+				}
+				items = append(items, mcpSelectItem(info))
+			}
+			return items
+		},
+		Detail: func(p *listPanelState, idx int) string {
+			item, ok := p.sel.SelectedItem()
+			if !ok {
+				return ""
+			}
+			for _, info := range s.mcpInfos {
+				if info.Name != item.ID {
+					continue
+				}
+				var parts []string
+				parts = append(parts, "server: "+info.Name+" \u00b7 "+mcpStatusSummary(info))
+				if len(info.ToolNames) > 0 {
+					parts = append(parts, "tools: "+compactOneLine(strings.Join(info.ToolNames, ", "), 110))
+				}
+				if len(info.PromptNames) > 0 {
+					parts = append(parts, "prompts: "+compactOneLine(strings.Join(info.PromptNames, ", "), 110))
+				}
+				if info.Error != "" {
+					parts = append(parts, "error: "+compactOneLine(info.Error, 140))
+				}
+				return strings.Join(parts, "\n")
+			}
+			return ""
+		},
+		Hint: func(n int) string {
+			if len(s.mcpInfos) == 0 {
+				return "no MCP servers configured \u00b7 add one with `ggcode mcp install` \u00b7 esc close"
+			}
+			return fmt.Sprintf("%d/%d servers \u00b7 enter reconnect \u00b7 ctrl+d disable/enable \u00b7 ctrl+f refresh \u00b7 esc close", n, len(s.mcpInfos))
+		},
+		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
+			s.mcpPanelAction("reconnect", item.ID)
+		},
+		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
+			if ev.Key != core.KeyRune || ev.Mods&core.ModCtrl == 0 {
+				return false
+			}
+			item, ok := pl.selected()
+			if !ok {
+				return false
+			}
+			switch ev.Rune {
+			case 'r', 'R':
+				s.mcpPanelAction("reconnect", item.ID)
+				return true
+			case 'f', 'F':
+				s.mcpPanelAction("refresh", item.ID)
+				return true
+			case 'd', 'D':
+				info := s.mcpInfoByName(item.ID)
+				if info == nil {
+					return true
+				}
+				action := "disable"
+				if info.Disabled {
+					action = "enable"
+				}
+				s.mcpPanelAction(action, item.ID)
+				return true
+			}
+			return false
+		},
+		OnClose: func() { s.mcpPanel = nil },
+	})
+	s.mcpPanel = p
+}
+
+func (s *Shell) mcpInfoByName(name string) *MCPInfo {
+	for i := range s.mcpInfos {
+		if s.mcpInfos[i].Name == name {
+			return &s.mcpInfos[i]
+		}
+	}
+	return nil
+}
+
+func (s *Shell) mcpPanelAction(action, name string) {
+	if s.mcpPanel == nil || name == "" {
+		return
+	}
+	if s.opts.OnMCPAction == nil {
+		s.toast("MCP actions are unavailable", s.theme.Warning)
+		return
+	}
+	if s.running {
+		s.toast("Run in progress \u00b7 MCP actions are read-only while running", s.theme.Warning)
+		return
+	}
+	if err := s.opts.OnMCPAction(action, name); err != nil {
+		s.toast("MCP "+action+" failed: "+err.Error(), s.theme.Danger)
+		return
+	}
+	if s.opts.MCPProvider != nil {
+		s.mcpInfos = s.opts.MCPProvider()
+	}
+	switch action {
+	case "reconnect":
+		s.toast("Reconnecting "+name, s.theme.Success)
+	case "refresh":
+		s.toast("Refreshed "+name, s.theme.Success)
+	case "disable":
+		s.toast("Disabled "+name, s.theme.Warning)
+	case "enable":
+		s.toast("Enabled "+name, s.theme.Success)
+	}
+	s.SetStatus("MCP: " + action + " " + name)
+	if s.mcpPanel != nil {
+		s.mcpPanel.refresh(true)
+	}
+}
+
+// MCPInfoSnapshot returns the currently loaded MCP infos (used in tests).
+func (s *Shell) MCPInfoSnapshot() []MCPInfo { return append([]MCPInfo(nil), s.mcpInfos...) }

@@ -3,6 +3,7 @@ package tui2
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
 
 // AgentBackend bridges the tui2 shell to the existing ggcode agent, session
@@ -323,3 +325,80 @@ func compactTitle(s string, maxRunes int) string {
 }
 
 var _ Backend = (*AgentBackend)(nil)
+
+// Skills enumerates the skills exposed by the agent's skill tool.
+func (b *AgentBackend) Skills() []SkillInfo {
+	if b.ag == nil {
+		return nil
+	}
+	reg := b.ag.ToolRegistry()
+	if reg == nil {
+		return nil
+	}
+	tl, ok := reg.Get("skill")
+	if !ok || tl == nil {
+		return nil
+	}
+	var lookup toolpkg.SkillLookup
+	var lister toolpkg.SkillNameLister
+	switch st := tl.(type) {
+	case toolpkg.SkillTool:
+		lookup, lister = st.Skills, st.NameLister
+	case *toolpkg.SkillTool:
+		if st != nil {
+			lookup, lister = st.Skills, st.NameLister
+		}
+	}
+	if lister == nil {
+		return nil
+	}
+	names := append([]string(nil), lister.SkillNames()...)
+	sort.Slice(names, func(i, j int) bool {
+		return strings.ToLower(names[i]) < strings.ToLower(names[j])
+	})
+	seen := map[string]bool{}
+	out := make([]SkillInfo, 0, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[strings.ToLower(name)] {
+			continue
+		}
+		seen[strings.ToLower(name)] = true
+		info := SkillInfo{Name: name}
+		if lookup != nil {
+			if cmd, ok := lookup.Get(name); ok && cmd != nil {
+				info.Description = cmd.Description
+				info.Source = string(cmd.Source)
+				info.Path = cmd.Path
+				info.WhenToUse = cmd.WhenToUse
+				info.ArgumentHint = cmd.ArgumentHint
+			}
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// Tools enumerates the tools registered on the agent's tool registry.
+func (b *AgentBackend) Tools() []ToolInfo {
+	if b.ag == nil {
+		return nil
+	}
+	reg := b.ag.ToolRegistry()
+	if reg == nil {
+		return nil
+	}
+	tools := reg.List()
+	out := make([]ToolInfo, 0, len(tools))
+	for _, tl := range tools {
+		if tl == nil {
+			continue
+		}
+		out = append(out, ToolInfo{Name: tl.Name(), Description: tl.Description()})
+	}
+	sortToolInfos(out)
+	return out
+}
+
+var _ SkillCatalog = (*AgentBackend)(nil)
+var _ ToolCatalog = (*AgentBackend)(nil)

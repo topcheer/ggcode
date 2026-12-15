@@ -20,8 +20,8 @@ const helpText = `# Keyboard shortcuts
 - **Alt+↑/↓** previous/next session
 - **Ctrl+N** new session · **Ctrl+L** clear transcript
 - **Ctrl+Shift+C** copy selection · **Ctrl+Q** quit
-- Approvals: **y** allow · **a** always allow · **n/Esc** deny
-- Questionnaires: **↑↓** move · **Space** toggle · **Enter** next/submit · **Esc** cancel
+- Approvals: **y** allow · **a** always · **n/Esc** deny · Questions: **↑↓/Space/Enter**
+- **Ctrl+C** once closes a panel · twice quits/stops a run
 
 # Slash commands
 
@@ -31,6 +31,13 @@ const helpText = `# Keyboard shortcuts
 - **/new** — start a new session
 - **/find** — search the transcript
 - **/history** — recall an earlier prompt
+- **/sessions** — browse and switch sessions
+- **/mcp** — MCP servers panel (reconnect / refresh / enable / disable)
+- **/im** — IM adapters panel (mute / enable / disable)
+- **/agents** — live subagents & teammates streaming output
+- **/skills** — browse skills and insert an invocation prompt
+- **/tools** — browse registered tools and copy a tool name
+- **/files** — workspace file browser (insert paths)
 - **/info** — session model, mode, context usage and transcript stats
 - **/model** — switch model
 - **/mode [supervised|bypass]** — show or set permission mode
@@ -40,6 +47,7 @@ const helpText = `# Keyboard shortcuts
 - **/delete** — delete the current session
 - **/pin** / **/unpin** — pin or unpin the current session
 - **/compact** — summarize older messages to free context
+- **/stop** — stop the running turn
 - **/copy** — copy the last assistant response
 - **/edit** — load the last prompt into the composer for editing
 - **/retry** — resend the last prompt

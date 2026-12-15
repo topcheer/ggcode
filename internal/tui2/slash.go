@@ -56,6 +56,27 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.SetSessionPinned(false)
 	case "/compact":
 		s.compactContext()
+	case "/agents", "/subagents", "/swarm", "/teammates":
+		s.OpenAgents()
+	case "/mcp":
+		s.OpenMCP()
+	case "/im":
+		s.OpenIM()
+	case "/skills":
+		s.OpenSkills()
+	case "/tools":
+		s.OpenTools()
+	case "/files":
+		s.OpenFiles()
+	case "/sessions", "/resume":
+		s.OpenSessions()
+	case "/stop", "/cancel":
+		if s.running {
+			s.CancelRun()
+			s.SetStatus("Cancelling\u2026")
+		} else {
+			s.toast("Nothing is running", s.theme.Muted)
+		}
 	case "/rename", "/title":
 		s.handleRenameSlash(cmd, arg)
 	case "/mode":

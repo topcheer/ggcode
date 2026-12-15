@@ -24,6 +24,13 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/effort", "Cycle or set reasoning effort"},
 	{"/find", "Search the transcript"},
 	{"/history", "Recall an earlier prompt"},
+	{"/sessions", "Browse and switch sessions"},
+	{"/mcp", "Open MCP servers panel"},
+	{"/im", "Open IM adapters panel"},
+	{"/agents", "Live subagent and teammate streaming panel"},
+	{"/skills", "Browse and insert skills"},
+	{"/tools", "Browse registered tools"},
+	{"/files", "Browse workspace files and insert paths"},
 	{"/info", "Show session model, mode and usage"},
 	{"/copy", "Copy the last assistant response"},
 	{"/edit", "Edit the last prompt in the composer"},
@@ -38,6 +45,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/clear", "Clear the transcript"},
 	{"/sidebar", "Toggle the session sidebar"},
 	{"/expand", "Expand or collapse the newest tool/thinking row"},
+	{"/stop", "Stop the running turn"},
 	{"/quit", "Exit ggcode"},
 }
 
