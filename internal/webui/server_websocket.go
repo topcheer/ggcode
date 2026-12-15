@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/safego"
@@ -387,7 +388,7 @@ func (s *Server) runAgentMessage(requestCtx context.Context, conn *websocket.Con
 			if m := streamEventToJSON(event); m != nil {
 				send(m)
 			}
-		}, "human")
+		}, agent.OriginHuman)
 		if err != nil && ctx.Err() == nil {
 			send(map[string]interface{}{"type": "error", "error": err.Error()})
 		}

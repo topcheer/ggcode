@@ -482,7 +482,7 @@ func (al *AgentLoop) ExecutePrompt(ctx context.Context, prompt []ContentBlock) e
 	// switch_mode and the command tools resolve the session's mode from ctx.
 	ctx = tool.WithModeSwitcher(ctx, sessionModeSwitcher{al: al})
 
-	err := al.agent.RunStreamWithContent(ctx, providerContent, onEvent, "human")
+	err := al.agent.RunStreamWithContent(ctx, providerContent, onEvent, agent.OriginHuman)
 	if err != nil {
 		return fmt.Errorf("agent execution: %w", err)
 	}

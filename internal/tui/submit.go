@@ -16,6 +16,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/image"
@@ -506,7 +507,7 @@ func (m *Model) runAgentWithContent(ctx context.Context, runID int, content []pr
 			}
 			round.Reset()
 		}
-	}, "human")
+	}, agent.OriginHuman)
 
 	closeBatchDone()
 

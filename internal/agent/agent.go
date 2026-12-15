@@ -1197,6 +1197,15 @@ func (a *Agent) Clear() {
 	a.contextManager.Clear()
 }
 
+// OriginHuman marks a run whose text is the user's own words - typed at this
+// machine, or at one of its direct prompts (the IDE's, the CLI's). It is what
+// lets a turn add to or lift from the persisted refusal ledger. Every other
+// turn leaves the ledger alone: a sub-agent's task, a remote peer's request, a
+// cron prompt or an expanded skill is not the user refusing anything, and
+// taken for it they persisted 30-day blocks on the user's own writes and
+// lifted refusals a blocked parent had just been told to respect.
+const OriginHuman = "human"
+
 func (a *Agent) RunStream(ctx context.Context, userMsg string, onEvent func(provider.StreamEvent), origin ...string) error {
 	content := []provider.ContentBlock{{Type: "text", Text: userMsg}}
 	return a.RunStreamWithContent(ctx, content, onEvent, origin...)

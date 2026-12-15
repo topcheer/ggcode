@@ -612,6 +612,11 @@ func (m *Model) handleCommandWithDisplay(text string, displayInChat bool) tea.Cm
 					}
 					expanded := custom.Expand(vars)
 					m.chatWriteSystem(nextSystemID(), m.t("command.custom", cmdName))
+					// The template's words, not the user's: keep them out of the
+					// refusal ledger (same as the cron / lanchat / remote paths).
+					if m.agent != nil {
+						m.agent.InhibitNextRefusalLedgerWrite()
+					}
 					m.chatWriteSystem(nextSystemID(), expanded)
 					m.appendUserMessage(expanded)
 					m.setLoading(true)
@@ -732,6 +737,11 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 
 	m.chatWriteUser(nextChatID(), "/init")
 	m.appendUserMessage("/init")
+	// A built-in template, not the user's own words: keep it out of the
+	// refusal ledger (same as the cron / lanchat / remote paths).
+	if m.agent != nil {
+		m.agent.InhibitNextRefusalLedgerWrite()
+	}
 
 	m.streamBuffer = &bytes.Buffer{}
 	m.streamPrefixWritten = false
