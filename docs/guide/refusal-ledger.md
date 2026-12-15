@@ -18,7 +18,7 @@ A refusal that lives only as a message in the conversation window will be scroll
 |---|---|---|
 | Extract | Negation-form patterns (`don't / never / avoid / stop using / don't touch / leave alone`) from user messages | Only a turn that is the user's own words (see entry-point discrimination below) |
 | Persist | `<workspace>/.ggcode/refusals.json`, atomic write, 50-entry rolling window, 30-day recency | Across runs and compaction |
-| Enforce | `checkBlocked()` before **write-class** tool execution (edit/write/file_ops/run_command/git_*); a deterministic target match returns a **hard tool error**, not a reminder | Machine-enforced |
+| Enforce | `checkBlocked()` before **write-class** tool execution (edit/write/file_ops/run_command/git_*, plus the tools that carry a path or a command under another name and the same tools called from inside `code_execution` - see below); a deterministic target match returns a **hard tool error**, not a reminder | Machine-enforced |
 | Release | Conversational lift phrases ("ok, you can modify X now") overlapping a entry's targets remove it; `/refusals clear` wipes all | User-controlled: only the user's own turn can lift |
 
 ### Matching is deliberately conservative
@@ -67,6 +67,18 @@ Two extraction fixes shipped with it:
 
 - The directive body no longer stops at a `.` that sits inside a token (`v1.3.299`, `release.lock`, `a.b.c`); it stops at a sentence-terminating dot (followed by space / newline / end). Previously `do not delete v1.3.299's submission` was cut to `do not delete v1.3`.
 - A dotted token is one anchor with all its segments (`v1.3.299`, not `v1.3`), so a refusal about one version cannot match a neighbouring one.
+
+### One file, several agents (2026-12-15)
+
+Each agent holds the ledger in memory and a save replaces the whole file. With more than one agent alive in the same workspace (a session and a `ggcode -p` run, a parent and a teammate) that copy was stale the moment the other one saved: the later save dropped what the other had recorded, a refusal lifted in one session kept blocking in the other, and `/refusals` listed only the copy's own entries. Now every read and every mutation first takes up what is on disk (`syncLocked`): the file is the record of the user's refusals whoever wrote it. The save follows immediately, so the window in which two writers can still lose an update is the time between that read and the rename. A file this build cannot parse is left untouched rather than replaced by an older copy.
+
+### The gate follows the tool, not the call site (2026-12-15)
+
+`checkBlocked` sits in the agent's tool pipeline, which three things used to step around:
+
+- **`code_execution` runs `run_command` itself.** Its own check before a call was a count of shell calls per run, so a script reached what a direct call was refused. The pipeline now hands its gate to the sandbox (`tool.WithToolGate`) and the sandbox asks it before every tool it runs: a refused command is refused with the same message from inside a script.
+- **Tools that write under another name.** `merge_worktree`, `undo_edit`, `write_command_input` and `scaffold_project` change files or type into a command, but were not on the list of write-class tools the gate asks about. They are now, with their path-carrying parameters (`worktree`, `output_dir`, `input`) read as targets.
+- **Not covered, by choice:** tools whose arguments are mostly free text (memories, skills, cron prompts, messages) - a refused target appearing in a note *about* the file is not a write to it - and tools that hand work to another runtime (`delegate`, `a2a_remote`), whose own ledger is the one that applies there.
 
 ## Usage
 

@@ -393,6 +393,19 @@ func (c CodeExecution) runCode(ctx context.Context, code string) (*execResult, e
 			if adjust := sandboxInputAdjust[name]; adjust != nil {
 				inputJSON = adjust(inputJSON)
 			}
+			// The sandbox calls the tool itself, so a check its caller makes
+			// before its own tool calls (the agent's refusal ledger) has to be
+			// asked here too - otherwise a script reaches what a direct call
+			// is refused.
+			if gate := ToolGate(ctx); gate != nil {
+				if reason := gate(name, inputJSON); reason != "" {
+					err := fmt.Errorf("%s", reason)
+					toolCallsMu.Lock()
+					toolCalls = append(toolCalls, fmt.Sprintf("%s → rejected: %v", name, err))
+					toolCallsMu.Unlock()
+					return rejectPromise(vm, err)
+				}
+			}
 
 			type toolOutcome struct {
 				result Result
