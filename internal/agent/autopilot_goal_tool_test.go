@@ -15,6 +15,9 @@ import (
 // falls back to.
 func TestAutopilotGoalCollectionAsksForTheTool(t *testing.T) {
 	a := newAutopilotTestAgent()
+	if err := a.ToolRegistry().Register(&tool.SetGoalTool{Setter: a.SetAutopilotGoalFromTool}); err != nil {
+		t.Fatalf("register set_goal: %v", err)
+	}
 	a.maybeInjectAutopilotGoalCollection()
 	instruction := textOf(a.contextManager.Messages()[len(a.contextManager.Messages())-1])
 	if !strings.Contains(instruction, "set_goal") {
@@ -22,6 +25,20 @@ func TestAutopilotGoalCollectionAsksForTheTool(t *testing.T) {
 	}
 	if strings.Contains(instruction, "GOAL:") {
 		t.Fatalf("the instruction still asks for a line of text:\n%s", instruction)
+	}
+}
+
+// A runtime that did not register set_goal must not ask for it: the
+// instruction asks for the line there, which the fallback still reads.
+func TestAutopilotGoalCollectionWithoutTheToolAsksForTheLine(t *testing.T) {
+	a := newAutopilotTestAgent()
+	a.maybeInjectAutopilotGoalCollection()
+	instruction := textOf(a.contextManager.Messages()[len(a.contextManager.Messages())-1])
+	if !strings.Contains(instruction, "GOAL:") {
+		t.Fatalf("without the tool the instruction does not ask for the line:\n%s", instruction)
+	}
+	if strings.Contains(instruction, "set_goal") {
+		t.Fatalf("without the tool the instruction still names it:\n%s", instruction)
 	}
 }
 

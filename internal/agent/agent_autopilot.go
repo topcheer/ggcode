@@ -70,11 +70,26 @@ func (a *Agent) maybeInjectAutopilotGoalCollection() {
 			Text: "You are entering autopilot mode.\n\n" +
 				"Review the user's message above. If it already describes a clear, specific task that you can work on autonomously, adopt it as your goal and start working immediately. Do NOT ask for confirmation — the user chose autopilot mode because they want autonomous execution.\n\n" +
 				"Only use `ask_user` if the user's intent is genuinely ambiguous and you cannot reasonably infer what they want. In that case, ask a single concise question to clarify the goal.\n\n" +
-				"**Declaring your goal (required):** Before starting work, call the `set_goal` tool with a one-sentence description of what you will achieve. " +
-				"The runtime tracks progress against that goal; an independent reviewer checks it. Make that call first, before any other tool.\n\n" +
+				"**Declaring your goal (required):** " + a.autopilotGoalDeclarationInstruction() + "\n\n" +
 				"Once the goal is set, work toward it fully autonomously. Do not pause for step-by-step approval.",
 		}},
 	})
+}
+
+// autopilotGoalDeclarationInstruction says how this runtime takes a goal: the
+// set_goal tool where it is registered, a GOAL: line where it is not (the
+// conversation loop reads that line from a turn without the tool call). An
+// instruction that asks for a tool the model does not have gets neither.
+func (a *Agent) autopilotGoalDeclarationInstruction() string {
+	if registry := a.ToolRegistry(); registry != nil {
+		if _, ok := registry.Get("set_goal"); ok {
+			return "Before starting work, call the `set_goal` tool with a one-sentence description of what you will achieve. " +
+				"The runtime tracks progress against that goal; an independent reviewer checks it. Make that call first, before any other tool."
+		}
+	}
+	return "Before starting work, output a line in this exact format:\n" +
+		"```\nGOAL: <one-sentence description of what you will achieve>\n```\n" +
+		"This goal line will be parsed by the runtime to track progress. Place it at the top of your response, before any work begins."
 }
 
 // SetAutopilotGoalFromTool records a goal the model declared with the set_goal
