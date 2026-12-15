@@ -129,7 +129,7 @@ func (s *Shell) OpenIM() {
 			if ev.Key == core.KeyRune && ev.Mods == 0 && s.app.Focused() != pl.filter.Node {
 				switch ev.Rune {
 				case 'n', 'N':
-					s.OpenIMForm("")
+					s.OpenIMPlatformPicker()
 					return true
 				case 'e', 'E':
 					if item, ok := pl.selected(); ok {
@@ -171,7 +171,7 @@ func (s *Shell) OpenIM() {
 		Actions: []listPanelAction{
 			{
 				Label:   func(*listPanelState) string { return "New adapter" },
-				OnClick: func(*listPanelState) { s.OpenIMForm("") },
+				OnClick: func(*listPanelState) { s.OpenIMPlatformPicker() },
 			},
 			{
 				Label: func(*listPanelState) string { return "Edit" },

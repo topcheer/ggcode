@@ -48,6 +48,7 @@ type tui2RuntimeDeps struct {
 	knight              *knight.Knight
 	lanchat             *lanchat.Hub
 	configPath          string
+	core                *agentruntime.InteractiveRuntimeCore
 }
 
 // runOpenTUI is the opt-in --tui=opentui frontend. It reuses the same agent,
@@ -63,6 +64,10 @@ func runOpenTUI(
 	registry *toolpkg.Registry,
 	deps tui2RuntimeDeps,
 ) error {
+	if deps.core != nil {
+		deps.core.StartBackgroundServices()
+		defer deps.core.Close()
+	}
 	var ses *session.Session
 	if store != nil && resumeID != "" && resumeID != "__new__" {
 		if loaded, err := store.Load(resumeID); err != nil {
@@ -484,34 +489,30 @@ func runOpenTUI(
 		IMConfigProvider: func() []tui2.IMAdapterConfigInfo {
 			out := make([]tui2.IMAdapterConfigInfo, 0, len(cfg.IM.Adapters))
 			for name, acfg := range cfg.IM.Adapters {
-				envNames := make([]string, 0, len(acfg.Env))
-				for k := range acfg.Env {
-					envNames = append(envNames, k)
-				}
-				sort.Strings(envNames)
-				workspace := ""
-				if acfg.Extra != nil {
-					if w, ok := acfg.Extra["workspace"].(string); ok {
-						workspace = w
+				extra := make(map[string]string, len(acfg.Extra))
+				for k, v := range acfg.Extra {
+					if s, ok := v.(string); ok {
+						extra[k] = s
+					} else {
+						extra[k] = fmt.Sprint(v)
 					}
 				}
+				workspace := extra["workspace"]
 				out = append(out, tui2.IMAdapterConfigInfo{
 					Name: name, Platform: acfg.Platform, Enabled: acfg.Enabled,
-					Workspace: workspace, EnvNames: envNames,
+					Workspace: workspace, Extra: extra,
 				})
 			}
 			return out
 		},
 		OnIMSave: func(original string, in tui2.IMAdapterConfigInfo) error {
-			env := make(map[string]string, len(in.EnvNames))
-			for _, name := range in.EnvNames {
-				if name = strings.TrimSpace(name); name != "" {
-					env[name] = os.Getenv(name)
-				}
+			extra := make(map[string]interface{}, len(in.Extra)+1)
+			for k, v := range in.Extra {
+				extra[k] = v
 			}
+			extra["workspace"] = in.Workspace
 			adapter := config.IMAdapterConfig{
-				Enabled: in.Enabled, Platform: in.Platform, Env: env,
-				Extra: map[string]interface{}{"workspace": in.Workspace},
+				Enabled: in.Enabled, Platform: in.Platform, Extra: extra,
 			}
 			if original != "" {
 				if err := cfg.RemoveIMAdapter(original); err != nil {

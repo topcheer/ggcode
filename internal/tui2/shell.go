@@ -211,6 +211,7 @@ type Shell struct {
 	cronForm         *cronFormState
 	mcpForm          *mcpFormState
 	imForm           *imFormState
+	imPicker         *imPickerState
 	settingsForm     *settingsFormState
 	pluginsPanel     *listPanelState
 	hooksPanel       *listPanelState

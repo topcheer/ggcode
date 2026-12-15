@@ -1210,6 +1210,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 			prov:       prov,
 			commandMgr: commandMgr,
 			configPath: cfgFile,
+			core:       core,
 			systemPromptBuilder: func(task, agentType string) string {
 				remoteAgentsInfo := ""
 				if a2aRegistry != nil {

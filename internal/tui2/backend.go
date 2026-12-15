@@ -184,7 +184,7 @@ type IMAdapterConfigInfo struct {
 	Platform  string
 	Enabled   bool
 	Workspace string
-	EnvNames  []string
+	Extra     map[string]string
 }
 
 // IMAdapterInfo describes one IM adapter for the /im panel.

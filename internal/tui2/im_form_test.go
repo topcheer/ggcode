@@ -3,10 +3,30 @@ package tui2
 import (
 	"testing"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
-func TestIMFormCreateEditDeleteAndExistingActions(t *testing.T) {
+func imFormFieldValue(st *imFormState, key string) string {
+	for _, f := range st.fields {
+		if f.spec.Key == key {
+			return f.input.Value()
+		}
+	}
+	return ""
+}
+
+func setIMFormField(st *imFormState, key, value string) bool {
+	for _, f := range st.fields {
+		if f.spec.Key == key {
+			f.input.SetValue(value)
+			return true
+		}
+	}
+	return false
+}
+
+func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 	sim := newSim(t, 104, 34)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	configs := []IMAdapterConfigInfo{}
@@ -61,30 +81,36 @@ func TestIMFormCreateEditDeleteAndExistingActions(t *testing.T) {
 	typeAndEnter(sim, "/im")
 	waitText(t, app, sim, "IM adapters")
 	clickText(t, sim, app, "New adapter")
-	waitText(t, app, sim, "New IM adapter")
+	waitText(t, app, sim, "Add IM adapter")
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "platform form open", func() bool { return sh.imForm != nil && sh.imForm.platform.ID == "slack" })
 	uiEval(t, app, func() bool {
 		sh.imForm.name.SetValue("slack-team")
-		sh.imForm.platform.SetValue("slack")
 		sh.imForm.workspace.SetValue("/tmp/ws")
-		sh.imForm.envNames.SetValue("SLACK_BOT_TOKEN, SLACK_APP_TOKEN")
+		setIMFormField(sh.imForm, "bot_token", "xoxb-test")
+		setIMFormField(sh.imForm, "app_token", "xapp-test")
 		return true
 	})
-	clickText(t, sim, app, "Enabled: false")
-	waitForUI(t, app, "enabled toggled", func() bool { return sh.imForm.enabled })
-	clickText(t, sim, app, "Save")
+	clickText(t, sim, app, "Save & connect")
 	waitForUI(t, app, "im created", func() bool {
 		return len(saved) == 1 && saved[0].Name == "slack-team" && saved[0].Enabled &&
-			len(saved[0].EnvNames) == 2 && sh.imForm == nil
+			saved[0].Extra["bot_token"] == "xoxb-test" && saved[0].Extra["app_token"] == "xapp-test" && sh.imForm == nil
 	})
 	waitText(t, app, sim, "slack-team")
 
 	clickText(t, sim, app, "Edit")
-	waitText(t, app, sim, "Edit IM adapter")
-	uiEval(t, app, func() bool { sh.imForm.platform.SetValue("slack"); return true })
-	clickText(t, sim, app, "Save")
-	waitForUI(t, app, "im updated", func() bool { return len(saved) == 2 && saved[1].Platform == "slack" })
+	waitForUI(t, app, "edit form open", func() bool { return sh.imForm != nil && sh.imForm.platform.ID == "slack" })
+	uiEval(t, app, func() bool {
+		sh.imForm.workspace.SetValue("/tmp/ws2")
+		// Secret left blank must preserve the existing token.
+		setIMFormField(sh.imForm, "bot_token", "")
+		return true
+	})
+	clickText(t, sim, app, "Save & connect")
+	waitForUI(t, app, "im updated", func() bool {
+		return len(saved) == 2 && saved[1].Workspace == "/tmp/ws2" && saved[1].Extra["bot_token"] == "xoxb-test"
+	})
 
-	// Existing toggle action still works after form-driven creation.
 	waitForUI(t, app, "panel reopened", func() bool { return sh.imPanel != nil })
 	uiEval(t, app, func() bool { sh.imPanelAction("toggle", "slack-team"); return true })
 	waitForUI(t, app, "existing disable action", func() bool { return len(configs) == 1 && !configs[0].Enabled })
