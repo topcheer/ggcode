@@ -89,6 +89,8 @@ type Options struct {
 	IMConfigProvider  func() []IMAdapterConfigInfo
 	OnIMSave          func(original string, in IMAdapterConfigInfo) error
 	OnIMDelete        func(name string) error
+	SettingsProvider  func() SettingsInput
+	OnSettingsSave    func(SettingsInput) error
 	PluginProvider    func() []PluginInfo
 	Theme             *Theme
 }
@@ -209,6 +211,7 @@ type Shell struct {
 	cronForm         *cronFormState
 	mcpForm          *mcpFormState
 	imForm           *imFormState
+	settingsForm     *settingsFormState
 	pluginsPanel     *listPanelState
 	hooksPanel       *listPanelState
 

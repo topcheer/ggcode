@@ -128,6 +128,10 @@ func (s *Shell) OpenConfig() {
 			return fmt.Sprintf("%d settings \u00b7 c copy value \u00b7 esc close", n)
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
+			if ev.Key == core.KeyRune && ev.Mods == 0 && (ev.Rune == 'e' || ev.Rune == 'E') {
+				s.OpenSettingsForm()
+				return true
+			}
 			if ev.Key == core.KeyRune && ev.Mods == 0 && (ev.Rune == 'c' || ev.Rune == 'C') {
 				if st, ok := s.configSettingForItem(pl); ok {
 					if s.app.CopyText(st.Value) {
@@ -139,6 +143,10 @@ func (s *Shell) OpenConfig() {
 			return false
 		},
 		Actions: []listPanelAction{
+			{
+				Label:   func(*listPanelState) string { return "Edit settings" },
+				OnClick: func(*listPanelState) { s.OpenSettingsForm() },
+			},
 			{
 				Label: func(*listPanelState) string { return "Copy value" },
 				OnClick: func(pl *listPanelState) {

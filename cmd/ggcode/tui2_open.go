@@ -204,6 +204,28 @@ func runOpenTUI(
 			cfg.UI.Theme = canon
 			return cfg.Save()
 		},
+		SettingsProvider: func() tui2.SettingsInput {
+			return tui2.SettingsInput{
+				Theme: cfg.UI.Theme, Language: cfg.Language, DefaultMode: cfg.DefaultMode,
+				MaxIterations: cfg.MaxIterations, SubagentsTimeout: cfg.SubAgents.Timeout.String(),
+			}
+		},
+		OnSettingsSave: func(in tui2.SettingsInput) error {
+			canon, ok := tui2.CanonicalThemeName(in.Theme)
+			if !ok {
+				return fmt.Errorf("unknown theme %q", in.Theme)
+			}
+			timeout, err := time.ParseDuration(in.SubagentsTimeout)
+			if err != nil {
+				return fmt.Errorf("invalid subagent timeout: %w", err)
+			}
+			cfg.UI.Theme = canon
+			cfg.Language = in.Language
+			cfg.DefaultMode = in.DefaultMode
+			cfg.MaxIterations = in.MaxIterations
+			cfg.SubAgents.Timeout = timeout
+			return cfg.Save()
+		},
 		OnDiagnostic: func(kind, arg string) (string, error) {
 			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.knight, deps.lanchat, cfg)
 		},

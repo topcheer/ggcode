@@ -156,6 +156,15 @@ type MCPInfo struct {
 	OAuthRequired bool
 }
 
+// SettingsInput is the safe, editable subset of the user configuration.
+type SettingsInput struct {
+	Theme            string
+	Language         string
+	DefaultMode      string
+	MaxIterations    int
+	SubagentsTimeout string
+}
+
 // MCPServerConfigInfo is the editable configuration of one MCP server.
 type MCPServerConfigInfo struct {
 	Name    string
