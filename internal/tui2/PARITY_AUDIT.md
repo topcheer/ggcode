@@ -170,6 +170,18 @@ and the assistant `DONE.` row with 0 markers, confirming the history path
 applies the same split. This E2E supersedes the earlier `</think>DONE`
 capture.
 
+Merged-tree re-verification (2026-12-15 21:35 CST): the binary was rebuilt
+from `e5bff3531` after merging `main` at `c91e3f6cf`, then the same
+supervised GLM-5.3 smoke test was rerun with `--new-session`, `/allow bash`
+and the `echo E2E_OK` prompt. New session
+`20261215-213516-42dee900a36261ad` showed three provider retry backoff
+notices, then `THINKING · 88 chars`, `TOOL · Echo E2E_OK verification
+string · done`, and `ASSISTANT` `DONE`. Full-scrollback marker grep was 0
+for both `<think>` and `</think>`; `/quit` returned to `zsh`
+(`pane_current_command=zsh`, TUI process gone). The raw JSONL still contains
+two `</think>` markers, but reloading it with `--resume` rendered THINKING +
+`DONE` with 0 markers. No 30s stream-stall warning appeared in this run.
+
 ## Release usability check (2026-12-15)
 
 `go.mod` currently adds:
