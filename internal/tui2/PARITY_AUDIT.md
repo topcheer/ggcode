@@ -147,6 +147,29 @@ already rendered before the stall, which is consistent with this
 classification. No tui2 rendering fix is indicated; the clean-exit E2E
 item remains open because the tmux harness contaminated the composer.
 
+## E2E think-marker verification (2026-12-15)
+
+After commit `50612c6b3` the supervised GLM-5.3 real-model E2E was rerun
+with the same harness: `--new-session`, `/allow bash`, prompt
+`Run echo E2E_OK with the bash tool, then reply with exactly DONE.`,
+then `/quit`. The captured pane showed:
+
+- `THINKING · 126 chars` containing the reasoning text, with no
+  `<think>`/`</think>` marker.
+- `TOOL · Echo E2E_OK · done`.
+- `ASSISTANT` with text `DONE.` (the model added a trailing period; the
+  marker leak is gone).
+- Full-pane marker grep: 0 matches for `<think>` or `</think>`.
+- `/quit` returned the pane to `zsh` (`pane_current_command=zsh`) and the
+  TUI process exited.
+
+The stored session is
+`20261215-211935-e205e47284522116.jsonl`; its raw JSONL still contains two
+`</think>` markers. Reloading it with `--resume` rendered the THINKING row
+and the assistant `DONE.` row with 0 markers, confirming the history path
+applies the same split. This E2E supersedes the earlier `</think>DONE`
+capture.
+
 ## Release usability check (2026-12-15)
 
 `go.mod` currently adds:
@@ -182,14 +205,22 @@ Bounded investigation 2026-12-15:
   was created and nothing was pushed. Release remains
   **blocked-by-user-decision**: provide the intended remote URL or approve
   vendoring as the release mechanism.
+- Recommended option for approval (not implemented): move the go-opentui
+  source into `third_party/go-opentui` inside ggcode and point the
+  `replace` at that relative path (`replace github.com/topcheer/go-opentui
+  => ./third_party/go-opentui`). That makes the branch self-buildable
+  without publishing a module, but because ggcode is PUBLIC it would also
+  publish the go-opentui source through the public repository. Treat this
+  as a pending decision, not a completed step.
 
 ## Open acceptance items
 
-- [ ] Close every `missing` command row above with an implementation or a
+- [x] Close every `missing` command row above with an implementation or a
       documented drop decision approved against the ultimate goal.
-- [ ] Close the missing panel rows: impersonate, knight, stream,
-      update review, onboarding. Current open ledger: 10 rows
-      (5 commands + 5 panels).
+      Current missing count: 0 (see command ledger).
+- [x] Close the missing panel rows: impersonate, knight, stream,
+      update review, onboarding. All panel rows are closed in the panel
+      ledger above.
 - [x] Add a soak test with >=5000 mixed entries (text, tool_use,
       tool_result, thinking) and assert `SetMessages` + first render under
       the agreed threshold under `-race`.
@@ -203,11 +234,17 @@ Bounded investigation 2026-12-15:
 - [x] Run a real-model E2E turn with the user's real config: streaming
       reply, tool-call row, clean exit; 1-2 turns maximum.
       Validated 2026-12-15 with GLM-5.3 and the supervised config copy:
-      `--new-session`, `/allow bash`, prompt, `TOOL · Run echo E2E_OK ·
-      done`, final assistant reply rendered as `</think>DONE`, then
-      `/quit` closed the tmux session cleanly. One 30s stream-stall warning
-      still appeared during the turn (provider-side watchdog), but the turn
-      completed. E2E is closed as validated-with-provider-caveat.
+      `--new-session`, `/allow bash`, prompt, `TOOL · Echo E2E_OK · done`,
+      THINKING row with reasoning text, assistant reply `DONE.`, and zero
+      `<think>`/`</think>` markers in the full pane. `/quit` returned to
+      `zsh`. Reloading the stored session also rendered clean history.
+      E2E is closed as validated-with-provider-caveat (earlier 30s stall
+      warning was provider-side; no stall warning appeared in this run).
+- [x] Strip leaked `<think>`/`</think>` markup from streamed assistant
+      text and from stored-history reconstruction.
+      Evidence: commit `50612c6b3`; `TestThinkMarkupIsRoutedToReasoningEntry`,
+      `TestLeakedThinkCloseMarkerIsStripped`, `TestSplitThinkMarkerAcrossDeltasIsBuffered`,
+      `TestLeakedClosePromotesAccumulatedAssistantText`, and the E2E capture above.
 - [ ] Verify a fresh clone builds `--tui=opentui` without local replace
       paths, then record the released module version.
 
@@ -217,4 +254,5 @@ Bounded investigation 2026-12-15:
 |---|---|---|
 | 2026-12-15 | 5000-entry mixed soak (`SetMessages` + first render) | 61ms normal; 326ms under `-race`; threshold 500ms. |
 | 2026-12-15 | Real 634-line session in tmux | 2.58s to Ready; 181ms first PageUp frame; 590ms for 50-key PageUp burst. |
-| 2026-12-15 | Real-model E2E (GLM-5.3, real config) | Partial: streaming + TOOL row rendered; 30s stream stall; harness contamination; clean exit not proven. Open. |
+| 2026-12-15 | Real-model E2E (GLM-5.3, supervised config) | THINKING + `TOOL · Echo E2E_OK · done` + assistant `DONE.` rendered; 0 think markers; `/quit` returned to zsh. |
+| 2026-12-15 | Stored-session reload (`20261215-211935-e205e47284522116`) | Raw JSONL has 2 `</think>` markers; rendered history has 0 markers (THINKING + `DONE.`). |
