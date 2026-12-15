@@ -16,13 +16,13 @@ func (s *Shell) OpenSessions() {
 	p := s.openListPanel(listPanelConfig{
 		ID:          "sessions.panel",
 		Title:       fmt.Sprintf("Sessions (%d)", len(s.sessions)),
-		Placeholder: "Filter sessions by title, model or id\u2026",
+		Placeholder: "Filter sessions by title, preview, model or id\u2026",
 		Width:       82,
 		Items: func(q string) []widgets.SelectItem {
 			q = strings.ToLower(strings.TrimSpace(q))
 			items := make([]widgets.SelectItem, 0, len(s.sessions))
 			for _, sess := range s.sessions {
-				hay := strings.ToLower(sess.ID + " " + sess.Title + " " + sess.Detail)
+				hay := strings.ToLower(sess.ID + " " + sess.Title + " " + sess.Detail + " " + sess.Preview)
 				if q != "" && !strings.Contains(hay, q) {
 					continue
 				}
@@ -50,6 +50,9 @@ func (s *Shell) OpenSessions() {
 					continue
 				}
 				lines := []string{"title: " + sess.Title}
+				if strings.TrimSpace(sess.Preview) != "" {
+					lines = append(lines, "preview: "+compactOneLine(sess.Preview, 120))
+				}
 				if sess.Detail != "" {
 					lines = append(lines, "detail: "+sess.Detail)
 				}
@@ -76,6 +79,51 @@ func (s *Shell) OpenSessions() {
 					if item, ok := pl.selected(); ok {
 						s.switchSessionFromPicker(pl, item)
 					}
+				},
+			},
+			{
+				Label: func(pl *listPanelState) string {
+					if item, ok := pl.selected(); ok {
+						for _, sess := range s.sessions {
+							if sess.ID == item.ID && sess.Pinned {
+								return "Unpin"
+							}
+						}
+					}
+					return "Pin"
+				},
+				OnClick: func(pl *listPanelState) {
+					item, ok := pl.selected()
+					if !ok {
+						return
+					}
+					pinned := false
+					for _, sess := range s.sessions {
+						if sess.ID == item.ID && sess.Pinned {
+							pinned = true
+						}
+					}
+					if s.SetSessionPinnedByID(item.ID, !pinned) {
+						pl.refresh(true)
+					}
+				},
+			},
+			{
+				Label: func(*listPanelState) string { return "Rename" },
+				OnClick: func(pl *listPanelState) {
+					item, ok := pl.selected()
+					if !ok {
+						return
+					}
+					title := ""
+					for _, sess := range s.sessions {
+						if sess.ID == item.ID {
+							title = sess.Title
+							break
+						}
+					}
+					pl.close()
+					s.openRenameSessionFor(item.ID, title)
 				},
 			},
 		},

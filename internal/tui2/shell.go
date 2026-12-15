@@ -53,6 +53,7 @@ type Options struct {
 	OnSessionRename func(id, title string) error
 	OnSessionDelete func(id string) error
 	OnSessionPin    func(id string, pinned bool) error
+	SessionSearch   func(query string, limit int) []SessionSearchHit
 	OnModelSwitch   func(vendor, endpoint, model string) error
 	ModelOptions    []ModelOption
 	OnTurnComplete  func()
@@ -151,6 +152,9 @@ type Shell struct {
 	fileRoot         string
 	fileDir          string
 	sessionsPanel    *listPanelState
+	searchPanel      *listPanelState
+	searchCache      map[string][]SessionSearchHit
+	searchInflight   map[string]bool
 	contextOpen      bool
 	contextDLG       *widgets.Dialog
 	contextMD        *widgets.Markdown

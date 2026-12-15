@@ -32,6 +32,7 @@ const helpText = `# Keyboard shortcuts
 - **/find** — search the transcript
 - **/history** — recall an earlier prompt
 - **/sessions** — browse and switch sessions
+- **/search <query>** — search message text across all sessions
 - **/mcp** — MCP servers panel (reconnect / refresh / enable / disable)
 - **/im** — IM adapters panel (mute / enable / disable)
 - **/agents** — live subagents & teammates streaming output

@@ -70,6 +70,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenFiles()
 	case "/sessions", "/resume":
 		s.OpenSessions()
+	case "/search":
+		s.OpenSessionSearch(arg)
 	case "/instructions", "/context", "/memory":
 		s.OpenInstructions()
 	case "/diff":

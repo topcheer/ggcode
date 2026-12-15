@@ -25,6 +25,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/find", "Search the transcript"},
 	{"/history", "Recall an earlier prompt"},
 	{"/sessions", "Browse and switch sessions"},
+	{"/search", "Search message text across all sessions"},
 	{"/mcp", "Open MCP servers panel"},
 	{"/im", "Open IM adapters panel"},
 	{"/agents", "Live subagent and teammate streaming panel"},

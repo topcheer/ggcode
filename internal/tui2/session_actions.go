@@ -13,16 +13,24 @@ import (
 
 // OpenRenameSession opens a small input dialog for the active session title.
 func (s *Shell) OpenRenameSession() {
+	sess := s.activeSession()
+	if sess.ID == "" {
+		if s.running {
+			s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+			return
+		}
+		s.toast("No active session to rename", s.theme.Warning)
+		return
+	}
+	s.openRenameSessionFor(sess.ID, sess.Title)
+}
+
+func (s *Shell) openRenameSessionFor(id, title string) {
 	if s.running {
 		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
 		return
 	}
 	if s.renameOpen || s.approval != nil || s.liveTopLayer() != nil {
-		return
-	}
-	sess := s.activeSession()
-	if sess.ID == "" {
-		s.toast("No active session to rename", s.theme.Warning)
 		return
 	}
 	s.renameOpen = true
@@ -55,10 +63,10 @@ func (s *Shell) OpenRenameSession() {
 		FocusStyle:  core.Style{Bg: th.Panel, Fg: th.Text},
 		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
 		Placeholder: "Enter a short title\u2026",
-		OnSubmit:    func(v string) { s.applySessionRename(sess.ID, v) },
+		OnSubmit:    func(v string) { s.applySessionRename(id, v) },
 		OnCancel:    func() { dlg.Close() },
 	})
-	input.SetValue(sess.Title)
+	input.SetValue(title)
 	dlg.Body.AddChild(input.Node)
 	hint := widgets.NewText("rename.hint", widgets.TextOptions{
 		Text:  "enter save \u00b7 esc cancel",
@@ -116,32 +124,54 @@ func (s *Shell) applySessionRename(id, title string) {
 // SetSessionPinned pins or unpins the active session and persists through
 // OnSessionPin when available.
 func (s *Shell) SetSessionPinned(pinned bool) bool {
+	sess := s.activeSession()
+	if sess.ID == "" {
+		if s.running {
+			s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+			return false
+		}
+		s.toast("No active session", s.theme.Warning)
+		return false
+	}
+	return s.SetSessionPinnedByID(sess.ID, pinned)
+}
+
+// SetSessionPinnedByID pins or unpins any session in the sidebar.
+func (s *Shell) SetSessionPinnedByID(id string, pinned bool) bool {
 	if s.running {
 		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
 		return false
 	}
-	sess := s.activeSession()
-	if sess.ID == "" {
-		s.toast("No active session", s.theme.Warning)
+	var title string
+	found := false
+	for i := range s.sessions {
+		if s.sessions[i].ID == id {
+			title = s.sessions[i].Title
+			found = true
+			break
+		}
+	}
+	if !found {
+		s.toast("Session not found", s.theme.Warning)
 		return false
 	}
 	if cb := s.opts.OnSessionPin; cb != nil {
-		if err := cb(sess.ID, pinned); err != nil {
+		if err := cb(id, pinned); err != nil {
 			s.toast("Pin failed: "+err.Error(), s.theme.Danger)
 			return false
 		}
 	}
 	for i := range s.sessions {
-		if s.sessions[i].ID == sess.ID {
+		if s.sessions[i].ID == id {
 			s.sessions[i].Pinned = pinned
 		}
 	}
 	s.rebuildSidebar()
 	if pinned {
-		s.SetStatus("Pinned " + sess.Title)
+		s.SetStatus("Pinned " + title)
 		s.toast("Session pinned", s.theme.Success)
 	} else {
-		s.SetStatus("Unpinned " + sess.Title)
+		s.SetStatus("Unpinned " + title)
 		s.toast("Session unpinned", s.theme.Muted)
 	}
 	return true

@@ -156,6 +156,30 @@ func runOpenTUI(
 			}
 			return nil
 		},
+		SessionSearch: func(query string, limit int) []tui2.SessionSearchHit {
+			if store == nil {
+				return nil
+			}
+			searcher, ok := store.(interface {
+				SearchSessions(query string, maxResults int) ([]session.SearchResult, error)
+			})
+			if !ok {
+				return nil
+			}
+			results, err := searcher.SearchSessions(query, limit)
+			if err != nil {
+				debug.Log("tui2", "session search %q: %v", query, err)
+				return nil
+			}
+			hits := make([]tui2.SessionSearchHit, 0, len(results))
+			for _, r := range results {
+				hits = append(hits, tui2.SessionSearchHit{
+					SessionID: r.SessionID, Title: r.Title, Role: r.Role,
+					Snippet: r.Snippet, Timestamp: r.Timestamp.Local().Format("2006-01-02 15:04"),
+				})
+			}
+			return hits
+		},
 		OnSessionPin: func(id string, pinned bool) error {
 			if store == nil {
 				return fmt.Errorf("session store unavailable")
@@ -603,6 +627,10 @@ func messagesFromSession(ses *session.Session) []tui2.Message {
 					if m.Role == "user" && strings.TrimSpace(b.Text) != "" {
 						textParts = append(textParts, b.Text)
 					}
+				case "image":
+					if m.Role == "user" {
+						textParts = append(textParts, "[image attachment]")
+					}
 				case "tool_result":
 					id := b.ToolID
 					if id == "" {
@@ -676,13 +704,14 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 			detail += " \u00b7 " + shortSessionLabel(s.UpdatedAt)
 			if len(out) > 0 && out[0].ID == activeID {
 				out[0].Detail = detail
+				out[0].Preview = s.Preview
 				out[0].Pinned = s.Pinned
 			} else {
 				title := s.Title
 				if strings.TrimSpace(title) == "" {
 					title = "New session"
 				}
-				out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: detail, Pinned: s.Pinned}}, out...)
+				out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: detail, Preview: s.Preview, Pinned: s.Pinned}}, out...)
 				if len(out) > maxSidebarSessions {
 					out = out[:maxSidebarSessions]
 				}
@@ -702,10 +731,11 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 			detail = "opentui"
 		}
 		out = append(out, tui2.SessionSummary{
-			ID:     s.ID,
-			Title:  title,
-			Detail: detail + " \u00b7 " + shortSessionLabel(s.UpdatedAt),
-			Pinned: s.Pinned,
+			ID:      s.ID,
+			Title:   title,
+			Detail:  detail + " \u00b7 " + shortSessionLabel(s.UpdatedAt),
+			Preview: s.Preview,
+			Pinned:  s.Pinned,
 		})
 	}
 	if !seenActive && activeID != "" {
@@ -713,7 +743,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 		if strings.TrimSpace(title) == "" {
 			title = "New session"
 		}
-		out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: "current"}}, out...)
+		out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: "current", Preview: activeTitle}}, out...)
 		if len(out) > maxSidebarSessions {
 			out = out[:maxSidebarSessions]
 		}

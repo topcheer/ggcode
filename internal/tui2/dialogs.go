@@ -124,6 +124,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenSessionInfo,
 		},
 		{
+			id: "search.sessions", title: "Search all sessions", desc: "Search message text across session history (/search)",
+			run: func() { s.OpenSessionSearch("") },
+		},
+		{
 			id: "sessions.open", title: "Switch session", desc: "Search and switch between open sessions (/sessions)",
 			run: s.OpenSessions,
 		},

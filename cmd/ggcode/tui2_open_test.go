@@ -223,3 +223,29 @@ func TestMessagesFromSessionReconstructsToolCallsAndReasoning(t *testing.T) {
 		t.Fatalf("orphan tool result = %+v", got[6])
 	}
 }
+
+func TestMessagesFromSessionKeepsImageAttachments(t *testing.T) {
+	ses := &session.Session{Messages: []provider.Message{
+		{Role: "user", Content: []provider.ContentBlock{
+			{Type: "text", Text: "what is this?"},
+			{Type: "image", ImageMIME: "image/png", ImageData: "abc"},
+		}},
+		{Role: "user", Content: []provider.ContentBlock{
+			{Type: "image", ImageMIME: "image/jpeg", ImageData: "def"},
+		}},
+		{Role: "assistant", Content: []provider.ContentBlock{{Type: "text", Text: "A screenshot."}}},
+	}}
+	got := messagesFromSession(ses)
+	if len(got) != 3 {
+		t.Fatalf("messagesFromSession = %+v", got)
+	}
+	if got[0].Role != "user" || !strings.Contains(got[0].Text, "what is this?") || !strings.Contains(got[0].Text, "[image attachment]") {
+		t.Fatalf("user text+image = %+v", got[0])
+	}
+	if got[1].Role != "user" || got[1].Text != "[image attachment]" {
+		t.Fatalf("user image-only = %+v", got[1])
+	}
+	if got[2].Role != "assistant" || got[2].Text != "A screenshot." {
+		t.Fatalf("assistant = %+v", got[2])
+	}
+}

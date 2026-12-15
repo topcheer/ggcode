@@ -20,10 +20,20 @@ type ModelOption struct {
 
 // SessionSummary is one entry in the session sidebar.
 type SessionSummary struct {
-	ID     string
-	Title  string
-	Detail string
-	Pinned bool
+	ID      string
+	Title   string
+	Detail  string
+	Preview string
+	Pinned  bool
+}
+
+// SessionSearchHit is one cross-session content match shown by /search.
+type SessionSearchHit struct {
+	SessionID string
+	Title     string
+	Role      string
+	Snippet   string
+	Timestamp string
 }
 
 // SessionInfo is the read-only metadata rendered in the header, status bar,
