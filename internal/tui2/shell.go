@@ -1297,7 +1297,11 @@ func (s *Shell) SetMessages(msgs []Message) {
 // SelectSession activates the sidebar entry with id, invokes OnSessionSelect,
 // and updates the header/status.
 func (s *Shell) SelectSession(id string) bool {
-	if s.liveTopLayer() != nil {
+	return s.selectSession(id, false)
+}
+
+func (s *Shell) selectSession(id string, allowOverlay bool) bool {
+	if !allowOverlay && s.liveTopLayer() != nil {
 		return false
 	}
 	if s.compacting {

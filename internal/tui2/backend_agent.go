@@ -29,6 +29,7 @@ type AgentBackend struct {
 	store       session.Store
 	ses         *session.Session
 	liveMetrics []metrics.MetricEvent
+	persisted   map[string]int
 }
 
 // NewAgentBackend wraps ag and its live permission policy.
@@ -51,6 +52,12 @@ func (b *AgentBackend) AttachSession(store session.Store, ses *session.Session) 
 	b.store = store
 	b.ses = ses
 	b.liveMetrics = nil
+	if b.persisted == nil {
+		b.persisted = make(map[string]int)
+	}
+	if ses != nil {
+		b.persisted[ses.ID] = len(ses.Messages)
+	}
 	b.mu.Unlock()
 }
 
@@ -316,9 +323,42 @@ func (b *AgentBackend) saveSession(prompt string) {
 		ses.PermissionMode = b.policy.Mode().String()
 	}
 	b.mu.Unlock()
+	b.mu.Lock()
+	persisted := b.persisted
+	msgs := append([]provider.Message(nil), ses.Messages...)
+	b.mu.Unlock()
+	persistNewSessionMessages(store, ses, msgs, persisted)
 	if err := store.Save(ses); err != nil {
 		debug.Log("tui2", "save session %s: %v", ses.ID, err)
 	}
+}
+
+type batchMessageAppender interface {
+	AppendMessagesBatchToDisk(*session.Session, []provider.Message) error
+}
+
+// persistNewSessionMessages appends only messages not yet written for this
+// session. JSONLStore.Save only ensures the file exists; message records must
+// be appended explicitly (the legacy REPL does this per stream event).
+func persistNewSessionMessages(store session.Store, ses *session.Session, msgs []provider.Message, persisted map[string]int) {
+	ba, ok := store.(batchMessageAppender)
+	if !ok || ses == nil || persisted == nil {
+		return
+	}
+	already := persisted[ses.ID]
+	if already > len(msgs) {
+		// Context compaction replaced the tail; do not re-append old records.
+		persisted[ses.ID] = len(msgs)
+		return
+	}
+	if already == len(msgs) {
+		return
+	}
+	if err := ba.AppendMessagesBatchToDisk(ses, msgs[already:]); err != nil {
+		debug.Log("tui2", "append session %s messages: %v", ses.ID, err)
+		return
+	}
+	persisted[ses.ID] = len(msgs)
 }
 
 // SyncSession writes the attached session metadata/messages through the store

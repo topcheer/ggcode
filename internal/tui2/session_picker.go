@@ -161,5 +161,8 @@ func (s *Shell) switchSessionFromPicker(pl *listPanelState, item widgets.SelectI
 		return
 	}
 	pl.close()
-	s.SelectSession(id)
+	// The navigator pop can still be settling when close returns; allow this
+	// switch to proceed even if the picker is briefly reported as the live
+	// layer. Public SelectSession keeps its overlay guard.
+	s.selectSession(id, true)
 }
