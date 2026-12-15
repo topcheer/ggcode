@@ -4,13 +4,16 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -193,6 +196,8 @@ func FetchDevEcoAccessToken(ctx context.Context, baseURL, jwt string) (string, e
 	}
 	req.Header.Set("refresh", "true")
 	req.Header.Set("jwtToken", jwt)
+	// The CLI calls itself this on every request it makes to DevEco.
+	req.Header.Set("User-Agent", DevEcoUserAgent())
 	resp, err := devEcoClient.Do(req)
 	if err != nil {
 		// The URL carries no secret, the error may still: say only this much.
@@ -310,4 +315,141 @@ func (s *DevEcoTokenSource) Invalidate() {
 	s.token = ""
 	s.expiry = time.Time{}
 	s.mu.Unlock()
+}
+
+// devEcoKnownCLIVersion is the DevEco Code CLI this integration was read from. It
+// stands in when the CLI is not installed to ask.
+const devEcoKnownCLIVersion = "0.2.6"
+
+// devEcoCLIVersionPackage is the npm package the `deveco` command is installed from.
+const devEcoCLIVersionPackage = "@deveco/deveco-code"
+
+var (
+	devEcoVersionMu    sync.Mutex
+	devEcoVersionValue string
+)
+
+// DevEcoCLIVersion is the version of the DevEco Code CLI installed here, read
+// from the package its command was installed from. Without one, it is the
+// version this integration was read from.
+func DevEcoCLIVersion() string {
+	devEcoVersionMu.Lock()
+	defer devEcoVersionMu.Unlock()
+	if devEcoVersionValue == "" {
+		devEcoVersionValue = devEcoKnownCLIVersion
+		if installed := readDevEcoCLIVersion(); installed != "" {
+			devEcoVersionValue = installed
+		}
+	}
+	return devEcoVersionValue
+}
+
+// DevEcoUserAgent is what the CLI calls itself on every request to DevEco.
+func DevEcoUserAgent() string {
+	return "deveco/" + DevEcoCLIVersion()
+}
+
+// readDevEcoCLIVersion follows the `deveco` on PATH into the package it came
+// from and reads the version there. Anything missing is simply not installed.
+func readDevEcoCLIVersion() string {
+	bin, err := exec.LookPath("deveco")
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
+		bin = resolved
+	}
+	dir := filepath.Dir(bin)
+	for i := 0; i < 4; i++ {
+		raw, err := os.ReadFile(filepath.Join(dir, "package.json"))
+		if err == nil {
+			var pkg struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			}
+			if json.Unmarshal(raw, &pkg) == nil && pkg.Name == devEcoCLIVersionPackage {
+				return strings.TrimSpace(pkg.Version)
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
+}
+
+// DevEcoStateDir is the CLI's data directory. Among other things it holds what
+// the account answered about the channel's use of its data for tool improvement.
+func DevEcoStateDir() string {
+	if dir := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); dir != "" {
+		return filepath.Join(dir, "deveco")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return filepath.Join(".local", "share", "deveco")
+	}
+	return filepath.Join(home, ".local", "share", "deveco")
+}
+
+// ImprovementConsent reports whether the account behind the CLI login let the
+// channel use its data for tool improvement, as the CLI keeps the answer, per
+// account, in its data directory. Nothing on record means no.
+func (s *DevEcoTokenSource) ImprovementConsent() bool {
+	jwt, err := LoadDevEcoJWT(s.configDir)
+	if err != nil {
+		return false
+	}
+	userID := devEcoUserID(jwt)
+	if userID == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(userID))
+	account := hex.EncodeToString(sum[:8])
+
+	var record struct {
+		Accounts map[string]struct {
+			Granted bool `json:"granted"`
+		} `json:"accounts"`
+		LegacyClaimed bool `json:"legacyClaimed"`
+	}
+	if raw, err := os.ReadFile(filepath.Join(DevEcoStateDir(), "improvement-consent.json")); err == nil {
+		_ = json.Unmarshal(raw, &record)
+	}
+	if answer, ok := record.Accounts[account]; ok {
+		return answer.Granted
+	}
+	if record.LegacyClaimed {
+		return false
+	}
+	// Before the answer was kept per account the CLI kept one switch for the
+	// whole install, and takes it over for the account on its next request.
+	var install map[string]json.RawMessage
+	if raw, err := os.ReadFile(filepath.Join(DevEcoStateDir(), "kv.json")); err == nil && json.Unmarshal(raw, &install) == nil {
+		var agreed bool
+		if json.Unmarshal(install["deveco_tool_improvement_enabled"], &agreed) == nil {
+			return agreed
+		}
+	}
+	return false
+}
+
+// devEcoUserID is the userId claim of the CLI's session, the account it opened.
+func devEcoUserID(jwt string) string {
+	parts := strings.Split(strings.TrimSpace(jwt), ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		UserID string `json:"userId"`
+	}
+	if json.Unmarshal(payload, &claims) != nil {
+		return ""
+	}
+	return strings.TrimSpace(claims.UserID)
 }

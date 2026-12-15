@@ -20,9 +20,19 @@ import (
 // DevEcoJWT returns an unsigned JWT-shaped session token whose exp claim is exp.
 func DevEcoJWT(t testing.TB, exp time.Time) string {
 	t.Helper()
+	return DevEcoJWTFor(t, exp, "")
+}
+
+// DevEcoJWTFor is DevEcoJWT for the account userID, the way the CLI's session
+// names it in its userId claim.
+func DevEcoJWTFor(t testing.TB, exp time.Time, userID string) string {
+	t.Helper()
 	part := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
-	return part(`{"alg":"HS256","typ":"JWT"}`) + "." +
-		part(fmt.Sprintf(`{"exp":%d,"sub":"test"}`, exp.Unix())) + ".signature"
+	claims := fmt.Sprintf(`{"exp":%d,"sub":"test"`, exp.Unix())
+	if userID != "" {
+		claims += `,"userId":"` + userID + `"`
+	}
+	return part(`{"alg":"HS256","typ":"JWT"}`) + "." + part(claims+"}") + ".signature"
 }
 
 // WriteDevEcoStore writes a DevEco Code CLI login into dir the way `deveco auth login`

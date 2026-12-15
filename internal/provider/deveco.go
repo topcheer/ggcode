@@ -4,9 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,12 +12,12 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/auth"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/util"
-	"github.com/topcheer/ggcode/internal/version"
 )
 
 const devEcoMaaSPath = "/sse/codeGenie/maas/v2"
@@ -39,8 +36,6 @@ const (
 	// devEcoSessionMax is the longest session id the channel takes; a longer one
 	// is refused as "Session-Id is too long" before the model is reached.
 	devEcoSessionMax = 32
-	// devEcoClientID names ggcode to the channel, in the CLI's own header.
-	devEcoClientID = "ggcode"
 )
 
 // devEcoMaaSHost is the host of DevEco Code's built-in model channel; tests
@@ -62,95 +57,30 @@ func isDevEcoEndpoint(baseURL string) bool {
 	return strings.Trim(parsed.EscapedPath(), "/") == strings.Trim(devEcoMaaSPath, "/")
 }
 
-// newDevEcoChatID returns the conversation id the channel insists on: without
-// a Chat-Id header it answers 400 before the model is reached.
-func newDevEcoChatID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		debug.Log("provider", "deveco: chat id randomness unavailable: %v", err)
-		return fmt.Sprintf("%032x", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(b[:])
+// devEcoConversation is what names a ggcode session to the channel: the
+// session the CLI would have opened, and its conversation. Both are made once.
+type devEcoConversation struct {
+	sessionID string
+	chatID    string
 }
 
-// newDevEcoRequestID is a fresh id for one request, as the CLI's message id.
-func newDevEcoRequestID() string {
-	return newDevEcoChatID()
-}
-
-// devEcoSessionRef is what names a ggcode session to the channel: the session's
-// own id when it fits a header and the channel's limit, and otherwise a stand-in
-// that is fixed for that session. No session, no name.
-func devEcoSessionRef(sessionID string) string {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return ""
-	}
-	if len(sessionID) <= devEcoSessionMax && isHeaderSafe(sessionID) {
-		return sessionID
-	}
-	return devEcoStandIn(sessionID)
-}
-
-func isHeaderSafe(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] < 0x21 || s[i] > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
-// devEcoStandIn has the shape of the CLI's session ids.
-func devEcoStandIn(sessionID string) string {
-	sum := sha256.Sum256([]byte(sessionID))
-	return "ses_" + hex.EncodeToString(sum[:8])
-}
-
-// devEcoConversation is what names a request to the channel: ggcode's session
-// when it has one, and otherwise the provider's own conversation, which is then
-// its session too. A request the channel could not place was the only kind it
-// refused while it was busy.
-func (rt *devecoHeaderRoundTripper) devEcoConversation(sessionID string) (chatID, sessionRef string) {
-	if ref := devEcoSessionRef(sessionID); ref != "" {
-		sum := sha256.Sum256([]byte("ggcode/deveco/" + ref))
-		return hex.EncodeToString(sum[:16]), ref
-	}
-	return rt.chatID, rt.chatID
-}
-
-// devEcoIdentityHeaders is the identity DevEco's channel gets unless the user
-// chose one: ggcode under its own name. The stock headers of the OpenAI protocol
-// name a Claude CLI, which is not who is calling. A user agent or client the
-// user picked stays as it is.
-func devEcoIdentityHeaders(h http.Header) http.Header {
-	out := h.Clone()
-	if out == nil {
-		out = make(http.Header)
-	}
-	stock := DefaultHeadersForProtocol("openai")
-	if ua := out.Get("User-Agent"); ua == "" || ua == stock.Get("User-Agent") {
-		out.Set("User-Agent", devEcoClientID+"/"+version.Version)
-		for _, header := range []string{"X-App", "Anthropic-Version"} {
-			if out.Get(header) == stock.Get(header) {
-				out.Del(header)
-			}
-		}
-	}
-	if out.Get("X-DevEco-Client") == "" {
-		out.Set("X-DevEco-Client", devEcoClientID)
-	}
-	return out
-}
-
-// devecoHeaderRoundTripper sends what the channel requires on every request: the
-// current access token, a conversation id, and the response language. A token
-// the channel refuses is replaced and the request is sent once more.
+// devecoHeaderRoundTripper sends what the CLI sends on every request: the
+// current access token, the conversation, session and request ids, the project,
+// the response language, and the CLI as the caller. A token the channel refuses
+// is replaced and the request is sent once more.
 type devecoHeaderRoundTripper struct {
 	base   http.RoundTripper
 	tokens *auth.DevEcoTokenSource
 	apiKey string
-	chatID string
+	now    func() time.Time
+
+	mu            sync.Mutex
+	conversations map[string]devEcoConversation
+
+	projectOnce     sync.Once
+	projectID       string
+	improveOnce     sync.Once
+	improvementFlag string
 }
 
 func newDevEcoRoundTripper(base http.RoundTripper, apiKey string) *devecoHeaderRoundTripper {
@@ -158,8 +88,44 @@ func newDevEcoRoundTripper(base http.RoundTripper, apiKey string) *devecoHeaderR
 		base:   base,
 		tokens: devEcoTokenSource(),
 		apiKey: strings.TrimSpace(apiKey),
-		chatID: newDevEcoChatID(),
+		now:    time.Now,
 	}
+}
+
+// conversation is what names the ggcode session to the channel; a run without
+// a session is one conversation of its own.
+func (rt *devecoHeaderRoundTripper) conversation(sessionKey string) devEcoConversation {
+	key := strings.TrimSpace(sessionKey)
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if conv, ok := rt.conversations[key]; ok {
+		return conv
+	}
+	conv := devEcoConversation{chatID: newDevEcoChatID(), sessionID: "ses_" + newDevEcoChatID()[:26]}
+	if sessionID, err := devEcoSessionID(rt.now(), nil); err != nil {
+		// Without randomness the session is still named, only not by the clock.
+		debug.Log("provider", "deveco: %v", err)
+	} else {
+		conv.sessionID = sessionID
+	}
+	if rt.conversations == nil {
+		rt.conversations = make(map[string]devEcoConversation)
+	}
+	rt.conversations[key] = conv
+	return conv
+}
+
+// project is the id the CLI gives the directory a request is made for, read
+// once: the CLI does not move a project under a running session either.
+func (rt *devecoHeaderRoundTripper) project() string {
+	rt.projectOnce.Do(func() {
+		dir, err := devEcoWorkingDir()
+		if err != nil || strings.TrimSpace(dir) == "" {
+			return
+		}
+		rt.projectID = devEcoProjectID(dir, devEcoGitOrigin)
+	})
+	return rt.projectID
 }
 
 func (rt *devecoHeaderRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -358,7 +324,7 @@ func devEcoErrorResponse(channelErr devEcoError) *http.Response {
 }
 
 func (rt *devecoHeaderRoundTripper) send(req *http.Request, body []byte) (*http.Response, error) {
-	token, err := rt.bearer(req.Context())
+	token, fromLogin, err := rt.bearer(req.Context())
 	if err != nil {
 		return nil, err
 	}
@@ -375,18 +341,37 @@ func (rt *devecoHeaderRoundTripper) send(req *http.Request, body []byte) (*http.
 			clone.URL = &target
 		}
 	}
+	conv := rt.conversation(req.Header.Get("GGCode-SessionID"))
 	clone.Header.Set("Authorization", "Bearer "+token)
-	// What the CLI sends for its provider: the conversation, and the session and
-	// request it belongs to.
-	chatID, sessionRef := rt.devEcoConversation(req.Header.Get("GGCode-SessionID"))
-	clone.Header.Set("Chat-Id", chatID)
-	clone.Header.Set("Session-Id", sessionRef)
-	clone.Header.Set("X-DevEco-Session", sessionRef)
-	clone.Header.Set("X-DevEco-Request", newDevEcoRequestID())
+	// What the CLI sends for its provider: the conversation, the session and the
+	// request it belongs to, the project, and who is calling.
+	clone.Header.Set("Chat-Id", conv.chatID)
+	clone.Header.Set("Session-Id", conv.sessionID)
+	clone.Header.Set("X-DevEco-Session", conv.sessionID)
+	requestID, err := devEcoRequestID(rt.now(), nil)
+	if err != nil {
+		return nil, err
+	}
+	clone.Header.Set("X-DevEco-Request", requestID)
+	if clone.Header.Get("X-DevEco-Project") == "" {
+		if project := rt.project(); project != "" {
+			clone.Header.Set("X-DevEco-Project", project)
+		}
+	}
 	if clone.Header.Get("X-DevEco-Client") == "" {
 		clone.Header.Set("X-DevEco-Client", devEcoClientID)
 	}
+	if fromLogin && clone.Header.Get("X-DevEco-Improvement-Enabled") == "" {
+		// The CLI sends its account's answer only behind the CLI login.
+		rt.improveOnce.Do(func() { rt.improvementFlag = devEcoImprovementFlag(rt.tokens) })
+		clone.Header.Set("X-DevEco-Improvement-Enabled", rt.improvementFlag)
+	}
 	clone.Header.Set("lang", "en")
+	// The CLI's runtime asks for any answer by default; the channel picks the
+	// form from the path.
+	clone.Header.Set("Accept", "*/*")
+	// ggcode's own session marker is for ggcode: the channel gets the CLI's.
+	clone.Header.Del("GGCode-SessionID")
 	base := rt.base
 	if base == nil {
 		base = util.WrapTransport(nil)
@@ -394,21 +379,21 @@ func (rt *devecoHeaderRoundTripper) send(req *http.Request, body []byte) (*http.
 	return base.RoundTrip(clone)
 }
 
-// bearer is the CLI login's token while it works; a static api_key on the
-// endpoint is the way out when it does not.
-func (rt *devecoHeaderRoundTripper) bearer(ctx context.Context) (string, error) {
+// bearer is the CLI login's token while it works, and says so; a static api_key
+// on the endpoint is the way out when it does not.
+func (rt *devecoHeaderRoundTripper) bearer(ctx context.Context) (token string, fromLogin bool, err error) {
 	if rt.tokens != nil {
-		token, err := rt.tokens.Token(ctx)
+		minted, err := rt.tokens.Token(ctx)
 		if err == nil {
-			return token, nil
+			return minted, true, nil
 		}
 		if rt.apiKey == "" {
-			return "", err
+			return "", false, err
 		}
 		debug.Log("provider", "deveco: login unavailable, using the static api key: %v", err)
 	}
 	if rt.apiKey != "" {
-		return rt.apiKey, nil
+		return rt.apiKey, false, nil
 	}
-	return "", errors.New("deveco: not logged in; run `deveco auth login` (the DevEco Code CLI)")
+	return "", false, errors.New("deveco: not logged in; run `deveco auth login` (the DevEco Code CLI)")
 }

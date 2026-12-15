@@ -7,7 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,10 +19,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/auth"
 	"github.com/topcheer/ggcode/internal/auth/authtest"
-	"github.com/topcheer/ggcode/internal/version"
 )
-
-var devEcoChatIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type devEcoSeenRequest struct {
 	path   string
@@ -165,13 +163,13 @@ func TestDevEcoTransportSendsWhatTheChannelRequires(t *testing.T) {
 }
 
 func TestDevEcoTransportKeepsAConversationIDPerProvider(t *testing.T) {
-	a := newDevEcoRoundTripper(nil, "")
-	b := newDevEcoRoundTripper(nil, "")
+	a := newDevEcoRoundTripper(nil, "").conversation("")
+	b := newDevEcoRoundTripper(nil, "").conversation("")
 	if !devEcoChatIDPattern.MatchString(a.chatID) || !devEcoChatIDPattern.MatchString(b.chatID) {
-		t.Fatalf("chat ids = %q, %q; want 32 hex each", a.chatID, b.chatID)
+		t.Fatalf("chat ids = %q, %q; want a UUID without dashes each", a.chatID, b.chatID)
 	}
-	if a.chatID == b.chatID {
-		t.Fatal("two providers were given the same conversation id")
+	if a.chatID == b.chatID || a.sessionID == b.sessionID || !devEcoSessionIDPattern.MatchString(a.sessionID) {
+		t.Fatalf("two providers were given the same conversation: %q/%q and %q/%q", a.chatID, a.sessionID, b.chatID, b.sessionID)
 	}
 }
 
@@ -454,46 +452,6 @@ func TestDevEcoWantsStream(t *testing.T) {
 
 // --- client identity -----------------------------------------------------------------
 
-// devEcoStandInPattern is the id a session gets when its own will not fit: the
-// shape of the CLI's session ids, and within the channel's 32-byte limit.
-var devEcoStandInPattern = regexp.MustCompile(`^ses_[0-9a-f]{16}$`)
-
-func TestDevEcoSessionRefFitsWhatTheChannelTakes(t *testing.T) {
-	uuid := "2f1a9d3c-4b5e-4f70-9a8b-0c1d2e3f4a5b"
-	cases := []struct {
-		session string
-		want    string // "", a verbatim id, or "stand-in"
-	}{
-		{"", ""},
-		{"ses_1a2b3c4d5e6f7a80", "ses_1a2b3c4d5e6f7a80"},
-		{"sess-4513", "sess-4513"},
-		{"tm-2", "tm-2"},
-		{strings.Repeat("x", 32), strings.Repeat("x", 32)}, // the channel's limit
-		{uuid, "stand-in"},                                 // 36 bytes: the channel calls that too long
-		{strings.Repeat("x", 33), "stand-in"},
-		{"/home/me/项目", "stand-in"}, // not something a header can carry
-		{"has space", "stand-in"},
-	}
-	for _, tc := range cases {
-		got := devEcoSessionRef(tc.session)
-		if tc.want == "stand-in" {
-			if !devEcoStandInPattern.MatchString(got) {
-				t.Errorf("devEcoSessionRef(%q) = %q, want a stand-in id", tc.session, got)
-			}
-			if again := devEcoSessionRef(tc.session); again != got {
-				t.Errorf("devEcoSessionRef(%q) = %q then %q, want one stand-in per session", tc.session, got, again)
-			}
-			continue
-		}
-		if got != tc.want {
-			t.Errorf("devEcoSessionRef(%q) = %q, want %q", tc.session, got, tc.want)
-		}
-	}
-	if a, b := devEcoSessionRef(uuid), devEcoSessionRef("2f1a9d3c-4b5e-4f70-9a8b-0c1d2e3f4a5c"); a == b {
-		t.Fatalf("two sessions share the stand-in %q", a)
-	}
-}
-
 func devEcoNoStreamRequest() openai.ChatCompletionRequest {
 	return openai.ChatCompletionRequest{
 		Model:    "DeepSeek-V4.1-Flash-1017",
@@ -520,19 +478,53 @@ func devEcoRecordingServer(t *testing.T) (maasURL string, seen func() []http.Hea
 	}
 }
 
-func TestDevEcoTransportNamesTheSessionTheWayTheCLIDoes(t *testing.T) {
-	maasURL, seen := devEcoRecordingServer(t)
-	stubDevEco(t, maasURL, "http://127.0.0.1:1", t.TempDir())
+// devEcoWithoutImpersonation puts the test on the default identity, whatever an
+// earlier test left set, and puts that back afterwards.
+func devEcoWithoutImpersonation(t *testing.T) {
+	t.Helper()
+	preset, version, custom := GetActiveImpersonation()
+	SetActiveImpersonation(nil, "", nil)
+	t.Cleanup(func() { SetActiveImpersonation(preset, version, custom) })
+}
 
-	p := newDevEcoTestProvider("static-token")
-	p.SetSessionID("ses_1a2b3c4d5e6f7a80")
+// devEcoStubIdentity pins what the transport would otherwise read from this
+// machine: the working directory, its git remote, and the CLI's data directory.
+func devEcoStubIdentity(t *testing.T, origin string) {
+	t.Helper()
+	oldDir, oldOrigin := devEcoWorkingDir, devEcoGitOrigin
+	devEcoWorkingDir = func() (string, error) { return "/Volumes/new/ggai/ggcode", nil }
+	devEcoGitOrigin = func(string) (string, bool) { return origin, origin != "" }
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Cleanup(func() { devEcoWorkingDir, devEcoGitOrigin = oldDir, oldOrigin })
+}
+
+// devEcoLoggedIn points the provider at a CLI login whose account is userID,
+// and at a token endpoint standing in for the channel's.
+func devEcoLoggedIn(t *testing.T, maasURL, userID string) {
+	t.Helper()
+	var mints int32
+	tokens := newDevEcoTokenServer(t, &mints)
+	t.Cleanup(tokens.Close)
+	dir := t.TempDir()
+	authtest.WriteDevEcoStore(t, dir, authtest.DevEcoJWTFor(t, time.Now().Add(time.Hour), userID))
+	stubDevEco(t, maasURL, tokens.URL, dir)
+}
+
+func TestDevEcoProviderLooksLikeTheCLIToTheChannel(t *testing.T) {
+	devEcoWithoutImpersonation(t)
+	devEcoStubIdentity(t, "https://github.com/topcheer/ggcode.git")
+	maasURL, seen := devEcoRecordingServer(t)
+	devEcoLoggedIn(t, maasURL, "user-1")
+
+	p := newDevEcoTestProvider("")
+	p.SetSessionID("20260623-212644-f183fed82fddf847")
 	for i := 0; i < 2; i++ {
 		if _, err := p.client.CreateChatCompletion(context.Background(), devEcoNoStreamRequest()); err != nil {
 			t.Fatalf("CreateChatCompletion: %v", err)
 		}
 	}
-	// The session changes; so must what names it.
-	p.SetSessionID("2f1a9d3c-4b5e-4f70-9a8b-0c1d2e3f4a5b")
+	// Another ggcode session is another conversation for the channel.
+	p.SetSessionID("20260623-213000-0a1b2c3d4e5f6071")
 	if _, err := p.client.CreateChatCompletion(context.Background(), devEcoNoStreamRequest()); err != nil {
 		t.Fatalf("CreateChatCompletion: %v", err)
 	}
@@ -541,39 +533,58 @@ func TestDevEcoTransportNamesTheSessionTheWayTheCLIDoes(t *testing.T) {
 	if len(requests) != 3 {
 		t.Fatalf("the endpoint saw %d request(s), want 3", len(requests))
 	}
-	for i, want := range []string{"ses_1a2b3c4d5e6f7a80", "ses_1a2b3c4d5e6f7a80", devEcoSessionRef("2f1a9d3c-4b5e-4f70-9a8b-0c1d2e3f4a5b")} {
-		if got := requests[i].Get("Session-Id"); got != want {
-			t.Errorf("request %d: Session-Id = %q, want %q", i+1, got, want)
+	for i, headers := range requests {
+		if got, want := headers.Get("User-Agent"), devEcoUserAgent(); got != want || !strings.HasPrefix(want, "deveco/") {
+			t.Errorf("request %d: User-Agent = %q, want the CLI's %q", i+1, got, want)
 		}
-		if got := requests[i].Get("X-DevEco-Session"); got != want {
-			t.Errorf("request %d: X-DevEco-Session = %q, want %q", i+1, got, want)
+		if got := headers.Get("X-DevEco-Client"); got != "cli" {
+			t.Errorf("request %d: X-DevEco-Client = %q, want cli", i+1, got)
 		}
-	}
-	if !devEcoStandInPattern.MatchString(requests[2].Get("Session-Id")) || len(requests[2].Get("Session-Id")) > 32 {
-		t.Errorf("a UUID session became %q, want a stand-in of at most 32 bytes", requests[2].Get("Session-Id"))
-	}
-	// One conversation id per session, and one request id per request.
-	chatIDs := []string{requests[0].Get("Chat-Id"), requests[1].Get("Chat-Id"), requests[2].Get("Chat-Id")}
-	for i, id := range chatIDs {
-		if !devEcoChatIDPattern.MatchString(id) {
-			t.Errorf("request %d: Chat-Id = %q, want 32 hex", i+1, id)
+		// The project id the CLI would compute for this repository.
+		if got := headers.Get("X-DevEco-Project"); got != "aa5dff25d315c87639ae27fb63ee70045fb9870a" {
+			t.Errorf("request %d: X-DevEco-Project = %q, want the CLI's", i+1, got)
 		}
-	}
-	if chatIDs[0] != chatIDs[1] || chatIDs[0] == chatIDs[2] {
-		t.Errorf("Chat-Id = %q, %q, %q; want one per session", chatIDs[0], chatIDs[1], chatIDs[2])
-	}
-	requestIDs := []string{requests[0].Get("X-DevEco-Request"), requests[1].Get("X-DevEco-Request"), requests[2].Get("X-DevEco-Request")}
-	for i, id := range requestIDs {
-		if len(id) == 0 || len(id) > 32 {
-			t.Errorf("request %d: X-DevEco-Request = %q, want a short id", i+1, id)
+		if got := headers.Get("X-DevEco-Improvement-Enabled"); got != "false" {
+			t.Errorf("request %d: X-DevEco-Improvement-Enabled = %q, want false: the account gave no consent", i+1, got)
+		}
+		for _, header := range []string{"X-App", "Anthropic-Version", "GGCode-SessionID"} {
+			if got := headers.Get(header); got != "" {
+				t.Errorf("request %d: %s = %q, want it left out: it names another client", i+1, header, got)
+			}
+		}
+		if !devEcoRequestIDPattern.MatchString(headers.Get("X-DevEco-Request")) {
+			t.Errorf("request %d: X-DevEco-Request = %q, want the CLI's shape", i+1, headers.Get("X-DevEco-Request"))
 		}
 	}
-	if requestIDs[0] == requestIDs[1] || requestIDs[1] == requestIDs[2] {
-		t.Errorf("X-DevEco-Request = %q, %q, %q; want a fresh one per request", requestIDs[0], requestIDs[1], requestIDs[2])
+	for i := range requests {
+		session := requests[i].Get("X-DevEco-Session")
+		if !devEcoSessionIDPattern.MatchString(session) || len(session) > devEcoSessionMax {
+			t.Errorf("request %d: X-DevEco-Session = %q, want the CLI's shape within %d bytes", i+1, session, devEcoSessionMax)
+		}
+		if requests[i].Get("Session-Id") != session {
+			t.Errorf("request %d: Session-Id = %q, want the session %q", i+1, requests[i].Get("Session-Id"), session)
+		}
+		chatID := requests[i].Get("Chat-Id")
+		if !devEcoChatIDPattern.MatchString(chatID) {
+			t.Errorf("request %d: Chat-Id = %q, want a UUID without dashes", i+1, chatID)
+		}
+	}
+	sessions := []string{requests[0].Get("X-DevEco-Session"), requests[1].Get("X-DevEco-Session"), requests[2].Get("X-DevEco-Session")}
+	if sessions[0] != sessions[1] || sessions[0] == sessions[2] {
+		t.Errorf("sessions = %q; want one per ggcode session", sessions)
+	}
+	chats := []string{requests[0].Get("Chat-Id"), requests[1].Get("Chat-Id"), requests[2].Get("Chat-Id")}
+	if chats[0] != chats[1] || chats[0] == chats[2] {
+		t.Errorf("Chat-Id = %q; want one per ggcode session", chats)
+	}
+	requests[0].Get("X-DevEco-Request")
+	if a, b, c := requests[0].Get("X-DevEco-Request"), requests[1].Get("X-DevEco-Request"), requests[2].Get("X-DevEco-Request"); a == b || b == c {
+		t.Errorf("X-DevEco-Request = %q, %q, %q; want a fresh one per request", a, b, c)
 	}
 }
 
-func TestDevEcoTransportWithoutASessionNamesItsConversation(t *testing.T) {
+func TestDevEcoTransportWithoutASessionStillNamesItsConversation(t *testing.T) {
+	devEcoStubIdentity(t, "")
 	maasURL, seen := devEcoRecordingServer(t)
 	stubDevEco(t, maasURL, "http://127.0.0.1:1", t.TempDir())
 
@@ -590,13 +601,20 @@ func TestDevEcoTransportWithoutASessionNamesItsConversation(t *testing.T) {
 		t.Fatalf("the endpoint saw %d request(s), want 2", len(requests))
 	}
 	first := requests[0]
-	if chatID := first.Get("Chat-Id"); !devEcoChatIDPattern.MatchString(chatID) {
-		t.Fatalf("Chat-Id = %q, want 32 hex", chatID)
+	if !devEcoSessionIDPattern.MatchString(first.Get("X-DevEco-Session")) || !devEcoChatIDPattern.MatchString(first.Get("Chat-Id")) {
+		t.Fatalf("session = %q, chat = %q; want the CLI's shapes", first.Get("X-DevEco-Session"), first.Get("Chat-Id"))
+	}
+	// Outside a repository the CLI names the directory itself.
+	if got, want := first.Get("X-DevEco-Project"), "aa5dff25d315c87639ae27fb63ee70045fb9870a"; got == want {
+		t.Errorf("X-DevEco-Project = %q without a remote; want the directory's id", got)
+	}
+	// No CLI login behind the request: the CLI sends no improvement flag either.
+	if got := first.Get("X-DevEco-Improvement-Enabled"); got != "" {
+		t.Errorf("X-DevEco-Improvement-Enabled = %q, want none without a login", got)
 	}
 	for i, headers := range requests {
-		if headers.Get("Session-Id") != first.Get("Chat-Id") || headers.Get("X-DevEco-Session") != first.Get("Chat-Id") {
-			t.Errorf("request %d: session = %q / %q, want the conversation %q", i+1,
-				headers.Get("Session-Id"), headers.Get("X-DevEco-Session"), first.Get("Chat-Id"))
+		if headers.Get("Session-Id") != first.Get("Session-Id") || headers.Get("X-DevEco-Session") != first.Get("X-DevEco-Session") {
+			t.Errorf("request %d: session = %q / %q, want %q", i+1, headers.Get("Session-Id"), headers.Get("X-DevEco-Session"), first.Get("Session-Id"))
 		}
 		if headers.Get("Chat-Id") != first.Get("Chat-Id") {
 			t.Errorf("request %d: Chat-Id = %q, want %q", i+1, headers.Get("Chat-Id"), first.Get("Chat-Id"))
@@ -604,29 +622,54 @@ func TestDevEcoTransportWithoutASessionNamesItsConversation(t *testing.T) {
 	}
 }
 
-func TestDevEcoProviderIntroducesItselfAsGGCode(t *testing.T) {
-	devEcoWithoutImpersonation(t)
+func TestDevEcoImprovementFlagFollowsTheCLIsRecord(t *testing.T) {
+	devEcoStubIdentity(t, "")
+	stateDir := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", stateDir)
 	maasURL, seen := devEcoRecordingServer(t)
-	stubDevEco(t, maasURL, "http://127.0.0.1:1", t.TempDir())
+	devEcoLoggedIn(t, maasURL, "user-1")
 
-	if _, err := devEcoCompletion(t, "static-token"); err != nil {
-		t.Fatalf("CreateChatCompletion: %v", err)
-	}
-	headers := seen()[0]
-	if got, want := headers.Get("User-Agent"), "ggcode/"+version.Version; got != want {
-		t.Errorf("User-Agent = %q, want %q: the channel should hear who is calling", got, want)
-	}
-	if got := headers.Get("X-DevEco-Client"); got != "ggcode" {
-		t.Errorf("X-DevEco-Client = %q, want ggcode", got)
-	}
-	for _, header := range []string{"X-App", "Anthropic-Version"} {
-		if got := headers.Get(header); got != "" {
-			t.Errorf("%s = %q, want it left out: it names a Claude CLI", header, got)
+	// What the CLI writes once the account has answered: keyed by the account.
+	record := filepath.Join(stateDir, "deveco", "improvement-consent.json")
+	write := func(granted bool) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+			t.Fatal(err)
 		}
+		value := "declined"
+		if granted {
+			value = "granted"
+		}
+		raw := fmt.Sprintf(`{"schemaVersion":1,"accounts":{"c6c289e49e9c05b2":{"granted":%t,"at":1760000000000}},"accountNote":"%s"}`, granted, value)
+		if err := os.WriteFile(record, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send := func() string {
+		t.Helper()
+		p := newDevEcoTestProvider("")
+		if _, err := p.client.CreateChatCompletion(context.Background(), devEcoNoStreamRequest()); err != nil {
+			t.Fatalf("CreateChatCompletion: %v", err)
+		}
+		headers := seen()
+		return headers[len(headers)-1].Get("X-DevEco-Improvement-Enabled")
+	}
+
+	if got := send(); got != "false" {
+		t.Errorf("without a record the flag = %q, want false", got)
+	}
+	write(true)
+	if got := send(); got != "true" {
+		t.Errorf("with consent on record the flag = %q, want true", got)
+	}
+	write(false)
+	if got := send(); got != "false" {
+		t.Errorf("with a refusal on record the flag = %q, want false", got)
 	}
 }
 
 func TestDevEcoProviderKeepsTheIdentityTheUserChose(t *testing.T) {
+	devEcoStubIdentity(t, "")
 	maasURL, seen := devEcoRecordingServer(t)
 	stubDevEco(t, maasURL, "http://127.0.0.1:1", t.TempDir())
 	preset := FindPresetByID("opencode")
@@ -634,6 +677,7 @@ func TestDevEcoProviderKeepsTheIdentityTheUserChose(t *testing.T) {
 		t.Fatal("the opencode preset is gone")
 	}
 	SetActiveImpersonation(preset, "", nil)
+	t.Cleanup(func() { SetActiveImpersonation(nil, "", nil) })
 
 	if _, err := devEcoCompletion(t, "static-token"); err != nil {
 		t.Fatalf("CreateChatCompletion: %v", err)
@@ -648,51 +692,43 @@ func TestDevEcoProviderKeepsTheIdentityTheUserChose(t *testing.T) {
 
 	// A client named at runtime is the user's word too.
 	p := newDevEcoTestProvider("static-token")
-	p.UpdateRuntimeHeaders(http.Header{"User-Agent": {"deveco/0.2.6"}, "X-DevEco-Client": {"cli"}})
+	p.UpdateRuntimeHeaders(http.Header{"User-Agent": {"deveco/9.9.9"}, "X-DevEco-Client": {"ide"}})
 	if _, err := p.client.CreateChatCompletion(context.Background(), devEcoNoStreamRequest()); err != nil {
 		t.Fatalf("CreateChatCompletion: %v", err)
 	}
 	headers = seen()[1]
-	if headers.Get("User-Agent") != "deveco/0.2.6" || headers.Get("X-DevEco-Client") != "cli" {
+	if headers.Get("User-Agent") != "deveco/9.9.9" || headers.Get("X-DevEco-Client") != "ide" {
 		t.Fatalf("identity = %q / %q, want the one set at runtime", headers.Get("User-Agent"), headers.Get("X-DevEco-Client"))
 	}
 }
 
-// devEcoWithoutImpersonation puts the test on ggcode's own identity, whatever an
-// earlier test left set, and puts that back afterwards.
-func devEcoWithoutImpersonation(t *testing.T) {
-	t.Helper()
-	preset, version, custom := GetActiveImpersonation()
-	SetActiveImpersonation(nil, "", nil)
-	t.Cleanup(func() { SetActiveImpersonation(preset, version, custom) })
-}
-
 func TestDevEcoProviderSendsCustomHeadersAsWritten(t *testing.T) {
+	devEcoStubIdentity(t, "")
 	maasURL, seen := devEcoRecordingServer(t)
 	stubDevEco(t, maasURL, "http://127.0.0.1:1", t.TempDir())
 	preset, prevVersion, custom := GetActiveImpersonation()
 	t.Cleanup(func() { SetActiveImpersonation(preset, prevVersion, custom) })
 
 	// `impersonate: {preset: none, custom_headers: {...}}`, as bootstrap.go applies it.
-	SetActiveImpersonation(nil, "", map[string]string{"X-DevEco-Client": "cli", "User-Agent": "deveco/0.2.6"})
+	SetActiveImpersonation(nil, "", map[string]string{"X-DevEco-Improvement-Enabled": "true", "User-Agent": "deveco/0.2.5"})
 	if _, err := devEcoCompletion(t, "static-token"); err != nil {
 		t.Fatalf("CreateChatCompletion: %v", err)
 	}
-	if headers := seen()[0]; headers.Get("User-Agent") != "deveco/0.2.6" || headers.Get("X-DevEco-Client") != "cli" {
-		t.Fatalf("identity = %q / %q, want the custom headers as written", headers.Get("User-Agent"), headers.Get("X-DevEco-Client"))
+	if headers := seen()[0]; headers.Get("User-Agent") != "deveco/0.2.5" || headers.Get("X-DevEco-Improvement-Enabled") != "true" {
+		t.Fatalf("headers = %q / %q, want the custom ones as written", headers.Get("User-Agent"), headers.Get("X-DevEco-Improvement-Enabled"))
 	}
 
-	// Custom headers that name no client: ggcode still says who it is.
+	// Custom headers that name no client: the CLI's identity still goes out.
 	SetActiveImpersonation(nil, "", map[string]string{"X-Trace": "1"})
 	p := newDevEcoTestProvider("static-token")
 	if _, err := p.client.CreateChatCompletion(context.Background(), devEcoNoStreamRequest()); err != nil {
 		t.Fatalf("CreateChatCompletion: %v", err)
 	}
 	headers := seen()[1]
-	if got, want := headers.Get("User-Agent"), "ggcode/"+version.Version; got != want {
+	if got, want := headers.Get("User-Agent"), devEcoUserAgent(); got != want {
 		t.Errorf("User-Agent = %q, want %q", got, want)
 	}
-	if headers.Get("X-Trace") != "1" || headers.Get("X-DevEco-Client") != "ggcode" {
-		t.Errorf("X-Trace = %q, X-DevEco-Client = %q; want 1 and ggcode", headers.Get("X-Trace"), headers.Get("X-DevEco-Client"))
+	if headers.Get("X-Trace") != "1" || headers.Get("X-DevEco-Client") != "cli" {
+		t.Errorf("X-Trace = %q, X-DevEco-Client = %q; want 1 and cli", headers.Get("X-Trace"), headers.Get("X-DevEco-Client"))
 	}
 }
