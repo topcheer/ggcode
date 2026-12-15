@@ -1357,6 +1357,7 @@ func (s *Shell) SetMessages(msgs []Message) {
 	s.entries = nil
 	s.currentAssistant = nil
 	s.currentReasoning = nil
+	s.pendingImages = nil
 	s.nextEntryID = 0
 	s.resetHistoryFromMessages(msgs)
 	s.lastPrompt = lastUserPromptFromMessages(msgs)
@@ -1429,6 +1430,7 @@ func (s *Shell) NewSession() {
 		return
 	}
 	if s.opts.OnNewSession != nil {
+		s.pendingImages = nil
 		s.opts.OnNewSession()
 		return
 	}
