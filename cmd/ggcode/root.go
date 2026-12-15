@@ -1166,24 +1166,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		safego.Go("lanchat.netwatch", func() { netwatch.Run(netwatchCtx) })
 	}
 
-	if tuiFrontendFlag == "opentui" {
-		if replPendingSessionLock != nil {
-			defer replPendingSessionLock.Release()
-		}
-		trace.Mark("opentui frontend fork")
-		return runOpenTUI(ag, policy, cfg, store, workingDir, resumeID, startupNotices, registry)
-	}
-
-	repl := tui.NewREPL(ag, policy, startupNotices)
-	skillUsageHandler = repl.SessionUsageHandler()
-	if a2aTaskHandler != nil {
-		repl.SetA2AHandler(a2aTaskHandler)
-	}
-	if lanchatHub != nil {
-		repl.SetLanChatHub(lanchatHub)
-	}
-	trace.Mark("create repl")
-
 	var imMgr *im.Manager
 	{
 		adapters := make(map[string]bool)
@@ -1212,8 +1194,49 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 			}
 			defer controller.Stop()
 		}
-		repl.SetIMManager(imMgr)
 	}
+	if tuiFrontendFlag == "opentui" {
+		if replPendingSessionLock != nil {
+			defer replPendingSessionLock.Release()
+		}
+		trace.Mark("opentui frontend fork")
+		return runOpenTUI(ag, policy, cfg, store, workingDir, resumeID, startupNotices, registry, tui2RuntimeDeps{
+			mcpMgr:     mcpMgr,
+			imMgr:      imMgr,
+			subMgr:     subMgr,
+			prov:       prov,
+			commandMgr: commandMgr,
+			systemPromptBuilder: func(task, agentType string) string {
+				remoteAgentsInfo := ""
+				if a2aRegistry != nil {
+					if instances := a2aRegistry.CachedInstances(); len(instances) > 0 {
+						remoteAgentsInfo = a2a.FormatRemoteAgents(instances, buildRemoteAgentMeta())
+					}
+				}
+				return agentruntime.BuildSubAgentSystemPrompt(agentruntime.SubAgentPromptContext{
+					Cfg:              cfg,
+					WorkingDir:       workingDir,
+					Registry:         registry,
+					CommandMgr:       commandMgr,
+					GlobalAutoMem:    autoMem,
+					ProjectAutoMem:   projectAutoMem,
+					GitStatus:        func() string { return detectGitStatus(workingDir) },
+					RemoteAgentsInfo: func() string { return remoteAgentsInfo },
+				}, task, agentType)
+			},
+		})
+	}
+
+	repl := tui.NewREPL(ag, policy, startupNotices)
+	skillUsageHandler = repl.SessionUsageHandler()
+	if a2aTaskHandler != nil {
+		repl.SetA2AHandler(a2aTaskHandler)
+	}
+	if lanchatHub != nil {
+		repl.SetLanChatHub(lanchatHub)
+	}
+	trace.Mark("create repl")
+
 	repl.SetRuntimeStatusProvider()
 	trace.Mark("setup im")
 
@@ -1224,6 +1247,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 
 	repl.SetConfig(cfg)
 	repl.SetSessionStore(store)
+	repl.SetIMManager(imMgr)
 	repl.SetMCPServers(mcpInfos)
 	repl.SetMCPManager(mcpMgr)
 	repl.SetCore(core)

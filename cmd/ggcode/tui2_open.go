@@ -8,13 +8,29 @@ import (
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/agentruntime"
+	commandspkg "github.com/topcheer/ggcode/internal/commands"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/ggcode/internal/plugin"
+	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/subagent"
+	"github.com/topcheer/ggcode/internal/swarm"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
 )
+
+// tui2RuntimeDeps carries runtime services from root into the opentui shell.
+type tui2RuntimeDeps struct {
+	mcpMgr              *plugin.MCPManager
+	imMgr               *im.Manager
+	subMgr              *subagent.Manager
+	prov                provider.Provider
+	commandMgr          *commandspkg.Manager
+	systemPromptBuilder func(task, agentType string) string
+}
 
 // runOpenTUI is the opt-in --tui=opentui frontend. It reuses the same agent,
 // permission policy, and session store as the Bubble Tea REPL, wiring them
@@ -27,6 +43,7 @@ func runOpenTUI(
 	workingDir, resumeID string,
 	startupNotices []string,
 	registry *toolpkg.Registry,
+	deps tui2RuntimeDeps,
 ) error {
 	var ses *session.Session
 	if store != nil && resumeID != "" && resumeID != "__new__" {
@@ -206,8 +223,17 @@ func runOpenTUI(
 			}
 			sh.SetSessions(loadSessionSummaries(store, workingDir, cur.ID, cur.Title), cur.ID)
 		},
+		MCPProvider: func() []tui2.MCPInfo { return openTUIMCPInfos(deps.mcpMgr) },
+		OnMCPAction: func(action, name string) error {
+			return openTUIMCPAction(deps.mcpMgr, workingDir, action, name)
+		},
+		IMProvider: func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr) },
+		OnIMAction: func(action, name string) error {
+			return openTUIIMAction(cfg, deps.imMgr, action, name)
+		},
 	})
 	wireOpenTUIAskUser(registry, sh)
+	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps)
 	err := sh.Run()
 	if !sh.Running() {
 		backend.SyncSession()
@@ -479,4 +505,412 @@ func shortSessionLabel(t time.Time) string {
 		return "new"
 	}
 	return t.Local().Format("01-02 15:04")
+}
+
+// openTUIMCPInfos converts the live MCP manager snapshot into tui2 panel data.
+func openTUIMCPInfos(mgr *plugin.MCPManager) []tui2.MCPInfo {
+	if mgr == nil {
+		return nil
+	}
+	snap := mgr.Snapshot()
+	out := make([]tui2.MCPInfo, 0, len(snap))
+	for _, info := range snap {
+		out = append(out, tui2.MCPInfo{
+			Name:          info.Name,
+			Transport:     info.Transport,
+			Status:        string(info.Status),
+			Error:         info.Error,
+			ToolNames:     append([]string(nil), info.ToolNames...),
+			PromptNames:   append([]string(nil), info.PromptNames...),
+			ResourceNames: append([]string(nil), info.ResourceNames...),
+			Connected:     info.Status == plugin.MCPStatusConnected,
+			Pending:       info.Status == plugin.MCPStatusPending,
+			Disabled:      info.Disabled,
+			Migrated:      info.Migrated,
+			OAuthRequired: info.OAuthRequired,
+		})
+	}
+	return out
+}
+
+// openTUIMCPAction executes reconnect/refresh/enable/disable for the MCP panel.
+func openTUIMCPAction(mgr *plugin.MCPManager, workingDir, action, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return fmt.Errorf("missing server name")
+	}
+	if mgr == nil {
+		return fmt.Errorf("MCP manager unavailable")
+	}
+	switch action {
+	case "reconnect":
+		if mgr.Retry(name) || mgr.Reconnect(name) {
+			return nil
+		}
+		return fmt.Errorf("could not reconnect %s", name)
+	case "refresh":
+		if found, _, _ := mgr.Refresh(name); !found {
+			return fmt.Errorf("server not found: %s", name)
+		}
+		return nil
+	case "disable":
+		if err := plugin.SetMCPDisabledIn(workingDir, name, true); err != nil {
+			return err
+		}
+		mgr.Disconnect(name)
+		return nil
+	case "enable":
+		if err := plugin.SetMCPDisabledIn(workingDir, name, false); err != nil {
+			return err
+		}
+		mgr.Reconnect(name)
+		return nil
+	}
+	return fmt.Errorf("unknown MCP action %q", action)
+}
+
+// openTUIIMInfos builds the IM adapter snapshot from config + live runtime.
+func openTUIIMInfos(cfg *config.Config, mgr *im.Manager) []tui2.IMAdapterInfo {
+	names := map[string]bool{}
+	platforms := map[string]string{}
+	enabled := map[string]bool{}
+	if cfg != nil {
+		for name, acfg := range cfg.IM.Adapters {
+			names[name] = true
+			platforms[name] = acfg.Platform
+			enabled[name] = acfg.Enabled
+		}
+	}
+	var snap im.StatusSnapshot
+	if mgr != nil {
+		snap = mgr.Snapshot()
+	}
+	states := map[string]im.AdapterState{}
+	for _, st := range snap.Adapters {
+		states[st.Name] = st
+		names[st.Name] = true
+		if platforms[st.Name] == "" {
+			platforms[st.Name] = string(st.Platform)
+		}
+	}
+	current := map[string]im.ChannelBinding{}
+	for _, b := range snap.CurrentBindings {
+		names[b.Adapter] = true
+		current[b.Adapter] = b
+	}
+	muted := map[string]bool{}
+	for _, b := range snap.MutedBindings {
+		names[b.Adapter] = true
+		muted[b.Adapter] = true
+	}
+	disabled := map[string]bool{}
+	for _, b := range snap.DisabledBindings {
+		names[b.Adapter] = true
+		disabled[b.Adapter] = true
+	}
+	ordered := make([]string, 0, len(names))
+	for name := range names {
+		ordered = append(ordered, name)
+	}
+	sort.Strings(ordered)
+	out := make([]tui2.IMAdapterInfo, 0, len(ordered))
+	for _, name := range ordered {
+		info := tui2.IMAdapterInfo{Name: name, Platform: platforms[name]}
+		if en, ok := enabled[name]; ok {
+			info.Enabled = en
+		} else {
+			info.Enabled = true
+		}
+		if st, ok := states[name]; ok {
+			info.Status = st.Status
+			info.Error = st.LastError
+			info.Healthy = st.Healthy
+			if info.Platform == "" {
+				info.Platform = string(st.Platform)
+			}
+		}
+		if b, ok := current[name]; ok {
+			info.Bound = true
+			info.ChannelID = b.ChannelID
+			if info.Status == "" {
+				info.Status = "bound"
+			}
+		}
+		info.Muted = muted[name]
+		if !info.Muted {
+			if b, ok := current[name]; ok {
+				info.Muted = b.Muted
+			}
+		}
+		info.Disabled = disabled[name] || !info.Enabled
+		out = append(out, info)
+	}
+	return out
+}
+
+// openTUIIMAction applies enable/disable or mute/unmute for the IM panel.
+func openTUIIMAction(cfg *config.Config, mgr *im.Manager, action, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return fmt.Errorf("missing adapter name")
+	}
+	switch action {
+	case "toggle":
+		if cfg == nil {
+			return fmt.Errorf("config unavailable")
+		}
+		next := true
+		if acfg, ok := cfg.IM.Adapters[name]; ok {
+			next = !acfg.Enabled
+		}
+		if err := cfg.SetIMAdapterEnabled(name, next); err != nil {
+			return err
+		}
+		if err := cfg.Save(); err != nil {
+			return err
+		}
+		return nil
+	case "mute":
+		if mgr == nil {
+			return fmt.Errorf("IM runtime unavailable")
+		}
+		if mgr.IsMuted(name) {
+			return mgr.UnmuteBinding(name)
+		}
+		return mgr.MuteBinding(name)
+	}
+	return fmt.Errorf("unknown IM action %q", action)
+}
+
+// wireOpenTUIRuntime wires subagent/swarm streaming events into the shell and
+// registers team/subagent tools that the legacy REPL normally installs.
+func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.PermissionPolicy, cfg *config.Config, registry *toolpkg.Registry, workingDir, resumeID string, deps tui2RuntimeDeps) {
+	if sh == nil {
+		return
+	}
+	providerGetter := func() provider.Provider {
+		if ag != nil {
+			return ag.Provider()
+		}
+		return deps.prov
+	}
+	agentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
+		reg, _ := tools.(*toolpkg.Registry)
+		if reg == nil {
+			reg = registry
+		}
+		a := agent.NewAgent(prov, reg, systemPrompt, maxTurns)
+		if ag != nil {
+			a.SetWorkingDir(ag.WorkingDir())
+		}
+		return a
+	}
+	swarmAgentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) swarm.AgentRunner {
+		reg, _ := tools.(*toolpkg.Registry)
+		if reg == nil {
+			reg = registry
+		}
+		a := agent.NewAgent(prov, reg, systemPrompt, maxTurns)
+		if ag != nil {
+			a.SetWorkingDir(ag.WorkingDir())
+		}
+		return a
+	}
+	if deps.subMgr != nil {
+		deps.subMgr.SetOnUpdate(func(sa *subagent.SubAgent) {
+			if sa == nil {
+				return
+			}
+			sh.HandleAgentUpdate(tui2.AgentUpdate{
+				ID: sa.ID, Name: sa.Name, Kind: "subagent",
+				Status: string(sa.Status), CurrentTool: sa.CurrentTool,
+			})
+		})
+		deps.subMgr.SetOnComplete(func(sa *subagent.SubAgent) {
+			if sa == nil {
+				return
+			}
+			text := sa.Result
+			isErr := sa.Status == subagent.StatusFailed || sa.Error != nil
+			if text == "" {
+				if sa.Error != nil {
+					text = sa.Error.Error()
+				} else if isErr {
+					text = "subagent failed"
+				} else {
+					text = "subagent completed"
+				}
+			}
+			sh.HandleAgentUpdate(tui2.AgentUpdate{
+				ID: sa.ID, Name: sa.Name, Kind: "subagent",
+				Status: "done", Result: text, IsError: isErr, Done: true,
+			})
+		})
+		deps.subMgr.SetOnStreamText(func(id, text string) {
+			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "streaming", StreamKind: "text", Text: text})
+		})
+		deps.subMgr.SetOnReasoning(func(id, text string) {
+			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "thinking", StreamKind: "reasoning", Text: text})
+		})
+		deps.subMgr.SetOnToolCall(func(id, toolID, toolName, displayName, args, detail string) {
+			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "working", CurrentTool: toolName})
+		})
+		deps.subMgr.SetOnToolResult(func(id, toolID, toolName, displayName, detail, result string, isError bool) {
+			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "working"})
+		})
+		deps.subMgr.SetOnSystem(func(id, text string) {
+			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Text: "\n" + text + "\n"})
+		})
+	}
+	if registry != nil && deps.subMgr != nil {
+		sysPrompt := deps.systemPromptBuilder
+		if sysPrompt == nil {
+			sysPrompt = func(task, agentType string) string { return "" }
+		}
+		spawn := toolpkg.SpawnAgentTool{
+			Manager:             deps.subMgr,
+			Provider:            deps.prov,
+			ProviderGetter:      providerGetter,
+			Tools:               registry,
+			AgentFactory:        agentFactory,
+			WorkingDir:          workingDir,
+			SystemPromptBuilder: sysPrompt,
+		}
+		_ = registry.Register(toolpkg.TaskOutputTool{Provider: deps.subMgr})
+		_ = registry.Register(spawn)
+		_ = registry.Register(toolpkg.LLMCallTool{
+			Provider:       deps.prov,
+			ProviderGetter: providerGetter,
+			WorkingDir:     workingDir,
+		})
+		_ = registry.Register(toolpkg.WaitAgentTool{Manager: deps.subMgr})
+		_ = registry.Register(toolpkg.ListAgentsTool{Manager: deps.subMgr})
+		_ = registry.Register(toolpkg.CancelAgentTool{Manager: deps.subMgr})
+		_ = registry.Register(toolpkg.BestOfNTool{
+			Manager: deps.subMgr,
+			Run:     agentruntime.BestOfNRunnerFor(spawn, deps.subMgr),
+		})
+		_ = registry.Register(toolpkg.WorkflowRunTool{
+			Manager: deps.subMgr,
+			Run:     agentruntime.WorkflowRunnerFor(spawn, deps.subMgr),
+		})
+		_ = registry.Register(toolpkg.SubagentContextTool{Manager: deps.subMgr})
+		_ = registry.Register(toolpkg.SendMessageTool{Manager: deps.subMgr})
+		tmplStore := subagent.NewTemplateStore(workingDir)
+		_ = registry.Register(toolpkg.CreateNamedAgentTool{Store: tmplStore})
+		_ = registry.Register(toolpkg.DeleteNamedAgentTool{Store: tmplStore})
+		_ = registry.Register(toolpkg.ListNamedAgentTool{Store: tmplStore})
+		_ = registry.Register(toolpkg.UseNamedAgentTool{
+			Store:               tmplStore,
+			Manager:             deps.subMgr,
+			Provider:            deps.prov,
+			ProviderGetter:      providerGetter,
+			Tools:               registry,
+			AgentFactory:        agentFactory,
+			WorkingDir:          workingDir,
+			SystemPromptBuilder: sysPrompt,
+		})
+	}
+	if deps.prov == nil && ag == nil {
+		return
+	}
+	swarmToolBuilder := func(allowedTools []string) interface{} {
+		return toolpkg.TeammateRegistry(registry, allowedTools)
+	}
+	swarmMgr := swarm.NewManagerWithProviderGetter(cfg.Swarm, resumeID, deps.prov, providerGetter, swarmAgentFactory, swarmToolBuilder)
+	if swarmMgr == nil {
+		return
+	}
+	swarmMgr.JournalsEnabled = true
+	swarmMgr.SetWorkingDir(workingDir)
+	for _, snap := range swarmMgr.AutoRestoreSessionTeams() {
+		debug.Log("tui2", "auto-restored session team %s (%s): %d member(s)", snap.ID, snap.Name, len(snap.Teammates))
+	}
+	swarmMgr.SetPermissionPolicyGetter(func() permission.PermissionPolicy { return policy })
+	swarmMgr.SetSystemPromptBuilder(func(name, teamName, wd string) string {
+		return agentruntime.BuildTeammateSystemPrompt(agentruntime.SubAgentPromptContext{
+			Cfg:        cfg,
+			WorkingDir: wd,
+			Registry:   registry,
+			CommandMgr: deps.commandMgr,
+			GitStatus:  func() string { return detectGitStatus(wd) },
+		}, name, teamName)
+	})
+	swarmMgr.SetOnUpdate(func(ev swarm.Event) {
+		base := tui2.AgentUpdate{
+			ID: ev.TeammateID, Name: ev.TeammateName, Kind: "teammate",
+			TeamID: ev.TeamID,
+		}
+		switch ev.Type {
+		case "teammate_text":
+			base.Status = "working"
+			base.StreamKind = "text"
+			base.Text = ev.Result
+		case "teammate_spawned":
+			base.Status = "idle"
+		case "teammate_working":
+			base.Status = "working"
+		case "teammate_tool_call":
+			base.Status = "working"
+			base.CurrentTool = ev.CurrentTool
+		case "teammate_tool_result":
+			base.Status = "working"
+		case "teammate_idle":
+			if ev.Result != "" {
+				base.Status = "done"
+				base.Result = ev.Result
+				base.IsError = ev.Error != nil
+				base.Done = true
+			} else {
+				base.Status = "idle"
+			}
+		case "teammate_error":
+			base.Status = "failed"
+			base.IsError = true
+			if ev.Error != nil {
+				base.Result = ev.Error.Error()
+			}
+			base.Done = true
+		case "teammate_shutdown":
+			base.Status = "shutdown"
+			base.Done = true
+		default:
+			base.Status = "working"
+		}
+		if base.ID == "" && base.Name == "" {
+			return
+		}
+		sh.HandleAgentUpdate(base)
+	})
+	for _, ts := range swarmMgr.ListTeamStatuses() {
+		for _, tm := range ts.Teammates {
+			up := tui2.AgentUpdate{
+				ID: tm.ID, Name: tm.Name, Kind: "teammate", TeamID: ts.ID,
+				Status: string(tm.Status), CurrentTool: tm.CurrentTask, Result: tm.LastResult,
+			}
+			if tm.Status == swarm.TeammateIdle && tm.LastResult != "" {
+				up.Status = "done"
+				up.Done = true
+			}
+			sh.HandleAgentUpdate(up)
+		}
+	}
+	if registry != nil {
+		registry.Unregister("send_message")
+		registry.Unregister("subagent_context")
+		_ = registry.Register(toolpkg.TeamCreateTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeamDeleteTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeamRestoreTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeamListTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeammateSpawnTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeammateListTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeammateShutdownTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeammateResultsTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.SwarmTaskCreateTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.SwarmTaskListTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.SwarmTaskClaimTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.SwarmTaskCompleteTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeamReviewDigestTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeamReviewDecideTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.SendMessageTool{Manager: deps.subMgr, SwarmMgr: swarmMgr})
+		_ = registry.Register(toolpkg.SubagentContextTool{Manager: deps.subMgr, Swarm: swarmMgr})
+	}
 }
