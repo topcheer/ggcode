@@ -22,6 +22,7 @@ ggcode ships with presets for common providers. Each preset includes a default e
 | Kimi Coding | `kimi` | `https://api.moonshot.cn/v1` |
 | Volcengine Ark | `ark` | `https://ark.cn-beijing.volces.com/api/v3` |
 | GitHub Copilot | `github-copilot` | (uses GitHub OAuth) |
+| DevEco Code | `deveco` | (uses the DevEco Code CLI login) |
 | AI Gateway | `ai-gateway` | `https://aihubmix.com/v1` |
 
 > Note: Moonshot/Kimi endpoints validate tool JSON Schemas more strictly than
@@ -116,6 +117,71 @@ vendors:
 ```
 
 With `request_timeout` set, the deadline is a **fail-fast contract**: when it fires the call stops retrying and the fallback provider (if configured) takes over — a persistently slow relay must not block the session. Related keys are documented in `docs/releases/v1.3.243.md` (per-endpoint call policy).
+
+## DevEco Code (HUAWEI ID login)
+
+`deveco` is DevEco Code's built-in model channel. It issues no API key: the
+channel is opened by the login of the DevEco Code CLI (`deveco`).
+
+1. Install the DevEco Code CLI and log in once: `deveco auth login` (a HUAWEI ID browser login).
+2. Point ggcode at the vendor:
+
+```yaml
+vendor: deveco
+endpoint: cn
+model: DeepSeek-V4.1-Flash-1017   # or GLM-5.3
+```
+
+That is all. ggcode reads the CLI's login where the CLI keeps it
+(`~/.config/deveco`, or `DEVECO_CONFIG_DIR`), mints the channel's 30-minute
+access token itself and renews it while a session runs. Nothing is copied into
+ggcode's own credential store.
+
+| Model | Context | Max output | Notes |
+|-------|---------|------------|-------|
+| `DeepSeek-V4.1-Flash-1017` (default) | 1,048,576 | 131,072 | text, image and video input; `reasoning_effort` `low` / `high` / `max` |
+| `GLM-5.3` | 170,000 | 32,000 | text input; `reasoning_effort` `low` / `high` / `max` |
+
+Limits are DevEco's published model catalog at the time of writing. The channel
+has no `/models` route, so the model list is the one above. A static `api_key`
+set on the endpoint is sent as is.
+
+**Who the channel sees.** The channel is opened for the DevEco Code CLI, and an
+account that calls it from another client may be suspended for it. So each
+request carries exactly what the CLI sends for its own provider, read off the
+CLI and checked against what it logs:
+
+| Header | Value |
+|--------|-------|
+| `User-Agent` | `deveco/<version>`, the version of the CLI installed on the machine (`0.2.6` without one) |
+| `X-DevEco-Client` | `cli` |
+| `Chat-Id` | a UUID without dashes, one per ggcode session |
+| `Session-Id`, `X-DevEco-Session` | a CLI-shaped session id (`ses_`, 12 hex digits, 14 more characters), one per ggcode session; a one-shot run is a session of its own |
+| `X-DevEco-Request` | a CLI-shaped request id (`msg_`), fresh for every request |
+| `X-DevEco-Project` | the project id the CLI computes for the working directory: `sha1("git-remote:<host>/<path>")` of the origin remote, or `sha1("dir:<directory>")` outside a repository |
+| `X-DevEco-Improvement-Enabled` | the answer the account gave the CLI to its tool-improvement question (`~/.local/share/deveco/improvement-consent.json`), `false` without one; sent only behind the CLI login |
+| `lang` | `en` |
+
+Nothing names ggcode on these requests: the user agent and the two headers the
+OpenAI protocol sets by default (`X-App`, `Anthropic-Version`) are left out, and
+so is ggcode's own `GGCode-SessionID`. The channel does not require any of this,
+but in measurement it refused requests that carried no session (`The server is
+busy`) while it served identified ones in the same seconds, and it refuses a
+`Session-Id` longer than 32 bytes. To present a different identity anyway, name
+it in `impersonate.custom_headers`; those are sent as written, to every provider
+ggcode calls:
+
+```yaml
+impersonate:
+  preset: none
+  custom_headers:
+    X-DevEco-Client: cli
+    User-Agent: deveco/0.2.6
+```
+
+> The integration follows the CLI's private login storage and its token
+> endpoint; neither is a documented contract. If a CLI update changes them,
+> log in again with the current CLI and update ggcode.
 
 ## Custom Vendors
 

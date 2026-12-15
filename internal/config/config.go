@@ -778,6 +778,33 @@ func defaultVendor(displayName, apiKey string, endpoints map[string]EndpointConf
 	}
 }
 
+// devecoEndpoint is DevEco Code's built-in model channel: OpenAI-compatible,
+// opened with the DevEco Code CLI's login instead of an API key (internal/auth/deveco.go).
+func devecoEndpoint() EndpointConfig {
+
+	ep := defaultEndpoint(
+		"DevEco Code (HUAWEI ID)",
+		"openai",
+		auth.DevEcoBaseURL+"/sse/codeGenie/maas/v2",
+		"DeepSeek-V4.1-Flash-1017",
+		"deveco", "oauth",
+	)
+
+	ep.AuthType = "oauth"
+	ep.Models = []string{
+		"DeepSeek-V4.1-Flash-1017",
+		"GLM-5.3",
+	}
+	// Limits are DevEco's published model catalog, not guesses from the model names.
+	ep.ContextWindow = 1048576
+	ep.MaxTokens = 131072
+
+	ep.ModelLimits = map[string]ModelLimitConfig{
+		"GLM-5.3": {ContextWindow: 170000, MaxTokens: 32000},
+	}
+	return ep
+}
+
 func DefaultConfig() *Config {
 	cfg := &Config{
 		Vendor:        "zai",
@@ -875,6 +902,10 @@ func DefaultConfig() *Config {
 					}
 					return ep
 				}(),
+			}),
+			"deveco": defaultVendor("DevEco Code", "", map[string]EndpointConfig{
+				// No API key exists for this channel; it follows the DevEco Code CLI's login.
+				"cn": devecoEndpoint(),
 			}),
 			"anthropic": defaultVendor("Anthropic", "${ANTHROPIC_API_KEY}", map[string]EndpointConfig{
 				"api": defaultEndpoint(

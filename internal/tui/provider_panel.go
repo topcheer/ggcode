@@ -1178,6 +1178,10 @@ func (m *Model) refreshProviderModelsForVendor(vendor string) tea.Cmd {
 	if m.config == nil {
 		return nil
 	}
+	if vendor == auth.ProviderDevEco {
+		// The channel serves no model list over HTTP; its catalog ships with ggcode.
+		return nil
+	}
 	vc, ok := m.config.Vendors[vendor]
 	if !ok {
 		return nil
@@ -1382,6 +1386,13 @@ func providerHasUsableCredential(vendor, endpoint string, ep config.EndpointConf
 		}
 		return true
 	}
+	if vendor == auth.ProviderDevEco {
+		// A static api_key, or the DevEco Code CLI's login: there is nothing else to go on.
+		if providerHasUsableAPIKey(resolveAPIKey(ep.APIKey, vc.APIKey)) {
+			return true
+		}
+		return auth.HasDevEcoLogin()
+	}
 	return providerHasUsableAPIKey(resolveAPIKey(ep.APIKey, vc.APIKey))
 }
 
@@ -1406,6 +1417,12 @@ func providerCredentialStatus(m *Model, vendor, endpoint string, ep config.Endpo
 		}
 		return m.t("panel.provider.auth.not_connected")
 	}
+	if vendor == auth.ProviderDevEco {
+		if providerHasUsableCredential(vendor, endpoint, ep, vc, panel) {
+			return m.t("panel.provider.auth.deveco_login")
+		}
+		return m.t("panel.provider.auth.deveco_missing")
+	}
 
 	key := resolveAPIKey(ep.APIKey, vc.APIKey)
 	if providerHasUsableAPIKey(key) {
@@ -1416,6 +1433,10 @@ func providerCredentialStatus(m *Model, vendor, endpoint string, ep config.Endpo
 
 func providerPanelAPIKeyEnvVar(vendor, endpoint string, vc config.VendorConfig, ep config.EndpointConfig) string {
 	if vendor == auth.ProviderGitHubCopilot {
+		return ""
+	}
+	if vendor == auth.ProviderDevEco && resolveAPIKey(ep.APIKey, vc.APIKey) == "" {
+		// The channel takes no API key, so it names no environment variable either.
 		return ""
 	}
 	return config.PreferredAPIKeyEnvVar(vendor, endpoint, vc.APIKey, ep.APIKey)

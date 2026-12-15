@@ -12,6 +12,7 @@ var builtinVendorDisplayZh = map[string]string{
 	"ark":            "火山引擎方舟",
 	"github-copilot": "GitHub Copilot",
 	"ai-gateway":     "AI 网关",
+	"deveco":         "华为 DevEco Code",
 }
 
 var builtinEndpointDisplayZh = map[string]string{
@@ -42,6 +43,8 @@ var builtinEndpointDisplayZh = map[string]string{
 
 	"github-copilot/github.com": "GitHub.com",
 	"github-copilot/enterprise": "GitHub 企业版",
+
+	"deveco/cn": "DevEco Code 内置模型 (华为账号登录)",
 
 	"ai-gateway/aihubmix":   "AIHubMix",
 	"ai-gateway/getgoapi":   "GetGoAPI",

@@ -277,6 +277,12 @@ type headerInjectingTransport struct {
 	promptCacheKey string
 }
 
+// headerNames lists what a header set carries, sorted, and nothing of its
+// values: a credential can be among them, and a log is no place for one.
+func headerNames(h http.Header) []string {
+	return slices.Sorted(maps.Keys(h))
+}
+
 func (t *headerInjectingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	t.mu.RLock()
 	for k, vals := range t.headers {
@@ -322,6 +328,12 @@ func NewOpenAIProviderWithConfig(config openai.ClientConfig, apiKey, model strin
 
 	protocol := "openai"
 	extraHeaders := BuildHeadersForProvider(protocol)
+	if isDevEcoEndpoint(config.BaseURL) {
+		// The channel is told who is calling: ggcode, not a Claude CLI; see deveco.go.
+		extraHeaders = devEcoIdentityHeaders(extraHeaders)
+	}
+	// Taken before any key joins the set: the log shows this, never the keys.
+	userAgent := extraHeaders.Get("User-Agent")
 	for key, values := range vendorSpecificAuthHeaders(config.BaseURL, apiKey) {
 		for _, value := range values {
 			extraHeaders.Set(key, value)
@@ -348,6 +360,10 @@ func NewOpenAIProviderWithConfig(config openai.ClientConfig, apiKey, model strin
 		headers:    extraHeaders,
 		rateLimits: newRateLimitTracker(),
 	}
+	if isDevEcoEndpoint(config.BaseURL) {
+		// The channel authenticates every request and refreshes its own token; see deveco.go.
+		transport.base = newDevEcoRoundTripper(baseTransport, apiKey)
+	}
 
 	newClient := &http.Client{
 		Transport: transport,
@@ -359,8 +375,8 @@ func NewOpenAIProviderWithConfig(config openai.ClientConfig, apiKey, model strin
 	config.HTTPClient = newClient
 
 	client := openai.NewClientWithConfig(config)
-	debug.Log("provider", "OpenAIProvider created: model=%s maxTokens=%d name=%s headers=%v",
-		model, maxTokens, name, extraHeaders)
+	debug.Log("provider", "OpenAIProvider created: model=%s maxTokens=%d name=%s ua=%q headers=%v",
+		model, maxTokens, name, userAgent, headerNames(extraHeaders))
 
 	if strings.TrimSpace(name) == "" {
 		name = "openai"
