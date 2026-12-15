@@ -205,6 +205,15 @@ Fresh-clone verification:
 
 The earlier local-vendoring fallback is no longer needed for release.
 
+Post-release smoke (2026-12-15 22:39 CST): the binary rebuilt from
+`573670040` (same code as dependency commit `12626f25a`) ran the supervised
+GLM-5.3 E2E in session `20261215-223942-98ce3a6e4ff60065`. The provider
+emitted two 30s stream-stall warnings and a retry, then completed with
+`THINKING · 88 chars`, `TOOL · Run echo E2E_OK · done`, and `ASSISTANT`
+`DONE`; full-scrollback `<think>`/`</think>` count was 0, and `/quit`
+returned to `zsh` with the TUI process gone. The stall is provider-side
+(`internal/agent/stream_health.go`) and does not block the release path.
+
 ## Open acceptance items
 
 - [x] Close every `missing` command row above with an implementation or a
@@ -252,3 +261,4 @@ The earlier local-vendoring fallback is no longer needed for release.
 | 2026-12-15 | Real-model E2E (GLM-5.3, supervised config) | THINKING + `TOOL · Echo E2E_OK · done` + assistant `DONE.` rendered; 0 think markers; `/quit` returned to zsh. |
 | 2026-12-15 | Stored-session reload (`20261215-211935-e205e47284522116`) | Raw JSONL has 2 `</think>` markers; rendered history has 0 markers (THINKING + `DONE.`). |
 | 2026-12-15 | Published module + clean clone build | `topcheer/go-opentui` public, tag `v0.1.0`; ggcode `12626f25a`; clean clone `go build -tags goolm ./cmd/ggcode` passed with isolated module cache. |
+| 2026-12-15 | Published-module real-model E2E (`20261215-223942-98ce3a6e4ff60065`) | Two 30s provider stall warnings, then THINKING + `TOOL · Run echo E2E_OK · done` + `DONE`; 0 think markers; `/quit` returned to zsh. |
