@@ -24,6 +24,22 @@ func TestApprovalPreviewEditFileDiffAndWriteFile(t *testing.T) {
 	if _, _, ok := approvalPreview("bash", `{"command":"ls"}`); ok {
 		t.Fatal("bash should not produce a file preview")
 	}
+	label, preview, ok = approvalPreview("multi_edit_file", `{"file_path":"multi.go","edits":[{"old_text":"a\n","new_text":"b\n"},{"old_text":"c\n","new_text":"d\n"}]}`)
+	if !ok || label != "multi.go" || !strings.Contains(preview, "- a") || !strings.Contains(preview, "+ d") {
+		t.Fatalf("multi edit preview = %q %q ok=%v", label, preview, ok)
+	}
+	label, preview, ok = approvalPreview("multi_file_edit", `{"files":[{"path":"a.go","edits":[{"old_text":"x\n","new_text":"y\n"}]},{"path":"b.go","edits":[{"old_text":"p\n","new_text":"q\n"}]}]}`)
+	if !ok || label != "2 files" || !strings.Contains(preview, "--- a.go") || !strings.Contains(preview, "--- b.go") {
+		t.Fatalf("multi file preview = %q %q ok=%v", label, preview, ok)
+	}
+	label, preview, ok = approvalPreview("apply_patch", `{"type":"update_file","path":"patch.go","diff":"@@ -1 +1 @@\n-old\n+new"}`)
+	if !ok || label != "patch.go" || !strings.Contains(preview, "+new") {
+		t.Fatalf("apply_patch preview = %q %q ok=%v", label, preview, ok)
+	}
+	label, preview, ok = approvalPreview("apply_patch", `{"type":"delete_file","path":"gone.go"}`)
+	if !ok || label != "gone.go" || preview != "(delete file)" {
+		t.Fatalf("apply_patch delete preview = %q %q ok=%v", label, preview, ok)
+	}
 	// Existing tool presentation helper still gives friendly labels.
 	if got := toolDisplayLabel("edit_file", `{"file_path":"demo.go"}`); !strings.Contains(got, "demo.go") || !(strings.Contains(got, "Edit") || strings.Contains(got, "Create")) {
 		t.Fatalf("toolDisplayLabel edit_file = %q", got)
