@@ -49,6 +49,10 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.ToggleLastExpandable()
 	case "/delete":
 		s.OpenDeleteSession()
+	case "/pin":
+		s.SetSessionPinned(true)
+	case "/unpin":
+		s.SetSessionPinned(false)
 	case "/rename", "/title":
 		s.handleRenameSlash(cmd, arg)
 	case "/mode":

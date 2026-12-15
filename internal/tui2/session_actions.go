@@ -113,6 +113,46 @@ func (s *Shell) applySessionRename(id, title string) {
 	s.toast("Session renamed", s.theme.Success)
 }
 
+// SetSessionPinned pins or unpins the active session and persists through
+// OnSessionPin when available.
+func (s *Shell) SetSessionPinned(pinned bool) bool {
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return false
+	}
+	sess := s.activeSession()
+	if sess.ID == "" {
+		s.toast("No active session", s.theme.Warning)
+		return false
+	}
+	if cb := s.opts.OnSessionPin; cb != nil {
+		if err := cb(sess.ID, pinned); err != nil {
+			s.toast("Pin failed: "+err.Error(), s.theme.Danger)
+			return false
+		}
+	}
+	for i := range s.sessions {
+		if s.sessions[i].ID == sess.ID {
+			s.sessions[i].Pinned = pinned
+		}
+	}
+	s.rebuildSidebar()
+	if pinned {
+		s.SetStatus("Pinned " + sess.Title)
+		s.toast("Session pinned", s.theme.Success)
+	} else {
+		s.SetStatus("Unpinned " + sess.Title)
+		s.toast("Session unpinned", s.theme.Muted)
+	}
+	return true
+}
+
+// ToggleSessionPin toggles the active session's pinned state.
+func (s *Shell) ToggleSessionPin() {
+	pinned := !s.activeSession().Pinned
+	s.SetSessionPinned(pinned)
+}
+
 type deleteSessionState struct {
 	id       string
 	title    string

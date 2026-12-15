@@ -191,6 +191,20 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			id: "session.rename", title: "Rename current session", desc: "Change the title of \"" + s.activeSession().Title + "\"",
 			run: s.OpenRenameSession,
 		},
+		func() paletteCommand {
+			if s.activeSession().Pinned {
+				return paletteCommand{
+					id: "session.unpin", title: "Unpin current session",
+					desc: "Remove the pin from \"" + s.activeSession().Title + "\"",
+					run:  s.ToggleSessionPin,
+				}
+			}
+			return paletteCommand{
+				id: "session.pin", title: "Pin current session",
+				desc: "Keep \"" + s.activeSession().Title + "\" at the top of the sidebar",
+				run:  s.ToggleSessionPin,
+			}
+		}(),
 		{
 			id: "session.delete", title: "Delete current session", desc: "Permanently remove \"" + s.activeSession().Title + "\"",
 			run: s.OpenDeleteSession,

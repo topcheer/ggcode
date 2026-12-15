@@ -136,3 +136,40 @@ func TestWireOpenTUIAskUserInstallsHandler(t *testing.T) {
 	// A registry without ask_user is a no-op rather than a panic.
 	wireOpenTUIAskUser(toolpkg.NewRegistry(), sh)
 }
+
+func TestLoadSessionSummariesPinnedFirst(t *testing.T) {
+	store := &fakeSessionStore{}
+	workspace := "/tmp/opentui-pinned"
+	base := time.Now().Add(-time.Hour)
+	mk := func(id string, pinned bool, offset time.Duration) {
+		s := session.NewSession("vendor", "endpoint", "m")
+		s.ID = id
+		s.Title = id
+		s.Workspace = workspace
+		s.Pinned = pinned
+		s.UpdatedAt = base.Add(offset)
+		s.CreatedAt = base.Add(offset)
+		if err := store.Save(s); err != nil {
+			t.Fatalf("save %s: %v", id, err)
+		}
+	}
+	mk("active", false, 10*time.Minute)
+	mk("new-unpinned", false, 50*time.Minute)
+	mk("old-pinned", true, 1*time.Minute)
+	mk("mid-pinned", true, 20*time.Minute)
+	mk("older-unpinned", false, 2*time.Minute)
+
+	out := loadSessionSummaries(store, workspace, "active", "Active")
+	if len(out) != 5 {
+		t.Fatalf("summary count = %d want 5: %+v", len(out), out)
+	}
+	if out[0].ID != "active" {
+		t.Fatalf("active should stay first: %+v", out)
+	}
+	if !out[1].Pinned || out[1].ID != "mid-pinned" || !out[2].Pinned || out[2].ID != "old-pinned" {
+		t.Fatalf("pinned sessions should precede unpinned in recency order: %+v", out)
+	}
+	if out[3].Pinned || out[4].Pinned || out[3].ID != "new-unpinned" || out[4].ID != "older-unpinned" {
+		t.Fatalf("unpinned order wrong: %+v", out)
+	}
+}

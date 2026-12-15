@@ -45,6 +45,7 @@ type Options struct {
 	OnNewSession    func()
 	OnSessionRename func(id, title string) error
 	OnSessionDelete func(id string) error
+	OnSessionPin    func(id string, pinned bool) error
 	OnModelSwitch   func(vendor, endpoint, model string) error
 	ModelOptions    []ModelOption
 	OnTurnComplete  func()
@@ -1260,7 +1261,11 @@ func (s *Shell) buildSidebarRow(index int) *core.Node {
 		}
 		tx := x + 1
 		tw := max(0, n.Bounds.Right()-tx)
-		title := textutil.Truncate(sess.Title, tw, "\u2026")
+		displayTitle := sess.Title
+		if sess.Pinned {
+			displayTitle = "\u2605 " + displayTitle
+		}
+		title := textutil.Truncate(displayTitle, tw, "\u2026")
 		titleStyle := core.Style{Fg: th.Text, Bg: bg}
 		if active {
 			titleStyle.Bold = true

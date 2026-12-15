@@ -119,6 +119,27 @@ func runOpenTUI(
 			}
 			return nil
 		},
+		OnSessionPin: func(id string, pinned bool) error {
+			if store == nil {
+				return fmt.Errorf("session store unavailable")
+			}
+			target, err := store.Load(id)
+			if err != nil {
+				return err
+			}
+			if target == nil {
+				return fmt.Errorf("session not found")
+			}
+			if err := store.SetPinned(target, pinned); err != nil {
+				return err
+			}
+			activeID, activeTitle := "", ""
+			if cur := backend.Session(); cur != nil {
+				activeID, activeTitle = cur.ID, cur.Title
+			}
+			sh.SetSessions(loadSessionSummaries(store, workingDir, activeID, activeTitle), activeID)
+			return nil
+		},
 		OnModelSwitch: func(vendor, endpoint, model string) error {
 			if cfg == nil {
 				return fmt.Errorf("config unavailable")
@@ -375,6 +396,20 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 	sort.SliceStable(list, func(i, j int) bool {
 		return list[i].UpdatedAt.After(list[j].UpdatedAt)
 	})
+	// Pinned sessions come first (after the active entry), preserving recency
+	// order within each group.
+	ordered := make([]*session.Session, 0, len(list))
+	for _, s := range list {
+		if s != nil && s.Pinned {
+			ordered = append(ordered, s)
+		}
+	}
+	for _, s := range list {
+		if s != nil && !s.Pinned {
+			ordered = append(ordered, s)
+		}
+	}
+	list = ordered
 	const maxSidebarSessions = 50
 	out := make([]tui2.SessionSummary, 0, maxSidebarSessions)
 	seenActive := false
@@ -394,12 +429,13 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 			detail += " \u00b7 " + shortSessionLabel(s.UpdatedAt)
 			if len(out) > 0 && out[0].ID == activeID {
 				out[0].Detail = detail
+				out[0].Pinned = s.Pinned
 			} else {
 				title := s.Title
 				if strings.TrimSpace(title) == "" {
 					title = "New session"
 				}
-				out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: detail}}, out...)
+				out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: detail, Pinned: s.Pinned}}, out...)
 				if len(out) > maxSidebarSessions {
 					out = out[:maxSidebarSessions]
 				}
@@ -422,6 +458,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 			ID:     s.ID,
 			Title:  title,
 			Detail: detail + " \u00b7 " + shortSessionLabel(s.UpdatedAt),
+			Pinned: s.Pinned,
 		})
 	}
 	if !seenActive && activeID != "" {

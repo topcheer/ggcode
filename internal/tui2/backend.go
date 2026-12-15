@@ -22,6 +22,7 @@ type SessionSummary struct {
 	ID     string
 	Title  string
 	Detail string
+	Pinned bool
 }
 
 // SessionInfo is the read-only metadata rendered in the header, status bar,

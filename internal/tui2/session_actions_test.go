@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -180,4 +181,63 @@ func TestDeleteSessionLocalFallbackMouseAndLastSession(t *testing.T) {
 	if entries := uiEval(t, app, func() int { return len(sh.entries) }); entries != 0 {
 		t.Fatalf("transcript not cleared after deleting last session: %d entries", entries)
 	}
+}
+
+func TestSessionPinUnpinPaletteAndSlash(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var mu sync.Mutex
+	var calls []string
+	sh := New(Options{
+		App: app, SessionName: "Pinny", Backend: &fakeBackend{},
+		Sessions: []SessionSummary{
+			{ID: "p1", Title: "Pinny", Detail: "demo"},
+			{ID: "p2", Title: "Other", Detail: "demo"},
+		},
+		ActiveSessionID: "p1",
+		OnSessionPin: func(id string, pinned bool) error {
+			mu.Lock()
+			calls = append(calls, fmt.Sprintf("%s=%v", id, pinned))
+			mu.Unlock()
+			return nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Pinny")
+
+	openPaletteCommand(t, sim, app, "pin current session")
+	waitForUI(t, app, "palette pins active session", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(calls) == 1 && calls[0] == "p1=true" &&
+			sh.activeSession().Pinned && sh.sessions[0].Pinned
+	})
+	waitText(t, app, sim, "★ Pinny")
+	waitText(t, app, sim, "Session pinned")
+
+	openPaletteCommand(t, sim, app, "unpin current session")
+	waitForUI(t, app, "palette unpins active session", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(calls) == 2 && calls[1] == "p1=false" &&
+			!sh.activeSession().Pinned && !sh.sessions[0].Pinned
+	})
+	waitNoText(t, app, sim, "★ Pinny")
+	waitText(t, app, sim, "Session unpinned")
+
+	typeAndEnter(sim, "/pin")
+	waitForUI(t, app, "/pin pins active session", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(calls) == 3 && calls[2] == "p1=true" && sh.activeSession().Pinned
+	})
+	waitForUI(t, app, "composer focused after /pin", func() bool {
+		return app.Focused() == sh.composer.Node
+	})
+	typeAndEnter(sim, "/unpin")
+	waitForUI(t, app, "/unpin unpins active session", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(calls) == 4 && calls[3] == "p1=false" && !sh.activeSession().Pinned
+	})
 }
