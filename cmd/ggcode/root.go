@@ -737,6 +737,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	ag.AddTurnContextSection(agentruntime.RepoStateTailName, agentruntime.RepoStateTurnSection(workingDir))
 	agentruntime.RegisterCompactContextTool(registry, ag)
 	agentruntime.RegisterRecallCompactedTool(registry, ag)
+	agentruntime.RegisterSetGoalTool(registry, ag)
 	core.SetConfigAgent(ag)
 
 	// Review B-2 (sa-1 full audit): the persistent-teams prompt surface

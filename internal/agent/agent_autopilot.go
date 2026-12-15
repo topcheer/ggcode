@@ -70,14 +70,68 @@ func (a *Agent) maybeInjectAutopilotGoalCollection() {
 			Text: "You are entering autopilot mode.\n\n" +
 				"Review the user's message above. If it already describes a clear, specific task that you can work on autonomously, adopt it as your goal and start working immediately. Do NOT ask for confirmation — the user chose autopilot mode because they want autonomous execution.\n\n" +
 				"Only use `ask_user` if the user's intent is genuinely ambiguous and you cannot reasonably infer what they want. In that case, ask a single concise question to clarify the goal.\n\n" +
-				"**Declaring your goal (required):** Before starting work, output a line in this exact format:\n" +
-				"```\nGOAL: <one-sentence description of what you will achieve>\n```\n" +
-				"This goal line will be parsed by the runtime to track progress. Place it at the top of your response, before any work begins.\n\n" +
+				"**Declaring your goal (required):** " + a.autopilotGoalDeclarationInstruction() + "\n\n" +
 				"Once the goal is set, work toward it fully autonomously. Do not pause for step-by-step approval.",
 		}},
 	})
 }
 
+// autopilotGoalDeclarationInstruction says how this runtime takes a goal: the
+// set_goal tool where it is registered, a GOAL: line where it is not (the
+// conversation loop reads that line from a turn without the tool call). An
+// instruction that asks for a tool the model does not have gets neither.
+func (a *Agent) autopilotGoalDeclarationInstruction() string {
+	if registry := a.ToolRegistry(); registry != nil {
+		if _, ok := registry.Get("set_goal"); ok {
+			return "Before starting work, call the `set_goal` tool with a one-sentence description of what you will achieve. " +
+				"The runtime tracks progress against that goal; an independent reviewer checks it. Make that call first, before any other tool."
+		}
+	}
+	return "Before starting work, output a line in this exact format:\n" +
+		"```\nGOAL: <one-sentence description of what you will achieve>\n```\n" +
+		"This goal line will be parsed by the runtime to track progress. Place it at the top of your response, before any work begins."
+}
+
+// SetAutopilotGoalFromTool records a goal the model declared with the set_goal
+// tool, the primary way: a call carries the goal as an argument, where a line
+// of text had to be found and parsed. Only an autopilot session has a goal to
+// track: ok is false and reply says so otherwise. A second call replaces the
+// goal - the model asked for that explicitly.
+func (a *Agent) SetAutopilotGoalFromTool(goal string) (ok bool, reply string) {
+	if !a.currentMode().IsCruiseMode() {
+		return false, "no autopilot session is running (the mode is not bypass); nothing was recorded."
+	}
+	goal = strings.TrimSpace(goal)
+	if goal == "" {
+		return false, "the goal is empty; pass one sentence saying what you will achieve."
+	}
+	a.mu.Lock()
+	updated := a.autopilotGoalSet && a.autopilotGoal != ""
+	a.setAutopilotGoalLocked(goal)
+	a.autopilotGoalSet = true
+	a.mu.Unlock()
+	debug.Log("agent", "autopilot goal set with the set_goal tool (updated=%v): %s", updated, goal)
+	if updated {
+		return true, "Goal updated: " + goal
+	}
+	return true, "Goal set: " + goal + "\n" +
+		"An independent strategist checks progress against it. Work toward it fully autonomously - " +
+		"do not pause for step-by-step approval - and call set_goal again only if the goal itself has to change."
+}
+
+// toolCallsNamed reports whether the model asked for the tool name in this turn.
+func toolCallsNamed(toolCalls []provider.ToolCallDelta, name string) bool {
+	for _, call := range toolCalls {
+		if call.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// extractGoalFromText is the fallback that reads a GOAL: line: only a turn
+// that did not call set_goal is read, and it stays for a runtime without the
+// tool or a model that writes the line instead of calling.
 func extractGoalFromText(text string) (string, bool) {
 	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)

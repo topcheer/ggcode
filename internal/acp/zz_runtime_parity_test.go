@@ -398,11 +398,12 @@ func TestSessionPromptIsTheInteractiveAppsPrompt(t *testing.T) {
 
 	rt := w.session().Runtime()
 	mode := permission.ParsePermissionMode(w.h.sessionMode(w.session()))
-	// During the turn the scope also held the two tools bound to the turn's
+	// During the turn the scope also held the tools bound to the turn's
 	// agent; the prompt lists them.
 	duringTurn := rt.registry.NewScope()
 	_ = duringTurn.Register(parityProbeTool{name: "compact_context"})
 	_ = duringTurn.Register(parityProbeTool{name: "recall_compacted"})
+	_ = duringTurn.Register(parityProbeTool{name: "set_goal"})
 	want := agentruntime.BuildInteractiveSystemPrompt(cfg, w.cwd, mode, duringTurn, rt.commands, rt.globalMemory, rt.projectMemory, "", "")
 	if got := prov.systemPrompt(); !strings.Contains(got, want) {
 		t.Fatalf("the session's system prompt does not carry the interactive app's.%s", divergence(got, want))

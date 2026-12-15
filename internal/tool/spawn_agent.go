@@ -18,6 +18,7 @@ var subAgentBlockedTools = []string{
 	"ask_user",
 
 	"compact_context",
+	"set_goal",
 	"spawn_agent",
 	"best_of_n",
 

@@ -119,7 +119,11 @@ func (a *Agent) runConversationLoop(ctx context.Context, onEvent func(provider.S
 		turnCounters.reactiveCompactRetries = 0
 		turnCounters.agentLLMRetries = 0
 
-		a.maybeSetAutopilotGoalFromLLMOutput(textBuf)
+		// The goal comes from the set_goal tool; a GOAL: line is read only from
+		// a turn that did not call it.
+		if !toolCallsNamed(toolCalls, "set_goal") {
+			a.maybeSetAutopilotGoalFromLLMOutput(textBuf)
+		}
 
 		runStats.recordTokens(resp.Usage.InputTokens, resp.Usage.OutputTokens)
 		a.runtimeStats.addTokens(int64(resp.Usage.InputTokens), int64(resp.Usage.OutputTokens))

@@ -332,6 +332,7 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 	ag = agent.NewAgent(prov, registry, systemPrompt, cfg.MaxIterations)
 	// Live repo state rides the per-turn tail, never the rebuilt system head.
 	ag.AddTurnContextSection(agentruntime.RepoStateTailName, agentruntime.RepoStateTurnSection(workingDir))
+	agentruntime.RegisterSetGoalTool(registry, ag)
 
 	core.SetConfigAgent(ag)
 	refreshAgentSystemPrompt := func() {
