@@ -74,6 +74,17 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 			s.toast(strings.SplitN(result, "\n", 2)[0], s.theme.Success)
 			return
 		}
+		if arg == "" && s.opts.OnUpdateReview != nil {
+			s.SetStatus("Checking for updates")
+			review, err := s.opts.OnUpdateReview()
+			if err != nil {
+				s.appendEntry(&Entry{Kind: EntryError, Text: "Update check failed: " + err.Error()}, true)
+				s.SetStatus("Update check failed")
+				return
+			}
+			s.OpenUpdateReview(review)
+			return
+		}
 		if s.opts.OnUpdateApply == nil {
 			if s.opts.OnUpdateCheck == nil {
 				s.appendEntry(&Entry{Kind: EntryError, Text: "Update is not available in this session."}, true)

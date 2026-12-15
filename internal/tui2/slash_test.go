@@ -423,3 +423,81 @@ func TestBatchFourSlashCommandsAndPanels(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "stream closed", func() bool { return sh.streamPanel == nil })
 }
+
+func TestKnightWorkbenchSectionsAndActions(t *testing.T) {
+	sim := newSim(t, 110, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	reportSection := ""
+	action := ""
+	sh := New(Options{
+		App: app, SessionName: "knight", Backend: &fakeBackend{},
+		OnKnightReport: func(section string) string {
+			reportSection = section
+			return "Knight " + section + " detail"
+		},
+		OnKnightAction: func(a string) (string, error) {
+			action = a
+			return "Knight " + a + " result", nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/knight")
+	waitForUI(t, app, "knight panel", func() bool { return sh.knightPanel != nil })
+	if len(knightSections) != 8 {
+		t.Fatalf("knight sections = %d, want 8", len(knightSections))
+	}
+	clickText(t, sim, app, "budget")
+	waitForUI(t, app, "budget section detail", func() bool { return reportSection == "budget" })
+	clickText(t, sim, app, "Reflect")
+	waitForUI(t, app, "reflect action", func() bool { return action == "reflect" })
+}
+
+func TestUpdateReviewPanelCancelAndConfirm(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	applied := false
+	sh := New(Options{
+		App: app, SessionName: "update-review", Backend: &fakeBackend{},
+		OnUpdateReview: func() (UpdateReview, error) {
+			return UpdateReview{CurrentVersion: "v1.0.0", LatestVersion: "v1.1.0", HasUpdate: true, Notes: "bug fixes"}, nil
+		},
+		OnUpdateApply: func() (string, error) { applied = true; return "updated", nil },
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/update")
+	waitForUI(t, app, "update panel", func() bool { return sh.updatePanel != nil })
+	clickText(t, sim, app, "Cancel")
+	waitForUI(t, app, "update cancelled", func() bool { return sh.updatePanel == nil && !applied })
+	typeAndEnter(sim, "/update")
+	waitForUI(t, app, "update panel reopened", func() bool { return sh.updatePanel != nil })
+	clickText(t, sim, app, "Confirm")
+	waitForUI(t, app, "update applied", func() bool { return applied && sh.updatePanel == nil })
+}
+
+func TestOnboardingFlowOpensAndFinishes(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "onboard", Backend: &fakeBackend{}, OnboardingRequired: true, ThemeName: "dark"})
+	startRun(t, app)
+	waitForUI(t, app, "onboarding open", func() bool { return sh.onboardPanel != nil })
+	clickText(t, sim, app, "Finish")
+	waitForUI(t, app, "onboarding finished", func() bool { return sh.onboardPanel == nil })
+}
+
+func TestLanguageSwitchUpdatesCoreChromeLive(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "lang", Backend: &fakeBackend{}, Language: "zh",
+		OnLanguageChange: func(string) error { return nil },
+	})
+	if !strings.Contains(sh.composer.Placeholder, "输入") {
+		t.Fatalf("zh composer placeholder = %q", sh.composer.Placeholder)
+	}
+	sh.SetLanguage("en")
+	if sh.composer.Placeholder != composerIdlePlaceholder {
+		t.Fatalf("english placeholder = %q, language=%s", sh.composer.Placeholder, sh.language)
+	}
+}

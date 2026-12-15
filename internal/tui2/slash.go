@@ -153,7 +153,11 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/cost":
 		s.runDiagnostic("cost", arg)
 	case "/knight":
-		s.runDiagnostic("knight", arg)
+		if strings.TrimSpace(arg) == "" {
+			s.OpenKnight()
+		} else {
+			s.runDiagnostic("knight", arg)
+		}
 	case "/lanchat":
 		s.runDiagnostic("lanchat", arg)
 	case "/theme":
@@ -523,6 +527,7 @@ func (s *Shell) handleLanguageSlash(arg string) {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Language switching is not available in this session."}, true)
 		return
 	}
+	s.SetLanguage(lang)
 	if err := s.opts.OnLanguageChange(lang); err != nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Language change failed: " + err.Error()}, true)
 		return

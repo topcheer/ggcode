@@ -35,6 +35,14 @@ type Message struct {
 	ToolError  bool
 }
 
+// UpdateReview is the confirmation payload shown before applying an update.
+type UpdateReview struct {
+	CurrentVersion string
+	LatestVersion  string
+	HasUpdate      bool
+	Notes          string
+}
+
 // ShareInvite is the mobile-share invitation surfaced by the shell. The QR
 // text is rendered inline so the user can scan it from the terminal.
 type ShareInvite struct {
@@ -87,6 +95,10 @@ type Options struct {
 	OnImpersonateReport func() string
 	OnStreamReport      func() string
 	OnStreamAction      func(action string) error
+	OnKnightReport      func(section string) string
+	OnKnightAction      func(action string) (string, error)
+	OnboardingRequired  bool
+	Language            string
 	OnThemeSelect       func(name string) error
 	ThemeName           string
 	OnModelSwitch       func(vendor, endpoint, model string) error
@@ -112,6 +124,7 @@ type Options struct {
 	OnRestart           func(debug bool)
 	OnUpdateCheck       func() (string, error)
 	OnUpdateApply       func() (string, error)
+	OnUpdateReview      func() (UpdateReview, error)
 	MCPConfigProvider   func() []MCPServerConfigInfo
 	OnMCPSave           func(MCPServerConfigInfo) error
 	IMConfigProvider    func() []IMAdapterConfigInfo
@@ -207,6 +220,10 @@ type Shell struct {
 	lanChatPanel     *listPanelState
 	impersonatePanel *listPanelState
 	streamPanel      *listPanelState
+	knightPanel      *listPanelState
+	onboardPanel     *listPanelState
+	language         string
+	updatePanel      *listPanelState
 	skillsList       []SkillInfo
 	toolsPanel       *listPanelState
 	toolsList        []ToolInfo
@@ -370,6 +387,12 @@ func New(opts Options) *Shell {
 	s.app.OnResize(s.handleResize)
 	if w, _ := s.app.Size(); w > 0 {
 		s.applySidebarAuto(w)
+	}
+	if lang := strings.TrimSpace(opts.Language); lang != "" {
+		s.SetLanguage(lang)
+	}
+	if s.opts.OnboardingRequired {
+		s.OpenOnboarding()
 	}
 	return s
 }
@@ -1887,3 +1910,34 @@ func (s *Shell) finishTurn(turn int, err error) {
 
 // Ensure Backend implementations can rely on this compile-time seam.
 var _ = context.Background
+
+// SetLanguage swaps the core chrome strings live. Full legacy i18n catalog
+// parity is tracked separately; this covers composer, welcome, sidebar hint
+// and status labels.
+func (s *Shell) SetLanguage(lang string) {
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	if lang != "zh" {
+		lang = "en"
+	}
+	s.language = lang
+	if s.composer == nil {
+		return
+	}
+	if lang == "zh" {
+		s.composer.Placeholder = "输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板）"
+		if s.welcome != nil {
+			s.welcome.SetText("# ggcode\n\n输入问题或描述任务。\n\n- **Ctrl+P** 命令面板 · **Ctrl+B** 侧栏\n- **Enter** 发送 · **Ctrl+J** 换行 · **PgUp/PgDn** 滚动\n- **Shift+Tab** 权限模式 · **Ctrl+C** 取消\n- **Ctrl+F** 查找 · **Ctrl+R** 历史提示\n- 拖动选择文本 · **Ctrl+Shift+C** 复制")
+		}
+		if s.sidebarHint != nil {
+			s.sidebarHint.SetText("ctrl+n 新建 · ctrl+b 侧栏")
+		}
+		return
+	}
+	s.composer.Placeholder = composerIdlePlaceholder
+	if s.welcome != nil {
+		s.welcome.SetText(welcomeText)
+	}
+	if s.sidebarHint != nil {
+		s.sidebarHint.SetText("ctrl+n new · ctrl+b")
+	}
+}

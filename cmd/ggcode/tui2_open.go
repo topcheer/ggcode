@@ -149,17 +149,19 @@ func runOpenTUI(
 	}
 	var sh *tui2.Shell
 	sh = tui2.New(tui2.Options{
-		Theme:           &theme,
-		ThemeName:       themeName,
-		Title:           "ggcode \u00b7 opentui",
-		SessionName:     ses.Title,
-		Model:           cfg.Model,
-		Vendor:          cfg.Vendor,
-		Backend:         backend,
-		Messages:        msgs,
-		Sessions:        loadSessionSummaries(store, workingDir, ses.ID, ses.Title),
-		ActiveSessionID: ses.ID,
-		ModelOptions:    openTUIModelOptions(cfg),
+		Theme:              &theme,
+		ThemeName:          themeName,
+		Language:           cfg.Language,
+		OnboardingRequired: strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
+		Title:              "ggcode \u00b7 opentui",
+		SessionName:        ses.Title,
+		Model:              cfg.Model,
+		Vendor:             cfg.Vendor,
+		Backend:            backend,
+		Messages:           msgs,
+		Sessions:           loadSessionSummaries(store, workingDir, ses.ID, ses.Title),
+		ActiveSessionID:    ses.ID,
+		ModelOptions:       openTUIModelOptions(cfg),
 		OnSessionSelect: func(id string) {
 			loaded, err := store.Load(id)
 			if err != nil || loaded == nil {
@@ -243,6 +245,12 @@ func runOpenTUI(
 		},
 		OnDiagnostic: func(kind, arg string) (string, error) {
 			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.knight, deps.lanchat, cfg)
+		},
+		OnKnightReport: func(section string) string {
+			return openTUIKnightReport(deps.knight, cfg, section)
+		},
+		OnKnightAction: func(action string) (string, error) {
+			return openTUIKnightReport(deps.knight, cfg, action), nil
 		},
 		OnExportTrace: func(id string, otel bool) (string, error) {
 			ses := backend.Session()
@@ -671,6 +679,22 @@ func runOpenTUI(
 				_ = os.Setenv("GGCODE_DEBUG", "1")
 			}
 			_ = restart.ExecRestart(execPath, args, os.Environ())
+		},
+		OnUpdateReview: func() (tui2.UpdateReview, error) {
+			execPath, _ := os.Executable()
+			svc := update.NewService(version.Display(), execPath, deps.configPath, workingDir)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			res, err := svc.Check(ctx)
+			if err != nil {
+				return tui2.UpdateReview{}, err
+			}
+			return tui2.UpdateReview{
+				CurrentVersion: res.CurrentVersion,
+				LatestVersion:  res.LatestVersion,
+				HasUpdate:      res.HasUpdate,
+				Notes:          "Release notes are not available in this build.",
+			}, nil
 		},
 		OnUpdateCheck: func() (string, error) {
 			execPath, _ := os.Executable()

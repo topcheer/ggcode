@@ -124,12 +124,12 @@ panels; those are called out separately below.
 | `inspector_panel.go` | done | `/inspector` hub with 20 registered panels. |
 | `model_panel.go`, `provider_panel.go` | superseded-by combined model picker | `/model`, `/models`, `/provider` open one vendor/endpoint/model workbench. |
 | `impersonate_panel.go` | done | `/impersonate` opens a master-detail workbench with model-picker and copy actions. |
-| `knight_panel.go` | missing | `/knight` is a diagnostic text command, not the legacy dedicated panel. |
+| `knight_panel.go` | done | `/knight` opens an 8-section master-detail workbench with Reflect/On/Off/Refresh actions; text subcommands remain. |
 | `lanchat_panel.go` | done | `/chat` opens a LAN chat section workbench backed by the live hub report. |
 | `stream_panel.go`, `stream_view_state.go` | done | `/stream` opens a live-refresh workbench backed by the stream manager with Start/Stop/Refresh actions. |
-| `update_review.go` | missing | `/update` can prepare/restart, but there is no review/confirmation workbench. |
-| `onboard_view.go` | missing | No first-run onboarding flow in tui2. |
-| i18n catalog coverage | missing | Legacy has a full zh/en catalog (`m.t(...)`); tui2 panel chrome is still English. Core composer/footer/panel-title/toast/status strings need a zh/en table wired to `/lang`. |
+| `update_review.go` | done | `/update` opens a current→latest confirmation panel with Confirm/Cancel; `/update check` stays read-only and `/update apply` stays direct. |
+| `onboard_view.go` | done | Bounded 3-step onboarding (model, permission mode, theme) opens when vendor/model is unconfigured and finishes into the composer. |
+| i18n catalog coverage | done (core chrome) | `/lang` now swaps composer placeholder, welcome text, sidebar hint and status labels live; full legacy catalog parity is not claimed and remains a follow-up. |
 | `view.go`, `view_chat.go`, `view_panels.go`, `view_sidebar*.go`, `view_status.go`, `viewport.go`, `panel_helpers.go` | superseded-by opentui shell | Rendering, sidebar, status and viewport are reimplemented by the opentui shell; these are not user-facing panel gaps. |
 
 ## E2E stall triage (2026-12-15)
