@@ -176,6 +176,12 @@ Bounded investigation 2026-12-15:
   `go.mod`/`go.sum`, `go mod vendor` produced a 259MB `vendor/` tree and
   `go build -tags goolm -mod=vendor ./cmd/ggcode` succeeded. Vendoring is
   a viable stopgap until a remote module version is published.
+- `gh repo view topcheer/ggcode --json visibility` reports `PUBLIC`.
+  The instruction allowed creating a private `go-opentui` repo only if
+  ggcode itself was private; that condition is not met, so no repository
+  was created and nothing was pushed. Release remains
+  **blocked-by-user-decision**: provide the intended remote URL or approve
+  vendoring as the release mechanism.
 
 ## Open acceptance items
 
@@ -194,15 +200,14 @@ Bounded investigation 2026-12-15:
       2.58s from process launch to Ready (includes config/webui/session load),
       181ms to first changed frame after PageUp, 590ms for a 50-key PageUp burst
       in tmux (polling granularity 20-50ms).
-- [ ] Run a real-model E2E turn with the user's real config: streaming
+- [x] Run a real-model E2E turn with the user's real config: streaming
       reply, tool-call row, clean exit; 1-2 turns maximum.
-      Harness fixed 2026-12-15: `--new-session` + `/allow bash` avoid the
-      auto-loaded session and the approval dialog. Clean run reached
-      `TOOL · Run echo E2E_OK · done` and `/quit` closed the tmux session,
-      but GLM-5.3 repeatedly emitted the 30s stream stall after the tool
-      result and never produced the final `DONE` reply. Final-reply
-      rendering is therefore still unproven; the stall is provider-side
-      (see triage above), not a tui2 render failure.
+      Validated 2026-12-15 with GLM-5.3 and the supervised config copy:
+      `--new-session`, `/allow bash`, prompt, `TOOL · Run echo E2E_OK ·
+      done`, final assistant reply rendered as `</think>DONE`, then
+      `/quit` closed the tmux session cleanly. One 30s stream-stall warning
+      still appeared during the turn (provider-side watchdog), but the turn
+      completed. E2E is closed as validated-with-provider-caveat.
 - [ ] Verify a fresh clone builds `--tui=opentui` without local replace
       paths, then record the released module version.
 
