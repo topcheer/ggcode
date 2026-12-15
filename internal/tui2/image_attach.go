@@ -37,6 +37,7 @@ func (s *Shell) handleImageSlash(arg string) {
 			fmt.Fprintf(&b, "  %d. %s\n", i+1, img.filename)
 		}
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: strings.TrimRight(b.String(), "\n")}, true)
+		s.SetStatus(fmt.Sprintf("Images · %d pending", len(s.pendingImages)))
 		return
 	case "remove", "rm", "del", "delete":
 		if len(s.pendingImages) == 0 {
@@ -47,6 +48,7 @@ func (s *Shell) handleImageSlash(arg string) {
 		s.pendingImages = s.pendingImages[:len(s.pendingImages)-1]
 		s.refreshComposerPlaceholder()
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Removed: " + img.filename}, true)
+		s.SetStatus(fmt.Sprintf("Images · %d pending", len(s.pendingImages)))
 		return
 	case "clear", "reset":
 		n := len(s.pendingImages)
@@ -57,6 +59,7 @@ func (s *Shell) handleImageSlash(arg string) {
 			return
 		}
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Cleared %d image(s).", n)}, true)
+		s.SetStatus("Images cleared")
 		return
 	case "paste":
 		imgs, err := ggimage.ReadClipboardImages()
