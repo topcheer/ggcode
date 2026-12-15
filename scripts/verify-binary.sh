@@ -49,35 +49,12 @@ fi
 go version -m "$GG_BIN" 2>/dev/null | grep -q 'vcs.modified=true' && \
     say "WARN: build had uncommitted changes (vcs.modified=true)"
 
-if grep -a -q 'refusalFlags' "$GG_BIN" 2>/dev/null; then
-    say "OK: anchor-fix symbol probe hit (refusalFlags present)"
-else
-    say "FAIL: anchor-fix symbol probe miss - binary predates #4282"
-    FAIL=1
-fi
+# The probes of the retired refusal ledger (a "refusalFlags" symbol in the
+# binary, the `.ggcode/refusals.json` data file and its pollution backup)
+# were removed with it in #6041: the symbol and the file no longer exist, so
+# they reported a FAIL against every current binary.
 
-say "== refusals data =="
-RF="$WS/.ggcode/refusals.json"
-ENTRIES=$(grep -c '"excerpt"' "$RF" 2>/dev/null || true)
-
-[ -n "$ENTRIES" ] || { say "entries now: file-missing (want 0)"; FAIL=1; }
-[ "${ENTRIES:-x}" = "0" ] && say "entries now: 0 (clean)" || true
-BK="$WS/.ggcode/refusals.json.polluted-backup-20261017"
-if [ -f "$BK" ]; then
-    say "backup present: $BK"
-else
-    say "WARN: pollution backup missing at $BK"
-fi
-
-say "== live refusal probe =="
-if grep -c "do not re-search covered ground" "$BK" >/dev/null 2>&1; then
-    say "OK: probe grep executed (anchor chain dead) hit=$(grep -c 'do not re-search covered ground' "$BK")"
-else
-    say "FAIL: probe grep still blocked or errored - old in-memory entries alive?"
-    FAIL=1
-fi
-
-say "== go test anchor suite =="
+say "== go test agent package =="
 if (cd "$WS" && GOMEMLIMIT=2GiB GOGC=50 go test -tags goolm ./internal/agent/ -count=1 -timeout 600s 2>&1 | tail -2); then
     say "OK: agent package PASS"
 else
