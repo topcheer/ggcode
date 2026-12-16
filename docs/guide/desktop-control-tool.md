@@ -162,6 +162,52 @@ end. Refs are resolved when each item runs (so a ref from the previous step
 stays valid), each item may set its own `timeout_ms`/`index`, and the
 transcript is one line per item. Up to 20 items; nesting `batch` is rejected.
 
+## `screen_agent`: a bounded planner loop
+
+`screen_agent` runs the whole observe -> plan -> act -> settle loop inside one
+tool call. Give it a one-sentence `task`; it observes the screen (header plus
+the numbered element table), asks a model for the next line commands, runs
+each one through `desktop_control`, settles, re-observes and repeats until the
+planner says `done`, a guard stops it, or `max_steps` (default 12, max 40) is
+reached. The result is a transcript with per-step timings and the final
+annotated frame.
+
+Line grammar the planner answers in (one command per line, at most four):
+
+| Line | Action |
+|------|--------|
+| `click @e3` / `click 412 88` / `click "Save"` | left click on an element ref, a point, or a visible label |
+| `double_click @e1`, `right_click 10 20` | refs and points only |
+| `move x y`, `drag x1 y1 x2 y2` | pointer moves |
+| `type <text>` | typed as keys into the focused field |
+| `press cmd+s`, `press return` | key chord |
+| `scroll down 5 at 30 40` | scroll lines at a point |
+| `menu File > Save` | menu bar path |
+| `wait 500` | pause (max 5000 ms) |
+| `note <text>`, `done <summary>` | transcript only / finish |
+
+Guards, each of which ends the run with a clear status line:
+
+- **Safety gate**: every action goes through the `desktop_control` gate, so a
+  denied chord stops with `blocked by the safety gate - refused: ...` and an
+  action that needs confirmation stops with the `confirm_risky` hint. Pass
+  `confirm_risky=true` after checking with the user; denials stay denials.
+- **Repeat guard**: the same line twice in a row without a visible change, or
+  three times in a row at all, stops the loop.
+- **Replan watch**: when the screen changes over a large area while the planner
+  is thinking, the plan is dropped and the screen is re-observed (at most three
+  times in a row, so a video cannot eat the budget).
+- **Cancel**: cancelling the call releases any held button (`release_all`).
+
+Whole-phrase tasks skip the model entirely: `scroll down`, `page down`,
+`reload`, `back`, `new tab`, `close tab`, `next tab`, `previous tab`,
+`zoom in`, `zoom out`, `find <text>`, `minimize`, `fullscreen`.
+
+`dry_run=true` observes the screen but previews every planned action (gate
+verdict plus the events it would post) without posting anything - a cheap way
+to see what the planner would do. `model` picks the planner model on the
+current endpoint; a cheap fast model is enough.
+
 ## Safety
 
 - `quit_app`, `close_window`, quit key combos (`cmd+q`, `ctrl+q`,
