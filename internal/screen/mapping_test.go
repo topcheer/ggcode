@@ -80,6 +80,27 @@ func TestMappingWithoutDisplayGeometry(t *testing.T) {
 	}
 }
 
+func TestDirectMapping(t *testing.T) {
+	m := DirectMapping(1920, 1080)
+	if !m.Valid() || !m.Direct {
+		t.Fatalf("DirectMapping: got %+v", m)
+	}
+	// Logical points pass through unchanged: no half-pixel centre, no clamp.
+	for _, pt := range [][2]float64{{0, 0}, {100, 200}, {1919.5, 1079.5}, {-5, 5000}} {
+		gx, gy := m.ToGlobal(pt[0], pt[1])
+		if gx != pt[0] || gy != pt[1] {
+			t.Errorf("ToGlobal(%v,%v): got %v,%v want unchanged", pt[0], pt[1], gx, gy)
+		}
+	}
+	// Rounding stays at 0.1 pt for fractional coordinates.
+	if gx, _ := m.ToGlobal(10.04, 0); gx != 10 {
+		t.Errorf("ToGlobal(10.04): got %v want 10", gx)
+	}
+	if gx, _ := m.ToGlobal(10.06, 0); gx != 10.1 {
+		t.Errorf("ToGlobal(10.06): got %v want 10.1", gx)
+	}
+}
+
 func TestRectMath(t *testing.T) {
 	r := Rect{X: 10, Y: 10, W: 20, H: 30}
 	if r.Area() != 600 {

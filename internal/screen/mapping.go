@@ -13,6 +13,23 @@ type Mapping struct {
 	OriginX, OriginY  float64
 	WidthPt, HeightPt float64
 	DisplayID         uint32
+	// Direct marks a mapping already in global logical points (the desktop
+	// tool's click/type coordinates): ToGlobal returns the point unchanged
+	// (no half-pixel centre, no clamping).
+	Direct bool
+}
+
+// DirectMapping returns a mapping for callers that already work in global
+// logical points of the given display size: ToGlobal is the identity.
+func DirectMapping(widthPt, heightPt float64) Mapping {
+	if widthPt <= 0 || heightPt <= 0 {
+		widthPt, heightPt = 1, 1
+	}
+	return Mapping{
+		ShotW: int(widthPt), ShotH: int(heightPt),
+		WidthPt: widthPt, HeightPt: heightPt,
+		Direct: true,
+	}
 }
 
 // MappingForFrame builds the mapping for a kept frame. A frame without
@@ -43,10 +60,13 @@ func (m Mapping) Valid() bool {
 }
 
 // ToGlobal maps a screenshot pixel to a global logical point, clamped to the
-// frame and rounded to 0.1 pt.
+// frame and rounded to 0.1 pt. A Direct mapping returns the point unchanged.
 func (m Mapping) ToGlobal(x, y float64) (float64, float64) {
 	if !m.Valid() {
 		return x, y
+	}
+	if m.Direct {
+		return math.Round(x*10) / 10, math.Round(y*10) / 10
 	}
 	x = clamp(x, 0, float64(max(0, m.ShotW-1)))
 	y = clamp(y, 0, float64(max(0, m.ShotH-1)))
