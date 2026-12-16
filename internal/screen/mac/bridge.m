@@ -1,0 +1,589 @@
+// Objective-C bridge for the macOS screen-control backend.
+//
+// Compiled only with cgo on darwin (bridge.go imports "C"); the package's
+// !cgo stub keeps CGO_ENABLED=0 cross-builds working. All functions fail soft.
+
+#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <QuartzCore/QuartzCore.h>
+
+#include <stdlib.h>
+#include <string.h>
+
+#import "bridge.h"
+
+#if __has_include(<ScreenCaptureKit/ScreenCaptureKit.h>)
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+#define GG_HAVE_SCK 1
+#else
+#define GG_HAVE_SCK 0
+#endif
+
+static void gg_set_err(char **err, NSString *msg) {
+    if (!err) return;
+    const char *s = [msg UTF8String];
+    *err = strdup(s ? s : "unknown error");
+}
+
+bool gg_screen_capture_allowed(void) {
+    if (@available(macOS 10.15, *)) {
+        return CGPreflightScreenCaptureAccess();
+    }
+    return true;
+}
+
+bool gg_request_screen_capture(void) {
+    if (@available(macOS 10.15, *)) {
+        return CGRequestScreenCaptureAccess();
+    }
+    return true;
+}
+
+bool gg_accessibility_trusted(void) { return AXIsProcessTrusted(); }
+
+int gg_displays(gg_display *out, int max) {
+    if (!out || max <= 0) return 0;
+    CGDirectDisplayID ids[32];
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(32, ids, &count) != kCGErrorSuccess) return 0;
+    int n = 0;
+    for (uint32_t i = 0; i < count && n < max; i++) {
+        CGRect b = CGDisplayBounds(ids[i]);
+        double scale = 1.0;
+        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(ids[i]);
+        if (mode) {
+            size_t pw = CGDisplayModeGetPixelWidth(mode);
+            size_t w = CGDisplayModeGetWidth(mode);
+            if (w > 0 && pw > 0) scale = (double)pw / (double)w;
+            CGDisplayModeRelease(mode);
+        }
+        out[n].id = ids[i];
+        out[n].x = b.origin.x;
+        out[n].y = b.origin.y;
+        out[n].width = b.size.width;
+        out[n].height = b.size.height;
+        out[n].scale = scale;
+        n++;
+    }
+    return n;
+}
+
+uint32_t gg_main_display_id(void) { return (uint32_t)CGMainDisplayID(); }
+
+void gg_post_mouse(int kind, double x, double y, int button, int click_state, uint64_t flags) {
+    CGMouseButton mb = kCGMouseButtonLeft;
+    if (button == 1) {
+        mb = kCGMouseButtonRight;
+    } else if (button == 2) {
+        mb = kCGMouseButtonCenter;
+    }
+    CGEventType type = kCGEventMouseMoved;
+    switch (kind) {
+        case 1:
+            type = (mb == kCGMouseButtonLeft) ? kCGEventLeftMouseDown
+                 : (mb == kCGMouseButtonRight) ? kCGEventRightMouseDown
+                 : kCGEventOtherMouseDown;
+            break;
+        case 2:
+            type = (mb == kCGMouseButtonLeft) ? kCGEventLeftMouseUp
+                 : (mb == kCGMouseButtonRight) ? kCGEventRightMouseUp
+                 : kCGEventOtherMouseUp;
+            break;
+        case 3:
+            type = (mb == kCGMouseButtonLeft) ? kCGEventLeftMouseDragged
+                 : (mb == kCGMouseButtonRight) ? kCGEventRightMouseDragged
+                 : kCGEventOtherMouseDragged;
+            break;
+        default:
+            type = kCGEventMouseMoved;
+            break;
+    }
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGEventRef ev = CGEventCreateMouseEvent(src, type, CGPointMake(x, y), mb);
+    if (ev) {
+        if (click_state > 0) {
+            CGEventSetIntegerValueField(ev, kCGMouseEventClickState, click_state);
+        }
+        CGEventSetFlags(ev, (CGEventFlags)flags);
+        CGEventPost(kCGHIDEventTap, ev);
+        CFRelease(ev);
+    }
+    if (src) CFRelease(src);
+}
+
+void gg_post_key(uint16_t keycode, bool down, uint64_t flags) {
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGEventRef ev = CGEventCreateKeyboardEvent(src, (CGKeyCode)keycode, down);
+    if (ev) {
+        CGEventSetFlags(ev, (CGEventFlags)flags);
+        CGEventPost(kCGHIDEventTap, ev);
+        CFRelease(ev);
+    }
+    if (src) CFRelease(src);
+}
+
+void gg_post_unicode(const uint16_t *units, int len, uint64_t flags) {
+    if (!units || len <= 0) return;
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    for (int i = 0; i < 2; i++) {
+        CGEventRef ev = CGEventCreateKeyboardEvent(src, 0, i == 0);
+        if (!ev) continue;
+        CGEventKeyboardSetUnicodeString(ev, (UniCharCount)len, (const UniChar *)units);
+        CGEventSetFlags(ev, (CGEventFlags)flags);
+        CGEventPost(kCGHIDEventTap, ev);
+        CFRelease(ev);
+    }
+    if (src) CFRelease(src);
+}
+
+void gg_post_scroll(int32_t dy_lines, int32_t dx_lines, uint64_t flags) {
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGEventRef ev = CGEventCreateScrollWheelEvent(src, kCGScrollEventUnitLine, 2, dy_lines, dx_lines);
+    if (ev) {
+        CGEventSetFlags(ev, (CGEventFlags)flags);
+        CGEventPost(kCGHIDEventTap, ev);
+        CFRelease(ev);
+    }
+    if (src) CFRelease(src);
+}
+
+bool gg_cursor_position(double *x, double *y) {
+    CGEventRef ev = CGEventCreate(NULL);
+    if (!ev) return false;
+    CGPoint p = CGEventGetLocation(ev);
+    CFRelease(ev);
+    if (x) *x = p.x;
+    if (y) *y = p.y;
+    return true;
+}
+
+// --- capture ---------------------------------------------------------------
+
+static void gg_fit(int pw, int ph, int max_edge, int *tw, int *th) {
+    int w = pw, h = ph;
+    if (max_edge > 0) {
+        int longest = w > h ? w : h;
+        if (longest > max_edge) {
+            double s = (double)max_edge / (double)longest;
+            w = (int)llround((double)w * s);
+            h = (int)llround((double)h * s);
+            if (w < 1) w = 1;
+            if (h < 1) h = 1;
+        }
+    }
+    *tw = w;
+    *th = h;
+}
+
+// gg_image_to_rgba draws img scaled into an RGBA8 context (alpha 255, so a
+// Go image.NRGBA over the buffer encodes and luma-samples exactly).
+static uint8_t *gg_image_to_rgba(CGImageRef img, int tw, int th, int *out_w, int *out_h, int *out_stride) {
+    if (!img || tw <= 0 || th <= 0) return NULL;
+    size_t stride = (size_t)tw * 4;
+    uint8_t *buf = (uint8_t *)malloc(stride * (size_t)th);
+    if (!buf) return NULL;
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(buf, (size_t)tw, (size_t)th, 8, stride, cs,
+                                             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) {
+        free(buf);
+        return NULL;
+    }
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)tw, (CGFloat)th), img);
+    CGContextRelease(ctx);
+    *out_w = tw;
+    *out_h = th;
+    *out_stride = (int)stride;
+    return buf;
+}
+
+#if GG_HAVE_SCK
+static SCShareableContent *gg_content_cache = nil;
+static double gg_content_time = 0;
+
+static NSLock *gg_lock(void) {
+    static NSLock *l = nil;
+    if (!l) l = [[NSLock alloc] init];
+    return l;
+}
+
+// gg_shareable_content returns the cached SCShareableContent, fetching it when
+// there is none or the 10 s TTL expired. SCShareableContent is the expensive
+// part of a one-shot grab (~50-100 ms); caching keeps a 4 fps capture loop
+// responsive. The caller must release the returned object.
+static SCShareableContent *gg_shareable_content(double timeout_s, bool refresh) {
+    NSLock *lock = gg_lock();
+    [lock lock];
+    if (!refresh && gg_content_cache && (CACurrentMediaTime() - gg_content_time) < 10.0) {
+        SCShareableContent *cached = [gg_content_cache retain];
+        [lock unlock];
+        return cached;
+    }
+    __block SCShareableContent *content = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *c, NSError *e) {
+        if (c) content = [c retain];
+        dispatch_semaphore_signal(sem);
+    }];
+    if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout_s * NSEC_PER_SEC))) != 0) {
+        [lock unlock];
+        return nil;
+    }
+    if (content) {
+        [gg_content_cache release];
+        gg_content_cache = [content retain];
+        gg_content_time = CACurrentMediaTime();
+    }
+    [lock unlock];
+    return content;
+}
+
+// One-shot ScreenCaptureKit grab (macOS 14+). SCK downscales in the compositor
+// and includes the cursor; the bridge holds no long-lived stream in v1.
+static CGImageRef gg_capture_sck(uint32_t display_id, int tw, int th, double timeout_s) {
+    if (@available(macOS 14.0, *)) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            SCShareableContent *content = gg_shareable_content(timeout_s, attempt > 0);
+            if (!content) return NULL;
+            SCDisplay *target = nil;
+            for (SCDisplay *d in content.displays) {
+                if (d.displayID == display_id) {
+                    target = d;
+                    break;
+                }
+            }
+            if (!target) {
+                [content release];
+                continue; // stale cache: refresh once and retry
+            }
+            SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:@[]];
+            SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
+            cfg.width = (size_t)tw;
+            cfg.height = (size_t)th;
+            cfg.showsCursor = YES;
+            cfg.scalesToFit = YES;
+            __block CGImageRef shot = NULL;
+            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+            [SCScreenshotManager captureImageWithFilter:filter
+                                          configuration:cfg
+                                      completionHandler:^(CGImageRef img, NSError *err) {
+                                          if (img) shot = CGImageRetain(img);
+                                          dispatch_semaphore_signal(sem);
+                                      }];
+            if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout_s * NSEC_PER_SEC))) != 0) {
+                shot = NULL;
+            }
+            [filter release];
+            [cfg release];
+            [content release];
+            if (shot) return shot;
+            // Failed with possibly stale content: retry once with a refresh.
+        }
+    }
+    return NULL;
+}
+#endif
+
+uint8_t *gg_capture_display(uint32_t display_id, int max_edge, const char *backend,
+                            int *out_w, int *out_h, int *out_stride, char **err) {
+    int pw = 0, ph = 0;
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode((CGDirectDisplayID)display_id);
+    if (mode) {
+        pw = (int)CGDisplayModeGetPixelWidth(mode);
+        ph = (int)CGDisplayModeGetPixelHeight(mode);
+        CGDisplayModeRelease(mode);
+    }
+    if (pw <= 0 || ph <= 0) {
+        CGRect b = CGDisplayBounds((CGDirectDisplayID)display_id);
+        pw = (int)llround(b.size.width);
+        ph = (int)llround(b.size.height);
+    }
+    int tw = 0, th = 0;
+    gg_fit(pw, ph, max_edge, &tw, &th);
+
+    // CGDisplayCreateImage is obsoleted in the macOS 15 SDK, so ScreenCaptureKit
+    // is the only in-process capture API; callers fall back to the screencapture
+    // CLI on systems without it (macOS < 14).
+    NSString *want = backend ? [NSString stringWithUTF8String:backend] : @"auto";
+    if (want.length == 0) want = @"auto";
+    if ([want isEqualToString:@"cg"]) {
+        gg_set_err(err, @"the CGDisplayCreateImage backend is unavailable in this SDK; use ScreenCaptureKit");
+        return NULL;
+    }
+    CGImageRef img = NULL;
+#if GG_HAVE_SCK
+    img = gg_capture_sck(display_id, tw, th, 2.0);
+#endif
+    if (!img) {
+        gg_set_err(err, @"ScreenCaptureKit capture failed (macOS 14+ and Screen Recording permission required)");
+        return NULL;
+    }
+    uint8_t *buf = gg_image_to_rgba(img, tw, th, out_w, out_h, out_stride);
+    CFRelease(img);
+    if (!buf) {
+        gg_set_err(err, @"image conversion failed");
+        return NULL;
+    }
+    return buf;
+}
+
+void gg_free_buffer(void *p) { free(p); }
+void gg_free_string(char *p) { free(p); }
+
+// --- accessibility ---------------------------------------------------------
+
+static NSString *gg_ax_str(AXUIElementRef el, CFStringRef attr) {
+    CFTypeRef v = NULL;
+    if (AXUIElementCopyAttributeValue(el, attr, &v) != kAXErrorSuccess || !v) return nil;
+    NSString *out = nil;
+    if (CFGetTypeID(v) == CFStringGetTypeID()) {
+        out = [(NSString *)v copy];
+    }
+    CFRelease(v);
+    return out ? [out autorelease] : nil;
+}
+
+static bool gg_ax_bool(AXUIElementRef el, CFStringRef attr, bool def) {
+    CFTypeRef v = NULL;
+    if (AXUIElementCopyAttributeValue(el, attr, &v) != kAXErrorSuccess || !v) return def;
+    bool out = def;
+    if (CFGetTypeID(v) == CFBooleanGetTypeID()) {
+        out = CFBooleanGetValue((CFBooleanRef)v);
+    } else if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+        int n = 0;
+        if (CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &n)) out = n != 0;
+    }
+    CFRelease(v);
+    return out;
+}
+
+static bool gg_ax_frame(AXUIElementRef el, double *x, double *y, double *w, double *h) {
+    CFTypeRef p = NULL, s = NULL;
+    bool ok = false;
+    if (AXUIElementCopyAttributeValue(el, kAXPositionAttribute, &p) == kAXErrorSuccess && p &&
+        AXUIElementCopyAttributeValue(el, kAXSizeAttribute, &s) == kAXErrorSuccess && s) {
+        if (CFGetTypeID(p) == AXValueGetTypeID() && CFGetTypeID(s) == AXValueGetTypeID()) {
+            CGPoint pt;
+            CGSize sz;
+            if (AXValueGetValue((AXValueRef)p, kAXValueCGPointType, &pt) &&
+                AXValueGetValue((AXValueRef)s, kAXValueCGSizeType, &sz)) {
+                *x = pt.x;
+                *y = pt.y;
+                *w = sz.width;
+                *h = sz.height;
+                ok = true;
+            }
+        }
+    }
+    if (p) CFRelease(p);
+    if (s) CFRelease(s);
+    return ok;
+}
+
+// gg_ax_children returns a +1 CFArray of child AXUIElements, or NULL.
+static CFArrayRef gg_ax_children(AXUIElementRef el) {
+    CFTypeRef v = NULL;
+    if (AXUIElementCopyAttributeValue(el, kAXChildrenAttribute, &v) != kAXErrorSuccess || !v) return NULL;
+    if (CFGetTypeID(v) != CFArrayGetTypeID()) {
+        CFRelease(v);
+        return NULL;
+    }
+    return (CFArrayRef)v;
+}
+
+static NSSet *gg_interactive_roles(void) {
+    static NSSet *s = nil;
+    if (!s) {
+        s = [[NSSet alloc] initWithArray:@[
+            @"AXButton", @"AXCheckBox", @"AXRadioButton", @"AXTextField", @"AXTextArea",
+            @"AXSecureTextField", @"AXPopUpButton", @"AXComboBox", @"AXMenuItem",
+            @"AXMenuBarItem", @"AXLink", @"AXTab", @"AXSlider", @"AXIncrementor",
+            @"AXDisclosureTriangle", @"AXRow", @"AXCell", @"AXMenuButton", @"AXAction",
+            @"AXSwitch", @"AXToggle", @"AXToolbarItem", @"AXImage"
+        ]];
+    }
+    return s;
+}
+
+static NSSet *gg_leaf_roles(void) {
+    static NSSet *s = nil;
+    if (!s) {
+        s = [[NSSet alloc] initWithArray:@[@"AXTextArea", @"AXStaticText", @"AXTextField", @"AXImage", @"AXSecureTextField"]];
+    }
+    return s;
+}
+
+static void gg_ax_walk(AXUIElementRef el, int depth, int max_depth, int max_nodes, int child_cap,
+                       double deadline, NSMutableArray *els, int *nodes, bool *truncated,
+                       NSString *parent_path) {
+    if (depth > max_depth || *nodes >= max_nodes || CACurrentMediaTime() > deadline) {
+        *truncated = true;
+        return;
+    }
+    (*nodes)++;
+    NSString *role = gg_ax_str(el, kAXRoleAttribute) ?: @"";
+    NSString *subrole = gg_ax_str(el, kAXSubroleAttribute) ?: @"";
+    bool secure = [subrole isEqualToString:@"AXSecureTextField"] || [role isEqualToString:@"AXSecureTextField"];
+    NSString *name = gg_ax_str(el, kAXTitleAttribute) ?: @"";
+    NSString *desc = @"";
+    NSString *value = @"";
+    // description/value are only fallbacks for the label (#1321): two AX
+    // round-trips are skipped whenever the title is already there. A secure
+    // field's value is never read back.
+    if (name.length == 0 && !secure) {
+        desc = gg_ax_str(el, kAXDescriptionAttribute) ?: @"";
+        if (desc.length == 0) value = gg_ax_str(el, kAXValueAttribute) ?: @"";
+    }
+    double x = 0, y = 0, w = 0, h = 0;
+    bool has_frame = gg_ax_frame(el, &x, &y, &w, &h);
+    bool enabled = gg_ax_bool(el, kAXEnabledAttribute, true);
+    NSString *path = [parent_path stringByAppendingFormat:@"/%@", role.length ? role : @"?"];
+    NSString *label = name.length ? name : (desc.length ? desc : value);
+    // A text area's value can be kilobytes; keep the walk JSON bounded (the
+    // screenshot carries the full content).
+    if (label.length > 500) {
+        label = [[label substringToIndex:500] stringByAppendingString:@"…"];
+    }
+    if (has_frame || label.length > 0) {
+        [els addObject:@{
+            @"role": role,
+            @"label": label ?: @"",
+            @"x": @(has_frame ? x : 0),
+            @"y": @(has_frame ? y : 0),
+            @"w": @(has_frame ? w : 0),
+            @"h": @(has_frame ? h : 0),
+            @"depth": @(depth),
+            @"enabled": @(enabled),
+            @"path": path,
+            @"interactive": @([gg_interactive_roles() containsObject:role]),
+            @"secure": @(secure)
+        }];
+    }
+    // Leaf roles have no useful children, and a huge child list (a terminal
+    // grid, a 500-row table) would eat the budget: skip both and let the
+    // screenshot carry them. A closed menu reports a 0x0 frame and its items
+    // sit off-screen.
+    if ([gg_leaf_roles() containsObject:role]) return;
+    if (([role isEqualToString:@"AXMenu"] || [role isEqualToString:@"AXMenuItem"]) && !(has_frame && w > 0 && h > 0)) {
+        return;
+    }
+    CFArrayRef kids = gg_ax_children(el);
+    if (!kids) return;
+    CFIndex n = CFArrayGetCount(kids);
+    if (n > child_cap) {
+        *truncated = true;
+        CFRelease(kids);
+        return;
+    }
+    for (CFIndex i = 0; i < n; i++) {
+        AXUIElementRef kid = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+        if (!kid || CFGetTypeID(kid) != AXUIElementGetTypeID()) continue;
+        gg_ax_walk(kid, depth + 1, max_depth, max_nodes, child_cap, deadline, els, nodes, truncated, path);
+        if (*nodes >= max_nodes || CACurrentMediaTime() > deadline) {
+            *truncated = true;
+            break;
+        }
+    }
+    CFRelease(kids);
+}
+
+char *gg_ax_tree(int max_depth, int max_nodes, int budget_ms, int child_cap) {
+    @autoreleasepool {
+        NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+        if (!front) {
+            return strdup("{\"error\":\"no frontmost application\"}");
+        }
+        pid_t pid = front.processIdentifier;
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        if (!app) {
+            return strdup("{\"error\":\"cannot create application element\"}");
+        }
+        if (max_depth <= 0) max_depth = 8;
+        if (max_nodes <= 0) max_nodes = 700;
+        if (child_cap <= 0) child_cap = 80;
+        if (budget_ms <= 0) budget_ms = 2500;
+        double deadline = CACurrentMediaTime() + (double)budget_ms / 1000.0;
+        NSMutableArray *els = [NSMutableArray array];
+        int nodes = 0;
+        bool truncated = false;
+
+        // An open menu is a separate AX surface: walk it first so its items get
+        // refs even when the main window's tree eats the budget. A menu is open
+        // iff its frame is non-zero (closed menus report 0x0).
+        CFTypeRef mbar = NULL;
+        if (AXUIElementCopyAttributeValue(app, CFSTR("AXMenuBar"), &mbar) == kAXErrorSuccess && mbar) {
+            if (CFGetTypeID(mbar) == AXUIElementGetTypeID()) {
+                CFArrayRef items = gg_ax_children((AXUIElementRef)mbar);
+                if (items) {
+                    for (CFIndex i = 0; i < CFArrayGetCount(items); i++) {
+                        AXUIElementRef item = (AXUIElementRef)CFArrayGetValueAtIndex(items, i);
+                        if (!item || CFGetTypeID(item) != AXUIElementGetTypeID()) continue;
+                        CFArrayRef menus = gg_ax_children(item);
+                        if (!menus) continue;
+                        for (CFIndex m = 0; m < CFArrayGetCount(menus); m++) {
+                            AXUIElementRef menu = (AXUIElementRef)CFArrayGetValueAtIndex(menus, m);
+                            double mx = 0, my = 0, mw = 0, mh = 0;
+                            if (!menu || CFGetTypeID(menu) != AXUIElementGetTypeID()) continue;
+                            if (gg_ax_frame(menu, &mx, &my, &mw, &mh) && mw > 0 && mh > 0) {
+                                NSString *mpath = [NSString stringWithFormat:@"/AXMenuBar[0]/AXMenuBarItem[%ld]", (long)i];
+                                gg_ax_walk(menu, 0, max_depth, max_nodes, child_cap, deadline, els, &nodes, &truncated, mpath);
+                            }
+                        }
+                        CFRelease(menus);
+                    }
+                    CFRelease(items);
+                }
+            }
+            CFRelease(mbar);
+        }
+
+        gg_ax_walk(app, 0, max_depth, max_nodes, child_cap, deadline, els, &nodes, &truncated, @"");
+
+        NSString *win = @"";
+        CFTypeRef fw = NULL;
+        if (AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, &fw) == kAXErrorSuccess && fw) {
+            if (CFGetTypeID(fw) == AXUIElementGetTypeID()) {
+                NSString *t = gg_ax_str((AXUIElementRef)fw, kAXTitleAttribute);
+                if (t) win = t;
+            }
+            CFRelease(fw);
+        }
+        NSDictionary *out = @{
+            @"app": front.localizedName ?: @"",
+            @"bundle": front.bundleIdentifier ?: @"",
+            @"pid": @(pid),
+            @"window": win ?: @"",
+            @"truncated": @(truncated),
+            @"elements": els
+        };
+        CFRelease(app);
+        NSData *json = [NSJSONSerialization dataWithJSONObject:out options:0 error:NULL];
+        if (!json) return NULL;
+        NSString *s = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+        char *res = s ? strdup([s UTF8String]) : NULL;
+        [s release];
+        return res;
+    }
+}
+
+char *gg_focused_app(void) {
+    @autoreleasepool {
+        NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+        if (!front) return strdup("{\"error\":\"no frontmost application\"}");
+        NSDictionary *out = @{
+            @"name": front.localizedName ?: @"",
+            @"bundle": front.bundleIdentifier ?: @"",
+            @"pid": @(front.processIdentifier)
+        };
+        NSData *json = [NSJSONSerialization dataWithJSONObject:out options:0 error:NULL];
+        if (!json) return NULL;
+        NSString *s = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+        char *res = s ? strdup([s UTF8String]) : NULL;
+        [s release];
+        return res;
+    }
+}
