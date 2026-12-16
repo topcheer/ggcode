@@ -87,3 +87,42 @@ func TestDesktopDryRunReleaseAll(t *testing.T) {
 	}
 	resetDesktopHeld(t)
 }
+
+func TestReleaseHeldIfCancelled(t *testing.T) {
+	resetDesktopHeld(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// Nothing held: the result is returned untouched.
+	res := releaseHeldIfCancelled(ctx, Result{Content: "done"})
+	if res.Content != "done" {
+		t.Errorf("nothing held: got %q", res.Content)
+	}
+
+	// A held button is released on a detached context and reported.
+	desktopHeldNote(desktopParams{Action: "mouse_down", X: 50, Y: 60})
+	res = releaseHeldIfCancelled(ctx, Result{Content: "done"})
+	if !strings.HasPrefix(res.Content, "done\ncancelled: release_all:") {
+		t.Errorf("cancel with a held button: got %q", res.Content)
+	}
+	if !strings.Contains(res.Content, "left button (pressed at 50,60)") {
+		t.Errorf("cancel release does not name the button: %q", res.Content)
+	}
+
+	// An empty result gets the line without a leading newline.
+	resetDesktopHeld(t)
+	desktopHeldNote(desktopParams{Action: "mouse_down", X: 1, Y: 2})
+	res = releaseHeldIfCancelled(ctx, Result{})
+	if !strings.HasPrefix(res.Content, "cancelled: release_all:") {
+		t.Errorf("cancel with an empty result: got %q", res.Content)
+	}
+
+	// Without a cancellation nothing is released.
+	resetDesktopHeld(t)
+	desktopHeldNote(desktopParams{Action: "mouse_down", X: 3, Y: 4})
+	res = releaseHeldIfCancelled(context.Background(), Result{Content: "done"})
+	if res.Content != "done" || desktopHeldDescribe() != "left button (pressed at 3,4)" {
+		t.Errorf("no cancel: content %q, registry %q", res.Content, desktopHeldDescribe())
+	}
+	resetDesktopHeld(t)
+}
