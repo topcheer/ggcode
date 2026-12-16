@@ -58,7 +58,8 @@ func TestSettleDesktopBeforeFramePath(t *testing.T) {
 	p := desktopParams{Action: "click", SettleMs: 300}
 	// Without a pre-action frame the legacy fixed wait runs.
 	start := time.Now()
-	waited := settleDesktop(context.Background(), p, nil)
+	out := settleDesktop(context.Background(), p, nil)
+	waited := out.Waited
 	if waited < 290*time.Millisecond || time.Since(start) > 900*time.Millisecond {
 		t.Errorf("settleDesktop without before: waited %v (wall %v), want ~300ms", waited, time.Since(start))
 	}
@@ -66,7 +67,11 @@ func TestSettleDesktopBeforeFramePath(t *testing.T) {
 	// changed and re-settled; a mismatching frame forces the early path.
 	before := make([]byte, desktopStableGridW*desktopStableGridH)
 	start = time.Now()
-	waited = settleDesktop(context.Background(), p, before)
+	out = settleDesktop(context.Background(), p, before)
+	waited = out.Waited
+	if !out.Tracked || !out.Changed {
+		t.Errorf("change-driven settle: tracked=%v changed=%v, want a tracked change with the mismatching frame", out.Tracked, out.Changed)
+	}
 	if waited > 1500*time.Millisecond {
 		t.Errorf("settleDesktop with before: waited %v, want the change-driven early return", waited)
 	}

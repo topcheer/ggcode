@@ -190,13 +190,10 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 	if len(before) > 0 {
 		beforeFrame = before[0]
 	}
-	waited := settleDesktop(ctx, p, beforeFrame)
+	settle := settleDesktop(ctx, p, beforeFrame)
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "\n\nObserved %dms after %s", waited.Milliseconds(), p.Action)
-	if p.Ref != "" {
-		fmt.Fprintf(&sb, " on %s (center %d,%d)", p.Ref, p.X, p.Y)
-	}
+	sb.WriteString(desktopObserveHeader(p, settle))
 
 	target, targetErr := desktopCaptureTarget(ctx, p.Capture)
 	if targetErr != nil || target.W <= 0 || target.H <= 0 {
@@ -307,11 +304,20 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 	return res
 }
 
+// settleOutcome reports how long the settle waited and, when change tracking
+// was active (a pre-action frame on a platform with the native probe),
+// whether the screen actually reacted.
+type settleOutcome struct {
+	Waited  time.Duration
+	Tracked bool
+	Changed bool
+}
+
 // settleDesktop waits for the UI to react: in "stable" mode until two
 // consecutive small frames match (bounded by settle_ms); in the default mode
 // a fixed settle_ms, shortened to the moment the screen has reacted when the
 // pre-action frame is known and the native probe is available.
-func settleDesktop(ctx context.Context, p desktopParams, before []byte) time.Duration {
+func settleDesktop(ctx context.Context, p desktopParams, before []byte) settleOutcome {
 	start := time.Now()
 	if p.SettleMode == "stable" {
 		maxWait := time.Duration(p.SettleMs) * time.Millisecond
@@ -319,21 +325,21 @@ func settleDesktop(ctx context.Context, p desktopParams, before []byte) time.Dur
 			maxWait = desktopStableMinWait
 		}
 		waitDesktopStable(ctx, maxWait)
-		return time.Since(start)
+		return settleOutcome{Waited: time.Since(start)}
 	}
 	wait := time.Duration(p.SettleMs) * time.Millisecond
 	if wait <= 0 {
-		return time.Since(start)
+		return settleOutcome{Waited: time.Since(start)}
 	}
 	if len(before) > 0 && nativeFrameProbeAvailable() {
-		waitDesktopReacted(ctx, before, wait)
-		return time.Since(start)
+		changed := waitDesktopReacted(ctx, before, wait)
+		return settleOutcome{Waited: time.Since(start), Tracked: true, Changed: changed}
 	}
 	select {
 	case <-ctx.Done():
 	case <-time.After(wait):
 	}
-	return time.Since(start)
+	return settleOutcome{Waited: time.Since(start)}
 }
 
 // desktopReactSettleGrace bounds how long the settle keeps watching after the
@@ -343,15 +349,16 @@ const desktopReactSettleGrace = 200 * time.Millisecond
 
 // waitDesktopReacted waits for the first change against the pre-action frame
 // and then for two consecutive frames to match again. With no change it
-// returns at the deadline, keeping the legacy fixed-wait ceiling.
-func waitDesktopReacted(ctx context.Context, before []byte, maxWait time.Duration) {
+// returns false at the deadline, keeping the legacy fixed-wait ceiling; true
+// means the screen reacted.
+func waitDesktopReacted(ctx context.Context, before []byte, maxWait time.Duration) bool {
 	deadline := time.Now().Add(maxWait)
 	for {
 		if !time.Now().Before(deadline) {
-			return // nothing changed within settle_ms
+			return false // nothing changed within settle_ms
 		}
 		if !sleepCtx(ctx, minDuration(desktopStableNativePoll, time.Until(deadline))) {
-			return
+			return false
 		}
 		cur, ok := nativeFrameSignature(ctx)
 		if !ok {
@@ -365,19 +372,51 @@ func waitDesktopReacted(ctx context.Context, before []byte, maxWait time.Duratio
 		grace := time.Now().Add(desktopReactSettleGrace)
 		for time.Now().Before(grace) {
 			if !sleepCtx(ctx, desktopStableNativePoll) {
-				return
+				return true
 			}
 			next, nok := nativeFrameSignature(ctx)
 			if !nok {
-				return
+				return true
 			}
 			if framesClose(prev, next) {
-				return
+				return true
 			}
 			prev = next
 		}
-		return
+		return true
 	}
+}
+
+// desktopObserveHeader renders the "Observed Nms after <action>" line and,
+// when change tracking saw no reaction for an action that should have caused
+// one, the no-change hint.
+func desktopObserveHeader(p desktopParams, settle settleOutcome) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "\n\nObserved %dms after %s", settle.Waited.Milliseconds(), p.Action)
+	if p.Ref != "" {
+		fmt.Fprintf(&sb, " on %s (center %d,%d)", p.Ref, p.X, p.Y)
+	}
+	if settle.Tracked && !settle.Changed && desktopSuspiciousNoChange(p) {
+		sb.WriteString(" [no visible screen change - verify the target position before assuming it worked]")
+	}
+	return sb.String()
+}
+
+// desktopSuspiciousNoChange reports the actions where a silent miss is likely:
+// a click that should have hit something, or a Return/Enter press.
+func desktopSuspiciousNoChange(p desktopParams) bool {
+	switch p.Action {
+	case "click", "double_click", "triple_click", "right_click", "middle_click":
+		return true
+	case "key_press", "key_combo":
+		parts := strings.Split(p.Text, "+")
+		if len(parts) == 0 {
+			return false
+		}
+		last := strings.ToLower(strings.TrimSpace(parts[len(parts)-1]))
+		return last == "return" || last == "enter"
+	}
+	return false
 }
 
 // sleepCtx pauses for d or until ctx is done; false means ctx ended.
