@@ -173,6 +173,27 @@ func nativeScreenshotCapture(params screenshotParams, opts image.ScreenshotOptio
 	return res, true
 }
 
+// nativeFrameThumb grabs the main display scaled to width pixels and returns
+// its screen-package thumbnail plus the display's logical size. Used by the
+// screenshot tool's change watching and the watch wait loop.
+func nativeFrameThumb(ctx context.Context, width int) (thumb []uint8, w, h int, ok bool) {
+	d, err := mac.MainDisplay()
+	if err != nil {
+		return nil, 0, 0, false
+	}
+	lw, lh := int(math.Round(d.WidthPt)), int(math.Round(d.HeightPt))
+	img, okGrab, gerr := nativeGrabRect(ctx, nativeGrabRequest{
+		X: int(d.X), Y: int(d.Y), W: lw, H: lh, OutWidth: width, HideCursor: true,
+	})
+	if !okGrab {
+		if gerr != nil {
+			debug.Log("screen", "native thumb probe failed: %v", gerr)
+		}
+		return nil, 0, 0, false
+	}
+	return screen.Thumbnail(img), lw, lh, true
+}
+
 // nativeFrameProbeAvailable reports whether the stable-settle probe can poll
 // in-process instead of spawning screencapture per frame.
 func nativeFrameProbeAvailable() bool {

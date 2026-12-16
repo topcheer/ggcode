@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/image"
 )
@@ -23,6 +24,9 @@ type screenshotParams struct {
 	OutputPath    string            `json:"output_path"`
 	RawOutputPath string            `json:"raw_output_path"`
 	MaxWidth      int               `json:"max_width"`
+	WaitChangeMs  int               `json:"wait_change_ms"`
+	SinceSeq      uint64            `json:"since_seq"`
+	Diff          bool              `json:"diff"`
 }
 
 type screenshotRegion struct {
@@ -35,7 +39,7 @@ type screenshotRegion struct {
 func (ScreenshotTool) Name() string { return "screenshot" }
 
 func (ScreenshotTool) Description() string {
-	return "Capture a screenshot: full screen, specific display, window (by title/app), or region. Use action=list_displays or list_windows to discover targets. Returned as image for visual analysis."
+	return "Capture a screenshot: full screen, specific display, window (by title/app), or region. Use action=list_displays or list_windows to discover targets. Returned as image for visual analysis. Change-aware options: wait_change_ms waits for the screen to change before capturing, diff adds a change summary against the previous watched frame, and since_seq waits for a change relative to an earlier watched capture's seq (both report a seq to pass to since_seq next time)."
 }
 
 func (ScreenshotTool) Parameters() json.RawMessage {
@@ -105,6 +109,22 @@ func (ScreenshotTool) Parameters() json.RawMessage {
       "description": "Maximum width in pixels. If the screenshot is wider, it is auto-resized (maintaining aspect ratio). Default: 1920.",
       "default": 1920,
       "minimum": 100
+    },
+    "wait_change_ms": {
+      "type": "integer",
+      "description": "Wait up to this many milliseconds for the screen to change before capturing (polls the display, captures as soon as a change is detected). Useful right after an action instead of guessing a delay.",
+      "minimum": 0,
+      "default": 0
+    },
+    "since_seq": {
+      "type": "integer",
+      "description": "Wait for a change relative to an earlier watched screenshot's seq (seq is reported in the result). Implies waiting; uses wait_change_ms as the timeout (default 2000).",
+      "minimum": 0
+    },
+    "diff": {
+      "type": "boolean",
+      "description": "Attach a change summary (changed / score / changed rectangle) against the previous watched frame. Captures with diff=true, wait_change_ms or since_seq report a seq you can pass to since_seq next time.",
+      "default": false
     }
   }
 }`)
@@ -127,13 +147,13 @@ func (t ScreenshotTool) Execute(ctx context.Context, input json.RawMessage) (Res
 	case "list_windows":
 		return t.executeListWindows()
 	case "capture":
-		return t.executeCapture(params)
+		return t.executeCapture(ctx, params)
 	default:
 		return Result{IsError: true, Content: fmt.Sprintf("unknown action %q (use capture, list_displays, or list_windows)", action)}, nil
 	}
 }
 
-func (t ScreenshotTool) executeCapture(params screenshotParams) (Result, error) {
+func (t ScreenshotTool) executeCapture(ctx context.Context, params screenshotParams) (Result, error) {
 	opts := image.ScreenshotOptions{
 		Window:        params.Window,
 		Display:       params.Display,
@@ -151,6 +171,38 @@ func (t ScreenshotTool) executeCapture(params screenshotParams) (Result, error) 
 			Y:      params.Region.Y,
 			Width:  params.Region.Width,
 			Height: params.Region.Height,
+		}
+	}
+
+	// Screen-change watching: wait_change_ms / since_seq / diff.
+	watch := params.WaitChangeMs > 0 || params.SinceSeq > 0 || params.Diff
+	var watchBase *screenFrameRec
+	var waitRes *watchWaitResult
+	if watch && (params.WaitChangeMs > 0 || params.SinceSeq > 0) {
+		if params.SinceSeq > 0 {
+			rec, found := screenWatch.get(params.SinceSeq)
+			if !found {
+				latest := uint64(0)
+				if last, has := screenWatch.latest(); has {
+					latest = last.Seq
+				}
+				return Result{IsError: true, Content: fmt.Sprintf("since_seq %d is not in the frame history (latest seq %d); take a screenshot with diff=true first", params.SinceSeq, latest)}, nil
+			}
+			watchBase = &rec
+		} else {
+			// Baseline: the screen as it is right now, before waiting.
+			thumb, w, h, pok := screenWatchProbeFn(ctx)
+			if pok {
+				watchBase = &screenFrameRec{At: time.Now(), Thumb: thumb, W: w, H: h}
+			}
+		}
+		if watchBase != nil {
+			wait := time.Duration(params.WaitChangeMs) * time.Millisecond
+			if wait <= 0 {
+				wait = screenWatchDefaultWait
+			}
+			res := screenWaitForChange(ctx, watchBase.Thumb, wait)
+			waitRes = &res
 		}
 	}
 
@@ -182,6 +234,24 @@ func (t ScreenshotTool) executeCapture(params screenshotParams) (Result, error) 
 		contentParts = append(contentParts, fmt.Sprintf("raw saved: %s", params.RawOutputPath))
 	}
 
+	// Register the watched frame so a follow-up call can pass its seq.
+	watchNote := ""
+	if watch {
+		thumb, w, h := []uint8(nil), 0, 0
+		if waitRes != nil && len(waitRes.Thumb) > 0 {
+			thumb, w, h = waitRes.Thumb, waitRes.W, waitRes.H
+		} else if t, tw, th, pok := screenWatchProbeFn(ctx); pok {
+			thumb, w, h = t, tw, th
+		}
+		if watchBase == nil {
+			if prev, has := screenWatch.latest(); has {
+				watchBase = &prev
+			}
+		}
+		seq := screenWatch.add(thumb, w, h, time.Now())
+		watchNote = strings.TrimPrefix(watchSummary(seq, watchBase, thumb, w, h, waitRes), "\n")
+	}
+
 	img := result.Image
 	b64 := image.EncodeBase64(img)
 	resultImages := []ResultImage{{
@@ -192,8 +262,12 @@ func (t ScreenshotTool) executeCapture(params screenshotParams) (Result, error) 
 		SourcePath: result.SavedPath,
 	}}
 
+	content := strings.Join(contentParts, ", ")
+	if watchNote != "" {
+		content += "\n" + watchNote
+	}
 	return Result{
-		Content: strings.Join(contentParts, ", "),
+		Content: content,
 		Images:  resultImages,
 	}, nil
 }
