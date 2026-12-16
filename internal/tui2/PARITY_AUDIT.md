@@ -407,6 +407,14 @@ than screenshot-verified; `NO_COLOR` intentionally disables tcell colour
       `TestNativeKittyOpenImagePreviewFlushesWidgetsImage`,
       `TestNativeKittyTranscriptAndPendingPreviewFlush`,
       `TestOpenImagePreviewDecodesFileURI`, and the real-terminal rows below.
+- [x] Validate image rendering on a second real machine over SSH:
+      Mac mini `10.202.0.2` (macOS 27.3, arm64), kitty 0.51.1 + tmux 3.8a.
+      Drove the final binary entirely through SSH (`open -a kitty.app` +
+      `kitty @` remote control); captured screenshots from the mini GUI
+      session with a `.command` wrapper around `screencapture -l <window>`.
+      Evidence: native Kitty `/tmp/mini-kitty.png`; tmux with
+      `allow-passthrough on` `/tmp/mini-tmux.png`; tmux with passthrough off
+      auto-falls back to colored half-block `/tmp/mini-tmux-off.png`.
 - [x] Strip leaked `<think>`/`</think>` markup from streamed assistant
       text and from stored-history reconstruction.
       Evidence: commit `50612c6b3`; `TestThinkMarkupIsRoutedToReasoningEntry`,
@@ -445,3 +453,4 @@ than screenshot-verified; `NO_COLOR` intentionally disables tcell colour
 | 2026-12-16 | v0.4.2 iTerm2 write separation | Defensive split of the cursor-position CSI from the OSC 1337 payload (20ms gap). Final active-window screenshots: `/tmp/final-iterm2-active.png` (native inline) and `/tmp/final-iterm2-sixel-active.png` (Sixel) show centered, aspect-correct images with the composer cursor restored. |
 | 2026-12-16 | iTerm2 verification caveat | iTerm2 does not repaint inline/Sixel images while its window is inactive; screenshots taken before activating the window showed a stale blank cell area. Real iTerm2 verification must activate the window first (`tell application "iTerm" to activate`). |
 | 2026-12-16 | Tart VM as a TUI test bench | Installed kitty/iTerm2 in a `deskora-tests` clone and confirmed in-guest `screencapture` works. kitty cannot start in the VM (GLFW/NSGL "failed to find a suitable pixel format"; needs OpenGL 3.3), and iTerm2 AppleScript automation is blocked by guest TCC. Real pixel verification therefore remains on the host; the VM is still usable for non-GUI and Terminal.app tests. |
+| 2026-12-17 | Mac mini remote bench (`10.202.0.2`, SSH) | No host desktop sharing: installed kitty/tmux on the mini, launched ggcode via `open` + kitty remote control, and captured the mini GUI window. Native Kitty `/tmp/mini-kitty.png`; tmux `allow-passthrough on` `/tmp/mini-tmux.png`; tmux off -> colored half-block fallback `/tmp/mini-tmux-off.png`. |
