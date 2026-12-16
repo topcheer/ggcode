@@ -22,7 +22,9 @@ type dryRunPlan struct {
 func desktopDryRunResult(p desktopParams) Result {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "dry_run %s: nothing posted or captured", p.Action)
-	if reason, risky := desktopRiskyAction(p); risky {
+	if reason, denied := desktopDeniedAction(p); denied {
+		fmt.Fprintf(&sb, "\n  gate: would deny outright (confirm_risky does not override) - %s", reason)
+	} else if reason, risky := desktopRiskyAction(p); risky {
 		fmt.Fprintf(&sb, "\n  gate: would require confirm_risky - %s", reason)
 	} else {
 		sb.WriteString("\n  gate: would run (no confirmation needed)")

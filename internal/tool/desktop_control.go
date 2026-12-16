@@ -77,7 +77,8 @@ coordinates - refs need no conversion.
   annotate: false turns the @d boxes/labels off (default on).
 Dialogs: when a sheet/dialog/alert is on screen the observation starts with "DIALOG DETECTED" and
 its buttons lead the element list.
-Risky actions (quit_app, close_window, cmd+q / ctrl+q / alt+f4) refuse unless confirm_risky=true;
+Risky actions (quit_app, close_window, cmd+q / ctrl+q / alt+f4, a line break in typed text, send shortcuts) refuse unless confirm_risky=true;
+destructive typed shell text and the force-quit chords (cmd+alt+esc, ctrl+alt+delete) are refused outright - confirm_risky does not override them.
 typing into a password field never echoes the text.
 Read-only actions (list_windows, list_apps, active_app, display_info, mouse_position, snapshot_ui,
 find_element, menu_items without open) never observe.
@@ -129,7 +130,7 @@ func (DesktopControlTool) Parameters() json.RawMessage {
     "window": {"type": "string", "description": "wait_for: frontmost window title substring to wait for (case-insensitive)."},
     "open": {"type": "boolean", "default": false, "description": "menu_items: also open the menu so its items appear in the observation with @d refs (macOS)."},
     "actions": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "description": "One action object (same fields as a single call, without observe/settle/capture)."}, "description": "For action=batch: run these in order, stop at the first error, observe once at the end. Refs are resolved when each item runs."},
-    "confirm_risky": {"type": "boolean", "default": false, "description": "Required to run quit_app, close_window or a quit key combo (cmd+q / ctrl+q / alt+f4): the user confirmed unsaved work may be lost."},
+    "confirm_risky": {"type": "boolean", "default": false, "description": "Required to run quit_app, close_window, a quit key combo (cmd+q / ctrl+q / alt+f4), a send shortcut (cmd+return) or typing text with a line break: the user confirmed the consequence. Destructive typed shell text and force-quit chords are denied outright and cannot be confirmed."},
     "dry_run": {"type": "boolean", "default": false, "description": "Validate the action and describe what it would do (safety gate verdict + planned OS events) without posting input or capturing a screenshot. Riskiness is reported as 'would require confirm_risky' instead of failing."}
   },
   "required": ["action"]
@@ -383,6 +384,11 @@ func (t DesktopControlTool) Execute(ctx context.Context, input json.RawMessage) 
 		}
 		return annotateDesktopErrcode(res), nil
 	}
+	if reason, denied := desktopDeniedAction(params); denied {
+		if !params.DryRun {
+			return Result{IsError: true, Content: desktopDeniedMessage(reason)}, nil
+		}
+	}
 	if reason, risky := desktopRiskyAction(params); risky && !params.ConfirmRisky && !params.DryRun {
 		return Result{IsError: true, Content: desktopRiskyMessage(reason)}, nil
 	}
@@ -413,6 +419,9 @@ func runDesktopSingle(ctx context.Context, p desktopParams) (Result, error) {
 	}
 	if p.DryRun {
 		return desktopDryRunResult(p), nil
+	}
+	if reason, denied := desktopDeniedAction(p); denied {
+		return Result{IsError: true, Content: desktopDeniedMessage(reason)}, nil
 	}
 	if reason, risky := desktopRiskyAction(p); risky && !p.ConfirmRisky {
 		return Result{IsError: true, Content: desktopRiskyMessage(reason)}, nil
