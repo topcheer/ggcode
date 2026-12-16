@@ -1,0 +1,48 @@
+#ifndef GGCODE_SCREEN_MAC_BRIDGE_H
+#define GGCODE_SCREEN_MAC_BRIDGE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+// Thin C surface over the Objective-C / CoreGraphics bridge implemented in
+// bridge.m. Every function fails soft: capture and accessibility return NULL
+// or 0 instead of raising.
+
+typedef struct {
+    uint32_t id;
+    double x;
+    double y;
+    double width;
+    double height;
+    double scale;
+} gg_display;
+
+bool gg_screen_capture_allowed(void);
+bool gg_request_screen_capture(void);
+bool gg_accessibility_trusted(void);
+
+// Fills out[0..max) with the active displays; returns the count.
+int gg_displays(gg_display *out, int max);
+uint32_t gg_main_display_id(void);
+
+// kind: 0 move, 1 down, 2 up, 3 drag. button: 0 left, 1 right, 2 middle.
+// flags carries the CGEventFlags of the held modifiers.
+void gg_post_mouse(int kind, double x, double y, int button, int click_state, uint64_t flags);
+void gg_post_key(uint16_t keycode, bool down, uint64_t flags);
+void gg_post_unicode(const uint16_t *units, int len, uint64_t flags);
+void gg_post_scroll(int32_t dy_lines, int32_t dx_lines, uint64_t flags);
+bool gg_cursor_position(double *x, double *y);
+
+// Captures one display into a malloc'd RGBA buffer (4 bytes per pixel, alpha
+// 255). backend: "auto" (ScreenCaptureKit, then CGDisplayCreateImage), "sck"
+// or "cg". Returns NULL on failure and sets *err (free with gg_free_string).
+uint8_t *gg_capture_display(uint32_t display_id, int max_edge, const char *backend,
+                            int *out_w, int *out_h, int *out_stride, char **err);
+void gg_free_buffer(void *p);
+
+// Frontmost app accessibility walk as JSON (free with gg_free_string).
+char *gg_ax_tree(int max_depth, int max_nodes, int budget_ms, int child_cap);
+char *gg_focused_app(void);
+void gg_free_string(char *p);
+
+#endif

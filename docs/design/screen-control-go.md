@@ -159,6 +159,7 @@ path skips the score for a clean named text field (`press #N` / single-line
 ```
 internal/screen/            pure Go core (this package: gate, ring, mapping, events, settle, capturer)
 internal/screen/mac/        //go:build darwin && cgo  ObjC bridge: CGEvent, AXUIElement, ScreenCaptureKit
+                            //          !(darwin && cgo) stub returns ErrUnsupported
 internal/screen/win/        //go:build windows       syscalls: GDI capture (v1), Windows.Graphics.Capture (v2), UIA COM
 internal/screen/x11/        //go:build linux && cgo X11 XShm + XTest (Wayland stays on CLI/portal later)
 ```
@@ -172,12 +173,16 @@ Dependencies: standard library + `golang.org/x/image/draw` (already in go.mod).
 No new third-party modules. Rule lists ported verbatim from freefall carry an
 `// Adapted from freefall (MIT)` header.
 
+`CGDisplayCreateImage` is obsoleted in the macOS 15 SDK (a compile error, not
+a warning), so in-process capture is ScreenCaptureKit only (macOS 14+); older
+systems and `!cgo` builds keep the `screencapture` CLI as the fallback.
+
 ## Milestones
 
 | Phase | Scope | Done when |
 |-------|-------|-----------|
 | **M0 core** | `internal/screen`: types, `GridGate`, `ChangeGate`, `FrameRing`, `Mapping`, `PlanEvents`, `Settle`, `Capturer` + unit tests and benchmarks | `go test ./internal/screen/...` green; gate on a 1280x720 frame < 2 ms |
-| **M1 macOS bridge** | `internal/screen/mac`: CGEvent post (mouse, key, unicode, scroll), display list, AX tree walk, ScreenCaptureKit one-shot + fallback `CGDisplayCreateImage`; permission preflight | local test: post < 1 ms, grab 30-60 ms, AX walk < 50 ms; `CGO_ENABLED=0` build still passes |
+| **M1 macOS bridge** | `internal/screen/mac`: CGEvent post (mouse, key, unicode, scroll), display list, AX tree walk, ScreenCaptureKit one-shot capture with cached `SCShareableContent`; permission preflight | local test: post < 1 ms, grab 30-60 ms, AX walk < 50 ms; `CGO_ENABLED=0` build still passes |
 | **M2 tools** | `screenshot` ring path + `wait_change_ms`; `desktop_control` change-driven settle, seq-matched elements, `dry_run`, held state, in-process input on macOS; Windows GDI capture | existing tests green; before/after bench on this Mac |
 | **M3 safety** | gate layers, heuristic + optional decider, modes, kill switch, private binding | gate rule tests (zh/en risk words, terminal deny, newline type confirm, BACKS_OUT exception) |
 | **M4 screen_agent** | line grammar, streamed dispatch loop, instant grammar, decider, repeat guard, replan watch, `scripts/dev/screen-bench` | live task run on a fixture window; bench report; dangerous case blocked |

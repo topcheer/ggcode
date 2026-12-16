@@ -1,0 +1,71 @@
+// Package mac is the macOS backend of ggcode's screen-control stack: CGEvent
+// input posting, ScreenCaptureKit capture, and the Accessibility tree walk,
+// behind the interfaces of internal/screen.
+//
+// The cgo implementation lives in bridge.go/bridge.m (build tag darwin && cgo).
+// A stub with the same API keeps every other build (including darwin without
+// cgo) compiling; its calls return ErrUnsupported and callers fall back to the
+// CLI tools.
+package mac
+
+import (
+	"errors"
+	"time"
+)
+
+// ErrUnsupported is returned by the stub build (CGO_ENABLED=0) for every call.
+var ErrUnsupported = errors.New("screen/mac: native bridge unavailable (built without cgo)")
+
+// ErrPermission is returned when macOS has not granted the permission a call
+// needs (Screen Recording for capture, Accessibility for input and AX).
+var ErrPermission = errors.New("screen/mac: permission not granted")
+
+// Perms reports the two macOS permissions this stack needs.
+type Perms struct {
+	ScreenCapture bool
+	Accessibility bool
+}
+
+// AXOptions bounds an accessibility walk.
+type AXOptions struct {
+	MaxDepth int           // default 8
+	MaxNodes int           // default 700
+	ChildCap int           // default 80
+	Budget   time.Duration // default 2500ms
+}
+
+// AXElement is one element of the frontmost app's accessibility tree. The JSON
+// tags match what the JXA walker emits (internal/tool desktopElement), so the
+// observation code can swap the walker for the native bridge unchanged.
+type AXElement struct {
+	Role        string  `json:"role"`
+	Label       string  `json:"label"`
+	X           float64 `json:"x"`
+	Y           float64 `json:"y"`
+	W           float64 `json:"w"`
+	H           float64 `json:"h"`
+	Depth       int     `json:"depth,omitempty"`
+	Enabled     bool    `json:"enabled"`
+	Path        string  `json:"path,omitempty"`
+	Interactive bool    `json:"interactive,omitempty"`
+	Secure      bool    `json:"secure,omitempty"`
+}
+
+// AXTreeResult is one frontmost-app accessibility walk.
+type AXTreeResult struct {
+	Error     string      `json:"error,omitempty"`
+	App       string      `json:"app"`
+	Bundle    string      `json:"bundle,omitempty"`
+	PID       int         `json:"pid"`
+	Window    string      `json:"window"`
+	Truncated bool        `json:"truncated"`
+	Elements  []AXElement `json:"elements"`
+}
+
+// FocusedAppInfo identifies the frontmost application.
+type FocusedAppInfo struct {
+	Error  string `json:"error,omitempty"`
+	Name   string `json:"name"`
+	Bundle string `json:"bundle"`
+	PID    int    `json:"pid"`
+}
