@@ -29,6 +29,9 @@ func desktopDryRunResult(p desktopParams) Result {
 	} else {
 		sb.WriteString("\n  gate: would run (no confirmation needed)")
 	}
+	if reason, risky := desktopHeuristicRisk(desktopTargetLabel(p)); risky {
+		fmt.Fprintf(&sb, "\n  target risk: would require confirm_risky - %s", reason)
+	}
 	plan, err := desktopDryRunPlan(p)
 	if err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("dry_run %s: %v", p.Action, err)}

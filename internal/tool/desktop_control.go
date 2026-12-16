@@ -133,7 +133,7 @@ func (DesktopControlTool) Parameters() json.RawMessage {
     "window": {"type": "string", "description": "wait_for: frontmost window title substring to wait for (case-insensitive)."},
     "open": {"type": "boolean", "default": false, "description": "menu_items: also open the menu so its items appear in the observation with @d refs (macOS)."},
     "actions": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "description": "One action object (same fields as a single call, without observe/settle/capture)."}, "description": "For action=batch: run these in order, stop at the first error, observe once at the end. Refs are resolved when each item runs."},
-    "confirm_risky": {"type": "boolean", "default": false, "description": "Required to run quit_app, close_window, a quit key combo (cmd+q / ctrl+q / alt+f4), a send shortcut (cmd+return) or typing text with a line break: the user confirmed the consequence. Destructive typed shell text and force-quit chords are denied outright and cannot be confirmed."},
+    "confirm_risky": {"type": "boolean", "default": false, "description": "Required to run quit_app, close_window, a quit key combo (cmd+q / ctrl+q / alt+f4), a send shortcut (cmd+return), typing text with a line break, or clicking a target that names an irreversible action (Delete / Format / Reset / Pay, 删除 / 格式化 / 付款; Cancel / 取消 are always allowed): the user confirmed the consequence. Destructive typed shell text and force-quit chords are denied outright and cannot be confirmed."},
     "dry_run": {"type": "boolean", "default": false, "description": "Validate the action and describe what it would do (safety gate verdict + planned OS events) without posting input or capturing a screenshot. Riskiness is reported as 'would require confirm_risky' instead of failing."}
   },
   "required": ["action"]
@@ -427,6 +427,11 @@ func runDesktopSingle(ctx context.Context, p desktopParams) (Result, error) {
 		return Result{IsError: true, Content: desktopDeniedMessage(reason)}, nil
 	}
 	if reason, risky := desktopRiskyAction(p); risky && !p.ConfirmRisky {
+		return Result{IsError: true, Content: desktopRiskyMessage(reason)}, nil
+	}
+	// Target risk: the element (or menu item / search text) this click hits
+	// names an irreversible action unless it is a back-out button.
+	if reason, risky := desktopHeuristicRisk(desktopTargetLabel(p)); risky && !p.ConfirmRisky {
 		return Result{IsError: true, Content: desktopRiskyMessage(reason)}, nil
 	}
 	// Pre-action frame for the change-driven settle (darwin native probe):
