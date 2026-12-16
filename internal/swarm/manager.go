@@ -250,8 +250,10 @@ func (m *Manager) Shutdown() {
 	})
 	m.flushStreamBatch()
 
+	// Cancel every teammate and collect the teams to finalize. m.mu is
+	// released before the wait below: teammate loops take m.mu, so waiting
+	// under it would deadlock.
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for _, team := range m.teams {
 		team.mu.Lock()
 		for _, tm := range team.Teammates {
@@ -262,16 +264,36 @@ func (m *Manager) Shutdown() {
 		}
 		team.mu.Unlock()
 	}
+	teams := make([]*Team, 0, len(m.teams))
+	for _, team := range m.teams {
+		teams = append(teams, team)
+	}
+	m.mu.Unlock()
+	if m.rootCancel != nil {
+		m.rootCancel()
+	}
+
+	// Let the cancelled teammate loops finish their current step before the
+	// clean footers are written: a loop that appends after the footer would
+	// leave events behind a "clean" marker, and a loop still writing when
+	// Shutdown returned raced callers removing the workspace (persistent-team
+	// tests hit "TempDir RemoveAll cleanup: directory not empty"). Every
+	// teammate's loop closes tm.done on exit, so wait on those channels -
+	// bounded, so a wedged agent cannot hang teardown.
+	deadline := time.Now().Add(swarmTeardownLoopWait)
+	for _, team := range teams {
+		for _, tm := range team.listTeammates() {
+			waitTeammateLoopDone(tm, deadline)
+		}
+	}
+
 	// Persistent teams P1: graceful shutdown flushes a clean journal footer
 	// for every teammate so RestoreTeam can distinguish clean vs crashed.
 	// (Takes no Manager locks; journals use their own store mutex.)
-	for _, team := range m.teams {
+	for _, team := range teams {
 		for _, tm := range team.listTeammates() {
 			m.flushTeammateFooter(tm, "clean")
 		}
-	}
-	if m.rootCancel != nil {
-		m.rootCancel()
 	}
 
 	// Drain any in-flight manifest write: a stamp that already passed the
@@ -281,6 +303,39 @@ func (m *Manager) Shutdown() {
 	// cannot deadlock against the lock held here.
 	m.manifestMu.Lock()
 	m.manifestMu.Unlock()
+}
+
+// swarmTeardownLoopWait bounds how long Shutdown waits for teammate loops.
+// Loops exit on the cancelled context within a poll interval, so this only
+// matters for an agent call that ignores cancellation.
+const swarmTeardownLoopWait = 3 * time.Second
+
+// waitTeammateLoopDone waits until tm's loop goroutine has exited (its done
+// channel closed) or the deadline passes.
+func waitTeammateLoopDone(tm *Teammate, deadline time.Time) {
+	tm.mu.Lock()
+	done := tm.done
+	tm.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+		return
+	default:
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		debug.Log("swarm", "teardown: teammate %s loop still running at the wait deadline", tm.ID)
+		return
+	}
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		debug.Log("swarm", "teardown: teammate %s loop still running after %s", tm.ID, remaining)
+	}
 }
 
 func (m *Manager) CreateTeam(name, leaderID string) TeamSnapshot {
