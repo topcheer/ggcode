@@ -397,6 +397,16 @@ than screenshot-verified; `NO_COLOR` intentionally disables tcell colour
       construction; `AgentBackend.RunTurn` uses `RunStreamWithContent` and
       retries text-only on image-block rejection. Tests:
       `TestImageSlashAttachesImageToNextTurn`, `TestImageSlashListAndClear`.
+- [x] Polish image UX: centered aspect-correct native images, preview
+      dimensions in the header, `file://` URI decoding and `~/` expansion,
+      richer adaptive Sixel output, cursor restoration after native flush,
+      and an iTerm2 cursor-position/image-write separation fix.
+      Evidence: go-opentui v0.4.0 (`FitCells` + richer Sixel), v0.4.1
+      (cursor restore), v0.4.2 (iTerm2 split cursor move from OSC 1337);
+      ggcode commits `76ee910b8`, `b8ab496ee`; tests
+      `TestNativeKittyOpenImagePreviewFlushesWidgetsImage`,
+      `TestNativeKittyTranscriptAndPendingPreviewFlush`,
+      `TestOpenImagePreviewDecodesFileURI`, and the real-terminal rows below.
 - [x] Strip leaked `<think>`/`</think>` markup from streamed assistant
       text and from stored-history reconstruction.
       Evidence: commit `50612c6b3`; `TestThinkMarkupIsRoutedToReasoningEntry`,
@@ -430,3 +440,7 @@ than screenshot-verified; `NO_COLOR` intentionally disables tcell colour
 | 2026-12-16 | Real kitty + tmux 3.8 passthrough | `allow-passthrough on` with no env override: auto-selected Kitty + DCS wrap; screenshot `/tmp/v031-tmux.png` shows native pixels inside tmux. With `allow-passthrough off`, auto-fallback half-block verified (`/tmp/v031-tmux-off-color.png`, NO_COLOR unset). |
 | 2026-12-16 | Real iTerm2 native + Sixel | Default iTerm2 detection rendered OSC 1337 inline image (`/tmp/iterm-gg4.png`); `GGCODE_IMAGE_PROTOCOL=sixel` rendered Sixel in iTerm2 (`/tmp/iterm-sixel.png`). |
 | 2026-12-16 | Host real-terminal verification environment | Local macOS provides kitty/Ghostty/iTerm GUI + `screencapture`; tmux alone only works for Kitty with `allow-passthrough on`. Tart VM `deskora-tests` cloned/booted headlessly; guest agent works, clean macOS 26.6.2 has only Safari/Utilities + brew (no Go/tmux/terminal apps). |
+| 2026-12-16 | v0.4.0 polish in real kitty/iTerm2 | Centered 64x64 quad image in kitty (`/tmp/v040-kitty.png`) and Sixel in iTerm2 (`/tmp/v040-iterm-sixel.png`); aspect preserved, no half-block fallback. |
+| 2026-12-16 | v0.4.1 cursor restore | kitty `/tmp/v041-kitty.png` shows the native image with the text cursor back in the composer. iTerm2 restored the cursor but dropped the inline image (regression traced to the combined cursor CSI + OSC 1337 write); fixed in v0.4.2. One lifecycle race-test flake could not be reproduced and the rerun passed. |
+| 2026-12-16 | v0.4.2 iTerm2 alternate-screen fix | With cursor CSI and OSC 1337 in one write, iTerm2 dropped the inline image in the alternate screen. Splitting the cursor move from the image payload (20ms gap) restores the image and composer cursor; `/tmp/v042-iterm.png`. |
+| 2026-12-16 | Tart VM as a TUI test bench | Installed kitty/iTerm2 in a `deskora-tests` clone and confirmed in-guest `screencapture` works. kitty cannot start in the VM (GLFW/NSGL "failed to find a suitable pixel format"; needs OpenGL 3.3), and iTerm2 AppleScript automation is blocked by guest TCC. Real pixel verification therefore remains on the host; the VM is still usable for non-GUI and Terminal.app tests. |
