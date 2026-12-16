@@ -19,6 +19,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	switch cmd {
 	case "/help", "/?", "/commands":
 		s.OpenHelp()
+	case "/onboard":
+		s.OpenOnboarding()
 	case "/info", "/status":
 		s.OpenSessionInfo()
 	case "/usage":

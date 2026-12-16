@@ -87,6 +87,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/expand", "Expand or collapse the newest tool/thinking row"},
 	{"/stop", "Stop the running turn"},
 	{"/quit", "Exit ggcode"},
+	{"/onboard", "Reopen model, permission mode and theme setup"},
 }
 
 func (s *Shell) buildSlashBar(root *core.Node) {

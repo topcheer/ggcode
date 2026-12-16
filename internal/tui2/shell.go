@@ -165,6 +165,7 @@ type Shell struct {
 	sidebarWrap          *core.Node
 	sidebarNew           *core.Node
 	sidebarList          *widgets.VirtualList
+	workspaceText        *widgets.Text
 	sidebarHint          *widgets.Text
 	welcomeWrap          *core.Node
 	welcome              *widgets.Markdown
@@ -647,6 +648,17 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarHint.Node.Style.Height = core.Px(1)
 	s.sidebarHint.Node.Style.FlexShrink = 0
 	s.sidebarWrap.AddChild(s.sidebarHint.Node)
+
+	s.workspaceText = widgets.NewText("tui2.sidebar.workspace", widgets.TextOptions{
+		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.workspaceText.Node.Style.Height = core.Px(1)
+	s.workspaceText.Node.Style.FlexShrink = 0
+	s.workspaceText.Node.Style.Margin = core.Insets{Top: 1}
+	s.workspaceText.Node.Visible = false
+	s.sidebarWrap.AddChild(s.workspaceText.Node)
 	s.rebuildSidebar()
 
 	main := core.NewNode("tui2.main")
@@ -849,6 +861,10 @@ func (s *Shell) bindKeys() {
 	km.On("session.next", func() { s.CycleSession(1) })
 	km.Bind("alt+m", "model.open")
 	km.On("model.open", s.OpenModelPicker)
+	km.Bind("alt+i", "image.preview_latest")
+	km.On("image.preview_latest", s.OpenLatestImagePreview)
+	km.Bind("alt+c", "message.copy_last")
+	km.On("message.copy_last", s.copyLastResponse)
 	km.Bind("ctrl+shift+c", "selection.copy")
 	km.On("selection.copy", func() { s.app.CopySelection() })
 	km.Bind("pgup", "transcript.page_up")
@@ -943,7 +959,7 @@ const (
 	composerBusyPlaceholder = "Follow-up\u2026  (enter queues \u00b7 esc cancels run)"
 )
 
-const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- **Ctrl+F** find \u00b7 **Ctrl+R** prompt history\n- **Alt+\u2191/\u2193** sessions \u00b7 **Alt+E** expand \u00b7 **Ctrl+G** effort\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
+const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- **Ctrl+F** find \u00b7 **Ctrl+R** prompt history\n- **Alt+\u2191/\u2193** sessions \u00b7 **Alt+E** expand \u00b7 **Ctrl+G** effort\n- **Alt+I** latest image \u00b7 **Alt+C** copy last response\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
 
 func entryFromMessage(m Message) *Entry {
 	switch strings.ToLower(m.Role) {
@@ -1636,6 +1652,7 @@ func (s *Shell) info() SessionInfo {
 func (s *Shell) updateInfo() {
 	info := s.info()
 	s.updateHeader()
+	s.updateWorkspace(info.WorkingDir)
 	if s.modeText != nil {
 		mode := strings.ToUpper(info.Mode)
 		if mode == "" {
@@ -1644,6 +1661,21 @@ func (s *Shell) updateInfo() {
 		s.modeText.SetText(mode)
 	}
 	s.updateMeter(info)
+}
+
+func (s *Shell) updateWorkspace(dir string) {
+	if s.workspaceText == nil {
+		return
+	}
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		s.workspaceText.Node.Visible = false
+		s.workspaceText.Node.MarkDirty()
+		return
+	}
+	s.workspaceText.SetText(workspaceLabel(dir))
+	s.workspaceText.Node.Visible = true
+	s.workspaceText.Node.MarkDirty()
 }
 
 func (s *Shell) updateMeter(info SessionInfo) {

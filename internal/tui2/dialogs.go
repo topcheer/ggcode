@@ -220,6 +220,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.copyLastResponse,
 		},
 		{
+			id: "image.preview_latest", title: "Preview latest image", desc: "Open the newest transcript image fullscreen (Alt+I)",
+			run: s.OpenLatestImagePreview,
+		},
+		{
 			id: "transcript.export", title: "Copy transcript as Markdown", desc: "Export the visible transcript to the clipboard (/export)",
 			run: s.copyTranscriptMarkdown,
 		},

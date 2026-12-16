@@ -387,31 +387,50 @@ func TestBatchFourSlashCommandsAndPanels(t *testing.T) {
 	shareStarted := false
 	notifyArg, tmuxArg := "", ""
 	streamAction := ""
+	var cbMu sync.Mutex
 	sh := New(Options{
 		App: app, SessionName: "batch4", Backend: &fakeBackend{},
 		OnShareStart: func() (ShareInvite, error) {
+			cbMu.Lock()
 			shareStarted = true
+			cbMu.Unlock()
 			return ShareInvite{URL: "https://share.example"}, nil
 		},
-		OnNotifyChange: func(arg string) (string, error) { notifyArg = arg; return "notifications updated", nil },
-		OnTmuxCommand:  func(arg string) (string, error) { tmuxArg = arg; return "tmux status", nil },
+		OnNotifyChange: func(arg string) (string, error) {
+			cbMu.Lock()
+			notifyArg = arg
+			cbMu.Unlock()
+			return "notifications updated", nil
+		},
+		OnTmuxCommand: func(arg string) (string, error) { cbMu.Lock(); tmuxArg = arg; cbMu.Unlock(); return "tmux status", nil },
 		OnImpersonateReport: func() string {
 			return "## Current identity\n\nProvider: test\nModel: demo"
 		},
 		OnStreamReport: func() string { return "## Live stream\n\nStatus: stopped" },
-		OnStreamAction: func(action string) error { streamAction = action; return nil },
+		OnStreamAction: func(action string) error { cbMu.Lock(); streamAction = action; cbMu.Unlock(); return nil },
 	})
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
 
 	typeAndEnter(sim, "/et")
 	waitForUI(t, app, "share alias started", func() bool {
-		return shareStarted && strings.Contains(strings.Join(entriesText(sh), "\n"), "Share URL: https://share.example")
+		cbMu.Lock()
+		ok := shareStarted
+		cbMu.Unlock()
+		return ok && strings.Contains(strings.Join(entriesText(sh), "\n"), "Share URL: https://share.example")
 	})
 	typeAndEnter(sim, "/notify mode all")
-	waitForUI(t, app, "notify hook", func() bool { return notifyArg == "mode all" })
+	waitForUI(t, app, "notify hook", func() bool {
+		cbMu.Lock()
+		defer cbMu.Unlock()
+		return notifyArg == "mode all"
+	})
 	typeAndEnter(sim, "/tmux status")
-	waitForUI(t, app, "tmux hook", func() bool { return tmuxArg == "status" })
+	waitForUI(t, app, "tmux hook", func() bool {
+		cbMu.Lock()
+		defer cbMu.Unlock()
+		return tmuxArg == "status"
+	})
 	typeAndEnter(sim, "/impersonate")
 	waitForUI(t, app, "impersonate panel", func() bool { return sh.impersonatePanel != nil })
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
@@ -419,7 +438,11 @@ func TestBatchFourSlashCommandsAndPanels(t *testing.T) {
 	typeAndEnter(sim, "/stream")
 	waitForUI(t, app, "stream panel", func() bool { return sh.streamPanel != nil })
 	clickText(t, sim, app, "Start")
-	waitForUI(t, app, "stream start action", func() bool { return streamAction == "start" })
+	waitForUI(t, app, "stream start action", func() bool {
+		cbMu.Lock()
+		defer cbMu.Unlock()
+		return streamAction == "start"
+	})
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "stream closed", func() bool { return sh.streamPanel == nil })
 }

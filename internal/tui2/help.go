@@ -19,14 +19,14 @@ const helpText = `# Keyboard shortcuts
 - **Alt+M** switch model · **Ctrl+G** cycle reasoning effort
 - **Alt+↑/↓** previous/next session
 - **Ctrl+N** new session · **Ctrl+L** clear transcript
-- **Ctrl+Shift+C** copy selection · **Ctrl+Q** quit
+- **Ctrl+Shift+C** copy · **Alt+I** image · **Alt+C** copy reply · **Ctrl+Q** quit
 - Approvals: **y** allow · **a** always · **n/Esc** deny · Questions: **↑↓/Space/Enter**
 - **Ctrl+C** once closes a panel · twice quits/stops a run
 
 # Slash commands
 
 - Type **/** for inline command suggestions · **↑↓** choose · **Tab** complete
-- **/help** — this help
+- **/help** — help · **/onboard** — reopen setup
 - **/clear** — clear the transcript
 - **/new** — start a new session
 - **/find** — search the transcript

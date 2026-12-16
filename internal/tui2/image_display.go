@@ -607,6 +607,29 @@ func imageRefDimensions(ref ImageRef) (int, int, bool) {
 	return cfg.Width, cfg.Height, true
 }
 
+// OpenLatestImagePreview opens the newest transcript image (or pending
+// attachment) without requiring a mouse click. It is bound to Alt+I and is
+// safe to call when no image exists.
+func (s *Shell) OpenLatestImagePreview() {
+	if s.imagePreview != nil || s.approval != nil || s.liveTopLayer() != nil {
+		return
+	}
+	for i := len(s.entries) - 1; i >= 0; i-- {
+		e := s.entries[i]
+		if e.Kind == EntryImage {
+			s.OpenImagePreview(e.Image)
+			return
+		}
+	}
+	if len(s.pendingImages) > 0 {
+		img := s.pendingImages[len(s.pendingImages)-1]
+		s.OpenImagePreview(ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME})
+		return
+	}
+	s.toast("No image to preview", s.theme.Warning)
+	s.SetStatus("No image to preview")
+}
+
 // OpenImagePreview opens a fullscreen preview for ref. Esc or a click
 // outside the card closes it.
 func (s *Shell) OpenImagePreview(ref ImageRef) {
