@@ -49,7 +49,13 @@ type imageCacheEntry struct {
 }
 
 type imagePreviewState struct {
-	ref ImageRef
+	ref    ImageRef
+	refs   []ImageRef
+	index  int
+	dlg    *widgets.Dialog
+	body   *core.Node
+	canvas *core.Node
+	hint   *widgets.Text
 }
 
 var (
@@ -630,15 +636,31 @@ func (s *Shell) OpenLatestImagePreview() {
 	s.SetStatus("No image to preview")
 }
 
-// OpenImagePreview opens a fullscreen preview for ref. Esc or a click
-// outside the card closes it.
-func (s *Shell) OpenImagePreview(ref ImageRef) {
-	if s.imagePreview != nil || s.approval != nil || s.liveTopLayer() != nil {
-		return
+func (s *Shell) imagePreviewRefs() []ImageRef {
+	refs := make([]ImageRef, 0, len(s.entries)+len(s.pendingImages))
+	seen := map[string]bool{}
+	add := func(ref ImageRef) {
+		key := ref.identity()
+		if key != "" {
+			if seen[key] {
+				return
+			}
+			seen[key] = true
+		}
+		refs = append(refs, ref)
 	}
-	th := s.theme
-	s.imagePreview = &imagePreviewState{ref: ref}
-	cleanup := func() { s.imagePreview = nil }
+	for _, e := range s.entries {
+		if e.Kind == EntryImage {
+			add(e.Image)
+		}
+	}
+	for _, img := range s.pendingImages {
+		add(ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME})
+	}
+	return refs
+}
+
+func imagePreviewTitle(ref ImageRef, index, total int) string {
 	title := "Image \u00b7 " + ref.Label
 	if strings.TrimSpace(ref.Label) == "" {
 		title = "Image"
@@ -646,9 +668,44 @@ func (s *Shell) OpenImagePreview(ref ImageRef) {
 	if w, h, ok := imageRefDimensions(ref); ok {
 		title += fmt.Sprintf(" \u00b7 %d\u00d7%d", w, h)
 	}
+	if total > 1 {
+		title += fmt.Sprintf(" \u00b7 %d/%d", index, total)
+	}
+	return title
+}
+
+func imagePreviewHint(index, total int) string {
+	if total > 1 {
+		return fmt.Sprintf("\u2190/\u2192 %d of %d \u00b7 esc close \u00b7 click outside to close", index, total)
+	}
+	return "esc close \u00b7 click outside to close"
+}
+
+// OpenImagePreview opens a fullscreen preview for ref. Esc or a click
+// outside the card closes it.
+func (s *Shell) OpenImagePreview(ref ImageRef) {
+	if s.imagePreview != nil || s.approval != nil || s.liveTopLayer() != nil {
+		return
+	}
+	th := s.theme
+	refs := s.imagePreviewRefs()
+	index := -1
+	for i, candidate := range refs {
+		if candidate.identity() == ref.identity() {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		refs = append([]ImageRef{ref}, refs...)
+		index = 0
+	}
+	state := &imagePreviewState{ref: refs[index], refs: refs, index: index}
+	s.imagePreview = state
+	cleanup := func() { s.imagePreview = nil }
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "image.preview",
-		Title:       title,
+		Title:       imagePreviewTitle(refs[index], index+1, len(refs)),
 		Width:       80,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Accent},
@@ -662,15 +719,36 @@ func (s *Shell) OpenImagePreview(ref ImageRef) {
 	dlg.Body.Style.FlexGrow = 1
 	dlg.Body.Style.FlexShrink = 1
 	dlg.Body.Style.MinHeight = core.Px(1)
-	canvas := s.imageEntryNode("image.preview.canvas", ref, 0)
+	canvas := s.imageEntryNode("image.preview.canvas", refs[index], 0)
 	dlg.Body.AddChild(canvas)
 	hint := widgets.NewText("image.preview.hint", widgets.TextOptions{
-		Text:  "esc close \u00b7 click outside to close",
+		Text:  imagePreviewHint(index+1, len(refs)),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
 	hint.Node.Style.Height = core.Px(1)
 	dlg.Footer.AddChild(hint.Node)
+	state.dlg = dlg
+	state.body = dlg.Body
+	state.canvas = canvas
+	state.hint = hint
+	origKey := dlg.Root.KeyFunc
+	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		if ev.Key == core.KeyLeft || ev.Key == core.KeyRight {
+			if len(refs) > 1 {
+				delta := 1
+				if ev.Key == core.KeyLeft {
+					delta = -1
+				}
+				s.stepImagePreview(delta)
+				return true
+			}
+		}
+		if origKey != nil {
+			return origKey(n, ev)
+		}
+		return false
+	}
 	r := route.Route{Kind: route.Dialog, ID: "image.preview"}
 	s.nav.Bind(r, opentui.ViewBinding{
 		Node: dlg.Root, Focus: dlg.Root, Modal: true,
@@ -680,4 +758,19 @@ func (s *Shell) OpenImagePreview(ref ImageRef) {
 		cleanup()
 		dlg.Close()
 	}
+}
+
+func (s *Shell) stepImagePreview(delta int) {
+	state := s.imagePreview
+	if state == nil || len(state.refs) < 2 {
+		return
+	}
+	state.index = (state.index + delta + len(state.refs)) % len(state.refs)
+	state.ref = state.refs[state.index]
+	state.body.RemoveChild(state.canvas)
+	state.canvas = s.imageEntryNode("image.preview.canvas", state.ref, 0)
+	state.body.AddChild(state.canvas)
+	state.dlg.SetTitle(imagePreviewTitle(state.ref, state.index+1, len(state.refs)))
+	state.hint.SetText(imagePreviewHint(state.index+1, len(state.refs)))
+	state.dlg.Root.MarkDirty()
 }

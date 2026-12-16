@@ -82,6 +82,32 @@ func TestAltIOpensLatestImagePreview(t *testing.T) {
 	waitForUI(t, app, "image preview closes", func() bool { return sh.imagePreview == nil })
 }
 
+func TestImagePreviewArrowNavigation(t *testing.T) {
+	pathA := writeTestPNG(t)
+	pathB := writeTestPNG(t)
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "image-nav", Backend: &fakeBackend{}})
+	startRun(t, app)
+	uiEval(t, app, func() bool {
+		sh.appendEntry(&Entry{Kind: EntryImage, Done: true, Image: ImageRef{Path: pathA, Label: "a.png", Source: "test"}}, true)
+		sh.appendEntry(&Entry{Kind: EntryImage, Done: true, Image: ImageRef{Path: pathB, Label: "b.png", Source: "test"}}, true)
+		return true
+	})
+	sim.InjectKey(tcell.KeyRune, 'i', tcell.ModAlt)
+	waitForUI(t, app, "image preview opens on latest", func() bool {
+		return sh.imagePreview != nil && sh.imagePreview.index == 1
+	})
+	sim.InjectKey(tcell.KeyLeft, 0, 0)
+	waitForUI(t, app, "left arrow moves to previous image", func() bool {
+		return sh.imagePreview != nil && sh.imagePreview.index == 0
+	})
+	sim.InjectKey(tcell.KeyRight, 0, 0)
+	waitForUI(t, app, "right arrow moves back to latest", func() bool {
+		return sh.imagePreview != nil && sh.imagePreview.index == 1
+	})
+}
+
 func TestAltCCopiesLastResponse(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
