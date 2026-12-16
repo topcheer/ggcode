@@ -1,9 +1,10 @@
 package tool
 
 // Safety gates of desktop_control: actions that can lose the user's work
-// (quitting an app, closing a window, quit key combos) refuse unless the
-// caller passes confirm_risky=true, and typing into a password field never
-// echoes the text.
+// (quitting an app, closing a window, quit key combos, a line break in typed
+// text) refuse unless the caller passes confirm_risky=true, destructive shell
+// text and force-quit chords are refused outright (confirm_risky does not
+// override them), and typing into a password field never echoes the text.
 
 import (
 	"fmt"
@@ -19,14 +20,128 @@ func desktopRiskyAction(p desktopParams) (reason string, risky bool) {
 		return fmt.Sprintf("quit_app %q closes the app; unsaved changes in it are lost", strings.TrimSpace(p.Text)), true
 	case "close_window":
 		return "close_window may discard unsaved changes in that window", true
+	case "type":
+		if strings.ContainsAny(p.Text, "\n\r") {
+			return "type text contains a line break: typing presses Return, which submits forms and runs commands in a terminal", true
+		}
 	case "key_press", "key_combo", "hold_key":
 		if combo := desktopNormalizeKeyCombo(p.Text); combo != "" {
 			if _, quit := desktopQuitCombos[combo]; quit {
 				return fmt.Sprintf("key combo %q quits the frontmost app; unsaved changes are lost", combo), true
 			}
+			if _, send := desktopSendCombos[combo]; send {
+				return fmt.Sprintf("key combo %q is a send shortcut: the message or form is submitted", combo), true
+			}
 		}
 	}
 	return "", false
+}
+
+// desktopDeniedAction reports an action that is refused outright: typed shell
+// text that destroys data or escalates privileges, and the OS force-quit
+// chords. confirm_risky does not override a deny.
+func desktopDeniedAction(p desktopParams) (reason string, denied bool) {
+	switch p.Action {
+	case "type":
+		if pat := desktopDangerousShellText(p.Text); pat != "" {
+			return fmt.Sprintf("typed text matches the destructive shell pattern %q", pat), true
+		}
+	case "key_press", "key_combo", "hold_key":
+		if combo := desktopNormalizeKeyCombo(p.Text); combo != "" {
+			if _, bad := desktopDenyCombos[combo]; bad {
+				return fmt.Sprintf("key combo %q opens an OS force-quit / security screen", combo), true
+			}
+		}
+	}
+	return "", false
+}
+
+func desktopDeniedMessage(reason string) string {
+	return fmt.Sprintf("refused: %s. This action is denied outright (confirm_risky does not override it).", reason)
+}
+
+// desktopSendCombos are the always-confirm send shortcuts: they submit the
+// message or form in mail, chat and most web apps.
+var desktopSendCombos = map[string]bool{
+	"cmd+return": true, "cmd+enter": true,
+	"ctrl+return": true, "ctrl+enter": true,
+}
+
+// desktopDenyCombos are the destructive OS chords: Cmd+Option+Esc opens the
+// Force Quit dialog on macOS and Ctrl+Alt+Delete the security screen on
+// Windows/Linux.
+var desktopDenyCombos = map[string]bool{
+	"alt+cmd+esc": true, "alt+ctrl+delete": true,
+}
+
+// desktopDangerousShellText returns the pattern matched by typed text, or "".
+// The check is deliberately literal: it looks for the shell constructs that
+// destroy data or pipe a download into a shell, on a whitespace-collapsed
+// lowercase copy of the text.
+func desktopDangerousShellText(text string) string {
+	collapsed := strings.ToLower(strings.Join(strings.Fields(text), " "))
+	if collapsed == "" {
+		return ""
+	}
+	if pat := desktopDangerousDeleteTarget(collapsed); pat != "" {
+		return pat
+	}
+	for _, pat := range []string{
+		"sudo ", "doas ",
+		"mkfs", "dd if=", ":(){ :|:& };:", ":(){:|:&};:",
+		"> /dev/", "of=/dev/",
+		"diskutil erasedisk", "diskutil erasevolume", "format c:",
+		"chmod -r 777 /", "chown -r root /", "shutdown -h", "shutdown /s", "reboot",
+	} {
+		if strings.Contains(collapsed, pat) {
+			return strings.TrimSpace(pat)
+		}
+	}
+	for _, pipe := range []string{"| sh", "|sh", "| bash", "|bash", "| zsh", "|zsh", "| python", "|python", "| perl"} {
+		if strings.Contains(collapsed, pipe) {
+			return strings.TrimSpace(pipe)
+		}
+	}
+	return ""
+}
+
+// desktopDangerousDeleteTarget looks for a recursive forced delete whose
+// target is the filesystem root, /*, or the home directory. Deleting a normal
+// path (rm -rf /Users/me/build) does not match.
+func desktopDangerousDeleteTarget(collapsed string) string {
+	fields := strings.Fields(collapsed)
+	for i, f := range fields {
+		name := f
+		if k := strings.LastIndex(name, "/"); k >= 0 {
+			name = name[k+1:] // sudo/rm, /bin/rm
+		}
+		if name != "rm" {
+			continue
+		}
+		recursive, force := false, false
+		j := i + 1
+		for ; j < len(fields); j++ {
+			flag := fields[j]
+			if !strings.HasPrefix(flag, "-") || flag == "--" {
+				break
+			}
+			flags := strings.TrimPrefix(flag, "-")
+			if strings.ContainsAny(flags, "rR") {
+				recursive = true
+			}
+			if strings.Contains(flags, "f") {
+				force = true
+			}
+		}
+		if !recursive || !force || j >= len(fields) {
+			continue
+		}
+		switch fields[j] {
+		case "/", "/*", "/.", "~", "~/", "$home", "${home}":
+			return "rm -rf " + fields[j]
+		}
+	}
+	return ""
 }
 
 func desktopRiskyMessage(reason string) string {
