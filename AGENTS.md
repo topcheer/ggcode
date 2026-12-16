@@ -1,7 +1,6 @@
 # ggcode — agent instructions
 
-Cross-CLI agent instructions for this repo. `GGCODE.md` is only a pointer stub to this file;
-`.github/copilot-instructions.md` holds a longer architecture narrative — keep all three consistent.
+Cross-CLI agent instructions for this repo. `GGCODE.md` is only a pointer stub to this file; keep the two consistent.
 
 ## Project snapshot
 
