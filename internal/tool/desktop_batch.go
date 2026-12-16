@@ -38,6 +38,9 @@ func runDesktopBatch(ctx context.Context, top desktopParams) (Result, error) {
 		clampDesktopDefaults(&sp)
 		sp.Observe = "none" // one observation for the whole batch
 		sp.ConfirmRisky = top.ConfirmRisky
+		if top.DryRun {
+			sp.DryRun = true
+		}
 		label := desktopActionLabel(sp)
 		res, err := runDesktopSingle(ctx, sp)
 		if err != nil {
@@ -60,6 +63,9 @@ func runDesktopBatch(ctx context.Context, top desktopParams) (Result, error) {
 	observeParams := top
 	observeParams.Action = "batch"
 	observeParams.Ref = ""
+	if top.DryRun {
+		observeParams.Observe = "none"
+	}
 	return annotateDesktopErrcode(observeDesktopAfter(ctx, observeParams, out)), nil
 }
 

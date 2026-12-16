@@ -23,3 +23,7 @@ func nativeScreenshotCapture(params screenshotParams, opts image.ScreenshotOptio
 func nativeFrameProbeAvailable() bool { return false }
 
 func nativeFrameSignature(ctx context.Context) ([]byte, bool) { return nil, false }
+
+func nativeFrameThumb(ctx context.Context, width int) (thumb []uint8, w, h int, ok bool) {
+	return nil, 0, 0, false
+}
