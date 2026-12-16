@@ -218,6 +218,27 @@ func (g *agentRepeatGuard) note(line string, changed bool) string {
 	return ""
 }
 
+// agentInstantSimple keeps the instant grammar to single-purpose phrases: a
+// "find" that names another action ("find the file and delete it") belongs
+// to the planner. Seen live: the whole sentence was typed into the find
+// field because the prefix match was greedy.
+func agentInstantSimple(text string) bool {
+	if len(strings.Fields(text)) > 8 {
+		return false
+	}
+	for _, w := range []string{" and ", " then ", " or ", " after ", " before ", " so ", ";", ",", "并且", "然后", "之后再"} {
+		if strings.Contains(strings.ToLower(text), w) {
+			return false
+		}
+	}
+	for _, v := range []string{"delete", "remove", "open", "click", "press", "type", "send", "save", "close", "quit", "rename", "copy", "move", "删除", "打开", "点击", "发送", "保存", "关闭"} {
+		if strings.Contains(strings.ToLower(text), v) {
+			return false
+		}
+	}
+	return true
+}
+
 // instantAgentCommands recognises a task that needs no planning at all and
 // maps it to desktop commands (the instant grammar). Only whole-phrase tasks
 // match, so "scroll down and open the menu" still goes to the planner.
@@ -273,7 +294,7 @@ func instantAgentCommands(task string) ([]agentCommand, bool) {
 		d, n, _ := strings.Cut(rest, " ")
 		return scroll(d, n)
 	}
-	if text, ok := strings.CutPrefix(t, "find "); ok && strings.TrimSpace(text) != "" {
+	if text, ok := strings.CutPrefix(t, "find "); ok && strings.TrimSpace(text) != "" && agentInstantSimple(text) {
 		return []agentCommand{
 			{Kind: "key_press", Line: "press cmd+f", Params: desktopParams{Action: "key_press", Text: "cmd+f"}},
 			{Kind: "type", Line: "type " + strings.TrimSpace(text), Params: desktopParams{Action: "type", Text: strings.TrimSpace(text)}},

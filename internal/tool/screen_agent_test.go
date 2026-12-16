@@ -88,6 +88,10 @@ func TestInstantAgentCommands(t *testing.T) {
 		{"page down", []string{"press pagedown"}},
 		{"minimize", []string{"press cmd+m"}},
 		{"find invoice", []string{"press cmd+f", "type invoice"}},
+		{"find the file named report.txt and delete it", nil},
+		{"find report.txt, then save it", nil},
+		{"find the 删除 button", nil},
+		{"find the quarterly invoice summary for the board meeting that was rescheduled", nil},
 		{"scroll down and open the menu", nil},
 		{"click Save", nil},
 		{"", nil},
@@ -345,6 +349,42 @@ func TestScreenAgentMaxStepsAndBadAnswers(t *testing.T) {
 	}
 	if !strings.Contains(res.Content, "status: max_steps 2 reached") || *tool.calls != 2 {
 		t.Errorf("max_steps must bound the loop: calls=%d %q", *tool.calls, res.Content)
+	}
+}
+
+func TestScreenAgentBusyScreenExecutesAnyway(t *testing.T) {
+	// A screen that never settles (streaming terminal, video) must not leave
+	// the task undone: after agentMaxReplans re-observations the plan runs
+	// against the latest observation.
+	tool := newAgentTestTool("click 10 20", "click 10 20", "click 10 20", "click 10 20", "done")
+	probes := 0
+	tool.probe = func(ctx context.Context) ([]uint8, int, int, bool) {
+		probes++
+		thumb := make([]uint8, 96*60)
+		if probes%2 == 0 { // a big swing every other probe: the screen never settles
+			for i := range thumb {
+				thumb[i] = 255
+			}
+		}
+		return thumb, 1368, 2432, true
+	}
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"click it","dry_run":true,"max_steps":3}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "the screen kept changing while planning (3 times) - executing the plan against the latest observation") {
+		t.Fatalf("got %q", res.Content)
+	}
+	if !strings.Contains(res.Content, "1. click 10 20 (") || !strings.Contains(res.Content, "status: done") {
+		t.Errorf("the plan should run after the budget is spent: %q", res.Content)
+	}
+	// The budget resets after each executed round, so the next round (which
+	// only says done) spends it once more before finishing.
+	if n := strings.Count(res.Content, "- re-observing"); n != 2*agentMaxReplans {
+		t.Errorf("re-observations = %d, want %d", n, 2*agentMaxReplans)
+	}
+	if n := strings.Count(res.Content, "executing the plan against the latest observation"); n != 2 {
+		t.Errorf("budget-spent notes = %d, want 2", n)
 	}
 }
 
