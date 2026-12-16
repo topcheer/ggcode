@@ -214,7 +214,7 @@ emitted two 30s stream-stall warnings and a retry, then completed with
 returned to `zsh` with the TUI process gone. The stall is provider-side
 (`internal/agent/stream_health.go`) and does not block the release path.
 
-## Image rendering roadmap (Phase 1)
+## Image rendering roadmap (Phase 1 + Phase 2)
 
 Status 2026-12-16: **Phase 1 implemented** in tui2 (commit `9778b1791`):
 
@@ -229,20 +229,71 @@ Status 2026-12-16: **Phase 1 implemented** in tui2 (commit `9778b1791`):
   keep a fast no-image path.
 - History/session reload re-runs detection over loaded entries.
 
-Tests: `TestExtractImageCandidates`,
+Phase 1 tests: `TestExtractImageCandidates`,
 `TestAssistantImageDetectionCreatesThumbnailAndPreview`,
 `TestToolResultImageDetectionCreatesThumbnail`,
 `TestPendingImagePreviewStripShowsAndOpensPreview`.
 
-Real TUI smoke: `/image /tmp/e2e-dot.png` rendered the pending strip with
-half-block pixels and clickable preview header. A real-model assistant
-detection attempt hit a provider `403 Access forbidden` before output; this
-is a provider auth failure, not a rendering failure.
+### Phase 2: go-opentui native image protocol layer
 
-Phase 2 (go-opentui Kitty/Sixel/iTerm2 protocol layer) is not implemented:
-go-opentui v0.1.0 has no image node/protocol API, so it needs a new library
-release before tui2 can replace the half-block fallback with native
-terminal graphics.
+Status 2026-12-16: **Phase 2 implemented for Kitty graphics** in
+`github.com/topcheer/go-opentui` tag **`v0.2.0`** (commit `af86edf`):
+
+- New `imageproto` package: terminal detection from `TERM`,
+  `TERM_PROGRAM`, `LC_TERMINAL`, and `KITTY_WINDOW_ID`; no TTY or no match
+  falls back to `HalfBlock`. `Sixel` and `ITerm2` are reserved detection
+  values only (no encoder/renderer implemented).
+- Kitty encoder: pure APC sequence builder with 4096-byte base64 chunks,
+  `m=1` on non-final chunks and `m=0` on the final chunk, plus cursor-move
+  and delete-all helpers.
+- New `widgets.Image` node (`Data`, `Fit`, `Alt`) that records `(bounds,
+  payload)` on `core.DrawContext`. `App.render()` flushes after
+  `screen.Show()` using `LockRegion(..., true)` -> `Tty().Write(move+APC)`
+  -> `LockRegion(..., false)`. Cleanup emits Kitty delete-all on resize /
+  bounds or payload change / node removal / App exit.
+- `tmux` limitation: detection intentionally treats `TMUX` and
+  `screen*`/`tmux*` TERM as `HalfBlock`; Kitty graphics passthrough inside
+  tmux is not enabled by default.
+- ggcode dependency bump: commit `a8c7d9a8a` (`go-opentui v0.2.0`).
+- tui2 integration: commit `bf52dd4aa`. When native protocol is selected,
+  transcript thumbnails, pending composer preview, and fullscreen preview
+  use `widgets.Image`; non-PNG payloads are encoded to PNG in an async
+  cache. Simulation screens / unsupported terminals / tmux keep the
+  Phase 1 half-block renderer, which remains the default safe fallback.
+
+Phase 2 tests:
+- go-opentui: `TestDetectProtocols`,
+  `TestKittyEncoderSingleChunk`, `TestKittyEncoderChunksLargePayload`,
+  `TestMoveAndDeleteSequences`,
+  `TestAppFlushKittyImageAndCleanup`,
+  `TestAppFlushSkipsNativeWhenNoTTYProtocol`; `go test -race ./...` green.
+- ggcode tui2: `TestNativeKittyOpenImagePreviewFlushesWidgetsImage`
+  (stub TTY asserts Kitty APC write + LockRegion true/false),
+  `TestNativeKittyTranscriptAndPendingPreviewFlush` (transcript and
+  pending strip both flush native), and
+  `TestSimulationScreenHalfBlockFallbackUnchanged` (simulation screen
+  still renders `▀` half-block under Kitty-like env).
+
+Real-device evidence (2026-12-16):
+- tmux fallback smoke (`/tmp/e2e-dot.png`, tmux does not pass through Kitty
+  graphics): `/image` showed `IMAGE · e2e-dot.png · 1 pending · click to
+  preview` with a half-block `▀` thumbnail; SGR mouse click opened the
+  fullscreen preview (`esc close · click outside to close`), `Esc` closed
+  it, and `/quit` returned to `zsh`.
+- Real-model E2E (GLM-5.3, supervised config, session
+  `20261216-132328-41829cc4e539eb2b`, 2026-12-16 13:23 CST): `/allow
+  bash`; prompt requested `echo /tmp/e2e-dot.png`. Result: `TOOL · Echo
+  the e2e dot file path · done`, tool-result auto-detection produced
+  `IMAGE · e2e-dot.png · tool · click to preview` with half-block
+  thumbnail, assistant replied `DONE.`, and `/quit` returned to `zsh`.
+- Native pixel rendering cannot be screenshotted through this tmux
+  harness because tmux intentionally blocks Kitty passthrough; the
+  Kitty APC write/unlock sequence is proven by the stub-TTY unit tests
+  above, while the tmux run proves the fallback path end to end.
+
+Still not implemented: **Sixel encoder/renderer** and **iTerm2 inline
+image encoder/renderer** (detection enum values only); Kitty native path
+is enabled only when detection selects it and the screen exposes a TTY.
 
 ## Open acceptance items
 
@@ -301,3 +352,6 @@ terminal graphics.
 | 2026-12-15 | `/image` real-TUI smoke | Attached a 1x1 PNG; composer placeholder/status updated, `/image list` showed it, `/image clear` reset placeholder/status, `/quit` returned to zsh. |
 | 2026-12-15 | `/image` real-model submit (`20261215-234953-44097cf1631e5b4c`) | User message persisted a `image/png` content block; only one user message, so no text-only fallback retry was recorded. Assistant replied `DONE`; one 30s provider stall warning; no error entry; `/quit` returned to zsh. |
 | 2026-12-16 | Image Phase 1 real-TUI smoke | `/image /tmp/e2e-dot.png` rendered pending thumbnail strip with half-block pixels; real-model assistant detection attempt stopped at provider 403 before output. |
+| 2026-12-16 | go-opentui v0.2.0 native Kitty layer | `imageproto` detection + 4096-byte chunked APC encoder; `widgets.Image` + `App` flush after `screen.Show()` with LockRegion; `go test -race ./...` green. |
+| 2026-12-16 | Image Phase 2 tui2 integration | `widgets.Image` used for transcript/pending/fullscreen under Kitty; stub-TTY tests assert APC write + lock/unlock; simulation screen still renders half-block `▀`; tmux fallback smoke passed click/`Esc`/`/quit`. |
+| 2026-12-16 | Tool-result image real-model E2E (`20261216-132328-41829cc4e539eb2b`) | `/allow bash` + `echo /tmp/e2e-dot.png` produced `IMAGE · e2e-dot.png · tool · click to preview` with half-block thumbnail; assistant `DONE.`; `/quit` returned to zsh. |
