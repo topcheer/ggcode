@@ -40,6 +40,7 @@ import (
 	"github.com/topcheer/ggcode/internal/update"
 	"github.com/topcheer/ggcode/internal/version"
 	"github.com/topcheer/ggcode/internal/webui"
+	"github.com/topcheer/go-opentui/imageproto"
 )
 
 // tui2RuntimeDeps carries runtime services from root into the opentui shell.
@@ -152,6 +153,7 @@ func runOpenTUI(
 		Theme:              &theme,
 		ThemeName:          themeName,
 		Language:           cfg.Language,
+		ImageProtocol:      imageproto.Detect(os.Getenv, true),
 		OnboardingRequired: strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
 		Title:              "ggcode \u00b7 opentui",
 		SessionName:        ses.Title,

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"image"
+	"image/png"
 	"io"
 	"math"
 	"os"
@@ -23,7 +24,6 @@ import (
 	_ "golang.org/x/image/webp"
 	_ "image/gif"
 	_ "image/jpeg"
-	_ "image/png"
 )
 
 const (
@@ -440,7 +440,121 @@ func (s *Shell) drawHalfBlockImage(ctx *core.DrawContext, bounds core.Rect, ref 
 	}
 }
 
+func (s *Shell) nativeImageData(ref ImageRef) ([]byte, bool) {
+	key := ref.cacheKey()
+	if key == "" {
+		return nil, true
+	}
+	s.imageMu.Lock()
+	if b, ok := s.imageEncoded[key]; ok {
+		s.imageMu.Unlock()
+		return b, false
+	}
+	if s.imageEncodedFailed[key] {
+		s.imageMu.Unlock()
+		return nil, true
+	}
+	if s.imageEncodedLoad == nil {
+		s.imageEncodedLoad = map[string]bool{}
+	}
+	if s.imageEncodedLoad[key] {
+		s.imageMu.Unlock()
+		return nil, false
+	}
+	s.imageEncodedLoad[key] = true
+	s.imageMu.Unlock()
+	go func() {
+		data, err := encodeNativeImage(ref)
+		s.ui(func() {
+			s.imageMu.Lock()
+			if s.imageEncoded == nil {
+				s.imageEncoded = map[string][]byte{}
+			}
+			if s.imageEncodedFailed == nil {
+				s.imageEncodedFailed = map[string]bool{}
+			}
+			if err != nil {
+				s.imageEncodedFailed[key] = true
+			} else {
+				s.imageEncoded[key] = data
+			}
+			delete(s.imageEncodedLoad, key)
+			s.imageMu.Unlock()
+			if s.app != nil {
+				s.app.RequestRender()
+			}
+		})
+	}()
+	return nil, false
+}
+
+func encodeNativeImage(ref ImageRef) ([]byte, error) {
+	data := ref.Data
+	if len(data) == 0 {
+		if ref.Path == "" {
+			return nil, fmt.Errorf("image has no path or data")
+		}
+		f, err := os.Open(ref.Path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		data, err = io.ReadAll(io.LimitReader(f, ggimage.MaxSize+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > ggimage.MaxSize {
+			return nil, fmt.Errorf("image exceeds %d bytes", ggimage.MaxSize)
+		}
+	}
+	if ggimage.DetectMIME(data) == ggimage.MIMEPNG {
+		return data, nil
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
+	if s.imageProtocol.Native() {
+		img := widgets.NewImage(id+".native", widgets.ImageOptions{
+			Fit:   core.ImageFitContain,
+			Alt:   ref.Label,
+			Style: core.Style{Fg: s.theme.Muted, Bg: s.theme.Bg},
+		})
+		node := img.Node
+		node.Style.Width = core.Percent(100)
+		if rows > 0 {
+			node.Style.Height = core.Px(rows)
+		} else {
+			node.Style.FlexGrow = 1
+			node.Style.MinHeight = core.Px(1)
+		}
+		node.AcceptsMouse = false
+		origDraw := node.DrawFunc
+		node.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+			data, failed := s.nativeImageData(ref)
+			if len(data) > 0 {
+				img.Data = data
+				if origDraw != nil {
+					origDraw(n, ctx)
+				}
+				return
+			}
+			msg := "loading image\u2026"
+			if failed {
+				msg = "image unavailable"
+			}
+			ctx.Text(n.Bounds.X, n.Bounds.Y, textutil.Truncate(msg, max(0, n.Bounds.W), "\u2026"), core.Style{Fg: s.theme.Muted, Bg: s.theme.Bg}, "")
+		}
+		return node
+	}
 	node := core.NewNode(id)
 	node.Style.Width = core.Percent(100)
 	if rows > 0 {

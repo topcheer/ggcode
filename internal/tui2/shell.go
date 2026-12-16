@@ -17,6 +17,7 @@ import (
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/imageproto"
 	"github.com/topcheer/go-opentui/opentui"
 	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
@@ -99,6 +100,7 @@ type Options struct {
 	OnKnightAction      func(action string) (string, error)
 	OnboardingRequired  bool
 	Language            string
+	ImageProtocol       imageproto.Protocol
 	OnThemeSelect       func(name string) error
 	ThemeName           string
 	OnModelSwitch       func(vendor, endpoint, model string) error
@@ -156,26 +158,28 @@ type Shell struct {
 	backend   Backend
 	nav       *opentui.Navigator
 
-	brand           *widgets.Text
-	headerTitle     *widgets.Text
-	headerHint      *widgets.Text
-	sidebarWrap     *core.Node
-	sidebarNew      *core.Node
-	sidebarList     *widgets.VirtualList
-	sidebarHint     *widgets.Text
-	welcomeWrap     *core.Node
-	welcome         *widgets.Markdown
-	list            *widgets.VirtualList
-	composerWrap    *core.Node
-	composer        *widgets.Textarea
-	composerPreview *core.Node
-	slashBar        *widgets.Text
-	slashList       []slashCommandSpec
-	slashIdx        int
-	statusIcon      *widgets.Spinner
-	statusText      *widgets.Text
-	modeText        *widgets.Text
-	meter           *widgets.Meter
+	brand                *widgets.Text
+	headerTitle          *widgets.Text
+	headerHint           *widgets.Text
+	sidebarWrap          *core.Node
+	sidebarNew           *core.Node
+	sidebarList          *widgets.VirtualList
+	sidebarHint          *widgets.Text
+	welcomeWrap          *core.Node
+	welcome              *widgets.Markdown
+	list                 *widgets.VirtualList
+	composerWrap         *core.Node
+	composer             *widgets.Textarea
+	composerPreview      *core.Node
+	composerPreviewText  *widgets.Text
+	composerPreviewImage *core.Node
+	slashBar             *widgets.Text
+	slashList            []slashCommandSpec
+	slashIdx             int
+	statusIcon           *widgets.Spinner
+	statusText           *widgets.Text
+	modeText             *widgets.Text
+	meter                *widgets.Meter
 
 	entries           []*Entry
 	nextEntryID       int
@@ -200,11 +204,15 @@ type Shell struct {
 	pendingImages   []attachedImage
 	turnStartEntry  int
 
-	imageMu      sync.Mutex
-	imageCache   map[string]*imageCacheEntry
-	imageLoading map[string]bool
-	seenImages   map[string]bool
-	imagePreview *imagePreviewState
+	imageMu            sync.Mutex
+	imageCache         map[string]*imageCacheEntry
+	imageLoading       map[string]bool
+	imageEncoded       map[string][]byte
+	imageEncodedLoad   map[string]bool
+	imageEncodedFailed map[string]bool
+	seenImages         map[string]bool
+	imagePreview       *imagePreviewState
+	imageProtocol      imageproto.Protocol
 
 	streamMu         sync.Mutex
 	pendingText      string
@@ -353,14 +361,15 @@ func New(opts Options) *Shell {
 		themeName = "dark"
 	}
 	s := &Shell{
-		app:          opts.App,
-		opts:         opts,
-		theme:        th,
-		themeName:    themeName,
-		backend:      opts.Backend,
-		nav:          opentui.NewNavigator(opts.App),
-		sidebarShown: true,
-		modelOptions: append([]ModelOption(nil), opts.ModelOptions...),
+		app:           opts.App,
+		opts:          opts,
+		theme:         th,
+		themeName:     themeName,
+		backend:       opts.Backend,
+		nav:           opentui.NewNavigator(opts.App),
+		imageProtocol: opts.ImageProtocol,
+		sidebarShown:  true,
+		modelOptions:  append([]ModelOption(nil), opts.ModelOptions...),
 	}
 	s.initSessions()
 	if s.backend == nil && opts.OnSubmit == nil {
@@ -674,16 +683,16 @@ func (s *Shell) buildComposer(root *core.Node) {
 	s.composerPreview.Style.Height = core.Px(0)
 	s.composerPreview.Visible = false
 	s.composerPreview.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
-		if len(s.pendingImages) == 0 {
-			return
-		}
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
-		img := s.pendingImages[len(s.pendingImages)-1]
-		header := fmt.Sprintf("IMAGE \u00b7 %s \u00b7 %d pending \u00b7 click to preview", img.filename, len(s.pendingImages))
-		ctx.Text(n.Bounds.X+1, n.Bounds.Y, textutil.Truncate(header, max(0, n.Bounds.W-2), "\u2026"), core.Style{Fg: th.Cyan, Bg: th.Panel, Bold: true}, "")
-		body := core.Rect{X: n.Bounds.X + 1, Y: n.Bounds.Y + 1, W: min(n.Bounds.W-2, 48), H: imageThumbRows}
-		s.drawHalfBlockImage(ctx, body, ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME})
 	}
+	s.composerPreviewText = widgets.NewText("tui2.composer.preview.header", widgets.TextOptions{
+		Style:    core.Style{Fg: th.Cyan, Bg: th.Panel, Bold: true},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.composerPreviewText.Node.Style.Height = core.Px(1)
+	s.composerPreviewText.Node.Style.FlexShrink = 0
+	s.composerPreview.AddChild(s.composerPreviewText.Node)
 	s.composerPreview.EventFunc = func(n *core.Node, ev *core.Event) bool {
 		if ev.Type != core.EventMouse || ev.Mouse.Action != core.MouseClick || len(s.pendingImages) == 0 {
 			return false

@@ -121,11 +121,25 @@ func (s *Shell) refreshPendingPreview() {
 		return
 	}
 	if len(s.pendingImages) == 0 {
+		if s.composerPreviewImage != nil {
+			s.composerPreview.RemoveChild(s.composerPreviewImage)
+			s.composerPreviewImage = nil
+		}
+		s.composerPreviewText.SetText("")
 		s.composerPreview.Visible = false
 		s.composerPreview.Style.Height = core.Px(0)
 		s.composerPreview.MarkDirty()
 		return
 	}
+	img := s.pendingImages[len(s.pendingImages)-1]
+	header := fmt.Sprintf("IMAGE \u00b7 %s \u00b7 %d pending \u00b7 click to preview", img.filename, len(s.pendingImages))
+	s.composerPreviewText.SetText(header)
+	if s.composerPreviewImage != nil {
+		s.composerPreview.RemoveChild(s.composerPreviewImage)
+	}
+	s.composerPreviewImage = s.imageEntryNode("tui2.composer.preview.image", ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME}, imageThumbRows)
+	s.composerPreviewImage.Style.Width = core.Percent(100)
+	s.composerPreview.AddChild(s.composerPreviewImage)
 	s.composerPreview.Visible = true
 	s.composerPreview.Style.Height = core.Px(imageThumbRows + 1)
 	s.composerPreview.MarkDirty()
