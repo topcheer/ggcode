@@ -22,7 +22,7 @@ func (DesktopControlTool) Description() string {
 Use when you need to interact with native desktop applications outside the browser (e.g. Finder, System Settings, Xcode, terminal windows).
 
 Actions:
-  Mouse:   click, double_click, triple_click, right_click, middle_click, move, drag, scroll, modifier_click, mouse_position, mouse_down, mouse_up
+  Mouse:   click, double_click, triple_click, right_click, middle_click, move, drag, scroll, modifier_click, mouse_position, mouse_down, mouse_up, release_all
   Keyboard: type, key_press, key_combo, hold_key
   Window:  list_windows, focus_window, close_window, minimize_window, maximize_window, set_window_bounds
   App:     launch_app, quit_app, list_apps, active_app, open (open URL/file with default or specified app)
@@ -47,6 +47,9 @@ triple_click triple-clicks to select a paragraph/line.
 mouse_position returns the current cursor location in logical pixels.
 mouse_down/mouse_up split a click into separate press and release calls — for
   long-press interactions and cross-call timing (e.g. press, drag via move, release).
+release_all lets go of every button mouse_down left held (an interrupted
+  press-and-hold cannot leave the desktop stuck); it posts the release where the
+  cursor was last moved to and reports what it released.
 hold_key presses a key/combo, holds it for duration_ms, then releases — e.g.
   hold_key "w" 1500ms in a game, or holding arrows for continuous scroll.
 set_window_bounds positions and sizes a window: x,y = top-left; to_x,to_y = width,height. Target selection: macOS always the frontmost window; Linux/Windows target by 'text' (window title substring; Linux falls back to the active window when omitted, Windows requires a title match). The 'app' param is not yet honored for this action.
@@ -95,7 +98,7 @@ func (DesktopControlTool) Parameters() json.RawMessage {
   "properties": {
     "action": {
       "type": "string",
-      "enum": ["click", "double_click", "triple_click", "right_click", "middle_click", "move", "drag", "scroll", "modifier_click", "mouse_position", "mouse_down", "mouse_up",
+      "enum": ["click", "double_click", "triple_click", "right_click", "middle_click", "move", "drag", "scroll", "modifier_click", "mouse_position", "mouse_down", "mouse_up", "release_all",
                "type", "key_press", "key_combo", "hold_key",
                "list_windows", "focus_window", "close_window", "minimize_window", "maximize_window", "set_window_bounds",
                "launch_app", "quit_app", "list_apps", "active_app", "open",
@@ -448,16 +451,28 @@ func runDesktopSingle(ctx context.Context, p desktopParams) (Result, error) {
 // executeDesktopAction routes the common actions (wait_for, menu_items)
 // before the platform dispatch.
 func executeDesktopAction(ctx context.Context, p desktopParams) (Result, error) {
+	if p.Action == "release_all" {
+		return desktopReleaseAll(ctx)
+	}
+	var res Result
+	var err error
 	switch p.Action {
 	case "observe":
 		// Look without acting: the observation itself is the result.
 		return Result{Content: "OK"}, nil
 	case "wait_for":
-		return waitForDesktop(ctx, p)
+		res, err = waitForDesktop(ctx, p)
 	case "menu_items":
-		return menuItems(ctx, p)
+		res, err = menuItems(ctx, p)
+	default:
+		res, err = executeDesktopControl(ctx, p)
 	}
-	return executeDesktopControl(ctx, p)
+	if err == nil && !res.IsError {
+		// Remember what the action left held / where the cursor is, so
+		// release_all can let go of a button mouse_down never released.
+		desktopHeldNote(p)
+	}
+	return res, err
 }
 
 func clampDesktopDefaults(params *desktopParams) {
