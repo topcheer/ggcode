@@ -291,9 +291,78 @@ Real-device evidence (2026-12-16):
   Kitty APC write/unlock sequence is proven by the stub-TTY unit tests
   above, while the tmux run proves the fallback path end to end.
 
-Still not implemented: **Sixel encoder/renderer** and **iTerm2 inline
+Still not implemented in Phase 2: **Sixel encoder/renderer** and **iTerm2 inline
 image encoder/renderer** (detection enum values only); Kitty native path
 is enabled only when detection selects it and the screen exposes a TTY.
+These were completed in Phase 3 below.
+
+### Phase 3: smart detection, iTerm2/Sixel, tmux passthrough (2026-12-16)
+
+Status: implemented in `github.com/topcheer/go-opentui` tags **`v0.3.0`**
+(commit `715f08c`) and **`v0.3.1`** (commit `459d55f`); ggcode commits
+`3e0e552ec` (dependency bump) and `dd55a9a51` (tui2 plan integration).
+
+- Smarter detection:
+  - Explicit override `GGCODE_IMAGE_PROTOCOL=kitty|sixel|iterm2|halfblock|auto`
+    (also accepts `iterm` / `half-block`).
+  - Richer terminal markers: `KITTY_WINDOW_ID`, `GHOSTTY_RESOURCES_DIR`,
+    `WEZTERM_PANE`/`WEZTERM_EXECUTABLE`, `ITERM_SESSION_ID`, plus
+    `TERM`/`TERM_PROGRAM`/`LC_TERMINAL` (Kitty/Ghostty/WezTerm, iTerm2,
+    foot/mlterm/contour/Sixel). `Protocol.Native()` now covers Kitty,
+    iTerm2 and Sixel.
+  - tmux-aware planning: `DetectRuntime` probes tmux
+    `display-message -p '#{client_termname}'` and global/pane
+    `allow-passthrough`; only when passthrough is `on`/`all` and the outer
+    terminal matches does it select a native protocol with `WrapTmux` DCS
+    wrapping. Otherwise it falls back to `HalfBlock` safely.
+  - `opentui.App` caches the auto-detected plan and accepts `SetImagePlan`
+    from ggcode; no tmux subprocess probing on every render.
+- New encoders: iTerm2 inline image (`OSC 1337 File=inline=1...`) and a
+  pure-Go Sixel encoder (fixed 6x6x6 216-color cube, nearest-neighbour
+  scaling). App flushes iTerm2/Sixel via the same
+  `LockRegion -> Tty.Write -> LockRegion` path, wrapping all sequences for
+  tmux when enabled.
+
+Phase 3 tests: `TestDetectPlanOverridesAndTmux`, `TestWrapTmux`,
+`TestEncodeITerm2`, `TestEncodeSixel`, `TestAppFlushITerm2WithPlan`,
+`TestAppFlushSixelWithPlan`, `TestAppFlushTmuxPassthroughAndCleanup`, and
+`TestNativeImagePlanITerm2AndTmuxPassthrough`; `go test -race ./...` green.
+
+Real-terminal evidence (2026-12-16, host macOS, patterned 64x64 PNG
+`/tmp/e2e-quad.png`):
+- **kitty 0.51.0 GUI window**: no protocol override; screenshot
+  `/tmp/v031-kitty.png` shows smooth quadrants and diagonal (native Kitty
+  pixels, not half-block `▀` cells).
+- **kitty + tmux 3.8, `allow-passthrough on`**: no override;
+  `DetectRuntime` read `client_termname=xterm-kitty` and passthrough on,
+  selected Kitty + DCS wrapping; screenshot `/tmp/v031-tmux.png` shows the
+  same smooth native image inside tmux.
+- **kitty + tmux 3.8, `allow-passthrough off`**: auto-selected HalfBlock;
+  colored half-block fallback verified in `/tmp/v031-tmux-off-color.png`
+  (run with `NO_COLOR` unset; `NO_COLOR=1` makes tcell render monochrome,
+  as designed).
+- **iTerm2**: default detection selected iTerm2 OSC 1337 and rendered the
+  preview (`/tmp/iterm-gg4.png`); forcing `GGCODE_IMAGE_PROTOCOL=sixel`
+  rendered the Sixel encoder output in iTerm2 (`/tmp/iterm-sixel.png`).
+  Sixel output is intentionally basic: nearest-neighbour + 216-color cube,
+  stretched to the target cell rectangle.
+- **Tart VM probe**: cloned `deskora-tests` to `ggcode-img-verify`, booted
+  headlessly and verified the guest agent with `tart exec`; the clean
+  macOS 26.6.2 guest has only Safari/Utilities + brew (no Go/tmux/terminal
+  apps), so it is available for clean-install tests but real pixel
+  verification used the host's kitty/Ghostty/iTerm GUI + `screencapture`.
+
+Verification-environment finding: tmux alone cannot carry Kitty graphics
+unless `allow-passthrough on`; true pixel verification needs a
+GUI-capable terminal emulator plus a screenshot path. The host provides
+kitty/Ghostty/iTerm, and the new tmux probe/wrapper removes the previous
+"tmux always half-block" limitation when the user enables passthrough.
+
+Remaining limitations: Sixel quality is basic (216-color nearest-neighbour,
+no aspect-ratio letterboxing); iTerm2/Sixel through tmux passthrough is
+unit-tested but not GUI-verified; Ghostty detection is unit-tested rather
+than screenshot-verified; `NO_COLOR` intentionally disables tcell colour
+(so half-block fallback is monochrome under `NO_COLOR`).
 
 ## Open acceptance items
 
@@ -356,3 +425,8 @@ is enabled only when detection selects it and the screen exposes a TTY.
 | 2026-12-16 | Image Phase 2 tui2 integration | `widgets.Image` used for transcript/pending/fullscreen under Kitty; stub-TTY tests assert APC write + lock/unlock; simulation screen still renders half-block `▀`; tmux fallback smoke passed click/`Esc`/`/quit`. |
 | 2026-12-16 | Tool-result image real-model E2E (`20261216-132328-41829cc4e539eb2b`) | `/allow bash` + `echo /tmp/e2e-dot.png` produced `IMAGE · e2e-dot.png · tool · click to preview` with half-block thumbnail; assistant `DONE.`; `/quit` returned to zsh. |
 | 2026-12-16 | Merged-binary tmux fallback smoke (`b30f791c9`, 13:29 build) | On merged `/tmp/ggcode-tui2`: `/image /tmp/e2e-dot.png` -> `IMAGE · e2e-dot.png · 1 pending · click to preview` + 8 `▀` thumbnail lines; SGR click opened fullscreen (`esc close` = 1); `Esc` closed it (`esc close` = 0, header retained); `/quit` -> `zsh`; tmux cleaned (only gotui4/m11val). tmux does not carry Kitty passthrough, so native pixel rendering remains covered by stub-TTY unit tests. |
+| 2026-12-16 | go-opentui v0.3.1 smart image protocols | `DetectPlan`/`DetectRuntime`, `GGCODE_IMAGE_PROTOCOL` override, tmux `client_termname` + `allow-passthrough` probe and `WrapTmux`; iTerm2 OSC 1337 + pure-Go Sixel encoders; `App.SetImagePlan`; `go test -race ./...` green. |
+| 2026-12-16 | Real kitty 0.51 GUI native image | `/tmp/e2e-quad.png` via `/image`; auto-detected Kitty; screenshot `/tmp/v031-kitty.png` shows smooth 64x64 pixels (not `▀` half-block). |
+| 2026-12-16 | Real kitty + tmux 3.8 passthrough | `allow-passthrough on` with no env override: auto-selected Kitty + DCS wrap; screenshot `/tmp/v031-tmux.png` shows native pixels inside tmux. With `allow-passthrough off`, auto-fallback half-block verified (`/tmp/v031-tmux-off-color.png`, NO_COLOR unset). |
+| 2026-12-16 | Real iTerm2 native + Sixel | Default iTerm2 detection rendered OSC 1337 inline image (`/tmp/iterm-gg4.png`); `GGCODE_IMAGE_PROTOCOL=sixel` rendered Sixel in iTerm2 (`/tmp/iterm-sixel.png`). |
+| 2026-12-16 | Host real-terminal verification environment | Local macOS provides kitty/Ghostty/iTerm GUI + `screencapture`; tmux alone only works for Kitty with `allow-passthrough on`. Tart VM `deskora-tests` cloned/booted headlessly; guest agent works, clean macOS 26.6.2 has only Safari/Utilities + brew (no Go/tmux/terminal apps). |
