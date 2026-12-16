@@ -47,7 +47,7 @@ func (s *Shell) OpenSettingsForm() {
 		}
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
-		ID: "settings.form", Title: "Edit settings", Width: 82,
+		ID: "settings.form", Title: s.trUI("Edit settings"), Width: 82,
 		Style: core.Style{Bg: th.Surface, Fg: th.Text}, BorderStyle: core.Style{Fg: th.Accent}, OnClose: cleanup,
 	})
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) { ctx.Fill(n.Bounds, core.Style{Bg: th.Bg}) }

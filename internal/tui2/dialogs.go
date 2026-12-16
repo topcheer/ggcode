@@ -37,7 +37,7 @@ func (s *Shell) OpenPalette() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "palette",
-		Title:       "Commands",
+		Title:       s.trUI("Commands"),
 		Width:       68,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Accent},
@@ -50,7 +50,7 @@ func (s *Shell) OpenPalette() {
 		Style:       core.Style{Bg: th.Panel, Fg: th.Text},
 		FocusStyle:  core.Style{Bg: th.Panel, Fg: th.Text},
 		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
-		Placeholder: "Filter commands\u2026",
+		Placeholder: s.trUI("Filter commands\u2026"),
 		OnChange:    s.filterPalette,
 		OnSubmit:    func(string) { s.runSelectedPalette() },
 		OnCancel:    func() { dlg.Close() },
@@ -83,7 +83,7 @@ func (s *Shell) OpenPalette() {
 	dlg.Body.AddChild(filter.Node)
 	dlg.Body.AddChild(sel.Node)
 	hint := widgets.NewText("palette.hint", widgets.TextOptions{
-		Text:  "\u2191\u2193 move \u00b7 enter run \u00b7 esc close",
+		Text:  s.trUI("\u2191\u2193 move \u00b7 enter run \u00b7 esc close"),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})

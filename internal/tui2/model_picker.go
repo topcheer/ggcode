@@ -124,7 +124,7 @@ func (s *Shell) OpenModelPicker() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "model-picker",
-		Title:       "Switch model",
+		Title:       s.trUI("Switch model"),
 		Width:       68,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Accent},
@@ -137,7 +137,7 @@ func (s *Shell) OpenModelPicker() {
 		Style:       core.Style{Bg: th.Panel, Fg: th.Text},
 		FocusStyle:  core.Style{Bg: th.Panel, Fg: th.Text},
 		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
-		Placeholder: "Filter models, vendors or endpoints\u2026",
+		Placeholder: s.trUI("Filter models, vendors or endpoints\u2026"),
 		OnChange:    s.filterModels,
 		OnSubmit:    func(string) { s.selectModelFromPicker() },
 		OnCancel:    func() { dlg.Close() },

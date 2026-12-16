@@ -172,7 +172,7 @@ func (s *Shell) OpenHelp() {
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		FocusStyle:  core.Style{Bg: th.Surface, Fg: th.Text},
 		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
-		Placeholder: "Filter help…",
+		Placeholder: s.trUI("Filter help…"),
 		OnChange: func(q string) {
 			if md != nil {
 				md.SetText(filterHelpText(q))
@@ -201,7 +201,7 @@ func (s *Shell) OpenHelp() {
 	filter.Node.Style.Margin = core.Insets{Bottom: 1}
 	dlg = widgets.NewDialog(widgets.DialogOptions{
 		ID:          "help",
-		Title:       "Help & shortcuts",
+		Title:       s.trUI("Help & shortcuts"),
 		Width:       74,
 		ScrollBody:  true,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
@@ -233,7 +233,7 @@ func (s *Shell) OpenHelp() {
 		return false
 	}
 	hint := widgets.NewText("help.hint", widgets.TextOptions{
-		Text:  "type to filter \u00b7 pgup/pgdn scroll \u00b7 esc clear/close",
+		Text:  s.trUI("type to filter \u00b7 pgup/pgdn scroll \u00b7 esc clear/close"),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})

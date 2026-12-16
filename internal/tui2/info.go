@@ -123,7 +123,7 @@ func (s *Shell) OpenSessionInfo() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "session-info",
-		Title:       "Session info",
+		Title:       s.trUI("Session info"),
 		Width:       70,
 		ScrollBody:  true,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},

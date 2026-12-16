@@ -660,10 +660,10 @@ func (s *Shell) imagePreviewRefs() []ImageRef {
 	return refs
 }
 
-func imagePreviewTitle(ref ImageRef, index, total int) string {
-	title := "Image \u00b7 " + ref.Label
-	if strings.TrimSpace(ref.Label) == "" {
-		title = "Image"
+func (s *Shell) imagePreviewTitle(ref ImageRef, index, total int) string {
+	title := s.trUI("Image")
+	if strings.TrimSpace(ref.Label) != "" {
+		title += " \u00b7 " + ref.Label
 	}
 	if w, h, ok := imageRefDimensions(ref); ok {
 		title += fmt.Sprintf(" \u00b7 %d\u00d7%d", w, h)
@@ -674,11 +674,11 @@ func imagePreviewTitle(ref ImageRef, index, total int) string {
 	return title
 }
 
-func imagePreviewHint(index, total int) string {
+func (s *Shell) imagePreviewHint(index, total int) string {
 	if total > 1 {
-		return fmt.Sprintf("\u2190/\u2192 %d of %d \u00b7 esc close \u00b7 click outside to close", index, total)
+		return fmt.Sprintf("\u2190/\u2192 %d/%d \u00b7 %s", index, total, s.trUI("esc close \u00b7 click outside to close"))
 	}
-	return "esc close \u00b7 click outside to close"
+	return s.trUI("esc close \u00b7 click outside to close")
 }
 
 // OpenImagePreview opens a fullscreen preview for ref. Esc or a click
@@ -705,7 +705,7 @@ func (s *Shell) OpenImagePreview(ref ImageRef) {
 	cleanup := func() { s.imagePreview = nil }
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "image.preview",
-		Title:       imagePreviewTitle(refs[index], index+1, len(refs)),
+		Title:       s.imagePreviewTitle(refs[index], index+1, len(refs)),
 		Width:       80,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Accent},
@@ -722,7 +722,7 @@ func (s *Shell) OpenImagePreview(ref ImageRef) {
 	canvas := s.imageEntryNode("image.preview.canvas", refs[index], 0)
 	dlg.Body.AddChild(canvas)
 	hint := widgets.NewText("image.preview.hint", widgets.TextOptions{
-		Text:  imagePreviewHint(index+1, len(refs)),
+		Text:  s.imagePreviewHint(index+1, len(refs)),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
@@ -770,7 +770,7 @@ func (s *Shell) stepImagePreview(delta int) {
 	state.body.RemoveChild(state.canvas)
 	state.canvas = s.imageEntryNode("image.preview.canvas", state.ref, 0)
 	state.body.AddChild(state.canvas)
-	state.dlg.SetTitle(imagePreviewTitle(state.ref, state.index+1, len(state.refs)))
-	state.hint.SetText(imagePreviewHint(state.index+1, len(state.refs)))
+	state.dlg.SetTitle(s.imagePreviewTitle(state.ref, state.index+1, len(state.refs)))
+	state.hint.SetText(s.imagePreviewHint(state.index+1, len(state.refs)))
 	state.dlg.Root.MarkDirty()
 }

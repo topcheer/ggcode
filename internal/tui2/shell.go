@@ -181,6 +181,7 @@ type Shell struct {
 	slashIdx             int
 	statusIcon           *widgets.Spinner
 	statusText           *widgets.Text
+	statusRaw            string
 	modeText             *widgets.Text
 	meter                *widgets.Meter
 
@@ -1057,7 +1058,8 @@ func (s *Shell) SetStatus(text string) {
 	if s.running && len(s.queued) > 0 && !strings.Contains(strings.ToLower(text), "queued") {
 		text = fmt.Sprintf("%s \u00b7 %d queued", text, len(s.queued))
 	}
-	s.statusText.SetText(text)
+	s.statusRaw = text
+	s.statusText.SetText(s.trUI(text))
 }
 
 // Running reports whether a turn is in flight.
@@ -1669,7 +1671,7 @@ func (s *Shell) updateInfo() {
 		if mode == "" {
 			mode = "DEFAULT"
 		}
-		s.modeText.SetText(mode)
+		s.modeText.SetText(s.trUI(mode))
 	}
 	s.updateMeter(info)
 }
@@ -2137,7 +2139,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 		} else {
 			s.appendEntry(&Entry{Kind: EntryError, Text: err.Error(), Done: true}, false)
 			if hint := providerErrorGuidance(err); hint != "" {
-				s.appendEntry(&Entry{Kind: EntryError, Text: hint, Done: true}, false)
+				s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI(hint), Done: true}, false)
 			}
 			s.SetStatus("Error")
 		}
@@ -2184,8 +2186,8 @@ func (s *Shell) finishTurn(turn int, err error) {
 var _ = context.Background
 
 // SetLanguage swaps the core chrome strings live. Full legacy i18n catalog
-// parity is tracked separately; this covers composer, welcome, sidebar hint
-// and status labels.
+// parity is tracked separately; this covers composer, welcome, sidebar hint,
+// panel titles/actions and status labels.
 func (s *Shell) SetLanguage(lang string) {
 	lang = strings.ToLower(strings.TrimSpace(lang))
 	if lang != "zh" {
@@ -2203,15 +2205,23 @@ func (s *Shell) SetLanguage(lang string) {
 		if s.sidebarHint != nil {
 			s.sidebarHint.SetText("ctrl+n 新建 · ctrl+b 侧栏")
 		}
-		s.refreshComposerPlaceholder()
-		return
-	}
-	s.composer.Placeholder = composerIdlePlaceholder
-	if s.welcome != nil {
-		s.welcome.SetText(welcomeText)
-	}
-	if s.sidebarHint != nil {
-		s.sidebarHint.SetText("ctrl+n new · ctrl+b")
+	} else {
+		s.composer.Placeholder = composerIdlePlaceholder
+		if s.welcome != nil {
+			s.welcome.SetText(welcomeText)
+		}
+		if s.sidebarHint != nil {
+			s.sidebarHint.SetText("ctrl+n new · ctrl+b")
+		}
 	}
 	s.refreshComposerPlaceholder()
+	s.updateInfo()
+	if s.statusText != nil {
+		raw := s.statusRaw
+		if raw == "" {
+			raw = s.statusText.Value
+		}
+		s.statusText.SetText(s.trUI(raw))
+		s.statusText.Node.MarkDirty()
+	}
 }

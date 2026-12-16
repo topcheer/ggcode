@@ -18,15 +18,15 @@ func (s *Shell) OpenOnboarding() {
 		mode = "SUPERVISED"
 	}
 	items := []widgets.SelectItem{
-		{ID: "model", Label: "Provider / model", Description: "Choose vendor, endpoint and model"},
-		{ID: "mode", Label: "Permission mode", Description: "Current: " + mode},
-		{ID: "theme", Label: "Theme", Description: "Current: " + strings.TrimSpace(s.opts.ThemeName)},
+		{ID: "model", Label: s.trUI("Provider / model"), Description: "Choose vendor, endpoint and model"},
+		{ID: "mode", Label: s.trUI("Permission mode"), Description: "Current: " + mode},
+		{ID: "theme", Label: s.trUI("Theme"), Description: "Current: " + strings.TrimSpace(s.opts.ThemeName)},
 	}
 	s.onboardPanel = s.openListPanel(listPanelConfig{
 		ID:          "onboarding.panel",
-		Title:       "Welcome to ggcode",
-		ListTitle:   "Setup",
-		Placeholder: "Filter setup steps…",
+		Title:       s.trUI("Welcome to ggcode"),
+		ListTitle:   s.trUI("Setup"),
+		Placeholder: s.trUI("Filter setup steps…"),
 		Width:       92,
 		Items: func(q string) []widgets.SelectItem {
 			q = strings.ToLower(strings.TrimSpace(q))
@@ -54,11 +54,11 @@ func (s *Shell) OpenOnboarding() {
 		Hint: func(int) string { return "model · mode · theme · finish" },
 		Actions: []listPanelAction{
 			{
-				Label:   func(*listPanelState) string { return "Open model picker" },
+				Label:   func(*listPanelState) string { return s.trUI("Open model picker") },
 				OnClick: func(pl *listPanelState) { pl.close(); s.OpenModelPicker() },
 			},
 			{
-				Label: func(*listPanelState) string { return "Supervised" },
+				Label: func(*listPanelState) string { return s.trUI("Supervised") },
 				OnClick: func(pl *listPanelState) {
 					if setter, ok := s.backend.(PermissionModeSetter); ok {
 						if _, err := setter.SetPermissionMode("supervised"); err != nil {
@@ -71,7 +71,7 @@ func (s *Shell) OpenOnboarding() {
 				},
 			},
 			{
-				Label: func(*listPanelState) string { return "Bypass" },
+				Label: func(*listPanelState) string { return s.trUI("Bypass") },
 				OnClick: func(pl *listPanelState) {
 					if setter, ok := s.backend.(PermissionModeSetter); ok {
 						if _, err := setter.SetPermissionMode("bypass"); err != nil {
@@ -84,11 +84,11 @@ func (s *Shell) OpenOnboarding() {
 				},
 			},
 			{
-				Label:   func(*listPanelState) string { return "Theme settings" },
+				Label:   func(*listPanelState) string { return s.trUI("Theme settings") },
 				OnClick: func(pl *listPanelState) { pl.close(); s.OpenSettingsForm() },
 			},
 			{
-				Label:   func(*listPanelState) string { return "Finish" },
+				Label:   func(*listPanelState) string { return s.trUI("Finish") },
 				OnClick: func(pl *listPanelState) { pl.close() },
 			},
 		},

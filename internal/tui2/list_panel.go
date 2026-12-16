@@ -60,6 +60,7 @@ type listPanelState struct {
 	pollStop     func()
 	leftTitle    *widgets.Text
 	rightTitle   *widgets.Text
+	detailsLabel string
 	hint         *widgets.Text
 	actions      []listPanelAction
 	buttons      []*widgets.Button
@@ -77,8 +78,17 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 	if cfg.ListTitle == "" {
 		cfg.ListTitle = "Items"
 	}
+	cfg.Title = s.trUI(cfg.Title)
+	cfg.ListTitle = s.trUI(cfg.ListTitle)
+	cfg.Placeholder = s.trUI(cfg.Placeholder)
+	for i := range cfg.Actions {
+		orig := cfg.Actions[i].Label
+		if orig != nil {
+			cfg.Actions[i].Label = func(p *listPanelState) string { return s.trUI(orig(p)) }
+		}
+	}
 	th := s.theme
-	p := &listPanelState{id: cfg.ID, cfg: cfg, actions: cfg.Actions}
+	p := &listPanelState{id: cfg.ID, cfg: cfg, actions: cfg.Actions, detailsLabel: s.trUI("Details")}
 	cleanup := func() {
 		if cb := p.cfg.OnClose; cb != nil {
 			cb()
@@ -385,7 +395,7 @@ func (p *listPanelState) updateDetail() {
 		if ok && strings.TrimSpace(item.Label) != "" {
 			p.rightTitle.SetText(strings.TrimSpace(item.Label))
 		} else {
-			p.rightTitle.SetText("Details")
+			p.rightTitle.SetText(p.detailsLabel)
 		}
 	}
 	if p.detailHost != nil && p.cfg.DetailBuilder != nil {
