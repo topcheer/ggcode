@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"io"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -160,6 +161,20 @@ func (s *Shell) resolveImagePath(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(raw), "file://") {
+		raw = raw[len("file://"):]
+		if strings.HasPrefix(strings.ToLower(raw), "localhost/") {
+			raw = raw[len("localhost"):]
+		}
+		if decoded, err := url.PathUnescape(raw); err == nil {
+			raw = decoded
+		}
+	}
+	if raw == "~" || strings.HasPrefix(raw, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			raw = filepath.Join(home, strings.TrimPrefix(raw, "~/"))
+		}
 	}
 	if !filepath.IsAbs(raw) {
 		raw = filepath.Join(s.imageWorkingDir(), raw)
@@ -571,8 +586,29 @@ func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
 	return node
 }
 
-// OpenImagePreview opens a fullscreen half-block preview for ref. Esc or a
-// click outside the card closes it.
+func imageRefDimensions(ref ImageRef) (int, int, bool) {
+	var r io.Reader
+	if len(ref.Data) > 0 {
+		r = bytes.NewReader(ref.Data)
+	} else if ref.Path != "" {
+		f, err := os.Open(ref.Path)
+		if err != nil {
+			return 0, 0, false
+		}
+		defer f.Close()
+		r = f
+	} else {
+		return 0, 0, false
+	}
+	cfg, _, err := image.DecodeConfig(r)
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return 0, 0, false
+	}
+	return cfg.Width, cfg.Height, true
+}
+
+// OpenImagePreview opens a fullscreen preview for ref. Esc or a click
+// outside the card closes it.
 func (s *Shell) OpenImagePreview(ref ImageRef) {
 	if s.imagePreview != nil || s.approval != nil || s.liveTopLayer() != nil {
 		return
@@ -583,6 +619,9 @@ func (s *Shell) OpenImagePreview(ref ImageRef) {
 	title := "Image \u00b7 " + ref.Label
 	if strings.TrimSpace(ref.Label) == "" {
 		title = "Image"
+	}
+	if w, h, ok := imageRefDimensions(ref); ok {
+		title += fmt.Sprintf(" \u00b7 %d\u00d7%d", w, h)
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "image.preview",

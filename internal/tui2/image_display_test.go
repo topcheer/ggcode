@@ -2,6 +2,8 @@ package tui2
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -95,4 +97,30 @@ func TestToolResultImageDetectionCreatesThumbnail(t *testing.T) {
 	})
 	waitText(t, app, sim, "IMAGE \u00b7 dot.png \u00b7 tool")
 	waitText(t, app, sim, "\u2580")
+}
+
+func TestResolveImagePathFileURIAndTilde(t *testing.T) {
+	path := writeTestPNG(t)
+	sim := newSim(t, 80, 24)
+	app := opentui.New(opentui.Options{Screen: sim})
+	sh := New(Options{App: app, SessionName: "image-path"})
+	if got := sh.resolveImagePath("file://" + path); got != path {
+		t.Fatalf("file URI resolved to %q, want %q", got, path)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(home, "dot.png")
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := sh.resolveImagePath("~/dot.png"); got != dst {
+		t.Fatalf("tilde path resolved to %q, want %q", got, dst)
+	}
+	if w, h, ok := imageRefDimensions(ImageRef{Path: dst}); !ok || w != 2 || h != 2 {
+		t.Fatalf("imageRefDimensions = %d,%d,%v", w, h, ok)
+	}
 }

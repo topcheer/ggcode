@@ -19,6 +19,7 @@ import (
 type nativeFakeTTY struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
+	ws  tcell.WindowSize
 }
 
 func (f *nativeFakeTTY) Start() error        { return nil }
@@ -26,7 +27,7 @@ func (f *nativeFakeTTY) Stop() error         { return nil }
 func (f *nativeFakeTTY) Drain() error        { return nil }
 func (f *nativeFakeTTY) NotifyResize(func()) {}
 func (f *nativeFakeTTY) WindowSize() (tcell.WindowSize, error) {
-	return tcell.WindowSize{}, nil
+	return f.ws, nil
 }
 func (f *nativeFakeTTY) Read([]byte) (int, error) { return 0, io.EOF }
 func (f *nativeFakeTTY) Write(p []byte) (int, error) {
