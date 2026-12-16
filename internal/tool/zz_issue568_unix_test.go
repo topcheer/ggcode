@@ -53,7 +53,10 @@ func TestGUIProcessSurvivesExecuteReturn(t *testing.T) {
 		t.Fatalf("expected GUI launch message, got: %s", res.Content)
 	}
 
-	appearDeadline := time.Now().Add(3 * time.Second)
+	// The marker must appear eventually; a loaded machine (verify-ci runs the
+	// whole module with other agents active) can take well over 3 s to spawn
+	// it, and the flake failed the gate without indicating a regression.
+	appearDeadline := time.Now().Add(20 * time.Second)
 	for {
 		if _, err := exec.Command("pgrep", "-f", marker).CombinedOutput(); err == nil {
 			break
