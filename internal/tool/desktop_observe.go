@@ -347,34 +347,11 @@ func describeDesktopCapture(target desktopCaptureRect, shot ResultImage, imgScal
 // OCR - Vision reads small UI text far more reliably on the 2x original
 // than on the downscaled picture - with rawScale = logical per raw pixel.
 func captureDesktopObserve(ctx context.Context, target desktopCaptureRect, p desktopParams) (shot ResultImage, imgScale float64, rawPath string, rawScale float64, err error) {
-	opts := image.ScreenshotOptions{Format: "png", Quality: desktopJPEGQuality}
-
-	// Without annotation the capture can be encoded in the final format
-	// directly (one encode instead of two).
-	if !desktopAnnotate(p) {
-		opts.Format = p.Format
-	}
-	maxW := target.MaxWidth
-	if maxW <= 0 {
-		maxW = target.W
-	}
-	if p.MaxWidth > 0 && (maxW <= 0 || p.MaxWidth < maxW) {
-		maxW = p.MaxWidth
-	}
-	opts.MaxWidth = maxW
-	if target.Region.Width > 0 && target.Region.Height > 0 {
-		r := target.Region
-		opts.Region = &image.ScreenshotRegion{X: r.X, Y: r.Y, Width: r.Width, Height: r.Height}
-	} else {
-		opts.Display = desktopObserveDisplayIndex()
-	}
-	if desktopOCRWanted(p, nil) && ocr.Available() {
-
-		// Keep the full-resolution capture for OCR; removed by the caller.
-		if f, cerr := os.CreateTemp("", "ggcode-ocr-raw-*.png"); cerr == nil {
-			opts.RawOutputPath = f.Name()
-			f.Close()
-		}
+	opts := desktopObserveCaptureOptions(target, p)
+	// In-process ScreenCaptureKit grab (~30-60 ms) instead of spawning
+	// screencapture (~110-160 ms); same options and scale conventions.
+	if nshot, nscale, nraw, nrawScale, ok := nativeObserveCapture(ctx, target, opts, true); ok {
+		return nshot, nscale, nraw, nrawScale, nil
 	}
 	result, cerr := image.CaptureScreen(opts)
 	if cerr != nil {
@@ -399,6 +376,42 @@ func captureDesktopObserve(ctx context.Context, target desktopCaptureRect, p des
 		os.Remove(opts.RawOutputPath)
 	}
 	return shotFromImage(img, result.SavedPath), scale, "", 0, nil
+}
+
+// desktopObserveCaptureOptions builds the screenshot options for an
+// observation: PNG when the image will be annotated afterwards, the requested
+// format otherwise; downscaled to the target's logical width so pixels map
+// 1:1 onto click coordinates; plus the raw path OCR reads.
+func desktopObserveCaptureOptions(target desktopCaptureRect, p desktopParams) image.ScreenshotOptions {
+	opts := image.ScreenshotOptions{Format: "png", Quality: desktopJPEGQuality}
+
+	// Without annotation the capture can be encoded in the final format
+	// directly (one encode instead of two).
+	if !desktopAnnotate(p) {
+		opts.Format = p.Format
+	}
+	maxW := target.MaxWidth
+	if maxW <= 0 {
+		maxW = target.W
+	}
+	if p.MaxWidth > 0 && (maxW <= 0 || p.MaxWidth < maxW) {
+		maxW = p.MaxWidth
+	}
+	opts.MaxWidth = maxW
+	if target.Region.Width > 0 && target.Region.Height > 0 {
+		r := target.Region
+		opts.Region = &image.ScreenshotRegion{X: r.X, Y: r.Y, Width: r.Width, Height: r.Height}
+	} else {
+		opts.Display = desktopObserveDisplayIndex()
+	}
+	if desktopOCRWanted(p, nil) && ocr.Available() {
+		// Keep the full-resolution capture for OCR; removed by the caller.
+		if f, cerr := os.CreateTemp("", "ggcode-ocr-raw-*.png"); cerr == nil {
+			opts.RawOutputPath = f.Name()
+			f.Close()
+		}
+	}
+	return opts
 }
 
 func shotFromImage(img image.Image, path string) ResultImage {

@@ -154,9 +154,15 @@ func (t ScreenshotTool) executeCapture(params screenshotParams) (Result, error) 
 		}
 	}
 
-	result, err := image.CaptureScreen(opts)
-	if err != nil {
-		return Result{IsError: true, Content: fmt.Sprintf("screenshot failed: %v", err)}, nil
+	// In-process ScreenCaptureKit grab when available (darwin + Screen
+	// Recording); window lookups and delays keep the screencapture CLI.
+	result, ok := nativeScreenshotCapture(params, opts)
+	if !ok {
+		var err error
+		result, err = image.CaptureScreen(opts)
+		if err != nil {
+			return Result{IsError: true, Content: fmt.Sprintf("screenshot failed: %v", err)}, nil
+		}
 	}
 
 	contentParts := []string{
