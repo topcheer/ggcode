@@ -220,24 +220,13 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 			continue
 		}
 		// Replan watch: the screen moved while the planner thought, so the
-		// plan may be stale. Re-observe and ask again; bounded so a busy
-		// screen cannot eat the budget.
-		if rect, changed := r.changedSince(ctx, base); changed {
-			// With a fast model, ask whether the change touches the plan at
-			// all (a clock or a blinking cursor does not).
-			if !r.needsReplan(ctx, cmds, rectString(*rect)) {
-				r.notes = append(r.notes, fmt.Sprintf("replan watch: screen changed while planning (rect %s) - fast model kept the plan", rectString(*rect)))
-			} else {
-				replans++
-				if replans > agentMaxReplans {
-					return r.result(ctx, "stopped: the screen kept changing while planning", start), nil
-				}
-				r.notes = append(r.notes, fmt.Sprintf("replan watch: screen changed while planning (rect %s) - re-observing", rectString(*rect)))
-				obs = r.observe(ctx)
-				base, _, _, _ = r.probe(ctx)
-				step-- // a replan is not a step
-				continue
-			}
+		// plan may be stale. Re-observe and ask again when the change plausibly
+		// invalidates the plan; bounded so a busy screen cannot eat the budget.
+		if rect, changed := r.changedSince(ctx, base); changed && r.replan(ctx, cmds, rect, &replans) {
+			obs = r.observe(ctx)
+			base, _, _, _ = r.probe(ctx)
+			step-- // a replan is not a step
+			continue
 		}
 		for _, c := range cmds {
 			switch c.Kind {
@@ -260,6 +249,29 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		base, _, _, _ = r.probe(ctx)
 	}
 	return r.result(ctx, fmt.Sprintf("max_steps %d reached - the task may be unfinished", r.maxSteps), start), nil
+}
+
+// replan decides what to do with a plan after the screen changed while the
+// planner was thinking, records the note and reports whether the loop must
+// re-observe and ask again. A fast model may keep the plan; after
+// agentMaxReplans re-observations in a row the screen is simply busy (a
+// terminal streaming output, a video) and the plan runs against the latest
+// observation instead - giving up would leave the task undone, refs are
+// resolved at execution time and the gate still applies.
+func (r *agentRun) replan(ctx context.Context, cmds []agentCommand, rect *screen.Rect, replans *int) bool {
+	where := rectString(*rect)
+	if !r.needsReplan(ctx, cmds, where) {
+		r.notes = append(r.notes, fmt.Sprintf("replan watch: screen changed while planning (rect %s) - fast model kept the plan", where))
+		return false
+	}
+	*replans++
+	if *replans > agentMaxReplans {
+		r.notes = append(r.notes, fmt.Sprintf("replan watch: the screen kept changing while planning (%d times) - executing the plan against the latest observation", agentMaxReplans))
+		*replans = 0
+		return false
+	}
+	r.notes = append(r.notes, fmt.Sprintf("replan watch: screen changed while planning (rect %s) - re-observing", where))
+	return true
 }
 
 // exec runs one command through desktop_control and records the outcome.

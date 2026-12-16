@@ -195,8 +195,11 @@ Guards, each of which ends the run with a clear status line:
 - **Repeat guard**: the same line twice in a row without a visible change, or
   three times in a row at all, stops the loop.
 - **Replan watch**: when the screen changes over a large area while the planner
-  is thinking, the plan is dropped and the screen is re-observed (at most three
-  times in a row, so a video cannot eat the budget).
+  is thinking, the plan is dropped and the screen is re-observed - at most three
+  times in a row. A screen that never settles (a terminal streaming output, a
+  video) then gets the plan executed against the latest observation instead of
+  an unfinished task; refs are resolved at execution time and the gate still
+  applies.
 - **Cancel**: cancelling the call releases any held button (`release_all`).
 
 Whole-phrase tasks skip the model entirely: `scroll down`, `page down`,
