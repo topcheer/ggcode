@@ -16,27 +16,42 @@ func TestLifecycleSlashCommandsWireRuntimeCallbacks(t *testing.T) {
 	var started, stopped, restarted, debugRestart bool
 	var updateResult string
 	var updateApplied bool
+	// The runtime callbacks run on goroutines separate from waitForUI.
+	var cbMu sync.Mutex
 	sh := New(Options{
 		App: app, SessionName: "lifecycle", Backend: &fakeBackend{},
 		OnWebUIURL: func() string { return "http://127.0.0.1:9999#token=tok" },
 		OnShareStart: func() (ShareInvite, error) {
+			cbMu.Lock()
 			started = true
+			cbMu.Unlock()
 			return ShareInvite{URL: "https://share.example/#token=tok", QRCode: "QR-LINE-1\nQR-LINE-2"}, nil
 		},
-		OnShareStop: func() error { stopped = true; return nil },
+		OnShareStop: func() error { cbMu.Lock(); stopped = true; cbMu.Unlock(); return nil },
 		OnShareStatus: func() string {
+			cbMu.Lock()
+			defer cbMu.Unlock()
 			if started && !stopped {
 				return "https://share.example/#token=tok"
 			}
 			return ""
 		},
-		OnRestart: func(debug bool) { restarted, debugRestart = true, debug },
+		OnRestart: func(debug bool) {
+			cbMu.Lock()
+			restarted, debugRestart = true, debug
+			cbMu.Unlock()
+		},
 		OnUpdateCheck: func() (string, error) {
+			cbMu.Lock()
 			updateResult = "ggcode is up to date (dev)"
-			return updateResult, nil
+			result := updateResult
+			cbMu.Unlock()
+			return result, nil
 		},
 		OnUpdateApply: func() (string, error) {
+			cbMu.Lock()
 			updateApplied = true
+			cbMu.Unlock()
 			return "Update v1.2.3 prepared; restarting ggcode…", nil
 		},
 	})
@@ -50,7 +65,10 @@ func TestLifecycleSlashCommandsWireRuntimeCallbacks(t *testing.T) {
 
 	typeAndEnter(sim, "/share")
 	waitForUI(t, app, "share started", func() bool {
-		return started && strings.Contains(strings.Join(entriesText(sh), "\n"), "Share URL: https://share.example/#token=tok") && strings.Contains(strings.Join(entriesText(sh), "\n"), "QR-LINE-1")
+		cbMu.Lock()
+		ok := started
+		cbMu.Unlock()
+		return ok && strings.Contains(strings.Join(entriesText(sh), "\n"), "Share URL: https://share.example/#token=tok") && strings.Contains(strings.Join(entriesText(sh), "\n"), "QR-LINE-1")
 	})
 
 	typeAndEnter(sim, "/share status")
@@ -60,21 +78,33 @@ func TestLifecycleSlashCommandsWireRuntimeCallbacks(t *testing.T) {
 
 	typeAndEnter(sim, "/unshare")
 	waitForUI(t, app, "share stopped", func() bool {
-		return stopped && strings.Contains(strings.Join(entriesText(sh), "\n"), "Share tunnel stopped")
+		cbMu.Lock()
+		ok := stopped
+		cbMu.Unlock()
+		return ok && strings.Contains(strings.Join(entriesText(sh), "\n"), "Share tunnel stopped")
 	})
 
 	typeAndEnter(sim, "/restart debug")
 	waitForUI(t, app, "restart callback", func() bool {
-		return restarted && debugRestart && strings.Contains(strings.Join(entriesText(sh), "\n"), "Restarting ggcode... (debug mode enabled)")
+		cbMu.Lock()
+		ok := restarted && debugRestart
+		cbMu.Unlock()
+		return ok && strings.Contains(strings.Join(entriesText(sh), "\n"), "Restarting ggcode... (debug mode enabled)")
 	})
 
 	typeAndEnter(sim, "/update")
 	waitForUI(t, app, "update apply callback", func() bool {
-		return updateApplied && strings.Contains(strings.Join(entriesText(sh), "\n"), "Update v1.2.3 prepared")
+		cbMu.Lock()
+		ok := updateApplied
+		cbMu.Unlock()
+		return ok && strings.Contains(strings.Join(entriesText(sh), "\n"), "Update v1.2.3 prepared")
 	})
 	typeAndEnter(sim, "/update check")
 	waitForUI(t, app, "update check callback", func() bool {
-		return updateResult != "" && strings.Contains(strings.Join(entriesText(sh), "\n"), "ggcode is up to date (dev)")
+		cbMu.Lock()
+		result := updateResult
+		cbMu.Unlock()
+		return result != "" && strings.Contains(strings.Join(entriesText(sh), "\n"), "ggcode is up to date (dev)")
 	})
 }
 
