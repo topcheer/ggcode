@@ -45,6 +45,11 @@ func executeDesktopControl(ctx context.Context, p desktopParams) (Result, error)
 	if isWaylandSession() {
 		return executeDesktopControlWayland(ctx, p)
 	}
+	// In-process XTEST path when the X display is reachable; handled=false keeps
+	// the xdotool helpers below (no $DISPLAY, no cgo, unknown keys).
+	if res, handled, err := nativeDesktopAction(ctx, p); handled {
+		return res, err
+	}
 	switch p.Action {
 
 	case "click":
