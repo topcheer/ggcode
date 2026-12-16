@@ -65,6 +65,18 @@ when installed; Windows: `Windows.Media.Ocr` when the OCR language pack is
 installed), so Electron/Chromium/custom UIs whose accessibility tree is empty
 still yield clickable text boxes - they get `@d` refs like any other element.
 
+With Screen Recording granted on macOS the default `fixed` settle is
+change-driven: ggcode records a small signature of the screen just before the
+action, returns as soon as the screen has changed and re-settled (~200 ms
+after the visible reaction), and still waits the full `settle_ms` when
+nothing changed. If a click or Return press produced no visible change at
+all, the observation header says so:
+
+    Observed 380ms after click on @d3 (center 412,88) [no visible screen change - verify the target position before assuming it worked]
+
+Scrolling, moving, typing and detected reactions carry no such hint, and
+platforms without the native probe never claim a miss.
+
 ### `observe`
 
 | `observe`     | Returns                                                             |
@@ -147,9 +159,21 @@ transcript is one line per item. Up to 20 items; nesting `batch` is rejected.
 
 ## Safety
 
-- `quit_app`, `close_window` and quit key combos (`cmd+q`, `ctrl+q`,
-  `alt+f4`, in any spelling) refuse with `confirm_risky` unless
-  `confirm_risky=true` is passed - ask the user first.
+- `quit_app`, `close_window`, quit key combos (`cmd+q`, `ctrl+q`,
+  `alt+f4`, in any spelling) and the send shortcuts (`cmd+return`,
+  `cmd+enter`, `ctrl+return`, `ctrl+enter`) refuse with `confirm_risky`
+  unless `confirm_risky=true` is passed - ask the user first. The same goes
+  for `type` text that contains a line break: typing a newline presses
+  Return, which submits forms and runs commands in a terminal.
+- Destructive typed shell text (`sudo`, `mkfs`, `dd if=`, `> /dev/`, a
+  recursive forced delete of `/`, `/*` or `~`, a fork bomb, `diskutil
+  eraseDisk`, `format c:`, `shutdown`/`reboot`, a download piped into a
+  shell) and the force-quit chords (`cmd+alt+esc`, `ctrl+alt+delete`) are
+  refused outright - `confirm_risky` does not override them.
+- `dry_run=true` validates the action and prints what it would do - the gate
+  verdict plus the OS events it would post - without posting input or
+  capturing a screenshot. A risky action shows `gate: would require
+  confirm_risky`, a denied one `gate: would deny outright`.
 - Typing into a password field (`ref` on a secure field) reports
   `Typed N characters into password field @dN (value hidden)` - the secret
   never reaches the transcript.
@@ -162,6 +186,28 @@ Mouse coordinates are logical points from the top-left of the primary display.
 On Retina displays the standalone `screenshot` tool returns physical (2x)
 pixels - use `display_info` for the scale factor - while the observation
 image is already logical, which is the easiest surface to reason over.
+
+## Waiting for the screen to change (`screenshot`)
+
+The standalone `screenshot` tool is change-aware, which is often cheaper than
+polling from the agent:
+
+| Parameter        | Effect                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------ |
+| `wait_change_ms` | poll until the screen changes (or the wait elapses), then capture                         |
+| `since_seq`      | wait for a change relative to an earlier watched capture's `seq` (default 2 s)             |
+| `diff`           | attach a change summary against the previous watched frame (`changed`, `score`, `rect`)   |
+
+Any of these makes the capture *watched*: it registers its frame's coarse
+96x60 thumbnail and reports a `seq` you can pass to `since_seq` next time:
+
+    Screenshot captured: 1280x800 JPEG, saved: /tmp/shot.png
+    seq: 7 (pass since_seq=7 to wait for the next change)
+    since seq 6: changed=true score=12.5 rect=412,88 220x64 logical
+
+An unknown `since_seq` is rejected with the latest `seq` in the message. Plain
+captures (no watch parameter) do not probe or register anything, so nothing
+changes for callers that just want a picture.
 
 ## Platform notes
 
