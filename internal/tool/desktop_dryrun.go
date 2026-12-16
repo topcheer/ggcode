@@ -184,6 +184,8 @@ func desktopDryRunNote(p desktopParams) string {
 		return fmt.Sprintf("would list menu items of menu bar item %q (open=%v)", p.Text, p.Open)
 	case "menu_select":
 		return fmt.Sprintf("would click the menu path %q in the frontmost app", p.Text)
+	case "release_all":
+		return "would release every held button - " + desktopHeldDescribe()
 	case "find_element", "find_and_click", "wait_and_click":
 		return fmt.Sprintf("would search the element tree for %q at (%d,%d)", p.Text, p.X, p.Y)
 	case "launch_app", "quit_app":
