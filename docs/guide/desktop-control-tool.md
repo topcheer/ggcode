@@ -103,6 +103,11 @@ desktop_control action=type ref=@d7 text="hello" clear_first=true
 desktop_control action=scroll ref=@d2 direction=down amount=5
 ```
 
+`mouse_down` leaves its button held across calls (press-and-hold, hover
+drags). If a sequence is interrupted, `release_all` lets go of every held
+button at the position the cursor was last moved to and reports what it
+released - an abandoned press cannot leave the desktop stuck.
+
 `clear_first=true` selects the field's content (Cmd/Ctrl+A) before typing, so
 the text replaces what was there. Refs stay valid until the next
 `snapshot_ui` or observation renumbers them; an unknown ref is a soft error
@@ -173,7 +178,15 @@ transcript is one line per item. Up to 20 items; nesting `batch` is rejected.
 - `dry_run=true` validates the action and prints what it would do - the gate
   verdict plus the OS events it would post - without posting input or
   capturing a screenshot. A risky action shows `gate: would require
-  confirm_risky`, a denied one `gate: would deny outright`.
+  confirm_risky`, a denied one `gate: would deny outright`, and a risky
+  click target `target risk: would require confirm_risky`.
+- A click whose **target names an irreversible action** also needs
+  `confirm_risky=true`: the element a `ref` points at, the text
+  `find_and_click` / `wait_and_click` searches for, or the last item of a
+  `menu_select` path (`Move to Trash`, `Format`, `Reset All`, `Pay Now`,
+  `删除`, `格式化`, `付款`, ...). A back-out button (`Cancel`, `No`, `Back`,
+  `Close`, `Keep`, `取消`, `返回`, `保留`) is never blocked, so backing out of
+  a dangerous dialog always works.
 - Typing into a password field (`ref` on a secure field) reports
   `Typed N characters into password field @dN (value hidden)` - the secret
   never reaches the transcript.
