@@ -2136,6 +2136,9 @@ func (s *Shell) finishTurn(turn int, err error) {
 			s.SetStatus("Cancelled")
 		} else {
 			s.appendEntry(&Entry{Kind: EntryError, Text: err.Error(), Done: true}, false)
+			if hint := providerErrorGuidance(err); hint != "" {
+				s.appendEntry(&Entry{Kind: EntryError, Text: hint, Done: true}, false)
+			}
 			s.SetStatus("Error")
 		}
 	} else if s.cancelRequested {
