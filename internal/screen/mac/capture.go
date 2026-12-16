@@ -16,6 +16,9 @@ import (
 type Grabber struct {
 	// Backend forces a capture API; only ""/"auto"/"sck" are supported.
 	Backend string
+	// HideCursor excludes the pointer from the capture. ScreenCaptureKit
+	// draws it by default, matching screencapture -C.
+	HideCursor bool
 }
 
 // Name implements screen.Grabber.
@@ -31,7 +34,7 @@ func (g *Grabber) Grab(ctx context.Context, d screen.DisplayGeometry, maxEdge in
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	pix, w, h, stride, err := captureRaw(d.ID, maxEdge, g.Backend)
+	pix, w, h, stride, err := captureRaw(d.ID, maxEdge, !g.HideCursor, g.Backend)
 	if err != nil {
 		return nil, err
 	}

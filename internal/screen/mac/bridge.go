@@ -82,10 +82,10 @@ func CursorPosition() (float64, float64, error) {
 }
 
 // captureRaw grabs one display into an RGBA buffer (passed to Go, freed on the
-// C side) at no more than maxEdge on the long edge. backend selects the capture
-// API: "" or "auto" tries ScreenCaptureKit then CGDisplayCreateImage, "sck"
-// and "cg" force one.
-func captureRaw(displayID uint32, maxEdge int, backend string) (pix []byte, w, h, stride int, err error) {
+// C side) at no more than maxEdge on the long edge. showCursor includes the
+// pointer in the capture. backend selects the capture API: "" or "auto" and
+// "sck" both use ScreenCaptureKit; "cg" is rejected.
+func captureRaw(displayID uint32, maxEdge int, showCursor bool, backend string) (pix []byte, w, h, stride int, err error) {
 	if !Permissions().ScreenCapture {
 		return nil, 0, 0, 0, fmt.Errorf("%w: Screen Recording (System Settings > Privacy & Security > Screen Recording)", ErrPermission)
 	}
@@ -93,7 +93,11 @@ func captureRaw(displayID uint32, maxEdge int, backend string) (pix []byte, w, h
 	defer C.free(unsafe.Pointer(cBackend))
 	var cw, ch, cstride C.int
 	var cerr *C.char
-	buf := C.gg_capture_display(C.uint32_t(displayID), C.int(maxEdge), cBackend, &cw, &ch, &cstride, &cerr)
+	cShow := C.int(1)
+	if !showCursor {
+		cShow = 0
+	}
+	buf := C.gg_capture_display(C.uint32_t(displayID), C.int(maxEdge), cShow, cBackend, &cw, &ch, &cstride, &cerr)
 	if buf == nil {
 		msg := "display capture failed"
 		if cerr != nil {

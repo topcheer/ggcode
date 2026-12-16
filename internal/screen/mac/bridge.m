@@ -243,8 +243,9 @@ static SCShareableContent *gg_shareable_content(double timeout_s, bool refresh) 
 }
 
 // One-shot ScreenCaptureKit grab (macOS 14+). SCK downscales in the compositor
-// and includes the cursor; the bridge holds no long-lived stream in v1.
-static CGImageRef gg_capture_sck(uint32_t display_id, int tw, int th, double timeout_s) {
+// and shows the cursor unless show_cursor is false; the bridge holds no
+// long-lived stream in v1.
+static CGImageRef gg_capture_sck(uint32_t display_id, int tw, int th, double timeout_s, int show_cursor) {
     if (@available(macOS 14.0, *)) {
         for (int attempt = 0; attempt < 2; attempt++) {
             SCShareableContent *content = gg_shareable_content(timeout_s, attempt > 0);
@@ -264,7 +265,7 @@ static CGImageRef gg_capture_sck(uint32_t display_id, int tw, int th, double tim
             SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
             cfg.width = (size_t)tw;
             cfg.height = (size_t)th;
-            cfg.showsCursor = YES;
+            cfg.showsCursor = show_cursor ? YES : NO;
             cfg.scalesToFit = YES;
             __block CGImageRef shot = NULL;
             dispatch_semaphore_t sem = dispatch_semaphore_create(0);
@@ -288,7 +289,7 @@ static CGImageRef gg_capture_sck(uint32_t display_id, int tw, int th, double tim
 }
 #endif
 
-uint8_t *gg_capture_display(uint32_t display_id, int max_edge, const char *backend,
+uint8_t *gg_capture_display(uint32_t display_id, int max_edge, int show_cursor, const char *backend,
                             int *out_w, int *out_h, int *out_stride, char **err) {
     int pw = 0, ph = 0;
     CGDisplayModeRef mode = CGDisplayCopyDisplayMode((CGDirectDisplayID)display_id);
@@ -316,7 +317,7 @@ uint8_t *gg_capture_display(uint32_t display_id, int max_edge, const char *backe
     }
     CGImageRef img = NULL;
 #if GG_HAVE_SCK
-    img = gg_capture_sck(display_id, tw, th, 2.0);
+    img = gg_capture_sck(display_id, tw, th, 2.0, show_cursor);
 #endif
     if (!img) {
         gg_set_err(err, @"ScreenCaptureKit capture failed (macOS 14+ and Screen Recording permission required)");

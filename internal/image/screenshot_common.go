@@ -148,6 +148,64 @@ func finalizeImage(rawPath string, opts ScreenshotOptions) (Image, error) {
 	return img, nil
 }
 
+// FinalizeBitmap applies the screenshot options to a bitmap the caller
+// already has in memory (an in-process capture): it writes RawOutputPath (the
+// full-resolution PNG), resizes to MaxWidth, encodes to Format/Quality and
+// writes OutputPath. It mirrors finalizeImage for callers that bypass the
+// screencapture CLI.
+func FinalizeBitmap(decoded image.Image, opts ScreenshotOptions) (Image, error) {
+	bounds := decoded.Bounds()
+	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
+		return Image{}, fmt.Errorf("finalizing screenshot: empty image")
+	}
+	if opts.RawOutputPath != "" {
+		raw, perr := encodePNGBytes(decoded)
+		if perr != nil {
+			return Image{}, fmt.Errorf("encoding raw screenshot png: %w", perr)
+		}
+		if werr := os.WriteFile(opts.RawOutputPath, raw, 0644); werr != nil {
+			return Image{}, fmt.Errorf("writing raw screenshot to %s: %w", opts.RawOutputPath, werr)
+		}
+	}
+
+	img := Image{MIME: MIMEPNG, Width: bounds.Dx(), Height: bounds.Dy()}
+	maxW := opts.MaxWidth
+	if maxW == 0 {
+		maxW = 1920
+	}
+	target := decoded
+	if img.Width > maxW {
+		target = resizeImage(decoded, maxW)
+		img.Width = target.Bounds().Dx()
+		img.Height = target.Bounds().Dy()
+	}
+
+	if strings.ToLower(opts.Format) == "jpeg" {
+		q := opts.Quality
+		if q == 0 {
+			q = 85
+		}
+		buf, jerr := encodeJPEGBytes(target, q)
+		if jerr != nil {
+			return Image{}, fmt.Errorf("encoding jpeg screenshot: %w", jerr)
+		}
+		img.Data, img.MIME = buf, MIMEJPEG
+	} else {
+		buf, perr := encodePNGBytes(target)
+		if perr != nil {
+			return Image{}, fmt.Errorf("encoding png screenshot: %w", perr)
+		}
+		img.Data, img.MIME = buf, MIMEPNG
+	}
+
+	if opts.OutputPath != "" {
+		if werr := os.WriteFile(opts.OutputPath, img.Data, 0644); werr != nil {
+			return Image{}, fmt.Errorf("writing finalized screenshot to %s: %w", opts.OutputPath, werr)
+		}
+	}
+	return img, nil
+}
+
 func decodeImageData(data []byte) (image.Image, error) {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	return img, err

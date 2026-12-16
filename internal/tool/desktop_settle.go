@@ -23,7 +23,32 @@ const (
 	desktopStableGridW     = 64
 	desktopStableGridH     = 36
 	desktopStableTolerance = 3.0 // mean |diff| per grid cell (0-255)
+	// The native probe grabs the display in-process, so it polls far faster
+	// than the screencapture CLI and catches short UI transitions.
+	desktopStableNativePoll = 60 * time.Millisecond
 )
+
+// desktopStableProbe is one frame-signature source. A wait uses a single
+// probe for its whole run: the native probe covers the whole display and the
+// CLI probe a central band, so their grids are not comparable.
+type desktopStableProbe struct {
+	name string
+	poll time.Duration
+	grab func(context.Context) []byte
+}
+
+func desktopStableProbeFor() desktopStableProbe {
+	if nativeFrameProbeAvailable() {
+		return desktopStableProbe{name: "native", poll: desktopStableNativePoll, grab: func(ctx context.Context) []byte {
+			sig, ok := nativeFrameSignature(ctx)
+			if !ok {
+				return nil
+			}
+			return sig
+		}}
+	}
+	return desktopStableProbe{name: "cli", poll: desktopStablePoll, grab: func(context.Context) []byte { return desktopFrameSignature() }}
+}
 
 // waitDesktopStable blocks until two consecutive frames match or maxWait
 // elapses. Returns true when the screen became stable.
@@ -32,14 +57,15 @@ func waitDesktopStable(ctx context.Context, maxWait time.Duration) bool {
 		return false
 	}
 	start := time.Now()
-	prev := desktopFrameSignature()
+	probe := desktopStableProbeFor()
+	prev := probe.grab(ctx)
 	select {
 	case <-ctx.Done():
 		return false
-	case <-time.After(desktopStablePoll):
+	case <-time.After(probe.poll):
 	}
 	for {
-		cur := desktopFrameSignature()
+		cur := probe.grab(ctx)
 		if prev != nil && cur != nil && framesClose(prev, cur) {
 			return true
 		}
@@ -50,7 +76,7 @@ func waitDesktopStable(ctx context.Context, maxWait time.Duration) bool {
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(desktopStablePoll):
+		case <-time.After(probe.poll):
 		}
 	}
 }
@@ -78,7 +104,19 @@ func greyGrid(data []byte) []byte {
 	if err != nil {
 		return nil
 	}
+	return greyGridOf(img)
+}
+
+// greyGridOf reduces any decoded frame to the 64x36 grey grid the stable
+// settle compares.
+func greyGridOf(img goimage.Image) []byte {
+	if img == nil {
+		return nil
+	}
 	b := img.Bounds()
+	if b.Dx() <= 0 || b.Dy() <= 0 {
+		return nil
+	}
 	out := make([]byte, desktopStableGridW*desktopStableGridH)
 	for gy := 0; gy < desktopStableGridH; gy++ {
 		for gx := 0; gx < desktopStableGridW; gx++ {

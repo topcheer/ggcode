@@ -47,7 +47,8 @@ func (*Input) Post(screen.Event) error { return ErrUnsupported }
 
 // Grabber is the stub capture backend.
 type Grabber struct {
-	Backend string
+	Backend    string
+	HideCursor bool
 }
 
 // Name implements screen.Grabber.

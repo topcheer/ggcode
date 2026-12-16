@@ -34,9 +34,11 @@ void gg_post_scroll(int32_t dy_lines, int32_t dx_lines, uint64_t flags);
 bool gg_cursor_position(double *x, double *y);
 
 // Captures one display into a malloc'd RGBA buffer (4 bytes per pixel, alpha
-// 255). backend: "auto" (ScreenCaptureKit, then CGDisplayCreateImage), "sck"
-// or "cg". Returns NULL on failure and sets *err (free with gg_free_string).
-uint8_t *gg_capture_display(uint32_t display_id, int max_edge, const char *backend,
+// 255). show_cursor < 0 keeps the backend default (ScreenCaptureKit draws the
+// pointer), 0 excludes it, 1 includes it. backend: "auto" (ScreenCaptureKit),
+// "sck" or "cg" (rejected: obsoleted in the macOS 15 SDK). Returns NULL on
+// failure and sets *err (free with gg_free_string).
+uint8_t *gg_capture_display(uint32_t display_id, int max_edge, int show_cursor, const char *backend,
                             int *out_w, int *out_h, int *out_stride, char **err);
 void gg_free_buffer(void *p);
 
