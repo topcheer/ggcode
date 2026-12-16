@@ -1,6 +1,8 @@
 package tui2
 
 import (
+	"strings"
+
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 	"github.com/topcheer/go-opentui/route"
@@ -94,6 +96,63 @@ const helpText = `# Keyboard shortcuts
 - **Esc** close the dialog or cancel
 `
 
+// filterHelpText keeps sections whose heading matches the query, or keeps a
+// heading plus the matching lines inside that section. This makes the long
+// shortcut reference searchable without losing the section context.
+func filterHelpText(query string) string {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return helpText
+	}
+	lines := strings.Split(helpText, "\n")
+	var out []string
+	var section []string
+	flush := func() {
+		if len(section) == 0 {
+			return
+		}
+		heading := section[0]
+		if strings.Contains(strings.ToLower(heading), q) {
+			out = append(out, section...)
+			section = nil
+			return
+		}
+		matched := []string{heading}
+		for _, line := range section[1:] {
+			if strings.Contains(strings.ToLower(line), q) {
+				matched = append(matched, line)
+			}
+		}
+		if len(matched) > 1 {
+			out = append(out, matched...)
+		}
+		section = nil
+	}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "# ") {
+			flush()
+			section = []string{line}
+			continue
+		}
+		section = append(section, line)
+	}
+	flush()
+	return strings.Join(out, "\n")
+}
+
+func insertDialogFilter(dlg *widgets.Dialog, node *core.Node) {
+	card := dlg.Card
+	if len(card.ChildNodes) == 0 {
+		card.AddChild(node)
+		return
+	}
+	// Dialog cards are built as Header, Scroll, Footer. Put the filter between
+	// the fixed header and the scrolling body so it stays visible.
+	node.ParentNode = card
+	card.ChildNodes = append([]*core.Node{card.ChildNodes[0], node}, card.ChildNodes[1:]...)
+	card.MarkDirty()
+}
+
 // OpenHelp opens the keyboard shortcut and slash-command reference.
 func (s *Shell) OpenHelp() {
 	if s.helpOpen || s.approval != nil || s.liveTopLayer() != nil {
@@ -106,7 +165,41 @@ func (s *Shell) OpenHelp() {
 		s.helpDLG = nil
 		s.helpMD = nil
 	}
-	dlg := widgets.NewDialog(widgets.DialogOptions{
+	var md *widgets.Markdown
+	var dlg *widgets.Dialog
+	var filter *widgets.Input
+	filter = widgets.NewInput("help.filter", widgets.InputOptions{
+		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
+		FocusStyle:  core.Style{Bg: th.Surface, Fg: th.Text},
+		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
+		Placeholder: "Filter help…",
+		OnChange: func(q string) {
+			if md != nil {
+				md.SetText(filterHelpText(q))
+			}
+			if dlg != nil && dlg.Scroll != nil {
+				dlg.Scroll.ScrollToTop()
+			}
+		},
+		OnCancel: func() {
+			if strings.TrimSpace(filter.Value()) != "" {
+				filter.SetValue("")
+				if md != nil {
+					md.SetText(helpText)
+				}
+				if dlg != nil && dlg.Scroll != nil {
+					dlg.Scroll.ScrollToTop()
+				}
+				return
+			}
+			if dlg != nil {
+				dlg.Close()
+			}
+		},
+	})
+	filter.Node.Style.FlexShrink = 0
+	filter.Node.Style.Margin = core.Insets{Bottom: 1}
+	dlg = widgets.NewDialog(widgets.DialogOptions{
 		ID:          "help",
 		Title:       "Help & shortcuts",
 		Width:       74,
@@ -115,15 +208,32 @@ func (s *Shell) OpenHelp() {
 		BorderStyle: core.Style{Fg: th.Accent},
 		OnClose:     cleanup,
 	})
+	insertDialogFilter(dlg, filter.Node)
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
-	md := widgets.NewMarkdown("help.body", s.markdownOpts(helpText))
+	md = widgets.NewMarkdown("help.body", s.markdownOpts(helpText))
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)
+	scrollKeys := scrollBoxKeyHandler(dlg.Scroll)
+	origFilterKey := filter.Node.KeyFunc
+	filter.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		if ev.Key == core.KeyPgUp || ev.Key == core.KeyPgDn {
+			if scrollKeys != nil && scrollKeys(ev) {
+				return true
+			}
+		}
+		if strings.TrimSpace(filter.Value()) == "" && scrollKeys != nil && scrollKeys(ev) {
+			return true
+		}
+		if origFilterKey != nil {
+			return origFilterKey(n, ev)
+		}
+		return false
+	}
 	hint := widgets.NewText("help.hint", widgets.TextOptions{
-		Text:  "\u2191\u2193 pgup/pgdn scroll \u00b7 esc close",
+		Text:  "type to filter \u00b7 pgup/pgdn scroll \u00b7 esc clear/close",
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
@@ -134,7 +244,7 @@ func (s *Shell) OpenHelp() {
 	s.helpMD = md
 	r := route.Route{Kind: route.Dialog, ID: "help"}
 	s.nav.Bind(r, opentui.ViewBinding{
-		Node: dlg.Root, Focus: dlg.Root, Modal: true,
+		Node: dlg.Root, Focus: filter.Node, Modal: true,
 		Close: dlg.Close, OnClose: cleanup,
 	})
 	if !s.nav.Push(r) {

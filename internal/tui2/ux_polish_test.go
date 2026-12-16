@@ -82,6 +82,30 @@ func TestAltIOpensLatestImagePreview(t *testing.T) {
 	waitForUI(t, app, "image preview closes", func() bool { return sh.imagePreview == nil })
 }
 
+func TestHelpFilterAndClear(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "help-filter", Backend: &fakeBackend{}})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/help")
+	waitForUI(t, app, "help opens", func() bool { return sh.helpOpen })
+	waitText(t, app, sim, "Keyboard shortcuts")
+
+	sim.InjectKeyBytes([]byte("sessions"))
+	waitForUI(t, app, "help filter shows matching lines", func() bool {
+		return strings.Contains(screenText(sim), "/sessions")
+	})
+	waitNoText(t, app, sim, "Keyboard shortcuts")
+
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "esc clears the filter first", func() bool {
+		return sh.helpOpen && strings.Contains(screenText(sim), "Keyboard shortcuts")
+	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "second esc closes help", func() bool { return !sh.helpOpen })
+}
+
 func TestImagePreviewArrowNavigation(t *testing.T) {
 	pathA := writeTestPNG(t)
 	pathB := writeTestPNG(t)

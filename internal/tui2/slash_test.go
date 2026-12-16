@@ -30,9 +30,7 @@ func TestSlashHelpUnknownAndDialogCommands(t *testing.T) {
 	typeAndEnter(sim, "/help")
 	waitForUI(t, app, "help dialog open", func() bool { return sh.helpOpen })
 	text := waitText(t, app, sim, "Keyboard shortcuts")
-	if !strings.Contains(text, "Slash commands") {
-		t.Fatalf("help dialog missing slash commands section:\n%s", text)
-	}
+	waitText(t, app, sim, "Filter help…")
 	if got := uiEval(t, app, func() string { return sh.composer.Value() }); got != "" {
 		t.Fatalf("composer not cleared after /help: %q", got)
 	}
@@ -40,9 +38,13 @@ func TestSlashHelpUnknownAndDialogCommands(t *testing.T) {
 		return sh.helpDLG != nil && sh.helpDLG.Scroll != nil && sh.helpDLG.Scroll.MaxOffset() > 0
 	})
 	sim.InjectKey(tcell.KeyPgDn, 0, 0)
+	waitText(t, app, sim, "Slash commands")
 	waitForUI(t, app, "pgdn scrolls help", func() bool {
 		return sh.helpDLG != nil && sh.helpDLG.Scroll.Offset() > 0
 	})
+	if !strings.Contains(text, "Ctrl+P") {
+		t.Fatalf("help dialog missing keyboard shortcuts:\n%s", text)
+	}
 	sim.InjectKey(tcell.KeyRune, 'G', 0)
 	waitForUI(t, app, "G jumps to bottom of help", func() bool {
 		return sh.helpDLG != nil && sh.helpDLG.Scroll.Offset() == sh.helpDLG.Scroll.MaxOffset()
