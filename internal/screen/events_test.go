@@ -391,7 +391,7 @@ func TestKeyNormalization(t *testing.T) {
 			t.Errorf("ParseCombo(%q): got %q want %q", tc.in, got, tc.want)
 		}
 	}
-	if !IsModifier("Command") || !IsModifier("OPTION") || IsModifier("return") || IsModifier("c") {
+	if !IsModifier("Command") || !IsModifier("OPTION") || !IsModifier("fn") || IsModifier("return") || IsModifier("c") {
 		t.Error("IsModifier misclassified a key")
 	}
 	if got := NormalizeKey("Spacebar"); got != "space" {

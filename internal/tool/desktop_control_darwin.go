@@ -9,6 +9,9 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/screen"
+	"github.com/topcheer/ggcode/internal/screen/mac"
 )
 
 func executeDesktopControl(ctx context.Context, p desktopParams) (Result, error) {
@@ -128,6 +131,10 @@ func mouseClick(ctx context.Context, x, y int, button string, count int) (Result
 	if button != "left" && button != "right" && button != "middle" {
 		return Result{IsError: true, Content: fmt.Sprintf("unknown button %q (left, right, middle)", button)}, nil
 	}
+	// Native CGEvent path (microseconds); falls back to swift -e below.
+	if res, ok, err := nativeCommand(ctx, screen.Command{Verb: "click", X: float64(x), Y: float64(y), Button: button, Count: count}); ok {
+		return res, err
+	}
 	downType := ".leftMouseDown"
 	upType := ".leftMouseUp"
 	if button == "right" {
@@ -168,6 +175,14 @@ func mouseButtonEvent(ctx context.Context, x, y int, button string, down bool) (
 	default:
 		return Result{}, fmt.Errorf("unknown button %q (left, right, middle)", button)
 	}
+	// Native CGEvent path; falls back to swift -e below.
+	ev := screen.Event{Kind: screen.EventMouseUp, HasPos: true, X: float64(x), Y: float64(y), Button: button, ClickState: 1}
+	if down {
+		ev.Kind = screen.EventMouseDown
+	}
+	if res, ok, err := nativePostEvents(ctx, []screen.Event{ev}); ok {
+		return res, err
+	}
 	var swiftType, swiftBtn string
 	switch button {
 	case "left":
@@ -198,11 +213,20 @@ func holdKey(ctx context.Context, keys string, durationMs int) (Result, error) {
 		return Result{}, fmt.Errorf("hold_key requires 'text' (key or combo like 'shift' or 'cmd+tab')")
 	}
 
+	var holdMods []string
 	for _, p := range strings.Split(keys, "+") {
 		switch strings.ToLower(strings.TrimSpace(p)) {
 		case "cmd", "command", "meta", "super", "ctrl", "control", "alt", "option", "opt", "shift":
+			holdMods = append(holdMods, screen.NormalizeKey(p))
 		default:
 			return Result{}, fmt.Errorf("hold_key supports modifier keys only (cmd/ctrl/alt/shift, optionally combined like 'cmd+shift'); System Events cannot hold ordinary key %q - use key_press for taps", p)
+		}
+	}
+
+	// Native CGEvent path (hold, sleep, release); falls back to osascript below.
+	if evs, ok := nativeHoldKeyEvents(holdMods, duration); ok {
+		if res, handled, err := nativePostEvents(ctx, evs); handled {
+			return res, err
 		}
 	}
 
@@ -243,6 +267,9 @@ func applescriptKeyLiteral(keys string) string {
 }
 
 func mouseMove(ctx context.Context, x, y int) (Result, error) {
+	if res, ok, err := nativeCommand(ctx, screen.Command{Verb: "move", X: float64(x), Y: float64(y)}); ok {
+		return res, err
+	}
 	return runSwiftCGEvent(ctx, fmt.Sprintf(`
 import CoreGraphics
 let point = CGPoint(x: %d, y: %d)
@@ -263,6 +290,10 @@ func mouseDrag(ctx context.Context, x, y, toX, toY, durationMs int) (Result, err
 		if steps > 250 {
 			steps = 250
 		}
+	}
+	// Native CGEvent path; falls back to swift -e below.
+	if res, ok, err := nativePostEvents(ctx, nativeDragEvents(x, y, toX, toY, durationMs)); ok {
+		return res, err
 	}
 	return runSwiftCGEvent(ctx, fmt.Sprintf(`
 import CoreGraphics
@@ -301,6 +332,10 @@ eUp?.post(tap: .cghidEventTap)
 const scrollPixelsPerStep = 40
 
 func mouseScroll(ctx context.Context, x, y int, direction string, amount int) (Result, error) {
+	// Native CGEvent path; falls back to swift -e below.
+	if res, ok, err := nativePostEvents(ctx, nativeScrollEvents(x, y, direction, amount)); ok {
+		return res, err
+	}
 	yDelta := amount * scrollPixelsPerStep
 	if direction == "down" {
 		yDelta = -yDelta
@@ -331,7 +366,10 @@ end tell`)
 }
 
 func typeText(ctx context.Context, text string) (Result, error) {
-
+	// Native CGEvent path; falls back to swift -e below.
+	if res, ok, err := nativeCommand(ctx, screen.Command{Verb: "type", Text: text}); ok {
+		return res, err
+	}
 	return runSwiftCGEvent(ctx, fmt.Sprintf(`
 import CoreGraphics
 let text = "%s"
@@ -418,6 +456,12 @@ func modifierClick(ctx context.Context, x, y int, modifiers, button string) (Res
 			flags |= 1 << 23
 		}
 	}
+	// Native CGEvent path (hold modifiers, click, release); falls back to swift -e below.
+	if evs, ok := nativeModifierClickEvents(x, y, mods, button); ok {
+		if res, handled, err := nativePostEvents(ctx, evs); handled {
+			return res, err
+		}
+	}
 	return runSwiftCGEvent(ctx, fmt.Sprintf(`
 import CoreGraphics
 let point = CGPoint(x: %d, y: %d)
@@ -434,7 +478,12 @@ eUp?.post(tap: .cghidEventTap)
 }
 
 func mousePosition(ctx context.Context) (Result, error) {
-
+	// Native cursor read (~1 us); falls back to swift -e below.
+	if mac.Permissions().Accessibility {
+		if x, y, err := mac.CursorPosition(); err == nil {
+			return Result{Content: fmt.Sprintf("%d %d", int(x), int(y))}, nil
+		}
+	}
 	cmd := exec.CommandContext(ctx, "swift", "-e", `
 import CoreGraphics
 import Foundation
@@ -725,6 +774,14 @@ func keyComboResult(ctx context.Context, combo string) (Result, error) {
 
 	key := strings.TrimSpace(parts[len(parts)-1])
 	keyLower := strings.ToLower(key)
+
+	// Native CGEvent path when every key name is known to the macOS key table;
+	// literal keystrokes and unknown-key errors keep the AppleScript path.
+	if evs, ok := nativeKeyComboEvents(parts); ok {
+		if res, handled, err := nativePostEvents(ctx, evs); handled {
+			return res, err
+		}
+	}
 
 	modList := ""
 	if len(modifiers) > 0 {

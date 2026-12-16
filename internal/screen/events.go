@@ -158,6 +158,7 @@ var canonicalModifiers = map[string]string{
 	"ctrl": "ctrl", "control": "ctrl",
 	"alt": "alt", "option": "alt", "opt": "alt",
 	"shift": "shift",
+	"fn":    "fn",
 }
 
 // NormalizeKey returns the canonical name of a key or modifier.
