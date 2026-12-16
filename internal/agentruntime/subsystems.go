@@ -182,6 +182,14 @@ func NewSubAgentManager(
 		WorkingDir:      workingDir,
 	})
 
+	// The bounded GUI planner loop (M4 of docs/design/screen-control-go.md)
+	// plans with the same provider and acts through desktop_control.
+	_ = registry.Register(tool.ScreenAgentTool{
+		Provider:       prov,
+		ProviderGetter: providerGetter,
+		WorkingDir:     workingDir,
+	})
+
 	_ = registry.Register(tool.BestOfNTool{
 		Manager:         mgr,
 		Run:             BestOfNRunnerFor(spawnTool, mgr),

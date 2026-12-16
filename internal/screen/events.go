@@ -453,7 +453,9 @@ func planPress(keys, base []string) []Event {
 		}
 		mains = append(mains, nk)
 	}
-	evs := make([]Event, 0, 2*len(mods)+2*len(mains))
+	// A constant capacity: size arithmetic on len() trips CodeQL's
+	// go/allocation-size-overflow, and 8 covers every realistic chord.
+	evs := make([]Event, 0, 8)
 	acc := append([]string(nil), base...)
 	preHeld := make(map[string]bool, len(base))
 	for _, b := range base {
@@ -486,7 +488,8 @@ func ReleaseAll(held *HeldState) []Event {
 	if held == nil {
 		return nil
 	}
-	evs := make([]Event, 0, len(held.Keys)+1)
+	// A constant capacity (see planPress).
+	evs := make([]Event, 0, 8)
 	if held.Button != "" {
 		evs = append(evs, Event{Kind: EventMouseUp, Button: held.Button, ClickState: 1, Modifiers: held.Modifiers()})
 		held.Button = ""
