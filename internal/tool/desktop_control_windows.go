@@ -186,6 +186,12 @@ func virtualScreen() (vsx, vsy, vsw, vsh int32) {
 }
 
 func executeDesktopControl(ctx context.Context, p desktopParams) (Result, error) {
+	// In-process planner path (interactive session only). handled=false keeps
+	// the legacy SendInput/PowerShell helpers below: in a WinRM session there is
+	// no desktop, and legacy keeps its own error messages.
+	if res, handled, err := nativeDesktopAction(ctx, p); handled {
+		return res, err
+	}
 	switch p.Action {
 
 	case "click", "double_click", "triple_click":

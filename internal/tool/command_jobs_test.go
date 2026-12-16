@@ -51,9 +51,7 @@ func TestCommandJobManagerOwnerContextCancellationDoesNotStopJob(t *testing.T) {
 		t.Fatalf("expected running status after owner context cancel, got %s", snap.Status)
 	}
 
-	if _, err := mgr.Stop(started.ID); err != nil {
-		t.Fatalf("stop command job: %v", err)
-	}
+	stopJobTolerant(t, mgr, started.ID)
 }
 
 func TestCommandJobManagerWaitHonoursCancelledContext(t *testing.T) {
@@ -72,8 +70,24 @@ func TestCommandJobManagerWaitHonoursCancelledContext(t *testing.T) {
 		t.Fatalf("expected context error on cancelled context, got snapshot: %+v", snap)
 	}
 
-	if _, err := mgr.Stop(started.ID); err != nil {
-		t.Fatalf("stop command job: %v", err)
+	stopJobTolerant(t, mgr, started.ID)
+}
+
+// stopJobTolerant stops a job as test cleanup. Stop waits 2 s for the process
+// to exit after cancelling it; on a heavily loaded machine the kill and reap
+// can take longer, which is not what these tests are about.
+func stopJobTolerant(t *testing.T, mgr *CommandJobManager, id string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		_, err := mgr.Stop(id)
+		if err == nil || strings.Contains(err.Error(), "already finished") {
+			return
+		}
+		if !strings.Contains(err.Error(), "still shutting down") || time.Now().After(deadline) {
+			t.Fatalf("stop command job: %v", err)
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 }
 
