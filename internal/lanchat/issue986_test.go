@@ -74,7 +74,11 @@ func TestIssue986WrongKeyStillRejected(t *testing.T) {
 func newIssue986Hub(t *testing.T, mode string) *Hub {
 	t.Helper()
 	store := NewStore(filepath.Join(t.TempDir(), "store"))
-	return NewHub("self-node", mode, "http://127.0.0.1:1", communityKey, store, WorkspaceMeta{})
+	h := NewHub("self-node", mode, "http://127.0.0.1:1", communityKey, store, WorkspaceMeta{})
+	// Close waits for the async key-pin saves, so removing the TempDir after
+	// the test never races a save that is still writing.
+	t.Cleanup(h.Close)
+	return h
 }
 
 func TestIssue986DaemonHumanDMRequiresApproval(t *testing.T) {

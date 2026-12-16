@@ -35,6 +35,11 @@ type Hub struct {
 	mu sync.RWMutex
 
 	closeOnce sync.Once
+	// persistWG tracks the async key-pin saves so Close can wait for them:
+	// a save still running after Close returned raced callers removing the
+	// store directory (tests hit "TempDir RemoveAll cleanup: directory not
+	// empty").
+	persistWG sync.WaitGroup
 
 	nodeID    string
 	humanNick string
@@ -1744,7 +1749,9 @@ func (h *Hub) persistPinsLocked() {
 	}
 	dir := h.store.dir
 
+	h.persistWG.Add(1)
 	safego.Go("lanchat.persistPins", func() {
+		defer h.persistWG.Done()
 		if err := SaveKeyPins(dir, pins); err != nil {
 			debug.Log("lanchat", "persist key pins: %v", err)
 		}
@@ -2228,6 +2235,8 @@ func (h *Hub) hasMessageLocked(msgID string) bool {
 
 func (h *Hub) Close() {
 	h.closeOnce.Do(func() {
+		// Let in-flight pin saves finish before callers remove the store dir.
+		waitHubPersist(&h.persistWG, hubPersistWait)
 
 		h.mu.Lock()
 		pending := append([]PendingAgentMsg(nil), h.pendingApproval...)
