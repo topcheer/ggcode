@@ -148,22 +148,24 @@ func runOpenTUI(
 	if webuiSrv != nil {
 		defer webuiSrv.Close()
 	}
+	imagePlan := imageproto.DetectRuntime(os.Getenv, true)
 	var sh *tui2.Shell
 	sh = tui2.New(tui2.Options{
-		Theme:              &theme,
-		ThemeName:          themeName,
-		Language:           cfg.Language,
-		ImageProtocol:      imageproto.Detect(os.Getenv, true),
-		OnboardingRequired: strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
-		Title:              "ggcode \u00b7 opentui",
-		SessionName:        ses.Title,
-		Model:              cfg.Model,
-		Vendor:             cfg.Vendor,
-		Backend:            backend,
-		Messages:           msgs,
-		Sessions:           loadSessionSummaries(store, workingDir, ses.ID, ses.Title),
-		ActiveSessionID:    ses.ID,
-		ModelOptions:       openTUIModelOptions(cfg),
+		Theme:                &theme,
+		ThemeName:            themeName,
+		Language:             cfg.Language,
+		ImageProtocol:        imagePlan.Protocol,
+		ImageTmuxPassthrough: imagePlan.TmuxPassthrough,
+		OnboardingRequired:   strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
+		Title:                "ggcode \u00b7 opentui",
+		SessionName:          ses.Title,
+		Model:                cfg.Model,
+		Vendor:               cfg.Vendor,
+		Backend:              backend,
+		Messages:             msgs,
+		Sessions:             loadSessionSummaries(store, workingDir, ses.ID, ses.Title),
+		ActiveSessionID:      ses.ID,
+		ModelOptions:         openTUIModelOptions(cfg),
 		OnSessionSelect: func(id string) {
 			loaded, err := store.Load(id)
 			if err != nil || loaded == nil {

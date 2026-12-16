@@ -190,3 +190,68 @@ func TestNativeKittyTranscriptAndPendingPreviewFlush(t *testing.T) {
 		return strings.Contains(tty.String(), "\x1b_Ga=T,f=100,t=d,c=")
 	})
 }
+
+func TestNativeImagePlanITerm2AndTmuxPassthrough(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("TMUX", "")
+
+	path := writeTestPNG(t)
+	ref := ImageRef{Path: path, Label: "dot.png", Source: "preview"}
+
+	t.Run("iterm2", func(t *testing.T) {
+		sim := newSim(t, 80, 24)
+		tty := &nativeFakeTTY{}
+		fs := &nativeFakeScreen{Screen: sim, tty: tty}
+		app := opentui.New(opentui.Options{Screen: fs, Mouse: true})
+		sh := New(Options{App: app, SessionName: "native-iterm", ImageProtocol: imageproto.ITerm2})
+		sh.OpenImagePreview(ref)
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			app.RenderFrame()
+			sh.imageMu.Lock()
+			_, ok := sh.imageEncoded[ref.cacheKey()]
+			sh.imageMu.Unlock()
+			if ok {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("image was not encoded in time")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		app.RenderFrame()
+		if got := tty.String(); !strings.Contains(got, "\x1b]1337;File=inline=1") {
+			t.Fatalf("missing iTerm2 OSC 1337 flush: %q", got)
+		}
+	})
+
+	t.Run("tmux passthrough", func(t *testing.T) {
+		sim := newSim(t, 80, 24)
+		tty := &nativeFakeTTY{}
+		fs := &nativeFakeScreen{Screen: sim, tty: tty}
+		app := opentui.New(opentui.Options{Screen: fs, Mouse: true})
+		sh := New(Options{
+			App: app, SessionName: "native-tmux",
+			ImageProtocol: imageproto.Kitty, ImageTmuxPassthrough: true,
+		})
+		sh.OpenImagePreview(ref)
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			app.RenderFrame()
+			sh.imageMu.Lock()
+			_, ok := sh.imageEncoded[ref.cacheKey()]
+			sh.imageMu.Unlock()
+			if ok {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("image was not encoded in time")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		app.RenderFrame()
+		if got := tty.String(); !strings.Contains(got, "\x1bPtmux;\x1b\x1b[") || !strings.Contains(got, "\x1b\x1b_Ga=T,f=100") {
+			t.Fatalf("missing tmux-wrapped Kitty flush: %q", got)
+		}
+	})
+}

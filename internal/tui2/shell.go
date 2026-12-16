@@ -55,91 +55,92 @@ type ShareInvite struct {
 // Options configures the opentui shell. App is optional for tests; when nil the
 // shell creates its own opentui app.
 type Options struct {
-	App                 *opentui.App
-	Title               string
-	SessionName         string
-	Model               string
-	Vendor              string
-	Backend             Backend
-	Messages            []Message
-	Sessions            []SessionSummary
-	ActiveSessionID     string
-	OnSubmit            func(string)
-	OnSessionSelect     func(string)
-	OnNewSession        func()
-	OnSessionRename     func(id, title string) error
-	OnSessionDelete     func(id string) error
-	OnSessionPin        func(id string, pinned bool) error
-	SessionSearch       func(query string, limit int) []SessionSearchHit
-	OnSessionTags       func(id string, add, remove []string) ([]string, error)
-	OnSessionBranch     func(dropRounds int, rewind bool) (BranchResult, error)
-	OnSessionBranches   func() []BranchInfo
-	ConfigProvider      func() []SettingInfo
-	StatsProvider       func() string
-	UsageProvider       func() []UsageInfo
-	GoalProvider        func() string
-	OnDiagnostic        func(kind, arg string) (string, error)
-	OnInitProject       func() (string, error)
-	OnExportTrace       func(id string, otel bool) (string, error)
-	OnBugReport         func() string
-	OnCommitPrompt      func(amend bool, custom string) (string, error)
-	OnLanChatReport     func() string
-	OnGuidance          func(arg string) string
-	OnForecast          func(arg string) string
-	OnLanguageChange    func(lang string) error
-	OnStyleChange       func(style string) error
-	OnNickChange        func(nick string) error
-	OnReviewPrompt      func() (string, error)
-	OnReflect           func() (string, error)
-	OnNotifyChange      func(arg string) (string, error)
-	OnTmuxCommand       func(arg string) (string, error)
-	OnImpersonateReport func() string
-	OnStreamReport      func() string
-	OnStreamAction      func(action string) error
-	OnKnightReport      func(section string) string
-	OnKnightAction      func(action string) (string, error)
-	OnboardingRequired  bool
-	Language            string
-	ImageProtocol       imageproto.Protocol
-	OnThemeSelect       func(name string) error
-	ThemeName           string
-	OnModelSwitch       func(vendor, endpoint, model string) error
-	ModelOptions        []ModelOption
-	OnTurnComplete      func()
-	MCPProvider         func() []MCPInfo
-	OnMCPAction         func(action, name string) error
-	IMProvider          func() []IMAdapterInfo
-	OnIMAction          func(action, name string) error
-	TaskProvider        func() []TaskInfo
-	OnTaskStatus        func(id, status string) error
-	CronProvider        func() []CronInfo
-	OnCronAction        func(action, id string) error
-	OnCronCreate        func(schedule, prompt string, recurring, queueIfBusy bool) error
-	OnCronUpdate        func(id, schedule, prompt string, queueIfBusy bool) error
-	OnCronValidate      func(schedule string) (string, error)
-	OnWebUIURL          func() string
-	OnShareStart        func() (ShareInvite, error)
-	OnShareStop         func() error
-	OnShareStatus       func() string
-	OnStreamEvent       func(provider.StreamEvent)
-	OnUserPrompt        func(string)
-	OnRestart           func(debug bool)
-	OnUpdateCheck       func() (string, error)
-	OnUpdateApply       func() (string, error)
-	OnUpdateReview      func() (UpdateReview, error)
-	MCPConfigProvider   func() []MCPServerConfigInfo
-	OnMCPSave           func(MCPServerConfigInfo) error
-	IMConfigProvider    func() []IMAdapterConfigInfo
-	OnIMSave            func(original string, in IMAdapterConfigInfo) error
-	OnIMDelete          func(name string) error
-	OnIMBind            func(name string) error
-	OnIMUnbind          func(name string) error
-	OnIMClearChannel    func(name string) error
-	OnIMQR              func(name string) (qr, uri string, err error)
-	SettingsProvider    func() SettingsInput
-	OnSettingsSave      func(SettingsInput) error
-	PluginProvider      func() []PluginInfo
-	Theme               *Theme
+	App                  *opentui.App
+	Title                string
+	SessionName          string
+	Model                string
+	Vendor               string
+	Backend              Backend
+	Messages             []Message
+	Sessions             []SessionSummary
+	ActiveSessionID      string
+	OnSubmit             func(string)
+	OnSessionSelect      func(string)
+	OnNewSession         func()
+	OnSessionRename      func(id, title string) error
+	OnSessionDelete      func(id string) error
+	OnSessionPin         func(id string, pinned bool) error
+	SessionSearch        func(query string, limit int) []SessionSearchHit
+	OnSessionTags        func(id string, add, remove []string) ([]string, error)
+	OnSessionBranch      func(dropRounds int, rewind bool) (BranchResult, error)
+	OnSessionBranches    func() []BranchInfo
+	ConfigProvider       func() []SettingInfo
+	StatsProvider        func() string
+	UsageProvider        func() []UsageInfo
+	GoalProvider         func() string
+	OnDiagnostic         func(kind, arg string) (string, error)
+	OnInitProject        func() (string, error)
+	OnExportTrace        func(id string, otel bool) (string, error)
+	OnBugReport          func() string
+	OnCommitPrompt       func(amend bool, custom string) (string, error)
+	OnLanChatReport      func() string
+	OnGuidance           func(arg string) string
+	OnForecast           func(arg string) string
+	OnLanguageChange     func(lang string) error
+	OnStyleChange        func(style string) error
+	OnNickChange         func(nick string) error
+	OnReviewPrompt       func() (string, error)
+	OnReflect            func() (string, error)
+	OnNotifyChange       func(arg string) (string, error)
+	OnTmuxCommand        func(arg string) (string, error)
+	OnImpersonateReport  func() string
+	OnStreamReport       func() string
+	OnStreamAction       func(action string) error
+	OnKnightReport       func(section string) string
+	OnKnightAction       func(action string) (string, error)
+	OnboardingRequired   bool
+	Language             string
+	ImageProtocol        imageproto.Protocol
+	ImageTmuxPassthrough bool
+	OnThemeSelect        func(name string) error
+	ThemeName            string
+	OnModelSwitch        func(vendor, endpoint, model string) error
+	ModelOptions         []ModelOption
+	OnTurnComplete       func()
+	MCPProvider          func() []MCPInfo
+	OnMCPAction          func(action, name string) error
+	IMProvider           func() []IMAdapterInfo
+	OnIMAction           func(action, name string) error
+	TaskProvider         func() []TaskInfo
+	OnTaskStatus         func(id, status string) error
+	CronProvider         func() []CronInfo
+	OnCronAction         func(action, id string) error
+	OnCronCreate         func(schedule, prompt string, recurring, queueIfBusy bool) error
+	OnCronUpdate         func(id, schedule, prompt string, queueIfBusy bool) error
+	OnCronValidate       func(schedule string) (string, error)
+	OnWebUIURL           func() string
+	OnShareStart         func() (ShareInvite, error)
+	OnShareStop          func() error
+	OnShareStatus        func() string
+	OnStreamEvent        func(provider.StreamEvent)
+	OnUserPrompt         func(string)
+	OnRestart            func(debug bool)
+	OnUpdateCheck        func() (string, error)
+	OnUpdateApply        func() (string, error)
+	OnUpdateReview       func() (UpdateReview, error)
+	MCPConfigProvider    func() []MCPServerConfigInfo
+	OnMCPSave            func(MCPServerConfigInfo) error
+	IMConfigProvider     func() []IMAdapterConfigInfo
+	OnIMSave             func(original string, in IMAdapterConfigInfo) error
+	OnIMDelete           func(name string) error
+	OnIMBind             func(name string) error
+	OnIMUnbind           func(name string) error
+	OnIMClearChannel     func(name string) error
+	OnIMQR               func(name string) (qr, uri string, err error)
+	SettingsProvider     func() SettingsInput
+	OnSettingsSave       func(SettingsInput) error
+	PluginProvider       func() []PluginInfo
+	Theme                *Theme
 }
 
 type queuedPrompt struct {
@@ -371,6 +372,10 @@ func New(opts Options) *Shell {
 		sidebarShown:  true,
 		modelOptions:  append([]ModelOption(nil), opts.ModelOptions...),
 	}
+	opts.App.SetImagePlan(imageproto.Plan{
+		Protocol:        opts.ImageProtocol,
+		TmuxPassthrough: opts.ImageTmuxPassthrough,
+	})
 	s.initSessions()
 	if s.backend == nil && opts.OnSubmit == nil {
 		// A shell can still render local messages without a backend.
