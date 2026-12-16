@@ -214,6 +214,36 @@ emitted two 30s stream-stall warnings and a retry, then completed with
 returned to `zsh` with the TUI process gone. The stall is provider-side
 (`internal/agent/stream_health.go`) and does not block the release path.
 
+## Image rendering roadmap (Phase 1)
+
+Status 2026-12-16: **Phase 1 implemented** in tui2 (commit `9778b1791`):
+
+- Auto-detection of local image paths in assistant output and tool
+  arguments/results (markdown, HTML img, quoted paths, bare paths; URLs
+  ignored; file magic/size validated).
+- `IMAGE` transcript rows with half-block thumbnails, clickable for a
+  fullscreen preview overlay (`Esc` or outside click closes).
+- Pending-image preview strip above the composer for `/image` and clipboard
+  paste, also clickable for fullscreen preview.
+- Asynchronous decode plus scaled-thumbnail cache; large transcript reloads
+  keep a fast no-image path.
+- History/session reload re-runs detection over loaded entries.
+
+Tests: `TestExtractImageCandidates`,
+`TestAssistantImageDetectionCreatesThumbnailAndPreview`,
+`TestToolResultImageDetectionCreatesThumbnail`,
+`TestPendingImagePreviewStripShowsAndOpensPreview`.
+
+Real TUI smoke: `/image /tmp/e2e-dot.png` rendered the pending strip with
+half-block pixels and clickable preview header. A real-model assistant
+detection attempt hit a provider `403 Access forbidden` before output; this
+is a provider auth failure, not a rendering failure.
+
+Phase 2 (go-opentui Kitty/Sixel/iTerm2 protocol layer) is not implemented:
+go-opentui v0.1.0 has no image node/protocol API, so it needs a new library
+release before tui2 can replace the half-block fallback with native
+terminal graphics.
+
 ## Open acceptance items
 
 - [x] Close every `missing` command row above with an implementation or a
@@ -270,3 +300,4 @@ returned to `zsh` with the TUI process gone. The stall is provider-side
 | 2026-12-15 | Published-module real-model E2E (`20261215-223942-98ce3a6e4ff60065`) | Two 30s provider stall warnings, then THINKING + `TOOL · Run echo E2E_OK · done` + `DONE`; 0 think markers; `/quit` returned to zsh. |
 | 2026-12-15 | `/image` real-TUI smoke | Attached a 1x1 PNG; composer placeholder/status updated, `/image list` showed it, `/image clear` reset placeholder/status, `/quit` returned to zsh. |
 | 2026-12-15 | `/image` real-model submit (`20261215-234953-44097cf1631e5b4c`) | User message persisted a `image/png` content block; only one user message, so no text-only fallback retry was recorded. Assistant replied `DONE`; one 30s provider stall warning; no error entry; `/quit` returned to zsh. |
+| 2026-12-16 | Image Phase 1 real-TUI smoke | `/image /tmp/e2e-dot.png` rendered pending thumbnail strip with half-block pixels; real-model assistant detection attempt stopped at provider 403 before output. |
