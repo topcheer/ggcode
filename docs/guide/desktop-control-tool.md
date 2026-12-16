@@ -208,6 +208,21 @@ verdict plus the events it would post) without posting anything - a cheap way
 to see what the planner would do. `model` picks the planner model on the
 current endpoint; a cheap fast model is enough.
 
+`fast_model` turns on the model risk layer (M3): a cheap fast model scores
+every planned action 1..5 within `risk_timeout_ms` (default 400 ms; API
+models usually need 2000+). A score of 4 or more needs `confirm_risky` - the
+run stops with `needs confirm_risky (risk N/5): ...` unless the caller
+confirms, `dry_run` shows `would require confirm_risky`, and a confirmed
+action is noted in the transcript. The offline heuristic stays the floor (it
+runs in `desktop_control` regardless) and the fallback on a timeout or a bad
+answer; moves, waits, notes and a short single-line `type` into a known text
+field are not scored. The same model decides whether a screen change during
+planning invalidates the plan (the replan watch): a clock or a cursor blink
+keeps the plan, a dialog or a navigation re-plans.
+
+`include_frame=true` attaches the annotated observation (refs drawn, max
+1280 px) to the planner prompt for vision-capable models.
+
 ## Safety
 
 - `quit_app`, `close_window`, quit key combos (`cmd+q`, `ctrl+q`,

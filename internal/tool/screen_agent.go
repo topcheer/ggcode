@@ -45,6 +45,9 @@ const (
 	// which a change during planning counts as "unexpected" and forces a
 	// replan; a blinking caret or a clock is far below it.
 	agentReplanRectShare = 0.15
+	// agentFrameMaxWidth caps the frame attached for a vision planner
+	// (include_frame); the full-resolution display is far too many tokens.
+	agentFrameMaxWidth = 1280
 )
 
 func (t ScreenAgentTool) Name() string { return "screen_agent" }
@@ -61,7 +64,9 @@ func (t ScreenAgentTool) Description() string {
 	return "Run a bounded GUI planner loop on the desktop (macOS first): one call observes the screen (header + numbered element table), asks a model for the next line commands, executes them through desktop_control (deny gate, confirm_risky, dry_run, settle and held state all apply), settles, re-observes and repeats until the planner says done, the repeat guard or the safety gate stops it, or max_steps is reached. " +
 		"Line grammar the planner uses: click <@ref|x y|\"label\"> / double_click / right_click / move x y / drag x1 y1 x2 y2 / type <text> / press <key> / scroll <up|down> [n] [at x y] / menu <Menu > Item> / wait <ms> / note <text> / done <summary>. " +
 		"Simple tasks (scroll down, page down, reload, back, new tab, close tab, next tab, zoom in/out, find <text>, minimize, fullscreen) run instantly without a model call. " +
-		"Returns a transcript with per-step timings and the final observation (annotated frame). dry_run observes the screen but previews every action without posting anything; destructive actions are refused unless confirm_risky=true. Nothing is hidden from you: read the transcript before assuming the task worked."
+		"Returns a transcript with per-step timings and the final observation (annotated frame). dry_run observes the screen but previews every action without posting anything; destructive actions are refused unless confirm_risky=true. " +
+		"fast_model adds the model risk layer: a cheap fast model scores every planned action 1..5 (risk_timeout_ms budget, default 400; the offline heuristic is the floor and the fallback) and decides whether a screen change during planning invalidates the plan; include_frame attaches the annotated observation to the planner prompt for vision-capable models. " +
+		"Nothing is hidden from you: read the transcript before assuming the task worked."
 }
 
 func (t ScreenAgentTool) Parameters() json.RawMessage {
@@ -87,6 +92,18 @@ func (t ScreenAgentTool) Parameters() json.RawMessage {
     "model": {
       "type": "string",
       "description": "Optional planner model on the current endpoint (a cheap fast model is enough). Defaults to the session's fast model or the main model."
+    },
+    "fast_model": {
+      "type": "string",
+      "description": "Optional cheap fast model for the safety layer: scores every planned action 1..5 (4+ needs confirm_risky; the offline heuristic stays the floor and the fallback) and decides whether a screen change during planning invalidates the plan. Off by default."
+    },
+    "risk_timeout_ms": {
+      "type": "integer",
+      "description": "Budget per fast_model call (default 400 ms; API models usually need 2000+). On timeout the offline heuristic decides."
+    },
+    "include_frame": {
+      "type": "boolean",
+      "description": "Attach the annotated observation frame (refs drawn, max 1280 px) to the planner prompt. Only for vision-capable planner models. Default false."
     }
   },
   "required": ["task"]
@@ -94,11 +111,14 @@ func (t ScreenAgentTool) Parameters() json.RawMessage {
 }
 
 type screenAgentParams struct {
-	Task         string `json:"task"`
-	MaxSteps     int    `json:"max_steps"`
-	DryRun       bool   `json:"dry_run"`
-	ConfirmRisky bool   `json:"confirm_risky"`
-	Model        string `json:"model"`
+	Task          string `json:"task"`
+	MaxSteps      int    `json:"max_steps"`
+	DryRun        bool   `json:"dry_run"`
+	ConfirmRisky  bool   `json:"confirm_risky"`
+	Model         string `json:"model"`
+	FastModel     string `json:"fast_model"`
+	RiskTimeoutMs int    `json:"risk_timeout_ms"`
+	IncludeFrame  bool   `json:"include_frame"`
 }
 
 func (t ScreenAgentTool) currentProvider() provider.Provider {
@@ -125,6 +145,13 @@ type agentRun struct {
 	summary    string
 	// lastObs is the observation text fed to the planner.
 	lastObs string
+	// fast is the cheap model behind the risk layer (nil = layer off).
+	fast       provider.Provider
+	riskBudget time.Duration
+	// frames (include_frame) attaches the annotated observation to the
+	// planner prompt; lastFrame is the most recent one.
+	frames    bool
+	lastFrame *ResultImage
 }
 
 func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Result, error) {
@@ -148,6 +175,16 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		model = t.FastModel
 	}
 	r := &agentRun{tool: t, task: task, maxSteps: steps, dryRun: in.DryRun, confirm: in.ConfirmRisky, model: model}
+	if in.FastModel != "" {
+		if p := t.currentProvider(); p != nil {
+			r.fast = provider.CloneProviderWithModel(p, in.FastModel)
+		}
+	}
+	r.riskBudget = agentRiskTimeout
+	if in.RiskTimeoutMs > 0 {
+		r.riskBudget = time.Duration(in.RiskTimeoutMs) * time.Millisecond
+	}
+	r.frames = in.IncludeFrame
 	start := time.Now()
 
 	// Instant grammar: a whole-phrase task needs no planner at all.
@@ -186,15 +223,21 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		// plan may be stale. Re-observe and ask again; bounded so a busy
 		// screen cannot eat the budget.
 		if rect, changed := r.changedSince(ctx, base); changed {
-			replans++
-			if replans > agentMaxReplans {
-				return r.result(ctx, "stopped: the screen kept changing while planning", start), nil
+			// With a fast model, ask whether the change touches the plan at
+			// all (a clock or a blinking cursor does not).
+			if !r.needsReplan(ctx, cmds, rectString(*rect)) {
+				r.notes = append(r.notes, fmt.Sprintf("replan watch: screen changed while planning (rect %s) - fast model kept the plan", rectString(*rect)))
+			} else {
+				replans++
+				if replans > agentMaxReplans {
+					return r.result(ctx, "stopped: the screen kept changing while planning", start), nil
+				}
+				r.notes = append(r.notes, fmt.Sprintf("replan watch: screen changed while planning (rect %s) - re-observing", rectString(*rect)))
+				obs = r.observe(ctx)
+				base, _, _, _ = r.probe(ctx)
+				step-- // a replan is not a step
+				continue
 			}
-			r.notes = append(r.notes, fmt.Sprintf("replan watch: screen changed while planning (rect %s) - re-observing", rectString(*rect)))
-			obs = r.observe(ctx)
-			base, _, _, _ = r.probe(ctx)
-			step-- // a replan is not a step
-			continue
 		}
 		for _, c := range cmds {
 			switch c.Kind {
@@ -225,6 +268,23 @@ func (r *agentRun) exec(ctx context.Context, c agentCommand) bool {
 	p := c.Params
 	p.ConfirmRisky = r.confirm
 	p.DryRun = r.dryRun
+	// Fast-model risk layer (M3): opt-in via fast_model. The offline heuristic
+	// is the floor and runs inside desktop_control regardless; the model can
+	// only add a confirmation.
+	if r.fast != nil && agentScored(c) {
+		if v := r.modelRisk(ctx, c); v.Score >= agentRiskConfirmScore {
+			switch {
+			case r.confirm:
+				r.notes = append(r.notes, fmt.Sprintf("confirmed (risk %d/5): %s - %s", v.Score, c.Line, v.Reason))
+			case r.dryRun:
+				r.steps = append(r.steps, fmt.Sprintf("%d. %s risk %d/5: would require confirm_risky - %s", len(r.steps)+1, c.Line, v.Score, v.Reason))
+			default:
+				r.steps = append(r.steps, fmt.Sprintf("%d. %s needs confirm_risky (risk %d/5): %s", len(r.steps)+1, c.Line, v.Score, v.Reason))
+				r.stop = "needs confirm_risky - " + v.Reason
+				return true
+			}
+		}
+	}
 	raw, _ := json.Marshal(p)
 	start := time.Now()
 	res, err := DesktopControlTool{WorkingDir: r.tool.WorkingDir}.Execute(ctx, raw)
@@ -285,14 +345,23 @@ func (r *agentRun) observe(ctx context.Context) Result {
 	// Observations are read-only, so dry_run observes too: a preview planned
 	// against the real screen is worth far more than one planned blind. Only
 	// input is withheld.
-	no := false
-	p := desktopParams{Action: "observe", Annotate: &no} // the planner reads text; annotation is for the final frame
+	annotate := r.frames // include_frame wants the refs drawn on the picture
+	p := desktopParams{Action: "observe", Annotate: &annotate}
+	if r.frames {
+		p.MaxWidth = agentFrameMaxWidth
+	}
 	res, err := r.tool.observe(ctx, p)
 	if err != nil {
 		debug.Log("screen", "agent observe failed: %v", err)
 		return Result{Content: "(observation failed: " + err.Error() + ")"}
 	}
 	r.lastObs = res.Content
+	if len(res.Images) > 0 {
+		r.lastFrame = &res.Images[0]
+		if r.frames {
+			r.images = res.Images // the final result carries the last frame
+		}
+	}
 	return res
 }
 
@@ -336,9 +405,13 @@ func (r *agentRun) plan(ctx context.Context, obs Result, step int) (string, erro
 	if r.model != "" {
 		p = provider.CloneProviderWithModel(p, r.model)
 	}
+	blocks := []provider.ContentBlock{provider.TextBlock(r.plannerPrompt(step, obs.Content))}
+	if r.frames && r.lastFrame != nil && r.lastFrame.Base64 != "" {
+		blocks = append(blocks, provider.ImageBlock(r.lastFrame.MIME, r.lastFrame.Base64))
+	}
 	msgs := []provider.Message{
 		{Role: "system", Content: []provider.ContentBlock{provider.TextBlock(agentPlannerSystem)}},
-		{Role: "user", Content: []provider.ContentBlock{provider.TextBlock(r.plannerPrompt(step, obs.Content))}},
+		{Role: "user", Content: blocks},
 	}
 	return r.tool.chat(ctx, p, msgs)
 }
@@ -367,6 +440,9 @@ func (r *agentRun) plannerPrompt(step int, obs string) string {
 		// the same observation after every line and repeats itself until the
 		// repeat guard stops the run (seen live on the first dry run).
 		b.WriteString("Mode: dry_run - every line is previewed, nothing is posted and the screen will NOT change. Write the first lines of your plan (up to 4), then finish with done.\n")
+	}
+	if r.frames {
+		b.WriteString("The annotated frame is attached as an image; the element refs (@dN) are drawn on it. Use it for anything the table does not describe.\n")
 	}
 	if len(r.steps) == 0 {
 		b.WriteString("Nothing done yet.\n")
