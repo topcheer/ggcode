@@ -96,9 +96,12 @@ That runs `scripts/dev/verify-ci.sh`, which does:
 1. `gofmt -l ./cmd ./internal` cleanliness check
 2. `go mod download`
 3. `go build -tags goolm -o /tmp/ggcode ./cmd/ggcode`
-4. `go vet -tags goolm ./cmd/... ./internal/...`
-5. `go test -tags "goolm,integration" ./cmd/... ./internal/...`
-6. Desktop-module `gofmt` / `go vet` / `go test` when `desktop/ggcode-desktop-wails` is present
+4. `go vet -tags goolm ./...`
+5. goroutine canary check (`go run ./scripts/dev/goroutine_check.go ./internal ./cmd ./desktop`)
+6. `go test -tags goolm` over `./cmd` and each `./internal/<pkg>` chunk — unit tests only, no integration tag
+7. with `VERIFY_CI_FULL=1`: cross-compile, desktop-module `gofmt` / `go vet` / `go test`, desktop frontend Vitest, and `python3 scripts/eval/validate_tasks.py`
+
+`make verify-ci` (and every CI workflow) passes `-tags goolm` only. None of the integration tiers below run in CI — Tier 1 is a manual pre-release step.
 
 ### Integration test tiers
 
@@ -106,12 +109,12 @@ Integration tests use Go build tags to separate three tiers:
 
 | Tier | Build tag | What it runs | When to use |
 |------|-----------|--------------|-------------|
-| **Tier 1** | `integration` | Mock/local tests — no API keys, no network, no external services | CI (always), local dev |
+| **Tier 1** | `integration` | Mock/local tests — no API keys, no network, no external services | Pre-release + local dev (CI does not run it) |
 | **Tier 2** | `integration_local` | Tests requiring LLM API key (`ZAI_API_KEY` or `GGCODE_ZAI_API_KEY`) | Local dev only (needs key) |
 | **Tier 3** | `integration_service` | Tests requiring external services (IM/QQ/TG adapters) | Local dev only (needs service config) |
 
 ```bash
-# CI-safe (unit + Tier 1 integration) — what CI runs for the main module
+# Tier 1 (no keys, no network) — run before every release; no CI job passes the tag
 go test -tags "goolm,integration" ./cmd/... ./internal/...
 
 # Local dev with LLM (Tier 1 + 2)
@@ -123,7 +126,7 @@ go test -tags 'goolm,integration,integration_local,integration_service' ./cmd/..
 
 Tier assignment by file:
 
-**Tier 1** (`integration` — CI-safe):
+**Tier 1** (`integration` — no keys, no network):
 - `cmd/e2e_test/worktree_e2e_test.go` — git worktree operations
 - `internal/context/integration_test.go` — context summarization
 - `internal/im/adapter_close_e2e_test.go` — adapter lifecycle
@@ -155,7 +158,7 @@ The real `ggcode acp` binary on the wire, against a fake model, is checked by `s
 
 Important details:
 
-- CI runs Tier 1 only (`-tags=integration`).
+- CI runs **no** integration tier: `ci.yml`, `release-mas.yml`, `make test` and `make verify-ci` all pass `-tags goolm` only. Run Tier 1 yourself before tagging: `go test -tags "goolm,integration" ./cmd/... ./internal/...`.
 - The verify-ci script unsets `ZAI_API_KEY`, `GGCODE_ZAI_API_KEY`, and `ZAI_MODEL`.
 - The script also clears inherited `GIT_*` environment variables so nested test repos behave like CI.
 
