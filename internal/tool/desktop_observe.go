@@ -177,13 +177,20 @@ func desktopActionChangesState(action string) bool {
 
 // observeDesktopAfter appends the observation to a successful state-changing
 // action's result. Failures of the observation itself are reported inline and
-// never mask the action's own outcome.
-func observeDesktopAfter(ctx context.Context, p desktopParams, res Result) Result {
+// never mask the action's own outcome. before, when given, is the frame
+// probe taken just before the action ran; the default settle uses it to
+// return as soon as the UI has reacted instead of always waiting the full
+// settle_ms.
+func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, before ...[]byte) Result {
 	if res.IsError || p.Observe == "none" || !desktopActionObserves(p) {
 		return res
 	}
 
-	waited := settleDesktop(ctx, p)
+	var beforeFrame []byte
+	if len(before) > 0 {
+		beforeFrame = before[0]
+	}
+	waited := settleDesktop(ctx, p, beforeFrame)
 
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "\n\nObserved %dms after %s", waited.Milliseconds(), p.Action)
@@ -300,9 +307,11 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result) Resul
 	return res
 }
 
-// settleDesktop waits for the UI to react: a fixed settle_ms, or in "stable"
-// mode until two consecutive small frames match (bounded by settle_ms).
-func settleDesktop(ctx context.Context, p desktopParams) time.Duration {
+// settleDesktop waits for the UI to react: in "stable" mode until two
+// consecutive small frames match (bounded by settle_ms); in the default mode
+// a fixed settle_ms, shortened to the moment the screen has reacted when the
+// pre-action frame is known and the native probe is available.
+func settleDesktop(ctx context.Context, p desktopParams, before []byte) time.Duration {
 	start := time.Now()
 	if p.SettleMode == "stable" {
 		maxWait := time.Duration(p.SettleMs) * time.Millisecond
@@ -312,13 +321,85 @@ func settleDesktop(ctx context.Context, p desktopParams) time.Duration {
 		waitDesktopStable(ctx, maxWait)
 		return time.Since(start)
 	}
-	if p.SettleMs > 0 {
-		select {
-		case <-ctx.Done():
-		case <-time.After(time.Duration(p.SettleMs) * time.Millisecond):
-		}
+	wait := time.Duration(p.SettleMs) * time.Millisecond
+	if wait <= 0 {
+		return time.Since(start)
+	}
+	if len(before) > 0 && nativeFrameProbeAvailable() {
+		waitDesktopReacted(ctx, before, wait)
+		return time.Since(start)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(wait):
 	}
 	return time.Since(start)
+}
+
+// desktopReactSettleGrace bounds how long the settle keeps watching after the
+// first change: enough for a menu fade or a repaint to finish, short enough
+// to keep the total wait near settle_ms.
+const desktopReactSettleGrace = 200 * time.Millisecond
+
+// waitDesktopReacted waits for the first change against the pre-action frame
+// and then for two consecutive frames to match again. With no change it
+// returns at the deadline, keeping the legacy fixed-wait ceiling.
+func waitDesktopReacted(ctx context.Context, before []byte, maxWait time.Duration) {
+	deadline := time.Now().Add(maxWait)
+	for {
+		if !time.Now().Before(deadline) {
+			return // nothing changed within settle_ms
+		}
+		if !sleepCtx(ctx, minDuration(desktopStableNativePoll, time.Until(deadline))) {
+			return
+		}
+		cur, ok := nativeFrameSignature(ctx)
+		if !ok {
+			continue
+		}
+		if framesClose(before, cur) {
+			continue
+		}
+		// The UI reacted. Give it a short grace to finish animating.
+		prev := cur
+		grace := time.Now().Add(desktopReactSettleGrace)
+		for time.Now().Before(grace) {
+			if !sleepCtx(ctx, desktopStableNativePoll) {
+				return
+			}
+			next, nok := nativeFrameSignature(ctx)
+			if !nok {
+				return
+			}
+			if framesClose(prev, next) {
+				return
+			}
+			prev = next
+		}
+		return
+	}
+}
+
+// sleepCtx pauses for d or until ctx is done; false means ctx ended.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func minDuration(a, b time.Duration) time.Duration {
+	if b < a {
+		return b
+	}
+	return a
 }
 
 // describeDesktopCapture states how image pixels map onto screen coordinates.

@@ -129,7 +129,8 @@ func (DesktopControlTool) Parameters() json.RawMessage {
     "window": {"type": "string", "description": "wait_for: frontmost window title substring to wait for (case-insensitive)."},
     "open": {"type": "boolean", "default": false, "description": "menu_items: also open the menu so its items appear in the observation with @d refs (macOS)."},
     "actions": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "description": "One action object (same fields as a single call, without observe/settle/capture)."}, "description": "For action=batch: run these in order, stop at the first error, observe once at the end. Refs are resolved when each item runs."},
-    "confirm_risky": {"type": "boolean", "default": false, "description": "Required to run quit_app, close_window or a quit key combo (cmd+q / ctrl+q / alt+f4): the user confirmed unsaved work may be lost."}
+    "confirm_risky": {"type": "boolean", "default": false, "description": "Required to run quit_app, close_window or a quit key combo (cmd+q / ctrl+q / alt+f4): the user confirmed unsaved work may be lost."},
+    "dry_run": {"type": "boolean", "default": false, "description": "Validate the action and describe what it would do (safety gate verdict + planned OS events) without posting input or capturing a screenshot. Riskiness is reported as 'would require confirm_risky' instead of failing."}
   },
   "required": ["action"]
 }`)
@@ -167,6 +168,7 @@ type desktopParams struct {
 	// action object executed in order with one observation at the end.
 	Actions      []json.RawMessage `json:"actions"`
 	ConfirmRisky bool              `json:"confirm_risky"`
+	DryRun       bool              `json:"dry_run"`
 }
 
 func normalizeModifiers(spec string) ([]string, error) {
@@ -381,7 +383,7 @@ func (t DesktopControlTool) Execute(ctx context.Context, input json.RawMessage) 
 		}
 		return annotateDesktopErrcode(res), nil
 	}
-	if reason, risky := desktopRiskyAction(params); risky && !params.ConfirmRisky {
+	if reason, risky := desktopRiskyAction(params); risky && !params.ConfirmRisky && !params.DryRun {
 		return Result{IsError: true, Content: desktopRiskyMessage(reason)}, nil
 	}
 	res, err := runDesktopSingle(ctx, params)
@@ -409,8 +411,19 @@ func runDesktopSingle(ctx context.Context, p desktopParams) (Result, error) {
 		p.X, p.Y = e.centerX(), e.centerY()
 		secure = desktopSecureRole(e.Role)
 	}
+	if p.DryRun {
+		return desktopDryRunResult(p), nil
+	}
 	if reason, risky := desktopRiskyAction(p); risky && !p.ConfirmRisky {
 		return Result{IsError: true, Content: desktopRiskyMessage(reason)}, nil
+	}
+	// Pre-action frame for the change-driven settle (darwin native probe):
+	// it lets the observation return as soon as the UI reacts.
+	var before []byte
+	if p.Observe != "none" && desktopActionObserves(p) && p.SettleMode != "stable" && p.SettleMs > 0 && nativeFrameProbeAvailable() {
+		if sig, ok := nativeFrameSignature(ctx); ok {
+			before = sig
+		}
 	}
 	// #5209 D4: same Execute-level errcode choke point as the browser tool
 	// (narrow scope: browser + desktop_control only).
@@ -419,7 +432,7 @@ func runDesktopSingle(ctx context.Context, p desktopParams) (Result, error) {
 		return res, err
 	}
 	res = desktopMaskTypeResult(res, p, secure)
-	res = observeDesktopAfter(ctx, p, res)
+	res = observeDesktopAfter(ctx, p, res, before)
 	return res, nil
 }
 
