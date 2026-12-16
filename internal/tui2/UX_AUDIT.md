@@ -36,6 +36,8 @@ baseline and the prioritized backlog for making it a complete daily driver.
   the filter before closing, and PgUp/PgDn still scroll.
 - Provider 401/403 errors append an auth next-step row; 429 appends a
   rate/quota next-step row; `/retry` works immediately after either.
+- Common panel titles, filters, action labels, status labels and error
+  guidance now follow `/lang`; Chinese and English both have coverage tests.
 - Help/welcome text updated; tests cover all four additions.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
@@ -43,11 +45,13 @@ baseline and the prioritized backlog for making it a complete daily driver.
 
 ### P0 — complete daily-driver gaps
 
-1. **Full i18n for panel titles and common actions**: `/lang` currently swaps
-   core chrome only; users switching to Chinese still hit English panel text.
+All three P0 items from 2026-12-17 are closed: help filtering, provider
+error guidance, and common panel i18n. Remaining panel body/detail prose and
+the full help document are still English; that is tracked under P1 below.
 
 ### P1 — polish
 
+- Translate remaining panel body/detail prose and the full help document.
 - Group sidebar sessions by project/recency and add a filter.
 - Draft persistence per session (restore an unsent composer draft after restart).
 - Toast history / notification inbox for missed events while scrolled up.
