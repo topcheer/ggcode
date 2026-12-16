@@ -300,8 +300,24 @@ changes for callers that just want a picture.
   window geometry from `xdotool` (X11 only; Wayland captures the primary
   display), OCR from `tesseract` (install `tesseract-ocr-chi-sim` for
   Chinese). `menu_items` is macOS-only.
+- On an X11 session, ggcode builds with an in-process Xlib + XTEST backend
+  (`internal/screen/x11`, needs `libx11-dev` and `libxtst-dev` at build time):
+  pointer and keyboard actions go through the same planner as macOS (XTEST
+  fake events, `drag` honours `duration`, text is typed by remapping a spare
+  keycode) and the observation image, `screenshot` and change probe use
+  `XGetImage` instead of spawning a capture CLI per frame. Without a reachable
+  `$DISPLAY`, on Wayland, or in a cgo-free build, the `xdotool` and CLI paths
+  stay in charge.
 - On Windows the element list comes from UI Automation through Windows
   PowerShell (`System.Windows.Automation`, up to 400 elements); the capture
   probe is DPI-aware while the UIA walk and input share the DPI-unaware
   logical desktop, so one coordinate system covers both. OCR needs the
   optional OCR language pack of the profile languages.
+- On Windows, a process running in an interactive session (console or RDP)
+  plans every pointer and keyboard action in-process (`internal/screen/win`:
+  `SetCursorPos` + `SendInput`, the same planner as macOS, so `drag` honours
+  `duration`) and captures through GDI `BitBlt` in-process: the observation
+  image, the `screenshot` tool and the change probe (`settle`, `wait_change`)
+  no longer spawn PowerShell per frame. From a service session (WinRM, SSH,
+  Task Scheduler without the interactive flag) there is no desktop to capture
+  or type into, so the legacy paths stay in charge there.
