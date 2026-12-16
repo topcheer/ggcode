@@ -34,6 +34,8 @@ baseline and the prioritized backlog for making it a complete daily driver.
 - `/onboard` reopens setup after first run.
 - Help dialog has a fixed filter row: typing filters sections/lines, Esc clears
   the filter before closing, and PgUp/PgDn still scroll.
+- Provider 401/403 errors append an auth next-step row; 429 appends a
+  rate/quota next-step row; `/retry` works immediately after either.
 - Help/welcome text updated; tests cover all four additions.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
@@ -43,8 +45,6 @@ baseline and the prioritized backlog for making it a complete daily driver.
 
 1. **Full i18n for panel titles and common actions**: `/lang` currently swaps
    core chrome only; users switching to Chinese still hit English panel text.
-2. **Provider error recovery**: map 401/403/429 to a next step (login, quota,
-   retry) instead of only showing a raw error row.
 
 ### P1 — polish
 
