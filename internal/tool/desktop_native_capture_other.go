@@ -1,29 +1,19 @@
-//go:build !darwin
+//go:build !darwin && !windows && !(linux && cgo)
 
 package tool
 
 import (
 	"context"
-
-	"github.com/topcheer/ggcode/internal/image"
+	goimage "image"
 )
 
-// Non-darwin builds have no in-process capture bridge: every helper reports
-// unavailable so the observation, screenshot and settle paths keep their
-// existing CLI implementations.
+// Platforms without an in-process capture bridge: nativeGrabRect reports
+// unavailable, which makes every shared helper in
+// desktop_native_capture_common.go return ok=false so the observation,
+// screenshot and settle paths keep their CLI implementations.
 
-func nativeObserveCapture(ctx context.Context, target desktopCaptureRect, opts image.ScreenshotOptions, hideCursor bool) (shot ResultImage, imgScale float64, rawPath string, rawScale float64, ok bool) {
-	return ResultImage{}, 0, "", 0, false
-}
+func nativeCaptureReady() bool { return false }
 
-func nativeScreenshotCapture(params screenshotParams, opts image.ScreenshotOptions) (image.ScreenshotResult, bool) {
-	return image.ScreenshotResult{}, false
-}
-
-func nativeFrameProbeAvailable() bool { return false }
-
-func nativeFrameSignature(ctx context.Context) ([]byte, bool) { return nil, false }
-
-func nativeFrameThumb(ctx context.Context, width int) (thumb []uint8, w, h int, ok bool) {
-	return nil, 0, 0, false
+func nativeGrabRect(ctx context.Context, req nativeGrabRequest) (goimage.Image, bool, error) {
+	return nil, false, nil
 }
