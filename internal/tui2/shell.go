@@ -156,25 +156,26 @@ type Shell struct {
 	backend   Backend
 	nav       *opentui.Navigator
 
-	brand        *widgets.Text
-	headerTitle  *widgets.Text
-	headerHint   *widgets.Text
-	sidebarWrap  *core.Node
-	sidebarNew   *core.Node
-	sidebarList  *widgets.VirtualList
-	sidebarHint  *widgets.Text
-	welcomeWrap  *core.Node
-	welcome      *widgets.Markdown
-	list         *widgets.VirtualList
-	composerWrap *core.Node
-	composer     *widgets.Textarea
-	slashBar     *widgets.Text
-	slashList    []slashCommandSpec
-	slashIdx     int
-	statusIcon   *widgets.Spinner
-	statusText   *widgets.Text
-	modeText     *widgets.Text
-	meter        *widgets.Meter
+	brand           *widgets.Text
+	headerTitle     *widgets.Text
+	headerHint      *widgets.Text
+	sidebarWrap     *core.Node
+	sidebarNew      *core.Node
+	sidebarList     *widgets.VirtualList
+	sidebarHint     *widgets.Text
+	welcomeWrap     *core.Node
+	welcome         *widgets.Markdown
+	list            *widgets.VirtualList
+	composerWrap    *core.Node
+	composer        *widgets.Textarea
+	composerPreview *core.Node
+	slashBar        *widgets.Text
+	slashList       []slashCommandSpec
+	slashIdx        int
+	statusIcon      *widgets.Spinner
+	statusText      *widgets.Text
+	modeText        *widgets.Text
+	meter           *widgets.Meter
 
 	entries           []*Entry
 	nextEntryID       int
@@ -197,6 +198,13 @@ type Shell struct {
 	activeTurn      atomic.Int64
 	spinnerStop     func()
 	pendingImages   []attachedImage
+	turnStartEntry  int
+
+	imageMu      sync.Mutex
+	imageCache   map[string]*imageCacheEntry
+	imageLoading map[string]bool
+	seenImages   map[string]bool
+	imagePreview *imagePreviewState
 
 	streamMu         sync.Mutex
 	pendingText      string
@@ -382,6 +390,7 @@ func New(opts Options) *Shell {
 		s.appendEntry(entryFromMessage(m), false)
 	}
 	s.list.SetCount(len(s.entries))
+	s.detectImagesInEntries(0, len(s.entries))
 	s.updateTranscriptVisibility()
 	if len(s.entries) > 0 {
 		s.list.ScrollToBottom()
@@ -659,6 +668,32 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 
 func (s *Shell) buildComposer(root *core.Node) {
 	th := s.theme
+	s.composerPreview = core.NewNode("tui2.composer.preview")
+	s.composerPreview.Style.Direction = core.Column
+	s.composerPreview.Style.FlexShrink = 0
+	s.composerPreview.Style.Height = core.Px(0)
+	s.composerPreview.Visible = false
+	s.composerPreview.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		if len(s.pendingImages) == 0 {
+			return
+		}
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
+		img := s.pendingImages[len(s.pendingImages)-1]
+		header := fmt.Sprintf("IMAGE \u00b7 %s \u00b7 %d pending \u00b7 click to preview", img.filename, len(s.pendingImages))
+		ctx.Text(n.Bounds.X+1, n.Bounds.Y, textutil.Truncate(header, max(0, n.Bounds.W-2), "\u2026"), core.Style{Fg: th.Cyan, Bg: th.Panel, Bold: true}, "")
+		body := core.Rect{X: n.Bounds.X + 1, Y: n.Bounds.Y + 1, W: min(n.Bounds.W-2, 48), H: imageThumbRows}
+		s.drawHalfBlockImage(ctx, body, ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME})
+	}
+	s.composerPreview.EventFunc = func(n *core.Node, ev *core.Event) bool {
+		if ev.Type != core.EventMouse || ev.Mouse.Action != core.MouseClick || len(s.pendingImages) == 0 {
+			return false
+		}
+		img := s.pendingImages[len(s.pendingImages)-1]
+		s.OpenImagePreview(ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME})
+		return true
+	}
+	root.AddChild(s.composerPreview)
+
 	s.composerWrap = core.NewNode("tui2.composer.wrap")
 	s.composerWrap.Style.Direction = core.Row
 	s.composerWrap.Style.FlexShrink = 0
@@ -1028,6 +1063,7 @@ func (s *Shell) Submit(text string) {
 		display := displayPromptWithImages(text, imgs)
 		s.composer.Clear()
 		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true}, true)
+		s.appendImageRefsForAttachments(imgs)
 		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs})
 		s.updateHeaderHint()
 		s.SetStatus("Queued")
@@ -1038,6 +1074,7 @@ func (s *Shell) Submit(text string) {
 	display := displayPromptWithImages(text, imgs)
 	s.composer.Clear()
 	s.appendEntry(&Entry{Kind: EntryUser, Text: display}, true)
+	s.appendImageRefsForAttachments(imgs)
 	if s.backend == nil {
 		s.lastPrompt = text
 		if s.opts.OnSubmit != nil {
@@ -1358,6 +1395,7 @@ func (s *Shell) SetMessages(msgs []Message) {
 	s.currentAssistant = nil
 	s.currentReasoning = nil
 	s.pendingImages = nil
+	s.seenImages = nil
 	s.refreshComposerPlaceholder()
 	s.nextEntryID = 0
 	s.resetHistoryFromMessages(msgs)
@@ -1369,6 +1407,7 @@ func (s *Shell) SetMessages(msgs []Message) {
 		s.entries = append(s.entries, e)
 	}
 	s.list.Reload(len(s.entries))
+	s.detectImagesInEntries(0, len(s.entries))
 	s.updateTranscriptVisibility()
 	if len(s.entries) > 0 {
 		s.list.ScrollToBottom()
@@ -1461,6 +1500,7 @@ func (s *Shell) ClearTranscript() {
 	s.currentAssistant = nil
 	s.currentReasoning = nil
 	s.pendingImages = nil
+	s.seenImages = nil
 	s.refreshComposerPlaceholder()
 	s.list.Reload(0)
 	s.updateTranscriptVisibility()
@@ -1983,6 +2023,7 @@ func (s *Shell) startTurn(prompt string, images []attachedImage) {
 	turn := s.nextTurn
 	s.activeTurn.Store(int64(turn))
 	s.resetStreamPending(turn)
+	s.turnStartEntry = len(s.entries)
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.running = true
@@ -2048,6 +2089,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 		}
 	}
 	s.running = false
+	s.detectImagesInEntries(s.turnStartEntry, len(s.entries))
 	s.refreshComposerPlaceholder()
 	if s.cancel != nil {
 		s.cancel()

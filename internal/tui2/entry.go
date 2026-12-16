@@ -22,6 +22,7 @@ const (
 	EntrySubagent
 	EntrySystem
 	EntryError
+	EntryImage
 )
 
 // ToolState is the mutable state of one tool call block.
@@ -48,6 +49,7 @@ type Entry struct {
 	Queued      bool
 	Cancelled   bool
 	Highlighted bool
+	Image       ImageRef
 }
 
 const maxToolText = 4000
@@ -86,7 +88,7 @@ func toolArgsText(raw string) string {
 }
 
 func (e *Entry) clickable() bool {
-	return e != nil && (e.Kind == EntryTool || e.Kind == EntryReasoning || e.Kind == EntrySubagent)
+	return e != nil && (e.Kind == EntryTool || e.Kind == EntryReasoning || e.Kind == EntrySubagent || e.Kind == EntryImage)
 }
 
 func (s *Shell) contentWidth(width int) int {
@@ -199,6 +201,16 @@ func (s *Shell) entryHeader(e *Entry) string {
 		return "SYSTEM"
 	case EntryError:
 		return "ERROR"
+	case EntryImage:
+		src := e.Image.Source
+		if src == "" {
+			src = "image"
+		}
+		label := e.Image.Label
+		if label == "" {
+			label = "image"
+		}
+		return fmt.Sprintf("IMAGE \u00b7 %s \u00b7 %s \u00b7 click to preview", label, src)
 	}
 	return ""
 }
@@ -250,6 +262,8 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 			ah = 1
 		}
 		return ah + rh
+	case EntryImage:
+		return imageThumbRows
 	}
 	return 0
 }
@@ -297,6 +311,8 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 		return th.Thinking
 	case EntryError:
 		return th.Danger
+	case EntryImage:
+		return th.Cyan
 	default:
 		return th.Muted
 	}
@@ -313,7 +329,7 @@ func (s *Shell) entryBackground(e *Entry, hovered bool) core.Color {
 	switch e.Kind {
 	case EntryUser:
 		return th.Surface
-	case EntryTool, EntrySubagent, EntryError:
+	case EntryTool, EntrySubagent, EntryError, EntryImage:
 		return th.Panel
 	default:
 		return th.Bg
@@ -354,6 +370,10 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 				n.MarkDirty()
 				return false
 			case core.MouseClick:
+				if e.Kind == EntryImage {
+					s.OpenImagePreview(e.Image)
+					return true
+				}
 				if e.Kind == EntryTool {
 					e.Tool.Expanded = !e.Tool.Expanded
 				} else if e.Kind == EntrySubagent {
@@ -415,6 +435,8 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 			Wrap:  textutil.WrapWord,
 		})
 		add(body.Node)
+	case EntryImage:
+		add(s.imageEntryNode(row.ID+".image", e.Image, imageThumbRows))
 	case EntrySubagent:
 		if e.Agent.Expanded {
 			bodyText := subagentBodyText(e.Agent)

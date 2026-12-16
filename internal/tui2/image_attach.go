@@ -8,6 +8,7 @@ import (
 
 	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/go-opentui/core"
 )
 
 // attachedImage is one image waiting to be sent with the next prompt.
@@ -115,9 +116,25 @@ func (s *Shell) handleImageSlash(arg string) {
 	s.SetStatus(fmt.Sprintf("Image attached · %d pending", len(s.pendingImages)))
 }
 
+func (s *Shell) refreshPendingPreview() {
+	if s.composerPreview == nil {
+		return
+	}
+	if len(s.pendingImages) == 0 {
+		s.composerPreview.Visible = false
+		s.composerPreview.Style.Height = core.Px(0)
+		s.composerPreview.MarkDirty()
+		return
+	}
+	s.composerPreview.Visible = true
+	s.composerPreview.Style.Height = core.Px(imageThumbRows + 1)
+	s.composerPreview.MarkDirty()
+}
+
 func (s *Shell) takePendingImages() []attachedImage {
 	imgs := s.pendingImages
 	s.pendingImages = nil
+	s.refreshPendingPreview()
 	return imgs
 }
 
@@ -125,6 +142,7 @@ func (s *Shell) refreshComposerPlaceholder() {
 	if s.composer == nil {
 		return
 	}
+	s.refreshPendingPreview()
 	if s.running {
 		s.composer.Placeholder = composerBusyPlaceholder
 		s.composer.Node.MarkDirty()
