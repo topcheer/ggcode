@@ -316,6 +316,11 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 	}
 	_ = registry.Register(skillTool)
 
+	// IM-driven GUI automation: the bounded planner loop (M4 of
+	// docs/design/screen-control-go.md) plans with the session provider and
+	// acts through desktop_control.
+	_ = registry.Register(tool.ScreenAgentTool{Provider: prov, WorkingDir: workingDir})
+
 	var promptSkillRefsMu sync.RWMutex
 	currentPromptSkillRefs := func() []string {
 		promptSkillRefsMu.RLock()

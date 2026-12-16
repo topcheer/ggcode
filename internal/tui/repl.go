@@ -804,6 +804,13 @@ func (r *REPL) SetSubAgentManager(mgr *subagent.Manager, prov provider.Provider,
 		AvailableModels: availableModelsGetter,
 		WorkingDir:      r.model.agent.WorkingDir(),
 	})
+	// The bounded GUI planner loop (M4 of docs/design/screen-control-go.md)
+	// plans with the same provider and acts through desktop_control.
+	tools.Register(tool.ScreenAgentTool{
+		Provider:       prov,
+		ProviderGetter: providerGetter,
+		WorkingDir:     r.model.agent.WorkingDir(),
+	})
 
 	// #5700: the completion feed drains the manager's idle-report queue
 	// (consume-once) instead of rescanning Statuses() - reports enqueued

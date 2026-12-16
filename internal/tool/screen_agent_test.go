@@ -1,0 +1,370 @@
+package tool
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/provider"
+)
+
+func TestParseAgentLines(t *testing.T) {
+	cases := []struct {
+		line string
+		want desktopParams
+		kind string
+	}{
+		{"click @e3", desktopParams{Action: "click", Ref: "@e3"}, "click"},
+		{"click 412 88", desktopParams{Action: "click", X: 412, Y: 88}, "click"},
+		{`click "Save As"`, desktopParams{Action: "find_and_click", Text: "Save As"}, "click"},
+		{"click Save", desktopParams{Action: "find_and_click", Text: "Save"}, "click"},
+		{"double_click @e1", desktopParams{Action: "double_click", Ref: "@e1"}, "double_click"},
+		{"right_click 10 20", desktopParams{Action: "right_click", X: 10, Y: 20}, "right_click"},
+		{"move 1 2", desktopParams{Action: "move", X: 1, Y: 2}, "move"},
+		{"drag 1 2 3 4", desktopParams{Action: "drag", X: 1, Y: 2, ToX: 3, ToY: 4}, "drag"},
+		{"type hello world", desktopParams{Action: "type", Text: "hello world"}, "type"},
+		{`type "quoted text"`, desktopParams{Action: "type", Text: "quoted text"}, "type"},
+		{"press cmd+s", desktopParams{Action: "key_press", Text: "cmd+s"}, "press"},
+		{"scroll up 5 at 30 40", desktopParams{Action: "scroll", Direction: "up", Amount: 5, X: 30, Y: 40}, "scroll"},
+		{"scroll down", desktopParams{Action: "scroll", Direction: "down", Amount: 3}, "scroll"},
+		{"scroll 2", desktopParams{Action: "scroll", Direction: "down", Amount: 2}, "scroll"},
+		{"menu File > Save", desktopParams{Action: "menu_select", Text: "File > Save"}, "menu"},
+	}
+	for _, c := range cases {
+		cmds, err := parseAgentLines(c.line)
+		if err != nil || len(cmds) != 1 {
+			t.Fatalf("%q: err=%v cmds=%d", c.line, err, len(cmds))
+		}
+		if got := cmds[0].Params; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: got %+v want %+v", c.line, got, c.want)
+		}
+		if cmds[0].Kind != c.kind {
+			t.Errorf("%q: kind %q want %q", c.line, cmds[0].Kind, c.kind)
+		}
+	}
+
+	cmds, err := parseAgentLines("# comment\n\n```\nwait 9000\ndone saved the file\nnote hi\n```\n")
+	if err != nil || len(cmds) != 3 {
+		t.Fatalf("mixed answer: err=%v cmds=%d", err, len(cmds))
+	}
+	if cmds[0].Wait != 5*time.Second {
+		t.Errorf("wait 9000 should clamp to 5s, got %s", cmds[0].Wait)
+	}
+	if cmds[1].Kind != "done" || cmds[1].Text != "saved the file" {
+		t.Errorf("done line parsed wrong: %+v", cmds[1])
+	}
+	if cmds[2].Kind != "note" || cmds[2].Text != "hi" {
+		t.Errorf("note line parsed wrong: %+v", cmds[2])
+	}
+
+	for _, bad := range []string{"click", "right_click Save", "move x", "drag 1 2 3", "type", "press", "wait slow", "fly away", "scroll at 1"} {
+		if _, err := parseAgentLines(bad); err == nil {
+			t.Errorf("%q should not parse", bad)
+		}
+	}
+
+	many, err := parseAgentLines("note 1\nnote 2\nnote 3\nnote 4\nnote 5\nnote 6")
+	if err != nil || len(many) != agentMaxPlanLines {
+		t.Errorf("long answers are cut to %d lines, got %d (err %v)", agentMaxPlanLines, len(many), err)
+	}
+}
+
+func TestInstantAgentCommands(t *testing.T) {
+	cases := []struct {
+		task string
+		want []string
+	}{
+		{"scroll down", []string{"scroll down"}},
+		{"Scroll Down 5", []string{"scroll down 5"}},
+		{"scroll up 2", []string{"scroll up 2"}},
+		{"reload", []string{"press cmd+r"}},
+		{"Refresh the page please", nil},
+		{"go back", []string{"press cmd+["}},
+		{"close tab", []string{"press cmd+w"}},
+		{"zoom in", []string{"press cmd+="}},
+		{"page down", []string{"press pagedown"}},
+		{"minimize", []string{"press cmd+m"}},
+		{"find invoice", []string{"press cmd+f", "type invoice"}},
+		{"scroll down and open the menu", nil},
+		{"click Save", nil},
+		{"", nil},
+	}
+	for _, c := range cases {
+		cmds, ok := instantAgentCommands(c.task)
+		if c.want == nil {
+			if ok {
+				t.Errorf("%q should go to the planner, got %v", c.task, cmds)
+			}
+			continue
+		}
+		if !ok || len(cmds) != len(c.want) {
+			t.Errorf("%q: got ok=%v %d cmds, want %v", c.task, ok, len(cmds), c.want)
+			continue
+		}
+		for i := range c.want {
+			if cmds[i].Line != c.want[i] {
+				t.Errorf("%q: line %d got %q want %q", c.task, i, cmds[i].Line, c.want[i])
+			}
+		}
+	}
+}
+
+func TestAgentRepeatGuard(t *testing.T) {
+	cases := []struct {
+		name    string
+		notes   []string
+		changed []bool
+		want    string
+	}{
+		{"fresh lines keep going", []string{"click @e1", "type hi", "press return"}, []bool{true, true, true}, ""},
+		{"same line with change is fine once", []string{"click @e1", "click @e1"}, []bool{true, true}, ""},
+		{"same line twice without change stops", []string{"click @e1", "click @e1"}, []bool{true, false}, `repeat guard: "click @e1" repeated with no screen change - stopping`},
+		{"three identical lines stop regardless", []string{"press tab", "press tab", "press tab"}, []bool{true, true, true}, `repeat guard: "press tab" issued 3 times in a row - stopping`},
+		{"an intervening line resets", []string{"click @e1", "type a", "click @e1"}, []bool{false, true, false}, ""},
+	}
+	for _, c := range cases {
+		var g agentRepeatGuard
+		got := ""
+		for i, line := range c.notes {
+			if msg := g.note(line, c.changed[i]); msg != "" {
+				got = msg
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
+		if c.want != "" && !g.stopped {
+			t.Errorf("%s: guard should be marked stopped", c.name)
+		}
+	}
+}
+
+// plannerText returns the user prompt of a planner call.
+func plannerText(msgs []provider.Message) string {
+	if len(msgs) == 0 {
+		return ""
+	}
+	blocks := msgs[len(msgs)-1].Content
+	if len(blocks) == 0 {
+		return ""
+	}
+	return blocks[len(blocks)-1].Text
+}
+
+// agentTestTool builds a screen_agent whose desktop and model are fakes:
+// observations come from obs, probes from probe, the planner answers with
+// replies in order (then "done"). The counters let tests assert what ran.
+type agentTestTool struct {
+	ScreenAgentTool
+	calls    *int
+	prompts  *[]string
+	obsCalls *int
+	obs      func(context.Context, desktopParams) (Result, error)
+	probe    func(context.Context) ([]uint8, int, int, bool)
+	sleeps   *int
+}
+
+func newAgentTestTool(replies ...string) *agentTestTool {
+	calls, obsCalls, sleeps := 0, 0, 0
+	prompts := []string{}
+	tt := &agentTestTool{
+		calls: &calls, prompts: &prompts, obsCalls: &obsCalls, sleeps: &sleeps,
+		obs: func(context.Context, desktopParams) (Result, error) {
+			return Result{Content: "Observed 120ms after observe\n@e1 button Save\n@e2 field"}, nil
+		},
+		probe: func(context.Context) ([]uint8, int, int, bool) {
+			return make([]uint8, 96*60), 1368, 2432, true
+		},
+	}
+	tt.Provider = &fakeLLMProvider{name: "f"}
+	tt.observeFn = func(ctx context.Context, p desktopParams) (Result, error) {
+		*tt.obsCalls++
+		return tt.obs(ctx, p)
+	}
+	tt.probeFn = func(ctx context.Context) ([]uint8, int, int, bool) { return tt.probe(ctx) }
+	tt.chatFn = func(ctx context.Context, _ provider.Provider, msgs []provider.Message) (string, error) {
+		*tt.prompts = append(*tt.prompts, plannerText(msgs))
+		*tt.calls++
+		if *tt.calls > len(replies) {
+			return "done", nil
+		}
+		return replies[*tt.calls-1], nil
+	}
+	tt.sleepFn = func(ctx context.Context, d time.Duration) error {
+		*tt.sleeps++
+		return nil
+	}
+	return tt
+}
+
+func TestScreenAgentPlannerDone(t *testing.T) {
+	tool := newAgentTestTool("done nothing to do")
+	tool.obs = func(ctx context.Context, p desktopParams) (Result, error) {
+		if p.Action != "observe" || p.Annotate == nil || *p.Annotate {
+			t.Errorf("planner observations must be unannotated observe calls, got %+v", p)
+		}
+		return Result{Content: "Observed 120ms after observe\n@e1 button Save\n@e2 field"}, nil
+	}
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"check the dialog"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError || !strings.Contains(res.Content, "status: done - nothing to do") {
+		t.Fatalf("got %+v", res)
+	}
+	if !strings.Contains(res.Content, "stats: 1 planner calls, 0 command lines") {
+		t.Errorf("stats line wrong: %q", res.Content)
+	}
+	if !strings.Contains(res.Content, "final observation:") {
+		t.Errorf("final observation missing: %q", res.Content)
+	}
+	if *tool.obsCalls != 2 {
+		t.Errorf("observe calls = %d, want 2 (planning + final)", *tool.obsCalls)
+	}
+	if len(*tool.prompts) != 1 || !strings.Contains((*tool.prompts)[0], "Task: check the dialog") {
+		t.Errorf("planner prompt wrong: %v", *tool.prompts)
+	}
+}
+
+func TestScreenAgentDryRunPlan(t *testing.T) {
+	tool := newAgentTestTool("click 10 20\ntype hello\nwait 300", "done")
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"fill the field","dry_run":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "status: done") {
+		t.Fatalf("got %q", res.Content)
+	}
+	for _, want := range []string{"1. click 10 20 (", "dry_run: ", "2. type hello (", "3. wait 300 ("} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("transcript lacks %q: %q", want, res.Content)
+		}
+	}
+	if strings.Contains(res.Content, "final observation:") {
+		t.Errorf("dry_run must not capture a final frame: %q", res.Content)
+	}
+	if *tool.obsCalls != 2 {
+		t.Errorf("dry_run observes too (start + after the batch; no final frame), observe calls = %d, want 2", *tool.obsCalls)
+	}
+	for _, want := range []string{"gate: would run (no confirmation needed)", "planned "} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("dry_run transcript lacks %q: %q", want, res.Content)
+		}
+	}
+	if *tool.sleeps != 1 {
+		t.Errorf("wait line slept %d times, want 1", *tool.sleeps)
+	}
+	if len(*tool.prompts) != 2 || !strings.Contains((*tool.prompts)[1], "- 1. click 10 20") {
+		t.Errorf("planner prompts wrong: %v", *tool.prompts)
+	}
+}
+
+func TestScreenAgentGateBlocks(t *testing.T) {
+	tool := newAgentTestTool("press cmd+q")
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"close everything"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "stopped: blocked by the safety gate - key combo \"cmd+q\" quits") {
+		t.Fatalf("got %q", res.Content)
+	}
+	if *tool.calls != 1 {
+		t.Errorf("a gate refusal must end the run, planner was called %d times", *tool.calls)
+	}
+}
+
+func TestScreenAgentRepeatGuardStops(t *testing.T) {
+	tool := newAgentTestTool("click 10 20", "click 10 20", "click 10 20")
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"keep clicking","dry_run":true,"max_steps":10}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, `repeat guard: "click 10 20" repeated with no screen change - stopping`) {
+		t.Fatalf("got %q", res.Content)
+	}
+	if *tool.calls != 2 {
+		t.Errorf("guard should stop on the second identical line, planner called %d times", *tool.calls)
+	}
+}
+
+func TestScreenAgentReplanWatch(t *testing.T) {
+	tool := newAgentTestTool("click 10 20", "click 10 20", "done")
+	probes := 0
+	tool.probe = func(ctx context.Context) ([]uint8, int, int, bool) {
+		probes++
+		// The first probe is the baseline; the second one sees a very
+		// different screen (the planner was slow), afterwards it is stable.
+		thumb := make([]uint8, 96*60)
+		if probes >= 2 {
+			for i := range thumb {
+				thumb[i] = 255
+			}
+		}
+		return thumb, 1368, 2432, true
+	}
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"click it","dry_run":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "replan watch: screen changed while planning") {
+		t.Fatalf("got %q", res.Content)
+	}
+	if !strings.Contains(res.Content, "status: done") || *tool.calls != 3 {
+		t.Errorf("want a replan, the fresh plan, then done; got calls=%d: %q", *tool.calls, res.Content)
+	}
+	if !strings.Contains(res.Content, "1. click 10 20 (") {
+		t.Errorf("the fresh plan must run after the replan: %q", res.Content)
+	}
+	if strings.Index(res.Content, "1. click 10 20") < strings.Index(res.Content, "replan watch") {
+		t.Errorf("the stale plan ran before the replan: %q", res.Content)
+	}
+}
+
+func TestScreenAgentMaxStepsAndBadAnswers(t *testing.T) {
+	tool := newAgentTestTool("this is prose", "still prose", "done")
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"do it","dry_run":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "status: done") || *tool.calls != 3 {
+		t.Fatalf("malformed answers should cost a round, not the run: calls=%d %q", *tool.calls, res.Content)
+	}
+	for _, want := range []string{"planner answer ignored: line \"this is prose\": unknown verb \"this\""} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("transcript lacks %q: %q", want, res.Content)
+		}
+	}
+
+	tool = newAgentTestTool("note working", "note working", "note working")
+	res, err = tool.Execute(context.Background(), json.RawMessage(`{"task":"never ends","dry_run":true,"max_steps":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "status: max_steps 2 reached") || *tool.calls != 2 {
+		t.Errorf("max_steps must bound the loop: calls=%d %q", *tool.calls, res.Content)
+	}
+}
+
+func TestScreenAgentInstant(t *testing.T) {
+	tool := newAgentTestTool()
+	tool.chatFn = func(ctx context.Context, _ provider.Provider, msgs []provider.Message) (string, error) {
+		t.Fatalf("instant grammar must not call the planner")
+		return "", nil
+	}
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"scroll down 5","dry_run":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "instant grammar (no planner call): done") || !strings.Contains(res.Content, "1. scroll down 5 (") {
+		t.Fatalf("got %q", res.Content)
+	}
+	if !strings.Contains(res.Content, "stats: 0 planner calls") {
+		t.Errorf("instant run reported planner calls: %q", res.Content)
+	}
+	if res, _ = tool.Execute(context.Background(), json.RawMessage(`{"task":"  "}`)); !res.IsError {
+		t.Errorf("empty task should be an error, got %+v", res)
+	}
+}

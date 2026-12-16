@@ -132,6 +132,10 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 		return a
 	}
 	_ = registry.Register(agentruntime.NewSkillTool(commandMgr, core.MCPManager, prov, registry, skillAgentFactory, workingDir, nil, nil, nil))
+	// Headless GUI automation: the bounded planner loop (M4 of
+	// docs/design/screen-control-go.md) plans with the session provider and
+	// acts through desktop_control.
+	_ = registry.Register(tool.ScreenAgentTool{Provider: prov, WorkingDir: workingDir})
 	if os.Getenv("GGCODE_TRIAL_FORK") != "" {
 		_ = registry.Register(&tool.TrialForkTool{
 			Provider:     prov,

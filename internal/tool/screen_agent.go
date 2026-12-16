@@ -1,0 +1,453 @@
+package tool
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/screen"
+)
+
+// ScreenAgentTool is the bounded GUI planner loop of M4
+// (docs/design/screen-control-go.md): observe -> plan (model) -> gate ->
+// execute -> settle, repeated until the planner says done, a guard stops the
+// run, or max_steps is reached. Every action goes through desktop_control, so
+// the deny gate, confirm_risky, dry_run, change-driven settle, held state and
+// the cancel kill switch apply unchanged; this tool only decides what the
+// next action is.
+type ScreenAgentTool struct {
+	Provider       provider.Provider
+	ProviderGetter func() provider.Provider
+	// FastModel is the planner model (a cheap, fast one); "" uses the
+	// provider's current model. The caller may override it per call.
+	FastModel  string
+	WorkingDir string
+
+	// Seams for tests; nil means the real thing.
+	observeFn func(ctx context.Context, p desktopParams) (Result, error)
+	probeFn   func(ctx context.Context) ([]uint8, int, int, bool)
+	chatFn    func(ctx context.Context, p provider.Provider, msgs []provider.Message) (string, error)
+	sleepFn   func(ctx context.Context, d time.Duration) error
+}
+
+const (
+	agentDefaultSteps = 12
+	agentMaxSteps     = 40
+	// agentMaxReplans bounds how often the loop may re-observe without acting
+	// because the screen changed while the planner was thinking (a video or a
+	// busy app would otherwise burn the whole budget).
+	agentMaxReplans = 3
+	// agentReplanRectShare is the changed-rectangle share of the screen above
+	// which a change during planning counts as "unexpected" and forces a
+	// replan; a blinking caret or a clock is far below it.
+	agentReplanRectShare = 0.15
+)
+
+func (t ScreenAgentTool) Name() string { return "screen_agent" }
+
+func (t ScreenAgentTool) Clone() Tool {
+	return &ScreenAgentTool{
+		Provider: t.Provider, ProviderGetter: t.ProviderGetter,
+		FastModel: t.FastModel, WorkingDir: t.WorkingDir,
+		observeFn: t.observeFn, probeFn: t.probeFn, chatFn: t.chatFn, sleepFn: t.sleepFn,
+	}
+}
+
+func (t ScreenAgentTool) Description() string {
+	return "Run a bounded GUI planner loop on the desktop (macOS first): one call observes the screen (header + numbered element table), asks a model for the next line commands, executes them through desktop_control (deny gate, confirm_risky, dry_run, settle and held state all apply), settles, re-observes and repeats until the planner says done, the repeat guard or the safety gate stops it, or max_steps is reached. " +
+		"Line grammar the planner uses: click <@ref|x y|\"label\"> / double_click / right_click / move x y / drag x1 y1 x2 y2 / type <text> / press <key> / scroll <up|down> [n] [at x y] / menu <Menu > Item> / wait <ms> / note <text> / done <summary>. " +
+		"Simple tasks (scroll down, page down, reload, back, new tab, close tab, next tab, zoom in/out, find <text>, minimize, fullscreen) run instantly without a model call. " +
+		"Returns a transcript with per-step timings and the final observation (annotated frame). dry_run observes the screen but previews every action without posting anything; destructive actions are refused unless confirm_risky=true. Nothing is hidden from you: read the transcript before assuming the task worked."
+}
+
+func (t ScreenAgentTool) Parameters() json.RawMessage {
+	return json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "task": {
+      "type": "string",
+      "description": "The GUI task in one sentence, e.g. 'open the File menu and choose Save' or 'scroll down 5 lines'."
+    },
+    "max_steps": {
+      "type": "integer",
+      "description": "Planner rounds before the loop stops (default 12, max 40)."
+    },
+    "dry_run": {
+      "type": "boolean",
+      "description": "Observe the screen but preview every planned action (gate verdict + event plan) without posting anything. Default false."
+    },
+    "confirm_risky": {
+      "type": "boolean",
+      "description": "Confirm always-confirm actions (irreversible targets, multiline type, send shortcuts) after checking with the user. Denied actions stay denied."
+    },
+    "model": {
+      "type": "string",
+      "description": "Optional planner model on the current endpoint (a cheap fast model is enough). Defaults to the session's fast model or the main model."
+    }
+  },
+  "required": ["task"]
+}`)
+}
+
+type screenAgentParams struct {
+	Task         string `json:"task"`
+	MaxSteps     int    `json:"max_steps"`
+	DryRun       bool   `json:"dry_run"`
+	ConfirmRisky bool   `json:"confirm_risky"`
+	Model        string `json:"model"`
+}
+
+func (t ScreenAgentTool) currentProvider() provider.Provider {
+	if t.ProviderGetter != nil {
+		return t.ProviderGetter()
+	}
+	return t.Provider
+}
+
+// agentRun is the state of one Execute call.
+type agentRun struct {
+	tool       ScreenAgentTool
+	task       string
+	maxSteps   int
+	dryRun     bool
+	confirm    bool
+	model      string
+	steps      []string // transcript lines, one per executed command
+	notes      []string
+	images     []ResultImage
+	guard      agentRepeatGuard
+	modelCalls int
+	stop       string
+	summary    string
+	// lastObs is the observation text fed to the planner.
+	lastObs string
+}
+
+func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Result, error) {
+	var in screenAgentParams
+	if err := json.Unmarshal(input, &in); err != nil {
+		return Result{}, fmt.Errorf("parse params: %w", err)
+	}
+	task := strings.TrimSpace(in.Task)
+	if task == "" {
+		return Result{IsError: true, Content: "screen_agent needs a task"}, nil
+	}
+	steps := in.MaxSteps
+	if steps <= 0 {
+		steps = agentDefaultSteps
+	}
+	if steps > agentMaxSteps {
+		steps = agentMaxSteps
+	}
+	model := in.Model
+	if model == "" {
+		model = t.FastModel
+	}
+	r := &agentRun{tool: t, task: task, maxSteps: steps, dryRun: in.DryRun, confirm: in.ConfirmRisky, model: model}
+	start := time.Now()
+
+	// Instant grammar: a whole-phrase task needs no planner at all.
+	if cmds, ok := instantAgentCommands(task); ok {
+		for _, c := range cmds {
+			if r.exec(ctx, c) {
+				return r.result(ctx, "instant grammar (no planner call): "+r.stop, start), nil
+			}
+		}
+		return r.result(ctx, "instant grammar (no planner call): done", start), nil
+	}
+
+	obs := r.observe(ctx)
+	base, _, _, _ := r.probe(ctx)
+	replans := 0
+	for step := 1; step <= r.maxSteps; step++ {
+		answer, err := r.plan(ctx, obs, step)
+		if err != nil {
+			debug.Log("screen", "agent planner error at step %d: %v", step, err)
+			return r.errorResult(ctx, fmt.Sprintf("planner error at step %d: %v", step, err), start), nil
+		}
+		r.modelCalls++
+		cmds, perr := parseAgentLines(answer)
+		if perr != nil {
+			// A malformed answer costs a step; the planner sees the complaint.
+			r.steps = append(r.steps, fmt.Sprintf("%d. (planner answer ignored: %v)", len(r.steps)+1, perr))
+			obs = r.observe(ctx)
+			continue
+		}
+		if len(cmds) == 0 {
+			r.steps = append(r.steps, fmt.Sprintf("%d. (planner answer had no command lines)", len(r.steps)+1))
+			obs = r.observe(ctx)
+			continue
+		}
+		// Replan watch: the screen moved while the planner thought, so the
+		// plan may be stale. Re-observe and ask again; bounded so a busy
+		// screen cannot eat the budget.
+		if rect, changed := r.changedSince(ctx, base); changed {
+			replans++
+			if replans > agentMaxReplans {
+				return r.result(ctx, "stopped: the screen kept changing while planning", start), nil
+			}
+			r.notes = append(r.notes, fmt.Sprintf("replan watch: screen changed while planning (rect %s) - re-observing", rectString(*rect)))
+			obs = r.observe(ctx)
+			base, _, _, _ = r.probe(ctx)
+			step-- // a replan is not a step
+			continue
+		}
+		for _, c := range cmds {
+			switch c.Kind {
+			case "done":
+				r.summary = c.Text
+				return r.result(ctx, "done", start), nil
+			case "note", "say":
+				r.steps = append(r.steps, fmt.Sprintf("%d. %s", len(r.steps)+1, c.Line))
+			case "wait":
+				start := time.Now()
+				r.sleep(ctx, c.Wait)
+				r.steps = append(r.steps, fmt.Sprintf("%d. %s (%s) ok", len(r.steps)+1, c.Line, time.Since(start).Round(time.Millisecond)))
+			default:
+				if r.exec(ctx, c) {
+					return r.result(ctx, "stopped: "+r.stop, start), nil
+				}
+			}
+		}
+		obs = r.observe(ctx)
+		base, _, _, _ = r.probe(ctx)
+	}
+	return r.result(ctx, fmt.Sprintf("max_steps %d reached - the task may be unfinished", r.maxSteps), start), nil
+}
+
+// exec runs one command through desktop_control and records the outcome.
+// It reports true when the run must stop (gate refusal or repeat guard).
+func (r *agentRun) exec(ctx context.Context, c agentCommand) bool {
+	p := c.Params
+	p.ConfirmRisky = r.confirm
+	p.DryRun = r.dryRun
+	raw, _ := json.Marshal(p)
+	start := time.Now()
+	res, err := DesktopControlTool{WorkingDir: r.tool.WorkingDir}.Execute(ctx, raw)
+	elapsed := time.Since(start).Round(time.Millisecond)
+	if len(res.Images) > 0 {
+		r.images = res.Images
+	}
+	outcome := "ok"
+	switch {
+	case err != nil:
+		outcome = "error: " + err.Error()
+	case res.IsError:
+		outcome = "error: " + firstLine(res.Content)
+	case r.dryRun:
+		outcome = "dry_run: " + dryRunSummary(res.Content)
+	case strings.Contains(res.Content, agentNoChangeHint):
+		outcome = "no visible change"
+	}
+	r.steps = append(r.steps, fmt.Sprintf("%d. %s (%s) %s", len(r.steps)+1, c.Line, elapsed, outcome))
+	if err == nil && res.IsError && agentGateRefusal(res.Content) {
+		r.stop = "blocked by the safety gate - " + firstLine(res.Content)
+		return true
+	}
+	if err != nil || res.IsError {
+		return false // the planner sees the error on the next round
+	}
+	if msg := r.guard.note(c.Line, outcome == "ok"); msg != "" {
+		r.stop = msg
+		return true
+	}
+	return false
+}
+
+// agentGateRefusal reports whether desktop_control refused the action (deny or
+// needs confirm_risky) rather than failed executing it.
+func agentGateRefusal(content string) bool {
+	return strings.HasPrefix(content, "refused:") || strings.Contains(content, "confirm_risky=true")
+}
+
+// dryRunSummary condenses a dry_run preview to its gate verdict and event
+// plan ("gate: would run; planned 2 event(s): ..."), the part that tells the
+// caller what would have happened.
+func dryRunSummary(content string) string {
+	var keep []string
+	for _, l := range strings.Split(content, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "gate:") || strings.HasPrefix(l, "target risk:") || strings.HasPrefix(l, "planned ") {
+			keep = append(keep, l)
+		}
+	}
+	if len(keep) == 0 {
+		return firstLine(content)
+	}
+	return strings.Join(keep, "; ")
+}
+
+func (r *agentRun) observe(ctx context.Context) Result {
+	// Observations are read-only, so dry_run observes too: a preview planned
+	// against the real screen is worth far more than one planned blind. Only
+	// input is withheld.
+	no := false
+	p := desktopParams{Action: "observe", Annotate: &no} // the planner reads text; annotation is for the final frame
+	res, err := r.tool.observe(ctx, p)
+	if err != nil {
+		debug.Log("screen", "agent observe failed: %v", err)
+		return Result{Content: "(observation failed: " + err.Error() + ")"}
+	}
+	r.lastObs = res.Content
+	return res
+}
+
+// changedSince compares the screen now with the thumbnail taken right after
+// the last observation. A change over a large rectangle means the plan was
+// made against a screen that no longer exists.
+func (r *agentRun) changedSince(ctx context.Context, base []uint8) (*screen.Rect, bool) {
+	if len(base) == 0 {
+		return nil, false
+	}
+	thumb, w, h, ok := r.probe(ctx)
+	if !ok || screen.DiffScore(base, thumb) < screen.ThumbDefaultThreshold {
+		return nil, false
+	}
+	rect := screen.ThumbRect(base, thumb, w, h, screenWatchRectDelta)
+	if rect == nil {
+		rect = &screen.Rect{X: 0, Y: 0, W: w, H: h}
+	}
+	if w <= 0 || h <= 0 || float64(rect.W*rect.H) < agentReplanRectShare*float64(w*h) {
+		return rect, false
+	}
+	return rect, true
+}
+
+func (r *agentRun) probe(ctx context.Context) ([]uint8, int, int, bool) {
+	return r.tool.probe(ctx)
+}
+
+func (r *agentRun) sleep(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	r.tool.sleep(ctx, d)
+}
+
+func (r *agentRun) plan(ctx context.Context, obs Result, step int) (string, error) {
+	p := r.tool.currentProvider()
+	if p == nil {
+		return "", fmt.Errorf("no model provider available")
+	}
+	if r.model != "" {
+		p = provider.CloneProviderWithModel(p, r.model)
+	}
+	msgs := []provider.Message{
+		{Role: "system", Content: []provider.ContentBlock{provider.TextBlock(agentPlannerSystem)}},
+		{Role: "user", Content: []provider.ContentBlock{provider.TextBlock(r.plannerPrompt(step, obs.Content))}},
+	}
+	return r.tool.chat(ctx, p, msgs)
+}
+
+const agentPlannerSystem = `You plan one round of a GUI task on the user's desktop. After your answer the loop executes the lines in order, waits for the screen to settle and observes again; you are then called with the new observation.
+
+Answer with COMMAND LINES ONLY - no prose, no markdown, at most 4 lines:
+  click <@ref | x y | "label">   left click on an element ref, a point, or a visible label
+  double_click <@ref | x y>  /  right_click <@ref | x y>
+  move x y   /   drag x1 y1 x2 y2
+  type <text>                    typed as keys into the focused field
+  press <key chord>              e.g. cmd+s, return, tab, esc
+  scroll <up|down> [lines] [at x y]
+  menu <Menu > Item>             menu bar path, e.g. File > Save
+  wait <ms>                      up to 5000
+  note <text>                    records a note, acts on nothing
+  done <summary>                 the task is complete
+
+Rules: prefer element refs (@eN) from the table; answer with one action when the next one depends on its result; never invent elements or coordinates you cannot justify from the observation; when the task is already complete reply only "done <summary>"; destructive actions are refused unless the caller passed confirm_risky.`
+
+func (r *agentRun) plannerPrompt(step int, obs string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Task: %s\nRound %d of %d.\n", r.task, step, r.maxSteps)
+	if r.dryRun {
+		// A preview cannot progress the screen: without this the planner sees
+		// the same observation after every line and repeats itself until the
+		// repeat guard stops the run (seen live on the first dry run).
+		b.WriteString("Mode: dry_run - every line is previewed, nothing is posted and the screen will NOT change. Write the first lines of your plan (up to 4), then finish with done.\n")
+	}
+	if len(r.steps) == 0 {
+		b.WriteString("Nothing done yet.\n")
+	} else {
+		b.WriteString("Recent lines (newest last):\n")
+		from := len(r.steps) - 8
+		if from < 0 {
+			from = 0
+		}
+		for _, s := range r.steps[from:] {
+			b.WriteString("- " + s + "\n")
+		}
+	}
+	b.WriteString("\nObservation:\n" + obs)
+	return b.String()
+}
+
+func (r *agentRun) result(ctx context.Context, status string, start time.Time) Result {
+	var b strings.Builder
+	fmt.Fprintf(&b, "screen_agent: %s\nstatus: %s", r.task, status)
+	if r.summary != "" {
+		fmt.Fprintf(&b, " - %s", r.summary)
+	}
+	fmt.Fprintf(&b, "\nstats: %d planner calls, %d command lines, %s", r.modelCalls, len(r.steps), time.Since(start).Round(time.Millisecond))
+	for _, n := range r.notes {
+		b.WriteString("\n" + n)
+	}
+	if len(r.steps) == 0 {
+		b.WriteString("\n(no commands executed)")
+	}
+	for _, s := range r.steps {
+		b.WriteString("\n" + s)
+	}
+	if !r.dryRun {
+		final := r.observe(ctx)
+		b.WriteString("\nfinal observation:" + final.Content)
+	}
+	return Result{Content: b.String(), Images: r.images}
+}
+
+func (r *agentRun) errorResult(ctx context.Context, status string, start time.Time) Result {
+	res := r.result(ctx, status, start)
+	res.IsError = true
+	return res
+}
+
+// real seams -----------------------------------------------------------------
+
+func (t ScreenAgentTool) observe(ctx context.Context, p desktopParams) (Result, error) {
+	if t.observeFn != nil {
+		return t.observeFn(ctx, p)
+	}
+	raw, _ := json.Marshal(p)
+	return DesktopControlTool{WorkingDir: t.WorkingDir}.Execute(ctx, raw)
+}
+
+func (t ScreenAgentTool) probe(ctx context.Context) ([]uint8, int, int, bool) {
+	if t.probeFn != nil {
+		return t.probeFn(ctx)
+	}
+	return screenWatchProbe(ctx)
+}
+
+func (t ScreenAgentTool) chat(ctx context.Context, p provider.Provider, msgs []provider.Message) (string, error) {
+	if t.chatFn != nil {
+		return t.chatFn(ctx, p, msgs)
+	}
+	resp, err := p.Chat(ctx, msgs, nil)
+	if err != nil {
+		return "", err
+	}
+	return extractText(resp), nil
+}
+
+func (t ScreenAgentTool) sleep(ctx context.Context, d time.Duration) {
+	if t.sleepFn != nil {
+		_ = t.sleepFn(ctx, d)
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
