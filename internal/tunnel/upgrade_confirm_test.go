@@ -26,6 +26,16 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
+// waitForRevert waits for both halves of a revert to relay. revertToRelay
+// removes the transport first and sets the state a few statements later, so
+// a test that reads the state as soon as the transport is gone can still
+// see UpgradeActive (it failed the v1.3.310 release verification that way).
+func waitForRevert(t *testing.T, m *UpgradeManager, b *Broker, why string) {
+	t.Helper()
+	waitFor(t, "revert after "+why, func() bool { return !b.HasP2PTransport() })
+	waitFor(t, "UpgradeFailed after "+why, func() bool { return m.State() == UpgradeFailed })
+}
+
 // confirmTransport is a thread-safe fake DataChannel transport. When
 // answerPong is set it replies to host keepalive pings like a current mobile.
 type confirmTransport struct {
@@ -241,10 +251,7 @@ func TestRunUpgradeRevertsOnKeepaliveMisses(t *testing.T) {
 	// Mobile goes silent (backgrounded / path died silently): pion still
 	// reports Open, so only the keepalive can notice.
 	tr.answerPong.Store(false)
-	waitFor(t, "revert after keepalive miss streak", func() bool { return !b.HasP2PTransport() })
-	if got := m.State(); got != UpgradeFailed {
-		t.Fatalf("expected UpgradeFailed after keepalive misses, got %v", got)
-	}
+	waitForRevert(t, m, b, "keepalive miss streak")
 }
 
 func TestRunUpgradeKeepaliveLoopSurvivesInitialMiss(t *testing.T) {
@@ -275,8 +282,5 @@ func TestRunUpgradeKeepaliveSendFailureReverts(t *testing.T) {
 
 	// Next keepalive write fails (channel torn down underneath us).
 	tr.sendErr.Store(errors.New("dc closed"))
-	waitFor(t, "revert after keepalive send error", func() bool { return !b.HasP2PTransport() })
-	if got := m.State(); got != UpgradeFailed {
-		t.Fatalf("expected UpgradeFailed after keepalive send failure, got %v", got)
-	}
+	waitForRevert(t, m, b, "keepalive send error")
 }
