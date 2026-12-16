@@ -32,6 +32,8 @@ baseline and the prioritized backlog for making it a complete daily driver.
 - Image preview supports `←/→` across multiple images with `N of M` in the title.
 - `Alt+C` copies the last assistant response.
 - `/onboard` reopens setup after first run.
+- Help dialog has a fixed filter row: typing filters sections/lines, Esc clears
+  the filter before closing, and PgUp/PgDn still scroll.
 - Help/welcome text updated; tests cover all four additions.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
@@ -39,11 +41,9 @@ baseline and the prioritized backlog for making it a complete daily driver.
 
 ### P0 — complete daily-driver gaps
 
-1. **Help search/filter**: make the 90-line help document findable; add a
-   filter field and jump-to-section behavior.
-2. **Full i18n for panel titles and common actions**: `/lang` currently swaps
+1. **Full i18n for panel titles and common actions**: `/lang` currently swaps
    core chrome only; users switching to Chinese still hit English panel text.
-3. **Provider error recovery**: map 401/403/429 to a next step (login, quota,
+2. **Provider error recovery**: map 401/403/429 to a next step (login, quota,
    retry) instead of only showing a raw error row.
 
 ### P1 — polish
