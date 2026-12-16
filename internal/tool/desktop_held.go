@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // desktopHeldButton is a mouse button mouse_down left pressed.
@@ -131,6 +132,28 @@ func desktopReleaseAll(ctx context.Context) (Result, error) {
 		return Result{IsError: true, Content: content}, nil
 	}
 	return Result{Content: content}, nil
+}
+
+// desktopCancelReleaseTimeout bounds the detached release after a cancel.
+const desktopCancelReleaseTimeout = 2 * time.Second
+
+// releaseHeldIfCancelled is the kill switch: when the caller's context was
+// cancelled (Esc twice / abort) and a mouse_down is still held, it lets go of
+// the button on a short detached context - the cancelled one cannot post -
+// and appends what happened to the result.
+func releaseHeldIfCancelled(ctx context.Context, res Result) Result {
+	if ctx.Err() == nil || len(desktopHeld.snapshot()) == 0 {
+		return res
+	}
+	detached, cancel := context.WithTimeout(context.Background(), desktopCancelReleaseTimeout)
+	defer cancel()
+	rel, _ := desktopReleaseAll(detached)
+	if res.Content == "" {
+		res.Content = "cancelled: " + strings.TrimSpace(rel.Content)
+		return res
+	}
+	res.Content += "\ncancelled: " + strings.TrimSpace(rel.Content)
+	return res
 }
 
 // resultError flattens a failed action into one message.

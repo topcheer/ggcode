@@ -385,7 +385,7 @@ func (t DesktopControlTool) Execute(ctx context.Context, input json.RawMessage) 
 		if err != nil {
 			return res, err
 		}
-		return annotateDesktopErrcode(res), nil
+		return annotateDesktopErrcode(releaseHeldIfCancelled(ctx, res)), nil
 	}
 	if reason, denied := desktopDeniedAction(params); denied {
 		if !params.DryRun {
@@ -399,7 +399,7 @@ func (t DesktopControlTool) Execute(ctx context.Context, input json.RawMessage) 
 	if err != nil {
 		return res, err
 	}
-	return annotateDesktopErrcode(res), nil
+	return annotateDesktopErrcode(releaseHeldIfCancelled(ctx, res)), nil
 }
 
 // runDesktopSingle resolves the ref, runs one action (gating risky ones)
