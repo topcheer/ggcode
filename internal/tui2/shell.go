@@ -166,6 +166,7 @@ type Shell struct {
 	sidebarNew           *core.Node
 	sidebarList          *widgets.VirtualList
 	workspaceText        *widgets.Text
+	branchText           *widgets.Text
 	sidebarHint          *widgets.Text
 	welcomeWrap          *core.Node
 	welcome              *widgets.Markdown
@@ -659,6 +660,16 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.workspaceText.Node.Style.Margin = core.Insets{Top: 1}
 	s.workspaceText.Node.Visible = false
 	s.sidebarWrap.AddChild(s.workspaceText.Node)
+
+	s.branchText = widgets.NewText("tui2.sidebar.branch", widgets.TextOptions{
+		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.branchText.Node.Style.Height = core.Px(1)
+	s.branchText.Node.Style.FlexShrink = 0
+	s.branchText.Node.Visible = false
+	s.sidebarWrap.AddChild(s.branchText.Node)
 	s.rebuildSidebar()
 
 	main := core.NewNode("tui2.main")
@@ -1671,11 +1682,21 @@ func (s *Shell) updateWorkspace(dir string) {
 	if dir == "" {
 		s.workspaceText.Node.Visible = false
 		s.workspaceText.Node.MarkDirty()
+		if s.branchText != nil {
+			s.branchText.Node.Visible = false
+			s.branchText.Node.MarkDirty()
+		}
 		return
 	}
-	s.workspaceText.SetText(workspaceLabel(dir))
+	s.workspaceText.SetText(displayWorkspacePath(dir))
 	s.workspaceText.Node.Visible = true
 	s.workspaceText.Node.MarkDirty()
+	if s.branchText != nil {
+		branch := gitBranchForDir(dir)
+		s.branchText.SetText(branch)
+		s.branchText.Node.Visible = branch != ""
+		s.branchText.Node.MarkDirty()
+	}
 }
 
 func (s *Shell) updateMeter(info SessionInfo) {

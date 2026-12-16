@@ -10,7 +10,7 @@ import (
 	"github.com/topcheer/go-opentui/opentui"
 )
 
-func TestWorkspaceLabelShowsBranch(t *testing.T) {
+func TestWorkspaceHelpersShowBranch(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -18,9 +18,11 @@ func TestWorkspaceLabelShowsBranch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/feature/image\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := workspaceLabel(dir)
-	if !strings.Contains(got, "feature/image") {
-		t.Fatalf("workspaceLabel(%q) = %q, want branch", dir, got)
+	if got := gitBranchForDir(dir); got != "feature/image" {
+		t.Fatalf("gitBranchForDir(%q) = %q, want feature/image", dir, got)
+	}
+	if got := displayWorkspacePath(dir); got == "" {
+		t.Fatalf("displayWorkspacePath(%q) is empty", dir)
 	}
 }
 

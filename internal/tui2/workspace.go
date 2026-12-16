@@ -6,26 +6,6 @@ import (
 	"strings"
 )
 
-// workspaceLabel renders the active working directory in the space-limited
-// sidebar. It shortens the home prefix, appends the current git branch, and
-// falls back to the directory basename when the full path would crowd out the
-// branch name.
-func workspaceLabel(dir string) string {
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		return ""
-	}
-	display := displayWorkspacePath(dir)
-	branch := gitBranchForDir(dir)
-	if branch == "" {
-		return display
-	}
-	if len(display)+len(branch)+3 > 26 {
-		display = filepath.Base(dir)
-	}
-	return display + " \u00b7 " + branch
-}
-
 // displayWorkspacePath replaces the user's home prefix with ~ so the sidebar
 // stays readable without hiding which project is active.
 func displayWorkspacePath(dir string) string {
