@@ -63,7 +63,9 @@ func nativeDragEvents(x, y, toX, toY, durationMs int) []screen.Event {
 			steps = 250
 		}
 	}
-	evs := make([]screen.Event, 0, 4+2*steps)
+	// A constant capacity: size arithmetic on len()/steps trips CodeQL's
+	// go/allocation-size-overflow, and appends grow the slice anyway.
+	evs := make([]screen.Event, 0, 32)
 	evs = append(evs,
 		screen.Event{Kind: screen.EventMouseMove, HasPos: true, X: x1, Y: y1},
 		screen.Event{Kind: screen.EventMouseDown, HasPos: true, X: x1, Y: y1, Button: "left", ClickState: 1},
@@ -106,7 +108,8 @@ func nativeModifierClickEvents(x, y int, mods []string, button string) ([]screen
 	}
 	dm := screen.DirectMapping(d.WidthPt, d.HeightPt)
 	held := &screen.HeldState{}
-	out := make([]screen.Event, 0, len(mods)*2+3)
+	// Constant capacity: see nativeDragEvents.
+	out := make([]screen.Event, 0, 16)
 	for _, m := range mods {
 		evs, err := screen.PlanEvents(screen.Command{Verb: "hold", Key: m}, &dm, held)
 		if err != nil {
@@ -126,7 +129,8 @@ func nativeModifierClickEvents(x, y int, mods []string, button string) ([]screen
 // nativeHoldKeyEvents holds the modifier chord for durationMs and lets go.
 func nativeHoldKeyEvents(mods []string, durationMs int) ([]screen.Event, bool) {
 	held := &screen.HeldState{}
-	out := make([]screen.Event, 0, len(mods)*2+1)
+	// Constant capacity: see nativeDragEvents.
+	out := make([]screen.Event, 0, 16)
 	for _, m := range mods {
 		evs, err := screen.PlanEvents(screen.Command{Verb: "hold", Key: m}, nil, held)
 		if err != nil {
