@@ -6,20 +6,27 @@ import (
 	"strings"
 )
 
+// workspacePathMaxLen is the usable width of the sidebar's workspace line.
+const workspacePathMaxLen = 24
+
 // displayWorkspacePath replaces the user's home prefix with ~ so the sidebar
 // stays readable without hiding which project is active.
 func displayWorkspacePath(dir string) string {
+	display := dir
 	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return dir
+	if err == nil && home != "" {
+		if dir == home {
+			display = "~"
+		} else if strings.HasPrefix(dir, home+string(filepath.Separator)) {
+			display = "~" + strings.TrimPrefix(dir, home)
+		}
 	}
-	if dir == home {
-		return "~"
+	// The sidebar is ~26 cells wide; a long absolute path would truncate to
+	// an unreadable prefix. Keep the project name instead.
+	if len(display) > workspacePathMaxLen {
+		return "\u2026" + filepath.Base(dir)
 	}
-	if strings.HasPrefix(dir, home+string(filepath.Separator)) {
-		return "~" + strings.TrimPrefix(dir, home)
-	}
-	return dir
+	return display
 }
 
 // gitBranchForDir reads the current branch without invoking git, so the shell
