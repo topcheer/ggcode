@@ -80,3 +80,12 @@ The feature is done only when:
 - `UX_MATRIX.md` accounts for every panel and legacy user-facing command;
 - the real-binary smoke checklist passes;
 - no regression is found versus legacy for the audited workflows.
+
+## Deferred items (accepted for this increment)
+
+- T3.3/T3.5 unread prefill: the LAN chat hub API exposes no unread message feed, so prefill cannot be implemented without a hub protocol extension. Broadcast, DM, unavailable, and focus behavior are covered.
+- T4.2 cursor-position insertion: go-opentui `Textarea` exposes no cursor read/write API. Mention insertion is append-only; the composer value is restored on Esc.
+- T5.2–T5.5 full per-panel audit: representative panels are covered by `TestPanelKeyboardContract` (open, arrows, Esc, focus return); the remaining matrix rows are marked partial and need a dedicated audit pass.
+- T6.4–T6.6 theme/narrow/hint audit: compact 80×24 and tall 120×40 layouts are covered by `TestLayoutCompactAndTall`; light/high-contrast and Chinese truncation checks remain manual.
+- T7.3/T7.4 full legacy comparison and screenshots: `UX_MATRIX.md` records the current gaps; final screenshot capture was replaced by real-binary tmux smoke captures at 100×30.
+- T7.5 release notes: help text, palette copy, `PARITY_AUDIT.md`, and the merged PR (#6072) are updated; a formal release-note entry is left for the next release checklist.
