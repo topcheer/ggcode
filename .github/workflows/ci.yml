@@ -97,6 +97,59 @@ jobs:
           go vet ./...
           GOMEMLIMIT=1GiB GOGC=50 go test -p 1 -timeout 120s ./...
 
+  # M5 platform smoke (docs/design/screen-control-go.md): the in-process
+  # screen backends are cgo (Linux X11) and Windows code that the main Test
+  # job never executes (CGO_ENABLED=0 on ubuntu only compiles the stubs, and
+  # windows is cross-built without running). Each job runs the live tests
+  # against the desktop its runner has: Xvfb on ubuntu, the interactive
+  # runner session on windows.
+  screen-backends:
+    name: Screen backends (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      # Only run when the screen stack or this job changed; fail open.
+      - name: Scope
+        shell: bash
+        run: |
+          set -eu
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then echo "run=true" >> "$GITHUB_ENV"; exit 0; fi
+          git fetch --no-tags --depth=1 origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/ci-base/${GITHUB_BASE_REF}"
+          if git diff --name-only "refs/remotes/ci-base/${GITHUB_BASE_REF}" HEAD | grep -q -E '^(internal/screen/|internal/tool/desktop_|internal/tool/screen_agent|go\.mod|go\.sum|\.github/workflows/ci\.yml)'; then
+            echo "run=true" >> "$GITHUB_ENV"
+          else
+            echo "no screen-stack changes; skipping"
+            echo "run=false" >> "$GITHUB_ENV"
+          fi
+      - name: X11 headers + Xvfb
+        if: runner.os == 'Linux' && env.run == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libx11-dev libxtst-dev xvfb
+      - name: Linux X11 backend
+        if: runner.os == 'Linux' && env.run == 'true'
+        run: |
+          set -eu
+          xvfb-run -a -s "-screen 0 1280x800x24" go test -tags goolm -count=1 -v ./internal/screen/... 
+          xvfb-run -a -s "-screen 0 1280x800x24" go test -tags goolm -count=1 -v ./internal/tool/ -run '^TestNative.*X11$|^TestDesktopControlNativeX11$|^TestDesktopToolNativePipelineX11$'
+      - name: Windows backend
+        if: runner.os == 'Windows' && env.run == 'true'
+        shell: pwsh
+        run: |
+          set -eu
+          # Reports the session the tests will see (WinSta0 = interactive).
+          go test -tags goolm -count=1 -v ./internal/screen/win/
+          go test -tags goolm -count=1 -v ./internal/tool/ -run '^TestNative.*Windows$|^TestDesktopControlNativeWindows$|^TestSettleDesktopBeforeFramePathWindows$|^TestDesktopToolNativePipelineWindows$'
+
   # Gate: the embedded webui dist must be rebuilt whenever web/ changes.
   # Guards against "edited web/ but forgot make build-all" shipping a
   # binary with a stale embedded frontend.

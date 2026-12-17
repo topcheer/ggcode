@@ -2,7 +2,7 @@
 // input posting, ScreenCaptureKit capture, and the Accessibility tree walk,
 // behind the interfaces of internal/screen.
 //
-// The cgo implementation lives in bridge.go/bridge.m (build tag darwin && cgo).
+// The cgo implementation lives in bridge.go/bridge_darwin.m (build tag darwin && cgo).
 // A stub with the same API keeps every other build (including darwin without
 // cgo) compiling; its calls return ErrUnsupported and callers fall back to the
 // CLI tools.
