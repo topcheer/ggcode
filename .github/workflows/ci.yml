@@ -213,10 +213,12 @@ jobs:
         if: runner.os == 'Windows' && env.run == 'true'
         shell: pwsh
         run: |
-          set -eu
+          $ErrorActionPreference = 'stop'
           # Reports the session the tests will see (WinSta0 = interactive).
           go test -tags goolm -count=1 -v ./internal/screen/win/
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -tags goolm -count=1 -v ./internal/tool/ -run '^TestNative.*Windows$|^TestDesktopControlNativeWindows$|^TestSettleDesktopBeforeFramePathWindows$|^TestDesktopToolNativePipelineWindows$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # Gate: the embedded webui dist must be rebuilt whenever web/ changes.
   # Guards against "edited web/ but forgot make build-all" shipping a
