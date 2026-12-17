@@ -354,6 +354,9 @@ type Shell struct {
 	approvalSeq int
 	approvalID  atomic.Int64
 	approval    *approvalState
+	// approvalQueue holds approval requests made while another modal holds the
+	// single approval slot (parallel tool calls). UI-thread only.
+	approvalQueue []*pendingApproval
 
 	askUserID atomic.Int64
 	askUser   *askUserState
