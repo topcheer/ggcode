@@ -195,14 +195,24 @@ type Shell struct {
 	headerTitle           *widgets.Text
 	headerHint            *widgets.Text
 	sidebarWrap           *core.Node
+	sidebarLogo           *core.Node
+	sidebarDash           *core.Node
+	sidebarDashRows       []sidebarDashRow
+	sidebarDashHover      int
 	sidebarNew            *core.Node
 	sidebarList           *widgets.VirtualList
+	sidebarTodayList      *widgets.VirtualList
 	sidebarFilter         *widgets.Input
 	sidebarEmpty          *widgets.Text
 	sidebarSessions       []SessionSummary
 	sidebarRows           []sidebarRow
+	sidebarTodayRows      []sidebarRow
+	sidebarHistoryRows    []sidebarRow
 	sidebarFilterText     string
 	sidebarGrouping       string
+	sidebarCompact        bool
+	sidebarHistoryCompact bool
+	sidebarTerminalH      int
 	workspaceText         *widgets.Text
 	branchText            *widgets.Text
 	sidebarHint           *widgets.Text
@@ -276,13 +286,15 @@ type Shell struct {
 	thinkMode        bool
 	thinkPartial     string
 
-	agents       map[string]*AgentState
-	agentOrder   []string
-	agentEntries map[string]*Entry
-	agentsOpen   bool
-	agentsDLG    *widgets.Dialog
-	agentsMD     *widgets.Markdown
-	agentsHint   *widgets.Text
+	agents         map[string]*AgentState
+	agentOrder     []string
+	agentEntries   map[string]*Entry
+	agentsOpen     bool
+	agentsDLG      *widgets.Dialog
+	agentsMD       *widgets.Markdown
+	agentsHint     *widgets.Text
+	subagentsPanel *listPanelState
+	swarmPanel     *listPanelState
 
 	mcpPanel         *listPanelState
 	mcpInfos         []MCPInfo
@@ -504,6 +516,18 @@ func (s *Shell) handleResize(w, h int) {
 	if w <= 0 {
 		return
 	}
+	if h > 0 {
+		s.sidebarTerminalH = h
+		compact := h <= 28
+		if compact != s.sidebarCompact {
+			s.sidebarCompact = compact
+			if s.sidebarList != nil {
+				s.rebuildSidebar()
+			}
+		} else if s.sidebarWrap != nil {
+			s.applySidebarHeights()
+		}
+	}
 	s.applySidebarAuto(w)
 }
 
@@ -656,6 +680,9 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	}
 	body.AddChild(s.sidebarWrap)
 
+	s.sidebarLogo = s.newSidebarLogo()
+	s.sidebarWrap.AddChild(s.sidebarLogo)
+
 	sideTitle := widgets.NewText("tui2.sidebar.title", widgets.TextOptions{
 		Text:  "SESSIONS",
 		Style: core.Style{Fg: th.Muted, Bold: true, Bg: th.Panel},
@@ -663,7 +690,6 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	})
 	sideTitle.Node.Style.Height = core.Px(1)
 	sideTitle.Node.Style.FlexShrink = 0
-	sideTitle.Node.Style.Margin = core.Insets{Bottom: 1}
 	s.sidebarWrap.AddChild(sideTitle.Node)
 
 	s.sidebarFilter = widgets.NewInput("tui2.sidebar.filter", widgets.InputOptions{
@@ -677,7 +703,6 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	})
 	s.sidebarFilter.Node.Style.Height = core.Px(1)
 	s.sidebarFilter.Node.Style.FlexShrink = 0
-	s.sidebarFilter.Node.Style.Margin = core.Insets{Bottom: 1}
 	s.sidebarWrap.AddChild(s.sidebarFilter.Node)
 
 	s.sidebarEmpty = widgets.NewText("tui2.sidebar.empty", widgets.TextOptions{
@@ -726,21 +751,41 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	}
 	s.sidebarWrap.AddChild(s.sidebarNew)
 
+	s.sidebarTodayList = widgets.NewVirtualList("tui2.sidebar.today", widgets.VirtualListOptions{
+		FixedItemHeight: 2,
+		ShowScrollbar:   true,
+		Scrollbar:       core.Style{Fg: th.Border, Dim: true},
+		HeightFor: func(index, width int) int {
+			if index >= 0 && index < len(s.sidebarTodayRows) && s.sidebarTodayRows[index].IsHeader {
+				return 1
+			}
+			return 2
+		},
+		Build: s.buildSidebarTodayRow,
+	})
+	s.sidebarTodayList.Node.Style.FlexShrink = 0
+	s.sidebarWrap.AddChild(s.sidebarTodayList.Node)
+
 	s.sidebarList = widgets.NewVirtualList("tui2.sidebar.list", widgets.VirtualListOptions{
 		FixedItemHeight: 2,
 		ShowScrollbar:   true,
 		Scrollbar:       core.Style{Fg: th.Border, Dim: true},
 		HeightFor: func(index, width int) int {
-			if index >= 0 && index < len(s.sidebarRows) && s.sidebarRows[index].IsHeader {
+			if index >= 0 && index < len(s.sidebarHistoryRows) && s.sidebarHistoryRows[index].IsHeader {
+				return 1
+			}
+			if s.sidebarHistoryCompact {
 				return 1
 			}
 			return 2
 		},
-		Build: s.buildSidebarRow,
+		Build: s.buildSidebarHistoryRow,
 	})
-	s.sidebarList.Node.Style.FlexGrow = 1
-	s.sidebarList.Node.Style.FlexShrink = 1
+	s.sidebarList.Node.Style.FlexShrink = 0
 	s.sidebarWrap.AddChild(s.sidebarList.Node)
+
+	s.sidebarDash = s.newSidebarDashboard()
+	s.sidebarWrap.AddChild(s.sidebarDash)
 
 	s.sidebarHint = widgets.NewText("tui2.sidebar.hint", widgets.TextOptions{
 		Text:     "alt+f filter \u00b7 ctrl+n",
@@ -759,7 +804,6 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	})
 	s.workspaceText.Node.Style.Height = core.Px(1)
 	s.workspaceText.Node.Style.FlexShrink = 0
-	s.workspaceText.Node.Style.Margin = core.Insets{Top: 1}
 	s.workspaceText.Node.Visible = false
 	s.sidebarWrap.AddChild(s.workspaceText.Node)
 
@@ -1089,7 +1133,9 @@ func entryFromMessage(m Message) *Entry {
 	case "assistant":
 		return &Entry{Kind: EntryAssistant, Text: m.Text, Done: true}
 	case "reasoning", "thinking":
-		return &Entry{Kind: EntryReasoning, Text: m.Text, Expanded: true}
+		// Historical thinking is collapsed by default so restoring a long
+		// session does not bury the visible answer; click expands it.
+		return &Entry{Kind: EntryReasoning, Text: m.Text}
 	case "tool", "tool_call", "function":
 		return &Entry{
 			Kind: EntryTool, Done: true,
@@ -1689,13 +1735,27 @@ func (s *Shell) ClearTranscript() {
 	s.SetStatus("Transcript cleared")
 }
 
-func (s *Shell) buildSidebarRow(index int) *core.Node {
-	if index < 0 || index >= len(s.sidebarRows) {
-		return core.NewNode(fmt.Sprintf("tui2.sidebar.item.%d", index))
+func (s *Shell) sidebarSessionDetail(sess SessionSummary) string {
+	detail := sess.Detail
+	if sess.Locked {
+		if badge := s.sessionLockBadge(sess); badge != "" {
+			if detail != "" {
+				detail = badge + " · " + detail
+			} else {
+				detail = badge
+			}
+		}
 	}
+	if len(sess.Tags) > 0 {
+		detail = "#" + strings.Join(sess.Tags, " #") + " · " + detail
+	}
+	return detail
+}
+
+func (s *Shell) buildSidebarRowNode(row sidebarRow, compact bool, prefix string) *core.Node {
 	th := s.theme
-	if s.sidebarRows[index].IsHeader {
-		label := s.sidebarRows[index].Header
+	if row.IsHeader {
+		label := row.Header
 		header := core.NewNode("tui2.sidebar.header." + label)
 		header.Style.Height = core.Px(1)
 		header.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
@@ -1704,11 +1764,15 @@ func (s *Shell) buildSidebarRow(index int) *core.Node {
 		}
 		return header
 	}
-	sess := s.sidebarRows[index].Session
+	sess := row.Session
 	active := sess.ID == s.activeSess
-	row := core.NewNode("tui2.sidebar.item." + sess.ID)
-	row.Style.Height = core.Px(2)
-	row.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+	h := 2
+	if compact {
+		h = 1
+	}
+	rowNode := core.NewNode(prefix + "." + sess.ID)
+	rowNode.Style.Height = core.Px(h)
+	rowNode.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		bg := th.Panel
 		if active {
 			bg = th.AccentSoft
@@ -1718,45 +1782,43 @@ func (s *Shell) buildSidebarRow(index int) *core.Node {
 		ctx.Fill(n.Bounds, core.Style{Bg: bg})
 		x := n.Bounds.X
 		if active {
-			ctx.Text(x, n.Bounds.Y, "\u258e", core.Style{Fg: th.Accent, Bg: bg, Bold: true}, "")
+			ctx.Text(x, n.Bounds.Y, "▎", core.Style{Fg: th.Accent, Bg: bg, Bold: true}, "")
 		}
 		tx := x + 1
 		tw := max(0, n.Bounds.Right()-tx)
 		displayTitle := sess.Title
 		if sess.Pinned {
-			displayTitle = "\u2605 " + displayTitle
+			displayTitle = "★ " + displayTitle
 		}
 		if sess.Locked {
 			displayTitle = sessionLockMarker + " " + displayTitle
 		}
-		title := textutil.Truncate(displayTitle, tw, "\u2026")
+		detail := s.sidebarSessionDetail(sess)
 		titleStyle := core.Style{Fg: th.Text, Bg: bg}
 		if active {
 			titleStyle.Bold = true
 		} else if sess.Locked {
 			titleStyle.Fg = th.Muted
 		}
-		ctx.Text(tx, n.Bounds.Y, title, titleStyle, "")
-		detail := sess.Detail
-		if sess.Locked {
-			if badge := s.sessionLockBadge(sess); badge != "" {
-				if detail != "" {
-					detail = badge + " \u00b7 " + detail
-				} else {
-					detail = badge
-				}
+		if compact {
+			line := displayTitle
+			if detail != "" {
+				line = displayTitle + "  " + detail
 			}
+			ctx.Text(tx, n.Bounds.Y, textutil.Truncate(line, tw, "…"), titleStyle, "")
+			return
 		}
-		if len(sess.Tags) > 0 {
-			detail = "#" + strings.Join(sess.Tags, " #") + " \u00b7 " + detail
+		ctx.Text(tx, n.Bounds.Y, textutil.Truncate(displayTitle, tw, "…"), titleStyle, "")
+		if n.Bounds.H < 2 {
+			return
 		}
-		detail = textutil.Truncate(detail, tw, "\u2026")
+		detail = textutil.Truncate(detail, tw, "…")
 		if detail == "" {
 			detail = "opentui"
 		}
 		ctx.Text(tx, n.Bounds.Y+1, detail, core.Style{Fg: th.Muted, Bg: bg}, "")
 	}
-	row.EventFunc = func(n *core.Node, ev *core.Event) bool {
+	rowNode.EventFunc = func(n *core.Node, ev *core.Event) bool {
 		if ev.Type != core.EventMouse {
 			return false
 		}
@@ -1775,7 +1837,55 @@ func (s *Shell) buildSidebarRow(index int) *core.Node {
 		}
 		return false
 	}
-	return row
+	return rowNode
+}
+
+func (s *Shell) buildSidebarRow(index int) *core.Node {
+	if index < 0 || index >= len(s.sidebarRows) {
+		return core.NewNode(fmt.Sprintf("tui2.sidebar.item.%d", index))
+	}
+	return s.buildSidebarRowNode(s.sidebarRows[index], false, "tui2.sidebar.item")
+}
+
+func (s *Shell) buildSidebarTodayRow(index int) *core.Node {
+	if index < 0 || index >= len(s.sidebarTodayRows) {
+		return core.NewNode(fmt.Sprintf("tui2.sidebar.today.item.%d", index))
+	}
+	return s.buildSidebarRowNode(s.sidebarTodayRows[index], false, "tui2.sidebar.today.item")
+}
+
+func (s *Shell) buildSidebarHistoryRow(index int) *core.Node {
+	if index < 0 || index >= len(s.sidebarHistoryRows) {
+		return core.NewNode(fmt.Sprintf("tui2.sidebar.history.item.%d", index))
+	}
+	return s.buildSidebarRowNode(s.sidebarHistoryRows[index], s.sidebarHistoryCompact, "tui2.sidebar.history.item")
+}
+
+// splitSidebarRowsForUI splits grouped rows into the Today/Pinned block (kept
+// in its original two-line form) and the historical sessions (rendered in the
+// scrollable five-row History viewport).
+func (s *Shell) splitSidebarRowsForUI(rows []sidebarRow) (today, history []sidebarRow) {
+	if s.sidebarGrouping == "project" {
+		return rows, nil
+	}
+	pinned := s.trUI("Pinned")
+	todayLabel := s.trUI("Today")
+	inToday := false
+	for _, row := range rows {
+		if row.IsHeader {
+			inToday = row.Header == pinned || row.Header == todayLabel || row.Header == "Pinned" || row.Header == "Today"
+			if inToday {
+				today = append(today, row)
+			}
+			continue
+		}
+		if inToday {
+			today = append(today, row)
+		} else {
+			history = append(history, row)
+		}
+	}
+	return today, history
 }
 
 func (s *Shell) rebuildSidebar() {
@@ -1784,25 +1894,51 @@ func (s *Shell) rebuildSidebar() {
 	}
 	s.sidebarSessions = s.filteredSessions()
 	s.sidebarRows = s.buildSidebarRows(s.sidebarSessions)
-	s.sidebarList.Reload(len(s.sidebarRows))
+	today, history := s.splitSidebarRowsForUI(s.sidebarRows)
+	s.sidebarTodayRows = today
+	if len(history) > 0 {
+		s.sidebarHistoryRows = make([]sidebarRow, 0, len(history)+1)
+		s.sidebarHistoryRows = append(s.sidebarHistoryRows, sidebarRow{Header: s.trUI("History"), IsHeader: true})
+		s.sidebarHistoryRows = append(s.sidebarHistoryRows, history...)
+	} else {
+		s.sidebarHistoryRows = nil
+	}
+	if s.sidebarTodayList != nil {
+		s.sidebarTodayList.Reload(len(s.sidebarTodayRows))
+	}
+	s.sidebarList.Reload(len(s.sidebarHistoryRows))
 	if s.sidebarEmpty != nil {
 		empty := s.sidebarFilterText != "" && len(s.sidebarSessions) == 0
 		s.sidebarEmpty.Node.Visible = empty
 		s.sidebarEmpty.Node.MarkDirty()
 	}
+	s.applySidebarHeights()
 	if s.sidebarFilterText != "" {
+		if s.sidebarTodayList != nil {
+			s.sidebarTodayList.ScrollToIndex(0)
+		}
 		s.sidebarList.ScrollToIndex(0)
 		return
 	}
-	activeIdx := -1
-	for i, row := range s.sidebarRows {
+	todayActive := -1
+	for i, row := range s.sidebarTodayRows {
 		if !row.IsHeader && row.Session.ID == s.activeSess {
-			activeIdx = i
+			todayActive = i
 			break
 		}
 	}
-	if activeIdx >= 0 {
-		s.sidebarList.ScrollToIndex(activeIdx)
+	if todayActive >= 0 && s.sidebarTodayList != nil {
+		s.sidebarTodayList.ScrollToIndex(todayActive)
+	}
+	historyActive := -1
+	for i, row := range s.sidebarHistoryRows {
+		if !row.IsHeader && row.Session.ID == s.activeSess {
+			historyActive = i
+			break
+		}
+	}
+	if historyActive >= 0 {
+		s.sidebarList.ScrollToIndex(historyActive)
 	}
 }
 
@@ -1848,6 +1984,8 @@ func (s *Shell) updateInfo() {
 		s.modeText.SetText(s.trUI(mode))
 	}
 	s.updateMeter(info)
+	s.refreshSidebarDashboard()
+	s.applySidebarHeights()
 }
 
 func (s *Shell) updateWorkspace(dir string) {

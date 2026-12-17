@@ -1,0 +1,518 @@
+package tui2
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
+
+	"github.com/topcheer/ggcode/internal/provider"
+)
+
+// sidebarDashSeg is one styled text fragment on a sidebar dashboard row.
+type sidebarDashSeg struct {
+	Text  string
+	Style core.Style
+}
+
+// sidebarDashRow is one line of the sidebar dashboard. Action != nil makes the
+// whole row a clickable hotspot.
+type sidebarDashRow struct {
+	Segments []sidebarDashSeg
+	Action   func()
+}
+
+func seg(text string, fg core.Color, bold bool) sidebarDashSeg {
+	return sidebarDashSeg{Text: text, Style: core.Style{Fg: fg, Bold: bold}}
+}
+
+// sidebarTokenUsage converts SessionInfo token counters into the legacy
+// TokenUsage shape so the shared input/cache-ratio algorithms behave
+// identically to the Bubble Tea sidebar.
+func sidebarTokenUsage(info SessionInfo) provider.TokenUsage {
+	return provider.TokenUsage{
+		InputTokens:       info.InputTokens,
+		OutputTokens:      info.OutputTokens,
+		CacheRead:         info.CacheReadTokens,
+		CacheWrite:        info.CacheWriteTokens,
+		PromptTokensTotal: info.PromptTokensTotal,
+	}
+}
+
+// cacheRatioPercent mirrors provider.TokenUsage.CacheHitPercent but keeps the
+// fractional percentage so the sidebar can render two decimal places.
+func cacheRatioPercent(u provider.TokenUsage) float64 {
+	totalPromptTokens := u.PromptTokensTotal
+	if totalPromptTokens <= 0 || totalPromptTokens < u.CacheRead {
+		fallbackTotal := u.InputTokens
+		if u.CacheWrite > 0 || u.CacheRead > u.InputTokens {
+			fallbackTotal = u.InputTokens + u.CacheRead + u.CacheWrite
+		}
+		if fallbackTotal > totalPromptTokens {
+			totalPromptTokens = fallbackTotal
+		}
+	}
+	if totalPromptTokens <= 0 || u.CacheRead <= 0 {
+		return 0
+	}
+	return float64(u.CacheRead) * 100 / float64(totalPromptTokens)
+}
+
+func sidebarTableSegments(label, value string, width int, th Theme) []sidebarDashSeg {
+	if width < 4 {
+		return nil
+	}
+	value = textutil.Truncate(value, max(1, width-textutil.Width(label)-1), "\u2026")
+	pad := width - textutil.Width(label) - textutil.Width(value)
+	if pad < 1 {
+		pad = 1
+	}
+	return []sidebarDashSeg{
+		seg(label, th.Muted, false),
+		seg(strings.Repeat(" ", pad), th.Text, false),
+		seg(value, th.Text, false),
+	}
+}
+
+func (s *Shell) sidebarStatRows(width int) []sidebarDashRow {
+	info := s.info()
+	usage := sidebarTokenUsage(info)
+	input := usage.DisplayInputTokens()
+	cached := usage.CacheRead
+	ratio := fmt.Sprintf("%.2f%%", cacheRatioPercent(usage))
+	th := s.theme
+	if s.sidebarCompact {
+		row1 := []sidebarDashSeg{
+			seg("input ", th.Muted, false), seg(compactTokens(input), th.Text, false),
+			seg("  output ", th.Muted, false), seg(compactTokens(usage.OutputTokens), th.Text, false),
+		}
+		row2 := []sidebarDashSeg{
+			seg("cached ", th.Muted, false), seg(compactTokens(cached), th.Text, false),
+			seg(" ratio ", th.Muted, false), seg(ratio, th.Cyan, true),
+		}
+		return []sidebarDashRow{{Segments: row1}, {Segments: row2}}
+	}
+	return []sidebarDashRow{
+		{Segments: sidebarTableSegments("input", compactTokens(input), width, th)},
+		{Segments: sidebarTableSegments("output", compactTokens(usage.OutputTokens), width, th)},
+		{Segments: sidebarTableSegments("cached input", compactTokens(cached), width, th)},
+		{Segments: sidebarTableSegments("cache ratio", ratio, width, th)},
+	}
+}
+
+func (s *Shell) sidebarLinkRow(label, value string, th Theme, action func()) sidebarDashRow {
+	segs := []sidebarDashSeg{seg(label, th.Accent, true)}
+	if strings.TrimSpace(value) != "" {
+		segs = append(segs, seg(" "+value, th.Text, false))
+	}
+	return sidebarDashRow{Segments: segs, Action: action}
+}
+
+func (s *Shell) sidebarSkillCount() int {
+	if s.backend == nil {
+		return 0
+	}
+	catalog, ok := s.backend.(SkillCatalog)
+	if !ok || catalog == nil {
+		return 0
+	}
+	return len(catalog.Skills())
+}
+
+// sidebarMCPStatusCounts counts active (non-disabled) servers by status and
+// returns the number of disabled ones separately.
+func (s *Shell) sidebarMCPStatusCounts() (up, pending, failed, disabled, total int) {
+	if s.opts.MCPProvider == nil {
+		return 0, 0, 0, 0, 0
+	}
+	for _, info := range s.opts.MCPProvider() {
+		total++
+		if info.Disabled {
+			disabled++
+			continue
+		}
+		switch {
+		case info.Connected:
+			up++
+		case info.Pending || info.OAuthRequired:
+			pending++
+		default:
+			failed++
+		}
+	}
+	return up, pending, failed, disabled, total
+}
+
+func (s *Shell) sidebarMCPValue() string {
+	up, pending, failed, disabled, total := s.sidebarMCPStatusCounts()
+	if total == 0 {
+		return "0"
+	}
+	active := up + pending + failed
+	if active == 0 {
+		return fmt.Sprintf("%d off", disabled)
+	}
+	parts := make([]string, 0, 3)
+	if up > 0 {
+		parts = append(parts, fmt.Sprintf("%d up", up))
+	}
+	if pending > 0 {
+		parts = append(parts, fmt.Sprintf("%d pend", pending))
+	}
+	if failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d fail", failed))
+	}
+	return strings.Join(parts, " ")
+}
+
+func (s *Shell) sidebarIMValue() string {
+	if s.opts.IMProvider == nil {
+		return "unavailable"
+	}
+	infos := s.opts.IMProvider()
+	if len(infos) == 0 {
+		return "not configured"
+	}
+	connected, muted, off := 0, 0, 0
+	for _, info := range infos {
+		switch {
+		case info.Disabled || !info.Enabled:
+			off++
+		case info.Muted:
+			muted++
+		case info.Healthy:
+			connected++
+		default:
+			off++
+		}
+	}
+	parts := []string{fmt.Sprintf("%d/%d connected", connected, len(infos))}
+	if muted > 0 {
+		parts = append(parts, fmt.Sprintf("%d muted", muted))
+	}
+	if off > 0 && connected+muted < len(infos) {
+		parts = append(parts, fmt.Sprintf("%d off", off))
+	}
+	return strings.Join(parts, " ")
+}
+
+func (s *Shell) sidebarSwarmValue() string {
+	_, mates, working := s.swarmCounts()
+	if mates == 0 {
+		return "none"
+	}
+	failed := 0
+	for _, id := range s.agentOrder {
+		st := s.agents[id]
+		if st != nil && agentKind(st) == "teammate" && (st.IsError || st.Status == "failed") {
+			failed++
+		}
+	}
+	idle := mates - working - failed
+	if idle < 0 {
+		idle = 0
+	}
+	parts := []string{fmt.Sprintf("%d working", working)}
+	if idle > 0 {
+		parts = append(parts, fmt.Sprintf("%d idle", idle))
+	}
+	if failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d fail", failed))
+	}
+	return strings.Join(parts, " ")
+}
+
+// sidebarDashboardRows builds the stats + hotspot rows for the sidebar. It is
+// recomputed on draw so live provider/usage changes are reflected immediately.
+func (s *Shell) sidebarDashboardRows() []sidebarDashRow {
+	width := 23
+	if s.sidebarWrap != nil && s.sidebarWrap.Bounds.W > 0 {
+		width = max(8, s.sidebarWrap.Bounds.W-s.sidebarWrap.Style.Padding.Horizontal())
+	}
+	th := s.theme
+	rows := make([]sidebarDashRow, 0, 8)
+	rows = append(rows, s.sidebarStatRows(width)...)
+	rows = append(rows, s.sidebarLinkRow("Skills", fmt.Sprintf("%d", s.sidebarSkillCount()), th, s.OpenSkills))
+	rows = append(rows, s.sidebarLinkRow("MCP", s.sidebarMCPValue(), th, s.OpenMCP))
+	rows = append(rows, s.sidebarLinkRow("IM", s.sidebarIMValue(), th, s.OpenIM))
+	rows = append(rows, s.sidebarLinkRow("Swarm", s.sidebarSwarmValue(), th, s.OpenSwarm))
+	if active, _ := s.subagentCounts(); active > 0 {
+		rows = append(rows, s.sidebarLinkRow("Subagents", fmt.Sprintf("%d active", active), th, s.OpenSubagents))
+	}
+	return rows
+}
+
+// newSidebarLogo builds the brand mark node. The legacy block wordmark is
+// rendered with a two-tone accent and a small tagline on taller terminals.
+func (s *Shell) newSidebarLogo() *core.Node {
+	th := s.theme
+	node := core.NewNode("tui2.sidebar.logo")
+	node.Style.Height = core.Px(4)
+	node.Style.FlexShrink = 0
+	node.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
+		if n.Bounds.H <= 0 || n.Bounds.W <= 0 {
+			return
+		}
+		gg := []string{"\u250f\u2501\u2513 \u250f\u2501\u2513", "\u2503\u257a\u2513 \u2503\u257a\u2513", "\u2517\u2501\u251b \u2517\u2501\u251b"}
+		code := []string{
+			"\u250f\u2501\u2513\u250f\u2501\u2513\u250f\u2501\u2513\u250f\u2501\u2513",
+			"\u2503  \u2503 \u2503\u2503 \u2503\u2523\u2578",
+			"\u2517\u2501\u251b\u2517\u2501\u251b\u2517\u2501\u251b\u2517\u2501\u251b",
+		}
+		logoW := 21
+		dx := max(0, (n.Bounds.W-logoW)/2)
+		ggX := n.Bounds.X + dx
+		codeX := ggX + 9
+		ggStyle := core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true}
+		codeStyle := core.Style{Fg: th.Thinking, Bg: th.Panel, Bold: true}
+		lines := min(3, n.Bounds.H)
+		for i := 0; i < lines; i++ {
+			y := n.Bounds.Y + i
+			ctx.Text(ggX, y, gg[i], ggStyle, "")
+			ctx.Text(codeX, y, code[i], codeStyle, "")
+		}
+		if n.Bounds.H >= 4 {
+			tag := "\u00b7 AI CODING CLI TOOL \u00b7"
+			tw := textutil.Width(tag)
+			tx := n.Bounds.X + max(0, (n.Bounds.W-tw)/2)
+			ctx.Text(tx, n.Bounds.Y+3, tag, core.Style{Fg: th.Muted, Bg: th.Panel}, "")
+		}
+	}
+	return node
+}
+
+// newSidebarDashboard builds the clickable stats/sections node.
+func (s *Shell) newSidebarDashboard() *core.Node {
+	th := s.theme
+	node := core.NewNode("tui2.sidebar.dashboard")
+	node.Style.FlexShrink = 0
+	node.Style.Direction = core.Column
+	node.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		rows := s.sidebarDashboardRows()
+		s.sidebarDashRows = rows
+		for i, row := range rows {
+			if i >= n.Bounds.H {
+				break
+			}
+			y := n.Bounds.Y + i
+			bg := th.Panel
+			hovered := row.Action != nil && i == s.sidebarDashHover
+			if hovered {
+				bg = th.Hover
+			}
+			ctx.Fill(core.Rect{X: n.Bounds.X, Y: y, W: n.Bounds.W, H: 1}, core.Style{Bg: bg})
+			maxW := n.Bounds.W
+			if row.Action != nil && maxW > 2 {
+				maxW -= 2
+			}
+			x := n.Bounds.X
+			rem := maxW
+			for _, sd := range row.Segments {
+				if rem <= 0 {
+					break
+				}
+				txt := textutil.Truncate(sd.Text, rem, "\u2026")
+				if txt == "" {
+					break
+				}
+				st := sd.Style
+				st.Bg = bg
+				if hovered {
+					st.Bold = true
+				}
+				ctx.Text(x, y, txt, st, "")
+				w := textutil.Width(txt)
+				x += w
+				rem -= w
+			}
+			if row.Action != nil && n.Bounds.W >= 2 {
+				arrowStyle := core.Style{Fg: th.Muted, Bg: bg}
+				if hovered {
+					arrowStyle = core.Style{Fg: th.Accent, Bg: bg, Bold: true}
+				}
+				ctx.Text(n.Bounds.X+n.Bounds.W-1, y, "\u203a", arrowStyle, "")
+			}
+		}
+	}
+	node.EventFunc = func(n *core.Node, ev *core.Event) bool {
+		if ev.Type != core.EventMouse {
+			return false
+		}
+		switch ev.Mouse.Action {
+		case core.MouseMove, core.MouseEnter:
+			idx := ev.Mouse.Y - n.Bounds.Y
+			if idx != s.sidebarDashHover {
+				s.sidebarDashHover = idx
+				n.MarkDirty()
+			}
+			return true
+		case core.MouseLeave:
+			if s.sidebarDashHover != -1 {
+				s.sidebarDashHover = -1
+				n.MarkDirty()
+			}
+			return true
+		case core.MouseClick:
+			idx := ev.Mouse.Y - n.Bounds.Y
+			rows := s.sidebarDashboardRows()
+			if idx >= 0 && idx < len(rows) && rows[idx].Action != nil {
+				rows[idx].Action()
+				return true
+			}
+		}
+		return false
+	}
+	return node
+}
+
+// refreshSidebarDashboard recomputes dashboard height (the Subagents row is
+// conditional) and marks it dirty after usage or agent state changes.
+func (s *Shell) refreshSidebarDashboard() {
+	if s.sidebarDash == nil {
+		return
+	}
+	rows := s.sidebarDashboardRows()
+	s.sidebarDashRows = rows
+	h := len(rows)
+	if s.sidebarDash.Style.Height != core.Px(h) {
+		s.applySidebarHeights()
+	}
+	s.sidebarDash.MarkDirty()
+}
+
+// sidebarUsableHeight estimates the number of rows available to the sidebar
+// column (terminal height minus the header and the composer/status chrome).
+func (s *Shell) sidebarUsableHeight() int {
+	h := s.sidebarTerminalH
+	if h <= 0 {
+		if _, ah := s.app.Size(); ah > 0 {
+			h = ah
+		}
+	}
+	if h <= 0 {
+		return 21
+	}
+	return max(6, h-4)
+}
+
+// applySidebarHeights distributes the sidebar height across the brand mark,
+// the Today/Pinned list, the scrollable History viewport (at most five
+// sessions), and the dashboard. Historical sessions stay scrollable while the
+// dashboard remains visible on compact terminals.
+func (s *Shell) applySidebarHeights() {
+	if s.sidebarWrap == nil {
+		return
+	}
+	compact := s.sidebarCompact
+	usable := s.sidebarUsableHeight()
+
+	logoH := 4
+	if compact {
+		logoH = 3
+	}
+	logoH = min(logoH, max(1, usable/4))
+	if s.sidebarLogo != nil {
+		s.sidebarLogo.Style.Height = core.Px(logoH)
+		s.sidebarLogo.MarkDirty()
+	}
+
+	dashRows := s.sidebarDashboardRows()
+	s.sidebarDashRows = dashRows
+	dashH := len(dashRows)
+	if s.sidebarDash != nil {
+		s.sidebarDash.Style.Height = core.Px(dashH)
+		s.sidebarDash.MarkDirty()
+	}
+
+	emptyH := 0
+	if s.sidebarEmpty != nil && s.sidebarEmpty.Node.Visible {
+		emptyH = 1
+	}
+	workspaceH := 0
+	if s.workspaceText != nil && s.workspaceText.Node.Visible {
+		workspaceH++
+	}
+	if s.branchText != nil && s.branchText.Node.Visible {
+		workspaceH++
+	}
+
+	fixed := logoH + 3 + emptyH + dashH + workspaceH
+	remaining := max(0, usable-fixed)
+
+	histRows := 0
+	if len(s.sidebarHistoryRows) > 0 {
+		histRows = len(s.sidebarHistoryRows) - 1 // minus the History header
+	}
+	todayNeeded := 0
+	for _, row := range s.sidebarTodayRows {
+		if row.IsHeader {
+			todayNeeded++
+		} else {
+			todayNeeded += 2
+		}
+	}
+	historyCompact := false
+	histNeeded := 0
+	if histRows > 0 {
+		twoLine := 1 + min(histRows, 5)*2
+		oneLine := 1 + min(histRows, 5)
+		if twoLine+min(todayNeeded, 3) <= remaining {
+			histNeeded = twoLine
+		} else {
+			historyCompact = true
+			histNeeded = oneLine
+		}
+	}
+	if historyCompact != s.sidebarHistoryCompact {
+		s.sidebarHistoryCompact = historyCompact
+		if s.sidebarList != nil {
+			s.sidebarList.Reload(len(s.sidebarHistoryRows))
+		}
+	}
+	histH := histNeeded
+	todayH := todayNeeded
+	if histH+todayH > remaining {
+		if histH > remaining {
+			histH = remaining
+		}
+		todayH = min(todayNeeded, max(0, remaining-histH))
+		// Keep at least one Today row visible when possible by shaving the
+		// history viewport, preserving its header.
+		wantToday := min(todayNeeded, 3)
+		if todayH < wantToday && histH > 2 && todayNeeded > 0 {
+			deficit := wantToday - todayH
+			shave := min(deficit, histH-2)
+			histH -= shave
+			todayH = min(todayNeeded, max(0, remaining-histH))
+		}
+	}
+	if histRows == 0 {
+		histH = 0
+	}
+	if histH > histNeeded {
+		histH = histNeeded
+	}
+	if todayH > todayNeeded {
+		todayH = todayNeeded
+	}
+	if s.sidebarList != nil {
+		s.sidebarList.Node.Visible = histH > 0
+		s.sidebarList.Node.Style.Height = core.Px(histH)
+		s.sidebarList.Node.MarkDirty()
+	}
+	if s.sidebarTodayList != nil {
+		s.sidebarTodayList.Node.Visible = todayH > 0
+		s.sidebarTodayList.Node.Style.Height = core.Px(todayH)
+		s.sidebarTodayList.Node.MarkDirty()
+	}
+	if s.sidebarHint != nil {
+		hintVisible := !compact && usable-(fixed+histH+todayH) >= 1
+		s.sidebarHint.Node.Visible = hintVisible
+		if hintVisible {
+			s.sidebarHint.Node.MarkDirty()
+		}
+	}
+	s.sidebarWrap.MarkDirty()
+}

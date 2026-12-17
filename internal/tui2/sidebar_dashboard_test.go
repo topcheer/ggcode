@@ -1,0 +1,284 @@
+package tui2
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/opentui"
+
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/session"
+)
+
+func dashRowText(row sidebarDashRow) string {
+	var b strings.Builder
+	for _, seg := range row.Segments {
+		b.WriteString(seg.Text)
+	}
+	return b.String()
+}
+
+func findDashRow(t *testing.T, sh *Shell, prefix string) (int, string) {
+	t.Helper()
+	rows := sh.sidebarDashboardRows()
+	for i, row := range rows {
+		text := dashRowText(row)
+		if strings.HasPrefix(text, prefix) {
+			return i, text
+		}
+	}
+	t.Fatalf("dashboard row %q not found in %v", prefix, dashTexts(rows))
+	return -1, ""
+}
+
+func dashTexts(rows []sidebarDashRow) []string {
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, dashRowText(row))
+	}
+	return out
+}
+
+func TestSidebarDashboardStatsAndHotspots(t *testing.T) {
+	sim := newSim(t, 80, 25)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{
+		info: SessionInfo{
+			InputTokens:       1234,
+			OutputTokens:      567,
+			CacheReadTokens:   900,
+			CacheWriteTokens:  100,
+			PromptTokensTotal: 2200,
+		},
+		skills: []SkillInfo{{Name: "alpha"}, {Name: "beta"}},
+	}
+	sh := New(Options{
+		App:         app,
+		SessionName: "dashboard",
+		Backend:     backend,
+		MCPProvider: func() []MCPInfo {
+			return []MCPInfo{{Name: "m1", Connected: true}, {Name: "m2", Pending: true}, {Name: "m3", Error: "boom"}}
+		},
+		IMProvider: func() []IMAdapterInfo {
+			return []IMAdapterInfo{{Name: "slack", Enabled: true, Healthy: true}, {Name: "tg", Enabled: true}}
+		},
+	})
+	rows := sh.sidebarDashboardRows()
+	texts := dashTexts(rows)
+	joined := strings.Join(texts, "\n")
+	for _, want := range []string{"input", "1.2k", "output", "567", "cached", "900", "40.91%", "Skills 2", "MCP 1 up 1 pend 1 fail", "IM 1/2 connected 1 off", "Swarm none"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("dashboard rows missing %q:\n%s", want, joined)
+		}
+	}
+	if !strings.Contains(joined, "cached input") && !strings.Contains(joined, "cached 900 ratio") {
+		t.Fatalf("dashboard rows missing cached-input label:\n%s", joined)
+	}
+	if !strings.Contains(joined, "cache ratio") && !strings.Contains(joined, "ratio 40.91%") {
+		t.Fatalf("dashboard rows missing cache-ratio label:\n%s", joined)
+	}
+	for _, row := range rows {
+		text := dashRowText(row)
+		if strings.HasPrefix(text, "Subagents") {
+			t.Fatalf("Subagents row should be hidden without active subagents: %q", text)
+		}
+	}
+
+	sh.agents = map[string]*AgentState{
+		"sub-1": {ID: "sub-1", Name: "researcher", Kind: "subagent", Status: "running"},
+		"tm-1":  {ID: "tm-1", Name: "coder", Kind: "teammate", TeamID: "team-a", Status: "running"},
+		"tm-2":  {ID: "tm-2", Name: "tester", Kind: "teammate", TeamID: "team-a", Status: "idle", Done: true},
+	}
+	sh.agentOrder = []string{"sub-1", "tm-1", "tm-2"}
+	rows = sh.sidebarDashboardRows()
+	texts = dashTexts(rows)
+	joined = strings.Join(texts, "\n")
+	for _, want := range []string{"Swarm 1 working 1 idle", "Subagents 1 active"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("dashboard rows missing %q:\n%s", want, joined)
+		}
+	}
+	// Skills/MCP/IM/Swarm/Subagents rows are clickable; stats rows are not.
+	for _, prefix := range []string{"Skills", "MCP", "IM", "Swarm", "Subagents"} {
+		idx, _ := findDashRow(t, sh, prefix)
+		if rows[idx].Action == nil {
+			t.Fatalf("%s row is not clickable", prefix)
+		}
+	}
+	if rows[0].Action != nil || rows[1].Action != nil {
+		t.Fatal("stats rows should not be clickable")
+	}
+}
+
+func TestAgentPanelsStreamAndNavigate(t *testing.T) {
+	sim := newSim(t, 80, 25)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "agent-streams", Backend: &fakeBackend{}})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	sh.HandleAgentUpdate(AgentUpdate{ID: "sub-1", Name: "researcher", Kind: "subagent", Status: "streaming", StreamKind: "text", Text: "alpha stream"})
+	sh.HandleAgentUpdate(AgentUpdate{ID: "sub-2", Name: "planner", Kind: "subagent", Status: "streaming", StreamKind: "text", Text: "beta stream"})
+	waitText(t, app, sim, "Subagents 2 active")
+
+	openDash := func(prefix, panelTitle string) {
+		t.Helper()
+		x, y := 0, 0
+		waitForUI(t, app, prefix+" row", func() bool {
+			idx, _ := findDashRow(t, sh, prefix)
+			if sh.sidebarDash == nil || idx >= sh.sidebarDash.Bounds.H {
+				return false
+			}
+			x = sh.sidebarDash.Bounds.X + 2
+			y = sh.sidebarDash.Bounds.Y + idx
+			return true
+		})
+		clickCell(t, sim, x, y)
+		waitText(t, app, sim, panelTitle)
+	}
+
+	openDash("Subagents", "Active subagents")
+	waitText(t, app, sim, "alpha stream")
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	waitText(t, app, sim, "beta stream")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "subagents panel closed", func() bool { return sh.subagentsPanel == nil })
+
+	sh.HandleAgentUpdate(AgentUpdate{ID: "tm-1", Name: "coder", Kind: "teammate", TeamID: "team-a", Status: "working", StreamKind: "text", Text: "mate one stream"})
+	sh.HandleAgentUpdate(AgentUpdate{ID: "tm-2", Name: "tester", Kind: "teammate", TeamID: "team-a", Status: "working", StreamKind: "text", Text: "mate two stream"})
+	waitText(t, app, sim, "Swarm 2 working")
+
+	openDash("Swarm", "Swarm teammates")
+	waitText(t, app, sim, "team team-a")
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	waitText(t, app, sim, "mate one stream")
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	waitText(t, app, sim, "mate two stream")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "swarm panel closed", func() bool { return sh.swarmPanel == nil })
+}
+
+func TestSidebarDashboardHotspotClicksOpenPanels(t *testing.T) {
+	sim := newSim(t, 80, 25)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App:         app,
+		SessionName: "hotspots",
+		Backend:     &fakeBackend{skills: []SkillInfo{{Name: "alpha"}}},
+		MCPProvider: func() []MCPInfo { return []MCPInfo{{Name: "m1", Connected: true}} },
+		IMProvider:  func() []IMAdapterInfo { return []IMAdapterInfo{{Name: "slack", Enabled: true, Healthy: true}} },
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Swarm none")
+
+	sh.HandleAgentUpdate(AgentUpdate{ID: "tm-1", Name: "coder", Kind: "teammate", TeamID: "team-a", Status: "running", Text: "working"})
+	sh.HandleAgentUpdate(AgentUpdate{ID: "sub-1", Name: "researcher", Kind: "subagent", Status: "running", Text: "searching"})
+	waitText(t, app, sim, "Subagents 1 active")
+
+	clickDash := func(prefix, panelTitle string, opened func() bool) {
+		t.Helper()
+		x, y := 0, 0
+		waitForUI(t, app, prefix+" dashboard row", func() bool {
+			idx, _ := findDashRow(t, sh, prefix)
+			if sh.sidebarDash == nil || sh.sidebarDash.Bounds.H == 0 {
+				return false
+			}
+			if idx >= sh.sidebarDash.Bounds.H {
+				return false
+			}
+			x = sh.sidebarDash.Bounds.X + 2
+			y = sh.sidebarDash.Bounds.Y + idx
+			return true
+		})
+		clickCell(t, sim, x, y)
+		waitText(t, app, sim, panelTitle)
+		waitForUI(t, app, prefix+" panel opened", opened)
+		sim.InjectKey(tcell.KeyEsc, 0, 0)
+		waitForUI(t, app, prefix+" panel closed", func() bool { return !opened() })
+	}
+
+	clickDash("Skills", "Skills (1)", func() bool { return sh.skillsPanel != nil })
+	clickDash("MCP", "MCP servers", func() bool { return sh.mcpPanel != nil })
+	clickDash("IM", "IM adapters", func() bool { return sh.imPanel != nil })
+	clickDash("Swarm", "Swarm teammates", func() bool { return sh.swarmPanel != nil })
+	clickDash("Subagents", "Active subagents", func() bool { return sh.subagentsPanel != nil })
+}
+
+func TestSidebarTodayUnchangedAndHistoryFiveScrollable(t *testing.T) {
+	sim := newSim(t, 80, 25)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	now := time.Now()
+	sessions := []SessionSummary{
+		{ID: "t1", Title: "Today One", Detail: "today detail", UpdatedAt: now.Add(-time.Hour)},
+		{ID: "t2", Title: "Today Two", Detail: "second detail", UpdatedAt: now.Add(-2 * time.Hour)},
+	}
+	for i := 1; i <= 7; i++ {
+		sessions = append(sessions, SessionSummary{
+			ID:        "h" + string(rune('0'+i)),
+			Title:     "Hist " + string(rune('0'+i)),
+			Detail:    "old detail",
+			UpdatedAt: now.Add(-time.Duration(48+24*i) * time.Hour),
+		})
+	}
+	sh := New(Options{
+		App:             app,
+		SessionName:     "Today One",
+		Backend:         &fakeBackend{},
+		Sessions:        sessions,
+		ActiveSessionID: "t1",
+	})
+	startRun(t, app)
+	text := waitText(t, app, sim, "SESSIONS")
+	if !strings.Contains(text, "Today One") || !strings.Contains(text, "today detail") {
+		t.Fatalf("today section should keep two-line session rows; screen:\n%s", text)
+	}
+	if !strings.Contains(text, "History") {
+		t.Fatalf("history section missing; screen:\n%s", text)
+	}
+	for i := 1; i <= 5; i++ {
+		title := "Hist " + string(rune('0'+i))
+		if !strings.Contains(text, title) {
+			t.Fatalf("expected %s in the five-row history viewport; screen:\n%s", title, text)
+		}
+	}
+	if strings.Contains(text, "Hist 7") {
+		t.Fatalf("seventh historical session should be scrollable off-screen; screen:\n%s", text)
+	}
+	waitForUI(t, app, "history compact viewport", func() bool {
+		return sh.sidebarHistoryCompact && sh.sidebarList.Node.Bounds.H == 6
+	})
+	var x, y int
+	waitForUI(t, app, "history bounds", func() bool {
+		x = sh.sidebarList.Node.Bounds.X + 3
+		y = sh.sidebarList.Node.Bounds.Y + 2
+		return sh.sidebarList.Node.Bounds.H > 0
+	})
+	sim.InjectMouse(x, y, tcell.WheelDown, 0)
+	waitForUI(t, app, "history wheel scroll", func() bool { return sh.sidebarList.Offset() > 0 })
+	waitText(t, app, sim, "Hist 7")
+}
+
+func TestAgentBackendRecordUsageAccumulatesOnSession(t *testing.T) {
+	backend := NewAgentBackend(nil, nil)
+	ses := &session.Session{ID: "sess-usage", Vendor: "v", Endpoint: "e", Model: "m"}
+	backend.AttachSession(nil, ses)
+	backend.RecordUsage(provider.TokenUsage{InputTokens: 200, OutputTokens: 50, CacheRead: 60, PromptTokensTotal: 260}, "stream")
+	backend.RecordUsage(provider.TokenUsage{InputTokens: 800, OutputTokens: 150, CacheRead: 520, PromptTokensTotal: 1320}, "stream")
+	info := backend.Info()
+	if info.InputTokens != 1000 || info.OutputTokens != 200 || info.CacheReadTokens != 580 {
+		t.Fatalf("session usage accumulators = %+v", info)
+	}
+	if info.PromptTokensTotal != 1580 {
+		t.Fatalf("PromptTokensTotal = %d want 1580", info.PromptTokensTotal)
+	}
+	got := cacheRatioPercent(sidebarTokenUsage(info))
+	want := float64(580) * 100 / float64(1580)
+	if diff := got - want; diff > 0.0001 || diff < -0.0001 {
+		t.Fatalf("cache ratio = %v want %v", got, want)
+	}
+	if len(ses.UsageHistory) != 2 {
+		t.Fatalf("usage history entries = %d want 2", len(ses.UsageHistory))
+	}
+}

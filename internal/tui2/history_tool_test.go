@@ -61,3 +61,36 @@ func TestLoadedSessionHistoryRendersToolCallsAndResults(t *testing.T) {
 		t.Fatalf("SetMessages tool export missing:\n%s", md)
 	}
 }
+
+func TestLoadedSessionThinkingIsCollapsedByDefault(t *testing.T) {
+	sim := newSim(t, 110, 34)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "history-thinking", Backend: &fakeBackend{},
+		Messages: []Message{
+			{Role: "user", Text: "check files"},
+			{Role: "reasoning", Text: "I should list the directory."},
+			{Role: "assistant", Text: "Let me inspect."},
+		},
+	})
+	startRun(t, app)
+	text := waitText(t, app, sim, "Let me inspect.")
+	if !strings.Contains(text, "THINKING") || !strings.Contains(text, "click to expand") {
+		t.Fatalf("historical thinking header should be collapsed:\n%s", text)
+	}
+	if strings.Contains(text, "I should list the directory.") {
+		t.Fatalf("historical thinking body must start hidden:\n%s", text)
+	}
+	if expanded := uiEval(t, app, func() bool { return sh.entries[1].Expanded }); expanded {
+		t.Fatal("loaded reasoning entry must be collapsed by default")
+	}
+	y := rowContaining(text, "THINKING")
+	if y < 0 {
+		t.Fatalf("thinking row missing:\n%s", text)
+	}
+	clickCell(t, sim, 40, y)
+	text = waitText(t, app, sim, "I should list the directory.")
+	if !strings.Contains(text, "click to collapse") {
+		t.Fatalf("clicking historical thinking should expand it:\n%s", text)
+	}
+}

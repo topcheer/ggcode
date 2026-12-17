@@ -64,6 +64,12 @@ type listPanelState struct {
 	hint         *widgets.Text
 	actions      []listPanelAction
 	buttons      []*widgets.Button
+
+	// preserveDetailScroll suppresses the ScrollToTop that updateDetail
+	// normally performs on selection changes. Live panels (streaming
+	// subagents/teammates) refresh in place so the user can keep reading
+	// without being yanked back to the top on every delta.
+	preserveDetailScroll bool
 }
 
 // openListPanel builds and pushes a searchable list dialog. The caller checks
@@ -403,7 +409,7 @@ func (p *listPanelState) updateDetail() {
 		if node := p.cfg.DetailBuilder(p, p.sel.SelectedIndex()); node != nil {
 			p.detailHost.AddChild(node)
 		}
-		if p.detailScroll != nil {
+		if p.detailScroll != nil && !p.preserveDetailScroll {
 			p.detailScroll.ScrollToTop()
 		}
 		return
@@ -416,7 +422,7 @@ func (p *listPanelState) updateDetail() {
 			text = p.cfg.Detail(p, p.sel.SelectedIndex())
 		}
 		p.detailMD.SetText(text)
-		if p.detailScroll != nil {
+		if p.detailScroll != nil && !p.preserveDetailScroll {
 			p.detailScroll.ScrollToTop()
 		}
 		return
@@ -429,7 +435,7 @@ func (p *listPanelState) updateDetail() {
 		text = p.cfg.Detail(p, p.sel.SelectedIndex())
 	}
 	p.detail.SetText(text)
-	if p.detailScroll != nil {
+	if p.detailScroll != nil && !p.preserveDetailScroll {
 		p.detailScroll.ScrollToTop()
 	}
 }
@@ -450,6 +456,17 @@ func (p *listPanelState) refresh(keepSel bool) {
 		return
 	}
 	p.applyFilter(p.filter.Value(), keepSel)
+}
+
+// refreshLive re-renders a live panel in place: it keeps the selected row and
+// the detail scroll offset so streaming deltas do not reset the user's view.
+func (p *listPanelState) refreshLive() {
+	if p == nil || p.filter == nil {
+		return
+	}
+	p.preserveDetailScroll = true
+	defer func() { p.preserveDetailScroll = false }()
+	p.applyFilter(p.filter.Value(), true)
 }
 
 func (p *listPanelState) selected() (widgets.SelectItem, bool) {

@@ -198,9 +198,7 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 			s.SetStatus("Agent " + label + " streaming\u2026")
 		}
 	}
-	if s.agentsOpen {
-		s.refreshAgentsPanel()
-	}
+	s.refreshAgentPanels()
 }
 
 func statusWord(st *AgentState) string {
