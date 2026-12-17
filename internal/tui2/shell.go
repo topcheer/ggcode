@@ -254,7 +254,8 @@ type Shell struct {
 	imageEncoded       map[string][]byte
 	imageEncodedLoad   map[string]bool
 	imageEncodedFailed map[string]bool
-	seenImages         map[string]bool
+	imageContentKeys   map[string]string
+	seenImages         map[string]imageSeen
 	imagePreview       *imagePreviewState
 	imageProtocol      imageproto.Protocol
 
@@ -462,8 +463,8 @@ func New(opts Options) *Shell {
 	for _, m := range opts.Messages {
 		s.appendEntry(entryFromMessage(m), false)
 	}
-	s.list.SetCount(len(s.entries))
-	s.detectImagesInEntries(0, len(s.entries))
+	s.detectImagesInEntries(0, len(s.entries), false)
+	s.list.Reload(len(s.entries))
 	s.updateTranscriptVisibility()
 	if len(s.entries) > 0 {
 		s.list.ScrollToBottom()
@@ -1207,7 +1208,7 @@ func (s *Shell) Submit(text string) {
 		display := displayPromptWithImages(text, imgs)
 		s.composer.Clear()
 		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true}, true)
-		s.appendImageRefsForAttachments(imgs)
+		s.appendImageRefsForAttachments(entry, imgs)
 		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs})
 		s.updateHeaderHint()
 		s.SetStatus("Queued")
@@ -1217,8 +1218,8 @@ func (s *Shell) Submit(text string) {
 	imgs := s.takePendingImages()
 	display := displayPromptWithImages(text, imgs)
 	s.composer.Clear()
-	s.appendEntry(&Entry{Kind: EntryUser, Text: display}, true)
-	s.appendImageRefsForAttachments(imgs)
+	entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display}, true)
+	s.appendImageRefsForAttachments(entry, imgs)
 	if s.backend == nil {
 		s.lastPrompt = text
 		if s.opts.OnSubmit != nil {
@@ -1565,8 +1566,8 @@ func (s *Shell) SetMessages(msgs []Message) {
 		s.nextEntryID++
 		s.entries = append(s.entries, e)
 	}
+	s.detectImagesInEntries(0, len(s.entries), false)
 	s.list.Reload(len(s.entries))
-	s.detectImagesInEntries(0, len(s.entries))
 	s.updateTranscriptVisibility()
 	if len(s.entries) > 0 {
 		s.list.ScrollToBottom()
@@ -2307,7 +2308,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 		}
 	}
 	s.running = false
-	s.detectImagesInEntries(s.turnStartEntry, len(s.entries))
+	s.detectImagesInEntries(s.turnStartEntry, len(s.entries), true)
 	s.refreshComposerPlaceholder()
 	if s.cancel != nil {
 		s.cancel()

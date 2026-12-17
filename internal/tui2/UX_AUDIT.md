@@ -144,6 +144,14 @@ baseline and the prioritized backlog for making it a complete daily driver.
   vanish; locks are released when the image moves, changes payload or closes.
   Tests: `TestStickyImageScreenKeepsLocksUntilImageMoves`,
   `TestStickyITerm2ImagePersistsAcrossFrames`.
+- Session-load and streaming image detection now inserts each image directly
+  after the message/tool entry that referenced it (context order preserved)
+  and dedupes by image content hash across filenames. Repeated content renders
+  once; later occurrences become a compact `↳ SAME IMAGE ... click to jump`
+  bar that scrolls to and highlights the first rendered anchor. Tests:
+  `TestSetMessagesImageOrderAndContentDedupe`,
+  `TestStreamingDuplicateImagesDedupeOnceAndStayInOrder`,
+  `TestImageAliasClickJumpsToAnchor`.
 - Error guidance expanded to context limits, missing model/endpoint,
   network/timeout failures and 5xx provider outages. Tests:
   `TestProviderErrorGuidance`, `TestGenericErrorHasNoGuidance`.

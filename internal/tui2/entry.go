@@ -23,6 +23,7 @@ const (
 	EntrySystem
 	EntryError
 	EntryImage
+	EntryImageAlias
 )
 
 // ToolState is the mutable state of one tool call block.
@@ -52,6 +53,15 @@ type Entry struct {
 	Bookmarked   bool
 	BookmarkNote string
 	Image        ImageRef
+	// ImageAnchorID/ImageAnchorLabel identify the first rendered entry for
+	// EntryImageAlias rows (duplicate content shown as a compact jump bar).
+	ImageAnchorID    string
+	ImageAnchorLabel string
+	// ImageParentID links a detected image/alias row to the entry whose text
+	// referenced it, so rescans can append more images after existing ones.
+	ImageParentID string
+
+	imageScanSeen map[string]bool
 }
 
 const maxToolText = 4000
@@ -90,7 +100,7 @@ func toolArgsText(raw string) string {
 }
 
 func (e *Entry) clickable() bool {
-	return e != nil && (e.Kind == EntryTool || e.Kind == EntryReasoning || e.Kind == EntrySubagent || e.Kind == EntryImage)
+	return e != nil && (e.Kind == EntryTool || e.Kind == EntryReasoning || e.Kind == EntrySubagent || e.Kind == EntryImage || e.Kind == EntryImageAlias)
 }
 
 func (s *Shell) contentWidth(width int) int {
@@ -220,6 +230,16 @@ func (s *Shell) entryHeader(e *Entry) string {
 			label = "image"
 		}
 		return fmt.Sprintf("IMAGE \u00b7 %s \u00b7 %s \u00b7 click to preview", label, src)
+	case EntryImageAlias:
+		label := e.Image.Label
+		if label == "" {
+			label = "image"
+		}
+		anchor := e.ImageAnchorLabel
+		if anchor == "" || anchor == label {
+			return fmt.Sprintf("\u21b3 SAME IMAGE \u00b7 %s \u00b7 already shown above \u00b7 click to jump", label)
+		}
+		return fmt.Sprintf("\u21b3 SAME IMAGE \u00b7 %s \u00b7 identical to %s \u00b7 click to jump", label, anchor)
 	}
 	return ""
 }
@@ -274,6 +294,8 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 	case EntryImage:
 		_, rows := imageThumbCellSize(e.Image, imageThumbRows)
 		return rows
+	case EntryImageAlias:
+		return 0
 	}
 	return 0
 }
@@ -283,6 +305,9 @@ func (s *Shell) entryHeight(index, width int) int {
 		return 1
 	}
 	e := s.entries[index]
+	if e.Kind == EntryImageAlias {
+		return 1
+	}
 	cw := s.contentWidth(width)
 	bodyH := s.entryBodyHeight(e, cw)
 	return 1 + bodyH + 1
@@ -323,6 +348,8 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 		return th.Danger
 	case EntryImage:
 		return th.Cyan
+	case EntryImageAlias:
+		return th.Muted
 	default:
 		return th.Muted
 	}
@@ -339,7 +366,7 @@ func (s *Shell) entryBackground(e *Entry, hovered bool) core.Color {
 	switch e.Kind {
 	case EntryUser:
 		return th.Surface
-	case EntryTool, EntrySubagent, EntryError, EntryImage:
+	case EntryTool, EntrySubagent, EntryError, EntryImage, EntryImageAlias:
 		return th.Panel
 	default:
 		return th.Bg
@@ -382,6 +409,10 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 			case core.MouseClick:
 				if e.Kind == EntryImage {
 					s.OpenImagePreview(e.Image)
+					return true
+				}
+				if e.Kind == EntryImageAlias {
+					s.jumpToImageAnchor(e)
 					return true
 				}
 				if e.Kind == EntryTool {
@@ -446,6 +477,8 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 		add(body.Node)
 	case EntryImage:
 		add(s.imageEntryNode(row.ID+".image", e.Image, imageThumbRows))
+	case EntryImageAlias:
+		// Compact one-line jump bar; no thumbnail body.
 	case EntrySubagent:
 		if e.Agent.Expanded {
 			bodyText := subagentBodyText(e.Agent)

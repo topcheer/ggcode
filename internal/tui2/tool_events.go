@@ -149,7 +149,7 @@ func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr 
 	} else {
 		s.SetStatus("Tool finished: " + label)
 	}
-	s.detectImagesInText(target.Tool.Args+"\n"+target.Tool.Result, "tool")
+	s.detectImagesInEntry(target, true)
 }
 
 // serverToolText extracts a readable description from a server-tool event.

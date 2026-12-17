@@ -204,48 +204,12 @@ func (s *Shell) resolveImagePath(raw string) string {
 	return abs
 }
 
-func (s *Shell) detectImagesInText(text, source string) {
-	for _, cand := range extractImageCandidates(text) {
-		path := s.resolveImagePath(cand)
-		if path == "" {
-			continue
-		}
-		s.appendImageEntry(ImageRef{Path: path, Label: filepath.Base(path), Source: source})
-	}
+type imageSeen struct {
+	entryID string
+	label   string
 }
 
-func (s *Shell) detectImagesInEntries(from, to int) {
-	if from < 0 {
-		from = 0
-	}
-	if to > len(s.entries) {
-		to = len(s.entries)
-	}
-	for i := from; i < to; i++ {
-		e := s.entries[i]
-		switch e.Kind {
-		case EntryAssistant:
-			s.detectImagesInText(e.Text, "assistant")
-		case EntryTool:
-			s.detectImagesInText(e.Tool.Args+"\n"+e.Tool.Result, "tool")
-		}
-	}
-}
-
-func (s *Shell) appendImageRefsForAttachments(imgs []attachedImage) {
-	for _, img := range imgs {
-		ref := ImageRef{
-			Path:   img.sourcePath,
-			Label:  img.filename,
-			Source: "user",
-			Data:   img.img.Data,
-			MIME:   img.img.MIME,
-		}
-		s.appendImageEntry(ref)
-	}
-}
-
-func (s *Shell) appendImageEntry(ref ImageRef) *Entry {
+func normalizeImageRef(ref ImageRef) ImageRef {
 	if ref.Label == "" && ref.Path != "" {
 		ref.Label = filepath.Base(ref.Path)
 	}
@@ -255,17 +219,230 @@ func (s *Shell) appendImageEntry(ref ImageRef) *Entry {
 	if ref.Source == "" {
 		ref.Source = "image"
 	}
-	key := ref.identity()
-	if key != "" {
-		if s.seenImages == nil {
-			s.seenImages = map[string]bool{}
-		}
-		if s.seenImages[key] {
-			return nil
-		}
-		s.seenImages[key] = true
+	return ref
+}
+
+// imageContentKey returns a stable identity for the image bytes, not for the
+// path/filename. Files are hashed once per size+mtime so the same picture under
+// different names still dedupes.
+func (s *Shell) imageContentKey(ref ImageRef) string {
+	if len(ref.Data) > 0 {
+		sum := sha1.Sum(ref.Data)
+		return "data:" + hex.EncodeToString(sum[:])
 	}
-	return s.appendEntry(&Entry{Kind: EntryImage, Image: ref, Done: true}, false)
+	if ref.Path == "" {
+		return ""
+	}
+	ck := ref.cacheKey()
+	if ck == "" {
+		return ""
+	}
+	if h, ok := s.imageContentKeys[ck]; ok {
+		return h
+	}
+	f, err := os.Open(ref.Path)
+	if err != nil {
+		return ref.identity()
+	}
+	data, err := io.ReadAll(io.LimitReader(f, ggimage.MaxSize+1))
+	f.Close()
+	if err != nil || len(data) == 0 || len(data) > ggimage.MaxSize {
+		return ref.identity()
+	}
+	sum := sha1.Sum(data)
+	h := "data:" + hex.EncodeToString(sum[:])
+	if s.imageContentKeys == nil {
+		s.imageContentKeys = map[string]string{}
+	}
+	s.imageContentKeys[ck] = h
+	return h
+}
+
+func (s *Shell) detectImagesInEntry(e *Entry, live bool) {
+	if e == nil {
+		return
+	}
+	var text, source string
+	switch e.Kind {
+	case EntryAssistant:
+		text, source = e.Text, "assistant"
+	case EntryTool:
+		text, source = e.Tool.Args+"\n"+e.Tool.Result, "tool"
+	default:
+		return
+	}
+	candidates := extractImageCandidates(text)
+	if len(candidates) == 0 {
+		return
+	}
+	if e.imageScanSeen == nil {
+		e.imageScanSeen = make(map[string]bool)
+	}
+	var refs []ImageRef
+	for idx, cand := range candidates {
+		key := fmt.Sprintf("%d\x00%s", idx, cand)
+		if e.imageScanSeen[key] {
+			continue
+		}
+		path := s.resolveImagePath(cand)
+		if path == "" {
+			continue
+		}
+		e.imageScanSeen[key] = true
+		refs = append(refs, ImageRef{Path: path, Label: filepath.Base(path), Source: source})
+	}
+	if len(refs) > 0 {
+		s.attachDetectedImages(e, refs, live)
+	}
+}
+
+func (s *Shell) detectImagesInEntries(from, to int, live bool) {
+	if from < 0 {
+		from = 0
+	}
+	if to > len(s.entries) {
+		to = len(s.entries)
+	}
+	if from >= to {
+		return
+	}
+	// Snapshot targets: inserting image rows shifts later slice indices.
+	targets := append([]*Entry(nil), s.entries[from:to]...)
+	for _, e := range targets {
+		s.detectImagesInEntry(e, live)
+	}
+}
+
+func (s *Shell) appendImageRefsForAttachments(parent *Entry, imgs []attachedImage) {
+	if parent == nil || len(imgs) == 0 {
+		return
+	}
+	refs := make([]ImageRef, 0, len(imgs))
+	for _, img := range imgs {
+		refs = append(refs, ImageRef{
+			Path:   img.sourcePath,
+			Label:  img.filename,
+			Source: "user",
+			Data:   img.img.Data,
+			MIME:   img.img.MIME,
+		})
+	}
+	s.attachDetectedImages(parent, refs, true)
+}
+
+// attachDetectedImages inserts image or duplicate-reminder entries directly
+// after parent, so transcripts stay in context order. Identical image content
+// (even under a different filename) renders once: later occurrences become
+// compact jump bars pointing at the first rendered entry.
+func (s *Shell) attachDetectedImages(parent *Entry, refs []ImageRef, live bool) {
+	if parent == nil || len(refs) == 0 {
+		return
+	}
+	add := make([]*Entry, 0, len(refs))
+	for _, ref := range refs {
+		ref = normalizeImageRef(ref)
+		key := s.imageContentKey(ref)
+		if key != "" {
+			if seen, ok := s.seenImages[key]; ok && seen.entryID != "" {
+				add = append(add, &Entry{
+					ID:               s.newEntryID(),
+					Kind:             EntryImageAlias,
+					Image:            ref,
+					ImageAnchorID:    seen.entryID,
+					ImageAnchorLabel: seen.label,
+					ImageParentID:    parent.ID,
+					Done:             true,
+				})
+				continue
+			}
+		}
+		e := &Entry{
+			ID:            s.newEntryID(),
+			Kind:          EntryImage,
+			Image:         ref,
+			ImageParentID: parent.ID,
+			Done:          true,
+		}
+		if key != "" {
+			if s.seenImages == nil {
+				s.seenImages = map[string]imageSeen{}
+			}
+			s.seenImages[key] = imageSeen{entryID: e.ID, label: ref.Label}
+		}
+		add = append(add, e)
+	}
+	if len(add) == 0 {
+		return
+	}
+	s.insertEntriesAfter(parent, add, live)
+}
+
+func (s *Shell) newEntryID() string {
+	id := fmt.Sprintf("entry-%d", s.nextEntryID)
+	s.nextEntryID++
+	return id
+}
+
+func (s *Shell) insertEntriesAfter(parent *Entry, add []*Entry, live bool) {
+	if parent == nil || len(add) == 0 {
+		return
+	}
+	idx := s.entryIndex(parent)
+	if idx < 0 {
+		return
+	}
+	pos := idx + 1
+	for pos < len(s.entries) && s.entries[pos].ImageParentID != "" && s.entries[pos].ImageParentID == parent.ID {
+		pos++
+	}
+	oldLen := len(s.entries)
+	s.entries = append(s.entries, make([]*Entry, len(add))...)
+	copy(s.entries[pos+len(add):], s.entries[pos:oldLen])
+	copy(s.entries[pos:], add)
+	if !live {
+		return
+	}
+	s.updateTranscriptVisibility()
+	s.list.SetCount(len(s.entries))
+	for i := len(s.entries) - 1; i >= pos; i-- {
+		s.list.Refresh(i)
+	}
+}
+
+func (s *Shell) jumpToImageAnchor(e *Entry) {
+	if e == nil {
+		return
+	}
+	idx := -1
+	if e.ImageAnchorID != "" {
+		for i, cur := range s.entries {
+			if cur.ID == e.ImageAnchorID {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		// Anchor vanished (for example after a transcript clear); show the
+		// image itself instead of leaving the click inert.
+		s.OpenImagePreview(e.Image)
+		return
+	}
+	for _, cur := range s.entries {
+		if cur.Highlighted {
+			cur.Highlighted = false
+			s.refreshEntry(cur)
+		}
+	}
+	target := s.entries[idx]
+	target.Highlighted = true
+	s.refreshEntry(target)
+	s.list.ScrollToIndex(idx)
+	label := target.Image.Label
+	if label == "" {
+		label = "image"
+	}
+	s.SetStatus("Jumped to image: " + label)
 }
 
 func (r ImageRef) identity() string {
