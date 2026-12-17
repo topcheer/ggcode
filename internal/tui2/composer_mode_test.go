@@ -1,11 +1,13 @@
 package tui2
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/opentui"
@@ -210,6 +212,17 @@ func TestComposerAtOpensFileMentionPicker(t *testing.T) {
 
 	sim.InjectKey(tcell.KeyRune, '@', 0)
 	waitForUI(t, app, "file mention picker", func() bool { return sh.filesPanel != nil && sh.fileMentionMode })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "picker closed", func() bool { return sh.filesPanel == nil })
+	if got := sh.composer.Value(); got != "" {
+		t.Fatalf("Esc should not insert a mention, got %q", got)
+	}
+	if app.Focused() != sh.composer.Node {
+		t.Fatal("composer focus not restored after picker cancel")
+	}
+
+	sim.InjectKey(tcell.KeyRune, '@', 0)
+	waitForUI(t, app, "file mention picker reopen", func() bool { return sh.filesPanel != nil && sh.fileMentionMode })
 	sim.InjectKeyBytes([]byte("hello"))
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForUI(t, app, "mention inserted", func() bool {
@@ -217,5 +230,45 @@ func TestComposerAtOpensFileMentionPicker(t *testing.T) {
 	})
 	if !strings.Contains(sh.composer.Value(), "@hello.txt") {
 		t.Fatalf("composer value = %q", sh.composer.Value())
+	}
+}
+
+func TestComposerMentionExpandsBeforeSubmit(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("file-body"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	promptCh := make(chan string, 1)
+	backend := &fakeBackend{info: SessionInfo{WorkingDir: dir, SessionID: "mention-expand"}}
+	backend.runFn = func(_ context.Context, prompt string, _ TurnRequest) error {
+		promptCh <- prompt
+		return nil
+	}
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App:             app,
+		SessionName:     "mention-expand",
+		Backend:         backend,
+		ActiveSessionID: "mention-expand",
+	})
+	stop := startRun(t, app)
+	defer stop()
+
+	sim.InjectKey(tcell.KeyRune, '@', 0)
+	waitForUI(t, app, "picker open", func() bool { return sh.filesPanel != nil })
+	sim.InjectKeyBytes([]byte("note"))
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "mention inserted", func() bool {
+		return strings.Contains(sh.composer.Value(), "@note.txt")
+	})
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	select {
+	case prompt := <-promptCh:
+		if !strings.Contains(prompt, "[Referenced files]") || !strings.Contains(prompt, "file-body") {
+			t.Fatalf("expanded prompt = %q", prompt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("backend did not receive expanded prompt")
 	}
 }
