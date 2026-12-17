@@ -622,7 +622,9 @@ func (s *Shell) buildHeader(root *core.Node) {
 	header.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
 	}
-	root.AddChild(header)
+	// The top model/session bar was removed from the layout; the widgets are
+	// still kept for state updates and tests, but the body now starts at row 0.
+	_ = root
 
 	s.brand = widgets.NewText("tui2.brand", widgets.TextOptions{
 		Text:  "ggcode",
@@ -677,15 +679,14 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarWrap.Style.Direction = core.Column
 	s.sidebarWrap.Style.Width = core.Px(26)
 	s.sidebarWrap.Style.FlexShrink = 0
-	s.sidebarWrap.Style.Padding = core.Insets{Left: 1, Right: 2}
+	s.sidebarWrap.Style.Padding = core.Insets{Left: 2, Right: 1}
 	s.sidebarWrap.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
-		bx := n.Bounds.Right() - 1
+		bx := n.Bounds.X
 		for y := n.Bounds.Y; y < n.Bounds.Bottom(); y++ {
 			ctx.Text(bx, y, "\u2502", core.Style{Fg: th.Border, Bg: th.Panel}, "")
 		}
 	}
-	body.AddChild(s.sidebarWrap)
 
 	s.sidebarLogo = s.newSidebarLogo()
 	s.sidebarWrap.AddChild(s.sidebarLogo)
@@ -843,6 +844,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	main.Style.FlexGrow = 1
 	main.Style.FlexShrink = 1
 	body.AddChild(main)
+	body.AddChild(s.sidebarWrap)
 
 	s.welcomeWrap = core.NewNode("tui2.welcome.wrap")
 	s.welcomeWrap.Style.Direction = core.Column
@@ -865,6 +867,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	})
 	s.list.Node.Style.FlexGrow = 1
 	s.list.Node.Style.FlexShrink = 1
+	s.list.Node.Style.Padding.Top = 1
 	main.AddChild(s.list.Node)
 	return body
 }
@@ -1286,7 +1289,7 @@ func (s *Shell) Submit(text string) {
 		s.appendImageRefsForAttachments(entry, imgs)
 		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs})
 		s.updateHeaderHint()
-		s.SetStatus("Queued")
+		s.SetStatus(fmt.Sprintf("Waiting \u00b7 %d queued", len(s.queued)))
 		s.toast(fmt.Sprintf("Queued \u00b7 %d waiting", len(s.queued)), s.theme.Accent)
 		return
 	}

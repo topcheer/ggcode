@@ -29,7 +29,7 @@ func TestSubagentStreamingEntryAndPanel(t *testing.T) {
 	waitText(t, app, sim, "Ask a question")
 	typeAndEnter(sim, "delegate")
 	waitText(t, app, sim, "first chunk")
-	waitText(t, app, sim, "AGENT · subagent")
+	waitText(t, app, sim, "subagent · sa-1")
 	// Open the live panel while the subagent is still streaming.
 	typeAndEnter(sim, "/agents")
 	waitText(t, app, sim, "Agents & teams")
@@ -54,7 +54,7 @@ func TestSwarmTeammateUpdateStreamsInTranscript(t *testing.T) {
 	waitText(t, app, sim, "Ask a question")
 	sh.HandleAgentUpdate(AgentUpdate{ID: "tm-2", Name: "coder", Kind: "teammate", TeamID: "team-1", Status: "working"})
 	sh.HandleAgentUpdate(AgentUpdate{ID: "tm-2", Kind: "teammate", StreamKind: "text", Text: "hello from teammate"})
-	waitText(t, app, sim, "AGENT · teammate · coder · working")
+	waitText(t, app, sim, "teammate · coder · working")
 	waitText(t, app, sim, "hello from teammate")
 	sh.HandleAgentUpdate(AgentUpdate{ID: "tm-2", Kind: "teammate", Status: "done", Result: "teammate done", Done: true})
 	waitText(t, app, sim, "teammate done")

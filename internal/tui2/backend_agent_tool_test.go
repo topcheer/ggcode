@@ -88,7 +88,7 @@ func TestAgentBackendRendersRealToolCallEvents(t *testing.T) {
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
 	typeAndEnter(sim, "please echo hi")
-	waitText(t, app, sim, "TOOL")
+	waitText(t, app, sim, "echo hi")
 	waitText(t, app, sim, "Echo returned hi.")
 	_ = time.Second
 }

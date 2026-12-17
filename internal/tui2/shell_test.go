@@ -444,8 +444,11 @@ func TestShellLocalEchoWithoutBridge(t *testing.T) {
 	}
 	app.RenderFrame()
 	text := screenText(sim)
-	if !strings.Contains(text, "YOU") || !strings.Contains(text, "echo me") {
+	if !strings.Contains(text, "\u276f") || !strings.Contains(text, "echo me") {
 		t.Fatalf("local echo row not rendered:\n%s", text)
+	}
+	if strings.Contains(text, "YOU") {
+		t.Fatalf("user row should use a marker instead of YOU:\n%s", text)
 	}
 	if sh.list.Node.Visible != true {
 		t.Fatal("list should be visible after local echo")
@@ -513,8 +516,11 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 		t.Fatalf("approval decision = %v want allow", got)
 	}
 	text = waitText(t, app, sim, "All done.")
-	if !strings.Contains(text, "TOOL \u00b7 ls -la \u00b7 done") {
+	if !strings.Contains(text, "ls -la") {
 		t.Fatalf("tool did not finish:\n%s", text)
+	}
+	if strings.Contains(text, "TOOL") {
+		t.Fatalf("tool row should use a dot marker instead of TOOL:\n%s", text)
 	}
 	if !strings.Contains(text, "Let me inspect") {
 		t.Fatalf("assistant markdown missing:\n%s", text)
@@ -522,7 +528,7 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 	waitForUI(t, app, "turn finished", func() bool { return !sh.Running() })
 
 	// Click the tool row to expand args + result.
-	y := rowContaining(text, "TOOL \u00b7 ls -la")
+	y := rowContaining(text, "ls -la")
 	if y < 0 {
 		t.Fatalf("tool row not found:\n%s", text)
 	}
@@ -533,7 +539,7 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 	}
 
 	// Click the thinking row to expand reasoning.
-	y = rowContaining(text, "THINKING")
+	y = rowContaining(text, "click to expand")
 	if y < 0 {
 		t.Fatalf("thinking row not found:\n%s", text)
 	}
@@ -855,7 +861,7 @@ func TestShellQueuesFollowUpWhileRunning(t *testing.T) {
 
 	typeAndEnter(sim, "second")
 	waitForUI(t, app, "second prompt queued", func() bool { return len(sh.queued) == 1 })
-	text := waitText(t, app, sim, "YOU · queued")
+	text := waitText(t, app, sim, "queued · sends after this run")
 	if !strings.Contains(text, "second") || !strings.Contains(text, "1 queued") {
 		t.Fatalf("queued prompt not surfaced in UI:\n%s", text)
 	}
@@ -878,7 +884,7 @@ func TestShellQueuesFollowUpWhileRunning(t *testing.T) {
 			!sh.running && len(sh.queued) == 0
 	})
 	text = uiText(t, app, sim)
-	if strings.Contains(text, "YOU · queued") {
+	if strings.Contains(text, "queued · sends after this run") {
 		t.Fatalf("queued label persisted after promotion:\n%s", text)
 	}
 	waitForUI(t, app, "queued entries promoted", func() bool {
@@ -915,9 +921,9 @@ func TestShellCancelRunDropsQueuedFollowUps(t *testing.T) {
 		return !sh.running && len(sh.queued) == 0 && len(sh.entries) >= 2 &&
 			sh.entries[1].Cancelled && !sh.entries[1].Queued
 	})
-	waitText(t, app, sim, "YOU · cancelled")
+	waitText(t, app, sim, "cancelled")
 	text := waitText(t, app, sim, "Cancelled")
-	if strings.Contains(text, "YOU · queued") {
+	if strings.Contains(text, "queued · sends after this run") || strings.Contains(text, "YOU") {
 		t.Fatalf("cancelled queued label still visible:\n%s", text)
 	}
 	mu.Lock()

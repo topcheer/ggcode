@@ -11,13 +11,10 @@ import (
 
 func sidebarColumns(text string) string {
 	var b strings.Builder
-	for i, line := range strings.Split(text, "\n") {
-		if i == 0 {
-			continue // header row shows the active session/model, not the sidebar
-		}
+	for _, line := range strings.Split(text, "\n") {
 		r := []rune(line)
 		if len(r) > 26 {
-			r = r[:26]
+			r = r[len(r)-26:]
 		}
 		b.WriteString(string(r))
 		b.WriteByte('\n')
@@ -53,9 +50,10 @@ func TestSidebarVirtualListScrollsAndKeepsActiveVisible(t *testing.T) {
 		t.Fatalf("sidebar offset = %d, want > 0", off)
 	}
 
-	// Wheel up over the sidebar scrolls toward the first session.
+	// Wheel up over the right sidebar scrolls toward the first session.
+	sidebarX := uiEval(t, app, func() int { return sh.sidebarWrap.Bounds.X + 10 })
 	for i := 0; i < 6; i++ {
-		sim.InjectMouse(5, 8, tcell.WheelUp, 0)
+		sim.InjectMouse(sidebarX, 8, tcell.WheelUp, 0)
 	}
 	waitForUI(t, app, "sidebar scrolled to top", func() bool {
 		return sh.sidebarList.Offset() == 0
@@ -71,7 +69,7 @@ func TestSidebarVirtualListScrollsAndKeepsActiveVisible(t *testing.T) {
 	if y < 0 {
 		t.Fatalf("Session 00 row missing:\n%s", text)
 	}
-	clickCell(t, sim, 5, y)
+	clickCell(t, sim, sidebarX, y)
 	waitForUI(t, app, "sidebar click selects first session", func() bool {
 		return sh.activeSess == "s00"
 	})
@@ -92,7 +90,7 @@ func TestSidebarNewSessionRowClick(t *testing.T) {
 	if y < 0 {
 		t.Fatalf("new session row missing:\n%s", text)
 	}
-	clickCell(t, sim, 5, y)
+	clickCell(t, sim, uiEval(t, app, func() int { return sh.sidebarWrap.Bounds.X + 10 }), y)
 	waitForUI(t, app, "clicking + New session creates a session", func() bool {
 		return len(sh.sessions) == 2 && sh.activeSess == "local-1" &&
 			sh.activeSession().Title == "New session 1"

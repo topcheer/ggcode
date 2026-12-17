@@ -33,8 +33,7 @@ func TestToolCallChunkAndDoneShareOneRow(t *testing.T) {
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
 	typeAndEnter(sim, "echo")
-	waitText(t, app, sim, "TOOL")
-	waitText(t, app, sim, "done")
+	waitText(t, app, sim, "echo hi")
 	waitForUI(t, app, "one tool row after chunk+done+result", func() bool {
 		count := 0
 		for _, e := range sh.entries {
@@ -67,7 +66,7 @@ func TestToolResultWithoutDoneStillRenders(t *testing.T) {
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
 	typeAndEnter(sim, "ls")
-	waitText(t, app, sim, "TOOL")
+	waitText(t, app, sim, "ls")
 	waitForUI(t, app, "fallback tool row finished", func() bool {
 		for _, e := range sh.entries {
 			if e.Kind == EntryTool {
