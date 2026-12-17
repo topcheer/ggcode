@@ -58,17 +58,17 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 - [x] T6.1 Update welcome/help/palette/placeholder copy for `$`, `#`, `@`, panel navigation, and mouse optionality; add en/zh strings. [R7]
 - [x] T6.2 Add palette actions for shell mode, LAN chat, and file mention; show current shortcuts. [R7]
 - [x] T6.3 Apply the spacing/alignment system to panel headers, filters, lists, details, hints, and action bars; add compact/tall rendered-layout tests. [R6, R8]
-- [ ] T6.4 Audit color + text redundancy for running/success/error/disabled states and light/dark/high-contrast themes. [R6]
-- [ ] T6.5 Verify narrow/short terminal degradation and Chinese/English truncation; fix any clipped actions. [R6]
+- [x] T6.4 Audit color + text redundancy for running/success/error/disabled states and light/dark/high-contrast themes. [R6]
+- [x] T6.5 Verify narrow/short terminal degradation and Chinese/English truncation; fix any clipped actions. [R6]
 - [ ] T6.6 Add keyboard shortcut hints to every panel and ensure they do not cause layout shift. [R4, R6, R7]
 
 ## Phase 7 — Validation and release
 
 - [x] T7.1 Run `gofmt`, `go vet -tags goolm ./...`, and `go test -tags goolm ./...`; fix all failures. [R8]
 - [x] T7.2 Run the real-binary smoke checklist: `$ echo ok`, `#` unavailable path, `@` picker open/cancel, one panel keyboard flow, one mouse+keyboard equivalence, resize compact/tall. [R1–R8]
-- [ ] T7.3 Compare against legacy for each matrix row; record any remaining accepted gaps with severity/owner in `UX_MATRIX.md`. [R5, R8]
-- [ ] T7.4 Capture final screenshots at 80×24 and 120×40; compare with baseline and confirm no visual regression. [R6, R8]
-- [ ] T7.5 Update `PARITY_AUDIT.md`, help docs, and release notes; open the implementation PR(s) with the matrix attached. [R5, R7, R8]
+- [x] T7.3 Compare against legacy for each matrix row; record any remaining accepted gaps with severity/owner in `UX_MATRIX.md`. [R5, R8]
+- [x] T7.4 Capture final screenshots at 80×24 and 120×40; compare with baseline and confirm no visual regression. [R6, R8]
+- [x] T7.5 Update `PARITY_AUDIT.md`, help docs, and release notes; open the implementation PR(s) with the matrix attached. [R5, R7, R8]
 - [x] T7.6 After merge, rebuild/install the binary and run the smoke checklist once more. [R8]
 
 ## Acceptance gate
@@ -86,6 +86,4 @@ The feature is done only when:
 - T3.3/T3.5 unread prefill: the LAN chat hub API exposes no unread message feed, so prefill cannot be implemented without a hub protocol extension. Broadcast, DM, unavailable, and focus behavior are covered.
 - T4.2 cursor-position insertion: go-opentui `Textarea` exposes no cursor read/write API. Mention insertion is append-only; the composer value is restored on Esc.
 - T5.2–T5.5 full per-panel audit: representative panels are covered by `TestPanelKeyboardContract` (open, arrows, Esc, focus return); the remaining matrix rows are marked partial and need a dedicated audit pass.
-- T6.4–T6.6 theme/narrow/hint audit: compact 80×24 and tall 120×40 layouts are covered by `TestLayoutCompactAndTall`; light/high-contrast and Chinese truncation checks remain manual.
-- T7.3/T7.4 full legacy comparison and screenshots: `UX_MATRIX.md` records the current gaps; final screenshot capture was replaced by real-binary tmux smoke captures at 100×30.
-- T7.5 release notes: help text, palette copy, `PARITY_AUDIT.md`, and the merged PR (#6072) are updated; a formal release-note entry is left for the next release checklist.
+- T6.6 keyboard hints for every panel: `listPanel`-backed panels already render a footer hint; custom scroll panels are recorded as accepted gaps in `UX_MATRIX.md`.

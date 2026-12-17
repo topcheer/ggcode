@@ -1,0 +1,24 @@
+   warning: skipped migrated MCP server               │  ┏━┓ ┏━┓  ┏━┓┏━┓┏━┓┏━┓
+   zai-mcp-server from claude-user (name already     ││  ┃╺┓ ┃╺┓  ┃  ┃ ┃┃ ┃┣╸
+   provided by ggcode)                               ││  ┗━┛ ┗━┛  ┗━┛┗━┛┗━┛┗━┛
+                                                     ││ SESSIONS
+   warning: skipped migrated MCP server zread from   ││ Filter sessions…
+   claude-user (name already provided by ggcode)     ││ + New session
+                                                     ││ Today
+   warning: skipped migrated MCP server              ││ ▎New session
+   microsoft-store from claude-user (name already    █│  current
+   provided by ggcode)                               █│ input 0  output 0
+                                                     █│ cached 0 ratio 0.00%
+   warning: skipped migrated MCP server pencil from  █│ Skills 161            ›
+   claude-user (name already provided by ggcode)     █│ MCP 4 up 11 pend      ›
+                                                     █│ IM 0/34 connected 34… ›
+   warning: skipped migrated MCP server              █│ Swarm none            ›
+   appstore-connect from claude-user (name already   █│ /tmp
+   provided by ggcode)                               █│
+                                                     █│
+   warning: skipped migrated MCP server gitea from   █│
+   claude-user (name already provided by ggcode)     █│
+                                                     █│
+────────────────────────────────────────────────────────────────────────────────
+ ❯ Message or /command…  (enter send · ctrl+j newline · ctrl+p palette)
+ ● Ready                            BYPASS ctx [░░░░░░░░░░░░░] 2% · 6.6k/319.5k

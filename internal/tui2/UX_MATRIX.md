@@ -92,6 +92,25 @@ Status legend: **done** = keyboard path verified; **partial** = usable but a gap
 | Keyboard-first operation | global contract | partial (audit pending) |
 | Mouse equivalence | global contract | partial (audit pending) |
 
+## Accepted gaps (2026-12-17)
+
+Severity: **high** = a keyboard path is missing or blocked; **medium** = discoverability or
+edge-state gap; **low** = cosmetic or documentation-only. Owner names the follow-up surface.
+
+| Surface | Gap | Severity | Owner |
+|---|---|---|---|
+| `#` LAN chat | unread prefill unavailable; hub exposes no unread feed | medium | LAN chat hub |
+| `@` file mention | insertion is append-only; `Textarea` exposes no cursor read/write API | medium | opentui upstream |
+| `listPanel`-backed panels | footer hint slot exists and shows `enter … · esc close`; per-row action audit remains partial | medium | tui2 panels |
+| Custom scroll panels (help, stats, usage, lanchat report, impersonate, stream, knight, toast history) | no per-action hint line; Esc/scroll only | medium | tui2 panels |
+| Sessions, session picker, branches, checkpoints, find/history, bookmarks | keyboard map exists; row-level action audit not exhaustive | medium | tui2 panels |
+| Forms (MCP, IM, cron, onboarding) | form navigation and Ctrl+S/Esc exist; validation-state audit not exhaustive | medium | tui2 forms |
+| Image preview, approval dialog, ask-user dialog | keyboard paths exist; focus/hover visual audit not exhaustive | medium | tui2 dialogs |
+| Themes | dark/light/high-contrast role colors and contrast floors are tested; no manual light/high-contrast screenshot | low | tui2 theme |
+| Narrow/short layouts | 80×24, 120×40, 40×10, and zh placeholder at 60×15 are tested; 60×15 text capture only | low | tui2 layout |
+| Screenshots | final captures are plain-text tmux panes; color is verified by theme tests, not pixels | low | UX validation |
+| Release notes | UX parity entry drafted in `docs/releases/v1.3.311.md`; lands at the next version bump | low | release checklist |
+
 ## Audit rules
 
 1. Every actionable row must have a keyboard path; mouse may duplicate it but must not be the only path.

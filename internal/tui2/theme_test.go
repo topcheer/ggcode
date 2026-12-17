@@ -167,3 +167,43 @@ func TestThemePickerAppliesLive(t *testing.T) {
 		return sh.themeName == "light" && len(saved) == 1 && saved[0] == "light"
 	})
 }
+
+func TestRoleColorsAcrossThemes(t *testing.T) {
+	for _, name := range []string{"dark", "light", "high-contrast"} {
+		t.Run(name, func(t *testing.T) {
+			sim := newSim(t, 100, 30)
+			app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+			sh := New(Options{
+				App: app, SessionName: "theme-roles-" + name, Backend: &fakeBackend{},
+				ThemeName: name,
+				Messages: []Message{
+					{Role: "assistant", Text: "answer"},
+					{Role: "reasoning", Text: "thinking"},
+					{Role: "tool", ToolID: "t1", ToolName: "bash", ToolResult: "ok"},
+				},
+			})
+			stop := startRun(t, app)
+			defer stop()
+			waitForUI(t, app, "theme applied", func() bool { return sh.themeName == name })
+			th := sh.theme
+			if got := sh.entryRoleColor(&Entry{Kind: EntryAssistant}); got != th.Accent {
+				t.Fatalf("%s assistant color = %v, want %v", name, got, th.Accent)
+			}
+			if got := sh.entryRoleColor(&Entry{Kind: EntryReasoning}); got != th.Thinking {
+				t.Fatalf("%s reasoning color = %v, want %v", name, got, th.Thinking)
+			}
+			if got := sh.entryRoleColor(&Entry{Kind: EntryTool, Tool: ToolState{}}); got != th.Success {
+				t.Fatalf("%s tool color = %v, want %v", name, got, th.Success)
+			}
+			if got := sh.entryRoleColor(&Entry{Kind: EntryError}); got != th.Danger {
+				t.Fatalf("%s error color = %v, want %v", name, got, th.Danger)
+			}
+			if got := sh.entryRoleColor(&Entry{Kind: EntryShell, ShellStatus: "running"}); got != th.Warning {
+				t.Fatalf("%s shell running color = %v, want %v", name, got, th.Warning)
+			}
+			if !strings.Contains(screenText(sim), "answer") {
+				t.Fatalf("%s render did not include transcript content", name)
+			}
+		})
+	}
+}
