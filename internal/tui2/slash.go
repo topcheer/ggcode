@@ -23,6 +23,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenOnboarding()
 	case "/info", "/status":
 		s.OpenSessionInfo()
+	case "/toasts", "/toast-history":
+		s.OpenToastHistory()
 	case "/usage":
 		s.OpenUsage()
 	case "/stats":

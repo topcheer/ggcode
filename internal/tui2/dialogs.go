@@ -124,6 +124,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenSessionInfo,
 		},
 		{
+			id: "toasts.open", title: "Notification history", desc: "Show recent toast messages and missed events (Alt+T)",
+			run: s.OpenToastHistory,
+		},
+		{
 			id: "branches.open", title: "Branches", desc: "Browse parent, sibling and child branches (/branches)",
 			run: s.OpenBranches,
 		},

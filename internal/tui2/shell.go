@@ -312,6 +312,10 @@ type Shell struct {
 	paletteCmds   []paletteCommand
 	paletteRecent []string
 
+	toastMu      sync.Mutex
+	toastHistory []toastRecord
+	toastPanel   *listPanelState
+
 	approvalSeq int
 	approvalID  atomic.Int64
 	approval    *approvalState
@@ -921,6 +925,8 @@ func (s *Shell) bindKeys() {
 	km.On("model.open", s.OpenModelPicker)
 	km.Bind("alt+i", "image.preview_latest")
 	km.On("image.preview_latest", s.OpenLatestImagePreview)
+	km.Bind("alt+t", "toasts.open")
+	km.On("toasts.open", s.OpenToastHistory)
 	km.Bind("alt+c", "message.copy_last")
 	km.On("message.copy_last", s.copyLastResponse)
 	km.Bind("ctrl+shift+c", "selection.copy")
@@ -1020,7 +1026,7 @@ const (
 	composerBusyPlaceholder = "Follow-up\u2026  (enter queues \u00b7 esc cancels run)"
 )
 
-const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- **Ctrl+F** find \u00b7 **Ctrl+R** prompt history\n- **Alt+\u2191/\u2193** sessions \u00b7 **Alt+E** expand \u00b7 **Ctrl+G** effort\n- **Alt+I** latest image \u00b7 **Alt+C** copy last response\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
+const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- **Ctrl+F** find \u00b7 **Ctrl+R** prompt history\n- **Alt+\u2191/\u2193** sessions \u00b7 **Alt+E** expand \u00b7 **Ctrl+G** effort\n- **Alt+I** latest image \u00b7 **Alt+C** copy last response\n- **Alt+F** filter sidebar \u00b7 **Alt+T** notification history\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
 
 func entryFromMessage(m Message) *Entry {
 	switch strings.ToLower(m.Role) {
@@ -1246,6 +1252,7 @@ func (s *Shell) toast(msg string, fg core.Color) {
 	if s.app == nil || msg == "" {
 		return
 	}
+	s.recordToast(msg, fg)
 	s.app.ShowToast(opentui.ToastOptions{
 		Message:     msg,
 		Duration:    3 * time.Second,
@@ -2270,7 +2277,7 @@ func (s *Shell) SetLanguage(lang string) {
 	if lang == "zh" {
 		s.composer.Placeholder = "输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板）"
 		if s.welcome != nil {
-			s.welcome.SetText("# ggcode\n\n输入问题或描述任务。\n\n- **Ctrl+P** 命令面板 · **Ctrl+B** 侧栏\n- **Enter** 发送 · **Ctrl+J** 换行 · **PgUp/PgDn** 滚动\n- **Shift+Tab** 权限模式 · **Ctrl+C** 取消\n- **Ctrl+F** 查找 · **Ctrl+R** 历史提示\n- 拖动选择文本 · **Ctrl+Shift+C** 复制")
+			s.welcome.SetText("# ggcode\n\n输入问题或描述任务。\n\n- **Ctrl+P** 命令面板 · **Ctrl+B** 侧栏\n- **Enter** 发送 · **Ctrl+J** 换行 · **PgUp/PgDn** 滚动\n- **Shift+Tab** 权限模式 · **Ctrl+C** 取消\n- **Ctrl+F** 查找 · **Ctrl+R** 历史提示\n- **Alt+F** 过滤侧栏 · **Alt+T** 通知历史\n- 拖动选择文本 · **Ctrl+Shift+C** 复制")
 		}
 		if s.sidebarHint != nil {
 			s.sidebarHint.SetText("alt+f 过滤 · ctrl+n")

@@ -55,6 +55,11 @@ baseline and the prioritized backlog for making it a complete daily driver.
   an empty query, capped at five entries. Tests:
   `TestPaletteShowsShortcutHints`, `TestPaletteRecentActionsFloatToTop`,
   `TestPaletteRunRecordsRecent`, `TestPaletteRecentListIsBoundedAndDeduplicated`.
+- Transient toasts are retained in a 50-entry history panel: `Alt+T`,
+  `/toasts`, or palette "Notification history" shows newest-first messages with
+  timestamps; Enter copies a notification. Tests:
+  `TestToastHistoryRecordsNewestFirstAndCaps`, `TestToastHistoryOpensNewestFirstPanel`,
+  `TestToastHistorySlashAndAltT`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -69,7 +74,6 @@ the full help document are still English; that is tracked under P1 below.
 
 - Translate remaining panel body/detail prose and the full help document.
 - Group sidebar sessions by project/recency (the filter itself is now implemented).
-- Toast history / notification inbox for missed events while scrolled up.
 - Accessibility audit: focus order, contrast, screen-reader labels for
   decorative glyphs, and a documented `--plain` fallback.
 

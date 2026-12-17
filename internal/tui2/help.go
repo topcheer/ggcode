@@ -12,7 +12,8 @@ import (
 
 const helpText = `# Keyboard shortcuts
 
-- **Ctrl+P** command palette · **Ctrl+B** sidebar
+- **Ctrl+P** command palette · **Ctrl+B** sidebar · **Alt+F** filter sidebar
+- **Alt+T** notification history · **Alt+I** latest image
 - **Enter** send · **Ctrl+J** newline · **Esc** cancel run
 - **Ctrl+R** prompt history · **Ctrl+F** find in transcript
 - **PgUp/PgDn** scroll transcript · **Alt+Home/End** jump to top/bottom
@@ -33,6 +34,7 @@ const helpText = `# Keyboard shortcuts
 - **/new** — start a new session
 - **/find** — search the transcript
 - **/history** — recall an earlier prompt
+- **/toasts** — recent toast notifications
 - **/sessions** — browse and switch sessions
 - **/search <query>** — search message text across all sessions
 - **/mcp** — MCP servers panel (reconnect / refresh / enable / disable)
