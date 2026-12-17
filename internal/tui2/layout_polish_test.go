@@ -97,3 +97,32 @@ func TestTranscriptUsesColoredRoleMarkersWithWhitespace(t *testing.T) {
 		t.Fatalf("tool marker color = %v, want Success %v", got, th.Success)
 	}
 }
+
+func TestLayoutCompactAndTall(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		w, h int
+	}{{"compact", 80, 24}, {"tall", 120, 40}} {
+		t.Run(tc.name, func(t *testing.T) {
+			sim := newSim(t, tc.w, tc.h)
+			app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+			sh := New(Options{
+				App: app, SessionName: "layout-" + tc.name,
+				Backend: &fakeBackend{info: SessionInfo{Model: "demo-model", Mode: "supervised"}},
+			})
+			startRun(t, app)
+			text := waitText(t, app, sim, "SESSIONS")
+			if strings.Contains(text, "ctrl+p commands") {
+				t.Fatalf("%s: top header row should not be rendered:\n%s", tc.name, text)
+			}
+			if !strings.Contains(text, "Ready") {
+				t.Fatalf("%s: status line missing:\n%s", tc.name, text)
+			}
+			width := uiEval(t, app, func() int { return app.Root().Bounds.W })
+			sb := uiEval(t, app, func() int { return sh.sidebarWrap.Bounds.X })
+			if sb <= width/2 {
+				t.Fatalf("%s: sidebar X = %d, want right half of width %d", tc.name, sb, width)
+			}
+		})
+	}
+}
