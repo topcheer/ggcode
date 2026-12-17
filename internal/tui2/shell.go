@@ -1089,7 +1089,9 @@ func entryFromMessage(m Message) *Entry {
 	case "assistant":
 		return &Entry{Kind: EntryAssistant, Text: m.Text, Done: true}
 	case "reasoning", "thinking":
-		return &Entry{Kind: EntryReasoning, Text: m.Text, Expanded: true}
+		// Historical thinking is collapsed by default so restoring a long
+		// session does not bury the visible answer; click expands it.
+		return &Entry{Kind: EntryReasoning, Text: m.Text}
 	case "tool", "tool_call", "function":
 		return &Entry{
 			Kind: EntryTool, Done: true,
