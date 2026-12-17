@@ -40,7 +40,7 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 
 - [x] T4.1 Implement `internal/tui2/mention_picker.go` on top of `openListPanel`; support top-level entries, directory navigation, filtering, Enter/Tab insertion, and Esc restore. [R3, R4]
 - [ ] T4.2 Save/restore composer value and cursor around picker open/close; insert `@relative/path ` at the correct position. [R3, R4]
-- [ ] T4.3 Add loading/empty/error states, bounded search, and a visible keyboard hint. [R3, R4, R6]
+- [x] T4.3 Add loading/empty/error states, bounded search, and a visible keyboard hint. [R3, R4, R6]
 - [x] T4.4 Add mention expansion at submit time with legacy safety limits; add tests for oversize/binary/outside-workspace files. [R3, R8]
 - [x] T4.5 Add simulation tests for `@` picker: filter, arrows, directory entry/exit, Enter insertion, Tab completion, Esc restore, mouse equivalence. [R3, R4, R8]
 

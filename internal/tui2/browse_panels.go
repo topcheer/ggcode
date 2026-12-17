@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/topcheer/ggcode/internal/filemention"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/widgets"
 )
@@ -270,10 +271,13 @@ func (s *Shell) fileListItems(query string) []widgets.SelectItem {
 		items = append(items, widgets.SelectItem{ID: "dir:..", Label: "../", Description: "parent directory"})
 	}
 	dirPath := s.fileAbsPath(s.fileDir)
-	entries, err := os.ReadDir(dirPath)
+	entries, truncated, err := filemention.ReadDirBudgeted(dirPath, filemention.MaxDirEntries)
 	if err != nil {
 		items = append(items, widgets.SelectItem{ID: "error", Label: "unreadable directory", Description: compactOneLine(err.Error(), 70)})
 		return items
+	}
+	if truncated {
+		items = append(items, widgets.SelectItem{ID: "truncated", Label: "…", Description: fmt.Sprintf("listing capped at %d entries", filemention.MaxDirEntries)})
 	}
 	var dirs, files []os.DirEntry
 	for _, e := range entries {
