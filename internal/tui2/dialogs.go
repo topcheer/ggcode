@@ -120,6 +120,18 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenHelp,
 		},
 		{
+			id: "mode.shell", title: "Shell command", desc: "Run a shell command in the workspace ($)",
+			run: func() { s.enterComposerMode(composerShell) },
+		},
+		{
+			id: "mode.chat", title: "LAN chat", desc: "Send a LAN chat message (#)",
+			run: func() { s.enterComposerMode(composerChat) },
+		},
+		{
+			id: "mention.files", title: "Insert file mention", desc: "Pick a workspace file to reference (@)",
+			run: s.openMentionPicker,
+		},
+		{
 			id: "info.open", title: "Session info", desc: "Show model, mode, context usage and transcript stats (/info)",
 			run: s.OpenSessionInfo,
 		},

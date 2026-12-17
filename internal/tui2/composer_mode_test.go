@@ -96,6 +96,53 @@ func TestComposerShellModeRunsCommand(t *testing.T) {
 	})
 }
 
+func TestComposerShellModeBangAlias(t *testing.T) {
+	sh, app, sim, stop := newModeTestShell(t, nil)
+	defer stop()
+
+	sim.InjectKey(tcell.KeyRune, '!', 0)
+	waitForUI(t, app, "shell mode via bang", func() bool { return sh.composerMode == composerShell })
+	if got := sh.composerPrompt.Value; got != "$ " {
+		t.Fatalf("bang prompt = %q", got)
+	}
+}
+
+func TestComposerShellModeRejectsSecondCommandAndCancels(t *testing.T) {
+	sh, app, sim, stop := newModeTestShell(t, nil)
+	defer stop()
+
+	sim.InjectKey(tcell.KeyRune, '$', 0)
+	waitForUI(t, app, "shell mode", func() bool { return sh.composerMode == composerShell })
+	typeAndEnter(sim, "sleep 2")
+	waitForUI(t, app, "first command running", func() bool { return sh.shellRun != nil && sh.shellRun.running })
+	typeAndEnter(sim, "printf second")
+	waitText(t, app, sim, "already running")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "command cancelled", func() bool {
+		if sh.shellRun != nil {
+			return false
+		}
+		for _, e := range sh.entries {
+			if e.Kind == EntryShell && e.ShellCommand == "sleep 2" && e.ShellStatus == "cancelled" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestComposerShellModeFailure(t *testing.T) {
+	sh, app, sim, stop := newModeTestShell(t, nil)
+	defer stop()
+
+	sim.InjectKey(tcell.KeyRune, '$', 0)
+	waitForUI(t, app, "shell mode", func() bool { return sh.composerMode == composerShell })
+	typeAndEnter(sim, "definitely-missing-command-xyz")
+	waitForUI(t, app, "command failed", func() bool {
+		return sh.shellRun == nil && len(sh.entries) > 0 && sh.entries[len(sh.entries)-1].ShellStatus == "failed"
+	})
+}
+
 func TestComposerChatModeBroadcastAndDirect(t *testing.T) {
 	sink := &fakeLanChatSink{available: true, participants: []LANChatParticipant{
 		{NodeID: "node-a", HumanNick: "alice", Role: "human", Online: true},

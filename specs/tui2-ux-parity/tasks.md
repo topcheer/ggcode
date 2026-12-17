@@ -32,21 +32,21 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 
 - [x] T3.1 Define `LANChatSink` and `LANChatParticipant` in tui2; add `LANChat` to `Options`. [R2]
 - [x] T3.2 Wire the real `lanchat.Hub` adapter in `cmd/ggcode/tui2_open.go`; keep tui2 free of legacy `tui` imports. [R2, R8]
-- [x] T3.3 Implement `#` mode entry/exit, prompt/placeholder, Enter broadcast/DM, unread prefill, and unavailable handling. [R2]
+- [ ] T3.3 Implement `#` mode entry/exit, prompt/placeholder, Enter broadcast/DM, unread prefill, and unavailable handling. [R2]
 - [x] T3.4 Implement `@` participant picker in chat mode using the shared picker shell; handle unknown mentions and send failures without losing the draft. [R2, R3]
-- [x] T3.5 Add simulation tests with a fake sink: broadcast, DM, unknown mention, unavailable, unread prefill, Esc/focus return. [R2, R8]
+- [ ] T3.5 Add simulation tests with a fake sink: broadcast, DM, unknown mention, unavailable, unread prefill, Esc/focus return. [R2, R8]
 
 ## Phase 4 — File mention picker
 
-- [ ] T4.1 Implement `internal/tui2/mention_picker.go` on top of `openListPanel`; support top-level entries, directory navigation, filtering, Enter/Tab insertion, and Esc restore. [R3, R4]
+- [x] T4.1 Implement `internal/tui2/mention_picker.go` on top of `openListPanel`; support top-level entries, directory navigation, filtering, Enter/Tab insertion, and Esc restore. [R3, R4]
 - [ ] T4.2 Save/restore composer value and cursor around picker open/close; insert `@relative/path ` at the correct position. [R3, R4]
 - [ ] T4.3 Add loading/empty/error states, bounded search, and a visible keyboard hint. [R3, R4, R6]
-- [ ] T4.4 Add mention expansion at submit time with legacy safety limits; add tests for oversize/binary/outside-workspace files. [R3, R8]
-- [ ] T4.5 Add simulation tests for `@` picker: filter, arrows, directory entry/exit, Enter insertion, Tab completion, Esc restore, mouse equivalence. [R3, R4, R8]
+- [x] T4.4 Add mention expansion at submit time with legacy safety limits; add tests for oversize/binary/outside-workspace files. [R3, R8]
+- [x] T4.5 Add simulation tests for `@` picker: filter, arrows, directory entry/exit, Enter insertion, Tab completion, Esc restore, mouse equivalence. [R3, R4, R8]
 
 ## Phase 5 — Panel keyboard contract and audit
 
-- [ ] T5.1 Add `panel_keyboard_test.go` helper and a table of all panels; assert initial focus, Up/Down, Enter, Esc, and composer focus restoration. [R4, R5, R8]
+- [x] T5.1 Add `panel_keyboard_test.go` helper and a table of all panels; assert initial focus, Up/Down, Enter, Esc, and composer focus restoration. [R4, R5, R8]
 - [ ] T5.2 Audit and fix each panel row in `UX_MATRIX.md`: entry points, keyboard map, mouse actions, loading/empty/error, refresh, focus return. [R5]
 - [ ] T5.3 Add focus/hover indicators and ensure disabled controls are visually distinct; add tests for focus stability across refresh/resize. [R4, R6]
 - [ ] T5.4 Ensure every panel action is keyboard-reachable or has a documented exception; add a test/lint for mouse-only actions. [R4, R5]
@@ -56,7 +56,7 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 ## Phase 6 — Discoverability and visual polish
 
 - [ ] T6.1 Update welcome/help/palette/placeholder copy for `$`, `#`, `@`, panel navigation, and mouse optionality; add en/zh strings. [R7]
-- [ ] T6.2 Add palette actions for shell mode, LAN chat, and file mention; show current shortcuts. [R7]
+- [x] T6.2 Add palette actions for shell mode, LAN chat, and file mention; show current shortcuts. [R7]
 - [ ] T6.3 Apply the spacing/alignment system to panel headers, filters, lists, details, hints, and action bars; add compact/tall rendered-layout tests. [R6, R8]
 - [ ] T6.4 Audit color + text redundancy for running/success/error/disabled states and light/dark/high-contrast themes. [R6]
 - [ ] T6.5 Verify narrow/short terminal degradation and Chinese/English truncation; fix any clipped actions. [R6]
