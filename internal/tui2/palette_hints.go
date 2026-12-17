@@ -15,6 +15,7 @@ var paletteShortcutHints = map[string]string{
 	"bookmarks.open":         "/bookmarks",
 	"bookmark.toggle":        "alt+b",
 	"theme.picker":           "/themes",
+	"keys.open":              "/keys",
 	"branches.open":          "/branches",
 	"inspector.open":         "/inspector",
 	"goal.open":              "/goal",
@@ -123,7 +124,7 @@ func (s *Shell) paletteDescription(c paletteCommand, filtered bool) string {
 	if !filtered && s.isRecentPalette(c.id) {
 		desc = "Recent \u00b7 " + desc
 	}
-	if shortcut := paletteShortcutHints[c.id]; shortcut != "" {
+	if shortcut := s.shortcutHint(c.id); shortcut != "" {
 		desc = "[" + shortcut + "] " + desc
 	}
 	return desc

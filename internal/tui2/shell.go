@@ -107,6 +107,7 @@ type Options struct {
 	DraftsDir         string
 	OnThemeSelect     func(name string) error
 	ThemeName         string
+	Keybindings       map[string]string
 	OnModelSwitch     func(vendor, endpoint, model string) error
 	ModelOptions      []ModelOption
 	OnTurnComplete    func()
@@ -155,12 +156,16 @@ type queuedPrompt struct {
 // Shell is the opentui ggcode shell: header, session sidebar, transcript,
 // composer, status/usage bar, command palette, and approval dialogs.
 type Shell struct {
-	app       *opentui.App
-	opts      Options
-	theme     Theme
-	themeName string
-	backend   Backend
-	nav       *opentui.Navigator
+	app                    *opentui.App
+	opts                   Options
+	theme                  Theme
+	themeName              string
+	keyBindings            map[string]string
+	keybindingOrder        []string
+	keybindingDescriptions map[string]string
+	keybindingWarnings     []string
+	backend                Backend
+	nav                    *opentui.Navigator
 
 	brand                *widgets.Text
 	headerTitle          *widgets.Text
@@ -894,76 +899,70 @@ func (s *Shell) buildStatus(root *core.Node) {
 
 func (s *Shell) bindKeys() {
 	km := s.app.Keymap()
-	km.Bind("ctrl+p", "palette.open")
-	km.On("palette.open", s.OpenPalette)
-	km.Bind("ctrl+b", "sidebar.toggle")
-	km.On("sidebar.toggle", s.ToggleSidebar)
-	km.Bind("alt+f", "sidebar.filter")
-	km.On("sidebar.filter", s.FocusSidebarFilter)
-	km.Bind("ctrl+n", "session.new")
-	km.On("session.new", s.NewSession)
-	km.Bind("ctrl+l", "chat.clear")
-	km.On("chat.clear", s.ClearTranscript)
-	quit := func() {
-		if s.running {
-			s.CancelRun()
-		}
-		s.app.Quit()
+	type bindingDef struct {
+		action, key, desc string
+		on                func()
 	}
-	km.Bind("ctrl+q", "app.quit")
-	km.On("app.quit", quit)
-	km.Bind("ctrl+c", "app.interrupt")
-	km.On("app.interrupt", s.handleInterrupt)
-	km.Bind("shift+tab", "mode.cycle")
-	km.On("mode.cycle", s.handleModeCycleKey)
-	km.Bind("ctrl+f", "find.open")
-	km.On("find.open", s.OpenFind)
-	km.Bind("ctrl+r", "history.open")
-	km.On("history.open", s.OpenHistory)
-	km.Bind("ctrl+g", "effort.cycle")
-	km.On("effort.cycle", s.cycleReasoningEffort)
-	km.Bind("alt+e", "transcript.toggle_last")
-	km.On("transcript.toggle_last", func() { s.ToggleLastExpandable() })
-	km.Bind("alt+up", "session.prev")
-	km.On("session.prev", func() { s.CycleSession(-1) })
-	km.Bind("alt+down", "session.next")
-	km.On("session.next", func() { s.CycleSession(1) })
-	km.Bind("alt+m", "model.open")
-	km.On("model.open", s.OpenModelPicker)
-	km.Bind("alt+i", "image.preview_latest")
-	km.On("image.preview_latest", s.OpenLatestImagePreview)
-	km.Bind("alt+t", "toasts.open")
-	km.On("toasts.open", s.OpenToastHistory)
-	km.Bind("alt+b", "bookmark.toggle")
-	km.On("bookmark.toggle", s.toggleBookmarkLatest)
-	km.Bind("alt+c", "message.copy_last")
-	km.On("message.copy_last", s.copyLastResponse)
-	km.Bind("ctrl+shift+c", "selection.copy")
-	km.On("selection.copy", func() { s.app.CopySelection() })
-	km.Bind("pgup", "transcript.page_up")
-	km.On("transcript.page_up", func() {
-		if s.liveTopLayer() == nil {
-			s.scrollTranscriptPage(-1)
-		}
-	})
-	km.Bind("pgdn", "transcript.page_down")
-	km.On("transcript.page_down", func() {
-		if s.liveTopLayer() == nil {
-			s.scrollTranscriptPage(1)
-		}
-	})
-	km.Bind("alt+home", "transcript.top")
-	km.On("transcript.top", func() {
-		if s.liveTopLayer() == nil && s.list != nil {
-			s.list.ScrollToTop()
-		}
-	})
-	km.Bind("alt+end", "transcript.bottom")
-	km.On("transcript.bottom", func() {
-		if s.liveTopLayer() == nil && s.list != nil {
-			s.list.ScrollToBottom()
-		}
-	})
+	bindings := []bindingDef{
+		{"palette.open", "ctrl+p", "Open command palette", s.OpenPalette},
+		{"sidebar.toggle", "ctrl+b", "Toggle session sidebar", s.ToggleSidebar},
+		{"sidebar.filter", "alt+f", "Filter sessions", s.FocusSidebarFilter},
+		{"session.new", "ctrl+n", "New session", s.NewSession},
+		{"chat.clear", "ctrl+l", "Clear transcript", s.ClearTranscript},
+		{"app.quit", "ctrl+q", "Quit ggcode", func() {
+			if s.running {
+				s.CancelRun()
+			}
+			s.app.Quit()
+		}},
+		{"app.interrupt", "ctrl+c", "Cancel run / clear composer", s.handleInterrupt},
+		{"mode.cycle", "shift+tab", "Cycle permission mode", s.handleModeCycleKey},
+		{"find.open", "ctrl+f", "Find in transcript", s.OpenFind},
+		{"history.open", "ctrl+r", "Prompt history", s.OpenHistory},
+		{"effort.cycle", "ctrl+g", "Cycle reasoning effort", s.cycleReasoningEffort},
+		{"transcript.toggle_last", "alt+e", "Expand/collapse last tool output", func() { s.ToggleLastExpandable() }},
+		{"session.prev", "alt+up", "Previous session", func() { s.CycleSession(-1) }},
+		{"session.next", "alt+down", "Next session", func() { s.CycleSession(1) }},
+		{"model.open", "alt+m", "Model picker", s.OpenModelPicker},
+		{"image.preview_latest", "alt+i", "Preview latest image", s.OpenLatestImagePreview},
+		{"toasts.open", "alt+t", "Notification history", s.OpenToastHistory},
+		{"bookmark.toggle", "alt+b", "Bookmark latest response", s.toggleBookmarkLatest},
+		{"message.copy_last", "alt+c", "Copy latest response", s.copyLastResponse},
+		{"selection.copy", "ctrl+shift+c", "Copy selection", func() { s.app.CopySelection() }},
+		{"transcript.page_up", "pgup", "Scroll up one page", func() {
+			if s.liveTopLayer() == nil {
+				s.scrollTranscriptPage(-1)
+			}
+		}},
+		{"transcript.page_down", "pgdn", "Scroll down one page", func() {
+			if s.liveTopLayer() == nil {
+				s.scrollTranscriptPage(1)
+			}
+		}},
+		{"transcript.top", "alt+home", "Scroll to top", func() {
+			if s.liveTopLayer() == nil && s.list != nil {
+				s.list.ScrollToTop()
+			}
+		}},
+		{"transcript.bottom", "alt+end", "Scroll to bottom", func() {
+			if s.liveTopLayer() == nil && s.list != nil {
+				s.list.ScrollToBottom()
+			}
+		}},
+	}
+	defaults := make(map[string]string, len(bindings))
+	s.keyBindings = make(map[string]string, len(bindings))
+	s.keybindingOrder = make([]string, 0, len(bindings))
+	s.keybindingDescriptions = make(map[string]string, len(bindings))
+	for _, b := range bindings {
+		km.Bind(b.key, b.action)
+		km.On(b.action, b.on)
+		defaults[b.action] = b.key
+		s.keyBindings[b.action] = b.key
+		s.keybindingOrder = append(s.keybindingOrder, b.action)
+		s.keybindingDescriptions[b.action] = b.desc
+	}
+	s.applyKeybindingOverrides(km, defaults)
 }
 
 func (s *Shell) scrollTranscriptPage(dir int) {

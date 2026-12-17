@@ -446,8 +446,9 @@ type LSPServerConfig struct {
 }
 
 type UIConfig struct {
-	SidebarVisible *bool  `yaml:"sidebar_visible,omitempty"`
-	Theme          string `yaml:"theme,omitempty"`
+	SidebarVisible *bool             `yaml:"sidebar_visible,omitempty"`
+	Theme          string            `yaml:"theme,omitempty"`
+	Keybindings    map[string]string `yaml:"keybindings,omitempty" json:"keybindings,omitempty"`
 }
 
 type IMConfig struct {

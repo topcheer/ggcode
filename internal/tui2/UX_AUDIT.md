@@ -87,6 +87,10 @@ baseline and the prioritized backlog for making it a complete daily driver.
 - Skills, tools and file-browser panel details/hints are translated for
   `/lang zh`, including metadata labels and directory navigation text. Test:
   `TestSkillAndToolDetailsChinese`.
+- Custom keybindings: `/keys` lists effective shortcuts and copies keys; config
+  `ui.keybindings` overrides defaults (the old key becomes a no-op and conflicts
+  are skipped with a warning). Tests: `TestCustomKeybindingOverridesDefault`,
+  `TestKeybindingConflictIsSkipped`, `TestUIConfigKeybindingsParse`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -104,7 +108,6 @@ still English; that is tracked under P1 below.
 
 ### P2 — power-user depth
 
-- Custom keybindings persisted in config.
 - Multiple workspaces/profiles with a fast switcher.
 - Transcript annotations (bookmarks and notes are implemented).
 

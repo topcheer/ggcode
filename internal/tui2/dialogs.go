@@ -140,6 +140,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenThemePicker,
 		},
 		{
+			id: "keys.open", title: "Keybindings", desc: "Show and customize keyboard shortcuts (/keys)",
+			run: s.OpenKeybindings,
+		},
+		{
 			id: "branches.open", title: "Branches", desc: "Browse parent, sibling and child branches (/branches)",
 			run: s.OpenBranches,
 		},

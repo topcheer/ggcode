@@ -33,6 +33,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenBookmarks()
 	case "/themes":
 		s.OpenThemePicker()
+	case "/keys":
+		s.OpenKeybindings()
 	case "/usage":
 		s.OpenUsage()
 	case "/stats":

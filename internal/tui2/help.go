@@ -39,6 +39,7 @@ const helpText = `# Keyboard shortcuts
 - **/note <text>** — bookmark with a short note
 - **/bookmarks** — jump to a bookmarked response
 - **/themes** — preview and apply a TUI theme
+- **/keys** — show keyboard shortcuts and configure overrides
 - **/sessions** — browse and switch sessions
 - **/search <query>** — search message text across all sessions
 - **/mcp** — MCP servers panel (reconnect / refresh / enable / disable)

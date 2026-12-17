@@ -157,6 +157,7 @@ func runOpenTUI(
 		ImageProtocol:        imagePlan.Protocol,
 		ImageTmuxPassthrough: imagePlan.TmuxPassthrough,
 		DraftsDir:            tui2.DefaultDraftsDir(),
+		Keybindings:          cfg.UI.Keybindings,
 		OnboardingRequired:   strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
 		Title:                "ggcode \u00b7 opentui",
 		SessionName:          ses.Title,
