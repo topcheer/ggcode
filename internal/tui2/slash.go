@@ -26,7 +26,9 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/toasts", "/toast-history":
 		s.OpenToastHistory()
 	case "/bookmark":
-		s.toggleBookmarkLatest()
+		s.bookmarkLatest(arg)
+	case "/note":
+		s.bookmarkLatest(arg)
 	case "/bookmarks":
 		s.OpenBookmarks()
 	case "/themes":

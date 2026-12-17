@@ -74,7 +74,8 @@ baseline and the prioritized backlog for making it a complete daily driver.
 - Transcript bookmarks: `Alt+B` or `/bookmark` toggles a bookmark on the
   latest assistant response; the entry header shows `★ bookmarked`, and
   `/bookmarks` opens a searchable panel that jumps back to the saved response.
-  Tests: `TestBookmarkToggleAndHeader`, `TestBookmarkSlashAndPanelJump`.
+  `/note <text>` saves a short annotation with the bookmark. Tests:
+  `TestBookmarkToggleAndHeader`, `TestBookmarkSlashAndPanelJump`, `TestBookmarkNote`.
 - Session info panel labels and values are translated for `/lang zh`, including
   model, context, usage and transcript counts. Test: `TestSessionInfoChineseLabels`.
 - Theme picker: `/themes` opens a live-preview panel for dark/light/high-contrast;
@@ -99,7 +100,7 @@ still English; that is tracked under P1 below.
 
 - Custom keybindings persisted in config.
 - Multiple workspaces/profiles with a fast switcher.
-- Transcript annotations (bookmarks are implemented).
+- Transcript annotations (bookmarks and notes are implemented).
 
 ## Verification baseline
 

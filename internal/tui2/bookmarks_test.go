@@ -54,3 +54,19 @@ func TestBookmarkSlashAndPanelJump(t *testing.T) {
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForUI(t, app, "bookmark panel closes after jump", func() bool { return sh.liveTopLayer() == nil })
 }
+
+func TestBookmarkNote(t *testing.T) {
+	sh := newPaletteHintShell(t)
+	sh.entries = []*Entry{
+		{Kind: EntryUser, Text: "question", Done: true},
+		{Kind: EntryAssistant, Text: "answer", Done: true},
+	}
+	sh.bookmarkLatest("important detail")
+	if !sh.entries[1].Bookmarked || sh.entries[1].BookmarkNote != "important detail" {
+		t.Fatalf("bookmark note not saved: %+v", sh.entries[1])
+	}
+	sh.toggleBookmarkLatest()
+	if sh.entries[1].Bookmarked || sh.entries[1].BookmarkNote != "" {
+		t.Fatalf("bookmark note not cleared: %+v", sh.entries[1])
+	}
+}

@@ -39,18 +39,19 @@ type ToolState struct {
 // Entry is one transcript row. Assistant/reasoning text is mutated as stream
 // deltas arrive and rebuilt with VirtualList.Refresh.
 type Entry struct {
-	ID          string
-	Kind        EntryKind
-	Text        string
-	Tool        ToolState
-	Agent       AgentState
-	Expanded    bool
-	Done        bool
-	Queued      bool
-	Cancelled   bool
-	Highlighted bool
-	Bookmarked  bool
-	Image       ImageRef
+	ID           string
+	Kind         EntryKind
+	Text         string
+	Tool         ToolState
+	Agent        AgentState
+	Expanded     bool
+	Done         bool
+	Queued       bool
+	Cancelled    bool
+	Highlighted  bool
+	Bookmarked   bool
+	BookmarkNote string
+	Image        ImageRef
 }
 
 const maxToolText = 4000

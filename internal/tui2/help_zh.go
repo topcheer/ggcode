@@ -28,6 +28,7 @@ const helpTextZH = `# 键盘快捷键
 - **/history** — 回忆之前的提示
 - **/toasts** — 最近的通知消息
 - **/bookmark** — 收藏最新的助手回复
+- **/note <text>** — 收藏并添加备注
 - **/bookmarks** — 跳转到收藏的回复
 - **/themes** — 预览并应用 TUI 主题
 - **/sessions** — 浏览并切换会话

@@ -26,6 +26,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/history", "Recall an earlier prompt"},
 	{"/toasts", "Show recent toast notifications"},
 	{"/bookmark", "Bookmark the latest assistant response"},
+	{"/note", "Bookmark the latest response with a note"},
 	{"/bookmarks", "Jump to a bookmarked response"},
 	{"/themes", "Preview and apply a TUI theme"},
 	{"/sessions", "Browse and switch sessions"},

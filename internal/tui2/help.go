@@ -36,6 +36,7 @@ const helpText = `# Keyboard shortcuts
 - **/history** — recall an earlier prompt
 - **/toasts** — recent toast notifications
 - **/bookmark** — bookmark the latest assistant response
+- **/note <text>** — bookmark with a short note
 - **/bookmarks** — jump to a bookmarked response
 - **/themes** — preview and apply a TUI theme
 - **/sessions** — browse and switch sessions

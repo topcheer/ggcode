@@ -10,12 +10,29 @@ import (
 // toggleBookmarkLatest bookmarks or unbookmarks the newest assistant response.
 // It is the keyboard/slash entry point for the bookmark list.
 func (s *Shell) toggleBookmarkLatest() {
+	s.bookmarkLatest("")
+}
+
+// bookmarkLatest bookmarks the newest assistant response. A non-empty note is
+// saved as a user annotation and forces the bookmark on.
+func (s *Shell) bookmarkLatest(note string) {
+	note = strings.TrimSpace(note)
 	for i := len(s.entries) - 1; i >= 0; i-- {
 		e := s.entries[i]
 		if e.Kind != EntryAssistant || strings.TrimSpace(e.Text) == "" {
 			continue
 		}
+		if note != "" {
+			e.Bookmarked = true
+			e.BookmarkNote = note
+			s.list.Refresh(i)
+			s.toast(s.trUI("Bookmarked response"), s.theme.Accent)
+			return
+		}
 		e.Bookmarked = !e.Bookmarked
+		if !e.Bookmarked {
+			e.BookmarkNote = ""
+		}
 		s.list.Refresh(i)
 		if e.Bookmarked {
 			s.toast(s.trUI("Bookmarked response"), s.theme.Accent)
@@ -81,7 +98,10 @@ func (s *Shell) OpenBookmarks() {
 		Items: func(query string) []widgets.SelectItem {
 			items := make([]widgets.SelectItem, 0, len(bookmarks))
 			for _, b := range visible(query) {
-				label := strings.ReplaceAll(strings.TrimSpace(b.entry.Text), "\n", " ")
+				label := strings.TrimSpace(b.entry.BookmarkNote)
+				if label == "" {
+					label = strings.ReplaceAll(strings.TrimSpace(b.entry.Text), "\n", " ")
+				}
 				if label == "" {
 					label = "Assistant response"
 				}
@@ -98,6 +118,9 @@ func (s *Shell) OpenBookmarks() {
 			recs := visible(p.filter.Value())
 			if index < 0 || index >= len(recs) {
 				return ""
+			}
+			if note := strings.TrimSpace(recs[index].entry.BookmarkNote); note != "" {
+				return "Note: " + note + "\n\n" + recs[index].entry.Text
 			}
 			return recs[index].entry.Text
 		},
