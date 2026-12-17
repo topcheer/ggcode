@@ -12,9 +12,9 @@ baseline and the prioritized backlog for making it a complete daily driver.
 | Tool approvals | Preview + `y`/`a`/`n`/`Esc` | No "always allow this project" distinction beyond tool name |
 | Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete, sidebar filter (`Alt+F`), recency groups (Pinned/Today/This week/Earlier) | No project-based grouping; sidebar footer only shows workspace/branch |
 | Images | Auto-detect, thumbnails, fullscreen preview, native Kitty/iTerm2/Sixel, half-block fallback | Preview navigation added in this slice; no zoom/rotate |
-| Customization | `/model`, `/mode`, `/theme`, `/lang`, `/config`, `/onboard` | Panel strings remain mostly English; full i18n parity is open |
-| Recovery | Retry, compact, checkpoints, `/debug`, error rows | No guided recovery for provider auth/quota errors |
-| Help | `/help`, Ctrl+P palette, inline slash suggestions | Help is a static document; no search/filter |
+| Customization | `/model`, `/mode`, `/theme`, `/lang`, `/config`, `/onboard`; zh chrome, help and session info translated | Remaining panel body/detail prose is still English |
+| Recovery | Retry, compact, checkpoints, `/debug`, error rows with 401/403/429 guidance | No guided recovery beyond provider auth/quota errors |
+| Help | `/help` with filtering, Ctrl+P palette with shortcut hints and recents, inline slash suggestions | Help content is static per language (no embedded search across commands) |
 
 ## What is strong
 
