@@ -344,16 +344,17 @@ func (s *Shell) filterPalette(query string) {
 		return
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
+	filtered := q != ""
 	items := make([]widgets.SelectItem, 0, len(s.paletteCmds))
-	for _, c := range s.paletteCmds {
-		hay := strings.ToLower(c.title + " " + c.desc)
-		if q != "" && !strings.Contains(hay, q) {
+	for _, c := range s.orderedPaletteCommands(q) {
+		hay := strings.ToLower(c.title + " " + c.desc + " " + paletteShortcutHints[c.id])
+		if filtered && !strings.Contains(hay, q) {
 			continue
 		}
 		items = append(items, widgets.SelectItem{
 			ID:          c.id,
 			Label:       c.title,
-			Description: c.desc,
+			Description: s.paletteDescription(c, filtered),
 		})
 	}
 	s.paletteSel.SetItems(items)
@@ -384,6 +385,7 @@ func (s *Shell) runPalette(id string) {
 	}
 	s.paletteDLG.Close()
 	if chosen != nil && chosen.run != nil {
+		s.recordPaletteRecent(chosen.id)
 		chosen.run()
 	}
 }

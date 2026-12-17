@@ -50,6 +50,11 @@ baseline and the prioritized backlog for making it a complete daily driver.
   no-match row, Enter-to-open when one match remains, and Esc to clear/refocus
   the composer. Tests: `TestSidebarFilterNarrowsSessionsAndClears`,
   `TestSidebarFilterEnterSelectsOnlyMatch`, `TestSessionMatchesFilterTokens`.
+- Command palette descriptions now show the direct keyboard or slash shortcut
+  (`[ctrl+n]`, `[/help]`, ...) and recently used commands float to the top on
+  an empty query, capped at five entries. Tests:
+  `TestPaletteShowsShortcutHints`, `TestPaletteRecentActionsFloatToTop`,
+  `TestPaletteRunRecordsRecent`, `TestPaletteRecentListIsBoundedAndDeduplicated`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -65,7 +70,6 @@ the full help document are still English; that is tracked under P1 below.
 - Translate remaining panel body/detail prose and the full help document.
 - Group sidebar sessions by project/recency (the filter itself is now implemented).
 - Toast history / notification inbox for missed events while scrolled up.
-- Command palette recent actions and keyboard hints for each entry.
 - Accessibility audit: focus order, contrast, screen-reader labels for
   decorative glyphs, and a documented `--plain` fallback.
 

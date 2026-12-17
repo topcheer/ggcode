@@ -305,11 +305,12 @@ type Shell struct {
 	pluginsPanel     *listPanelState
 	hooksPanel       *listPanelState
 
-	paletteOpen bool
-	paletteDLG  *widgets.Dialog
-	paletteIn   *widgets.Input
-	paletteSel  *widgets.Select
-	paletteCmds []paletteCommand
+	paletteOpen   bool
+	paletteDLG    *widgets.Dialog
+	paletteIn     *widgets.Input
+	paletteSel    *widgets.Select
+	paletteCmds   []paletteCommand
+	paletteRecent []string
 
 	approvalSeq int
 	approvalID  atomic.Int64
