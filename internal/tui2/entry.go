@@ -239,7 +239,7 @@ func (s *Shell) entryHeader(e *Entry) string {
 		}
 		return fmt.Sprintf("SAME IMAGE \u00b7 %s \u00b7 identical to %s \u00b7 click to jump", label, anchor)
 	case EntryShell:
-		head := "$ " + e.ShellCommand
+		head := e.ShellCommand
 		if status := strings.TrimSpace(e.ShellStatus); status != "" && status != "running" {
 			head += " \u00b7 " + status
 		}

@@ -25,6 +25,12 @@ func (s *Shell) submitShellCommand(command string) {
 		return
 	}
 	command = strings.TrimSpace(command)
+	if strings.HasPrefix(command, "$ ") || strings.HasPrefix(command, "!\t") {
+		command = strings.TrimSpace(command[2:])
+	}
+	if strings.HasPrefix(command, "! ") {
+		command = strings.TrimSpace(command[2:])
+	}
 	if command == "" {
 		return
 	}
