@@ -10,7 +10,7 @@ baseline and the prioritized backlog for making it a complete daily driver.
 | First run | 3-step onboarding (model, mode, theme) when `OnboardingRequired`; `/onboard` reopens it | No API-key validation feedback inside the picker; no "skip and explore" affordance |
 | Daily chat | Composer, queueing, Ctrl+C cancel/quit state machine, history, find, per-session draft persistence | Busy placeholder is text-only |
 | Tool approvals | Preview + `y`/`a`/`n`/`Esc` | No "always allow this project" distinction beyond tool name |
-| Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete | No grouping/filter by project or age; sidebar footer only shows workspace/branch |
+| Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete, sidebar filter (`Alt+F`) | No grouping by project or age; sidebar footer only shows workspace/branch |
 | Images | Auto-detect, thumbnails, fullscreen preview, native Kitty/iTerm2/Sixel, half-block fallback | Preview navigation added in this slice; no zoom/rotate |
 | Customization | `/model`, `/mode`, `/theme`, `/lang`, `/config`, `/onboard` | Panel strings remain mostly English; full i18n parity is open |
 | Recovery | Retry, compact, checkpoints, `/debug`, error rows | No guided recovery for provider auth/quota errors |
@@ -45,6 +45,11 @@ baseline and the prioritized backlog for making it a complete daily driver.
   `TestDraftPersistenceRestoresOnStartup`, `TestDraftPersistencePerSessionSwitch`,
   `TestDraftPersistenceClearedOnSubmit`, `TestDraftPersistenceOnTypedInput`,
   `TestDraftPersistenceSurvivesCompactingSubmit`.
+- Sidebar has an always-visible session filter (`Alt+F`, click to focus) with
+  multi-token case-insensitive matching across title/preview/detail/tags, a
+  no-match row, Enter-to-open when one match remains, and Esc to clear/refocus
+  the composer. Tests: `TestSidebarFilterNarrowsSessionsAndClears`,
+  `TestSidebarFilterEnterSelectsOnlyMatch`, `TestSessionMatchesFilterTokens`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -58,7 +63,7 @@ the full help document are still English; that is tracked under P1 below.
 ### P1 — polish
 
 - Translate remaining panel body/detail prose and the full help document.
-- Group sidebar sessions by project/recency and add a filter.
+- Group sidebar sessions by project/recency (the filter itself is now implemented).
 - Toast history / notification inbox for missed events while scrolled up.
 - Command palette recent actions and keyboard hints for each entry.
 - Accessibility audit: focus order, contrast, screen-reader labels for

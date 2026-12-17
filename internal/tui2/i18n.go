@@ -17,6 +17,8 @@ var zhUIStrings = map[string]string{
 	"Filter models, vendors or endpoints…": "过滤模型、服务商或端点…",
 	"Switch session":                       "切换会话",
 	"Filter sessions by title, preview, model or id…": "按标题、预览、模型或 ID 过滤会话…",
+	"Filter sessions…":      "过滤会话…",
+	"No matching sessions":  "没有匹配的会话",
 	"Edit settings":         "编辑设置",
 	"Welcome to ggcode":     "欢迎使用 ggcode",
 	"Setup":                 "初始设置",

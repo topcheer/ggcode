@@ -623,7 +623,7 @@ func TestShellPaletteSessionsSidebarAndResize(t *testing.T) {
 	waitText(t, app, sim, "SESSIONS")
 
 	// Mouse click the second sidebar session row.
-	clickCell(t, sim, 5, 6)
+	clickText(t, sim, app, "other")
 	select {
 	case got := <-selected:
 		if got != "sess-2" {

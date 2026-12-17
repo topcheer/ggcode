@@ -168,6 +168,10 @@ type Shell struct {
 	sidebarWrap          *core.Node
 	sidebarNew           *core.Node
 	sidebarList          *widgets.VirtualList
+	sidebarFilter        *widgets.Input
+	sidebarEmpty         *widgets.Text
+	sidebarSessions      []SessionSummary
+	sidebarFilterText    string
 	workspaceText        *widgets.Text
 	branchText           *widgets.Text
 	sidebarHint          *widgets.Text
@@ -610,6 +614,31 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	sideTitle.Node.Style.Margin = core.Insets{Bottom: 1}
 	s.sidebarWrap.AddChild(sideTitle.Node)
 
+	s.sidebarFilter = widgets.NewInput("tui2.sidebar.filter", widgets.InputOptions{
+		Style:       core.Style{Bg: th.Panel, Fg: th.Muted},
+		FocusStyle:  core.Style{Bg: th.Bg, Fg: th.Text},
+		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
+		Placeholder: s.trUI("Filter sessions\u2026"),
+		OnChange:    s.filterSidebarSessions,
+		OnSubmit:    func(string) { s.selectFilteredSession() },
+		OnCancel:    func() { s.clearSidebarFilter(true) },
+	})
+	s.sidebarFilter.Node.Style.Height = core.Px(1)
+	s.sidebarFilter.Node.Style.FlexShrink = 0
+	s.sidebarFilter.Node.Style.Margin = core.Insets{Bottom: 1}
+	s.sidebarWrap.AddChild(s.sidebarFilter.Node)
+
+	s.sidebarEmpty = widgets.NewText("tui2.sidebar.empty", widgets.TextOptions{
+		Text:     s.trUI("No matching sessions"),
+		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.sidebarEmpty.Node.Style.Height = core.Px(1)
+	s.sidebarEmpty.Node.Style.FlexShrink = 0
+	s.sidebarEmpty.Node.Visible = false
+	s.sidebarWrap.AddChild(s.sidebarEmpty.Node)
+
 	s.sidebarNew = core.NewNode("tui2.sidebar.new")
 	s.sidebarNew.Style.Height = core.Px(1)
 	s.sidebarNew.Style.FlexShrink = 0
@@ -656,7 +685,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarWrap.AddChild(s.sidebarList.Node)
 
 	s.sidebarHint = widgets.NewText("tui2.sidebar.hint", widgets.TextOptions{
-		Text:     "ctrl+n new \u00b7 ctrl+b",
+		Text:     "alt+f filter \u00b7 ctrl+n",
 		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
 		Wrap:     textutil.NoWrap,
 		Truncate: true,
@@ -857,6 +886,8 @@ func (s *Shell) bindKeys() {
 	km.On("palette.open", s.OpenPalette)
 	km.Bind("ctrl+b", "sidebar.toggle")
 	km.On("sidebar.toggle", s.ToggleSidebar)
+	km.Bind("alt+f", "sidebar.filter")
+	km.On("sidebar.filter", s.FocusSidebarFilter)
 	km.Bind("ctrl+n", "session.new")
 	km.On("session.new", s.NewSession)
 	km.Bind("ctrl+l", "chat.clear")
@@ -1517,6 +1548,7 @@ func (s *Shell) selectSession(id string, allowOverlay bool) bool {
 		s.SetStatus("Switched to " + picked.Title)
 	}
 	s.restoreDraftForSession(id)
+	s.clearSidebarFilter(false)
 	return true
 }
 
@@ -1537,6 +1569,7 @@ func (s *Shell) NewSession() {
 	if s.opts.OnNewSession != nil {
 		s.pendingImages = nil
 		s.composer.SetValue("")
+		s.clearSidebarFilter(false)
 		s.opts.OnNewSession()
 		return
 	}
@@ -1550,6 +1583,7 @@ func (s *Shell) NewSession() {
 	s.history = nil
 	s.composer.SetValue("")
 	s.scheduleDraftSave("")
+	s.clearSidebarFilter(false)
 	s.rebuildSidebar()
 	s.updateHeader()
 	s.SetStatus("Started " + title)
@@ -1576,11 +1610,11 @@ func (s *Shell) ClearTranscript() {
 }
 
 func (s *Shell) buildSidebarRow(index int) *core.Node {
-	if index < 0 || index >= len(s.sessions) {
+	if index < 0 || index >= len(s.sidebarSessions) {
 		return core.NewNode(fmt.Sprintf("tui2.sidebar.item.%d", index))
 	}
 	th := s.theme
-	sess := s.sessions[index]
+	sess := s.sidebarSessions[index]
 	active := sess.ID == s.activeSess
 	row := core.NewNode("tui2.sidebar.item." + sess.ID)
 	row.Style.Height = core.Px(2)
@@ -1644,9 +1678,19 @@ func (s *Shell) rebuildSidebar() {
 	if s.sidebarList == nil {
 		return
 	}
-	s.sidebarList.Reload(len(s.sessions))
+	s.sidebarSessions = s.filteredSessions()
+	s.sidebarList.Reload(len(s.sidebarSessions))
+	if s.sidebarEmpty != nil {
+		empty := s.sidebarFilterText != "" && len(s.sidebarSessions) == 0
+		s.sidebarEmpty.Node.Visible = empty
+		s.sidebarEmpty.Node.MarkDirty()
+	}
+	if s.sidebarFilterText != "" {
+		s.sidebarList.ScrollToIndex(0)
+		return
+	}
 	activeIdx := -1
-	for i, sess := range s.sessions {
+	for i, sess := range s.sidebarSessions {
 		if sess.ID == s.activeSess {
 			activeIdx = i
 			break
@@ -2228,7 +2272,7 @@ func (s *Shell) SetLanguage(lang string) {
 			s.welcome.SetText("# ggcode\n\n输入问题或描述任务。\n\n- **Ctrl+P** 命令面板 · **Ctrl+B** 侧栏\n- **Enter** 发送 · **Ctrl+J** 换行 · **PgUp/PgDn** 滚动\n- **Shift+Tab** 权限模式 · **Ctrl+C** 取消\n- **Ctrl+F** 查找 · **Ctrl+R** 历史提示\n- 拖动选择文本 · **Ctrl+Shift+C** 复制")
 		}
 		if s.sidebarHint != nil {
-			s.sidebarHint.SetText("ctrl+n 新建 · ctrl+b 侧栏")
+			s.sidebarHint.SetText("alt+f 过滤 · ctrl+n")
 		}
 	} else {
 		s.composer.Placeholder = composerIdlePlaceholder
@@ -2236,7 +2280,7 @@ func (s *Shell) SetLanguage(lang string) {
 			s.welcome.SetText(welcomeText)
 		}
 		if s.sidebarHint != nil {
-			s.sidebarHint.SetText("ctrl+n new · ctrl+b")
+			s.sidebarHint.SetText("alt+f filter · ctrl+n")
 		}
 	}
 	s.refreshComposerPlaceholder()
