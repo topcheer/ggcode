@@ -71,6 +71,10 @@ baseline and the prioritized backlog for making it a complete daily driver.
   covered by existing dialog tests. `--plain` remains the line-oriented,
   no-color fallback for dumb terminals and screen readers. Test:
   `TestThemeContrastMeetsAccessibilityFloors`.
+- Transcript bookmarks: `Alt+B` or `/bookmark` toggles a bookmark on the
+  latest assistant response; the entry header shows `★ bookmarked`, and
+  `/bookmarks` opens a searchable panel that jumps back to the saved response.
+  Tests: `TestBookmarkToggleAndHeader`, `TestBookmarkSlashAndPanelJump`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -88,10 +92,10 @@ still English; that is tracked under P1 below.
 
 ### P2 — power-user depth
 
-- Multiple workspaces/profiles with a fast switcher.
 - Custom keybindings persisted in config.
 - Theme editor with live preview.
-- Transcript annotations/bookmarks and jump-back navigation.
+- Multiple workspaces/profiles with a fast switcher.
+- Transcript annotations (bookmarks are implemented).
 
 ## Verification baseline
 

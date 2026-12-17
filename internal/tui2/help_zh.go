@@ -5,7 +5,7 @@ package tui2
 const helpTextZH = `# 键盘快捷键
 
 - **Ctrl+P** 命令面板 · **Ctrl+B** 侧栏 · **Alt+F** 过滤侧栏
-- **Alt+T** 通知历史 · **Alt+I** 最新图片
+- **Alt+T** 通知历史 · **Alt+B** 书签 · **Alt+I** 最新图片
 - **Enter** 发送 · **Ctrl+J** 换行 · **Esc** 取消运行
 - **Ctrl+R** 提示历史 · **Ctrl+F** 在对话中查找
 - **PgUp/PgDn** 滚动对话 · **Alt+Home/End** 跳到顶部/底部
@@ -27,6 +27,8 @@ const helpTextZH = `# 键盘快捷键
 - **/find** — 在当前对话中查找
 - **/history** — 回忆之前的提示
 - **/toasts** — 最近的通知消息
+- **/bookmark** — 收藏最新的助手回复
+- **/bookmarks** — 跳转到收藏的回复
 - **/sessions** — 浏览并切换会话
 - **/search <query>** — 跨所有会话搜索消息文本
 - **/mcp** — MCP 服务器面板（重连/刷新/启用/禁用）

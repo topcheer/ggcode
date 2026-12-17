@@ -13,7 +13,7 @@ import (
 const helpText = `# Keyboard shortcuts
 
 - **Ctrl+P** command palette · **Ctrl+B** sidebar · **Alt+F** filter sidebar
-- **Alt+T** notification history · **Alt+I** latest image
+- **Alt+T** notification history · **Alt+B** bookmark · **Alt+I** latest image
 - **Enter** send · **Ctrl+J** newline · **Esc** cancel run
 - **Ctrl+R** prompt history · **Ctrl+F** find in transcript
 - **PgUp/PgDn** scroll transcript · **Alt+Home/End** jump to top/bottom
@@ -35,6 +35,8 @@ const helpText = `# Keyboard shortcuts
 - **/find** — search the transcript
 - **/history** — recall an earlier prompt
 - **/toasts** — recent toast notifications
+- **/bookmark** — bookmark the latest assistant response
+- **/bookmarks** — jump to a bookmarked response
 - **/sessions** — browse and switch sessions
 - **/search <query>** — search message text across all sessions
 - **/mcp** — MCP servers panel (reconnect / refresh / enable / disable)

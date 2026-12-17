@@ -49,6 +49,7 @@ type Entry struct {
 	Queued      bool
 	Cancelled   bool
 	Highlighted bool
+	Bookmarked  bool
 	Image       ImageRef
 }
 
@@ -145,6 +146,9 @@ func (s *Shell) entryHeader(e *Entry) string {
 		return "YOU"
 	case EntryAssistant:
 		if e.Done {
+			if e.Bookmarked {
+				return "ASSISTANT \u00b7 \u2605 bookmarked"
+			}
 			return "ASSISTANT"
 		}
 		return "ASSISTANT \u00b7 streaming"

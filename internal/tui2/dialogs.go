@@ -128,6 +128,14 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenToastHistory,
 		},
 		{
+			id: "bookmarks.open", title: "Bookmarks", desc: "Jump to a bookmarked assistant response (/bookmarks)",
+			run: s.OpenBookmarks,
+		},
+		{
+			id: "bookmark.toggle", title: "Bookmark latest response", desc: "Bookmark or unbookmark the newest assistant reply (Alt+B)",
+			run: s.toggleBookmarkLatest,
+		},
+		{
 			id: "branches.open", title: "Branches", desc: "Browse parent, sibling and child branches (/branches)",
 			run: s.OpenBranches,
 		},
