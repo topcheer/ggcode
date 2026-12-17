@@ -110,6 +110,7 @@ func (s *Shell) onComposerChange(text string) {
 	if s.slashBar == nil {
 		return
 	}
+	s.scheduleDraftSave(text)
 	if !s.historyLoading {
 		s.historyNav = -1
 	}

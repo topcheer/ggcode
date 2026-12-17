@@ -8,7 +8,7 @@ baseline and the prioritized backlog for making it a complete daily driver.
 | Journey | Current state | Gaps |
 |---|---|---|
 | First run | 3-step onboarding (model, mode, theme) when `OnboardingRequired`; `/onboard` reopens it | No API-key validation feedback inside the picker; no "skip and explore" affordance |
-| Daily chat | Composer, queueing, Ctrl+C cancel/quit state machine, history, find | No draft persistence; busy placeholder is text-only |
+| Daily chat | Composer, queueing, Ctrl+C cancel/quit state machine, history, find, per-session draft persistence | Busy placeholder is text-only |
 | Tool approvals | Preview + `y`/`a`/`n`/`Esc` | No "always allow this project" distinction beyond tool name |
 | Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete | No grouping/filter by project or age; sidebar footer only shows workspace/branch |
 | Images | Auto-detect, thumbnails, fullscreen preview, native Kitty/iTerm2/Sixel, half-block fallback | Preview navigation added in this slice; no zoom/rotate |
@@ -39,6 +39,12 @@ baseline and the prioritized backlog for making it a complete daily driver.
 - Common panel titles, filters, action labels, status labels and error
   guidance now follow `/lang`; Chinese and English both have coverage tests.
 - Help/welcome text updated; tests cover all four additions.
+- Unsent composer drafts persist per session under `~/.ggcode/drafts`
+  (debounced 300ms, 0600 files) and are restored after restart or session
+  switch; submitting clears the draft. Tests: `TestDraftPersistenceSavesAndClears`,
+  `TestDraftPersistenceRestoresOnStartup`, `TestDraftPersistencePerSessionSwitch`,
+  `TestDraftPersistenceClearedOnSubmit`, `TestDraftPersistenceOnTypedInput`,
+  `TestDraftPersistenceSurvivesCompactingSubmit`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -53,7 +59,6 @@ the full help document are still English; that is tracked under P1 below.
 
 - Translate remaining panel body/detail prose and the full help document.
 - Group sidebar sessions by project/recency and add a filter.
-- Draft persistence per session (restore an unsent composer draft after restart).
 - Toast history / notification inbox for missed events while scrolled up.
 - Command palette recent actions and keyboard hints for each entry.
 - Accessibility audit: focus order, contrast, screen-reader labels for

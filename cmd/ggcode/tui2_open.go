@@ -156,6 +156,7 @@ func runOpenTUI(
 		Language:             cfg.Language,
 		ImageProtocol:        imagePlan.Protocol,
 		ImageTmuxPassthrough: imagePlan.TmuxPassthrough,
+		DraftsDir:            tui2.DefaultDraftsDir(),
 		OnboardingRequired:   strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
 		Title:                "ggcode \u00b7 opentui",
 		SessionName:          ses.Title,

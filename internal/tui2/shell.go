@@ -102,45 +102,48 @@ type Options struct {
 	Language             string
 	ImageProtocol        imageproto.Protocol
 	ImageTmuxPassthrough bool
-	OnThemeSelect        func(name string) error
-	ThemeName            string
-	OnModelSwitch        func(vendor, endpoint, model string) error
-	ModelOptions         []ModelOption
-	OnTurnComplete       func()
-	MCPProvider          func() []MCPInfo
-	OnMCPAction          func(action, name string) error
-	IMProvider           func() []IMAdapterInfo
-	OnIMAction           func(action, name string) error
-	TaskProvider         func() []TaskInfo
-	OnTaskStatus         func(id, status string) error
-	CronProvider         func() []CronInfo
-	OnCronAction         func(action, id string) error
-	OnCronCreate         func(schedule, prompt string, recurring, queueIfBusy bool) error
-	OnCronUpdate         func(id, schedule, prompt string, queueIfBusy bool) error
-	OnCronValidate       func(schedule string) (string, error)
-	OnWebUIURL           func() string
-	OnShareStart         func() (ShareInvite, error)
-	OnShareStop          func() error
-	OnShareStatus        func() string
-	OnStreamEvent        func(provider.StreamEvent)
-	OnUserPrompt         func(string)
-	OnRestart            func(debug bool)
-	OnUpdateCheck        func() (string, error)
-	OnUpdateApply        func() (string, error)
-	OnUpdateReview       func() (UpdateReview, error)
-	MCPConfigProvider    func() []MCPServerConfigInfo
-	OnMCPSave            func(MCPServerConfigInfo) error
-	IMConfigProvider     func() []IMAdapterConfigInfo
-	OnIMSave             func(original string, in IMAdapterConfigInfo) error
-	OnIMDelete           func(name string) error
-	OnIMBind             func(name string) error
-	OnIMUnbind           func(name string) error
-	OnIMClearChannel     func(name string) error
-	OnIMQR               func(name string) (qr, uri string, err error)
-	SettingsProvider     func() SettingsInput
-	OnSettingsSave       func(SettingsInput) error
-	PluginProvider       func() []PluginInfo
-	Theme                *Theme
+	// DraftsDir enables per-session unsent composer drafts. Empty disables
+	// persistence; production passes DefaultDraftsDir().
+	DraftsDir         string
+	OnThemeSelect     func(name string) error
+	ThemeName         string
+	OnModelSwitch     func(vendor, endpoint, model string) error
+	ModelOptions      []ModelOption
+	OnTurnComplete    func()
+	MCPProvider       func() []MCPInfo
+	OnMCPAction       func(action, name string) error
+	IMProvider        func() []IMAdapterInfo
+	OnIMAction        func(action, name string) error
+	TaskProvider      func() []TaskInfo
+	OnTaskStatus      func(id, status string) error
+	CronProvider      func() []CronInfo
+	OnCronAction      func(action, id string) error
+	OnCronCreate      func(schedule, prompt string, recurring, queueIfBusy bool) error
+	OnCronUpdate      func(id, schedule, prompt string, queueIfBusy bool) error
+	OnCronValidate    func(schedule string) (string, error)
+	OnWebUIURL        func() string
+	OnShareStart      func() (ShareInvite, error)
+	OnShareStop       func() error
+	OnShareStatus     func() string
+	OnStreamEvent     func(provider.StreamEvent)
+	OnUserPrompt      func(string)
+	OnRestart         func(debug bool)
+	OnUpdateCheck     func() (string, error)
+	OnUpdateApply     func() (string, error)
+	OnUpdateReview    func() (UpdateReview, error)
+	MCPConfigProvider func() []MCPServerConfigInfo
+	OnMCPSave         func(MCPServerConfigInfo) error
+	IMConfigProvider  func() []IMAdapterConfigInfo
+	OnIMSave          func(original string, in IMAdapterConfigInfo) error
+	OnIMDelete        func(name string) error
+	OnIMBind          func(name string) error
+	OnIMUnbind        func(name string) error
+	OnIMClearChannel  func(name string) error
+	OnIMQR            func(name string) (qr, uri string, err error)
+	SettingsProvider  func() SettingsInput
+	OnSettingsSave    func(SettingsInput) error
+	PluginProvider    func() []PluginInfo
+	Theme             *Theme
 }
 
 type queuedPrompt struct {
@@ -190,6 +193,12 @@ type Shell struct {
 	sessions          []SessionSummary
 	activeSess        string
 	newSessSeq        int
+	draftMu           sync.Mutex
+	draftTimer        *time.Timer
+	draftText         string
+	draftSession      string
+	draftPending      bool
+	draftsDir         string
 	sidebarShown      bool
 	autoSidebarHidden bool
 	wasNarrow         bool
@@ -372,6 +381,7 @@ func New(opts Options) *Shell {
 		backend:       opts.Backend,
 		nav:           opentui.NewNavigator(opts.App),
 		imageProtocol: opts.ImageProtocol,
+		draftsDir:     strings.TrimSpace(opts.DraftsDir),
 		sidebarShown:  true,
 		modelOptions:  append([]ModelOption(nil), opts.ModelOptions...),
 	}
@@ -413,6 +423,10 @@ func New(opts Options) *Shell {
 		s.list.ScrollToBottom()
 	}
 	s.updateInfo()
+	if draft := s.loadSessionDraft(s.activeSess); draft != "" {
+		s.composer.SetValue(draft)
+		s.scheduleDraftSave(draft)
+	}
 	s.app.Focus(s.composer.Node)
 	s.app.OnResize(s.handleResize)
 	if w, _ := s.app.Size(); w > 0 {
@@ -932,7 +946,10 @@ func (s *Shell) liveTopLayer() *opentui.Layer {
 func (s *Shell) App() *opentui.App { return s.app }
 
 // Run starts the opentui event loop.
-func (s *Shell) Run() error { return s.app.Run() }
+func (s *Shell) Run() error {
+	defer s.flushPendingDraft()
+	return s.app.Run()
+}
 
 func (s *Shell) markdownOpts(text string) widgets.MarkdownOptions {
 	th := s.theme
@@ -1082,12 +1099,14 @@ func (s *Shell) Submit(text string) {
 		s.opts.OnUserPrompt(text)
 	}
 	if text == "" {
+		s.clearDraftForSession(s.activeSess)
 		return
 	}
 	if s.compacting {
 		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
 		return
 	}
+	s.clearDraftForSession(s.activeSess)
 	s.hideSlashSuggestions()
 	if strings.HasPrefix(text, "/") {
 		// Clear before dispatch so commands like /edit or /history can put
@@ -1488,6 +1507,7 @@ func (s *Shell) selectSession(id string, allowOverlay bool) bool {
 	if idx < 0 {
 		return false
 	}
+	s.flushPendingDraft()
 	s.activeSess = id
 	s.rebuildSidebar()
 	s.updateHeader()
@@ -1496,6 +1516,7 @@ func (s *Shell) selectSession(id string, allowOverlay bool) bool {
 	} else {
 		s.SetStatus("Switched to " + picked.Title)
 	}
+	s.restoreDraftForSession(id)
 	return true
 }
 
@@ -1504,6 +1525,7 @@ func (s *Shell) NewSession() {
 	if s.liveTopLayer() != nil {
 		return
 	}
+	s.flushPendingDraft()
 	if s.compacting {
 		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
 		return
@@ -1514,6 +1536,7 @@ func (s *Shell) NewSession() {
 	}
 	if s.opts.OnNewSession != nil {
 		s.pendingImages = nil
+		s.composer.SetValue("")
 		s.opts.OnNewSession()
 		return
 	}
@@ -1525,6 +1548,8 @@ func (s *Shell) NewSession() {
 	s.ClearTranscript()
 	s.lastPrompt = ""
 	s.history = nil
+	s.composer.SetValue("")
+	s.scheduleDraftSave("")
 	s.rebuildSidebar()
 	s.updateHeader()
 	s.SetStatus("Started " + title)
