@@ -18,69 +18,77 @@ func mdCodeBlock(text string) string {
 	return "```\n" + text + "\n```\n\n"
 }
 
-func mcpDetailMarkdown(info MCPInfo) string {
+func (s *Shell) mcpDetailMarkdown(info MCPInfo) string {
 	var b strings.Builder
 	b.WriteString("## " + info.Name + "\n\n")
-	b.WriteString(mdField("status", mcpStatusSummary(info)))
-	b.WriteString(mdField("transport", info.Transport))
+	b.WriteString(mdField(s.trUI("status"), s.mcpStatusSummary(info)))
+	b.WriteString(mdField(s.trUI("transport"), info.Transport))
 	if info.OAuthRequired {
-		b.WriteString(mdField("auth", "OAuth required"))
+		b.WriteString(mdField(s.trUI("auth"), s.trUI("OAuth required")))
 	}
 	if info.Pending {
-		b.WriteString(mdField("auth", "pending authentication"))
+		b.WriteString(mdField(s.trUI("auth"), s.trUI("pending authentication")))
 	}
 	if info.Migrated {
-		b.WriteString(mdField("source", "migrated"))
+		b.WriteString(mdField(s.trUI("source"), s.trUI("migrated")))
 	}
 	if len(info.ToolNames) > 0 {
-		fmt.Fprintf(&b, "### Tools (%d)\n\n", len(info.ToolNames))
+		fmt.Fprintf(&b, "### %s (%d)\n\n", s.trUI("Tools"), len(info.ToolNames))
 		for _, name := range info.ToolNames {
 			fmt.Fprintf(&b, "- `%s`\n", name)
 		}
 		b.WriteString("\n")
 	}
 	if len(info.PromptNames) > 0 {
-		fmt.Fprintf(&b, "### Prompts (%d)\n\n", len(info.PromptNames))
+		fmt.Fprintf(&b, "### %s (%d)\n\n", s.trUI("Prompts"), len(info.PromptNames))
 		for _, name := range info.PromptNames {
 			fmt.Fprintf(&b, "- `%s`\n", name)
 		}
 		b.WriteString("\n")
 	}
 	if len(info.ResourceNames) > 0 {
-		fmt.Fprintf(&b, "### Resources (%d)\n\n", len(info.ResourceNames))
+		fmt.Fprintf(&b, "### %s (%d)\n\n", s.trUI("Resources"), len(info.ResourceNames))
 		for _, name := range info.ResourceNames {
 			fmt.Fprintf(&b, "- `%s`\n", name)
 		}
 		b.WriteString("\n")
 	}
 	if strings.TrimSpace(info.Error) != "" {
-		b.WriteString("### Error\n\n")
+		b.WriteString("### " + s.trUI("Error") + "\n\n")
 		b.WriteString(mdCodeBlock(info.Error))
 	}
 	return strings.TrimSpace(b.String())
 }
 
-func imDetailMarkdown(info IMAdapterInfo) string {
+func (s *Shell) imDetailMarkdown(info IMAdapterInfo) string {
 	var b strings.Builder
 	b.WriteString("## " + info.Name + "\n\n")
-	b.WriteString(mdField("state", imStatusSummary(info)))
-	b.WriteString(mdField("platform", info.Platform))
-	b.WriteString(mdField("enabled", fmt.Sprintf("%v", info.Enabled)))
-	b.WriteString(mdField("healthy", fmt.Sprintf("%v", info.Healthy)))
+	b.WriteString(mdField(s.trUI("state"), s.imStatusSummary(info)))
+	b.WriteString(mdField(s.trUI("platform"), info.Platform))
+	enabled := s.trUI("false")
+	if info.Enabled {
+		enabled = s.trUI("true")
+	}
+	healthy := s.trUI("false")
+	if info.Healthy {
+		healthy = s.trUI("true")
+	}
+	b.WriteString(mdField(s.trUI("enabled"), enabled))
+	b.WriteString(mdField(s.trUI("healthy"), healthy))
 	if info.Bound {
-		b.WriteString(mdField("bound", "yes"))
+		b.WriteString(mdField(s.trUI("bound"), s.trUI("yes")))
 	}
 	if info.ChannelID != "" {
-		b.WriteString(mdField("channel", "`"+info.ChannelID+"`"))
+		b.WriteString(mdField(s.trUI("channel"), "`"+info.ChannelID+"`"))
 	}
 	if info.Muted {
-		b.WriteString(mdField("muted", "yes"))
+		b.WriteString(mdField(s.trUI("muted"), s.trUI("yes")))
 	}
 	if info.Disabled {
-		b.WriteString(mdField("disabled", "yes"))
+		b.WriteString(mdField(s.trUI("disabled"), s.trUI("yes")))
 	}
 	if strings.TrimSpace(info.Error) != "" {
-		b.WriteString("### Last error\n\n")
+		b.WriteString("### " + s.trUI("Last error") + "\n\n")
 		b.WriteString(mdCodeBlock(info.Error))
 	}
 	return strings.TrimSpace(b.String())

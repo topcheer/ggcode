@@ -10,17 +10,17 @@ import (
 	"github.com/topcheer/go-opentui/widgets"
 )
 
-func mcpStatusSummary(info MCPInfo) string {
-	state := "disconnected"
+func (s *Shell) mcpStatusSummary(info MCPInfo) string {
+	state := s.trUI("disconnected")
 	switch {
 	case info.Disabled:
-		state = "disabled"
+		state = s.trUI("disabled")
 	case info.OAuthRequired || info.Pending:
-		state = "auth required"
+		state = s.trUI("auth required")
 	case info.Connected:
-		state = "connected"
+		state = s.trUI("connected")
 	case strings.TrimSpace(info.Error) != "":
-		state = "error"
+		state = s.trUI("error")
 	case strings.TrimSpace(info.Status) != "":
 		state = info.Status
 	}
@@ -29,18 +29,18 @@ func mcpStatusSummary(info MCPInfo) string {
 		parts = append(parts, info.Transport)
 	}
 	if n := len(info.ToolNames); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d tools", n))
+		parts = append(parts, fmt.Sprintf("%d %s", n, s.trUI("tools")))
 	}
 	if n := len(info.PromptNames); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d prompts", n))
+		parts = append(parts, fmt.Sprintf("%d %s", n, s.trUI("prompts")))
 	}
 	if n := len(info.ResourceNames); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d resources", n))
+		parts = append(parts, fmt.Sprintf("%d %s", n, s.trUI("resources")))
 	}
 	return strings.Join(parts, " \u00b7 ")
 }
 
-func mcpSelectItem(info MCPInfo) widgets.SelectItem {
+func (s *Shell) mcpSelectItem(info MCPInfo) widgets.SelectItem {
 	icon := "\u25cb"
 	if info.Connected && !info.Disabled {
 		icon = "\u25cf"
@@ -48,7 +48,7 @@ func mcpSelectItem(info MCPInfo) widgets.SelectItem {
 		icon = "\u2717"
 	}
 	label := icon + " " + info.Name
-	desc := mcpStatusSummary(info)
+	desc := s.mcpStatusSummary(info)
 	if info.Error != "" {
 		desc += " \u00b7 " + compactOneLine(info.Error, 60)
 	}
@@ -91,7 +91,7 @@ func (s *Shell) OpenMCP() {
 				if q != "" && !strings.Contains(hay, q) {
 					continue
 				}
-				items = append(items, mcpSelectItem(info))
+				items = append(items, s.mcpSelectItem(info))
 			}
 			return items
 		},
@@ -105,15 +105,15 @@ func (s *Shell) OpenMCP() {
 					continue
 				}
 				var parts []string
-				parts = append(parts, "server: "+info.Name+" \u00b7 "+mcpStatusSummary(info))
+				parts = append(parts, s.trUI("server")+": "+info.Name+" \u00b7 "+s.mcpStatusSummary(info))
 				if len(info.ToolNames) > 0 {
-					parts = append(parts, "tools: "+compactOneLine(strings.Join(info.ToolNames, ", "), 110))
+					parts = append(parts, s.trUI("tools")+": "+compactOneLine(strings.Join(info.ToolNames, ", "), 110))
 				}
 				if len(info.PromptNames) > 0 {
-					parts = append(parts, "prompts: "+compactOneLine(strings.Join(info.PromptNames, ", "), 110))
+					parts = append(parts, s.trUI("prompts")+": "+compactOneLine(strings.Join(info.PromptNames, ", "), 110))
 				}
 				if info.Error != "" {
-					parts = append(parts, "error: "+compactOneLine(info.Error, 140))
+					parts = append(parts, s.trUI("error")+": "+compactOneLine(info.Error, 140))
 				}
 				return strings.Join(parts, "\n")
 			}
@@ -125,15 +125,15 @@ func (s *Shell) OpenMCP() {
 				return ""
 			}
 			if info := s.mcpInfoByName(item.ID); info != nil {
-				return mcpDetailMarkdown(*info)
+				return s.mcpDetailMarkdown(*info)
 			}
 			return ""
 		},
 		Hint: func(n int) string {
 			if len(s.mcpInfos) == 0 {
-				return "no MCP servers configured \u00b7 add one with `ggcode mcp install` \u00b7 esc close"
+				return s.trUI("no MCP servers configured") + " \u00b7 " + s.trUI("add one with `ggcode mcp install`") + " \u00b7 " + s.trUI("esc close")
 			}
-			return fmt.Sprintf("%d/%d servers \u00b7 enter reconnect \u00b7 ctrl+d disable/enable \u00b7 ctrl+f refresh \u00b7 esc close", n, len(s.mcpInfos))
+			return fmt.Sprintf("%d/%d %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s", n, len(s.mcpInfos), s.trUI("servers"), s.trUI("enter reconnect"), s.trUI("ctrl+d disable/enable"), s.trUI("ctrl+f refresh"), s.trUI("esc close"))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.mcpPanelAction("reconnect", item.ID)

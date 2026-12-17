@@ -81,6 +81,9 @@ baseline and the prioritized backlog for making it a complete daily driver.
 - Theme picker: `/themes` opens a live-preview panel for dark/light/high-contrast;
   Enter applies and persists the selection immediately. Test:
   `TestThemePickerAppliesLive`.
+- MCP and IM panel details are translated for `/lang zh`, including status
+  summaries, counts, field labels, hints and action labels. Test:
+  `TestMCPAndIMDetailsChinese`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -93,7 +96,7 @@ still English; that is tracked under P1 below.
 
 ### P1 — polish
 
-- Translate remaining panel body/detail prose (session info and the full help document are now translated).
+- Translate remaining panel body/detail prose (MCP/IM, session info and the full help document are translated).
 - Project-based sidebar grouping (recency grouping is implemented).
 
 ### P2 — power-user depth

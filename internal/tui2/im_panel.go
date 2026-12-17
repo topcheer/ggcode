@@ -10,24 +10,24 @@ import (
 	"github.com/topcheer/go-opentui/widgets"
 )
 
-func imStatusSummary(info IMAdapterInfo) string {
-	state := "disabled"
+func (s *Shell) imStatusSummary(info IMAdapterInfo) string {
+	state := s.trUI("disabled")
 	if info.Enabled {
 		switch {
 		case info.Disabled:
-			state = "disabled"
+			state = s.trUI("disabled")
 		case info.Muted:
-			state = "muted"
+			state = s.trUI("muted")
 		case info.Healthy && info.Bound:
-			state = "connected"
+			state = s.trUI("connected")
 		case info.Healthy:
-			state = "healthy"
+			state = s.trUI("healthy")
 		case info.Bound:
-			state = "bound"
+			state = s.trUI("bound")
 		case strings.TrimSpace(info.Status) != "":
 			state = info.Status
 		default:
-			state = "configured"
+			state = s.trUI("configured")
 		}
 	}
 	parts := []string{state}
@@ -35,12 +35,12 @@ func imStatusSummary(info IMAdapterInfo) string {
 		parts = append(parts, info.Platform)
 	}
 	if info.Bound && info.ChannelID != "" {
-		parts = append(parts, "channel "+compactOneLine(info.ChannelID, 28))
+		parts = append(parts, s.trUI("channel")+" "+compactOneLine(info.ChannelID, 28))
 	}
 	return strings.Join(parts, " \u00b7 ")
 }
 
-func imSelectItem(info IMAdapterInfo) widgets.SelectItem {
+func (s *Shell) imSelectItem(info IMAdapterInfo) widgets.SelectItem {
 	icon := "\u25cb"
 	if info.Enabled && info.Healthy && !info.Disabled && !info.Muted {
 		icon = "\u25cf"
@@ -51,7 +51,7 @@ func imSelectItem(info IMAdapterInfo) widgets.SelectItem {
 		icon = "\u2298"
 	}
 	label := icon + " " + info.Name
-	desc := imStatusSummary(info)
+	desc := s.imStatusSummary(info)
 	if info.Error != "" {
 		desc += " \u00b7 " + compactOneLine(info.Error, 56)
 	}
@@ -82,7 +82,7 @@ func (s *Shell) OpenIM() {
 				if q != "" && !strings.Contains(hay, q) {
 					continue
 				}
-				items = append(items, imSelectItem(info))
+				items = append(items, s.imSelectItem(info))
 			}
 			return items
 		},
@@ -95,12 +95,12 @@ func (s *Shell) OpenIM() {
 				if info.Name != item.ID {
 					continue
 				}
-				lines := []string{"adapter: " + info.Name + " \u00b7 " + imStatusSummary(info)}
+				lines := []string{s.trUI("adapter") + ": " + info.Name + " \u00b7 " + s.imStatusSummary(info)}
 				if info.ChannelID != "" {
-					lines = append(lines, "channel: "+info.ChannelID)
+					lines = append(lines, s.trUI("channel")+": "+info.ChannelID)
 				}
 				if info.Error != "" {
-					lines = append(lines, "error: "+compactOneLine(info.Error, 140))
+					lines = append(lines, s.trUI("error")+": "+compactOneLine(info.Error, 140))
 				}
 				return strings.Join(lines, "\n")
 			}
@@ -112,15 +112,15 @@ func (s *Shell) OpenIM() {
 				return ""
 			}
 			if info := s.imInfoByName(item.ID); info != nil {
-				return imDetailMarkdown(*info)
+				return s.imDetailMarkdown(*info)
 			}
 			return ""
 		},
 		Hint: func(n int) string {
 			if len(s.imInfos) == 0 {
-				return "no IM adapters configured \u00b7 add one in config im.adapters \u00b7 esc close"
+				return s.trUI("no IM adapters configured") + " \u00b7 " + s.trUI("add one in config im.adapters") + " \u00b7 " + s.trUI("esc close")
 			}
-			return fmt.Sprintf("%d/%d adapters \u00b7 enter mute/unmute \u00b7 ctrl+d enable/disable \u00b7 esc close", n, len(s.imInfos))
+			return fmt.Sprintf("%d/%d %s \u00b7 %s \u00b7 %s \u00b7 %s", n, len(s.imInfos), s.trUI("adapters"), s.trUI("enter mute/unmute"), s.trUI("ctrl+d enable/disable"), s.trUI("esc close"))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.imPanelAction("mute", item.ID)
