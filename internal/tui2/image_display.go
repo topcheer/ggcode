@@ -566,6 +566,12 @@ func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
 		node.AcceptsMouse = false
 		origDraw := node.DrawFunc
 		node.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+			// Native images are composited above the cell grid, so a
+			// background thumbnail would paint on top of an open modal.
+			// Suppress any image node that is not inside the active layer.
+			if s.nativeImageCoveredByModal(n) {
+				return
+			}
 			data, failed := s.nativeImageData(ref)
 			if len(data) > 0 {
 				img.Data = data
@@ -616,6 +622,22 @@ func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
 		s.drawHalfBlockImage(ctx, n.Bounds, ref)
 	}
 	return node
+}
+
+// nativeImageCoveredByModal reports whether n lives outside the topmost modal
+// layer while a modal is open. Root-level native images must not be flushed
+// in that state because Kitty/iTerm2 placements render above the dialog cells.
+func (s *Shell) nativeImageCoveredByModal(n *core.Node) bool {
+	top := s.liveTopLayer()
+	if top == nil || top.Node == nil {
+		return false
+	}
+	for cur := n; cur != nil; cur = cur.ParentNode {
+		if cur == top.Node {
+			return false
+		}
+	}
+	return true
 }
 
 func imageRefDimensions(ref ImageRef) (int, int, bool) {

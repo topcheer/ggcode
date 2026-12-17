@@ -135,6 +135,10 @@ baseline and the prioritized backlog for making it a complete daily driver.
   clickable `remove (Del)` action; Backspace/Delete on an empty composer also
   removes the newest pending image before sending. Tests:
   `TestImageThumbnailIsSmallAndLeftAligned`, `TestPendingImageCardStyleAndDeletion`.
+- While a modal layer (including the fullscreen image preview) is open,
+  root-level native thumbnails are suppressed so they cannot paint over the
+  dialog's cells; only images inside the active layer are flushed. Test:
+  `TestNativePreviewSuppressesBackgroundThumbnails`.
 - iTerm2/Sixel inline images stay locked to their image-node region across
   tcell redraws (the sticky screen wrapper) so they no longer flash once and
   vanish; locks are released when the image moves, changes payload or closes.

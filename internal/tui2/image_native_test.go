@@ -292,3 +292,116 @@ func TestNativeImageDrawClipsToViewport(t *testing.T) {
 		t.Fatalf("native image bounds = %+v, want clipped to y=5 h=2", b)
 	}
 }
+
+func TestNativePreviewSuppressesBackgroundThumbnails(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	t.Setenv("KITTY_WINDOW_ID", "1")
+	t.Setenv("TMUX", "")
+
+	path := writeTestPNG(t)
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(100, 30)
+	t.Cleanup(sim.Fini)
+	tty := &nativeFakeTTY{}
+	fs := &nativeFakeScreen{Screen: sim, tty: tty}
+	app := opentui.New(opentui.Options{Screen: fs, Mouse: true})
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "Here\n\n![dot](" + path + ")"})
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sh := New(Options{
+		App: app, SessionName: "native-modal", Backend: backend,
+		ImageProtocol: imageproto.Kitty,
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "show the image")
+	waitForUI(t, app, "image entry detected", func() bool {
+		for _, e := range sh.entries {
+			if e.Kind == EntryImage && e.Image.Label == "dot.png" {
+				return true
+			}
+		}
+		return false
+	})
+	waitForUI(t, app, "transcript Kitty flush", func() bool {
+		return strings.Contains(tty.String(), "\x1b_Ga=T,f=100,t=d,c=")
+	})
+
+	// Opening the fullscreen preview must flush only the preview image, not
+	// the transcript thumbnail rendered underneath the modal.
+	ref := ImageRef{Path: path, Label: "dot.png", Source: "preview"}
+	tty.Reset()
+	uiEval(t, app, func() bool { sh.OpenImagePreview(ref); return true })
+	waitForUI(t, app, "preview Kitty flush", func() bool {
+		return strings.Contains(tty.String(), "\x1b_Ga=T,f=100,t=d,c=")
+	})
+	waitForUI(t, app, "preview flush settles", func() bool {
+		app.RenderFrame()
+		return strings.Count(tty.String(), "\x1b_Ga=T,f=100,t=d,c=") == 1
+	})
+	if got := strings.Count(tty.String(), "\x1b_Ga=T,f=100,t=d,c="); got != 1 {
+		t.Fatalf("Kitty placements in preview frame = %d, want 1 (background thumbnail suppressed): %q", got, tty.String())
+	}
+}
+
+func TestNativePaletteSuppressesBackgroundThumbnails(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	t.Setenv("KITTY_WINDOW_ID", "1")
+	t.Setenv("TMUX", "")
+
+	path := writeTestPNG(t)
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(100, 30)
+	t.Cleanup(sim.Fini)
+	tty := &nativeFakeTTY{}
+	fs := &nativeFakeScreen{Screen: sim, tty: tty}
+	app := opentui.New(opentui.Options{Screen: fs, Mouse: true})
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "Here\n\n![dot](" + path + ")"})
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sh := New(Options{
+		App: app, SessionName: "native-palette", Backend: backend,
+		ImageProtocol: imageproto.Kitty,
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "show the image")
+	waitForUI(t, app, "image entry detected", func() bool {
+		for _, e := range sh.entries {
+			if e.Kind == EntryImage && e.Image.Label == "dot.png" {
+				return true
+			}
+		}
+		return false
+	})
+	waitForUI(t, app, "transcript Kitty flush", func() bool {
+		return strings.Contains(tty.String(), "\x1b_Ga=T,f=100,t=d,c=")
+	})
+
+	// Any modal panel (command palette here, not just the image preview) must
+	// clear/hide background thumbnails while it is open.
+	tty.Reset()
+	uiEval(t, app, func() bool { sh.OpenPalette(); return sh.paletteOpen })
+	waitForUI(t, app, "palette suppresses thumbnails", func() bool {
+		app.RenderFrame()
+		return !strings.Contains(tty.String(), "\x1b_Ga=T,f=100,t=d,c=") &&
+			strings.Contains(tty.String(), "\x1b_Ga=d,d=A")
+	})
+	if got := strings.Count(tty.String(), "\x1b_Ga=T,f=100,t=d,c="); got != 0 {
+		t.Fatalf("Kitty placements while palette open = %d, want 0: %q", got, tty.String())
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "palette closes", func() bool { return !sh.paletteOpen })
+}
