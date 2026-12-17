@@ -1145,6 +1145,17 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 				}
 			}
 		})
+
+		// IP change / adapter switch: rebuild everything derived from the
+		// local address (agent card URL, roster, mDNS record, lanchat
+		// endpoint, multicast membership) instead of advertising a dead one
+		// until the process restarts.
+		netwatchCtx, netwatchCancel := context.WithCancel(syncCtx)
+		defer netwatchCancel()
+		netwatch := &a2a.NetworkWatcher{Interval: 5 * time.Second, OnChange: func(_, _ string) {
+			renewAfterNetworkChange(a2aServer, a2aRegistry, lanchatHub)
+		}}
+		safego.Go("lanchat.netwatch", func() { netwatch.Run(netwatchCtx) })
 	}
 
 	repl := tui.NewREPL(ag, policy, startupNotices)
@@ -2370,6 +2381,10 @@ func startA2AServer(cfg *config.Config, ag *agent.Agent, reg *tool.Registry, wor
 
 	bridgeClient := a2a.NewClient(srv.Endpoint(), a2aAPIKey(cfg),
 		a2a.WithActivateExtensions(cfg.A2A.ActivateExtensions))
+	// The bridge talks to our own server through its advertised endpoint; when
+	// a network change moves that endpoint, the client has to follow it or the
+	// MCP bridge tools fail with the retired address.
+	srv.OnEndpointChange(bridgeClient.SetBaseURL)
 	for _, t := range a2a.MCPBridgeTools(bridgeClient) {
 		_ = reg.Register(t)
 	}
@@ -2414,6 +2429,26 @@ func startA2AServer(cfg *config.Config, ag *agent.Agent, reg *tool.Registry, wor
 
 	debug.Log("root", "A2A server started at %s", srv.Endpoint())
 	return srv, a2aReg, handler, refreshCancel, nil
+}
+
+// renewAfterNetworkChange rebuilds every piece of LAN state that was derived
+// from the local IP at startup: the A2A agent-card URL, the registered self
+// endpoint and roster entry, the mDNS advertisement (sockets + A records) and
+// the lanchat seat endpoint plus UDP multicast membership. Without it a seat
+// whose machine changed IP or adapter kept announcing - and listening for -
+// the address it no longer owned, so lanchat stopped working until the process
+// restarted.
+func renewAfterNetworkChange(srv *a2a.Server, reg *a2a.Registry, hub *lanchat.Hub) {
+	ep, changed := a2a.RenewAfterNetworkChange(srv, reg)
+	if changed {
+		debug.Log("root", "a2a endpoint refreshed after network change: %s", ep)
+		if hub != nil {
+			hub.SetEndpoint(ep)
+		}
+	}
+	if hub != nil {
+		hub.RefreshNetwork()
+	}
 }
 
 func init() {

@@ -1946,6 +1946,62 @@ func (h *Hub) SetUDPTransport(t *UDPTransport) {
 	h.udpTransport = t
 }
 
+// SetEndpoint replaces this seat's advertised endpoint after the local IP
+// changed. Peers cached the previous address from our presence, our mDNS record
+// and the workspace roster; RefreshNetwork pushes the new one out.
+func (h *Hub) SetEndpoint(endpoint string) {
+	if endpoint == "" {
+		return
+	}
+	h.mu.Lock()
+	h.endpoint = endpoint
+	h.mu.Unlock()
+}
+
+// RefreshNetwork rebuilds what a local network change invalidated: the UDP
+// multicast membership and sender, and the presence announcement that tells
+// peers where we live now. Known peers get a unicast presence on their last
+// known endpoint (their answer carries their own fresh view back); a multicast
+// presence reaches peers that are only listening on the LAN. Without this a
+// seat whose machine changed IP or adapter kept being announced at the old
+// address - and kept listening on the old adapter - so lanchat went silent
+// until both processes restarted.
+func (h *Hub) RefreshNetwork() {
+	h.mu.RLock()
+	transport := h.udpTransport
+	peers := make([]Participant, 0, len(h.peers))
+	for _, p := range h.peers {
+		if p.Endpoint != "" {
+			peers = append(peers, *p)
+		}
+	}
+	h.mu.RUnlock()
+
+	if transport != nil {
+		transport.RefreshNetwork()
+	}
+	for _, p := range peers {
+		peer := p
+		safego.Go("lanchat.announcePresence", func() { h.sendPresence(peer) })
+	}
+	if transport == nil {
+		return
+	}
+	payload, err := json.Marshal(h.SelfParticipant())
+	if err != nil {
+		return
+	}
+	env := udpEnvelope{
+		Type:     "presence",
+		APIKey:   h.APIKey(),
+		FromNode: h.NodeID(),
+		Payload:  payload,
+	}
+	if err := transport.SendMulticast(env); err != nil {
+		debug.Log("lanchat", "presence multicast announce failed: %v", err)
+	}
+}
+
 func (h *Hub) postToPeerWithFallback(ctx context.Context, endpoint string, msgType string, payload interface{}) error {
 
 	if err := h.postToPeerTCPDirect(ctx, endpoint, msgType, payload); err == nil {

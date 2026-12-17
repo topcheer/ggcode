@@ -143,8 +143,18 @@ func ResolveInterfaces(interfaces []string) []string {
 	if len(interfaces) > 0 {
 		var valid []string
 		for _, name := range interfaces {
-			if _, err := net.InterfaceByName(name); err != nil {
+			iface, err := net.InterfaceByName(name)
+			if err != nil {
 				debug.Log("a2a.netutil", "skipping invalid interface %q: %v", name, err)
+				continue
+			}
+			// A configured interface can survive an adapter switch as a dead
+			// link (Wi-Fi turned off, cable unplugged): binding the mDNS
+			// sockets to it would leave discovery silent on the network that
+			// actually carries traffic, so it is skipped like an unknown name
+			// and the default route interface takes over.
+			if iface.Flags&net.FlagUp == 0 || len(InterfaceIPv4s(name)) == 0 {
+				debug.Log("a2a.netutil", "skipping interface %q: down or no IPv4 address", name)
 				continue
 			}
 			valid = append(valid, name)

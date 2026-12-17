@@ -45,6 +45,12 @@ type UDPTransport struct {
 	wg         sync.WaitGroup
 	listenPort int
 
+	// mcastMu guards the multicast sockets and mcastJoined: SendMulticast,
+	// RefreshNetwork and Stop touch them from different goroutines once the
+	// network watcher starts re-joining on interface changes.
+	mcastMu     sync.Mutex
+	mcastJoined map[string]bool
+
 	fragMu    sync.Mutex
 	fragments map[string]*fragmentAssembly
 
@@ -90,23 +96,13 @@ func NewUDPTransport(port int, mcastAddr string, hub udpHandler, nodeID, apiKey 
 			mcastListen := &net.UDPAddr{IP: net.IPv4zero, Port: ma.Port}
 			pc, err := net.ListenPacket("udp4", mcastListen.String())
 			if err == nil {
-				pconn := ipv4.NewPacketConn(pc)
-
-				ifaces, _ := net.Interfaces()
-				for _, iface := range ifaces {
-					if iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagUp == 0 {
-						continue
-					}
-					_ = pconn.JoinGroup(&iface, ma)
-				}
 				t.mcastConn = pc.(*net.UDPConn)
 
 				t.mcastAddr = ma
+				t.mcastJoined = make(map[string]bool)
+				t.joinMulticast()
 
-				sendConn, err := net.DialUDP("udp4", nil, ma)
-				if err == nil {
-					t.mcastSend = sendConn
-				}
+				t.dialMulticast()
 
 				debug.Log("lanchat-udp", "multicast listener joined %s on port %d", mcastAddr, ma.Port)
 			}
@@ -114,6 +110,82 @@ func NewUDPTransport(port int, mcastAddr string, hub udpHandler, nodeID, apiKey 
 	}
 
 	return t, nil
+}
+
+// joinMulticast joins the group on every interface that is up now and has not
+// been joined yet. Membership is per interface: a group joined at startup only
+// receives on the adapters that existed then, so an adapter that appeared later
+// (wired after Wi-Fi, tethering, VPN) got none of the LAN traffic until now.
+func (t *UDPTransport) joinMulticast() {
+	t.mcastMu.Lock()
+	defer t.mcastMu.Unlock()
+	t.joinMulticastLocked()
+}
+
+func (t *UDPTransport) joinMulticastLocked() {
+	if t.mcastConn == nil || t.mcastAddr == nil {
+		return
+	}
+	if t.mcastJoined == nil {
+		t.mcastJoined = make(map[string]bool)
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return
+	}
+	pconn := ipv4.NewPacketConn(t.mcastConn)
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		if t.mcastJoined[iface.Name] {
+			continue
+		}
+		ifc := iface
+		if err := pconn.JoinGroup(&ifc, t.mcastAddr); err != nil {
+			// An interface without an IPv4 address (or without multicast
+			// support) rejects the join; retried on the next refresh.
+			debug.Log("lanchat-udp", "multicast join on %s failed: %v", ifc.Name, err)
+			continue
+		}
+		t.mcastJoined[ifc.Name] = true
+	}
+}
+
+// dialMulticast (re)connects the multicast sender. A connected UDP socket holds
+// the route chosen when it was dialled: after the machine's IP or default route
+// changes, writes on the old socket fail (or keep leaving through the retired
+// adapter) even though a fresh dial to the same group works.
+func (t *UDPTransport) dialMulticast() {
+	t.mcastMu.Lock()
+	defer t.mcastMu.Unlock()
+	t.dialMulticastLocked()
+}
+
+func (t *UDPTransport) dialMulticastLocked() {
+	if t.mcastAddr == nil {
+		return
+	}
+	sendConn, err := net.DialUDP("udp4", nil, t.mcastAddr)
+	if err != nil {
+		debug.Log("lanchat-udp", "multicast sender dial failed: %v", err)
+		return
+	}
+	if t.mcastSend != nil {
+		_ = t.mcastSend.Close()
+	}
+	t.mcastSend = sendConn
+}
+
+// RefreshNetwork re-joins the multicast group on the interfaces that are up now
+// and re-dials the sender. Called when the local network layout changes (IP
+// change, adapter switch): the sockets the transport was built with belong to
+// the layout the process started in.
+func (t *UDPTransport) RefreshNetwork() {
+	t.mcastMu.Lock()
+	defer t.mcastMu.Unlock()
+	t.joinMulticastLocked()
+	t.dialMulticastLocked()
 }
 
 func (t *UDPTransport) Start() {
@@ -153,12 +225,14 @@ func (t *UDPTransport) Stop() {
 		if t.conn != nil {
 			t.conn.Close()
 		}
+		t.mcastMu.Lock()
 		if t.mcastConn != nil {
 			t.mcastConn.Close()
 		}
 		if t.mcastSend != nil {
 			t.mcastSend.Close()
 		}
+		t.mcastMu.Unlock()
 	})
 	t.wg.Wait()
 }
@@ -300,10 +374,6 @@ func (t *UDPTransport) SendUnicast(ctx context.Context, addr *net.UDPAddr, env u
 }
 
 func (t *UDPTransport) SendMulticast(env udpEnvelope) error {
-	if t.mcastSend == nil && t.mcastConn == nil {
-		return fmt.Errorf("multicast not available")
-	}
-
 	if env.FragmentID == "" {
 		env.FragmentID = fmt.Sprintf("udp-mcast-%d", time.Now().UnixNano())
 	}
@@ -316,15 +386,43 @@ func (t *UDPTransport) SendMulticast(env udpEnvelope) error {
 	compressed := compressIfNeeded(payloadBytes)
 	fragments := splitFragments(compressed, env.FragmentID, env.APIKey, env.FromNode, env.Type)
 
+	t.mcastMu.Lock()
+	defer t.mcastMu.Unlock()
+	if t.mcastSend == nil && t.mcastConn == nil {
+		return fmt.Errorf("multicast not available")
+	}
+
+	var firstErr error
 	for _, frag := range fragments {
 		fragData, _ := json.Marshal(frag)
-		if t.mcastSend != nil {
-			_, _ = t.mcastSend.Write(fragData)
-		} else {
-			_, _ = t.mcastConn.WriteToUDP(fragData, t.mcastAddr)
+		werr := t.writeMulticastLocked(fragData)
+		if werr != nil {
+			// A connected sender keeps the route it was dialled with, so after
+			// a network change the first write fails even though the group is
+			// reachable again. Re-dial once and retry before giving up - the
+			// caller must not be told the message went out when it did not (the
+			// old code swallowed the write error and always returned nil).
+			debug.Log("lanchat-udp", "multicast write failed (%v), re-dialling sender", werr)
+			t.dialMulticastLocked()
+			werr = t.writeMulticastLocked(fragData)
+		}
+		if werr != nil && firstErr == nil {
+			firstErr = werr
 		}
 	}
-	return nil
+	return firstErr
+}
+
+func (t *UDPTransport) writeMulticastLocked(data []byte) error {
+	if t.mcastSend != nil {
+		_, err := t.mcastSend.Write(data)
+		return err
+	}
+	if t.mcastConn != nil && t.mcastAddr != nil {
+		_, err := t.mcastConn.WriteToUDP(data, t.mcastAddr)
+		return err
+	}
+	return fmt.Errorf("multicast not available")
 }
 
 func compressIfNeeded(data []byte) []byte {

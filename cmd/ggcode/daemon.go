@@ -1105,6 +1105,14 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 				}
 			})
 
+			// IP change / adapter switch: rebuild the LAN state derived from
+			// the local address instead of advertising a dead one until the
+			// daemon restarts.
+			netwatch := &a2a.NetworkWatcher{Interval: 5 * time.Second, OnChange: func(_, _ string) {
+				renewAfterNetworkChange(a2aSrv, a2aReg, lanchatHub)
+			}}
+			safego.Go("daemon.lanchat.netwatch", func() { netwatch.Run(a2aBgCtx) })
+
 			if a2aHandler != nil {
 				a2aHandler.SetOnTaskEvent(func(msg a2a.TaskEventMessage) {
 					fmt.Fprintf(os.Stderr, "  %s\r\n", msg.Message)
