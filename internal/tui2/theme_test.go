@@ -1,10 +1,12 @@
 package tui2
 
 import (
+	"math"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -67,4 +69,77 @@ func TestThemePresetsAndSlashCommand(t *testing.T) {
 		last := sh.entries[len(sh.entries)-1]
 		return last.Kind == EntryError && strings.Contains(last.Text, "Unknown theme")
 	})
+}
+
+func xtermPaletteRGB(index int) [3]float64 {
+	if index < 16 {
+		standard := [16][3]float64{
+			{0, 0, 0}, {128, 0, 0}, {0, 128, 0}, {128, 128, 0},
+			{0, 0, 128}, {128, 0, 128}, {0, 128, 128}, {192, 192, 192},
+			{128, 128, 128}, {255, 0, 0}, {0, 255, 0}, {255, 255, 0},
+			{0, 0, 255}, {255, 0, 255}, {0, 255, 255}, {255, 255, 255},
+		}
+		return standard[index]
+	}
+	if index < 232 {
+		i := index - 16
+		component := func(v int) float64 {
+			if v == 0 {
+				return 0
+			}
+			return float64(55 + v*40)
+		}
+		return [3]float64{component(i / 36), component((i / 6) % 6), component(i % 6)}
+	}
+	v := float64(8 + (index-232)*10)
+	return [3]float64{v, v, v}
+}
+
+func relativeLuminance(rgb [3]float64) float64 {
+	linear := func(v float64) float64 {
+		v /= 255
+		if v <= 0.03928 {
+			return v / 12.92
+		}
+		return math.Pow((v+0.055)/1.055, 2.4)
+	}
+	r, g, b := linear(rgb[0]), linear(rgb[1]), linear(rgb[2])
+	return 0.2126*r + 0.7152*g + 0.0722*b
+}
+
+func colorContrast(a, b core.Color) float64 {
+	rgb := func(c core.Color) [3]float64 {
+		if c.Indexed {
+			return xtermPaletteRGB(c.Index)
+		}
+		return [3]float64{float64(c.R), float64(c.G), float64(c.B)}
+	}
+	l1, l2 := relativeLuminance(rgb(a)), relativeLuminance(rgb(b))
+	if l2 > l1 {
+		l1, l2 = l2, l1
+	}
+	return (l1 + 0.05) / (l2 + 0.05)
+}
+
+func TestThemeContrastMeetsAccessibilityFloors(t *testing.T) {
+	themes := map[string]Theme{
+		"dark":          DefaultTheme(),
+		"light":         LightTheme(),
+		"high-contrast": HighContrastTheme(),
+	}
+	for name, th := range themes {
+		backgrounds := []core.Color{th.Bg, th.Panel, th.Surface, th.CodeBg}
+		for _, bg := range backgrounds {
+			for _, fg := range []core.Color{th.Text, th.Muted} {
+				if got := colorContrast(fg, bg); got < 4.5 {
+					t.Errorf("%s text contrast %.2f < 4.5", name, got)
+				}
+			}
+			for _, fg := range []core.Color{th.Accent, th.Success, th.Warning, th.Danger, th.Thinking, th.Cyan} {
+				if got := colorContrast(fg, bg); got < 3.0 {
+					t.Errorf("%s status contrast %.2f < 3.0", name, got)
+				}
+			}
+		}
+	}
 }

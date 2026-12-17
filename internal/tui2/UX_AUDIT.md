@@ -66,6 +66,11 @@ baseline and the prioritized backlog for making it a complete daily driver.
 - The full help document is translated when `/lang zh` is active, including
   Chinese section filtering. Tests: `TestHelpDocumentLanguageSelection`,
   `TestHelpDialogRendersChineseDocument`.
+- Accessibility: all three themes now meet WCAG AA contrast floors for body
+  and muted text (4.5:1) and status accents (3.0:1); modal focus and Esc are
+  covered by existing dialog tests. `--plain` remains the line-oriented,
+  no-color fallback for dumb terminals and screen readers. Test:
+  `TestThemeContrastMeetsAccessibilityFloors`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -73,14 +78,13 @@ baseline and the prioritized backlog for making it a complete daily driver.
 ### P0 — complete daily-driver gaps
 
 All three P0 items from 2026-12-17 are closed: help filtering, provider
-error guidance, and common panel i18n. Remaining panel body/detail prose and
-the full help document are still English; that is tracked under P1 below.
+error guidance, and common panel i18n. Remaining panel body/detail prose is
+still English; that is tracked under P1 below.
 
 ### P1 — polish
 
 - Translate remaining panel body/detail prose (the full help document is now translated).
-- Accessibility audit: focus order, contrast, screen-reader labels for
-  decorative glyphs, and a documented `--plain` fallback.
+- Project-based sidebar grouping (recency grouping is implemented).
 
 ### P2 — power-user depth
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/topcheer/go-opentui/opentui"
@@ -34,10 +35,9 @@ func TestAuthErrorShowsGuidanceAndRetry(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	backend := &fakeBackend{}
-	attempts := 0
+	var attempts atomic.Int64
 	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
-		attempts++
-		if attempts == 1 {
+		if attempts.Add(1) == 1 {
 			return errors.New("401 Unauthorized: invalid api key")
 		}
 		return nil
@@ -53,7 +53,7 @@ func TestAuthErrorShowsGuidanceAndRetry(t *testing.T) {
 
 	typeAndEnter(sim, "/retry")
 	waitForUI(t, app, "retry runs immediately after auth error", func() bool {
-		return attempts == 2 && !sh.running
+		return attempts.Load() == 2 && !sh.running
 	})
 }
 
