@@ -231,8 +231,11 @@ func (s *Shell) sidebarDashboardRows() []sidebarDashRow {
 		width = max(8, s.sidebarWrap.Bounds.W-s.sidebarWrap.Style.Padding.Horizontal())
 	}
 	th := s.theme
-	rows := make([]sidebarDashRow, 0, 8)
+	rows := make([]sidebarDashRow, 0, 9)
 	rows = append(rows, s.sidebarStatRows(width)...)
+	if s.sidebarDashSpaced {
+		rows = append(rows, sidebarDashRow{})
+	}
 	rows = append(rows, s.sidebarLinkRow("Skills", fmt.Sprintf("%d", s.sidebarSkillCount()), th, s.OpenSkills))
 	rows = append(rows, s.sidebarLinkRow("MCP", s.sidebarMCPValue(), th, s.OpenMCP))
 	rows = append(rows, s.sidebarLinkRow("IM", s.sidebarIMValue(), th, s.OpenIM))
@@ -241,6 +244,21 @@ func (s *Shell) sidebarDashboardRows() []sidebarDashRow {
 		rows = append(rows, s.sidebarLinkRow("Subagents", fmt.Sprintf("%d active", active), th, s.OpenSubagents))
 	}
 	return rows
+}
+
+// newSidebarSpacer builds a toggleable one-line vertical gap between sidebar
+// sections. The height allocator enables only as many gaps as the terminal can
+// afford, so compact layouts stay dense while taller ones get breathing room.
+func (s *Shell) newSidebarSpacer(id string) *core.Node {
+	th := s.theme
+	node := core.NewNode(id)
+	node.Style.Height = core.Px(0)
+	node.Style.FlexShrink = 0
+	node.Visible = false
+	node.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
+	}
+	return node
 }
 
 // newSidebarLogo builds the brand mark node. The legacy block wordmark is
@@ -399,8 +417,9 @@ func (s *Shell) sidebarUsableHeight() int {
 
 // applySidebarHeights distributes the sidebar height across the brand mark,
 // the Today/Pinned list, the scrollable History viewport (at most five
-// sessions), and the dashboard. Historical sessions stay scrollable while the
-// dashboard remains visible on compact terminals.
+// sessions), the dashboard, and vertical gaps between sections. Compact or
+// short terminals keep the dense layout; taller terminals trade the shortcut
+// hint and two-line history rows (when needed) for visible whitespace.
 func (s *Shell) applySidebarHeights() {
 	if s.sidebarWrap == nil {
 		return
@@ -418,13 +437,8 @@ func (s *Shell) applySidebarHeights() {
 		s.sidebarLogo.MarkDirty()
 	}
 
-	dashRows := s.sidebarDashboardRows()
-	s.sidebarDashRows = dashRows
-	dashH := len(dashRows)
-	if s.sidebarDash != nil {
-		s.sidebarDash.Style.Height = core.Px(dashH)
-		s.sidebarDash.MarkDirty()
-	}
+	s.sidebarDashSpaced = false
+	baseDashH := len(s.sidebarDashboardRows())
 
 	emptyH := 0
 	if s.sidebarEmpty != nil && s.sidebarEmpty.Node.Visible {
@@ -438,9 +452,6 @@ func (s *Shell) applySidebarHeights() {
 		workspaceH++
 	}
 
-	fixed := logoH + 3 + emptyH + dashH + workspaceH
-	remaining := max(0, usable-fixed)
-
 	histRows := 0
 	if len(s.sidebarHistoryRows) > 0 {
 		histRows = len(s.sidebarHistoryRows) - 1 // minus the History header
@@ -453,50 +464,177 @@ func (s *Shell) applySidebarHeights() {
 			todayNeeded += 2
 		}
 	}
-	historyCompact := false
-	histNeeded := 0
-	if histRows > 0 {
-		twoLine := 1 + min(histRows, 5)*2
-		oneLine := 1 + min(histRows, 5)
-		if twoLine+min(todayNeeded, 3) <= remaining {
-			histNeeded = twoLine
-		} else {
-			historyCompact = true
-			histNeeded = oneLine
+
+	controlsH := 3 + emptyH
+	histCompact := s.sidebarHistoryCompact
+	histH := 0
+	todayH := 0
+	hintVisible := false
+	dashSpaced := false
+	gapLogo := false
+	gapLists := false
+	gapTodayHistory := false
+	gapHistoryDash := false
+	gapFooter := false
+	gapFooterSplit := false
+
+	spacious := false
+	if !compact {
+		oneLine := 0
+		twoLine := 0
+		if histRows > 0 {
+			oneLine = 1 + min(histRows, 5)
+			twoLine = 1 + min(histRows, 5)*2
+		}
+		total := func(h int) int {
+			return logoH + controlsH + todayNeeded + h + baseDashH + workspaceH
+		}
+		baseTwo := total(twoLine)
+		baseOne := total(oneLine)
+		spareTwo := usable - baseTwo
+		spareOne := usable - baseOne
+		switch {
+		case histRows > 0 && spareOne >= 4 && spareTwo < 4:
+			// One-line history rows buy enough vertical space for clear gaps
+			// between sections; keep the richer two-line rows when the
+			// terminal is too short to profit from the exchange.
+			histCompact = true
+			histH = oneLine
+			spacious = true
+		case spareTwo >= 0:
+			histCompact = false
+			histH = twoLine
+			spacious = true
+		case spareOne >= 0:
+			histCompact = true
+			histH = oneLine
+			spacious = true
+		}
+		if spacious {
+			todayH = todayNeeded
+			spare := usable - total(histH)
+			if spare > 0 {
+				gapLogo = true
+				spare--
+			}
+			if spare > 0 {
+				dashSpaced = true
+				spare--
+			}
+			if spare > 0 && (todayNeeded > 0 || histRows > 0) {
+				gapHistoryDash = true
+				spare--
+			}
+			if spare > 0 && (workspaceH > 0 || spare >= 2) {
+				gapFooter = true
+				spare--
+			}
+			if spare > 0 && (todayNeeded > 0 || histRows > 0) {
+				gapLists = true
+				spare--
+			}
+			if spare > 0 && todayNeeded > 0 && histRows > 0 {
+				gapTodayHistory = true
+				spare--
+			}
+			if spare > 0 {
+				hintVisible = true
+				spare--
+			}
+			if spare > 0 && hintVisible && workspaceH > 0 {
+				gapFooterSplit = true
+				spare--
+			}
 		}
 	}
-	if historyCompact != s.sidebarHistoryCompact {
-		s.sidebarHistoryCompact = historyCompact
+
+	if !spacious {
+		// Dense layout for compact terminals or when even one-line history
+		// rows plus the hint do not fit.
+		hintVisible = false
+		dashSpaced = false
+		gapLogo, gapLists, gapTodayHistory, gapHistoryDash, gapFooter, gapFooterSplit = false, false, false, false, false, false
+		fixed := logoH + controlsH + baseDashH + workspaceH
+		remaining := max(0, usable-fixed)
+
+		historyCompact := false
+		histNeeded := 0
+		if histRows > 0 {
+			twoLine := 1 + min(histRows, 5)*2
+			oneLine := 1 + min(histRows, 5)
+			if twoLine+min(todayNeeded, 3) <= remaining {
+				histNeeded = twoLine
+			} else {
+				historyCompact = true
+				histNeeded = oneLine
+			}
+		}
+		histCompact = historyCompact
+		histH = histNeeded
+		todayH = todayNeeded
+		if histH+todayH > remaining {
+			if histH > remaining {
+				histH = remaining
+			}
+			todayH = min(todayNeeded, max(0, remaining-histH))
+			// Keep at least one Today row visible when possible by shaving the
+			// history viewport, preserving its header.
+			wantToday := min(todayNeeded, 3)
+			if todayH < wantToday && histH > 2 && todayNeeded > 0 {
+				deficit := wantToday - todayH
+				shave := min(deficit, histH-2)
+				histH -= shave
+				todayH = min(todayNeeded, max(0, remaining-histH))
+			}
+		}
+		if histRows == 0 {
+			histH = 0
+		}
+		if histH > histNeeded {
+			histH = histNeeded
+		}
+		if todayH > todayNeeded {
+			todayH = todayNeeded
+		}
+		hintVisible = !compact && usable-(fixed+histH+todayH) >= 1
+	}
+
+	if histCompact != s.sidebarHistoryCompact {
+		s.sidebarHistoryCompact = histCompact
 		if s.sidebarList != nil {
 			s.sidebarList.Reload(len(s.sidebarHistoryRows))
 		}
 	}
-	histH := histNeeded
-	todayH := todayNeeded
-	if histH+todayH > remaining {
-		if histH > remaining {
-			histH = remaining
+
+	s.sidebarDashSpaced = dashSpaced
+	dashH := baseDashH
+	if dashSpaced {
+		dashH++
+	}
+	if s.sidebarDash != nil {
+		s.sidebarDash.Style.Height = core.Px(dashH)
+		s.sidebarDash.MarkDirty()
+	}
+
+	setGap := func(node *core.Node, on bool) {
+		if node == nil {
+			return
 		}
-		todayH = min(todayNeeded, max(0, remaining-histH))
-		// Keep at least one Today row visible when possible by shaving the
-		// history viewport, preserving its header.
-		wantToday := min(todayNeeded, 3)
-		if todayH < wantToday && histH > 2 && todayNeeded > 0 {
-			deficit := wantToday - todayH
-			shave := min(deficit, histH-2)
-			histH -= shave
-			todayH = min(todayNeeded, max(0, remaining-histH))
+		node.Visible = on
+		if on {
+			node.Style.Height = core.Px(1)
+		} else {
+			node.Style.Height = core.Px(0)
 		}
+		node.MarkDirty()
 	}
-	if histRows == 0 {
-		histH = 0
-	}
-	if histH > histNeeded {
-		histH = histNeeded
-	}
-	if todayH > todayNeeded {
-		todayH = todayNeeded
-	}
+	setGap(s.sidebarGapLogo, gapLogo)
+	setGap(s.sidebarGapLists, gapLists && (todayNeeded > 0 || histRows > 0))
+	setGap(s.sidebarGapTodayHistory, gapTodayHistory && todayNeeded > 0 && histRows > 0)
+	setGap(s.sidebarGapHistoryDash, gapHistoryDash)
+	setGap(s.sidebarGapFooter, gapFooter && (hintVisible || workspaceH > 0))
+	setGap(s.sidebarGapFooterSplit, gapFooterSplit && hintVisible && workspaceH > 0)
+
 	if s.sidebarList != nil {
 		s.sidebarList.Node.Visible = histH > 0
 		s.sidebarList.Node.Style.Height = core.Px(histH)
@@ -508,7 +646,6 @@ func (s *Shell) applySidebarHeights() {
 		s.sidebarTodayList.Node.MarkDirty()
 	}
 	if s.sidebarHint != nil {
-		hintVisible := !compact && usable-(fixed+histH+todayH) >= 1
 		s.sidebarHint.Node.Visible = hintVisible
 		if hintVisible {
 			s.sidebarHint.Node.MarkDirty()

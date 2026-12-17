@@ -191,50 +191,57 @@ type Shell struct {
 	backend                Backend
 	nav                    *opentui.Navigator
 
-	brand                 *widgets.Text
-	headerTitle           *widgets.Text
-	headerHint            *widgets.Text
-	sidebarWrap           *core.Node
-	sidebarLogo           *core.Node
-	sidebarDash           *core.Node
-	sidebarDashRows       []sidebarDashRow
-	sidebarDashHover      int
-	sidebarNew            *core.Node
-	sidebarList           *widgets.VirtualList
-	sidebarTodayList      *widgets.VirtualList
-	sidebarFilter         *widgets.Input
-	sidebarEmpty          *widgets.Text
-	sidebarSessions       []SessionSummary
-	sidebarRows           []sidebarRow
-	sidebarTodayRows      []sidebarRow
-	sidebarHistoryRows    []sidebarRow
-	sidebarFilterText     string
-	sidebarGrouping       string
-	sidebarCompact        bool
-	sidebarHistoryCompact bool
-	sidebarTerminalH      int
-	workspaceText         *widgets.Text
-	branchText            *widgets.Text
-	sidebarHint           *widgets.Text
-	welcomeWrap           *core.Node
-	welcome               *widgets.Markdown
-	list                  *widgets.VirtualList
-	composerWrap          *core.Node
-	composer              *widgets.Textarea
-	composerPreview       *core.Node
-	composerPreviewText   *widgets.Text
-	composerPreviewImage  *core.Node
-	composerPreviewRemove *widgets.Text
-	stickyScreen          *stickyImageScreen
-	frameNativeRects      []core.Rect
-	slashBar              *widgets.Text
-	slashList             []slashCommandSpec
-	slashIdx              int
-	statusIcon            *widgets.Spinner
-	statusText            *widgets.Text
-	statusRaw             string
-	modeText              *widgets.Text
-	meter                 *widgets.Meter
+	brand                  *widgets.Text
+	headerTitle            *widgets.Text
+	headerHint             *widgets.Text
+	sidebarWrap            *core.Node
+	sidebarLogo            *core.Node
+	sidebarDash            *core.Node
+	sidebarDashRows        []sidebarDashRow
+	sidebarDashHover       int
+	sidebarNew             *core.Node
+	sidebarList            *widgets.VirtualList
+	sidebarTodayList       *widgets.VirtualList
+	sidebarFilter          *widgets.Input
+	sidebarEmpty           *widgets.Text
+	sidebarSessions        []SessionSummary
+	sidebarRows            []sidebarRow
+	sidebarTodayRows       []sidebarRow
+	sidebarHistoryRows     []sidebarRow
+	sidebarGapLogo         *core.Node
+	sidebarGapLists        *core.Node
+	sidebarGapTodayHistory *core.Node
+	sidebarGapHistoryDash  *core.Node
+	sidebarGapFooter       *core.Node
+	sidebarGapFooterSplit  *core.Node
+	sidebarDashSpaced      bool
+	sidebarFilterText      string
+	sidebarGrouping        string
+	sidebarCompact         bool
+	sidebarHistoryCompact  bool
+	sidebarTerminalH       int
+	workspaceText          *widgets.Text
+	branchText             *widgets.Text
+	sidebarHint            *widgets.Text
+	welcomeWrap            *core.Node
+	welcome                *widgets.Markdown
+	list                   *widgets.VirtualList
+	composerWrap           *core.Node
+	composer               *widgets.Textarea
+	composerPreview        *core.Node
+	composerPreviewText    *widgets.Text
+	composerPreviewImage   *core.Node
+	composerPreviewRemove  *widgets.Text
+	stickyScreen           *stickyImageScreen
+	frameNativeRects       []core.Rect
+	slashBar               *widgets.Text
+	slashList              []slashCommandSpec
+	slashIdx               int
+	statusIcon             *widgets.Spinner
+	statusText             *widgets.Text
+	statusRaw              string
+	modeText               *widgets.Text
+	meter                  *widgets.Meter
 
 	entries           []*Entry
 	nextEntryID       int
@@ -682,6 +689,8 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 
 	s.sidebarLogo = s.newSidebarLogo()
 	s.sidebarWrap.AddChild(s.sidebarLogo)
+	s.sidebarGapLogo = s.newSidebarSpacer("tui2.sidebar.gap.logo")
+	s.sidebarWrap.AddChild(s.sidebarGapLogo)
 
 	sideTitle := widgets.NewText("tui2.sidebar.title", widgets.TextOptions{
 		Text:  "SESSIONS",
@@ -751,6 +760,9 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	}
 	s.sidebarWrap.AddChild(s.sidebarNew)
 
+	s.sidebarGapLists = s.newSidebarSpacer("tui2.sidebar.gap.lists")
+	s.sidebarWrap.AddChild(s.sidebarGapLists)
+
 	s.sidebarTodayList = widgets.NewVirtualList("tui2.sidebar.today", widgets.VirtualListOptions{
 		FixedItemHeight: 2,
 		ShowScrollbar:   true,
@@ -765,6 +777,8 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	})
 	s.sidebarTodayList.Node.Style.FlexShrink = 0
 	s.sidebarWrap.AddChild(s.sidebarTodayList.Node)
+	s.sidebarGapTodayHistory = s.newSidebarSpacer("tui2.sidebar.gap.todayHistory")
+	s.sidebarWrap.AddChild(s.sidebarGapTodayHistory)
 
 	s.sidebarList = widgets.NewVirtualList("tui2.sidebar.list", widgets.VirtualListOptions{
 		FixedItemHeight: 2,
@@ -783,9 +797,13 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	})
 	s.sidebarList.Node.Style.FlexShrink = 0
 	s.sidebarWrap.AddChild(s.sidebarList.Node)
+	s.sidebarGapHistoryDash = s.newSidebarSpacer("tui2.sidebar.gap.historyDash")
+	s.sidebarWrap.AddChild(s.sidebarGapHistoryDash)
 
 	s.sidebarDash = s.newSidebarDashboard()
 	s.sidebarWrap.AddChild(s.sidebarDash)
+	s.sidebarGapFooter = s.newSidebarSpacer("tui2.sidebar.gap.footer")
+	s.sidebarWrap.AddChild(s.sidebarGapFooter)
 
 	s.sidebarHint = widgets.NewText("tui2.sidebar.hint", widgets.TextOptions{
 		Text:     "alt+f filter \u00b7 ctrl+n",
@@ -796,6 +814,8 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarHint.Node.Style.Height = core.Px(1)
 	s.sidebarHint.Node.Style.FlexShrink = 0
 	s.sidebarWrap.AddChild(s.sidebarHint.Node)
+	s.sidebarGapFooterSplit = s.newSidebarSpacer("tui2.sidebar.gap.footerSplit")
+	s.sidebarWrap.AddChild(s.sidebarGapFooterSplit)
 
 	s.workspaceText = widgets.NewText("tui2.sidebar.workspace", widgets.TextOptions{
 		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},

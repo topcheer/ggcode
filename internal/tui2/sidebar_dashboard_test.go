@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 
 	"github.com/topcheer/ggcode/internal/provider"
@@ -109,6 +110,85 @@ func TestSidebarDashboardStatsAndHotspots(t *testing.T) {
 	}
 	if rows[0].Action != nil || rows[1].Action != nil {
 		t.Fatal("stats rows should not be clickable")
+	}
+}
+
+func TestSidebarSpaciousLayoutAddsWhitespace(t *testing.T) {
+	sim := newSim(t, 80, 25)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	now := time.Now()
+	sessions := []SessionSummary{
+		{ID: "t1", Title: "Today One", Detail: "today detail", UpdatedAt: now.Add(-time.Hour)},
+		{ID: "t2", Title: "Today Two", Detail: "second detail", UpdatedAt: now.Add(-2 * time.Hour)},
+	}
+	for i := 1; i <= 7; i++ {
+		sessions = append(sessions, SessionSummary{
+			ID:        "h" + string(rune('0'+i)),
+			Title:     "Hist " + string(rune('0'+i)),
+			Detail:    "glm-5.4 \u00b7 11-28 04:00",
+			UpdatedAt: now.Add(-time.Duration(48+24*i) * time.Hour),
+		})
+	}
+	sh := New(Options{
+		App:             app,
+		SessionName:     "Today One",
+		Backend:         &fakeBackend{info: SessionInfo{WorkingDir: "/Volumes/new/ggai/ggcode"}},
+		Sessions:        sessions,
+		ActiveSessionID: "t1",
+	})
+	gapCount := func() int {
+		n := 0
+		for _, g := range []*core.Node{sh.sidebarGapLogo, sh.sidebarGapLists, sh.sidebarGapTodayHistory, sh.sidebarGapHistoryDash, sh.sidebarGapFooter, sh.sidebarGapFooterSplit} {
+			if g != nil && g.Visible && g.Style.Height.Value > 0 {
+				n++
+			}
+		}
+		return n
+	}
+
+	// A medium-tall terminal trades two-line history rows for five compact
+	// rows plus visible blank lines between sections.
+	sh.sidebarTerminalH = 38
+	sh.sidebarCompact = false
+	sh.rebuildSidebar()
+	if !sh.sidebarHistoryCompact {
+		t.Fatal("expected one-line history rows at medium height to make room for spacing")
+	}
+	if !sh.sidebarDashSpaced {
+		t.Fatal("expected a gap between stats and hotspot rows")
+	}
+	if got := gapCount(); got < 5 {
+		t.Fatalf("visible sidebar gaps = %d, want >= 5", got)
+	}
+	for _, node := range []*core.Node{sh.sidebarGapLogo, sh.sidebarGapLists, sh.sidebarGapHistoryDash, sh.sidebarGapFooter} {
+		if node == nil || !node.Visible {
+			t.Fatalf("key sidebar spacer not visible at h=38")
+		}
+	}
+	if sh.sidebarList.Node.Style.Height.Value != 6 {
+		t.Fatalf("history viewport height = %v, want 6 (header + five sessions)", sh.sidebarList.Node.Style.Height.Value)
+	}
+
+	// Very tall terminals restore two-line history rows and the shortcut hint
+	// while keeping section gaps.
+	sh.sidebarTerminalH = 48
+	sh.rebuildSidebar()
+	if sh.sidebarHistoryCompact {
+		t.Fatal("expected two-line history rows on a very tall terminal")
+	}
+	if !sh.sidebarHint.Node.Visible {
+		t.Fatal("expected shortcut hint when extra space is available")
+	}
+	if got := gapCount(); got < 5 {
+		t.Fatalf("very tall sidebar gaps = %d, want >= 5", got)
+	}
+
+	// Compact terminals stay dense with no spacer rows.
+	sh.sidebarTerminalH = 25
+	sh.sidebarCompact = true
+	sh.rebuildSidebar()
+	if gapCount() != 0 || sh.sidebarDashSpaced {
+		t.Fatalf("compact layout should not spend rows on gaps: gaps=%d spaced=%v", gapCount(), sh.sidebarDashSpaced)
 	}
 }
 
