@@ -1208,11 +1208,8 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		}
 	}
 	if tuiFrontendFlag == "opentui" {
-		if replPendingSessionLock != nil {
-			defer replPendingSessionLock.Release()
-		}
 		trace.Mark("opentui frontend fork")
-		return runOpenTUI(ag, policy, cfg, store, workingDir, resumeID, startupNotices, registry, tui2RuntimeDeps{
+		return runOpenTUI(ag, policy, cfg, store, workingDir, resumeID, replPendingSessionLock, startupNotices, registry, tui2RuntimeDeps{
 			mcpMgr:     mcpMgr,
 			pluginMgr:  pluginMgr,
 			knight:     knightAgent,

@@ -56,17 +56,21 @@ type ShareInvite struct {
 // Options configures the opentui shell. App is optional for tests; when nil the
 // shell creates its own opentui app.
 type Options struct {
-	App                  *opentui.App
-	Title                string
-	SessionName          string
-	Model                string
-	Vendor               string
-	Backend              Backend
-	Messages             []Message
-	Sessions             []SessionSummary
-	ActiveSessionID      string
-	OnSubmit             func(string)
-	OnSessionSelect      func(string)
+	App             *opentui.App
+	Title           string
+	SessionName     string
+	Model           string
+	Vendor          string
+	Backend         Backend
+	Messages        []Message
+	Sessions        []SessionSummary
+	ActiveSessionID string
+	OnSubmit        func(string)
+	OnSessionSelect func(string)
+	// BeforeSessionSelect optionally acquires/checks a session lock before the
+	// shell mutates active state. Returning a *SessionLockError blocks the
+	// switch with an actionable warning.
+	BeforeSessionSelect  func(string) error
 	OnNewSession         func()
 	OnSessionRename      func(id, title string) error
 	OnSessionDelete      func(id string) error
@@ -1605,6 +1609,10 @@ func (s *Shell) selectSession(id string, allowOverlay bool) bool {
 	if idx < 0 {
 		return false
 	}
+	if msg, blocked := s.sessionSelectBlocked(picked); blocked {
+		s.notifySessionLocked(msg)
+		return false
+	}
 	s.flushPendingDraft()
 	s.activeSess = id
 	s.rebuildSidebar()
@@ -1713,13 +1721,27 @@ func (s *Shell) buildSidebarRow(index int) *core.Node {
 		if sess.Pinned {
 			displayTitle = "\u2605 " + displayTitle
 		}
+		if sess.Locked {
+			displayTitle = sessionLockMarker + " " + displayTitle
+		}
 		title := textutil.Truncate(displayTitle, tw, "\u2026")
 		titleStyle := core.Style{Fg: th.Text, Bg: bg}
 		if active {
 			titleStyle.Bold = true
+		} else if sess.Locked {
+			titleStyle.Fg = th.Muted
 		}
 		ctx.Text(tx, n.Bounds.Y, title, titleStyle, "")
 		detail := sess.Detail
+		if sess.Locked {
+			if badge := s.sessionLockBadge(sess); badge != "" {
+				if detail != "" {
+					detail = badge + " \u00b7 " + detail
+				} else {
+					detail = badge
+				}
+			}
+		}
 		if len(sess.Tags) > 0 {
 			detail = "#" + strings.Join(sess.Tags, " #") + " \u00b7 " + detail
 		}

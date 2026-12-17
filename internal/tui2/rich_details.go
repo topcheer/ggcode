@@ -125,6 +125,15 @@ func sessionDetailMarkdown(sess SessionSummary) string {
 	if sess.Pinned {
 		b.WriteString(mdField("pinned", "yes"))
 	}
+	if sess.Locked {
+		b.WriteString(mdField("locked", "yes (another instance)"))
+		if sess.LockHolderPID > 0 {
+			b.WriteString(mdField("pid", fmt.Sprintf("%d", sess.LockHolderPID)))
+		}
+		if sess.LockHolderSuspended {
+			b.WriteString(mdField("suspended", "yes"))
+		}
+	}
 	b.WriteString(mdField("preview", sess.Preview))
 	if len(sess.Tags) > 0 {
 		b.WriteString(mdField("tags", strings.Join(sess.Tags, ", ")))

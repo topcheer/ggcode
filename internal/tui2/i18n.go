@@ -426,6 +426,11 @@ var zhUIStrings = map[string]string{
 	"Update":                 "更新",
 	"Filter update details…": "过滤更新详情…",
 	"Confirm":                "确认",
+	"This session is locked by another instance":          "该会话已被其他实例锁定",
+	"This session is locked by another instance (PID %d)": "该会话已被其他实例锁定（PID %d）",
+	"Locked by a SUSPENDED instance (PID %d): `fg` in its terminal or `kill -CONT %d` to resume it, `kill -KILL %d` to stop it": "该会话被已挂起的实例锁定（PID %d）：在其终端 fg 或 kill -CONT %d 恢复，或 kill -KILL %d 结束它",
+	"locked":    "已锁定",
+	"suspended": "已挂起",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or

@@ -15,7 +15,7 @@ import (
 // openTUIBranchSession forks (or rewinds) the active session, saves it and
 // switches the agent/backend to it. Returns the summary and transcript rows so
 // the opentui shell can update in place.
-func openTUIBranchSession(ag *agent.Agent, backend *tui2.AgentBackend, cfg *config.Config, store session.Store, workingDir string, dropRounds int, rewind bool) (tui2.BranchResult, error) {
+func openTUIBranchSession(ag *agent.Agent, backend *tui2.AgentBackend, cfg *config.Config, store session.Store, workingDir string, dropRounds int, rewind bool, locks *tui2SessionLocks) (tui2.BranchResult, error) {
 	var result tui2.BranchResult
 	if backend == nil {
 		return result, fmt.Errorf("agent backend unavailable")
@@ -108,6 +108,11 @@ func openTUIBranchSession(ag *agent.Agent, backend *tui2.AgentBackend, cfg *conf
 		}
 	} else if err := store.Save(branched); err != nil {
 		return result, fmt.Errorf("save branch: %w", err)
+	}
+	if locks != nil {
+		if err := locks.switchTo(branched.ID); err != nil {
+			return result, fmt.Errorf("lock branch session: %w", err)
+		}
 	}
 	activateTUISession(ag, backend, store, branched)
 	applySessionProvider(ag, cfg, branched)

@@ -68,6 +68,7 @@ func runOpenTUI(
 	cfg *config.Config,
 	store session.Store,
 	workingDir, resumeID string,
+	initialSessionLock *session.SessionLock,
 	startupNotices []string,
 	registry *toolpkg.Registry,
 	deps tui2RuntimeDeps,
@@ -91,6 +92,24 @@ func runOpenTUI(
 				debug.Log("tui2", "save new session: %v", err)
 			}
 		}
+	}
+
+	// Own the session flock for the lifetime of the opentui shell. Root hands
+	// over the lock it acquired for an unlocked resume/auto-load session; a
+	// freshly created session acquires its own lock here.
+	storeDir, _ := session.DefaultDir()
+	locks := newTUI2SessionLocks(storeDir, initialSessionLock)
+	defer locks.release()
+	if ses != nil && ses.ID != "" {
+		if err := locks.switchTo(ses.ID); err != nil {
+			debug.Log("tui2", "initial session lock %s: %v", ses.ID, err)
+			startupNotices = append(startupNotices, "Warning: session lock unavailable: "+err.Error())
+		}
+	}
+	summaries := func(activeID, activeTitle string) []tui2.SessionSummary {
+		out := loadSessionSummaries(store, workingDir, activeID, activeTitle)
+		locks.annotate(out, activeID)
+		return out
 	}
 
 	backend := tui2.NewAgentBackend(ag, policy)
@@ -183,8 +202,11 @@ func runOpenTUI(
 			if err := os.Chdir(path); err != nil {
 				return err
 			}
+			lockID := locks.currentSessionID()
+			locks.release()
 			if err := restart.ExecRestart(executable, args, os.Environ()); err != nil {
 				_ = os.Chdir(old)
+				_ = locks.switchTo(lockID)
 				return err
 			}
 			return nil
@@ -208,7 +230,13 @@ func runOpenTUI(
 			if ag != nil && ag.IsAutopilotMode() {
 				args = append(args, "--bypass")
 			}
-			return restart.ExecRestart(executable, args, os.Environ())
+			lockID := locks.currentSessionID()
+			locks.release()
+			if err := restart.ExecRestart(executable, args, os.Environ()); err != nil {
+				_ = locks.switchTo(lockID)
+				return err
+			}
+			return nil
 		},
 		OnboardingRequired: strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
 		Title:              "ggcode \u00b7 opentui",
@@ -217,12 +245,22 @@ func runOpenTUI(
 		Vendor:             cfg.Vendor,
 		Backend:            backend,
 		Messages:           msgs,
-		Sessions:           loadSessionSummaries(store, workingDir, ses.ID, ses.Title),
+		Sessions:           summaries(ses.ID, ses.Title),
 		ActiveSessionID:    ses.ID,
 		ModelOptions:       openTUIModelOptions(cfg),
+		BeforeSessionSelect: func(id string) error {
+			return locks.switchTo(id)
+		},
 		OnSessionSelect: func(id string) {
+			if err := locks.switchTo(id); err != nil {
+				sh.SetStatus("Session locked: " + err.Error())
+				return
+			}
 			loaded, err := store.Load(id)
 			if err != nil || loaded == nil {
+				if prev := backend.Session(); prev != nil {
+					_ = locks.switchTo(prev.ID)
+				}
 				sh.SetStatus("Failed to load session")
 				debug.Log("tui2", "switch session %s: %v", id, err)
 				return
@@ -230,11 +268,15 @@ func runOpenTUI(
 			activateTUISession(ag, backend, store, loaded)
 			applySessionProvider(ag, cfg, loaded)
 			sh.SetMessages(messagesFromSession(loaded))
-			sh.SetSessions(loadSessionSummaries(store, workingDir, loaded.ID, loaded.Title), loaded.ID)
+			sh.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
 			sh.SetStatus("Switched to " + loaded.Title)
 		},
 		OnNewSession: func() {
 			ns := newOpenTUISession(cfg, workingDir)
+			if err := locks.switchTo(ns.ID); err != nil {
+				sh.SetStatus("Session lock unavailable: " + err.Error())
+				return
+			}
 			if store != nil {
 				if err := store.Save(ns); err != nil {
 					debug.Log("tui2", "save new session: %v", err)
@@ -242,7 +284,7 @@ func runOpenTUI(
 			}
 			activateTUISession(ag, backend, store, ns)
 			sh.SetMessages(nil)
-			sh.SetSessions(loadSessionSummaries(store, workingDir, ns.ID, ns.Title), ns.ID)
+			sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 			sh.SetStatus("Started new session")
 		},
 		OnSessionRename: func(id, title string) error {
@@ -737,7 +779,12 @@ func runOpenTUI(
 			if debugMode {
 				_ = os.Setenv("GGCODE_DEBUG", "1")
 			}
-			_ = restart.ExecRestart(execPath, args, os.Environ())
+			lockID := locks.currentSessionID()
+			locks.release()
+			if err := restart.ExecRestart(execPath, args, os.Environ()); err != nil {
+				_ = locks.switchTo(lockID)
+				debug.Log("tui2", "restart failed: %v", err)
+			}
 		},
 		OnUpdateReview: func() (tui2.UpdateReview, error) {
 			execPath, _ := os.Executable()
@@ -792,7 +839,10 @@ func runOpenTUI(
 			if ag != nil && ag.IsAutopilotMode() {
 				args = append(args, "--bypass")
 			}
+			lockID := locks.currentSessionID()
+			locks.release()
 			if err := restart.ExecRestart(execPath, args, os.Environ()); err != nil {
+				_ = locks.switchTo(lockID)
 				return "", fmt.Errorf("update prepared but restart failed: %w", err)
 			}
 			return fmt.Sprintf("Update %s prepared; restarting ggcode…", prepared.Version), nil
@@ -822,7 +872,7 @@ func runOpenTUI(
 			return hits
 		},
 		OnSessionBranch: func(dropRounds int, rewind bool) (tui2.BranchResult, error) {
-			return openTUIBranchSession(ag, backend, cfg, store, workingDir, dropRounds, rewind)
+			return openTUIBranchSession(ag, backend, cfg, store, workingDir, dropRounds, rewind, locks)
 		},
 		OnSessionBranches: func() []tui2.BranchInfo {
 			return openTUIBranchList(backend, store)
@@ -887,7 +937,7 @@ func runOpenTUI(
 			if cur := backend.Session(); cur != nil {
 				activeID, activeTitle = cur.ID, cur.Title
 			}
-			sh.SetSessions(loadSessionSummaries(store, workingDir, activeID, activeTitle), activeID)
+			sh.SetSessions(summaries(activeID, activeTitle), activeID)
 			return nil
 		},
 		OnModelSwitch: func(vendor, endpoint, model string) error {
@@ -917,7 +967,7 @@ func runOpenTUI(
 						debug.Log("tui2", "persist model switch: %v", err)
 					}
 				}
-				sh.SetSessions(loadSessionSummaries(store, workingDir, cur.ID, cur.Title), cur.ID)
+				sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
 			}
 			return nil
 		},
@@ -935,16 +985,19 @@ func runOpenTUI(
 				if err := store.Save(ns); err != nil {
 					debug.Log("tui2", "save replacement session: %v", err)
 				}
+				if err := locks.switchTo(ns.ID); err != nil {
+					debug.Log("tui2", "lock replacement session: %v", err)
+				}
 				activateTUISession(ag, backend, store, ns)
 				sh.SetMessages(nil)
-				sh.SetSessions(loadSessionSummaries(store, workingDir, ns.ID, ns.Title), ns.ID)
+				sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 				sh.SetStatus("Deleted session \u00b7 started new session")
 				return nil
 			}
 			if cur != nil {
-				sh.SetSessions(loadSessionSummaries(store, workingDir, cur.ID, cur.Title), cur.ID)
+				sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
 			} else {
-				sh.SetSessions(loadSessionSummaries(store, workingDir, "", ""), "")
+				sh.SetSessions(summaries("", ""), "")
 			}
 			sh.SetStatus("Deleted session")
 			return nil
@@ -954,7 +1007,7 @@ func runOpenTUI(
 			if cur == nil {
 				return
 			}
-			sh.SetSessions(loadSessionSummaries(store, workingDir, cur.ID, cur.Title), cur.ID)
+			sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
 		},
 		MCPProvider: func() []tui2.MCPInfo { return openTUIMCPInfos(deps.mcpMgr) },
 		OnMCPAction: func(action, name string) error {

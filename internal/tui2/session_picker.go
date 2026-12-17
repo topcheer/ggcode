@@ -33,10 +33,22 @@ func (s *Shell) OpenSessions() {
 				if sess.Pinned {
 					label = "\u2605 " + label
 				}
+				if sess.Locked {
+					label = sessionLockMarker + " " + label
+				}
 				if sess.ID == s.activeSess {
 					label += "  (current)"
 				}
 				desc := sess.Detail
+				if sess.Locked {
+					if badge := s.sessionLockBadge(sess); badge != "" {
+						if desc != "" {
+							desc = badge + " \u00b7 " + desc
+						} else {
+							desc = badge
+						}
+					}
+				}
 				if len(sess.Tags) > 0 {
 					desc = "#" + strings.Join(sess.Tags, " #") + " \u00b7 " + desc
 				}
@@ -65,6 +77,9 @@ func (s *Shell) OpenSessions() {
 				}
 				if sess.Pinned {
 					lines = append(lines, "pinned: yes")
+				}
+				if sess.Locked {
+					lines = append(lines, "locked: "+s.sessionLockMessage(sess.LockHolderPID, sess.LockHolderSuspended))
 				}
 				return strings.Join(lines, "\n")
 			}
@@ -160,9 +175,14 @@ func (s *Shell) switchSessionFromPicker(pl *listPanelState, item widgets.SelectI
 		pl.close()
 		return
 	}
-	pl.close()
 	// The navigator pop can still be settling when close returns; allow this
 	// switch to proceed even if the picker is briefly reported as the live
 	// layer. Public SelectSession keeps its overlay guard.
-	s.selectSession(id, true)
+	//
+	// Keep the picker open when the switch is rejected (for example a session
+	// locked by another instance) so the warning stays visible and the user
+	// can immediately pick another row.
+	if s.selectSession(id, true) {
+		pl.close()
+	}
 }

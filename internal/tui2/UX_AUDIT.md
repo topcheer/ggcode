@@ -152,6 +152,14 @@ baseline and the prioritized backlog for making it a complete daily driver.
   `TestSetMessagesImageOrderAndContentDedupe`,
   `TestStreamingDuplicateImagesDedupeOnceAndStayInOrder`,
   `TestImageAliasClickJumpsToAnchor`.
+- Session locks are enforced in the opentui shell: the active session is held
+  for the whole process lifetime, session switches/new/branch/delete move the
+  lock atomically, and restart/update/workspace/profile exec handoffs release
+  it first. Locked sessions in the sidebar and `/sessions` show a `⊘` marker and
+  `locked (PID n)` detail (or suspended-PID badge); clicking/Entering one shows
+  the holder warning with `fg` / `kill -CONT` / `kill -KILL` guidance and keeps
+  the current session. Tests: `TestLockedSessionShowsMarkerAndBlocksSwitch`,
+  `TestSessionPickerLockedKeepsPanelOpenAndShowsSuspendedHint`.
 - Error guidance expanded to context limits, missing model/endpoint,
   network/timeout failures and 5xx provider outages. Tests:
   `TestProviderErrorGuidance`, `TestGenericErrorHasNoGuidance`.

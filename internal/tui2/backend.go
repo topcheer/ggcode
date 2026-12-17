@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/permission"
@@ -30,6 +31,31 @@ type SessionSummary struct {
 	Pinned    bool
 	Tags      []string
 	UpdatedAt time.Time
+	// Lock state populated by the host when another instance owns this
+	// session's lock. The active session held by this shell is never marked
+	// locked.
+	Locked              bool
+	LockHolderPID       int
+	LockHolderSuspended bool
+}
+
+// SessionLockError reports that a session cannot be opened because another
+// ggcode instance holds its lock. PID is 0 when the holder could not be
+// determined; Suspended marks a Ctrl-Z'd holder so the UI can suggest fg or
+// kill -CONT.
+type SessionLockError struct {
+	PID       int
+	Suspended bool
+}
+
+func (e *SessionLockError) Error() string {
+	if e == nil || e.PID <= 0 {
+		return "session is locked by another instance"
+	}
+	if e.Suspended {
+		return fmt.Sprintf("session is locked by a suspended instance (PID %d)", e.PID)
+	}
+	return fmt.Sprintf("session is locked by another instance (PID %d)", e.PID)
 }
 
 // BranchResult is returned by OnSessionBranch after creating a fork/rewind
