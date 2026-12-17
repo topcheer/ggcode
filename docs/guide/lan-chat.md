@@ -235,6 +235,16 @@ ggcode instance A (mDNS broadcast)  ←→  ggcode instance B (mDNS broadcast)
   instances interoperable without letting a public constant bypass an
   operator-configured secret.
 - **Privacy**: Messages stay on your LAN — nothing goes through external servers.
+- **Network changes**: The local interface layout is polled every 5s
+  (`a2a.netwatch`). When the machine's IPv4 changes (DHCP renewal) or the
+  adapter switches (Wi-Fi ⇄ Ethernet), the instance rebuilds everything derived
+  from that address: the advertised endpoint and agent-card URL, the roster
+  entry, the mDNS advertisement (sockets re-bound to the interfaces that are up,
+  A records re-announced with the new address), the LAN Chat seat endpoint plus a
+  presence push to known peers, and the UDP multicast membership/sender. No
+  restart is needed; peers usually see the seat at its new address within a few
+  seconds. A seat that is offline (no non-loopback IPv4) keeps its last usable
+  address rather than advertising `127.0.0.1`.
 
 ## Desktop GUI
 

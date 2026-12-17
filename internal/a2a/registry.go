@@ -145,6 +145,55 @@ func (r *Registry) SelfID() string {
 	return r.selfID
 }
 
+// UpdateSelfEndpoint replaces the registered self's advertised endpoint (and
+// derived agent-card URL) after the local IP changed, and republishes the roster
+// entry. mDNS is NOT restarted here - call Reannounce for that, so the two halves
+// can be driven independently and only once per network change. It reports
+// whether the endpoint actually differed.
+func (r *Registry) UpdateSelfEndpoint(endpoint string) bool {
+	if endpoint == "" {
+		return false
+	}
+	r.mu.Lock()
+	if r.selfInfo == nil || r.selfInfo.Endpoint == endpoint {
+		r.mu.Unlock()
+		return false
+	}
+	r.selfInfo.Endpoint = endpoint
+	r.selfInfo.AgentCardURL = endpoint + "/.well-known/agent.json"
+	info := *r.selfInfo
+	ws := info.Workspace
+	r.mu.Unlock()
+	if ws != "" {
+		RosterUpsert(ws, info)
+	}
+	return true
+}
+
+// Reannounce restarts the mDNS advertisement from the interfaces and IPv4
+// addresses the machine has right now. Register pinned both at startup: the
+// server sockets stayed bound to an interface that a switch may have retired,
+// the A records kept the old IP, and an interface that came up later was never
+// joined - so peers could neither find us on the new network nor resolve our
+// new address. start() closes the previous server/browser first (#5629), which
+// also drops whatever the browser had cached from the old network.
+func (r *Registry) Reannounce() {
+	r.mu.Lock()
+	have := r.selfInfo != nil
+	var info InstanceInfo
+	if have {
+		info = *r.selfInfo
+	}
+	ifaces := r.interfaces
+	r.mu.Unlock()
+	if !have || r.mdnsSvc == nil {
+		return
+	}
+	if err := r.mdnsSvc.start(info, ifaces); err != nil {
+		debug.Log("a2a.registry", "mDNS re-announce failed: %v", err)
+	}
+}
+
 // SelfWorkspace returns the registered self's workspace ("" before Register).
 func (r *Registry) SelfWorkspace() string {
 	r.mu.Lock()

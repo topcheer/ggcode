@@ -25,6 +25,10 @@ type TokenProvider interface {
 }
 
 type Client struct {
+	// baseMu guards baseURL: the local bridge client is built from the A2A
+	// server endpoint, which moves when the machine's IP changes, so the URL
+	// can be replaced at runtime (SetBaseURL) while requests read it.
+	baseMu     sync.RWMutex
 	baseURL    string
 	apiKey     string
 	httpClient *http.Client
@@ -120,6 +124,25 @@ func NewClient(baseURL, apiKey string, opts ...ClientOption) *Client {
 	return c
 }
 
+func (c *Client) base() string {
+	c.baseMu.RLock()
+	defer c.baseMu.RUnlock()
+	return c.baseURL
+}
+
+// SetBaseURL replaces the endpoint this client talks to. Used after a network
+// change for the bridge client that talks to our own A2A server: its endpoint
+// host is the machine's IPv4, which moves when the address or adapter changes.
+func (c *Client) SetBaseURL(baseURL string) {
+	u := strings.TrimRight(baseURL, "/")
+	if u == "" {
+		return
+	}
+	c.baseMu.Lock()
+	c.baseURL = u
+	c.baseMu.Unlock()
+}
+
 func (c *Client) Discover(ctx context.Context) (*AgentCard, error) {
 	card, err := c.fetchCard(ctx, "/.well-known/agent-card.json")
 	if err != nil {
@@ -136,7 +159,7 @@ var errCardWellKnownNotFound = errors.New("a2a discover: well-known card path no
 var errCardInvalid = errors.New("a2a discover: response is not a valid agent card")
 
 func (c *Client) fetchCard(ctx context.Context, path string) (*AgentCard, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base()+path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("a2a discover: %w", err)
 	}
@@ -402,7 +425,7 @@ func (c *Client) SendMessageStream(ctx context.Context, skill, text string) (<-c
 		return nil, fmt.Errorf("a2a stream: marshal request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base(), bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("a2a stream: %w", err)
 	}
@@ -540,7 +563,7 @@ func (c *Client) Resubscribe(ctx context.Context, taskID string) (<-chan JSONRPC
 		return nil, fmt.Errorf("a2a resubscribe: marshal request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base(), bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("a2a resubscribe: %w", err)
 	}
@@ -618,9 +641,10 @@ func retryRPCLater(ctx context.Context, attempt int, backoff *time.Duration, met
 }
 
 func (c *Client) rpc(ctx context.Context, method string, params interface{}, result interface{}) error {
-	pb := peerBreakerFor(c.baseURL)
+	base := c.base()
+	pb := peerBreakerFor(base)
 	if pb != nil && !pb.allow() {
-		return &peerCircuitOpenError{Peer: c.baseURL, Method: method, Cooldown: peerBreakerCooldown}
+		return &peerCircuitOpenError{Peer: base, Method: method, Cooldown: peerBreakerCooldown}
 	}
 	err := c.rpcCore(ctx, method, params, result)
 	if pb != nil {
@@ -647,7 +671,7 @@ func (c *Client) rpcCore(ctx context.Context, method string, params interface{},
 
 	backoff := 100 * time.Millisecond
 	for attempt := 1; ; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base(), bytes.NewReader(body))
 		if err != nil {
 			return fmt.Errorf("a2a %s: %w", method, err)
 		}

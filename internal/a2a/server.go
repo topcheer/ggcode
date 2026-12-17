@@ -49,6 +49,17 @@ type Server struct {
 	allowWildcardPushConfigs bool
 	pushClient               *http.Client
 
+	// wildcardHost records that the listener was bound to the wildcard address,
+	// so the host in the agent-card URL is the machine's preferred IPv4 and has
+	// to follow the machine when its network changes (RefreshEndpoint). A server
+	// bound to a concrete address keeps it: that is the operator's choice.
+	wildcardHost bool
+
+	// endpointListeners are called with the new endpoint whenever
+	// RefreshEndpoint moves it (network change), so clients built from the
+	// startup endpoint can follow the machine's address.
+	endpointListeners []func(string)
+
 	// #5575 runtime introspection (additive; empty mode = handler absent,
 	// legacy behavior byte-identical).
 	introspectorV3 RuntimeIntrospectorV3
@@ -180,10 +191,12 @@ func (s *Server) Start() error {
 	}
 	addr := ln.Addr().String()
 	host, port, _ := net.SplitHostPort(addr)
-	if host == "0.0.0.0" || host == "::" {
+	wildcard := host == "0.0.0.0" || host == "::" || host == ""
+	if wildcard {
 		host = PreferredIP()
 	}
 	s.cardMu.Lock()
+	s.wildcardHost = wildcard
 	s.card.URL = fmt.Sprintf("%s://%s:%s", scheme, host, port)
 	cardURL := s.card.URL
 	s.cardMu.Unlock()
@@ -215,6 +228,67 @@ func (s *Server) Endpoint() string {
 	s.cardMu.RLock()
 	defer s.cardMu.RUnlock()
 	return s.card.URL
+}
+
+// RefreshEndpoint re-derives the host in the agent-card URL from the primary
+// local IPv4 when the server listens on a wildcard address. The URL is computed
+// once at Start; after the machine's IP changes (DHCP renewal, adapter switch)
+// it kept naming the address the machine no longer owns, so every peer that
+// resolved us through the card or the endpoint we advertised failed to connect.
+// It returns the (possibly unchanged) endpoint and whether it changed.
+func (s *Server) RefreshEndpoint() (string, bool) {
+	s.cardMu.Lock()
+	if !s.wildcardHost || s.card.URL == "" {
+		cur := s.card.URL
+		s.cardMu.Unlock()
+		return cur, false
+	}
+	u, err := url.Parse(s.card.URL)
+	if err != nil || u.Port() == "" {
+		cur := s.card.URL
+		s.cardMu.Unlock()
+		return cur, false
+	}
+	host := PreferredIP()
+	if host == "" || host == u.Hostname() {
+		cur := s.card.URL
+		s.cardMu.Unlock()
+		return cur, false
+	}
+	// PreferredIP falls back to 127.0.0.1 when the machine has no non-loopback
+	// IPv4 at all (offline, isolated LAN). Advertising loopback to peers would
+	// point them at their own device, so the last usable address stays until a
+	// real interface comes back and the next refresh picks it up.
+	if ip := net.ParseIP(host); ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
+		cur := s.card.URL
+		s.cardMu.Unlock()
+		return cur, false
+	}
+	fresh := fmt.Sprintf("%s://%s", u.Scheme, net.JoinHostPort(host, u.Port()))
+	s.card.URL = fresh
+	listeners := make([]func(string), len(s.endpointListeners))
+	copy(listeners, s.endpointListeners)
+	s.cardMu.Unlock()
+
+	// Listeners (the local MCP bridge client built from the startup endpoint)
+	// follow the seat to its new address.
+	for _, fn := range listeners {
+		fn(fresh)
+	}
+	return fresh, true
+}
+
+// OnEndpointChange registers a callback fired with the new endpoint whenever
+// RefreshEndpoint moves it (network change). Clients that were built from the
+// startup endpoint (the local MCP bridge) use it to follow the machine's
+// address.
+func (s *Server) OnEndpointChange(fn func(string)) {
+	if fn == nil {
+		return
+	}
+	s.cardMu.Lock()
+	s.endpointListeners = append(s.endpointListeners, fn)
+	s.cardMu.Unlock()
 }
 
 func (s *Server) AgentCard() AgentCard {
