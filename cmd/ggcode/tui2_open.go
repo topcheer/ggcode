@@ -1245,7 +1245,7 @@ func openTUIModelOptions(cfg *config.Config) []tui2.ModelOption {
 		sort.Strings(endpoints)
 		for _, endpoint := range endpoints {
 			ep := vc.Endpoints[endpoint]
-			models := make([]string, 0, len(ep.Models)+3)
+			models := make([]string, 0, len(ep.Models))
 			add := func(m string) {
 				m = strings.TrimSpace(m)
 				if m == "" {
