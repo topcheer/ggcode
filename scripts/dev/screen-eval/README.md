@@ -81,8 +81,11 @@ tree and a browser:
   SendInput only work on the active desktop; an RDP session must be kept
   attached, e.g. via `tscon`). Edge is the default browser. The walk uses the
   UIA **raw** view (Chromium keeps its page out of the control view) down to
-  depth 14; the page's controls appear as `@dN button/edit` entries next to
-  the OCR text.
+  depth 18; the page's controls appear as `@dN button/edit` entries next to
+  the OCR text. The depth floor matters: the page's Submit button sits under
+  a `<div>` wrapper at depth 15, so a 14-level walk listed the form's inputs
+  and the wrapper but not the button (`GGCODE_UIA_RAW=file` appends every raw
+  walk when a page element seems to be missing).
 
 How a page value becomes an element differs per platform: macOS exposes
 static text in the accessibility tree and adds `ocr_text`; Windows adds
@@ -93,4 +96,21 @@ value, and what a screen reader would read out (`GGCODE_ATSPI_RAW=file` dumps
 the unfiltered Linux walk when a page element seems missing).
 
 Model credentials come from the usual `~/.ggcode/ggcode.yaml` and
-`keys.env` on the machine that runs the harness.
+`keys.env` on the machine that runs the harness (`config.ConfigPath()`).
+`-model` only overrides the model of the vendor/endpoint selected in that
+file - it cannot switch vendor, so a machine configured for `zai` will reject
+`-model deepseek-flash` with "model does not exist". The summary line prints
+the resolved `(vendor/endpoint)` next to the model.
+
+Two observation rules matter when a planner batches several actions per step
+(`click @d26` / `type X` / `click @d27`):
+
+- `@dN` refs keep their number while the same element (role, label, frame) is
+  still on screen. Each action re-observes, and renumbering made the second
+  ref unknown or aimed at a different element that had taken over the number.
+  A *changed* element (counter 3 -> 4, a button becoming "Submitted") is a new
+  element and gets a fresh ref; its old ref fails safe.
+- Windows reports the walked window's rect, so elements whose centre is
+  outside it (a DOM row scrolled below the fold) are listed under `Off-screen`
+  with no ref: clicking there lands on the desktop and deactivates the window
+  (seen live: the `tabs` task went into an activate/alt-tab loop).

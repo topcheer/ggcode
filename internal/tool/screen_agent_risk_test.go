@@ -33,6 +33,8 @@ func TestParseAgentRisk(t *testing.T) {
 }
 
 func TestAgentScored(t *testing.T) {
+	resetDesktopRefs()
+	defer resetDesktopRefs()
 	storeDesktopRefs([]desktopElement{
 		{Ref: "@e1", Role: "textfield", Label: "Search", X: 0, Y: 0, W: 100, H: 20},
 		{Ref: "@e2", Role: "button", Label: "Delete", X: 0, Y: 40, W: 100, H: 20},

@@ -76,7 +76,10 @@ func findAndClickWith(ctx context.Context, searchText string, maxDepth, index in
 
 	matches, err := parseDesktopElementMatches(findRes.Content)
 	if err != nil || len(matches) == 0 {
-		return Result{Content: fmt.Sprintf("No UI element found matching %q", searchText)}, nil
+		// A click that never happened is a failure: the agent loop must record it
+		// as an error, not "ok" (seen live: click "Submit" reported ok on a name
+		// that was not in the tree and the planner believed the form was sent).
+		return Result{IsError: true, Content: fmt.Sprintf("No UI element found matching %q", searchText)}, nil
 	}
 
 	m, ok := pickDesktopMatch(matches, index)
@@ -84,7 +87,7 @@ func findAndClickWith(ctx context.Context, searchText string, maxDepth, index in
 		return Result{IsError: true, Content: fmt.Sprintf("%d framed matches for %q; index %d is out of range (index is 1-based, 0 = smallest)", countFramed(matches), searchText, index)}, nil
 	}
 	if m.Frame == nil {
-		return Result{Content: fmt.Sprintf("Found %d matches for %q but none had clickable coordinates", len(matches), searchText)}, nil
+		return Result{IsError: true, Content: fmt.Sprintf("Found %d matches for %q but none had clickable coordinates", len(matches), searchText)}, nil
 	}
 
 	cx := int(m.Frame.X + m.Frame.W/2)

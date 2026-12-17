@@ -482,7 +482,7 @@ Answer with COMMAND LINES ONLY - no prose, no markdown, at most 4 lines:
   note <text>                    records a note, acts on nothing
   done <summary>                 the task is complete
 
-Rules: prefer element refs (@eN) from the table; answer with one action when the next one depends on its result; never invent elements or coordinates you cannot justify from the observation; when the task is already complete reply only "done <summary>"; destructive actions are refused unless the caller passed confirm_risky. A done line is checked against the observation: before you write it, confirm the observation shows the result the task asked for (the typed text in the right field, the requested number, the confirmation message), not just that you issued the actions.`
+Rules: prefer element refs (@dN) from the table; answer with one action when the next one depends on its result; never invent elements or coordinates you cannot justify from the observation; when the task is already complete reply only "done <summary>"; destructive actions are refused unless the caller passed confirm_risky. A done line is checked against the observation: before you write it, confirm the observation shows the result the task asked for (the typed text in the right field, the requested number, the confirmation message), not just that you issued the actions.`
 
 func (r *agentRun) plannerPrompt(step int, obs string) string {
 	var b strings.Builder

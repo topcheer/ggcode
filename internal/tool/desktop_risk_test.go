@@ -112,6 +112,7 @@ func TestDesktopHeuristicGateInExecute(t *testing.T) {
 func TestDesktopHeuristicGateViaRef(t *testing.T) {
 	tool := DesktopControlTool{}
 	ctx := context.Background()
+	resetDesktopRefs()
 	els := storeDesktopRefs([]desktopElement{
 		{Role: "button", Label: "删除所选项目", X: 10, Y: 10, W: 80, H: 20},
 		{Role: "button", Label: "保存", X: 10, Y: 40, W: 80, H: 20},

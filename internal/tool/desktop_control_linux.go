@@ -252,7 +252,7 @@ def node_name(node):
     # named children is summarised by them instead) and the text is short,
     # which keeps paragraphs out of the table.
     try:
-        for i in range(node.get_child_count()):
+        for i in range(safe_child_count(node)):
             child = node.get_child_at_index(i)
             if child is not None and child.get_name():
                 return ""

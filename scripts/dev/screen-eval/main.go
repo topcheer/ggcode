@@ -563,7 +563,10 @@ func main() {
 		}
 	}
 
-	cfg, err := config.Load("")
+	// Load the real user config: config.Load("") yields a first-run default
+	// (zai/cn-coding-anthropic) and silently ignores ~/.ggcode/ggcode.yaml, so
+	// -model alone could never switch vendor.
+	cfg, err := config.Load(config.ConfigPath())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "screen-eval: config: %v\n", err)
 		os.Exit(2)
@@ -600,7 +603,7 @@ func main() {
 		defer outF.Close()
 	}
 
-	fmt.Printf("screen-eval: %s %s, model %s, %d task(s) x %d\n", runtime.GOOS, runtime.GOARCH, resolved.Model, len(selected), *repeats)
+	fmt.Printf("screen-eval: %s %s, model %s (%s/%s), %d task(s) x %d\n", runtime.GOOS, runtime.GOARCH, resolved.Model, resolved.VendorID, resolved.EndpointID, len(selected), *repeats)
 	passed, total := 0, 0
 	for r := 1; r <= *repeats; r++ {
 		for _, t := range selected {

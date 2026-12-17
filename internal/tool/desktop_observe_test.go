@@ -85,6 +85,8 @@ func TestDesktopObserveParamsClamp(t *testing.T) {
 }
 
 func TestRenderDesktopElementsInteractiveFirstAndCap(t *testing.T) {
+	resetDesktopRefs()
+	defer resetDesktopRefs()
 	var els []desktopElement
 	for i := 0; i < 30; i++ {
 		els = append(els, desktopElement{Role: "AXStaticText", Label: "note", X: 1, Y: 1, W: 10, H: 10})
