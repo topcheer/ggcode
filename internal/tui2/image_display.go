@@ -567,6 +567,21 @@ func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
 			if len(data) > 0 {
 				img.Data = data
 				if origDraw != nil {
+					// Native image draws are flushed outside the cell buffer,
+					// so respect the parent clip ourselves. Otherwise a
+					// partially scrolled thumbnail writes a Kitty placement
+					// past the transcript viewport and corrupts the screen.
+					if ctx != nil && ctx.Clip.W > 0 && ctx.Clip.H > 0 {
+						clipped := n.Bounds.Intersect(ctx.Clip)
+						if clipped.W <= 0 || clipped.H <= 0 {
+							return
+						}
+						saved := n.Bounds
+						n.Bounds = clipped
+						origDraw(n, ctx)
+						n.Bounds = saved
+						return
+					}
 					origDraw(n, ctx)
 				}
 				return

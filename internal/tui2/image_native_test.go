@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/imageproto"
 	"github.com/topcheer/go-opentui/opentui"
 )
@@ -255,4 +257,38 @@ func TestNativeImagePlanITerm2AndTmuxPassthrough(t *testing.T) {
 			t.Fatalf("missing tmux-wrapped Kitty flush: %q", got)
 		}
 	})
+}
+
+func TestNativeImageDrawClipsToViewport(t *testing.T) {
+	path := writeTestPNG(t)
+	sim := newSim(t, 40, 20)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "native-clip", Backend: &fakeBackend{}, ImageProtocol: imageproto.Kitty})
+	ref := ImageRef{Path: path, Label: "dot.png", Source: "test"}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.imageMu.Lock()
+	sh.imageEncoded = map[string][]byte{ref.cacheKey(): data}
+	sh.imageMu.Unlock()
+	node := sh.imageEntryNode("clip.image", ref, 8)
+	node.SetBounds(core.Rect{X: 10, Y: 5, W: 20, H: 8})
+	var draws []core.ImageDraw
+	ctx := core.DrawContext{
+		Buf:    core.NewBuffer(40, 20),
+		Clip:   core.Rect{X: 0, Y: 0, W: 40, H: 7},
+		Images: &draws,
+	}
+	node.Draw(&ctx)
+	if len(draws) != 1 {
+		t.Fatalf("draws = %d, want 1", len(draws))
+	}
+	b := draws[0].Bounds
+	if b.X < 0 || b.Y < 0 || b.X+b.W > 40 || b.Y+b.H > 7 {
+		t.Fatalf("native image bounds %+v escaped clip 40x7", b)
+	}
+	if b.Y != 5 || b.H != 2 {
+		t.Fatalf("native image bounds = %+v, want clipped to y=5 h=2", b)
+	}
 }
