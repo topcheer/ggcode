@@ -27,6 +27,9 @@ const desktopUIAMaxNodes = 400
 const desktopUIAWalkPS = `
 $ErrorActionPreference = 'Stop'
 try {
+  # Labels come back as UTF-8 whatever the system code page is (a CP936
+  # console garbled every Chinese label into the JSON).
+  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
   Add-Type -AssemblyName UIAutomationClient
   Add-Type -AssemblyName UIAutomationTypes
   Add-Type @'
@@ -53,7 +56,15 @@ public class Win32Fg { [DllImport("user32.dll")] public static extern IntPtr Get
     if ($type -eq 'Edit' -and $c.IsPassword) { $role = 'AXSecureTextField' }
     if ($type -eq 'Window' -and $c.ClassName -eq '#32770') { $role = 'AXDialog' }
     $r = $c.BoundingRectangle
-    $nodes.Add(@{ role = $role; label = $c.Name; x = [int]$r.X; y = [int]$r.Y; w = [int]$r.Width; h = [int]$r.Height;
+    # An off-screen element reports Rect.Empty (infinite coordinates): casting
+    # that to Int32 threw and lost the whole walk (seen live: the element list
+    # of Edge was unavailable on every Windows run of screen-eval).
+    if ($r.IsEmpty -or [double]::IsInfinity($r.X) -or [double]::IsInfinity($r.Y) -or [double]::IsInfinity($r.Width) -or [double]::IsInfinity($r.Height)) {
+      $rx = 0; $ry = 0; $rw = 0; $rh = 0
+    } else {
+      $rx = [int]$r.X; $ry = [int]$r.Y; $rw = [int]$r.Width; $rh = [int]$r.Height
+    }
+    $nodes.Add(@{ role = $role; label = $c.Name; x = $rx; y = $ry; w = $rw; h = $rh;
                   depth = $d; enabled = $c.IsEnabled; interactive = ($interactive -contains $type);
                   container = ($containers -contains $type) }) | Out-Null
     if ($d -lt $maxDepth) {
