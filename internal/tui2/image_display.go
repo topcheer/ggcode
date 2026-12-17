@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"image"
+	stddraw "image/draw"
 	"image/png"
 	"io"
 	"math"
@@ -52,6 +53,8 @@ type imagePreviewState struct {
 	ref    ImageRef
 	refs   []ImageRef
 	index  int
+	zoom   int
+	rotate int
 	dlg    *widgets.Dialog
 	body   *core.Node
 	canvas *core.Node
@@ -700,7 +703,7 @@ func (s *Shell) OpenImagePreview(ref ImageRef) {
 		refs = append([]ImageRef{ref}, refs...)
 		index = 0
 	}
-	state := &imagePreviewState{ref: refs[index], refs: refs, index: index}
+	state := &imagePreviewState{ref: refs[index], refs: refs, index: index, zoom: 1}
 	s.imagePreview = state
 	cleanup := func() { s.imagePreview = nil }
 	dlg := widgets.NewDialog(widgets.DialogOptions{
@@ -719,10 +722,10 @@ func (s *Shell) OpenImagePreview(ref ImageRef) {
 	dlg.Body.Style.FlexGrow = 1
 	dlg.Body.Style.FlexShrink = 1
 	dlg.Body.Style.MinHeight = core.Px(1)
-	canvas := s.imageEntryNode("image.preview.canvas", refs[index], 0)
+	canvas := s.previewCanvasNode(state)
 	dlg.Body.AddChild(canvas)
 	hint := widgets.NewText("image.preview.hint", widgets.TextOptions{
-		Text:  s.imagePreviewHint(index+1, len(refs)),
+		Text:  s.previewHint(state),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
@@ -741,6 +744,22 @@ func (s *Shell) OpenImagePreview(ref ImageRef) {
 					delta = -1
 				}
 				s.stepImagePreview(delta)
+				return true
+			}
+		}
+		if ev.Key == core.KeyRune {
+			switch ev.Rune {
+			case '+', '=':
+				s.zoomImagePreview(1)
+				return true
+			case '-', '_':
+				s.zoomImagePreview(-1)
+				return true
+			case 'r', 'R':
+				s.rotateImagePreview()
+				return true
+			case '0':
+				s.resetImagePreviewTransform()
 				return true
 			}
 		}
@@ -767,10 +786,187 @@ func (s *Shell) stepImagePreview(delta int) {
 	}
 	state.index = (state.index + delta + len(state.refs)) % len(state.refs)
 	state.ref = state.refs[state.index]
-	state.body.RemoveChild(state.canvas)
-	state.canvas = s.imageEntryNode("image.preview.canvas", state.ref, 0)
+	state.zoom = 1
+	state.rotate = 0
+	s.rebuildImagePreview()
+}
+
+func (s *Shell) rebuildImagePreview() {
+	state := s.imagePreview
+	if state == nil || state.dlg == nil || state.body == nil {
+		return
+	}
+	if state.canvas != nil {
+		state.body.RemoveChild(state.canvas)
+	}
+	state.canvas = s.previewCanvasNode(state)
 	state.body.AddChild(state.canvas)
-	state.dlg.SetTitle(s.imagePreviewTitle(state.ref, state.index+1, len(state.refs)))
-	state.hint.SetText(s.imagePreviewHint(state.index+1, len(state.refs)))
+	state.dlg.SetTitle(s.previewTitle(state))
+	if state.hint != nil {
+		state.hint.SetText(s.previewHint(state))
+	}
 	state.dlg.Root.MarkDirty()
+}
+
+func (s *Shell) zoomImagePreview(delta int) {
+	state := s.imagePreview
+	if state == nil {
+		return
+	}
+	if state.zoom < 1 {
+		state.zoom = 1
+	}
+	state.zoom += delta
+	if state.zoom < 1 {
+		state.zoom = 1
+	}
+	if state.zoom > 4 {
+		state.zoom = 4
+	}
+	s.rebuildImagePreview()
+}
+
+func (s *Shell) rotateImagePreview() {
+	state := s.imagePreview
+	if state == nil {
+		return
+	}
+	state.rotate = (state.rotate + 90) % 360
+	s.rebuildImagePreview()
+}
+
+func (s *Shell) resetImagePreviewTransform() {
+	state := s.imagePreview
+	if state == nil {
+		return
+	}
+	state.zoom = 1
+	state.rotate = 0
+	s.rebuildImagePreview()
+}
+
+func previewZoom(state *imagePreviewState) int {
+	if state == nil || state.zoom < 1 {
+		return 1
+	}
+	return state.zoom
+}
+
+func (s *Shell) previewTitle(state *imagePreviewState) string {
+	title := s.imagePreviewTitle(state.ref, state.index+1, len(state.refs))
+	if z := previewZoom(state); z > 1 {
+		title += " · " + s.trUI("zoom") + fmt.Sprintf(" %dx", z)
+	}
+	if r := state.rotate % 360; r != 0 {
+		title += fmt.Sprintf(" · %d\u00b0", r)
+	}
+	return title
+}
+
+func (s *Shell) previewHint(state *imagePreviewState) string {
+	base := s.imagePreviewHint(state.index+1, len(state.refs))
+	controls := s.trUI("+/- zoom · r rotate · 0 reset")
+	if base == "" {
+		return controls
+	}
+	return base + " · " + controls
+}
+
+func (s *Shell) previewCanvasNode(state *imagePreviewState) *core.Node {
+	ref := state.ref
+	if previewZoom(state) > 1 || state.rotate%360 != 0 {
+		if transformed, ok := transformPreviewRef(ref, previewZoom(state), state.rotate); ok {
+			ref = transformed
+		}
+	}
+	return s.imageEntryNode("image.preview.canvas", ref, 0)
+}
+
+// transformPreviewRef returns a rotated and center-cropped (zoomed) copy of
+// ref encoded as PNG. The original ref is kept for navigation and titles.
+func transformPreviewRef(ref ImageRef, zoom, rotate int) (ImageRef, bool) {
+	if zoom < 1 {
+		zoom = 1
+	}
+	rotate = ((rotate % 360) + 360) % 360
+	if zoom == 1 && rotate == 0 {
+		return ref, true
+	}
+	var data []byte
+	if len(ref.Data) > 0 {
+		data = ref.Data
+	} else if ref.Path != "" {
+		f, err := os.Open(ref.Path)
+		if err != nil {
+			return ref, false
+		}
+		data, err = io.ReadAll(io.LimitReader(f, ggimage.MaxSize+1))
+		f.Close()
+		if err != nil || len(data) == 0 {
+			return ref, false
+		}
+	} else {
+		return ref, false
+	}
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return ref, false
+	}
+	out := rotateImageDeg(src, rotate)
+	if zoom > 1 {
+		b := out.Bounds()
+		cw, ch := b.Dx()/zoom, b.Dy()/zoom
+		if cw < 1 {
+			cw = 1
+		}
+		if ch < 1 {
+			ch = 1
+		}
+		crop := image.NewRGBA(image.Rect(0, 0, cw, ch))
+		stddraw.Draw(crop, crop.Bounds(), out, image.Pt(b.Min.X+(b.Dx()-cw)/2, b.Min.Y+(b.Dy()-ch)/2), stddraw.Src)
+		out = crop
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, out); err != nil {
+		return ref, false
+	}
+	transformed := ref
+	transformed.Path = ""
+	transformed.Data = buf.Bytes()
+	transformed.MIME = "image/png"
+	return transformed, true
+}
+
+func rotateImageDeg(src image.Image, deg int) image.Image {
+	deg = ((deg % 360) + 360) % 360
+	if deg == 0 {
+		return src
+	}
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	var dst *image.RGBA
+	switch deg {
+	case 90:
+		dst = image.NewRGBA(image.Rect(0, 0, h, w))
+		for y := 0; y < w; y++ {
+			for x := 0; x < h; x++ {
+				dst.Set(x, y, src.At(b.Min.X+y, b.Min.Y+h-1-x))
+			}
+		}
+	case 180:
+		dst = image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				dst.Set(x, y, src.At(b.Min.X+w-1-x, b.Min.Y+h-1-y))
+			}
+		}
+	default: // 270
+		dst = image.NewRGBA(image.Rect(0, 0, h, w))
+		for y := 0; y < w; y++ {
+			for x := 0; x < h; x++ {
+				dst.Set(x, y, src.At(b.Min.X+w-1-y, b.Min.Y+x))
+			}
+		}
+	}
+	return dst
 }

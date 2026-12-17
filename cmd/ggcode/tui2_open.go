@@ -1225,6 +1225,19 @@ func openTUIModelOptions(cfg *config.Config) []tui2.ModelOption {
 			if vendorName == "" {
 				vendorName = vendor
 			}
+			key := strings.TrimSpace(ep.APIKey)
+			if key == "" {
+				key = strings.TrimSpace(vc.APIKey)
+			}
+			auth := strings.ToLower(strings.TrimSpace(ep.AuthType))
+			keyMissing := key == "" && auth != "oauth"
+			keyStatus := "key ready"
+			switch {
+			case auth == "oauth":
+				keyStatus = "oauth"
+			case keyMissing:
+				keyStatus = "key missing"
+			}
 			for _, model := range models {
 				out = append(out, tui2.ModelOption{
 					Vendor:       vendor,
@@ -1232,6 +1245,8 @@ func openTUIModelOptions(cfg *config.Config) []tui2.ModelOption {
 					Model:        model,
 					VendorName:   vendorName,
 					EndpointName: endpoint,
+					KeyStatus:    keyStatus,
+					KeyMissing:   keyMissing,
 				})
 			}
 		}

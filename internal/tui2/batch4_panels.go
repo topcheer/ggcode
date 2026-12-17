@@ -26,7 +26,7 @@ func (s *Shell) OpenImpersonate() {
 	if s.impersonatePanel != nil || s.approval != nil || s.liveTopLayer() != nil {
 		return
 	}
-	report := "Provider impersonation is unavailable in this session."
+	report := s.trUI("Provider impersonation is unavailable in this session.")
 	if s.opts.OnImpersonateReport != nil {
 		if got := strings.TrimSpace(s.opts.OnImpersonateReport()); got != "" {
 			report = got
@@ -71,7 +71,7 @@ func (s *Shell) OpenImpersonate() {
 				Label: func(*listPanelState) string { return "Copy report" },
 				OnClick: func(*listPanelState) {
 					if s.app.CopyText(report) {
-						s.toast("Copied impersonation report", s.theme.Success)
+						s.toast(s.trUI("Copied impersonation report"), s.theme.Success)
 					}
 				},
 			},
@@ -90,7 +90,7 @@ func (s *Shell) OpenStream() {
 	if s.streamPanel != nil || s.approval != nil || s.liveTopLayer() != nil {
 		return
 	}
-	report := "Live streaming is unavailable in this session."
+	report := s.trUI("Live streaming is unavailable in this session.")
 	if s.opts.OnStreamReport != nil {
 		if got := strings.TrimSpace(s.opts.OnStreamReport()); got != "" {
 			report = got

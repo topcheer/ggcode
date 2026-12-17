@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -84,7 +85,13 @@ func (s *Shell) buildProjectRows(sessions []SessionSummary) ([]sidebarRow, bool)
 	}
 	rows := make([]sidebarRow, 0, len(sessions)+len(order))
 	for _, key := range order {
-		rows = append(rows, sidebarRow{Header: s.trUI("Project") + ": " + key, IsHeader: true})
+		label := key
+		if trimmed := strings.TrimSpace(key); trimmed != "" && key != s.trUI("No project") {
+			if base := filepath.Base(trimmed); base != "" && base != "." && base != string(filepath.Separator) {
+				label = base
+			}
+		}
+		rows = append(rows, sidebarRow{Header: s.trUI("Project") + ": " + label, IsHeader: true})
 		for _, sess := range byProject[key] {
 			rows = append(rows, sidebarRow{Session: sess})
 		}

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
+	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/opentui"
 )
@@ -87,5 +89,50 @@ func TestImageSlashListAndClear(t *testing.T) {
 	typeAndEnter(sim, "/image clear")
 	waitForUI(t, app, "images cleared", func() bool {
 		return len(sh.pendingImages) == 0 && strings.Contains(strings.Join(entriesText(sh), "\n"), "Cleared 1 image(s).")
+	})
+}
+
+func TestCtrlVPastesClipboardImage(t *testing.T) {
+	path := writeTestPNG(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "clipboard-image", Backend: &fakeBackend{},
+		ClipboardImageProvider: func() ([]ggimage.Image, error) {
+			return []ggimage.Image{{Data: data, MIME: "image/png", Width: 2, Height: 2}}, nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	sim.InjectKey(tcell.KeyRune, 'v', tcell.ModCtrl)
+	waitForUI(t, app, "clipboard image attached", func() bool {
+		return len(sh.pendingImages) == 1 && sh.pendingImages[0].img.MIME == "image/png"
+	})
+	if got := strings.Join(entriesText(sh), "\n"); !strings.Contains(got, "Attached 1 clipboard image(s).") {
+		t.Fatalf("entries = %q, want attachment notice", got)
+	}
+}
+
+func TestCtrlVFallsBackToTextPaste(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	sim.SetClipboard([]byte("pasted text"))
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "clipboard-text", Backend: &fakeBackend{},
+		ClipboardImageProvider: func() ([]ggimage.Image, error) {
+			return nil, ggimage.ErrClipboardImageUnavailable
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	sim.InjectKey(tcell.KeyRune, 'v', tcell.ModCtrl)
+	waitForUI(t, app, "clipboard text pasted", func() bool {
+		return strings.Contains(sh.composer.Value(), "pasted text") && len(sh.pendingImages) == 0
 	})
 }

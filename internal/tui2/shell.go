@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/core"
@@ -104,53 +105,55 @@ type Options struct {
 	ImageTmuxPassthrough bool
 	// DraftsDir enables per-session unsent composer drafts. Empty disables
 	// persistence; production passes DefaultDraftsDir().
-	DraftsDir         string
-	OnThemeSelect     func(name string) error
-	ThemeName         string
-	Keybindings       map[string]string
-	WorkspaceProvider func() []WorkspaceInfo
-	ActiveWorkspace   string
-	OnWorkspaceSelect func(path string) error
-	ProfileProvider   func() []ProfileInfo
-	ActiveProfile     string
-	OnProfileSelect   func(path string) error
-	OnModelSwitch     func(vendor, endpoint, model string) error
-	ModelOptions      []ModelOption
-	OnTurnComplete    func()
-	MCPProvider       func() []MCPInfo
-	OnMCPAction       func(action, name string) error
-	IMProvider        func() []IMAdapterInfo
-	OnIMAction        func(action, name string) error
-	TaskProvider      func() []TaskInfo
-	OnTaskStatus      func(id, status string) error
-	CronProvider      func() []CronInfo
-	OnCronAction      func(action, id string) error
-	OnCronCreate      func(schedule, prompt string, recurring, queueIfBusy bool) error
-	OnCronUpdate      func(id, schedule, prompt string, queueIfBusy bool) error
-	OnCronValidate    func(schedule string) (string, error)
-	OnWebUIURL        func() string
-	OnShareStart      func() (ShareInvite, error)
-	OnShareStop       func() error
-	OnShareStatus     func() string
-	OnStreamEvent     func(provider.StreamEvent)
-	OnUserPrompt      func(string)
-	OnRestart         func(debug bool)
-	OnUpdateCheck     func() (string, error)
-	OnUpdateApply     func() (string, error)
-	OnUpdateReview    func() (UpdateReview, error)
-	MCPConfigProvider func() []MCPServerConfigInfo
-	OnMCPSave         func(MCPServerConfigInfo) error
-	IMConfigProvider  func() []IMAdapterConfigInfo
-	OnIMSave          func(original string, in IMAdapterConfigInfo) error
-	OnIMDelete        func(name string) error
-	OnIMBind          func(name string) error
-	OnIMUnbind        func(name string) error
-	OnIMClearChannel  func(name string) error
-	OnIMQR            func(name string) (qr, uri string, err error)
-	SettingsProvider  func() SettingsInput
-	OnSettingsSave    func(SettingsInput) error
-	PluginProvider    func() []PluginInfo
-	Theme             *Theme
+	DraftsDir     string
+	OnThemeSelect func(name string) error
+	ThemeName     string
+	Keybindings   map[string]string
+	// ClipboardImageProvider overrides clipboard image discovery in tests.
+	ClipboardImageProvider func() ([]ggimage.Image, error)
+	WorkspaceProvider      func() []WorkspaceInfo
+	ActiveWorkspace        string
+	OnWorkspaceSelect      func(path string) error
+	ProfileProvider        func() []ProfileInfo
+	ActiveProfile          string
+	OnProfileSelect        func(path string) error
+	OnModelSwitch          func(vendor, endpoint, model string) error
+	ModelOptions           []ModelOption
+	OnTurnComplete         func()
+	MCPProvider            func() []MCPInfo
+	OnMCPAction            func(action, name string) error
+	IMProvider             func() []IMAdapterInfo
+	OnIMAction             func(action, name string) error
+	TaskProvider           func() []TaskInfo
+	OnTaskStatus           func(id, status string) error
+	CronProvider           func() []CronInfo
+	OnCronAction           func(action, id string) error
+	OnCronCreate           func(schedule, prompt string, recurring, queueIfBusy bool) error
+	OnCronUpdate           func(id, schedule, prompt string, queueIfBusy bool) error
+	OnCronValidate         func(schedule string) (string, error)
+	OnWebUIURL             func() string
+	OnShareStart           func() (ShareInvite, error)
+	OnShareStop            func() error
+	OnShareStatus          func() string
+	OnStreamEvent          func(provider.StreamEvent)
+	OnUserPrompt           func(string)
+	OnRestart              func(debug bool)
+	OnUpdateCheck          func() (string, error)
+	OnUpdateApply          func() (string, error)
+	OnUpdateReview         func() (UpdateReview, error)
+	MCPConfigProvider      func() []MCPServerConfigInfo
+	OnMCPSave              func(MCPServerConfigInfo) error
+	IMConfigProvider       func() []IMAdapterConfigInfo
+	OnIMSave               func(original string, in IMAdapterConfigInfo) error
+	OnIMDelete             func(name string) error
+	OnIMBind               func(name string) error
+	OnIMUnbind             func(name string) error
+	OnIMClearChannel       func(name string) error
+	OnIMQR                 func(name string) (qr, uri string, err error)
+	SettingsProvider       func() SettingsInput
+	OnSettingsSave         func(SettingsInput) error
+	PluginProvider         func() []PluginInfo
+	Theme                  *Theme
 }
 
 type queuedPrompt struct {
@@ -171,6 +174,8 @@ type Shell struct {
 	keybindingDescriptions map[string]string
 	keybindingWarnings     []string
 	workspaces             []WorkspaceInfo
+	projectAllowsMu        sync.Mutex
+	projectAllows          map[string]bool
 	profiles               []ProfileInfo
 	backend                Backend
 	nav                    *opentui.Navigator
@@ -939,6 +944,7 @@ func (s *Shell) bindKeys() {
 		{"bookmark.toggle", "alt+b", "Bookmark latest response", s.toggleBookmarkLatest},
 		{"message.copy_last", "alt+c", "Copy latest response", s.copyLastResponse},
 		{"selection.copy", "ctrl+shift+c", "Copy selection", func() { s.app.CopySelection() }},
+		{"clipboard.paste", "ctrl+v", "Paste image or text", s.pasteClipboard},
 		{"transcript.page_up", "pgup", "Scroll up one page", func() {
 			if s.liveTopLayer() == nil {
 				s.scrollTranscriptPage(-1)
@@ -1301,8 +1307,22 @@ func (s *Shell) startSpinner() {
 	s.spinnerStop = s.app.AddTicker(90*time.Millisecond, func(time.Time) {
 		if s.running || s.compacting {
 			s.statusIcon.Advance()
+			if s.running && s.composer != nil {
+				s.composer.Placeholder = s.busyPlaceholderText()
+				s.composer.Node.MarkDirty()
+			}
 		}
 	})
+}
+
+func (s *Shell) busyPlaceholderText() string {
+	frames := widgets.DefaultSpinnerFrames()
+	frame := frames[0]
+	if s.statusIcon != nil && len(s.statusIcon.Frames) > 0 {
+		frames = s.statusIcon.Frames
+		frame = frames[s.statusIcon.Frame()%len(frames)]
+	}
+	return frame + " " + s.trUI(composerBusyPlaceholder)
 }
 
 func (s *Shell) stopSpinner() {
@@ -1646,7 +1666,7 @@ func (s *Shell) buildSidebarRow(index int) *core.Node {
 		header.Style.Height = core.Px(1)
 		header.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 			ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
-			ctx.Text(n.Bounds.X, n.Bounds.Y, label, core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true}, "")
+			ctx.Text(n.Bounds.X, n.Bounds.Y, textutil.Truncate(label, n.Bounds.W, "…"), core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true}, "")
 		}
 		return header
 	}
@@ -2209,10 +2229,10 @@ func (s *Shell) startTurn(prompt string, images []attachedImage) {
 	s.currentReasoning = nil
 	s.thinkMode = false
 	s.thinkPartial = ""
-	s.composer.Placeholder = composerBusyPlaceholder
-	s.composer.Node.MarkDirty()
-	s.SetStatus("Thinking\u2026")
+	s.SetStatus("Thinking…")
 	s.startSpinner()
+	s.composer.Placeholder = s.busyPlaceholderText()
+	s.composer.Node.MarkDirty()
 	s.list.ScrollToBottom()
 	content := s.buildTurnContent(prompt, images)
 	go s.runBackendTurn(ctx, turn, prompt, content)

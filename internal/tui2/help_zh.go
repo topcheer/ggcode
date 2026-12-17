@@ -14,7 +14,7 @@ const helpTextZH = `# 键盘快捷键
 - **Alt+M** 切换模型 · **Ctrl+G** 切换推理强度
 - **Alt+↑/↓** 上一个/下一个会话
 - **Ctrl+N** 新建会话 · **Ctrl+L** 清空对话
-- **Ctrl+Shift+C** 复制 · **Alt+I** 图片 · **Alt+C** 复制回复 · **Ctrl+Q** 退出
+- **Ctrl+V** 粘贴图片或文本 · **Ctrl+Shift+C** 复制 · **Alt+I** 图片 · **Alt+C** 复制回复 · **Ctrl+Q** 退出
 - 审批：**y** 允许 · **a** 总是允许 · **n/Esc** 拒绝 · 提问：**↑↓/Space/Enter**
 - **Ctrl+C** 按一次关闭面板 · 按两次退出/停止运行
 

@@ -19,14 +19,14 @@ func (s *Shell) OpenDebug() {
 	}
 	entries := debug.RingHistoryMax(200, "")
 	var b strings.Builder
-	b.WriteString("# Debug log\n\n")
+	b.WriteString("# " + s.trUI("Debug log") + "\n\n")
 	if path := debug.MainLogPath(); path != "" {
-		b.WriteString("- log file: `" + path + "`\n")
+		b.WriteString("- " + s.trUI("log file") + ": `" + path + "`\n")
 	}
 	if len(entries) == 0 {
-		b.WriteString("\n_No in-memory debug entries yet. Enable GGCODE_DEBUG=1 for file logging._\n")
+		b.WriteString("\n_" + s.trUI("No in-memory debug entries yet. Enable GGCODE_DEBUG=1 for file logging.") + "_\n")
 	} else {
-		b.WriteString(fmt.Sprintf("- showing %d recent entries (newest first)\n\n", len(entries)))
+		b.WriteString(fmt.Sprintf("- %s %d %s\n\n", s.trUI("showing"), len(entries), s.trUI("recent entries (newest first)")))
 		for i := len(entries) - 1; i >= 0; i-- {
 			e := entries[i]
 			line := fmt.Sprintf("%s [%s] %s", e.Time, e.Category, e.Message)
@@ -48,7 +48,7 @@ func (s *Shell) OpenDebug() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "debug.log",
-		Title:       "Debug log",
+		Title:       s.trUI("Debug log"),
 		Width:       96,
 		ScrollBody:  true,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
@@ -67,7 +67,7 @@ func (s *Shell) OpenDebug() {
 	dlg.Body.AddChild(body.Node)
 	bindDialogScrollKeys(dlg)
 	hint := widgets.NewText("debug.hint", widgets.TextOptions{
-		Text:  "\u2191\u2193 pgup/pgdn scroll \u00b7 esc close",
+		Text:  s.trUI("↑↓ pgup/pgdn scroll · esc close"),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})

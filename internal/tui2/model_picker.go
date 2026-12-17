@@ -47,7 +47,7 @@ func modelOptionEndpointName(o ModelOption) string {
 	return o.Endpoint
 }
 
-func modelOptionDetail(o ModelOption, current bool) string {
+func (s *Shell) modelOptionDetail(o ModelOption, current bool) string {
 	vendor := modelOptionVendorName(o)
 	endpoint := modelOptionEndpointName(o)
 	detail := vendor
@@ -58,11 +58,18 @@ func modelOptionDetail(o ModelOption, current bool) string {
 			detail = endpoint
 		}
 	}
+	if o.KeyStatus != "" {
+		if detail != "" {
+			detail += " · " + s.trUI(o.KeyStatus)
+		} else {
+			detail = s.trUI(o.KeyStatus)
+		}
+	}
 	if current {
 		if detail != "" {
-			detail += " \u00b7 current"
+			detail += " · " + s.trUI("current")
 		} else {
-			detail = "current"
+			detail = s.trUI("current")
 		}
 	}
 	return detail
@@ -213,7 +220,7 @@ func (s *Shell) filterModels(query string) {
 		items = append(items, widgets.SelectItem{
 			ID:          fmt.Sprintf("model-%d", i),
 			Label:       opt.Model,
-			Description: modelOptionDetail(opt, cur),
+			Description: s.modelOptionDetail(opt, cur),
 		})
 	}
 	s.modelSel.SetItems(items)
@@ -241,6 +248,10 @@ func (s *Shell) selectModelFromPicker() {
 		return
 	}
 	opt := s.modelOptions[s.modelHits[idx]]
+	if opt.KeyMissing {
+		s.toast(s.trUI("API key missing for")+" "+modelOptionVendorName(opt), s.theme.Warning)
+		return
+	}
 	if s.isCurrentModel(opt) {
 		s.modelDLG.Close()
 		s.SetStatus("Already using " + opt.Model)
@@ -256,6 +267,6 @@ func (s *Shell) selectModelFromPicker() {
 	}
 	s.modelDLG.Close()
 	s.updateInfo()
-	s.SetStatus(fmt.Sprintf("Model: %s \u00b7 %s", opt.Model, modelOptionDetail(opt, false)))
+	s.SetStatus(fmt.Sprintf("Model: %s · %s", opt.Model, s.modelOptionDetail(opt, false)))
 	s.toast("Switched model to "+opt.Model, s.theme.Success)
 }

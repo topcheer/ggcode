@@ -232,7 +232,7 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 	case EntryUser, EntrySystem, EntryError:
 		return wrappedHeight(e.Text, cw, textutil.WrapWord)
 	case EntryAssistant:
-		h := widgets.MarkdownHeight(e.Text, cw, s.markdownOpts(e.Text))
+		h := s.markdownHeightWithTables(e.Text, cw)
 		if h < 1 {
 			h = 1
 		}
@@ -250,7 +250,7 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 		if strings.TrimSpace(body) == "" {
 			return 1
 		}
-		h := widgets.MarkdownHeight(body, cw, s.markdownOpts(body))
+		h := s.markdownHeightWithTables(body, cw)
 		if h < 1 {
 			h = 1
 		}
@@ -419,8 +419,7 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 		})
 		add(body.Node)
 	case EntryAssistant:
-		body := widgets.NewMarkdown(row.ID+".body", s.markdownOpts(e.Text))
-		add(body.Node)
+		add(s.newMarkdownNode(row.ID+".body", e.Text))
 	case EntryReasoning:
 		if e.Expanded {
 			body := widgets.NewText(row.ID+".body", widgets.TextOptions{
@@ -452,8 +451,7 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 			if strings.TrimSpace(bodyText) == "" {
 				bodyText = "waiting for output\u2026"
 			}
-			body := widgets.NewMarkdown(row.ID+".body", s.markdownOpts(bodyText))
-			add(body.Node)
+			add(s.newMarkdownNode(row.ID+".body", bodyText))
 		}
 	case EntryTool:
 		if e.Tool.Expanded {

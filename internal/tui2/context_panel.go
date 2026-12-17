@@ -62,8 +62,8 @@ func (s *Shell) OpenInstructions() {
 		catalog, _ = s.backend.(ContextCatalog)
 	}
 	if catalog == nil {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Instructions are unavailable in this session."}, true)
-		s.SetStatus("Instructions unavailable")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Instructions are unavailable in this session.")}, true)
+		s.SetStatus(s.trUI("Instructions unavailable"))
 		return
 	}
 	docs := catalog.ContextDocs()
@@ -76,7 +76,7 @@ func (s *Shell) OpenInstructions() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "instructions",
-		Title:       "Instructions & memory",
+		Title:       s.trUI("Instructions & memory"),
 		Width:       88,
 		ScrollBody:  true,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
@@ -224,7 +224,7 @@ func (s *Shell) OpenGitDiff() {
 		}
 	}
 	if root == "" {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Diff unavailable: no working directory."}, true)
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Diff unavailable: no working directory.")}, true)
 		return
 	}
 	s.diffRoot = root
@@ -237,7 +237,7 @@ func (s *Shell) OpenGitDiff() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "git.diff",
-		Title:       "Working tree diff",
+		Title:       s.trUI("Working tree diff"),
 		Width:       120,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Accent},
@@ -256,7 +256,7 @@ func (s *Shell) OpenGitDiff() {
 	left.Style.MinWidth = core.Px(28)
 	left.Style.Height = core.Percent(100)
 	listTitle := widgets.NewText("git.diff.files.title", widgets.TextOptions{
-		Text: "Changed files", Style: core.Style{Fg: th.Muted, Bold: true}, Wrap: textutil.NoWrap,
+		Text: s.trUI("Changed files"), Style: core.Style{Fg: th.Muted, Bold: true}, Wrap: textutil.NoWrap,
 	})
 	listTitle.Node.Style.Height = core.Px(1)
 	left.AddChild(listTitle.Node)
@@ -329,7 +329,7 @@ func (s *Shell) OpenGitDiff() {
 			files = nil
 			fileList.SetItems(nil)
 			detailHeader.SetText("")
-			diffView.SetText("Diff unavailable: " + err.Error())
+			diffView.SetText(s.trUI("Diff unavailable") + ": " + err.Error())
 			dlg.Title.SetText("Working tree diff · unavailable")
 			return
 		}
@@ -345,7 +345,7 @@ func (s *Shell) OpenGitDiff() {
 		fileList.SetItems(items)
 		if len(files) == 0 {
 			detailHeader.SetText("")
-			diffView.SetText("No uncommitted changes in " + root)
+			diffView.SetText(s.trUI("No uncommitted changes in") + " " + root)
 			dlg.Title.SetText("Working tree diff · clean")
 			return
 		}
@@ -382,8 +382,8 @@ func (s *Shell) OpenGitDiff() {
 		}
 		path := files[selected].Path
 		if s.app.CopyText(path) {
-			s.toast("Copied path: "+path, s.theme.Success)
-			s.SetStatus("Copied diff path")
+			s.toast(s.trUI("Copied path")+": "+path, s.theme.Success)
+			s.SetStatus(s.trUI("Copied diff path"))
 		} else {
 			s.toast("Path: "+path, s.theme.Warning)
 		}

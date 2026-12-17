@@ -22,7 +22,7 @@ const helpText = `# Keyboard shortcuts
 - **Alt+M** switch model · **Ctrl+G** cycle reasoning effort
 - **Alt+↑/↓** previous/next session
 - **Ctrl+N** new session · **Ctrl+L** clear transcript
-- **Ctrl+Shift+C** copy · **Alt+I** image · **Alt+C** copy reply · **Ctrl+Q** quit
+- **Ctrl+V** paste image or text · **Ctrl+Shift+C** copy · **Alt+I** image · **Alt+C** copy reply · **Ctrl+Q** quit
 - Approvals: **y** allow · **a** always · **n/Esc** deny · Questions: **↑↓/Space/Enter**
 - **Ctrl+C** once closes a panel · twice quits/stops a run
 
@@ -165,6 +165,12 @@ func insertDialogFilter(dlg *widgets.Dialog, node *core.Node) {
 
 // OpenHelp opens the keyboard shortcut and slash-command reference.
 func (s *Shell) OpenHelp() {
+	s.openHelp("")
+}
+
+// openHelp opens the help dialog, optionally pre-filtered by query (from
+// `/help <query>`).
+func (s *Shell) openHelp(query string) {
 	if s.helpOpen || s.approval != nil || s.liveTopLayer() != nil {
 		return
 	}
@@ -179,6 +185,7 @@ func (s *Shell) OpenHelp() {
 	var dlg *widgets.Dialog
 	var filter *widgets.Input
 	base := helpDocumentFor(s.language)
+	initial := strings.TrimSpace(query)
 	filter = widgets.NewInput("help.filter", widgets.InputOptions{
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		FocusStyle:  core.Style{Bg: th.Surface, Fg: th.Text},
@@ -223,7 +230,14 @@ func (s *Shell) OpenHelp() {
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
-	md = widgets.NewMarkdown("help.body", s.markdownOpts(base))
+	if initial != "" {
+		filter.SetValue(initial)
+	}
+	body := base
+	if initial != "" {
+		body = filterHelpText(initial, base)
+	}
+	md = widgets.NewMarkdown("help.body", s.markdownOpts(body))
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)

@@ -438,6 +438,14 @@ func (s *Shell) copyLastResponse() {
 
 // --- permission approval modal -------------------------------------------
 
+type approvalScope int
+
+const (
+	approvalOnce approvalScope = iota
+	approvalToolAlways
+	approvalProjectAlways
+)
+
 type approvalState struct {
 	id       string
 	toolName string
@@ -448,9 +456,31 @@ type approvalState struct {
 	resolved bool
 }
 
+// allowToolForProject records a tool as always allowed for this project/session.
+func (s *Shell) allowToolForProject(toolName string) {
+	if strings.TrimSpace(toolName) == "" {
+		return
+	}
+	s.projectAllowsMu.Lock()
+	if s.projectAllows == nil {
+		s.projectAllows = make(map[string]bool)
+	}
+	s.projectAllows[toolName] = true
+	s.projectAllowsMu.Unlock()
+}
+
+func (s *Shell) projectAllowsTool(toolName string) bool {
+	s.projectAllowsMu.Lock()
+	defer s.projectAllowsMu.Unlock()
+	return s.projectAllows[toolName]
+}
+
 // requestApproval blocks the calling backend goroutine until the user resolves
 // the permission modal or the run context is cancelled.
 func (s *Shell) requestApproval(ctx context.Context, toolName, input string) permission.Decision {
+	if s.projectAllowsTool(toolName) {
+		return permission.Allow
+	}
 	id := fmt.Sprintf("approval-%d", s.approvalID.Add(1))
 	resp := make(chan permission.Decision, 1)
 	s.ui(func() { s.openApprovalDialog(id, toolName, input, resp) })
@@ -459,7 +489,7 @@ func (s *Shell) requestApproval(ctx context.Context, toolName, input string) per
 		return d
 	case <-ctx.Done():
 		d := permission.DecisionFromContext(ctx.Err())
-		s.ui(func() { s.resolveApproval(id, d, false) })
+		s.ui(func() { s.resolveApproval(id, d, approvalOnce) })
 		return d
 	}
 }
@@ -565,7 +595,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		approvalScroll = scroll
 	}
 	hint := widgets.NewText("approval.hint", widgets.TextOptions{
-		Text:  "y allow \u00b7 a always allow this tool \u00b7 n / esc deny",
+		Text:  "y allow · p always this project · a always this tool · n / esc deny",
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
@@ -576,24 +606,32 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		Style:   core.Style{Fg: th.Bg, Bg: th.Success, Bold: true},
 		Hover:   core.Style{Fg: th.Bg, Bg: th.Success, Bold: true, Reverse: true},
 		Padding: core.Symmetric(0, 1),
-		OnClick: func() { s.resolveApproval(id, permission.Allow, false) },
+		OnClick: func() { s.resolveApproval(id, permission.Allow, approvalOnce) },
 	})
 	alwaysBtn := widgets.NewButton("approval.always", widgets.ButtonOptions{
 		Label:   "Always allow tool",
 		Style:   core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
 		Hover:   core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
 		Padding: core.Symmetric(0, 1),
-		OnClick: func() { s.resolveApproval(id, permission.Allow, true) },
+		OnClick: func() { s.resolveApproval(id, permission.Allow, approvalToolAlways) },
+	})
+	projectBtn := widgets.NewButton("approval.project", widgets.ButtonOptions{
+		Label:   "Always allow project",
+		Style:   core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
+		Hover:   core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
+		Padding: core.Symmetric(0, 1),
+		OnClick: func() { s.resolveApproval(id, permission.Allow, approvalProjectAlways) },
 	})
 	denyBtn := widgets.NewButton("approval.deny", widgets.ButtonOptions{
 		Label:   "Deny",
 		Style:   core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true},
 		Hover:   core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true, Reverse: true},
 		Padding: core.Symmetric(0, 1),
-		OnClick: func() { s.resolveApproval(id, permission.Deny, false) },
+		OnClick: func() { s.resolveApproval(id, permission.Deny, approvalOnce) },
 	})
 	dlg.Footer.AddChild(allowBtn.Node)
 	dlg.Footer.AddChild(alwaysBtn.Node)
+	dlg.Footer.AddChild(projectBtn.Node)
 	dlg.Footer.AddChild(denyBtn.Node)
 
 	scrollKeys := scrollBoxKeyHandler(approvalScroll)
@@ -603,21 +641,24 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		}
 		switch ev.Key {
 		case core.KeyEsc:
-			s.resolveApproval(id, permission.Deny, false)
+			s.resolveApproval(id, permission.Deny, approvalOnce)
 			return true
 		case core.KeyEnter:
-			s.resolveApproval(id, permission.Allow, false)
+			s.resolveApproval(id, permission.Allow, approvalOnce)
 			return true
 		case core.KeyRune:
 			switch ev.Rune {
 			case 'y', 'Y':
-				s.resolveApproval(id, permission.Allow, false)
+				s.resolveApproval(id, permission.Allow, approvalOnce)
 				return true
 			case 'a', 'A':
-				s.resolveApproval(id, permission.Allow, true)
+				s.resolveApproval(id, permission.Allow, approvalToolAlways)
+				return true
+			case 'p', 'P':
+				s.resolveApproval(id, permission.Allow, approvalProjectAlways)
 				return true
 			case 'n', 'N':
-				s.resolveApproval(id, permission.Deny, false)
+				s.resolveApproval(id, permission.Deny, approvalOnce)
 				return true
 			}
 		}
@@ -638,14 +679,21 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	}
 }
 
-func (s *Shell) resolveApproval(id string, decision permission.Decision, always bool) {
+func (s *Shell) resolveApproval(id string, decision permission.Decision, scope approvalScope) {
 	st := s.approval
 	if st == nil || st.id != id || st.resolved {
 		return
 	}
 	st.resolved = true
-	if always && decision == permission.Allow && s.backend != nil {
-		s.backend.AllowToolAlways(st.toolName)
+	if decision == permission.Allow {
+		switch scope {
+		case approvalToolAlways:
+			if s.backend != nil {
+				s.backend.AllowToolAlways(st.toolName)
+			}
+		case approvalProjectAlways:
+			s.allowToolForProject(st.toolName)
+		}
 	}
 	select {
 	case st.decision <- decision:
@@ -654,9 +702,12 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, always 
 	defer func() {
 		switch decision {
 		case permission.Allow:
-			if always {
+			switch scope {
+			case approvalToolAlways:
 				s.toast("Always allowing "+st.toolName, s.theme.Success)
-			} else {
+			case approvalProjectAlways:
+				s.toast("Always allowing "+st.toolName+" in this project", s.theme.Success)
+			default:
 				s.toast("Allowed "+st.toolName, s.theme.Success)
 			}
 		case permission.Deny:

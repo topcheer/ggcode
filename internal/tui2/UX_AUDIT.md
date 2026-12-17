@@ -7,14 +7,14 @@ baseline and the prioritized backlog for making it a complete daily driver.
 
 | Journey | Current state | Gaps |
 |---|---|---|
-| First run | 3-step onboarding (model, mode, theme) when `OnboardingRequired`; `/onboard` reopens it | No API-key validation feedback inside the picker; no "skip and explore" affordance |
-| Daily chat | Composer, queueing, Ctrl+C cancel/quit state machine, history, find, per-session draft persistence | Busy placeholder is text-only |
-| Tool approvals | Preview + `y`/`a`/`n`/`Esc` | No "always allow this project" distinction beyond tool name |
-| Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete, sidebar filter (`Alt+F`), grouping by recency or project (`/group`) | Sidebar footer shows workspace/branch; project group headers are truncated in narrow sidebars |
-| Images | Auto-detect, thumbnails, fullscreen preview, native Kitty/iTerm2/Sixel, half-block fallback | Preview navigation added in this slice; no zoom/rotate |
-| Customization | `/model`, `/mode`, `/theme`, `/lang`, `/config`, `/onboard`; zh chrome, help and session info translated | Remaining panel body/detail prose is still English |
-| Recovery | Retry, compact, checkpoints, `/debug`, error rows with 401/403/429 guidance | No guided recovery beyond provider auth/quota errors |
-| Help | `/help` with filtering, Ctrl+P palette with shortcut hints and recents, inline slash suggestions | Help content is static per language (no embedded search across commands) |
+| First run | 3-step onboarding (model, mode, theme) when `OnboardingRequired`; `/onboard` reopens it; skip-and-explore item | Key presence/status is shown in onboarding and the model picker; missing keys warn before switching (remote validation happens on first request) |
+| Daily chat | Composer, queueing, Ctrl+C cancel/quit state machine, history, find, per-session draft persistence, animated busy placeholder | None |
+| Tool approvals | Preview + `y` allow once, `p` always this project, `a` always tool, `n`/`Esc` deny | Project allow list is session-scoped (not persisted across restarts) |
+| Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete, sidebar filter (`Alt+F`), grouping by recency or project (`/group`) | None (project headers use basename + ellipsis; footer shows workspace/branch) |
+| Images | Auto-detect, thumbnails, fullscreen preview, native Kitty/iTerm2/Sixel, half-block fallback; Ctrl+V image paste; preview zoom/rotate/reset | None |
+| Customization | `/model`, `/mode`, `/theme`, `/lang`, `/config`, `/onboard`; zh chrome, help, panel hints/details and diagnostic chrome translated | Raw diagnostic report bodies (debug entries, diff lines, goal graph content) remain source format by design |
+| Recovery | Retry, compact, checkpoints, `/debug`, guided error rows for auth, quota, context limit, missing model/endpoint, network/timeout and 5xx | Unknown errors show the raw provider message |
+| Help | `/help` with filter row, `/help <query>` pre-filter, Ctrl+P palette with shortcut hints and recents, inline slash suggestions | None |
 
 ## What is strong
 
@@ -111,6 +111,31 @@ baseline and the prioritized backlog for making it a complete daily driver.
   translated. Test: `TestLowTrafficDetailsChinese`.
 - Bookmark notes are shown inline in the assistant entry header in addition
   to the bookmarks panel.
+- Ctrl+V in the composer pastes clipboard images as pending attachments and
+  falls back to text paste when the clipboard holds no image; `/image paste`
+  remains available. Tests: `TestCtrlVPastesClipboardImage`,
+  `TestCtrlVFallsBackToTextPaste`.
+- GFM pipe tables in assistant markdown render as aligned, wrapping
+  `TextTable` rows (inline cell markup stripped, column alignment honored,
+  fenced code blocks left untouched). Tests: `TestSplitMarkdownTables`,
+  `TestMarkdownTableInsideFenceIgnored`, `TestMarkdownTableRendersInTranscript`.
+- Onboarding shows API-key status and a skip-and-explore item; the model picker
+  surfaces missing keys and warns before switching. Tests:
+  `TestOnboardingShowsMissingKeyAndSkip`, `TestModelPickerWarnsOnMissingKey`.
+- Busy composer placeholder animates the spinner frame and follows `/lang`.
+  Test: `TestBusyPlaceholderAnimatesSpinner`.
+- Approval dialog distinguishes allow once (`y`), always this project (`p`),
+  always this tool (`a`) and deny; project allow skips re-prompting for that
+  tool in the session. Test: `TestApprovalProjectAlwaysSkipsNextPrompt`.
+- Image preview supports center-zoom (`+`/`-`, 1x-4x), rotate (`r`/`R`) and
+  reset (`0`) with title/hint indicators. Test: `TestImagePreviewZoomRotate`.
+- Error guidance expanded to context limits, missing model/endpoint,
+  network/timeout failures and 5xx provider outages. Tests:
+  `TestProviderErrorGuidance`, `TestGenericErrorHasNoGuidance`.
+- `/help <query>` opens help pre-filtered to matching commands/sections. Test:
+  `TestHelpSlashQueryFilters`.
+- Project grouping headers use the project basename plus ellipsis; diagnostic
+  panel chrome and hints follow `/lang`.
 
 ## Prioritized remaining work
 
@@ -122,7 +147,9 @@ still English; that is tracked under P1 below.
 
 ### P1 — polish
 
-- Raw diagnostic panel bodies (debug log, instructions/diff, goal graph, live stream) remain in their source format; panel chrome, hints and structured details are translated.
+All P1 items from 2026-12-17 are closed: panel chrome, hints and structured
+details follow `/lang`; raw diagnostic report bodies (debug entries, diff
+lines, goal graph content) stay in source format by design.
 
 ### P2 — power-user depth
 

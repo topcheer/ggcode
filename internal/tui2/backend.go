@@ -16,6 +16,8 @@ type ModelOption struct {
 	Model        string
 	VendorName   string
 	EndpointName string
+	KeyStatus    string
+	KeyMissing   bool
 }
 
 // SessionSummary is one entry in the session sidebar.

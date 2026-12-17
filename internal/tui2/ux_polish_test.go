@@ -158,3 +158,51 @@ func TestSlashOnboardReopensSetup(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "setup closes", func() bool { return sh.onboardPanel == nil })
 }
+
+func TestImagePreviewZoomRotate(t *testing.T) {
+	path := writeTestPNG(t)
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "image-transform", Backend: &fakeBackend{}})
+	startRun(t, app)
+	uiEval(t, app, func() bool {
+		sh.appendEntry(&Entry{Kind: EntryImage, Done: true, Image: ImageRef{Path: path, Label: "dot.png", Source: "test"}}, true)
+		return true
+	})
+	sim.InjectKey(tcell.KeyRune, 'i', tcell.ModAlt)
+	waitForUI(t, app, "image preview opens", func() bool { return sh.imagePreview != nil })
+
+	sim.InjectKey(tcell.KeyRune, '+', 0)
+	waitForUI(t, app, "zoom in", func() bool { return sh.imagePreview.zoom == 2 })
+	text := waitText(t, app, sim, "zoom 2x")
+	if !strings.Contains(text, "zoom 2x") {
+		t.Fatalf("zoom title missing:\n%s", text)
+	}
+	sim.InjectKey(tcell.KeyRune, 'r', 0)
+	waitForUI(t, app, "rotate", func() bool { return sh.imagePreview.rotate == 90 })
+	waitText(t, app, sim, "90°")
+	sim.InjectKey(tcell.KeyRune, '-', 0)
+	waitForUI(t, app, "zoom out", func() bool { return sh.imagePreview.zoom == 1 })
+	sim.InjectKey(tcell.KeyRune, '0', 0)
+	waitForUI(t, app, "reset transform", func() bool {
+		return sh.imagePreview.zoom == 1 && sh.imagePreview.rotate == 0
+	})
+}
+
+func TestHelpSlashQueryFilters(t *testing.T) {
+	sim := newSim(t, 110, 34)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "help-query", Backend: &fakeBackend{}})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/help theme")
+	waitText(t, app, sim, "/themes")
+	if !sh.helpOpen {
+		t.Fatal("help dialog not open")
+	}
+	waitNoText(t, app, sim, "Keyboard shortcuts")
+	if sh.helpMD == nil || !strings.Contains(sh.helpMD.Text, "/themes") {
+		t.Fatalf("help body not filtered: %q", sh.helpMD.Text)
+	}
+}

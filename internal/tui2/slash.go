@@ -18,7 +18,7 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	arg := strings.TrimSpace(text[len(fields[0]):])
 	switch cmd {
 	case "/help", "/?", "/commands":
-		s.OpenHelp()
+		s.openHelp(arg)
 	case "/onboard":
 		s.OpenOnboarding()
 	case "/info", "/status":

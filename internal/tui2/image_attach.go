@@ -63,7 +63,7 @@ func (s *Shell) handleImageSlash(arg string) {
 		s.SetStatus("Images cleared")
 		return
 	case "paste":
-		imgs, err := ggimage.ReadClipboardImages()
+		imgs, err := s.clipboardImages()
 		if err != nil {
 			s.appendEntry(&Entry{Kind: EntryError, Text: "Clipboard image paste failed: " + err.Error()}, true)
 			return
@@ -72,18 +72,7 @@ func (s *Shell) handleImageSlash(arg string) {
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: "No image found in the clipboard."}, true)
 			return
 		}
-		for i, img := range imgs {
-			ext := strings.TrimPrefix(img.MIME, "image/")
-			if ext == "" || ext == img.MIME {
-				ext = "png"
-			}
-			filename := fmt.Sprintf("clipboard-%d-%d.%s", time.Now().UnixNano(), i, ext)
-			s.pendingImages = append(s.pendingImages, attachedImage{
-				filename:    filename,
-				placeholder: ggimage.Placeholder(filename, img),
-				img:         img,
-			})
-		}
+		s.attachClipboardImages(imgs)
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Attached %d clipboard image(s).", len(imgs))}, true)
 		s.refreshComposerPlaceholder()
 		s.SetStatus(fmt.Sprintf("Images attached · %d", len(s.pendingImages)))
@@ -114,6 +103,48 @@ func (s *Shell) handleImageSlash(arg string) {
 	s.refreshComposerPlaceholder()
 	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Attached image: " + attached.placeholder}, true)
 	s.SetStatus(fmt.Sprintf("Image attached · %d pending", len(s.pendingImages)))
+}
+
+// clipboardImages reads images from the OS clipboard, honoring the test hook.
+func (s *Shell) clipboardImages() ([]ggimage.Image, error) {
+	if s.opts.ClipboardImageProvider != nil {
+		return s.opts.ClipboardImageProvider()
+	}
+	return ggimage.ReadClipboardImages()
+}
+
+// attachClipboardImages appends decoded clipboard images as pending attachments.
+func (s *Shell) attachClipboardImages(imgs []ggimage.Image) {
+	for i, img := range imgs {
+		ext := strings.TrimPrefix(img.MIME, "image/")
+		if ext == "" || ext == img.MIME {
+			ext = "png"
+		}
+		filename := fmt.Sprintf("clipboard-%d-%d.%s", time.Now().UnixNano(), i, ext)
+		s.pendingImages = append(s.pendingImages, attachedImage{
+			filename:    filename,
+			placeholder: ggimage.Placeholder(filename, img),
+			img:         img,
+		})
+	}
+}
+
+// pasteClipboard handles Ctrl+V: when the composer is focused and the
+// clipboard carries an image, attach it; otherwise fall back to text paste.
+func (s *Shell) pasteClipboard() {
+	if s.app == nil {
+		return
+	}
+	if s.liveTopLayer() == nil && s.approval == nil && s.composer != nil && s.app.Focused() == s.composer.Node {
+		if imgs, err := s.clipboardImages(); err == nil && len(imgs) > 0 {
+			s.attachClipboardImages(imgs)
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Attached %d clipboard image(s).", len(imgs))}, true)
+			s.refreshComposerPlaceholder()
+			s.SetStatus(fmt.Sprintf("Images attached · %d", len(s.pendingImages)))
+			return
+		}
+	}
+	s.app.RequestPaste()
 }
 
 func (s *Shell) refreshPendingPreview() {
@@ -158,7 +189,7 @@ func (s *Shell) refreshComposerPlaceholder() {
 	}
 	s.refreshPendingPreview()
 	if s.running {
-		s.composer.Placeholder = composerBusyPlaceholder
+		s.composer.Placeholder = s.busyPlaceholderText()
 		s.composer.Node.MarkDirty()
 		return
 	}

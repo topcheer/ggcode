@@ -17,10 +17,22 @@ func (s *Shell) OpenOnboarding() {
 	if mode == "" {
 		mode = "SUPERVISED"
 	}
+	modelDesc := s.trUI("Choose vendor, endpoint and model")
+	for _, opt := range s.modelOptions {
+		if s.isCurrentModel(opt) {
+			if opt.KeyMissing {
+				modelDesc = s.trUI("key missing")
+			} else if opt.KeyStatus != "" {
+				modelDesc = s.trUI(opt.KeyStatus)
+			}
+			break
+		}
+	}
 	items := []widgets.SelectItem{
-		{ID: "model", Label: s.trUI("Provider / model"), Description: "Choose vendor, endpoint and model"},
+		{ID: "model", Label: s.trUI("Provider / model"), Description: modelDesc},
 		{ID: "mode", Label: s.trUI("Permission mode"), Description: "Current: " + mode},
 		{ID: "theme", Label: s.trUI("Theme"), Description: "Current: " + strings.TrimSpace(s.opts.ThemeName)},
+		{ID: "skip", Label: s.trUI("Skip and explore"), Description: s.trUI("Close setup and start chatting")},
 	}
 	s.onboardPanel = s.openListPanel(listPanelConfig{
 		ID:          "onboarding.panel",
@@ -47,11 +59,18 @@ func (s *Shell) OpenOnboarding() {
 				return "## Provider / model\n\nOpen the model picker to choose a vendor, endpoint and model. The selection is persisted by the existing model-switch path."
 			case "mode":
 				return "## Permission mode\n\nChoose **Supervised** for confirmations or **Bypass** for cruise mode. You can change this later with `/mode` or Shift+Tab."
+			case "skip":
+				return "## Skip and explore\n\nClose setup and start chatting. Reopen it any time with `/onboard`."
 			default:
 				return "## Theme\n\nOpen Settings to choose dark, light or high-contrast. The choice is persisted immediately."
 			}
 		},
 		Hint: func(int) string { return s.trUI("model · mode · theme · finish") },
+		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
+			if item.ID == "skip" {
+				pl.close()
+			}
+		},
 		Actions: []listPanelAction{
 			{
 				Label:   func(*listPanelState) string { return s.trUI("Open model picker") },

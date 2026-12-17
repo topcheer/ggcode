@@ -163,6 +163,12 @@ func TestSidebarProjectGrouping(t *testing.T) {
 		}
 	}
 
+	// Full project paths show the shorter basename so narrow sidebars fit.
+	pathRows := sh.buildSidebarRows([]SessionSummary{{ID: "p1", Title: "P", Project: "/tmp/work/opentui-tui2-shell"}})
+	if len(pathRows) == 0 || pathRows[0].Header != "Project: opentui-tui2-shell" {
+		t.Fatalf("path project header = %+v", pathRows)
+	}
+
 	// With no project metadata, project grouping falls back to recency groups.
 	fallback := sh.buildSidebarRows([]SessionSummary{{ID: "x", Title: "X", UpdatedAt: now}})
 	if len(fallback) == 0 || !fallback[0].IsHeader || fallback[0].Header == "Project: alpha" {

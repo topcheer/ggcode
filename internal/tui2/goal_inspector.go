@@ -17,16 +17,16 @@ func (s *Shell) OpenGoal() {
 		return
 	}
 	if s.opts.GoalProvider == nil {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Goal graph is unavailable in this session."}, true)
-		s.SetStatus("Goal graph unavailable")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Goal graph is unavailable in this session.")}, true)
+		s.SetStatus(s.trUI("Goal graph unavailable"))
 		return
 	}
 	report := strings.TrimSpace(s.opts.GoalProvider())
 	if goal := strings.TrimSpace(s.autopilotGoal()); goal != "" {
-		report = "## Active autopilot goal\n\n" + goal + "\n\n---\n\n" + report
+		report = "## " + s.trUI("Active autopilot goal") + "\n\n" + goal + "\n\n---\n\n" + report
 	}
 	if report == "" {
-		report = "No goal graph in this workspace yet.\n\nUse the `goal_graph` tool to create goals, milestones and tasks."
+		report = s.trUI("No goal graph in this workspace yet.") + "\n\n" + s.trUI("Use the `goal_graph` tool to create goals, milestones and tasks.")
 	}
 	s.goalOpen = true
 	th := s.theme
@@ -37,7 +37,7 @@ func (s *Shell) OpenGoal() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "goal",
-		Title:       "Goal graph",
+		Title:       s.trUI("Goal graph"),
 		Width:       88,
 		ScrollBody:  true,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
@@ -125,7 +125,7 @@ func (s *Shell) OpenInspector() {
 			if !ok {
 				return ""
 			}
-			return "panel: " + item.ID + "\n" + item.Description
+			return s.trUI("panel") + ": " + item.ID + "\n" + item.Description
 		},
 		Hint: func(n int) string { return fmt.Sprintf("%d panels · enter open · esc close", n) },
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
