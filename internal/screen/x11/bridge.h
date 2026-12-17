@@ -45,8 +45,10 @@ void gg_x11_button(Display *dpy, int button, int down);
 void gg_x11_key(Display *dpy, unsigned int keycode, int down);
 void gg_x11_sync(Display *dpy);
 
-// gg_x11_type_unicode types UTF-16 units by remapping a spare keycode to
-// each character's keysym. Returns the number of characters typed or -1.
+// gg_x11_type_unicode types UTF-16 units (as 32-bit words): a character on
+// the keyboard goes through its own keycode (Shift when on the shifted
+// level), anything else through a spare keycode remapped to its keysym.
+// Returns the number of characters typed or -1.
 int gg_x11_type_unicode(Display *dpy, const unsigned int *units, int n);
 
 // Test helpers: a mapped, focused window that records input events, so a

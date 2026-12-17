@@ -146,7 +146,8 @@ int gg_x11_wait_key(Display *dpy, int timeout_ms, unsigned int *keycode, unsigne
 	XEvent ev;
 	if (!pump(dpy, timeout_ms, want_key, &ev)) return 0;
 	*keycode = ev.xkey.keycode;
-	*keysym = (unsigned long)XLookupKeysym(&ev.xkey, 0);
+	// The character the key produced: the shifted level when Shift was held.
+	*keysym = (unsigned long)XLookupKeysym(&ev.xkey, (ev.xkey.state & ShiftMask) ? 1 : 0);
 	return 1;
 }
 
@@ -157,6 +158,17 @@ int gg_x11_wait_button(Display *dpy, int timeout_ms, int *button, int *x, int *y
 	*x = ev.xbutton.x_root;
 	*y = ev.xbutton.y_root;
 	return 1;
+}
+
+// gg_x11_shift_for reports whether a keysym sits on the shifted level of its
+// keycode (uppercase letters, digits' symbols).
+static int gg_x11_shift_for(Display *dpy, KeyCode kc, KeySym ks) {
+	int per = 0;
+	KeySym *m = XGetKeyboardMapping(dpy, kc, 1, &per);
+	if (!m) return 0;
+	int shift = per >= 2 && m[0] != ks && m[1] == ks;
+	XFree(m);
+	return shift;
 }
 
 int gg_x11_type_unicode(Display *dpy, const unsigned int *units, int n) {
@@ -175,6 +187,7 @@ int gg_x11_type_unicode(Display *dpy, const unsigned int *units, int n) {
 	}
 	XFree(map);
 	if (!spare) return -1;
+	KeyCode shift_code = XKeysymToKeycode(dpy, XK_Shift_L);
 	int typed = 0;
 	for (int i = 0; i < n; i++) {
 		unsigned int cp = units[i];
@@ -183,11 +196,25 @@ int gg_x11_type_unicode(Display *dpy, const unsigned int *units, int n) {
 			i++;
 		}
 		KeySym ks = cp <= 0xFF ? (KeySym)cp : (KeySym)cp | 0x01000000;
-		// Remap, sync (the mapping change is asynchronous), tap, sync.
-		XChangeKeyboardMapping(dpy, spare, 1, &ks, 1);
-		XSync(dpy, False);
-		XTestFakeKeyEvent(dpy, spare, True, CurrentTime);
-		XTestFakeKeyEvent(dpy, spare, False, CurrentTime);
+		// A character on the keyboard is typed on its own keycode, with
+		// Shift when it sits on the shifted level. Only a character outside
+		// the keymap borrows the spare keycode (the way xdotool does it):
+		// remapping the spare keycode for every character made Firefox read
+		// each letter through its stale XKB map and type CJK garbage (seen
+		// live: 'Ada Lovelace' arrived as a row of U+646E while '7' was fine).
+		KeyCode kc = XKeysymToKeycode(dpy, ks);
+		int shift = 0;
+		if (!kc) {
+			XChangeKeyboardMapping(dpy, spare, 1, &ks, 1);
+			XSync(dpy, False);
+			kc = spare;
+		} else {
+			shift = gg_x11_shift_for(dpy, kc, ks);
+		}
+		if (shift && shift_code) XTestFakeKeyEvent(dpy, shift_code, True, CurrentTime);
+		XTestFakeKeyEvent(dpy, kc, True, CurrentTime);
+		XTestFakeKeyEvent(dpy, kc, False, CurrentTime);
+		if (shift && shift_code) XTestFakeKeyEvent(dpy, shift_code, False, CurrentTime);
 		XSync(dpy, False);
 		typed++;
 	}
