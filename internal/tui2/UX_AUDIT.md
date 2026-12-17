@@ -77,6 +77,9 @@ baseline and the prioritized backlog for making it a complete daily driver.
   Tests: `TestBookmarkToggleAndHeader`, `TestBookmarkSlashAndPanelJump`.
 - Session info panel labels and values are translated for `/lang zh`, including
   model, context, usage and transcript counts. Test: `TestSessionInfoChineseLabels`.
+- Theme picker: `/themes` opens a live-preview panel for dark/light/high-contrast;
+  Enter applies and persists the selection immediately. Test:
+  `TestThemePickerAppliesLive`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -95,7 +98,6 @@ still English; that is tracked under P1 below.
 ### P2 — power-user depth
 
 - Custom keybindings persisted in config.
-- Theme editor with live preview.
 - Multiple workspaces/profiles with a fast switcher.
 - Transcript annotations (bookmarks are implemented).
 

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 )
@@ -142,4 +143,27 @@ func TestThemeContrastMeetsAccessibilityFloors(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestThemePickerAppliesLive(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var saved []string
+	sh := New(Options{
+		App:         app,
+		SessionName: "theme-picker",
+		Backend:     &fakeBackend{},
+		OnThemeSelect: func(name string) error {
+			saved = append(saved, name)
+			return nil
+		},
+	})
+	startRun(t, app)
+	typeAndEnter(sim, "/themes")
+	waitText(t, app, sim, "Themes")
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "light theme applied", func() bool {
+		return sh.themeName == "light" && len(saved) == 1 && saved[0] == "light"
+	})
 }

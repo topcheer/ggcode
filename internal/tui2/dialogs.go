@@ -136,6 +136,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.toggleBookmarkLatest,
 		},
 		{
+			id: "theme.picker", title: "Theme picker", desc: "Preview and apply a TUI theme live (/themes)",
+			run: s.OpenThemePicker,
+		},
+		{
 			id: "branches.open", title: "Branches", desc: "Browse parent, sibling and child branches (/branches)",
 			run: s.OpenBranches,
 		},

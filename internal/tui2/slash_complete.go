@@ -27,6 +27,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/toasts", "Show recent toast notifications"},
 	{"/bookmark", "Bookmark the latest assistant response"},
 	{"/bookmarks", "Jump to a bookmarked response"},
+	{"/themes", "Preview and apply a TUI theme"},
 	{"/sessions", "Browse and switch sessions"},
 	{"/search", "Search message text across all sessions"},
 	{"/mcp", "Open MCP servers panel"},
