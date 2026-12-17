@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -161,7 +163,11 @@ type agentRun struct {
 	lastFrame *ResultImage
 	// verify runs the done check; doneChecks bounds how often a claimed
 	// completion may be sent back to the planner.
-	verify     bool
+	verify bool
+	// dumpDir (GGCODE_SCREEN_AGENT_DUMP) receives every observation and
+	// planner answer of the run: the returned transcript only carries the
+	// last observation, which is not enough to diagnose a failed eval task.
+	dumpDir    string
 	doneChecks int
 }
 
@@ -197,6 +203,7 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 	}
 	r.frames = in.IncludeFrame
 	r.verify = in.VerifyDone == nil || *in.VerifyDone
+	r.dumpDir = os.Getenv("GGCODE_SCREEN_AGENT_DUMP")
 	start := time.Now()
 
 	// Instant grammar: a whole-phrase task needs no planner at all.
@@ -210,6 +217,7 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 	}
 
 	obs := r.observe(ctx)
+	dumpAgentStep(r.dumpDir, 0, "observation", obs.Content)
 	base, _, _, _ := r.probe(ctx)
 	replans := 0
 	for step := 1; step <= r.maxSteps; step++ {
@@ -218,6 +226,7 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 			debug.Log("screen", "agent planner error at step %d: %v", step, err)
 			return r.errorResult(ctx, fmt.Sprintf("planner error at step %d: %v", step, err), start), nil
 		}
+		dumpAgentStep(r.dumpDir, step, "plan", answer)
 		r.modelCalls++
 		cmds, perr := parseAgentLines(answer)
 		if perr != nil {
@@ -267,9 +276,20 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 			}
 		}
 		obs = r.observe(ctx)
+		dumpAgentStep(r.dumpDir, step, "observation", obs.Content)
 		base, _, _, _ = r.probe(ctx)
 	}
 	return r.result(ctx, fmt.Sprintf("max_steps %d reached - the task may be unfinished", r.maxSteps), start), nil
+}
+
+// dumpAgentStep writes one observation or planner answer to the run's dump
+// directory when GGCODE_SCREEN_AGENT_DUMP names one. A no-op otherwise.
+func dumpAgentStep(dir string, step int, name, content string) {
+	if dir == "" || content == "" {
+		return
+	}
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("step%02d-%s.txt", step, name)), []byte(content), 0o644)
 }
 
 // replan decides what to do with a plan after the screen changed while the

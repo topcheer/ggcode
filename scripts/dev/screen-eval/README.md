@@ -48,7 +48,9 @@ Exit status is non-zero when any run fails, so it can gate a CI job.
 Each run prints `PASS`/`FAIL` with the judge's evidence, the stop reason and
 the planner call count. The dump holds the full transcript (every command
 line with its timing, the done-verification verdict, the final observation)
-for the failures.
+for the failures, plus one `*-steps/` directory per run with every
+observation and planner answer (`GGCODE_SCREEN_AGENT_DUMP`, set by `-dump`):
+a failure is only diagnosable from the middle of a run, not its tail.
 
 ## Headless platforms
 
@@ -77,7 +79,18 @@ tree and a browser:
 
 - **Windows**: an interactive session is required (the UI Automation tree and
   SendInput only work on the active desktop; an RDP session must be kept
-  attached, e.g. via `tscon`). Edge is the default browser.
+  attached, e.g. via `tscon`). Edge is the default browser. The walk uses the
+  UIA **raw** view (Chromium keeps its page out of the control view) down to
+  depth 14; the page's controls appear as `@dN button/edit` entries next to
+  the OCR text.
+
+How a page value becomes an element differs per platform: macOS exposes
+static text in the accessibility tree and adds `ocr_text`; Windows adds
+`ocr_text` always; Linux (Firefox/AT-SPI) exposes neither a bare `<div>`'s
+text nor OCR in `auto` mode, so the counter on the target page mirrors its
+value into `aria-label` - the standard accessible way to publish a changing
+value, and what a screen reader would read out (`GGCODE_ATSPI_RAW=file` dumps
+the unfiltered Linux walk when a page element seems missing).
 
 Model credentials come from the usual `~/.ggcode/ggcode.yaml` and
 `keys.env` on the machine that runs the harness.

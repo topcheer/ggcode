@@ -182,7 +182,7 @@ const page = `<!doctype html>
 
 <section>
  <h2>Counter</h2>
- <div class="counter" id="count">0</div>
+ <div class="counter" id="count" aria-label="0">0</div>
  <button id="plus">+</button>
  <button id="minus">-</button>
 </section>
@@ -230,8 +230,13 @@ document.addEventListener('change', function(ev){
  var el = ev.target; if(el && el.id) report('change', el.id, el.value);
 }, true);
 var count = 0;
-document.getElementById('plus').addEventListener('click', function(){count++; document.getElementById('count').textContent = String(count); report('change', 'count', String(count));});
-document.getElementById('minus').addEventListener('click', function(){count--; document.getElementById('count').textContent = String(count); report('change', 'count', String(count));});
+document.getElementById('plus').addEventListener('click', function(){count++; showCount(); report('change', 'count', String(count));});
+document.getElementById('minus').addEventListener('click', function(){count--; showCount(); report('change', 'count', String(count));});
+// A bare div's text is not an accessible element on every platform (Firefox
+// AT-SPI exposes it as a nameless section), so the value rides the accessible
+// name too: the planner can read what the page displays. role=status would map
+// to the AT-SPI status bar, which the observation treats as a container.
+function showCount(){var el = document.getElementById('count'); el.textContent = String(count); el.setAttribute('aria-label', String(count));}
 // A click with no visible effect leaves the planner nothing to verify, so
 // Finish shows its result the way a real page would.
 document.getElementById('finish').addEventListener('click', function(){
@@ -690,6 +695,11 @@ func runTask(ctx context.Context, target *target, base string, t task, repeat in
 	}
 	input, _ := json.Marshal(params)
 	sa := tool.ScreenAgentTool{Provider: prov, FastModel: fast}
+	if dump != "" {
+		// Per-step observations and planner answers live next to the run's
+		// transcript: a failure is only diagnosable from the middle of a run.
+		_ = os.Setenv("GGCODE_SCREEN_AGENT_DUMP", filepath.Join(dump, fmt.Sprintf("%s-run%d-steps", t.id, repeat)))
+	}
 	start := time.Now()
 	res, err := sa.Execute(ctx, input)
 	duration := time.Since(start)

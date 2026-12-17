@@ -34,6 +34,10 @@ func desktopFrontmostElements(ctx context.Context, maxDepth int) (desktopFrontmo
 
 func linuxInteractiveRole(role string) bool {
 	r := strings.ToLower(role)
+	// A static text leaf (a counter's value) is readable, not clickable.
+	if r == "text" || r == "label" {
+		return false
+	}
 	switch {
 	case strings.Contains(r, "button"), strings.Contains(r, "check"), strings.Contains(r, "radio"),
 		strings.Contains(r, "text"), strings.Contains(r, "entry"), strings.Contains(r, "menu item"),

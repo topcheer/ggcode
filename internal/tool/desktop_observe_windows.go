@@ -21,6 +21,10 @@ import (
 //
 // Bounds: desktopUIAMaxNodes elements, maxDepth levels, 6 s - UIA crosses a
 // process boundary per element, so a large window is cut off rather than hang.
+// The walk uses the RAW view: Chromium/Edge keep their web content out of the
+// control view (seen live: 40 chrome nodes, no Document/Edit/Button), so the
+// control view showed the browser's toolbar and nothing of the page. The raw
+// view of an Edge app window costs ~260 nodes / ~350 ms.
 
 const desktopUIAMaxNodes = 400
 
@@ -40,7 +44,7 @@ public class Win32Fg { [DllImport("user32.dll")] public static extern IntPtr Get
   $h = [Win32Fg]::GetForegroundWindow()
   if ($h -eq [IntPtr]::Zero) { Write-Output '{"error":"no foreground window"}'; exit 0 }
   $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
-  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+  $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
   $interactive = @('Button','CheckBox','ComboBox','Edit','Hyperlink','ListItem','MenuItem','RadioButton','Slider','Spinner','TabItem','TreeItem','DataItem','SplitButton','Thumb')
   $containers = @('Pane','Group','Window','ToolBar','MenuBar','StatusBar','TitleBar','Menu','Separator','List','Tree','DataGrid','Tab','ScrollViewer','Custom')
   $nodes = New-Object System.Collections.ArrayList
@@ -94,8 +98,13 @@ type desktopUIAFlat struct {
 }
 
 func desktopFrontmostElements(ctx context.Context, maxDepth int) (desktopFrontmostInfo, error) {
-	if maxDepth < 1 {
-		maxDepth = 8
+	// Chromium nests web content 8-11 levels deep under the browser frame
+	// (a dialog's buttons two more); the caller's default of 8 stopped at the
+	// Document, so this is a MINIMUM, like the mac walk's native floor - not a
+	// default the caller can override with 0.
+	const minDepth = 14
+	if maxDepth < minDepth {
+		maxDepth = minDepth
 	}
 	script := strings.ReplaceAll(desktopUIAWalkPS, "__MAXNODES__", fmt.Sprint(desktopUIAMaxNodes))
 	script = strings.ReplaceAll(script, "__MAXDEPTH__", fmt.Sprint(maxDepth))
