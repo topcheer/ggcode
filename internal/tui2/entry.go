@@ -24,6 +24,8 @@ const (
 	EntryError
 	EntryImage
 	EntryImageAlias
+	EntryShell
+	EntryChat
 )
 
 // ToolState is the mutable state of one tool call block.
@@ -60,6 +62,14 @@ type Entry struct {
 	// ImageParentID links a detected image/alias row to the entry whose text
 	// referenced it, so rescans can append more images after existing ones.
 	ImageParentID string
+
+	// ShellCommand/ShellOutput/ShellStatus carry the legacy $ shell-mode
+	// transcript row. ChatKind/ChatTarget carry LAN chat metadata.
+	ShellCommand string
+	ShellOutput  string
+	ShellStatus  string
+	ChatKind     string
+	ChatTarget   string
 
 	imageScanSeen map[string]bool
 }
@@ -228,6 +238,17 @@ func (s *Shell) entryHeader(e *Entry) string {
 			return fmt.Sprintf("SAME IMAGE \u00b7 %s \u00b7 already shown above \u00b7 click to jump", label)
 		}
 		return fmt.Sprintf("SAME IMAGE \u00b7 %s \u00b7 identical to %s \u00b7 click to jump", label, anchor)
+	case EntryShell:
+		head := e.ShellCommand
+		if status := strings.TrimSpace(e.ShellStatus); status != "" && status != "running" {
+			head += " \u00b7 " + status
+		}
+		return head
+	case EntryChat:
+		if e.ChatKind == "dm" {
+			return "[DM \u2192 " + e.ChatTarget + "]"
+		}
+		return "[Broadcast]"
 	}
 	return ""
 }
@@ -284,6 +305,13 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 		return rows
 	case EntryImageAlias:
 		return 0
+	case EntryShell:
+		if strings.TrimSpace(e.ShellOutput) == "" {
+			return 1
+		}
+		return wrappedHeight(e.ShellOutput, cw, textutil.WrapWord)
+	case EntryChat:
+		return wrappedHeight(e.Text, cw, textutil.WrapWord)
 	}
 	return 0
 }
@@ -346,6 +374,19 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 		return th.Cyan
 	case EntryImageAlias:
 		return th.Muted
+	case EntryShell:
+		switch e.ShellStatus {
+		case "running":
+			return th.Warning
+		case "success":
+			return th.Success
+		case "failed", "timed_out":
+			return th.Danger
+		default:
+			return th.Muted
+		}
+	case EntryChat:
+		return th.Cyan
 	default:
 		return th.Muted
 	}
@@ -377,6 +418,10 @@ func (s *Shell) entryMarkerGlyph(e *Entry) string {
 		return "\u25cf"
 	case EntryImageAlias:
 		return "\u21b3"
+	case EntryShell:
+		return "$"
+	case EntryChat:
+		return "#"
 	default:
 		return "\u25cf"
 	}
@@ -397,6 +442,8 @@ func (s *Shell) entryHeaderStyle(e *Entry, roleColor core.Color) core.Style {
 		}
 		return core.Style{Fg: th.Accent, Bold: true}
 	case EntrySubagent:
+		return core.Style{Fg: roleColor, Bold: true}
+	case EntryShell, EntryChat:
 		return core.Style{Fg: roleColor, Bold: true}
 	default:
 		return core.Style{Fg: roleColor, Bold: true}
@@ -517,6 +564,20 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
 			Text:  e.Text,
 			Style: core.Style{Fg: th.Muted},
+			Wrap:  textutil.WrapWord,
+		})
+		add(body.Node)
+	case EntryShell:
+		body := widgets.NewText(row.ID+".shell", widgets.TextOptions{
+			Text:  e.ShellOutput,
+			Style: core.Style{Fg: th.Text},
+			Wrap:  textutil.WrapWord,
+		})
+		add(body.Node)
+	case EntryChat:
+		body := widgets.NewText(row.ID+".chat", widgets.TextOptions{
+			Text:  e.Text,
+			Style: core.Style{Fg: th.Text},
 			Wrap:  textutil.WrapWord,
 		})
 		add(body.Node)

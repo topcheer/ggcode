@@ -252,6 +252,11 @@ func (s *Shell) refreshComposerPlaceholder() {
 		return
 	}
 	s.refreshPendingPreview()
+	if s.composerMode != composerNormal {
+		s.composer.Placeholder = s.composerModePlaceholder()
+		s.composer.Node.MarkDirty()
+		return
+	}
 	if s.running {
 		s.composer.Placeholder = s.busyPlaceholderText()
 		s.composer.Node.MarkDirty()

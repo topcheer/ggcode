@@ -15,6 +15,7 @@ const helpText = `# Keyboard shortcuts
 - **Ctrl+P** command palette · **Ctrl+B** sidebar · **Alt+F** filter sidebar
 - **Alt+T** notification history · **Alt+B** bookmark · **Alt+I** latest image
 - **Enter** send · **Ctrl+J** newline · **Esc** cancel run
+- **$** or **!** shell command · **#** LAN chat · **@** file mention
 - **Ctrl+R** prompt history · **Ctrl+F** find in transcript
 - **PgUp/PgDn** scroll transcript · **Alt+Home/End** jump to top/bottom
 - **Alt+E** expand newest tool/thinking row

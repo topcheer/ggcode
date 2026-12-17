@@ -7,6 +7,7 @@ const helpTextZH = `# 键盘快捷键
 - **Ctrl+P** 命令面板 · **Ctrl+B** 侧栏 · **Alt+F** 过滤侧栏
 - **Alt+T** 通知历史 · **Alt+B** 书签 · **Alt+I** 最新图片
 - **Enter** 发送 · **Ctrl+J** 换行 · **Esc** 取消运行
+- **$** 或 **!** 执行 Shell 命令 · **#** 局域网聊天 · **@** 文件引用
 - **Ctrl+R** 提示历史 · **Ctrl+F** 在对话中查找
 - **PgUp/PgDn** 滚动对话 · **Alt+Home/End** 跳到顶部/底部
 - **Alt+E** 展开最新的工具/思考行

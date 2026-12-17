@@ -22,6 +22,11 @@ func (s *Shell) handleInterrupt() {
 		s.SetStatus("Ready")
 		return
 	}
+	if s.shellRun != nil && s.shellRun.running {
+		s.cancelShellRun()
+		s.SetStatus("Shell command cancelled")
+		return
+	}
 	now := time.Now()
 	want := "quit"
 	if s.running || s.compacting {
