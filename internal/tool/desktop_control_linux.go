@@ -275,12 +275,15 @@ def walk(node, depth):
     role = ""
     try:
         role = node.get_role_name()
-        # Firefox exposes background tabs too: a hidden New Tab page put its
-        # shortcut links (Wikipedia, YouTube, ...) into the element table and
-        # pushed the real page past the list cap. Skip web documents that are
-        # not showing.
         if role in ("document web", "document frame"):
-            if not node.get_state_set().contains(Atspi.StateType.SHOWING):
+            # Firefox exposes background tabs too (a hidden New Tab page put
+            # its shortcuts into the element table and crowded the real page
+            # past the list cap): skip web documents that are not showing.
+            try:
+                showing = node.get_state_set().contains(Atspi.StateType.SHOWING)
+            except Exception:
+                showing = True
+            if not showing:
                 return
     except Exception:
         pass
