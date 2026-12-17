@@ -51,7 +51,7 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 - [ ] T5.3 Add focus/hover indicators and ensure disabled controls are visually distinct; add tests for focus stability across refresh/resize. [R4, R6]
 - [ ] T5.4 Ensure every panel action is keyboard-reachable or has a documented exception; add a test/lint for mouse-only actions. [R4, R5]
 - [ ] T5.5 Add per-panel keyboard action tests for high-risk panels: MCP, IM, skills, tools, checkpoints, cron, agents/swarm, tasks, files/diff, model picker, keybindings, find/history. [R4, R5, R8]
-- [ ] T5.6 Ensure global shortcuts do not fire behind modal layers; add regression tests for accidental chat submission and palette/panel stacking. [R4, R8]
+- [x] T5.6 Ensure global shortcuts do not fire behind modal layers; add regression tests for accidental chat submission and palette/panel stacking. [R4, R8]
 
 ## Phase 6 — Discoverability and visual polish
 

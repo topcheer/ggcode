@@ -133,6 +133,28 @@ func TestComposerShellModeRejectsSecondCommandAndCancels(t *testing.T) {
 	})
 }
 
+func TestComposerShellModeCtrlCCancels(t *testing.T) {
+	sh, app, sim, stop := newModeTestShell(t, nil)
+	defer stop()
+
+	sim.InjectKey(tcell.KeyRune, '$', 0)
+	waitForUI(t, app, "shell mode", func() bool { return sh.composerMode == composerShell })
+	typeAndEnter(sim, "sleep 2")
+	waitForUI(t, app, "command running", func() bool { return sh.shellRun != nil && sh.shellRun.running })
+	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
+	waitForUI(t, app, "command cancelled", func() bool {
+		if sh.shellRun != nil {
+			return false
+		}
+		for _, e := range sh.entries {
+			if e.Kind == EntryShell && e.ShellCommand == "sleep 2" && e.ShellStatus == "cancelled" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func TestComposerShellModeFailure(t *testing.T) {
 	sh, app, sim, stop := newModeTestShell(t, nil)
 	defer stop()
