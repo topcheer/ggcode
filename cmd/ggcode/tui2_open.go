@@ -40,7 +40,6 @@ import (
 	"github.com/topcheer/ggcode/internal/update"
 	"github.com/topcheer/ggcode/internal/version"
 	"github.com/topcheer/ggcode/internal/webui"
-	"github.com/topcheer/go-opentui/imageproto"
 )
 
 // tui2RuntimeDeps carries runtime services from root into the opentui shell.
@@ -148,7 +147,7 @@ func runOpenTUI(
 	if webuiSrv != nil {
 		defer webuiSrv.Close()
 	}
-	imagePlan := imageproto.DetectRuntime(os.Getenv, true)
+	imagePlan := detectImagePlan(os.Getenv, true)
 	var sh *tui2.Shell
 	sh = tui2.New(tui2.Options{
 		Theme:                &theme,
