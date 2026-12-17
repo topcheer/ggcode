@@ -1,0 +1,101 @@
+package tui2
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+func sidebarColumns(text string) string {
+	var b strings.Builder
+	for i, line := range strings.Split(text, "\n") {
+		if i == 0 {
+			continue // header row shows the active session/model, not the sidebar
+		}
+		r := []rune(line)
+		if len(r) > 26 {
+			r = r[:26]
+		}
+		b.WriteString(string(r))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func TestSidebarVirtualListScrollsAndKeepsActiveVisible(t *testing.T) {
+	sessions := make([]SessionSummary, 0, 12)
+	for i := 0; i < 12; i++ {
+		sessions = append(sessions, SessionSummary{
+			ID:     fmt.Sprintf("s%02d", i),
+			Title:  fmt.Sprintf("Session %02d", i),
+			Detail: "demo",
+		})
+	}
+	sim := newSim(t, 100, 20)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "Session 11", Backend: &fakeBackend{},
+		Sessions: sessions, ActiveSessionID: "s11",
+	})
+	startRun(t, app)
+	text := waitText(t, app, sim, "Session 11")
+	left := sidebarColumns(text)
+	if !strings.Contains(left, "Session 11") {
+		t.Fatalf("active session not visible in sidebar:\n%s", text)
+	}
+	if strings.Contains(left, "Session 00") {
+		t.Fatalf("expected scrolled sidebar to hide the first session:\n%s", text)
+	}
+	if off := uiEval(t, app, func() int { return sh.sidebarList.Offset() }); off <= 0 {
+		t.Fatalf("sidebar offset = %d, want > 0", off)
+	}
+
+	// Wheel up over the sidebar scrolls toward the first session.
+	for i := 0; i < 6; i++ {
+		sim.InjectMouse(5, 8, tcell.WheelUp, 0)
+	}
+	waitForUI(t, app, "sidebar scrolled to top", func() bool {
+		return sh.sidebarList.Offset() == 0
+	})
+	text = waitText(t, app, sim, "Session 00")
+	left = sidebarColumns(text)
+	if !strings.Contains(left, "Session 00") || strings.Contains(left, "Session 11") {
+		t.Fatalf("expected top of sidebar to hide last session:\n%s", text)
+	}
+
+	// Clicking a visible row still switches sessions.
+	y := rowContaining(text, "Session 00")
+	if y < 0 {
+		t.Fatalf("Session 00 row missing:\n%s", text)
+	}
+	clickCell(t, sim, 5, y)
+	waitForUI(t, app, "sidebar click selects first session", func() bool {
+		return sh.activeSess == "s00"
+	})
+	waitText(t, app, sim, "Switched to Session 00")
+}
+
+func TestSidebarNewSessionRowClick(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "Only", Backend: &fakeBackend{},
+		Sessions:        []SessionSummary{{ID: "s1", Title: "Only", Detail: "demo"}},
+		ActiveSessionID: "s1",
+	})
+	startRun(t, app)
+	text := waitText(t, app, sim, "+ New session")
+	y := rowContaining(text, "+ New session")
+	if y < 0 {
+		t.Fatalf("new session row missing:\n%s", text)
+	}
+	clickCell(t, sim, 5, y)
+	waitForUI(t, app, "clicking + New session creates a session", func() bool {
+		return len(sh.sessions) == 2 && sh.activeSess == "local-1" &&
+			sh.activeSession().Title == "New session 1"
+	})
+	waitText(t, app, sim, "New session 1")
+}

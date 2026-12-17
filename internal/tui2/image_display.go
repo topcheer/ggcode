@@ -1,0 +1,1225 @@
+package tui2
+
+import (
+	"bytes"
+	"crypto/sha1"
+	"encoding/hex"
+	"fmt"
+	"image"
+	stddraw "image/draw"
+	"image/png"
+	"io"
+	"math"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	ggimage "github.com/topcheer/ggcode/internal/image"
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/opentui"
+	"github.com/topcheer/go-opentui/route"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+	xdraw "golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
+	_ "image/gif"
+	_ "image/jpeg"
+)
+
+const (
+	imageThumbRows    = 6
+	imageThumbMaxCols = 20
+	imageThumbMinCols = 4
+	maxImageScanText  = 64 * 1024
+)
+
+// ImageRef identifies an image shown in the transcript. Path-backed images
+// render lazily from disk; embedded images (clipboard paste) carry Data.
+type ImageRef struct {
+	Path   string
+	Label  string
+	Source string // user | assistant | tool
+	Data   []byte
+	MIME   string
+}
+
+type imageCacheEntry struct {
+	img    image.Image
+	err    error
+	thumbs map[string]*image.RGBA
+}
+
+type imagePreviewState struct {
+	ref    ImageRef
+	refs   []ImageRef
+	index  int
+	zoom   int
+	rotate int
+	dlg    *widgets.Dialog
+	body   *core.Node
+	canvas *core.Node
+	hint   *widgets.Text
+}
+
+var (
+	mdImageRE     = regexp.MustCompile("!\\[[^\\]]*\\]\\(([^)]+)\\)")
+	htmlImageRE   = regexp.MustCompile("(?i)<img[^>]*\\bsrc\\s*=\\s*[\"']([^\"']+)[\"']")
+	quotedImageRE = regexp.MustCompile("(?i)[\"'`]([^\"'`\\n]+\\.(?:png|jpe?g|gif|webp|bmp))[\"'`]")
+	bareImageRE   = regexp.MustCompile("(?i)(?:[A-Za-z]:)?[^\\s\"'`<>|()\\[\\]]+\\.(?:png|jpe?g|gif|webp|bmp)")
+)
+
+// extractImageCandidates returns potential local image paths from assistant
+// markdown, tool arguments/results, or plain text. Network URLs are ignored.
+func extractImageCandidates(text string) []string {
+	if !looksLikeImageText(text) {
+		return nil
+	}
+	if len(text) > maxImageScanText {
+		text = text[:maxImageScanText]
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(raw string) {
+		raw = cleanImageCandidate(raw)
+		if raw == "" || seen[raw] {
+			return
+		}
+		seen[raw] = true
+		out = append(out, raw)
+	}
+	for _, m := range mdImageRE.FindAllStringSubmatch(text, -1) {
+		if len(m) > 1 {
+			add(m[1])
+		}
+	}
+	for _, m := range htmlImageRE.FindAllStringSubmatch(text, -1) {
+		if len(m) > 1 {
+			add(m[1])
+		}
+	}
+	for _, m := range quotedImageRE.FindAllStringSubmatch(text, -1) {
+		if len(m) > 1 {
+			add(m[1])
+		}
+	}
+	for _, m := range bareImageRE.FindAllString(text, -1) {
+		add(m)
+	}
+	return out
+}
+
+func looksLikeImageText(text string) bool {
+	lower := strings.ToLower(text)
+	for _, ext := range []string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"} {
+		if strings.Contains(lower, ext) {
+			return true
+		}
+	}
+	return strings.Contains(lower, "![") || strings.Contains(lower, "<img")
+}
+
+func cleanImageCandidate(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(raw, "<") && strings.HasSuffix(raw, ">") {
+		raw = strings.TrimSpace(raw[1 : len(raw)-1])
+	}
+	// Markdown image destinations may carry a title: path.png "title".
+	if idx := strings.Index(raw, ` "`); idx > 0 {
+		raw = raw[:idx]
+	}
+	raw = strings.Trim(raw, "\"'`")
+	raw = strings.TrimRight(raw, ".,;:")
+	raw = strings.TrimSpace(raw)
+	if strings.Contains(raw, "://") || strings.HasPrefix(strings.ToLower(raw), "data:") {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(raw), "file://") {
+		raw = raw[len("file://"):]
+	}
+	return raw
+}
+
+func (s *Shell) imageWorkingDir() string {
+	if wd := strings.TrimSpace(s.info().WorkingDir); wd != "" {
+		return wd
+	}
+	if wd, err := os.Getwd(); err == nil {
+		return wd
+	}
+	return "."
+}
+
+func isImageMagicFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var buf [16]byte
+	n, _ := io.ReadFull(f, buf[:])
+	if n <= 0 {
+		return false
+	}
+	return ggimage.DetectMIME(buf[:n]) != ""
+}
+
+func (s *Shell) resolveImagePath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(raw), "file://") {
+		raw = raw[len("file://"):]
+		if strings.HasPrefix(strings.ToLower(raw), "localhost/") {
+			raw = raw[len("localhost"):]
+		}
+		if decoded, err := url.PathUnescape(raw); err == nil {
+			raw = decoded
+		}
+	}
+	if raw == "~" || strings.HasPrefix(raw, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			raw = filepath.Join(home, strings.TrimPrefix(raw, "~/"))
+		}
+	}
+	if !filepath.IsAbs(raw) {
+		raw = filepath.Join(s.imageWorkingDir(), raw)
+	}
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return ""
+	}
+	st, err := os.Stat(abs)
+	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > ggimage.MaxSize {
+		return ""
+	}
+	if !isImageMagicFile(abs) {
+		return ""
+	}
+	return abs
+}
+
+type imageSeen struct {
+	entryID string
+	label   string
+}
+
+func normalizeImageRef(ref ImageRef) ImageRef {
+	if ref.Label == "" && ref.Path != "" {
+		ref.Label = filepath.Base(ref.Path)
+	}
+	if ref.Label == "" {
+		ref.Label = "image"
+	}
+	if ref.Source == "" {
+		ref.Source = "image"
+	}
+	return ref
+}
+
+// imageContentKey returns a stable identity for the image bytes, not for the
+// path/filename. Files are hashed once per size+mtime so the same picture under
+// different names still dedupes.
+func (s *Shell) imageContentKey(ref ImageRef) string {
+	if len(ref.Data) > 0 {
+		sum := sha1.Sum(ref.Data)
+		return "data:" + hex.EncodeToString(sum[:])
+	}
+	if ref.Path == "" {
+		return ""
+	}
+	ck := ref.cacheKey()
+	if ck == "" {
+		return ""
+	}
+	if h, ok := s.imageContentKeys[ck]; ok {
+		return h
+	}
+	f, err := os.Open(ref.Path)
+	if err != nil {
+		return ref.identity()
+	}
+	data, err := io.ReadAll(io.LimitReader(f, ggimage.MaxSize+1))
+	f.Close()
+	if err != nil || len(data) == 0 || len(data) > ggimage.MaxSize {
+		return ref.identity()
+	}
+	sum := sha1.Sum(data)
+	h := "data:" + hex.EncodeToString(sum[:])
+	if s.imageContentKeys == nil {
+		s.imageContentKeys = map[string]string{}
+	}
+	s.imageContentKeys[ck] = h
+	return h
+}
+
+func (s *Shell) detectImagesInEntry(e *Entry, live bool) {
+	if e == nil {
+		return
+	}
+	var text, source string
+	switch e.Kind {
+	case EntryAssistant:
+		text, source = e.Text, "assistant"
+	case EntryTool:
+		text, source = e.Tool.Args+"\n"+e.Tool.Result, "tool"
+	default:
+		return
+	}
+	candidates := extractImageCandidates(text)
+	if len(candidates) == 0 {
+		return
+	}
+	if e.imageScanSeen == nil {
+		e.imageScanSeen = make(map[string]bool)
+	}
+	var refs []ImageRef
+	for idx, cand := range candidates {
+		key := fmt.Sprintf("%d\x00%s", idx, cand)
+		if e.imageScanSeen[key] {
+			continue
+		}
+		path := s.resolveImagePath(cand)
+		if path == "" {
+			continue
+		}
+		e.imageScanSeen[key] = true
+		refs = append(refs, ImageRef{Path: path, Label: filepath.Base(path), Source: source})
+	}
+	if len(refs) > 0 {
+		s.attachDetectedImages(e, refs, live)
+	}
+}
+
+func (s *Shell) detectImagesInEntries(from, to int, live bool) {
+	if from < 0 {
+		from = 0
+	}
+	if to > len(s.entries) {
+		to = len(s.entries)
+	}
+	if from >= to {
+		return
+	}
+	// Snapshot targets: inserting image rows shifts later slice indices.
+	targets := append([]*Entry(nil), s.entries[from:to]...)
+	for _, e := range targets {
+		s.detectImagesInEntry(e, live)
+	}
+}
+
+func (s *Shell) appendImageRefsForAttachments(parent *Entry, imgs []attachedImage) {
+	if parent == nil || len(imgs) == 0 {
+		return
+	}
+	refs := make([]ImageRef, 0, len(imgs))
+	for _, img := range imgs {
+		refs = append(refs, ImageRef{
+			Path:   img.sourcePath,
+			Label:  img.filename,
+			Source: "user",
+			Data:   img.img.Data,
+			MIME:   img.img.MIME,
+		})
+	}
+	s.attachDetectedImages(parent, refs, true)
+}
+
+// attachDetectedImages inserts image or duplicate-reminder entries directly
+// after parent, so transcripts stay in context order. Identical image content
+// (even under a different filename) renders once: later occurrences become
+// compact jump bars pointing at the first rendered entry.
+func (s *Shell) attachDetectedImages(parent *Entry, refs []ImageRef, live bool) {
+	if parent == nil || len(refs) == 0 {
+		return
+	}
+	add := make([]*Entry, 0, len(refs))
+	for _, ref := range refs {
+		ref = normalizeImageRef(ref)
+		key := s.imageContentKey(ref)
+		if key != "" {
+			if seen, ok := s.seenImages[key]; ok && seen.entryID != "" {
+				add = append(add, &Entry{
+					ID:               s.newEntryID(),
+					Kind:             EntryImageAlias,
+					Image:            ref,
+					ImageAnchorID:    seen.entryID,
+					ImageAnchorLabel: seen.label,
+					ImageParentID:    parent.ID,
+					Done:             true,
+				})
+				continue
+			}
+		}
+		e := &Entry{
+			ID:            s.newEntryID(),
+			Kind:          EntryImage,
+			Image:         ref,
+			ImageParentID: parent.ID,
+			Done:          true,
+		}
+		if key != "" {
+			if s.seenImages == nil {
+				s.seenImages = map[string]imageSeen{}
+			}
+			s.seenImages[key] = imageSeen{entryID: e.ID, label: ref.Label}
+		}
+		add = append(add, e)
+	}
+	if len(add) == 0 {
+		return
+	}
+	s.insertEntriesAfter(parent, add, live)
+}
+
+func (s *Shell) newEntryID() string {
+	id := fmt.Sprintf("entry-%d", s.nextEntryID)
+	s.nextEntryID++
+	return id
+}
+
+func (s *Shell) insertEntriesAfter(parent *Entry, add []*Entry, live bool) {
+	if parent == nil || len(add) == 0 {
+		return
+	}
+	idx := s.entryIndex(parent)
+	if idx < 0 {
+		return
+	}
+	pos := idx + 1
+	for pos < len(s.entries) && s.entries[pos].ImageParentID != "" && s.entries[pos].ImageParentID == parent.ID {
+		pos++
+	}
+	oldLen := len(s.entries)
+	s.entries = append(s.entries, make([]*Entry, len(add))...)
+	copy(s.entries[pos+len(add):], s.entries[pos:oldLen])
+	copy(s.entries[pos:], add)
+	if !live {
+		return
+	}
+	s.updateTranscriptVisibility()
+	s.list.SetCount(len(s.entries))
+	for i := len(s.entries) - 1; i >= pos; i-- {
+		s.list.Refresh(i)
+	}
+}
+
+func (s *Shell) jumpToImageAnchor(e *Entry) {
+	if e == nil {
+		return
+	}
+	idx := -1
+	if e.ImageAnchorID != "" {
+		for i, cur := range s.entries {
+			if cur.ID == e.ImageAnchorID {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		// Anchor vanished (for example after a transcript clear); show the
+		// image itself instead of leaving the click inert.
+		s.OpenImagePreview(e.Image)
+		return
+	}
+	for _, cur := range s.entries {
+		if cur.Highlighted {
+			cur.Highlighted = false
+			s.refreshEntry(cur)
+		}
+	}
+	target := s.entries[idx]
+	target.Highlighted = true
+	s.refreshEntry(target)
+	s.list.ScrollToIndex(idx)
+	label := target.Image.Label
+	if label == "" {
+		label = "image"
+	}
+	s.SetStatus("Jumped to image: " + label)
+}
+
+func (r ImageRef) identity() string {
+	if r.Path != "" {
+		return "path:" + r.Path
+	}
+	if len(r.Data) == 0 {
+		return ""
+	}
+	h := sha1.Sum(r.Data)
+	return "data:" + hex.EncodeToString(h[:])
+}
+
+func (r ImageRef) cacheKey() string {
+	if r.Path != "" {
+		if st, err := os.Stat(r.Path); err == nil {
+			return fmt.Sprintf("path:%s:%d:%d", r.Path, st.Size(), st.ModTime().UnixNano())
+		}
+		return "path:" + r.Path
+	}
+	if len(r.Data) == 0 {
+		return ""
+	}
+	h := sha1.Sum(r.Data)
+	return fmt.Sprintf("data:%s:%d:%s", r.MIME, len(r.Data), hex.EncodeToString(h[:]))
+}
+
+func decodeImageRef(ref ImageRef) (image.Image, error) {
+	data := ref.Data
+	if len(data) == 0 {
+		if ref.Path == "" {
+			return nil, fmt.Errorf("image has no path or data")
+		}
+		f, err := os.Open(ref.Path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		data, err = io.ReadAll(io.LimitReader(f, ggimage.MaxSize+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > ggimage.MaxSize {
+			return nil, fmt.Errorf("image exceeds %d bytes", ggimage.MaxSize)
+		}
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	return img, nil
+}
+
+// imageForRef returns a decoded image, loading it asynchronously if needed.
+// failed is true when a previous decode failed.
+func (s *Shell) imageForRef(ref ImageRef) (img image.Image, failed bool) {
+	key := ref.cacheKey()
+	if key == "" {
+		return nil, true
+	}
+	s.imageMu.Lock()
+	if c := s.imageCache[key]; c != nil {
+		s.imageMu.Unlock()
+		return c.img, c.err != nil
+	}
+	loading := s.imageLoading[key]
+	if !loading {
+		if s.imageLoading == nil {
+			s.imageLoading = map[string]bool{}
+		}
+		s.imageLoading[key] = true
+	}
+	s.imageMu.Unlock()
+	if loading {
+		return nil, false
+	}
+	go func() {
+		img, err := decodeImageRef(ref)
+		s.ui(func() {
+			s.imageMu.Lock()
+			if s.imageCache == nil {
+				s.imageCache = map[string]*imageCacheEntry{}
+			}
+			s.imageCache[key] = &imageCacheEntry{img: img, err: err, thumbs: map[string]*image.RGBA{}}
+			delete(s.imageLoading, key)
+			s.imageMu.Unlock()
+			s.app.RequestRender()
+		})
+	}()
+	return nil, false
+}
+
+func fitImageSize(sw, sh, boxW, boxH int) (int, int) {
+	if sw <= 0 || sh <= 0 || boxW <= 0 || boxH <= 0 {
+		return 0, 0
+	}
+	w := boxW
+	h := sh * w / sw
+	if h > boxH {
+		h = boxH
+		w = sw * h / sh
+	}
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	if w > boxW {
+		w = boxW
+	}
+	if h > boxH {
+		h = boxH
+	}
+	return w, h
+}
+
+func (s *Shell) scaledImage(ref ImageRef, w, h int) *image.RGBA {
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	key := ref.cacheKey()
+	s.imageMu.Lock()
+	c := s.imageCache[key]
+	s.imageMu.Unlock()
+	if c == nil || c.img == nil {
+		return nil
+	}
+	tkey := fmt.Sprintf("%dx%d", w, h)
+	if t := c.thumbs[tkey]; t != nil {
+		return t
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	xdraw.BiLinear.Scale(dst, dst.Bounds(), c.img, c.img.Bounds(), xdraw.Over, nil)
+	if c.thumbs == nil {
+		c.thumbs = map[string]*image.RGBA{}
+	}
+	c.thumbs[tkey] = dst
+	return dst
+}
+
+func pixelRGB(c image.Image, x, y int) (uint8, uint8, uint8) {
+	if x < 0 || y < 0 || x >= c.Bounds().Dx() || y >= c.Bounds().Dy() {
+		return 0, 0, 0
+	}
+	r, g, b, a := c.At(x, y).RGBA()
+	if a == 0 {
+		return 0, 0, 0
+	}
+	return uint8(r >> 8), uint8(g >> 8), uint8(b >> 8)
+}
+
+// drawHalfBlockImage renders img fitted into bounds using upper-half-block
+// cells (two vertical pixels per terminal cell). It is the universal fallback
+// that works without Kitty/Sixel support.
+func (s *Shell) drawHalfBlockImage(ctx *core.DrawContext, bounds core.Rect, ref ImageRef) {
+	if bounds.W <= 0 || bounds.H <= 0 {
+		return
+	}
+	img, failed := s.imageForRef(ref)
+	if img == nil {
+		msg := "loading image\u2026"
+		if failed {
+			msg = "image unavailable"
+		}
+		ctx.Text(bounds.X, bounds.Y, msg, core.Style{Fg: s.theme.Muted, Bg: s.theme.Bg}, "")
+		return
+	}
+	tw, th := fitImageSize(img.Bounds().Dx(), img.Bounds().Dy(), bounds.W, bounds.H*2)
+	if tw == 0 || th == 0 {
+		return
+	}
+	scaled := s.scaledImage(ref, tw, th)
+	if scaled == nil {
+		return
+	}
+	// Thumbnails are small, left-aligned attachments: do not center them
+	// inside the row (their bounds are already aspect-sized at build time).
+	offX := 0
+	pairs := int(math.Ceil(float64(th) / 2))
+	if pairs > bounds.H {
+		pairs = bounds.H
+	}
+	offY := 0
+	for row := 0; row < pairs; row++ {
+		for x := 0; x < tw; x++ {
+			tr, tg, tb := pixelRGB(scaled, x, row*2)
+			br, bg, bb := tr, tg, tb
+			if row*2+1 < th {
+				br, bg, bb = pixelRGB(scaled, x, row*2+1)
+			}
+			ctx.Text(bounds.X+offX+x, bounds.Y+offY+row, "\u2580", core.Style{
+				Fg: core.RGB(tr, tg, tb),
+				Bg: core.RGB(br, bg, bb),
+			}, "")
+		}
+	}
+}
+
+func (s *Shell) nativeImageData(ref ImageRef) ([]byte, bool) {
+	key := ref.cacheKey()
+	if key == "" {
+		return nil, true
+	}
+	s.imageMu.Lock()
+	if b, ok := s.imageEncoded[key]; ok {
+		s.imageMu.Unlock()
+		return b, false
+	}
+	if s.imageEncodedFailed[key] {
+		s.imageMu.Unlock()
+		return nil, true
+	}
+	if s.imageEncodedLoad == nil {
+		s.imageEncodedLoad = map[string]bool{}
+	}
+	if s.imageEncodedLoad[key] {
+		s.imageMu.Unlock()
+		return nil, false
+	}
+	s.imageEncodedLoad[key] = true
+	s.imageMu.Unlock()
+	go func() {
+		data, err := encodeNativeImage(ref)
+		s.ui(func() {
+			s.imageMu.Lock()
+			if s.imageEncoded == nil {
+				s.imageEncoded = map[string][]byte{}
+			}
+			if s.imageEncodedFailed == nil {
+				s.imageEncodedFailed = map[string]bool{}
+			}
+			if err != nil {
+				s.imageEncodedFailed[key] = true
+			} else {
+				s.imageEncoded[key] = data
+			}
+			delete(s.imageEncodedLoad, key)
+			s.imageMu.Unlock()
+			if s.app != nil {
+				s.app.RequestRender()
+			}
+		})
+	}()
+	return nil, false
+}
+
+func encodeNativeImage(ref ImageRef) ([]byte, error) {
+	data := ref.Data
+	if len(data) == 0 {
+		if ref.Path == "" {
+			return nil, fmt.Errorf("image has no path or data")
+		}
+		f, err := os.Open(ref.Path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		data, err = io.ReadAll(io.LimitReader(f, ggimage.MaxSize+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > ggimage.MaxSize {
+			return nil, fmt.Errorf("image exceeds %d bytes", ggimage.MaxSize)
+		}
+	}
+	if ggimage.DetectMIME(data) == ggimage.MIMEPNG {
+		return data, nil
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
+	if s.imageProtocol.Native() {
+		img := widgets.NewImage(id+".native", widgets.ImageOptions{
+			Fit:   core.ImageFitContain,
+			Alt:   ref.Label,
+			Style: core.Style{Fg: s.theme.Muted, Bg: s.theme.Bg},
+		})
+		node := img.Node
+		if rows > 0 {
+			cols, h := imageThumbCellSize(ref, rows)
+			node.Style.Width = core.Px(cols)
+			node.Style.Height = core.Px(h)
+		} else {
+			node.Style.Width = core.Percent(100)
+			node.Style.FlexGrow = 1
+			node.Style.MinHeight = core.Px(1)
+		}
+		node.AcceptsMouse = false
+		origDraw := node.DrawFunc
+		node.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+			// Native images are composited above the cell grid, so a
+			// background thumbnail would paint on top of an open modal.
+			// Suppress any image node that is not inside the active layer.
+			if s.nativeImageCoveredByModal(n) {
+				return
+			}
+			data, failed := s.nativeImageData(ref)
+			if len(data) > 0 {
+				img.Data = data
+				if origDraw != nil {
+					// Native image draws are flushed outside the cell buffer,
+					// so respect the parent clip ourselves. Otherwise a
+					// partially scrolled thumbnail writes a Kitty placement
+					// past the transcript viewport and corrupts the screen.
+					if ctx != nil && ctx.Clip.W > 0 && ctx.Clip.H > 0 {
+						clipped := n.Bounds.Intersect(ctx.Clip)
+						if clipped.W <= 0 || clipped.H <= 0 {
+							return
+						}
+						if s.stickyScreen != nil {
+							s.frameNativeRects = append(s.frameNativeRects, clipped)
+						}
+						saved := n.Bounds
+						n.Bounds = clipped
+						origDraw(n, ctx)
+						n.Bounds = saved
+						return
+					}
+					origDraw(n, ctx)
+				}
+				return
+			}
+			msg := "loading image\u2026"
+			if failed {
+				msg = "image unavailable"
+			}
+			ctx.Text(n.Bounds.X, n.Bounds.Y, textutil.Truncate(msg, max(0, n.Bounds.W), "\u2026"), core.Style{Fg: s.theme.Muted, Bg: s.theme.Bg}, "")
+		}
+		return node
+	}
+	node := core.NewNode(id)
+	if rows > 0 {
+		cols, h := imageThumbCellSize(ref, rows)
+		node.Style.Width = core.Px(cols)
+		node.Style.Height = core.Px(h)
+	} else {
+		node.Style.Width = core.Percent(100)
+		node.Style.FlexGrow = 1
+		node.Style.MinHeight = core.Px(1)
+	}
+	node.AcceptsMouse = false
+	node.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: s.theme.Bg})
+		s.drawHalfBlockImage(ctx, n.Bounds, ref)
+	}
+	return node
+}
+
+// nativeImageCoveredByModal reports whether n lives outside the topmost modal
+// layer while a modal is open. Root-level native images must not be flushed
+// in that state because Kitty/iTerm2 placements render above the dialog cells.
+func (s *Shell) nativeImageCoveredByModal(n *core.Node) bool {
+	top := s.liveTopLayer()
+	if top == nil || top.Node == nil {
+		return false
+	}
+	for cur := n; cur != nil; cur = cur.ParentNode {
+		if cur == top.Node {
+			return false
+		}
+	}
+	return true
+}
+
+func imageRefDimensions(ref ImageRef) (int, int, bool) {
+	var r io.Reader
+	if len(ref.Data) > 0 {
+		r = bytes.NewReader(ref.Data)
+	} else if ref.Path != "" {
+		f, err := os.Open(ref.Path)
+		if err != nil {
+			return 0, 0, false
+		}
+		defer f.Close()
+		r = f
+	} else {
+		return 0, 0, false
+	}
+	cfg, _, err := image.DecodeConfig(r)
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return 0, 0, false
+	}
+	return cfg.Width, cfg.Height, true
+}
+
+// imageThumbCellSize picks a compact, aspect-correct cell box for an image
+// thumbnail. Terminal cells are roughly twice as tall as wide, so
+// cols/rows ≈ 2 * imageAspect. Thumbnails are capped at imageThumbMaxCols
+// columns and maxRows rows; tall images shrink their width, wide images
+// shrink their height.
+func imageThumbCellSize(ref ImageRef, maxRows int) (cols, rows int) {
+	if maxRows < 1 {
+		maxRows = 1
+	}
+	w, h, ok := imageRefDimensions(ref)
+	if !ok || w <= 0 || h <= 0 {
+		return imageThumbMaxCols, maxRows
+	}
+	cols = int(math.Round(float64(maxRows) * 2 * float64(w) / float64(h)))
+	rows = maxRows
+	if cols > imageThumbMaxCols {
+		cols = imageThumbMaxCols
+		rows = int(math.Round(float64(cols) * float64(h) / (2 * float64(w))))
+		if rows < 1 {
+			rows = 1
+		}
+	}
+	if cols < imageThumbMinCols {
+		cols = imageThumbMinCols
+	}
+	if rows > maxRows {
+		rows = maxRows
+	}
+	return cols, rows
+}
+
+// OpenLatestImagePreview opens the newest transcript image (or pending
+// attachment) without requiring a mouse click. It is bound to Alt+I and is
+// safe to call when no image exists.
+func (s *Shell) OpenLatestImagePreview() {
+	if s.imagePreview != nil || s.approval != nil || s.liveTopLayer() != nil {
+		return
+	}
+	for i := len(s.entries) - 1; i >= 0; i-- {
+		e := s.entries[i]
+		if e.Kind == EntryImage {
+			s.OpenImagePreview(e.Image)
+			return
+		}
+	}
+	if len(s.pendingImages) > 0 {
+		img := s.pendingImages[len(s.pendingImages)-1]
+		s.OpenImagePreview(ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME})
+		return
+	}
+	s.toast("No image to preview", s.theme.Warning)
+	s.SetStatus("No image to preview")
+}
+
+func (s *Shell) imagePreviewRefs() []ImageRef {
+	refs := make([]ImageRef, 0, len(s.entries)+len(s.pendingImages))
+	seen := map[string]bool{}
+	add := func(ref ImageRef) {
+		key := ref.identity()
+		if key != "" {
+			if seen[key] {
+				return
+			}
+			seen[key] = true
+		}
+		refs = append(refs, ref)
+	}
+	for _, e := range s.entries {
+		if e.Kind == EntryImage {
+			add(e.Image)
+		}
+	}
+	for _, img := range s.pendingImages {
+		add(ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME})
+	}
+	return refs
+}
+
+func (s *Shell) imagePreviewTitle(ref ImageRef, index, total int) string {
+	title := s.trUI("Image")
+	if strings.TrimSpace(ref.Label) != "" {
+		title += " \u00b7 " + ref.Label
+	}
+	if w, h, ok := imageRefDimensions(ref); ok {
+		title += fmt.Sprintf(" \u00b7 %d\u00d7%d", w, h)
+	}
+	if total > 1 {
+		title += fmt.Sprintf(" \u00b7 %d/%d", index, total)
+	}
+	return title
+}
+
+func (s *Shell) imagePreviewHint(index, total int) string {
+	if total > 1 {
+		return fmt.Sprintf("\u2190/\u2192 %d/%d \u00b7 %s", index, total, s.trUI("esc close \u00b7 click outside to close"))
+	}
+	return s.trUI("esc close \u00b7 click outside to close")
+}
+
+// OpenImagePreview opens a fullscreen preview for ref. Esc or a click
+// outside the card closes it.
+func (s *Shell) OpenImagePreview(ref ImageRef) {
+	if s.imagePreview != nil || s.approval != nil || s.liveTopLayer() != nil {
+		return
+	}
+	th := s.theme
+	refs := s.imagePreviewRefs()
+	index := -1
+	for i, candidate := range refs {
+		if candidate.identity() == ref.identity() {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		refs = append([]ImageRef{ref}, refs...)
+		index = 0
+	}
+	state := &imagePreviewState{ref: refs[index], refs: refs, index: index, zoom: 1}
+	s.imagePreview = state
+	cleanup := func() { s.imagePreview = nil }
+	dlg := widgets.NewDialog(widgets.DialogOptions{
+		ID:          "image.preview",
+		Title:       s.imagePreviewTitle(refs[index], index+1, len(refs)),
+		Width:       80,
+		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
+		BorderStyle: core.Style{Fg: th.Accent},
+		OnClose:     cleanup,
+	})
+	dlg.Root.Style.Padding = core.Symmetric(0, 0)
+	dlg.Card.Style.Width = core.Percent(100)
+	dlg.Card.Style.Height = core.Percent(100)
+	dlg.Card.Style.MaxWidth = core.Percent(100)
+	dlg.Card.Style.MaxHeight = core.Percent(100)
+	dlg.Body.Style.FlexGrow = 1
+	dlg.Body.Style.FlexShrink = 1
+	dlg.Body.Style.MinHeight = core.Px(1)
+	canvas := s.previewCanvasNode(state)
+	dlg.Body.AddChild(canvas)
+	hint := widgets.NewText("image.preview.hint", widgets.TextOptions{
+		Text:  s.previewHint(state),
+		Style: core.Style{Fg: th.Muted},
+		Wrap:  textutil.NoWrap,
+	})
+	hint.Node.Style.Height = core.Px(1)
+	dlg.Footer.AddChild(hint.Node)
+	state.dlg = dlg
+	state.body = dlg.Body
+	state.canvas = canvas
+	state.hint = hint
+	origKey := dlg.Root.KeyFunc
+	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		if ev.Key == core.KeyLeft || ev.Key == core.KeyRight {
+			if len(refs) > 1 {
+				delta := 1
+				if ev.Key == core.KeyLeft {
+					delta = -1
+				}
+				s.stepImagePreview(delta)
+				return true
+			}
+		}
+		if ev.Key == core.KeyRune {
+			switch ev.Rune {
+			case '+', '=':
+				s.zoomImagePreview(1)
+				return true
+			case '-', '_':
+				s.zoomImagePreview(-1)
+				return true
+			case 'r', 'R':
+				s.rotateImagePreview()
+				return true
+			case '0':
+				s.resetImagePreviewTransform()
+				return true
+			}
+		}
+		if origKey != nil {
+			return origKey(n, ev)
+		}
+		return false
+	}
+	r := route.Route{Kind: route.Dialog, ID: "image.preview"}
+	s.nav.Bind(r, opentui.ViewBinding{
+		Node: dlg.Root, Focus: dlg.Root, Modal: true,
+		Close: dlg.Close, OnClose: cleanup,
+	})
+	if !s.nav.Push(r) {
+		cleanup()
+		dlg.Close()
+	}
+}
+
+func (s *Shell) stepImagePreview(delta int) {
+	state := s.imagePreview
+	if state == nil || len(state.refs) < 2 {
+		return
+	}
+	state.index = (state.index + delta + len(state.refs)) % len(state.refs)
+	state.ref = state.refs[state.index]
+	state.zoom = 1
+	state.rotate = 0
+	s.rebuildImagePreview()
+}
+
+func (s *Shell) rebuildImagePreview() {
+	state := s.imagePreview
+	if state == nil || state.dlg == nil || state.body == nil {
+		return
+	}
+	if state.canvas != nil {
+		state.body.RemoveChild(state.canvas)
+	}
+	state.canvas = s.previewCanvasNode(state)
+	state.body.AddChild(state.canvas)
+	state.dlg.SetTitle(s.previewTitle(state))
+	if state.hint != nil {
+		state.hint.SetText(s.previewHint(state))
+	}
+	state.dlg.Root.MarkDirty()
+}
+
+func (s *Shell) zoomImagePreview(delta int) {
+	state := s.imagePreview
+	if state == nil {
+		return
+	}
+	if state.zoom < 1 {
+		state.zoom = 1
+	}
+	state.zoom += delta
+	if state.zoom < 1 {
+		state.zoom = 1
+	}
+	if state.zoom > 4 {
+		state.zoom = 4
+	}
+	s.rebuildImagePreview()
+}
+
+func (s *Shell) rotateImagePreview() {
+	state := s.imagePreview
+	if state == nil {
+		return
+	}
+	state.rotate = (state.rotate + 90) % 360
+	s.rebuildImagePreview()
+}
+
+func (s *Shell) resetImagePreviewTransform() {
+	state := s.imagePreview
+	if state == nil {
+		return
+	}
+	state.zoom = 1
+	state.rotate = 0
+	s.rebuildImagePreview()
+}
+
+func previewZoom(state *imagePreviewState) int {
+	if state == nil || state.zoom < 1 {
+		return 1
+	}
+	return state.zoom
+}
+
+func (s *Shell) previewTitle(state *imagePreviewState) string {
+	title := s.imagePreviewTitle(state.ref, state.index+1, len(state.refs))
+	if z := previewZoom(state); z > 1 {
+		title += " · " + s.trUI("zoom") + fmt.Sprintf(" %dx", z)
+	}
+	if r := state.rotate % 360; r != 0 {
+		title += fmt.Sprintf(" · %d\u00b0", r)
+	}
+	return title
+}
+
+func (s *Shell) previewHint(state *imagePreviewState) string {
+	base := s.imagePreviewHint(state.index+1, len(state.refs))
+	controls := s.trUI("+/- zoom · r rotate · 0 reset")
+	if base == "" {
+		return controls
+	}
+	return base + " · " + controls
+}
+
+func (s *Shell) previewCanvasNode(state *imagePreviewState) *core.Node {
+	ref := state.ref
+	if previewZoom(state) > 1 || state.rotate%360 != 0 {
+		if transformed, ok := transformPreviewRef(ref, previewZoom(state), state.rotate); ok {
+			ref = transformed
+		}
+	}
+	return s.imageEntryNode("image.preview.canvas", ref, 0)
+}
+
+// transformPreviewRef returns a rotated and center-cropped (zoomed) copy of
+// ref encoded as PNG. The original ref is kept for navigation and titles.
+func transformPreviewRef(ref ImageRef, zoom, rotate int) (ImageRef, bool) {
+	if zoom < 1 {
+		zoom = 1
+	}
+	rotate = ((rotate % 360) + 360) % 360
+	if zoom == 1 && rotate == 0 {
+		return ref, true
+	}
+	var data []byte
+	if len(ref.Data) > 0 {
+		data = ref.Data
+	} else if ref.Path != "" {
+		f, err := os.Open(ref.Path)
+		if err != nil {
+			return ref, false
+		}
+		data, err = io.ReadAll(io.LimitReader(f, ggimage.MaxSize+1))
+		f.Close()
+		if err != nil || len(data) == 0 {
+			return ref, false
+		}
+	} else {
+		return ref, false
+	}
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return ref, false
+	}
+	out := rotateImageDeg(src, rotate)
+	if zoom > 1 {
+		b := out.Bounds()
+		cw, ch := b.Dx()/zoom, b.Dy()/zoom
+		if cw < 1 {
+			cw = 1
+		}
+		if ch < 1 {
+			ch = 1
+		}
+		crop := image.NewRGBA(image.Rect(0, 0, cw, ch))
+		stddraw.Draw(crop, crop.Bounds(), out, image.Pt(b.Min.X+(b.Dx()-cw)/2, b.Min.Y+(b.Dy()-ch)/2), stddraw.Src)
+		out = crop
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, out); err != nil {
+		return ref, false
+	}
+	transformed := ref
+	transformed.Path = ""
+	transformed.Data = buf.Bytes()
+	transformed.MIME = "image/png"
+	return transformed, true
+}
+
+func rotateImageDeg(src image.Image, deg int) image.Image {
+	deg = ((deg % 360) + 360) % 360
+	if deg == 0 {
+		return src
+	}
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	var dst *image.RGBA
+	switch deg {
+	case 90:
+		dst = image.NewRGBA(image.Rect(0, 0, h, w))
+		for y := 0; y < w; y++ {
+			for x := 0; x < h; x++ {
+				dst.Set(x, y, src.At(b.Min.X+y, b.Min.Y+h-1-x))
+			}
+		}
+	case 180:
+		dst = image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				dst.Set(x, y, src.At(b.Min.X+w-1-x, b.Min.Y+h-1-y))
+			}
+		}
+	default: // 270
+		dst = image.NewRGBA(image.Rect(0, 0, h, w))
+		for y := 0; y < w; y++ {
+			for x := 0; x < h; x++ {
+				dst.Set(x, y, src.At(b.Min.X+w-1-y, b.Min.Y+x))
+			}
+		}
+	}
+	return dst
+}

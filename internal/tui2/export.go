@@ -1,0 +1,108 @@
+package tui2
+
+import (
+	"fmt"
+	"strings"
+)
+
+// transcriptMarkdown renders the visible transcript as portable Markdown for
+// clipboard export.
+func (s *Shell) transcriptMarkdown() string {
+	var b strings.Builder
+	title := strings.TrimSpace(s.activeSession().Title)
+	if title == "" {
+		title = "Session"
+	}
+	fmt.Fprintf(&b, "# %s\n\n", title)
+	for _, e := range s.entries {
+		switch e.Kind {
+		case EntryUser:
+			b.WriteString("## You\n\n")
+			b.WriteString(strings.TrimSpace(e.Text))
+			b.WriteString("\n\n")
+		case EntryAssistant:
+			b.WriteString("## Assistant\n\n")
+			b.WriteString(strings.TrimSpace(e.Text))
+			b.WriteString("\n\n")
+		case EntryReasoning:
+			text := strings.TrimSpace(e.Text)
+			if text == "" {
+				continue
+			}
+			b.WriteString("## Thinking\n\n")
+			for _, line := range strings.Split(text, "\n") {
+				if line == "" {
+					b.WriteString(">\n")
+				} else {
+					b.WriteString("> " + line + "\n")
+				}
+			}
+			b.WriteString("\n")
+		case EntryTool:
+			name := e.Tool.Name
+			if name == "" {
+				name = "tool"
+			}
+			fmt.Fprintf(&b, "### Tool \u00b7 %s\n\n", name)
+			if args := toolArgsText(e.Tool.Args); args != "" {
+				b.WriteString("```json\n")
+				b.WriteString(args)
+				b.WriteString("\n```\n\n")
+			}
+			if res := truncateToolText(e.Tool.Result); res != "" {
+				b.WriteString("```\n")
+				b.WriteString(res)
+				b.WriteString("\n```\n\n")
+			}
+		case EntrySubagent:
+			kind := e.Agent.Kind
+			if kind == "" {
+				kind = "agent"
+			}
+			name := e.Agent.Name
+			if name == "" {
+				name = e.Agent.ID
+			}
+			status := statusWord(&e.Agent)
+			fmt.Fprintf(&b, "### Agent · %s %s · %s\n\n", kind, name, status)
+			if body := strings.TrimSpace(subagentBodyText(e.Agent)); body != "" {
+				b.WriteString(body)
+				b.WriteString("\n\n")
+			}
+		case EntrySystem:
+			text := strings.TrimSpace(e.Text)
+			if text != "" {
+				b.WriteString("> " + strings.ReplaceAll(text, "\n", "\n> ") + "\n\n")
+			}
+		case EntryError:
+			text := strings.TrimSpace(e.Text)
+			if text != "" {
+				b.WriteString("### Error\n\n")
+				b.WriteString(text)
+				b.WriteString("\n\n")
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// copyTranscriptMarkdown copies the transcript as Markdown to the clipboard.
+func (s *Shell) copyTranscriptMarkdown() {
+	text := s.transcriptMarkdown()
+	if strings.TrimSpace(text) == "" {
+		s.toast("Nothing to export yet", s.theme.Warning)
+		return
+	}
+	if !s.app.CopyText(text) {
+		s.toast("Could not copy transcript", s.theme.Danger)
+		return
+	}
+	n := len([]rune(text))
+	s.SetStatus(fmt.Sprintf("Copied transcript as Markdown (%d chars)", n))
+	s.toast("Transcript copied as Markdown", s.theme.Success)
+}
+
+// TranscriptMarkdown returns the visible transcript as portable Markdown.
+// Exported for hosts that need a stream view without reaching into shell
+// internals.
+func (s *Shell) TranscriptMarkdown() string { return s.transcriptMarkdown() }

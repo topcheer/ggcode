@@ -1,0 +1,526 @@
+package tui2
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+// EntryKind distinguishes transcript block renderers.
+type EntryKind int
+
+const (
+	EntryUser EntryKind = iota
+	EntryAssistant
+	EntryReasoning
+	EntryTool
+	EntrySubagent
+	EntrySystem
+	EntryError
+	EntryImage
+	EntryImageAlias
+)
+
+// ToolState is the mutable state of one tool call block.
+type ToolState struct {
+	ID       string
+	Name     string
+	Args     string
+	Result   string
+	Running  bool
+	IsError  bool
+	Expanded bool
+}
+
+// Entry is one transcript row. Assistant/reasoning text is mutated as stream
+// deltas arrive and rebuilt with VirtualList.Refresh.
+type Entry struct {
+	ID           string
+	Kind         EntryKind
+	Text         string
+	Tool         ToolState
+	Agent        AgentState
+	Expanded     bool
+	Done         bool
+	Queued       bool
+	Cancelled    bool
+	Highlighted  bool
+	Bookmarked   bool
+	BookmarkNote string
+	Image        ImageRef
+	// ImageAnchorID/ImageAnchorLabel identify the first rendered entry for
+	// EntryImageAlias rows (duplicate content shown as a compact jump bar).
+	ImageAnchorID    string
+	ImageAnchorLabel string
+	// ImageParentID links a detected image/alias row to the entry whose text
+	// referenced it, so rescans can append more images after existing ones.
+	ImageParentID string
+
+	imageScanSeen map[string]bool
+}
+
+const maxToolText = 4000
+
+func wrappedHeight(text string, width int, mode textutil.Mode) int {
+	if width < 1 {
+		width = 1
+	}
+	lines := textutil.Wrap(text, width, mode)
+	if len(lines) < 1 {
+		return 1
+	}
+	return len(lines)
+}
+
+func truncateToolText(s string) string {
+	s = strings.TrimRight(s, "\n")
+	if len([]rune(s)) <= maxToolText {
+		return s
+	}
+	return string([]rune(s)[:maxToolText]) + "\n\u2026"
+}
+
+func toolArgsText(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err == nil {
+		if b, err := json.MarshalIndent(v, "", "  "); err == nil {
+			raw = string(b)
+		}
+	}
+	return truncateToolText(raw)
+}
+
+func (e *Entry) clickable() bool {
+	return e != nil && (e.Kind == EntryTool || e.Kind == EntryReasoning || e.Kind == EntrySubagent || e.Kind == EntryImage || e.Kind == EntryImageAlias)
+}
+
+func (s *Shell) contentWidth(width int) int {
+	if width-2 < 1 {
+		return 1
+	}
+	return width - 2
+}
+
+// toolDisplayLabel renders a friendly tool presentation (for example
+// "Read README.md" or "List files") while falling back to the raw tool name.
+func toolDisplayLabel(name, args string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "tool"
+	}
+	pres := toolpkg.DescribeTool(name, args)
+	if strings.TrimSpace(pres.DisplayName) == "" {
+		return name
+	}
+	return toolpkg.FormatToolInline(pres.DisplayName, pres.Detail)
+}
+
+// toolResultDisplay favours the structured result presentation when the tool
+// layer provides one, otherwise it falls back to the truncated raw result.
+func toolResultDisplay(t ToolState) string {
+	if strings.TrimSpace(t.Result) == "" {
+		return ""
+	}
+	if pres, ok := toolpkg.DescribeToolResult(t.Name, t.Args, t.Result, t.IsError); ok {
+		summary := strings.TrimSpace(pres.Summary)
+		payload := strings.TrimSpace(truncateToolText(pres.Payload))
+		switch {
+		case summary != "" && payload != "" && payload != summary:
+			return truncateToolText(summary) + "\n" + payload
+		case summary != "":
+			return truncateToolText(summary)
+		case payload != "":
+			return payload
+		}
+	}
+	return truncateToolText(t.Result)
+}
+
+func (s *Shell) entryHeader(e *Entry) string {
+	switch e.Kind {
+	case EntryUser:
+		if e.Cancelled {
+			return "YOU \u00b7 cancelled"
+		}
+		if e.Queued {
+			return "YOU \u00b7 queued \u00b7 sends after this run"
+		}
+		return "YOU"
+	case EntryAssistant:
+		if e.Done {
+			if e.Bookmarked {
+				head := "ASSISTANT \u00b7 \u2605 " + s.trUI("bookmarked")
+				if note := compactOneLine(strings.TrimSpace(e.BookmarkNote), 40); note != "" {
+					head += " \u00b7 " + note
+				}
+				return head
+			}
+			return "ASSISTANT"
+		}
+		return "ASSISTANT \u00b7 streaming"
+	case EntryReasoning:
+		action := "expand"
+		if e.Expanded {
+			action = "collapse"
+		}
+		return fmt.Sprintf("THINKING \u00b7 %d chars \u00b7 click to %s", len([]rune(strings.TrimSpace(e.Text))), action)
+	case EntryTool:
+		status := "done"
+		if e.Tool.Running {
+			status = "running"
+		} else if e.Tool.IsError {
+			status = "failed"
+		}
+		head := fmt.Sprintf("TOOL \u00b7 %s \u00b7 %s", toolDisplayLabel(e.Tool.Name, e.Tool.Args), status)
+		if e.Tool.Expanded {
+			return head + " \u00b7 click to collapse"
+		}
+		return head
+	case EntrySubagent:
+		kind := e.Agent.Kind
+		if kind == "" {
+			kind = "subagent"
+		}
+		status := e.Agent.Status
+		if status == "" {
+			if e.Agent.Done {
+				status = "done"
+			} else {
+				status = "streaming"
+			}
+		}
+		name := e.Agent.Name
+		if name == "" {
+			name = e.Agent.ID
+		}
+		if name == "" {
+			name = "agent"
+		}
+		head := fmt.Sprintf("AGENT \u00b7 %s \u00b7 %s \u00b7 %s", kind, name, status)
+		if e.Agent.CurrentTool != "" && !e.Agent.Done {
+			head += " \u00b7 tool: " + e.Agent.CurrentTool
+		}
+		if e.Agent.IsError {
+			head += " \u00b7 failed"
+		}
+		if e.Agent.Expanded {
+			return head + " \u00b7 click to collapse"
+		}
+		return head
+	case EntrySystem:
+		return "SYSTEM"
+	case EntryError:
+		return "ERROR"
+	case EntryImage:
+		src := e.Image.Source
+		if src == "" {
+			src = "image"
+		}
+		label := e.Image.Label
+		if label == "" {
+			label = "image"
+		}
+		return fmt.Sprintf("IMAGE \u00b7 %s \u00b7 %s \u00b7 click to preview", label, src)
+	case EntryImageAlias:
+		label := e.Image.Label
+		if label == "" {
+			label = "image"
+		}
+		anchor := e.ImageAnchorLabel
+		if anchor == "" || anchor == label {
+			return fmt.Sprintf("\u21b3 SAME IMAGE \u00b7 %s \u00b7 already shown above \u00b7 click to jump", label)
+		}
+		return fmt.Sprintf("\u21b3 SAME IMAGE \u00b7 %s \u00b7 identical to %s \u00b7 click to jump", label, anchor)
+	}
+	return ""
+}
+
+func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
+	if e == nil {
+		return 0
+	}
+	switch e.Kind {
+	case EntryUser, EntrySystem, EntryError:
+		return wrappedHeight(e.Text, cw, textutil.WrapWord)
+	case EntryAssistant:
+		h := s.markdownHeightWithTables(e.Text, cw)
+		if h < 1 {
+			h = 1
+		}
+		return h
+	case EntryReasoning:
+		if !e.Expanded {
+			return 0
+		}
+		return wrappedHeight(e.Text, cw, textutil.WrapWord)
+	case EntrySubagent:
+		if !e.Agent.Expanded {
+			return 0
+		}
+		body := subagentBodyText(e.Agent)
+		if strings.TrimSpace(body) == "" {
+			return 1
+		}
+		h := s.markdownHeightWithTables(body, cw)
+		if h < 1 {
+			h = 1
+		}
+		return h
+	case EntryTool:
+		if !e.Tool.Expanded {
+			return 0
+		}
+		ah := 0
+		if args := toolArgsText(e.Tool.Args); args != "" {
+			ah = wrappedHeight("args  "+args, cw, textutil.WrapWord)
+		}
+		rh := 0
+		if res := toolResultDisplay(e.Tool); res != "" {
+			rh = wrappedHeight("result  "+res, cw, textutil.WrapWord)
+		}
+		if ah == 0 && rh == 0 {
+			ah = 1
+		}
+		return ah + rh
+	case EntryImage:
+		_, rows := imageThumbCellSize(e.Image, imageThumbRows)
+		return rows
+	case EntryImageAlias:
+		return 0
+	}
+	return 0
+}
+
+func (s *Shell) entryHeight(index, width int) int {
+	if index < 0 || index >= len(s.entries) {
+		return 1
+	}
+	e := s.entries[index]
+	if e.Kind == EntryImageAlias {
+		return 1
+	}
+	cw := s.contentWidth(width)
+	bodyH := s.entryBodyHeight(e, cw)
+	return 1 + bodyH + 1
+}
+
+func (s *Shell) entryRoleColor(e *Entry) core.Color {
+	th := s.theme
+	switch e.Kind {
+	case EntryUser:
+		if e.Cancelled {
+			return th.Muted
+		}
+		if e.Queued {
+			return th.Warning
+		}
+		return th.Accent
+	case EntryAssistant:
+		return th.Success
+	case EntryReasoning:
+		return th.Thinking
+	case EntryTool:
+		if e.Tool.IsError {
+			return th.Danger
+		}
+		if e.Tool.Running {
+			return th.Warning
+		}
+		return th.Cyan
+	case EntrySubagent:
+		if e.Agent.IsError {
+			return th.Danger
+		}
+		if e.Agent.Done {
+			return th.Success
+		}
+		return th.Thinking
+	case EntryError:
+		return th.Danger
+	case EntryImage:
+		return th.Cyan
+	case EntryImageAlias:
+		return th.Muted
+	default:
+		return th.Muted
+	}
+}
+
+func (s *Shell) entryBackground(e *Entry, hovered bool) core.Color {
+	th := s.theme
+	if e.Highlighted {
+		return th.AccentSoft
+	}
+	if hovered && e.clickable() {
+		return th.Hover
+	}
+	switch e.Kind {
+	case EntryUser:
+		return th.Surface
+	case EntryTool, EntrySubagent, EntryError, EntryImage, EntryImageAlias:
+		return th.Panel
+	default:
+		return th.Bg
+	}
+}
+
+func (s *Shell) buildEntryRow(index int) *core.Node {
+	th := s.theme
+	row := core.NewNode(fmt.Sprintf("tui2.entry.%d", index))
+	row.Style.Direction = core.Column
+	row.Style.AlignItems = core.AlignStretch
+	row.Style.Padding = core.Symmetric(0, 1)
+	if index < 0 || index >= len(s.entries) {
+		return row
+	}
+	e := s.entries[index]
+	roleColor := s.entryRoleColor(e)
+	row.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		bg := s.entryBackground(e, n.Hovered)
+		ctx.Fill(n.Bounds, core.Style{Bg: bg})
+		barStyle := core.Style{Fg: roleColor, Bg: bg, Bold: true}
+		for y := n.Bounds.Y; y < n.Bounds.Bottom(); y++ {
+			ctx.Text(n.Bounds.X, y, "\u258e", barStyle, "")
+		}
+	}
+	if e.clickable() {
+		row.EventFunc = func(n *core.Node, ev *core.Event) bool {
+			if ev.Type != core.EventMouse {
+				return false
+			}
+			switch ev.Mouse.Action {
+			case core.MouseEnter:
+				n.Hovered = true
+				n.MarkDirty()
+				return false
+			case core.MouseLeave:
+				n.Hovered = false
+				n.MarkDirty()
+				return false
+			case core.MouseClick:
+				if e.Kind == EntryImage {
+					s.OpenImagePreview(e.Image)
+					return true
+				}
+				if e.Kind == EntryImageAlias {
+					s.jumpToImageAnchor(e)
+					return true
+				}
+				if e.Kind == EntryTool {
+					e.Tool.Expanded = !e.Tool.Expanded
+				} else if e.Kind == EntrySubagent {
+					e.Agent.Expanded = !e.Agent.Expanded
+				} else {
+					e.Expanded = !e.Expanded
+				}
+				s.list.Refresh(index)
+				n.MarkDirty()
+				return true
+			}
+			return false
+		}
+	}
+
+	headerStyle := core.Style{Fg: roleColor, Bold: true}
+	header := widgets.NewText(row.ID+".header", widgets.TextOptions{
+		Text:     s.entryHeader(e),
+		Style:    headerStyle,
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	header.Node.Style.Height = core.Px(1)
+	header.Node.Style.FlexShrink = 0
+	row.AddChild(header.Node)
+
+	add := func(n *core.Node) { row.AddChild(n) }
+	switch e.Kind {
+	case EntryUser:
+		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
+			Text:  e.Text,
+			Style: core.Style{Fg: th.Text},
+			Wrap:  textutil.WrapWord,
+		})
+		add(body.Node)
+	case EntryAssistant:
+		add(s.newMarkdownNode(row.ID+".body", e.Text))
+	case EntryReasoning:
+		if e.Expanded {
+			body := widgets.NewText(row.ID+".body", widgets.TextOptions{
+				Text:  e.Text,
+				Style: core.Style{Fg: th.Muted, Italic: true},
+				Wrap:  textutil.WrapWord,
+			})
+			add(body.Node)
+		}
+	case EntrySystem:
+		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
+			Text:  e.Text,
+			Style: core.Style{Fg: th.Muted},
+			Wrap:  textutil.WrapWord,
+		})
+		add(body.Node)
+	case EntryError:
+		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
+			Text:  e.Text,
+			Style: core.Style{Fg: th.Danger},
+			Wrap:  textutil.WrapWord,
+		})
+		add(body.Node)
+	case EntryImage:
+		add(s.imageEntryNode(row.ID+".image", e.Image, imageThumbRows))
+	case EntryImageAlias:
+		// Compact one-line jump bar; no thumbnail body.
+	case EntrySubagent:
+		if e.Agent.Expanded {
+			bodyText := subagentBodyText(e.Agent)
+			if strings.TrimSpace(bodyText) == "" {
+				bodyText = "waiting for output\u2026"
+			}
+			add(s.newMarkdownNode(row.ID+".body", bodyText))
+		}
+	case EntryTool:
+		if e.Tool.Expanded {
+			added := false
+			if args := toolArgsText(e.Tool.Args); args != "" {
+				body := widgets.NewText(row.ID+".args", widgets.TextOptions{
+					Text:  "args  " + args,
+					Style: core.Style{Fg: th.Warning},
+					Wrap:  textutil.WrapWord,
+				})
+				add(body.Node)
+				added = true
+			}
+			if res := toolResultDisplay(e.Tool); res != "" {
+				st := core.Style{Fg: th.Success}
+				if e.Tool.IsError {
+					st = core.Style{Fg: th.Danger}
+				}
+				body := widgets.NewText(row.ID+".result", widgets.TextOptions{
+					Text:  "result  " + res,
+					Style: st,
+					Wrap:  textutil.WrapWord,
+				})
+				add(body.Node)
+				added = true
+			}
+			if !added {
+				body := widgets.NewText(row.ID+".waiting", widgets.TextOptions{
+					Text:  "waiting for result\u2026",
+					Style: core.Style{Fg: th.Muted, Italic: true},
+					Wrap:  textutil.WrapWord,
+				})
+				add(body.Node)
+			}
+		}
+	}
+	return row
+}

@@ -1,0 +1,370 @@
+package tui2
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/ggcode/internal/provider"
+)
+
+// ModelOption is one selectable vendor/endpoint/model combination for the
+// model picker.
+type ModelOption struct {
+	Vendor       string
+	Endpoint     string
+	Model        string
+	VendorName   string
+	EndpointName string
+	KeyStatus    string
+	KeyMissing   bool
+}
+
+// SessionSummary is one entry in the session sidebar.
+type SessionSummary struct {
+	ID        string
+	Title     string
+	Detail    string
+	Preview   string
+	Project   string
+	Pinned    bool
+	Tags      []string
+	UpdatedAt time.Time
+	// Lock state populated by the host when another instance owns this
+	// session's lock. The active session held by this shell is never marked
+	// locked.
+	Locked              bool
+	LockHolderPID       int
+	LockHolderSuspended bool
+}
+
+// SessionLockError reports that a session cannot be opened because another
+// ggcode instance holds its lock. PID is 0 when the holder could not be
+// determined; Suspended marks a Ctrl-Z'd holder so the UI can suggest fg or
+// kill -CONT.
+type SessionLockError struct {
+	PID       int
+	Suspended bool
+}
+
+func (e *SessionLockError) Error() string {
+	if e == nil || e.PID <= 0 {
+		return "session is locked by another instance"
+	}
+	if e.Suspended {
+		return fmt.Sprintf("session is locked by a suspended instance (PID %d)", e.PID)
+	}
+	return fmt.Sprintf("session is locked by another instance (PID %d)", e.PID)
+}
+
+// BranchResult is returned by OnSessionBranch after creating a fork/rewind
+// session so the shell can switch its transcript immediately.
+type BranchResult struct {
+	Summary  SessionSummary
+	Messages []Message
+}
+
+// BranchInfo is one related session (parent, sibling or child) shown by
+// /branches.
+type BranchInfo struct {
+	ID       string
+	Title    string
+	Detail   string
+	Current  bool
+	Relation string
+}
+
+// UsageInfo is one vendor quota/balance entry shown by /usage.
+type UsageInfo struct {
+	Vendor  string
+	Balance string
+	Windows []UsageWindowInfo
+	Source  string
+	Error   string
+}
+
+// UsageWindowInfo describes one quota window (for example a 5h or weekly cap).
+type UsageWindowInfo struct {
+	Label       string
+	UsedPercent float64
+	ResetsAt    string
+}
+
+// SettingInfo is one safe key/value entry shown in the /config panel.
+// Secrets must never be included by providers.
+type SettingInfo struct {
+	Group string
+	Key   string
+	Value string
+}
+
+// SessionSearchHit is one cross-session content match shown by /search.
+type SessionSearchHit struct {
+	SessionID string
+	Title     string
+	Role      string
+	Snippet   string
+	Timestamp string
+}
+
+// SessionInfo is the read-only metadata rendered in the header, status bar,
+// and context/usage meter.
+type SessionInfo struct {
+	Vendor           string
+	Endpoint         string
+	Model            string
+	Mode             string
+	WorkingDir       string
+	SessionID        string
+	ContextUsed      int
+	ContextWindow    int
+	InputTokens      int
+	OutputTokens     int
+	CacheReadTokens  int
+	CacheWriteTokens int
+	ReasoningEffort  string
+}
+
+// TurnRequest carries the per-turn callbacks the shell hands to a backend.
+type TurnRequest struct {
+	OnEvent    func(provider.StreamEvent)
+	OnApproval func(ctx context.Context, toolName, input string) permission.Decision
+	// Content, when non-empty, is the full user message (text plus image
+	// blocks). It is used for image attachments; ordinary text turns leave it
+	// nil and send only the prompt string.
+	Content []provider.ContentBlock
+}
+
+// Backend is the narrow seam between the opentui shell and the agent layer.
+// Production uses AgentBackend; tests use a fake implementing the same calls.
+type Backend interface {
+	Info() SessionInfo
+	RunTurn(ctx context.Context, prompt string, req TurnRequest) error
+	AllowToolAlways(toolName string)
+}
+
+// ModeController is implemented by backends that can cycle the live
+// permission mode (Shift+Tab / palette command).
+type ModeController interface {
+	CyclePermissionMode() (string, error)
+}
+
+// ReasoningEffortController is implemented by backends that can cycle the
+// live model reasoning effort (Ctrl+G / palette command).
+type ReasoningEffortController interface {
+	CycleReasoningEffort() (string, bool)
+}
+
+// PermissionModeSetter is implemented by backends that accept an explicit
+// permission mode (for example /mode bypass).
+type PermissionModeSetter interface {
+	SetPermissionMode(mode string) (string, error)
+}
+
+// ReasoningEffortSetter is implemented by backends that accept an explicit
+// reasoning effort (for example /effort high).
+type ReasoningEffortSetter interface {
+	SetReasoningEffort(effort string) (string, bool)
+}
+
+// ContextCompactor is implemented by backends that can summarize older
+// messages to free context space (/compact).
+type ContextCompactor interface {
+	CompactContext(ctx context.Context) (before, after int, err error)
+}
+
+// MCPInfo describes one configured MCP server for the /mcp panel.
+type MCPInfo struct {
+	Name          string
+	Transport     string
+	Status        string
+	Error         string
+	ToolNames     []string
+	PromptNames   []string
+	ResourceNames []string
+	Connected     bool
+	Pending       bool
+	Disabled      bool
+	Migrated      bool
+	OAuthRequired bool
+}
+
+// SettingsInput is the safe, editable subset of the user configuration.
+type SettingsInput struct {
+	Theme            string
+	Language         string
+	DefaultMode      string
+	MaxIterations    int
+	SubagentsTimeout string
+}
+
+// MCPServerConfigInfo is the editable configuration of one MCP server.
+type MCPServerConfigInfo struct {
+	Name    string
+	Type    string
+	Command string
+	URL     string
+	Args    []string
+	Env     map[string]string
+	Headers map[string]string
+}
+
+// IMAdapterConfigInfo is the editable configuration of one IM adapter.
+// EnvNames holds variable names only; secret values are resolved from the
+// process environment at save time and are never displayed by the form.
+type IMAdapterConfigInfo struct {
+	Name      string
+	Platform  string
+	Enabled   bool
+	Workspace string
+	Extra     map[string]string
+}
+
+// IMAdapterInfo describes one IM adapter for the /im panel.
+type IMAdapterInfo struct {
+	Name      string
+	Platform  string
+	Status    string
+	Error     string
+	ChannelID string
+	Enabled   bool
+	Healthy   bool
+	Bound     bool
+	Muted     bool
+	Disabled  bool
+}
+
+// SkillInfo is one reusable skill shown in the /skills browser.
+type SkillInfo struct {
+	Name         string
+	Description  string
+	Source       string
+	Path         string
+	WhenToUse    string
+	ArgumentHint string
+}
+
+// ToolInfo is one registered tool shown in the /tools browser.
+type ToolInfo struct {
+	Name        string
+	Description string
+}
+
+// KeyedInstructionInfo is one session keyed instruction for /instructions.
+type KeyedInstructionInfo struct {
+	Key   string
+	Value string
+	Actor string
+}
+
+// ContextDocs is the instruction/memory context rendered by /instructions.
+type ContextDocs struct {
+	WorkingDir         string
+	SystemPrompt       string
+	ProjectMemoryFiles []string
+	KeyedInstructions  []KeyedInstructionInfo
+}
+
+// ToolAllower is implemented by backends that can persist a per-tool
+// always-allow override on the live permission policy.
+type ToolAllower interface {
+	AllowToolAlways(toolName string)
+}
+
+// SkillCatalog is implemented by backends that can enumerate skills.
+type SkillCatalog interface {
+	Skills() []SkillInfo
+}
+
+// ToolCatalog is implemented by backends that can enumerate registered tools.
+type ToolCatalog interface {
+	Tools() []ToolInfo
+}
+
+// ContextCatalog is implemented by backends that can expose instructions and
+// memory context (/instructions).
+type ContextCatalog interface {
+	ContextDocs() ContextDocs
+}
+
+// PluginInfo is one loaded plugin rendered by the /plugins panel.
+type PluginInfo struct {
+	Name    string
+	Success bool
+	Tools   []string
+	Error   string
+}
+
+// HookInfo is one configured hook rendered by the /hooks panel.
+type HookInfo struct {
+	Event        string
+	Match        string
+	MatchMode    string
+	Type         string
+	Command      string
+	URL          string
+	Method       string
+	Timeout      string
+	InjectOutput bool
+}
+
+// AutopilotGoalController is implemented by backends that can set the
+// strategist-visible autopilot goal (/goal <text>).
+type AutopilotGoalController interface {
+	SetAutopilotGoal(goal string)
+	AutopilotGoal() string
+	ClearAutopilotGoal()
+}
+
+// HookCatalog is implemented by backends that can enumerate configured hooks.
+type HookCatalog interface {
+	HookInfos() []HookInfo
+}
+
+// CronInfo is one scheduled job rendered by the /cron panel.
+type CronInfo struct {
+	ID           string
+	CronExpr     string
+	Prompt       string
+	Recurring    bool
+	QueueIfBusy  bool
+	Paused       bool
+	NextFire     time.Time
+	LastFire     time.Time
+	FireCount    int
+	MissedCount  int
+	PausedReason string
+}
+
+// TaskInfo is one task-board entry rendered by the /tasks panel.
+type TaskInfo struct {
+	ID          string
+	Subject     string
+	Description string
+	ActiveForm  string
+	Status      string
+	Owner       string
+	BlockedBy   []string
+}
+
+// CheckpointInfo describes one file checkpoint for the /checkpoints panel.
+type CheckpointInfo struct {
+	ID        string
+	Path      string
+	ToolCall  string
+	RunID     string
+	Timestamp time.Time
+	Existed   bool
+	Intent    string
+}
+
+// CheckpointController is implemented by backends that expose file
+// checkpoints (undo / revert / redo).
+type CheckpointController interface {
+	Checkpoints() []CheckpointInfo
+	UndoLastCheckpoint() (string, error)
+	UndoCheckpointRun() ([]string, error)
+	RevertCheckpoint(id string) ([]string, error)
+	RedoCheckpoint() (string, error)
+}

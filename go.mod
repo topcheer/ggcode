@@ -17,6 +17,7 @@ require (
 	github.com/creack/pty/v2 v2.0.1
 	github.com/dop251/goja v0.0.0-20261118204651-8dfece3d1e1d
 	github.com/eekstunt/telegramify-markdown-go v0.2.0
+	github.com/gdamore/tcell/v2 v2.13.10
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
@@ -57,7 +58,10 @@ require (
 	modernc.org/sqlite v1.62.0
 )
 
-require cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
+require (
+	cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
+	github.com/gdamore/encoding v1.0.1 // indirect
+)
 
 require (
 	cloud.google.com/go v0.123.0 // indirect
@@ -153,6 +157,7 @@ require (
 	github.com/tidwall/pretty v1.3.0 // indirect
 	github.com/tidwall/sjson v1.2.5 // indirect
 	github.com/topcheer/etunnel v1.7.50
+	github.com/topcheer/go-opentui v0.4.2
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasthttp v1.77.0 // indirect

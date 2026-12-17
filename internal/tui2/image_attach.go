@@ -1,0 +1,321 @@
+package tui2
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	ggimage "github.com/topcheer/ggcode/internal/image"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+// attachedImage is one image waiting to be sent with the next prompt.
+type attachedImage struct {
+	filename    string
+	sourcePath  string
+	placeholder string
+	img         ggimage.Image
+}
+
+func (s *Shell) handleImageSlash(arg string) {
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /image <path> | paste | list | remove | clear"}, true)
+		return
+	}
+	fields := strings.Fields(arg)
+	switch strings.ToLower(fields[0]) {
+	case "list":
+		if len(s.pendingImages) == 0 {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "No images attached."}, true)
+			return
+		}
+		var b strings.Builder
+		b.WriteString("Attached images:\n")
+		for i, img := range s.pendingImages {
+			fmt.Fprintf(&b, "  %d. %s\n", i+1, img.filename)
+		}
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: strings.TrimRight(b.String(), "\n")}, true)
+		s.SetStatus(fmt.Sprintf("Images · %d pending", len(s.pendingImages)))
+		return
+	case "remove", "rm", "del", "delete":
+		if len(s.pendingImages) == 0 {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "No images attached."}, true)
+			return
+		}
+		img := s.pendingImages[len(s.pendingImages)-1]
+		s.removeLatestPendingImage()
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Removed: " + img.filename}, true)
+		return
+	case "clear", "reset":
+		n := len(s.pendingImages)
+		s.pendingImages = nil
+		s.refreshComposerPlaceholder()
+		if n == 0 {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "No images attached."}, true)
+			return
+		}
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Cleared %d image(s).", n)}, true)
+		s.SetStatus("Images cleared")
+		return
+	case "paste":
+		imgs, err := s.clipboardImages()
+		if err != nil {
+			s.appendEntry(&Entry{Kind: EntryError, Text: "Clipboard image paste failed: " + err.Error()}, true)
+			return
+		}
+		if len(imgs) == 0 {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "No image found in the clipboard."}, true)
+			return
+		}
+		s.attachClipboardImages(imgs)
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Attached %d clipboard image(s).", len(imgs))}, true)
+		s.refreshComposerPlaceholder()
+		s.SetStatus(fmt.Sprintf("Images attached · %d", len(s.pendingImages)))
+		return
+	}
+
+	path := strings.Trim(arg, `"`)
+	if path == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /image <path> | paste | list | remove | clear"}, true)
+		return
+	}
+	img, err := ggimage.ReadFile(path)
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Reading image failed: " + err.Error()}, true)
+		return
+	}
+	sourcePath, err := filepath.Abs(path)
+	if err != nil {
+		sourcePath = path
+	}
+	attached := attachedImage{
+		filename:    filepath.Base(path),
+		sourcePath:  sourcePath,
+		placeholder: ggimage.Placeholder(path, img),
+		img:         img,
+	}
+	s.pendingImages = append(s.pendingImages, attached)
+	s.refreshComposerPlaceholder()
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Attached image: " + attached.placeholder}, true)
+	s.SetStatus(fmt.Sprintf("Image attached · %d pending", len(s.pendingImages)))
+}
+
+// clipboardImages reads images from the OS clipboard, honoring the test hook.
+func (s *Shell) clipboardImages() ([]ggimage.Image, error) {
+	if s.opts.ClipboardImageProvider != nil {
+		return s.opts.ClipboardImageProvider()
+	}
+	return ggimage.ReadClipboardImages()
+}
+
+// attachClipboardImages appends decoded clipboard images as pending attachments.
+func (s *Shell) attachClipboardImages(imgs []ggimage.Image) {
+	for i, img := range imgs {
+		ext := strings.TrimPrefix(img.MIME, "image/")
+		if ext == "" || ext == img.MIME {
+			ext = "png"
+		}
+		filename := fmt.Sprintf("clipboard-%d-%d.%s", time.Now().UnixNano(), i, ext)
+		s.pendingImages = append(s.pendingImages, attachedImage{
+			filename:    filename,
+			placeholder: ggimage.Placeholder(filename, img),
+			img:         img,
+		})
+	}
+}
+
+// pasteClipboard handles Ctrl+V: when the composer is focused and the
+// clipboard carries an image, attach it; otherwise fall back to text paste.
+func (s *Shell) pasteClipboard() {
+	if s.app == nil {
+		return
+	}
+	if s.liveTopLayer() == nil && s.approval == nil && s.composer != nil && s.app.Focused() == s.composer.Node {
+		if imgs, err := s.clipboardImages(); err == nil && len(imgs) > 0 {
+			s.attachClipboardImages(imgs)
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Attached %d clipboard image(s).", len(imgs))}, true)
+			s.refreshComposerPlaceholder()
+			s.SetStatus(fmt.Sprintf("Images attached · %d", len(s.pendingImages)))
+			return
+		}
+	}
+	s.app.RequestPaste()
+}
+
+func (s *Shell) removeLatestPendingImage() bool {
+	if len(s.pendingImages) == 0 {
+		return false
+	}
+	s.pendingImages = s.pendingImages[:len(s.pendingImages)-1]
+	s.refreshComposerPlaceholder()
+	s.SetStatus(fmt.Sprintf("Images · %d pending", len(s.pendingImages)))
+	return true
+}
+
+func (s *Shell) refreshPendingPreview() {
+	if s.composerPreview == nil {
+		return
+	}
+	th := s.theme
+	s.composerPreview.ClearChildren()
+	s.composerPreviewText = nil
+	s.composerPreviewImage = nil
+	s.composerPreviewRemove = nil
+	if len(s.pendingImages) == 0 {
+		s.composerPreview.Visible = false
+		s.composerPreview.Style.Height = core.Px(0)
+		s.composerPreview.MarkDirty()
+		return
+	}
+	img := s.pendingImages[len(s.pendingImages)-1]
+	ref := ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME}
+	header := fmt.Sprintf("PENDING \u00b7 %s \u00b7 %d pending \u00b7 click to preview", img.filename, len(s.pendingImages))
+	s.composerPreviewText = widgets.NewText("tui2.composer.preview.header", widgets.TextOptions{
+		Text:     header,
+		Style:    core.Style{Fg: th.Warning, Bg: th.Surface, Bold: true},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.composerPreviewText.Node.Style.Height = core.Px(1)
+	s.composerPreviewText.Node.Style.FlexShrink = 0
+	s.composerPreview.AddChild(s.composerPreviewText.Node)
+
+	cols, rows := imageThumbCellSize(ref, imageThumbRows)
+	bodyH := rows
+	if bodyH < 2 {
+		bodyH = 2
+	}
+	body := core.NewNode("tui2.composer.preview.body")
+	body.Style.Direction = core.Row
+	body.Style.Height = core.Px(bodyH)
+	body.Style.FlexShrink = 0
+	body.Style.Padding = core.Insets{Left: 1}
+
+	s.composerPreviewImage = s.imageEntryNode("tui2.composer.preview.image", ref, imageThumbRows)
+	s.composerPreviewImage.Style.Width = core.Px(cols)
+	s.composerPreviewImage.Style.FlexShrink = 0
+	body.AddChild(s.composerPreviewImage)
+
+	aside := core.NewNode("tui2.composer.preview.aside")
+	aside.Style.Direction = core.Column
+	aside.Style.FlexGrow = 1
+	aside.Style.FlexShrink = 1
+	aside.Style.Padding = core.Insets{Left: 2}
+
+	info := widgets.NewText("tui2.composer.preview.info", widgets.TextOptions{
+		Text:     "Attached \u00b7 sends with next message",
+		Style:    core.Style{Fg: th.Muted, Bg: th.Surface},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	info.Node.Style.Height = core.Px(1)
+	info.Node.Style.FlexShrink = 0
+	aside.AddChild(info.Node)
+
+	s.composerPreviewRemove = widgets.NewText("tui2.composer.preview.remove", widgets.TextOptions{
+		Text:  "\u2715 remove (Del)",
+		Style: core.Style{Fg: th.Danger, Bg: th.Surface, Bold: true},
+		Wrap:  textutil.NoWrap,
+	})
+	s.composerPreviewRemove.Node.Style.Height = core.Px(1)
+	s.composerPreviewRemove.Node.Style.FlexShrink = 0
+	s.composerPreviewRemove.Node.AcceptsMouse = true
+	s.composerPreviewRemove.Node.EventFunc = func(n *core.Node, ev *core.Event) bool {
+		if ev.Type != core.EventMouse || ev.Mouse.Action != core.MouseClick {
+			return false
+		}
+		return s.removeLatestPendingImage()
+	}
+	aside.AddChild(s.composerPreviewRemove.Node)
+	body.AddChild(aside)
+	s.composerPreview.AddChild(body)
+
+	s.composerPreview.Visible = true
+	s.composerPreview.Style.Height = core.Px(1 + bodyH)
+	s.composerPreview.MarkDirty()
+}
+
+func (s *Shell) takePendingImages() []attachedImage {
+	imgs := s.pendingImages
+	s.pendingImages = nil
+	s.refreshPendingPreview()
+	return imgs
+}
+
+func (s *Shell) refreshComposerPlaceholder() {
+	if s.composer == nil {
+		return
+	}
+	s.refreshPendingPreview()
+	if s.running {
+		s.composer.Placeholder = s.busyPlaceholderText()
+		s.composer.Node.MarkDirty()
+		return
+	}
+	base := composerIdlePlaceholder
+	if s.language == "zh" {
+		base = "输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板）"
+	}
+	if n := len(s.pendingImages); n > 0 {
+		if s.language == "zh" {
+			base = fmt.Sprintf("%s · 已附加 %d 张图片", base, n)
+		} else {
+			base = fmt.Sprintf("%s · %d image(s) attached", base, n)
+		}
+	}
+	s.composer.Placeholder = base
+	s.composer.Node.MarkDirty()
+}
+
+func displayPromptWithImages(text string, imgs []attachedImage) string {
+	display := strings.TrimSpace(text)
+	for _, img := range imgs {
+		display = strings.TrimSpace(img.placeholder + " " + display)
+	}
+	return display
+}
+
+// buildTurnContent returns nil for a text-only turn. With images it returns
+// the text block plus native image blocks; the path hints keep the turn
+// useful if the endpoint rejects image blocks and the backend retries
+// text-only.
+func (s *Shell) buildTurnContent(prompt string, imgs []attachedImage) []provider.ContentBlock {
+	if len(imgs) == 0 {
+		return nil
+	}
+	text := strings.TrimSpace(prompt)
+	var hints []string
+	for _, img := range imgs {
+		path := strings.TrimSpace(img.sourcePath)
+		if path == "" {
+			path = img.filename
+		}
+		if path != "" {
+			hints = append(hints, path)
+		}
+	}
+	if len(hints) > 0 {
+		text = strings.TrimSpace(text + "\n\n[Attached image path(s): " + strings.Join(hints, ", ") + "]")
+	}
+	content := []provider.ContentBlock{provider.TextBlock(text)}
+	for _, img := range imgs {
+		content = append(content, provider.ImageBlock(img.img.MIME, ggimage.EncodeBase64(img.img)))
+	}
+	return content
+}
+
+// takeFrameNativeImageRects returns the native image rectangles recorded by
+// the most recent draw pass and resets the per-frame buffer.
+func (s *Shell) takeFrameNativeImageRects() []core.Rect {
+	if len(s.frameNativeRects) == 0 {
+		return nil
+	}
+	out := append([]core.Rect(nil), s.frameNativeRects...)
+	s.frameNativeRects = s.frameNativeRects[:0]
+	return out
+}

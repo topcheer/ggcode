@@ -1,0 +1,2290 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/agentruntime"
+	commandspkg "github.com/topcheer/ggcode/internal/commands"
+	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/cron"
+	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/im"
+	"github.com/topcheer/ggcode/internal/knight"
+	"github.com/topcheer/ggcode/internal/lanchat"
+	"github.com/topcheer/ggcode/internal/memory"
+	"github.com/topcheer/ggcode/internal/metrics"
+	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/ggcode/internal/plugin"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/restart"
+	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/stream"
+	"github.com/topcheer/ggcode/internal/subagent"
+	"github.com/topcheer/ggcode/internal/swarm"
+	"github.com/topcheer/ggcode/internal/task"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
+	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/tunnel"
+	"github.com/topcheer/ggcode/internal/update"
+	"github.com/topcheer/ggcode/internal/version"
+	"github.com/topcheer/ggcode/internal/webui"
+)
+
+// tui2RuntimeDeps carries runtime services from root into the opentui shell.
+type tui2RuntimeDeps struct {
+	mcpMgr              *plugin.MCPManager
+	imMgr               *im.Manager
+	subMgr              *subagent.Manager
+	prov                provider.Provider
+	commandMgr          *commandspkg.Manager
+	systemPromptBuilder func(task, agentType string) string
+	taskMgr             *task.Manager
+	cronScheduler       *cron.Scheduler
+	pluginMgr           *plugin.Manager
+	knight              *knight.Knight
+	lanchat             *lanchat.Hub
+	configPath          string
+	openSessionsOnStart bool
+	core                *agentruntime.InteractiveRuntimeCore
+}
+
+// tui2RestartArgs builds the command line for an exec handoff from the opentui
+// shell. Every restart path (manual /restart, /update, workspace/profile switch)
+// must preserve the frontend flag; update used to omit --tui=opentui and fell
+// back to the legacy Bubble Tea UI after restarting.
+func tui2RestartArgs(configPath, resumeID string, bypass bool) []string {
+	args := []string{"--tui=opentui"}
+	if configPath != "" {
+		args = append(args, "--config", configPath)
+	}
+	if resumeID != "" {
+		args = append(args, "--resume", resumeID)
+	}
+	if bypass {
+		args = append(args, "--bypass")
+	}
+	return args
+}
+
+// runOpenTUI is the default opentui frontend (legacy Bubble Tea is selected with --tui=bubbletea). It reuses the same agent,
+// permission policy, and session store as the Bubble Tea REPL, wiring them
+// through tui2.AgentBackend.
+func runOpenTUI(
+	ag *agent.Agent,
+	policy permission.PermissionPolicy,
+	cfg *config.Config,
+	store session.Store,
+	workingDir, resumeID string,
+	initialSessionLock *session.SessionLock,
+	startupNotices []string,
+	registry *toolpkg.Registry,
+	deps tui2RuntimeDeps,
+) error {
+	if deps.core != nil {
+		deps.core.StartBackgroundServices()
+		defer deps.core.Close()
+	}
+	var ses *session.Session
+	if store != nil && resumeID != "" && resumeID != "__new__" {
+		if loaded, err := store.Load(resumeID); err != nil {
+			debug.Log("tui2", "resume load %s: %v", resumeID, err)
+		} else if loaded != nil {
+			ses = loaded
+		}
+	}
+	if ses == nil {
+		ses = newOpenTUISession(cfg, workingDir)
+		if store != nil {
+			if err := store.Save(ses); err != nil {
+				debug.Log("tui2", "save new session: %v", err)
+			}
+		}
+	}
+
+	// Own the session flock for the lifetime of the opentui shell. Root hands
+	// over the lock it acquired for an unlocked resume/auto-load session; a
+	// freshly created session acquires its own lock here.
+	storeDir, _ := session.DefaultDir()
+	locks := newTUI2SessionLocks(storeDir, initialSessionLock)
+	defer locks.release()
+	if ses != nil && ses.ID != "" {
+		if err := locks.switchTo(ses.ID); err != nil {
+			debug.Log("tui2", "initial session lock %s: %v", ses.ID, err)
+			startupNotices = append(startupNotices, "Warning: session lock unavailable: "+err.Error())
+		}
+	}
+	summaries := func(activeID, activeTitle string) []tui2.SessionSummary {
+		out := loadSessionSummaries(store, workingDir, activeID, activeTitle)
+		locks.annotate(out, activeID)
+		return out
+	}
+
+	backend := tui2.NewAgentBackend(ag, policy)
+	currentSessionID := func() string {
+		if cur := backend.Session(); cur != nil && cur.ID != "" {
+			return cur.ID
+		}
+		if ses != nil {
+			return ses.ID
+		}
+		return ""
+	}
+	taskMgr := task.NewManager()
+	deps.taskMgr = taskMgr
+	cronSessionID := resumeID
+	if cronSessionID == "__new__" {
+		cronSessionID = ""
+	}
+	cronScheduler := agentruntime.NewSessionCronScheduler(cronSessionID, workingDir, nil)
+	if cronScheduler != nil {
+		defer cronScheduler.Shutdown()
+		deps.cronScheduler = cronScheduler
+	}
+	if ag != nil {
+		ag.SetTaskBoardSnapshotter(func() string { return taskMgr.Digest(20, 1200) })
+	}
+	activateTUISession(ag, backend, store, ses)
+	applySessionProvider(ag, cfg, ses)
+
+	msgs := make([]tui2.Message, 0, 1+len(ses.Messages))
+	var notices []string
+	for _, notice := range startupNotices {
+		if strings.TrimSpace(notice) != "" {
+			notices = append(notices, notice)
+		}
+	}
+	if len(notices) > 0 {
+		msgs = append(msgs, tui2.Message{Role: "system", Text: strings.Join(notices, "\n\n")})
+	}
+	msgs = append(msgs, messagesFromSession(ses)...)
+
+	themeName := strings.TrimSpace(cfg.UI.Theme)
+	if envTheme := strings.TrimSpace(os.Getenv("GGCODE_TUI_THEME")); envTheme != "" {
+		themeName = envTheme
+	}
+	theme, themeName := tui2.ThemeByName(themeName)
+	webuiURL := ""
+	var webuiSrv *webui.Server
+	streamMgr := stream.NewManager(cfg.Stream)
+	shareHost := &agentruntime.TunnelHost{}
+	defer shareHost.StopShare()
+	var shareMu sync.Mutex
+	if cfg != nil {
+		srv := webui.NewServer(cfg)
+		srv.SetSessionStore(store, workingDir)
+		if addr, err := srv.Start("127.0.0.1:0"); err == nil {
+			webuiSrv = srv
+			webuiURL = fmt.Sprintf("http://%s#token=%s", addr, srv.Token())
+		} else {
+			debug.Log("tui2", "webui start failed: %v", err)
+		}
+	}
+	if webuiSrv != nil {
+		defer webuiSrv.Close()
+	}
+	imagePlan := detectImagePlan(os.Getenv, true)
+	var sh *tui2.Shell
+	sh = tui2.New(tui2.Options{
+		Theme:                &theme,
+		ThemeName:            themeName,
+		Language:             cfg.Language,
+		ImageProtocol:        imagePlan.Protocol,
+		ImageTmuxPassthrough: imagePlan.TmuxPassthrough,
+		DraftsDir:            tui2.DefaultDraftsDir(),
+		Keybindings:          cfg.UI.Keybindings,
+		WorkspaceProvider:    func() []tui2.WorkspaceInfo { return openTUIWorkspaces(store, workingDir) },
+		ActiveWorkspace:      workingDir,
+		OnWorkspaceSelect: func(path string) error {
+			path = filepath.Clean(path)
+			if path == filepath.Clean(workingDir) {
+				return nil
+			}
+			executable, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			args := tui2RestartArgs(deps.configPath, "", ag != nil && ag.IsAutopilotMode())
+			old, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			if err := os.Chdir(path); err != nil {
+				return err
+			}
+			lockID := locks.currentSessionID()
+			locks.release()
+			if err := restart.ExecRestart(executable, args, os.Environ()); err != nil {
+				_ = os.Chdir(old)
+				_ = locks.switchTo(lockID)
+				return err
+			}
+			return nil
+		},
+		ProfileProvider: func() []tui2.ProfileInfo { return openTUIProfiles(deps.configPath) },
+		ActiveProfile:   deps.configPath,
+		OnProfileSelect: func(path string) error {
+			path = filepath.Clean(path)
+			if path == filepath.Clean(deps.configPath) {
+				return nil
+			}
+			executable, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			args := tui2RestartArgs(path, "", ag != nil && ag.IsAutopilotMode())
+			lockID := locks.currentSessionID()
+			locks.release()
+			if err := restart.ExecRestart(executable, args, os.Environ()); err != nil {
+				_ = locks.switchTo(lockID)
+				return err
+			}
+			return nil
+		},
+		OnboardingRequired:  strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
+		OpenSessionsOnStart: deps.openSessionsOnStart && strings.TrimSpace(cfg.Vendor) != "" && strings.TrimSpace(cfg.Model) != "",
+		Title:               "ggcode \u00b7 opentui",
+		SessionName:         ses.Title,
+		Model:               cfg.Model,
+		Vendor:              cfg.Vendor,
+		Backend:             backend,
+		Messages:            msgs,
+		Sessions:            summaries(ses.ID, ses.Title),
+		ActiveSessionID:     ses.ID,
+		ModelOptions:        openTUIModelOptions(cfg),
+		BeforeSessionSelect: func(id string) error {
+			return locks.switchTo(id)
+		},
+		OnSessionSelect: func(id string) {
+			if err := locks.switchTo(id); err != nil {
+				sh.SetStatus("Session locked: " + err.Error())
+				return
+			}
+			loaded, err := store.Load(id)
+			if err != nil || loaded == nil {
+				if prev := backend.Session(); prev != nil {
+					_ = locks.switchTo(prev.ID)
+				}
+				sh.SetStatus("Failed to load session")
+				debug.Log("tui2", "switch session %s: %v", id, err)
+				return
+			}
+			activateTUISession(ag, backend, store, loaded)
+			applySessionProvider(ag, cfg, loaded)
+			sh.SetMessages(messagesFromSession(loaded))
+			sh.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
+			sh.SetStatus("Switched to " + loaded.Title)
+		},
+		OnNewSession: func() {
+			ns := newOpenTUISession(cfg, workingDir)
+			if err := locks.switchTo(ns.ID); err != nil {
+				sh.SetStatus("Session lock unavailable: " + err.Error())
+				return
+			}
+			if store != nil {
+				if err := store.Save(ns); err != nil {
+					debug.Log("tui2", "save new session: %v", err)
+				}
+			}
+			activateTUISession(ag, backend, store, ns)
+			sh.SetMessages(nil)
+			sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
+			sh.SetStatus("Started new session")
+		},
+		OnSessionRename: func(id, title string) error {
+			if store == nil {
+				return fmt.Errorf("session store unavailable")
+			}
+			target, err := store.Load(id)
+			if err != nil {
+				return err
+			}
+			if target == nil {
+				return fmt.Errorf("session not found")
+			}
+			target.Title = title
+			target.UpdatedAt = time.Now()
+			if err := store.AppendMetaToDisk(target); err != nil {
+				return err
+			}
+			if cur := backend.Session(); cur != nil && cur.ID == id {
+				cur.Title = title
+				cur.UpdatedAt = target.UpdatedAt
+			}
+			return nil
+		},
+		ConfigProvider: func() []tui2.SettingInfo { return openTUISettingInfos(cfg) },
+		StatsProvider:  func() string { return backend.SessionStatsMarkdown() },
+		UsageProvider:  func() []tui2.UsageInfo { return openTUIUsageInfos(cfg) },
+		GoalProvider:   func() string { return openTUIGoalReport(workingDir) },
+		OnThemeSelect: func(name string) error {
+			canon, ok := tui2.CanonicalThemeName(name)
+			if !ok {
+				return fmt.Errorf("unknown theme %q", name)
+			}
+			cfg.UI.Theme = canon
+			return cfg.Save()
+		},
+		SettingsProvider: func() tui2.SettingsInput {
+			return tui2.SettingsInput{
+				Theme: cfg.UI.Theme, Language: cfg.Language, DefaultMode: cfg.DefaultMode,
+				MaxIterations: cfg.MaxIterations, SubagentsTimeout: cfg.SubAgents.Timeout.String(),
+			}
+		},
+		OnSettingsSave: func(in tui2.SettingsInput) error {
+			canon, ok := tui2.CanonicalThemeName(in.Theme)
+			if !ok {
+				return fmt.Errorf("unknown theme %q", in.Theme)
+			}
+			timeout, err := time.ParseDuration(in.SubagentsTimeout)
+			if err != nil {
+				return fmt.Errorf("invalid subagent timeout: %w", err)
+			}
+			cfg.UI.Theme = canon
+			cfg.Language = in.Language
+			cfg.DefaultMode = in.DefaultMode
+			cfg.MaxIterations = in.MaxIterations
+			cfg.SubAgents.Timeout = timeout
+			return cfg.Save()
+		},
+		OnDiagnostic: func(kind, arg string) (string, error) {
+			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.knight, deps.lanchat, cfg)
+		},
+		OnKnightReport: func(section string) string {
+			return openTUIKnightReport(deps.knight, cfg, section)
+		},
+		OnKnightAction: func(action string) (string, error) {
+			return openTUIKnightReport(deps.knight, cfg, action), nil
+		},
+		OnExportTrace: func(id string, otel bool) (string, error) {
+			ses := backend.Session()
+			if strings.TrimSpace(id) != "" {
+				loaded, err := store.Load(strings.TrimSpace(id))
+				if err != nil {
+					return "", err
+				}
+				ses = loaded
+			}
+			if ses == nil {
+				return "", fmt.Errorf("no session available")
+			}
+			events := ses.MetricsSnapshot()
+			if len(events) == 0 {
+				return "", fmt.Errorf("no metrics recorded for session %s", ses.ID)
+			}
+			var data []byte
+			var err error
+			filename := fmt.Sprintf("trace-%s.json", ses.ID)
+			if otel {
+				data, err = metrics.ExportTraceOTLP(ses.ID, ses.Vendor, ses.Endpoint, ses.Model, ses.CreatedAt, events)
+				filename = fmt.Sprintf("trace-%s.otel.json", ses.ID)
+			} else {
+				data, err = metrics.ExportTrace(ses.ID, ses.Vendor, ses.Endpoint, ses.Model, ses.CreatedAt, events)
+			}
+			if err != nil {
+				return "", err
+			}
+			path := filepath.Join(workingDir, filename)
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				return "", err
+			}
+			summary := metrics.Summarize(events)
+			return fmt.Sprintf("Exported trace to %s\nTurns: %d · LLM calls: %d · Tool calls: %d\nTokens in/out: %d/%d",
+				path, summary.TurnCount, summary.LLMCallCount, summary.ToolCallCount, summary.TotalInputTokens, summary.TotalOutputTokens), nil
+		},
+		OnBugReport: func() string {
+			info := backend.Info()
+			ses := backend.Session()
+			msgs := 0
+			if ses != nil {
+				msgs = len(ses.Messages)
+			}
+			report := fmt.Sprintf("ggcode bug report\nVersion: %s\nOS: %s/%s\nGo: %s\nProvider: %s\nModel: %s\nSession: %s (%d messages)\n",
+				version.Display(), runtime.GOOS, runtime.GOARCH, runtime.Version(), info.Vendor, info.Model, info.SessionID, msgs)
+			report += "\nOpen an issue at https://github.com/topcheer/ggcode/issues with this report and reproduction steps."
+			return report
+		},
+		OnCommitPrompt: func(amend bool, custom string) (string, error) {
+			rev := exec.Command("git", "rev-parse", "--is-inside-work-tree")
+			rev.Dir = workingDir
+			if out, err := rev.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "true" {
+				return "", fmt.Errorf("not a git repository")
+			}
+			staged := exec.Command("git", "diff", "--cached", "--stat")
+			staged.Dir = workingDir
+			stagedStat, _ := staged.CombinedOutput()
+			status := exec.Command("git", "status", "--porcelain")
+			status.Dir = workingDir
+			statusOut, _ := status.CombinedOutput()
+			if strings.TrimSpace(string(stagedStat)) == "" && strings.TrimSpace(string(statusOut)) == "" {
+				return "", fmt.Errorf("nothing to commit: working tree clean")
+			}
+			fullDiff := exec.Command("git", "diff", "--cached")
+			fullDiff.Dir = workingDir
+			fullDiffOut, _ := fullDiff.CombinedOutput()
+			var b strings.Builder
+			b.WriteString("Create a git commit for the current changes. Follow these steps:\n\n")
+			b.WriteString("1. Review the staged and unstaged changes below\n")
+			b.WriteString("2. Use git_add for unstaged files that belong in this commit\n")
+			b.WriteString("3. Generate a conventional commit message (type(scope): description)\n")
+			b.WriteString("4. Use git_commit with the generated message\n")
+			if amend {
+				b.WriteString("5. This is an --amend: update the previous commit\n")
+			}
+			if custom != "" {
+				b.WriteString("\nUser-specified commit message:\n" + custom + "\n")
+			}
+			b.WriteString("\nStatus:\n```\n" + strings.TrimSpace(string(statusOut)) + "\n```\n")
+			if s := strings.TrimSpace(string(stagedStat)); s != "" {
+				b.WriteString("\nStaged --stat:\n```\n" + s + "\n```\n")
+			}
+			if d := strings.TrimSpace(string(fullDiffOut)); d != "" {
+				lines := strings.Split(d, "\n")
+				if len(lines) > 500 {
+					d = strings.Join(lines[:500], "\n") + fmt.Sprintf("\n(diff truncated: showing first 500 of %d lines)", len(lines))
+				}
+				b.WriteString("\nStaged diff:\n```diff\n" + d + "\n```\n")
+			}
+			return b.String(), nil
+		},
+		OnLanChatReport: func() string {
+			return openTUILanChatReport(deps.lanchat, "")
+		},
+		OnGuidance: func(arg string) string {
+			stats := ag.RuntimeStats()
+			return fmt.Sprintf("Guidance stats\nIterations: %d\nTokens in/out: %d/%d\nContext: %.1f%%\nStrategist calls: %d\nNo-progress streak: %d\nGoal: %s",
+				stats.Iterations, stats.TokensIn, stats.TokensOut, stats.ContextPct, stats.StrategistCalls, stats.NoProgressStreak, stats.Goal)
+		},
+		OnForecast: func(arg string) string {
+			info := backend.Info()
+			return fmt.Sprintf("Usage forecast\nProvider: %s\nModel: %s\nMode: %s\nSession: %s\nNo quota forecast is available for this endpoint yet.",
+				info.Vendor, info.Model, info.Mode, info.SessionID)
+		},
+		OnLanguageChange: func(lang string) error {
+			cfg.Language = lang
+			return cfg.Save()
+		},
+		OnStyleChange: func(style string) error {
+			normalized := config.NormalizeOutputStyle(style)
+			if normalized == "" && style != "" && style != "default" && style != "off" {
+				return fmt.Errorf("unknown output style %q", style)
+			}
+			cfg.OutputStyle = normalized
+			return cfg.Save()
+		},
+		OnNickChange: func(nick string) error {
+			if deps.lanchat == nil {
+				return fmt.Errorf("LAN chat is not active")
+			}
+			return deps.lanchat.SetNickRole(nick, deps.lanchat.Role())
+		},
+		OnReviewPrompt: func() (string, error) {
+			rev := exec.Command("git", "rev-parse", "--is-inside-work-tree")
+			rev.Dir = workingDir
+			if out, err := rev.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "true" {
+				return "", fmt.Errorf("not a git repository")
+			}
+			diff := exec.Command("git", "diff", "HEAD")
+			diff.Dir = workingDir
+			diffOut, _ := diff.CombinedOutput()
+			if strings.TrimSpace(string(diffOut)) == "" {
+				return "", fmt.Errorf("no working-tree changes to review")
+			}
+			status := exec.Command("git", "status", "--porcelain")
+			status.Dir = workingDir
+			statusOut, _ := status.CombinedOutput()
+			lines := strings.Split(string(diffOut), "\n")
+			if len(lines) > 800 {
+				diffOut = []byte(strings.Join(lines[:800], "\n") + fmt.Sprintf("\n(diff truncated: showing first 800 of %d lines)", len(lines)))
+			}
+			return "Review the current working-tree changes. Focus on correctness, regressions, missing tests and security. Do not edit files; report findings with file and line references.\n\nStatus:\n```\n" + strings.TrimSpace(string(statusOut)) + "\n```\n\nDiff:\n```diff\n" + string(diffOut) + "\n```", nil
+		},
+		OnReflect: func() (string, error) {
+			autoMem := memory.NewProjectAutoMemory(workingDir)
+			if autoMem == nil {
+				return "", fmt.Errorf("project auto-memory is unavailable")
+			}
+			content, _, err := autoMem.LoadAll()
+			if err != nil {
+				return "", err
+			}
+			if content == "" {
+				return "Reflection memory is empty.", nil
+			}
+			return "Project reflection memory:\n\n" + content + "\n\nLocation: " + autoMem.Dir(), nil
+		},
+		OnNotifyChange: func(arg string) (string, error) {
+			fields := strings.Fields(arg)
+			if len(fields) == 0 {
+				n := cfg.Notifications
+				bell := "off"
+				if n.ShouldBell() {
+					bell = "on"
+				}
+				desktop := "off"
+				if n.Desktop {
+					desktop = "on"
+				}
+				return fmt.Sprintf("Notification settings:\n  mode: %s\n  bell: %s\n  desktop: %s\n  min_duration_sec: %d\n\nUsage: /notify mode <all|long|errors|off> | bell <on|off> | desktop <on|off> | min_duration <seconds>", n.EffectiveMode(), bell, desktop, n.EffectiveMinDuration()), nil
+			}
+			changed := false
+			for i := 0; i < len(fields); i++ {
+				switch fields[i] {
+				case "mode":
+					if i+1 >= len(fields) {
+						return "", fmt.Errorf("usage: /notify mode <all|long|errors|off>")
+					}
+					val := fields[i+1]
+					if val != "all" && val != "long" && val != "errors" && val != "off" {
+						return "", fmt.Errorf("invalid notification mode %q", val)
+					}
+					cfg.Notifications.Mode = val
+					changed = true
+					i++
+				case "bell", "desktop":
+					if i+1 >= len(fields) {
+						return "", fmt.Errorf("usage: /notify %s <on|off>", fields[i])
+					}
+					on := strings.EqualFold(fields[i+1], "on") || strings.EqualFold(fields[i+1], "true")
+					if fields[i] == "bell" {
+						cfg.Notifications.Bell = &on
+					} else {
+						cfg.Notifications.Desktop = on
+					}
+					changed = true
+					i++
+				case "min_duration":
+					if i+1 >= len(fields) {
+						return "", fmt.Errorf("usage: /notify min_duration <seconds>")
+					}
+					sec, err := strconv.Atoi(fields[i+1])
+					if err != nil || sec < 0 {
+						return "", fmt.Errorf("invalid seconds value %q", fields[i+1])
+					}
+					cfg.Notifications.MinDuration = sec
+					changed = true
+					i++
+				default:
+					return "", fmt.Errorf("unknown notification setting %q", fields[i])
+				}
+			}
+			if changed {
+				if err := cfg.Save(); err != nil {
+					return "", err
+				}
+			}
+			return "Notification settings updated.", nil
+		},
+		OnTmuxCommand: func(arg string) (string, error) {
+			if os.Getenv("TMUX") == "" {
+				return "tmux is not available in this terminal session", nil
+			}
+			fields := strings.Fields(arg)
+			sub := "status"
+			if len(fields) > 0 {
+				sub = strings.ToLower(fields[0])
+			}
+			if sub == "status" {
+				out, err := exec.Command("tmux", "display-message", "-p", "#{session_name}:#{window_index}.#{pane_index}").CombinedOutput()
+				if err != nil {
+					return "", err
+				}
+				return "tmux session: " + strings.TrimSpace(string(out)), nil
+			}
+			if sub == "list" {
+				out, err := exec.Command("tmux", "list-panes", "-F", "#{pane_id} #{pane_current_command} #{pane_current_path}").CombinedOutput()
+				if err != nil {
+					return "", err
+				}
+				return "tmux panes:\n" + strings.TrimSpace(string(out)), nil
+			}
+			var name, command string
+			switch sub {
+			case "split", "shell":
+				name = "shell"
+				command = strings.TrimSpace(strings.Join(fields[1:], " "))
+			case "test":
+				name = "test"
+				command = "go test -tags goolm ./..."
+			case "build":
+				name = "build"
+				command = "go build -tags goolm ./..."
+			case "verify":
+				name = "verify"
+				command = "make verify-ci"
+			default:
+				return "Usage: /tmux [status|list|split <cmd>|test|build|verify]", nil
+			}
+			args := []string{"split-window", "-h", "-c", workingDir}
+			if command != "" {
+				args = append(args, command)
+			}
+			if out, err := exec.Command("tmux", args...).CombinedOutput(); err != nil {
+				return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+			}
+			return "Opened tmux split: " + name, nil
+		},
+		OnImpersonateReport: func() string {
+			info := backend.Info()
+			return fmt.Sprintf("## Current identity\n\nProvider: %s\nModel: %s\nMode: %s\nSession: %s\n\n## Version\n\n%s\n\n## Custom headers\n\nNo custom impersonation headers are active in tui2. Use the model picker to test another provider/model without changing the saved default.", info.Vendor, info.Model, info.Mode, info.SessionID, version.Display())
+		},
+		OnStreamReport: func() string {
+			if streamMgr == nil {
+				return "## Live stream\n\nStatus: unavailable"
+			}
+			if !streamMgr.IsRunning() {
+				return "## Live stream\n\nStatus: stopped\n\nConfigure stream targets, then use Start."
+			}
+			var b strings.Builder
+			b.WriteString("## Live stream\n\nStatus: running\n\n")
+			for _, target := range streamMgr.Status() {
+				b.WriteString(fmt.Sprintf("- **%s**: %s", target.Name, target.State))
+				if target.URL != "" {
+					b.WriteString(" · " + target.URL)
+				}
+				if target.LastError != "" {
+					b.WriteString(" · " + target.LastError)
+				}
+				b.WriteByte('\n')
+			}
+			return b.String()
+		},
+		OnStreamAction: func(action string) error {
+			if streamMgr == nil {
+				return fmt.Errorf("stream manager unavailable")
+			}
+			switch action {
+			case "start":
+				return streamMgr.Start(func() (string, stream.TerminalSize) {
+					if sh != nil {
+						return sh.TranscriptMarkdown(), stream.TerminalSize{Cols: 100, Rows: 40}
+					}
+					return "ggcode", stream.TerminalSize{Cols: 100, Rows: 40}
+				})
+			case "stop":
+				streamMgr.Stop()
+				return nil
+			default:
+				return fmt.Errorf("unknown stream action %q", action)
+			}
+		},
+		OnInitProject: func() (string, error) {
+			targetPath, _, err := memory.ResolveProjectMemoryInitTarget(workingDir)
+			if err != nil {
+				return "", err
+			}
+			existed := false
+			if _, statErr := os.Stat(targetPath); statErr == nil {
+				existed = true
+			}
+			content, err := memory.GenerateProjectMemory(filepath.Dir(targetPath))
+			if err != nil {
+				return "", err
+			}
+			if err := os.WriteFile(targetPath, []byte(content), 0o644); err != nil {
+				return "", err
+			}
+			if existed {
+				return "Updated project memory: " + targetPath, nil
+			}
+			return "Created project memory: " + targetPath, nil
+		},
+		OnWebUIURL: func() string { return webuiURL },
+		OnShareStart: func() (tui2.ShareInvite, error) {
+			shareMu.Lock()
+			host := shareHost
+			shareMu.Unlock()
+			info := backend.Info()
+			res, err := host.StartShare(agentruntime.ShareConfig{
+				Workspace: workingDir,
+				Model:     info.Model,
+				Provider:  info.Vendor,
+				Mode:      info.Mode,
+				Version:   version.Version,
+				Language:  cfg.Language,
+				ClientTag: "tui2",
+				SnapshotProvider: func() tunnel.BrokerSnapshot {
+					return tunnel.BrokerSnapshot{
+						SessionInfo: tunnel.SessionInfoData{
+							Workspace: workingDir,
+							Model:     info.Model,
+							Provider:  info.Vendor,
+							Mode:      info.Mode,
+							Version:   version.Version,
+							Language:  cfg.Language,
+						},
+						Status: tunnel.StatusData{Status: tunnel.StatusIdle, Message: "ready"},
+					}
+				},
+				OnCommand: func(cmd tunnel.GatewayMessage) {
+					agentruntime.RouteTunnelCommand(cmd, agentruntime.TunnelCommandHooks{
+						OnUserMessage: func(data tunnel.MessageData) {
+							if sh != nil {
+								sh.SubmitExternal(data.Text)
+							}
+						},
+						OnInterrupt: func() {
+							if sh != nil {
+								sh.CancelRun()
+							}
+						},
+						OnModeChange: func(data tunnel.ModeChangeData) {
+							_, _ = backend.SetPermissionMode(data.Mode)
+						},
+					})
+				},
+			})
+			if err != nil {
+				return tui2.ShareInvite{}, err
+			}
+			return tui2.ShareInvite{URL: res.ConnectURL, QRCode: res.QRCode, QRCodePNG: res.QRCodePNG}, nil
+		},
+		OnShareStop: func() error {
+			shareMu.Lock()
+			host := shareHost
+			shareMu.Unlock()
+			host.StopShare()
+			return nil
+		},
+		OnShareStatus: func() string {
+			shareMu.Lock()
+			host := shareHost
+			shareMu.Unlock()
+			if info := host.GetShareInfo(); info != nil {
+				return info.ConnectURL
+			}
+			return ""
+		},
+		OnStreamEvent: func(ev provider.StreamEvent) {
+			shareMu.Lock()
+			host := shareHost
+			shareMu.Unlock()
+			host.PushStreamEvent(ev)
+		},
+		OnUserPrompt: func(text string) {
+			shareMu.Lock()
+			host := shareHost
+			shareMu.Unlock()
+			host.PushUserMessage(text)
+		},
+		OnRestart: func(debugMode bool) {
+			execPath, _ := os.Executable()
+			args := tui2RestartArgs(deps.configPath, currentSessionID(), ag != nil && ag.IsAutopilotMode())
+			if debugMode {
+				_ = os.Setenv("GGCODE_DEBUG", "1")
+			}
+			lockID := locks.currentSessionID()
+			locks.release()
+			if err := restart.ExecRestart(execPath, args, os.Environ()); err != nil {
+				_ = locks.switchTo(lockID)
+				debug.Log("tui2", "restart failed: %v", err)
+			}
+		},
+		OnUpdateReview: func() (tui2.UpdateReview, error) {
+			execPath, _ := os.Executable()
+			svc := update.NewService(version.Display(), execPath, deps.configPath, workingDir)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			res, err := svc.Check(ctx)
+			if err != nil {
+				return tui2.UpdateReview{}, err
+			}
+			return tui2.UpdateReview{
+				CurrentVersion: res.CurrentVersion,
+				LatestVersion:  res.LatestVersion,
+				HasUpdate:      res.HasUpdate,
+				Notes:          "Release notes are not available in this build.",
+			}, nil
+		},
+		OnUpdateCheck: func() (string, error) {
+			execPath, _ := os.Executable()
+			svc := update.NewService(version.Display(), execPath, deps.configPath, workingDir)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			res, err := svc.Check(ctx)
+			if err != nil {
+				return "", err
+			}
+			if !res.HasUpdate {
+				return fmt.Sprintf("ggcode is up to date (%s)", res.CurrentVersion), nil
+			}
+			return fmt.Sprintf("Update available: %s -> %s", res.CurrentVersion, res.LatestVersion), nil
+		},
+		OnUpdateApply: func() (string, error) {
+			execPath, _ := os.Executable()
+			svc := update.NewService(version.Display(), execPath, deps.configPath, workingDir)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			resume := currentSessionID()
+			prepared, err := svc.Prepare(ctx, resume)
+			if err != nil {
+				return "", err
+			}
+			args := tui2RestartArgs(deps.configPath, resume, ag != nil && ag.IsAutopilotMode())
+			lockID := locks.currentSessionID()
+			locks.release()
+			if err := restart.ExecRestart(execPath, args, os.Environ()); err != nil {
+				_ = locks.switchTo(lockID)
+				return "", fmt.Errorf("update prepared but restart failed: %w", err)
+			}
+			return fmt.Sprintf("Update %s prepared; restarting ggcode…", prepared.Version), nil
+		},
+		SessionSearch: func(query string, limit int) []tui2.SessionSearchHit {
+			if store == nil {
+				return nil
+			}
+			searcher, ok := store.(interface {
+				SearchSessions(query string, maxResults int) ([]session.SearchResult, error)
+			})
+			if !ok {
+				return nil
+			}
+			results, err := searcher.SearchSessions(query, limit)
+			if err != nil {
+				debug.Log("tui2", "session search %q: %v", query, err)
+				return nil
+			}
+			hits := make([]tui2.SessionSearchHit, 0, len(results))
+			for _, r := range results {
+				hits = append(hits, tui2.SessionSearchHit{
+					SessionID: r.SessionID, Title: r.Title, Role: r.Role,
+					Snippet: r.Snippet, Timestamp: r.Timestamp.Local().Format("2006-01-02 15:04"),
+				})
+			}
+			return hits
+		},
+		OnSessionBranch: func(dropRounds int, rewind bool) (tui2.BranchResult, error) {
+			return openTUIBranchSession(ag, backend, cfg, store, workingDir, dropRounds, rewind, locks)
+		},
+		OnSessionBranches: func() []tui2.BranchInfo {
+			return openTUIBranchList(backend, store)
+		},
+		OnSessionTags: func(id string, add, remove []string) ([]string, error) {
+			if store == nil {
+				return nil, fmt.Errorf("session store unavailable")
+			}
+			target, err := store.Load(id)
+			if err != nil {
+				return nil, err
+			}
+			if target == nil {
+				return nil, fmt.Errorf("session not found")
+			}
+			tags := append([]string(nil), target.Tags...)
+			if len(add) > 0 {
+				tags = append(tags, add...)
+			}
+			if len(remove) > 0 {
+				rm := make(map[string]bool, len(remove))
+				for _, r := range remove {
+					rm[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(r), "#"))] = true
+				}
+				kept := tags[:0]
+				for _, t := range tags {
+					if !rm[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(t), "#"))] {
+						kept = append(kept, t)
+					}
+				}
+				tags = kept
+			}
+			setter, ok := store.(interface {
+				SetTags(ses *session.Session, tags []string) error
+			})
+			if !ok {
+				return nil, fmt.Errorf("session store does not support tags")
+			}
+			if err := setter.SetTags(target, tags); err != nil {
+				return nil, err
+			}
+			if cur := backend.Session(); cur != nil && cur.ID == id {
+				cur.Tags = append([]string(nil), target.Tags...)
+			}
+			return append([]string(nil), target.Tags...), nil
+		},
+		OnSessionPin: func(id string, pinned bool) error {
+			if store == nil {
+				return fmt.Errorf("session store unavailable")
+			}
+			target, err := store.Load(id)
+			if err != nil {
+				return err
+			}
+			if target == nil {
+				return fmt.Errorf("session not found")
+			}
+			if err := store.SetPinned(target, pinned); err != nil {
+				return err
+			}
+			activeID, activeTitle := "", ""
+			if cur := backend.Session(); cur != nil {
+				activeID, activeTitle = cur.ID, cur.Title
+			}
+			sh.SetSessions(summaries(activeID, activeTitle), activeID)
+			return nil
+		},
+		OnModelSwitch: func(vendor, endpoint, model string) error {
+			if cfg == nil {
+				return fmt.Errorf("config unavailable")
+			}
+			if err := cfg.SetActiveSelection(vendor, endpoint, model); err != nil {
+				return err
+			}
+			resolved, prov, err := agentruntime.ResolveCurrentSelection(cfg)
+			if err != nil {
+				return err
+			}
+			if ag != nil {
+				agentruntime.ApplyProviderToAgent(ag, prov, resolved)
+			}
+			if err := cfg.Save(); err != nil {
+				debug.Log("tui2", "save config after model switch: %v", err)
+			}
+			if cur := backend.Session(); cur != nil {
+				cur.Vendor = vendor
+				cur.Endpoint = endpoint
+				cur.Model = model
+				cur.UpdatedAt = time.Now()
+				if store != nil {
+					if err := store.AppendMetaToDisk(cur); err != nil {
+						debug.Log("tui2", "persist model switch: %v", err)
+					}
+				}
+				sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
+			}
+			return nil
+		},
+		OnSessionDelete: func(id string) error {
+			if store == nil {
+				return fmt.Errorf("session store unavailable")
+			}
+			cur := backend.Session()
+			deletingActive := cur != nil && cur.ID == id
+			if err := store.Delete(id); err != nil {
+				return err
+			}
+			if deletingActive {
+				ns := newOpenTUISession(cfg, workingDir)
+				if err := store.Save(ns); err != nil {
+					debug.Log("tui2", "save replacement session: %v", err)
+				}
+				if err := locks.switchTo(ns.ID); err != nil {
+					debug.Log("tui2", "lock replacement session: %v", err)
+				}
+				activateTUISession(ag, backend, store, ns)
+				sh.SetMessages(nil)
+				sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
+				sh.SetStatus("Deleted session \u00b7 started new session")
+				return nil
+			}
+			if cur != nil {
+				sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
+			} else {
+				sh.SetSessions(summaries("", ""), "")
+			}
+			sh.SetStatus("Deleted session")
+			return nil
+		},
+		OnTurnComplete: func() {
+			cur := backend.Session()
+			if cur == nil {
+				return
+			}
+			sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
+		},
+		MCPProvider: func() []tui2.MCPInfo { return openTUIMCPInfos(deps.mcpMgr) },
+		OnMCPAction: func(action, name string) error {
+			return openTUIMCPAction(deps.mcpMgr, workingDir, action, name)
+		},
+		MCPConfigProvider: func() []tui2.MCPServerConfigInfo {
+			out := make([]tui2.MCPServerConfigInfo, 0, len(cfg.MCPServers))
+			for _, c := range cfg.MCPServers {
+				out = append(out, tui2.MCPServerConfigInfo{
+					Name: c.Name, Type: c.Type, Command: c.Command, URL: c.URL,
+					Args: append([]string(nil), c.Args...), Env: c.Env, Headers: c.Headers,
+				})
+			}
+			return out
+		},
+		OnMCPSave: func(in tui2.MCPServerConfigInfo) error {
+			cfg.UpsertMCPServer(config.MCPServerConfig{
+				Name: in.Name, Type: in.Type, Command: in.Command, URL: in.URL,
+				Args: in.Args, Env: in.Env, Headers: in.Headers,
+			})
+			if err := cfg.SaveMCPServers(); err != nil {
+				return err
+			}
+			if deps.mcpMgr != nil {
+				deps.mcpMgr.Reload(context.Background(), cfg.MCPServers)
+			}
+			return nil
+		},
+		IMProvider: func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr) },
+		OnIMAction: func(action, name string) error {
+			return openTUIIMAction(cfg, deps.imMgr, action, name)
+		},
+		IMConfigProvider: func() []tui2.IMAdapterConfigInfo {
+			out := make([]tui2.IMAdapterConfigInfo, 0, len(cfg.IM.Adapters))
+			for name, acfg := range cfg.IM.Adapters {
+				extra := make(map[string]string, len(acfg.Extra))
+				for k, v := range acfg.Extra {
+					if s, ok := v.(string); ok {
+						extra[k] = s
+					} else {
+						extra[k] = fmt.Sprint(v)
+					}
+				}
+				workspace := extra["workspace"]
+				out = append(out, tui2.IMAdapterConfigInfo{
+					Name: name, Platform: acfg.Platform, Enabled: acfg.Enabled,
+					Workspace: workspace, Extra: extra,
+				})
+			}
+			return out
+		},
+		OnIMSave: func(original string, in tui2.IMAdapterConfigInfo) error {
+			extra := make(map[string]interface{}, len(in.Extra)+1)
+			for k, v := range in.Extra {
+				extra[k] = v
+			}
+			extra["workspace"] = in.Workspace
+			adapter := config.IMAdapterConfig{
+				Enabled: in.Enabled, Platform: in.Platform, Extra: extra,
+			}
+			if original != "" {
+				if err := cfg.RemoveIMAdapter(original); err != nil {
+					return err
+				}
+			}
+			if err := cfg.AddIMAdapter(in.Name, adapter); err != nil {
+				return err
+			}
+			if deps.imMgr != nil {
+				deps.imMgr.StartUnstartedOwnedAdapters()
+				if in.Enabled {
+					if err := im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), in.Name, deps.imMgr); err != nil {
+						return fmt.Errorf("saved, but adapter failed to start: %w", err)
+					}
+				}
+			}
+			return nil
+		},
+		OnIMDelete: func(name string) error {
+			if err := cfg.RemoveIMAdapter(name); err != nil {
+				return err
+			}
+			return nil
+		},
+		OnIMBind: func(name string) error {
+			if deps.imMgr == nil {
+				return fmt.Errorf("IM runtime unavailable")
+			}
+			if err := deps.imMgr.BindAdapterToWorkspace(name, workingDir); err != nil {
+				return err
+			}
+			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, deps.imMgr)
+		},
+		OnIMUnbind: func(name string) error {
+			if deps.imMgr == nil {
+				return fmt.Errorf("IM runtime unavailable")
+			}
+			return deps.imMgr.UnbindAdapter(name)
+		},
+		OnIMClearChannel: func(name string) error {
+			if deps.imMgr == nil {
+				return fmt.Errorf("IM runtime unavailable")
+			}
+			return deps.imMgr.ClearChannelByAdapter(name)
+		},
+		OnIMQR: func(name string) (string, string, error) {
+			if deps.imMgr == nil {
+				return "", "", fmt.Errorf("IM runtime unavailable")
+			}
+			snap := deps.imMgr.Snapshot()
+			for _, adapter := range snap.Adapters {
+				if adapter.Name != name || adapter.ContactURI == "" {
+					continue
+				}
+				qr, err := tunnel.QRCodeForURL(adapter.ContactURI)
+				if err != nil {
+					return "", adapter.ContactURI, err
+				}
+				return qr, adapter.ContactURI, nil
+			}
+			return "", "", fmt.Errorf("adapter %q has no pairing contact yet; start it and wait for login", name)
+		},
+		PluginProvider: func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
+		TaskProvider: func() []tui2.TaskInfo {
+			if taskMgr == nil {
+				return nil
+			}
+			list := taskMgr.List()
+			out := make([]tui2.TaskInfo, 0, len(list))
+			for _, tk := range list {
+				out = append(out, tui2.TaskInfo{
+					ID: tk.ID, Subject: tk.Subject, Description: tk.Description,
+					ActiveForm: tk.ActiveForm, Status: string(tk.Status), Owner: tk.Owner,
+					BlockedBy: append([]string(nil), tk.BlockedBy...),
+				})
+			}
+			return out
+		},
+		OnTaskStatus: func(id, status string) error {
+			if taskMgr == nil {
+				return fmt.Errorf("task manager unavailable")
+			}
+			st := task.TaskStatus(status)
+			_, err := taskMgr.Update(id, task.UpdateOptions{Status: &st})
+			return err
+		},
+		CronProvider: func() []tui2.CronInfo {
+			if cronScheduler == nil {
+				return nil
+			}
+			jobs := cronScheduler.List()
+			out := make([]tui2.CronInfo, 0, len(jobs))
+			for _, j := range jobs {
+				out = append(out, tui2.CronInfo{
+					ID: j.ID, CronExpr: j.CronExpr, Prompt: j.Prompt, Recurring: j.Recurring,
+					QueueIfBusy: j.QueueIfBusy, Paused: j.Paused, NextFire: j.NextFire,
+					LastFire: j.LastFire, FireCount: j.FireCount, MissedCount: j.MissedCount,
+					PausedReason: j.PausedReason,
+				})
+			}
+			return out
+		},
+		OnCronCreate: func(schedule, prompt string, recurring, queueIfBusy bool) error {
+			if cronScheduler == nil {
+				return fmt.Errorf("cron scheduler unavailable")
+			}
+			_, err := cronScheduler.Create(schedule, prompt, recurring, queueIfBusy)
+			return err
+		},
+		OnCronUpdate: func(id, schedule, prompt string, queueIfBusy bool) error {
+			if cronScheduler == nil {
+				return fmt.Errorf("cron scheduler unavailable")
+			}
+			_, err := cronScheduler.Update(id, &schedule, &prompt, &queueIfBusy)
+			return err
+		},
+		OnCronValidate: func(schedule string) (string, error) {
+			next, err := cron.NextTime(schedule, time.Now())
+			if err != nil {
+				return "", err
+			}
+			second, _ := cron.NextTime(schedule, next)
+			if interval := second.Sub(next); interval > 0 && interval < time.Minute {
+				return "", fmt.Errorf("interval too short: %v (minimum 1 minute)", interval)
+			}
+			return next.Local().Format("2006-01-02 15:04:05 MST"), nil
+		},
+		OnCronAction: func(action, id string) error {
+			if cronScheduler == nil {
+				return fmt.Errorf("cron scheduler unavailable")
+			}
+			switch action {
+			case "pause":
+				return cronScheduler.Pause(id)
+			case "resume":
+				return cronScheduler.Resume(id)
+			case "delete":
+				found, err := cronScheduler.DeleteWithError(id)
+				if err != nil {
+					return err
+				}
+				if !found {
+					return fmt.Errorf("job not found: %s", id)
+				}
+				return nil
+			}
+			return fmt.Errorf("unknown cron action %q", action)
+		},
+	})
+	wireOpenTUIAskUser(registry, sh)
+	if cronScheduler != nil {
+		cronScheduler.SetEnqueue(func(prompt string, queueIfBusy bool) {
+			sh.SubmitExternal(prompt)
+		})
+	}
+	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps)
+	err := sh.Run()
+	if !sh.Running() {
+		backend.SyncSession()
+	}
+	return err
+}
+
+// openTUIModelOptions enumerates every configured vendor/endpoint model for
+// the tui2 model picker, preserving config order while deduplicating.
+func openTUIModelOptions(cfg *config.Config) []tui2.ModelOption {
+	if cfg == nil {
+		return nil
+	}
+	vendors := make([]string, 0, len(cfg.Vendors))
+	for vendor := range cfg.Vendors {
+		vendors = append(vendors, vendor)
+	}
+	sort.Strings(vendors)
+	out := make([]tui2.ModelOption, 0)
+	for _, vendor := range vendors {
+		vc := cfg.Vendors[vendor]
+		endpoints := make([]string, 0, len(vc.Endpoints))
+		for endpoint := range vc.Endpoints {
+			endpoints = append(endpoints, endpoint)
+		}
+		sort.Strings(endpoints)
+		for _, endpoint := range endpoints {
+			ep := vc.Endpoints[endpoint]
+			models := make([]string, 0, len(ep.Models))
+			add := func(m string) {
+				m = strings.TrimSpace(m)
+				if m == "" {
+					return
+				}
+				for _, existing := range models {
+					if existing == m {
+						return
+					}
+				}
+				models = append(models, m)
+			}
+			for _, m := range ep.Models {
+				add(m)
+			}
+			add(ep.SelectedModel)
+			add(ep.DefaultModel)
+			if cfg.Vendor == vendor && cfg.Endpoint == endpoint {
+				add(cfg.Model)
+			}
+			vendorName := strings.TrimSpace(vc.DisplayName)
+			if vendorName == "" {
+				vendorName = vendor
+			}
+			key := strings.TrimSpace(ep.APIKey)
+			if key == "" {
+				key = strings.TrimSpace(vc.APIKey)
+			}
+			auth := strings.ToLower(strings.TrimSpace(ep.AuthType))
+			keyMissing := key == "" && auth != "oauth"
+			keyStatus := "key ready"
+			switch {
+			case auth == "oauth":
+				keyStatus = "oauth"
+			case keyMissing:
+				keyStatus = "key missing"
+			}
+			for _, model := range models {
+				out = append(out, tui2.ModelOption{
+					Vendor:       vendor,
+					Endpoint:     endpoint,
+					Model:        model,
+					VendorName:   vendorName,
+					EndpointName: endpoint,
+					KeyStatus:    keyStatus,
+					KeyMissing:   keyMissing,
+				})
+			}
+		}
+	}
+	return out
+}
+
+// newOpenTUISession builds a fresh session seeded with the workspace/model and
+// configured default permission mode.
+func newOpenTUISession(cfg *config.Config, workingDir string) *session.Session {
+	ns := session.NewSession(cfg.Vendor, cfg.Endpoint, cfg.Model)
+	ns.Workspace = workingDir
+	if cfg.DefaultMode != "" {
+		ns.PermissionMode = cfg.DefaultMode
+	}
+	return ns
+}
+
+// wireOpenTUIAskUser routes the ask_user tool (and MCP elicitation, which
+// shares the same handler) to the opentui questionnaire modal.
+func wireOpenTUIAskUser(registry *toolpkg.Registry, sh *tui2.Shell) {
+	if registry == nil || sh == nil {
+		return
+	}
+	tl, ok := registry.Get("ask_user")
+	if !ok {
+		return
+	}
+	ask, ok := tl.(*toolpkg.AskUserTool)
+	if !ok {
+		return
+	}
+	ask.SetHandler(sh.RequestAskUser)
+}
+
+// applySessionProvider switches the live agent provider when a resumed or
+// selected session was created with a different vendor/endpoint/model than
+// the global config selection. The config itself is left untouched so other
+// sessions keep their own selection.
+func applySessionProvider(ag *agent.Agent, cfg *config.Config, ses *session.Session) {
+	if ag == nil || cfg == nil || ses == nil {
+		return
+	}
+	vendor := strings.TrimSpace(ses.Vendor)
+	endpoint := strings.TrimSpace(ses.Endpoint)
+	model := strings.TrimSpace(ses.Model)
+	if vendor == "" && endpoint == "" && model == "" {
+		return
+	}
+	if vendor == "" {
+		vendor = cfg.Vendor
+	}
+	if endpoint == "" {
+		endpoint = cfg.Endpoint
+	}
+	if model == "" {
+		model = cfg.Model
+	}
+	if vendor == cfg.Vendor && endpoint == cfg.Endpoint && model == cfg.Model {
+		return
+	}
+	resolved, prov, err := agentruntime.ResolveSelection(cfg, vendor, endpoint, model)
+	if err != nil {
+		debug.Log("tui2", "session provider %s/%s/%s: %v", vendor, endpoint, model, err)
+		return
+	}
+	agentruntime.ApplyProviderToAgent(ag, prov, resolved)
+}
+
+// activateTUISession swaps the agent context and backend store reference to ses.
+func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session) {
+	if ag == nil || ses == nil {
+		return
+	}
+	ag.Clear()
+	ag.SetSessionID(ses.ID)
+	var instrSink agent.KeyedInstructionSink
+	if store != nil {
+		if is, ok := store.(session.InstructionStore); ok {
+			instrSink = is
+		}
+	}
+	ag.AttachKeyedInstructions(ses.ID, ses.KeyedInstructions, instrSink)
+	agentruntime.RestoreSessionIntoAgent(ag, ses)
+	backend.AttachSession(store, ses)
+}
+
+// splitAssistantThink separates inline <think>...</think> markup from
+// stored assistant text. A leaked closing marker promotes everything before
+// it into reasoning, matching the live streaming path.
+func splitAssistantThink(text string) (reasoning, visible string) {
+	var r, v strings.Builder
+	inThink := false
+	for text != "" {
+		if inThink {
+			if idx := strings.Index(text, "</think>"); idx >= 0 {
+				r.WriteString(text[:idx])
+				text = text[idx+len("</think>"):]
+				inThink = false
+				continue
+			}
+			r.WriteString(text)
+			break
+		}
+		open := strings.Index(text, "<think>")
+		close := strings.Index(text, "</think>")
+		if open >= 0 && (close < 0 || open < close) {
+			v.WriteString(text[:open])
+			text = text[open+len("<think>"):]
+			inThink = true
+			continue
+		}
+		if close >= 0 {
+			r.WriteString(v.String())
+			v.Reset()
+			r.WriteString(text[:close])
+			text = text[close+len("</think>"):]
+			continue
+		}
+		v.WriteString(text)
+		break
+	}
+	return strings.TrimSpace(r.String()), strings.TrimSpace(v.String())
+}
+
+func messagesFromSession(ses *session.Session) []tui2.Message {
+	if ses == nil {
+		return nil
+	}
+	src := ses.Messages
+	if len(src) == 0 {
+		src = ses.ContextMessages
+	}
+	// Pre-index tool results by call ID so each tool_use row can be emitted
+	// once, in transcript order, with its final output attached.
+	results := map[string]provider.ContentBlock{}
+	calls := map[string]bool{}
+	for _, m := range src {
+		for _, b := range m.Content {
+			switch b.Type {
+			case "tool_use":
+				id := b.ToolID
+				if id == "" {
+					id = b.ID
+				}
+				if id != "" {
+					calls[id] = true
+				}
+			case "tool_result":
+				id := b.ToolID
+				if id == "" {
+					id = b.ID
+				}
+				if id != "" {
+					results[id] = b
+				}
+			}
+		}
+	}
+	out := make([]tui2.Message, 0, len(src))
+	emitted := map[string]bool{}
+	toolOutput := func(b provider.ContentBlock) string {
+		if strings.TrimSpace(b.Output) != "" {
+			return b.Output
+		}
+		if strings.TrimSpace(b.ToolName) != "" || strings.TrimSpace(b.ToolID) != "" || strings.TrimSpace(b.ID) != "" {
+			return b.Text
+		}
+		return ""
+	}
+	appendTool := func(id, name, args string, res provider.ContentBlock, hasResult bool) {
+		msg := tui2.Message{Role: "tool", ToolID: id, ToolName: name, ToolArgs: args}
+		if hasResult {
+			msg.ToolResult = toolOutput(res)
+			msg.ToolError = res.IsError
+		}
+		if id != "" {
+			emitted[id] = true
+		}
+		out = append(out, msg)
+	}
+	for _, m := range src {
+		switch m.Role {
+		case "system":
+			continue
+		case "assistant":
+			var textParts []string
+			flushText := func() {
+				if len(textParts) == 0 {
+					return
+				}
+				raw := strings.TrimSpace(strings.Join(textParts, "\n\n"))
+				textParts = nil
+				if raw == "" {
+					return
+				}
+				reasoning, visible := splitAssistantThink(raw)
+				if reasoning != "" {
+					out = append(out, tui2.Message{Role: "reasoning", Text: reasoning})
+				}
+				if visible != "" {
+					out = append(out, tui2.Message{Role: "assistant", Text: visible})
+				}
+			}
+			for _, b := range m.Content {
+				switch b.Type {
+				case "text":
+					if r := strings.TrimSpace(b.ReasoningContent); r != "" {
+						out = append(out, tui2.Message{Role: "reasoning", Text: r})
+					}
+					if strings.TrimSpace(b.Text) != "" {
+						textParts = append(textParts, b.Text)
+					}
+				case "thinking", "reasoning":
+					r := b.ReasoningContent
+					if strings.TrimSpace(r) == "" {
+						r = b.Text
+					}
+					if strings.TrimSpace(r) != "" {
+						out = append(out, tui2.Message{Role: "reasoning", Text: r})
+					}
+				case "tool_use":
+					flushText()
+					id := b.ToolID
+					if id == "" {
+						id = b.ID
+					}
+					name := b.ToolName
+					args := strings.TrimSpace(string(b.Input))
+					if name == "" && id == "" && args == "" {
+						continue
+					}
+					res, ok := results[id]
+					if id != "" && emitted[id] && !ok {
+						continue
+					}
+					appendTool(id, name, args, res, ok)
+				case "server_tool":
+					flushText()
+					var payload []string
+					if len(b.ServerResults) > 0 {
+						if raw, err := json.Marshal(b.ServerResults); err == nil {
+							payload = append(payload, string(raw))
+						}
+					}
+					if b.ServerFetch != nil {
+						if raw, err := json.Marshal(b.ServerFetch); err == nil {
+							payload = append(payload, string(raw))
+						}
+					}
+					if b.ServerError != "" {
+						payload = append(payload, b.ServerError)
+					}
+					name := b.ServerTool
+					if name == "" {
+						name = "server_tool"
+					}
+					appendTool(b.ToolID, name, "", provider.ContentBlock{Output: strings.Join(payload, "\n"), IsError: b.ServerError != ""}, len(payload) > 0)
+				}
+			}
+			flushText()
+		case "user", "tool":
+			var textParts []string
+			for _, b := range m.Content {
+				switch b.Type {
+				case "text":
+					if m.Role == "user" && strings.TrimSpace(b.Text) != "" {
+						textParts = append(textParts, b.Text)
+					}
+				case "image":
+					if m.Role == "user" {
+						textParts = append(textParts, "[image attachment]")
+					}
+				case "tool_result":
+					id := b.ToolID
+					if id == "" {
+						id = b.ID
+					}
+					if id != "" && (calls[id] || emitted[id]) {
+						continue
+					}
+					if id == "" && strings.TrimSpace(b.ToolName) == "" {
+						continue
+					}
+					appendTool(id, b.ToolName, "", b, true)
+				case "tool":
+					// Legacy role/tool payload nested in a user message.
+					if m.Role == "tool" {
+						appendTool(b.ToolID, b.ToolName, "", b, true)
+					}
+				}
+			}
+			if m.Role == "user" {
+				if text := strings.TrimSpace(strings.Join(textParts, "\n\n")); text != "" {
+					out = append(out, tui2.Message{Role: "user", Text: text})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// openTUIProfiles lists the default config and named profiles under
+// ~/.ggcode/profiles, marking the active path.
+func openTUIProfiles(cfgFile string) []tui2.ProfileInfo {
+	active := filepath.Clean(cfgFile)
+	defaultPath := filepath.Clean(config.ConfigPath())
+	if strings.TrimSpace(cfgFile) == "" {
+		active = defaultPath
+	}
+	out := []tui2.ProfileInfo{{
+		Name: "default", Path: defaultPath, Active: defaultPath == active,
+	}}
+	for _, name := range config.ListProfiles() {
+		path, err := config.ProfilePath(name)
+		if err != nil {
+			continue
+		}
+		out = append(out, tui2.ProfileInfo{
+			Name: name, Path: filepath.Clean(path), Active: filepath.Clean(path) == active,
+		})
+	}
+	matched := false
+	for _, p := range out {
+		if p.Active {
+			matched = true
+			break
+		}
+	}
+	if !matched && strings.TrimSpace(cfgFile) != "" {
+		name := config.ProfileNameForPath(cfgFile)
+		if name == "default" {
+			name = filepath.Base(cfgFile)
+		}
+		out = append(out, tui2.ProfileInfo{Name: name, Path: active, Active: true})
+	}
+	return out
+}
+
+// openTUIWorkspaces returns recent workspaces derived from the session store,
+// with the active workspace first. Directories that no longer exist are
+// omitted except for the active workspace.
+func openTUIWorkspaces(store session.Store, workingDir string) []tui2.WorkspaceInfo {
+	counts := make(map[string]int)
+	latest := make(map[string]time.Time)
+	if store != nil {
+		if list, err := store.List(); err == nil {
+			for _, ses := range list {
+				if ses == nil {
+					continue
+				}
+				ws := strings.TrimSpace(ses.Workspace)
+				if ws == "" {
+					continue
+				}
+				ws = filepath.Clean(ws)
+				counts[ws]++
+				if ses.UpdatedAt.After(latest[ws]) {
+					latest[ws] = ses.UpdatedAt
+				}
+			}
+		}
+	}
+	cur := filepath.Clean(workingDir)
+	if _, ok := counts[cur]; !ok {
+		counts[cur] = 0
+	}
+	out := make([]tui2.WorkspaceInfo, 0, len(counts))
+	for ws, count := range counts {
+		if ws == "" || ws == "." {
+			continue
+		}
+		if ws != cur {
+			if _, err := os.Stat(ws); err != nil {
+				continue
+			}
+		}
+		out = append(out, tui2.WorkspaceInfo{
+			Path: ws, Name: filepath.Base(ws), Sessions: count, LastUsed: latest[ws], Active: ws == cur,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Active != out[j].Active {
+			return out[i].Active
+		}
+		if !out[i].LastUsed.Equal(out[j].LastUsed) {
+			return out[i].LastUsed.After(out[j].LastUsed)
+		}
+		return out[i].Path < out[j].Path
+	})
+	return out
+}
+
+func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle string) []tui2.SessionSummary {
+	if store == nil {
+		return nil
+	}
+	list, err := store.ListForWorkspace(workingDir)
+	if err != nil {
+		debug.Log("tui2", "list sessions: %v", err)
+	}
+	project := filepath.Base(filepath.Clean(workingDir))
+	sort.SliceStable(list, func(i, j int) bool {
+		return list[i].UpdatedAt.After(list[j].UpdatedAt)
+	})
+	// Pinned sessions come first (after the active entry), preserving recency
+	// order within each group.
+	ordered := make([]*session.Session, 0, len(list))
+	for _, s := range list {
+		if s != nil && s.Pinned {
+			ordered = append(ordered, s)
+		}
+	}
+	for _, s := range list {
+		if s != nil && !s.Pinned {
+			ordered = append(ordered, s)
+		}
+	}
+	list = ordered
+	const maxSidebarSessions = 50
+	out := make([]tui2.SessionSummary, 0, maxSidebarSessions)
+	seenActive := false
+	if activeID != "" && activeTitle != "" {
+		out = append(out, tui2.SessionSummary{ID: activeID, Title: activeTitle, Detail: "current", Project: project, UpdatedAt: time.Now()})
+		seenActive = true
+	}
+	for _, s := range list {
+		if s == nil || s.ID == "" {
+			continue
+		}
+		if s.ID == activeID {
+			detail := s.Model
+			if strings.TrimSpace(detail) == "" {
+				detail = "opentui"
+			}
+			detail += " \u00b7 " + shortSessionLabel(s.UpdatedAt)
+			if len(out) > 0 && out[0].ID == activeID {
+				out[0].Detail = detail
+				out[0].Preview = s.Preview
+				out[0].Project = project
+				out[0].Pinned = s.Pinned
+				out[0].Tags = append([]string(nil), s.Tags...)
+				out[0].UpdatedAt = s.UpdatedAt
+			} else {
+				title := s.Title
+				if strings.TrimSpace(title) == "" {
+					title = "New session"
+				}
+				out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: detail, Preview: s.Preview, Project: project, Pinned: s.Pinned, Tags: append([]string(nil), s.Tags...), UpdatedAt: s.UpdatedAt}}, out...)
+				if len(out) > maxSidebarSessions {
+					out = out[:maxSidebarSessions]
+				}
+				seenActive = true
+			}
+			continue
+		}
+		if len(out) >= maxSidebarSessions {
+			break
+		}
+		title := s.Title
+		if strings.TrimSpace(title) == "" {
+			title = "New session"
+		}
+		detail := s.Model
+		if strings.TrimSpace(detail) == "" {
+			detail = "opentui"
+		}
+		out = append(out, tui2.SessionSummary{
+			ID:        s.ID,
+			Title:     title,
+			Detail:    detail + " \u00b7 " + shortSessionLabel(s.UpdatedAt),
+			Preview:   s.Preview,
+			Project:   project,
+			Pinned:    s.Pinned,
+			Tags:      append([]string(nil), s.Tags...),
+			UpdatedAt: s.UpdatedAt,
+		})
+	}
+	if !seenActive && activeID != "" {
+		title := activeTitle
+		if strings.TrimSpace(title) == "" {
+			title = "New session"
+		}
+		out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: "current", Preview: activeTitle, Project: project, UpdatedAt: time.Now()}}, out...)
+		if len(out) > maxSidebarSessions {
+			out = out[:maxSidebarSessions]
+		}
+	}
+	return out
+}
+
+func shortSessionLabel(t time.Time) string {
+	if t.IsZero() {
+		return "new"
+	}
+	return t.Local().Format("01-02 15:04")
+}
+
+// openTUIMCPInfos converts the live MCP manager snapshot into tui2 panel data.
+func openTUIMCPInfos(mgr *plugin.MCPManager) []tui2.MCPInfo {
+	if mgr == nil {
+		return nil
+	}
+	snap := mgr.Snapshot()
+	out := make([]tui2.MCPInfo, 0, len(snap))
+	for _, info := range snap {
+		out = append(out, tui2.MCPInfo{
+			Name:          info.Name,
+			Transport:     info.Transport,
+			Status:        string(info.Status),
+			Error:         info.Error,
+			ToolNames:     append([]string(nil), info.ToolNames...),
+			PromptNames:   append([]string(nil), info.PromptNames...),
+			ResourceNames: append([]string(nil), info.ResourceNames...),
+			Connected:     info.Status == plugin.MCPStatusConnected,
+			Pending:       info.Status == plugin.MCPStatusPending,
+			Disabled:      info.Disabled,
+			Migrated:      info.Migrated,
+			OAuthRequired: info.OAuthRequired,
+		})
+	}
+	return out
+}
+
+// openTUIMCPAction executes reconnect/refresh/enable/disable for the MCP panel.
+func openTUIMCPAction(mgr *plugin.MCPManager, workingDir, action, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return fmt.Errorf("missing server name")
+	}
+	if mgr == nil {
+		return fmt.Errorf("MCP manager unavailable")
+	}
+	switch action {
+	case "reconnect":
+		if mgr.Retry(name) || mgr.Reconnect(name) {
+			return nil
+		}
+		return fmt.Errorf("could not reconnect %s", name)
+	case "refresh":
+		if found, _, _ := mgr.Refresh(name); !found {
+			return fmt.Errorf("server not found: %s", name)
+		}
+		return nil
+	case "disable":
+		if err := plugin.SetMCPDisabledIn(workingDir, name, true); err != nil {
+			return err
+		}
+		mgr.Disconnect(name)
+		return nil
+	case "enable":
+		if err := plugin.SetMCPDisabledIn(workingDir, name, false); err != nil {
+			return err
+		}
+		mgr.Reconnect(name)
+		return nil
+	}
+	return fmt.Errorf("unknown MCP action %q", action)
+}
+
+// openTUIIMInfos builds the IM adapter snapshot from config + live runtime.
+func openTUIIMInfos(cfg *config.Config, mgr *im.Manager) []tui2.IMAdapterInfo {
+	names := map[string]bool{}
+	platforms := map[string]string{}
+	enabled := map[string]bool{}
+	if cfg != nil {
+		for name, acfg := range cfg.IM.Adapters {
+			names[name] = true
+			platforms[name] = acfg.Platform
+			enabled[name] = acfg.Enabled
+		}
+	}
+	var snap im.StatusSnapshot
+	if mgr != nil {
+		snap = mgr.Snapshot()
+	}
+	states := map[string]im.AdapterState{}
+	for _, st := range snap.Adapters {
+		states[st.Name] = st
+		names[st.Name] = true
+		if platforms[st.Name] == "" {
+			platforms[st.Name] = string(st.Platform)
+		}
+	}
+	current := map[string]im.ChannelBinding{}
+	for _, b := range snap.CurrentBindings {
+		names[b.Adapter] = true
+		current[b.Adapter] = b
+	}
+	muted := map[string]bool{}
+	for _, b := range snap.MutedBindings {
+		names[b.Adapter] = true
+		muted[b.Adapter] = true
+	}
+	disabled := map[string]bool{}
+	for _, b := range snap.DisabledBindings {
+		names[b.Adapter] = true
+		disabled[b.Adapter] = true
+	}
+	ordered := make([]string, 0, len(names))
+	for name := range names {
+		ordered = append(ordered, name)
+	}
+	sort.Strings(ordered)
+	out := make([]tui2.IMAdapterInfo, 0, len(ordered))
+	for _, name := range ordered {
+		info := tui2.IMAdapterInfo{Name: name, Platform: platforms[name]}
+		if en, ok := enabled[name]; ok {
+			info.Enabled = en
+		} else {
+			info.Enabled = true
+		}
+		if st, ok := states[name]; ok {
+			info.Status = st.Status
+			info.Error = st.LastError
+			info.Healthy = st.Healthy
+			if info.Platform == "" {
+				info.Platform = string(st.Platform)
+			}
+		}
+		if b, ok := current[name]; ok {
+			info.Bound = true
+			info.ChannelID = b.ChannelID
+			if info.Status == "" {
+				info.Status = "bound"
+			}
+		}
+		info.Muted = muted[name]
+		if !info.Muted {
+			if b, ok := current[name]; ok {
+				info.Muted = b.Muted
+			}
+		}
+		info.Disabled = disabled[name] || !info.Enabled
+		out = append(out, info)
+	}
+	return out
+}
+
+// openTUIIMAction applies enable/disable or mute/unmute for the IM panel.
+func openTUIIMAction(cfg *config.Config, mgr *im.Manager, action, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return fmt.Errorf("missing adapter name")
+	}
+	switch action {
+	case "toggle":
+		if cfg == nil {
+			return fmt.Errorf("config unavailable")
+		}
+		next := true
+		if acfg, ok := cfg.IM.Adapters[name]; ok {
+			next = !acfg.Enabled
+		}
+		if err := cfg.SetIMAdapterEnabled(name, next); err != nil {
+			return err
+		}
+		if err := cfg.Save(); err != nil {
+			return err
+		}
+		return nil
+	case "mute":
+		if mgr == nil {
+			return fmt.Errorf("IM runtime unavailable")
+		}
+		if mgr.IsMuted(name) {
+			return mgr.UnmuteBinding(name)
+		}
+		return mgr.MuteBinding(name)
+	}
+	return fmt.Errorf("unknown IM action %q", action)
+}
+
+// wireOpenTUIRuntime wires subagent/swarm streaming events into the shell and
+// registers team/subagent tools that the legacy REPL normally installs.
+func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.PermissionPolicy, cfg *config.Config, registry *toolpkg.Registry, workingDir, resumeID string, deps tui2RuntimeDeps) {
+	if sh == nil {
+		return
+	}
+	providerGetter := func() provider.Provider {
+		if ag != nil {
+			return ag.Provider()
+		}
+		return deps.prov
+	}
+	agentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
+		reg, _ := tools.(*toolpkg.Registry)
+		if reg == nil {
+			reg = registry
+		}
+		a := agent.NewAgent(prov, reg, systemPrompt, maxTurns)
+		if ag != nil {
+			a.SetWorkingDir(ag.WorkingDir())
+		}
+		return a
+	}
+	swarmAgentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) swarm.AgentRunner {
+		reg, _ := tools.(*toolpkg.Registry)
+		if reg == nil {
+			reg = registry
+		}
+		a := agent.NewAgent(prov, reg, systemPrompt, maxTurns)
+		if ag != nil {
+			a.SetWorkingDir(ag.WorkingDir())
+		}
+		return a
+	}
+	if deps.subMgr != nil {
+		deps.subMgr.SetOnUpdate(func(sa *subagent.SubAgent) {
+			if sa == nil {
+				return
+			}
+			sh.HandleAgentUpdate(tui2.AgentUpdate{
+				ID: sa.ID, Name: sa.Name, Kind: "subagent",
+				Status: string(sa.Status), CurrentTool: sa.CurrentTool,
+			})
+		})
+		deps.subMgr.SetOnComplete(func(sa *subagent.SubAgent) {
+			if sa == nil {
+				return
+			}
+			text := sa.Result
+			isErr := sa.Status == subagent.StatusFailed || sa.Error != nil
+			if text == "" {
+				if sa.Error != nil {
+					text = sa.Error.Error()
+				} else if isErr {
+					text = "subagent failed"
+				} else {
+					text = "subagent completed"
+				}
+			}
+			sh.HandleAgentUpdate(tui2.AgentUpdate{
+				ID: sa.ID, Name: sa.Name, Kind: "subagent",
+				Status: "done", Result: text, IsError: isErr, Done: true,
+			})
+		})
+		deps.subMgr.SetOnStreamText(func(id, text string) {
+			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "streaming", StreamKind: "text", Text: text})
+		})
+		deps.subMgr.SetOnReasoning(func(id, text string) {
+			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "thinking", StreamKind: "reasoning", Text: text})
+		})
+		deps.subMgr.SetOnToolCall(func(id, toolID, toolName, displayName, args, detail string) {
+			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "working", CurrentTool: toolName})
+		})
+		deps.subMgr.SetOnToolResult(func(id, toolID, toolName, displayName, detail, result string, isError bool) {
+			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "working"})
+		})
+		deps.subMgr.SetOnSystem(func(id, text string) {
+			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Text: "\n" + text + "\n"})
+		})
+	}
+	if registry != nil && policy != nil {
+		switcher := &openTUIModeSwitcher{policy: policy}
+		_ = registry.Register(toolpkg.EnterPlanModeTool{Switcher: switcher})
+		_ = registry.Register(toolpkg.ExitPlanModeTool{Switcher: switcher, DefaultMode: permission.SupervisedMode})
+		if sm, ok := registry.Get("switch_mode"); ok {
+			if smt, ok := sm.(*toolpkg.SwitchModeTool); ok {
+				smt.SetSwitcher(switcher)
+			}
+		}
+	}
+	if registry != nil && deps.cronScheduler != nil {
+		_ = registry.Register(toolpkg.CronCreateTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronDeleteTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronListTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronUpdateTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronPauseTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronResumeTool{Scheduler: deps.cronScheduler})
+		_ = registry.Register(toolpkg.CronGetTool{Scheduler: deps.cronScheduler})
+	}
+	if registry != nil && deps.taskMgr != nil {
+		_ = registry.Register(toolpkg.TaskCreateTool{Manager: deps.taskMgr})
+		_ = registry.Register(toolpkg.TaskGetTool{Manager: deps.taskMgr})
+		_ = registry.Register(toolpkg.TaskListTool{Manager: deps.taskMgr})
+		_ = registry.Register(toolpkg.TaskUpdateTool{Manager: deps.taskMgr})
+		_ = registry.Register(toolpkg.TaskStopTool{Manager: deps.taskMgr})
+	}
+	if registry != nil && deps.subMgr != nil {
+		sysPrompt := deps.systemPromptBuilder
+		if sysPrompt == nil {
+			sysPrompt = func(task, agentType string) string { return "" }
+		}
+		spawn := toolpkg.SpawnAgentTool{
+			Manager:             deps.subMgr,
+			Provider:            deps.prov,
+			ProviderGetter:      providerGetter,
+			Tools:               registry,
+			AgentFactory:        agentFactory,
+			WorkingDir:          workingDir,
+			SystemPromptBuilder: sysPrompt,
+		}
+		_ = registry.Register(toolpkg.TaskOutputTool{Provider: deps.subMgr})
+		_ = registry.Register(spawn)
+		_ = registry.Register(toolpkg.LLMCallTool{
+			Provider:       deps.prov,
+			ProviderGetter: providerGetter,
+			WorkingDir:     workingDir,
+		})
+		_ = registry.Register(toolpkg.WaitAgentTool{Manager: deps.subMgr})
+		_ = registry.Register(toolpkg.ListAgentsTool{Manager: deps.subMgr})
+		_ = registry.Register(toolpkg.CancelAgentTool{Manager: deps.subMgr})
+		_ = registry.Register(toolpkg.BestOfNTool{
+			Manager: deps.subMgr,
+			Run:     agentruntime.BestOfNRunnerFor(spawn, deps.subMgr),
+		})
+		_ = registry.Register(toolpkg.WorkflowRunTool{
+			Manager: deps.subMgr,
+			Run:     agentruntime.WorkflowRunnerFor(spawn, deps.subMgr),
+		})
+		_ = registry.Register(toolpkg.SubagentContextTool{Manager: deps.subMgr})
+		_ = registry.Register(toolpkg.SendMessageTool{Manager: deps.subMgr})
+		tmplStore := subagent.NewTemplateStore(workingDir)
+		_ = registry.Register(toolpkg.CreateNamedAgentTool{Store: tmplStore})
+		_ = registry.Register(toolpkg.DeleteNamedAgentTool{Store: tmplStore})
+		_ = registry.Register(toolpkg.ListNamedAgentTool{Store: tmplStore})
+		_ = registry.Register(toolpkg.UseNamedAgentTool{
+			Store:               tmplStore,
+			Manager:             deps.subMgr,
+			Provider:            deps.prov,
+			ProviderGetter:      providerGetter,
+			Tools:               registry,
+			AgentFactory:        agentFactory,
+			WorkingDir:          workingDir,
+			SystemPromptBuilder: sysPrompt,
+		})
+	}
+	if deps.prov == nil && ag == nil {
+		return
+	}
+	swarmToolBuilder := func(allowedTools []string) interface{} {
+		return toolpkg.TeammateRegistry(registry, allowedTools)
+	}
+	swarmMgr := swarm.NewManagerWithProviderGetter(cfg.Swarm, resumeID, deps.prov, providerGetter, swarmAgentFactory, swarmToolBuilder)
+	if swarmMgr == nil {
+		return
+	}
+	swarmMgr.JournalsEnabled = true
+	swarmMgr.SetWorkingDir(workingDir)
+	for _, snap := range swarmMgr.AutoRestoreSessionTeams() {
+		debug.Log("tui2", "auto-restored session team %s (%s): %d member(s)", snap.ID, snap.Name, len(snap.Teammates))
+	}
+	swarmMgr.SetPermissionPolicyGetter(func() permission.PermissionPolicy { return policy })
+	swarmMgr.SetSystemPromptBuilder(func(name, teamName, wd string) string {
+		return agentruntime.BuildTeammateSystemPrompt(agentruntime.SubAgentPromptContext{
+			Cfg:        cfg,
+			WorkingDir: wd,
+			Registry:   registry,
+			CommandMgr: deps.commandMgr,
+			GitStatus:  func() string { return detectGitStatus(wd) },
+		}, name, teamName)
+	})
+	swarmMgr.SetOnUpdate(func(ev swarm.Event) {
+		base := tui2.AgentUpdate{
+			ID: ev.TeammateID, Name: ev.TeammateName, Kind: "teammate",
+			TeamID: ev.TeamID,
+		}
+		switch ev.Type {
+		case "teammate_text":
+			base.Status = "working"
+			base.StreamKind = "text"
+			base.Text = ev.Result
+		case "teammate_spawned":
+			base.Status = "idle"
+		case "teammate_working":
+			base.Status = "working"
+		case "teammate_tool_call":
+			base.Status = "working"
+			base.CurrentTool = ev.CurrentTool
+		case "teammate_tool_result":
+			base.Status = "working"
+		case "teammate_idle":
+			if ev.Result != "" {
+				base.Status = "done"
+				base.Result = ev.Result
+				base.IsError = ev.Error != nil
+				base.Done = true
+			} else {
+				base.Status = "idle"
+			}
+		case "teammate_error":
+			base.Status = "failed"
+			base.IsError = true
+			if ev.Error != nil {
+				base.Result = ev.Error.Error()
+			}
+			base.Done = true
+		case "teammate_shutdown":
+			base.Status = "shutdown"
+			base.Done = true
+		default:
+			base.Status = "working"
+		}
+		if base.ID == "" && base.Name == "" {
+			return
+		}
+		sh.HandleAgentUpdate(base)
+	})
+	for _, ts := range swarmMgr.ListTeamStatuses() {
+		for _, tm := range ts.Teammates {
+			up := tui2.AgentUpdate{
+				ID: tm.ID, Name: tm.Name, Kind: "teammate", TeamID: ts.ID,
+				Status: string(tm.Status), CurrentTool: tm.CurrentTask, Result: tm.LastResult,
+			}
+			if tm.Status == swarm.TeammateIdle && tm.LastResult != "" {
+				up.Status = "done"
+				up.Done = true
+			}
+			sh.HandleAgentUpdate(up)
+		}
+	}
+	if registry != nil {
+		registry.Unregister("send_message")
+		registry.Unregister("subagent_context")
+		_ = registry.Register(toolpkg.TeamCreateTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeamDeleteTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeamRestoreTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeamListTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeammateSpawnTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeammateListTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeammateShutdownTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeammateResultsTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.SwarmTaskCreateTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.SwarmTaskListTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.SwarmTaskClaimTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.SwarmTaskCompleteTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeamReviewDigestTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.TeamReviewDecideTool{Manager: swarmMgr})
+		_ = registry.Register(toolpkg.SendMessageTool{Manager: deps.subMgr, SwarmMgr: swarmMgr})
+		_ = registry.Register(toolpkg.SubagentContextTool{Manager: deps.subMgr, Swarm: swarmMgr})
+	}
+}
+
+// openTUIModeSwitcher adapts the permission policy to tool.ModeSwitcher for
+// plan-mode tools on the opentui frontend.
+type openTUIModeSwitcher struct {
+	policy   permission.PermissionPolicy
+	previous permission.PermissionMode
+}
+
+func (s *openTUIModeSwitcher) Mode() permission.PermissionMode {
+	if s == nil || s.policy == nil {
+		return permission.SupervisedMode
+	}
+	return s.policy.Mode()
+}
+
+func (s *openTUIModeSwitcher) SetMode(mode permission.PermissionMode) {
+	if s == nil || s.policy == nil {
+		return
+	}
+	if setter, ok := s.policy.(interface {
+		SetMode(permission.PermissionMode)
+	}); ok {
+		s.previous = s.Mode()
+		setter.SetMode(mode)
+	}
+}
+
+func (s *openTUIModeSwitcher) RememberMode(current permission.PermissionMode) permission.PermissionMode {
+	actual := current
+	if s != nil && s.policy != nil {
+		actual = s.policy.Mode()
+		s.previous = actual
+	}
+	return actual
+}
+
+func (s *openTUIModeSwitcher) RestoreMode(fallback permission.PermissionMode) permission.PermissionMode {
+	if s == nil {
+		return fallback
+	}
+	if s.previous != permission.SupervisedMode && s.previous != permission.PlanMode {
+		return s.previous
+	}
+	return fallback
+}
+
+// openTUIPluginInfos converts plugin manager load results into panel data.
+func openTUIPluginInfos(mgr *plugin.Manager) []tui2.PluginInfo {
+	if mgr == nil {
+		return nil
+	}
+	results := mgr.Results()
+	out := make([]tui2.PluginInfo, 0, len(results))
+	for _, r := range results {
+		errText := ""
+		if r.Error != nil {
+			errText = r.Error.Error()
+		}
+		out = append(out, tui2.PluginInfo{
+			Name: r.Name, Success: r.Success,
+			Tools: append([]string(nil), r.Tools...), Error: errText,
+		})
+	}
+	return out
+}

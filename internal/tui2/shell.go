@@ -1,0 +1,2407 @@
+// Package tui2 is the opentui-backed ggcode shell. It renders the transcript,
+// composer, session sidebar, command palette, permission dialogs, and
+// context/usage meters directly on go-opentui while the existing agent,
+// session, and permission layer stays behind the Backend interface.
+package tui2
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	ggimage "github.com/topcheer/ggcode/internal/image"
+	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/imageproto"
+	"github.com/topcheer/go-opentui/opentui"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+// Message is one transcript row rendered by the shell.
+type Message struct {
+	Role string
+	Text string
+	// Tool-row fields (Role == "tool") preserve historical tool calls and
+	// results when a session transcript is reloaded.
+	ToolID     string
+	ToolName   string
+	ToolArgs   string
+	ToolResult string
+	ToolError  bool
+}
+
+// UpdateReview is the confirmation payload shown before applying an update.
+type UpdateReview struct {
+	CurrentVersion string
+	LatestVersion  string
+	HasUpdate      bool
+	Notes          string
+}
+
+// ShareInvite is the mobile-share invitation surfaced by the shell. The QR
+// text is rendered inline so the user can scan it from the terminal.
+type ShareInvite struct {
+	URL       string
+	QRCode    string
+	QRCodePNG []byte
+}
+
+// Options configures the opentui shell. App is optional for tests; when nil the
+// shell creates its own opentui app.
+type Options struct {
+	App             *opentui.App
+	Title           string
+	SessionName     string
+	Model           string
+	Vendor          string
+	Backend         Backend
+	Messages        []Message
+	Sessions        []SessionSummary
+	ActiveSessionID string
+	OnSubmit        func(string)
+	OnSessionSelect func(string)
+	// BeforeSessionSelect optionally acquires/checks a session lock before the
+	// shell mutates active state. Returning a *SessionLockError blocks the
+	// switch with an actionable warning.
+	BeforeSessionSelect func(string) error
+	OnNewSession        func()
+	OnSessionRename     func(id, title string) error
+	OnSessionDelete     func(id string) error
+	OnSessionPin        func(id string, pinned bool) error
+	SessionSearch       func(query string, limit int) []SessionSearchHit
+	OnSessionTags       func(id string, add, remove []string) ([]string, error)
+	OnSessionBranch     func(dropRounds int, rewind bool) (BranchResult, error)
+	OnSessionBranches   func() []BranchInfo
+	ConfigProvider      func() []SettingInfo
+	StatsProvider       func() string
+	UsageProvider       func() []UsageInfo
+	GoalProvider        func() string
+	OnDiagnostic        func(kind, arg string) (string, error)
+	OnInitProject       func() (string, error)
+	OnExportTrace       func(id string, otel bool) (string, error)
+	OnBugReport         func() string
+	OnCommitPrompt      func(amend bool, custom string) (string, error)
+	OnLanChatReport     func() string
+	OnGuidance          func(arg string) string
+	OnForecast          func(arg string) string
+	OnLanguageChange    func(lang string) error
+	OnStyleChange       func(style string) error
+	OnNickChange        func(nick string) error
+	OnReviewPrompt      func() (string, error)
+	OnReflect           func() (string, error)
+	OnNotifyChange      func(arg string) (string, error)
+	OnTmuxCommand       func(arg string) (string, error)
+	OnImpersonateReport func() string
+	OnStreamReport      func() string
+	OnStreamAction      func(action string) error
+	OnKnightReport      func(section string) string
+	OnKnightAction      func(action string) (string, error)
+	OnboardingRequired  bool
+	// OpenSessionsOnStart opens the session picker as soon as the shell starts
+	// (used by --resume-picker on the default opentui frontend).
+	OpenSessionsOnStart  bool
+	Language             string
+	ImageProtocol        imageproto.Protocol
+	ImageTmuxPassthrough bool
+
+	// sticky is injected by tests to drive the persistent native-image lock
+	// wrapper with a simulated screen. Production creates it when needed.
+	sticky *stickyImageScreen
+	// DraftsDir enables per-session unsent composer drafts. Empty disables
+	// persistence; production passes DefaultDraftsDir().
+	DraftsDir     string
+	OnThemeSelect func(name string) error
+	ThemeName     string
+	Keybindings   map[string]string
+	// ClipboardImageProvider overrides clipboard image discovery in tests.
+	ClipboardImageProvider func() ([]ggimage.Image, error)
+	WorkspaceProvider      func() []WorkspaceInfo
+	ActiveWorkspace        string
+	OnWorkspaceSelect      func(path string) error
+	ProfileProvider        func() []ProfileInfo
+	ActiveProfile          string
+	OnProfileSelect        func(path string) error
+	OnModelSwitch          func(vendor, endpoint, model string) error
+	ModelOptions           []ModelOption
+	OnTurnComplete         func()
+	MCPProvider            func() []MCPInfo
+	OnMCPAction            func(action, name string) error
+	IMProvider             func() []IMAdapterInfo
+	OnIMAction             func(action, name string) error
+	TaskProvider           func() []TaskInfo
+	OnTaskStatus           func(id, status string) error
+	CronProvider           func() []CronInfo
+	OnCronAction           func(action, id string) error
+	OnCronCreate           func(schedule, prompt string, recurring, queueIfBusy bool) error
+	OnCronUpdate           func(id, schedule, prompt string, queueIfBusy bool) error
+	OnCronValidate         func(schedule string) (string, error)
+	OnWebUIURL             func() string
+	OnShareStart           func() (ShareInvite, error)
+	OnShareStop            func() error
+	OnShareStatus          func() string
+	OnStreamEvent          func(provider.StreamEvent)
+	OnUserPrompt           func(string)
+	OnRestart              func(debug bool)
+	OnUpdateCheck          func() (string, error)
+	OnUpdateApply          func() (string, error)
+	OnUpdateReview         func() (UpdateReview, error)
+	MCPConfigProvider      func() []MCPServerConfigInfo
+	OnMCPSave              func(MCPServerConfigInfo) error
+	IMConfigProvider       func() []IMAdapterConfigInfo
+	OnIMSave               func(original string, in IMAdapterConfigInfo) error
+	OnIMDelete             func(name string) error
+	OnIMBind               func(name string) error
+	OnIMUnbind             func(name string) error
+	OnIMClearChannel       func(name string) error
+	OnIMQR                 func(name string) (qr, uri string, err error)
+	SettingsProvider       func() SettingsInput
+	OnSettingsSave         func(SettingsInput) error
+	PluginProvider         func() []PluginInfo
+	Theme                  *Theme
+}
+
+type queuedPrompt struct {
+	text   string
+	entry  *Entry
+	images []attachedImage
+}
+
+// Shell is the opentui ggcode shell: header, session sidebar, transcript,
+// composer, status/usage bar, command palette, and approval dialogs.
+type Shell struct {
+	app                    *opentui.App
+	opts                   Options
+	theme                  Theme
+	themeName              string
+	keyBindings            map[string]string
+	keybindingOrder        []string
+	keybindingDescriptions map[string]string
+	keybindingWarnings     []string
+	workspaces             []WorkspaceInfo
+	projectAllowsMu        sync.Mutex
+	projectAllows          map[string]bool
+	profiles               []ProfileInfo
+	backend                Backend
+	nav                    *opentui.Navigator
+
+	brand                 *widgets.Text
+	headerTitle           *widgets.Text
+	headerHint            *widgets.Text
+	sidebarWrap           *core.Node
+	sidebarNew            *core.Node
+	sidebarList           *widgets.VirtualList
+	sidebarFilter         *widgets.Input
+	sidebarEmpty          *widgets.Text
+	sidebarSessions       []SessionSummary
+	sidebarRows           []sidebarRow
+	sidebarFilterText     string
+	sidebarGrouping       string
+	workspaceText         *widgets.Text
+	branchText            *widgets.Text
+	sidebarHint           *widgets.Text
+	welcomeWrap           *core.Node
+	welcome               *widgets.Markdown
+	list                  *widgets.VirtualList
+	composerWrap          *core.Node
+	composer              *widgets.Textarea
+	composerPreview       *core.Node
+	composerPreviewText   *widgets.Text
+	composerPreviewImage  *core.Node
+	composerPreviewRemove *widgets.Text
+	stickyScreen          *stickyImageScreen
+	frameNativeRects      []core.Rect
+	slashBar              *widgets.Text
+	slashList             []slashCommandSpec
+	slashIdx              int
+	statusIcon            *widgets.Spinner
+	statusText            *widgets.Text
+	statusRaw             string
+	modeText              *widgets.Text
+	meter                 *widgets.Meter
+
+	entries           []*Entry
+	nextEntryID       int
+	sessions          []SessionSummary
+	activeSess        string
+	newSessSeq        int
+	draftMu           sync.Mutex
+	draftTimer        *time.Timer
+	draftText         string
+	draftSession      string
+	draftPending      bool
+	draftsDir         string
+	sidebarShown      bool
+	autoSidebarHidden bool
+	wasNarrow         bool
+
+	running         bool
+	compacting      bool
+	confirmAction   string
+	confirmUntil    time.Time
+	cancel          context.CancelFunc
+	cancelRequested bool
+	queued          []queuedPrompt
+	lastPrompt      string
+	nextTurn        int
+	activeTurn      atomic.Int64
+	spinnerStop     func()
+	pendingImages   []attachedImage
+	turnStartEntry  int
+
+	imageMu            sync.Mutex
+	imageCache         map[string]*imageCacheEntry
+	imageLoading       map[string]bool
+	imageEncoded       map[string][]byte
+	imageEncodedLoad   map[string]bool
+	imageEncodedFailed map[string]bool
+	imageContentKeys   map[string]string
+	seenImages         map[string]imageSeen
+	imagePreview       *imagePreviewState
+	imageProtocol      imageproto.Protocol
+
+	streamMu         sync.Mutex
+	pendingText      string
+	pendingReasoning string
+	streamScheduled  bool
+
+	currentAssistant *Entry
+	currentReasoning *Entry
+	thinkMode        bool
+	thinkPartial     string
+
+	agents       map[string]*AgentState
+	agentOrder   []string
+	agentEntries map[string]*Entry
+	agentsOpen   bool
+	agentsDLG    *widgets.Dialog
+	agentsMD     *widgets.Markdown
+	agentsHint   *widgets.Text
+
+	mcpPanel         *listPanelState
+	mcpInfos         []MCPInfo
+	imPanel          *listPanelState
+	imInfos          []IMAdapterInfo
+	skillsPanel      *listPanelState
+	lanChatPanel     *listPanelState
+	impersonatePanel *listPanelState
+	streamPanel      *listPanelState
+	knightPanel      *listPanelState
+	onboardPanel     *listPanelState
+	language         string
+	updatePanel      *listPanelState
+	skillsList       []SkillInfo
+	toolsPanel       *listPanelState
+	toolsList        []ToolInfo
+	filesPanel       *listPanelState
+	fileRoot         string
+	fileDir          string
+	sessionsPanel    *listPanelState
+	searchPanel      *listPanelState
+	searchCache      map[string][]SessionSearchHit
+	searchInflight   map[string]bool
+	configPanel      *listPanelState
+	usagePanel       *listPanelState
+	usageCache       []UsageInfo
+	usageLoaded      bool
+	usageInflight    bool
+	statsOpen        bool
+	statsDLG         *widgets.Dialog
+	statsMD          *widgets.Markdown
+	goalOpen         bool
+	goalDLG          *widgets.Dialog
+	goalMD           *widgets.Markdown
+	inspectorPanel   *listPanelState
+	branchesPanel    *listPanelState
+	contextOpen      bool
+	contextDLG       *widgets.Dialog
+	contextMD        *widgets.Markdown
+	diffOpen         bool
+	diffDLG          *widgets.Dialog
+	diffView         *widgets.Diff
+	diffRoot         string
+	checkpointsPanel *listPanelState
+	debugOpen        bool
+	debugDLG         *widgets.Dialog
+	debugText        *widgets.Text
+	tasksPanel       *listPanelState
+	cronPanel        *listPanelState
+	cronForm         *cronFormState
+	mcpForm          *mcpFormState
+	imForm           *imFormState
+	imPicker         *imPickerState
+	settingsForm     *settingsFormState
+	pluginsPanel     *listPanelState
+	hooksPanel       *listPanelState
+
+	paletteOpen   bool
+	paletteDLG    *widgets.Dialog
+	paletteIn     *widgets.Input
+	paletteSel    *widgets.Select
+	paletteCmds   []paletteCommand
+	paletteRecent []string
+
+	toastMu      sync.Mutex
+	toastHistory []toastRecord
+	toastPanel   *listPanelState
+
+	approvalSeq int
+	approvalID  atomic.Int64
+	approval    *approvalState
+
+	askUserID atomic.Int64
+	askUser   *askUserState
+
+	findOpen bool
+	findDLG  *widgets.Dialog
+	findIn   *widgets.Input
+	findSel  *widgets.Select
+	findHint *widgets.Text
+	findHits []int
+
+	historyOpen    bool
+	historyDLG     *widgets.Dialog
+	historyIn      *widgets.Input
+	historySel     *widgets.Select
+	historyHint    *widgets.Text
+	historyHits    []int
+	history        []string
+	historyNav     int
+	historyLoading bool
+
+	renameOpen bool
+	renameDLG  *widgets.Dialog
+	renameIn   *widgets.Input
+	deleteSess *deleteSessionState
+
+	modelOpen    bool
+	modelDLG     *widgets.Dialog
+	modelIn      *widgets.Input
+	modelSel     *widgets.Select
+	modelHint    *widgets.Text
+	modelHits    []int
+	modelOptions []ModelOption
+
+	helpOpen bool
+	helpDLG  *widgets.Dialog
+	helpMD   *widgets.Markdown
+
+	infoOpen bool
+	infoDLG  *widgets.Dialog
+	infoMD   *widgets.Markdown
+}
+
+// New builds the shell tree and focuses the composer.
+func New(opts Options) *Shell {
+	sticky := opts.sticky
+	if opts.App == nil {
+		title := opts.Title
+		if title == "" {
+			title = "ggcode \u00b7 opentui"
+		}
+		appScreen, createdSticky := newStickyAppScreen(opts.ImageProtocol)
+		if sticky == nil {
+			sticky = createdSticky
+		}
+		opts.App = opentui.New(opentui.Options{Screen: appScreen, Mouse: true, Title: title})
+	}
+	if opts.SessionName == "" {
+		opts.SessionName = "default"
+	}
+	th := DefaultTheme()
+	if opts.Theme != nil {
+		th = *opts.Theme
+	}
+	themeName := strings.TrimSpace(opts.ThemeName)
+	if themeName == "" {
+		themeName = "dark"
+	}
+	s := &Shell{
+		app:             opts.App,
+		opts:            opts,
+		theme:           th,
+		themeName:       themeName,
+		backend:         opts.Backend,
+		nav:             opentui.NewNavigator(opts.App),
+		imageProtocol:   opts.ImageProtocol,
+		stickyScreen:    sticky,
+		draftsDir:       strings.TrimSpace(opts.DraftsDir),
+		sidebarShown:    true,
+		sidebarGrouping: "recency",
+		modelOptions:    append([]ModelOption(nil), opts.ModelOptions...),
+	}
+	if sticky != nil {
+		sticky.rectsFn = s.takeFrameNativeImageRects
+	}
+	opts.App.SetImagePlan(imageproto.Plan{
+		Protocol:        opts.ImageProtocol,
+		TmuxPassthrough: opts.ImageTmuxPassthrough,
+	})
+	s.initSessions()
+	if s.backend == nil && opts.OnSubmit == nil {
+		// A shell can still render local messages without a backend.
+	}
+
+	root := s.app.Root()
+	root.Style.Direction = core.Column
+	root.Style.Width = core.Percent(100)
+	root.Style.Height = core.Percent(100)
+	root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
+	}
+
+	s.buildHeader(root)
+	body := s.buildBody(root)
+	_ = body
+	s.buildSlashBar(root)
+	s.buildComposer(root)
+	s.buildStatus(root)
+	s.bindKeys()
+
+	s.resetHistoryFromMessages(opts.Messages)
+	s.historyNav = -1
+	s.lastPrompt = lastUserPromptFromMessages(opts.Messages)
+	for _, m := range opts.Messages {
+		s.appendEntry(entryFromMessage(m), false)
+	}
+	s.detectImagesInEntries(0, len(s.entries), false)
+	s.list.Reload(len(s.entries))
+	s.updateTranscriptVisibility()
+	if len(s.entries) > 0 {
+		s.list.ScrollToBottom()
+	}
+	s.updateInfo()
+	if draft := s.loadSessionDraft(s.activeSess); draft != "" {
+		s.composer.SetValue(draft)
+		s.scheduleDraftSave(draft)
+	}
+	s.app.Focus(s.composer.Node)
+	s.app.OnResize(s.handleResize)
+	if w, _ := s.app.Size(); w > 0 {
+		s.applySidebarAuto(w)
+	}
+	if lang := strings.TrimSpace(opts.Language); lang != "" {
+		s.SetLanguage(lang)
+	}
+	if s.opts.OnboardingRequired {
+		s.OpenOnboarding()
+	} else if s.opts.OpenSessionsOnStart {
+		s.OpenSessions()
+	}
+	return s
+}
+
+const responsiveSidebarMinWidth = 64
+
+// handleResize applies responsive layout rules after a terminal resize.
+func (s *Shell) handleResize(w, h int) {
+	if w <= 0 {
+		return
+	}
+	s.applySidebarAuto(w)
+}
+
+// applySidebarAuto hides the sidebar when crossing into a narrow terminal and
+// restores it when widening again, unless the user explicitly toggled it.
+func (s *Shell) applySidebarAuto(w int) {
+	narrow := w < responsiveSidebarMinWidth
+	if narrow {
+		if !s.wasNarrow {
+			s.wasNarrow = true
+			if s.sidebarShown {
+				s.sidebarShown = false
+				s.autoSidebarHidden = true
+				s.sidebarWrap.Visible = false
+				s.sidebarWrap.MarkDirty()
+				s.app.RequestRender()
+			}
+		}
+		return
+	}
+	s.wasNarrow = false
+	if s.autoSidebarHidden {
+		s.autoSidebarHidden = false
+		s.sidebarShown = true
+		s.sidebarWrap.Visible = true
+		s.sidebarWrap.MarkDirty()
+		s.app.RequestRender()
+	}
+}
+
+func (s *Shell) initSessions() {
+	s.sessions = append([]SessionSummary(nil), s.opts.Sessions...)
+	s.activeSess = s.opts.ActiveSessionID
+	if len(s.sessions) == 0 {
+		id := s.opts.SessionName
+		if id == "" {
+			id = "default"
+		}
+		title := s.opts.SessionName
+		if title == "" {
+			title = "default"
+		}
+		s.sessions = []SessionSummary{{ID: id, Title: title, Detail: s.sessionDetail()}}
+		s.activeSess = id
+	}
+	if s.activeSess == "" {
+		s.activeSess = s.sessions[0].ID
+	}
+}
+
+func (s *Shell) sessionDetail() string {
+	model := s.opts.Model
+	if s.backend != nil {
+		info := s.backend.Info()
+		if info.Model != "" {
+			model = info.Model
+		}
+	}
+	if model == "" {
+		return "new session"
+	}
+	return model
+}
+
+func (s *Shell) activeSession() SessionSummary {
+	for _, sess := range s.sessions {
+		if sess.ID == s.activeSess {
+			return sess
+		}
+	}
+	if len(s.sessions) > 0 {
+		return s.sessions[0]
+	}
+	return SessionSummary{ID: s.activeSess, Title: s.opts.SessionName}
+}
+
+func (s *Shell) buildHeader(root *core.Node) {
+	th := s.theme
+	header := core.NewNode("tui2.header")
+	header.Style.Direction = core.Row
+	header.Style.AlignItems = core.AlignCenter
+	header.Style.Height = core.Px(1)
+	header.Style.FlexShrink = 0
+	header.Style.Padding = core.Symmetric(0, 1)
+	header.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
+	}
+	root.AddChild(header)
+
+	s.brand = widgets.NewText("tui2.brand", widgets.TextOptions{
+		Text:  "ggcode",
+		Style: core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel},
+		Wrap:  textutil.NoWrap,
+	})
+	s.brand.Node.Style.Height = core.Px(1)
+	s.brand.Node.Style.FlexShrink = 0
+	s.brand.Node.Style.Margin = core.Insets{Right: 1}
+	header.AddChild(s.brand.Node)
+
+	div := widgets.NewText("tui2.header.div", widgets.TextOptions{
+		Text:  "\u2502",
+		Style: core.Style{Fg: th.Border, Bg: th.Panel},
+		Wrap:  textutil.NoWrap,
+	})
+	div.Node.Style.Height = core.Px(1)
+	div.Node.Style.FlexShrink = 0
+	div.Node.Style.Margin = core.Insets{Right: 1}
+	header.AddChild(div.Node)
+
+	s.headerTitle = widgets.NewText("tui2.header.title", widgets.TextOptions{
+		Style:    core.Style{Fg: th.Text, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.headerTitle.Node.Style.Height = core.Px(1)
+	s.headerTitle.Node.Style.FlexGrow = 1
+	s.headerTitle.Node.Style.FlexShrink = 1
+	header.AddChild(s.headerTitle.Node)
+
+	s.headerHint = widgets.NewText("tui2.header.hint", widgets.TextOptions{
+		Text:  "ctrl+p commands",
+		Style: core.Style{Fg: th.Muted, Bg: th.Panel},
+		Wrap:  textutil.NoWrap,
+	})
+	s.headerHint.Node.Style.Height = core.Px(1)
+	s.headerHint.Node.Style.FlexShrink = 0
+	s.headerHint.Node.Style.Margin = core.Insets{Left: 1}
+	header.AddChild(s.headerHint.Node)
+}
+
+func (s *Shell) buildBody(root *core.Node) *core.Node {
+	th := s.theme
+	body := core.NewNode("tui2.body")
+	body.Style.Direction = core.Row
+	body.Style.FlexGrow = 1
+	body.Style.FlexShrink = 1
+	root.AddChild(body)
+
+	s.sidebarWrap = core.NewNode("tui2.sidebar")
+	s.sidebarWrap.Style.Direction = core.Column
+	s.sidebarWrap.Style.Width = core.Px(26)
+	s.sidebarWrap.Style.FlexShrink = 0
+	s.sidebarWrap.Style.Padding = core.Insets{Left: 1, Right: 2}
+	s.sidebarWrap.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
+		bx := n.Bounds.Right() - 1
+		for y := n.Bounds.Y; y < n.Bounds.Bottom(); y++ {
+			ctx.Text(bx, y, "\u2502", core.Style{Fg: th.Border, Bg: th.Panel}, "")
+		}
+	}
+	body.AddChild(s.sidebarWrap)
+
+	sideTitle := widgets.NewText("tui2.sidebar.title", widgets.TextOptions{
+		Text:  "SESSIONS",
+		Style: core.Style{Fg: th.Muted, Bold: true, Bg: th.Panel},
+		Wrap:  textutil.NoWrap,
+	})
+	sideTitle.Node.Style.Height = core.Px(1)
+	sideTitle.Node.Style.FlexShrink = 0
+	sideTitle.Node.Style.Margin = core.Insets{Bottom: 1}
+	s.sidebarWrap.AddChild(sideTitle.Node)
+
+	s.sidebarFilter = widgets.NewInput("tui2.sidebar.filter", widgets.InputOptions{
+		Style:       core.Style{Bg: th.Panel, Fg: th.Muted},
+		FocusStyle:  core.Style{Bg: th.Bg, Fg: th.Text},
+		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
+		Placeholder: s.trUI("Filter sessions\u2026"),
+		OnChange:    s.filterSidebarSessions,
+		OnSubmit:    func(string) { s.selectFilteredSession() },
+		OnCancel:    func() { s.clearSidebarFilter(true) },
+	})
+	s.sidebarFilter.Node.Style.Height = core.Px(1)
+	s.sidebarFilter.Node.Style.FlexShrink = 0
+	s.sidebarFilter.Node.Style.Margin = core.Insets{Bottom: 1}
+	s.sidebarWrap.AddChild(s.sidebarFilter.Node)
+
+	s.sidebarEmpty = widgets.NewText("tui2.sidebar.empty", widgets.TextOptions{
+		Text:     s.trUI("No matching sessions"),
+		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.sidebarEmpty.Node.Style.Height = core.Px(1)
+	s.sidebarEmpty.Node.Style.FlexShrink = 0
+	s.sidebarEmpty.Node.Visible = false
+	s.sidebarWrap.AddChild(s.sidebarEmpty.Node)
+
+	s.sidebarNew = core.NewNode("tui2.sidebar.new")
+	s.sidebarNew.Style.Height = core.Px(1)
+	s.sidebarNew.Style.FlexShrink = 0
+	s.sidebarNew.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		bg := th.Panel
+		fg := th.Accent
+		if n.Hovered {
+			bg = th.Hover
+			fg = th.Text
+		}
+		ctx.Fill(n.Bounds, core.Style{Bg: bg})
+		label := textutil.Truncate("+ New session", n.Bounds.W, "\u2026")
+		ctx.Text(n.Bounds.X, n.Bounds.Y, label, core.Style{Fg: fg, Bg: bg, Bold: true}, "")
+	}
+	s.sidebarNew.EventFunc = func(n *core.Node, ev *core.Event) bool {
+		if ev.Type != core.EventMouse {
+			return false
+		}
+		switch ev.Mouse.Action {
+		case core.MouseEnter:
+			n.Hovered = true
+			n.MarkDirty()
+			return true
+		case core.MouseLeave:
+			n.Hovered = false
+			n.MarkDirty()
+			return true
+		case core.MouseClick:
+			s.NewSession()
+			return true
+		}
+		return false
+	}
+	s.sidebarWrap.AddChild(s.sidebarNew)
+
+	s.sidebarList = widgets.NewVirtualList("tui2.sidebar.list", widgets.VirtualListOptions{
+		FixedItemHeight: 2,
+		ShowScrollbar:   true,
+		Scrollbar:       core.Style{Fg: th.Border, Dim: true},
+		HeightFor: func(index, width int) int {
+			if index >= 0 && index < len(s.sidebarRows) && s.sidebarRows[index].IsHeader {
+				return 1
+			}
+			return 2
+		},
+		Build: s.buildSidebarRow,
+	})
+	s.sidebarList.Node.Style.FlexGrow = 1
+	s.sidebarList.Node.Style.FlexShrink = 1
+	s.sidebarWrap.AddChild(s.sidebarList.Node)
+
+	s.sidebarHint = widgets.NewText("tui2.sidebar.hint", widgets.TextOptions{
+		Text:     "alt+f filter \u00b7 ctrl+n",
+		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.sidebarHint.Node.Style.Height = core.Px(1)
+	s.sidebarHint.Node.Style.FlexShrink = 0
+	s.sidebarWrap.AddChild(s.sidebarHint.Node)
+
+	s.workspaceText = widgets.NewText("tui2.sidebar.workspace", widgets.TextOptions{
+		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.workspaceText.Node.Style.Height = core.Px(1)
+	s.workspaceText.Node.Style.FlexShrink = 0
+	s.workspaceText.Node.Style.Margin = core.Insets{Top: 1}
+	s.workspaceText.Node.Visible = false
+	s.sidebarWrap.AddChild(s.workspaceText.Node)
+
+	s.branchText = widgets.NewText("tui2.sidebar.branch", widgets.TextOptions{
+		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.branchText.Node.Style.Height = core.Px(1)
+	s.branchText.Node.Style.FlexShrink = 0
+	s.branchText.Node.Visible = false
+	s.sidebarWrap.AddChild(s.branchText.Node)
+	s.rebuildSidebar()
+
+	main := core.NewNode("tui2.main")
+	main.Style.Direction = core.Column
+	main.Style.FlexGrow = 1
+	main.Style.FlexShrink = 1
+	body.AddChild(main)
+
+	s.welcomeWrap = core.NewNode("tui2.welcome.wrap")
+	s.welcomeWrap.Style.Direction = core.Column
+	s.welcomeWrap.Style.Justify = core.JustifyCenter
+	s.welcomeWrap.Style.FlexGrow = 1
+	s.welcomeWrap.Style.FlexShrink = 1
+	s.welcomeWrap.Style.Padding = core.Symmetric(0, 2)
+	s.welcome = widgets.NewMarkdown("tui2.welcome", s.markdownOpts(""))
+	s.welcome.Node.Style.Width = core.Percent(100)
+	s.welcomeWrap.AddChild(s.welcome.Node)
+	s.welcome.SetText(welcomeText)
+	main.AddChild(s.welcomeWrap)
+
+	s.list = widgets.NewVirtualList("tui2.list", widgets.VirtualListOptions{
+		StickyBottom:  true,
+		ShowScrollbar: true,
+		Scrollbar:     core.Style{Fg: th.Border, Dim: true},
+		HeightFor:     s.entryHeight,
+		Build:         s.buildEntryRow,
+	})
+	s.list.Node.Style.FlexGrow = 1
+	s.list.Node.Style.FlexShrink = 1
+	main.AddChild(s.list.Node)
+	return body
+}
+
+func (s *Shell) buildComposer(root *core.Node) {
+	th := s.theme
+	s.composerPreview = core.NewNode("tui2.composer.preview")
+	s.composerPreview.Style.Direction = core.Column
+	s.composerPreview.Style.FlexShrink = 0
+	s.composerPreview.Style.Padding = core.Insets{Left: 2, Right: 1}
+	s.composerPreview.Style.Height = core.Px(0)
+	s.composerPreview.Visible = false
+	s.composerPreview.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Surface})
+		bar := core.Style{Fg: th.Warning, Bg: th.Surface, Bold: true}
+		for y := n.Bounds.Y; y < n.Bounds.Y+n.Bounds.H; y++ {
+			ctx.Text(n.Bounds.X, y, "\u258c", bar, "")
+		}
+	}
+	s.composerPreview.EventFunc = func(n *core.Node, ev *core.Event) bool {
+		if ev.Type != core.EventMouse || ev.Mouse.Action != core.MouseClick || len(s.pendingImages) == 0 {
+			return false
+		}
+		img := s.pendingImages[len(s.pendingImages)-1]
+		s.OpenImagePreview(ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME})
+		return true
+	}
+	root.AddChild(s.composerPreview)
+
+	s.composerWrap = core.NewNode("tui2.composer.wrap")
+	s.composerWrap.Style.Direction = core.Row
+	s.composerWrap.Style.FlexShrink = 0
+	s.composerWrap.Style.Padding = core.Insets{Top: 1, Right: 1, Left: 1}
+	s.composerWrap.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
+		rule := strings.Repeat("\u2500", max(0, n.Bounds.W))
+		ctx.Text(n.Bounds.X, n.Bounds.Y, rule, core.Style{Fg: th.Border, Bg: th.Panel}, "")
+	}
+	root.AddChild(s.composerWrap)
+
+	prompt := widgets.NewText("tui2.composer.prompt", widgets.TextOptions{
+		Text:  "\u276f",
+		Style: core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel},
+		Wrap:  textutil.NoWrap,
+	})
+	prompt.Node.Style.Height = core.Px(1)
+	prompt.Node.Style.FlexShrink = 0
+	prompt.Node.Style.Margin = core.Insets{Right: 1}
+	s.composerWrap.AddChild(prompt.Node)
+
+	s.composer = widgets.NewTextarea("tui2.composer", widgets.TextareaOptions{
+		Style:        core.Style{Bg: th.Panel, Fg: th.Text},
+		FocusStyle:   core.Style{Bg: th.Panel, Fg: th.Text},
+		CursorStyle:  core.Style{Bg: th.AccentSoft, Fg: th.Text},
+		Placeholder:  composerIdlePlaceholder,
+		MinLines:     1,
+		MaxLines:     6,
+		EnterSubmits: true,
+		OnChange:     s.onComposerChange,
+		OnSubmit:     s.Submit,
+		OnCancel:     s.cancelIfRunning,
+	})
+	s.composer.Node.Style.FlexGrow = 1
+	s.composer.Node.Style.FlexShrink = 1
+	origComposerKey := s.composer.Node.KeyFunc
+	s.composer.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		// Backspace/Delete on an empty composer removes the newest pending
+		// pasted/attached image before touching any text.
+		if (ev.Key == core.KeyBackspace || ev.Key == core.KeyDelete) &&
+			len(s.pendingImages) > 0 && strings.TrimSpace(s.composer.Value()) == "" {
+			s.removeLatestPendingImage()
+			return true
+		}
+		if s.handleSlashNavKey(ev) {
+			return true
+		}
+		if s.handleComposerHistoryKey(ev) {
+			return true
+		}
+		if origComposerKey != nil {
+			return origComposerKey(n, ev)
+		}
+		return false
+	}
+	s.composerWrap.AddChild(s.composer.Node)
+}
+
+func (s *Shell) buildStatus(root *core.Node) {
+	th := s.theme
+	bar := core.NewNode("tui2.status.bar")
+	bar.Style.Direction = core.Row
+	bar.Style.AlignItems = core.AlignCenter
+	bar.Style.Height = core.Px(1)
+	bar.Style.FlexShrink = 0
+	bar.Style.Padding = core.Symmetric(0, 1)
+	bar.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
+	}
+	root.AddChild(bar)
+
+	s.statusIcon = widgets.NewSpinner("tui2.status.icon", widgets.SpinnerOptions{
+		Frames: []string{"\u25cf"},
+		Style:  core.Style{Fg: th.Success, Bg: th.Panel},
+	})
+	s.statusIcon.Node.Style.Height = core.Px(1)
+	s.statusIcon.Node.Style.FlexShrink = 0
+	s.statusIcon.Node.Style.Margin = core.Insets{Right: 1}
+	bar.AddChild(s.statusIcon.Node)
+
+	s.statusText = widgets.NewText("tui2.status", widgets.TextOptions{
+		Text:     "Ready",
+		Style:    core.Style{Fg: th.Text, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.statusText.Node.Style.Height = core.Px(1)
+	s.statusText.Node.Style.FlexGrow = 1
+	s.statusText.Node.Style.FlexShrink = 1
+	bar.AddChild(s.statusText.Node)
+
+	s.modeText = widgets.NewText("tui2.status.mode", widgets.TextOptions{
+		Style: core.Style{Fg: th.Warning, Bold: true, Bg: th.Panel},
+		Wrap:  textutil.NoWrap,
+	})
+	s.modeText.Node.Style.Height = core.Px(1)
+	s.modeText.Node.Style.FlexShrink = 0
+	s.modeText.Node.Style.Margin = core.Insets{Left: 1, Right: 1}
+	bar.AddChild(s.modeText.Node)
+
+	s.meter = widgets.NewMeter("tui2.status.meter", widgets.MeterOptions{
+		Label:      "ctx",
+		Style:      core.Style{Fg: th.Text, Bg: th.Panel},
+		FillStyle:  core.Style{Fg: th.Success, Bg: th.Panel, Bold: true},
+		TrackStyle: core.Style{Fg: th.Border, Bg: th.Panel},
+	})
+	s.meter.Node.Style.Width = core.Px(36)
+	s.meter.Node.Style.MinWidth = core.Px(18)
+	s.meter.Node.Style.FlexShrink = 1
+	bar.AddChild(s.meter.Node)
+}
+
+func (s *Shell) bindKeys() {
+	km := s.app.Keymap()
+	type bindingDef struct {
+		action, key, desc string
+		on                func()
+	}
+	bindings := []bindingDef{
+		{"palette.open", "ctrl+p", "Open command palette", s.OpenPalette},
+		{"sidebar.toggle", "ctrl+b", "Toggle session sidebar", s.ToggleSidebar},
+		{"sidebar.filter", "alt+f", "Filter sessions", s.FocusSidebarFilter},
+		{"session.new", "ctrl+n", "New session", s.NewSession},
+		{"chat.clear", "ctrl+l", "Clear transcript", s.ClearTranscript},
+		{"app.quit", "ctrl+q", "Quit ggcode", func() {
+			if s.running {
+				s.CancelRun()
+			}
+			s.app.Quit()
+		}},
+		{"app.interrupt", "ctrl+c", "Cancel run / clear composer", s.handleInterrupt},
+		{"mode.cycle", "shift+tab", "Cycle permission mode", s.handleModeCycleKey},
+		{"find.open", "ctrl+f", "Find in transcript", s.OpenFind},
+		{"history.open", "ctrl+r", "Prompt history", s.OpenHistory},
+		{"effort.cycle", "ctrl+g", "Cycle reasoning effort", s.cycleReasoningEffort},
+		{"transcript.toggle_last", "alt+e", "Expand/collapse last tool output", func() { s.ToggleLastExpandable() }},
+		{"session.prev", "alt+up", "Previous session", func() { s.CycleSession(-1) }},
+		{"session.next", "alt+down", "Next session", func() { s.CycleSession(1) }},
+		{"model.open", "alt+m", "Model picker", s.OpenModelPicker},
+		{"image.preview_latest", "alt+i", "Preview latest image", s.OpenLatestImagePreview},
+		{"toasts.open", "alt+t", "Notification history", s.OpenToastHistory},
+		{"bookmark.toggle", "alt+b", "Bookmark latest response", s.toggleBookmarkLatest},
+		{"message.copy_last", "alt+c", "Copy latest response", s.copyLastResponse},
+		{"selection.copy", "ctrl+shift+c", "Copy selection", func() { s.app.CopySelection() }},
+		{"clipboard.paste", "ctrl+v", "Paste image or text", s.pasteClipboard},
+		{"transcript.page_up", "pgup", "Scroll up one page", func() {
+			if s.liveTopLayer() == nil {
+				s.scrollTranscriptPage(-1)
+			}
+		}},
+		{"transcript.page_down", "pgdn", "Scroll down one page", func() {
+			if s.liveTopLayer() == nil {
+				s.scrollTranscriptPage(1)
+			}
+		}},
+		{"transcript.top", "alt+home", "Scroll to top", func() {
+			if s.liveTopLayer() == nil && s.list != nil {
+				s.list.ScrollToTop()
+			}
+		}},
+		{"transcript.bottom", "alt+end", "Scroll to bottom", func() {
+			if s.liveTopLayer() == nil && s.list != nil {
+				s.list.ScrollToBottom()
+			}
+		}},
+	}
+	defaults := make(map[string]string, len(bindings))
+	s.keyBindings = make(map[string]string, len(bindings))
+	s.keybindingOrder = make([]string, 0, len(bindings))
+	s.keybindingDescriptions = make(map[string]string, len(bindings))
+	for _, b := range bindings {
+		km.Bind(b.key, b.action)
+		km.On(b.action, b.on)
+		defaults[b.action] = b.key
+		s.keyBindings[b.action] = b.key
+		s.keybindingOrder = append(s.keybindingOrder, b.action)
+		s.keybindingDescriptions[b.action] = b.desc
+	}
+	s.applyKeybindingOverrides(km, defaults)
+}
+
+func (s *Shell) scrollTranscriptPage(dir int) {
+	if s.list == nil {
+		return
+	}
+	page := s.list.Node.Bounds.H - 2
+	if page < 1 {
+		page = 10
+	}
+	s.list.ScrollBy(dir * page)
+}
+
+// liveTopLayer returns the top modal layer when its node is still attached.
+// Dialog.Close detaches immediately while layer reconciliation happens on the
+// next navigator push/render, so a stale layer must not block opening a new
+// modal from a palette command.
+func (s *Shell) liveTopLayer() *opentui.Layer {
+	top := s.app.TopLayer()
+	if top == nil || top.Node == nil || top.Node.ParentNode == nil {
+		return nil
+	}
+	return top
+}
+
+// App returns the underlying opentui application.
+func (s *Shell) App() *opentui.App { return s.app }
+
+// Run starts the opentui event loop.
+func (s *Shell) Run() error {
+	defer s.flushPendingDraft()
+	return s.app.Run()
+}
+
+func (s *Shell) markdownOpts(text string) widgets.MarkdownOptions {
+	th := s.theme
+	return widgets.MarkdownOptions{
+		Text:            text,
+		Style:           core.Style{Fg: th.Text},
+		HeadingStyle:    core.Style{Fg: th.Accent, Bold: true},
+		InlineCodeStyle: core.Style{Fg: th.Cyan, Bg: th.CodeBg},
+		LinkStyle:       core.Style{Fg: th.Accent, Underline: true},
+		QuoteStyle:      core.Style{Fg: th.Muted, Italic: true},
+		RuleStyle:       core.Style{Fg: th.Border},
+		BulletStyle:     core.Style{Fg: th.Accent},
+		Code: widgets.CodeBlockOptions{
+			Style:           core.Style{Fg: th.Text},
+			Background:      th.Panel,
+			LabelStyle:      core.Style{Fg: th.Muted, Dim: true},
+			LineNumberStyle: core.Style{Fg: th.Muted, Dim: true},
+			KeywordStyle:    core.Style{Fg: th.Accent, Bold: true},
+			StringStyle:     core.Style{Fg: th.Success},
+			CommentStyle:    core.Style{Fg: th.Muted, Italic: true},
+			NumberStyle:     core.Style{Fg: th.Warning},
+			LineNumbers:     true,
+			Padding:         core.Symmetric(0, 1),
+		},
+		Wrap: textutil.WrapWord,
+		OnLink: func(url string) {
+			if s.app.CopyText(url) {
+				s.SetStatus("Copied link: " + url)
+			}
+		},
+	}
+}
+
+const (
+	composerIdlePlaceholder = "Message or /command\u2026  (enter send \u00b7 ctrl+j newline \u00b7 ctrl+p palette)"
+	composerBusyPlaceholder = "Follow-up\u2026  (enter queues \u00b7 esc cancels run)"
+)
+
+const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- **Ctrl+F** find \u00b7 **Ctrl+R** prompt history\n- **Alt+\u2191/\u2193** sessions \u00b7 **Alt+E** expand \u00b7 **Ctrl+G** effort\n- **Alt+I** latest image \u00b7 **Alt+C** copy last response\n- **Alt+F** filter sidebar \u00b7 **Alt+T** notification history \u00b7 **Alt+B** bookmark\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
+
+func entryFromMessage(m Message) *Entry {
+	switch strings.ToLower(m.Role) {
+	case "user":
+		return &Entry{Kind: EntryUser, Text: m.Text}
+	case "assistant":
+		return &Entry{Kind: EntryAssistant, Text: m.Text, Done: true}
+	case "reasoning", "thinking":
+		return &Entry{Kind: EntryReasoning, Text: m.Text, Expanded: true}
+	case "tool", "tool_call", "function":
+		return &Entry{
+			Kind: EntryTool, Done: true,
+			Tool: ToolState{
+				ID: m.ToolID, Name: m.ToolName, Args: m.ToolArgs,
+				Result: m.ToolResult, IsError: m.ToolError,
+			},
+		}
+	case "error":
+		return &Entry{Kind: EntryError, Text: m.Text}
+	default:
+		return &Entry{Kind: EntrySystem, Text: m.Text}
+	}
+}
+
+func (s *Shell) appendEntry(e *Entry, scroll bool) *Entry {
+	e.ID = fmt.Sprintf("entry-%d", s.nextEntryID)
+	s.nextEntryID++
+	s.entries = append(s.entries, e)
+	s.updateTranscriptVisibility()
+	s.list.SetCount(len(s.entries))
+	if scroll {
+		s.list.ScrollToBottom()
+	}
+	return e
+}
+
+func (s *Shell) entryIndex(e *Entry) int {
+	for i, cur := range s.entries {
+		if cur == e {
+			return i
+		}
+	}
+	return -1
+}
+
+func (s *Shell) refreshEntry(e *Entry) {
+	if idx := s.entryIndex(e); idx >= 0 {
+		s.list.Refresh(idx)
+	}
+}
+
+func (s *Shell) updateTranscriptVisibility() {
+	has := len(s.entries) > 0
+	changed := false
+	if s.welcomeWrap != nil && s.welcomeWrap.Visible == has {
+		s.welcomeWrap.Visible = !has
+		changed = true
+	}
+	if s.list != nil && s.list.Node.Visible != has {
+		s.list.Node.Visible = has
+		changed = true
+	}
+	if changed {
+		if s.welcomeWrap != nil {
+			s.welcomeWrap.MarkDirty()
+		}
+		if s.list != nil {
+			s.list.Node.MarkDirty()
+		}
+	}
+}
+
+// AppendMessage adds a transcript row and keeps the list stuck to the bottom.
+func (s *Shell) AppendMessage(m Message) {
+	s.appendEntry(entryFromMessage(m), true)
+}
+
+// SetStatus updates the bottom status line, appending the queued follow-up
+// count while a run is in flight.
+func (s *Shell) SetStatus(text string) {
+	if s.statusText == nil {
+		return
+	}
+	if s.running && len(s.queued) > 0 && !strings.Contains(strings.ToLower(text), "queued") {
+		text = fmt.Sprintf("%s \u00b7 %d queued", text, len(s.queued))
+	}
+	s.statusRaw = text
+	s.statusText.SetText(s.trUI(text))
+}
+
+// Running reports whether a turn is in flight.
+func (s *Shell) Running() bool { return s.running }
+
+// SubmitExternal queues/submits a prompt from a background scheduler (cron)
+// onto the UI thread.
+func (s *Shell) SubmitExternal(text string) {
+	if s == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	s.ui(func() { s.Submit(text) })
+}
+
+// Submit clears the composer and starts a turn on the backend (or forwards to
+// the legacy OnSubmit hook / local echo when no backend is attached).
+func (s *Shell) Submit(text string) {
+	text = strings.TrimSpace(text)
+	if s.opts.OnUserPrompt != nil && text != "" {
+		s.opts.OnUserPrompt(text)
+	}
+	if text == "" {
+		s.clearDraftForSession(s.activeSess)
+		return
+	}
+	if s.compacting {
+		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		return
+	}
+	s.clearDraftForSession(s.activeSess)
+	s.hideSlashSuggestions()
+	if strings.HasPrefix(text, "/") {
+		// Clear before dispatch so commands like /edit or /history can put
+		// new text back into the composer without it being wiped afterwards.
+		s.composer.Clear()
+		s.recordHistory(text)
+		if s.handleSlashCommand(text) {
+			return
+		}
+	}
+	s.recordHistory(text)
+	if s.running {
+		// Queue follow-ups instead of rejecting them: the message shows up as
+		// a dimmed user row and starts automatically when the current turn ends.
+		imgs := s.takePendingImages()
+		display := displayPromptWithImages(text, imgs)
+		s.composer.Clear()
+		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true}, true)
+		s.appendImageRefsForAttachments(entry, imgs)
+		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs})
+		s.updateHeaderHint()
+		s.SetStatus("Queued")
+		s.toast(fmt.Sprintf("Queued \u00b7 %d waiting", len(s.queued)), s.theme.Accent)
+		return
+	}
+	imgs := s.takePendingImages()
+	display := displayPromptWithImages(text, imgs)
+	s.composer.Clear()
+	entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display}, true)
+	s.appendImageRefsForAttachments(entry, imgs)
+	if s.backend == nil {
+		s.lastPrompt = text
+		if s.opts.OnSubmit != nil {
+			s.opts.OnSubmit(text)
+		}
+		return
+	}
+	s.startTurn(text, imgs)
+}
+
+// CancelRun cancels the in-flight turn and any follow-ups queued behind it.
+func (s *Shell) CancelRun() {
+	if s.running && s.cancel != nil {
+		s.cancelRequested = true
+		s.cancelQueued()
+		s.cancel()
+		s.SetStatus("Cancelling\u2026")
+	}
+}
+
+// cancelQueued marks queued follow-up rows as cancelled and clears the queue.
+func (s *Shell) cancelQueued() {
+	if len(s.queued) == 0 {
+		return
+	}
+	for _, q := range s.queued {
+		if q.entry == nil {
+			continue
+		}
+		q.entry.Queued = false
+		q.entry.Cancelled = true
+		s.refreshEntry(q.entry)
+	}
+	s.queued = nil
+	s.updateHeaderHint()
+}
+
+// updateHeaderHint refreshes the right-side header hint with the queue count.
+func (s *Shell) updateHeaderHint() {
+	if s.headerHint == nil {
+		return
+	}
+	text := "ctrl+p commands"
+	if n := len(s.queued); n > 0 {
+		text = fmt.Sprintf("ctrl+p commands \u00b7 %d queued", n)
+	}
+	s.headerHint.SetText(text)
+	s.headerHint.Node.MarkDirty()
+}
+
+// startNextQueued promotes and starts the oldest queued follow-up, if any.
+func (s *Shell) startNextQueued() bool {
+	if len(s.queued) == 0 || s.running {
+		s.updateHeaderHint()
+		return false
+	}
+	next := s.queued[0]
+	s.queued = s.queued[1:]
+	if next.entry != nil {
+		next.entry.Queued = false
+		s.refreshEntry(next.entry)
+	}
+	s.updateHeaderHint()
+	s.startTurn(next.text, next.images)
+	return true
+}
+
+func (s *Shell) cancelIfRunning() {
+	if s.running {
+		s.CancelRun()
+	}
+}
+
+func (s *Shell) toast(msg string, fg core.Color) {
+	if s.app == nil || msg == "" {
+		return
+	}
+	s.recordToast(msg, fg)
+	s.app.ShowToast(opentui.ToastOptions{
+		Message:     msg,
+		Duration:    3 * time.Second,
+		Style:       core.Style{Fg: s.theme.Text, Bg: s.theme.Surface},
+		BorderStyle: core.Style{Fg: fg},
+	})
+}
+
+func (s *Shell) ui(fn func()) {
+	if fn == nil {
+		return
+	}
+	select {
+	case <-s.app.Ready():
+		s.app.Post(fn)
+	default:
+		fn()
+	}
+}
+
+func (s *Shell) startSpinner() {
+	if s.spinnerStop != nil {
+		return
+	}
+	s.statusIcon.Frames = widgets.DefaultSpinnerFrames()
+	s.statusIcon.Style = core.Style{Fg: s.theme.Accent, Bg: s.theme.Panel}
+	s.statusIcon.Node.MarkDirty()
+	s.spinnerStop = s.app.AddTicker(90*time.Millisecond, func(time.Time) {
+		if s.running || s.compacting {
+			s.statusIcon.Advance()
+			if s.running && s.composer != nil {
+				s.composer.Placeholder = s.busyPlaceholderText()
+				s.composer.Node.MarkDirty()
+			}
+		}
+	})
+}
+
+func (s *Shell) busyPlaceholderText() string {
+	frames := widgets.DefaultSpinnerFrames()
+	frame := frames[0]
+	if s.statusIcon != nil && len(s.statusIcon.Frames) > 0 {
+		frames = s.statusIcon.Frames
+		frame = frames[s.statusIcon.Frame()%len(frames)]
+	}
+	return frame + " " + s.trUI(composerBusyPlaceholder)
+}
+
+func (s *Shell) stopSpinner() {
+	if s.spinnerStop != nil {
+		s.spinnerStop()
+		s.spinnerStop = nil
+	}
+	if s.statusIcon != nil {
+		s.statusIcon.Frames = []string{"\u25cf"}
+		s.statusIcon.SetFrame(0)
+		s.statusIcon.Style = core.Style{Fg: s.theme.Success, Bg: s.theme.Panel}
+		s.statusIcon.Node.MarkDirty()
+	}
+}
+
+// handleModeCycleKey dispatches Shift+Tab: with a modal open it traverses
+// focus inside the dialog; otherwise it cycles the permission mode.
+func (s *Shell) handleModeCycleKey() {
+	if s.liveTopLayer() != nil {
+		s.app.CycleFocus(-1)
+		return
+	}
+	s.cycleMode()
+}
+
+// cycleMode switches the live permission mode (supervised <-> bypass).
+func (s *Shell) cycleMode() {
+	if s.liveTopLayer() != nil {
+		return
+	}
+	if s.backend == nil {
+		s.toast("No permission policy is attached", s.theme.Warning)
+		return
+	}
+	mc, ok := s.backend.(ModeController)
+	if !ok {
+		s.toast("Permission mode is not switchable in this session", s.theme.Warning)
+		return
+	}
+	mode, err := mc.CyclePermissionMode()
+	if err != nil {
+		s.toast(err.Error(), s.theme.Danger)
+		return
+	}
+	s.updateInfo()
+	label := strings.ToUpper(strings.TrimSpace(mode))
+	if label == "" {
+		label = "DEFAULT"
+	}
+	fg := s.theme.Success
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "bypass":
+		fg = s.theme.Warning
+	case "plan":
+		fg = s.theme.Cyan
+	}
+	s.toast("Permission mode: "+label, fg)
+	s.SetStatus("Permission mode: " + label)
+}
+
+// cycleReasoningEffort cycles auto/low/medium/high via the backend.
+func (s *Shell) cycleReasoningEffort() {
+	if s.liveTopLayer() != nil {
+		return
+	}
+	if s.compacting {
+		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		return
+	}
+	if s.backend == nil {
+		s.toast("No model is attached", s.theme.Warning)
+		return
+	}
+	rc, ok := s.backend.(ReasoningEffortController)
+	if !ok {
+		s.toast("Reasoning effort is not supported in this session", s.theme.Warning)
+		return
+	}
+	effort, ok := rc.CycleReasoningEffort()
+	if !ok {
+		s.toast("Reasoning effort is not supported by this model", s.theme.Warning)
+		return
+	}
+	label := strings.ToLower(strings.TrimSpace(effort))
+	if label == "" {
+		label = "auto (adaptive)"
+	}
+	s.toast("Reasoning effort: "+label, s.theme.Cyan)
+	s.SetStatus("Reasoning effort: " + label)
+}
+
+// CycleSession activates the next/previous sidebar session, wrapping around.
+func (s *Shell) CycleSession(delta int) bool {
+	if delta == 0 || len(s.sessions) == 0 {
+		return false
+	}
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return false
+	}
+	if s.liveTopLayer() != nil || s.approval != nil {
+		return false
+	}
+	if len(s.sessions) < 2 {
+		s.toast("No other sessions", s.theme.Muted)
+		return false
+	}
+	idx := 0
+	for i, sess := range s.sessions {
+		if sess.ID == s.activeSess {
+			idx = i
+			break
+		}
+	}
+	next := (idx + delta) % len(s.sessions)
+	if next < 0 {
+		next += len(s.sessions)
+	}
+	return s.SelectSession(s.sessions[next].ID)
+}
+
+// ToggleLastExpandable expands or collapses the newest tool/thinking row so
+// keyboard-only users get the same detail toggle as mouse clicks.
+func (s *Shell) ToggleLastExpandable() bool {
+	if s.liveTopLayer() != nil {
+		return false
+	}
+	for i := len(s.entries) - 1; i >= 0; i-- {
+		e := s.entries[i]
+		if e.Kind != EntryTool && e.Kind != EntryReasoning && e.Kind != EntrySubagent {
+			continue
+		}
+		expanded := false
+		what := "thinking"
+		if e.Kind == EntryTool {
+			what = toolDisplayLabel(e.Tool.Name, e.Tool.Args)
+			e.Tool.Expanded = !e.Tool.Expanded
+			expanded = e.Tool.Expanded
+		} else if e.Kind == EntrySubagent {
+			what = "agent " + e.Agent.ID
+			if e.Agent.Name != "" {
+				what = "agent " + e.Agent.Name
+			}
+			e.Agent.Expanded = !e.Agent.Expanded
+			if st := s.agents[e.Agent.ID]; st != nil {
+				st.Expanded = e.Agent.Expanded
+			}
+			expanded = e.Agent.Expanded
+		} else {
+			e.Expanded = !e.Expanded
+			expanded = e.Expanded
+		}
+		s.list.Refresh(i)
+		s.list.ScrollToIndex(i)
+		action := "Collapsed"
+		if expanded {
+			action = "Expanded"
+		}
+		s.SetStatus(fmt.Sprintf("%s %s row", action, what))
+		return true
+	}
+	s.toast("No tool, thinking or agent row to expand", s.theme.Muted)
+	return false
+}
+
+// ToggleSidebar shows or hides the session sidebar.
+func (s *Shell) ToggleSidebar() {
+	if s.liveTopLayer() != nil {
+		return
+	}
+	s.autoSidebarHidden = false
+	s.sidebarShown = !s.sidebarShown
+	s.sidebarWrap.Visible = s.sidebarShown
+	s.sidebarWrap.MarkDirty()
+	s.app.RequestRender()
+}
+
+// SetSessions replaces the sidebar entries and active session.
+func (s *Shell) SetSessions(list []SessionSummary, activeID string) {
+	s.sessions = append([]SessionSummary(nil), list...)
+	if activeID != "" {
+		s.activeSess = activeID
+	}
+	if len(s.sessions) == 0 {
+		id := s.activeSess
+		if id == "" {
+			id = s.opts.SessionName
+		}
+		title := s.opts.SessionName
+		if title == "" {
+			title = "default"
+		}
+		s.sessions = []SessionSummary{{ID: id, Title: title, Detail: s.sessionDetail()}}
+	}
+	if s.activeSess == "" {
+		s.activeSess = s.sessions[0].ID
+	}
+	s.rebuildSidebar()
+	s.updateHeader()
+}
+
+// SetMessages replaces the transcript with a fresh set of messages (used when
+// resuming or switching sessions). It is ignored while a turn is running.
+func (s *Shell) SetMessages(msgs []Message) {
+	if s.running {
+		return
+	}
+	s.entries = nil
+	s.currentAssistant = nil
+	s.currentReasoning = nil
+	s.pendingImages = nil
+	s.seenImages = nil
+	s.refreshComposerPlaceholder()
+	s.nextEntryID = 0
+	s.resetHistoryFromMessages(msgs)
+	s.lastPrompt = lastUserPromptFromMessages(msgs)
+	for _, m := range msgs {
+		e := entryFromMessage(m)
+		e.ID = fmt.Sprintf("entry-%d", s.nextEntryID)
+		s.nextEntryID++
+		s.entries = append(s.entries, e)
+	}
+	s.detectImagesInEntries(0, len(s.entries), false)
+	s.list.Reload(len(s.entries))
+	s.updateTranscriptVisibility()
+	if len(s.entries) > 0 {
+		s.list.ScrollToBottom()
+	}
+	s.updateInfo()
+}
+
+// SelectSession activates the sidebar entry with id, invokes OnSessionSelect,
+// and updates the header/status.
+func (s *Shell) SelectSession(id string) bool {
+	return s.selectSession(id, false)
+}
+
+func (s *Shell) selectSession(id string, allowOverlay bool) bool {
+	if !allowOverlay && s.liveTopLayer() != nil {
+		return false
+	}
+	if s.compacting {
+		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		return false
+	}
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return false
+	}
+	idx := -1
+	var picked SessionSummary
+	for i, sess := range s.sessions {
+		if sess.ID == id {
+			idx = i
+			picked = sess
+			break
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	if msg, blocked := s.sessionSelectBlocked(picked); blocked {
+		s.notifySessionLocked(msg)
+		return false
+	}
+	s.flushPendingDraft()
+	s.activeSess = id
+	s.rebuildSidebar()
+	s.updateHeader()
+	if s.opts.OnSessionSelect != nil {
+		s.opts.OnSessionSelect(id)
+	} else {
+		s.SetStatus("Switched to " + picked.Title)
+	}
+	s.restoreDraftForSession(id)
+	s.clearSidebarFilter(false)
+	return true
+}
+
+// NewSession starts a fresh session or delegates to OnNewSession.
+func (s *Shell) NewSession() {
+	if s.liveTopLayer() != nil {
+		return
+	}
+	s.flushPendingDraft()
+	if s.compacting {
+		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		return
+	}
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return
+	}
+	if s.opts.OnNewSession != nil {
+		s.pendingImages = nil
+		s.composer.SetValue("")
+		s.clearSidebarFilter(false)
+		s.opts.OnNewSession()
+		return
+	}
+	s.newSessSeq++
+	id := fmt.Sprintf("local-%d", s.newSessSeq)
+	title := fmt.Sprintf("New session %d", s.newSessSeq)
+	s.sessions = append(s.sessions, SessionSummary{ID: id, Title: title, Detail: s.sessionDetail()})
+	s.activeSess = id
+	s.ClearTranscript()
+	s.lastPrompt = ""
+	s.history = nil
+	s.composer.SetValue("")
+	s.scheduleDraftSave("")
+	s.clearSidebarFilter(false)
+	s.rebuildSidebar()
+	s.updateHeader()
+	s.SetStatus("Started " + title)
+}
+
+// ClearTranscript empties the transcript without cancelling a run.
+func (s *Shell) ClearTranscript() {
+	if s.liveTopLayer() != nil {
+		return
+	}
+	if s.running {
+		s.toast("Cannot clear while running \u00b7 esc to cancel", s.theme.Warning)
+		return
+	}
+	s.entries = nil
+	s.currentAssistant = nil
+	s.currentReasoning = nil
+	s.pendingImages = nil
+	s.seenImages = nil
+	s.refreshComposerPlaceholder()
+	s.list.Reload(0)
+	s.updateTranscriptVisibility()
+	s.SetStatus("Transcript cleared")
+}
+
+func (s *Shell) buildSidebarRow(index int) *core.Node {
+	if index < 0 || index >= len(s.sidebarRows) {
+		return core.NewNode(fmt.Sprintf("tui2.sidebar.item.%d", index))
+	}
+	th := s.theme
+	if s.sidebarRows[index].IsHeader {
+		label := s.sidebarRows[index].Header
+		header := core.NewNode("tui2.sidebar.header." + label)
+		header.Style.Height = core.Px(1)
+		header.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+			ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
+			ctx.Text(n.Bounds.X, n.Bounds.Y, textutil.Truncate(label, n.Bounds.W, "…"), core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true}, "")
+		}
+		return header
+	}
+	sess := s.sidebarRows[index].Session
+	active := sess.ID == s.activeSess
+	row := core.NewNode("tui2.sidebar.item." + sess.ID)
+	row.Style.Height = core.Px(2)
+	row.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+		bg := th.Panel
+		if active {
+			bg = th.AccentSoft
+		} else if n.Hovered {
+			bg = th.Hover
+		}
+		ctx.Fill(n.Bounds, core.Style{Bg: bg})
+		x := n.Bounds.X
+		if active {
+			ctx.Text(x, n.Bounds.Y, "\u258e", core.Style{Fg: th.Accent, Bg: bg, Bold: true}, "")
+		}
+		tx := x + 1
+		tw := max(0, n.Bounds.Right()-tx)
+		displayTitle := sess.Title
+		if sess.Pinned {
+			displayTitle = "\u2605 " + displayTitle
+		}
+		if sess.Locked {
+			displayTitle = sessionLockMarker + " " + displayTitle
+		}
+		title := textutil.Truncate(displayTitle, tw, "\u2026")
+		titleStyle := core.Style{Fg: th.Text, Bg: bg}
+		if active {
+			titleStyle.Bold = true
+		} else if sess.Locked {
+			titleStyle.Fg = th.Muted
+		}
+		ctx.Text(tx, n.Bounds.Y, title, titleStyle, "")
+		detail := sess.Detail
+		if sess.Locked {
+			if badge := s.sessionLockBadge(sess); badge != "" {
+				if detail != "" {
+					detail = badge + " \u00b7 " + detail
+				} else {
+					detail = badge
+				}
+			}
+		}
+		if len(sess.Tags) > 0 {
+			detail = "#" + strings.Join(sess.Tags, " #") + " \u00b7 " + detail
+		}
+		detail = textutil.Truncate(detail, tw, "\u2026")
+		if detail == "" {
+			detail = "opentui"
+		}
+		ctx.Text(tx, n.Bounds.Y+1, detail, core.Style{Fg: th.Muted, Bg: bg}, "")
+	}
+	row.EventFunc = func(n *core.Node, ev *core.Event) bool {
+		if ev.Type != core.EventMouse {
+			return false
+		}
+		switch ev.Mouse.Action {
+		case core.MouseEnter:
+			n.Hovered = true
+			n.MarkDirty()
+			return false
+		case core.MouseLeave:
+			n.Hovered = false
+			n.MarkDirty()
+			return false
+		case core.MouseClick:
+			s.SelectSession(sess.ID)
+			return true
+		}
+		return false
+	}
+	return row
+}
+
+func (s *Shell) rebuildSidebar() {
+	if s.sidebarList == nil {
+		return
+	}
+	s.sidebarSessions = s.filteredSessions()
+	s.sidebarRows = s.buildSidebarRows(s.sidebarSessions)
+	s.sidebarList.Reload(len(s.sidebarRows))
+	if s.sidebarEmpty != nil {
+		empty := s.sidebarFilterText != "" && len(s.sidebarSessions) == 0
+		s.sidebarEmpty.Node.Visible = empty
+		s.sidebarEmpty.Node.MarkDirty()
+	}
+	if s.sidebarFilterText != "" {
+		s.sidebarList.ScrollToIndex(0)
+		return
+	}
+	activeIdx := -1
+	for i, row := range s.sidebarRows {
+		if !row.IsHeader && row.Session.ID == s.activeSess {
+			activeIdx = i
+			break
+		}
+	}
+	if activeIdx >= 0 {
+		s.sidebarList.ScrollToIndex(activeIdx)
+	}
+}
+
+func (s *Shell) updateHeader() {
+	if s.headerTitle == nil {
+		return
+	}
+	sess := s.activeSession()
+	title := sess.Title
+	if title == "" {
+		title = s.opts.SessionName
+	}
+	info := s.info()
+	model := info.Model
+	if model == "" {
+		model = s.opts.Model
+	}
+	if model != "" {
+		title = title + " \u00b7 " + model
+	}
+	s.headerTitle.SetText(title)
+}
+
+func (s *Shell) info() SessionInfo {
+	if s.backend != nil {
+		return s.backend.Info()
+	}
+	return SessionInfo{
+		Vendor: s.opts.Vendor,
+		Model:  s.opts.Model,
+	}
+}
+
+func (s *Shell) updateInfo() {
+	info := s.info()
+	s.updateHeader()
+	s.updateWorkspace(info.WorkingDir)
+	if s.modeText != nil {
+		mode := strings.ToUpper(info.Mode)
+		if mode == "" {
+			mode = "DEFAULT"
+		}
+		s.modeText.SetText(s.trUI(mode))
+	}
+	s.updateMeter(info)
+}
+
+func (s *Shell) updateWorkspace(dir string) {
+	if s.workspaceText == nil {
+		return
+	}
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		s.workspaceText.Node.Visible = false
+		s.workspaceText.Node.MarkDirty()
+		if s.branchText != nil {
+			s.branchText.Node.Visible = false
+			s.branchText.Node.MarkDirty()
+		}
+		return
+	}
+	s.workspaceText.SetText(displayWorkspacePath(dir))
+	s.workspaceText.Node.Visible = true
+	s.workspaceText.Node.MarkDirty()
+	if s.branchText != nil {
+		branch := gitBranchForDir(dir)
+		s.branchText.SetText(branch)
+		s.branchText.Node.Visible = branch != ""
+		s.branchText.Node.MarkDirty()
+	}
+}
+
+func (s *Shell) updateMeter(info SessionInfo) {
+	if s.meter == nil {
+		return
+	}
+	th := s.theme
+	if info.ContextWindow <= 0 {
+		s.meter.SetValue(0)
+		s.meter.SetText("n/a")
+		s.meter.FillStyle = core.Style{Fg: th.Muted, Bg: th.Panel}
+		s.meter.Node.MarkDirty()
+		return
+	}
+	ratio := float64(info.ContextUsed) / float64(info.ContextWindow)
+	if ratio < 0 {
+		ratio = 0
+	}
+	rounded := int(math.Round(ratio * 100))
+	if rounded > 999 {
+		rounded = 999
+	}
+	text := fmt.Sprintf("%d%% \u00b7 %s/%s", rounded, compactTokens(info.ContextUsed), compactTokens(info.ContextWindow))
+	s.meter.SetText(text)
+	s.meter.SetValue(ratio)
+	fg := th.Success
+	if ratio >= 0.85 {
+		fg = th.Danger
+	} else if ratio >= 0.6 {
+		fg = th.Warning
+	}
+	next := core.Style{Fg: fg, Bg: th.Panel, Bold: true}
+	if s.meter.FillStyle != next {
+		s.meter.FillStyle = next
+		s.meter.Node.MarkDirty()
+	}
+}
+
+func compactTokens(n int) string {
+	if n < 0 {
+		n = 0
+	}
+	if n >= 1000000 {
+		return fmt.Sprintf("%.1fM", float64(n)/1000000)
+	}
+	if n >= 1000 {
+		if n%1000 == 0 {
+			return fmt.Sprintf("%dk", n/1000)
+		}
+		return fmt.Sprintf("%.1fk", float64(n)/1000)
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+// --- turn stream state (kept in turn.go) ---------------------------------
+
+func (s *Shell) resetStreamPending(turn int) {
+	s.streamMu.Lock()
+	s.pendingText = ""
+	s.pendingReasoning = ""
+	s.streamScheduled = false
+	s.streamMu.Unlock()
+}
+
+func (s *Shell) queueDelta(turn int, text, reasoning string) {
+	s.streamMu.Lock()
+	if int64(turn) != s.activeTurn.Load() {
+		s.streamMu.Unlock()
+		return
+	}
+	s.pendingText += text
+	s.pendingReasoning += reasoning
+	need := !s.streamScheduled
+	s.streamScheduled = true
+	s.streamMu.Unlock()
+	if need {
+		s.ui(func() { s.flushDeltas(turn) })
+	}
+}
+
+func (s *Shell) flushDeltas(turn int) {
+	s.streamMu.Lock()
+	if int64(turn) != s.activeTurn.Load() {
+		s.streamMu.Unlock()
+		return
+	}
+	text := s.pendingText
+	reasoning := s.pendingReasoning
+	s.pendingText = ""
+	s.pendingReasoning = ""
+	s.streamScheduled = false
+	s.streamMu.Unlock()
+
+	if reasoning != "" {
+		s.currentAssistant = nil
+		if s.currentReasoning == nil {
+			s.currentReasoning = s.appendEntry(&Entry{Kind: EntryReasoning, Text: reasoning}, false)
+		} else {
+			s.currentReasoning.Text += reasoning
+			s.refreshEntry(s.currentReasoning)
+		}
+	}
+	if text != "" {
+		s.applyTextWithThink(text)
+	}
+	if reasoning != "" || text != "" {
+		s.SetStatus("Receiving response\u2026")
+	}
+}
+
+// applyTextWithThink routes inline <think>...</think> markup out of the
+// visible assistant text. Some providers consume the opening marker but leak
+// the closing one, so a close marker also promotes text accumulated in the
+// current assistant entry into a THINKING row. Partial markers are buffered
+// across streaming deltas.
+func (s *Shell) applyTextWithThink(text string) {
+	if s.thinkPartial != "" {
+		text = s.thinkPartial + text
+		s.thinkPartial = ""
+	}
+	for text != "" {
+		if s.thinkMode {
+			if idx := strings.Index(text, "</think>"); idx >= 0 {
+				if idx > 0 {
+					s.appendReasoningText(text[:idx])
+				}
+				text = text[idx+len("</think>"):]
+				s.thinkMode = false
+				continue
+			}
+			keep := thinkMarkerSuffixLen(text)
+			if keep > 0 {
+				if len(text) > keep {
+					s.appendReasoningText(text[:len(text)-keep])
+				}
+				s.thinkPartial = text[len(text)-keep:]
+			} else {
+				s.appendReasoningText(text)
+			}
+			return
+		}
+
+		open := strings.Index(text, "<think>")
+		close := strings.Index(text, "</think>")
+		if open >= 0 && (close < 0 || open < close) {
+			if open > 0 {
+				s.appendAssistantText(text[:open])
+			}
+			text = text[open+len("<think>"):]
+			s.thinkMode = true
+			continue
+		}
+		if close >= 0 {
+			s.promoteAssistantToReasoning(text[:close])
+			text = text[close+len("</think>"):]
+			continue
+		}
+		keep := thinkMarkerSuffixLen(text)
+		if keep > 0 {
+			if len(text) > keep {
+				s.appendAssistantText(text[:len(text)-keep])
+			}
+			s.thinkPartial = text[len(text)-keep:]
+		} else {
+			s.appendAssistantText(text)
+		}
+		return
+	}
+}
+
+func (s *Shell) appendAssistantText(text string) {
+	if text == "" {
+		return
+	}
+	s.currentReasoning = nil
+	if s.currentAssistant == nil {
+		s.currentAssistant = s.appendEntry(&Entry{Kind: EntryAssistant, Text: text}, false)
+		return
+	}
+	s.currentAssistant.Text += text
+	s.refreshEntry(s.currentAssistant)
+}
+
+func (s *Shell) appendReasoningText(text string) {
+	if text == "" {
+		return
+	}
+	s.currentAssistant = nil
+	if s.currentReasoning == nil {
+		s.currentReasoning = s.appendEntry(&Entry{Kind: EntryReasoning, Text: text}, false)
+		return
+	}
+	s.currentReasoning.Text += text
+	s.refreshEntry(s.currentReasoning)
+}
+
+func (s *Shell) promoteAssistantToReasoning(prefix string) {
+	moved := prefix
+	if s.currentAssistant != nil {
+		moved = s.currentAssistant.Text + moved
+	}
+	if strings.TrimSpace(moved) == "" {
+		if s.currentAssistant != nil {
+			s.removeEntry(s.currentAssistant)
+			s.currentAssistant = nil
+		}
+		return
+	}
+	if s.currentReasoning != nil && s.currentReasoning != s.currentAssistant {
+		s.currentReasoning.Text += moved
+		s.refreshEntry(s.currentReasoning)
+		if s.currentAssistant != nil {
+			s.removeEntry(s.currentAssistant)
+		}
+	} else if s.currentAssistant != nil {
+		s.currentAssistant.Kind = EntryReasoning
+		s.currentAssistant.Text = moved
+		s.currentAssistant.Expanded = true
+		s.currentReasoning = s.currentAssistant
+		s.refreshEntry(s.currentAssistant)
+	} else {
+		s.appendReasoningText(moved)
+	}
+	s.currentAssistant = nil
+}
+
+func (s *Shell) flushThinkPartial() {
+	if s.thinkPartial == "" {
+		return
+	}
+	rem := s.thinkPartial
+	s.thinkPartial = ""
+	if s.thinkMode {
+		s.appendReasoningText(rem)
+		return
+	}
+	s.appendAssistantText(rem)
+}
+
+func (s *Shell) removeEntry(e *Entry) {
+	for i := range s.entries {
+		if s.entries[i] == e {
+			s.entries = append(s.entries[:i], s.entries[i+1:]...)
+			s.list.Reload(len(s.entries))
+			return
+		}
+	}
+}
+
+func thinkMarkerSuffixLen(text string) int {
+	max := 0
+	for _, marker := range []string{"<think>", "</think>"} {
+		for l := 1; l < len(marker) && l <= len(text); l++ {
+			if strings.HasSuffix(text, marker[:l]) && l > max {
+				max = l
+			}
+		}
+	}
+	return max
+}
+
+// onBackendEvent is called from the backend goroutine and marshals onto the UI
+// loop. Text/reasoning deltas are coalesced by queueDelta.
+func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
+	if s.opts.OnStreamEvent != nil {
+		s.opts.OnStreamEvent(ev)
+	}
+	switch ev.Type {
+	case provider.StreamEventText:
+		if ev.Text != "" {
+			s.queueDelta(turn, ev.Text, "")
+		}
+	case provider.StreamEventReasoning:
+		if ev.Text != "" {
+			s.queueDelta(turn, "", ev.Text)
+		}
+	case provider.StreamEventSystem:
+		if ev.Text == "" {
+			return
+		}
+		text := ev.Text
+		s.ui(func() {
+			if int64(turn) != s.activeTurn.Load() {
+				return
+			}
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true}, false)
+		})
+	case provider.StreamEventError:
+		msg := ev.Text
+		if ev.Error != nil {
+			msg = ev.Error.Error()
+		}
+		if msg == "" {
+			msg = "stream error"
+		}
+		s.ui(func() {
+			if int64(turn) != s.activeTurn.Load() {
+				return
+			}
+			s.appendEntry(&Entry{Kind: EntryError, Text: msg, Done: true}, false)
+			s.SetStatus("Error")
+		})
+	case provider.StreamEventToolCallChunk:
+		tc := ev.Tool
+		if tc.ID == "" && tc.Name == "" && len(tc.Arguments) == 0 {
+			return
+		}
+		s.ui(func() {
+			if int64(turn) != s.activeTurn.Load() {
+				return
+			}
+			s.applyToolChunk(tc)
+		})
+	case provider.StreamEventToolCallDone:
+		tc := ev.Tool
+		s.ui(func() {
+			if int64(turn) != s.activeTurn.Load() {
+				return
+			}
+			s.applyToolCallDone(tc)
+		})
+	case provider.StreamEventToolResult:
+		tc := ev.Tool
+		result := ev.Result
+		isErr := ev.IsError
+		s.ui(func() {
+			if int64(turn) != s.activeTurn.Load() {
+				return
+			}
+			s.applyToolResult(tc, result, isErr)
+		})
+	case provider.StreamEventDone:
+		s.ui(func() {
+			if int64(turn) != s.activeTurn.Load() {
+				return
+			}
+			s.updateInfo()
+		})
+	case provider.StreamEventSubagentDelta:
+		if ev.Subagent != nil && (ev.Subagent.Text != "" || ev.Subagent.Kind != "") {
+			sub := ev.Subagent
+			s.ui(func() {
+				if int64(turn) != s.activeTurn.Load() {
+					return
+				}
+				s.applyAgentUpdate(AgentUpdate{
+					ID:         sub.ID,
+					Kind:       "subagent",
+					Status:     "streaming",
+					StreamKind: sub.Kind,
+					Text:       sub.Text,
+				})
+			})
+		}
+	case provider.StreamEventSubagentDone:
+		if ev.Subagent != nil {
+			sub := ev.Subagent
+			s.ui(func() {
+				if int64(turn) != s.activeTurn.Load() {
+					return
+				}
+				text := sub.Result
+				if text == "" {
+					text = "sub-agent " + sub.ID + " finished"
+				}
+				s.applyAgentUpdate(AgentUpdate{
+					ID:      sub.ID,
+					Kind:    "subagent",
+					Status:  "done",
+					Result:  text,
+					IsError: sub.IsError,
+					Done:    true,
+				})
+			})
+		}
+	case provider.StreamEventServerTool:
+		if text := serverToolText(ev); text != "" {
+			s.ui(func() {
+				if int64(turn) != s.activeTurn.Load() {
+					return
+				}
+				s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true}, false)
+			})
+		}
+	}
+}
+
+func (s *Shell) startTurn(prompt string, images []attachedImage) {
+	s.lastPrompt = prompt
+	s.nextTurn++
+	turn := s.nextTurn
+	s.activeTurn.Store(int64(turn))
+	s.resetStreamPending(turn)
+	s.turnStartEntry = len(s.entries)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancel = cancel
+	s.running = true
+	s.cancelRequested = false
+	s.confirmAction = ""
+	s.confirmUntil = time.Time{}
+	s.currentAssistant = nil
+	s.currentReasoning = nil
+	s.thinkMode = false
+	s.thinkPartial = ""
+	s.SetStatus("Thinking…")
+	s.startSpinner()
+	s.composer.Placeholder = s.busyPlaceholderText()
+	s.composer.Node.MarkDirty()
+	s.list.ScrollToBottom()
+	content := s.buildTurnContent(prompt, images)
+	go s.runBackendTurn(ctx, turn, prompt, content)
+}
+
+func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, content []provider.ContentBlock) {
+	backend := s.backend
+	req := TurnRequest{
+		Content: content,
+		OnEvent: func(ev provider.StreamEvent) {
+			s.onBackendEvent(turn, ev)
+		},
+		OnApproval: func(ctx context.Context, toolName, input string) permission.Decision {
+			return s.requestApproval(ctx, toolName, input)
+		},
+	}
+	err := backend.RunTurn(ctx, prompt, req)
+	s.ui(func() { s.finishTurn(turn, err) })
+}
+
+func (s *Shell) finishTurn(turn int, err error) {
+	if int64(turn) != s.activeTurn.Load() {
+		return
+	}
+	s.flushDeltas(turn)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || s.cancelRequested || strings.Contains(err.Error(), "context canceled") {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "Cancelled", Done: true}, false)
+			s.SetStatus("Cancelled")
+		} else {
+			s.appendEntry(&Entry{Kind: EntryError, Text: err.Error(), Done: true}, false)
+			if hint := providerErrorGuidance(err); hint != "" {
+				s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI(hint), Done: true}, false)
+			}
+			s.SetStatus("Error")
+		}
+	} else if s.cancelRequested {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Cancelled", Done: true}, false)
+		s.SetStatus("Cancelled")
+	} else {
+		s.SetStatus("Ready")
+	}
+	s.flushThinkPartial()
+	if s.currentAssistant != nil {
+		s.currentAssistant.Done = true
+		s.refreshEntry(s.currentAssistant)
+	}
+	for _, e := range s.entries {
+		if e.Kind == EntryTool && e.Tool.Running {
+			e.Tool.Running = false
+			s.refreshEntry(e)
+		}
+	}
+	s.running = false
+	s.detectImagesInEntries(s.turnStartEntry, len(s.entries), true)
+	s.refreshComposerPlaceholder()
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+	s.stopSpinner()
+	s.currentAssistant = nil
+	s.currentReasoning = nil
+	s.resetStreamPending(turn)
+	s.activeTurn.Store(0)
+	s.updateInfo()
+	if s.opts.OnTurnComplete != nil {
+		s.opts.OnTurnComplete()
+	}
+	if s.liveTopLayer() == nil {
+		s.app.Focus(s.composer.Node)
+	}
+	s.startNextQueued()
+}
+
+// Ensure Backend implementations can rely on this compile-time seam.
+var _ = context.Background
+
+// SetLanguage swaps the core chrome strings live. Full legacy i18n catalog
+// parity is tracked separately; this covers composer, welcome, sidebar hint,
+// panel titles/actions and status labels.
+func (s *Shell) SetLanguage(lang string) {
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	if lang != "zh" {
+		lang = "en"
+	}
+	s.language = lang
+	if s.composer == nil {
+		return
+	}
+	if lang == "zh" {
+		s.composer.Placeholder = "输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板）"
+		if s.welcome != nil {
+			s.welcome.SetText("# ggcode\n\n输入问题或描述任务。\n\n- **Ctrl+P** 命令面板 · **Ctrl+B** 侧栏\n- **Enter** 发送 · **Ctrl+J** 换行 · **PgUp/PgDn** 滚动\n- **Shift+Tab** 权限模式 · **Ctrl+C** 取消\n- **Ctrl+F** 查找 · **Ctrl+R** 历史提示\n- **Alt+F** 过滤侧栏 · **Alt+T** 通知历史 · **Alt+B** 书签\n- 拖动选择文本 · **Ctrl+Shift+C** 复制")
+		}
+		if s.sidebarHint != nil {
+			s.sidebarHint.SetText("alt+f 过滤 · ctrl+n")
+		}
+	} else {
+		s.composer.Placeholder = composerIdlePlaceholder
+		if s.welcome != nil {
+			s.welcome.SetText(welcomeText)
+		}
+		if s.sidebarHint != nil {
+			s.sidebarHint.SetText("alt+f filter · ctrl+n")
+		}
+	}
+	if s.sidebarFilter != nil {
+		s.sidebarFilter.Placeholder = s.trUI("Filter sessions…")
+	}
+	if s.sidebarList != nil {
+		s.rebuildSidebar()
+	}
+	s.refreshComposerPlaceholder()
+	s.updateInfo()
+	if s.statusText != nil {
+		raw := s.statusRaw
+		if raw == "" {
+			raw = s.statusText.Value
+		}
+		s.statusText.SetText(s.trUI(raw))
+		s.statusText.Node.MarkDirty()
+	}
+}

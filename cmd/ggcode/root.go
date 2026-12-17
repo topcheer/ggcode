@@ -49,6 +49,7 @@ import (
 	"github.com/topcheer/ggcode/internal/task"
 	"github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui"
+	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/ggcode/internal/update"
 	"github.com/topcheer/ggcode/internal/usage"
 	"github.com/topcheer/ggcode/internal/version"
@@ -58,9 +59,12 @@ import (
 )
 
 var persistSessionFlag bool
+var resumePickerFlag bool
+var tuiFrontendFlag = "opentui"
 
 func NewRootCmd() *cobra.Command {
 	var cfgFile string
+	var profileFlag string
 	var resumeID string
 	var pipePrompt string
 	var allowedTools []string
@@ -92,6 +96,16 @@ func NewRootCmd() *cobra.Command {
 				return nil
 			}
 
+			if profileFlag != "" && cfgFile != "" {
+				return fmt.Errorf("use --config or --profile, not both")
+			}
+			if cfgFile == "" && profileFlag != "" {
+				profilePath, err := config.ProfilePath(profileFlag)
+				if err != nil {
+					return err
+				}
+				cfgFile = profilePath
+			}
 			if cfgFile == "" {
 				resolved, err := resolveConfigFilePath()
 				if err != nil {
@@ -159,10 +173,13 @@ func NewRootCmd() *cobra.Command {
 					}
 
 					var confirmed bool
-					if plainFlag || isDumbTerminal() {
+					switch {
+					case plainFlag || isDumbTerminal():
 						confirmed = tui.ConfirmHomeDirPlain(lang)
-					} else {
+					case legacyBubbleTeaFrontend():
 						confirmed = tui.ConfirmHomeDir(lang)
+					default:
+						confirmed = tui2.ConfirmHomeDir(cfg.Language)
 					}
 					if !confirmed {
 						fmt.Fprintln(os.Stderr, "Please cd into a project directory and run ggcode again.")
@@ -172,17 +189,23 @@ func NewRootCmd() *cobra.Command {
 			}
 
 			if !bypassFlag && cfg.NeedsOnboard() {
-				if err := runOnboardAndRestart(cfg); err != nil {
+				onboard := runOpenTUIOnboardAndRestart
+				if legacyBubbleTeaFrontend() || plainFlag || isDumbTerminal() {
+					onboard = runOnboardAndRestart
+				}
+				if err := onboard(cfg); err != nil {
 					fmt.Fprintf(os.Stderr, "Onboard failed: %v\n", err)
 					os.Exit(1)
 				}
 				return nil
 			}
 
-			resumePicker, _ := cmd.Flags().GetBool("resume-picker")
 			newSession, _ := cmd.Flags().GetBool("new-session")
-			if resumePicker {
-
+			// The legacy Bubble Tea picker is only used by the fallback
+			// frontend (and the plain/dumb-terminal paths). The default opentui
+			// frontend opens its own native session picker after startup.
+			legacyPicker := legacyBubbleTeaFrontend() || plainFlag || isDumbTerminal()
+			if resumePickerFlag && legacyPicker {
 				sessionDir, _ := session.DefaultDir()
 				store, err := session.NewJSONLStore(sessionDir)
 				if err != nil {
@@ -193,10 +216,14 @@ func NewRootCmd() *cobra.Command {
 					return err
 				}
 				if selectedID == "" {
-
 					return run(cfg, cfgFile, "__new__", bypassFlag, plainFlag)
 				}
 				return run(cfg, cfgFile, selectedID, bypassFlag, plainFlag)
+			}
+			if resumePickerFlag {
+				// Start fresh; the opentui shell opens its session picker once
+				// it is ready and switches to whatever the user chooses.
+				return run(cfg, cfgFile, "__new__", bypassFlag, plainFlag)
 			}
 			if newSession {
 				return run(cfg, cfgFile, "__new__", bypassFlag, plainFlag)
@@ -210,7 +237,8 @@ func NewRootCmd() *cobra.Command {
 	cmd.Flags().Bool("version", false, "print version and exit")
 	cmd.Flags().BoolP("v", "v", false, "shorthand for --version")
 	cmd.Flags().StringVar(&resumeID, "resume", "", "resume a previous session by ID")
-	cmd.Flags().Bool("resume-picker", false, "interactively select a session to resume")
+	cmd.Flags().StringVar(&profileFlag, "profile", "", "config profile name under ~/.ggcode/profiles")
+	cmd.Flags().BoolVar(&resumePickerFlag, "resume-picker", false, "interactively select a session to resume")
 	cmd.Flags().Bool("new-session", false, "skip auto-loading the most recent unlocked session; always start fresh")
 	cmd.Flags().StringVarP(&pipePrompt, "prompt", "p", "", "pipe mode: non-interactive execution with a prompt")
 	cmd.Flags().StringArrayVar(&allowedTools, "allowedTools", nil, "tools to allow in pipe mode (can be repeated)")
@@ -221,6 +249,7 @@ func NewRootCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&bypassFlag, "bypass", false, "start in bypass permission mode (auto-approve safe ops, warn on dangerous)")
 	cmd.Flags().BoolVar(&plainFlag, "plain", false, "linear frontend: no TUI frames, line-oriented IO for dumb terminals/screen readers (sets NO_COLOR; TERM=dumb auto-selects)")
 	cmd.Flags().BoolVar(&persistSessionFlag, "persist-session", false, "persist each message of a --plain session to the session store (write-only; no auto-resume)")
+	cmd.Flags().StringVar(&tuiFrontendFlag, "tui", "opentui", "interactive TUI frontend: opentui (default) or bubbletea (legacy fallback)")
 	cmd.Flags().StringVar(&outputPath, "output", "", "output file path (default: stdout)")
 	cmd.Flags().StringVar(&outputSchemaPath, "output-schema", "", "path to a JSON Schema the final response must conform to (structured outputs; supported endpoints constrain decoding, others fall back to prompt guidance)")
 
@@ -476,9 +505,32 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// normalizeTUIFrontend resolves the --tui flag. opentui is the default
+// frontend; bubbletea stays available as the legacy fallback while the old
+// tea implementation is still kept for reference.
+func normalizeTUIFrontend(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "opentui":
+		return "opentui", nil
+	case "bubbletea", "legacy":
+		return "bubbletea", nil
+	default:
+		return "", fmt.Errorf("unknown --tui frontend %q (want opentui or bubbletea)", raw)
+	}
+}
+
+func legacyBubbleTeaFrontend() bool {
+	frontend, err := normalizeTUIFrontend(tuiFrontendFlag)
+	return err == nil && frontend == "bubbletea"
+}
+
 func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error {
 	trace := newStartupTrace("root.run")
 	defer trace.Mark("return")
+	frontend, err := normalizeTUIFrontend(tuiFrontendFlag)
+	if err != nil {
+		return err
+	}
 
 	prov, resolved, err := ResolveProvider(cfg)
 	if err != nil {
@@ -1158,16 +1210,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		safego.Go("lanchat.netwatch", func() { netwatch.Run(netwatchCtx) })
 	}
 
-	repl := tui.NewREPL(ag, policy, startupNotices)
-	skillUsageHandler = repl.SessionUsageHandler()
-	if a2aTaskHandler != nil {
-		repl.SetA2AHandler(a2aTaskHandler)
-	}
-	if lanchatHub != nil {
-		repl.SetLanChatHub(lanchatHub)
-	}
-	trace.Mark("create repl")
-
 	var imMgr *im.Manager
 	{
 		adapters := make(map[string]bool)
@@ -1196,8 +1238,52 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 			}
 			defer controller.Stop()
 		}
-		repl.SetIMManager(imMgr)
 	}
+	if frontend != "bubbletea" {
+		trace.Mark("opentui frontend fork")
+		return runOpenTUI(ag, policy, cfg, store, workingDir, resumeID, replPendingSessionLock, startupNotices, registry, tui2RuntimeDeps{
+			mcpMgr:              mcpMgr,
+			pluginMgr:           pluginMgr,
+			knight:              knightAgent,
+			lanchat:             lanchatHub,
+			imMgr:               imMgr,
+			subMgr:              subMgr,
+			prov:                prov,
+			commandMgr:          commandMgr,
+			configPath:          cfgFile,
+			openSessionsOnStart: resumePickerFlag && !plain,
+			core:                core,
+			systemPromptBuilder: func(task, agentType string) string {
+				remoteAgentsInfo := ""
+				if a2aRegistry != nil {
+					if instances := a2aRegistry.CachedInstances(); len(instances) > 0 {
+						remoteAgentsInfo = a2a.FormatRemoteAgents(instances, buildRemoteAgentMeta())
+					}
+				}
+				return agentruntime.BuildSubAgentSystemPrompt(agentruntime.SubAgentPromptContext{
+					Cfg:              cfg,
+					WorkingDir:       workingDir,
+					Registry:         registry,
+					CommandMgr:       commandMgr,
+					GlobalAutoMem:    autoMem,
+					ProjectAutoMem:   projectAutoMem,
+					GitStatus:        func() string { return detectGitStatus(workingDir) },
+					RemoteAgentsInfo: func() string { return remoteAgentsInfo },
+				}, task, agentType)
+			},
+		})
+	}
+
+	repl := tui.NewREPL(ag, policy, startupNotices)
+	skillUsageHandler = repl.SessionUsageHandler()
+	if a2aTaskHandler != nil {
+		repl.SetA2AHandler(a2aTaskHandler)
+	}
+	if lanchatHub != nil {
+		repl.SetLanChatHub(lanchatHub)
+	}
+	trace.Mark("create repl")
+
 	repl.SetRuntimeStatusProvider()
 	trace.Mark("setup im")
 
@@ -1208,6 +1294,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 
 	repl.SetConfig(cfg)
 	repl.SetSessionStore(store)
+	repl.SetIMManager(imMgr)
 	repl.SetMCPServers(mcpInfos)
 	repl.SetMCPManager(mcpMgr)
 	repl.SetCore(core)

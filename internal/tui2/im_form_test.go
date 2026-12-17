@@ -1,0 +1,138 @@
+package tui2
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+func imFormFieldValue(st *imFormState, key string) string {
+	for _, f := range st.fields {
+		if f.spec.Key == key {
+			return f.input.Value()
+		}
+	}
+	return ""
+}
+
+func setIMFormField(st *imFormState, key, value string) bool {
+	for _, f := range st.fields {
+		if f.spec.Key == key {
+			f.input.SetValue(value)
+			return true
+		}
+	}
+	return false
+}
+
+func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
+	sim := newSim(t, 104, 34)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	configs := []IMAdapterConfigInfo{}
+	saved := []IMAdapterConfigInfo{}
+	deleted := []string{}
+	bindActions := []string{}
+	qrShown := ""
+	sh := New(Options{
+		App: app, SessionName: "im-form", Backend: &fakeBackend{},
+		IMProvider: func() []IMAdapterInfo {
+			out := make([]IMAdapterInfo, 0, len(configs))
+			for _, c := range configs {
+				out = append(out, IMAdapterInfo{Name: c.Name, Platform: c.Platform, Enabled: c.Enabled, Status: "configured"})
+			}
+			return out
+		},
+		IMConfigProvider: func() []IMAdapterConfigInfo { return append([]IMAdapterConfigInfo(nil), configs...) },
+		OnIMSave: func(original string, in IMAdapterConfigInfo) error {
+			saved = append(saved, in)
+			if original != "" {
+				for i := range configs {
+					if configs[i].Name == original {
+						configs[i] = in
+						return nil
+					}
+				}
+			}
+			configs = append(configs, in)
+			return nil
+		},
+		OnIMQR: func(name string) (string, string, error) {
+			qrShown = name
+			return "IM-QR-LINE", "https://discord.com/users/123", nil
+		},
+		OnIMAction: func(action, name string) error {
+			switch action {
+			case "toggle":
+				for i := range configs {
+					if configs[i].Name == name {
+						configs[i].Enabled = !configs[i].Enabled
+					}
+				}
+			case "bind", "unbind", "clear":
+				bindActions = append(bindActions, action+":"+name)
+			}
+			return nil
+		},
+		OnIMDelete: func(name string) error {
+			deleted = append(deleted, name)
+			for i := range configs {
+				if configs[i].Name == name {
+					configs = append(configs[:i], configs[i+1:]...)
+					break
+				}
+			}
+			return nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/im")
+	waitText(t, app, sim, "IM adapters")
+	clickText(t, sim, app, "New adapter")
+	waitText(t, app, sim, "Add IM adapter")
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "platform form open", func() bool { return sh.imForm != nil && sh.imForm.platform.ID == "slack" })
+	uiEval(t, app, func() bool {
+		sh.imForm.name.SetValue("slack-team")
+		sh.imForm.workspace.SetValue("/tmp/ws")
+		setIMFormField(sh.imForm, "bot_token", "xoxb-test")
+		setIMFormField(sh.imForm, "app_token", "xapp-test")
+		return true
+	})
+	clickText(t, sim, app, "Save & connect")
+	waitForUI(t, app, "im created", func() bool {
+		return len(saved) == 1 && saved[0].Name == "slack-team" && saved[0].Enabled &&
+			saved[0].Extra["bot_token"] == "xoxb-test" && saved[0].Extra["app_token"] == "xapp-test" && sh.imForm == nil
+	})
+	waitText(t, app, sim, "slack-team")
+
+	clickText(t, sim, app, "Edit")
+	waitForUI(t, app, "edit form open", func() bool { return sh.imForm != nil && sh.imForm.platform.ID == "slack" })
+	uiEval(t, app, func() bool {
+		sh.imForm.workspace.SetValue("/tmp/ws2")
+		// Secret left blank must preserve the existing token.
+		setIMFormField(sh.imForm, "bot_token", "")
+		return true
+	})
+	clickText(t, sim, app, "Save & connect")
+	waitForUI(t, app, "im updated", func() bool {
+		return len(saved) == 2 && saved[1].Workspace == "/tmp/ws2" && saved[1].Extra["bot_token"] == "xoxb-test"
+	})
+
+	waitForUI(t, app, "panel reopened", func() bool { return sh.imPanel != nil })
+	uiEval(t, app, func() bool { sh.imPanelAction("toggle", "slack-team"); return true })
+	waitForUI(t, app, "existing disable action", func() bool { return len(configs) == 1 && !configs[0].Enabled })
+
+	clickText(t, sim, app, "Show QR")
+	waitForUI(t, app, "IM QR shown", func() bool {
+		return qrShown == "slack-team" && strings.Contains(strings.Join(entriesText(sh), "\n"), "IM-QR-LINE")
+	})
+
+	clickText(t, sim, app, "Bind workspace")
+	waitForUI(t, app, "bind action", func() bool { return len(bindActions) == 1 && bindActions[0] == "bind:slack-team" })
+
+	clickText(t, sim, app, "Delete")
+	waitForUI(t, app, "im deleted", func() bool { return len(deleted) == 1 && len(configs) == 0 })
+}

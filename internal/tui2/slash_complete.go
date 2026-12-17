@@ -1,0 +1,222 @@
+package tui2
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+type slashCommandSpec struct {
+	name string
+	desc string
+}
+
+// slashCommandSpecs is the completion order shown while typing a slash
+// command. Aliases (/?, /reset, /models, ...) are still accepted when run.
+var slashCommandSpecs = []slashCommandSpec{
+	{"/help", "Show keyboard shortcuts and slash commands"},
+	{"/new", "Start a new session"},
+	{"/model", "Switch model or provider"},
+	{"/mode", "Show or set permission mode"},
+	{"/effort", "Cycle or set reasoning effort"},
+	{"/find", "Search the transcript"},
+	{"/history", "Recall an earlier prompt"},
+	{"/toasts", "Show recent toast notifications"},
+	{"/bookmark", "Bookmark the latest assistant response"},
+	{"/note", "Bookmark the latest response with a note"},
+	{"/bookmarks", "Jump to a bookmarked response"},
+	{"/themes", "Preview and apply a TUI theme"},
+	{"/keys", "Show and customize keyboard shortcuts"},
+	{"/workspaces", "Switch to a recent workspace"},
+	{"/group", "Toggle sidebar grouping (recency/project)"},
+	{"/profiles", "Switch config profile"},
+	{"/sessions", "Browse and switch sessions"},
+	{"/search", "Search message text across all sessions"},
+	{"/mcp", "Open MCP servers panel"},
+	{"/im", "Open IM adapters panel"},
+	{"/agents", "Live subagent and teammate streaming panel"},
+	{"/skills", "Browse and insert skills"},
+	{"/tools", "Browse registered tools"},
+	{"/files", "Browse workspace files and insert paths"},
+	{"/instructions", "Show system prompt, memory files and keyed instructions"},
+	{"/rules", "Alias for /instructions"},
+	{"/diff", "Open working-tree git diff"},
+	{"/checkpoints", "Browse and revert file checkpoints"},
+	{"/undo", "Undo the latest file checkpoint"},
+	{"/redo", "Redo the last undone checkpoint"},
+	{"/debug", "Open the in-memory debug log"},
+	{"/tasks", "Browse the task board and todo list"},
+	{"/cron", "Browse scheduled cron jobs"},
+	{"/plugins", "Browse loaded plugins"},
+	{"/hooks", "Browse configured hooks"},
+	{"/info", "Show session model, mode and usage"},
+	{"/stats", "Show session latency, tool and turn metrics"},
+	{"/config", "Browse safe configuration settings"},
+	{"/branch", "Fork this session (optionally dropping N turns)"},
+	{"/fork", "Alias for /branch"},
+	{"/branches", "Browse parent, sibling and child branches"},
+	{"/branch-switch", "Switch to a branch by session id"},
+	{"/rewind", "Rewind the session and revert recent file checkpoints"},
+	{"/tag", "Add one or more tags to the current session"},
+	{"/untag", "Remove tags from the current session"},
+	{"/tags", "Show the current session tags"},
+	{"/goal", "Set the strategist autopilot goal, or show it with no argument"},
+	{"/share", "Start the share/WebUI tunnel (status|stop)"},
+	{"/unshare", "Stop the share tunnel"},
+	{"/webui", "Show and copy the local WebUI URL"},
+	{"/restart", "Restart ggcode (debug)"},
+	{"/update", "Check for a newer ggcode release"},
+	{"/evidence", "Cite claims in the last answer backed by tool evidence"},
+	{"/why", "Explain recent agent decisions"},
+	{"/refusals", "Show or manage the persisted refusal ledger"},
+	{"/traj", "List, clear, export or import trajectory learnings"},
+	{"/runreport", "Evaluate run quality for this session or all sessions"},
+	{"/cost", "Show token cost breakdown for this session"},
+	{"/knight", "Inspect or toggle the Knight self-evolution guardian"},
+	{"/lanchat", "Show LAN chat node status, peers and recent messages"},
+	{"/theme", "Show or select the TUI theme (dark/light/high-contrast)"},
+	{"/export-training", "Export a training sample from this session"},
+	{"/inspector", "Open the panel hub for all views"},
+	{"/usage", "Check vendor quota and balance usage"},
+	{"/copy", "Copy the last assistant response"},
+	{"/edit", "Edit the last prompt in the composer"},
+	{"/retry", "Resend the last prompt"},
+	{"/export", "Copy the transcript as Markdown"},
+	{"/rename", "Rename the current session"},
+	{"/title", "Show or set the session title"},
+	{"/delete", "Delete the current session"},
+	{"/pin", "Pin the current session to the sidebar top"},
+	{"/unpin", "Unpin the current session"},
+	{"/compact", "Compress older conversation context"},
+	{"/clear", "Clear the transcript"},
+	{"/sidebar", "Toggle the session sidebar"},
+	{"/expand", "Expand or collapse the newest tool/thinking row"},
+	{"/stop", "Stop the running turn"},
+	{"/quit", "Exit ggcode"},
+	{"/onboard", "Reopen model, permission mode and theme setup"},
+}
+
+func (s *Shell) buildSlashBar(root *core.Node) {
+	th := s.theme
+	s.slashBar = widgets.NewText("tui2.slashbar", widgets.TextOptions{
+		Style:    core.Style{Fg: th.Accent, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.slashBar.Node.Style.Height = core.Px(1)
+	s.slashBar.Node.Style.FlexShrink = 0
+	s.slashBar.Node.Style.Padding = core.Symmetric(0, 1)
+	s.slashBar.Node.Style.Width = core.Percent(100)
+	s.slashBar.Node.Visible = false
+	root.AddChild(s.slashBar.Node)
+}
+
+// onComposerChange refreshes inline slash-command suggestions.
+func (s *Shell) onComposerChange(text string) {
+	if s.slashBar == nil {
+		return
+	}
+	s.scheduleDraftSave(text)
+	if !s.historyLoading {
+		s.historyNav = -1
+	}
+	if !strings.HasPrefix(text, "/") || strings.ContainsAny(text, " \t\n\r") {
+		s.hideSlashSuggestions()
+		return
+	}
+	prefix := strings.ToLower(strings.TrimPrefix(text, "/"))
+	matches := make([]slashCommandSpec, 0, len(slashCommandSpecs))
+	for _, c := range slashCommandSpecs {
+		name := strings.TrimPrefix(c.name, "/")
+		if strings.HasPrefix(strings.ToLower(name), prefix) {
+			matches = append(matches, c)
+		}
+	}
+	if len(matches) == 0 {
+		s.hideSlashSuggestions()
+		return
+	}
+	s.slashList = matches
+	// Prefer an exact command match (for example /mode over /model), then
+	// the first prefix match. Up/Down move the selection without changing
+	// the typed text.
+	s.slashIdx = 0
+	for i, c := range matches {
+		if strings.TrimPrefix(c.name, "/") == prefix {
+			s.slashIdx = i
+			break
+		}
+	}
+	s.slashBar.Node.Visible = true
+	s.renderSlashBar()
+	s.slashBar.Node.MarkDirty()
+	s.app.RequestRender()
+}
+
+func (s *Shell) renderSlashBar() {
+	if s.slashBar == nil || len(s.slashList) == 0 {
+		return
+	}
+	if s.slashIdx < 0 || s.slashIdx >= len(s.slashList) {
+		s.slashIdx = 0
+	}
+	c := s.slashList[s.slashIdx]
+	text := fmt.Sprintf("\u25b8 %s  %s", c.name, c.desc)
+	if len(s.slashList) > 1 {
+		text += fmt.Sprintf("  (%d/%d \u00b7 \u2191\u2193 \u00b7 tab complete)", s.slashIdx+1, len(s.slashList))
+	} else {
+		text += "  (tab complete)"
+	}
+	s.slashBar.SetText(text)
+}
+
+func (s *Shell) hideSlashSuggestions() {
+	if s.slashBar != nil && s.slashBar.Node.Visible {
+		s.slashBar.Node.Visible = false
+		s.slashBar.Node.MarkDirty()
+		if s.app != nil {
+			s.app.RequestRender()
+		}
+	}
+	s.slashList = nil
+	s.slashIdx = 0
+}
+
+// handleSlashNavKey intercepts Up/Down/Tab while suggestions are visible.
+func (s *Shell) handleSlashNavKey(ev *core.KeyEvent) bool {
+	if s.slashBar == nil || !s.slashBar.Node.Visible || len(s.slashList) == 0 {
+		return false
+	}
+	switch ev.Key {
+	case core.KeyEsc:
+		// Dismiss suggestions without clearing the typed text; returning
+		// false lets the composer still cancel a running turn on Esc.
+		s.hideSlashSuggestions()
+		return false
+	case core.KeyUp:
+		s.slashIdx = (s.slashIdx - 1 + len(s.slashList)) % len(s.slashList)
+		s.renderSlashBar()
+		s.slashBar.Node.MarkDirty()
+		return true
+	case core.KeyDown:
+		s.slashIdx = (s.slashIdx + 1) % len(s.slashList)
+		s.renderSlashBar()
+		s.slashBar.Node.MarkDirty()
+		return true
+	case core.KeyTab:
+		if ev.Mods != 0 {
+			return false
+		}
+		cmd := s.slashList[s.slashIdx].name
+		s.hideSlashSuggestions()
+		if s.composer != nil {
+			s.composer.SetValue(cmd + " ")
+			s.composer.Node.MarkDirty()
+		}
+		return true
+	}
+	return false
+}

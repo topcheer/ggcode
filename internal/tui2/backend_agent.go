@@ -1,0 +1,703 @@
+package tui2
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/debug"
+	hookspkg "github.com/topcheer/ggcode/internal/hooks"
+	"github.com/topcheer/ggcode/internal/metrics"
+	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/session"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
+)
+
+// AgentBackend bridges the tui2 shell to the existing ggcode agent, session
+// store, and permission policy.
+type AgentBackend struct {
+	ag     *agent.Agent
+	policy permission.PermissionPolicy
+
+	mu          sync.Mutex
+	usage       provider.TokenUsage
+	store       session.Store
+	ses         *session.Session
+	liveMetrics []metrics.MetricEvent
+	persisted   map[string]int
+}
+
+// NewAgentBackend wraps ag and its live permission policy.
+func NewAgentBackend(ag *agent.Agent, policy permission.PermissionPolicy) *AgentBackend {
+	b := &AgentBackend{ag: ag, policy: policy}
+	if ag != nil {
+		ag.SetMetricHandler(func(ev metrics.MetricEvent) {
+			b.mu.Lock()
+			b.liveMetrics = append(b.liveMetrics, ev)
+			b.mu.Unlock()
+		})
+	}
+	return b
+}
+
+// AttachSession associates the backend with the store and session whose
+// metadata/messages should be persisted after each completed turn.
+func (b *AgentBackend) AttachSession(store session.Store, ses *session.Session) {
+	b.mu.Lock()
+	b.store = store
+	b.ses = ses
+	b.liveMetrics = nil
+	if b.persisted == nil {
+		b.persisted = make(map[string]int)
+	}
+	if ses != nil {
+		b.persisted[ses.ID] = len(ses.Messages)
+	}
+	b.mu.Unlock()
+}
+
+// Session returns the currently attached session (if any).
+func (b *AgentBackend) Session() *session.Session {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.ses
+}
+
+func (b *AgentBackend) Info() SessionInfo {
+	info := SessionInfo{}
+	if b.ag != nil {
+		info.SessionID = b.ag.SessionID()
+		info.WorkingDir = b.ag.WorkingDir()
+		if prov := b.ag.Provider(); prov != nil {
+			info.Vendor = prov.Name()
+			if mp, ok := prov.(interface{ ModelName() string }); ok {
+				info.Model = mp.ModelName()
+			}
+		}
+		if cm := b.ag.ContextManager(); cm != nil {
+			info.ContextUsed = cm.TokenCount()
+			info.ContextWindow = cm.ContextWindow()
+		}
+		info.ReasoningEffort = strings.TrimSpace(b.ag.ReasoningEffort())
+	}
+	pol := b.policy
+	if pol == nil && b.ag != nil {
+		pol = b.ag.PermissionPolicy()
+	}
+	if pol != nil {
+		info.Mode = pol.Mode().String()
+	}
+	b.mu.Lock()
+	usage := b.usage
+	ses := b.ses
+	b.mu.Unlock()
+	if ses != nil {
+		// The attached session records the configured vendor/endpoint/model
+		// selection; the provider only knows its protocol name (for example
+		// "openai"), which is not enough to identify the config entry.
+		if v := strings.TrimSpace(ses.Vendor); v != "" {
+			info.Vendor = v
+		}
+		if e := strings.TrimSpace(ses.Endpoint); e != "" {
+			info.Endpoint = e
+		}
+		if m := strings.TrimSpace(ses.Model); m != "" {
+			info.Model = m
+		}
+	}
+	info.InputTokens = usage.InputTokens
+	info.OutputTokens = usage.OutputTokens
+	info.CacheReadTokens = usage.CacheRead
+	info.CacheWriteTokens = usage.CacheWrite
+	return info
+}
+
+// CyclePermissionMode switches the live policy between supervised and bypass
+// modes and records the new mode on the attached session.
+func (b *AgentBackend) CyclePermissionMode() (string, error) {
+	pol := b.policy
+	if pol == nil && b.ag != nil {
+		pol = b.ag.PermissionPolicy()
+	}
+	if pol == nil {
+		return "", fmt.Errorf("tui2: no permission policy")
+	}
+	next := pol.Mode().Next()
+	setter, ok := pol.(interface {
+		SetMode(permission.PermissionMode)
+	})
+	if !ok {
+		return pol.Mode().String(), fmt.Errorf("tui2: permission policy does not support mode switching")
+	}
+	setter.SetMode(next)
+	b.mu.Lock()
+	if b.ses != nil {
+		b.ses.PermissionMode = next.String()
+	}
+	b.mu.Unlock()
+	return next.String(), nil
+}
+
+// SetPermissionMode applies an explicit supervised/bypass mode.
+func (b *AgentBackend) SetPermissionMode(raw string) (string, error) {
+	want := strings.ToLower(strings.TrimSpace(raw))
+	switch want {
+	case "auto":
+		want = "supervised"
+	case "autopilot":
+		want = "bypass"
+	case "plan":
+		return "", fmt.Errorf("plan mode cannot be entered directly; it is managed by the enter_plan_mode/exit_plan_mode tools")
+	case "supervised", "bypass":
+	default:
+		return "", fmt.Errorf("invalid mode %q (valid: supervised | bypass)", raw)
+	}
+	pol := b.policy
+	if pol == nil && b.ag != nil {
+		pol = b.ag.PermissionPolicy()
+	}
+	if pol == nil {
+		return "", fmt.Errorf("tui2: no permission policy")
+	}
+	setter, ok := pol.(interface {
+		SetMode(permission.PermissionMode)
+	})
+	if !ok {
+		return "", fmt.Errorf("tui2: permission policy does not support mode switching")
+	}
+	next := permission.ParsePermissionMode(want)
+	setter.SetMode(next)
+	b.mu.Lock()
+	if b.ses != nil {
+		b.ses.PermissionMode = next.String()
+	}
+	b.mu.Unlock()
+	return next.String(), nil
+}
+
+// SetReasoningEffort applies an explicit effort (auto/empty, minimal, low,
+// medium, high) and reports whether the agent accepted it.
+func (b *AgentBackend) SetReasoningEffort(raw string) (string, bool) {
+	if b.ag == nil {
+		return "", false
+	}
+	want := strings.ToLower(strings.TrimSpace(raw))
+	switch want {
+	case "auto", "adaptive", "default":
+		want = ""
+	case "", "minimal", "low", "medium", "high":
+	default:
+		return "", false
+	}
+	if !b.ag.SetReasoningEffort(want) {
+		return "", false
+	}
+	return want, true
+}
+
+// CompactContext summarizes older conversation messages and returns the
+// token counts before and after compaction.
+func (b *AgentBackend) CompactContext(ctx context.Context) (int, int, error) {
+	if b.ag == nil {
+		return 0, 0, fmt.Errorf("tui2: agent backend is not initialized")
+	}
+	cm := b.ag.ContextManager()
+	if cm == nil {
+		return 0, 0, fmt.Errorf("tui2: context manager is unavailable")
+	}
+	if len(cm.Messages()) == 0 {
+		return cm.TokenCount(), cm.TokenCount(), fmt.Errorf("nothing to compact")
+	}
+	b.ag.CancelPreCompact()
+	before := cm.TokenCount()
+	if err := cm.Summarize(ctx, b.ag.SummarizationProvider()); err != nil {
+		return before, before, err
+	}
+	after := cm.TokenCount()
+	b.saveSession("")
+	return before, after, nil
+}
+
+var reasoningEffortCycle = []string{"", "low", "medium", "high"}
+
+// CycleReasoningEffort advances the live agent reasoning effort through
+// auto -> low -> medium -> high and reports the new effort.
+func (b *AgentBackend) CycleReasoningEffort() (string, bool) {
+	if b.ag == nil {
+		return "", false
+	}
+	cur := strings.ToLower(strings.TrimSpace(b.ag.ReasoningEffort()))
+	next := reasoningEffortCycle[1]
+	for i, effort := range reasoningEffortCycle {
+		if effort == cur {
+			next = reasoningEffortCycle[(i+1)%len(reasoningEffortCycle)]
+			break
+		}
+	}
+	if !b.ag.SetReasoningEffort(next) {
+		return cur, false
+	}
+	return next, true
+}
+
+func (b *AgentBackend) AllowToolAlways(toolName string) {
+	if strings.TrimSpace(toolName) == "" {
+		return
+	}
+	pol := b.policy
+	if pol == nil && b.ag != nil {
+		pol = b.ag.PermissionPolicy()
+	}
+	if pol != nil {
+		pol.SetOverride(toolName, permission.Allow)
+	}
+}
+
+func (b *AgentBackend) RunTurn(ctx context.Context, prompt string, req TurnRequest) error {
+	if b.ag == nil {
+		return fmt.Errorf("tui2: agent backend is not initialized")
+	}
+	b.ag.SetApprovalHandler(func(ctx context.Context, toolName, input string) permission.Decision {
+		if req.OnApproval != nil {
+			return req.OnApproval(ctx, toolName, input)
+		}
+		return permission.Deny
+	})
+	b.mu.Lock()
+	b.usage = provider.TokenUsage{}
+	b.mu.Unlock()
+
+	onEvent := func(ev provider.StreamEvent) {
+		if ev.Usage != nil {
+			b.mu.Lock()
+			b.usage = b.usage.Add(*ev.Usage)
+			b.mu.Unlock()
+		}
+		if req.OnEvent != nil {
+			req.OnEvent(ev)
+		}
+	}
+
+	var err error
+	if len(req.Content) > 0 {
+		err = b.ag.RunStreamWithContent(ctx, req.Content, onEvent)
+		if err != nil && !errors.Is(err, context.Canceled) && provider.IsImageBlockFallbackCandidate(err) {
+			// The endpoint rejected native image blocks; retry the same turn
+			// text-only so the user still gets a response.
+			err = b.ag.RunStream(ctx, prompt, onEvent)
+		}
+	} else {
+		err = b.ag.RunStream(ctx, prompt, onEvent)
+	}
+	b.saveSession(prompt)
+	return err
+}
+
+// saveSession snapshots the agent context into the attached session and writes
+// it through the store. Errors are logged rather than interrupting the turn.
+func (b *AgentBackend) saveSession(prompt string) {
+	b.mu.Lock()
+	store := b.store
+	ses := b.ses
+	b.mu.Unlock()
+	if store == nil || ses == nil || b.ag == nil {
+		return
+	}
+	if cm := b.ag.ContextManager(); cm != nil {
+		msgs := append([]provider.Message(nil), cm.Messages()...)
+		b.mu.Lock()
+		ses.Messages = msgs
+		ses.ContextMessages = msgs
+		b.mu.Unlock()
+	}
+	if strings.TrimSpace(ses.Title) == "" || ses.Title == "New session" {
+		title := strings.TrimSpace(prompt)
+		if i := strings.IndexByte(title, '\n'); i >= 0 {
+			title = title[:i]
+		}
+		if title != "" {
+			b.mu.Lock()
+			ses.Title = compactTitle(title, 48)
+			b.mu.Unlock()
+		}
+	}
+	b.mu.Lock()
+	if prompt != "" {
+		ses.Preview = compactTitle(strings.TrimSpace(prompt), 120)
+	}
+	ses.UpdatedAt = time.Now()
+	if b.policy != nil {
+		ses.PermissionMode = b.policy.Mode().String()
+	}
+	b.mu.Unlock()
+	b.mu.Lock()
+	persisted := b.persisted
+	msgs := append([]provider.Message(nil), ses.Messages...)
+	b.mu.Unlock()
+	persistNewSessionMessages(store, ses, msgs, persisted)
+	if err := store.Save(ses); err != nil {
+		debug.Log("tui2", "save session %s: %v", ses.ID, err)
+	}
+}
+
+type batchMessageAppender interface {
+	AppendMessagesBatchToDisk(*session.Session, []provider.Message) error
+}
+
+// persistNewSessionMessages appends only messages not yet written for this
+// session. JSONLStore.Save only ensures the file exists; message records must
+// be appended explicitly (the legacy REPL does this per stream event).
+func persistNewSessionMessages(store session.Store, ses *session.Session, msgs []provider.Message, persisted map[string]int) {
+	ba, ok := store.(batchMessageAppender)
+	if !ok || ses == nil || persisted == nil {
+		return
+	}
+	already := persisted[ses.ID]
+	if already > len(msgs) {
+		// Context compaction replaced the tail; do not re-append old records.
+		persisted[ses.ID] = len(msgs)
+		return
+	}
+	if already == len(msgs) {
+		return
+	}
+	if err := ba.AppendMessagesBatchToDisk(ses, msgs[already:]); err != nil {
+		debug.Log("tui2", "append session %s messages: %v", ses.ID, err)
+		return
+	}
+	persisted[ses.ID] = len(msgs)
+}
+
+// SyncSession writes the attached session metadata/messages through the store
+// without starting a turn (used on exit and after session switches).
+func (b *AgentBackend) SyncSession() {
+	b.saveSession("")
+}
+
+func compactTitle(s string, maxRunes int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes]) + "\u2026"
+}
+
+var _ Backend = (*AgentBackend)(nil)
+
+// Skills enumerates the skills exposed by the agent's skill tool.
+func (b *AgentBackend) Skills() []SkillInfo {
+	if b.ag == nil {
+		return nil
+	}
+	reg := b.ag.ToolRegistry()
+	if reg == nil {
+		return nil
+	}
+	tl, ok := reg.Get("skill")
+	if !ok || tl == nil {
+		return nil
+	}
+	var lookup toolpkg.SkillLookup
+	var lister toolpkg.SkillNameLister
+	switch st := tl.(type) {
+	case toolpkg.SkillTool:
+		lookup, lister = st.Skills, st.NameLister
+	case *toolpkg.SkillTool:
+		if st != nil {
+			lookup, lister = st.Skills, st.NameLister
+		}
+	}
+	if lister == nil {
+		return nil
+	}
+	names := append([]string(nil), lister.SkillNames()...)
+	sort.Slice(names, func(i, j int) bool {
+		return strings.ToLower(names[i]) < strings.ToLower(names[j])
+	})
+	seen := map[string]bool{}
+	out := make([]SkillInfo, 0, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[strings.ToLower(name)] {
+			continue
+		}
+		seen[strings.ToLower(name)] = true
+		info := SkillInfo{Name: name}
+		if lookup != nil {
+			if cmd, ok := lookup.Get(name); ok && cmd != nil {
+				info.Description = cmd.Description
+				info.Source = string(cmd.Source)
+				info.Path = cmd.Path
+				info.WhenToUse = cmd.WhenToUse
+				info.ArgumentHint = cmd.ArgumentHint
+			}
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// Tools enumerates the tools registered on the agent's tool registry.
+func (b *AgentBackend) Tools() []ToolInfo {
+	if b.ag == nil {
+		return nil
+	}
+	reg := b.ag.ToolRegistry()
+	if reg == nil {
+		return nil
+	}
+	tools := reg.List()
+	out := make([]ToolInfo, 0, len(tools))
+	for _, tl := range tools {
+		if tl == nil {
+			continue
+		}
+		out = append(out, ToolInfo{Name: tl.Name(), Description: tl.Description()})
+	}
+	sortToolInfos(out)
+	return out
+}
+
+// ContextDocs returns the active system prompt, project memory files and
+// keyed instructions for the /instructions panel.
+func (b *AgentBackend) ContextDocs() ContextDocs {
+	docs := ContextDocs{}
+	if b.ag == nil {
+		return docs
+	}
+	docs.WorkingDir = b.ag.WorkingDir()
+	docs.SystemPrompt = b.ag.SystemPrompt()
+	docs.ProjectMemoryFiles = append([]string(nil), b.ag.ProjectMemoryFiles()...)
+	for _, ki := range b.ag.KeyedInstructions() {
+		actor := string(ki.Actor.Kind)
+		if ki.Actor.Source != "" {
+			actor += ":" + ki.Actor.Source
+		}
+		docs.KeyedInstructions = append(docs.KeyedInstructions, KeyedInstructionInfo{
+			Key: ki.Key, Value: ki.Value, Actor: actor,
+		})
+	}
+	return docs
+}
+
+var _ SkillCatalog = (*AgentBackend)(nil)
+var _ ToolCatalog = (*AgentBackend)(nil)
+var _ ContextCatalog = (*AgentBackend)(nil)
+
+// Checkpoints lists the agent's file checkpoints (newest first).
+func (b *AgentBackend) Checkpoints() []CheckpointInfo {
+	if b.ag == nil {
+		return nil
+	}
+	cm := b.ag.CheckpointManager()
+	if cm == nil {
+		return nil
+	}
+	list := cm.List()
+	out := make([]CheckpointInfo, 0, len(list))
+	for i := len(list) - 1; i >= 0; i-- {
+		cp := list[i]
+		intent := strings.TrimSpace(cp.Intent.Rationale)
+		if intent == "" {
+			intent = strings.TrimSpace(cp.Intent.TaskDesc)
+		}
+		out = append(out, CheckpointInfo{
+			ID: cp.ID, Path: cp.FilePath, ToolCall: cp.ToolCall, RunID: cp.RunID,
+			Timestamp: cp.Timestamp, Existed: cp.Existed, Intent: intent,
+		})
+	}
+	return out
+}
+
+// UndoLastCheckpoint restores the most recent checkpoint.
+func (b *AgentBackend) UndoLastCheckpoint() (string, error) {
+	if b.ag == nil {
+		return "", fmt.Errorf("agent unavailable")
+	}
+	cm := b.ag.CheckpointManager()
+	if cm == nil {
+		return "", fmt.Errorf("checkpoints unavailable")
+	}
+	cp, err := cm.Undo("user")
+	if err != nil {
+		return "", err
+	}
+	b.ag.RecordUserUndo(cp.FilePath)
+	return cp.FilePath, nil
+}
+
+// UndoCheckpointRun restores all files changed by the current/latest run.
+func (b *AgentBackend) UndoCheckpointRun() ([]string, error) {
+	if b.ag == nil {
+		return nil, fmt.Errorf("agent unavailable")
+	}
+	cm := b.ag.CheckpointManager()
+	if cm == nil {
+		return nil, fmt.Errorf("checkpoints unavailable")
+	}
+	cps, err := cm.UndoRun()
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(cps))
+	for _, cp := range cps {
+		b.ag.RecordUserUndo(cp.FilePath)
+		paths = append(paths, cp.FilePath)
+	}
+	return paths, nil
+}
+
+// RevertCheckpoint restores files back to the selected checkpoint.
+func (b *AgentBackend) RevertCheckpoint(id string) ([]string, error) {
+	if b.ag == nil {
+		return nil, fmt.Errorf("agent unavailable")
+	}
+	cm := b.ag.CheckpointManager()
+	if cm == nil {
+		return nil, fmt.Errorf("checkpoints unavailable")
+	}
+	cp, files, err := cm.RevertWithFiles(id)
+	if err != nil {
+		return nil, err
+	}
+	if cp != nil {
+		b.ag.RecordUserUndo(cp.FilePath)
+	}
+	return files, nil
+}
+
+// RedoCheckpoint reapplies the most recently undone checkpoint.
+func (b *AgentBackend) RedoCheckpoint() (string, error) {
+	if b.ag == nil {
+		return "", fmt.Errorf("agent unavailable")
+	}
+	cm := b.ag.CheckpointManager()
+	if cm == nil {
+		return "", fmt.Errorf("checkpoints unavailable")
+	}
+	cp, err := cm.Redo()
+	if err != nil {
+		return "", err
+	}
+	return cp.FilePath, nil
+}
+
+var _ CheckpointController = (*AgentBackend)(nil)
+
+// HookInfos enumerates configured hooks without exposing secrets or headers.
+func (b *AgentBackend) HookInfos() []HookInfo {
+	if b.ag == nil {
+		return nil
+	}
+	cfg := b.ag.GetHookConfig()
+	var out []HookInfo
+	add := func(event string, hooks []hookspkg.Hook) {
+		for _, h := range hooks {
+			out = append(out, HookInfo{
+				Event: event, Match: h.Match, MatchMode: h.MatchMode,
+				Type: string(h.HasType()), Command: h.Command, URL: h.URL,
+				Method: h.Method, Timeout: h.Timeout, InjectOutput: h.InjectOutput,
+			})
+		}
+	}
+	add("on_user_message", cfg.OnUserMessage)
+	add("pre_tool_use", cfg.PreToolUse)
+	add("post_tool_use", cfg.PostToolUse)
+	add("on_agent_stop", cfg.OnAgentStop)
+	add("on_stream_stop", cfg.OnStreamStop)
+	add("on_compaction", cfg.OnCompaction)
+	add("pre_compact", cfg.PreCompact)
+	add("on_session_start", cfg.OnSessionStart)
+	add("on_session_end", cfg.OnSessionEnd)
+	return out
+}
+
+var _ HookCatalog = (*AgentBackend)(nil)
+
+// SessionStatsMarkdown renders the session's persisted + live metrics as a
+// Markdown report for the /stats dialog.
+func (b *AgentBackend) SessionStatsMarkdown() string {
+	b.mu.Lock()
+	ses := b.ses
+	live := append([]metrics.MetricEvent(nil), b.liveMetrics...)
+	b.mu.Unlock()
+	var events []metrics.MetricEvent
+	if ses != nil {
+		events = append(events, ses.Metrics...)
+	}
+	events = append(events, live...)
+	sum := metrics.Summarize(events)
+	if !sum.HasData() {
+		return ""
+	}
+	var out strings.Builder
+	out.WriteString("# Session metrics\n\n")
+	out.WriteString("| Metric | Value |\n|---|---|\n")
+	fmt.Fprintf(&out, "| Turns | %d |\n", sum.TurnCount)
+	fmt.Fprintf(&out, "| LLM calls | %d |\n", sum.LLMCallCount)
+	fmt.Fprintf(&out, "| Tool calls | %d (%d failed, %d%%) |\n", sum.ToolCallCount, sum.ToolFailureCount, sum.ToolFailureRate())
+	fmt.Fprintf(&out, "| Tokens | %s in / %s out |\n", compactTokens(sum.TotalInputTokens), compactTokens(sum.TotalOutputTokens))
+	if sum.TotalCacheRead > 0 || sum.TotalCacheWrite > 0 {
+		fmt.Fprintf(&out, "| Cache | %s read / %s write |\n", compactTokens(sum.TotalCacheRead), compactTokens(sum.TotalCacheWrite))
+	}
+	fmt.Fprintf(&out, "| TTFT avg / p95 | %s / %s |\n", formatMetricDuration(sum.AvgTTFT), formatMetricDuration(sum.P95TTFT))
+	fmt.Fprintf(&out, "| Duration avg / p95 | %s / %s |\n", formatMetricDuration(sum.AvgDuration), formatMetricDuration(sum.P95Duration))
+	fmt.Fprintf(&out, "| Thinking avg | %s |\n", formatMetricDuration(sum.AvgThink))
+	if sum.AvgOutputTPS > 0 || sum.P95OutputTPS > 0 {
+		fmt.Fprintf(&out, "| Output speed avg / p95 | %.1f / %.1f tok/s |\n", sum.AvgOutputTPS, sum.P95OutputTPS)
+	}
+	if len(sum.SlowTools) > 0 {
+		out.WriteString("\n## Slow tools\n\n| Tool | Calls | Failures | Avg | Max |\n|---|---|---|---|---|\n")
+		for _, st := range sum.SlowTools {
+			fmt.Fprintf(&out, "| %s | %d | %d | %s | %s |\n", st.Name, st.Calls, st.Failures, formatMetricDuration(st.AvgDuration), formatMetricDuration(st.MaxDuration))
+		}
+	}
+	if len(sum.Turns) > 0 {
+		out.WriteString("\n## Recent turns\n\n")
+		for i := len(sum.Turns) - 1; i >= 0 && i >= len(sum.Turns)-20; i-- {
+			t := sum.Turns[i]
+			line := fmt.Sprintf("- **#%d** · ttft %s · %s · think %s · %d tools", t.TurnIndex, formatMetricDuration(t.TTFT), formatMetricDuration(t.Duration), formatMetricDuration(t.ThinkTime), t.ToolCallCount)
+			if t.ToolFailureCount > 0 {
+				line += fmt.Sprintf(" (%d failed)", t.ToolFailureCount)
+			}
+			if t.SlowestTool != "" {
+				line += fmt.Sprintf(" · slowest %s %s", t.SlowestTool, formatMetricDuration(t.SlowestToolDuration))
+			}
+			out.WriteString(line + "\n")
+		}
+	}
+	return strings.TrimSpace(out.String())
+}
+
+var _ = time.Now
+
+// SetAutopilotGoal stores the strategist-visible autopilot goal on the agent.
+func (b *AgentBackend) SetAutopilotGoal(goal string) {
+	if b.ag != nil {
+		b.ag.SetAutopilotGoal(goal)
+	}
+}
+
+// AutopilotGoal returns the current strategist-visible autopilot goal.
+func (b *AgentBackend) AutopilotGoal() string {
+	if b.ag == nil {
+		return ""
+	}
+	return b.ag.GetAutopilotGoal()
+}
+
+// ClearAutopilotGoal removes the autopilot goal.
+func (b *AgentBackend) ClearAutopilotGoal() {
+	if b.ag != nil {
+		b.ag.ClearAutopilotGoal()
+	}
+}
+
+var _ AutopilotGoalController = (*AgentBackend)(nil)

@@ -13,8 +13,79 @@ import (
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/tui"
+	"github.com/topcheer/ggcode/internal/tui2"
 )
 
+type onboardCustomProvider struct {
+	Name     string
+	Protocol string
+	BaseURL  string
+	APIKey   string
+	Model    string
+}
+
+// onboardOutcome is the frontend-neutral result of the setup wizard, shared
+// between the legacy Bubble Tea fallback and the default opentui wizard.
+type onboardOutcome struct {
+	Language       string
+	VendorID       string
+	EndpointID     string
+	APIKey         string
+	Model          string
+	Mode           string
+	Knight         bool
+	A2A            bool
+	IMAdapters     map[string]config.IMAdapterConfig
+	CustomProvider *onboardCustomProvider
+}
+
+func legacyOnboardOutcome(result *tui.OnboardResult) *onboardOutcome {
+	if result == nil {
+		return nil
+	}
+	out := &onboardOutcome{
+		Language:   result.Language,
+		VendorID:   result.VendorID,
+		EndpointID: result.EndpointID,
+		APIKey:     result.APIKey,
+		Model:      result.Model,
+		Mode:       result.Mode,
+		Knight:     result.Knight,
+		A2A:        result.A2A,
+		IMAdapters: result.IMAdapters,
+	}
+	if cp := result.CustomProvider; cp != nil {
+		out.CustomProvider = &onboardCustomProvider{
+			Name: cp.Name, Protocol: cp.Protocol, BaseURL: cp.BaseURL,
+			APIKey: cp.APIKey, Model: cp.Model,
+		}
+	}
+	return out
+}
+
+func tui2OnboardOutcome(sel *tui2.OnboardSelection) *onboardOutcome {
+	if sel == nil {
+		return nil
+	}
+	out := &onboardOutcome{
+		Language:   sel.Language,
+		VendorID:   sel.VendorID,
+		EndpointID: sel.EndpointID,
+		APIKey:     sel.APIKey,
+		Model:      sel.Model,
+		Mode:       sel.Mode,
+	}
+	if cp := sel.CustomProvider; cp != nil {
+		out.CustomProvider = &onboardCustomProvider{
+			Name: cp.Name, Protocol: cp.Protocol, BaseURL: cp.BaseURL,
+			APIKey: cp.APIKey, Model: cp.Model,
+		}
+	}
+	return out
+}
+
+// runOnboardAndRestart is the legacy Bubble Tea setup wizard, kept for the
+// explicit --tui=bubbletea fallback and plain/dumb-terminal paths.
 func runOnboardAndRestart(cfg *config.Config) error {
 	if !onboardTTYAvailable() {
 		return onboardingNeedsTTYError(cfg)
@@ -23,7 +94,48 @@ func runOnboardAndRestart(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	return finishOnboarding(cfg, legacyOnboardOutcome(result))
+}
 
+// runOpenTUIOnboardAndRestart is the native opentui first-run setup used by
+// the default frontend; it never links or launches the Bubble Tea wizard.
+func runOpenTUIOnboardAndRestart(cfg *config.Config) error {
+	if !onboardTTYAvailable() {
+		return onboardingNeedsTTYError(cfg)
+	}
+	sel, err := tui2.RunOnboardingWizard(cfg)
+	if err != nil {
+		return err
+	}
+	return finishOnboarding(cfg, tui2OnboardOutcome(sel))
+}
+
+func finishOnboarding(cfg *config.Config, result *onboardOutcome) error {
+	if err := applyOnboardingOutcome(cfg, result); err != nil {
+		return err
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("finding executable: %w", err)
+	}
+	args := os.Args[1:]
+
+	if err := syscall.Exec(executable, append([]string{executable}, args...), os.Environ()); err != nil {
+		if strings.Contains(err.Error(), "not supported") || runtime.GOOS == "windows" {
+			fmt.Fprintln(os.Stderr, "Onboarding complete. Restart ggcode to continue (automatic restart is unavailable on this platform).")
+			return nil
+		}
+		return fmt.Errorf("restarting after onboarding: %w", err)
+	}
+	return nil
+}
+
+// applyOnboardingOutcome applies a completed setup result to cfg and writes it
+// to disk (including the API key via keys.env for preset providers).
+func applyOnboardingOutcome(cfg *config.Config, result *onboardOutcome) error {
+	if result == nil {
+		return fmt.Errorf("onboard cancelled")
+	}
 	cfg.Language = result.Language
 
 	if result.CustomProvider != nil {
@@ -64,11 +176,14 @@ func runOnboardAndRestart(cfg *config.Config) error {
 			}
 		}
 
-		if result.APIKey != "" {
-			vc, ok := cfg.Vendors[result.VendorID]
-			if ok {
-				vc.APIKey = result.APIKey
-				cfg.Vendors[result.VendorID] = vc
+		// Mark the vendor edited and persist a newly entered key through
+		// AddEndpoint so it lands in keys.env as ${ENV}; a direct field write
+		// is dropped by Save's unedited-vendor snapshot.
+		if vc, ok := cfg.Vendors[result.VendorID]; ok {
+			if _, ok := vc.Endpoints[result.EndpointID]; ok {
+				if err := cfg.AddEndpoint(result.VendorID, result.EndpointID, "", "", result.APIKey); err != nil {
+					return fmt.Errorf("saving API key: %w", err)
+				}
 			}
 		}
 
@@ -114,20 +229,6 @@ func runOnboardAndRestart(cfg *config.Config) error {
 
 	if err := persistOnboardOutcome(cfg, os.Stderr); err != nil {
 		return err
-	}
-
-	executable, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("finding executable: %w", err)
-	}
-	args := os.Args[1:]
-
-	if err := syscall.Exec(executable, append([]string{executable}, args...), os.Environ()); err != nil {
-		if strings.Contains(err.Error(), "not supported") || runtime.GOOS == "windows" {
-			fmt.Fprintln(os.Stderr, "Onboarding complete. Restart ggcode to continue (automatic restart is unavailable on this platform).")
-			return nil
-		}
-		return fmt.Errorf("restarting after onboarding: %w", err)
 	}
 	return nil
 }
@@ -182,7 +283,10 @@ func newOnboardCmd(cfgFile *string) *cobra.Command {
 			// A user explicitly asking for onboarding overrides the marker that
 			// suppresses the automatic prompt.
 			cfg.OnboardIncomplete = false
-			return runOnboardAndRestart(cfg)
+			if legacyBubbleTeaFrontend() || isDumbTerminal() {
+				return runOnboardAndRestart(cfg)
+			}
+			return runOpenTUIOnboardAndRestart(cfg)
 		},
 	}
 }

@@ -1,0 +1,694 @@
+package tui2
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// handleSlashCommand executes local slash commands typed in the composer.
+// It returns true when text was a slash command (known or unknown) so it is
+// never forwarded to the model as a prompt.
+func (s *Shell) handleSlashCommand(text string) bool {
+	fields := strings.Fields(text)
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
+		return false
+	}
+	cmd := strings.ToLower(fields[0])
+	arg := strings.TrimSpace(text[len(fields[0]):])
+	switch cmd {
+	case "/help", "/?", "/commands":
+		s.openHelp(arg)
+	case "/onboard":
+		s.OpenOnboarding()
+	case "/info", "/status":
+		s.OpenSessionInfo()
+	case "/toasts", "/toast-history":
+		s.OpenToastHistory()
+	case "/bookmark":
+		s.bookmarkLatest(arg)
+	case "/note":
+		s.bookmarkLatest(arg)
+	case "/bookmarks":
+		s.OpenBookmarks()
+	case "/themes":
+		s.OpenThemePicker()
+	case "/keys":
+		s.OpenKeybindings()
+	case "/workspaces", "/ws":
+		s.OpenWorkspaces()
+	case "/group":
+		s.setSidebarGrouping(arg)
+	case "/profiles":
+		s.OpenProfiles()
+	case "/usage":
+		s.OpenUsage()
+	case "/stats":
+		s.OpenStats()
+	case "/clear", "/reset":
+		s.ClearTranscript()
+	case "/new":
+		s.NewSession()
+	case "/quit", "/exit":
+		if s.running {
+			s.CancelRun()
+		}
+		s.app.Quit()
+	case "/model", "/models", "/provider":
+		s.OpenModelPicker()
+	case "/find":
+		s.OpenFind()
+	case "/history":
+		s.OpenHistory()
+	case "/copy":
+		s.copyLastResponse()
+	case "/retry":
+		s.retryLastPrompt()
+	case "/regen", "/regenerate":
+		s.retryLastPrompt()
+	case "/allow":
+		s.handleAllowSlash(arg)
+	case "/edit":
+		s.editLastPrompt()
+	case "/export":
+		s.copyTranscriptMarkdown()
+	case "/sidebar":
+		s.ToggleSidebar()
+	case "/expand":
+		s.ToggleLastExpandable()
+	case "/delete":
+		s.OpenDeleteSession()
+	case "/pin":
+		s.SetSessionPinned(true)
+	case "/unpin":
+		s.SetSessionPinned(false)
+	case "/compact":
+		s.compactContext()
+	case "/agents", "/subagents", "/swarm", "/teammates":
+		s.OpenAgents()
+	case "/mcp":
+		s.OpenMCP()
+	case "/im":
+		s.OpenIM()
+	case "/skills":
+		s.OpenSkills()
+	case "/init":
+		s.handleInitSlash()
+	case "/export-trace":
+		s.handleExportTraceSlash(arg)
+	case "/bug":
+		s.handleBugSlash()
+	case "/commit":
+		s.handleCommitSlash(arg)
+	case "/chat":
+		s.OpenLanChat()
+	case "/guidance":
+		s.handleGuidanceSlash(arg)
+	case "/forecast":
+		s.handleForecastSlash(arg)
+	case "/lang":
+		s.handleLanguageSlash(arg)
+	case "/style":
+		s.handleStyleSlash(arg)
+	case "/nick":
+		s.handleNickSlash(arg)
+	case "/review":
+		s.handleReviewSlash()
+	case "/reflect":
+		s.handleReflectSlash()
+	case "/skill":
+		s.handleSkillSlash(arg)
+	case "/continue-task":
+		s.handleContinueTaskSlash()
+	case "/image":
+		s.handleImageSlash(arg)
+	case "/notify":
+		s.handleNotifySlash(arg)
+	case "/tmux":
+		s.handleTmuxSlash(arg)
+	case "/impersonate":
+		s.OpenImpersonate()
+	case "/stream":
+		s.OpenStream()
+	case "/tools":
+		s.OpenTools()
+	case "/files":
+		s.OpenFiles()
+	case "/sessions", "/resume":
+		s.OpenSessions()
+	case "/search":
+		s.OpenSessionSearch(arg)
+	case "/config":
+		s.OpenConfig()
+	case "/branch", "/fork":
+		s.branchSession(false, arg)
+	case "/rewind":
+		s.branchSession(true, arg)
+	case "/branches":
+		s.OpenBranches()
+	case "/branch-switch":
+		s.switchBranchByID(strings.TrimSpace(arg))
+	case "/tag":
+		s.applySessionTags(strings.Fields(arg), nil)
+	case "/untag":
+		s.applySessionTags(nil, strings.Fields(arg))
+	case "/tags":
+		s.showSessionTags()
+	case "/goal":
+		s.handleGoalSlash(arg)
+	case "/share", "/tunnel", "/et", "/unshare", "/webui", "/restart", "/update":
+		s.handleLifecycleSlash(cmd, arg)
+	case "/evidence":
+		s.runDiagnostic("evidence", arg)
+	case "/why":
+		s.runDiagnostic("why", arg)
+	case "/refusals":
+		s.runDiagnostic("refusals", arg)
+	case "/traj":
+		s.runDiagnostic("traj", arg)
+	case "/export-training":
+		s.runDiagnostic("export-training", arg)
+	case "/runreport":
+		s.runDiagnostic("runreport", arg)
+	case "/cost":
+		s.runDiagnostic("cost", arg)
+	case "/knight":
+		if strings.TrimSpace(arg) == "" {
+			s.OpenKnight()
+		} else {
+			s.runDiagnostic("knight", arg)
+		}
+	case "/lanchat":
+		s.runDiagnostic("lanchat", arg)
+	case "/theme":
+		s.applyTheme(arg)
+	case "/inspector", "/panels":
+		s.OpenInspector()
+	case "/instructions", "/context", "/memory", "/rules":
+		s.OpenInstructions()
+	case "/diff":
+		s.OpenGitDiff()
+	case "/checkpoints":
+		s.OpenCheckpoints()
+	case "/undo":
+		s.undoLastCheckpoint()
+	case "/undo-run":
+		s.undoCheckpointRun()
+	case "/redo":
+		s.redoCheckpoint()
+	case "/debug":
+		s.OpenDebug()
+	case "/tasks", "/todo":
+		s.OpenTasks()
+	case "/cron":
+		s.OpenCron()
+	case "/plugins":
+		s.OpenPlugins()
+	case "/hooks":
+		s.OpenHooks()
+	case "/stop", "/cancel":
+		if s.running {
+			s.CancelRun()
+			s.SetStatus("Cancelling\u2026")
+		} else {
+			s.toast("Nothing is running", s.theme.Muted)
+		}
+	case "/rename", "/title":
+		s.handleRenameSlash(cmd, arg)
+	case "/mode":
+		s.handleModeSlash(arg)
+	case "/effort":
+		s.handleEffortSlash(arg)
+	default:
+		s.appendEntry(&Entry{
+			Kind: EntrySystem,
+			Text: fmt.Sprintf("Unknown command %s. Type /help or press Ctrl+P for commands.", fields[0]),
+		}, true)
+		s.SetStatus("Unknown command")
+	}
+	return true
+}
+
+func (s *Shell) handleRenameSlash(cmd, arg string) {
+	if cmd == "/title" && arg == "" {
+		title := strings.TrimSpace(s.activeSession().Title)
+		if title == "" {
+			title = "(untitled)"
+		}
+		s.appendEntry(&Entry{
+			Kind: EntrySystem,
+			Text: fmt.Sprintf("Current session title: %s\nUsage: /title <new title>", title),
+		}, true)
+		s.SetStatus("Session title: " + title)
+		return
+	}
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return
+	}
+	if arg == "" {
+		s.OpenRenameSession()
+		return
+	}
+	s.applySessionRename(s.activeSession().ID, arg)
+}
+
+func (s *Shell) handleModeSlash(arg string) {
+	if arg == "" {
+		mode := strings.ToUpper(strings.TrimSpace(s.info().Mode))
+		if mode == "" {
+			mode = "DEFAULT"
+		}
+		s.appendEntry(&Entry{
+			Kind: EntrySystem,
+			Text: fmt.Sprintf("Permission mode: %s\nUsage: /mode supervised | bypass (Shift+Tab cycles)", mode),
+		}, true)
+		s.SetStatus("Permission mode: " + mode)
+		return
+	}
+	setter, ok := s.backend.(PermissionModeSetter)
+	if !ok {
+		s.toast("Permission mode is not switchable in this session", s.theme.Warning)
+		return
+	}
+	mode, err := setter.SetPermissionMode(arg)
+	if err != nil {
+		s.toast(err.Error(), s.theme.Danger)
+		s.SetStatus("Mode: " + err.Error())
+		return
+	}
+	s.updateInfo()
+	label := strings.ToUpper(strings.TrimSpace(mode))
+	s.toast("Permission mode: "+label, s.theme.Success)
+	s.SetStatus("Permission mode: " + label)
+}
+
+func (s *Shell) handleEffortSlash(arg string) {
+	if arg == "" {
+		s.cycleReasoningEffort()
+		return
+	}
+	setter, ok := s.backend.(ReasoningEffortSetter)
+	if !ok {
+		s.toast("Reasoning effort is not supported in this session", s.theme.Warning)
+		return
+	}
+	effort, ok := setter.SetReasoningEffort(arg)
+	if !ok {
+		msg := fmt.Sprintf("Invalid or unsupported reasoning effort %q (use auto, minimal, low, medium, high)", arg)
+		s.appendEntry(&Entry{Kind: EntryError, Text: msg}, true)
+		s.toast(msg, s.theme.Danger)
+		s.SetStatus("Invalid reasoning effort")
+		return
+	}
+	label := strings.ToLower(strings.TrimSpace(effort))
+	if label == "" {
+		label = "auto (adaptive)"
+	}
+	s.toast("Reasoning effort: "+label, s.theme.Cyan)
+	s.SetStatus("Reasoning effort: " + label)
+}
+
+// lastUserPromptFromMessages returns the newest non-empty user prompt in a
+// loaded transcript, so /edit and /retry work right after switching sessions.
+func lastUserPromptFromMessages(msgs []Message) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if strings.EqualFold(strings.TrimSpace(msgs[i].Role), "user") {
+			if text := strings.TrimSpace(msgs[i].Text); text != "" {
+				return text
+			}
+		}
+	}
+	return ""
+}
+
+// retryLastPrompt resends the most recent user prompt (legacy /retry).
+func (s *Shell) retryLastPrompt() {
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return
+	}
+	prompt := strings.TrimSpace(s.lastPrompt)
+	if prompt == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Nothing to retry yet."}, true)
+		s.SetStatus("Nothing to retry")
+		return
+	}
+	s.Submit(prompt)
+}
+
+// editLastPrompt loads the last user prompt into the composer for editing.
+func (s *Shell) editLastPrompt() {
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return
+	}
+	prompt := strings.TrimSpace(s.lastPrompt)
+	if prompt == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Nothing to edit yet."}, true)
+		s.SetStatus("Nothing to edit")
+		return
+	}
+	if s.composer != nil {
+		s.composer.SetValue(prompt)
+		s.composer.Node.MarkDirty()
+		s.onComposerChange(prompt)
+	}
+	s.app.Focus(s.composer.Node)
+	s.SetStatus("Editing last prompt \u00b7 enter to send")
+}
+
+// compactContext summarizes older messages asynchronously and reports the
+// token savings in a system row.
+func (s *Shell) compactContext() {
+	if s.running {
+		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		return
+	}
+	if s.compacting {
+		s.toast("Already compacting context", s.theme.Warning)
+		return
+	}
+	compactor, ok := s.backend.(ContextCompactor)
+	if !ok {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Context compaction is unavailable in this session."}, true)
+		s.SetStatus("Compaction unavailable")
+		return
+	}
+	s.compacting = true
+	s.SetStatus("Compacting context\u2026")
+	s.startSpinner()
+	go func() {
+		before, after, err := compactor.CompactContext(context.Background())
+		s.ui(func() {
+			if !s.compacting {
+				return
+			}
+			s.compacting = false
+			if !s.running {
+				s.stopSpinner()
+			}
+			if err != nil {
+				s.appendEntry(&Entry{Kind: EntryError, Text: "Compact failed: " + err.Error()}, true)
+				s.SetStatus("Compact failed")
+				s.toast("Compact failed", s.theme.Danger)
+				return
+			}
+			if after >= before {
+				s.appendEntry(&Entry{
+					Kind: EntrySystem,
+					Text: fmt.Sprintf("Context already compact (%s tokens) \u2014 nothing to summarize", compactTokens(before)),
+				}, true)
+				s.updateInfo()
+				s.SetStatus("Nothing to compact")
+				s.toast("Nothing to compact", s.theme.Muted)
+				return
+			}
+			saved := before - after
+			s.appendEntry(&Entry{
+				Kind: EntrySystem,
+				Text: fmt.Sprintf("Context compacted: %s \u2192 %s tokens (saved %s)",
+					compactTokens(before), compactTokens(after), compactTokens(saved)),
+			}, true)
+			s.updateInfo()
+			s.SetStatus("Context compacted \u00b7 saved " + compactTokens(saved) + " tokens")
+			s.toast("Context compacted", s.theme.Success)
+		})
+	}()
+}
+
+func (s *Shell) handleAllowSlash(arg string) {
+	toolName := strings.TrimSpace(arg)
+	if toolName == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /allow <tool>\nExample: /allow bash"}, true)
+		s.SetStatus("Allow tool: missing tool name")
+		return
+	}
+	allower, ok := s.backend.(ToolAllower)
+	if !ok {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Tool allow overrides are not available in this session."}, true)
+		s.SetStatus("Allow tool unavailable")
+		return
+	}
+	allower.AllowToolAlways(toolName)
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Always allowing tool: " + toolName}, true)
+	s.SetStatus("Always allowing tool: " + toolName)
+	s.toast("Always allowing "+toolName, s.theme.Success)
+}
+
+func (s *Shell) handleInitSlash() {
+	if s.opts.OnInitProject == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Project initialization is not available in this session."}, true)
+		s.SetStatus("Init unavailable")
+		return
+	}
+	s.SetStatus("Initializing project memory")
+	result, err := s.opts.OnInitProject()
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Init failed: " + err.Error()}, true)
+		s.SetStatus("Init failed")
+		s.toast("Init failed", s.theme.Danger)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+	s.SetStatus("Project memory initialized")
+	s.toast("Project memory initialized", s.theme.Success)
+}
+
+func (s *Shell) handleExportTraceSlash(arg string) {
+	if s.opts.OnExportTrace == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Trace export is not available in this session."}, true)
+		return
+	}
+	otel := false
+	fields := strings.Fields(arg)
+	if len(fields) > 0 && (fields[0] == "--otel" || fields[0] == "--otlp") {
+		otel = true
+		fields = fields[1:]
+	}
+	id := strings.TrimSpace(strings.Join(fields, " "))
+	result, err := s.opts.OnExportTrace(id, otel)
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Trace export failed: " + err.Error()}, true)
+		s.SetStatus("Trace export failed")
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+	s.SetStatus("Trace exported")
+}
+
+func (s *Shell) handleBugSlash() {
+	if s.opts.OnBugReport == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Bug report is not available in this session."}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: s.opts.OnBugReport()}, true)
+	s.SetStatus("Bug report")
+}
+
+func (s *Shell) handleCommitSlash(arg string) {
+	if s.opts.OnCommitPrompt == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Commit workflow is not available in this session."}, true)
+		return
+	}
+	amend := false
+	custom := strings.Builder{}
+	for _, field := range strings.Fields(arg) {
+		if field == "--amend" {
+			amend = true
+			continue
+		}
+		custom.WriteString(field)
+		custom.WriteByte(' ')
+	}
+	prompt, err := s.opts.OnCommitPrompt(amend, strings.TrimSpace(custom.String()))
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Commit preparation failed: " + err.Error()}, true)
+		s.SetStatus("Commit preparation failed")
+		return
+	}
+	s.Submit(prompt)
+}
+
+func (s *Shell) handleGuidanceSlash(arg string) {
+	if s.opts.OnGuidance == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Guidance stats are not available in this session."}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: s.opts.OnGuidance(arg)}, true)
+	s.SetStatus("Guidance stats")
+}
+
+func (s *Shell) handleForecastSlash(arg string) {
+	if s.opts.OnForecast == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Forecast is not available in this session."}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: s.opts.OnForecast(arg)}, true)
+	s.SetStatus("Forecast")
+}
+
+func (s *Shell) handleLanguageSlash(arg string) {
+	lang := strings.ToLower(strings.TrimSpace(arg))
+	if lang == "" {
+		s.OpenSettingsForm()
+		return
+	}
+	switch lang {
+	case "zh", "zh-cn", "chinese":
+		lang = "zh"
+	case "en", "en-us", "english":
+		lang = "en"
+	default:
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Usage: /lang zh|en"}, true)
+		return
+	}
+	if s.opts.OnLanguageChange == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Language switching is not available in this session."}, true)
+		return
+	}
+	s.SetLanguage(lang)
+	if err := s.opts.OnLanguageChange(lang); err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Language change failed: " + err.Error()}, true)
+		return
+	}
+	if lang == "zh" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "界面语言已切换为中文（部分面板文本仍为英文）。"}, true)
+	} else {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Language set to English (some panel text may remain English)."}, true)
+	}
+	s.SetStatus("Language: " + lang)
+}
+
+func (s *Shell) handleStyleSlash(arg string) {
+	style := strings.ToLower(strings.TrimSpace(arg))
+	if style == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Output styles: default | concise | detailed | socratic\nUsage: /style <name>"}, true)
+		return
+	}
+	if s.opts.OnStyleChange == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Output style switching is not available in this session."}, true)
+		return
+	}
+	if err := s.opts.OnStyleChange(style); err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Style change failed: " + err.Error()}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Output style: " + style}, true)
+	s.SetStatus("Output style: " + style)
+}
+
+func (s *Shell) handleNickSlash(arg string) {
+	nick := strings.TrimSpace(arg)
+	if nick == "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /nick <name>"}, true)
+		return
+	}
+	if s.opts.OnNickChange == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "LAN chat nickname change is not available in this session."}, true)
+		return
+	}
+	if err := s.opts.OnNickChange(nick); err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Nickname change failed: " + err.Error()}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "LAN chat nickname: " + nick}, true)
+	s.SetStatus("LAN chat nickname: " + nick)
+}
+
+func (s *Shell) handleReviewSlash() {
+	if s.opts.OnReviewPrompt == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Code review workflow is not available in this session."}, true)
+		return
+	}
+	prompt, err := s.opts.OnReviewPrompt()
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Review preparation failed: " + err.Error()}, true)
+		return
+	}
+	s.Submit(prompt)
+}
+
+func (s *Shell) handleReflectSlash() {
+	if s.opts.OnReflect == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Reflection is not available in this session."}, true)
+		return
+	}
+	text, err := s.opts.OnReflect()
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Reflection failed: " + err.Error()}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: text}, true)
+	s.SetStatus("Reflection")
+}
+
+func (s *Shell) handleSkillSlash(arg string) {
+	name := strings.TrimSpace(arg)
+	if name == "" {
+		s.OpenSkills()
+		return
+	}
+	cat, ok := s.backend.(SkillCatalog)
+	if !ok {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Skill catalog is not available in this session."}, true)
+		return
+	}
+	for _, skill := range cat.Skills() {
+		if strings.EqualFold(skill.Name, name) {
+			s.composer.SetValue(fmt.Sprintf("Use the %q skill: ", skill.Name))
+			s.app.Focus(s.composer.Node)
+			s.SetStatus("Skill prompt inserted: " + skill.Name)
+			return
+		}
+	}
+	s.appendEntry(&Entry{Kind: EntryError, Text: "Unknown skill: " + name}, true)
+}
+
+func (s *Shell) handleContinueTaskSlash() {
+	if s.opts.TaskProvider == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Task board is not available in this session."}, true)
+		return
+	}
+	var task *TaskInfo
+	for i := range s.opts.TaskProvider() {
+		t := s.opts.TaskProvider()[i]
+		if t.Status == "in_progress" || t.Status == "pending" {
+			task = &t
+			break
+		}
+	}
+	if task == nil {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "No in-progress task to continue."}, true)
+		return
+	}
+	s.Submit(fmt.Sprintf("Continue task %q: %s", task.Subject, task.Description))
+}
+
+func (s *Shell) handleNotifySlash(arg string) {
+	if s.opts.OnNotifyChange == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Notification settings are not available in this session."}, true)
+		return
+	}
+	result, err := s.opts.OnNotifyChange(arg)
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Notification update failed: " + err.Error()}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+	s.SetStatus("Notifications")
+}
+
+func (s *Shell) handleTmuxSlash(arg string) {
+	if s.opts.OnTmuxCommand == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "tmux integration is not available in this session."}, true)
+		return
+	}
+	result, err := s.opts.OnTmuxCommand(arg)
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "tmux command failed: " + err.Error()}, true)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+	s.SetStatus("tmux")
+}

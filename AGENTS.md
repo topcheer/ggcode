@@ -72,7 +72,8 @@ cmd/ggcode/            CLI: main.go, root.go (TUI path), pipe.go (non-interactiv
 cmd/ggcode-installer/  Go installer that downloads release binaries
 internal/agent/        agent loop, tool dispatch, autopilot strategist, sub-agent notify, compaction   (largest logic surface)
 internal/tool/         ~168 built-in tools: registry + the core set (builtin.go), sandbox/file guard, risk ledger
-internal/tui/          Bubble Tea v2 UI, panels, slash commands, approvals, i18n catalogs
+internal/tui2/         default opentui shell (go-opentui), panels, onboarding, approvals, i18n
+internal/tui/          legacy Bubble Tea v2 fallback (--tui=bubbletea) kept for reference during migration
 internal/agentruntime/ runtime assembly + subsystems wiring shared by TUI/daemon/desktop
 internal/provider/     protocol adapters (openai / anthropic / gemini), retry, friendly errors
 internal/config/       vendor/endpoint/model schema, built-in vendor defaults, context-window table, display i18n
