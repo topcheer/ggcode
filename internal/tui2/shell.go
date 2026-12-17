@@ -70,40 +70,43 @@ type Options struct {
 	// BeforeSessionSelect optionally acquires/checks a session lock before the
 	// shell mutates active state. Returning a *SessionLockError blocks the
 	// switch with an actionable warning.
-	BeforeSessionSelect  func(string) error
-	OnNewSession         func()
-	OnSessionRename      func(id, title string) error
-	OnSessionDelete      func(id string) error
-	OnSessionPin         func(id string, pinned bool) error
-	SessionSearch        func(query string, limit int) []SessionSearchHit
-	OnSessionTags        func(id string, add, remove []string) ([]string, error)
-	OnSessionBranch      func(dropRounds int, rewind bool) (BranchResult, error)
-	OnSessionBranches    func() []BranchInfo
-	ConfigProvider       func() []SettingInfo
-	StatsProvider        func() string
-	UsageProvider        func() []UsageInfo
-	GoalProvider         func() string
-	OnDiagnostic         func(kind, arg string) (string, error)
-	OnInitProject        func() (string, error)
-	OnExportTrace        func(id string, otel bool) (string, error)
-	OnBugReport          func() string
-	OnCommitPrompt       func(amend bool, custom string) (string, error)
-	OnLanChatReport      func() string
-	OnGuidance           func(arg string) string
-	OnForecast           func(arg string) string
-	OnLanguageChange     func(lang string) error
-	OnStyleChange        func(style string) error
-	OnNickChange         func(nick string) error
-	OnReviewPrompt       func() (string, error)
-	OnReflect            func() (string, error)
-	OnNotifyChange       func(arg string) (string, error)
-	OnTmuxCommand        func(arg string) (string, error)
-	OnImpersonateReport  func() string
-	OnStreamReport       func() string
-	OnStreamAction       func(action string) error
-	OnKnightReport       func(section string) string
-	OnKnightAction       func(action string) (string, error)
-	OnboardingRequired   bool
+	BeforeSessionSelect func(string) error
+	OnNewSession        func()
+	OnSessionRename     func(id, title string) error
+	OnSessionDelete     func(id string) error
+	OnSessionPin        func(id string, pinned bool) error
+	SessionSearch       func(query string, limit int) []SessionSearchHit
+	OnSessionTags       func(id string, add, remove []string) ([]string, error)
+	OnSessionBranch     func(dropRounds int, rewind bool) (BranchResult, error)
+	OnSessionBranches   func() []BranchInfo
+	ConfigProvider      func() []SettingInfo
+	StatsProvider       func() string
+	UsageProvider       func() []UsageInfo
+	GoalProvider        func() string
+	OnDiagnostic        func(kind, arg string) (string, error)
+	OnInitProject       func() (string, error)
+	OnExportTrace       func(id string, otel bool) (string, error)
+	OnBugReport         func() string
+	OnCommitPrompt      func(amend bool, custom string) (string, error)
+	OnLanChatReport     func() string
+	OnGuidance          func(arg string) string
+	OnForecast          func(arg string) string
+	OnLanguageChange    func(lang string) error
+	OnStyleChange       func(style string) error
+	OnNickChange        func(nick string) error
+	OnReviewPrompt      func() (string, error)
+	OnReflect           func() (string, error)
+	OnNotifyChange      func(arg string) (string, error)
+	OnTmuxCommand       func(arg string) (string, error)
+	OnImpersonateReport func() string
+	OnStreamReport      func() string
+	OnStreamAction      func(action string) error
+	OnKnightReport      func(section string) string
+	OnKnightAction      func(action string) (string, error)
+	OnboardingRequired  bool
+	// OpenSessionsOnStart opens the session picker as soon as the shell starts
+	// (used by --resume-picker on the default opentui frontend).
+	OpenSessionsOnStart  bool
 	Language             string
 	ImageProtocol        imageproto.Protocol
 	ImageTmuxPassthrough bool
@@ -488,6 +491,8 @@ func New(opts Options) *Shell {
 	}
 	if s.opts.OnboardingRequired {
 		s.OpenOnboarding()
+	} else if s.opts.OpenSessionsOnStart {
+		s.OpenSessions()
 	}
 	return s
 }

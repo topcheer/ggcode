@@ -21,7 +21,7 @@ The core agent loop is complemented by several subsystems:
 - **Agentic loop**: user prompt → LLM → tool calls → execute → feed results back → repeat
 - **Extensible tools**: built-in tools + MCP servers + Go plugin interface
 - **Safe by default**: permission policy with path sandbox and dangerous-command detection
-- **Multi-surface**: TUI (Bubble Tea), Desktop (Wails/React), Daemon (headless + IM), Pipe (non-interactive), ACP (editor integration)
+- **Multi-surface**: TUI (opentui default; legacy Bubble Tea fallback via `--tui=bubbletea`), Desktop (Wails/React), Daemon (headless + IM), Pipe (non-interactive), ACP (editor integration)
 - **Portable config**: YAML with `${ENV_VAR}` expansion
 - **Multi-instance collaboration**: A2A protocol with multi-auth, auto-discovery, MCP bridge
 - **Mobile tunnel**: event persistence, replay-on-reconnect, active session tracking
@@ -186,7 +186,8 @@ internal/
     sleep.go               # Sleep/delay tool
     worktree.go            # Enter/exit git worktree tools
 
-  tui/                     # Terminal UI (Bubble Tea)
+  tui2/                    # Default terminal UI (opentui / go-opentui)
+  tui/                     # Legacy terminal UI (Bubble Tea fallback; migration/reference only)
     model.go               # Model struct, Init, configuration methods
     model_update.go        # Update loop: message routing, key handling, agent lifecycle
     model_messages.go      # Message types (streamMsg, doneMsg, errMsg, etc.)
@@ -520,7 +521,7 @@ CI alignment: `scripts/dev/verify-ci.sh` mirrors the CI pipeline and clears prov
 
 ## Key Patterns
 
-- **Bubble Tea streaming**: Agent runs in a goroutine; events flow into the TUI via `tea.Program.Send()`
+- **TUI streaming**: Agent runs in a goroutine; the default opentui shell consumes backend callbacks on its UI loop, while the legacy Bubble Tea fallback still uses `tea.Program.Send()`
 - **Permission policy**: Two layers — tool-level `ShouldAsk` + dangerous-command detection
 - **Import cycle avoidance**: Shared types defined in downstream packages; `internal/context` imported as `ctxpkg`; `cost.TokenUsage` defined locally to avoid importing `provider`
 - **Platform-specific files**: Go build tags for OS-specific code (`clipboard_darwin.go`, `clipboard_linux.go`, `clipboard_windows.go`, `run_command_unix.go` with `//go:build unix`, `run_command_other.go` with `//go:build !unix`)

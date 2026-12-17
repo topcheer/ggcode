@@ -56,6 +56,7 @@ type tui2RuntimeDeps struct {
 	knight              *knight.Knight
 	lanchat             *lanchat.Hub
 	configPath          string
+	openSessionsOnStart bool
 	core                *agentruntime.InteractiveRuntimeCore
 }
 
@@ -77,7 +78,7 @@ func tui2RestartArgs(configPath, resumeID string, bypass bool) []string {
 	return args
 }
 
-// runOpenTUI is the opt-in --tui=opentui frontend. It reuses the same agent,
+// runOpenTUI is the default opentui frontend (legacy Bubble Tea is selected with --tui=bubbletea). It reuses the same agent,
 // permission policy, and session store as the Bubble Tea REPL, wiring them
 // through tui2.AgentBackend.
 func runOpenTUI(
@@ -251,16 +252,17 @@ func runOpenTUI(
 			}
 			return nil
 		},
-		OnboardingRequired: strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
-		Title:              "ggcode \u00b7 opentui",
-		SessionName:        ses.Title,
-		Model:              cfg.Model,
-		Vendor:             cfg.Vendor,
-		Backend:            backend,
-		Messages:           msgs,
-		Sessions:           summaries(ses.ID, ses.Title),
-		ActiveSessionID:    ses.ID,
-		ModelOptions:       openTUIModelOptions(cfg),
+		OnboardingRequired:  strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
+		OpenSessionsOnStart: deps.openSessionsOnStart && strings.TrimSpace(cfg.Vendor) != "" && strings.TrimSpace(cfg.Model) != "",
+		Title:               "ggcode \u00b7 opentui",
+		SessionName:         ses.Title,
+		Model:               cfg.Model,
+		Vendor:              cfg.Vendor,
+		Backend:             backend,
+		Messages:            msgs,
+		Sessions:            summaries(ses.ID, ses.Title),
+		ActiveSessionID:     ses.ID,
+		ModelOptions:        openTUIModelOptions(cfg),
 		BeforeSessionSelect: func(id string) error {
 			return locks.switchTo(id)
 		},

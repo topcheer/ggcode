@@ -7,7 +7,7 @@ baseline and the prioritized backlog for making it a complete daily driver.
 
 | Journey | Current state | Gaps |
 |---|---|---|
-| First run | 3-step onboarding (model, mode, theme) when `OnboardingRequired`; `/onboard` reopens it; skip-and-explore item | Key presence/status is shown in onboarding and the model picker; missing keys warn before switching (remote validation happens on first request) |
+| First run | native opentui setup wizard (`tui2.RunOnboardingWizard`) for language/provider/endpoint/API key/model/mode; `/onboard` reopens the in-shell setup panel | Key presence/status is shown in onboarding and the model picker; missing keys warn before switching (remote validation happens on first request) |
 | Daily chat | Composer, queueing, Ctrl+C cancel/quit state machine, history, find, per-session draft persistence, animated busy placeholder | None |
 | Tool approvals | Preview + `y` allow once, `p` always this project, `a` always tool, `n`/`Esc` deny | Project allow list is session-scoped (not persisted across restarts) |
 | Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete, sidebar filter (`Alt+F`), grouping by recency or project (`/group`) | None (project headers use basename + ellipsis; footer shows workspace/branch) |
