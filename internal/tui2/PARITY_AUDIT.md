@@ -25,6 +25,14 @@ Counts: legacy 112 commands, tui2 88 commands,
 commands. Platform aliases are counted separately because a user typing
 `/qq` expects the same outcome as legacy.
 
+## Composer mode parity
+
+| Legacy mode | tui2 implementation | Status |
+|---|---|---|
+| `$` / `!` shell command | `composerShell` prompt; `EntryShell` streaming row; `CommandJobManager`; cancel, single-run guard, history | done |
+| `#` LAN chat | `composerChat` prompt; `LANChatSink`; broadcast and `@nick` DM; participant picker | done (unread prefill not available from hub) |
+| `@` file mention | file browser mention mode; shared `internal/filemention` expansion; Enter inserts, Esc restores | partial (append-only insertion; no inline fuzzy list) |
+
 ## Missing command ledger
 
 | Command | Status / replacement |

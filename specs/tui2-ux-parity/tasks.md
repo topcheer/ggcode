@@ -55,9 +55,9 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 
 ## Phase 6 — Discoverability and visual polish
 
-- [ ] T6.1 Update welcome/help/palette/placeholder copy for `$`, `#`, `@`, panel navigation, and mouse optionality; add en/zh strings. [R7]
+- [x] T6.1 Update welcome/help/palette/placeholder copy for `$`, `#`, `@`, panel navigation, and mouse optionality; add en/zh strings. [R7]
 - [x] T6.2 Add palette actions for shell mode, LAN chat, and file mention; show current shortcuts. [R7]
-- [ ] T6.3 Apply the spacing/alignment system to panel headers, filters, lists, details, hints, and action bars; add compact/tall rendered-layout tests. [R6, R8]
+- [x] T6.3 Apply the spacing/alignment system to panel headers, filters, lists, details, hints, and action bars; add compact/tall rendered-layout tests. [R6, R8]
 - [ ] T6.4 Audit color + text redundancy for running/success/error/disabled states and light/dark/high-contrast themes. [R6]
 - [ ] T6.5 Verify narrow/short terminal degradation and Chinese/English truncation; fix any clipped actions. [R6]
 - [ ] T6.6 Add keyboard shortcut hints to every panel and ensure they do not cause layout shift. [R4, R6, R7]
