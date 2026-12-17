@@ -419,10 +419,18 @@ static NSSet *gg_leaf_roles(void) {
 }
 
 static void gg_ax_walk(AXUIElementRef el, int depth, int max_depth, int max_nodes, int child_cap,
-                       double deadline, NSMutableArray *els, int *nodes, bool *truncated,
+                       double deadline, NSMutableArray *els, int *nodes, NSString **truncated,
                        NSString *parent_path) {
-    if (depth > max_depth || *nodes >= max_nodes || CACurrentMediaTime() > deadline) {
-        *truncated = true;
+    if (depth > max_depth) {
+        if (!*truncated) *truncated = @"depth";
+        return;
+    }
+    if (*nodes >= max_nodes) {
+        if (!*truncated) *truncated = @"nodes";
+        return;
+    }
+    if (CACurrentMediaTime() > deadline) {
+        if (!*truncated) *truncated = @"time";
         return;
     }
     (*nodes)++;
@@ -476,7 +484,7 @@ static void gg_ax_walk(AXUIElementRef el, int depth, int max_depth, int max_node
     if (!kids) return;
     CFIndex n = CFArrayGetCount(kids);
     if (n > child_cap) {
-        *truncated = true;
+        if (!*truncated) *truncated = @"child_cap";
         CFRelease(kids);
         return;
     }
@@ -485,83 +493,144 @@ static void gg_ax_walk(AXUIElementRef el, int depth, int max_depth, int max_node
         if (!kid || CFGetTypeID(kid) != AXUIElementGetTypeID()) continue;
         gg_ax_walk(kid, depth + 1, max_depth, max_nodes, child_cap, deadline, els, nodes, truncated, path);
         if (*nodes >= max_nodes || CACurrentMediaTime() > deadline) {
-            *truncated = true;
+            if (!*truncated) *truncated = *nodes >= max_nodes ? @"nodes" : @"time";
             break;
         }
     }
     CFRelease(kids);
 }
 
+// gg_frontmost_window_owner returns the pid owning the frontmost normal
+// window (CGWindowList order = front to back).
+static pid_t gg_frontmost_window_owner(void) {
+    CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+    if (!list) return 0;
+    pid_t owner = 0;
+    NSArray *windows = (__bridge NSArray *)list;
+    for (NSDictionary *w in windows) {
+        if ([w[(id)kCGWindowLayer] integerValue] != 0) continue;
+        CGRect b = CGRectZero;
+        if (!CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)w[(id)kCGWindowBounds], &b)) continue;
+        if (b.size.width < 50 || b.size.height < 50) continue;
+        owner = [w[(id)kCGWindowOwnerPID] intValue];
+        break;
+    }
+    CFRelease(list);
+    return owner;
+}
+
+// gg_ax_walk_app walks one process and returns the result dictionary, or
+// nil when the process has no accessibility element.
+static NSDictionary *gg_ax_walk_app(pid_t pid, int max_depth, int max_nodes, int budget_ms, int child_cap) {
+    NSRunningApplication *info = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    if (!app) {
+        return nil;
+    }
+    // Chromium and Electron apps only build their accessibility tree once
+    // an assistive client announces itself, the way VoiceOver and
+    // ChromeDriver do by setting AXEnhancedUserInterface on the
+    // application element. Without it the walk sees the menu bar and the
+    // window title but no web content (seen live with Chrome in --app
+    // mode: 201 nodes, not a single button or field). The tree is built
+    // asynchronously after the announcement, so the first walk of a
+    // process waits a moment; later walks find it ready.
+    static NSMutableSet *announced = nil;
+    if (!announced) announced = [[NSMutableSet alloc] init];
+    NSNumber *pidnum = @(pid);
+    if (![announced containsObject:pidnum]) {
+        [announced addObject:pidnum];
+        AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
+        [NSThread sleepForTimeInterval:0.25];
+    }
+    if (max_depth <= 0) max_depth = 8;
+    if (max_nodes <= 0) max_nodes = 700;
+    if (child_cap <= 0) child_cap = 80;
+    if (budget_ms <= 0) budget_ms = 2500;
+    double deadline = CACurrentMediaTime() + (double)budget_ms / 1000.0;
+    NSMutableArray *els = [NSMutableArray array];
+    int nodes = 0;
+    NSString *truncated = nil;
+
+    // An open menu is a separate AX surface: walk it first so its items get
+    // refs even when the main window's tree eats the budget. A menu is open
+    // iff its frame is non-zero (closed menus report 0x0).
+    CFTypeRef mbar = NULL;
+    if (AXUIElementCopyAttributeValue(app, CFSTR("AXMenuBar"), &mbar) == kAXErrorSuccess && mbar) {
+        if (CFGetTypeID(mbar) == AXUIElementGetTypeID()) {
+            CFArrayRef items = gg_ax_children((AXUIElementRef)mbar);
+            if (items) {
+                for (CFIndex i = 0; i < CFArrayGetCount(items); i++) {
+                    AXUIElementRef item = (AXUIElementRef)CFArrayGetValueAtIndex(items, i);
+                    if (!item || CFGetTypeID(item) != AXUIElementGetTypeID()) continue;
+                    CFArrayRef menus = gg_ax_children(item);
+                    if (!menus) continue;
+                    for (CFIndex m = 0; m < CFArrayGetCount(menus); m++) {
+                        AXUIElementRef menu = (AXUIElementRef)CFArrayGetValueAtIndex(menus, m);
+                        double mx = 0, my = 0, mw = 0, mh = 0;
+                        if (!menu || CFGetTypeID(menu) != AXUIElementGetTypeID()) continue;
+                        if (gg_ax_frame(menu, &mx, &my, &mw, &mh) && mw > 0 && mh > 0) {
+                            NSString *mpath = [NSString stringWithFormat:@"/AXMenuBar[0]/AXMenuBarItem[%ld]", (long)i];
+                            gg_ax_walk(menu, 0, max_depth, max_nodes, child_cap, deadline, els, &nodes, &truncated, mpath);
+                        }
+                    }
+                    CFRelease(menus);
+                }
+                CFRelease(items);
+            }
+        }
+        CFRelease(mbar);
+    }
+
+    gg_ax_walk(app, 0, max_depth, max_nodes, child_cap, deadline, els, &nodes, &truncated, @"");
+
+    NSString *win = @"";
+    CFTypeRef fw = NULL;
+    if (AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, &fw) == kAXErrorSuccess && fw) {
+        if (CFGetTypeID(fw) == AXUIElementGetTypeID()) {
+            NSString *t = gg_ax_str((AXUIElementRef)fw, kAXTitleAttribute);
+            if (t) win = t;
+        }
+        CFRelease(fw);
+    }
+    NSDictionary *out = @{
+        @"app": info.localizedName ?: @"",
+        @"bundle": info.bundleIdentifier ?: @"",
+        @"pid": @(pid),
+        @"window": win ?: @"",
+        @"truncated": (truncated != nil) ? @YES : @NO,
+        @"truncated_reason": truncated ?: @"",
+        @"elements": els
+    };
+    CFRelease(app);
+        return out;
+}
+
 char *gg_ax_tree(int max_depth, int max_nodes, int budget_ms, int child_cap) {
     @autoreleasepool {
+        // The frontmost application is the first candidate. A process that
+        // just died stays registered as frontmost until something else is
+        // activated, and its tree is empty (seen live: after the browser of
+        // the previous task was killed, every walk of the next one returned 0
+        // elements for the window owner of the frontmost normal window).
+        NSMutableArray *candidates = [NSMutableArray array];
         NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
-        if (!front) {
+        if (front && !front.terminated) [candidates addObject:@(front.processIdentifier)];
+        pid_t owner = gg_frontmost_window_owner();
+        if (owner > 0 && ![candidates containsObject:@(owner)]) [candidates addObject:@(owner)];
+        if (candidates.count == 0) {
             return strdup("{\"error\":\"no frontmost application\"}");
         }
-        pid_t pid = front.processIdentifier;
-        AXUIElementRef app = AXUIElementCreateApplication(pid);
-        if (!app) {
+        NSDictionary *out = nil;
+        for (NSNumber *cand in candidates) {
+            NSDictionary *res = gg_ax_walk_app(cand.intValue, max_depth, max_nodes, budget_ms, child_cap);
+            if (!res) continue;
+            out = res;
+            if ([res[@"elements"] count] > 0) break;
+        }
+        if (!out) {
             return strdup("{\"error\":\"cannot create application element\"}");
         }
-        if (max_depth <= 0) max_depth = 8;
-        if (max_nodes <= 0) max_nodes = 700;
-        if (child_cap <= 0) child_cap = 80;
-        if (budget_ms <= 0) budget_ms = 2500;
-        double deadline = CACurrentMediaTime() + (double)budget_ms / 1000.0;
-        NSMutableArray *els = [NSMutableArray array];
-        int nodes = 0;
-        bool truncated = false;
-
-        // An open menu is a separate AX surface: walk it first so its items get
-        // refs even when the main window's tree eats the budget. A menu is open
-        // iff its frame is non-zero (closed menus report 0x0).
-        CFTypeRef mbar = NULL;
-        if (AXUIElementCopyAttributeValue(app, CFSTR("AXMenuBar"), &mbar) == kAXErrorSuccess && mbar) {
-            if (CFGetTypeID(mbar) == AXUIElementGetTypeID()) {
-                CFArrayRef items = gg_ax_children((AXUIElementRef)mbar);
-                if (items) {
-                    for (CFIndex i = 0; i < CFArrayGetCount(items); i++) {
-                        AXUIElementRef item = (AXUIElementRef)CFArrayGetValueAtIndex(items, i);
-                        if (!item || CFGetTypeID(item) != AXUIElementGetTypeID()) continue;
-                        CFArrayRef menus = gg_ax_children(item);
-                        if (!menus) continue;
-                        for (CFIndex m = 0; m < CFArrayGetCount(menus); m++) {
-                            AXUIElementRef menu = (AXUIElementRef)CFArrayGetValueAtIndex(menus, m);
-                            double mx = 0, my = 0, mw = 0, mh = 0;
-                            if (!menu || CFGetTypeID(menu) != AXUIElementGetTypeID()) continue;
-                            if (gg_ax_frame(menu, &mx, &my, &mw, &mh) && mw > 0 && mh > 0) {
-                                NSString *mpath = [NSString stringWithFormat:@"/AXMenuBar[0]/AXMenuBarItem[%ld]", (long)i];
-                                gg_ax_walk(menu, 0, max_depth, max_nodes, child_cap, deadline, els, &nodes, &truncated, mpath);
-                            }
-                        }
-                        CFRelease(menus);
-                    }
-                    CFRelease(items);
-                }
-            }
-            CFRelease(mbar);
-        }
-
-        gg_ax_walk(app, 0, max_depth, max_nodes, child_cap, deadline, els, &nodes, &truncated, @"");
-
-        NSString *win = @"";
-        CFTypeRef fw = NULL;
-        if (AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, &fw) == kAXErrorSuccess && fw) {
-            if (CFGetTypeID(fw) == AXUIElementGetTypeID()) {
-                NSString *t = gg_ax_str((AXUIElementRef)fw, kAXTitleAttribute);
-                if (t) win = t;
-            }
-            CFRelease(fw);
-        }
-        NSDictionary *out = @{
-            @"app": front.localizedName ?: @"",
-            @"bundle": front.bundleIdentifier ?: @"",
-            @"pid": @(pid),
-            @"window": win ?: @"",
-            @"truncated": @(truncated),
-            @"elements": els
-        };
-        CFRelease(app);
         NSData *json = [NSJSONSerialization dataWithJSONObject:out options:0 error:NULL];
         if (!json) return NULL;
         NSString *s = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];

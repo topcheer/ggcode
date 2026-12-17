@@ -70,8 +70,17 @@ func desktopFrontmostElementsNative(maxDepth int) (desktopFrontmostInfo, bool) {
 	if !mac.Permissions().Accessibility {
 		return desktopFrontmostInfo{}, false
 	}
-	if maxDepth <= 0 {
-		maxDepth = 8
+	// Chromium and Electron nest their web content deep: the page of a Chrome
+	// --app window has its AXWebArea at depth 9 and its buttons and fields at
+	// depth 11, a dialog's buttons two levels deeper (measured live;
+	// screen-eval saw the planner click blind with the default 8 and lose a
+	// dialog's buttons at 12). The native walk is ~20-50 ms regardless of
+	// depth (the node and time caps bound it), so the floor costs nothing,
+	// while the JXA fallback keeps the caller's depth for its per-round-trip
+	// cost.
+	const nativeMinDepth = 14
+	if maxDepth < nativeMinDepth {
+		maxDepth = nativeMinDepth
 	}
 	opts := mac.AXOptions{
 		MaxDepth: maxDepth,
@@ -94,5 +103,5 @@ func desktopFrontmostElementsNative(maxDepth int) (desktopFrontmostInfo, bool) {
 	if d, ok := nativeMainDisplay(); ok {
 		cacheDesktopPrimarySize(int(d.WidthPt), int(d.HeightPt), d.Scale)
 	}
-	return desktopFrontmostInfo{App: res.App, Window: res.Window, Elements: els, Truncated: res.Truncated}, true
+	return desktopFrontmostInfo{App: res.App, Window: res.Window, Elements: els, Truncated: res.Truncated, Truncation: res.TruncatedReason}, true
 }

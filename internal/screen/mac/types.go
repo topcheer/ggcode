@@ -53,13 +53,16 @@ type AXElement struct {
 
 // AXTreeResult is one frontmost-app accessibility walk.
 type AXTreeResult struct {
-	Error     string      `json:"error,omitempty"`
-	App       string      `json:"app"`
-	Bundle    string      `json:"bundle,omitempty"`
-	PID       int         `json:"pid"`
-	Window    string      `json:"window"`
-	Truncated bool        `json:"truncated"`
-	Elements  []AXElement `json:"elements"`
+	Error     string `json:"error,omitempty"`
+	App       string `json:"app"`
+	Bundle    string `json:"bundle,omitempty"`
+	PID       int    `json:"pid"`
+	Window    string `json:"window"`
+	Truncated bool   `json:"truncated"`
+	// TruncatedReason names the bound that stopped the walk (depth, nodes,
+	// time, child_cap) so an observation can say why elements are missing.
+	TruncatedReason string      `json:"truncated_reason,omitempty"`
+	Elements        []AXElement `json:"elements"`
 }
 
 // FocusedAppInfo identifies the frontmost application.

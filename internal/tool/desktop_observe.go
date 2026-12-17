@@ -51,10 +51,11 @@ func (e desktopElement) hasFrame() bool {
 }
 
 type desktopFrontmostInfo struct {
-	App       string
-	Window    string
-	Elements  []desktopElement
-	Truncated bool
+	App        string
+	Window     string
+	Elements   []desktopElement
+	Truncated  bool
+	Truncation string // bound that stopped the walk (native bridge only)
 }
 
 type desktopWalkResult struct {
@@ -263,7 +264,11 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 		}
 	}
 	if info.Truncated {
-		sb.WriteString("\n  [element walk truncated by time/node budget]")
+		if info.Truncation != "" {
+			fmt.Fprintf(&sb, "\n  [element walk truncated by the %s bound]", info.Truncation)
+		} else {
+			sb.WriteString("\n  [element walk truncated by time/node budget]")
+		}
 	}
 
 	els := elementsIntersecting(filterDesktopContainerRoles(info.Elements), target)
