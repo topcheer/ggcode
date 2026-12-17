@@ -4,7 +4,7 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 
 ## Phase 0 — Baseline and specification
 
-- [ ] T0.1 Merge PR #6070 (hidden top bar, right sidebar, role markers, spacing) and confirm CI green. [R6, R8]
+- [x] T0.1 Merge PR #6070 (hidden top bar, right sidebar, role markers, spacing) and confirm CI green. [R6, R8]
 - [ ] T0.2 Capture baseline screenshots at 80×24 and 120×40 for the current shell; store under `docs/ux/tui2-baseline/` or record the capture procedure. [R6, R8]
 - [ ] T0.3 Create `internal/tui2/UX_MATRIX.md` with one row per panel and one row per legacy user-facing command; mark current status and gaps. [R5]
 - [ ] T0.4 Review `PARITY_AUDIT.md` and reconcile it with `UX_MATRIX.md`; list accepted gaps with severity. [R5, R8]
