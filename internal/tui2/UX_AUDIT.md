@@ -60,6 +60,9 @@ baseline and the prioritized backlog for making it a complete daily driver.
   timestamps; Enter copies a notification. Tests:
   `TestToastHistoryRecordsNewestFirstAndCaps`, `TestToastHistoryOpensNewestFirstPanel`,
   `TestToastHistorySlashAndAltT`.
+- The full help document is translated when `/lang zh` is active, including
+  Chinese section filtering. Tests: `TestHelpDocumentLanguageSelection`,
+  `TestHelpDialogRendersChineseDocument`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -72,7 +75,7 @@ the full help document are still English; that is tracked under P1 below.
 
 ### P1 — polish
 
-- Translate remaining panel body/detail prose and the full help document.
+- Translate remaining panel body/detail prose (the full help document is now translated).
 - Group sidebar sessions by project/recency (the filter itself is now implemented).
 - Accessibility audit: focus order, contrast, screen-reader labels for
   decorative glyphs, and a documented `--plain` fallback.

@@ -101,12 +101,12 @@ const helpText = `# Keyboard shortcuts
 // filterHelpText keeps sections whose heading matches the query, or keeps a
 // heading plus the matching lines inside that section. This makes the long
 // shortcut reference searchable without losing the section context.
-func filterHelpText(query string) string {
+func filterHelpText(query, base string) string {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
-		return helpText
+		return base
 	}
-	lines := strings.Split(helpText, "\n")
+	lines := strings.Split(base, "\n")
 	var out []string
 	var section []string
 	flush := func() {
@@ -170,6 +170,7 @@ func (s *Shell) OpenHelp() {
 	var md *widgets.Markdown
 	var dlg *widgets.Dialog
 	var filter *widgets.Input
+	base := helpDocumentFor(s.language)
 	filter = widgets.NewInput("help.filter", widgets.InputOptions{
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		FocusStyle:  core.Style{Bg: th.Surface, Fg: th.Text},
@@ -177,7 +178,7 @@ func (s *Shell) OpenHelp() {
 		Placeholder: s.trUI("Filter help…"),
 		OnChange: func(q string) {
 			if md != nil {
-				md.SetText(filterHelpText(q))
+				md.SetText(filterHelpText(q, base))
 			}
 			if dlg != nil && dlg.Scroll != nil {
 				dlg.Scroll.ScrollToTop()
@@ -187,7 +188,7 @@ func (s *Shell) OpenHelp() {
 			if strings.TrimSpace(filter.Value()) != "" {
 				filter.SetValue("")
 				if md != nil {
-					md.SetText(helpText)
+					md.SetText(base)
 				}
 				if dlg != nil && dlg.Scroll != nil {
 					dlg.Scroll.ScrollToTop()
@@ -214,7 +215,7 @@ func (s *Shell) OpenHelp() {
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
-	md = widgets.NewMarkdown("help.body", s.markdownOpts(helpText))
+	md = widgets.NewMarkdown("help.body", s.markdownOpts(base))
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)
