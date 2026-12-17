@@ -17,6 +17,15 @@ Display *gg_x11_open(void);
 // gg_x11_screen_geometry fills the default screen's size; returns 0 on error.
 int gg_x11_screen_geometry(Display *dpy, gg_x11_screen *out);
 
+// gg_x11_monitors fills out[0..cap) with the Xinerama layout (which the X
+// server derives from RandR monitors) in root coordinates and returns the
+// monitor count, or 0 when the server reports no layout (single screen).
+typedef struct {
+	int x, y, width, height;
+} gg_x11_monitor;
+
+int gg_x11_monitors(Display *dpy, gg_x11_monitor *out, int cap);
+
 // gg_x11_cursor reads the pointer position in root coordinates.
 int gg_x11_cursor(Display *dpy, int *x, int *y);
 

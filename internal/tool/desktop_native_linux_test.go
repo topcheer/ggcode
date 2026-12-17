@@ -5,6 +5,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
@@ -45,6 +46,32 @@ func TestNativeScreenshotCaptureX11(t *testing.T) {
 	res, ok := nativeScreenshotCapture(screenshotParams{}, image.ScreenshotOptions{})
 	if !ok || res.Image.Width <= 0 || res.Image.Height <= 0 {
 		t.Fatalf("nativeScreenshotCapture ok=%v image=%+v", ok, res.Image)
+	}
+}
+
+// TestNativeScreenshotSecondMonitorX11 runs only with GG_X11_MULTIHEAD set:
+// `display: 2` captures the second Xinerama monitor in-process at its own
+// size instead of falling back to a capture CLI.
+func TestNativeScreenshotSecondMonitorX11(t *testing.T) {
+	if os.Getenv("GG_X11_MULTIHEAD") == "" {
+		t.Skip("set GG_X11_MULTIHEAD on a multi-monitor X server")
+	}
+	requireX11(t)
+	disps, err := x11.Displays()
+	if err != nil || len(disps) < 2 {
+		t.Fatalf("need 2+ monitors: %d (%v)", len(disps), err)
+	}
+	second := disps[1]
+	res, ok := nativeScreenshotCapture(screenshotParams{Display: 2}, image.ScreenshotOptions{MaxWidth: 0})
+	if !ok {
+		t.Fatal("display: 2 fell back to the CLI path")
+	}
+	if res.Image.Width != int(second.WidthPt) || res.Image.Height != int(second.HeightPt) {
+		t.Fatalf("display: 2 image %dx%d, want monitor 2 %vx%v", res.Image.Width, res.Image.Height, second.WidthPt, second.HeightPt)
+	}
+	// An index past the list leaves the CLI path in charge (ok=false).
+	if _, ok := nativeScreenshotCapture(screenshotParams{Display: len(disps) + 1}, image.ScreenshotOptions{}); ok {
+		t.Fatalf("display %d resolved although only %d monitors exist", len(disps)+1, len(disps))
 	}
 }
 

@@ -4,6 +4,7 @@
 
 #include <X11/Xutil.h>
 #include <X11/extensions/XTest.h>
+#include <X11/extensions/Xinerama.h>
 #include <sys/select.h>
 #include <sys/time.h>
 #include <stdlib.h>
@@ -19,6 +20,22 @@ int gg_x11_screen_geometry(Display *dpy, gg_x11_screen *out) {
 	out->width = DisplayWidth(dpy, scr);
 	out->height = DisplayHeight(dpy, scr);
 	return out->width > 0 && out->height > 0;
+}
+
+int gg_x11_monitors(Display *dpy, gg_x11_monitor *out, int cap) {
+	int ev = 0, err = 0, n = 0;
+	if (!dpy || cap <= 0 || !XineramaQueryExtension(dpy, &ev, &err) || !XineramaIsActive(dpy)) return 0;
+	XineramaScreenInfo *si = XineramaQueryScreens(dpy, &n);
+	if (!si) return 0;
+	int filled = n < cap ? n : cap;
+	for (int i = 0; i < filled; i++) {
+		out[i].x = si[i].x_org;
+		out[i].y = si[i].y_org;
+		out[i].width = si[i].width;
+		out[i].height = si[i].height;
+	}
+	XFree(si);
+	return n;
 }
 
 int gg_x11_cursor(Display *dpy, int *x, int *y) {

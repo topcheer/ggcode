@@ -3,7 +3,7 @@
 package x11
 
 /*
-#cgo LDFLAGS: -lX11 -lXtst
+#cgo LDFLAGS: -lX11 -lXtst -lXinerama
 #include <stdlib.h>
 #include "bridge.h"
 */
@@ -54,33 +54,78 @@ func Permissions() Perms {
 	return Perms{ScreenCapture: true, Accessibility: true}
 }
 
-// Displays returns the single X screen in pixels (origin 0,0, scale 1).
-// Xinerama/RandR multi-monitor layouts are not split for v1; the root window
-// spans all of them and the tool works in root coordinates.
-func Displays() ([]screen.DisplayGeometry, error) {
-	var d screen.DisplayGeometry
+// rootGeometry returns the default screen's size in pixels.
+func rootGeometry() (int, int, bool) {
+	var w, h int
 	err := with(func(dpy *C.Display) error {
 		var raw C.gg_x11_screen
 		if C.gg_x11_screen_geometry(dpy, &raw) == 0 {
 			return errors.New("screen/x11: screen geometry unavailable")
 		}
-		d = screen.DisplayGeometry{
-			ID: 1, X: float64(raw.x), Y: float64(raw.y),
-			WidthPt: float64(raw.width), HeightPt: float64(raw.height), Scale: 1,
+		w, h = int(raw.width), int(raw.height)
+		return nil
+	})
+	return w, h, err == nil
+}
+
+// maxMonitors bounds one Xinerama query; a layout with more monitors keeps
+// the first maxMonitors (matches the macOS bridge's display bound).
+const maxMonitors = 16
+
+// Displays returns the monitor layout in pixels (scale 1): one entry per
+// Xinerama monitor in root coordinates (Xorg derives them from RandR, so a
+// RandR multi-output desktop is split into its monitors), or the whole
+// screen when the server reports no layout (Xvfb without Xinerama).
+func Displays() ([]screen.DisplayGeometry, error) {
+	var list []screen.DisplayGeometry
+	err := with(func(dpy *C.Display) error {
+		var raw [maxMonitors]C.gg_x11_monitor
+		n := int(C.gg_x11_monitors(dpy, &raw[0], maxMonitors))
+		if n > maxMonitors {
+			n = maxMonitors
 		}
+		for i := 0; i < n; i++ {
+			if raw[i].width <= 0 || raw[i].height <= 0 {
+				continue
+			}
+			list = append(list, screen.DisplayGeometry{
+				ID: uint32(len(list) + 1), X: float64(raw[i].x), Y: float64(raw[i].y),
+				WidthPt: float64(raw[i].width), HeightPt: float64(raw[i].height), Scale: 1,
+			})
+		}
+		if len(list) > 0 {
+			return nil
+		}
+		w, h, ok := rootGeometry()
+		if !ok {
+			return errors.New("screen/x11: screen geometry unavailable")
+		}
+		list = append(list, screen.DisplayGeometry{
+			ID: 1, WidthPt: float64(w), HeightPt: float64(h), Scale: 1,
+		})
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return []screen.DisplayGeometry{d}, nil
+	return list, nil
 }
 
-// MainDisplay returns the screen geometry.
+// MainDisplay returns the monitor under the pointer, or the first monitor
+// when the pointer is on none of them. Input and element coordinates are
+// root coordinates, so a multi-monitor layout only changes which rectangle
+// a capture covers.
 func MainDisplay() (screen.DisplayGeometry, error) {
 	list, err := Displays()
-	if err != nil {
+	if err != nil || len(list) == 0 {
 		return screen.DisplayGeometry{}, err
+	}
+	if x, y, cerr := CursorPosition(); cerr == nil {
+		for _, d := range list {
+			if x >= d.X && x < d.X+d.WidthPt && y >= d.Y && y < d.Y+d.HeightPt {
+				return d, nil
+			}
+		}
 	}
 	return list[0], nil
 }

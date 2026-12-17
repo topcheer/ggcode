@@ -33,6 +33,12 @@ func nativeMainDisplay() (screen.DisplayGeometry, bool) {
 	return d, true
 }
 
+// nativeDisplays keeps `display: N` (N > 1) on the screencapture CLI: the
+// in-process per-display crop has only been verified on the single-display
+// path here, so the list reports unavailable until a multi-display Mac run
+// confirms it (X11 and Windows take the in-process route).
+func nativeDisplays() ([]screen.DisplayGeometry, bool) { return nil, false }
+
 // nativeKeyComboEvents plans a key chord in-process when every key name is
 // known to the macOS key table. ok=false keeps the legacy AppleScript path
 // (literal keystrokes, unknown-key error messages).

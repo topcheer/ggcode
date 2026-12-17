@@ -14,4 +14,6 @@ func nativeInput() screen.InputBackend { return nil }
 
 func nativeMainDisplay() (screen.DisplayGeometry, bool) { return screen.DisplayGeometry{}, false }
 
+func nativeDisplays() ([]screen.DisplayGeometry, bool) { return nil, false }
+
 func nativeKeyComboEvents(parts []string) ([]screen.Event, bool) { return nil, false }

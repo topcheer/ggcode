@@ -109,16 +109,34 @@ func screenshotOutWidth(opts image.ScreenshotOptions) int {
 	return 1920
 }
 
+// nativeDisplayAt resolves the user-facing 1-based display index (0 = the
+// main display) against the platform list, the same list nativeGrabRect
+// grabs from. ok=false leaves `display: N` on the CLI path.
+func nativeDisplayAt(n int) (screen.DisplayGeometry, bool) {
+	if n <= 0 {
+		return nativeMainDisplay()
+	}
+	list, ok := nativeDisplays()
+	if !ok || n > len(list) {
+		return screen.DisplayGeometry{}, false
+	}
+	d := list[n-1]
+	if d.WidthPt <= 0 || d.HeightPt <= 0 {
+		return screen.DisplayGeometry{}, false
+	}
+	return d, true
+}
+
 // nativeScreenshotCapture serves the screenshot tool's capture action through
 // the same in-process grab. Window lookups and delays keep the CLI path.
 func nativeScreenshotCapture(params screenshotParams, opts image.ScreenshotOptions) (image.ScreenshotResult, bool) {
-	if params.Window != "" || params.DelayMs > 0 || params.Display > 1 {
+	if params.Window != "" || params.DelayMs > 0 {
 		return image.ScreenshotResult{}, false
 	}
 	if !nativeCaptureReady() {
 		return image.ScreenshotResult{}, false
 	}
-	d, ok := nativeMainDisplay()
+	d, ok := nativeDisplayAt(params.Display)
 	if !ok {
 		return image.ScreenshotResult{}, false
 	}

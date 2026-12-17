@@ -19,12 +19,22 @@ func nativeInput() screen.InputBackend {
 	return x11.NewInput()
 }
 
+// nativeMainDisplay returns the monitor under the pointer.
 func nativeMainDisplay() (screen.DisplayGeometry, bool) {
 	d, err := x11.MainDisplay()
 	if err != nil || d.WidthPt <= 0 || d.HeightPt <= 0 {
 		return screen.DisplayGeometry{}, false
 	}
 	return d, true
+}
+
+// nativeDisplays lists the Xinerama monitors.
+func nativeDisplays() ([]screen.DisplayGeometry, bool) {
+	list, err := x11.Displays()
+	if err != nil {
+		return nil, false
+	}
+	return list, true
 }
 
 // nativeKeyComboEvents plans a key chord in-process when every key name maps

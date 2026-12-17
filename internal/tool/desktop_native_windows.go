@@ -29,6 +29,15 @@ func nativeMainDisplay() (screen.DisplayGeometry, bool) {
 	return d, true
 }
 
+// nativeDisplays lists the monitors (EnumDisplayMonitors).
+func nativeDisplays() ([]screen.DisplayGeometry, bool) {
+	list, err := win.Displays()
+	if err != nil {
+		return nil, false
+	}
+	return list, true
+}
+
 // nativeKeyComboEvents plans a key chord in-process when every key name is
 // known to the Windows virtual-key table. ok=false keeps the legacy path and
 // its "unknown key on Windows" error.

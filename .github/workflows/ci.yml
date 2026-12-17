@@ -134,13 +134,81 @@ jobs:
           fi
       - name: X11 headers + Xvfb
         if: runner.os == 'Linux' && env.run == 'true'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libx11-dev libxtst-dev xvfb
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libx11-dev libxtst-dev libxinerama-dev xvfb
       - name: Linux X11 backend
         if: runner.os == 'Linux' && env.run == 'true'
         run: |
           set -eu
           xvfb-run -a -s "-screen 0 1280x800x24" go test -tags goolm -count=1 -v ./internal/screen/... 
           xvfb-run -a -s "-screen 0 1280x800x24" go test -tags goolm -count=1 -v ./internal/tool/ -run '^TestNative.*X11$|^TestDesktopControlNativeX11$|^TestDesktopToolNativePipelineX11$'
+          xvfb-run -a -s "-screen 0 1280x800x24" go test -tags goolm -count=1 -v ./internal/image/ -run '^TestListDisplaysMatchesX11Backend$'
+      # Multi-monitor layout: a dual-head Xorg with the dummy driver and
+      # Xinerama is the headless stand-in for a two-monitor desktop (Xvfb
+      # cannot expose two monitors).
+      - name: Linux multi-head Xinerama
+        if: runner.os == 'Linux' && env.run == 'true'
+        run: |
+          set -eu
+          sudo apt-get install -y -qq xserver-xorg-core xserver-xorg-video-dummy >/dev/null
+          cat > /tmp/xorg-multi.conf <<'CONF'
+          Section "ServerFlags"
+          	Option "Xinerama" "true"
+          	Option "AutoAddDevices" "false"
+          	Option "AutoEnableDevices" "false"
+          EndSection
+          Section "Device"
+          	Identifier "DummyVideo0"
+          	Driver "dummy"
+          	VideoRam 256000
+          EndSection
+          Section "Device"
+          	Identifier "DummyVideo1"
+          	Driver "dummy"
+          	VideoRam 256000
+          EndSection
+          Section "Monitor"
+          	Identifier "Monitor0"
+          	HorizSync 5.0-1000.0
+          	VertRefresh 5.0-200.0
+          EndSection
+          Section "Monitor"
+          	Identifier "Monitor1"
+          	HorizSync 5.0-1000.0
+          	VertRefresh 5.0-200.0
+          EndSection
+          Section "Screen"
+          	Identifier "Screen0"
+          	Device "DummyVideo0"
+          	Monitor "Monitor0"
+          	DefaultDepth 24
+          	SubSection "Display"
+          		Depth 24
+          		Virtual 1280 800
+          	EndSubSection
+          EndSection
+          Section "Screen"
+          	Identifier "Screen1"
+          	Device "DummyVideo1"
+          	Monitor "Monitor1"
+          	DefaultDepth 24
+          	SubSection "Display"
+          		Depth 24
+          		Virtual 1024 768
+          	EndSubSection
+          EndSection
+          Section "ServerLayout"
+          	Identifier "Layout"
+          	Screen 0 "Screen0" 0 0
+          	Screen 1 "Screen1" RightOf "Screen0"
+          	Option "Xinerama" "true"
+          EndSection
+          CONF
+          sudo Xorg :79 -config /tmp/xorg-multi.conf -nolisten tcp -logfile /tmp/xorg79.log >/dev/null 2>&1 &
+          sleep 5
+          DISPLAY=:79 GG_X11_MULTIHEAD="1280x800+0+0,1024x768+1280+0" go test -tags goolm -count=1 -v ./internal/screen/x11/ -run 'Displays'
+          DISPLAY=:79 go test -tags goolm -count=1 -v ./internal/image/ -run '^TestListDisplaysMatchesX11Backend$'
+          DISPLAY=:79 GG_X11_MULTIHEAD="1280x800+0+0,1024x768+1280+0" go test -tags goolm -count=1 -v ./internal/tool/ -run '^TestNativeScreenshotSecondMonitorX11$'
+          sudo pkill -x Xorg || true
       - name: Windows backend
         if: runner.os == 'Windows' && env.run == 'true'
         shell: pwsh
