@@ -33,6 +33,12 @@ func nativeMainDisplay() (screen.DisplayGeometry, bool) {
 	return d, true
 }
 
+// nativeDisplays keeps `display: N` (N > 1) on the screencapture CLI: the
+// in-process per-display crop has only been verified on the single-display
+// path here, so the list reports unavailable until a multi-display Mac run
+// confirms it (X11 and Windows take the in-process route).
+func nativeDisplays() ([]screen.DisplayGeometry, bool) { return nil, false }
+
 // nativeKeyComboEvents plans a key chord in-process when every key name is
 // known to the macOS key table. ok=false keeps the legacy AppleScript path
 // (literal keystrokes, unknown-key error messages).
@@ -64,8 +70,17 @@ func desktopFrontmostElementsNative(maxDepth int) (desktopFrontmostInfo, bool) {
 	if !mac.Permissions().Accessibility {
 		return desktopFrontmostInfo{}, false
 	}
-	if maxDepth <= 0 {
-		maxDepth = 8
+	// Chromium and Electron nest their web content deep: the page of a Chrome
+	// --app window has its AXWebArea at depth 9 and its buttons and fields at
+	// depth 11, a dialog's buttons two levels deeper (measured live;
+	// screen-eval saw the planner click blind with the default 8 and lose a
+	// dialog's buttons at 12). The native walk is ~20-50 ms regardless of
+	// depth (the node and time caps bound it), so the floor costs nothing,
+	// while the JXA fallback keeps the caller's depth for its per-round-trip
+	// cost.
+	const nativeMinDepth = 14
+	if maxDepth < nativeMinDepth {
+		maxDepth = nativeMinDepth
 	}
 	opts := mac.AXOptions{
 		MaxDepth: maxDepth,
@@ -88,5 +103,5 @@ func desktopFrontmostElementsNative(maxDepth int) (desktopFrontmostInfo, bool) {
 	if d, ok := nativeMainDisplay(); ok {
 		cacheDesktopPrimarySize(int(d.WidthPt), int(d.HeightPt), d.Scale)
 	}
-	return desktopFrontmostInfo{App: res.App, Window: res.Window, Elements: els, Truncated: res.Truncated}, true
+	return desktopFrontmostInfo{App: res.App, Window: res.Window, Elements: els, Truncated: res.Truncated, Truncation: res.TruncatedReason}, true
 }

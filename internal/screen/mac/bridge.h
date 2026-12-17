@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 // Thin C surface over the Objective-C / CoreGraphics bridge implemented in
-// bridge.m. Every function fails soft: capture and accessibility return NULL
+// bridge_darwin.m. Every function fails soft: capture and accessibility return NULL
 // or 0 instead of raising.
 
 typedef struct {

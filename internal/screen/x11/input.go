@@ -103,14 +103,23 @@ func postKey(e screen.Event) error {
 	})
 }
 
-// postUnicode types text through a remapped spare keycode (see bridge.c).
+// postUnicode types text through XTEST (see bridge.c): characters on the
+// keyboard on their own keycodes, the rest through a remapped spare keycode.
 func postUnicode(text string) error {
 	if text == "" {
 		return nil
 	}
 	units := utf16.Encode([]rune(text))
+	// The bridge reads unsigned int (32-bit) units; handing it the 16-bit
+	// slice read two characters per unit and past the end of the slice, so
+	// every letter of 'Ada Lovelace' arrived as CJK garbage while a lone
+	// '7' happened to work (seen live through screen-eval on Xvfb).
+	wide := make([]C.uint, len(units))
+	for i, u := range units {
+		wide[i] = C.uint(u)
+	}
 	return with(func(dpy *C.Display) error {
-		n := C.gg_x11_type_unicode(dpy, (*C.uint)(unsafe.Pointer(&units[0])), C.int(len(units)))
+		n := C.gg_x11_type_unicode(dpy, &wide[0], C.int(len(wide)))
 		if n < 0 {
 			return errors.New("screen/x11: no spare keycode to type unicode")
 		}

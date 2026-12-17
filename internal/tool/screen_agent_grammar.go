@@ -192,9 +192,17 @@ func parseAgentLine(line string) (agentCommand, error) {
 // visible change; the repeat guard reads it.
 const agentNoChangeHint = "[no visible screen change"
 
+// agentRepeatGuardProgressCap bounds identical lines that each change the
+// screen. Legitimate tasks repeat a line on purpose ("click + three times",
+// scrolling a long page) and the screen changes every time; the old rule
+// stopped on the third identical line regardless and ended both of those
+// runs early (seen live through screen-eval). The cap still ends a run on
+// a busy screen that changes whatever the planner does.
+const agentRepeatGuardProgressCap = 8
+
 // agentRepeatGuard stops a loop that keeps issuing the same line without the
 // screen ever responding: the second identical line in a row with no change
-// is already a miss, the third identical line is a loop regardless.
+// is already a miss.
 type agentRepeatGuard struct {
 	last    string
 	count   int
@@ -208,12 +216,12 @@ func (g *agentRepeatGuard) note(line string, changed bool) string {
 		g.last, g.count = line, 1
 	}
 	switch {
-	case g.count >= 3:
-		g.stopped = true
-		return fmt.Sprintf("repeat guard: %q issued %d times in a row - stopping", line, g.count)
 	case g.count >= 2 && !changed:
 		g.stopped = true
 		return fmt.Sprintf("repeat guard: %q repeated with no screen change - stopping", line)
+	case g.count >= agentRepeatGuardProgressCap:
+		g.stopped = true
+		return fmt.Sprintf("repeat guard: %q issued %d times in a row - stopping", line, g.count)
 	}
 	return ""
 }

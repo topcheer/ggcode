@@ -182,6 +182,12 @@ func ListDisplays() ([]DisplayInfo, error) {
 			return listDisplaysWlrrandr()
 		}
 	}
+	// In-process Xinerama layout first: same list the in-process capture
+	// grabs from, so `display: N` agrees with the backend, and it needs no
+	// xrandr binary. XWayland under a Wayland session never reaches here.
+	if displays, ok := x11Displays(); ok {
+		return displays, nil
+	}
 	if _, err := exec.LookPath("xrandr"); err == nil {
 		return listDisplaysXrandr()
 	}

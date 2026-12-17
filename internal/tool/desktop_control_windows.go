@@ -337,8 +337,20 @@ func executeDesktopControl(ctx context.Context, p desktopParams) (Result, error)
 		cy, _, _ := p.Call(79)
 		return Result{Content: fmt.Sprintf("virtual screen: %dx%d logical pixels (multi-monitor extent)", int32(cx), int32(cy))}, nil
 
-	case "snapshot_ui", "find_element", "find_and_click", "wait_and_click", "menu_select":
-		return Result{}, fmt.Errorf("desktop_control: action %q is not yet supported on Windows (requires UI Automation integration)", p.Action)
+	case "snapshot_ui":
+		return snapshotUI(ctx, p.MaxDepth)
+
+	case "find_element":
+		return findElement(ctx, p.Text, p.MaxDepth)
+
+	case "find_and_click":
+		return findAndClickWith(ctx, p.Text, p.MaxDepth, p.Index, winLeftClick)
+
+	case "wait_and_click":
+		return waitAndClickWith(ctx, p.Text, p.MaxDepth, p.TimeoutMs, p.Index, winLeftClick)
+
+	case "menu_select":
+		return Result{}, fmt.Errorf("desktop_control: action %q is not yet supported on Windows", p.Action)
 
 	default:
 		return Result{}, fmt.Errorf("unknown action: %s", p.Action)
@@ -445,6 +457,11 @@ func winClick(ctx context.Context, x, y int, button string, count int) (Result, 
 		return Result{}, err
 	}
 	return Result{Content: "OK"}, nil
+}
+
+// winLeftClick is the platform click for the shared find_and_click helpers.
+func winLeftClick(ctx context.Context, x, y int) (Result, error) {
+	return winClick(ctx, x, y, "left", 1)
 }
 
 func winMouseButtonEvent(ctx context.Context, x, y int, button string, down bool) (Result, error) {

@@ -4,7 +4,9 @@ package x11
 
 import (
 	"context"
+	"fmt"
 	"image/color"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,6 +132,64 @@ func TestInputKeysReachTestWindow(t *testing.T) {
 	// Unknown key names are rejected before anything is posted.
 	if err := in.Post(screen.Event{Kind: screen.EventKeyDown, Key: "nostripkey"}); err == nil {
 		t.Fatal("unknown key should be an error")
+	}
+}
+
+// TestInputUnicodeTypesKeyboardCharactersOnTheirKeycodes: a string of plain
+// keyboard characters must arrive as exactly those characters, with letters
+// on their own keycodes (uppercase via Shift), not through the spare-keycode
+// remap. The remap for every letter made Firefox type CJK garbage for
+// 'Ada Lovelace' while '7' was fine (screen-eval on Xvfb).
+func TestInputUnicodeTypesKeyboardCharactersOnTheirKeycodes(t *testing.T) {
+	requireDisplay(t)
+	if err := TestWindow(); err != nil {
+		t.Fatalf("test window: %v", err)
+	}
+	in := NewInput()
+	// Reference keycodes; each key is released again, because the server
+	// delivers no new KeyPress for a keycode that is still down.
+	tap := func(key string) int {
+		t.Helper()
+		_ = in.Post(screen.Event{Kind: screen.EventKeyDown, Key: key})
+		code, _, ok := WaitKey(2000)
+		if !ok {
+			t.Fatalf("reference %q never arrived", key)
+		}
+		_ = in.Post(screen.Event{Kind: screen.EventKeyUp, Key: key})
+		return code
+	}
+	aKey := tap("a")
+	sevenKey := tap("7")
+
+	const text = "Ada 7"
+	if err := in.Post(screen.Event{Kind: screen.EventUnicode, Text: text}); err != nil {
+		t.Fatalf("unicode: %v", err)
+	}
+	var got []rune
+	var raw []string
+	codes := map[rune]int{}
+	// Shift presses for uppercase letters arrive as key events of their own.
+	modifier := func(ks uint64) bool { return ks >= 0xFFE1 && ks <= 0xFFEE }
+	for len(got) < len(text) {
+		key, keysym, ok := WaitKey(2000)
+		raw = append(raw, fmt.Sprintf("%d/%#x", key, keysym))
+		if !ok {
+			t.Fatalf("only %q of %q arrived (events %s)", string(got), text, strings.Join(raw, " "))
+		}
+		if modifier(keysym) {
+			continue
+		}
+		got = append(got, rune(keysym))
+		codes[rune(keysym)] = int(key)
+	}
+	if string(got) != text {
+		t.Fatalf("typed %q, want %q", string(got), text)
+	}
+	if codes['a'] != int(aKey) || codes['A'] != int(aKey) {
+		t.Fatalf("'a'/'A' used keycodes %d/%d, want the keyboard's %d", codes['a'], codes['A'], aKey)
+	}
+	if codes['7'] != int(sevenKey) {
+		t.Fatalf("'7' used keycode %d, want the keyboard's %d", codes['7'], sevenKey)
 	}
 }
 

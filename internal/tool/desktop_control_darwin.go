@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/screen"
 	"github.com/topcheer/ggcode/internal/screen/mac"
@@ -575,109 +574,18 @@ tell application "System Events"
 }
 
 // snapshotUI returns the frontmost app's accessibility tree through the
-// budgeted walker shared with observations (#observe): the pre-#observe
-// walk had no time bound and could hang for 80s on a terminal grid. Every
-// element carries a @d ref and a center so the next click can use ref=.
-func snapshotUI(ctx context.Context, maxDepth int) (Result, error) {
-	info, err := desktopFrontmostElements(ctx, maxDepth)
-	if err != nil {
-		return Result{}, err
-	}
-	els := storeDesktopRefs(info.Elements)
-	content, err := renderDesktopSnapshotJSON(els, info.Truncated)
-	if err != nil {
-		return Result{}, err
-	}
-	return Result{Content: content}, nil
-}
-
-// findElement returns the elements whose role/label/value contains the
-// search text (case-insensitive), numbered with @d refs.
-func findElement(ctx context.Context, searchText string, maxDepth int) (Result, error) {
-	info, err := desktopFrontmostElements(ctx, maxDepth)
-	if err != nil {
-		return Result{}, err
-	}
-	needle := strings.ToLower(strings.TrimSpace(searchText))
-	var matches []desktopElement
-	for _, e := range info.Elements {
-		hay := strings.ToLower(e.Role + " " + e.Label)
-		if needle != "" && strings.Contains(hay, needle) {
-			matches = append(matches, e)
-		}
-	}
-
-	// Refs are per snapshot: number the full tree so a ref from a concurrent
-	// snapshot_ui stays meaningful, then report the matching subset.
-	all := storeDesktopRefs(info.Elements)
-	byOriginal := make(map[desktopElement]string, len(all))
-	for _, e := range all {
-		byOriginal[desktopElement{Role: e.Role, Label: e.Label, X: e.X, Y: e.Y, W: e.W, H: e.H, Depth: e.Depth}] = e.Ref
-	}
-	for i := range matches {
-		key := desktopElement{Role: matches[i].Role, Label: matches[i].Label, X: matches[i].X, Y: matches[i].Y, W: matches[i].W, H: matches[i].H, Depth: matches[i].Depth}
-		matches[i].Ref = byOriginal[key]
-	}
-	if len(matches) == 0 {
-		return Result{Content: "[]"}, nil
-	}
-	content, err := renderDesktopSnapshotJSON(matches, info.Truncated)
-	if err != nil {
-		return Result{}, err
-	}
-	return Result{Content: content}, nil
-}
-
+// snapshot_ui, find_element, find_and_click and wait_and_click are shared
+// with Windows (desktop_find.go); macOS clicks through mouseClick.
 func findAndClick(ctx context.Context, searchText string, maxDepth, index int) (Result, error) {
-	findRes, err := findElement(ctx, searchText, maxDepth)
-	if err != nil {
-		return Result{}, fmt.Errorf("find_element failed: %w", err)
-	}
-
-	matches, err := parseDesktopElementMatches(findRes.Content)
-	if err != nil || len(matches) == 0 {
-		return Result{Content: fmt.Sprintf("No UI element found matching %q", searchText)}, nil
-	}
-
-	m, ok := pickDesktopMatch(matches, index)
-	if !ok {
-		return Result{IsError: true, Content: fmt.Sprintf("%d framed matches for %q; index %d is out of range (index is 1-based, 0 = smallest)", countFramed(matches), searchText, index)}, nil
-	}
-	if !ok || m.Frame == nil {
-		return Result{Content: fmt.Sprintf("Found %d matches for %q but none had clickable coordinates", len(matches), searchText)}, nil
-	}
-
-	cx := int(m.Frame.X + m.Frame.W/2)
-	cy := int(m.Frame.Y + m.Frame.H/2)
-	_, err = mouseClick(ctx, cx, cy, "left", 1)
-	if err != nil {
-		return Result{}, fmt.Errorf("click at (%d,%d) failed: %w", cx, cy, err)
-	}
-	return Result{Content: fmt.Sprintf("Found %q at (%d,%d) size %.0fx%.0f among %d match(es), clicked center (%d,%d)",
-		m.Label, int(m.Frame.X), int(m.Frame.Y), m.Frame.W, m.Frame.H, countFramed(matches), cx, cy)}, nil
+	return findAndClickWith(ctx, searchText, maxDepth, index, func(ctx context.Context, x, y int) (Result, error) {
+		return mouseClick(ctx, x, y, "left", 1)
+	})
 }
 
 func waitAndClick(ctx context.Context, searchText string, maxDepth, timeoutMs, index int) (Result, error) {
-	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
-	pollInterval := 200 * time.Millisecond
-
-	lastDetail := ""
-	for first := true; first || time.Now().Before(deadline); first = false {
-		res, err := findAndClick(ctx, searchText, maxDepth, index)
-		if err == nil && !strings.Contains(res.Content, "No UI element") && !strings.Contains(res.Content, "none had clickable") {
-			return res, nil
-		}
-
-		if err != nil {
-			lastDetail = fmt.Sprintf(": last error: %v", err)
-		}
-		select {
-		case <-ctx.Done():
-			return Result{}, ctx.Err()
-		case <-time.After(pollInterval):
-		}
-	}
-	return Result{IsError: true, Content: fmt.Sprintf("Timed out waiting for element %q after %dms%s", searchText, timeoutMs, lastDetail)}, nil
+	return waitAndClickWith(ctx, searchText, maxDepth, timeoutMs, index, func(ctx context.Context, x, y int) (Result, error) {
+		return mouseClick(ctx, x, y, "left", 1)
+	})
 }
 
 func runJXA(ctx context.Context, script string) (Result, error) {

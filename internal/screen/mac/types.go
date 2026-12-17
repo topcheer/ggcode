@@ -2,7 +2,7 @@
 // input posting, ScreenCaptureKit capture, and the Accessibility tree walk,
 // behind the interfaces of internal/screen.
 //
-// The cgo implementation lives in bridge.go/bridge.m (build tag darwin && cgo).
+// The cgo implementation lives in bridge.go/bridge_darwin.m (build tag darwin && cgo).
 // A stub with the same API keeps every other build (including darwin without
 // cgo) compiling; its calls return ErrUnsupported and callers fall back to the
 // CLI tools.
@@ -53,13 +53,16 @@ type AXElement struct {
 
 // AXTreeResult is one frontmost-app accessibility walk.
 type AXTreeResult struct {
-	Error     string      `json:"error,omitempty"`
-	App       string      `json:"app"`
-	Bundle    string      `json:"bundle,omitempty"`
-	PID       int         `json:"pid"`
-	Window    string      `json:"window"`
-	Truncated bool        `json:"truncated"`
-	Elements  []AXElement `json:"elements"`
+	Error     string `json:"error,omitempty"`
+	App       string `json:"app"`
+	Bundle    string `json:"bundle,omitempty"`
+	PID       int    `json:"pid"`
+	Window    string `json:"window"`
+	Truncated bool   `json:"truncated"`
+	// TruncatedReason names the bound that stopped the walk (depth, nodes,
+	// time, child_cap) so an observation can say why elements are missing.
+	TruncatedReason string      `json:"truncated_reason,omitempty"`
+	Elements        []AXElement `json:"elements"`
 }
 
 // FocusedAppInfo identifies the frontmost application.

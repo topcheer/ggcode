@@ -51,10 +51,25 @@ func (e desktopElement) hasFrame() bool {
 }
 
 type desktopFrontmostInfo struct {
-	App       string
-	Window    string
-	Elements  []desktopElement
-	Truncated bool
+	App        string
+	Window     string
+	Elements   []desktopElement
+	Bounds     desktopWindow // walked window's rect; Valid=false when the platform does not report it
+	Truncated  bool
+	Truncation string // bound that stopped the walk (native bridge only)
+}
+
+// desktopWindow is the rect of the walked window. A web document scrolled out
+// of view still reports layout rects below the client area, so elements outside
+// this rect are not on screen: clicking their centre lands on the desktop (or
+// whatever is behind the window) instead of the element.
+type desktopWindow struct {
+	X, Y, W, H float64
+	Valid      bool
+}
+
+func (w desktopWindow) contains(x, y int) bool {
+	return w.Valid && float64(x) >= w.X && float64(x) < w.X+w.W && float64(y) >= w.Y && float64(y) < w.Y+w.H
 }
 
 type desktopWalkResult struct {
@@ -62,33 +77,72 @@ type desktopWalkResult struct {
 	err  error
 }
 
-// desktopRefs holds the @d refs of the last snapshot_ui / observation. Refs
-// are renumbered by every new snapshot, exactly like the browser tool's @e.
+// desktopRefs holds the @d refs of the last snapshot_ui / observation. A ref
+// that still names the same element (role, label, frame) keeps its number in
+// the next observation: a planner batch ("click @d26 / type X / click @d27")
+// re-observes between its lines, and renumbering made the second ref unknown or,
+// worse, point at a DIFFERENT element that had just taken over the number.
+// Numbers are never reused for a new element, so a stale ref fails safe.
 type desktopRefRegistry struct {
 	mu      sync.Mutex
 	byRef   map[string]desktopElement
+	keys    map[string]string // element identity -> ref, carried from the previous observation
+	next    int
 	lastGen int
 }
 
-var desktopRefs = &desktopRefRegistry{byRef: map[string]desktopElement{}}
+var desktopRefs = &desktopRefRegistry{byRef: map[string]desktopElement{}, keys: map[string]string{}}
+
+// desktopRefIdentity names an element across observations: same role, label and
+// frame means the same element. A label change (a counter going 3 -> 4, a button
+// becoming "Submitted") is a different identity and gets a fresh ref.
+func desktopRefIdentity(e desktopElement) string {
+	return fmt.Sprintf("%s|%s|%d,%d,%d,%d", e.Role, e.Label, int(e.X), int(e.Y), int(e.W), int(e.H))
+}
+
+// resetDesktopRefs drops the carried-over numbering (tests only).
+func resetDesktopRefs() {
+	desktopRefs.mu.Lock()
+	defer desktopRefs.mu.Unlock()
+	desktopRefs.byRef = map[string]desktopElement{}
+	desktopRefs.keys = map[string]string{}
+	desktopRefs.next = 0
+}
 
 // storeDesktopRefs numbers every framed element @d1.., replaces the registry
 // and returns the elements with their refs filled in.
 func storeDesktopRefs(els []desktopElement) []desktopElement {
 	desktopRefs.mu.Lock()
 	defer desktopRefs.mu.Unlock()
-	desktopRefs.byRef = make(map[string]desktopElement, len(els))
-	desktopRefs.lastGen++
-	n := 0
+	prev := desktopRefs.keys
+	if prev == nil {
+		prev = map[string]string{}
+	}
+	byRef := make(map[string]desktopElement, len(els))
+	keys := make(map[string]string, len(els))
 	for i := range els {
 		if !els[i].hasFrame() {
 			els[i].Ref = ""
 			continue
 		}
-		n++
-		els[i].Ref = fmt.Sprintf("@d%d", n)
-		desktopRefs.byRef[els[i].Ref] = els[i]
+		key := desktopRefIdentity(els[i])
+		ref, ok := prev[key]
+		if ok {
+			if _, taken := byRef[ref]; taken {
+				ok = false // same element twice in one list: the second needs its own number
+			}
+		}
+		if !ok {
+			desktopRefs.next++
+			ref = fmt.Sprintf("@d%d", desktopRefs.next)
+		}
+		els[i].Ref = ref
+		byRef[ref] = els[i]
+		keys[key] = ref
 	}
+	desktopRefs.byRef = byRef
+	desktopRefs.keys = keys
+	desktopRefs.lastGen++
 	return els
 }
 
@@ -263,10 +317,19 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 		}
 	}
 	if info.Truncated {
-		sb.WriteString("\n  [element walk truncated by time/node budget]")
+		if info.Truncation != "" {
+			fmt.Fprintf(&sb, "\n  [element walk truncated by the %s bound]", info.Truncation)
+		} else {
+			sb.WriteString("\n  [element walk truncated by time/node budget]")
+		}
 	}
 
-	els := elementsIntersecting(filterDesktopContainerRoles(info.Elements), target)
+	walkEls := filterDesktopContainerRoles(info.Elements)
+	var offscreen []desktopElement
+	if info.Bounds.Valid {
+		walkEls, offscreen = splitDesktopOffscreen(walkEls, info.Bounds)
+	}
+	els := elementsIntersecting(walkEls, target)
 	if shotErr == nil {
 		els = mergeOCRElements(ctx, p, els, shot, rawPath, rawScale, target)
 	}
@@ -300,9 +363,40 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 			fmt.Fprintf(&sb, "\n  (+%d more elements; observe \"full\" for the whole tree)", hidden)
 		}
 	}
+	if len(offscreen) > 0 {
+		fmt.Fprintf(&sb, "\nOff-screen (outside the window - scroll to reach; no refs):")
+		for i, e := range offscreen {
+			if i >= desktopOffscreenListCap {
+				fmt.Fprintf(&sb, "\n  (+%d more off-screen elements)", len(offscreen)-i)
+				break
+			}
+			fmt.Fprintf(&sb, "\n  %s %s", shortDesktopRole(e.Role), desktopLabelQuote(e.Label))
+		}
+	}
 	res.Content += sb.String()
 	return res
 }
+
+// splitDesktopOffscreen separates elements whose centre is outside the walked
+// window (scrolled out of view) from the on-screen ones. Off-screen elements
+// get no ref: their rects are layout positions, so clicking their centre lands
+// on whatever is beside/behind the window instead of the element.
+func splitDesktopOffscreen(els []desktopElement, win desktopWindow) (visible, offscreen []desktopElement) {
+	if !win.Valid {
+		return els, nil
+	}
+	for _, e := range els {
+		if e.hasFrame() && !win.contains(e.centerX(), e.centerY()) {
+			offscreen = append(offscreen, e)
+			continue
+		}
+		visible = append(visible, e)
+	}
+	return visible, offscreen
+}
+
+// desktopOffscreenListCap bounds the off-screen name list in the observation.
+const desktopOffscreenListCap = 12
 
 // settleOutcome reports how long the settle waited and, when change tracking
 // was active (a pre-action frame on a platform with the native probe),

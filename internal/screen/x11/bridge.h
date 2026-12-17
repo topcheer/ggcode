@@ -17,6 +17,15 @@ Display *gg_x11_open(void);
 // gg_x11_screen_geometry fills the default screen's size; returns 0 on error.
 int gg_x11_screen_geometry(Display *dpy, gg_x11_screen *out);
 
+// gg_x11_monitors fills out[0..cap) with the Xinerama layout (which the X
+// server derives from RandR monitors) in root coordinates and returns the
+// monitor count, or 0 when the server reports no layout (single screen).
+typedef struct {
+	int x, y, width, height;
+} gg_x11_monitor;
+
+int gg_x11_monitors(Display *dpy, gg_x11_monitor *out, int cap);
+
 // gg_x11_cursor reads the pointer position in root coordinates.
 int gg_x11_cursor(Display *dpy, int *x, int *y);
 
@@ -36,8 +45,10 @@ void gg_x11_button(Display *dpy, int button, int down);
 void gg_x11_key(Display *dpy, unsigned int keycode, int down);
 void gg_x11_sync(Display *dpy);
 
-// gg_x11_type_unicode types UTF-16 units by remapping a spare keycode to
-// each character's keysym. Returns the number of characters typed or -1.
+// gg_x11_type_unicode types UTF-16 units (as 32-bit words): a character on
+// the keyboard goes through its own keycode (Shift when on the shifted
+// level), anything else through a spare keycode remapped to its keysym.
+// Returns the number of characters typed or -1.
 int gg_x11_type_unicode(Display *dpy, const unsigned int *units, int n);
 
 // Test helpers: a mapped, focused window that records input events, so a

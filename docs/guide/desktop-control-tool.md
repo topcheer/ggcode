@@ -301,13 +301,16 @@ changes for callers that just want a picture.
   display), OCR from `tesseract` (install `tesseract-ocr-chi-sim` for
   Chinese). `menu_items` is macOS-only.
 - On an X11 session, ggcode builds with an in-process Xlib + XTEST backend
-  (`internal/screen/x11`, needs `libx11-dev` and `libxtst-dev` at build time):
-  pointer and keyboard actions go through the same planner as macOS (XTEST
-  fake events, `drag` honours `duration`, text is typed by remapping a spare
-  keycode) and the observation image, `screenshot` and change probe use
-  `XGetImage` instead of spawning a capture CLI per frame. Without a reachable
-  `$DISPLAY`, on Wayland, or in a cgo-free build, the `xdotool` and CLI paths
-  stay in charge.
+  (`internal/screen/x11`, needs `libx11-dev`, `libxtst-dev` and
+  `libxinerama-dev` at build time): pointer and keyboard actions go through
+  the same planner as macOS (XTEST fake events, `drag` honours `duration`,
+  text is typed by remapping a spare keycode) and the observation image,
+  `screenshot` and change probe use `XGetImage` instead of spawning a
+  capture CLI per frame. A multi-monitor desktop is split into one display
+  per Xinerama monitor (which is also how Xorg exposes a RandR layout), so
+  `display: 2` captures the second monitor and the observation follows the
+  monitor under the pointer. Without a reachable `$DISPLAY`, on Wayland, or
+  in a cgo-free build, the `xdotool` and CLI paths stay in charge.
 - On Windows the element list comes from UI Automation through Windows
   PowerShell (`System.Windows.Automation`, up to 400 elements); the capture
   probe is DPI-aware while the UIA walk and input share the DPI-unaware

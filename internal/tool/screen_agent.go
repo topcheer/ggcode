@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -61,7 +63,7 @@ func (t ScreenAgentTool) Clone() Tool {
 }
 
 func (t ScreenAgentTool) Description() string {
-	return "Run a bounded GUI planner loop on the desktop (macOS first): one call observes the screen (header + numbered element table), asks a model for the next line commands, executes them through desktop_control (deny gate, confirm_risky, dry_run, settle and held state all apply), settles, re-observes and repeats until the planner says done, the repeat guard or the safety gate stops it, or max_steps is reached. " +
+	return "Run a bounded GUI planner loop on the desktop (macOS first): one call observes the screen (header + numbered element table), asks a model for the next line commands, executes them through desktop_control (deny gate, confirm_risky, dry_run, settle and held state all apply), settles, re-observes and repeats until the planner says done (checked against the observation by verify_done), the repeat guard or the safety gate stops it, or max_steps is reached. " +
 		"Line grammar the planner uses: click <@ref|x y|\"label\"> / double_click / right_click / move x y / drag x1 y1 x2 y2 / type <text> / press <key> / scroll <up|down> [n] [at x y] / menu <Menu > Item> / wait <ms> / note <text> / done <summary>. " +
 		"Simple tasks (scroll down, page down, reload, back, new tab, close tab, next tab, zoom in/out, find <text>, minimize, fullscreen) run instantly without a model call. " +
 		"Returns a transcript with per-step timings and the final observation (annotated frame). dry_run observes the screen but previews every action without posting anything; destructive actions are refused unless confirm_risky=true. " +
@@ -104,6 +106,10 @@ func (t ScreenAgentTool) Parameters() json.RawMessage {
     "include_frame": {
       "type": "boolean",
       "description": "Attach the annotated observation frame (refs drawn, max 1280 px) to the planner prompt. Only for vision-capable planner models. Default false."
+    },
+    "verify_done": {
+      "type": "boolean",
+      "description": "Default true. When the planner claims the task is done, the fast_model (else the planner model) checks the observation for the result first; an unsupported claim is sent back to the planner with the evidence (at most twice per run)."
     }
   },
   "required": ["task"]
@@ -119,6 +125,9 @@ type screenAgentParams struct {
 	FastModel     string `json:"fast_model"`
 	RiskTimeoutMs int    `json:"risk_timeout_ms"`
 	IncludeFrame  bool   `json:"include_frame"`
+	// VerifyDone (default on) sends a claimed completion back to the planner
+	// when the fast model finds the observation does not show the result.
+	VerifyDone *bool `json:"verify_done"`
 }
 
 func (t ScreenAgentTool) currentProvider() provider.Provider {
@@ -152,6 +161,14 @@ type agentRun struct {
 	// planner prompt; lastFrame is the most recent one.
 	frames    bool
 	lastFrame *ResultImage
+	// verify runs the done check; doneChecks bounds how often a claimed
+	// completion may be sent back to the planner.
+	verify bool
+	// dumpDir (GGCODE_SCREEN_AGENT_DUMP) receives every observation and
+	// planner answer of the run: the returned transcript only carries the
+	// last observation, which is not enough to diagnose a failed eval task.
+	dumpDir    string
+	doneChecks int
 }
 
 func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Result, error) {
@@ -185,6 +202,8 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		r.riskBudget = time.Duration(in.RiskTimeoutMs) * time.Millisecond
 	}
 	r.frames = in.IncludeFrame
+	r.verify = in.VerifyDone == nil || *in.VerifyDone
+	r.dumpDir = os.Getenv("GGCODE_SCREEN_AGENT_DUMP")
 	start := time.Now()
 
 	// Instant grammar: a whole-phrase task needs no planner at all.
@@ -198,6 +217,7 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 	}
 
 	obs := r.observe(ctx)
+	dumpAgentStep(r.dumpDir, 0, "observation", obs.Content)
 	base, _, _, _ := r.probe(ctx)
 	replans := 0
 	for step := 1; step <= r.maxSteps; step++ {
@@ -206,6 +226,7 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 			debug.Log("screen", "agent planner error at step %d: %v", step, err)
 			return r.errorResult(ctx, fmt.Sprintf("planner error at step %d: %v", step, err), start), nil
 		}
+		dumpAgentStep(r.dumpDir, step, "plan", answer)
 		r.modelCalls++
 		cmds, perr := parseAgentLines(answer)
 		if perr != nil {
@@ -228,9 +249,18 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 			step-- // a replan is not a step
 			continue
 		}
+	cmdsLoop:
 		for _, c := range cmds {
 			switch c.Kind {
 			case "done":
+				// A claimed completion is checked against the observation before
+				// it ends the run: planners stop early ("premature done") when
+				// they assume an action worked. A rejected claim goes back to the
+				// planner with the evidence and the rest of the round is dropped.
+				if evidence, rejected := r.verifyDone(ctx, c.Text); rejected {
+					r.steps = append(r.steps, fmt.Sprintf("%d. (done rejected: %s)", len(r.steps)+1, evidence))
+					break cmdsLoop
+				}
 				r.summary = c.Text
 				return r.result(ctx, "done", start), nil
 			case "note", "say":
@@ -246,9 +276,20 @@ func (t ScreenAgentTool) Execute(ctx context.Context, input json.RawMessage) (Re
 			}
 		}
 		obs = r.observe(ctx)
+		dumpAgentStep(r.dumpDir, step, "observation", obs.Content)
 		base, _, _, _ = r.probe(ctx)
 	}
 	return r.result(ctx, fmt.Sprintf("max_steps %d reached - the task may be unfinished", r.maxSteps), start), nil
+}
+
+// dumpAgentStep writes one observation or planner answer to the run's dump
+// directory when GGCODE_SCREEN_AGENT_DUMP names one. A no-op otherwise.
+func dumpAgentStep(dir string, step int, name, content string) {
+	if dir == "" || content == "" {
+		return
+	}
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("step%02d-%s.txt", step, name)), []byte(content), 0o644)
 }
 
 // replan decides what to do with a plan after the screen changed while the
@@ -429,7 +470,6 @@ func (r *agentRun) plan(ctx context.Context, obs Result, step int) (string, erro
 }
 
 const agentPlannerSystem = `You plan one round of a GUI task on the user's desktop. After your answer the loop executes the lines in order, waits for the screen to settle and observes again; you are then called with the new observation.
-
 Answer with COMMAND LINES ONLY - no prose, no markdown, at most 4 lines:
   click <@ref | x y | "label">   left click on an element ref, a point, or a visible label
   double_click <@ref | x y>  /  right_click <@ref | x y>
@@ -442,7 +482,7 @@ Answer with COMMAND LINES ONLY - no prose, no markdown, at most 4 lines:
   note <text>                    records a note, acts on nothing
   done <summary>                 the task is complete
 
-Rules: prefer element refs (@eN) from the table; answer with one action when the next one depends on its result; never invent elements or coordinates you cannot justify from the observation; when the task is already complete reply only "done <summary>"; destructive actions are refused unless the caller passed confirm_risky.`
+Rules: prefer element refs (@dN) from the table; answer with one action when the next one depends on its result; never invent elements or coordinates you cannot justify from the observation; when the task is already complete reply only "done <summary>"; destructive actions are refused unless the caller passed confirm_risky. A done line is checked against the observation: before you write it, confirm the observation shows the result the task asked for (the typed text in the right field, the requested number, the confirmation message), not just that you issued the actions.`
 
 func (r *agentRun) plannerPrompt(step int, obs string) string {
 	var b strings.Builder
@@ -470,6 +510,72 @@ func (r *agentRun) plannerPrompt(step int, obs string) string {
 	}
 	b.WriteString("\nObservation:\n" + obs)
 	return b.String()
+}
+
+// Done verification: a claimed completion is checked against the latest
+// observation before it ends the run. agentMaxDoneChecks bounds how often
+// a claim may be sent back (a verifier that keeps saying no would otherwise
+// loop to max_steps); the check fails open (the claim stands) when the model
+// is unreachable.
+const (
+	agentMaxDoneChecks = 2
+	agentVerifyTimeout = 8 * time.Second
+	// agentVerifyObsMax caps the observation pasted to the verifier; the header
+	// and the first part of the element table carry the result.
+	agentVerifyObsMax = 12000
+)
+
+const agentVerifierSystem = `You verify whether a GUI task is complete. You get the task, the operator's claim that it is complete, and the current observation of the screen (header and element table). Decide from the observation only: does it show the result the task asked for - the typed text in the right field, the requested counter value, the confirmation message, the requested tab open?
+Answer with exactly one word on the first line, VERIFIED or INCOMPLETE, and one short sentence of evidence on the second line. When the observation cannot show the result either way, answer VERIFIED.`
+
+// verifyDone returns the evidence line and true when the claimed completion
+// must be sent back to the planner.
+func (r *agentRun) verifyDone(ctx context.Context, summary string) (string, bool) {
+	if !r.verify || r.dryRun || r.doneChecks >= agentMaxDoneChecks {
+		return "", false
+	}
+	p := r.tool.currentProvider()
+	if p == nil {
+		return "", false
+	}
+	if r.fast != nil {
+		p = r.fast
+	} else if r.model != "" {
+		p = provider.CloneProviderWithModel(p, r.model)
+	}
+	obs := r.lastObs
+	if len(obs) > agentVerifyObsMax {
+		obs = obs[:agentVerifyObsMax]
+	}
+	vctx, cancel := context.WithTimeout(ctx, agentVerifyTimeout)
+	defer cancel()
+	answer, err := r.tool.chat(vctx, p, []provider.Message{
+		{Role: "system", Content: []provider.ContentBlock{provider.TextBlock(agentVerifierSystem)}},
+		{Role: "user", Content: []provider.ContentBlock{provider.TextBlock(fmt.Sprintf("Task: %s\nClaimed completion: %s\n\nCurrent observation:\n%s", r.task, summary, obs))}},
+	})
+	if err != nil {
+		debug.Log("screen", "done verification skipped: %v", err)
+		return "", false
+	}
+	if !agentVerifierRejects(answer) {
+		return "", false
+	}
+	r.doneChecks++
+	return agentVerifierEvidence(answer), true
+}
+
+// agentVerifierRejects reads the verifier's first line.
+func agentVerifierRejects(answer string) bool {
+	first, _, _ := strings.Cut(strings.TrimSpace(answer), "\n")
+	return strings.Contains(strings.ToUpper(first), "INCOMPLETE")
+}
+
+func agentVerifierEvidence(answer string) string {
+	lines := strings.SplitN(strings.TrimSpace(answer), "\n", 2)
+	if len(lines) == 2 {
+		return strings.TrimSpace(lines[1])
+	}
+	return strings.TrimSpace(answer)
 }
 
 func (r *agentRun) result(ctx context.Context, status string, start time.Time) Result {
@@ -522,11 +628,32 @@ func (t ScreenAgentTool) chat(ctx context.Context, p provider.Provider, msgs []p
 	if t.chatFn != nil {
 		return t.chatFn(ctx, p, msgs)
 	}
-	resp, err := p.Chat(ctx, msgs, nil)
+	// Streaming, not Chat: thinking-model endpoints (zai cn-coding-openai,
+	// seen live with glm-4.6) refuse non-streaming requests outright with
+	// "streaming is required for operations that may take longer than 10
+	// minutes", and the planner's answers are short, so only text deltas
+	// matter here.
+	ch, err := p.ChatStream(ctx, msgs, nil)
 	if err != nil {
 		return "", err
 	}
-	return extractText(resp), nil
+	var b strings.Builder
+	for ev := range ch {
+		switch ev.Type {
+		case provider.StreamEventText:
+			b.WriteString(ev.Text)
+		case provider.StreamEventError:
+			if ev.Error != nil {
+				return b.String(), ev.Error
+			}
+		case provider.StreamEventDone:
+			return b.String(), nil
+		}
+	}
+	if b.Len() == 0 {
+		return "", fmt.Errorf("model stream ended without text")
+	}
+	return b.String(), nil
 }
 
 func (t ScreenAgentTool) sleep(ctx context.Context, d time.Duration) {

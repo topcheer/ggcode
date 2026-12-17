@@ -239,15 +239,61 @@ def safe_child_count(node):
     except Exception:
         return 0
 
+def node_name(node):
+    name = node.get_name()
+    if name:
+        return name
+    # Static text (a counter's value, a result line, a filename) lives in the
+    # Text interface, not the name. Firefox exposes <div>3</div> as a section
+    # whose only child is an unnamed text leaf with no extent of its own, so
+    # nothing reached the observation and a planner that cannot see the
+    # screenshot had no way to read what the page displays. The text stands in
+    # for the name when the node's own children carry none (a container with
+    # named children is summarised by them instead) and the text is short,
+    # which keeps paragraphs out of the table.
+    try:
+        for i in range(safe_child_count(node)):
+            child = node.get_child_at_index(i)
+            if child is not None and child.get_name():
+                return ""
+    except Exception:
+        return ""
+    try:
+        n = node.get_character_count()
+    except Exception:
+        return ""
+    if n <= 0 or n > 80:
+        return ""
+    try:
+        return (node.get_text(0, n) or "").strip()
+    except Exception:
+        return ""
+
 def walk(node, depth):
     if node is None or depth > max_depth:
         return
+    role = ""
+    try:
+        role = node.get_role_name()
+        if role in ("document web", "document frame"):
+            # Firefox exposes background tabs too (a hidden New Tab page put
+            # its shortcuts into the element table and crowded the real page
+            # past the list cap): skip web documents that are not showing.
+            try:
+                showing = node.get_state_set().contains(Atspi.StateType.SHOWING)
+            except Exception:
+                showing = True
+            if not showing:
+                return
+    except Exception:
+        pass
     try:
         ext = node.get_extents(Atspi.CoordType.SCREEN)
-        if ext and (ext.width > 0 or ext.height > 0 or node.get_name()):
+        name = node_name(node)
+        if ext and (ext.width > 0 or ext.height > 0 or name):
             print(json.dumps({
-                "role": node.get_role_name(),
-                "name": node.get_name() or "",
+                "role": role,
+                "name": name,
                 "x": ext.x, "y": ext.y, "w": ext.width, "h": ext.height,
             }), flush=True)
     except Exception:
@@ -284,8 +330,11 @@ walk(active, 0)
 `
 
 func atspiRun(ctx context.Context, maxDepth int) ([]ATSPIElement, error) {
-	if maxDepth <= 0 {
-		maxDepth = 8
+	// Chromium and Firefox nest web content as deep as on the mac (the page's
+	// controls at depth 9-11, a dialog's buttons deeper); the walk is fast, so
+	// the floor costs nothing and keeps the platforms consistent.
+	if maxDepth < 14 {
+		maxDepth = 14
 	}
 	tmp, err := os.CreateTemp("", "ggcode-atspi-*.py")
 	if err != nil {
@@ -299,6 +348,12 @@ func atspiRun(ctx context.Context, maxDepth int) ([]ATSPIElement, error) {
 	tmp.Close()
 
 	out, err := exec.CommandContext(ctx, "python3", tmp.Name(), fmt.Sprintf("%d", maxDepth)).Output()
+	if p := os.Getenv("GGCODE_ATSPI_RAW"); p != "" {
+		// Debug aid: the raw walk before any filtering, to see what a page
+		// exposes (a counter's value, a dialog's buttons) when the observation
+		// does not show it.
+		_ = os.WriteFile(p, out, 0o644)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("AT-SPI probe failed: %w (requires python3-gi with gir1.2-atspi-2.0; on headless Xvfb there is no a11y bridge)", err)
 	}
