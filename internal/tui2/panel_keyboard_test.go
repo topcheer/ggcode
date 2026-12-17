@@ -88,6 +88,9 @@ func TestPanelKeyboardContract(t *testing.T) {
 			}
 			tc.open(sh)
 			waitForUI(t, app, tc.name+" open", func() bool { return sh.liveTopLayer() != nil })
+			sim.InjectKey(tcell.KeyUp, 0, 0)
+			sim.InjectKey(tcell.KeyDown, 0, 0)
+			waitForUI(t, app, tc.name+" still open after arrows", func() bool { return sh.liveTopLayer() != nil })
 			sim.InjectKey(tcell.KeyEsc, 0, 0)
 			waitForUI(t, app, tc.name+" closed", func() bool { return sh.liveTopLayer() == nil })
 			waitForUI(t, app, tc.name+" focus", func() bool { return app.Focused() == sh.composer.Node })
