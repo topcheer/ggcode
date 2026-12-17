@@ -134,26 +134,26 @@ func sessionDetailMarkdown(sess SessionSummary) string {
 	return strings.TrimSpace(b.String())
 }
 
-func skillDetailMarkdown(info SkillInfo) string {
+func (s *Shell) skillDetailMarkdown(info SkillInfo) string {
 	var b strings.Builder
 	b.WriteString("## " + info.Name + "\n\n")
 	if strings.TrimSpace(info.Description) != "" {
 		b.WriteString(strings.TrimSpace(info.Description) + "\n\n")
 	}
-	b.WriteString(mdField("source", info.Source))
-	b.WriteString(mdField("when to use", info.WhenToUse))
-	b.WriteString(mdField("arguments", info.ArgumentHint))
-	b.WriteString(mdField("path", "`"+info.Path+"`"))
+	b.WriteString(mdField(s.trUI("source"), info.Source))
+	b.WriteString(mdField(s.trUI("when to use"), info.WhenToUse))
+	b.WriteString(mdField(s.trUI("arguments"), info.ArgumentHint))
+	b.WriteString(mdField(s.trUI("path"), "`"+info.Path+"`"))
 	return strings.TrimSpace(b.String())
 }
 
-func toolDetailMarkdown(info ToolInfo) string {
+func (s *Shell) toolDetailMarkdown(info ToolInfo) string {
 	var b strings.Builder
 	b.WriteString("## " + info.Name + "\n\n")
 	if strings.TrimSpace(info.Description) != "" {
 		b.WriteString(strings.TrimSpace(info.Description) + "\n\n")
 	}
-	b.WriteString(mdField("tool", "`"+info.Name+"`"))
+	b.WriteString(mdField(s.trUI("tool"), "`"+info.Name+"`"))
 	return strings.TrimSpace(b.String())
 }
 

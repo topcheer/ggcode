@@ -42,3 +42,25 @@ func TestMCPAndIMDetailsChinese(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillAndToolDetailsChinese(t *testing.T) {
+	sh := newPaletteHintShell(t)
+	sh.SetLanguage("zh")
+
+	skill := SkillInfo{
+		Name: "deploy", Description: "Deploy the app", WhenToUse: "before release",
+		Source: "project", Path: "/tmp/skill", ArgumentHint: "env",
+	}
+	md := sh.skillDetailMarkdown(skill)
+	for _, want := range []string{"来源", "使用时机", "参数", "路径"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("skill detail missing %q:\n%s", want, md)
+		}
+	}
+
+	tool := ToolInfo{Name: "bash", Description: "Run a shell command"}
+	md = sh.toolDetailMarkdown(tool)
+	if !strings.Contains(md, "工具") {
+		t.Fatalf("tool detail missing 工具:\n%s", md)
+	}
+}

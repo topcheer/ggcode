@@ -62,17 +62,17 @@ func (s *Shell) OpenSkills() {
 					lines = append(lines, compactOneLine(sk.Description, 150))
 				}
 				if sk.WhenToUse != "" {
-					lines = append(lines, "when: "+compactOneLine(sk.WhenToUse, 140))
+					lines = append(lines, s.trUI("when")+": "+compactOneLine(sk.WhenToUse, 140))
 				}
 				meta := []string{}
 				if sk.Source != "" {
-					meta = append(meta, "source: "+sk.Source)
+					meta = append(meta, s.trUI("source")+": "+sk.Source)
 				}
 				if sk.Path != "" {
-					meta = append(meta, "path: "+sk.Path)
+					meta = append(meta, s.trUI("path")+": "+sk.Path)
 				}
 				if sk.ArgumentHint != "" {
-					meta = append(meta, "args: "+sk.ArgumentHint)
+					meta = append(meta, s.trUI("args")+": "+sk.ArgumentHint)
 				}
 				if len(meta) > 0 {
 					lines = append(lines, compactOneLine(strings.Join(meta, " \u00b7 "), 150))
@@ -83,9 +83,9 @@ func (s *Shell) OpenSkills() {
 		},
 		Hint: func(n int) string {
 			if len(s.skillsList) == 0 {
-				return "no skills configured \u00b7 add skills in .ggcode/skills or ~/.ggcode/skills \u00b7 esc close"
+				return s.trUI("no skills configured") + " \u00b7 " + s.trUI("add skills in .ggcode/skills or ~/.ggcode/skills") + " \u00b7 " + s.trUI("esc close")
 			}
-			return fmt.Sprintf("%d/%d skills \u00b7 enter insert prompt \u00b7 esc close", n, len(s.skillsList))
+			return fmt.Sprintf("%d/%d %s \u00b7 %s \u00b7 %s", n, len(s.skillsList), s.trUI("skills"), s.trUI("enter insert prompt"), s.trUI("esc close"))
 		},
 		DetailMarkdown: func(pl *listPanelState, idx int) string {
 			item, ok := pl.selected()
@@ -94,7 +94,7 @@ func (s *Shell) OpenSkills() {
 			}
 			for _, sk := range s.skillsList {
 				if sk.Name == item.ID {
-					return skillDetailMarkdown(sk)
+					return s.skillDetailMarkdown(sk)
 				}
 			}
 			return ""
@@ -168,9 +168,9 @@ func (s *Shell) OpenTools() {
 		},
 		Hint: func(n int) string {
 			if len(s.toolsList) == 0 {
-				return "no tools registered \u00b7 esc close"
+				return s.trUI("no tools registered") + " \u00b7 " + s.trUI("esc close")
 			}
-			return fmt.Sprintf("%d/%d tools \u00b7 enter copy tool name \u00b7 esc close", n, len(s.toolsList))
+			return fmt.Sprintf("%d/%d %s \u00b7 %s \u00b7 %s", n, len(s.toolsList), s.trUI("tools"), s.trUI("enter copy tool name"), s.trUI("esc close"))
 		},
 		DetailMarkdown: func(pl *listPanelState, idx int) string {
 			item, ok := pl.selected()
@@ -179,7 +179,7 @@ func (s *Shell) OpenTools() {
 			}
 			for _, ti := range s.toolsList {
 				if ti.Name == item.ID {
-					return toolDetailMarkdown(ti)
+					return s.toolDetailMarkdown(ti)
 				}
 			}
 			return ""
@@ -344,15 +344,15 @@ func (s *Shell) OpenFiles() {
 		Detail: func(pl *listPanelState, idx int) string {
 			item, ok := pl.selected()
 			if !ok {
-				return "directory: " + s.fileDisplayDir()
+				return s.trUI("directory") + ": " + s.fileDisplayDir()
 			}
 			switch {
 			case strings.HasPrefix(item.ID, "dir:"):
 				name := strings.TrimPrefix(item.ID, "dir:")
 				if name == ".." {
-					return "parent directory"
+					return s.trUI("parent directory")
 				}
-				return "directory: " + strings.TrimPrefix(s.fileDisplayDir(), "/") + "/" + name
+				return s.trUI("directory") + ": " + strings.TrimPrefix(s.fileDisplayDir(), "/") + "/" + name
 			case strings.HasPrefix(item.ID, "file:"):
 				name := strings.TrimPrefix(item.ID, "file:")
 				rel := filepath.ToSlash(filepath.Join(s.fileDir, name))
@@ -366,9 +366,9 @@ func (s *Shell) OpenFiles() {
 		},
 		Hint: func(n int) string {
 			if n == 0 {
-				return "empty directory \u00b7 filter: " + s.fileDisplayDir() + " \u00b7 backspace up \u00b7 esc close"
+				return s.trUI("empty directory") + " \u00b7 " + s.trUI("filter") + ": " + s.fileDisplayDir() + " \u00b7 " + s.trUI("backspace up") + " \u00b7 " + s.trUI("esc close")
 			}
-			return fmt.Sprintf("%d entries \u00b7 %s \u00b7 enter open/insert \u00b7 backspace up \u00b7 esc close", n, s.fileDisplayDir())
+			return fmt.Sprintf("%d %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s", n, s.trUI("entries"), s.fileDisplayDir(), s.trUI("enter open/insert"), s.trUI("backspace up"), s.trUI("esc close"))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.activateFileItem(pl, item)
