@@ -15,6 +15,7 @@ import (
 	"github.com/topcheer/ggcode/internal/metrics"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/session"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
@@ -42,6 +43,9 @@ func NewAgentBackend(ag *agent.Agent, policy permission.PermissionPolicy) *Agent
 			b.liveMetrics = append(b.liveMetrics, ev)
 			b.mu.Unlock()
 		})
+		ag.SetUsageHandler(func(usage provider.TokenUsage) {
+			b.RecordUsage(usage, ag.UsageSource())
+		})
 	}
 	return b
 }
@@ -52,6 +56,7 @@ func (b *AgentBackend) AttachSession(store session.Store, ses *session.Session) 
 	b.mu.Lock()
 	b.store = store
 	b.ses = ses
+	b.usage = provider.TokenUsage{}
 	b.liveMetrics = nil
 	if b.persisted == nil {
 		b.persisted = make(map[string]int)
@@ -110,12 +115,75 @@ func (b *AgentBackend) Info() SessionInfo {
 		if m := strings.TrimSpace(ses.Model); m != "" {
 			info.Model = m
 		}
+		sessionUsage := ses.UsageForEndpoint(ses.Vendor, ses.Endpoint)
+		if sessionUsage.Total() > 0 || usage.Total() == 0 {
+			usage = sessionUsage
+		}
 	}
 	info.InputTokens = usage.InputTokens
 	info.OutputTokens = usage.OutputTokens
 	info.CacheReadTokens = usage.CacheRead
 	info.CacheWriteTokens = usage.CacheWrite
+	info.PromptTokensTotal = usage.PromptTokensTotal
 	return info
+}
+
+// RecordUsage persists one LLM call's token usage into the attached session,
+// mirroring the legacy Bubble Tea sidebar accounting so the sidebar stats
+// cover the whole session (including restored history). When no session is
+// attached the usage is only kept as the live fallback shown by Info.
+func (b *AgentBackend) RecordUsage(usage provider.TokenUsage, source string) {
+	if usage.Total() <= 0 && usage.PromptTokensTotal <= 0 {
+		return
+	}
+	b.mu.Lock()
+	store := b.store
+	ses := b.ses
+	if ses == nil {
+		b.usage = b.usage.Add(usage)
+		b.mu.Unlock()
+		return
+	}
+	b.mu.Unlock()
+
+	var entry session.UsageEntry
+	apply := func() {
+		ses.TokenUsage = ses.TokenUsage.Add(usage)
+		ses.AddUsageForEndpoint(ses.Vendor, ses.Endpoint, usage)
+		ses.UpdatedAt = time.Now()
+		entry = session.UsageEntry{
+			Timestamp: time.Now(),
+			Model:     ses.Model,
+			Vendor:    ses.Vendor,
+			Endpoint:  ses.Endpoint,
+			Source:    source,
+			Usage:     usage,
+		}
+	}
+	if store != nil {
+		store.WithSessionLocked(ses, apply)
+	} else {
+		apply()
+	}
+	ses.AddUsageHistoryEntry(entry)
+
+	if store == nil {
+		return
+	}
+	safego.Go("tui2.session.usage", func() {
+		if jsonlStore, ok := store.(*session.JSONLStore); ok {
+			if err := jsonlStore.AppendMetaToDisk(ses); err != nil {
+				debug.Log("tui2", "append usage meta: %v", err)
+			}
+			if err := jsonlStore.AppendUsageEntry(ses, entry); err != nil {
+				debug.Log("tui2", "append usage entry: %v", err)
+			}
+			return
+		}
+		if err := store.Save(ses); err != nil {
+			debug.Log("tui2", "persist usage: %v", err)
+		}
+	})
 }
 
 // CyclePermissionMode switches the live policy between supervised and bypass
