@@ -69,7 +69,7 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 - [ ] T7.3 Compare against legacy for each matrix row; record any remaining accepted gaps with severity/owner in `UX_MATRIX.md`. [R5, R8]
 - [ ] T7.4 Capture final screenshots at 80×24 and 120×40; compare with baseline and confirm no visual regression. [R6, R8]
 - [ ] T7.5 Update `PARITY_AUDIT.md`, help docs, and release notes; open the implementation PR(s) with the matrix attached. [R5, R7, R8]
-- [ ] T7.6 After merge, rebuild/install the binary and run the smoke checklist once more. [R8]
+- [x] T7.6 After merge, rebuild/install the binary and run the smoke checklist once more. [R8]
 
 ## Acceptance gate
 
