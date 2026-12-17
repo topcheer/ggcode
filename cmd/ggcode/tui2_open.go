@@ -59,6 +59,24 @@ type tui2RuntimeDeps struct {
 	core                *agentruntime.InteractiveRuntimeCore
 }
 
+// tui2RestartArgs builds the command line for an exec handoff from the opentui
+// shell. Every restart path (manual /restart, /update, workspace/profile switch)
+// must preserve the frontend flag; update used to omit --tui=opentui and fell
+// back to the legacy Bubble Tea UI after restarting.
+func tui2RestartArgs(configPath, resumeID string, bypass bool) []string {
+	args := []string{"--tui=opentui"}
+	if configPath != "" {
+		args = append(args, "--config", configPath)
+	}
+	if resumeID != "" {
+		args = append(args, "--resume", resumeID)
+	}
+	if bypass {
+		args = append(args, "--bypass")
+	}
+	return args
+}
+
 // runOpenTUI is the opt-in --tui=opentui frontend. It reuses the same agent,
 // permission policy, and session store as the Bubble Tea REPL, wiring them
 // through tui2.AgentBackend.
@@ -113,6 +131,15 @@ func runOpenTUI(
 	}
 
 	backend := tui2.NewAgentBackend(ag, policy)
+	currentSessionID := func() string {
+		if cur := backend.Session(); cur != nil && cur.ID != "" {
+			return cur.ID
+		}
+		if ses != nil {
+			return ses.ID
+		}
+		return ""
+	}
 	taskMgr := task.NewManager()
 	deps.taskMgr = taskMgr
 	cronSessionID := resumeID
@@ -187,14 +214,7 @@ func runOpenTUI(
 			if err != nil {
 				return err
 			}
-			args := make([]string, 0, 4)
-			args = append(args, "--tui=opentui")
-			if deps.configPath != "" {
-				args = append(args, "--config", deps.configPath)
-			}
-			if ag != nil && ag.IsAutopilotMode() {
-				args = append(args, "--bypass")
-			}
+			args := tui2RestartArgs(deps.configPath, "", ag != nil && ag.IsAutopilotMode())
 			old, err := os.Getwd()
 			if err != nil {
 				return err
@@ -222,14 +242,7 @@ func runOpenTUI(
 			if err != nil {
 				return err
 			}
-			args := make([]string, 0, 5)
-			args = append(args, "--tui=opentui")
-			if path != "" {
-				args = append(args, "--config", path)
-			}
-			if ag != nil && ag.IsAutopilotMode() {
-				args = append(args, "--bypass")
-			}
+			args := tui2RestartArgs(path, "", ag != nil && ag.IsAutopilotMode())
 			lockID := locks.currentSessionID()
 			locks.release()
 			if err := restart.ExecRestart(executable, args, os.Environ()); err != nil {
@@ -765,17 +778,7 @@ func runOpenTUI(
 		},
 		OnRestart: func(debugMode bool) {
 			execPath, _ := os.Executable()
-			args := make([]string, 0, 5)
-			args = append(args, "--tui=opentui")
-			if deps.configPath != "" {
-				args = append(args, "--config", deps.configPath)
-			}
-			if ses != nil && ses.ID != "" {
-				args = append(args, "--resume", ses.ID)
-			}
-			if ag != nil && ag.IsAutopilotMode() {
-				args = append(args, "--bypass")
-			}
+			args := tui2RestartArgs(deps.configPath, currentSessionID(), ag != nil && ag.IsAutopilotMode())
 			if debugMode {
 				_ = os.Setenv("GGCODE_DEBUG", "1")
 			}
@@ -821,24 +824,12 @@ func runOpenTUI(
 			svc := update.NewService(version.Display(), execPath, deps.configPath, workingDir)
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			resume := ""
-			if ses != nil {
-				resume = ses.ID
-			}
+			resume := currentSessionID()
 			prepared, err := svc.Prepare(ctx, resume)
 			if err != nil {
 				return "", err
 			}
-			args := make([]string, 0, 4)
-			if deps.configPath != "" {
-				args = append(args, "--config", deps.configPath)
-			}
-			if resume != "" {
-				args = append(args, "--resume", resume)
-			}
-			if ag != nil && ag.IsAutopilotMode() {
-				args = append(args, "--bypass")
-			}
+			args := tui2RestartArgs(deps.configPath, resume, ag != nil && ag.IsAutopilotMode())
 			lockID := locks.currentSessionID()
 			locks.release()
 			if err := restart.ExecRestart(execPath, args, os.Environ()); err != nil {
