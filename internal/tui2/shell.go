@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/filemention"
 	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -89,6 +90,7 @@ type Options struct {
 	OnBugReport         func() string
 	OnCommitPrompt      func(amend bool, custom string) (string, error)
 	OnLanChatReport     func() string
+	LANChat             LANChatSink
 	OnGuidance          func(arg string) string
 	OnForecast          func(arg string) string
 	OnLanguageChange    func(lang string) error
@@ -228,6 +230,9 @@ type Shell struct {
 	list                   *widgets.VirtualList
 	composerWrap           *core.Node
 	composer               *widgets.Textarea
+	composerPrompt         *widgets.Text
+	composerMode           composerMode
+	shellRun               *shellRunState
 	composerPreview        *core.Node
 	composerPreviewText    *widgets.Text
 	composerPreviewImage   *core.Node
@@ -303,61 +308,64 @@ type Shell struct {
 	subagentsPanel *listPanelState
 	swarmPanel     *listPanelState
 
-	mcpPanel         *listPanelState
-	mcpInfos         []MCPInfo
-	imPanel          *listPanelState
-	imInfos          []IMAdapterInfo
-	skillsPanel      *listPanelState
-	lanChatPanel     *listPanelState
-	impersonatePanel *listPanelState
-	streamPanel      *listPanelState
-	knightPanel      *listPanelState
-	onboardPanel     *listPanelState
-	language         string
-	updatePanel      *listPanelState
-	skillsList       []SkillInfo
-	toolsPanel       *listPanelState
-	toolsList        []ToolInfo
-	filesPanel       *listPanelState
-	fileRoot         string
-	fileDir          string
-	sessionsPanel    *listPanelState
-	searchPanel      *listPanelState
-	searchCache      map[string][]SessionSearchHit
-	searchInflight   map[string]bool
-	configPanel      *listPanelState
-	usagePanel       *listPanelState
-	usageCache       []UsageInfo
-	usageLoaded      bool
-	usageInflight    bool
-	statsOpen        bool
-	statsDLG         *widgets.Dialog
-	statsMD          *widgets.Markdown
-	goalOpen         bool
-	goalDLG          *widgets.Dialog
-	goalMD           *widgets.Markdown
-	inspectorPanel   *listPanelState
-	branchesPanel    *listPanelState
-	contextOpen      bool
-	contextDLG       *widgets.Dialog
-	contextMD        *widgets.Markdown
-	diffOpen         bool
-	diffDLG          *widgets.Dialog
-	diffView         *widgets.Diff
-	diffRoot         string
-	checkpointsPanel *listPanelState
-	debugOpen        bool
-	debugDLG         *widgets.Dialog
-	debugText        *widgets.Text
-	tasksPanel       *listPanelState
-	cronPanel        *listPanelState
-	cronForm         *cronFormState
-	mcpForm          *mcpFormState
-	imForm           *imFormState
-	imPicker         *imPickerState
-	settingsForm     *settingsFormState
-	pluginsPanel     *listPanelState
-	hooksPanel       *listPanelState
+	mcpPanel            *listPanelState
+	mcpInfos            []MCPInfo
+	imPanel             *listPanelState
+	imInfos             []IMAdapterInfo
+	skillsPanel         *listPanelState
+	lanChatPanel        *listPanelState
+	lanChat             LANChatSink
+	lanChatMentionPanel *listPanelState
+	impersonatePanel    *listPanelState
+	streamPanel         *listPanelState
+	knightPanel         *listPanelState
+	onboardPanel        *listPanelState
+	language            string
+	updatePanel         *listPanelState
+	skillsList          []SkillInfo
+	toolsPanel          *listPanelState
+	toolsList           []ToolInfo
+	filesPanel          *listPanelState
+	fileRoot            string
+	fileDir             string
+	fileMentionMode     bool
+	sessionsPanel       *listPanelState
+	searchPanel         *listPanelState
+	searchCache         map[string][]SessionSearchHit
+	searchInflight      map[string]bool
+	configPanel         *listPanelState
+	usagePanel          *listPanelState
+	usageCache          []UsageInfo
+	usageLoaded         bool
+	usageInflight       bool
+	statsOpen           bool
+	statsDLG            *widgets.Dialog
+	statsMD             *widgets.Markdown
+	goalOpen            bool
+	goalDLG             *widgets.Dialog
+	goalMD              *widgets.Markdown
+	inspectorPanel      *listPanelState
+	branchesPanel       *listPanelState
+	contextOpen         bool
+	contextDLG          *widgets.Dialog
+	contextMD           *widgets.Markdown
+	diffOpen            bool
+	diffDLG             *widgets.Dialog
+	diffView            *widgets.Diff
+	diffRoot            string
+	checkpointsPanel    *listPanelState
+	debugOpen           bool
+	debugDLG            *widgets.Dialog
+	debugText           *widgets.Text
+	tasksPanel          *listPanelState
+	cronPanel           *listPanelState
+	cronForm            *cronFormState
+	mcpForm             *mcpFormState
+	imForm              *imFormState
+	imPicker            *imPickerState
+	settingsForm        *settingsFormState
+	pluginsPanel        *listPanelState
+	hooksPanel          *listPanelState
 
 	paletteOpen   bool
 	paletteDLG    *widgets.Dialog
@@ -451,6 +459,7 @@ func New(opts Options) *Shell {
 		imageProtocol:   opts.ImageProtocol,
 		stickyScreen:    sticky,
 		draftsDir:       strings.TrimSpace(opts.DraftsDir),
+		lanChat:         opts.LANChat,
 		sidebarShown:    true,
 		sidebarGrouping: "recency",
 		modelOptions:    append([]ModelOption(nil), opts.ModelOptions...),
@@ -908,15 +917,15 @@ func (s *Shell) buildComposer(root *core.Node) {
 	}
 	root.AddChild(s.composerWrap)
 
-	prompt := widgets.NewText("tui2.composer.prompt", widgets.TextOptions{
+	s.composerPrompt = widgets.NewText("tui2.composer.prompt", widgets.TextOptions{
 		Text:  "\u276f",
 		Style: core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel},
 		Wrap:  textutil.NoWrap,
 	})
-	prompt.Node.Style.Height = core.Px(1)
-	prompt.Node.Style.FlexShrink = 0
-	prompt.Node.Style.Margin = core.Insets{Right: 1}
-	s.composerWrap.AddChild(prompt.Node)
+	s.composerPrompt.Node.Style.Height = core.Px(1)
+	s.composerPrompt.Node.Style.FlexShrink = 0
+	s.composerPrompt.Node.Style.Margin = core.Insets{Right: 1}
+	s.composerWrap.AddChild(s.composerPrompt.Node)
 
 	s.composer = widgets.NewTextarea("tui2.composer", widgets.TextareaOptions{
 		Style:        core.Style{Bg: th.Panel, Fg: th.Text},
@@ -939,6 +948,9 @@ func (s *Shell) buildComposer(root *core.Node) {
 		if (ev.Key == core.KeyBackspace || ev.Key == core.KeyDelete) &&
 			len(s.pendingImages) > 0 && strings.TrimSpace(s.composer.Value()) == "" {
 			s.removeLatestPendingImage()
+			return true
+		}
+		if s.handleComposerModeKey(ev) {
 			return true
 		}
 		if s.handleSlashNavKey(ev) {
@@ -1147,7 +1159,7 @@ const (
 	composerBusyPlaceholder = "Follow-up\u2026  (enter queues \u00b7 esc cancels run)"
 )
 
-const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- **Ctrl+F** find \u00b7 **Ctrl+R** prompt history\n- **Alt+\u2191/\u2193** sessions \u00b7 **Alt+E** expand \u00b7 **Ctrl+G** effort\n- **Alt+I** latest image \u00b7 **Alt+C** copy last response\n- **Alt+F** filter sidebar \u00b7 **Alt+T** notification history \u00b7 **Alt+B** bookmark\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
+const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **$** shell \u00b7 **#** LAN chat \u00b7 **@** file mention\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- **Ctrl+F** find \u00b7 **Ctrl+R** prompt history\n- **Alt+\u2191/\u2193** sessions \u00b7 **Alt+E** expand \u00b7 **Ctrl+G** effort\n- **Alt+I** latest image \u00b7 **Alt+C** copy last response\n- **Alt+F** filter sidebar \u00b7 **Alt+T** notification history \u00b7 **Alt+B** bookmark\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
 
 func entryFromMessage(m Message) *Entry {
 	switch strings.ToLower(m.Role) {
@@ -1262,6 +1274,26 @@ func (s *Shell) Submit(text string) {
 	if text == "" {
 		s.clearDraftForSession(s.activeSess)
 		return
+	}
+	if s.composerMode == composerShell {
+		s.clearDraftForSession(s.activeSess)
+		s.hideSlashSuggestions()
+		s.submitShellCommand(text)
+		return
+	}
+	if s.composerMode == composerChat {
+		s.clearDraftForSession(s.activeSess)
+		s.hideSlashSuggestions()
+		s.submitChatMessage(text)
+		return
+	}
+	if strings.Contains(text, "@") {
+		expanded, err := filemention.ExpandMentions(text, s.info().WorkingDir)
+		if err != nil {
+			s.appendEntry(&Entry{Kind: EntryError, Text: "Could not expand file mentions: " + err.Error()}, true)
+			return
+		}
+		text = expanded
 	}
 	if s.compacting {
 		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)

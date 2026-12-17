@@ -312,6 +312,16 @@ func (s *Shell) fileListItems(query string) []widgets.SelectItem {
 // OpenFiles opens the workspace file browser. Enter opens directories or
 // inserts the selected file's relative path into the composer.
 func (s *Shell) OpenFiles() {
+	s.openFiles(false)
+}
+
+// openMentionPicker opens the file browser in @-mention mode: selecting a
+// file inserts an @relative/path token instead of a bare path.
+func (s *Shell) openMentionPicker() {
+	s.openFiles(true)
+}
+
+func (s *Shell) openFiles(mention bool) {
 	if s.filesPanel != nil || s.approval != nil || s.liveTopLayer() != nil {
 		return
 	}
@@ -330,6 +340,7 @@ func (s *Shell) OpenFiles() {
 	}
 	s.fileRoot = root
 	s.fileDir = ""
+	s.fileMentionMode = mention
 	p := s.openListPanel(listPanelConfig{
 		ID:          "files.panel",
 		Title:       s.fileTitle(),
@@ -403,7 +414,13 @@ func (s *Shell) OpenFiles() {
 			}
 			return false
 		},
-		OnClose: func() { s.filesPanel = nil },
+		OnClose: func() {
+			s.filesPanel = nil
+			s.fileMentionMode = false
+			if s.composer != nil {
+				s.app.Focus(s.composer.Node)
+			}
+		},
 	})
 	s.filesPanel = p
 }
@@ -446,6 +463,11 @@ func (s *Shell) activateFileItem(pl *listPanelState, item widgets.SelectItem) {
 	case strings.HasPrefix(item.ID, "file:"):
 		name := strings.TrimPrefix(item.ID, "file:")
 		rel := filepath.ToSlash(filepath.Join(s.fileDir, name))
+		if s.fileMentionMode {
+			s.insertMentionToken(rel)
+			pl.close()
+			return
+		}
 		cur := strings.TrimSpace(s.composer.Value())
 		if cur == "" {
 			s.composer.SetValue(rel)
@@ -458,4 +480,18 @@ func (s *Shell) activateFileItem(pl *listPanelState, item widgets.SelectItem) {
 		s.toast("Inserted path: "+rel, s.theme.Success)
 		s.SetStatus("Inserted path: " + rel)
 	}
+}
+
+func (s *Shell) insertMentionToken(rel string) {
+	cur := strings.TrimSpace(s.composer.Value())
+	token := "@" + rel + " "
+	if cur == "" {
+		s.composer.SetValue(token)
+	} else {
+		s.composer.SetValue(strings.TrimRight(cur, " \n") + " " + token)
+	}
+	s.composer.Node.MarkDirty()
+	s.app.Focus(s.composer.Node)
+	s.toast("Inserted mention: "+token, s.theme.Success)
+	s.SetStatus("Inserted mention: " + token)
 }

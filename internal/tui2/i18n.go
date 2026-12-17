@@ -4,10 +4,14 @@ package tui2
 // navigating the TUI. It intentionally does not translate model output,
 // provider errors, or help prose; those remain verbatim.
 var zhUIStrings = map[string]string{
-	"Help & shortcuts":                   "帮助与快捷键",
-	"Filter help…":                       "过滤帮助…",
-	"Image":                              "图片",
-	"esc close · click outside to close": "Esc 关闭 · 点击外部关闭",
+	"Shell command · Esc exits":                           "Shell 命令 · Esc 退出",
+	"LAN chat · @ picks a person · Esc exits":             "LAN 聊天 · @ 选择成员 · Esc 退出",
+	"LAN chat is unavailable in this session.":            "当前会话无法使用 LAN 聊天。",
+	"Unknown LAN chat user":                               "未找到 LAN 聊天用户",
+	"Help & shortcuts":                                    "帮助与快捷键",
+	"Filter help…":                                        "过滤帮助…",
+	"Image":                                               "图片",
+	"esc close · click outside to close":                  "Esc 关闭 · 点击外部关闭",
 	"type to filter · pgup/pgdn scroll · esc clear/close": "输入过滤 · PgUp/PgDn 滚动 · Esc 清除/关闭",
 	"Commands":                             "命令",
 	"Filter commands…":                     "过滤命令…",

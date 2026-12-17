@@ -74,6 +74,21 @@ func (s *Shell) transcriptMarkdown() string {
 			if text != "" {
 				b.WriteString("> " + strings.ReplaceAll(text, "\n", "\n> ") + "\n\n")
 			}
+		case EntryShell:
+			fmt.Fprintf(&b, "### Shell \u00b7 $ %s\n\n", e.ShellCommand)
+			if out := strings.TrimSpace(e.ShellOutput); out != "" {
+				b.WriteString("```\n")
+				b.WriteString(out)
+				b.WriteString("\n```\n\n")
+			}
+		case EntryChat:
+			if e.ChatKind == "dm" {
+				fmt.Fprintf(&b, "### LAN Chat \u00b7 DM \u2192 %s\n\n", e.ChatTarget)
+			} else {
+				b.WriteString("### LAN Chat \u00b7 Broadcast\n\n")
+			}
+			b.WriteString(strings.TrimSpace(e.Text))
+			b.WriteString("\n\n")
 		case EntryError:
 			text := strings.TrimSpace(e.Text)
 			if text != "" {

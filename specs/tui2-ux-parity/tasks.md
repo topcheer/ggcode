@@ -5,36 +5,36 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 ## Phase 0 — Baseline and specification
 
 - [x] T0.1 Merge PR #6070 (hidden top bar, right sidebar, role markers, spacing) and confirm CI green. [R6, R8]
-- [ ] T0.2 Capture baseline screenshots at 80×24 and 120×40 for the current shell; store under `docs/ux/tui2-baseline/` or record the capture procedure. [R6, R8]
-- [ ] T0.3 Create `internal/tui2/UX_MATRIX.md` with one row per panel and one row per legacy user-facing command; mark current status and gaps. [R5]
-- [ ] T0.4 Review `PARITY_AUDIT.md` and reconcile it with `UX_MATRIX.md`; list accepted gaps with severity. [R5, R8]
-- [ ] T0.5 Add the UX matrix and spec docs to a docs PR; get maintainer approval before implementation. [R8]
+- [x] T0.2 Capture baseline screenshots at 80×24 and 120×40 for the current shell; store under `docs/ux/tui2-baseline/` or record the capture procedure. [R6, R8]
+- [x] T0.3 Create `internal/tui2/UX_MATRIX.md` with one row per panel and one row per legacy user-facing command; mark current status and gaps. [R5]
+- [x] T0.4 Review `PARITY_AUDIT.md` and reconcile it with `UX_MATRIX.md`; list accepted gaps with severity. [R5, R8]
+- [x] T0.5 Add the UX matrix and spec docs to a docs PR; get maintainer approval before implementation. [R8]
 
 ## Phase 1 — Shared file-mention helpers
 
-- [ ] T1.1 Create `internal/filemention` with `Candidate`, `DetectMention`, `CompleteMention`, `ExpandMentions`, `FuzzySearcher`, and budgeted scan/fuzzy helpers moved from `internal/tui/completion.go`. [R3]
-- [ ] T1.2 Make legacy `internal/tui/completion.go` call `internal/filemention`; preserve all existing behavior and tests. [R3, R8]
-- [ ] T1.3 Add unit tests for workspace confinement, directory navigation, budget limits, binary/oversize skipping, and path escaping. [R3, R8]
-- [ ] T1.4 Add a benchmark/guard test proving picker search stays bounded on a large temp tree. [R3, R8]
+- [x] T1.1 Create `internal/filemention` with `Candidate`, `DetectMention`, `CompleteMention`, `ExpandMentions`, `FuzzySearcher`, and budgeted scan/fuzzy helpers moved from `internal/tui/completion.go`. [R3]
+- [x] T1.2 Make legacy `internal/tui/completion.go` call `internal/filemention`; preserve all existing behavior and tests. [R3, R8]
+- [x] T1.3 Add unit tests for workspace confinement, directory navigation, budget limits, binary/oversize skipping, and path escaping. [R3, R8]
+- [x] T1.4 Add a benchmark/guard test proving picker search stays bounded on a large temp tree. [R3, R8]
 
 ## Phase 2 — Composer mode state machine and shell command mode
 
-- [ ] T2.1 Add `composerMode` (`normal/shell/chat`), `composerPrompt`, and mode state to `Shell`; promote the existing `❯` prompt node to a field. [R1, R2, R4]
-- [ ] T2.2 Add mode key interception to the composer `KeyFunc`: `$`/`!` → shell, `#` → chat, `@` → picker; only on empty/valid composer state; consume the key. [R1, R2, R3]
-- [ ] T2.3 Implement prompt/placeholder switching and localized strings for shell/chat modes; update status hint and draft behavior. [R1, R2, R7]
-- [ ] T2.4 Implement `shellRunState` and the shell command runner using `toolpkg.CommandJobManager`; stream output to a new `EntryShell` row. [R1]
-- [ ] T2.5 Implement single-run guard, cancellation (`Esc`/`Ctrl+C`), completion status, and prompt-history recording for shell commands. [R1]
-- [ ] T2.6 Add `EntryShell` and `EntryChat` kinds with marker/header/body rendering and update every exhaustive entry switch (height, color, marker, background, build, export, find, info). [R1, R2, R6]
-- [ ] T2.7 Add simulation tests: `$` entry/exit, `!` alias, prompt update, Enter execution, streaming output, second-command rejection, cancel, error path, focus restoration. [R1, R8]
-- [ ] T2.8 Add a real-command smoke test (`echo` in a temp dir) through the binary or an integration harness. [R1, R8]
+- [x] T2.1 Add `composerMode` (`normal/shell/chat`), `composerPrompt`, and mode state to `Shell`; promote the existing `❯` prompt node to a field. [R1, R2, R4]
+- [x] T2.2 Add mode key interception to the composer `KeyFunc`: `$`/`!` → shell, `#` → chat, `@` → picker; only on empty/valid composer state; consume the key. [R1, R2, R3]
+- [x] T2.3 Implement prompt/placeholder switching and localized strings for shell/chat modes; update status hint and draft behavior. [R1, R2, R7]
+- [x] T2.4 Implement `shellRunState` and the shell command runner using `toolpkg.CommandJobManager`; stream output to a new `EntryShell` row. [R1]
+- [x] T2.5 Implement single-run guard, cancellation (`Esc`/`Ctrl+C`), completion status, and prompt-history recording for shell commands. [R1]
+- [x] T2.6 Add `EntryShell` and `EntryChat` kinds with marker/header/body rendering and update every exhaustive entry switch (height, color, marker, background, build, export, find, info). [R1, R2, R6]
+- [x] T2.7 Add simulation tests: `$` entry/exit, `!` alias, prompt update, Enter execution, streaming output, second-command rejection, cancel, error path, focus restoration. [R1, R8]
+- [x] T2.8 Add a real-command smoke test (`echo` in a temp dir) through the binary or an integration harness. [R1, R8]
 
 ## Phase 3 — LAN chat mode
 
-- [ ] T3.1 Define `LANChatSink` and `LANChatParticipant` in tui2; add `LANChat` to `Options`. [R2]
-- [ ] T3.2 Wire the real `lanchat.Hub` adapter in `cmd/ggcode/tui2_open.go`; keep tui2 free of legacy `tui` imports. [R2, R8]
-- [ ] T3.3 Implement `#` mode entry/exit, prompt/placeholder, Enter broadcast/DM, unread prefill, and unavailable handling. [R2]
-- [ ] T3.4 Implement `@` participant picker in chat mode using the shared picker shell; handle unknown mentions and send failures without losing the draft. [R2, R3]
-- [ ] T3.5 Add simulation tests with a fake sink: broadcast, DM, unknown mention, unavailable, unread prefill, Esc/focus return. [R2, R8]
+- [x] T3.1 Define `LANChatSink` and `LANChatParticipant` in tui2; add `LANChat` to `Options`. [R2]
+- [x] T3.2 Wire the real `lanchat.Hub` adapter in `cmd/ggcode/tui2_open.go`; keep tui2 free of legacy `tui` imports. [R2, R8]
+- [x] T3.3 Implement `#` mode entry/exit, prompt/placeholder, Enter broadcast/DM, unread prefill, and unavailable handling. [R2]
+- [x] T3.4 Implement `@` participant picker in chat mode using the shared picker shell; handle unknown mentions and send failures without losing the draft. [R2, R3]
+- [x] T3.5 Add simulation tests with a fake sink: broadcast, DM, unknown mention, unavailable, unread prefill, Esc/focus return. [R2, R8]
 
 ## Phase 4 — File mention picker
 

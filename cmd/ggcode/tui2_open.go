@@ -361,6 +361,7 @@ func runOpenTUI(
 		OnDiagnostic: func(kind, arg string) (string, error) {
 			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.knight, deps.lanchat, cfg)
 		},
+		LANChat: newTUI2LanChatSink(deps.lanchat),
 		OnKnightReport: func(section string) string {
 			return openTUIKnightReport(deps.knight, cfg, section)
 		},
@@ -2287,4 +2288,50 @@ func openTUIPluginInfos(mgr *plugin.Manager) []tui2.PluginInfo {
 		})
 	}
 	return out
+}
+
+func newTUI2LanChatSink(hub *lanchat.Hub) *tui2LanChatSink {
+	if hub == nil {
+		return nil
+	}
+	return &tui2LanChatSink{hub: hub}
+}
+
+type tui2LanChatSink struct {
+	hub *lanchat.Hub
+}
+
+func (s *tui2LanChatSink) Available() bool { return s != nil && s.hub != nil }
+
+func (s *tui2LanChatSink) Participants() []tui2.LANChatParticipant {
+	if !s.Available() {
+		return nil
+	}
+	parts := s.hub.Participants()
+	out := make([]tui2.LANChatParticipant, 0, len(parts))
+	for _, p := range parts {
+		out = append(out, tui2.LANChatParticipant{
+			NodeID:    p.NodeID,
+			HumanNick: p.HumanNick,
+			AgentNick: p.AgentNick,
+			Role:      p.Role,
+			Team:      p.Team,
+			Online:    p.Online,
+		})
+	}
+	return out
+}
+
+func (s *tui2LanChatSink) SendBroadcast(text string) error {
+	if !s.Available() {
+		return fmt.Errorf("LAN chat unavailable")
+	}
+	return s.hub.SendBroadcast(context.Background(), text, nil)
+}
+
+func (s *tui2LanChatSink) SendDirect(nodeID, role, text string) error {
+	if !s.Available() {
+		return fmt.Errorf("LAN chat unavailable")
+	}
+	return s.hub.SendDirect(context.Background(), nodeID, role, text, nil)
 }

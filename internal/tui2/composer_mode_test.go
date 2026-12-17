@@ -1,0 +1,174 @@
+package tui2
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+type fakeLanChatSink struct {
+	mu           sync.Mutex
+	available    bool
+	participants []LANChatParticipant
+	broadcasts   []string
+	directs      []string
+}
+
+func (f *fakeLanChatSink) Available() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.available
+}
+
+func (f *fakeLanChatSink) Participants() []LANChatParticipant {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]LANChatParticipant(nil), f.participants...)
+}
+
+func (f *fakeLanChatSink) SendBroadcast(text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broadcasts = append(f.broadcasts, text)
+	return nil
+}
+
+func (f *fakeLanChatSink) SendDirect(nodeID, role, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.directs = append(f.directs, nodeID+"|"+role+"|"+text)
+	return nil
+}
+
+func newModeTestShell(t *testing.T, sink LANChatSink) (*Shell, *opentui.App, tcell.SimulationScreen, func()) {
+	t.Helper()
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{WorkingDir: t.TempDir(), SessionID: "mode-test"}}
+	sh := New(Options{
+		App:             app,
+		SessionName:     "modes",
+		Backend:         backend,
+		ActiveSessionID: "mode-test",
+		LANChat:         sink,
+	})
+	stop := startRun(t, app)
+	return sh, app, sim, stop
+}
+
+func TestComposerShellModeEntryPromptAndExit(t *testing.T) {
+	sh, app, sim, stop := newModeTestShell(t, nil)
+	defer stop()
+
+	sim.InjectKey(tcell.KeyRune, '$', 0)
+	waitForUI(t, app, "shell mode", func() bool { return sh.composerMode == composerShell })
+	if got := sh.composerPrompt.Value; got != "$ " {
+		t.Fatalf("shell prompt = %q, want %q", got, "$ ")
+	}
+	if !strings.Contains(strings.ToLower(sh.composer.Placeholder), "shell") {
+		t.Fatalf("shell placeholder = %q", sh.composer.Placeholder)
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "normal mode", func() bool { return sh.composerMode == composerNormal })
+	if got := sh.composerPrompt.Value; got != "❯" {
+		t.Fatalf("normal prompt = %q", got)
+	}
+}
+
+func TestComposerShellModeRunsCommand(t *testing.T) {
+	sh, app, sim, stop := newModeTestShell(t, nil)
+	defer stop()
+
+	sim.InjectKey(tcell.KeyRune, '$', 0)
+	waitForUI(t, app, "shell mode", func() bool { return sh.composerMode == composerShell })
+	typeAndEnter(sim, "printf shell-ok")
+	text := waitText(t, app, sim, "shell-ok")
+	if !strings.Contains(text, "$ printf shell-ok") {
+		t.Fatalf("shell command header missing:\n%s", text)
+	}
+	waitForUI(t, app, "shell command finished", func() bool {
+		return sh.shellRun == nil && len(sh.entries) > 0 && sh.entries[len(sh.entries)-1].ShellStatus == "success"
+	})
+}
+
+func TestComposerChatModeBroadcastAndDirect(t *testing.T) {
+	sink := &fakeLanChatSink{available: true, participants: []LANChatParticipant{
+		{NodeID: "node-a", HumanNick: "alice", Role: "human", Online: true},
+	}}
+	sh, app, sim, stop := newModeTestShell(t, sink)
+	defer stop()
+
+	sim.InjectKey(tcell.KeyRune, '#', 0)
+	waitForUI(t, app, "chat mode", func() bool { return sh.composerMode == composerChat })
+	typeAndEnter(sim, "hello everyone")
+	waitText(t, app, sim, "hello everyone")
+
+	sim.InjectKey(tcell.KeyRune, '@', 0)
+	waitForUI(t, app, "mention picker", func() bool { return sh.lanChatMentionPanel != nil })
+	sim.InjectKeyBytes([]byte("alice"))
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "mention picker closed", func() bool { return sh.lanChatMentionPanel == nil })
+	waitForUI(t, app, "mention inserted", func() bool {
+		return strings.Contains(sh.composer.Value(), "@alice")
+	})
+
+	sim.InjectKeyBytes([]byte("hi"))
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "direct sent", func() bool {
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		return len(sink.directs) == 1
+	})
+	sink.mu.Lock()
+	got := append([]string(nil), sink.directs...)
+	sink.mu.Unlock()
+	if len(got) != 1 || got[0] != "node-a|human|hi" {
+		t.Fatalf("direct messages = %#v", got)
+	}
+}
+
+func TestComposerChatModeUnavailable(t *testing.T) {
+	sh, app, sim, stop := newModeTestShell(t, nil)
+	defer stop()
+
+	sim.InjectKey(tcell.KeyRune, '#', 0)
+	waitForUI(t, app, "chat mode", func() bool { return sh.composerMode == composerChat })
+	typeAndEnter(sim, "hello")
+	text := waitText(t, app, sim, "LAN chat is unavailable")
+	if !strings.Contains(text, "LAN chat is unavailable") {
+		t.Fatalf("missing unavailable notice:\n%s", text)
+	}
+}
+
+func TestComposerAtOpensFileMentionPicker(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App:             app,
+		SessionName:     "mention",
+		Backend:         &fakeBackend{info: SessionInfo{WorkingDir: dir, SessionID: "mention-test"}},
+		ActiveSessionID: "mention-test",
+	})
+	stop := startRun(t, app)
+	defer stop()
+
+	sim.InjectKey(tcell.KeyRune, '@', 0)
+	waitForUI(t, app, "file mention picker", func() bool { return sh.filesPanel != nil && sh.fileMentionMode })
+	sim.InjectKeyBytes([]byte("hello"))
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "mention inserted", func() bool {
+		return strings.Contains(sh.composer.Value(), "@hello.txt")
+	})
+	if !strings.Contains(sh.composer.Value(), "@hello.txt") {
+		t.Fatalf("composer value = %q", sh.composer.Value())
+	}
+}

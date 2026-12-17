@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/filemention"
 )
 
 // Regression for #5741: residual synchronous IO on the TUI update path.
@@ -26,7 +28,7 @@ func TestIssue5741ReadDirBudgetedCapsEntries(t *testing.T) {
 		}
 	}
 
-	entries, truncated, err := readDirBudgeted(dir, 10)
+	entries, truncated, err := filemention.ReadDirBudgeted(dir, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +39,7 @@ func TestIssue5741ReadDirBudgetedCapsEntries(t *testing.T) {
 		t.Fatal("expected truncated=true when the directory has more entries than the cap")
 	}
 
-	entries, truncated, err = readDirBudgeted(dir, 1000)
+	entries, truncated, err = filemention.ReadDirBudgeted(dir, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +57,7 @@ func TestIssue5741ReadDirBudgetedCapsEntries(t *testing.T) {
 	}
 
 	// Exact-cap directory: cap reached AND directory exhausted -> truncated=false.
-	entries, truncated, err = readDirBudgeted(dir, 300)
+	entries, truncated, err = filemention.ReadDirBudgeted(dir, 300)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,13 +66,13 @@ func TestIssue5741ReadDirBudgetedCapsEntries(t *testing.T) {
 	}
 
 	// Zero/negative cap is a no-op, not an error.
-	entries, truncated, err = readDirBudgeted(dir, 0)
+	entries, truncated, err = filemention.ReadDirBudgeted(dir, 0)
 	if err != nil || entries != nil || truncated {
 		t.Fatalf("zero cap: got %v %v %v", entries, truncated, err)
 	}
 
 	// Missing directory surfaces the error.
-	if _, _, err := readDirBudgeted(filepath.Join(dir, "nope"), 10); os.IsNotExist(err) != true {
+	if _, _, err := filemention.ReadDirBudgeted(filepath.Join(dir, "nope"), 10); os.IsNotExist(err) != true {
 		t.Fatalf("expected not-exist error, got %v", err)
 	}
 }
@@ -95,10 +97,10 @@ func TestIssue5741CompleteMentionCapsCompletions(t *testing.T) {
 	}
 
 	// Empty prefix matches every entry: the returned list must be capped at
-	// maxMentionCompletions, in sorted order.
+	// filemention.MaxCompletions, in sorted order.
 	got = CompleteMention("", dir, nil)
-	if len(got) != maxMentionCompletions {
-		t.Fatalf("expected exactly the %d-completion cap, got %d", maxMentionCompletions, len(got))
+	if len(got) != filemention.MaxCompletions {
+		t.Fatalf("expected exactly the %d-completion cap, got %d", filemention.MaxCompletions, len(got))
 	}
 	for i := 1; i < len(got); i++ {
 		if got[i-1] >= got[i] {
@@ -138,7 +140,7 @@ func TestIssue5741ExpandMentionsDirListingCapped(t *testing.T) {
 	if err := os.MkdirAll(big, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < maxMentionDirEntries+50; i++ {
+	for i := 0; i < filemention.MaxDirEntries+50; i++ {
 		p := filepath.Join(big, fmt.Sprintf("e%04d.txt", i))
 		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
@@ -152,7 +154,7 @@ func TestIssue5741ExpandMentionsDirListingCapped(t *testing.T) {
 	if !strings.Contains(out, "@bigdir/ (directory):") {
 		t.Fatalf("directory header missing: %q", out[:200])
 	}
-	if !strings.Contains(out, fmt.Sprintf("... listing capped at %d entries", maxMentionDirEntries)) {
+	if !strings.Contains(out, fmt.Sprintf("... listing capped at %d entries", filemention.MaxDirEntries)) {
 		t.Fatal("truncation notice missing")
 	}
 	lines := strings.Split(out, "\n")
@@ -162,8 +164,8 @@ func TestIssue5741ExpandMentionsDirListingCapped(t *testing.T) {
 			entryLines++
 		}
 	}
-	if entryLines != maxMentionDirEntries {
-		t.Fatalf("expected exactly %d listed entries, got %d", maxMentionDirEntries, entryLines)
+	if entryLines != filemention.MaxDirEntries {
+		t.Fatalf("expected exactly %d listed entries, got %d", filemention.MaxDirEntries, entryLines)
 	}
 
 	// Small directory still lists everything with no notice.
@@ -192,7 +194,7 @@ func TestIssue5741ReadFileCappedBoundsGrownFile(t *testing.T) {
 	if err := os.WriteFile(small, []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	data, overLimit, err := readFileCapped(small, 100)
+	data, overLimit, err := filemention.ReadFileCapped(small, 100)
 	if err != nil || overLimit || string(data) != "hello" {
 		t.Fatalf("small file: data=%q overLimit=%v err=%v", data, overLimit, err)
 	}
@@ -201,7 +203,7 @@ func TestIssue5741ReadFileCappedBoundsGrownFile(t *testing.T) {
 	if err := os.WriteFile(big, make([]byte, 200), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	data, overLimit, err = readFileCapped(big, 100)
+	data, overLimit, err = filemention.ReadFileCapped(big, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +216,7 @@ func TestIssue5741ReadFileCappedBoundsGrownFile(t *testing.T) {
 	if err := os.WriteFile(exact, make([]byte, 100), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	data, overLimit, err = readFileCapped(exact, 100)
+	data, overLimit, err = filemention.ReadFileCapped(exact, 100)
 	if err != nil || overLimit || len(data) != 100 {
 		t.Fatalf("exact-size file: len=%d overLimit=%v err=%v", len(data), overLimit, err)
 	}
@@ -223,7 +225,7 @@ func TestIssue5741ReadFileCappedBoundsGrownFile(t *testing.T) {
 func TestIssue5741ExpandMentionsOversizedFileSkipped(t *testing.T) {
 	dir := t.TempDir()
 	name := filepath.Join(dir, "huge.txt")
-	if err := os.WriteFile(name, make([]byte, maxMentionFileSize+1), 0o644); err != nil {
+	if err := os.WriteFile(name, make([]byte, filemention.MaxFileSize+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, err := ExpandMentions("@huge.txt", dir)
