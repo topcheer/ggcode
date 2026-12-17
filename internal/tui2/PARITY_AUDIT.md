@@ -27,6 +27,10 @@ commands. Platform aliases are counted separately because a user typing
 
 ## Composer mode parity
 
+Final validation (2026-12-17): PR #6072 merged with green CI. Real-binary smoke covers
+`$ printf`, `# broadcast`, and `@` picker open/close; final captures are in `docs/ux/`.
+Remaining gaps and owners are tracked in `UX_MATRIX.md`.
+
 | Legacy mode | tui2 implementation | Status |
 |---|---|---|
 | `$` / `!` shell command | `composerShell` prompt; `EntryShell` streaming row; `CommandJobManager`; cancel, single-run guard, history | done |

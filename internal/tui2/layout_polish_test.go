@@ -126,3 +126,37 @@ func TestLayoutCompactAndTall(t *testing.T) {
 		})
 	}
 }
+
+func TestTinyLayoutKeepsComposerUsable(t *testing.T) {
+	sim := newSim(t, 40, 10)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "layout-tiny",
+		Backend: &fakeBackend{info: SessionInfo{Model: "demo-model", Mode: "supervised"}},
+	})
+	stop := startRun(t, app)
+	defer stop()
+	waitForUI(t, app, "tiny layout composer focus", func() bool {
+		return sh.composer != nil && app.Focused() == sh.composer.Node
+	})
+	if strings.TrimSpace(screenText(sim)) == "" {
+		t.Fatal("tiny layout rendered an empty screen")
+	}
+}
+
+func TestChinesePlaceholderAtSmallSize(t *testing.T) {
+	sim := newSim(t, 60, 15)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "layout-zh", Language: "zh",
+		Backend: &fakeBackend{info: SessionInfo{Model: "demo-model", Mode: "supervised"}},
+	})
+	stop := startRun(t, app)
+	defer stop()
+	waitForUI(t, app, "zh composer placeholder", func() bool {
+		return sh.composer != nil && strings.Contains(sh.composer.Placeholder, "输入消息")
+	})
+	if !strings.Contains(sh.composer.Placeholder, "Ctrl+P") {
+		t.Fatalf("zh placeholder lost keyboard hints: %q", sh.composer.Placeholder)
+	}
+}

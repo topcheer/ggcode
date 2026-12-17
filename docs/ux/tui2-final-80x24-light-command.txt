@@ -1,0 +1,24 @@
+                                                      │  ┏━┓ ┏━┓  ┏━┓┏━┓┏━┓┏━┓
+   warning: skipped migrated MCP server              ││  ┃╺┓ ┃╺┓  ┃  ┃ ┃┃ ┃┣╸
+   zai-mcp-server from claude-user (name already     ││  ┗━┛ ┗━┛  ┗━┛┗━┛┗━┛┗━┛
+   provided by ggcode)                               ││ SESSIONS
+                                                     ││ 过滤会话…
+   warning: skipped migrated MCP server zread from   ││ + New session
+   claude-user (name already provided by ggcode)     ││ 今天
+                                                     ││ ▎New session
+   warning: skipped migrated MCP server              ││  current
+   appstore-connect from claude-user (name already   █│ input 0  output 0
+   provided by ggcode)                               █│ cached 0 ratio 0.00%
+                                                     █│ Skills 167            ›
+   warning: skipped migrated MCP server pencil from  █│ MCP 10 up 5 pend      ›
+   claude-user (name already provided by ggcode)     █│ IM 0/34 connected 34… ›
+                                                     █│ Swarm none            ›
+   warning: skipped migrated MCP server              █│ /tmp
+   web-search-prime from claude-user (name already   █│
+   provided by ggcode)                               █│
+                                                     █│
+ ○ Theme saved: light. Restart ggcode to apply.      █│
+                                                     █│
+────────────────────────────────────────────────────────────────────────────────
+ ❯ 输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板）
+ ● Theme saved: light                 绕过 ctx [░░░░░░░░░░░░░] 2% · 6.6k/319.5k

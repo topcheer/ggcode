@@ -1,0 +1,15 @@
+
+   warning: skipped migrated MCP server gitea from         │
+   claude-user (name already provided by ggcode)           │
+                                                           │
+   warning: skipped migrated MCP server pencil from        │
+   claude-user (name already provided by ggcode)           │
+                                                           │
+   warning: skipped migrated MCP server zread from         │
+   claude-user (name already provided by ggcode)           █
+                                                           █
+ ○ 界面语言已切换为中文（部分面板文本仍为英文）。          █
+                                                           █
+────────────────────────────────────────────────────────────
+ ❯ 输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命…
+ ● Language: zh   绕过 ctx [░░░░░░░░░░░░░] 2% · 6.6k/319.5k
