@@ -2,7 +2,54 @@ package tui2
 
 import (
 	"strings"
+	"time"
 )
+
+// sidebarRow is either a one-line recency header or a two-line session row.
+type sidebarRow struct {
+	Header   string
+	Session  SessionSummary
+	IsHeader bool
+}
+
+// buildSidebarRows groups sessions into Pinned / Today / This week / Earlier
+// while preserving the caller's order inside each group.
+func (s *Shell) buildSidebarRows(sessions []SessionSummary) []sidebarRow {
+	now := time.Now()
+	groups := []struct {
+		label string
+		match func(SessionSummary) bool
+	}{
+		{"Pinned", func(sess SessionSummary) bool { return sess.Pinned }},
+		{"Today", func(sess SessionSummary) bool {
+			return !sess.Pinned && !sess.UpdatedAt.IsZero() && now.Sub(sess.UpdatedAt) < 24*time.Hour
+		}},
+		{"This week", func(sess SessionSummary) bool {
+			return !sess.Pinned && !sess.UpdatedAt.IsZero() &&
+				now.Sub(sess.UpdatedAt) >= 24*time.Hour && now.Sub(sess.UpdatedAt) < 7*24*time.Hour
+		}},
+		{"Earlier", func(sess SessionSummary) bool {
+			return !sess.Pinned && (sess.UpdatedAt.IsZero() || now.Sub(sess.UpdatedAt) >= 7*24*time.Hour)
+		}},
+	}
+	rows := make([]sidebarRow, 0, len(sessions)+len(groups))
+	for _, group := range groups {
+		var matches []SessionSummary
+		for _, sess := range sessions {
+			if group.match(sess) {
+				matches = append(matches, sess)
+			}
+		}
+		if len(matches) == 0 {
+			continue
+		}
+		rows = append(rows, sidebarRow{Header: s.trUI(group.label), IsHeader: true})
+		for _, sess := range matches {
+			rows = append(rows, sidebarRow{Session: sess})
+		}
+	}
+	return rows
+}
 
 // sessionMatchesFilter reports whether a session matches every whitespace-
 // separated token in query. Matching is case-insensitive across the title,

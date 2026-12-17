@@ -1508,7 +1508,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 	out := make([]tui2.SessionSummary, 0, maxSidebarSessions)
 	seenActive := false
 	if activeID != "" && activeTitle != "" {
-		out = append(out, tui2.SessionSummary{ID: activeID, Title: activeTitle, Detail: "current"})
+		out = append(out, tui2.SessionSummary{ID: activeID, Title: activeTitle, Detail: "current", UpdatedAt: time.Now()})
 		seenActive = true
 	}
 	for _, s := range list {
@@ -1526,12 +1526,13 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 				out[0].Preview = s.Preview
 				out[0].Pinned = s.Pinned
 				out[0].Tags = append([]string(nil), s.Tags...)
+				out[0].UpdatedAt = s.UpdatedAt
 			} else {
 				title := s.Title
 				if strings.TrimSpace(title) == "" {
 					title = "New session"
 				}
-				out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: detail, Preview: s.Preview, Pinned: s.Pinned, Tags: append([]string(nil), s.Tags...)}}, out...)
+				out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: detail, Preview: s.Preview, Pinned: s.Pinned, Tags: append([]string(nil), s.Tags...), UpdatedAt: s.UpdatedAt}}, out...)
 				if len(out) > maxSidebarSessions {
 					out = out[:maxSidebarSessions]
 				}
@@ -1551,12 +1552,13 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 			detail = "opentui"
 		}
 		out = append(out, tui2.SessionSummary{
-			ID:      s.ID,
-			Title:   title,
-			Detail:  detail + " \u00b7 " + shortSessionLabel(s.UpdatedAt),
-			Preview: s.Preview,
-			Pinned:  s.Pinned,
-			Tags:    append([]string(nil), s.Tags...),
+			ID:        s.ID,
+			Title:     title,
+			Detail:    detail + " \u00b7 " + shortSessionLabel(s.UpdatedAt),
+			Preview:   s.Preview,
+			Pinned:    s.Pinned,
+			Tags:      append([]string(nil), s.Tags...),
+			UpdatedAt: s.UpdatedAt,
 		})
 	}
 	if !seenActive && activeID != "" {
@@ -1564,7 +1566,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 		if strings.TrimSpace(title) == "" {
 			title = "New session"
 		}
-		out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: "current", Preview: activeTitle}}, out...)
+		out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: "current", Preview: activeTitle, UpdatedAt: time.Now()}}, out...)
 		if len(out) > maxSidebarSessions {
 			out = out[:maxSidebarSessions]
 		}

@@ -171,6 +171,7 @@ type Shell struct {
 	sidebarFilter        *widgets.Input
 	sidebarEmpty         *widgets.Text
 	sidebarSessions      []SessionSummary
+	sidebarRows          []sidebarRow
 	sidebarFilterText    string
 	workspaceText        *widgets.Text
 	branchText           *widgets.Text
@@ -683,7 +684,13 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 		FixedItemHeight: 2,
 		ShowScrollbar:   true,
 		Scrollbar:       core.Style{Fg: th.Border, Dim: true},
-		Build:           s.buildSidebarRow,
+		HeightFor: func(index, width int) int {
+			if index >= 0 && index < len(s.sidebarRows) && s.sidebarRows[index].IsHeader {
+				return 1
+			}
+			return 2
+		},
+		Build: s.buildSidebarRow,
 	})
 	s.sidebarList.Node.Style.FlexGrow = 1
 	s.sidebarList.Node.Style.FlexShrink = 1
@@ -1618,11 +1625,21 @@ func (s *Shell) ClearTranscript() {
 }
 
 func (s *Shell) buildSidebarRow(index int) *core.Node {
-	if index < 0 || index >= len(s.sidebarSessions) {
+	if index < 0 || index >= len(s.sidebarRows) {
 		return core.NewNode(fmt.Sprintf("tui2.sidebar.item.%d", index))
 	}
 	th := s.theme
-	sess := s.sidebarSessions[index]
+	if s.sidebarRows[index].IsHeader {
+		label := s.sidebarRows[index].Header
+		header := core.NewNode("tui2.sidebar.header." + label)
+		header.Style.Height = core.Px(1)
+		header.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
+			ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
+			ctx.Text(n.Bounds.X, n.Bounds.Y, label, core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true}, "")
+		}
+		return header
+	}
+	sess := s.sidebarRows[index].Session
 	active := sess.ID == s.activeSess
 	row := core.NewNode("tui2.sidebar.item." + sess.ID)
 	row.Style.Height = core.Px(2)
@@ -1687,7 +1704,8 @@ func (s *Shell) rebuildSidebar() {
 		return
 	}
 	s.sidebarSessions = s.filteredSessions()
-	s.sidebarList.Reload(len(s.sidebarSessions))
+	s.sidebarRows = s.buildSidebarRows(s.sidebarSessions)
+	s.sidebarList.Reload(len(s.sidebarRows))
 	if s.sidebarEmpty != nil {
 		empty := s.sidebarFilterText != "" && len(s.sidebarSessions) == 0
 		s.sidebarEmpty.Node.Visible = empty
@@ -1698,8 +1716,8 @@ func (s *Shell) rebuildSidebar() {
 		return
 	}
 	activeIdx := -1
-	for i, sess := range s.sidebarSessions {
-		if sess.ID == s.activeSess {
+	for i, row := range s.sidebarRows {
+		if !row.IsHeader && row.Session.ID == s.activeSess {
 			activeIdx = i
 			break
 		}
@@ -2290,6 +2308,12 @@ func (s *Shell) SetLanguage(lang string) {
 		if s.sidebarHint != nil {
 			s.sidebarHint.SetText("alt+f filter · ctrl+n")
 		}
+	}
+	if s.sidebarFilter != nil {
+		s.sidebarFilter.Placeholder = s.trUI("Filter sessions…")
+	}
+	if s.sidebarList != nil {
+		s.rebuildSidebar()
 	}
 	s.refreshComposerPlaceholder()
 	s.updateInfo()

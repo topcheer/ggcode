@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/opentui"
@@ -85,5 +86,51 @@ func TestSessionMatchesFilterTokens(t *testing.T) {
 		if sessionMatchesFilter(sess, q) {
 			t.Fatalf("sessionMatchesFilter(%q) = true, want false", q)
 		}
+	}
+}
+
+func TestSidebarGroupsSessionsByRecency(t *testing.T) {
+	now := time.Now()
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App:             app,
+		SessionName:     "today",
+		ActiveSessionID: "today",
+		Backend:         &fakeBackend{},
+		Sessions: []SessionSummary{
+			{ID: "today", Title: "Today", UpdatedAt: now.Add(-2 * time.Hour)},
+			{ID: "pinned", Title: "Pinned", Pinned: true, UpdatedAt: now.Add(-72 * time.Hour)},
+			{ID: "week", Title: "Week", UpdatedAt: now.Add(-4 * 24 * time.Hour)},
+			{ID: "old", Title: "Old", UpdatedAt: now.Add(-30 * 24 * time.Hour)},
+		},
+	})
+
+	var headers []string
+	sessionRows := 0
+	for _, row := range sh.sidebarRows {
+		if row.IsHeader {
+			headers = append(headers, row.Header)
+		} else {
+			sessionRows++
+		}
+	}
+	want := []string{"Pinned", "Today", "This week", "Earlier"}
+	if len(headers) != len(want) {
+		t.Fatalf("headers = %v, want %v", headers, want)
+	}
+	for i := range want {
+		if headers[i] != want[i] {
+			t.Fatalf("headers = %v, want %v", headers, want)
+		}
+	}
+	if sessionRows != 4 {
+		t.Fatalf("session rows = %d, want 4", sessionRows)
+	}
+	if got := sh.sidebarList.HeightFor(0, 26); got != 1 {
+		t.Fatalf("header height = %d, want 1", got)
+	}
+	if got := sh.sidebarList.HeightFor(1, 26); got != 2 {
+		t.Fatalf("session height = %d, want 2", got)
 	}
 }

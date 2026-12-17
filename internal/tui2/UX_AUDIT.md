@@ -10,7 +10,7 @@ baseline and the prioritized backlog for making it a complete daily driver.
 | First run | 3-step onboarding (model, mode, theme) when `OnboardingRequired`; `/onboard` reopens it | No API-key validation feedback inside the picker; no "skip and explore" affordance |
 | Daily chat | Composer, queueing, Ctrl+C cancel/quit state machine, history, find, per-session draft persistence | Busy placeholder is text-only |
 | Tool approvals | Preview + `y`/`a`/`n`/`Esc` | No "always allow this project" distinction beyond tool name |
-| Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete, sidebar filter (`Alt+F`) | No grouping by project or age; sidebar footer only shows workspace/branch |
+| Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete, sidebar filter (`Alt+F`), recency groups (Pinned/Today/This week/Earlier) | No project-based grouping; sidebar footer only shows workspace/branch |
 | Images | Auto-detect, thumbnails, fullscreen preview, native Kitty/iTerm2/Sixel, half-block fallback | Preview navigation added in this slice; no zoom/rotate |
 | Customization | `/model`, `/mode`, `/theme`, `/lang`, `/config`, `/onboard` | Panel strings remain mostly English; full i18n parity is open |
 | Recovery | Retry, compact, checkpoints, `/debug`, error rows | No guided recovery for provider auth/quota errors |
@@ -50,6 +50,9 @@ baseline and the prioritized backlog for making it a complete daily driver.
   no-match row, Enter-to-open when one match remains, and Esc to clear/refocus
   the composer. Tests: `TestSidebarFilterNarrowsSessionsAndClears`,
   `TestSidebarFilterEnterSelectsOnlyMatch`, `TestSessionMatchesFilterTokens`.
+- Sidebar sessions are grouped into Pinned / Today / This week / Earlier using
+  the stored session `UpdatedAt`, with one-line headers and preserved recency
+  order inside each group. Test: `TestSidebarGroupsSessionsByRecency`.
 - Command palette descriptions now show the direct keyboard or slash shortcut
   (`[ctrl+n]`, `[/help]`, ...) and recently used commands float to the top on
   an empty query, capped at five entries. Tests:
@@ -76,7 +79,6 @@ the full help document are still English; that is tracked under P1 below.
 ### P1 — polish
 
 - Translate remaining panel body/detail prose (the full help document is now translated).
-- Group sidebar sessions by project/recency (the filter itself is now implemented).
 - Accessibility audit: focus order, contrast, screen-reader labels for
   decorative glyphs, and a documented `--plain` fallback.
 

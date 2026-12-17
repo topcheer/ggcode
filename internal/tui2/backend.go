@@ -20,12 +20,13 @@ type ModelOption struct {
 
 // SessionSummary is one entry in the session sidebar.
 type SessionSummary struct {
-	ID      string
-	Title   string
-	Detail  string
-	Preview string
-	Pinned  bool
-	Tags    []string
+	ID        string
+	Title     string
+	Detail    string
+	Preview   string
+	Pinned    bool
+	Tags      []string
+	UpdatedAt time.Time
 }
 
 // BranchResult is returned by OnSessionBranch after creating a fork/rewind
