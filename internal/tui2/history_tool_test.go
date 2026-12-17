@@ -24,9 +24,9 @@ func TestLoadedSessionHistoryRendersToolCallsAndResults(t *testing.T) {
 	startRun(t, app)
 	text := waitText(t, app, sim, "check files")
 	for _, want := range []string{
-		"TOOL \u00b7 ls -la \u00b7 done",
-		"TOOL \u00b7 Read README.md \u00b7 failed",
-		"THINKING",
+		"ls -la",
+		"Read README.md \u00b7 failed",
+		"click to expand",
 		"Let me inspect.",
 		"All done.",
 	} {
@@ -34,8 +34,13 @@ func TestLoadedSessionHistoryRendersToolCallsAndResults(t *testing.T) {
 			t.Fatalf("loaded history missing %q:\n%s", want, text)
 		}
 	}
+	for _, banned := range []string{"TOOL \u00b7", "THINKING", "ASSISTANT", "YOU"} {
+		if strings.Contains(text, banned) {
+			t.Fatalf("transcript should not show role label %q:\n%s", banned, text)
+		}
+	}
 	// Expand the first historical tool row via mouse and verify args + result.
-	y := rowContaining(text, "TOOL \u00b7 ls -la")
+	y := rowContaining(text, "ls -la")
 	if y < 0 {
 		t.Fatalf("historical tool row missing:\n%s", text)
 	}
@@ -56,7 +61,7 @@ func TestLoadedSessionHistoryRendersToolCallsAndResults(t *testing.T) {
 		sh.SetMessages([]Message{{Role: "tool", ToolID: "c3", ToolName: "grep", ToolArgs: `{"pattern":"x"}`, ToolResult: "hit"}})
 		return true
 	})
-	waitText(t, app, sim, "TOOL \u00b7")
+	waitText(t, app, sim, "Search x")
 	if md := uiEval(t, app, func() string { return sh.transcriptMarkdown() }); !strings.Contains(md, "grep") || !strings.Contains(md, "hit") {
 		t.Fatalf("SetMessages tool export missing:\n%s", md)
 	}
@@ -75,8 +80,11 @@ func TestLoadedSessionThinkingIsCollapsedByDefault(t *testing.T) {
 	})
 	startRun(t, app)
 	text := waitText(t, app, sim, "Let me inspect.")
-	if !strings.Contains(text, "THINKING") || !strings.Contains(text, "click to expand") {
+	if !strings.Contains(text, "click to expand") {
 		t.Fatalf("historical thinking header should be collapsed:\n%s", text)
+	}
+	if strings.Contains(text, "THINKING") {
+		t.Fatalf("historical thinking must not show a role label:\n%s", text)
 	}
 	if strings.Contains(text, "I should list the directory.") {
 		t.Fatalf("historical thinking body must start hidden:\n%s", text)
@@ -84,13 +92,13 @@ func TestLoadedSessionThinkingIsCollapsedByDefault(t *testing.T) {
 	if expanded := uiEval(t, app, func() bool { return sh.entries[1].Expanded }); expanded {
 		t.Fatal("loaded reasoning entry must be collapsed by default")
 	}
-	y := rowContaining(text, "THINKING")
+	y := rowContaining(text, "click to expand")
 	if y < 0 {
 		t.Fatalf("thinking row missing:\n%s", text)
 	}
 	clickCell(t, sim, 40, y)
 	text = waitText(t, app, sim, "I should list the directory.")
-	if !strings.Contains(text, "click to collapse") {
-		t.Fatalf("clicking historical thinking should expand it:\n%s", text)
+	if strings.Contains(text, "click to expand") {
+		t.Fatalf("expanded thinking should not keep the collapse hint:\n%s", text)
 	}
 }

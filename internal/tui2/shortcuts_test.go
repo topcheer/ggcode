@@ -90,7 +90,7 @@ func TestAltETogglesNewestExpandableRow(t *testing.T) {
 		}, true)
 		return true
 	})
-	waitText(t, app, sim, "TOOL · Read README.md")
+	waitText(t, app, sim, "Read README.md")
 
 	sim.InjectKey(tcell.KeyRune, 'e', tcell.ModAlt)
 	waitForUI(t, app, "alt+e expands latest tool row", func() bool {

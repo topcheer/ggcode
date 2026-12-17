@@ -401,7 +401,8 @@ func (s *Shell) refreshSidebarDashboard() {
 }
 
 // sidebarUsableHeight estimates the number of rows available to the sidebar
-// column (terminal height minus the header and the composer/status chrome).
+// column (terminal height minus the composer/status chrome; the top header row
+// is no longer rendered).
 func (s *Shell) sidebarUsableHeight() int {
 	h := s.sidebarTerminalH
 	if h <= 0 {
@@ -412,7 +413,7 @@ func (s *Shell) sidebarUsableHeight() int {
 	if h <= 0 {
 		return 21
 	}
-	return max(6, h-4)
+	return max(6, h-3)
 }
 
 // applySidebarHeights distributes the sidebar height across the brand mark,

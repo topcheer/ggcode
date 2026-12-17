@@ -104,10 +104,10 @@ func (e *Entry) clickable() bool {
 }
 
 func (s *Shell) contentWidth(width int) int {
-	if width-2 < 1 {
+	if width-4 < 1 {
 		return 1
 	}
-	return width - 2
+	return width - 4
 }
 
 // toolDisplayLabel renders a friendly tool presentation (for example
@@ -149,40 +149,33 @@ func (s *Shell) entryHeader(e *Entry) string {
 	switch e.Kind {
 	case EntryUser:
 		if e.Cancelled {
-			return "YOU \u00b7 cancelled"
+			return "cancelled"
 		}
 		if e.Queued {
-			return "YOU \u00b7 queued \u00b7 sends after this run"
+			return "queued \u00b7 sends after this run"
 		}
-		return "YOU"
+		return ""
 	case EntryAssistant:
-		if e.Done {
-			if e.Bookmarked {
-				head := "ASSISTANT \u00b7 \u2605 " + s.trUI("bookmarked")
-				if note := compactOneLine(strings.TrimSpace(e.BookmarkNote), 40); note != "" {
-					head += " \u00b7 " + note
-				}
-				return head
+		if e.Done && e.Bookmarked {
+			head := "\u2605 " + s.trUI("bookmarked")
+			if note := compactOneLine(strings.TrimSpace(e.BookmarkNote), 40); note != "" {
+				head += " \u00b7 " + note
 			}
-			return "ASSISTANT"
+			return head
 		}
-		return "ASSISTANT \u00b7 streaming"
+		return ""
 	case EntryReasoning:
-		action := "expand"
 		if e.Expanded {
-			action = "collapse"
+			return ""
 		}
-		return fmt.Sprintf("THINKING \u00b7 %d chars \u00b7 click to %s", len([]rune(strings.TrimSpace(e.Text))), action)
+		return fmt.Sprintf("%d chars \u00b7 click to expand", len([]rune(strings.TrimSpace(e.Text))))
 	case EntryTool:
-		status := "done"
-		if e.Tool.Running {
-			status = "running"
-		} else if e.Tool.IsError {
-			status = "failed"
+		head := toolDisplayLabel(e.Tool.Name, e.Tool.Args)
+		if e.Tool.IsError {
+			return head + " \u00b7 failed"
 		}
-		head := fmt.Sprintf("TOOL \u00b7 %s \u00b7 %s", toolDisplayLabel(e.Tool.Name, e.Tool.Args), status)
-		if e.Tool.Expanded {
-			return head + " \u00b7 click to collapse"
+		if e.Tool.Running {
+			return head + " \u00b7 running"
 		}
 		return head
 	case EntrySubagent:
@@ -205,21 +198,16 @@ func (s *Shell) entryHeader(e *Entry) string {
 		if name == "" {
 			name = "agent"
 		}
-		head := fmt.Sprintf("AGENT \u00b7 %s \u00b7 %s \u00b7 %s", kind, name, status)
+		head := fmt.Sprintf("%s \u00b7 %s \u00b7 %s", kind, name, status)
 		if e.Agent.CurrentTool != "" && !e.Agent.Done {
 			head += " \u00b7 tool: " + e.Agent.CurrentTool
 		}
 		if e.Agent.IsError {
 			head += " \u00b7 failed"
 		}
-		if e.Agent.Expanded {
-			return head + " \u00b7 click to collapse"
-		}
 		return head
-	case EntrySystem:
-		return "SYSTEM"
-	case EntryError:
-		return "ERROR"
+	case EntrySystem, EntryError:
+		return ""
 	case EntryImage:
 		src := e.Image.Source
 		if src == "" {
@@ -237,9 +225,9 @@ func (s *Shell) entryHeader(e *Entry) string {
 		}
 		anchor := e.ImageAnchorLabel
 		if anchor == "" || anchor == label {
-			return fmt.Sprintf("\u21b3 SAME IMAGE \u00b7 %s \u00b7 already shown above \u00b7 click to jump", label)
+			return fmt.Sprintf("SAME IMAGE \u00b7 %s \u00b7 already shown above \u00b7 click to jump", label)
 		}
-		return fmt.Sprintf("\u21b3 SAME IMAGE \u00b7 %s \u00b7 identical to %s \u00b7 click to jump", label, anchor)
+		return fmt.Sprintf("SAME IMAGE \u00b7 %s \u00b7 identical to %s \u00b7 click to jump", label, anchor)
 	}
 	return ""
 }
@@ -302,15 +290,23 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 
 func (s *Shell) entryHeight(index, width int) int {
 	if index < 0 || index >= len(s.entries) {
-		return 1
+		return 2
 	}
 	e := s.entries[index]
 	if e.Kind == EntryImageAlias {
 		return 1
 	}
 	cw := s.contentWidth(width)
-	bodyH := s.entryBodyHeight(e, cw)
-	return 1 + bodyH + 1
+	contentH := s.entryBodyHeight(e, cw)
+	if strings.TrimSpace(s.entryHeader(e)) != "" {
+		contentH++
+	}
+	if contentH < 1 {
+		contentH = 1
+	}
+	// One blank row between entries keeps the transcript airy without adding
+	// a boxed card around each message.
+	return contentH + 1
 }
 
 func (s *Shell) entryRoleColor(e *Entry) core.Color {
@@ -325,7 +321,7 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 		}
 		return th.Accent
 	case EntryAssistant:
-		return th.Success
+		return th.Accent
 	case EntryReasoning:
 		return th.Thinking
 	case EntryTool:
@@ -335,7 +331,7 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 		if e.Tool.Running {
 			return th.Warning
 		}
-		return th.Cyan
+		return th.Success
 	case EntrySubagent:
 		if e.Agent.IsError {
 			return th.Danger
@@ -355,6 +351,58 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 	}
 }
 
+// entryMarkerGlyph returns the role/status glyph shown in the left gutter.
+// It mirrors the legacy chat markers: user arrow, assistant dot, reasoning
+// sparkle, tool status dot/spinner, and muted system ring.
+func (s *Shell) entryMarkerGlyph(e *Entry) string {
+	switch e.Kind {
+	case EntryUser:
+		return "\u276f"
+	case EntryAssistant:
+		return "\u25cf"
+	case EntryReasoning:
+		return "\u2726"
+	case EntryTool:
+		if e.Tool.IsError || !e.Tool.Running {
+			return "\u25cf"
+		}
+		return "\u25d0"
+	case EntrySubagent:
+		return "\u25cf"
+	case EntrySystem:
+		return "\u25cb"
+	case EntryError:
+		return "\u25cf"
+	case EntryImage:
+		return "\u25cf"
+	case EntryImageAlias:
+		return "\u21b3"
+	default:
+		return "\u25cf"
+	}
+}
+
+func (s *Shell) entryHeaderStyle(e *Entry, roleColor core.Color) core.Style {
+	th := s.theme
+	switch e.Kind {
+	case EntryUser:
+		return core.Style{Fg: roleColor, Bold: true}
+	case EntryAssistant:
+		return core.Style{Fg: th.Warning, Bold: true}
+	case EntryReasoning:
+		return core.Style{Fg: th.Muted}
+	case EntryTool:
+		if e.Tool.IsError {
+			return core.Style{Fg: th.Danger, Bold: true}
+		}
+		return core.Style{Fg: th.Accent, Bold: true}
+	case EntrySubagent:
+		return core.Style{Fg: roleColor, Bold: true}
+	default:
+		return core.Style{Fg: roleColor, Bold: true}
+	}
+}
+
 func (s *Shell) entryBackground(e *Entry, hovered bool) core.Color {
 	th := s.theme
 	if e.Highlighted {
@@ -363,14 +411,7 @@ func (s *Shell) entryBackground(e *Entry, hovered bool) core.Color {
 	if hovered && e.clickable() {
 		return th.Hover
 	}
-	switch e.Kind {
-	case EntryUser:
-		return th.Surface
-	case EntryTool, EntrySubagent, EntryError, EntryImage, EntryImageAlias:
-		return th.Panel
-	default:
-		return th.Bg
-	}
+	return th.Bg
 }
 
 func (s *Shell) buildEntryRow(index int) *core.Node {
@@ -384,13 +425,14 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 	}
 	e := s.entries[index]
 	roleColor := s.entryRoleColor(e)
+	markerGlyph := s.entryMarkerGlyph(e)
 	row.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		bg := s.entryBackground(e, n.Hovered)
 		ctx.Fill(n.Bounds, core.Style{Bg: bg})
-		barStyle := core.Style{Fg: roleColor, Bg: bg, Bold: true}
-		for y := n.Bounds.Y; y < n.Bounds.Bottom(); y++ {
-			ctx.Text(n.Bounds.X, y, "\u258e", barStyle, "")
+		if n.Bounds.H <= 0 || n.Bounds.W <= 0 {
+			return
 		}
+		ctx.Text(n.Bounds.X+1, n.Bounds.Y, markerGlyph, core.Style{Fg: roleColor, Bg: bg, Bold: true}, "")
 	}
 	if e.clickable() {
 		row.EventFunc = func(n *core.Node, ev *core.Event) bool {
@@ -430,18 +472,28 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 		}
 	}
 
-	headerStyle := core.Style{Fg: roleColor, Bold: true}
-	header := widgets.NewText(row.ID+".header", widgets.TextOptions{
-		Text:     s.entryHeader(e),
-		Style:    headerStyle,
-		Wrap:     textutil.NoWrap,
-		Truncate: true,
-	})
-	header.Node.Style.Height = core.Px(1)
-	header.Node.Style.FlexShrink = 0
-	row.AddChild(header.Node)
+	// Content is indented two cells so the role marker stays in its own
+	// gutter and wrapped lines align cleanly with the first line.
+	content := core.NewNode(row.ID + ".content")
+	content.Style.Direction = core.Column
+	content.Style.Margin = core.Insets{Left: 2}
+	content.Style.FlexGrow = 1
+	content.Style.FlexShrink = 1
+	row.AddChild(content)
 
-	add := func(n *core.Node) { row.AddChild(n) }
+	if head := s.entryHeader(e); strings.TrimSpace(head) != "" {
+		header := widgets.NewText(row.ID+".header", widgets.TextOptions{
+			Text:     head,
+			Style:    s.entryHeaderStyle(e, roleColor),
+			Wrap:     textutil.NoWrap,
+			Truncate: true,
+		})
+		header.Node.Style.Height = core.Px(1)
+		header.Node.Style.FlexShrink = 0
+		content.AddChild(header.Node)
+	}
+
+	add := func(n *core.Node) { content.AddChild(n) }
 	switch e.Kind {
 	case EntryUser:
 		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
