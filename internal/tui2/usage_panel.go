@@ -16,8 +16,8 @@ func (s *Shell) OpenUsage() {
 		return
 	}
 	if s.opts.UsageProvider == nil {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Vendor usage is unavailable in this session."}, true)
-		s.SetStatus("Usage unavailable")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Vendor usage is unavailable in this session.")}, true)
+		s.SetStatus(s.trUI("Usage unavailable"))
 		return
 	}
 	s.usageCache = nil
@@ -54,7 +54,7 @@ func (s *Shell) OpenUsage() {
 				if !s.usageInflight {
 					startFetch()
 				}
-				return []widgets.SelectItem{{ID: "loading", Label: "Checking usage\u2026", Description: "fetching vendor quota"}}
+				return []widgets.SelectItem{{ID: "loading", Label: s.trUI("Checking usage…"), Description: s.trUI("fetching vendor quota")}}
 			}
 			items := make([]widgets.SelectItem, 0, len(s.usageCache))
 			for i, u := range s.usageCache {
@@ -69,13 +69,13 @@ func (s *Shell) OpenUsage() {
 				desc := ""
 				switch {
 				case u.Error != "":
-					desc = "error: " + compactOneLine(u.Error, 60)
+					desc = s.trUI("error") + ": " + compactOneLine(u.Error, 60)
 				case u.Balance != "":
-					desc = "balance: " + u.Balance
+					desc = s.trUI("balance") + ": " + u.Balance
 				case len(u.Windows) > 0:
 					desc = formatUsageWindows(u.Windows, 60)
 				default:
-					desc = "no usage data"
+					desc = s.trUI("no usage data")
 				}
 				items = append(items, widgets.SelectItem{ID: fmt.Sprintf("usage:%d", i), Label: label, Description: desc})
 			}
@@ -94,22 +94,22 @@ func (s *Shell) OpenUsage() {
 				return ""
 			}
 			u := s.usageCache[n]
-			lines := []string{"vendor: " + u.Vendor}
+			lines := []string{s.trUI("vendor") + ": " + u.Vendor}
 			if u.Balance != "" {
-				lines = append(lines, "balance: "+u.Balance)
+				lines = append(lines, s.trUI("balance")+": "+u.Balance)
 			}
 			if u.Source != "" {
-				lines = append(lines, "source: "+u.Source)
+				lines = append(lines, s.trUI("source")+": "+u.Source)
 			}
 			for _, w := range u.Windows {
-				line := fmt.Sprintf("%s: %.1f%% used", w.Label, w.UsedPercent)
+				line := fmt.Sprintf("%s: %.1f%% %s", w.Label, w.UsedPercent, s.trUI("used"))
 				if w.ResetsAt != "" {
-					line += " · resets " + w.ResetsAt
+					line += " · " + s.trUI("resets") + " " + w.ResetsAt
 				}
 				lines = append(lines, line)
 			}
 			if u.Error != "" {
-				lines = append(lines, "error: "+compactOneLine(u.Error, 140))
+				lines = append(lines, s.trUI("error")+": "+compactOneLine(u.Error, 140))
 			}
 			return strings.Join(lines, "\n")
 		},
@@ -128,13 +128,13 @@ func (s *Shell) OpenUsage() {
 			if n < 0 || n >= len(s.usageCache) {
 				return ""
 			}
-			return usageDetailMarkdown(s.usageCache[n])
+			return s.usageDetailMarkdown(s.usageCache[n])
 		},
 		Hint: func(n int) string {
 			if !s.usageLoaded {
-				return "checking usage\u2026 \u00b7 esc close"
+				return s.trUI("checking usage… · esc close")
 			}
-			return fmt.Sprintf("%d entries \u00b7 r refresh \u00b7 esc close", n)
+			return fmt.Sprintf("%d %s · %s · %s", n, s.trUI("entries"), s.trUI("r refresh"), s.trUI("esc close"))
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
 			if ev.Key == core.KeyRune && ev.Mods == 0 && (ev.Rune == 'r' || ev.Rune == 'R') {
@@ -193,13 +193,13 @@ func (s *Shell) usageDetailNode(pl *listPanelState) *core.Node {
 	root.AddChild(title.Node)
 	if u.Balance != "" {
 		bal := widgets.NewText("usage.detail.balance", widgets.TextOptions{
-			Text: "Balance  " + u.Balance, Style: core.Style{Fg: th.Success, Bold: true}, Wrap: textutil.NoWrap,
+			Text: s.trUI("Balance") + "  " + u.Balance, Style: core.Style{Fg: th.Success, Bold: true}, Wrap: textutil.NoWrap,
 		})
 		root.AddChild(bal.Node)
 	}
 	if u.Source != "" {
 		src := widgets.NewText("usage.detail.source", widgets.TextOptions{
-			Text: "Source  " + u.Source, Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
+			Text: s.trUI("Source") + "  " + u.Source, Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
 		})
 		root.AddChild(src.Node)
 	}
@@ -227,7 +227,7 @@ func (s *Shell) usageDetailNode(pl *listPanelState) *core.Node {
 		root.AddChild(meter.Node)
 		if w.ResetsAt != "" {
 			reset := widgets.NewText(fmt.Sprintf("usage.detail.reset.%d", i), widgets.TextOptions{
-				Text: "resets " + w.ResetsAt, Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
+				Text: s.trUI("resets") + " " + w.ResetsAt, Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
 			})
 			root.AddChild(reset.Node)
 		}

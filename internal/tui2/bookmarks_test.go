@@ -65,6 +65,9 @@ func TestBookmarkNote(t *testing.T) {
 	if !sh.entries[1].Bookmarked || sh.entries[1].BookmarkNote != "important detail" {
 		t.Fatalf("bookmark note not saved: %+v", sh.entries[1])
 	}
+	if header := sh.entryHeader(sh.entries[1]); !strings.Contains(header, "important detail") {
+		t.Fatalf("bookmark note not shown in header: %q", header)
+	}
 	sh.toggleBookmarkLatest()
 	if sh.entries[1].Bookmarked || sh.entries[1].BookmarkNote != "" {
 		t.Fatalf("bookmark note not cleared: %+v", sh.entries[1])

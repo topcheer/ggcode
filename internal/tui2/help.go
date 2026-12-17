@@ -41,6 +41,8 @@ const helpText = `# Keyboard shortcuts
 - **/themes** — preview and apply a TUI theme
 - **/keys** — show keyboard shortcuts and configure overrides
 - **/workspaces** — switch to a recent workspace (restarts TUI)
+- **/group** — toggle sidebar grouping (recency / project)
+- **/profiles** — switch config profile (restarts TUI)
 - **/sessions** — browse and switch sessions
 - **/search <query>** — search message text across all sessions
 - **/mcp** — MCP servers panel (reconnect / refresh / enable / disable)

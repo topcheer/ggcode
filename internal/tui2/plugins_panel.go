@@ -76,14 +76,14 @@ func (s *Shell) OpenPlugins() {
 			}
 			for _, p := range s.opts.PluginProvider() {
 				if p.Name == item.ID {
-					return pluginDetailMarkdown(p)
+					return s.pluginDetailMarkdown(p)
 				}
 			}
 			return ""
 		},
 		Hint: func(n int) string {
 			if n == 0 {
-				return "no plugins loaded \u00b7 esc close"
+				return s.trUI("no plugins loaded · esc close")
 			}
 			return fmt.Sprintf("%d plugins \u00b7 esc close", n)
 		},
@@ -185,11 +185,11 @@ func (s *Shell) OpenHooks() {
 			if n < 0 || n >= len(hooks) {
 				return ""
 			}
-			return hookDetailMarkdown(hooks[n])
+			return s.hookDetailMarkdown(hooks[n])
 		},
 		Hint: func(n int) string {
 			if n == 0 {
-				return "no hooks configured \u00b7 esc close"
+				return s.trUI("no hooks configured · esc close")
 			}
 			return fmt.Sprintf("%d hooks \u00b7 esc close", n)
 		},

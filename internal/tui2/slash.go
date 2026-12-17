@@ -37,6 +37,10 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenKeybindings()
 	case "/workspaces", "/ws":
 		s.OpenWorkspaces()
+	case "/group":
+		s.setSidebarGrouping(arg)
+	case "/profiles":
+		s.OpenProfiles()
 	case "/usage":
 		s.OpenUsage()
 	case "/stats":

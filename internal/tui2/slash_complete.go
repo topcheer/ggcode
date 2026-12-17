@@ -31,6 +31,8 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/themes", "Preview and apply a TUI theme"},
 	{"/keys", "Show and customize keyboard shortcuts"},
 	{"/workspaces", "Switch to a recent workspace"},
+	{"/group", "Toggle sidebar grouping (recency/project)"},
+	{"/profiles", "Switch config profile"},
 	{"/sessions", "Browse and switch sessions"},
 	{"/search", "Search message text across all sessions"},
 	{"/mcp", "Open MCP servers panel"},

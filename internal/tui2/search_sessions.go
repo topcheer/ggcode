@@ -111,10 +111,10 @@ func (s *Shell) OpenSessionSearch(query string) {
 				q = strings.TrimSpace(p.filter.Value())
 			}
 			if len([]rune(q)) >= 2 && s.searchInflight[q] {
-				return "searching\u2026 \u00b7 esc close"
+				return s.trUI("searching… · esc close")
 			}
 			if n == 0 {
-				return "no matches \u00b7 esc close"
+				return s.trUI("no matches · esc close")
 			}
 			return fmt.Sprintf("%d matches \u00b7 enter open session \u00b7 esc close", n)
 		},

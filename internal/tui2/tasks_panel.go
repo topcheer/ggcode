@@ -118,7 +118,7 @@ func (s *Shell) OpenTasks() {
 				id := strings.TrimPrefix(item.ID, "task:")
 				for _, tk := range s.opts.TaskProvider() {
 					if tk.ID == id {
-						return taskDetailMarkdown(tk)
+						return s.taskDetailMarkdown(tk)
 					}
 				}
 			}
@@ -126,7 +126,7 @@ func (s *Shell) OpenTasks() {
 		},
 		Hint: func(n int) string {
 			if n == 0 {
-				return "no tasks or todos yet \u00b7 task_create / todo_write populate this board \u00b7 esc close"
+				return s.trUI("no tasks or todos yet · task_create / todo_write populate this board · esc close")
 			}
 			return fmt.Sprintf("%d items \u00b7 enter toggle done \u00b7 ctrl+i in progress \u00b7 esc close", n)
 		},

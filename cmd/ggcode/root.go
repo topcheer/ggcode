@@ -62,6 +62,7 @@ var tuiFrontendFlag = "bubbletea"
 
 func NewRootCmd() *cobra.Command {
 	var cfgFile string
+	var profileFlag string
 	var resumeID string
 	var pipePrompt string
 	var allowedTools []string
@@ -93,6 +94,16 @@ func NewRootCmd() *cobra.Command {
 				return nil
 			}
 
+			if profileFlag != "" && cfgFile != "" {
+				return fmt.Errorf("use --config or --profile, not both")
+			}
+			if cfgFile == "" && profileFlag != "" {
+				profilePath, err := config.ProfilePath(profileFlag)
+				if err != nil {
+					return err
+				}
+				cfgFile = profilePath
+			}
 			if cfgFile == "" {
 				resolved, err := resolveConfigFilePath()
 				if err != nil {
@@ -211,6 +222,7 @@ func NewRootCmd() *cobra.Command {
 	cmd.Flags().Bool("version", false, "print version and exit")
 	cmd.Flags().BoolP("v", "v", false, "shorthand for --version")
 	cmd.Flags().StringVar(&resumeID, "resume", "", "resume a previous session by ID")
+	cmd.Flags().StringVar(&profileFlag, "profile", "", "config profile name under ~/.ggcode/profiles")
 	cmd.Flags().Bool("resume-picker", false, "interactively select a session to resume")
 	cmd.Flags().Bool("new-session", false, "skip auto-loading the most recent unlocked session; always start fresh")
 	cmd.Flags().StringVarP(&pipePrompt, "prompt", "p", "", "pipe mode: non-interactive execution with a prompt")

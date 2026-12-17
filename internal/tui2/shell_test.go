@@ -615,7 +615,7 @@ func TestShellPaletteSessionsSidebarAndResize(t *testing.T) {
 	// Palette filtering narrows to a command; Enter runs it (Toggle sidebar).
 	sim.InjectKey(tcell.KeyCtrlP, 0, 0)
 	waitText(t, app, sim, "Commands")
-	sim.InjectKeyBytes([]byte("sidebar"))
+	sim.InjectKeyBytes([]byte("toggle sidebar"))
 	waitText(t, app, sim, "Toggle sidebar")
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitNoText(t, app, sim, "SESSIONS")

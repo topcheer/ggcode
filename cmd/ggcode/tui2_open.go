@@ -190,6 +190,27 @@ func runOpenTUI(
 			}
 			return nil
 		},
+		ProfileProvider: func() []tui2.ProfileInfo { return openTUIProfiles(deps.configPath) },
+		ActiveProfile:   deps.configPath,
+		OnProfileSelect: func(path string) error {
+			path = filepath.Clean(path)
+			if path == filepath.Clean(deps.configPath) {
+				return nil
+			}
+			executable, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			args := make([]string, 0, 5)
+			args = append(args, "--tui=opentui")
+			if path != "" {
+				args = append(args, "--config", path)
+			}
+			if ag != nil && ag.IsAutopilotMode() {
+				args = append(args, "--bypass")
+			}
+			return restart.ExecRestart(executable, args, os.Environ())
+		},
 		OnboardingRequired: strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
 		Title:              "ggcode \u00b7 opentui",
 		SessionName:        ses.Title,
@@ -1513,6 +1534,43 @@ func messagesFromSession(ses *session.Session) []tui2.Message {
 	return out
 }
 
+// openTUIProfiles lists the default config and named profiles under
+// ~/.ggcode/profiles, marking the active path.
+func openTUIProfiles(cfgFile string) []tui2.ProfileInfo {
+	active := filepath.Clean(cfgFile)
+	defaultPath := filepath.Clean(config.ConfigPath())
+	if strings.TrimSpace(cfgFile) == "" {
+		active = defaultPath
+	}
+	out := []tui2.ProfileInfo{{
+		Name: "default", Path: defaultPath, Active: defaultPath == active,
+	}}
+	for _, name := range config.ListProfiles() {
+		path, err := config.ProfilePath(name)
+		if err != nil {
+			continue
+		}
+		out = append(out, tui2.ProfileInfo{
+			Name: name, Path: filepath.Clean(path), Active: filepath.Clean(path) == active,
+		})
+	}
+	matched := false
+	for _, p := range out {
+		if p.Active {
+			matched = true
+			break
+		}
+	}
+	if !matched && strings.TrimSpace(cfgFile) != "" {
+		name := config.ProfileNameForPath(cfgFile)
+		if name == "default" {
+			name = filepath.Base(cfgFile)
+		}
+		out = append(out, tui2.ProfileInfo{Name: name, Path: active, Active: true})
+	}
+	return out
+}
+
 // openTUIWorkspaces returns recent workspaces derived from the session store,
 // with the active workspace first. Directories that no longer exist are
 // omitted except for the active workspace.
@@ -1575,6 +1633,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 	if err != nil {
 		debug.Log("tui2", "list sessions: %v", err)
 	}
+	project := filepath.Base(filepath.Clean(workingDir))
 	sort.SliceStable(list, func(i, j int) bool {
 		return list[i].UpdatedAt.After(list[j].UpdatedAt)
 	})
@@ -1596,7 +1655,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 	out := make([]tui2.SessionSummary, 0, maxSidebarSessions)
 	seenActive := false
 	if activeID != "" && activeTitle != "" {
-		out = append(out, tui2.SessionSummary{ID: activeID, Title: activeTitle, Detail: "current", UpdatedAt: time.Now()})
+		out = append(out, tui2.SessionSummary{ID: activeID, Title: activeTitle, Detail: "current", Project: project, UpdatedAt: time.Now()})
 		seenActive = true
 	}
 	for _, s := range list {
@@ -1612,6 +1671,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 			if len(out) > 0 && out[0].ID == activeID {
 				out[0].Detail = detail
 				out[0].Preview = s.Preview
+				out[0].Project = project
 				out[0].Pinned = s.Pinned
 				out[0].Tags = append([]string(nil), s.Tags...)
 				out[0].UpdatedAt = s.UpdatedAt
@@ -1620,7 +1680,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 				if strings.TrimSpace(title) == "" {
 					title = "New session"
 				}
-				out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: detail, Preview: s.Preview, Pinned: s.Pinned, Tags: append([]string(nil), s.Tags...), UpdatedAt: s.UpdatedAt}}, out...)
+				out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: detail, Preview: s.Preview, Project: project, Pinned: s.Pinned, Tags: append([]string(nil), s.Tags...), UpdatedAt: s.UpdatedAt}}, out...)
 				if len(out) > maxSidebarSessions {
 					out = out[:maxSidebarSessions]
 				}
@@ -1644,6 +1704,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 			Title:     title,
 			Detail:    detail + " \u00b7 " + shortSessionLabel(s.UpdatedAt),
 			Preview:   s.Preview,
+			Project:   project,
 			Pinned:    s.Pinned,
 			Tags:      append([]string(nil), s.Tags...),
 			UpdatedAt: s.UpdatedAt,
@@ -1654,7 +1715,7 @@ func loadSessionSummaries(store session.Store, workingDir, activeID, activeTitle
 		if strings.TrimSpace(title) == "" {
 			title = "New session"
 		}
-		out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: "current", Preview: activeTitle, UpdatedAt: time.Now()}}, out...)
+		out = append([]tui2.SessionSummary{{ID: activeID, Title: title, Detail: "current", Preview: activeTitle, Project: project, UpdatedAt: time.Now()}}, out...)
 		if len(out) > maxSidebarSessions {
 			out = out[:maxSidebarSessions]
 		}

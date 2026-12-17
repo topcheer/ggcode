@@ -17,6 +17,8 @@ var paletteShortcutHints = map[string]string{
 	"theme.picker":           "/themes",
 	"keys.open":              "/keys",
 	"workspaces.open":        "/workspaces",
+	"sidebar.group":          "/group",
+	"profiles.open":          "/profiles",
 	"branches.open":          "/branches",
 	"inspector.open":         "/inspector",
 	"goal.open":              "/goal",

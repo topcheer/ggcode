@@ -18,13 +18,13 @@ func (s *Shell) OpenStats() {
 		return
 	}
 	if s.opts.StatsProvider == nil {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Session metrics are unavailable in this session."}, true)
-		s.SetStatus("Stats unavailable")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Session metrics are unavailable in this session.")}, true)
+		s.SetStatus(s.trUI("Stats unavailable"))
 		return
 	}
 	report := strings.TrimSpace(s.opts.StatsProvider())
 	if report == "" {
-		report = "No turn metrics recorded for this session yet."
+		report = s.trUI("No turn metrics recorded for this session yet.")
 	}
 	s.statsOpen = true
 	th := s.theme
@@ -35,7 +35,7 @@ func (s *Shell) OpenStats() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "stats",
-		Title:       "Session stats",
+		Title:       s.trUI("Session stats"),
 		Width:       84,
 		ScrollBody:  true,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
@@ -50,7 +50,7 @@ func (s *Shell) OpenStats() {
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)
 	hint := widgets.NewText("stats.hint", widgets.TextOptions{
-		Text:  "\u2191\u2193 pgup/pgdn scroll \u00b7 esc close",
+		Text:  s.trUI("↑↓ pgup/pgdn scroll · esc close"),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
@@ -75,8 +75,8 @@ func (s *Shell) OpenConfig() {
 		return
 	}
 	if s.opts.ConfigProvider == nil {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Configuration is unavailable in this session."}, true)
-		s.SetStatus("Configuration unavailable")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Configuration is unavailable in this session.")}, true)
+		s.SetStatus(s.trUI("Configuration unavailable"))
 		return
 	}
 	s.configPanel = s.openListPanel(listPanelConfig{
@@ -110,11 +110,11 @@ func (s *Shell) OpenConfig() {
 			if !ok {
 				return ""
 			}
-			lines := []string{"key: " + st.Key}
+			lines := []string{s.trUI("key") + ": " + st.Key}
 			if st.Group != "" {
-				lines = append(lines, "group: "+st.Group)
+				lines = append(lines, s.trUI("group")+": "+st.Group)
 			}
-			lines = append(lines, "value: "+st.Value)
+			lines = append(lines, s.trUI("value")+": "+st.Value)
 			return strings.Join(lines, "\n")
 		},
 		DetailMarkdown: func(pl *listPanelState, idx int) string {
@@ -122,10 +122,10 @@ func (s *Shell) OpenConfig() {
 			if !ok {
 				return ""
 			}
-			return settingDetailMarkdown(st)
+			return s.settingDetailMarkdown(st)
 		},
 		Hint: func(n int) string {
-			return fmt.Sprintf("%d settings \u00b7 c copy value \u00b7 esc close", n)
+			return fmt.Sprintf("%d %s · %s · %s", n, s.trUI("settings"), s.trUI("c copy value"), s.trUI("esc close"))
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
 			if ev.Key == core.KeyRune && ev.Mods == 0 && (ev.Rune == 'e' || ev.Rune == 'E') {
@@ -135,7 +135,7 @@ func (s *Shell) OpenConfig() {
 			if ev.Key == core.KeyRune && ev.Mods == 0 && (ev.Rune == 'c' || ev.Rune == 'C') {
 				if st, ok := s.configSettingForItem(pl); ok {
 					if s.app.CopyText(st.Value) {
-						s.toast("Copied "+st.Key, s.theme.Success)
+						s.toast(s.trUI("Copied")+" "+st.Key, s.theme.Success)
 					}
 				}
 				return true
@@ -152,7 +152,7 @@ func (s *Shell) OpenConfig() {
 				OnClick: func(pl *listPanelState) {
 					if st, ok := s.configSettingForItem(pl); ok {
 						if s.app.CopyText(st.Value) {
-							s.toast("Copied "+st.Key, s.theme.Success)
+							s.toast(s.trUI("Copied")+" "+st.Key, s.theme.Success)
 						}
 					}
 				},

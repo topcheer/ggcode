@@ -134,3 +134,38 @@ func TestSidebarGroupsSessionsByRecency(t *testing.T) {
 		t.Fatalf("session height = %d, want 2", got)
 	}
 }
+
+func TestSidebarProjectGrouping(t *testing.T) {
+	sh := newPaletteHintShell(t)
+	now := time.Now()
+	sessions := []SessionSummary{
+		{ID: "a1", Title: "Alpha 1", Project: "alpha", UpdatedAt: now},
+		{ID: "b1", Title: "Beta 1", Project: "beta", UpdatedAt: now.Add(-time.Hour)},
+		{ID: "a2", Title: "Alpha 2", Project: "alpha", UpdatedAt: now.Add(-2 * time.Hour)},
+	}
+	sh.sidebarGrouping = "project"
+	rows := sh.buildSidebarRows(sessions)
+	var got []string
+	for _, row := range rows {
+		if row.IsHeader {
+			got = append(got, "H:"+row.Header)
+		} else {
+			got = append(got, "S:"+row.Session.ID)
+		}
+	}
+	want := []string{"H:Project: alpha", "S:a1", "S:a2", "H:Project: beta", "S:b1"}
+	if len(got) != len(want) {
+		t.Fatalf("rows = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("rows[%d] = %q, want %q (all: %v)", i, got[i], want[i], got)
+		}
+	}
+
+	// With no project metadata, project grouping falls back to recency groups.
+	fallback := sh.buildSidebarRows([]SessionSummary{{ID: "x", Title: "X", UpdatedAt: now}})
+	if len(fallback) == 0 || !fallback[0].IsHeader || fallback[0].Header == "Project: alpha" {
+		t.Fatalf("fallback rows = %+v", fallback)
+	}
+}

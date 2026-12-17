@@ -148,6 +148,14 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenWorkspaces,
 		},
 		{
+			id: "sidebar.group", title: "Sidebar grouping", desc: "Toggle recency/project grouping (/group)",
+			run: func() { s.setSidebarGrouping("") },
+		},
+		{
+			id: "profiles.open", title: "Profiles", desc: "Switch config profile (restarts the TUI)",
+			run: s.OpenProfiles,
+		},
+		{
 			id: "branches.open", title: "Branches", desc: "Browse parent, sibling and child branches (/branches)",
 			run: s.OpenBranches,
 		},

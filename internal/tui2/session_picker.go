@@ -84,7 +84,7 @@ func (s *Shell) OpenSessions() {
 		},
 		Hint: func(n int) string {
 			if len(s.sessions) == 0 {
-				return "no sessions \u00b7 esc close"
+				return s.trUI("no sessions · esc close")
 			}
 			return fmt.Sprintf("%d/%d sessions \u00b7 enter switch \u00b7 esc close", n, len(s.sessions))
 		},

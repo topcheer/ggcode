@@ -214,13 +214,13 @@ func (s *Shell) filterFind(query string) {
 	if s.findHint != nil {
 		switch {
 		case q == "":
-			s.findHint.SetText("Type to search \u00b7 \u2191\u2193 navigate \u00b7 enter jump \u00b7 esc close")
+			s.findHint.SetText(s.trUI("Type to search · ↑↓ navigate · enter jump · esc close"))
 		case len(items) == 0:
-			s.findHint.SetText("No matches \u00b7 esc close")
+			s.findHint.SetText(s.trUI("No matches · esc close"))
 		case len(items) == 1:
-			s.findHint.SetText("1 match \u00b7 enter jump \u00b7 esc close")
+			s.findHint.SetText("1 " + s.trUI("match") + " · " + s.trUI("enter jump") + " · " + s.trUI("esc close"))
 		default:
-			s.findHint.SetText(fmt.Sprintf("%d matches \u00b7 \u2191\u2193 navigate \u00b7 enter jump \u00b7 esc close", len(items)))
+			s.findHint.SetText(fmt.Sprintf("%d %s · %s · %s · %s", len(items), s.trUI("matches"), s.trUI("↑↓ navigate"), s.trUI("enter jump"), s.trUI("esc close")))
 		}
 	}
 }

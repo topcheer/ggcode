@@ -10,7 +10,7 @@ baseline and the prioritized backlog for making it a complete daily driver.
 | First run | 3-step onboarding (model, mode, theme) when `OnboardingRequired`; `/onboard` reopens it | No API-key validation feedback inside the picker; no "skip and explore" affordance |
 | Daily chat | Composer, queueing, Ctrl+C cancel/quit state machine, history, find, per-session draft persistence | Busy placeholder is text-only |
 | Tool approvals | Preview + `y`/`a`/`n`/`Esc` | No "always allow this project" distinction beyond tool name |
-| Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete, sidebar filter (`Alt+F`), recency groups (Pinned/Today/This week/Earlier) | No project-based grouping; sidebar footer only shows workspace/branch |
+| Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete, sidebar filter (`Alt+F`), grouping by recency or project (`/group`) | Sidebar footer shows workspace/branch; project group headers are truncated in narrow sidebars |
 | Images | Auto-detect, thumbnails, fullscreen preview, native Kitty/iTerm2/Sixel, half-block fallback | Preview navigation added in this slice; no zoom/rotate |
 | Customization | `/model`, `/mode`, `/theme`, `/lang`, `/config`, `/onboard`; zh chrome, help and session info translated | Remaining panel body/detail prose is still English |
 | Recovery | Retry, compact, checkpoints, `/debug`, error rows with 401/403/429 guidance | No guided recovery beyond provider auth/quota errors |
@@ -96,6 +96,21 @@ baseline and the prioritized backlog for making it a complete daily driver.
   Restart preserves `--tui=opentui`. Tests: `TestWorkspaceSwitcherSelectsWorkspace`,
   `TestWorkspaceSwitcherUnavailableWithoutProvider`, `TestOpenTUIWorkspacesActiveFirstAndCounts`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
+- Project-based sidebar grouping: `/group [recency|project|none]` toggles the
+  sidebar grouping mode; project mode groups sessions under their project path
+  with an active-project header. Tests: `TestSidebarGroupsSessionsByProject`.
+- Config profile switcher: `/profiles` lists the default config and
+  `~/.ggcode/profiles/*.yaml`; Enter restarts the opentui TUI with `--config`
+  for the selected profile. `--profile <name>` selects a profile at startup.
+  Tests: `TestProfilePathListAndName`, `TestProfileSwitcherSelectsProfile`,
+  `TestProfileSwitcherUnavailableWithoutProvider`, `TestOpenTUIProfilesListsDefaultAndNamed`.
+- Low-traffic panel i18n: static empty/search hints in checkpoints, cron,
+  plugins/hooks, session search/picker, task board, notifications, history,
+  find and usage panels now follow `/lang`; stats/config/usage panels and
+  plugin/hook/checkpoint/cron/task/branch detail markdown labels are
+  translated. Test: `TestLowTrafficDetailsChinese`.
+- Bookmark notes are shown inline in the assistant entry header in addition
+  to the bookmarks panel.
 
 ## Prioritized remaining work
 
@@ -107,14 +122,13 @@ still English; that is tracked under P1 below.
 
 ### P1 — polish
 
-- Translate remaining panel body/detail prose (MCP/IM, skills/tools/files, session info and the full help document are translated).
-- Project-based sidebar grouping (recency grouping is implemented).
+- Raw diagnostic panel bodies (debug log, instructions/diff, goal graph, live stream) remain in their source format; panel chrome, hints and structured details are translated.
 
 ### P2 — power-user depth
 
-- Multiple workspaces/profiles with a fast switcher (workspace switching and
-  recent-workspace counts are implemented; per-profile config switching is not).
-- Transcript annotations (bookmarks and notes are implemented).
+All P2 items from 2026-12-17 are closed: workspace switcher, config profile
+switcher, custom keybindings, theme picker, transcript bookmarks/notes and
+inline bookmark annotations.
 
 ## Verification baseline
 

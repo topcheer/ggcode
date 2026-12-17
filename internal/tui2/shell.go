@@ -111,6 +111,9 @@ type Options struct {
 	WorkspaceProvider func() []WorkspaceInfo
 	ActiveWorkspace   string
 	OnWorkspaceSelect func(path string) error
+	ProfileProvider   func() []ProfileInfo
+	ActiveProfile     string
+	OnProfileSelect   func(path string) error
 	OnModelSwitch     func(vendor, endpoint, model string) error
 	ModelOptions      []ModelOption
 	OnTurnComplete    func()
@@ -168,6 +171,7 @@ type Shell struct {
 	keybindingDescriptions map[string]string
 	keybindingWarnings     []string
 	workspaces             []WorkspaceInfo
+	profiles               []ProfileInfo
 	backend                Backend
 	nav                    *opentui.Navigator
 
@@ -182,6 +186,7 @@ type Shell struct {
 	sidebarSessions      []SessionSummary
 	sidebarRows          []sidebarRow
 	sidebarFilterText    string
+	sidebarGrouping      string
 	workspaceText        *widgets.Text
 	branchText           *widgets.Text
 	sidebarHint          *widgets.Text
@@ -393,16 +398,17 @@ func New(opts Options) *Shell {
 		themeName = "dark"
 	}
 	s := &Shell{
-		app:           opts.App,
-		opts:          opts,
-		theme:         th,
-		themeName:     themeName,
-		backend:       opts.Backend,
-		nav:           opentui.NewNavigator(opts.App),
-		imageProtocol: opts.ImageProtocol,
-		draftsDir:     strings.TrimSpace(opts.DraftsDir),
-		sidebarShown:  true,
-		modelOptions:  append([]ModelOption(nil), opts.ModelOptions...),
+		app:             opts.App,
+		opts:            opts,
+		theme:           th,
+		themeName:       themeName,
+		backend:         opts.Backend,
+		nav:             opentui.NewNavigator(opts.App),
+		imageProtocol:   opts.ImageProtocol,
+		draftsDir:       strings.TrimSpace(opts.DraftsDir),
+		sidebarShown:    true,
+		sidebarGrouping: "recency",
+		modelOptions:    append([]ModelOption(nil), opts.ModelOptions...),
 	}
 	opts.App.SetImagePlan(imageproto.Plan{
 		Protocol:        opts.ImageProtocol,

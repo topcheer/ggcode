@@ -95,7 +95,7 @@ func (s *Shell) OpenToastHistory() {
 		},
 		Hint: func(count int) string {
 			if count == 0 {
-				return "No notifications yet · esc close"
+				return s.trUI("No notifications yet · esc close")
 			}
 			return fmt.Sprintf("%d notifications · enter copy · esc close", count)
 		},

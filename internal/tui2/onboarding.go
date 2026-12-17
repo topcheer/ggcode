@@ -51,7 +51,7 @@ func (s *Shell) OpenOnboarding() {
 				return "## Theme\n\nOpen Settings to choose dark, light or high-contrast. The choice is persisted immediately."
 			}
 		},
-		Hint: func(int) string { return "model · mode · theme · finish" },
+		Hint: func(int) string { return s.trUI("model · mode · theme · finish") },
 		Actions: []listPanelAction{
 			{
 				Label:   func(*listPanelState) string { return s.trUI("Open model picker") },

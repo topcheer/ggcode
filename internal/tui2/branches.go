@@ -163,7 +163,7 @@ func (s *Shell) OpenBranches() {
 			}
 			for _, info := range s.opts.OnSessionBranches() {
 				if info.ID == item.ID {
-					return branchDetailMarkdown(info)
+					return s.branchDetailMarkdown(info)
 				}
 			}
 			return ""

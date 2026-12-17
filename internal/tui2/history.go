@@ -168,15 +168,15 @@ func (s *Shell) filterHistory(query string) {
 	if s.historyHint != nil {
 		switch {
 		case len(s.history) == 0:
-			s.historyHint.SetText("No prompt history yet \u00b7 esc close")
+			s.historyHint.SetText(s.trUI("No prompt history yet · esc close"))
 		case q == "":
-			s.historyHint.SetText(fmt.Sprintf("%d prompts \u00b7 \u2191\u2193 navigate \u00b7 enter recall \u00b7 esc close", len(items)))
+			s.historyHint.SetText(fmt.Sprintf("%d %s · %s · %s · %s", len(items), s.trUI("prompts"), s.trUI("↑↓ navigate"), s.trUI("enter recall"), s.trUI("esc close")))
 		case len(items) == 0:
-			s.historyHint.SetText("No matching prompts \u00b7 esc close")
+			s.historyHint.SetText(s.trUI("No matching prompts · esc close"))
 		case len(items) == 1:
-			s.historyHint.SetText("1 prompt \u00b7 enter recall \u00b7 esc close")
+			s.historyHint.SetText("1 " + s.trUI("prompt") + " · " + s.trUI("enter recall") + " · " + s.trUI("esc close"))
 		default:
-			s.historyHint.SetText(fmt.Sprintf("%d prompts \u00b7 \u2191\u2193 navigate \u00b7 enter recall \u00b7 esc close", len(items)))
+			s.historyHint.SetText(fmt.Sprintf("%d %s · %s · %s · %s", len(items), s.trUI("prompts"), s.trUI("↑↓ navigate"), s.trUI("enter recall"), s.trUI("esc close")))
 		}
 	}
 }

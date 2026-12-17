@@ -24,6 +24,7 @@ type SessionSummary struct {
 	Title     string
 	Detail    string
 	Preview   string
+	Project   string
 	Pinned    bool
 	Tags      []string
 	UpdatedAt time.Time

@@ -88,14 +88,14 @@ func (s *Shell) OpenCheckpoints() {
 			}
 			for _, cp := range ctrl.Checkpoints() {
 				if cp.ID == item.ID {
-					return checkpointDetailMarkdown(cp)
+					return s.checkpointDetailMarkdown(cp)
 				}
 			}
 			return ""
 		},
 		Hint: func(n int) string {
 			if n == 0 {
-				return "no checkpoints yet \u00b7 esc close"
+				return s.trUI("no checkpoints yet · esc close")
 			}
 			return fmt.Sprintf("%d checkpoints \u00b7 enter revert selected \u00b7 ctrl+z undo latest \u00b7 ctrl+y redo \u00b7 esc close", n)
 		},

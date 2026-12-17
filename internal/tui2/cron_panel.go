@@ -40,7 +40,7 @@ func (s *Shell) OpenCron() {
 	s.cronPanel = s.openListPanel(listPanelConfig{
 		ID:          "cron.panel",
 		Title:       "Scheduled jobs",
-		Placeholder: "Filter cron jobs by id, schedule or prompt\u2026",
+		Placeholder: "Filter cron jobs by id, schedule or prompt…",
 		Width:       86,
 		Items: func(q string) []widgets.SelectItem {
 			q = strings.ToLower(strings.TrimSpace(q))
@@ -95,13 +95,13 @@ func (s *Shell) OpenCron() {
 				return ""
 			}
 			if j := s.cronInfoByID(item.ID); j != nil {
-				return cronDetailMarkdown(*j)
+				return s.cronDetailMarkdown(*j)
 			}
 			return ""
 		},
 		Hint: func(n int) string {
 			if n == 0 {
-				return "no scheduled jobs \u00b7 use cron_create or /cron in chat to add one \u00b7 esc close"
+				return s.trUI("no scheduled jobs · use cron_create or /cron in chat to add one · esc close")
 			}
 			return fmt.Sprintf("%d jobs \u00b7 enter pause/resume \u00b7 ctrl+x delete \u00b7 esc close", n)
 		},

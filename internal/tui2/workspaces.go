@@ -48,7 +48,7 @@ func (s *Shell) OpenWorkspaces() {
 				if w.Sessions > 0 {
 					label := s.trUI("sessions")
 					if w.Sessions == 1 {
-						label = s.trUI("session")
+						label = s.trUI("session count")
 					}
 					desc = fmt.Sprintf("%d %s · %s", w.Sessions, label, w.Path)
 				}

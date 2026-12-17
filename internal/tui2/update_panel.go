@@ -31,7 +31,7 @@ func (s *Shell) OpenUpdateReview(review UpdateReview) {
 			return []widgets.SelectItem{{ID: "update", Label: status, Description: review.CurrentVersion + " -> " + review.LatestVersion}}
 		},
 		DetailMarkdown: func(*listPanelState, int) string { return detail },
-		Hint:           func(int) string { return "confirm apply · esc cancel" },
+		Hint:           func(int) string { return s.trUI("confirm apply · esc cancel") },
 		Actions: []listPanelAction{
 			{
 				Label: func(*listPanelState) string { return "Confirm" },

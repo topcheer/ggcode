@@ -15,6 +15,11 @@ type sidebarRow struct {
 // buildSidebarRows groups sessions into Pinned / Today / This week / Earlier
 // while preserving the caller's order inside each group.
 func (s *Shell) buildSidebarRows(sessions []SessionSummary) []sidebarRow {
+	if s.sidebarGrouping == "project" {
+		if rows, ok := s.buildProjectRows(sessions); ok {
+			return rows
+		}
+	}
 	now := time.Now()
 	groups := []struct {
 		label string
@@ -49,6 +54,64 @@ func (s *Shell) buildSidebarRows(sessions []SessionSummary) []sidebarRow {
 		}
 	}
 	return rows
+}
+
+// buildProjectRows groups sessions by Project while preserving the caller's
+// session order inside each project. It reports false when no session carries
+// project information, letting the caller fall back to recency grouping.
+func (s *Shell) buildProjectRows(sessions []SessionSummary) ([]sidebarRow, bool) {
+	hasProject := false
+	for _, sess := range sessions {
+		if strings.TrimSpace(sess.Project) != "" {
+			hasProject = true
+			break
+		}
+	}
+	if !hasProject {
+		return nil, false
+	}
+	order := make([]string, 0)
+	byProject := make(map[string][]SessionSummary)
+	for _, sess := range sessions {
+		key := strings.TrimSpace(sess.Project)
+		if key == "" {
+			key = s.trUI("No project")
+		}
+		if _, ok := byProject[key]; !ok {
+			order = append(order, key)
+		}
+		byProject[key] = append(byProject[key], sess)
+	}
+	rows := make([]sidebarRow, 0, len(sessions)+len(order))
+	for _, key := range order {
+		rows = append(rows, sidebarRow{Header: s.trUI("Project") + ": " + key, IsHeader: true})
+		for _, sess := range byProject[key] {
+			rows = append(rows, sidebarRow{Session: sess})
+		}
+	}
+	return rows, true
+}
+
+// setSidebarGrouping switches the sidebar between recency and project grouping.
+// An empty mode toggles between the two.
+func (s *Shell) setSidebarGrouping(mode string) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "":
+		if s.sidebarGrouping == "project" {
+			s.sidebarGrouping = "recency"
+		} else {
+			s.sidebarGrouping = "project"
+		}
+	case "project", "projects", "proj":
+		s.sidebarGrouping = "project"
+	case "recency", "recent", "time", "date":
+		s.sidebarGrouping = "recency"
+	default:
+		s.toast(s.trUI("Unknown grouping")+": "+mode, s.theme.Warning)
+		return
+	}
+	s.rebuildSidebar()
+	s.toast(s.trUI("Sidebar grouping")+": "+s.trUI(s.sidebarGrouping), s.theme.Accent)
 }
 
 // sessionMatchesFilter reports whether a session matches every whitespace-

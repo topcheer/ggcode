@@ -148,7 +148,11 @@ func (s *Shell) entryHeader(e *Entry) string {
 	case EntryAssistant:
 		if e.Done {
 			if e.Bookmarked {
-				return "ASSISTANT \u00b7 \u2605 bookmarked"
+				head := "ASSISTANT \u00b7 \u2605 " + s.trUI("bookmarked")
+				if note := compactOneLine(strings.TrimSpace(e.BookmarkNote), 40); note != "" {
+					head += " \u00b7 " + note
+				}
+				return head
 			}
 			return "ASSISTANT"
 		}

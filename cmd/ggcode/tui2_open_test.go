@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
@@ -309,5 +310,34 @@ func TestOpenTUIWorkspacesActiveFirstAndCounts(t *testing.T) {
 	}
 	if out[1].Path != wsB || out[1].Active || out[1].Sessions != 1 {
 		t.Fatalf("second workspace = %+v", out[1])
+	}
+}
+
+func TestOpenTUIProfilesListsDefaultAndNamed(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	work, err := config.ProfilePath("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(work), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(work, []byte("vendor: test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := openTUIProfiles(work)
+	if len(got) != 2 {
+		t.Fatalf("profiles = %+v", got)
+	}
+	if got[0].Name != "default" || got[0].Active {
+		t.Fatalf("default profile = %+v", got[0])
+	}
+	if got[1].Name != "work" || !got[1].Active || filepath.Clean(got[1].Path) != filepath.Clean(work) {
+		t.Fatalf("work profile = %+v", got[1])
+	}
+	def := openTUIProfiles(config.ConfigPath())
+	if len(def) != 2 || def[0].Name != "default" || !def[0].Active {
+		t.Fatalf("default active = %+v", def)
 	}
 }

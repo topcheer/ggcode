@@ -64,3 +64,28 @@ func TestSkillAndToolDetailsChinese(t *testing.T) {
 		t.Fatalf("tool detail missing 工具:\n%s", md)
 	}
 }
+
+func TestLowTrafficDetailsChinese(t *testing.T) {
+	sh := newPaletteHintShell(t)
+	sh.SetLanguage("zh")
+	cases := []struct {
+		name string
+		text string
+		want []string
+	}{
+		{"setting", sh.settingDetailMarkdown(SettingInfo{Group: "ui", Key: "model", Value: ""}), []string{"分组", "值", "（空）"}},
+		{"usage", sh.usageDetailMarkdown(UsageInfo{Vendor: "v", Balance: "1", Source: "api"}), []string{"服务商", "余额", "来源"}},
+		{"plugin", sh.pluginDetailMarkdown(PluginInfo{Name: "p", Success: true}), []string{"状态", "已加载"}},
+		{"hook", sh.hookDetailMarkdown(HookInfo{Event: "x", Type: "command", Timeout: "5s"}), []string{"类型", "匹配"}},
+		{"cron", sh.cronDetailMarkdown(CronInfo{ID: "c", CronExpr: "* * * * *"}), []string{"计划"}},
+		{"task", sh.taskDetailMarkdown(TaskInfo{ID: "t", Subject: "s", Status: "pending"}), []string{"状态", "ID"}},
+		{"branch", sh.branchDetailMarkdown(BranchInfo{ID: "b", Title: "t", Relation: "fork", Detail: "d"}), []string{"关系", "会话"}},
+	}
+	for _, tc := range cases {
+		for _, want := range tc.want {
+			if !strings.Contains(tc.text, want) {
+				t.Errorf("%s detail missing %q:\n%s", tc.name, want, tc.text)
+			}
+		}
+	}
+}

@@ -120,13 +120,13 @@ func (s *Shell) OpenBookmarks() {
 				return ""
 			}
 			if note := strings.TrimSpace(recs[index].entry.BookmarkNote); note != "" {
-				return "Note: " + note + "\n\n" + recs[index].entry.Text
+				return s.trUI("Note") + ": " + note + "\n\n" + recs[index].entry.Text
 			}
 			return recs[index].entry.Text
 		},
 		Hint: func(count int) string {
 			if count == 0 {
-				return "No matching bookmarks · esc close"
+				return s.trUI("No matching bookmarks · esc close")
 			}
 			return fmt.Sprintf("%d bookmarks · enter jump · esc close", count)
 		},
