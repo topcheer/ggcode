@@ -230,8 +230,20 @@ document.addEventListener('change', function(ev){
  var el = ev.target; if(el && el.id) report('change', el.id, el.value);
 }, true);
 var count = 0;
-document.getElementById('plus').addEventListener('click', function(){count++; document.getElementById('count').textContent = String(count); report('counter', 'count', String(count));});
-document.getElementById('minus').addEventListener('click', function(){count--; document.getElementById('count').textContent = String(count); report('counter', 'count', String(count));});
+document.getElementById('plus').addEventListener('click', function(){count++; document.getElementById('count').textContent = String(count); report('change', 'count', String(count));});
+document.getElementById('minus').addEventListener('click', function(){count--; document.getElementById('count').textContent = String(count); report('change', 'count', String(count));});
+// A click with no visible effect leaves the planner nothing to verify, so
+// Finish shows its result the way a real page would.
+document.getElementById('finish').addEventListener('click', function(){
+ var b = document.getElementById('finish');
+ if(b.disabled) return;
+ b.textContent = 'Finished'; b.disabled = true;
+ var p = document.createElement('p'); p.id = 'finish-result'; p.className = 'result'; p.textContent = 'Finished: the page recorded your click.';
+ b.parentNode.appendChild(p);
+});
+document.getElementById('beta.mark').addEventListener('click', function(){
+ this.textContent = 'Beta marked done'; this.disabled = true;
+});
 ['alpha','beta','gamma'].forEach(function(name){
  document.getElementById('tab-'+name).addEventListener('click', function(){
   document.querySelectorAll('.tabs button').forEach(function(b){b.classList.remove('active');});
