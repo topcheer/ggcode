@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -116,6 +117,22 @@ func TestInstantAgentCommands(t *testing.T) {
 	}
 }
 
+func repeatLines(line string, n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = line
+	}
+	return out
+}
+
+func repeatBools(v bool, n int) []bool {
+	out := make([]bool, n)
+	for i := range out {
+		out[i] = v
+	}
+	return out
+}
+
 func TestAgentRepeatGuard(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -126,7 +143,8 @@ func TestAgentRepeatGuard(t *testing.T) {
 		{"fresh lines keep going", []string{"click @e1", "type hi", "press return"}, []bool{true, true, true}, ""},
 		{"same line with change is fine once", []string{"click @e1", "click @e1"}, []bool{true, true}, ""},
 		{"same line twice without change stops", []string{"click @e1", "click @e1"}, []bool{true, false}, `repeat guard: "click @e1" repeated with no screen change - stopping`},
-		{"three identical lines stop regardless", []string{"press tab", "press tab", "press tab"}, []bool{true, true, true}, `repeat guard: "press tab" issued 3 times in a row - stopping`},
+		{"three identical lines with change keep going", []string{"press tab", "press tab", "press tab"}, []bool{true, true, true}, ""},
+		{"eight identical lines with change stop", repeatLines("press tab", agentRepeatGuardProgressCap), repeatBools(true, agentRepeatGuardProgressCap), fmt.Sprintf(`repeat guard: "press tab" issued %d times in a row - stopping`, agentRepeatGuardProgressCap)},
 		{"an intervening line resets", []string{"click @e1", "type a", "click @e1"}, []bool{false, true, false}, ""},
 	}
 	for _, c := range cases {
@@ -169,13 +187,17 @@ type agentTestTool struct {
 	obs      func(context.Context, desktopParams) (Result, error)
 	probe    func(context.Context) ([]uint8, int, int, bool)
 	sleeps   *int
+	// verifyReplies scripts the done verifier's answers (default VERIFIED);
+	// verifyCalls counts verifier chats, which never consume planner replies.
+	verifyReplies []string
+	verifyCalls   *int
 }
 
 func newAgentTestTool(replies ...string) *agentTestTool {
-	calls, obsCalls, sleeps := 0, 0, 0
+	calls, obsCalls, sleeps, verifyCalls := 0, 0, 0, 0
 	prompts := []string{}
 	tt := &agentTestTool{
-		calls: &calls, prompts: &prompts, obsCalls: &obsCalls, sleeps: &sleeps,
+		calls: &calls, prompts: &prompts, obsCalls: &obsCalls, sleeps: &sleeps, verifyCalls: &verifyCalls,
 		obs: func(context.Context, desktopParams) (Result, error) {
 			return Result{Content: "Observed 120ms after observe\n@e1 button Save\n@e2 field"}, nil
 		},
@@ -190,6 +212,15 @@ func newAgentTestTool(replies ...string) *agentTestTool {
 	}
 	tt.probeFn = func(ctx context.Context) ([]uint8, int, int, bool) { return tt.probe(ctx) }
 	tt.chatFn = func(ctx context.Context, _ provider.Provider, msgs []provider.Message) (string, error) {
+		if isVerifierChat(msgs) {
+			*tt.verifyCalls++
+			if len(tt.verifyReplies) > 0 {
+				answer := tt.verifyReplies[0]
+				tt.verifyReplies = tt.verifyReplies[1:]
+				return answer, nil
+			}
+			return "VERIFIED\nthe observation shows the result", nil
+		}
 		*tt.prompts = append(*tt.prompts, plannerText(msgs))
 		*tt.calls++
 		if *tt.calls > len(replies) {
@@ -202,6 +233,66 @@ func newAgentTestTool(replies ...string) *agentTestTool {
 		return nil
 	}
 	return tt
+}
+
+// isVerifierChat recognises the done verifier's request by its system prompt.
+func isVerifierChat(msgs []provider.Message) bool {
+	for _, m := range msgs {
+		if m.Role != "system" {
+			continue
+		}
+		for _, b := range m.Content {
+			if b.Text == agentVerifierSystem {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestScreenAgentDoneVerification: a claimed completion that the observation
+// does not support goes back to the planner with the evidence; a verified one
+// ends the run.
+func TestScreenAgentDoneVerification(t *testing.T) {
+	tool := newAgentTestTool("click @e1", "done clicked three times", "click @e1", "done clicked three times")
+	tool.verifyReplies = []string{"INCOMPLETE\nthe counter reads 2, not 3"}
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"click + three times","dry_run":true,"max_steps":10}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.Content, "done rejected") || *tool.verifyCalls != 0 {
+		t.Fatalf("dry_run must not verify: verifyCalls=%d %q", *tool.verifyCalls, res.Content)
+	}
+
+	tool = newAgentTestTool("click @e1", "done clicked three times", "click @e1", "done clicked three times")
+	tool.verifyReplies = []string{"INCOMPLETE\nthe counter reads 2, not 3"}
+	tool.obs = func(context.Context, desktopParams) (Result, error) {
+		return Result{Content: "Observed\n@e1 button +\nstatictext 2"}, nil
+	}
+	res, err = tool.Execute(context.Background(), json.RawMessage(`{"task":"click + three times","max_steps":10}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "(done rejected: the counter reads 2, not 3)") {
+		t.Fatalf("the rejected claim must be in the transcript: %q", res.Content)
+	}
+	if !strings.Contains(res.Content, "status: done") || *tool.calls != 4 || *tool.verifyCalls != 2 {
+		t.Fatalf("want reject, replan, then a verified done: calls=%d verifyCalls=%d %q", *tool.calls, *tool.verifyCalls, res.Content)
+	}
+}
+
+// TestScreenAgentDoneVerificationBounded: after agentMaxDoneChecks rejections
+// the next claim ends the run without another verifier call.
+func TestScreenAgentDoneVerificationBounded(t *testing.T) {
+	tool := newAgentTestTool("done", "done", "done")
+	tool.verifyReplies = []string{"INCOMPLETE\nno", "INCOMPLETE\nstill no"}
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"x","max_steps":10}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "status: done") || *tool.verifyCalls != agentMaxDoneChecks {
+		t.Fatalf("want %d verifier calls then acceptance: calls=%d %q", agentMaxDoneChecks, *tool.verifyCalls, res.Content)
+	}
 }
 
 func TestScreenAgentPlannerDone(t *testing.T) {
