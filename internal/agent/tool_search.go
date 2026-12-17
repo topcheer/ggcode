@@ -35,6 +35,12 @@ const (
 	// "+N more", and caps a server's note at this many runes.
 	toolSearchSummaryMaxTools  = 12
 	toolSearchSummaryHintRunes = 120
+
+	// The system prompt section lists more names per server than the
+	// tool_search description: it is the table of contents the model plans
+	// against before it has decided to search at all, and names are cheap
+	// next to the schemas they stand in for.
+	toolSearchPromptMaxTools = 40
 )
 
 type toolSearchState struct {
@@ -46,6 +52,9 @@ type toolSearchState struct {
 	// note). It only changes when the index is rebuilt, so the tool_search
 	// definition does not change on activation.
 	serverSummary string
+	// promptSummary is the same table of contents for the system prompt
+	// section, with more names per server.
+	promptSummary string
 	// initialized records whether the index was built; run setup builds it
 	// before every request, but a status query can arrive before the first.
 	initialized bool
@@ -116,7 +125,8 @@ func (s *toolSearchState) build(defs []provider.ToolDefinition, gen uint64, newR
 		}
 	}
 	s.deferred = deferred
-	s.serverSummary = summarizeServers(deferred)
+	s.serverSummary = summarizeServers(deferred, toolSearchSummaryMaxTools, false)
+	s.promptSummary = summarizeServers(deferred, toolSearchPromptMaxTools, true)
 	for name := range s.activated {
 		if _, ok := deferred[name]; !ok {
 			delete(s.activated, name)
@@ -391,7 +401,7 @@ func (s *toolSearchState) executeResult(args json.RawMessage) tool.Result {
 // vocabulary to search for, or to call by full name with no search at all - and
 // the first sentence of the server's usage notes. Fixed between rebuilds of
 // the index, so an activation never rewrites the tools array.
-func summarizeServers(deferred map[string]provider.ToolDefinition) string {
+func summarizeServers(deferred map[string]provider.ToolDefinition, maxTools int, bullets bool) string {
 	type entry struct {
 		names []string
 		hint  string
@@ -421,11 +431,10 @@ func summarizeServers(deferred map[string]provider.ToolDefinition) string {
 		e := entries[server]
 		// Map iteration order must not leak into the definition.
 		sort.Strings(e.names)
-		shown := e.names
+		shown := representativeNames(e.names, maxTools)
 		more := ""
-		if len(shown) > toolSearchSummaryMaxTools {
-			more = fmt.Sprintf(" +%d more", len(shown)-toolSearchSummaryMaxTools)
-			shown = shown[:toolSearchSummaryMaxTools]
+		if len(shown) < len(e.names) {
+			more = fmt.Sprintf(" +%d more", len(e.names)-len(shown))
 		}
 		s := fmt.Sprintf("%s (%d): %s%s", server, len(e.names), strings.Join(shown, ", "), more)
 		if e.hint != "" {
@@ -433,7 +442,88 @@ func summarizeServers(deferred map[string]provider.ToolDefinition) string {
 		}
 		parts[i] = s
 	}
+	if bullets {
+		return "- " + strings.Join(parts, "\n- ")
+	}
 	return strings.Join(parts, "; ")
+}
+
+// representativeNames picks up to max names that cover the server's
+// vocabulary: one per verb prefix first (add_, create_, get_, list_, ...),
+// then the rest alphabetically; max <= 0 means no limit. The first N
+// alphabetically showed only the a-c verbs of a 46-tool GitHub server and hid
+// merge_pull_request behind "+34 more".
+func representativeNames(sorted []string, max int) []string {
+	if max <= 0 || len(sorted) <= max {
+		return sorted
+	}
+	groups := make(map[string][]string)
+	var order []string
+	for _, n := range sorted {
+		verb := n
+		if i := strings.IndexByte(n, '_'); i > 0 {
+			verb = n[:i]
+		}
+		if _, seen := groups[verb]; !seen {
+			order = append(order, verb)
+		}
+		groups[verb] = append(groups[verb], n)
+	}
+	sort.Strings(order)
+	picked := make(map[string]bool, max)
+	out := make([]string, 0, max)
+	// Round-robin over the verb groups so no verb dominates the selection.
+	for round := 0; len(out) < max; round++ {
+		progress := false
+		for _, verb := range order {
+			if round < len(groups[verb]) {
+				name := groups[verb][round]
+				if !picked[name] {
+					picked[name] = true
+					out = append(out, name)
+					progress = true
+					if len(out) == max {
+						break
+					}
+				}
+			}
+		}
+		if !progress {
+			break
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// systemPromptSection returns the stable system-head section that tells the
+// model the MCP tools exist, are deferred, and how to reach them. Empty when
+// nothing is deferred. Models rarely opened the tool_search description
+// before this section existed - nothing else said MCP tools were hidden -
+// so the deferred tools were effectively unreachable.
+func (s *toolSearchState) systemPromptSection() string {
+	if s == nil { // agents assembled by hand in tests have no index
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.enabled || len(s.deferred) == 0 || s.promptSummary == "" {
+		return ""
+	}
+	servers := 0
+	seen := map[string]bool{}
+	for name := range s.deferred {
+		if srv := mcpServerName(name); !seen[srv] {
+			seen[srv] = true
+			servers++
+		}
+	}
+	return fmt.Sprintf("## MCP servers (deferred, not in your tool list)\n"+
+		"%d MCP tool schemas from %d server(s) are hidden from the tool list to save context and activate on first call. "+
+		"When a request falls in a server's domain below, use its tools instead of working around them by hand (a CLI, curl, the browser): "+
+		"call the tool directly as mcp__<server>__<tool> - the names are listed - or run %s with the server and task keywords when you need the full schema first. "+
+		"Each search or activation rewrites the tool list, so prefer one complete query over several narrow ones.\n%s",
+		len(s.deferred), servers, ToolSearchToolName, s.promptSummary)
 }
 
 // firstSentence reduces a server's usage notes to their opening sentence so the
