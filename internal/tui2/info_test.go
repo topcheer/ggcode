@@ -63,3 +63,14 @@ func TestSessionInfoSlashAndPalette(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "session info closed from palette", func() bool { return !sh.infoOpen })
 }
+
+func TestSessionInfoChineseLabels(t *testing.T) {
+	sh := newPaletteHintShell(t)
+	sh.SetLanguage("zh")
+	text := sh.sessionInfoText()
+	for _, want := range []string{"会话", "模型", "上下文", "对话记录"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("session info missing %q:\n%s", want, text)
+		}
+	}
+}

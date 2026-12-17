@@ -75,6 +75,8 @@ baseline and the prioritized backlog for making it a complete daily driver.
   latest assistant response; the entry header shows `★ bookmarked`, and
   `/bookmarks` opens a searchable panel that jumps back to the saved response.
   Tests: `TestBookmarkToggleAndHeader`, `TestBookmarkSlashAndPanelJump`.
+- Session info panel labels and values are translated for `/lang zh`, including
+  model, context, usage and transcript counts. Test: `TestSessionInfoChineseLabels`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -87,7 +89,7 @@ still English; that is tracked under P1 below.
 
 ### P1 — polish
 
-- Translate remaining panel body/detail prose (the full help document is now translated).
+- Translate remaining panel body/detail prose (session info and the full help document are now translated).
 - Project-based sidebar grouping (recency grouping is implemented).
 
 ### P2 — power-user depth

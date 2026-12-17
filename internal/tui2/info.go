@@ -44,11 +44,11 @@ func (s *Shell) sessionInfoText() string {
 		wd = "(unknown)"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "- **Session:** %s\n", title)
-	fmt.Fprintf(&b, "- **Session ID:** %s\n", sid)
+	fmt.Fprintf(&b, "- **%s:** %s\n", s.trUI("Session"), title)
+	fmt.Fprintf(&b, "- **%s:** %s\n", s.trUI("Session ID"), sid)
 	modelDetail := model
 	if modelDetail == "" {
-		modelDetail = "(not configured)"
+		modelDetail = s.trUI("(not configured)")
 	}
 	if vendor != "" {
 		modelDetail += " \u00b7 " + vendor
@@ -56,32 +56,32 @@ func (s *Shell) sessionInfoText() string {
 			modelDetail += " / " + endpoint
 		}
 	}
-	fmt.Fprintf(&b, "- **Model:** %s\n", modelDetail)
-	fmt.Fprintf(&b, "- **Permission mode:** %s\n", mode)
+	fmt.Fprintf(&b, "- **%s:** %s\n", s.trUI("Model"), modelDetail)
+	fmt.Fprintf(&b, "- **%s:** %s\n", s.trUI("Permission mode"), mode)
 	effort := strings.ToLower(strings.TrimSpace(info.ReasoningEffort))
 	if effort == "" {
-		effort = "auto (adaptive)"
+		effort = s.trUI("auto (adaptive)")
 	}
-	fmt.Fprintf(&b, "- **Reasoning effort:** %s\n", effort)
-	fmt.Fprintf(&b, "- **Working directory:** %s\n", wd)
+	fmt.Fprintf(&b, "- **%s:** %s\n", s.trUI("Reasoning effort"), effort)
+	fmt.Fprintf(&b, "- **%s:** %s\n", s.trUI("Working directory"), wd)
 	if info.ContextWindow > 0 {
 		ratio := float64(info.ContextUsed) / float64(info.ContextWindow)
 		if ratio < 0 {
 			ratio = 0
 		}
 		pct := int(math.Round(ratio * 100))
-		fmt.Fprintf(&b, "- **Context:** %d%% (%s / %s tokens)\n", pct, compactTokens(info.ContextUsed), compactTokens(info.ContextWindow))
+		fmt.Fprintf(&b, "- **%s:** %d%% (%s / %s %s)\n", s.trUI("Context"), pct, compactTokens(info.ContextUsed), compactTokens(info.ContextWindow), s.trUI("tokens"))
 	} else {
-		b.WriteString("- **Context:** not reported\n")
+		fmt.Fprintf(&b, "- **%s:** %s\n", s.trUI("Context"), s.trUI("not reported"))
 	}
 	if info.InputTokens > 0 || info.OutputTokens > 0 || info.CacheReadTokens > 0 || info.CacheWriteTokens > 0 {
-		usage := fmt.Sprintf("%s input \u00b7 %s output tokens", compactTokens(info.InputTokens), compactTokens(info.OutputTokens))
+		usage := fmt.Sprintf("%s %s \u00b7 %s %s %s", compactTokens(info.InputTokens), s.trUI("input"), compactTokens(info.OutputTokens), s.trUI("output"), s.trUI("tokens"))
 		if info.CacheReadTokens > 0 || info.CacheWriteTokens > 0 {
-			usage += fmt.Sprintf(" \u00b7 %s cache read \u00b7 %s cache write", compactTokens(info.CacheReadTokens), compactTokens(info.CacheWriteTokens))
+			usage += fmt.Sprintf(" \u00b7 %s %s \u00b7 %s %s", compactTokens(info.CacheReadTokens), s.trUI("cache read"), compactTokens(info.CacheWriteTokens), s.trUI("cache write"))
 		}
-		fmt.Fprintf(&b, "- **Last turn usage:** %s\n", usage)
+		fmt.Fprintf(&b, "- **%s:** %s\n", s.trUI("Last turn usage"), usage)
 	} else {
-		b.WriteString("- **Last turn usage:** no usage data yet\n")
+		fmt.Fprintf(&b, "- **%s:** %s\n", s.trUI("Last turn usage"), s.trUI("no usage data yet"))
 	}
 	users, assistants, tools, agents, others := 0, 0, 0, 0, 0
 	for _, e := range s.entries {
@@ -98,13 +98,13 @@ func (s *Shell) sessionInfoText() string {
 			others++
 		}
 	}
-	rows := fmt.Sprintf("%d rows", len(s.entries))
+	rows := fmt.Sprintf("%d %s", len(s.entries), s.trUI("rows"))
 	if len(s.entries) == 1 {
-		rows = "1 row"
+		rows = s.trUI("1 row")
 	}
-	fmt.Fprintf(&b, "- **Transcript:** %s (%d user, %d assistant, %d tool, %d agent, %d other)\n", rows, users, assistants, tools, agents, others)
+	fmt.Fprintf(&b, "- **%s:** %s (%d %s, %d %s, %d %s, %d %s, %d %s)\n", s.trUI("Transcript"), rows, users, s.trUI("user"), assistants, s.trUI("assistant"), tools, s.trUI("tool"), agents, s.trUI("agent"), others, s.trUI("other"))
 	if n := len(s.queued); n > 0 {
-		fmt.Fprintf(&b, "- **Queued prompts:** %d\n", n)
+		fmt.Fprintf(&b, "- **%s:** %d\n", s.trUI("Queued prompts"), n)
 	}
 	return b.String()
 }
@@ -138,7 +138,7 @@ func (s *Shell) OpenSessionInfo() {
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)
 	hint := widgets.NewText("session.info.hint", widgets.TextOptions{
-		Text:  "\u2191\u2193 pgup/pgdn scroll \u00b7 esc close",
+		Text:  s.trUI("\u2191\u2193 pgup/pgdn scroll \u00b7 esc close"),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
