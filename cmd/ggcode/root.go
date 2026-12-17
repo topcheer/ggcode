@@ -1202,12 +1202,14 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		// local address (agent card URL, roster, mDNS record, lanchat
 		// endpoint, multicast membership) instead of advertising a dead one
 		// until the process restarts.
-		netwatchCtx, netwatchCancel := context.WithCancel(syncCtx)
-		defer netwatchCancel()
 		netwatch := &a2a.NetworkWatcher{Interval: 5 * time.Second, OnChange: func(_, _ string) {
 			renewAfterNetworkChange(a2aServer, a2aRegistry, lanchatHub)
 		}}
-		safego.Go("lanchat.netwatch", func() { netwatch.Run(netwatchCtx) })
+		// Deferred stops run LIFO: this one runs before the a2a teardown defers
+		// (registered earlier), and it waits for an in-flight OnChange, so no
+		// tick can race Unregister/Close/Stop.
+		stopNetwatch := netwatch.Start(syncCtx)
+		defer stopNetwatch()
 	}
 
 	var imMgr *im.Manager

@@ -36,6 +36,17 @@ type mdnsService struct {
 	serviceType string
 	// reach holds the last endpoint probe per instance endpoint.
 	reach map[string]endpointReach
+
+	// startMu serializes start and stop: the registry's background retry and a
+	// network-change re-announce would otherwise interleave and each retire the
+	// other's freshly built server.
+	startMu sync.Mutex
+	// retryInfo/retryIfaces remember a failed start so the registry's
+	// background tick can retry it: start retires the previous server before
+	// building the new one (#5629), so a transient failure would otherwise
+	// leave this process with no mDNS advertisement and no browser for good.
+	retryInfo   *InstanceInfo
+	retryIfaces []string
 }
 
 type endpointReach struct {
@@ -48,20 +59,59 @@ func newMDNSService() *mdnsService {
 }
 
 func (m *mdnsService) start(info InstanceInfo, interfaces []string) error {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	err := m.startLocked(info, interfaces)
+	m.mu.Lock()
+	m.retryInfo = nil
+	m.retryIfaces = nil
+	if err != nil {
+		retry := info
+		m.retryInfo = &retry
+		m.retryIfaces = append([]string(nil), interfaces...)
+	}
+	m.mu.Unlock()
+	return err
+}
+
+// retryStart re-attempts the last failed start, if any. Called from the
+// registry's background tick so a start that failed during a network switch
+// (adapter vanished mid-bind, port 5353 briefly taken) recovers without a
+// process restart.
+func (m *mdnsService) retryStart() {
+	m.mu.Lock()
+	info := m.retryInfo
+	ifaces := m.retryIfaces
+	m.mu.Unlock()
+	if info == nil {
+		return
+	}
+	if err := m.start(*info, ifaces); err != nil {
+		debug.Log("a2a.mdns", "mDNS start retry failed: %v", err)
+	}
+}
+
+func (m *mdnsService) startLocked(info InstanceInfo, interfaces []string) error {
 	// #5629: re-registration (restart/session-resume re-Register path) must
 	// retire the previous server first - a leaked old server kept announcing
 	// the stale endpoint forever while the roster moved to the new port,
 	// tearing endpoint-keyed roster/mdns identity merges apart (fleet-
 	// verified: same-pid double roster entries, nick lookups no-match).
-	m.stop()
+	m.stopLocked()
 	m.mu.Lock()
 	m.info = &info
 	m.mu.Unlock()
 
 	effectiveIfaces := ResolveInterfaces(interfaces)
+	if len(effectiveIfaces) == 0 && len(interfaces) > 0 {
+		// Explicit a2a.interfaces with every listed adapter down/unaddressed:
+		// stay silent rather than advertise an adapter (VPN, bridge) the
+		// operator excluded. The network watcher re-announces when one is back.
+		return fmt.Errorf("mDNS: none of the configured interfaces %v is up with a usable IPv4 address", interfaces)
+	}
 
 	advertiseIPs := IPsForInterfaces(effectiveIfaces)
-	if len(advertiseIPs) == 0 {
+	if len(advertiseIPs) == 0 && len(interfaces) == 0 {
 		debug.Log("a2a.mdns", "no IPs from interfaces %v, falling back to all", effectiveIfaces)
 		advertiseIPs = allNonLoopbackIPv4s()
 	}
@@ -143,8 +193,17 @@ func (m *mdnsService) start(info InstanceInfo, interfaces []string) error {
 }
 
 func (m *mdnsService) stop() {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	m.stopLocked()
+}
+
+func (m *mdnsService) stopLocked() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// An explicit stop (unregister) cancels any pending retry.
+	m.retryInfo = nil
+	m.retryIfaces = nil
 	if m.browser != nil {
 		m.browser.Stop()
 		m.browser = nil

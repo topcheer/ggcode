@@ -129,19 +129,37 @@ func InterfaceIPv4s(ifaceName string) []net.IP {
 		case *net.IPAddr:
 			ip = v.IP
 		}
-		if ip == nil || ip.IsLoopback() {
-			continue
-		}
-		if ip4 := ip.To4(); ip4 != nil {
+		if ip4 := ip.To4(); isUsableIPv4(ip4) {
 			ips = append(ips, ip4)
 		}
 	}
 	return ips
 }
 
+// isUsableIPv4 reports whether an address may be advertised to LAN peers.
+// Loopback, the unspecified address, multicast and link-local (169.254.0.0/16:
+// the APIPA address a machine self-assigns when DHCP fails, which no other host
+// can route to) are not usable - advertising them hands peers an address they
+// can never connect to.
+func isUsableIPv4(ip net.IP) bool {
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return false
+	}
+	return !(ip4.IsLoopback() || ip4.IsUnspecified() || ip4.IsLinkLocalUnicast() || ip4.IsMulticast())
+}
+
+// ResolveInterfaces picks the interfaces mDNS binds to. An explicit
+// a2a.interfaces list is authoritative: adapters that are down or carry no
+// usable IPv4 are dropped, and when none is left the result is an empty
+// (non-nil) slice - the operator asked for those adapters only, so discovery
+// stays silent until one of them comes back (the network watcher re-announces
+// on that layout change) instead of widening to a VPN, bridge or other adapter
+// the list deliberately excluded. Only the auto path (no list) falls back to
+// the default route interface; a nil result means "advertise every usable IP".
 func ResolveInterfaces(interfaces []string) []string {
 	if len(interfaces) > 0 {
-		var valid []string
+		valid := make([]string, 0, len(interfaces))
 		for _, name := range interfaces {
 			iface, err := net.InterfaceByName(name)
 			if err != nil {
@@ -151,17 +169,17 @@ func ResolveInterfaces(interfaces []string) []string {
 			// A configured interface can survive an adapter switch as a dead
 			// link (Wi-Fi turned off, cable unplugged): binding the mDNS
 			// sockets to it would leave discovery silent on the network that
-			// actually carries traffic, so it is skipped like an unknown name
-			// and the default route interface takes over.
+			// actually carries traffic, so it is dropped. The fallback below
+			// stays off-limits here: widening an explicit list to whichever
+			// adapter currently has the default route would advertise exactly
+			// the interface the operator excluded.
 			if iface.Flags&net.FlagUp == 0 || len(InterfaceIPv4s(name)) == 0 {
-				debug.Log("a2a.netutil", "skipping interface %q: down or no IPv4 address", name)
+				debug.Log("a2a.netutil", "interface %q is down or has no usable IPv4 address", name)
 				continue
 			}
 			valid = append(valid, name)
 		}
-		if len(valid) > 0 {
-			return valid
-		}
+		return valid
 	}
 
 	def := DefaultRouteInterface()
@@ -206,10 +224,7 @@ func allNonLoopbackIPv4s() []net.IP {
 			case *net.IPAddr:
 				ip = v.IP
 			}
-			if ip == nil || ip.IsLoopback() {
-				continue
-			}
-			if ip4 := ip.To4(); ip4 != nil {
+			if ip4 := ip.To4(); isUsableIPv4(ip4) {
 				ips = append(ips, ip4)
 			}
 		}

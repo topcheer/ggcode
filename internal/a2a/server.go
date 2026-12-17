@@ -243,28 +243,37 @@ func (s *Server) RefreshEndpoint() (string, bool) {
 		s.cardMu.Unlock()
 		return cur, false
 	}
-	u, err := url.Parse(s.card.URL)
+	cur := s.card.URL
+	s.cardMu.Unlock()
+
+	// PreferredIP can shell out (route / ip / netstat) when there is no default
+	// route; it must not run under cardMu, which guards every agent-card read.
+	u, err := url.Parse(cur)
 	if err != nil || u.Port() == "" {
-		cur := s.card.URL
-		s.cardMu.Unlock()
 		return cur, false
 	}
 	host := PreferredIP()
 	if host == "" || host == u.Hostname() {
-		cur := s.card.URL
-		s.cardMu.Unlock()
 		return cur, false
 	}
 	// PreferredIP falls back to 127.0.0.1 when the machine has no non-loopback
-	// IPv4 at all (offline, isolated LAN). Advertising loopback to peers would
-	// point them at their own device, so the last usable address stays until a
-	// real interface comes back and the next refresh picks it up.
-	if ip := net.ParseIP(host); ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
-		cur := s.card.URL
-		s.cardMu.Unlock()
+	// IPv4 at all (offline, isolated LAN) and to a 169.254.x.x APIPA address
+	// when DHCP never answered. Advertising either would point peers at an
+	// address they cannot reach, so the last usable address stays until a real
+	// interface comes back and the next refresh picks it up.
+	if ip := net.ParseIP(host); ip == nil || !isUsableIPv4(ip) {
 		return cur, false
 	}
 	fresh := fmt.Sprintf("%s://%s", u.Scheme, net.JoinHostPort(host, u.Port()))
+
+	s.cardMu.Lock()
+	if s.card.URL != cur {
+		// Another refresh already moved the card while PreferredIP ran; that
+		// newer value wins and its own call notifies the listeners.
+		now := s.card.URL
+		s.cardMu.Unlock()
+		return now, false
+	}
 	s.card.URL = fresh
 	listeners := make([]func(string), len(s.endpointListeners))
 	copy(listeners, s.endpointListeners)

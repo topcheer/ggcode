@@ -5,6 +5,7 @@ import (
 	"net"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
@@ -140,19 +141,37 @@ func (w *NetworkWatcher) Run(ctx context.Context) {
 			last = cur
 			debug.Log("a2a.netwatch", "network layout changed: %q -> %q", prev, cur)
 			if w.OnChange != nil {
-				w.OnChange(prev, cur)
+				// A panicking reaction must not kill the watcher: safego logs the
+				// panic and the next tick still runs, instead of silently losing
+				// network-change recovery for the rest of the process lifetime.
+				func() {
+					defer safego.Recover("a2a.netwatch.OnChange")
+					w.OnChange(prev, cur)
+				}()
 			}
 		}
 	}
 }
 
-// WatchNetwork starts a NetworkWatcher in the background and returns a cancel
-// function that stops it.
-func WatchNetwork(onChange func(prev, cur string)) context.CancelFunc {
-	ctx, cancel := context.WithCancel(context.Background())
-	w := &NetworkWatcher{Interval: 5 * time.Second, OnChange: onChange}
-	safego.Go("a2a.netwatch", func() { w.Run(ctx) })
-	return cancel
+// Start runs the watcher in the background until ctx is cancelled or the
+// returned stop function is called. The stop function cancels the context and
+// waits for the watcher goroutine (including an in-flight OnChange) to return,
+// so a caller tearing down the servers and reactions it points at can call it
+// first instead of racing with a tick.
+func (w *NetworkWatcher) Start(ctx context.Context) (stop func()) {
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	safego.Go("a2a.netwatch", func() {
+		defer close(done)
+		w.Run(runCtx)
+	})
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			<-done
+		})
+	}
 }
 
 // RenewAfterNetworkChange refreshes the two a2a halves that carry our address:
