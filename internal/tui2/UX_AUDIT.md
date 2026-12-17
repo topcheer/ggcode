@@ -91,6 +91,10 @@ baseline and the prioritized backlog for making it a complete daily driver.
   `ui.keybindings` overrides defaults (the old key becomes a no-op and conflicts
   are skipped with a warning). Tests: `TestCustomKeybindingOverridesDefault`,
   `TestKeybindingConflictIsSkipped`, `TestUIConfigKeybindingsParse`.
+- Workspace switcher: `/workspaces` (alias `/ws`) lists recent workspaces with
+  session counts; Enter restarts the opentui TUI in the selected directory.
+  Restart preserves `--tui=opentui`. Tests: `TestWorkspaceSwitcherSelectsWorkspace`,
+  `TestWorkspaceSwitcherUnavailableWithoutProvider`, `TestOpenTUIWorkspacesActiveFirstAndCounts`.
 - Fixed two test-only callback/UI races (`lifecycle_test.go`, `slash_test.go`).
 
 ## Prioritized remaining work
@@ -108,7 +112,8 @@ still English; that is tracked under P1 below.
 
 ### P2 — power-user depth
 
-- Multiple workspaces/profiles with a fast switcher.
+- Multiple workspaces/profiles with a fast switcher (workspace switching and
+  recent-workspace counts are implemented; per-profile config switching is not).
 - Transcript annotations (bookmarks and notes are implemented).
 
 ## Verification baseline

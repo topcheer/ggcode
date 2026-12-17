@@ -16,6 +16,7 @@ var paletteShortcutHints = map[string]string{
 	"bookmark.toggle":        "alt+b",
 	"theme.picker":           "/themes",
 	"keys.open":              "/keys",
+	"workspaces.open":        "/workspaces",
 	"branches.open":          "/branches",
 	"inspector.open":         "/inspector",
 	"goal.open":              "/goal",

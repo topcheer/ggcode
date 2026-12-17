@@ -30,6 +30,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/bookmarks", "Jump to a bookmarked response"},
 	{"/themes", "Preview and apply a TUI theme"},
 	{"/keys", "Show and customize keyboard shortcuts"},
+	{"/workspaces", "Switch to a recent workspace"},
 	{"/sessions", "Browse and switch sessions"},
 	{"/search", "Search message text across all sessions"},
 	{"/mcp", "Open MCP servers panel"},

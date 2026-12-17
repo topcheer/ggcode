@@ -35,6 +35,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenThemePicker()
 	case "/keys":
 		s.OpenKeybindings()
+	case "/workspaces", "/ws":
+		s.OpenWorkspaces()
 	case "/usage":
 		s.OpenUsage()
 	case "/stats":

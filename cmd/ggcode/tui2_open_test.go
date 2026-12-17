@@ -57,6 +57,14 @@ func (f *fakeSessionStore) Save(s *session.Session) error {
 	return nil
 }
 
+func (f *fakeSessionStore) List() ([]*session.Session, error) {
+	out := make([]*session.Session, 0, len(f.sessions))
+	for _, s := range f.sessions {
+		out = append(out, s)
+	}
+	return out, nil
+}
+
 func (f *fakeSessionStore) ListForWorkspace(workspace string) ([]*session.Session, error) {
 	var out []*session.Session
 	for _, s := range f.sessions {
@@ -273,5 +281,33 @@ func TestOpenTUIGoalReportReadsGoalGraph(t *testing.T) {
 	}
 	if got := openTUIGoalReport(t.TempDir()); got != "" {
 		t.Fatalf("missing goal graph should render empty, got %q", got)
+	}
+}
+
+func TestOpenTUIWorkspacesActiveFirstAndCounts(t *testing.T) {
+	wsA := t.TempDir()
+	wsB := t.TempDir()
+	store := &fakeSessionStore{sessions: map[string]*session.Session{}}
+	base := time.Now().Add(-time.Hour)
+	mk := func(id, ws string, updated time.Time) {
+		ses := session.NewSession("vendor", "endpoint", "model")
+		ses.ID = id
+		ses.Workspace = ws
+		ses.UpdatedAt = updated
+		store.sessions[id] = ses
+	}
+	mk("a1", wsA, base)
+	mk("a2", wsA, base.Add(10*time.Minute))
+	mk("b1", wsB, base.Add(20*time.Minute))
+
+	out := openTUIWorkspaces(store, wsA)
+	if len(out) != 2 {
+		t.Fatalf("workspaces = %+v", out)
+	}
+	if out[0].Path != wsA || !out[0].Active || out[0].Sessions != 2 {
+		t.Fatalf("active workspace = %+v", out[0])
+	}
+	if out[1].Path != wsB || out[1].Active || out[1].Sessions != 1 {
+		t.Fatalf("second workspace = %+v", out[1])
 	}
 }

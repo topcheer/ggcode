@@ -158,16 +158,48 @@ func runOpenTUI(
 		ImageTmuxPassthrough: imagePlan.TmuxPassthrough,
 		DraftsDir:            tui2.DefaultDraftsDir(),
 		Keybindings:          cfg.UI.Keybindings,
-		OnboardingRequired:   strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
-		Title:                "ggcode \u00b7 opentui",
-		SessionName:          ses.Title,
-		Model:                cfg.Model,
-		Vendor:               cfg.Vendor,
-		Backend:              backend,
-		Messages:             msgs,
-		Sessions:             loadSessionSummaries(store, workingDir, ses.ID, ses.Title),
-		ActiveSessionID:      ses.ID,
-		ModelOptions:         openTUIModelOptions(cfg),
+		WorkspaceProvider:    func() []tui2.WorkspaceInfo { return openTUIWorkspaces(store, workingDir) },
+		ActiveWorkspace:      workingDir,
+		OnWorkspaceSelect: func(path string) error {
+			path = filepath.Clean(path)
+			if path == filepath.Clean(workingDir) {
+				return nil
+			}
+			executable, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			args := make([]string, 0, 4)
+			args = append(args, "--tui=opentui")
+			if deps.configPath != "" {
+				args = append(args, "--config", deps.configPath)
+			}
+			if ag != nil && ag.IsAutopilotMode() {
+				args = append(args, "--bypass")
+			}
+			old, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			if err := os.Chdir(path); err != nil {
+				return err
+			}
+			if err := restart.ExecRestart(executable, args, os.Environ()); err != nil {
+				_ = os.Chdir(old)
+				return err
+			}
+			return nil
+		},
+		OnboardingRequired: strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
+		Title:              "ggcode \u00b7 opentui",
+		SessionName:        ses.Title,
+		Model:              cfg.Model,
+		Vendor:             cfg.Vendor,
+		Backend:            backend,
+		Messages:           msgs,
+		Sessions:           loadSessionSummaries(store, workingDir, ses.ID, ses.Title),
+		ActiveSessionID:    ses.ID,
+		ModelOptions:       openTUIModelOptions(cfg),
 		OnSessionSelect: func(id string) {
 			loaded, err := store.Load(id)
 			if err != nil || loaded == nil {
@@ -671,7 +703,8 @@ func runOpenTUI(
 		},
 		OnRestart: func(debugMode bool) {
 			execPath, _ := os.Executable()
-			args := make([]string, 0, 4)
+			args := make([]string, 0, 5)
+			args = append(args, "--tui=opentui")
 			if deps.configPath != "" {
 				args = append(args, "--config", deps.configPath)
 			}
@@ -1477,6 +1510,60 @@ func messagesFromSession(ses *session.Session) []tui2.Message {
 			}
 		}
 	}
+	return out
+}
+
+// openTUIWorkspaces returns recent workspaces derived from the session store,
+// with the active workspace first. Directories that no longer exist are
+// omitted except for the active workspace.
+func openTUIWorkspaces(store session.Store, workingDir string) []tui2.WorkspaceInfo {
+	counts := make(map[string]int)
+	latest := make(map[string]time.Time)
+	if store != nil {
+		if list, err := store.List(); err == nil {
+			for _, ses := range list {
+				if ses == nil {
+					continue
+				}
+				ws := strings.TrimSpace(ses.Workspace)
+				if ws == "" {
+					continue
+				}
+				ws = filepath.Clean(ws)
+				counts[ws]++
+				if ses.UpdatedAt.After(latest[ws]) {
+					latest[ws] = ses.UpdatedAt
+				}
+			}
+		}
+	}
+	cur := filepath.Clean(workingDir)
+	if _, ok := counts[cur]; !ok {
+		counts[cur] = 0
+	}
+	out := make([]tui2.WorkspaceInfo, 0, len(counts))
+	for ws, count := range counts {
+		if ws == "" || ws == "." {
+			continue
+		}
+		if ws != cur {
+			if _, err := os.Stat(ws); err != nil {
+				continue
+			}
+		}
+		out = append(out, tui2.WorkspaceInfo{
+			Path: ws, Name: filepath.Base(ws), Sessions: count, LastUsed: latest[ws], Active: ws == cur,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Active != out[j].Active {
+			return out[i].Active
+		}
+		if !out[i].LastUsed.Equal(out[j].LastUsed) {
+			return out[i].LastUsed.After(out[j].LastUsed)
+		}
+		return out[i].Path < out[j].Path
+	})
 	return out
 }
 

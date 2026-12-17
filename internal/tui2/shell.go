@@ -108,6 +108,9 @@ type Options struct {
 	OnThemeSelect     func(name string) error
 	ThemeName         string
 	Keybindings       map[string]string
+	WorkspaceProvider func() []WorkspaceInfo
+	ActiveWorkspace   string
+	OnWorkspaceSelect func(path string) error
 	OnModelSwitch     func(vendor, endpoint, model string) error
 	ModelOptions      []ModelOption
 	OnTurnComplete    func()
@@ -164,6 +167,7 @@ type Shell struct {
 	keybindingOrder        []string
 	keybindingDescriptions map[string]string
 	keybindingWarnings     []string
+	workspaces             []WorkspaceInfo
 	backend                Backend
 	nav                    *opentui.Navigator
 

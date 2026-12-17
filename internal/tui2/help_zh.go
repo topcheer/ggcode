@@ -32,6 +32,7 @@ const helpTextZH = `# 键盘快捷键
 - **/bookmarks** — 跳转到收藏的回复
 - **/themes** — 预览并应用 TUI 主题
 - **/keys** — 查看快捷键并配置覆盖
+- **/workspaces** — 切换到最近的工作区（重启 TUI）
 - **/sessions** — 浏览并切换会话
 - **/search <query>** — 跨所有会话搜索消息文本
 - **/mcp** — MCP 服务器面板（重连/刷新/启用/禁用）

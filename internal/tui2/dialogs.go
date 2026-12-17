@@ -144,6 +144,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenKeybindings,
 		},
 		{
+			id: "workspaces.open", title: "Workspaces", desc: "Switch to a recent workspace (restarts the TUI)",
+			run: s.OpenWorkspaces,
+		},
+		{
 			id: "branches.open", title: "Branches", desc: "Browse parent, sibling and child branches (/branches)",
 			run: s.OpenBranches,
 		},
