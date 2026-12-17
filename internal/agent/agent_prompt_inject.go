@@ -50,6 +50,14 @@ func (a *Agent) maybeInjectStableSystemHead() {
 		debug.Log("agent", "Injected keyed session instructions into system prompt (%d announce line(s))", len(announced))
 	}
 
+	// The deferred MCP table of contents is session-stable (it only changes
+	// when the tool search index is rebuilt), so it rides the head like the
+	// other stable sections instead of living only inside the tool_search
+	// description, which models rarely read before deciding to search.
+	if mcp := a.toolSearch.systemPromptSection(); mcp != "" {
+		headParts = append(headParts, mcp)
+	}
+
 	base = a.withTemporalContext(base)
 	if base == "" && len(headParts) == 0 {
 		return

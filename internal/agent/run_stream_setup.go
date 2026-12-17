@@ -136,9 +136,6 @@ func (a *Agent) buildRunTurnContextD1(ctx context.Context, content []provider.Co
 	a.maybeInjectSentimentFeedback(rsc.userPromptForStats)
 	a.maybeInjectPendingMCPAnswers()
 
-	a.maybeInjectStableSystemHead()
-	a.maybeInjectRatchetRules()
-
 	a.mu.RLock()
 	uhDir := a.workingDir
 	a.mu.RUnlock()
@@ -160,6 +157,13 @@ func (a *Agent) buildRunTurnContextD1(ctx context.Context, content []provider.Co
 	if deferred, on := a.toolSearch.deferredCount(); on {
 		debug.Log("agent", "tool search: %d MCP tool schemas deferred behind %s", deferred, ToolSearchToolName)
 	}
+
+	// The head carries the deferred MCP table of contents, so the index must
+	// be current (and the server-side handoff decided) before it is assembled;
+	// otherwise the first prompt of a session would go out without it.
+	a.maybeInjectStableSystemHead()
+	a.maybeInjectRatchetRules()
+
 	if cm, ok := a.contextManager.(interface{ SetToolDefinitionOverhead(int) }); ok {
 		cm.SetToolDefinitionOverhead(estimateToolDefinitionOverhead(a.activeToolDefinitions(toolDefs)))
 	}
