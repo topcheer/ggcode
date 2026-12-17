@@ -103,6 +103,10 @@ type Options struct {
 	Language             string
 	ImageProtocol        imageproto.Protocol
 	ImageTmuxPassthrough bool
+
+	// sticky is injected by tests to drive the persistent native-image lock
+	// wrapper with a simulated screen. Production creates it when needed.
+	sticky *stickyImageScreen
 	// DraftsDir enables per-session unsent composer drafts. Empty disables
 	// persistence; production passes DefaultDraftsDir().
 	DraftsDir     string
@@ -180,37 +184,40 @@ type Shell struct {
 	backend                Backend
 	nav                    *opentui.Navigator
 
-	brand                *widgets.Text
-	headerTitle          *widgets.Text
-	headerHint           *widgets.Text
-	sidebarWrap          *core.Node
-	sidebarNew           *core.Node
-	sidebarList          *widgets.VirtualList
-	sidebarFilter        *widgets.Input
-	sidebarEmpty         *widgets.Text
-	sidebarSessions      []SessionSummary
-	sidebarRows          []sidebarRow
-	sidebarFilterText    string
-	sidebarGrouping      string
-	workspaceText        *widgets.Text
-	branchText           *widgets.Text
-	sidebarHint          *widgets.Text
-	welcomeWrap          *core.Node
-	welcome              *widgets.Markdown
-	list                 *widgets.VirtualList
-	composerWrap         *core.Node
-	composer             *widgets.Textarea
-	composerPreview      *core.Node
-	composerPreviewText  *widgets.Text
-	composerPreviewImage *core.Node
-	slashBar             *widgets.Text
-	slashList            []slashCommandSpec
-	slashIdx             int
-	statusIcon           *widgets.Spinner
-	statusText           *widgets.Text
-	statusRaw            string
-	modeText             *widgets.Text
-	meter                *widgets.Meter
+	brand                 *widgets.Text
+	headerTitle           *widgets.Text
+	headerHint            *widgets.Text
+	sidebarWrap           *core.Node
+	sidebarNew            *core.Node
+	sidebarList           *widgets.VirtualList
+	sidebarFilter         *widgets.Input
+	sidebarEmpty          *widgets.Text
+	sidebarSessions       []SessionSummary
+	sidebarRows           []sidebarRow
+	sidebarFilterText     string
+	sidebarGrouping       string
+	workspaceText         *widgets.Text
+	branchText            *widgets.Text
+	sidebarHint           *widgets.Text
+	welcomeWrap           *core.Node
+	welcome               *widgets.Markdown
+	list                  *widgets.VirtualList
+	composerWrap          *core.Node
+	composer              *widgets.Textarea
+	composerPreview       *core.Node
+	composerPreviewText   *widgets.Text
+	composerPreviewImage  *core.Node
+	composerPreviewRemove *widgets.Text
+	stickyScreen          *stickyImageScreen
+	frameNativeRects      []core.Rect
+	slashBar              *widgets.Text
+	slashList             []slashCommandSpec
+	slashIdx              int
+	statusIcon            *widgets.Spinner
+	statusText            *widgets.Text
+	statusRaw             string
+	modeText              *widgets.Text
+	meter                 *widgets.Meter
 
 	entries           []*Entry
 	nextEntryID       int
@@ -384,12 +391,17 @@ type Shell struct {
 
 // New builds the shell tree and focuses the composer.
 func New(opts Options) *Shell {
+	sticky := opts.sticky
 	if opts.App == nil {
 		title := opts.Title
 		if title == "" {
 			title = "ggcode \u00b7 opentui"
 		}
-		opts.App = opentui.New(opentui.Options{Mouse: true, Title: title})
+		appScreen, createdSticky := newStickyAppScreen(opts.ImageProtocol)
+		if sticky == nil {
+			sticky = createdSticky
+		}
+		opts.App = opentui.New(opentui.Options{Screen: appScreen, Mouse: true, Title: title})
 	}
 	if opts.SessionName == "" {
 		opts.SessionName = "default"
@@ -410,10 +422,14 @@ func New(opts Options) *Shell {
 		backend:         opts.Backend,
 		nav:             opentui.NewNavigator(opts.App),
 		imageProtocol:   opts.ImageProtocol,
+		stickyScreen:    sticky,
 		draftsDir:       strings.TrimSpace(opts.DraftsDir),
 		sidebarShown:    true,
 		sidebarGrouping: "recency",
 		modelOptions:    append([]ModelOption(nil), opts.ModelOptions...),
+	}
+	if sticky != nil {
+		sticky.rectsFn = s.takeFrameNativeImageRects
 	}
 	opts.App.SetImagePlan(imageproto.Plan{
 		Protocol:        opts.ImageProtocol,
@@ -784,19 +800,16 @@ func (s *Shell) buildComposer(root *core.Node) {
 	s.composerPreview = core.NewNode("tui2.composer.preview")
 	s.composerPreview.Style.Direction = core.Column
 	s.composerPreview.Style.FlexShrink = 0
+	s.composerPreview.Style.Padding = core.Insets{Left: 2, Right: 1}
 	s.composerPreview.Style.Height = core.Px(0)
 	s.composerPreview.Visible = false
 	s.composerPreview.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
-		ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
+		ctx.Fill(n.Bounds, core.Style{Bg: th.Surface})
+		bar := core.Style{Fg: th.Warning, Bg: th.Surface, Bold: true}
+		for y := n.Bounds.Y; y < n.Bounds.Y+n.Bounds.H; y++ {
+			ctx.Text(n.Bounds.X, y, "\u258c", bar, "")
+		}
 	}
-	s.composerPreviewText = widgets.NewText("tui2.composer.preview.header", widgets.TextOptions{
-		Style:    core.Style{Fg: th.Cyan, Bg: th.Panel, Bold: true},
-		Wrap:     textutil.NoWrap,
-		Truncate: true,
-	})
-	s.composerPreviewText.Node.Style.Height = core.Px(1)
-	s.composerPreviewText.Node.Style.FlexShrink = 0
-	s.composerPreview.AddChild(s.composerPreviewText.Node)
 	s.composerPreview.EventFunc = func(n *core.Node, ev *core.Event) bool {
 		if ev.Type != core.EventMouse || ev.Mouse.Action != core.MouseClick || len(s.pendingImages) == 0 {
 			return false
@@ -844,6 +857,13 @@ func (s *Shell) buildComposer(root *core.Node) {
 	s.composer.Node.Style.FlexShrink = 1
 	origComposerKey := s.composer.Node.KeyFunc
 	s.composer.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		// Backspace/Delete on an empty composer removes the newest pending
+		// pasted/attached image before touching any text.
+		if (ev.Key == core.KeyBackspace || ev.Key == core.KeyDelete) &&
+			len(s.pendingImages) > 0 && strings.TrimSpace(s.composer.Value()) == "" {
+			s.removeLatestPendingImage()
+			return true
+		}
 		if s.handleSlashNavKey(ev) {
 			return true
 		}

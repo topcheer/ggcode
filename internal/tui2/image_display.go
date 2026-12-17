@@ -29,8 +29,10 @@ import (
 )
 
 const (
-	imageThumbRows   = 8
-	maxImageScanText = 64 * 1024
+	imageThumbRows    = 6
+	imageThumbMaxCols = 20
+	imageThumbMinCols = 4
+	maxImageScanText  = 64 * 1024
 )
 
 // ImageRef identifies an image shown in the transcript. Path-backed images
@@ -440,15 +442,14 @@ func (s *Shell) drawHalfBlockImage(ctx *core.DrawContext, bounds core.Rect, ref 
 	if scaled == nil {
 		return
 	}
-	offX := (bounds.W - tw) / 2
+	// Thumbnails are small, left-aligned attachments: do not center them
+	// inside the row (their bounds are already aspect-sized at build time).
+	offX := 0
 	pairs := int(math.Ceil(float64(th) / 2))
 	if pairs > bounds.H {
 		pairs = bounds.H
 	}
-	offY := (bounds.H - pairs) / 2
-	if offY < 0 {
-		offY = 0
-	}
+	offY := 0
 	for row := 0; row < pairs; row++ {
 		for x := 0; x < tw; x++ {
 			tr, tg, tb := pixelRGB(scaled, x, row*2)
@@ -553,10 +554,12 @@ func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
 			Style: core.Style{Fg: s.theme.Muted, Bg: s.theme.Bg},
 		})
 		node := img.Node
-		node.Style.Width = core.Percent(100)
 		if rows > 0 {
-			node.Style.Height = core.Px(rows)
+			cols, h := imageThumbCellSize(ref, rows)
+			node.Style.Width = core.Px(cols)
+			node.Style.Height = core.Px(h)
 		} else {
+			node.Style.Width = core.Percent(100)
 			node.Style.FlexGrow = 1
 			node.Style.MinHeight = core.Px(1)
 		}
@@ -575,6 +578,9 @@ func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
 						clipped := n.Bounds.Intersect(ctx.Clip)
 						if clipped.W <= 0 || clipped.H <= 0 {
 							return
+						}
+						if s.stickyScreen != nil {
+							s.frameNativeRects = append(s.frameNativeRects, clipped)
 						}
 						saved := n.Bounds
 						n.Bounds = clipped
@@ -595,10 +601,12 @@ func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
 		return node
 	}
 	node := core.NewNode(id)
-	node.Style.Width = core.Percent(100)
 	if rows > 0 {
-		node.Style.Height = core.Px(rows)
+		cols, h := imageThumbCellSize(ref, rows)
+		node.Style.Width = core.Px(cols)
+		node.Style.Height = core.Px(h)
 	} else {
+		node.Style.Width = core.Percent(100)
 		node.Style.FlexGrow = 1
 		node.Style.MinHeight = core.Px(1)
 	}
@@ -629,6 +637,37 @@ func imageRefDimensions(ref ImageRef) (int, int, bool) {
 		return 0, 0, false
 	}
 	return cfg.Width, cfg.Height, true
+}
+
+// imageThumbCellSize picks a compact, aspect-correct cell box for an image
+// thumbnail. Terminal cells are roughly twice as tall as wide, so
+// cols/rows ≈ 2 * imageAspect. Thumbnails are capped at imageThumbMaxCols
+// columns and maxRows rows; tall images shrink their width, wide images
+// shrink their height.
+func imageThumbCellSize(ref ImageRef, maxRows int) (cols, rows int) {
+	if maxRows < 1 {
+		maxRows = 1
+	}
+	w, h, ok := imageRefDimensions(ref)
+	if !ok || w <= 0 || h <= 0 {
+		return imageThumbMaxCols, maxRows
+	}
+	cols = int(math.Round(float64(maxRows) * 2 * float64(w) / float64(h)))
+	rows = maxRows
+	if cols > imageThumbMaxCols {
+		cols = imageThumbMaxCols
+		rows = int(math.Round(float64(cols) * float64(h) / (2 * float64(w))))
+		if rows < 1 {
+			rows = 1
+		}
+	}
+	if cols < imageThumbMinCols {
+		cols = imageThumbMinCols
+	}
+	if rows > maxRows {
+		rows = maxRows
+	}
+	return cols, rows
 }
 
 // OpenLatestImagePreview opens the newest transcript image (or pending

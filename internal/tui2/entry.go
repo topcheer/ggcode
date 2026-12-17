@@ -272,7 +272,8 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 		}
 		return ah + rh
 	case EntryImage:
-		return imageThumbRows
+		_, rows := imageThumbCellSize(e.Image, imageThumbRows)
+		return rows
 	}
 	return 0
 }

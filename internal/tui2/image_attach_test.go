@@ -14,6 +14,8 @@ import (
 	"github.com/gdamore/tcell/v2"
 	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/imageproto"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -135,4 +137,121 @@ func TestCtrlVFallsBackToTextPaste(t *testing.T) {
 	waitForUI(t, app, "clipboard text pasted", func() bool {
 		return strings.Contains(sh.composer.Value(), "pasted text") && len(sh.pendingImages) == 0
 	})
+}
+
+func TestPendingImageCardStyleAndDeletion(t *testing.T) {
+	path := writeTestPNG(t)
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "pending-style", Backend: &fakeBackend{}})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/image "+path)
+	waitForUI(t, app, "image pending", func() bool { return len(sh.pendingImages) == 1 })
+	waitText(t, app, sim, "PENDING")
+	waitText(t, app, sim, "remove (Del)")
+
+	header := uiEval(t, app, func() string {
+		if sh.composerPreviewText == nil {
+			return ""
+		}
+		return sh.composerPreviewText.Value
+	})
+	if !strings.Contains(header, "PENDING") || strings.Contains(header, "IMAGE ") {
+		t.Fatalf("pending header = %q, want distinct PENDING style", header)
+	}
+	width := uiEval(t, app, func() core.Dimension {
+		if sh.composerPreviewImage == nil {
+			return core.Dimension{}
+		}
+		return sh.composerPreviewImage.Style.Width
+	})
+	if width.Unit != core.UnitPoints || width.Value > imageThumbMaxCols {
+		t.Fatalf("pending thumbnail width = %+v, want compact fixed cols <= %d", width, imageThumbMaxCols)
+	}
+
+	// Backspace on an empty composer removes the pending attachment.
+	sim.InjectKey(tcell.KeyBackspace, 0, 0)
+	waitForUI(t, app, "pending image removed by backspace", func() bool {
+		return len(sh.pendingImages) == 0 && !sh.composerPreview.Visible
+	})
+	waitNoText(t, app, sim, "PENDING")
+
+	// The visible remove button also deletes the pending thumbnail.
+	typeAndEnter(sim, "/image "+path)
+	waitForUI(t, app, "image pending again", func() bool { return len(sh.pendingImages) == 1 })
+	waitText(t, app, sim, "remove (Del)")
+	clickText(t, sim, app, "remove (Del)")
+	waitForUI(t, app, "pending image removed by click", func() bool {
+		return len(sh.pendingImages) == 0 && !sh.composerPreview.Visible
+	})
+}
+
+func TestImageThumbnailIsSmallAndLeftAligned(t *testing.T) {
+	path := writeTestPNG(t)
+	sim := newSim(t, 120, 40)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "Here\n\n![dot](" + path + ")"})
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sh := New(Options{
+		App: app, SessionName: "thumb-small", Backend: backend,
+		ImageProtocol: imageproto.HalfBlock,
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "show the image")
+	waitForUI(t, app, "image entry detected", func() bool {
+		for _, e := range sh.entries {
+			if e.Kind == EntryImage && e.Image.Label == "dot.png" {
+				return true
+			}
+		}
+		return false
+	})
+	waitText(t, app, sim, "IMAGE")
+	waitText(t, app, sim, "\u2580")
+
+	cols, rows := imageThumbCellSize(ImageRef{Path: path, Label: "dot.png"}, imageThumbRows)
+	if cols > imageThumbMaxCols || rows > imageThumbRows {
+		t.Fatalf("thumb cells = %dx%d, want <= %dx%d", cols, rows, imageThumbMaxCols, imageThumbRows)
+	}
+	text := uiText(t, app, sim)
+	labelCol := -1
+	thumbMin, thumbMax := -1, -1
+	for _, line := range strings.Split(text, "\n") {
+		runes := []rune(line)
+		if labelCol < 0 && strings.Contains(line, "IMAGE \u00b7") {
+			for i, r := range runes {
+				if r == 'I' {
+					labelCol = i
+					break
+				}
+			}
+		}
+		if !strings.ContainsRune(line, '\u2580') {
+			continue
+		}
+		for i, r := range runes {
+			if r == '\u2580' {
+				if thumbMin < 0 {
+					thumbMin = i
+				}
+				thumbMax = i
+			}
+		}
+	}
+	if labelCol < 0 || thumbMin < 0 {
+		t.Fatalf("thumbnail not found on screen:\n%s", text)
+	}
+	if thumbMin > labelCol+1 {
+		t.Fatalf("thumbnail starts at col %d, label at %d; want left-aligned", thumbMin, labelCol)
+	}
+	if span := thumbMax - thumbMin + 1; span > imageThumbMaxCols {
+		t.Fatalf("thumbnail spans %d cols, want <= %d (not full-row centered)", span, imageThumbMaxCols)
+	}
 }

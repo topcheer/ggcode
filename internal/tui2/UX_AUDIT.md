@@ -129,6 +129,17 @@ baseline and the prioritized backlog for making it a complete daily driver.
   tool in the session. Test: `TestApprovalProjectAlwaysSkipsNextPrompt`.
 - Image preview supports center-zoom (`+`/`-`, 1x-4x), rotate (`r`/`R`) and
   reset (`0`) with title/hint indicators. Test: `TestImagePreviewZoomRotate`.
+- Transcript image thumbnails are compact (<=20 cols, <=6 rows), aspect-sized
+  and left-aligned instead of full-width centered. Pending pasted/attached
+  images render as a distinct accent card with a compact thumbnail and a
+  clickable `remove (Del)` action; Backspace/Delete on an empty composer also
+  removes the newest pending image before sending. Tests:
+  `TestImageThumbnailIsSmallAndLeftAligned`, `TestPendingImageCardStyleAndDeletion`.
+- iTerm2/Sixel inline images stay locked to their image-node region across
+  tcell redraws (the sticky screen wrapper) so they no longer flash once and
+  vanish; locks are released when the image moves, changes payload or closes.
+  Tests: `TestStickyImageScreenKeepsLocksUntilImageMoves`,
+  `TestStickyITerm2ImagePersistsAcrossFrames`.
 - Error guidance expanded to context limits, missing model/endpoint,
   network/timeout failures and 5xx provider outages. Tests:
   `TestProviderErrorGuidance`, `TestGenericErrorHasNoGuidance`.

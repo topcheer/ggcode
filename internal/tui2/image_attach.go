@@ -9,6 +9,8 @@ import (
 	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
 )
 
 // attachedImage is one image waiting to be sent with the next prompt.
@@ -46,10 +48,8 @@ func (s *Shell) handleImageSlash(arg string) {
 			return
 		}
 		img := s.pendingImages[len(s.pendingImages)-1]
-		s.pendingImages = s.pendingImages[:len(s.pendingImages)-1]
-		s.refreshComposerPlaceholder()
+		s.removeLatestPendingImage()
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Removed: " + img.filename}, true)
-		s.SetStatus(fmt.Sprintf("Images · %d pending", len(s.pendingImages)))
 		return
 	case "clear", "reset":
 		n := len(s.pendingImages)
@@ -147,32 +147,96 @@ func (s *Shell) pasteClipboard() {
 	s.app.RequestPaste()
 }
 
+func (s *Shell) removeLatestPendingImage() bool {
+	if len(s.pendingImages) == 0 {
+		return false
+	}
+	s.pendingImages = s.pendingImages[:len(s.pendingImages)-1]
+	s.refreshComposerPlaceholder()
+	s.SetStatus(fmt.Sprintf("Images · %d pending", len(s.pendingImages)))
+	return true
+}
+
 func (s *Shell) refreshPendingPreview() {
 	if s.composerPreview == nil {
 		return
 	}
+	th := s.theme
+	s.composerPreview.ClearChildren()
+	s.composerPreviewText = nil
+	s.composerPreviewImage = nil
+	s.composerPreviewRemove = nil
 	if len(s.pendingImages) == 0 {
-		if s.composerPreviewImage != nil {
-			s.composerPreview.RemoveChild(s.composerPreviewImage)
-			s.composerPreviewImage = nil
-		}
-		s.composerPreviewText.SetText("")
 		s.composerPreview.Visible = false
 		s.composerPreview.Style.Height = core.Px(0)
 		s.composerPreview.MarkDirty()
 		return
 	}
 	img := s.pendingImages[len(s.pendingImages)-1]
-	header := fmt.Sprintf("IMAGE \u00b7 %s \u00b7 %d pending \u00b7 click to preview", img.filename, len(s.pendingImages))
-	s.composerPreviewText.SetText(header)
-	if s.composerPreviewImage != nil {
-		s.composerPreview.RemoveChild(s.composerPreviewImage)
+	ref := ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME}
+	header := fmt.Sprintf("PENDING \u00b7 %s \u00b7 %d pending \u00b7 click to preview", img.filename, len(s.pendingImages))
+	s.composerPreviewText = widgets.NewText("tui2.composer.preview.header", widgets.TextOptions{
+		Text:     header,
+		Style:    core.Style{Fg: th.Warning, Bg: th.Surface, Bold: true},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.composerPreviewText.Node.Style.Height = core.Px(1)
+	s.composerPreviewText.Node.Style.FlexShrink = 0
+	s.composerPreview.AddChild(s.composerPreviewText.Node)
+
+	cols, rows := imageThumbCellSize(ref, imageThumbRows)
+	bodyH := rows
+	if bodyH < 2 {
+		bodyH = 2
 	}
-	s.composerPreviewImage = s.imageEntryNode("tui2.composer.preview.image", ImageRef{Path: img.sourcePath, Label: img.filename, Source: "pending", Data: img.img.Data, MIME: img.img.MIME}, imageThumbRows)
-	s.composerPreviewImage.Style.Width = core.Percent(100)
-	s.composerPreview.AddChild(s.composerPreviewImage)
+	body := core.NewNode("tui2.composer.preview.body")
+	body.Style.Direction = core.Row
+	body.Style.Height = core.Px(bodyH)
+	body.Style.FlexShrink = 0
+	body.Style.Padding = core.Insets{Left: 1}
+
+	s.composerPreviewImage = s.imageEntryNode("tui2.composer.preview.image", ref, imageThumbRows)
+	s.composerPreviewImage.Style.Width = core.Px(cols)
+	s.composerPreviewImage.Style.FlexShrink = 0
+	body.AddChild(s.composerPreviewImage)
+
+	aside := core.NewNode("tui2.composer.preview.aside")
+	aside.Style.Direction = core.Column
+	aside.Style.FlexGrow = 1
+	aside.Style.FlexShrink = 1
+	aside.Style.Padding = core.Insets{Left: 2}
+
+	info := widgets.NewText("tui2.composer.preview.info", widgets.TextOptions{
+		Text:     "Attached \u00b7 sends with next message",
+		Style:    core.Style{Fg: th.Muted, Bg: th.Surface},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	info.Node.Style.Height = core.Px(1)
+	info.Node.Style.FlexShrink = 0
+	aside.AddChild(info.Node)
+
+	s.composerPreviewRemove = widgets.NewText("tui2.composer.preview.remove", widgets.TextOptions{
+		Text:  "\u2715 remove (Del)",
+		Style: core.Style{Fg: th.Danger, Bg: th.Surface, Bold: true},
+		Wrap:  textutil.NoWrap,
+	})
+	s.composerPreviewRemove.Node.Style.Height = core.Px(1)
+	s.composerPreviewRemove.Node.Style.FlexShrink = 0
+	s.composerPreviewRemove.Node.AcceptsMouse = true
+	s.composerPreviewRemove.Node.EventFunc = func(n *core.Node, ev *core.Event) bool {
+		if ev.Type != core.EventMouse || ev.Mouse.Action != core.MouseClick {
+			return false
+		}
+		return s.removeLatestPendingImage()
+	}
+	aside.AddChild(s.composerPreviewRemove.Node)
+	body.AddChild(aside)
+	s.composerPreview.AddChild(body)
+
 	s.composerPreview.Visible = true
-	s.composerPreview.Style.Height = core.Px(imageThumbRows + 1)
+	s.composerPreview.Style.Height = core.Px(1 + bodyH)
 	s.composerPreview.MarkDirty()
 }
 
@@ -243,4 +307,15 @@ func (s *Shell) buildTurnContent(prompt string, imgs []attachedImage) []provider
 		content = append(content, provider.ImageBlock(img.img.MIME, ggimage.EncodeBase64(img.img)))
 	}
 	return content
+}
+
+// takeFrameNativeImageRects returns the native image rectangles recorded by
+// the most recent draw pass and resets the per-frame buffer.
+func (s *Shell) takeFrameNativeImageRects() []core.Rect {
+	if len(s.frameNativeRects) == 0 {
+		return nil
+	}
+	out := append([]core.Rect(nil), s.frameNativeRects...)
+	s.frameNativeRects = s.frameNativeRects[:0]
+	return out
 }
