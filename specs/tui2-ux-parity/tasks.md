@@ -64,8 +64,8 @@ Feature: `tui2-ux-parity` · Status: DRAFT for approval · Depends on: `requirem
 
 ## Phase 7 — Validation and release
 
-- [ ] T7.1 Run `gofmt`, `go vet -tags goolm ./...`, and `go test -tags goolm ./...`; fix all failures. [R8]
-- [ ] T7.2 Run the real-binary smoke checklist: `$ echo ok`, `#` unavailable path, `@` picker open/cancel, one panel keyboard flow, one mouse+keyboard equivalence, resize compact/tall. [R1–R8]
+- [x] T7.1 Run `gofmt`, `go vet -tags goolm ./...`, and `go test -tags goolm ./...`; fix all failures. [R8]
+- [x] T7.2 Run the real-binary smoke checklist: `$ echo ok`, `#` unavailable path, `@` picker open/cancel, one panel keyboard flow, one mouse+keyboard equivalence, resize compact/tall. [R1–R8]
 - [ ] T7.3 Compare against legacy for each matrix row; record any remaining accepted gaps with severity/owner in `UX_MATRIX.md`. [R5, R8]
 - [ ] T7.4 Capture final screenshots at 80×24 and 120×40; compare with baseline and confirm no visual regression. [R6, R8]
 - [ ] T7.5 Update `PARITY_AUDIT.md`, help docs, and release notes; open the implementation PR(s) with the matrix attached. [R5, R7, R8]
