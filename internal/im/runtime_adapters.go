@@ -43,6 +43,9 @@ func (m *Manager) stopAdapter(adapterName string) {
 
 	if sink, ok := m.sinks[adapterName]; ok {
 		if closer, ok := sink.(Closer); ok {
+			// Runs with m.mu held: a sink's Close() must not call back into the
+			// manager (PublishAdapterState takes m.mu; sync.Mutex is not
+			// reentrant) - see pcAdapter.Close().
 			debug.Log("im", "stopAdapter: calling Close() on %s", adapterName)
 			if err := closer.Close(); err != nil {
 				debug.Log("im", "stopAdapter: Close() error for %s: %v", adapterName, err)

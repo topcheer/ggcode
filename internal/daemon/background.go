@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 var osStartProcess = os.StartProcess
@@ -199,6 +200,77 @@ func backgroundStdin() (*os.File, error) {
 	return os.OpenFile(os.DevNull, os.O_RDWR, 0)
 }
 
+// backgroundExitGrace is how long ForkIntoBackground watches the forked child
+// for an exit on its own (flag validation, bad config, port in use, ...). The
+// daemon runs indefinitely, so surviving the window is the success path. A
+// variable so tests can widen it.
+var backgroundExitGrace = 400 * time.Millisecond
+
+// DaemonChildArgv builds the argv for the re-exec'd background daemon from the
+// parent's os.Args plus the fresh extraArgs. Flags the parent process owns are
+// dropped from the copy so the child never inherits a stale value that
+// conflicts with extraArgs: --resume / --resume-picker / --new-session are
+// mutually exclusive in the daemon command (the child used to die with
+// "[resume resume-picker] were all set" when the TUI had been started with
+// one of them and detached with 'd', or for `daemon -b --resume-picker`), and
+// --__daemonized is set by this fork itself. argv[0] is left for the caller.
+func DaemonChildArgv(parentArgs []string, extraArgs ...string) []string {
+	args := make([]string, 0, len(parentArgs)+len(extraArgs)+1)
+	for i := 0; i < len(parentArgs); i++ {
+		if strip, skipNext := daemonInheritedFlag(parentArgs[i]); strip {
+			// `--resume <id>`: the value is the next token when it is not a flag.
+			if skipNext && i+1 < len(parentArgs) && !strings.HasPrefix(parentArgs[i+1], "-") {
+				i++
+			}
+			continue
+		}
+		args = append(args, parentArgs[i])
+	}
+	args = append(args, "--__daemonized")
+	return append(args, extraArgs...)
+}
+
+// daemonInheritedFlag reports whether arg is a flag the background child must
+// not inherit from its parent, and whether the flag takes its value from the
+// following token (bare `--resume`, no `=`).
+func daemonInheritedFlag(arg string) (strip, skipNext bool) {
+	name := arg
+	if eq := strings.IndexByte(arg, '='); eq >= 0 {
+		name = arg[:eq]
+	}
+	switch name {
+	case "--resume":
+		return true, !strings.Contains(arg, "=")
+	case "--resume-picker", "--new-session", "--__daemonized":
+		return true, false
+	}
+	return false, false
+}
+
+// waitForImmediateExit reports how the child exited when that happens within
+// backgroundExitGrace; nil means it is still running (normal for a daemon).
+// Watching also reaps the child, so no zombie is left behind either way.
+func waitForImmediateExit(process *os.Process) error {
+	done := make(chan error, 1)
+	safego.Go("daemon.background.exitWatch", func() {
+		state, err := process.Wait()
+		switch {
+		case err != nil:
+			done <- err
+		case state != nil:
+			done <- fmt.Errorf("%v", state)
+		default:
+			done <- nil
+		}
+	})
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(backgroundExitGrace):
+		return nil
+	}
+}
+
 func ForkIntoBackground(cfgFile, workingDir, sessionID string, extraArgs ...string) (int, error) {
 	executable, err := os.Executable()
 	if err != nil {
@@ -208,11 +280,11 @@ func ForkIntoBackground(cfgFile, workingDir, sessionID string, extraArgs ...stri
 	dirname := filepath.Base(workingDir)
 	displayName := "ggcode[" + dirname + "]"
 
-	args := make([]string, len(os.Args), len(os.Args)+1+len(extraArgs))
-	copy(args, os.Args)
-	args = append(args, "--__daemonized")
-	args = append(args, extraArgs...)
-
+	parentArgs := os.Args
+	if len(parentArgs) == 0 {
+		parentArgs = []string{executable}
+	}
+	args := DaemonChildArgv(parentArgs, extraArgs...)
 	args[0] = displayName
 
 	logPath, err := LogFilePath(workingDir)
@@ -253,6 +325,14 @@ func ForkIntoBackground(cfgFile, workingDir, sessionID string, extraArgs ...stri
 
 		_ = os.Remove(pidPath)
 		return 0, fmt.Errorf("starting background process: %w", err)
+	}
+
+	// The child validates its flags before anything else; if it dies at once
+	// the caller must not announce a successful background switch for a PID
+	// that no longer exists.
+	if exitErr := waitForImmediateExit(process); exitErr != nil {
+		_ = os.Remove(pidPath)
+		return 0, fmt.Errorf("background daemon exited immediately: %w", exitErr)
 	}
 
 	if err := WritePIDFile(pidPath, process.Pid, sessionID, workingDir); err != nil {

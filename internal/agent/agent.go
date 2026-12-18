@@ -1290,7 +1290,11 @@ func (a *Agent) RunStreamWithContent(ctx context.Context, content []provider.Con
 	hookCfg := a.hookConfig
 	workDir := a.workingDir
 	a.mu.RUnlock()
-	defer a.runStreamStopFinalizer(ctx, err, hookCfg, workDir)
+	// Closure, not a bare `defer f(err)`: defer arguments are evaluated where
+	// the defer statement is, so the named return `err` was still nil here and
+	// every failed/cancelled run reached on_agent_stop as stop.reason=
+	// "completed" (regression from the #5543 extraction).
+	defer func() { a.runStreamStopFinalizer(ctx, err, hookCfg, workDir) }()
 	rsc, setupErr := a.runStreamSetup(ctx, content, sid, onEvent)
 	if setupErr != nil {
 		return setupErr
