@@ -172,6 +172,7 @@ type Options struct {
 	OnCronUpdate           func(id, schedule, prompt string, queueIfBusy bool) error
 	OnCronValidate         func(schedule string) (string, error)
 	OnWebUIURL             func() string
+	OnOpenURL              func(string) error
 	OnShareStart           func() (ShareInvite, error)
 	OnShareStop            func() error
 	OnShareStatus          func() string
@@ -359,7 +360,6 @@ type Shell struct {
 	imLastPairingSignature string
 	qrDlg                  *widgets.Dialog
 	sharePanel             *connectionPanelState
-	etPanel                *connectionPanelState
 	webuiPanel             *connectionPanelState
 	lastShareInvite        ShareInvite
 	lastETInvite           ETunnelInvite

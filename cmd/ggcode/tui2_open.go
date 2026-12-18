@@ -714,6 +714,7 @@ func runOpenTUI(
 			return "Created project memory: " + targetPath, nil
 		},
 		OnWebUIURL: func() string { return webuiURL },
+		OnOpenURL:  openTUI2Browser,
 		OnShareStart: func() (tui2.ShareInvite, error) {
 			shareMu.Lock()
 			host := shareHost
@@ -828,7 +829,7 @@ func runOpenTUI(
 					if onAuthURL != nil {
 						onAuthURL(authURL)
 					}
-					openTUI2Browser(authURL)
+					_ = openTUI2Browser(authURL)
 					return nil
 				})
 				if err != nil {
@@ -1471,10 +1472,17 @@ func tui2ETLoginServer() string {
 	return "https://" + u.Host
 }
 
-func openTUI2Browser(target string) {
+func openTUI2Browser(target string) error {
 	target = strings.TrimSpace(target)
 	if target == "" {
-		return
+		return fmt.Errorf("URL is empty")
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		return fmt.Errorf("invalid URL %q: %w", target, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("refusing to open non-http(s) URL: %q", target)
 	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
@@ -1485,7 +1493,7 @@ func openTUI2Browser(target string) {
 	default:
 		cmd = exec.Command("xdg-open", target)
 	}
-	_ = cmd.Start()
+	return cmd.Start()
 }
 
 // openTUIModelOptions enumerates every configured vendor/endpoint model for

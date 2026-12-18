@@ -356,35 +356,35 @@ func TestSidebarConnectionsRowsOpenPanels(t *testing.T) {
 			return ShareInvite{URL: "https://share.example/#token=tok"}, nil
 		},
 	})
-	for _, prefix := range []string{"WebUI", "etunnel", "Mobile Connection"} {
+	for _, prefix := range []string{"WebUI", "Mobile Connection"} {
 		idx, text := findDashRow(t, sh, prefix)
 		if sh.sidebarDashboardRows()[idx].Action == nil {
 			t.Fatalf("%s row is not clickable: %q", prefix, text)
 		}
 	}
-	webuiIdx, _ := findDashRow(t, sh, "WebUI")
-	etIdx, _ := findDashRow(t, sh, "etunnel")
+	if idx := dashRowIndex(sh, "etunnel"); idx >= 0 {
+		t.Fatalf("etunnel should be merged into the WebUI row, still found at index %d: %v", idx, dashTexts(sh.sidebarDashboardRows()))
+	}
+	webuiIdx, webuiText := findDashRow(t, sh, "WebUI")
+	if !strings.Contains(webuiText, "local + public") {
+		t.Fatalf("WebUI row should summarize local and public status, got %q", webuiText)
+	}
 	shareIdx, _ := findDashRow(t, sh, "Mobile Connection")
 
 	stop := startRun(t, app)
 	defer stop()
 
 	webuiIdx = uiEval(t, app, func() int { return dashRowIndex(sh, "WebUI") })
-	etIdx = uiEval(t, app, func() int { return dashRowIndex(sh, "etunnel") })
 	shareIdx = uiEval(t, app, func() int { return dashRowIndex(sh, "Mobile Connection") })
-	if webuiIdx < 0 || etIdx < 0 || shareIdx < 0 {
-		t.Fatalf("connection rows missing after layout: webui=%d et=%d share=%d", webuiIdx, etIdx, shareIdx)
+	if webuiIdx < 0 || shareIdx < 0 {
+		t.Fatalf("connection rows missing after layout: webui=%d share=%d", webuiIdx, shareIdx)
 	}
 
 	uiEval(t, app, func() bool { sh.sidebarDashboardRows()[webuiIdx].Action(); return true })
 	waitForUI(t, app, "webui panel", func() bool { return sh.webuiPanel != nil })
+	waitText(t, app, sim, "Public etunnel")
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "webui panel closed", func() bool { return sh.webuiPanel == nil })
-
-	uiEval(t, app, func() bool { sh.sidebarDashboardRows()[etIdx].Action(); return true })
-	waitForUI(t, app, "et panel", func() bool { return sh.etPanel != nil })
-	sim.InjectKey(tcell.KeyEsc, 0, 0)
-	waitForUI(t, app, "et panel closed", func() bool { return sh.etPanel == nil })
 
 	uiEval(t, app, func() bool { sh.sidebarDashboardRows()[shareIdx].Action(); return true })
 	waitForUI(t, app, "share panel", func() bool { return sh.sharePanel != nil })

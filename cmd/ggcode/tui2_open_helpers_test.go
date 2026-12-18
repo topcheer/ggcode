@@ -2,6 +2,14 @@ package main
 
 import "testing"
 
+func TestOpenTUI2BrowserRejectsNonHTTPURLs(t *testing.T) {
+	for _, target := range []string{"", "file:///etc/passwd", "javascript:alert(1)", "not a url"} {
+		if err := openTUI2Browser(target); err == nil {
+			t.Errorf("openTUI2Browser(%q) unexpectedly succeeded", target)
+		}
+	}
+}
+
 func TestTUI2ETLocalAddrAndTokenSuffix(t *testing.T) {
 	cases := []struct {
 		url  string

@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 
@@ -12,9 +13,10 @@ import (
 )
 
 // connectionPanelState is the small status/control modal shared by /share and
-// /et. It deliberately exposes status plus a few explicit actions. The /et
-// panel can switch to an inline QR view so the pairing code stays in the same
-// overlay instead of stacking a second modal on top of it.
+// the unified WebUI panel (local WebUI + public etunnel). It deliberately
+// exposes status plus a few explicit actions. The etunnel view can switch to an
+// inline QR view so the pairing code stays in the same overlay instead of
+// stacking a second modal on top of it.
 type connectionPanelState struct {
 	id      string
 	title   string
@@ -64,8 +66,6 @@ func (s *Shell) openConnectionPanel(id, title string, width int, render func(*co
 		switch id {
 		case "share.panel":
 			s.sharePanel = nil
-		case "et.panel":
-			s.etPanel = nil
 		case "webui.panel":
 			s.webuiPanel = nil
 		}
@@ -134,6 +134,12 @@ func (s *Shell) openConnectionPanel(id, title string, width int, render func(*co
 				if (ev.Rune == 'c' || ev.Rune == 'C') && st.qrURL != "" {
 					if s.app.CopyText(st.qrURL) {
 						s.toast("Copied URL", s.theme.Success)
+					}
+					return true
+				}
+				if (ev.Rune == 'o' || ev.Rune == 'O') && st.qrURL != "" {
+					if err := s.openInBrowser(st.qrURL); err != nil {
+						s.toast("Could not open browser", s.theme.Danger)
 					}
 					return true
 				}
@@ -216,7 +222,7 @@ func (s *Shell) showConnectionPanelQR(st *connectionPanelState, url, qr, subtitl
 	dlg.Footer.ClearChildren()
 	hintText := "esc back"
 	if st.qrURL != "" {
-		hintText = "esc back · c copy URL"
+		hintText = "esc back · c copy URL · o open in browser"
 	}
 	hint := widgets.NewText(st.id+".qr.hint", widgets.TextOptions{
 		Text:  hintText,
@@ -239,6 +245,19 @@ func (s *Shell) showConnectionPanelQR(st *connectionPanelState, url, qr, subtitl
 		})
 		copyBtn.Node.Style.FlexShrink = 0
 		dlg.Footer.AddChild(copyBtn.Node)
+		openBtn := widgets.NewButton(st.id+".qr.open", widgets.ButtonOptions{
+			Label:   "Open in browser",
+			Style:   core.Style{Fg: th.Bg, Bg: th.Success, Bold: true},
+			Hover:   core.Style{Fg: th.Bg, Bg: th.Success, Bold: true, Reverse: true},
+			Padding: core.Symmetric(0, 1),
+			OnClick: func() {
+				if err := s.openInBrowser(st.qrURL); err != nil {
+					s.toast("Could not open browser", s.theme.Danger)
+				}
+			},
+		})
+		openBtn.Node.Style.FlexShrink = 0
+		dlg.Footer.AddChild(openBtn.Node)
 	}
 	qrWidth := 88
 	if st.width > qrWidth {
@@ -279,39 +298,220 @@ func (s *Shell) hideConnectionPanelQR(st *connectionPanelState) {
 	}
 }
 
-// OpenWebUIPanel shows the local WebUI URL with a copy action. The sidebar
-// exposes it as a status row; the panel is the detail surface.
+// OpenWebUIPanel shows the local WebUI and the public etunnel controls in one
+// detail surface. The sidebar exposes it as a single "WebUI" row; /et opens
+// the same panel so the two related surfaces stay together.
 func (s *Shell) OpenWebUIPanel() {
 	if s.webuiPanel != nil || s.approval != nil || s.liveTopLayer() != nil {
 		return
 	}
-	url := ""
-	if s.opts.OnWebUIURL != nil {
-		url = strings.TrimSpace(s.opts.OnWebUIURL())
-	}
-	if url == "" {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "WebUI server is not running."}, true)
-		s.SetStatus("WebUI not running")
+	hasLocal := s.opts.OnWebUIURL != nil
+	hasET := s.opts.OnETunnelStatus != nil || s.opts.OnETunnelStart != nil || s.opts.OnETunnelStop != nil || s.opts.OnETunnelLogin != nil || s.opts.OnETunnelSetup != nil
+	if !hasLocal && !hasET {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "WebUI and etunnel are not available in this session."}, true)
+		s.SetStatus("WebUI unavailable")
 		return
+	}
+	localURL := func() string {
+		if s.opts.OnWebUIURL == nil {
+			return ""
+		}
+		return strings.TrimSpace(s.opts.OnWebUIURL())
+	}
+	etStatus := func() ETunnelStatus {
+		if s.opts.OnETunnelStatus == nil {
+			return ETunnelStatus{}
+		}
+		return s.opts.OnETunnelStatus()
 	}
 	render := func(st *connectionPanelState) string {
 		var b strings.Builder
-		b.WriteString("Local WebUI is running.\n\n")
-		b.WriteString("URL: " + url + "\n")
+		b.WriteString("Local WebUI: ")
+		if u := localURL(); u != "" {
+			b.WriteString("running\n")
+			b.WriteString("URL: " + u + "\n")
+		} else {
+			b.WriteString("not running\n")
+			b.WriteString("Start ggcode without --no-webui to use the local WebUI.\n")
+		}
+		b.WriteString("Public etunnel: ")
+		if hasET {
+			status := etStatus()
+			if status.Active {
+				b.WriteString("active")
+				if status.Plan != "" {
+					b.WriteString(" (plan: " + status.Plan + ")")
+				}
+				b.WriteString("\n")
+				if status.URL != "" {
+					b.WriteString("URL: " + status.URL + "\n")
+				}
+			} else {
+				b.WriteString("inactive")
+				if status.Plan != "" {
+					b.WriteString(" (plan: " + status.Plan + ")")
+				}
+				b.WriteString("\n")
+				b.WriteString("Start the tunnel to create a public HTTPS URL.\n")
+			}
+			if status.Subdomain != "" {
+				b.WriteString("Subdomain: " + status.Subdomain + "\n")
+			}
+			if status.TokenMasked != "" {
+				b.WriteString("Token: " + status.TokenMasked + "\n")
+			}
+		} else {
+			b.WriteString("unavailable\n")
+		}
 		if st.noteText() != "" {
 			b.WriteString("\n" + st.noteText() + "\n")
 		}
 		return b.String()
 	}
-	actions := []connectionPanelAction{
-		{key: 'c', label: "Copy URL [c]", desc: "Copy the local WebUI address to the clipboard.", run: func(st *connectionPanelState) {
-			if s.app.CopyText(url) {
-				st.setNote("Copied WebUI URL.")
+	actions := make([]connectionPanelAction, 0, 9)
+	if hasLocal {
+		actions = append(actions, connectionPanelAction{key: 'o', label: "Open local in browser [o]", desc: "Open the local WebUI URL in your default browser.", run: func(st *connectionPanelState) {
+			u := localURL()
+			if u == "" {
+				st.setNote("Local WebUI is not running.")
+				return
 			}
-		}},
-		{key: 'r', label: "Refresh status [r]", desc: "Reload this status panel.", run: func(st *connectionPanelState) { st.setNote("") }},
+			if err := s.openInBrowser(u); err != nil {
+				st.setNote("Could not open browser: " + err.Error())
+				return
+			}
+			st.setNote("Opened local WebUI in browser.")
+		}})
 	}
-	s.webuiPanel = s.openConnectionPanel("webui.panel", "WebUI", 72, render, actions)
+	if hasET {
+		actions = append(actions, connectionPanelAction{key: 'p', label: "Open public in browser [p]", desc: "Open the public etunnel URL in your default browser.", run: func(st *connectionPanelState) {
+			status := etStatus()
+			if !status.Active || strings.TrimSpace(status.URL) == "" {
+				st.setNote("Start etunnel first.")
+				return
+			}
+			if err := s.openInBrowser(status.URL); err != nil {
+				st.setNote("Could not open browser: " + err.Error())
+				return
+			}
+			st.setNote("Opened public WebUI in browser.")
+		}})
+	}
+	if s.opts.OnETunnelStart != nil {
+		actions = append(actions, connectionPanelAction{key: 's', label: "Start tunnel [s]", desc: "Start the public WebUI tunnel.", run: func(st *connectionPanelState) {
+			st.setNote("Starting etunnel…")
+			s.startETunnelAsync(func(invite ETunnelInvite, err error) {
+				if err != nil {
+					st.setNote("etunnel failed: " + err.Error())
+					s.refreshConnectionPanel(st, render)
+					return
+				}
+				st.setNote("etunnel active.")
+				if invite.URL != "" {
+					if s.webuiPanel == st {
+						s.showConnectionPanelQR(st, invite.URL, invite.QRCode, "Scan to open the public WebUI")
+						return
+					}
+					s.OpenQRDialog("etunnel QR", invite.URL, invite.QRCode, "Scan to open the public WebUI")
+				}
+			})
+		}})
+	}
+	if hasLocal {
+		actions = append(actions, connectionPanelAction{key: 'c', label: "Copy local URL [c]", desc: "Copy the local WebUI address to the clipboard.", run: func(st *connectionPanelState) {
+			u := localURL()
+			if u == "" {
+				st.setNote("Local WebUI is not running.")
+				return
+			}
+			if s.app.CopyText(u) {
+				st.setNote("Copied local WebUI URL.")
+			}
+		}})
+	}
+	if hasET {
+		if s.opts.OnETunnelStop != nil {
+			actions = append(actions, connectionPanelAction{key: 'x', label: "Stop tunnel [x]", desc: "Stop the active public WebUI tunnel.", run: func(st *connectionPanelState) {
+				if err := s.opts.OnETunnelStop(); err != nil {
+					st.setNote("Stop failed: " + err.Error())
+					return
+				}
+				st.setNote("etunnel stopped.")
+			}})
+		}
+		if s.opts.OnETunnelStatus != nil {
+			actions = append(actions, connectionPanelAction{key: 'q', label: "Show QR code [q]", desc: "Show the public WebUI QR code in this panel.", run: func(st *connectionPanelState) {
+				status := etStatus()
+				if !status.Active || status.URL == "" {
+					st.setNote("Start etunnel first.")
+					return
+				}
+				qr := s.lastETInvite.QRCode
+				if qr == "" && s.opts.OnETunnelStart != nil {
+					st.setNote("Refresh the tunnel to generate the QR code.")
+					return
+				}
+				s.showConnectionPanelQR(st, status.URL, qr, "Scan to open the public WebUI")
+			}})
+		}
+		if s.opts.OnETunnelLogin != nil {
+			actions = append(actions, connectionPanelAction{key: 'l', label: "Log in [l]", desc: "Open the etunnel authorization page in your browser.", run: func(st *connectionPanelState) {
+				st.setNote("Waiting for browser authorization…")
+				ch, err := s.opts.OnETunnelLogin(func(authURL string) {
+					s.ui(func() {
+						st.setNote("Open this URL to authorize:\n" + authURL)
+						s.refreshConnectionPanel(st, render)
+					})
+				})
+				if err != nil {
+					st.setNote("Login failed: " + err.Error())
+					return
+				}
+				go func() {
+					res, ok := <-ch
+					if !ok {
+						return
+					}
+					s.ui(func() {
+						if res.Err != nil {
+							st.setNote("Login failed: " + res.Err.Error())
+						} else {
+							st.setNote("Login complete. Start the tunnel to use the new plan.")
+						}
+						s.refreshConnectionPanel(st, render)
+					})
+				}()
+			}})
+		}
+		if s.opts.OnETunnelSetup != nil {
+			actions = append(actions, connectionPanelAction{key: 'e', label: "Configure [e]", desc: "Configure the etunnel subdomain and API token.", run: func(st *connectionPanelState) {
+				s.openETunnelSetupDialog(st, render)
+			}})
+		}
+	}
+	actions = append(actions, connectionPanelAction{key: 'r', label: "Refresh status [r]", desc: "Reload this status panel.", run: func(st *connectionPanelState) { st.setNote("") }})
+	s.webuiPanel = s.openConnectionPanel("webui.panel", "WebUI", 80, render, actions)
+}
+
+// OpenETPanel is kept for /et commands; it opens the same unified WebUI
+// panel that contains the public etunnel controls.
+func (s *Shell) OpenETPanel() {
+	s.OpenWebUIPanel()
+}
+
+func (s *Shell) openInBrowser(target string) error {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return fmt.Errorf("URL is empty")
+	}
+	if s.opts.OnOpenURL == nil {
+		return fmt.Errorf("opening a browser is not available in this session")
+	}
+	if err := s.opts.OnOpenURL(target); err != nil {
+		return err
+	}
+	s.toast("Opened in browser", s.theme.Success)
+	return nil
 }
 
 // OpenSharePanel shows mobile-share status and controls. The QR code is a
@@ -374,127 +574,6 @@ func (s *Shell) OpenSharePanel() {
 		{key: 'r', label: "Refresh status [r]", desc: "Reload this status panel.", run: func(st *connectionPanelState) { st.setNote("") }},
 	}
 	s.sharePanel = s.openConnectionPanel("share.panel", "Mobile share", 72, render, actions)
-}
-
-// OpenETPanel shows etunnel (public WebUI) status and controls. It is a
-// different surface from /share: /share is the mobile pairing tunnel, /et is
-// the public WebUI tunnel.
-func (s *Shell) OpenETPanel() {
-	if s.etPanel != nil || s.approval != nil || s.liveTopLayer() != nil {
-		return
-	}
-	if s.opts.OnETunnelStatus == nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel is not available in this session."}, true)
-		s.SetStatus("etunnel unavailable")
-		return
-	}
-	render := func(st *connectionPanelState) string {
-		status := s.opts.OnETunnelStatus()
-		var b strings.Builder
-		b.WriteString("etunnel exposes this session's WebUI through a public HTTPS URL.\n\n")
-		if status.Active {
-			b.WriteString("Status: active\n")
-			if status.URL != "" {
-				b.WriteString("URL: " + status.URL + "\n")
-			}
-		} else {
-			b.WriteString("Status: inactive\n")
-			b.WriteString("Start the tunnel to create a public WebUI URL.\n")
-		}
-		if status.Plan != "" {
-			b.WriteString("Plan: " + status.Plan + "\n")
-		}
-		if status.Subdomain != "" {
-			b.WriteString("Subdomain: " + status.Subdomain + "\n")
-		}
-		if status.TokenMasked != "" {
-			b.WriteString("Token: " + status.TokenMasked + "\n")
-		}
-		if st.noteText() != "" {
-			b.WriteString("\n" + st.noteText() + "\n")
-		}
-		return b.String()
-	}
-	actions := []connectionPanelAction{
-		{key: 's', label: "Start tunnel [s]", desc: "Start the public WebUI tunnel.", run: func(st *connectionPanelState) {
-			st.setNote("Starting etunnel…")
-			s.startETunnelAsync(func(invite ETunnelInvite, err error) {
-				if err != nil {
-					st.setNote("etunnel failed: " + err.Error())
-					s.refreshConnectionPanel(st, render)
-					return
-				}
-				st.setNote("etunnel active.")
-				if invite.URL != "" {
-					if s.etPanel == st {
-						s.showConnectionPanelQR(st, invite.URL, invite.QRCode, "Scan to open the public WebUI")
-						return
-					}
-					s.OpenQRDialog("etunnel QR", invite.URL, invite.QRCode, "Scan to open the public WebUI")
-				}
-			})
-		}},
-		{key: 'x', label: "Stop tunnel [x]", desc: "Stop the active public WebUI tunnel.", run: func(st *connectionPanelState) {
-			if s.opts.OnETunnelStop == nil {
-				st.setNote("etunnel stop is unavailable.")
-				return
-			}
-			if err := s.opts.OnETunnelStop(); err != nil {
-				st.setNote("Stop failed: " + err.Error())
-				return
-			}
-			st.setNote("etunnel stopped.")
-		}},
-		{key: 'q', label: "Show QR code [q]", desc: "Show the public WebUI QR code in this panel.", run: func(st *connectionPanelState) {
-			status := s.opts.OnETunnelStatus()
-			if !status.Active || status.URL == "" {
-				st.setNote("Start etunnel first.")
-				return
-			}
-			qr := s.lastETInvite.QRCode
-			if qr == "" && s.opts.OnETunnelStart != nil {
-				st.setNote("Refresh the tunnel to generate the QR code.")
-				return
-			}
-			s.showConnectionPanelQR(st, status.URL, qr, "Scan to open the public WebUI")
-		}},
-		{key: 'l', label: "Log in [l]", desc: "Open the etunnel authorization page in your browser.", run: func(st *connectionPanelState) {
-			if s.opts.OnETunnelLogin == nil {
-				st.setNote("etunnel login is unavailable.")
-				return
-			}
-			st.setNote("Waiting for browser authorization…")
-			ch, err := s.opts.OnETunnelLogin(func(authURL string) {
-				s.ui(func() {
-					st.setNote("Open this URL to authorize:\n" + authURL)
-					s.refreshConnectionPanel(st, render)
-				})
-			})
-			if err != nil {
-				st.setNote("Login failed: " + err.Error())
-				return
-			}
-			go func() {
-				res, ok := <-ch
-				if !ok {
-					return
-				}
-				s.ui(func() {
-					if res.Err != nil {
-						st.setNote("Login failed: " + res.Err.Error())
-					} else {
-						st.setNote("Login complete. Start the tunnel to use the new plan.")
-					}
-					s.refreshConnectionPanel(st, render)
-				})
-			}()
-		}},
-		{key: 'e', label: "Configure [e]", desc: "Configure the etunnel subdomain and API token.", run: func(st *connectionPanelState) {
-			s.openETunnelSetupDialog(st, render)
-		}},
-		{key: 'r', label: "Refresh status [r]", desc: "Reload this status panel.", run: func(st *connectionPanelState) { st.setNote("") }},
-	}
-	s.etPanel = s.openConnectionPanel("et.panel", "etunnel", 76, render, actions)
 }
 
 func (s *Shell) openETunnelSetupDialog(parent *connectionPanelState, render func(*connectionPanelState) string) {

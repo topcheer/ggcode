@@ -6,21 +6,25 @@ import (
 )
 
 // handleLifecycleSlash implements share/tunnel/webui/restart/update commands.
-// /share is the mobile pairing tunnel; /et is the public WebUI tunnel. They are
-// separate surfaces with separate panels and must never alias each other.
+// /share is the mobile pairing tunnel; /et and /webui share the unified WebUI
+// panel (local WebUI plus public etunnel controls).
 func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 	arg = strings.TrimSpace(strings.ToLower(arg))
 	switch cmd {
 	case "/webui":
-		if s.opts.OnWebUIURL == nil {
+		if s.opts.OnWebUIURL == nil && s.opts.OnETunnelStatus == nil && s.opts.OnETunnelStart == nil && s.opts.OnETunnelStop == nil && s.opts.OnETunnelLogin == nil && s.opts.OnETunnelSetup == nil {
 			s.appendEntry(&Entry{Kind: EntryError, Text: "WebUI is not available in this session."}, true)
 			s.SetStatus("WebUI unavailable")
 			return
 		}
-		url := strings.TrimSpace(s.opts.OnWebUIURL())
+		url := ""
+		if s.opts.OnWebUIURL != nil {
+			url = strings.TrimSpace(s.opts.OnWebUIURL())
+		}
 		if url == "" {
-			s.appendEntry(&Entry{Kind: EntrySystem, Text: "WebUI server is not running. Start ggcode without --no-webui (or use /share to start it)."}, true)
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "WebUI server is not running. Showing the WebUI panel for local and etunnel status."}, true)
 			s.SetStatus("WebUI not running")
+			s.OpenWebUIPanel()
 			return
 		}
 		if s.app.CopyText(url) {
@@ -193,8 +197,9 @@ func (s *Shell) stopShare() error {
 	return nil
 }
 
-// handleETunnelSlash implements /et [on|off|show|setup|login]. It is strictly
-// the public WebUI tunnel; mobile pairing lives under /share.
+// handleETunnelSlash implements /et [on|off|show|setup|login]. It manages
+// the public WebUI tunnel inside the unified WebUI panel; mobile pairing lives
+// under /share.
 func (s *Shell) handleETunnelSlash(arg string) {
 	fields := strings.Fields(arg)
 	sub := ""
@@ -234,18 +239,18 @@ func (s *Shell) startETunnel() {
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "etunnel active: " + invite.URL}, true)
 		s.SetStatus("etunnel: " + invite.URL)
 		s.toast("etunnel active", s.theme.Success)
-		if s.etPanel != nil {
-			s.etPanel.setNote("etunnel active.")
+		if s.webuiPanel != nil {
+			s.webuiPanel.setNote("etunnel active.")
 		}
 		s.refreshSidebarDashboard()
 		if invite.QRCode != "" {
-			// Keep the QR inside the etunnel overlay. Esc returns to the panel
-			// and a second Esc closes it to the main chat.
-			if s.etPanel == nil && invite.URL != "" {
+			// Keep the QR inside the unified WebUI overlay. Esc returns to the
+			// panel and a second Esc closes it to the main chat.
+			if s.webuiPanel == nil && invite.URL != "" {
 				s.OpenETPanel()
 			}
-			if s.etPanel != nil {
-				s.showConnectionPanelQR(s.etPanel, invite.URL, invite.QRCode, "Scan to open the public WebUI")
+			if s.webuiPanel != nil {
+				s.showConnectionPanelQR(s.webuiPanel, invite.URL, invite.QRCode, "Scan to open the public WebUI")
 			} else {
 				s.OpenQRDialog("etunnel QR", invite.URL, invite.QRCode, "Scan to open the public WebUI")
 			}
@@ -290,8 +295,8 @@ func (s *Shell) stopETunnel() error {
 	s.appendEntry(&Entry{Kind: EntrySystem, Text: "etunnel stopped."}, true)
 	s.SetStatus("etunnel stopped")
 	s.toast("etunnel stopped", s.theme.Success)
-	if s.etPanel != nil {
-		s.etPanel.setNote("etunnel stopped.")
+	if s.webuiPanel != nil {
+		s.webuiPanel.setNote("etunnel stopped.")
 	}
 	s.refreshSidebarDashboard()
 	return nil
@@ -331,8 +336,8 @@ func (s *Shell) startETunnelLogin() {
 		s.ui(func() {
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: "etunnel authorization URL:\n" + authURL}, true)
 			s.SetStatus("etunnel: waiting for browser authorization")
-			if s.etPanel != nil {
-				s.etPanel.setNote("Open this URL to authorize:\n" + authURL)
+			if s.webuiPanel != nil {
+				s.webuiPanel.setNote("Open this URL to authorize:\n" + authURL)
 			}
 		})
 	})
@@ -350,16 +355,16 @@ func (s *Shell) startETunnelLogin() {
 			if res.Err != nil {
 				s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel login failed: " + res.Err.Error()}, true)
 				s.SetStatus("etunnel login failed")
-				if s.etPanel != nil {
-					s.etPanel.setNote("Login failed: " + res.Err.Error())
+				if s.webuiPanel != nil {
+					s.webuiPanel.setNote("Login failed: " + res.Err.Error())
 				}
 				return
 			}
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: "etunnel login complete. Run /et on to use the new plan."}, true)
 			s.SetStatus("etunnel login complete")
 			s.toast("etunnel login complete", s.theme.Success)
-			if s.etPanel != nil {
-				s.etPanel.setNote("Login complete. Start the tunnel (s) to use the new plan.")
+			if s.webuiPanel != nil {
+				s.webuiPanel.setNote("Login complete. Start the tunnel (s) to use the new plan.")
 			}
 		})
 	}()
