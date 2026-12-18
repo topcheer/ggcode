@@ -9,17 +9,27 @@ import (
 )
 
 // gatedSink blocks every send until release is closed, then records the event.
+// entered is closed on the first Send, so tests can tell when the dispatcher
+// is actually parked inside the gated send rather than still about to pick
+// its first event off the channel.
 type gatedSink struct {
-	name    string
-	release chan struct{}
+	name      string
+	release   chan struct{}
+	entered   chan struct{}
+	enterOnce sync.Once
 
 	mu     sync.Mutex
 	events []OutboundEvent
 }
 
+func newGatedSink(name string) *gatedSink {
+	return &gatedSink{name: name, release: make(chan struct{}), entered: make(chan struct{})}
+}
+
 func (s *gatedSink) Name() string { return s.name }
 
 func (s *gatedSink) Send(ctx context.Context, _ ChannelBinding, event OutboundEvent) error {
+	s.enterOnce.Do(func() { close(s.entered) })
 	select {
 	case <-s.release:
 	case <-ctx.Done():
@@ -76,11 +86,33 @@ func containsText(texts []string, want string) bool {
 	return false
 }
 
+// parkDispatcherAndRefill waits until the dispatcher is inside the gated send
+// and then tops the buffer back up. A full buffer alone does not guarantee
+// that the next enqueue blocks: on a loaded runner the dispatcher may not have
+// taken its first event yet, and when it does the freed slot lets the critical
+// emit through at once (the test then failed as "returned while the buffer was
+// still full"). Once the dispatcher is parked in the sink nothing drains the
+// channel, so the refill stays in place.
+func parkDispatcherAndRefill(t *testing.T, e *IMEmitter, sink *gatedSink) {
+	t.Helper()
+	select {
+	case <-sink.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("dispatcher never reached the sink")
+	}
+	for emitterBuffered(e) < cap(e.state.ch) {
+		_ = e.EmitText("refill")
+	}
+	if got := emitterBuffered(e); got != cap(e.state.ch) {
+		t.Fatalf("buffer not full after refill: %d/%d", got, cap(e.state.ch))
+	}
+}
+
 // A full dispatch buffer used to drop everything, including the approval or
 // ask_user prompt the agent was blocked on. Critical prompts now wait for room.
 func TestIMEmitter_CriticalTextSurvivesFullBuffer(t *testing.T) {
 	mgr := NewManager()
-	sink := &gatedSink{name: "qq", release: make(chan struct{})}
+	sink := newGatedSink("qq")
 	mgr.RegisterSink(sink)
 	mgr.currentBindings["qq"] = &ChannelBinding{Adapter: "qq", ChannelID: "ch1"}
 	e := NewIMEmitter(mgr, "en", "/tmp")
@@ -92,6 +124,7 @@ func TestIMEmitter_CriticalTextSurvivesFullBuffer(t *testing.T) {
 		_ = e.EmitText(fmt.Sprintf("noise-%d", i))
 	}
 	waitUntil(t, "full buffer", func() bool { return emitterBuffered(e) == cap(e.state.ch) })
+	parkDispatcherAndRefill(t, e, sink)
 
 	// Ordinary events stay non-blocking and are dropped while the buffer is full.
 	start := time.Now()
@@ -129,7 +162,7 @@ func TestIMEmitter_CriticalTextSurvivesFullBuffer(t *testing.T) {
 // full buffer; it waits for the sender and both return once the sink drains.
 func TestIMEmitter_CloseWhileCriticalSendBlocked(t *testing.T) {
 	mgr := NewManager()
-	sink := &gatedSink{name: "qq", release: make(chan struct{})}
+	sink := newGatedSink("qq")
 	mgr.RegisterSink(sink)
 	mgr.currentBindings["qq"] = &ChannelBinding{Adapter: "qq", ChannelID: "ch1"}
 	e := NewIMEmitter(mgr, "en", "/tmp")
@@ -138,6 +171,7 @@ func TestIMEmitter_CloseWhileCriticalSendBlocked(t *testing.T) {
 		_ = e.EmitText(fmt.Sprintf("noise-%d", i))
 	}
 	waitUntil(t, "full buffer", func() bool { return emitterBuffered(e) == cap(e.state.ch) })
+	parkDispatcherAndRefill(t, e, sink)
 
 	delivered := make(chan struct{})
 	go func() {
@@ -170,7 +204,7 @@ func TestIMEmitter_CloseWhileCriticalSendBlocked(t *testing.T) {
 // blocking forever.
 func TestIMEmitterState_EnqueueTimeout(t *testing.T) {
 	mgr := NewManager()
-	sink := &gatedSink{name: "qq", release: make(chan struct{})}
+	sink := newGatedSink("qq")
 	mgr.RegisterSink(sink)
 	mgr.currentBindings["qq"] = &ChannelBinding{Adapter: "qq", ChannelID: "ch1"}
 
