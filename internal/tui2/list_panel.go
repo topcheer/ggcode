@@ -26,8 +26,11 @@ type listPanelConfig struct {
 	Title       string
 	ListTitle   string
 	Placeholder string
-	Width       int
-	Items       func(query string) []widgets.SelectItem
+	// InitialQuery pre-fills the filter, used by focused entry points such as
+	// /qq or /telegram that open the unified IM panel scoped to one platform.
+	InitialQuery string
+	Width        int
+	Items        func(query string) []widgets.SelectItem
 	// Detail renders plain text in the right pane; DetailMarkdown renders rich
 	// Markdown (headings, lists, code blocks) instead.
 	Detail         func(p *listPanelState, index int) string
@@ -165,6 +168,9 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 	})
 	filter.Node.Style.FlexShrink = 0
 	left.AddChild(filter.Node)
+	if cfg.InitialQuery != "" {
+		filter.SetValue(cfg.InitialQuery)
+	}
 
 	sel := widgets.NewSelect(cfg.ID+".list", widgets.SelectOptions{
 		Style:         core.Style{Fg: th.Text},
@@ -219,7 +225,7 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		detailScroll.Append(host)
 		p.detailHost = host
 	} else if cfg.DetailMarkdown != nil {
-		md := widgets.NewMarkdown(cfg.ID+".detail.md", s.markdownOpts(""))
+		md := s.newMarkdown(cfg.ID+".detail.md", s.markdownOpts(""))
 		md.Node.Style.Width = core.Percent(100)
 		detailScroll.Append(md.Node)
 		p.detailMD = md
@@ -316,7 +322,7 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		}
 		return false
 	}
-	p.applyFilter("", false)
+	p.applyFilter(cfg.InitialQuery, false)
 	if cfg.Poll != nil {
 		interval := cfg.PollInterval
 		if interval <= 0 {

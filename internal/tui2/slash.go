@@ -90,6 +90,36 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.OpenMCP()
 	case "/im":
 		s.OpenIM()
+	case "/qq":
+		s.OpenIMFiltered("qq")
+	case "/telegram", "/tg":
+		s.OpenIMFiltered("telegram")
+	case "/discord":
+		s.OpenIMFiltered("discord")
+	case "/feishu", "/lark":
+		s.OpenIMFiltered("feishu")
+	case "/slack":
+		s.OpenIMFiltered("slack")
+	case "/dingtalk", "/ding":
+		s.OpenIMFiltered("dingtalk")
+	case "/wechat":
+		s.OpenIMFiltered("wechat")
+	case "/wecom":
+		s.OpenIMFiltered("wecom")
+	case "/matrix":
+		s.OpenIMFiltered("matrix")
+	case "/mattermost", "/mm":
+		s.OpenIMFiltered("mattermost")
+	case "/signal":
+		s.OpenIMFiltered("signal")
+	case "/irc":
+		s.OpenIMFiltered("irc")
+	case "/nostr":
+		s.OpenIMFiltered("nostr")
+	case "/twitch":
+		s.OpenIMFiltered("twitch")
+	case "/whatsapp", "/wa":
+		s.OpenIMFiltered("whatsapp")
 	case "/skills":
 		s.OpenSkills()
 	case "/init":
@@ -156,8 +186,10 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.showSessionTags()
 	case "/goal":
 		s.handleGoalSlash(arg)
-	case "/share", "/tunnel", "/et", "/unshare", "/webui", "/restart", "/update":
+	case "/share", "/tunnel", "/unshare", "/webui", "/restart", "/update":
 		s.handleLifecycleSlash(cmd, arg)
+	case "/et":
+		s.handleETunnelSlash(arg)
 	case "/evidence":
 		s.runDiagnostic("evidence", arg)
 	case "/why":

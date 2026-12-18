@@ -45,7 +45,7 @@ func (s *Shell) OpenStats() {
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
-	md := widgets.NewMarkdown("stats.body", s.markdownOpts(report))
+	md := s.newMarkdown("stats.body", s.markdownOpts(report))
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)

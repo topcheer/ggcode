@@ -6,8 +6,8 @@ import (
 )
 
 // handleLifecycleSlash implements share/tunnel/webui/restart/update commands.
-// The actual runtime services are injected by the host so the shell stays
-// testable and never needs to know about webui or exec details.
+// /share is the mobile pairing tunnel; /et is the public WebUI tunnel. They are
+// separate surfaces with separate panels and must never alias each other.
 func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 	arg = strings.TrimSpace(strings.ToLower(arg))
 	switch cmd {
@@ -28,18 +28,22 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 		}
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "WebUI: " + url}, true)
 		s.SetStatus("WebUI: " + url)
-	case "/share", "/tunnel", "/et":
-		if arg == "stop" || arg == "off" {
-			s.stopShare()
-			return
+		s.OpenWebUIPanel()
+	case "/share", "/tunnel":
+		switch arg {
+		case "stop", "off":
+			_ = s.stopShare()
+		case "status", "show":
+			s.OpenSharePanel()
+		case "on", "start":
+			s.startShare()
+		default:
+			s.startShare()
 		}
-		if arg == "status" {
-			s.shareStatus()
-			return
-		}
-		s.startShare()
 	case "/unshare":
-		s.stopShare()
+		_ = s.stopShare()
+	case "/et":
+		s.handleETunnelSlash(arg)
 	case "/restart":
 		if s.opts.OnRestart == nil {
 			s.appendEntry(&Entry{Kind: EntryError, Text: "Restart is not available in this session."}, true)
@@ -117,9 +121,16 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 }
 
 func (s *Shell) startShare() {
+	s.startShareAsync(nil)
+}
+
+func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 	if s.opts.OnShareStart == nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Sharing is not available in this session."}, true)
 		s.SetStatus("Sharing unavailable")
+		if cb != nil {
+			cb(ShareInvite{}, fmt.Errorf("sharing unavailable"))
+		}
 		return
 	}
 	s.SetStatus("Starting share tunnel")
@@ -128,53 +139,225 @@ func (s *Shell) startShare() {
 	go func() {
 		invite, err := start()
 		s.ui(func() {
+			if cb != nil {
+				cb(invite, err)
+			}
 			if err != nil {
 				s.appendEntry(&Entry{Kind: EntryError, Text: "Share failed: " + err.Error()}, true)
 				s.SetStatus("Share failed")
 				s.toast("Share failed", s.theme.Danger)
 				return
 			}
-			text := "Share URL: " + invite.URL
-			if strings.TrimSpace(invite.QRCode) != "" {
-				text += "\n\nScan with GGCode Mobile:\n" + invite.QRCode
-			}
-			s.appendEntry(&Entry{Kind: EntrySystem, Text: text}, true)
+			s.lastShareInvite = invite
 			if invite.URL != "" {
+				s.appendEntry(&Entry{Kind: EntrySystem, Text: "Share URL: " + invite.URL}, true)
 				_ = s.app.CopyText(invite.URL)
 			}
 			s.SetStatus("Sharing: " + invite.URL)
 			s.toast("Share tunnel active", s.theme.Success)
+			if s.sharePanel != nil {
+				s.sharePanel.setNote("Share active.")
+			}
+			s.refreshSidebarDashboard()
+			if invite.QRCode != "" {
+				// The QR dialog is the primary pairing surface. Close the
+				// status panel first so the code is unambiguously in front
+				// instead of stacked behind the panel the user just used.
+				if s.sharePanel != nil {
+					s.nav.Pop()
+				}
+				s.OpenQRDialog("Mobile share QR", invite.URL, invite.QRCode, "Scan with GGCode Mobile")
+			}
 		})
 	}()
 }
 
-func (s *Shell) stopShare() {
+func (s *Shell) stopShare() error {
 	if s.opts.OnShareStop == nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Sharing is not available in this session."}, true)
 		s.SetStatus("Sharing unavailable")
-		return
+		return fmt.Errorf("sharing unavailable")
 	}
 	if err := s.opts.OnShareStop(); err != nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Stop share failed: " + err.Error()}, true)
 		s.SetStatus("Stop share failed")
-		return
+		return err
 	}
 	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Share tunnel stopped."}, true)
 	s.SetStatus("Sharing stopped")
 	s.toast("Share tunnel stopped", s.theme.Success)
+	if s.sharePanel != nil {
+		s.sharePanel.setNote("Share stopped.")
+	}
+	s.refreshSidebarDashboard()
+	return nil
 }
 
-func (s *Shell) shareStatus() {
-	if s.opts.OnShareStatus == nil {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Sharing status is unavailable in this session."}, true)
+// handleETunnelSlash implements /et [on|off|show|setup|login]. It is strictly
+// the public WebUI tunnel; mobile pairing lives under /share.
+func (s *Shell) handleETunnelSlash(arg string) {
+	fields := strings.Fields(arg)
+	sub := ""
+	if len(fields) > 0 {
+		sub = fields[0]
+	}
+	switch sub {
+	case "on", "start":
+		s.startETunnel()
+	case "off", "stop":
+		_ = s.stopETunnel()
+	case "setup":
+		s.handleETunnelSetup(fields[1:])
+	case "login":
+		s.startETunnelLogin()
+	case "show", "status", "":
+		s.OpenETPanel()
+	default:
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /et [on|off|show|setup <subdomain> <token>|login]"}, true)
+		s.SetStatus("etunnel usage")
+	}
+}
+
+func (s *Shell) startETunnel() {
+	if s.opts.OnETunnelStart == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel is not available in this session."}, true)
+		s.SetStatus("etunnel unavailable")
 		return
 	}
-	status := strings.TrimSpace(s.opts.OnShareStatus())
-	if status == "" {
-		status = "not active"
+	s.startETunnelAsync(func(invite ETunnelInvite, err error) {
+		if err != nil {
+			s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel failed: " + err.Error()}, true)
+			s.SetStatus("etunnel failed")
+			s.toast("etunnel failed", s.theme.Danger)
+			return
+		}
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "etunnel active: " + invite.URL}, true)
+		s.SetStatus("etunnel: " + invite.URL)
+		s.toast("etunnel active", s.theme.Success)
+		if s.etPanel != nil {
+			s.etPanel.setNote("etunnel active.")
+		}
+		s.refreshSidebarDashboard()
+		if invite.QRCode != "" {
+			// Same rule as mobile share: the QR dialog is the primary surface.
+			if s.etPanel != nil {
+				s.nav.Pop()
+			}
+			s.OpenQRDialog("etunnel QR", invite.URL, invite.QRCode, "Scan to open the public WebUI")
+		}
+	})
+}
+
+func (s *Shell) startETunnelAsync(cb func(ETunnelInvite, error)) {
+	if s.opts.OnETunnelStart == nil {
+		if cb != nil {
+			cb(ETunnelInvite{}, fmt.Errorf("etunnel unavailable"))
+		}
+		return
 	}
-	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Share status: " + status}, true)
-	s.SetStatus("Share status")
+	s.SetStatus("Starting etunnel")
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Starting etunnel…"}, true)
+	start := s.opts.OnETunnelStart
+	go func() {
+		invite, err := start()
+		s.ui(func() {
+			if err == nil {
+				s.lastETInvite = invite
+			}
+			if cb != nil {
+				cb(invite, err)
+			}
+		})
+	}()
+}
+
+func (s *Shell) stopETunnel() error {
+	if s.opts.OnETunnelStop == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel is not available in this session."}, true)
+		s.SetStatus("etunnel unavailable")
+		return fmt.Errorf("etunnel unavailable")
+	}
+	if err := s.opts.OnETunnelStop(); err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel stop failed: " + err.Error()}, true)
+		s.SetStatus("etunnel stop failed")
+		return err
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "etunnel stopped."}, true)
+	s.SetStatus("etunnel stopped")
+	s.toast("etunnel stopped", s.theme.Success)
+	if s.etPanel != nil {
+		s.etPanel.setNote("etunnel stopped.")
+	}
+	s.refreshSidebarDashboard()
+	return nil
+}
+
+func (s *Shell) handleETunnelSetup(args []string) {
+	if s.opts.OnETunnelSetup == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel setup is not available in this session."}, true)
+		s.SetStatus("etunnel setup unavailable")
+		return
+	}
+	if len(args) < 2 {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /et setup <subdomain> <token>"}, true)
+		s.SetStatus("etunnel setup usage")
+		return
+	}
+	if err := s.opts.OnETunnelSetup(strings.TrimSpace(args[0]), strings.TrimSpace(args[1])); err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel setup failed: " + err.Error()}, true)
+		s.SetStatus("etunnel setup failed")
+		s.toast("etunnel setup failed", s.theme.Danger)
+		return
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "etunnel setup saved. Run /et on to start."}, true)
+	s.SetStatus("etunnel setup saved")
+	s.toast("etunnel setup saved", s.theme.Success)
+	s.OpenETPanel()
+}
+
+func (s *Shell) startETunnelLogin() {
+	if s.opts.OnETunnelLogin == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel login is not available in this session."}, true)
+		s.SetStatus("etunnel login unavailable")
+		return
+	}
+	s.OpenETPanel()
+	ch, err := s.opts.OnETunnelLogin(func(authURL string) {
+		s.ui(func() {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "etunnel authorization URL:\n" + authURL}, true)
+			s.SetStatus("etunnel: waiting for browser authorization")
+			if s.etPanel != nil {
+				s.etPanel.setNote("Open this URL to authorize:\n" + authURL)
+			}
+		})
+	})
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel login failed: " + err.Error()}, true)
+		s.SetStatus("etunnel login failed")
+		return
+	}
+	go func() {
+		res, ok := <-ch
+		if !ok {
+			return
+		}
+		s.ui(func() {
+			if res.Err != nil {
+				s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel login failed: " + res.Err.Error()}, true)
+				s.SetStatus("etunnel login failed")
+				if s.etPanel != nil {
+					s.etPanel.setNote("Login failed: " + res.Err.Error())
+				}
+				return
+			}
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "etunnel login complete. Run /et on to use the new plan."}, true)
+			s.SetStatus("etunnel login complete")
+			s.toast("etunnel login complete", s.theme.Success)
+			if s.etPanel != nil {
+				s.etPanel.setNote("Login complete. Start the tunnel (s) to use the new plan.")
+			}
+		})
+	}()
 }
 
 // formatUpdateCheck renders an update check result for /update.

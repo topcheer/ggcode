@@ -165,6 +165,21 @@ baseline and the prioritized backlog for making it a complete daily driver.
   `TestProviderErrorGuidance`, `TestGenericErrorHasNoGuidance`.
 - `/help <query>` opens help pre-filtered to matching commands/sections. Test:
   `TestHelpSlashQueryFilters`.
+- Remote approvals: local tool-approval dialogs are mirrored to the
+  workspace's bound IM channels and to the active mobile share; IM `y/a/n`
+  replies and mobile `approval_response` events resolve the same pending
+  request (first answer wins). Tests:
+  `TestApprovalBridgeMirrorsRequestAndExternalResolution`,
+  `TestApprovalCurrentResolutionFromIM`.
+- IM surfaces: `/im` is now only the current-workspace binding status/control
+  panel; each platform keeps its own panel (`/qq`, `/telegram`, `/discord`,
+  `/feishu`, `/slack`, ...). Test:
+  `TestCurrentWorkspaceIMInfosScopesToWorkspace`.
+- Share/etunnel/WebUI are separate surfaces. The right sidebar shows their
+  status rows (WebUI, etunnel, Share) when the column has room or a tunnel is
+  active; each row opens its detail panel. QR codes always use the modal QR
+  dialog. Tests: `TestSidebarConnectionsRowsOpenPanels`,
+  `TestETunnelSlashIsSeparateFromShare`, `TestLifecycleSlashCommandsWireRuntimeCallbacks`.
 - Project grouping headers use the project basename plus ellipsis; diagnostic
   panel chrome and hints follow `/lang`.
 

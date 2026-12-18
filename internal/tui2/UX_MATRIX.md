@@ -41,8 +41,8 @@ Status legend: **done** = keyboard path verified; **partial** = usable but a gap
 | Workspaces | `/workspaces` | Up/Down, Enter, Esc | click | empty | composer | partial |
 | MCP | `/mcp` | Up/Down, Enter, Esc, filter | click | empty/error | composer | partial |
 | MCP form | MCP action | form navigation, Ctrl+S, Esc | click | validation error | MCP panel | partial |
-| IM | `/im` | Up/Down, Enter, Esc, filter | click | empty/error | composer | partial |
-| IM form / platform picker | IM action | form navigation, Ctrl+S, Esc | click | validation error | IM panel | partial |
+| IM | `/im` (unified workbench; `/qq`, `/telegram`, ... are focused filters) | Up/Down, Enter mute, `n` add, `e` edit, `b` bind/rebind, `q` QR, `m` mute, Ctrl+D, Esc, filter | click | empty/error | composer | done (workspace-scoped; add/edit/delete + inbound pairing code modal + auto-close on bind) |
+| IM form / platform picker | IM action | form navigation, Ctrl+S, Esc | click | validation error | IM panel | done (unified panel returns to `/im`) |
 | Skills | `/skills` | Up/Down, Enter, Esc, filter | click | empty/error | composer | partial |
 | Tools | `/tools` | Up/Down, Enter, Esc, filter | click | empty/error | composer | partial |
 | Plugins | `/plugins` | Up/Down, Enter, Esc, filter | click | empty/error | composer | partial |
@@ -66,8 +66,9 @@ Status legend: **done** = keyboard path verified; **partial** = usable but a gap
 | Toast history | Alt+T | scroll, Esc | click | empty | composer | partial |
 | Inspector | `/inspector` | Up/Down, Enter, Esc | click | empty | composer | partial |
 | Image preview | click image, Alt+I | Esc, arrows, `i` | click close | missing image | prior focus | partial |
-| Approval dialog | tool approval | y/a/n/Esc, arrows | click | n/a | prior focus | partial |
+| Approval dialog | tool approval | y/a/n/Esc, arrows | click | n/a | prior focus | done (local + IM/mobile mirroring) |
 | Ask-user dialog | agent question | ↑↓/Space/Enter, type | click | n/a | prior focus | partial |
+| Share / etunnel / WebUI | sidebar rows, `/share`, `/et`, `/webui` | status rows open panels; Esc closes | click | unavailable | composer | done (right sidebar; QR modal) |
 
 ## Legacy command mapping
 
@@ -105,7 +106,7 @@ edge-state gap; **low** = cosmetic or documentation-only. Owner names the follow
 | Custom scroll panels (help, stats, usage, lanchat report, impersonate, stream, knight, toast history) | no per-action hint line; Esc/scroll only | medium | tui2 panels |
 | Sessions, session picker, branches, checkpoints, find/history, bookmarks | keyboard map exists; row-level action audit not exhaustive | medium | tui2 panels |
 | Forms (MCP, IM, cron, onboarding) | form navigation and Ctrl+S/Esc exist; validation-state audit not exhaustive | medium | tui2 forms |
-| Image preview, approval dialog, ask-user dialog | keyboard paths exist; focus/hover visual audit not exhaustive | medium | tui2 dialogs |
+| Image preview, ask-user dialog | keyboard paths exist; focus/hover visual audit not exhaustive | medium | tui2 dialogs |
 | Themes | dark/light/high-contrast role colors and contrast floors are tested; no manual light/high-contrast screenshot | low | tui2 theme |
 | Narrow/short layouts | 80×24, 120×40, 40×10, and zh placeholder at 60×15 are tested; 60×15 text capture only | low | tui2 layout |
 | Screenshots | final captures are plain-text tmux panes; color is verified by theme tests, not pixels | low | UX validation |

@@ -51,6 +51,7 @@ type fakeBackend struct {
 	runErr error
 
 	skills        []SkillInfo
+	skillsCalls   int
 	tools         []ToolInfo
 	contextDocs   ContextDocs
 	checkpoints   []CheckpointInfo
@@ -85,6 +86,7 @@ func (f *fakeBackend) RunTurn(ctx context.Context, prompt string, req TurnReques
 func (f *fakeBackend) Skills() []SkillInfo {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.skillsCalls++
 	return append([]SkillInfo(nil), f.skills...)
 }
 
@@ -750,7 +752,7 @@ func TestShellApprovalDenyAndAlwaysAllow(t *testing.T) {
 		t.Fatalf("approval footer not found:\n%s", text)
 	}
 	line := strings.Split(text, "\n")[y]
-	x := strings.Index(line, "Allow")
+	x := strings.Index(line, "Always allow")
 	if x < 0 {
 		t.Fatalf("Allow button not found on row %q", line)
 	}
@@ -861,7 +863,7 @@ func TestShellQueuesFollowUpWhileRunning(t *testing.T) {
 
 	typeAndEnter(sim, "second")
 	waitForUI(t, app, "second prompt queued", func() bool { return len(sh.queued) == 1 })
-	text := waitText(t, app, sim, "queued · sends after this run")
+	text := waitText(t, app, sim, "queued · sends after this LLM turn")
 	if !strings.Contains(text, "second") || !strings.Contains(text, "1 queued") {
 		t.Fatalf("queued prompt not surfaced in UI:\n%s", text)
 	}
@@ -884,7 +886,7 @@ func TestShellQueuesFollowUpWhileRunning(t *testing.T) {
 			!sh.running && len(sh.queued) == 0
 	})
 	text = uiText(t, app, sim)
-	if strings.Contains(text, "queued · sends after this run") {
+	if strings.Contains(text, "queued · sends after this LLM turn") {
 		t.Fatalf("queued label persisted after promotion:\n%s", text)
 	}
 	waitForUI(t, app, "queued entries promoted", func() bool {
@@ -923,7 +925,7 @@ func TestShellCancelRunDropsQueuedFollowUps(t *testing.T) {
 	})
 	waitText(t, app, sim, "cancelled")
 	text := waitText(t, app, sim, "Cancelled")
-	if strings.Contains(text, "queued · sends after this run") || strings.Contains(text, "YOU") {
+	if strings.Contains(text, "queued · sends after this LLM turn") || strings.Contains(text, "YOU") {
 		t.Fatalf("cancelled queued label still visible:\n%s", text)
 	}
 	mu.Lock()

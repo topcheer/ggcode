@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	etunnel "github.com/topcheer/etunnel/sdk"
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/agentruntime"
 	commandspkg "github.com/topcheer/ggcode/internal/commands"
@@ -194,8 +197,17 @@ func runOpenTUI(
 	if webuiSrv != nil {
 		defer webuiSrv.Close()
 	}
-	imagePlan := detectImagePlan(os.Getenv, true)
+	etCtl := &webui.TunnelCtl{}
+	defer etCtl.StopTunnel()
 	var sh *tui2.Shell
+	imEmitter := im.NewIMEmitter(deps.imMgr, cfg.Language, workingDir)
+	approvalBridge := &tui2ApprovalBridge{
+		shell:   func() *tui2.Shell { return sh },
+		emitter: imEmitter,
+		broker:  func() *tunnel.Broker { return shareHost.ShareBroker() },
+		lang:    cfg.Language,
+	}
+	imagePlan := detectImagePlan(os.Getenv, true)
 	sh = tui2.New(tui2.Options{
 		Theme:                &theme,
 		ThemeName:            themeName,
@@ -743,6 +755,14 @@ func runOpenTUI(
 						OnModeChange: func(data tunnel.ModeChangeData) {
 							_, _ = backend.SetPermissionMode(data.Mode)
 						},
+						OnApprovalResponse: func(data tunnel.ApprovalResponseData) {
+							if sh == nil {
+								return
+							}
+							decision := agentruntime.ApprovalDecisionFromTunnel(data.Decision)
+							always := data.Decision == tunnel.DecisionAlwaysAllow || data.Decision == "always"
+							sh.ResolveApprovalByID(data.ID, decision, always)
+						},
 					})
 				},
 			})
@@ -766,6 +786,65 @@ func runOpenTUI(
 				return info.ConnectURL
 			}
 			return ""
+		},
+		ApprovalBridge: approvalBridge,
+		OnETunnelStart: func() (tui2.ETunnelInvite, error) {
+			local := tui2ETLocalAddr(webuiURL)
+			if local == "" {
+				return tui2.ETunnelInvite{}, fmt.Errorf("WebUI is not running; start ggcode without --no-webui")
+			}
+			u, started, err := etCtl.StartTunnelOpts(local, cfg.ETunnel.Subdomain, cfg.ETunnel.Token)
+			if err != nil {
+				return tui2.ETunnelInvite{}, err
+			}
+			full := u + tui2ETTokenSuffix(webuiURL)
+			qr, _ := tunnel.QRCodeForURL(full)
+			return tui2.ETunnelInvite{URL: full, QRCode: qr, Started: started, Plan: tui2ETPlan(cfg)}, nil
+		},
+		OnETunnelStop: func() error {
+			etCtl.StopTunnel()
+			return nil
+		},
+		OnETunnelStatus: func() tui2.ETunnelStatus {
+			u := etCtl.TunnelURL()
+			return tui2.ETunnelStatus{
+				Active:      u != "",
+				URL:         u + tui2ETTokenSuffix(webuiURL),
+				Plan:        tui2ETPlan(cfg),
+				Subdomain:   cfg.ETunnel.Subdomain,
+				TokenMasked: tui2MaskToken(cfg.ETunnel.Token),
+				LocalURL:    webuiURL,
+			}
+		},
+		OnETunnelSetup: func(subdomain, token string) error {
+			cfg.ETunnel.Subdomain = strings.Trim(subdomain, ". ")
+			cfg.ETunnel.Token = token
+			return cfg.Save()
+		},
+		OnETunnelLogin: func(onAuthURL func(string)) (<-chan tui2.ETunnelLoginResult, error) {
+			ch := make(chan tui2.ETunnelLoginResult, 1)
+			go func() {
+				creds, err := etunnel.Login(context.Background(), tui2ETLoginServer(), func(authURL string) error {
+					if onAuthURL != nil {
+						onAuthURL(authURL)
+					}
+					openTUI2Browser(authURL)
+					return nil
+				})
+				if err != nil {
+					ch <- tui2.ETunnelLoginResult{Err: err}
+					return
+				}
+				cfg.ETunnel.Token = creds.APIToken
+				cfg.ETunnel.Plan = creds.Plan
+				cfg.ETunnel.Subdomains = creds.Subdomains
+				if err := cfg.Save(); err != nil {
+					ch <- tui2.ETunnelLoginResult{Err: err}
+					return
+				}
+				ch <- tui2.ETunnelLoginResult{Plan: creds.Plan, Subdomains: creds.Subdomains}
+			}()
+			return ch, nil
 		},
 		OnStreamEvent: func(ev provider.StreamEvent) {
 			shareMu.Lock()
@@ -1062,15 +1141,34 @@ func runOpenTUI(
 			adapter := config.IMAdapterConfig{
 				Enabled: in.Enabled, Platform: in.Platform, Extra: extra,
 			}
+			var old config.IMAdapterConfig
+			var oldBindings []string
 			if original != "" {
+				old = cfg.IM.Adapters[original]
+				if deps.imMgr != nil {
+					oldBindings = deps.imMgr.AdapterBindings(original)
+				}
 				if err := cfg.RemoveIMAdapter(original); err != nil {
 					return err
 				}
 			}
 			if err := cfg.AddIMAdapter(in.Name, adapter); err != nil {
+				// Keep the old configuration if the new one cannot be written.
+				if original != "" {
+					_ = cfg.AddIMAdapter(original, old)
+				}
 				return err
 			}
 			if deps.imMgr != nil {
+				if original != "" && original != in.Name {
+					_ = deps.imMgr.UnbindAdapter(original)
+					for _, ws := range oldBindings {
+						if strings.EqualFold(strings.TrimSpace(ws), strings.TrimSpace(workingDir)) {
+							_ = deps.imMgr.BindAdapterToWorkspace(in.Name, workingDir)
+							break
+						}
+					}
+				}
 				deps.imMgr.StartUnstartedOwnedAdapters()
 				if in.Enabled {
 					if err := im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), in.Name, deps.imMgr); err != nil {
@@ -1081,6 +1179,9 @@ func runOpenTUI(
 			return nil
 		},
 		OnIMDelete: func(name string) error {
+			if deps.imMgr != nil {
+				_ = deps.imMgr.UnbindAdapter(name)
+			}
 			if err := cfg.RemoveIMAdapter(name); err != nil {
 				return err
 			}
@@ -1090,10 +1191,66 @@ func runOpenTUI(
 			if deps.imMgr == nil {
 				return fmt.Errorf("IM runtime unavailable")
 			}
+			acfg, ok := cfg.IM.Adapters[name]
+			if !ok {
+				return fmt.Errorf("IM adapter %q is not configured", name)
+			}
+			if !acfg.Enabled {
+				if err := cfg.SetIMAdapterEnabled(name, true); err != nil {
+					return err
+				}
+			}
 			if err := deps.imMgr.BindAdapterToWorkspace(name, workingDir); err != nil {
 				return err
 			}
+			if deps.imMgr.IsMuted(name) {
+				if err := deps.imMgr.UnmuteBinding(name); err != nil {
+					return err
+				}
+			}
 			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, deps.imMgr)
+		},
+		OnIMRebind: func(name string) error {
+			if deps.imMgr == nil {
+				return fmt.Errorf("IM runtime unavailable")
+			}
+			acfg, ok := cfg.IM.Adapters[name]
+			if !ok {
+				return fmt.Errorf("IM adapter %q is not configured", name)
+			}
+			if !acfg.Enabled {
+				if err := cfg.SetIMAdapterEnabled(name, true); err != nil {
+					return err
+				}
+			}
+			if err := deps.imMgr.ClearChannelByAdapter(name); err != nil && !errors.Is(err, im.ErrNoChannelBound) {
+				return err
+			}
+			if err := deps.imMgr.BindAdapterToWorkspace(name, workingDir); err != nil {
+				return err
+			}
+			if deps.imMgr.IsMuted(name) {
+				if err := deps.imMgr.UnmuteBinding(name); err != nil {
+					return err
+				}
+			}
+			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, deps.imMgr)
+		},
+		OnIMPairingReject: func() error {
+			if deps.imMgr == nil {
+				return fmt.Errorf("IM runtime unavailable")
+			}
+			_, _, err := deps.imMgr.RejectPendingPairing()
+			if err != nil && !errors.Is(err, im.ErrNoPendingPairing) {
+				return err
+			}
+			return nil
+		},
+		IMPairingProvider: func() *tui2.IMPairingInfo {
+			if deps.imMgr == nil {
+				return nil
+			}
+			return imPairingInfoFromSnapshot(deps.imMgr.Snapshot())
 		},
 		OnIMUnbind: func(name string) error {
 			if deps.imMgr == nil {
@@ -1211,6 +1368,26 @@ func runOpenTUI(
 			return fmt.Errorf("unknown cron action %q", action)
 		},
 	})
+	if deps.imMgr != nil {
+		var pairingMu sync.Mutex
+		lastPairing := ""
+		deps.imMgr.SetOnUpdate(func(snap im.StatusSnapshot) {
+			info := imPairingInfoFromSnapshot(snap)
+			sig := ""
+			if info != nil {
+				sig = info.Adapter + "|" + info.Platform + "|" + info.Code + "|" + info.Kind
+			}
+			pairingMu.Lock()
+			changed := sig != lastPairing
+			if changed {
+				lastPairing = sig
+			}
+			pairingMu.Unlock()
+			if changed {
+				sh.HandleIMPairing(info)
+			}
+		})
+	}
 	wireOpenTUIAskUser(registry, sh)
 	if cronScheduler != nil {
 		cronScheduler.SetEnqueue(func(prompt string, queueIfBusy bool) {
@@ -1218,11 +1395,97 @@ func runOpenTUI(
 		})
 	}
 	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps)
+	if deps.imMgr != nil {
+		deps.imMgr.SetBridge(&tui2IMBridge{
+			shell:   func() *tui2.Shell { return sh },
+			emitter: imEmitter,
+			lang:    cfg.Language,
+		})
+	}
 	err := sh.Run()
 	if !sh.Running() {
 		backend.SyncSession()
 	}
 	return err
+}
+
+func tui2ETLocalAddr(webuiURL string) string {
+	raw := strings.TrimSpace(webuiURL)
+	if raw == "" {
+		return ""
+	}
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Host
+	}
+	if i := strings.Index(raw, "#"); i >= 0 {
+		raw = raw[:i]
+	}
+	raw = strings.TrimPrefix(raw, "http://")
+	raw = strings.TrimPrefix(raw, "https://")
+	if i := strings.IndexAny(raw, "/"); i >= 0 {
+		raw = raw[:i]
+	}
+	return strings.TrimSpace(raw)
+}
+
+func tui2ETTokenSuffix(webuiURL string) string {
+	if i := strings.Index(webuiURL, "#token="); i >= 0 {
+		return webuiURL[i:]
+	}
+	return ""
+}
+
+func tui2ETPlan(cfg *config.Config) string {
+	if cfg == nil {
+		return "free"
+	}
+	if plan := strings.TrimSpace(cfg.ETunnel.Plan); plan != "" {
+		if plan == "free" {
+			return "free"
+		}
+		return plan
+	}
+	if strings.TrimSpace(cfg.ETunnel.Subdomain) != "" || strings.TrimSpace(cfg.ETunnel.Token) != "" {
+		return "paid"
+	}
+	return "free"
+}
+
+func tui2MaskToken(token string) string {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "(not set)"
+	}
+	if len(token) <= 4 {
+		return "****"
+	}
+	return "****" + token[len(token)-4:]
+}
+
+func tui2ETLoginServer() string {
+	norm := etunnel.NormalizeServerURL(etunnel.DefaultServer)
+	u, err := url.Parse(norm)
+	if err != nil || u.Host == "" {
+		return "https://t.etun.uk"
+	}
+	return "https://" + u.Host
+}
+
+func openTUI2Browser(target string) {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", target)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", target)
+	default:
+		cmd = exec.Command("xdg-open", target)
+	}
+	_ = cmd.Start()
 }
 
 // openTUIModelOptions enumerates every configured vendor/endpoint model for
@@ -1852,16 +2115,42 @@ func openTUIMCPAction(mgr *plugin.MCPManager, workingDir, action, name string) e
 	return fmt.Errorf("unknown MCP action %q", action)
 }
 
+// imPairingInfoFromSnapshot maps the IM runtime's pending pairing challenge to
+// the TUI-facing shape. The 4-digit code is rendered by the shell's pairing modal.
+func imPairingInfoFromSnapshot(snap im.StatusSnapshot) *tui2.IMPairingInfo {
+	pending := snap.PendingPairing
+	if pending == nil {
+		return nil
+	}
+	kind := "bind"
+	if pending.Kind == im.PairingKindRebind {
+		kind = "rebind"
+	}
+	existing := ""
+	if pending.ExistingBinding != nil {
+		existing = pending.ExistingBinding.ChannelID
+	}
+	return &tui2.IMPairingInfo{
+		Kind: kind, Adapter: pending.Adapter, Platform: string(pending.Platform),
+		ChannelID: pending.ChannelID, Code: pending.Code, ExistingChannel: existing,
+		RequestedAt: pending.RequestedAt,
+	}
+}
+
 // openTUIIMInfos builds the IM adapter snapshot from config + live runtime.
 func openTUIIMInfos(cfg *config.Config, mgr *im.Manager) []tui2.IMAdapterInfo {
 	names := map[string]bool{}
 	platforms := map[string]string{}
 	enabled := map[string]bool{}
+	workspaces := map[string]string{}
 	if cfg != nil {
 		for name, acfg := range cfg.IM.Adapters {
 			names[name] = true
 			platforms[name] = acfg.Platform
 			enabled[name] = acfg.Enabled
+			if ws, ok := acfg.Extra["workspace"].(string); ok {
+				workspaces[name] = ws
+			}
 		}
 	}
 	var snap im.StatusSnapshot
@@ -1898,7 +2187,7 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager) []tui2.IMAdapterInfo {
 	sort.Strings(ordered)
 	out := make([]tui2.IMAdapterInfo, 0, len(ordered))
 	for _, name := range ordered {
-		info := tui2.IMAdapterInfo{Name: name, Platform: platforms[name]}
+		info := tui2.IMAdapterInfo{Name: name, Platform: platforms[name], Workspace: workspaces[name]}
 		if en, ok := enabled[name]; ok {
 			info.Enabled = en
 		} else {
@@ -1915,6 +2204,9 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager) []tui2.IMAdapterInfo {
 		if b, ok := current[name]; ok {
 			info.Bound = true
 			info.ChannelID = b.ChannelID
+			if ws := strings.TrimSpace(b.Workspace); ws != "" {
+				info.Workspace = ws
+			}
 			if info.Status == "" {
 				info.Status = "bound"
 			}

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/opentui"
 )
@@ -62,19 +63,26 @@ func TestLifecycleSlashCommandsWireRuntimeCallbacks(t *testing.T) {
 	waitForUI(t, app, "webui reported", func() bool {
 		return strings.Contains(strings.Join(entriesText(sh), "\n"), "WebUI: http://127.0.0.1:9999#token=tok")
 	})
+	waitForUI(t, app, "webui panel", func() bool { return sh.webuiPanel != nil })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "webui panel closed", func() bool { return sh.webuiPanel == nil })
 
 	typeAndEnter(sim, "/share")
 	waitForUI(t, app, "share started", func() bool {
 		cbMu.Lock()
 		ok := started
 		cbMu.Unlock()
-		return ok && strings.Contains(strings.Join(entriesText(sh), "\n"), "Share URL: https://share.example/#token=tok") && strings.Contains(strings.Join(entriesText(sh), "\n"), "QR-LINE-1")
+		return ok && strings.Contains(strings.Join(entriesText(sh), "\n"), "Share URL: https://share.example/#token=tok") && sh.qrDlg != nil
 	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "share QR closed", func() bool { return sh.qrDlg == nil })
 
 	typeAndEnter(sim, "/share status")
 	waitForUI(t, app, "share status", func() bool {
-		return strings.Contains(strings.Join(entriesText(sh), "\n"), "Share status: https://share.example")
+		return sh.sharePanel != nil
 	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "share panel closed", func() bool { return sh.sharePanel == nil })
 
 	typeAndEnter(sim, "/unshare")
 	waitForUI(t, app, "share stopped", func() bool {
@@ -149,4 +157,86 @@ func TestShareBridgeHooksForwardPromptsAndStreamEvents(t *testing.T) {
 		defer mu.Unlock()
 		return len(prompts) == 1 && prompts[0] == "hello from mobile" && len(eventText) == 1 && eventText[0] == "mobile reply" && !sh.Running()
 	})
+}
+
+func TestETunnelSlashIsSeparateFromShare(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var mu sync.Mutex
+	shareStarted, etStarted := false, false
+	sh := New(Options{
+		App: app, SessionName: "etunnel", Backend: &fakeBackend{},
+		OnShareStart: func() (ShareInvite, error) {
+			mu.Lock()
+			shareStarted = true
+			mu.Unlock()
+			return ShareInvite{URL: "https://share.example"}, nil
+		},
+		OnETunnelStart: func() (ETunnelInvite, error) {
+			mu.Lock()
+			etStarted = true
+			mu.Unlock()
+			return ETunnelInvite{URL: "https://public.example", QRCode: "QR"}, nil
+		},
+		OnETunnelStatus: func() ETunnelStatus {
+			mu.Lock()
+			defer mu.Unlock()
+			return ETunnelStatus{Active: etStarted, URL: "https://public.example"}
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/et")
+	waitForUI(t, app, "et panel", func() bool { return sh.etPanel != nil })
+	mu.Lock()
+	share, et := shareStarted, etStarted
+	mu.Unlock()
+	if share || et {
+		t.Fatalf("bare /et should only open the panel: share=%v et=%v", share, et)
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "et panel closed", func() bool { return sh.etPanel == nil })
+
+	typeAndEnter(sim, "/et on")
+	waitForUI(t, app, "etunnel started", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return etStarted && !shareStarted
+	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "et QR closed", func() bool { return sh.qrDlg == nil })
+}
+
+func TestSharePanelStartShowsQRAutomatically(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var mu sync.Mutex
+	started := false
+	sh := New(Options{
+		App: app, SessionName: "share-qr", Backend: &fakeBackend{},
+		OnShareStart: func() (ShareInvite, error) {
+			mu.Lock()
+			started = true
+			mu.Unlock()
+			return ShareInvite{URL: "https://share.example/#token=tok", QRCode: "QR-LINE-1\nQR-LINE-2"}, nil
+		},
+		OnShareStatus: func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			if started {
+				return "https://share.example/#token=tok"
+			}
+			return ""
+		},
+	})
+	stop := startRun(t, app)
+	defer stop()
+	uiEval(t, app, func() bool { sh.OpenSharePanel(); return true })
+	waitForUI(t, app, "share panel", func() bool { return sh.sharePanel != nil })
+	uiEval(t, app, func() bool {
+		sh.sharePanel.actions['s'].run(sh.sharePanel)
+		return true
+	})
+	waitForUI(t, app, "share QR auto-open", func() bool { return sh.qrDlg != nil })
 }

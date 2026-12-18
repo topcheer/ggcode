@@ -162,7 +162,7 @@ func (s *Shell) entryHeader(e *Entry) string {
 			return "cancelled"
 		}
 		if e.Queued {
-			return "queued \u00b7 sends after this run"
+			return "queued \u00b7 sends after this LLM turn"
 		}
 		return ""
 	case EntryAssistant:

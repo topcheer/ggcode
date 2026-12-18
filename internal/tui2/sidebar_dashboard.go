@@ -3,6 +3,7 @@ package tui2
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/textutil"
@@ -117,7 +118,16 @@ func (s *Shell) sidebarSkillCount() int {
 	if !ok || catalog == nil {
 		return 0
 	}
-	return len(catalog.Skills())
+	// Enumerating skills walks the command manager and MCP snapshots; that is
+	// far too expensive to repeat on every scroll frame. The count is only a
+	// dashboard summary, so a short cache is sufficient.
+	if time.Since(s.sidebarSkillCountAt) < time.Second {
+		return s.sidebarSkillCountCache
+	}
+	n := len(catalog.Skills())
+	s.sidebarSkillCountCache = n
+	s.sidebarSkillCountAt = time.Now()
+	return n
 }
 
 // sidebarMCPStatusCounts counts active (non-disabled) servers by status and
@@ -145,8 +155,13 @@ func (s *Shell) sidebarMCPStatusCounts() (up, pending, failed, disabled, total i
 }
 
 func (s *Shell) sidebarMCPValue() string {
+	if time.Since(s.sidebarMCPValueAt) < time.Second {
+		return s.sidebarMCPValueCache
+	}
 	up, pending, failed, disabled, total := s.sidebarMCPStatusCounts()
 	if total == 0 {
+		s.sidebarMCPValueCache = "0"
+		s.sidebarMCPValueAt = time.Now()
 		return "0"
 	}
 	active := up + pending + failed
@@ -163,7 +178,10 @@ func (s *Shell) sidebarMCPValue() string {
 	if failed > 0 {
 		parts = append(parts, fmt.Sprintf("%d fail", failed))
 	}
-	return strings.Join(parts, " ")
+	value := strings.Join(parts, " ")
+	s.sidebarMCPValueCache = value
+	s.sidebarMCPValueAt = time.Now()
+	return value
 }
 
 func (s *Shell) sidebarIMValue() string {
@@ -195,6 +213,36 @@ func (s *Shell) sidebarIMValue() string {
 		parts = append(parts, fmt.Sprintf("%d off", off))
 	}
 	return strings.Join(parts, " ")
+}
+
+func (s *Shell) sidebarWebUIValue() string {
+	if s.opts.OnWebUIURL == nil {
+		return "unavailable"
+	}
+	if strings.TrimSpace(s.opts.OnWebUIURL()) == "" {
+		return "off"
+	}
+	return "running"
+}
+
+func (s *Shell) sidebarETValue() string {
+	if s.opts.OnETunnelStatus == nil {
+		return "unavailable"
+	}
+	if s.opts.OnETunnelStatus().Active {
+		return "active"
+	}
+	return "off"
+}
+
+func (s *Shell) sidebarShareValue() string {
+	if s.opts.OnShareStatus == nil {
+		return "unavailable"
+	}
+	if strings.TrimSpace(s.opts.OnShareStatus()) != "" {
+		return "active"
+	}
+	return "off"
 }
 
 func (s *Shell) sidebarSwarmValue() string {
@@ -239,6 +287,14 @@ func (s *Shell) sidebarDashboardRows() []sidebarDashRow {
 	rows = append(rows, s.sidebarLinkRow("Skills", fmt.Sprintf("%d", s.sidebarSkillCount()), th, s.OpenSkills))
 	rows = append(rows, s.sidebarLinkRow("MCP", s.sidebarMCPValue(), th, s.OpenMCP))
 	rows = append(rows, s.sidebarLinkRow("IM", s.sidebarIMValue(), th, s.OpenIM))
+	// Connection surfaces live in the right sidebar, but only when the column
+	// has room. On short terminals the session list wins; the commands remain
+	// available from the palette and slash commands.
+	if s.sidebarUsableHeight() >= 45 || s.sidebarETValue() == "active" || s.sidebarShareValue() == "active" {
+		rows = append(rows, s.sidebarLinkRow("WebUI", s.sidebarWebUIValue(), th, s.OpenWebUIPanel))
+		rows = append(rows, s.sidebarLinkRow("etunnel", s.sidebarETValue(), th, s.OpenETPanel))
+		rows = append(rows, s.sidebarLinkRow("Share", s.sidebarShareValue(), th, s.OpenSharePanel))
+	}
 	rows = append(rows, s.sidebarLinkRow("Swarm", s.sidebarSwarmValue(), th, s.OpenSwarm))
 	if active, _ := s.subagentCounts(); active > 0 {
 		rows = append(rows, s.sidebarLinkRow("Subagents", fmt.Sprintf("%d active", active), th, s.OpenSubagents))

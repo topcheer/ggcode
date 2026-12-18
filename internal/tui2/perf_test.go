@@ -124,3 +124,30 @@ func TestSoakLargeMixedTranscriptSetMessages(t *testing.T) {
 	}
 	t.Logf("soak %d entries (%d tools): SetMessages + first render in %s", entries, tools, elapsed)
 }
+
+func BenchmarkShellLargeTranscriptScroll(b *testing.B) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		b.Fatal(err)
+	}
+	defer sim.Fini()
+	sim.SetSize(120, 40)
+	app := opentui.New(opentui.Options{Screen: sim})
+	sh := New(Options{
+		App:         app,
+		SessionName: "perf-scroll",
+		Backend:     &fakeBackend{},
+		Messages:    largeTranscriptMessages(1000),
+	})
+	app.RenderFrame()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		scroll := -3
+		if (i/100)%2 == 1 {
+			scroll = 3
+		}
+		sh.list.ScrollBy(scroll)
+		app.RenderFrame()
+	}
+}

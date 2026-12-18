@@ -39,7 +39,7 @@ const helpTextZH = `# 键盘快捷键
 - **/sessions** — 浏览并切换会话
 - **/search <query>** — 跨所有会话搜索消息文本
 - **/mcp** — MCP 服务器面板（重连/刷新/启用/禁用）
-- **/im** — IM 适配器面板（静音/启用/禁用）
+- **/im** — 统一 IM 工作台：新增/编辑/删除适配器、绑定/改绑、绑定码、静音、启用/禁用
 - **/agents** — 子代理与团队成员实时输出
 - **/skills** — 浏览技能并插入调用提示
 - **/tools** — 浏览已注册工具并复制名称
@@ -61,7 +61,7 @@ const helpTextZH = `# 键盘快捷键
 - **/branch-switch <id>** — 切换到另一个分支
 - **/rewind [N]** — 回退 N 轮并恢复最近的检查点
 - **/goal [text|clear|off]** — 设置/清除自动驾驶目标；无参数显示目标和工作区图
-- **/share [start|status|stop]** — 启动/停止分享隧道；**/webui** 显示本地 WebUI URL
+- **/share [start|status|stop]** - 启动/停止移动端分享隧道；**/et [on|off|show|setup|login]** - 公共 WebUI 隧道；**/webui** - 打开本地 WebUI 面板
 - **/restart [debug]** — 重启 ggcode；**/update** — 检查新版本
 - **/evidence** — 引用上一条回答中由工具证据支持的说法
 - **/why [N]** — 解释最近的代理决策

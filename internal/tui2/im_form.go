@@ -17,17 +17,18 @@ type imFormField struct {
 }
 
 type imFormState struct {
-	original      string
-	platform      imPlatformSpec
-	returnPanel   bool
-	dlg           *widgets.Dialog
-	name          *widgets.Input
-	workspace     *widgets.Input
-	fields        []imFormField
-	enabled       bool
-	toggleBtn     *widgets.Button
-	errText       *widgets.Text
-	originalExtra map[string]string
+	original       string
+	platform       imPlatformSpec
+	returnPanel    bool
+	returnPlatform string
+	dlg            *widgets.Dialog
+	name           *widgets.Input
+	workspace      *widgets.Input
+	fields         []imFormField
+	enabled        bool
+	toggleBtn      *widgets.Button
+	errText        *widgets.Text
+	originalExtra  map[string]string
 }
 
 type imPickerState struct {
@@ -92,6 +93,7 @@ func (s *Shell) OpenIMPlatformPicker() {
 	list.OnSelect = func(item widgets.SelectItem, _ int) { s.chooseIMPlatform(item.ID) }
 	update()
 	cancel := widgets.NewButton("im.picker.cancel", widgets.ButtonOptions{Label: "Cancel", Style: core.Style{Fg: th.Muted}, Padding: core.Symmetric(0, 1), OnClick: dlg.Close})
+	cancel.Node.Style.FlexShrink = 0
 	dlg.Footer.AddChild(cancel.Node)
 	s.imPicker = st
 	r := route.Route{Kind: route.Dialog, ID: "im.picker"}
@@ -112,7 +114,7 @@ func (s *Shell) chooseIMPlatform(platformID string) {
 	}
 	s.imPicker.picked = true
 	s.imPicker.dlg.Close()
-	s.ui(func() { s.openIMFormFor(spec, "", true) })
+	s.ui(func() { s.openIMFormFor(spec, "", true, "") })
 }
 
 // OpenIMForm edits an existing adapter using its detected platform.
@@ -131,12 +133,16 @@ func (s *Shell) OpenIMForm(original string) {
 	if !ok {
 		spec, _ = imPlatformByID("custom")
 	}
-	s.openIMFormFor(spec, original, true)
+	s.openIMFormFor(spec, original, true, "")
 }
 
-func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel bool) {
+func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel bool, returnPlatform string) {
 	if s.imForm != nil || s.approval != nil {
 		return
+	}
+	if s.imPanel != nil {
+		s.imPanel.close()
+		s.imPanel = nil
 	}
 	if s.opts.IMConfigProvider == nil || s.opts.OnIMSave == nil {
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "IM configuration editing is unavailable in this session."}, true)
@@ -164,12 +170,19 @@ func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel 
 		cfg.Enabled = true
 	}
 	th := s.theme
-	st := &imFormState{original: original, platform: spec, returnPanel: returnPanel, enabled: cfg.Enabled, originalExtra: cfg.Extra}
+	st := &imFormState{original: original, platform: spec, returnPanel: returnPanel, returnPlatform: returnPlatform, enabled: cfg.Enabled, originalExtra: cfg.Extra}
 	cleanup := func() {
 		s.imForm = nil
 		st.dlg = nil
 		if returnPanel {
-			s.ui(func() { s.OpenIM() })
+			platform := st.returnPlatform
+			s.ui(func() {
+				if platform != "" {
+					s.OpenIMPlatformPanel(platform)
+					return
+				}
+				s.OpenIM()
+			})
 		}
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
@@ -242,11 +255,14 @@ func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel 
 			s.ui(s.OpenIMPlatformPicker)
 		}})
 		dlg.Footer.AddChild(back.Node)
+		back.Node.Style.FlexShrink = 0
 	}
 	saveBtn := widgets.NewButton("im.form.save", widgets.ButtonOptions{Label: "Save & connect", Style: core.Style{Fg: th.Success, Bold: true}, Padding: core.Symmetric(0, 1), OnClick: func() { s.saveIMForm(st) }})
 	cancelBtn := widgets.NewButton("im.form.cancel", widgets.ButtonOptions{Label: "Cancel", Style: core.Style{Fg: th.Muted}, Padding: core.Symmetric(0, 1), OnClick: dlg.Close})
 	dlg.Footer.AddChild(saveBtn.Node)
 	dlg.Footer.AddChild(cancelBtn.Node)
+	saveBtn.Node.Style.FlexShrink = 0
+	cancelBtn.Node.Style.FlexShrink = 0
 	origRootKey := dlg.Root.KeyFunc
 	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
 		if ev.Key == core.KeyRune && ev.Mods&core.ModCtrl != 0 && (ev.Rune == 's' || ev.Rune == 'S') {

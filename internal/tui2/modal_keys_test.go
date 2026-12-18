@@ -19,7 +19,7 @@ func TestGlobalShortcutsSuppressedBehindModal(t *testing.T) {
 	stop := startRun(t, app)
 	defer stop()
 
-	sh.OpenHelp()
+	uiEval(t, app, func() bool { sh.OpenHelp(); return true })
 	waitForUI(t, app, "help open", func() bool { return sh.liveTopLayer() != nil })
 	before := sh.sidebarShown
 	sim.InjectKey(tcell.KeyCtrlB, 0, 0)

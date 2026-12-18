@@ -1,7 +1,6 @@
 package tui2
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
@@ -70,9 +69,15 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 						configs[i].Enabled = !configs[i].Enabled
 					}
 				}
-			case "bind", "unbind", "clear":
-				bindActions = append(bindActions, action+":"+name)
 			}
+			return nil
+		},
+		OnIMBind: func(name string) error {
+			bindActions = append(bindActions, "bind:"+name)
+			return nil
+		},
+		OnIMRebind: func(name string) error {
+			bindActions = append(bindActions, "rebind:"+name)
 			return nil
 		},
 		OnIMDelete: func(name string) error {
@@ -88,11 +93,10 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 	})
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
-	typeAndEnter(sim, "/im")
+	typeAndEnter(sim, "/slack")
 	waitText(t, app, sim, "IM adapters")
-	clickText(t, sim, app, "New adapter")
-	waitText(t, app, sim, "Add IM adapter")
-	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	sim.InjectKey(tcell.KeyRune, 'n', 0)
+	waitText(t, app, sim, "Setup Slack")
 	waitForUI(t, app, "platform form open", func() bool { return sh.imForm != nil && sh.imForm.platform.ID == "slack" })
 	uiEval(t, app, func() bool {
 		sh.imForm.name.SetValue("slack-team")
@@ -127,12 +131,18 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 
 	clickText(t, sim, app, "Show QR")
 	waitForUI(t, app, "IM QR shown", func() bool {
-		return qrShown == "slack-team" && strings.Contains(strings.Join(entriesText(sh), "\n"), "IM-QR-LINE")
+		return qrShown == "slack-team" && sh.qrDlg != nil
 	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "IM QR closed", func() bool { return sh.qrDlg == nil })
 
 	clickText(t, sim, app, "Bind workspace")
 	waitForUI(t, app, "bind action", func() bool { return len(bindActions) == 1 && bindActions[0] == "bind:slack-team" })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "pairing dialog closed", func() bool { return sh.imPairing == nil })
 
-	clickText(t, sim, app, "Delete")
+	clickText(t, sim, app, "Delete adapter")
+	waitText(t, app, sim, "Remove slack-team?")
+	clickText(t, sim, app, "Delete permanently")
 	waitForUI(t, app, "im deleted", func() bool { return len(deleted) == 1 && len(configs) == 0 })
 }

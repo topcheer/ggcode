@@ -83,10 +83,13 @@ func TestPanelKeyboardContract(t *testing.T) {
 			stop := startRun(t, app)
 			defer stop()
 
-			if tc.setup != nil {
-				tc.setup(sh)
-			}
-			tc.open(sh)
+			uiEval(t, app, func() bool {
+				if tc.setup != nil {
+					tc.setup(sh)
+				}
+				tc.open(sh)
+				return true
+			})
 			waitForUI(t, app, tc.name+" open", func() bool { return sh.liveTopLayer() != nil })
 			sim.InjectKey(tcell.KeyUp, 0, 0)
 			sim.InjectKey(tcell.KeyDown, 0, 0)

@@ -103,7 +103,7 @@ func (s *Shell) sessionInfoText() string {
 		rows = s.trUI("1 row")
 	}
 	fmt.Fprintf(&b, "- **%s:** %s (%d %s, %d %s, %d %s, %d %s, %d %s)\n", s.trUI("Transcript"), rows, users, s.trUI("user"), assistants, s.trUI("assistant"), tools, s.trUI("tool"), agents, s.trUI("agent"), others, s.trUI("other"))
-	if n := len(s.queued); n > 0 {
+	if n := s.queuedCount(); n > 0 {
 		fmt.Fprintf(&b, "- **%s:** %d\n", s.trUI("Queued prompts"), n)
 	}
 	return b.String()
@@ -133,7 +133,7 @@ func (s *Shell) OpenSessionInfo() {
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
-	md := widgets.NewMarkdown("session.info.body", s.markdownOpts(s.sessionInfoText()))
+	md := s.newMarkdown("session.info.body", s.markdownOpts(s.sessionInfoText()))
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)
