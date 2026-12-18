@@ -179,7 +179,10 @@ func (p *Promoter) Rollback(entry *SkillEntry) error {
 	if len(snapshots) == 0 {
 		return fmt.Errorf("no snapshots available for skill %q", entry.Name)
 	}
-	latest := snapshots[len(snapshots)-1]
+	latest := p.rollbackTarget(snapshots, name, entry.Scope)
+	if latest == "" {
+		return fmt.Errorf("no earlier snapshot to roll back to for skill %q (history exhausted)", entry.Name)
+	}
 
 	if _, err := os.Stat(entry.Path); err == nil {
 		if snapErr := p.createSnapshot(entry.Name, entry.Path, entry.Scope); snapErr != nil {
@@ -198,6 +201,71 @@ func (p *Promoter) Rollback(entry *SkillEntry) error {
 	}
 	p.appendChangelog("rollback", entry.Name, entry.Scope, latest)
 	return nil
+}
+
+// rollbackTarget picks the snapshot Rollback restores next. Without a prior
+// rollback it is the newest snapshot. After a rollback restored snapshot X,
+// the next target is the snapshot right before X: the pre-rollback safety
+// snapshot of the version that was replaced is newer than X and must not
+// become the next target (that bounced a second rollback back to the
+// pre-rollback version). An action that changes the active version (promote,
+// migrate) resets the pointer, so the next rollback undoes that action; a
+// staging write leaves it alone.
+// Returns "" when the history is exhausted.
+func (p *Promoter) rollbackTarget(snapshots []string, name, scope string) string {
+	if len(snapshots) == 0 {
+		return ""
+	}
+	restored := p.lastRestoredSnapshot(name, scope)
+	if restored == "" {
+		return snapshots[len(snapshots)-1]
+	}
+	base := filepath.Base(restored)
+	names := make([]string, len(snapshots))
+	for i, s := range snapshots {
+		names[i] = filepath.Base(s)
+	}
+	// snapshots are sorted, so the restored snapshot's position also covers
+	// the case where it was pruned from the directory in the meantime
+	idx := sort.SearchStrings(names, base)
+	if idx == 0 {
+		return ""
+	}
+	if idx < len(names) && names[idx] == base {
+		return snapshots[idx-1]
+	}
+	// not present anymore: everything before idx is older than it
+	return snapshots[idx-1]
+}
+
+// lastRestoredSnapshot returns the snapshot path of the most recent action on
+// the skill when that action was a rollback, "" otherwise.
+func (p *Promoter) lastRestoredSnapshot(name, scope string) string {
+	clPath := filepath.Join(p.projectDir, ".ggcode", "skills-changelog.jsonl")
+	data, err := os.ReadFile(clPath)
+	if err != nil {
+		return ""
+	}
+	last := ""
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var e changelogEntry
+		if json.Unmarshal([]byte(line), &e) != nil || e.Name != name || e.Scope != scope {
+			continue
+		}
+		switch e.Action {
+		case "rollback":
+			last = e.Path
+		case "promote", "migrate":
+			// the active version changed: the next rollback undoes this
+			last = ""
+		}
+		// create / reject only touch staging and leave the pointer alone
+	}
+	return last
 }
 
 func (p *Promoter) WriteStaging(name, scope, content string) (string, error) {
