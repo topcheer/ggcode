@@ -35,7 +35,7 @@ func (s *Store) Append(sessionID string, msg Message) error {
 	line = append(line, '\n')
 
 	path := s.sessionPath(sessionID)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
@@ -75,6 +75,13 @@ func (s *Store) LoadRecent(sessionID string, limit int) ([]Message, error) {
 
 func (s *Store) sessionPath(sessionID string) string {
 	return filepath.Join(s.dir, sessionID+".jsonl")
+}
+
+// createPrivateFile creates or truncates path with owner-only permissions.
+// os.Create would yield 0644, exposing message caches and peer-identity data
+// to every other user on the host once the temp file is renamed into place.
+func createPrivateFile(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 }
 
 func (s *Store) readLocked(path string) ([]Message, error) {
@@ -119,7 +126,7 @@ func SaveNick(dir, nick string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create nick dir %s: %w", dir, err)
 	}
-	return os.WriteFile(filepath.Join(dir, "lanchat-nick"), []byte(nick), 0o644)
+	return os.WriteFile(filepath.Join(dir, "lanchat-nick"), []byte(nick), 0o600)
 }
 
 func LoadNick(dir string) (string, error) {
@@ -137,7 +144,7 @@ func SaveRole(dir, role string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create role dir %s: %w", dir, err)
 	}
-	return os.WriteFile(filepath.Join(dir, "lanchat-role"), []byte(role), 0o644)
+	return os.WriteFile(filepath.Join(dir, "lanchat-role"), []byte(role), 0o600)
 }
 
 func LoadRole(dir string) (string, error) {
@@ -155,7 +162,7 @@ func SaveTeam(dir, team string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create team dir %s: %w", dir, err)
 	}
-	return os.WriteFile(filepath.Join(dir, "lanchat-team"), []byte(team), 0o644)
+	return os.WriteFile(filepath.Join(dir, "lanchat-team"), []byte(team), 0o600)
 }
 
 func LoadTeam(dir string) (string, error) {
@@ -175,7 +182,7 @@ func SaveTeamExplicit(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create team dir %s: %w", dir, err)
 	}
-	return os.WriteFile(filepath.Join(dir, "lanchat-team-explicit"), []byte("1"), 0o644)
+	return os.WriteFile(filepath.Join(dir, "lanchat-team-explicit"), []byte("1"), 0o600)
 }
 
 // LoadTeamExplicit reports whether the team was explicitly set by the user.
@@ -255,7 +262,7 @@ func SaveTrustedPeers(dir string, peers map[string]string) error {
 	}
 	path := filepath.Join(dir, "trusted-peers.json")
 	tmpPath := path + ".tmp"
-	f, err := os.Create(tmpPath)
+	f, err := createPrivateFile(tmpPath)
 	if err != nil {
 		return err
 	}
@@ -318,7 +325,7 @@ func SavePeerArchive(dir string, entries []ArchivedPeer) error {
 	}
 	path := filepath.Join(dir, peerArchiveFile)
 	tmpPath := path + ".tmp"
-	f, err := os.Create(tmpPath)
+	f, err := createPrivateFile(tmpPath)
 	if err != nil {
 		return err
 	}
@@ -365,7 +372,7 @@ func SaveApprovalPolicies(dir string, policies map[string]string) error {
 	}
 	path := filepath.Join(dir, "approval-policies.json")
 	tmpPath := path + ".tmp"
-	f, err := os.Create(tmpPath)
+	f, err := createPrivateFile(tmpPath)
 	if err != nil {
 		return err
 	}
