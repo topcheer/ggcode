@@ -29,6 +29,13 @@ func (s *Shell) handleComposerModeKey(ev *core.KeyEvent) bool {
 		return false
 	}
 	if ev.Key == core.KeyEsc && s.composerMode != composerNormal {
+		// Esc applies to the draft first: clear typed text/images, then a
+		// second Esc exits the mode. The running turn is untouched until the
+		// draft is empty.
+		if s.composerHasDraft() {
+			s.clearComposerDraft()
+			return true
+		}
 		if s.shellRun != nil && s.shellRun.running {
 			s.cancelShellRun()
 			return true

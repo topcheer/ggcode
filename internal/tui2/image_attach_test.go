@@ -139,6 +139,36 @@ func TestCtrlVFallsBackToTextPaste(t *testing.T) {
 	})
 }
 
+func TestCtrlVMultilineStaysInComposer(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	sim.SetClipboard([]byte("line one\nline two"))
+	prompts := make(chan string, 1)
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		prompts <- prompt
+		return nil
+	}
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "clipboard-multiline", Backend: backend,
+		ClipboardImageProvider: func() ([]ggimage.Image, error) {
+			return nil, ggimage.ErrClipboardImageUnavailable
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	sim.InjectKey(tcell.KeyRune, 'v', tcell.ModCtrl)
+	waitForUI(t, app, "multiline paste kept in composer", func() bool {
+		return sh.composer.Value() == "line one\nline two"
+	})
+	select {
+	case prompt := <-prompts:
+		t.Fatalf("paste submitted a prompt %q", prompt)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
 func TestPendingImageCardStyleAndDeletion(t *testing.T) {
 	path := writeTestPNG(t)
 	sim := newSim(t, 100, 30)

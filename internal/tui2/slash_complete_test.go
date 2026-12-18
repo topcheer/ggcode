@@ -88,7 +88,7 @@ func TestSlashCompletionTabAndArrows(t *testing.T) {
 		return sh.composer.Value() == "/mode " && !sh.slashBar.Node.Visible
 	})
 
-	// Esc dismisses suggestions while keeping the typed text.
+	// Esc clears the draft as well as hiding suggestions.
 	sim.InjectKey(tcell.KeyCtrlU, 0, 0)
 	waitForUI(t, app, "composer cleared before esc test", func() bool { return sh.composer.Value() == "" })
 	sim.InjectKeyBytes([]byte("/he"))
@@ -96,8 +96,8 @@ func TestSlashCompletionTabAndArrows(t *testing.T) {
 		return sh.slashBar.Node.Visible && len(sh.slashList) == 1
 	})
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
-	waitForUI(t, app, "esc hides suggestions and keeps text", func() bool {
-		return !sh.slashBar.Node.Visible && sh.composer.Value() == "/he"
+	waitForUI(t, app, "esc hides suggestions and clears text", func() bool {
+		return !sh.slashBar.Node.Visible && sh.composer.Value() == ""
 	})
 	sim.InjectKey(tcell.KeyCtrlU, 0, 0)
 	waitForUI(t, app, "composer cleared after esc test", func() bool { return sh.composer.Value() == "" })

@@ -120,6 +120,9 @@ func TestComposerShellModeRejectsSecondCommandAndCancels(t *testing.T) {
 	waitForUI(t, app, "first command running", func() bool { return sh.shellRun != nil && sh.shellRun.running })
 	typeAndEnter(sim, "printf second")
 	waitText(t, app, sim, "already running")
+	// The rejected command may leave a draft; Esc clears it first, and the
+	// second Esc cancels the running shell command.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "command cancelled", func() bool {
 		if sh.shellRun != nil {
