@@ -77,7 +77,9 @@ jobs:
             exit 0
           fi
           if [ "$sel" = "all" ]; then
-            GOMEMLIMIT=2GiB GOGC=50 go test -tags goolm -p 1 -timeout 300s ./cmd/... ./internal/... ./desktop/wailskit/...
+            pkgs="$(go list -tags goolm ./cmd/... ./internal/... ./desktop/wailskit/... | grep -v -E '/internal/tui($|/)')"
+            # shellcheck disable=SC2086
+            GOMEMLIMIT=2GiB GOGC=50 go test -tags goolm -p 1 -timeout 300s $pkgs
           else
             echo "#5416: path-aware selection ($(echo "$sel" | wc -w) packages)"
             # shellcheck disable=SC2086

@@ -78,6 +78,14 @@ var testedRootPrefixes = []string{
 	"desktop/wailskit/",
 }
 
+// legacyTUIBase is the legacy Bubble Tea UI tree kept as a reference while
+// tui2 is the default. Its tests are intentionally excluded from CI.
+const legacyTUIBase = "github.com/topcheer/ggcode/internal/tui"
+
+func isLegacyTUI(pkg string) bool {
+	return pkg == legacyTUIBase || strings.HasPrefix(pkg, legacyTUIBase+"/")
+}
+
 // Select returns the test selection for the changed repo-relative paths.
 func Select(changed []string, g Graph) Selection {
 	for _, p := range changed {
@@ -143,7 +151,13 @@ func Select(changed []string, g Graph) Selection {
 
 	pkgs := make([]string, 0, len(affected))
 	for pkg := range affected {
+		if isLegacyTUI(pkg) {
+			continue
+		}
 		pkgs = append(pkgs, pkg)
+	}
+	if len(pkgs) == 0 {
+		return Selection{Mode: ModeNone}
 	}
 	sort.Strings(pkgs)
 	return Selection{Mode: ModePackages, Packages: pkgs}
