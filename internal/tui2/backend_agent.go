@@ -32,12 +32,28 @@ type AgentBackend struct {
 	ses         *session.Session
 	liveMetrics []metrics.MetricEvent
 	persisted   map[string]int
+	// turnRecorded marks b.usage as already folded into the session. It resets
+	// when a new usage event arrives and at the start of every turn, so the
+	// extra saveSession calls outside a turn (quit, session switch,
+	// compaction) cannot add the same usage twice.
+	turnRecorded bool
 }
 
 // NewAgentBackend wraps ag and its live permission policy.
 func NewAgentBackend(ag *agent.Agent, policy permission.PermissionPolicy) *AgentBackend {
 	b := &AgentBackend{ag: ag, policy: policy}
 	if ag != nil {
+		// The agent's usage handler is the one accounting point for every LLM
+		// call it makes (turns, retries, strategist); the legacy TUI records
+		// session usage from the same hook (internal/tui/repl.go). Reading
+		// ev.Usage off the stream instead counted calls twice when an adapter
+		// also tagged its done event with usage.
+		ag.SetUsageHandler(func(usage provider.TokenUsage) {
+			b.mu.Lock()
+			b.usage = b.usage.Add(usage)
+			b.turnRecorded = false
+			b.mu.Unlock()
+		})
 		ag.SetMetricHandler(func(ev metrics.MetricEvent) {
 			b.mu.Lock()
 			b.liveMetrics = append(b.liveMetrics, ev)
@@ -58,6 +74,8 @@ func (b *AgentBackend) AttachSession(store session.Store, ses *session.Session) 
 	b.ses = ses
 	b.usage = provider.TokenUsage{}
 	b.liveMetrics = nil
+	b.usage = provider.TokenUsage{}
+	b.turnRecorded = false
 	if b.persisted == nil {
 		b.persisted = make(map[string]int)
 	}
@@ -339,14 +357,10 @@ func (b *AgentBackend) RunTurn(ctx context.Context, prompt string, req TurnReque
 	})
 	b.mu.Lock()
 	b.usage = provider.TokenUsage{}
+	b.turnRecorded = false
 	b.mu.Unlock()
 
 	onEvent := func(ev provider.StreamEvent) {
-		if ev.Usage != nil {
-			b.mu.Lock()
-			b.usage = b.usage.Add(*ev.Usage)
-			b.mu.Unlock()
-		}
 		if req.OnEvent != nil {
 			req.OnEvent(ev)
 		}
@@ -367,6 +381,61 @@ func (b *AgentBackend) RunTurn(ctx context.Context, prompt string, req TurnReque
 	return err
 }
 
+// recordTurnUsage folds the turn's token usage and metric events into the
+// attached session before it is saved. /cost, /stats and /export-trace read
+// the session fields (TokenUsage, UsageHistory, Metrics), so keeping the
+// numbers in the backend's memory-only fields left them empty after a
+// restart - the legacy TUI records them per turn
+// (internal/tui/model.go recordSessionUsage).
+func (b *AgentBackend) recordTurnUsage() {
+	b.mu.Lock()
+	var usage provider.TokenUsage
+	if !b.turnRecorded {
+		usage = b.usage
+		b.turnRecorded = true
+	}
+	evs := append([]metrics.MetricEvent(nil), b.liveMetrics...)
+	store := b.store
+	ses := b.ses
+	if len(evs) > 0 {
+		b.liveMetrics = nil
+	}
+	b.mu.Unlock()
+	if store == nil || ses == nil {
+		return
+	}
+	jsonlStore, _ := store.(*session.JSONLStore)
+	if usage != (provider.TokenUsage{}) {
+		store.WithSessionLocked(ses, func() {
+			ses.TokenUsage = ses.TokenUsage.Add(usage)
+			ses.AddUsageForEndpoint(ses.Vendor, ses.Endpoint, usage)
+			ses.UpdatedAt = time.Now()
+		})
+		entry := session.UsageEntry{
+			Timestamp: time.Now(),
+			TurnIndex: len(ses.UsageHistorySnapshot()) + 1,
+			Model:     ses.Model,
+			Vendor:    ses.Vendor,
+			Endpoint:  ses.Endpoint,
+			Usage:     usage,
+		}
+		ses.AddUsageHistoryEntry(entry)
+		if jsonlStore != nil {
+			if err := jsonlStore.AppendUsageEntry(ses, entry); err != nil {
+				debug.Log("tui2", "persist usage entry (session=%s): %v", ses.ID, err)
+			}
+		}
+	}
+	for _, ev := range evs {
+		ses.AppendMetricEvent(ev)
+		if jsonlStore != nil {
+			if err := jsonlStore.AppendMetric(ses, ev); err != nil {
+				debug.Log("tui2", "persist metric event (session=%s): %v", ses.ID, err)
+			}
+		}
+	}
+}
+
 // saveSession snapshots the agent context into the attached session and writes
 // it through the store. Errors are logged rather than interrupting the turn.
 func (b *AgentBackend) saveSession(prompt string) {
@@ -384,6 +453,11 @@ func (b *AgentBackend) saveSession(prompt string) {
 		ses.ContextMessages = msgs
 		b.mu.Unlock()
 	}
+	// Fold this turn's token usage and metric events into the session before
+	// the store write, so the meta record and the usage lines agree. The
+	// message snapshot above also makes the session persist-eligible (a
+	// session that never interacted must not create files).
+	b.recordTurnUsage()
 	if strings.TrimSpace(ses.Title) == "" || ses.Title == "New session" {
 		title := strings.TrimSpace(prompt)
 		if i := strings.IndexByte(title, '\n'); i >= 0 {
@@ -409,6 +483,16 @@ func (b *AgentBackend) saveSession(prompt string) {
 	msgs := append([]provider.Message(nil), ses.Messages...)
 	b.mu.Unlock()
 	persistNewSessionMessages(store, ses, msgs, persisted)
+	if jsonlStore, ok := store.(*session.JSONLStore); ok {
+		// Save is a no-op on the JSONL store (it only ensures the file
+		// exists): the meta record is what carries title, permission mode and
+		// TokenUsage to disk, so it is appended explicitly - the same split the
+		// legacy TUI uses (recordSessionUsage -> AppendMetaToDisk).
+		if err := jsonlStore.AppendMetaToDisk(ses); err != nil {
+			debug.Log("tui2", "persist session meta %s: %v", ses.ID, err)
+		}
+		return
+	}
 	if err := store.Save(ses); err != nil {
 		debug.Log("tui2", "save session %s: %v", ses.ID, err)
 	}

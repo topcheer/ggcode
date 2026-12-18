@@ -494,16 +494,64 @@ func (s *Shell) requestApproval(ctx context.Context, toolName, input string) per
 		return permission.Allow
 	}
 	id := fmt.Sprintf("approval-%d", s.approvalID.Add(1))
-	resp := make(chan permission.Decision, 1)
-	s.ui(func() { s.openApprovalDialog(id, toolName, input, resp) })
+	req := &pendingApproval{toolName: toolName, input: input, id: id, resp: make(chan permission.Decision, 1)}
+	s.ui(func() { s.showOrQueueApproval(req) })
 	select {
-	case d := <-resp:
+	case d := <-req.resp:
 		return d
 	case <-ctx.Done():
 		d := permission.DecisionFromContext(ctx.Err())
-		s.ui(func() { s.resolveApproval(id, d, approvalOnce) })
+		s.ui(func() { s.cancelApproval(id, d) })
 		return d
 	}
+}
+
+// pendingApproval is one backend approval request waiting for its modal.
+type pendingApproval struct {
+	id       string
+	toolName string
+	input    string
+	resp     chan permission.Decision
+}
+
+// showOrQueueApproval opens the approval modal when the single slot is free and
+// queues the request otherwise. Parallel tool calls can ask for approval at the
+// same time; overwriting the active approval orphaned the earlier request (its
+// buttons resolved an id that was no longer current), so the tool call behind
+// it waited until the run was cancelled.
+func (s *Shell) showOrQueueApproval(req *pendingApproval) {
+	if s.approval == nil {
+		s.openApprovalDialog(req.id, req.toolName, req.input, req.resp)
+		return
+	}
+	s.approvalQueue = append(s.approvalQueue, req)
+}
+
+// openNextApproval gives the freed modal slot to the next queued request.
+func (s *Shell) openNextApproval() {
+	if s.approval != nil || len(s.approvalQueue) == 0 {
+		return
+	}
+	req := s.approvalQueue[0]
+	s.approvalQueue = s.approvalQueue[1:]
+	s.openApprovalDialog(req.id, req.toolName, req.input, req.resp)
+}
+
+// cancelApproval drops req from the queue (nobody will ever see its modal) or
+// resolves it when it is the one on screen.
+func (s *Shell) cancelApproval(id string, d permission.Decision) {
+	for i, req := range s.approvalQueue {
+		if req.id != id {
+			continue
+		}
+		s.approvalQueue = append(s.approvalQueue[:i], s.approvalQueue[i+1:]...)
+		select {
+		case req.resp <- d:
+		default:
+		}
+		return
+	}
+	s.resolveApproval(id, d, approvalOnce)
 }
 
 func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permission.Decision) {
@@ -524,6 +572,9 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		}
 		if s.approval != nil && s.approval.id == id {
 			s.approval = nil
+			// The modal went away without a user decision (session switch,
+			// nav clear): hand the slot to the next queued request.
+			s.ui(func() { s.openNextApproval() })
 		}
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
@@ -727,6 +778,10 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 		default:
 			s.toast("Approval "+decision.String(), s.theme.Warning)
 		}
+		if s.approval != nil {
+			// A queued approval took the freed slot; its own status stands.
+			return
+		}
 		if s.running {
 			s.SetStatus("Resuming run\u2026")
 		} else {
@@ -739,4 +794,6 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 	if s.approval != nil && s.approval.id == id {
 		s.approval = nil
 	}
+	// Parallel tool call waiting behind this one: show it now.
+	s.openNextApproval()
 }
