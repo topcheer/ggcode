@@ -81,6 +81,66 @@ func tui2RestartArgs(configPath, resumeID string, bypass bool) []string {
 	return args
 }
 
+// updatePreparer is the staging half of *update.Service, narrowed so the
+// /update exec sequence can be unit-tested without touching the real binary.
+type updatePreparer interface {
+	Prepare(ctx context.Context, resumeID string) (update.PreparedUpdate, error)
+	ApplyBinary(prepared update.PreparedUpdate) error
+}
+
+// updateRestartOps collects the side-effecting steps that follow the
+// download: swapping the staged image in, resolving the installed binary and
+// exec'ing it. Tests substitute these to observe the order.
+type updateRestartOps struct {
+	apply      func(update.PreparedUpdate) error
+	resolve    func() (string, error)
+	recordFail func(stage string, err error)
+	exec       func(binary string, args []string, env []string) error
+}
+
+// liveUpdateRestartOps wires updateRestartOps to the real helpers.
+func liveUpdateRestartOps(svc *update.Service) updateRestartOps {
+	return updateRestartOps{
+		apply:      svc.ApplyBinary,
+		resolve:    restart.ResolveBinary,
+		recordFail: restart.RecordExecFailure,
+		exec:       restart.ExecRestart,
+	}
+}
+
+// applyPreparedUpdate runs the /update handoff: stage the download (Prepare),
+// swap it into the executable path (ApplyBinary), then exec the binary
+// ResolveBinary() reports - which after a successful apply is the new image.
+// Skipping ApplyBinary (the previous behaviour) exec'd os.Executable() again,
+// i.e. still the old version, and leaked a staged copy on every run.
+// releaseLocks runs right before the exec attempt: the session lock must
+// survive the multi-minute download but not the exec handoff.
+func applyPreparedUpdate(ctx context.Context, svc updatePreparer, resume string, args []string, ops updateRestartOps, releaseLocks func()) (string, error) {
+	prepared, err := svc.Prepare(ctx, resume)
+	if err != nil {
+		return "", err
+	}
+	if err := ops.apply(prepared); err != nil {
+		// #5753: this process keeps serving the old image; annotate the arm
+		// record so the restart handshake reports the failed apply (same as
+		// the legacy internal/tui execRestart path).
+		ops.recordFail("apply-binary", err)
+		return "", fmt.Errorf("update %s prepared but applying the binary failed: %w", prepared.Version, err)
+	}
+	binary, err := ops.resolve()
+	if err != nil {
+		ops.recordFail("resolve-binary", err)
+		return "", fmt.Errorf("update %s applied but resolving the new binary failed: %w", prepared.Version, err)
+	}
+	if releaseLocks != nil {
+		releaseLocks()
+	}
+	if err := ops.exec(binary, args, os.Environ()); err != nil {
+		return "", fmt.Errorf("update prepared but restart failed: %w", err)
+	}
+	return fmt.Sprintf("Update %s prepared; restarting ggcode…", prepared.Version), nil
+}
+
 // runOpenTUI is the default opentui frontend (legacy Bubble Tea is selected with --tui=bubbletea). It reuses the same agent,
 // permission policy, and session store as the Bubble Tea REPL, wiring them
 // through tui2.AgentBackend.
@@ -679,9 +739,15 @@ func runOpenTUI(
 			}
 			switch action {
 			case "start":
+				var last string // only touched by the stream frame loop
 				return streamMgr.Start(func() (string, stream.TerminalSize) {
 					if sh != nil {
-						return sh.TranscriptMarkdown(), stream.TerminalSize{Cols: 100, Rows: 40}
+						// frameLoop calls this off the UI thread; keep the last good
+						// snapshot when the UI thread does not answer in time.
+						if md := sh.TranscriptMarkdownSync(); md != "" {
+							last = md
+						}
+						return last, stream.TerminalSize{Cols: 100, Rows: 40}
 					}
 					return "ggcode", stream.TerminalSize{Cols: 100, Rows: 40}
 				})
@@ -750,7 +816,8 @@ func runOpenTUI(
 						},
 						OnInterrupt: func() {
 							if sh != nil {
-								sh.CancelRun()
+								// Relay read goroutine: marshal to the UI thread.
+								sh.CancelRunExternal()
 							}
 						},
 						OnModeChange: func(data tunnel.ModeChangeData) {
@@ -908,18 +975,20 @@ func runOpenTUI(
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			resume := currentSessionID()
-			prepared, err := svc.Prepare(ctx, resume)
-			if err != nil {
-				return "", err
-			}
 			args := tui2RestartArgs(deps.configPath, resume, ag != nil && ag.IsAutopilotMode())
 			lockID := locks.currentSessionID()
-			locks.release()
-			if err := restart.ExecRestart(execPath, args, os.Environ()); err != nil {
-				_ = locks.switchTo(lockID)
-				return "", fmt.Errorf("update prepared but restart failed: %w", err)
+			released := false
+			msg, err := applyPreparedUpdate(ctx, svc, resume, args, liveUpdateRestartOps(svc), func() {
+				locks.release()
+				released = true
+			})
+			if err != nil {
+				if released {
+					_ = locks.switchTo(lockID)
+				}
+				return "", err
 			}
-			return fmt.Sprintf("Update %s prepared; restarting ggcode…", prepared.Version), nil
+			return msg, nil
 		},
 		SessionSearch: func(query string, limit int) []tui2.SessionSearchHit {
 			if store == nil {
