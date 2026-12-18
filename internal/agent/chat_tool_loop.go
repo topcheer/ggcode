@@ -25,6 +25,14 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 	// #5635 P2: inflight face - clear the main-agent current-tool marker
 	// when the batch ends (any exit path, hence the defer).
 	defer a.currentTool.clear()
+	// Wait-family tools (wait_agent / teammate_results) execute after every
+	// other call of the batch so a spawn_agent earlier in the same batch has
+	// run before the waits observe it; pre-executed results follow their call.
+	if reordered, perm := orderWaitToolsLast(toolCalls); perm != nil {
+		preExecuted = remapPreExecuted(preExecuted, perm)
+		waitPreExecuted = remapPreExecuted(waitPreExecuted, perm)
+		toolCalls = reordered
+	}
 	batchConflictWarnings := detectBatchEditConflicts(toolCalls)
 	seenReadOnly := make(map[dedupKey]int)
 

@@ -169,6 +169,37 @@ func (o *overseerState) reset() {
 	o.reportGateFired = false
 }
 
+// noteRetrievalCall counts the successful retrieval tool calls (web_search /
+// web_fetch) of the current run. researchReportGate fires once per run when
+// retrievalCalls reaches researchReportGateMinCalls; the counter lost its only
+// writer when the dead-code sweep (c6cd35d84) removed recordToolCall, so the
+// research-synthesis gate could never trigger. Errors are not counted (same
+// semantics as the original writer).
+func (o *overseerState) noteRetrievalCall(toolName string, isError bool) {
+	if isError {
+		return
+	}
+	switch toolName {
+	case "web_search", "web_fetch":
+	default:
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if toolName == "web_search" {
+		o.searchCalls++
+	} else {
+		o.fetchCalls++
+	}
+}
+
+// retrievalCalls reports the successful search + fetch calls of this run.
+func (o *overseerState) retrievalCalls() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.searchCalls + o.fetchCalls
+}
+
 func (a *Agent) resetOverseer(runTask string) {
 	if a.overseer == nil {
 		return

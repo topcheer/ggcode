@@ -19,7 +19,80 @@ var parallelWaitTools = map[string]bool{
 
 const parallelWaitMaxConcurrent = 8
 
+// orderWaitToolsLast returns toolCalls with the wait-family calls
+// (wait_agent / teammate_results) moved after every other call of the
+// batch, plus perm where perm[newIndex] = oldIndex. The relative order
+// inside each group is preserved, so a batch like [wait a1, spawn a1, read x,
+// wait a2] executes as [spawn a1, read x, wait a1, wait a2]: every
+// spawn_agent of the batch has run before any wait_agent of the same batch,
+// so the waits observe agents spawned in this very batch instead of the
+// previous turn's (or a nonexistent) agent. When no reordering is needed the
+// input slice and a nil permutation are returned.
+func orderWaitToolsLast(toolCalls []provider.ToolCallDelta) ([]provider.ToolCallDelta, []int) {
+	firstWait := -1
+	for i, tc := range toolCalls {
+		if parallelWaitTools[tc.Name] {
+			firstWait = i
+			break
+		}
+	}
+	if firstWait < 0 {
+		return toolCalls, nil
+	}
+	reordered := false
+	for _, tc := range toolCalls[firstWait:] {
+		if !parallelWaitTools[tc.Name] {
+			reordered = true
+			break
+		}
+	}
+	if !reordered {
+		return toolCalls, nil
+	}
+	out := make([]provider.ToolCallDelta, 0, len(toolCalls))
+	perm := make([]int, 0, len(toolCalls))
+	for i, tc := range toolCalls {
+		if !parallelWaitTools[tc.Name] {
+			out = append(out, tc)
+			perm = append(perm, i)
+		}
+	}
+	for i, tc := range toolCalls {
+		if parallelWaitTools[tc.Name] {
+			out = append(out, tc)
+			perm = append(perm, i)
+		}
+	}
+	return out, perm
+}
+
+// remapPreExecuted re-keys a pre-executed result map after a batch
+// reorder (perm[newIndex] = oldIndex); pre-executed results stay attached
+// to their tool call.
+func remapPreExecuted(results map[int]preExecutedResult, perm []int) map[int]preExecutedResult {
+	if len(results) == 0 {
+		return nil
+	}
+	out := make(map[int]preExecutedResult, len(results))
+	for newIdx, oldIdx := range perm {
+		if res, ok := results[oldIdx]; ok {
+			out[newIdx] = res
+		}
+	}
+	return out
+}
+
 func (a *Agent) preExecuteWaitTools(ctx context.Context, toolCalls []provider.ToolCallDelta) map[int]preExecutedResult {
+	// A wait_agent in a batch that also spawns agents must not run ahead of
+	// the batch: its target may be one of the spawn_agent calls of this very
+	// batch (executed later in runToolBatch). Pre-executing it here would
+	// wait on a previous-turn or nonexistent agent. Such batches fall back
+	// to in-loop execution (spawns first, waits last).
+	for _, tc := range toolCalls {
+		if tc.Name == "spawn_agent" {
+			return nil
+		}
+	}
 	type pending struct {
 		index int
 		name  string
