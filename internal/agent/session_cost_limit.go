@@ -13,8 +13,8 @@ const (
 	sessionCostLimitStopThreshold   = 1.0
 )
 
-var agentSessionCostLimits sync.Map
-
+// sessionCostLimitState is stored on the Agent itself (see Agent.budgetMu):
+// a package-level registry keyed by *Agent would pin every Agent forever.
 type sessionCostLimitState struct {
 	mu                                                   sync.Mutex
 	limitUSD                                             float64
@@ -27,11 +27,16 @@ type sessionCostLimitState struct {
 }
 
 func sessionCostLimitStateFor(a *Agent) *sessionCostLimitState {
-	if v, ok := agentSessionCostLimits.Load(a); ok {
-		return v.(*sessionCostLimitState)
+	if a == nil {
+		return &sessionCostLimitState{}
 	}
-	v, _ := agentSessionCostLimits.LoadOrStore(a, &sessionCostLimitState{})
-	return v.(*sessionCostLimitState)
+	a.budgetMu.Lock()
+	if a.sessionCostLimitState == nil {
+		a.sessionCostLimitState = &sessionCostLimitState{}
+	}
+	st := a.sessionCostLimitState
+	a.budgetMu.Unlock()
+	return st
 }
 
 func (a *Agent) SetSessionCostLimit(limitUSD, inputPerM, outputPerM, cacheReadPerM, cacheWritePerM float64) {

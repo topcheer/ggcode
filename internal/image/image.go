@@ -3,6 +3,7 @@ package image
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -13,6 +14,29 @@ import (
 )
 
 const MaxSize = 20 * 1024 * 1024
+
+// MaxPixels is the largest pixel count Decode accepts. image.Decode allocates
+// the full decoded bitmap up front (Width*Height*4 bytes for RGBA), so a
+// ~100 KB PNG whose IHDR declares 65535x65535 asks for a 17 GB buffer
+// before a single pixel is read: a decompression bomb that OOM-kills the
+// process. 50M pixels is ~200 MB RGBA worst case - far above anything a
+// model endpoint accepts, and well below OOM territory. The check runs right
+// after the cheap DecodeConfig header parse, before the allocating decode.
+const MaxPixels = 50_000_000
+
+// checkPixelBudget rejects dimensions whose decoded bitmap would exceed
+// MaxPixels. Non-positive dimensions are left to the decoder, which reports
+// the real format error.
+func checkPixelBudget(width, height int) error {
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+	pixels := int64(width) * int64(height)
+	if pixels > MaxPixels {
+		return fmt.Errorf("image dimensions %dx%d (%d pixels) exceed the %d pixel limit", width, height, pixels, MaxPixels)
+	}
+	return nil
+}
 
 func ReadLimited(r io.Reader, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, limit+1))
@@ -75,14 +99,28 @@ func Decode(data []byte) (Image, error) {
 
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-
 		if mime == MIMEWEBP {
+			// No WebP decoder is registered, so DecodeConfig cannot vet the
+			// header. The dimensions are still in the RIFF chunks, and the raw
+			// bytes are handed downstream (providers, converters) where they may
+			// be decoded - apply the same pixel budget to the parsed header.
+			if w, h, ok := webpDimensions(data); ok {
+				if err := checkPixelBudget(w, h); err != nil {
+					return Image{}, err
+				}
+			}
 			return Image{
 				Data: data,
 				MIME: mime,
 			}, nil
 		}
 		return Image{}, fmt.Errorf("failed to decode image: %w", err)
+	}
+
+	// Covers GIF too: its frame is not decoded here, but the declared canvas
+	// is what any later decode allocates.
+	if err := checkPixelBudget(cfg.Width, cfg.Height); err != nil {
+		return Image{}, err
 	}
 
 	if mime != MIMEGIF {
@@ -101,6 +139,51 @@ func Decode(data []byte) (Image, error) {
 
 func EncodeBase64(img Image) string {
 	return base64.StdEncoding.EncodeToString(img.Data)
+}
+
+// webpDimensions parses the canvas size out of a RIFF/WEBP header without
+// decoding: VP8X (extended) carries it directly, VP8L (lossless) packs
+// width-1/height-1 into 14-bit fields, VP8 (lossy keyframe) into 14-bit
+// fields of the frame header. ok is false for truncated or unrecognized
+// headers.
+func webpDimensions(data []byte) (width, height int, ok bool) {
+	if len(data) < 12 || !bytes.Equal(data[0:4], []byte("RIFF")) || !bytes.Equal(data[8:12], []byte("WEBP")) {
+		return 0, 0, false
+	}
+	for off := 12; off+8 <= len(data); {
+		fourcc := data[off : off+4]
+		size := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
+		payload := data[off+8:]
+		if size > len(payload) {
+			size = len(payload)
+		}
+		payload = payload[:size]
+		switch string(fourcc) {
+		case "VP8X":
+			// 1 byte flags + 3 reserved + 3 canvas width-1 + 3 canvas height-1.
+			if len(payload) < 10 {
+				return 0, 0, false
+			}
+			w := int(payload[4]) | int(payload[5])<<8 | int(payload[6])<<16
+			h := int(payload[7]) | int(payload[8])<<8 | int(payload[9])<<16
+			return w + 1, h + 1, true
+		case "VP8L":
+			if len(payload) < 5 || payload[0] != 0x2f {
+				return 0, 0, false
+			}
+			bits := binary.LittleEndian.Uint32(payload[1:5])
+			return int(bits&0x3FFF) + 1, int((bits>>14)&0x3FFF) + 1, true
+		case "VP8 ":
+			if len(payload) < 10 {
+				return 0, 0, false
+			}
+			w := int(binary.LittleEndian.Uint16(payload[6:8]) & 0x3FFF)
+			h := int(binary.LittleEndian.Uint16(payload[8:10]) & 0x3FFF)
+			return w, h, true
+		}
+		off += 8 + size + size%2 // chunks are word aligned
+	}
+	return 0, 0, false
 }
 
 // errNotConvertible marks a file no conversion applies to, so ReadFile goes

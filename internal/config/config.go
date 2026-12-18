@@ -44,6 +44,19 @@ var (
 	configFileLocks   = map[string]*sync.Mutex{}
 )
 
+// lockConfigFile serializes writers of one config file. The sync.Mutex only
+// orders goroutines inside this process: the TUI, desktop app, daemon and
+// one-shot `ggcode config set` / `auth login` invocations are separate
+// processes, so their read-modify-write cycles (patchConfigFile: ReadFile →
+// Marshal → AtomicWriteFile) interleaved freely and silently dropped each
+// other's keys (115 of 300 writes lost in a two-process repro). The flock on
+// "<path>.lock" closes that gap; on top of the in-process mutex it also
+// covers Save, the IM/external-section patches and the load write-back.
+//
+// Lock order is in-process mutex first, then flock; every writer releases in
+// reverse. flock is per open file description, so a nested lock of the same
+// path would block - none exists today (the in-process mutex would already
+// deadlock there).
 func lockConfigFile(path string) func() {
 	if path == "" {
 		return func() {}
@@ -56,7 +69,17 @@ func lockConfigFile(path string) func() {
 	}
 	configFileLocksMu.Unlock()
 	mu.Lock()
-	return mu.Unlock
+	unlockFile, err := util.FileLock(path + ".lock")
+	if err != nil {
+		// Same fail-open posture as internal/auth: an unwritable config dir
+		// must not make every save fail, and the in-process mutex still holds.
+		debug.Log("config", "config file lock unavailable for %s (proceeding unlocked): %v", path, err)
+		return mu.Unlock
+	}
+	return func() {
+		unlockFile()
+		mu.Unlock()
+	}
 }
 
 type ModelLimitConfig struct {
@@ -1336,7 +1359,7 @@ func Load(path string) (*Config, error) {
 			delete(raw, "system_prompt")
 
 			unlock := lockConfigFile(path)
-			rewriteErr := rewriteYAML(path, raw)
+			rewriteErr := rewriteConfigDroppingSystemPrompt(path, raw)
 			unlock()
 			if rewriteErr != nil {
 				debug.Log("config", "failed to rewrite config after removing system_prompt: %v", rewriteErr)
@@ -2115,6 +2138,29 @@ func rewriteYAML(path string, raw map[string]interface{}) error {
 		return err
 	}
 	return writeSecureConfigFile(path, data)
+}
+
+// rewriteConfigDroppingSystemPrompt removes the legacy system_prompt key
+// from disk. Load parsed the file before taking the config lock, so writing
+// that map back would drop any key another process (config set / auth
+// login / the TUI) wrote in between. The file is therefore re-read under the
+// lock; fallback is Load's already-parsed map, used only when the re-read
+// itself fails so the migration still happens.
+func rewriteConfigDroppingSystemPrompt(path string, fallback map[string]interface{}) error {
+	data, err := os.ReadFile(path)
+	if err == nil {
+		fresh := map[string]interface{}{}
+		if err = yaml.Unmarshal(data, &fresh); err == nil {
+			if _, has := fresh["system_prompt"]; !has {
+				return nil
+			}
+			delete(fresh, "system_prompt")
+			// Same on-disk effect the in-memory pass applies to raw.
+			migrateLegacyA2AAPIKey(fresh)
+			return rewriteYAML(path, fresh)
+		}
+	}
+	return rewriteYAML(path, fallback)
 }
 
 var outputStyleOrder = []string{"", "concise", "detailed", "socratic"}

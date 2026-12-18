@@ -217,6 +217,20 @@ func commandMayRewriteWorkspace(name, args string) bool {
 	return false
 }
 
+// reset drops every recorded call. The fingerprint is tool+args only (no
+// working dir), so after a worktree switch an identical mutating call would
+// be "suppressed as duplicate" and replay the previous tree's output instead
+// of running in the new one. Bumping the epoch alone would be enough to
+// invalidate lookups; clearing keeps the table bounded too.
+func (l *toolDedupLedger) reset() {
+	l.mu.Lock()
+	l.table = make(map[string]toolDedupEntry, 8)
+	l.crashTable = make(map[string]time.Time)
+	l.count = 0
+	l.epoch++
+	l.mu.Unlock()
+}
+
 func (l *toolDedupLedger) fingerprint(name, args string) string {
 	h := sha256.Sum256([]byte(name + "\x00" + args + "\x00" + fmt.Sprint(l.epoch)))
 	return hex.EncodeToString(h[:])

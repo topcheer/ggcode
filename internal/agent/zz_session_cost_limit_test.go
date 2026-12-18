@@ -7,7 +7,6 @@ import (
 
 func TestSessionCostLimitThresholds(t *testing.T) {
 	a := &Agent{}
-	defer agentSessionCostLimits.Delete(a)
 
 	a.SetSessionCostLimit(1.00, 10, 0, 0, 0)
 	if got := a.SessionCostLimit(); got != 1.00 {
@@ -39,7 +38,6 @@ func TestSessionCostLimitThresholds(t *testing.T) {
 
 func TestSessionCostLimitDisabledAndUnpriced(t *testing.T) {
 	a := &Agent{}
-	defer agentSessionCostLimits.Delete(a)
 
 	a.SetSessionCostLimit(0, 10, 10, 0, 0)
 	if msg, stop := a.RecordSessionCostUsage(1_000_000, 0, 0, 0); msg != "" || stop {
@@ -67,7 +65,6 @@ func TestSessionCostLimitDisabledAndUnpriced(t *testing.T) {
 
 func TestSessionCostLimitCachePricing(t *testing.T) {
 	a := &Agent{}
-	defer agentSessionCostLimits.Delete(a)
 
 	a.SetSessionCostLimit(1.00, 0, 5, 1, 2)
 

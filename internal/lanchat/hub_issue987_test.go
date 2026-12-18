@@ -117,6 +117,9 @@ func TestIssue987DuplicateMessageDeduped(t *testing.T) {
 	})
 
 	msg := agentDirectMsg("msg-987-dup", RoleAgent)
+	// Auto-approval (and with it the on-auto-approve callback under test)
+	// requires a signature-verified sender; from_role is self-reported.
+	signForDelivery(t, &msg)
 	h.HandleIncomingMessage(msg)
 
 	deadline := time.Now().Add(2 * time.Second)

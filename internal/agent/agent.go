@@ -240,6 +240,18 @@ type Agent struct {
 	latencyTracker             *LatencyTracker
 	commandCache               *commandCache
 
+	// Session budget/limit state lives on the Agent itself, lazily built
+	// under budgetMu. It used to live in package-level sync.Map registries
+	// keyed by *Agent, which pinned every Agent forever: a2a builds one Agent
+	// per request and ACP one per session, and no production path calls
+	// Close(), so each request leaked the Agent plus its context manager and
+	// transcript. Guarded by its own mutex (not a.mu) because RuntimeStats
+	// reads SessionTokenUsed/SessionTokenBudget with a.mu held.
+	budgetMu                  sync.Mutex
+	sessionTokenBudgetState   *sessionTokenBudgetState
+	sessionCostLimitState     *sessionCostLimitState
+	sessionTimeBudgetStatePtr *sessionTimeBudgetState
+
 	toolSearch           *toolSearchState
 	memoryTool           *memoryToolState
 	serverToolSearch     bool
@@ -759,9 +771,14 @@ func (a *Agent) Close() {
 	}
 	a.CancelPreCompact()
 
-	agentSessionTimeBudgets.Delete(a)
-	agentSessionTokenBudgets.Delete(a)
-	agentSessionCostLimits.Delete(a)
+	// Budget state lives on the Agent (no package registry to clean up any
+	// more); drop the references so a Closed Agent kept alive by a caller
+	// does not hold on to it.
+	a.budgetMu.Lock()
+	a.sessionTimeBudgetStatePtr = nil
+	a.sessionTokenBudgetState = nil
+	a.sessionCostLimitState = nil
+	a.budgetMu.Unlock()
 	if a.shutdownCancel != nil {
 		a.shutdownCancel()
 	}
