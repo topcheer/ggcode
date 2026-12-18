@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
@@ -31,7 +32,9 @@ func (s *Shell) OpenUsage() {
 		s.usageInflight = true
 		s.usageLoaded = false
 		provider := s.opts.UsageProvider
-		go func() {
+		// safego.Go only adds panic recovery; the provider still runs off the
+		// UI thread and the result is still applied through s.ui.
+		safego.Go("tui2-usage-fetch", func() {
 			res := provider()
 			s.ui(func() {
 				s.usageInflight = false
@@ -41,7 +44,7 @@ func (s *Shell) OpenUsage() {
 					p.refresh(true)
 				}
 			})
-		}()
+		})
 	}
 	p = s.openListPanel(listPanelConfig{
 		ID:          "usage.panel",
