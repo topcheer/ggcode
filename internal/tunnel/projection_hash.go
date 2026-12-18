@@ -45,8 +45,28 @@ func ProjectionHashPrefix(events []GatewayMessage, limit int) string {
 	if limit > len(ordered) {
 		limit = len(ordered)
 	}
+	return hashReplayEvents(ordered[:limit])
+}
+
+// ProjectionHashSuffix hashes the newest n events in replay order. The
+// relay keeps a bounded suffix of a long session's history (ggcode-relay
+// maxRoomHistoryEvents), so on reconnect its buffer can be exactly our
+// last n events while being shorter than what we hold.
+func ProjectionHashSuffix(events []GatewayMessage, n int) string {
+	if n <= 0 || len(events) == 0 {
+		return ""
+	}
+	ordered := append([]GatewayMessage(nil), events...)
+	SortReplayEvents(ordered)
+	if n >= len(ordered) {
+		return hashReplayEvents(ordered)
+	}
+	return hashReplayEvents(ordered[len(ordered)-n:])
+}
+
+func hashReplayEvents(ordered []GatewayMessage) string {
 	hasher := sha256.New()
-	for i := 0; i < limit; i++ {
+	for i := range ordered {
 		hash := ProjectionEventHash(ordered[i])
 		if hash == "" {
 			continue

@@ -69,6 +69,17 @@ type roomEvent struct {
 	raw       []byte
 }
 
+// maxRoomHistoryEvents bounds the replay buffer a room keeps in memory
+// (and restores from SQLite on a relay restart). Every server broadcast and
+// client message is stored as an opaque blob, so an unbounded history grows
+// for as long as a share session lives; a long session is hundreds of MiB
+// per room. Past the bound the oldest events are dropped: a client resuming
+// from a cursor older than the retained suffix gets the whole suffix (the
+// same path as a cursor the relay no longer knows), and the desktop broker
+// recognises a capped relay buffer as a suffix of its own history instead of
+// re-uploading everything.
+const maxRoomHistoryEvents = 1000
+
 type room struct {
 	token           string
 	sessionID       string
@@ -119,8 +130,21 @@ func (r *room) appendEvent(ev roomEvent) bool {
 		}
 	}
 	r.history = append(r.history, ev)
+	r.trimHistoryLocked()
 	r.lastEventAt = time.Now()
 	return true
+}
+
+// trimHistoryLocked drops the oldest events past maxRoomHistoryEvents.
+// Callers hold r.mu.
+func (r *room) trimHistoryLocked() {
+	if extra := len(r.history) - maxRoomHistoryEvents; extra > 0 {
+		copy(r.history, r.history[extra:])
+		for i := maxRoomHistoryEvents; i < len(r.history); i++ {
+			r.history[i] = roomEvent{}
+		}
+		r.history = r.history[:maxRoomHistoryEvents]
+	}
 }
 
 func (r *room) clearHistoryLocked() {
@@ -141,6 +165,7 @@ func (r *room) hydrateLocked(state persistedRoomState) (bool, int) {
 	r.providerName = state.providerName
 	r.modelName = state.modelName
 	r.history = append([]roomEvent(nil), state.history...)
+	r.trimHistoryLocked()
 	if len(r.history) > 0 {
 		r.lastEventAt = time.Now()
 	}

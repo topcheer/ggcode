@@ -1282,7 +1282,7 @@ func (b *Broker) trustRelayHistory(info RelayConnectedState, currentSessionID st
 		return false
 	}
 	if len(events) != info.HistoryCount {
-		return false
+		return relayHoldsNewestSuffix(info, events)
 	}
 	if ProjectionHash(events) != strings.TrimSpace(info.ProjectionHash) {
 		return false
@@ -1292,6 +1292,25 @@ func (b *Broker) trustRelayHistory(info RelayConnectedState, currentSessionID st
 	}
 	lastEventID := events[len(events)-1].EventID
 	return lastEventID != "" && lastEventID == info.LastEventID
+}
+
+// relayHoldsNewestSuffix reports whether the relay's history is exactly the
+// newest HistoryCount of our events. The relay bounds its room buffer
+// (ggcode-relay maxRoomHistoryEvents), so a session longer than that bound
+// reconnects with a shorter relay history even though the relay is missing
+// nothing we still expect it to hold. Treated as a mismatch, that forced a
+// full replace_history re-upload on every reconnect of a long session.
+func relayHoldsNewestSuffix(info RelayConnectedState, events []GatewayMessage) bool {
+	n := info.HistoryCount
+	if n <= 0 || n >= len(events) || strings.TrimSpace(info.LastEventID) == "" {
+		return false
+	}
+	if strings.TrimSpace(info.ProjectionHash) == "" || ProjectionHashSuffix(events, n) != strings.TrimSpace(info.ProjectionHash) {
+		return false
+	}
+	ordered := append([]GatewayMessage(nil), events...)
+	SortReplayEvents(ordered)
+	return ordered[len(ordered)-1].EventID == info.LastEventID
 }
 
 func (b *Broker) relayRecoveryPlan(info RelayConnectedState, currentSessionID string) (relayRecoveryPlan, []GatewayMessage) {
@@ -1345,6 +1364,11 @@ func (b *Broker) relayRecoveryPlan(info RelayConnectedState, currentSessionID st
 	}
 	if info.HistoryCount == 0 {
 		return relayRecoveryPlan{replayFrom: 0}, events
+	}
+	if relayHoldsNewestSuffix(info, events) {
+		// The relay capped its buffer and holds our newest events: nothing to
+		// re-upload, the older events were dropped by design.
+		return relayRecoveryPlan{trusted: true}, events
 	}
 	if info.HistoryCount > len(events) || info.LastEventID == "" {
 		return relayRecoveryPlan{reset: true, replayFrom: 0}, events
