@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -282,8 +283,41 @@ func (t *UDPTransport) Stop() {
 	t.wg.Wait()
 }
 
-func (t *UDPTransport) readLoop(conn *net.UDPConn, label string) {
+// udpReadConn is the part of *net.UDPConn the read loop uses.
+type udpReadConn interface {
+	ReadFromUDP(b []byte) (int, *net.UDPAddr, error)
+}
+
+const (
+	// udpReadTemporaryBackoff pauses briefly after a temporary read error
+	// (EINTR, ENOBUFS, ...) so a datagram burst is not held up.
+	udpReadTemporaryBackoff = 20 * time.Millisecond
+	// udpReadBackoffInitial / udpReadBackoffMax bound the exponential backoff
+	// after a persistent read error (socket in a failed state, interface
+	// gone). ReadFromUDP then returns the same error immediately, so a bare
+	// retry spins the core at 100% and floods the debug log.
+	udpReadBackoffInitial = 50 * time.Millisecond
+	udpReadBackoffMax     = 2 * time.Second
+)
+
+// udpReadBackoff returns the pause for err given the previous pause.
+func udpReadBackoff(err error, prev time.Duration) time.Duration {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Temporary() {
+		return udpReadTemporaryBackoff
+	}
+	if prev < udpReadBackoffInitial {
+		return udpReadBackoffInitial
+	}
+	if next := prev * 2; next < udpReadBackoffMax {
+		return next
+	}
+	return udpReadBackoffMax
+}
+
+func (t *UDPTransport) readLoop(conn udpReadConn, label string) {
 	buf := make([]byte, 64*1024)
+	backoff := time.Duration(0)
 	for {
 		select {
 		case <-t.stopCh:
@@ -296,10 +330,23 @@ func (t *UDPTransport) readLoop(conn *net.UDPConn, label string) {
 			case <-t.stopCh:
 				return
 			default:
-				debug.Log("lanchat-udp", "%s read error: %v", label, err)
-				continue
 			}
+			if errors.Is(err, net.ErrClosed) {
+				// Only Stop closes the read sockets, and it has not necessarily
+				// won the race to stopCh yet; a closed socket cannot come back.
+				debug.Log("lanchat-udp", "%s read loop: socket closed: %v", label, err)
+				return
+			}
+			backoff = udpReadBackoff(err, backoff)
+			debug.Log("lanchat-udp", "%s read error, retrying in %s: %v", label, backoff, err)
+			select {
+			case <-t.stopCh:
+				return
+			case <-time.After(backoff):
+			}
+			continue
 		}
+		backoff = 0
 
 		data := make([]byte, n)
 		copy(data, buf[:n])
