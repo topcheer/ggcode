@@ -29,6 +29,11 @@ func (s *Shell) lanChatAvailable() bool {
 	return s != nil && s.lanChat != nil && s.lanChat.Available()
 }
 
+const (
+	lanChatRoleHuman = "human"
+	lanChatRoleAgent = "agent"
+)
+
 func (s *Shell) submitChatMessage(text string) {
 	if s == nil {
 		return
@@ -48,7 +53,7 @@ func (s *Shell) submitChatMessage(text string) {
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Unknown LAN chat user") + ": @" + target}, true)
 			return
 		}
-		if err := s.lanChat.SendDirect(p.NodeID, p.Role, body); err != nil {
+		if err := s.lanChat.SendDirect(p.NodeID, lanChatTargetRole(p, target), body); err != nil {
 			s.appendEntry(&Entry{Kind: EntryError, Text: "LAN chat send failed: " + err.Error()}, true)
 			return
 		}
@@ -75,6 +80,18 @@ func splitLanChatTarget(text string) (target, body string) {
 		body = strings.TrimSpace(fields[1])
 	}
 	return target, body
+}
+
+// lanChatTargetRole maps the mentioned nickname to the lanchat delivery
+// role. p.Role is the seat's display role (developer, qa, ...), not the
+// message target: an @agent-nick DM must carry toRole=agent so the peer
+// routes it into its agent loop, while an @human-nick DM stays human.
+func lanChatTargetRole(p LANChatParticipant, target string) string {
+	target = strings.TrimSpace(strings.TrimPrefix(target, "@"))
+	if target != "" && strings.EqualFold(p.AgentNick, target) {
+		return lanChatRoleAgent
+	}
+	return lanChatRoleHuman
 }
 
 func (s *Shell) findLanChatParticipant(nick string) (LANChatParticipant, bool) {

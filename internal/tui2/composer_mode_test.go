@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -169,7 +170,7 @@ func TestComposerShellModeFailure(t *testing.T) {
 
 func TestComposerChatModeBroadcastAndDirect(t *testing.T) {
 	sink := &fakeLanChatSink{available: true, participants: []LANChatParticipant{
-		{NodeID: "node-a", HumanNick: "alice", Role: "human", Online: true},
+		{NodeID: "node-a", HumanNick: "alice", AgentNick: "alice_agent", Role: "developer", Online: true},
 	}}
 	sh, app, sim, stop := newModeTestShell(t, sink)
 	defer stop()
@@ -200,6 +201,73 @@ func TestComposerChatModeBroadcastAndDirect(t *testing.T) {
 	sink.mu.Unlock()
 	if len(got) != 1 || got[0] != "node-a|human|hi" {
 		t.Fatalf("direct messages = %#v", got)
+	}
+
+	sh.ui(func() { sh.submitChatMessage("@alice_agent run the tests") })
+	waitForUI(t, app, "agent direct sent", func() bool {
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		return len(sink.directs) == 2
+	})
+	sink.mu.Lock()
+	got = append([]string(nil), sink.directs...)
+	sink.mu.Unlock()
+	if len(got) != 2 || got[1] != "node-a|agent|run the tests" {
+		t.Fatalf("agent direct messages = %#v", got)
+	}
+}
+
+func TestLanChatTargetRole(t *testing.T) {
+	p := LANChatParticipant{NodeID: "node-a", HumanNick: "alice", AgentNick: "alice_agent", Role: "developer"}
+	for _, tc := range []struct {
+		target string
+		want   string
+	}{
+		{target: "alice", want: lanChatRoleHuman},
+		{target: "@alice", want: lanChatRoleHuman},
+		{target: "alice_agent", want: lanChatRoleAgent},
+		{target: "@alice_agent", want: lanChatRoleAgent},
+		{target: "node-a", want: lanChatRoleHuman},
+	} {
+		if got := lanChatTargetRole(p, tc.target); got != tc.want {
+			t.Fatalf("lanChatTargetRole(%q) = %q, want %q", tc.target, got, tc.want)
+		}
+	}
+}
+
+func TestSubmitExternalBypassesChatMode(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{WorkingDir: t.TempDir(), SessionID: "external"}}
+	got := make(chan string, 1)
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		got <- prompt
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sink := &fakeLanChatSink{available: true}
+	sh := New(Options{App: app, SessionName: "external", Backend: backend, LANChat: sink})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+
+	sh.ui(func() { sh.enterComposerMode(composerChat) })
+	waitForUI(t, app, "chat mode", func() bool { return sh.composerMode == composerChat })
+
+	sh.SubmitExternal("[LAN Chat from peer]: run the tests")
+	select {
+	case prompt := <-got:
+		if prompt != "[LAN Chat from peer]: run the tests" {
+			t.Fatalf("agent prompt = %q", prompt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("external prompt did not start an agent turn")
+	}
+
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if len(sink.broadcasts) != 0 || len(sink.directs) != 0 {
+		t.Fatalf("external prompt leaked into LAN chat: broadcasts=%#v directs=%#v", sink.broadcasts, sink.directs)
 	}
 }
 

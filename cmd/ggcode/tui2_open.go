@@ -1438,6 +1438,9 @@ func runOpenTUI(
 			return fmt.Errorf("unknown cron action %q", action)
 		},
 	})
+	if deps.lanchat != nil {
+		wireOpenTUILanChat(deps.lanchat, sh.SubmitExternal)
+	}
 	if deps.imMgr != nil {
 		var pairingMu sync.Mutex
 		lastPairing := ""
@@ -2657,6 +2660,18 @@ func openTUIPluginInfos(mgr *plugin.Manager) []tui2.PluginInfo {
 		})
 	}
 	return out
+}
+
+// wireOpenTUILanChat routes auto-approved LAN chat agent messages into the
+// tui2 agent loop. Without this callback the hub accepts and approves the
+// message but nothing starts a local turn, so peer agents never get a reply.
+func wireOpenTUILanChat(hub *lanchat.Hub, submit func(string)) {
+	if hub == nil || submit == nil {
+		return
+	}
+	hub.SetOnAutoApprove(func(msg lanchat.Message) {
+		submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content))
+	})
 }
 
 func newTUI2LanChatSink(hub *lanchat.Hub) *tui2LanChatSink {
