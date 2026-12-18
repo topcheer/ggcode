@@ -127,13 +127,94 @@ func (s *Store) Delete(providerID string) error {
 }
 
 func (s *Store) withFileLock(fn func(map[string]Info) error, all map[string]Info) error {
+	return s.withLock(func() error { return fn(all) })
+}
+
+// withLock runs fn under the store's cross-process file lock. Fail-open like
+// the save paths: an unwritable directory must not make every store
+// operation fail, and the per-path in-process mutex still holds.
+func (s *Store) withLock(fn func() error) error {
 	unlock, err := util.FileLock(s.path + ".lock")
 	if err != nil {
 		debug.Log("auth", "auth store lock unavailable (proceeding unlocked): %v", err)
-		return fn(all)
+		return fn()
 	}
 	defer unlock()
-	return fn(all)
+	return fn()
+}
+
+// sameRefreshSnapshot reports whether the on-disk record cur is still the
+// snapshot a refresh was started from.
+func sameRefreshSnapshot(cur, stale Info) bool {
+	return cur.UpdatedAt.Equal(stale.UpdatedAt) &&
+		cur.RefreshToken == stale.RefreshToken &&
+		cur.AccessToken == stale.AccessToken
+}
+
+// SaveIfStale persists fresh unless the on-disk record for the provider has
+// moved on since the caller read stale - another ggcode process completed the
+// same refresh meanwhile, or the user re-logged in or out. A moved-on record
+// is kept and returned untouched so a slow refresher never overwrites a
+// credential fresher than its own; an absent one is not resurrected (nil).
+// The comparison and the write both run under the store's cross-process
+// file lock with a fresh read inside it.
+func (s *Store) SaveIfStale(stale, fresh *Info) (*Info, error) {
+	if stale == nil || fresh == nil {
+		return nil, fmt.Errorf("auth info is nil")
+	}
+	return s.swapIfStale(stale, fresh)
+}
+
+// DeleteIfStale removes stale.ProviderID unless the on-disk record has moved
+// on since the caller read stale. A refresh token the server rejects because
+// another process already rotated it must not take that process's new
+// credential down with it. Returns the record kept on disk (nil when it was
+// deleted or already gone).
+func (s *Store) DeleteIfStale(stale *Info) (*Info, error) {
+	if stale == nil {
+		return nil, fmt.Errorf("auth info is nil")
+	}
+	return s.swapIfStale(stale, nil)
+}
+
+// swapIfStale is the compare-and-swap behind SaveIfStale/DeleteIfStale:
+// fresh replaces the record when it is still the stale snapshot, nil removes
+// it; otherwise the current record wins and is returned as kept.
+func (s *Store) swapIfStale(stale, fresh *Info) (*Info, error) {
+	providerID := strings.TrimSpace(stale.ProviderID)
+	if providerID == "" {
+		return nil, fmt.Errorf("provider id is empty")
+	}
+	m := muFor(s.path)
+	m.Lock()
+	defer m.Unlock()
+
+	var kept *Info
+	err := s.withLock(func() error {
+		all, err := s.loadAll()
+		if err != nil {
+			return err
+		}
+		cur, ok := all[providerID]
+		if !ok || !sameRefreshSnapshot(cur, *stale) {
+			if ok {
+				c := cur
+				kept = &c
+			}
+			return nil
+		}
+		if fresh == nil {
+			delete(all, providerID)
+		} else {
+			next := *fresh
+			next.ProviderID = providerID
+			next.UpdatedAt = time.Now()
+			all[providerID] = next
+			kept = &next
+		}
+		return s.saveAll(all)
+	})
+	return kept, err
 }
 
 func (i *Info) IsExpired() bool {

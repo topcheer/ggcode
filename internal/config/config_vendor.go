@@ -699,24 +699,48 @@ func refreshClaudeOAuthToken(store *auth.Store) (string, error) {
 	if strings.TrimSpace(info.RefreshToken) == "" {
 		return "", fmt.Errorf("claude oauth: token expired and no refresh token available; run /login to re-authenticate")
 	}
+	return refreshClaudeOAuthFrom(store, info)
+}
 
+// refreshClaudeOAuthFrom performs the refresh from the snapshot `stale` the
+// caller just read and settles the result against the store with
+// compare-and-swap semantics (auth.Store.SaveIfStale / DeleteIfStale).
+// claudeRefreshMu only serializes goroutines of THIS process: two ggcode
+// processes can load the same expired token and refresh it at once. Each then
+// holds its own stale snapshot, and the one finishing later must neither
+// overwrite the credential the other already stored nor - when the server
+// rejects the already-rotated refresh token - delete it.
+func refreshClaudeOAuthFrom(store *auth.Store, stale *auth.Info) (string, error) {
 	refreshCtx, cancelRefresh := context.WithTimeout(context.Background(), 30*time.Second)
-	refreshed, refreshErr := auth.RefreshClaudeToken(refreshCtx, info.RefreshToken)
+	refreshed, refreshErr := auth.RefreshClaudeToken(refreshCtx, stale.RefreshToken)
 	cancelRefresh()
 	if refreshErr == nil && refreshed != nil {
-
-		if saveErr := store.Save(refreshed); saveErr != nil {
-
+		kept, saveErr := store.SaveIfStale(stale, refreshed)
+		if saveErr != nil {
 			debug.Log("config", "claude oauth: token refreshed but persisting failed (refresh token lost on restart): %v", saveErr)
 			return "", fmt.Errorf("claude oauth: refreshed token could not be persisted (disk/permission error); re-authenticate before restarting: %w", saveErr)
 		}
-		return strings.TrimSpace(refreshed.AccessToken), nil
+		if kept == nil {
+			return "", fmt.Errorf("claude oauth: credentials were removed by another process during the refresh; run /login to re-authenticate")
+		}
+		if at := strings.TrimSpace(kept.AccessToken); at != "" {
+			return at, nil
+		}
+		return "", fmt.Errorf("claude oauth: refreshed token has no access token; run /login to re-authenticate")
 	}
 
 	if isPermanentRefreshFailure(refreshErr) {
 		debug.Log("config", "claude oauth: refresh token permanently rejected (clearing dead token): %v", refreshErr)
-		if delErr := store.Delete(auth.ProviderAnthropic); delErr != nil {
+		kept, delErr := store.DeleteIfStale(stale)
+		if delErr != nil {
 			debug.Log("config", "claude oauth: clearing dead token failed: %v", delErr)
+		}
+		// Another process already rotated the refresh token and stored the
+		// result: that credential stays, and it serves this caller too.
+		if kept != nil && !kept.IsExpired() {
+			if at := strings.TrimSpace(kept.AccessToken); at != "" {
+				return at, nil
+			}
 		}
 	}
 	debug.Log("config", "claude oauth: token refresh failed (re-authentication required): %v", refreshErr)
@@ -757,16 +781,30 @@ func refreshOpenCodeOAuthToken(store *auth.Store) (string, error) {
 		if tok.ExpiresIn > 0 {
 			next.ExpiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second)
 		}
-		if saveErr := store.Save(next); saveErr != nil {
+		// Compare-and-swap against the snapshot read above: a concurrent refresh in
+		// another ggcode process must not be overwritten by this later result.
+		kept, saveErr := store.SaveIfStale(info, next)
+		if saveErr != nil {
 			return "", fmt.Errorf("opencode oauth: refreshed token could not be persisted; re-run `ggcode login opencode` before restarting: %w", saveErr)
 		}
-		return strings.TrimSpace(tok.AccessToken), nil
+		if kept == nil {
+			return "", fmt.Errorf("opencode oauth: credentials were removed by another process during the refresh; run `ggcode login opencode`")
+		}
+		return strings.TrimSpace(kept.AccessToken), nil
 	}
 
 	if isPermanentRefreshFailure(refreshErr) {
 		debug.Log("config", "opencode oauth: refresh token permanently rejected (clearing dead token): %v", refreshErr)
-		if delErr := store.Delete("opencode"); delErr != nil {
+		// Only clears a token that is still the one this refresh tried; a newer
+		// credential stored by another process is kept and used instead.
+		kept, delErr := store.DeleteIfStale(info)
+		if delErr != nil {
 			debug.Log("config", "opencode oauth: clearing dead token failed: %v", delErr)
+		}
+		if kept != nil && !kept.IsExpired() {
+			if at := strings.TrimSpace(kept.AccessToken); at != "" {
+				return at, nil
+			}
 		}
 	}
 	return "", fmt.Errorf("opencode oauth token refresh failed (run `ggcode login opencode`): %w", refreshErr)

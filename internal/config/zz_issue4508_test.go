@@ -27,7 +27,10 @@ func TestIssue4508_OpenCodePermanentFailureClearsToken(t *testing.T) {
 	if !strings.Contains(fn, "isPermanentRefreshFailure(refreshErr)") {
 		t.Fatal("#4508 regression: no permanent-failure branch in the opencode path")
 	}
-	if !strings.Contains(fn, `store.Delete("opencode")`) {
+	// The delete is stale-guarded (DeleteIfStale only removes the token this
+	// refresh actually tried, never a newer one stored by another process),
+	// but a permanently rejected refresh token is still cleared.
+	if !strings.Contains(fn, "store.DeleteIfStale(") {
 		t.Fatal("#4508 regression: dead token not deleted on permanent rejection")
 	}
 }

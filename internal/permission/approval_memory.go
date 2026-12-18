@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/url"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -43,22 +42,19 @@ func NewApprovalMemory() *ApprovalMemory {
 	}
 }
 
+// pathSignature keys approval memory on the exact path the user approved:
+// tilde expanded, absolute, symlinks resolved (MakeKey appends the tool
+// name). It used to generalise to "directory + extension" (and *_test.go), so
+// three approvals of ~/.ssh/config silently auto-approved ~/.ssh/authorized_keys
+// and every other extensionless file in that directory. Widening to a whole
+// directory is left to explicit directory-path rules; memory never exceeds
+// the path it was given. A target that does not exist yet (new file) resolves
+// through its nearest existing parent, as the sandbox does.
 func pathSignature(path string) string {
 	if path == "" {
 		return ""
 	}
-	dir := filepath.Dir(path)
-	ext := filepath.Ext(path)
-	if ext == "" {
-
-		return dir
-	}
-
-	base := filepath.Base(path)
-	if strings.HasSuffix(base, "_test"+ext) {
-		return filepath.Join(dir, "*_test"+ext)
-	}
-	return filepath.Join(dir, "*"+ext)
+	return resolvePath(expandTilde(path))
 }
 
 func commandSignature(cmd string) string {

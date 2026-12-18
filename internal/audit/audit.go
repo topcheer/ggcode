@@ -6,11 +6,17 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -99,13 +105,53 @@ func hashEntry(e Entry) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Ledger is one handle on a ledger file. Every handle this process opens on
+// the same file shares a single ledgerCore, so Seq and PrevHash are computed
+// from one chain head rather than one per handle.
 type Ledger struct {
-	mu      sync.Mutex
+	core    *ledgerCore
 	path    string
 	session string
-	f       *os.File
-	seq     int64
-	prev    string
+}
+
+// ledgerCore is the per-file state shared by all Ledger handles of this
+// process. Handles used to carry their own seq/prev: two handles on one
+// ledger (one per agent in a session, say) both computed Seq+1 and PrevHash
+// from their own stale head, and interleaved appends forked the chain. The
+// core serializes appends in-process and, under the ledger's cross-process
+// file lock, re-reads the file tail so entries written by another ggcode
+// process are adopted before the next PrevHash is computed.
+type ledgerCore struct {
+	mu   sync.Mutex
+	key  string
+	path string
+	f    *os.File
+	seq  int64
+	prev string
+	size int64 // file size after the last entry this process observed
+	refs int
+}
+
+var ledgerRegistry = struct {
+	mu    sync.Mutex
+	cores map[string]*ledgerCore
+}{cores: map[string]*ledgerCore{}}
+
+// ledgerKey canonicalises a ledger path for the registry: absolute, with the
+// parent directory's symlinks resolved. The file itself may not exist yet on
+// the first open, and resolving only the existing directory keeps the key
+// stable across that first open (/tmp -> /private/tmp on macOS would
+// otherwise hand the first and the second open of one file different keys).
+func ledgerKey(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = filepath.Clean(path)
+	}
+	dir, base := filepath.Split(abs)
+	if resolved, err := filepath.EvalSymlinks(filepath.Clean(dir)); err == nil {
+		abs = filepath.Join(resolved, base)
+	}
+	return filepath.Clean(abs)
 }
 
 type headFile struct {
@@ -116,24 +162,24 @@ type headFile struct {
 }
 
 func Open(path, session string) (*Ledger, error) {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	key := ledgerKey(path)
+	ledgerRegistry.mu.Lock()
+	defer ledgerRegistry.mu.Unlock()
+	if core, ok := ledgerRegistry.cores[key]; ok {
+		core.refs++
+		return &Ledger{core: core, path: path, session: session}, nil
+	}
+
+	f, err := os.OpenFile(key, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("audit: open ledger: %w", err)
 	}
-	l := &Ledger{path: path, session: session, f: f, prev: GenesisPrevHash}
-	entries, scanErr := scanEntries(path)
-	if scanErr == nil && len(entries) > 0 && isMalformedSentinel(entries[len(entries)-1]) {
-		_ = truncateTornTail(f)
-		entries, scanErr = scanEntries(path)
-	}
-	if scanErr == nil && len(entries) > 0 {
-		last := entries[len(entries)-1]
-		if !isMalformedSentinel(last) {
-			l.seq = last.Seq
-			l.prev = last.Hash
-		}
-	}
-	return l, nil
+	core := &ledgerCore{key: key, path: key, f: f, prev: GenesisPrevHash, refs: 1}
+	unlock := core.lockFile()
+	_ = core.rebuild()
+	unlock()
+	ledgerRegistry.cores[key] = core
+	return &Ledger{core: core, path: path, session: session}, nil
 }
 
 func isMalformedSentinel(e Entry) bool {
@@ -176,18 +222,126 @@ func truncateTornTail(f *os.File) error {
 
 func (l *Ledger) Path() string { return l.path }
 
+// lockFile takes the ledger's cross-process lock (<ledger>.lock). Same
+// fail-open posture as the config/auth stores: an unwritable directory must
+// not disable auditing, and the in-process core mutex still serializes
+// handles of this process.
+func (c *ledgerCore) lockFile() func() {
+	unlock, err := util.FileLock(c.path + ".lock")
+	if err != nil {
+		debug.Log("audit", "ledger lock unavailable for %s (proceeding unlocked): %v", c.path, err)
+		return func() {}
+	}
+	return unlock
+}
+
+// rebuild re-derives the chain head from the whole file, dropping a torn
+// trailing line the way Open always has. Callers hold the cross-process lock.
+func (c *ledgerCore) rebuild() error {
+	entries, err := scanEntries(c.path)
+	if err != nil {
+		return err
+	}
+	if len(entries) > 0 && isMalformedSentinel(entries[len(entries)-1]) {
+		_ = truncateTornTail(c.f)
+		if entries, err = scanEntries(c.path); err != nil {
+			return err
+		}
+	}
+	c.seq, c.prev = 0, GenesisPrevHash
+	if len(entries) > 0 {
+		if last := entries[len(entries)-1]; !isMalformedSentinel(last) {
+			c.seq, c.prev = last.Seq, last.Hash
+		}
+	}
+	st, err := c.f.Stat()
+	if err != nil {
+		return fmt.Errorf("audit: stat ledger: %w", err)
+	}
+	c.size = st.Size()
+	return nil
+}
+
+// syncTail adopts entries appended since this process last observed the file
+// - by another ggcode process sharing the ledger - so the next entry chains
+// onto the real tail instead of this process's stale head. Cheap when nothing
+// changed (one stat); only the new bytes are read otherwise. Callers hold the
+// core mutex and the cross-process lock.
+func (c *ledgerCore) syncTail() error {
+	st, err := c.f.Stat()
+	if err != nil {
+		if errors.Is(err, os.ErrClosed) {
+			return nil // the write that follows reports the closed descriptor
+		}
+		return fmt.Errorf("audit: stat ledger: %w", err)
+	}
+	size := st.Size()
+	switch {
+	case size == c.size:
+		return nil
+	case size < c.size:
+		// The file shrank underneath us (truncation/rotation): start over
+		// from what is there now, as a fresh Open would.
+		return c.rebuild()
+	}
+	f, err := os.Open(c.path)
+	if err != nil {
+		return fmt.Errorf("audit: read ledger tail: %w", err)
+	}
+	defer f.Close()
+	buf := make([]byte, size-c.size)
+	n, err := f.ReadAt(buf, c.size)
+	if n == 0 && err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("audit: read ledger tail: %w", err)
+	}
+	buf = buf[:n]
+	var off int64
+	for len(buf) > 0 {
+		idx := bytes.IndexByte(buf, '\n')
+		if idx < 0 {
+			// Torn trailing line. The lock is held, so no cooperating writer is
+			// mid-append: drop it the way Open does.
+			if len(bytes.TrimSpace(buf)) > 0 {
+				if err := c.f.Truncate(c.size + off); err == nil {
+					_ = c.f.Sync()
+				}
+				debug.Log("audit", "dropped %d torn tail bytes before appending to %s", len(buf), c.path)
+			}
+			break
+		}
+		var e Entry
+		if json.Unmarshal(buf[:idx], &e) == nil {
+			c.seq = e.Seq
+			c.prev = e.Hash
+		}
+		off += int64(idx) + 1
+		buf = buf[idx+1:]
+	}
+	c.size += off
+	return nil
+}
+
 func (l *Ledger) Append(e Event) (Entry, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.f == nil {
+	c := l.core
+	if c == nil {
 		return Entry{}, fmt.Errorf("audit: ledger is closed")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.f == nil {
+		return Entry{}, fmt.Errorf("audit: ledger is closed")
+	}
+	unlock := c.lockFile()
+	defer unlock()
+	if err := c.syncTail(); err != nil {
+		return Entry{}, err
 	}
 	session := l.session
 	if e.Session != "" {
 		session = e.Session
 	}
 	entry := Entry{
-		Seq:         l.seq + 1,
+		Seq:         c.seq + 1,
 		Time:        time.Now().UTC().Format(time.RFC3339Nano),
 		Session:     session,
 		Tool:        e.Tool,
@@ -199,7 +353,7 @@ func (l *Ledger) Append(e Event) (Entry, error) {
 		Peer:        e.Peer,
 		TaskID:      e.TaskID,
 		Rationale:   e.Rationale,
-		PrevHash:    l.prev,
+		PrevHash:    c.prev,
 	}
 	entry.Hash = hashEntry(entry)
 	line, err := json.Marshal(entry)
@@ -207,34 +361,63 @@ func (l *Ledger) Append(e Event) (Entry, error) {
 		return Entry{}, fmt.Errorf("audit: marshal entry: %w", err)
 	}
 	line = append(line, '\n')
-	if _, err := l.f.Write(line); err != nil {
+	n, err := c.f.Write(line)
+	if err != nil {
 		return Entry{}, fmt.Errorf("audit: write entry: %w", err)
 	}
-	l.seq = entry.Seq
-	l.prev = entry.Hash
+	c.seq = entry.Seq
+	c.prev = entry.Hash
+	c.size += int64(n)
 	return entry, nil
 }
 
+// Anchor records the current chain head. The tail is synced first so the head
+// file reflects the real end of the ledger even when another process appended
+// entries this handle has not written.
 func (l *Ledger) Anchor() error {
-	l.mu.Lock()
-	hf := headFile{
-		Version: headVersion,
-		Seq:     l.seq,
-		Hash:    l.prev,
-		Time:    time.Now().UTC().Format(time.RFC3339Nano),
+	c := l.core
+	if c == nil {
+		return fmt.Errorf("audit: ledger is closed")
 	}
-	l.mu.Unlock()
-	return writeHeadFile(l.path+".head", hf)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	unlock := c.lockFile()
+	defer unlock()
+	if err := c.syncTail(); err != nil {
+		return err
+	}
+	return writeHeadFile(c.path+".head", headFile{
+		Version: headVersion,
+		Seq:     c.seq,
+		Hash:    c.prev,
+		Time:    time.Now().UTC().Format(time.RFC3339Nano),
+	})
 }
 
+// Close releases this handle. The descriptor stays open while other handles
+// of this process still use the ledger and is closed when the last one goes.
 func (l *Ledger) Close() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.f == nil {
+	c := l.core
+	if c == nil {
 		return nil
 	}
-	err := l.f.Close()
-	l.f = nil
+	l.core = nil
+	ledgerRegistry.mu.Lock()
+	defer ledgerRegistry.mu.Unlock()
+	c.refs--
+	if c.refs > 0 {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ledgerRegistry.cores[c.key] == c {
+		delete(ledgerRegistry.cores, c.key)
+	}
+	if c.f == nil {
+		return nil
+	}
+	err := c.f.Close()
+	c.f = nil
 	return err
 }
 

@@ -9,6 +9,8 @@ import (
 const refYAML = "- name: srv\n  env:\n    TOKEN: ${TESTVAR_3528}\n"
 
 func TestIssue3528_MCPSavePreservesEnvRef(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // keys.env migration below must not leak into the shared test HOME
+	isolateEnvVar(t, "GGCODE_MCP_SRV_TOKEN")
 	dir := t.TempDir()
 	t.Setenv("TESTVAR_3528", "expanded-secret")
 	path := MCPServersPath(dir)
@@ -46,8 +48,25 @@ func TestIssue3528_MCPSavePreservesEnvRef(t *testing.T) {
 		t.Fatalf("SaveMCPServers(changed): %v", err)
 	}
 	data2, _ := os.ReadFile(path)
-	if !strings.Contains(string(data2), "user-typed-new") {
-		t.Fatalf("user-changed value must be kept:\n%s", string(data2))
+	// The user's change wins over the old reference. Being a plaintext secret it
+	// is no longer written to the file verbatim: it is migrated into keys.env and
+	// referenced from there, and must still reload as exactly what was typed.
+	if strings.Contains(string(data2), "${TESTVAR_3528}") {
+		t.Fatalf("user-changed value was reverted to the stale env ref:\n%s", string(data2))
+	}
+	if strings.Contains(string(data2), "user-typed-new") {
+		t.Fatalf("plaintext user-changed secret persisted in mcp_servers.yaml:\n%s", string(data2))
+	}
+	if !strings.Contains(string(data2), "${GGCODE_MCP_SRV_TOKEN}") {
+		t.Fatalf("user-changed value must be kept as a managed env ref:\n%s", string(data2))
+	}
+	keys, err := os.ReadFile(KeysEnvPath())
+	if err != nil || !strings.Contains(string(keys), "GGCODE_MCP_SRV_TOKEN='user-typed-new'") {
+		t.Fatalf("user-changed value not migrated into keys.env: %v\n%s", err, keys)
+	}
+	reloaded := loadMCPServersFile(path)
+	if len(reloaded) != 1 || reloaded[0].Env["TOKEN"] != "user-typed-new" {
+		t.Fatalf("reloaded value = %+v, want the user's change", reloaded)
 	}
 }
 

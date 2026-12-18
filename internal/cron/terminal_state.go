@@ -39,9 +39,17 @@ func (s *Scheduler) RecordFireOutcome(id string, producedDiff bool) error {
 		return fmt.Errorf("job %q not found", id)
 	}
 	if producedDiff {
+		if job.NoDiffStreak == 0 {
+			s.mu.Unlock()
+			return nil
+		}
+		// The reset has to reach the store like an increment does: a producing
+		// round that only zeroed the in-memory streak left the stale value on
+		// disk, so after a restart the next empty round counted as
+		// "consecutive" and paused the job one round early.
 		job.NoDiffStreak = 0
 		s.mu.Unlock()
-		return nil
+		return s.save()
 	}
 	job.NoDiffStreak++
 	threshold := job.MaxNoDiffRounds
