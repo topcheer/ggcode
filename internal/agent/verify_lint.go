@@ -19,6 +19,11 @@ const lintTimeout = 60 * time.Second
 
 const lintMaxWarnings = 15
 
+// lintMaxLineBytes caps one line of lint output. bufio.Scanner's 64KB default
+// made it stop with ErrTooLong on a single long line and drop every warning
+// after it; 1MB is far beyond any real diagnostic while still bounded.
+const lintMaxLineBytes = 1024 * 1024
+
 type LintResult struct {
 	Command  string   `json:"command"`
 	Warnings []string `json:"warnings,omitempty"`
@@ -140,6 +145,11 @@ func (a *Agent) runLintCheck(ctx context.Context, workingDir string) *LintResult
 func extractLintWarnings(output string) []string {
 	var warnings []string
 	scanner := bufio.NewScanner(strings.NewReader(output))
+	// bufio.Scanner stops at its 64KB default token cap with bufio.ErrTooLong,
+	// silently dropping that line and everything after it. Linters do emit
+	// single huge lines (minified bundles, generated tables, embedded blobs),
+	// so accept lines up to 1MB and log if even that is exceeded.
+	scanner.Buffer(make([]byte, 0, 64*1024), lintMaxLineBytes)
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -164,6 +174,9 @@ func extractLintWarnings(output string) []string {
 		if len(warnings) < 50 {
 			warnings = append(warnings, trimmed)
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		debug.Log("verify-lint", "lint output scan stopped early (%v); lines beyond that point are not reported", err)
 	}
 
 	return warnings

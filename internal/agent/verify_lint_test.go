@@ -104,6 +104,26 @@ func TestExtractLintWarnings(t *testing.T) {
 	}
 }
 
+// A single lint output line past bufio.Scanner's 64KB default used to stop
+// the scan with ErrTooLong ("token too long"), silently dropping that line
+// and every warning after it - so a broken build could be reported clean.
+func TestExtractLintWarnings_LongLineDoesNotTruncateScan(t *testing.T) {
+	// > 64KB, and the diagnostic sits at the very end of the long line.
+	longLine := strings.Repeat("x", 70*1024) + " main.go:9:9: problem buried in a long line"
+	input := "main.go:1:1: first warning\n" + longLine + "\nmain.go:2:2: unused import\nwarning: after the long line\n"
+
+	got := extractLintWarnings(input)
+	if len(got) != 4 {
+		t.Fatalf("scan stopped at the long line: got %d warnings (%q), want 4", len(got), got)
+	}
+	if got[0] != "main.go:1:1: first warning" || got[2] != "main.go:2:2: unused import" || got[3] != "warning: after the long line" {
+		t.Fatalf("warnings after the long line are wrong: %q", got)
+	}
+	if !strings.HasSuffix(got[1], "main.go:9:9: problem buried in a long line") || len(got[1]) <= 64*1024 {
+		t.Fatalf("the long line itself was not scanned completely: len=%d", len(got[1]))
+	}
+}
+
 func TestLooksLikeLintWarning(t *testing.T) {
 	tests := []struct {
 		line string
