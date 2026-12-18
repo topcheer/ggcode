@@ -12,6 +12,19 @@ type iworkExtractor struct {
 	subFormat string
 }
 
+// Zip-bomb guard for iWork archives: every .xml part is decompressed and
+// appended, so a small archive can expand to gigabytes of "text". Per-part
+// reads are already capped by util.ReadLimitGeneral; these bound the sum.
+const (
+	iworkMaxXMLBytes int64 = 64 * 1024 * 1024
+	iworkMaxXMLParts       = 2048
+)
+
+func iworkTooLarge(subFormat string) error {
+	return fmt.Errorf("%s archive exceeds the extraction limit (%d MB of .xml content or %d parts); refusing to decompress further",
+		subFormat, iworkMaxXMLBytes>>20, iworkMaxXMLParts)
+}
+
 func (e *iworkExtractor) Format() string { return e.subFormat }
 
 func (e *iworkExtractor) Extract(data []byte) (TextResult, error) {
@@ -22,6 +35,7 @@ func (e *iworkExtractor) Extract(data []byte) (TextResult, error) {
 
 	var buf strings.Builder
 	xmlEntries := 0
+	var total int64
 	for _, f := range r.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -31,6 +45,9 @@ func (e *iworkExtractor) Extract(data []byte) (TextResult, error) {
 			continue
 		}
 		xmlEntries++
+		if xmlEntries > iworkMaxXMLParts {
+			return TextResult{}, iworkTooLarge(e.subFormat)
+		}
 
 		rc, err := f.Open()
 		if err != nil {
@@ -40,6 +57,10 @@ func (e *iworkExtractor) Extract(data []byte) (TextResult, error) {
 		rc.Close()
 		if err != nil {
 			continue
+		}
+		total += int64(len(content))
+		if total > iworkMaxXMLBytes {
+			return TextResult{}, iworkTooLarge(e.subFormat)
 		}
 
 		text := extractXMLText(string(content))

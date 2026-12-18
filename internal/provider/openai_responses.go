@@ -47,9 +47,18 @@ func NewOpenAIResponsesProvider(apiKey, model string, maxTokens int, baseURL str
 		model:      model,
 		baseURL:    baseURL,
 		maxTokens:  maxTokens,
-		httpClient: &http.Client{Timeout: 0},
+		httpClient: newResponsesHTTPClient(),
 		pollDelay:  time.Second,
 	}
+}
+
+// newResponsesHTTPClient gives the Responses stream the same transport the
+// OpenAI chat stream uses: proxy configuration (SmartProxyFunc), dial / TLS /
+// response-header timeouts and the stream idle-read timeout. A bare
+// http.Client used to bypass all of them (no proxy, a stalled SSE body hung
+// until the context deadline).
+func newResponsesHTTPClient() *http.Client {
+	return &http.Client{Timeout: 0, Transport: newProviderHTTPTransport()}
 }
 
 func (p *OpenAIResponsesProvider) Name() string { return "openai-responses" }

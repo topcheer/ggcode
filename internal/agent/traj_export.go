@@ -101,14 +101,16 @@ func trainMetricsFromRunStats(s *RunStats) TrainMetrics {
 	}
 }
 
+// redactTrainText masks every secret pattern over the WHOLE text. It used to
+// scan only the first maxRedactScanLen bytes and append the rest verbatim, so
+// a key past the 256KB mark (large tool outputs) was exported in clear. The
+// patterns are linear-time (RE2), so the full scan is cheap enough for an
+// export and no cap is applied here.
 func redactTrainText(s string) string {
 	if len(s) < 10 {
 		return s
 	}
 	scan := s
-	if len(scan) > maxRedactScanLen {
-		scan = scan[:maxRedactScanLen]
-	}
 	changed := false
 	for _, sp := range secretPatterns {
 		groups := sp.pattern.NumSubexp()
@@ -139,10 +141,6 @@ func redactTrainText(s string) string {
 	}
 	if !changed {
 		return s
-	}
-
-	if len(s) > maxRedactScanLen {
-		return scan + s[maxRedactScanLen:]
 	}
 	return scan
 }

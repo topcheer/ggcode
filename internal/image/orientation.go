@@ -62,6 +62,12 @@ func jpegEXIFBlock(data []byte) []byte {
 		if end > len(data) {
 			end = len(data)
 		}
+		// A segment length below its own 2-byte field (0/1) leaves no room
+		// for the "Exif\0\0" prefix: data[i+4:end] would invert its bounds.
+		if end < i+4 {
+			i += 2
+			continue
+		}
 		if marker == 0xE1 && bytes.HasPrefix(data[i+4:end], exifPrefix) {
 			return data[i+4+len(exifPrefix) : end]
 		}

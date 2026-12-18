@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // Persistent agent self-model (#feat-self-model, P1). Research basis:
@@ -31,6 +35,12 @@ type AgentSelfModel struct {
 	DeclaredLimits []string              `json:"declaredLimits,omitempty"`
 	UpdatedAt      time.Time             `json:"updatedAt"`
 	boundDir       string                `json:"-"` // workspace binding (#5498)
+
+	// savedFingerprint is the content hash of the card as last persisted
+	// (skills + limits, excluding UpdatedAt). save() skips the disk write while
+	// it is unchanged: Record is called after every tool call and used to
+	// rewrite the whole file each time.
+	savedFingerprint string `json:"-"`
 }
 
 // SelfModelPath returns the persistence path under the given workspace.
@@ -52,7 +62,32 @@ func LoadSelfModel(path string) *AgentSelfModel {
 	m.Skills = loaded.Skills
 	m.DeclaredLimits = loaded.DeclaredLimits
 	m.UpdatedAt = loaded.UpdatedAt
+	m.savedFingerprint = m.fingerprintLocked()
 	return m
+}
+
+// fingerprintLocked hashes the persisted content that matters (skills and
+// limits); UpdatedAt is excluded because save() bumps it on every write.
+// Caller holds m.mu.
+func (m *AgentSelfModel) fingerprintLocked() string {
+	sum := sha256.New()
+	keys := make([]string, 0, len(m.Skills))
+	for name := range m.Skills {
+		keys = append(keys, name)
+	}
+	sort.Strings(keys)
+	for _, name := range keys {
+		st := m.Skills[name]
+		if st == nil {
+			continue
+		}
+		fmt.Fprintf(sum, "%s\x00%d\x00%d\x00%s\x00\n", name, st.Success, st.Fail, st.LastFail)
+	}
+	for _, line := range m.DeclaredLimits {
+		sum.Write([]byte(line))
+		sum.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 func (m *AgentSelfModel) save(path string) {
@@ -61,13 +96,23 @@ func (m *AgentSelfModel) save(path string) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Throttle: the card is rewritten after every tool call; skip the write
+	// (and the UpdatedAt bump) when nothing that is persisted has changed.
+	if fp := m.fingerprintLocked(); fp == m.savedFingerprint {
+		return
+	}
 	m.UpdatedAt = time.Now()
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	_ = os.WriteFile(path, data, 0o600)
+	// Atomic replace (temp file + rename): a crash mid-write must not leave
+	// a truncated card behind.
+	if err := util.AtomicWriteFile(path, data, 0o600); err != nil {
+		return
+	}
+	m.savedFingerprint = m.fingerprintLocked()
 }
 
 // record upserts one tool outcome and persists.

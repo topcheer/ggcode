@@ -439,6 +439,7 @@ func quoteBareStringValues(s string) string {
 		}
 		if expectValue && !isJSONValueStart(c) {
 			// the bare value runs to the quote the model wrote to end it
+			quoted := false
 			for k := i; k < len(s); k++ {
 				if s[k] != '"' {
 					continue
@@ -452,11 +453,20 @@ func quoteBareStringValues(s string) string {
 					b.WriteString(s[i:k])
 					b.WriteByte('"')
 					i = k
+					quoted = true
 					expectValue = false
 					break
 				}
 			}
-			expectValue = false
+			if !quoted {
+				// No closing quote: this is not a bare string we can quote.
+				// The byte used to be dropped here (`continue` skipped it),
+				// silently turning `{"a": .5}` into `{"a": 5}` and
+				// `{"a": x123}` into `{"a": 123}` - keep it so the repair
+				// fails honestly instead of executing a different value.
+				b.WriteByte(c)
+				expectValue = false
+			}
 			continue
 		}
 		expectValue = false

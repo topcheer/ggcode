@@ -45,6 +45,7 @@ func (a *Agent) guardZoneWatchers() []postToolWatcher {
 		funcWatcher(a.observeSerialRead),
 		funcWatcher(a.watchEditCoverage),
 		funcWatcher(a.observeSelfModel),
+		funcWatcher(a.observeOverseer),
 		funcWatcher(a.watchToolEffectiveness),
 	}
 }
@@ -127,6 +128,15 @@ func (a *Agent) observeSelfModel(tc provider.ToolCallDelta, result tool.Result, 
 		} else {
 			a.selfModel.Record(SelfModelPath(a.WorkingDir()), tc.Name, true, "")
 		}
+	}
+	return ""
+}
+
+// observeOverseer: feeds the overseer's run-level counters (research
+// retrieval calls for the synthesis gate). State recording only.
+func (a *Agent) observeOverseer(tc provider.ToolCallDelta, result tool.Result, iter int) string {
+	if a.overseer != nil {
+		a.overseer.noteRetrievalCall(tc.Name, result.IsError)
 	}
 	return ""
 }

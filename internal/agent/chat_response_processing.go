@@ -397,7 +397,7 @@ func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatRes
 		a.mu.Lock()
 		researchMsg := researchReportGate(
 			a.overseer.researchMode,
-			a.overseer.searchCalls+a.overseer.fetchCalls,
+			a.overseer.retrievalCalls(),
 			researchReportGateMinCalls,
 			a.overseer.reportGateFired)
 		if researchMsg != "" {

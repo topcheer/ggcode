@@ -78,7 +78,7 @@ func (a *Agent) StartPreCompact() {
 		return
 	}
 	cm := a.contextManager
-	prov := a.provider
+	prov := a.provider // a.mu is held here; a.Provider() would re-lock and deadlock
 	if cm == nil || prov == nil {
 		a.mu.Unlock()
 		return

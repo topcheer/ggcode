@@ -1188,7 +1188,7 @@ func (a *Agent) SetSessionID(id string) {
 		}
 	}
 
-	if pcs, ok := a.provider.(provider.PromptCacheKeySetter); ok {
+	if pcs, ok := a.Provider().(provider.PromptCacheKeySetter); ok {
 		pcs.SetPromptCacheKey("ggcode-" + id)
 	}
 

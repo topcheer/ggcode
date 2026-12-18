@@ -519,10 +519,11 @@ func (a *Agent) maybeReflect(stats *RunStats) {
 	if a.qualityScorer != nil {
 		providerName := ""
 		modelName := ""
-		if p, ok := a.provider.(interface{ Name() string }); ok {
+		prov := a.Provider()
+		if p, ok := prov.(interface{ Name() string }); ok {
 			providerName = p.Name()
 		}
-		if m, ok := a.provider.(interface{ ModelName() string }); ok {
+		if m, ok := prov.(interface{ ModelName() string }); ok {
 			modelName = m.ModelName()
 		}
 		a.qualityScorer.ScoreRun(&s, providerName, modelName)

@@ -481,11 +481,19 @@ func (m *MCPPlugin) attemptReconnect(ctx context.Context) bool {
 		return false
 	}
 	oldAdapter := m.adapter
+	oldClient := m.client
 	m.adapter = nil
 	m.connected = false
 	m.client = nil
 	m.status = MCPStatusPending
 	m.mu.Unlock()
+
+	// Tear the crashed client down before reconnecting. Dropping the pointer
+	// alone kept its transport, notification dispatch and read goroutines
+	// alive - one leak per reconnect cycle. Close() is idempotent (abortOnce).
+	if oldClient != nil {
+		_ = oldClient.Close()
+	}
 
 	m.notifyStateChange()
 

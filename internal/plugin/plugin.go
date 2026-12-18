@@ -104,7 +104,6 @@ func (c *CommandTool) Execute(ctx context.Context, input json.RawMessage) (tool.
 
 	setupProcessGroupCancel(cmd)
 
-	var out []byte
 	const maxPluginOutput = 1 << 20
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -117,10 +116,16 @@ func (c *CommandTool) Execute(ctx context.Context, input json.RawMessage) (tool.
 			IsError: true,
 		}, nil
 	}
-	out, err = io.ReadAll(io.LimitReader(pipe, maxPluginOutput+1))
+	// Drain the whole pipe while keeping only the first maxPluginOutput bytes.
+	// The previous io.LimitReader stopped reading at the cap, so a child
+	// writing more than 1 MiB blocked on the full pipe and Wait() hung until
+	// the context timed out.
+	sink := &cappedOutput{max: maxPluginOutput}
+	_, _ = io.Copy(sink, pipe)
 	cmdErr := cmd.Wait()
-	if int64(len(out)) > maxPluginOutput {
-		out = append(out[:maxPluginOutput], []byte("\n...[output truncated at 1MB]")...)
+	out := sink.buf
+	if sink.total > maxPluginOutput {
+		out = append(out, []byte("\n...[output truncated at 1MB]")...)
 	}
 	if cmdErr != nil {
 		return tool.Result{
@@ -132,6 +137,28 @@ func (c *CommandTool) Execute(ctx context.Context, input json.RawMessage) (tool.
 		Content: string(out),
 		IsError: false,
 	}, nil
+}
+
+// cappedOutput is an io.Writer that keeps the first max bytes and discards
+// the rest while counting everything written, so a child process can keep
+// draining its pipe (io.Copy reads to EOF) without the output growing past
+// the cap.
+type cappedOutput struct {
+	max   int
+	buf   []byte
+	total int64
+}
+
+func (c *cappedOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	c.total += int64(n)
+	if room := c.max - len(c.buf); room > 0 {
+		if len(p) > room {
+			p = p[:room]
+		}
+		c.buf = append(c.buf, p...)
+	}
+	return n, nil
 }
 
 type commandPlugin struct {

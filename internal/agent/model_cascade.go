@@ -73,6 +73,10 @@ func (a *Agent) applyModelCascade() bool {
 		return false
 	}
 	aux := a.auxProviderFor()
+	// a.provider is read concurrently by the stream loop / async verify and
+	// reflection paths (all under a.mu); swap it under the write lock.
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if aux == nil || aux == a.provider {
 		return false
 	}
@@ -84,6 +88,8 @@ func (a *Agent) applyModelCascade() bool {
 }
 
 func (a *Agent) restoreModelCascade() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.cascadeSavedProvider == nil {
 		return
 	}

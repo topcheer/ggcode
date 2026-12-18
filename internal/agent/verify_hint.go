@@ -270,6 +270,15 @@ func runTouchedCode(runStats *RunStats) bool {
 }
 
 func verifyCommandAvailable(command string) bool {
+	return verifyCommandAvailableIn("", command)
+}
+
+// verifyCommandAvailableIn checks the primary binary / script of a verify
+// command. Relative script paths (bash scripts/dev/verify-ci.sh) resolve
+// against workingDir - the agent's working directory - rather than the
+// process cwd, which is the main checkout when the agent works in a git
+// worktree (a missing script made executeVerifyCommand skip silently).
+func verifyCommandAvailableIn(workingDir, command string) bool {
 
 	command = stripEnvAssignments(command)
 	parts := strings.Fields(command)
@@ -284,17 +293,17 @@ func verifyCommandAvailable(command string) bool {
 		if len(segFields) == 0 || segFields[0] == "cd" {
 			continue
 		}
-		return verifyPrimaryAvailable(segFields)
+		return verifyPrimaryAvailable(workingDir, segFields)
 	}
-	return verifyPrimaryAvailable(parts)
+	return verifyPrimaryAvailable(workingDir, parts)
 }
 
-func verifyPrimaryAvailable(parts []string) bool {
+func verifyPrimaryAvailable(workingDir string, parts []string) bool {
 	primary := parts[0]
 
 	if primary == "bash" || primary == "sh" {
 		if len(parts) > 1 && !strings.HasPrefix(parts[1], "-") {
-			return fileExists(parts[1])
+			return fileExists(resolveVerifyScript(workingDir, parts[1]))
 		}
 		return true
 	}
@@ -329,6 +338,15 @@ func hasMakeTarget(makefileContent, target string) bool {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// resolveVerifyScript anchors a relative script path at workingDir (empty =
+// process cwd, the historical behaviour).
+func resolveVerifyScript(workingDir, script string) string {
+	if workingDir == "" || filepath.IsAbs(script) {
+		return script
+	}
+	return filepath.Join(workingDir, script)
 }
 
 func extractFilePathFromArgs(toolName string, args json.RawMessage) string {
