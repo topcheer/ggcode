@@ -2576,7 +2576,7 @@ func backfillMessageIDs(lines []string, from int) int {
 
 func writeMigratedSession(path string, lines []string, cpIdx int, summary *provider.Message) (int, error) {
 	tmp := path + ".migrate.tmp"
-	dstF, err := os.Create(tmp)
+	dstF, err := createSessionRewriteTemp(tmp, path)
 	if err != nil {
 		return 0, fmt.Errorf("creating migration temp file: %w", err)
 	}
@@ -2618,6 +2618,19 @@ func writeMigratedSession(path string, lines []string, cpIdx int, summary *provi
 		return 0, fmt.Errorf("migration rename: %w", err)
 	}
 	return added, nil
+}
+
+// createSessionRewriteTemp opens the temp file used when a session JSONL is
+// rewritten in place and renamed over `path`. Session files are created 0600;
+// os.Create would give the temp file 0644 and the rename would silently loosen
+// the transcript's permissions, so the original mode is carried over.
+func createSessionRewriteTemp(tmp, path string) (*os.File, error) {
+	mode := os.FileMode(0600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	_ = os.Remove(tmp) // stale temp from an interrupted run; never share modes with it
+	return os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 }
 
 func generateID() string {
@@ -2852,7 +2865,7 @@ func (s *JSONLStore) backfillIDs(sessionID string, updates map[string]provider.M
 	}
 
 	tmp := path + ".backfill.tmp"
-	dstF, err := os.Create(tmp)
+	dstF, err := createSessionRewriteTemp(tmp, path)
 	if err != nil {
 		debug.Log("session", "backfillIDsAsync: create temp failed: %v", err)
 		return
@@ -2986,7 +2999,7 @@ func (s *JSONLStore) backfillTimestamps(sessionID string) {
 	}
 
 	tmp := path + ".tsbackfill.tmp"
-	dstF, err := os.Create(tmp)
+	dstF, err := createSessionRewriteTemp(tmp, path)
 	if err != nil {
 		debug.Log("session", "backfillTimestamps: create temp failed: %v", err)
 		return
