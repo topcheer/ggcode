@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -116,6 +117,22 @@ func (am *AutoMemory) DetectSupersession(key, content string) []string {
 }
 
 func (am *AutoMemory) ApplySupersession(key string, oldKeys []string) error {
+	// The sidecar is a shared read-modify-write: load -> add entries -> full
+	// overwrite. Only the final rename was ever locked, so two concurrent
+	// save_memory calls (parallel subagents, each with its own AutoMemory over
+	// the same dir) both loaded the index, added their own record and the
+	// last writer silently dropped the other's. Hold the same lock as the
+	// other sidecar writers (#3120 contract: cross-process FileLock outer,
+	// am.mu inner) across the whole sequence. Fail-open with a log, same
+	// degradation contract as SaveMemory.
+	if unlock, err := util.FileLock(am.dir + ".lock"); err == nil {
+		defer unlock()
+	} else {
+		debug.Log("memory", "supersede filelock failed, degraded to unlocked write: %v", err)
+	}
+	am.mu.Lock()
+	defer am.mu.Unlock()
+
 	idx := am.loadSuperseded()
 	if idx.Entries == nil {
 		idx.Entries = make(map[string]*SupersedeRecord)
