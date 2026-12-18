@@ -2,6 +2,8 @@ package permission
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -16,22 +18,42 @@ func mustJSON(t *testing.T, v map[string]interface{}) json.RawMessage {
 }
 
 func TestPathSignature(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"src/foo.go", "src/*.go"},
-		{"src/bar.go", "src/*.go"},
-		{"src/sub/baz.go", "src/sub/*.go"},
-		{"internal/pkg/handler_test.go", "internal/pkg/*_test.go"},
-		{"README.md", "*.md"},
-		{"", ""},
+	tmp := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tmp, "sub"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	for _, tt := range tests {
-		got := pathSignature(tt.input)
-		if got != tt.want {
-			t.Errorf("pathSignature(%q) = %q, want %q", tt.input, got, tt.want)
+	// Every path maps to its own symlink-resolved absolute spelling: no
+	// "*.go" or "*_test.go" widening, and extensionless paths no longer
+	// collapse onto their directory.
+	inputs := []string{
+		filepath.Join(tmp, "foo.go"),
+		filepath.Join(tmp, "bar.go"),
+		filepath.Join(tmp, "sub", "baz.go"),
+		filepath.Join(tmp, "handler_test.go"),
+		filepath.Join(tmp, "README.md"),
+		filepath.Join(tmp, "config"),
+		filepath.Join(tmp, "authorized_keys"),
+	}
+	seen := map[string]string{}
+	for _, in := range inputs {
+		if err := os.WriteFile(in, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
 		}
+		want, err := filepath.EvalSymlinks(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := pathSignature(in)
+		if got != want {
+			t.Errorf("pathSignature(%q) = %q, want %q", in, got, want)
+		}
+		if prev, dup := seen[got]; dup {
+			t.Errorf("pathSignature(%q) and pathSignature(%q) both = %q", in, prev, got)
+		}
+		seen[got] = in
+	}
+	if got := pathSignature(""); got != "" {
+		t.Errorf("pathSignature(\"\") = %q, want empty", got)
 	}
 }
 
@@ -60,7 +82,7 @@ func TestMakeKey_FileTool(t *testing.T) {
 	if !ok {
 		t.Fatal("expected ok=true")
 	}
-	want := "edit_file:/project/src/*.go"
+	want := "edit_file:/project/src/main.go"
 	if key != want {
 		t.Errorf("MakeKey = %q, want %q", key, want)
 	}
@@ -106,9 +128,11 @@ func TestApprovalMemory_AutoApproveAfterThreshold(t *testing.T) {
 		t.Fatal("should auto-approve after 3 approvals")
 	}
 
+	// A sibling with the same extension is a different path: approving one
+	// file three times must not free the whole directory/*.go family.
 	input2 := mustJSON(t, map[string]interface{}{"file_path": "/project/src/other.go"})
-	if !am.ShouldAutoApprove("edit_file", input2) {
-		t.Fatal("should auto-approve same path-signature")
+	if am.ShouldAutoApprove("edit_file", input2) {
+		t.Fatal("a different file in the same directory must not be auto-approved")
 	}
 }
 
