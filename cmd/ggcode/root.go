@@ -189,11 +189,13 @@ func NewRootCmd() *cobra.Command {
 			}
 
 			if !bypassFlag && cfg.NeedsOnboard() {
-				onboard := runOpenTUIOnboardAndRestart
+				// The automatic first-run wizard re-execs this command once a
+				// provider is configured; `ggcode onboard` itself must not.
+				onboard := func() error { return runOpenTUIOnboardAndRestart(cfg, true) }
 				if legacyBubbleTeaFrontend() || plainFlag || isDumbTerminal() {
-					onboard = runOnboardAndRestart
+					onboard = func() error { return runOnboardAndRestart(cfg, true) }
 				}
-				if err := onboard(cfg); err != nil {
+				if err := onboard(); err != nil {
 					fmt.Fprintf(os.Stderr, "Onboard failed: %v\n", err)
 					os.Exit(1)
 				}

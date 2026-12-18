@@ -84,9 +84,15 @@ func tui2OnboardOutcome(sel *tui2.OnboardSelection) *onboardOutcome {
 	return out
 }
 
+// onboardReexec replaces the process with the post-onboarding handoff command.
+// A variable so tests can observe the argv without losing the test process.
+var onboardReexec = syscall.Exec
+
 // runOnboardAndRestart is the legacy Bubble Tea setup wizard, kept for the
-// explicit --tui=bubbletea fallback and plain/dumb-terminal paths.
-func runOnboardAndRestart(cfg *config.Config) error {
+// explicit --tui=bubbletea fallback and plain/dumb-terminal paths. reexec is
+// the automatic first-run handoff: the command the user typed runs again, now
+// with a provider.
+func runOnboardAndRestart(cfg *config.Config, reexec bool) error {
 	if !onboardTTYAvailable() {
 		return onboardingNeedsTTYError(cfg)
 	}
@@ -94,12 +100,12 @@ func runOnboardAndRestart(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return finishOnboarding(cfg, legacyOnboardOutcome(result))
+	return finishOnboarding(cfg, legacyOnboardOutcome(result), reexec)
 }
 
 // runOpenTUIOnboardAndRestart is the native opentui first-run setup used by
 // the default frontend; it never links or launches the Bubble Tea wizard.
-func runOpenTUIOnboardAndRestart(cfg *config.Config) error {
+func runOpenTUIOnboardAndRestart(cfg *config.Config, reexec bool) error {
 	if !onboardTTYAvailable() {
 		return onboardingNeedsTTYError(cfg)
 	}
@@ -107,20 +113,35 @@ func runOpenTUIOnboardAndRestart(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return finishOnboarding(cfg, tui2OnboardOutcome(sel))
+	return finishOnboarding(cfg, tui2OnboardOutcome(sel), reexec)
 }
 
-func finishOnboarding(cfg *config.Config, result *onboardOutcome) error {
+// finishOnboarding applies the wizard's result to disk. The automatic first-run
+// path (reexec) then re-execs the command the user originally typed - argv
+// verbatim, so --config and every other flag carry over - so it proceeds with
+// the provider that was just configured. The explicit `ggcode onboard`
+// subcommand must not re-exec: its argv is the wizard itself, and every
+// completion re-opened onboarding (the user could only leave by cancelling).
+func finishOnboarding(cfg *config.Config, result *onboardOutcome, reexec bool) error {
 	if err := applyOnboardingOutcome(cfg, result); err != nil {
 		return err
 	}
+	if !reexec {
+		fmt.Fprintln(os.Stderr, "Onboarding complete.")
+		return nil
+	}
+	return reexecAfterOnboarding()
+}
+
+// reexecAfterOnboarding swaps the process for the command the user typed.
+func reexecAfterOnboarding() error {
 	executable, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("finding executable: %w", err)
 	}
 	args := os.Args[1:]
 
-	if err := syscall.Exec(executable, append([]string{executable}, args...), os.Environ()); err != nil {
+	if err := onboardReexec(executable, append([]string{executable}, args...), os.Environ()); err != nil {
 		if strings.Contains(err.Error(), "not supported") || runtime.GOOS == "windows" {
 			fmt.Fprintln(os.Stderr, "Onboarding complete. Restart ggcode to continue (automatic restart is unavailable on this platform).")
 			return nil
@@ -281,12 +302,13 @@ func newOnboardCmd(cfgFile *string) *cobra.Command {
 				return onboardingNeedsTTYError(cfg)
 			}
 			// A user explicitly asking for onboarding overrides the marker that
-			// suppresses the automatic prompt.
+			// suppresses the automatic prompt. No re-exec afterwards: os.Args is
+			// `onboard` itself, so re-running it would loop the wizard.
 			cfg.OnboardIncomplete = false
 			if legacyBubbleTeaFrontend() || isDumbTerminal() {
-				return runOnboardAndRestart(cfg)
+				return runOnboardAndRestart(cfg, false)
 			}
-			return runOpenTUIOnboardAndRestart(cfg)
+			return runOpenTUIOnboardAndRestart(cfg, false)
 		},
 	}
 }
