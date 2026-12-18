@@ -177,9 +177,12 @@ baseline and the prioritized backlog for making it a complete daily driver.
   `TestCurrentWorkspaceIMInfosScopesToWorkspace`.
 - Share/etunnel/WebUI are separate surfaces. The right sidebar shows their
   status rows (WebUI, etunnel, Share) when the column has room or a tunnel is
-  active; each row opens its detail panel. QR codes always use the modal QR
-  dialog. Tests: `TestSidebarConnectionsRowsOpenPanels`,
-  `TestETunnelSlashIsSeparateFromShare`, `TestLifecycleSlashCommandsWireRuntimeCallbacks`.
+  active; each row opens its detail panel. The etunnel QR is shown inline in
+  its panel, with Esc returning to the panel and a second Esc closing to chat;
+  share/IM QR codes use the modal QR dialog. Tests:
+  `TestSidebarConnectionsRowsOpenPanels`,
+  `TestETunnelSlashIsSeparateFromShare`, `TestETunnelPanelStartShowsInlineQR`,
+  `TestLifecycleSlashCommandsWireRuntimeCallbacks`.
 - Project grouping headers use the project basename plus ellipsis; diagnostic
   panel chrome and hints follow `/lang`.
 

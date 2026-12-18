@@ -129,7 +129,7 @@ panels; those are called out separately below.
 |---|---|---|
 | `dingtalk_panel.go`, `discord_panel.go`, `feishu_panel.go`, `irc_panel.go`, `matrix_panel.go`, `mattermost_panel.go`, `nostr_panel.go`, `pc_panel.go`, `qq_panel.go`, `signal_panel.go`, `slack_panel.go`, `tg_panel.go`, `twitch_panel.go`, `wechat_panel.go`, `wecom_panel.go`, `whatsapp_panel.go`, `im_panel.go` | done (per-platform panels) | `/qq`, `/telegram`, `/discord`, `/feishu`, `/slack`, ... each open that platform's panel. `/im` is the current-workspace binding status/control panel only. |
 | Remote approvals (IM + mobile share) | done | `ApprovalBridge` mirrors the local modal to bound IM channels and the active mobile share; IM `y/a/n` replies and mobile `approval_response` events resolve the same request first-wins. |
-| Share / etunnel / WebUI surfaces | done | `/share`, `/et`, `/webui` have separate panels; the right sidebar exposes status rows for WebUI, etunnel and Share on taller terminals (and whenever a tunnel is active). QR codes always use the modal QR dialog. |
+| Share / etunnel / WebUI surfaces | done | `/share`, `/et`, `/webui` have separate panels; the right sidebar exposes status rows for WebUI, etunnel and Share on taller terminals (and whenever a tunnel is active). The etunnel QR is shown inline in its panel (Esc returns to the panel, then closes to chat); share/IM QR codes use the modal QR dialog. |
 | `mcp_panel.go` | done | `/mcp` workbench with reconnect/enable/disable/refresh and server detail. |
 | `skills_panel.go` | done | `/skills` workbench with insert-prompt action. |
 | `stats_panel.go` | done | `/stats` session metrics workbench. |

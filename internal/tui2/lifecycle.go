@@ -239,11 +239,16 @@ func (s *Shell) startETunnel() {
 		}
 		s.refreshSidebarDashboard()
 		if invite.QRCode != "" {
-			// Same rule as mobile share: the QR dialog is the primary surface.
-			if s.etPanel != nil {
-				s.nav.Pop()
+			// Keep the QR inside the etunnel overlay. Esc returns to the panel
+			// and a second Esc closes it to the main chat.
+			if s.etPanel == nil && invite.URL != "" {
+				s.OpenETPanel()
 			}
-			s.OpenQRDialog("etunnel QR", invite.URL, invite.QRCode, "Scan to open the public WebUI")
+			if s.etPanel != nil {
+				s.showConnectionPanelQR(s.etPanel, invite.URL, invite.QRCode, "Scan to open the public WebUI")
+			} else {
+				s.OpenQRDialog("etunnel QR", invite.URL, invite.QRCode, "Scan to open the public WebUI")
+			}
 		}
 	})
 }

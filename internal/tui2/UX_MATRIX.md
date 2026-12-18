@@ -68,7 +68,7 @@ Status legend: **done** = keyboard path verified; **partial** = usable but a gap
 | Image preview | click image, Alt+I | Esc, arrows, `i` | click close | missing image | prior focus | partial |
 | Approval dialog | tool approval | y/a/n/Esc, arrows | click | n/a | prior focus | done (local + IM/mobile mirroring) |
 | Ask-user dialog | agent question | ↑↓/Space/Enter, type | click | n/a | prior focus | partial |
-| Share / etunnel / WebUI | sidebar rows, `/share`, `/et`, `/webui` | status rows open panels; Esc closes | click | unavailable | composer | done (right sidebar; QR modal) |
+| Share / etunnel / WebUI | sidebar rows, `/share`, `/et`, `/webui` | status rows open panels; Esc closes (etunnel QR returns to panel first) | click | unavailable | composer | done (right sidebar; etunnel inline QR, share/IM modal QR) |
 
 ## Legacy command mapping
 

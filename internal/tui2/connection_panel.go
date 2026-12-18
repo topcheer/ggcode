@@ -12,15 +12,24 @@ import (
 )
 
 // connectionPanelState is the small status/control modal shared by /share and
-// /et. It deliberately exposes status plus a few explicit actions; QR codes
-// always open in the dedicated QR modal instead of being dumped inline.
+// /et. It deliberately exposes status plus a few explicit actions. The /et
+// panel can switch to an inline QR view so the pairing code stays in the same
+// overlay instead of stacking a second modal on top of it.
 type connectionPanelState struct {
 	id      string
+	title   string
+	width   int
 	dlg     *widgets.Dialog
 	body    *widgets.Text
+	render  func(*connectionPanelState) string
 	actions map[rune]*connectionPanelAction
 	noteMu  sync.Mutex
 	note    string
+
+	baseBody   []*core.Node
+	baseFooter []*core.Node
+	qrActive   bool
+	qrURL      string
 }
 
 func (st *connectionPanelState) setNote(text string) {
@@ -50,7 +59,7 @@ type connectionPanelAction struct {
 
 func (s *Shell) openConnectionPanel(id, title string, width int, render func(*connectionPanelState) string, actions []connectionPanelAction) *connectionPanelState {
 	th := s.theme
-	st := &connectionPanelState{id: id, actions: make(map[rune]*connectionPanelAction, len(actions))}
+	st := &connectionPanelState{id: id, title: title, width: width, render: render, actions: make(map[rune]*connectionPanelAction, len(actions))}
 	cleanup := func() {
 		switch id {
 		case "share.panel":
@@ -112,9 +121,24 @@ func (s *Shell) openConnectionPanel(id, title string, width int, render func(*co
 	})
 	hint.Node.Style.Height = core.Px(1)
 	dlg.Footer.AddChild(hint.Node)
+	st.baseBody = append([]*core.Node(nil), dlg.Body.ChildNodes...)
+	st.baseFooter = append([]*core.Node(nil), dlg.Footer.ChildNodes...)
 	orig := dlg.Root.KeyFunc
 	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		if ev.Key == core.KeyEsc && st.qrActive {
+			s.hideConnectionPanelQR(st)
+			return true
+		}
 		if ev.Key == core.KeyRune && ev.Mods == 0 {
+			if st.qrActive {
+				if (ev.Rune == 'c' || ev.Rune == 'C') && st.qrURL != "" {
+					if s.app.CopyText(st.qrURL) {
+						s.toast("Copied URL", s.theme.Success)
+					}
+					return true
+				}
+				return false
+			}
 			if a, ok := st.actions[ev.Rune]; ok {
 				a.run(st)
 				s.refreshConnectionPanel(st, render)
@@ -149,6 +173,110 @@ func (s *Shell) refreshConnectionPanel(st *connectionPanelState, render func(*co
 			st.body.SetText(render(st))
 		}
 	})
+}
+
+// showConnectionPanelQR switches the existing connection overlay to an inline
+// QR view. Esc returns to the original panel; a second Esc closes the overlay.
+func (s *Shell) showConnectionPanelQR(st *connectionPanelState, url, qr, subtitle string) {
+	if st == nil || st.dlg == nil || st.body == nil {
+		return
+	}
+	th := s.theme
+	st.qrActive = true
+	st.qrURL = strings.TrimSpace(url)
+	dlg := st.dlg
+	dlg.Body.ClearChildren()
+	if subtitle = strings.TrimSpace(subtitle); subtitle != "" {
+		sub := widgets.NewText(st.id+".qr.subtitle", widgets.TextOptions{
+			Text:  subtitle,
+			Style: core.Style{Fg: th.Muted},
+			Wrap:  textutil.WrapWord,
+		})
+		sub.Node.Style.Width = core.Percent(100)
+		dlg.Body.AddChild(sub.Node)
+	}
+	if qr = strings.TrimSpace(qr); qr != "" {
+		code := widgets.NewText(st.id+".qr.code", widgets.TextOptions{
+			Text:  qr,
+			Style: core.Style{Bg: th.Bg, Fg: th.Text},
+			Wrap:  textutil.NoWrap,
+		})
+		code.Node.Style.Width = core.Percent(100)
+		dlg.Body.AddChild(code.Node)
+	}
+	if st.qrURL != "" {
+		link := widgets.NewText(st.id+".qr.url", widgets.TextOptions{
+			Text:  st.qrURL,
+			Style: core.Style{Fg: th.Accent},
+			Wrap:  textutil.WrapWord,
+		})
+		link.Node.Style.Width = core.Percent(100)
+		dlg.Body.AddChild(link.Node)
+	}
+	dlg.Footer.ClearChildren()
+	hintText := "esc back"
+	if st.qrURL != "" {
+		hintText = "esc back · c copy URL"
+	}
+	hint := widgets.NewText(st.id+".qr.hint", widgets.TextOptions{
+		Text:  hintText,
+		Style: core.Style{Fg: th.Muted},
+		Wrap:  textutil.NoWrap,
+	})
+	hint.Node.Style.Height = core.Px(1)
+	dlg.Footer.AddChild(hint.Node)
+	if st.qrURL != "" {
+		copyBtn := widgets.NewButton(st.id+".qr.copy", widgets.ButtonOptions{
+			Label:   "Copy URL",
+			Style:   core.Style{Fg: th.Bg, Bg: th.Accent, Bold: true},
+			Hover:   core.Style{Fg: th.Bg, Bg: th.Accent, Bold: true, Reverse: true},
+			Padding: core.Symmetric(0, 1),
+			OnClick: func() {
+				if s.app.CopyText(st.qrURL) {
+					s.toast("Copied URL", s.theme.Success)
+				}
+			},
+		})
+		copyBtn.Node.Style.FlexShrink = 0
+		dlg.Footer.AddChild(copyBtn.Node)
+	}
+	qrWidth := 88
+	if st.width > qrWidth {
+		qrWidth = st.width
+	}
+	dlg.Card.Style.Width = core.Px(qrWidth)
+	dlg.Card.MarkDirty()
+	if dlg.Scroll != nil {
+		dlg.Scroll.ScrollToTop()
+	}
+}
+
+// hideConnectionPanelQR restores the panel's initial status/actions view.
+func (s *Shell) hideConnectionPanelQR(st *connectionPanelState) {
+	if st == nil || st.dlg == nil || !st.qrActive {
+		return
+	}
+	st.qrActive = false
+	st.qrURL = ""
+	if st.body != nil && st.render != nil {
+		st.body.SetText(st.render(st))
+	}
+	dlg := st.dlg
+	dlg.Body.ClearChildren()
+	for _, n := range st.baseBody {
+		dlg.Body.AddChild(n)
+	}
+	dlg.Footer.ClearChildren()
+	for _, n := range st.baseFooter {
+		dlg.Footer.AddChild(n)
+	}
+	if st.width > 0 {
+		dlg.Card.Style.Width = core.Px(st.width)
+		dlg.Card.MarkDirty()
+	}
+	if dlg.Scroll != nil {
+		dlg.Scroll.ScrollToTop()
+	}
 }
 
 // OpenWebUIPanel shows the local WebUI URL with a copy action. The sidebar
@@ -293,10 +421,15 @@ func (s *Shell) OpenETPanel() {
 			s.startETunnelAsync(func(invite ETunnelInvite, err error) {
 				if err != nil {
 					st.setNote("etunnel failed: " + err.Error())
+					s.refreshConnectionPanel(st, render)
 					return
 				}
 				st.setNote("etunnel active.")
 				if invite.URL != "" {
+					if s.etPanel == st {
+						s.showConnectionPanelQR(st, invite.URL, invite.QRCode, "Scan to open the public WebUI")
+						return
+					}
 					s.OpenQRDialog("etunnel QR", invite.URL, invite.QRCode, "Scan to open the public WebUI")
 				}
 			})
@@ -312,7 +445,7 @@ func (s *Shell) OpenETPanel() {
 			}
 			st.setNote("etunnel stopped.")
 		}},
-		{key: 'q', label: "Show QR code [q]", desc: "Open the public WebUI QR code in a scannable dialog.", run: func(st *connectionPanelState) {
+		{key: 'q', label: "Show QR code [q]", desc: "Show the public WebUI QR code in this panel.", run: func(st *connectionPanelState) {
 			status := s.opts.OnETunnelStatus()
 			if !status.Active || status.URL == "" {
 				st.setNote("Start etunnel first.")
@@ -323,7 +456,7 @@ func (s *Shell) OpenETPanel() {
 				st.setNote("Refresh the tunnel to generate the QR code.")
 				return
 			}
-			s.OpenQRDialog("etunnel QR", status.URL, qr, "Scan to open the public WebUI")
+			s.showConnectionPanelQR(st, status.URL, qr, "Scan to open the public WebUI")
 		}},
 		{key: 'l', label: "Log in [l]", desc: "Open the etunnel authorization page in your browser.", run: func(st *connectionPanelState) {
 			if s.opts.OnETunnelLogin == nil {
