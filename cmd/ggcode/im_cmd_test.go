@@ -625,3 +625,51 @@ func TestMaskedAdapterExtra(t *testing.T) {
 		t.Fatal("input map mutated")
 	}
 }
+
+// Regression: `im config set <name> extra.token <value>` printed the new
+// secret in plaintext. Secret-bearing keys (classified via secretfield) are
+// now masked in the output while the real value is still persisted.
+func TestIMConfigSetExtraDoesNotEchoSecret(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "ggcode.yaml")
+	writeTestConfig(t, cfgPath, map[string]config.IMAdapterConfig{
+		"my-qq": {Enabled: true, Platform: "qq"},
+	})
+	for _, tc := range []struct{ key, value string }{
+		{"extra.token", "new_token_value"},
+		{"extra.app_secret", "new_app_secret_value"},
+		{"extra.appToken", "new_camel_token_value"},
+	} {
+		buf := &bytes.Buffer{}
+		cmd := newIMConfigCmd(ptr(cfgPath))
+		cmd.SetOut(buf)
+		cmd.SetArgs([]string{"set", "my-qq", tc.key, tc.value})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("set %s: %v", tc.key, err)
+		}
+		out := buf.String()
+		if strings.Contains(out, tc.value) {
+			t.Errorf("set %s echoed the secret: %q", tc.key, out)
+		}
+		if !strings.Contains(out, "Set my-qq."+tc.key+" = ") || !strings.Contains(out, "*") {
+			t.Errorf("set %s: expected masked confirmation, got %q", tc.key, out)
+		}
+		cfg, _ := config.Load(cfgPath)
+		extraKey := strings.TrimPrefix(tc.key, "extra.")
+		if v, _ := cfg.IM.Adapters["my-qq"].Extra[extraKey].(string); v != tc.value {
+			t.Errorf("set %s: persisted value = %q, want %q", tc.key, v, tc.value)
+		}
+	}
+
+	// non-secret extras are still echoed verbatim
+	buf := &bytes.Buffer{}
+	cmd := newIMConfigCmd(ptr(cfgPath))
+	cmd.SetOut(buf)
+	cmd.SetArgs([]string{"set", "my-qq", "extra.app_id", "123456"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("set app_id: %v", err)
+	}
+	if !strings.Contains(buf.String(), "Set my-qq.extra.app_id = 123456") {
+		t.Errorf("non-secret extra should be echoed verbatim, got %q", buf.String())
+	}
+}
