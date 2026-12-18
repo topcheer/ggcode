@@ -13,9 +13,11 @@ func TestEmitQueueEvent_CarriesSnapshotAndSeq(t *testing.T) {
 	s := NewServer(nil)
 	items := []string{"a", "b"}
 	s.SetQueueSnapshotFn(func() []string { return items })
-	ch := make(chan interface{}, 8)
-	unregister := s.registerQueueSink(ch)
+	out := newWSOutbound(8)
+	unregister := s.registerQueueSink(out)
 	defer unregister()
+	defer out.close()
+	ch := out.ch
 
 	s.EmitQueueEvent("append", "b", 2)
 	s.EmitQueueEvent("dequeue", "a", 1)
@@ -90,9 +92,10 @@ func TestEmitQueueEvent_CarriesSnapshotAndSeq(t *testing.T) {
 func TestEmitQueueEvent_DoesNotBlockCallerOnFullSink(t *testing.T) {
 	s := NewServer(nil)
 	s.SetQueueSnapshotFn(func() []string { return []string{"x"} })
-	ch := make(chan interface{}, 1) // capacity 1, nobody reads
-	unregister := s.registerQueueSink(ch)
+	out := newWSOutbound(1) // capacity 1, nobody reads
+	unregister := s.registerQueueSink(out)
 	defer unregister()
+	defer out.close() // releases the per-sink goroutines parked in sendWait
 	done := make(chan struct{})
 	go func() {
 		s.EmitQueueEvent("append", "x", 1)

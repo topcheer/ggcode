@@ -6,7 +6,59 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/config"
 )
+
+// TestPanelRoutesRequireAuth 路由级钉测:/api/panel/* 必须经 mux 上的 requireAuth。
+// 此前 registerPanelRoutes 裸挂 handler,无 token 可读 model/lang 与注入的
+// stats/usage/memory 数据(/et on 公网隧道下泄露);本测试经 s.mux 走真实路由,
+// 上面直接调 handlePanelData 的测试不经 mux 所以从未抓到。
+func TestPanelRoutesRequireAuth(t *testing.T) {
+	s := NewServer(config.DefaultConfig())
+	leaked := false
+	s.SetPanelDataFn("stats", func() any {
+		leaked = true
+		return map[string]any{"kind": "stats"}
+	})
+	srv := httptest.NewServer(s.mux)
+	defer srv.Close()
+
+	get := func(path, bearer string) int {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	for _, path := range []string{"/api/panel/lang", "/api/panel/model", "/api/panel/stats"} {
+		if code := get(path, ""); code != http.StatusUnauthorized {
+			t.Errorf("GET %s without token = %d, want 401 (every other /api route requires auth)", path, code)
+		}
+		if code := get(path, "wrong-token"); code != http.StatusUnauthorized {
+			t.Errorf("GET %s with wrong token = %d, want 401", path, code)
+		}
+		if leaked {
+			t.Fatalf("GET %s without a valid token reached the injected panel data fn", path)
+		}
+		if code := get(path, s.Token()); code != http.StatusOK {
+			t.Errorf("GET %s with Bearer token = %d, want 200", path, code)
+		}
+	}
+	if !leaked {
+		t.Fatal("authorized /api/panel/stats request did not reach the injected data fn")
+	}
+}
 
 // TestPanelDirectiveFor 钉面板分流判定:panelsDisabled 总闸生效期间,
 // 一切命令(含无参面板形态)一律直通(ok=false)——禁用态行为契约。

@@ -187,7 +187,7 @@ func (rc *RelayClient) run(conn *websocket.Conn) {
 		curConn := conn
 		safego.Go("tunnel.relayClient.writePump", func() {
 			defer wg.Done()
-			rc.writePump(curConn, closeDone)
+			rc.writePump(curConn, done, closeDone)
 		})
 		safego.Go("tunnel.relayClient.readPump", func() {
 			defer wg.Done()
@@ -243,8 +243,11 @@ func (rc *RelayClient) run(conn *websocket.Conn) {
 	}
 }
 
-func (rc *RelayClient) writePump(conn *websocket.Conn, done func()) {
-	defer done()
+// writePump 的 select 必须监听 done:readPump 因服务端断连失败后 run() 已
+// conn.Close() 并 wg.Wait() 等本函数退出,此前只能等 relayPingInterval(20s)的
+// ping 写失败才返回,重连被拖慢 ~20s。
+func (rc *RelayClient) writePump(conn *websocket.Conn, done <-chan struct{}, closeDone func()) {
+	defer closeDone()
 	pingMsg, _ := json.Marshal(map[string]string{"type": "ping"})
 	ticker := time.NewTicker(relayPingInterval)
 	defer ticker.Stop()
@@ -307,6 +310,10 @@ func (rc *RelayClient) writePump(conn *websocket.Conn, done func()) {
 				}
 			}
 		case <-rc.stopCh:
+			return
+		case <-done:
+			// readPump 已退出(对端断开 / 读超时):run() 随即关闭连接并重连,
+			// 不等下一次 ping 写失败。未弹出的 sendCh 消息留给重连后的连接。
 			return
 		}
 	}

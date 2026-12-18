@@ -23,14 +23,17 @@ func (s *Server) SetQueueSnapshotFn(fn func() []string) {
 	s.wsMu.Unlock()
 }
 
-// registerQueueSink 注册 WS 连接为队列事件接收端(连接建立时调用,断开时注销)
-func (s *Server) registerQueueSink(ch chan interface{}) func() {
+// registerQueueSink 注册 WS 连接为队列事件接收端(连接建立时调用,断开时注销)。
+// sink 是连接的 wsOutbound:注销后 EmitQueueEvent 仍可能有已拷贝 sink 的在途
+// goroutine,其发送经 sendWait 监听 done,连接关闭后立即返回,不向已关闭
+// channel 写入。
+func (s *Server) registerQueueSink(out *wsOutbound) func() {
 	s.wsMu.Lock()
-	s.queueSinks[ch] = struct{}{}
+	s.queueSinks[out] = struct{}{}
 	s.wsMu.Unlock()
 	return func() {
 		s.wsMu.Lock()
-		delete(s.queueSinks, ch)
+		delete(s.queueSinks, out)
 		s.wsMu.Unlock()
 	}
 }
@@ -42,21 +45,19 @@ func (s *Server) registerQueueSink(ch chan interface{}) func() {
 // 投递在独立 goroutine 里带超时等待缓冲区,不阻塞 TUI 的 Update 循环。
 func (s *Server) EmitQueueEvent(event, text string, count int) {
 	s.wsMu.Lock()
-	sinks := make([]chan interface{}, 0, len(s.queueSinks))
-	for ch := range s.queueSinks {
-		sinks = append(sinks, ch)
+	sinks := make([]*wsOutbound, 0, len(s.queueSinks))
+	for out := range s.queueSinks {
+		sinks = append(sinks, out)
 	}
 	snapshotFn := s.queueSnapshotFn
 	s.wsMu.Unlock()
 
 	msg := queueMsg(event, text, count, snapshotFn)
-	for _, ch := range sinks {
-		ch := ch
+	for _, out := range sinks {
+		out := out
 		safego.Go("webui.queueEvent", func() {
-			select {
-			case ch <- msg:
-			case <-time.After(queueEventSendTimeout):
-				debug.Log("webui", "ws write channel full on queue event %q, dropped after 5s (snapshot on next event/reconnect heals)", event)
+			if !out.sendWait(msg, queueEventSendTimeout) {
+				debug.Log("webui", "ws write channel unavailable on queue event %q (closed or full after 5s), dropped (snapshot on next event/reconnect heals)", event)
 			}
 		})
 	}

@@ -110,8 +110,11 @@ func panelDirectiveFor(text string) (panelSpec, string, bool) {
 }
 
 // registerPanelRoutes 挂 /api/panel/* 缺口数据端点(既有端点之外的面板数据)。
+// 与 server.go 其余 /api/* 一致经 requireAuth 包裹:面板数据(stats/usage/memory/
+// tags/plugins)与 TUI 同源,/et on 公网隧道下无 token 不得可读(usage 还会用
+// 用户 API key 外呼);此前裸挂 handler,/api/ catch-all 的 404 兜底不覆盖它。
 func (s *Server) registerPanelRoutes() {
-	s.mux.HandleFunc("/api/panel/", s.handlePanelData)
+	s.mux.HandleFunc("/api/panel/", s.requireAuth(s.handlePanelData))
 }
 
 // SetPanelDataFn 注入面板数据供给面(root 装配处以闭包提供,最小提层:
