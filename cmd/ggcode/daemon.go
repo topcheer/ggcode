@@ -1800,13 +1800,7 @@ loop:
 
 	bridge.Close()
 
-	if err := store.AppendMetaToDisk(ses); err != nil {
-		debug.Log("daemon", "exit: meta persist failed: %v", err)
-	}
-
-	if err := store.CleanupIfEmpty(ses); err != nil {
-		debug.Log("daemon", "exit cleanup: failed to delete empty session: %v", err)
-	}
+	finalizeDaemonSession(store, ses, detachedToBackground)
 
 	if sessionLock != nil {
 		sessionLock.Release()
@@ -1815,4 +1809,25 @@ loop:
 
 	fmt.Fprintln(os.Stderr, daemon.Tr(lang, "daemon.stopped"))
 	return nil
+}
+
+// finalizeDaemonSession is the exit-time session handoff: the meta goes to disk
+// so the next process sees the latest state, and a session that never received
+// a user message is swept away. The sweep is skipped when a detached child ('d')
+// is about to resume the session by ID: the child's `--resume=<id>` loads the
+// very file the sweep deletes, so a fresh session detached right after startup
+// made the background daemon die with "loading session <id>".
+func finalizeDaemonSession(store *session.JSONLStore, ses *session.Session, resumedByChild bool) {
+	if err := store.AppendMetaToDisk(ses); err != nil {
+		debug.Log("daemon", "exit: meta persist failed: %v", err)
+	}
+
+	if resumedByChild {
+		debug.Log("daemon", "exit: keeping session %s for the detached child", ses.ID)
+		return
+	}
+
+	if err := store.CleanupIfEmpty(ses); err != nil {
+		debug.Log("daemon", "exit cleanup: failed to delete empty session: %v", err)
+	}
 }
