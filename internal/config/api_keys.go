@@ -487,6 +487,15 @@ func writeKeysEnvTo(newEntries map[string]string, path string) error {
 		}
 	}
 
+	// Secret precedence - the single rule both the migration sites
+	// (migrate{Vendor,IM,MCP}Finding) and the expansion path (loadRuntimeEnv)
+	// follow: a plaintext value found in YAML is the user's most explicit,
+	// latest choice, so it REPLACES a stale keys.env entry of the same name
+	// (yaml plaintext > old keys.env value). After the migration the YAML only
+	// holds ${VAR} and expansion resolves it with the usual precedence
+	// process env > keys.env > shell rc, which is why the migration also sets
+	// the variable in the current process: the key that takes effect is the
+	// migrated one, before and after a restart, never the stale keys.env one.
 	for k, v := range newEntries {
 		existing[k] = v
 	}
@@ -560,6 +569,90 @@ func MigrateVendorsFilePlaintextAPIKeys(vendorsPath, keysPath string) ([]APIKeyF
 		return nil, fmt.Errorf("writing migrated vendors.yaml %s: %w", vendorsPath, err)
 	}
 	return findings, nil
+}
+
+// MigrateIMFilePlaintextAPIKeys moves plaintext IM adapter secrets out of
+// im.yaml into keys.env. The file holds exactly the shape the main config
+// used to inline under "im" (loadExternalSections splits it off), so
+// detection and rewriting reuse the main-config path by wrapping the file
+// under its section key. Without this, an adapter secret added after the
+// split (e.g. appsecret in extra) stayed in plaintext forever: the main
+// yaml no longer carries the section, so MigratePlaintextAPIKeys never saw it.
+func MigrateIMFilePlaintextAPIKeys(imPath, keysPath string) ([]APIKeyFinding, error) {
+	return migrateExternalFilePlaintextAPIKeys(imPath, keysPath, "im")
+}
+
+// MigrateMCPServersFilePlaintextAPIKeys is MigrateIMFilePlaintextAPIKeys for
+// mcp_servers.yaml (section "mcp_servers": a top-level list of servers whose
+// env and headers values are migrated, e.g. an Authorization header added
+// through `ggcode mcp add`).
+func MigrateMCPServersFilePlaintextAPIKeys(mcpPath, keysPath string) ([]APIKeyFinding, error) {
+	return migrateExternalFilePlaintextAPIKeys(mcpPath, keysPath, "mcp_servers")
+}
+
+func migrateExternalFilePlaintextAPIKeys(path, keysPath, section string) ([]APIKeyFinding, error) {
+	raw, err := loadRawYAMLValue(path)
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return nil, nil
+	}
+
+	wrapped := map[string]interface{}{section: raw}
+	findings := detectPlaintextAPIKeysFromRaw(wrapped)
+	if len(findings) == 0 {
+		return nil, nil
+	}
+
+	envEntries := make(map[string]string)
+	for _, f := range findings {
+		switch f.Section {
+		case "im":
+			migrateIMFinding(wrapped, f, envEntries)
+		case "mcp_env", "mcp_headers":
+			migrateMCPFinding(wrapped, f, envEntries)
+		}
+	}
+	if len(envEntries) == 0 {
+		return nil, nil
+	}
+
+	if keysPath == "" {
+		keysPath = KeysEnvPath()
+	}
+	if err := writeKeysEnvTo(envEntries, keysPath); err != nil {
+		return nil, fmt.Errorf("writing keys.env: %w", err)
+	}
+
+	updated, err := yaml.Marshal(wrapped[section])
+	if err != nil {
+		return nil, fmt.Errorf("marshaling migrated %s: %w", path, err)
+	}
+	if err := writeSecureConfigFile(path, updated); err != nil {
+		return nil, fmt.Errorf("writing migrated %s: %w", path, err)
+	}
+	return findings, nil
+}
+
+// loadRawYAMLValue reads a YAML file into its generic value (map or list, as
+// yaml.v3 decodes it); a missing or empty file yields nil.
+func loadRawYAMLValue(path string) (interface{}, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("reading config %s: %w", path, err)
+	}
+	if len(data) == 0 {
+		return nil, nil
+	}
+	var v interface{}
+	if err := yaml.Unmarshal(data, &v); err != nil {
+		return nil, fmt.Errorf("parsing config %s: %w", path, err)
+	}
+	return v, nil
 }
 
 func migrateVendorFinding(raw map[string]interface{}, f APIKeyFinding, envEntries map[string]string) {
