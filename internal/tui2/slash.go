@@ -611,21 +611,19 @@ func (s *Shell) handleStyleSlash(arg string) {
 }
 
 func (s *Shell) handleNickSlash(arg string) {
-	nick := strings.TrimSpace(arg)
-	if nick == "" {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /nick <name>"}, true)
-		return
-	}
 	if s.opts.OnNickChange == nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "LAN chat nickname change is not available in this session."}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: "LAN chat is not available (A2A not enabled)"}, true)
 		return
 	}
-	if err := s.opts.OnNickChange(nick); err != nil {
+	text, err := s.opts.OnNickChange(arg)
+	if err != nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Nickname change failed: " + err.Error()}, true)
 		return
 	}
-	s.appendEntry(&Entry{Kind: EntrySystem, Text: "LAN chat nickname: " + nick}, true)
-	s.SetStatus("LAN chat nickname: " + nick)
+	if text != "" {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: text}, true)
+		s.SetStatus("LAN chat identity")
+	}
 }
 
 func (s *Shell) handleReviewSlash() {

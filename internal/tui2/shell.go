@@ -121,7 +121,7 @@ type Options struct {
 	OnForecast          func(arg string) string
 	OnLanguageChange    func(lang string) error
 	OnStyleChange       func(style string) error
-	OnNickChange        func(nick string) error
+	OnNickChange        func(input string) (string, error)
 	OnReviewPrompt      func() (string, error)
 	OnReflect           func() (string, error)
 	OnNotifyChange      func(arg string) (string, error)
