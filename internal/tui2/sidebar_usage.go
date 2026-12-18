@@ -1,0 +1,127 @@
+package tui2
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
+)
+
+const sidebarUsageRefreshInterval = 60 * time.Second
+
+// startSidebarUsage kicks off the ambient vendor usage probe and keeps it
+// fresh while the shell runs. The usage service caches successful probes for
+// three minutes, so the one-minute UI tick mostly reads the cache while still
+// picking up Retry-After pacing and endpoint switches.
+func (s *Shell) startSidebarUsage() {
+	if s.opts.UsageProvider == nil || s.sidebarUsageStop != nil {
+		return
+	}
+	s.sidebarUsageStop = s.app.AddTicker(sidebarUsageRefreshInterval, func(time.Time) {
+		s.refreshSidebarUsage()
+	})
+	// Kick off one probe as soon as the run loop ticks so the first usable
+	// sidebar does not wait a full minute. Registering the ticker before Run
+	// arms it with the loop, so there is no gate on App.Ready() or a blocking
+	// Post from a helper goroutine.
+	var stopKick func()
+	stopKick = s.app.AddTicker(50*time.Millisecond, func(time.Time) {
+		if stopKick != nil {
+			stopKick()
+		}
+		s.refreshSidebarUsage()
+	})
+}
+
+func (s *Shell) stopSidebarUsage() {
+	if s.sidebarUsageStop != nil {
+		s.sidebarUsageStop()
+		s.sidebarUsageStop = nil
+	}
+}
+
+// refreshSidebarUsage runs UsageProvider off the UI thread. It is called from
+// the ticker, the startup kick, and tests through the UI event loop.
+func (s *Shell) refreshSidebarUsage() {
+	if s.opts.UsageProvider == nil || s.sidebarUsageInflight {
+		return
+	}
+	s.sidebarUsageInflight = true
+	provider := s.opts.UsageProvider
+	safego.Go("tui2-sidebar-usage", func() {
+		res := provider()
+		s.ui(func() {
+			s.sidebarUsageInflight = false
+			s.sidebarUsage = res
+			s.refreshSidebarDashboard()
+		})
+	})
+}
+
+func (s *Shell) sidebarUsageEntry() (UsageInfo, bool) {
+	if len(s.sidebarUsage) == 0 {
+		return UsageInfo{}, false
+	}
+	return s.sidebarUsage[0], true
+}
+
+// sidebarVendorUsageRows renders the active endpoint's balance and quota
+// windows in the sidebar, mirroring the legacy Bubble Tea sidebar section.
+func (s *Shell) sidebarVendorUsageRows(width int, th Theme) []sidebarDashRow {
+	u, ok := s.sidebarUsageEntry()
+	if !ok {
+		return nil
+	}
+	rows := []sidebarDashRow{s.sidebarLinkRow(s.trUI("Usage"), u.Vendor, th, s.OpenUsage)}
+	if u.Error != "" {
+		rows = append(rows, sidebarDashRow{
+			Segments: []sidebarDashSeg{seg(s.trUI("probe failed"), th.Danger, false)},
+			Action:   s.OpenUsage,
+		})
+		return rows
+	}
+	if u.Balance != "" {
+		rows = append(rows, sidebarUsageTableRow(s.trUI("balance"), u.Balance, width, th, th.Text))
+	}
+	for _, w := range u.Windows {
+		value := fmt.Sprintf("%.0f%%", w.UsedPercent)
+		rows = append(rows, sidebarUsageTableRow(w.Label, value, width, th, sidebarUsagePercentColor(w.UsedPercent, th)))
+	}
+	if len(rows) == 1 {
+		rows = append(rows, sidebarDashRow{
+			Segments: []sidebarDashSeg{seg(s.trUI("no usage data"), th.Muted, false)},
+			Action:   s.OpenUsage,
+		})
+	}
+	return rows
+}
+
+func sidebarUsageTableRow(label, value string, width int, th Theme, fg core.Color) sidebarDashRow {
+	if width < 4 {
+		return sidebarDashRow{Segments: []sidebarDashSeg{seg(label+" "+value, fg, false)}}
+	}
+	value = textutil.Truncate(value, max(1, width-textutil.Width(label)-1), "\u2026")
+	pad := width - textutil.Width(label) - textutil.Width(value)
+	if pad < 1 {
+		pad = 1
+	}
+	return sidebarDashRow{Segments: []sidebarDashSeg{
+		seg(label, th.Muted, false),
+		seg(strings.Repeat(" ", pad), th.Muted, false),
+		seg(value, fg, false),
+	}}
+}
+
+func sidebarUsagePercentColor(pct float64, th Theme) core.Color {
+	switch {
+	case pct >= 95:
+		return th.Danger
+	case pct >= 80:
+		return th.Warning
+	default:
+		return th.Success
+	}
+}

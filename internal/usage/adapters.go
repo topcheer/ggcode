@@ -245,6 +245,7 @@ func DefaultService() *Service {
 	s.Register(AnthropicOAuthProbe{})
 	s.Register(OpenrouterProbe{})
 	s.Register(SiliconflowProbe{})
+	s.Register(VolcengineProbe{})
 	return s
 }
 

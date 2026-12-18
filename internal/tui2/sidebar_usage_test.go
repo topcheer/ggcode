@@ -1,0 +1,196 @@
+package tui2
+
+import (
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+func sidebarDashRowText(row sidebarDashRow) string {
+	var b strings.Builder
+	for _, seg := range row.Segments {
+		b.WriteString(seg.Text)
+	}
+	return b.String()
+}
+
+func findSidebarDashRow(rows []sidebarDashRow, prefix string) int {
+	for i, row := range rows {
+		if strings.HasPrefix(sidebarDashRowText(row), prefix) {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestSidebarVendorUsageRowsRenderBalanceWindowsAndErrors(t *testing.T) {
+	app := opentui.New(opentui.Options{})
+	sh := New(Options{App: app, SessionName: "usage"})
+
+	sh.sidebarUsage = []UsageInfo{{
+		Vendor:  "zhipu",
+		Balance: "\u00a512.50",
+		Windows: []UsageWindowInfo{
+			{Label: "5h", UsedPercent: 25},
+			{Label: "weekly", UsedPercent: 95},
+		},
+	}}
+	rows := sh.sidebarDashboardRows()
+	usageIdx := findSidebarDashRow(rows, "Usage")
+	if usageIdx < 0 {
+		t.Fatalf("Usage row missing from %v", rows)
+	}
+	if rows[usageIdx].Action == nil {
+		t.Fatal("Usage row should open the usage panel")
+	}
+	balanceIdx := findSidebarDashRow(rows, "balance")
+	if balanceIdx < 0 || !strings.Contains(sidebarDashRowText(rows[balanceIdx]), "12.50") {
+		t.Fatalf("balance row missing or wrong: %+v", rows)
+	}
+	if got := sidebarDashRowText(rows[balanceIdx]); !strings.Contains(got, "12.50") {
+		t.Fatalf("balance row text = %q", got)
+	}
+	fiveHourIdx := findSidebarDashRow(rows, "5h")
+	if fiveHourIdx < 0 || !strings.Contains(sidebarDashRowText(rows[fiveHourIdx]), "25%") {
+		t.Fatalf("5h window row missing: %+v", rows)
+	}
+	weeklyIdx := findSidebarDashRow(rows, "weekly")
+	if weeklyIdx < 0 || !strings.Contains(sidebarDashRowText(rows[weeklyIdx]), "95%") {
+		t.Fatalf("weekly window row missing: %+v", rows)
+	}
+	if got := rows[weeklyIdx].Segments[len(rows[weeklyIdx].Segments)-1].Style.Fg; got != sh.theme.Danger {
+		t.Fatalf("95%% window should use danger color, got %v", got)
+	}
+
+	sh.sidebarUsage = []UsageInfo{{Vendor: "volcengine", Error: "unauthorized"}}
+	rows = sh.sidebarDashboardRows()
+	errIdx := findSidebarDashRow(rows, "probe failed")
+	if errIdx < 0 {
+		t.Fatalf("probe failed row missing from %+v", rows)
+	}
+	if rows[errIdx].Action == nil {
+		t.Fatal("probe failed row should open the usage panel for details")
+	}
+
+	// Chinese localization covers the new labels.
+	sh.language = "zh"
+	rows = sh.sidebarDashboardRows()
+	if findSidebarDashRow(rows, "用量") < 0 {
+		t.Fatalf("localized usage header missing from %+v", rows)
+	}
+}
+
+func TestSidebarUsageRefreshesFromProvider(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var calls atomic.Int32
+	provider := func() []UsageInfo {
+		if calls.Add(1) == 1 {
+			return []UsageInfo{{
+				Vendor:  "zhipu",
+				Balance: "\u00a512.50",
+				Windows: []UsageWindowInfo{{Label: "5h", UsedPercent: 25}},
+			}}
+		}
+		return []UsageInfo{{
+			Vendor:  "zhipu",
+			Balance: "\u00a542.00",
+			Windows: []UsageWindowInfo{{Label: "5h", UsedPercent: 60}},
+		}}
+	}
+	sh := New(Options{
+		App:           app,
+		SessionName:   "usage-refresh",
+		Backend:       &fakeBackend{},
+		UsageProvider: provider,
+	})
+	startRun(t, app)
+	uiEval(t, app, func() bool { sh.startSidebarUsage(); return true })
+	t.Cleanup(func() { uiEval(t, app, func() bool { sh.stopSidebarUsage(); return true }) })
+	waitText(t, app, sim, "12.50")
+	waitText(t, app, sim, "25%")
+	waitForUI(t, app, "sidebar usage populated", func() bool { return len(sh.sidebarUsage) == 1 })
+
+	uiEval(t, app, func() bool { sh.refreshSidebarUsage(); return true })
+	waitText(t, app, sim, "42.00")
+	waitText(t, app, sim, "60%")
+	waitForUI(t, app, "sidebar usage refreshed", func() bool {
+		return len(sh.sidebarUsage) == 1 && sh.sidebarUsage[0].Balance == "\u00a542.00"
+	})
+}
+
+func TestSidebarCtrlBHintVisibleAndStableAcrossToggle(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "hint", Backend: &fakeBackend{}})
+	startRun(t, app)
+	waitText(t, app, sim, "ctrl+b sidebar")
+
+	sim.InjectKey(tcell.KeyCtrlB, 0, 0)
+	waitForUI(t, app, "sidebar hidden", func() bool { return !sh.sidebarShown && !sh.sidebarWrap.Visible })
+	waitText(t, app, sim, "ctrl+b sidebar")
+
+	// Long transient statuses keep the full message by yielding the hint.
+	uiEval(t, app, func() bool { sh.SetStatus("Switched to Session 00"); return true })
+	waitForUI(t, app, "hint yields to long status", func() bool { return !sh.sidebarToggleHint.Node.Visible })
+	uiEval(t, app, func() bool { sh.SetStatus("Ready"); return true })
+	waitForUI(t, app, "hint returns on Ready", func() bool { return sh.sidebarToggleHint.Node.Visible })
+
+	// Narrow terminals hide the hint instead of starving the status message.
+	uiEval(t, app, func() bool { sh.updateShortcutHint(60); return true })
+	waitForUI(t, app, "hint hidden on narrow width", func() bool { return !sh.sidebarToggleHint.Node.Visible })
+	uiEval(t, app, func() bool { sh.updateShortcutHint(100); return true })
+	waitForUI(t, app, "hint returns on wide width", func() bool { return sh.sidebarToggleHint.Node.Visible })
+
+	sim.InjectKey(tcell.KeyCtrlB, 0, 0)
+	waitForUI(t, app, "sidebar shown again", func() bool { return sh.sidebarShown && sh.sidebarWrap.Visible })
+}
+
+func TestRunStartsSidebarUsageRefresh(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App:         app,
+		SessionName: "run-usage",
+		Backend:     &fakeBackend{},
+		UsageProvider: func() []UsageInfo {
+			return []UsageInfo{{Vendor: "volcengine", Balance: "77.01", Source: "query/balance"}}
+		},
+	})
+	done := make(chan error, 1)
+	go func() { done <- sh.Run() }()
+	stopped := false
+	t.Cleanup(func() {
+		if stopped {
+			return
+		}
+		app.Quit()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	})
+	select {
+	case <-app.Ready():
+	case err := <-done:
+		stopped = true
+		t.Fatalf("Run failed before ready: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run not ready in time")
+	}
+	waitText(t, app, sim, "77.01")
+	app.Quit()
+	select {
+	case err := <-done:
+		stopped = true
+		if err != nil {
+			t.Fatalf("Run returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not exit after Quit")
+	}
+}
