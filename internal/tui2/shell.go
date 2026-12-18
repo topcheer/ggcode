@@ -2712,11 +2712,15 @@ func (s *Shell) finishTurn(turn int, err error) {
 		return
 	}
 	s.flushDeltas(turn)
+	canceled := false
+	failed := false
 	if err != nil {
 		if errors.Is(err, context.Canceled) || s.cancelRequested || strings.Contains(err.Error(), "context canceled") {
+			canceled = true
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: "Cancelled", Done: true}, false)
 			s.SetStatus("Cancelled")
 		} else {
+			failed = true
 			s.appendEntry(&Entry{Kind: EntryError, Text: err.Error(), Done: true}, false)
 			if hint := providerErrorGuidance(err); hint != "" {
 				s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI(hint), Done: true}, false)
@@ -2724,6 +2728,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 			s.SetStatus("Error")
 		}
 	} else if s.cancelRequested {
+		canceled = true
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Cancelled", Done: true}, false)
 		s.SetStatus("Cancelled")
 	} else {
@@ -2740,6 +2745,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 			s.refreshEntry(e)
 		}
 	}
+	s.appendTurnSummary(canceled, failed, time.Now())
 	s.running = false
 	s.detectImagesInEntries(s.turnStartEntry, len(s.entries), true)
 	s.refreshComposerPlaceholder()

@@ -40,6 +40,10 @@ type AgentBackend struct {
 	// extra saveSession calls outside a turn (quit, session switch,
 	// compaction) cannot add the same usage twice.
 	turnRecorded bool
+	// usageTurnIndex mirrors the legacy TUI's per-run turn number. Metric
+	// events arrive without one, so the backend stamps them here before they
+	// are persisted; the transcript digest reads the same index.
+	usageTurnIndex int
 }
 
 // NewAgentBackend wraps ag and its live permission policy.
@@ -53,6 +57,9 @@ func NewAgentBackend(ag *agent.Agent, policy permission.PermissionPolicy) *Agent
 		// also tagged its done event with usage.
 		ag.SetMetricHandler(func(ev metrics.MetricEvent) {
 			b.mu.Lock()
+			if ev.TurnIndex == 0 {
+				ev.TurnIndex = b.usageTurnIndex
+			}
 			b.liveMetrics = append(b.liveMetrics, ev)
 			b.mu.Unlock()
 		})
@@ -71,8 +78,8 @@ func (b *AgentBackend) AttachSession(store session.Store, ses *session.Session) 
 	b.ses = ses
 	b.usage = provider.TokenUsage{}
 	b.liveMetrics = nil
-	b.usage = provider.TokenUsage{}
 	b.turnRecorded = false
+	b.usageTurnIndex = session.LastTurnIndex(ses)
 	if b.persisted == nil {
 		b.persisted = make(map[string]int)
 	}
@@ -158,12 +165,16 @@ func (b *AgentBackend) RecordUsage(usage provider.TokenUsage, source string) {
 	b.mu.Lock()
 	store := b.store
 	ses := b.ses
+	turnIndex := b.usageTurnIndex
 	if ses == nil {
 		b.usage = b.usage.Add(usage)
 		b.mu.Unlock()
 		return
 	}
 	b.mu.Unlock()
+	if turnIndex <= 0 {
+		turnIndex = ses.UsageHistoryLen() + 1
+	}
 
 	var entry session.UsageEntry
 	apply := func() {
@@ -172,6 +183,7 @@ func (b *AgentBackend) RecordUsage(usage provider.TokenUsage, source string) {
 		ses.UpdatedAt = time.Now()
 		entry = session.UsageEntry{
 			Timestamp: time.Now(),
+			TurnIndex: turnIndex,
 			Model:     ses.Model,
 			Vendor:    ses.Vendor,
 			Endpoint:  ses.Endpoint,
@@ -353,6 +365,8 @@ func (b *AgentBackend) RunTurn(ctx context.Context, prompt string, req TurnReque
 	b.mu.Lock()
 	b.usage = provider.TokenUsage{}
 	b.turnRecorded = false
+	b.liveMetrics = nil
+	b.usageTurnIndex++
 	b.mu.Unlock()
 
 	onEvent := func(ev provider.StreamEvent) {
@@ -392,12 +406,16 @@ func (b *AgentBackend) recordTurnUsage() {
 	evs := append([]metrics.MetricEvent(nil), b.liveMetrics...)
 	store := b.store
 	ses := b.ses
+	turnIndex := b.usageTurnIndex
 	if len(evs) > 0 {
 		b.liveMetrics = nil
 	}
 	b.mu.Unlock()
 	if store == nil || ses == nil {
 		return
+	}
+	if turnIndex <= 0 {
+		turnIndex = len(ses.UsageHistorySnapshot()) + 1
 	}
 	jsonlStore, _ := store.(*session.JSONLStore)
 	if usage != (provider.TokenUsage{}) {
@@ -408,7 +426,7 @@ func (b *AgentBackend) recordTurnUsage() {
 		})
 		entry := session.UsageEntry{
 			Timestamp: time.Now(),
-			TurnIndex: len(ses.UsageHistorySnapshot()) + 1,
+			TurnIndex: turnIndex,
 			Model:     ses.Model,
 			Vendor:    ses.Vendor,
 			Endpoint:  ses.Endpoint,
