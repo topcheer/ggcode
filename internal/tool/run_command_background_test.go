@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // run_command's auto-background path only runs when a JobManager is wired.
@@ -136,5 +138,68 @@ func TestRunCommandForegroundCancelClassified(t *testing.T) {
 	}
 	if !res.IsError || !strings.Contains(res.Content, "command cancelled") {
 		t.Errorf("cancelled call misclassified, got isErr=%v content=%q", res.IsError, res.Content)
+	}
+}
+
+// startAutoBackgroundJob builds the command the same way Execute does and runs
+// it through executeWithAutoBackground with a custom delay, so the detach
+// policy can be tested without waiting for the 120s production threshold.
+func startAutoBackgroundJob(t *testing.T, rc RunCommand, command string, timeout, delay time.Duration) Result {
+	t.Helper()
+	cmdCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	t.Cleanup(cancel)
+	cmd, _, err := util.NewShellCommandContext(cmdCtx, command)
+	if err != nil {
+		t.Fatalf("resolve shell: %v", err)
+	}
+	configureCommandCancellation(cmd)
+	if rc.WorkingDir != "" {
+		cmd.Dir = rc.WorkingDir
+	}
+	cmd.Env = normalizedCommandEnv()
+	res, err := rc.executeWithAutoBackground(context.Background(), cmdCtx, cancel, cmd, command, timeout, delay, nil)
+	if err != nil {
+		t.Fatalf("executeWithAutoBackground: %v", err)
+	}
+	return res
+}
+
+// A command that keeps streaming output must stay in the foreground even past
+// the detach delay: the deadline is stall-based, not total-runtime.
+func TestRunCommandAutoBackgroundIsStallBased(t *testing.T) {
+	dir := t.TempDir()
+	jm := NewCommandJobManager(dir)
+	t.Cleanup(func() { jm.ShutdownAll(2 * time.Second) })
+	rc := RunCommand{WorkingDir: dir, JobManager: jm, SecLedger: &SecurityLedger{}, RiskLedger: NewAllowedRiskLedger()}
+
+	command := "for i in 1 2 3 4 5 6 7 8 9 10; do echo tick-$i; sleep 0.2; done; echo final-line"
+	start := time.Now()
+	res := startAutoBackgroundJob(t, rc, command, 30*time.Second, time.Second)
+	if elapsed := time.Since(start); elapsed < 2*time.Second {
+		t.Fatalf("command finished after %s; the test needs ~2s of streaming output", elapsed)
+	}
+	if strings.Contains(res.Content, "moved to background") {
+		t.Errorf("streaming command was detached after the delay: %q", res.Content)
+	}
+	if !strings.Contains(res.Content, "final-line") {
+		t.Errorf("final output missing from the foreground result: %q", res.Content)
+	}
+}
+
+// A command that produces nothing for the whole delay is moved to the
+// background after the delay (not held for its full timeout).
+func TestRunCommandAutoBackgroundDetachesSilentCommand(t *testing.T) {
+	dir := t.TempDir()
+	jm := NewCommandJobManager(dir)
+	t.Cleanup(func() { jm.ShutdownAll(2 * time.Second) })
+	rc := RunCommand{WorkingDir: dir, JobManager: jm, SecLedger: &SecurityLedger{}, RiskLedger: NewAllowedRiskLedger()}
+
+	start := time.Now()
+	res := startAutoBackgroundJob(t, rc, "sleep 10", 30*time.Second, time.Second)
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("silent command did not detach after the ~1s delay: %s", elapsed)
+	}
+	if !strings.Contains(res.Content, "Automatically moved to background") {
+		t.Errorf("silent command was not detached: %q", res.Content)
 	}
 }

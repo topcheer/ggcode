@@ -749,18 +749,28 @@ func diagnoseCommandFailure(stdout, stderr string) string {
 	return "[Diagnostics]\n" + strings.Join(hints, "\n")
 }
 
+// commandJobOutputSize reports the job's output growth so the caller can
+// tell a streaming command from a stalled one. TotalLines counts every line
+// ever written (Lines is a capped ring) and ErrText is set at completion.
+func commandJobOutputSize(job *CommandJob) int {
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	return job.TotalLines + len(job.ErrText)
+}
+
+// streamJobOutput streams job output to progressFn until the job finishes,
+// the caller gives up, or the command stalls for delay without producing any
+// output. The detach deadline is stall-based, not total-runtime: a command
+// that keeps printing (go test per-package results, build logs) stays in the
+// foreground even past delay, while only a command that has produced nothing
+// for delay is moved to the background.
 func streamJobOutput(ctx context.Context, job *CommandJob, delay time.Duration, progressFn ToolProgressFunc) {
-	if progressFn == nil {
-
-		_ = waitForCommandJob(ctx, job, delay)
-		return
-	}
-
 	pollInterval := 300 * time.Millisecond
-	deadline := time.Now().Add(delay)
+	stallDeadline := time.Now().Add(delay)
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
+	lastSize := commandJobOutputSize(job)
 	for {
 
 		select {
@@ -769,16 +779,21 @@ func streamJobOutput(ctx context.Context, job *CommandJob, delay time.Duration, 
 		default:
 		}
 
-		snap := snapshotJobLines(job, 5)
-		if snap != "" {
-			progressFn("", "run_command", snap)
+		if progressFn != nil {
+			if snap := snapshotJobLines(job, 5); snap != "" {
+				progressFn("", "run_command", snap)
+			}
 		}
 
 		if isFinishedCommandStatus(jobSnapshotStatus(job)) {
 			return
 		}
 
-		if !time.Now().Before(deadline) {
+		if size := commandJobOutputSize(job); size != lastSize {
+			lastSize = size
+			stallDeadline = time.Now().Add(delay)
+		}
+		if !time.Now().Before(stallDeadline) {
 			return
 		}
 
@@ -788,9 +803,10 @@ func streamJobOutput(ctx context.Context, job *CommandJob, delay time.Duration, 
 			return
 		case <-job.done:
 
-			snap := snapshotJobLines(job, 5)
-			if snap != "" {
-				progressFn("", "run_command", snap)
+			if progressFn != nil {
+				if snap := snapshotJobLines(job, 5); snap != "" {
+					progressFn("", "run_command", snap)
+				}
 			}
 			return
 		case <-ticker.C:
