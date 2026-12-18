@@ -8,6 +8,8 @@ package tool
 
 import (
 	"fmt"
+	"net/url"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -33,8 +35,92 @@ func desktopRiskyAction(p desktopParams) (reason string, risky bool) {
 				return fmt.Sprintf("key combo %q is a send shortcut: the message or form is submitted", combo), true
 			}
 		}
+	case "open":
+		return desktopOpenRisk(p)
 	}
 	return "", false
+}
+
+// desktopOpenRisk: the system opener executes what it is given when the target
+// is a script, an app or an installer (.command opens in Terminal and runs,
+// .app / .pkg / .dmg launch or install), and `open -a Terminal <anything>`
+// runs the file in a shell. Those need confirm_risky like the other risky
+// actions; a document or URL opened with its default app does not.
+func desktopOpenRisk(p desktopParams) (reason string, risky bool) {
+	target := strings.TrimSpace(p.Text)
+	if app := strings.TrimSpace(p.App); app != "" && openRunsInTerminalApp(app) {
+		return fmt.Sprintf("open -a %s runs %q in a terminal: a script or command file is executed, not displayed", app, target), true
+	}
+	if ext, runs := openExecutesPath(target); runs {
+		return fmt.Sprintf("open %q with the system default opener executes or installs it (%s) instead of displaying it", target, ext), true
+	}
+	return "", false
+}
+
+// openExecutableExtensions: what the platform opener runs or installs rather
+// than displays - shell scripts and Terminal commands, app bundles, packages,
+// disk images, AppleScript, Automator workflows and the Windows executable
+// family (`start` runs them too).
+var openExecutableExtensions = map[string]bool{
+	".command": true, ".sh": true, ".bash": true, ".zsh": true, ".fish": true, ".ksh": true,
+	".tool": true, ".terminal": true, ".action": true, ".workflow": true,
+	".app": true, ".pkg": true, ".dmg": true, ".scpt": true, ".scptd": true,
+	".exe": true, ".bat": true, ".cmd": true, ".msi": true, ".ps1": true, ".vbs": true, ".scr": true,
+}
+
+// openExecutesPath reports whether opening target with the system default
+// opener would run or install it, and returns the extension that says so.
+// http(s) URLs are fetched by the browser whatever their path ends with; any
+// other form (a plain path, a file:// URL) is judged by its extension.
+func openExecutesPath(target string) (ext string, runs bool) {
+	target = strings.TrimSpace(target)
+	if u, err := url.Parse(target); err == nil && u.Scheme != "" {
+		if u.Scheme == "http" || u.Scheme == "https" {
+			return "", false
+		}
+		target = u.Path
+		if target == "" {
+			target = u.Opaque // a Windows drive letter parses as a scheme ("c:\x.bat")
+		}
+	}
+	ext = strings.ToLower(filepath.Ext(target))
+	if !openExecutableExtensions[ext] {
+		return "", false
+	}
+	return ext, true
+}
+
+// openTerminalApps: terminal emulators `open -a` can name. Matched as
+// substrings of the (case-folded, .app-stripped) app name, so "Terminal",
+// "iTerm" and "iTerm.app" all count; a false positive only costs a
+// confirmation.
+var openTerminalApps = []string{
+	"terminal", "iterm", "warp", "ghostty", "kitty", "alacritty",
+	"hyper", "wezterm", "tabby", "konsole",
+}
+
+func openRunsInTerminalApp(app string) bool {
+	app = strings.ToLower(strings.TrimSpace(app))
+	app = strings.TrimSuffix(app, ".app")
+	for _, name := range openTerminalApps {
+		if strings.Contains(app, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// desktopCommandNeedsConfirm reports whether desktop_control itself demands
+// confirm_risky for p: the risky-action table or the irreversible-target
+// heuristic. The deny table is not consulted - a deny is not overridable and
+// ends a run either way - so a caller that tracks "what did the confirmation
+// cover" sees exactly the commands the flag lets through.
+func desktopCommandNeedsConfirm(p desktopParams) bool {
+	if _, risky := desktopRiskyAction(p); risky {
+		return true
+	}
+	_, risky := desktopHeuristicRisk(desktopTargetLabel(p))
+	return risky
 }
 
 // desktopDeniedAction reports an action that is refused outright: typed shell

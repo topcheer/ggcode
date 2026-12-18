@@ -98,6 +98,14 @@ func (t OpenEditorTool) Execute(ctx context.Context, input json.RawMessage) (Res
 	if cmd == nil {
 		return Result{IsError: true, Content: fmt.Sprintf("could not build launch command for editor %q on %s", editor, runtime.GOOS)}, nil
 	}
+	// The platform opener is not an editor: on a script, an app bundle or an
+	// installer it runs / installs the file (open x.command, start x.bat).
+	// Only a known editor, which shows the file as text, may open those.
+	if launchInfo.platformOpener {
+		if ext, runs := openExecutesPath(absPath); runs {
+			return Result{IsError: true, Content: fmt.Sprintf("refused: opening %s with the system default opener would run or install it (%s) instead of showing it as text. Pass a known editor (editor: \"code\", \"cursor\", \"zed\", \"subl\", \"vim\", ...) to view it, or run it deliberately with the run_command tool.", filepath.Base(absPath), ext)}, nil
+		}
+	}
 
 	if err := startDetached(cmd); err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("failed to launch editor %q: %v", editor, err)}, nil

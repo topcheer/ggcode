@@ -663,10 +663,26 @@ func getPrivateNetworks() ([]*net.IPNet, error) {
 			"172.16.0.0/12",
 			"192.168.0.0/16",
 			"169.254.0.0/16",
+			// Other non-public unicast space a probe can reach: CGNAT (the
+			// Alibaba Cloud metadata service 100.100.100.200 lives here), IETF
+			// protocol assignments, documentation, benchmarking, 6to4 relay
+			// anycast and the reserved / broadcast tail.
+			"100.64.0.0/10",
+			"192.0.0.0/24",
+			"192.0.2.0/24",
+			"192.88.99.0/24",
+			"198.18.0.0/15",
+			"198.51.100.0/24",
+			"203.0.113.0/24",
+			"240.0.0.0/4",
 
 			"fc00::/7",
 			"fe80::/10",
 			"::ffff:127.0.0.0/104",
+			"::/128",
+			"100::/64",
+			"2001:db8::/32",
+			"2002::/16",
 		})
 	})
 	return privateNetworks, privateNetworksErr

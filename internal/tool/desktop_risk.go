@@ -14,19 +14,27 @@ import (
 
 // desktopTargetLabel returns the text that names what a click-family action
 // will hit: the element a ref points at, the text a finder searches for, or
-// the last segment of a menu path. Actions that cannot destroy anything by
-// themselves (typing, scrolling, opening a context menu) return "".
+// the last segment of a menu path. Every action that can press a target is
+// included - a press is a click however it is spelled (mouse_down / mouse_up,
+// drag, right / middle click), so a "Delete" button must not become reachable
+// by renaming the action. Actions that cannot destroy anything by themselves
+// (typing, scrolling, moving) return "".
 func desktopTargetLabel(p desktopParams) string {
 	switch p.Action {
 	case "menu_select":
 		return desktopLastMenuSegment(p.Text)
 	case "find_and_click", "wait_and_click":
 		return strings.TrimSpace(p.Text)
-	case "click", "double_click", "triple_click", "modifier_click":
+	case "click", "double_click", "triple_click", "modifier_click",
+		"right_click", "middle_click", "mouse_down", "mouse_up", "drag":
 		if p.Ref != "" {
 			if e, ok := desktopRefElement(p.Ref); ok {
 				return e.Label
 			}
+		}
+		// A drag names its start target by text when no ref resolves.
+		if p.Action == "drag" {
+			return strings.TrimSpace(p.Text)
 		}
 	}
 	return ""

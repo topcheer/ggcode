@@ -80,7 +80,7 @@ coordinates - refs need no conversion.
   annotate: false turns the @d boxes/labels off (default on).
 Dialogs: when a sheet/dialog/alert is on screen the observation starts with "DIALOG DETECTED" and
 its buttons lead the element list.
-Risky actions (quit_app, close_window, cmd+q / ctrl+q / alt+f4, a line break in typed text, send shortcuts) refuse unless confirm_risky=true;
+Risky actions (quit_app, close_window, cmd+q / ctrl+q / alt+f4, a line break in typed text, send shortcuts, open of an executable script / app / installer or open -a Terminal) refuse unless confirm_risky=true;
 destructive typed shell text and the force-quit chords (cmd+alt+esc, ctrl+alt+delete) are refused outright - confirm_risky does not override them.
 typing into a password field never echoes the text.
 Read-only actions (list_windows, list_apps, active_app, display_info, mouse_position, snapshot_ui,

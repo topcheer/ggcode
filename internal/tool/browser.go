@@ -320,7 +320,7 @@ var browserActions = map[string]func(*Browser, context.Context, *browserActionAr
 		return b.doCloseSession(a.Profile, a.Session)
 	},
 	"status": func(b *Browser, ctx context.Context, a *browserActionArgs) (Result, error) {
-		return b.doStatus()
+		return b.doStatus(ctx)
 	},
 	"upload": func(b *Browser, ctx context.Context, a *browserActionArgs) (Result, error) {
 		if a.Selector == "" {
@@ -371,7 +371,7 @@ var browserActions = map[string]func(*Browser, context.Context, *browserActionAr
 		// the probe JS (1s shared / 500ms per child). A timed-out frame yields
 		// zero refs and the output carries an explicit truncation marker;
 		// partial results beat total failure.
-		timeoutCtx, cancel := context.WithTimeout(tab.ctx, snapshotTopLevelBudget(a.WaitTimeout))
+		timeoutCtx, cancel := b.actionCtx(ctx, tab, snapshotTopLevelBudget(a.WaitTimeout))
 		defer cancel()
 		entries, timedOut, err := b.collectBrowserRefs(timeoutCtx, a.Profile, a.Session)
 		if err != nil {
@@ -733,6 +733,25 @@ func (b *Browser) getSessionAttempt(profileName, sessionID string, headless *boo
 	return tab, false, nil
 }
 
+// actionCtx derives an action's budget from the tab's long-lived context and
+// propagates the caller's cancellation into it: cancelling the tool call (Esc,
+// a timeout on the caller's side) ends a blocking click / wait / screenshot at
+// once instead of at the end of the budget - previously only navigate bridged
+// the two. The returned cancel must be deferred by the caller; it also stops
+// the propagation hook, so nothing leaks when the action returns first.
+func (b *Browser) actionCtx(caller context.Context, tab *browserTab, timeout time.Duration) (context.Context, context.CancelFunc) {
+	timeoutCtx, cancel := context.WithTimeout(tab.ctx, timeout)
+	if caller.Err() != nil {
+		cancel() // already cancelled: the action fails before touching Chrome
+		return timeoutCtx, cancel
+	}
+	stop := context.AfterFunc(caller, cancel)
+	return timeoutCtx, func() {
+		stop()
+		cancel()
+	}
+}
+
 func isAllowedNavScheme(rawURL string) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
@@ -759,16 +778,8 @@ func (b *Browser) doNavigate(ctx context.Context, profile, session, rawURL, wait
 		actions = append(actions, chromedp.WaitVisible(chromedp.CSS(waitFor)))
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, time.Duration(waitTimeout+15)*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, time.Duration(waitTimeout+15)*time.Second)
 	defer cancel()
-
-	safego.Go("browser.cancelPropagate", func() {
-		select {
-		case <-ctx.Done():
-			cancel()
-		case <-timeoutCtx.Done():
-		}
-	})
 
 	if err := chromedp.Do(timeoutCtx, actions...); err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("navigation failed: %v", err)}, nil
@@ -788,7 +799,7 @@ func (b *Browser) doClick(ctx context.Context, profile, session, selector, waitF
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, time.Duration(waitTimeout+5)*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, time.Duration(waitTimeout+5)*time.Second)
 	defer cancel()
 	b.annotateAction(timeoutCtx, "click", selector, selector)
 
@@ -897,7 +908,7 @@ func (b *Browser) doType(ctx context.Context, profile, session, selector, text, 
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, time.Duration(waitTimeout+5)*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, time.Duration(waitTimeout+5)*time.Second)
 	defer cancel()
 	b.annotateAction(timeoutCtx, "type", selector, selector)
 
@@ -957,7 +968,7 @@ func (b *Browser) doExtract(ctx context.Context, profile, session, selector, fra
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 30*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 30*time.Second)
 	defer cancel()
 
 	if selector != "" {
@@ -1073,7 +1084,7 @@ func (b *Browser) doScreenshot(ctx context.Context, profile, session, selector s
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 30*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 30*time.Second)
 	defer cancel()
 
 	_, _ = chromedp.Run(timeoutCtx, chromedp.Evaluate[string](`(() => {
@@ -1156,7 +1167,7 @@ func (b *Browser) doEvaluate(ctx context.Context, profile, session, expression, 
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 30*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 30*time.Second)
 	defer cancel()
 
 	actualExpr := expression
@@ -1182,7 +1193,7 @@ func (b *Browser) doWait(ctx context.Context, profile, session, selector string,
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, time.Duration(timeout)*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, time.Duration(timeout)*time.Second)
 	defer cancel()
 
 	// #5209 D1: disambiguation gate for wait - an ambiguous selector (no
@@ -1204,7 +1215,7 @@ func (b *Browser) doLinks(ctx context.Context, profile, session string, headless
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 30*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 30*time.Second)
 	defer cancel()
 
 	type linkData struct {
@@ -1230,7 +1241,7 @@ func (b *Browser) doLinks(ctx context.Context, profile, session string, headless
 	}
 
 	var sb strings.Builder
-	locCtx, locCancel := context.WithTimeout(tab.ctx, 5*time.Second)
+	locCtx, locCancel := context.WithTimeout(timeoutCtx, 5*time.Second)
 	currentURL, _ := chromedp.Run(locCtx, chromedp.Location())
 	locCancel()
 	sb.WriteString(fmt.Sprintf("Links on %s (%d total):\n\n", currentURL, len(links)))
@@ -1257,7 +1268,7 @@ func (b *Browser) doScroll(ctx context.Context, profile, session, selector strin
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 15*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 15*time.Second)
 	defer cancel()
 	b.annotateAction(timeoutCtx, "scroll", selector, selector)
 
@@ -1282,7 +1293,7 @@ func (b *Browser) doBack(ctx context.Context, profile, session string, headless 
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 30*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 30*time.Second)
 	defer cancel()
 
 	if err := chromedp.Do(timeoutCtx, chromedp.NavigateBack()); err != nil {
@@ -1301,7 +1312,7 @@ func (b *Browser) doContent(ctx context.Context, profile, session string, headle
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 30*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 30*time.Second)
 	defer cancel()
 
 	type pageContent struct {
@@ -1345,7 +1356,7 @@ func (b *Browser) doContent(ctx context.Context, profile, session string, headle
 	return Result{Content: sb.String()}, nil
 }
 
-func (b *Browser) doStatus() (Result, error) {
+func (b *Browser) doStatus(ctx context.Context) (Result, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -1361,7 +1372,7 @@ func (b *Browser) doStatus() (Result, error) {
 		for sessID, tab := range p.tabs {
 			var url, title string
 			if tab.ctx.Err() == nil {
-				statusCtx, statusCancel := context.WithTimeout(tab.ctx, 5*time.Second)
+				statusCtx, statusCancel := b.actionCtx(ctx, tab, 5*time.Second)
 				url, _ = chromedp.Run(statusCtx, chromedp.Location())
 				title, _ = chromedp.Run(statusCtx, chromedp.Title())
 				statusCancel()
@@ -1444,7 +1455,7 @@ func (b *Browser) doSelect(ctx context.Context, profile, session, selector, valu
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, time.Duration(waitTimeout+5)*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, time.Duration(waitTimeout+5)*time.Second)
 	defer cancel()
 	b.annotateAction(timeoutCtx, "select", selector, selector)
 
@@ -1505,7 +1516,7 @@ func (b *Browser) doHover(ctx context.Context, profile, session, selector string
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 15*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 15*time.Second)
 	defer cancel()
 	b.annotateAction(timeoutCtx, "hover", selector, selector)
 
@@ -1551,7 +1562,7 @@ func (b *Browser) doPress(ctx context.Context, profile, session, key string, hea
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 10*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 10*time.Second)
 	defer cancel()
 	b.annotateAction(timeoutCtx, "press", ":focus", "")
 
@@ -1619,7 +1630,7 @@ func (b *Browser) doUpload(ctx context.Context, profile, session, selector, file
 		return Result{IsError: true, Content: fmt.Sprintf("file not found: %s", absPath)}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 15*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 15*time.Second)
 	defer cancel()
 	b.annotateAction(timeoutCtx, "upload", selector, selector)
 
@@ -1649,7 +1660,7 @@ func (b *Browser) doCookies(ctx context.Context, profile, session, value, name, 
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 10*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 10*time.Second)
 	defer cancel()
 
 	if name != "" && value != "" && rawURL != "" {
@@ -1697,7 +1708,7 @@ func (b *Browser) doResize(ctx context.Context, profile, session string, width, 
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 10*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 10*time.Second)
 	defer cancel()
 
 	if err := chromedp.Do(timeoutCtx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
@@ -1720,7 +1731,7 @@ func (b *Browser) doWaitNot(ctx context.Context, profile, session, selector stri
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, time.Duration(timeout)*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, time.Duration(timeout)*time.Second)
 	defer cancel()
 
 	if err := chromedp.Do(timeoutCtx, chromedp.WaitNotPresent(chromedp.CSS(selector))); err != nil {
@@ -1735,7 +1746,7 @@ func (b *Browser) doDrag(ctx context.Context, profile, session, sourceSel, targe
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(tab.ctx, 15*time.Second)
+	timeoutCtx, cancel := b.actionCtx(ctx, tab, 15*time.Second)
 	defer cancel()
 	b.annotateAction(timeoutCtx, "drag", sourceSel, "")
 

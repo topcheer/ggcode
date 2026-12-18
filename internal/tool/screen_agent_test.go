@@ -371,6 +371,90 @@ func TestScreenAgentGateBlocks(t *testing.T) {
 	}
 }
 
+// TestScreenAgentHonorsToolGate: every command the planner issues is asked
+// through the caller's gate (WithToolGate - the agent's refusal ledger), as a
+// direct desktop_control call would be; a refused command ends the run before
+// desktop_control runs it, and the rest of the plan never reaches the gate.
+func TestScreenAgentHonorsToolGate(t *testing.T) {
+	tool := newAgentTestTool("type rm -rf ~/Documents\npress return", "done")
+	var asked []string
+	ctx := WithToolGate(context.Background(), func(name string, args json.RawMessage) string {
+		asked = append(asked, name)
+		if strings.Contains(string(args), "rm -rf") {
+			return "blocked by a refusal rule the user set in this session (rule 1): \"never delete Documents\".\nThe user refused this and it holds until they lift it."
+		}
+		return ""
+	})
+	res, err := tool.Execute(ctx, json.RawMessage(`{"task":"clean the Documents folder","dry_run":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Content, "stopped: blocked by the tool gate - blocked by a refusal rule the user set in this session") {
+		t.Fatalf("gate refusal not reported as the stop reason: %q", res.Content)
+	}
+	if !strings.Contains(res.Content, "1. type rm -rf ~/Documents rejected: blocked by a refusal rule") {
+		t.Errorf("transcript lacks the rejected command: %q", res.Content)
+	}
+	if len(asked) != 1 || asked[0] != "desktop_control" {
+		t.Errorf("gate asked %v, want exactly [desktop_control] (the plan stops at the refusal)", asked)
+	}
+	if strings.Contains(res.Content, "2. press return") {
+		t.Errorf("the command after the refusal ran: %q", res.Content)
+	}
+}
+
+// TestScreenAgentConfirmCoversOneRiskyCommand: confirm_risky lets exactly one
+// risky command through per run. A second risky command in the same plan is
+// flagged in a dry run and stops a real run instead of inheriting the
+// confirmation.
+func TestScreenAgentConfirmCoversOneRiskyCommand(t *testing.T) {
+	tool := newAgentTestTool("press cmd+q\nmenu File > Move to Trash", "done")
+	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"clean up and close","confirm_risky":true,"dry_run":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"status: done",
+		"1. press cmd+q (",
+		"2. menu File > Move to Trash (",
+		`one confirmation covers one risky command: "press cmd+q" used it, menu File > Move to Trash would need its own call`,
+	} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("dry_run transcript lacks %q: %q", want, res.Content)
+		}
+	}
+
+	// Real run: the second risky command stops before desktop_control sees it.
+	// The cancelled ctx is a guard for a regression of the narrowing: every
+	// platform handler then fails on it before posting anything.
+	r := &agentRun{tool: ScreenAgentTool{}, confirm: true, confirmSpent: true, confirmedLine: "close_window"}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cmd := agentCommand{Kind: "action", Line: "quit_app Notes", Params: desktopParams{Action: "quit_app", Text: "Notes"}}
+	if !r.exec(ctx, cmd) {
+		t.Fatal("a second risky command must stop the run")
+	}
+	if !strings.Contains(r.stop, "needs confirm_risky - one confirmation covers one risky command (close_window used it)") {
+		t.Errorf("stop reason %q does not say the confirmation was spent", r.stop)
+	}
+	// The first risky command of a run is the one the confirmation covers.
+	first := &agentRun{tool: ScreenAgentTool{}, confirm: true, dryRun: true}
+	if first.exec(context.Background(), agentCommand{Kind: "action", Line: "close_window", Params: desktopParams{Action: "close_window"}}) {
+		t.Fatalf("the first risky command stopped the run: %q", first.stop)
+	}
+	if !first.confirmSpent || first.confirmedLine != "close_window" {
+		t.Errorf("confirmation not recorded as spent by close_window: spent=%v line=%q", first.confirmSpent, first.confirmedLine)
+	}
+	// Without confirm_risky nothing changes: the gate inside desktop_control refuses.
+	unconfirmed := &agentRun{tool: ScreenAgentTool{}}
+	if !unconfirmed.exec(context.Background(), agentCommand{Kind: "action", Line: "close_window", Params: desktopParams{Action: "close_window"}}) {
+		t.Fatal("close_window without confirm_risky must be refused")
+	}
+	if !strings.Contains(unconfirmed.stop, "blocked by the safety gate") {
+		t.Errorf("stop reason %q", unconfirmed.stop)
+	}
+}
+
 func TestScreenAgentRepeatGuardStops(t *testing.T) {
 	tool := newAgentTestTool("click 10 20", "click 10 20", "click 10 20")
 	res, err := tool.Execute(context.Background(), json.RawMessage(`{"task":"keep clicking","dry_run":true,"max_steps":10}`))
