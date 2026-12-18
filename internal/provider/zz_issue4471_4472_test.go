@@ -15,18 +15,18 @@ func TestResolveNoIndexToolCallSlot(t *testing.T) {
 		}
 	}
 
-	if got := resolveNoIndexToolCallSlot(nil, ""); got != 0 {
+	if got := resolveNoIndexToolCallSlot(nil, "", 0); got != 0 {
 		t.Errorf("empty map + no ID: got slot %d, want 0", got)
 	}
-	if got := resolveNoIndexToolCallSlot(mk(), "call_A"); got != 0 {
+	if got := resolveNoIndexToolCallSlot(mk(), "call_A", 0); got != 0 {
 		t.Errorf("same ID must reuse slot 0, got %d", got)
 	}
-	if got := resolveNoIndexToolCallSlot(mk(), "call_B"); got != 1 {
+	if got := resolveNoIndexToolCallSlot(mk(), "call_B", 0); got != 1 {
 		t.Errorf("distinct ID must open a new slot, got %d, want 1", got)
 	}
 
 	unlabeled := map[int]*ToolCallDelta{0: {Index: 0}}
-	if got := resolveNoIndexToolCallSlot(unlabeled, "call_A"); got != 0 {
+	if got := resolveNoIndexToolCallSlot(unlabeled, "call_A", 0); got != 0 {
 		t.Errorf("unlabeled slot 0 must be claimable, got %d", got)
 	}
 
@@ -34,11 +34,22 @@ func TestResolveNoIndexToolCallSlot(t *testing.T) {
 		0: {Index: 0, ID: "call_A"},
 		1: {Index: 1, ID: "call_B"},
 	}
-	if got := resolveNoIndexToolCallSlot(two, "call_C"); got != 2 {
+	if got := resolveNoIndexToolCallSlot(two, "call_C", 0); got != 2 {
 		t.Errorf("third distinct ID must open slot 2, got %d", got)
 	}
-	if got := resolveNoIndexToolCallSlot(two, ""); got != 0 {
-		t.Errorf("ID-less continuation chunk falls back to slot 0 (#722), got %d", got)
+	// #722 kept the id-less fallback on slot 0. That is only correct for a
+	// single index-less call: an index-less gateway streams one tool_call per
+	// delta, so a continuation chunk (arguments only) belongs to the most
+	// recently created/extended slot - with two parallel calls slot 0 merged
+	// call_B's arguments into call_A and left call_B empty.
+	if got := resolveNoIndexToolCallSlot(two, "", 0); got != 0 {
+		t.Errorf("ID-less continuation with no last slot falls back to slot 0, got %d", got)
+	}
+	if got := resolveNoIndexToolCallSlot(two, "", 1); got != 1 {
+		t.Errorf("ID-less continuation must extend the most recent slot, got %d, want 1", got)
+	}
+	if got := resolveNoIndexToolCallSlot(two, "", 7); got != 0 {
+		t.Errorf("ID-less continuation with a flushed last slot falls back to slot 0, got %d", got)
 	}
 }
 

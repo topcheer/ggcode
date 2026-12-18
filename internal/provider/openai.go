@@ -650,6 +650,12 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, messages []Message, too
 			}
 
 			toolCalls := make(map[int]*ToolCallDelta)
+			// lastNoIndexSlot is the slot the previous tool-call delta created or
+			// extended. OpenAI-compatible gateways that omit `index` identify a
+			// continuation delta (arguments only, no id) only by position in
+			// time, so it belongs to the most recent call - see
+			// resolveNoIndexToolCallSlot.
+			lastNoIndexSlot := 0
 			var reasoningBuf strings.Builder
 			emitted := false
 			retry := false
@@ -757,17 +763,16 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, messages []Message, too
 							idx = int(*tc.Index)
 						} else if len(delta.ToolCalls) == 1 {
 
-							idx = 0
-
-							idx = resolveNoIndexToolCallSlot(toolCalls, tc.ID)
+							idx = resolveNoIndexToolCallSlot(toolCalls, tc.ID, lastNoIndexSlot)
 						} else if tc.ID != "" {
 
-							idx = resolveNoIndexToolCallSlot(toolCalls, tc.ID)
+							idx = resolveNoIndexToolCallSlot(toolCalls, tc.ID, lastNoIndexSlot)
 						} else {
 
 							debug.Log("openai", "dropping tool-call delta without index (multi-call delta, id=%s name=%s)", tc.ID, tc.Function.Name)
 							continue
 						}
+						lastNoIndexSlot = idx
 						existing, ok := toolCalls[idx]
 						if !ok {
 							existing = &ToolCallDelta{Index: idx}
@@ -809,6 +814,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, messages []Message, too
 							}
 							delete(toolCalls, idx)
 						}
+						lastNoIndexSlot = 0
 						if isLengthFinishReason(finishReason) {
 
 							if p.cap != nil {
@@ -874,10 +880,25 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, messages []Message, too
 	return ch, nil
 }
 
-func resolveNoIndexToolCallSlot(toolCalls map[int]*ToolCallDelta, id string) int {
-	idx := 0
+// resolveNoIndexToolCallSlot maps a streamed tool_call delta that carries no
+// index onto a slot in toolCalls.
+//
+// id != "": the call is identified by id - reuse its slot, or open a new one
+// when slot 0 already belongs to a different call.
+//
+// id == "" (a continuation delta): the chunk belongs to the call that was
+// created or extended most recently, tracked by the caller in lastSlot. It
+// used to fall back to slot 0 unconditionally, so with an index-less gateway
+// emitting two parallel calls the second call's argument fragments were
+// appended to the first call (call_A got {"path":"a"}{"path":"b"} while
+// call_B stayed empty). If the last slot is gone (already flushed), slot 0
+// keeps the old fallback.
+func resolveNoIndexToolCallSlot(toolCalls map[int]*ToolCallDelta, id string, lastSlot int) int {
 	if id == "" {
-		return idx
+		if ex, ok := toolCalls[lastSlot]; ok && ex != nil {
+			return lastSlot
+		}
+		return 0
 	}
 	for i, ex := range toolCalls {
 		if ex != nil && ex.ID == id {
@@ -887,7 +908,7 @@ func resolveNoIndexToolCallSlot(toolCalls map[int]*ToolCallDelta, id string) int
 	if ex0 := toolCalls[0]; ex0 != nil && ex0.ID != "" && ex0.ID != id {
 		return nextToolCallSlot(toolCalls)
 	}
-	return idx
+	return 0
 }
 
 func nextToolCallSlot(toolCalls map[int]*ToolCallDelta) int {
