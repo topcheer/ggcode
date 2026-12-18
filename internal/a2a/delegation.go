@@ -33,6 +33,11 @@ func (c *Client) SetDelegation(onBehalfOf, intent string) {
 	c.mu.Unlock()
 }
 
+// delegationDepthCeiling stops a forged depth from being incremented past
+// the int range: a payload already deeper than any sane chain is forwarded
+// as-is, which the server-side MaxDepth check rejects.
+const delegationDepthCeiling = 1024
+
 func (c *Client) injectDelegationMeta(msg *Message) {
 	c.mu.RLock()
 	onBehalfOf, intent := c.delegationOnBehalfOf, c.delegationIntent
@@ -58,6 +63,20 @@ func (c *Client) injectDelegationMeta(msg *Message) {
 		Intent:          intent,
 		IssuedAt:        time.Now().UTC().Format(time.RFC3339),
 		DelegationDepth: 1,
+	}
+	// A hop that is itself handling a delegated task forwards the metadata
+	// it received on the outgoing message; the depth it declares is one more
+	// than the depth it was given, so a chain A -> B -> C counts 1, 2, 3 and
+	// the server-side MaxDepth check binds. The old code always wrote 1, so
+	// no chain could ever exceed the limit.
+	if raw, ok := merged[MetadataKeyDelegation]; ok {
+		var in delegationPayload
+		if json.Unmarshal(raw, &in) == nil && in.DelegationDepth > 0 {
+			payload.DelegationDepth = in.DelegationDepth
+			if payload.DelegationDepth <= delegationDepthCeiling {
+				payload.DelegationDepth++
+			}
+		}
 	}
 	if b, err := json.Marshal(payload); err == nil {
 		merged[MetadataKeyDelegation] = b

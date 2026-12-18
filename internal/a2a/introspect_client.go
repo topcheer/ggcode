@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/tool"
@@ -157,7 +158,10 @@ type IntrospectTool struct {
 	localTool *RemoteTool
 
 	// #5667: own workspace domain key (SetDomainKey from the server
-	// wiring, or lazily loaded from the workspace on first use).
+	// wiring, or lazily loaded from the workspace on first use). Guarded by
+	// domainKeyMu: SetDomainKey and the lazy load race when introspect calls
+	// run concurrently.
+	domainKeyMu  sync.Mutex
 	domainKey    []byte
 	domainKeySet bool
 }
@@ -175,14 +179,19 @@ func NewIntrospectTool(reg *Registry, apiKey, selfWorkspace string) *IntrospectT
 // Without it the tool lazily loads/creates the key from its workspace on
 // first introspect; failures degrade to sending no proof.
 func (t *IntrospectTool) SetDomainKey(key []byte) {
+	t.domainKeyMu.Lock()
+	defer t.domainKeyMu.Unlock()
 	t.domainKey = key
 	t.domainKeySet = true
 }
 
 // ownDomainKey lazily resolves the local workspace key (same host or
 // shared-FS peers hold the same key file, so this is the correct proof
-// key for direct-endpoint targets without a roster entry).
+// key for direct-endpoint targets without a roster entry). The load runs
+// at most once; concurrent callers wait on the mutex and see the result.
 func (t *IntrospectTool) ownDomainKey() []byte {
+	t.domainKeyMu.Lock()
+	defer t.domainKeyMu.Unlock()
 	if t.domainKeySet {
 		return t.domainKey
 	}

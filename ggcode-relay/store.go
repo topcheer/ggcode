@@ -193,12 +193,20 @@ func (s *relayStore) loadRoom(token string) (persistedRoomState, error) {
 		}
 		return state, nil
 	}
+	// Only the newest maxRoomHistoryEvents are restored: the in-memory room
+	// trims to the same bound anyway, and loading a long session's whole
+	// event log on every restart was the memory spike the bound exists for.
 	rows, err := s.db.Query(
 		`SELECT session_id, event_id, stream_id, type, raw
-		   FROM relay_events
-		  WHERE token_hash = ? AND session_id = ?
+		   FROM (
+		     SELECT session_id, event_id, stream_id, type, raw
+		       FROM relay_events
+		      WHERE token_hash = ? AND session_id = ?
+		      ORDER BY event_id DESC
+		      LIMIT ?
+		   )
 		  ORDER BY event_id`,
-		tokenHash, state.sessionID,
+		tokenHash, state.sessionID, maxRoomHistoryEvents,
 	)
 	if err != nil {
 		return persistedRoomState{}, fmt.Errorf("query room events: %w", err)

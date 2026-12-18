@@ -2340,14 +2340,25 @@ func (h *Hub) Close() {
 
 		self := h.SelfParticipant()
 		if payload, err := json.Marshal(self); err == nil {
-			env := udpEnvelope{
-				Type:    "leave",
-				Payload: payload,
-			}
+			env := h.leaveEnvelope(payload)
 			_ = transport.SendMulticast(env)
 			debug.Log("lanchat", "broadcast leave to all peers")
 		}
 
 		transport.Stop()
 	})
+}
+
+// leaveEnvelope builds the goodbye frame peers receive on Close. It must
+// carry the same api_key / from_node every other frame carries: the
+// receiving transport drops any envelope whose api_key does not match
+// before the hub ever sees it, so an unauthenticated leave is silently
+// discarded and the departing seat lingers as a ghost until it ages out.
+func (h *Hub) leaveEnvelope(payload json.RawMessage) udpEnvelope {
+	return udpEnvelope{
+		Type:     "leave",
+		APIKey:   h.APIKey(),
+		FromNode: h.NodeID(),
+		Payload:  payload,
+	}
 }

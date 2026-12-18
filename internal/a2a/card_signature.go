@@ -16,8 +16,11 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/tool"
 )
 
 type AgentCardSignature struct {
@@ -46,13 +49,26 @@ type CardSignatureResult struct {
 type CardTamperedError struct {
 	Index int
 	Alg   string
+	// Status is the verification outcome of the refused signature: invalid
+	// (mismatch/malformed), no-key (jwk/jku unusable) or unsupported-alg.
+	Status CardSigStatus
+	// Err is the underlying verification error, for logs and tests.
+	Err error
 }
 
 func (e *CardTamperedError) Error() string {
+	if e.Status != "" && e.Status != CardSigInvalid {
+		return fmt.Sprintf("a2a: agent card signature %d (alg %s) could not be verified (%s) - refusing the card", e.Index, e.Alg, e.Status)
+	}
 	return fmt.Sprintf("a2a: agent card signature %d (alg %s) does not verify - card may be tampered", e.Index, e.Alg)
 }
 
+func (e *CardTamperedError) Unwrap() error { return e.Err }
+
 const jwksFetchTimeout = 5 * time.Second
+
+// jwksMaxBodyBytes bounds a JWKS document; a key set is a few KiB.
+const jwksMaxBodyBytes = 1 << 20
 
 const cardMaxBodyBytes = 1 << 20
 
@@ -68,6 +84,12 @@ func hasCardSignatures(raw json.RawMessage) bool {
 
 type jwksFetcher func(ctx context.Context, jku string) (map[string]json.RawMessage, error)
 
+// verifyAgentCardSignature checks every signature on a card. The second
+// result is true when the card carries signatures that did not all verify:
+// a signature that is present but unusable (bad signature, unreachable or
+// private jku, unknown kid, unsupported algorithm) fails closed, because
+// accepting it would let anyone strip the protection by pointing the jku
+// at a dead URL or naming an algorithm we do not implement.
 func verifyAgentCardSignature(ctx context.Context, rawCard []byte, fetcher jwksFetcher) ([]CardSignatureResult, bool) {
 	var cardMap map[string]json.RawMessage
 	if err := json.Unmarshal(rawCard, &cardMap); err != nil {
@@ -101,11 +123,22 @@ func verifyAgentCardSignature(ctx context.Context, rawCard []byte, fetcher jwksF
 	for i := range sigs {
 		res := verifyOneCardSignature(ctx, i, &sigs[i], payloadB64, fetcher)
 		results = append(results, res)
-		if res.Status == CardSigInvalid {
+		if res.Status != CardSigVerified {
 			tampered = true
 		}
 	}
 	return results, tampered
+}
+
+// cardSignatureError turns a non-verified result into the error the caller
+// returns; nil when every signature verified.
+func cardSignatureError(results []CardSignatureResult) error {
+	for _, r := range results {
+		if r.Status != CardSigVerified {
+			return &CardTamperedError{Index: r.Index, Alg: r.Alg, Status: r.Status, Err: r.Err}
+		}
+	}
+	return nil
 }
 
 func verifyOneCardSignature(ctx context.Context, idx int, sig *AgentCardSignature, payloadB64 string, fetcher jwksFetcher) CardSignatureResult {
@@ -337,13 +370,72 @@ func matchJWKSKey(set map[string]json.RawMessage, kid string) json.RawMessage {
 	return nil
 }
 
+// resolveJKUAddress validates a jku destination and returns the address the
+// fetch must dial. Only https is accepted, and every address the host
+// resolves to must be public: a card from a hostile peer may point its jku
+// at 127.0.0.1, a RFC1918 host or a cloud metadata endpoint, and the fetch
+// below would otherwise be the SSRF. Resolution failures fail closed too.
+func resolveJKUAddress(ctx context.Context, jku string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(jku))
+	if err != nil {
+		return "", fmt.Errorf("jku %q: %w", jku, err)
+	}
+	if u.Scheme != "https" {
+		return "", fmt.Errorf("jku %q: only https JWKS URLs are allowed", jku)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return "", fmt.Errorf("jku %q: missing host", jku)
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return "", fmt.Errorf("jku %q: resolve: %w", jku, err)
+	}
+	if len(ips) == 0 {
+		return "", fmt.Errorf("jku %q: host resolves to no address", jku)
+	}
+	for _, ip := range ips {
+		if isPrivateJKUAddress(ip.IP) {
+			return "", fmt.Errorf("jku %q: resolves to private/internal address %s, refusing", jku, ip.IP)
+		}
+	}
+	return net.JoinHostPort(ips[0].IP.String(), port), nil
+}
+
+// isPrivateJKUAddress mirrors the web_fetch SSRF determination (loopback,
+// RFC1918, link-local, CGNAT-free, ULA) plus the unspecified and multicast
+// ranges, which a resolver can return for specially crafted names.
+func isPrivateJKUAddress(ip net.IP) bool {
+	return tool.IsPrivateHost(ip.String()) || ip.IsUnspecified() || ip.IsLoopback() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() ||
+		ip.IsInterfaceLocalMulticast()
+}
+
 func fetchJWKS(ctx context.Context, jku string) (map[string]json.RawMessage, error) {
-	u, err := parseSecureHTTP(jku)
+	dialAddr, err := resolveJKUAddress(ctx, jku)
 	if err != nil {
 		return nil, err
 	}
-	c := &http.Client{Timeout: jwksFetchTimeout}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	// Dial the validated address, not the name: a DNS answer that changes
+	// between the check and the connect (rebinding) cannot redirect the
+	// request to a private host. Redirects are refused for the same reason
+	// - a public jku must serve its key set directly.
+	dialer := &net.Dialer{Timeout: jwksFetchTimeout}
+	c := &http.Client{
+		Timeout: jwksFetchTimeout,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, network, dialAddr)
+			},
+			TLSHandshakeTimeout: jwksFetchTimeout,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(jku), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -355,7 +447,7 @@ func fetchJWKS(ctx context.Context, jku string) (map[string]json.RawMessage, err
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("jwks fetch: HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, jwksMaxBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("jwks read: %w", err)
 	}
@@ -364,27 +456,4 @@ func fetchJWKS(ctx context.Context, jku string) (map[string]json.RawMessage, err
 		return nil, fmt.Errorf("jwks decode: %w", err)
 	}
 	return set, nil
-}
-
-func parseSecureHTTP(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	secure := strings.HasPrefix(raw, "https://")
-	if !secure && !strings.HasPrefix(raw, "http://") {
-		return "", fmt.Errorf("jku %q: unsupported scheme", raw)
-	}
-	if !secure {
-		host := raw[len("http://"):]
-		if i := strings.IndexAny(host, "/?#"); i >= 0 {
-			host = host[:i]
-		}
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		} else if host == "localhost" {
-		} else {
-			return "", fmt.Errorf("jku %q: plain http only allowed for loopback", raw)
-		}
-	}
-	return raw, nil
 }
