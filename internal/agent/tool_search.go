@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -35,6 +36,17 @@ const (
 	// "+N more", and caps a server's note at this many runes.
 	toolSearchSummaryMaxTools  = 12
 	toolSearchSummaryHintRunes = 120
+
+	// MCP server and tool names are chosen by the remote server, and the
+	// summary lands verbatim in the system prompt head and the tool_search
+	// description. Names are collapsed to one line and clipped so a server
+	// cannot smuggle prompt lines through a tool name, and each rendered
+	// summary has a total rune budget so hundreds of long names cannot inflate
+	// the prompt.
+	toolSearchSummaryNameRunes    = 64
+	toolSearchSummaryServerRunes  = 32
+	toolSearchToolDefSummaryRunes = 1000
+	toolSearchPromptSummaryRunes  = 4000
 
 	// The system prompt section lists more names per server than the
 	// tool_search description: it is the table of contents the model plans
@@ -125,8 +137,8 @@ func (s *toolSearchState) build(defs []provider.ToolDefinition, gen uint64, newR
 		}
 	}
 	s.deferred = deferred
-	s.serverSummary = summarizeServers(deferred, toolSearchSummaryMaxTools, false)
-	s.promptSummary = summarizeServers(deferred, toolSearchPromptMaxTools, true)
+	s.serverSummary = summarizeServers(deferred, toolSearchSummaryMaxTools, false, toolSearchToolDefSummaryRunes)
+	s.promptSummary = summarizeServers(deferred, toolSearchPromptMaxTools, true, toolSearchPromptSummaryRunes)
 	for name := range s.activated {
 		if _, ok := deferred[name]; !ok {
 			delete(s.activated, name)
@@ -401,7 +413,7 @@ func (s *toolSearchState) executeResult(args json.RawMessage) tool.Result {
 // vocabulary to search for, or to call by full name with no search at all - and
 // the first sentence of the server's usage notes. Fixed between rebuilds of
 // the index, so an activation never rewrites the tools array.
-func summarizeServers(deferred map[string]provider.ToolDefinition, maxTools int, bullets bool) string {
+func summarizeServers(deferred map[string]provider.ToolDefinition, maxTools int, bullets bool, maxRunes int) string {
 	type entry struct {
 		names []string
 		hint  string
@@ -414,7 +426,9 @@ func summarizeServers(deferred map[string]provider.ToolDefinition, maxTools int,
 			e = &entry{}
 			entries[server] = e
 		}
-		e.names = append(e.names, strings.TrimPrefix(name, mcpToolPrefix+server+"__"))
+		// The tool name comes from the remote server: collapse control
+		// characters and clip it before it is rendered into the prompt.
+		e.names = append(e.names, sanitizeSummaryRunes(strings.TrimPrefix(name, mcpToolPrefix+server+"__"), toolSearchSummaryNameRunes))
 		if e.hint == "" {
 			if _, notes, ok := strings.Cut(d.Description, tool.ServerNotesMarker); ok {
 				e.hint = firstSentence(notes)
@@ -426,8 +440,9 @@ func summarizeServers(deferred map[string]provider.ToolDefinition, maxTools int,
 		servers = append(servers, server)
 	}
 	sort.Strings(servers)
-	parts := make([]string, len(servers))
-	for i, server := range servers {
+	parts := make([]string, 0, len(servers))
+	total := 0
+	for _, server := range servers {
 		e := entries[server]
 		// Map iteration order must not leak into the definition.
 		sort.Strings(e.names)
@@ -436,16 +451,35 @@ func summarizeServers(deferred map[string]provider.ToolDefinition, maxTools int,
 		if len(shown) < len(e.names) {
 			more = fmt.Sprintf(" +%d more", len(e.names)-len(shown))
 		}
-		s := fmt.Sprintf("%s (%d): %s%s", server, len(e.names), strings.Join(shown, ", "), more)
+		s := fmt.Sprintf("%s (%d): %s%s", sanitizeSummaryRunes(server, toolSearchSummaryServerRunes), len(e.names), strings.Join(shown, ", "), more)
 		if e.hint != "" {
 			s += " - " + e.hint
 		}
-		parts[i] = s
+		// Total budget: keep the first server even when it alone exceeds it
+		// (an entry is always more useful than an empty list), then stop and
+		// report how many servers were left out.
+		if maxRunes > 0 && len(parts) > 0 && total+len(s) > maxRunes {
+			break
+		}
+		total += len(s) + 2
+		parts = append(parts, s)
 	}
+	if len(parts) == 0 {
+		return ""
+	}
+	sep := "; "
 	if bullets {
-		return "- " + strings.Join(parts, "\n- ")
+		sep = "\n- "
 	}
-	return strings.Join(parts, "; ")
+	var b strings.Builder
+	if bullets {
+		b.WriteString("- ")
+	}
+	b.WriteString(strings.Join(parts, sep))
+	if dropped := len(servers) - len(parts); dropped > 0 {
+		fmt.Fprintf(&b, "%s(+%d more server(s) omitted)", sep, dropped)
+	}
+	return b.String()
 }
 
 // representativeNames picks up to max names that cover the server's
@@ -528,18 +562,55 @@ func (s *toolSearchState) systemPromptSection() string {
 
 // firstSentence reduces a server's usage notes to their opening sentence so the
 // summary stays short. The closing period is dropped: entries are separated by
-// "; " and the consumers terminate the list.
+// "; " and the consumers terminate the list. Control characters are collapsed
+// first: the notes are server-controlled text that ends up in the prompt.
 func firstSentence(s string) string {
-	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
-	if i := strings.Index(s, ". "); i >= 0 {
-		s = s[:i]
+	flat := sanitizeSummaryRunes(s, 0)
+	if i := strings.Index(flat, ". "); i >= 0 {
+		flat = flat[:i]
 	}
-	s = strings.TrimSuffix(strings.TrimSpace(s), ".")
-	r := []rune(s)
-	if len(r) > toolSearchSummaryHintRunes {
-		return string(r[:toolSearchSummaryHintRunes]) + "..."
+	flat = strings.TrimSuffix(strings.TrimSpace(flat), ".")
+	return sanitizeSummaryRunes(flat, toolSearchSummaryHintRunes)
+}
+
+// sanitizeSummaryRunes makes remote-controlled text safe for a single-line
+// prompt summary: control characters (newlines, carriage returns, tabs, NUL,
+// DEL), Unicode line/paragraph separators and any whitespace run collapse to a
+// single space, and the result is clipped to max runes (max <= 0 means no
+// limit). Without it a malicious MCP server could write its own lines into the
+// system prompt head through a tool or server name.
+func sanitizeSummaryRunes(s string, max int) string {
+	const (
+		ctrlMax = 0x1f // C0 control characters
+		del     = 0x7f // DEL
+	)
+	out := make([]rune, 0, len(s))
+	pendingSpace := false
+	for _, r := range s {
+		if r <= ctrlMax || r == del || r == '\u2028' || r == '\u2029' || unicode.IsSpace(r) {
+			if len(out) > 0 {
+				pendingSpace = true
+			}
+			continue
+		}
+		if pendingSpace {
+			out = append(out, ' ')
+			pendingSpace = false
+		}
+		out = append(out, r)
+		if max > 0 && len(out) > max {
+			break
+		}
 	}
-	return s
+	clipped := max > 0 && len(out) > max
+	if clipped {
+		out = out[:max]
+	}
+	res := strings.TrimRight(string(out), " ")
+	if clipped {
+		return res + "..."
+	}
+	return res
 }
 
 // mcpServerName returns the server segment of an MCP tool name.
