@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"html"
 	"net/http"
 	"net/url"
@@ -251,6 +252,16 @@ func querySearchBackends(ctx context.Context, query string, fetchLimit int) ([]s
 		start := time.Now()
 		body, status, err := fetchSearchPage(ctx, p.url(query), lang)
 		if err != nil {
+			if searchCallerAborted(ctx, err) {
+				// The caller cancelled (Esc) or its own deadline expired before
+				// the engine could answer. That is not evidence against the
+				// backend: recording it doubled the cooldown on every cancelled
+				// search, and a few of those locked a healthy engine out for up
+				// to 30 minutes. The remaining backends would hit the same
+				// cancelled context, so stop here.
+				debug.Log("websearch", "backend %s: fetch aborted by caller (%v) - not counted as a backend failure", p.name, err)
+				break
+			}
 			searchBackends.recordFailure(p.name, err.Error())
 			continue
 		}
@@ -296,6 +307,14 @@ func AllSearchBackendsCoolingDown() bool {
 		}
 	}
 	return len(searchProviders) > 0
+}
+
+// searchCallerAborted reports whether a backend fetch failed because the
+// caller cancelled it or the caller's own deadline expired, as opposed to the
+// per-backend searchFetchTimeout firing (which does indicate a hung engine).
+// Caller-side aborts never count against the breaker.
+func searchCallerAborted(ctx context.Context, err error) bool {
+	return errors.Is(err, context.Canceled) || ctx.Err() != nil
 }
 
 func fetchSearchPage(ctx context.Context, rawURL, lang string) (string, int, error) {
