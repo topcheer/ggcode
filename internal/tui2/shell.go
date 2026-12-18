@@ -1391,12 +1391,37 @@ func (s *Shell) SetStatus(text string) {
 func (s *Shell) Running() bool { return s.running }
 
 // SubmitExternal queues/submits a prompt from a background scheduler (cron)
-// onto the UI thread.
+// or another runtime source onto the UI thread. External prompts always go
+// to the agent: they must not be captured by a chat or shell composer mode
+// the human happens to have open.
 func (s *Shell) SubmitExternal(text string) {
 	if s == nil || strings.TrimSpace(text) == "" {
 		return
 	}
-	s.ui(func() { s.Submit(text) })
+	s.ui(func() {
+		prev := s.composerMode
+		if prev != composerNormal {
+			s.forceComposerMode(composerNormal)
+			defer s.forceComposerMode(prev)
+		}
+		s.Submit(text)
+	})
+}
+
+// forceComposerMode switches the composer mode even while a turn is running.
+// enterComposerMode refuses that (the human may not change modes mid-turn),
+// but an external prompt must reach the agent rather than being captured by
+// the chat or shell mode the human left open.
+func (s *Shell) forceComposerMode(mode composerMode) {
+	if s == nil || s.composerMode == mode {
+		return
+	}
+	s.composerMode = mode
+	s.applyComposerModePrompt()
+	if s.composer != nil {
+		s.refreshComposerPlaceholder()
+		s.composer.Node.MarkDirty()
+	}
 }
 
 // Submit clears the composer and starts a turn on the backend (or forwards to
