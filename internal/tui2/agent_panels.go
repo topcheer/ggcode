@@ -76,6 +76,120 @@ func (s *Shell) agentStreamMarkdown(st *AgentState) string {
 	return body
 }
 
+// agentLiveMarkdown renders the selected agent's live loop: identity, status,
+// current tool, and the streaming body. The panel's detail pane is Markdown so
+// code blocks and lists in agent output render like the main transcript.
+func (s *Shell) agentLiveMarkdown(st *AgentState) string {
+	if st == nil {
+		return ""
+	}
+	kind := agentKind(st)
+	name := agentDisplayName(st)
+	meta := []string{kind, statusWord(st)}
+	if st.TeamID != "" {
+		meta = append(meta, "team "+st.TeamID)
+	}
+	if st.CurrentTool != "" && !st.Done {
+		meta = append(meta, "tool "+st.CurrentTool)
+	}
+	if st.StreamKind != "" && !st.Done {
+		meta = append(meta, "stream "+st.StreamKind)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s %s\n\n", agentStatusIcon(st), name)
+	b.WriteString(strings.Join(meta, " \u00b7 ") + "\n\n")
+	body := subagentBodyText(*st)
+	if strings.TrimSpace(body) == "" {
+		if st.Done {
+			body = "_completed without textual output_"
+		} else {
+			body = "_waiting for output\u2026_"
+		}
+	}
+	b.WriteString(body)
+	return b.String()
+}
+
+// OpenAgentLive opens the live agent-loop panel focused on one subagent or
+// teammate. The detail pane streams the selected agent's output and follows new
+// deltas while the viewport is at the bottom.
+func (s *Shell) OpenAgentLive(agentID string) {
+	if s.agentLivePanel != nil || s.approval != nil || s.liveTopLayer() != nil {
+		return
+	}
+	p := s.openListPanel(listPanelConfig{
+		ID:          "agents.live",
+		Title:       "Agent loop",
+		ListTitle:   "Agents & teammates",
+		Placeholder: "Filter agents\u2026",
+		Width:       96,
+		SelectedID:  strings.TrimSpace(agentID),
+		Items: func(q string) []widgets.SelectItem {
+			q = strings.ToLower(strings.TrimSpace(q))
+			items := make([]widgets.SelectItem, 0, len(s.agentOrder))
+			for _, id := range s.agentOrder {
+				st := s.agents[id]
+				if st == nil {
+					continue
+				}
+				name := agentDisplayName(st)
+				hay := strings.ToLower(strings.Join([]string{name, st.ID, st.Kind, st.Status, st.CurrentTool, st.TeamID}, " "))
+				if q != "" && !strings.Contains(hay, q) {
+					continue
+				}
+				items = append(items, widgets.SelectItem{
+					ID:          st.ID,
+					Label:       agentStatusIcon(st) + " " + name,
+					Description: agentKind(st) + " \u00b7 " + agentItemDescription(st),
+				})
+			}
+			return items
+		},
+		DetailMarkdown: func(pl *listPanelState, _ int) string {
+			item, ok := pl.selected()
+			if !ok {
+				return ""
+			}
+			return s.agentLiveMarkdown(s.agents[item.ID])
+		},
+		Hint: func(n int) string {
+			active, total := s.agentLiveCounts()
+			if total == 0 {
+				return s.trUI("no agents yet") + " \u00b7 " + s.trUI("esc close")
+			}
+			return fmt.Sprintf("%d/%d %s \u00b7 %d active \u00b7 \u2191\u2193 switch \u00b7 pgup/pgdn scroll \u00b7 esc close", n, total, s.trUI("agents"), active)
+		},
+		OnSelect: func(pl *listPanelState, _ widgets.SelectItem, _ int) {
+			if pl != nil {
+				pl.updateDetail()
+			}
+		},
+		OnClose: func() { s.agentLivePanel = nil },
+	})
+	if p != nil {
+		s.agentLivePanel = p
+		if p.detailScroll != nil {
+			p.detailScroll.StickyBottom = true
+			p.detailScroll.ScrollToBottom()
+		}
+	}
+}
+
+// agentLiveCounts reports active and total tracked subagents/teammates.
+func (s *Shell) agentLiveCounts() (active, total int) {
+	for _, id := range s.agentOrder {
+		st := s.agents[id]
+		if st == nil {
+			continue
+		}
+		total++
+		if !st.Done {
+			active++
+		}
+	}
+	return active, total
+}
+
 // OpenSubagents opens the live subagents panel. Selecting an entry renders its
 // streaming response in the detail pane with the main panel's Markdown
 // renderer; Up/Down switch between subagents.
@@ -297,6 +411,9 @@ func (s *Shell) OpenSwarm() {
 // refreshAgentPanels pushes an agent update into any live panels and the
 // sidebar dashboard.
 func (s *Shell) refreshAgentPanels() {
+	if s.agentLivePanel != nil {
+		s.agentLivePanel.refreshLive()
+	}
 	if s.subagentsPanel != nil {
 		s.subagentsPanel.refreshLive()
 	}

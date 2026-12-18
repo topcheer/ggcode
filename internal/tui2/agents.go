@@ -110,7 +110,7 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 	}
 	st := s.agents[id]
 	if st == nil {
-		st = &AgentState{ID: id, Kind: "subagent", Expanded: true}
+		st = &AgentState{ID: id, Kind: "subagent"}
 		s.agents[id] = st
 		s.agentOrder = append(s.agentOrder, id)
 	}
@@ -167,12 +167,10 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 	}
 	entry := s.agentEntries[id]
 	if entry == nil {
-		st.Expanded = true
 		entry = &Entry{
-			Kind:     EntrySubagent,
-			Agent:    copyAgentState(st),
-			Done:     st.Done,
-			Expanded: true,
+			Kind:  EntrySubagent,
+			Agent: copyAgentState(st),
+			Done:  st.Done,
 		}
 		s.agentEntries[id] = entry
 		s.currentAssistant = nil

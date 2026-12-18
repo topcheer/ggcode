@@ -113,6 +113,37 @@ func (e *Entry) clickable() bool {
 	return e != nil && (e.Kind == EntryTool || e.Kind == EntryReasoning || e.Kind == EntrySubagent || e.Kind == EntryImage || e.Kind == EntryImageAlias)
 }
 
+// spawnAgentIDFromTool extracts the agent ID returned by a spawn-family tool.
+// spawn_agent returns a human-readable line containing "with ID: <id>";
+// teammate_spawn returns the marshalled TeammateSnapshot with an "ID" field.
+func spawnAgentIDFromTool(t ToolState) string {
+	switch strings.TrimSpace(t.Name) {
+	case "spawn_agent":
+		return spawnAgentIDFromText(t.Result)
+	case "teammate_spawn":
+		var snap struct {
+			ID string `json:"ID"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimSpace(t.Result)), &snap); err == nil {
+			return strings.TrimSpace(snap.ID)
+		}
+	}
+	return ""
+}
+
+func spawnAgentIDFromText(s string) string {
+	lower := strings.ToLower(s)
+	idx := strings.Index(lower, "with id:")
+	if idx < 0 {
+		return ""
+	}
+	rest := strings.TrimLeft(s[idx+len("with id:"):], " \t")
+	if end := strings.IndexAny(rest, " \t\r\n"); end >= 0 {
+		rest = rest[:end]
+	}
+	return strings.Trim(strings.TrimSpace(rest), "`,;\"'")
+}
+
 func (s *Shell) contentWidth(width int) int {
 	if width-4 < 1 {
 		return 1
@@ -184,6 +215,9 @@ func (s *Shell) entryHeader(e *Entry) string {
 		if e.Tool.IsError {
 			return head + " \u00b7 failed"
 		}
+		if spawnAgentIDFromTool(e.Tool) != "" {
+			head += " \u00b7 click"
+		}
 		if e.Tool.Running {
 			return head + " \u00b7 running"
 		}
@@ -215,6 +249,7 @@ func (s *Shell) entryHeader(e *Entry) string {
 		if e.Agent.IsError {
 			head += " \u00b7 failed"
 		}
+		head += " \u00b7 click"
 		return head
 	case EntrySystem, EntryError:
 		return ""
@@ -367,6 +402,9 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 		if e.Agent.Done {
 			return th.Success
 		}
+		if e.Agent.Kind == "teammate" {
+			return th.Accent
+		}
 		return th.Thinking
 	case EntryError:
 		return th.Danger
@@ -409,7 +447,10 @@ func (s *Shell) entryMarkerGlyph(e *Entry) string {
 		}
 		return "\u25d0"
 	case EntrySubagent:
-		return "\u25cf"
+		if e.Agent.Kind == "teammate" {
+			return "\u25c6"
+		}
+		return "\u25b8"
 	case EntrySystem:
 		return "\u25cb"
 	case EntryError:
@@ -504,7 +545,17 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 					s.jumpToImageAnchor(e)
 					return true
 				}
+				if e.Kind == EntrySubagent {
+					if id := strings.TrimSpace(e.Agent.ID); id != "" {
+						s.OpenAgentLive(id)
+						return true
+					}
+				}
 				if e.Kind == EntryTool {
+					if id := spawnAgentIDFromTool(e.Tool); id != "" && s.agents[id] != nil {
+						s.OpenAgentLive(id)
+						return true
+					}
 					e.Tool.Expanded = !e.Tool.Expanded
 				} else if e.Kind == EntrySubagent {
 					e.Agent.Expanded = !e.Agent.Expanded
