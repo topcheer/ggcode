@@ -53,6 +53,8 @@ func TestFinishTurnAppendsDigestChangeSummaryAndFinishedStamp(t *testing.T) {
 		last := sh.entries[len(sh.entries)-1]
 		return last.Kind == EntrySystem && strings.HasPrefix(last.Text, "Finished at ")
 	})
+	waitText(t, app, sim, "Turn #1 - ttft 10ms")
+	waitText(t, app, sim, "Finished at ")
 	got := uiEval(t, app, func() []string {
 		out := make([]string, 0, len(sh.entries))
 		for _, e := range sh.entries {
