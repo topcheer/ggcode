@@ -2576,9 +2576,18 @@ func backfillMessageIDs(lines []string, from int) int {
 
 func writeMigratedSession(path string, lines []string, cpIdx int, summary *provider.Message) (int, error) {
 	tmp := path + ".migrate.tmp"
-	dstF, err := createSessionRewriteTemp(tmp, path)
+	// Session files are 0600 and the rename below must not loosen that:
+	// os.Create honours the umask (0644 typically), so pin the temp file's mode
+	// through the descriptor before anything is written to it.
+	dstF, err := os.Create(tmp)
 	if err != nil {
 		return 0, fmt.Errorf("creating migration temp file: %w", err)
+	}
+	if err := dstF.Chmod(0o600); err != nil {
+		dstF.Close()
+		// The empty temp is truncated by the next run's os.Create, like any
+		// stale temp; no new path-based call is added here (CodeQL).
+		return 0, fmt.Errorf("securing migration temp file: %w", err)
 	}
 	added := 0
 	for i, line := range lines {
@@ -2618,26 +2627,6 @@ func writeMigratedSession(path string, lines []string, cpIdx int, summary *provi
 		return 0, fmt.Errorf("migration rename: %w", err)
 	}
 	return added, nil
-}
-
-// createSessionRewriteTemp opens the temp file used when a session JSONL is
-// rewritten in place and renamed over `path`. Session files are created 0600;
-// os.Create would give the temp file 0644 and the rename would silently loosen
-// the transcript's permissions, so the original mode is carried over.
-func createSessionRewriteTemp(tmp, path string) (*os.File, error) {
-	// Both arguments go straight into path-based syscalls below. They are
-	// built by sessionPath from a validSessionID-checked id (no '.' at all),
-	// so a ".." element can never legitimately appear; refuse it explicitly
-	// rather than rely on the caller (CodeQL go/path-injection).
-	if strings.Contains(path, "..") || strings.Contains(tmp, "..") {
-		return nil, fmt.Errorf("refusing to rewrite session path with a '..' element: %q", path)
-	}
-	mode := os.FileMode(0600)
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
-	}
-	_ = os.Remove(tmp) // stale temp from an interrupted run; never share modes with it
-	return os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 }
 
 func generateID() string {
@@ -2872,9 +2861,17 @@ func (s *JSONLStore) backfillIDs(sessionID string, updates map[string]provider.M
 	}
 
 	tmp := path + ".backfill.tmp"
-	dstF, err := createSessionRewriteTemp(tmp, path)
+	// Session files are 0600 and the rename below must not loosen that:
+	// os.Create honours the umask (0644 typically), so pin the temp file's mode
+	// through the descriptor before anything is written to it.
+	dstF, err := os.Create(tmp)
 	if err != nil {
 		debug.Log("session", "backfillIDsAsync: create temp failed: %v", err)
+		return
+	}
+	if err := dstF.Chmod(0o600); err != nil {
+		debug.Log("session", "backfillIDsAsync: chmod temp failed: %v", err)
+		dstF.Close() // empty temp, truncated by the next run's os.Create
 		return
 	}
 	writeErr := false
@@ -3006,9 +3003,17 @@ func (s *JSONLStore) backfillTimestamps(sessionID string) {
 	}
 
 	tmp := path + ".tsbackfill.tmp"
-	dstF, err := createSessionRewriteTemp(tmp, path)
+	// Session files are 0600 and the rename below must not loosen that:
+	// os.Create honours the umask (0644 typically), so pin the temp file's mode
+	// through the descriptor before anything is written to it.
+	dstF, err := os.Create(tmp)
 	if err != nil {
 		debug.Log("session", "backfillTimestamps: create temp failed: %v", err)
+		return
+	}
+	if err := dstF.Chmod(0o600); err != nil {
+		debug.Log("session", "backfillTimestamps: chmod temp failed: %v", err)
+		dstF.Close() // empty temp, truncated by the next run's os.Create
 		return
 	}
 	writeErr := false
