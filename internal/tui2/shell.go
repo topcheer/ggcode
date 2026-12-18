@@ -172,6 +172,7 @@ type Options struct {
 	OnCronUpdate           func(id, schedule, prompt string, queueIfBusy bool) error
 	OnCronValidate         func(schedule string) (string, error)
 	OnWebUIURL             func() string
+	OnOpenURL              func(string) error
 	OnShareStart           func() (ShareInvite, error)
 	OnShareStop            func() error
 	OnShareStatus          func() string
@@ -261,6 +262,9 @@ type Shell struct {
 	sidebarCompact         bool
 	sidebarHistoryCompact  bool
 	sidebarTerminalH       int
+	sidebarUsage           []UsageInfo
+	sidebarUsageInflight   bool
+	sidebarUsageStop       func()
 	workspaceText          *widgets.Text
 	branchText             *widgets.Text
 	sidebarHint            *widgets.Text
@@ -283,6 +287,7 @@ type Shell struct {
 	slashIdx               int
 	statusIcon             *widgets.Spinner
 	statusText             *widgets.Text
+	sidebarToggleHint      *widgets.Text
 	statusRaw              string
 	modeText               *widgets.Text
 	meter                  *widgets.Meter
@@ -355,7 +360,6 @@ type Shell struct {
 	imLastPairingSignature string
 	qrDlg                  *widgets.Dialog
 	sharePanel             *connectionPanelState
-	etPanel                *connectionPanelState
 	webuiPanel             *connectionPanelState
 	lastShareInvite        ShareInvite
 	lastETInvite           ETunnelInvite
@@ -570,6 +574,7 @@ func New(opts Options) *Shell {
 	s.app.OnResize(s.handleResize)
 	if w, _ := s.app.Size(); w > 0 {
 		s.applySidebarAuto(w)
+		s.updateShortcutHint(w)
 	}
 	if lang := strings.TrimSpace(opts.Language); lang != "" {
 		s.SetLanguage(lang)
@@ -602,6 +607,37 @@ func (s *Shell) handleResize(w, h int) {
 		}
 	}
 	s.applySidebarAuto(w)
+	s.updateShortcutHint(w)
+}
+
+// updateShortcutHint keeps the persistent ctrl+b sidebar hint visible only
+// where the status bar has room for it. The sidebar's own shortcut strip and
+// the welcome screen already mention ctrl+b, but neither is visible once the
+// sidebar is hidden or the transcript fills the screen.
+func (s *Shell) updateShortcutHint(w int) {
+	if s.sidebarToggleHint == nil {
+		return
+	}
+	show := w >= 72
+	if show && s.statusText != nil {
+		status := s.statusRaw
+		if status == "" {
+			status = s.statusText.Value
+		}
+		// Roughly the width left for the status message once the fixed
+		// controls and this hint are placed. Hide the hint instead of letting
+		// a long status message (for example "Switched to Session 00") be
+		// truncated; it returns on the next short status or resize.
+		if avail := w - 64; avail < 8 || textutil.Width(s.trUI(status)) > avail {
+			show = false
+		}
+	}
+	if s.sidebarToggleHint.Node.Visible != show {
+		s.sidebarToggleHint.Node.Visible = show
+	}
+	if show {
+		s.sidebarToggleHint.Node.MarkDirty()
+	}
 }
 
 // applySidebarAuto hides the sidebar when crossing into a narrow terminal and
@@ -875,7 +911,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarWrap.AddChild(s.sidebarGapFooter)
 
 	s.sidebarHint = widgets.NewText("tui2.sidebar.hint", widgets.TextOptions{
-		Text:     "alt+f filter \u00b7 ctrl+n",
+		Text:     "ctrl+b \u00b7 alt+f \u00b7 ctrl+n",
 		Style:    core.Style{Fg: th.Muted, Bg: th.Panel, Dim: true},
 		Wrap:     textutil.NoWrap,
 		Truncate: true,
@@ -1059,6 +1095,16 @@ func (s *Shell) buildStatus(root *core.Node) {
 	s.statusText.Node.Style.FlexShrink = 1
 	bar.AddChild(s.statusText.Node)
 
+	s.sidebarToggleHint = widgets.NewText("tui2.status.shortcut", widgets.TextOptions{
+		Text:  "ctrl+b sidebar",
+		Style: core.Style{Fg: th.Muted, Bg: th.Panel, Dim: true},
+		Wrap:  textutil.NoWrap,
+	})
+	s.sidebarToggleHint.Node.Style.Height = core.Px(1)
+	s.sidebarToggleHint.Node.Style.FlexShrink = 0
+	s.sidebarToggleHint.Node.Style.Margin = core.Insets{Left: 1}
+	bar.AddChild(s.sidebarToggleHint.Node)
+
 	s.modeText = widgets.NewText("tui2.status.mode", widgets.TextOptions{
 		Style: core.Style{Fg: th.Warning, Bold: true, Bg: th.Panel},
 		Wrap:  textutil.NoWrap,
@@ -1190,6 +1236,8 @@ func (s *Shell) App() *opentui.App { return s.app }
 // Run starts the opentui event loop.
 func (s *Shell) Run() error {
 	defer s.flushPendingDraft()
+	s.startSidebarUsage()
+	defer s.stopSidebarUsage()
 	return s.app.Run()
 }
 
@@ -1321,6 +1369,9 @@ func (s *Shell) SetStatus(text string) {
 	}
 	s.statusRaw = text
 	s.statusText.SetText(s.trUI(text))
+	if w, _ := s.app.Size(); w > 0 {
+		s.updateShortcutHint(w)
+	}
 }
 
 // Running reports whether a turn is in flight.
@@ -2661,11 +2712,15 @@ func (s *Shell) finishTurn(turn int, err error) {
 		return
 	}
 	s.flushDeltas(turn)
+	canceled := false
+	failed := false
 	if err != nil {
 		if errors.Is(err, context.Canceled) || s.cancelRequested || strings.Contains(err.Error(), "context canceled") {
+			canceled = true
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: "Cancelled", Done: true}, false)
 			s.SetStatus("Cancelled")
 		} else {
+			failed = true
 			s.appendEntry(&Entry{Kind: EntryError, Text: err.Error(), Done: true}, false)
 			if hint := providerErrorGuidance(err); hint != "" {
 				s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI(hint), Done: true}, false)
@@ -2673,6 +2728,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 			s.SetStatus("Error")
 		}
 	} else if s.cancelRequested {
+		canceled = true
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Cancelled", Done: true}, false)
 		s.SetStatus("Cancelled")
 	} else {
@@ -2689,6 +2745,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 			s.refreshEntry(e)
 		}
 	}
+	s.appendTurnSummary(canceled, failed, time.Now())
 	s.running = false
 	s.detectImagesInEntries(s.turnStartEntry, len(s.entries), true)
 	s.refreshComposerPlaceholder()
@@ -2732,7 +2789,11 @@ func (s *Shell) SetLanguage(lang string) {
 			s.welcome.SetText("# ggcode\n\n输入问题或描述任务。\n\n- **Ctrl+P** 命令面板 · **Ctrl+B** 侧栏\n- **Enter** 发送 · **Ctrl+J** 换行 · **PgUp/PgDn** 滚动\n- **Shift+Tab** 权限模式 · **Ctrl+C** 取消\n- **Ctrl+F** 查找 · **Ctrl+R** 历史提示\n- **Alt+F** 过滤侧栏 · **Alt+T** 通知历史 · **Alt+B** 书签\n- 拖动选择文本 · **Ctrl+Shift+C** 复制")
 		}
 		if s.sidebarHint != nil {
-			s.sidebarHint.SetText("alt+f 过滤 · ctrl+n")
+			s.sidebarHint.SetText("ctrl+b · alt+f · ctrl+n")
+		}
+		if s.sidebarToggleHint != nil {
+			s.sidebarToggleHint.SetText("ctrl+b 侧栏")
+			s.sidebarToggleHint.Node.MarkDirty()
 		}
 	} else {
 		s.composer.Placeholder = composerIdlePlaceholder
@@ -2740,7 +2801,11 @@ func (s *Shell) SetLanguage(lang string) {
 			s.welcome.SetText(welcomeText)
 		}
 		if s.sidebarHint != nil {
-			s.sidebarHint.SetText("alt+f filter · ctrl+n")
+			s.sidebarHint.SetText("ctrl+b · alt+f · ctrl+n")
+		}
+		if s.sidebarToggleHint != nil {
+			s.sidebarToggleHint.SetText("ctrl+b sidebar")
+			s.sidebarToggleHint.Node.MarkDirty()
 		}
 	}
 	if s.sidebarFilter != nil {
@@ -2758,5 +2823,8 @@ func (s *Shell) SetLanguage(lang string) {
 		}
 		s.statusText.SetText(s.trUI(raw))
 		s.statusText.Node.MarkDirty()
+	}
+	if w, _ := s.app.Size(); w > 0 {
+		s.updateShortcutHint(w)
 	}
 }

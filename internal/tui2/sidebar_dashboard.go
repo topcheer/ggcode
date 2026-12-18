@@ -216,13 +216,20 @@ func (s *Shell) sidebarIMValue() string {
 }
 
 func (s *Shell) sidebarWebUIValue() string {
-	if s.opts.OnWebUIURL == nil {
+	local := s.opts.OnWebUIURL != nil && strings.TrimSpace(s.opts.OnWebUIURL()) != ""
+	public := s.sidebarETValue() == "active"
+	switch {
+	case local && public:
+		return "local + public"
+	case local:
+		return "running"
+	case public:
+		return "public"
+	case s.opts.OnWebUIURL == nil && s.opts.OnETunnelStatus == nil && s.opts.OnETunnelStart == nil && s.opts.OnETunnelStop == nil && s.opts.OnETunnelLogin == nil && s.opts.OnETunnelSetup == nil:
 		return "unavailable"
-	}
-	if strings.TrimSpace(s.opts.OnWebUIURL()) == "" {
+	default:
 		return "off"
 	}
-	return "running"
 }
 
 func (s *Shell) sidebarETValue() string {
@@ -240,7 +247,7 @@ func (s *Shell) sidebarShareValue() string {
 		return "unavailable"
 	}
 	if strings.TrimSpace(s.opts.OnShareStatus()) != "" {
-		return "active"
+		return "on"
 	}
 	return "off"
 }
@@ -279,8 +286,9 @@ func (s *Shell) sidebarDashboardRows() []sidebarDashRow {
 		width = max(8, s.sidebarWrap.Bounds.W-s.sidebarWrap.Style.Padding.Horizontal())
 	}
 	th := s.theme
-	rows := make([]sidebarDashRow, 0, 9)
+	rows := make([]sidebarDashRow, 0, 13)
 	rows = append(rows, s.sidebarStatRows(width)...)
+	rows = append(rows, s.sidebarVendorUsageRows(width, th)...)
 	if s.sidebarDashSpaced {
 		rows = append(rows, sidebarDashRow{})
 	}
@@ -289,11 +297,11 @@ func (s *Shell) sidebarDashboardRows() []sidebarDashRow {
 	rows = append(rows, s.sidebarLinkRow("IM", s.sidebarIMValue(), th, s.OpenIM))
 	// Connection surfaces live in the right sidebar, but only when the column
 	// has room. On short terminals the session list wins; the commands remain
-	// available from the palette and slash commands.
-	if s.sidebarUsableHeight() >= 45 || s.sidebarETValue() == "active" || s.sidebarShareValue() == "active" {
+	// available from the palette and slash commands. WebUI and etunnel share
+	// one row/panel so the related local and public endpoints stay together.
+	if s.sidebarUsableHeight() >= 45 || s.sidebarETValue() == "active" || s.sidebarShareValue() == "on" {
 		rows = append(rows, s.sidebarLinkRow("WebUI", s.sidebarWebUIValue(), th, s.OpenWebUIPanel))
-		rows = append(rows, s.sidebarLinkRow("etunnel", s.sidebarETValue(), th, s.OpenETPanel))
-		rows = append(rows, s.sidebarLinkRow("Share", s.sidebarShareValue(), th, s.OpenSharePanel))
+		rows = append(rows, s.sidebarLinkRow("Mobile Connection", s.sidebarShareValue(), th, s.OpenSharePanel))
 	}
 	rows = append(rows, s.sidebarLinkRow("Swarm", s.sidebarSwarmValue(), th, s.OpenSwarm))
 	if active, _ := s.subagentCounts(); active > 0 {
@@ -526,6 +534,17 @@ func (s *Shell) applySidebarHeights() {
 	}
 
 	controlsH := 3 + emptyH
+	// History is the first section to go when the column cannot fit the other
+	// sections plus a compact history viewport. The filter still searches every
+	// session, and while filtering History is allowed to render so old matches
+	// remain visible and selectable.
+	if histRows > 0 && s.sidebarFilterText == "" {
+		nonHistory := logoH + controlsH + todayNeeded + baseDashH + workspaceH
+		minHistory := 1 + min(histRows, 5)
+		if nonHistory+minHistory > usable {
+			histRows = 0
+		}
+	}
 	histCompact := s.sidebarHistoryCompact
 	histH := 0
 	todayH := 0

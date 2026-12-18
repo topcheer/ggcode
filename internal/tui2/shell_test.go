@@ -579,7 +579,7 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 			return false
 		}
 		last := sh.entries[len(sh.entries)-1]
-		return last.Kind == EntrySystem && last.Text == "Cancelled"
+		return last.Kind == EntrySystem && strings.HasPrefix(last.Text, "Canceled at ")
 	})
 }
 
@@ -890,8 +890,17 @@ func TestShellQueuesFollowUpWhileRunning(t *testing.T) {
 		t.Fatalf("queued label persisted after promotion:\n%s", text)
 	}
 	waitForUI(t, app, "queued entries promoted", func() bool {
-		return len(sh.entries) == 3 && !sh.entries[1].Queued && !sh.entries[1].Cancelled &&
-			!sh.entries[2].Queued && !sh.entries[2].Cancelled
+		if len(sh.entries) < 3 || sh.entries[1].Queued || sh.entries[1].Cancelled ||
+			sh.entries[2].Queued || sh.entries[2].Cancelled {
+			return false
+		}
+		stamps := 0
+		for _, e := range sh.entries {
+			if e.Kind == EntrySystem && strings.HasPrefix(e.Text, "Finished at ") {
+				stamps++
+			}
+		}
+		return stamps == 3
 	})
 }
 

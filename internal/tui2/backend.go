@@ -158,6 +158,14 @@ type Backend interface {
 	AllowToolAlways(toolName string)
 }
 
+// TurnSummaryProvider is implemented by backends that can summarize the run
+// that just finished. The shell appends the metrics digest and changed-file
+// summary to the transcript after a successful run, matching the legacy TUI.
+type TurnSummaryProvider interface {
+	TurnMetricsDigest(lang string) string
+	RunChangeSummary() string
+}
+
 // ModeController is implemented by backends that can cycle the live
 // permission mode (Shift+Tab / palette command).
 type ModeController interface {

@@ -29,8 +29,10 @@ build-desktop-wails:
 test:
 	# GOMEMLIMIT + GOGC prevent OOM kills on shared/CI machines with limited RAM.
 	# -p 1 compiles one test binary at a time; -parallel 1 runs one test func at a time.
-	# 2GiB limit gives headroom for large packages (tui, agent, a2a) on shared machines.
-	GOMEMLIMIT=2GiB GOGC=50 go test -tags "$(TAGS)" -p 1 -parallel 1 -timeout 600s ./...
+	# 2GiB limit gives headroom for large packages (agent, a2a) on shared machines.
+	# Legacy internal/tui is kept as a reference implementation; default UI tests are tui2.
+	@pkgs="$$(go list -tags "$(TAGS)" ./... | grep -v -E '/internal/tui($$|/)')"; \
+	GOMEMLIMIT=2GiB GOGC=50 go test -tags "$(TAGS)" -p 1 -parallel 1 -timeout 600s $$pkgs
 
 lint:
 	go vet -tags "$(TAGS)" ./...

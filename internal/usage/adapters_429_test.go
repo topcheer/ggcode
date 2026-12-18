@@ -106,7 +106,7 @@ func TestDefaultServiceRegistersAllP1(t *testing.T) {
 	svc := DefaultService()
 	for _, v := range []string{
 		"zai", "deepseek", "moonshot", "kimi", "minimax",
-		"anthropic-oauth", "openrouter", "siliconflow",
+		"anthropic-oauth", "openrouter", "siliconflow", "volcengine",
 	} {
 		if !svc.Has(v) {
 			t.Errorf("DefaultService missing probe for %s", v)

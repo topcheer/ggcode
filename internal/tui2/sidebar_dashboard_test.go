@@ -123,7 +123,7 @@ func TestSidebarDashboardStatsAndHotspots(t *testing.T) {
 }
 
 func TestSidebarSpaciousLayoutAddsWhitespace(t *testing.T) {
-	sim := newSim(t, 80, 25)
+	sim := newSim(t, 80, 28)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	now := time.Now()
 	sessions := []SessionSummary{
@@ -295,7 +295,7 @@ func TestSidebarDashboardHotspotClicksOpenPanels(t *testing.T) {
 	clickDash("Subagents", "Active subagents", func() bool { return sh.subagentsPanel != nil })
 }
 
-func TestSidebarTodayUnchangedAndHistoryFiveScrollable(t *testing.T) {
+func TestSidebarHidesHistoryWhenHeightTightButFilterFindsOldSessions(t *testing.T) {
 	sim := newSim(t, 80, 25)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	now := time.Now()
@@ -323,30 +323,21 @@ func TestSidebarTodayUnchangedAndHistoryFiveScrollable(t *testing.T) {
 	if !strings.Contains(text, "Today One") || !strings.Contains(text, "today detail") {
 		t.Fatalf("today section should keep two-line session rows; screen:\n%s", text)
 	}
-	if !strings.Contains(text, "History") {
-		t.Fatalf("history section missing; screen:\n%s", text)
+	if strings.Contains(text, "History") || strings.Contains(text, "Hist 1") {
+		t.Fatalf("history section should be hidden when the sidebar is too short; screen:\n%s", text)
 	}
-	for i := 1; i <= 5; i++ {
-		title := "Hist " + string(rune('0'+i))
-		if !strings.Contains(text, title) {
-			t.Fatalf("expected %s in the five-row history viewport; screen:\n%s", title, text)
-		}
-	}
-	if strings.Contains(text, "Hist 7") {
-		t.Fatalf("seventh historical session should be scrollable off-screen; screen:\n%s", text)
-	}
-	waitForUI(t, app, "history compact viewport", func() bool {
-		return sh.sidebarHistoryCompact && sh.sidebarList.Node.Bounds.H == 6
+
+	sim.InjectKey(tcell.KeyRune, 'f', tcell.ModAlt)
+	waitForUI(t, app, "filter focused", func() bool { return app.Focused() == sh.sidebarFilter.Node })
+	sim.InjectKeyBytes([]byte("hist 7"))
+	waitForUI(t, app, "filter finds hidden history session", func() bool {
+		return sh.sidebarFilterText == "hist 7" && len(sh.sidebarSessions) == 1 && sh.sidebarSessions[0].ID == "h7"
 	})
-	var x, y int
-	waitForUI(t, app, "history bounds", func() bool {
-		x = sh.sidebarList.Node.Bounds.X + 3
-		y = sh.sidebarList.Node.Bounds.Y + 2
-		return sh.sidebarList.Node.Bounds.H > 0
-	})
-	sim.InjectMouse(x, y, tcell.WheelDown, 0)
-	waitForUI(t, app, "history wheel scroll", func() bool { return sh.sidebarList.Offset() > 0 })
 	waitText(t, app, sim, "Hist 7")
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "enter selects filtered history session", func() bool {
+		return sh.activeSess == "h7" && sh.sidebarFilterText == "" && app.Focused() == sh.composer.Node
+	})
 }
 
 func TestSidebarConnectionsRowsOpenPanels(t *testing.T) {
@@ -365,35 +356,35 @@ func TestSidebarConnectionsRowsOpenPanels(t *testing.T) {
 			return ShareInvite{URL: "https://share.example/#token=tok"}, nil
 		},
 	})
-	for _, prefix := range []string{"WebUI", "etunnel", "Share"} {
+	for _, prefix := range []string{"WebUI", "Mobile Connection"} {
 		idx, text := findDashRow(t, sh, prefix)
 		if sh.sidebarDashboardRows()[idx].Action == nil {
 			t.Fatalf("%s row is not clickable: %q", prefix, text)
 		}
 	}
-	webuiIdx, _ := findDashRow(t, sh, "WebUI")
-	etIdx, _ := findDashRow(t, sh, "etunnel")
-	shareIdx, _ := findDashRow(t, sh, "Share")
+	if idx := dashRowIndex(sh, "etunnel"); idx >= 0 {
+		t.Fatalf("etunnel should be merged into the WebUI row, still found at index %d: %v", idx, dashTexts(sh.sidebarDashboardRows()))
+	}
+	webuiIdx, webuiText := findDashRow(t, sh, "WebUI")
+	if !strings.Contains(webuiText, "local + public") {
+		t.Fatalf("WebUI row should summarize local and public status, got %q", webuiText)
+	}
+	shareIdx, _ := findDashRow(t, sh, "Mobile Connection")
 
 	stop := startRun(t, app)
 	defer stop()
 
 	webuiIdx = uiEval(t, app, func() int { return dashRowIndex(sh, "WebUI") })
-	etIdx = uiEval(t, app, func() int { return dashRowIndex(sh, "etunnel") })
-	shareIdx = uiEval(t, app, func() int { return dashRowIndex(sh, "Share") })
-	if webuiIdx < 0 || etIdx < 0 || shareIdx < 0 {
-		t.Fatalf("connection rows missing after layout: webui=%d et=%d share=%d", webuiIdx, etIdx, shareIdx)
+	shareIdx = uiEval(t, app, func() int { return dashRowIndex(sh, "Mobile Connection") })
+	if webuiIdx < 0 || shareIdx < 0 {
+		t.Fatalf("connection rows missing after layout: webui=%d share=%d", webuiIdx, shareIdx)
 	}
 
 	uiEval(t, app, func() bool { sh.sidebarDashboardRows()[webuiIdx].Action(); return true })
 	waitForUI(t, app, "webui panel", func() bool { return sh.webuiPanel != nil })
+	waitText(t, app, sim, "Public etunnel")
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "webui panel closed", func() bool { return sh.webuiPanel == nil })
-
-	uiEval(t, app, func() bool { sh.sidebarDashboardRows()[etIdx].Action(); return true })
-	waitForUI(t, app, "et panel", func() bool { return sh.etPanel != nil })
-	sim.InjectKey(tcell.KeyEsc, 0, 0)
-	waitForUI(t, app, "et panel closed", func() bool { return sh.etPanel == nil })
 
 	uiEval(t, app, func() bool { sh.sidebarDashboardRows()[shareIdx].Action(); return true })
 	waitForUI(t, app, "share panel", func() bool { return sh.sharePanel != nil })

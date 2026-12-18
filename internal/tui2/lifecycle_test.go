@@ -188,7 +188,7 @@ func TestETunnelSlashIsSeparateFromShare(t *testing.T) {
 	waitText(t, app, sim, "Ask a question")
 
 	typeAndEnter(sim, "/et")
-	waitForUI(t, app, "et panel", func() bool { return sh.etPanel != nil })
+	waitForUI(t, app, "et panel", func() bool { return sh.webuiPanel != nil })
 	mu.Lock()
 	share, et := shareStarted, etStarted
 	mu.Unlock()
@@ -196,23 +196,23 @@ func TestETunnelSlashIsSeparateFromShare(t *testing.T) {
 		t.Fatalf("bare /et should only open the panel: share=%v et=%v", share, et)
 	}
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
-	waitForUI(t, app, "et panel closed", func() bool { return sh.etPanel == nil })
+	waitForUI(t, app, "et panel closed", func() bool { return sh.webuiPanel == nil })
 
 	typeAndEnter(sim, "/et on")
 	waitForUI(t, app, "etunnel started with inline QR", func() bool {
 		mu.Lock()
 		et := etStarted
 		mu.Unlock()
-		return et && !shareStarted && sh.etPanel != nil && sh.etPanel.qrActive && sh.qrDlg == nil
+		return et && !shareStarted && sh.webuiPanel != nil && sh.webuiPanel.qrActive && sh.qrDlg == nil
 	})
 	waitText(t, app, sim, "Scan to open the public WebUI")
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "et initial panel restored", func() bool {
-		return sh.etPanel != nil && !sh.etPanel.qrActive && sh.qrDlg == nil
+		return sh.webuiPanel != nil && !sh.webuiPanel.qrActive && sh.qrDlg == nil
 	})
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "et panel closed to chat", func() bool {
-		return sh.etPanel == nil && sh.qrDlg == nil && sh.liveTopLayer() == nil
+		return sh.webuiPanel == nil && sh.qrDlg == nil && sh.liveTopLayer() == nil
 	})
 }
 
@@ -239,43 +239,43 @@ func TestETunnelPanelStartShowsInlineQR(t *testing.T) {
 	waitText(t, app, sim, "Ask a question")
 
 	typeAndEnter(sim, "/et")
-	waitForUI(t, app, "et panel", func() bool { return sh.etPanel != nil })
+	waitForUI(t, app, "et panel", func() bool { return sh.webuiPanel != nil })
 	sim.InjectKey(tcell.KeyRune, 's', 0)
 	waitForUI(t, app, "etunnel panel inline QR", func() bool {
 		mu.Lock()
 		ok := started
 		mu.Unlock()
-		return ok && sh.etPanel != nil && sh.etPanel.qrActive && sh.qrDlg == nil
+		return ok && sh.webuiPanel != nil && sh.webuiPanel.qrActive && sh.qrDlg == nil
 	})
 	screen := waitText(t, app, sim, "Scan to open the public WebUI")
 	if !strings.Contains(screen, "QR-LINE-1") || strings.Contains(screen, "etunnel QR") {
 		t.Fatalf("expected one etunnel overlay with inline QR; screen:\n%s", screen)
 	}
-	if top := sh.liveTopLayer(); top == nil || top.Node == nil || top.Node.ID != "et.panel.root" {
+	if top := sh.liveTopLayer(); top == nil || top.Node == nil || top.Node.ID != "webui.panel.root" {
 		t.Fatalf("expected only the etunnel panel layer, got %+v", top)
 	}
 
 	// First Esc returns to the initial status/actions overlay.
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "initial etunnel overlay restored", func() bool {
-		return sh.etPanel != nil && !sh.etPanel.qrActive && sh.qrDlg == nil
+		return sh.webuiPanel != nil && !sh.webuiPanel.qrActive && sh.qrDlg == nil
 	})
 	waitText(t, app, sim, "Start tunnel [s]")
 
 	// Show QR uses the same overlay as well.
 	sim.InjectKey(tcell.KeyRune, 'q', 0)
 	waitForUI(t, app, "show QR inline", func() bool {
-		return sh.etPanel != nil && sh.etPanel.qrActive && sh.qrDlg == nil
+		return sh.webuiPanel != nil && sh.webuiPanel.qrActive && sh.qrDlg == nil
 	})
 
 	// Esc restores the panel again, then a second Esc returns to main chat.
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "initial etunnel overlay restored again", func() bool {
-		return sh.etPanel != nil && !sh.etPanel.qrActive
+		return sh.webuiPanel != nil && !sh.webuiPanel.qrActive
 	})
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "etunnel overlay closed to chat", func() bool {
-		return sh.etPanel == nil && sh.liveTopLayer() == nil
+		return sh.webuiPanel == nil && sh.liveTopLayer() == nil
 	})
 }
 
