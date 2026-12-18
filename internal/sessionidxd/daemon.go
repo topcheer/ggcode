@@ -117,14 +117,18 @@ func StartHost(sessionsDir, home string) (stop func(), err error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/search", d.handleSearch)
 	mux.HandleFunc("/status", d.handleStatus)
-	srv := &http.Server{Handler: mux}
+	srv := &http.Server{Handler: hostHandler(tr, mux)}
 
 	// Background refresh (size+mtime keyed). NO idle exit: the host is a
 	// live ggcode instance, not a resident daemon - it disappears when its
 	// instance exits, and another instance re-elects on its next start.
 	done := make(chan struct{})
+	// Capture the interval here, on the caller's goroutine: scanEvery is a
+	// test knob that a test's deferred restore may rewrite while a just-
+	// stopped host's watcher is still starting up (race detector).
+	every := scanEvery
 	safego.Go("sessionidxd.watch", func() {
-		t := time.NewTicker(scanEvery)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
@@ -157,6 +161,21 @@ func StartHost(sessionsDir, home string) (stop func(), err error) {
 }
 
 func (d *Daemon) touch() { d.lastUse.Store(time.Now().UnixNano()) }
+
+// hostHandler wraps the host's HTTP surface in the transport's bearer auth
+// when the transport exposes a token. The loopback endpoint is reachable by
+// every process on the machine, so its leader requires the per-run token it
+// published next to the discovery file; the unix transport keeps filesystem
+// permissions and does not implement sessionidx.AuthTokenProvider.
+func hostHandler(tr sessionidx.Transport, mux *http.ServeMux) http.Handler {
+	var handler http.Handler = mux
+	if tp, ok := tr.(sessionidx.AuthTokenProvider); ok {
+		if tok := tp.AuthToken(); tok != "" {
+			handler = sessionidx.BearerAuth(tok)(handler)
+		}
+	}
+	return handler
+}
 
 type searchRequest struct {
 	Terms    []string `json:"terms"`

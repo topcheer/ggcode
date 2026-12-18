@@ -14,6 +14,32 @@ var (
 	procUnlockFile = kernel32.NewProc("UnlockFileEx")
 )
 
+// TryFileLock acquires the exclusive lock without waiting. It returns
+// ErrLockBusy immediately when another holder has it; a crash releases the
+// lock with the process, so the lock file doubles as a leader-election slot
+// (the sessionidx loopback transport elects its leader this way).
+func TryFileLock(lockPath string) (func(), error) {
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	const (
+		lockfileExclusiveLock   = 0x00000002
+		lockfileFailImmediately = 0x00000001
+	)
+	if err := lockFileEx(syscall.Handle(f.Fd()), lockfileExclusiveLock|lockfileFailImmediately); err != nil {
+		f.Close()
+		if isLockBusy(err) {
+			return nil, ErrLockBusy
+		}
+		return nil, err
+	}
+	return func() {
+		unlockFileEx(syscall.Handle(f.Fd()))
+		_ = f.Close()
+	}, nil
+}
+
 func FileLock(lockPath string) (func(), error) {
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {

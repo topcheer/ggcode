@@ -204,3 +204,57 @@ func TestMergeWorktreeSafetyGates(t *testing.T) {
 		t.Fatalf("finalize without merge state must be refused, got: %+v", res)
 	}
 }
+
+// Regression: calling merge_worktree from INSIDE the worktree used to merge
+// the branch into its own checkout (a no-op "Already up to date") and report
+// a fast-forward success while the parent tree never moved. It must refuse
+// and tell the caller to run from the parent tree instead.
+func TestMergeWorktreeRefusesFromInsideWorktree(t *testing.T) {
+	repo, wt := newMergeWorktreeFixture(t)
+	// Keep the parent tree "clean" for doMerge's dirty gate: the nested
+	// worktree lives under .ggcode/, which is untracked unless excluded.
+	if err := os.MkdirAll(filepath.Join(repo, ".git", "info"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte(".ggcode/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(wt, "feature.txt"), []byte("from worktree\n"), 0644)
+	mwCommit(t, wt, "task: add feature file")
+
+	parentHead := mwGit(t, repo, "rev-parse", "HEAD")
+	wtHead := mwGit(t, wt, "rev-parse", "HEAD")
+
+	for _, tc := range []struct{ name, worktree string }{
+		{"absolute path", wt},
+		{"relative name", "task"},
+	} {
+		res := mwCall(t, wt, tc.worktree, "merge", "")
+		if !res.IsError {
+			t.Fatalf("%s: merge_worktree from inside the worktree reported success: %s", tc.name, res.Content)
+		}
+		if !strings.Contains(res.Content, "parent tree") {
+			t.Fatalf("%s: error must point at the parent tree, got: %s", tc.name, res.Content)
+		}
+		if strings.Contains(res.Content, "Merged") || strings.Contains(res.Content, "fast-forward") {
+			t.Fatalf("%s: must not claim a merge happened: %s", tc.name, res.Content)
+		}
+	}
+
+	if got := mwGit(t, repo, "rev-parse", "HEAD"); got != parentHead {
+		t.Fatalf("parent HEAD moved without a merge: %s -> %s", parentHead, got)
+	}
+	if got := mwGit(t, wt, "rev-parse", "HEAD"); got != wtHead {
+		t.Fatalf("worktree HEAD changed: %s -> %s", wtHead, got)
+	}
+	if ok, _ := mwGitOK(wt, "rev-parse", "-q", "--verify", "MERGE_HEAD"); ok {
+		t.Fatal("refused call left a merge state behind in the worktree")
+	}
+	// The same call from the parent tree still performs the real merge.
+	if res := mwCall(t, repo, wt, "merge", ""); res.IsError {
+		t.Fatalf("merge from the parent tree must still work: %s", res.Content)
+	}
+	if got := mwGit(t, repo, "rev-parse", "HEAD"); got == parentHead {
+		t.Fatal("parent HEAD did not advance after the real merge")
+	}
+}

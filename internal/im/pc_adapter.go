@@ -94,6 +94,10 @@ type pcAdapter struct {
 
 	sessions sync.Map
 
+	// replay rejects re-sent and stale-dated inbound E2E frames before
+	// they reach a handler (the relay can re-send any envelope it saw).
+	replay pcReplayGuard
+
 	sessionStore PCSessionStore
 
 	relayBaseURL   string
@@ -470,6 +474,17 @@ func (a *pcAdapter) handleRelayFrame(sessionID string, envelope *pcEncryptedEnve
 	payload, err := pcDecryptPayload(sessionID, pcSess.Invite.SessionKey, envelope)
 	if err != nil {
 		debug.Log("pc", "decrypt error for session %s: %v", sessionID, err)
+		return
+	}
+
+	// Replay protection: a valid GCM tag only proves the sender held the
+	// session key, so a captured frame re-sent by the relay would otherwise
+	// be processed again (user message re-run, client_hello re-welcome,
+	// session_close killing a live session). Enforce the frame's own
+	// timestamp window and (sender, nonce) uniqueness first.
+	sender, nonce, sentAt := pcFrameIdentity(payload, envelope)
+	if err := a.replay.check(sessionID, sender, nonce, sentAt); err != nil {
+		debug.Log("pc", "dropped frame for session %s: %v", sessionID, err)
 		return
 	}
 
