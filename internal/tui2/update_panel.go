@@ -2,9 +2,17 @@ package tui2
 
 import (
 	"fmt"
+	"sync/atomic"
 
+	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/go-opentui/widgets"
 )
+
+// updateApplyInflight serialises OnUpdateApply, which downloads the release
+// binary and can run for minutes. It is package-level on purpose: production
+// runs one Shell per process, and a Shell field would widen this fix into
+// shell.go, which another in-flight branch is editing.
+var updateApplyInflight atomic.Bool
 
 // OpenUpdateReview shows the current -> latest version and asks for
 // confirmation before the existing prepare + exec-restart path runs.
@@ -40,16 +48,35 @@ func (s *Shell) OpenUpdateReview(review UpdateReview) {
 						s.toast("Update apply is unavailable", s.theme.Warning)
 						return
 					}
-					result, err := s.opts.OnUpdateApply()
-					if err != nil {
-						s.appendEntry(&Entry{Kind: EntryError, Text: "Update failed: " + err.Error()}, true)
-						s.toast("Update failed", s.theme.Danger)
+					// OnUpdateApply downloads the binary before it returns, so it must
+					// not run inside the click handler: the UI thread would freeze for
+					// the whole download. Close the panel at once, hand the download to
+					// a safego goroutine and apply the result back on the UI thread.
+					if !updateApplyInflight.CompareAndSwap(false, true) {
+						s.toast("Update download already in progress", s.theme.Warning)
 						return
 					}
-					if result != "" {
-						s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
-					}
+					apply := s.opts.OnUpdateApply
 					pl.close()
+					s.SetStatus("Downloading update…")
+					safego.Go("tui2-update-apply", func() {
+						// Reset on every exit path (including a recovered panic) so a
+						// failed download can be retried.
+						defer updateApplyInflight.Store(false)
+						result, err := apply()
+						s.ui(func() {
+							if err != nil {
+								s.appendEntry(&Entry{Kind: EntryError, Text: "Update failed: " + err.Error()}, true)
+								s.toast("Update failed", s.theme.Danger)
+								s.SetStatus("Update failed")
+								return
+							}
+							if result != "" {
+								s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
+							}
+							s.SetStatus("Update prepared")
+						})
+					})
 				},
 			},
 			{

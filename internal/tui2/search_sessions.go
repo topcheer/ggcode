@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/go-opentui/widgets"
 )
 
@@ -44,7 +45,9 @@ func (s *Shell) OpenSessionSearch(query string) {
 				if !s.searchInflight[q] {
 					s.searchInflight[q] = true
 					provider := s.opts.SessionSearch
-					go func() {
+					// safego.Go only adds panic recovery; the provider still runs off
+					// the UI thread and the result is still applied through s.ui.
+					safego.Go("tui2-session-search", func() {
 						res := provider(q, 80)
 						s.ui(func() {
 							delete(s.searchInflight, q)
@@ -59,7 +62,7 @@ func (s *Shell) OpenSessionSearch(query string) {
 								p.refresh(false)
 							}
 						})
-					}()
+					})
 				}
 				return []widgets.SelectItem{{ID: "searching", Label: "Searching sessions\u2026", Description: q}}
 			}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 // handleSlashCommand executes local slash commands typed in the composer.
@@ -410,7 +412,9 @@ func (s *Shell) compactContext() {
 	s.compacting = true
 	s.SetStatus("Compacting context\u2026")
 	s.startSpinner()
-	go func() {
+	// safego.Go only adds panic recovery; compaction still runs off the UI
+	// thread and every Shell mutation below still goes through s.ui.
+	safego.Go("tui2-context-compact", func() {
 		before, after, err := compactor.CompactContext(context.Background())
 		s.ui(func() {
 			if !s.compacting {
@@ -446,7 +450,7 @@ func (s *Shell) compactContext() {
 			s.SetStatus("Context compacted \u00b7 saved " + compactTokens(saved) + " tokens")
 			s.toast("Context compacted", s.theme.Success)
 		})
-	}()
+	})
 }
 
 func (s *Shell) handleAllowSlash(arg string) {

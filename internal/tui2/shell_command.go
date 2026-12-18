@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/safego"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
 
@@ -70,7 +71,10 @@ func (s *Shell) submitShellCommand(command string) {
 		return
 	}
 	s.SetStatus("Shell command running · Esc cancels")
-	go s.pollShellRun(run, mgr)
+	// run and mgr are not reassigned after this point, so capturing them in
+	// the closure is equivalent to the former `go s.pollShellRun(run, mgr)`
+	// argument evaluation; safego.Go only adds panic recovery.
+	safego.Go("tui2-shell-run-poll", func() { s.pollShellRun(run, mgr) })
 }
 
 func (s *Shell) pollShellRun(run *shellRunState, mgr *toolpkg.CommandJobManager) {
