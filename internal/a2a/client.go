@@ -98,17 +98,44 @@ func (c *Client) applyExtensions(req *http.Request) error {
 	return nil
 }
 
-func NewClient(baseURL, apiKey string, opts ...ClientOption) *Client {
-	client := util.NewInsecureAwareClient(15 * time.Minute)
-	if tr, ok := client.Transport.(interface {
-		http.RoundTripper
-		Clone() *http.Transport
-	}); ok {
+var (
+	sharedTransportOnce sync.Once
+	sharedTransport     http.RoundTripper
+)
+
+// sharedHTTPTransport returns the process-wide transport used by every A2A
+// Client. NewClient used to build a fresh http.Client (and therefore a fresh
+// http.Transport) per call: a2a_remote and the relay catalog resolve create
+// one client per invocation, and a Transport with IdleConnTimeout=0 keeps
+// its idle connection plus the readLoop/writeLoop goroutine pair alive
+// forever - roughly 3 goroutines and one socket leaked per call in a
+// long-running daemon. Connections are pooled here instead; the response
+// header timeout keeps the existing 15-minute semantics (the per-Client
+// http.Timeout stays 0).
+func sharedHTTPTransport() http.RoundTripper {
+	sharedTransportOnce.Do(func() {
+		base := util.NewInsecureAwareClient(0)
+		tr, ok := base.Transport.(interface {
+			http.RoundTripper
+			Clone() *http.Transport
+		})
+		if !ok {
+			sharedTransport = base.Transport
+			return
+		}
 		t2 := tr.Clone()
 		t2.ResponseHeaderTimeout = 15 * time.Minute
-		client.Transport = t2
-		client.Timeout = 0
-	}
+		t2.IdleConnTimeout = 90 * time.Second
+		sharedTransport = t2
+	})
+	return sharedTransport
+}
+
+func NewClient(baseURL, apiKey string, opts ...ClientOption) *Client {
+	// One shared transport, but a per-Client http.Client: CheckRedirect is
+	// instance state (it strips this client's API key headers on a
+	// cross-host redirect), so the http.Client itself cannot be shared.
+	client := &http.Client{Transport: sharedHTTPTransport()}
 	c := &Client{
 		baseURL:    strings.TrimRight(baseURL, "/"),
 		apiKey:     apiKey,

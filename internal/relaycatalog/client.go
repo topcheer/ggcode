@@ -42,6 +42,24 @@ func RelayURL() string {
 	return tunnel.DefaultRelayURL
 }
 
+// resolveHTTPClient is shared by every Resolve call. A per-call
+// util.NewInsecureAwareClient builds a new http.Transport each time, and
+// with IdleConnTimeout=0 each transport keeps its idle connection and
+// readLoop/writeLoop goroutines for the life of the process (the catalog is
+// resolved per model lookup, so a long-running daemon grows without bound).
+var resolveHTTPClient = func() *http.Client {
+	c := util.NewInsecureAwareClient(defaultResolveTimeout)
+	if tr, ok := c.Transport.(interface {
+		http.RoundTripper
+		Clone() *http.Transport
+	}); ok {
+		t2 := tr.Clone()
+		t2.IdleConnTimeout = 90 * time.Second
+		c.Transport = t2
+	}
+	return c
+}()
+
 func Resolve(ctx context.Context, relayURL, providerID, modelID string) (ResolveResponse, error) {
 	relayURL = strings.TrimSpace(relayURL)
 	if relayURL == "" {
@@ -68,7 +86,7 @@ func Resolve(ctx context.Context, relayURL, providerID, modelID string) (Resolve
 	}
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := util.NewInsecureAwareClient(defaultResolveTimeout).Do(req)
+	resp, err := resolveHTTPClient.Do(req)
 	if err != nil {
 		return ResolveResponse{}, err
 	}
