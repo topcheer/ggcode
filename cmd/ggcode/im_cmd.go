@@ -762,7 +762,13 @@ Examples:
 				}
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "Set %s.%s = %s\n", name, key, value)
+			// Never echo a credential-bearing key's value (extra.token,
+			// extra.app_secret, ...); mask it like `im config show` does.
+			display := value
+			if isSecretKey(key) {
+				display = maskSecret(value)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Set %s.%s = %s\n", name, key, display)
 			return nil
 		},
 	}

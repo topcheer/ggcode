@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/topcheer/ggcode/internal/secretfield"
 )
 
 type ConfigAccess interface {
@@ -99,19 +101,13 @@ func (t ConfigTool) Execute(_ context.Context, input json.RawMessage) (Result, e
 	return Result{Content: fmt.Sprintf("Set %s = %s\n", args.Setting, configSetDisplayValue(args.Setting, args.Value))}, nil
 }
 
+// configSetDisplayValue hides a value whose setting name denotes a secret
+// (token, key, password, dsn, ak/sk, ...) so the config tool never echoes it
+// back. Classification is shared with the IM/MCP secret handling in
+// secretfield; the former inline list missed GITHUB_TOKEN, app_token and
+// client_key.
 func configSetDisplayValue(setting, value string) string {
-
-	lower := strings.ToLower(setting)
-	secretKeys := []string{"api_key", "auth_token", "access_token", "refresh_token",
-		"client_secret", "secret_key", "private_key", "password", "passwd", "token"}
-	for _, k := range secretKeys {
-		if strings.HasPrefix(lower, k+".") || lower == k || strings.HasSuffix(lower, "."+k) ||
-			strings.Contains(lower, "_"+k+"_") {
-			return "(secret stored securely)"
-		}
-	}
-
-	if strings.Contains(lower, "api_key") || strings.Contains(lower, "auth_token") {
+	if secretfield.LooksLikeSecretField(setting) {
 		return "(secret stored securely)"
 	}
 	return value

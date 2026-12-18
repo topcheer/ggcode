@@ -241,3 +241,65 @@ func TestConfigToolSetSecretDoesNotEchoValue(t *testing.T) {
 		t.Fatalf("expected secret storage message, got %q", result.Content)
 	}
 }
+
+// Regression: the config tool's set echo relied on an inline secret-key list
+// that missed GITHUB_TOKEN / app_token / client_key / DSN / AK / SK, so those
+// values were echoed back in plaintext. Classification now goes through
+// secretfield, with word matching so "tokenize" / "author" are not masked.
+func TestConfigSetDisplayValueMasksSecretKeys(t *testing.T) {
+	const secret = "SUPERSECRET-value-1234"
+	for _, k := range []string{
+		"mcp_servers.github.env.GITHUB_TOKEN",
+		"im.adapters.slack.app_token",
+		"a.b.client_key",
+		"db_dsn",
+		"DSN",
+		"aliyun.AK",
+		"aws.SK",
+		"api_key",
+		"auth_token",
+		"access_token",
+		"refresh_token",
+		"client_secret",
+		"secret_key",
+		"private_key",
+		"password",
+		"passwd",
+		"token",
+		"vendors.zai.endpoints.cn.api_key",
+	} {
+		got := configSetDisplayValue(k, secret)
+		if strings.Contains(got, secret) {
+			t.Errorf("configSetDisplayValue(%q) leaked secret: %q", k, got)
+		}
+	}
+	for _, k := range []string{
+		"tokenize", "author", "display_name", "base_url", "app_id",
+		"max_tokens", "auth_type", "model", "vendor",
+	} {
+		if got := configSetDisplayValue(k, "plain"); got != "plain" {
+			t.Errorf("configSetDisplayValue(%q) masked a non-secret: %q", k, got)
+		}
+	}
+}
+
+func TestConfigToolSetDoesNotEchoEnvToken(t *testing.T) {
+	acc := newMockConfigAccess()
+	ct := ConfigTool{Access: acc}
+	for _, k := range []string{"mcp_servers.github.env.GITHUB_TOKEN", "im.adapters.slack.app_token", "a.b.client_key"} {
+		input, _ := json.Marshal(map[string]string{"setting": k, "value": "ghp_SUPERSECRET1234"})
+		result, err := ct.Execute(context.Background(), input)
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", k, err)
+		}
+		if result.IsError {
+			t.Fatalf("%s: unexpected error result: %s", k, result.Content)
+		}
+		if strings.Contains(result.Content, "ghp_SUPERSECRET1234") {
+			t.Errorf("%s: secret echoed in set result: %q", k, result.Content)
+		}
+		if acc.data[k] != "ghp_SUPERSECRET1234" {
+			t.Errorf("%s: stored value altered: %q", k, acc.data[k])
+		}
+	}
+}

@@ -308,16 +308,30 @@ func isMalformedMCPServer(server config.MCPServerConfig) bool {
 	return strings.HasPrefix(command, "-")
 }
 
+// sanitizeMCPInstallArgs extracts ggcode's own --config override from the
+// install args. Only the part before the "--" separator belongs to ggcode:
+// everything after it is the server command and its arguments and is passed
+// through untouched, so `mcp install srv -- npx -y foo --config X` keeps the
+// server's own --config X instead of swallowing it as ggcode's config path.
 func sanitizeMCPInstallArgs(args []string) ([]string, string) {
 	if len(args) == 0 {
 		return args, ""
 	}
+	// installCmd disables flag parsing, so cobra never records the dash
+	// position (ArgsLenAtDash() stays -1); locate the separator ourselves.
+	end := len(args)
+	for i, arg := range args {
+		if strings.TrimSpace(arg) == "--" {
+			end = i
+			break
+		}
+	}
 	out := make([]string, 0, len(args))
 	configVal := ""
-	for i := 0; i < len(args); i++ {
+	for i := 0; i < end; i++ {
 		arg := strings.TrimSpace(args[i])
 		if arg == "--config" {
-			if i+1 < len(args) {
+			if i+1 < end {
 				i++
 				configVal = strings.TrimSpace(args[i])
 			}
@@ -329,6 +343,7 @@ func sanitizeMCPInstallArgs(args []string) ([]string, string) {
 		}
 		out = append(out, args[i])
 	}
+	out = append(out, args[end:]...)
 	return out, configVal
 }
 

@@ -213,7 +213,8 @@ func TestLooksLikeSecretField(t *testing.T) {
 		{"token", true},
 		{"password", true},
 		{"credential", true},
-		{"Authorization", false},
+		{"Authorization", true}, // header-shaped credential field
+		{"authorization_url", false},
 		{"appid", false},
 		{"app_id", false},
 		{"display_name", false},

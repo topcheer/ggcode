@@ -533,32 +533,106 @@ func lookupStepKey(out map[string]interface{}, key string) (interface{}, bool) {
 // with outputs captured from earlier steps. N must be < curStep (define
 // time already rejects forward/self references; this is the belt to the
 // suspenders).
+//
+// The args are decoded and re-encoded so a substituted value is placed into
+// the JSON tree as a value, never spliced into the raw text: a step output
+// containing quotes, braces or newlines is escaped by encoding/json and can
+// neither break the args nor inject extra keys. A value that is exactly one
+// reference keeps the referenced value's JSON type (number/bool/object).
 func resolveStepRefs(args json.RawMessage, stepOutputs []map[string]interface{}, curStep int) (json.RawMessage, error) {
 	s := string(args)
 	if !strings.Contains(s, "{{steps[") {
 		return args, nil
 	}
-	resolved := stepOutRefRe.ReplaceAllStringFunc(s, func(match string) string {
-		m := stepOutRefRe.FindStringSubmatch(match)
-		refIdx := -1
-		fmt.Sscanf(m[1], "%d", &refIdx)
-		if refIdx < 0 || refIdx >= curStep || refIdx >= len(stepOutputs) || stepOutputs[refIdx] == nil {
-			return match // leave marker; flagged below
-		}
-		v, ok := lookupStepKey(stepOutputs[refIdx], m[2])
-		if !ok {
-			return match
-		}
-		switch val := v.(type) {
+	var doc map[string]interface{}
+	if err := json.Unmarshal(args, &doc); err != nil {
+		return nil, fmt.Errorf("args must be a JSON object: %v", err)
+	}
+	unresolved := false
+	var walk func(v interface{}) interface{}
+	walk = func(v interface{}) interface{} {
+		switch tv := v.(type) {
 		case string:
-			return val
-		default:
-			b, _ := json.Marshal(val)
-			return string(b)
+			return resolveStepRefsInString(tv, stepOutputs, curStep, &unresolved)
+		case map[string]interface{}:
+			for k, ev := range tv {
+				tv[k] = walk(ev)
+			}
+		case []interface{}:
+			for i, ev := range tv {
+				tv[i] = walk(ev)
+			}
 		}
-	})
-	if strings.Contains(resolved, "{{steps[") {
+		return v
+	}
+	walk(doc)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	// Belt to the suspenders: a reference the regex did not recognise (or one
+	// whose output itself carries a marker) must not reach the step tool.
+	if unresolved || strings.Contains(string(out), "{{steps[") {
 		return nil, fmt.Errorf("unresolvable step reference(s): outputs from earlier steps do not contain the referenced key (or the reference does not point backward)")
 	}
-	return json.RawMessage(resolved), nil
+	return out, nil
+}
+
+// resolveStepRefsInString resolves the step references inside one string
+// value. A string that is exactly one reference becomes the referenced value
+// itself (type preserved); otherwise each reference is rendered into the
+// surrounding text. References that cannot be resolved are left in place and
+// flagged.
+func resolveStepRefsInString(s string, stepOutputs []map[string]interface{}, curStep int, unresolved *bool) interface{} {
+	locs := stepOutRefRe.FindAllStringSubmatchIndex(s, -1)
+	if len(locs) == 0 {
+		return s
+	}
+	if len(locs) == 1 && locs[0][0] == 0 && locs[0][1] == len(s) {
+		v, ok := stepRefValue(s[locs[0][2]:locs[0][3]], s[locs[0][4]:locs[0][5]], stepOutputs, curStep)
+		if !ok {
+			*unresolved = true
+			return s
+		}
+		return v
+	}
+	var b strings.Builder
+	last := 0
+	for _, loc := range locs {
+		b.WriteString(s[last:loc[0]])
+		last = loc[1]
+		v, ok := stepRefValue(s[loc[2]:loc[3]], s[loc[4]:loc[5]], stepOutputs, curStep)
+		if !ok {
+			*unresolved = true
+			b.WriteString(s[loc[0]:loc[1]])
+			continue
+		}
+		b.WriteString(stepRefText(v))
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// stepRefValue resolves one {{steps[N].key}} reference against the captured
+// outputs; only earlier steps are reachable.
+func stepRefValue(refIdxStr, key string, stepOutputs []map[string]interface{}, curStep int) (interface{}, bool) {
+	refIdx := -1
+	fmt.Sscanf(refIdxStr, "%d", &refIdx)
+	if refIdx < 0 || refIdx >= curStep || refIdx >= len(stepOutputs) || stepOutputs[refIdx] == nil {
+		return nil, false
+	}
+	return lookupStepKey(stepOutputs[refIdx], key)
+}
+
+// stepRefText renders a referenced value for interpolation inside a larger
+// string: strings as-is, other values in their JSON form.
+func stepRefText(v interface{}) string {
+	if str, ok := v.(string); ok {
+		return str
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
