@@ -608,9 +608,12 @@ func (b *DaemonBridge) SubmitInboundMessage(ctx context.Context, msg InboundMess
 	if !visionSwitched && contentHasImageBlocks(content) {
 		content = stripImageBlocks(content)
 	}
-	defer restoreVision()
-
+	// restoreVision is not deferred here any more: the turn runs on its own
+	// goroutine (below) and the vision model has to stay selected for the
+	// whole turn, so the restore travels with the run and the early returns
+	// restore inline.
 	if text == "" && contentEffectivelyEmpty(content) {
+		restoreVision()
 		return nil
 	}
 	b.notifyUserMessage(content)
@@ -629,13 +632,26 @@ func (b *DaemonBridge) SubmitInboundMessage(ctx context.Context, msg InboundMess
 	}
 	ctx2, queued := b.tryQueueOrBeginRun(content, "")
 	if queued {
+		restoreVision()
 		return nil
 	}
 	b.notifyRunStateChange(true)
-	b.runQueuedLoop(ctx2, content, "", func(ctx context.Context, text string) bool {
-		return false
-	}, func(err error) {
-		_ = b.emitter.EmitText(provider.UserFacingError(err))
+	// The turn must NOT run on the caller's goroutine: Manager.HandleInbound
+	// calls this synchronously from every adapter's read/poll loop (IRC,
+	// Twitch, WeChat, WeCom, Discord, Matrix, Signal, Mattermost, Telegram,
+	// PC), and a synchronous run kept that loop busy for the whole turn - the
+	// user's "y" / ask_user answer could never be read back and handleApproval
+	// has no timeout, so the turn hung forever and heartbeats dropped.
+	// tryQueueOrBeginRun already serialises turns (arrivals during a run are
+	// queued as interruptions), so only the waiting goroutine changes - the
+	// same shape as the webchat path in SubmitWebchatMessage.
+	safego.Go("im.daemonBridge.run", func() {
+		defer restoreVision()
+		b.runQueuedLoop(ctx2, content, "", func(ctx context.Context, text string) bool {
+			return false
+		}, func(err error) {
+			_ = b.emitter.EmitText(provider.UserFacingError(err))
+		})
 	})
 
 	return nil
