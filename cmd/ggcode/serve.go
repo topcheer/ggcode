@@ -54,12 +54,74 @@ type serveReady struct {
 	// with Configured=false it tells a frontend this is a brand-new machine,
 	// where opening the onboarding unasked is expected rather than a nag.
 	FirstRun bool `json:"first_run"`
+
+	// Follow is true when the handshake comes from a process that restarted
+	// itself on the WebUI's request and came back as `daemon --follow`: same
+	// type and fields, but a new port and token the frontend must switch to.
+	Follow bool `json:"follow,omitempty"`
 }
 
 // serveReadyHook, when set, receives the handshake once runDaemon's WebUI is
 // listening and every handler is wired. `ggcode serve` sets it; it stays nil
 // for `ggcode daemon`, which only prints the URL and writes the runfile.
 var serveReadyHook func(serveReady)
+
+// serveReadyFile is the --ready-file `ggcode serve` was given (empty when
+// stdout is the only channel), kept so a restart can hand it to the child.
+var serveReadyFile string
+
+// serveReadyFileEnv carries the ready-file path across a serve restart: the
+// process comes back as `daemon --follow --__daemonized`, which would announce
+// nothing and leave the frontend waiting for an address that never arrives. Its
+// presence - even with an empty value - tells the child to announce once.
+const serveReadyFileEnv = "GGCODE_SERVE_READY_FILE"
+
+// withServeHandshakeEnv marks the environment of a restart that must come back
+// with a handshake.
+func withServeHandshakeEnv(env []string, readyFile string) []string {
+	return append(env, serveReadyFileEnv+"="+readyFile)
+}
+
+// serveHandshakeEnv reports the ready-file path when this process was handed
+// off by a serve restart, and clears the variable so the daemon's tool
+// subprocesses do not inherit it.
+func serveHandshakeEnv() (string, bool) {
+	path, ok := os.LookupEnv(serveReadyFileEnv)
+	if ok {
+		_ = os.Unsetenv(serveReadyFileEnv)
+	}
+	return path, ok
+}
+
+// serveHandshakeHook is the hook runDaemon calls once its API is listening:
+// base carries what is known before listening, listening carries the endpoint.
+func serveHandshakeHook(base serveReady, readyFile string) func(serveReady) {
+	return func(listening serveReady) {
+		ready := base
+		ready.Addr, ready.URL, ready.Token = listening.Addr, listening.URL, listening.Token
+		ready.SessionID, ready.Mode = listening.SessionID, listening.Mode
+		if err := announceServeReady(ready, readyFile); err != nil {
+			debug.Log("serve", "announcing handshake: %v", err)
+		}
+	}
+}
+
+// installServeFollowHandshake arms the handshake for a process that a
+// `ggcode serve` restart brought up as `daemon --follow`: the frontend is
+// still attached to the same stdout and ready-file and needs the new endpoint.
+func installServeFollowHandshake(cfg *config.Config, cfgPath, readyFile, workingDir string) {
+	serveReadyFile = readyFile
+	serveReadyHook = serveHandshakeHook(serveReady{
+		Type:       serveType,
+		PID:        os.Getpid(),
+		Version:    version.Version,
+		Workspace:  workingDir,
+		ConfigPath: cfgPath,
+		FirstRun:   cfg.FirstRun,
+		Configured: cfg.ActiveEndpointUsable(),
+		Follow:     true,
+	}, readyFile)
+}
 
 func newServeCmd(cfgFile *string) *cobra.Command {
 	var readyFile, resumeID string
@@ -119,14 +181,9 @@ The process exits with code 75 when the API requested a restart.`,
 				return runServeSetup(cfg, ready, readyFile, nil)
 			}
 
-			serveReadyHook = func(listening serveReady) {
-				ready.Addr, ready.URL, ready.Token = listening.Addr, listening.URL, listening.Token
-				ready.SessionID, ready.Mode = listening.SessionID, listening.Mode
-				ready.Configured = true
-				if err := announceServeReady(ready, readyFile); err != nil {
-					debug.Log("serve", "announcing handshake: %v", err)
-				}
-			}
+			ready.Configured = true
+			serveReadyFile = readyFile
+			serveReadyHook = serveHandshakeHook(ready, readyFile)
 			return runDaemon(cfg, resolvedCfg, false, false, resumeID, false, true, false, false, false, false)
 		},
 	}

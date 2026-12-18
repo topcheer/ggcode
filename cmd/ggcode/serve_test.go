@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/version"
 )
 
 // TestServeSetupModeOnboardsAFreshMachine pins the contract the VS Code
@@ -263,4 +264,87 @@ func serveTestStatus(t *testing.T, method, url, token string) int {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	return resp.StatusCode
+}
+
+// A `ggcode serve` process that restarts itself on the WebUI's request comes
+// back as `daemon --follow --__daemonized`. The frontend is still attached to
+// the same stdout and ready-file and waits for a handshake with the new port
+// and token - the follow child used to announce nothing.
+func TestServeFollowRestartAnnouncesHandshake(t *testing.T) {
+	readyFile := filepath.Join(t.TempDir(), "serve", "ready.json")
+	t.Setenv(serveReadyFileEnv, readyFile)
+
+	// The __daemonized child reads the handoff and clears it for its tools.
+	path, ok := serveHandshakeEnv()
+	if !ok || path != readyFile {
+		t.Fatalf("serveHandshakeEnv = %q, %v; want %q, true", path, ok, readyFile)
+	}
+	if _, still := os.LookupEnv(serveReadyFileEnv); still {
+		t.Fatal("the handoff variable must be cleared once read")
+	}
+	if _, ok := serveHandshakeEnv(); ok {
+		t.Fatal("a process without the handoff variable must not announce")
+	}
+
+	cfg := &config.Config{}
+	origHook, origFile := serveReadyHook, serveReadyFile
+	t.Cleanup(func() { serveReadyHook, serveReadyFile = origHook, origFile })
+	installServeFollowHandshake(cfg, "/cfg/x.yaml", path, "/work/dir")
+	if serveReadyHook == nil {
+		t.Fatal("the follow child must arm the handshake hook")
+	}
+	if serveReadyFile != readyFile {
+		t.Fatalf("serveReadyFile = %q, want %q so the next restart carries it", serveReadyFile, readyFile)
+	}
+
+	out := captureStdout(t, func() {
+		serveReadyHook(serveReady{Addr: "127.0.0.1:1", URL: "http://127.0.0.1:1", Token: "tok-follow", SessionID: "s1", Mode: "bypass"})
+	})
+	if n := strings.Count(out, "\n"); n != 1 {
+		t.Fatalf("handshake must be printed exactly once, got %d lines:\n%s", n, out)
+	}
+	var ready serveReady
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &ready); err != nil {
+		t.Fatalf("decoding handshake %q: %v", out, err)
+	}
+	want := serveReady{
+		Type: serveType, Addr: "127.0.0.1:1", URL: "http://127.0.0.1:1", Token: "tok-follow",
+		PID: os.Getpid(), Version: version.Version, Workspace: "/work/dir", ConfigPath: "/cfg/x.yaml",
+		SessionID: "s1", Mode: "bypass", Follow: true,
+	}
+	if ready != want {
+		t.Fatalf("handshake = %+v\nwant %+v", ready, want)
+	}
+	data, err := os.ReadFile(readyFile)
+	if err != nil {
+		t.Fatalf("ready file: %v", err)
+	}
+	var fromFile serveReady
+	if err := json.Unmarshal(data, &fromFile); err != nil || fromFile.Token != "tok-follow" || !fromFile.Follow {
+		t.Fatalf("ready file = %s err=%v", data, err)
+	}
+}
+
+// Both sides of the handoff are wired: the restart passes the ready-file to
+// the child, and the __daemonized child arms the hook before runDaemon.
+func TestServeRestartHandsHandshakeToFollowChild(t *testing.T) {
+	env := withServeHandshakeEnv([]string{"PATH=/bin"}, "/r/ready.json")
+	if len(env) != 2 || env[1] != serveReadyFileEnv+"=/r/ready.json" {
+		t.Fatalf("restart env = %q", env)
+	}
+	src, err := os.ReadFile("daemon.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	restart := strings.Index(text, "withServeHandshakeEnv(env, serveReadyFile)")
+	daemonized := strings.Index(text, `GetBool("__daemonized"); daemonized {`)
+	child := strings.Index(text, "installServeFollowHandshake(cfg, resolvedCfg, readyFile, daemonWorkDir)")
+	runDaemon := daemonized + strings.Index(text[daemonized:], "return runDaemon(")
+	if restart < 0 || daemonized < 0 || child < 0 || runDaemon < daemonized {
+		t.Fatalf("handoff sites missing: restart=%d daemonized=%d child=%d runDaemon=%d", restart, daemonized, child, runDaemon)
+	}
+	if !(daemonized < child && child < runDaemon) {
+		t.Fatalf("the hook must be armed inside the __daemonized branch before runDaemon: daemonized=%d child=%d runDaemon=%d", daemonized, child, runDaemon)
+	}
 }

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/daemon"
+	"github.com/topcheer/ggcode/internal/session"
 )
 
 // `ggcode daemon` (foreground, 'd' to detach) and `ggcode daemon -b` re-exec
@@ -84,5 +87,42 @@ func TestDaemonCmdStillRejectsResumeWithResumePicker(t *testing.T) {
 	err := cmd.ValidateFlagGroups()
 	if err == nil || !strings.Contains(err.Error(), "were all set") {
 		t.Fatalf("expected the mutually-exclusive check to reject resume+resume-picker, got %v", err)
+	}
+}
+
+// Detaching with 'd' forks a child that resumes the session by ID while the
+// parent is still winding down. The parent's exit-time empty-session sweep used
+// to run regardless, deleting the very file the child loads: a session detached
+// before its first user message made the background daemon die with
+// "loading session <id>".
+func TestDaemonExitKeepsSessionForDetachedChild(t *testing.T) {
+	dir := t.TempDir()
+	store, err := session.NewJSONLStore(dir)
+	if err != nil {
+		t.Fatalf("NewJSONLStore: %v", err)
+	}
+	ses := session.NewSession("zai", "default", "model")
+	if err := store.Save(ses); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	// The argv detachToBackground hands to the forked child.
+	childArgv := daemon.DaemonChildArgv([]string{"ggcode", "daemon"}, "--resume="+ses.ID)
+	cfgFile := ""
+	cmd := newDaemonCmd(&cfgFile)
+	if err := cmd.ParseFlags(childArgv[1:]); err != nil {
+		t.Fatalf("child argv %q does not parse: %v", childArgv, err)
+	}
+	resumeID, _ := cmd.Flags().GetString("resume")
+
+	finalizeDaemonSession(store, ses, true)
+	if _, err := store.Load(resumeID); err != nil {
+		t.Fatalf("the detached child resumes %q but the session file is gone: %v", resumeID, err)
+	}
+
+	// Without a child resuming it, the empty session is still swept.
+	finalizeDaemonSession(store, ses, false)
+	if _, err := os.Stat(filepath.Join(dir, ses.ID+".jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("empty session file must be deleted when no child resumes it (stat err=%v)", err)
 	}
 }
