@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/filemention"
 	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/permission"
@@ -47,11 +48,37 @@ type UpdateReview struct {
 }
 
 // ShareInvite is the mobile-share invitation surfaced by the shell. The QR
-// text is rendered inline so the user can scan it from the terminal.
+// text is rendered in a modal QR dialog so it stays scannable without filling
+// the transcript.
 type ShareInvite struct {
 	URL       string
 	QRCode    string
 	QRCodePNG []byte
+}
+
+// ETunnelInvite is the public WebUI tunnel invitation surfaced by /et.
+type ETunnelInvite struct {
+	URL     string
+	QRCode  string
+	Started bool
+	Plan    string
+}
+
+// ETunnelStatus is the read-only /et status snapshot.
+type ETunnelStatus struct {
+	Active      bool   `json:"active"`
+	URL         string `json:"url"`
+	Plan        string `json:"plan"`
+	Subdomain   string `json:"subdomain"`
+	TokenMasked string `json:"-"`
+	LocalURL    string `json:"localUrl"`
+}
+
+// ETunnelLoginResult reports the outcome of the browser authorization flow.
+type ETunnelLoginResult struct {
+	Plan       string
+	Subdomains []string
+	Err        error
 }
 
 // Options configures the opentui shell. App is optional for tests; when nil the
@@ -136,6 +163,7 @@ type Options struct {
 	MCPProvider            func() []MCPInfo
 	OnMCPAction            func(action, name string) error
 	IMProvider             func() []IMAdapterInfo
+	IMPairingProvider      func() *IMPairingInfo
 	OnIMAction             func(action, name string) error
 	TaskProvider           func() []TaskInfo
 	OnTaskStatus           func(id, status string) error
@@ -148,6 +176,12 @@ type Options struct {
 	OnShareStart           func() (ShareInvite, error)
 	OnShareStop            func() error
 	OnShareStatus          func() string
+	ApprovalBridge         ApprovalBridge
+	OnETunnelStart         func() (ETunnelInvite, error)
+	OnETunnelStop          func() error
+	OnETunnelStatus        func() ETunnelStatus
+	OnETunnelSetup         func(subdomain, token string) error
+	OnETunnelLogin         func(onAuthURL func(string)) (<-chan ETunnelLoginResult, error)
 	OnStreamEvent          func(provider.StreamEvent)
 	OnUserPrompt           func(string)
 	OnRestart              func(debug bool)
@@ -160,9 +194,11 @@ type Options struct {
 	OnIMSave               func(original string, in IMAdapterConfigInfo) error
 	OnIMDelete             func(name string) error
 	OnIMBind               func(name string) error
+	OnIMRebind             func(name string) error
 	OnIMUnbind             func(name string) error
 	OnIMClearChannel       func(name string) error
 	OnIMQR                 func(name string) (qr, uri string, err error)
+	OnIMPairingReject      func() error
 	SettingsProvider       func() SettingsInput
 	OnSettingsSave         func(SettingsInput) error
 	PluginProvider         func() []PluginInfo
@@ -201,6 +237,10 @@ type Shell struct {
 	sidebarDash            *core.Node
 	sidebarDashRows        []sidebarDashRow
 	sidebarDashHover       int
+	sidebarSkillCountCache int
+	sidebarSkillCountAt    time.Time
+	sidebarMCPValueCache   string
+	sidebarMCPValueAt      time.Time
 	sidebarNew             *core.Node
 	sidebarList            *widgets.VirtualList
 	sidebarTodayList       *widgets.VirtualList
@@ -270,6 +310,7 @@ type Shell struct {
 	cancel          context.CancelFunc
 	cancelRequested bool
 	queued          []queuedPrompt
+	queuedMu        sync.Mutex
 	lastPrompt      string
 	nextTurn        int
 	activeTurn      atomic.Int64
@@ -308,64 +349,73 @@ type Shell struct {
 	subagentsPanel *listPanelState
 	swarmPanel     *listPanelState
 
-	mcpPanel            *listPanelState
-	mcpInfos            []MCPInfo
-	imPanel             *listPanelState
-	imInfos             []IMAdapterInfo
-	skillsPanel         *listPanelState
-	lanChatPanel        *listPanelState
-	lanChat             LANChatSink
-	lanChatMentionPanel *listPanelState
-	impersonatePanel    *listPanelState
-	streamPanel         *listPanelState
-	knightPanel         *listPanelState
-	onboardPanel        *listPanelState
-	language            string
-	updatePanel         *listPanelState
-	skillsList          []SkillInfo
-	toolsPanel          *listPanelState
-	toolsList           []ToolInfo
-	filesPanel          *listPanelState
-	fileRoot            string
-	fileDir             string
-	fileMentionMode     bool
-	sessionsPanel       *listPanelState
-	searchPanel         *listPanelState
-	searchCache         map[string][]SessionSearchHit
-	searchInflight      map[string]bool
-	configPanel         *listPanelState
-	usagePanel          *listPanelState
-	usageCache          []UsageInfo
-	usageLoaded         bool
-	usageInflight       bool
-	statsOpen           bool
-	statsDLG            *widgets.Dialog
-	statsMD             *widgets.Markdown
-	goalOpen            bool
-	goalDLG             *widgets.Dialog
-	goalMD              *widgets.Markdown
-	inspectorPanel      *listPanelState
-	branchesPanel       *listPanelState
-	contextOpen         bool
-	contextDLG          *widgets.Dialog
-	contextMD           *widgets.Markdown
-	diffOpen            bool
-	diffDLG             *widgets.Dialog
-	diffView            *widgets.Diff
-	diffRoot            string
-	checkpointsPanel    *listPanelState
-	debugOpen           bool
-	debugDLG            *widgets.Dialog
-	debugText           *widgets.Text
-	tasksPanel          *listPanelState
-	cronPanel           *listPanelState
-	cronForm            *cronFormState
-	mcpForm             *mcpFormState
-	imForm              *imFormState
-	imPicker            *imPickerState
-	settingsForm        *settingsFormState
-	pluginsPanel        *listPanelState
-	hooksPanel          *listPanelState
+	mcpPanel               *listPanelState
+	mcpInfos               []MCPInfo
+	imPanel                *listPanelState
+	imInfos                []IMAdapterInfo
+	imLastPairingSignature string
+	qrDlg                  *widgets.Dialog
+	sharePanel             *connectionPanelState
+	etPanel                *connectionPanelState
+	webuiPanel             *connectionPanelState
+	lastShareInvite        ShareInvite
+	lastETInvite           ETunnelInvite
+	skillsPanel            *listPanelState
+	lanChatPanel           *listPanelState
+	lanChat                LANChatSink
+	lanChatMentionPanel    *listPanelState
+	impersonatePanel       *listPanelState
+	streamPanel            *listPanelState
+	knightPanel            *listPanelState
+	onboardPanel           *listPanelState
+	language               string
+	updatePanel            *listPanelState
+	skillsList             []SkillInfo
+	toolsPanel             *listPanelState
+	toolsList              []ToolInfo
+	filesPanel             *listPanelState
+	fileRoot               string
+	fileDir                string
+	fileMentionMode        bool
+	sessionsPanel          *listPanelState
+	searchPanel            *listPanelState
+	searchCache            map[string][]SessionSearchHit
+	searchInflight         map[string]bool
+	configPanel            *listPanelState
+	usagePanel             *listPanelState
+	usageCache             []UsageInfo
+	usageLoaded            bool
+	usageInflight          bool
+	statsOpen              bool
+	statsDLG               *widgets.Dialog
+	statsMD                *widgets.Markdown
+	goalOpen               bool
+	goalDLG                *widgets.Dialog
+	goalMD                 *widgets.Markdown
+	inspectorPanel         *listPanelState
+	branchesPanel          *listPanelState
+	contextOpen            bool
+	contextDLG             *widgets.Dialog
+	contextMD              *widgets.Markdown
+	diffOpen               bool
+	diffDLG                *widgets.Dialog
+	diffView               *widgets.Diff
+	diffRoot               string
+	checkpointsPanel       *listPanelState
+	debugOpen              bool
+	debugDLG               *widgets.Dialog
+	debugText              *widgets.Text
+	tasksPanel             *listPanelState
+	cronPanel              *listPanelState
+	cronForm               *cronFormState
+	mcpForm                *mcpFormState
+	imForm                 *imFormState
+	imPicker               *imPickerState
+	imPairing              *imPairingState
+	imDeleteDlg            *widgets.Dialog
+	settingsForm           *settingsFormState
+	pluginsPanel           *listPanelState
+	hooksPanel             *listPanelState
 
 	paletteOpen   bool
 	paletteDLG    *widgets.Dialog
@@ -439,7 +489,19 @@ func New(opts Options) *Shell {
 		if sticky == nil {
 			sticky = createdSticky
 		}
-		opts.App = opentui.New(opentui.Options{Screen: appScreen, Mouse: true, Title: title})
+		if appScreen == nil {
+			if raw, err := tcell.NewScreen(); err == nil {
+				appScreen = raw
+			}
+		}
+		if appScreen != nil {
+			appScreen = newFrameThrottleScreen(appScreen, 16*time.Millisecond)
+		}
+		opts.App = opentui.New(opentui.Options{
+			Screen: appScreen,
+			Mouse:  true,
+			Title:  title,
+		})
 	}
 	if opts.SessionName == "" {
 		opts.SessionName = "default"
@@ -864,7 +926,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.welcomeWrap.Style.FlexGrow = 1
 	s.welcomeWrap.Style.FlexShrink = 1
 	s.welcomeWrap.Style.Padding = core.Symmetric(0, 2)
-	s.welcome = widgets.NewMarkdown("tui2.welcome", s.markdownOpts(""))
+	s.welcome = s.newMarkdown("tui2.welcome", s.markdownOpts(""))
 	s.welcome.Node.Style.Width = core.Percent(100)
 	s.welcomeWrap.AddChild(s.welcome.Node)
 	s.welcome.SetText(welcomeText)
@@ -1116,6 +1178,18 @@ func (s *Shell) liveTopLayer() *opentui.Layer {
 	return top
 }
 
+// TunnelRunState reports the shell's current busy flag and status-line text so
+// remote approval bridges can push an accurate post-decision state update.
+func (s *Shell) TunnelRunState() (busy bool, status string) {
+	if s == nil {
+		return false, ""
+	}
+	if s.statusText != nil {
+		status = s.statusText.Value
+	}
+	return s.running, status
+}
+
 // App returns the underlying opentui application.
 func (s *Shell) App() *opentui.App { return s.app }
 
@@ -1248,8 +1322,8 @@ func (s *Shell) SetStatus(text string) {
 	if s.statusText == nil {
 		return
 	}
-	if s.running && len(s.queued) > 0 && !strings.Contains(strings.ToLower(text), "queued") {
-		text = fmt.Sprintf("%s \u00b7 %d queued", text, len(s.queued))
+	if n := s.queuedCount(); s.running && n > 0 && !strings.Contains(strings.ToLower(text), "queued") {
+		text = fmt.Sprintf("%s \u00b7 %d queued", text, n)
 	}
 	s.statusRaw = text
 	s.statusText.SetText(s.trUI(text))
@@ -1322,10 +1396,13 @@ func (s *Shell) Submit(text string) {
 		s.composer.Clear()
 		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true}, true)
 		s.appendImageRefsForAttachments(entry, imgs)
+		s.queuedMu.Lock()
 		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs})
+		n := len(s.queued)
+		s.queuedMu.Unlock()
 		s.updateHeaderHint()
-		s.SetStatus(fmt.Sprintf("Waiting \u00b7 %d queued", len(s.queued)))
-		s.toast(fmt.Sprintf("Queued \u00b7 %d waiting", len(s.queued)), s.theme.Accent)
+		s.SetStatus(fmt.Sprintf("Waiting \u00b7 %d queued", n))
+		s.toast(fmt.Sprintf("Queued \u00b7 %d waiting", n), s.theme.Accent)
 		return
 	}
 	imgs := s.takePendingImages()
@@ -1355,10 +1432,14 @@ func (s *Shell) CancelRun() {
 
 // cancelQueued marks queued follow-up rows as cancelled and clears the queue.
 func (s *Shell) cancelQueued() {
-	if len(s.queued) == 0 {
+	s.queuedMu.Lock()
+	queued := append([]queuedPrompt(nil), s.queued...)
+	s.queued = nil
+	s.queuedMu.Unlock()
+	if len(queued) == 0 {
 		return
 	}
-	for _, q := range s.queued {
+	for _, q := range queued {
 		if q.entry == nil {
 			continue
 		}
@@ -1366,7 +1447,6 @@ func (s *Shell) cancelQueued() {
 		q.entry.Cancelled = true
 		s.refreshEntry(q.entry)
 	}
-	s.queued = nil
 	s.updateHeaderHint()
 }
 
@@ -1376,21 +1456,81 @@ func (s *Shell) updateHeaderHint() {
 		return
 	}
 	text := "ctrl+p commands"
-	if n := len(s.queued); n > 0 {
+	if n := s.queuedCount(); n > 0 {
 		text = fmt.Sprintf("ctrl+p commands \u00b7 %d queued", n)
 	}
 	s.headerHint.SetText(text)
 	s.headerHint.Node.MarkDirty()
 }
 
+// queuedCount is safe to call from the UI thread and the agent's
+// interruption-handler goroutine.
+func (s *Shell) queuedCount() int {
+	s.queuedMu.Lock()
+	defer s.queuedMu.Unlock()
+	return len(s.queued)
+}
+
+// drainQueuedInterrupt is the agent-side queue drain. The agent calls it at
+// every LLM iteration boundary (and at mid-tool checkpoints), so a queued
+// follow-up is injected into the running conversation instead of waiting for
+// the whole multi-step run to finish. The UI row is marked as delivered on the
+// UI thread; the returned blocks are injected into the agent context here.
+func (s *Shell) drainQueuedInterrupt(turn int) []provider.ContentBlock {
+	if s == nil || int64(turn) != s.activeTurn.Load() {
+		return nil
+	}
+	s.queuedMu.Lock()
+	if len(s.queued) == 0 {
+		s.queuedMu.Unlock()
+		return nil
+	}
+	next := s.queued[0]
+	s.queued = s.queued[1:]
+	s.queuedMu.Unlock()
+
+	blocks := make([]provider.ContentBlock, 0, len(next.images)+1)
+	for _, img := range next.images {
+		if len(img.img.Data) == 0 {
+			continue
+		}
+		blocks = append(blocks, provider.ImageBlock(img.img.MIME, ggimage.EncodeBase64(img.img)))
+	}
+	if text := strings.TrimSpace(next.text); text != "" {
+		blocks = append(blocks, provider.TextBlock(text))
+	}
+	if len(blocks) == 0 {
+		// Never drop a queued item silently: put it back at the head.
+		s.queuedMu.Lock()
+		s.queued = append([]queuedPrompt{next}, s.queued...)
+		s.queuedMu.Unlock()
+		return nil
+	}
+	s.ui(func() {
+		if next.entry != nil {
+			next.entry.Queued = false
+			next.entry.Cancelled = false
+			s.refreshEntry(next.entry)
+		}
+		s.updateHeaderHint()
+		if s.running {
+			s.SetStatus(fmt.Sprintf("Interrupted \u00b7 %d queued", s.queuedCount()))
+		}
+	})
+	return blocks
+}
+
 // startNextQueued promotes and starts the oldest queued follow-up, if any.
 func (s *Shell) startNextQueued() bool {
+	s.queuedMu.Lock()
 	if len(s.queued) == 0 || s.running {
+		s.queuedMu.Unlock()
 		s.updateHeaderHint()
 		return false
 	}
 	next := s.queued[0]
 	s.queued = s.queued[1:]
+	s.queuedMu.Unlock()
 	if next.entry != nil {
 		next.entry.Queued = false
 		s.refreshEntry(next.entry)
@@ -2491,6 +2631,9 @@ func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, con
 		},
 		OnApproval: func(ctx context.Context, toolName, input string) permission.Decision {
 			return s.requestApproval(ctx, toolName, input)
+		},
+		OnInterrupt: func() []provider.ContentBlock {
+			return s.drainQueuedInterrupt(turn)
 		},
 	}
 	err := backend.RunTurn(ctx, prompt, req)

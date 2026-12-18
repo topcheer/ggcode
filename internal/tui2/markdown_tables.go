@@ -232,7 +232,7 @@ func (s *Shell) tableNode(id string, tbl *mdTable) *core.Node {
 func (s *Shell) newMarkdownNode(id, text string) *core.Node {
 	segs := splitMarkdownTables(text)
 	if !hasMarkdownTables(segs) {
-		return widgets.NewMarkdown(id, s.markdownOpts(text)).Node
+		return s.newMarkdown(id, s.markdownOpts(text)).Node
 	}
 	root := core.NewNode(id)
 	root.Style.Direction = core.Column
@@ -247,13 +247,13 @@ func (s *Shell) newMarkdownNode(id, text string) *core.Node {
 		if strings.TrimSpace(seg.text) == "" {
 			continue
 		}
-		md := widgets.NewMarkdown(fmt.Sprintf("%s.md.%d", id, i), s.markdownOpts(seg.text))
+		md := s.newMarkdown(fmt.Sprintf("%s.md.%d", id, i), s.markdownOpts(seg.text))
 		md.Node.Style.Width = core.Percent(100)
 		root.AddChild(md.Node)
 		added++
 	}
 	if added == 0 {
-		return widgets.NewMarkdown(id, s.markdownOpts(text)).Node
+		return s.newMarkdown(id, s.markdownOpts(text)).Node
 	}
 	return root
 }

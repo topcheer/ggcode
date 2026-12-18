@@ -47,7 +47,7 @@ const helpText = `# Keyboard shortcuts
 - **/sessions** — browse and switch sessions
 - **/search <query>** — search message text across all sessions
 - **/mcp** — MCP servers panel (reconnect / refresh / enable / disable)
-- **/im** — IM adapters panel (mute / enable / disable)
+- **/im** — unified IM workbench: add / edit / delete adapters, bind / rebind, pairing code, mute, enable/disable
 - **/agents** — live subagents & teammates streaming output
 - **/skills** — browse skills and insert an invocation prompt
 - **/tools** — browse registered tools and copy a tool name
@@ -69,7 +69,7 @@ const helpText = `# Keyboard shortcuts
 - **/branch-switch <id>** — switch to another branch
 - **/rewind [N]** — rewind N turns and revert recent checkpoints
 - **/goal [text|clear|off]** — set/clear the strategist autopilot goal; no argument shows the goal + workspace graph
-- **/share [start|status|stop]** — start/stop the share tunnel; **/webui** shows the local WebUI URL
+- **/share [start|status|stop]** - start/stop the mobile share tunnel; **/et [on|off|show|setup|login]** - public WebUI tunnel; **/webui** - open the local WebUI panel
 - **/restart [debug]** — restart ggcode; **/update** — check for a newer release
 - **/evidence** — cite claims in the last answer backed by tool evidence
 - **/why [N]** — explain recent agent decisions
@@ -238,7 +238,7 @@ func (s *Shell) openHelp(query string) {
 	if initial != "" {
 		body = filterHelpText(initial, base)
 	}
-	md = widgets.NewMarkdown("help.body", s.markdownOpts(body))
+	md = s.newMarkdown("help.body", s.markdownOpts(body))
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)

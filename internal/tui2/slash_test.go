@@ -414,13 +414,15 @@ func TestBatchFourSlashCommandsAndPanels(t *testing.T) {
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
 
-	typeAndEnter(sim, "/et")
-	waitForUI(t, app, "share alias started", func() bool {
+	typeAndEnter(sim, "/share")
+	waitForUI(t, app, "share started", func() bool {
 		cbMu.Lock()
 		ok := shareStarted
 		cbMu.Unlock()
 		return ok && strings.Contains(strings.Join(entriesText(sh), "\n"), "Share URL: https://share.example")
 	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "share QR closed", func() bool { return sh.qrDlg == nil })
 	typeAndEnter(sim, "/notify mode all")
 	waitForUI(t, app, "notify hook", func() bool {
 		cbMu.Lock()

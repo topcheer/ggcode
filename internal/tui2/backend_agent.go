@@ -15,7 +15,6 @@ import (
 	"github.com/topcheer/ggcode/internal/metrics"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
-	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/session"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
@@ -32,6 +31,10 @@ type AgentBackend struct {
 	ses         *session.Session
 	liveMetrics []metrics.MetricEvent
 	persisted   map[string]int
+	// usagePersisted tracks how many UsageHistory entries have been written
+	// to the JSONL store, so entries recorded before the session becomes
+	// persist-eligible are flushed by the next save instead of being lost.
+	usagePersisted map[string]int
 	// turnRecorded marks b.usage as already folded into the session. It resets
 	// when a new usage event arrives and at the start of every turn, so the
 	// extra saveSession calls outside a turn (quit, session switch,
@@ -48,12 +51,6 @@ func NewAgentBackend(ag *agent.Agent, policy permission.PermissionPolicy) *Agent
 		// session usage from the same hook (internal/tui/repl.go). Reading
 		// ev.Usage off the stream instead counted calls twice when an adapter
 		// also tagged its done event with usage.
-		ag.SetUsageHandler(func(usage provider.TokenUsage) {
-			b.mu.Lock()
-			b.usage = b.usage.Add(usage)
-			b.turnRecorded = false
-			b.mu.Unlock()
-		})
 		ag.SetMetricHandler(func(ev metrics.MetricEvent) {
 			b.mu.Lock()
 			b.liveMetrics = append(b.liveMetrics, ev)
@@ -79,8 +76,12 @@ func (b *AgentBackend) AttachSession(store session.Store, ses *session.Session) 
 	if b.persisted == nil {
 		b.persisted = make(map[string]int)
 	}
+	if b.usagePersisted == nil {
+		b.usagePersisted = make(map[string]int)
+	}
 	if ses != nil {
 		b.persisted[ses.ID] = len(ses.Messages)
+		b.usagePersisted[ses.ID] = ses.UsageHistoryLen()
 	}
 	b.mu.Unlock()
 }
@@ -188,20 +189,10 @@ func (b *AgentBackend) RecordUsage(usage provider.TokenUsage, source string) {
 	if store == nil {
 		return
 	}
-	safego.Go("tui2.session.usage", func() {
-		if jsonlStore, ok := store.(*session.JSONLStore); ok {
-			if err := jsonlStore.AppendMetaToDisk(ses); err != nil {
-				debug.Log("tui2", "append usage meta: %v", err)
-			}
-			if err := jsonlStore.AppendUsageEntry(ses, entry); err != nil {
-				debug.Log("tui2", "append usage entry: %v", err)
-			}
-			return
-		}
-		if err := store.Save(ses); err != nil {
-			debug.Log("tui2", "persist usage: %v", err)
-		}
-	})
+	// The session may not be persist-eligible yet (the user message is
+	// snapshotted into it at the end of the turn). Flush entries that are
+	// eligible now; saveSession flushes the rest after the snapshot.
+	b.persistPendingUsage(store, ses)
 }
 
 // CyclePermissionMode switches the live policy between supervised and bypass
@@ -355,6 +346,10 @@ func (b *AgentBackend) RunTurn(ctx context.Context, prompt string, req TurnReque
 		}
 		return permission.Deny
 	})
+	if req.OnInterrupt != nil {
+		b.ag.SetInterruptionHandler(req.OnInterrupt)
+		defer b.ag.SetInterruptionHandler(nil)
+	}
 	b.mu.Lock()
 	b.usage = provider.TokenUsage{}
 	b.turnRecorded = false
@@ -421,9 +416,7 @@ func (b *AgentBackend) recordTurnUsage() {
 		}
 		ses.AddUsageHistoryEntry(entry)
 		if jsonlStore != nil {
-			if err := jsonlStore.AppendUsageEntry(ses, entry); err != nil {
-				debug.Log("tui2", "persist usage entry (session=%s): %v", ses.ID, err)
-			}
+			b.persistPendingUsage(jsonlStore, ses)
 		}
 	}
 	for _, ev := range evs {
@@ -434,6 +427,40 @@ func (b *AgentBackend) recordTurnUsage() {
 			}
 		}
 	}
+}
+
+// persistPendingUsage writes UsageHistory entries that have not been written
+// to the JSONL store yet. Entries recorded before the session has a user
+// message are skipped by AppendUsageEntry (the store refuses to create files
+// for sessions with no interaction), so they must be retried after saveSession
+// snapshots the conversation.
+func (b *AgentBackend) persistPendingUsage(store session.Store, ses *session.Session) {
+	if store == nil || ses == nil || !ses.HasUserInteraction() {
+		return
+	}
+	jsonlStore, ok := store.(*session.JSONLStore)
+	if !ok {
+		return
+	}
+	b.mu.Lock()
+	if b.usagePersisted == nil {
+		b.usagePersisted = make(map[string]int)
+	}
+	start := b.usagePersisted[ses.ID]
+	b.mu.Unlock()
+	history := ses.UsageHistorySnapshot()
+	if start > len(history) {
+		start = 0
+	}
+	for i := start; i < len(history); i++ {
+		if err := jsonlStore.AppendUsageEntry(ses, history[i]); err != nil {
+			debug.Log("tui2", "persist usage entry (session=%s): %v", ses.ID, err)
+			return
+		}
+	}
+	b.mu.Lock()
+	b.usagePersisted[ses.ID] = len(history)
+	b.mu.Unlock()
 }
 
 // saveSession snapshots the agent context into the attached session and writes
@@ -458,6 +485,9 @@ func (b *AgentBackend) saveSession(prompt string) {
 	// message snapshot above also makes the session persist-eligible (a
 	// session that never interacted must not create files).
 	b.recordTurnUsage()
+	if jsonlStore, ok := store.(*session.JSONLStore); ok {
+		b.persistPendingUsage(jsonlStore, ses)
+	}
 	if strings.TrimSpace(ses.Title) == "" || ses.Title == "New session" {
 		title := strings.TrimSpace(prompt)
 		if i := strings.IndexByte(title, '\n'); i >= 0 {

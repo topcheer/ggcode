@@ -243,7 +243,7 @@ func (s *Shell) OpenAgents() {
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
-	md := widgets.NewMarkdown("agents.body", s.markdownOpts(""))
+	md := s.newMarkdown("agents.body", s.markdownOpts(""))
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)

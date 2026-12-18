@@ -175,6 +175,8 @@ func (s *Shell) OpenCronForm(editID string) {
 		Label: "Cancel", Style: core.Style{Fg: th.Muted},
 		Padding: core.Symmetric(0, 1), OnClick: dlg.Close,
 	})
+	saveBtn.Node.Style.FlexShrink = 0
+	cancelBtn.Node.Style.FlexShrink = 0
 	dlg.Footer.AddChild(saveBtn.Node)
 	dlg.Footer.AddChild(cancelBtn.Node)
 

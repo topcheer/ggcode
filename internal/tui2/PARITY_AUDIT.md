@@ -49,7 +49,7 @@ Remaining gaps and owners are tracked in `UX_MATRIX.md`.
 | `/ding` | superseded-by `/im` (DingTalk platform wizard) |
 | `/dingtalk` | superseded-by `/im` (DingTalk platform wizard) |
 | `/discord` | superseded-by `/im` (Discord platform wizard) |
-| `/et` | done (alias of /share; same relay tunnel + QR + URL path) |
+| `/et` | done (public WebUI tunnel: `/et [on|off|show|setup|login]`, separate panel/QR from `/share`) |
 | `/export-trace` | done |
 | `/feishu` | superseded-by `/im` (Feishu platform wizard) |
 | `/forecast` | done |
@@ -127,7 +127,9 @@ panels; those are called out separately below.
 
 | Legacy surface | tui2 status | Evidence / note |
 |---|---|---|
-| `dingtalk_panel.go`, `discord_panel.go`, `feishu_panel.go`, `irc_panel.go`, `matrix_panel.go`, `mattermost_panel.go`, `nostr_panel.go`, `pc_panel.go`, `qq_panel.go`, `signal_panel.go`, `slack_panel.go`, `tg_panel.go`, `twitch_panel.go`, `wechat_panel.go`, `wecom_panel.go`, `whatsapp_panel.go`, `im_panel.go` | superseded-by unified IM workbench | `/im` platform wizard, create/edit/delete, bind/unbind/clear-channel, contact QR. Per-platform panels are consolidated rather than reproduced one-for-one. |
+| `dingtalk_panel.go`, `discord_panel.go`, `feishu_panel.go`, `irc_panel.go`, `matrix_panel.go`, `mattermost_panel.go`, `nostr_panel.go`, `pc_panel.go`, `qq_panel.go`, `signal_panel.go`, `slack_panel.go`, `tg_panel.go`, `twitch_panel.go`, `wechat_panel.go`, `wecom_panel.go`, `whatsapp_panel.go`, `im_panel.go` | done (per-platform panels) | `/qq`, `/telegram`, `/discord`, `/feishu`, `/slack`, ... each open that platform's panel. `/im` is the current-workspace binding status/control panel only. |
+| Remote approvals (IM + mobile share) | done | `ApprovalBridge` mirrors the local modal to bound IM channels and the active mobile share; IM `y/a/n` replies and mobile `approval_response` events resolve the same request first-wins. |
+| Share / etunnel / WebUI surfaces | done | `/share`, `/et`, `/webui` have separate panels; the right sidebar exposes status rows for WebUI, etunnel and Share on taller terminals (and whenever a tunnel is active). QR codes always use the modal QR dialog. |
 | `mcp_panel.go` | done | `/mcp` workbench with reconnect/enable/disable/refresh and server detail. |
 | `skills_panel.go` | done | `/skills` workbench with insert-prompt action. |
 | `stats_panel.go` | done | `/stats` session metrics workbench. |
@@ -503,3 +505,7 @@ than screenshot-verified; `NO_COLOR` intentionally disables tcell colour
 | 2026-12-17 | tui2 restart/update handoff | All opentui exec handoffs (`/restart`, `/update`, workspace/profile switch) share one argument builder that preserves `--tui=opentui`, `--config` and `--bypass`, and resume the currently active session rather than the session loaded at startup. `/update` no longer drops into the legacy Bubble Tea UI after restarting. Test: `TestTUI2RestartArgsPreserveFrontendConfigResumeBypass`. |
 | 2026-12-17 | opentui default + legacy isolation | `--tui` defaults to `opentui` (`bubbletea`/`legacy` is explicit fallback). Default startup no longer launches Bubble Tea: HOME warning uses `tui2.ConfirmHomeDir`, first-run/`ggcode onboard` uses `tui2.RunOnboardingWizard` (provider/endpoint/custom endpoint/API key/model/mode; key persisted through `keys.env`), and `--resume-picker` opens the native tui2 session picker (`OpenSessionsOnStart`). Tests: `TestHomeWarnDialogContinueAndExit`, `TestOnboardWizardPresetFlow`, `TestOnboardWizardCustomProviderFlow`, `TestOnboardWizardChineseLanguageAndCancel`, `TestOpenSessionsOnStartOpensNativePicker`, `TestNormalizeTUIFrontend`, `TestTUIFlagDefaultsToOpenTUI`, `TestApplyOnboardingOutcomePresetPersistsKeyAndSelection`, `TestApplyOnboardingOutcomeCustomProvider`; tmux checks: default launch, fresh-HOME wizard -> shell restart, physical-HOME warning dialog, `--resume-picker`, `--tui=bubbletea` fallback. Migration notes: `docs/design/tui2-default-migration.md`. |
 | 2026-12-17 | Loaded-session thinking collapsed by default | Restoring/switching to a session no longer expands historical reasoning blocks: `entryFromMessage` creates reasoning/thinking entries collapsed (`Expanded=false`), so the header shows `click to expand` and the body stays hidden until clicked. Test: `TestLoadedSessionThinkingIsCollapsedByDefault`. |
+
+## Queued follow-ups (2026-12-17)
+
+- Queued prompts are now drained through `Agent.SetInterruptionHandler` at each LLM iteration boundary and mid-tool checkpoint, matching the legacy TUI interjection path. They are no longer parked until the entire multi-step run finishes; the UI row is marked delivered and the queue remains thread-safe for the agent goroutine. Test: `TestShellQueuedPromptInjectedAtLLMTurnBoundary`.

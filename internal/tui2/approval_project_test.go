@@ -29,6 +29,7 @@ func TestApprovalProjectAlwaysSkipsNextPrompt(t *testing.T) {
 
 	typeAndEnter(sim, "write files")
 	text := waitText(t, app, sim, "Permission required")
+
 	if !containsAll(text, "Always allow tool", "Always allow project") {
 		t.Fatalf("approval buttons missing:\n%s", text)
 	}

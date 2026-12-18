@@ -3,10 +3,14 @@ package tui2
 import (
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/opentui"
+	"github.com/topcheer/go-opentui/route"
+	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
 )
 
@@ -58,29 +62,391 @@ func (s *Shell) imSelectItem(info IMAdapterInfo) widgets.SelectItem {
 	return widgets.SelectItem{ID: info.Name, Label: label, Description: desc}
 }
 
-// OpenIM opens the IM adapters panel.
-func (s *Shell) OpenIM() {
-	if s.imPanel != nil || s.approval != nil || s.liveTopLayer() != nil {
+// OpenIM opens the unified IM workbench for the current workspace. All
+// adapters live in one place: create, edit, delete, bind/rebind, pairing code,
+// mute and enable/disable. Per-platform slash commands are focused entry points
+// into this same panel, not separate configuration islands.
+func (s *Shell) OpenIM() { s.openIMPanel("") }
+
+// OpenIMFiltered opens the unified IM panel pre-filtered to one platform. It is
+// the entry point for /qq, /telegram, /discord and friends.
+func (s *Shell) OpenIMFiltered(platformID string) {
+	spec, ok := imPlatformByID(platformID)
+	if !ok {
+		s.OpenIM()
 		return
 	}
-	if s.opts.IMProvider == nil {
+	s.openIMPanel(strings.ToLower(spec.ID))
+}
+
+func (s *Shell) openIMPanel(initialQuery string) {
+	if s.imPanel != nil || s.imPairing != nil || s.approval != nil || s.liveTopLayer() != nil {
+		return
+	}
+	if s.opts.IMProvider == nil && s.opts.IMConfigProvider == nil {
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "IM is unavailable in this session."}, true)
 		s.SetStatus("IM unavailable")
 		return
 	}
-	s.imInfos = s.opts.IMProvider()
+	s.imInfos = s.imWorkspaceInfos()
 	p := s.openListPanel(listPanelConfig{
-		ID:          "im.panel",
-		Title:       "IM adapters",
-		Placeholder: "Filter IM adapters\u2026",
-		Width:       82,
+		ID:           "im.panel",
+		Title:        "IM adapters",
+		InitialQuery: initialQuery,
+		Placeholder:  "Filter adapters, platforms, channels…",
+		Width:        98,
 		Items: func(q string) []widgets.SelectItem {
 			q = strings.ToLower(strings.TrimSpace(q))
 			items := make([]widgets.SelectItem, 0, len(s.imInfos))
 			for _, info := range s.imInfos {
-				hay := strings.ToLower(info.Name + " " + info.Platform + " " + info.Status + " " + info.ChannelID)
+				hay := strings.ToLower(info.Name + " " + info.Platform + " " + info.Status + " " + info.ChannelID + " " + info.Workspace)
 				if q != "" && !strings.Contains(hay, q) {
 					continue
+				}
+				items = append(items, s.imSelectItem(info))
+			}
+			return items
+		},
+		DetailBuilder: func(p *listPanelState, idx int) *core.Node { return s.imDetailBuilder(p) },
+		Hint: func(n int) string {
+			if len(s.imInfos) == 0 {
+				return s.trUI("no IM adapters configured for this workspace") + " · " + s.trUI("n add adapter") + " · " + s.trUI("esc close")
+			}
+			return fmt.Sprintf("%d/%d %s · %s · %s · %s · %s · %s · %s", n, len(s.imInfos), s.trUI("adapters"), s.trUI("enter edit"), s.trUI("n add"), s.trUI("b bind/rebind"), s.trUI("q QR"), s.trUI("m mute"), s.trUI("esc close"))
+		},
+		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
+			s.imPanelAction("mute", item.ID)
+		},
+		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
+			if ev.Key != core.KeyRune {
+				return false
+			}
+			item, ok := pl.selected()
+			if ev.Mods&core.ModCtrl != 0 {
+				if !ok {
+					return false
+				}
+				switch ev.Rune {
+				case 'd', 'D':
+					s.imPanelAction("toggle", item.ID)
+					return true
+				}
+				return false
+			}
+			switch ev.Rune {
+			case 'n', 'N':
+				s.imAddAdapter()
+				return true
+			case 'e', 'E':
+				if ok {
+					s.OpenIMForm(item.ID)
+				}
+				return true
+			case 'b', 'B':
+				if ok {
+					s.imBindSelected(item.ID)
+				}
+				return true
+			case 'q', 'Q':
+				if ok {
+					s.showIMQR(item.ID)
+				}
+				return true
+			case 'm', 'M':
+				if ok {
+					s.imPanelAction("mute", item.ID)
+				}
+				return true
+			}
+			return false
+		},
+		Poll: func(pl *listPanelState) bool {
+			next := s.imWorkspaceInfos()
+			pairing := s.imPairingSignature()
+			changed := !reflect.DeepEqual(next, s.imInfos) || pairing != s.imLastPairingSignature
+			if !changed {
+				return false
+			}
+			s.imInfos = next
+			s.imLastPairingSignature = pairing
+			return true
+		},
+		PollInterval: 2 * time.Second,
+		OnClose:      func() { s.imPanel = nil },
+	})
+	s.imPanel = p
+	s.imLastPairingSignature = s.imPairingSignature()
+	if pending := s.pendingIMPairingFor(""); pending != nil {
+		s.ShowIMPairingUI(pending)
+	}
+}
+
+// imWorkspaceInfos merges configured adapters with live runtime state for the
+// active workspace. Config entries with no workspace are treated as unassigned
+// and remain visible so they can be edited or deleted from this panel.
+func (s *Shell) imWorkspaceInfos() []IMAdapterInfo {
+	wd := strings.TrimSpace(s.info().WorkingDir)
+	out := make([]IMAdapterInfo, 0, 8)
+	index := make(map[string]int)
+	excluded := make(map[string]bool)
+	if s.opts.IMProvider != nil {
+		for _, info := range s.opts.IMProvider() {
+			if !imWorkspaceMatches(info.Workspace, wd) {
+				excluded[info.Name] = true
+				continue
+			}
+			index[info.Name] = len(out)
+			out = append(out, info)
+		}
+	}
+	if s.opts.IMConfigProvider != nil {
+		for _, cfg := range s.opts.IMConfigProvider() {
+			if excluded[cfg.Name] {
+				continue
+			}
+			if !imWorkspaceMatches(cfg.Workspace, wd) {
+				continue
+			}
+			if idx, ok := index[cfg.Name]; ok {
+				if out[idx].Workspace == "" {
+					out[idx].Workspace = cfg.Workspace
+				}
+				if out[idx].Platform == "" {
+					out[idx].Platform = cfg.Platform
+				}
+				out[idx].Enabled = cfg.Enabled
+				continue
+			}
+			index[cfg.Name] = len(out)
+			out = append(out, IMAdapterInfo{
+				Name: cfg.Name, Platform: cfg.Platform, Workspace: cfg.Workspace,
+				Enabled: cfg.Enabled, Status: "configured",
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func imWorkspaceMatches(workspace, wd string) bool {
+	workspace = strings.TrimSpace(workspace)
+	wd = strings.TrimSpace(wd)
+	if workspace == "" {
+		return true
+	}
+	return wd != "" && strings.EqualFold(workspace, wd)
+}
+
+func (s *Shell) imPairingSignature() string {
+	if s.opts.IMPairingProvider == nil {
+		return ""
+	}
+	info := s.opts.IMPairingProvider()
+	if info == nil {
+		return ""
+	}
+	return info.Adapter + "|" + info.Platform + "|" + info.Code + "|" + info.Kind
+}
+
+func (s *Shell) imAddAdapter() {
+	if s.imPanel == nil {
+		return
+	}
+	if q := strings.ToLower(strings.TrimSpace(s.imPanel.query())); q != "" {
+		if spec, ok := imPlatformByTitle(q); ok {
+			s.openIMFormFor(spec, "", true, "")
+			return
+		}
+	}
+	s.OpenIMPlatformPicker()
+}
+
+func (s *Shell) imBindSelected(name string) {
+	info := s.imInfoByName(name)
+	if info != nil && info.Bound {
+		s.imPanelAction("rebind", name)
+		return
+	}
+	s.imPanelAction("bind", name)
+}
+
+func (s *Shell) imDetailBuilder(p *listPanelState) *core.Node {
+	root := core.NewNode("im.detail")
+	root.Style.Direction = core.Column
+	root.Style.Width = core.Percent(100)
+	root.Style.Gap = 0
+	item, ok := p.selected()
+	if !ok {
+		s.imDetailText(root, "im.detail.empty", "Select an adapter to see its status and actions.", s.theme.Muted)
+		s.imDetailButton(root, "im.detail.add", "Add adapter", s.theme.Accent, s.imAddAdapter)
+		return root
+	}
+	info := s.imInfoByName(item.ID)
+	if info == nil {
+		info = &IMAdapterInfo{Name: item.ID}
+	}
+	heading := info.Name
+	if info.Platform != "" {
+		heading += " · " + info.Platform
+	}
+	s.imDetailText(root, "im.detail.title", heading, s.theme.Accent)
+	s.imDetailText(root, "im.detail.state", "State: "+s.imStatusSummary(*info), s.theme.Text)
+	if info.Workspace != "" {
+		s.imDetailText(root, "im.detail.workspace", "Workspace: "+info.Workspace, s.theme.Muted)
+	}
+	if info.ChannelID != "" {
+		s.imDetailText(root, "im.detail.channel", "Channel: "+info.ChannelID, s.theme.Muted)
+	}
+	if info.Error != "" {
+		s.imDetailText(root, "im.detail.error", "Error: "+compactOneLine(info.Error, 140), s.theme.Danger)
+	}
+	if pending := s.pendingIMPairingFor(info.Name); pending != nil {
+		s.imDetailText(root, "im.detail.pairing", "Pairing code: "+pending.Code, s.theme.Accent)
+	}
+	s.imDetailText(root, "im.detail.actions", "Actions", s.theme.Muted)
+	row := core.NewNode("im.detail.actions.row")
+	row.Style.Direction = core.Row
+	row.Style.Width = core.Percent(100)
+	row.Style.Gap = 1
+	left := core.NewNode("im.detail.actions.left")
+	left.Style.Direction = core.Column
+	left.Style.Width = core.Percent(50)
+	left.Style.FlexShrink = 0
+	right := core.NewNode("im.detail.actions.right")
+	right.Style.Direction = core.Column
+	right.Style.Width = core.Percent(50)
+	right.Style.FlexShrink = 0
+	row.AddChild(left)
+	row.AddChild(right)
+	root.AddChild(row)
+	s.imDetailButton(left, "im.detail.add", "Add adapter", s.theme.Accent, s.imAddAdapter)
+	s.imDetailButton(right, "im.detail.edit", "Edit adapter", s.theme.Accent, func() { s.OpenIMForm(info.Name) })
+	if info.Bound {
+		s.imDetailButton(left, "im.detail.rebind", "Rebind workspace", s.theme.Accent, func() { s.imPanelAction("rebind", info.Name) })
+	} else {
+		s.imDetailButton(left, "im.detail.bind", "Bind workspace", s.theme.Accent, func() { s.imPanelAction("bind", info.Name) })
+	}
+	s.imDetailButton(right, "im.detail.qr", "Show QR", s.theme.Accent, func() { s.showIMQR(info.Name) })
+	if info.Muted {
+		s.imDetailButton(left, "im.detail.unmute", "Unmute", s.theme.Accent, func() { s.imPanelAction("mute", info.Name) })
+	} else {
+		s.imDetailButton(left, "im.detail.mute", "Mute", s.theme.Accent, func() { s.imPanelAction("mute", info.Name) })
+	}
+	if info.Enabled {
+		s.imDetailButton(right, "im.detail.disable", "Disable", s.theme.Accent, func() { s.imPanelAction("toggle", info.Name) })
+	} else {
+		s.imDetailButton(right, "im.detail.enable", "Enable", s.theme.Accent, func() { s.imPanelAction("toggle", info.Name) })
+	}
+	if info.ChannelID != "" {
+		s.imDetailButton(left, "im.detail.clear", "Clear channel", s.theme.Accent, func() { s.imPanelAction("clear", info.Name) })
+	}
+	if info.Bound {
+		s.imDetailButton(right, "im.detail.unbind", "Unbind", s.theme.Warning, func() { s.imPanelAction("unbind", info.Name) })
+	}
+	s.imDetailButton(left, "im.detail.delete", "Delete adapter", s.theme.Danger, func() { s.OpenIMDeleteConfirm(info.Name) })
+	return root
+}
+
+func (s *Shell) imDetailText(root *core.Node, id, text string, fg core.Color) {
+	t := widgets.NewText(id, widgets.TextOptions{Text: text, Style: core.Style{Fg: fg}, Wrap: textutil.WrapWord})
+	t.Node.Style.Width = core.Percent(100)
+	root.AddChild(t.Node)
+}
+
+func (s *Shell) imDetailButton(root *core.Node, id, label string, fg core.Color, onClick func()) {
+	b := widgets.NewButton(id, widgets.ButtonOptions{
+		Label: label, Style: core.Style{Fg: fg, Bold: true}, Hover: core.Style{Fg: fg, Bold: true, Reverse: true},
+		Padding: core.Symmetric(0, 1), OnClick: func() {
+			onClick()
+			if s.imPanel != nil {
+				s.imPanel.refresh(true)
+			}
+		},
+	})
+	b.Node.Style.FlexShrink = 0
+	root.AddChild(b.Node)
+}
+
+func (s *Shell) pendingIMPairingFor(adapter string) *IMPairingInfo {
+	if s.opts.IMPairingProvider == nil {
+		return nil
+	}
+	info := s.opts.IMPairingProvider()
+	if info == nil || (adapter != "" && info.Adapter != adapter) {
+		return nil
+	}
+	return info
+}
+
+// currentWorkspaceIMInfos keeps the /im panel focused on the active workspace:
+// configured adapters for this workspace plus anything currently bound here.
+func (s *Shell) currentWorkspaceIMInfos(all []IMAdapterInfo) []IMAdapterInfo {
+	wd := strings.TrimSpace(s.info().WorkingDir)
+	out := make([]IMAdapterInfo, 0, len(all))
+	for _, info := range all {
+		// The panel is scoped to the current workspace. A channel bound in
+		// another workspace must not leak into this list; per-platform panels
+		// are the place to inspect and edit the full adapter set.
+		if strings.EqualFold(strings.TrimSpace(info.Workspace), wd) {
+			out = append(out, info)
+		}
+	}
+	return out
+}
+
+// OpenIMPlatformPanel opens one platform's configuration panel (for example
+// /qq or /telegram). It lists that platform's adapters, their current binding
+// state, and the create/edit/delete actions for that platform only.
+func (s *Shell) OpenIMPlatformPanel(platformID string) {
+	platformID = strings.ToLower(strings.TrimSpace(platformID))
+	spec, ok := imPlatformByID(platformID)
+	if !ok {
+		spec, _ = imPlatformByID("custom")
+	}
+	if s.imPanel != nil || s.approval != nil || s.liveTopLayer() != nil {
+		return
+	}
+	if s.opts.IMConfigProvider == nil {
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: "IM configuration is unavailable in this session."}, true)
+		s.SetStatus("IM configuration unavailable")
+		return
+	}
+	if s.opts.IMProvider != nil {
+		s.imInfos = s.opts.IMProvider()
+	}
+	platformAdapters := func() []IMAdapterConfigInfo {
+		all := s.opts.IMConfigProvider()
+		out := make([]IMAdapterConfigInfo, 0, len(all))
+		for _, cfg := range all {
+			if strings.EqualFold(strings.TrimSpace(cfg.Platform), spec.ID) {
+				out = append(out, cfg)
+			}
+		}
+		return out
+	}
+	cfgs := platformAdapters()
+	p := s.openListPanel(listPanelConfig{
+		ID:          "im.platform." + spec.ID,
+		Title:       spec.Title + " adapters",
+		Placeholder: "Filter " + spec.Title + " adapters…",
+		Width:       86,
+		Items: func(q string) []widgets.SelectItem {
+			q = strings.ToLower(strings.TrimSpace(q))
+			items := make([]widgets.SelectItem, 0, len(cfgs))
+			for _, cfg := range cfgs {
+				hay := strings.ToLower(cfg.Name + " " + cfg.Workspace + " " + cfg.Platform)
+				if q != "" && !strings.Contains(hay, q) {
+					continue
+				}
+				info := IMAdapterInfo{Name: cfg.Name, Platform: cfg.Platform, Workspace: cfg.Workspace, Enabled: cfg.Enabled}
+				if runtime := s.imInfoByName(cfg.Name); runtime != nil {
+					info.Status = runtime.Status
+					info.Error = runtime.Error
+					info.ChannelID = runtime.ChannelID
+					info.Healthy = runtime.Healthy
+					info.Bound = runtime.Bound
+					info.Muted = runtime.Muted
+					info.Disabled = runtime.Disabled
 				}
 				items = append(items, s.imSelectItem(info))
 			}
@@ -91,90 +457,68 @@ func (s *Shell) OpenIM() {
 			if !ok {
 				return ""
 			}
-			for _, info := range s.imInfos {
-				if info.Name != item.ID {
+			for _, cfg := range cfgs {
+				if cfg.Name != item.ID {
 					continue
 				}
-				lines := []string{s.trUI("adapter") + ": " + info.Name + " \u00b7 " + s.imStatusSummary(info)}
-				if info.ChannelID != "" {
-					lines = append(lines, s.trUI("channel")+": "+info.ChannelID)
+				lines := []string{spec.Title + " · " + cfg.Name}
+				if cfg.Workspace != "" {
+					lines = append(lines, s.trUI("workspace")+": "+cfg.Workspace)
 				}
-				if info.Error != "" {
-					lines = append(lines, s.trUI("error")+": "+compactOneLine(info.Error, 140))
+				if runtime := s.imInfoByName(cfg.Name); runtime != nil {
+					lines = append(lines, s.trUI("state")+": "+s.imStatusSummary(*runtime))
 				}
 				return strings.Join(lines, "\n")
 			}
 			return ""
 		},
-		DetailMarkdown: func(p *listPanelState, idx int) string {
-			item, ok := p.sel.SelectedItem()
-			if !ok {
-				return ""
-			}
-			if info := s.imInfoByName(item.ID); info != nil {
-				return s.imDetailMarkdown(*info)
-			}
-			return ""
-		},
 		Hint: func(n int) string {
-			if len(s.imInfos) == 0 {
-				return s.trUI("no IM adapters configured") + " \u00b7 " + s.trUI("add one in config im.adapters") + " \u00b7 " + s.trUI("esc close")
+			if len(cfgs) == 0 {
+				return s.trUI("no adapters configured for this platform") + " · " + s.trUI("n new") + " · " + s.trUI("esc close")
 			}
-			return fmt.Sprintf("%d/%d %s \u00b7 %s \u00b7 %s \u00b7 %s", n, len(s.imInfos), s.trUI("adapters"), s.trUI("enter mute/unmute"), s.trUI("ctrl+d enable/disable"), s.trUI("esc close"))
+			return fmt.Sprintf("%d/%d %s · %s · %s · %s · %s", n, len(cfgs), s.trUI("adapters"), s.trUI("enter edit"), s.trUI("n new"), s.trUI("q QR"), s.trUI("esc close"))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.imPanelAction("mute", item.ID)
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
-			if ev.Key == core.KeyRune && ev.Mods == 0 && s.app.Focused() != pl.filter.Node {
-				switch ev.Rune {
-				case 'n', 'N':
-					s.OpenIMPlatformPicker()
-					return true
-				case 'e', 'E':
-					if item, ok := pl.selected(); ok {
-						s.OpenIMForm(item.ID)
-					}
-					return true
-				}
-			}
-			if ev.Key != core.KeyRune || ev.Mods&core.ModCtrl == 0 {
-				return false
-			}
-			item, ok := pl.selected()
-			if !ok {
+			if ev.Key != core.KeyRune || ev.Mods != 0 {
 				return false
 			}
 			switch ev.Rune {
-			case 'm', 'M':
-				s.imPanelAction("mute", item.ID)
+			case 'n', 'N':
+				s.openIMFormFor(spec, "", true, spec.ID)
 				return true
-			case 'd', 'D':
-				s.imPanelAction("toggle", item.ID)
+			case 'e', 'E':
+				if item, ok := pl.selected(); ok {
+					s.OpenIMForm(item.ID)
+				}
+				return true
+			case 'q', 'Q':
+				if item, ok := pl.selected(); ok {
+					s.showIMQR(item.ID)
+				}
 				return true
 			}
 			return false
 		},
 		Poll: func(pl *listPanelState) bool {
-			if s.opts.IMProvider == nil {
+			next := platformAdapters()
+			if reflect.DeepEqual(next, cfgs) {
 				return false
 			}
-			next := s.opts.IMProvider()
-			if reflect.DeepEqual(next, s.imInfos) {
-				return false
-			}
-			s.imInfos = next
+			cfgs = next
 			return true
 		},
 		PollInterval: 4 * time.Second,
 		OnClose:      func() { s.imPanel = nil },
 		Actions: []listPanelAction{
 			{
-				Label:   func(*listPanelState) string { return "New adapter" },
-				OnClick: func(*listPanelState) { s.OpenIMPlatformPicker() },
+				Label:   func(pl *listPanelState) string { return "New " + spec.Title + " adapter" },
+				OnClick: func(pl *listPanelState) { s.openIMFormFor(spec, "", true, spec.ID) },
 			},
 			{
-				Label: func(*listPanelState) string { return "Edit" },
+				Label: func(pl *listPanelState) string { return "Edit" },
 				OnClick: func(pl *listPanelState) {
 					if item, ok := pl.selected(); ok {
 						s.OpenIMForm(item.ID)
@@ -182,7 +526,7 @@ func (s *Shell) OpenIM() {
 				},
 			},
 			{
-				Label: func(*listPanelState) string { return "Delete" },
+				Label: func(pl *listPanelState) string { return "Delete" },
 				OnClick: func(pl *listPanelState) {
 					if item, ok := pl.selected(); ok {
 						s.deleteIMAdapter(item.ID)
@@ -190,7 +534,7 @@ func (s *Shell) OpenIM() {
 				},
 			},
 			{
-				Label: func(*listPanelState) string { return "Show QR" },
+				Label: func(pl *listPanelState) string { return "Show QR" },
 				OnClick: func(pl *listPanelState) {
 					if item, ok := pl.selected(); ok {
 						s.showIMQR(item.ID)
@@ -198,7 +542,7 @@ func (s *Shell) OpenIM() {
 				},
 			},
 			{
-				Label: func(*listPanelState) string { return "Bind workspace" },
+				Label: func(pl *listPanelState) string { return "Bind workspace" },
 				OnClick: func(pl *listPanelState) {
 					if item, ok := pl.selected(); ok {
 						s.imPanelAction("bind", item.ID)
@@ -206,7 +550,7 @@ func (s *Shell) OpenIM() {
 				},
 			},
 			{
-				Label: func(*listPanelState) string { return "Unbind" },
+				Label: func(pl *listPanelState) string { return "Unbind" },
 				OnClick: func(pl *listPanelState) {
 					if item, ok := pl.selected(); ok {
 						s.imPanelAction("unbind", item.ID)
@@ -214,7 +558,7 @@ func (s *Shell) OpenIM() {
 				},
 			},
 			{
-				Label: func(*listPanelState) string { return "Clear channel" },
+				Label: func(pl *listPanelState) string { return "Clear channel" },
 				OnClick: func(pl *listPanelState) {
 					if item, ok := pl.selected(); ok {
 						s.imPanelAction("clear", item.ID)
@@ -276,50 +620,94 @@ func (s *Shell) showIMQR(name string) {
 		s.toast("IM pairing QR failed", s.theme.Danger)
 		return
 	}
-	text := "IM pairing · " + name
+	subtitle := "Scan to pair " + name
 	if uri != "" {
-		text += "\nContact: " + uri
+		subtitle += "\nContact: " + uri
 	}
-	if qr != "" {
-		text += "\n\n" + qr
-	}
-	s.appendEntry(&Entry{Kind: EntrySystem, Text: text}, true)
+	s.OpenQRDialog("IM pairing QR", uri, qr, subtitle)
 	s.SetStatus("IM pairing QR: " + name)
 }
 
 func (s *Shell) imPanelAction(action, name string) {
-	if s.imPanel == nil || name == "" {
-		return
-	}
-	if s.opts.OnIMAction == nil {
-		s.toast("IM actions are unavailable", s.theme.Warning)
+	if name == "" {
 		return
 	}
 	if s.running {
-		s.toast("Run in progress \u00b7 IM actions are read-only while running", s.theme.Warning)
+		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
 		return
 	}
-	if err := s.opts.OnIMAction(action, name); err != nil {
-		s.toast("IM "+action+" failed: "+err.Error(), s.theme.Danger)
-		return
+	info := s.imInfoByName(name)
+	platform := ""
+	if info != nil {
+		platform = info.Platform
 	}
-	if s.opts.IMProvider != nil {
-		s.imInfos = s.opts.IMProvider()
-	}
+	var err error
 	switch action {
-	case "bind", "unbind", "clear":
-		s.SetStatus("IM: " + action + " " + name)
-		if s.imPanel != nil {
-			s.imPanel.refresh(true)
+	case "bind":
+		if info != nil && info.Bound {
+			s.toast("Already bound · use Rebind to switch channels", s.theme.Warning)
+			return
 		}
+		if s.opts.OnIMBind == nil {
+			s.toast("IM binding is unavailable", s.theme.Warning)
+			return
+		}
+		err = s.opts.OnIMBind(name)
+		if err == nil {
+			s.OpenIMPairingWait(name, platform, false)
+			s.toast("Bind started · send \"bind\" in "+platform, s.theme.Success)
+		}
+	case "rebind":
+		if s.opts.OnIMRebind == nil {
+			s.toast("IM rebinding is unavailable", s.theme.Warning)
+			return
+		}
+		err = s.opts.OnIMRebind(name)
+		if err == nil {
+			s.OpenIMPairingWait(name, platform, true)
+			s.toast("Rebind started · send \"bind\" in the new "+platform+" channel", s.theme.Success)
+		}
+	case "unbind":
+		if s.opts.OnIMUnbind == nil {
+			s.toast("IM unbinding is unavailable", s.theme.Warning)
+			return
+		}
+		err = s.opts.OnIMUnbind(name)
+	case "clear":
+		if s.opts.OnIMClearChannel == nil {
+			s.toast("IM channel clearing is unavailable", s.theme.Warning)
+			return
+		}
+		err = s.opts.OnIMClearChannel(name)
+	case "toggle", "mute":
+		if s.opts.OnIMAction == nil {
+			s.toast("IM actions are unavailable", s.theme.Warning)
+			return
+		}
+		err = s.opts.OnIMAction(action, name)
+	default:
+		s.toast("Unknown IM action "+action, s.theme.Warning)
+		return
+	}
+	if err != nil {
+		s.toast("IM "+action+" failed: "+err.Error(), s.theme.Danger)
+		s.SetStatus("IM " + action + " failed")
+		return
+	}
+	s.imInfos = s.imWorkspaceInfos()
+	switch action {
+	case "unbind":
+		s.toast("Unbound "+name, s.theme.Success)
+	case "clear":
+		s.toast("Cleared channel for "+name, s.theme.Success)
 	case "toggle":
-		if info := s.imInfoByName(name); info != nil && info.Enabled {
-			s.toast("Enabled "+name, s.theme.Success)
-		} else {
+		if info != nil && info.Enabled {
 			s.toast("Disabled "+name, s.theme.Warning)
+		} else {
+			s.toast("Enabled "+name, s.theme.Success)
 		}
 	case "mute":
-		if info := s.imInfoByName(name); info != nil && info.Muted {
+		if info != nil && info.Muted {
 			s.toast("Muted "+name, s.theme.Warning)
 		} else {
 			s.toast("Unmuted "+name, s.theme.Success)
@@ -350,5 +738,48 @@ func (s *Shell) deleteIMAdapter(name string) {
 	s.SetStatus("IM adapter deleted")
 	if s.imPanel != nil {
 		s.imPanel.refresh(true)
+	}
+}
+
+// OpenIMDeleteConfirm asks before removing an adapter configuration. The
+// previous flow deleted immediately, which made a misclick destructive.
+func (s *Shell) OpenIMDeleteConfirm(name string) {
+	if s.imDeleteDlg != nil {
+		return
+	}
+	th := s.theme
+	dlg := widgets.NewDialog(widgets.DialogOptions{
+		ID: "im.delete", Title: "Delete IM adapter", Width: 62,
+		Style: core.Style{Bg: th.Surface, Fg: th.Text}, BorderStyle: core.Style{Fg: th.Danger},
+		OnClose: func() { s.imDeleteDlg = nil },
+	})
+	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) { ctx.Fill(n.Bounds, core.Style{Bg: th.Bg}) }
+	dlg.Card.Style.Height = core.Px(9)
+	body := widgets.NewText("im.delete.body", widgets.TextOptions{
+		Text:  "Remove " + name + "?\nThis deletes its configuration and unbinds the channel. This cannot be undone.",
+		Style: core.Style{Fg: th.Text}, Wrap: textutil.WrapWord,
+	})
+	body.Node.Style.Height = core.Px(3)
+	dlg.Body.AddChild(body.Node)
+	del := widgets.NewButton("im.delete.confirm", widgets.ButtonOptions{
+		Label: "Delete permanently", Style: core.Style{Fg: th.Danger, Bold: true}, Padding: core.Symmetric(0, 1),
+		OnClick: func() {
+			dlg.Close()
+			s.deleteIMAdapter(name)
+		},
+	})
+	cancel := widgets.NewButton("im.delete.cancel", widgets.ButtonOptions{
+		Label: "Cancel", Style: core.Style{Fg: th.Muted}, Padding: core.Symmetric(0, 1), OnClick: dlg.Close,
+	})
+	del.Node.Style.FlexShrink = 0
+	cancel.Node.Style.FlexShrink = 0
+	dlg.Footer.AddChild(del.Node)
+	dlg.Footer.AddChild(cancel.Node)
+	s.imDeleteDlg = dlg
+	r := route.Route{Kind: route.Dialog, ID: "im.delete"}
+	s.nav.Bind(r, opentui.ViewBinding{Node: dlg.Root, Focus: cancel.Node, Modal: true, Close: dlg.Close, OnClose: dlg.Close})
+	if !s.nav.Push(r) {
+		s.imDeleteDlg = nil
+		dlg.Close()
 	}
 }

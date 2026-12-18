@@ -131,10 +131,23 @@ type SessionInfo struct {
 type TurnRequest struct {
 	OnEvent    func(provider.StreamEvent)
 	OnApproval func(ctx context.Context, toolName, input string) permission.Decision
+	// OnInterrupt is drained by the agent at each LLM iteration boundary
+	// (and at mid-tool checkpoints) so queued follow-ups are injected into the
+	// running conversation instead of waiting for the entire run to finish.
+	OnInterrupt func() []provider.ContentBlock
 	// Content, when non-empty, is the full user message (text plus image
 	// blocks). It is used for image attachments; ordinary text turns leave it
 	// nil and send only the prompt string.
 	Content []provider.ContentBlock
+}
+
+// ApprovalBridge mirrors local tool-approval state to remote surfaces (IM and
+// the mobile share tunnel). The shell owns the local modal; the bridge only
+// transports request/result events so the two surfaces can answer the same
+// pending approval first-wins.
+type ApprovalBridge interface {
+	ApprovalRequested(id, toolName, input string)
+	ApprovalResolved(id, toolName, decision string)
 }
 
 // Backend is the narrow seam between the opentui shell and the agent layer.
@@ -226,6 +239,7 @@ type IMAdapterConfigInfo struct {
 type IMAdapterInfo struct {
 	Name      string
 	Platform  string
+	Workspace string
 	Status    string
 	Error     string
 	ChannelID string
@@ -234,6 +248,19 @@ type IMAdapterInfo struct {
 	Bound     bool
 	Muted     bool
 	Disabled  bool
+}
+
+// IMPairingInfo describes an inbound IM pairing challenge. The 4-digit Code is
+// rendered in the TUI while the user enters it in the IM channel; binding
+// completes automatically once the matching code arrives.
+type IMPairingInfo struct {
+	Kind            string
+	Adapter         string
+	Platform        string
+	ChannelID       string
+	Code            string
+	ExistingChannel string
+	RequestedAt     time.Time
 }
 
 // SkillInfo is one reusable skill shown in the /skills browser.

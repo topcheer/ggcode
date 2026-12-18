@@ -168,6 +168,16 @@ func imPlatformByID(id string) (imPlatformSpec, bool) {
 	return imPlatformSpec{}, false
 }
 
+func imPlatformByTitle(title string) (imPlatformSpec, bool) {
+	title = strings.ToLower(strings.TrimSpace(title))
+	for _, spec := range imPlatformSpecs {
+		if strings.EqualFold(spec.Title, title) || spec.ID == title {
+			return spec, true
+		}
+	}
+	return imPlatformSpec{}, false
+}
+
 func prefixValidator(prefix, label string) func(string) error {
 	return func(v string) error {
 		if !strings.HasPrefix(strings.TrimSpace(v), prefix) {

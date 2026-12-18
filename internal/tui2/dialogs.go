@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/go-opentui/core"
@@ -585,10 +586,14 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		BorderStyle: core.Style{Fg: th.Warning},
 		OnClose:     cleanup,
 	})
+	// The action list is part of the body. Give the card a near-full height so
+	// all four actions stay visible instead of being clipped by auto-sizing.
+	dlg.Card.Style.Height = core.Percent(95)
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
-	dlg.Body.Style.Gap = 1
+	dlg.Body.Style.Gap = 0
+	dlg.Body.Style.FlexShrink = 0
 	name := toolName
 	if name == "" {
 		name = "tool"
@@ -598,6 +603,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		Style: core.Style{Fg: th.Text, Bold: true},
 		Wrap:  textutil.WrapWord,
 	})
+	what.Node.Style.Height = core.Px(1)
 	dlg.Body.AddChild(what.Node)
 	if label := toolDisplayLabel(toolName, input); label != "" && !strings.EqualFold(label, toolName) {
 		summary := widgets.NewText("approval.summary", widgets.TextOptions{
@@ -612,6 +618,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.WrapWord,
 	})
+	risk.Node.Style.Height = core.Px(1)
 	dlg.Body.AddChild(risk.Node)
 	var approvalScroll *widgets.ScrollBox
 	if path, preview, ok := approvalPreview(toolName, input); ok && preview != "" {
@@ -627,7 +634,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 			Scrollbar:     core.Style{Fg: th.Border, Dim: true},
 			ShowScrollbar: true,
 		})
-		scroll.Node.Style.Height = core.Px(6)
+		scroll.Node.Style.Height = core.Px(3)
 		diffView := widgets.NewDiff("approval.diff", widgets.DiffOptions{
 			Text:  preview,
 			Style: core.Style{Fg: th.Text, Bg: th.Panel},
@@ -646,7 +653,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 			Scrollbar:     core.Style{Fg: th.Border, Dim: true},
 			ShowScrollbar: true,
 		})
-		scroll.Node.Style.Height = core.Px(6)
+		scroll.Node.Style.Height = core.Px(3)
 		args := widgets.NewText("approval.args", widgets.TextOptions{
 			Text:  shown,
 			Style: core.Style{Fg: th.Warning},
@@ -658,44 +665,56 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		approvalScroll = scroll
 	}
 	hint := widgets.NewText("approval.hint", widgets.TextOptions{
-		Text:  "y allow · p always this project · a always this tool · n / esc deny",
+		Text:  "Choose an action below. Enter allows once; Esc denies.",
 		Style: core.Style{Fg: th.Muted},
-		Wrap:  textutil.NoWrap,
+		Wrap:  textutil.WrapWord,
 	})
+	hint.Node.Style.Height = core.Px(1)
 	dlg.Body.AddChild(hint.Node)
 
-	allowBtn := widgets.NewButton("approval.allow", widgets.ButtonOptions{
-		Label:   "Allow",
-		Style:   core.Style{Fg: th.Bg, Bg: th.Success, Bold: true},
-		Hover:   core.Style{Fg: th.Bg, Bg: th.Success, Bold: true, Reverse: true},
-		Padding: core.Symmetric(0, 1),
-		OnClick: func() { s.resolveApproval(id, permission.Allow, approvalOnce) },
-	})
-	alwaysBtn := widgets.NewButton("approval.always", widgets.ButtonOptions{
-		Label:   "Always allow tool",
-		Style:   core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
-		Hover:   core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
-		Padding: core.Symmetric(0, 1),
-		OnClick: func() { s.resolveApproval(id, permission.Allow, approvalToolAlways) },
-	})
-	projectBtn := widgets.NewButton("approval.project", widgets.ButtonOptions{
-		Label:   "Always allow project",
-		Style:   core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
-		Hover:   core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
-		Padding: core.Symmetric(0, 1),
-		OnClick: func() { s.resolveApproval(id, permission.Allow, approvalProjectAlways) },
-	})
-	denyBtn := widgets.NewButton("approval.deny", widgets.ButtonOptions{
-		Label:   "Deny",
-		Style:   core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true},
-		Hover:   core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true, Reverse: true},
-		Padding: core.Symmetric(0, 1),
-		OnClick: func() { s.resolveApproval(id, permission.Deny, approvalOnce) },
-	})
-	dlg.Footer.AddChild(allowBtn.Node)
-	dlg.Footer.AddChild(alwaysBtn.Node)
-	dlg.Footer.AddChild(projectBtn.Node)
-	dlg.Footer.AddChild(denyBtn.Node)
+	addDialogActionList(dlg.Body, "approval", []dialogAction{
+		{
+			Label: "Allow once [y]",
+			Desc:  "Run this tool one time.",
+			Style: core.Style{Fg: th.Bg, Bg: th.Success, Bold: true},
+			Hover: core.Style{Fg: th.Bg, Bg: th.Success, Bold: true, Reverse: true},
+			OnClick: func() {
+				s.resolveApproval(id, permission.Allow, approvalOnce)
+			},
+		},
+		{
+			Label: "Always allow tool [a]",
+			Desc:  "Remember this tool for the rest of the session.",
+			Style: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
+			Hover: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
+			OnClick: func() {
+				s.resolveApproval(id, permission.Allow, approvalToolAlways)
+			},
+		},
+		{
+			Label: "Always allow project [p]",
+			Desc:  "Remember this tool for this project.",
+			Style: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
+			Hover: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
+			OnClick: func() {
+				s.resolveApproval(id, permission.Allow, approvalProjectAlways)
+			},
+		},
+		{
+			Label: "Deny [n]",
+			Desc:  "Do not run this tool.",
+			Style: core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true},
+			Hover: core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true, Reverse: true},
+			OnClick: func() {
+				s.resolveApproval(id, permission.Deny, approvalOnce)
+			},
+		},
+	}, th)
+	dlg.Footer.AddChild(widgets.NewText("approval.footer", widgets.TextOptions{
+		Text:  "esc deny · enter allow",
+		Style: core.Style{Fg: th.Muted},
+		Wrap:  textutil.NoWrap,
+	}).Node)
 
 	scrollKeys := scrollBoxKeyHandler(approvalScroll)
 	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
@@ -731,6 +750,9 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	st = &approvalState{id: id, toolName: toolName, input: input, decision: resp, dialog: dlg, scroll: approvalScroll}
 	s.approval = st
 	s.SetStatus("Waiting for approval: " + name)
+	if s.opts.ApprovalBridge != nil {
+		s.opts.ApprovalBridge.ApprovalRequested(id, toolName, input)
+	}
 	r := route.Route{Kind: route.Dialog, ID: "approval." + id}
 	s.nav.Bind(r, opentui.ViewBinding{
 		Node: dlg.Root, Focus: dlg.Root, Modal: true,
@@ -757,6 +779,13 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 		case approvalProjectAlways:
 			s.allowToolForProject(st.toolName)
 		}
+	}
+	if s.opts.ApprovalBridge != nil {
+		decisionText := decision.String()
+		if scope == approvalToolAlways && decision == permission.Allow {
+			decisionText = "always"
+		}
+		s.opts.ApprovalBridge.ApprovalResolved(id, st.toolName, decisionText)
 	}
 	select {
 	case st.decision <- decision:
@@ -796,4 +825,64 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 	}
 	// Parallel tool call waiting behind this one: show it now.
 	s.openNextApproval()
+}
+
+// ResolveApprovalByID answers a pending approval from a remote surface that
+// carries the request id (mobile tunnel). It returns false when no matching
+// approval is pending, so the caller can tell the user the request expired.
+func (s *Shell) ResolveApprovalByID(id string, decision permission.Decision, always bool) bool {
+	if s == nil || strings.TrimSpace(id) == "" {
+		return false
+	}
+	return s.resolveApprovalExternal(id, decision, always)
+}
+
+// ResolveCurrentApproval answers the currently pending approval from a remote
+// surface that only carries a reply token (IM). It returns false when nothing
+// is pending so the caller can treat the text as a normal message.
+func (s *Shell) ResolveCurrentApproval(decision permission.Decision, always bool) bool {
+	if s == nil {
+		return false
+	}
+	done := make(chan bool, 1)
+	s.ui(func() {
+		if s.approval == nil {
+			done <- false
+			return
+		}
+		scope := approvalOnce
+		if always {
+			scope = approvalToolAlways
+		}
+		s.resolveApproval(s.approval.id, decision, scope)
+		done <- true
+	})
+	select {
+	case ok := <-done:
+		return ok
+	case <-time.After(2 * time.Second):
+		return false
+	}
+}
+
+func (s *Shell) resolveApprovalExternal(id string, decision permission.Decision, always bool) bool {
+	done := make(chan bool, 1)
+	s.ui(func() {
+		if s.approval == nil || s.approval.id != id || s.approval.resolved {
+			done <- false
+			return
+		}
+		scope := approvalOnce
+		if always {
+			scope = approvalToolAlways
+		}
+		s.resolveApproval(id, decision, scope)
+		done <- true
+	})
+	select {
+	case ok := <-done:
+		return ok
+	case <-time.After(2 * time.Second):
+		return false
+	}
 }

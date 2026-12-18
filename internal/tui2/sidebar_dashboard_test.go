@@ -42,6 +42,15 @@ func dashTexts(rows []sidebarDashRow) []string {
 	return out
 }
 
+func dashRowIndex(sh *Shell, prefix string) int {
+	for i, row := range sh.sidebarDashboardRows() {
+		if strings.HasPrefix(dashRowText(row), prefix) {
+			return i
+		}
+	}
+	return -1
+}
+
 func TestSidebarDashboardStatsAndHotspots(t *testing.T) {
 	sim := newSim(t, 80, 25)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
@@ -340,6 +349,58 @@ func TestSidebarTodayUnchangedAndHistoryFiveScrollable(t *testing.T) {
 	waitText(t, app, sim, "Hist 7")
 }
 
+func TestSidebarConnectionsRowsOpenPanels(t *testing.T) {
+	sim := newSim(t, 100, 55)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App:         app,
+		SessionName: "connections",
+		Backend:     &fakeBackend{},
+		OnWebUIURL:  func() string { return "http://127.0.0.1:7777" },
+		OnETunnelStatus: func() ETunnelStatus {
+			return ETunnelStatus{Active: true, URL: "https://gg.example"}
+		},
+		OnShareStatus: func() string { return "https://share.example/#token=tok" },
+		OnShareStart: func() (ShareInvite, error) {
+			return ShareInvite{URL: "https://share.example/#token=tok"}, nil
+		},
+	})
+	for _, prefix := range []string{"WebUI", "etunnel", "Share"} {
+		idx, text := findDashRow(t, sh, prefix)
+		if sh.sidebarDashboardRows()[idx].Action == nil {
+			t.Fatalf("%s row is not clickable: %q", prefix, text)
+		}
+	}
+	webuiIdx, _ := findDashRow(t, sh, "WebUI")
+	etIdx, _ := findDashRow(t, sh, "etunnel")
+	shareIdx, _ := findDashRow(t, sh, "Share")
+
+	stop := startRun(t, app)
+	defer stop()
+
+	webuiIdx = uiEval(t, app, func() int { return dashRowIndex(sh, "WebUI") })
+	etIdx = uiEval(t, app, func() int { return dashRowIndex(sh, "etunnel") })
+	shareIdx = uiEval(t, app, func() int { return dashRowIndex(sh, "Share") })
+	if webuiIdx < 0 || etIdx < 0 || shareIdx < 0 {
+		t.Fatalf("connection rows missing after layout: webui=%d et=%d share=%d", webuiIdx, etIdx, shareIdx)
+	}
+
+	uiEval(t, app, func() bool { sh.sidebarDashboardRows()[webuiIdx].Action(); return true })
+	waitForUI(t, app, "webui panel", func() bool { return sh.webuiPanel != nil })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "webui panel closed", func() bool { return sh.webuiPanel == nil })
+
+	uiEval(t, app, func() bool { sh.sidebarDashboardRows()[etIdx].Action(); return true })
+	waitForUI(t, app, "et panel", func() bool { return sh.etPanel != nil })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "et panel closed", func() bool { return sh.etPanel == nil })
+
+	uiEval(t, app, func() bool { sh.sidebarDashboardRows()[shareIdx].Action(); return true })
+	waitForUI(t, app, "share panel", func() bool { return sh.sharePanel != nil })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "share panel closed", func() bool { return sh.sharePanel == nil })
+}
+
 func TestAgentBackendRecordUsageAccumulatesOnSession(t *testing.T) {
 	backend := NewAgentBackend(nil, nil)
 	ses := &session.Session{ID: "sess-usage", Vendor: "v", Endpoint: "e", Model: "m"}
@@ -360,5 +421,26 @@ func TestAgentBackendRecordUsageAccumulatesOnSession(t *testing.T) {
 	}
 	if len(ses.UsageHistory) != 2 {
 		t.Fatalf("usage history entries = %d want 2", len(ses.UsageHistory))
+	}
+}
+
+func TestSidebarSkillCountIsCachedAcrossFrames(t *testing.T) {
+	sim := newSim(t, 80, 25)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{skills: []SkillInfo{{Name: "alpha"}, {Name: "beta"}}}
+	sh := New(Options{App: app, SessionName: "dashboard-cache", Backend: backend})
+
+	// The dashboard is drawn once per frame; scrolling must not enumerate the
+	// skill catalog (which walks MCP/command state) hundreds of times.
+	for i := 0; i < 200; i++ {
+		if got := sh.sidebarSkillCount(); got != 2 {
+			t.Fatalf("skill count = %d, want 2", got)
+		}
+	}
+	backend.mu.Lock()
+	calls := backend.skillsCalls
+	backend.mu.Unlock()
+	if calls > 2 {
+		t.Fatalf("skill catalog enumerated %d times for 200 frames", calls)
 	}
 }

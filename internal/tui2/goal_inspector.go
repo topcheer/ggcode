@@ -47,7 +47,7 @@ func (s *Shell) OpenGoal() {
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
-	md := widgets.NewMarkdown("goal.body", s.markdownOpts(report))
+	md := s.newMarkdown("goal.body", s.markdownOpts(report))
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)

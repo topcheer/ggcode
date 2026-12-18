@@ -86,7 +86,7 @@ func (s *Shell) OpenInstructions() {
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
-	md := widgets.NewMarkdown("instructions.body", s.markdownOpts(contextDocsMarkdown(docs)))
+	md := s.newMarkdown("instructions.body", s.markdownOpts(contextDocsMarkdown(docs)))
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)
@@ -437,6 +437,7 @@ func (s *Shell) OpenGitDiff() {
 		Label: "Copy path", Style: core.Style{Fg: th.Accent},
 		Padding: core.Symmetric(0, 1), OnClick: copyPath,
 	})
+	copyBtn.Node.Style.FlexShrink = 0
 	dlg.Footer.AddChild(copyBtn.Node)
 	s.diffDLG = dlg
 	s.diffView = diffView

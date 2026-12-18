@@ -129,6 +129,8 @@ func (s *Shell) OpenMCPForm(editName string) {
 	dlg.Footer.AddChild(hint.Node)
 	saveBtn := widgets.NewButton("mcp.form.save", widgets.ButtonOptions{Label: "Save", Style: core.Style{Fg: th.Success, Bold: true}, Padding: core.Symmetric(0, 1), OnClick: func() { s.saveMCPForm(st) }})
 	cancelBtn := widgets.NewButton("mcp.form.cancel", widgets.ButtonOptions{Label: "Cancel", Style: core.Style{Fg: th.Muted}, Padding: core.Symmetric(0, 1), OnClick: dlg.Close})
+	saveBtn.Node.Style.FlexShrink = 0
+	cancelBtn.Node.Style.FlexShrink = 0
 	dlg.Footer.AddChild(saveBtn.Node)
 	dlg.Footer.AddChild(cancelBtn.Node)
 	origRootKey := dlg.Root.KeyFunc
