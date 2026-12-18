@@ -399,6 +399,23 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 				a.resetRuleStoreLocked()
 			}
 			a.mu.Unlock()
+			if oldDir != result.SuggestedWorkingDir {
+				// Relative paths in cached entries (read_file mtime checks,
+				// run_command cache keys built from the tool arguments only,
+				// speculative results) resolve against whichever tree was
+				// current when they were stored. After a worktree switch they
+				// would serve the previous tree's output for up to 10 minutes,
+				// so drop every cache keyed by the old working dir.
+				a.toolMemo.invalidateAll()
+				a.commandCache.invalidate()
+				a.speculator.invalidateCache()
+				// The dedup ledger fingerprints tool+args only, so without
+				// this the identical command in the new tree is replayed
+				// from the old tree's recorded result.
+				if l := a.dedupLedger(); l != nil {
+					l.reset()
+				}
+			}
 			debug.Log("agent", "working dir changed: %s -> %s (suggested by %s)", oldDir, result.SuggestedWorkingDir, tc.Name)
 		}
 
@@ -509,10 +526,18 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 		if result.HaltAgent && !result.IsError {
 			debug.Log("agent", "halt-agent: %s requested immediate loop stop; cancelling %d remaining tool calls in batch", tc.Name, len(toolCalls)-idx-1)
 			a.fillCancelledToolResults(toolCalls[idx+1:], &toolResults)
-			a.contextManager.Add(provider.Message{
-				Role:    "user",
-				Content: toolResults,
-			})
+			// fillCancelledToolResults already flushes the whole result slice
+			// when it filled anything; adding it again here wrote a second
+			// tool_result per tool_use_id into the transcript (the provider then
+			// rejects the next request with duplicate tool_result ids). Only
+			// the no-pending case is left for this call site - same shape as the
+			// ctx.Err() branch above.
+			if len(toolCalls[idx+1:]) == 0 && len(toolResults) > 0 {
+				a.contextManager.Add(provider.Message{
+					Role:    "user",
+					Content: toolResults,
+				})
+			}
 			onEvent(provider.StreamEvent{
 				Type: provider.StreamEventSystem,
 				Text: fmt.Sprintf("Agent loop stopped: %s requested immediate termination (session handover in progress, e.g. pending restart).", tc.Name),
