@@ -2,6 +2,7 @@ package agentruntime
 
 import (
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/permission"
 )
 
@@ -41,7 +42,16 @@ func BuildInteractivePermissionPolicy(cfg *config.Config, workingDir string, byp
 	policy := permission.NewConfigPolicyWithMode(rules, allowedDirs, mode)
 
 	rulesPath := permission.RulesFilePath(config.ConfigDir())
-	if data := permission.LoadRules(rulesPath); data != nil {
+	if data, err := permission.LoadRulesStrict(rulesPath); err != nil {
+		// Fail closed. Persisted deny rules and ask pins are mode-independent,
+		// so treating a corrupt file as "no rules" would let a bypass session
+		// auto-run exactly the commands the user had forbidden. Drop to the
+		// supervised (ask) default for this session until the file is fixed.
+		debug.Log("permission", "rules file %s is unusable (%v): persisted deny/ask rules are NOT applied; falling back to supervised (ask) mode - fix or delete the file to restore", rulesPath, err)
+		if policy.Mode().IsCruiseMode() {
+			policy.SetMode(permission.SupervisedMode)
+		}
+	} else {
 		data.ApplyToPolicy(policy)
 	}
 

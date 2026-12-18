@@ -11,6 +11,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/rexcache"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type CommandRuleSet struct {
@@ -203,11 +204,7 @@ func (rs *CommandRuleSet) Save(path string) error {
 		return err
 	}
 
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return util.AtomicWriteFile(path, b, 0644)
 }
 
 func compileCommandPattern(pattern string) (*regexp.Regexp, error) {
