@@ -2,7 +2,10 @@ package hooks
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/rexcache"
@@ -50,15 +53,20 @@ const (
 )
 
 type HookConfig struct {
-	OnUserMessage  []Hook `yaml:"on_user_message" json:"on_user_message"`
-	PreToolUse     []Hook `yaml:"pre_tool_use" json:"pre_tool_use"`
-	PostToolUse    []Hook `yaml:"post_tool_use" json:"post_tool_use"`
-	OnAgentStop    []Hook `yaml:"on_agent_stop" json:"on_agent_stop"`
-	OnStreamStop   []Hook `yaml:"on_stream_stop" json:"on_stream_stop"`
-	OnCompaction   []Hook `yaml:"on_compaction" json:"on_compaction"`
-	PreCompact     []Hook `yaml:"pre_compact" json:"pre_compact"`
-	OnSessionStart []Hook `yaml:"on_session_start" json:"on_session_start"`
-	OnSessionEnd   []Hook `yaml:"on_session_end" json:"on_session_end"`
+	// PassEnv lists extra environment variable names (or "NAME*" prefixes) that
+	// command hooks may inherit from the ggcode process on top of the built-in
+	// allowlist (PATH/HOME/LANG/TERM/...). Everything else in the parent env -
+	// API keys, tokens, cloud credentials - is withheld from hook subprocesses.
+	PassEnv        []string `yaml:"pass_env" json:"pass_env"`
+	OnUserMessage  []Hook   `yaml:"on_user_message" json:"on_user_message"`
+	PreToolUse     []Hook   `yaml:"pre_tool_use" json:"pre_tool_use"`
+	PostToolUse    []Hook   `yaml:"post_tool_use" json:"post_tool_use"`
+	OnAgentStop    []Hook   `yaml:"on_agent_stop" json:"on_agent_stop"`
+	OnStreamStop   []Hook   `yaml:"on_stream_stop" json:"on_stream_stop"`
+	OnCompaction   []Hook   `yaml:"on_compaction" json:"on_compaction"`
+	PreCompact     []Hook   `yaml:"pre_compact" json:"pre_compact"`
+	OnSessionStart []Hook   `yaml:"on_session_start" json:"on_session_start"`
+	OnSessionEnd   []Hook   `yaml:"on_session_end" json:"on_session_end"`
 }
 
 type HookResult struct {
@@ -92,6 +100,10 @@ type HookEnv struct {
 
 	SessionSource    string
 	SessionEndReason string
+
+	// PassEnv is filled from HookConfig.PassEnv by Dispatch; the list-style
+	// Run*Hooks callers set it themselves so hooks.pass_env applies everywhere.
+	PassEnv []string
 
 	TokenBefore int
 	TokenAfter  int
@@ -148,7 +160,25 @@ func ValidateHooks(cfg HookConfig) []string {
 	validate("on_session_start", cfg.OnSessionStart)
 	validate("on_session_end", cfg.OnSessionEnd)
 
+	for i, pattern := range cfg.PassEnv {
+		if err := validatePassEnvPattern(pattern); err != nil {
+			errs = append(errs, fmt.Sprintf("pass_env[%d]: %v", i, err))
+		}
+	}
+
 	return errs
+}
+
+var passEnvNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\*?$`)
+
+func validatePassEnvPattern(pattern string) error {
+	if strings.TrimSpace(pattern) == "" {
+		return errors.New("empty pattern")
+	}
+	if !passEnvNameRe.MatchString(pattern) {
+		return fmt.Errorf("invalid env name or prefix %q (use NAME or NAME*)", pattern)
+	}
+	return nil
 }
 
 func TestMatch(mode, pattern, toolName, rawInput string) (bool, error) {

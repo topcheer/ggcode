@@ -15,8 +15,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
@@ -25,6 +27,9 @@ import (
 )
 
 func Dispatch(cfg HookConfig, env HookEnv) HookResult {
+	if len(cfg.PassEnv) > 0 && len(env.PassEnv) == 0 {
+		env.PassEnv = cfg.PassEnv
+	}
 	var hooks []Hook
 	switch env.Event {
 	case EventOnUserMessage:
@@ -587,7 +592,7 @@ func buildHookEnv(env HookEnv, payloadJSON string) []string {
 	if rawTrunc {
 		extra = append(extra, "GGCODE_RAW_INPUT_TRUNCATED=1")
 	}
-	return append(filterEnviron(os.Environ(),
+	return append(filterEnviron(selectHookEnv(os.Environ(), env.PassEnv, env.Event),
 		"GGCODE_HOOK_PAYLOAD", "GGCODE_HOOK_EVENT", "GGCODE_RAW_INPUT",
 		"GGCODE_RAW_INPUT_TRUNCATED",
 		"GGCODE_TOOL_NAME", "GGCODE_TOOL_SUCCESS", "GGCODE_TOOL_ERROR",
@@ -595,6 +600,130 @@ func buildHookEnv(env HookEnv, payloadJSON string) []string {
 		"GGCODE_SESSION_SOURCE", "GGCODE_SESSION_END_REASON",
 	), extra...)
 }
+
+// hookEnvPassExact is the built-in allowlist of environment variables that
+// command-hook subprocesses inherit from the ggcode process. Everything not
+// listed here (and not matched by hooks.pass_env) is withheld, so API keys,
+// tokens and cloud credentials in the parent env never reach hook scripts.
+var hookEnvPassExact = map[string]struct{}{
+	"PATH": {}, "HOME": {}, "SHELL": {}, "USER": {}, "LOGNAME": {},
+	"TERM": {}, "TERM_PROGRAM": {}, "TERM_PROGRAM_VERSION": {}, "COLORTERM": {},
+	"LANG": {}, "LANGUAGE": {}, "TZ": {},
+	"TMPDIR": {}, "TMP": {}, "TEMP": {}, "PWD": {},
+	// Windows: without SYSTEMROOT/WINDIR the child cannot load system DLLs or
+	// the certificate store; without PATHEXT/COMSPEC shell resolution breaks.
+	"SYSTEMROOT": {}, "WINDIR": {}, "COMSPEC": {}, "PATHEXT": {},
+	"APPDATA": {}, "LOCALAPPDATA": {}, "USERPROFILE": {}, "PROGRAMDATA": {},
+	"PROGRAMFILES": {}, "PROGRAMFILES(X86)": {}, "PROGRAMW6432": {},
+	"COMMONPROGRAMFILES": {}, "COMMONPROGRAMFILES(X86)": {}, "COMMONPROGRAMW6432": {},
+	"HOMEDRIVE": {}, "HOMEPATH": {}, "USERNAME": {}, "USERDOMAIN": {},
+	"OS": {}, "PROCESSOR_ARCHITECTURE": {}, "PROCESSOR_IDENTIFIER": {},
+	"NUMBER_OF_PROCESSORS": {},
+	// Non-secret toolchain locations hooks commonly resolve binaries through.
+	"GOPATH": {}, "GOROOT": {}, "GOBIN": {}, "GOMODCACHE": {}, "GOCACHE": {}, "GOTOOLCHAIN": {},
+	"CARGO_HOME": {}, "RUSTUP_HOME": {}, "JAVA_HOME": {},
+	"ANDROID_HOME": {}, "ANDROID_SDK_ROOT": {},
+	"PYTHONPATH": {}, "PYTHONUNBUFFERED": {}, "PYENV_ROOT": {},
+	"NODE_PATH": {}, "NVM_DIR": {}, "VOLTA_HOME": {}, "PNPM_HOME": {}, "DOTNET_ROOT": {},
+}
+
+// hookEnvPassPrefixes are always forwarded as a family (locale, XDG dirs).
+var hookEnvPassPrefixes = []string{"LC_", "XDG_"}
+
+// hookEnvSecretMarkers: a GGCODE_* (or other allowlisted-prefix) variable whose
+// name looks like a credential is never forwarded implicitly.
+var hookEnvSecretMarkers = []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTH"}
+
+func hookEnvLooksSecret(name string) bool {
+	up := strings.ToUpper(name)
+	for _, m := range hookEnvSecretMarkers {
+		if strings.Contains(up, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func hookEnvAllowed(name string) bool {
+	up := strings.ToUpper(name)
+	if _, ok := hookEnvPassExact[up]; ok {
+		return true
+	}
+	for _, p := range hookEnvPassPrefixes {
+		if strings.HasPrefix(up, p) {
+			return true
+		}
+	}
+	if strings.HasPrefix(name, "GGCODE_") && !hookEnvLooksSecret(name) {
+		return true
+	}
+	return false
+}
+
+// passEnvMatches reports whether an env var name is covered by a hooks.pass_env
+// entry: exact name, or a trailing-* prefix glob ("GITHUB_*"). Matching is
+// case-insensitive on Windows, where env names are case-insensitive.
+func passEnvMatches(pattern, name string) bool {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		return false
+	}
+	if strings.HasSuffix(pattern, "*") {
+		return strings.HasPrefix(strings.ToUpper(name), strings.ToUpper(strings.TrimSuffix(pattern, "*")))
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(pattern, name)
+	}
+	return pattern == name
+}
+
+// selectHookEnv keeps only the allowlisted (+ hooks.pass_env) variables from
+// environ, preserving order. Dropped names are logged once per process (names
+// only, never values) so users can see what to add to hooks.pass_env.
+func selectHookEnv(environ []string, passEnv []string, event string) []string {
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		i := strings.IndexByte(kv, '=')
+		if i <= 0 {
+			continue
+		}
+		name := kv[:i]
+		if hookEnvAllowed(name) {
+			out = append(out, kv)
+			continue
+		}
+		for _, p := range passEnv {
+			if passEnvMatches(p, name) {
+				out = append(out, kv)
+				break
+			}
+		}
+	}
+	hookEnvDropLogOnce.Do(func() {
+		if len(out) == len(environ) {
+			return
+		}
+		kept := make(map[string]struct{}, len(out))
+		for _, kv := range out {
+			kept[kv[:strings.IndexByte(kv, '=')]] = struct{}{}
+		}
+		var dropped []string
+		for _, kv := range environ {
+			i := strings.IndexByte(kv, '=')
+			if i <= 0 {
+				continue
+			}
+			if _, ok := kept[kv[:i]]; !ok {
+				dropped = append(dropped, kv[:i])
+			}
+		}
+		debug.Log("hooks", "%s: withheld %d env var(s) from hook subprocess (add to hooks.pass_env to forward): %s",
+			event, len(dropped), strings.Join(dropped, ","))
+	})
+	return out
+}
+
+var hookEnvDropLogOnce sync.Once
 
 func filterEnviron(environ []string, keys ...string) []string {
 	drop := make(map[string]struct{}, len(keys))

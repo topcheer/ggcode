@@ -762,6 +762,14 @@ hooks:
     - match: "*"
       command: "echo 'stream complete' >> /tmp/ggcode-streams.log"
 
+  # Command hooks inherit only an allowlist of the ggcode process environment
+  # (PATH/HOME/LANG/TERM/... and non-secret GGCODE_* vars); API keys and tokens
+  # in the parent env are withheld. List names (or "NAME*" prefixes) here to
+  # forward specific variables, e.g. for a release hook that calls gh.
+  # pass_env:
+  #   - GITHUB_TOKEN
+  #   - MY_TOOL_*
+
 # External tool plugins
 plugins:
   - name: my-tools

@@ -345,6 +345,9 @@ func (*Config) diffHooks(current, global *hooks.HookConfig, delta map[string]int
 	if len(current.PostToolUse) > 0 && !hookSlicesEqual(current.PostToolUse, global.PostToolUse) {
 		hookDelta["post_tool_use"] = current.PostToolUse
 	}
+	if len(current.PassEnv) > 0 && !reflect.DeepEqual(current.PassEnv, global.PassEnv) {
+		hookDelta["pass_env"] = current.PassEnv
+	}
 	if len(hookDelta) > 0 {
 		delta["hooks"] = hookDelta
 	}

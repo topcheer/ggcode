@@ -117,6 +117,7 @@ func (a *Agent) buildRunTurnContextD1(ctx context.Context, content []provider.Co
 		Workspace:   workDir,
 		WorkingDir:  workDir,
 		UserMessage: userText,
+		PassEnv:     hookCfg.PassEnv,
 	})
 	if !userMsgResult.Allowed {
 		onEvent(provider.StreamEvent{

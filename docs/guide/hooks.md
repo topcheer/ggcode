@@ -181,6 +181,28 @@ Fields populated per event:
 | `${TOOL_NAME}`, `${FILE_PATH}`, etc. | Template expansion in command string |
 | Unknown `$VAR` | Preserved for shell expansion |
 
+#### Inherited environment
+
+Command hooks do **not** inherit the ggcode process environment wholesale. API keys, tokens and cloud credentials that happen to be set for ggcode (for example `GITHUB_TOKEN`, `OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY`) never reach hook scripts, including project-level hooks that arrive with a cloned repository. Hooks receive only:
+
+- an allowlist of non-secret variables: `PATH`, `HOME`, `SHELL`, `USER`, `LOGNAME`, `TERM*`, `COLORTERM`, `LANG`, `LANGUAGE`, `LC_*`, `TZ`, `TMPDIR`/`TMP`/`TEMP`, `PWD`, `XDG_*`, toolchain locations (`GOPATH`, `GOROOT`, `CARGO_HOME`, `JAVA_HOME`, `NODE_PATH`, `NVM_DIR`, ...) and the Windows variables needed to start a process;
+- `GGCODE_*` variables whose name does not look like a credential (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `AUTH` in the name are withheld);
+- the hook payload variables listed above.
+
+To forward anything else, list it under `hooks.pass_env` (exact name or `NAME*` prefix). A per-workspace `pass_env` applies only while the global config has none:
+
+```yaml
+hooks:
+  pass_env:
+    - GITHUB_TOKEN     # a release hook that calls gh
+    - MY_TOOL_*        # every MY_TOOL_... variable
+  post_tool_use:
+    - match: run_command
+      command: ./scripts/notify.sh
+```
+
+Withheld names (never values) are logged once in the `hooks` debug category so you can see what to add.
+
 ### http hooks
 
 | Channel | Content |

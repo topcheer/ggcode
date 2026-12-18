@@ -360,6 +360,10 @@ func mergeHookConfig(global, instance *hooks.HookConfig, tracked map[string]bool
 		global.PostToolUse = instance.PostToolUse
 		tracked["hooks"] = true
 	}
+	if len(global.PassEnv) == 0 && len(instance.PassEnv) > 0 {
+		global.PassEnv = instance.PassEnv
+		tracked["hooks"] = true
+	}
 }
 
 func (c *Config) SaveInstance(workspace string) error {
