@@ -305,6 +305,36 @@ func TestCommitSlashBuildsPromptAndSubmitsIt(t *testing.T) {
 	}
 }
 
+func TestNickSlashUsesHostIdentityLogic(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var inputs []string
+	sh := New(Options{
+		App: app, SessionName: "nick", Backend: &fakeBackend{},
+		OnNickChange: func(input string) (string, error) {
+			inputs = append(inputs, input)
+			if input == "" {
+				return "Current: alice_dev (role: dev, team: demo, agent: alice_dev_agent)", nil
+			}
+			return "Set: alice_dev (role: dev, team: team, agent: alice_dev_agent)", nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/nick")
+	waitForUI(t, app, "current identity hook", func() bool { return len(inputs) == 1 && inputs[0] == "" })
+	waitText(t, app, sim, "Current: alice_dev")
+
+	typeAndEnter(sim, "/nick alice@dev@team")
+	waitForUI(t, app, "raw identity hook", func() bool { return len(inputs) == 2 && inputs[1] == "alice@dev@team" })
+	waitText(t, app, sim, "Set: alice_dev")
+	if !strings.Contains(strings.Join(entriesText(sh), "\n"), "Usage: /nick") {
+		return
+	}
+	t.Fatal("empty /nick must report the current identity, not usage")
+}
+
 func TestBatchThreeSlashCommandsUseHooks(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
@@ -314,7 +344,7 @@ func TestBatchThreeSlashCommandsUseHooks(t *testing.T) {
 		App: app, SessionName: "batch3", Backend: backend,
 		OnLanguageChange: func(lang string) error { language = lang; return nil },
 		OnStyleChange:    func(s string) error { style = s; return nil },
-		OnNickChange:     func(n string) error { nick = n; return nil },
+		OnNickChange:     func(n string) (string, error) { nick = n; return "Set: " + n, nil },
 		OnReflect:        func() (string, error) { return "reflection text", nil },
 	})
 	startRun(t, app)

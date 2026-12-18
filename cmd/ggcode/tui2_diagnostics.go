@@ -488,6 +488,32 @@ func openTUIKnightReport(k *knight.Knight, cfg *config.Config, arg string) strin
 	}
 }
 
+// openTUILanChatNick implements /nick for the opentui frontend. With no
+// argument it reports the current identity; otherwise it parses
+// name[@role][@team], defaults the team from the workspace, and applies it.
+func openTUILanChatNick(hub *lanchat.Hub, input string) (string, error) {
+	if hub == nil {
+		return "", fmt.Errorf("LAN chat is not active")
+	}
+	input = strings.TrimSpace(input)
+	if input == "" {
+		return fmt.Sprintf("Current: %s (role: %s, team: %s, agent: %s)",
+			hub.HumanNick(), hub.Role(), hub.Team(), hub.AgentNick()), nil
+	}
+	nick, role, team := lanchat.ParseNickRoleTeam(input)
+	if !lanchat.HasTeamSegment(input) {
+		team = hub.WorkspaceDefaultTeam()
+	}
+	if nick == "" {
+		return "", fmt.Errorf("nickname cannot be empty (format: /nick name[@role][@team])")
+	}
+	if err := hub.SetNickRoleTeam(nick, role, team); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Set: %s (role: %s, team: %s, agent: %s)",
+		hub.HumanNick(), role, team, hub.AgentNick()), nil
+}
+
 // openTUILanChatReport renders LAN chat node status, peers and messages.
 func openTUILanChatReport(hub *lanchat.Hub, arg string) string {
 	if hub == nil {

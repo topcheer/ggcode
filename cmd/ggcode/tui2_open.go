@@ -556,11 +556,11 @@ func runOpenTUI(
 			cfg.OutputStyle = normalized
 			return cfg.Save()
 		},
-		OnNickChange: func(nick string) error {
+		OnNickChange: func(input string) (string, error) {
 			if deps.lanchat == nil {
-				return fmt.Errorf("LAN chat is not active")
+				return "", fmt.Errorf("LAN chat is not active")
 			}
-			return deps.lanchat.SetNickRole(nick, deps.lanchat.Role())
+			return openTUILanChatNick(deps.lanchat, input)
 		},
 		OnReviewPrompt: func() (string, error) {
 			rev := exec.Command("git", "rev-parse", "--is-inside-work-tree")
