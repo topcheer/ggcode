@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -143,19 +144,16 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 	pingDone := s.startPingLoop(conn)
 	defer close(pingDone)
 
-	writeCh := make(chan interface{}, 64)
-	writeDone := s.startWriteLoop(conn, writeCh)
+	out := newWSOutbound(wsWriteBuffer)
+	writeDone := s.startWriteLoop(conn, out)
 	// 队列事件 sink 注册:断开时注销(快照在 send 定义后推送)
-	unregisterQueue := s.registerQueueSink(writeCh)
+	unregisterQueue := s.registerQueueSink(out)
 	defer unregisterQueue()
 
-	send := func(msg interface{}) {
-		select {
-		case writeCh <- msg:
-		default:
-			debug.Log("webui", "ws write channel full, dropping message")
-		}
-	}
+	// 所有出站发送都经 out:send 非阻塞满则丢;sendTerminal/队列事件等待缓冲区。
+	// 发布方(InteractionHub 回调、队列事件 goroutine)在断开后仍可能在途,
+	// out 的数据通道永不关闭,所以迟到的发送只丢弃、不会 panic 在发布方 goroutine。
+	send := out.send
 
 	deltaDrops := int64(0)
 	// 连接建立先推一次队列全量快照(重连/切会话后同步)
@@ -165,10 +163,8 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 			msg["dropped_deltas"] = deltaDrops
 			deltaDrops = 0
 		}
-		select {
-		case writeCh <- msg:
-		case <-time.After(5 * time.Second):
-			debug.Log("webui", "ws write channel full on TERMINAL message, dropped after 5s")
+		if !out.sendWait(msg, 5*time.Second) {
+			debug.Log("webui", "ws write channel unavailable (closed or full for 5s), dropped TERMINAL message %v", msg["type"])
 		}
 	}
 	routeEvent := func(event provider.StreamEvent) {
@@ -179,9 +175,7 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 		}
 		switch m["type"] {
 		case "text_delta", "tool_call_chunk":
-			select {
-			case writeCh <- m:
-			default:
+			if !out.trySend(m) {
 				atomic.AddInt64(&deltaDrops, 1)
 				debug.Log("webui", "ws write channel full, dropping delta")
 			}
@@ -220,7 +214,7 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 			if unsubInteractions != nil {
 				unsubInteractions()
 			}
-			close(writeCh)
+			out.close()
 			<-writeDone
 			return
 		}
@@ -302,14 +296,95 @@ func (s *Server) startPingLoop(conn *websocket.Conn) chan struct{} {
 	return pingDone
 }
 
-// startWriteLoop 单写者泵;调用方 close(writeCh) 后等 writeDone 排空。
-func (s *Server) startWriteLoop(conn *websocket.Conn, writeCh <-chan interface{}) chan struct{} {
+// wsWriteBuffer 是单条 WS 连接的出站缓冲深度(增量事件满则丢,终止性事件等待)。
+const wsWriteBuffer = 64
+
+// wsOutbound 是一条 WS 连接的出站通道。数据通道 ch 永不关闭,退出由 done 驱动:
+// 发送方不止 handler 自己——InteractionHub 在锁内拷贝订阅回调后在锁外逐个调用,
+// EmitQueueEvent 为每个 sink 起独立 goroutine 等待缓冲区——断开路径(unsub → 关闭)
+// 之后仍可能有在途发送。此前 close(writeCh) 让这些迟到的 `writeCh <- msg` 在
+// 发布方 goroutine 上 panic(send on closed channel;发布方是 TUI Update 循环 /
+// IM bridge,不在 safego 内,进程直接崩溃)。等待缓冲区的发送同时监听 done,
+// 断开后立即返回而不是等满超时。
+type wsOutbound struct {
+	ch   chan interface{}
+	done chan struct{}
+	once sync.Once
+}
+
+func newWSOutbound(buf int) *wsOutbound {
+	return &wsOutbound{ch: make(chan interface{}, buf), done: make(chan struct{})}
+}
+
+// send 非阻塞投递:缓冲区满或连接已关闭则丢弃(前端有快照/重连兜底)。
+func (o *wsOutbound) send(msg interface{}) {
+	if !o.trySend(msg) {
+		debug.Log("webui", "ws write channel full or closed, dropping message")
+	}
+}
+
+// closed 报告出站是否已关闭(之后任何发送都只丢弃)。
+func (o *wsOutbound) closed() bool {
+	select {
+	case <-o.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// trySend 非阻塞投递并报告是否入队(增量事件按此计丢帧);连接已关闭则不投递。
+func (o *wsOutbound) trySend(msg interface{}) bool {
+	if o.closed() {
+		return false
+	}
+	select {
+	case o.ch <- msg:
+		return true
+	case <-o.done:
+		return false
+	default:
+		return false
+	}
+}
+
+// sendWait 最多等待 timeout 让出缓冲区(终止性消息 / 队列事件不可丢);
+// 连接已关闭或等待超时返回 false。
+func (o *wsOutbound) sendWait(msg interface{}, timeout time.Duration) bool {
+	if o.closed() {
+		return false
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case o.ch <- msg:
+		return true
+	case <-o.done:
+		return false
+	case <-timer.C:
+		return false
+	}
+}
+
+// close 标记出站关闭:唤醒写泵与等待缓冲区的发送方;可重复调用。
+func (o *wsOutbound) close() {
+	o.once.Do(func() { close(o.done) })
+}
+
+// startWriteLoop 单写者泵;调用方 out.close() 后等 writeDone 退出。
+// 数据通道永不关闭(多发送方),退出由 done 驱动。
+func (s *Server) startWriteLoop(conn *websocket.Conn, out *wsOutbound) chan struct{} {
 	writeDone := make(chan struct{})
 	safego.Go("webui.ws.writeLoop", func() {
 		defer close(writeDone)
-		for msg := range writeCh {
-			if err := conn.WriteJSON(msg); err != nil {
-				debug.Log("webui", "ws write error: %v", err)
+		for {
+			select {
+			case msg := <-out.ch:
+				if err := conn.WriteJSON(msg); err != nil {
+					debug.Log("webui", "ws write error: %v", err)
+					return
+				}
+			case <-out.done:
 				return
 			}
 		}

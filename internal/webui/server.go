@@ -161,7 +161,7 @@ type Server struct {
 	chatControlsFn  func() map[string]string
 	queueSnapshotFn func() []string
 	wsMu            sync.Mutex
-	queueSinks      map[chan interface{}]struct{}
+	queueSinks      map[*wsOutbound]struct{}
 	a2aDiscoverFn   A2ADiscoverFunc
 	knightStatusFn  KnightStatusFunc
 	knightActionFn  KnightActionFunc
@@ -236,7 +236,7 @@ func NewServer(cfg *config.Config) *Server {
 		mux:        http.NewServeMux(),
 		saveScope:  "global",
 		authToken:  generateAuthToken(),
-		queueSinks: make(map[chan interface{}]struct{}),
+		queueSinks: make(map[*wsOutbound]struct{}),
 	}
 	s.routes()
 	return s
