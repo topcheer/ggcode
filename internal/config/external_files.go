@@ -202,7 +202,15 @@ func SaveIMConfig(configDir string, im *IMConfig) error {
 	if err != nil {
 		return err
 	}
-	return writeSecureConfigFile(path, out)
+	if err := writeSecureConfigFile(path, out); err != nil {
+		return err
+	}
+	if migrated, migrateErr := MigrateIMFilePlaintextAPIKeys(path, ""); migrateErr != nil {
+		return fmt.Errorf("im.yaml saved, but migrating plaintext secrets out of %s failed (they remain readable on disk): %w", path, migrateErr)
+	} else if len(migrated) > 0 {
+		debug.Log("config", "SaveIMConfig: migrated %d plaintext secrets out of im.yaml", len(migrated))
+	}
+	return nil
 }
 
 func SaveMCPServers(configDir string, servers []MCPServerConfig) error {
@@ -262,7 +270,15 @@ func SaveMCPServers(configDir string, servers []MCPServerConfig) error {
 			}
 		}
 	}
-	return writeSecureConfigFile(path, out)
+	if err := writeSecureConfigFile(path, out); err != nil {
+		return err
+	}
+	if migrated, migrateErr := MigrateMCPServersFilePlaintextAPIKeys(path, ""); migrateErr != nil {
+		return fmt.Errorf("mcp_servers.yaml saved, but migrating plaintext secrets out of %s failed (they remain readable on disk): %w", path, migrateErr)
+	} else if len(migrated) > 0 {
+		debug.Log("config", "SaveMCPServers: migrated %d plaintext secrets out of mcp_servers.yaml", len(migrated))
+	}
+	return nil
 }
 
 func alignByName(existing, out []interface{}) []interface{} {
