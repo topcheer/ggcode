@@ -107,3 +107,26 @@ func TestCreateSessionRewriteTemp_CarriesOriginalMode(t *testing.T) {
 		})
 	}
 }
+
+// Session paths come from validSessionID-checked ids, so a ".." element can
+// never be legitimate; the helper refuses one instead of passing it to the
+// path-based syscalls.
+func TestCreateSessionRewriteTemp_RejectsDotDotInEitherPath(t *testing.T) {
+	// Built by concatenation: filepath.Join would clean the ".." away.
+	dir := t.TempDir()
+	cases := []struct{ name, tmp, path string }{
+		{"dotdot in original", dir + "/s.jsonl.tmp", dir + "/../s.jsonl"},
+		{"dotdot in temp", dir + "/../s.jsonl.tmp", dir + "/s.jsonl"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if f, err := createSessionRewriteTemp(tc.tmp, tc.path); err == nil {
+				f.Close()
+				t.Fatalf("expected the '..' path to be rejected")
+			}
+		})
+	}
+	if _, err := os.Stat(dir + "/../s.jsonl.tmp"); !os.IsNotExist(err) {
+		t.Fatal("rejected call must not create a temp file")
+	}
+}
