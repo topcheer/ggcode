@@ -40,22 +40,40 @@ type Sources struct {
 	Now func() time.Time
 }
 
+// MaxSnapshotLimit bounds a caller-supplied page size (limit_conversation /
+// limit_activity). The request comes off the wire, and an unbounded limit
+// used to overflow cursor+limit inside the slice adapters and panic the
+// snapshot handler before it could answer.
+const MaxSnapshotLimit = 1000
+
+// snapshotLimit bounds a page size: non-positive values fall back to def,
+// anything above MaxSnapshotLimit is clamped.
+func snapshotLimit(n, def int) int {
+	switch {
+	case n <= 0:
+		return def
+	case n > MaxSnapshotLimit:
+		return MaxSnapshotLimit
+	}
+	return n
+}
+
 func (s *Sources) convLimit(req a2a.SnapshotRequest) int {
 	if req.LimitConv > 0 {
-		return req.LimitConv
+		return snapshotLimit(req.LimitConv, 20)
 	}
 	if s.DefaultConvLimit > 0 {
-		return s.DefaultConvLimit
+		return snapshotLimit(s.DefaultConvLimit, 20)
 	}
 	return 20
 }
 
 func (s *Sources) actLimit(req a2a.SnapshotRequest) int {
 	if req.LimitAct > 0 {
-		return req.LimitAct
+		return snapshotLimit(req.LimitAct, 50)
 	}
 	if s.DefaultActLimit > 0 {
-		return s.DefaultActLimit
+		return snapshotLimit(s.DefaultActLimit, 50)
 	}
 	return 50
 }
@@ -164,15 +182,22 @@ func (s *Sources) RuntimeSnapshotV3(req a2a.SnapshotRequest) (*a2a.RuntimeSnapsh
 }
 
 // ConversationFromTurns adapts a simple slice (no pagination) to the cursor
-// contract: the cursor is a plain index into the remaining tail.
+// contract: the cursor is a plain index into the remaining tail. A cursor
+// outside [0, len] (stale after the turn list shrank, or garbage) has no
+// position to resume from, so it yields an empty, untruncated page rather
+// than restarting from the top; the page size is clamped to
+// MaxSnapshotLimit so start+limit cannot overflow.
 func ConversationFromTurns(all []a2a.RuntimeConversationTurn) func(cursor string, limit int) ([]a2a.RuntimeConversationTurn, string, bool) {
 	return func(cursor string, limit int) ([]a2a.RuntimeConversationTurn, string, bool) {
 		start := 0
 		if cursor != "" {
-			if n, err := strconv.Atoi(cursor); err == nil && n > 0 && n <= len(all) {
-				start = n
+			n, err := strconv.Atoi(cursor)
+			if err != nil || n < 0 || n > len(all) {
+				return nil, "", false
 			}
+			start = n
 		}
+		limit = snapshotLimit(limit, 20)
 		end := start + limit
 		trunc := false
 		if end >= len(all) {
