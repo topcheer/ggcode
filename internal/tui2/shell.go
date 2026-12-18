@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/filemention"
 	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/permission"
@@ -489,18 +488,11 @@ func New(opts Options) *Shell {
 		if sticky == nil {
 			sticky = createdSticky
 		}
-		if appScreen == nil {
-			if raw, err := tcell.NewScreen(); err == nil {
-				appScreen = raw
-			}
-		}
-		if appScreen != nil {
-			appScreen = newFrameThrottleScreen(appScreen, 16*time.Millisecond)
-		}
 		opts.App = opentui.New(opentui.Options{
-			Screen: appScreen,
-			Mouse:  true,
-			Title:  title,
+			Screen:        appScreen,
+			Mouse:         true,
+			Title:         title,
+			FrameInterval: 16 * time.Millisecond,
 		})
 	}
 	if opts.SessionName == "" {
