@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -57,6 +59,13 @@ type kgEdge struct {
 type kgStore struct {
 	Nodes map[string]*kgNode `json:"nodes"`
 	Edges []kgEdge           `json:"edges"`
+	// Tombstones persists node deletions (id -> deletion time) so OTHER
+	// instances sharing the file honor them too: a stale instance's
+	// save-time disk merge must not resurrect a node another instance
+	// deleted. A node re-created later (UpdatedAt after the deletion) is a
+	// new fact and survives. omitempty keeps the on-disk format unchanged
+	// for stores that never deleted anything.
+	Tombstones map[string]time.Time `json:"tombstones,omitempty"`
 }
 
 type kgParams struct {
@@ -202,6 +211,7 @@ func (t *KnowledgeGraphTool) doAdd(s *kgStore, p *kgParams) (Result, error) {
 
 	now := time.Now()
 	delete(t.tombstones, id) // explicit re-add of a deleted id clears its tombstone
+	delete(s.Tombstones, id)
 
 	prevTitle := ""
 	if ex, ok := s.Nodes[id]; ok {
@@ -422,7 +432,14 @@ func (t *KnowledgeGraphTool) doDelete(s *kgStore, p *kgParams) (Result, error) {
 	if t.tombstones == nil {
 		t.tombstones = make(map[string]time.Time)
 	}
-	t.tombstones[p.ID] = time.Now()
+	at := time.Now()
+	t.tombstones[p.ID] = at
+	// Persist the tombstone: another instance holding a pre-delete cache
+	// must drop the node on its next save instead of resurrecting it.
+	if s.Tombstones == nil {
+		s.Tombstones = make(map[string]time.Time)
+	}
+	s.Tombstones[p.ID] = at
 	newEdges := s.Edges[:0]
 	rm := 0
 	for _, edge := range s.Edges {
@@ -609,6 +626,7 @@ func (t *KnowledgeGraphTool) load() (*kgStore, error) {
 	}
 	t.cache = &s
 	t.loaded = true
+	t.absorbTombstones(s.Tombstones)
 	return t.cache, nil
 }
 
@@ -618,15 +636,49 @@ func (t *KnowledgeGraphTool) save(s *kgStore) error {
 		return err
 	}
 
+	// The read-merge-write below must be one atomic step against other
+	// instances sharing this file (a Clone() sub-agent, another seat). Two
+	// unsynchronized saves could both read the old disk state before either
+	// rename landed, and the second write silently dropped the first one's
+	// nodes/edges - or raced on the shared .tmp name. The lock is held
+	// through the rename; a crashed holder releases it with its process.
+	unlock, err := util.FileLock(t.kgPath() + ".lock")
+	if err != nil {
+		return fmt.Errorf("lock knowledge graph: %w", err)
+	}
+	defer unlock()
+
 	if disk := t.readDiskFresh(); disk != nil {
+		// Deletions recorded by other instances apply to this save too.
+		t.absorbTombstones(disk.Tombstones)
+		if len(t.tombstones) > 0 {
+			if s.Tombstones == nil {
+				s.Tombstones = make(map[string]time.Time, len(t.tombstones))
+			}
+			for id, at := range t.tombstones {
+				if prev, ok := s.Tombstones[id]; !ok || at.After(prev) {
+					s.Tombstones[id] = at
+				}
+			}
+		}
 		s = t.applyTombstones(mergeKGStores(disk, s))
+		// A tombstone whose node survived (re-created after the deletion)
+		// is spent: drop it so it is not carried in the file forever.
+		for id := range s.Tombstones {
+			if _, ok := s.Nodes[id]; ok {
+				delete(s.Tombstones, id)
+				delete(t.tombstones, id)
+			}
+		}
 		t.cache = s
 	}
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := t.kgPath() + ".tmp"
+	// Per-writer temp name: an older instance (pre-lock) or an external
+	// process may still write the shared .tmp path.
+	tmp := fmt.Sprintf("%s.%d.tmp", t.kgPath(), os.Getpid())
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
 	}
@@ -652,24 +704,60 @@ func (t *KnowledgeGraphTool) readDiskFresh() *kgStore {
 	return &s
 }
 
-func mergeKGStores(disk, mem *kgStore) *kgStore {
-	for id, n := range disk.Nodes {
-		if _, ok := mem.Nodes[id]; !ok {
-			mem.Nodes[id] = n
+// absorbTombstones merges on-disk tombstones into this instance's set: a
+// deletion made by another instance applies here as well.
+func (t *KnowledgeGraphTool) absorbTombstones(disk map[string]time.Time) {
+	for id, at := range disk {
+		if t.tombstones == nil {
+			t.tombstones = make(map[string]time.Time)
+		}
+		if prev, ok := t.tombstones[id]; !ok || at.After(prev) {
+			t.tombstones[id] = at
 		}
 	}
-	have := make(map[string]bool, len(mem.Edges))
-	for _, e := range mem.Edges {
-		have[e.From+"\x00"+e.To+"\x00"+e.Type] = true
+}
+
+func mergeKGStores(disk, mem *kgStore) *kgStore {
+	for id, dn := range disk.Nodes {
+		mn, ok := mem.Nodes[id]
+		if !ok {
+			mem.Nodes[id] = dn
+			continue
+		}
+		// Same id on both sides: keep the newer write. A stale instance
+		// must not revert another instance's later update; ties keep the
+		// in-memory copy, the one this instance just edited.
+		if dn.UpdatedAt.After(mn.UpdatedAt) {
+			mem.Nodes[id] = dn
+		}
+	}
+	idx := make(map[string]int, len(mem.Edges))
+	for i, e := range mem.Edges {
+		idx[kgEdgeID(e)] = i
 	}
 	for _, e := range disk.Edges {
-		k := e.From + "\x00" + e.To + "\x00" + e.Type
-		if !have[k] {
-			mem.Edges = append(mem.Edges, e)
-			have[k] = true
+		k := kgEdgeID(e)
+		if i, ok := idx[k]; ok {
+			memE := mem.Edges[i]
+			// An invalidation (ValidUntil set) made by another instance
+			// after this one loaded must survive.
+			if e.ValidUntil != nil && (memE.ValidUntil == nil || memE.ValidUntil.Before(*e.ValidUntil)) {
+				mem.Edges[i] = e
+			}
+			continue
 		}
+		idx[k] = len(mem.Edges)
+		mem.Edges = append(mem.Edges, e)
 	}
 	return mem
+}
+
+// kgEdgeID identifies one validity interval of an edge. The triple
+// (from, to, type) is NOT unique: a re-link after invalidate records a
+// second interval of the same edge at a later RecordedAt. ValidUntil is
+// mutable (invalidate) and therefore not part of the identity.
+func kgEdgeID(e kgEdge) string {
+	return strings.Join([]string{e.From, e.To, e.Type, e.RecordedAt.Format(time.RFC3339Nano)}, "\x00")
 }
 
 // applyTombstones removes the nodes this instance deleted (and edges touching
