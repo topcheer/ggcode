@@ -3,6 +3,7 @@ package tui2
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // transcriptMarkdown renders the visible transcript as portable Markdown for
@@ -119,5 +120,34 @@ func (s *Shell) copyTranscriptMarkdown() {
 
 // TranscriptMarkdown returns the visible transcript as portable Markdown.
 // Exported for hosts that need a stream view without reaching into shell
-// internals.
+// internals. UI-thread only: it walks s.entries and reads Entry.Text while
+// the UI thread appends streamed text.
 func (s *Shell) TranscriptMarkdown() string { return s.transcriptMarkdown() }
+
+// transcriptSyncTimeout bounds how long an off-UI caller waits for the UI
+// thread to render a snapshot before giving up, so the stream frame loop
+// never stalls on a busy or shutting-down UI thread.
+const transcriptSyncTimeout = 2 * time.Second
+
+// TranscriptMarkdownSync is the off-UI-thread variant of TranscriptMarkdown
+// for goroutines such as the stream frame loop. The snapshot is rendered on
+// the UI thread via s.ui and handed back over a channel; a caller that is
+// answered within transcriptSyncTimeout gets a consistent view, otherwise ""
+// is returned and the caller is expected to keep its previous snapshot.
+func (s *Shell) TranscriptMarkdownSync() string {
+	if s == nil {
+		return ""
+	}
+	done := make(chan string, 1)
+	// s.ui drops the callback once the shell is closing; closed is assigned
+	// once in New and a nil channel never fires in the select below.
+	s.ui(func() { done <- s.transcriptMarkdown() })
+	select {
+	case md := <-done:
+		return md
+	case <-s.closed:
+		return ""
+	case <-time.After(transcriptSyncTimeout):
+		return ""
+	}
+}

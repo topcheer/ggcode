@@ -313,6 +313,12 @@ func (w *onboardWizard) render() {
 		w.addSelect(card, w.vendorItems(), 0, func(item widgets.SelectItem) {
 			if item.ID == "__custom__" {
 				w.custom = OnboardCustomProvider{Protocol: w.customProtocol}
+				// Drop any built-in vendor picked earlier on this path so the
+				// summary/selection reflect only the custom provider.
+				w.vendor = config.VendorPreset{}
+				w.endpoint = config.EndpointPreset{}
+				w.apiKey = ""
+				w.model = ""
 				w.push(owCustomName)
 				return
 			}
@@ -330,6 +336,11 @@ func (w *onboardWizard) render() {
 				}
 				w.model = w.endpoint.DefaultModel
 				w.apiKey = ""
+				// A custom provider started earlier and abandoned via Esc must not
+				// win in selection()/summaryText() (both prefer custom when its
+				// name and base URL are set), otherwise the saved selection had an
+				// empty VendorID/APIKey and the review showed the stale provider.
+				w.custom = OnboardCustomProvider{}
 				w.push(owEndpoint)
 				return
 			}
