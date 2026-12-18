@@ -82,6 +82,38 @@ func TestSaveMCPServers_MigratesPlaintextHeadersToKeysEnv(t *testing.T) {
 	}
 }
 
+// A user-authored embedded reference ("Bearer ${TOKEN}") is not a plaintext
+// secret: migrating it would only move the unexpanded reference text into
+// keys.env and break its expansion, so the file must stay exactly as written.
+func TestMigrateMCPServersFile_LeavesEmbeddedEnvReferencesAlone(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".ggcode")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := MCPServersPath(dir)
+	yaml := "- name: github\n  headers:\n    Authorization: Bearer ${USER_AUTHORED_TOKEN}\n"
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	findings, err := MigrateMCPServersFilePlaintextAPIKeys(path, "")
+	if err != nil {
+		t.Fatalf("MigrateMCPServersFilePlaintextAPIKeys() error = %v", err)
+	}
+	if len(findings) != 0 {
+		t.Errorf("embedded reference reported as plaintext: %+v", findings)
+	}
+	data, _ := os.ReadFile(path)
+	if string(data) != yaml {
+		t.Errorf("file with an embedded reference was rewritten:\n%s", data)
+	}
+	if _, err := os.Stat(KeysEnvPath()); !os.IsNotExist(err) {
+		t.Errorf("keys.env was written for a reference-only value")
+	}
+}
+
 // Same contract for im.yaml: an adapter secret added after the split (e.g.
 // appsecret under extra) is migrated into keys.env on save.
 func TestSaveIMConfig_MigratesPlaintextAdapterSecretsToKeysEnv(t *testing.T) {

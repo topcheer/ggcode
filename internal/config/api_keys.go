@@ -255,6 +255,13 @@ func isPlaintextAPIKeyValue(value string) bool {
 	if _, ok := envReferenceVarName(value); ok {
 		return false
 	}
+	// A value with an embedded reference ("Bearer ${TOKEN}") is not a
+	// plaintext secret either. Migrating it would only move the unexpanded
+	// reference text into keys.env and break its expansion (#3533); the
+	// reference itself already keeps the secret off disk.
+	if strings.Contains(value, "${") {
+		return false
+	}
 	return true
 }
 
