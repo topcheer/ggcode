@@ -104,6 +104,7 @@ var zhUIStrings = map[string]string{
 	"add one in config im.adapters":     "在 config im.adapters 中添加",
 	"adapters":                          "适配器",
 	"enter mute/unmute":                 "Enter 静音/取消静音",
+	"tab list":                          "Tab 列表",
 	"ctrl+d enable/disable":             "Ctrl+D 启用/禁用",
 	"state":                             "状态",
 	"platform":                          "平台",

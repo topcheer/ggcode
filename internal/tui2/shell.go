@@ -216,6 +216,8 @@ type queuedPrompt struct {
 type Shell struct {
 	app                    *opentui.App
 	opts                   Options
+	closed                 chan struct{}
+	closedOnce             sync.Once
 	theme                  Theme
 	themeName              string
 	keyBindings            map[string]string
@@ -265,6 +267,7 @@ type Shell struct {
 	sidebarUsage           []UsageInfo
 	sidebarUsageInflight   bool
 	sidebarUsageStop       func()
+	sidebarUsageKickStop   func()
 	workspaceText          *widgets.Text
 	branchText             *widgets.Text
 	sidebarHint            *widgets.Text
@@ -513,6 +516,7 @@ func New(opts Options) *Shell {
 	s := &Shell{
 		app:             opts.App,
 		opts:            opts,
+		closed:          make(chan struct{}),
 		theme:           th,
 		themeName:       themeName,
 		backend:         opts.Backend,
@@ -1238,6 +1242,13 @@ func (s *Shell) Run() error {
 	defer s.flushPendingDraft()
 	s.startSidebarUsage()
 	defer s.stopSidebarUsage()
+	defer func() {
+		s.closedOnce.Do(func() {
+			if s.closed != nil {
+				close(s.closed)
+			}
+		})
+	}()
 	return s.app.Run()
 }
 
@@ -1608,8 +1619,22 @@ func (s *Shell) ui(fn func()) {
 	if fn == nil {
 		return
 	}
+	if s.closed != nil {
+		select {
+		case <-s.closed:
+			return
+		default:
+		}
+	}
 	select {
 	case <-s.app.Ready():
+		if s.closed != nil {
+			select {
+			case <-s.closed:
+				return
+			default:
+			}
+		}
 		s.app.Post(fn)
 	default:
 		fn()

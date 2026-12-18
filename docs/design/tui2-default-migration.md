@@ -27,7 +27,9 @@ logic is removed. The end state is to delete the Bubble Tea wiring entirely.
     plain-mode i18n helpers from `internal/tui` (no Bubble Tea event loop, but
     the package is still imported).
   - `internal/tui` itself remains compiled because the fallback is available at
-    runtime.
+    runtime. Its tests are intentionally excluded from CI; the package is still
+    compiled and vetted. When changing the fallback, run
+    `go test -tags goolm ./internal/tui/...` manually.
 
 ## Remaining work to remove Bubble Tea
 

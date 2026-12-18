@@ -27,6 +27,19 @@ func clearVolcengineEnv(t *testing.T) {
 	}
 }
 
+func TestVolcengineCredentialsPrefersExplicitAccessKey(t *testing.T) {
+	clearVolcengineEnv(t)
+	t.Setenv("VOLC_ARK_AK", "ark-ak")
+	t.Setenv("VOLC_ARK_SK", "ark-sk")
+	t.Setenv("VOLC_ACCESS_KEY", "billing-ak")
+	t.Setenv("VOLC_SECRET_KEY", "billing-sk")
+
+	ak, sk := volcengineCredentials()
+	if ak != "billing-ak" || sk != "billing-sk" {
+		t.Fatalf("credentials = %q/%q, want explicit billing Access Key pair", ak, sk)
+	}
+}
+
 func TestVolcengineProbeFetchesBalance(t *testing.T) {
 	clearVolcengineEnv(t)
 	t.Setenv("VOLC_ACCESS_KEY", "test-ak")

@@ -49,7 +49,7 @@ Remaining gaps and owners are tracked in `UX_MATRIX.md`.
 | `/ding` | superseded-by `/im` (DingTalk platform wizard) |
 | `/dingtalk` | superseded-by `/im` (DingTalk platform wizard) |
 | `/discord` | superseded-by `/im` (Discord platform wizard) |
-| `/et` | done (public WebUI tunnel: `/et [on|off|show|setup|login]`, separate panel/QR from `/share`) |
+| `/et` | done (public WebUI tunnel: `/et [on|off|show|setup|login]`, unified WebUI panel with inline QR) |
 | `/export-trace` | done |
 | `/feishu` | superseded-by `/im` (Feishu platform wizard) |
 | `/forecast` | done |

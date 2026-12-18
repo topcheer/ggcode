@@ -190,6 +190,9 @@ func TestRunStartsSidebarUsageRefresh(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run returned error: %v", err)
 		}
+		if sh.sidebarUsageKickStop != nil || sh.sidebarUsageStop != nil {
+			t.Fatalf("usage tickers not stopped on exit: kick=%v refresh=%v", sh.sidebarUsageKickStop != nil, sh.sidebarUsageStop != nil)
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not exit after Quit")
 	}

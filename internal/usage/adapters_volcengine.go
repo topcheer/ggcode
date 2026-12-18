@@ -63,7 +63,6 @@ func (VolcengineProbe) Fetch(ctx context.Context, baseURL, apiKey string) (*Usag
 
 func volcengineCredentials() (string, string) {
 	pairs := [][2]string{
-		{"VOLC_ARK_AK", "VOLC_ARK_SK"},
 		{"VOLC_ACCESS_KEY", "VOLC_SECRET_KEY"},
 		{"VOLC_ACCESSKEY", "VOLC_SECRETKEY"},
 		{"VOLC_ACCESS_KEY_ID", "VOLC_SECRET_ACCESS_KEY"},
@@ -71,6 +70,7 @@ func volcengineCredentials() (string, string) {
 		{"VOLCENGINE_ACCESS_KEY", "VOLCENGINE_SECRET_KEY"},
 		{"VOLCENGINE_ACCESS_KEY_ID", "VOLCENGINE_SECRET_ACCESS_KEY"},
 		{"VOLCENGINE_ACCESS_KEY_ID", "VOLCENGINE_ACCESS_KEY_SECRET"},
+		{"VOLC_ARK_AK", "VOLC_ARK_SK"},
 		{"ARK_ACCESS_KEY", "ARK_SECRET_KEY"},
 		{"VOLC_AK", "VOLC_SK"},
 	}

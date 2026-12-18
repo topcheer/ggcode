@@ -32,6 +32,7 @@ type connectionPanelState struct {
 	baseFooter []*core.Node
 	qrActive   bool
 	qrURL      string
+	closed     bool
 }
 
 func (st *connectionPanelState) setNote(text string) {
@@ -63,6 +64,7 @@ func (s *Shell) openConnectionPanel(id, title string, width int, render func(*co
 	th := s.theme
 	st := &connectionPanelState{id: id, title: title, width: width, render: render, actions: make(map[rune]*connectionPanelAction, len(actions))}
 	cleanup := func() {
+		st.closed = true
 		switch id {
 		case "share.panel":
 			s.sharePanel = nil
@@ -171,11 +173,17 @@ func (s *Shell) openConnectionPanel(id, title string, width int, render func(*co
 }
 
 func (s *Shell) refreshConnectionPanel(st *connectionPanelState, render func(*connectionPanelState) string) {
-	if st == nil || st.body == nil {
+	if st == nil || st.body == nil || st.closed {
+		return
+	}
+	if render == nil {
+		render = st.render
+	}
+	if render == nil {
 		return
 	}
 	s.ui(func() {
-		if st.body != nil {
+		if st.body != nil && !st.closed {
 			st.body.SetText(render(st))
 		}
 	})
@@ -184,7 +192,7 @@ func (s *Shell) refreshConnectionPanel(st *connectionPanelState, render func(*co
 // showConnectionPanelQR switches the existing connection overlay to an inline
 // QR view. Esc returns to the original panel; a second Esc closes the overlay.
 func (s *Shell) showConnectionPanelQR(st *connectionPanelState, url, qr, subtitle string) {
-	if st == nil || st.dlg == nil || st.body == nil {
+	if st == nil || st.dlg == nil || st.body == nil || st.closed {
 		return
 	}
 	th := s.theme
@@ -268,6 +276,10 @@ func (s *Shell) showConnectionPanelQR(st *connectionPanelState, url, qr, subtitl
 	if dlg.Scroll != nil {
 		dlg.Scroll.ScrollToTop()
 	}
+	// The action button that opened the QR view may still own focus. Move
+	// focus to the panel root so Esc is handled here (back) instead of
+	// bubbling to the app and closing the entire overlay.
+	s.app.Focus(dlg.Root)
 }
 
 // hideConnectionPanelQR restores the panel's initial status/actions view.
@@ -296,6 +308,7 @@ func (s *Shell) hideConnectionPanelQR(st *connectionPanelState) {
 	if dlg.Scroll != nil {
 		dlg.Scroll.ScrollToTop()
 	}
+	s.app.Focus(dlg.Root)
 }
 
 // OpenWebUIPanel shows the local WebUI and the public etunnel controls in one
@@ -526,7 +539,10 @@ func (s *Shell) OpenSharePanel() {
 		return
 	}
 	render := func(st *connectionPanelState) string {
-		status := strings.TrimSpace(s.opts.OnShareStatus())
+		status := ""
+		if s.opts.OnShareStatus != nil {
+			status = strings.TrimSpace(s.opts.OnShareStatus())
+		}
 		var b strings.Builder
 		b.WriteString("Mobile share pairs this session with the GGCode mobile app.\n\n")
 		if status == "" {
@@ -544,7 +560,7 @@ func (s *Shell) OpenSharePanel() {
 	}
 	actions := []connectionPanelAction{
 		{key: 's', label: "Start sharing [s]", desc: "Start the mobile pairing tunnel.", run: func(st *connectionPanelState) {
-			if strings.TrimSpace(s.opts.OnShareStatus()) != "" {
+			if s.opts.OnShareStatus != nil && strings.TrimSpace(s.opts.OnShareStatus()) != "" {
 				st.setNote("Share is already active.")
 				return
 			}

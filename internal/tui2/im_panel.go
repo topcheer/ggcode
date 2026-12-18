@@ -112,13 +112,16 @@ func (s *Shell) openIMPanel(initialQuery string) {
 			if len(s.imInfos) == 0 {
 				return s.trUI("no IM adapters configured for this workspace") + " · " + s.trUI("n add adapter") + " · " + s.trUI("esc close")
 			}
-			return fmt.Sprintf("%d/%d %s · %s · %s · %s · %s · %s · %s", n, len(s.imInfos), s.trUI("adapters"), s.trUI("enter edit"), s.trUI("n add"), s.trUI("b bind/rebind"), s.trUI("q QR"), s.trUI("m mute"), s.trUI("esc close"))
+			return fmt.Sprintf("%d/%d %s · %s · %s · %s · %s · %s · %s · %s", n, len(s.imInfos), s.trUI("adapters"), s.trUI("tab list"), s.trUI("enter mute/unmute"), s.trUI("n add"), s.trUI("b bind/rebind"), s.trUI("q QR"), s.trUI("m mute"), s.trUI("esc close"))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.imPanelAction("mute", item.ID)
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
 			if ev.Key != core.KeyRune {
+				return false
+			}
+			if s.app.Focused() == pl.filter.Node && len(s.imInfos) > 0 && ev.Mods&(core.ModCtrl|core.ModAlt) == 0 {
 				return false
 			}
 			item, ok := pl.selected()
@@ -476,13 +479,16 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 			if len(cfgs) == 0 {
 				return s.trUI("no adapters configured for this platform") + " · " + s.trUI("n new") + " · " + s.trUI("esc close")
 			}
-			return fmt.Sprintf("%d/%d %s · %s · %s · %s · %s", n, len(cfgs), s.trUI("adapters"), s.trUI("enter edit"), s.trUI("n new"), s.trUI("q QR"), s.trUI("esc close"))
+			return fmt.Sprintf("%d/%d %s · %s · %s · %s · %s · %s", n, len(cfgs), s.trUI("adapters"), s.trUI("tab list"), s.trUI("enter mute/unmute"), s.trUI("n new"), s.trUI("q QR"), s.trUI("esc close"))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.imPanelAction("mute", item.ID)
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
 			if ev.Key != core.KeyRune || ev.Mods != 0 {
+				return false
+			}
+			if s.app.Focused() == pl.filter.Node && len(cfgs) > 0 {
 				return false
 			}
 			switch ev.Rune {
@@ -529,7 +535,7 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 				Label: func(pl *listPanelState) string { return "Delete" },
 				OnClick: func(pl *listPanelState) {
 					if item, ok := pl.selected(); ok {
-						s.deleteIMAdapter(item.ID)
+						s.OpenIMDeleteConfirm(item.ID)
 					}
 				},
 			},
@@ -695,6 +701,7 @@ func (s *Shell) imPanelAction(action, name string) {
 		return
 	}
 	s.imInfos = s.imWorkspaceInfos()
+	info = s.imInfoByName(name)
 	switch action {
 	case "unbind":
 		s.toast("Unbound "+name, s.theme.Success)

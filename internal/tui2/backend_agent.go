@@ -31,6 +31,12 @@ type AgentBackend struct {
 	ses         *session.Session
 	liveMetrics []metrics.MetricEvent
 	persisted   map[string]int
+	// usagePersistMu serializes pending-usage flushes and the session
+	// message snapshot that makes a session persist-eligible. RecordUsage
+	// runs on the agent goroutine while saveSession runs on the UI thread;
+	// without this lock both could start from the same usagePersisted offset
+	// and append the same history entries twice.
+	usagePersistMu sync.Mutex
 	// usagePersisted tracks how many UsageHistory entries have been written
 	// to the JSONL store, so entries recorded before the session becomes
 	// persist-eligible are flushed by the next save instead of being lost.
@@ -453,11 +459,16 @@ func (b *AgentBackend) recordTurnUsage() {
 // for sessions with no interaction), so they must be retried after saveSession
 // snapshots the conversation.
 func (b *AgentBackend) persistPendingUsage(store session.Store, ses *session.Session) {
-	if store == nil || ses == nil || !ses.HasUserInteraction() {
+	if store == nil || ses == nil {
 		return
 	}
 	jsonlStore, ok := store.(*session.JSONLStore)
 	if !ok {
+		return
+	}
+	b.usagePersistMu.Lock()
+	defer b.usagePersistMu.Unlock()
+	if !ses.HasUserInteraction() {
 		return
 	}
 	b.mu.Lock()
@@ -493,10 +504,12 @@ func (b *AgentBackend) saveSession(prompt string) {
 	}
 	if cm := b.ag.ContextManager(); cm != nil {
 		msgs := append([]provider.Message(nil), cm.Messages()...)
+		b.usagePersistMu.Lock()
 		b.mu.Lock()
 		ses.Messages = msgs
 		ses.ContextMessages = msgs
 		b.mu.Unlock()
+		b.usagePersistMu.Unlock()
 	}
 	// Fold this turn's token usage and metric events into the session before
 	// the store write, so the meta record and the usage lines agree. The

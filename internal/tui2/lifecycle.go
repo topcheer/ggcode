@@ -150,6 +150,7 @@ func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 				s.appendEntry(&Entry{Kind: EntryError, Text: "Share failed: " + err.Error()}, true)
 				s.SetStatus("Share failed")
 				s.toast("Share failed", s.theme.Danger)
+				s.refreshConnectionPanel(s.sharePanel, nil)
 				return
 			}
 			s.lastShareInvite = invite
@@ -162,13 +163,14 @@ func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 			if s.sharePanel != nil {
 				s.sharePanel.setNote("Share active.")
 			}
+			s.refreshConnectionPanel(s.sharePanel, nil)
 			s.refreshSidebarDashboard()
 			if invite.QRCode != "" {
 				// The QR dialog is the primary pairing surface. Close the
 				// status panel first so the code is unambiguously in front
 				// instead of stacked behind the panel the user just used.
-				if s.sharePanel != nil {
-					s.nav.Pop()
+				if s.sharePanel != nil && s.sharePanel.dlg != nil {
+					s.sharePanel.dlg.Close()
 				}
 				s.OpenQRDialog("Mobile share QR", invite.URL, invite.QRCode, "Scan with GGCode Mobile")
 			}
@@ -180,6 +182,10 @@ func (s *Shell) stopShare() error {
 	if s.opts.OnShareStop == nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Sharing is not available in this session."}, true)
 		s.SetStatus("Sharing unavailable")
+		if s.sharePanel != nil {
+			s.sharePanel.setNote("Sharing is not available.")
+			s.refreshConnectionPanel(s.sharePanel, nil)
+		}
 		return fmt.Errorf("sharing unavailable")
 	}
 	if err := s.opts.OnShareStop(); err != nil {
@@ -193,6 +199,7 @@ func (s *Shell) stopShare() error {
 	if s.sharePanel != nil {
 		s.sharePanel.setNote("Share stopped.")
 	}
+	s.refreshConnectionPanel(s.sharePanel, nil)
 	s.refreshSidebarDashboard()
 	return nil
 }
@@ -227,6 +234,10 @@ func (s *Shell) startETunnel() {
 	if s.opts.OnETunnelStart == nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel is not available in this session."}, true)
 		s.SetStatus("etunnel unavailable")
+		if s.webuiPanel != nil {
+			s.webuiPanel.setNote("etunnel is not available.")
+			s.refreshConnectionPanel(s.webuiPanel, nil)
+		}
 		return
 	}
 	s.startETunnelAsync(func(invite ETunnelInvite, err error) {
@@ -234,6 +245,7 @@ func (s *Shell) startETunnel() {
 			s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel failed: " + err.Error()}, true)
 			s.SetStatus("etunnel failed")
 			s.toast("etunnel failed", s.theme.Danger)
+			s.refreshConnectionPanel(s.webuiPanel, nil)
 			return
 		}
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "etunnel active: " + invite.URL}, true)
@@ -242,6 +254,7 @@ func (s *Shell) startETunnel() {
 		if s.webuiPanel != nil {
 			s.webuiPanel.setNote("etunnel active.")
 		}
+		s.refreshConnectionPanel(s.webuiPanel, nil)
 		s.refreshSidebarDashboard()
 		if invite.QRCode != "" {
 			// Keep the QR inside the unified WebUI overlay. Esc returns to the
@@ -285,6 +298,10 @@ func (s *Shell) stopETunnel() error {
 	if s.opts.OnETunnelStop == nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel is not available in this session."}, true)
 		s.SetStatus("etunnel unavailable")
+		if s.webuiPanel != nil {
+			s.webuiPanel.setNote("etunnel is not available.")
+			s.refreshConnectionPanel(s.webuiPanel, nil)
+		}
 		return fmt.Errorf("etunnel unavailable")
 	}
 	if err := s.opts.OnETunnelStop(); err != nil {
@@ -298,6 +315,7 @@ func (s *Shell) stopETunnel() error {
 	if s.webuiPanel != nil {
 		s.webuiPanel.setNote("etunnel stopped.")
 	}
+	s.refreshConnectionPanel(s.webuiPanel, nil)
 	s.refreshSidebarDashboard()
 	return nil
 }
@@ -339,11 +357,16 @@ func (s *Shell) startETunnelLogin() {
 			if s.webuiPanel != nil {
 				s.webuiPanel.setNote("Open this URL to authorize:\n" + authURL)
 			}
+			s.refreshConnectionPanel(s.webuiPanel, nil)
 		})
 	})
 	if err != nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel login failed: " + err.Error()}, true)
 		s.SetStatus("etunnel login failed")
+		if s.webuiPanel != nil {
+			s.webuiPanel.setNote("Login failed: " + err.Error())
+			s.refreshConnectionPanel(s.webuiPanel, nil)
+		}
 		return
 	}
 	go func() {
@@ -358,6 +381,7 @@ func (s *Shell) startETunnelLogin() {
 				if s.webuiPanel != nil {
 					s.webuiPanel.setNote("Login failed: " + res.Err.Error())
 				}
+				s.refreshConnectionPanel(s.webuiPanel, nil)
 				return
 			}
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: "etunnel login complete. Run /et on to use the new plan."}, true)
@@ -366,6 +390,7 @@ func (s *Shell) startETunnelLogin() {
 			if s.webuiPanel != nil {
 				s.webuiPanel.setNote("Login complete. Start the tunnel (s) to use the new plan.")
 			}
+			s.refreshConnectionPanel(s.webuiPanel, nil)
 		})
 	}()
 }

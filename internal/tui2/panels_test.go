@@ -125,6 +125,12 @@ func TestIMPanelListsAndToggles(t *testing.T) {
 	waitText(t, app, sim, "IM adapters")
 	waitText(t, app, sim, "telegram")
 	waitText(t, app, sim, "chat-42")
+	// Printable characters belong to the focused filter, even when they
+	// collide with single-key actions ("tele" contains e).
+	sim.InjectKeyBytes([]byte("tele"))
+	waitForUI(t, app, "im filter text", func() bool {
+		return sh.imPanel != nil && sh.imPanel.filter.Value() == "tele"
+	})
 	// Enter -> mute.
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForUI(t, app, "im mute action", func() bool {
@@ -132,7 +138,10 @@ func TestIMPanelListsAndToggles(t *testing.T) {
 		defer mu.Unlock()
 		return len(actions) == 1 && actions[0] == "mute:telegram" && sh.imInfoByName("telegram").Muted
 	})
-	waitText(t, app, sim, "muted")
+	waitText(t, app, sim, "Muted telegram")
+	if screen := uiText(t, app, sim); strings.Contains(screen, "Unmuted telegram") {
+		t.Fatalf("mute toast used the pre-action state: %s", screen)
+	}
 	// Ctrl+D -> toggle enable.
 	sim.InjectKey(tcell.KeyCtrlD, 0, 0)
 	waitForUI(t, app, "im toggle action", func() bool {

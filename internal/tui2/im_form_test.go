@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -24,6 +25,49 @@ func setIMFormField(st *imFormState, key, value string) bool {
 		}
 	}
 	return false
+}
+
+func TestIMPlatformDeleteActionConfirms(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	configs := []IMAdapterConfigInfo{{Name: "slack-team", Platform: "slack", Enabled: true}}
+	deleted := []string{}
+	sh := New(Options{
+		App: app, SessionName: "im-platform-delete", Backend: &fakeBackend{},
+		IMConfigProvider: func() []IMAdapterConfigInfo { return append([]IMAdapterConfigInfo(nil), configs...) },
+		IMProvider: func() []IMAdapterInfo {
+			return []IMAdapterInfo{{Name: "slack-team", Platform: "slack", Enabled: true, Status: "configured"}}
+		},
+		OnIMDelete: func(name string) error {
+			deleted = append(deleted, name)
+			return nil
+		},
+	})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+	uiEval(t, app, func() bool {
+		sh.OpenIMPlatformPanel("slack")
+		return true
+	})
+	waitText(t, app, sim, "slack-team")
+	waitForUI(t, app, "platform delete action ready", func() bool {
+		return sh.imPanel != nil && len(sh.imPanel.buttons) > 2 && sh.imPanel.sel != nil && sh.imPanel.sel.SelectedIndex() >= 0
+	})
+
+	uiEval(t, app, func() bool {
+		btn := sh.imPanel.buttons[2]
+		btn.Node.EventFunc(btn.Node, &core.Event{Type: core.EventMouse, Mouse: core.MouseEvent{Action: core.MouseClick}})
+		return true
+	})
+	waitForUI(t, app, "delete confirmation opened", func() bool { return sh.imDeleteDlg != nil })
+	if len(deleted) != 0 {
+		t.Fatalf("platform Delete action deleted before confirmation: %v", deleted)
+	}
+	clickText(t, sim, app, "Cancel")
+	waitForUI(t, app, "delete confirmation cancelled", func() bool {
+		return sh.imDeleteDlg == nil && len(deleted) == 0
+	})
 }
 
 func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
