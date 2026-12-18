@@ -355,6 +355,7 @@ type Shell struct {
 	agentsHint     *widgets.Text
 	subagentsPanel *listPanelState
 	swarmPanel     *listPanelState
+	agentLivePanel *listPanelState
 
 	mcpPanel               *listPanelState
 	mcpInfos               []MCPInfo

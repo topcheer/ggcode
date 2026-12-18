@@ -29,8 +29,11 @@ type listPanelConfig struct {
 	// InitialQuery pre-fills the filter, used by focused entry points such as
 	// /qq or /telegram that open the unified IM panel scoped to one platform.
 	InitialQuery string
-	Width        int
-	Items        func(query string) []widgets.SelectItem
+	// SelectedID selects a specific row after the initial filter is applied.
+	// Used by entry points that open a live panel for one known agent.
+	SelectedID string
+	Width      int
+	Items      func(query string) []widgets.SelectItem
 	// Detail renders plain text in the right pane; DetailMarkdown renders rich
 	// Markdown (headings, lists, code blocks) instead.
 	Detail         func(p *listPanelState, index int) string
@@ -323,6 +326,9 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		return false
 	}
 	p.applyFilter(cfg.InitialQuery, false)
+	if cfg.SelectedID != "" {
+		p.selectByID(cfg.SelectedID)
+	}
 	if cfg.Poll != nil {
 		interval := cfg.PollInterval
 		if interval <= 0 {
@@ -352,19 +358,53 @@ func (p *listPanelState) applyFilter(query string, keepSel bool) {
 		return
 	}
 	prev := 0
+	prevID := ""
 	if keepSel {
 		prev = p.sel.SelectedIndex()
+		if item, ok := p.sel.SelectedItem(); ok {
+			prevID = item.ID
+		}
 	}
 	items := p.cfg.Items(query)
 	p.sel.SetItems(items)
-	if keepSel && prev > 0 && prev < len(items) {
-		p.sel.SetSelected(prev)
+	if keepSel {
+		if prevID != "" {
+			for i := range items {
+				if items[i].ID == prevID {
+					p.sel.SetSelected(i)
+					break
+				}
+			}
+		} else if prev > 0 && prev < len(items) {
+			p.sel.SetSelected(prev)
+		}
 	}
 	p.updateDetail()
 	if p.hint != nil && p.cfg.Hint != nil {
 		p.hint.SetText(p.cfg.Hint(len(items)))
 	}
 	p.syncActions()
+}
+
+// selectByID selects the row whose SelectItem.ID matches id. It is used after
+// opening a live panel for one specific agent so the detail pane immediately
+// shows that agent's stream instead of the first list entry.
+func (p *listPanelState) selectByID(id string) bool {
+	if p == nil || p.sel == nil || id == "" {
+		return false
+	}
+	for i, item := range p.sel.Items {
+		if item.ID != id {
+			continue
+		}
+		if p.sel.SelectedIndex() != i {
+			p.sel.SetSelected(i)
+		} else {
+			p.updateDetail()
+		}
+		return true
+	}
+	return false
 }
 
 func (p *listPanelState) syncActions() {
