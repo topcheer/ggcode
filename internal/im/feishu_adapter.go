@@ -92,6 +92,9 @@ func newFeishuAdapter(name string, imCfg config.IMConfig, adapterCfg config.IMAd
 			debug.Log("im", "feishu adapter %s: ignoring invalid webhook_port %q", name, v)
 		}
 	}
+	if err := feishuWebhookAuthError(name, webhookPort, encryptKey, verifyToken); err != nil {
+		return nil, err
+	}
 	adapter := &feishuAdapter{
 		name:        name,
 		manager:     mgr,
@@ -166,6 +169,16 @@ func (a *feishuAdapter) Close() error {
 }
 
 func (a *feishuAdapter) run(ctx context.Context) {
+
+	// Never open the HTTP webhook listener unless the callback can be
+	// authenticated: handleWebhook skips the signature check when encrypt_key
+	// is empty and skips the token check when verification_token is empty, so a
+	// listener without either accepts any POST that reaches the port.
+	if err := feishuWebhookAuthError(a.name, a.webhookPort, a.encryptKey, a.verifyToken); err != nil {
+		debug.Log("feishu", "adapter=%s refusing to start webhook: %v", a.name, err)
+		a.publishState(false, "error", err.Error())
+		return
+	}
 
 	if err := a.fetchTokenWithRetry(ctx, []time.Duration{3 * time.Second, 5 * time.Second, 10 * time.Second, 30 * time.Second}); err != nil {
 		if ctx.Err() == nil {
@@ -473,6 +486,17 @@ func (a *feishuAdapter) refreshToken(ctx context.Context) error {
 	a.mu.Unlock()
 	debug.Log("feishu", "adapter=%s token refreshed, expires in %ds", a.name, expire)
 	return nil
+}
+
+// feishuWebhookAuthError reports a configuration error when webhook mode is
+// requested but neither encrypt_key nor verification_token is set. WebSocket
+// long-connection mode (webhook_port unset) authenticates with the app
+// credentials and is unaffected.
+func feishuWebhookAuthError(name string, webhookPort int, encryptKey, verifyToken string) error {
+	if webhookPort <= 0 || encryptKey != "" || verifyToken != "" {
+		return nil
+	}
+	return fmt.Errorf("Feishu adapter %q: webhook_port %d is set but neither encrypt_key nor verification_token is configured, so the webhook would accept unauthenticated requests on all interfaces; set encrypt_key and/or verification_token, or remove webhook_port to use WebSocket long-connection mode", name, webhookPort)
 }
 
 func (a *feishuAdapter) startWebhookServer(ctx context.Context) {
