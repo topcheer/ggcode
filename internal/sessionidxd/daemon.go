@@ -123,8 +123,12 @@ func StartHost(sessionsDir, home string) (stop func(), err error) {
 	// live ggcode instance, not a resident daemon - it disappears when its
 	// instance exits, and another instance re-elects on its next start.
 	done := make(chan struct{})
+	// Capture the interval here, on the caller's goroutine: scanEvery is a
+	// test knob that a test's deferred restore may rewrite while a just-
+	// stopped host's watcher is still starting up (race detector).
+	every := scanEvery
 	safego.Go("sessionidxd.watch", func() {
-		t := time.NewTicker(scanEvery)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {

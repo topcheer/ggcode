@@ -187,7 +187,12 @@ func newLeaderListener(ln net.Listener, release func(), t *LoopbackTransport, lo
 		tokenPath: t.tokenFile(),
 	}
 	if lockFi != nil {
-		safego.Go("sessionidx.leader-watch", func() { ll.watch(t.lockFile(), lockFi) })
+		// Capture the interval here, on the caller's goroutine, instead of
+		// reading the package var inside the watcher: the var is a test knob
+		// that a later test may rewrite while a closed listener's watcher is
+		// still starting up, which the race detector flags.
+		every := loopbackWatchEvery
+		safego.Go("sessionidx.leader-watch", func() { ll.watch(t.lockFile(), lockFi, every) })
 	}
 	return ll
 }
@@ -207,8 +212,8 @@ func (l *leaderListener) close(removeArtifacts bool) error {
 	return err
 }
 
-func (l *leaderListener) watch(lockPath string, own os.FileInfo) {
-	tick := time.NewTicker(loopbackWatchEvery)
+func (l *leaderListener) watch(lockPath string, own os.FileInfo, every time.Duration) {
+	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
 		select {
