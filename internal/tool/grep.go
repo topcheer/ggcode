@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -582,6 +583,10 @@ func (t Grep) goSearch(ctx context.Context, args grepArgs, re *regexp.Regexp) (R
 			}
 		}
 
+		if !isRegularSearchEntry(path, d) {
+			return nil
+		}
+
 		if isBinaryFile(path) {
 			return nil
 		}
@@ -663,6 +668,11 @@ func (t Grep) goSearch(ctx context.Context, args grepArgs, re *regexp.Regexp) (R
 
 const grepMaxLineLen = 10 * 1024 * 1024
 
+// The fallback readers wrap the file in io.LimitReader(f, maxFileSize): a FIFO
+// or socket is skipped before anything opens it (isRegularSearchEntry), and a
+// huge or growing regular file is scanned only up to read_file's whole-file
+// cap instead of being read without bound.
+
 func grepFileHasMatch(path string, re *regexp.Regexp) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -670,7 +680,7 @@ func grepFileHasMatch(path string, re *regexp.Regexp) bool {
 	}
 	defer f.Close()
 
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, maxFileSize))
 
 	scanner.Buffer(make([]byte, 0, 64*1024), grepMaxLineLen)
 	for scanner.Scan() {
@@ -689,7 +699,7 @@ func grepFileCount(path string, re *regexp.Regexp) int {
 	defer f.Close()
 
 	count := 0
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, maxFileSize))
 	scanner.Buffer(make([]byte, 0, 64*1024), grepMaxLineLen)
 	for scanner.Scan() {
 		if re.MatchString(scanner.Text()) {
@@ -707,7 +717,7 @@ func grepFileContent(path string, re *regexp.Regexp, args grepArgs) []fileMatch 
 	defer f.Close()
 
 	var lines []string
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, maxFileSize))
 	scanner.Buffer(make([]byte, 0, 64*1024), grepMaxLineLen)
 	for scanner.Scan() {
 		lines = append(lines, scanner.Text())

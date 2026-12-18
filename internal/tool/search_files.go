@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,6 +198,10 @@ func (t SearchFiles) parallelSearch(ctx context.Context, args struct {
 			}
 		}
 
+		if !isRegularSearchEntry(path, d) {
+			return nil
+		}
+
 		if isBinaryFile(path) {
 			return nil
 		}
@@ -292,7 +297,7 @@ func searchFile(path, baseDir string, re *regexp.Regexp) []string {
 	defer f.Close()
 
 	var matches []string
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, maxFileSize))
 
 	scanner.Buffer(make([]byte, 0, 64*1024), grepMaxLineLen)
 	lineNum := 0
