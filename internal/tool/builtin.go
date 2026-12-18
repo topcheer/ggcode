@@ -54,9 +54,9 @@ func RegisterBuiltinTools(registry *Registry, policy permission.PermissionPolicy
 		BatchReplace{SandboxCheck: sandboxFor("batch_replace"), WorkingDir: workingDir},
 		FileOps{SandboxCheck: sandboxFor("file_ops"), WorkingDir: workingDir},
 
-		SearchFiles{SandboxCheck: readSandboxFor("search_files")},
-		Grep{SandboxCheck: readSandboxFor("grep")},
-		Glob{SandboxCheck: readSandboxFor("glob")},
+		SearchFiles{SandboxCheck: readSandboxFor("search_files"), WorkingDir: workingDir},
+		Grep{SandboxCheck: readSandboxFor("grep"), WorkingDir: workingDir},
+		Glob{SandboxCheck: readSandboxFor("glob"), WorkingDir: workingDir},
 		CodeSearch{SandboxCheck: readSandboxFor("code_search"), Index: codeIndex},
 		SessionRecall{Registry: registry, Workspace: workingDir},
 		Why{Registry: registry, Workspace: workingDir},

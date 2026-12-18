@@ -35,6 +35,32 @@ func resolveDir(paths ...string) string {
 	return ""
 }
 
+// resolveSearchDir returns the directory a search tool should use when the
+// caller left the path empty or ".": the execution-context WorkingDir (the
+// session directory, the same base read_file/edit_file resolve their relative
+// paths against) wins over the process cwd, which is unrelated to the session
+// when the TUI/daemon was launched from another directory. With no WorkingDir
+// the process cwd ("." ) is kept.
+func resolveSearchDir(path, workingDir string) string {
+	if path != "" && path != "." {
+		return path
+	}
+	if workingDir != "" {
+		return workingDir
+	}
+	return "."
+}
+
+// searchDirHintLabel reports the directory for a zero-match hint: a directory
+// that was resolved from the default is shown as "." so the hint does not
+// tell the model to search the project root it just searched.
+func searchDirHintLabel(dir, workingDir string) string {
+	if workingDir != "" && dir == workingDir {
+		return "."
+	}
+	return dir
+}
+
 func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = append(os.Environ(), "GIT_PAGER=cat")
