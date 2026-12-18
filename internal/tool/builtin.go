@@ -54,9 +54,9 @@ func RegisterBuiltinTools(registry *Registry, policy permission.PermissionPolicy
 		BatchReplace{SandboxCheck: sandboxFor("batch_replace"), WorkingDir: workingDir},
 		FileOps{SandboxCheck: sandboxFor("file_ops"), WorkingDir: workingDir},
 
-		SearchFiles{SandboxCheck: readSandboxFor("search_files")},
-		Grep{SandboxCheck: readSandboxFor("grep")},
-		Glob{SandboxCheck: readSandboxFor("glob")},
+		SearchFiles{SandboxCheck: readSandboxFor("search_files"), WorkingDir: workingDir},
+		Grep{SandboxCheck: readSandboxFor("grep"), WorkingDir: workingDir},
+		Glob{SandboxCheck: readSandboxFor("glob"), WorkingDir: workingDir},
 		CodeSearch{SandboxCheck: readSandboxFor("code_search"), Index: codeIndex},
 		SessionRecall{Registry: registry, Workspace: workingDir},
 		Why{Registry: registry, Workspace: workingDir},
@@ -75,7 +75,11 @@ func RegisterBuiltinTools(registry *Registry, policy permission.PermissionPolicy
 		&ListWorktree{WorkingDir: workingDir},
 		MergeWorktree{WorkingDir: workingDir},
 
-		&RunCommand{WorkingDir: workingDir, Policy: policy, Sandbox: sandbox, SecLedger: secLedger, RiskLedger: riskLedger},
+		// JobManager is wired so run_command's documented auto-background path
+		// (stalled commands move to a background job after stalledCommandDelay)
+		// is reachable; without it the branch in Execute was dead code and a
+		// slow command blocked the agent loop for the full timeout.
+		&RunCommand{WorkingDir: workingDir, JobManager: jobManager, Policy: policy, Sandbox: sandbox, SecLedger: secLedger, RiskLedger: riskLedger},
 		StartCommandTool{Manager: jobManager, Policy: policy, SecLedger: secLedger, RiskLedger: riskLedger},
 		ReadCommandOutputTool{Manager: jobManager},
 		WaitCommandTool{Manager: jobManager},

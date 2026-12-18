@@ -147,7 +147,9 @@ func (t WriteFile) Execute(ctx context.Context, input json.RawMessage) (Result, 
 
 	var oldContent string
 	if oldSize > 0 {
-		if data, err := os.ReadFile(args.Path); err == nil {
+		// Bounded read: an oversized existing file skips the no-change diff
+		// (and is simply overwritten) instead of being slurped into memory.
+		if data, err := readWholeFileForEdit(args.Path); err == nil {
 			oldContent = string(data)
 		}
 	}

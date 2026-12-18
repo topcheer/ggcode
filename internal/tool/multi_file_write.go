@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -155,15 +156,30 @@ func (t MultiFileWrite) Execute(ctx context.Context, input json.RawMessage) (Res
 	}
 	snapshots := make(map[string]originalState, len(args.Files))
 
-	for _, f := range args.Files {
-		CaptureDiagnosticBaseline(t.WorkingDir, f.Path)
-		if mode == "atomic" {
-			if oldData, rErr := os.ReadFile(f.Path); rErr == nil {
-				snapshots[f.Path] = originalState{existed: true, content: oldData}
+	if mode == "atomic" {
+		for _, f := range args.Files {
+			if _, statErr := os.Stat(f.Path); statErr == nil {
+				// The backup read is mandatory and bounded: a file too large
+				// to snapshot refuses the batch instead of being recorded as
+				// "did not exist", which would delete it on rollback. Other
+				// read errors keep the historical not-existed handling.
+				oldData, rErr := readWholeFileForEdit(f.Path)
+				if rErr != nil && errors.Is(rErr, errFileTooLargeForEdit) {
+					return Result{IsError: true, Content: fmt.Sprintf("atomic mode: cannot back up %s for rollback: %v", f.Path, rErr)}, nil
+				}
+				if rErr == nil {
+					snapshots[f.Path] = originalState{existed: true, content: oldData}
+				} else {
+					snapshots[f.Path] = originalState{existed: false}
+				}
 			} else {
 				snapshots[f.Path] = originalState{existed: false}
 			}
 		}
+	}
+
+	for _, f := range args.Files {
+		CaptureDiagnosticBaseline(t.WorkingDir, f.Path)
 	}
 
 	blindWarnings := make(map[string]string, len(args.Files))
@@ -223,7 +239,7 @@ func (t MultiFileWrite) Execute(ctx context.Context, input json.RawMessage) (Res
 
 		writeData, _ := formatGoBytes(f.Path, []byte(f.Content))
 
-		if oldData, rErr := os.ReadFile(f.Path); rErr == nil && string(writeData) == string(oldData) {
+		if oldData, rErr := readWholeFileForEdit(f.Path); rErr == nil && string(writeData) == string(oldData) {
 			unlockW()
 			skipped++
 			results = append(results, writeResult{

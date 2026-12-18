@@ -281,7 +281,7 @@ func snapshotDriftLines(plans []PlannedFileEdit) []string {
 		if plan.Path == "" || plan.OldContent == "" && !plan.Existed {
 			continue
 		}
-		disk, err := os.ReadFile(plan.Path)
+		disk, err := readWholeFileForEdit(plan.Path)
 		if err != nil {
 			if os.IsNotExist(err) {
 				drift = append(drift, fmt.Sprintf("%s: deleted on disk since the batch was planned", plan.Path))
@@ -606,7 +606,7 @@ func (t MultiFileEdit) planEntries(entries []multiFileEditEntry) ([]PlannedFileE
 				planResults[idx] = planResult{errMsg: "Error: path not allowed by sandbox policy"}
 				return
 			}
-			data, err := os.ReadFile(e.Path)
+			data, err := readWholeFileForEdit(e.Path)
 			if err != nil {
 				planResults[idx] = planResult{errMsg: fmt.Sprintf("error reading file: %v", err)}
 				return

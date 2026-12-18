@@ -3,7 +3,9 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +57,34 @@ func (t ReadFile) Parameters() json.RawMessage {
 }
 
 const maxFileSize = 10 * 1024 * 1024
+
+// errFileTooLargeForEdit marks readWholeFileForEdit's size refusal so callers
+// can tell it apart from an ordinary read error (missing file, directory,
+// permissions).
+var errFileTooLargeForEdit = errors.New("file too large for a whole-file edit")
+
+// readWholeFileForEdit reads a file that is about to be modified in one
+// piece, reusing the 10MB whole-file cap read_file applies. The cap is
+// enforced on the read itself (not only on a Stat) so a file that grows
+// between the size check and the read cannot bypass it, and so the edit
+// tools never slurp an unbounded file into memory.
+func readWholeFileForEdit(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxFileSize {
+		return nil, fmt.Errorf(
+			"%w: %s is %d MB (limit %d MB); read it with read_file offset/limit and edit a smaller region, or split it",
+			errFileTooLargeForEdit, filepath.Base(path), len(data)/(1024*1024), maxFileSize/(1024*1024))
+	}
+	return data, nil
+}
 
 func (t ReadFile) Execute(ctx context.Context, input json.RawMessage) (Result, error) {
 	var args struct {

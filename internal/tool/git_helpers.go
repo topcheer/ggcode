@@ -35,6 +35,32 @@ func resolveDir(paths ...string) string {
 	return ""
 }
 
+// resolveSearchDir returns the directory a search tool should use when the
+// caller left the path empty or ".": the execution-context WorkingDir (the
+// session directory, the same base read_file/edit_file resolve their relative
+// paths against) wins over the process cwd, which is unrelated to the session
+// when the TUI/daemon was launched from another directory. With no WorkingDir
+// the process cwd ("." ) is kept.
+func resolveSearchDir(path, workingDir string) string {
+	if path != "" && path != "." {
+		return path
+	}
+	if workingDir != "" {
+		return workingDir
+	}
+	return "."
+}
+
+// searchDirHintLabel reports the directory for a zero-match hint: a directory
+// that was resolved from the default is shown as "." so the hint does not
+// tell the model to search the project root it just searched.
+func searchDirHintLabel(dir, workingDir string) string {
+	if workingDir != "" && dir == workingDir {
+		return "."
+	}
+	return dir
+}
+
 func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = append(os.Environ(), "GIT_PAGER=cat")
@@ -194,7 +220,14 @@ func injectIntoMFlag(cmd string, mIdx int) string {
 	return cmd[:pos] + newMsg + cmd[absClose:]
 }
 
+// isBinaryFile reports whether path should be skipped as binary. Opening
+// anything that is not a regular file can block forever (a FIFO's open
+// waits for a writer to show up), so the file is stat'ed first and every
+// non-regular entry counts as binary.
 func isBinaryFile(path string) bool {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return true
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return true
@@ -211,6 +244,18 @@ func isBinaryFile(path string) bool {
 		}
 	}
 	return false
+}
+
+// isRegularSearchEntry reports whether a directory-walk entry is a regular
+// file, following symlinks. The Go search fallbacks open every entry they
+// keep, and opening a FIFO or socket blocks until a peer appears, so
+// non-regular entries are dropped here before anything opens them.
+func isRegularSearchEntry(path string, d os.DirEntry) bool {
+	if d != nil && d.Type()&os.ModeSymlink == 0 {
+		return d.Type().IsRegular()
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 var skipDirs = map[string]bool{

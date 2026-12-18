@@ -84,7 +84,7 @@ func (t EditFile) Execute(ctx context.Context, input json.RawMessage) (Result, e
 
 	unlockEdit := LockWritePath(args.FilePath)
 	defer unlockEdit()
-	data, err := os.ReadFile(args.FilePath)
+	data, err := readWholeFileForEdit(args.FilePath)
 	if err != nil {
 		msg := fmt.Sprintf("error reading file: %v", err)
 		if os.IsNotExist(err) {

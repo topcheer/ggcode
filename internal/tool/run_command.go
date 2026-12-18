@@ -39,6 +39,20 @@ const autoBackgroundDelay = 15 * time.Second
 
 const stalledCommandDelay = 120 * time.Second
 
+// commandTimeoutError classifies a run that hit its deadline. cmd.Run() only
+// reports "signal: terminated" for the kill, which the generic failure path
+// dressed up as an exit-143 process kill instead of a timeout.
+type commandTimeoutError struct{ timeout time.Duration }
+
+func (e commandTimeoutError) Error() string {
+	return fmt.Sprintf("command timed out after %s", e.timeout)
+}
+
+// commandCancelledError classifies a run stopped by context cancellation.
+type commandCancelledError struct{}
+
+func (commandCancelledError) Error() string { return "command cancelled" }
+
 var guiCommands = []string{
 	"open",
 	"xdg-open",
@@ -321,7 +335,7 @@ func (t RunCommand) Execute(ctx context.Context, input json.RawMessage) (Result,
 		if isDevServerCommand(args.Command) {
 			delay = autoBackgroundDelay
 		}
-		return t.executeWithAutoBackground(ctx, cancel, cmd, args.Command, time.Duration(args.Timeout)*time.Second, delay, progressFn)
+		return t.executeWithAutoBackground(ctx, cmdCtx, cancel, cmd, args.Command, time.Duration(args.Timeout)*time.Second, delay, progressFn)
 	}
 
 	err = cmd.Run()
@@ -334,6 +348,18 @@ func (t RunCommand) Execute(ctx context.Context, input json.RawMessage) (Result,
 				cmd, pwOut, pwErr = cmd2, pw2o, pw2e
 				err = cmd2.Run()
 			}
+		}
+	}
+
+	if err != nil {
+		// cmd.Run() only reports "signal: terminated" for a deadline kill;
+		// classify it from the command context so the model sees a timeout (or
+		// a cancellation) instead of a generic exit-143 failure.
+		switch cmdCtx.Err() {
+		case context.DeadlineExceeded:
+			err = commandTimeoutError{timeout: time.Duration(args.Timeout) * time.Second}
+		case context.Canceled:
+			err = commandCancelledError{}
 		}
 	}
 
@@ -471,11 +497,15 @@ func truncateMiddleSpill(s string, maxLen int, label string, spiller func(source
 	return head + marker + tail
 }
 
-func (t RunCommand) executeWithAutoBackground(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, command string, timeout time.Duration, delay time.Duration, progressFn ToolProgressFunc) (Result, error) {
+func (t RunCommand) executeWithAutoBackground(ctx context.Context, cmdCtx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, command string, timeout time.Duration, delay time.Duration, progressFn ToolProgressFunc) (Result, error) {
 	if t.JobManager == nil {
 		return Result{IsError: true, Content: "command job manager not available"}, nil
 	}
-	job, snapshot, err := t.JobManager.StartExisting(ctx, cmd, command, timeout, cancel)
+	// The job's lifecycle context is the command's own timeout context, not
+	// the caller's: canceling the tool call must not poison the detached job's
+	// status (it used to mark an exited-0 command as "cancelled"), and the
+	// deadline must reach waitForJob so a timeout is reported as a timeout.
+	job, snapshot, err := t.JobManager.StartExisting(cmdCtx, cmd, command, timeout, cancel)
 	if err != nil {
 		cancel()
 		return Result{IsError: true, Content: err.Error()}, nil
@@ -508,6 +538,19 @@ func (t RunCommand) executeWithAutoBackground(ctx context.Context, cancel contex
 	snap := t.JobManager.snapshot(job)
 	snapshot = &snap
 	if snapshot.Status == CommandJobRunning {
+		if ctx.Err() != nil {
+			// The tool call was cancelled while the detached job keeps running:
+			// report the cancellation instead of the misleading "still running
+			// after <delay>" auto-background message, keeping the partial output.
+			content := ""
+			if len(snapshot.Lines) > 0 || snapshot.ErrText != "" {
+				content = util.StripANSI(commandSnapshotOutput(*snapshot)) + "\n"
+			}
+			return Result{IsError: true, Content: fmt.Sprintf(
+				"command cancelled: %v\n%sCommand is still running in the background (job %s).\nUse `read_command_output` to check progress or `stop_command` to stop it.",
+				ctx.Err(), content, snapshot.ID,
+			)}, nil
+		}
 
 		return Result{Content: fmt.Sprintf(
 			"Command is still running after %v. Automatically moved to background (job %s).\nUse `read_command_output` to check progress or `stop_command` to stop it.",
@@ -706,18 +749,28 @@ func diagnoseCommandFailure(stdout, stderr string) string {
 	return "[Diagnostics]\n" + strings.Join(hints, "\n")
 }
 
+// commandJobOutputSize reports the job's output growth so the caller can
+// tell a streaming command from a stalled one. TotalLines counts every line
+// ever written (Lines is a capped ring) and ErrText is set at completion.
+func commandJobOutputSize(job *CommandJob) int {
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	return job.TotalLines + len(job.ErrText)
+}
+
+// streamJobOutput streams job output to progressFn until the job finishes,
+// the caller gives up, or the command stalls for delay without producing any
+// output. The detach deadline is stall-based, not total-runtime: a command
+// that keeps printing (go test per-package results, build logs) stays in the
+// foreground even past delay, while only a command that has produced nothing
+// for delay is moved to the background.
 func streamJobOutput(ctx context.Context, job *CommandJob, delay time.Duration, progressFn ToolProgressFunc) {
-	if progressFn == nil {
-
-		_ = waitForCommandJob(ctx, job, delay)
-		return
-	}
-
 	pollInterval := 300 * time.Millisecond
-	deadline := time.Now().Add(delay)
+	stallDeadline := time.Now().Add(delay)
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
+	lastSize := commandJobOutputSize(job)
 	for {
 
 		select {
@@ -726,16 +779,21 @@ func streamJobOutput(ctx context.Context, job *CommandJob, delay time.Duration, 
 		default:
 		}
 
-		snap := snapshotJobLines(job, 5)
-		if snap != "" {
-			progressFn("", "run_command", snap)
+		if progressFn != nil {
+			if snap := snapshotJobLines(job, 5); snap != "" {
+				progressFn("", "run_command", snap)
+			}
 		}
 
 		if isFinishedCommandStatus(jobSnapshotStatus(job)) {
 			return
 		}
 
-		if !time.Now().Before(deadline) {
+		if size := commandJobOutputSize(job); size != lastSize {
+			lastSize = size
+			stallDeadline = time.Now().Add(delay)
+		}
+		if !time.Now().Before(stallDeadline) {
 			return
 		}
 
@@ -745,9 +803,10 @@ func streamJobOutput(ctx context.Context, job *CommandJob, delay time.Duration, 
 			return
 		case <-job.done:
 
-			snap := snapshotJobLines(job, 5)
-			if snap != "" {
-				progressFn("", "run_command", snap)
+			if progressFn != nil {
+				if snap := snapshotJobLines(job, 5); snap != "" {
+					progressFn("", "run_command", snap)
+				}
 			}
 			return
 		case <-ticker.C:

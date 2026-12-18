@@ -12,6 +12,7 @@ import (
 
 type Glob struct {
 	SandboxCheck AllowedPathChecker
+	WorkingDir   string
 }
 
 func (t Glob) Name() string { return "glob" }
@@ -53,12 +54,10 @@ func (t Glob) Execute(ctx context.Context, input json.RawMessage) (Result, error
 		return Result{IsError: true, Content: fmt.Sprintf("invalid input: %v", err)}, nil
 	}
 
+	args.Directory = resolveSearchDir(args.Directory, t.WorkingDir)
+
 	if t.SandboxCheck != nil && !t.SandboxCheck(args.Directory) {
 		return Result{IsError: true, Content: "Error: path not allowed by sandbox policy"}, nil
-	}
-
-	if args.Directory == "" {
-		args.Directory = "."
 	}
 
 	tracked := gitTrackedFiles(ctx, args.Directory)

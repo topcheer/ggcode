@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 
 type Grep struct {
 	SandboxCheck AllowedPathChecker
+	WorkingDir   string
 }
 
 func (t Grep) Name() string { return "grep" }
@@ -145,6 +147,11 @@ type grepArgs struct {
 	Multiline      bool   `json:"multiline"`
 	IgnoreCase     bool   `json:"-i"`
 	IgnoreCaseLong bool   `json:"ignore_case"`
+
+	// defaulted records that Path was resolved from an omitted/"." input,
+	// so no-match hints do not tell the model to broaden a search it already
+	// ran from the session root.
+	defaulted bool
 }
 
 func (a *grepArgs) normalizeAliases() {
@@ -185,13 +192,15 @@ func (t Grep) Execute(ctx context.Context, input json.RawMessage) (Result, error
 		return Result{IsError: true, Content: "pattern is required"}, nil
 	}
 
-	if t.SandboxCheck != nil && args.Path != "" && !t.SandboxCheck(args.Path) {
+	if args.Path == "" || args.Path == "." {
+		args.defaulted = true
+	}
+	args.Path = resolveSearchDir(args.Path, t.WorkingDir)
+
+	if t.SandboxCheck != nil && !t.SandboxCheck(args.Path) {
 		return Result{IsError: true, Content: "Error: path not allowed by sandbox policy"}, nil
 	}
 
-	if args.Path == "" {
-		args.Path = "."
-	}
 	if args.OutputMode == "" {
 		args.OutputMode = "files_with_matches"
 	}
@@ -351,7 +360,14 @@ func (t Grep) rgSearch(ctx context.Context, args grepArgs, re *regexp.Regexp) (R
 		rgArgs = append(rgArgs, "--max-count", fmt.Sprintf("%d", maxContentHeadLimit+args.Offset))
 	}
 
-	rgArgs = append(rgArgs, "--", args.Pattern, args.Path)
+	// A defaulted search keeps ripgrep's "./file" output shape: run it with
+	// cmd.Dir set to the resolved directory instead of passing the absolute
+	// path, which would print absolute paths for every match.
+	searchPath := args.Path
+	if args.defaulted {
+		searchPath = "."
+	}
+	rgArgs = append(rgArgs, "--", args.Pattern, searchPath)
 
 	ptr := rgPath.Load()
 	if ptr == nil {
@@ -360,6 +376,9 @@ func (t Grep) rgSearch(ctx context.Context, args grepArgs, re *regexp.Regexp) (R
 	}
 	path := ptr.(*string)
 	cmd := exec.CommandContext(ctx, *path, rgArgs...)
+	if args.defaulted {
+		cmd.Dir = args.Path
+	}
 	cmd.Env = append(os.Environ(), "GIT_PAGER=cat")
 	out, err := cmd.Output()
 	if err != nil {
@@ -397,7 +416,7 @@ func formatGrepOutput(output string, args grepArgs) (Result, error) {
 		if args.Type != "" {
 			hints = append(hints, fmt.Sprintf("You restricted to type %q — try widening to more file types.", args.Type))
 		}
-		if args.Path != "" && args.Path != "." {
+		if args.Path != "" && !args.defaulted {
 			hints = append(hints, "Try searching from a broader directory (e.g., the project root).")
 		}
 		return Result{Content: "No matches found.\nSuggestions:\n  " + strings.Join(hints, "\n  ")}, nil
@@ -582,6 +601,10 @@ func (t Grep) goSearch(ctx context.Context, args grepArgs, re *regexp.Regexp) (R
 			}
 		}
 
+		if !isRegularSearchEntry(path, d) {
+			return nil
+		}
+
 		if isBinaryFile(path) {
 			return nil
 		}
@@ -663,6 +686,11 @@ func (t Grep) goSearch(ctx context.Context, args grepArgs, re *regexp.Regexp) (R
 
 const grepMaxLineLen = 10 * 1024 * 1024
 
+// The fallback readers wrap the file in io.LimitReader(f, maxFileSize): a FIFO
+// or socket is skipped before anything opens it (isRegularSearchEntry), and a
+// huge or growing regular file is scanned only up to read_file's whole-file
+// cap instead of being read without bound.
+
 func grepFileHasMatch(path string, re *regexp.Regexp) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -670,7 +698,7 @@ func grepFileHasMatch(path string, re *regexp.Regexp) bool {
 	}
 	defer f.Close()
 
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, maxFileSize))
 
 	scanner.Buffer(make([]byte, 0, 64*1024), grepMaxLineLen)
 	for scanner.Scan() {
@@ -689,7 +717,7 @@ func grepFileCount(path string, re *regexp.Regexp) int {
 	defer f.Close()
 
 	count := 0
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, maxFileSize))
 	scanner.Buffer(make([]byte, 0, 64*1024), grepMaxLineLen)
 	for scanner.Scan() {
 		if re.MatchString(scanner.Text()) {
@@ -707,7 +735,7 @@ func grepFileContent(path string, re *regexp.Regexp, args grepArgs) []fileMatch 
 	defer f.Close()
 
 	var lines []string
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, maxFileSize))
 	scanner.Buffer(make([]byte, 0, 64*1024), grepMaxLineLen)
 	for scanner.Scan() {
 		lines = append(lines, scanner.Text())

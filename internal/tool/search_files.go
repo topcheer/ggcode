@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 
 type SearchFiles struct {
 	SandboxCheck AllowedPathChecker
+	WorkingDir   string
 }
 
 func (t SearchFiles) Name() string { return "search_files" }
@@ -71,13 +73,12 @@ func (t SearchFiles) Execute(ctx context.Context, input json.RawMessage) (Result
 		return Result{IsError: true, Content: fmt.Sprintf("invalid input: %v", err)}, nil
 	}
 
+	args.Directory = resolveSearchDir(args.Directory, t.WorkingDir)
+
 	if t.SandboxCheck != nil && !t.SandboxCheck(args.Directory) {
 		return Result{IsError: true, Content: "Error: path not allowed by sandbox policy"}, nil
 	}
 
-	if args.Directory == "" {
-		args.Directory = "."
-	}
 	if args.MaxResults <= 0 {
 		args.MaxResults = 50
 	}
@@ -197,6 +198,10 @@ func (t SearchFiles) parallelSearch(ctx context.Context, args struct {
 			}
 		}
 
+		if !isRegularSearchEntry(path, d) {
+			return nil
+		}
+
 		if isBinaryFile(path) {
 			return nil
 		}
@@ -206,7 +211,7 @@ func (t SearchFiles) parallelSearch(ctx context.Context, args struct {
 	})
 
 	if len(files) == 0 {
-		return Result{Content: searchFilesZeroMatchHint(args.Pattern, args.Directory, args.IncludePattern)}, nil
+		return Result{Content: searchFilesZeroMatchHint(args.Pattern, searchDirHintLabel(args.Directory, t.WorkingDir), args.IncludePattern)}, nil
 	}
 
 	numWorkers := runtime.NumCPU()
@@ -264,7 +269,7 @@ func (t SearchFiles) parallelSearch(ctx context.Context, args struct {
 	wg.Wait()
 
 	if len(results) == 0 {
-		return Result{Content: searchFilesZeroMatchHint(args.Pattern, args.Directory, args.IncludePattern)}, nil
+		return Result{Content: searchFilesZeroMatchHint(args.Pattern, searchDirHintLabel(args.Directory, t.WorkingDir), args.IncludePattern)}, nil
 	}
 
 	total := int(atomic.LoadInt64(&totalMatches))
@@ -292,7 +297,7 @@ func searchFile(path, baseDir string, re *regexp.Regexp) []string {
 	defer f.Close()
 
 	var matches []string
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, maxFileSize))
 
 	scanner.Buffer(make([]byte, 0, 64*1024), grepMaxLineLen)
 	lineNum := 0
