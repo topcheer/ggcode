@@ -385,7 +385,7 @@ func TestAppendWriteError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Append: %v", err)
 	}
-	if err := l.f.Close(); err != nil {
+	if err := l.core.f.Close(); err != nil {
 		t.Fatalf("raw close: %v", err)
 	}
 	e, err := l.Append(ev("b", StatusOK))
@@ -398,8 +398,8 @@ func TestAppendWriteError(t *testing.T) {
 	if e != (Entry{}) {
 		t.Errorf("failed Append returned %+v, want zero Entry", e)
 	}
-	if l.seq != first.Seq || l.prev != first.Hash {
-		t.Errorf("chain head advanced past failed write: seq=%d prev=%s", l.seq, l.prev)
+	if l.core.seq != first.Seq || l.core.prev != first.Hash {
+		t.Errorf("chain head advanced past failed write: seq=%d prev=%s", l.core.seq, l.core.prev)
 	}
 }
 
