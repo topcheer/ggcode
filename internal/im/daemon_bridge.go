@@ -790,7 +790,7 @@ func (b *DaemonBridge) handleApproval(ctx context.Context, toolName string, inpu
 	} else {
 		prompt = FormatApprovalRequest(ToolLangEn, toolName, input)
 	}
-	if err := b.emitter.EmitText(prompt); err != nil {
+	if err := b.emitter.EmitCriticalText(prompt); err != nil {
 		debug.Log("daemon", "approval: failed to emit prompt for tool=%s: %v", toolName, err)
 	}
 

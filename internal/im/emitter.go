@@ -29,11 +29,19 @@ type IMEmitter struct {
 }
 
 type imEmitterState struct {
-	mu      sync.Mutex
+	// mu is a RWMutex so a sender blocked on a full buffer (critical prompts)
+	// holds only the read lock while it waits: Close() takes the write lock,
+	// which both serialises it behind in-flight sends (never closing the
+	// channel under a blocked sender) and is itself bounded by the send timeout.
+	mu      sync.RWMutex
 	started bool
 	closed  bool
 	ch      chan queuedIMEvent
 }
+
+// imEmitterEnqueueTimeout is how long a critical prompt waits for room in a
+// full dispatch buffer before it is dropped.
+const imEmitterEnqueueTimeout = 5 * time.Second
 
 type queuedIMEvent struct {
 	mgr            *Manager
@@ -58,37 +66,73 @@ func (s *imEmitterState) close() {
 	close(s.ch)
 }
 
-func (s *imEmitterState) enqueue(mgr *Manager, event OutboundEvent, excludeAdapter string) {
-	if s == nil || mgr == nil {
+func (s *imEmitterState) ensureStarted() {
+	s.mu.RLock()
+	settled := s.started || s.closed
+	s.mu.RUnlock()
+	if settled {
 		return
 	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-
+	if s.started || s.closed {
 		return
 	}
-	if !s.started {
-		s.started = true
-		safego.Go("im.emitter.dispatch", func() {
-			for item := range s.ch {
-				var err error
-				if item.excludeAdapter != "" {
-					err = item.mgr.EmitExcept(context.Background(), item.event, item.excludeAdapter)
-				} else {
-					err = item.mgr.Emit(context.Background(), item.event)
-				}
-				if err != nil && !errors.Is(err, ErrNoChannelBound) {
-					debug.Log("emitter", "emit im kind=%s failed: %v", item.event.Kind, err)
-				}
+	s.started = true
+	safego.Go("im.emitter.dispatch", func() {
+		for item := range s.ch {
+			var err error
+			if item.excludeAdapter != "" {
+				err = item.mgr.EmitExcept(context.Background(), item.event, item.excludeAdapter)
+			} else {
+				err = item.mgr.Emit(context.Background(), item.event)
 			}
-		})
+			if err != nil && !errors.Is(err, ErrNoChannelBound) {
+				debug.Log("emitter", "emit im kind=%s failed: %v", item.event.Kind, err)
+			}
+		}
+	})
+}
+
+func (s *imEmitterState) enqueue(mgr *Manager, event OutboundEvent, excludeAdapter string) {
+	s.enqueueWithTimeout(mgr, event, excludeAdapter, 0)
+}
+
+// enqueueWithTimeout queues event for the dispatch goroutine, starting it on
+// first use. With timeout <= 0 it never blocks: a full buffer drops the event
+// (fine for streaming text and status noise). With a positive timeout it waits
+// for room instead, so a prompt the agent is blocked on still reaches the user.
+// It reports whether the event was queued.
+func (s *imEmitterState) enqueueWithTimeout(mgr *Manager, event OutboundEvent, excludeAdapter string, timeout time.Duration) bool {
+	if s == nil || mgr == nil {
+		return false
 	}
+	s.ensureStarted()
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+
+		return false
+	}
+	item := queuedIMEvent{mgr: mgr, event: event, excludeAdapter: excludeAdapter}
+	if timeout <= 0 {
+		select {
+		case s.ch <- item:
+			return true
+		default:
+			debug.Log("emitter", "drop im event kind=%s: buffer full (len=%d)", event.Kind, len(s.ch))
+			return false
+		}
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
-	case s.ch <- queuedIMEvent{mgr: mgr, event: event, excludeAdapter: excludeAdapter}:
-	default:
-		debug.Log("emitter", "drop im event kind=%s: buffer full (len=%d)", event.Kind, len(s.ch))
+	case s.ch <- item:
+		return true
+	case <-timer.C:
+		debug.Log("emitter", "drop im event kind=%s: buffer full for %s", event.Kind, timeout)
+		return false
 	}
 }
 
@@ -111,6 +155,32 @@ func NewIMEmitter(mgr *Manager, lang, workDir string) *IMEmitter {
 }
 
 func (e *IMEmitter) EmitEvent(event OutboundEvent) {
+	e.emitEvent(event, false)
+}
+
+// EmitCriticalText sends a prompt the agent is blocked on (an approval request
+// or an ask_user fallback). Unlike EmitText it waits up to
+// imEmitterEnqueueTimeout for room when the dispatch buffer is full instead of
+// dropping the event, so a chatty session cannot silently swallow the one
+// message the user must answer.
+func (e *IMEmitter) EmitCriticalText(text string) error {
+	if e == nil {
+		return nil
+	}
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	e.mu.Lock()
+	e.lastStatus = ""
+	e.mu.Unlock()
+	e.emitEvent(OutboundEvent{
+		Kind: OutboundEventText,
+		Text: text,
+	}, true)
+	return nil
+}
+
+func (e *IMEmitter) emitEvent(event OutboundEvent, critical bool) {
 	if e == nil || e.manager == nil {
 		return
 	}
@@ -167,7 +237,11 @@ func (e *IMEmitter) EmitEvent(event OutboundEvent) {
 	}
 	st := e.state
 	e.mu.Unlock()
-	st.enqueue(e.manager, event, "")
+	if critical {
+		st.enqueueWithTimeout(e.manager, event, "", imEmitterEnqueueTimeout)
+	} else {
+		st.enqueue(e.manager, event, "")
+	}
 	e.TriggerTyping()
 }
 
@@ -376,7 +450,7 @@ func (e *IMEmitter) EmitAskUser(text string) {
 	if text == "" {
 		return
 	}
-	_ = e.EmitText(text)
+	_ = e.EmitCriticalText(text)
 }
 
 func (e *IMEmitter) TriggerTyping() {
