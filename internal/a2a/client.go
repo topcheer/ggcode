@@ -225,7 +225,7 @@ func (c *Client) fetchCard(ctx context.Context, path string) (*AgentCard, error)
 			debug.Log("a2a.card", "signature %d (alg=%s kid=%s): %s%v", r.Index, r.Alg, r.KID, r.Status, r.Err)
 		}
 		if tampered {
-			return nil, &CardTamperedError{Index: 0, Alg: results[0].Alg}
+			return nil, cardSignatureError(results)
 		}
 	}
 
@@ -537,9 +537,9 @@ func (c *Client) GetExtendedAgentCard(ctx context.Context) (json.RawMessage, err
 		return nil, err
 	}
 	if hasCardSignatures(result) {
-		_, tampered := verifyAgentCardSignature(ctx, result, fetchJWKS)
+		results, tampered := verifyAgentCardSignature(ctx, result, fetchJWKS)
 		if tampered {
-			return nil, fmt.Errorf("a2a: extended agent card signature does not verify - card may be tampered")
+			return nil, cardSignatureError(results)
 		}
 	}
 	return result, nil

@@ -11,8 +11,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -110,33 +114,147 @@ func baseCard() map[string]interface{} {
 	}
 }
 
-func TestVerifyCardSignatureJKULoopback(t *testing.T) {
+// loopbackFetcher serves a JWKS from a loopback test server. Production
+// fetchJWKS refuses loopback/private destinations (see
+// TestFetchJWKSRefusesPrivateDestinations), so the jku -> kid -> verify
+// path is exercised through the injected fetcher.
+func loopbackFetcher(jwksURL string) jwksFetcher {
+	return func(ctx context.Context, jku string) (map[string]json.RawMessage, error) {
+		if jku != jwksURL {
+			return nil, fmt.Errorf("unexpected jku %q", jku)
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, jku, nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		var set map[string]json.RawMessage
+		if err := json.NewDecoder(resp.Body).Decode(&set); err != nil {
+			return nil, err
+		}
+		return set, nil
+	}
+}
+
+func TestVerifyCardSignatureJKU(t *testing.T) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	jwk := p256JWK(key, "jku-1")
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"keys": []map[string]string{jwk}})
 	}))
 	defer srv.Close()
 
 	cardBytes := signCard(t, baseCard(), "jku-1", "ES256", key, nil, srv.URL+"/jwks.json")
-	results, tampered := verifyAgentCardSignature(context.Background(), cardBytes, fetchJWKS)
+	results, tampered := verifyAgentCardSignature(context.Background(), cardBytes, loopbackFetcher(srv.URL+"/jwks.json"))
 	if tampered {
 		t.Fatalf("jku verification failed: %+v err=%v", results, results[0].Err)
 	}
 	if results[0].Status != CardSigVerified {
 		t.Errorf("expected verified via jku, got %s (err=%v)", results[0].Status, results[0].Err)
 	}
+	if hits.Load() != 1 {
+		t.Errorf("jwks fetched %d times, want 1", hits.Load())
+	}
+	if cardSignatureError(results) != nil {
+		t.Error("verified signatures must not yield an error")
+	}
 }
 
-func TestVerifyCardSignatureJKUPlainHTTPRejected(t *testing.T) {
+// A signature that is present but cannot be verified fails closed: it used
+// to pass as "unreachable jku is not tampering", which let anyone defeat
+// the check by pointing the jku at a dead URL.
+func TestVerifyCardSignatureUnreachableJKUFailsClosed(t *testing.T) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	cardBytes := signCard(t, baseCard(), "jku-1", "ES256", key, nil, "http://evil.example.com/jwks.json")
-	results, tampered := verifyAgentCardSignature(context.Background(), cardBytes, fetchJWKS)
-	if tampered {
-		t.Fatal("unreachable jku must not be treated as tampering")
+	cardBytes := signCard(t, baseCard(), "jku-1", "ES256", key, nil, "https://jwks.invalid.example/keys.json")
+	fetcher := func(context.Context, string) (map[string]json.RawMessage, error) {
+		return nil, errors.New("dial: no route to host")
+	}
+	results, tampered := verifyAgentCardSignature(context.Background(), cardBytes, fetcher)
+	if !tampered {
+		t.Fatal("an unverifiable signature must be reported, not waved through")
 	}
 	if results[0].Status != CardSigNoKey {
 		t.Errorf("expected no-key, got %s", results[0].Status)
+	}
+	err := cardSignatureError(results)
+	var te *CardTamperedError
+	if !errors.As(err, &te) || te.Status != CardSigNoKey {
+		t.Fatalf("expected *CardTamperedError(no-key), got %v", err)
+	}
+	if !strings.Contains(err.Error(), "could not be verified (no-key)") {
+		t.Errorf("unexpected error text: %v", err)
+	}
+}
+
+// The production fetcher is the SSRF guard for jku: only https, only
+// public addresses, pinned to the validated IP, no redirects.
+func TestFetchJWKSRefusesPrivateDestinations(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	}))
+	defer srv.Close()
+
+	for _, jku := range []string{
+		srv.URL + "/jwks.json", // https on 127.0.0.1
+		"https://127.0.0.1:8443/jwks.json",
+		"https://10.0.0.1/jwks.json",
+		"https://172.16.5.5/jwks.json",
+		"https://192.168.1.1/jwks.json",
+		"https://169.254.169.254/latest/meta-data/",
+		"https://[::1]/jwks.json",
+		"https://[fc00::1]/jwks.json",
+		"https://0.0.0.0/jwks.json",
+		"https://localhost/jwks.json",
+		"http://127.0.0.1:8443/jwks.json", // plain http is refused even for loopback now
+		"http://8.8.8.8/jwks.json",
+		"ftp://8.8.8.8/jwks.json",
+		"https:///jwks.json",
+		"https://jwks.invalid.example/keys.json",
+	} {
+		if _, err := fetchJWKS(context.Background(), jku); err == nil {
+			t.Errorf("fetchJWKS(%q) succeeded, want refusal", jku)
+		} else if !strings.Contains(err.Error(), "jku") {
+			t.Errorf("fetchJWKS(%q): error does not name the jku: %v", jku, err)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Errorf("loopback TLS server was contacted %d times; the check must run before any dial", hits.Load())
+	}
+
+	// A public literal passes the destination check and is pinned with the
+	// default https port.
+	if addr, err := resolveJKUAddress(context.Background(), "https://8.8.8.8/keys.json"); err != nil || addr != "8.8.8.8:443" {
+		t.Errorf("public literal: addr=%q err=%v, want 8.8.8.8:443", addr, err)
+	}
+	if addr, err := resolveJKUAddress(context.Background(), "https://[2606:4700:4700::1111]:8443/keys.json"); err != nil || addr != "[2606:4700:4700::1111]:8443" {
+		t.Errorf("public v6 literal: addr=%q err=%v", addr, err)
+	}
+}
+
+// Discover must refuse a card whose signature cannot be verified, not
+// just one whose signature mismatches: a bad jku or an algorithm we do
+// not implement used to be accepted with a log line.
+func TestDiscoverRefusesUnverifiableSignature(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	badJKU := signCard(t, baseCard(), "k", "ES256", key, nil, "https://127.0.0.1:1/jwks.json")
+	badAlg := signCard(t, baseCard(), "k", "HS256", key, p256JWK(key, "k"), "")
+	for name, card := range map[string][]byte{"private jku": badJKU, "unsupported alg": badAlg} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(card)
+		}))
+		c := NewClient(srv.URL, "")
+		_, err := c.Discover(context.Background())
+		srv.Close()
+		var te *CardTamperedError
+		if !errors.As(err, &te) {
+			t.Errorf("%s: Discover err = %v (%T), want *CardTamperedError", name, err, err)
+		}
 	}
 }
 
@@ -186,8 +304,12 @@ func TestDiscoverTamperedCardRejected(t *testing.T) {
 	if err == nil {
 		t.Fatal("tampered card must be rejected by Discover")
 	}
-	if _, ok := err.(*CardTamperedError); !ok {
+	var te *CardTamperedError
+	if !errors.As(err, &te) {
 		t.Errorf("expected *CardTamperedError, got %T: %v", err, err)
+	}
+	if te.Status != CardSigInvalid || !strings.Contains(err.Error(), "does not verify") {
+		t.Errorf("mismatch must report invalid, got status=%q err=%v", te.Status, err)
 	}
 }
 
