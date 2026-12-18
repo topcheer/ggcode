@@ -80,6 +80,12 @@ type KnowledgeGraphTool struct {
 	filePath string
 	cache    *kgStore
 	loaded   bool
+	// tombstones records the nodes this instance deleted (id -> deletion
+	// time). save() merges the on-disk store back in to keep other instances'
+	// concurrent additions, which resurrected deleted nodes; applyTombstones
+	// drops them again after that merge. A node re-created later by another
+	// instance (UpdatedAt after the deletion) survives.
+	tombstones map[string]time.Time
 }
 
 func (t *KnowledgeGraphTool) Name() string { return "knowledge_graph" }
@@ -195,6 +201,7 @@ func (t *KnowledgeGraphTool) doAdd(s *kgStore, p *kgParams) (Result, error) {
 	}
 
 	now := time.Now()
+	delete(t.tombstones, id) // explicit re-add of a deleted id clears its tombstone
 
 	prevTitle := ""
 	if ex, ok := s.Nodes[id]; ok {
@@ -412,6 +419,10 @@ func (t *KnowledgeGraphTool) doDelete(s *kgStore, p *kgParams) (Result, error) {
 		return Result{IsError: true, Content: fmt.Sprintf("node %q not found", p.ID)}, nil
 	}
 	delete(s.Nodes, p.ID)
+	if t.tombstones == nil {
+		t.tombstones = make(map[string]time.Time)
+	}
+	t.tombstones[p.ID] = time.Now()
 	newEdges := s.Edges[:0]
 	rm := 0
 	for _, edge := range s.Edges {
@@ -608,7 +619,7 @@ func (t *KnowledgeGraphTool) save(s *kgStore) error {
 	}
 
 	if disk := t.readDiskFresh(); disk != nil {
-		s = mergeKGStores(disk, s)
+		s = t.applyTombstones(mergeKGStores(disk, s))
 		t.cache = s
 	}
 	data, err := json.MarshalIndent(s, "", "  ")
@@ -659,6 +670,35 @@ func mergeKGStores(disk, mem *kgStore) *kgStore {
 		}
 	}
 	return mem
+}
+
+// applyTombstones removes the nodes this instance deleted (and edges touching
+// them) from a store that mergeKGStores just topped up from disk. Only the
+// pre-deletion version is dropped: a node whose UpdatedAt is after the
+// deletion (re-created by another instance) and edges recorded after it stay.
+func (t *KnowledgeGraphTool) applyTombstones(s *kgStore) *kgStore {
+	if len(t.tombstones) == 0 {
+		return s
+	}
+	for id, at := range t.tombstones {
+		if n, ok := s.Nodes[id]; ok && !n.UpdatedAt.After(at) {
+			delete(s.Nodes, id)
+		}
+	}
+	kept := s.Edges[:0]
+	for _, e := range s.Edges {
+		if t.edgePredatesTombstone(e.From, e.RecordedAt) || t.edgePredatesTombstone(e.To, e.RecordedAt) {
+			continue
+		}
+		kept = append(kept, e)
+	}
+	s.Edges = kept
+	return s
+}
+
+func (t *KnowledgeGraphTool) edgePredatesTombstone(nodeID string, recorded time.Time) bool {
+	at, gone := t.tombstones[nodeID]
+	return gone && !recorded.After(at)
 }
 
 func kgParseTime(s string) (time.Time, error) {

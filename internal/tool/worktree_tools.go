@@ -334,7 +334,23 @@ func (t ExitWorktree) Execute(ctx context.Context, input json.RawMessage) (Resul
 	branchOut, _ := branchCmd.Output()
 	currentBranch := strings.TrimSpace(string(branchOut))
 
-	branchName := filepath.Base(worktreePath)
+	// The directory name is only a *candidate* for the branch enter_worktree
+	// created (it names the directory and the branch alike). A branch that
+	// merely shares the directory name must not be deleted: the candidate is
+	// the creation branch only when its history is contained in the worktree's
+	// (the user switched away from it later, #4905/#542 flow). Otherwise the
+	// branch actually checked out is the target; a detached HEAD leaves nothing
+	// to delete. Probed before the worktree is removed, while its HEAD exists.
+	dirBranch := filepath.Base(worktreePath)
+	branchName := currentBranch
+	dirBranchSkipped := ""
+	if isExitBranchCandidate(dirBranch) && dirBranch != currentBranch {
+		if branchContainedInWorktreeHEAD(ctx, gitRoot, dirBranch) {
+			branchName = dirBranch
+		} else {
+			dirBranchSkipped = dirBranch
+		}
+	}
 
 	forceArgs := []string{}
 	if args.DiscardChanges {
@@ -352,7 +368,7 @@ func (t ExitWorktree) Execute(ctx context.Context, input json.RawMessage) (Resul
 	}
 
 	deletedBranch := ""
-	if branchName != "" && branchName != "main" && branchName != "master" {
+	if isExitBranchCandidate(branchName) {
 
 		unmergedCmd := exec.CommandContext(ctx, "git", "rev-list", "--count", branchName, "--not", "HEAD")
 		unpushedCmd := exec.CommandContext(ctx, "git", "rev-list", "--count", branchName, "--not", "--remotes")
@@ -433,14 +449,39 @@ func (t ExitWorktree) Execute(ctx context.Context, input json.RawMessage) (Resul
 		result += fmt.Sprintf(" and deleted branch %s (recoverable via reflog for ~30 days)", deletedBranch)
 	}
 
-	if currentBranch != "" && currentBranch != branchName && currentBranch != "main" && currentBranch != "master" {
+	if currentBranch != "" && currentBranch != branchName && isExitBranchCandidate(currentBranch) {
 		result += fmt.Sprintf(". Note: branch %s was checked out in the worktree (not created by enter_worktree); it was kept - delete it manually if unwanted", currentBranch)
+	}
+	if dirBranchSkipped != "" {
+		result += fmt.Sprintf(". Note: branch %s only shares the worktree directory name (its history is not part of the worktree); it was left untouched", dirBranchSkipped)
 	}
 
 	return Result{
 		Content:             result,
 		SuggestedWorkingDir: mainRepoRoot,
 	}, nil
+}
+
+// isExitBranchCandidate reports whether a branch may be deleted by
+// exit_worktree's remove path (never the trunk branches, never empty).
+func isExitBranchCandidate(branch string) bool {
+	return branch != "" && branch != "main" && branch != "master"
+}
+
+// branchContainedInWorktreeHEAD reports whether every commit of branch is
+// reachable from HEAD in dir (the worktree), i.e. the branch is the worktree's
+// creation branch or an ancestor of the checked-out work. Unknown refs and
+// git errors count as "not contained" so nothing is deleted on a failed probe.
+func branchContainedInWorktreeHEAD(ctx context.Context, dir, branch string) bool {
+	cmd := exec.CommandContext(ctx, "git", "rev-list", "--count", branch, "--not", "HEAD")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_PAGER=cat")
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	return err == nil && n == 0
 }
 
 func isWorktreeNameChar(c rune) bool {

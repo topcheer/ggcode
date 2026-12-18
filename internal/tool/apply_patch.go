@@ -224,6 +224,12 @@ type v4aHunk struct {
 }
 
 func applyV4ASection(root string, sec v4aSection) (string, error) {
+	// Same write pipeline as write_file/edit_file (#5026 class): per-path lock,
+	// pre-write hook (checkpoint, so undo_edit can revert), atomic replace.
+	// apply_patch used to os.WriteFile/os.Remove directly, which left every
+	// patch invisible to checkpoints and racy against a concurrent edit_file.
+	unlock := LockWritePath(root)
+	defer unlock()
 	switch sec.kind {
 	case "add":
 		if _, err := os.Stat(root); err == nil {
@@ -237,18 +243,24 @@ func applyV4ASection(root string, sec v4aSection) (string, error) {
 		if err := os.MkdirAll(filepath.Dir(root), 0o755); err != nil {
 			return "", fmt.Errorf("create_file: %v", err)
 		}
-		if err := os.WriteFile(root, []byte(b.String()), 0o644); err != nil {
+		if err := atomicWriteFileAs(root, []byte(b.String()), 0o644, "apply_patch:create_file"); err != nil {
 			return "", fmt.Errorf("create_file: %v", err)
 		}
+		defaultFileTracker.RecordWrite(root)
 		return fmt.Sprintf("Created %s (%d lines)", sec.path, len(sec.lines)), nil
 
 	case "delete":
 		if _, err := os.Stat(root); err != nil {
 			return "", fmt.Errorf("delete_file: %s not found", sec.path)
 		}
+		// Checkpoint the content first (old -> ""): undo_edit restores it.
+		if err := runPreWriteHooks(root, nil, "apply_patch:delete_file"); err != nil {
+			return "", fmt.Errorf("delete_file: %v", err)
+		}
 		if err := os.Remove(root); err != nil {
 			return "", fmt.Errorf("delete_file: %v", err)
 		}
+		defaultFileTracker.RemoveTracking(root)
 		return fmt.Sprintf("Deleted %s", sec.path), nil
 
 	case "update":
@@ -274,15 +286,19 @@ func applyV4ASection(root string, sec v4aSection) (string, error) {
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return "", fmt.Errorf("move to %q: %v", sec.moveTo, err)
 			}
+			unlockTarget := LockWritePath(target)
+			defer unlockTarget()
 		}
-		if err := os.WriteFile(target, []byte(updated), mode); err != nil {
+		if err := atomicWriteFileAs(target, []byte(updated), mode, "apply_patch:update_file"); err != nil {
 			return "", fmt.Errorf("update_file: %v", err)
 		}
+		defaultFileTracker.RecordWrite(target)
 		if target != root {
 			if err := os.Remove(root); err != nil {
 
 				return "", fmt.Errorf("move: removing old %s: %v (partial migration: new content already written to %s; resolve the file lock or remove %s manually, then treat the update as applied)", sec.path, err, target, root)
 			}
+			defaultFileTracker.RemoveTracking(root)
 			return fmt.Sprintf("Moved %s -> %s (%d hunks applied)", sec.path, sec.moveTo, len(hunks)), nil
 		}
 		return fmt.Sprintf("Updated %s (%d hunks applied)", sec.path, len(hunks)), nil

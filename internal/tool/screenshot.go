@@ -4,13 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/image"
 )
 
-type ScreenshotTool struct{}
+type ScreenshotTool struct {
+	// SandboxCheck gates output_path / raw_output_path (write face) against
+	// the workspace sandbox policy; nil = fail-open when no policy is
+	// configured, matching sandboxFor semantics.
+	SandboxCheck AllowedPathChecker
+}
 
 type screenshotParams struct {
 	Action        string            `json:"action"`
@@ -37,6 +43,29 @@ type screenshotRegion struct {
 }
 
 func (ScreenshotTool) Name() string { return "screenshot" }
+
+// checkOutputPaths is the write-face gate for output_path / raw_output_path.
+// Pure so it is unit-testable without capturing the screen. Nil checker =
+// fail-open (no policy configured).
+func (t ScreenshotTool) checkOutputPaths(params screenshotParams) (string, bool) {
+	if t.SandboxCheck == nil {
+		return "", false
+	}
+	for _, p := range []string{params.OutputPath, params.RawOutputPath} {
+		if p == "" {
+			continue
+		}
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			abs = p
+		}
+		if !t.SandboxCheck(abs) {
+			return fmt.Sprintf("screenshot output_path blocked by workspace sandbox: %s "+
+				"(use a path inside the workspace)", abs), true
+		}
+	}
+	return "", false
+}
 
 func (ScreenshotTool) Description() string {
 	return "Capture a screenshot: full screen, specific display, window (by title/app), or region. Use action=list_displays or list_windows to discover targets. Returned as image for visual analysis. Change-aware options: wait_change_ms waits for the screen to change before capturing, diff adds a change summary against the previous watched frame, and since_seq waits for a change relative to an earlier watched capture's seq (both report a seq to pass to since_seq next time)."
@@ -154,6 +183,11 @@ func (t ScreenshotTool) Execute(ctx context.Context, input json.RawMessage) (Res
 }
 
 func (t ScreenshotTool) executeCapture(ctx context.Context, params screenshotParams) (Result, error) {
+	// Gate the write face before anything touches the screen: both output
+	// paths are arbitrary file writes without it.
+	if msg, blocked := t.checkOutputPaths(params); blocked {
+		return Result{IsError: true, Content: msg}, nil
+	}
 	opts := image.ScreenshotOptions{
 		Window:        params.Window,
 		Display:       params.Display,

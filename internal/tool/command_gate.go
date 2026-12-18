@@ -229,6 +229,12 @@ func buildCommandGateTables() *CommandGate {
 }
 
 func (g *CommandGate) Check(cmd string) GateResult {
+	return g.check(cmd, 0)
+}
+
+// check gates cmd; depth counts the quoted-shell-body recursion levels already
+// descended (see executableScriptBodies).
+func (g *CommandGate) check(cmd string, depth int) GateResult {
 	result := GateResult{
 		Behavior:   Allow,
 		CleanedCmd: cmd,
@@ -273,8 +279,28 @@ func (g *CommandGate) Check(cmd string) GateResult {
 		}
 	}
 
-	inertUnwrapped := blankQuotedAndHeredocs(unwrapSimpleQuotedTokens(cmd))
 	var askReasons []string
+
+	// Quoted/heredoc bodies that a shell executes as a program are gated like
+	// the bare command: `bash -c "rm -rf ~"` must not be Allow (quotedInert
+	// blanking alone made every such form pass).
+	if depth < maxQuotedBodyDepth {
+		for _, body := range executableScriptBodies(cmd) {
+			sub := g.check(body, depth+1)
+			switch sub.Behavior {
+			case Block:
+				return GateResult{
+					Behavior:   Block,
+					CleanedCmd: cmd,
+					Reason:     sub.Reason + " (quoted body executed as a shell script)",
+				}
+			case Ask:
+				askReasons = append(askReasons, "quoted shell body: "+strings.TrimPrefix(sub.Reason, "Command requires confirmation: "))
+			}
+		}
+	}
+
+	inertUnwrapped := blankQuotedAndHeredocs(unwrapSimpleQuotedTokens(cmd))
 	for _, rule := range g.askRules {
 
 		if rule.quotedInert {
