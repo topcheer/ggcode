@@ -110,7 +110,7 @@ func (a *Agent) flushGuidanceStats() {
 	defer f.Close()
 	ts := time.Now().UTC().Format(time.RFC3339)
 	model := ""
-	if m, ok := a.provider.(interface{ ModelName() string }); ok {
+	if m, ok := a.Provider().(interface{ ModelName() string }); ok {
 		model = m.ModelName()
 	}
 	for tag, st := range a.guidanceStats {

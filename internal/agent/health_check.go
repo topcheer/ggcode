@@ -7,7 +7,7 @@ import (
 )
 
 func (a *Agent) HealthCheck(ctx context.Context) error {
-	if a.provider == nil {
+	if a.Provider() == nil {
 		return nil
 	}
 	messages := []provider.Message{{

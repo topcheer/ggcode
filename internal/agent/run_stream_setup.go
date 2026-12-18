@@ -149,7 +149,7 @@ func (a *Agent) buildRunTurnContextD1(ctx context.Context, content []provider.Co
 	toolDefs = a.tools.ToDefinitions()
 	a.toolSearch.initAt(toolDefs, gen)
 
-	if enabler, ok := a.provider.(interface{ ServerToolSearchActive() bool }); ok && enabler.ServerToolSearchActive() {
+	if enabler, ok := a.Provider().(interface{ ServerToolSearchActive() bool }); ok && enabler.ServerToolSearchActive() {
 		a.toolSearch.disable()
 		a.serverToolSearch = true
 		debug.Log("agent", "server-side tool search active: MCP schemas deferred via defer_loading")

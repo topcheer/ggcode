@@ -20,10 +20,10 @@ func (a *Agent) SetAuxModel(resolved *config.ResolvedEndpoint, model string) {
 
 func (a *Agent) auxProviderFor() provider.Provider {
 	if a.auxResolved == nil {
-		return a.provider
+		return a.Provider()
 	}
 	if a.auxFailed {
-		return a.provider
+		return a.Provider()
 	}
 	if a.auxProvider != nil {
 		return a.auxProvider
@@ -34,7 +34,7 @@ func (a *Agent) auxProviderFor() provider.Provider {
 		debug.Log("agent", "model routing: aux provider build failed for %q, falling back to main model: %v",
 			a.auxModelName, err)
 		a.auxFailed = true
-		return a.provider
+		return a.Provider()
 	}
 	a.auxProvider = p
 	debug.Log("agent", "model routing: auxiliary calls routed to %q (main: %q)",

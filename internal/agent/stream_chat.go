@@ -21,7 +21,10 @@ func (a *Agent) streamChatResponse(ctx context.Context, msgs []provider.Message,
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	rawStream, err := a.provider.ChatStream(streamCtx, msgs, toolDefs)
+	// Snapshot the provider under the lock: the model cascade may swap
+	// a.provider between turns while async paths still read it.
+	prov := a.Provider()
+	rawStream, err := prov.ChatStream(streamCtx, msgs, toolDefs)
 	if err != nil {
 		debug.Log("agent", "ChatStream error: %v", err)
 		return nil, "", nil, false, false, 0, fmt.Errorf("chat error: %w", err)
@@ -115,11 +118,11 @@ func (a *Agent) streamChatResponse(ctx context.Context, msgs []provider.Message,
 
 			ev := turnMetrics.emit(usage)
 
-			stampMetricModel(a.provider, &ev)
+			stampMetricModel(prov, &ev)
 			a.emitMetric(ev)
 			onEvent(event)
 
-			if rl, ok := a.provider.(provider.RateLimitProvider); ok {
+			if rl, ok := prov.(provider.RateLimitProvider); ok {
 				info := rl.RateLimitInfo()
 				if info.IsCritical() && !info.IsEmpty() {
 					debug.Log("agent", "rate limit warning: req %d/%d (%.0f%%), tok %d/%d (%.0f%%)",

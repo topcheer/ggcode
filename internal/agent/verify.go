@@ -388,8 +388,8 @@ func stripCodeFence(s string) string {
 func (a *Agent) executeVerifyCommand(ctx context.Context, command string) *VerifyResult {
 	workingDir := a.WorkingDir()
 
-	if !verifyCommandAvailable(command) {
-		debug.Log("verify", "skipping: binary not available for command: %s", command)
+	if !verifyCommandAvailableIn(workingDir, command) {
+		debug.Log("verify", "skipping: binary not available for command: %s (in %s)", command, workingDir)
 		return &VerifyResult{
 			Command: command,
 			Passed:  true,

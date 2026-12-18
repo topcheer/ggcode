@@ -283,7 +283,7 @@ func (a *Agent) applyAdaptiveEffort() (applied string, previous string) {
 		return "", ""
 	}
 
-	p, ok := a.provider.(interface {
+	p, ok := a.Provider().(interface {
 		ReasoningEffort() string
 	})
 	if !ok {

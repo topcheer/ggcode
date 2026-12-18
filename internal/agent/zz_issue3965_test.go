@@ -18,7 +18,9 @@ func TestIssue3965RateLimitWarningEmitsEvent(t *testing.T) {
 	// #5521 PR3: streamChatResponse moved to stream_chat.go; pins scan both.
 	text := string(src) + "\n" + string(streamSrc)
 
-	anchor := strings.Index(text, "if rl, ok := a.provider.(provider.RateLimitProvider); ok {")
+	// The provider is snapshotted under a.mu (prov := a.Provider()) at the top
+	// of streamChatResponse; the rate-limit branch reads that snapshot.
+	anchor := strings.Index(text, "if rl, ok := prov.(provider.RateLimitProvider); ok {")
 	if anchor < 0 {
 		t.Fatal("rate-limit check block not found")
 	}
