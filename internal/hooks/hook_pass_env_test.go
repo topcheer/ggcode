@@ -82,16 +82,21 @@ func TestDispatch_AppliesHookConfigPassEnv(t *testing.T) {
 }
 
 func TestSelectHookEnv_Allowlist(t *testing.T) {
+	// The proxy entries are opaque fixture strings (never fetched), hence the
+	// plain http:// scheme.
 	environ := []string{
 		"PATH=/usr/bin", "HOME=/Users/u", "LC_ALL=en_US.UTF-8", "XDG_CONFIG_HOME=/xdg",
 		"PYTHONPATH=/py", "GGCODE_PROJECT_DIR=/proj", "GGCODE_HOOK_PAYLOAD=stale",
 		"GGCODE_API_KEY=gg-key", "GGCODE_LLM_MAX_TOKENS=4096", "GITHUB_TOKEN=gh", "NO_EQUALS_SIGN",
+		"https_proxy=http://proxy.corp:3128", "NO_PROXY=localhost,.internal",
+		"SSH_AUTH_SOCK=/tmp/ssh-auth.sock", "DOCKER_HOST=unix:///var/run/docker.sock",
 	}
 	got := selectHookEnv(environ, nil, "post_tool_use")
 	names := envNames(got)
 	// GGCODE_* is allowlisted as a family; the hook-specific GGCODE_HOOK_* keys
 	// are still dropped afterwards by filterEnviron in buildHookEnv.
-	want := []string{"PATH", "HOME", "LC_ALL", "XDG_CONFIG_HOME", "PYTHONPATH", "GGCODE_PROJECT_DIR", "GGCODE_HOOK_PAYLOAD"}
+	want := []string{"PATH", "HOME", "LC_ALL", "XDG_CONFIG_HOME", "PYTHONPATH", "GGCODE_PROJECT_DIR", "GGCODE_HOOK_PAYLOAD",
+		"https_proxy", "NO_PROXY", "SSH_AUTH_SOCK", "DOCKER_HOST"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("selectHookEnv kept %v, want %v", names, want)
 	}
@@ -116,6 +121,37 @@ func TestHookEnvAllowed_GGCODESecretLookingNamesDropped(t *testing.T) {
 		if !hookEnvAllowed(name) {
 			t.Errorf("non-secret %s should be forwarded by default", name)
 		}
+	}
+}
+
+// Hooks that reach the network through a proxy (curl, git, package managers)
+// or talk to the agent / docker daemon need the standard proxy and socket
+// variables; the allowlist matches them case-insensitively because the
+// lowercase spellings are the common convention (https_proxy, no_proxy).
+func TestHookEnvAllowed_ProxyAndSocketVarsForwarded(t *testing.T) {
+	for _, name := range []string{
+		"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy",
+		"ALL_PROXY", "FTP_PROXY", "SSH_AUTH_SOCK", "DOCKER_HOST",
+	} {
+		if !hookEnvAllowed(name) {
+			t.Errorf("%s must be forwarded to hook subprocesses by default", name)
+		}
+	}
+	// A proxy-looking name that is not one of the standard variables is still
+	// withheld, and nothing secret-looking slipped into the allowlist.
+	for _, name := range []string{"PROXY_PASSWORD", "MY_PROXY_URL", "DOCKER_AUTH"} {
+		if hookEnvAllowed(name) {
+			t.Errorf("%s must not be forwarded by default", name)
+		}
+	}
+
+	// End to end through the real selectHookEnv with a lowercase spelling
+	// (opaque fixture value under the reserved .invalid TLD, never fetched).
+	got := envNames(selectHookEnv([]string{
+		"https_proxy=http://proxy.invalid:3128", "no_proxy=localhost", "ssh_auth_sock=/run/user/1000/gnupg/S.gpg-agent.ssh",
+	}, nil, "pre_tool_use"))
+	if strings.Join(got, ",") != "https_proxy,no_proxy,ssh_auth_sock" {
+		t.Fatalf("selectHookEnv kept %v, want the proxy and socket vars", got)
 	}
 }
 

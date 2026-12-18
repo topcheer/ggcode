@@ -185,7 +185,7 @@ Fields populated per event:
 
 Command hooks do **not** inherit the ggcode process environment wholesale. API keys, tokens and cloud credentials that happen to be set for ggcode (for example `GITHUB_TOKEN`, `OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY`) never reach hook scripts, including project-level hooks that arrive with a cloned repository. Hooks receive only:
 
-- an allowlist of non-secret variables: `PATH`, `HOME`, `SHELL`, `USER`, `LOGNAME`, `TERM*`, `COLORTERM`, `LANG`, `LANGUAGE`, `LC_*`, `TZ`, `TMPDIR`/`TMP`/`TEMP`, `PWD`, `XDG_*`, toolchain locations (`GOPATH`, `GOROOT`, `CARGO_HOME`, `JAVA_HOME`, `NODE_PATH`, `NVM_DIR`, ...) and the Windows variables needed to start a process;
+- an allowlist of non-secret variables: `PATH`, `HOME`, `SHELL`, `USER`, `LOGNAME`, `TERM*`, `COLORTERM`, `LANG`, `LANGUAGE`, `LC_*`, `TZ`, `TMPDIR`/`TMP`/`TEMP`, `PWD`, `XDG_*`, the standard proxy variables (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`/`ALL_PROXY`/`FTP_PROXY`, any case), `SSH_AUTH_SOCK`, `DOCKER_HOST`, toolchain locations (`GOPATH`, `GOROOT`, `CARGO_HOME`, `JAVA_HOME`, `NODE_PATH`, `NVM_DIR`, ...) and the Windows variables needed to start a process;
 - `GGCODE_*` variables whose name does not look like a credential (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `AUTH` in the name are withheld);
 - the hook payload variables listed above.
 

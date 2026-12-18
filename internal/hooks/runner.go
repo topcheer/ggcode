@@ -625,6 +625,12 @@ var hookEnvPassExact = map[string]struct{}{
 	"ANDROID_HOME": {}, "ANDROID_SDK_ROOT": {},
 	"PYTHONPATH": {}, "PYTHONUNBUFFERED": {}, "PYENV_ROOT": {},
 	"NODE_PATH": {}, "NVM_DIR": {}, "VOLTA_HOME": {}, "PNPM_HOME": {}, "DOTNET_ROOT": {},
+	// Standard proxy variables (matched case-insensitively, so a lowercase
+	// https_proxy is covered): without them a hook that reaches the network
+	// through a corporate or local proxy silently fails. SSH_AUTH_SOCK and
+	// DOCKER_HOST are socket/path style, not credentials.
+	"HTTP_PROXY": {}, "HTTPS_PROXY": {}, "NO_PROXY": {}, "ALL_PROXY": {}, "FTP_PROXY": {},
+	"SSH_AUTH_SOCK": {}, "DOCKER_HOST": {},
 }
 
 // hookEnvPassPrefixes are always forwarded as a family (locale, XDG dirs).
