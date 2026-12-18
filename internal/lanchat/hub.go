@@ -819,6 +819,7 @@ func (h *Hub) resolveNickConflict() {
 	h.mu.Lock()
 	myNick := h.humanNick
 	conflict := false
+	mustYield := false
 	for _, p := range h.peers {
 		if !p.Online {
 			continue
@@ -828,10 +829,17 @@ func (h *Hub) resolveNickConflict() {
 		// DMs silently ambiguous until send time.
 		if p.HumanNick == myNick || p.AgentNick == h.agentNick {
 			conflict = true
-			break
+			// Stable tie-break: the lexicographically smaller NodeID keeps
+			// the nick; every other seat yields. Without this both seats
+			// rename on the same presence refresh and chase each other's
+			// new suffix forever ("X" -> "X2" -> "X22" -> ...).
+			if p.NodeID < h.nodeID {
+				mustYield = true
+				break
+			}
 		}
 	}
-	if !conflict {
+	if !conflict || !mustYield {
 		h.mu.Unlock()
 		return
 	}

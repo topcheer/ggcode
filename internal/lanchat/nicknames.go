@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -110,14 +111,38 @@ func ParseNickRoleTeam(input string) (nick, role, team string) {
 	return
 }
 
+// ResolveNickConflict returns a nick not present in taken. When nick already
+// carries a numeric suffix, the next candidate continues from that suffix
+// instead of appending another digit ("X2" -> "X3", never "X22"). This keeps
+// repeated conflict-resolution cycles from growing the nick without bound.
 func ResolveNickConflict(nick string, taken map[string]bool) string {
 	if !taken[nick] {
 		return nick
 	}
-	for i := 2; ; i++ {
-		candidate := fmt.Sprintf("%s%d", nick, i)
+	base, start := nickConflictStart(nick)
+	for i := start; ; i++ {
+		candidate := fmt.Sprintf("%s%d", base, i)
 		if !taken[candidate] {
 			return candidate
 		}
 	}
+}
+
+// nickConflictStart splits a trailing numeric suffix (>= 2) from nick and
+// returns the base plus the next suffix to try. Nicks without a trailing
+// number start at 2. A nick that ends in 1 is treated as un-suffixed so a
+// legitimate "user1" is not rewritten to "user2".
+func nickConflictStart(nick string) (string, int) {
+	i := len(nick)
+	for i > 0 && nick[i-1] >= '0' && nick[i-1] <= '9' {
+		i--
+	}
+	if i == 0 || i == len(nick) {
+		return nick, 2
+	}
+	n, err := strconv.Atoi(nick[i:])
+	if err != nil || n < 2 {
+		return nick, 2
+	}
+	return nick[:i], n + 1
 }
