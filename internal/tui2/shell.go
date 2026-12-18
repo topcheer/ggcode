@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -490,7 +491,7 @@ func New(opts Options) *Shell {
 	if opts.App == nil {
 		title := opts.Title
 		if title == "" {
-			title = TerminalTitle(opts.Model)
+			title = TerminalTitle(opts.ActiveWorkspace, opts.Model)
 		}
 		appScreen, createdSticky := newStickyAppScreen(opts.ImageProtocol)
 		if sticky == nil {
@@ -2241,23 +2242,52 @@ func (s *Shell) info() SessionInfo {
 	}
 }
 
-// TerminalTitle returns the static terminal title for a model id. The title
-// deliberately ignores activity so terminal tabs stay stable; it only tracks
-// the model/session context.
-func TerminalTitle(model string) string {
+// TerminalTitle returns the static terminal title for a workspace and model.
+// The title deliberately ignores activity so terminal tabs stay stable; it
+// only tracks the workspace/model context.
+func TerminalTitle(workspace, model string) string {
+	workspace = strings.TrimSpace(workspace)
+	if workspace != "" {
+		workspace = strings.TrimSpace(filepath.Base(filepath.Clean(workspace)))
+	}
+	switch workspace {
+	case "", ".", string(filepath.Separator):
+		workspace = ""
+	}
 	model = strings.TrimSpace(model)
-	if model == "" {
+	switch {
+	case workspace != "" && model != "":
+		return workspace + " [" + model + "]"
+	case workspace != "":
+		return workspace
+	case model != "":
+		return "ggcode [" + model + "]"
+	default:
 		return "ggcode"
 	}
-	return "ggcode [" + model + "]"
 }
 
 func (s *Shell) terminalTitle() string {
-	model := strings.TrimSpace(s.info().Model)
+	info := s.info()
+	model := strings.TrimSpace(info.Model)
 	if model == "" {
 		model = strings.TrimSpace(s.opts.Model)
 	}
-	return TerminalTitle(model)
+	workspace := strings.TrimSpace(info.WorkingDir)
+	if workspace == "" {
+		workspace = strings.TrimSpace(s.opts.ActiveWorkspace)
+	}
+	title := TerminalTitle(workspace, model)
+	if s.running {
+		title = "> " + title
+	}
+	return title
+}
+
+func (s *Shell) updateTerminalTitle() {
+	if s.app != nil {
+		s.app.SetTitle(s.terminalTitle())
+	}
 }
 
 func (s *Shell) updateInfo() {
@@ -2707,6 +2737,7 @@ func (s *Shell) startTurn(prompt string, images []attachedImage) {
 	s.thinkMode = false
 	s.thinkPartial = ""
 	s.SetStatus("Thinking…")
+	s.updateTerminalTitle()
 	s.startSpinner()
 	s.composer.Placeholder = s.busyPlaceholderText()
 	s.composer.Node.MarkDirty()
@@ -2773,6 +2804,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 	}
 	s.appendTurnSummary(canceled, failed, time.Now())
 	s.running = false
+	s.updateTerminalTitle()
 	s.detectImagesInEntries(s.turnStartEntry, len(s.entries), true)
 	s.refreshComposerPlaceholder()
 	if s.cancel != nil {
