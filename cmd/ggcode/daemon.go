@@ -83,6 +83,11 @@ func newDaemonCmd(cfgFile *string) *cobra.Command {
 
 			newSession, _ := cmd.Flags().GetBool("new-session")
 			if daemonized, _ := cmd.Flags().GetBool("__daemonized"); daemonized {
+				// A `ggcode serve` that restarted itself comes back here; its
+				// frontend still expects the handshake on stdout / the ready-file.
+				if readyFile, ok := serveHandshakeEnv(); ok {
+					installServeFollowHandshake(cfg, resolvedCfg, readyFile, daemonWorkDir)
+				}
 				noIM, _ := cmd.Flags().GetBool("__no-im")
 				return runDaemon(cfg, resolvedCfg, bypassFlag, followFlag, resumeID, true, noIM, tunnelFlag, newSession, fullLoadFlag, etunnelFlag)
 			}
@@ -1774,6 +1779,11 @@ loop:
 		if bridge.ConsumeRestartDebug() {
 			debug.Log("daemon", "restart with GGCODE_DEBUG=1")
 			env = append(env, "GGCODE_DEBUG=1")
+		}
+		// The frontend behind `ggcode serve` reads the next handshake from
+		// the child this becomes; carry the ready-file so it can announce.
+		if serveReadyHook != nil {
+			env = withServeHandshakeEnv(env, serveReadyFile)
 		}
 
 		debug.Log("daemon", "exec restart: %s %v", binary, args)
