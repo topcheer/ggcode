@@ -326,7 +326,7 @@ func runOpenTUI(
 		},
 		OnboardingRequired:  strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
 		OpenSessionsOnStart: deps.openSessionsOnStart && strings.TrimSpace(cfg.Vendor) != "" && strings.TrimSpace(cfg.Model) != "",
-		Title:               tui2.TerminalTitle(cfg.Model),
+		Title:               tui2.TerminalTitle(workingDir, cfg.Model),
 		SessionName:         ses.Title,
 		Model:               cfg.Model,
 		Vendor:              cfg.Vendor,

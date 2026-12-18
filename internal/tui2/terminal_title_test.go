@@ -1,23 +1,28 @@
 package tui2
 
 import (
+	"context"
 	"testing"
 
 	"github.com/topcheer/go-opentui/opentui"
 )
 
-func TestTerminalTitleUsesStaticModelFormat(t *testing.T) {
+func TestTerminalTitleUsesWorkspaceAndModel(t *testing.T) {
 	cases := []struct {
-		model string
-		want  string
+		workspace string
+		model     string
+		want      string
 	}{
-		{"glm-5.4", "ggcode [glm-5.4]"},
-		{"  gpt-5.4  ", "ggcode [gpt-5.4]"},
-		{"", "ggcode"},
+		{"/tmp/demo", "glm-5.4", "demo [glm-5.4]"},
+		{"/tmp/demo", "  gpt-5.4  ", "demo [gpt-5.4]"},
+		{"/tmp/demo", "", "demo"},
+		{"", "glm-5.4", "ggcode [glm-5.4]"},
+		{".", "glm-5.4", "ggcode [glm-5.4]"},
+		{"", "", "ggcode"},
 	}
 	for _, tc := range cases {
-		if got := TerminalTitle(tc.model); got != tc.want {
-			t.Fatalf("TerminalTitle(%q) = %q, want %q", tc.model, got, tc.want)
+		if got := TerminalTitle(tc.workspace, tc.model); got != tc.want {
+			t.Fatalf("TerminalTitle(%q, %q) = %q, want %q", tc.workspace, tc.model, got, tc.want)
 		}
 	}
 }
@@ -25,22 +30,54 @@ func TestTerminalTitleUsesStaticModelFormat(t *testing.T) {
 func TestShellUpdatesStaticTerminalTitle(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true, Title: "ggcode \u00b7 opentui"})
-	backend := &fakeBackend{info: SessionInfo{Model: "glm-5.4", Mode: "supervised"}}
+	backend := &fakeBackend{info: SessionInfo{Model: "glm-5.4", WorkingDir: "/tmp/demo", Mode: "supervised"}}
 	sh := New(Options{App: app, SessionName: "title", Backend: backend})
 	startRun(t, app)
 
-	if got := uiEval(t, app, func() string { return sim.GetTitle() }); got != "ggcode [glm-5.4]" {
-		t.Fatalf("initial terminal title = %q, want %q", got, "ggcode [glm-5.4]")
+	if got := uiEval(t, app, func() string { return sim.GetTitle() }); got != "demo [glm-5.4]" {
+		t.Fatalf("initial terminal title = %q, want %q", got, "demo [glm-5.4]")
+	}
+
+	uiEval(t, app, func() bool {
+		sh.running = true
+		sh.updateInfo()
+		return true
+	})
+	if got := uiEval(t, app, func() string { return sim.GetTitle() }); got != "> demo [glm-5.4]" {
+		t.Fatalf("active terminal title = %q, want %q", got, "> demo [glm-5.4]")
 	}
 
 	uiEval(t, app, func() bool {
 		backend.mu.Lock()
 		backend.info.Model = "gpt-5.4"
 		backend.mu.Unlock()
+		sh.running = false
 		sh.updateInfo()
 		return true
 	})
-	if got := uiEval(t, app, func() string { return sim.GetTitle() }); got != "ggcode [gpt-5.4]" {
-		t.Fatalf("updated terminal title = %q, want %q", got, "ggcode [gpt-5.4]")
+	if got := uiEval(t, app, func() string { return sim.GetTitle() }); got != "demo [gpt-5.4]" {
+		t.Fatalf("updated terminal title = %q, want %q", got, "demo [gpt-5.4]")
 	}
+}
+
+func TestRunTurnMarksTerminalTitleActive(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	release := make(chan struct{})
+	backend := &fakeBackend{info: SessionInfo{Model: "glm-5.4", WorkingDir: "/tmp/demo", Mode: "supervised"}}
+	backend.runFn = func(ctx context.Context, _ string, _ TurnRequest) error {
+		<-release
+		return nil
+	}
+	_ = New(Options{App: app, SessionName: "title-run", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "hello")
+	waitForUI(t, app, "active run terminal title", func() bool {
+		return sim.GetTitle() == "> demo [glm-5.4]"
+	})
+	close(release)
+	waitForUI(t, app, "idle terminal title after run", func() bool {
+		return sim.GetTitle() == "demo [glm-5.4]"
+	})
 }
