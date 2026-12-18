@@ -110,6 +110,19 @@ func openRunsInTerminalApp(app string) bool {
 	return false
 }
 
+// desktopCommandNeedsConfirm reports whether desktop_control itself demands
+// confirm_risky for p: the risky-action table or the irreversible-target
+// heuristic. The deny table is not consulted - a deny is not overridable and
+// ends a run either way - so a caller that tracks "what did the confirmation
+// cover" sees exactly the commands the flag lets through.
+func desktopCommandNeedsConfirm(p desktopParams) bool {
+	if _, risky := desktopRiskyAction(p); risky {
+		return true
+	}
+	_, risky := desktopHeuristicRisk(desktopTargetLabel(p))
+	return risky
+}
+
 // desktopDeniedAction reports an action that is refused outright: typed shell
 // text that destroys data or escalates privileges, and the OS force-quit
 // chords. confirm_risky does not override a deny.

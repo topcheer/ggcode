@@ -89,7 +89,7 @@ func (t ScreenAgentTool) Parameters() json.RawMessage {
     },
     "confirm_risky": {
       "type": "boolean",
-      "description": "Confirm always-confirm actions (irreversible targets, multiline type, send shortcuts) after checking with the user. Denied actions stay denied."
+      "description": "Confirm always-confirm actions (irreversible targets, multiline type, send shortcuts) after checking with the user. Denied actions stay denied. One confirmation covers ONE risky command: a second risky command in the same run stops it and needs its own call."
     },
     "model": {
       "type": "string",
@@ -139,19 +139,23 @@ func (t ScreenAgentTool) currentProvider() provider.Provider {
 
 // agentRun is the state of one Execute call.
 type agentRun struct {
-	tool       ScreenAgentTool
-	task       string
-	maxSteps   int
-	dryRun     bool
-	confirm    bool
-	model      string
-	steps      []string // transcript lines, one per executed command
-	notes      []string
-	images     []ResultImage
-	guard      agentRepeatGuard
-	modelCalls int
-	stop       string
-	summary    string
+	tool     ScreenAgentTool
+	task     string
+	maxSteps int
+	dryRun   bool
+	confirm  bool
+	// confirmSpent / confirmedLine: the caller's confirmation lets exactly one
+	// risky command through per run (the planner is told which one used it).
+	confirmSpent  bool
+	confirmedLine string
+	model         string
+	steps         []string // transcript lines, one per executed command
+	notes         []string
+	images        []ResultImage
+	guard         agentRepeatGuard
+	modelCalls    int
+	stop          string
+	summary       string
 	// lastObs is the observation text fed to the planner.
 	lastObs string
 	// fast is the cheap model behind the risk layer (nil = layer off).
@@ -319,25 +323,57 @@ func (r *agentRun) replan(ctx context.Context, cmds []agentCommand, rect *screen
 // It reports true when the run must stop (gate refusal or repeat guard).
 func (r *agentRun) exec(ctx context.Context, c agentCommand) bool {
 	p := c.Params
-	p.ConfirmRisky = r.confirm
 	p.DryRun = r.dryRun
+	// The caller's gate (WithToolGate: the agent's refusal ledger) is asked for
+	// every command the planner issues, exactly as for a direct tool call or a
+	// call made from code_execution - a plan must not be a way around a
+	// refused call.
+	if gate := ToolGate(ctx); gate != nil {
+		raw, _ := json.Marshal(p)
+		if reason := gate("desktop_control", raw); reason != "" {
+			r.steps = append(r.steps, fmt.Sprintf("%d. %s rejected: %s", len(r.steps)+1, c.Line, reason))
+			r.stop = "blocked by the tool gate - " + firstLine(reason)
+			return true
+		}
+	}
 	// Fast-model risk layer (M3): opt-in via fast_model. The offline heuristic
 	// is the floor and runs inside desktop_control regardless; the model can
 	// only add a confirmation.
+	modelRisky := false
 	if r.fast != nil && agentScored(c) {
 		if v := r.modelRisk(ctx, c); v.Score >= agentRiskConfirmScore {
+			modelRisky = true
 			switch {
-			case r.confirm:
-				r.notes = append(r.notes, fmt.Sprintf("confirmed (risk %d/5): %s - %s", v.Score, c.Line, v.Reason))
-			case r.dryRun:
+			case !r.confirm && r.dryRun:
 				r.steps = append(r.steps, fmt.Sprintf("%d. %s risk %d/5: would require confirm_risky - %s", len(r.steps)+1, c.Line, v.Score, v.Reason))
-			default:
+			case !r.confirm:
 				r.steps = append(r.steps, fmt.Sprintf("%d. %s needs confirm_risky (risk %d/5): %s", len(r.steps)+1, c.Line, v.Score, v.Reason))
 				r.stop = "needs confirm_risky - " + v.Reason
 				return true
+			case !r.confirmSpent:
+				r.notes = append(r.notes, fmt.Sprintf("confirmed (risk %d/5): %s - %s", v.Score, c.Line, v.Reason))
 			}
 		}
 	}
+	// One confirmation covers one risky command, not the whole run: the user
+	// agreed to a specific action, so a second risky command in the same plan
+	// needs its own call (and its own confirmation). A dry run only reports it.
+	confirmed := r.confirm && !r.confirmSpent
+	if r.confirm && (modelRisky || desktopCommandNeedsConfirm(p)) {
+		if r.confirmSpent {
+			if r.dryRun {
+				r.notes = append(r.notes, fmt.Sprintf("one confirmation covers one risky command: %q used it, %s would need its own call", r.confirmedLine, c.Line))
+			} else {
+				r.steps = append(r.steps, fmt.Sprintf("%d. %s needs its own confirm_risky: the run's confirmation was used by %q (one confirmation covers one risky command)", len(r.steps)+1, c.Line, r.confirmedLine))
+				r.stop = "needs confirm_risky - one confirmation covers one risky command (" + r.confirmedLine + " used it); call screen_agent again for " + c.Line
+				return true
+			}
+		} else {
+			r.confirmSpent = true
+			r.confirmedLine = c.Line
+		}
+	}
+	p.ConfirmRisky = confirmed
 	raw, _ := json.Marshal(p)
 	start := time.Now()
 	res, err := DesktopControlTool{WorkingDir: r.tool.WorkingDir}.Execute(ctx, raw)
@@ -482,7 +518,7 @@ Answer with COMMAND LINES ONLY - no prose, no markdown, at most 4 lines:
   note <text>                    records a note, acts on nothing
   done <summary>                 the task is complete
 
-Rules: prefer element refs (@dN) from the table; answer with one action when the next one depends on its result; never invent elements or coordinates you cannot justify from the observation; when the task is already complete reply only "done <summary>"; destructive actions are refused unless the caller passed confirm_risky. A done line is checked against the observation: before you write it, confirm the observation shows the result the task asked for (the typed text in the right field, the requested number, the confirmation message), not just that you issued the actions.`
+Rules: prefer element refs (@dN) from the table; answer with one action when the next one depends on its result; never invent elements or coordinates you cannot justify from the observation; when the task is already complete reply only "done <summary>"; destructive actions are refused unless the caller passed confirm_risky, and one confirmation covers one risky command (a second one ends the run: ask for it in a new call). A done line is checked against the observation: before you write it, confirm the observation shows the result the task asked for (the typed text in the right field, the requested number, the confirmation message), not just that you issued the actions.`
 
 func (r *agentRun) plannerPrompt(step int, obs string) string {
 	var b strings.Builder
