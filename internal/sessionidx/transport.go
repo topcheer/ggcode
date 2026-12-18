@@ -45,6 +45,15 @@ type Transport interface {
 // already holds the endpoint: the caller should become a client.
 var ErrLeaderAlive = fmt.Errorf("sessionidx: leader already alive")
 
+// AuthTokenProvider is implemented by transports whose endpoint is reachable
+// by every process on the host (the Windows loopback listener). The leader
+// requires this per-run bearer token on every request; clients read it from
+// the 0600 runfile the leader published. The unix transport relies on
+// filesystem permissions instead and does not implement it.
+type AuthTokenProvider interface {
+	AuthToken() string
+}
+
 // discovery is the content of the Windows discovery file: the
 // loopback port of the current leader plus identity fields for
 // debugging. Port is the only field dialers rely on.

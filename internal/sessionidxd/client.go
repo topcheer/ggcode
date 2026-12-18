@@ -30,12 +30,20 @@ func Query(home, sessionsDir string, terms []string, session, liveSelf string, l
 	if os.Getenv("GGCODE_SESSIONIDX_DAEMON") == "0" {
 		return nil, false
 	}
-	client, okClient := dialClient(home)
+	client, token, okClient := dialClient(home)
 	if !okClient {
 		return nil, false
 	}
 	body, _ := json.Marshal(searchRequest{Terms: terms, Session: session, LiveSelf: liveSelf, Limit: limit, Workspace: workspace})
-	resp, err := client.Post("http://ggcode-sessionidxd/search", "application/json", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, "http://ggcode-sessionidxd/search", bytes.NewReader(body))
+	if err != nil {
+		return nil, false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, false
 	}
@@ -52,10 +60,16 @@ func Query(home, sessionsDir string, terms []string, session, liveSelf string, l
 // Windows) — the same election endpoint StartHost binds. Reachability is
 // probed by the first real request (dialTimeout on every socket op), so a
 // dead host costs one failed dial and the caller degrades locally.
-func dialClient(home string) (*http.Client, bool) {
+func dialClient(home string) (*http.Client, string, bool) {
 	tr := sessionidx.NewTransport(home)
 	if _, err := tr.Dial(dialTimeout); err != nil {
-		return nil, false
+		return nil, "", false
+	}
+	// The loopback leader authenticates requests with the per-run token it
+	// published; the unix transport has no token (filesystem permissions).
+	token := ""
+	if tp, ok := tr.(sessionidx.AuthTokenProvider); ok {
+		token = tp.AuthToken()
 	}
 	return &http.Client{
 		Timeout: dialTimeout,
@@ -64,7 +78,7 @@ func dialClient(home string) (*http.Client, bool) {
 				return tr.Dial(dialTimeout)
 			},
 		},
-	}, true
+	}, token, true
 }
 
 // ProbeAlive reports whether a live shared host currently holds the
@@ -73,11 +87,18 @@ func dialClient(home string) (*http.Client, bool) {
 // the same dial timeout as Query so a wedged host degrades to legacy
 // local behavior instead of stalling startup.
 func ProbeAlive(home string) bool {
-	c, ok := dialClient(home)
+	c, token, ok := dialClient(home)
 	if !ok {
 		return false
 	}
-	resp, err := c.Get("http://sessionidxd.internal/status")
+	req, err := http.NewRequest(http.MethodGet, "http://sessionidxd.internal/status", nil)
+	if err != nil {
+		return false
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := c.Do(req)
 	if err != nil {
 		return false
 	}
