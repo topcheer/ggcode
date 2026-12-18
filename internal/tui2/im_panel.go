@@ -14,6 +14,79 @@ import (
 	"github.com/topcheer/go-opentui/widgets"
 )
 
+// imPanelKeybind is one keyboard action in the IM adapter list. The footer hint
+// and the Enter handler are generated from this table, so the advertised keys
+// cannot drift away from what the panel actually does (they used to be two
+// hand-maintained lists).
+type imPanelKeybind struct {
+	key    string // "enter" or a single lowercase rune
+	action string
+	hint   string // i18n key / English fallback
+}
+
+var imPanelKeybinds = []imPanelKeybind{
+	{key: "enter", action: "mute", hint: "enter mute/unmute"},
+	{key: "n", action: "add", hint: "n add"},
+	{key: "b", action: "bind", hint: "b bind/rebind"},
+	{key: "q", action: "qr", hint: "q QR"},
+	{key: "m", action: "mute", hint: "m mute"},
+}
+
+// imPanelActionForKey returns the action bound to key, or "" when unbound.
+func imPanelActionForKey(key string) string {
+	for _, kb := range imPanelKeybinds {
+		if kb.key == key {
+			return kb.action
+		}
+	}
+	return ""
+}
+
+// imPanelHintText renders the footer hint from imPanelKeybinds so the hint and
+// the actual key bindings share one source of truth.
+func (s *Shell) imPanelHintText(count, total int) string {
+	parts := make([]string, 0, len(imPanelKeybinds)+4)
+	parts = append(parts, fmt.Sprintf("%d/%d", count, total), s.trUI("adapters"), s.trUI("tab list"))
+	for _, kb := range imPanelKeybinds {
+		parts = append(parts, s.trUI(kb.hint))
+	}
+	parts = append(parts, s.trUI("esc close"))
+	return strings.Join(parts, " · ")
+}
+
+// imPanelDispatch runs the action bound to a key for the selected adapter.
+func (s *Shell) imPanelDispatch(action, name string) {
+	switch action {
+	case "mute":
+		s.imPanelAction("mute", name)
+	case "add":
+		s.imAddAdapter()
+	case "bind":
+		s.imBindSelected(name)
+	case "qr":
+		s.showIMQR(name)
+	}
+}
+
+// imMuteToastText returns the toast for a mute toggle that left the adapter in
+// the given state. Callers must pass the post-toggle state: passing the
+// pre-toggle state reports the opposite of what happened.
+func imMuteToastText(name string, muted bool) string {
+	if muted {
+		return "Muted " + name
+	}
+	return "Unmuted " + name
+}
+
+// imToggleToastText returns the toast for an enable/disable toggle that left
+// the adapter in the given state.
+func imToggleToastText(name string, enabled bool) string {
+	if enabled {
+		return "Enabled " + name
+	}
+	return "Disabled " + name
+}
+
 func (s *Shell) imStatusSummary(info IMAdapterInfo) string {
 	state := s.trUI("disabled")
 	if info.Enabled {
@@ -112,10 +185,10 @@ func (s *Shell) openIMPanel(initialQuery string) {
 			if len(s.imInfos) == 0 {
 				return s.trUI("no IM adapters configured for this workspace") + " · " + s.trUI("n add adapter") + " · " + s.trUI("esc close")
 			}
-			return fmt.Sprintf("%d/%d %s · %s · %s · %s · %s · %s · %s · %s", n, len(s.imInfos), s.trUI("adapters"), s.trUI("tab list"), s.trUI("enter mute/unmute"), s.trUI("n add"), s.trUI("b bind/rebind"), s.trUI("q QR"), s.trUI("m mute"), s.trUI("esc close"))
+			return s.imPanelHintText(n, len(s.imInfos))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
-			s.imPanelAction("mute", item.ID)
+			s.imPanelDispatch(imPanelActionForKey("enter"), item.ID)
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
 			if ev.Key != core.KeyRune {
@@ -642,15 +715,15 @@ func (s *Shell) imPanelAction(action, name string) {
 		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
 		return
 	}
-	info := s.imInfoByName(name)
+	before := s.imInfoByName(name)
 	platform := ""
-	if info != nil {
-		platform = info.Platform
+	if before != nil {
+		platform = before.Platform
 	}
 	var err error
 	switch action {
 	case "bind":
-		if info != nil && info.Bound {
+		if before != nil && before.Bound {
 			s.toast("Already bound · use Rebind to switch channels", s.theme.Warning)
 			return
 		}
@@ -701,23 +774,33 @@ func (s *Shell) imPanelAction(action, name string) {
 		return
 	}
 	s.imInfos = s.imWorkspaceInfos()
-	info = s.imInfoByName(name)
+	// The toast must describe the state after the toggle. Fall back to the
+	// inverse of the pre-action state when the provider has no entry yet.
+	after := s.imInfoByName(name)
 	switch action {
 	case "unbind":
 		s.toast("Unbound "+name, s.theme.Success)
 	case "clear":
 		s.toast("Cleared channel for "+name, s.theme.Success)
 	case "toggle":
-		if info != nil && info.Enabled {
-			s.toast("Disabled "+name, s.theme.Warning)
+		enabled := after != nil && after.Enabled
+		if after == nil && before != nil {
+			enabled = !before.Enabled
+		}
+		if enabled {
+			s.toast(imToggleToastText(name, true), s.theme.Success)
 		} else {
-			s.toast("Enabled "+name, s.theme.Success)
+			s.toast(imToggleToastText(name, false), s.theme.Warning)
 		}
 	case "mute":
-		if info != nil && info.Muted {
-			s.toast("Muted "+name, s.theme.Warning)
+		muted := after != nil && after.Muted
+		if after == nil && before != nil {
+			muted = !before.Muted
+		}
+		if muted {
+			s.toast(imMuteToastText(name, true), s.theme.Warning)
 		} else {
-			s.toast("Unmuted "+name, s.theme.Success)
+			s.toast(imMuteToastText(name, false), s.theme.Success)
 		}
 	}
 	s.SetStatus("IM: " + action + " " + name)

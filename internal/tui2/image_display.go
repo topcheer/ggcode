@@ -15,8 +15,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	ggimage "github.com/topcheer/ggcode/internal/image"
+	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 	"github.com/topcheer/go-opentui/route"
@@ -33,7 +36,18 @@ const (
 	imageThumbMaxCols = 20
 	imageThumbMinCols = 4
 	maxImageScanText  = 64 * 1024
+	// imageCacheLimit caps decoded bitmaps (each can be tens of MB) and
+	// imageEncodedLimit caps the PNG payloads kept for native image protocols.
+	// Without a cap both maps grew for the lifetime of the session.
+	imageCacheLimit   = 64
+	imageEncodedLimit = 64
 )
+
+// imageCacheClock is a monotonic LRU clock. It only orders accesses within a
+// single cache, so sharing it across shells is harmless.
+var imageCacheClock atomic.Int64
+
+func imageCacheTick() int64 { return imageCacheClock.Add(1) }
 
 // ImageRef identifies an image shown in the transcript. Path-backed images
 // render lazily from disk; embedded images (clipboard paste) carry Data.
@@ -49,6 +63,9 @@ type imageCacheEntry struct {
 	img    image.Image
 	err    error
 	thumbs map[string]*image.RGBA
+	// lastUsed orders entries for eviction; it is only read/written under
+	// Shell.imageMu.
+	lastUsed int64
 }
 
 type imagePreviewState struct {
@@ -496,6 +513,121 @@ func decodeImageRef(ref ImageRef) (image.Image, error) {
 	return img, nil
 }
 
+// imageCachePut stores a decoded image and evicts the least recently used
+// entries beyond imageCacheLimit. Safe to call from any goroutine; the cache
+// is guarded by Shell.imageMu.
+func (s *Shell) imageCachePut(key string, img image.Image, err error) {
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	if s.imageCache == nil {
+		s.imageCache = map[string]*imageCacheEntry{}
+	}
+	s.imageCache[key] = &imageCacheEntry{
+		img: img, err: err, thumbs: map[string]*image.RGBA{}, lastUsed: imageCacheTick(),
+	}
+	s.evictImageCacheLocked(imageCacheLimit)
+}
+
+// evictImageCacheLocked drops least-recently-used decoded bitmaps until at
+// most limit entries remain. The caller must hold Shell.imageMu.
+func (s *Shell) evictImageCacheLocked(limit int) {
+	for len(s.imageCache) > limit {
+		oldestKey := ""
+		var oldest int64
+		for k, v := range s.imageCache {
+			if oldestKey == "" || v.lastUsed < oldest {
+				oldestKey, oldest = k, v.lastUsed
+			}
+		}
+		if oldestKey == "" {
+			return
+		}
+		delete(s.imageCache, oldestKey)
+		// The encoded payload is only useful while the bitmap is cached.
+		s.imageEncodedDeleteLocked(oldestKey)
+	}
+}
+
+// imageCacheTouchLocked marks key as recently used. The caller must hold
+// Shell.imageMu.
+func (s *Shell) imageCacheTouchLocked(key string) {
+	if c := s.imageCache[key]; c != nil {
+		c.lastUsed = imageCacheTick()
+	}
+}
+
+// imageEncodedInsertion records when each encoded payload was stored. Native
+// protocol images never enter imageCache, so this is the only recency
+// information available for them. Entries are dropped together with the
+// payload, which keeps the map bounded by imageEncodedLimit per live shell.
+// It is package level because Shell's field set is fixed, and has its own
+// mutex because each Shell owns an independent imageMu.
+var (
+	imageEncodedInsertionMu sync.Mutex
+	imageEncodedInsertion   = map[string]int64{}
+)
+
+func imageEncodedInsertionPut(key string, at int64) {
+	imageEncodedInsertionMu.Lock()
+	imageEncodedInsertion[key] = at
+	imageEncodedInsertionMu.Unlock()
+}
+
+func imageEncodedInsertionGet(key string) int64 {
+	imageEncodedInsertionMu.Lock()
+	defer imageEncodedInsertionMu.Unlock()
+	return imageEncodedInsertion[key]
+}
+
+func imageEncodedInsertionForget(key string) {
+	imageEncodedInsertionMu.Lock()
+	delete(imageEncodedInsertion, key)
+	imageEncodedInsertionMu.Unlock()
+}
+
+// imageEncodedDeleteLocked drops an encoded payload and its bookkeeping. The
+// caller must hold Shell.imageMu.
+func (s *Shell) imageEncodedDeleteLocked(key string) {
+	delete(s.imageEncoded, key)
+	delete(s.imageEncodedFailed, key)
+	imageEncodedInsertionForget(key)
+}
+
+// imageEncodedPutLocked stores an encoded payload and evicts the oldest
+// entries beyond imageEncodedLimit. The caller must hold Shell.imageMu.
+func (s *Shell) imageEncodedPutLocked(key string, data []byte) {
+	if s.imageEncoded == nil {
+		s.imageEncoded = map[string][]byte{}
+	}
+	s.imageEncoded[key] = data
+	imageEncodedInsertionPut(key, imageCacheTick())
+	s.evictImageEncodedLocked(imageEncodedLimit)
+}
+
+// evictImageEncodedLocked drops encoded payloads beyond limit, oldest first.
+// Payloads that also have a decoded bitmap are ordered by that bitmap's last
+// use; native-protocol payloads fall back to their insertion time. The caller
+// must hold Shell.imageMu.
+func (s *Shell) evictImageEncodedLocked(limit int) {
+	for len(s.imageEncoded) > limit {
+		oldestKey := ""
+		var oldest int64
+		for k := range s.imageEncoded {
+			last := imageEncodedInsertionGet(k)
+			if c := s.imageCache[k]; c != nil {
+				last = c.lastUsed
+			}
+			if oldestKey == "" || last < oldest {
+				oldestKey, oldest = k, last
+			}
+		}
+		if oldestKey == "" {
+			return
+		}
+		s.imageEncodedDeleteLocked(oldestKey)
+	}
+}
+
 // imageForRef returns a decoded image, loading it asynchronously if needed.
 // failed is true when a previous decode failed.
 func (s *Shell) imageForRef(ref ImageRef) (img image.Image, failed bool) {
@@ -505,6 +637,7 @@ func (s *Shell) imageForRef(ref ImageRef) (img image.Image, failed bool) {
 	}
 	s.imageMu.Lock()
 	if c := s.imageCache[key]; c != nil {
+		c.lastUsed = imageCacheTick()
 		s.imageMu.Unlock()
 		return c.img, c.err != nil
 	}
@@ -519,19 +652,16 @@ func (s *Shell) imageForRef(ref ImageRef) (img image.Image, failed bool) {
 	if loading {
 		return nil, false
 	}
-	go func() {
+	safego.Go("tui2-image-decode", func() {
 		img, err := decodeImageRef(ref)
 		s.ui(func() {
+			s.imageCachePut(key, img, err)
 			s.imageMu.Lock()
-			if s.imageCache == nil {
-				s.imageCache = map[string]*imageCacheEntry{}
-			}
-			s.imageCache[key] = &imageCacheEntry{img: img, err: err, thumbs: map[string]*image.RGBA{}}
 			delete(s.imageLoading, key)
 			s.imageMu.Unlock()
 			s.app.RequestRender()
 		})
-	}()
+	})
 	return nil, false
 }
 
@@ -567,6 +697,9 @@ func (s *Shell) scaledImage(ref ImageRef, w, h int) *image.RGBA {
 	key := ref.cacheKey()
 	s.imageMu.Lock()
 	c := s.imageCache[key]
+	if c != nil {
+		c.lastUsed = imageCacheTick()
+	}
 	s.imageMu.Unlock()
 	if c == nil || c.img == nil {
 		return nil
@@ -649,6 +782,9 @@ func (s *Shell) nativeImageData(ref ImageRef) ([]byte, bool) {
 	}
 	s.imageMu.Lock()
 	if b, ok := s.imageEncoded[key]; ok {
+		// Keep the payload's recency in sync with the decoded bitmap so the
+		// encoded cache evicts what the user stopped looking at.
+		s.imageCacheTouchLocked(key)
 		s.imageMu.Unlock()
 		return b, false
 	}
@@ -665,20 +801,17 @@ func (s *Shell) nativeImageData(ref ImageRef) ([]byte, bool) {
 	}
 	s.imageEncodedLoad[key] = true
 	s.imageMu.Unlock()
-	go func() {
+	safego.Go("tui2-image-encode", func() {
 		data, err := encodeNativeImage(ref)
 		s.ui(func() {
 			s.imageMu.Lock()
-			if s.imageEncoded == nil {
-				s.imageEncoded = map[string][]byte{}
-			}
 			if s.imageEncodedFailed == nil {
 				s.imageEncodedFailed = map[string]bool{}
 			}
 			if err != nil {
 				s.imageEncodedFailed[key] = true
 			} else {
-				s.imageEncoded[key] = data
+				s.imageEncodedPutLocked(key, data)
 			}
 			delete(s.imageEncodedLoad, key)
 			s.imageMu.Unlock()
@@ -686,7 +819,7 @@ func (s *Shell) nativeImageData(ref ImageRef) ([]byte, bool) {
 				s.app.RequestRender()
 			}
 		})
-	}()
+	})
 	return nil, false
 }
 

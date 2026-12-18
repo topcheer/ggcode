@@ -3,6 +3,7 @@ package tui2
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
@@ -118,8 +119,8 @@ func (s *Shell) OpenMCPForm(editName string) {
 	st.command = input("mcp.form.command", cfg.Command, "npx, uvx, node, …")
 	addLabel("mcp.form.url.label", "URL (http/sse/ws)")
 	st.url = input("mcp.form.url", cfg.URL, "https://…")
-	addLabel("mcp.form.args.label", "Arguments (space separated)")
-	st.args = input("mcp.form.args", strings.Join(cfg.Args, " "), "-y server-package")
+	addLabel("mcp.form.args.label", "Arguments (space separated, quote args with spaces)")
+	st.args = input("mcp.form.args", joinArgsQuoted(cfg.Args), "-y server-package")
 	addLabel("mcp.form.env.label", "Environment (KEY=VALUE per line)")
 	st.env = textarea("mcp.form.env", mapLines(cfg.Env, "="), "API_KEY=…")
 	addLabel("mcp.form.headers.label", "Headers (KEY: VALUE per line)")
@@ -152,6 +153,54 @@ func (s *Shell) OpenMCPForm(editName string) {
 		cleanup()
 		dlg.Close()
 	}
+}
+
+// splitArgsQuoted splits an argument line on whitespace while keeping quoted
+// runs together, so `--header "Authorization: Bearer x"` stays two args instead
+// of four. Input without quotes parses exactly like strings.Fields (the
+// previous behavior); the quotes themselves are dropped.
+func splitArgsQuoted(text string) []string {
+	var args []string
+	var cur strings.Builder
+	quoted := false
+	flush := func() {
+		if cur.Len() > 0 {
+			args = append(args, cur.String())
+			cur.Reset()
+		}
+	}
+	for _, r := range text {
+		switch {
+		case quoted:
+			if r == '"' {
+				quoted = false
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '"':
+			quoted = true
+		case unicode.IsSpace(r):
+			flush()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	flush()
+	return args
+}
+
+// joinArgsQuoted renders args back into the one-line input. Args containing
+// whitespace are double-quoted so splitArgsQuoted round-trips them; every
+// other arg is rendered exactly like strings.Join(args, " ").
+func joinArgsQuoted(args []string) string {
+	parts := make([]string, 0, len(args))
+	for _, arg := range args {
+		if strings.ContainsAny(arg, " \t") && !strings.Contains(arg, `"`) {
+			arg = `"` + arg + `"`
+		}
+		parts = append(parts, arg)
+	}
+	return strings.Join(parts, " ")
 }
 
 func mapLines(m map[string]string, sep string) string {
@@ -189,7 +238,7 @@ func (s *Shell) saveMCPForm(st *mcpFormState) {
 		Type:    strings.ToLower(strings.TrimSpace(st.typ.Value())),
 		Command: strings.TrimSpace(st.command.Value()),
 		URL:     strings.TrimSpace(st.url.Value()),
-		Args:    strings.Fields(st.args.Value()),
+		Args:    splitArgsQuoted(st.args.Value()),
 		Env:     parseMapLines(st.env.Value(), "="),
 		Headers: parseMapLines(st.headers.Value(), ":"),
 	}

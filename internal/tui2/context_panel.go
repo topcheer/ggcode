@@ -159,7 +159,13 @@ func parseGitDiffFiles(text string) []gitDiffFile {
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	var files []gitDiffFile
 	cur := gitDiffFile{Status: "M"}
+	// Accumulate each file section in a Builder. Repeated `cur.Text += line`
+	// copies the whole section for every line, which is O(n²) in the diff size
+	// and froze the UI for seconds on large diffs.
+	var body strings.Builder
 	flush := func() {
+		cur.Text = body.String()
+		body.Reset()
 		if strings.TrimSpace(cur.Text) != "" {
 			if cur.Path == "" {
 				cur.Path = "(changes)"
@@ -202,7 +208,8 @@ func parseGitDiffFiles(text string) []gitDiffFile {
 				cur.Deletions++
 			}
 		}
-		cur.Text += line + "\n"
+		body.WriteString(line)
+		body.WriteByte('\n')
 	}
 	flush()
 	if len(files) == 0 {

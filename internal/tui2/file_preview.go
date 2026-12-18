@@ -1,7 +1,9 @@
 package tui2
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,8 +55,8 @@ func (s *Shell) fileDetailNode(pl *listPanelState) *core.Node {
 		name := strings.TrimPrefix(item.ID, "file:")
 		rel := filepath.ToSlash(filepath.Join(s.fileDir, name))
 		abs := filepath.Join(s.fileAbsPath(s.fileDir), name)
-		info, err := os.Stat(abs)
-		if err != nil {
+		sample, info, err := filePreviewSample(abs)
+		if err != nil && !errors.Is(err, errNotPreviewable) {
 			errText := widgets.NewText("files.detail.err", widgets.TextOptions{
 				Text: "Cannot read file: " + err.Error(), Style: core.Style{Fg: th.Danger}, Wrap: textutil.WrapWord,
 			})
@@ -70,15 +72,17 @@ func (s *Shell) fileDetailNode(pl *listPanelState) *core.Node {
 			Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap, Truncate: true,
 		})
 		root.AddChild(meta.Node)
-		f, err := os.Open(abs)
 		if err != nil {
+			// Non-regular file (FIFO, socket, device, symlink): show what it
+			// is instead of reading it. os.Open on a FIFO blocks until a writer
+			// appears, which used to freeze the whole UI.
+			hint := widgets.NewText("files.detail.kind", widgets.TextOptions{
+				Text: fileTypeLabel(info.Mode()) + " — preview unavailable", Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
+			})
+			root.AddChild(hint.Node)
 			return root
 		}
-		defer f.Close()
-		buf := make([]byte, filePreviewBytes)
-		n, _ := f.Read(buf)
-		sample := buf[:n]
-		if n == 0 {
+		if len(sample) == 0 {
 			empty := widgets.NewText("files.detail.empty", widgets.TextOptions{
 				Text: "(empty file)", Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
 			})
@@ -152,6 +156,57 @@ func (s *Shell) fileDetailNode(pl *listPanelState) *core.Node {
 		root.AddChild(t.Node)
 	}
 	return root
+}
+
+// errNotPreviewable reports that the selected path is not a regular file, so
+// its contents must not be read.
+var errNotPreviewable = errors.New("not a regular file")
+
+// isPreviewable reports whether a file of the given mode may be read for the
+// preview pane. Only regular files qualify: opening a FIFO blocks until a
+// writer appears, and devices/sockets have no useful byte stream.
+func isPreviewable(mode os.FileMode) bool { return mode.IsRegular() }
+
+// fileTypeLabel names a non-regular file for the preview pane.
+func fileTypeLabel(mode os.FileMode) string {
+	switch {
+	case mode.IsDir():
+		return "Directory"
+	case mode&os.ModeSymlink != 0:
+		return "Symbolic link"
+	case mode&os.ModeNamedPipe != 0:
+		return "Named pipe (FIFO)"
+	case mode&os.ModeSocket != 0:
+		return "Socket"
+	case mode&os.ModeDevice != 0:
+		return "Device"
+	default:
+		return "Special file"
+	}
+}
+
+// filePreviewSample stats path with os.Lstat and reads at most
+// filePreviewBytes from it. Non-regular files are reported through
+// errNotPreviewable without ever being opened.
+func filePreviewSample(path string) (sample []byte, info os.FileInfo, err error) {
+	info, err = os.Lstat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !isPreviewable(info.Mode()) {
+		return nil, info, errNotPreviewable
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, info, err
+	}
+	defer f.Close()
+	buf := make([]byte, filePreviewBytes)
+	n, err := f.Read(buf)
+	if err != nil && err != io.EOF {
+		return nil, info, err
+	}
+	return buf[:n], info, nil
 }
 
 func fileKindLabel(name string) string {
