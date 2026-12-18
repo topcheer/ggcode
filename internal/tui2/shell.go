@@ -1038,7 +1038,7 @@ func (s *Shell) buildComposer(root *core.Node) {
 		EnterSubmits: true,
 		OnChange:     s.onComposerChange,
 		OnSubmit:     s.Submit,
-		OnCancel:     s.cancelIfRunning,
+		OnCancel:     s.handleComposerCancel,
 	})
 	s.composer.Node.Style.FlexGrow = 1
 	s.composer.Node.Style.FlexShrink = 1
@@ -1621,12 +1621,6 @@ func (s *Shell) startNextQueued() bool {
 	s.updateHeaderHint()
 	s.startTurn(next.text, next.images)
 	return true
-}
-
-func (s *Shell) cancelIfRunning() {
-	if s.running {
-		s.CancelRun()
-	}
 }
 
 func (s *Shell) toast(msg string, fg core.Color) {

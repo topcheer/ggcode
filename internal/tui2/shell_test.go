@@ -554,6 +554,9 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 	})
 	typeAndEnter(sim, "block me")
 	waitForUI(t, app, "second turn running", func() bool { return sh.Running() })
+	// Esc is a two-step cancel while a run is active.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitText(t, app, sim, "Press Esc or Ctrl+C again to stop")
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	text = waitText(t, app, sim, "Cancelled")
 	if !strings.Contains(text, "block me") {
@@ -571,7 +574,7 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 	// Ctrl+C is a two-step cancel while a run is active: the first press
 	// only arms the confirmation, the second cancels the turn.
 	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
-	waitText(t, app, sim, "Press Ctrl+C again to stop")
+	waitText(t, app, sim, "Press Esc or Ctrl+C again to stop")
 	waitForUI(t, app, "first ctrl+c keeps run active", func() bool { return sh.Running() })
 	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
 	waitForUI(t, app, "third turn cancelled", func() bool {
@@ -938,6 +941,8 @@ func TestShellCancelRunDropsQueuedFollowUps(t *testing.T) {
 	waitForUI(t, app, "second prompt queued", func() bool { return len(sh.queued) == 1 })
 	waitText(t, app, sim, "1 queued")
 
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitText(t, app, sim, "Press Esc or Ctrl+C again to stop")
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "cancel finishes and queued entry is marked cancelled", func() bool {
 		return !sh.running && len(sh.queued) == 0 && len(sh.entries) >= 2 &&

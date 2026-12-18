@@ -9,6 +9,46 @@ import (
 
 const interruptConfirmWindow = 2 * time.Second
 
+// handleComposerCancel is the composer's Esc action. Esc always applies to
+// the draft first: if the composer has text or pending images, clear them and
+// leave the running turn alone. Only an empty composer falls through to the
+// interrupt state machine, where a running turn needs a second Esc/Ctrl+C.
+func (s *Shell) handleComposerCancel() {
+	if s == nil {
+		return
+	}
+	if s.composerHasDraft() {
+		s.clearComposerDraft()
+		return
+	}
+	s.handleInterrupt()
+}
+
+// composerHasDraft reports whether the composer has user-entered content that
+// Esc should clear before it can interrupt a running turn.
+func (s *Shell) composerHasDraft() bool {
+	if s == nil || s.composer == nil {
+		return false
+	}
+	return strings.TrimSpace(s.composer.Value()) != "" || len(s.pendingImages) > 0
+}
+
+// clearComposerDraft removes the text and pending images without leaving the
+// current composer mode or touching the running turn.
+func (s *Shell) clearComposerDraft() {
+	if s == nil || s.composer == nil {
+		return
+	}
+	s.composer.Clear()
+	if len(s.pendingImages) > 0 {
+		s.pendingImages = nil
+		s.refreshComposerPlaceholder()
+	}
+	s.historyNav = -1
+	s.hideSlashSuggestions()
+	s.SetStatus("Draft cleared")
+}
+
 // handleInterrupt implements the Ctrl+C state machine:
 //   - any open panel/modal: one Ctrl+C closes it and returns to the main view
 //   - a running turn: first Ctrl+C arms a cancel, second within the window
@@ -55,12 +95,12 @@ func (s *Shell) handleInterrupt() {
 	s.confirmAction = want
 	s.confirmUntil = now.Add(interruptConfirmWindow)
 	if want == "cancel" {
-		s.toast("Press Ctrl+C again to stop the run", s.theme.Warning)
-		s.SetStatus("Press Ctrl+C again to stop\u2026")
+		s.toast("Press Esc or Ctrl+C again to stop the run", s.theme.Warning)
+		s.SetStatus("Press Esc or Ctrl+C again to stop\u2026")
 		return
 	}
-	s.toast("Press Ctrl+C again to quit", s.theme.Warning)
-	s.SetStatus("Press Ctrl+C again to quit")
+	s.toast("Press Esc or Ctrl+C again to quit", s.theme.Warning)
+	s.SetStatus("Press Esc or Ctrl+C again to quit")
 }
 
 // handleComposerHistoryKey lets Up/Down recall submitted prompts when the

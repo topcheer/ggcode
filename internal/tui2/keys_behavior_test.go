@@ -9,6 +9,72 @@ import (
 	"github.com/topcheer/go-opentui/opentui"
 )
 
+func TestEscClearsDraftBeforeCancellingRun(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	cancelled := make(chan struct{}, 1)
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		<-ctx.Done()
+		cancelled <- struct{}{}
+		return ctx.Err()
+	}
+	sh := New(Options{App: app, SessionName: "esc-draft", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "long task")
+	waitForUI(t, app, "turn running", func() bool { return sh.running })
+
+	sim.InjectKeyBytes([]byte("draft"))
+	waitForUI(t, app, "draft typed", func() bool { return sh.composer.Value() == "draft" })
+
+	// Esc must clear the draft first, not cancel the running turn.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "draft cleared", func() bool { return sh.composer.Value() == "" })
+	if !sh.Running() {
+		t.Fatal("first Esc cancelled the run instead of clearing the draft")
+	}
+	select {
+	case <-cancelled:
+		t.Fatal("first Esc reached the backend cancel path")
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	// With an empty composer, the next Esc arms the two-step cancel.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitText(t, app, sim, "Press Esc or Ctrl+C again to stop")
+	if !sh.Running() {
+		t.Fatal("arming cancel stopped the run early")
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second Esc did not cancel the run")
+	}
+	waitForUI(t, app, "turn cancelled after second Esc", func() bool { return !sh.running })
+}
+
+func TestEscChatModeClearsDraftBeforeExit(t *testing.T) {
+	sim := newSim(t, 100, 28)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "esc-chat", Backend: &fakeBackend{}})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	sim.InjectKey(tcell.KeyRune, '#', 0)
+	waitForUI(t, app, "chat mode", func() bool { return sh.composerMode == composerChat })
+	sim.InjectKeyBytes([]byte("draft"))
+	waitForUI(t, app, "draft typed", func() bool { return sh.composer.Value() == "draft" })
+
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "draft cleared", func() bool { return sh.composer.Value() == "" })
+	waitForUI(t, app, "chat mode preserved", func() bool { return sh.composerMode == composerChat })
+
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "chat mode exited", func() bool { return sh.composerMode == composerNormal })
+}
+
 func TestCtrlCQuitRequiresTwoPresses(t *testing.T) {
 	sim := newSim(t, 100, 28)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
@@ -26,7 +92,7 @@ func TestCtrlCQuitRequiresTwoPresses(t *testing.T) {
 	waitText(t, app, sim, "Ask a question")
 
 	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
-	waitText(t, app, sim, "Press Ctrl+C again to quit")
+	waitText(t, app, sim, "Press Esc or Ctrl+C again to quit")
 	select {
 	case err := <-errCh:
 		t.Fatalf("single ctrl+c exited the app: %v", err)
@@ -79,7 +145,7 @@ func TestCtrlCCancelRequiresTwoPressesWhileRunning(t *testing.T) {
 	typeAndEnter(sim, "long task")
 	waitForUI(t, app, "turn running", func() bool { return sh.running })
 	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
-	waitText(t, app, sim, "Press Ctrl+C again to stop")
+	waitText(t, app, sim, "Press Esc or Ctrl+C again to stop")
 	select {
 	case <-cancelled:
 		t.Fatal("single ctrl+c cancelled the run")

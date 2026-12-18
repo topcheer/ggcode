@@ -185,6 +185,8 @@ func TestSlashCommandWhileRunningIsNotQueuedAsPrompt(t *testing.T) {
 		t.Fatalf("composer not cleared after busy slash command: %q", got)
 	}
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitText(t, app, sim, "Press Esc or Ctrl+C again to stop")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "running turn cancelled", func() bool { return !sh.running })
 }
 
