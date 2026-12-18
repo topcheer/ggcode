@@ -24,6 +24,7 @@ import (
 	"github.com/topcheer/ggcode/internal/memory"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/util"
@@ -228,10 +229,10 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 		w = io.MultiWriter(os.Stdout, f)
 	}
 
-	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	ctx, cancel := context.WithCancel(sigCtx)
-	defer cancel()
+	// The first Ctrl-C cancels the run so it winds down; a second one exits at
+	// once instead of being swallowed while the run is still finishing.
+	ctx, stopInterruptGuard := pipeInterruptGuard()
+	defer stopInterruptGuard()
 
 	var hasError bool
 	var agentErr error
@@ -332,6 +333,50 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 		return 1
 	}
 	return 0
+}
+
+// Exit codes of a hard interrupt, 128 + signal as the shell reports it.
+const (
+	pipeExitInterrupted = 130
+	pipeExitTerminated  = 143
+)
+
+// pipeInterruptGuard installs Ctrl-C handling for a pipe run. The first
+// SIGINT/SIGTERM cancels the returned context so the agent can wind down; a
+// second one exits the process at once. signal.NotifyContext alone swallowed
+// it: after the first signal its handler stays registered - with nobody
+// reading the channel - until the run returns, so Ctrl-C did nothing however
+// long the user waited. The returned func stops the guard once the run is over.
+func pipeInterruptGuard() (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	done := make(chan struct{})
+
+	safego.Go("pipe.interrupt", func() {
+		defer signal.Stop(sigCh)
+		select {
+		case <-sigCh:
+			cancel()
+			// Keep reading: a second signal means "right now", not "when the
+			// run gets around to it".
+			select {
+			case again := <-sigCh:
+				fmt.Fprintf(os.Stderr, "\ninterrupted\n")
+				if again == syscall.SIGTERM {
+					os.Exit(pipeExitTerminated)
+				}
+				os.Exit(pipeExitInterrupted)
+			case <-done:
+			}
+		case <-done:
+		}
+	})
+
+	return ctx, func() {
+		cancel()
+		close(done)
+	}
 }
 
 func pipeAllowedDirs(cfg *config.Config, cfgPath, workingDir string) []string {
