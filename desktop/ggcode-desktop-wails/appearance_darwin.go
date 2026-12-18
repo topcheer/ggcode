@@ -4,7 +4,13 @@ package main
 
 /*
 #cgo CFLAGS: -x objective-c
-#cgo LDFLAGS: -framework Foundation
+// UniformTypeIdentifiers: Xcode 27 no longer links it transitively, and the
+// wails darwin frontend (WailsContext.m) compiled into this binary under the
+// production tag references UTType, so a plain `go build -tags production`
+// fails with "Undefined symbols: _OBJC_CLASS_$_UTType" without the explicit
+// framework. `wails build` only avoids this by injecting the same flag
+// through CGO_LDFLAGS.
+#cgo LDFLAGS: -framework Foundation -framework UniformTypeIdentifiers
 
 #import <Foundation/Foundation.h>
 
