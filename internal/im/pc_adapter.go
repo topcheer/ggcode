@@ -167,6 +167,12 @@ func (a *pcAdapter) Start(ctx context.Context) {
 	a.publishState(false, "idle", "")
 }
 
+// Close implements Closer. It is invoked by Manager.stopAdapter while the
+// manager mutex is held, so it must never call back into the manager: the
+// former publishState(false, "disconnected") here took m.mu through
+// PublishAdapterState and deadlocked every stop path (StopAdapter, MuteAll,
+// DisableAll, UnbindSession, binding watcher) - sync.Mutex is not reentrant.
+// stopAdapter already records the disconnected state itself.
 func (a *pcAdapter) Close() error {
 	a.mu.Lock()
 	client := a.client
@@ -175,7 +181,6 @@ func (a *pcAdapter) Close() error {
 	if client != nil {
 		client.Dispose()
 	}
-	a.publishState(false, "disconnected", "")
 	return nil
 }
 
