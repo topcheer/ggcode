@@ -478,13 +478,8 @@ func runOpenTUI(
 		},
 		OnBugReport: func() string {
 			info := backend.Info()
-			ses := backend.Session()
-			msgs := 0
-			if ses != nil {
-				msgs = len(ses.Messages)
-			}
 			report := fmt.Sprintf("ggcode bug report\nVersion: %s\nOS: %s/%s\nGo: %s\nProvider: %s\nModel: %s\nSession: %s (%d messages)\n",
-				version.Display(), runtime.GOOS, runtime.GOARCH, runtime.Version(), info.Vendor, info.Model, info.SessionID, msgs)
+				version.Display(), runtime.GOOS, runtime.GOARCH, runtime.Version(), info.Vendor, info.Model, info.SessionID, backend.SessionMessageCount())
 			report += "\nOpen an issue at https://github.com/topcheer/ggcode/issues with this report and reproduction steps."
 			return report
 		},
@@ -1709,6 +1704,12 @@ func applySessionProvider(ag *agent.Agent, cfg *config.Config, ses *session.Sess
 func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session) {
 	if ag == nil || ses == nil {
 		return
+	}
+	// Stop per-message persistence before restoring: RestoreSessionIntoAgent
+	// replays the stored history through AddMessage, and an active persist
+	// handler would append those messages to the previous session's file.
+	if backend != nil {
+		backend.DetachSession()
 	}
 	ag.Clear()
 	ag.SetSessionID(ses.ID)
