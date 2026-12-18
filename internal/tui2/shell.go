@@ -482,7 +482,7 @@ func New(opts Options) *Shell {
 	if opts.App == nil {
 		title := opts.Title
 		if title == "" {
-			title = "ggcode \u00b7 opentui"
+			title = TerminalTitle(opts.Model)
 		}
 		appScreen, createdSticky := newStickyAppScreen(opts.ImageProtocol)
 		if sticky == nil {
@@ -761,7 +761,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 
 	sideTitle := widgets.NewText("tui2.sidebar.title", widgets.TextOptions{
 		Text:  "SESSIONS",
-		Style: core.Style{Fg: th.Muted, Bold: true, Bg: th.Panel},
+		Style: core.Style{Fg: th.Muted, Bold: true, Dim: true, Bg: th.Panel},
 		Wrap:  textutil.NoWrap,
 	})
 	sideTitle.Node.Style.Height = core.Px(1)
@@ -798,13 +798,15 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarNew.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		bg := th.Panel
 		fg := th.Accent
+		dim := true
 		if n.Hovered {
 			bg = th.Hover
 			fg = th.Text
+			dim = false
 		}
 		ctx.Fill(n.Bounds, core.Style{Bg: bg})
 		label := textutil.Truncate("+ New session", n.Bounds.W, "\u2026")
-		ctx.Text(n.Bounds.X, n.Bounds.Y, label, core.Style{Fg: fg, Bg: bg, Bold: true}, "")
+		ctx.Text(n.Bounds.X, n.Bounds.Y, label, core.Style{Fg: fg, Bg: bg, Bold: true, Dim: dim}, "")
 	}
 	s.sidebarNew.EventFunc = func(n *core.Node, ev *core.Event) bool {
 		if ev.Type != core.EventMouse {
@@ -874,7 +876,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 
 	s.sidebarHint = widgets.NewText("tui2.sidebar.hint", widgets.TextOptions{
 		Text:     "alt+f filter \u00b7 ctrl+n",
-		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
+		Style:    core.Style{Fg: th.Muted, Bg: th.Panel, Dim: true},
 		Wrap:     textutil.NoWrap,
 		Truncate: true,
 	})
@@ -885,7 +887,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarWrap.AddChild(s.sidebarGapFooterSplit)
 
 	s.workspaceText = widgets.NewText("tui2.sidebar.workspace", widgets.TextOptions{
-		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
+		Style:    core.Style{Fg: th.Muted, Bg: th.Panel, Dim: true},
 		Wrap:     textutil.NoWrap,
 		Truncate: true,
 	})
@@ -895,7 +897,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarWrap.AddChild(s.workspaceText.Node)
 
 	s.branchText = widgets.NewText("tui2.sidebar.branch", widgets.TextOptions{
-		Style:    core.Style{Fg: th.Muted, Bg: th.Panel},
+		Style:    core.Style{Fg: th.Muted, Bg: th.Panel, Dim: true},
 		Wrap:     textutil.NoWrap,
 		Truncate: true,
 	})
@@ -1950,7 +1952,7 @@ func (s *Shell) buildSidebarRowNode(row sidebarRow, compact bool, prefix string)
 		header.Style.Height = core.Px(1)
 		header.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 			ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
-			ctx.Text(n.Bounds.X, n.Bounds.Y, textutil.Truncate(label, n.Bounds.W, "…"), core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true}, "")
+			ctx.Text(n.Bounds.X, n.Bounds.Y, textutil.Truncate(label, n.Bounds.W, "…"), core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true, Dim: true}, "")
 		}
 		return header
 	}
@@ -1984,9 +1986,9 @@ func (s *Shell) buildSidebarRowNode(row sidebarRow, compact bool, prefix string)
 			displayTitle = sessionLockMarker + " " + displayTitle
 		}
 		detail := s.sidebarSessionDetail(sess)
-		titleStyle := core.Style{Fg: th.Text, Bg: bg}
+		titleStyle := core.Style{Fg: th.Muted, Bg: bg, Dim: true}
 		if active {
-			titleStyle.Bold = true
+			titleStyle = core.Style{Fg: th.Text, Bg: bg, Bold: true}
 		} else if sess.Locked {
 			titleStyle.Fg = th.Muted
 		}
@@ -2006,7 +2008,7 @@ func (s *Shell) buildSidebarRowNode(row sidebarRow, compact bool, prefix string)
 		if detail == "" {
 			detail = "opentui"
 		}
-		ctx.Text(tx, n.Bounds.Y+1, detail, core.Style{Fg: th.Muted, Bg: bg}, "")
+		ctx.Text(tx, n.Bounds.Y+1, detail, core.Style{Fg: th.Muted, Bg: bg, Dim: true}, "")
 	}
 	rowNode.EventFunc = func(n *core.Node, ev *core.Event) bool {
 		if ev.Type != core.EventMouse {
@@ -2162,9 +2164,31 @@ func (s *Shell) info() SessionInfo {
 	}
 }
 
+// TerminalTitle returns the static terminal title for a model id. The title
+// deliberately ignores activity so terminal tabs stay stable; it only tracks
+// the model/session context.
+func TerminalTitle(model string) string {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return "ggcode"
+	}
+	return "ggcode [" + model + "]"
+}
+
+func (s *Shell) terminalTitle() string {
+	model := strings.TrimSpace(s.info().Model)
+	if model == "" {
+		model = strings.TrimSpace(s.opts.Model)
+	}
+	return TerminalTitle(model)
+}
+
 func (s *Shell) updateInfo() {
 	info := s.info()
 	s.updateHeader()
+	if s.app != nil {
+		s.app.SetTitle(s.terminalTitle())
+	}
 	s.updateWorkspace(info.WorkingDir)
 	if s.modeText != nil {
 		mode := strings.ToUpper(info.Mode)

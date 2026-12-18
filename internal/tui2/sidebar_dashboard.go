@@ -71,8 +71,8 @@ func sidebarTableSegments(label, value string, width int, th Theme) []sidebarDas
 	}
 	return []sidebarDashSeg{
 		seg(label, th.Muted, false),
-		seg(strings.Repeat(" ", pad), th.Text, false),
-		seg(value, th.Text, false),
+		seg(strings.Repeat(" ", pad), th.Muted, false),
+		seg(value, th.Muted, false),
 	}
 }
 
@@ -105,7 +105,7 @@ func (s *Shell) sidebarStatRows(width int) []sidebarDashRow {
 func (s *Shell) sidebarLinkRow(label, value string, th Theme, action func()) sidebarDashRow {
 	segs := []sidebarDashSeg{seg(label, th.Accent, true)}
 	if strings.TrimSpace(value) != "" {
-		segs = append(segs, seg(" "+value, th.Text, false))
+		segs = append(segs, seg(" "+value, th.Muted, false))
 	}
 	return sidebarDashRow{Segments: segs, Action: action}
 }
@@ -339,8 +339,8 @@ func (s *Shell) newSidebarLogo() *core.Node {
 		dx := max(0, (n.Bounds.W-logoW)/2)
 		ggX := n.Bounds.X + dx
 		codeX := ggX + 9
-		ggStyle := core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true}
-		codeStyle := core.Style{Fg: th.Thinking, Bg: th.Panel, Bold: true}
+		ggStyle := core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true, Dim: true}
+		codeStyle := core.Style{Fg: th.Thinking, Bg: th.Panel, Bold: true, Dim: true}
 		lines := min(3, n.Bounds.H)
 		for i := 0; i < lines; i++ {
 			y := n.Bounds.Y + i
@@ -351,7 +351,7 @@ func (s *Shell) newSidebarLogo() *core.Node {
 			tag := "\u00b7 AI CODING CLI TOOL \u00b7"
 			tw := textutil.Width(tag)
 			tx := n.Bounds.X + max(0, (n.Bounds.W-tw)/2)
-			ctx.Text(tx, n.Bounds.Y+3, tag, core.Style{Fg: th.Muted, Bg: th.Panel}, "")
+			ctx.Text(tx, n.Bounds.Y+3, tag, core.Style{Fg: th.Muted, Bg: th.Panel, Dim: true}, "")
 		}
 	}
 	return node
@@ -395,6 +395,9 @@ func (s *Shell) newSidebarDashboard() *core.Node {
 				st.Bg = bg
 				if hovered {
 					st.Bold = true
+					st.Dim = false
+				} else {
+					st.Dim = true
 				}
 				ctx.Text(x, y, txt, st, "")
 				w := textutil.Width(txt)
@@ -402,7 +405,7 @@ func (s *Shell) newSidebarDashboard() *core.Node {
 				rem -= w
 			}
 			if row.Action != nil && n.Bounds.W >= 2 {
-				arrowStyle := core.Style{Fg: th.Muted, Bg: bg}
+				arrowStyle := core.Style{Fg: th.Muted, Bg: bg, Dim: true}
 				if hovered {
 					arrowStyle = core.Style{Fg: th.Accent, Bg: bg, Bold: true}
 				}
