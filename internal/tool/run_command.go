@@ -39,6 +39,20 @@ const autoBackgroundDelay = 15 * time.Second
 
 const stalledCommandDelay = 120 * time.Second
 
+// commandTimeoutError classifies a run that hit its deadline. cmd.Run() only
+// reports "signal: terminated" for the kill, which the generic failure path
+// dressed up as an exit-143 process kill instead of a timeout.
+type commandTimeoutError struct{ timeout time.Duration }
+
+func (e commandTimeoutError) Error() string {
+	return fmt.Sprintf("command timed out after %s", e.timeout)
+}
+
+// commandCancelledError classifies a run stopped by context cancellation.
+type commandCancelledError struct{}
+
+func (commandCancelledError) Error() string { return "command cancelled" }
+
 var guiCommands = []string{
 	"open",
 	"xdg-open",
@@ -321,7 +335,7 @@ func (t RunCommand) Execute(ctx context.Context, input json.RawMessage) (Result,
 		if isDevServerCommand(args.Command) {
 			delay = autoBackgroundDelay
 		}
-		return t.executeWithAutoBackground(ctx, cancel, cmd, args.Command, time.Duration(args.Timeout)*time.Second, delay, progressFn)
+		return t.executeWithAutoBackground(ctx, cmdCtx, cancel, cmd, args.Command, time.Duration(args.Timeout)*time.Second, delay, progressFn)
 	}
 
 	err = cmd.Run()
@@ -334,6 +348,18 @@ func (t RunCommand) Execute(ctx context.Context, input json.RawMessage) (Result,
 				cmd, pwOut, pwErr = cmd2, pw2o, pw2e
 				err = cmd2.Run()
 			}
+		}
+	}
+
+	if err != nil {
+		// cmd.Run() only reports "signal: terminated" for a deadline kill;
+		// classify it from the command context so the model sees a timeout (or
+		// a cancellation) instead of a generic exit-143 failure.
+		switch cmdCtx.Err() {
+		case context.DeadlineExceeded:
+			err = commandTimeoutError{timeout: time.Duration(args.Timeout) * time.Second}
+		case context.Canceled:
+			err = commandCancelledError{}
 		}
 	}
 
@@ -471,11 +497,15 @@ func truncateMiddleSpill(s string, maxLen int, label string, spiller func(source
 	return head + marker + tail
 }
 
-func (t RunCommand) executeWithAutoBackground(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, command string, timeout time.Duration, delay time.Duration, progressFn ToolProgressFunc) (Result, error) {
+func (t RunCommand) executeWithAutoBackground(ctx context.Context, cmdCtx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, command string, timeout time.Duration, delay time.Duration, progressFn ToolProgressFunc) (Result, error) {
 	if t.JobManager == nil {
 		return Result{IsError: true, Content: "command job manager not available"}, nil
 	}
-	job, snapshot, err := t.JobManager.StartExisting(ctx, cmd, command, timeout, cancel)
+	// The job's lifecycle context is the command's own timeout context, not
+	// the caller's: canceling the tool call must not poison the detached job's
+	// status (it used to mark an exited-0 command as "cancelled"), and the
+	// deadline must reach waitForJob so a timeout is reported as a timeout.
+	job, snapshot, err := t.JobManager.StartExisting(cmdCtx, cmd, command, timeout, cancel)
 	if err != nil {
 		cancel()
 		return Result{IsError: true, Content: err.Error()}, nil
@@ -508,6 +538,19 @@ func (t RunCommand) executeWithAutoBackground(ctx context.Context, cancel contex
 	snap := t.JobManager.snapshot(job)
 	snapshot = &snap
 	if snapshot.Status == CommandJobRunning {
+		if ctx.Err() != nil {
+			// The tool call was cancelled while the detached job keeps running:
+			// report the cancellation instead of the misleading "still running
+			// after <delay>" auto-background message, keeping the partial output.
+			content := ""
+			if len(snapshot.Lines) > 0 || snapshot.ErrText != "" {
+				content = util.StripANSI(commandSnapshotOutput(*snapshot)) + "\n"
+			}
+			return Result{IsError: true, Content: fmt.Sprintf(
+				"command cancelled: %v\n%sCommand is still running in the background (job %s).\nUse `read_command_output` to check progress or `stop_command` to stop it.",
+				ctx.Err(), content, snapshot.ID,
+			)}, nil
+		}
 
 		return Result{Content: fmt.Sprintf(
 			"Command is still running after %v. Automatically moved to background (job %s).\nUse `read_command_output` to check progress or `stop_command` to stop it.",
