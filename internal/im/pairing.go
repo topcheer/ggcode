@@ -20,6 +20,12 @@ const (
 	pairingPreemptIdleAfter      = 2 * time.Minute
 	maxPairingWrongCodeAttempts  = 5
 	pairingBlacklistAfterRejects = 3
+
+	// pairingBlacklistTTL bounds how long a channel stays blacklisted and
+	// how long earlier rejects count towards the threshold. Any group
+	// member can burn a challenge with wrong codes, so without a TTL a
+	// channel could be locked out permanently by a third party.
+	pairingBlacklistTTL = 15 * time.Minute
 )
 
 const (
@@ -66,8 +72,15 @@ type PairingChannelState struct {
 	UpdatedAt     time.Time
 }
 
+// IsBlacklisted reports whether the channel is inside the blacklist window;
+// once pairingBlacklistTTL has elapsed since BlacklistedAt the entry is stale
+// and the channel may pair again.
 func (s PairingChannelState) IsBlacklisted() bool {
-	return !s.BlacklistedAt.IsZero()
+	return s.blacklistedAt(time.Now())
+}
+
+func (s PairingChannelState) blacklistedAt(now time.Time) bool {
+	return !s.BlacklistedAt.IsZero() && now.Sub(s.BlacklistedAt) < pairingBlacklistTTL
 }
 
 type PairingStateStore interface {

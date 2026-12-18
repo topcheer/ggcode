@@ -642,7 +642,7 @@ func (a *tgAdapter) formatMessages(text string) ([]tgmd.Message, error) {
 
 		text = tgEscapeHTML(text)
 	}
-	chunks := splitTGMessage(text, tgMaxTextLen)
+	chunks := splitTGFormatted(text, tgMaxTextLen, a.parseMode == "HTML")
 	msgs := make([]tgmd.Message, len(chunks))
 	for i, chunk := range chunks {
 		msgs[i] = tgmd.Message{Text: chunk}

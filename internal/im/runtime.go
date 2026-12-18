@@ -729,12 +729,23 @@ func (m *Manager) HandlePairingInbound(msg InboundMessage) (PairingResult, error
 		return PairingResult{}, nil
 	}
 	key := pairingStateKey(msg.Envelope.Adapter, channelID)
-	if state, ok := m.pairingStates[key]; ok && state.IsBlacklisted() {
-		m.mu.Unlock()
-		return PairingResult{
-			Consumed:  true,
-			ReplyText: fmt.Sprintf("该 %s 渠道因多次被拒绝，已被加入黑名单。", msg.Envelope.Platform),
-		}, nil
+	if state, ok := m.pairingStates[key]; ok {
+		if state.IsBlacklisted() {
+			remaining := pairingBlacklistTTL - time.Since(state.BlacklistedAt)
+			m.mu.Unlock()
+			return PairingResult{
+				Consumed:  true,
+				ReplyText: fmt.Sprintf("该 %s 渠道因多次被拒绝，已被加入黑名单，约 %d 分钟后自动解除。", msg.Envelope.Platform, int(remaining.Truncate(time.Minute)/time.Minute)+1),
+			}, nil
+		}
+		if !state.BlacklistedAt.IsZero() {
+			// The blacklist window has elapsed: drop the stale entry so the
+			// channel pairs again from a clean reject count.
+			delete(m.pairingStates, key)
+			if err := m.savePairingStatesLocked(); err != nil {
+				debug.Log("im", "HandlePairingInbound: persisting expired blacklist removal failed adapter=%s: %v", msg.Envelope.Adapter, err)
+			}
+		}
 	}
 
 	current := cloneBinding(m.currentBindings[msg.Envelope.Adapter])
@@ -879,14 +890,15 @@ func (m *Manager) recordWrongCodeLocked(key string, pending PairingChallenge, re
 	if m.pendingPairing.WrongCodeAttempts < maxPairingWrongCodeAttempts {
 		return PairingResult{}, false, nil
 	}
-	state := m.pairingStates[key]
+	now := time.Now()
+	state := m.pairingStateForRejectLocked(key, now)
 	state.Adapter = pending.Adapter
 	state.Platform = pending.Platform
 	state.ChannelID = pending.ChannelID
 	state.RejectCount++
-	state.UpdatedAt = time.Now()
-	if state.RejectCount >= pairingBlacklistAfterRejects && state.BlacklistedAt.IsZero() {
-		state.BlacklistedAt = state.UpdatedAt
+	state.UpdatedAt = now
+	if state.RejectCount >= pairingBlacklistAfterRejects {
+		state.BlacklistedAt = now
 	}
 	m.pairingStates[key] = state
 	if err := m.savePairingStatesLocked(); err != nil {
@@ -907,6 +919,18 @@ func (m *Manager) recordWrongCodeLocked(key string, pending PairingChallenge, re
 	}, true, nil
 }
 
+// pairingStateForRejectLocked returns the reject counter to extend for key.
+// Rejects older than pairingBlacklistTTL - including a blacklist entry whose
+// window has elapsed - no longer count, so a channel is blacklisted only for
+// pairingBlacklistAfterRejects rejects inside the window.
+func (m *Manager) pairingStateForRejectLocked(key string, now time.Time) PairingChannelState {
+	state, ok := m.pairingStates[key]
+	if !ok || state.UpdatedAt.IsZero() || now.Sub(state.UpdatedAt) >= pairingBlacklistTTL {
+		return PairingChannelState{}
+	}
+	return state
+}
+
 func (m *Manager) RejectPendingPairing() (*PairingChallenge, bool, error) {
 	m.mu.Lock()
 	if m.pendingPairing == nil {
@@ -916,17 +940,16 @@ func (m *Manager) RejectPendingPairing() (*PairingChallenge, bool, error) {
 	challenge := *m.pendingPairing
 	challenge.ExistingBinding = cloneBinding(m.pendingPairing.ExistingBinding)
 	key := pairingStateKey(challenge.Adapter, challenge.ChannelID)
-	state := m.pairingStates[key]
+	now := time.Now()
+	state := m.pairingStateForRejectLocked(key, now)
 	state.Adapter = challenge.Adapter
 	state.Platform = challenge.Platform
 	state.ChannelID = challenge.ChannelID
 	state.RejectCount++
-	state.UpdatedAt = time.Now()
+	state.UpdatedAt = now
 	blacklisted := false
 	if state.RejectCount >= pairingBlacklistAfterRejects {
-		if state.BlacklistedAt.IsZero() {
-			state.BlacklistedAt = state.UpdatedAt
-		}
+		state.BlacklistedAt = now
 		blacklisted = true
 	}
 	m.pairingStates[key] = state

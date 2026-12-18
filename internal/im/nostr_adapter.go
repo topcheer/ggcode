@@ -47,7 +47,8 @@ type nostrAdapter struct {
 	connected  int
 	closed     bool
 
-	seen map[string]time.Time
+	seen      map[string]time.Time
+	seenOrder []string // insertion order of seen ids, oldest first (LRU eviction)
 }
 
 func newNostrAdapter(name string, _ config.IMConfig, adapterCfg config.IMAdapterConfig, mgr *Manager) (*nostrAdapter, error) {
@@ -264,6 +265,32 @@ func (a *nostrAdapter) connectRelay(ctx context.Context, relayURL string) error 
 	}
 }
 
+// markSeen records the event id and reports whether it was already processed.
+// Every (re)subscribe asks the relay for the last nostrStartupLookback seconds,
+// so a reconnect replays stored DMs; the processed ids are kept as a bounded
+// LRU keyed by event id - the oldest quarter is evicted once the cap is
+// exceeded, which bounds memory without forgetting the replay window.
+func (a *nostrAdapter) markSeen(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.seen == nil {
+		a.seen = make(map[string]time.Time)
+	}
+	if _, seen := a.seen[id]; seen {
+		return true
+	}
+	a.seen[id] = time.Now()
+	a.seenOrder = append(a.seenOrder, id)
+	if len(a.seen) > nostrDedupMaxSize {
+		drop := len(a.seen) - nostrDedupMaxSize + nostrDedupMaxSize/4
+		for i := 0; i < drop && len(a.seenOrder) > 0; i++ {
+			delete(a.seen, a.seenOrder[0])
+			a.seenOrder = a.seenOrder[1:]
+		}
+	}
+	return false
+}
+
 func nostrShortID(s string) string {
 	if len(s) > 12 {
 		return s[:12]
@@ -272,25 +299,18 @@ func nostrShortID(s string) string {
 }
 
 func (a *nostrAdapter) handleEvent(ctx context.Context, evt *nostr.Event) {
-	if evt.ID == "" || evt.Kind != nostr.KindEncryptedDirectMessage {
+	if evt == nil || evt.ID == "" || evt.Kind != nostr.KindEncryptedDirectMessage {
 		return
 	}
 
-	a.mu.Lock()
-	if _, seen := a.seen[evt.ID]; seen {
-		a.mu.Unlock()
+	// ReceivedAt is the local receive time: created_at is chosen by the sender
+	// (it can be hours old or in the future) and must not drive pairing TTLs or
+	// approval timestamps.
+	receivedAt := time.Now()
+	if a.markSeen(evt.ID) {
+		debug.Log("nostr", "adapter=%s duplicate event %s suppressed", a.name, nostrShortID(evt.ID))
 		return
 	}
-	a.seen[evt.ID] = time.Now()
-	if len(a.seen) > nostrDedupMaxSize {
-		cutoff := time.Now().Add(-10 * time.Minute)
-		for k, t := range a.seen {
-			if t.Before(cutoff) {
-				delete(a.seen, k)
-			}
-		}
-	}
-	a.mu.Unlock()
 
 	if evt.PubKey == a.pubKey {
 		return
@@ -319,7 +339,7 @@ func (a *nostrAdapter) handleEvent(ctx context.Context, evt *nostr.Event) {
 			SenderID:   evt.PubKey,
 			SenderName: nostrShortID(evt.PubKey),
 			MessageID:  evt.ID,
-			ReceivedAt: evt.CreatedAt.Time(),
+			ReceivedAt: receivedAt,
 		},
 		Text: strings.TrimSpace(plaintext),
 	}
