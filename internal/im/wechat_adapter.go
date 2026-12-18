@@ -365,7 +365,7 @@ func (a *WechatAdapter) pollLoop(ctx context.Context) error {
 
 func (a *WechatAdapter) handleMessage(ctx context.Context, msg ilinkMessage) {
 	text := wechatMessageText(msg)
-	debug.Log("wechat", "adapter=%s handleMessage: from=%s to=%s items=%d text=%q context_token=%q", a.name, msg.FromUserID, msg.ToUserID, len(msg.ItemList), text, msg.ContextToken)
+	debug.Log("wechat", "adapter=%s handleMessage: from=%s to=%s items=%d text=%q context_token=%s", a.name, msg.FromUserID, msg.ToUserID, len(msg.ItemList), text, redactSecret(msg.ContextToken))
 
 	if a.seenMessageID(msg.MessageID) {
 		debug.Log("wechat", "adapter=%s handleMessage: duplicate message_id=%d, skipping", a.name, msg.MessageID)
@@ -497,7 +497,7 @@ func (a *WechatAdapter) sendTextToUser(ctx context.Context, toUserID, content, c
 	}
 
 	debug.Log("wechat", "adapter=%s sendTextToUser to=%s context_token=%s text_len=%d",
-		a.name, toUserID, truncateStr(contextToken, 12), len(content))
+		a.name, toUserID, redactSecret(contextToken), len(content))
 
 	items := []ilinkItem{
 		{Type: ilinkItemText, TextItem: &ilinkTextItem{Text: content}},
@@ -614,7 +614,7 @@ func (a *WechatAdapter) Send(ctx context.Context, binding ChannelBinding, event 
 	}
 
 	debug.Log("wechat", "adapter=%s Send to=%s context_token=%s text_len=%d kind=%s",
-		a.name, toUserID, truncateStr(contextToken, 12), len(text), event.Kind)
+		a.name, toUserID, redactSecret(contextToken), len(text), event.Kind)
 
 	chunks := SplitMessageForPlatform(text, PlatformWechat)
 

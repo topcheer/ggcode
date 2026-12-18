@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -477,11 +479,11 @@ func (a *tgAdapter) downloadTGFile(ctx context.Context, fileID string) ([]byte, 
 	downloadURL := a.apiBase + fmt.Sprintf(tgGetFileBase, a.botToken, filePath)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
-		return nil, "", err
+		return nil, "", a.redactError(err)
 	}
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, "", a.redactError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
@@ -1022,14 +1024,14 @@ func (a *tgAdapter) apiRequest(ctx context.Context, method, path string, body an
 		}
 		req, err := http.NewRequestWithContext(ctx, method, url, reader)
 		if err != nil {
-			return nil, err
+			return nil, a.redactError(err)
 		}
 		if bodyBytes != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
 		resp, err := a.httpClient.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, a.redactError(err)
 		}
 
 		if resp.StatusCode == http.StatusTooManyRequests && attempt < maxRateLimitRetries {
@@ -1057,7 +1059,7 @@ func (a *tgAdapter) apiRequest(ctx context.Context, method, path string, body an
 			if desc == "" {
 				desc = http.StatusText(resp.StatusCode)
 			}
-			return nil, fmt.Errorf("Telegram API [%d] %s: %s", resp.StatusCode, path, desc)
+			return nil, fmt.Errorf("Telegram API [%d] %s: %s", resp.StatusCode, tgRedactToken(path, a.botToken), desc)
 		}
 		if ok, _ := payload["ok"].(bool); !ok {
 			desc := strings.TrimSpace(stringFromAny(payload["description"]))
@@ -1070,6 +1072,47 @@ func (a *tgAdapter) apiRequest(ctx context.Context, method, path string, body an
 	}
 
 	return nil, rateLimitExhausted("Telegram")
+}
+
+// tgRedactToken removes the bot token from text that is about to be logged or
+// surfaced in adapter state (URL paths, url.Error messages). Telegram embeds the
+// token in the request path (/bot<token>/method), so any error echoing the URL
+// would otherwise leak it into logs.
+func tgRedactToken(s, token string) string {
+	if token == "" || !strings.Contains(s, token) {
+		return s
+	}
+	return strings.ReplaceAll(s, token, "[redacted]")
+}
+
+// tgRedactedError keeps the error chain (so errors.Is(err, context.Canceled)
+// still works) while presenting a message with the bot token stripped.
+type tgRedactedError struct {
+	msg string
+	err error
+}
+
+func (e *tgRedactedError) Error() string { return e.msg }
+func (e *tgRedactedError) Unwrap() error { return e.err }
+
+func (a *tgAdapter) redactError(err error) error {
+	token := a.botToken
+	if err == nil || token == "" {
+		return err
+	}
+	var uerr *url.Error
+	if errors.As(err, &uerr) {
+		if !strings.Contains(uerr.URL, token) {
+			return err
+		}
+		cp := *uerr
+		cp.URL = tgRedactToken(uerr.URL, token)
+		return &cp
+	}
+	if strings.Contains(err.Error(), token) {
+		return &tgRedactedError{msg: tgRedactToken(err.Error(), token), err: err}
+	}
+	return err
 }
 
 func tgExtractRetryAfter(resp *http.Response) time.Duration {
