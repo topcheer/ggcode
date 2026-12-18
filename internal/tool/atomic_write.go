@@ -50,6 +50,23 @@ func CheckpointSaver(mgr *checkpoint.Manager) func(filePath, oldContent, newCont
 }
 
 func atomicWriteFile(path string, data []byte, defaultMode os.FileMode) error {
+	return atomicWriteFileAs(path, data, defaultMode, "")
+}
+
+// atomicWriteFileAs is atomicWriteFile with the tool call recorded on the
+// checkpoint the pre-write hook saves (undo_edit shows it).
+func atomicWriteFileAs(path string, data []byte, defaultMode os.FileMode, toolCall string) error {
+	if err := runPreWriteHooks(path, data, toolCall); err != nil {
+		return err
+	}
+	return util.AtomicWriteFile(path, data, defaultMode)
+}
+
+// runPreWriteHooks runs the installed pre-write hooks (checkpoint savers) for
+// a change to path. Like write_file/edit_file it only records history when the
+// file already exists: a brand-new file has no previous state to restore.
+// A hook error aborts the change before anything touches the disk.
+func runPreWriteHooks(path string, newData []byte, toolCall string) error {
 	preWriteMu.Lock()
 	hooks := make([]PreWriteHook, 0, 1+len(preWriteExtras))
 	if preWriteHook != nil {
@@ -59,14 +76,17 @@ func atomicWriteFile(path string, data []byte, defaultMode os.FileMode) error {
 		hooks = append(hooks, e.fn)
 	}
 	preWriteMu.Unlock()
-	if len(hooks) > 0 {
-		if oldData, err := os.ReadFile(path); err == nil {
-			for _, h := range hooks {
-				if err := h(path, string(oldData), string(data), ""); err != nil {
-					return fmt.Errorf("pre-write hook aborted write to %s: %w", path, err)
-				}
-			}
+	if len(hooks) == 0 {
+		return nil
+	}
+	oldData, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	for _, h := range hooks {
+		if err := h(path, string(oldData), string(newData), toolCall); err != nil {
+			return fmt.Errorf("pre-write hook aborted write to %s: %w", path, err)
 		}
 	}
-	return util.AtomicWriteFile(path, data, defaultMode)
+	return nil
 }

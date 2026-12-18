@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -23,6 +24,10 @@ type MobileFileSendResult struct {
 
 type MobileFileTool struct {
 	Sender MobileFileSender
+	// SandboxCheck gates the path (read face) against the workspace sandbox
+	// policy; nil = fail-open when no policy is configured, matching
+	// readSandboxFor semantics. Without it the tool read any file on disk.
+	SandboxCheck AllowedPathChecker
 }
 
 func (t MobileFileTool) Name() string { return "send_file_to_mobile" }
@@ -63,6 +68,17 @@ func (t MobileFileTool) Execute(ctx context.Context, input json.RawMessage) (Res
 	args.Path = strings.TrimSpace(args.Path)
 	if args.Path == "" {
 		return Result{IsError: true, Content: "path is required."}, nil
+	}
+	if t.SandboxCheck != nil {
+		abs, err := filepath.Abs(args.Path)
+		if err != nil {
+			abs = args.Path
+		}
+		if !t.SandboxCheck(abs) {
+			return Result{IsError: true, Content: fmt.Sprintf(
+				"send_file_to_mobile blocked by workspace sandbox: %s "+
+					"(file reads for upload must stay inside the allowed paths)", abs)}, nil
+		}
 	}
 	if fi, err := os.Stat(args.Path); err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("cannot access %s: %v", args.Path, err)}, nil

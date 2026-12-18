@@ -390,49 +390,91 @@ func (b *Browser) currentViewTab() (browserViewTarget, *browserTab) {
 	return target, p.tabs[target.session]
 }
 
+// screencastQueue is the frame hand-off between chromedp's listener (which
+// runs on chromedp's read goroutine) and the frame pump. It is deliberately
+// never closed: runListeners checks the listener ctx and then calls the
+// callback, so the callback can run once more after the binding was canceled,
+// and a send on a closed channel would panic a goroutine we cannot recover.
+// The pump leaves on ctx.Done() instead (and never waits for a closed queue).
+type screencastQueue struct {
+	ctx    context.Context
+	frames chan *page.EventScreencastFrame
+}
+
+func newScreencastQueue(ctx context.Context) *screencastQueue {
+	return &screencastQueue{ctx: ctx, frames: make(chan *page.EventScreencastFrame, 64)}
+}
+
+// push is the chromedp.Listen callback; it must not block.
+func (q *screencastQueue) push(ev any) {
+	f, ok := ev.(*page.EventScreencastFrame)
+	if !ok {
+		return
+	}
+	select {
+	case q.frames <- f:
+	case <-q.ctx.Done(): // binding torn down: drop
+	default: // queue full: drop, Chrome resends on the next repaint
+	}
+}
+
+// run acks every queued frame (an un-acked frame stalls the screencast) and
+// delivers the ones inside the fps budget, until ctx ends.
+func (q *screencastQueue) run(ack func(ctx context.Context, f *page.EventScreencastFrame), deliver func(jpeg []byte)) {
+	for {
+		select {
+		case <-q.ctx.Done():
+			return
+		case f := <-q.frames:
+			ackCtx, cancel := context.WithTimeout(q.ctx, 2*time.Second)
+			ack(ackCtx, f)
+			cancel()
+			deliver(f.Data)
+		}
+	}
+}
+
 // runBinding starts the screencast on one tab and blocks until the tab
 // context ends (tab closed, browser reaped/crashed) or stop fires.
 func (b *Browser) runBinding(id int64, v BrowserViewer, bind *browserViewBinding, stop <-chan struct{}) {
 	tabCtx := bind.vctx
 	defer bind.cancel()
 	// chromedp rule: a Listen callback must not run a command (the read
-	// goroutine would wait on itself). Frames are queued here; the loop
-	// below acks them - an un-acked frame stalls the screencast - and
-	// forwards the ones inside the fps budget.
-	frames := make(chan *page.EventScreencastFrame, 64)
-	if lerr := chromedp.Listen(tabCtx, func(ev any) {
-		f, ok := ev.(*page.EventScreencastFrame)
-		if !ok {
-			return
-		}
-		select {
-		case frames <- f:
-		default: // queue full: drop, Chrome resends on the next repaint
-		}
-	}); lerr != nil {
+	// goroutine would wait on itself), so frames are queued here and acked by
+	// the pump below.
+	target := chromedp.FromContext(tabCtx).Target
+	queue := newScreencastQueue(tabCtx)
+	if lerr := chromedp.Listen(tabCtx, queue.push); lerr != nil {
 		debug.Log("browser", "viewer %d: listen failed: %v", id, lerr)
 		return
 	}
 	frameDone := make(chan struct{})
 	safego.Go("browser.viewFrames", func() {
 		defer close(frameDone)
-		for f := range frames {
-			ackCtx, cancel := context.WithTimeout(tabCtx, 2*time.Second)
-			if target := chromedp.FromContext(ackCtx).Target; target != nil {
-				_, _ = cdp.Call(ackCtx, target, page.ScreencastFrameAck, page.ScreencastFrameAckParams{SessionID: f.SessionID})
-			}
-			cancel()
-			if b.viewFrameAllowed(id) {
-				v.Frame(f.Data)
-			}
-		}
+		queue.run(
+			func(ackCtx context.Context, f *page.EventScreencastFrame) {
+				if target != nil {
+					_, _ = cdp.Call(ackCtx, target, page.ScreencastFrameAck, page.ScreencastFrameAckParams{SessionID: f.SessionID})
+				}
+			},
+			func(jpeg []byte) {
+				if b.viewFrameAllowed(id) {
+					v.Frame(jpeg)
+				}
+			})
 	})
 	defer func() {
-		close(frames)
+		// Teardown order matters. Cancel the binding first so the listener
+		// stops (its ctx is the binding ctx) and the pump leaves on
+		// ctx.Done(); only then wait for the pump. The old order closed the
+		// queue while the listener was still live, which could panic
+		// chromedp's read goroutine with "send on closed channel".
+		bind.cancel()
 		<-frameDone
-		// StopScreencast on a dead context is a no-op error; best effort.
-		sctx, c := context.WithTimeout(tabCtx, time.Second)
-		if target := chromedp.FromContext(sctx).Target; target != nil {
+		// StopScreencast on a dead context is a no-op error; best effort. The
+		// binding ctx is canceled by now, so use a fresh one with the target.
+		sctx, c := context.WithTimeout(context.Background(), time.Second)
+		if target != nil {
 			_, _ = cdp.Call(sctx, target, page.StopScreencast, cdp.Empty{})
 		}
 		c()

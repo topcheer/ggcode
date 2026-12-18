@@ -114,14 +114,14 @@ func RegisterBuiltinTools(registry *Registry, policy permission.PermissionPolicy
 
 		IMTool{},
 
-		MobileFileTool{},
+		MobileFileTool{SandboxCheck: readSandboxFor("send_file_to_mobile")},
 
 		StartShareTool{},
 		StopShareTool{},
 
 		RuntimeTool{},
 
-		ScreenshotTool{},
+		ScreenshotTool{SandboxCheck: sandboxFor("screenshot")},
 
 		DesktopControlTool{WorkingDir: workingDir},
 
