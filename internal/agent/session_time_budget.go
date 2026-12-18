@@ -16,8 +16,9 @@ const (
 	sessionTimeBudgetStopThreshold = 1.0
 )
 
-var agentSessionTimeBudgets sync.Map
-
+// sessionTimeBudgetState is stored on the Agent itself (see
+// Agent.budgetMu): a package-level registry keyed by *Agent pinned every
+// Agent forever.
 type sessionTimeBudgetState struct {
 	mu       sync.Mutex
 	budget   time.Duration
@@ -33,11 +34,16 @@ func newSessionTimeBudgetState() *sessionTimeBudgetState {
 }
 
 func sessionTimeBudgetStateFor(a *Agent) *sessionTimeBudgetState {
-	if v, ok := agentSessionTimeBudgets.Load(a); ok {
-		return v.(*sessionTimeBudgetState)
+	if a == nil {
+		return newSessionTimeBudgetState()
 	}
-	v, _ := agentSessionTimeBudgets.LoadOrStore(a, newSessionTimeBudgetState())
-	return v.(*sessionTimeBudgetState)
+	a.budgetMu.Lock()
+	if a.sessionTimeBudgetStatePtr == nil {
+		a.sessionTimeBudgetStatePtr = newSessionTimeBudgetState()
+	}
+	st := a.sessionTimeBudgetStatePtr
+	a.budgetMu.Unlock()
+	return st
 }
 
 func setAgentSessionTimeBudget(a *Agent, budget time.Duration) {

@@ -56,7 +56,6 @@ func TestSessionCostLimitStopArmsLoopGate(t *testing.T) {
 
 func TestIssue3959CostLadderRearmsAfterReset(t *testing.T) {
 	a := &Agent{}
-	defer agentSessionCostLimits.Delete(a)
 
 	a.SetSessionCostLimit(1.00, 10, 0, 0, 0)
 	msg, stop := a.RecordSessionCostUsage(2_000_000, 0, 0, 0)
