@@ -602,6 +602,7 @@ func (a *Agent) executeToolInner(ctx context.Context, tc provider.ToolCallDelta)
 		WorkingDir: workDir,
 		FilePath:   hooks.ExtractFilePath(tc.Name, string(tc.Arguments)),
 		RawInput:   string(tc.Arguments),
+		PassEnv:    hookCfg.PassEnv,
 	}
 
 	preResult := hooks.RunPreHooks(hookCfg.PreToolUse, env)

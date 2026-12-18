@@ -32,6 +32,14 @@ const (
 	relayRestartReason           = "relay_restarting"
 	relayShutdownNoticeDelay     = 500 * time.Millisecond
 	relayShutdownTimeout         = 5 * time.Second
+	// HTTP server timeouts (slowloris / stuck-client hygiene). The /ws handler
+	// hijacks the connection and gorilla/websocket clears these deadlines on
+	// Upgrade, so long-lived websocket peers are not affected; the limits only
+	// bound ordinary request/response traffic.
+	relayReadHeaderTimeout = 10 * time.Second
+	relayReadTimeout       = 30 * time.Second
+	relayWriteTimeout      = 60 * time.Second
+	relayIdleTimeout       = 120 * time.Second
 	// replayTruncationHeadroom keeps this many slots free in sendCh while
 	// replaying a resume backlog so live-forward traffic (which shares the
 	// same channel) still fits after the replay loop ends.
@@ -1711,6 +1719,20 @@ func newStatsHandler(h *hub) http.HandlerFunc {
 	}
 }
 
+// newHTTPServer builds the relay's http.Server with every timeout set. A
+// bare http.Server never closes idle or stalled connections, so a handful of
+// slow or half-open clients could pin goroutines and sockets indefinitely.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: relayReadHeaderTimeout,
+		ReadTimeout:       relayReadTimeout,
+		WriteTimeout:      relayWriteTimeout,
+		IdleTimeout:       relayIdleTimeout,
+	}
+}
+
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -1767,10 +1789,7 @@ func main() {
 	})
 
 	log.Printf("[relay] listening on :%s", port)
-	server := &http.Server{
-		Addr:    ":" + port,
-		Handler: mux,
-	}
+	server := newHTTPServer(":"+port, mux)
 	errCh := make(chan error, 1)
 	safego.Go("relay.http-listen", func() {
 		errCh <- server.ListenAndServe()

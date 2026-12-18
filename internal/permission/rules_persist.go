@@ -2,6 +2,8 @@ package permission
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type PermissionRulesFile struct {
@@ -22,23 +25,38 @@ func RulesFilePath(configDir string) string {
 	return filepath.Join(configDir, "permission_rules.json")
 }
 
+func emptyRules() *PermissionRulesFile {
+	return &PermissionRulesFile{
+		ToolOverrides:        make(map[string]string),
+		CommandAllowPatterns: []string{},
+		CommandDenyPatterns:  []string{},
+	}
+}
+
+// LoadRules reads the persisted rules file. A missing file means "no rules
+// yet". Callers that must not silently degrade a corrupt file to "no rules"
+// (which drops deny/ask pins and lets bypass mode allow what the user had
+// forbidden) should use LoadRulesStrict and fail closed on error.
 func LoadRules(path string) *PermissionRulesFile {
+	data, _ := LoadRulesStrict(path)
+	return data
+}
+
+// LoadRulesStrict is LoadRules with corruption made visible: it returns empty
+// rules AND a non-nil error when the file exists but cannot be read or parsed.
+func LoadRulesStrict(path string) (*PermissionRulesFile, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return &PermissionRulesFile{
-			ToolOverrides:        make(map[string]string),
-			CommandAllowPatterns: []string{},
-			CommandDenyPatterns:  []string{},
+		if errors.Is(err, os.ErrNotExist) {
+			return emptyRules(), nil
 		}
+		debug.Log("permission", "rules file %s is unreadable, refusing to treat it as empty: %v", path, err)
+		return emptyRules(), fmt.Errorf("read rules file %s: %w", path, err)
 	}
 	var data PermissionRulesFile
 	if err := json.Unmarshal(b, &data); err != nil {
-		debug.Log("permission", "failed to parse rules file %s: %v", path, err)
-		return &PermissionRulesFile{
-			ToolOverrides:        make(map[string]string),
-			CommandAllowPatterns: []string{},
-			CommandDenyPatterns:  []string{},
-		}
+		debug.Log("permission", "rules file %s is corrupt (keeping NO rules from it, callers should fail closed): %v", path, err)
+		return emptyRules(), fmt.Errorf("parse rules file %s: %w", path, err)
 	}
 	if data.ToolOverrides == nil {
 		data.ToolOverrides = make(map[string]string)
@@ -49,7 +67,7 @@ func LoadRules(path string) *PermissionRulesFile {
 	if data.CommandDenyPatterns == nil {
 		data.CommandDenyPatterns = []string{}
 	}
-	return &data
+	return &data, nil
 }
 
 func SaveRules(path string, data *PermissionRulesFile) error {
@@ -67,11 +85,10 @@ func SaveRules(path string, data *PermissionRulesFile) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	// AtomicWriteFile uses a uniquely named temp file per writer, so two
+	// processes saving at once can no longer interleave into a shared
+	// path.tmp and then rename a half-written file into place.
+	return util.AtomicWriteFile(path, b, 0644)
 }
 
 func SnapshotRules(p *ConfigPolicy, configDir string) *PermissionRulesFile {

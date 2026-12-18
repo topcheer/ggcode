@@ -2576,9 +2576,18 @@ func backfillMessageIDs(lines []string, from int) int {
 
 func writeMigratedSession(path string, lines []string, cpIdx int, summary *provider.Message) (int, error) {
 	tmp := path + ".migrate.tmp"
+	// Session files are 0600 and the rename below must not loosen that:
+	// os.Create honours the umask (0644 typically), so pin the temp file's mode
+	// through the descriptor before anything is written to it.
 	dstF, err := os.Create(tmp)
 	if err != nil {
 		return 0, fmt.Errorf("creating migration temp file: %w", err)
+	}
+	if err := dstF.Chmod(0o600); err != nil {
+		dstF.Close()
+		// The empty temp is truncated by the next run's os.Create, like any
+		// stale temp; no new path-based call is added here (CodeQL).
+		return 0, fmt.Errorf("securing migration temp file: %w", err)
 	}
 	added := 0
 	for i, line := range lines {
@@ -2852,9 +2861,17 @@ func (s *JSONLStore) backfillIDs(sessionID string, updates map[string]provider.M
 	}
 
 	tmp := path + ".backfill.tmp"
+	// Session files are 0600 and the rename below must not loosen that:
+	// os.Create honours the umask (0644 typically), so pin the temp file's mode
+	// through the descriptor before anything is written to it.
 	dstF, err := os.Create(tmp)
 	if err != nil {
 		debug.Log("session", "backfillIDsAsync: create temp failed: %v", err)
+		return
+	}
+	if err := dstF.Chmod(0o600); err != nil {
+		debug.Log("session", "backfillIDsAsync: chmod temp failed: %v", err)
+		dstF.Close() // empty temp, truncated by the next run's os.Create
 		return
 	}
 	writeErr := false
@@ -2986,9 +3003,17 @@ func (s *JSONLStore) backfillTimestamps(sessionID string) {
 	}
 
 	tmp := path + ".tsbackfill.tmp"
+	// Session files are 0600 and the rename below must not loosen that:
+	// os.Create honours the umask (0644 typically), so pin the temp file's mode
+	// through the descriptor before anything is written to it.
 	dstF, err := os.Create(tmp)
 	if err != nil {
 		debug.Log("session", "backfillTimestamps: create temp failed: %v", err)
+		return
+	}
+	if err := dstF.Chmod(0o600); err != nil {
+		debug.Log("session", "backfillTimestamps: chmod temp failed: %v", err)
+		dstF.Close() // empty temp, truncated by the next run's os.Create
 		return
 	}
 	writeErr := false

@@ -110,7 +110,13 @@ func (t WebSearch) Execute(ctx context.Context, input json.RawMessage) (Result, 
 	// #5578: track consecutive empty (backend-level) results for explicit
 	// degradation advisories. #5580: judged on backendTotal so domain-filter
 	// empties (backendTotal>0, filtered 0) count as backend hits.
-	degradeAdvisory := recordSearchOutcome(backendTotal)
+	// A cancelled call (user pressed Esc, or the caller's deadline expired)
+	// returned no results for reasons unrelated to backend health, so it must
+	// not extend the streak that raises the [search-degraded] advisory.
+	degradeAdvisory := ""
+	if ctx.Err() == nil {
+		degradeAdvisory = recordSearchOutcome(backendTotal)
+	}
 
 	if len(results) > args.MaxResults {
 		results = results[:args.MaxResults]
