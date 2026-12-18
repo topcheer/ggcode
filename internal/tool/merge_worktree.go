@@ -97,6 +97,16 @@ func (t MergeWorktree) Execute(ctx context.Context, input json.RawMessage) (Resu
 	if err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("not a git repository: %v", err)}, nil
 	}
+	// A process running INSIDE a ggcode-managed worktree (a spawned
+	// sub-agent, say) resolves findGitRoot to its own worktree checkout, not
+	// to the parent tree. Merging the worktree's own branch into itself is a
+	// no-op that git reports as "Already up to date", after which the tool
+	// used to claim a fast-forward merge happened while the parent tree never
+	// moved. Refuse instead of reporting a fake success: the merge has to be
+	// driven from the parent checkout that owns .ggcode/worktrees/.
+	if callerInside, _, cerr := isInsideWorktree(gitRoot); cerr == nil && callerInside {
+		return Result{IsError: true, Content: fmt.Sprintf("merge_worktree must run from the parent tree, but this process is itself inside the ggcode-managed worktree %s (git root %s). Run it from the parent checkout (the directory that owns .ggcode/worktrees/) instead; a worktree cannot merge itself into the parent tree.", gitRoot, args.Worktree)}, nil
+	}
 	env := mergeGitEnv()
 
 	wtPath := args.Worktree
