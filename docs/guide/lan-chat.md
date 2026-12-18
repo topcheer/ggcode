@@ -241,10 +241,19 @@ ggcode instance A (mDNS broadcast)  ←→  ggcode instance B (mDNS broadcast)
   from that address: the advertised endpoint and agent-card URL, the roster
   entry, the mDNS advertisement (sockets re-bound to the interfaces that are up,
   A records re-announced with the new address), the LAN Chat seat endpoint plus a
-  presence push to known peers, and the UDP multicast membership/sender. No
-  restart is needed; peers usually see the seat at its new address within a few
-  seconds. A seat that is offline (no non-loopback IPv4) keeps its last usable
-  address rather than advertising `127.0.0.1`.
+  presence push to known peers, and the UDP multicast membership/sender (each
+  membership is left and re-joined, because the kernel drops it when the link
+  goes down). No restart is needed; peers usually see the seat at its new
+  address within a few seconds. A seat that is offline (no usable non-loopback
+  IPv4) keeps its last usable address rather than advertising `127.0.0.1`; a
+  link-local `169.254.x.x` address (DHCP never answered) is never advertised
+  either. If the mDNS restart fails transiently during the switch, the
+  background refresh retries it instead of leaving discovery silent.
+- **Explicit `a2a.interfaces`**: When the list is configured, it is
+  authoritative. An adapter that is down or has no usable IPv4 is dropped, and
+  if none is left, discovery stays silent until one of them comes back - it
+  never widens to the default-route adapter (a VPN or bridge the list excluded).
+  Only the automatic mode (no list) falls back to the default-route interface.
 
 ## Desktop GUI
 

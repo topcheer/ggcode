@@ -324,6 +324,11 @@ func (r *Registry) StartBackgroundRefresh(ctx context.Context) {
 }
 
 func (r *Registry) refreshCache() {
+	// A failed mDNS (re)start (network switch: adapter vanished mid-bind, 5353
+	// briefly taken) is retried here so discovery recovers on its own.
+	if r.mdnsSvc != nil {
+		r.mdnsSvc.retryStart()
+	}
 	instances, err := r.Discover()
 	if err != nil {
 		debug.Log("a2a.registry", "background refresh error: %v", err)

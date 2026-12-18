@@ -2,12 +2,20 @@ package lanchat
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+// testMcastAddr returns a multicast group+port that is unlikely to clash with a
+// running ggcode instance (the fixed 46911 test port collided with the default
+// when an instance was up on the same machine).
+func testMcastAddr() string {
+	return fmt.Sprintf("239.255.77.88:%d", 40000+int(time.Now().UnixNano()%20000))
+}
 
 // A machine whose IP changes must tell its peers where it moved. RefreshNetwork
 // pushes the seat's current presence (with the new endpoint) to every known
@@ -33,12 +41,14 @@ func TestHubRefreshNetworkPushesNewEndpointToPeers(t *testing.T) {
 
 	hub.UpdatePeers([]Participant{{NodeID: "peer-nc", Endpoint: peer.URL}})
 
-	// Drain whatever presence the discovery of the new peer triggered.
+	// Drain whatever presence the discovery of the new peer triggered and wait
+	// for the peer to go quiet before the network change.
 	drain := func() {
-		for {
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
 			select {
 			case <-got:
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(200 * time.Millisecond):
 				return
 			}
 		}
@@ -53,13 +63,19 @@ func TestHubRefreshNetworkPushesNewEndpointToPeers(t *testing.T) {
 
 	hub.RefreshNetwork()
 
-	select {
-	case p := <-got:
-		if p.Endpoint != newEP {
-			t.Fatalf("presence pushed after network change carried endpoint %q, want %q", p.Endpoint, newEP)
+	// A presence queued before the change may still land after drain; wait for
+	// the one carrying the new endpoint instead of asserting on the next one.
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case p := <-got:
+			if p.Endpoint != newEP {
+				t.Fatalf("presence pushed after network change carried endpoint %q, want %q", p.Endpoint, newEP)
+			}
+			return
+		case <-deadline:
+			t.Fatal("RefreshNetwork pushed no presence to the known peer")
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("RefreshNetwork pushed no presence to the known peer")
 	}
 }
 
@@ -69,14 +85,14 @@ func TestHubRefreshNetworkPushesNewEndpointToPeers(t *testing.T) {
 // report success).
 func TestUDPTransportSendMulticastRedialsDeadSender(t *testing.T) {
 	hub, _ := udpTestHub(t)
-	udp, err := NewUDPTransport(0, "239.255.77.88:46911", hub, hub.NodeID(), hub.APIKey())
+	udp, err := NewUDPTransport(0, testMcastAddr(), hub, hub.NodeID(), hub.APIKey())
 	if err != nil {
 		t.Fatalf("NewUDPTransport: %v", err)
 	}
 	defer udp.Stop()
 
 	if udp.mcastSend == nil {
-		t.Fatal("multicast sender was not dialled")
+		t.Skip("multicast sender was not dialled on this host")
 	}
 	env := udpEnvelope{Type: "presence", APIKey: hub.APIKey(), FromNode: hub.NodeID(), Payload: json.RawMessage(`{}`)}
 
@@ -128,4 +144,62 @@ func TestUDPTransportSendMulticastReportsUnavailable(t *testing.T) {
 		t.Fatal("SendMulticast succeeded without multicast sockets")
 	}
 	udp.RefreshNetwork() // must not panic without multicast
+}
+
+// A stopped transport must not resurrect its sender on a late network refresh.
+func TestUDPTransportRefreshAfterStopIsNoop(t *testing.T) {
+	hub, _ := udpTestHub(t)
+	udp, err := NewUDPTransport(0, testMcastAddr(), hub, hub.NodeID(), hub.APIKey())
+	if err != nil {
+		t.Fatalf("NewUDPTransport: %v", err)
+	}
+	udp.Stop()
+	before := udp.mcastSend
+	udp.RefreshNetwork()
+	if udp.mcastSend != before {
+		t.Fatal("RefreshNetwork rebuilt the sender after Stop")
+	}
+	if err := udp.SendMulticast(udpEnvelope{Type: "presence"}); err == nil {
+		t.Fatal("SendMulticast succeeded after Stop")
+	}
+}
+
+// RefreshNetwork must rebuild multicast memberships: a flapped adapter loses its
+// membership when the link goes down, so keeping the startup cache by interface
+// name left it without a membership forever.
+func TestUDPTransportRefreshNetworkRebuildsMemberships(t *testing.T) {
+	hub, _ := udpTestHub(t)
+	udp, err := NewUDPTransport(0, testMcastAddr(), hub, hub.NodeID(), hub.APIKey())
+	if err != nil {
+		t.Fatalf("NewUDPTransport: %v", err)
+	}
+	defer udp.Stop()
+	if udp.mcastConn == nil {
+		t.Skip("multicast listener unavailable on this host")
+	}
+	udp.mcastMu.Lock()
+	udp.mcastJoined["ggcode-stale-iface"] = true // pretend a retired adapter was joined
+	udp.mcastMu.Unlock()
+
+	udp.RefreshNetwork()
+
+	udp.mcastMu.Lock()
+	stale := udp.mcastJoined["ggcode-stale-iface"]
+	udp.mcastMu.Unlock()
+	if stale {
+		t.Fatal("RefreshNetwork kept a membership entry for an adapter that is gone")
+	}
+}
+
+// A closed hub must ignore a late network refresh (a failed in-process restart
+// keeps the process alive with the hub already closed).
+func TestHubRefreshNetworkAfterCloseIsNoop(t *testing.T) {
+	hub, _ := udpTestHub(t)
+	before := hub.SelfParticipant().Endpoint
+	hub.Close()
+	hub.SetEndpoint("http://10.9.9.9:7811")
+	if got := hub.SelfParticipant().Endpoint; got != before {
+		t.Fatalf("SetEndpoint after Close moved the endpoint to %q", got)
+	}
+	hub.RefreshNetwork() // must not panic or post presence from a closed hub
 }

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,6 +36,10 @@ type Hub struct {
 	mu sync.RWMutex
 
 	closeOnce sync.Once
+	// closed tells late callers (the network watcher can outlive Close when an
+	// in-process restart fails and the process keeps running) that the seat is
+	// gone: SetEndpoint/RefreshNetwork must not revive it.
+	closed atomic.Bool
 	// persistWG tracks the async key-pin saves so Close can wait for them:
 	// a save still running after Close returned raced callers removing the
 	// store directory (tests hit "TempDir RemoveAll cleanup: directory not
@@ -1950,7 +1955,7 @@ func (h *Hub) SetUDPTransport(t *UDPTransport) {
 // changed. Peers cached the previous address from our presence, our mDNS record
 // and the workspace roster; RefreshNetwork pushes the new one out.
 func (h *Hub) SetEndpoint(endpoint string) {
-	if endpoint == "" {
+	if endpoint == "" || h.closed.Load() {
 		return
 	}
 	h.mu.Lock()
@@ -1967,6 +1972,11 @@ func (h *Hub) SetEndpoint(endpoint string) {
 // address - and kept listening on the old adapter - so lanchat went silent
 // until both processes restarted.
 func (h *Hub) RefreshNetwork() {
+	// A closed hub must stay quiet: rebuilding the transport or posting
+	// presence from it would revive a seat peers already saw leave.
+	if h.closed.Load() {
+		return
+	}
 	h.mu.RLock()
 	transport := h.udpTransport
 	peers := make([]Participant, 0, len(h.peers))
@@ -2291,6 +2301,7 @@ func (h *Hub) hasMessageLocked(msgID string) bool {
 
 func (h *Hub) Close() {
 	h.closeOnce.Do(func() {
+		h.closed.Store(true)
 		// Let in-flight pin saves finish before callers remove the store dir.
 		waitHubPersist(&h.persistWG, hubPersistWait)
 

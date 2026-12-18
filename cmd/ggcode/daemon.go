@@ -1111,7 +1111,10 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 			netwatch := &a2a.NetworkWatcher{Interval: 5 * time.Second, OnChange: func(_, _ string) {
 				renewAfterNetworkChange(a2aSrv, a2aReg, lanchatHub)
 			}}
-			safego.Go("daemon.lanchat.netwatch", func() { netwatch.Run(a2aBgCtx) })
+			// Registered after the a2a teardown defer, so LIFO stops the watcher
+			// first and waits for any in-flight refresh before Unregister/Close.
+			stopNetwatch := netwatch.Start(a2aBgCtx)
+			defer stopNetwatch()
 
 			if a2aHandler != nil {
 				a2aHandler.SetOnTaskEvent(func(msg a2a.TaskEventMessage) {

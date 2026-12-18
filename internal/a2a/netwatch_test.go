@@ -80,8 +80,8 @@ func TestNetworkFingerprintStableAcrossImmediatePolls(t *testing.T) {
 // alone.
 func TestRefreshEndpointMovesWildcardCardHost(t *testing.T) {
 	want := PreferredIP()
-	if ip := net.ParseIP(want); ip == nil || ip.IsLoopback() {
-		t.Skipf("host has no non-loopback IPv4 (PreferredIP=%q); refusing to advertise loopback is the documented behaviour", want)
+	if !isUsableIPv4(net.ParseIP(want)) {
+		t.Skipf("host has no usable non-loopback IPv4 (PreferredIP=%q); refusing to advertise it is the documented behaviour", want)
 	}
 
 	srv := &Server{wildcardHost: true}
@@ -169,8 +169,8 @@ func TestUpdateSelfEndpointRepublishesRoster(t *testing.T) {
 // RenewAfterNetworkChange must drive both halves: the server card and the
 // registry self/roster.
 func TestRenewAfterNetworkChangeUpdatesServerAndRegistry(t *testing.T) {
-	if ip := net.ParseIP(PreferredIP()); ip == nil || ip.IsLoopback() {
-		t.Skip("host has no non-loopback IPv4 to advertise")
+	if !isUsableIPv4(net.ParseIP(PreferredIP())) {
+		t.Skip("host has no usable non-loopback IPv4 to advertise")
 	}
 	reg, err := NewRegistry()
 	if err != nil {
@@ -214,8 +214,8 @@ func TestRenewAfterNetworkChangeUpdatesServerAndRegistry(t *testing.T) {
 // bridge that talks to our own server) follow a network change instead of
 // calling the retired address.
 func TestRefreshEndpointNotifiesListenersAndClientFollows(t *testing.T) {
-	if ip := net.ParseIP(PreferredIP()); ip == nil || ip.IsLoopback() {
-		t.Skip("host has no non-loopback IPv4 to advertise")
+	if !isUsableIPv4(net.ParseIP(PreferredIP())) {
+		t.Skip("host has no usable non-loopback IPv4 to advertise")
 	}
 	srv := &Server{wildcardHost: true}
 	srv.card.URL = "http://192.0.2.123:7811"

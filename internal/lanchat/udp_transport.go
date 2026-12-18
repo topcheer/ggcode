@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/ipv4"
@@ -32,6 +33,11 @@ const maxUDPDecompressed = 4 * 1024 * 1024
 
 var udpAckWaitFn = func() time.Duration { return udpACKTimeout }
 
+// udpMulticastWriteTimeout bounds one multicast write: the write runs under
+// mcastMu, which Stop and RefreshNetwork also need, so a full send buffer must
+// not be able to stall shutdown indefinitely.
+const udpMulticastWriteTimeout = 250 * time.Millisecond
+
 type UDPTransport struct {
 	conn       *net.UDPConn
 	mcastConn  *net.UDPConn
@@ -50,6 +56,11 @@ type UDPTransport struct {
 	// network watcher starts re-joining on interface changes.
 	mcastMu     sync.Mutex
 	mcastJoined map[string]bool
+
+	// stopped is set by Stop before the sockets close: RefreshNetwork and
+	// dialMulticastLocked check it so a late network-change refresh cannot
+	// rebuild a sender nobody would ever close again.
+	stopped atomic.Bool
 
 	fragMu    sync.Mutex
 	fragments map[string]*fragmentAssembly
@@ -163,7 +174,7 @@ func (t *UDPTransport) dialMulticast() {
 }
 
 func (t *UDPTransport) dialMulticastLocked() {
-	if t.mcastAddr == nil {
+	if t.mcastAddr == nil || t.stopped.Load() {
 		return
 	}
 	sendConn, err := net.DialUDP("udp4", nil, t.mcastAddr)
@@ -184,8 +195,41 @@ func (t *UDPTransport) dialMulticastLocked() {
 func (t *UDPTransport) RefreshNetwork() {
 	t.mcastMu.Lock()
 	defer t.mcastMu.Unlock()
+	if t.stopped.Load() {
+		return
+	}
+	// A membership belongs to the interface's address at join time and the
+	// kernel drops it when the link goes down, so the previous "joined once by
+	// name" cache left a flapped adapter (Wi-Fi off/on, a new DHCP lease)
+	// without a membership forever. Leave first so the join below rebuilds
+	// from the live layout.
+	t.leaveMulticastLocked()
 	t.joinMulticastLocked()
 	t.dialMulticastLocked()
+}
+
+// leaveMulticastLocked drops the recorded memberships and empties the map so
+// the next joinMulticastLocked re-joins from the current interface layout.
+func (t *UDPTransport) leaveMulticastLocked() {
+	if t.mcastJoined == nil {
+		t.mcastJoined = make(map[string]bool)
+		return
+	}
+	if t.mcastConn == nil || t.mcastAddr == nil || len(t.mcastJoined) == 0 {
+		t.mcastJoined = make(map[string]bool)
+		return
+	}
+	pconn := ipv4.NewPacketConn(t.mcastConn)
+	for name := range t.mcastJoined {
+		ifc, err := net.InterfaceByName(name)
+		if err != nil {
+			continue
+		}
+		if err := pconn.LeaveGroup(ifc, t.mcastAddr); err != nil {
+			debug.Log("lanchat-udp", "multicast leave on %s failed: %v", name, err)
+		}
+	}
+	t.mcastJoined = make(map[string]bool)
 }
 
 func (t *UDPTransport) Start() {
@@ -221,6 +265,7 @@ func (t *UDPTransport) Start() {
 
 func (t *UDPTransport) Stop() {
 	t.stopOnce.Do(func() {
+		t.stopped.Store(true)
 		close(t.stopCh)
 		if t.conn != nil {
 			t.conn.Close()
@@ -388,6 +433,9 @@ func (t *UDPTransport) SendMulticast(env udpEnvelope) error {
 
 	t.mcastMu.Lock()
 	defer t.mcastMu.Unlock()
+	if t.stopped.Load() {
+		return fmt.Errorf("multicast not available")
+	}
 	if t.mcastSend == nil && t.mcastConn == nil {
 		return fmt.Errorf("multicast not available")
 	}
@@ -414,11 +462,14 @@ func (t *UDPTransport) SendMulticast(env udpEnvelope) error {
 }
 
 func (t *UDPTransport) writeMulticastLocked(data []byte) error {
+	deadline := time.Now().Add(udpMulticastWriteTimeout)
 	if t.mcastSend != nil {
+		_ = t.mcastSend.SetWriteDeadline(deadline)
 		_, err := t.mcastSend.Write(data)
 		return err
 	}
 	if t.mcastConn != nil && t.mcastAddr != nil {
+		_ = t.mcastConn.SetWriteDeadline(deadline)
 		_, err := t.mcastConn.WriteToUDP(data, t.mcastAddr)
 		return err
 	}
