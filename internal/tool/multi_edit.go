@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 )
 
 type MultiEditFile struct {
@@ -93,7 +92,7 @@ func (t MultiEditFile) Execute(ctx context.Context, input json.RawMessage) (Resu
 
 	unlockMulti := LockWritePath(args.FilePath)
 	defer unlockMulti()
-	data, err := os.ReadFile(args.FilePath)
+	data, err := readWholeFileForEdit(args.FilePath)
 	if err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("error reading file: %v", err)}, nil
 	}

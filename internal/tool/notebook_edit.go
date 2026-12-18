@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -102,7 +101,7 @@ func (t NotebookEdit) Execute(ctx context.Context, input json.RawMessage) (Resul
 		)}, nil
 	}
 
-	data, err := os.ReadFile(args.NotebookPath)
+	data, err := readWholeFileForEdit(args.NotebookPath)
 	if err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("error reading notebook: %v", err)}, nil
 	}
