@@ -25,6 +25,9 @@ type SkillManifest struct {
 	ExportedAt  time.Time `json:"exported_at"`
 	ExportedBy  string    `json:"exported_by,omitempty"`
 	Files       []string  `json:"files"`
+	// Skipped lists entries left out of the bundle (symlinks whose target
+	// lives outside the skill directory, broken links, non-regular files).
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 const MaxSkillBundleSize = 16 << 20
@@ -42,7 +45,15 @@ func exportSkill(cmd *commands.Command, outputPath string) (*SkillManifest, stri
 	}
 
 	var files []string
+	var skipped []string
 	var total int64
+	// Symlink targets are compared against the fully resolved skill root so
+	// that an in-tree link still counts as inside when the skill directory
+	// itself is reached through a symlinked path.
+	realRoot, err := filepath.EvalSymlinks(skillDir)
+	if err != nil {
+		realRoot = skillDir
+	}
 	walkErr := filepath.WalkDir(skillDir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -55,6 +66,9 @@ func exportSkill(cmd *commands.Command, outputPath string) (*SkillManifest, stri
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+			return fmt.Errorf("file %q escapes the skill directory", rel)
+		}
 
 		base := filepath.Base(rel)
 		if strings.HasPrefix(base, ".") || base == "go.sum" {
@@ -64,11 +78,32 @@ func exportSkill(cmd *commands.Command, outputPath string) (*SkillManifest, stri
 		if err != nil {
 			return nil
 		}
-		if info.Size() > MaxSkillBundleSize {
-			return fmt.Errorf("file %s is too large (%d bytes, max %d)", rel, info.Size(), MaxSkillBundleSize)
+		size := info.Size()
+		if info.Mode()&os.ModeSymlink != 0 {
+			// Never follow a link out of the skill directory: only an in-tree
+			// target is packed (as the file the link points to); anything else
+			// is left out and reported.
+			target, terr := filepath.EvalSymlinks(p)
+			if terr != nil {
+				skipped = append(skipped, rel+" (broken symlink)")
+				return nil
+			}
+			if !pathWithinDir(realRoot, target) {
+				skipped = append(skipped, rel+" -> "+target+" (outside the skill directory)")
+				return nil
+			}
+			tinfo, terr := os.Stat(target)
+			if terr != nil || !tinfo.Mode().IsRegular() {
+				skipped = append(skipped, rel+" (not a regular file)")
+				return nil
+			}
+			size = tinfo.Size()
+		}
+		if size > MaxSkillBundleSize {
+			return fmt.Errorf("file %s is too large (%d bytes, max %d)", rel, size, MaxSkillBundleSize)
 		}
 
-		total += info.Size()
+		total += size
 		if total > MaxSkillBundleSize {
 			return fmt.Errorf("skill directory total size %d exceeds max %d", total, MaxSkillBundleSize)
 		}
@@ -90,12 +125,31 @@ func exportSkill(cmd *commands.Command, outputPath string) (*SkillManifest, stri
 		ExportedAt:  time.Now().UTC(),
 		ExportedBy:  "ggcode",
 		Files:       files,
+		Skipped:     skipped,
 	}
 
 	if err := writeBundle(outputPath, manifest, skillDir, files); err != nil {
 		return nil, "", err
 	}
 	return manifest, outputPath, nil
+}
+
+// pathWithinDir reports whether target lies inside root. Both paths are made
+// absolute first; root should already be symlink-resolved by the caller.
+func pathWithinDir(root, target string) bool {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel)
 }
 
 func exportSingleFileSkill(cmd *commands.Command, outputPath string) (*SkillManifest, string, error) {

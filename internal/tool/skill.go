@@ -260,21 +260,7 @@ func (t SkillTool) executeForkedSkill(ctx context.Context, cmd *commands.Command
 			OnMetric:            t.OnMetric,
 			SystemPromptBuilder: t.SystemPromptBuilder,
 			BuildToolSet: func(allowedTools []string, _ []subagent.ToolInfo) interface{} {
-
-				cloned := t.Tools.Clone()
-				if len(allowedTools) > 0 {
-					all := cloned.ToolNames()
-					for _, name := range all {
-						if !sliceContains(allowedTools, name) {
-							cloned.Unregister(name)
-						}
-					}
-				} else {
-					cloned.Unregister("spawn_agent")
-					cloned.Unregister("wait_agent")
-					cloned.Unregister("list_agents")
-				}
-				return cloned
+				return t.forkedSkillToolSet(allowedTools)
 			},
 		})
 	})
@@ -287,6 +273,26 @@ func (t SkillTool) executeForkedSkill(ctx context.Context, cmd *commands.Command
 		return Result{IsError: true, Content: err.Error()}, nil
 	}
 	return Result{Content: strings.TrimSpace(result)}, nil
+}
+
+// forkedSkillToolSet builds the registry a fork-mode skill sub-agent runs
+// with: the parent tool set intersected with the skill's allowed-tools, minus
+// the tools every sub-agent is denied (subAgentBlockedTools). The blocklist
+// wins over allowed-tools, so a skill cannot hand its sub-agent ask_user,
+// spawn_agent or team/swarm tools.
+func (t SkillTool) forkedSkillToolSet(allowedTools []string) *Registry {
+	cloned := t.Tools.Clone()
+	for _, name := range subAgentBlockedTools {
+		cloned.Unregister(name)
+	}
+	if len(allowedTools) > 0 {
+		for _, name := range cloned.ToolNames() {
+			if !sliceContains(allowedTools, name) {
+				cloned.Unregister(name)
+			}
+		}
+	}
+	return cloned
 }
 
 func (t SkillTool) executeMCPPromptSkill(ctx context.Context, skillName, rawArgs string) (Result, bool) {
@@ -710,6 +716,12 @@ func (t SkillTool) handleExportSkill(rest, args string) Result {
 	sb.WriteString(fmt.Sprintf("Skill %q exported successfully.\n", name))
 	sb.WriteString(fmt.Sprintf("Bundle: %s\n", path))
 	sb.WriteString(fmt.Sprintf("Files: %d\n", len(manifest.Files)))
+	if len(manifest.Skipped) > 0 {
+		sb.WriteString(fmt.Sprintf("Skipped: %d (symlinks pointing outside the skill directory or not regular files)\n", len(manifest.Skipped)))
+		for _, s := range manifest.Skipped {
+			sb.WriteString(fmt.Sprintf("  - %s\n", s))
+		}
+	}
 	if manifest.Version != "" {
 		sb.WriteString(fmt.Sprintf("Version: %s\n", manifest.Version))
 	}
