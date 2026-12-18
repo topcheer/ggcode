@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
@@ -146,7 +148,13 @@ func looksFatal(line string) bool {
 		strings.HasPrefix(line, "goroutine ") && strings.HasSuffix(line, " [running]:")
 }
 
-func shouldRedirectStderr(args []string) bool {
+// shouldRedirectStderr reports whether the interactive start's stderr must be
+// captured into the debug ring: only a bare TUI launch (no subcommand, no -p)
+// corrupts the terminal with stray writes. Persistent flags may precede a
+// subcommand (`ggcode --config x.yaml daemon`), so the old "first token is a
+// flag" heuristic swallowed the daemon's real errors - port in use, bad config -
+// into a ring nobody reads. Let cobra resolve what will actually run.
+func shouldRedirectStderr(root *cobra.Command, args []string) bool {
 	for _, a := range args {
 		if a == "-p" || a == "--prompt" || strings.HasPrefix(a, "--prompt=") {
 			return false
@@ -156,7 +164,12 @@ func shouldRedirectStderr(args []string) bool {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		return false
 	}
-	return true
+
+	target, _, err := root.Find(args)
+	if err != nil || target == root {
+		return true
+	}
+	return false
 }
 
 func main() {
@@ -188,14 +201,14 @@ func main() {
 	}()
 	defer debug.Close()
 
-	if shouldRedirectStderr(os.Args[1:]) {
+	cmd := NewRootCmd()
+	if shouldRedirectStderr(cmd, os.Args[1:]) {
 		redirectStderr()
 
 		log.SetOutput(logWriter{})
 		log.SetFlags(0)
 	}
 
-	cmd := NewRootCmd()
 	if err := cmd.Execute(); err != nil {
 
 		if restoreStderrFD != nil {
