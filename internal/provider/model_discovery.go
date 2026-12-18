@@ -95,7 +95,7 @@ func discoverModels(ctx context.Context, resolved *config.ResolvedEndpoint, forc
 			return models, nil
 		}
 		if err != nil {
-			errs = append(errs, err.Error())
+			errs = append(errs, redactAPIKey(err.Error(), resolved.APIKey))
 		}
 	}
 	if len(errs) == 0 {
@@ -117,8 +117,10 @@ func discoverModelsFromURL(ctx context.Context, client *http.Client, endpointURL
 			req.Header.Set("x-api-key", strings.TrimSpace(resolved.APIKey))
 			req.Header.Set("anthropic-version", "2023-06-01")
 		case "gemini":
+			// The key travels only in the x-goog-api-key header. A query-string
+			// key leaks into transport error messages, proxy / server access
+			// logs and the process list.
 			query := req.URL.Query()
-			query.Set("key", strings.TrimSpace(resolved.APIKey))
 			query.Set("pageSize", "1000")
 			if pageToken != "" {
 				query.Set("pageToken", pageToken)
@@ -154,7 +156,7 @@ func discoverModelsFromURL(ctx context.Context, client *http.Client, endpointURL
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		detail := strings.TrimSpace(string(body))
+		detail := redactAPIKey(strings.TrimSpace(string(body)), resolved.APIKey)
 		if detail == "" {
 			return nil, fmt.Errorf("GET %s: status %d", endpointURL, resp.StatusCode)
 		}
@@ -184,7 +186,7 @@ func discoverModelsFromURL(ctx context.Context, client *http.Client, endpointURL
 
 			if pageResp.StatusCode < 200 || pageResp.StatusCode >= 300 {
 				body, _ := io.ReadAll(io.LimitReader(pageResp.Body, 512))
-				detail := strings.TrimSpace(string(body))
+				detail := redactAPIKey(strings.TrimSpace(string(body)), resolved.APIKey)
 				if detail == "" {
 					return nil, fmt.Errorf("GET %s (page %d): status %d", endpointURL, page+1, pageResp.StatusCode)
 				}
@@ -281,6 +283,17 @@ func hasUsableAPIKey(value string) bool {
 		return false
 	}
 	return !(strings.HasPrefix(value, "${") && strings.HasSuffix(value, "}"))
+}
+
+// redactAPIKey masks the endpoint's API key wherever it shows up in a
+// discovery error or response detail (transport errors echo the request
+// URL; some gateways echo the rejected key in the error body).
+func redactAPIKey(s, key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" || !strings.Contains(s, key) {
+		return s
+	}
+	return strings.ReplaceAll(s, key, "[REDACTED]")
 }
 
 func isLocalBaseURL(baseURL string) bool {

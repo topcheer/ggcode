@@ -85,8 +85,11 @@ func TestDiscoverModelsGeminiModelsEndpoint(t *testing.T) {
 		if got := r.URL.Path; got != "/v1beta/models" {
 			t.Fatalf("expected /v1beta/models, got %s", got)
 		}
-		if got := r.URL.Query().Get("key"); got != "gemini-key" {
-			t.Fatalf("expected API key query, got %q", got)
+		if got := r.URL.Query().Get("key"); got != "" {
+			t.Fatalf("API key must not travel in the query string, got %q", got)
+		}
+		if got := r.Header.Get("x-goog-api-key"); got != "gemini-key" {
+			t.Fatalf("expected x-goog-api-key header, got %q", got)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-2.5-pro"},{"name":"models/gemini-2.5-flash"}]}`))
