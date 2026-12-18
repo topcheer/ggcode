@@ -279,6 +279,30 @@ func TestETunnelPanelStartShowsInlineQR(t *testing.T) {
 	})
 }
 
+func TestSharePanelWorksWithoutStatusCallback(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "share-no-status", Backend: &fakeBackend{},
+		OnShareStart: func() (ShareInvite, error) {
+			return ShareInvite{URL: "https://share.example/#token=only-start"}, nil
+		},
+	})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+	uiEval(t, app, func() bool { sh.OpenSharePanel(); return true })
+	waitForUI(t, app, "share panel", func() bool { return sh.sharePanel != nil })
+	uiEval(t, app, func() bool {
+		sh.sharePanel.actions['s'].run(sh.sharePanel)
+		return true
+	})
+	waitForUI(t, app, "share active without status callback", func() bool {
+		return sh.lastShareInvite.URL == "https://share.example/#token=only-start"
+	})
+	waitText(t, app, sim, "Share active.")
+}
+
 func TestSharePanelStartShowsQRAutomatically(t *testing.T) {
 	sim := newSim(t, 100, 32)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})

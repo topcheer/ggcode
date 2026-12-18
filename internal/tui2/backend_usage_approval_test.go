@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -92,6 +93,44 @@ func TestAgentBackendRecordsTurnUsageIntoSession(t *testing.T) {
 	if loaded.TokenUsage.InputTokens != 125 || len(loaded.UsageHistory) != 2 || len(loaded.Metrics) != 2 {
 		t.Fatalf("reloaded usage: tokens=%+v history=%d metrics=%d",
 			loaded.TokenUsage, len(loaded.UsageHistory), len(loaded.Metrics))
+	}
+}
+
+func TestAgentBackendConcurrentUsagePersistsOnce(t *testing.T) {
+	st, err := session.NewJSONLStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ses := &session.Session{
+		ID:        "tui2-usage-concurrent",
+		Title:     "Concurrent usage",
+		Workspace: "/tmp",
+		Vendor:    "zai",
+		Endpoint:  "default",
+		Model:     "glm",
+		CreatedAt: time.Now(),
+		Messages:  []provider.Message{{Role: "user", Content: []provider.ContentBlock{{Type: "text", Text: "hi"}}}},
+	}
+	b := NewAgentBackend(nil, nil)
+	b.AttachSession(st, ses)
+
+	const calls = 16
+	var wg sync.WaitGroup
+	for i := 0; i < calls; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b.RecordUsage(provider.TokenUsage{InputTokens: 1}, "concurrent")
+		}()
+	}
+	wg.Wait()
+
+	loaded, err := st.Load(ses.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.UsageHistory) != calls {
+		t.Fatalf("persisted usage history = %d, want %d (duplicate or missing writes)", len(loaded.UsageHistory), calls)
 	}
 }
 

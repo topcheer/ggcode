@@ -20,7 +20,7 @@ Run these before claiming work is done. All commands below were executed against
 
 ```bash
 make verify-ci                          # THE gate: scripts/dev/verify-ci.sh (gofmt + build + vet + goroutine check + tests)
-make test                               # full suite, memory-throttled
+make test                               # full suite, memory-throttled (legacy internal/tui tests excluded)
 make lint                               # go vet -tags goolm ./...
 
 # single package / single test while iterating
@@ -48,6 +48,9 @@ Traps that cost real time here:
   and uses `600s`.
 - CI test selection (`.github/workflows/ci.yml`) is path-aware on PRs via `internal/citestselect`; go.mod/go.sum/
   selector changes or ambiguity fail open to the full suite. Label a PR `full-test` to force it.
+- Legacy `internal/tui` is reference/fallback code: it is still compiled and `go vet`'d, but its tests are
+  deliberately excluded from `make test` and CI. When changing the `--tui=bubbletea` fallback, run
+  `go test -tags goolm ./internal/tui/...` manually.
 - The `webui-dist-freshness` CI job fails when `web/**` changed but `internal/webui/dist` was not rebuilt:
   run `make build-all` (not just `make build`) and commit `internal/webui/dist`.
 - Pre-commit (`.githooks/pre-commit`, install with `make install-git-hooks`) runs pinned gofmt on staged files,
@@ -73,7 +76,7 @@ cmd/ggcode-installer/  Go installer that downloads release binaries
 internal/agent/        agent loop, tool dispatch, autopilot strategist, sub-agent notify, compaction   (largest logic surface)
 internal/tool/         ~168 built-in tools: registry + the core set (builtin.go), sandbox/file guard, risk ledger
 internal/tui2/         default opentui shell (go-opentui), panels, onboarding, approvals, i18n
-internal/tui/          legacy Bubble Tea v2 fallback (--tui=bubbletea) kept for reference during migration
+internal/tui/          legacy Bubble Tea v2 fallback (--tui=bubbletea) kept for reference; tests excluded from CI
 internal/agentruntime/ runtime assembly + subsystems wiring shared by TUI/daemon/desktop
 internal/provider/     protocol adapters (openai / anthropic / gemini), retry, friendly errors
 internal/config/       vendor/endpoint/model schema, built-in vendor defaults, context-window table, display i18n

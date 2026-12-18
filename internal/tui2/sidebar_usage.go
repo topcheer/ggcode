@@ -27,16 +27,20 @@ func (s *Shell) startSidebarUsage() {
 	// sidebar does not wait a full minute. Registering the ticker before Run
 	// arms it with the loop, so there is no gate on App.Ready() or a blocking
 	// Post from a helper goroutine.
-	var stopKick func()
-	stopKick = s.app.AddTicker(50*time.Millisecond, func(time.Time) {
-		if stopKick != nil {
-			stopKick()
+	s.sidebarUsageKickStop = s.app.AddTicker(50*time.Millisecond, func(time.Time) {
+		if stop := s.sidebarUsageKickStop; stop != nil {
+			stop()
+			s.sidebarUsageKickStop = nil
 		}
 		s.refreshSidebarUsage()
 	})
 }
 
 func (s *Shell) stopSidebarUsage() {
+	if s.sidebarUsageKickStop != nil {
+		s.sidebarUsageKickStop()
+		s.sidebarUsageKickStop = nil
+	}
 	if s.sidebarUsageStop != nil {
 		s.sidebarUsageStop()
 		s.sidebarUsageStop = nil
@@ -52,7 +56,14 @@ func (s *Shell) refreshSidebarUsage() {
 	s.sidebarUsageInflight = true
 	provider := s.opts.UsageProvider
 	safego.Go("tui2-sidebar-usage", func() {
+		returned := false
+		defer func() {
+			if !returned {
+				s.ui(func() { s.sidebarUsageInflight = false })
+			}
+		}()
 		res := provider()
+		returned = true
 		s.ui(func() {
 			s.sidebarUsageInflight = false
 			s.sidebarUsage = res

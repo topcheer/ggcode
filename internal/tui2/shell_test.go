@@ -904,6 +904,17 @@ func TestShellQueuesFollowUpWhileRunning(t *testing.T) {
 	})
 }
 
+func TestShellUIIgnoresCallbacksAfterClose(t *testing.T) {
+	app := opentui.New(opentui.Options{})
+	sh := New(Options{App: app, SessionName: "closed-shell"})
+	close(sh.closed)
+	called := false
+	sh.ui(func() { called = true })
+	if called {
+		t.Fatal("ui callback ran after the shell was closed")
+	}
+}
+
 func TestShellCancelRunDropsQueuedFollowUps(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})

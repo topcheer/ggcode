@@ -63,6 +63,42 @@ func TestWebUIPanelOpensLocalAndPublicURLsInBrowser(t *testing.T) {
 	waitForUI(t, app, "webui panel closed", func() bool { return sh.webuiPanel == nil })
 }
 
+func TestWebUIInlineQREscReturnsToPanelAfterMouseAction(t *testing.T) {
+	sim := newSim(t, 100, 36)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "webui-qr-focus", Backend: &fakeBackend{},
+		OnETunnelStatus: func() ETunnelStatus { return ETunnelStatus{Active: false} },
+		OnETunnelStart: func() (ETunnelInvite, error) {
+			return ETunnelInvite{URL: "https://public.example/#token=qr", QRCode: "QR-LINE"}, nil
+		},
+	})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/et")
+	waitForUI(t, app, "webui panel", func() bool { return sh.webuiPanel != nil })
+	clickText(t, sim, app, "Start tunnel [s]")
+	waitForUI(t, app, "inline QR opened", func() bool {
+		return sh.webuiPanel != nil && sh.webuiPanel.qrActive
+	})
+	waitForUI(t, app, "QR view owns focus", func() bool {
+		return app.Focused() == sh.webuiPanel.dlg.Root
+	})
+
+	// The click leaves focus on the action button; Esc must still mean
+	// "back to the panel", not "close the whole overlay".
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "QR closed back to panel", func() bool {
+		return sh.webuiPanel != nil && !sh.webuiPanel.qrActive
+	})
+	waitText(t, app, sim, "Start tunnel [s]")
+
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "webui panel closed", func() bool { return sh.webuiPanel == nil })
+}
+
 func TestETunnelSlashOpensUnifiedWebUIPanelWithoutLocalServer(t *testing.T) {
 	sim := newSim(t, 100, 32)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
