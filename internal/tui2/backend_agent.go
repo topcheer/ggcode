@@ -31,6 +31,11 @@ type AgentBackend struct {
 	ses         *session.Session
 	liveMetrics []metrics.MetricEvent
 	persisted   map[string]int
+	// persistReady gates the agent persist handler. It stays false while a
+	// session is restored into the agent: RestoreSessionIntoAgent replays the
+	// stored messages through AddMessage, and an active handler would append
+	// those replayed messages to the previously attached session's JSONL file.
+	persistReady bool
 	// usagePersistMu serializes pending-usage flushes and the session
 	// message snapshot that makes a session persist-eligible. RecordUsage
 	// runs on the agent goroutine while saveSession runs on the UI thread;
@@ -72,6 +77,12 @@ func NewAgentBackend(ag *agent.Agent, policy permission.PermissionPolicy) *Agent
 		ag.SetUsageHandler(func(usage provider.TokenUsage) {
 			b.RecordUsage(usage, ag.UsageSource())
 		})
+		// Persist each context message as soon as the agent adds it, matching
+		// the legacy TUI's SetPersistHandler wiring (internal/tui/repl.go).
+		// Without this, tui2 only wrote messages at turn end via saveSession, so
+		// a restart in the middle of a long tool-using turn lost every message
+		// the turn had produced so far.
+		ag.SetPersistHandler(b.persistMessage)
 	}
 	return b
 }
@@ -82,6 +93,7 @@ func (b *AgentBackend) AttachSession(store session.Store, ses *session.Session) 
 	b.mu.Lock()
 	b.store = store
 	b.ses = ses
+	b.persistReady = store != nil && ses != nil
 	b.usage = provider.TokenUsage{}
 	b.liveMetrics = nil
 	b.turnRecorded = false
@@ -99,11 +111,36 @@ func (b *AgentBackend) AttachSession(store session.Store, ses *session.Session) 
 	b.mu.Unlock()
 }
 
+// DetachSession stops message persistence for the currently attached session.
+// It must run before RestoreSessionIntoAgent: the restore replays stored
+// messages through the agent's AddMessage path, and a still-active persist
+// handler would append them to the old session's file.
+func (b *AgentBackend) DetachSession() {
+	b.mu.Lock()
+	b.persistReady = false
+	b.store = nil
+	b.ses = nil
+	b.mu.Unlock()
+}
+
 // Session returns the currently attached session (if any).
 func (b *AgentBackend) Session() *session.Session {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.ses
+}
+
+// SessionMessageCount returns the attached session's transcript length under
+// the backend lock. The persist handler appends messages from the agent
+// goroutine, so callers that can run during a turn must not read the slice
+// header directly.
+func (b *AgentBackend) SessionMessageCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ses == nil {
+		return 0
+	}
+	return len(b.ses.Messages)
 }
 
 func (b *AgentBackend) Info() SessionInfo {
@@ -506,8 +543,16 @@ func (b *AgentBackend) saveSession(prompt string) {
 		msgs := append([]provider.Message(nil), cm.Messages()...)
 		b.usagePersistMu.Lock()
 		b.mu.Lock()
-		ses.Messages = msgs
-		ses.ContextMessages = msgs
+		if _, jsonl := store.(*session.JSONLStore); jsonl {
+			// The per-message persist handler owns ses.Messages for JSONL
+			// stores: it appends each message as the agent adds it, so the
+			// full transcript (and the index message count) stays intact even
+			// when compaction shortens the live context.
+			ses.ContextMessages = msgs
+		} else {
+			ses.Messages = msgs
+			ses.ContextMessages = msgs
+		}
 		b.mu.Unlock()
 		b.usagePersistMu.Unlock()
 	}
@@ -539,11 +584,16 @@ func (b *AgentBackend) saveSession(prompt string) {
 		ses.PermissionMode = b.policy.Mode().String()
 	}
 	b.mu.Unlock()
-	b.mu.Lock()
-	persisted := b.persisted
-	msgs := append([]provider.Message(nil), ses.Messages...)
-	b.mu.Unlock()
-	persistNewSessionMessages(store, ses, msgs, persisted)
+	// The JSONL store is fed by the agent's per-message persist handler. The
+	// batch path is only for stores without that handler; running both would
+	// append the same tail twice.
+	if _, jsonl := store.(*session.JSONLStore); !jsonl {
+		b.mu.Lock()
+		persisted := b.persisted
+		msgs := append([]provider.Message(nil), ses.Messages...)
+		b.mu.Unlock()
+		persistNewSessionMessages(store, ses, msgs, persisted)
+	}
 	if jsonlStore, ok := store.(*session.JSONLStore); ok {
 		// Save is a no-op on the JSONL store (it only ensures the file
 		// exists): the meta record is what carries title, permission mode and
@@ -557,6 +607,38 @@ func (b *AgentBackend) saveSession(prompt string) {
 	if err := store.Save(ses); err != nil {
 		debug.Log("tui2", "save session %s: %v", ses.ID, err)
 	}
+}
+
+// persistMessage writes one context message to the attached session's JSONL
+// store as soon as the agent adds it. This is the tui2 counterpart of the
+// legacy TUI's SetPersistHandler: a restart mid-turn keeps every message the
+// turn has already produced instead of losing the whole turn.
+func (b *AgentBackend) persistMessage(msg provider.Message) {
+	b.mu.Lock()
+	ready := b.persistReady
+	store := b.store
+	ses := b.ses
+	b.mu.Unlock()
+	if !ready || store == nil || ses == nil {
+		return
+	}
+	jsonlStore, ok := store.(*session.JSONLStore)
+	if !ok {
+		return
+	}
+	if err := jsonlStore.AppendMessageToDisk(ses, msg); err != nil {
+		debug.Log("tui2", "persist message (session=%s): %v", ses.ID, err)
+		return
+	}
+	// Keep the in-memory transcript in lockstep with the JSONL file. The
+	// session index derives its message count from len(ses.Messages); without
+	// this a brand-new session that crashed mid-turn would be written with a
+	// zero count and disappear from the workspace session list.
+	b.mu.Lock()
+	if b.ses == ses {
+		ses.Messages = append(ses.Messages, msg)
+	}
+	b.mu.Unlock()
 }
 
 type batchMessageAppender interface {
