@@ -176,12 +176,25 @@ func TestIMEmitterState_EnqueueTimeout(t *testing.T) {
 
 	st := newIMEmitterState()
 	defer st.close()
-	for i := 0; i < cap(st.ch)+1; i++ {
+	// Fill the buffer exactly: cap(st.ch) events always fit. Pushing cap+1
+	// relied on the dispatcher having already taken one event out, which is
+	// not guaranteed on a loaded CI runner (it failed there as "event 256 not
+	// queued").
+	for i := 0; i < cap(st.ch); i++ {
 		if !st.enqueueWithTimeout(mgr, OutboundEvent{Kind: OutboundEventText, Text: "x"}, "", 0) {
 			t.Fatalf("fill: event %d not queued", i)
 		}
 	}
-	waitUntil(t, "dispatcher stuck on the gated sink", func() bool { return len(st.ch) == cap(st.ch) })
+	// The dispatcher takes one event and blocks on the gated sink, freeing
+	// exactly one slot; refill it so the buffer is full again before the
+	// timed enqueue is exercised.
+	waitUntil(t, "dispatcher stuck on the gated sink", func() bool { return len(st.ch) == cap(st.ch)-1 })
+	if !st.enqueueWithTimeout(mgr, OutboundEvent{Kind: OutboundEventText, Text: "refill"}, "", 0) {
+		t.Fatal("refill: the slot the dispatcher freed must take one more event")
+	}
+	if got := len(st.ch); got != cap(st.ch) {
+		t.Fatalf("buffer len=%d, want %d (full) before the timed enqueue", got, cap(st.ch))
+	}
 
 	start := time.Now()
 	if st.enqueueWithTimeout(mgr, OutboundEvent{Kind: OutboundEventText, Text: "late"}, "", 50*time.Millisecond) {
