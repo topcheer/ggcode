@@ -1442,7 +1442,16 @@ func (h *Hub) HandleIncomingMessage(msg Message) {
 }
 
 func (h *Hub) decideAutoApprovalLocked(msg Message) (autoApproved, autoRejected bool) {
-
+	// Auto-approval turns caller-supplied text into work with no human in
+	// the loop. FromRole and FromNick are attacker-controlled in an unsigned
+	// message, and any LAN host can claim from_role=agent, from_nick=alice to
+	// hit the agent path or a nick policy. Only a signature-verified message
+	// may be auto-approved (trustedExemptLocked already demands Verified plus
+	// the pinned fingerprint for the trusted-peer path); everything else
+	// falls through to the normal pending-approval queue.
+	if !msg.Verified {
+		return false, false
+	}
 	if msg.FromRole == RoleAgent && (!h.requireAgentApproval || h.trustedExemptLocked(&msg)) {
 
 		return true, false

@@ -103,7 +103,10 @@ func TestIssue986DaemonHumanDMRequiresApproval(t *testing.T) {
 
 func TestIssue986AgentDMAutoApprovedByDefault(t *testing.T) {
 	h := newIssue986Hub(t, "cli")
-	h.HandleIncomingMessage(Message{
+	// Agent-role DMs still auto-approve by default, but only when the sender
+	// actually signed the message: from_role is self-reported, so an unsigned
+	// claim would let any LAN host run work unattended.
+	msg := Message{
 		ID:         "m2",
 		FromNodeID: "peer-node",
 		FromRole:   RoleAgent,
@@ -111,7 +114,9 @@ func TestIssue986AgentDMAutoApprovedByDefault(t *testing.T) {
 		ToNodeID:   "self-node",
 		ToRole:     RoleAgent,
 		Content:    "collab task",
-	})
+	}
+	signForDelivery(t, &msg)
+	h.HandleIncomingMessage(msg)
 	if got := len(h.PendingApprovals()); got != 0 {
 		t.Errorf("agent-role DM should auto-approve by default, got %d pending", got)
 	}
@@ -137,7 +142,9 @@ func TestIssue986RequireApprovalForAgentsOptOut(t *testing.T) {
 func TestIssue986AlwaysPolicyStillAutoApprovesHuman(t *testing.T) {
 	h := newIssue986Hub(t, "cli")
 	h.SetApprovalPolicy("PeerHuman", "always")
-	h.HandleIncomingMessage(Message{
+	// A nick policy is keyed by a self-reported nick, so it only applies to a
+	// signature-verified sender; unsigned spoofed nicks queue for approval.
+	msg := Message{
 		ID:         "m4",
 		FromNodeID: "peer-node",
 		FromRole:   RoleHuman,
@@ -145,7 +152,9 @@ func TestIssue986AlwaysPolicyStillAutoApprovesHuman(t *testing.T) {
 		ToNodeID:   "self-node",
 		ToRole:     RoleAgent,
 		Content:    "run this",
-	})
+	}
+	signForDelivery(t, &msg)
+	h.HandleIncomingMessage(msg)
 	if got := len(h.PendingApprovals()); got != 0 {
 		t.Errorf("explicit always policy should still auto-approve, got %d pending", got)
 	}
