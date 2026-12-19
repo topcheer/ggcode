@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type LanguageStatus struct {
@@ -1084,6 +1086,20 @@ func csharpSolutionArgs(workspace string) []string {
 	}
 }
 
+// csharpCompatTimeout bounds each `dotnet new sln` / `dotnet sln add` run of
+// the .slnx fallback. Var (not const) so tests can shorten it.
+var csharpCompatTimeout = 60 * time.Second
+
+// csharpCompatLocks serializes fallback generation per workspace inside this
+// process; the flock taken in ensureCSharpCompatSolution covers other ggcode
+// processes (daemon, desktop, TUI) working on the same tree.
+var csharpCompatLocks sync.Map
+
+func csharpCompatLock(workspace string) *sync.Mutex {
+	v, _ := csharpCompatLocks.LoadOrStore(workspace, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
+
 func ensureCSharpCompatSolution(workspace string) string {
 	if _, err := exec.LookPath("dotnet"); err != nil {
 		return ""
@@ -1103,22 +1119,49 @@ func ensureCSharpCompatSolution(workspace string) string {
 	if err := os.MkdirAll(filepath.Join(workspace, ".ggcode", "dotnet-cli-home"), 0o755); err != nil {
 		return ""
 	}
+
+	// Two concurrent resolutions used to race `dotnet new sln --force` against
+	// each other and against `sln add` in the same directory, leaving a
+	// half-written solution behind. Serialize per workspace: an in-process
+	// mutex, then a cross-process flock (bounded by util's lock wait) so a
+	// stuck holder just degrades to the raw .slnx path. Neither dotnet call
+	// had a deadline either; a hung `dotnet` first-run prompt blocked the
+	// resolution forever.
+	inProcess := csharpCompatLock(workspace)
+	inProcess.Lock()
+	defer inProcess.Unlock()
+	unlock, err := util.FileLock(filepath.Join(compatDir, "csharp-ls.lock"))
+	if err != nil {
+		debug.Log("lsp", "csharp compat solution lock for %s failed: %v", workspace, err)
+		return ""
+	}
+	defer unlock()
+
+	// Whoever held the lock before us may have just produced it.
+	if compatSolutionUpToDate(compatPath, projects) {
+		return compatPath
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), csharpCompatTimeout)
+	defer cancel()
 	_ = os.Remove(compatPath)
 	env := append([]string{}, os.Environ()...)
 	env = append(env, "DOTNET_CLI_HOME="+filepath.Join(workspace, ".ggcode", "dotnet-cli-home"))
-	newSln := exec.Command("dotnet", "new", "sln", "-f", "sln", "-n", "csharp-ls", "-o", compatDir, "--force")
+	newSln := exec.CommandContext(ctx, "dotnet", "new", "sln", "-f", "sln", "-n", "csharp-ls", "-o", compatDir, "--force")
 	newSln.Dir = workspace
 	newSln.Env = env
 	detachConsole(newSln)
 	if err := newSln.Run(); err != nil {
+		debug.Log("lsp", "dotnet new sln for %s failed: %v", workspace, err)
 		return ""
 	}
 	args := append([]string{"sln", compatPath, "add"}, projects...)
-	addProjects := exec.Command("dotnet", args...)
+	addProjects := exec.CommandContext(ctx, "dotnet", args...)
 	addProjects.Dir = workspace
 	addProjects.Env = env
 	detachConsole(addProjects)
 	if err := addProjects.Run(); err != nil {
+		debug.Log("lsp", "dotnet sln add for %s failed: %v", workspace, err)
 		return ""
 	}
 	return compatPath
