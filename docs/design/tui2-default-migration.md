@@ -37,6 +37,29 @@ logic is removed. The end state is to delete the Bubble Tea wiring entirely.
     the transcript's bottom-right corner. It is synced by a 150 ms UI ticker
     because wheel and scrollbar scrolls are handled inside `VirtualList`;
     clicking it (or `Alt+End`) returns to the bottom and resumes following.
+- Remote-surface parity with the legacy TUI (review follow-ups):
+  - Inbound images are no longer dropped: WebUI chat uploads, mobile tunnel
+    pictures and IM attachments go through `Shell.SubmitExternalContent`,
+    become pending attachments like a pasted image and travel with the turn
+    (an image-only message starts a turn with a neutral prompt).
+  - Questionnaires (`ask_user`) are published to the mobile share and the
+    browser tabs (`tui2AskUserBridge`) and resolved through
+    `ResolveAskUserRemote` / the WebUI interaction responder; a cancelled
+    dialog also notifies IM channels so their cards close. Stale ids are
+    ignored so a late answer cannot resolve the next questionnaire.
+  - Tunnel `language`/`theme`/`server_ack` commands are wired, and a remote
+    mode change runs on the UI thread (`SetPermissionModeExternal`) so the
+    header refreshes with the backend.
+  - A failed session switch rolls the sidebar/header back to the session the
+    backend still serves, reports the cause to remote callers, and a successful
+    switch rebinds the swarm manager to the new session.
+  - IM approval replies received before the prompt appeared, or a bare `y`/`n`
+    right after a prompt closed, are dropped with a notice instead of
+    approving the next request.
+  - Cron prompts and remote prompts arriving during a context compaction are
+    queued (or skipped with a reason for the sender); goroutines launched by
+    the shell go through `safego`, and a panicking compactor, usage fetch or
+    backend turn resets the shell's busy flags instead of wedging the UI.
 - Legacy paths that still intentionally use Bubble Tea:
   - `--tui=bubbletea` (REPL, HOME warning, onboarding, resume picker).
   - `--plain` / dumb-terminal startup still calls `tui.ConfirmHomeDirPlain` and

@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"encoding/base64"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -238,6 +239,30 @@ func (s *Shell) refreshPendingPreview() {
 	s.composerPreview.Visible = true
 	s.composerPreview.Style.Height = core.Px(1 + bodyH)
 	s.composerPreview.MarkDirty()
+}
+
+// attachedImageFromBlock decodes a remote image block (WebUI chat upload,
+// mobile tunnel, IM attachment) into a pending attachment so the model sees it
+// exactly like a pasted image.
+func attachedImageFromBlock(blk provider.ContentBlock) (attachedImage, error) {
+	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(blk.ImageData))
+	if err != nil {
+		return attachedImage{}, fmt.Errorf("decoding image data: %w", err)
+	}
+	img, err := ggimage.Decode(data)
+	if err != nil {
+		return attachedImage{}, fmt.Errorf("decoding image: %w", err)
+	}
+	ext := strings.TrimPrefix(img.MIME, "image/")
+	if ext == "" || ext == img.MIME {
+		ext = "png"
+	}
+	filename := fmt.Sprintf("remote-%d.%s", time.Now().UnixNano(), ext)
+	return attachedImage{
+		filename:    filename,
+		placeholder: ggimage.Placeholder(filename, img),
+		img:         img,
+	}, nil
 }
 
 func (s *Shell) takePendingImages() []attachedImage {

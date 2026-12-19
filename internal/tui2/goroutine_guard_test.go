@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/go-opentui/opentui"
 )
@@ -128,9 +130,16 @@ func TestContextCompactPanicIsContainedBySafego(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	panics := captureSafegoPanics(t)
+	prompts := make(chan string, 4)
+	fake := &fakeBackend{}
+	fake.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		prompts <- prompt
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
 	sh := New(Options{
 		App: app, SessionName: "compact-panic",
-		Backend: &panickingCompactor{fakeBackend: &fakeBackend{}},
+		Backend: &panickingCompactor{fakeBackend: fake},
 	})
 	stop := startRun(t, app)
 	defer stop()
@@ -139,7 +148,59 @@ func TestContextCompactPanicIsContainedBySafego(t *testing.T) {
 	typeAndEnter(sim, "/compact")
 	waitSafegoPanic(t, panics, "tui2-context-compact", "boom-context-compact")
 
+	// The panic must not leave the shell in "compacting": a normal prompt has
+	// to reach the backend again. (The shell-mode probe below bypasses the
+	// compacting check, so it cannot catch a stuck flag on its own.)
+	if uiEval(t, app, func() bool { return sh.compacting }) {
+		t.Fatal("compacting flag must be reset after the compactor panicked")
+	}
+	typeAndEnter(sim, "prompt-after-compact-panic")
+	select {
+	case p := <-prompts:
+		if !strings.Contains(p, "prompt-after-compact-panic") {
+			t.Fatalf("backend got %q, want the prompt submitted after the panic", p)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("prompt after the compaction panic never reached the backend")
+	}
 	runShellCommandExpectSuccess(t, app, sim, sh, "alive-after-compact-panic")
+}
+
+// A panicking usage provider must release usageInflight so the panel can
+// refetch instead of sticking on "Checking usage…" forever.
+func TestUsageFetchPanicResetsInflight(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	panics := captureSafegoPanics(t)
+	var mu sync.Mutex
+	calls := 0
+	sh := New(Options{
+		App: app, SessionName: "usage-panic", Backend: &fakeBackend{},
+		UsageProvider: func() []UsageInfo {
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			if n == 1 {
+				panic("boom-usage-fetch")
+			}
+			return []UsageInfo{{Vendor: "deepseek", Balance: "1.00", Source: "api"}}
+		},
+	})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/usage")
+	waitSafegoPanic(t, panics, "tui2-usage-fetch", "boom-usage-fetch")
+	if uiEval(t, app, func() bool { return sh.usageInflight }) {
+		t.Fatal("usageInflight must be reset after the provider panicked")
+	}
+	clickText(t, sim, app, "Refresh")
+	waitForUI(t, app, "refetch after the panic", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return calls >= 2
+	})
 }
 
 // TestShellRunPollerCompletesUnderSafego pins the shell run poller's behaviour

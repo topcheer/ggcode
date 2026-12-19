@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 // handleLifecycleSlash implements share/tunnel/webui/restart/update commands.
@@ -182,7 +184,7 @@ func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 	s.SetStatus("Starting share tunnel")
 	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Starting share tunnel…"}, true)
 	start := s.opts.OnShareStart
-	go func() {
+	safego.Go("tui2-share-start", func() {
 		invite, err := start()
 		s.ui(func() {
 			if cb != nil {
@@ -217,7 +219,7 @@ func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 				s.OpenQRDialog("Mobile share QR", invite.URL, invite.QRCode, "Scan with GGCode Mobile")
 			}
 		})
-	}()
+	})
 }
 
 func (s *Shell) stopShare() error {
@@ -323,7 +325,7 @@ func (s *Shell) startETunnelAsync(cb func(ETunnelInvite, error)) {
 	s.SetStatus("Starting etunnel")
 	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Starting etunnel…"}, true)
 	start := s.opts.OnETunnelStart
-	go func() {
+	safego.Go("tui2-etunnel-start", func() {
 		invite, err := start()
 		s.ui(func() {
 			if err == nil {
@@ -333,7 +335,7 @@ func (s *Shell) startETunnelAsync(cb func(ETunnelInvite, error)) {
 				cb(invite, err)
 			}
 		})
-	}()
+	})
 }
 
 func (s *Shell) stopETunnel() error {
@@ -411,7 +413,7 @@ func (s *Shell) startETunnelLogin() {
 		}
 		return
 	}
-	go func() {
+	safego.Go("tui2-etunnel-login-wait", func() {
 		res, ok := <-ch
 		if !ok {
 			return
@@ -434,7 +436,7 @@ func (s *Shell) startETunnelLogin() {
 			}
 			s.refreshConnectionPanel(s.webuiPanel, nil)
 		})
-	}()
+	})
 }
 
 // formatUpdateCheck renders an update check result for /update.

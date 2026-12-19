@@ -35,6 +35,15 @@ func (s *Shell) OpenUsage() {
 		// safego.Go only adds panic recovery; the provider still runs off the
 		// UI thread and the result is still applied through s.ui.
 		safego.Go("tui2-usage-fetch", func() {
+			defer func() {
+				if r := recover(); r != nil {
+					// A panicking provider must not leave usageInflight set
+					// forever (the panel would stick on "Checking usage…"
+					// and never refetch). Re-panic so safego still reports it.
+					s.ui(func() { s.usageInflight = false })
+					panic(r)
+				}
+			}()
 			res := provider()
 			s.ui(func() {
 				s.usageInflight = false

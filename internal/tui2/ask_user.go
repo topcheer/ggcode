@@ -110,6 +110,9 @@ func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp ch
 		case st.resp <- out:
 		default:
 		}
+		if s.opts.OnAskUserResolved != nil {
+			s.opts.OnAskUserResolved(st.id, st.req, out)
+		}
 		if s.askUser == st {
 			s.askUser = nil
 		}
@@ -366,11 +369,11 @@ func (s *Shell) resolveAskUser(st *askUserState, status string) {
 	}
 	if status == toolpkg.AskUserStatusSubmitted {
 		s.toast(fmt.Sprintf("Submitted %d/%d answers", out.AnsweredCount, out.QuestionCount), s.theme.Success)
-		if s.opts.OnAskUserResolved != nil {
-			s.opts.OnAskUserResolved(st.req, out)
-		}
 	} else {
 		s.toast("Question cancelled", s.theme.Warning)
+	}
+	if s.opts.OnAskUserResolved != nil {
+		s.opts.OnAskUserResolved(st.id, st.req, out)
 	}
 	if s.running {
 		s.SetStatus("Resuming run\u2026")
@@ -437,7 +440,85 @@ func (s *Shell) notifyAskUserQuestion(st *askUserState, idx int) {
 	if idx < 0 || idx >= len(st.req.Questions) {
 		return
 	}
-	s.opts.OnAskUserQuestion(st.req, idx)
+	s.opts.OnAskUserQuestion(st.id, st.req, idx)
+}
+
+// ResolveAskUserRemote answers the open questionnaire from a remote surface
+// (mobile tunnel, browser) with a prebuilt response. id must name the open
+// questionnaire ("" matches any) so a late answer cannot resolve the next one.
+// Returns false when no matching questionnaire is open.
+func (s *Shell) ResolveAskUserRemote(id string, resp toolpkg.AskUserResponse) bool {
+	if s == nil {
+		return false
+	}
+	done := make(chan bool, 1)
+	s.ui(func() {
+		st := s.askUser
+		if st == nil || st.resolved || (id != "" && st.id != id) {
+			done <- false
+			return
+		}
+		status := strings.TrimSpace(resp.Status)
+		if status != toolpkg.AskUserStatusSubmitted && status != toolpkg.AskUserStatusCancelled {
+			status = toolpkg.AskUserStatusSubmitted
+		}
+		if status == toolpkg.AskUserStatusSubmitted {
+			parsed := parsedFromResponse(resp)
+			st.applyParsedAnswers(parsed)
+			st.syncInputFromParsed(parsed)
+		}
+		s.resolveAskUser(st, status)
+		done <- true
+	})
+	select {
+	case ok := <-done:
+		return ok
+	case <-time.After(2 * time.Second):
+		return false
+	}
+}
+
+// parsedFromResponse maps a structured questionnaire response onto the dialog's
+// per-question answer state. resp.Answers is aligned with req.Questions order
+// (see agentruntime.BuildAskUserResponseFromTunnel).
+func parsedFromResponse(resp toolpkg.AskUserResponse) []im.ParsedQuestionAnswer {
+	out := make([]im.ParsedQuestionAnswer, len(resp.Answers))
+	for i, a := range resp.Answers {
+		selected := make(map[string]struct{}, len(a.SelectedChoiceIDs))
+		for _, id := range a.SelectedChoiceIDs {
+			selected[id] = struct{}{}
+		}
+		out[i] = im.ParsedQuestionAnswer{QuestionIndex: i, Selected: selected, Freeform: a.FreeformText}
+	}
+	return out
+}
+
+// PendingAskUser reports the open questionnaire (id and request), if any.
+// Safe to call from any goroutine (marshals onto the UI thread).
+func (s *Shell) PendingAskUser() (string, toolpkg.AskUserRequest, bool) {
+	type pending struct {
+		id  string
+		req toolpkg.AskUserRequest
+		ok  bool
+	}
+	ch := make(chan pending, 1)
+	if s == nil {
+		return "", toolpkg.AskUserRequest{}, false
+	}
+	s.ui(func() {
+		st := s.askUser
+		if st == nil || st.resolved {
+			ch <- pending{}
+			return
+		}
+		ch <- pending{id: st.id, req: st.req, ok: true}
+	})
+	select {
+	case p := <-ch:
+		return p.id, p.req, p.ok
+	case <-time.After(2 * time.Second):
+		return "", toolpkg.AskUserRequest{}, false
+	}
 }
 
 // HasPendingAskUser reports whether a questionnaire dialog is currently open.

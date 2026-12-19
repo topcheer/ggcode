@@ -7,6 +7,9 @@ import (
 	"github.com/topcheer/go-opentui/opentui"
 )
 
+// newNoticeShell returns a shell whose app loop is NOT started: every ui()
+// callback then runs inline on the test goroutine, so the tests below may
+// read sh.entries directly without racing the UI thread.
 func newNoticeShell(t *testing.T) *Shell {
 	t.Helper()
 	sim := newSim(t, 100, 30)

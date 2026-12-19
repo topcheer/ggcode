@@ -10,6 +10,8 @@ import (
 	"github.com/topcheer/go-opentui/route"
 	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
+
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 // connectionPanelState is the small status/control modal shared by /share and
@@ -480,7 +482,7 @@ func (s *Shell) OpenWebUIPanel() {
 					st.setNote("Login failed: " + err.Error())
 					return
 				}
-				go func() {
+				safego.Go("tui2-etunnel-login-result", func() {
 					res, ok := <-ch
 					if !ok {
 						return
@@ -493,7 +495,7 @@ func (s *Shell) OpenWebUIPanel() {
 						}
 						s.refreshConnectionPanel(st, render)
 					})
-				}()
+				})
 			}})
 		}
 		if s.opts.OnETunnelSetup != nil {

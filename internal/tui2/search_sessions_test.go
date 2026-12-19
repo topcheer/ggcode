@@ -22,10 +22,11 @@ func TestSessionSearchPanelAsyncFilterAndOpen(t *testing.T) {
 			{ID: "s2", Title: "Old deploy session", Detail: "demo · 1h ago"},
 		},
 		ActiveSessionID: "s1",
-		OnSessionSelect: func(id string) {
+		OnSessionSelect: func(id string) error {
 			mu.Lock()
 			selected = id
 			mu.Unlock()
+			return nil
 		},
 		SessionSearch: func(query string, limit int) []SessionSearchHit {
 			mu.Lock()

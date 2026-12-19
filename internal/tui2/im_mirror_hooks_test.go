@@ -165,12 +165,12 @@ func TestAskUserRemoteAnswerFlow(t *testing.T) {
 	var mu sync.Mutex
 	var questions []int
 	var resolved *toolpkg.AskUserResponse
-	sh.opts.OnAskUserQuestion = func(req toolpkg.AskUserRequest, idx int) {
+	sh.opts.OnAskUserQuestion = func(_ string, req toolpkg.AskUserRequest, idx int) {
 		mu.Lock()
 		questions = append(questions, idx)
 		mu.Unlock()
 	}
-	sh.opts.OnAskUserResolved = func(req toolpkg.AskUserRequest, resp toolpkg.AskUserResponse) {
+	sh.opts.OnAskUserResolved = func(_ string, req toolpkg.AskUserRequest, resp toolpkg.AskUserResponse) {
 		mu.Lock()
 		resolved = &resp
 		mu.Unlock()

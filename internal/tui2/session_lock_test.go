@@ -21,10 +21,11 @@ func TestLockedSessionShowsMarkerAndBlocksSwitch(t *testing.T) {
 			{ID: "s2", Title: "Remote", Detail: "demo", Locked: true, LockHolderPID: 4242},
 		},
 		ActiveSessionID: "s1",
-		OnSessionSelect: func(id string) {
+		OnSessionSelect: func(id string) error {
 			mu.Lock()
 			switched = append(switched, id)
 			mu.Unlock()
+			return nil
 		},
 	})
 	startRun(t, app)
@@ -64,10 +65,11 @@ func TestSessionPickerLockedKeepsPanelOpenAndShowsSuspendedHint(t *testing.T) {
 			}
 			return nil
 		},
-		OnSessionSelect: func(id string) {
+		OnSessionSelect: func(id string) error {
 			mu.Lock()
 			switched = append(switched, id)
 			mu.Unlock()
+			return nil
 		},
 	})
 	startRun(t, app)
