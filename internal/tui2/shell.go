@@ -649,7 +649,13 @@ func New(opts Options) *Shell {
 	return s
 }
 
-const responsiveSidebarMinWidth = 64
+// sidebarWidth is the fixed width (cells) of the right sidebar column. It was
+// widened by two fifths from 26 so dashboard rows and session titles wrap less.
+const sidebarWidth = 36
+
+// responsiveSidebarMinWidth is the terminal width below which the sidebar is
+// auto-hidden so the transcript keeps at least sidebarWidth cells.
+const responsiveSidebarMinWidth = 72
 
 // handleResize applies responsive layout rules after a terminal resize.
 func (s *Shell) handleResize(w, h int) {
@@ -841,7 +847,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 
 	s.sidebarWrap = core.NewNode("tui2.sidebar")
 	s.sidebarWrap.Style.Direction = core.Column
-	s.sidebarWrap.Style.Width = core.Px(26)
+	s.sidebarWrap.Style.Width = core.Px(sidebarWidth)
 	s.sidebarWrap.Style.FlexShrink = 0
 	s.sidebarWrap.Style.Padding = core.Insets{Left: 2, Right: 1}
 	s.sidebarWrap.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {

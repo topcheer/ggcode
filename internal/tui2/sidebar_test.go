@@ -13,8 +13,8 @@ func sidebarColumns(text string) string {
 	var b strings.Builder
 	for _, line := range strings.Split(text, "\n") {
 		r := []rune(line)
-		if len(r) > 26 {
-			r = r[len(r)-26:]
+		if len(r) > sidebarWidth {
+			r = r[len(r)-sidebarWidth:]
 		}
 		b.WriteString(string(r))
 		b.WriteByte('\n')

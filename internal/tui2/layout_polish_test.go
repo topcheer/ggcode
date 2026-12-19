@@ -26,8 +26,8 @@ func TestTopHeaderHiddenAndSidebarMovedRight(t *testing.T) {
 	if sb <= width/2 {
 		t.Fatalf("sidebar X = %d, want on the right half of width %d", sb, width)
 	}
-	if sb+26 != width {
-		t.Fatalf("sidebar right edge = %d, want terminal width %d", sb+26, width)
+	if sb+sidebarWidth != width {
+		t.Fatalf("sidebar right edge = %d, want terminal width %d", sb+sidebarWidth, width)
 	}
 }
 
