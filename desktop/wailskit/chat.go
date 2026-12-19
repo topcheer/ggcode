@@ -611,6 +611,12 @@ func (b *ChatBridge) finishRun(err error) {
 	}
 	b.finished = true
 
+	// A cancelled run never receives the Done/Error stream event that would
+	// normally clear these flags, so the trailing reasoning/assistant entries
+	// stayed Streaming in liveHistory (frontend spinner never stopped).
+	// Finalize them on every exit path, not only on Done/Error.
+	b.finalizeLiveReasoningLocked()
+	b.finalizeStreamingAssistantLocked()
 	b.finalizeStreamingToolsLocked()
 
 	superseded := b.activeRunGen != 0 && b.activeRunGen != b.runGeneration
