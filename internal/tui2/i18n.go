@@ -444,6 +444,7 @@ var zhUIStrings = map[string]string{
 	"suspended": "已挂起",
 
 	"This workspace":   "本工作区",
+	"Not bound":        "未绑定",
 	"Other workspaces": "其他工作区",
 	"agent active":     "agent 活跃",
 	"agent idle":       "agent 空闲",

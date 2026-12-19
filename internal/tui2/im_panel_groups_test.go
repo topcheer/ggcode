@@ -42,16 +42,17 @@ func TestIMPanelGroupsAdaptersByWorkspace(t *testing.T) {
 	for _, info := range infos {
 		got = append(got, info.Name)
 	}
-	// This workspace (unassigned + bound here) first, then adapters bound in
-	// other workspaces; a config-only entry of another workspace is not ours.
-	want := []string{"discord-open", "tg-here", "lark-there", "slack-there"}
+	// Bound here first, then configured-but-unbound adapters, then adapters
+	// bound in other workspaces; a config-only entry of another workspace is
+	// not ours. An adapter that is merely configured is NOT this workspace's.
+	want := []string{"tg-here", "discord-open", "lark-there", "slack-there"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("infos = %v, want %v", got, want)
 	}
 	sh.imInfos = infos
 
 	items := sh.imPanelItems("")
-	wantIDs := []string{"im.section.current", "discord-open", "tg-here", "im.section.other", "lark-there", "slack-there"}
+	wantIDs := []string{"im.section.current", "tg-here", "im.section.unbound", "discord-open", "im.section.other", "lark-there", "slack-there"}
 	if len(items) != len(wantIDs) {
 		t.Fatalf("items = %+v", items)
 	}
@@ -63,25 +64,28 @@ func TestIMPanelGroupsAdaptersByWorkspace(t *testing.T) {
 			t.Fatalf("item %q disabled=%v, headers must be the only disabled rows", id, items[i].Disabled)
 		}
 	}
-	if !strings.Contains(items[0].Label, "This workspace (2)") {
+	if !strings.Contains(items[0].Label, "This workspace (1)") {
 		t.Fatalf("current header = %q", items[0].Label)
 	}
-	if !strings.Contains(items[3].Label, "Other workspaces (2)") {
-		t.Fatalf("other header = %q", items[3].Label)
+	if !strings.Contains(items[2].Label, "Not bound (1)") {
+		t.Fatalf("unbound header = %q", items[2].Label)
+	}
+	if !strings.Contains(items[4].Label, "Other workspaces (2)") {
+		t.Fatalf("other header = %q", items[4].Label)
 	}
 	if sh.imVisibleAdapters != 4 {
 		t.Fatalf("visible adapters = %d, want 4 (headers are not adapters)", sh.imVisibleAdapters)
 	}
 
 	// A row bound elsewhere names the owning workspace and whether its agent is live.
-	slack := items[5]
+	slack := items[6]
 	if !strings.HasPrefix(slack.Label, "\u25cf slack-there") {
 		t.Fatalf("live foreign row label = %q, want the active dot", slack.Label)
 	}
 	if desc := slack.Description; !strings.Contains(desc, "/ws/beta") || !strings.Contains(desc, "agent active") || !strings.Contains(desc, "slack") {
 		t.Fatalf("foreign row description = %q, want platform, workspace and agent state", desc)
 	}
-	lark := items[4]
+	lark := items[5]
 	if !strings.HasPrefix(lark.Label, "\u25cb lark-there") {
 		t.Fatalf("idle foreign row label = %q, want the idle dot", lark.Label)
 	}
@@ -89,7 +93,7 @@ func TestIMPanelGroupsAdaptersByWorkspace(t *testing.T) {
 		t.Fatalf("foreign row description = %q, want the shortened workspace and idle state", desc)
 	}
 	// Rows of this workspace keep their health dot and status summary.
-	here := items[2]
+	here := items[1]
 	if !strings.HasPrefix(here.Label, "\u25cf tg-here") || !strings.Contains(here.Description, "connected") {
 		t.Fatalf("own row = %+v", here)
 	}
@@ -112,9 +116,13 @@ func TestIMPanelGroupsAdaptersByWorkspace(t *testing.T) {
 			t.Fatalf("zh translation missing for %q", text)
 		}
 	}
-	// Without a known active workspace nothing counts as foreign.
-	if imSectionOf(IMAdapterInfo{Workspace: "/ws/beta"}, "") != 0 || imSectionOf(IMAdapterInfo{Workspace: "/ws/beta"}, "  ") != 0 {
+	// Without a known active workspace nothing counts as foreign, but a
+	// configured-only adapter is still "not bound", never "this workspace's".
+	if imSectionOf(IMAdapterInfo{Workspace: "/ws/beta"}, "") != imSectionHere || imSectionOf(IMAdapterInfo{Workspace: "/ws/beta"}, "  ") != imSectionHere {
 		t.Fatal("an adapter must not be grouped as foreign when the active workspace is unknown")
+	}
+	if imSectionOf(IMAdapterInfo{Name: "configured-only"}, "/ws/alpha") != imSectionUnbound {
+		t.Fatal("a configured adapter with no workspace must be listed as not bound")
 	}
 }
 
@@ -131,8 +139,9 @@ func TestIMPanelHeaderRowsAreNotSelectable(t *testing.T) {
 	startRun(t, app)
 	uiEval(t, app, func() bool { sh.OpenIM(); return true })
 	waitForUI(t, app, "im panel", func() bool {
-		return sh.imPanel != nil && sh.imPanel.sel != nil && len(sh.imPanel.sel.Items) == 6 &&
-			sh.imPanel.sel.Items[1].ID == "discord-open" && sh.imPanel.sel.Items[2].ID == "tg-here"
+		return sh.imPanel != nil && sh.imPanel.sel != nil && len(sh.imPanel.sel.Items) == 7 &&
+			sh.imPanel.sel.Items[1].ID == "tg-here" && sh.imPanel.sel.Items[3].ID == "discord-open" &&
+			sh.imPanel.sel.Items[5].ID == "lark-there" && sh.imPanel.sel.Items[6].ID == "slack-there"
 	})
 
 	// The selection opens on the first adapter, not on the header above it.
@@ -159,12 +168,13 @@ func TestIMPanelHeaderRowsAreNotSelectable(t *testing.T) {
 	sim.InjectKey(tcell.KeyHome, ' ', 0)
 	waitForUI(t, app, "Home skips the header", func() bool { return sh.imPanel.sel.SelectedIndex() == 1 })
 	sim.InjectKey(tcell.KeyDown, ' ', 0)
+	waitForUI(t, app, "Down skips the unbound header", func() bool { return sh.imPanel.sel.SelectedIndex() == 3 })
 	sim.InjectKey(tcell.KeyDown, ' ', 0)
-	waitForUI(t, app, "Down skips the second header", func() bool { return sh.imPanel.sel.SelectedIndex() == 4 })
+	waitForUI(t, app, "Down skips the other-workspaces header", func() bool { return sh.imPanel.sel.SelectedIndex() == 5 })
 	sim.InjectKey(tcell.KeyUp, ' ', 0)
-	waitForUI(t, app, "Up skips it again", func() bool { return sh.imPanel.sel.SelectedIndex() == 2 })
+	waitForUI(t, app, "Up skips it again", func() bool { return sh.imPanel.sel.SelectedIndex() == 3 })
 	sim.InjectKey(tcell.KeyEnd, ' ', 0)
-	waitForUI(t, app, "End lands on the last adapter", func() bool { return sh.imPanel.sel.SelectedIndex() == 5 })
+	waitForUI(t, app, "End lands on the last adapter", func() bool { return sh.imPanel.sel.SelectedIndex() == 6 })
 }
 
 // imPaneRows reports the rows the list pane has room for below its filter and
