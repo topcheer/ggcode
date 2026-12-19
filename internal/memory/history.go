@@ -40,6 +40,65 @@ func (am *AutoMemory) archiveVersion(safe, path string) (string, error) {
 	return dst, nil
 }
 
+// archiveCopy snapshots the live file into .history and leaves the live file
+// in place. save_memory uses it instead of archiveVersion: the rename-based
+// archive moved the live file away until the new version was renamed in, so a
+// concurrent LoadKey / ReadMemoryAsOf saw ENOENT in that window and reported a
+// saved key as absent ("", nil).
+func (am *AutoMemory) archiveCopy(safe, path string) (string, error) {
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	hdir := filepath.Join(am.dir, historyDirName)
+	if err := os.MkdirAll(hdir, 0755); err != nil {
+		return "", err
+	}
+	stamp := time.Now().UTC().Format(historyTSFormat)
+	dst := filepath.Join(hdir, safe+"."+stamp+".md")
+	if _, err := os.Stat(dst); err == nil {
+		dst = filepath.Join(hdir, fmt.Sprintf("%s.%s.%d.md", safe, stamp, os.Getpid()))
+	}
+	// Write through a temp file + rename so readers never see a half-written
+	// version in .history, then carry the version's own mtime over (rename
+	// preserved it; a plain copy would stamp "now", breaking as_of ordering).
+	tmp, err := os.CreateTemp(hdir, safe+".tmp-*")
+	if err != nil {
+		return "", err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := os.Chmod(tmpName, 0644); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	if info, statErr := os.Stat(path); statErr == nil {
+		_ = os.Chtimes(dst, info.ModTime(), info.ModTime())
+	}
+	return dst, nil
+}
+
 type MemoryVersion struct {
 	ModTime time.Time
 

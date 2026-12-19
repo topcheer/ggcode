@@ -95,17 +95,16 @@ func (am *AutoMemory) SaveMemoryWithSourceActor(key, content, source, actor stri
 	mu.Lock()
 	defer mu.Unlock()
 
-	archived, archErr := am.archiveVersion(safe, path)
-	if archErr != nil {
+	// Copy the outgoing version into .history. The old rename-based archive
+	// moved the live file away until the rename below put the new one in
+	// place, so a concurrent LoadKey/ReadMemoryAsOf hit ENOENT in that window
+	// and reported a saved key as absent.
+	if _, archErr := am.archiveCopy(safe, path); archErr != nil {
 		debug.Log("memory", "history archive failed for %q (continuing overwrite): %v", safe, archErr)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-
-		if archived != "" {
-			if rbErr := os.Rename(archived, path); rbErr != nil {
-				debug.Log("memory", "history rollback failed for %q (live file lost, archived copy at %s): %v", safe, archived, rbErr)
-			}
-		}
+		// The live file was never moved (archiveCopy leaves it in place), so a
+		// failed overwrite needs no rollback: the old content is still live.
 		os.Remove(tmpName)
 		return err
 	}

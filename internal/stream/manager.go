@@ -366,9 +366,37 @@ func (m *Manager) fanOutBroadcaster() {
 			}
 
 			stopAllTargets()
+			// ffmpeg exited on its own (crash, EOF, OOM): without this the
+			// manager kept reporting IsRunning()=true with the frame loop ticking
+			// at a dead encoder until an explicit Stop().
+			m.encoderExited()
 			return
 		}
 	}
+}
+
+// encoderExited mirrors Stop()'s bookkeeping for the case nobody called Stop:
+// mark the manager stopped, close stopCh so frameLoop ends, and reap the
+// encoder (close stdin, wait for the monitor). Idempotent with a concurrent
+// Stop() (both check m.running under m.mu); the targets were already stopped
+// by the broadcaster.
+func (m *Manager) encoderExited() {
+	m.mu.Lock()
+	if !m.running {
+		m.mu.Unlock()
+		return
+	}
+	m.running = false
+	close(m.stopCh)
+	m.mu.Unlock()
+
+	m.encoderMu.RLock()
+	enc := m.encoder
+	m.encoderMu.RUnlock()
+	if enc != nil {
+		_ = enc.Stop()
+	}
+	debug.Log("stream", "encoder exited on its own: manager stopped")
 }
 
 func (m *Manager) targetWriter(target *Target, ch chan []byte) {

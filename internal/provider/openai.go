@@ -660,6 +660,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, messages []Message, too
 			emitted := false
 			retry := false
 			normalEnd := false
+			sawFinish := false
 
 			func() {
 				defer localStreamer.Close()
@@ -791,6 +792,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, messages []Message, too
 
 					finishReason := string(choice.FinishReason)
 					if finishReason != "" {
+						sawFinish = true
 						if debug.IsVerbose("openai") {
 							debug.Log("openai", "finish_reason=%s tool_calls=%d", finishReason, len(toolCalls))
 							for _, tc := range toolCalls {
@@ -865,7 +867,13 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, messages []Message, too
 					avg := logprobSum / float64(logprobN)
 					confidence = &avg
 				}
-				if !p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventDone, Usage: usage, Truncated: truncated, Confidence: confidence}) {
+				// EOF without a finish_reason means the connection dropped (or a gateway
+				// never sent one): deliver the partial output as before, but flag it so
+				// the agent can tell an abrupt end from a clean one.
+				if normalEnd && !sawFinish {
+					debug.Log("openai", "stream hit EOF without finish_reason (output may be incomplete) emitted=%v output_chars=%d", emitted, outputChars)
+				}
+				if !p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventDone, Usage: usage, Truncated: truncated, Incomplete: normalEnd && !sawFinish, Confidence: confidence}) {
 					return
 				}
 			}

@@ -16,9 +16,13 @@ func (p *AnthropicProvider) sleepBeforeRetry(ctx context.Context, ch chan<- Stre
 		budget.unlimited = true
 	}
 	delay := retryDelay(cause, attempt)
-	ch <- StreamEvent{Type: StreamEventSystem, Text: fmt.Sprintf("[Retry %d/%d, waiting %v...] ", attempt+1, p.policy.attempts(), delay)}
+	if !p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventSystem, Text: fmt.Sprintf("[Retry %d/%d, waiting %v...] ", attempt+1, p.policy.attempts(), delay)}) {
+		return false, nil
+	}
 	if notice := TimeoutRetryNotice(cause, attempt); notice != "" {
-		ch <- StreamEvent{Type: StreamEventSystem, Text: notice}
+		if !p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventSystem, Text: notice}) {
+			return false, nil
+		}
 	}
 	if sleepErr := budget.sleep(ctx, delay); sleepErr != nil {
 
@@ -30,7 +34,10 @@ func (p *AnthropicProvider) sleepBeforeRetry(ctx context.Context, ch chan<- Stre
 	return true, nil
 }
 
-func handleContentBlockStart(ch chan<- StreamEvent, toolCalls map[int]*ToolCallDelta, event anthropic.MessageStreamEventUnion) bool {
+// handleContentBlockStart emits the events a content_block_start implies and
+// reports whether anything was emitted and whether the consumer is still
+// listening (ok=false means the ctx-aware send gave up: stop reading the stream).
+func (p *AnthropicProvider) handleContentBlockStart(ctx context.Context, ch chan<- StreamEvent, toolCalls map[int]*ToolCallDelta, event anthropic.MessageStreamEventUnion) (emitted, ok bool) {
 	cb := event.ContentBlock
 	switch cb.Type {
 	case "tool_use":
@@ -47,18 +54,16 @@ func handleContentBlockStart(ch chan<- StreamEvent, toolCalls map[int]*ToolCallD
 		toolCalls[idx] = &ToolCallDelta{Index: idx, ID: cb.ID, Name: cb.Name, ServerTool: true}
 	case "web_search_tool_result", "web_fetch_tool_result", "tool_search_tool_result":
 
-		ch <- StreamEvent{
+		return true, p.sendEvent(ctx, ch, StreamEvent{
 			Type:  StreamEventServerTool,
 			Block: ContentBlock{Type: cb.Type, Raw: json.RawMessage(cb.RawJSON())},
-		}
-		return true
+		})
 	case "code_execution_tool_result":
 
-		ch <- StreamEvent{
+		return true, p.sendEvent(ctx, ch, StreamEvent{
 			Type:  StreamEventServerTool,
 			Block: ContentBlock{Type: cb.Type, Raw: json.RawMessage(cb.RawJSON())},
-		}
-		return true
+		})
 	case "thinking":
 		debug.Log("anthropic", "content_block_start thinking idx=%d sig_len=%d", event.Index, len(cb.Signature))
 		toolCalls[int(event.Index)] = &ToolCallDelta{
@@ -66,8 +71,7 @@ func handleContentBlockStart(ch chan<- StreamEvent, toolCalls map[int]*ToolCallD
 			ID:    cb.Signature,
 		}
 
-		ch <- StreamEvent{Type: StreamEventReasoning, ThinkingSignature: cb.Signature}
-		return true
+		return true, p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventReasoning, ThinkingSignature: cb.Signature})
 	case "redacted_thinking":
 		debug.Log("anthropic", "content_block_start redacted_thinking idx=%d data_len=%d", event.Index, len(cb.Data))
 
@@ -76,18 +80,19 @@ func handleContentBlockStart(ch chan<- StreamEvent, toolCalls map[int]*ToolCallD
 			ID:    cb.Data,
 		}
 
-		ch <- StreamEvent{Type: StreamEventReasoning, Text: "__redacted_thinking__", ThinkingSignature: cb.Data}
-		return true
+		return true, p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventReasoning, Text: "__redacted_thinking__", ThinkingSignature: cb.Data})
 	}
-	return false
+	return false, true
 }
 
-func handleContentBlockStop(ch chan<- StreamEvent, toolCalls map[int]*ToolCallDelta, idx int) (int, bool) {
-	if tc, ok := toolCalls[idx]; ok && tc.ServerTool {
+// handleContentBlockStop closes the block at idx, emitting the matching tool
+// call / server tool event. ok=false means the consumer went away mid-send.
+func (p *AnthropicProvider) handleContentBlockStop(ctx context.Context, ch chan<- StreamEvent, toolCalls map[int]*ToolCallDelta, idx int) (chars int, emitted, ok bool) {
+	if tc, found := toolCalls[idx]; found && tc.ServerTool {
 		debug.Log("anthropic", "content_block_stop server_tool_use id=%s name=%s", tc.ID, tc.Name)
 		if tc.Name == "code_execution" {
 
-			ch <- StreamEvent{
+			if !p.sendEvent(ctx, ch, StreamEvent{
 				Type: StreamEventServerTool,
 				Block: ContentBlock{
 					Type:      "tool_use",
@@ -96,27 +101,33 @@ func handleContentBlockStop(ch chan<- StreamEvent, toolCalls map[int]*ToolCallDe
 					Input:     tc.Arguments,
 					CallerRaw: tc.Caller,
 				},
+			}) {
+				return 0, false, false
 			}
 		} else {
-			ch <- StreamEvent{
+			if !p.sendEvent(ctx, ch, StreamEvent{
 				Type: StreamEventServerTool,
 				Block: ContentBlock{
 					Type: "server_tool_use",
 					ID:   tc.ID,
 					Raw:  serverToolUseRaw(tc.ID, tc.Name, tc.Arguments),
 				},
+			}) {
+				return 0, false, false
 			}
 		}
 		delete(toolCalls, idx)
-		return 0, true
-	} else if tc, ok := toolCalls[idx]; ok && tc.Name != "" {
+		return 0, true, true
+	} else if tc, found := toolCalls[idx]; found && tc.Name != "" {
 		debug.Log("anthropic", "content_block_stop tool_call id=%s name=%s args=%s", tc.ID, tc.Name, string(tc.Arguments))
-		ch <- StreamEvent{
+		if !p.sendEvent(ctx, ch, StreamEvent{
 			Type: StreamEventToolCallDone,
 			Tool: *tc,
+		}) {
+			return 0, false, false
 		}
 		delete(toolCalls, idx)
-		return len(tc.Name) + len(tc.Arguments), true
+		return len(tc.Name) + len(tc.Arguments), true, true
 	}
-	return 0, false
+	return 0, false, true
 }

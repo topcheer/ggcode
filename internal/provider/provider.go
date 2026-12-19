@@ -165,9 +165,15 @@ type StreamEvent struct {
 	Confidence        *float64
 	Error             error
 	Truncated         bool
-	PolicyBlocked     bool
-	Block             ContentBlock
-	Subagent          *SubagentEvent
+	// Incomplete marks a StreamEventDone whose stream hit EOF before the
+	// protocol's terminal marker ([DONE]/finish_reason, message_stop,
+	// response.completed). The partial output is still delivered as-is; this
+	// only lets upper layers tell an abrupt end from a clean one. Unlike
+	// Truncated (output length limit) it does not trigger auto-continuation.
+	Incomplete    bool
+	PolicyBlocked bool
+	Block         ContentBlock
+	Subagent      *SubagentEvent
 }
 
 type StreamEventType int

@@ -138,7 +138,7 @@ func (u *fileUploader) noteFailure(key string, err error) {
 		case sc == 404 || sc == 403:
 
 			permanent = true
-		case sc == 400 && u.uploads == 0:
+		case sc == 400 && filesAPIUnsupported(apiErr):
 
 			permanent = true
 		}
@@ -150,6 +150,39 @@ func (u *fileUploader) noteFailure(key string, err error) {
 	}
 	u.failed[key] = time.Now()
 	debug.Log("anthropic-files", "Files upload failed (transient): %v; falling back to base64 for this image (retry in %s)", err, filesRetryTTL)
+}
+
+// filesAPIUnsupported reports whether a 400 body says the endpoint has no
+// Files API at all, as opposed to rejecting this particular image (size,
+// format, corrupted data). Only the former may disable uploads for the
+// provider lifetime: the old "first upload returned 400" heuristic turned the
+// Files API off for good after one bad image.
+func filesAPIUnsupported(apiErr *anthropic.Error) bool {
+	msg := strings.ToLower(apiErr.RawJSON())
+	if msg == "" {
+		return false
+	}
+	aboutFiles := []string{
+		"files api", "/v1/files", "files endpoint", "file upload", "files upload", "file_uploads",
+	}
+	unsupported := []string{
+		"not supported", "unsupported", "does not support", "not implemented", "not available",
+		"invalid url", "invalid request url", "unknown request", "unknown url", "no route",
+	}
+	mentionsFiles, saysUnsupported := false, false
+	for _, a := range aboutFiles {
+		if strings.Contains(msg, a) {
+			mentionsFiles = true
+			break
+		}
+	}
+	for _, a := range unsupported {
+		if strings.Contains(msg, a) {
+			saysUnsupported = true
+			break
+		}
+	}
+	return mentionsFiles && saysUnsupported
 }
 
 func filesExtForMIME(mime string) string {

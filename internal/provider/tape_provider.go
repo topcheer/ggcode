@@ -31,6 +31,7 @@ type tapeEvent struct {
 	Usage             *TokenUsage   `json:"u,omitempty"`
 	Err               string        `json:"er,omitempty"`
 	Truncated         bool          `json:"cut,omitempty"`
+	Incomplete        bool          `json:"inc,omitempty"`
 	PolicyBlocked     bool          `json:"pb,omitempty"`
 	Confidence        *float64      `json:"cf,omitempty"`
 	Block             *ContentBlock `json:"blk,omitempty"`
@@ -235,7 +236,7 @@ func fromStreamEvent(ev StreamEvent) tapeEvent {
 		ToolID:            ev.Tool.ID, ToolIndex: ev.Tool.Index, ToolName: ev.Tool.Name,
 		ToolArgs: string(ev.Tool.Arguments),
 		Result:   ev.Result, IsError: ev.IsError, Usage: ev.Usage,
-		Truncated: ev.Truncated, PolicyBlocked: ev.PolicyBlocked,
+		Truncated: ev.Truncated, Incomplete: ev.Incomplete, PolicyBlocked: ev.PolicyBlocked,
 
 		Confidence:     ev.Confidence,
 		ToolServerTool: ev.Tool.ServerTool,
@@ -266,7 +267,7 @@ func (te tapeEvent) toStreamEvent() StreamEvent {
 		},
 		Confidence: te.Confidence,
 		Result:     te.Result, IsError: te.IsError, Usage: te.Usage,
-		Truncated: te.Truncated, PolicyBlocked: te.PolicyBlocked,
+		Truncated: te.Truncated, Incomplete: te.Incomplete, PolicyBlocked: te.PolicyBlocked,
 	}
 	if te.Err != "" {
 		ev.Error = errors.New(te.Err)

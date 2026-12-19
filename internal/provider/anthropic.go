@@ -568,6 +568,7 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 		var usage *TokenUsage
 		var outputChars int
 		var truncated bool
+		var sawStop bool
 		streamError := false
 		budget := newRetryBudget()
 
@@ -586,6 +587,7 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 			retry := false
 
 			truncated = false
+			sawStop = false
 
 			func() {
 				stream := p.client.Messages.NewStreaming(ctx, params, append(callOpts, p.contextEditingOptions()...)...)
@@ -598,8 +600,12 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 
 					switch event.Type {
 					case "content_block_start":
-						if handleContentBlockStart(ch, toolCalls, event) {
+						emittedEv, ok := p.handleContentBlockStart(ctx, ch, toolCalls, event)
+						if emittedEv {
 							emitted = true
+						}
+						if !ok {
+							return
 						}
 					case "content_block_delta":
 						delta := event.Delta
@@ -607,7 +613,9 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 						case "text_delta":
 							outputChars += len(delta.Text)
 							emitted = true
-							ch <- StreamEvent{Type: StreamEventText, Text: delta.Text}
+							if !p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventText, Text: delta.Text}) {
+								return
+							}
 						case "input_json_delta":
 							tc, ok := toolCalls[int(event.Index)]
 							if !ok {
@@ -617,14 +625,19 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 							tc.Arguments = append(tc.Arguments, delta.PartialJSON...)
 						case "thinking_delta":
 							emitted = true
-							ch <- StreamEvent{Type: StreamEventReasoning, Text: delta.Thinking}
+							if !p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventReasoning, Text: delta.Thinking}) {
+								return
+							}
 						}
 
 					case "content_block_stop":
-						dc, de := handleContentBlockStop(ch, toolCalls, int(event.Index))
+						dc, de, ok := p.handleContentBlockStop(ctx, ch, toolCalls, int(event.Index))
 						outputChars += dc
 						if de {
 							emitted = true
+						}
+						if !ok {
+							return
 						}
 					case "message_delta":
 
@@ -644,7 +657,9 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 
 						if p.contextEditing.Load() != nil {
 							if summary, ok := parseAppliedEdits([]byte(event.RawJSON())); ok {
-								ch <- StreamEvent{Type: StreamEventSystem, Text: "[" + summary + "] "}
+								if !p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventSystem, Text: "[" + summary + "] "}) {
+									return
+								}
 							}
 						}
 
@@ -655,12 +670,16 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 								p.cap.OnTruncated()
 								truncated = true
 							} else if stopErr := anthropicStopReasonError(stopReason); stopErr != nil {
-								ch <- StreamEvent{Type: StreamEventError, Error: stopErr}
+								p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventError, Error: stopErr})
 								streamError = true
 								return
 							}
 						}
 
+					case "message_stop":
+						// The wire protocol's terminal marker: its absence at EOF means the
+						// connection dropped mid-generation (see the Done event below).
+						sawStop = true
 					case "message_start":
 
 						if event.Message.Usage.InputTokens > 0 && inputTokens == 0 {
@@ -693,7 +712,9 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 					if !emitted && params.Thinking.OfEnabled != nil && isThinkingError(err) && attempt < attempts-1 {
 						debug.Log("anthropic", "Stream: retrying without extended thinking (model rejected thinking parameters)")
 
-						ch <- StreamEvent{Type: StreamEventSystem, Text: "[Model rejected extended thinking - retrying without it] "}
+						if !p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventSystem, Text: "[Model rejected extended thinking - retrying without it] "}) {
+							return
+						}
 						params.Thinking = anthropic.ThinkingConfigParamUnion{}
 						retry = true
 						return
@@ -701,7 +722,9 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 
 					if !emitted && isEffortError(err) && attempt < attempts-1 && p.effortCarrier.CompareAndSwap(true, false) {
 						debug.Log("anthropic", "Stream: retrying without output_config (endpoint rejected the effort carrier)")
-						ch <- StreamEvent{Type: StreamEventSystem, Text: "[Endpoint rejected output_config effort - retrying without it] "}
+						if !p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventSystem, Text: "[Endpoint rejected output_config effort - retrying without it] "}) {
+							return
+						}
 						params.OutputConfig = anthropic.OutputConfigParam{}
 						retry = true
 						return
@@ -711,7 +734,7 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 						slept, sErr := p.sleepBeforeRetry(ctx, ch, budget, err, attempt)
 						if !slept {
 							if sErr != nil {
-								ch <- StreamEvent{Type: StreamEventError, Error: sErr}
+								p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventError, Error: sErr})
 								streamError = true
 							}
 							return
@@ -722,7 +745,7 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 						retry = true
 						return
 					}
-					ch <- StreamEvent{Type: StreamEventError, Error: err}
+					p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventError, Error: err})
 					streamError = true
 					return
 				}
@@ -756,11 +779,31 @@ func (p *AnthropicProvider) ChatStream(ctx context.Context, messages []Message, 
 			}
 		}
 		if !streamError {
-			ch <- StreamEvent{Type: StreamEventDone, Usage: usage, Truncated: truncated}
+			if !sawStop {
+				debug.Log("anthropic", "stream ended at EOF without message_stop (output may be incomplete)")
+			}
+			p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventDone, Usage: usage, Truncated: truncated, Incomplete: !sawStop})
 		}
 	})
 
 	return ch, nil
+}
+
+// sendEvent delivers a stream event unless the consumer went away: a bare
+// `ch <-` parks the reader goroutine forever once the channel buffer is full
+// and the consumer stopped draining (the OpenAI/Gemini readers already do this).
+func (p *AnthropicProvider) sendEvent(ctx context.Context, ch chan<- StreamEvent, ev StreamEvent) bool {
+	select {
+	case ch <- ev:
+		return true
+	default:
+	}
+	select {
+	case ch <- ev:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func anthropicUsage(usage anthropic.Usage) TokenUsage {
