@@ -109,3 +109,62 @@ func TestSpillToolNameSanitized(t *testing.T) {
 		t.Fatalf("file name contains unsafe characters: %q", base)
 	}
 }
+
+// The omitted middle of an oversized tool output never passes the transcript
+// redactor (chat_tool_loop only sees head + tail), so the spill file used to
+// be a plaintext copy of every secret in the output. It is scanned whole - a
+// secret past the transcript's maxRedactScanLen budget is masked as well.
+func TestSpillRedactsSecrets(t *testing.T) {
+	o := newOutputOffloader()
+	const line = "filler line that carries no secret at all\n"
+	filler := strings.Repeat(line, maxRedactScanLen/len(line)+16)
+	skKey := "sk-proj-" + strings.Repeat("Z", 24)
+	ghToken := "ghp_" + strings.Repeat("a", 36)
+	content := "OPENAI_KEY=" + skKey + "\n" + filler + "GITHUB_TOKEN=" + ghToken + "\n"
+
+	path := o.spill("run_command", content)
+	if path == "" {
+		t.Fatal("spill must return a path for large content")
+	}
+	defer os.RemoveAll(filepath.Dir(path))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read spilled file: %v", err)
+	}
+	got := string(data)
+	for _, leak := range []string{skKey, ghToken} {
+		if strings.Contains(got, leak) {
+			t.Fatalf("spilled file leaks a secret verbatim: %q", leak)
+		}
+	}
+	for _, want := range []string{redactedMarker("openai_or_an" + "thropic_key"), redactedMarker("github_token"), "OPENAI_KEY=", "GITHUB_TOKEN="} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("spilled file must carry %s (key names preserved, values masked):\n%s", want, got[:min(len(got), 400)])
+		}
+	}
+	if !strings.Contains(got, "filler line") {
+		t.Fatal("spilled file must keep the surrounding content")
+	}
+}
+
+// Policy parity with the transcript: redaction is for external-content tools
+// only, and secret-free content is written byte-identical.
+func TestSpillRedactionScopeAndNoop(t *testing.T) {
+	o := newOutputOffloader()
+	secret := "ghp_" + strings.Repeat("b", 36)
+	// Internal write tool: left alone, like redactSecrets does for the transcript.
+	p1 := o.spill("edit_file", secret+strings.Repeat("x", minSpillBytes))
+	defer os.RemoveAll(filepath.Dir(p1))
+	if b, _ := os.ReadFile(p1); !strings.Contains(string(b), secret) {
+		t.Fatal("non-external tool output must not be altered by spill redaction")
+	}
+	// External tool, no secret: byte-identical to the input.
+	clean := strings.Repeat("clean line\n", minSpillBytes/11+10)
+	p2 := o.spill("run_command", clean)
+	if b, _ := os.ReadFile(p2); string(b) != clean {
+		t.Fatal("secret-free spill must be written unchanged")
+	}
+	if redactSecretsForDisk("run_command", "short") != "short" {
+		t.Fatal("tiny content must pass through untouched")
+	}
+}
