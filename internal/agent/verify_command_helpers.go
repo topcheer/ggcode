@@ -98,23 +98,6 @@ func isEnvAssignment(tok string) bool {
 
 const argRationaleField = "arg_rationale"
 
-var argComplexityWriteTools = map[string]bool{
-	"run_command":      true,
-	"edit_file":        true,
-	"multi_edit_file":  true,
-	"multi_file_edit":  true,
-	"write_file":       true,
-	"multi_file_write": true,
-	"batch_replace":    true,
-	"file_ops":         true,
-	"notebook_edit":    true,
-	"git_checkout":     true,
-	"git_reset":        true,
-	"git_revert":       true,
-	"git_add":          true,
-	"git_commit":       true,
-}
-
 func stripArgRationale(args json.RawMessage) json.RawMessage {
 	if len(args) == 0 || !strings.Contains(string(args), argRationaleField) {
 		return args

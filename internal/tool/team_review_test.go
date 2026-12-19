@@ -106,3 +106,49 @@ func assertBoardStatus(t *testing.T, board *task.Manager, taskID string, want ta
 		t.Fatalf("task %s status = %q, want %q", taskID, got.Status, want)
 	}
 }
+
+// The VERIFIED flag is what the master relies on when deciding whether a
+// delivery needs re-checking. A substring test let "not VERIFIED" - and even
+// "unverified", the digest's own word for an unchecked delivery - through.
+func TestResultClaimsVerification_WholeWordsAndNegation(t *testing.T) {
+	claims := []string{
+		"VERIFIED: go test ./... passed",
+		"All tests passed",
+		"CI is green\n",
+		"go test ./...\nok\tgithub.com/x/pkg\t0.1s",
+		"I could not run the linter, but the build is green.",
+	}
+	for _, s := range claims {
+		if !resultClaimsVerification(s) {
+			t.Errorf("%q claims verification, got false", s)
+		}
+	}
+	silent := []string{
+		"not VERIFIED",
+		"status: unVERIFIED",
+		"unverified",
+		"tests did not pass",
+		"failed to verify; unable to pass",
+		"ok, done with the change", // prose "ok" (no go-test tab) is not a result
+		"passenger manifest updated",
+		"verification pending",
+		"",
+	}
+	for _, s := range silent {
+		if resultClaimsVerification(s) {
+			t.Errorf("%q must not count as a verification claim", s)
+		}
+	}
+	// Only the tail of a long result is read.
+	padded := "all tests passed\n" + strings.Repeat("line\n", 100) + "not VERIFIED"
+	if resultClaimsVerification(padded) {
+		t.Error("an earlier claim must not survive a negated tail")
+	}
+
+	digest := renderTeamReviewDigest([]teamReviewItem{
+		{TeammateID: "tm-1", TeammateName: "w", HasResult: true, Summary: "not VERIFIED", Confident: resultClaimsVerification("not VERIFIED")},
+	})
+	if !strings.Contains(digest, "[unverified]") || strings.Contains(digest, "[VERIFIED]") {
+		t.Errorf("a negated claim must render as unverified, got:\n%s", digest)
+	}
+}

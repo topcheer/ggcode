@@ -1,8 +1,64 @@
 package tool
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 )
+
+type markedBlockedTool struct{ name string }
+
+func (m markedBlockedTool) Name() string                { return m.name }
+func (m markedBlockedTool) Description() string         { return "acts on the orchestrating session" }
+func (m markedBlockedTool) Parameters() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (m markedBlockedTool) Execute(context.Context, json.RawMessage) (Result, error) {
+	return Result{}, nil
+}
+func (m markedBlockedTool) SubAgentBlocked() bool { return true }
+
+type unmarkedSiblingTool struct{}
+
+func (unmarkedSiblingTool) Name() string                { return "plain_sibling" }
+func (unmarkedSiblingTool) Description() string         { return "harmless" }
+func (unmarkedSiblingTool) Parameters() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (unmarkedSiblingTool) Execute(context.Context, json.RawMessage) (Result, error) {
+	return Result{}, nil
+}
+
+// The static list cannot know a tool that did not exist when it was written.
+// A tool that marks itself SubAgentBlockedTool is removed from every
+// sub-agent clone from the day it is registered - the same blockSubAgentTools
+// call spawn_agent, use_named_agent and fork-mode skills run on their clones.
+func TestSubAgentBlockedTools_MarkedToolBlockedWithoutListEntry(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(markedBlockedTool{name: "new_dangerous"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(unmarkedSiblingTool{}); err != nil {
+		t.Fatal(err)
+	}
+	if sliceContains(subAgentBlockedTools, "new_dangerous") {
+		t.Fatal("test premise: new_dangerous must not be in the static list")
+	}
+
+	cloned := reg.Clone()
+	blockSubAgentTools(cloned)
+	if _, exists := cloned.tools["new_dangerous"]; exists {
+		t.Error("a tool marked SubAgentBlockedTool must be removed from the sub-agent clone without a list entry")
+	}
+	if _, exists := cloned.tools["plain_sibling"]; !exists {
+		t.Error("an unmarked tool must survive the blocklist")
+	}
+	if _, exists := cloned.tools["ask_user"]; exists {
+		t.Error("the static list must still be applied")
+	}
+	if _, exists := reg.tools["new_dangerous"]; !exists {
+		t.Error("the parent registry must keep the tool: sub-agents only lose it in their clone")
+	}
+	if got := subAgentBlockedNames(reg); !sliceContains(got, "new_dangerous") || !sliceContains(got, "spawn_agent") {
+		t.Errorf("subAgentBlockedNames must merge static list and markers, got %v", got)
+	}
+}
 
 func TestSubAgentBlockedTools_RemovedFromClone(t *testing.T) {
 	reg := NewRegistry()
