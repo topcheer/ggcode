@@ -171,11 +171,18 @@ func newOpenTUITunnelHost(core *agentruntime.InteractiveRuntimeCore) *agentrunti
 
 // bindOpenTUITunnelSession points the mobile-share projection at the active
 // session so replay, live pushes and P2P/relay routing follow session switches.
+// While a share is live the online broker is re-bound to the new session as
+// well (replay + active-session announce), like the legacy TUI's
+// announceTunnelActiveSession; otherwise the phone keeps the old session's id
+// and shows none of the new session's events.
 func bindOpenTUITunnelSession(host *agentruntime.TunnelHost, ses *session.Session, store session.Store) {
 	if host == nil {
 		return
 	}
 	host.BindSession(ses, store)
+	if broker := host.ShareBroker(); broker != nil {
+		host.PrepareOnlineShare(broker)
+	}
 }
 
 // registerOpenTUILanChatTool exposes the LAN chat tool to the tui2 agent. The
@@ -412,6 +419,7 @@ func runOpenTUI(
 		imEmitter.SetOutputMode(im.WechatDefaultOutputMode)
 	}
 	imMirror := newTUI2IMMirror(imEmitter, cfg.Language)
+	tunnelRun := &tunnelRunState{}
 	approvalBridge := &tui2ApprovalBridge{
 		shell:   func() *tui2.Shell { return sh },
 		emitter: imEmitter,
@@ -964,6 +972,19 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				bindOpenTUITunnelSession(host, cur, store)
 			}
 			info := backend.Info()
+			// The snapshot is taken on every (re)join and session switch: read the
+			// model/mode live instead of freezing them at share start.
+			snapshotInfo := func() tunnel.SessionInfoData {
+				cur := backend.Info()
+				return tunnel.SessionInfoData{
+					Workspace: workingDir,
+					Model:     cur.Model,
+					Provider:  cur.Vendor,
+					Mode:      cur.Mode,
+					Version:   version.Version,
+					Language:  cfg.Language,
+				}
+			}
 			res, err := host.StartShare(agentruntime.ShareConfig{
 				Workspace: workingDir,
 				Model:     info.Model,
@@ -974,15 +995,8 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				ClientTag: "tui2",
 				SnapshotProvider: func() tunnel.BrokerSnapshot {
 					return tunnel.BrokerSnapshot{
-						SessionInfo: tunnel.SessionInfoData{
-							Workspace: workingDir,
-							Model:     info.Model,
-							Provider:  info.Vendor,
-							Mode:      info.Mode,
-							Version:   version.Version,
-							Language:  cfg.Language,
-						},
-						Status: tunnel.StatusData{Status: tunnel.StatusIdle, Message: "ready"},
+						SessionInfo: snapshotInfo(),
+						Status:      tunnel.StatusData{Status: tunnel.StatusIdle, Message: "ready"},
 					}
 				},
 				OnCommand: func(cmd tunnel.GatewayMessage) {
@@ -1124,6 +1138,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			host := shareHost
 			shareMu.Unlock()
 			host.PushStreamEvent(ev)
+			tunnelRun.event(host, ev)
 			if webuiBridge != nil {
 				webuiBridge.BroadcastEvent(ev)
 			}
@@ -1134,9 +1149,13 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			host := shareHost
 			shareMu.Unlock()
 			host.PushUserMessage(text)
+			tunnelRun.prompt(host)
 			imMirror.UserPrompt(text, sourceAdapter)
 		},
-		OnTurnError:       imMirror.TurnError,
+		OnTurnError: func(err error) {
+			tunnelRun.idle(shareHost, "error")
+			imMirror.TurnError(err)
+		},
 		OnCronFiring:      imMirror.CronFiring,
 		OnAskUserQuestion: askBridge.Asked,
 		OnAskUserResolved: askBridge.Resolved,
@@ -1374,6 +1393,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return nil
 		},
 		OnTurnComplete: func() {
+			tunnelRun.idle(shareHost, "done")
 			imMirror.FlushTurn()
 			cur := backend.Session()
 			if cur == nil {

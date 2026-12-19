@@ -446,7 +446,9 @@ func (p *peer) detachFromRoom(roomDestroyed bool, h *hub) {
 				delete(p.room.clientsByID, p.clientID)
 			}
 		}
+		remaining := len(p.room.clients)
 		p.room.mu.Unlock()
+		p.room.notifyServerClientDisconnected(remaining, p.clientID)
 		h.removeRoomIfEmpty(p.room)
 	}
 	if p.hub != nil && p.hub.stats != nil {
@@ -846,7 +848,7 @@ func (p *peer) finishResume(clientID string, h *hub) {
 		p.sendRaw(ev.raw)
 		sent++
 	}
-	p.room.notifyServerClientConnectedLocked(p.protocolVersion, true)
+	p.room.notifyServerClientConnectedLocked(p.protocolVersion, true, p.clientID)
 	p.room.sendMu.Unlock()
 
 	if h.stats != nil {
@@ -1543,16 +1545,20 @@ func (p *peer) notifyServerClientConnected(resumeComplete bool) {
 	if p == nil || p.room == nil {
 		return
 	}
-	p.room.notifyServerClientConnected(p.protocolVersion, resumeComplete)
+	p.room.notifyServerClientConnected(p.protocolVersion, resumeComplete, p.clientID)
 }
 
-func (r *room) notifyServerClientConnected(protocolVersion int, resumeComplete bool) {
+func (r *room) notifyServerClientConnected(protocolVersion int, resumeComplete bool, clientID string) {
 	r.sendMu.Lock()
 	defer r.sendMu.Unlock()
-	r.notifyServerClientConnectedLocked(protocolVersion, resumeComplete)
+	r.notifyServerClientConnectedLocked(protocolVersion, resumeComplete, clientID)
 }
 
-func (r *room) notifyServerClientConnectedLocked(protocolVersion int, resumeComplete bool) {
+// notifyServerClientConnectedLocked tells the server a mobile client joined.
+// Newer hosts read the room's client count (and the joiner's id) from it to
+// decide whether a P2P DataChannel - which serves exactly one client - may
+// carry the stream alone or the relay must keep mirroring to everybody.
+func (r *room) notifyServerClientConnectedLocked(protocolVersion int, resumeComplete bool, clientID string) {
 	r.mu.Lock()
 	server := r.server
 	if server == nil {
@@ -1562,6 +1568,7 @@ func (r *room) notifyServerClientConnectedLocked(protocolVersion int, resumeComp
 	authorityEpoch := r.ensureAuthorityEpochLocked()
 	sessionID := r.sessionID
 	count := len(r.history)
+	clients := len(r.clients)
 	tail := ""
 	if count > 0 {
 		n := count
@@ -1575,13 +1582,34 @@ func (r *room) notifyServerClientConnectedLocked(protocolVersion int, resumeComp
 		AuthorityEpoch: authorityEpoch,
 		Role:           "client",
 		SessionID:      sessionID,
+		ClientID:       clientID,
 		Count:          count,
 		LastEventID:    tail,
 		ProjectionHash: projectionHash,
 		Data: mustJSON(map[string]any{
 			"protocol_version": protocolVersion,
 			"resume_complete":  resumeComplete,
+			"clients":          clients,
+			"client_id":        clientID,
 		}),
+	})
+}
+
+// notifyServerClientDisconnected tells the server a mobile client left the
+// room and how many remain. The host stops mirroring to the relay once a
+// single client is left and P2P can serve it alone.
+func (r *room) notifyServerClientDisconnected(remaining int, clientID string) {
+	r.mu.Lock()
+	server := r.server
+	r.mu.Unlock()
+	if server == nil {
+		return
+	}
+	server.send(relayMessage{
+		Type:     "client_disconnected",
+		ClientID: clientID,
+		Count:    remaining,
+		Data:     mustJSON(map[string]any{"clients": remaining, "client_id": clientID}),
 	})
 }
 

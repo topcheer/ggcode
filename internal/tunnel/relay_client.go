@@ -40,10 +40,11 @@ type RelayClient struct {
 
 	relayRestartDelayMs atomic.Int64
 
-	onMessage   func(msg GatewayMessage)
-	onConnected func(info RelayConnectedState)
-	onAck       func(ackType, messageID string)
-	mu          sync.RWMutex
+	onMessage            func(msg GatewayMessage)
+	onConnected          func(info RelayConnectedState)
+	onClientDisconnected func(remaining int)
+	onAck                func(ackType, messageID string)
+	mu                   sync.RWMutex
 }
 
 type relayKeyOffer struct {
@@ -71,6 +72,11 @@ type RelayConnectedState struct {
 	Notice          string
 	AuthExpiresAt   time.Time
 	RenewExpiresAt  time.Time
+	// ClientCount / ClientID are reported by newer relays: how many clients
+	// are in the room and which one this notice is about. Zero/empty on older
+	// relays.
+	ClientCount int
+	ClientID    string
 }
 
 const (
@@ -374,184 +380,212 @@ func (rc *RelayClient) readPump(conn *websocket.Conn, done func()) {
 			return
 		}
 
-		var relayMsg struct {
-			Type           string          `json:"type"`
-			SessionID      string          `json:"session_id,omitempty"`
-			EventID        string          `json:"event_id,omitempty"`
-			StreamID       string          `json:"stream_id,omitempty"`
-			ClientID       string          `json:"client_id,omitempty"`
-			MessageID      string          `json:"message_id,omitempty"`
-			Generation     uint64          `json:"generation,omitempty"`
-			AuthorityEpoch uint64          `json:"authority_epoch,omitempty"`
-			LastEventID    string          `json:"last_event_id,omitempty"`
-			ProjectionHash string          `json:"projection_hash,omitempty"`
-			Count          int             `json:"count,omitempty"`
-			Nonce          string          `json:"nonce,omitempty"`
-			Ciphertext     string          `json:"ciphertext,omitempty"`
-			Role           string          `json:"role,omitempty"`
-			Data           json.RawMessage `json:"data,omitempty"`
-		}
-		if json.Unmarshal(raw, &relayMsg) != nil {
-			continue
-		}
+		rc.handleRelayMessage(raw)
+	}
+}
 
-		switch relayMsg.Type {
-		case "connected":
-			debug.Log("tunnel", "relay-client: confirmed as %s", relayMsg.Role)
-			state := RelayConnectedState{
-				Role:           relayMsg.Role,
-				SessionID:      relayMsg.SessionID,
-				Generation:     relayMsg.Generation,
-				AuthorityEpoch: relayMsg.AuthorityEpoch,
-				HistoryCount:   relayMsg.Count,
-				LastEventID:    relayMsg.LastEventID,
-				ProjectionHash: relayMsg.ProjectionHash,
+// handleRelayMessage applies one decrypted frame from the relay: connection
+// notices (who joined/left the room, resume cursors) become callbacks, the
+// rest is delivered to the broker as gateway messages.
+func (rc *RelayClient) handleRelayMessage(raw []byte) {
+	var relayMsg struct {
+		Type           string          `json:"type"`
+		SessionID      string          `json:"session_id,omitempty"`
+		EventID        string          `json:"event_id,omitempty"`
+		StreamID       string          `json:"stream_id,omitempty"`
+		ClientID       string          `json:"client_id,omitempty"`
+		MessageID      string          `json:"message_id,omitempty"`
+		Generation     uint64          `json:"generation,omitempty"`
+		AuthorityEpoch uint64          `json:"authority_epoch,omitempty"`
+		LastEventID    string          `json:"last_event_id,omitempty"`
+		ProjectionHash string          `json:"projection_hash,omitempty"`
+		Count          int             `json:"count,omitempty"`
+		Nonce          string          `json:"nonce,omitempty"`
+		Ciphertext     string          `json:"ciphertext,omitempty"`
+		Role           string          `json:"role,omitempty"`
+		Data           json.RawMessage `json:"data,omitempty"`
+	}
+	if json.Unmarshal(raw, &relayMsg) != nil {
+		return
+	}
+
+	switch relayMsg.Type {
+	case "connected":
+		debug.Log("tunnel", "relay-client: confirmed as %s", relayMsg.Role)
+		state := RelayConnectedState{
+			Role:           relayMsg.Role,
+			SessionID:      relayMsg.SessionID,
+			Generation:     relayMsg.Generation,
+			AuthorityEpoch: relayMsg.AuthorityEpoch,
+			HistoryCount:   relayMsg.Count,
+			LastEventID:    relayMsg.LastEventID,
+			ProjectionHash: relayMsg.ProjectionHash,
+		}
+		if state.Role == "" {
+			state.Role = rc.role
+		}
+		if len(relayMsg.Data) > 0 {
+			var meta struct {
+				ProtocolVersion int    `json:"protocol_version,omitempty"`
+				ResumeComplete  bool   `json:"resume_complete,omitempty"`
+				ShareMode       string `json:"share_mode,omitempty"`
+				RoomID          string `json:"room_id,omitempty"`
+				ConnectMode     string `json:"connect_mode,omitempty"`
+				Notice          string `json:"notice,omitempty"`
+				RenewToken      string `json:"renew_token,omitempty"`
+				AuthExpiresAt   string `json:"auth_expires_at,omitempty"`
+				RenewExpiresAt  string `json:"renew_expires_at,omitempty"`
+				Clients         int    `json:"clients,omitempty"`
+				ClientID        string `json:"client_id,omitempty"`
 			}
-			if state.Role == "" {
-				state.Role = rc.role
-			}
-			if len(relayMsg.Data) > 0 {
-				var meta struct {
-					ProtocolVersion int    `json:"protocol_version,omitempty"`
-					ResumeComplete  bool   `json:"resume_complete,omitempty"`
-					ShareMode       string `json:"share_mode,omitempty"`
-					RoomID          string `json:"room_id,omitempty"`
-					ConnectMode     string `json:"connect_mode,omitempty"`
-					Notice          string `json:"notice,omitempty"`
-					RenewToken      string `json:"renew_token,omitempty"`
-					AuthExpiresAt   string `json:"auth_expires_at,omitempty"`
-					RenewExpiresAt  string `json:"renew_expires_at,omitempty"`
-				}
-				if err := json.Unmarshal(relayMsg.Data, &meta); err == nil {
-					state.ProtocolVersion = meta.ProtocolVersion
-					state.ResumeComplete = meta.ResumeComplete
-					state.ShareMode = meta.ShareMode
-					state.RoomID = meta.RoomID
-					state.ConnectMode = meta.ConnectMode
-					state.Notice = meta.Notice
-					if meta.AuthExpiresAt != "" {
-						if ts, err := time.Parse(time.RFC3339, meta.AuthExpiresAt); err == nil {
-							state.AuthExpiresAt = ts
-						}
-					}
-					if meta.RenewExpiresAt != "" {
-						if ts, err := time.Parse(time.RFC3339, meta.RenewExpiresAt); err == nil {
-							state.RenewExpiresAt = ts
-						}
-					}
-					if meta.RenewToken != "" {
-						rc.updateShareDescriptor(func(desc *ShareDescriptor) {
-							desc.RenewToken = meta.RenewToken
-							if !state.RenewExpiresAt.IsZero() {
-								desc.RenewExpiresAt = state.RenewExpiresAt
-							}
-							if !state.AuthExpiresAt.IsZero() {
-								desc.AuthExpiresAt = state.AuthExpiresAt
-							}
-						})
+			if err := json.Unmarshal(relayMsg.Data, &meta); err == nil {
+				state.ProtocolVersion = meta.ProtocolVersion
+				state.ResumeComplete = meta.ResumeComplete
+				state.ShareMode = meta.ShareMode
+				state.RoomID = meta.RoomID
+				state.ConnectMode = meta.ConnectMode
+				state.Notice = meta.Notice
+				state.ClientCount = meta.Clients
+				state.ClientID = meta.ClientID
+				if meta.AuthExpiresAt != "" {
+					if ts, err := time.Parse(time.RFC3339, meta.AuthExpiresAt); err == nil {
+						state.AuthExpiresAt = ts
 					}
 				}
+				if meta.RenewExpiresAt != "" {
+					if ts, err := time.Parse(time.RFC3339, meta.RenewExpiresAt); err == nil {
+						state.RenewExpiresAt = ts
+					}
+				}
+				if meta.RenewToken != "" {
+					rc.updateShareDescriptor(func(desc *ShareDescriptor) {
+						desc.RenewToken = meta.RenewToken
+						if !state.RenewExpiresAt.IsZero() {
+							desc.RenewExpiresAt = state.RenewExpiresAt
+						}
+						if !state.AuthExpiresAt.IsZero() {
+							desc.AuthExpiresAt = state.AuthExpiresAt
+						}
+					})
+				}
 			}
-			rc.mu.RLock()
-			fn := rc.onConnected
-			rc.mu.RUnlock()
-			if fn != nil {
-				fn(state)
-			}
+		}
+		rc.mu.RLock()
+		fn := rc.onConnected
+		rc.mu.RUnlock()
+		if fn != nil {
+			fn(state)
+		}
 
-		case EventActiveSession:
-			rc.deliver(GatewayMessage{
-				Type:      EventActiveSession,
-				SessionID: relayMsg.SessionID,
-				Data:      relayMsg.Data,
-			})
+	case "client_disconnected":
+		// A newer relay tells the server when a mobile client leaves the room
+		// so the host can tell how many clients still receive its events.
+		var data struct {
+			Clients int `json:"clients,omitempty"`
+		}
+		if len(relayMsg.Data) > 0 {
+			_ = json.Unmarshal(relayMsg.Data, &data)
+		}
+		debug.Log("tunnel", "relay-client: mobile client left the room, remaining=%d", data.Clients)
+		rc.mu.RLock()
+		fn := rc.onClientDisconnected
+		rc.mu.RUnlock()
+		if fn != nil {
+			fn(data.Clients)
+		}
 
-		case "server_offline", "sharing_stopped":
-			rc.deliver(GatewayMessage{
-				Type:      relayMsg.Type,
-				SessionID: relayMsg.SessionID,
-				Data:      relayMsg.Data,
-			})
+	case EventActiveSession:
+		rc.deliver(GatewayMessage{
+			Type:      EventActiveSession,
+			SessionID: relayMsg.SessionID,
+			Data:      relayMsg.Data,
+		})
 
-		case "relay_ack":
+	case "server_offline", "sharing_stopped":
+		rc.deliver(GatewayMessage{
+			Type:      relayMsg.Type,
+			SessionID: relayMsg.SessionID,
+			Data:      relayMsg.Data,
+		})
+
+	case "relay_ack":
+		rc.mu.RLock()
+		fn := rc.onAck
+		rc.mu.RUnlock()
+		if fn != nil && relayMsg.MessageID != "" {
+			fn("relay_ack", relayMsg.MessageID)
+		}
+
+	case "pong":
+
+	case "encrypted":
+		if rc.crypto == nil {
+			debug.Log("tunnel", "relay-client: encrypted msg but no crypto (dropping)")
+			return
+		}
+		plaintext, err := rc.crypto.Decrypt(relayMsg.Nonce, relayMsg.Ciphertext)
+		if err != nil {
+			debug.Log("tunnel", "relay-client: decrypt error: %v", err)
+			return
+		}
+		var msg GatewayMessage
+		if json.Unmarshal(plaintext, &msg) != nil {
+			debug.Log("tunnel", "relay-client: unmarshal error for plaintext len=%d", len(plaintext))
+			return
+		}
+
+		if msg.Type == EventRTCOffer || msg.Type == EventRTCAnswer || msg.Type == EventRTCCandidate {
+			debug.Log("tunnel", "relay-client: received RTC signal type=%s from relay", msg.Type)
+		}
+		if msg.SessionID == "" {
+			msg.SessionID = relayMsg.SessionID
+		}
+		if msg.EventID == "" {
+			msg.EventID = relayMsg.EventID
+		}
+		if msg.StreamID == "" {
+			msg.StreamID = relayMsg.StreamID
+		}
+		if msg.AuthorityEpoch == 0 {
+			msg.AuthorityEpoch = relayMsg.AuthorityEpoch
+		}
+
+		if msg.Type == EventServerAck {
 			rc.mu.RLock()
 			fn := rc.onAck
 			rc.mu.RUnlock()
-			if fn != nil && relayMsg.MessageID != "" {
-				fn("relay_ack", relayMsg.MessageID)
-			}
-
-		case "pong":
-
-		case "encrypted":
-			if rc.crypto == nil {
-				debug.Log("tunnel", "relay-client: encrypted msg but no crypto (dropping)")
-				continue
-			}
-			plaintext, err := rc.crypto.Decrypt(relayMsg.Nonce, relayMsg.Ciphertext)
-			if err != nil {
-				debug.Log("tunnel", "relay-client: decrypt error: %v", err)
-				continue
-			}
-			var msg GatewayMessage
-			if json.Unmarshal(plaintext, &msg) != nil {
-				debug.Log("tunnel", "relay-client: unmarshal error for plaintext len=%d", len(plaintext))
-				continue
-			}
-
-			if msg.Type == EventRTCOffer || msg.Type == EventRTCAnswer || msg.Type == EventRTCCandidate {
-				debug.Log("tunnel", "relay-client: received RTC signal type=%s from relay", msg.Type)
-			}
-			if msg.SessionID == "" {
-				msg.SessionID = relayMsg.SessionID
-			}
-			if msg.EventID == "" {
-				msg.EventID = relayMsg.EventID
-			}
-			if msg.StreamID == "" {
-				msg.StreamID = relayMsg.StreamID
-			}
-			if msg.AuthorityEpoch == 0 {
-				msg.AuthorityEpoch = relayMsg.AuthorityEpoch
-			}
-
-			if msg.Type == EventServerAck {
-				rc.mu.RLock()
-				fn := rc.onAck
-				rc.mu.RUnlock()
-				if fn != nil {
-					var ackData AckData
-					if json.Unmarshal(msg.Data, &ackData) == nil && ackData.MessageID != "" {
-						fn("server_ack", ackData.MessageID)
-					}
-				}
-				continue
-			}
-
-			rc.deliver(msg)
-
-		case "language_change":
-
-			rc.deliver(GatewayMessage{
-				Type:      CmdLanguageChange,
-				EventID:   relayMsg.EventID,
-				SessionID: relayMsg.SessionID,
-				Data:      relayMsg.Data,
-			})
-		case "key_offer":
-			if rc.role == "server" {
-				if err := rc.handleKeyOffer(relayMsg.ClientID, relayMsg.Data); err != nil {
-					debug.Log("tunnel", "relay-client: key offer error: %v", err)
+			if fn != nil {
+				var ackData AckData
+				if json.Unmarshal(msg.Data, &ackData) == nil && ackData.MessageID != "" {
+					fn("server_ack", ackData.MessageID)
 				}
 			}
-		case "theme_change":
-			rc.deliver(GatewayMessage{
-				Type:      CmdThemeChange,
-				EventID:   relayMsg.EventID,
-				SessionID: relayMsg.SessionID,
-				Data:      relayMsg.Data,
-			})
+			return
 		}
+
+		rc.deliver(msg)
+
+	case "language_change":
+
+		rc.deliver(GatewayMessage{
+			Type:      CmdLanguageChange,
+			EventID:   relayMsg.EventID,
+			SessionID: relayMsg.SessionID,
+			Data:      relayMsg.Data,
+		})
+	case "key_offer":
+		if rc.role == "server" {
+			if err := rc.handleKeyOffer(relayMsg.ClientID, relayMsg.Data); err != nil {
+				debug.Log("tunnel", "relay-client: key offer error: %v", err)
+			}
+		}
+	case "theme_change":
+		rc.deliver(GatewayMessage{
+			Type:      CmdThemeChange,
+			EventID:   relayMsg.EventID,
+			SessionID: relayMsg.SessionID,
+			Data:      relayMsg.Data,
+		})
 	}
 }
 
@@ -734,6 +768,14 @@ func (rc *RelayClient) OnConnected(fn func(info RelayConnectedState)) {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 	rc.onConnected = fn
+}
+
+// OnClientDisconnected registers the callback for the relay's
+// "client_disconnected" notice (remaining clients in the room, 0 = unknown).
+func (rc *RelayClient) OnClientDisconnected(fn func(remaining int)) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	rc.onClientDisconnected = fn
 }
 
 func (rc *RelayClient) OnAck(fn func(ackType, messageID string)) {
