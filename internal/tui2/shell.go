@@ -19,6 +19,7 @@ import (
 	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/imageproto"
 	"github.com/topcheer/go-opentui/opentui"
@@ -184,27 +185,43 @@ type Options struct {
 	OnETunnelSetup         func(subdomain, token string) error
 	OnETunnelLogin         func(onAuthURL func(string)) (<-chan ETunnelLoginResult, error)
 	OnStreamEvent          func(provider.StreamEvent)
-	OnUserPrompt           func(string)
-	OnRestart              func(debug bool)
-	OnUpdateCheck          func() (string, error)
-	OnSkillsChanged        func()
-	OnUpdateApply          func() (string, error)
-	OnUpdateReview         func() (UpdateReview, error)
-	MCPConfigProvider      func() []MCPServerConfigInfo
-	OnMCPSave              func(MCPServerConfigInfo) error
-	IMConfigProvider       func() []IMAdapterConfigInfo
-	OnIMSave               func(original string, in IMAdapterConfigInfo) error
-	OnIMDelete             func(name string) error
-	OnIMBind               func(name string) error
-	OnIMRebind             func(name string) error
-	OnIMUnbind             func(name string) error
-	OnIMClearChannel       func(name string) error
-	OnIMQR                 func(name string) (qr, uri string, err error)
-	OnIMPairingReject      func() error
-	SettingsProvider       func() SettingsInput
-	OnSettingsSave         func(SettingsInput) error
-	PluginProvider         func() []PluginInfo
-	Theme                  *Theme
+	// OnUserPrompt fires for every submitted prompt. sourceAdapter is the IM
+	// adapter that delivered it ("" for local/webui/tunnel input) so mirrors can
+	// skip echoing a message back to the channel it came from.
+	OnUserPrompt func(text, sourceAdapter string)
+	// OnTurnError fires when a turn ends in failure (not cancellation) so IM
+	// mirrors can push a user-facing error to remote channels.
+	OnTurnError func(err error)
+	// OnCronFiring receives the "[cron] firing" system row when a scheduled job
+	// actually starts a turn (not when it is queued or skipped).
+	OnCronFiring func(text string)
+	// OnAskUserQuestion is invoked when a questionnaire opens and again after a
+	// remote partial answer moves to the next unanswered question, so IM mirrors
+	// can push that question to remote channels.
+	OnAskUserQuestion func(req toolpkg.AskUserRequest, questionIndex int)
+	// OnAskUserResolved is invoked after the questionnaire is submitted so IM
+	// mirrors can echo the answers back to remote channels.
+	OnAskUserResolved func(req toolpkg.AskUserRequest, resp toolpkg.AskUserResponse)
+	OnRestart         func(debug bool)
+	OnUpdateCheck     func() (string, error)
+	OnSkillsChanged   func()
+	OnUpdateApply     func() (string, error)
+	OnUpdateReview    func() (UpdateReview, error)
+	MCPConfigProvider func() []MCPServerConfigInfo
+	OnMCPSave         func(MCPServerConfigInfo) error
+	IMConfigProvider  func() []IMAdapterConfigInfo
+	OnIMSave          func(original string, in IMAdapterConfigInfo) error
+	OnIMDelete        func(name string) error
+	OnIMBind          func(name string) error
+	OnIMRebind        func(name string) error
+	OnIMUnbind        func(name string) error
+	OnIMClearChannel  func(name string) error
+	OnIMQR            func(name string) (qr, uri string, err error)
+	OnIMPairingReject func() error
+	SettingsProvider  func() SettingsInput
+	OnSettingsSave    func(SettingsInput) error
+	PluginProvider    func() []PluginInfo
+	Theme             *Theme
 }
 
 type queuedPrompt struct {
@@ -448,6 +465,10 @@ type Shell struct {
 
 	askUserID atomic.Int64
 	askUser   *askUserState
+
+	// promptSourceAdapter is the IM adapter that delivered the prompt currently
+	// being submitted ("" otherwise). UI-thread only; consumed by Submit.
+	promptSourceAdapter string
 
 	findOpen bool
 	findDLG  *widgets.Dialog
@@ -1421,7 +1442,11 @@ func (s *Shell) SubmitCron(text string, queueIfBusy bool) {
 			s.updateHeaderHint()
 			return
 		}
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[cron] firing (%s)", ts)}, true)
+		sysMsg := fmt.Sprintf("[cron] firing (%s)", ts)
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: sysMsg}, true)
+		if s.opts.OnCronFiring != nil {
+			s.opts.OnCronFiring(sysMsg)
+		}
 		s.startTurn(text, nil)
 	})
 }
@@ -1431,6 +1456,13 @@ func (s *Shell) SubmitCron(text string, queueIfBusy bool) {
 // to the agent: they must not be captured by a chat or shell composer mode
 // the human happens to have open.
 func (s *Shell) SubmitExternal(text string) {
+	s.SubmitExternalFrom("", text)
+}
+
+// SubmitExternalFrom is SubmitExternal for a prompt delivered by an IM adapter.
+// The adapter name reaches OnUserPrompt as the prompt origin so the IM echo is
+// not sent back to the very channel the message came from.
+func (s *Shell) SubmitExternalFrom(adapter, text string) {
 	if s == nil || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -1440,6 +1472,8 @@ func (s *Shell) SubmitExternal(text string) {
 			s.forceComposerMode(composerNormal)
 			defer s.forceComposerMode(prev)
 		}
+		s.promptSourceAdapter = adapter
+		defer func() { s.promptSourceAdapter = "" }()
 		s.Submit(text)
 	})
 }
@@ -1465,7 +1499,7 @@ func (s *Shell) forceComposerMode(mode composerMode) {
 func (s *Shell) Submit(text string) {
 	text = strings.TrimSpace(text)
 	if s.opts.OnUserPrompt != nil && text != "" {
-		s.opts.OnUserPrompt(text)
+		s.opts.OnUserPrompt(text, s.promptSourceAdapter)
 	}
 	if text == "" {
 		s.clearDraftForSession(s.activeSess)
@@ -2918,6 +2952,9 @@ func (s *Shell) finishTurn(turn int, err error) {
 				s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI(hint), Done: true}, false)
 			}
 			s.SetStatus("Error")
+			if s.opts.OnTurnError != nil {
+				s.opts.OnTurnError(err)
+			}
 		}
 	} else if s.cancelRequested {
 		canceled = true
