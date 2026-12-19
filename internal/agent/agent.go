@@ -1167,6 +1167,15 @@ func (a *Agent) WorkingDir() string {
 	return a.workingDir
 }
 
+// lastToolName reads a.lastTool under a.mu: executeTool writes it under the
+// lock (agent_tool.go), and the interrupt snapshot in runStreamEpilogue used
+// to read it bare while a cancelled tool call was still in flight.
+func (a *Agent) lastToolName() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.lastTool
+}
+
 func (a *Agent) SessionID() string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -1413,7 +1422,7 @@ func (a *Agent) runStreamEpilogue(ctx context.Context, content []provider.Conten
 
 		MarkInterrupted(sid, InterruptSnapshot{
 			Timestamp:    time.Now(),
-			LastTool:     a.lastTool,
+			LastTool:     a.lastToolName(),
 			Iterations:   runStats.Iterations,
 			FilesTouched: len(runStats.FilesEdited),
 		})
