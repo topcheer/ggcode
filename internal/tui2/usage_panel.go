@@ -29,6 +29,13 @@ func (s *Shell) OpenUsage() {
 		if s.usageInflight {
 			return
 		}
+		// Opening the panel or pressing refresh means "try again now": drop
+		// the usage service's cached failure so the provider really re-probes
+		// (the sidebar ticks every minute and would otherwise hand back the
+		// same error for up to a minute).
+		if s.opts.UsageRetry != nil {
+			s.opts.UsageRetry()
+		}
 		s.usageInflight = true
 		s.usageLoaded = false
 		provider := s.opts.UsageProvider

@@ -612,6 +612,7 @@ func runOpenTUI(
 		ConfigProvider: func() []tui2.SettingInfo { return openTUISettingInfos(cfg) },
 		StatsProvider:  func() string { return backend.SessionStatsMarkdown() },
 		UsageProvider:  func() []tui2.UsageInfo { return openTUIUsageInfos(cfg) },
+		UsageRetry:     func() { openTUIUsageRetry(cfg) },
 		GoalProvider:   func() string { return openTUIGoalReport(workingDir) },
 		OnThemeSelect: func(name string) error {
 			canon, ok := tui2.CanonicalThemeName(name)

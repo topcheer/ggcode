@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -235,18 +236,30 @@ func (MoonshotProbe) Fetch(ctx context.Context, baseURL, apiKey string) (*UsageI
 	return &UsageInfo{Vendor: "moonshot", Balance: f64(float64(payload.Data.AvailableBalance)), Source: "users/me/balance"}, nil
 }
 
+var (
+	defaultServiceOnce sync.Once
+	defaultService     *Service
+)
+
+// DefaultService is the process-wide usage service. Sharing one instance is
+// what makes the success cache and 429 Retry-After pacing work: a caller that
+// builds a new service per refresh (the tui2 sidebar ticks every minute)
+// would hit the vendor on every tick and ignore back off.
 func DefaultService() *Service {
-	s := NewService()
-	s.Register(ZaiProbe{})
-	s.Register(DeepSeekProbe{})
-	s.Register(MoonshotProbe{})
-	s.Register(KimiProbe{})
-	s.Register(MinimaxProbe{})
-	s.Register(AnthropicOAuthProbe{})
-	s.Register(OpenrouterProbe{})
-	s.Register(SiliconflowProbe{})
-	s.Register(VolcengineProbe{})
-	return s
+	defaultServiceOnce.Do(func() {
+		s := NewService()
+		s.Register(ZaiProbe{})
+		s.Register(DeepSeekProbe{})
+		s.Register(MoonshotProbe{})
+		s.Register(KimiProbe{})
+		s.Register(MinimaxProbe{})
+		s.Register(AnthropicOAuthProbe{})
+		s.Register(OpenrouterProbe{})
+		s.Register(SiliconflowProbe{})
+		s.Register(VolcengineProbe{})
+		defaultService = s
+	})
+	return defaultService
 }
 
 func urlHostOf(baseURL string) string {
