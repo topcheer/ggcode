@@ -71,10 +71,38 @@ var (
 	devServerProbeEvery    = time.Second
 )
 
+// devServerProbeTarget normalises a host printed by a dev-server banner to
+// the loopback address the preview may probe, or "" when the host is not
+// loopback and must not be probed at all. Only loopback is probed: a
+// background job's output is untrusted text (a build tool, a test fixture, a
+// fetched page echoed to stdout), and sending GET / to whatever address it
+// mentions would let that text point the user's machine at arbitrary LAN
+// hosts. Wildcard and IPv6 loopback bind addresses are reached on 127.0.0.1;
+// "localhost" is the one name kept, as it resolves to loopback by convention.
+func devServerProbeTarget(host string) string {
+	h := strings.Trim(host, "[]")
+	if ip := net.ParseIP(h); ip != nil {
+		switch {
+		case ip.IsUnspecified(): // 0.0.0.0, ::, [::]: every interface, loopback included
+			return "127.0.0.1"
+		case ip.IsLoopback() && ip.To4() == nil: // ::1
+			return "127.0.0.1"
+		case ip.IsLoopback(): // 127.0.0.0/8: probe the address the server bound
+			return ip.String()
+		}
+		return ""
+	}
+	if strings.EqualFold(h, "localhost") {
+		return "localhost"
+	}
+	return ""
+}
+
 // extractDevServerURLs returns the candidate dev-server URLs on one output
 // line, normalised (wildcard hosts become 127.0.0.1), one per port with the
 // loopback form preferred when a banner prints several hosts for the same
-// port (Vite prints Local + Network).
+// port (Vite prints Local + Network). Non-loopback hosts are dropped, not
+// ranked: see devServerProbeTarget.
 func extractDevServerURLs(line string) []string {
 	type cand struct {
 		url  string
@@ -85,16 +113,14 @@ func extractDevServerURLs(line string) []string {
 		if port < 1 || port > 65535 {
 			return
 		}
-		switch host {
-		case "0.0.0.0", "[::]", "[::1]", "::", "::1":
-			host = "127.0.0.1"
+		host = devServerProbeTarget(host)
+		if host == "" {
+			return
 		}
 		u := fmt.Sprintf("http://%s:%d", host, port)
-		rank := 2 // LAN address
+		rank := 1
 		if host == "localhost" {
 			rank = 0
-		} else if host == "127.0.0.1" {
-			rank = 1
 		}
 		if cur, ok := byPort[port]; !ok || rank < cur.rank {
 			byPort[port] = cand{url: u, rank: rank}
@@ -184,16 +210,27 @@ func (j *CommandJob) sniffDevServers(lines []string) {
 	}
 }
 
+// devServerDial is the TCP dial probeDevServer uses to wait for the listener;
+// a package var so a test can count dials and prove a non-loopback URL
+// causes none.
+var devServerDial = net.DialTimeout
+
 // probeDevServer retries briefly (servers print their URL right before they
-// listen) and accepts only an HTML root document.
+// listen) and accepts only an HTML root document. Only loopback targets are
+// probed (devServerProbeTarget): the gate sits here as well as in
+// extraction so no caller can hand it a LAN address.
 func probeDevServer(url string) bool {
 	client := &http.Client{Timeout: devServerProbeTimeout}
+	hostPort := strings.TrimPrefix(strings.TrimPrefix(url, "http://"), "https://")
+	host, _, err := net.SplitHostPort(hostPort)
+	if err != nil || devServerProbeTarget(host) == "" {
+		return false
+	}
 	for i := 0; i < devServerProbeAttempts; i++ {
 		if i > 0 {
 			time.Sleep(devServerProbeEvery)
 		}
-		host := strings.TrimPrefix(strings.TrimPrefix(url, "http://"), "https://")
-		conn, err := net.DialTimeout("tcp", host, devServerProbeTimeout)
+		conn, err := devServerDial("tcp", hostPort, devServerProbeTimeout)
 		if err != nil {
 			continue
 		}

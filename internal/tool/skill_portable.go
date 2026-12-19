@@ -240,20 +240,40 @@ func importSkill(sourcePath, destDir string) (*SkillManifest, string, error) {
 	}
 
 	skillDir := filepath.Join(destDir, skillName)
-	if err := os.MkdirAll(skillDir, 0755); err != nil {
-		return nil, "", fmt.Errorf("cannot create skill directory: %w", err)
+	// Never merge into an installed skill: a re-import used to drop the new
+	// files over the old directory, leaving stale scripts of the previous
+	// version beside the new SKILL.md. Refuse and let the caller remove the
+	// old copy first.
+	if _, err := os.Stat(skillDir); err == nil {
+		return nil, "", fmt.Errorf("skill %q is already installed at %s; remove it before importing again", skillName, skillDir)
+	} else if !os.IsNotExist(err) {
+		return nil, "", fmt.Errorf("cannot check %s: %w", skillDir, err)
 	}
 
-	for name, data := range files {
-
-		clean := filepath.ToSlash(filepath.Clean(name))
-		if clean != name || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "../") || clean == ".." || strings.Contains(clean, "/../") {
-			return nil, "", fmt.Errorf("refusing to extract file with unsafe path: %s", name)
+	// Validate every entry before anything is written, then extract into a
+	// private staging directory beside the target and rename it into place,
+	// so an unsafe entry or a failed write leaves no half-installed skill.
+	for name := range files {
+		if err := checkSkillBundlePath(name); err != nil {
+			return nil, "", err
 		}
+	}
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return nil, "", fmt.Errorf("cannot create skills directory: %w", err)
+	}
+	staging, err := os.MkdirTemp(destDir, ".ggskill-import-")
+	if err != nil {
+		return nil, "", fmt.Errorf("cannot create staging directory in %s: %w", destDir, err)
+	}
+	defer os.RemoveAll(staging)
+	stagedDir := filepath.Join(staging, skillName)
+
+	for name, data := range files {
+		clean := filepath.ToSlash(filepath.Clean(name))
 		if filepath.Base(clean) == manifestFileName {
 			continue
 		}
-		outPath := filepath.Join(skillDir, filepath.FromSlash(clean))
+		outPath := filepath.Join(stagedDir, filepath.FromSlash(clean))
 		if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
 			return nil, "", fmt.Errorf("cannot create directory for %s: %w", clean, err)
 		}
@@ -261,8 +281,21 @@ func importSkill(sourcePath, destDir string) (*SkillManifest, string, error) {
 			return nil, "", fmt.Errorf("cannot write %s: %w", clean, err)
 		}
 	}
+	if err := os.Rename(stagedDir, skillDir); err != nil {
+		return nil, "", fmt.Errorf("cannot install skill at %s: %w", skillDir, err)
+	}
 
 	return manifest, skillDir, nil
+}
+
+// checkSkillBundlePath rejects a bundle entry that would escape the skill
+// directory when extracted.
+func checkSkillBundlePath(name string) error {
+	clean := filepath.ToSlash(filepath.Clean(name))
+	if clean != name || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "../") || clean == ".." || strings.Contains(clean, "/../") {
+		return fmt.Errorf("refusing to extract file with unsafe path: %s", name)
+	}
+	return nil
 }
 
 func openSkillSource(source string) (io.Reader, func(), error) {

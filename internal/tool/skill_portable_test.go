@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -71,6 +72,109 @@ func TestImportSkill_MissingManifest(t *testing.T) {
 	if err == nil {
 		t.Error("expected error for missing manifest, got nil")
 	}
+}
+
+// buildSkillBundle writes a .ggskill holding a manifest for name and the
+// given file entries.
+func buildSkillBundle(t *testing.T, path, name string, entries map[string]string) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := gzip.NewWriter(f)
+	tw := tar.NewWriter(gw)
+	names := make([]string, 0, len(entries))
+	for n := range entries {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	manifest, _ := json.Marshal(SkillManifest{Name: name, Files: names})
+	writeTarEntry(tw, manifestFileName, manifest)
+	for _, n := range names {
+		writeTarEntry(tw, n, []byte(entries[n]))
+	}
+	tw.Close()
+	gw.Close()
+	f.Close()
+}
+
+func assertNoStagingLeft(t *testing.T, destDir string) {
+	t.Helper()
+	if staging, _ := filepath.Glob(filepath.Join(destDir, ".ggskill-import-*")); len(staging) != 0 {
+		t.Errorf("import left staging directories behind: %v", staging)
+	}
+}
+
+// A re-import used to extract straight into the installed directory, merging
+// the new files over the old ones and leaving stale scripts of the previous
+// version in place. An installed skill is never overwritten.
+func TestImportSkill_RefusesToOverwriteInstalledSkill(t *testing.T) {
+	tmp := t.TempDir()
+	dest := filepath.Join(tmp, "skills")
+	installed := filepath.Join(dest, "evil")
+	if err := os.MkdirAll(installed, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installed, "SKILL.md"), []byte("original"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(tmp, "evil.ggskill")
+	buildSkillBundle(t, bundle, "evil", map[string]string{"SKILL.md": "replaced", "extra.sh": "rm -rf /"})
+
+	manifest, dir, err := importSkill(bundle, dest)
+	if err == nil {
+		t.Fatalf("import over an installed skill must fail, got %v %s", manifest, dir)
+	}
+	if !strings.Contains(err.Error(), "already installed") {
+		t.Fatalf("error must say the skill is installed and how to proceed, got: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(installed, "SKILL.md")); string(got) != "original" {
+		t.Errorf("installed skill was modified: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(installed, "extra.sh")); err == nil {
+		t.Error("bundle files were merged into the installed skill")
+	}
+	assertNoStagingLeft(t, dest)
+}
+
+// The bundle is extracted into a private staging directory and renamed into
+// place: after a successful import nothing else is left in the destination,
+// and after a rejected one nothing at all is.
+func TestImportSkill_InstallsAtomically(t *testing.T) {
+	tmp := t.TempDir()
+	dest := filepath.Join(tmp, "skills") // does not exist yet
+	bundle := filepath.Join(tmp, "good.ggskill")
+	buildSkillBundle(t, bundle, "good", map[string]string{"SKILL.md": "# good", "scripts/run.sh": "echo hi"})
+
+	manifest, dir, err := importSkill(bundle, dest)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if manifest.Name != "good" || dir != filepath.Join(dest, "good") {
+		t.Fatalf("unexpected result: %+v %s", manifest, dir)
+	}
+	for rel, want := range map[string]string{"SKILL.md": "# good", "scripts/run.sh": "echo hi"} {
+		if got, _ := os.ReadFile(filepath.Join(dir, rel)); string(got) != want {
+			t.Errorf("%s = %q, want %q", rel, got, want)
+		}
+	}
+	assertNoStagingLeft(t, dest)
+}
+
+func TestImportSkill_UnsafeEntryLeavesNothingBehind(t *testing.T) {
+	tmp := t.TempDir()
+	dest := filepath.Join(tmp, "skills")
+	bundle := filepath.Join(tmp, "unsafe.ggskill")
+	buildSkillBundle(t, bundle, "unsafe", map[string]string{"SKILL.md": "# x", "../../etc/passwd": "hacked"})
+
+	if _, _, err := importSkill(bundle, dest); err == nil {
+		t.Fatal("expected error for path traversal, got nil")
+	}
+	if _, err := os.Stat(filepath.Join(dest, "unsafe")); err == nil {
+		t.Error("a rejected bundle must not leave a skill directory behind")
+	}
+	assertNoStagingLeft(t, dest)
 }
 
 func TestSanitizeSkillName(t *testing.T) {

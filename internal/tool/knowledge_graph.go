@@ -616,7 +616,14 @@ func (t *KnowledgeGraphTool) load() (*kgStore, error) {
 	}
 	var s kgStore
 	if err := json.Unmarshal(data, &s); err != nil {
-		return nil, fmt.Errorf("corrupt knowledge graph: %w", err)
+		// Start from an empty graph rather than failing every call until the
+		// file is removed by hand; the unreadable file is kept beside it.
+		if rerr := quarantineCorruptStore(t.kgPath()); rerr != nil {
+			return nil, fmt.Errorf("corrupt knowledge graph: %v (cannot move it aside: %w)", err, rerr)
+		}
+		t.cache = &kgStore{Nodes: make(map[string]*kgNode), Edges: []kgEdge{}}
+		t.loaded = true
+		return t.cache, nil
 	}
 	if s.Nodes == nil {
 		s.Nodes = make(map[string]*kgNode)
@@ -648,7 +655,11 @@ func (t *KnowledgeGraphTool) save(s *kgStore) error {
 	}
 	defer unlock()
 
-	if disk := t.readDiskFresh(); disk != nil {
+	disk, derr := t.readDiskFresh()
+	if derr != nil {
+		return derr
+	}
+	if disk != nil {
 		// Deletions recorded by other instances apply to this save too.
 		t.absorbTombstones(disk.Tombstones)
 		if len(t.tombstones) > 0 {
@@ -686,14 +697,21 @@ func (t *KnowledgeGraphTool) save(s *kgStore) error {
 	return os.Rename(tmp, t.kgPath())
 }
 
-func (t *KnowledgeGraphTool) readDiskFresh() *kgStore {
+// readDiskFresh returns the store as it is on disk right now for the
+// read-merge-write in save, or nil when there is nothing to merge (no file,
+// or an unreadable one that was moved aside). A file that became unreadable
+// since load() is quarantined rather than overwritten by the save.
+func (t *KnowledgeGraphTool) readDiskFresh() (*kgStore, error) {
 	data, err := os.ReadFile(t.kgPath())
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var s kgStore
 	if err := json.Unmarshal(data, &s); err != nil {
-		return nil
+		if rerr := quarantineCorruptStore(t.kgPath()); rerr != nil {
+			return nil, fmt.Errorf("corrupt knowledge graph on disk: %v (cannot move it aside: %w)", err, rerr)
+		}
+		return nil, nil
 	}
 	if s.Nodes == nil {
 		s.Nodes = make(map[string]*kgNode)
@@ -701,7 +719,7 @@ func (t *KnowledgeGraphTool) readDiskFresh() *kgStore {
 	if s.Edges == nil {
 		s.Edges = []kgEdge{}
 	}
-	return &s
+	return &s, nil
 }
 
 // absorbTombstones merges on-disk tombstones into this instance's set: a
