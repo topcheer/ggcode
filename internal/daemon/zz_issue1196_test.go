@@ -23,9 +23,7 @@ func TestIssue1196_LiveDaemonWithOldPIDFileNotStale(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = child.Kill() })
 
-	if err := WritePIDFile(pidPath, child.Pid, "sess", workDir); err != nil {
-		t.Fatal(err)
-	}
+	mustWritePIDFile(t, pidPath, child.Pid, "sess", workDir)
 
 	stale := time.Now().Add(-25 * time.Hour)
 	if err := os.Chtimes(pidPath, stale, stale); err != nil {
@@ -68,9 +66,7 @@ func TestIssue1196_CheckExistingDaemonHonorsRealWorkingDir(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = child.Kill() })
 
-	if err := WritePIDFile(pidPath, child.Pid, "sess", workDir); err != nil {
-		t.Fatal(err)
-	}
+	mustWritePIDFile(t, pidPath, child.Pid, "sess", workDir)
 	stale := time.Now().Add(-30 * time.Hour)
 	if err := os.Chtimes(pidPath, stale, stale); err != nil {
 		t.Fatal(err)

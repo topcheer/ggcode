@@ -64,9 +64,7 @@ func TestIssue552A_EnsureDaemonSlotRejectsLiveDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := WritePIDFile(pidPath, child.Pid, "sess", workDir); err != nil {
-		t.Fatal(err)
-	}
+	mustWritePIDFile(t, pidPath, child.Pid, "sess", workDir)
 
 	err = EnsureDaemonSlot(workDir)
 	if err == nil {
@@ -98,9 +96,7 @@ func TestIssue552A_EnsureDaemonSlotPropagatesReadError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := WritePIDFile(pidPath, 4242, "sess", workDir); err != nil {
-		t.Fatal(err)
-	}
+	mustWritePIDFile(t, pidPath, 4242, "sess", workDir)
 	makePIDFileUnreadable(t, pidPath)
 
 	if err := EnsureDaemonSlot(workDir); err == nil {
@@ -141,9 +137,7 @@ func TestIssue552C_ForkFailureRemovesStalePIDFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := WritePIDFile(pidPath, 999999, "sess", workDir); err != nil {
-		t.Fatal(err)
-	}
+	mustWritePIDFile(t, pidPath, 999999, "sess", workDir)
 
 	orig := osStartProcess
 	osStartProcess = func(string, []string, *os.ProcAttr) (*os.Process, error) {
@@ -170,18 +164,14 @@ func TestIssue552E_CleanupDaemonOwnership(t *testing.T) {
 
 	child := spawnDaemonLikeChild(t)
 	t.Cleanup(func() { _ = child.Kill() })
-	if err := WritePIDFile(pidPath, child.Pid, "sess", workDir); err != nil {
-		t.Fatal(err)
-	}
+	mustWritePIDFile(t, pidPath, child.Pid, "sess", workDir)
 	CleanupDaemon(workDir)
 	if _, statErr := os.Stat(pidPath); os.IsNotExist(statErr) {
 		t.Fatal("REGRESSION: foreground cleanup deleted the background daemon's PID file (#552-E)")
 	}
 
 	_ = os.Remove(pidPath)
-	if err := WritePIDFile(pidPath, os.Getpid(), "sess", workDir); err != nil {
-		t.Fatal(err)
-	}
+	mustWritePIDFile(t, pidPath, os.Getpid(), "sess", workDir)
 	CleanupDaemon(workDir)
 	if _, statErr := os.Stat(pidPath); !os.IsNotExist(statErr) {
 		t.Fatal("own PID file should be removed")

@@ -8,6 +8,9 @@ import (
 	"runtime"
 
 	"github.com/spf13/cobra"
+
+	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 func newReportCmd() *cobra.Command {
@@ -94,5 +97,24 @@ func openBrowserOut(path string) {
 	default:
 		return
 	}
-	_ = c.Start()
+	startBrowserLauncher(c)
+}
+
+// waitBrowserLauncher reaps the browser launcher off the caller's goroutine. A
+// variable so the regression test can observe that the reap happens.
+var waitBrowserLauncher = func(c *exec.Cmd) { _ = c.Wait() }
+
+// startBrowserLauncher runs the platform launcher (`open`, `xdg-open`,
+// `cmd /c start`) and reaps it in the background: the launcher exits as soon as
+// it has handed the URL to the browser, but without a Wait every call left a
+// zombie behind for the life of the process.
+func startBrowserLauncher(c *exec.Cmd) {
+	if c == nil {
+		return
+	}
+	if err := c.Start(); err != nil {
+		debug.Log("cmd", "open browser: %v", err)
+		return
+	}
+	safego.Go("cmd.browserLauncher", func() { waitBrowserLauncher(c) })
 }

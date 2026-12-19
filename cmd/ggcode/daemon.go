@@ -93,7 +93,7 @@ func newDaemonCmd(cfgFile *string) *cobra.Command {
 			}
 
 			if backgroundFlag {
-				return startBackgroundDaemon(cfg, resolvedCfg, bypassFlag, resumeID, newSession, fullLoadFlag)
+				return startBackgroundDaemon(cfg, resolvedCfg, bypassFlag, resumeID, newSession, fullLoadFlag, etunnelFlag)
 			}
 
 			noIM, _ := cmd.Flags().GetBool("__no-im")
@@ -120,7 +120,7 @@ func newDaemonCmd(cfgFile *string) *cobra.Command {
 	return cmd
 }
 
-func startBackgroundDaemon(cfg *config.Config, cfgFile string, bypass bool, resumeID string, newSession bool, fullLoad bool) error {
+func startBackgroundDaemon(cfg *config.Config, cfgFile string, bypass bool, resumeID string, newSession bool, fullLoad bool, etunnel bool) error {
 	workingDir, _ := os.Getwd()
 	lang := daemon.ResolveLang(cfg.Language)
 
@@ -128,6 +128,20 @@ func startBackgroundDaemon(cfg *config.Config, cfgFile string, bypass bool, resu
 		return err
 	}
 
+	pid, err := daemon.ForkIntoBackground(cfgFile, workingDir, "", backgroundExtraArgs(bypass, resumeID, newSession, fullLoad, etunnel)...)
+	if err != nil {
+		return fmt.Errorf("starting background daemon: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "%s\n", daemon.Tr(lang, "daemon.started_bg", pid))
+	fmt.Fprintf(os.Stderr, "%s\n", daemon.Tr(lang, "daemon.workdir", workingDir))
+	return nil
+}
+
+// backgroundExtraArgs are the flags `daemon -b` appends to the child argv.
+// --bypass is always spelled out so it overrides an inherited copy, and
+// --etunnel is named here because DaemonChildArgv drops it from the inherited
+// argv (the child only gets the tunnel when it is passed explicitly).
+func backgroundExtraArgs(bypass bool, resumeID string, newSession bool, fullLoad bool, etunnel bool) []string {
 	extraArgs := []string{"--bypass=" + fmt.Sprintf("%v", bypass)}
 	if resumeID != "" {
 		extraArgs = append(extraArgs, "--resume="+resumeID)
@@ -138,13 +152,10 @@ func startBackgroundDaemon(cfg *config.Config, cfgFile string, bypass bool, resu
 	if fullLoad {
 		extraArgs = append(extraArgs, "--full")
 	}
-	pid, err := daemon.ForkIntoBackground(cfgFile, workingDir, "", extraArgs...)
-	if err != nil {
-		return fmt.Errorf("starting background daemon: %w", err)
+	if etunnel {
+		extraArgs = append(extraArgs, "--etunnel")
 	}
-	fmt.Fprintf(os.Stderr, "%s\n", daemon.Tr(lang, "daemon.started_bg", pid))
-	fmt.Fprintf(os.Stderr, "%s\n", daemon.Tr(lang, "daemon.workdir", workingDir))
-	return nil
+	return extraArgs
 }
 
 func unbindBelongsToWorkspace(bindingWorkspace, daemonWorkspace string) bool {
@@ -288,26 +299,14 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 	agentruntime.InitGlobalSectionCollector(workingDir)
 	defer agentruntime.StopGlobalSectionCollector()
 
-	var a2aReg *a2a.Registry
+	var a2aReg a2aRegistrySlot
 
 	buildCurrentSystemPrompt := func() (string, []string) {
-		remoteAgentsInfo := ""
-		if a2aReg != nil {
-			if instances := a2aReg.CachedInstances(); len(instances) > 0 {
-				remoteAgentsInfo = a2a.FormatRemoteAgents(instances, nil)
-			}
-		}
-		return agentruntime.BuildInteractiveSystemPromptWithPromptRefs(cfg, workingDir, mode, registry, commandMgr, autoMem, projectAutoMem, gitStatus, remoteAgentsInfo)
+		return agentruntime.BuildInteractiveSystemPromptWithPromptRefs(cfg, workingDir, mode, registry, commandMgr, autoMem, projectAutoMem, gitStatus, a2aReg.remoteAgentsInfo())
 	}
 	systemPrompt, promptSkillRefs := buildCurrentSystemPrompt()
 
 	skillTool.SystemPromptBuilder = func(task, agentType string) string {
-		remoteAgentsInfo := ""
-		if a2aReg != nil {
-			if instances := a2aReg.CachedInstances(); len(instances) > 0 {
-				remoteAgentsInfo = a2a.FormatRemoteAgents(instances, nil)
-			}
-		}
 		return agentruntime.BuildSubAgentSystemPrompt(agentruntime.SubAgentPromptContext{
 			Cfg:              cfg,
 			WorkingDir:       workingDir,
@@ -316,7 +315,7 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 			GlobalAutoMem:    autoMem,
 			ProjectAutoMem:   projectAutoMem,
 			GitStatus:        func() string { return detectGitStatus(workingDir) },
-			RemoteAgentsInfo: func() string { return remoteAgentsInfo },
+			RemoteAgentsInfo: a2aReg.remoteAgentsInfo,
 		}, task, agentType)
 	}
 	_ = registry.Register(skillTool)
@@ -1008,18 +1007,22 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 	var a2aStopRefresh func()
 	if !cfg.A2A.Disabled {
 
-		a2aSrv, a2aReg, a2aHandler, a2aStopRefresh, err = startA2AServer(cfg, ag, registry, workingDir, seatIdentityLookup(func() *lanchat.Hub { return lanchatHub }))
+		// Published to the prompt builders through the atomic slot: the IM
+		// adapters started above may rebuild the prompt right now.
+		var reg *a2a.Registry
+		a2aSrv, reg, a2aHandler, a2aStopRefresh, err = startA2AServer(cfg, ag, registry, workingDir, seatIdentityLookup(func() *lanchat.Hub { return lanchatHub }))
+		a2aReg.store(reg)
 		if err != nil {
 			debug.Log("daemon", "A2A server start failed: %v", err)
 			fmt.Fprintf(os.Stderr, "A2A server warning: %v\n", err)
 		} else {
 			a2aBgCtx, a2aBgCancel := context.WithCancel(context.Background())
-			a2aReg.StartBackgroundRefresh(a2aBgCtx)
+			reg.StartBackgroundRefresh(a2aBgCtx)
 			defer func() {
 				a2aBgCancel()
 
 				a2aStopRefresh()
-				_ = a2aReg.Unregister()
+				_ = reg.Unregister()
 				if lanchatHub != nil {
 					lanchatHub.Close()
 				}
@@ -1029,7 +1032,7 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 
 			chatStore := lanchat.NewStore(filepath.Join(config.ConfigDir(), "lanchat"))
 			lanchatHub = lanchat.NewHub(
-				a2aReg.SelfID(),
+				reg.SelfID(),
 				"daemon",
 				a2aSrv.Endpoint(),
 				cfg.LanChat.EffectiveAPIKey(),
@@ -1039,7 +1042,7 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 			lanchatHub.SetRequireAgentApproval(cfg.LanChat.RequireApprovalForAgents)
 			// #5616: lazy seat-nick republish (hub identity restores async);
 			// fires on every sync tick below once the nick is known.
-			republishSeatNick := seatNickRepublisher(lanchatHub, a2aReg)
+			republishSeatNick := seatNickRepublisher(lanchatHub, reg)
 			republishSeatNick()
 
 			ag.SetSystemPromptInjector(func() string {
@@ -1078,7 +1081,7 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 
 			safego.Go("daemon.lanchat.syncPeers", func() {
 				syncPeers := func() {
-					instances := a2aReg.CachedInstances()
+					instances := reg.CachedInstances()
 					if instances == nil {
 						return
 					}
@@ -1114,7 +1117,7 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 			// the local address instead of advertising a dead one until the
 			// daemon restarts.
 			netwatch := &a2a.NetworkWatcher{Interval: 5 * time.Second, OnChange: func(_, _ string) {
-				renewAfterNetworkChange(a2aSrv, a2aReg, lanchatHub)
+				renewAfterNetworkChange(a2aSrv, reg, lanchatHub)
 			}}
 			// Registered after the a2a teardown defer, so LIFO stops the watcher
 			// first and waits for any in-flight refresh before Unregister/Close.
@@ -1308,10 +1311,11 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 		}
 	})
 	webuiSrv.SetA2ADiscoverFn(func() []webui.A2ADiscoveredInstance {
-		if a2aReg == nil {
+		reg := a2aReg.load()
+		if reg == nil {
 			return nil
 		}
-		instances := a2aReg.CachedInstances()
+		instances := reg.CachedInstances()
 		var result []webui.A2ADiscoveredInstance
 		for _, inst := range instances {
 			result = append(result, webui.A2ADiscoveredInstance{
@@ -1601,18 +1605,16 @@ loop:
 				break loop
 			case 'd':
 
-				var detachExtra []string
-				if runtimeBypassActive(policy, mode) {
-					detachExtra = append(detachExtra, "--bypass")
+				// DaemonChildArgv strips the stale --follow/--etunnel from the
+				// inherited argv; the live state rides in the explicit flags.
+				handoff := daemonHandoff{
+					bypass:   runtimeBypassActive(policy, mode),
+					follow:   followActive,
+					tunnel:   core.Tunnel.GetShareInfo() != nil,
+					fullLoad: fullLoad,
+					etunnel:  etAuto,
 				}
-				if core.Tunnel.GetShareInfo() != nil {
-					detachExtra = append(detachExtra, "--tunnel")
-				}
-				if fullLoad {
-					detachExtra = append(detachExtra, "--full")
-				}
-
-				if detachToBackground(lang, cfgFile, workingDir, ses.ID, detachExtra) {
+				if detachToBackground(lang, cfgFile, workingDir, ses.ID, handoff.detachFlags()) {
 					detachedToBackground = true
 					break loop
 				}
@@ -1754,26 +1756,16 @@ loop:
 
 		runfile.Remove(ses.ID)
 
-		var args []string
-
-		if cfgFile != "" {
-			args = append(args, "--config", cfgFile)
-		}
-		args = append(args, "daemon", "--follow")
-		args = append(args, "--__daemonized")
-		if ses.ID != "" {
-			args = append(args, "--resume", ses.ID)
-		}
-		if bypass {
-			args = append(args, "--bypass")
-		}
-
-		if startTunnel || core.Tunnel.GetShareInfo() != nil {
-			args = append(args, "--tunnel")
-		}
-		if fullLoad {
-			args = append(args, "--full")
-		}
+		// The restart argv is rebuilt from scratch (nothing is inherited), so every
+		// runtime-toggled flag must be named here: --etunnel used to be dropped
+		// and --follow forced on even after 'f' switched it off.
+		args := daemonHandoff{
+			bypass:   bypass,
+			follow:   followActive,
+			tunnel:   startTunnel || core.Tunnel.GetShareInfo() != nil,
+			fullLoad: fullLoad,
+			etunnel:  etAuto,
+		}.restartArgv(cfgFile, ses.ID)
 
 		env := os.Environ()
 		if bridge.ConsumeRestartDebug() {
