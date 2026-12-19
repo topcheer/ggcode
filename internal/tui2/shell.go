@@ -116,6 +116,10 @@ type Options struct {
 	ConfigProvider      func() []SettingInfo
 	StatsProvider       func() string
 	UsageProvider       func() []UsageInfo
+	// UsageRetry makes the next UsageProvider call re-probe instead of
+	// returning a cached failure (called when the usage panel opens or the
+	// user refreshes it).
+	UsageRetry          func()
 	GoalProvider        func() string
 	OnDiagnostic        func(kind, arg string) (string, error)
 	OnInitProject       func() (string, error)

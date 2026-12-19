@@ -103,6 +103,23 @@ func openTUIUsageInfos(cfg *config.Config) []tui2.UsageInfo {
 	return []tui2.UsageInfo{out}
 }
 
+// openTUIUsageRetry makes the next openTUIUsageInfos re-probe the active
+// endpoint instead of reading a cached failure back (the usage panel was
+// opened or refreshed). A vendor that asked for back off keeps its pacing.
+func openTUIUsageRetry(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	resolved, err := cfg.ResolveEndpointSelection(cfg.Vendor, cfg.Endpoint, cfg.Model)
+	if err != nil || resolved == nil || resolved.BaseURL == "" {
+		return
+	}
+	svc := usage.DefaultService()
+	if vendor := svc.Resolve(resolved.BaseURL); vendor != "" {
+		svc.RetryNow(vendor)
+	}
+}
+
 // openTUIGoalReport renders .ggcode/goal-graph.json as Markdown for /goal.
 func openTUIGoalReport(workingDir string) string {
 	path := filepath.Join(workingDir, ".ggcode", "goal-graph.json")

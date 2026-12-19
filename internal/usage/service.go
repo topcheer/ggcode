@@ -9,8 +9,11 @@ import (
 )
 
 const (
-	cacheTTL    = 3 * time.Minute
-	negativeTTL = time.Minute
+	cacheTTL = 3 * time.Minute
+	// negativeTTL is how long a failed probe is served from the cache. It is
+	// shorter than the sidebar's 60s tick so the tick after a failure always
+	// re-probes instead of reading the stale error back.
+	negativeTTL = 45 * time.Second
 	httpTimeout = 10 * time.Second
 )
 
@@ -133,6 +136,23 @@ func (s *Service) Get(ctx context.Context, vendor, baseURL, apiKey string) (*Usa
 func (s *Service) Invalidate(vendor string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.cached, vendor)
+}
+
+// RetryNow drops a cached failure so the next Get re-probes right away (the
+// user pressed refresh). A vendor that asked for back off (429 Retry-After)
+// keeps its pacing: that entry stays until its Retry-After has elapsed.
+func (s *Service) RetryNow(vendor string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.cached[vendor]
+	if !ok || c.err == nil {
+		return
+	}
+	var rl *RateLimitedError
+	if errors.As(c.err, &rl) && rl.RetryAfter > 0 && time.Since(c.at) < negativeTTL {
+		return
+	}
 	delete(s.cached, vendor)
 }
 

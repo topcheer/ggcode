@@ -75,6 +75,13 @@ func TestSidebarVendorUsageRowsRenderBalanceWindowsAndErrors(t *testing.T) {
 	if rows[errIdx].Action == nil {
 		t.Fatal("probe failed row should open the usage panel for details")
 	}
+	// A 429 is back off, not a dead probe: the row says so.
+	sh.sidebarUsage = []UsageInfo{{Vendor: "volcengine", Error: "rate limited (retry after 10m0s)"}}
+	rows = sh.sidebarDashboardRows()
+	if findSidebarDashRow(rows, "rate limited") < 0 || findSidebarDashRow(rows, "probe failed") >= 0 {
+		t.Fatalf("rate-limited row should be labelled as back off: %+v", rows)
+	}
+	sh.sidebarUsage = []UsageInfo{{Vendor: "volcengine", Error: "unauthorized"}}
 
 	// Chinese localization covers the new labels.
 	sh.language = "zh"
@@ -196,4 +203,34 @@ func TestRunStartsSidebarUsageRefresh(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not exit after Quit")
 	}
+}
+
+// Opening the usage panel or pressing refresh means "try again now": the
+// UsageRetry hook runs before every provider call so a cached failure is
+// dropped, and the sidebar keeps its own automatic refresh.
+func TestUsagePanelRetriesOnOpenAndRefresh(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var retries, calls atomic.Int32
+	sh := New(Options{
+		App:         app,
+		SessionName: "usage-retry",
+		Backend:     &fakeBackend{},
+		UsageProvider: func() []UsageInfo {
+			calls.Add(1)
+			return []UsageInfo{{Vendor: "zai", Error: "boom"}}
+		},
+		UsageRetry: func() { retries.Add(1) },
+	})
+	startRun(t, app)
+	uiEval(t, app, func() bool { sh.OpenUsage(); return true })
+	waitForUI(t, app, "usage panel fetched", func() bool {
+		return sh.usagePanel != nil && sh.usageLoaded && calls.Load() == 1
+	})
+	if retries.Load() != 1 {
+		t.Fatalf("retries = %d, want the hook before the fetch on open", retries.Load())
+	}
+
+	sim.InjectKey(tcell.KeyRune, 'r', 0)
+	waitForUI(t, app, "refresh re-fetched", func() bool { return calls.Load() == 2 && retries.Load() == 2 })
 }

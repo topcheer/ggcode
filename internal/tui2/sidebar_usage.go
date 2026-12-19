@@ -88,8 +88,14 @@ func (s *Shell) sidebarVendorUsageRows(width int, th Theme) []sidebarDashRow {
 	}
 	rows := []sidebarDashRow{s.sidebarLinkRow(s.trUI("Usage"), u.Vendor, th, s.OpenUsage)}
 	if u.Error != "" {
+		// A rate limit is the vendor's Retry-After at work, not a dead probe:
+		// say so, the panel shows the error and the back-off details.
+		label := s.trUI("probe failed")
+		if strings.Contains(u.Error, "rate limited") {
+			label = s.trUI("rate limited")
+		}
 		rows = append(rows, sidebarDashRow{
-			Segments: []sidebarDashSeg{seg(s.trUI("probe failed"), th.Danger, false)},
+			Segments: []sidebarDashSeg{seg(label, th.Danger, false)},
 			Action:   s.OpenUsage,
 		})
 		return rows
