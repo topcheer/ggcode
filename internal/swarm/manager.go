@@ -305,36 +305,39 @@ func (m *Manager) Shutdown() {
 	m.manifestMu.Unlock()
 }
 
-// swarmTeardownLoopWait bounds how long Shutdown waits for teammate loops.
-// Loops exit on the cancelled context within a poll interval, so this only
-// matters for an agent call that ignores cancellation.
-const swarmTeardownLoopWait = 3 * time.Second
+// swarmTeardownLoopWait bounds how long Shutdown / ShutdownTeammate wait for a
+// teammate loop. Loops exit on the cancelled context within a poll interval, so
+// this only matters for an agent call that ignores cancellation. Var (not
+// const) so tests can shorten it.
+var swarmTeardownLoopWait = 3 * time.Second
 
 // waitTeammateLoopDone waits until tm's loop goroutine has exited (its done
-// channel closed) or the deadline passes.
-func waitTeammateLoopDone(tm *Teammate, deadline time.Time) {
+// channel closed) or the deadline passes, and reports whether it exited.
+func waitTeammateLoopDone(tm *Teammate, deadline time.Time) bool {
 	tm.mu.Lock()
 	done := tm.done
 	tm.mu.Unlock()
 	if done == nil {
-		return
+		return true
 	}
 	select {
 	case <-done:
-		return
+		return true
 	default:
 	}
 	remaining := time.Until(deadline)
 	if remaining <= 0 {
 		debug.Log("swarm", "teardown: teammate %s loop still running at the wait deadline", tm.ID)
-		return
+		return false
 	}
 	timer := time.NewTimer(remaining)
 	defer timer.Stop()
 	select {
 	case <-done:
+		return true
 	case <-timer.C:
 		debug.Log("swarm", "teardown: teammate %s loop still running after %s", tm.ID, remaining)
+		return false
 	}
 }
 
@@ -777,9 +780,18 @@ func (m *Manager) ShutdownTeammate(teamID, tmID string) error {
 	tm.EndedAt = time.Now()
 	tm.mu.Unlock()
 
+	// Let the loop exit before stamping the journal, like Shutdown does: a
+	// loop still appending after the footer would leave events behind a
+	// "clean" marker. A loop that ignores cancellation past the deadline is
+	// stamped "crashed" so RestoreTeam WARNs instead of trusting the marker.
+	footer := "clean"
+	if !waitTeammateLoopDone(tm, time.Now().Add(swarmTeardownLoopWait)) {
+		footer = "crashed"
+	}
+
 	// P1: graceful per-member shutdown marker. P2: drop the member from
 	// the persisted manifest.
-	m.flushTeammateFooter(tm, "clean")
+	m.flushTeammateFooter(tm, footer)
 	team.removeTeammate(tmID)
 	if err := m.removeManifestTeammate(teamID, tmID); err != nil {
 		debug.Log("swarm", "manifest member removal for %s/%s failed: %v", teamID, tmID, err)
