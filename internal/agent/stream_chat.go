@@ -98,6 +98,18 @@ func (a *Agent) streamChatResponse(ctx context.Context, msgs []provider.Message,
 			truncated = event.Truncated
 			policyBlocked = event.PolicyBlocked
 
+			// The provider hit EOF before the protocol's terminal marker
+			// ([DONE]/finish_reason, message_stop, response.completed): the
+			// partial output is kept, but the user must not read it as a
+			// clean end of turn.
+			if event.Incomplete {
+				debug.Log("agent", "stream ended without a completion marker (Incomplete=true); output may be cut")
+				onEvent(provider.StreamEvent{
+					Type: provider.StreamEventSystem,
+					Text: "[stream ended without a completion marker - output may be incomplete] ",
+				})
+			}
+
 			if event.Confidence != nil {
 				conf := *event.Confidence
 				debug.Log("agent", "turn confidence: avg token logprob %.3f", conf)
