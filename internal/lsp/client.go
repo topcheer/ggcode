@@ -1207,13 +1207,44 @@ func (c *stdioClient) write(msg rpcEnvelope) error {
 
 const maxRPCContentLength = 64 << 20
 
+// maxRPCHeaderBytes bounds the whole header block (every line before the blank
+// line). Each header line used to be read with ReadString('\n'), which buffers
+// without limit, so a server that never sent a newline grew the buffer until
+// the process OOMed; a stream of endless short header lines looped forever.
+const maxRPCHeaderBytes = 64 << 10
+
+// readRPCHeaderLine reads one '\n'-terminated line without ever buffering more
+// than maxRPCHeaderBytes for it.
+func readRPCHeaderLine(r *bufio.Reader) (string, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		line = append(line, chunk...)
+		if len(line) > maxRPCHeaderBytes {
+			return "", fmt.Errorf("lsp: header line exceeds %d bytes without a newline (server misbehaving?)", maxRPCHeaderBytes)
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return string(line), nil
+	}
+}
+
 func readRPCMessage(r *bufio.Reader) (rpcEnvelope, error) {
 	var msg rpcEnvelope
 	contentLength := 0
+	headerBytes := 0
 	for {
-		line, err := r.ReadString('\n')
+		line, err := readRPCHeaderLine(r)
 		if err != nil {
 			return msg, err
+		}
+		headerBytes += len(line)
+		if headerBytes > maxRPCHeaderBytes {
+			return msg, fmt.Errorf("lsp: header block exceeds %d bytes (server misbehaving?)", maxRPCHeaderBytes)
 		}
 		line = strings.TrimSpace(line)
 		if line == "" {
