@@ -363,7 +363,16 @@ func (h *OAuthHandler) DeleteServerToken() error {
 	h.mu.Lock()
 	h.skipCanonical = true
 	h.mu.Unlock()
-	return h.store.Delete(h.legacyProviderID())
+	// SaveToken persists under both the legacy per-server key and the shared
+	// issuer|resource key; a fresh handler (skipCanonical=false) would still
+	// load the canonical copy, so "delete" has to clear every variant.
+	var firstErr error
+	for _, key := range h.providerIDCandidates() {
+		if err := h.store.Delete(key); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 func (h *OAuthHandler) Handle401(resp *http.Response) (bool, error) {

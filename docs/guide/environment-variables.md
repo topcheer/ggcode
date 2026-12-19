@@ -34,6 +34,7 @@ ggcode reads configuration from `GGCODE_*` environment variables. Unless noted o
 |----------|---------|-----------------|
 | `GGCODE_TOOL_DEDUP` | Kill switch for the tool-result dedup ledger. | `0` disables the ledger entirely. |
 | `GGCODE_TOOL_SEARCH` | Dynamic tool search: with 20 or more MCP tools, their schemas are hidden behind the `tool_search` meta-tool instead of being sent with every request. | `off` disables; default on. `on` is accepted but redundant, and neither value bypasses the 20-tool gate. |
+| `GGCODE_MCP_REQUEST_TIMEOUT_SECS` | Per-request deadline for every JSON-RPC call to an MCP server (tool calls, capability listings, `initialize`). Raise it for servers whose tools legitimately run longer than the default. | Positive integer seconds; default 120. Unset, `0`, negative or malformed values keep the default. |
 | `GGCODE_JOB_MEM_LIMIT` | Per-background-job memory limit. | Bytes (uint). |
 | `GGCODE_CODE_INDEX_MAX_TERMS` | Cap on code index terms (see [Code Search & Index](code-index.md)). | Integer; default 1500000, negative = unlimited. |
 | `GGCODE_BROWSER_PROFILE_GC` | Toggle GC of leaked browser profiles. | `0` disables. |

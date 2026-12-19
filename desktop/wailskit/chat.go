@@ -611,6 +611,12 @@ func (b *ChatBridge) finishRun(err error) {
 	}
 	b.finished = true
 
+	// A cancelled run never receives the Done/Error stream event that would
+	// normally clear these flags, so the trailing reasoning/assistant entries
+	// stayed Streaming in liveHistory (frontend spinner never stopped).
+	// Finalize them on every exit path, not only on Done/Error.
+	b.finalizeLiveReasoningLocked()
+	b.finalizeStreamingAssistantLocked()
 	b.finalizeStreamingToolsLocked()
 
 	superseded := b.activeRunGen != 0 && b.activeRunGen != b.runGeneration
@@ -2036,6 +2042,12 @@ func (b *ChatBridge) CompleteMCPOAuth(ctx context.Context, serverName string) er
 	}
 
 	handler := oauthErr.Handler
+	// The loopback callback listener started by StartMCPOAuth must be released on
+	// every exit path. Returning on the timeout/exchange/save error without this
+	// left the listener goroutine (and its port) alive until the next successful
+	// login or process exit. Idempotent with the explicit success-path call.
+	defer handler.ShutdownCallbackServer()
+
 	completeCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 

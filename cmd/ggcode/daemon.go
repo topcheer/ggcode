@@ -835,6 +835,10 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 					fmt.Fprintf(os.Stderr, "\x1b[31m  MCP OAuth failed for %s: %v\x1b[0m\r\n", serverName, err)
 					return
 				}
+				// StartAuthFlow owns a loopback callback listener; release it on every
+				// exit path (callback timeout, exchange/save failure, success) so the
+				// goroutine and port do not leak for the life of the daemon.
+				defer handler.ShutdownCallbackServer()
 				fmt.Fprintf(os.Stderr, "\x1b[33m\u2b21 MCP OAuth: %s\x1b[0m\r\n", serverName)
 				fmt.Fprintf(os.Stderr, "\x1b[36m  Visit: %s\x1b[0m\r\n", authorizeURL)
 				cbCtx, cbCancel := context.WithTimeout(context.Background(), 5*time.Minute)

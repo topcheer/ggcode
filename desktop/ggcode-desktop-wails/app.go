@@ -635,9 +635,17 @@ end if
 set savedDelimiters to AppleScript's text item delimiters
 set AppleScript's text item delimiters to {linefeed}
 set result to out as text
-set AppleScript's text item delimiters to savedDelimiters
-return result`
-	cmd := exec.Command("osascript", "-e", script)
+	set AppleScript's text item delimiters to savedDelimiters
+	return result`
+	// The pasteboard query goes through System Events; when that helper is
+	// wedged the Wails binding used to block forever because the process had
+	// no deadline. Bounded so the frontend always gets an answer.
+	ctx, cancel := context.WithTimeout(context.Background(), clipboardOSScriptTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "osascript", "-e", script)
+	// The kill only reaches osascript itself; a grandchild holding the output
+	// pipes would keep Output() blocked past the deadline without WaitDelay.
+	cmd.WaitDelay = clipboardOSScriptTimeout
 	output, err := cmd.Output()
 	if err != nil {
 
@@ -645,6 +653,10 @@ return result`
 	}
 	return parseClipboardPathOutput(string(output)), nil
 }
+
+// clipboardOSScriptTimeout bounds one osascript clipboard read. Var (not
+// const) so tests can shorten it.
+var clipboardOSScriptTimeout = 10 * time.Second
 
 func parseClipboardPathOutput(output string) []string {
 	var paths []string
