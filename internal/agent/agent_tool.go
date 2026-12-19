@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	runtimedebug "runtime/debug"
 	"strconv"
@@ -583,6 +582,15 @@ func (a *Agent) executeToolInner(ctx context.Context, tc provider.ToolCallDelta)
 	workDir := a.workingDir
 	a.mu.RUnlock()
 
+	// Rebind the tool to the agent's current tree before any dispatch below:
+	// edit_file / write_file / the multi-file tools return early and never
+	// reached the sync that used to sit after this block, and for the many
+	// tools registered by value that sync was a no-op anyway. Without it a
+	// relative path after enter_worktree resolved against the old tree.
+	if rebound := a.tools.WithWorkingDir(tc.Name, workDir); rebound != nil {
+		t = rebound
+	}
+
 	// #5212: raw git branch -D bypasses every tool-seam guard, so probe
 	// BEFORE execution and hard-block while unpushed commits exist (the
 	// post-exec advisory below cannot save a branch that is already gone).
@@ -624,8 +632,6 @@ func (a *Agent) executeToolInner(ctx context.Context, tc provider.ToolCallDelta)
 	if tc.Name == "undo_edit" {
 		return a.executeUndoEdit(ctx, tc, env)
 	}
-
-	syncToolWorkingDir(t, workDir)
 
 	a.mu.Lock()
 	a.lastTool = t.Name()
@@ -1884,28 +1890,6 @@ func buildMultiFileDiffText(plans []tool.PlannedFileEdit) (string, bool) {
 		hasChanges = true
 	}
 	return out.String(), hasChanges
-}
-
-var toolWorkingDirMu sync.Mutex
-
-func syncToolWorkingDir(t tool.Tool, dir string) {
-	toolWorkingDirMu.Lock()
-	defer toolWorkingDirMu.Unlock()
-
-	v := reflect.ValueOf(t)
-	if v.Kind() == reflect.Ptr {
-		if v.IsNil() {
-			return
-		}
-		v = v.Elem()
-	}
-	if v.Kind() != reflect.Struct {
-		return
-	}
-	f := v.FieldByName("WorkingDir")
-	if f.IsValid() && f.CanSet() && f.Kind() == reflect.String {
-		f.SetString(dir)
-	}
 }
 
 func truncateString(s string, maxLen int) string {
