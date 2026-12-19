@@ -442,6 +442,14 @@ var zhUIStrings = map[string]string{
 	"Locked by a SUSPENDED instance (PID %d): `fg` in its terminal or `kill -CONT %d` to resume it, `kill -KILL %d` to stop it": "该会话被已挂起的实例锁定（PID %d）：在其终端 fg 或 kill -CONT %d 恢复，或 kill -KILL %d 结束它",
 	"locked":    "已锁定",
 	"suspended": "已挂起",
+
+	"This workspace":   "本工作区",
+	"Other workspaces": "其他工作区",
+	"agent active":     "agent 活跃",
+	"agent idle":       "agent 空闲",
+	"Owner session":    "所属会话",
+	"unassigned":       "未分配",
+	"Bound in another workspace; binding it here moves the channel to this workspace.": "绑定在其他工作区；在此处绑定会把该频道迁移到本工作区。",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or

@@ -41,7 +41,7 @@ func TestOpenTUIIMInfosFromConfigAndActionValidation(t *testing.T) {
 		"telegram": {Enabled: true, Platform: "telegram"},
 		"slack":    {Enabled: false, Platform: "slack"},
 	}
-	infos := openTUIIMInfos(cfg, nil)
+	infos := openTUIIMInfos(cfg, nil, "", "")
 	if len(infos) != 2 {
 		t.Fatalf("IM infos = %+v", infos)
 	}
@@ -335,4 +335,70 @@ func TestWireOpenTUIWebUIEnablesChatWebSocket(t *testing.T) {
 		t.Fatalf("WebUI chat websocket handshake failed: %v", err)
 	}
 	_ = ws.Close()
+}
+
+// The /im snapshot lists channels bound in other workspaces too, with the
+// owning workspace and session, and says whether that session is still live.
+func TestOpenTUIIMInfosReportsOtherWorkspaceBindingsWithOwnerState(t *testing.T) {
+	mgr := newTestIMManager(t)
+	// A channel bound by session s-1 in another workspace...
+	otherWS := t.TempDir()
+	goneWS := t.TempDir()
+	ws := t.TempDir()
+	mgr.BindSession(im.SessionBinding{SessionID: "s-1", Workspace: otherWS})
+	if _, err := mgr.BindChannel(im.ChannelBinding{Adapter: "other-slack", ChannelID: "C1", Platform: "slack"}); err != nil {
+		t.Fatalf("bind other-slack: %v", err)
+	}
+	// ...and one whose owning session is long gone.
+	mgr.BindSession(im.SessionBinding{SessionID: "s-0", Workspace: goneWS})
+	if _, err := mgr.BindChannel(im.ChannelBinding{Adapter: "gone-lark", ChannelID: "L1", Platform: "lark"}); err != nil {
+		t.Fatalf("bind gone-lark: %v", err)
+	}
+	// Now serving /tmp/ws with a channel of our own.
+	mgr.BindSession(im.SessionBinding{SessionID: "s-2", Workspace: ws})
+	if _, err := mgr.BindChannel(im.ChannelBinding{Adapter: "here-tg", ChannelID: "T1", Platform: "telegram"}); err != nil {
+		t.Fatalf("bind here-tg: %v", err)
+	}
+
+	storeDir := t.TempDir()
+	lock, err := session.TryAcquireSessionLock(storeDir, "s-1")
+	if err != nil || !lock.Acquired() {
+		t.Fatalf("lock s-1: %v", err)
+	}
+	t.Cleanup(lock.Release)
+	// A stale lock file whose holder is dead must read as idle.
+	stale := session.LockFilePath(storeDir, "s-0")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("999999999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	byName := func() map[string]tui2.IMAdapterInfo {
+		out := map[string]tui2.IMAdapterInfo{}
+		for _, info := range openTUIIMInfos(&config.Config{}, mgr, ws, storeDir) {
+			out[info.Name] = info
+		}
+		return out
+	}
+	infos := byName()
+	here := infos["here-tg"]
+	if !here.Bound || here.OwnerSession != "s-2" || here.OwnerActive {
+		t.Fatalf("own adapter = %+v, want bound here with s-2 as owner and no live lock", here)
+	}
+	other := infos["other-slack"]
+	if other.Bound || !sameIMWorkspace(other.Workspace, otherWS) || other.OwnerSession != "s-1" || !other.OwnerActive {
+		t.Fatalf("foreign adapter = %+v, want %s owned by live session s-1", other, otherWS)
+	}
+	gone := infos["gone-lark"]
+	if !sameIMWorkspace(gone.Workspace, goneWS) || gone.OwnerSession != "s-0" || gone.OwnerActive {
+		t.Fatalf("foreign adapter = %+v, want idle owner s-0", gone)
+	}
+
+	// Once the owner exits, the adapter reads as idle.
+	lock.Release()
+	if other := byName()["other-slack"]; other.OwnerActive {
+		t.Fatalf("adapter still reports a live owner after its lock was released: %+v", other)
+	}
 }

@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -129,10 +130,57 @@ func (s *Shell) imSelectItem(info IMAdapterInfo) widgets.SelectItem {
 	}
 	label := icon + " " + info.Name
 	desc := s.imStatusSummary(info)
+	if imSectionOf(info, strings.TrimSpace(s.info().WorkingDir)) == 1 {
+		// Bound in another workspace: the dot says whether the agent that
+		// owns the binding is running, and the row names that workspace.
+		if info.OwnerActive {
+			label = "\u25cf " + info.Name
+		} else {
+			label = "\u25cb " + info.Name
+		}
+		desc = s.imForeignSummary(info)
+	}
 	if info.Error != "" {
 		desc += " \u00b7 " + compactOneLine(info.Error, 56)
 	}
 	return widgets.SelectItem{ID: info.Name, Label: label, Description: desc}
+}
+
+// imForeignSummary describes an adapter bound in another workspace: its
+// state, platform, the owning workspace and whether that agent is live.
+func (s *Shell) imForeignSummary(info IMAdapterInfo) string {
+	state := info.Status
+	if state == "" || state == "configured" {
+		state = s.trUI("bound")
+	}
+	parts := []string{state}
+	if info.Platform != "" {
+		parts = append(parts, info.Platform)
+	}
+	if short := imShortWorkspace(info.Workspace); short != "" {
+		parts = append(parts, short)
+	}
+	parts = append(parts, s.imOwnerState(info))
+	return strings.Join(parts, " · ")
+}
+
+func (s *Shell) imOwnerState(info IMAdapterInfo) string {
+	if info.OwnerActive {
+		return s.trUI("agent active")
+	}
+	return s.trUI("agent idle")
+}
+
+// imOwnerActivity renders the owner line of the detail pane.
+func (s *Shell) imOwnerActivity(info IMAdapterInfo) string {
+	sid := strings.TrimSpace(info.OwnerSession)
+	if sid == "" {
+		return s.trUI("Owner session") + ": " + s.trUI("unassigned") + " · " + s.imOwnerState(info)
+	}
+	if len(sid) > 12 {
+		sid = sid[:12] + "…"
+	}
+	return s.trUI("Owner session") + ": " + sid + " · " + s.imOwnerState(info)
 }
 
 // OpenIM opens the unified IM workbench for the current workspace. All
@@ -163,31 +211,28 @@ func (s *Shell) openIMPanel(initialQuery string) {
 	}
 	s.imInfos = s.imWorkspaceInfos()
 	p := s.openListPanel(listPanelConfig{
-		ID:           "im.panel",
-		Title:        "IM adapters",
-		InitialQuery: initialQuery,
-		Placeholder:  "Filter adapters, platforms, channels…",
-		Width:        98,
-		Items: func(q string) []widgets.SelectItem {
-			q = strings.ToLower(strings.TrimSpace(q))
-			items := make([]widgets.SelectItem, 0, len(s.imInfos))
-			for _, info := range s.imInfos {
-				hay := strings.ToLower(info.Name + " " + info.Platform + " " + info.Status + " " + info.ChannelID + " " + info.Workspace)
-				if q != "" && !strings.Contains(hay, q) {
-					continue
-				}
-				items = append(items, s.imSelectItem(info))
-			}
-			return items
-		},
+		ID:            "im.panel",
+		Title:         "IM adapters",
+		InitialQuery:  initialQuery,
+		Placeholder:   "Filter adapters, platforms, channels…",
+		Width:         98,
+		FillList:      true,
+		Items:         func(q string) []widgets.SelectItem { return s.imPanelItems(q) },
 		DetailBuilder: func(p *listPanelState, idx int) *core.Node { return s.imDetailBuilder(p) },
 		Hint: func(n int) string {
 			if len(s.imInfos) == 0 {
 				return s.trUI("no IM adapters configured for this workspace") + " · " + s.trUI("n add adapter") + " · " + s.trUI("esc close")
 			}
-			return s.imPanelHintText(n, len(s.imInfos))
+			count := n
+			if count > s.imVisibleAdapters {
+				count = s.imVisibleAdapters
+			}
+			return s.imPanelHintText(count, len(s.imInfos))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
+			if imIsSectionHeader(item.ID) {
+				return
+			}
 			s.imPanelDispatch(imPanelActionForKey("enter"), item.ID)
 		},
 		OnKey: func(pl *listPanelState, ev *core.KeyEvent) bool {
@@ -198,6 +243,9 @@ func (s *Shell) openIMPanel(initialQuery string) {
 				return false
 			}
 			item, ok := pl.selected()
+			if ok && imIsSectionHeader(item.ID) {
+				ok = false
+			}
 			if ev.Mods&core.ModCtrl != 0 {
 				if !ok {
 					return false
@@ -257,32 +305,23 @@ func (s *Shell) openIMPanel(initialQuery string) {
 	}
 }
 
-// imWorkspaceInfos merges configured adapters with live runtime state for the
-// active workspace. Config entries with no workspace are treated as unassigned
-// and remain visible so they can be edited or deleted from this panel.
+// imWorkspaceInfos merges the provider snapshot (config + live runtime, every
+// workspace) with config-only entries of this workspace. Adapters bound in
+// another workspace stay in the list so the user can see where a channel went;
+// imPanelItems renders them as a separate group. Config entries with no
+// workspace are unassigned and remain editable from here.
 func (s *Shell) imWorkspaceInfos() []IMAdapterInfo {
 	wd := strings.TrimSpace(s.info().WorkingDir)
 	out := make([]IMAdapterInfo, 0, 8)
 	index := make(map[string]int)
-	excluded := make(map[string]bool)
 	if s.opts.IMProvider != nil {
 		for _, info := range s.opts.IMProvider() {
-			if !imWorkspaceMatches(info.Workspace, wd) {
-				excluded[info.Name] = true
-				continue
-			}
 			index[info.Name] = len(out)
 			out = append(out, info)
 		}
 	}
 	if s.opts.IMConfigProvider != nil {
 		for _, cfg := range s.opts.IMConfigProvider() {
-			if excluded[cfg.Name] {
-				continue
-			}
-			if !imWorkspaceMatches(cfg.Workspace, wd) {
-				continue
-			}
 			if idx, ok := index[cfg.Name]; ok {
 				if out[idx].Workspace == "" {
 					out[idx].Workspace = cfg.Workspace
@@ -293,6 +332,11 @@ func (s *Shell) imWorkspaceInfos() []IMAdapterInfo {
 				out[idx].Enabled = cfg.Enabled
 				continue
 			}
+			// A config entry of another workspace that the provider did not
+			// report belongs to that workspace's panel, not here.
+			if !imWorkspaceMatches(cfg.Workspace, wd) {
+				continue
+			}
 			index[cfg.Name] = len(out)
 			out = append(out, IMAdapterInfo{
 				Name: cfg.Name, Platform: cfg.Platform, Workspace: cfg.Workspace,
@@ -300,8 +344,85 @@ func (s *Shell) imWorkspaceInfos() []IMAdapterInfo {
 			})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	sort.Slice(out, func(i, j int) bool {
+		si, sj := imSectionOf(out[i], wd), imSectionOf(out[j], wd)
+		if si != sj {
+			return si < sj
+		}
+		return out[i].Name < out[j].Name
+	})
 	return out
+}
+
+// imSectionOf says which group an adapter is listed in: 0 for unassigned or
+// bound to the active workspace, 1 for bound in another workspace. Without a
+// known active workspace nothing is foreign.
+func imSectionOf(info IMAdapterInfo, wd string) int {
+	ws := strings.TrimSpace(info.Workspace)
+	wd = strings.TrimSpace(wd)
+	if ws == "" || wd == "" || imWorkspaceMatches(ws, wd) {
+		return 0
+	}
+	return 1
+}
+
+const imSectionHeaderPrefix = "im.section."
+
+func imIsSectionHeader(id string) bool { return strings.HasPrefix(id, imSectionHeaderPrefix) }
+
+// imPanelItems builds the filtered list: adapters of this workspace first,
+// then those bound elsewhere, each group under a non-selectable header row.
+func (s *Shell) imPanelItems(query string) []widgets.SelectItem {
+	q := strings.ToLower(strings.TrimSpace(query))
+	wd := strings.TrimSpace(s.info().WorkingDir)
+	here := make([]widgets.SelectItem, 0, len(s.imInfos))
+	elsewhere := make([]widgets.SelectItem, 0, 4)
+	for _, info := range s.imInfos {
+		hay := strings.ToLower(info.Name + " " + info.Platform + " " + info.Status + " " + info.ChannelID + " " + info.Workspace + " " + info.OwnerSession)
+		if q != "" && !strings.Contains(hay, q) {
+			continue
+		}
+		if imSectionOf(info, wd) == 0 {
+			here = append(here, s.imSelectItem(info))
+		} else {
+			elsewhere = append(elsewhere, s.imSelectItem(info))
+		}
+	}
+	s.imVisibleAdapters = len(here) + len(elsewhere)
+	items := make([]widgets.SelectItem, 0, len(here)+len(elsewhere)+2)
+	if len(here) > 0 {
+		items = append(items, imSectionHeader("current", s.trUI("This workspace"), len(here)))
+		items = append(items, here...)
+	}
+	if len(elsewhere) > 0 {
+		items = append(items, imSectionHeader("other", s.trUI("Other workspaces"), len(elsewhere)))
+		items = append(items, elsewhere...)
+	}
+	return items
+}
+
+// imSectionHeader is a disabled row: drawn dim, skipped by the keyboard and
+// ignored by the mouse, so it only labels the group beneath it.
+func imSectionHeader(id, title string, n int) widgets.SelectItem {
+	return widgets.SelectItem{
+		ID:       imSectionHeaderPrefix + id,
+		Label:    fmt.Sprintf("-- %s (%d) --", title, n),
+		Disabled: true,
+	}
+}
+
+// imShortWorkspace abbreviates a workspace path to its last two components so
+// a foreign binding's owner fits on one row.
+func imShortWorkspace(ws string) string {
+	ws = strings.TrimSpace(ws)
+	if ws == "" {
+		return ""
+	}
+	parts := strings.FieldsFunc(ws, func(r rune) bool { return r == '/' || r == '\\' })
+	if len(parts) <= 2 {
+		return ws
+	}
+	return "…/" + filepath.Join(parts[len(parts)-2], parts[len(parts)-1])
 }
 
 func imWorkspaceMatches(workspace, wd string) bool {
@@ -369,6 +490,16 @@ func (s *Shell) imDetailBuilder(p *listPanelState) *core.Node {
 	s.imDetailText(root, "im.detail.state", "State: "+s.imStatusSummary(*info), s.theme.Text)
 	if info.Workspace != "" {
 		s.imDetailText(root, "im.detail.workspace", "Workspace: "+info.Workspace, s.theme.Muted)
+	}
+	ownerColor := s.theme.Muted
+	if info.OwnerActive {
+		ownerColor = s.theme.Success
+	}
+	if imSectionOf(*info, strings.TrimSpace(s.info().WorkingDir)) == 1 {
+		s.imDetailText(root, "im.detail.owner", s.imOwnerActivity(*info), ownerColor)
+		s.imDetailText(root, "im.detail.foreign", s.trUI("Bound in another workspace; binding it here moves the channel to this workspace."), s.theme.Muted)
+	} else if info.OwnerSession != "" {
+		s.imDetailText(root, "im.detail.owner", s.imOwnerActivity(*info), ownerColor)
 	}
 	if info.ChannelID != "" {
 		s.imDetailText(root, "im.detail.channel", "Channel: "+info.ChannelID, s.theme.Muted)

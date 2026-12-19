@@ -262,6 +262,14 @@ type IMAdapterInfo struct {
 	Bound     bool
 	Muted     bool
 	Disabled  bool
+
+	// OwnerSession is the session that last claimed the binding (its binding
+	// store LastSessionID); OwnerActive reports whether a live ggcode process
+	// still serves it (the session lock is held, or an instance is registered
+	// in the bound workspace when no session was recorded). Only meaningful for
+	// adapters bound outside the active workspace.
+	OwnerSession string
+	OwnerActive  bool
 }
 
 // IMPairingInfo describes an inbound IM pairing challenge. The 4-digit Code is

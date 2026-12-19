@@ -1473,7 +1473,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			}
 			return nil
 		},
-		IMProvider: func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr) },
+		IMProvider: func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr, workingDir, storeDir) },
 		OnIMAction: func(action, name string) error {
 			return openTUIIMAction(cfg, deps.imMgr, action, name, workingDir)
 		},
@@ -2585,8 +2585,11 @@ func imPairingInfoFromSnapshot(snap im.StatusSnapshot) *tui2.IMPairingInfo {
 	}
 }
 
-// openTUIIMInfos builds the IM adapter snapshot from config + live runtime.
-func openTUIIMInfos(cfg *config.Config, mgr *im.Manager) []tui2.IMAdapterInfo {
+// openTUIIMInfos builds the IM adapter snapshot from config + live runtime for
+// workingDir. Adapters bound in another workspace are included too (the /im
+// panel groups them separately) with the owning workspace, the session that
+// claimed the binding and whether that agent is still running.
+func openTUIIMInfos(cfg *config.Config, mgr *im.Manager, workingDir, sessionStoreDir string) []tui2.IMAdapterInfo {
 	names := map[string]bool{}
 	platforms := map[string]string{}
 	enabled := map[string]bool{}
@@ -2628,6 +2631,20 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager) []tui2.IMAdapterInfo {
 		names[b.Adapter] = true
 		disabled[b.Adapter] = true
 	}
+	// Bindings persisted for other workspaces never show up in the snapshot
+	// (it is scoped to the active session); read the store for them.
+	foreign := map[string][]im.ChannelBinding{}
+	if mgr != nil {
+		for _, b := range mgr.AllPersistedBindings() {
+			ws := strings.TrimSpace(b.Workspace)
+			_, boundHere := current[b.Adapter]
+			if ws == "" || boundHere || sameIMWorkspace(ws, workingDir) {
+				continue
+			}
+			names[b.Adapter] = true
+			foreign[b.Adapter] = append(foreign[b.Adapter], b)
+		}
+	}
 	ordered := make([]string, 0, len(names))
 	for name := range names {
 		ordered = append(ordered, name)
@@ -2658,6 +2675,29 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager) []tui2.IMAdapterInfo {
 			if info.Status == "" {
 				info.Status = "bound"
 			}
+			info.OwnerSession = strings.TrimSpace(b.LastSessionID)
+			info.OwnerActive = imBindingOwnerActive(sessionStoreDir, b)
+		}
+		if others := foreign[name]; len(others) > 0 {
+			sort.Slice(others, func(i, j int) bool { return others[i].Workspace < others[j].Workspace })
+			info.Workspace = strings.TrimSpace(others[0].Workspace)
+			for _, b := range others {
+				sid := strings.TrimSpace(b.LastSessionID)
+				if info.OwnerSession == "" {
+					info.OwnerSession = sid
+				}
+				if !imBindingOwnerActive(sessionStoreDir, b) {
+					continue
+				}
+				info.OwnerActive = true
+				if sid != "" {
+					info.OwnerSession = sid
+				}
+				break
+			}
+			if info.Status == "" {
+				info.Status = "bound"
+			}
 		}
 		info.Muted = muted[name]
 		if !info.Muted {
@@ -2669,6 +2709,46 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager) []tui2.IMAdapterInfo {
 		out = append(out, info)
 	}
 	return out
+}
+
+// sameIMWorkspace compares two workspace paths the way the binding store
+// does: after resolving symlinks, so /tmp/ws and /private/tmp/ws match.
+func sameIMWorkspace(a, b string) bool {
+	a = resolveIMWorkspace(a)
+	b = resolveIMWorkspace(b)
+	return a != "" && b != "" && strings.EqualFold(a, b)
+}
+
+func resolveIMWorkspace(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
+}
+
+// imBindingOwnerActive reports whether a live ggcode process still serves the
+// session that claimed b: the session lock is held, or - when the binding never
+// recorded a session - an instance is registered in the bound workspace. It
+// only reads lock files and never changes lock state.
+func imBindingOwnerActive(sessionStoreDir string, b im.ChannelBinding) bool {
+	sid := strings.TrimSpace(b.LastSessionID)
+	if sid == "" {
+		return len(im.LiveInstances(b.Workspace)) > 0
+	}
+	if sessionStoreDir == "" {
+		return false
+	}
+	if _, err := os.Stat(session.LockFilePath(sessionStoreDir, sid)); err != nil {
+		return false
+	}
+	return session.ProbeLockHolderPID(sessionStoreDir, sid) > 0
 }
 
 // openTUIIMAction applies enable/disable or mute/unmute for the IM panel.
