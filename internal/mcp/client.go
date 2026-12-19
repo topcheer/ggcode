@@ -675,6 +675,41 @@ const maxHeaderContentLength = 16 << 20
 
 const maxNDJSONLineLength = 16 << 20
 
+// mcpLineMax bounds one line of a Streamable HTTP response body - an SSE
+// `data:` frame or an NDJSON line. An SSE data: line carries a whole JSON-RPC
+// message, so a large tool result arrives as one long line; the JSON path
+// already admits a body of up to util.ReadLimitMCP and the line cap has to
+// match, or results the server was allowed to send fail with "token too
+// long". +1 because a body of exactly the limit can be a single unterminated
+// line and bufio.Scanner needs one spare byte to conclude that the line
+// ended. The scanner's buffer starts small and only grows for such lines.
+// Var (not const) so tests can lower it.
+var mcpLineMax = int(util.ReadLimitMCP) + 1
+
+// mcpNotifLineMax bounds one line of the standalone GET notification
+// stream. That stream carries server->client notifications and small
+// client-bound requests (elicitation, sampling), never tool results, so it
+// keeps the conservative cap instead of mcpLineMax.
+const mcpNotifLineMax = 1024 * 1024
+
+// newLineScanner returns a line scanner over r whose buffer starts at
+// initialBuf bytes and may grow to maxLine for a single line.
+func newLineScanner(r io.Reader, initialBuf, maxLine int) *bufio.Scanner {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, initialBuf), maxLine)
+	return scanner
+}
+
+// lineScanError explains a scanner stop in terms of the cap in effect: the
+// bare bufio.ErrTooLong ("token too long") names neither the unit nor the
+// limit that was hit.
+func lineScanError(err error, maxLine int) error {
+	if errors.Is(err, bufio.ErrTooLong) {
+		return fmt.Errorf("single line exceeds the %d-byte limit: %w", maxLine, err)
+	}
+	return err
+}
+
 func readBoundedLine(r *bufio.Reader, max int) ([]byte, error) {
 	var buf []byte
 	for {
@@ -1350,10 +1385,13 @@ func parseHTTPResponseForID(body []byte, contentType string, reqID *ID) (*Respon
 
 	msg, err := ParseMessage(payload)
 	if err != nil {
-
-		if r := extractNDJSONResponseForID(body, reqID); r != nil {
+		r, ndErr := extractNDJSONResponseForID(body, reqID)
+		if r != nil {
 			debug.Log("mcp-http", "parseHTTPResponse: whole-body parse failed, recovered Response via NDJSON fallback")
 			return r, nil
+		}
+		if ndErr != nil {
+			return nil, fmt.Errorf("parsing NDJSON response: %w", ndErr)
 		}
 		return nil, fmt.Errorf("parse message: %w", err)
 	}
@@ -1371,9 +1409,13 @@ func parseHTTPResponseForID(body []byte, contentType string, reqID *ID) (*Respon
 		return r, nil
 	}
 
-	if r := extractNDJSONResponseForID(body, reqID); r != nil {
+	r, ndErr := extractNDJSONResponseForID(body, reqID)
+	if r != nil {
 		debug.Log("mcp-http", "parseHTTPResponse: recovered Response via NDJSON fallback")
 		return r, nil
+	}
+	if ndErr != nil {
+		return nil, fmt.Errorf("parsing NDJSON response: %w", ndErr)
 	}
 
 	if !isJSONRPCMessage(body) {
@@ -1447,8 +1489,7 @@ func extractSSEResponseForID(body []byte, reqID *ID) (*Response, error) {
 }
 
 func extractAllSSEDataChecked(body []byte) ([][]byte, error) {
-	scanner := bufio.NewScanner(bytes.NewReader(body))
-	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024)
+	scanner := newLineScanner(bytes.NewReader(body), 256*1024, mcpLineMax)
 	var events [][]byte
 	var dataLines []string
 	for scanner.Scan() {
@@ -1462,7 +1503,7 @@ func extractAllSSEDataChecked(body []byte) ([][]byte, error) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return events, fmt.Errorf("scanning SSE events (line exceeds %d bytes?): %w", 1024*1024, err)
+		return events, fmt.Errorf("scanning SSE events: %w", lineScanError(err, mcpLineMax))
 	}
 	if len(dataLines) > 0 {
 		events = append(events, []byte(strings.Join(dataLines, "\n")))
@@ -1471,8 +1512,7 @@ func extractAllSSEDataChecked(body []byte) ([][]byte, error) {
 }
 
 func (c *Client) streamHTTPSSEResponse(r io.Reader, reqID *ID) (*Response, error) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024)
+	scanner := newLineScanner(r, 256*1024, mcpLineMax)
 	var dataLines []string
 	var pendingEventID string
 	var found *Response
@@ -1530,7 +1570,7 @@ func (c *Client) streamHTTPSSEResponse(r io.Reader, reqID *ID) (*Response, error
 	}
 
 	if scanErr != nil {
-		return nil, fmt.Errorf("parsing SSE response: scanning SSE events (line exceeds %d bytes?): %w", 1024*1024, scanErr)
+		return nil, fmt.Errorf("parsing SSE response: %w", lineScanError(scanErr, mcpLineMax))
 	}
 	if events == 0 {
 		return nil, fmt.Errorf("parsing SSE response: no data event found")
@@ -1669,8 +1709,7 @@ func (c *Client) readHTTPNotifStreamOnce(ctx context.Context) httpNotifResult {
 		return httpNotifUnsupported
 	}
 
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner := newLineScanner(resp.Body, 64*1024, mcpNotifLineMax)
 	var dataLines []string
 	var pendingEventID string
 	flush := func() {
@@ -1716,7 +1755,7 @@ func (c *Client) readHTTPNotifStreamOnce(ctx context.Context) httpNotifResult {
 
 	flush()
 	if err := scanner.Err(); err != nil {
-		debug.Log("mcp-client", "http notif stream read error: %v", err)
+		debug.Log("mcp-client", "http notif stream read error: %v", lineScanError(err, mcpNotifLineMax))
 	}
 	if c.closed.Load() {
 		return httpNotifClosing
@@ -1750,9 +1789,8 @@ func (c *Client) sleepUntilClosed(d time.Duration) bool {
 	return !c.closed.Load()
 }
 
-func extractNDJSONResponseForID(body []byte, reqID *ID) *Response {
-	scanner := bufio.NewScanner(bytes.NewReader(body))
-	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024)
+func extractNDJSONResponseForID(body []byte, reqID *ID) (resp *Response, scanErr error) {
+	scanner := newLineScanner(bytes.NewReader(body), 256*1024, mcpLineMax)
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 || line[0] != '{' {
@@ -1762,19 +1800,18 @@ func extractNDJSONResponseForID(body []byte, reqID *ID) *Response {
 		if err != nil {
 			continue
 		}
-		if resp, ok := msg.(*Response); ok {
-			if reqID != nil && !isNullID(resp.ID) && !responseIDMatches(resp.ID, reqID) {
+		if candidate, ok := msg.(*Response); ok {
+			if reqID != nil && !isNullID(candidate.ID) && !responseIDMatches(candidate.ID, reqID) {
 				continue
 			}
-			return resp
+			return candidate, nil
 		}
 		debug.Log("mcp-http", "extractNDJSONResponse: skipping non-response message %T", msg)
 	}
 	if err := scanner.Err(); err != nil {
-
-		debug.Log("mcp-http", "extractNDJSONResponse: scan error (line exceeds buffer?): %v", err)
+		return nil, lineScanError(err, mcpLineMax)
 	}
-	return nil
+	return nil, nil
 }
 
 func cloneStringMap(values map[string]string) map[string]string {
