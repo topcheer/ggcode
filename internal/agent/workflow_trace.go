@@ -34,6 +34,9 @@ func (e *workflowEngine) recordAttempt(toolName string, args json.RawMessage, re
 	if e == nil || !isCommandExecTool(toolName) {
 		return
 	}
+	// The command just ran: the pre-call snapshot may no longer describe the
+	// tree, and the grounding below must see what the command produced.
+	e.bumpDiskGen()
 	e.loadWorkflowSpec()
 	e.mu.RLock()
 	command, _ := parseRunCommandArgs(args)

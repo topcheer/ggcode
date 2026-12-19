@@ -29,7 +29,7 @@ func (a *Agent) streamChatResponse(ctx context.Context, msgs []provider.Message,
 		debug.Log("agent", "ChatStream error: %v", err)
 		return nil, "", nil, false, false, 0, fmt.Errorf("chat error: %w", err)
 	}
-	stream := streamWithStallDetection(rawStream, streamStallThreshold)
+	stream := streamWithStallDetection(streamCtx, rawStream, streamStallThreshold)
 	var (
 		textBuf          strings.Builder
 		assistantTextBuf strings.Builder

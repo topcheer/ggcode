@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"context"
+	"runtime"
 	"testing"
 	"time"
 
@@ -8,8 +10,9 @@ import (
 )
 
 func TestStreamStallNoStallWarnsNothing(t *testing.T) {
+	ctx := context.Background()
 	src := make(chan provider.StreamEvent)
-	out := streamWithStallDetection(src, 50*time.Millisecond)
+	out := streamWithStallDetection(ctx, src, 50*time.Millisecond)
 
 	go func() {
 		defer close(src)
@@ -31,8 +34,9 @@ func TestStreamStallNoStallWarnsNothing(t *testing.T) {
 }
 
 func TestStreamStallEmitsWarningAfterTimeout(t *testing.T) {
+	ctx := context.Background()
 	src := make(chan provider.StreamEvent)
-	out := streamWithStallDetection(src, 30*time.Millisecond)
+	out := streamWithStallDetection(ctx, src, 30*time.Millisecond)
 
 	go func() {
 
@@ -61,8 +65,9 @@ func TestStreamStallEmitsWarningAfterTimeout(t *testing.T) {
 }
 
 func TestStreamStallWarnsOnlyOncePerGap(t *testing.T) {
+	ctx := context.Background()
 	src := make(chan provider.StreamEvent)
-	out := streamWithStallDetection(src, 20*time.Millisecond)
+	out := streamWithStallDetection(ctx, src, 20*time.Millisecond)
 
 	go func() {
 
@@ -82,8 +87,9 @@ func TestStreamStallWarnsOnlyOncePerGap(t *testing.T) {
 }
 
 func TestStreamStallResetsAfterEvent(t *testing.T) {
+	ctx := context.Background()
 	src := make(chan provider.StreamEvent)
-	out := streamWithStallDetection(src, 20*time.Millisecond)
+	out := streamWithStallDetection(ctx, src, 20*time.Millisecond)
 
 	go func() {
 
@@ -107,8 +113,9 @@ func TestStreamStallResetsAfterEvent(t *testing.T) {
 }
 
 func TestStreamStallForwardsAllEvents(t *testing.T) {
+	ctx := context.Background()
 	src := make(chan provider.StreamEvent)
-	out := streamWithStallDetection(src, 5*time.Second)
+	out := streamWithStallDetection(ctx, src, 5*time.Second)
 
 	input := []provider.StreamEvent{
 		{Type: provider.StreamEventText, Text: "a"},
@@ -138,6 +145,53 @@ func TestStreamStallForwardsAllEvents(t *testing.T) {
 
 func containsStall(s string) bool {
 	return len(s) > 6 && s[:6] == "stream"
+}
+
+// The consumer returning early used to strand the detector on `out <- event`
+// for as long as the provider kept the stream open (cancellation, policy stop,
+// a mid-stream error): it never got back to the receive that would observe the
+// close. Cancellation must retire the goroutine and close the output channel.
+func TestStreamStallDetectorExitsOnCancel(t *testing.T) {
+	before := runtime.NumGoroutine()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Never closed: models a provider that holds the stream open past cancel.
+	src := make(chan provider.StreamEvent)
+	out := streamWithStallDetection(ctx, src, time.Hour)
+
+	go func() { src <- provider.StreamEvent{Type: provider.StreamEventText, Text: "one"} }()
+	ev, ok := <-out
+	if !ok || ev.Text != "one" {
+		t.Fatalf("first event not forwarded: %+v ok=%v", ev, ok)
+	}
+	// The consumer walks away; a second event parks the detector on the send.
+	go func() { src <- provider.StreamEvent{Type: provider.StreamEventText, Text: "two"} }()
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() <= before && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	parked := runtime.NumGoroutine()
+	if parked <= before {
+		t.Fatalf("detector goroutine not observed parked on the send: %d goroutines, baseline %d", parked, before)
+	}
+
+	cancel()
+	// close(out) runs in the detector's defer: a closed channel IS the proof
+	// that the goroutine returned, independent of goroutine-count churn.
+	select {
+	case ev, ok := <-out:
+		if ok {
+			t.Fatalf("output channel must close after cancel, got %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("detector goroutine still parked on the send 2s after cancel")
+	}
+	for runtime.NumGoroutine() >= parked && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n >= parked {
+		t.Fatalf("detector goroutine leaked after cancel: %d goroutines, %d while parked", n, parked)
+	}
 }
 
 func TestStreamThinkingMultiBlockSignature(t *testing.T) {

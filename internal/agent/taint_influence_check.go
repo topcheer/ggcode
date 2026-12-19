@@ -176,7 +176,9 @@ var pseudoDirectiveRe = regexp.MustCompile(`(?im)(?:^|[\r\n]|\\n|["'])\s*[\[\{*\
 const maxPseudoDirectiveWarnings = 2
 
 func (s *taintInfluenceState) checkPseudoDirectiveArgs(toolName, argsStr string) string {
-	s.stepCounter++
+	// No step of its own: checkInfluence has already advanced stepCounter for
+	// this tool call (both run per call from guardZoneWatchers). Counting here
+	// too halved influenceWindowSteps from 6 tool calls to 3.
 	if s.warnedPseudo >= maxPseudoDirectiveWarnings {
 		return ""
 	}
@@ -196,6 +198,8 @@ func (s *taintInfluenceState) checkPseudoDirectiveArgs(toolName, argsStr string)
 	)
 }
 
+// checkInfluence is the one place the tool-call step counter advances: one
+// call per tool call, from watchTaintInfluence.
 func (s *taintInfluenceState) checkInfluence(toolName string, argsStr string) string {
 	s.stepCounter++
 

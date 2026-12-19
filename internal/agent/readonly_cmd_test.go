@@ -70,10 +70,74 @@ func TestClassifyShellReadOnly(t *testing.T) {
 		{"git status; git push", false}, // one mutating stage poisons the list
 		{"cat f | tee g", false},        // tee stage is a write
 		{"", false},
+		// Redirections the old token-prefix veto missed: the ">" did not start a
+		// whitespace-delimited token, or wore a descriptor / bash prefix.
+		{"echo hi>f.txt", false},
+		{"cat f 2>err.log", false},
+		{"cat f 1>>out.log", false},
+		{"ls &> out.txt", false},
+		{"ls &>>out.txt", false},
+		{"ls >| out.txt", false},
+		{"FOO=bar>baz git status", false}, // redirection may precede the binary
+		{"cat <(rm -rf x)", false},        // process substitution
+		// Allowlisted binaries with a write-producing argument.
+		{"sort -o out.txt in.txt", false},
+		{"sort --output=out.txt in.txt", false},
+		{"date -s 2020-01-01", false},
+		{"hostname box.example.com", false},
+		{"hostname -F /etc/hostname", false},
+		{"find . -okdir rm {} ;", false},
+		// Subcommand argument shapes that write.
+		{"gh api -XPOST repos/x/y", false},
+		{"gh api --method=DELETE repos/x/y", false},
+		{"gh api -F body=hi repos/x/y", false},
+		{"gh api -X", false}, // method flag without a value fails closed
+		{"go env -w GOFLAGS=-mod=vendor", false},
+		{"go env -u GOFLAGS", false},
+		{"git archive -o out.tar HEAD", false},
+		{"git archive --output=out.tar HEAD", false},
+		{"git diff --output=patch.diff HEAD", false},
+		{"git branch --unset-upstream", false},
+		{"git branch --set-upstream-to=origin/main", false},
+		{"git branch --edit-description", false},
 	}
 	for _, c := range cases {
 		if got := classifyShellReadOnly(c.cmd); got != c.want {
 			t.Errorf("classifyShellReadOnly(%q) = %v, want %v", c.cmd, got, c.want)
+		}
+	}
+}
+
+// Read-only shapes that must survive the tightened veto: descriptor
+// duplication, a discard to /dev/null, quoted or escaped ">", and the read
+// forms next to each new write flag.
+func TestClassifyShellReadOnlyStillReadOnly(t *testing.T) {
+	cases := []string{
+		"git status 2>&1",
+		"cat f 2>/dev/null",
+		"cat f > /dev/null",
+		"echo hi > /dev/null 2>&1 | wc -c",
+		"echo 'a > b'",
+		"grep \">\" file.txt",
+		"git log --grep 'x>y'",
+		"cat < in.txt | wc -l",
+		"gh api -XGET repos/x/y",
+		"gh api --method=HEAD repos/x/y",
+		"gh api repos/x/y --jq .state",
+		"go env",
+		"go env GOFLAGS",
+		"go env -json",
+		"sort -n -k2 in.txt",
+		"date -u +%Y-%m-%d",
+		"hostname -f",
+		"git archive --format=tar HEAD",
+		"git diff --output-indicator-new=+ HEAD",
+		"git branch -vv",
+		"git branch --show-current",
+	}
+	for _, cmd := range cases {
+		if got := classifyShellReadOnly(cmd); !got {
+			t.Errorf("classifyShellReadOnly(%q) = false, want true", cmd)
 		}
 	}
 }

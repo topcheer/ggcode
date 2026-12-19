@@ -93,13 +93,31 @@ func redactSecrets(toolName, content string) string {
 		return content
 	}
 
-	redacted := content
+	scan := content
 
 	unscanned := ""
-	if len(redacted) > maxRedactScanLen {
-		unscanned = redacted[maxRedactScanLen:]
-		redacted = redacted[:maxRedactScanLen]
+	if len(scan) > maxRedactScanLen {
+		unscanned = scan[maxRedactScanLen:]
+		scan = scan[:maxRedactScanLen]
 	}
+	redacted, count := maskSecretPatterns(scan)
+
+	if count == 0 {
+		return content
+	}
+
+	debug.Log("secret-redact", "masked %d secret(s) in tool=%s content_len=%d unscanned_tail=%d", count, toolName, len(content), len(unscanned))
+	notice := fmt.Sprintf(redactionNotice, count)
+	if unscanned != "" {
+		notice += "[NOTE: only the first 256KB of this output was scanned for secrets; the remainder is included verbatim and unscanned.]\n\n"
+	}
+	return notice + redacted + unscanned
+}
+
+// maskSecretPatterns applies every secretPatterns entry to content and returns
+// the masked text with the number of replacements (0 => content unchanged).
+func maskSecretPatterns(content string) (string, int) {
+	redacted := content
 	count := 0
 
 	for _, sp := range secretPatterns {
@@ -130,15 +148,24 @@ func redactSecrets(toolName, content string) string {
 			})
 		}
 	}
+	return redacted, count
+}
 
-	if count == 0 {
+// redactSecretsForDisk masks secrets across the WHOLE content. The omitted
+// middle of an oversized tool output is spilled to disk verbatim
+// (tool_output_offload.go) and never reaches the transcript, so it gets the
+// same patterns without the transcript's maxRedactScanLen latency budget and
+// without the chat-facing notice.
+func redactSecretsForDisk(toolName, content string) string {
+	if !externalContentTools[toolName] && !strings.HasPrefix(toolName, "mcp__") {
 		return content
 	}
-
-	debug.Log("secret-redact", "masked %d secret(s) in tool=%s content_len=%d unscanned_tail=%d", count, toolName, len(content), len(unscanned))
-	notice := fmt.Sprintf(redactionNotice, count)
-	if unscanned != "" {
-		notice += "[NOTE: only the first 256KB of this output was scanned for secrets; the remainder is included verbatim and unscanned.]\n\n"
+	if len(content) < 10 {
+		return content
 	}
-	return notice + redacted + unscanned
+	redacted, count := maskSecretPatterns(content)
+	if count > 0 {
+		debug.Log("secret-redact", "masked %d secret(s) in spilled output tool=%s content_len=%d", count, toolName, len(content))
+	}
+	return redacted
 }

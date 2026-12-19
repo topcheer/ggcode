@@ -82,6 +82,10 @@ func (o *outputOffloader) spill(toolName, content string) string {
 		content = content[:utilSnapRune(content, maxSpillBytes)] +
 			"\n... (spilled content capped at 20MB; original was " + formatBytes(len(content)) + ")"
 	}
+	// The transcript redacts tool results before they reach the model, but the
+	// omitted middle only ever lands in this file: mask it with the same
+	// patterns or the spill is a plaintext copy of every secret in the output.
+	content = redactSecretsForDisk(toolName, content)
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		return ""
 	}
