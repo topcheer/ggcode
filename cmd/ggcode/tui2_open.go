@@ -175,11 +175,53 @@ func newOpenTUITunnelHost(core *agentruntime.InteractiveRuntimeCore) *agentrunti
 // well (replay + active-session announce), like the legacy TUI's
 // announceTunnelActiveSession; otherwise the phone keeps the old session's id
 // and shows none of the new session's events.
-func bindOpenTUITunnelSession(host *agentruntime.TunnelHost, ses *session.Session, store session.Store) {
+// rebindOpenTUISwarm keeps the swarm manager's team namespace on the session
+// the backend is actually serving. Every path that changes the active session
+// must call this, not just the sidebar's SelectSession path: a fresh session
+// starts with an empty namespace (team_create rejects it), and /new, deleting
+// the active session and branch switches all move the backend without going
+// through OnSessionSelect.
+func rebindOpenTUISwarm(mgr *swarm.Manager, sessionID string) {
+	if mgr == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	if mgr.SessionNamespace() != sessionID {
+		mgr.RebindSession(sessionID)
+	}
+}
+
+// openTUITunnelSessionInfo snapshots the live backend selection for the
+// mobile share. PrepareOnlineShare replays the cached host info, so refreshing
+// it before every bind keeps the phone's model/mode header correct after a
+// session switch.
+func openTUITunnelSessionInfo(backend *tui2.AgentBackend, cfg *config.Config, workspace string) tunnel.SessionInfoData {
+	info := tui2.SessionInfo{}
+	if backend != nil {
+		info = backend.Info()
+	}
+	language := ""
+	if cfg != nil {
+		language = cfg.Language
+	}
+	if strings.TrimSpace(workspace) == "" {
+		workspace = info.WorkingDir
+	}
+	return tunnel.SessionInfoData{
+		Workspace: workspace,
+		Model:     info.Model,
+		Provider:  info.Vendor,
+		Mode:      info.Mode,
+		Version:   version.Version,
+		Language:  language,
+	}
+}
+
+func bindOpenTUITunnelSession(host *agentruntime.TunnelHost, ses *session.Session, store session.Store, backend *tui2.AgentBackend, cfg *config.Config, workspace string) {
 	if host == nil {
 		return
 	}
 	host.BindSession(ses, store)
+	host.SetSessionInfo(openTUITunnelSessionInfo(backend, cfg, workspace))
 	if broker := host.ShareBroker(); broker != nil {
 		host.PrepareOnlineShare(broker)
 	}
@@ -397,7 +439,7 @@ func runOpenTUI(
 	streamMgr := stream.NewManager(cfg.Stream)
 	shareHost := newOpenTUITunnelHost(deps.core)
 	defer shareHost.StopShare()
-	bindOpenTUITunnelSession(shareHost, ses, store)
+	bindOpenTUITunnelSession(shareHost, ses, store, backend, cfg, workingDir)
 	var shareMu sync.Mutex
 	if cfg != nil {
 		webuiSrv = webui.NewServer(cfg)
@@ -519,11 +561,8 @@ func runOpenTUI(
 				return fmt.Errorf("loading session: %w", err)
 			}
 			activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg)
-			if swarmMgr != nil && swarmMgr.SessionNamespace() != loaded.ID {
-				// Teams, mates and journals are namespaced by session; follow the switch.
-				swarmMgr.RebindSession(loaded.ID)
-			}
-			bindOpenTUITunnelSession(shareHost, loaded, store)
+			rebindOpenTUISwarm(swarmMgr, loaded.ID)
+			bindOpenTUITunnelSession(shareHost, loaded, store, backend, cfg, workingDir)
 			applySessionProvider(ag, cfg, loaded)
 			sh.SetMessages(messagesFromSession(loaded))
 			sh.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
@@ -542,7 +581,8 @@ func runOpenTUI(
 				}
 			}
 			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg)
-			bindOpenTUITunnelSession(shareHost, ns, store)
+			rebindOpenTUISwarm(swarmMgr, ns.ID)
+			bindOpenTUITunnelSession(shareHost, ns, store, backend, cfg, workingDir)
 			sh.SetMessages(nil)
 			sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 			sh.SetStatus("Started new session")
@@ -969,21 +1009,13 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			host := shareHost
 			shareMu.Unlock()
 			if cur := backend.Session(); cur != nil {
-				bindOpenTUITunnelSession(host, cur, store)
+				bindOpenTUITunnelSession(host, cur, store, backend, cfg, workingDir)
 			}
 			info := backend.Info()
 			// The snapshot is taken on every (re)join and session switch: read the
 			// model/mode live instead of freezing them at share start.
 			snapshotInfo := func() tunnel.SessionInfoData {
-				cur := backend.Info()
-				return tunnel.SessionInfoData{
-					Workspace: workingDir,
-					Model:     cur.Model,
-					Provider:  cur.Vendor,
-					Mode:      cur.Mode,
-					Version:   version.Version,
-					Language:  cfg.Language,
-				}
+				return openTUITunnelSessionInfo(backend, cfg, workingDir)
 			}
 			res, err := host.StartShare(agentruntime.ShareConfig{
 				Workspace: workingDir,
@@ -996,7 +1028,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				SnapshotProvider: func() tunnel.BrokerSnapshot {
 					return tunnel.BrokerSnapshot{
 						SessionInfo: snapshotInfo(),
-						Status:      tunnel.StatusData{Status: tunnel.StatusIdle, Message: "ready"},
+						Status:      tunnelRun.snapshot(),
 					}
 				},
 				OnCommand: func(cmd tunnel.GatewayMessage) {
@@ -1149,8 +1181,13 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			host := shareHost
 			shareMu.Unlock()
 			host.PushUserMessage(text)
-			tunnelRun.prompt(host)
 			imMirror.UserPrompt(text, sourceAdapter)
+		},
+		OnTurnStart: func() {
+			shareMu.Lock()
+			host := shareHost
+			shareMu.Unlock()
+			tunnelRun.prompt(host)
 		},
 		OnTurnError: func(err error) {
 			tunnelRun.idle(shareHost, "error")
@@ -1259,7 +1296,14 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		OnSessionBranch: func(dropRounds int, rewind bool) (tui2.BranchResult, error) {
 			result, err := openTUIBranchSession(ag, backend, cfg, deps.imMgr, deps.lanchat, store, workingDir, dropRounds, rewind, locks)
 			if err == nil {
-				bindOpenTUITunnelSession(shareHost, backend.Session(), store)
+				branchID := result.Summary.ID
+				if branchID == "" {
+					if cur := backend.Session(); cur != nil {
+						branchID = cur.ID
+					}
+				}
+				rebindOpenTUISwarm(swarmMgr, branchID)
+				bindOpenTUITunnelSession(shareHost, backend.Session(), store, backend, cfg, workingDir)
 			}
 			return result, err
 		},
@@ -1378,7 +1422,8 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 					debug.Log("tui2", "lock replacement session: %v", err)
 				}
 				activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg)
-				bindOpenTUITunnelSession(shareHost, ns, store)
+				rebindOpenTUISwarm(swarmMgr, ns.ID)
+				bindOpenTUITunnelSession(shareHost, ns, store, backend, cfg, workingDir)
 				sh.SetMessages(nil)
 				sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 				sh.SetStatus("Deleted session \u00b7 started new session")
@@ -1393,7 +1438,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return nil
 		},
 		OnTurnComplete: func() {
-			tunnelRun.idle(shareHost, "done")
+			tunnelRun.complete(shareHost)
 			imMirror.FlushTurn()
 			cur := backend.Session()
 			if cur == nil {
@@ -1717,7 +1762,13 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			sh.SubmitCron(prompt, queueIfBusy)
 		})
 	}
-	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps, backend, func(m *swarm.Manager) { swarmMgr = m })
+	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps, backend, func(m *swarm.Manager) {
+		swarmMgr = m
+		// Fresh sessions have an empty resumeID; the swarm manager must be
+		// confirmed on the session the backend already serves before any team
+		// tool can run.
+		rebindOpenTUISwarm(m, ses.ID)
+	})
 	if ag != nil {
 		legacytui.SetupReflection(ag, func() *cron.Scheduler { return cronScheduler })
 	}

@@ -194,3 +194,12 @@ func TestTUI2IMMirrorAskUserPrompts(t *testing.T) {
 		}
 	}
 }
+
+func TestTUI2IMMirrorCancelledQuestionnaireIsTerminal(t *testing.T) {
+	sink := &recordingSink{}
+	m := newTUI2IMMirror(sink, "en")
+	m.AskUserResolved(toolpkg.AskUserRequest{Title: "Setup"}, toolpkg.AskUserResponse{Status: toolpkg.AskUserStatusCancelled})
+	if len(sink.askTexts) != 1 || !strings.Contains(sink.askTexts[0], "cancelled") {
+		t.Fatalf("cancelled questionnaire notification = %q, want a terminal cancelled message", sink.askTexts)
+	}
+}

@@ -3,6 +3,7 @@ package tui2
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/topcheer/go-opentui/opentui"
@@ -15,13 +16,19 @@ func TestSessionSwitchFailureRollsBackSelection(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	fake := &fakeBackend{}
+	var failMu sync.Mutex
 	var failWith error
+	setFail := func(err error) {
+		failMu.Lock()
+		failWith = err
+		failMu.Unlock()
+	}
 	sh := New(Options{App: app, SessionName: "switch", Backend: fake})
 	sh.opts.OnSessionSelect = func(id string) error {
-		if failWith != nil {
-			return failWith
-		}
-		return nil
+		failMu.Lock()
+		err := failWith
+		failMu.Unlock()
+		return err
 	}
 	sh.SetSessions([]SessionSummary{{ID: "a", Title: "Alpha"}, {ID: "b", Title: "Beta"}}, "a")
 	stop := startRun(t, app)
@@ -35,7 +42,7 @@ func TestSessionSwitchFailureRollsBackSelection(t *testing.T) {
 		t.Fatalf("active session = %q after a successful switch, want b", got)
 	}
 
-	failWith = errors.New("store offline")
+	setFail(errors.New("store offline"))
 	err := sh.RequestSessionSwitch("a")
 	if err == nil || !strings.Contains(err.Error(), "store offline") {
 		t.Fatalf("switch error = %v, want the host's cause", err)
@@ -46,7 +53,7 @@ func TestSessionSwitchFailureRollsBackSelection(t *testing.T) {
 	waitText(t, app, sim, "Session switch failed")
 
 	// Once the host recovers the same switch succeeds again.
-	failWith = nil
+	setFail(nil)
 	if err := sh.RequestSessionSwitch("a"); err != nil {
 		t.Fatalf("retry after recovery failed: %v", err)
 	}

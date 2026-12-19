@@ -449,8 +449,9 @@ const stdinChunkSize = 32 * 1024
 var stdinMaxBytes int64 = util.ReadLimitGeneral
 
 func readStdin() ([]byte, error) {
+	stdin := os.Stdin
 
-	stat, err := os.Stdin.Stat()
+	stat, err := stdin.Stat()
 	if err != nil || (stat.Mode()&os.ModeCharDevice) != 0 {
 		return nil, nil
 	}
@@ -459,7 +460,7 @@ func readStdin() ([]byte, error) {
 	for {
 
 		chunk := make([]byte, stdinChunkSize)
-		n, readErr := readStdinChunk(chunk, stdinIdleTimeout)
+		n, readErr := readStdinChunk(stdin, chunk, stdinIdleTimeout)
 		buf = append(buf, chunk[:n]...)
 		if int64(len(buf)) > stdinMaxBytes {
 			return nil, fmt.Errorf("stdin input exceeded %d byte limit (%d bytes received); refusing to buffer unbounded input, write large data to a file and reference it from the prompt instead", stdinMaxBytes, len(buf))
@@ -482,14 +483,14 @@ func readStdin() ([]byte, error) {
 	return buf, nil
 }
 
-func readStdinChunk(buf []byte, timeout time.Duration) (int, error) {
+func readStdinChunk(stdin *os.File, buf []byte, timeout time.Duration) (int, error) {
 	type readResult struct {
 		n   int
 		err error
 	}
 	done := make(chan readResult, 1)
 	go func() {
-		n, err := os.Stdin.Read(buf)
+		n, err := stdin.Read(buf)
 		done <- readResult{n, err}
 	}()
 	select {

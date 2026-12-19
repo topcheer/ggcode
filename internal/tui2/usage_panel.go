@@ -40,7 +40,14 @@ func (s *Shell) OpenUsage() {
 					// A panicking provider must not leave usageInflight set
 					// forever (the panel would stick on "Checking usage…"
 					// and never refetch). Re-panic so safego still reports it.
-					s.ui(func() { s.usageInflight = false })
+					s.ui(func() {
+						s.usageInflight = false
+						s.usageLoaded = true
+						s.usageCache = []UsageInfo{{Vendor: s.trUI("Vendor usage"), Error: fmt.Sprintf("fetch failed: %v", r)}}
+						if s.usagePanel != nil && s.usagePanel == p {
+							p.refresh(true)
+						}
+					})
 					panic(r)
 				}
 			}()

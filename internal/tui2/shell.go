@@ -194,6 +194,10 @@ type Options struct {
 	// adapter that delivered it ("" for local/webui/tunnel input) so mirrors can
 	// skip echoing a message back to the channel it came from.
 	OnUserPrompt func(text, sourceAdapter string)
+	// OnTurnStart fires when a real agent turn is about to start. Unlike
+	// OnUserPrompt it is not called for local slash/shell commands or for
+	// prompts that are only queued, so remote status projectors stay accurate.
+	OnTurnStart func()
 	// OnTurnError fires when a turn ends in failure (not cancellation) so IM
 	// mirrors can push a user-facing error to remote channels.
 	OnTurnError func(err error)
@@ -415,6 +419,7 @@ type Shell struct {
 	knightPanel            *listPanelState
 	onboardPanel           *listPanelState
 	language               string
+	languageMu             sync.RWMutex
 	updatePanel            *listPanelState
 	skillsList             []SkillInfo
 	toolsPanel             *listPanelState
@@ -1622,14 +1627,24 @@ func (s *Shell) SubmitExternalContent(adapter, text string, blocks []provider.Co
 		}
 		return ""
 	}
-	if text == "" {
-		text = s.trUI("(image attached)")
-	}
 	reason := make(chan string, 1)
+	// The UI callback may not run until after the caller's timeout. If it has
+	// not claimed the request yet, abandon it; if it already started, report
+	// success rather than telling the sender to retry a prompt that is about
+	// to start (which would duplicate the message).
+	var claimed, abandoned atomic.Bool
 	s.ui(func() {
+		if abandoned.Load() {
+			return
+		}
+		claimed.Store(true)
 		if s.compacting {
 			reason <- s.trUI("Context is being compacted · please resend in a moment")
 			return
+		}
+		prompt := text
+		if prompt == "" {
+			prompt = s.trUI("(image attached)")
 		}
 		for _, img := range imgs {
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: "Attached image: " + img.placeholder}, true)
@@ -1645,13 +1660,17 @@ func (s *Shell) SubmitExternalContent(adapter, text string, blocks []provider.Co
 		}
 		s.promptSourceAdapter = adapter
 		defer func() { s.promptSourceAdapter = "" }()
-		s.Submit(text)
+		s.Submit(prompt)
 		reason <- ""
 	})
 	select {
 	case r := <-reason:
 		return r
 	case <-time.After(2 * time.Second):
+		if claimed.Load() {
+			return ""
+		}
+		abandoned.Store(true)
 		return s.trUI("The TUI is busy · please resend in a moment")
 	}
 }
@@ -1879,6 +1898,16 @@ func (s *Shell) startNextQueued() bool {
 	if next.entry != nil {
 		next.entry.Queued = false
 		s.refreshEntry(next.entry)
+	}
+	if next.hidden {
+		// A queued cron prompt was announced as "firing (queued)" when it was
+		// enqueued; mirror the real start now that the run is actually
+		// beginning, matching SubmitCron's immediate path.
+		sysMsg := fmt.Sprintf("[cron] firing (%s)", time.Now().Format("15:04:05"))
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: sysMsg}, true)
+		if s.opts.OnCronFiring != nil {
+			s.opts.OnCronFiring(sysMsg)
+		}
 	}
 	s.updateHeaderHint()
 	s.startTurn(next.text, next.images)
@@ -3133,6 +3162,9 @@ func (s *Shell) startTurn(prompt string, images []attachedImage) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.running = true
+	if s.opts.OnTurnStart != nil {
+		s.opts.OnTurnStart()
+	}
 	s.cancelRequested = false
 	s.confirmAction = ""
 	s.confirmUntil = time.Time{}
@@ -3268,7 +3300,9 @@ func (s *Shell) SetLanguage(lang string) {
 	if lang != "zh" {
 		lang = "en"
 	}
+	s.languageMu.Lock()
 	s.language = lang
+	s.languageMu.Unlock()
 	if s.composer == nil {
 		return
 	}

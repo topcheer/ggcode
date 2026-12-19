@@ -146,7 +146,7 @@ func TestBindOpenTUITunnelSessionRecordsStreamEvents(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	host := agentruntime.NewTunnelHost()
 	ses := &session.Session{ID: "sess-tui2-mobile-push"}
-	bindOpenTUITunnelSession(host, ses, nil)
+	bindOpenTUITunnelSession(host, ses, nil, nil, nil, "")
 	host.PushStreamEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "hello mobile"})
 
 	deadline := time.Now().Add(3 * time.Second)

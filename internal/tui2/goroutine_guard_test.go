@@ -218,3 +218,24 @@ func TestShellRunPollerCompletesUnderSafego(t *testing.T) {
 
 	runShellCommandExpectSuccess(t, app, sim, sh, "poller-alive")
 }
+
+// A panicking search provider must release the in-flight marker; otherwise the
+// same query stays on "Searching sessions…" until the panel is reopened.
+func TestSessionSearchPanicResetsInflight(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	panics := captureSafegoPanics(t)
+	sh := New(Options{
+		App: app, SessionName: "search-panic", Backend: &fakeBackend{},
+		SessionSearch: func(string, int) []SessionSearchHit { panic("boom-session-search") },
+	})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/search needle")
+	waitSafegoPanic(t, panics, "tui2-session-search", "boom-session-search")
+	waitForUI(t, app, "search inflight reset", func() bool {
+		return sh.searchInflight == nil || !sh.searchInflight["needle"]
+	})
+}

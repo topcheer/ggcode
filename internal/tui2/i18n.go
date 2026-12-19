@@ -448,7 +448,13 @@ var zhUIStrings = map[string]string{
 // dynamic strings pass through unchanged, which keeps provider output and
 // model-generated text verbatim.
 func (s *Shell) trUI(text string) string {
-	if s == nil || s.language != "zh" {
+	if s == nil {
+		return text
+	}
+	s.languageMu.RLock()
+	lang := s.language
+	s.languageMu.RUnlock()
+	if lang != "zh" {
 		return text
 	}
 	if translated, ok := zhUIStrings[text]; ok {

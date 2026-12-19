@@ -99,11 +99,12 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 		return nil
 	}
 	sh := b.shell()
+	promptText := imPromptText(msg, text)
 	// A reply while a questionnaire is open answers it instead of starting a
 	// new turn (which would queue behind the blocked run and never be seen).
 	// Slash and shell commands keep their own meaning, as in legacy routing.
 	if sh != nil && !strings.HasPrefix(text, "/") && !im.IsInboundShellCommand(text) {
-		if handled, err := sh.ResolveAskUserFromText(text); handled {
+		if handled, err := sh.ResolveAskUserFromText(promptText); handled {
 			if err != nil && b.emitter != nil {
 				if tui2IMLanguage(b.lang) == im.ToolLangZhCN {
 					_ = b.emitter.EmitText("没有识别出有效的问卷答案，请直接回复选项编号或文本答案。")
@@ -126,18 +127,52 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 		}
 	}
 	if sh != nil {
-		// Image attachments travel with the prompt; msg.Text is passed as the
-		// prompt itself, so only the image blocks of ProviderContent are used.
-		if reason := sh.SubmitExternalContent(msg.Envelope.Adapter, text, imageBlocksOnly(msg.ProviderContent())); reason != "" && b.emitter != nil {
+		// Image attachments travel with the prompt; the non-image blocks carry
+		// voice transcripts and file path hints, which used to be dropped for
+		// text messages and silently lost for attachment-only messages.
+		blocks := msg.ProviderContent()
+		if reason := sh.SubmitExternalContent(msg.Envelope.Adapter, promptText, imageBlocksOnly(blocks)); reason != "" && b.emitter != nil {
 			_ = b.emitter.EmitText(reason)
 		}
 	}
 	return nil
 }
 
+// imPromptText folds the non-image provider blocks into the prompt. Text
+// blocks are the media transcripts and attachment path hints built by
+// InboundMessage.ProviderContent; the first one normally repeats msg.Text and
+// is skipped so a caption is not duplicated.
+func imPromptText(msg im.InboundMessage, text string) string {
+	text = strings.TrimSpace(text)
+	var extra []string
+	skippedText := false
+	for _, blk := range msg.ProviderContent() {
+		if blk.Type != "text" {
+			continue
+		}
+		part := strings.TrimSpace(blk.Text)
+		if part == "" {
+			continue
+		}
+		if !skippedText && text != "" && part == text {
+			skippedText = true
+			continue
+		}
+		extra = append(extra, part)
+	}
+	if len(extra) == 0 {
+		return text
+	}
+	all := make([]string, 0, len(extra)+1)
+	if text != "" {
+		all = append(all, text)
+	}
+	all = append(all, extra...)
+	return strings.Join(all, "\n\n")
+}
+
 // imageBlocksOnly keeps the image blocks of an inbound message's provider
-// content (the text and hint blocks are not needed: the prompt is passed as
-// text).
+// content (the text and hint blocks are folded into the prompt separately).
 func imageBlocksOnly(blocks []provider.ContentBlock) []provider.ContentBlock {
 	var out []provider.ContentBlock
 	for _, blk := range blocks {

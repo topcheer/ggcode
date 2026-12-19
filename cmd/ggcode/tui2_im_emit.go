@@ -172,9 +172,26 @@ func (m *tui2IMMirror) formatAskUserQuestion(title string, q toolpkg.AskUserQues
 }
 
 // AskUserResolved echoes the submitted answers back so remote users see what
-// was chosen on their behalf.
+// was chosen on their behalf. A cancelled questionnaire still needs a terminal
+// message, otherwise its card on the remote channel looks actionable forever.
 func (m *tui2IMMirror) AskUserResolved(req toolpkg.AskUserRequest, resp toolpkg.AskUserResponse) {
 	if m == nil || m.sink == nil {
+		return
+	}
+	if resp.Status == toolpkg.AskUserStatusCancelled {
+		title := strings.TrimSpace(req.Title)
+		if title == "" {
+			if m.lang == im.ToolLangZhCN {
+				title = "问卷"
+			} else {
+				title = "Questionnaire"
+			}
+		}
+		if m.lang == im.ToolLangZhCN {
+			m.sink.EmitAskUser("❌ **" + title + "** 已取消")
+		} else {
+			m.sink.EmitAskUser("❌ **" + title + "** cancelled")
+		}
 		return
 	}
 	var sb strings.Builder

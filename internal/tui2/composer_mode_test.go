@@ -90,13 +90,13 @@ func TestComposerShellModeRunsCommand(t *testing.T) {
 	sim.InjectKey(tcell.KeyRune, '$', 0)
 	waitForUI(t, app, "shell mode", func() bool { return sh.composerMode == composerShell })
 	typeAndEnter(sim, "printf shell-ok")
-	text := waitText(t, app, sim, "shell-ok")
-	if !strings.Contains(text, "$ printf shell-ok") {
-		t.Fatalf("shell command header missing:\n%s", text)
-	}
 	waitForUI(t, app, "shell command finished", func() bool {
 		return sh.shellRun == nil && len(sh.entries) > 0 && sh.entries[len(sh.entries)-1].ShellStatus == "success"
 	})
+	text := uiText(t, app, sim)
+	if !strings.Contains(text, "$ printf shell-ok") {
+		t.Fatalf("shell command header missing:\n%s", text)
+	}
 }
 
 func TestComposerShellModeBangAlias(t *testing.T) {
@@ -403,7 +403,8 @@ func TestComposerMentionExpandsBeforeSubmit(t *testing.T) {
 		}
 		return false
 	})
-	for _, e := range sh.entries {
+	entries := uiEval(t, app, func() []*Entry { return append([]*Entry(nil), sh.entries...) })
+	for _, e := range entries {
 		if e.Kind != EntryUser {
 			continue
 		}
