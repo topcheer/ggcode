@@ -71,7 +71,7 @@ var serveReadyHook func(serveReady)
 var serveReadyFile string
 
 // serveReadyFileEnv carries the ready-file path across a serve restart: the
-// process comes back as `daemon --follow --__daemonized`, which would announce
+// process comes back as `daemon [--follow] --__daemonized`, which would announce
 // nothing and leave the frontend waiting for an address that never arrives. Its
 // presence - even with an empty value - tells the child to announce once.
 const serveReadyFileEnv = "GGCODE_SERVE_READY_FILE"
@@ -107,8 +107,9 @@ func serveHandshakeHook(base serveReady, readyFile string) func(serveReady) {
 }
 
 // installServeFollowHandshake arms the handshake for a process that a
-// `ggcode serve` restart brought up as `daemon --follow`: the frontend is
-// still attached to the same stdout and ready-file and needs the new endpoint.
+// `ggcode serve` restart brought up as a daemonized `daemon` (follow is passed
+// only when it was on): the frontend is still attached to the same stdout and
+// ready-file and needs the new endpoint.
 func installServeFollowHandshake(cfg *config.Config, cfgPath, readyFile, workingDir string) {
 	serveReadyFile = readyFile
 	serveReadyHook = serveHandshakeHook(serveReady{

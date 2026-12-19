@@ -90,6 +90,140 @@ func TestDaemonCmdStillRejectsResumeWithResumePicker(t *testing.T) {
 	}
 }
 
+// parseDaemonChild feeds an argv to the daemon command the way the forked child
+// does and returns the parsed follow/etunnel state.
+func parseDaemonChild(t *testing.T, name string, argv []string) (follow, etunnel bool) {
+	t.Helper()
+	cfgFile := ""
+	cmd := newDaemonCmd(&cfgFile)
+	// Skip a leading `--config <file>` (a root flag) and the command word.
+	for len(argv) > 0 && (argv[0] == "--config" || argv[0] == "daemon") {
+		if argv[0] == "--config" {
+			argv = argv[1:]
+		}
+		argv = argv[1:]
+	}
+	if err := cmd.ParseFlags(argv); err != nil {
+		t.Fatalf("%s: child argv %q does not parse: %v", name, argv, err)
+	}
+	if err := cmd.ValidateFlagGroups(); err != nil {
+		t.Fatalf("%s: child argv %q is rejected by the daemon command: %v", name, argv, err)
+	}
+	follow, _ = cmd.Flags().GetBool("follow")
+	etunnel, _ = cmd.Flags().GetBool("etunnel")
+	return follow, etunnel
+}
+
+// 'd' forks a child that inherits os.Args. Follow is toggled with 'f' after
+// startup, so the inherited --follow was stale in both directions: a follow
+// switched on was lost on detach, one switched off came back. --etunnel is
+// handed over explicitly as well, and `daemon -b` names it too.
+func TestDaemonDetachPassesRuntimeFollowAndEtunnel(t *testing.T) {
+	cases := []struct {
+		name        string
+		parent      []string
+		handoff     daemonHandoff
+		background  bool
+		wantFollow  bool
+		wantEtunnel bool
+	}{
+		{
+			name:       "f switched follow on after a plain start, detach with d",
+			parent:     []string{"ggcode", "daemon"},
+			handoff:    daemonHandoff{follow: true},
+			wantFollow: true,
+		},
+		{
+			name:    "f switched follow off after a --follow start, detach with d",
+			parent:  []string{"ggcode", "daemon", "--follow"},
+			handoff: daemonHandoff{},
+		},
+		{
+			name:        "--etunnel daemon detached with d keeps the tunnel",
+			parent:      []string{"ggcode", "daemon", "--etunnel", "--follow"},
+			handoff:     daemonHandoff{etunnel: true},
+			wantEtunnel: true,
+		},
+		{
+			name:        "full runtime state detached with d",
+			parent:      []string{"ggcode", "daemon", "--follow", "--etunnel"},
+			handoff:     daemonHandoff{bypass: true, follow: true, tunnel: true, fullLoad: true, etunnel: true},
+			wantFollow:  true,
+			wantEtunnel: true,
+		},
+		{
+			name:        "daemon -b --etunnel",
+			parent:      []string{"ggcode", "daemon", "-b", "--etunnel"},
+			background:  true,
+			wantEtunnel: true,
+		},
+	}
+	for _, c := range cases {
+		var extra []string
+		if c.background {
+			extra = backgroundExtraArgs(false, "s1", false, false, true)
+		} else {
+			extra = append(c.handoff.detachFlags(), "--resume=s1")
+		}
+		argv := daemon.DaemonChildArgv(c.parent, extra...)
+		follow, etunnel := parseDaemonChild(t, c.name, argv)
+		if follow != c.wantFollow {
+			t.Errorf("%s: child follow = %v, want %v (argv %q)", c.name, follow, c.wantFollow, argv)
+		}
+		if etunnel != c.wantEtunnel {
+			t.Errorf("%s: child etunnel = %v, want %v (argv %q)", c.name, etunnel, c.wantEtunnel, argv)
+		}
+		for _, a := range argv {
+			if a == "--follow" && !c.wantFollow {
+				t.Errorf("%s: stale --follow leaked into the child argv %q", c.name, argv)
+			}
+		}
+	}
+}
+
+// 'r' execs an argv rebuilt from scratch. It used to force --follow on and
+// never carry --etunnel, so a daemon restarted after 'f' switched follow off
+// came back with it on, and one started with --etunnel lost the tunnel.
+func TestDaemonRestartArgvCarriesRuntimeState(t *testing.T) {
+	cases := []struct {
+		name        string
+		handoff     daemonHandoff
+		cfg         string
+		want        string
+		wantFollow  bool
+		wantEtunnel bool
+	}{
+		{
+			name:        "follow switched off with f, etunnel on",
+			handoff:     daemonHandoff{etunnel: true},
+			cfg:         "/x/y.yaml",
+			want:        "--config /x/y.yaml daemon --__daemonized --resume s1 --etunnel",
+			wantEtunnel: true,
+		},
+		{
+			name:        "follow on and every other flag",
+			handoff:     daemonHandoff{bypass: true, follow: true, tunnel: true, fullLoad: true, etunnel: true},
+			want:        "daemon --follow --__daemonized --resume s1 --bypass --tunnel --etunnel --full",
+			wantFollow:  true,
+			wantEtunnel: true,
+		},
+	}
+	for _, c := range cases {
+		argv := c.handoff.restartArgv(c.cfg, "s1")
+		if got := strings.Join(argv, " "); got != c.want {
+			t.Errorf("%s: restart argv = %q, want %q", c.name, got, c.want)
+			continue
+		}
+		follow, etunnel := parseDaemonChild(t, c.name, argv)
+		if follow != c.wantFollow || etunnel != c.wantEtunnel {
+			t.Errorf("%s: restarted follow/etunnel = %v/%v, want %v/%v", c.name, follow, etunnel, c.wantFollow, c.wantEtunnel)
+		}
+		if !strings.Contains(c.want, "--__daemonized") {
+			t.Errorf("%s: restart argv lacks --__daemonized: %q", c.name, c.want)
+		}
+	}
+}
+
 // Detaching with 'd' forks a child that resumes the session by ID while the
 // parent is still winding down. The parent's exit-time empty-session sweep used
 // to run regardless, deleting the very file the child loads: a session detached
