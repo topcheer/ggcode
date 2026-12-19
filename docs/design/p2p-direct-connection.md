@@ -108,8 +108,10 @@ host 侧规则（`Broker`）：
   relay 缓冲区缺事件，仅靠 relay 历史会拿到过期视图）。
 - 回到单客户端（`client_disconnected` 剩 1）后自动恢复 confirmed 即 P2P-only。
 
-注意：relay 仍需重新部署才会报告 `clients`；在那之前 host 以单调计数工作（镜像可能
-多开一段时间，只是多一份去重掉的流量，不会漏推）。
+relay 侧改动随合并自动部署（push 到 `main` 且触及 `ggcode-relay/**` 即触发，见
+`tunnel-relay-architecture.md` 的「Deploying the relay」）；对仍连着老 relay 的 host，
+退化为按加入次数单调计数（只增不减），镜像可能多开一段时间，只是多一份会被去重掉的流量，
+不会漏推。
 
 ### 1. Transport Interface (`internal/tunnel/transport.go`)
 
