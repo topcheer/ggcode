@@ -46,6 +46,48 @@ var subAgentBlockedTools = []string{
 	"a2a_send_task",
 }
 
+// SubAgentBlockedTool is implemented by tools that must never reach a
+// sub-agent's tool set - they act on the orchestrating session itself
+// (asking the user, spawning, team boards, chat). subAgentBlockedNames adds
+// every registered tool carrying the marker to the static list above, so a
+// new tool of that kind is denied to sub-agents from the day it is
+// registered, not from the day someone remembers to extend the list.
+type SubAgentBlockedTool interface {
+	SubAgentBlocked() bool
+}
+
+// subAgentBlockedNames lists the tools a sub-agent must not get: the static
+// subAgentBlockedTools plus every tool visible in reg that is marked
+// SubAgentBlockedTool, each name once.
+func subAgentBlockedNames(reg *Registry) []string {
+	seen := make(map[string]bool, len(subAgentBlockedTools))
+	names := make([]string, 0, len(subAgentBlockedTools))
+	for _, name := range subAgentBlockedTools {
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	if reg == nil {
+		return names
+	}
+	for _, tl := range reg.List() {
+		if b, ok := tl.(SubAgentBlockedTool); ok && b.SubAgentBlocked() && !seen[tl.Name()] {
+			seen[tl.Name()] = true
+			names = append(names, tl.Name())
+		}
+	}
+	return names
+}
+
+// blockSubAgentTools removes from a private clone (Clone never affects the
+// parent) every tool a sub-agent must not have.
+func blockSubAgentTools(cloned *Registry) {
+	for _, name := range subAgentBlockedNames(cloned) {
+		cloned.Unregister(name)
+	}
+}
+
 // A spawn has NO default turn/call budget: without max_tool_calls the run is
 // unbounded and ends when the model finishes or the caller cancels. The
 // former conservative default (60 turns / 60 calls, #5013) stopped productive
@@ -351,9 +393,7 @@ func (t SpawnAgentTool) Launch(ctx context.Context, opts LaunchOptions) (string,
 			BuildToolSet: func(allowedTools []string, _ []subagent.ToolInfo) interface{} {
 
 				cloned := tools.Clone()
-				for _, name := range subAgentBlockedTools {
-					cloned.Unregister(name)
-				}
+				blockSubAgentTools(cloned)
 				if len(allowedTools) > 0 {
 					all := cloned.ToolNames()
 					for _, name := range all {

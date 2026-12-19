@@ -51,9 +51,17 @@ func (t MergeWorktree) Parameters() json.RawMessage {
 	}`)
 }
 
-func mergeGitEnv() []string {
+// mergeGitEnv returns the environment for the merge's git calls, adding the
+// ggcode fallback commit identity only when the repository that gets the
+// merge commit has no identity of its own. The probe must run IN that
+// repository: user.email is most often configured per repository
+// (.git/config), and probing in the process cwd - any directory for an
+// agent, a sub-agent's own worktree for a spawned one - reported "unset"
+// there while the target repository had an identity, so the merge commit was
+// attributed to the fallback instead of the repository's configured author.
+func mergeGitEnv(repoDir string) []string {
 	env := append(os.Environ(), "GIT_PAGER=cat")
-	probe := exec.Command("git", "config", "--get", "user.email")
+	probe := exec.Command("git", "-C", repoDir, "config", "--get", "user.email")
 	probe.Env = env
 	if err := probe.Run(); err != nil {
 		env = append(env,
@@ -107,7 +115,7 @@ func (t MergeWorktree) Execute(ctx context.Context, input json.RawMessage) (Resu
 	if callerInside, _, cerr := isInsideWorktree(gitRoot); cerr == nil && callerInside {
 		return Result{IsError: true, Content: fmt.Sprintf("merge_worktree must run from the parent tree, but this process is itself inside the ggcode-managed worktree %s (git root %s). Run it from the parent checkout (the directory that owns .ggcode/worktrees/) instead; a worktree cannot merge itself into the parent tree.", gitRoot, args.Worktree)}, nil
 	}
-	env := mergeGitEnv()
+	env := mergeGitEnv(gitRoot)
 
 	wtPath := args.Worktree
 	if !filepath.IsAbs(wtPath) {

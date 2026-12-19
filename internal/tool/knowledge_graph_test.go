@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -296,5 +297,76 @@ func TestKnowledgeGraphPartialUpdatePreservesType(t *testing.T) {
 	r, _ = tool.Execute(context.Background(), json.RawMessage(`{"action":"list"}`))
 	if !contains(r.Content, "[note] (1)") {
 		t.Errorf("explicit type change not applied: %s", r.Content)
+	}
+}
+
+// A store that no longer parses used to fail every call until someone deleted
+// the file by hand. It is moved aside as <file>.corrupt-<ts> (a timestamp, so
+// a second corruption never overwrites the first copy), the tool starts from
+// an empty graph, and the next save writes a clean file.
+func TestKGRecoversFromCorruptStore(t *testing.T) {
+	kg, dir := newKGTool(t)
+	path := filepath.Join(dir, ".ggcode", kgFileName)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{\"nodes\": {\"a\": "), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := kg.Execute(context.Background(), json.RawMessage(`{"action":"list"}`))
+	if err != nil || r.IsError {
+		t.Fatalf("a corrupt store must not fail the tool: %v %s", err, r.Content)
+	}
+	if quarantined, _ := filepath.Glob(path + ".corrupt-*"); len(quarantined) != 1 {
+		t.Fatalf("expected one quarantined copy %s.corrupt-*, got %v", path, quarantined)
+	}
+	if saved, _ := os.ReadFile(path); saved != nil {
+		t.Fatalf("the corrupt file must be moved aside, not left in place (%q)", saved)
+	}
+
+	add := `{"action":"add","title":"Recovered","type":"note","content":"after corruption"}`
+	if r, err := kg.Execute(context.Background(), json.RawMessage(add)); err != nil || r.IsError {
+		t.Fatalf("add after recovery: %v %s", err, r.Content)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !json.Valid(data) {
+		t.Fatalf("save after recovery must write a valid store: %v %q", err, data)
+	}
+	fresh := &KnowledgeGraphTool{WorkingDir: dir}
+	r, _ = fresh.Execute(context.Background(), json.RawMessage(`{"action":"list"}`))
+	if !strings.Contains(r.Content, "Recovered") {
+		t.Errorf("node added after recovery must persist for a new instance, got %s", r.Content)
+	}
+}
+
+// A file that becomes unreadable between load and save must be kept, not
+// overwritten by the save that cannot merge it.
+func TestKGSaveQuarantinesFileCorruptedAfterLoad(t *testing.T) {
+	kg, dir := newKGTool(t)
+	path := filepath.Join(dir, ".ggcode", kgFileName)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := kg.Execute(context.Background(), json.RawMessage(`{"action":"list"}`)); r.IsError {
+		t.Fatalf("load: %s", r.Content)
+	}
+	// External damage after load().
+	if err := os.WriteFile(path, []byte("not json"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	add := `{"action":"add","title":"After damage","type":"note","content":"x"}`
+	if r, err := kg.Execute(context.Background(), json.RawMessage(add)); err != nil || r.IsError {
+		t.Fatalf("add: %v %s", err, r.Content)
+	}
+	if quarantined, _ := filepath.Glob(path + ".corrupt-*"); len(quarantined) != 1 {
+		t.Fatalf("the damaged file must be quarantined by the save, got %v", quarantined)
+	}
+	data, _ := os.ReadFile(path)
+	if !json.Valid(data) || !strings.Contains(string(data), "After damage") {
+		t.Fatalf("save must write a clean store, got %q", data)
 	}
 }

@@ -85,11 +85,17 @@ func (l *AllowedRiskLedger) Escalation() string {
 	for _, e := range l.events {
 		byLevel[e.Level]++
 	}
-	var worstLevel permission.DangerLevel
-	var worstN int
+	// The most numerous class drives the "drift pattern" trigger; the
+	// severity reported is the most severe class seen, not the most common
+	// one: four medium-risk commands and one mkfs used to be announced as a
+	// "medium-risk" pattern.
+	worstLevel, worstN := permission.DangerNone, 0
 	for lv, n := range byLevel {
+		if lv > worstLevel {
+			worstLevel = lv
+		}
 		if n > worstN {
-			worstLevel, worstN = lv, n
+			worstN = n
 		}
 	}
 	if l.score < riskScoreThreshold && worstN < riskClassThreshold {
@@ -106,7 +112,10 @@ func (l *AllowedRiskLedger) Escalation() string {
 		recent = append(recent, l.events[i].Command)
 	}
 	levelWord := "medium-risk"
-	if worstLevel == permission.DangerHigh {
+	switch worstLevel {
+	case permission.DangerCritical:
+		levelWord = "critical-risk"
+	case permission.DangerHigh:
 		levelWord = "high-risk"
 	}
 	return fmt.Sprintf(

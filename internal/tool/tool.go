@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -199,6 +200,61 @@ func (r *Registry) Get(name string) (Tool, bool) {
 		return t, ok
 	}
 	return parent.Get(name)
+}
+
+// WithWorkingDir returns the tool of that name with its WorkingDir field -
+// when it has one - set to dir, so the tool resolves relative paths against
+// the caller's current tree (after enter_worktree, say) instead of the one
+// that was current at registration. nil when no tool of that name exists.
+//
+// A value-type registration hands out a copy on every Get, and a field of a
+// copy cannot be set through the Tool interface: the agent's per-call rebind
+// was a silent no-op for the many tools registered by value (write_file,
+// edit_file, grep, glob, ...), so after a worktree switch their relative
+// paths still landed in the old tree. Such a copy is updated and stored
+// under the name here, where later lookups (and Clone) pick it up; a scope
+// shadows its parent's tool with it, as any scope registration does. A
+// pointer registration is updated in place. A tool without a WorkingDir
+// field is returned unchanged.
+func (r *Registry) WithWorkingDir(name, dir string) Tool {
+	t, ok := r.Get(name)
+	if !ok {
+		return nil
+	}
+	v := reflect.ValueOf(t)
+	switch v.Kind() {
+	case reflect.Ptr:
+		if !v.IsNil() && v.Elem().Kind() == reflect.Struct {
+			setWorkingDirField(v.Elem(), dir)
+		}
+		return t
+	case reflect.Struct:
+		cp := reflect.New(v.Type()).Elem()
+		cp.Set(v)
+		if !setWorkingDirField(cp, dir) {
+			return t
+		}
+		updated, _ := cp.Interface().(Tool)
+		if updated == nil {
+			return t
+		}
+		r.mu.Lock()
+		r.tools[name] = updated
+		r.mu.Unlock()
+		return updated
+	}
+	return t
+}
+
+// setWorkingDirField sets the exported WorkingDir string field of v, a
+// settable struct value, and reports whether there was one to set.
+func setWorkingDirField(v reflect.Value, dir string) bool {
+	f := v.FieldByName("WorkingDir")
+	if !f.IsValid() || !f.CanSet() || f.Kind() != reflect.String {
+		return false
+	}
+	f.SetString(dir)
+	return true
 }
 
 // Unregister removes the tool of that name from this registry and reports

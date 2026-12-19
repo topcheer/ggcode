@@ -128,3 +128,33 @@ func TestGoalGraphStallDetection(t *testing.T) {
 		t.Fatalf("stalled node should be flagged, got:\n%s", res.Content)
 	}
 }
+
+// A store that no longer parses is moved aside as <file>.corrupt-<ts> and
+// the tool starts from an empty graph instead of failing every call.
+func TestGoalGraphRecoversFromCorruptStore(t *testing.T) {
+	gg := newGoalGraphTestTool(t)
+	path := filepath.Join(gg.WorkingDir, ".ggcode", ggFileName)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"nodes": [`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if res := ggExec(t, gg, "stats", nil); res.IsError {
+		t.Fatalf("a corrupt store must not fail the tool: %s", res.Content)
+	}
+	if quarantined, _ := filepath.Glob(path + ".corrupt-*"); len(quarantined) != 1 {
+		t.Fatalf("expected one quarantined copy %s.corrupt-*, got %v", path, quarantined)
+	}
+	if res := ggExec(t, gg, "add", map[string]any{"level": "goal", "title": "Recovered"}); res.IsError {
+		t.Fatalf("add after recovery: %s", res.Content)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !json.Valid(data) {
+		t.Fatalf("save after recovery must write a valid store: %v %q", err, data)
+	}
+	if res := ggExec(t, &GoalGraphTool{WorkingDir: gg.WorkingDir}, "tree", nil); !strings.Contains(res.Content, "Recovered") {
+		t.Errorf("goal added after recovery must persist for a new instance, got %s", res.Content)
+	}
+}

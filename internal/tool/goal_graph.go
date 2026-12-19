@@ -421,7 +421,14 @@ func (t *GoalGraphTool) load() (*ggStore, error) {
 	}
 	var s ggStore
 	if err := json.Unmarshal(data, &s); err != nil {
-		return nil, fmt.Errorf("corrupt goal graph: %w", err)
+		// Start from an empty graph rather than failing every call until the
+		// file is removed by hand; the unreadable file is kept beside it.
+		if rerr := quarantineCorruptStore(t.ggPath()); rerr != nil {
+			return nil, fmt.Errorf("corrupt goal graph: %v (cannot move it aside: %w)", err, rerr)
+		}
+		t.cache = &ggStore{Nodes: make(map[string]*ggNode)}
+		t.loaded = true
+		return t.cache, nil
 	}
 	if s.Nodes == nil {
 		s.Nodes = make(map[string]*ggNode)
@@ -440,7 +447,10 @@ func (t *GoalGraphTool) save(s *ggStore) error {
 	if err != nil {
 		return err
 	}
-	tmp := t.ggPath() + ".tmp"
+	// Per-writer temp name: two ggcode processes sharing this file (a Clone()
+	// sub-agent, another seat) used to interleave writes on one fixed ".tmp"
+	// and rename each other's half-written data into place.
+	tmp := fmt.Sprintf("%s.%d.tmp", t.ggPath(), os.Getpid())
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
 	}

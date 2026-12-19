@@ -282,9 +282,7 @@ func (t SkillTool) executeForkedSkill(ctx context.Context, cmd *commands.Command
 // spawn_agent or team/swarm tools.
 func (t SkillTool) forkedSkillToolSet(allowedTools []string) *Registry {
 	cloned := t.Tools.Clone()
-	for _, name := range subAgentBlockedTools {
-		cloned.Unregister(name)
-	}
+	blockSubAgentTools(cloned)
 	if len(allowedTools) > 0 {
 		for _, name := range cloned.ToolNames() {
 			if !sliceContains(allowedTools, name) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -11,7 +12,49 @@ import (
 	"github.com/topcheer/ggcode/internal/task"
 )
 
-var reviewConfidenceWords = []string{"verified", "passed", "pass", "green", "all tests", "ok\t"}
+// reviewConfidenceRes match a delivery's claim that it verified its work in
+// the tail of its result - the digest's VERIFIED flag is a tail-of-result
+// word check. Whole words only: the former substring test flagged "not
+// VERIFIED" and even "unverified", the digest's own word for an unchecked
+// delivery. "ok" keeps the tab it had in the go-test output it was added
+// for ("ok\tpkg\t0.1s"), so prose "ok, next" does not count.
+var reviewConfidenceRes = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\bverified\b`),
+	regexp.MustCompile(`(?i)\b(?:pass|passes|passed|passing)\b`),
+	regexp.MustCompile(`(?i)\bgreen\b`),
+	regexp.MustCompile(`(?i)\ball tests\b`),
+	regexp.MustCompile(`(?i)\bok\t`),
+}
+
+// reviewNegationRe matches a negation or failure that directly precedes a
+// confidence word: "not VERIFIED", "tests did not pass", "unable to verify",
+// "has not been verified".
+var reviewNegationRe = regexp.MustCompile(`(?i)\b(?:not|never|no|fails?|failed|failing|unable|cannot|can't|couldn't|didn't|doesn't|don't|without)(?:\s+(?:to|been|yet))*\s*[:\-]?\s*$`)
+
+func resultClaimsVerification(result string) bool {
+	tail := result
+	if len(tail) > 400 {
+		tail = tail[len(tail)-400:]
+	}
+	for _, re := range reviewConfidenceRes {
+		for _, loc := range re.FindAllStringIndex(tail, -1) {
+			if !precededByNegation(tail[:loc[0]]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// precededByNegation reports whether the text right before a confidence
+// word negates it.
+func precededByNegation(before string) bool {
+	const window = 24
+	if len(before) > window {
+		before = before[len(before)-window:]
+	}
+	return reviewNegationRe.MatchString(before)
+}
 
 type teamReviewItem struct {
 	TeammateID   string
@@ -65,20 +108,6 @@ func summarizeResult(result string, maxLines, maxChars int) string {
 		s = s[:maxChars] + "..."
 	}
 	return s
-}
-
-func resultClaimsVerification(result string) bool {
-	tail := result
-	if len(tail) > 400 {
-		tail = tail[len(tail)-400:]
-	}
-	low := strings.ToLower(tail)
-	for _, w := range reviewConfidenceWords {
-		if strings.Contains(low, w) {
-			return true
-		}
-	}
-	return false
 }
 
 func latestTeammateTask(tm *task.Manager, teammateID string) (task.Task, bool) {

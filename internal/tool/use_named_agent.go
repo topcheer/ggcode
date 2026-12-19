@@ -209,10 +209,7 @@ func (t UseNamedAgentTool) Execute(ctx context.Context, input json.RawMessage) (
 			SystemPromptBuilder: customBuilder,
 			BuildToolSet: func(allowedTools []string, _ []subagent.ToolInfo) interface{} {
 				cloned := tools.Clone()
-
-				for _, name := range subAgentBlockedTools {
-					cloned.Unregister(name)
-				}
+				blockSubAgentTools(cloned)
 
 				cloned.Unregister("create_namedagent")
 				cloned.Unregister("use_namedagent")

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -66,6 +67,66 @@ func mwCall(t *testing.T, workingDir, worktree, action, verify string) Result {
 		t.Fatalf("execute returned error: %v", err)
 	}
 	return res
+}
+
+// The fallback commit identity must not shadow a repository-local one: the
+// probe runs in the repository that gets the merge commit, not in the
+// process cwd (any directory for an agent, another tree for a sub-agent).
+func TestMergeWorktree_RespectsRepoLocalIdentity(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// Neutralize whatever identity the shell exports: only repository-local
+	// config may answer the probe. Unset rather than blank: git commit
+	// treats an empty GIT_AUTHOR_* as an (invalid) empty identity.
+	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"} {
+		if v, ok := os.LookupEnv(k); ok {
+			if err := os.Unsetenv(k); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Setenv(k, v) })
+		}
+	}
+	repo, wt := newMergeWorktreeFixture(t)
+	mwGit(t, repo, "config", "user.email", "dev@repo")
+	mwGit(t, repo, "config", "user.name", "Repo Dev")
+	// The fixture's worktree lives under the parent tree; keep it out of
+	// the parent's status (the clean-merge test commits it instead).
+	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte(".ggcode/\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(cwd) })
+
+	if env := mergeGitEnv(repo); slices.Contains(env, "GIT_AUTHOR_EMAIL=noreply@ggcode.dev") {
+		t.Fatal("repository-local user.email was overridden by the fallback identity")
+	}
+	if env := mergeGitEnv(t.TempDir()); !slices.Contains(env, "GIT_AUTHOR_EMAIL=noreply@ggcode.dev") {
+		t.Fatal("a directory without any identity must get the fallback")
+	}
+
+	// End to end: the merge commit carries the repository's author. The
+	// parent moves too, so the merge is a real commit, not a fast-forward.
+	if err := os.WriteFile(filepath.Join(wt, "feature.txt"), []byte("from worktree\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mwCommit(t, wt, "task: add feature file")
+	if err := os.WriteFile(filepath.Join(repo, "hello.txt"), []byte("line1\nline2-parent\nline3\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mwCommit(t, repo, "parent: tweak line2")
+	if res := mwCall(t, repo, wt, "merge", ""); res.IsError {
+		t.Fatalf("merge failed: %s", res.Content)
+	}
+	if got := mwGit(t, repo, "log", "-1", "--format=%ae %an"); got != "dev@repo Repo Dev" {
+		t.Fatalf("merge commit authored by %q, want the repository-local identity", got)
+	}
 }
 
 func TestMergeWorktreeCleanAutoFinalize(t *testing.T) {

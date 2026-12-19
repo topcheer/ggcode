@@ -16,6 +16,99 @@ func withFreshTracker(t *testing.T) {
 	t.Cleanup(func() { defaultFileTracker = orig })
 }
 
+// A plan is read without the write lock, so a file can change between the
+// snapshot and the write. The write must then be refused, the files of the
+// atomic batch already written rolled back, and the concurrent change left
+// on disk - not overwritten. The external write below is given back the
+// mtime read_file recorded, so the mtime heuristic alone cannot see it: only
+// the re-read under the lock can.
+func TestMultiFileEdit_StalePlanSnapshotRefusedNotOverwritten(t *testing.T) {
+	withFreshTracker(t)
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.txt")
+	b := filepath.Join(dir, "b.txt")
+	for p, content := range map[string]string{a: "a-v1\n", b: "b-v1\n"} {
+		if err := os.WriteFile(p, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defaultFileTracker.RecordRead(b)
+	recorded, err := os.Stat(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Concurrent writer: content changes, mtime looks unchanged.
+	if err := os.WriteFile(b, []byte("b-external\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(b, recorded.ModTime(), recorded.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if stale, _ := defaultFileTracker.CheckStale(b); stale {
+		t.Fatal("test setup: mtime heuristic must not see the change")
+	}
+
+	plans := []PlannedFileEdit{
+		{Path: a, OldContent: "a-v1\n", NewContent: "a-v2\n", Existed: true},
+		{Path: b, OldContent: "b-v1\n", NewContent: "b-v2\n", Existed: true},
+	}
+	failedPath, err := applyAtomicPlans(context.Background(), plans)
+	if err == nil {
+		t.Fatal("a plan computed from a snapshot that no longer matches the file must be refused")
+	}
+	if failedPath != b {
+		t.Fatalf("failed path = %q, want the concurrently changed %q", failedPath, b)
+	}
+	if !strings.Contains(err.Error(), "changed on disk since it was read") {
+		t.Fatalf("error must say the file changed since the read, got: %v", err)
+	}
+	if got, _ := os.ReadFile(a); string(got) != "a-v1\n" {
+		t.Errorf("atomic batch must roll back the already-written file, got %q", got)
+	}
+	if got, _ := os.ReadFile(b); string(got) != "b-external\n" {
+		t.Errorf("concurrent write must survive, got %q", got)
+	}
+}
+
+func TestGuardStaleWrite_ExistenceDriftRefused(t *testing.T) {
+	withFreshTracker(t)
+	dir := t.TempDir()
+	p := filepath.Join(dir, "new.txt")
+	if err := os.WriteFile(p, []byte("appeared\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Planned as a new file, but one appeared since.
+	unlock, err := guardStaleWrite(PlannedFileEdit{Path: p, NewContent: "x"})
+	if err == nil || unlock != nil {
+		unlock()
+		t.Fatalf("a file that appeared after planning must be refused, err=%v", err)
+	}
+	if !strings.Contains(err.Error(), "appeared on disk") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Planned as existing, but it disappeared since.
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err = guardStaleWrite(PlannedFileEdit{Path: p, OldContent: "appeared\n", NewContent: "x", Existed: true})
+	if err == nil || unlock != nil {
+		unlock()
+		t.Fatalf("a file that disappeared after planning must be refused, err=%v", err)
+	}
+	if !strings.Contains(err.Error(), "disappeared") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Unchanged file: the lock is handed to the caller.
+	if err := os.WriteFile(p, []byte("same\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err = guardStaleWrite(PlannedFileEdit{Path: p, OldContent: "same\n", NewContent: "x", Existed: true})
+	if err != nil {
+		t.Fatalf("unchanged file must pass: %v", err)
+	}
+	unlock()
+}
+
 func TestMultiFileRead_RecordsOnlySeenFiles(t *testing.T) {
 	withFreshTracker(t)
 	dir := t.TempDir()

@@ -434,7 +434,7 @@ func (t MultiFileEdit) Execute(ctx context.Context, input json.RawMessage) (Resu
 			continue
 		}
 
-		unlockW, staleErr := guardStaleWrite(plan.Path)
+		unlockW, staleErr := guardStaleWrite(plan)
 		if staleErr != nil {
 			idx := byPath[plan.Path]
 			out.Results[idx].Status = "error"
@@ -650,13 +650,46 @@ func (t MultiFileEdit) planEntries(entries []multiFileEditEntry) ([]PlannedFileE
 	return plans, results, hasFailures
 }
 
-func guardStaleWrite(path string) (func(), error) {
+// guardStaleWrite takes the per-path write lock and refuses the write when
+// the file no longer matches what the plan was computed from.
+//
+// The plan is read WITHOUT this lock (planEntries reads every file first and
+// the writes come later, in the agent's path even after a user confirmation),
+// so a concurrent writer - another agent, a formatter, the user's editor -
+// could change the file in between. The mtime heuristic below only noticed
+// that when an earlier read_file had recorded the path, and only at the
+// filesystem's timestamp granularity; a file changed in the same second was
+// overwritten. Re-reading under the lock closes the window: content that
+// still equals the plan's snapshot is current whatever its mtime says, and
+// content that differs is refused instead of overwritten.
+func guardStaleWrite(plan PlannedFileEdit) (func(), error) {
+	path := plan.Path
 	unlock := LockWritePath(path)
 	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
 		if stale, since := defaultFileTracker.CheckStale(path); stale {
 			unlock()
 			return nil, fmt.Errorf("file modified externally since last read (changed after %s) — re-read before writing", since.Format("2006-01-02 15:04:05"))
 		}
+	}
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if !plan.Existed {
+			unlock()
+			return nil, fmt.Errorf("file appeared on disk after the batch was planned - re-read before retrying")
+		}
+		if string(data) != plan.OldContent {
+			unlock()
+			return nil, fmt.Errorf("file changed on disk since it was read for this edit (planned %d bytes, now %d bytes) - re-read before retrying", len(plan.OldContent), len(data))
+		}
+	case os.IsNotExist(err):
+		if plan.Existed {
+			unlock()
+			return nil, fmt.Errorf("file disappeared from disk since it was read for this edit - re-read before retrying")
+		}
+	default:
+		unlock()
+		return nil, fmt.Errorf("cannot re-read file before writing: %w", err)
 	}
 	return unlock, nil
 }
@@ -672,7 +705,7 @@ func applyAtomicPlans(ctx context.Context, plans []PlannedFileEdit) (string, err
 			return plan.Path, fmt.Errorf("cancelled")
 		}
 
-		unlockW, staleErr := guardStaleWrite(plan.Path)
+		unlockW, staleErr := guardStaleWrite(plan)
 		if staleErr != nil {
 			if rerr := rollbackPlans(written); rerr != nil {
 				return plan.Path, fmt.Errorf("%v (rollback incomplete: %v)", staleErr, rerr)

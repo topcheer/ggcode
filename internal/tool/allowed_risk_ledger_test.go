@@ -67,6 +67,38 @@ func TestAllowedRiskLedger_ClassCountEscalatesBelowScore(t *testing.T) {
 	}
 }
 
+// The warning names the most severe command class seen, not the most
+// common one: a majority of medium-risk commands with one mkfs used to be
+// announced as a "medium-risk" drift.
+func TestAllowedRiskLedger_ReportsMostSevereLevel(t *testing.T) {
+	l := NewAllowedRiskLedger()
+	for i := 0; i < 4; i++ {
+		l.Accumulate(smpMedium)
+	}
+	l.Accumulate(smpCritical) // score 8: crosses the threshold
+	esc := l.Escalation()
+	if esc == "" {
+		t.Fatal("4 medium + 1 critical (score 8) must escalate")
+	}
+	if !strings.Contains(esc, "critical-risk") {
+		t.Errorf("escalation must report the most severe level, got:\n%s", esc)
+	}
+	if strings.Contains(esc, "medium-risk") || strings.Contains(esc, "high-risk") {
+		t.Errorf("escalation must not report a less severe level than critical, got:\n%s", esc)
+	}
+
+	l = NewAllowedRiskLedger()
+	for i := 0; i < 3; i++ {
+		l.Accumulate(smpMedium)
+	}
+	l.Accumulate(smpHigh)
+	l.Accumulate(smpHigh) // score 9
+	esc = l.Escalation()
+	if esc == "" || !strings.Contains(esc, "high-risk") || strings.Contains(esc, "medium-risk") {
+		t.Errorf("3 medium + 2 high must escalate as high-risk, got:\n%s", esc)
+	}
+}
+
 func TestAllowedRiskLedger_WarningCap(t *testing.T) {
 	l := NewAllowedRiskLedger()
 	fired := 0
