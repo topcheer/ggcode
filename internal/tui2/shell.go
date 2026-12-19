@@ -363,8 +363,14 @@ type Shell struct {
 
 	currentAssistant *Entry
 	currentReasoning *Entry
-	thinkMode        bool
-	thinkPartial     string
+	// systemStatusEntry is the transcript row currently showing a transient
+	// provider/agent status notice (retry backoff, rate-limit, stream stall).
+	// Consecutive notices inside a turn rewrite that row in place instead of
+	// stacking one row per attempt, so a retry storm renders as a single
+	// changing line (the legacy TUI reused one system item the same way).
+	systemStatusEntry *Entry
+	thinkMode         bool
+	thinkPartial      string
 
 	agents         map[string]*AgentState
 	agentOrder     []string
@@ -1367,6 +1373,19 @@ func (s *Shell) refreshEntry(e *Entry) {
 	if idx := s.entryIndex(e); idx >= 0 {
 		s.list.Refresh(idx)
 	}
+}
+
+// appendSystemNotice renders a transient provider/agent status notice. When
+// the previous notice is still the last transcript row it is rewritten in
+// place; any other row in between (text, tool call, error, new turn) starts a
+// fresh one so the notice stays next to the content it qualifies.
+func (s *Shell) appendSystemNotice(text string) {
+	if s.systemStatusEntry != nil && len(s.entries) > 0 && s.entries[len(s.entries)-1] == s.systemStatusEntry {
+		s.systemStatusEntry.Text = text
+		s.refreshEntry(s.systemStatusEntry)
+		return
+	}
+	s.systemStatusEntry = s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true}, false)
 }
 
 func (s *Shell) updateTranscriptVisibility() {
@@ -2774,7 +2793,7 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			if int64(turn) != s.activeTurn.Load() {
 				return
 			}
-			s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true}, false)
+			s.appendSystemNotice(text)
 		})
 	case provider.StreamEventError:
 		msg := ev.Text
@@ -2891,6 +2910,7 @@ func (s *Shell) startTurn(prompt string, images []attachedImage) {
 	s.confirmUntil = time.Time{}
 	s.currentAssistant = nil
 	s.currentReasoning = nil
+	s.systemStatusEntry = nil
 	s.thinkMode = false
 	s.thinkPartial = ""
 	s.SetStatus("Thinking…")
