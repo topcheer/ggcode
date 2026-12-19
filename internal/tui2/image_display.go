@@ -222,8 +222,30 @@ func (s *Shell) resolveImagePath(raw string) string {
 }
 
 type imageSeen struct {
-	entryID string
-	label   string
+	entryID  string
+	label    string
+	parentID string
+}
+
+// imageStemKey identifies the picture by directory + file name without the
+// extension. A capture step often writes the screenshot and a converted copy
+// of it (shot.sh /tmp/vm-5.png; sips -Z 1400 /tmp/vm-5.png --out /tmp/vm-5.jpg)
+// in one tool call; the two files are the same picture in different encodings
+// and sizes, so their content hashes differ and the byte-level dedup shows
+// the thumbnail twice. The stem key lets attachDetectedImages fold the copy
+// into a jump bar - but only within the same tool call (see there), so a later
+// re-capture of the same file name still renders as the new picture it is.
+func imageStemKey(ref ImageRef) string {
+	if ref.Path == "" {
+		return ""
+	}
+	dir := filepath.Dir(ref.Path)
+	base := filepath.Base(ref.Path)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if stem == "" {
+		return ""
+	}
+	return "stem:" + strings.ToLower(filepath.Join(dir, stem))
 }
 
 func normalizeImageRef(ref ImageRef) ImageRef {
@@ -350,10 +372,18 @@ func (s *Shell) appendImageRefsForAttachments(parent *Entry, imgs []attachedImag
 // attachDetectedImages inserts image or duplicate-reminder entries directly
 // after parent, so transcripts stay in context order. Identical image content
 // (even under a different filename) renders once: later occurrences become
-// compact jump bars pointing at the first rendered entry.
+// compact jump bars pointing at the first rendered entry. Two files with the
+// same name stem in the same directory (vm-5.png and the vm-5.jpg a sips call
+// made from it) detected in the SAME parent entry are also one picture: the
+// second becomes a jump bar. Across different parent entries the stem is not
+// consulted, because a later capture legitimately overwrites the same file
+// name with a new picture that must be shown.
 func (s *Shell) attachDetectedImages(parent *Entry, refs []ImageRef, live bool) {
 	if parent == nil || len(refs) == 0 {
 		return
+	}
+	if s.seenImages == nil {
+		s.seenImages = map[string]imageSeen{}
 	}
 	add := make([]*Entry, 0, len(refs))
 	for _, ref := range refs {
@@ -361,15 +391,14 @@ func (s *Shell) attachDetectedImages(parent *Entry, refs []ImageRef, live bool) 
 		key := s.imageContentKey(ref)
 		if key != "" {
 			if seen, ok := s.seenImages[key]; ok && seen.entryID != "" {
-				add = append(add, &Entry{
-					ID:               s.newEntryID(),
-					Kind:             EntryImageAlias,
-					Image:            ref,
-					ImageAnchorID:    seen.entryID,
-					ImageAnchorLabel: seen.label,
-					ImageParentID:    parent.ID,
-					Done:             true,
-				})
+				add = append(add, s.newImageAlias(parent, ref, seen))
+				continue
+			}
+		}
+		stem := imageStemKey(ref)
+		if stem != "" {
+			if seen, ok := s.seenImages[stem]; ok && seen.entryID != "" && seen.parentID == parent.ID {
+				add = append(add, s.newImageAlias(parent, ref, seen))
 				continue
 			}
 		}
@@ -381,10 +410,10 @@ func (s *Shell) attachDetectedImages(parent *Entry, refs []ImageRef, live bool) 
 			Done:          true,
 		}
 		if key != "" {
-			if s.seenImages == nil {
-				s.seenImages = map[string]imageSeen{}
-			}
-			s.seenImages[key] = imageSeen{entryID: e.ID, label: ref.Label}
+			s.seenImages[key] = imageSeen{entryID: e.ID, label: ref.Label, parentID: parent.ID}
+		}
+		if stem != "" {
+			s.seenImages[stem] = imageSeen{entryID: e.ID, label: ref.Label, parentID: parent.ID}
 		}
 		add = append(add, e)
 	}
@@ -392,6 +421,20 @@ func (s *Shell) attachDetectedImages(parent *Entry, refs []ImageRef, live bool) 
 		return
 	}
 	s.insertEntriesAfter(parent, add, live)
+}
+
+// newImageAlias builds the compact "SAME IMAGE ... click to jump" row that
+// points at the entry that rendered the picture first.
+func (s *Shell) newImageAlias(parent *Entry, ref ImageRef, seen imageSeen) *Entry {
+	return &Entry{
+		ID:               s.newEntryID(),
+		Kind:             EntryImageAlias,
+		Image:            ref,
+		ImageAnchorID:    seen.entryID,
+		ImageAnchorLabel: seen.label,
+		ImageParentID:    parent.ID,
+		Done:             true,
+	}
 }
 
 func (s *Shell) newEntryID() string {
