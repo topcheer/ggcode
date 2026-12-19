@@ -7,6 +7,13 @@ import (
 
 const maxDiffLines = 5000
 
+// maxFallbackBlockLines bounds the `-` and `+` runs fastDiffFallback emits.
+// The fallback only trims the common prefix/suffix, so two edits far apart in
+// a big file otherwise printed every line between them (thousands of lines of
+// noise for a two-line change). Same spirit as the edit tool's 25-line
+// compactDiff cap: keep the head and the tail, fold the middle.
+const maxFallbackBlockLines = 25
+
 func UnifiedDiff(old, new string, contextLines int) string {
 	if old == new {
 		return ""
@@ -85,12 +92,8 @@ func fastDiffFallback(oldLines, newLines []string, contextLines int, oldNoNL, ne
 		}
 	}
 
-	for i := prefix; i < len(oldLines)-suffix; i++ {
-		sb.WriteString("- " + oldLines[i] + "\n")
-	}
-	for i := prefix; i < len(newLines)-suffix; i++ {
-		sb.WriteString("+ " + newLines[i] + "\n")
-	}
+	writeFoldedBlock(&sb, "- ", oldLines[prefix:len(oldLines)-suffix])
+	writeFoldedBlock(&sb, "+ ", newLines[prefix:len(newLines)-suffix])
 
 	if suffix > 0 {
 		show := contextLines
@@ -115,6 +118,26 @@ func fastDiffFallback(oldLines, newLines []string, contextLines int, oldNoNL, ne
 	}
 
 	return sb.String()
+}
+
+// writeFoldedBlock writes a run of changed lines with the given marker
+// prefix, keeping maxFallbackBlockLines/2 lines at each end and replacing the
+// rest with a single "(... N more changed lines ...)" marker.
+func writeFoldedBlock(sb *strings.Builder, marker string, lines []string) {
+	if len(lines) <= maxFallbackBlockLines {
+		for _, l := range lines {
+			sb.WriteString(marker + l + "\n")
+		}
+		return
+	}
+	head := maxFallbackBlockLines / 2
+	for _, l := range lines[:head] {
+		sb.WriteString(marker + l + "\n")
+	}
+	sb.WriteString(fmt.Sprintf("(... %d more changed lines ...)\n", len(lines)-2*head))
+	for _, l := range lines[len(lines)-head:] {
+		sb.WriteString(marker + l + "\n")
+	}
 }
 
 func splitLines(text string) []string {
