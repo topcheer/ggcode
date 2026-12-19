@@ -9,7 +9,9 @@ import (
 
 func FormatAskUserPrompt(lang string, req toolpkg.AskUserRequest) string {
 	multiQuestion := len(req.Questions) > 1
-	lines := make([]string, 0, 16+len(req.Questions)*4)
+	// Fixed base capacity only: sizing from the caller-controlled question
+	// count could overflow, and append grows the slice when needed anyway.
+	lines := make([]string, 0, 16)
 
 	title := strings.TrimSpace(req.Title)
 	switch lang {
