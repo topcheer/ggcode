@@ -617,3 +617,31 @@ TEST 4: Mobile Replay After Renewal
 | | | dedup: ordinal check | 1437 |
 | | | gap detection | 1452 |
 | | | `_pendingReplayCount` set | 2086-2091 |
+
+## Deploying the relay (`ggcode-relay/`)
+
+- **Where it runs.** Railway project `ggcode-gateway`, one service in the
+  `production` environment, public domain `gateway.ggcode.dev` (hosts connect
+  to `wss://gateway.ggcode.dev/ws`, `tunnel.DefaultRelayURL`). The service builds
+  the `ggcode-relay/Dockerfile` with `rootDirectory=/ggcode-relay`, starts
+  `/relay` and is health-checked on `/health` (`railway.json`). SQLite history
+  lives with the service, so a restart restores rooms (`hydrateRoomFromStore`).
+- **How a release ships.** The service is connected to the GitHub repository:
+  a push to `main` that changes files under `ggcode-relay/**` redeploys it
+  automatically (`watchPatterns` in `railway.json`). Any other push is
+  deliberately `SKIPPED`, so unrelated main merges do not restart the relay and
+  drop live mobile shares (`close 1012 relay_restarting`, clients reconnect).
+  Merging a relay PR is therefore the deploy — there is nothing else to run.
+- **Checking a deploy.** Railway dashboard → project `ggcode-gateway` →
+  Deployments (or `railway deployment list --service ggcode-gateway` after
+  `railway login`): the newest entry must be `SUCCESS` for the commit that
+  touched `ggcode-relay/`, and `curl https://gateway.ggcode.dev/health` must
+  return 200. Relay logs show `[relay] <role> connected: room=… clients=N …`
+  for every join; the server-side proof that a build carries the room-count
+  notices is a `connected` (role `client`) notice whose `data` has
+  `clients`/`client_id`, and a `client_disconnected` notice when a phone leaves.
+- **Manual redeploy** (after a failed deployment or a build-settings change):
+  dashboard → service → "Deploy Latest Commit", or `cd ggcode-relay &&
+  ./deploy.sh` (runs `railway up`; needs `railway login`). Every redeploy
+  restarts the relay, so prefer a quiet moment for manual redeploys — merges
+  gated by CI are fine at any time.
