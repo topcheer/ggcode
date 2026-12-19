@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -62,6 +63,7 @@ type Client struct {
 	legacyServerInfo Implementation
 
 	taskPollOverride time.Duration
+	requestTimeout   time.Duration
 	mu               sync.Mutex
 	stderrMu         sync.RWMutex
 	stderrBuf        strings.Builder
@@ -158,6 +160,7 @@ func NewClientFromConfig(cfg config.MCPServerConfig) *Client {
 		headers:          cloneStringMap(cfg.Headers),
 		notificationCh:   make(chan *Notification, notificationChanSize),
 		notificationDone: make(chan struct{}),
+		requestTimeout:   mcpRequestTimeoutFromEnv(),
 	}
 	if transport == "http" {
 		client.oauthHandler = NewOAuthHandler(cfg.Name, cfg.URL, auth.DefaultStore())
@@ -669,7 +672,41 @@ func (c *Client) nextRequestID() *ID {
 	return &i
 }
 
-const mcpRequestTimeout = 120 * time.Second
+// mcpRequestTimeoutDefault bounds a single JSON-RPC request (initialize, tool
+// call, capability listing) when nothing overrides it. The deadline was a
+// hardcoded 120s, which is both too long for a stuck server and too short for
+// legitimately slow tools (repo indexers, long builds); the caller's context
+// alone cannot raise it because WithTimeout(clamp) only ever shortens.
+const mcpRequestTimeoutDefault = 120 * time.Second
+
+// mcpRequestTimeoutEnv raises or lowers mcpRequestTimeoutDefault for every MCP
+// client in the process (positive integer seconds).
+const mcpRequestTimeoutEnv = "GGCODE_MCP_REQUEST_TIMEOUT_SECS"
+
+// mcpRequestTimeoutFromEnv resolves mcpRequestTimeoutEnv; unset or malformed
+// values keep the default so a typo never disables the bound.
+func mcpRequestTimeoutFromEnv() time.Duration {
+	raw := strings.TrimSpace(os.Getenv(mcpRequestTimeoutEnv))
+	if raw == "" {
+		return mcpRequestTimeoutDefault
+	}
+	secs, err := strconv.Atoi(raw)
+	if err != nil || secs <= 0 {
+		debug.Log("mcp-client", "%s=%q is not a positive number of seconds; keeping %s", mcpRequestTimeoutEnv, raw, mcpRequestTimeoutDefault)
+		return mcpRequestTimeoutDefault
+	}
+	return time.Duration(secs) * time.Second
+}
+
+// effectiveRequestTimeout is the per-request deadline for this client. Clients
+// built through NewClientFromConfig carry the env override; a zero-value
+// Client keeps the default.
+func (c *Client) effectiveRequestTimeout() time.Duration {
+	if c.requestTimeout > 0 {
+		return c.requestTimeout
+	}
+	return mcpRequestTimeoutDefault
+}
 
 const maxHeaderContentLength = 16 << 20
 
@@ -751,7 +788,7 @@ func (c *Client) sendRequest(ctx context.Context, method string, params interfac
 
 func (c *Client) sendRequestOnce(ctx context.Context, method string, params interface{}, result interface{}) error {
 
-	ctx, cancel := context.WithTimeout(ctx, mcpRequestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.effectiveRequestTimeout())
 	defer cancel()
 
 	paramsJSON, err := json.Marshal(params)
