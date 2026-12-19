@@ -18,12 +18,13 @@ import (
 )
 
 type Broker struct {
-	session        *Session
-	callbackMu     sync.RWMutex
-	onCommand      func(cmd GatewayMessage)
-	onConnect      func(info RelayConnectedState)
-	replayProvider func() []GatewayMessage
-	eventRecorder  func(msg GatewayMessage)
+	session              *Session
+	callbackMu           sync.RWMutex
+	onCommand            func(cmd GatewayMessage)
+	onConnect            func(info RelayConnectedState)
+	onClientDisconnected func(remaining int)
+	replayProvider       func() []GatewayMessage
+	eventRecorder        func(msg GatewayMessage)
 
 	sessionMu         sync.RWMutex
 	sessionID         string
@@ -102,6 +103,14 @@ type Broker struct {
 	activeClientReplay     *pendingClientReplay
 	pendingClientReplay    *pendingClientReplay
 	clientProjectionSeeded atomic.Bool
+
+	// relayClients counts the mobile clients the relay reports in the room. A
+	// P2P DataChannel serves exactly one client, so with more than one client
+	// every downstream event must also go through the relay (which broadcasts
+	// to the whole room); the P2P client dedupes by EventID.
+	relayClients     atomic.Int32
+	relayClientIDsMu sync.Mutex
+	relayClientIDs   map[string]struct{}
 }
 
 type subagentToolMeta struct {
@@ -166,6 +175,9 @@ func NewBroker(sess *Session) *Broker {
 		sess.OnConnected(func(info RelayConnectedState) {
 			b.handleRelayConnected(info)
 		})
+		sess.OnClientDisconnected(func(remaining int) {
+			b.NoteRelayClientDisconnected(remaining)
+		})
 	}
 
 	return b
@@ -210,9 +222,12 @@ func (b *Broker) senderLoop() {
 
 			if b.sendViaTransport(msg) {
 				// Unconfirmed channel: mirror to the relay until the mobile has
-				// proven it actually reads this DataChannel.
-				if !b.p2pConfirmed.Load() {
-					b.sendViaRelay(msg, "mirror (P2P unconfirmed)")
+				// proven it actually reads this DataChannel. With several clients
+				// in the room the channel only reaches one of them, so the relay
+				// stays in the fan-out path for everybody (the mobile dedupes by
+				// EventID).
+				if !b.p2pConfirmed.Load() || b.MultiClient() {
+					b.sendViaRelay(msg, "mirror")
 				}
 				b.signalSent(msg.EventID)
 				continue
@@ -701,6 +716,65 @@ func (b *Broker) OnRelayConnected(fn func(info RelayConnectedState)) {
 	b.onConnect = fn
 }
 
+// OnRelayClientDisconnected registers the callback invoked when the relay
+// reports a client leaving the room (remaining = clients still connected).
+func (b *Broker) OnRelayClientDisconnected(fn func(remaining int)) {
+	b.callbackMu.Lock()
+	defer b.callbackMu.Unlock()
+	b.onClientDisconnected = fn
+}
+
+// noteRelayClientConnected updates the room's client count from a relay
+// "connected" notice. A relay that reports the count is authoritative;
+// otherwise clients are tracked by id when the relay names them, and as a
+// monotonic join count as a last resort (older relays never report
+// departures, so that count only grows for the lifetime of the share).
+func (b *Broker) noteRelayClientConnected(info RelayConnectedState) {
+	if info.ClientCount > 0 {
+		b.relayClients.Store(int32(info.ClientCount))
+		return
+	}
+	if info.ClientID != "" {
+		b.relayClientIDsMu.Lock()
+		if b.relayClientIDs == nil {
+			b.relayClientIDs = make(map[string]struct{})
+		}
+		if _, seen := b.relayClientIDs[info.ClientID]; !seen {
+			b.relayClientIDs[info.ClientID] = struct{}{}
+			b.relayClients.Add(1)
+		}
+		b.relayClientIDsMu.Unlock()
+		return
+	}
+	b.relayClients.Add(1)
+}
+
+// NoteRelayClientDisconnected applies a relay "client_disconnected" notice.
+// remaining is the number of clients still in the room (0 = unknown: fall
+// back to a decrement).
+func (b *Broker) NoteRelayClientDisconnected(remaining int) {
+	if remaining > 0 {
+		b.relayClients.Store(int32(remaining))
+	} else if b.relayClients.Load() > 0 {
+		b.relayClients.Add(-1)
+	}
+	b.callbackMu.RLock()
+	fn := b.onClientDisconnected
+	b.callbackMu.RUnlock()
+	if fn != nil {
+		fn(b.RelayClientCount())
+	}
+}
+
+// RelayClientCount is the number of mobile clients currently in the share
+// room as far as the relay has told us.
+func (b *Broker) RelayClientCount() int { return int(b.relayClients.Load()) }
+
+// MultiClient reports whether more than one mobile client is in the share
+// room. The P2P DataChannel can only serve one of them, so the relay must
+// stay in the fan-out path.
+func (b *Broker) MultiClient() bool { return b.relayClients.Load() > 1 }
+
 func (b *Broker) SetSnapshotProvider(fn func() BrokerSnapshot) {
 	b.snapshotMu.Lock()
 	defer b.snapshotMu.Unlock()
@@ -1009,6 +1083,9 @@ func (b *Broker) StopSharingGracefully(timeout time.Duration) {
 }
 
 func (b *Broker) handleRelayConnected(info RelayConnectedState) {
+	if info.Role == "client" {
+		b.noteRelayClientConnected(info)
+	}
 	b.callbackMu.RLock()
 	fn := b.onConnect
 	b.callbackMu.RUnlock()
@@ -1028,7 +1105,7 @@ func (b *Broker) handleRelayConnected(info RelayConnectedState) {
 			return
 		}
 
-		if b.p2pUpgradePending() {
+		if b.p2pUpgradePending() && !b.MultiClient() {
 
 			b.relayLastEventMu.Lock()
 			b.relayLastEventID = info.LastEventID

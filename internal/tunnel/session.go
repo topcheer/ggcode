@@ -13,14 +13,15 @@ import (
 const DefaultRelayURL = "wss://gateway.ggcode.dev"
 
 type Session struct {
-	relayURL string
-	client   *RelayClient
-	token    string
-	onMsg    func(msg GatewayMessage)
-	onConn   func(info RelayConnectedState)
-	meta     RelayClientMetadata
-	mu       sync.RWMutex
-	info     *SessionInfo
+	relayURL     string
+	client       *RelayClient
+	token        string
+	onMsg        func(msg GatewayMessage)
+	onConn       func(info RelayConnectedState)
+	onClientDisc func(remaining int)
+	meta         RelayClientMetadata
+	mu           sync.RWMutex
+	info         *SessionInfo
 
 	cachedConnState *RelayConnectedState
 }
@@ -85,6 +86,14 @@ func (s *Session) Start(ctx context.Context) (*SessionInfo, error) {
 			fn(msg)
 		}
 	})
+	client.OnClientDisconnected(func(remaining int) {
+		s.mu.RLock()
+		fn := s.onClientDisc
+		s.mu.RUnlock()
+		if fn != nil {
+			fn(remaining)
+		}
+	})
 	client.OnConnected(func(info RelayConnectedState) {
 		s.mu.Lock()
 		fn := s.onConn
@@ -147,6 +156,14 @@ func (s *Session) OnConnected(fn func(info RelayConnectedState)) {
 		next := *cached
 		safego.Go("tunnel.session.replayCachedConn", func() { fn(next) })
 	}
+}
+
+// OnClientDisconnected registers the callback for the relay's
+// "client_disconnected" notice (remaining clients in the room, 0 = unknown).
+func (s *Session) OnClientDisconnected(fn func(remaining int)) {
+	s.mu.Lock()
+	s.onClientDisc = fn
+	s.mu.Unlock()
 }
 
 // ConnectedState 已连接状态快照(mobile app 已扫码接入返回非 nil;未连过返回 nil)。

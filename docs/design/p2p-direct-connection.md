@@ -59,6 +59,10 @@ Mobile connects → Relay WebSocket (WSS) → Key exchange
                         P2P-only            │   stay mirrored (log only):
                         (keepalive ping/pong)│   silence is not proof of a dead channel
                                            └── pong answers confirm too
+
+   多个 mobile 同房间：DataChannel 只能服务一个客户端，
+   relayClients > 1 时即使 confirmed 也继续镜像到 relay（房间广播），
+   P2P 客户端按 EventID 去重；回到单客户端后恢复 P2P-only。
 ```
 
 ### 端到端确认与 keepalive（#1876 case 2 host 侧修复）
@@ -86,6 +90,26 @@ host 每条 `p2p send ... ok`，移动端却显示 Relay 且 26 分钟没有更�
 `upgrade: reverting to relay (...)`（仅 keepalive 漏应答 / 发送失败 / 对端断开）。
 
 ## Key Components
+
+### 多客户端同房间（relay 扇出保留）
+
+一个 DataChannel 只绑定一个 mobile。第二个客户端扫码进房后，`UpgradeManager.Restart()`
+在通道已激活时直接返回（通道仍归老客户端），而 confirmed 后 relay 镜像是关的，
+所以新客户端"能连上"却收不到任何事件；只有老客户端断开、重新协商后才轮到它。
+
+host 侧规则（`Broker`）：
+
+- `relayClients` 记录 relay 报告的房间客户端数。新 relay 在 `connected` 通知里带
+  `data.clients` / `data.client_id`，客户端离开时发 `client_disconnected`（剩余数）；
+  老 relay 不带这些字段时退化为按加入次数单调计数（只增不减）。
+- `MultiClient()`（>1）时 `senderLoop` 对每条已走 P2P 的事件继续 `sendViaRelay`
+  （relay 对房间内所有客户端广播），P2P 客户端按 EventID 去重。
+- `MultiClient()` 时新加入的客户端不再跳过 host 侧 recovery replay（P2P-only 期间
+  relay 缓冲区缺事件，仅靠 relay 历史会拿到过期视图）。
+- 回到单客户端（`client_disconnected` 剩 1）后自动恢复 confirmed 即 P2P-only。
+
+注意：relay 仍需重新部署才会报告 `clients`；在那之前 host 以单调计数工作（镜像可能
+多开一段时间，只是多一份去重掉的流量，不会漏推）。
 
 ### 1. Transport Interface (`internal/tunnel/transport.go`)
 
@@ -129,6 +153,11 @@ func (b *Broker) TriggerReplayNow()
 
 // 发送消息：P2P 优先，失败自动回退 relay
 func (b *Broker) sendViaTransport(msg GatewayMessage) bool
+
+// 房间内有多个 mobile 客户端：relay 必须留在扇出路径里
+func (b *Broker) MultiClient() bool
+func (b *Broker) RelayClientCount() int
+func (b *Broker) NoteRelayClientDisconnected(remaining int)
 ```
 
 **senderLoop 发送逻辑：**

@@ -53,6 +53,16 @@ logic is removed. The end state is to delete the Bubble Tea wiring entirely.
   - A failed session switch rolls the sidebar/header back to the session the
     backend still serves, reports the cause to remote callers, and a successful
     switch rebinds the swarm manager to the new session.
+  - Mobile share parity: the run status (busy while streaming, idle
+    `done`/`error` on completion) is pushed to the share (`tunnelRunState`)
+    like the legacy TUI's `HandleRunState`, so a connected phone no longer
+    sits on "ready" forever; a session switch while sharing re-prepares the
+    online broker (`PrepareOnlineShare`) so the phone follows the new session
+    instead of filtering out every event as foreign; the join snapshot reads
+    model/mode live. With several phones in one room the relay stays in the
+    fan-out path even after a P2P channel is confirmed (see
+    `docs/design/p2p-direct-connection.md`), so every client receives every
+    event instead of only the one holding the DataChannel.
   - IM approval replies received before the prompt appeared, or a bare `y`/`n`
     right after a prompt closed, are dropped with a notice instead of
     approving the next request.
