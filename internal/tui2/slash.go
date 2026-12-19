@@ -479,16 +479,25 @@ func (s *Shell) handleInitSlash() {
 		return
 	}
 	s.SetStatus("Initializing project memory")
-	result, err := s.opts.OnInitProject()
+	prompt, err := s.opts.OnInitProject()
 	if err != nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Init failed: " + err.Error()}, true)
 		s.SetStatus("Init failed")
 		s.toast("Init failed", s.theme.Danger)
 		return
 	}
-	s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
-	s.SetStatus("Project memory initialized")
-	s.toast("Project memory initialized", s.theme.Success)
+	if s.backend == nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: "Project initialization requires an agent backend."}, true)
+		s.SetStatus("Init unavailable")
+		return
+	}
+	// The prompt is built-in, not the user's own words: show "/init" in the
+	// transcript and keep the generated prompt out of the refusal ledger.
+	s.appendEntry(&Entry{Kind: EntryUser, Text: "/init"}, true)
+	if inhibitor, ok := s.backend.(RefusalInhibitor); ok {
+		inhibitor.InhibitNextRefusalRuleWrite()
+	}
+	s.startTurn(prompt, nil)
 }
 
 func (s *Shell) handleExportTraceSlash(arg string) {

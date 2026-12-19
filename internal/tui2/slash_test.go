@@ -218,20 +218,66 @@ func TestInitSlashCallsProjectMemoryInitializer(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	called := false
+	got := make(chan string, 1)
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		got <- prompt
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
 	sh := New(Options{
-		App: app, SessionName: "init", Backend: &fakeBackend{},
+		App: app, SessionName: "init", Backend: backend,
 		OnInitProject: func() (string, error) {
 			called = true
-			return "Created project memory: /tmp/AGENTS.md", nil
+			return "Analyze this repository and write AGENTS.md", nil
 		},
 	})
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
 
 	typeAndEnter(sim, "/init")
+	select {
+	case prompt := <-got:
+		if prompt != "Analyze this repository and write AGENTS.md" {
+			t.Fatalf("agent prompt = %q", prompt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("init prompt did not start an agent turn")
+	}
 	waitForUI(t, app, "init callback", func() bool {
-		return called && strings.Contains(strings.Join(entriesText(sh), "\n"), "Created project memory: /tmp/AGENTS.md")
+		return called && strings.Contains(strings.Join(entriesText(sh), "\n"), "/init")
 	})
+}
+
+func TestOpenInitPromptCreatesProjectMemory(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	got := make(chan string, 1)
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		got <- prompt
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sh := New(Options{
+		App: app, SessionName: "init-prompt", Backend: backend,
+		OnInitProject: func() (string, error) { return "Analyze the repo", nil },
+	})
+	sh.OpenInitPrompt("/tmp/ws/AGENTS.md")
+	if sh.initPromptDLG == nil {
+		t.Fatal("init prompt dialog was not opened")
+	}
+	stop := startRun(t, app)
+	defer stop()
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	select {
+	case prompt := <-got:
+		if prompt != "Analyze the repo" {
+			t.Fatalf("agent prompt = %q", prompt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("init prompt create did not start an agent turn")
+	}
 }
 
 func TestBatchTwoSlashCommandsUseRuntimeHooks(t *testing.T) {

@@ -87,6 +87,13 @@ func setupReflection(a *agent.Agent, cronSchedulerFn func() *cron.Scheduler) {
 	})
 }
 
+// SetupReflection exposes the shared run-reflection pipeline to non-Bubbletea
+// frontends (tui2) so cron outcome reporting, auto-memory insights, experience
+// capture and skill suggestions stay at parity.
+func SetupReflection(a *agent.Agent, cronSchedulerFn func() *cron.Scheduler) {
+	setupReflection(a, cronSchedulerFn)
+}
+
 func runOutcome(stats agent.RunStats) string {
 	switch {
 	case stats.Success && stats.ErrorCount == 0:

@@ -785,6 +785,12 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		}
 		return lanchat.FormatWorkspaceAgents(lanchatHub.Participants(), workingDir, lanchatHub.NodeID())
 	})
+	ag.AddTurnContextSection("shared-workspace-alert", func() string {
+		if lanchatHub == nil {
+			return ""
+		}
+		return lanchat.SharedWorkspaceAlert(lanchatHub, lanchatHub.NodeID(), workingDir, lanchat.DirHasVCS(workingDir), cfg.Language)
+	})
 	// Live repo state (HEAD, uncommitted files) rides the tail for the same
 	// reason: the head is rebuilt and byte-compared at every run start, so a
 	// commit or checkout in an open session used to rewrite the cached prefix.
@@ -1245,6 +1251,13 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	}
 	if frontend != "bubbletea" {
 		trace.Mark("opentui frontend fork")
+		if knightConflictHint != "" {
+			startupNotices = append(startupNotices, knightConflictHint)
+		} else if cfg.Knight().Enabled {
+			startupNotices = append(startupNotices, "Knight auto-evolution is enabled. Use /knight off to disable.")
+		} else {
+			startupNotices = append(startupNotices, "Knight is disabled. Use /knight on to enable.")
+		}
 		return runOpenTUI(ag, policy, cfg, store, workingDir, resumeID, replPendingSessionLock, startupNotices, registry, tui2RuntimeDeps{
 			mcpMgr:              mcpMgr,
 			pluginMgr:           pluginMgr,
@@ -1257,6 +1270,8 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 			configPath:          cfgFile,
 			openSessionsOnStart: resumePickerFlag && !plain,
 			core:                core,
+			acpMgr:              acpClientMgr,
+			refreshSystemPrompt: refreshAgentSystemPrompt,
 			systemPromptBuilder: func(task, agentType string) string {
 				remoteAgentsInfo := ""
 				if a2aRegistry != nil {

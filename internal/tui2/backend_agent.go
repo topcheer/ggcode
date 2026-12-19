@@ -66,14 +66,7 @@ func NewAgentBackend(ag *agent.Agent, policy permission.PermissionPolicy) *Agent
 		// session usage from the same hook (internal/tui/repl.go). Reading
 		// ev.Usage off the stream instead counted calls twice when an adapter
 		// also tagged its done event with usage.
-		ag.SetMetricHandler(func(ev metrics.MetricEvent) {
-			b.mu.Lock()
-			if ev.TurnIndex == 0 {
-				ev.TurnIndex = b.usageTurnIndex
-			}
-			b.liveMetrics = append(b.liveMetrics, ev)
-			b.mu.Unlock()
-		})
+		ag.SetMetricHandler(b.RecordMetric)
 		ag.SetUsageHandler(func(usage provider.TokenUsage) {
 			b.RecordUsage(usage, ag.UsageSource())
 		})
@@ -195,6 +188,29 @@ func (b *AgentBackend) Info() SessionInfo {
 	info.CacheWriteTokens = usage.CacheWrite
 	info.PromptTokensTotal = usage.PromptTokensTotal
 	return info
+}
+
+// InhibitNextRefusalRuleWrite marks the next run as agent-authored so built-in
+// prompts such as /init do not enter the user refusal ledger.
+func (b *AgentBackend) InhibitNextRefusalRuleWrite() {
+	if b == nil || b.ag == nil {
+		return
+	}
+	b.ag.InhibitNextRefusalRuleWrite()
+}
+
+// RecordMetric records one metric event from the main agent or a delegated
+// run. It is exported so subagent/swarm wiring can share the same accounting.
+func (b *AgentBackend) RecordMetric(ev metrics.MetricEvent) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if ev.TurnIndex == 0 {
+		ev.TurnIndex = b.usageTurnIndex
+	}
+	b.liveMetrics = append(b.liveMetrics, ev)
+	b.mu.Unlock()
 }
 
 // RecordUsage persists one LLM call's token usage into the attached session,

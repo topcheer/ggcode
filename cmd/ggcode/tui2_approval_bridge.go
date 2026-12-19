@@ -8,6 +8,7 @@ import (
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/ggcode/internal/tunnel"
+	"github.com/topcheer/ggcode/internal/webui"
 )
 
 // tui2ApprovalBridge mirrors the tui2 local approval modal to the workspace's
@@ -17,6 +18,7 @@ type tui2ApprovalBridge struct {
 	shell   func() *tui2.Shell
 	emitter *im.IMEmitter
 	broker  func() *tunnel.Broker
+	webui   *webui.TUIChatBridge
 	lang    string
 }
 
@@ -32,6 +34,11 @@ func (b *tui2ApprovalBridge) ApprovalRequested(id, toolName, input string) {
 		agentruntime.PushTunnelApprovalRequest(broker, id, toolName, input, agentruntime.TunnelStateUpdate{
 			HasStatus: true,
 			Status:    tunnel.StatusBusy,
+		})
+	}
+	if b.webui != nil {
+		b.webui.PublishInteraction(webui.InteractionEvent{
+			Kind: webui.InteractionKindApproval, ID: id, ToolName: toolName, Input: input,
 		})
 	}
 }
@@ -62,6 +69,9 @@ func (b *tui2ApprovalBridge) ApprovalResolved(id, toolName, decision string) {
 			update.StatusMsg = status
 		}
 		agentruntime.PushTunnelApprovalResult(broker, id, tunnelDecision, update)
+	}
+	if b.webui != nil {
+		b.webui.ResolveInteraction(webui.InteractionKindApproval, id, decision)
 	}
 }
 
