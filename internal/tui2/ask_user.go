@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/im"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
@@ -343,6 +344,7 @@ func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp ch
 		return nil
 	}
 	s.askUserSwitch(st, 0)
+	s.notifyAskUserQuestion(st, 0)
 	return st
 }
 
@@ -364,6 +366,9 @@ func (s *Shell) resolveAskUser(st *askUserState, status string) {
 	}
 	if status == toolpkg.AskUserStatusSubmitted {
 		s.toast(fmt.Sprintf("Submitted %d/%d answers", out.AnsweredCount, out.QuestionCount), s.theme.Success)
+		if s.opts.OnAskUserResolved != nil {
+			s.opts.OnAskUserResolved(st.req, out)
+		}
 	} else {
 		s.toast("Question cancelled", s.theme.Warning)
 	}
@@ -421,6 +426,132 @@ func (st *askUserState) selectedIDs(i int) map[string]struct{} {
 		out[id] = struct{}{}
 	}
 	return out
+}
+
+// notifyAskUserQuestion lets IM mirrors push the current question to remote
+// channels (an interactive card when it has choices, a text fallback otherwise).
+func (s *Shell) notifyAskUserQuestion(st *askUserState, idx int) {
+	if s == nil || s.opts.OnAskUserQuestion == nil || st == nil {
+		return
+	}
+	if idx < 0 || idx >= len(st.req.Questions) {
+		return
+	}
+	s.opts.OnAskUserQuestion(st.req, idx)
+}
+
+// HasPendingAskUser reports whether a questionnaire dialog is currently open.
+// Safe to call from any goroutine (marshals onto the UI thread).
+func (s *Shell) HasPendingAskUser() bool {
+	if s == nil {
+		return false
+	}
+	done := make(chan bool, 1)
+	s.ui(func() { done <- s.askUser != nil && !s.askUser.resolved })
+	select {
+	case ok := <-done:
+		return ok
+	case <-time.After(2 * time.Second):
+		return false
+	}
+}
+
+// ResolveAskUserFromText applies a free-text reply (an IM message) to the open
+// questionnaire, mirroring the legacy TUI's remote questionnaire path. It
+// reports handled=false when nothing is pending. A parse error leaves the dialog
+// open so the sender can retry; the error is returned for the caller to relay.
+// On a partial answer the dialog moves to the next unanswered question and the
+// IM mirrors are asked to push it.
+func (s *Shell) ResolveAskUserFromText(text string) (handled bool, err error) {
+	if s == nil || strings.TrimSpace(text) == "" {
+		return false, nil
+	}
+	type outcome struct {
+		handled bool
+		err     error
+	}
+	done := make(chan outcome, 1)
+	s.ui(func() {
+		st := s.askUser
+		if st == nil || st.resolved {
+			done <- outcome{}
+			return
+		}
+		parsed, completed, nextIdx, err := im.ApplyRemoteQuestionnaireAnswer(st.req, st.parsedAnswers(), text)
+		if err != nil {
+			done <- outcome{handled: true, err: err}
+			return
+		}
+		st.applyParsedAnswers(parsed)
+		if completed {
+			st.syncInputFromParsed(parsed)
+			s.resolveAskUser(st, toolpkg.AskUserStatusSubmitted)
+			done <- outcome{handled: true}
+			return
+		}
+		if nextIdx >= 0 && nextIdx < len(st.req.Questions) {
+			s.askUserSwitch(st, nextIdx)
+			st.syncInputFromParsed(parsed)
+			s.notifyAskUserQuestion(st, nextIdx)
+		}
+		done <- outcome{handled: true}
+	})
+	select {
+	case out := <-done:
+		return out.handled, out.err
+	case <-time.After(2 * time.Second):
+		return false, nil
+	}
+}
+
+// parsedAnswers snapshots the dialog's current answers in the IM parser's
+// ID-keyed form.
+func (st *askUserState) parsedAnswers() []im.ParsedQuestionAnswer {
+	parsed := make([]im.ParsedQuestionAnswer, len(st.req.Questions))
+	for i := range st.req.Questions {
+		parsed[i] = im.ParsedQuestionAnswer{
+			QuestionIndex: i,
+			Selected:      st.selectedIDs(i),
+			Freeform:      strings.TrimSpace(st.freeform[i]),
+		}
+	}
+	return parsed
+}
+
+// syncInputFromParsed pushes the remotely parsed freeform of the current
+// question into the input widget. saveInput (run by buildResponse and
+// askUserSwitch) copies the widget value back into freeform, so without this a
+// remote free-text answer would be overwritten by the stale widget value.
+func (st *askUserState) syncInputFromParsed(parsed []im.ParsedQuestionAnswer) {
+	if st.input == nil || st.index < 0 || st.index >= len(parsed) {
+		return
+	}
+	if !askQuestionAllowsFreeform(st.current()) {
+		return
+	}
+	st.input.SetValue(strings.TrimSpace(parsed[st.index].Freeform))
+}
+
+// applyParsedAnswers writes ID-keyed parsed answers back into the dialog's
+// index-keyed selection state.
+func (st *askUserState) applyParsedAnswers(parsed []im.ParsedQuestionAnswer) {
+	for i := range st.req.Questions {
+		st.selected[i] = map[int]bool{}
+		if i >= len(parsed) {
+			continue
+		}
+		q := st.req.Questions[i]
+		for id := range parsed[i].Selected {
+			for ci, c := range q.Choices {
+				if c.ID == id || (c.ID == "" && id == fmt.Sprintf("choice-%d", ci)) {
+					st.selected[i][ci] = true
+				}
+			}
+		}
+		if fb := strings.TrimSpace(parsed[i].Freeform); fb != "" {
+			st.freeform[i] = fb
+		}
+	}
 }
 
 func (st *askUserState) answered(i int) bool {

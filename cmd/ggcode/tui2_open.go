@@ -400,6 +400,14 @@ func runOpenTUI(
 	var sh *tui2.Shell
 	var webuiBridge *webui.TUIChatBridge
 	imEmitter := im.NewIMEmitter(deps.imMgr, cfg.Language, workingDir)
+	// Mirror the legacy TUI/daemon output-mode contract so remote channels get
+	// the verbosity the operator configured (wechat defaults to summaries).
+	if mode := strings.TrimSpace(cfg.IM.OutputMode); mode != "" {
+		imEmitter.SetOutputMode(mode)
+	} else if im.HasWechatAdapter(deps.imMgr) {
+		imEmitter.SetOutputMode(im.WechatDefaultOutputMode)
+	}
+	imMirror := newTUI2IMMirror(imEmitter, cfg.Language)
 	approvalBridge := &tui2ApprovalBridge{
 		shell:   func() *tui2.Shell { return sh },
 		emitter: imEmitter,
@@ -1076,12 +1084,22 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			if webuiBridge != nil {
 				webuiBridge.BroadcastEvent(ev)
 			}
+			imMirror.HandleEvent(ev)
 		},
-		OnUserPrompt: func(text string) {
+		OnUserPrompt: func(text, sourceAdapter string) {
 			shareMu.Lock()
 			host := shareHost
 			shareMu.Unlock()
 			host.PushUserMessage(text)
+			imMirror.UserPrompt(text, sourceAdapter)
+		},
+		OnTurnError:  imMirror.TurnError,
+		OnCronFiring: imMirror.CronFiring,
+		OnAskUserQuestion: func(req toolpkg.AskUserRequest, idx int) {
+			imMirror.AskUserQuestion(req, idx)
+		},
+		OnAskUserResolved: func(req toolpkg.AskUserRequest, resp toolpkg.AskUserResponse) {
+			imMirror.AskUserResolved(req, resp)
 		},
 		OnSkillsChanged: deps.refreshSystemPrompt,
 		OnRestart: func(debugMode bool) {
@@ -1317,6 +1335,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return nil
 		},
 		OnTurnComplete: func() {
+			imMirror.FlushTurn()
 			cur := backend.Session()
 			if cur == nil {
 				return
@@ -1942,6 +1961,16 @@ func bindOpenTUIIMSession(mgr *im.Manager, cfg *config.Config, sessionID, worksp
 		return
 	}
 	mgr.BindSession(im.SessionBinding{SessionID: sessionID, Workspace: workspace})
+	// Register like the legacy TUI's detectAndAutoMute: claims bindings nobody
+	// owns yet, and when another live instance shares this workspace mutes the
+	// channels it owns so two instances never both answer the same channel.
+	if d := mgr.InstanceDetect(); d == nil || !d.IsRegistered() {
+		if _, others, err := mgr.RegisterInstance(workspace, sessionID); err != nil {
+			debug.Log("im", "tui2: register instance failed: %v", err)
+		} else if len(others) > 0 {
+			debug.Log("im", "tui2: instance registered alongside %d other live instance(s)", len(others))
+		}
+	}
 	if cfg != nil {
 		adapters := make(map[string]bool)
 		for name, acfg := range cfg.IMSnapshot().Adapters {

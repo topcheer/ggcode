@@ -138,7 +138,7 @@ func TestShareBridgeHooksForwardPromptsAndStreamEvents(t *testing.T) {
 	var eventText []string
 	sh := New(Options{
 		App: app, SessionName: "share-hooks", Backend: backend,
-		OnUserPrompt: func(text string) { mu.Lock(); prompts = append(prompts, text); mu.Unlock() },
+		OnUserPrompt: func(text, _ string) { mu.Lock(); prompts = append(prompts, text); mu.Unlock() },
 		OnStreamEvent: func(ev provider.StreamEvent) {
 			if ev.Text == "" {
 				return

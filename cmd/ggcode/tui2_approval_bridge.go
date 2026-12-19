@@ -89,16 +89,32 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 	if text == "" {
 		return nil
 	}
+	sh := b.shell()
+	// A reply while a questionnaire is open answers it instead of starting a
+	// new turn (which would queue behind the blocked run and never be seen).
+	// Slash and shell commands keep their own meaning, as in legacy routing.
+	if sh != nil && !strings.HasPrefix(text, "/") && !im.IsInboundShellCommand(text) {
+		if handled, err := sh.ResolveAskUserFromText(text); handled {
+			if err != nil && b.emitter != nil {
+				if tui2IMLanguage(b.lang) == im.ToolLangZhCN {
+					_ = b.emitter.EmitText("没有识别出有效的问卷答案，请直接回复选项编号或文本答案。")
+				} else {
+					_ = b.emitter.EmitText("I couldn't parse that questionnaire answer. Reply with choice numbers or plain text.")
+				}
+			}
+			return nil
+		}
+	}
 	if decision, ok := im.ParseApprovalReply(text); ok {
 		always := im.IsApprovalAlwaysReply(text)
-		if sh := b.shell(); sh != nil && sh.ResolveCurrentApproval(decision, always) {
+		if sh != nil && sh.ResolveCurrentApproval(decision, always) {
 			// ApprovalResolved already emitted the result to every surface;
 			// do not send a duplicate confirmation here.
 			return nil
 		}
 	}
-	if sh := b.shell(); sh != nil {
-		sh.SubmitExternal(text)
+	if sh != nil {
+		sh.SubmitExternalFrom(msg.Envelope.Adapter, text)
 	}
 	return nil
 }

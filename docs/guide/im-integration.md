@@ -108,14 +108,27 @@ The IM runtime includes a **binding hot watcher** (`binding_watcher.go`) that mo
 
 ## Runtime Behavior
 
-- IM adapters **auto-start** when the daemon launches.
+- IM adapters **auto-start** when the daemon launches, and when an interactive
+  session (opentui `tui2` or the legacy Bubble Tea TUI) binds its session.
 - Users send prompts from their IM client; ggcode responds directly in the chat.
+- Both interactive frontends mirror the run to the bound channels with the same
+  contract: the local prompt echo (skipping the channel a message came from),
+  tool status for long-running tools, tool results by `im.output_mode`, one
+  round summary per assistant turn, a user-facing error line when a run fails,
+  the `[cron] firing` row, approval requests/results, and `ask_user` questions
+  (an interactive card when the question has choices, text otherwise). Replying
+  from IM while a questionnaire is open answers it — a partial answer moves to
+  the next question — instead of starting a new turn.
 - IM adapters can be enabled/disabled/muted at runtime without restarting — via slash commands, the TUI IM panel, or the `im` tool.
 - Mute state is in-memory — daemon restart recovers all adapters unmuted. Disable state is also in-memory.
 - Tool result delivery granularity is controlled by `im.output_mode`:
   - `verbose` (default) — full tool results
-  - `quiet` — minimal output
-  - `summary` — summarized results
+  - `quiet` — minimal output (only failed tool results)
+  - `summary` — summarized results (tool results are held back; the round
+    summary carries the turn's text). WeChat adapters default to `summary`.
+- Each instance registers itself under `<workspace>/.ggcode/instances/`. When
+  another live instance shares the workspace, channels it owns are auto-muted so
+  two instances never both answer the same channel.
 
 ## Sharing Sessions
 

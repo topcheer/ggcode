@@ -21,6 +21,14 @@ logic is removed. The end state is to delete the Bubble Tea wiring entirely.
     (`Options.OpenSessionsOnStart`).
   - `/restart`, `/update` and workspace/profile switches: `tui2RestartArgs`
     preserves `--tui=opentui`, config path, bypass and the active session.
+  - IM outbound mirror (`cmd/ggcode/tui2_im_emit.go`): the opentui shell feeds
+    every stream event, prompt, turn error, cron firing and `ask_user` question
+    into an `im.IMEmitter` with the legacy TUI's emission contract (tool status,
+    tool results by `output_mode`, round summaries, prompt echo with origin
+    exclusion, errors, question cards and answer summaries). The IM bridge also
+    routes remote replies to an open questionnaire and registers the instance
+    for auto-mute, matching `internal/tui`. Before this the adapters were online
+    and inbound reached the agent, but nothing was ever pushed back.
 - Legacy paths that still intentionally use Bubble Tea:
   - `--tui=bubbletea` (REPL, HOME warning, onboarding, resume picker).
   - `--plain` / dumb-terminal startup still calls `tui.ConfirmHomeDirPlain` and
