@@ -467,6 +467,9 @@ type approvalState struct {
 	dialog   *widgets.Dialog
 	scroll   *widgets.ScrollBox
 	resolved bool
+	// openedAt is when this modal appeared; remote bridges compare it with
+	// inbound reply timestamps to drop answers to an earlier, expired prompt.
+	openedAt time.Time
 }
 
 // allowToolForProject records a tool as always allowed for this project/session.
@@ -573,6 +576,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		}
 		if s.approval != nil && s.approval.id == id {
 			s.approval = nil
+			s.approvalResolvedAt = time.Now()
 			// The modal went away without a user decision (session switch,
 			// nav clear): hand the slot to the next queued request.
 			s.ui(func() { s.openNextApproval() })
@@ -747,7 +751,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		return false
 	}
 
-	st = &approvalState{id: id, toolName: toolName, input: input, decision: resp, dialog: dlg, scroll: approvalScroll}
+	st = &approvalState{id: id, toolName: toolName, input: input, decision: resp, dialog: dlg, scroll: approvalScroll, openedAt: time.Now()}
 	s.approval = st
 	s.SetStatus("Waiting for approval: " + name)
 	if s.opts.ApprovalBridge != nil {
@@ -770,6 +774,7 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 		return
 	}
 	st.resolved = true
+	s.approvalResolvedAt = time.Now()
 	if decision == permission.Allow {
 		switch scope {
 		case approvalToolAlways:
@@ -862,6 +867,37 @@ func (s *Shell) ResolveCurrentApproval(decision permission.Decision, always bool
 		return ok
 	case <-time.After(2 * time.Second):
 		return false
+	}
+}
+
+// ApprovalTimeline reports whether an approval modal is open, when it opened
+// and when the previous one was resolved. Remote bridges (IM) use it to drop
+// reply-shaped messages that were sent before the current prompt appeared or
+// right after the previous one expired, so a late "y" cannot approve the
+// next request. Safe to call from any goroutine.
+func (s *Shell) ApprovalTimeline() (open bool, openedAt, resolvedAt time.Time) {
+	if s == nil {
+		return false, time.Time{}, time.Time{}
+	}
+	type timeline struct {
+		open, resolved bool
+		openedAt       time.Time
+		resolvedAt     time.Time
+	}
+	done := make(chan timeline, 1)
+	s.ui(func() {
+		tl := timeline{resolvedAt: s.approvalResolvedAt}
+		if s.approval != nil && !s.approval.resolved {
+			tl.open = true
+			tl.openedAt = s.approval.openedAt
+		}
+		done <- tl
+	})
+	select {
+	case tl := <-done:
+		return tl.open, tl.openedAt, tl.resolvedAt
+	case <-time.After(2 * time.Second):
+		return false, time.Time{}, time.Time{}
 	}
 }
 

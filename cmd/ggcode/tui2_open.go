@@ -34,6 +34,7 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/restart"
 	"github.com/topcheer/ggcode/internal/runfile"
+	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/stream"
 	"github.com/topcheer/ggcode/internal/subagent"
@@ -399,6 +400,9 @@ func runOpenTUI(
 	defer etCtl.StopTunnel()
 	var sh *tui2.Shell
 	var webuiBridge *webui.TUIChatBridge
+	// swarmMgr is created by wireOpenTUIRuntime (after the shell exists) and is
+	// rebound whenever the active session changes, like the legacy TUI.
+	var swarmMgr *swarm.Manager
 	imEmitter := im.NewIMEmitter(deps.imMgr, cfg.Language, workingDir)
 	// Mirror the legacy TUI/daemon output-mode contract so remote channels get
 	// the verbosity the operator configured (wechat defaults to summaries).
@@ -413,6 +417,12 @@ func runOpenTUI(
 		emitter: imEmitter,
 		broker:  func() *tunnel.Broker { return shareHost.ShareBroker() },
 		lang:    cfg.Language,
+	}
+	askBridge := &tui2AskUserBridge{
+		im:     imMirror,
+		broker: func() *tunnel.Broker { return shareHost.ShareBroker() },
+		webui:  func() *webui.TUIChatBridge { return webuiBridge },
+		shell:  func() *tui2.Shell { return sh },
 	}
 	imagePlan := detectImagePlan(os.Getenv, true)
 	sh = tui2.New(tui2.Options{
@@ -485,26 +495,32 @@ func runOpenTUI(
 		BeforeSessionSelect: func(id string) error {
 			return locks.switchTo(id)
 		},
-		OnSessionSelect: func(id string) {
+		OnSessionSelect: func(id string) error {
 			if err := locks.switchTo(id); err != nil {
-				sh.SetStatus("Session locked: " + err.Error())
-				return
+				return err
 			}
 			loaded, err := store.Load(id)
 			if err != nil || loaded == nil {
 				if prev := backend.Session(); prev != nil {
 					_ = locks.switchTo(prev.ID)
 				}
-				sh.SetStatus("Failed to load session")
+				if err == nil {
+					err = fmt.Errorf("session %q not found", id)
+				}
 				debug.Log("tui2", "switch session %s: %v", id, err)
-				return
+				return fmt.Errorf("loading session: %w", err)
 			}
 			activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg)
+			if swarmMgr != nil && swarmMgr.SessionNamespace() != loaded.ID {
+				// Teams, mates and journals are namespaced by session; follow the switch.
+				swarmMgr.RebindSession(loaded.ID)
+			}
 			bindOpenTUITunnelSession(shareHost, loaded, store)
 			applySessionProvider(ag, cfg, loaded)
 			sh.SetMessages(messagesFromSession(loaded))
 			sh.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
 			sh.SetStatus("Switched to " + loaded.Title)
+			return nil
 		},
 		OnNewSession: func() {
 			ns := newOpenTUISession(cfg, workingDir)
@@ -973,7 +989,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 					agentruntime.RouteTunnelCommand(cmd, agentruntime.TunnelCommandHooks{
 						OnUserMessage: func(data tunnel.MessageData) {
 							if sh != nil {
-								sh.SubmitExternal(data.Text)
+								sh.SubmitExternalContent("", data.Text, tunnelImageBlocks(data.Images))
 							}
 						},
 						OnInterrupt: func() {
@@ -983,7 +999,34 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 							}
 						},
 						OnModeChange: func(data tunnel.ModeChangeData) {
-							_, _ = backend.SetPermissionMode(data.Mode)
+							if sh == nil {
+								return
+							}
+							// Relay read goroutine: switch on the UI thread so the header refreshes.
+							if err := sh.SetPermissionModeExternal(data.Mode); err != nil {
+								debug.Log("tui2", "tunnel mode change %q: %v", data.Mode, err)
+							}
+						},
+						OnAskUserResponse: func(data tunnel.AskUserResponseData) {
+							askBridge.answerFromTunnel(data.ID, data.Status, data.Answers)
+						},
+						OnLanguageChange: func(data tunnel.LanguageChangeData) {
+							if sh != nil {
+								sh.SetLanguageExternal(data.Language)
+								if broker := shareHost.ShareBroker(); broker != nil {
+									broker.SendLanguageChange(data.Language)
+								}
+							}
+						},
+						OnThemeChange: func(data tunnel.ThemeChangeData) {
+							if broker := shareHost.ShareBroker(); broker != nil {
+								broker.SendThemeChange(data.Theme)
+							}
+						},
+						OnServerAck: func(messageID string) {
+							if broker := shareHost.ShareBroker(); broker != nil {
+								broker.PushServerAck(messageID)
+							}
 						},
 						OnApprovalResponse: func(data tunnel.ApprovalResponseData) {
 							if sh == nil {
@@ -1053,7 +1096,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		},
 		OnETunnelLogin: func(onAuthURL func(string)) (<-chan tui2.ETunnelLoginResult, error) {
 			ch := make(chan tui2.ETunnelLoginResult, 1)
-			go func() {
+			safego.Go("tui2-etunnel-login", func() {
 				creds, err := etunnel.Login(context.Background(), tui2ETLoginServer(), func(authURL string) error {
 					if onAuthURL != nil {
 						onAuthURL(authURL)
@@ -1073,7 +1116,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 					return
 				}
 				ch <- tui2.ETunnelLoginResult{Plan: creds.Plan, Subdomains: creds.Subdomains}
-			}()
+			})
 			return ch, nil
 		},
 		OnStreamEvent: func(ev provider.StreamEvent) {
@@ -1093,15 +1136,11 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			host.PushUserMessage(text)
 			imMirror.UserPrompt(text, sourceAdapter)
 		},
-		OnTurnError:  imMirror.TurnError,
-		OnCronFiring: imMirror.CronFiring,
-		OnAskUserQuestion: func(req toolpkg.AskUserRequest, idx int) {
-			imMirror.AskUserQuestion(req, idx)
-		},
-		OnAskUserResolved: func(req toolpkg.AskUserRequest, resp toolpkg.AskUserResponse) {
-			imMirror.AskUserResolved(req, resp)
-		},
-		OnSkillsChanged: deps.refreshSystemPrompt,
+		OnTurnError:       imMirror.TurnError,
+		OnCronFiring:      imMirror.CronFiring,
+		OnAskUserQuestion: askBridge.Asked,
+		OnAskUserResolved: askBridge.Resolved,
+		OnSkillsChanged:   deps.refreshSystemPrompt,
 		OnRestart: func(debugMode bool) {
 			execPath, _ := os.Executable()
 			args := tui2RestartArgs(deps.configPath, currentSessionID(), ag != nil && ag.IsAutopilotMode())
@@ -1658,7 +1697,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			sh.SubmitCron(prompt, queueIfBusy)
 		})
 	}
-	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps, backend)
+	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps, backend, func(m *swarm.Manager) { swarmMgr = m })
 	if ag != nil {
 		legacytui.SetupReflection(ag, func() *cron.Scheduler { return cronScheduler })
 	}
@@ -2669,9 +2708,9 @@ type tui2WebchatSender struct {
 	shell func() tui2WebUIShell
 }
 
-func (s tui2WebchatSender) SendWebchatMessage(text string, _ []provider.ContentBlock) {
-	if sh := s.shell(); sh != nil && strings.TrimSpace(text) != "" {
-		sh.SubmitExternal(text)
+func (s tui2WebchatSender) SendWebchatMessage(text string, images []provider.ContentBlock) {
+	if sh := s.shell(); sh != nil && (strings.TrimSpace(text) != "" || len(images) > 0) {
+		sh.SubmitExternalContent("", text, images)
 	}
 }
 
@@ -2736,16 +2775,32 @@ func wireOpenTUIExternalTools(registry *toolpkg.Registry, sh *tui2.Shell, deps t
 	registerOpenTUILanChatTool(registry, deps.lanchat, cfg)
 }
 
+// tunnelImageBlocks turns the mobile app's picture attachments into provider
+// image blocks so they reach the model like a pasted image.
+func tunnelImageBlocks(images []tunnel.ImageData) []provider.ContentBlock {
+	blocks := make([]provider.ContentBlock, 0, len(images))
+	for _, img := range images {
+		if strings.TrimSpace(img.Data) == "" {
+			continue
+		}
+		blocks = append(blocks, provider.ImageBlock(img.MIME, img.Data))
+	}
+	return blocks
+}
+
 // tui2WebUIShell is the subset of *tui2.Shell used by the WebUI wiring. It
 // exists so the wiring can be tested without starting a terminal app.
 type tui2WebUIShell interface {
 	SubmitExternal(string)
+	SubmitExternalContent(string, string, []provider.ContentBlock) string
 	RequestSessionSwitch(string) error
 	Restart()
 	BackendInfo() tui2.SessionInfo
 	Running() bool
 	Workspace() string
 	ResolveApprovalByID(string, permission.Decision, bool) bool
+	PendingAskUser() (string, toolpkg.AskUserRequest, bool)
+	ResolveAskUserRemote(string, toolpkg.AskUserResponse) bool
 }
 
 // wireOpenTUIWebUI connects the local WebUI server to the tui2 chat stream and
@@ -2759,16 +2814,7 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 	if ag != nil {
 		bridge = webui.NewTUIChatBridge(ag, tui2WebchatSender{shell: func() tui2WebUIShell { return sh }})
 		srv.SetChatBridge(bridge)
-		bridge.SetInteractionResponder(func(resp webui.InteractionResponse) {
-			switch resp.Decision {
-			case webui.InteractionDecisionAllow:
-				sh.ResolveApprovalByID(resp.ID, permission.Allow, false)
-			case webui.InteractionDecisionAlwaysAllow:
-				sh.ResolveApprovalByID(resp.ID, permission.Allow, true)
-			case webui.InteractionDecisionDeny:
-				sh.ResolveApprovalByID(resp.ID, permission.Deny, false)
-			}
-		})
+		bridge.SetInteractionResponder(newTUI2InteractionResponder(sh))
 	}
 	srv.SetChatCommandFn(func(text string) error {
 		sh.SubmitExternal(text)
@@ -2858,7 +2904,7 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 
 // wireOpenTUIRuntime wires subagent/swarm streaming events into the shell and
 // registers team/subagent tools that the legacy REPL normally installs.
-func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.PermissionPolicy, cfg *config.Config, registry *toolpkg.Registry, workingDir, resumeID string, deps tui2RuntimeDeps, backend *tui2.AgentBackend) {
+func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.PermissionPolicy, cfg *config.Config, registry *toolpkg.Registry, workingDir, resumeID string, deps tui2RuntimeDeps, backend *tui2.AgentBackend, onSwarmReady func(*swarm.Manager)) {
 	if sh == nil {
 		return
 	}
@@ -3052,6 +3098,9 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	}
 	swarmMgr.JournalsEnabled = true
 	swarmMgr.SetWorkingDir(workingDir)
+	if onSwarmReady != nil {
+		onSwarmReady(swarmMgr)
+	}
 	for _, snap := range swarmMgr.AutoRestoreSessionTeams() {
 		debug.Log("tui2", "auto-restored session team %s (%s): %d member(s)", snap.ID, snap.Name, len(snap.Teammates))
 	}

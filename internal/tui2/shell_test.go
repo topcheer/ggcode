@@ -603,7 +603,7 @@ func TestShellPaletteSessionsSidebarAndResize(t *testing.T) {
 			{ID: "sess-1", Title: "demo", Detail: "demo-model"},
 			{ID: "sess-2", Title: "other", Detail: "opentui"},
 		},
-		OnSessionSelect: func(id string) { selected <- id },
+		OnSessionSelect: func(id string) error { selected <- id; return nil },
 	})
 	startRun(t, app)
 	waitText(t, app, sim, "Welcome message")

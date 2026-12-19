@@ -415,6 +415,28 @@ func (s *Shell) compactContext() {
 	// safego.Go only adds panic recovery; compaction still runs off the UI
 	// thread and every Shell mutation below still goes through s.ui.
 	safego.Go("tui2-context-compact", func() {
+		defer func() {
+			if r := recover(); r != nil {
+				// Leave no "compacting" state behind when the compactor panics:
+				// otherwise every later submit is refused with "Compacting
+				// context · please wait" until the shell restarts. Re-panic so
+				// safego still reports it.
+				s.ui(func() {
+					if !s.compacting {
+						return
+					}
+					s.compacting = false
+					if !s.running {
+						s.stopSpinner()
+					}
+					s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf("Compact failed: %v", r), Done: true}, true)
+					s.SetStatus("Compact failed")
+					s.toast("Compact failed", s.theme.Danger)
+					s.startNextQueued()
+				})
+				panic(r)
+			}
+		}()
 		before, after, err := compactor.CompactContext(context.Background())
 		s.ui(func() {
 			if !s.compacting {
@@ -424,6 +446,8 @@ func (s *Shell) compactContext() {
 			if !s.running {
 				s.stopSpinner()
 			}
+			// Prompts queued while compacting (cron, busy IM messages) start now.
+			defer s.startNextQueued()
 			if err != nil {
 				s.appendEntry(&Entry{Kind: EntryError, Text: "Compact failed: " + err.Error()}, true)
 				s.SetStatus("Compact failed")

@@ -304,13 +304,20 @@ func (fakeWebUIAgent) Messages() []provider.Message { return nil }
 
 type fakeWebUIShell struct{}
 
-func (fakeWebUIShell) SubmitExternal(string)                                      {}
+func (fakeWebUIShell) SubmitExternal(string) {}
+func (fakeWebUIShell) SubmitExternalContent(string, string, []provider.ContentBlock) string {
+	return ""
+}
 func (fakeWebUIShell) RequestSessionSwitch(string) error                          { return nil }
 func (fakeWebUIShell) Restart()                                                   {}
 func (fakeWebUIShell) BackendInfo() tui2.SessionInfo                              { return tui2.SessionInfo{WorkingDir: "/tmp"} }
 func (fakeWebUIShell) Running() bool                                              { return false }
 func (fakeWebUIShell) Workspace() string                                          { return "/tmp" }
 func (fakeWebUIShell) ResolveApprovalByID(string, permission.Decision, bool) bool { return true }
+func (fakeWebUIShell) PendingAskUser() (string, toolpkg.AskUserRequest, bool) {
+	return "", toolpkg.AskUserRequest{}, false
+}
+func (fakeWebUIShell) ResolveAskUserRemote(string, toolpkg.AskUserResponse) bool { return false }
 
 func TestWireOpenTUIWebUIEnablesChatWebSocket(t *testing.T) {
 	srv := webui.NewServer(&config.Config{})

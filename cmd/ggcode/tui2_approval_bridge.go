@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/agentruntime"
+	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
+	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/ggcode/internal/tunnel"
 	"github.com/topcheer/ggcode/internal/webui"
@@ -78,15 +81,21 @@ func (b *tui2ApprovalBridge) ApprovalResolved(id, toolName, decision string) {
 // tui2IMBridge is the IM -> tui2 inbound bridge. In the opentui frontend the
 // daemon bridge is not installed, so without this the bound channels cannot
 // answer approvals (or send prompts) at all.
+// imTextEmitter is the outbound surface the bridge needs (im.IMEmitter
+// satisfies it); an interface keeps the bridge unit-testable with a recorder.
+type imTextEmitter interface {
+	EmitText(text string) error
+}
+
 type tui2IMBridge struct {
 	shell   func() *tui2.Shell
-	emitter *im.IMEmitter
+	emitter imTextEmitter
 	lang    string
 }
 
 func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundMessage) error {
 	text := strings.TrimSpace(msg.Text)
-	if text == "" {
+	if text == "" && len(msg.Attachments) == 0 {
 		return nil
 	}
 	sh := b.shell()
@@ -106,6 +115,9 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 		}
 	}
 	if decision, ok := im.ParseApprovalReply(text); ok {
+		if b.rejectStaleApprovalReply(sh, msg) {
+			return nil
+		}
 		always := im.IsApprovalAlwaysReply(text)
 		if sh != nil && sh.ResolveCurrentApproval(decision, always) {
 			// ApprovalResolved already emitted the result to every surface;
@@ -114,9 +126,67 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 		}
 	}
 	if sh != nil {
-		sh.SubmitExternalFrom(msg.Envelope.Adapter, text)
+		// Image attachments travel with the prompt; msg.Text is passed as the
+		// prompt itself, so only the image blocks of ProviderContent are used.
+		if reason := sh.SubmitExternalContent(msg.Envelope.Adapter, text, imageBlocksOnly(msg.ProviderContent())); reason != "" && b.emitter != nil {
+			_ = b.emitter.EmitText(reason)
+		}
 	}
 	return nil
+}
+
+// imageBlocksOnly keeps the image blocks of an inbound message's provider
+// content (the text and hint blocks are not needed: the prompt is passed as
+// text).
+func imageBlocksOnly(blocks []provider.ContentBlock) []provider.ContentBlock {
+	var out []provider.ContentBlock
+	for _, blk := range blocks {
+		if blk.Type == "image" {
+			out = append(out, blk)
+		}
+	}
+	return out
+}
+
+// imStaleReplyWindow mirrors the legacy daemon bridge: reply-shaped text that
+// arrives right after an approval was resolved or expired is dropped, so a
+// late "y"/"yes" cannot approve the next request. A var so tests can shorten
+// it.
+var imStaleReplyWindow = 5 * time.Second
+
+// imReplyClockSkew tolerates clock differences between the IM platform's
+// receive time and the local approval open time.
+const imReplyClockSkew = 2 * time.Second
+
+// rejectStaleApprovalReply reports whether an approval-shaped reply answers an
+// earlier prompt: it was received before the current approval opened, or no
+// approval is open and the previous one closed within the stale window. The
+// sender is told so on the channel.
+func (b *tui2IMBridge) rejectStaleApprovalReply(sh *tui2.Shell, msg im.InboundMessage) bool {
+	if sh == nil {
+		return false
+	}
+	open, openedAt, resolvedAt := sh.ApprovalTimeline()
+	sent := msg.Envelope.ReceivedAt
+	stale := false
+	switch {
+	case open && !sent.IsZero() && openedAt.Sub(sent) > imReplyClockSkew:
+		stale = true
+	case !open && !resolvedAt.IsZero() && time.Since(resolvedAt) < imStaleReplyWindow:
+		stale = true
+	}
+	if !stale {
+		return false
+	}
+	debug.Log("im", "tui2 bridge dropped stale approval reply adapter=%s: %.60q", msg.Envelope.Adapter, strings.TrimSpace(msg.Text))
+	if b.emitter != nil {
+		if tui2IMLanguage(b.lang) == im.ToolLangZhCN {
+			_ = b.emitter.EmitText("⏱ 这条回复像是针对已过期的审批提示，已忽略。请针对当前的审批请求重新回复。")
+		} else {
+			_ = b.emitter.EmitText("⏱ That looked like a reply to an expired approval prompt, so it was ignored. Please resend it for the current request.")
+		}
+	}
+	return true
 }
 
 func tui2IMLanguage(lang string) im.ToolLanguage {

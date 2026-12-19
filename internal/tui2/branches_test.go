@@ -49,10 +49,11 @@ func TestBranchRewindAndBranchesPanel(t *testing.T) {
 				{ID: "child", Title: "Child branch", Detail: "forked at msg 4", Relation: "child"},
 			}
 		},
-		OnSessionSelect: func(id string) {
+		OnSessionSelect: func(id string) error {
 			mu.Lock()
 			opened = id
 			mu.Unlock()
+			return nil
 		},
 	})
 	startRun(t, app)

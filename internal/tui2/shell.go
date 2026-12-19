@@ -15,10 +15,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/filemention"
 	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/safego"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/imageproto"
@@ -95,7 +97,10 @@ type Options struct {
 	Sessions        []SessionSummary
 	ActiveSessionID string
 	OnSubmit        func(string)
-	OnSessionSelect func(string)
+	// OnSessionSelect activates a session after the shell switched its sidebar
+	// selection. A non-nil error rolls the selection back to the previous
+	// session (the caller is expected to keep serving it).
+	OnSessionSelect func(string) error
 	// BeforeSessionSelect optionally acquires/checks a session lock before the
 	// shell mutates active state. Returning a *SessionLockError blocks the
 	// switch with an actionable warning.
@@ -197,11 +202,13 @@ type Options struct {
 	OnCronFiring func(text string)
 	// OnAskUserQuestion is invoked when a questionnaire opens and again after a
 	// remote partial answer moves to the next unanswered question, so IM mirrors
-	// can push that question to remote channels.
-	OnAskUserQuestion func(req toolpkg.AskUserRequest, questionIndex int)
-	// OnAskUserResolved is invoked after the questionnaire is submitted so IM
-	// mirrors can echo the answers back to remote channels.
-	OnAskUserResolved func(req toolpkg.AskUserRequest, resp toolpkg.AskUserResponse)
+	// can push that question to remote channels. id identifies the questionnaire
+	// instance so remote surfaces can correlate their answer.
+	OnAskUserQuestion func(id string, req toolpkg.AskUserRequest, questionIndex int)
+	// OnAskUserResolved is invoked after the questionnaire is submitted or
+	// cancelled so IM mirrors can echo the answers back to remote channels and
+	// remote surfaces can close their cards.
+	OnAskUserResolved func(id string, req toolpkg.AskUserRequest, resp toolpkg.AskUserResponse)
 	OnRestart         func(debug bool)
 	OnUpdateCheck     func() (string, error)
 	OnSkillsChanged   func()
@@ -315,10 +322,13 @@ type Shell struct {
 	modeText               *widgets.Text
 	meter                  *widgets.Meter
 
-	entries           []*Entry
-	nextEntryID       int
-	sessions          []SessionSummary
-	activeSess        string
+	entries     []*Entry
+	nextEntryID int
+	sessions    []SessionSummary
+	activeSess  string
+	// lastSelectErr is the error of the most recent failed session switch, so
+	// RequestSessionSwitch can hand the cause to remote callers.
+	lastSelectErr     error
 	newSessSeq        int
 	draftMu           sync.Mutex
 	draftTimer        *time.Timer
@@ -470,7 +480,10 @@ type Shell struct {
 	approval    *approvalState
 	// approvalQueue holds approval requests made while another modal holds the
 	// single approval slot (parallel tool calls). UI-thread only.
-	approvalQueue []*pendingApproval
+	// approvalResolvedAt is when the last approval closed; the IM bridge uses
+	// it for the stale-reply window.
+	approvalQueue      []*pendingApproval
+	approvalResolvedAt time.Time
 
 	askUserID atomic.Int64
 	askUser   *askUserState
@@ -1516,7 +1529,11 @@ func (s *Shell) SubmitCron(text string, queueIfBusy bool) {
 			defer s.forceComposerMode(prev)
 		}
 		ts := time.Now().Format("15:04:05")
-		if s.running {
+		if s.compacting || s.running {
+			// A cron turn must never start concurrently with a run or a context
+			// compaction (runBackendTurn would race the compactor); queue it like
+			// a busy agent, or skip it when queueing is not allowed. The queue is
+			// drained when the run or the compaction finishes.
 			if !queueIfBusy {
 				s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[cron] skipped (agent busy) (%s)", ts)}, true)
 				return
@@ -1526,6 +1543,10 @@ func (s *Shell) SubmitCron(text string, queueIfBusy bool) {
 			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true})
 			s.queuedMu.Unlock()
 			s.updateHeaderHint()
+			return
+		}
+		if s.backend == nil {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[cron] skipped (no model attached) (%s)", ts)}, true)
 			return
 		}
 		sysMsg := fmt.Sprintf("[cron] firing (%s)", ts)
@@ -1562,6 +1583,77 @@ func (s *Shell) SubmitExternalFrom(adapter, text string) {
 		defer func() { s.promptSourceAdapter = "" }()
 		s.Submit(text)
 	})
+}
+
+// SubmitExternalFromResult is SubmitExternalFrom for remote senders that can
+// be told why a prompt was not accepted. It returns a user-facing reason when
+// the shell dropped the prompt (today: a context compaction is running) and ""
+// once the prompt was submitted.
+func (s *Shell) SubmitExternalFromResult(adapter, text string) string {
+	return s.SubmitExternalContent(adapter, text, nil)
+}
+
+// SubmitExternalContent is SubmitExternalFromResult for remote senders whose
+// message carries image blocks (WebUI chat uploads, mobile tunnel pictures, IM
+// attachments). Images become pending attachments exactly like a pasted image
+// and travel with the turn; a message that only contains images still starts a
+// turn with a neutral prompt instead of being dropped silently.
+func (s *Shell) SubmitExternalContent(adapter, text string, blocks []provider.ContentBlock) string {
+	if s == nil {
+		return ""
+	}
+	text = strings.TrimSpace(text)
+	var imgs []attachedImage
+	var rejected []string
+	for _, blk := range blocks {
+		if blk.Type != "image" || strings.TrimSpace(blk.ImageData) == "" {
+			continue
+		}
+		img, err := attachedImageFromBlock(blk)
+		if err != nil {
+			rejected = append(rejected, err.Error())
+			continue
+		}
+		imgs = append(imgs, img)
+	}
+	if text == "" && len(imgs) == 0 {
+		if len(rejected) > 0 {
+			return s.trUI("The image could not be read: ") + rejected[0]
+		}
+		return ""
+	}
+	if text == "" {
+		text = s.trUI("(image attached)")
+	}
+	reason := make(chan string, 1)
+	s.ui(func() {
+		if s.compacting {
+			reason <- s.trUI("Context is being compacted · please resend in a moment")
+			return
+		}
+		for _, img := range imgs {
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: "Attached image: " + img.placeholder}, true)
+		}
+		s.pendingImages = append(s.pendingImages, imgs...)
+		for _, r := range rejected {
+			s.appendEntry(&Entry{Kind: EntryError, Text: "Remote image rejected: " + r}, true)
+		}
+		prev := s.composerMode
+		if prev != composerNormal {
+			s.forceComposerMode(composerNormal)
+			defer s.forceComposerMode(prev)
+		}
+		s.promptSourceAdapter = adapter
+		defer func() { s.promptSourceAdapter = "" }()
+		s.Submit(text)
+		reason <- ""
+	})
+	select {
+	case r := <-reason:
+		return r
+	case <-time.After(2 * time.Second):
+		return s.trUI("The TUI is busy · please resend in a moment")
+	}
 }
 
 // forceComposerMode switches the composer mode even while a turn is running.
@@ -2127,6 +2219,9 @@ func (s *Shell) RequestSessionSwitch(id string) error {
 	select {
 	case ok := <-ch:
 		if !ok {
+			if err := s.lastSelectErr; err != nil {
+				return fmt.Errorf("session switch failed: %w", err)
+			}
 			return fmt.Errorf("session %q is not available", id)
 		}
 		return nil
@@ -2135,7 +2230,58 @@ func (s *Shell) RequestSessionSwitch(id string) error {
 	}
 }
 
+// SetPermissionModeExternal switches the permission mode on behalf of a remote
+// surface (mobile tunnel, browser). The backend change and the header/status
+// refresh happen on the UI thread, so the terminal never shows a stale mode
+// after a remote switch. Safe to call from any goroutine.
+func (s *Shell) SetPermissionModeExternal(raw string) error {
+	if s == nil {
+		return fmt.Errorf("shell unavailable")
+	}
+	type outcome struct {
+		mode string
+		err  error
+	}
+	ch := make(chan outcome, 1)
+	s.ui(func() {
+		setter, ok := s.backend.(PermissionModeSetter)
+		if !ok {
+			ch <- outcome{err: fmt.Errorf("permission mode is not switchable in this session")}
+			return
+		}
+		mode, err := setter.SetPermissionMode(raw)
+		if err != nil {
+			ch <- outcome{err: err}
+			return
+		}
+		s.updateInfo()
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Mode changed to %s (from remote)", mode)}, true)
+		s.toast("Mode: "+strings.ToUpper(mode), s.theme.Accent)
+		ch <- outcome{mode: mode}
+	})
+	select {
+	case o := <-ch:
+		return o.err
+	case <-time.After(5 * time.Second):
+		return fmt.Errorf("mode switch timed out")
+	}
+}
+
+// SetLanguageExternal applies a language change requested from a remote
+// surface (mobile tunnel) and records it in the transcript. Safe to call from
+// any goroutine.
+func (s *Shell) SetLanguageExternal(lang string) {
+	if s == nil || strings.TrimSpace(lang) == "" {
+		return
+	}
+	s.ui(func() {
+		s.SetLanguage(lang)
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Language changed to %s (from remote)", strings.ToUpper(s.language))}, true)
+	})
+}
+
 func (s *Shell) selectSession(id string, allowOverlay bool) bool {
+	s.lastSelectErr = nil
 	if !allowOverlay && s.liveTopLayer() != nil {
 		return false
 	}
@@ -2164,14 +2310,29 @@ func (s *Shell) selectSession(id string, allowOverlay bool) bool {
 		return false
 	}
 	s.flushPendingDraft()
+	prev := s.activeSess
 	s.activeSess = id
 	s.rebuildSidebar()
 	s.updateHeader()
+	var err error
 	if s.opts.OnSessionSelect != nil {
-		s.opts.OnSessionSelect(id)
+		err = s.opts.OnSessionSelect(id)
 	} else {
 		s.SetStatus("Switched to " + picked.Title)
 	}
+	if err != nil {
+		// The backend did not switch: put the UI back on the session it still
+		// serves instead of showing one session's history under another's name.
+		debug.Log("tui2", "session switch %s failed: %v", id, err)
+		s.lastSelectErr = err
+		s.activeSess = prev
+		s.rebuildSidebar()
+		s.updateHeader()
+		s.toast("Session switch failed: "+err.Error(), s.theme.Danger)
+		s.SetStatus("Session switch failed")
+		return false
+	}
+	s.lastSelectErr = nil
 	s.restoreDraftForSession(id)
 	s.clearSidebarFilter(false)
 	return true
@@ -2987,7 +3148,18 @@ func (s *Shell) startTurn(prompt string, images []attachedImage) {
 	s.composer.Node.MarkDirty()
 	s.list.ScrollToBottom()
 	content := s.buildTurnContent(prompt, images)
-	go s.runBackendTurn(ctx, turn, prompt, content, images, s.info().WorkingDir)
+	workingDir := s.info().WorkingDir
+	safego.Go("tui2-backend-turn", func() {
+		defer func() {
+			if r := recover(); r != nil {
+				// A backend panic must not leave the shell stuck "running":
+				// finish the turn with the error, then let safego report it.
+				s.ui(func() { s.finishTurn(turn, fmt.Errorf("run panicked: %v", r)) })
+				panic(r)
+			}
+		}()
+		s.runBackendTurn(ctx, turn, prompt, content, images, workingDir)
+	})
 }
 
 func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, content []provider.ContentBlock, images []attachedImage, workingDir string) {
