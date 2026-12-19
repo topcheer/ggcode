@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -228,4 +229,16 @@ func (d *InstanceDetect) readInstanceFile(path string) (InstanceInfo, error) {
 
 func isProcessAlive(pid int) bool {
 	return util.IsProcessAlive(pid)
+}
+
+// LiveInstances lists the ggcode instances registered in workspace whose
+// processes are still running, oldest first. Unlike Register it only reads the
+// registry, so a panel may ask about a workspace this process does not serve
+// (an IM channel bound elsewhere: is the agent that owns it still up?).
+func LiveInstances(workspace string) []InstanceInfo {
+	workspace = strings.TrimSpace(workspace)
+	if workspace == "" {
+		return nil
+	}
+	return NewInstanceDetect(workspace).ListInstances()
 }

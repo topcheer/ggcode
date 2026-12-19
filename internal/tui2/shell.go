@@ -401,6 +401,7 @@ type Shell struct {
 	imPanel                *listPanelState
 	imInfos                []IMAdapterInfo
 	imLastPairingSignature string
+	imVisibleAdapters      int
 	qrDlg                  *widgets.Dialog
 	sharePanel             *connectionPanelState
 	webuiPanel             *connectionPanelState

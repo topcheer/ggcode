@@ -50,6 +50,10 @@ type listPanelConfig struct {
 	OnKey        func(p *listPanelState, ev *core.KeyEvent) bool
 	OnClose      func()
 	Actions      []listPanelAction
+	// FillList sizes the list to the full pane height instead of a fixed row
+	// count, so a long list uses the space above the footer hint. The Select
+	// is re-windowed after the first layout and on every terminal resize.
+	FillList bool
 }
 
 // listPanelState holds the widgets of one open searchable list panel.
@@ -76,6 +80,11 @@ type listPanelState struct {
 	// subagents/teammates) refresh in place so the user can keep reading
 	// without being yanked back to the top on every delta.
 	preserveDetailScroll bool
+
+	// fitStop ends the FillList ticker; listRows is the row budget the Select
+	// was last windowed to.
+	fitStop  func()
+	listRows int
 }
 
 // openListPanel builds and pushes a searchable list dialog. The caller checks
@@ -115,6 +124,10 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		if p.pollStop != nil {
 			p.pollStop()
 			p.pollStop = nil
+		}
+		if p.fitStop != nil {
+			p.fitStop()
+			p.fitStop = nil
 		}
 		p.leftTitle = nil
 		p.rightTitle = nil
@@ -175,13 +188,14 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		filter.SetValue(cfg.InitialQuery)
 	}
 
+	rowBudget := s.listPanelRowBudget(cfg.FillList)
 	sel := widgets.NewSelect(cfg.ID+".list", widgets.SelectOptions{
 		Style:         core.Style{Fg: th.Text},
 		SelectedStyle: core.Style{Bg: th.AccentSoft, Fg: th.Text, Bold: true},
 		HoverStyle:    core.Style{Bg: th.Hover},
 		Description:   core.Style{Fg: th.Muted},
 		Padding:       core.Symmetric(0, 1),
-		MaxVisible:    18,
+		MaxVisible:    rowBudget,
 		OnSelect: func(item widgets.SelectItem, index int) {
 			p.selectCurrent()
 		},
@@ -329,6 +343,13 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 	if cfg.SelectedID != "" {
 		p.selectByID(cfg.SelectedID)
 	}
+	if cfg.FillList {
+		// Bounds are only known after the first layout pass, and change on
+		// terminal resizes; a light ticker keeps the window matched to the
+		// space the pane actually got.
+		p.listRows = rowBudget
+		p.fitStop = s.app.AddTicker(250*time.Millisecond, func(time.Time) { p.fitListHeight() })
+	}
 	if cfg.Poll != nil {
 		interval := cfg.PollInterval
 		if interval <= 0 {
@@ -351,6 +372,47 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 		return nil
 	}
 	return p
+}
+
+// listPanelRowBudget estimates the rows a filling list can show before the
+// first layout pass: the dialog takes 88% of the terminal (see Card.Height),
+// minus its border/title/footer, the list title and the filter input. The
+// fitListHeight ticker replaces the estimate with the measured height.
+func (s *Shell) listPanelRowBudget(fill bool) int {
+	if !fill {
+		return 18
+	}
+	_, h := s.app.Size()
+	if h <= 0 {
+		return 18
+	}
+	rows := int(float64(h)*0.88) - 7
+	if rows < 3 {
+		rows = 3
+	}
+	return rows
+}
+
+// fitListHeight re-windows the Select to the rows the pane has room for below
+// the filter input, so the list fills the pane however tall the terminal is.
+// The Select's own bounds lag behind its content (and may overflow the column
+// by a row), so the space is measured from the filter's bottom to the pane's
+// bottom edge. It does nothing until the first layout pass and only rebuilds
+// when the budget actually changed.
+func (p *listPanelState) fitListHeight() {
+	if p == nil || p.sel == nil || p.sel.Node == nil || p.filter == nil {
+		return
+	}
+	pane := p.sel.Node.ParentNode
+	if pane == nil || pane.Bounds.H <= 0 {
+		return
+	}
+	h := pane.Bounds.Y + pane.Bounds.H - (p.filter.Node.Bounds.Y + p.filter.Node.Bounds.H)
+	if h < 3 || h == p.listRows {
+		return
+	}
+	p.listRows = h
+	p.sel.SetMaxVisible(h)
 }
 
 func (p *listPanelState) applyFilter(query string, keepSel bool) {

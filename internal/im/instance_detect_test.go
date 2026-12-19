@@ -239,3 +239,34 @@ func TestUnregisterIdempotent(t *testing.T) {
 	d.Unregister()
 	d.Unregister()
 }
+
+func TestLiveInstancesReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	registry := filepath.Join(dir, ".ggcode", instancesDir)
+	if err := os.MkdirAll(registry, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(pid int, uuid string) {
+		data, _ := json.Marshal(InstanceInfo{PID: pid, UUID: uuid, StartedAt: time.Now()})
+		if err := os.WriteFile(filepath.Join(registry, fmt.Sprintf("%d-%s.json", pid, uuid[:8])), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(os.Getpid(), "aaaaaaaa-1")
+	write(2147483646, "deadbeef-1") // no such process
+
+	live := LiveInstances(dir)
+	if len(live) != 1 || live[0].PID != os.Getpid() {
+		t.Fatalf("only the running instance must be reported, got %+v", live)
+	}
+	entries, _ := os.ReadDir(registry)
+	if len(entries) != 2 {
+		t.Fatalf("LiveInstances must not register or clean anything, files=%d", len(entries))
+	}
+	if LiveInstances("") != nil || LiveInstances("   ") != nil {
+		t.Fatal("an empty workspace has no instances")
+	}
+	if LiveInstances(filepath.Join(dir, "missing")) != nil {
+		t.Fatal("a workspace without a registry has no instances")
+	}
+}
