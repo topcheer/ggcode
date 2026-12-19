@@ -6,8 +6,9 @@ import (
 	"strings"
 )
 
-// workspacePathMaxLen is the usable width of the sidebar's workspace line.
-const workspacePathMaxLen = 24
+// workspacePathMaxLen is the usable width of the sidebar's workspace line
+// (sidebar width minus its padding and a one-cell margin).
+const workspacePathMaxLen = sidebarWidth - 4
 
 // displayWorkspacePath replaces the user's home prefix with ~ so the sidebar
 // stays readable without hiding which project is active.
@@ -21,7 +22,7 @@ func displayWorkspacePath(dir string) string {
 			display = "~" + strings.TrimPrefix(dir, home)
 		}
 	}
-	// The sidebar is ~26 cells wide; a long absolute path would truncate to
+	// The sidebar is only sidebarWidth cells wide; a long absolute path would truncate to
 	// an unreadable prefix. Keep the project name instead.
 	if len(display) > workspacePathMaxLen {
 		return "\u2026" + filepath.Base(dir)
