@@ -130,7 +130,7 @@ func (s *Shell) imSelectItem(info IMAdapterInfo) widgets.SelectItem {
 	}
 	label := icon + " " + info.Name
 	desc := s.imStatusSummary(info)
-	if imSectionOf(info, strings.TrimSpace(s.info().WorkingDir)) == 1 {
+	if imSectionOf(info, strings.TrimSpace(s.info().WorkingDir)) == imSectionOther {
 		// Bound in another workspace: the dot says whether the agent that
 		// owns the binding is running, and the row names that workspace.
 		if info.OwnerActive {
@@ -354,49 +354,64 @@ func (s *Shell) imWorkspaceInfos() []IMAdapterInfo {
 	return out
 }
 
-// imSectionOf says which group an adapter is listed in: 0 for unassigned or
-// bound to the active workspace, 1 for bound in another workspace. Without a
-// known active workspace nothing is foreign.
+// IM adapter groups in the /im list, in display order.
+const (
+	imSectionHere    = iota // bound here (the session's own binding) or assigned to this workspace
+	imSectionUnbound        // configured, bound to no workspace
+	imSectionOther          // bound in another workspace
+)
+
+// imSectionOf says which group an adapter is listed in. The session's own
+// bindings always belong here; a configured adapter with no workspace is
+// unbound (not "this workspace's"); an adapter assigned or bound elsewhere is
+// foreign, but nothing is foreign while the active workspace is unknown.
 func imSectionOf(info IMAdapterInfo, wd string) int {
+	if info.Bound {
+		return imSectionHere
+	}
 	ws := strings.TrimSpace(info.Workspace)
 	wd = strings.TrimSpace(wd)
-	if ws == "" || wd == "" || imWorkspaceMatches(ws, wd) {
-		return 0
+	if ws == "" {
+		return imSectionUnbound
 	}
-	return 1
+	if wd != "" && !imWorkspaceMatches(ws, wd) {
+		return imSectionOther
+	}
+	return imSectionHere
 }
 
 const imSectionHeaderPrefix = "im.section."
 
 func imIsSectionHeader(id string) bool { return strings.HasPrefix(id, imSectionHeaderPrefix) }
 
-// imPanelItems builds the filtered list: adapters of this workspace first,
-// then those bound elsewhere, each group under a non-selectable header row.
+// imPanelItems builds the filtered list in three groups under non-selectable
+// header rows: adapters bound (or assigned) to this workspace, configured
+// adapters that are bound nowhere, and adapters bound in other workspaces.
 func (s *Shell) imPanelItems(query string) []widgets.SelectItem {
 	q := strings.ToLower(strings.TrimSpace(query))
 	wd := strings.TrimSpace(s.info().WorkingDir)
-	here := make([]widgets.SelectItem, 0, len(s.imInfos))
-	elsewhere := make([]widgets.SelectItem, 0, 4)
+	groups := [3][]widgets.SelectItem{}
 	for _, info := range s.imInfos {
 		hay := strings.ToLower(info.Name + " " + info.Platform + " " + info.Status + " " + info.ChannelID + " " + info.Workspace + " " + info.OwnerSession)
 		if q != "" && !strings.Contains(hay, q) {
 			continue
 		}
-		if imSectionOf(info, wd) == 0 {
-			here = append(here, s.imSelectItem(info))
-		} else {
-			elsewhere = append(elsewhere, s.imSelectItem(info))
+		sec := imSectionOf(info, wd)
+		groups[sec] = append(groups[sec], s.imSelectItem(info))
+	}
+	s.imVisibleAdapters = len(groups[0]) + len(groups[1]) + len(groups[2])
+	items := make([]widgets.SelectItem, 0, s.imVisibleAdapters+3)
+	headers := [3]struct{ id, title string }{
+		{"current", s.trUI("This workspace")},
+		{"unbound", s.trUI("Not bound")},
+		{"other", s.trUI("Other workspaces")},
+	}
+	for sec, rows := range groups {
+		if len(rows) == 0 {
+			continue
 		}
-	}
-	s.imVisibleAdapters = len(here) + len(elsewhere)
-	items := make([]widgets.SelectItem, 0, len(here)+len(elsewhere)+2)
-	if len(here) > 0 {
-		items = append(items, imSectionHeader("current", s.trUI("This workspace"), len(here)))
-		items = append(items, here...)
-	}
-	if len(elsewhere) > 0 {
-		items = append(items, imSectionHeader("other", s.trUI("Other workspaces"), len(elsewhere)))
-		items = append(items, elsewhere...)
+		items = append(items, imSectionHeader(headers[sec].id, headers[sec].title, len(rows)))
+		items = append(items, rows...)
 	}
 	return items
 }
@@ -495,7 +510,7 @@ func (s *Shell) imDetailBuilder(p *listPanelState) *core.Node {
 	if info.OwnerActive {
 		ownerColor = s.theme.Success
 	}
-	if imSectionOf(*info, strings.TrimSpace(s.info().WorkingDir)) == 1 {
+	if imSectionOf(*info, strings.TrimSpace(s.info().WorkingDir)) == imSectionOther {
 		s.imDetailText(root, "im.detail.owner", s.imOwnerActivity(*info), ownerColor)
 		s.imDetailText(root, "im.detail.foreign", s.trUI("Bound in another workspace; binding it here moves the channel to this workspace."), s.theme.Muted)
 	} else if info.OwnerSession != "" {
