@@ -2,6 +2,7 @@ package stream
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os/exec"
@@ -14,6 +15,11 @@ import (
 )
 
 const ffmpegGracefulExitTimeout = 5 * time.Second
+
+// encoderProbeTimeout bounds each `ffmpeg -encoders` probe: a hung ffmpeg
+// used to park Encoder.Start (and every e.mu holder: IsRunning/WriteFrame/
+// Stop) forever, up to six times in a row for the hardware candidates.
+var encoderProbeTimeout = 5 * time.Second
 
 type Encoder struct {
 	width     int
@@ -42,16 +48,19 @@ func NewEncoder(width, height, quality, fps int, hwEncoder string) *Encoder {
 }
 
 func (e *Encoder) Start() error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		return fmt.Errorf("stream: ffmpeg not found: %w", err)
 	}
 
+	// Probing runs ffmpeg (up to six hardware candidates) and can take seconds,
+	// so it happens before e.mu is taken: holding the lock here blocked
+	// IsRunning/WriteFrame/Stop for the whole probe.
 	encoderName, isHW := e.selectEncoder()
 	args := e.buildArgs(encoderName, isHW)
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
 
 	debug.Log("stream", "encoder starting: %s %v", ffmpegPath, args)
 
@@ -278,7 +287,9 @@ func detectHWEncoder() string {
 }
 
 func probeEncoder(name string) bool {
-	cmd := exec.Command("ffmpeg", "-hide_banner", "-encoders")
+	ctx, cancel := context.WithTimeout(context.Background(), encoderProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-encoders")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return false
