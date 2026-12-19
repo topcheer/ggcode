@@ -206,7 +206,7 @@ func (s *Service) ApplyBinary(prepared PreparedUpdate) error {
 				}
 				continue
 			}
-			if rsErr := install.WriteExecutable(w.path, w.data); rsErr != nil {
+			if rsErr := replaceBinary(w.path, w.data); rsErr != nil {
 				restoreErrs = append(restoreErrs, fmt.Sprintf("restore %s: %v", w.path, rsErr))
 			}
 		}
@@ -228,13 +228,48 @@ func (s *Service) ApplyBinary(prepared PreparedUpdate) error {
 			return rollbackAll(fmt.Errorf("target %s exists but is unreadable (no backup possible, refusing to replace): %w", target, err))
 		}
 
-		if err := install.WriteExecutable(target, sourceData); err != nil {
+		if err := replaceBinary(target, sourceData); err != nil {
 			return rollbackAll(fmt.Errorf("replace %s: %w", target, err))
 		}
 		written = append(written, applyBackup{path: target, data: prev, existed: existed})
 	}
 	_ = os.Remove(manifest.SourceBinary)
 	_ = os.Remove(prepared.ManifestPath)
+	return nil
+}
+
+// replaceBinary swaps the staged image into target. Windows cannot overwrite a
+// running executable: os.Rename onto the live .exe fails with ERROR_ACCESS_DENIED
+// while the image is mapped, which made the in-process /update (ApplyBinary)
+// fail on Windows - the update-helper that would wait for the parent to exit
+// has no production caller. The running file can be *renamed* away, though, so
+// move it to target+".old" first and put the new image in the vacated path. The
+// .old copy stays mapped until the process exits; removing it is best-effort.
+// Everywhere else this is a plain atomic replace.
+func replaceBinary(target string, data []byte) error {
+	return replaceBinaryFor(runtime.GOOS, target, data)
+}
+
+func replaceBinaryFor(goos, target string, data []byte) error {
+	if goos != "windows" {
+		return install.WriteExecutable(target, data)
+	}
+	oldPath := target + ".old"
+	if _, err := os.Stat(target); err == nil {
+		// A .old left by an earlier update; still mapped if that update ran in
+		// this very process, in which case the rename below fails cleanly.
+		_ = os.Remove(oldPath)
+		if err := os.Rename(target, oldPath); err != nil {
+			return fmt.Errorf("move the running binary aside: %w", err)
+		}
+	}
+	if err := install.WriteExecutable(target, data); err != nil {
+		if _, statErr := os.Stat(oldPath); statErr == nil {
+			_ = os.Rename(oldPath, target)
+		}
+		return err
+	}
+	_ = os.Remove(oldPath)
 	return nil
 }
 
