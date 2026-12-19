@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"image"
 	"image/png"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,5 +73,31 @@ func TestTunnelImageBlocks(t *testing.T) {
 	}
 	if tunnelImageBlocks(nil) != nil && len(tunnelImageBlocks(nil)) != 0 {
 		t.Fatal("no images should yield no blocks")
+	}
+}
+
+func TestIMPromptTextPreservesVoiceAndFileAttachments(t *testing.T) {
+	voice := im.InboundMessage{
+		Attachments: []im.Attachment{{Kind: im.AttachmentVoice, Transcript: "build the project"}},
+	}
+	if got := imPromptText(voice, ""); got != "build the project" {
+		t.Fatalf("voice-only prompt = %q, want transcript", got)
+	}
+	file := im.InboundMessage{
+		Text: "please read this",
+		Attachments: []im.Attachment{{
+			Kind: im.AttachmentFile, Name: "notes.txt", Path: "/tmp/notes.txt",
+		}},
+	}
+	got := imPromptText(file, file.Text)
+	if !strings.Contains(got, "please read this") || !strings.Contains(got, "/tmp/notes.txt") {
+		t.Fatalf("file prompt = %q, want caption and path hint", got)
+	}
+	captionedVoice := im.InboundMessage{
+		Text:        "listen",
+		Attachments: []im.Attachment{{Kind: im.AttachmentVoice, Transcript: "transcribed"}},
+	}
+	if got := imPromptText(captionedVoice, captionedVoice.Text); !strings.Contains(got, "listen") || !strings.Contains(got, "transcribed") {
+		t.Fatalf("captioned voice prompt = %q, want both parts", got)
 	}
 }

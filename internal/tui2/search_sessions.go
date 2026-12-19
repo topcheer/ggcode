@@ -48,6 +48,28 @@ func (s *Shell) OpenSessionSearch(query string) {
 					// safego.Go only adds panic recovery; the provider still runs off
 					// the UI thread and the result is still applied through s.ui.
 					safego.Go("tui2-session-search", func() {
+						defer func() {
+							if r := recover(); r != nil {
+								// A panicking search provider must not leave this
+								// query stuck as "Searching sessions…" forever.
+								s.ui(func() {
+									if s.searchInflight != nil {
+										delete(s.searchInflight, q)
+									}
+									if s.searchCache == nil {
+										s.searchCache = make(map[string][]SessionSearchHit)
+									}
+									// Cache an empty result so refreshing the panel
+									// does not immediately re-run the panicking
+									// provider; changing the query retries.
+									s.searchCache[q] = []SessionSearchHit{}
+									if s.searchPanel != nil && s.searchPanel == p {
+										p.refresh(false)
+									}
+								})
+								panic(r)
+							}
+						}()
 						res := provider(q, 80)
 						s.ui(func() {
 							delete(s.searchInflight, q)

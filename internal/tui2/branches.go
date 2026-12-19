@@ -83,7 +83,10 @@ func (s *Shell) switchBranchByID(id string) {
 		}
 	}
 	if cb := s.opts.OnSessionSelect; cb != nil {
-		cb(id)
+		if err := cb(id); err != nil {
+			s.appendEntry(&Entry{Kind: EntryError, Text: "Branch switch failed: " + err.Error()}, true)
+			s.SetStatus("Branch switch failed")
+		}
 		return
 	}
 	s.appendEntry(&Entry{Kind: EntryError, Text: "Branch not found: " + id}, true)
@@ -199,6 +202,9 @@ func (s *Shell) switchBranchFromPanel(pl *listPanelState, item widgets.SelectIte
 		}
 	}
 	if cb := s.opts.OnSessionSelect; cb != nil {
-		cb(id)
+		if err := cb(id); err != nil {
+			s.appendEntry(&Entry{Kind: EntryError, Text: "Branch switch failed: " + err.Error()}, true)
+			s.SetStatus("Branch switch failed")
+		}
 	}
 }

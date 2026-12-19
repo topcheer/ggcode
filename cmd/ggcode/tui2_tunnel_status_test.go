@@ -107,3 +107,41 @@ func TestTunnelRunStateWithoutHostIsSafe(t *testing.T) {
 		t.Fatalf("nil host must not record state, got %+v", rs)
 	}
 }
+
+func TestTunnelRunStateSnapshotAndErrorCompletion(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	host := agentruntime.NewTunnelHost()
+	t.Cleanup(host.Close)
+	host.BindSession(&session.Session{ID: "sess-snapshot"}, nil)
+	online := tunnel.NewBroker(nil)
+	t.Cleanup(online.Stop)
+	phone := &statusTransport{}
+	online.SetP2PTransport(phone)
+	host.AttachOnlineBroker(online)
+
+	rs := &tunnelRunState{}
+	if got := rs.snapshot(); got.Status != tunnel.StatusIdle || got.Message != "ready" {
+		t.Fatalf("initial snapshot = %+v, want idle/ready", got)
+	}
+	rs.prompt(host)
+	if got := rs.snapshot(); got.Status != tunnel.StatusBusy {
+		t.Fatalf("busy snapshot = %+v, want busy", got)
+	}
+	rs.event(host, provider.StreamEvent{Type: provider.StreamEventError, Error: errors.New("boom")})
+	rs.complete(host)
+	if got := rs.snapshot(); got.Status != tunnel.StatusIdle || got.Message != "error" {
+		t.Fatalf("completion overwrote error status: %+v", got)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		statuses := phone.statuses()
+		if len(statuses) >= 2 {
+			if statuses[len(statuses)-1].Message != "error" {
+				t.Fatalf("phone final status = %+v, want error", statuses[len(statuses)-1])
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("phone did not receive statuses, got %+v", phone.statuses())
+}

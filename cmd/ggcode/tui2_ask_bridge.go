@@ -51,9 +51,7 @@ func (b *tui2AskUserBridge) Resolved(id string, req toolpkg.AskUserRequest, resp
 	if b == nil {
 		return
 	}
-	if resp.Status == toolpkg.AskUserStatusSubmitted {
-		b.im.AskUserResolved(req, resp)
-	}
+	b.im.AskUserResolved(req, resp)
 	if broker := b.broker(); broker != nil {
 		broker.PushAskUserResponse(id, resp.Status, agentruntime.BuildTunnelAskUserAnswers(resp))
 	}

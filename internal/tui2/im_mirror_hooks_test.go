@@ -34,7 +34,7 @@ func TestOnUserPromptCarriesIMOrigin(t *testing.T) {
 
 	sh.SubmitExternalFrom("qq", "from im")
 	sh.SubmitExternal("from elsewhere")
-	sh.Submit("from keyboard")
+	uiEval(t, app, func() bool { sh.Submit("from keyboard"); return true })
 
 	want := map[string]string{"from im": "qq", "from elsewhere": "", "from keyboard": ""}
 	deadline := time.After(3 * time.Second)
@@ -131,7 +131,7 @@ func TestOnCronFiringOnlyWhenTurnStarts(t *testing.T) {
 	}
 
 	// While the agent is busy a non-queued cron is skipped: no hook, no turn.
-	sh.Submit("block")
+	uiEval(t, app, func() bool { sh.Submit("block"); return true })
 	waitForPrompt(t, started, "block")
 	sh.SubmitCron("skipped", false)
 	select {
@@ -262,4 +262,47 @@ func TestResolveAskUserFromTextWithoutPendingDialog(t *testing.T) {
 	if sh.HasPendingAskUser() {
 		t.Fatal("HasPendingAskUser true with no dialog")
 	}
+}
+
+// A cron prompt queued behind a running turn must fire OnCronFiring when the
+// queue actually starts it, not only when it is submitted.
+func TestOnCronFiringForQueuedCron(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	release := make(chan struct{})
+	started := make(chan string, 4)
+	backend := &fakeBackend{runFn: func(ctx context.Context, prompt string, req TurnRequest) error {
+		started <- prompt
+		if prompt == "block" {
+			<-release
+		}
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}}
+	fired := make(chan string, 4)
+	sh := New(Options{App: app, SessionName: "cron-queued", Backend: backend,
+		OnCronFiring: func(text string) { fired <- text },
+	})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+
+	uiEval(t, app, func() bool { sh.Submit("block"); return true })
+	waitForPrompt(t, started, "block")
+	sh.SubmitCron("queued-cron", true)
+	select {
+	case text := <-fired:
+		t.Fatalf("OnCronFiring fired while queued: %q", text)
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case text := <-fired:
+		if !strings.HasPrefix(text, "[cron] firing (") {
+			t.Fatalf("queued cron hook text = %q", text)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnCronFiring did not fire for a queued cron")
+	}
+	waitForPrompt(t, started, WithCronDocSyncReminder("queued-cron"))
 }

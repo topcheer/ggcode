@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -561,24 +562,24 @@ func TestKnightWorkbenchSectionsAndActions(t *testing.T) {
 func TestUpdateReviewPanelCancelAndConfirm(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
-	applied := false
+	var applied atomic.Bool
 	sh := New(Options{
 		App: app, SessionName: "update-review", Backend: &fakeBackend{},
 		OnUpdateReview: func() (UpdateReview, error) {
 			return UpdateReview{CurrentVersion: "v1.0.0", LatestVersion: "v1.1.0", HasUpdate: true, Notes: "bug fixes"}, nil
 		},
-		OnUpdateApply: func() (string, error) { applied = true; return "updated", nil },
+		OnUpdateApply: func() (string, error) { applied.Store(true); return "updated", nil },
 	})
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
 	typeAndEnter(sim, "/update")
 	waitForUI(t, app, "update panel", func() bool { return sh.updatePanel != nil })
 	clickText(t, sim, app, "Cancel")
-	waitForUI(t, app, "update cancelled", func() bool { return sh.updatePanel == nil && !applied })
+	waitForUI(t, app, "update cancelled", func() bool { return sh.updatePanel == nil && !applied.Load() })
 	typeAndEnter(sim, "/update")
 	waitForUI(t, app, "update panel reopened", func() bool { return sh.updatePanel != nil })
 	clickText(t, sim, app, "Confirm")
-	waitForUI(t, app, "update applied", func() bool { return applied && sh.updatePanel == nil })
+	waitForUI(t, app, "update applied", func() bool { return applied.Load() && sh.updatePanel == nil })
 }
 
 func TestOnboardingFlowOpensAndFinishes(t *testing.T) {
