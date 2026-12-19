@@ -342,6 +342,9 @@ type Shell struct {
 	nextTurn        int
 	activeTurn      atomic.Int64
 	spinnerStop     func()
+	jumpStop        func()
+	listWrap        *core.Node
+	jumpBottom      *widgets.Button
 	pendingImages   []attachedImage
 	turnStartEntry  int
 
@@ -363,8 +366,14 @@ type Shell struct {
 
 	currentAssistant *Entry
 	currentReasoning *Entry
-	thinkMode        bool
-	thinkPartial     string
+	// systemStatusEntry is the transcript row currently showing a transient
+	// provider/agent status notice (retry backoff, rate-limit, stream stall).
+	// Consecutive notices inside a turn rewrite that row in place instead of
+	// stacking one row per attempt, so a retry storm renders as a single
+	// changing line (the legacy TUI reused one system item the same way).
+	systemStatusEntry *Entry
+	thinkMode         bool
+	thinkPartial      string
 
 	agents         map[string]*AgentState
 	agentOrder     []string
@@ -1002,7 +1011,33 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.list.Node.Style.FlexGrow = 1
 	s.list.Node.Style.FlexShrink = 1
 	s.list.Node.Style.Padding.Top = 1
-	main.AddChild(s.list.Node)
+
+	// The list gets its own box so the "jump to latest" hotspot can float over
+	// the transcript's bottom-right corner without covering the composer or the
+	// welcome screen.
+	s.listWrap = core.NewNode("tui2.list.wrap")
+	s.listWrap.Style.Direction = core.Column
+	s.listWrap.Style.FlexGrow = 1
+	s.listWrap.Style.FlexShrink = 1
+	s.listWrap.Style.MinHeight = core.Px(0)
+	s.listWrap.AddChild(s.list.Node)
+	s.jumpBottom = widgets.NewButton("tui2.jumpLatest", widgets.ButtonOptions{
+		Label:   s.trUI("↓ Latest"),
+		Style:   core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true},
+		Hover:   core.Style{Fg: th.Panel, Bg: th.Accent, Bold: true},
+		Padding: core.Symmetric(0, 1),
+		OnClick: s.jumpToLatest,
+	})
+	s.jumpBottom.Node.Style.Position = core.PositionAbsolute
+	s.jumpBottom.Node.Style.Bottom = core.Px(0)
+	s.jumpBottom.Node.Style.Right = core.Px(2)
+	s.jumpBottom.Node.Z = 1
+	s.jumpBottom.Node.Visible = false
+	s.listWrap.AddChild(s.jumpBottom.Node)
+	// Wheel and scrollbar drags are handled inside the list without notifying
+	// the shell, so the hotspot is synced from a slow UI ticker.
+	s.jumpStop = s.app.AddTicker(150*time.Millisecond, func(time.Time) { s.syncJumpBottom() })
+	main.AddChild(s.listWrap)
 	return body
 }
 
@@ -1202,11 +1237,13 @@ func (s *Shell) bindKeys() {
 		{"transcript.top", "alt+home", "Scroll to top", func() {
 			if s.liveTopLayer() == nil && s.list != nil {
 				s.list.ScrollToTop()
+				s.syncJumpBottom()
 			}
 		}},
 		{"transcript.bottom", "alt+end", "Scroll to bottom", func() {
 			if s.liveTopLayer() == nil && s.list != nil {
 				s.list.ScrollToBottom()
+				s.syncJumpBottom()
 			}
 		}},
 	}
@@ -1234,6 +1271,7 @@ func (s *Shell) scrollTranscriptPage(dir int) {
 		page = 10
 	}
 	s.list.ScrollBy(dir * page)
+	s.syncJumpBottom()
 }
 
 // liveTopLayer returns the top modal layer when its node is still attached.
@@ -1266,6 +1304,7 @@ func (s *Shell) App() *opentui.App { return s.app }
 // Run starts the opentui event loop.
 func (s *Shell) Run() error {
 	defer s.flushPendingDraft()
+	defer s.stopJumpBottom()
 	s.startSidebarUsage()
 	defer s.stopSidebarUsage()
 	defer func() {
@@ -1369,6 +1408,52 @@ func (s *Shell) refreshEntry(e *Entry) {
 	}
 }
 
+// appendSystemNotice renders a transient provider/agent status notice. When
+// the previous notice is still the last transcript row it is rewritten in
+// place; any other row in between (text, tool call, error, new turn) starts a
+// fresh one so the notice stays next to the content it qualifies.
+func (s *Shell) appendSystemNotice(text string) {
+	if s.systemStatusEntry != nil && len(s.entries) > 0 && s.entries[len(s.entries)-1] == s.systemStatusEntry {
+		s.systemStatusEntry.Text = text
+		s.refreshEntry(s.systemStatusEntry)
+		return
+	}
+	s.systemStatusEntry = s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true}, false)
+}
+
+// syncJumpBottom toggles the "jump to latest" hotspot: it is visible whenever
+// the transcript is scrolled away from its newest row and hidden again once the
+// list follows the bottom (wheel/scrollbar scrolls land inside the list, so
+// this runs from a slow UI ticker and right after keyboard scrolls).
+func (s *Shell) syncJumpBottom() {
+	if s.jumpBottom == nil || s.list == nil {
+		return
+	}
+	away := s.list.Node.Visible && s.list.MaxOffset() > 0 && s.list.Offset() < s.list.MaxOffset()
+	if s.jumpBottom.Node.Visible == away {
+		return
+	}
+	s.jumpBottom.Node.Visible = away
+	s.jumpBottom.Node.MarkDirty()
+}
+
+// jumpToLatest scrolls the transcript back to its newest row and resumes
+// following the output.
+func (s *Shell) jumpToLatest() {
+	if s.list == nil {
+		return
+	}
+	s.list.ScrollToBottom()
+	s.syncJumpBottom()
+}
+
+func (s *Shell) stopJumpBottom() {
+	if s.jumpStop != nil {
+		s.jumpStop()
+		s.jumpStop = nil
+	}
+}
+
 func (s *Shell) updateTranscriptVisibility() {
 	has := len(s.entries) > 0
 	changed := false
@@ -1380,6 +1465,7 @@ func (s *Shell) updateTranscriptVisibility() {
 		s.list.Node.Visible = has
 		changed = true
 	}
+	s.syncJumpBottom()
 	if changed {
 		if s.welcomeWrap != nil {
 			s.welcomeWrap.MarkDirty()
@@ -2774,7 +2860,7 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			if int64(turn) != s.activeTurn.Load() {
 				return
 			}
-			s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true}, false)
+			s.appendSystemNotice(text)
 		})
 	case provider.StreamEventError:
 		msg := ev.Text
@@ -2891,6 +2977,7 @@ func (s *Shell) startTurn(prompt string, images []attachedImage) {
 	s.confirmUntil = time.Time{}
 	s.currentAssistant = nil
 	s.currentReasoning = nil
+	s.systemStatusEntry = nil
 	s.thinkMode = false
 	s.thinkPartial = ""
 	s.SetStatus("Thinking…")
@@ -3045,6 +3132,9 @@ func (s *Shell) SetLanguage(lang string) {
 		s.rebuildSidebar()
 	}
 	s.refreshComposerPlaceholder()
+	if s.jumpBottom != nil {
+		s.jumpBottom.SetLabel(s.trUI("↓ Latest"))
+	}
 	s.updateInfo()
 	if s.statusText != nil {
 		raw := s.statusRaw

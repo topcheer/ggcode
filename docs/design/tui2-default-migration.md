@@ -29,6 +29,14 @@ logic is removed. The end state is to delete the Bubble Tea wiring entirely.
     routes remote replies to an open questionnaire and registers the instance
     for auto-mute, matching `internal/tui`. Before this the adapters were online
     and inbound reached the agent, but nothing was ever pushed back.
+- Transcript UX carried over from the legacy TUI:
+  - Transient provider/agent notices (`[Retry n/m…]`, stream stall, rate-limit
+    backoff) rewrite one status row per turn instead of appending a row per
+    attempt; any other row in between starts a new one.
+  - Scrolling away from the newest row shows a `↓ Latest` hotspot anchored to
+    the transcript's bottom-right corner. It is synced by a 150 ms UI ticker
+    because wheel and scrollbar scrolls are handled inside `VirtualList`;
+    clicking it (or `Alt+End`) returns to the bottom and resumes following.
 - Legacy paths that still intentionally use Bubble Tea:
   - `--tui=bubbletea` (REPL, HOME warning, onboarding, resume picker).
   - `--plain` / dumb-terminal startup still calls `tui.ConfirmHomeDirPlain` and

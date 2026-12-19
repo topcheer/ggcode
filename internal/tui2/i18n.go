@@ -22,6 +22,7 @@ var zhUIStrings = map[string]string{
 	"Switch session":                       "切换会话",
 	"Filter sessions by title, preview, model or id…": "按标题、预览、模型或 ID 过滤会话…",
 	"Filter sessions…":                  "过滤会话…",
+	"↓ Latest":                          "↓ 最新",
 	"No matching sessions":              "没有匹配的会话",
 	"Notification history":              "通知历史",
 	"Recent notifications":              "最近通知",
