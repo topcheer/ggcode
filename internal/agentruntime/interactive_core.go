@@ -54,6 +54,12 @@ type InteractiveRuntimeCore struct {
 	configHotReload *ConfigHotReload
 	skillHotReload  *SkillHotReload
 
+	// sessionIndex and memReclaimStop belong to this core's build, not to
+	// the process: a front-end that rebuilds the core in-process must stop
+	// them (ReleaseForRebuild), or every rebuild leaks their loops.
+	sessionIndex   *sessionidx.Manager
+	memReclaimStop func()
+
 	samplingProvider provider.Provider
 }
 
@@ -141,6 +147,8 @@ func BuildInteractiveRuntimeCore(cfg *config.Config, workingDir string, policy p
 
 	// Session-recall index: own-session writes + sibling-session read-only
 	// aggregation (background prewarm; refresh cadence per manager defaults).
+	var sessionIndex *sessionidx.Manager
+	var memReclaimStop func()
 	if sessDir, err := session.DefaultDir(); err == nil {
 		home := filepath.Join(config.HomeDir(), ".ggcode")
 		idxMgr := sessionidx.NewManager(sessDir, "")
@@ -151,9 +159,10 @@ func BuildInteractiveRuntimeCore(cfg *config.Config, workingDir string, policy p
 		idxMgr.SetSelfProbe(func() bool { return sessionidxd.ProbeAlive(home) })
 		registry.SetSessionIndex(idxMgr)
 		safego.Go("agentruntime.sessionidxStart", idxMgr.Start)
+		sessionIndex = idxMgr
 		// #5682: return freed heap to the OS on a slow conditional cadence
 		// (MADV_FREE pages otherwise pin RSS far above heap in-use).
-		memreclaim.Start()
+		memReclaimStop = memreclaim.Start()
 
 		// Shared-index host (#5149, single-binary constraint): the FIRST
 		// interactive instance binds the transport and serves sibling
@@ -213,6 +222,8 @@ func BuildInteractiveRuntimeCore(cfg *config.Config, workingDir string, policy p
 		Tunnel:           th,
 		configAccess:     cfgAccess,
 		workingDir:       workingDir,
+		sessionIndex:     sessionIndex,
+		memReclaimStop:   memReclaimStop,
 	}
 	return core, nil
 }
@@ -265,12 +276,32 @@ func (c *InteractiveRuntimeCore) StartBackgroundServices() {
 	}
 }
 
+// Close releases everything the core owns and then shuts the process-wide LSP
+// sessions down. It is final: lsp.ShutdownAll is a one-shot, so a front-end
+// that rebuilds the core in the same process (desktop InitAgent on /clear,
+// session switch or workspace switch) must call ReleaseForRebuild instead.
 func (c *InteractiveRuntimeCore) Close() {
+	c.ReleaseForRebuild()
+	lsp.ShutdownAll()
+}
+
+// ReleaseForRebuild stops the per-core background services - the MCP context
+// (hot-reload watchers, connect/recovery loops), the MCP servers and gRPC
+// plugins (processes included), the tunnel host, the session-index and
+// memreclaim loops and every Closer tool in the registry - while leaving the
+// process-global LSP sessions alone: they are keyed by workspace + server and
+// shared with the next core, and lsp.ShutdownAll cannot be undone (every
+// later LSP call would fail with "LSP sessions are shut down"). Safe to call
+// more than once.
+func (c *InteractiveRuntimeCore) ReleaseForRebuild() {
 	if c.mcpCancel != nil {
 		c.mcpCancel()
 	}
 	if c.MCPManager != nil {
-		c.MCPManager.Close()
+		_ = c.MCPManager.Close()
+	}
+	if c.GRPCPluginMgr != nil {
+		c.GRPCPluginMgr.Shutdown()
 	}
 	if c.Tunnel != nil {
 		c.Tunnel.Close()
@@ -280,7 +311,14 @@ func (c *InteractiveRuntimeCore) Close() {
 		c.Registry.CloseAll()
 	}
 
-	lsp.ShutdownAll()
+	if c.sessionIndex != nil {
+		c.sessionIndex.Stop()
+		c.sessionIndex = nil
+	}
+	if c.memReclaimStop != nil {
+		c.memReclaimStop()
+		c.memReclaimStop = nil
+	}
 }
 
 func NewSkillTool(

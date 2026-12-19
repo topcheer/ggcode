@@ -130,6 +130,16 @@ type ChatBridge struct {
 
 	tunnelHost *agentruntime.TunnelHost
 
+	// initMu serializes InitAgent: Wails runs every bound call on its own
+	// goroutine, and two overlapping (re)inits would interleave their field
+	// swaps and orphan a freshly built core. Close takes it too, so a core
+	// built by an in-flight init cannot land after Close emptied the slot.
+	initMu sync.Mutex
+	// runtimeCore is the live runtime core (guarded by mu). Every InitAgent
+	// rebuilds it; the previous one is released first - see
+	// releaseRuntimeCore.
+	runtimeCore runtimeCoreReleaser
+
 	a2aServer        *a2a.Server
 	a2aRegistry      *a2a.Registry
 	a2aRemoteTool    *a2a.RemoteTool
@@ -1336,7 +1346,41 @@ func (b *ChatBridge) EnsureSession() {
 	}
 }
 
+// runtimeCoreReleaser is the lifecycle slice of
+// *agentruntime.InteractiveRuntimeCore the bridge holds. InitAgent rebuilds
+// the core on every (re)init - /clear, a new, switched or resumed session -
+// and the previous core must be released before the new one starts its
+// services, or the old core's MCP server processes, hot-reload watchers and
+// background loops outlive the swap (one set per reinit, still alive after
+// ChatBridge.Close).
+type runtimeCoreReleaser interface {
+	ReleaseForRebuild()
+}
+
+// releaseRuntimeCore detaches the current runtime core and releases it, so
+// neither a later InitAgent nor Close releases the same core twice.
+func (b *ChatBridge) releaseRuntimeCore() {
+	b.mu.Lock()
+	core := b.runtimeCore
+	b.runtimeCore = nil
+	b.mu.Unlock()
+	if core != nil {
+		core.ReleaseForRebuild()
+	}
+}
+
+// setRuntimeCore installs a freshly built core as the live one.
+func (b *ChatBridge) setRuntimeCore(core runtimeCoreReleaser) {
+	b.mu.Lock()
+	b.runtimeCore = core
+	b.mu.Unlock()
+}
+
 func (b *ChatBridge) InitAgent(_ ...context.Context) error {
+	// One (re)init at a time: overlapping inits would interleave their field
+	// swaps (Wails runs each bound call on its own goroutine).
+	b.initMu.Lock()
+	defer b.initMu.Unlock()
 
 	agentruntime.InitGlobalSectionCollector(b.workingDir)
 
@@ -1356,10 +1400,18 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 	}
 	b.resolved = resolved
 
+	// Release the previous runtime core BEFORE building the new one, so the
+	// old MCP server processes and gRPC plugins are gone instead of running
+	// side by side with the new core's, and its watchers and loops stop here
+	// rather than leaking one set per /clear or session switch. (After the
+	// selection resolves: a failed resolve leaves the old core in place.)
+	b.releaseRuntimeCore()
+
 	core, err := agentruntime.BuildInteractiveRuntimeCore(b.cfg, b.workingDir, policy)
 	if err != nil {
 		return fmt.Errorf("build runtime core: %w", err)
 	}
+	b.setRuntimeCore(core)
 	b.registry = core.Registry
 
 	if sm, ok := core.Registry.Get("switch_mode"); ok {
@@ -3489,6 +3541,10 @@ func parseA2ATimeout(s string) time.Duration {
 }
 
 func (b *ChatBridge) Close() {
+	// Serialize with InitAgent so a core built by an in-flight init is not
+	// installed after this Close emptied the slot.
+	b.initMu.Lock()
+	defer b.initMu.Unlock()
 
 	agentruntime.StopGlobalSectionCollector()
 
@@ -3543,6 +3599,11 @@ func (b *ChatBridge) Close() {
 	b.mu.Unlock()
 
 	b.stopA2A()
+
+	// Release the live runtime core with the bridge: its MCP servers
+	// (processes included), hot-reload watchers, tunnel host and
+	// session-index loop otherwise outlive it.
+	b.releaseRuntimeCore()
 
 	b.mu.Lock()
 	hub := b.lanchatHub
