@@ -15,9 +15,7 @@ func TestCheckExistingDaemon_TransientReadErrorKeepsPIDFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PIDFilePath: %v", err)
 	}
-	if err := WritePIDFile(pidPath, 4242, "sess", workDir); err != nil {
-		t.Fatalf("WritePIDFile: %v", err)
-	}
+	mustWritePIDFile(t, pidPath, 4242, "sess", workDir)
 
 	makePIDFileUnreadable(t, pidPath)
 
@@ -69,3 +67,14 @@ func TestCheckExistingDaemon_MissingPIDFile(t *testing.T) {
 }
 
 var _ = filepath.Join
+
+// mustWritePIDFile writes a PID file the way a long-lived owner does: the
+// returned handle holds the slot lock and stays open until the test ends.
+func mustWritePIDFile(t *testing.T, path string, pid int, sessionID, workDir string) {
+	t.Helper()
+	f, err := WritePIDFile(path, pid, sessionID, workDir)
+	if err != nil {
+		t.Fatalf("WritePIDFile %s: %v", path, err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+}

@@ -16,16 +16,22 @@ func TestIssue574D_WritePIDFileFlockPreventsConcurrentFork(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := WritePIDFile(pidPath, 1000, "sess1", workDir); err != nil {
+	held, err := WritePIDFile(pidPath, 1000, "sess1", workDir)
+	if err != nil {
 		t.Fatalf("first WritePIDFile should succeed: %v", err)
 	}
+	defer held.Close()
 
-	err = WritePIDFile(pidPath, 2000, "sess2", workDir)
+	_, err = WritePIDFile(pidPath, 2000, "sess2", workDir)
 	if err == nil {
 		t.Fatal("REGRESSION: second WritePIDFile should fail with flock held (#574-D)")
 	}
 	if !strings.Contains(err.Error(), "locked") && !strings.Contains(err.Error(), "concurrent") {
 		t.Errorf("expected lock-related error, got: %v", err)
+	}
+	info, err := ReadPIDFile(pidPath)
+	if err != nil || info.PID != 1000 {
+		t.Fatalf("the losing writer must not overwrite the winner's PID file: %+v, %v", info, err)
 	}
 }
 
@@ -37,16 +43,27 @@ func TestIssue574D_WritePIDFileFlockAllowsReuseAfterUnlock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := WritePIDFile(pidPath, 1000, "sess1", workDir); err != nil {
+	// Closing the handle returned by WritePIDFile releases the slot: the lock
+	// used to live until process exit only because the file was never closed.
+	held, err := WritePIDFile(pidPath, 1000, "sess1", workDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	if err := os.Remove(pidPath); err != nil {
-		t.Fatal(err)
+	if _, err := WritePIDFile(pidPath, 2000, "sess2", workDir); err == nil {
+		t.Fatal("second WritePIDFile must be refused while the first handle is open")
+	}
+	if err := held.Close(); err != nil {
+		t.Fatalf("close the lock handle: %v", err)
 	}
 
-	if err := WritePIDFile(pidPath, 2000, "sess2", workDir); err != nil {
-		t.Fatalf("second WritePIDFile should succeed after first is removed: %v", err)
+	second, err := WritePIDFile(pidPath, 2000, "sess2", workDir)
+	if err != nil {
+		t.Fatalf("second WritePIDFile should succeed after the first handle is closed: %v", err)
+	}
+	second.Close()
+	info, err := ReadPIDFile(pidPath)
+	if err != nil || info.PID != 2000 {
+		t.Fatalf("PID file = %+v, %v; want pid 2000", info, err)
 	}
 }
 
@@ -81,9 +98,7 @@ func TestIssue574C_DaemonIdentityMatchesLiveProcessRecentFileReturnsTrue(t *test
 	}
 	t.Cleanup(func() { _ = child.Kill() })
 
-	if err := WritePIDFile(pidPath, child.Pid, "sess", workDir); err != nil {
-		t.Fatal(err)
-	}
+	mustWritePIDFile(t, pidPath, child.Pid, "sess", workDir)
 
 	orig := testProcessCmdline
 	testProcessCmdline = func(int) string { return "" }
@@ -110,9 +125,7 @@ func TestIssue574C_DaemonIdentityMatchesLiveProcessOldFileReturnsTrue(t *testing
 	}
 	t.Cleanup(func() { _ = child.Kill() })
 
-	if err := WritePIDFile(pidPath, child.Pid, "sess", workDir); err != nil {
-		t.Fatal(err)
-	}
+	mustWritePIDFile(t, pidPath, child.Pid, "sess", workDir)
 	staleTime := time.Now().Add(-25 * time.Hour)
 	if err := os.Chtimes(pidPath, staleTime, staleTime); err != nil {
 		t.Fatalf("backdating PID file: %v", err)
@@ -171,9 +184,7 @@ func TestIssue574C_CleanupDaemonRemovesDeadProcessPIDFile(t *testing.T) {
 	}
 
 	deadPid := 999999
-	if err := WritePIDFile(pidPath, deadPid, "sess", workDir); err != nil {
-		t.Fatal(err)
-	}
+	mustWritePIDFile(t, pidPath, deadPid, "sess", workDir)
 
 	orig := testProcessCmdline
 	testProcessCmdline = func(int) string { return "" }
