@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -255,5 +257,53 @@ func TestUncommittedDiffExcludesHarnessState(t *testing.T) {
 		if strings.Contains(got, noise) {
 			t.Errorf("harness state %q reached the retrace diff:\n%s", noise, got)
 		}
+	}
+}
+
+// Every untracked file used to cost one `git diff --no-index` subprocess with
+// no cap and no timeout: a scratch tree with 500 of them ran 500 processes
+// before the gate could speak. The walk is now bounded in count and in time.
+func TestUncommittedDiffBoundsUntrackedSubprocesses(t *testing.T) {
+	dir := newGitRepo(t)
+	const n = 500
+	for i := 0; i < n; i++ {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("new%03d.txt", i)), []byte(fmt.Sprintf("content %d\n", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var calls, perFile, withDeadline int
+	prev := retraceGit
+	retraceGit = func(ctx context.Context, workingDir string, args ...string) ([]byte, error) {
+		calls++
+		if slices.Contains(args, "--no-index") {
+			perFile++
+		}
+		if _, ok := ctx.Deadline(); ok {
+			withDeadline++
+		}
+		return exec.CommandContext(ctx, "git", append([]string{"-C", workingDir}, args...)...).Output()
+	}
+	t.Cleanup(func() { retraceGit = prev })
+
+	got := uncommittedDiff(dir)
+	if perFile > untrackedDiffCap {
+		t.Fatalf("untracked walk spawned %d per-file subprocesses for %d untracked files, cap is %d", perFile, n, untrackedDiffCap)
+	}
+	if perFile == 0 {
+		t.Fatal("untracked files were not diffed at all")
+	}
+	// 1 diff HEAD + 1 ls-files + the per-file diffs: nothing else may spawn.
+	if calls != 2+perFile {
+		t.Fatalf("unexpected subprocess count: %d total, %d per-file", calls, perFile)
+	}
+	if withDeadline != calls {
+		t.Fatalf("%d of %d git calls ran without a deadline", calls-withDeadline, calls)
+	}
+	if !strings.Contains(got, "new000.txt") {
+		t.Fatalf("first untracked files missing from the diff:\n%s", got)
+	}
+	if strings.Contains(got, "new499.txt") {
+		t.Fatalf("files past the cap must not be diffed:\n%s", got)
 	}
 }

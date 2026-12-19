@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -15,7 +16,23 @@ const (
 	retraceDiffCap    = 12000
 	retraceParseLines = 6
 	retraceMsgCap     = 2400
+
+	// untrackedDiffCap bounds the per-file `git diff --no-index` subprocesses:
+	// every untracked file cost one process with no cap and no timeout (a
+	// scratch tree with 500 of them ran 500), and the result is truncated to
+	// retraceDiffCap anyway.
+	untrackedDiffCap = 200
+	// retraceGitTimeout bounds each git subprocess; retraceTotalTimeout the
+	// whole untracked walk, so one hung git cannot hold the gate open.
+	retraceGitTimeout   = 5 * time.Second
+	retraceTotalTimeout = 20 * time.Second
 )
+
+// retraceGit runs git in workingDir and returns its stdout. A var so tests can
+// count the subprocesses the untracked walk spawns.
+var retraceGit = func(ctx context.Context, workingDir string, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, "git", append([]string{"-C", workingDir}, args...)...).Output()
+}
 
 type retraceGateState struct {
 	firedThisRun bool
@@ -34,8 +51,10 @@ func uncommittedDiff(workingDir string) string {
 	exclude := util.HarnessStateExcludePathspecs()
 	// quotePath=false: a name that is not ASCII is written as it is, not as
 	// octal escapes the verifier cannot read back.
-	args := append([]string{"-c", "core.quotePath=false", "-C", workingDir, "diff", "HEAD", "--"}, exclude...)
-	out, err := exec.Command("git", args...).Output()
+	args := append([]string{"-c", "core.quotePath=false", "diff", "HEAD", "--"}, exclude...)
+	ctx, cancel := context.WithTimeout(context.Background(), retraceGitTimeout)
+	defer cancel()
+	out, err := retraceGit(ctx, workingDir, args...)
 	if err != nil {
 		debug.Log("agent", "retrace: git diff failed (%v), passing through", err)
 		return ""
@@ -56,20 +75,30 @@ func uncommittedDiff(workingDir string) string {
 }
 
 func untrackedDiff(workingDir string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), retraceTotalTimeout)
+	defer cancel()
 	// -z gives one real path per NUL. A newline-separated list carries a name
 	// that is not ASCII C-quoted, and a quoted name neither matches the harness
 	// filter nor exists on disk.
-	ls, err := exec.Command("git", "-C", workingDir, "ls-files", "-z", "--others", "--exclude-standard").Output()
+	ls, err := retraceGit(ctx, workingDir, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return ""
 	}
 	var sb strings.Builder
+	diffed, skipped := 0, 0
 	for _, f := range strings.Split(string(ls), "\x00") {
 		f = strings.TrimSpace(f)
 		if f == "" || util.IsHarnessStatePath(f) {
 			continue
 		}
-		out, derr := exec.Command("git", "-c", "core.quotePath=false", "-C", workingDir, "diff", "--no-index", "--", "/dev/null", f).Output()
+		if diffed >= untrackedDiffCap || ctx.Err() != nil {
+			skipped++
+			continue
+		}
+		diffed++
+		fileCtx, fileCancel := context.WithTimeout(ctx, retraceGitTimeout)
+		out, derr := retraceGit(fileCtx, workingDir, "-c", "core.quotePath=false", "diff", "--no-index", "--", "/dev/null", f)
+		fileCancel()
 
 		if derr != nil {
 			if ee, ok := derr.(*exec.ExitError); !ok || ee.ExitCode() != 1 {
@@ -83,6 +112,12 @@ func untrackedDiff(workingDir string) string {
 			}
 			sb.WriteString(body)
 		}
+	}
+	if skipped > 0 {
+		if sb.Len() > 0 {
+			sb.WriteByte('\n')
+		}
+		fmt.Fprintf(&sb, "... (%d more untracked file(s) not shown: retrace diff is capped at %d files)", skipped, untrackedDiffCap)
 	}
 	return sb.String()
 }

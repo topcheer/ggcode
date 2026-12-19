@@ -50,6 +50,20 @@ type workflowEngine struct {
 	trace         []StepAttempt
 	attemptCounts map[string]int
 	auditFired    bool
+
+	// Fresh-file snapshot cache. globFreshOnDisk used to walk the whole tree
+	// once per requirement of every guarded command and once more per probed
+	// step. The snapshot is rebuilt only when a tool call has run since
+	// (diskGen: bumped by recordAttempt before it grounds, and by
+	// groundWorkflowAfterTool for write tools) or when it is older than
+	// wfSnapshotTTL, so a round of N checks costs one walk.
+	snapMu  sync.Mutex
+	diskGen int64
+	snapGen int64
+	snapAt  time.Time
+	snap    []string
+	// walkDir replaces filepath.WalkDir when set; tests inject a counter.
+	walkDir func(root string, fn fs.WalkDirFunc) error
 }
 
 const workflowSpecFileName = "workflow-spec.json"
@@ -140,6 +154,19 @@ func (e *workflowEngine) recordCompletion(path string) {
 
 const wfClockSkew = 2 * time.Second
 
+// wfSnapshotTTL bounds how long a fresh-file snapshot outlives the tool call
+// that produced it: a file written by something other than this agent is seen
+// at the next check after this much, not only after the next tool call.
+const wfSnapshotTTL = 2 * time.Second
+
+// bumpDiskGen invalidates the fresh-file snapshot: a tool call just ran and may
+// have written to the tree.
+func (e *workflowEngine) bumpDiskGen() {
+	e.snapMu.Lock()
+	e.diskGen++
+	e.snapMu.Unlock()
+}
+
 func (e *workflowEngine) globFreshOnDisk(pattern string) bool {
 	if pattern == "" || e.startedAt.IsZero() {
 
@@ -147,16 +174,38 @@ func (e *workflowEngine) globFreshOnDisk(pattern string) bool {
 	}
 
 	base := filepath.Dir(e.loadDir)
-	found := false
-	_ = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+	for _, rel := range e.freshSnapshot(base) {
+		cand := filepath.ToSlash(rel)
+		if filepath.IsAbs(pattern) {
+			cand = filepath.ToSlash(filepath.Join(base, rel))
+		}
+		if invariantGlobMatch(pattern, cand) {
+			return true
+		}
+	}
+	return false
+}
+
+// freshSnapshot returns the files under base modified since the run started
+// (modulo clock skew), relative to base, walking the tree at most once per
+// disk generation.
+func (e *workflowEngine) freshSnapshot(base string) []string {
+	e.snapMu.Lock()
+	defer e.snapMu.Unlock()
+	if e.snap != nil && e.snapGen == e.diskGen && time.Since(e.snapAt) < wfSnapshotTTL {
+		return e.snap
+	}
+	fresh := make([]string, 0, 64)
+	walk := e.walkDir
+	if walk == nil {
+		walk = filepath.WalkDir
+	}
+	_ = walk(base, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
-		}
-		if found {
-			return fs.SkipAll
 		}
 		if d.IsDir() {
 			if p != base && d.Name() == ".git" {
@@ -164,23 +213,19 @@ func (e *workflowEngine) globFreshOnDisk(pattern string) bool {
 			}
 			return nil
 		}
-		rel, relErr := filepath.Rel(base, p)
-
-		cand := filepath.ToSlash(rel)
-		if filepath.IsAbs(pattern) {
-			cand = filepath.ToSlash(p)
-		}
-		if relErr != nil || !invariantGlobMatch(pattern, cand) {
+		info, infoErr := d.Info()
+		if infoErr != nil || info.IsDir() || info.ModTime().Before(e.startedAt.Add(-wfClockSkew)) {
 			return nil
 		}
-		info, infoErr := d.Info()
-		if infoErr == nil && !info.IsDir() && !info.ModTime().Before(e.startedAt.Add(-wfClockSkew)) {
-			found = true
-			return fs.SkipAll
+		rel, relErr := filepath.Rel(base, p)
+		if relErr != nil {
+			return nil
 		}
+		fresh = append(fresh, rel)
 		return nil
 	})
-	return found
+	e.snap, e.snapGen, e.snapAt = fresh, e.diskGen, time.Now()
+	return fresh
 }
 
 func (e *workflowEngine) probeArtifactsOnDisk() {

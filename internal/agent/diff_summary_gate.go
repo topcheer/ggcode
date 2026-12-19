@@ -43,7 +43,19 @@ func (a *Agent) checkDiffSummaryGate(runStats *RunStats) string {
 		return ""
 	}
 
-	stat, err := gitDiffStat(workingDir)
+	// Scope the stat to the files this run edited (RunStats.FilesEdited), the
+	// same per-agent scoping the adversarial evaluator applies (#5018): on a
+	// shared tree a whole-tree `git diff --stat HEAD` presents other agents'
+	// in-flight changes as "your changes". Empty = no per-file tracking: the
+	// historical whole-tree stat is kept.
+	paths := util.FilterHarnessStatePaths(runStats.FilesEdited)
+	stat, err := gitDiffStat(workingDir, paths)
+	if err != nil && len(paths) > 0 {
+		// A path git will not take as a pathspec must not silence the gate.
+		debug.Log("diff-summary", "scoped git diff --stat failed: %v (falling back to the whole tree)", err)
+		stat, err = gitDiffStat(workingDir, nil)
+		paths = nil
+	}
 	if err != nil {
 		debug.Log("diff-summary", "git diff --stat failed: %v", err)
 		return ""
@@ -78,8 +90,12 @@ func (a *Agent) checkDiffSummaryGate(runStats *RunStats) string {
 		suffix = fmt.Sprintf("\n  ... and %d more", len(fileLines)-diffSummaryMaxFiles)
 	}
 
+	scopeNote := "git diff --stat"
+	if len(paths) > 0 {
+		scopeNote = "git diff --stat of the files edited this run"
+	}
 	var sb strings.Builder
-	sb.WriteString("[Self-review: you are about to finish. Here is a summary of your changes (git diff --stat; .ggcode/ and git-ignored paths excluded). ")
+	sb.WriteString("[Self-review: you are about to finish. Here is a summary of your changes (" + scopeNote + "; .ggcode/ and git-ignored paths excluded). ")
 	sb.WriteString("Review this list, verify each change is intentional, complete, and matches the user's request.]\n")
 	for _, line := range shown {
 
@@ -170,15 +186,21 @@ func gitIgnoredPaths(workingDir string, paths []string) map[string]bool {
 	return ignored
 }
 
-func gitDiffStat(workingDir string) (string, error) {
+// gitDiffStat returns `git diff --stat` for the working tree plus one line per
+// untracked file. paths scopes both to the given files (see
+// collectAdversarialDiff, #5018); empty keeps the whole tree.
+func gitDiffStat(workingDir string, paths []string) (string, error) {
 	// The harness directory is left out in git already. git diff would list it
 	// otherwise however it prints a path - quoted, cut to ".../tail.go" when
 	// long, "old => new" for a rename - and the line filter can only catch
 	// what still reads as a .ggcode path.
 	exclude := util.HarnessStateExcludePathspecs()
+	// Paths go after the exclude pathspecs, as plain includes: git applies the
+	// excludes on top of the included set.
+	specs := append(append([]string{}, exclude...), paths...)
 	stat := func(args ...string) (string, error) {
 		return runGitCommandWithTimeout(
-			gitCommand(workingDir, append(append(args, "--"), exclude...)...),
+			gitCommand(workingDir, append(append(args, "--"), specs...)...),
 			gitDiffTimeout,
 		)
 	}
@@ -196,6 +218,9 @@ func gitDiffStat(workingDir string) (string, error) {
 	for _, line := range strings.Split(st, "\n") {
 		if !strings.HasPrefix(line, "??") || util.IsHarnessStatePorcelainLine(line) {
 			continue
+		}
+		if len(paths) > 0 && !untrackedLineInPaths(workingDir, line, paths) {
+			continue // another agent's untracked leftovers are not this run's output
 		}
 		path := util.UnquoteGitPath(strings.TrimSpace(line[2:]))
 		output += "\n" + path + " | 0 +"

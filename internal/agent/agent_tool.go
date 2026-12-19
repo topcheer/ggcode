@@ -429,6 +429,11 @@ func (a *Agent) groundWorkflowAfterTool(tc provider.ToolCallDelta, res tool.Resu
 	if wf == nil || res.IsError {
 		return
 	}
+	// recordAttempt already advanced the generation for command tools; a write
+	// tool needs the same so the next precondition check sees its output.
+	if !isCommandExecTool(tc.Name) {
+		wf.bumpDiskGen()
+	}
 	for _, ot := range invariantOpTargets(tc.Name, tc.Arguments) {
 		if ot.Op == "write" || ot.Op == "mkdir" || ot.Op == "move" {
 			wf.recordCompletion(ot.Target)
