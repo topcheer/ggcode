@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/rexcache"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -51,9 +53,16 @@ type MacroTool struct {
 	WorkingDir string
 	Registry   *Registry
 
-	mu       sync.Mutex
-	filePath string
-	cache    *macroStore
+	mu    sync.Mutex
+	cache *macroStore
+	// cachePath / cacheRaw identify what the cache was built from: the store
+	// file's path and its exact bytes (nil = the file did not exist). The
+	// cache used to be loaded once per process and never re-read, so a macro
+	// another session defined stayed invisible here until restart, and a
+	// WorkingDir change (enter_worktree rebinds it) kept writing to the old
+	// tree's .ggcode.
+	cachePath string
+	cacheRaw  []byte
 }
 
 func (t *MacroTool) Name() string { return "macro" }
@@ -158,6 +167,14 @@ func (t *MacroTool) doDefine(name, desc string, steps []macroStep) (Result, erro
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// Read-modify-write under the store's inter-process lock: two sessions
+	// defining different macros at once used to each overwrite the other's
+	// entry (last writer wins with a stale copy).
+	unlock, err := t.lockStoreLocked()
+	if err != nil {
+		return Result{IsError: true, Content: fmt.Sprintf("lock macro store: %v", err)}, nil
+	}
+	defer unlock()
 	store, err := t.loadLocked()
 	if err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("load macro store: %v", err)}, nil
@@ -337,6 +354,11 @@ func (t *MacroTool) doGet(name string) (Result, error) {
 func (t *MacroTool) doDelete(name string) (Result, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	unlock, err := t.lockStoreLocked()
+	if err != nil {
+		return Result{IsError: true, Content: fmt.Sprintf("lock macro store: %v", err)}, nil
+	}
+	defer unlock()
 	store, err := t.loadLocked()
 	if err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("load macro store: %v", err)}, nil
@@ -351,55 +373,101 @@ func (t *MacroTool) doDelete(name string) (Result, error) {
 	return Result{Content: fmt.Sprintf("macro %q deleted", name)}, nil
 }
 
+// storePath is the workspace's macro store. Resolved from the CURRENT
+// WorkingDir on every call (not memoized): the agent rebinds a tool's
+// WorkingDir after enter_worktree, and a memoized path kept reading and
+// writing the previous tree's .ggcode. Callers hold t.mu.
 func (t *MacroTool) storePath() string {
-	if t.filePath == "" {
-		dir := t.WorkingDir
-		if dir == "" {
-			dir, _ = os.Getwd()
-		}
-		t.filePath = filepath.Join(dir, ".ggcode", macroFileName)
+	dir := t.WorkingDir
+	if dir == "" {
+		dir, _ = os.Getwd()
 	}
-	return t.filePath
+	return filepath.Join(dir, ".ggcode", macroFileName)
 }
 
-func (t *MacroTool) loadLocked() (*macroStore, error) {
-	if t.cache != nil {
-		return t.cache, nil
-	}
-	store := &macroStore{Entries: map[string]*macroDef{}}
-	data, err := os.ReadFile(t.storePath())
-	if err != nil {
-		if os.IsNotExist(err) {
-			t.cache = store
-			return store, nil
-		}
+// lockStoreLocked takes the inter-process lock for the store file so a
+// define/delete read-modify-write does not race another session's. The lock
+// file sits next to the store; it is never removed (removing a flock'ed file
+// opens the classic unlink race). Callers hold t.mu.
+func (t *MacroTool) lockStoreLocked() (func(), error) {
+	path := t.storePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(data, store); err != nil {
-
-		_ = os.Rename(t.storePath(), t.storePath()+".corrupt")
-		t.cache = &macroStore{Entries: map[string]*macroDef{}}
-		return t.cache, nil
-	}
-	if store.Entries == nil {
-		store.Entries = map[string]*macroDef{}
-	}
-	t.cache = store
-	return store, nil
+	return util.FileLock(path + ".lock")
 }
 
+// loadLocked returns the store for the current WorkingDir, re-reading the
+// file whenever its bytes differ from what the cache was built from (the
+// store is a few KB at most, so the comparison is one small read). A macro
+// defined by another session therefore shows up on the next list/run here.
+// Callers hold t.mu.
+func (t *MacroTool) loadLocked() (*macroStore, error) {
+	path := t.storePath()
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if os.IsNotExist(err) {
+		data = nil
+	}
+	if t.cache != nil && t.cachePath == path && bytes.Equal(t.cacheRaw, data) {
+		return t.cache, nil
+	}
+	t.cache, t.cachePath, t.cacheRaw = nil, "", nil
+	store := &macroStore{Entries: map[string]*macroDef{}}
+	if data != nil {
+		if err := json.Unmarshal(data, store); err != nil {
+			// Fail open like knowledge_graph / goal_graph: quarantine the
+			// damaged file with a timestamp so a second corruption never
+			// overwrites the first copy, then start from an empty store.
+			_ = quarantineCorruptStore(path)
+			t.cache, t.cachePath, t.cacheRaw = store, path, nil
+			return t.cache, nil
+		}
+		if store.Entries == nil {
+			store.Entries = map[string]*macroDef{}
+		}
+	}
+	t.cache, t.cachePath, t.cacheRaw = store, path, data
+	return t.cache, nil
+}
+
+// persistLocked writes the store atomically (temp file + rename) so a reader
+// in another session never sees a half-written file, and a crash mid-write
+// leaves the previous store intact. Callers hold t.mu.
 func (t *MacroTool) persistLocked(store *macroStore) error {
-	if err := os.MkdirAll(filepath.Dir(t.storePath()), 0o755); err != nil {
+	path := t.storePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(store, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(t.storePath(), data, 0o644); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".macros-*.tmp")
+	if err != nil {
 		return err
 	}
-	t.cache = store
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	t.cache, t.cachePath, t.cacheRaw = store, path, data
 	return nil
 }
 
