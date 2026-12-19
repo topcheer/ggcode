@@ -3,6 +3,7 @@ package tui2
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // handleLifecycleSlash implements share/tunnel/webui/restart/update commands.
@@ -126,6 +127,47 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 
 func (s *Shell) startShare() {
 	s.startShareAsync(nil)
+}
+
+// StartShareSync starts (or reuses) a mobile share from a non-UI caller such
+// as the start_share tool, returning the invite after the UI has processed it.
+func (s *Shell) StartShareSync() (ShareInvite, error) {
+	type result struct {
+		invite ShareInvite
+		err    error
+	}
+	ch := make(chan result, 1)
+	s.ui(func() {
+		s.startShareAsync(func(invite ShareInvite, err error) {
+			ch <- result{invite: invite, err: err}
+		})
+	})
+	select {
+	case r := <-ch:
+		return r.invite, r.err
+	case <-time.After(45 * time.Second):
+		return ShareInvite{}, fmt.Errorf("share start timed out")
+	}
+}
+
+// StopShareSync stops the active mobile share from a non-UI caller.
+func (s *Shell) StopShareSync() error {
+	ch := make(chan error, 1)
+	s.ui(func() { ch <- s.stopShare() })
+	select {
+	case err := <-ch:
+		return err
+	case <-time.After(10 * time.Second):
+		return fmt.Errorf("share stop timed out")
+	}
+}
+
+// ShareActive reports whether a mobile share currently has an invite URL.
+func (s *Shell) ShareActive() bool {
+	if s == nil || s.opts.OnShareStatus == nil {
+		return false
+	}
+	return strings.TrimSpace(s.opts.OnShareStatus()) != ""
 }
 
 func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {

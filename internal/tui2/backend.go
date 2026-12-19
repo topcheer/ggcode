@@ -158,6 +158,12 @@ type Backend interface {
 	AllowToolAlways(toolName string)
 }
 
+// RefusalInhibitor is implemented by backends whose agent can suppress the
+// next refusal-rule write for built-in, agent-authored prompts (cron, /init).
+type RefusalInhibitor interface {
+	InhibitNextRefusalRuleWrite()
+}
+
 // TurnSummaryProvider is implemented by backends that can summarize the run
 // that just finished. The shell appends the metrics digest and changed-file
 // summary to the transcript after a successful run, matching the legacy TUI.

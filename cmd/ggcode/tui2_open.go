@@ -17,6 +17,7 @@ import (
 	"time"
 
 	etunnel "github.com/topcheer/etunnel/sdk"
+	"github.com/topcheer/ggcode/internal/acpclient"
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/agentruntime"
 	commandspkg "github.com/topcheer/ggcode/internal/commands"
@@ -32,18 +33,110 @@ import (
 	"github.com/topcheer/ggcode/internal/plugin"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/restart"
+	"github.com/topcheer/ggcode/internal/runfile"
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/stream"
 	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/swarm"
 	"github.com/topcheer/ggcode/internal/task"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
+	legacytui "github.com/topcheer/ggcode/internal/tui"
 	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/ggcode/internal/tunnel"
 	"github.com/topcheer/ggcode/internal/update"
 	"github.com/topcheer/ggcode/internal/version"
 	"github.com/topcheer/ggcode/internal/webui"
 )
+
+// tui2RunfileState tracks the active WebUI port file for the opentui
+// frontend. Legacy writes it from the REPL's session-created callback; tui2
+// needs the same discovery surface for one-shot/remote clients.
+var tui2RunfileState struct {
+	sync.Mutex
+	addr, token, mode, workspace, sessionID string
+}
+
+func setTUI2WebUIRunfile(addr, token, mode, workspace string) {
+	tui2RunfileState.Lock()
+	tui2RunfileState.addr = addr
+	tui2RunfileState.token = token
+	tui2RunfileState.mode = mode
+	tui2RunfileState.workspace = workspace
+	sessionID := tui2RunfileState.sessionID
+	tui2RunfileState.Unlock()
+	writeTUI2PortFile(sessionID)
+}
+
+func writeTUI2PortFile(sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || sessionID == "__new__" {
+		return
+	}
+	tui2RunfileState.Lock()
+	tui2RunfileState.sessionID = sessionID
+	addr := tui2RunfileState.addr
+	token := tui2RunfileState.token
+	mode := tui2RunfileState.mode
+	workspace := tui2RunfileState.workspace
+	tui2RunfileState.Unlock()
+	if addr == "" {
+		return
+	}
+	if err := runfile.Write(runfile.PortFile{
+		Addr: addr, Token: token, PID: os.Getpid(), SessionID: sessionID,
+		Workspace: workspace, Mode: mode,
+	}); err != nil {
+		debug.Log("tui2", "write port file for session %s: %v", sessionID, err)
+	}
+}
+
+func removeTUI2PortFile() {
+	tui2RunfileState.Lock()
+	sessionID := tui2RunfileState.sessionID
+	tui2RunfileState.sessionID = ""
+	tui2RunfileState.Unlock()
+	if sessionID != "" {
+		runfile.Remove(sessionID)
+	}
+}
+
+// openTUIProjectMemoryInitTarget returns the AGENTS.md path that should be
+// offered for creation, or "" when the workspace does not need the prompt.
+func openTUIProjectMemoryInitTarget(workingDir string) string {
+	workingDir = strings.TrimSpace(workingDir)
+	if workingDir == "" {
+		return ""
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" &&
+		filepath.Clean(workingDir) == filepath.Clean(home) {
+		return ""
+	}
+	target, existing, err := memory.ResolveProjectMemoryInitTarget(workingDir)
+	if err != nil || len(existing) > 0 {
+		return ""
+	}
+	entries, err := os.ReadDir(workingDir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ".") {
+			return target
+		}
+	}
+	return ""
+}
+
+// openTUIProjectMemoryNotice mirrors the legacy TUI's startup check: a
+// non-HOME workspace with project files but no AGENTS.md gets a reminder to
+// run /init. Empty directories and existing project-memory files stay quiet.
+func openTUIProjectMemoryNotice(workingDir string) string {
+	target := openTUIProjectMemoryInitTarget(workingDir)
+	if target == "" {
+		return ""
+	}
+	return fmt.Sprintf("No AGENTS.md found in this project. Run /init to create %s with repository-specific guidance.", target)
+}
 
 // tui2RuntimeDeps carries runtime services from root into the opentui shell.
 type tui2RuntimeDeps struct {
@@ -61,6 +154,44 @@ type tui2RuntimeDeps struct {
 	configPath          string
 	openSessionsOnStart bool
 	core                *agentruntime.InteractiveRuntimeCore
+	acpMgr              *acpclient.ClientManager
+	refreshSystemPrompt func()
+}
+
+// newOpenTUITunnelHost returns the runtime-owned tunnel host. The host is
+// created by agentruntime with P2P enabled and a projection broker; a bare
+// &TunnelHost{} has neither, which silently dropped every mobile push.
+func newOpenTUITunnelHost(core *agentruntime.InteractiveRuntimeCore) *agentruntime.TunnelHost {
+	if core != nil && core.Tunnel != nil {
+		return core.Tunnel
+	}
+	return agentruntime.NewTunnelHost()
+}
+
+// bindOpenTUITunnelSession points the mobile-share projection at the active
+// session so replay, live pushes and P2P/relay routing follow session switches.
+func bindOpenTUITunnelSession(host *agentruntime.TunnelHost, ses *session.Session, store session.Store) {
+	if host == nil {
+		return
+	}
+	host.BindSession(ses, store)
+}
+
+// registerOpenTUILanChatTool exposes the LAN chat tool to the tui2 agent. The
+// legacy REPL registers it in SetLanChatHub; the opentui frontend never did, so
+// the model could not discover or call lanchat at all.
+func registerOpenTUILanChatTool(registry *toolpkg.Registry, hub *lanchat.Hub, cfg *config.Config) {
+	if registry == nil || hub == nil {
+		return
+	}
+	if _, ok := registry.Get("lanchat"); ok {
+		return
+	}
+	var lc config.LanChatConfig
+	if cfg != nil {
+		lc = cfg.LanChat
+	}
+	_ = registry.Register(toolpkg.NewLanChatTool(hub, lc))
 }
 
 // tui2RestartArgs builds the command line for an exec handoff from the opentui
@@ -159,6 +290,10 @@ func runOpenTUI(
 		deps.core.StartBackgroundServices()
 		defer deps.core.Close()
 	}
+	defer removeTUI2PortFile()
+	if deps.lanchat != nil {
+		defer deps.lanchat.Close()
+	}
 	var ses *session.Session
 	if store != nil && resumeID != "" && resumeID != "__new__" {
 		if loaded, err := store.Load(resumeID); err != nil {
@@ -217,9 +352,20 @@ func runOpenTUI(
 	}
 	if ag != nil {
 		ag.SetTaskBoardSnapshotter(func() string { return taskMgr.Digest(20, 1200) })
+		registerOpenTUILanChatTool(ag.ToolRegistry(), deps.lanchat, cfg)
 	}
-	activateTUISession(ag, backend, store, ses)
+	if deps.imMgr != nil {
+		// EnableBinding/UnmuteBinding and the binding watcher start adapters
+		// through this callback. Without it the runtime only flips binding
+		// state and every adapter stays offline.
+		deps.imMgr.SetOnRestart(func(adapterName string) error {
+			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), adapterName, deps.imMgr)
+		})
+	}
+	activateTUISession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg)
 	applySessionProvider(ag, cfg, ses)
+
+	initPromptTarget := openTUIProjectMemoryInitTarget(workingDir)
 
 	msgs := make([]tui2.Message, 0, 1+len(ses.Messages))
 	var notices []string
@@ -241,25 +387,18 @@ func runOpenTUI(
 	webuiURL := ""
 	var webuiSrv *webui.Server
 	streamMgr := stream.NewManager(cfg.Stream)
-	shareHost := &agentruntime.TunnelHost{}
+	shareHost := newOpenTUITunnelHost(deps.core)
 	defer shareHost.StopShare()
+	bindOpenTUITunnelSession(shareHost, ses, store)
 	var shareMu sync.Mutex
 	if cfg != nil {
-		srv := webui.NewServer(cfg)
-		srv.SetSessionStore(store, workingDir)
-		if addr, err := srv.Start("127.0.0.1:0"); err == nil {
-			webuiSrv = srv
-			webuiURL = fmt.Sprintf("http://%s#token=%s", addr, srv.Token())
-		} else {
-			debug.Log("tui2", "webui start failed: %v", err)
-		}
-	}
-	if webuiSrv != nil {
-		defer webuiSrv.Close()
+		webuiSrv = webui.NewServer(cfg)
+		webuiSrv.SetSessionStore(store, workingDir)
 	}
 	etCtl := &webui.TunnelCtl{}
 	defer etCtl.StopTunnel()
 	var sh *tui2.Shell
+	var webuiBridge *webui.TUIChatBridge
 	imEmitter := im.NewIMEmitter(deps.imMgr, cfg.Language, workingDir)
 	approvalBridge := &tui2ApprovalBridge{
 		shell:   func() *tui2.Shell { return sh },
@@ -352,7 +491,8 @@ func runOpenTUI(
 				debug.Log("tui2", "switch session %s: %v", id, err)
 				return
 			}
-			activateTUISession(ag, backend, store, loaded)
+			activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg)
+			bindOpenTUITunnelSession(shareHost, loaded, store)
 			applySessionProvider(ag, cfg, loaded)
 			sh.SetMessages(messagesFromSession(loaded))
 			sh.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
@@ -369,7 +509,8 @@ func runOpenTUI(
 					debug.Log("tui2", "save new session: %v", err)
 				}
 			}
-			activateTUISession(ag, backend, store, ns)
+			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg)
+			bindOpenTUITunnelSession(shareHost, ns, store)
 			sh.SetMessages(nil)
 			sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 			sh.SetStatus("Started new session")
@@ -766,13 +907,28 @@ func runOpenTUI(
 			if err != nil {
 				return "", err
 			}
-			if err := os.WriteFile(targetPath, []byte(content), 0o644); err != nil {
-				return "", err
-			}
+			verb := "Create"
 			if existed {
-				return "Updated project memory: " + targetPath, nil
+				verb = "Update"
 			}
-			return "Created project memory: " + targetPath, nil
+			return fmt.Sprintf(`%s the project memory file at %s (AGENTS.md - the cross-CLI agent instructions standard).
+
+FIRST understand this repository - do NOT write the file from a generic template:
+1. Read the README and docs/ overview: what does this application do?
+2. Read build manifests (go.mod / package.json / Cargo.toml / ...) and map entrypoints (cmd/, main.*, src/) to major directories and their responsibilities.
+3. Read Makefile / CI workflows (.github/workflows, ...) to learn the REAL build, test, and lint commands.
+4. Skim a few representative source and test files to infer conventions (logging, error handling, i18n, testing style).
+
+THEN %s AGENTS.md with durable guidance for coding agents:
+- Project snapshot: what the app is, module path, stack
+- Validation: exact build/test/lint commands as verified in CI/Makefile
+- Architecture: major directories and what lives where
+- Coding conventions: rules this repo actually follows
+- Concise (~100-150 lines), durable guidance only - no one-off task plans
+
+Heuristically detected hints (VERIFY each against the repository; discard anything wrong or stale):
+
+%s`, verb, targetPath, verb, content), nil
 		},
 		OnWebUIURL: func() string { return webuiURL },
 		OnOpenURL:  openTUI2Browser,
@@ -780,6 +936,9 @@ func runOpenTUI(
 			shareMu.Lock()
 			host := shareHost
 			shareMu.Unlock()
+			if cur := backend.Session(); cur != nil {
+				bindOpenTUITunnelSession(host, cur, store)
+			}
 			info := backend.Info()
 			res, err := host.StartShare(agentruntime.ShareConfig{
 				Workspace: workingDir,
@@ -914,6 +1073,9 @@ func runOpenTUI(
 			host := shareHost
 			shareMu.Unlock()
 			host.PushStreamEvent(ev)
+			if webuiBridge != nil {
+				webuiBridge.BroadcastEvent(ev)
+			}
 		},
 		OnUserPrompt: func(text string) {
 			shareMu.Lock()
@@ -921,6 +1083,7 @@ func runOpenTUI(
 			shareMu.Unlock()
 			host.PushUserMessage(text)
 		},
+		OnSkillsChanged: deps.refreshSystemPrompt,
 		OnRestart: func(debugMode bool) {
 			execPath, _ := os.Executable()
 			args := tui2RestartArgs(deps.configPath, currentSessionID(), ag != nil && ag.IsAutopilotMode())
@@ -929,6 +1092,10 @@ func runOpenTUI(
 			}
 			lockID := locks.currentSessionID()
 			locks.release()
+			removeTUI2PortFile()
+			if deps.lanchat != nil {
+				deps.lanchat.Close()
+			}
 			if err := restart.ExecRestart(execPath, args, os.Environ()); err != nil {
 				_ = locks.switchTo(lockID)
 				debug.Log("tui2", "restart failed: %v", err)
@@ -976,6 +1143,10 @@ func runOpenTUI(
 			msg, err := applyPreparedUpdate(ctx, svc, resume, args, liveUpdateRestartOps(svc), func() {
 				locks.release()
 				released = true
+				removeTUI2PortFile()
+				if deps.lanchat != nil {
+					deps.lanchat.Close()
+				}
 			})
 			if err != nil {
 				if released {
@@ -1010,7 +1181,11 @@ func runOpenTUI(
 			return hits
 		},
 		OnSessionBranch: func(dropRounds int, rewind bool) (tui2.BranchResult, error) {
-			return openTUIBranchSession(ag, backend, cfg, store, workingDir, dropRounds, rewind, locks)
+			result, err := openTUIBranchSession(ag, backend, cfg, deps.imMgr, deps.lanchat, store, workingDir, dropRounds, rewind, locks)
+			if err == nil {
+				bindOpenTUITunnelSession(shareHost, backend.Session(), store)
+			}
+			return result, err
 		},
 		OnSessionBranches: func() []tui2.BranchInfo {
 			return openTUIBranchList(backend, store)
@@ -1126,7 +1301,8 @@ func runOpenTUI(
 				if err := locks.switchTo(ns.ID); err != nil {
 					debug.Log("tui2", "lock replacement session: %v", err)
 				}
-				activateTUISession(ag, backend, store, ns)
+				activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg)
+				bindOpenTUITunnelSession(shareHost, ns, store)
 				sh.SetMessages(nil)
 				sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 				sh.SetStatus("Deleted session \u00b7 started new session")
@@ -1176,7 +1352,7 @@ func runOpenTUI(
 		},
 		IMProvider: func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr) },
 		OnIMAction: func(action, name string) error {
-			return openTUIIMAction(cfg, deps.imMgr, action, name)
+			return openTUIIMAction(cfg, deps.imMgr, action, name, workingDir)
 		},
 		IMConfigProvider: func() []tui2.IMAdapterConfigInfo {
 			out := make([]tui2.IMAdapterConfigInfo, 0, len(cfg.IM.Adapters))
@@ -1433,6 +1609,7 @@ func runOpenTUI(
 			return fmt.Errorf("unknown cron action %q", action)
 		},
 	})
+	sh.OpenInitPrompt(initPromptTarget)
 	if deps.lanchat != nil {
 		wireOpenTUILanChat(deps.lanchat, sh.SubmitExternal)
 	}
@@ -1459,10 +1636,31 @@ func runOpenTUI(
 	wireOpenTUIAskUser(registry, sh)
 	if cronScheduler != nil {
 		cronScheduler.SetEnqueue(func(prompt string, queueIfBusy bool) {
-			sh.SubmitExternal(prompt)
+			sh.SubmitCron(prompt, queueIfBusy)
 		})
 	}
-	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps)
+	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps, backend)
+	if ag != nil {
+		legacytui.SetupReflection(ag, func() *cron.Scheduler { return cronScheduler })
+	}
+	wireOpenTUIExternalTools(registry, sh, deps, cfg, shareHost)
+	if deps.acpMgr != nil {
+		deps.acpMgr.SetApprovalHandler(func(ctx context.Context, toolName, input string) permission.Decision {
+			return sh.RequestApproval(ctx, toolName, input)
+		})
+	}
+	if webuiSrv != nil {
+		webuiBridge = wireOpenTUIWebUI(webuiSrv, sh, ag, deps, cfg, shareHost, cronScheduler)
+		approvalBridge.webui = webuiBridge
+		if addr, err := webuiSrv.Start("127.0.0.1:0"); err == nil {
+			webuiURL = fmt.Sprintf("http://%s#token=%s", addr, webuiSrv.Token())
+			setTUI2WebUIRunfile(addr, webuiSrv.Token(), cfg.DefaultMode, workingDir)
+			defer webuiSrv.Close()
+		} else {
+			debug.Log("tui2", "webui start failed: %v", err)
+			webuiSrv = nil
+		}
+	}
 	if deps.imMgr != nil {
 		deps.imMgr.SetBridge(&tui2IMBridge{
 			shell:   func() *tui2.Shell { return sh },
@@ -1701,7 +1899,7 @@ func applySessionProvider(ag *agent.Agent, cfg *config.Config, ses *session.Sess
 }
 
 // activateTUISession swaps the agent context and backend store reference to ses.
-func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session) {
+func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session, imMgr *im.Manager, lanchatHub *lanchat.Hub, cfg *config.Config) {
 	if ag == nil || ses == nil {
 		return
 	}
@@ -1721,7 +1919,37 @@ func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store sessi
 	}
 	ag.AttachKeyedInstructions(ses.ID, ses.KeyedInstructions, instrSink)
 	agentruntime.RestoreSessionIntoAgent(ag, ses)
-	backend.AttachSession(store, ses)
+	if backend != nil {
+		backend.AttachSession(store, ses)
+	}
+	workspace := strings.TrimSpace(ses.Workspace)
+	if workspace == "" {
+		workspace = ag.WorkingDir()
+	}
+	bindOpenTUIIMSession(imMgr, cfg, ses.ID, workspace)
+	if lanchatHub != nil && strings.TrimSpace(ses.ID) != "" {
+		lanchatHub.SetSessionID(filepath.Join(config.ConfigDir(), "lanchat"), ses.ID)
+	}
+	writeTUI2PortFile(ses.ID)
+}
+
+// bindOpenTUIIMSession points the IM runtime at the active session and starts
+// adapters already bound to this workspace. tui2 previously never bound the
+// session, so StartUnstartedOwnedAdapters saw no owner and every adapter stayed
+// offline; enable/unmute also had no onRestart callback to start them.
+func bindOpenTUIIMSession(mgr *im.Manager, cfg *config.Config, sessionID, workspace string) {
+	if mgr == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	mgr.BindSession(im.SessionBinding{SessionID: sessionID, Workspace: workspace})
+	if cfg != nil {
+		adapters := make(map[string]bool)
+		for name, acfg := range cfg.IMSnapshot().Adapters {
+			adapters[name] = acfg.Enabled
+		}
+		mgr.ApplyAdapterConfig(adapters)
+	}
+	mgr.StartUnstartedOwnedAdapters()
 }
 
 // splitAssistantThink separates inline <think>...</think> markup from
@@ -2305,7 +2533,7 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager) []tui2.IMAdapterInfo {
 }
 
 // openTUIIMAction applies enable/disable or mute/unmute for the IM panel.
-func openTUIIMAction(cfg *config.Config, mgr *im.Manager, action, name string) error {
+func openTUIIMAction(cfg *config.Config, mgr *im.Manager, action, name, workingDir string) error {
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("missing adapter name")
 	}
@@ -2314,17 +2542,23 @@ func openTUIIMAction(cfg *config.Config, mgr *im.Manager, action, name string) e
 		if cfg == nil {
 			return fmt.Errorf("config unavailable")
 		}
-		next := true
-		if acfg, ok := cfg.IM.Adapters[name]; ok {
-			next = !acfg.Enabled
+		if mgr == nil {
+			return fmt.Errorf("IM runtime unavailable")
 		}
-		if err := cfg.SetIMAdapterEnabled(name, next); err != nil {
+		acfg, ok := cfg.IM.Adapters[name]
+		if !ok {
+			return fmt.Errorf("IM adapter %q is not configured", name)
+		}
+		if !acfg.Enabled {
+			return enableOpenTUIIMAdapter(cfg, mgr, name, workingDir)
+		}
+		if err := mgr.DisableBinding(name); err != nil && !errors.Is(err, im.ErrNoChannelBound) {
 			return err
 		}
-		if err := cfg.Save(); err != nil {
+		if err := cfg.SetIMAdapterEnabled(name, false); err != nil {
 			return err
 		}
-		return nil
+		return cfg.Save()
 	case "mute":
 		if mgr == nil {
 			return fmt.Errorf("IM runtime unavailable")
@@ -2337,9 +2571,265 @@ func openTUIIMAction(cfg *config.Config, mgr *im.Manager, action, name string) e
 	return fmt.Errorf("unknown IM action %q", action)
 }
 
+// enableOpenTUIIMAdapter enables an adapter and makes sure it is actually
+// running: a disabled runtime binding is re-enabled (EnableBinding starts it
+// through onRestart), while an adapter with no binding is bound to the active
+// workspace and started explicitly.
+func enableOpenTUIIMAdapter(cfg *config.Config, mgr *im.Manager, name, workingDir string) error {
+	if mgr.IsBindingDisabled(name) {
+		if err := mgr.EnableBinding(name); err != nil {
+			return err
+		}
+		if err := cfg.SetIMAdapterEnabled(name, true); err != nil {
+			return err
+		}
+		return cfg.Save()
+	}
+	if mgr.Snapshot().BindingByAdapter(name) == nil {
+		if err := mgr.BindAdapterToWorkspace(name, workingDir); err != nil {
+			return err
+		}
+	}
+	if err := cfg.SetIMAdapterEnabled(name, true); err != nil {
+		return err
+	}
+	if err := cfg.Save(); err != nil {
+		return err
+	}
+	return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, mgr)
+}
+
+// tui2ShareController adapts the shell's share controls to the start_share and
+// stop_share tools. The tools run on the agent goroutine, so every shell call is
+// marshalled onto the UI thread and awaited.
+type tui2ShareController struct {
+	shell *tui2.Shell
+}
+
+func (c tui2ShareController) StartAgentShare() (toolpkg.ShareStartResult, error) {
+	if c.shell == nil {
+		return toolpkg.ShareStartResult{}, fmt.Errorf("share control unavailable")
+	}
+	invite, err := c.shell.StartShareSync()
+	if err != nil {
+		return toolpkg.ShareStartResult{}, err
+	}
+	return toolpkg.ShareStartResult{ConnectURL: invite.URL}, nil
+}
+
+func (c tui2ShareController) StopAgentShare() error {
+	if c.shell == nil {
+		return fmt.Errorf("share control unavailable")
+	}
+	return c.shell.StopShareSync()
+}
+
+func (c tui2ShareController) ShareActive() bool {
+	return c.shell != nil && c.shell.ShareActive()
+}
+
+// tui2MobileFileSender routes send_file_to_mobile through the active share
+// broker. The broker appears only after a share starts, so it is resolved on
+// every call instead of captured once.
+type tui2MobileFileSender struct {
+	broker func() *tunnel.Broker
+}
+
+// tui2WebchatSender routes browser WebUI chat messages into the tui2 shell.
+type tui2WebchatSender struct {
+	shell func() tui2WebUIShell
+}
+
+func (s tui2WebchatSender) SendWebchatMessage(text string, _ []provider.ContentBlock) {
+	if sh := s.shell(); sh != nil && strings.TrimSpace(text) != "" {
+		sh.SubmitExternal(text)
+	}
+}
+
+func (s tui2MobileFileSender) SendFileToMobile(ctx context.Context, path, caption string) (toolpkg.MobileFileSendResult, error) {
+	b := s.broker()
+	if b == nil {
+		return toolpkg.MobileFileSendResult{}, fmt.Errorf("no mobile device is connected; start a mobile share first")
+	}
+	res, err := b.SendFileToMobile(ctx, path, caption)
+	if err != nil {
+		return toolpkg.MobileFileSendResult{}, err
+	}
+	return toolpkg.MobileFileSendResult{
+		FileID: res.FileID, Filename: res.Filename, Mime: res.Mime,
+		Size: res.Size, Chunks: res.Chunks, SHA256: res.SHA256,
+	}, nil
+}
+
+// wireOpenTUIExternalTools connects the builtin IM/share/mobile-file tools to
+// the live tui2 runtime. Without this they stay registered but permanently
+// report "not available in this frontend".
+func wireOpenTUIExternalTools(registry *toolpkg.Registry, sh *tui2.Shell, deps tui2RuntimeDeps, cfg *config.Config, shareHost *agentruntime.TunnelHost) {
+	if registry == nil {
+		return
+	}
+	if deps.imMgr != nil {
+		if t, ok := registry.Get("im"); ok {
+			if imTool, ok := t.(toolpkg.IMTool); ok {
+				imTool.Manager = im.NewToolManagerAdapter(deps.imMgr)
+				registry.Unregister("im")
+				_ = registry.Register(imTool)
+			}
+		}
+	}
+	ctrl := tui2ShareController{shell: sh}
+	if t, ok := registry.Get(toolpkg.StartShareTool{}.Name()); ok {
+		if st, ok := t.(toolpkg.StartShareTool); ok {
+			st.Controller = ctrl
+			registry.Unregister(st.Name())
+			_ = registry.Register(st)
+		}
+	}
+	if t, ok := registry.Get(toolpkg.StopShareTool{}.Name()); ok {
+		if st, ok := t.(toolpkg.StopShareTool); ok {
+			st.Controller = ctrl
+			registry.Unregister(st.Name())
+			_ = registry.Register(st)
+		}
+	}
+	if t, ok := registry.Get(toolpkg.MobileFileTool{}.Name()); ok {
+		if mft, ok := t.(toolpkg.MobileFileTool); ok {
+			mft.Sender = tui2MobileFileSender{broker: func() *tunnel.Broker {
+				if shareHost == nil {
+					return nil
+				}
+				return shareHost.ShareBroker()
+			}}
+			registry.Unregister(mft.Name())
+			_ = registry.Register(mft)
+		}
+	}
+	registerOpenTUILanChatTool(registry, deps.lanchat, cfg)
+}
+
+// tui2WebUIShell is the subset of *tui2.Shell used by the WebUI wiring. It
+// exists so the wiring can be tested without starting a terminal app.
+type tui2WebUIShell interface {
+	SubmitExternal(string)
+	RequestSessionSwitch(string) error
+	Restart()
+	BackendInfo() tui2.SessionInfo
+	Running() bool
+	Workspace() string
+	ResolveApprovalByID(string, permission.Decision, bool) bool
+}
+
+// wireOpenTUIWebUI connects the local WebUI server to the tui2 chat stream and
+// runtime surfaces. The server used to start with only a session store, so the
+// browser UI could render but not chat or control the session.
+func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, deps tui2RuntimeDeps, cfg *config.Config, shareHost *agentruntime.TunnelHost, cronScheduler *cron.Scheduler) *webui.TUIChatBridge {
+	if srv == nil || sh == nil {
+		return nil
+	}
+	var bridge *webui.TUIChatBridge
+	if ag != nil {
+		bridge = webui.NewTUIChatBridge(ag, tui2WebchatSender{shell: func() tui2WebUIShell { return sh }})
+		srv.SetChatBridge(bridge)
+		bridge.SetInteractionResponder(func(resp webui.InteractionResponse) {
+			switch resp.Decision {
+			case webui.InteractionDecisionAllow:
+				sh.ResolveApprovalByID(resp.ID, permission.Allow, false)
+			case webui.InteractionDecisionAlwaysAllow:
+				sh.ResolveApprovalByID(resp.ID, permission.Allow, true)
+			case webui.InteractionDecisionDeny:
+				sh.ResolveApprovalByID(resp.ID, permission.Deny, false)
+			}
+		})
+	}
+	srv.SetChatCommandFn(func(text string) error {
+		sh.SubmitExternal(text)
+		return nil
+	})
+	srv.SetChatControlsFn(func() map[string]string {
+		info := sh.BackendInfo()
+		return map[string]string{
+			"model":            strings.TrimSpace(info.Vendor + "/" + info.Model),
+			"mode":             info.Mode,
+			"reasoning_effort": info.ReasoningEffort,
+		}
+	})
+	srv.SetSessionSwitchFn(sh.RequestSessionSwitch)
+	srv.SetRestartFn(sh.Restart)
+	if cronScheduler != nil {
+		srv.SetCronListFn(func() []webui.CronJobView {
+			jobs := cronScheduler.List()
+			out := make([]webui.CronJobView, 0, len(jobs))
+			for _, j := range jobs {
+				p := j.Prompt
+				if len(p) > 120 {
+					p = p[:120] + "\u2026"
+				}
+				out = append(out, webui.CronJobView{ID: j.ID, CronExpr: j.CronExpr, Prompt: p, Recurring: j.Recurring, Paused: j.Paused, CreatedAt: j.CreatedAt.Format("2006-01-02T15:04:05Z07:00")})
+			}
+			return out
+		})
+	}
+	if shareHost != nil {
+		srv.SetTunnelStatusFn(shareHost.ShareStatusSnapshot)
+	}
+	if deps.imMgr != nil {
+		srv.SetIMStatusFn(func() []webui.IMRuntimeStatus {
+			return imSnapshotToWebUI(deps.imMgr.Snapshot(), cfg)
+		})
+		srv.SetIMActionFn(func(adapter, action string) error {
+			return openTUIIMAction(cfg, deps.imMgr, action, adapter, sh.Workspace())
+		})
+	}
+	if deps.mcpMgr != nil {
+		srv.SetMCPStatusFn(func() map[string]webui.MCPRuntimeStatus {
+			return mcpSnapshotToWebUI(deps.mcpMgr.Snapshot())
+		})
+	}
+	if deps.pluginMgr != nil {
+		srv.SetPanelDataFn("plugins", func() any {
+			results := deps.pluginMgr.Results()
+			items := make([]map[string]any, 0, len(results))
+			for _, r := range results {
+				status := "loaded"
+				if !r.Success {
+					status = "failed"
+				}
+				items = append(items, map[string]any{
+					"id": r.Name, "title": r.Name,
+					"subtitle": fmt.Sprintf("%s (%d tools)", status, len(r.Tools)),
+					"badges":   []string{status},
+				})
+			}
+			return map[string]any{"kind": "list-detail", "items": items}
+		})
+	}
+	if deps.core != nil && deps.core.AutoMemory != nil {
+		srv.SetPanelDataFn("memory", func() any {
+			entries, err := deps.core.AutoMemory.ListDetailed()
+			if err != nil {
+				return map[string]any{"kind": "list-detail", "items": []any{}, "error": err.Error()}
+			}
+			items := make([]map[string]any, 0, len(entries))
+			for _, e := range entries {
+				items = append(items, map[string]any{"id": e.Key, "title": e.Key, "subtitle": fmt.Sprintf("%d uses", e.Uses), "badges": []string{fmt.Sprintf("%d uses", e.Uses)}})
+			}
+			return map[string]any{"kind": "list-detail", "items": items}
+		})
+	}
+	srv.SetStatusFn(func() webui.RuntimeStatus {
+		info := sh.BackendInfo()
+		return webui.RuntimeStatus{
+			PID: os.Getpid(), Workspace: info.WorkingDir, AgentBusy: sh.Running(),
+			PermissionMode: info.Mode, Vendor: info.Vendor, Model: info.Model,
+			ContextWindow: info.ContextWindow,
+		}
+	})
+	return bridge
+}
+
 // wireOpenTUIRuntime wires subagent/swarm streaming events into the shell and
 // registers team/subagent tools that the legacy REPL normally installs.
-func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.PermissionPolicy, cfg *config.Config, registry *toolpkg.Registry, workingDir, resumeID string, deps tui2RuntimeDeps) {
+func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.PermissionPolicy, cfg *config.Config, registry *toolpkg.Registry, workingDir, resumeID string, deps tui2RuntimeDeps, backend *tui2.AgentBackend) {
 	if sh == nil {
 		return
 	}
@@ -2416,6 +2906,7 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		deps.subMgr.SetOnSystem(func(id, text string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Text: "\n" + text + "\n"})
 		})
+		deps.subMgr.StartStreamBatcher()
 	}
 	if registry != nil && policy != nil {
 		switcher := &openTUIModeSwitcher{policy: policy}
@@ -2448,14 +2939,31 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		if sysPrompt == nil {
 			sysPrompt = func(task, agentType string) string { return "" }
 		}
+		availableModels := openTUIAvailableModels(cfg)
+		spawnModel := openTUISpawnAgentModelResolver(ag)
+		cascadeHints := toolpkg.NewCascadeHintTracker()
 		spawn := toolpkg.SpawnAgentTool{
 			Manager:             deps.subMgr,
 			Provider:            deps.prov,
 			ProviderGetter:      providerGetter,
+			AvailableModels:     availableModels,
 			Tools:               registry,
 			AgentFactory:        agentFactory,
 			WorkingDir:          workingDir,
 			SystemPromptBuilder: sysPrompt,
+			OnUsage: func(usage provider.TokenUsage) {
+				if backend != nil {
+					backend.RecordUsage(usage, "subagent")
+				}
+			},
+			OnMetric: func(ev metrics.MetricEvent) {
+				if backend != nil {
+					backend.RecordMetric(ev)
+				}
+			},
+		}
+		if ag != nil {
+			ag.SetSubagentCompletionFeed(openTUISubagentCompletionFeed(deps.subMgr))
 		}
 		_ = registry.Register(toolpkg.TaskOutputTool{Provider: deps.subMgr})
 		_ = registry.Register(spawn)
@@ -2464,8 +2972,8 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			ProviderGetter: providerGetter,
 			WorkingDir:     workingDir,
 		})
-		_ = registry.Register(toolpkg.WaitAgentTool{Manager: deps.subMgr})
-		_ = registry.Register(toolpkg.ListAgentsTool{Manager: deps.subMgr})
+		_ = registry.Register(toolpkg.WaitAgentTool{Manager: deps.subMgr, ParentModel: spawnModel, CascadeHints: cascadeHints})
+		_ = registry.Register(toolpkg.ListAgentsTool{Manager: deps.subMgr, ParentModel: spawnModel, CascadeHints: cascadeHints})
 		_ = registry.Register(toolpkg.CancelAgentTool{Manager: deps.subMgr})
 		_ = registry.Register(toolpkg.BestOfNTool{
 			Manager: deps.subMgr,
@@ -2482,13 +2990,24 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		_ = registry.Register(toolpkg.DeleteNamedAgentTool{Store: tmplStore})
 		_ = registry.Register(toolpkg.ListNamedAgentTool{Store: tmplStore})
 		_ = registry.Register(toolpkg.UseNamedAgentTool{
-			Store:               tmplStore,
-			Manager:             deps.subMgr,
-			Provider:            deps.prov,
-			ProviderGetter:      providerGetter,
-			Tools:               registry,
-			AgentFactory:        agentFactory,
-			WorkingDir:          workingDir,
+			Store:           tmplStore,
+			Manager:         deps.subMgr,
+			Provider:        deps.prov,
+			ProviderGetter:  providerGetter,
+			AvailableModels: availableModels,
+			Tools:           registry,
+			AgentFactory:    agentFactory,
+			WorkingDir:      workingDir,
+			OnUsage: func(usage provider.TokenUsage) {
+				if backend != nil {
+					backend.RecordUsage(usage, "subagent")
+				}
+			},
+			OnMetric: func(ev metrics.MetricEvent) {
+				if backend != nil {
+					backend.RecordMetric(ev)
+				}
+			},
 			SystemPromptBuilder: sysPrompt,
 		})
 	}
@@ -2508,6 +3027,14 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		debug.Log("tui2", "auto-restored session team %s (%s): %d member(s)", snap.ID, snap.Name, len(snap.Teammates))
 	}
 	swarmMgr.SetPermissionPolicyGetter(func() permission.PermissionPolicy { return policy })
+	if ag != nil {
+		swarmMgr.SetRefusalRuleGetter(ag.RefusalRuleState)
+	}
+	if backend != nil {
+		swarmMgr.SetUsageHandler(func(usage provider.TokenUsage) {
+			backend.RecordUsage(usage, "swarm")
+		})
+	}
 	swarmMgr.SetSystemPromptBuilder(func(name, teamName, wd string) string {
 		return agentruntime.BuildTeammateSystemPrompt(agentruntime.SubAgentPromptContext{
 			Cfg:        cfg,
@@ -2563,6 +3090,7 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		}
 		sh.HandleAgentUpdate(base)
 	})
+	swarmMgr.StartStreamBatcher()
 	for _, ts := range swarmMgr.ListTeamStatuses() {
 		for _, tm := range ts.Teammates {
 			up := tui2.AgentUpdate{
@@ -2719,4 +3247,63 @@ func (s *tui2LanChatSink) SendDirect(nodeID, role, text string) error {
 		return fmt.Errorf("LAN chat unavailable")
 	}
 	return s.hub.SendDirect(context.Background(), nodeID, role, text, nil)
+}
+
+// openTUIAvailableModels returns the models configured for the active vendor
+// endpoint, so spawn/use_namedagent can validate model overrides the same way
+// the legacy REPL does.
+func openTUIAvailableModels(cfg *config.Config) func() []string {
+	return func() []string {
+		if cfg == nil {
+			return nil
+		}
+		vc, ok := cfg.Vendors[cfg.Vendor]
+		if !ok {
+			return nil
+		}
+		ep, ok := vc.Endpoints[cfg.Endpoint]
+		if !ok {
+			return nil
+		}
+		return ep.Models
+	}
+}
+
+// openTUISpawnAgentModelResolver reports the parent agent's model so
+// wait_agent/list_agents can flag same-model cascades.
+func openTUISpawnAgentModelResolver(ag *agent.Agent) func() string {
+	return func() string {
+		if ag == nil {
+			return ""
+		}
+		prov := ag.Provider()
+		if prov == nil {
+			return ""
+		}
+		if mp, ok := prov.(provider.ModelNameProvider); ok {
+			return mp.ModelName()
+		}
+		return ""
+	}
+}
+
+// openTUISubagentCompletionFeed drains idle reports so the main agent is
+// notified when delegated runs finish, matching the legacy TUI feed.
+func openTUISubagentCompletionFeed(mgr *subagent.Manager) func() []agent.SubagentCompletion {
+	return func() []agent.SubagentCompletion {
+		if mgr == nil {
+			return nil
+		}
+		reports := mgr.DrainIdleReports()
+		out := make([]agent.SubagentCompletion, 0, len(reports))
+		for _, rep := range reports {
+			out = append(out, agent.SubagentCompletion{
+				ID:      rep.ID,
+				Name:    rep.Name,
+				Failed:  rep.Status == subagent.StatusFailed || rep.Status == subagent.StatusCancelled,
+				Summary: rep.Summary,
+			})
+		}
+		return out
+	}
 }

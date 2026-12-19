@@ -28,6 +28,9 @@ func (s *Shell) OpenSkills() {
 		return
 	}
 	s.skillsList = catalog.Skills()
+	if s.opts.OnSkillsChanged != nil {
+		s.opts.OnSkillsChanged()
+	}
 	p := s.openListPanel(listPanelConfig{
 		ID:          "skills.panel",
 		Title:       fmt.Sprintf("Skills (%d)", len(s.skillsList)),

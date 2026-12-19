@@ -187,6 +187,7 @@ type Options struct {
 	OnUserPrompt           func(string)
 	OnRestart              func(debug bool)
 	OnUpdateCheck          func() (string, error)
+	OnSkillsChanged        func()
 	OnUpdateApply          func() (string, error)
 	OnUpdateReview         func() (UpdateReview, error)
 	MCPConfigProvider      func() []MCPServerConfigInfo
@@ -210,6 +211,7 @@ type queuedPrompt struct {
 	text   string
 	entry  *Entry
 	images []attachedImage
+	hidden bool
 }
 
 // Shell is the opentui ggcode shell: header, session sidebar, transcript,
@@ -431,6 +433,7 @@ type Shell struct {
 	paletteSel    *widgets.Select
 	paletteCmds   []paletteCommand
 	paletteRecent []string
+	initPromptDLG *widgets.Dialog
 
 	toastMu      sync.Mutex
 	toastHistory []toastRecord
@@ -1390,6 +1393,39 @@ func (s *Shell) SetStatus(text string) {
 // Running reports whether a turn is in flight.
 func (s *Shell) Running() bool { return s.running }
 
+// SubmitCron handles a scheduled-job firing. Unlike a human submission, the
+// prompt is agent-authored: the transcript gets a "[cron] firing" system row,
+// the prompt itself never appears as a user message, and a busy agent queues
+// it silently (or skips it when queue_if_busy is false), matching legacy TUI.
+func (s *Shell) SubmitCron(text string, queueIfBusy bool) {
+	if s == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	text = WithCronDocSyncReminder(text)
+	s.ui(func() {
+		prev := s.composerMode
+		if prev != composerNormal {
+			s.forceComposerMode(composerNormal)
+			defer s.forceComposerMode(prev)
+		}
+		ts := time.Now().Format("15:04:05")
+		if s.running {
+			if !queueIfBusy {
+				s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[cron] skipped (agent busy) (%s)", ts)}, true)
+				return
+			}
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[cron] firing (queued) (%s)", ts)}, true)
+			s.queuedMu.Lock()
+			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true})
+			s.queuedMu.Unlock()
+			s.updateHeaderHint()
+			return
+		}
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[cron] firing (%s)", ts)}, true)
+		s.startTurn(text, nil)
+	})
+}
+
 // SubmitExternal queues/submits a prompt from a background scheduler (cron)
 // or another runtime source onto the UI thread. External prompts always go
 // to the agent: they must not be captured by a chat or shell composer mode
@@ -1447,14 +1483,6 @@ func (s *Shell) Submit(text string) {
 		s.submitChatMessage(text)
 		return
 	}
-	if strings.Contains(text, "@") {
-		expanded, err := filemention.ExpandMentions(text, s.info().WorkingDir)
-		if err != nil {
-			s.appendEntry(&Entry{Kind: EntryError, Text: "Could not expand file mentions: " + err.Error()}, true)
-			return
-		}
-		text = expanded
-	}
 	if s.compacting {
 		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
 		return
@@ -1496,6 +1524,14 @@ func (s *Shell) Submit(text string) {
 	if s.backend == nil {
 		s.lastPrompt = text
 		if s.opts.OnSubmit != nil {
+			if strings.Contains(text, "@") {
+				expanded, err := filemention.ExpandMentions(text, s.info().WorkingDir)
+				if err != nil {
+					s.appendEntry(&Entry{Kind: EntryError, Text: "Could not expand file mentions: " + err.Error()}, true)
+					return
+				}
+				text = expanded
+			}
 			s.opts.OnSubmit(text)
 		}
 		return
@@ -1564,13 +1600,27 @@ func (s *Shell) drainQueuedInterrupt(turn int) []provider.ContentBlock {
 		return nil
 	}
 	s.queuedMu.Lock()
-	if len(s.queued) == 0 {
-		s.queuedMu.Unlock()
+	var hidden []queuedPrompt
+	var next queuedPrompt
+	found := false
+	for len(s.queued) > 0 {
+		candidate := s.queued[0]
+		s.queued = s.queued[1:]
+		if candidate.hidden {
+			hidden = append(hidden, candidate)
+			continue
+		}
+		next = candidate
+		found = true
+		break
+	}
+	// Hidden entries (cron prompts) wait for the next turn boundary; keep them
+	// ahead of anything queued behind them without injecting them mid-turn.
+	s.queued = append(hidden, s.queued...)
+	s.queuedMu.Unlock()
+	if !found {
 		return nil
 	}
-	next := s.queued[0]
-	s.queued = s.queued[1:]
-	s.queuedMu.Unlock()
 
 	blocks := make([]provider.ContentBlock, 0, len(next.images)+1)
 	for _, img := range next.images {
@@ -1925,6 +1975,46 @@ func (s *Shell) SelectSession(id string) bool {
 	return s.selectSession(id, false)
 }
 
+// RequestApproval shows the local approval dialog for a non-backend caller
+// (ACP delegate tools) and blocks until the user answers or ctx is cancelled.
+func (s *Shell) RequestApproval(ctx context.Context, toolName, input string) permission.Decision {
+	if s == nil {
+		return permission.Deny
+	}
+	return s.requestApproval(ctx, toolName, input)
+}
+
+// Restart requests the configured restart handoff from a non-UI caller.
+func (s *Shell) Restart() {
+	if s == nil {
+		return
+	}
+	s.ui(func() {
+		if s.opts.OnRestart != nil {
+			s.opts.OnRestart(false)
+		}
+	})
+}
+
+// RequestSessionSwitch switches sessions from a non-UI caller (WebUI, tools)
+// by marshalling onto the UI thread and waiting for the result.
+func (s *Shell) RequestSessionSwitch(id string) error {
+	if s == nil {
+		return fmt.Errorf("shell unavailable")
+	}
+	ch := make(chan bool, 1)
+	s.ui(func() { ch <- s.SelectSession(id) })
+	select {
+	case ok := <-ch:
+		if !ok {
+			return fmt.Errorf("session %q is not available", id)
+		}
+		return nil
+	case <-time.After(10 * time.Second):
+		return fmt.Errorf("session switch timed out")
+	}
+}
+
 func (s *Shell) selectSession(id string, allowOverlay bool) bool {
 	if !allowOverlay && s.liveTopLayer() != nil {
 		return false
@@ -2259,6 +2349,20 @@ func (s *Shell) info() SessionInfo {
 		Vendor: s.opts.Vendor,
 		Model:  s.opts.Model,
 	}
+}
+
+// BackendInfo exposes the active backend's session/model info to non-UI
+// integrations such as the WebUI status endpoint.
+func (s *Shell) BackendInfo() SessionInfo {
+	if s == nil {
+		return SessionInfo{}
+	}
+	return s.info()
+}
+
+// Workspace returns the active backend workspace.
+func (s *Shell) Workspace() string {
+	return s.BackendInfo().WorkingDir
 }
 
 // TerminalTitle returns the static terminal title for a workspace and model.
@@ -2762,11 +2866,23 @@ func (s *Shell) startTurn(prompt string, images []attachedImage) {
 	s.composer.Node.MarkDirty()
 	s.list.ScrollToBottom()
 	content := s.buildTurnContent(prompt, images)
-	go s.runBackendTurn(ctx, turn, prompt, content)
+	go s.runBackendTurn(ctx, turn, prompt, content, images, s.info().WorkingDir)
 }
 
-func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, content []provider.ContentBlock) {
+func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, content []provider.ContentBlock, images []attachedImage, workingDir string) {
 	backend := s.backend
+	// Expand @mentions off the UI thread: the transcript keeps the original
+	// mention text while the model receives the referenced file contents.
+	expanded := prompt
+	if strings.Contains(prompt, "@") {
+		var err error
+		expanded, err = filemention.ExpandMentions(prompt, workingDir)
+		if err != nil {
+			s.ui(func() { s.finishTurn(turn, err) })
+			return
+		}
+		content = s.buildTurnContent(expanded, images)
+	}
 	req := TurnRequest{
 		Content: content,
 		OnEvent: func(ev provider.StreamEvent) {
@@ -2779,7 +2895,7 @@ func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, con
 			return s.drainQueuedInterrupt(turn)
 		},
 	}
-	err := backend.RunTurn(ctx, prompt, req)
+	err := backend.RunTurn(ctx, expanded, req)
 	s.ui(func() { s.finishTurn(turn, err) })
 }
 

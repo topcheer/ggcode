@@ -238,6 +238,45 @@ func TestLanChatTargetRole(t *testing.T) {
 	}
 }
 
+func TestSubmitCronShowsSystemRowNotUserInput(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{WorkingDir: t.TempDir(), SessionID: "cron"}}
+	got := make(chan string, 1)
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		got <- prompt
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	sh := New(Options{App: app, SessionName: "cron", Backend: backend})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+
+	sh.SubmitCron("check the build", false)
+	select {
+	case prompt := <-got:
+		if prompt != WithCronDocSyncReminder("check the build") {
+			t.Fatalf("agent prompt = %q", prompt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cron prompt did not start an agent turn")
+	}
+	waitForUI(t, app, "cron system row", func() bool {
+		for _, e := range sh.entries {
+			if e.Kind == EntrySystem && strings.Contains(e.Text, "[cron] firing") {
+				return true
+			}
+		}
+		return false
+	})
+	for _, e := range sh.entries {
+		if e.Kind == EntryUser {
+			t.Fatalf("cron prompt leaked as user input: %q", e.Text)
+		}
+	}
+}
+
 func TestSubmitExternalBypassesChatMode(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
@@ -356,6 +395,22 @@ func TestComposerMentionExpandsBeforeSubmit(t *testing.T) {
 		return strings.Contains(sh.composer.Value(), "@note.txt")
 	})
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "prompt row", func() bool {
+		for _, e := range sh.entries {
+			if e.Kind == EntryUser {
+				return true
+			}
+		}
+		return false
+	})
+	for _, e := range sh.entries {
+		if e.Kind != EntryUser {
+			continue
+		}
+		if strings.Contains(e.Text, "file-body") || !strings.Contains(e.Text, "@note.txt") {
+			t.Fatalf("transcript should keep the mention, got %q", e.Text)
+		}
+	}
 	select {
 	case prompt := <-promptCh:
 		if !strings.Contains(prompt, "[Referenced files]") || !strings.Contains(prompt, "file-body") {
