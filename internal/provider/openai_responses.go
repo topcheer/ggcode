@@ -885,7 +885,7 @@ func (p *OpenAIResponsesProvider) ChatStream(ctx context.Context, messages []Mes
 				p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventError, Error: fmt.Errorf("responses stream: %w", err)})
 				return
 			}
-			retry, scanErr := p.readResponsesStream(ctx, httpResp, ch)
+			retry, scanErr := p.readResponsesStream(ctx, httpResp, ch, messages)
 			if !retry {
 				return
 			}
@@ -916,13 +916,14 @@ func (p *OpenAIResponsesProvider) ChatStream(ctx context.Context, messages []Mes
 	return ch, nil
 }
 
-func (p *OpenAIResponsesProvider) readResponsesStream(ctx context.Context, httpResp *http.Response, ch chan<- StreamEvent) (retryable bool, lastErr error) {
+func (p *OpenAIResponsesProvider) readResponsesStream(ctx context.Context, httpResp *http.Response, ch chan<- StreamEvent, messages []Message) (retryable bool, lastErr error) {
 	defer httpResp.Body.Close()
 	scanner := bufio.NewScanner(httpResp.Body)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 
 	var doneSent bool
 	emitted := false
+	outputChars := 0
 	for scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "data:") {
@@ -944,6 +945,7 @@ func (p *OpenAIResponsesProvider) readResponsesStream(ctx context.Context, httpR
 		switch ev.Type {
 		case "response.output_text.delta":
 			if ev.Delta != "" {
+				outputChars += len(ev.Delta)
 				if !p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventText, Text: ev.Delta}) {
 					return false, ctx.Err()
 				}
@@ -1017,6 +1019,7 @@ func (p *OpenAIResponsesProvider) readResponsesStream(ctx context.Context, httpR
 				}}) {
 					return false, ctx.Err()
 				}
+				outputChars += len(item.Name) + len(args)
 				emitted = true
 			}
 
@@ -1050,6 +1053,7 @@ func (p *OpenAIResponsesProvider) readResponsesStream(ctx context.Context, httpR
 			}
 		case "response.completed", "response.incomplete":
 			usage, stop := parseResponsesFinal(data)
+			usage = p.estimateStreamUsage(ctx, usage, messages, outputChars)
 			if !p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventDone, Usage: usage, Truncated: stop == "max_tokens" || ev.Type == "response.incomplete"}) {
 				return false, ctx.Err()
 			}
@@ -1103,9 +1107,43 @@ func (p *OpenAIResponsesProvider) readResponsesStream(ctx context.Context, httpR
 			return false, ctx.Err()
 		}
 
-		p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventDone})
+		// EOF without response.completed: the turn may have been cut mid-generation.
+		// Keep the existing "accept partial output" behavior, but flag it so the
+		// agent can tell this apart from a clean end, and estimate usage locally so
+		// the turn is still accounted (a nil Usage made the agent skip the update).
+		debug.Log("openai-responses", "stream ended without response.completed: estimating usage (output_chars=%d)", outputChars)
+		usage := p.estimateStreamUsage(ctx, nil, messages, outputChars)
+		p.sendEvent(ctx, ch, StreamEvent{Type: StreamEventDone, Usage: usage, Incomplete: true})
 	}
 	return false, nil
+}
+
+// estimateStreamUsage fills the zero fields of a usage report (or builds one
+// from scratch when usage is nil) with local estimates: CountTokens for the
+// prompt and chars/3 for the output. Mirrors the OpenAI chat-completions path
+// so a stream that ends without response.completed still reports usage.
+func (p *OpenAIResponsesProvider) estimateStreamUsage(ctx context.Context, usage *TokenUsage, messages []Message, outputChars int) *TokenUsage {
+	if usage == nil {
+		inputTokens, err := p.CountTokens(ctx, messages)
+		if err != nil {
+			inputTokens = 0
+		}
+		return &TokenUsage{
+			InputTokens:       inputTokens,
+			OutputTokens:      estimateTokensFromChars(outputChars),
+			PromptTokensTotal: inputTokens,
+		}
+	}
+	if usage.OutputTokens == 0 && outputChars > 0 {
+		usage.OutputTokens = estimateTokensFromChars(outputChars)
+	}
+	if usage.InputTokens == 0 {
+		if it, err := p.CountTokens(ctx, messages); err == nil {
+			usage.InputTokens = it
+			usage.PromptTokensTotal = it
+		}
+	}
+	return usage
 }
 
 func parseResponsesFinal(data string) (*TokenUsage, string) {

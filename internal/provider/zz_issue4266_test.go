@@ -26,7 +26,7 @@ func TestReadResponsesStream_SendHonorsCtx_Issue4266(t *testing.T) {
 	var retryable bool
 	var lastErr error
 	go func() {
-		retryable, lastErr = p.readResponsesStream(ctx, resp, ch)
+		retryable, lastErr = p.readResponsesStream(ctx, resp, ch, nil)
 		close(done)
 	}()
 	select {
