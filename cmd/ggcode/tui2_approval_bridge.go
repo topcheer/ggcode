@@ -163,7 +163,7 @@ func imPromptText(msg im.InboundMessage, text string) string {
 	if len(extra) == 0 {
 		return text
 	}
-	all := make([]string, 0, len(extra)+1)
+	var all []string
 	if text != "" {
 		all = append(all, text)
 	}
