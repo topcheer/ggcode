@@ -72,9 +72,9 @@
 
 ## Phase 9: Delivery
 
-- [ ] T034 Verify main tree untouched
-- [ ] T035 Commit explicit paths with conventional message `feat(agent): harden spawn reliability and cancellation`
-- [ ] T036 Push `feat/agent-reliability` and create Ready PR (check existing; body-file; include spec); return URL
+- [X] T034 Verify main tree untouched
+- [X] T035 Commit explicit paths with conventional message `feat(agent): harden spawn reliability and cancellation`
+- [X] T036 Push `feat/agent-reliability` and create Ready PR (check existing; body-file; include spec); return URL
 
 ## Phase 10: Verification
 
