@@ -2,14 +2,13 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 )
 
 func runDesktopDryRun(t *testing.T, input string) Result {
 	t.Helper()
-	res, err := DesktopControlTool{}.Execute(context.Background(), json.RawMessage(input))
+	res, err := DesktopControlTool{}.Execute(context.Background(), driveMode(t, input))
 	if err != nil {
 		t.Fatalf("Execute(%s): unexpected error %v", input, err)
 	}
@@ -113,7 +112,7 @@ func TestDesktopDryRunRiskyActionIsReportedNotRefused(t *testing.T) {
 		t.Errorf("dry_run quit_app lacks the prose note:\n%s", res.Content)
 	}
 	// The same action without dry_run is still refused by the gate.
-	plain, err := DesktopControlTool{}.Execute(context.Background(), json.RawMessage(`{"action":"quit_app","text":"Safari"}`))
+	plain, err := DesktopControlTool{}.Execute(context.Background(), driveMode(t, `{"action":"quit_app","text":"Safari"}`))
 	if err != nil {
 		t.Fatalf("quit_app without confirm: unexpected error %v", err)
 	}

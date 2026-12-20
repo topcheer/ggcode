@@ -93,11 +93,15 @@ already hold text).
 Platform support: all actions on macOS; on Linux both X11 (xdotool/wmctrl; UI-tree actions via AT-SPI python3-gi) and Wayland (ydotool + ydotoold for input; UI-tree actions via AT-SPI — display-server independent; scroll has no ydotool equivalent and window management has no Wayland protocol for external clients); on Windows mouse/keyboard/app plus window management (Win32: list/focus/close/minimize/maximize/set_window_bounds, display_info) via SendInput and EnumWindows, element lists through UI Automation (PowerShell, System.Windows.Automation); menu_items is macOS-only. maximize_window is idempotent on every platform: a no-op when the window is already maximized/fullscreen, so retries never restore the window (#4058).
 
 Modes (mode parameter):
-  drive (default): act, settle, observe with a screenshot + element list. The settle watches a resident
-    capture stream (macOS) so the observation returns as soon as the UI reacted.
-  background: observe without capturing the screen - the element list alone (accessibility tree, screen
-    coordinates, @d refs), no screenshot, no change tracking. Works without Screen Recording permission;
-    use it when the screen is shared or private. Input actions still post.
+  background (default): operate an application without disturbing the user. observe/snapshot_ui walk the
+    target app (app=<name>, else the frontmost one) through accessibility and keep element handles; click/type/
+    scroll/key_press act on the element a ref names - no pointer moves, nothing raised, no system keystrokes.
+    The observation captures at most that app's window (macOS: Screen Recording; Windows: PrintWindow; Linux:
+    element list only). Pointer events, raw keystrokes and window moves are refused in this mode.
+  drive: real input. act with pointer/keyboard events (coordinates or refs), settle, observe with a screenshot +
+    element list of the display. The settle watches a resident capture stream (macOS) so the observation
+    returns as soon as the UI reacted. Ask for it explicitly when the task needs coordinates, drags, raw keys
+    or the whole screen; the safety gates run exactly as in background mode.
   guide: never act. State-changing actions are validated and described instead of run (planned events,
     gate verdict, resolved coordinates); read-only actions (snapshot_ui, find_element, list_windows,
     observe, ...) run normally. Use it to walk a UI and tell the human what to click.`
@@ -135,7 +139,7 @@ func (DesktopControlTool) Parameters() json.RawMessage {
     "index": {"type": "integer", "default": 0, "minimum": 0, "description": "For find_element/find_and_click/wait_and_click: 1-based match to use when several elements match; 0 = smallest-area match (default)."},
     "clear_first": {"type": "boolean", "default": false, "description": "For type: select-all (cmd+a / ctrl+a) before typing so existing field content is replaced."},
     "settle_mode": {"type": "string", "enum": ["fixed", "stable"], "default": "fixed", "description": "fixed: wait settle_ms then observe. stable: poll until two consecutive frames match (bounded by settle_ms, min 1.5s) - for slow apps."},
-    "mode": {"type": "string", "enum": ["drive", "background", "guide"], "default": "drive", "description": "How to work: drive = act and observe (default). background = operate an application without disturbing the user: observe/snapshot_ui walk the app (app=<name>, else frontmost) through accessibility, then click/type/scroll/key_press return act on the element the ref names - no pointer moves, nothing raised, the user's app keeps the keyboard; the observation captures at most that app's window (macOS: Screen Recording; Windows: PrintWindow; Linux: element list only). Pointer events, raw keystrokes and window moves are refused in this mode. guide = navigate and read only: state-changing actions are validated and described (planned events, gate verdict, resolved target) but never executed - tell the human what to click."},
+    "mode": {"type": "string", "enum": ["background", "drive", "guide"], "default": "background", "description": "How to work: background (default) = operate an application without disturbing the user: observe/snapshot_ui walk the app (app=<name>, else frontmost) through accessibility, then click/type/scroll/key_press act on the element the ref names - no pointer moves, nothing raised, the user's app keeps the keyboard; the observation captures at most that app's window (macOS: Screen Recording; Windows: PrintWindow; Linux: element list only). Pointer events, raw keystrokes and window moves are refused in this mode. drive = real input: pointer/keyboard events at coordinates or on refs, settle, display screenshot + element list - pass it explicitly when coordinates, drags, raw keys or the whole screen are needed. guide = navigate and read only: state-changing actions are validated and described (planned events, gate verdict, resolved target) but never executed - tell the human what to click."},
     "capture": {"type": "string", "enum": ["auto", "window", "display"], "default": "auto", "description": "Observation capture target: auto = display under the mouse cursor (where you just acted); window = frontmost window only (far fewer tokens); display = primary display."},
     "observe_format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg", "description": "Observation image format (jpeg quality 85 by default; png for pixel-exact UI)."},
     "observe_max_width": {"type": "integer", "default": 0, "minimum": 0, "description": "Downscale the observation image to at most this width (0 = 1:1 logical). Cheaper overviews; the header then reports the scale to apply to coordinates."},
@@ -154,9 +158,10 @@ func (DesktopControlTool) Parameters() json.RawMessage {
 
 type desktopParams struct {
 	Action string `json:"action"`
-	// Mode shapes how the agent works: drive (default: act and observe),
-	// background (observe through the accessibility tree only, never capture
-	// pixels), guide (navigate and read only; never act).
+	// Mode shapes how the agent works: background (default: act on elements
+	// through accessibility, never disturb the desktop), drive (real input at
+	// coordinates or on refs, display screenshot), guide (navigate and read
+	// only; never act).
 	Mode       string `json:"mode"`
 	X          int    `json:"x"`
 	Y          int    `json:"y"`
@@ -405,7 +410,7 @@ func (t DesktopControlTool) Execute(ctx context.Context, input json.RawMessage) 
 	switch params.Mode {
 	case "", "drive", "background", "guide":
 	default:
-		return Result{IsError: true, Content: fmt.Sprintf("mode %q is not one of drive, background, guide", params.Mode)}, nil
+		return Result{IsError: true, Content: fmt.Sprintf("mode %q is not one of background, drive, guide", params.Mode)}, nil
 	}
 	clampDesktopDefaults(&params)
 	if pid, err := desktopTargetPIDFor(params); err != nil {
@@ -642,9 +647,9 @@ func clampDesktopDefaults(params *desktopParams) {
 		params.SettleMode = "fixed"
 	}
 	switch params.Mode {
-	case "background", "guide":
+	case "drive", "guide":
 	default:
-		params.Mode = "drive"
+		params.Mode = "background"
 	}
 	switch params.Capture {
 	case "window", "display":

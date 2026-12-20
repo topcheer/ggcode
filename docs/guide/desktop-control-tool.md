@@ -8,6 +8,12 @@ has every action; Linux covers X11 and Wayland with different backends;
 Windows has mouse/keyboard/app/window management, element lists through UI
 Automation, and no menu enumeration yet.
 
+By default the tool works in the **background**: it operates an application
+through its accessibility tree without bringing it forward, moving the
+cursor or sending system keystrokes. `mode=drive` switches to real input
+(pointer and keyboard events, whole-display screenshots) when a task needs
+coordinates, drags or raw keys - see [Modes](#modes-background-drive-guide).
+
 ## Every step returns an annotated picture of what happened
 
 Actions that change the screen - clicks, drags, scrolling, typing, key
@@ -36,7 +42,9 @@ Elements (IMAGE coordinates - they match the picture; refs valid until the next 
 ```
 
 One tool call per step instead of action + `screenshot` + `snapshot_ui`.
-`action: "observe"` gives exactly this picture without acting.
+`action: "observe"` gives exactly this picture without acting. This is
+`drive` behaviour; in the default `background` mode the observation walks the
+target application and captures at most its own window (see Modes below).
 
 ### What to capture
 
@@ -55,7 +63,7 @@ conversion, and at the default size `screen = image pixel + origin`.
 | -------------------- | -------------------------------------------------------------------------------------------- |
 | `settle_ms`          | 0-5000 ms to wait before observing (default 400); raise it when launching slow apps          |
 | `settle_mode`        | `fixed` (default) or `stable`: poll until two consecutive frames match (bounded by `settle_ms`, min 1.5 s) |
-| `mode`               | `drive` (default), `background` or `guide` - see [Modes](#modes-drive-background-guide)             |
+| `mode`               | `background` (default), `drive` or `guide` - see [Modes](#modes-background-drive-guide)    |
 | `observe_max_width`  | downscale the image to at most this width for cheap overviews (default 0 = 1:1); the header then reports the scale, e.g. `2.00x: screen = image pixel x 0.50 + origin (0,0)` |
 | `observe_format`     | `jpeg` (default, quality 85) or `png`                                                        |
 | `annotate`           | `false` turns the boxes and `@d` labels off (default on)                                     |
@@ -86,19 +94,19 @@ observation screenshot itself is always a fresh full-resolution capture,
 never a ring frame. macOS shows its screen-recording indicator while the
 stream runs.
 
-### Modes: `drive`, `background`, `guide`
+### Modes: `background`, `drive`, `guide`
 
 | `mode`        | What it does                                                                                           |
 | ------------- | ------------------------------------------------------------------------------------------------------ |
-| `drive`       | the default: act, then observe with a screenshot                                                      |
-| `background`  | control an application without disturbing the desktop: `click`/`type`/`scroll`/`key_press return` act on the element a ref names through accessibility (no pointer event, nothing raised, the user's app keeps the keyboard), the observation walks the target app and captures at most its own window - see [Background control](#background-control-modebackground) |
+| `background`  | the default: control an application without disturbing the desktop: `observe`/`snapshot_ui` walk the target app through accessibility, `click`/`type`/`scroll`/`key_press return` act on the element a ref names (no pointer event, nothing raised, the user's app keeps the keyboard), the observation captures at most its own window - see [Background control](#background-control-modebackground) |
+| `drive`       | real input: act with pointer/keyboard events at coordinates or on refs, then observe with a display screenshot. Pass `mode=drive` when the task needs coordinates, drags, raw keys, window moves or the whole screen - see [Background control](#background-control-modebackground) |
 | `guide`       | state-changing actions (click, type, keys, scroll, drag, window/app actions) are validated and described - target, position, gate verdict - but never executed; read-only actions run normally |
 
-`guide` is for walking a user through a click by click while they keep their hands on the mouse; the result of a blocked action reads like a dry run (`would click @d3 (center 412,88)`). Batch items inherit the mode unless they set their own.
+`guide` is for walking a user through a click by click while they keep their hands on the mouse; the result of a blocked action reads like a dry run (`would click @d3 (center 412,88)`). Batch items inherit the batch's mode unless they set their own; a `background` or `guide` batch applies to every item.
 
 ### Background control (`mode=background`)
 
-Background mode lets the agent operate an application while the user keeps
+Background mode - the default - lets the agent operate an application while the user keeps
 working in another one: nothing is brought to the front, the cursor never
 moves, and no keystroke is sent to the system. Platform support:
 
@@ -126,7 +134,9 @@ moves, and no keystroke is sent to the system. Platform support:
 Actions that would show on the desktop are refused with the reason (real
 pointer events, `move`, `drag`, `hold_key`, raw keystrokes other than a lone
 `return`, window focus/close/minimize): `find_and_click` becomes `find_element`
-plus `click @dN`. `open` and `launch_app` open the target in the background
+plus `click @dN`. Letting go of a button (`release_all`, `mouse_up`) stays
+available: it moves nothing and is the way out of a hold started in drive
+mode. `open` and `launch_app` open the target in the background
 (`open -g` on macOS; on Windows and Linux the new process is started
 normally and may activate its own window - that is the application's doing,
 the background actions that follow never touch it). The safety gates

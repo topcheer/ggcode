@@ -186,7 +186,7 @@ Status as of 2026-12-20 (commit hashes are the landing commits on `main`).
 | **M0 core** | `internal/screen`: types, `GridGate`, `ChangeGate`, `FrameRing`, `Mapping`, `PlanEvents`, `Settle`, `Capturer` + unit tests and benchmarks | `go test ./internal/screen/...` green; gate on a 1280x720 frame < 2 ms | Done (`4682c2785`); push backends (`ErrNoFrame`), frame thumbnails and first-frame-immediate pacing added with the ring |
 | **M1 macOS bridge** | `internal/screen/mac`: CGEvent post (mouse, key, unicode, scroll), display list, AX tree walk, ScreenCaptureKit one-shot capture with cached `SCShareableContent`; permission preflight | local test: post < 1 ms, grab 30-60 ms, AX walk < 50 ms; `CGO_ENABLED=0` build still passes | Done (`8a7b37b38`); ScreenCaptureKit `SCStream` push capture added with the ring |
 | **M2 tools** | `screenshot` ring path + `wait_change_ms`; `desktop_control` change-driven settle, seq-matched elements, `dry_run`, held state, in-process input on macOS; Windows GDI capture | existing tests green; before/after bench on this Mac | Done (`7c2a470ac`, `4fdf77062`, `c5730e00c`, `37dfcaec2`, `f8a18c9d4`, `8221cf617`, `a24d9574a`); the resident capture ring now feeds the settle and the change watch (see below) |
-| **M3 safety** | gate layers, heuristic + optional decider, modes, kill switch, private binding | gate rule tests (zh/en risk words, terminal deny, newline type confirm, BACKS_OUT exception) | Gates done (`927d1d807`, `c8b35a01e`, `a5d7cb619`, `e263f724f`, `f70a90b87`, `28d76a82b`); `background` and `guide` modes added (`desktop_control` `mode`), `drive` is the default |
+| **M3 safety** | gate layers, heuristic + optional decider, modes, kill switch, private binding | gate rule tests (zh/en risk words, terminal deny, newline type confirm, BACKS_OUT exception) | Gates done (`927d1d807`, `c8b35a01e`, `a5d7cb619`, `e263f724f`, `f70a90b87`, `28d76a82b`); `background` and `guide` modes added (`desktop_control` `mode`); `background` is the default, `drive` is the explicit real-input fallback |
 | **M4 screen_agent** | line grammar, streamed dispatch loop, instant grammar, decider, repeat guard, replan watch, `scripts/dev/screen-bench` | live task run on a fixture window; bench report; dangerous case blocked | Done (`048bbfd7c`, `e2265af00`) |
 | **M5 platforms** | Windows Graphics.Capture, Linux X11 in-process, Wayland portal | CI smoke on each OS | Partial: Windows GDI `BitBlt` + SendInput done, no Graphics.Capture, no `menu_select`; Linux X11 in-process done, Wayland has no portal/PipeWire capture (XWayland fallback only) |
 
@@ -220,9 +220,10 @@ the ring; the tools now use them:
   from different sources still differ by up to ~2 on text-heavy screens:
   watched frames record their source and cross-source comparisons use a
   wider margin (`screenChangeThreshold`).
-- `desktop_control` `mode`: `drive` (default), `guide` (state-changing actions
-  are validated and described, never executed; read-only actions run), and
-  `background` - control without disturbing the desktop. A retained
+- `desktop_control` `mode`: `background` (default - control without disturbing
+  the desktop), `drive` (the explicit real-input fallback: pointer and
+  keyboard events, display screenshots), and `guide` (state-changing actions
+  are validated and described, never executed; read-only actions run). A retained
   accessibility walk (`mac.AXTreeSnapshot`) keeps the AXUIElement handles
   behind the refs; `click`/`type`/`scroll`/`key_press return` act on them
   (`AXPress`, `AXInsertText`/`AXValue`, `AXScrollToVisible`, `AXConfirm`,

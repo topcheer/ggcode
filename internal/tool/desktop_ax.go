@@ -152,10 +152,12 @@ func desktopTargetPID(app string) (int, error) {
 // desktopBackgroundRefuses names the actions background mode never performs
 // because they would show on the user's desktop: real pointer events, raw
 // button holds and window moves. Keystrokes are refused too unless they are
-// a lone return, which maps to the element's AXConfirm.
+// a lone return, which maps to the element's AXConfirm. Letting go of a
+// button (release_all, mouse_up) stays available: it moves nothing and is
+// the way out of a hold started in drive mode.
 func desktopBackgroundRefuses(p desktopParams) (string, bool) {
 	switch p.Action {
-	case "move", "drag", "mouse_down", "mouse_up", "modifier_click", "release_all", "hold_key",
+	case "move", "drag", "mouse_down", "modifier_click", "hold_key",
 		"focus_window", "close_window", "minimize_window", "maximize_window", "set_window_bounds":
 		return fmt.Sprintf("action %q moves the cursor or the user's windows; background mode never does (switch to mode=drive for it)", p.Action), true
 	case "double_click", "triple_click", "right_click", "middle_click":
@@ -190,7 +192,7 @@ func desktopBackgroundAction(_ context.Context, p desktopParams) (Result, bool) 
 		return Result{IsError: true, Content: desktopBackgroundMessage(reason)}, true
 	}
 	if !desktopAXAvailable() {
-		return Result{IsError: true, Content: "background actions need the accessibility bridge (macOS for now); use mode=drive here"}, true
+		return Result{IsError: true, Content: "background actions need an accessibility bridge, which this platform does not have yet; use mode=drive here"}, true
 	}
 	snap, _ := desktopAXSnapshot()
 	if snap == nil {

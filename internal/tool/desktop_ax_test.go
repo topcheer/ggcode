@@ -212,11 +212,18 @@ func TestDesktopBackgroundActsOnElements(t *testing.T) {
 func TestDesktopBackgroundRefusesDisturbingActions(t *testing.T) {
 	snap := bgFixture(t, false)
 	button, _ := bgObserve(t)
-	for _, action := range []string{"move", "drag", "mouse_down", "focus_window", "close_window", "minimize_window", "release_all", "double_click", "find_and_click", "hold_key"} {
+	for _, action := range []string{"move", "drag", "mouse_down", "focus_window", "close_window", "minimize_window", "double_click", "find_and_click", "hold_key"} {
 		res := runDesktopMode(t, map[string]any{"action": action, "mode": "background", "app": "Notes", "ref": button, "x": 1, "y": 2, "to_x": 3, "to_y": 4, "text": "Save", "observe": "none"})
 		if !res.IsError || !strings.Contains(res.Content, "background mode") && !strings.Contains(res.Content, "keystrokes") && !strings.Contains(res.Content, "synthesizes") {
 			t.Errorf("%s in background mode: %q", action, res.Content)
 		}
+	}
+	// Letting go of a button is the way out of a hold started in drive mode:
+	// it moves nothing, so background mode keeps it.
+	resetDesktopHeld(t) // nothing held: the release posts no event
+	rel := runDesktopMode(t, map[string]any{"action": "release_all", "mode": "background", "app": "Notes", "observe": "none"})
+	if rel.IsError || strings.Contains(rel.Content, "background mode") {
+		t.Errorf("release_all must stay available in background mode: %q", rel.Content)
 	}
 	if len(snap.pressed) != 0 {
 		t.Errorf("a refused action pressed something: %v", snap.pressed)

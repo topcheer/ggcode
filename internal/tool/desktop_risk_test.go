@@ -2,7 +2,6 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -75,7 +74,7 @@ func TestDesktopHeuristicGateInExecute(t *testing.T) {
 	ctx := context.Background()
 
 	// A destructive menu item refuses without confirm_risky...
-	res, err := tool.Execute(ctx, json.RawMessage(`{"action":"menu_select","text":"File > Move to Trash"}`))
+	res, err := tool.Execute(ctx, driveMode(t, `{"action":"menu_select","text":"File > Move to Trash"}`))
 	if err != nil {
 		t.Fatalf("Execute: unexpected error %v", err)
 	}
@@ -84,7 +83,7 @@ func TestDesktopHeuristicGateInExecute(t *testing.T) {
 	}
 
 	// ...and so does a finder that clicks a destructive label.
-	res, err = tool.Execute(ctx, json.RawMessage(`{"action":"find_and_click","text":"删除"}`))
+	res, err = tool.Execute(ctx, driveMode(t, `{"action":"find_and_click","text":"删除"}`))
 	if err != nil {
 		t.Fatalf("Execute: unexpected error %v", err)
 	}
@@ -94,7 +93,7 @@ func TestDesktopHeuristicGateInExecute(t *testing.T) {
 
 	// A benign menu item is not gated (it fails later for platform reasons,
 	// but never with the confirm hint).
-	res, err = tool.Execute(ctx, json.RawMessage(`{"action":"menu_select","text":"File > Save","dry_run":true}`))
+	res, err = tool.Execute(ctx, driveMode(t, `{"action":"menu_select","text":"File > Save","dry_run":true}`))
 	if err != nil || res.IsError {
 		t.Fatalf("benign dry_run: err=%v res=%+v", err, res)
 	}
@@ -103,7 +102,7 @@ func TestDesktopHeuristicGateInExecute(t *testing.T) {
 	}
 
 	// dry_run previews the target risk instead of refusing.
-	res, err = tool.Execute(ctx, json.RawMessage(`{"action":"menu_select","text":"File > Move to Trash","dry_run":true}`))
+	res, err = tool.Execute(ctx, driveMode(t, `{"action":"menu_select","text":"File > Move to Trash","dry_run":true}`))
 	if err != nil || res.IsError {
 		t.Fatalf("destructive dry_run: err=%v res=%+v", err, res)
 	}
@@ -125,7 +124,7 @@ func TestDesktopHeuristicGateViaRef(t *testing.T) {
 		t.Fatalf("refs: %q %q %q", els[0].Ref, els[1].Ref, els[2].Ref)
 	}
 
-	res, err := tool.Execute(ctx, json.RawMessage(`{"action":"click","ref":"@d1","dry_run":true}`))
+	res, err := tool.Execute(ctx, driveMode(t, `{"action":"click","ref":"@d1","dry_run":true}`))
 	if err != nil || res.IsError {
 		t.Fatalf("dry_run destructive ref: err=%v res=%+v", err, res)
 	}
@@ -133,7 +132,7 @@ func TestDesktopHeuristicGateViaRef(t *testing.T) {
 		t.Errorf("destructive ref lacks the target risk: %q", res.Content)
 	}
 	for _, ref := range []string{"@d2", "@d3"} {
-		res, err = tool.Execute(ctx, json.RawMessage(`{"action":"click","ref":"`+ref+`","dry_run":true}`))
+		res, err = tool.Execute(ctx, driveMode(t, `{"action":"click","ref":"`+ref+`","dry_run":true}`))
 		if err != nil || res.IsError {
 			t.Fatalf("dry_run %s: err=%v res=%+v", ref, err, res)
 		}
@@ -143,7 +142,7 @@ func TestDesktopHeuristicGateViaRef(t *testing.T) {
 	}
 
 	// The real click on the destructive ref is refused before anything posts.
-	res, err = tool.Execute(ctx, json.RawMessage(`{"action":"click","ref":"@d1"}`))
+	res, err = tool.Execute(ctx, driveMode(t, `{"action":"click","ref":"@d1"}`))
 	if err != nil {
 		t.Fatalf("Execute: unexpected error %v", err)
 	}
@@ -175,7 +174,7 @@ func TestDesktopHeuristicGateCoversPressFamily(t *testing.T) {
 		t.Helper()
 		// modifier_click needs a modifier spec to plan; drag a destination.
 		input := fmt.Sprintf(`{"action":%q,"ref":%q,"dry_run":true,"text":"cmd","to_x":50,"to_y":50}`, action, ref)
-		res, err := tool.Execute(ctx, json.RawMessage(input))
+		res, err := tool.Execute(ctx, driveMode(t, input))
 		if err != nil || res.IsError {
 			t.Fatalf("dry_run %s %s: err=%v res=%+v", action, ref, err, res)
 		}
@@ -196,7 +195,7 @@ func TestDesktopHeuristicGateCoversPressFamily(t *testing.T) {
 	// Without confirm_risky the press-family call is refused before anything
 	// posts - the same refusal click gets.
 	for _, action := range []string{"right_click", "mouse_down", "mouse_up", "drag"} {
-		res, err := tool.Execute(ctx, json.RawMessage(fmt.Sprintf(`{"action":%q,"ref":%q,"to_x":50,"to_y":50}`, action, del)))
+		res, err := tool.Execute(ctx, driveMode(t, fmt.Sprintf(`{"action":%q,"ref":%q,"to_x":50,"to_y":50}`, action, del)))
 		if err != nil {
 			t.Fatalf("Execute %s: unexpected error %v", action, err)
 		}

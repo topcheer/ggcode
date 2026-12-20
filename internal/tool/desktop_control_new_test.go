@@ -83,7 +83,7 @@ func TestDesktopControlNewActionValidation(t *testing.T) {
 	tool := DesktopControlTool{}
 
 	input, _ := json.Marshal(map[string]any{
-		"action": "hold_key", "text": "shift", "duration": 0,
+		"action": "hold_key", "text": "shift", "duration": 0, "mode": "drive",
 	})
 	_, err := tool.Execute(context.Background(), input)
 	if err == nil {
@@ -91,7 +91,7 @@ func TestDesktopControlNewActionValidation(t *testing.T) {
 	}
 
 	input, _ = json.Marshal(map[string]any{
-		"action": "hold_key", "text": "shift", "duration": 60000,
+		"action": "hold_key", "text": "shift", "duration": 60000, "mode": "drive",
 	})
 	_, err = tool.Execute(context.Background(), input)
 	if err == nil {
@@ -99,20 +99,20 @@ func TestDesktopControlNewActionValidation(t *testing.T) {
 	}
 
 	input, _ = json.Marshal(map[string]any{
-		"action": "modifier_click", "x": 10, "y": 10, "text": "cmd+junk",
+		"action": "modifier_click", "x": 10, "y": 10, "text": "cmd+junk", "mode": "drive",
 	})
 	_, err = tool.Execute(context.Background(), input)
 	if err == nil {
 		t.Fatal("expected error for invalid modifier in modifier_click")
 	}
 
-	input, _ = json.Marshal(map[string]any{"action": "open"})
+	input, _ = json.Marshal(map[string]any{"action": "open", "mode": "drive"})
 	_, err = tool.Execute(context.Background(), input)
 	if err == nil {
 		t.Fatal("expected error for open without text")
 	}
 
-	input, _ = json.Marshal(map[string]any{"action": "set_window_bounds", "x": 0, "y": 0})
+	input, _ = json.Marshal(map[string]any{"action": "set_window_bounds", "x": 0, "y": 0, "mode": "drive"})
 	_, err = tool.Execute(context.Background(), input)
 	if err == nil {
 		t.Fatal("expected error for set_window_bounds without width/height")
