@@ -130,8 +130,25 @@
 
 **Purpose**: 构建、测试与安全场景验证
 
-- [ ] T036 Build and test: `go build -tags goolm ./...` + `go test -tags goolm ./internal/tool/... ./internal/subagent/... ./internal/agent/... ./internal/agentruntime/... ./internal/a2a/... ./cmd/ggcode/... ./desktop/wailskit/...`; optionally `make verify-ci`; fix failures
-- [ ] T037 Deploy/smoke: build `ggcode`, run `--version`, and run the focused security scenario tests (policy inheritance, Ask fail-closed, A2A nil policy, named MCP filter, restore order); capture output to `/tmp/child-agent-boundary-smoke.txt`
+- [X] T036 Build and test: `go build -tags goolm ./...` + `go test -tags goolm ./internal/tool/... ./internal/subagent/... ./internal/agent/... ./internal/agentruntime/... ./internal/a2a/... ./cmd/ggcode/... ./desktop/wailskit/...`; optionally `make verify-ci`; fix failures
+  - 结果（commit `fe8ef2089`，无需修复）：`go build -tags goolm ./...` 通过；`go vet -tags goolm` 8 个包通过；`go test -tags goolm -count=1 -p 1 -parallel 1 -timeout 600s` 全部 `ok`（tool 145.4s、subagent 5.4s、agent 37.7s、agentruntime 27.3s、a2a 104.5s、swarm 8.9s、cmd/ggcode 26.2s、desktop/wailskit 12.5s）；`./scripts/dev/gofmt-pinned.sh -l ./cmd ./internal ./desktop` 干净。
+  - `make verify-ci` 未整体执行：其 goroutine 检查在 `internal/tool/screen_ring.go:104` 失败，但该文件与 `origin/main` 完全一致、不在本 PR diff 中（`d74c0ff2c` 引入的基线问题），CI 的 Test job 不运行该检查。
+- [X] T037 Deploy/smoke: build `ggcode`, run `--version`, and run the focused security scenario tests (policy inheritance, Ask fail-closed, A2A nil policy, named MCP filter, restore order); capture output to `/tmp/child-agent-boundary-smoke.txt`
+  - 二进制：`go build -tags goolm -o /tmp/ggcode-child-boundary ./cmd/ggcode` 成功；`/tmp/ggcode-child-boundary --version` 输出 `dev`（exit 0，无 crash）。
+  - smoke 日志：`/tmp/child-agent-boundary-smoke.txt`，7 个场景全部通过，`--- PASS:` 25 次 / `--- FAIL:` 0 次 / 无 panic 或 fatal error。
+
+  | 场景 | 证据命令（worktree 根，`-tags goolm -count=1`） | 结果 |
+  |---|---|---|
+  | US1 TUI2 子代理 factory 继承 policy | `go test ./cmd/ggcode -run '^(TestOpenTUIChildFactoriesInheritParentPolicy\|TestOpenTUIChildFactoryNilParentDoesNotPanic\|TestRebindOpenTUIChildFactoriesRetargetsSkillAndTrialFork\|TestOpenTUIRestoreRunsAfterSwarmSetters)$' -v` | PASS 4/4 |
+  | US1 desktop factory 继承 policy | `go test ./desktop/wailskit -run '^(TestWailsSubagentFactoryInheritsParentPolicy\|TestWailsSubagentFactoryNilParentDoesNotPanic)$' -v` | PASS 2/2 |
+  | US1 child Ask fail-closed | `go test ./internal/subagent -run '^TestChildAgentAskFailsClosedWithoutApprovalHandler$' -v` | PASS 1/1 |
+  | US2 工具边界审计 + fork skill | `go test ./internal/tool -run '^(TestSubAgentToolBoundaryAudit\|TestSubAgentBoundaryAuditFlagsUnclassifiedTool\|TestSensitiveToolsCarrySubAgentBlockedMarker\|TestBlockSubAgentToolsHonoursMarkerAndKeepsSafeTools\|TestTeammateToolBoundaryAudit\|TestTeammateBoundaryAuditFlagsUnclassifiedTool\|TestSkillToolRejectsForkModeForChildActors\|TestSkillToolInlineStillWorksForChildActor\|TestSkillToolForkStillWorksForParentActor)$' -v` | PASS 9/9 |
+  | US3 A2A 继承 / nil 拒绝 / 过滤 / Ask | `go test ./internal/a2a -run '^(TestNewTaskChildAgentInheritsHostPolicy\|TestNewTaskChildAgentRejectsNilHostPolicy\|TestChildRegistryFiltersChildDeniedTools\|TestExecuteAgentAskFailsClosed)$' -v` | PASS 4/4 |
+  | US4 named agent MCP allowlist | `go test ./internal/tool -run '^(TestNamedAgentMCPServersAllowlist\|TestNamedAgentMCPServersEmptyDoesNotFilter\|TestNamedAgentMCPServersMissingServerIsEmptyNotError\|TestListNamedAgentShowsMCPServers)$' -v` | PASS 4/4 |
+  | US5 TUI2 restore 顺序 | `go test ./internal/swarm -run '^TestAutoRestoreTeammateReceivesSetters$' -v` | PASS 1/1 |
+
+  - 交付检查：PR #6142 Ready（`isDraft=false`，base `main`，head `feat/child-agent-boundary`），26 个文件含 `spec/child-agent-boundary/{spec,plan,tasks}.md`；`git diff --name-only origin/main...HEAD` 无 `internal/tui/`、无 `go.mod`/`go.sum`；主树 `git status --short` 为空；worktree 在本记录写入前干净（当前唯一未提交改动即本文件的验证记录，因无代码修复故未新建 commit；PR CI `Test`/`Format` 均通过）。
+  - 已知边界（非本特性失败）：TUI2/desktop 之外（daemon/pipe 风格 wiring）父 policy 为 nil 时，本地 child 记录 debug 后保持无门禁（不 panic），而 A2A 在 nil policy 时直接拒绝；ACP 子代理 policy 注入为后续工作项。
 
 ---
 
