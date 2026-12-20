@@ -231,7 +231,7 @@ func TestDesktopBackgroundActsOnElements(t *testing.T) {
 func TestDesktopBackgroundRefusesDisturbingActions(t *testing.T) {
 	snap := bgFixture(t, false)
 	button, _ := bgObserve(t)
-	for _, action := range []string{"move", "drag", "mouse_down", "focus_window", "close_window", "minimize_window", "double_click", "find_and_click", "hold_key"} {
+	for _, action := range []string{"move", "drag", "mouse_down", "focus_window", "close_window", "minimize_window", "double_click", "hold_key"} {
 		res := runDesktopMode(t, map[string]any{"action": action, "mode": "background", "app": "Notes", "ref": button, "x": 1, "y": 2, "to_x": 3, "to_y": 4, "text": "Save", "observe": "none"})
 		if !res.IsError || !strings.Contains(res.Content, "background mode") && !strings.Contains(res.Content, "keystrokes") && !strings.Contains(res.Content, "synthesizes") {
 			t.Errorf("%s in background mode: %q", action, res.Content)
@@ -247,10 +247,10 @@ func TestDesktopBackgroundRefusesDisturbingActions(t *testing.T) {
 	if len(snap.pressed) != 0 {
 		t.Errorf("a refused action pressed something: %v", snap.pressed)
 	}
-	// A click without a ref has nothing to act on.
-	res := runDesktopMode(t, map[string]any{"action": "click", "mode": "background", "app": "Notes", "x": 10, "y": 10, "observe": "none"})
+	// A click with neither a ref nor coordinates has nothing to act on.
+	res := runDesktopMode(t, map[string]any{"action": "click", "mode": "background", "app": "Notes", "observe": "none"})
 	if !res.IsError || !strings.Contains(res.Content, "pass ref=") {
-		t.Errorf("click without ref: %q", res.Content)
+		t.Errorf("click without ref or coordinates: %q", res.Content)
 	}
 	res = runDesktopMode(t, map[string]any{"action": "click", "mode": "background", "app": "Notes", "ref": "@d999999", "observe": "none"})
 	if !res.IsError || !strings.Contains(res.Content, "unknown element ref") {
@@ -349,6 +349,60 @@ func TestDesktopBackgroundFrameUnknown(t *testing.T) {
 		if strings.Contains(res.Content, unwanted) {
 			t.Errorf("frame unknown must not claim %q:\n%s", unwanted, res.Content)
 		}
+	}
+}
+
+func TestDesktopBackgroundPressesByCoordinateAndText(t *testing.T) {
+	// A coordinate or a text names an element as well as a ref does: the walk
+	// is taken afresh, the element found in it, and pressed through
+	// accessibility - a coordinate-driven loop needs no real input for it.
+	snap := bgFixture(t, false)
+	res := runDesktopMode(t, map[string]any{"action": "click", "app": "Notes", "x": 150, "y": 70, "observe": "none"})
+	if res.IsError || !strings.Contains(res.Content, "pressed @d") || !strings.Contains(res.Content, "button \"Save\"") {
+		t.Errorf("coordinate click: %+v", res)
+	}
+	if len(snap.pressed) != 1 || snap.pressed[0] != 1 {
+		t.Errorf("coordinate click pressed %v, want [1] (the Save button)", snap.pressed)
+	}
+	// A text field under the point has no press: it is focused instead.
+	snap.pressErr[2] = errors.New("no press action")
+	res = runDesktopMode(t, map[string]any{"action": "click", "app": "Notes", "x": 150, "y": 100, "observe": "none"})
+	if res.IsError || !strings.Contains(res.Content, "focused @d") || !strings.Contains(res.Content, "textfield \"Query\"") {
+		t.Errorf("coordinate click on a field: %+v", res)
+	}
+	if len(snap.focused) != 1 || snap.focused[0] != 2 {
+		t.Errorf("coordinate click focused %v, want [2] (the Query field)", snap.focused)
+	}
+	// find_and_click by text, and its misses.
+	res = runDesktopMode(t, map[string]any{"action": "find_and_click", "app": "Notes", "text": "Save", "observe": "none"})
+	if res.IsError || !strings.Contains(res.Content, "found \"Save\"") || !strings.Contains(res.Content, "pressed @d") {
+		t.Errorf("find_and_click: %+v", res)
+	}
+	res = runDesktopMode(t, map[string]any{"action": "find_and_click", "app": "Notes", "text": "Nothing here", "observe": "none"})
+	if !res.IsError || !strings.Contains(res.Content, "no UI element of Notes matching") {
+		t.Errorf("find_and_click miss: %+v", res)
+	}
+	res = runDesktopMode(t, map[string]any{"action": "click", "app": "Notes", "x": 5000, "y": 5000, "observe": "none"})
+	if !res.IsError || !strings.Contains(res.Content, "no element of Notes lies at (5000,5000)") {
+		t.Errorf("coordinate miss: %+v", res)
+	}
+	// wait_and_click polls until timeout_ms, then reports the miss.
+	res = runDesktopMode(t, map[string]any{"action": "wait_and_click", "app": "Notes", "text": "Nothing here", "timeout_ms": 200, "observe": "none"})
+	if !res.IsError || !strings.Contains(res.Content, "no UI element of Notes matching") {
+		t.Errorf("wait_and_click miss: %+v", res)
+	}
+	// Dry runs describe the same thing without acting.
+	before := len(snap.pressed)
+	res = runDesktopMode(t, map[string]any{"action": "click", "app": "Notes", "x": 150, "y": 70, "dry_run": true})
+	if res.IsError || !strings.Contains(res.Content, "would press the element at (150,70)") {
+		t.Errorf("dry_run coordinate click: %+v", res)
+	}
+	res = runDesktopMode(t, map[string]any{"action": "find_and_click", "app": "Notes", "text": "Save", "dry_run": true})
+	if res.IsError || !strings.Contains(res.Content, "would find \"Save\" and press it") {
+		t.Errorf("dry_run find_and_click: %+v", res)
+	}
+	if len(snap.pressed) != before {
+		t.Errorf("a dry run pressed something: %v", snap.pressed)
 	}
 }
 

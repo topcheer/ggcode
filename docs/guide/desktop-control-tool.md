@@ -98,7 +98,7 @@ stream runs.
 
 | `mode`        | What it does                                                                                           |
 | ------------- | ------------------------------------------------------------------------------------------------------ |
-| `background`  | the default: control an application without disturbing the desktop: `observe`/`snapshot_ui` walk the target app through accessibility, `click`/`type`/`scroll`/`key_press return` act on the element a ref names (no pointer event, nothing raised, the user's app keeps the keyboard), the observation captures at most its own window - see [Background control](#background-control-modebackground) |
+| `background`  | the default: control an application without disturbing the desktop: `observe`/`snapshot_ui` walk the target app through accessibility, `click` (a ref, `x`/`y`, or `find_and_click` by text)/`type`/`scroll`/`key_press return` act on the element through accessibility (no pointer event, nothing raised, the user's app keeps the keyboard), the observation captures at most its own window - see [Background control](#background-control-modebackground) |
 | `drive`       | real input: act with pointer/keyboard events at coordinates or on refs, then observe with a display screenshot. Pass `mode=drive` when the task needs coordinates, drags, raw keys, window moves or the whole screen - see [Background control](#background-control-modebackground) |
 | `guide`       | state-changing actions (click, type, keys, scroll, drag, window/app actions) are validated and described - target, position, gate verdict - but never executed; read-only actions run normally |
 
@@ -120,11 +120,15 @@ moves, and no keystroke is sent to the system. Platform support:
    frontmost one when `app` is omitted) and keeps its element handles. The
    list shows each element's accessibility actions (`ax:press`) and a text
    field's content (`value="..."`).
-2. Act on the refs: `click` presses the element; `type` inserts the text into
-   the field (or replaces it with `clear_first=true`); `key_press
-   text=return` confirms the field (macOS); `scroll` brings the element into
-   view. `type` without a ref goes to the application's own focused element
-   (macOS; Windows and Linux need a ref - a background app holds no focus).
+2. Act on the element: `click` presses it - named by a ref, by `x`/`y` (the
+   element under the point is found on a fresh walk, so a coordinate-driven
+   loop works too), or by text through `find_and_click` / `wait_and_click`
+   (same press, no synthesized pointer click); a text field has no press, so
+   it is focused instead. `type` inserts the text into the field (or replaces
+   it with `clear_first=true`); `key_press text=return` confirms the field
+   (macOS); `scroll` brings the element into view. `type` without a ref goes
+   to the application's own focused element (macOS; Windows and Linux need a
+   ref - a background app holds no focus).
 3. The observation after an action captures the target's window (macOS
    through the compositor: an occluded window renders as it would appear;
    Windows through PrintWindow) when available, and the element list is then
@@ -136,10 +140,12 @@ moves, and no keystroke is sent to the system. Platform support:
    coordinates, labelled so. `observe_max_width` bounds the picture like a
    drive capture.
 
-Actions that would show on the desktop are refused with the reason (real
-pointer events, `move`, `drag`, `hold_key`, raw keystrokes other than a lone
-`return`, window focus/close/minimize): `find_and_click` becomes `find_element`
-plus `click @dN`. Letting go of a button (`release_all`, `mouse_up`) stays
+Actions that would show on the desktop are refused with the reason and the
+`mode=drive` hint (real pointer events, `move`, `drag`, `hold_key`, double and
+right clicks, raw keystrokes other than a lone `return`, window
+focus/close/minimize) - nothing is posted and the user is not prompted; the
+agent either names the element another way or asks for `mode=drive`. Letting
+go of a button (`release_all`, `mouse_up`) stays
 available: it moves nothing and is the way out of a hold started in drive
 mode. `open` and `launch_app` open the target in the background
 (`open -g` on macOS; on Windows and Linux the new process is started

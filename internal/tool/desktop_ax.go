@@ -164,9 +164,7 @@ func desktopBackgroundRefuses(p desktopParams) (string, bool) {
 		"focus_window", "close_window", "minimize_window", "maximize_window", "set_window_bounds":
 		return fmt.Sprintf("action %q moves the cursor or the user's windows; background mode never does (switch to mode=drive for it)", p.Action), true
 	case "double_click", "triple_click", "right_click", "middle_click":
-		return fmt.Sprintf("background mode presses elements (click @dN); %q needs a real pointer event (mode=drive)", p.Action), true
-	case "find_and_click", "wait_and_click":
-		return "find_and_click synthesizes a pointer click; in background mode run find_element and then click @dN (pressed through accessibility)", true
+		return fmt.Sprintf("background mode presses elements (click @dN, or x/y of the element); %q needs a real pointer event (mode=drive)", p.Action), true
 	case "key_press", "key_combo":
 		if p.Action == "key_press" && screen.NormalizeKey(strings.TrimSpace(p.Text)) == "return" {
 			return "", false
@@ -184,10 +182,13 @@ func desktopBackgroundMessage(reason string) string {
 // desktopBackgroundAction performs an element action through the
 // accessibility snapshot. It returns the result and whether it handled the
 // action; anything else (observe, list_windows, menu_select, open) continues
-// through the normal dispatch.
-func desktopBackgroundAction(_ context.Context, p desktopParams) (Result, bool) {
+// through the normal dispatch. An element is named by a ref from the latest
+// observation, by a coordinate (hit-tested on a fresh walk) or by a text
+// (find_and_click): all three end in the same accessibility press, so a
+// coordinate-driven agent loop needs no real input for a plain click.
+func desktopBackgroundAction(ctx context.Context, p desktopParams) (Result, bool) {
 	switch p.Action {
-	case "click", "type", "scroll", "key_press":
+	case "click", "type", "scroll", "key_press", "find_and_click", "wait_and_click":
 	default:
 		return Result{}, false
 	}
@@ -196,6 +197,9 @@ func desktopBackgroundAction(_ context.Context, p desktopParams) (Result, bool) 
 	}
 	if !desktopAXAvailable() {
 		return Result{IsError: true, Content: "background actions need an accessibility bridge, which this platform does not have yet; use mode=drive here"}, true
+	}
+	if p.Action == "find_and_click" || p.Action == "wait_and_click" || (p.Action == "click" && p.Ref == "" && (p.X != 0 || p.Y != 0)) {
+		return desktopBackgroundPressTarget(ctx, p)
 	}
 	snap, _ := desktopAXSnapshot()
 	if snap == nil {
@@ -218,7 +222,7 @@ func desktopBackgroundAction(_ context.Context, p desktopParams) (Result, bool) 
 	switch p.Action {
 	case "click":
 		if idx < 0 {
-			return Result{IsError: true, Content: "background clicks act on an element: pass ref=@dN from the observation"}, true
+			return Result{IsError: true, Content: "background clicks act on an element: pass ref=@dN from the observation, or the x/y of the element"}, true
 		}
 		err = snap.Press(idx)
 		what = "pressed " + p.Ref + " through accessibility"
@@ -360,7 +364,12 @@ func desktopBackgroundWindowCapture(pid int, info desktopFrontmostInfo, maxEdge 
 func desktopBackgroundDryRunNote(p desktopParams) string {
 	switch p.Action {
 	case "click":
+		if p.Ref == "" && (p.X != 0 || p.Y != 0) {
+			return fmt.Sprintf("would press the element at (%d,%d) through accessibility (no pointer event, nothing raised)", p.X, p.Y)
+		}
 		return fmt.Sprintf("would press %s through accessibility (no pointer event, nothing raised)", desktopRefOr(p.Ref, "the focused element"))
+	case "find_and_click", "wait_and_click":
+		return fmt.Sprintf("would find %q and press it through accessibility (no pointer event, nothing raised)", strings.TrimSpace(p.Text))
 	case "type":
 		target := desktopRefOr(p.Ref, "the app's focused element")
 		if p.ClearFirst {
