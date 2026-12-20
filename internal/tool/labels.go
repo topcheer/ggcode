@@ -53,6 +53,10 @@ func DescribeTool(toolName, rawArgs string) ToolPresentation {
 		return toolPres("Compact", "")
 	case "set_goal":
 		return toolPres("Set Goal", displayTarget(argStr(args, "goal")))
+	case "complete_goal":
+		return toolPres("Complete Goal", displayTarget(argStr(args, "summary")))
+	case "wait_for_external":
+		return toolPres("Wait For External", displayTarget(argStr(args, "reason")))
 	case "remember_refusal":
 		return toolPres("Remember Refusal", displayTarget(argStr(args, "rule")))
 	case "forget_refusal":

@@ -32,6 +32,7 @@ func (a *Agent) clearGoalIfNotAutopilot() {
 			a.setAutopilotGoalLocked("")
 			a.autopilotGoalSet = false
 			a.autopilotGoalAsked = false
+			a.autopilotToolEnd = nil
 			debug.Log("agent", "autopilot goal cleared (mode no longer autopilot)")
 		}
 		a.mu.Unlock()
@@ -114,9 +115,127 @@ func (a *Agent) SetAutopilotGoalFromTool(goal string) (ok bool, reply string) {
 	if updated {
 		return true, "Goal updated: " + goal
 	}
-	return true, "Goal set: " + goal + "\n" +
+	reply = "Goal set: " + goal + "\n" +
 		"An independent strategist checks progress against it. Work toward it fully autonomously - " +
 		"do not pause for step-by-step approval - and call set_goal again only if the goal itself has to change."
+	if a.autopilotEndToolsRegistered() {
+		reply += " When the goal is achieved and verified, call complete_goal; when the remaining work depends on an external event, call wait_for_external."
+	}
+	return true, reply
+}
+
+// autopilotToolEndKind is how the model asked to end its run from a tool.
+type autopilotToolEndKind int
+
+const (
+	autopilotToolEndComplete autopilotToolEndKind = iota + 1
+	autopilotToolEndWait
+)
+
+// autopilotToolEnd is a run end the model requested with complete_goal or
+// wait_for_external. The tool call itself must not stop the loop - its result
+// has to reach the model first - so the run ends at the model's next turn
+// without tool calls, where handleNoToolResponse checks for it before
+// consulting the strategist.
+type autopilotToolEnd struct {
+	kind autopilotToolEndKind
+	text string
+}
+
+// CompleteAutopilotGoalFromTool records that the model declared the goal
+// achieved with complete_goal: the goal is cleared here, deterministically,
+// and the run ends at the model's next turn without tool calls. Only an
+// autopilot session with an open goal has something to complete.
+func (a *Agent) CompleteAutopilotGoalFromTool(summary string) (ok bool, reply string) {
+	if !a.currentMode().IsCruiseMode() {
+		return false, "no autopilot session is running (the mode is not bypass); nothing was completed."
+	}
+	a.mu.Lock()
+	if !a.hasAutopilotGoalLocked() {
+		a.mu.Unlock()
+		return false, "no autopilot goal is open; nothing to complete."
+	}
+	summary = strings.Join(strings.Fields(summary), " ")
+	a.setAutopilotGoalLocked("")
+	a.autopilotGoalSet = false
+	a.autopilotToolEnd = &autopilotToolEnd{kind: autopilotToolEndComplete, text: summary}
+	a.mu.Unlock()
+	debug.Log("agent", "autopilot goal completed with the complete_goal tool: %s", summary)
+	return true, "Goal achieved - the autopilot goal is cleared. Finish with a short final summary of what was done; this run ends with it."
+}
+
+// WaitForExternalFromTool parks the session on the model's own request: the
+// run ends at the model's next turn without tool calls and the goal stays
+// open, so the next user message or scheduled cron resumes it.
+func (a *Agent) WaitForExternalFromTool(reason string) (ok bool, reply string) {
+	if !a.currentMode().IsCruiseMode() {
+		return false, "no autopilot session is running (the mode is not bypass); nothing to park."
+	}
+	a.mu.Lock()
+	if !a.hasAutopilotGoalLocked() {
+		a.mu.Unlock()
+		return false, "no autopilot goal is open; nothing to park."
+	}
+	reason = strings.Join(strings.Fields(reason), " ")
+	a.autopilotToolEnd = &autopilotToolEnd{kind: autopilotToolEndWait, text: reason}
+	a.mu.Unlock()
+	debug.Log("agent", "autopilot session parked with the wait_for_external tool: %s", reason)
+	return true, "Recorded - this run ends when you finish this turn, and the goal stays open for the next user message or a scheduled cron. " +
+		"If the event has a predictable time and no resume is scheduled yet, schedule it now with cron_create(one_shot=true, after=\"3m\", prompt=\"...\")."
+}
+
+// takeAutopilotToolEnd consumes the pending tool-requested run end, if any.
+func (a *Agent) takeAutopilotToolEnd() *autopilotToolEnd {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	end := a.autopilotToolEnd
+	a.autopilotToolEnd = nil
+	return end
+}
+
+// finishAutopilotToolEnd announces the run end the model requested with a
+// tool and books the same post-run verification the strategist's completion
+// gets when code changed. The caller ends the run after it.
+func (a *Agent) finishAutopilotToolEnd(end *autopilotToolEnd, iter int, onEvent func(provider.StreamEvent), runStats *RunStats, st *loopState) {
+	switch end.kind {
+	case autopilotToolEndComplete:
+		debug.Log("agent", "Iteration %d: complete_goal tool ended the run: %s", iter+1, end.text)
+		msg := "[Goal achieved (declared with complete_goal) - autopilot complete.]"
+		if end.text != "" {
+			msg = fmt.Sprintf("[Goal achieved (declared with complete_goal) - autopilot complete. %s]", end.text)
+		}
+		onEvent(provider.StreamEvent{Type: provider.StreamEventSystem, Text: msg, SystemRich: true})
+		if codeChangedInRun(runStats) {
+			st.asyncVerifyStats = runStats
+		}
+	case autopilotToolEndWait:
+		debug.Log("agent", "Iteration %d: wait_for_external tool ended the run: %s", iter+1, end.text)
+		onEvent(provider.StreamEvent{
+			Type:       provider.StreamEventSystem,
+			Text:       fmt.Sprintf("[Waiting for external state (declared with wait_for_external) - %s]", end.text),
+			SystemRich: true,
+		})
+		// Say how the parked goal resumes, so a wait without a scheduled
+		// resume is not mistaken for a finished session.
+		onEvent(provider.StreamEvent{
+			Type:       provider.StreamEventSystem,
+			Text:       "[Autopilot goal kept open - it resumes on your next message or on a scheduled cron; nothing runs until then.]",
+			SystemRich: true,
+		})
+	}
+}
+
+// autopilotEndToolsRegistered reports whether this runtime gave the model the
+// complete_goal / wait_for_external tools; the instructions that name them are
+// only given where they exist.
+func (a *Agent) autopilotEndToolsRegistered() bool {
+	registry := a.ToolRegistry()
+	if registry == nil {
+		return false
+	}
+	_, complete := registry.Get("complete_goal")
+	_, wait := registry.Get("wait_for_external")
+	return complete && wait
 }
 
 // toolCallsNamed reports whether the model asked for the tool name in this turn.
@@ -193,6 +312,11 @@ func (a *Agent) GetAutopilotGoal() string {
 func (a *Agent) hasAutopilotGoal() bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	return a.hasAutopilotGoalLocked()
+}
+
+// hasAutopilotGoalLocked is hasAutopilotGoal for a caller holding a.mu.
+func (a *Agent) hasAutopilotGoalLocked() bool {
 	return a.autopilotGoalSet && a.autopilotGoal != ""
 }
 
@@ -230,8 +354,18 @@ func (a *Agent) autopilotGoalTurnContext() string {
 		return ""
 	}
 	return autopilotGoalTailHeading + "\n\n" + goal + "\n\n" +
-		"Keep working toward this goal until the strategist declares it achieved. " +
+		"Keep working toward this goal until " + a.autopilotGoalEndInstruction() + " " +
 		"Do not ask the user for confirmation unless genuinely blocked; use best judgment for implementation decisions."
+}
+
+// autopilotGoalEndInstruction says who declares the goal finished: the model
+// itself with complete_goal where that tool is registered (the strategist
+// still checks each turn it is consulted), otherwise only the strategist.
+func (a *Agent) autopilotGoalEndInstruction() string {
+	if a.autopilotEndToolsRegistered() {
+		return "you declare it achieved with the complete_goal tool once it is verified (an independent strategist checks too; when the remaining work depends on an external event, call wait_for_external instead of polling)."
+	}
+	return "the strategist declares it achieved."
 }
 
 // autopilotGuidanceText leads strategist guidance with the open goal, so the

@@ -10,25 +10,60 @@ import (
 	"github.com/topcheer/ggcode/internal/tool"
 )
 
-func TestRegisterSetGoalTool(t *testing.T) {
-	registry := tool.NewRegistry()
-	ag := agent.NewAgent(nil, registry, "", 1)
-	ag.SetPermissionPolicy(permission.NewConfigPolicyWithMode(nil, []string{"."}, permission.AutopilotMode))
-	RegisterSetGoalTool(registry, ag)
+// The three goal tools are registered together and each reaches the bound
+// agent: set_goal opens the goal, wait_for_external keeps it, complete_goal
+// clears it.
+func TestRegisterSetGoalToolBindsAllGoalTools(t *testing.T) {
+	reg := tool.NewRegistry()
+	a := agent.NewAgent(&fakeApplyProvider{}, reg, "", 1)
+	a.SetPermissionPolicy(permission.NewConfigPolicyWithMode(nil, []string{"."}, permission.AutopilotMode))
+	RegisterSetGoalTool(reg, a)
 
-	setGoal, ok := registry.Get("set_goal")
+	goalTools := map[string]tool.Tool{}
+	for _, name := range []string{"set_goal", "complete_goal", "wait_for_external"} {
+		tl, ok := reg.Get(name)
+		if !ok {
+			t.Fatalf("%s is not registered", name)
+		}
+		goalTools[name] = tl
+	}
+
+	// Without an open goal there is nothing to complete or park.
+	if res, err := goalTools["complete_goal"].Execute(context.Background(), json.RawMessage(`{"summary":"x"}`)); err != nil || !res.IsError {
+		t.Fatalf("complete_goal without a goal = (%+v, %v), want an error result", res, err)
+	}
+
+	if res, err := goalTools["set_goal"].Execute(context.Background(), json.RawMessage(`{"goal":"ship the goal tools"}`)); err != nil || res.IsError {
+		t.Fatalf("set_goal = (%+v, %v)", res, err)
+	}
+	if res, err := goalTools["wait_for_external"].Execute(context.Background(), json.RawMessage(`{"reason":"Waiting for CI."}`)); err != nil || res.IsError {
+		t.Fatalf("wait_for_external = (%+v, %v)", res, err)
+	}
+	if got := a.GetAutopilotGoal(); got != "ship the goal tools" {
+		t.Fatalf("goal = %q, want it kept open across the wait", got)
+	}
+	if res, err := goalTools["complete_goal"].Execute(context.Background(), json.RawMessage(`{"summary":"Tests pass."}`)); err != nil || res.IsError {
+		t.Fatalf("complete_goal = (%+v, %v)", res, err)
+	}
+	if a.GetAutopilotGoal() != "" {
+		t.Fatal("complete_goal must clear the goal")
+	}
+}
+
+// A runtime without a registry registers nothing; one without an agent still
+// registers the tools, and each call then says why nothing was recorded.
+func TestRegisterSetGoalToolWithoutRegistryOrAgent(t *testing.T) {
+	a := agent.NewAgent(&fakeApplyProvider{}, tool.NewRegistry(), "", 1)
+	RegisterSetGoalTool(nil, a) // must not panic
+
+	reg := tool.NewRegistry()
+	RegisterSetGoalTool(reg, nil)
+	tl, ok := reg.Get("complete_goal")
 	if !ok {
-		t.Fatal("set_goal is not registered")
+		t.Fatal("complete_goal is not registered")
 	}
-	res, err := setGoal.Execute(context.Background(), json.RawMessage(`{"goal":"ship it"}`))
-	if err != nil || res.IsError {
-		t.Fatalf("set_goal: %v, %q", err, res.Content)
+	res, err := tl.Execute(context.Background(), json.RawMessage(`{"summary":"x"}`))
+	if err != nil || !res.IsError {
+		t.Fatalf("Execute without an agent = (%+v, %v), want an error result", res, err)
 	}
-	if ag.GetAutopilotGoal() != "ship it" {
-		t.Fatalf("goal = %q, want the tool call's", ag.GetAutopilotGoal())
-	}
-
-	// Without a registry or an agent there is nothing to break.
-	RegisterSetGoalTool(nil, ag)
-	RegisterSetGoalTool(tool.NewRegistry(), nil)
 }

@@ -54,7 +54,7 @@ func ResultBlocks(toolName, rawArgs, result string, isError bool) ([]PresBlock, 
 		return worktreeBlocks(result, isError), true
 	case "cron_update", "cron_delete", "cron_pause", "cron_resume", "git_add", "save_memory", "delete_memory",
 		"sleep", "lanchat", "im", "desktop_control", "restart", "exit_worktree", "cancel_agent", "teammate_shutdown",
-		"team_delete", "stop_share", "start_share", "clipboard", "compact_context", "set_goal", "remember_refusal", "forget_refusal":
+		"team_delete", "stop_share", "start_share", "clipboard", "compact_context", "set_goal", "complete_goal", "wait_for_external", "remember_refusal", "forget_refusal":
 		return shortResultBlocks(toolName, result, isError), true
 	case "git_status", "git_log", "git_commit", "git_diff", "git_show", "git_blame", "pr_delta", "merge_worktree",
 		"git_stash_list", "git_branch_list", "git_remote", "git_stash":

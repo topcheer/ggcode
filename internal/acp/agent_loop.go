@@ -236,6 +236,8 @@ func (al *AgentLoop) Dispose() {
 		al.registry.Unregister((&tool.CompactContextTool{}).Name())
 		al.registry.Unregister((&tool.RecallCompactedTool{}).Name())
 		al.registry.Unregister((&tool.SetGoalTool{}).Name())
+		al.registry.Unregister((&tool.CompleteGoalTool{}).Name())
+		al.registry.Unregister((&tool.WaitForExternalTool{}).Name())
 		al.ownsTurnTools = false
 	}
 	if al.askUser != nil {
