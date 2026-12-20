@@ -43,10 +43,15 @@ func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
 	if tc.ID == "" && tc.Name == "" && len(tc.Arguments) == 0 {
 		return
 	}
+	if hiddenAgentTool(tc.Name) {
+		s.skipHiddenAgentTool(tc, true)
+		return
+	}
 	target := s.findRunningTool(tc)
 	if target == nil {
 		s.currentAssistant = nil
-		s.currentReasoning = nil
+		// A tool call ends the thinking block; its duration freezes here.
+		s.endReasoning(time.Now())
 		target = s.appendEntry(&Entry{
 			Kind: EntryTool,
 			Tool: ToolState{
@@ -72,6 +77,7 @@ func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
 		}
 		s.refreshEntry(target)
 	}
+	s.syncTodosFromTool(target.Tool.Name, target.Tool.Args)
 	s.SetStatus("Preparing " + toolDisplayLabel(target.Tool.Name, target.Tool.Args) + "\u2026")
 }
 
@@ -79,10 +85,15 @@ func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
 // it is updated in place (never duplicated), otherwise a new running row is
 // appended.
 func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
+	if hiddenAgentTool(tc.Name) {
+		s.skipHiddenAgentTool(tc, true)
+		return
+	}
 	target := s.findRunningTool(tc)
 	if target == nil {
 		s.currentAssistant = nil
-		s.currentReasoning = nil
+		// A tool call ends the thinking block; its duration freezes here.
+		s.endReasoning(time.Now())
 		target = s.appendEntry(&Entry{
 			Kind: EntryTool,
 			Tool: ToolState{
@@ -108,6 +119,7 @@ func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
 		}
 		s.refreshEntry(target)
 	}
+	s.syncTodosFromTool(target.Tool.Name, target.Tool.Args)
 	s.SetStatus("Running " + toolDisplayLabel(target.Tool.Name, target.Tool.Args) + "\u2026")
 }
 
@@ -115,10 +127,17 @@ func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
 // exists (for example a provider/runtime emitted only a result event), a
 // completed tool row is still rendered so tool activity never disappears.
 func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr bool) {
+	if hiddenAgentTool(tc.Name) {
+		// A result for a hidden tool never gets a row of its own; a placeholder
+		// created by an earlier nameless chunk is dropped here.
+		s.skipHiddenAgentTool(tc, false)
+		return
+	}
 	target := s.findRunningTool(tc)
 	if target == nil {
 		s.currentAssistant = nil
-		s.currentReasoning = nil
+		// A tool call ends the thinking block; its duration freezes here.
+		s.endReasoning(time.Now())
 		// No start event was ever seen, so StartedAt/Duration stay zero: the
 		// row renders without a duration instead of a fabricated one.
 		target = s.appendEntry(&Entry{
@@ -166,6 +185,7 @@ func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr 
 		s.SetStatus("Tool finished: " + label)
 	}
 	s.detectImagesInEntry(target, true)
+	s.syncTodosFromTool(target.Tool.Name, target.Tool.Args)
 }
 
 // serverToolText extracts a readable description from a server-tool event.

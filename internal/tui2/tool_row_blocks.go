@@ -234,7 +234,7 @@ func checkGlyph(status toolpkg.CheckStatus) (glyph string, role toolpkg.Role) {
 	case toolpkg.CheckDone:
 		return "[x] ", toolpkg.RoleSuccess
 	case toolpkg.CheckActive:
-		return "[>] ", toolpkg.RoleWarning
+		return "[.] ", toolpkg.RoleWarning
 	default:
 		return "[ ] ", toolpkg.RoleMuted
 	}

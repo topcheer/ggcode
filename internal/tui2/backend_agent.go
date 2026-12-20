@@ -25,6 +25,12 @@ type AgentBackend struct {
 	ag     *agent.Agent
 	policy permission.PermissionPolicy
 
+	// agentContext reads a sub-agent/teammate event ring for the full-screen
+	// agent view. The runtime (cmd/ggcode) injects it once the subagent and
+	// swarm managers exist; the agent layer itself owns no manager reference.
+	agentContextMu sync.RWMutex
+	agentContext   func(ctx context.Context, agentID string) (*AgentContextSnapshot, error)
+
 	mu          sync.Mutex
 	usage       provider.TokenUsage
 	store       session.Store
@@ -405,6 +411,26 @@ func (b *AgentBackend) AllowToolAlways(toolName string) {
 	if pol != nil {
 		pol.SetOverride(toolName, permission.Allow)
 	}
+}
+
+// SetAgentContextFn injects the worker-event reader backing AgentContext. It
+// is called by the runtime wiring after the subagent/swarm managers are built.
+func (b *AgentBackend) SetAgentContextFn(fn func(ctx context.Context, agentID string) (*AgentContextSnapshot, error)) {
+	b.agentContextMu.Lock()
+	b.agentContext = fn
+	b.agentContextMu.Unlock()
+}
+
+// AgentContext returns a worker's ordered event stream for the full-screen
+// agent view, or an error when no runtime reader is attached.
+func (b *AgentBackend) AgentContext(ctx context.Context, agentID string) (*AgentContextSnapshot, error) {
+	b.agentContextMu.RLock()
+	fn := b.agentContext
+	b.agentContextMu.RUnlock()
+	if fn == nil {
+		return nil, errors.New("tui2: agent context is not available in this session")
+	}
+	return fn(ctx, agentID)
 }
 
 func (b *AgentBackend) RunTurn(ctx context.Context, prompt string, req TurnRequest) error {

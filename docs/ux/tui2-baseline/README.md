@@ -217,3 +217,125 @@ Tests: `internal/tui2/dropdown_test.go` (trigger-only sidebar, anchored panel,
 keyboard and mouse picks, Esc, filter keeps rows inline, status-bar dropdowns,
 no stacking on an open layer) plus `widgets/dropdown_test.go` and
 `opentui/dropdown_test.go` in go-opentui.
+
+## Render polish (2026-12-20)
+
+Transcript polish modelled on the reference TUI (collapsed thinking rows carry
+their duration, tool calls preview their body, todos surface in the sidebar).
+
+### Thinking rows
+
+- Expanded thinking renders as **markdown** through the assistant path
+  (`newMarkdownNodeWith`) with a muted base style (muted headings, bullets and
+  links; code keeps its colours). No whole-block italics. Height comes from
+  `markdownHeightWithTables`, exactly like assistant text.
+- The collapsed header reads `Thinking 10.3s`. `Entry.ReasoningStarted` is
+  stamped on every creation path (`flushDeltas`, `appendReasoningText`, the
+  `</think>` promotion); `Entry.ReasoningDuration` freezes when the block ends
+  (first assistant delta, a tool/agent row, `finishTurn`). While open, the
+  existing 1s elapsed ticker also calls `refreshOpenReasoningRows`. Restored
+  history has no timing and shows `Thinking · N chars`.
+- Strings go through `trUI` (`Thinking`, `char`/`chars`; zh: 思考, 字符).
+
+### Tool rows: 12-line preview
+
+- A collapsed tool row is the header plus up to `toolPreviewLines = 12` body
+  lines. Click (or Alt+E) toggles the full body and back. When lines are
+  hidden the header suffix adds `+N lines · click` (`Read entry.go · 0.1s ·
+  +37 lines · click`); a body that fits stays bare. Spawn rows keep only their
+  `click` (they open the agent panel).
+- The cap lives in the item layer: `toolBodyPlanFor(e, cw)` projects the
+  width-independent item plan into the items to draw plus the hidden count,
+  cached per (width, expanded) on the entry. `toolBodyHeight` and
+  `addToolBodyNodes` both consume that plan, so VirtualList measurement and
+  drawing cannot disagree. The item plan is validated on every access before
+  the plan cache is consulted: a streamed result, a state flag or a language
+  switch rebuilds the items and with them the cached projection, even at an
+  unchanged width (otherwise a finished row kept its "waiting for result"
+  placeholder).
+- Partially showable items (text/meta/rich/code/output/diff) are cut to the
+  remaining lines with a trailing `…`; code is cut through the real
+  `CodeBlock` measurement (long lines wrap, gutters shift); output panels keep
+  whole lines and end on a muted `…` row. Atomic items (labels, tables,
+  checklist rows) are shown whole or hidden together with everything after
+  them; a label is dropped when the section it titles cannot start.
+
+### Todos
+
+- `checkGlyph` renders `[x]` done, `[.]` in progress, `[ ]` pending (inline
+  `todo_write` checklist is visible through the preview).
+- Sidebar **TODO** section between the history list and the dashboard, only
+  while the session has todos: title `TODO 2/5`, rows `glyph content`
+  truncated to width, at most six rows then `+N more` (zh: `+N 更多`). Any row
+  or the title opens `OpenTasks`. Height is budgeted in `applySidebarHeights`
+  (`todoH` in `nonHistory`, `total`, `fixed`), so it follows the compact
+  layout and `applySidebarAuto` like the other sections.
+- Live state: `applyToolChunk/Done/Result` call `syncTodosFromTool`, which
+  parses the `todo_write` arguments (`{"todos":[{id,content,status}]}`); an
+  empty list clears the section, a partial JSON chunk is ignored. Restored
+  sessions (`New`, `SetMessages`, `AppendMessage`) replay the last
+  `todo_write` from history; `NewSession` clears it (the host's `OnNewSession`
+  path reaches the same state through `SetMessages(nil)`).
+
+Tests: `internal/tui2/render_polish_test.go` (markdown thinking, live and
+frozen thinking durations, preview cap / atomic items / height parity /
+click toggle / result arriving at a constant width, sidebar TODO section
+live + restored + narrow layout) plus the updated `tool_row_test.go`,
+`shortcuts_test.go`, `history_tool_test.go`, `shell_test.go` and
+`tool_row_blocks_test.go` assertions.
+
+## Agents sidebar + full-screen view (2026-12-20)
+
+Sub-agent and swarm progress left the main transcript. The chat panel now
+reads as a conversation with the leader; the workers live in the sidebar, in a
+full-screen view and in the status strip. Files: `internal/tui2/agent_sidebar.go`,
+`internal/tui2/agent_view.go`, `agents.go`, `agent_panels.go`.
+
+- **Hidden orchestration rows.** `hiddenAgentTool(name)` hides every
+  `ToolCategoryAgent` call from the transcript (chunk, call-done, result and
+  restored history) except the keep-list whose results the user reads:
+  `delegate`, `leader_inbox`, `teammate_results`, `team_review_digest`,
+  `wait_agent`. The category map (`internal/tool/category.go`) stays the
+  source of truth, so new `task_*` / `swarm_*` / `cron_*` / `*_namedagent`
+  tools hide without further edits. A nameless first chunk still creates the
+  usual placeholder row; it is dropped again as soon as the name arrives.
+- **Sub-agent progress rows** (`EntrySubagent`) are no longer appended to
+  `s.entries`. The records stay in `agentEntries`: `/export` appends an
+  `### Agent` block per tracked agent, `/info` counts them, and `/find`
+  indexes them (an agent hit opens the full-screen view instead of scrolling).
+- **Sidebar `SUBAGENTS n/m` section** between History and the dashboard, visible
+  only while agents are tracked: header with running/total counts (click opens
+  the Agents panel), one row per agent - status dot, name, elapsed, current
+  tool or status - capped at six rows followed by `+N more`. Row click opens the
+  full-screen view. Elapsed time (`StartedAt` stamped at first sight, `Duration`
+  frozen at completion) ticks once per second while any agent runs, including
+  after the leader's turn ended (teammates keep working). The section is part
+  of `applySidebarHeights`: it never exceeds a third of the usable height and
+  yields before the fixed chrome.
+- **Full-screen agent view** (`OpenAgentView`): header `name · status · elapsed
+  · kind[ · model]`, then the agent's conversation rendered with the main
+  panel's vocabulary - text as Markdown, `Thinking · N chars` rows that expand
+  into muted Markdown, tool rows with the shared label/suffix helpers whose
+  bodies use `addToolBodyNodes` when expanded. Data comes from
+  `Backend.AgentContext`, which the runtime backs with the same rings the
+  `subagent_context` tool reads (`subagent.Manager.Snapshot/RecentEvents` for
+  `agent-*`, `swarm.Manager.TeammateSnapshot` for `tm-*`); a tool result fills
+  the matching open call so call and output share one row. Without a ring (or
+  on error) the view falls back to the streamed `AgentState` text/reasoning and
+  says so in a notice row. Live updates re-fetch at most once per second and
+  keep the scroll position unless the viewport is at the bottom (then it
+  follows). Esc returns to the transcript. Openers: sidebar rows, the status
+  strip, `/find` hits, Enter inside the agent list panels (Agent loop /
+  Subagents / Swarm) and Enter in the `/agents` overview (first running agent,
+  else the most recent one). `Alt+A` opens the overview.
+- **Status strip** `◆ N agents` between the status message and the sidebar
+  hint: bold while something runs, dim once everything finished, click opens
+  the Agents panel. Hidden without agents and below 60 columns so the
+  mode/model controls stay visible.
+
+Tests: `internal/tui2/agent_sidebar_test.go` (predicate, hidden rows incl.
+placeholder and restored history, find jump, sidebar section incl. `+N more`
+and tight-height layout, full view render/toggle/Esc/fallback/live follow,
+status strip) and `agents_test.go` (streaming feeds the sidebar and panel,
+teammate view, row click opens the view and follows output, spawn results stay
+out of the transcript, export/find/info keep agent output, Enter openers).

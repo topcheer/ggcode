@@ -268,14 +268,18 @@ type Shell struct {
 	backend                Backend
 	nav                    *opentui.Navigator
 
-	brand                  *widgets.Text
-	headerTitle            *widgets.Text
-	headerHint             *widgets.Text
-	sidebarWrap            *core.Node
-	sidebarLogo            *core.Node
-	sidebarDash            *core.Node
-	sidebarDashRows        []sidebarDashRow
-	sidebarDashHover       int
+	brand            *widgets.Text
+	headerTitle      *widgets.Text
+	headerHint       *widgets.Text
+	sidebarWrap      *core.Node
+	sidebarLogo      *core.Node
+	sidebarDash      *core.Node
+	sidebarDashRows  []sidebarDashRow
+	sidebarDashHover int
+	sidebarTodo      *core.Node
+	sidebarTodoHover int
+	// todos is the live todo_write list shown in the sidebar TODO section.
+	todos                  []toolpkg.Todo
 	sidebarSkillCountCache int
 	sidebarSkillCountAt    time.Time
 	sidebarMCPValueCache   string
@@ -426,6 +430,14 @@ type Shell struct {
 	subagentsPanel *listPanelState
 	swarmPanel     *listPanelState
 	agentLivePanel *listPanelState
+	// agentSidebar is the right-sidebar SubAgents section, agentsStrip the
+	// bottom "N agents" status segment, agentView the open full-screen view,
+	// and agentTickStop the 1s elapsed ticker kept alive while agents run
+	// (see agent_sidebar.go / agent_view.go).
+	agentSidebar  *agentSidebarState
+	agentsStrip   *widgets.Text
+	agentView     *agentViewState
+	agentTickStop func()
 
 	mcpPanel               *listPanelState
 	mcpInfos               []MCPInfo
@@ -632,6 +644,9 @@ func New(opts Options) *Shell {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
 
+	// Restore the todo list before the sidebar is built so the TODO section
+	// is budgeted from the first layout.
+	s.replayTodosFromMessages(opts.Messages)
 	s.buildHeader(root)
 	body := s.buildBody(root)
 	_ = body
@@ -644,7 +659,9 @@ func New(opts Options) *Shell {
 	s.historyNav = -1
 	s.lastPrompt = lastUserPromptFromMessages(opts.Messages)
 	for _, m := range opts.Messages {
-		s.appendEntry(entryFromMessage(m), false)
+		if e := restoredEntry(m); e != nil {
+			s.appendEntry(e, false)
+		}
 	}
 	s.detectImagesInEntries(0, len(s.entries), false)
 	s.list.Reload(len(s.entries))
@@ -662,6 +679,7 @@ func New(opts Options) *Shell {
 	if w, _ := s.app.Size(); w > 0 {
 		s.applySidebarAuto(w)
 		s.updateShortcutHint(w)
+		s.updateAgentsStripVisibility(w)
 	}
 	if lang := strings.TrimSpace(opts.Language); lang != "" {
 		s.SetLanguage(lang)
@@ -701,6 +719,7 @@ func (s *Shell) handleResize(w, h int) {
 	}
 	s.applySidebarAuto(w)
 	s.updateShortcutHint(w)
+	s.updateAgentsStripVisibility(w)
 }
 
 // updateShortcutHint keeps the persistent ctrl+b sidebar hint visible only
@@ -998,6 +1017,17 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarGapHistoryDash = s.newSidebarSpacer("tui2.sidebar.gap.historyDash")
 	s.sidebarWrap.AddChild(s.sidebarGapHistoryDash)
 
+	// The TODO section sits between the history list and the dashboard and is
+	// only visible while the session has todos (see sidebar_todo.go).
+	s.sidebarTodoHover = -1
+	s.sidebarTodo = s.newSidebarTodo()
+	s.sidebarWrap.AddChild(s.sidebarTodo)
+
+	// SubAgents section: after the todos and before the dashboard, visible
+	// only while agents are tracked (height budget in applySidebarHeights).
+	s.agentSidebar = s.newSidebarAgentsSection()
+	s.sidebarWrap.AddChild(s.agentSidebar.node)
+
 	s.sidebarDash = s.newSidebarDashboard()
 	s.sidebarWrap.AddChild(s.sidebarDash)
 	s.sidebarGapFooter = s.newSidebarSpacer("tui2.sidebar.gap.footer")
@@ -1214,6 +1244,11 @@ func (s *Shell) buildStatus(root *core.Node) {
 	s.statusText.Node.Style.FlexShrink = 1
 	bar.AddChild(s.statusText.Node)
 
+	// "N agents" segment: click opens the agent list; hidden without agents
+	// or on narrow terminals (updateAgentsStripVisibility).
+	s.agentsStrip = s.newAgentsStrip()
+	bar.AddChild(s.agentsStrip.Node)
+
 	s.sidebarToggleHint = widgets.NewText("tui2.status.shortcut", widgets.TextOptions{
 		Text:  "ctrl+b sidebar",
 		Style: core.Style{Fg: th.Muted, Bg: th.Panel, Dim: true},
@@ -1294,6 +1329,7 @@ func (s *Shell) bindKeys() {
 		{"model.open", "alt+m", "Model picker", s.OpenModelPicker},
 		{"image.preview_latest", "alt+i", "Preview latest image", s.OpenLatestImagePreview},
 		{"toasts.open", "alt+t", "Notification history", s.OpenToastHistory},
+		{"agents.open", "alt+a", "Agents & teams", s.OpenAgents},
 		{"bookmark.toggle", "alt+b", "Bookmark latest response", s.toggleBookmarkLatest},
 		{"message.copy_last", "alt+c", "Copy latest response", s.copyLastResponse},
 		{"selection.copy", "ctrl+shift+c", "Copy selection", func() { s.app.CopySelection() }},
@@ -1393,10 +1429,16 @@ func (s *Shell) Run() error {
 }
 
 func (s *Shell) markdownOpts(text string) widgets.MarkdownOptions {
+	return s.markdownOptsBase(text, core.Style{Fg: s.theme.Text})
+}
+
+// markdownOptsBase is markdownOpts around a custom base text style. Thinking
+// blocks use it to render markdown in the muted colour instead of italics.
+func (s *Shell) markdownOptsBase(text string, base core.Style) widgets.MarkdownOptions {
 	th := s.theme
 	return widgets.MarkdownOptions{
 		Text:            text,
-		Style:           core.Style{Fg: th.Text},
+		Style:           base,
 		HeadingStyle:    core.Style{Fg: th.Accent, Bold: true},
 		InlineCodeStyle: core.Style{Fg: th.Cyan, Bg: th.CodeBg},
 		LinkStyle:       core.Style{Fg: th.Accent, Underline: true},
@@ -1422,6 +1464,18 @@ func (s *Shell) markdownOpts(text string) widgets.MarkdownOptions {
 			}
 		},
 	}
+}
+
+// reasoningMarkdownOpts tones a thinking block down: muted base text with
+// muted headings, bullets and links instead of the accent colours assistant
+// prose gets. Code and inline code keep their colours so structure survives.
+func (s *Shell) reasoningMarkdownOpts(text string) widgets.MarkdownOptions {
+	th := s.theme
+	opts := s.markdownOptsBase(text, core.Style{Fg: th.Muted})
+	opts.HeadingStyle = core.Style{Fg: th.Muted, Bold: true}
+	opts.BulletStyle = core.Style{Fg: th.Muted}
+	opts.LinkStyle = core.Style{Fg: th.Muted, Underline: true}
+	return opts
 }
 
 const (
@@ -1558,7 +1612,10 @@ func (s *Shell) updateTranscriptVisibility() {
 
 // AppendMessage adds a transcript row and keeps the list stuck to the bottom.
 func (s *Shell) AppendMessage(m Message) {
-	s.appendEntry(entryFromMessage(m), true)
+	if e := restoredEntry(m); e != nil {
+		s.appendEntry(e, true)
+	}
+	s.syncTodosFromTool(m.ToolName, m.ToolArgs)
 }
 
 // SetStatus updates the bottom status line, appending the queued follow-up
@@ -2047,6 +2104,7 @@ func (s *Shell) startSpinner() {
 	}
 	s.elapsedStop = s.app.AddTicker(interval, func(time.Time) {
 		s.refreshRunningToolRows()
+		s.refreshOpenReasoningRows()
 	})
 }
 
@@ -2279,10 +2337,11 @@ func (s *Shell) SetMessages(msgs []Message) {
 	s.resetHistoryFromMessages(msgs)
 	s.lastPrompt = lastUserPromptFromMessages(msgs)
 	for _, m := range msgs {
-		e := entryFromMessage(m)
-		e.ID = fmt.Sprintf("entry-%d", s.nextEntryID)
-		s.nextEntryID++
-		s.entries = append(s.entries, e)
+		if e := restoredEntry(m); e != nil {
+			e.ID = fmt.Sprintf("entry-%d", s.nextEntryID)
+			s.nextEntryID++
+			s.entries = append(s.entries, e)
+		}
 	}
 	s.detectImagesInEntries(0, len(s.entries), false)
 	s.list.Reload(len(s.entries))
@@ -2290,6 +2349,8 @@ func (s *Shell) SetMessages(msgs []Message) {
 	if len(s.entries) > 0 {
 		s.list.ScrollToBottom()
 	}
+	s.replayTodosFromMessages(msgs)
+	s.refreshSidebarTodos()
 	s.updateInfo()
 }
 
@@ -2479,6 +2540,10 @@ func (s *Shell) NewSession() {
 	s.ClearTranscript()
 	s.lastPrompt = ""
 	s.history = nil
+	// A fresh session owns a fresh todo list; the sidebar section hides with
+	// it (the host's OnNewSession path reaches the same state via
+	// SetMessages(nil)).
+	s.clearTodos()
 	s.composer.SetValue("")
 	s.scheduleDraftSave("")
 	s.clearSidebarFilter(false)
@@ -2974,7 +3039,7 @@ func (s *Shell) flushDeltas(turn int) {
 	if reasoning != "" {
 		s.currentAssistant = nil
 		if s.currentReasoning == nil {
-			s.currentReasoning = s.appendEntry(&Entry{Kind: EntryReasoning, Text: reasoning}, false)
+			s.currentReasoning = s.appendEntry(newReasoningEntry(reasoning), false)
 		} else {
 			s.currentReasoning.Text += reasoning
 			s.refreshEntry(s.currentReasoning)
@@ -3052,7 +3117,9 @@ func (s *Shell) appendAssistantText(text string) {
 	if text == "" {
 		return
 	}
-	s.currentReasoning = nil
+	// Assistant text ends the thinking block: freeze its duration so the
+	// header stops ticking once the answer starts.
+	s.endReasoning(time.Now())
 	if s.currentAssistant == nil {
 		s.currentAssistant = s.appendEntry(&Entry{Kind: EntryAssistant, Text: text}, false)
 		return
@@ -3067,7 +3134,7 @@ func (s *Shell) appendReasoningText(text string) {
 	}
 	s.currentAssistant = nil
 	if s.currentReasoning == nil {
-		s.currentReasoning = s.appendEntry(&Entry{Kind: EntryReasoning, Text: text}, false)
+		s.currentReasoning = s.appendEntry(newReasoningEntry(text), false)
 		return
 	}
 	s.currentReasoning.Text += text
@@ -3096,6 +3163,7 @@ func (s *Shell) promoteAssistantToReasoning(prefix string) {
 		s.currentAssistant.Kind = EntryReasoning
 		s.currentAssistant.Text = moved
 		s.currentAssistant.Expanded = true
+		stampReasoningStart(s.currentAssistant)
 		s.currentReasoning = s.currentAssistant
 		s.refreshEntry(s.currentAssistant)
 	} else {
@@ -3189,6 +3257,10 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			if int64(turn) != s.activeTurn.Load() {
 				return
 			}
+			// Render text/reasoning deltas queued before this call first, so
+			// the thinking block that precedes it lands above the tool row
+			// and freezes at the right moment.
+			s.flushDeltas(turn)
 			s.applyToolChunk(tc)
 		})
 	case provider.StreamEventToolCallDone:
@@ -3197,6 +3269,7 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			if int64(turn) != s.activeTurn.Load() {
 				return
 			}
+			s.flushDeltas(turn)
 			s.applyToolCallDone(tc)
 		})
 	case provider.StreamEventToolResult:
@@ -3207,6 +3280,7 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			if int64(turn) != s.activeTurn.Load() {
 				return
 			}
+			s.flushDeltas(turn)
 			s.applyToolResult(tc, result, isErr)
 		})
 	case provider.StreamEventDone:
@@ -3282,7 +3356,9 @@ func (s *Shell) startTurn(prompt string, images []attachedImage) {
 	s.confirmAction = ""
 	s.confirmUntil = time.Time{}
 	s.currentAssistant = nil
-	s.currentReasoning = nil
+	// finishTurn already froze the previous block; a leftover (aborted turn)
+	// must not keep ticking into this one.
+	s.endReasoning(time.Now())
 	s.systemStatusEntry = nil
 	s.thinkMode = false
 	s.thinkPartial = ""
@@ -3402,7 +3478,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 	}
 	s.stopSpinner()
 	s.currentAssistant = nil
-	s.currentReasoning = nil
+	s.endReasoning(finishedAt)
 	s.resetStreamPending(turn)
 	s.activeTurn.Store(0)
 	s.updateInfo()

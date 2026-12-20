@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/widgets"
 )
 
@@ -164,6 +165,7 @@ func (s *Shell) OpenAgentLive(agentID string) {
 				pl.updateDetail()
 			}
 		},
+		OnKey:   s.agentPanelEnterKey,
 		OnClose: func() { s.agentLivePanel = nil },
 	})
 	if p != nil {
@@ -243,6 +245,7 @@ func (s *Shell) OpenSubagents() {
 				pl.updateDetail()
 			}
 		},
+		OnKey:   s.agentPanelEnterKey,
 		OnClose: func() { s.subagentsPanel = nil },
 	})
 	if p != nil {
@@ -401,6 +404,7 @@ func (s *Shell) OpenSwarm() {
 				pl.updateDetail()
 			}
 		},
+		OnKey:   s.agentPanelEnterKey,
 		OnClose: func() { s.swarmPanel = nil },
 	})
 	if p != nil {
@@ -408,8 +412,8 @@ func (s *Shell) OpenSwarm() {
 	}
 }
 
-// refreshAgentPanels pushes an agent update into any live panels and the
-// sidebar dashboard.
+// refreshAgentPanels pushes an agent update into any live panels, the sidebar
+// SubAgents section, the bottom status strip and the sidebar dashboard.
 func (s *Shell) refreshAgentPanels() {
 	if s.agentLivePanel != nil {
 		s.agentLivePanel.refreshLive()
@@ -423,7 +427,29 @@ func (s *Shell) refreshAgentPanels() {
 	if s.agentsOpen {
 		s.refreshAgentsPanel()
 	}
+	s.refreshSidebarAgents()
+	s.refreshAgentsStrip()
 	s.refreshSidebarDashboard()
+}
+
+// agentPanelEnterKey is the OnKey hook of the agent list panels: Enter on a
+// selected agent closes the panel and opens that agent's full-screen view.
+// Team rows and other keys are left to the panel.
+func (s *Shell) agentPanelEnterKey(p *listPanelState, ev *core.KeyEvent) bool {
+	if p == nil || ev.Key != core.KeyEnter {
+		return false
+	}
+	item, ok := p.selected()
+	if !ok || strings.HasPrefix(item.ID, "team:") {
+		return false
+	}
+	id := strings.TrimPrefix(item.ID, "mate:")
+	if s.agents[id] == nil {
+		return false
+	}
+	p.close()
+	s.OpenAgentView(id)
+	return true
 }
 
 // subagentCounts reports active (not done) and total tracked subagents.

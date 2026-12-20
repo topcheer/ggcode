@@ -29,6 +29,11 @@ type AgentState struct {
 	Done        bool
 	Expanded    bool
 	Updated     time.Time
+	// StartedAt is stamped when the agent is first seen; Duration freezes at
+	// Done. Together they drive the elapsed column in the sidebar SubAgents
+	// section and the full-screen view header (unknown timing renders empty).
+	StartedAt time.Time
+	Duration  time.Duration
 }
 
 // AgentUpdate is an incremental update pushed by the subagent or swarm
@@ -86,7 +91,9 @@ func copyAgentState(st *AgentState) AgentState {
 }
 
 // HandleAgentUpdate merges an incremental subagent/teammate update and
-// refreshes both the transcript row and the live Agents panel.
+// refreshes the surfaces that show agents: the sidebar SubAgents section, an
+// open full-screen view, the live Agents panels and the status strip. It no
+// longer adds a main-transcript row (see agent_sidebar.go).
 func (s *Shell) HandleAgentUpdate(up AgentUpdate) {
 	if s == nil {
 		return
@@ -110,7 +117,7 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 	}
 	st := s.agents[id]
 	if st == nil {
-		st = &AgentState{ID: id, Kind: "subagent"}
+		st = &AgentState{ID: id, Kind: "subagent", StartedAt: time.Now()}
 		s.agents[id] = st
 		s.agentOrder = append(s.agentOrder, id)
 	}
@@ -147,6 +154,9 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 	if up.Done {
 		st.Done = true
 		st.CurrentTool = ""
+		if st.Duration == 0 {
+			st.Duration = toolDurationSince(st.StartedAt, time.Now())
+		}
 		if up.IsError {
 			st.Status = "failed"
 		} else if st.Status == "" || st.Status == "working" || st.Status == "streaming" || st.Status == "running" {
@@ -165,6 +175,10 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 	if label == "" {
 		label = st.ID
 	}
+	// Agent progress no longer renders as a main-transcript row: the sidebar
+	// SubAgents section lists every agent and the full-screen view shows its
+	// conversation. The EntrySubagent record stays (in agentEntries, not in
+	// s.entries) so export, find and /info keep including agent output.
 	entry := s.agentEntries[id]
 	if entry == nil {
 		entry = &Entry{
@@ -174,16 +188,11 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 		}
 		s.agentEntries[id] = entry
 		s.currentAssistant = nil
-		s.currentReasoning = nil
-		s.appendEntry(entry, false)
+		s.endReasoning(time.Now())
 		s.SetStatus(fmt.Sprintf("Agent %s %s", label, statusWord(st)))
 	} else {
-		expanded := entry.Agent.Expanded
-		st.Expanded = expanded
 		entry.Agent = copyAgentState(st)
-		entry.Agent.Expanded = expanded
 		entry.Done = st.Done
-		s.refreshEntry(entry)
 		if st.Done {
 			if st.IsError {
 				s.SetStatus("Agent failed: " + label)
@@ -196,6 +205,7 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 			s.SetStatus("Agent " + label + " streaming\u2026")
 		}
 	}
+	s.refreshAgentViewFor(id)
 	s.refreshAgentPanels()
 }
 
@@ -245,8 +255,24 @@ func (s *Shell) OpenAgents() {
 	md.Node.Style.Width = core.Percent(100)
 	dlg.Body.AddChild(md.Node)
 	bindDialogScrollKeys(dlg)
+	// Enter opens the full-screen view of the first running (or most recent)
+	// agent; a specific agent is one click away from the sidebar rows.
+	origAgentsKey := dlg.Root.KeyFunc
+	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		if ev.Key == core.KeyEnter {
+			if id := s.primaryAgentID(); id != "" {
+				dlg.Close()
+				s.OpenAgentView(id)
+				return true
+			}
+		}
+		if origAgentsKey != nil {
+			return origAgentsKey(n, ev)
+		}
+		return false
+	}
 	hint := widgets.NewText("agents.hint", widgets.TextOptions{
-		Text:  "live \u00b7 \u2191\u2193 pgup/pgdn scroll \u00b7 esc close",
+		Text:  "live \u00b7 " + s.trUI("enter open") + " \u00b7 " + s.trUI("\u2191\u2193 pgup/pgdn scroll \u00b7 esc close"),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
@@ -288,9 +314,9 @@ func (s *Shell) refreshAgentsPanel() {
 	}
 	if s.agentsHint != nil {
 		if active > 0 {
-			s.agentsHint.SetText(fmt.Sprintf("%d active \u00b7 %d total \u00b7 live \u00b7 esc close", active, len(s.agentOrder)))
+			s.agentsHint.SetText(fmt.Sprintf("%d active \u00b7 %d total \u00b7 live \u00b7 %s \u00b7 %s", active, len(s.agentOrder), s.trUI("enter open"), s.trUI("esc close")))
 		} else if len(s.agentOrder) > 0 {
-			s.agentsHint.SetText(fmt.Sprintf("%d agents \u00b7 live \u00b7 esc close", len(s.agentOrder)))
+			s.agentsHint.SetText(fmt.Sprintf("%d agents \u00b7 live \u00b7 %s \u00b7 %s", len(s.agentOrder), s.trUI("enter open"), s.trUI("esc close")))
 		}
 	}
 }

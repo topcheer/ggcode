@@ -64,6 +64,13 @@ type fakeBackend struct {
 	compactErr    error
 	compactBlock  <-chan struct{}
 	compactBegun  chan struct{}
+
+	// agentCtx serves AgentContext (full-screen agent view); agentCtxErr
+	// models a runtime without an event ring. Calls are counted so tests can
+	// assert the view's refresh throttling.
+	agentCtx     map[string]*AgentContextSnapshot
+	agentCtxErr  error
+	agentCtxCall int
 }
 
 func (f *fakeBackend) Info() SessionInfo {
@@ -211,6 +218,31 @@ func (f *fakeBackend) AllowToolAlways(toolName string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.allow = append(f.allow, toolName)
+}
+
+func (f *fakeBackend) AgentContext(ctx context.Context, agentID string) (*AgentContextSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentCtxCall++
+	if f.agentCtxErr != nil {
+		return nil, f.agentCtxErr
+	}
+	snap := f.agentCtx[agentID]
+	if snap == nil {
+		return nil, fmt.Errorf("unknown worker %q", agentID)
+	}
+	copySnap := *snap
+	copySnap.Events = append([]AgentContextEvent(nil), snap.Events...)
+	return &copySnap, nil
+}
+
+func (f *fakeBackend) setAgentContext(id string, events ...AgentContextEvent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.agentCtx == nil {
+		f.agentCtx = map[string]*AgentContextSnapshot{}
+	}
+	f.agentCtx[id] = &AgentContextSnapshot{AgentID: id, Kind: "subagent", Status: "running", Events: events}
 }
 
 func (f *fakeBackend) CyclePermissionMode() (string, error) {
@@ -385,6 +417,29 @@ func clickCell(t *testing.T, sim tcell.SimulationScreen, x, y int) {
 	sim.InjectMouse(x, y, tcell.ButtonNone, 0)
 }
 
+// settledRowContaining waits until the screen stops changing (two identical
+// captures in a row) and returns the row holding want. Tool previews and
+// markdown bodies are measured asynchronously, so the first frame that shows a
+// header may not be the frame a click lands on; clicking from that frame
+// misses the row when another test has warmed the measure cache first.
+func settledRowContaining(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, want string) int {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	var prev string
+	for time.Now().Before(deadline) {
+		cur := uiText(t, app, sim)
+		if cur == prev {
+			if row := rowContaining(cur, want); row >= 0 {
+				return row
+			}
+		}
+		prev = cur
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("screen never settled on a row containing %q; screen:\n%s", want, prev)
+	return -1
+}
+
 func typeAndEnter(sim tcell.SimulationScreen, text string) {
 	sim.InjectKeyBytes([]byte(text))
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
@@ -540,8 +595,9 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 		t.Fatalf("expanded tool args missing:\n%s", text)
 	}
 
-	// Click the thinking row to expand reasoning.
-	y = rowContaining(text, "28 chars")
+	// Click the thinking row (its header reads "Thinking <duration>") to
+	// expand reasoning.
+	y = rowContaining(text, "Thinking")
 	if y < 0 {
 		t.Fatalf("thinking row not found:\n%s", text)
 	}
