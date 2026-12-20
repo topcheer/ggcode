@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -649,5 +650,24 @@ func TestParseCronDelay(t *testing.T) {
 				t.Fatalf("parseCronDelay(%q, %v) = %v, want %v", tc.after, tc.afterSeconds, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestParseCronDelayAfterSecondsOverflowGuard pins the pre-multiplication
+// bound: a huge after_seconds must be rejected as >90 days, not allowed to
+// overflow time.Duration into a small positive delay.
+func TestParseCronDelayAfterSecondsOverflowGuard(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("after_seconds cannot overflow time.Duration on 32-bit int")
+	}
+	// (2^63 / 1s) * 2 + 2 = 18446744074s; multiplying by time.Second wraps
+	// to a positive ~290ms duration without the guard.
+	secs := int((uint64(1)<<63)/uint64(time.Second)*2 + 2)
+	d, err := parseCronDelay("", &secs)
+	if err == nil {
+		t.Fatalf("parseCronDelay(after_seconds=%d) = %v, want a 90-day-limit error", secs, d)
+	}
+	if !strings.Contains(err.Error(), "90-day limit") {
+		t.Fatalf("error = %q, want it to mention the 90-day limit", err)
 	}
 }

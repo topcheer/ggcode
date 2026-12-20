@@ -360,7 +360,17 @@ func parseCronDelay(after string, afterSeconds *int) (time.Duration, error) {
 		}
 		d = parsed
 	} else {
-		d = time.Duration(*afterSeconds) * time.Second
+		secs := *afterSeconds
+		if secs <= 0 {
+			return 0, fmt.Errorf("cron delay must be positive: use after=\"90s\"/\"3m\"/\"1h\" or after_seconds > 0")
+		}
+		// Bound after_seconds before multiplying: on 64-bit platforms a huge
+		// int can overflow time.Duration and wrap back to a small positive
+		// delay, which would silently bypass the 90-day limit.
+		if secs > int(maxCronDelay/time.Second) {
+			return 0, fmt.Errorf("cron delay %ds exceeds the 90-day limit: use a shorter after duration such as \"3m\" or \"1h\"", secs)
+		}
+		d = time.Duration(secs) * time.Second
 	}
 
 	if d <= 0 {
