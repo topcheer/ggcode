@@ -73,9 +73,26 @@ func (s *Shell) blockItems(blocks []toolpkg.PresBlock) []toolBodyItem {
 			for _, it := range b.Items {
 				items = append(items, toolBodyItem{kind: toolBodyCheck, text: it.Text, check: it.Status})
 			}
+		case toolpkg.BlockOutput:
+			if len(b.Lines) > 0 {
+				items = append(items, toolBodyItem{kind: toolBodyOutput, text: truncateToolText(b.PlainText()), lines: b.Lines})
+			}
 		}
 	}
 	return items
+}
+
+// toneRole maps a body tone back onto a presentation role for lines that
+// carry no status of their own.
+func (s *Shell) toneRole(tone toolBodyTone) toolpkg.Role {
+	switch tone {
+	case toolBodyToneMuted:
+		return toolpkg.RoleMuted
+	case toolBodyToneDanger:
+		return toolpkg.RoleDanger
+	default:
+		return toolpkg.RoleText
+	}
 }
 
 func (s *Shell) roleTone(role toolpkg.Role) toolBodyTone {
@@ -103,6 +120,9 @@ func (s *Shell) itemHeight(item toolBodyItem, cw int) int {
 		return s.tableWidget("measure.table", item.table).HeightFor(cw)
 	case toolBodyCheck:
 		return s.checkWidget("measure.check", item).HeightFor(cw)
+	case toolBodyOutput:
+		// RichText measures text only; the panel's padding narrows the text box.
+		return s.outputWidget("measure.output", item).HeightFor(cw - 2*outputPanelPad)
 	default:
 		return 0
 	}
@@ -182,6 +202,33 @@ func (s *Shell) tableWidget(id string, tbl *toolpkg.Table) *widgets.TextTable {
 	return t
 }
 
+// outputPanelPad is the horizontal padding of an output panel; the panel
+// background fills the padded box.
+const outputPanelPad = 1
+
+func (s *Shell) outputWidget(id string, item toolBodyItem) *widgets.RichText {
+	spans := make([]widgets.Span, 0, len(item.lines)*2)
+	for i, line := range item.lines {
+		if i > 0 {
+			spans = append(spans, widgets.Span{Text: "\n"})
+		}
+		for _, sp := range line {
+			spans = append(spans, widgets.Span{Text: sp.Text, Style: s.toolSpanStyle(sp)})
+		}
+	}
+	if len(spans) == 0 {
+		spans = append(spans, widgets.Span{Text: " "})
+	}
+	rt := widgets.NewRichText(id, widgets.RichTextOptions{
+		Spans: spans,
+		Style: core.Style{Fg: s.theme.Text, Bg: s.theme.CodeBg},
+		Wrap:  textutil.WrapWord,
+	})
+	rt.Node.Style.Width = core.Percent(100)
+	rt.Node.Style.Padding = core.Symmetric(0, outputPanelPad)
+	return rt
+}
+
 func checkGlyph(status toolpkg.CheckStatus) (glyph string, role toolpkg.Role) {
 	switch status {
 	case toolpkg.CheckDone:
@@ -229,6 +276,9 @@ func (s *Shell) addStructuredNode(id string, item toolBodyItem, add func(*core.N
 		return true
 	case toolBodyCheck:
 		add(s.checkWidget(id, item).Node)
+		return true
+	case toolBodyOutput:
+		add(s.outputWidget(id, item).Node)
 		return true
 	}
 	return false

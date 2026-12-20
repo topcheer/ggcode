@@ -120,6 +120,19 @@ plugin and MCP tools need no per-tool code:
   a pure JSON document highlighted (`{"number": 6126}`), anything else verbatim
   under a muted `result` label. Raw tool output is never rewritten: parsers only
   split, label and colour; every value is a verbatim substring.
+- **The model's fence never reaches the screen.** Persisted results are fenced
+  for the LLM (`<untrusted_tool_output source=…>` + `UNTRUSTED DATA` banner,
+  `internal/agent/untrusted_spotlight.go`); `tool.StripUntrustedOutput` removes
+  it where results enter the UI (session restore, generic path, `ResultBlocks`,
+  and `DescribeToolResult` for IM/web/mobile), so restored rows render exactly
+  like live ones.
+- **Output panels.** Multi-line output renders as a panel with the code
+  background (one styled line per output line) instead of bare text; single-line
+  results stay inline. Console-style output is coloured by status vocabulary only
+  (`ok`/`--- FAIL`/`=== RUN`, `completed success`/`failure`/`in_progress`,
+  `MERGED`, `Error:`/`warning:`, `git status --short` rows, short hashes,
+  dimmed durations/timestamps); prose (pages, reports, memory) uses plain panel
+  lines. Unnumbered file content is a code block in the file's language.
 
 ### State and timing
 
@@ -155,9 +168,16 @@ plugin and MCP tools need no per-tool code:
   todo checklists, agent blocks, list tables, JSON documents, git/search/listing,
   web, memory, CI/LSP, MCP and the unknown-tool fallback.
 - `TestStructuredResultBodies`, `TestStructuredBodiesMeasureAndDraw`,
-  `TestWebToolBodySearchResults`, `TestCommandCodeBlock`, `TestChecklistGlyphs`
+  `TestWebToolBodySearchResults`, `TestCommandCodeBlock`, `TestChecklistGlyphs`,
+  `TestRestoredResultsStripSpotlightFence`, `TestOutputPanelHeightAndDraw`,
+  `TestRestoredToolOutputRendersAsPanelOnScreen` (real tcell sim: no fence text,
+  panel background painted, status line coloured)
   (`internal/tui2/tool_row_blocks_test.go`) — block-to-widget mapping, height
-  parity at 40/80/120 columns, code gutters, status colors.
+  parity at 40/80/120 columns, code gutters, status colors, output panels.
+- `internal/tool/untrusted_test.go` — spotlight fence shapes (full, partial while
+  streaming, escaped close tags) and fenced job/`DescribeToolResult` results.
+- `internal/tool/output_test.go` — every terminal colouring rule with a verbatim
+  round-trip check, panel routing per family.
 - `TestExpandedToolBodyHeightMatchesRenderedLines` — plan height equals rendered rows at two widths.
 - `TestToolResultFreezesMeasuredDuration`, `TestElapsedTickerUpdatesRunningRow`,
   `TestTurnCancelMarksRunningToolCancelled`, `TestElapsedTickerStopsWithTurn` — state/timing.

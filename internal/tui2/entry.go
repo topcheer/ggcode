@@ -187,10 +187,12 @@ func toolDisplayLabel(name, args string) string {
 // layer provides one, then an indented view of JSON documents (typical for
 // MCP and plugin tools), otherwise the truncated raw result.
 func toolResultDisplay(t ToolState) string {
-	if strings.TrimSpace(t.Result) == "" {
+	// Restored rows carry the model-facing spotlight fence; show the real output.
+	result := toolpkg.StripUntrustedOutput(t.Result)
+	if strings.TrimSpace(result) == "" {
 		return ""
 	}
-	if pres, ok := toolpkg.DescribeToolResult(t.Name, t.Args, t.Result, t.IsError); ok {
+	if pres, ok := toolpkg.DescribeToolResult(t.Name, t.Args, result, t.IsError); ok {
 		summary := strings.TrimSpace(pres.Summary)
 		payload := strings.TrimSpace(truncateToolText(pres.Payload))
 		switch {
@@ -202,10 +204,10 @@ func toolResultDisplay(t ToolState) string {
 			return payload
 		}
 	}
-	if pretty, ok := toolpkg.PrettyJSONText(t.Result); ok {
+	if pretty, ok := toolpkg.PrettyJSONText(result); ok {
 		return truncateToolText(pretty)
 	}
-	return truncateToolText(t.Result)
+	return truncateToolText(result)
 }
 
 func (s *Shell) entryHeader(e *Entry) string {

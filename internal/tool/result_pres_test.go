@@ -90,6 +90,8 @@ func blockKinds(blocks []PresBlock) string {
 			kinds = append(kinds, "rich:"+firstSpanText(b))
 		case BlockCode:
 			kinds = append(kinds, "code:"+b.Lang)
+		case BlockOutput:
+			kinds = append(kinds, "output:"+b.PlainText())
 		default:
 			kinds = append(kinds, b.PlainText())
 		}
@@ -122,7 +124,9 @@ func TestResultBlocksShellAndJobs(t *testing.T) {
 		t.Fatalf("diff: %v", blockKinds(blocks))
 	}
 	blocks, _ = ResultBlocks("run_command", `{}`, "line one\nline two\n\n[fallback] note text\n", true)
-	if len(blocks) != 2 || blocks[0].Tone != RoleDanger || blocks[1].Tone != RoleMuted || !strings.HasPrefix(blocks[1].Text, "[fallback]") {
+	// Multi-line output is a panel whose unmarked lines take the error tone; the
+	// harness note stays plain muted text.
+	if len(blocks) != 2 || blocks[0].Kind != BlockOutput || blocks[0].Lines[0][0].Role != RoleDanger || blocks[1].Kind != BlockText || blocks[1].Tone != RoleMuted || !strings.HasPrefix(blocks[1].Text, "[fallback]") {
 		t.Fatalf("notes: %v", blockKinds(blocks))
 	}
 	blocks, _ = ResultBlocks("wait_command", `{"job_id":"cmd-2"}`, "Job ID: cmd-2\nStatus: completed\nDuration: 32s\nTimeout: 5m0s\nTotal lines: 134\nRecent output:\nok  \tpkg\t1.2s\n", false)
@@ -145,8 +149,12 @@ func TestResultBlocksFileReads(t *testing.T) {
 	if blocks[0].Text != "func f() {\n    return\n}" {
 		t.Fatalf("code = %q", blocks[0].Text)
 	}
-	blocks, _ = ResultBlocks("read_file", `{"path":"/x/notes.md"}`, "just text\n", false)
-	if len(blocks) != 1 || blocks[0].Kind != BlockText {
+	blocks, _ = ResultBlocks("read_file", `{"path":"/x/notes.md"}`, "# Title\n\njust text\n", false)
+	if len(blocks) != 1 || blocks[0].Kind != BlockCode || blocks[0].Lang != "md" {
+		t.Fatalf("markdown read: %v", blockKinds(blocks))
+	}
+	blocks, _ = ResultBlocks("read_file", `{"path":"/x/notes.unknownext"}`, "just text\nsecond line\n", false)
+	if len(blocks) != 1 || blocks[0].Kind != BlockOutput || blocks[0].PlainText() != "just text\nsecond line" {
 		t.Fatalf("plain read: %v", blockKinds(blocks))
 	}
 	blocks, _ = ResultBlocks("read_file", `{"path":"/x/a.go"}`, "Error: file not found", true)
@@ -245,7 +253,7 @@ func TestResultBlocksJSONDocuments(t *testing.T) {
 	}
 	var hasDesc bool
 	for _, b := range blocks {
-		if b.Kind == BlockText && strings.HasPrefix(b.Text, "Long description") {
+		if b.Kind == BlockOutput && strings.HasPrefix(b.PlainText(), "Long description") {
 			hasDesc = true
 		}
 	}
@@ -340,7 +348,7 @@ func TestResultBlocksWebMemoryMisc(t *testing.T) {
 		t.Fatalf("web lines 2-5: %+v", l[2:])
 	}
 	blocks, _ = ResultBlocks("web_fetch", `{"url":"https://x"}`, "Prompt: summarise\n\n---\n\n# Page\nBody text\n", false)
-	if len(blocks) != 1 || blocks[0].Text != "# Page\nBody text" {
+	if len(blocks) != 1 || blocks[0].Kind != BlockOutput || blocks[0].PlainText() != "# Page\nBody text" {
 		t.Fatalf("web_fetch: %v", blockKinds(blocks))
 	}
 	blocks, _ = ResultBlocks("web_fetch", `{"url":"https://x"}`, "HTTP 404: Not Found\n", false)
@@ -364,7 +372,7 @@ func TestResultBlocksWebMemoryMisc(t *testing.T) {
 		t.Fatalf("worktree: %v", blockKinds(blocks))
 	}
 	blocks, _ = ResultBlocks("cron_get", `{"job_id":"c"}`, "ID: cron-2\nCron: */5 * * * *\nPrompt:\nCheck the CI status\nand report back.\nNext fire: 2026-12-20T10:00:00+08:00\n", false)
-	if len(blocks) != 4 || firstSpanText(blocks[0]) != "ID  cron-2" || lineText(blocks[0].Lines[1]) != "Cron  */5 * * * *" || firstSpanText(blocks[1]) != "Prompt" || blocks[2].Text != "Check the CI status\nand report back." || firstSpanText(blocks[3]) != "Next fire  2026-12-20T10:00:00+08:00" {
+	if len(blocks) != 4 || firstSpanText(blocks[0]) != "ID  cron-2" || lineText(blocks[0].Lines[1]) != "Cron  */5 * * * *" || firstSpanText(blocks[1]) != "Prompt" || blocks[2].Kind != BlockOutput || blocks[2].PlainText() != "Check the CI status\nand report back." || firstSpanText(blocks[3]) != "Next fire  2026-12-20T10:00:00+08:00" {
 		t.Fatalf("cron_get: %v", blockKinds(blocks))
 	}
 	blocks, _ = ResultBlocks("ci_status", `{"action":"status"}`, "CI PASSED for branch \"main\" (owner/repo)\nWorkflow: CI\nRun ID: 123\n", false)

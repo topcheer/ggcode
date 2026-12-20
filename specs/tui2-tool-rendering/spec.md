@@ -294,3 +294,37 @@ using the string presentation).
   `goal_graph`, `why`, `review_changes`, `skill`, `scan_todos`, `code_health`,
   `dep_graph` bodies, `delegate`, `merge_preflight`, `list_worktree`,
   `enter/exit_plan_mode`, `warp`, `open_editor`.
+
+### Round 2 — the human never sees the model's fence; outputs get panels
+
+- **Fence stripping.** The agent fences every persisted tool result for the
+  model (`<untrusted_tool_output source="x">` + `UNTRUSTED DATA` banner,
+  `internal/agent/untrusted_spotlight.go`); restored rows therefore rendered
+  the fence verbatim. `tool.StripUntrustedOutput` removes it (partial fences
+  while streaming included, escaped spoofed close tags restored) and is applied
+  where results enter the UI: `tui2.entryFromMessage` (session restore),
+  `toolResultDisplay` (generic path), `ResultBlocks` (defensive) and
+  `DescribeToolResult` (IM / web / mobile / legacy TUI share it). Live stream
+  results never carried the fence.
+- **Output panels (`BlockOutput`).** Multi-line tool output is no longer bare
+  text: it renders as a panel — `widgets.RichText` with the code background and
+  one styled line per output line — mirroring the code panels used for inputs.
+  Single-line results stay inline. Applies to command/job/console output, MCP
+  and unknown-tool text, file listings, UI trees, error text, agent reports,
+  page bodies and memory snippets (prose without status colouring).
+- **Terminal colouring (`tool.TerminalLines`).** Console-style output is coloured
+  by status vocabulary only, never rewritten: go test verdicts (`ok`, `--- FAIL`,
+  `=== RUN`, `?` no-test-files lines, `panic:`), CI/job words anywhere in a line
+  (`completed success`, `failure`, `in_progress`, `skipped`), leading verdicts
+  (`MERGED`, `Error:`, `warning:`, `exit status N`, `✓`), `git status --short`
+  rows inside command output (`??` accent, `A` green, `M` amber, `D` red),
+  leading short commit hashes, dimmed durations and timestamps. For a failed call
+  unmarked lines take the danger tone.
+- **Unnumbered file content** (`read_file` of markdown/unknown types) renders as
+  a code block in the file's language instead of text.
+- Tests: `untrusted_test.go` (fence shapes + fenced job/DescribeToolResult),
+  `output_test.go` (every colouring rule, verbatim round-trip, family routing),
+  `tool_row_blocks_test.go` `TestRestoredResultsStripSpotlightFence`,
+  `TestOutputPanelHeightAndDraw` and the on-screen end-to-end
+  `TestRestoredToolOutputRendersAsPanelOnScreen` (real tcell sim: no fence text,
+  panel background painted, status line coloured, row count matches the plan).

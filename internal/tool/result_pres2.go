@@ -93,7 +93,7 @@ func jsonObjectBlocks(toolName, result string, isError bool) ([]PresBlock, bool)
 		case string:
 			if strings.TrimSpace(vv) != "" && (longJSONKeys[e.Key] || len([]rune(vv)) > argShortValueMax) {
 				blocks = append(blocks, richBlock(fieldLine(ArgLabel(e.Key), textSummary(vv), RoleMuted, false)))
-				blocks = append(blocks, textBlock(vv, RoleText))
+				blocks = append(blocks, proseOrOutput(vv, RoleText, false))
 			}
 		case []any:
 			if rows, roles, headers := objectArrayTable(vv); len(rows) > 0 {
@@ -304,7 +304,7 @@ var kvLineRe = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9 _()/]{0,30}):\s?(.*)$`)
 func keyValueBlocks(result string, isError bool) []PresBlock {
 	lines := strings.Split(strings.TrimRight(result, "\n"), "\n")
 	if isError {
-		return []PresBlock{textBlock(strings.TrimRight(result, "\n"), RoleDanger)}
+		return []PresBlock{proseOrOutput(strings.TrimRight(result, "\n"), RoleDanger, false)}
 	}
 	var blocks []PresBlock
 	var pending [][]Span
@@ -315,7 +315,7 @@ func keyValueBlocks(result string, isError bool) []PresBlock {
 			pending = nil
 		}
 		if len(text) > 0 {
-			blocks = append(blocks, textBlock(strings.Join(text, "\n"), RoleText))
+			blocks = append(blocks, proseOrOutput(strings.Join(text, "\n"), RoleText, false))
 			text = nil
 		}
 	}
@@ -338,7 +338,7 @@ func keyValueBlocks(result string, isError bool) []PresBlock {
 			flush()
 			blocks = append(blocks, richBlock([]Span{span(m[1], RoleMuted)}))
 			if s := strings.TrimRight(strings.Join(body, "\n"), "\n"); s != "" {
-				blocks = append(blocks, textBlock(s, RoleText))
+				blocks = append(blocks, proseOrOutput(s, RoleText, false))
 			}
 			i = j - 1
 			continue
@@ -354,7 +354,7 @@ func keyValueBlocks(result string, isError bool) []PresBlock {
 	}
 	flush()
 	if len(blocks) == 0 {
-		blocks = append(blocks, textBlock(strings.TrimRight(result, "\n"), RoleText))
+		blocks = append(blocks, proseOrOutput(strings.TrimRight(result, "\n"), RoleText, false))
 	}
 	return blocks
 }
@@ -363,7 +363,7 @@ var worktreeRe = regexp.MustCompile(`Created worktree at (\S+) \(branch: ([^)]+)
 
 func worktreeBlocks(result string, isError bool) []PresBlock {
 	if isError {
-		return []PresBlock{textBlock(strings.TrimRight(result, "\n"), RoleDanger)}
+		return []PresBlock{proseOrOutput(strings.TrimRight(result, "\n"), RoleDanger, false)}
 	}
 	m := worktreeRe.FindStringSubmatch(result)
 	if m == nil {
@@ -388,7 +388,7 @@ var desktopNumberedRe = regexp.MustCompile(`^(\d+)\. (.+?): (OK|.+)$`)
 func shortResultBlocks(toolName, result string, isError bool) []PresBlock {
 	s := strings.TrimRight(result, "\n")
 	if isError {
-		return []PresBlock{textBlock(s, RoleDanger)}
+		return []PresBlock{proseOrOutput(s, RoleDanger, false)}
 	}
 	switch toolName {
 	case "sleep":
@@ -442,7 +442,7 @@ var filesChangedRe = regexp.MustCompile(`^ *\d+ files? changed(,|$)`)
 func gitBlocks(toolName, result string, isError bool) []PresBlock {
 	s := strings.TrimRight(result, "\n")
 	if isError {
-		return []PresBlock{textBlock(s, RoleDanger)}
+		return []PresBlock{proseOrOutput(s, RoleDanger, false)}
 	}
 	switch toolName {
 	case "git_status":
@@ -513,7 +513,7 @@ var dirEntryRe = regexp.MustCompile(`^(.+?)\s{2,}\[(dir|file)\](?: \((\d+) bytes
 func searchHitBlocks(result string, isError bool) []PresBlock {
 	s := strings.TrimRight(result, "\n")
 	if isError {
-		return []PresBlock{textBlock(s, RoleDanger)}
+		return []PresBlock{proseOrOutput(s, RoleDanger, false)}
 	}
 	if strings.HasPrefix(s, "No matches found") || strings.HasPrefix(s, "No results") {
 		return []PresBlock{richBlock([]Span{span(s, RoleMuted)})}
@@ -532,7 +532,7 @@ func searchHitBlocks(result string, isError bool) []PresBlock {
 		lines = append(lines, []Span{span(m[1], RoleMuted), span(":"+m[2]+":", RoleAccent), span(m[3], RoleText)})
 	}
 	if len(lines) == 0 {
-		return []PresBlock{textBlock(s, RoleText)}
+		return []PresBlock{proseOrOutput(s, RoleText, false)}
 	}
 	return []PresBlock{richBlock(lines...)}
 }
@@ -540,13 +540,13 @@ func searchHitBlocks(result string, isError bool) []PresBlock {
 func listingBlocks(toolName, result string, isError bool) []PresBlock {
 	s := strings.TrimRight(result, "\n")
 	if isError {
-		return []PresBlock{textBlock(s, RoleDanger)}
+		return []PresBlock{proseOrOutput(s, RoleDanger, false)}
 	}
 	if toolName != "list_directory" {
 		if strings.HasPrefix(s, "No files matched") {
 			return textOrNotes(result, RoleMuted)
 		}
-		return []PresBlock{textBlock(s, RoleText)}
+		return []PresBlock{proseOrOutput(s, RoleText, false)}
 	}
 	var lines [][]Span
 	for _, l := range strings.Split(s, "\n") {
@@ -611,7 +611,7 @@ func webSearchBlocks(result string, isError bool) []PresBlock {
 	}
 	flush()
 	if len(lines) == 0 {
-		return []PresBlock{textBlock(s, RoleText)}
+		return []PresBlock{proseOrOutput(s, RoleText, false)}
 	}
 	return []PresBlock{richBlock(lines...)}
 }
@@ -654,10 +654,10 @@ func browserBlocks(result string, isError bool) []PresBlock {
 	rest = strings.TrimPrefix(strings.TrimLeft(rest, "\n"), "Result:\n")
 	rest = strings.TrimLeft(rest, "\n")
 	if rest != "" {
-		blocks = append(blocks, textBlock(rest, RoleText))
+		blocks = append(blocks, proseOrOutput(rest, RoleText, false))
 	}
 	if len(blocks) == 0 {
-		blocks = append(blocks, textBlock(s, RoleText))
+		blocks = append(blocks, proseOrOutput(s, RoleText, false))
 	}
 	return blocks
 }
@@ -670,7 +670,7 @@ var memoryKeyRe = regexp.MustCompile(`^\[(\w+)\] (\S+) \((\d+) archived version\
 func memoryBlocks(toolName, result string, isError bool) []PresBlock {
 	s := strings.TrimRight(result, "\n")
 	if isError {
-		return []PresBlock{textBlock(s, RoleDanger)}
+		return []PresBlock{proseOrOutput(s, RoleDanger, false)}
 	}
 	lines := strings.Split(s, "\n")
 	if toolName != "memory_recall" && toolName != "list_memory" {
@@ -690,7 +690,7 @@ func memoryBlocks(toolName, result string, isError bool) []PresBlock {
 		if len(header) > 0 {
 			blocks = append(blocks, richBlock(header))
 			if s := strings.TrimRight(strings.Join(body, "\n"), "\n"); s != "" {
-				blocks = append(blocks, textBlock(s, RoleText))
+				blocks = append(blocks, proseOrOutput(s, RoleText, false))
 			}
 		}
 		header, body = nil, nil
@@ -714,7 +714,7 @@ func memoryBlocks(toolName, result string, isError bool) []PresBlock {
 	}
 	flush()
 	if len(blocks) == 0 {
-		blocks = append(blocks, textBlock(s, RoleText))
+		blocks = append(blocks, proseOrOutput(s, RoleText, false))
 	}
 	return blocks
 }
@@ -726,7 +726,7 @@ var ciStateRe = regexp.MustCompile(`^CI (PASSED|IN PROGRESS|FAILED|CANCELLED|SKI
 func ciStatusBlocks(result string, isError bool) []PresBlock {
 	s := strings.TrimRight(result, "\n")
 	if isError {
-		return []PresBlock{textBlock(s, RoleDanger)}
+		return []PresBlock{proseOrOutput(s, RoleDanger, false)}
 	}
 	var blocks []PresBlock
 	for _, l := range strings.Split(s, "\n") {
@@ -744,7 +744,7 @@ func ciStatusBlocks(result string, isError bool) []PresBlock {
 		}
 	}
 	if len(blocks) == 0 {
-		blocks = append(blocks, textBlock(s, RoleText))
+		blocks = append(blocks, proseOrOutput(s, RoleText, false))
 	}
 	return blocks
 }
@@ -754,7 +754,7 @@ var symbolLineRe = regexp.MustCompile(`^(.+?) \((\d+)\) (\d+:\d+-\d+:\d+)$`)
 func lspBlocks(result string, isError bool) []PresBlock {
 	s := strings.TrimRight(result, "\n")
 	if isError {
-		return []PresBlock{textBlock(s, RoleDanger)}
+		return []PresBlock{proseOrOutput(s, RoleDanger, false)}
 	}
 	if strings.HasPrefix(s, "no supported LSP server") || strings.HasPrefix(s, "[cached") {
 		return []PresBlock{richBlock([]Span{span(s, RoleMuted)})}
@@ -771,7 +771,7 @@ func lspBlocks(result string, isError bool) []PresBlock {
 		lines = append(lines, []Span{Span{Text: m[1], Role: RoleAccent, Bold: true}, span(" ("+m[2]+") ", RoleMuted), span(m[3], RoleMuted)})
 	}
 	if len(lines) == 0 {
-		return []PresBlock{textBlock(s, RoleText)}
+		return []PresBlock{proseOrOutput(s, RoleText, false)}
 	}
 	return []PresBlock{richBlock(lines...)}
 }
@@ -779,7 +779,7 @@ func lspBlocks(result string, isError bool) []PresBlock {
 func mcpResultBlocks(toolName, result string, isError bool) []PresBlock {
 	s := strings.TrimRight(result, "\n")
 	if strings.HasPrefix(s, "mcp[") && strings.Contains(s, "]: API Error:") {
-		return []PresBlock{textBlock(s, RoleDanger)}
+		return []PresBlock{proseOrOutput(s, RoleDanger, false)}
 	}
 	if isError {
 		return textOrNotes(result, RoleDanger)

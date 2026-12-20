@@ -58,6 +58,9 @@ const (
 	BlockDiff
 	// BlockChecklist is a status checklist.
 	BlockChecklist
+	// BlockOutput is tool output in a panel: styled lines on a background, like
+	// a terminal transcript (command/console output, generic text results).
+	BlockOutput
 )
 
 // Align mirrors the renderer's column alignment without importing it.
@@ -111,6 +114,9 @@ func codeBlock(code, lang string, start int) PresBlock {
 	return PresBlock{Kind: BlockCode, Text: code, Lang: lang, Start: start}
 }
 
+// outputBlock wraps tool output lines in a panel.
+func outputBlock(lines [][]Span) PresBlock { return PresBlock{Kind: BlockOutput, Lines: lines} }
+
 // fieldLine renders "Label  value" with a muted label; role colours the value.
 func fieldLine(label, value string, role Role, bold bool) []Span {
 	return []Span{span(label+"  ", RoleMuted), {Text: value, Role: role, Bold: bold}}
@@ -119,7 +125,7 @@ func fieldLine(label, value string, role Role, bold bool) []Span {
 // PlainText flattens a block to plain text (search, export, diagnostics).
 func (b PresBlock) PlainText() string {
 	switch b.Kind {
-	case BlockRich:
+	case BlockRich, BlockOutput:
 		var sb strings.Builder
 		for i, line := range b.Lines {
 			if i > 0 {
