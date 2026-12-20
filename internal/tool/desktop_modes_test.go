@@ -51,6 +51,11 @@ func TestDesktopGuideModeDescribesInsteadOfActing(t *testing.T) {
 
 func TestDesktopGuideModeKeepsReadOnlyActions(t *testing.T) {
 	res := runDesktopMode(t, map[string]any{"action": "mouse_position", "mode": "guide"})
+	if res.IsError && strings.Contains(res.Content, "executable file not found") {
+		// A CI runner without the platform tool (xdotool on Linux): guide
+		// mode let the action through, which is what this test is about.
+		t.Skipf("platform tool missing: %s", res.Content)
+	}
 	if res.IsError {
 		t.Fatalf("guide mouse_position: %s", res.Content)
 	}
