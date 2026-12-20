@@ -482,6 +482,7 @@ func runOpenTUI(
 		Language:             cfg.Language,
 		ImageProtocol:        imagePlan.Protocol,
 		ImageTmuxPassthrough: imagePlan.TmuxPassthrough,
+		ImageKittyPlace:      imagePlan.KittyPlace,
 		DraftsDir:            tui2.DefaultDraftsDir(),
 		Keybindings:          cfg.UI.Keybindings,
 		WorkspaceProvider:    func() []tui2.WorkspaceInfo { return openTUIWorkspaces(store, workingDir) },

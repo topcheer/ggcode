@@ -149,6 +149,9 @@ type Options struct {
 	Language             string
 	ImageProtocol        imageproto.Protocol
 	ImageTmuxPassthrough bool
+	// ImageKittyPlace is set when the terminal implements Kitty's
+	// display-again / delete-by-id actions (see imageproto.Plan.KittyPlace).
+	ImageKittyPlace bool
 
 	// sticky is injected by tests to drive the persistent native-image lock
 	// wrapper with a simulated screen. Production creates it when needed.
@@ -645,6 +648,7 @@ func New(opts Options) *Shell {
 	opts.App.SetImagePlan(imageproto.Plan{
 		Protocol:        opts.ImageProtocol,
 		TmuxPassthrough: opts.ImageTmuxPassthrough,
+		KittyPlace:      opts.ImageKittyPlace,
 	})
 	s.initSessions()
 	if s.backend == nil && opts.OnSubmit == nil {
