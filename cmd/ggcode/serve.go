@@ -161,12 +161,8 @@ The process exits with code 75 when the API requested a restart.`,
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
-			if persistWarnings, _, err := mcp.PersistUserClaudeServers(cfg); err != nil {
+			if _, _, err := mcp.PersistUserClaudeServers(cfg); err != nil {
 				return fmt.Errorf("persisting Claude MCP servers: %w", err)
-			} else {
-				for _, w := range persistWarnings {
-					fmt.Fprintln(os.Stderr, "warning:", w)
-				}
 			}
 
 			ready := serveReady{

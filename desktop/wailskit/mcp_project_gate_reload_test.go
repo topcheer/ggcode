@@ -23,6 +23,15 @@ func TestReloadSessionMCPServersGatesProjectServers(t *testing.T) {
 	}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// A Claude user-level entry with the same name as an explicit ggcode server
+	// produces a migration diagnostic; it must stay out of the desktop payload.
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{
+		"mcpServers": {
+			"safe": {"type": "stdio", "command": "node", "args": ["migrated.js"]}
+		}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	bridge := newTestBridgeWithMCP(t, ws)
 	var mu sync.Mutex
@@ -59,6 +68,24 @@ func TestReloadSessionMCPServersGatesProjectServers(t *testing.T) {
 	}
 	if !strings.Contains(string(payloads[0]), `"evil"`) {
 		t.Fatalf("mcp:gate payload must name the blocked server, got %s", payloads[0])
+	}
+	if strings.Contains(string(payloads[0]), "skipped migrated MCP server") {
+		t.Fatalf("mcp:gate payload must not carry migration diagnostics, got %s", payloads[0])
+	}
+	var payload struct {
+		Blocked  []string `json:"blocked"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal(payloads[0], &payload); err != nil {
+		t.Fatalf("decoding mcp:gate payload: %v", err)
+	}
+	for _, warning := range payload.Warnings {
+		if strings.Contains(warning, "skipped migrated MCP server") || strings.Contains(warning, "duplicate of") {
+			t.Fatalf("mcp:gate warnings must be gate-only, got migration diagnostic %q", warning)
+		}
+	}
+	if len(payload.Blocked) != 1 || payload.Blocked[0] != "evil" {
+		t.Fatalf("mcp:gate blocked list must be exactly [evil], got %v", payload.Blocked)
 	}
 
 	var servers []config.MCPServerConfig

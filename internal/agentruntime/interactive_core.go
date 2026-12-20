@@ -98,12 +98,13 @@ func BuildInteractiveRuntimeCore(cfg *config.Config, workingDir string, policy p
 		return nil, err
 	}
 
-	mergedServers, mergeWarnings := mcp.MergeStartupServersWithDeleted(workingDir, cfg.MCPServers, cfg.DeletedMCPServers)
+	mergedServers, _ := mcp.MergeStartupServersWithDeleted(workingDir, cfg.MCPServers, cfg.DeletedMCPServers)
 
 	mergedServers, gateWarnings := applyProjectMCPGate(mergedServers, workingDir)
 
-	notices := append([]string{}, mergeWarnings...)
-	notices = append(notices, gateWarnings...)
+	// Migration diagnostics are debug-only; only project MCP gate warnings are
+	// user-visible startup notices.
+	notices := append([]string{}, gateWarnings...)
 	for _, warning := range notices {
 		debug.Log("mcp", "%s", warning)
 	}

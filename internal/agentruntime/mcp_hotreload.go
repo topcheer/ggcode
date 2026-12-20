@@ -110,10 +110,10 @@ func (w *MCPHotReload) checkAndReload(ctx context.Context) {
 
 	servers := w.resolveScopeMCPServers()
 	deleted := config.LoadMCPDeleted(w.configDir)
-	merged, mergeWarnings := mcp.MergeStartupServersWithDeleted(w.workingDir, servers, deleted)
+	merged, _ := mcp.MergeStartupServersWithDeleted(w.workingDir, servers, deleted)
 
 	merged, gateWarnings := applyProjectMCPGate(merged, w.workingDir)
-	for _, warning := range append(mergeWarnings, gateWarnings...) {
+	for _, warning := range gateWarnings {
 		debug.Log("mcp", "%s", warning)
 	}
 	w.manager.Reload(ctx, merged)
