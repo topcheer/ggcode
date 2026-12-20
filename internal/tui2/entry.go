@@ -233,7 +233,8 @@ func (s *Shell) entryHeader(e *Entry) string {
 		if e.Expanded {
 			return ""
 		}
-		return fmt.Sprintf("%d chars \u00b7 click to expand", len([]rune(strings.TrimSpace(e.Text))))
+		// The collapsed block is the click target; no expand hint.
+		return fmt.Sprintf("%d chars", len([]rune(strings.TrimSpace(e.Text))))
 	case EntryTool:
 		head := toolDisplayLabel(e.Tool.Name, e.Tool.Args)
 		return head + s.toolHeaderSuffix(e)

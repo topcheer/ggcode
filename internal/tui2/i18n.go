@@ -455,7 +455,6 @@ var zhUIStrings = map[string]string{
 
 	// Tool-row chrome (see tool_row.go). Tool labels, arguments and results
 	// stay verbatim; only these fixed pieces are translated.
-	"click to expand":     "点击展开",
 	"cancelled":           "已取消",
 	"running":             "运行中",
 	"no output":           "无输出",

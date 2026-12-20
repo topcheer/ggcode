@@ -541,7 +541,7 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 	}
 
 	// Click the thinking row to expand reasoning.
-	y = rowContaining(text, "click to expand")
+	y = rowContaining(text, "28 chars")
 	if y < 0 {
 		t.Fatalf("thinking row not found:\n%s", text)
 	}

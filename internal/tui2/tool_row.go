@@ -66,8 +66,9 @@ func (s *Shell) toolMarkerGlyph(e *Entry) string {
 }
 
 // toolHeaderSuffix renders the collapsed-row suffix in priority order:
-// failed > cancelled > running <elapsed> > <duration>, followed by the expand
-// affordance. Only chrome text goes through trUI; labels stay verbatim.
+// failed > cancelled > running <elapsed> > <duration>. The whole collapsed row
+// is already a click target (and alt+e toggles it), so no expand hint is
+// appended. Only chrome text goes through trUI; labels stay verbatim.
 func (s *Shell) toolHeaderSuffix(e *Entry) string {
 	if e == nil || e.Kind != EntryTool {
 		return ""
@@ -91,11 +92,9 @@ func (s *Shell) toolHeaderSuffix(e *Entry) string {
 		}
 	}
 	// Spawn rows open the live agent panel on click, so their affordance stays
-	// the historical "click" instead of the expand hint.
+	// the historical "click".
 	if spawnAgentIDFromTool(*t) != "" {
 		parts = append(parts, "click")
-	} else if !t.Expanded {
-		parts = append(parts, s.trUI("click to expand"))
 	}
 	if len(parts) == 0 {
 		return ""
