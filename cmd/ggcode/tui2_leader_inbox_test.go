@@ -146,3 +146,15 @@ func TestWireOpenTUIRuntimeInstallsLeaderInbox(t *testing.T) {
 		t.Fatal("wireOpenTUIRuntime no longer calls wireOpenTUILeaderInbox")
 	}
 }
+
+// 3b: the default frontend must install the leader-inbox idle wake next to
+// the inbox wiring; a removal silently re-breaks the idle-leader loop.
+func TestWireOpenTUIRuntimeInstallsLeaderInboxIdleWake(t *testing.T) {
+	src, err := os.ReadFile("tui2_open.go")
+	if err != nil {
+		t.Fatalf("read tui2_open.go: %v", err)
+	}
+	if !strings.Contains(string(src), "StartLeaderInboxIdleWake(leaderInbox") {
+		t.Fatal("wireOpenTUIRuntime no longer starts the leader inbox idle wake")
+	}
+}

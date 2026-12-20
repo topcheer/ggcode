@@ -109,6 +109,15 @@ transitions), so a task a teammate finished before the restart comes back
 as `completed` and is never re-claimed. Only `in_progress` work - by
 definition unfinished - rolls back.
 
+Liveness does not wait for a restart: a `teammate_shutdown` or teammate
+panic reassigns the `pending`/`in_progress`/rework tasks that teammate still
+owns back to an unowned `pending` state (metadata `reassigned_from` /
+`reassigned_at` / `reassign_reason`), leaving `pending_review` for the leader.
+A 1-minute watchdog additionally reclaims `in_progress` tasks whose owner
+stopped working or has not updated the task for 30 minutes. See
+`multi-agent-modes.md` for the full semantics; both are constants and add no
+config.
+
 A member whose journal file is missing comes back with fresh memory (plus a
 WARN). A journal without a clean shutdown footer (process crash, kill -9)
 WARNs as crashed and is replayed best-effort.

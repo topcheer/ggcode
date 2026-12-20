@@ -299,3 +299,91 @@ func TestNewReportToLeaderToolIsLeaderInstance(t *testing.T) {
 		t.Fatalf("worker push must land in the shared store, len %d", got)
 	}
 }
+
+// US3: Push is the wake edge. It is capacity-1 and non-blocking (a burst
+// coalesces into one pending token) and Drain does not fabricate a wake.
+func TestLeaderInboxPushSignalsWakeCoalesced(t *testing.T) {
+	store := NewLeaderInboxStore()
+	wake := store.WakeCh()
+	select {
+	case <-wake:
+		t.Fatal("new store must not have a pending wake")
+	default:
+	}
+
+	for i := 0; i < 3; i++ {
+		if _, err := store.Push("session-A", "tm-1", "teammate", "", "report"); err != nil {
+			t.Fatalf("push %d: %v", i, err)
+		}
+	}
+	// Exactly one buffered token, however many pushes landed.
+	select {
+	case <-wake:
+	default:
+		t.Fatal("Push did not signal the wake channel")
+	}
+	select {
+	case <-wake:
+		t.Fatal("a burst must coalesce into one wake token")
+	default:
+	}
+
+	if msgs := store.Drain("session-A"); len(msgs) != 3 {
+		t.Fatalf("drain = %d messages, want 3", len(msgs))
+	}
+	select {
+	case <-wake:
+		t.Fatal("Drain must not fabricate a wake edge")
+	default:
+	}
+}
+
+// US3-5: cancel silences the wake without dropping reports; the next
+// submission's ArmWake re-enables it.
+func TestLeaderInboxSilenceAndArmWake(t *testing.T) {
+	store := NewLeaderInboxStore()
+	wake := store.WakeCh()
+
+	store.SilenceWake()
+	if _, err := store.Push("session-A", "tm-1", "teammate", "", "during cancel"); err != nil {
+		t.Fatalf("push while silenced: %v", err)
+	}
+	select {
+	case <-wake:
+		t.Fatal("a silenced store must not signal the wake")
+	default:
+	}
+	if got := store.Len("session-A"); got != 1 {
+		t.Fatalf("silenced push must still enqueue, len = %d", got)
+	}
+
+	store.ArmWake()
+	if _, err := store.Push("session-A", "tm-1", "teammate", "", "after arm"); err != nil {
+		t.Fatalf("push after arm: %v", err)
+	}
+	select {
+	case <-wake:
+	default:
+		t.Fatal("ArmWake did not re-enable the wake signal")
+	}
+	if got := store.Len("session-A"); got != 2 {
+		t.Fatalf("reports before and after arm must both be queued, len = %d", got)
+	}
+}
+
+// ConsumeWake clears a pending edge without touching queued reports.
+func TestLeaderInboxConsumeWakeKeepsQueue(t *testing.T) {
+	store := NewLeaderInboxStore()
+	if _, err := store.Push("session-A", "tm-1", "teammate", "", "queued"); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	store.ConsumeWake()
+	select {
+	case <-store.WakeCh():
+		t.Fatal("ConsumeWake left a pending edge")
+	default:
+	}
+	if got := store.Len("session-A"); got != 1 {
+		t.Fatalf("ConsumeWake must not drop reports, len = %d", got)
+	}
+}

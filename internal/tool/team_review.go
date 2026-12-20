@@ -15,6 +15,46 @@ import (
 	"github.com/topcheer/ggcode/internal/util"
 )
 
+const (
+	// maxReviewRejections is the rework budget of one board task: the
+	// maxReviewRejections-th changes/reject parks it instead of looping
+	// forever. Constant on purpose (3b adds no CLI flag/config).
+	maxReviewRejections = 3
+	// permanentErrorReviewExceeded marks a task parked for exhausting its
+	// rework budget. An approve still clears permanent_error (3a).
+	permanentErrorReviewExceeded = "review_rejections_exceeded"
+)
+
+// reviewBudgetExhausted reports whether incrementing the rejection count to
+// rejections consumes the last rework slot and must park the task.
+func reviewBudgetExhausted(rejections int) bool {
+	return rejections >= maxReviewRejections
+}
+
+// parkReviewExhaustedTask moves a delivery that exhausted its rework budget
+// out of the rework loop: status stays pending (dependents remain blocked)
+// but permanent_error=review_rejections_exceeded makes the idle claimer skip
+// it forever, and the owner is cleared because there is no rework left to
+// assign. CAS-guarded by the observed delivery status.
+func parkReviewExhaustedTask(tm *task.Manager, boardTask task.Task, rejections int, note, reviewer, reviewedAt string) (task.Task, error) {
+	expected := boardTask.Status
+	pending := task.StatusPending
+	owner := ""
+	return tm.Update(boardTask.ID, task.UpdateOptions{
+		ExpectedStatus: &expected,
+		Status:         &pending,
+		Owner:          &owner,
+		Metadata: map[string]string{
+			"review_state":      "changes_requested",
+			"review_rejections": strconv.Itoa(rejections),
+			"review_note":       note,
+			"reviewed_by":       reviewer,
+			"reviewed_at":       reviewedAt,
+			"permanent_error":   permanentErrorReviewExceeded,
+		},
+	})
+}
+
 // reviewConfidenceRes match a delivery's claim that it verified its work in
 // the tail of its result - the digest's VERIFIED flag is a tail-of-result
 // word check. Whole words only: the former substring test flagged "not
@@ -201,7 +241,7 @@ func (t TeamReviewDecideTool) Description() string {
 	return "Apply a review verdict to one delivered board task: approve|changes|reject (optionally with a note). " +
 		"Pass task_id (preferred; works even after the teammate shut down) or teammate_id for the legacy latest-task lookup. " +
 		"approve accepts a pending_review delivery, records reviewed_by/reviewed_at and clears any permanent_error - only approved tasks unblock dependents. " +
-		"changes/reject require a note, keep the original owner, increment review_rejections and put the task back to pending for rework."
+		"changes/reject require a note, keep the original owner, increment review_rejections and put the task back to pending for rework; at 3 rejections the task is parked (permanent_error=review_rejections_exceeded, owner cleared, dependents stay blocked) instead of reworked forever."
 }
 func (t TeamReviewDecideTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -354,6 +394,26 @@ func (t TeamReviewDecideTool) Execute(ctx context.Context, input json.RawMessage
 			}
 		}
 		rejections++
+
+		// 3b rejection cap: the maxReviewRejections-th changes/reject ends the
+		// rework loop. Park the task as pending (dependents stay blocked) with
+		// permanent_error so the idle claimer never re-runs it, clear the
+		// owner (there is no rework left to assign) and tell the leader.
+		if reviewBudgetExhausted(rejections) {
+			updated, err := parkReviewExhaustedTask(tm, boardTask, rejections, args.Note, reviewer, reviewedAt)
+			if err != nil {
+				return Result{IsError: true, Content: fmt.Sprintf("park task %s after %d rejections: %v", boardTask.ID, rejections, err)}, nil
+			}
+			t.Manager.EmitBoardUpdated(args.TeamID)
+			t.Manager.NotifyLeader(args.TeamID, updated.ID, fmt.Sprintf(
+				"[review] task %s parked after %d review rejections (%s): %s. Owner cleared; dependencies stay blocked - open a fresh task or accept/replace it explicitly.",
+				updated.ID, rejections, permanentErrorReviewExceeded, firstLine(args.Note)))
+			title := strings.ToUpper(args.Verdict[:1]) + args.Verdict[1:]
+			return Result{Content: fmt.Sprintf(
+				"%s %s: task %s parked after %d review rejections (permanent_error=%s, owner cleared, dependencies stay blocked). Open a fresh task with the accumulated notes instead of reworking it again.\n",
+				title, ownerLabel, updated.ID, rejections, permanentErrorReviewExceeded)}, nil
+		}
+
 		expected := boardTask.Status
 		pending := task.StatusPending
 		updated, err := tm.Update(boardTask.ID, task.UpdateOptions{

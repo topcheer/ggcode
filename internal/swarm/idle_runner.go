@@ -38,6 +38,12 @@ func runTeammateLoop(
 			// footer so RestoreTeam WARNs instead of assuming a clean exit.
 			if mgr != nil {
 				mgr.flushTeammateFooter(tm, "crashed")
+				// 3b: a crashed teammate is gone for good from the loop's
+				// point of view - return every other task it still owns to
+				// the board so the team keeps making progress. The claimed
+				// task was just rolled back above (owner cleared), so this
+				// only touches queued/rework work.
+				mgr.reassignTeammateTasks(team.ID, tm.ID, reassignReasonCrash)
 			}
 			tm.setStatus(TeammateShuttingDown)
 			if onEvent != nil {

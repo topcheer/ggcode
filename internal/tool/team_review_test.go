@@ -2,6 +2,7 @@ package tool
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -326,5 +327,129 @@ func TestResultClaimsVerification_WholeWordsAndNegation(t *testing.T) {
 	})
 	if !strings.Contains(digest, "[unverified]") || strings.Contains(digest, "[VERIFIED]") {
 		t.Errorf("a negated claim must render as unverified, got:\n%s", digest)
+	}
+}
+
+// US4: changes/reject keeps 3a rework below the cap, and the third rejection
+// parks the task (pending + permanent_error, owner cleared, dependents still
+// blocked) with one leader notification instead of an endless rework loop.
+func TestTeamReviewDecide_ParksAtRejectionCap(t *testing.T) {
+	mgr := swarmTestManager(t)
+	team := mgr.CreateTeam("reject-cap", "leader")
+	tmSnap, err := mgr.SpawnTeammate(team.ID, "worker", "32", nil)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	board, err := mgr.EnsureTaskManager(team.ID)
+	if err != nil {
+		t.Fatalf("task manager: %v", err)
+	}
+
+	deliver := func() string {
+		tk := board.Create("needs work", "", "", nil)
+		review := task.StatusPendingReview
+		owner := tmSnap.ID
+		if _, err := board.Update(tk.ID, task.UpdateOptions{Status: &review, Owner: &owner}); err != nil {
+			t.Fatalf("deliver: %v", err)
+		}
+		return tk.ID
+	}
+	redeliver := func(id string) {
+		inProgress := task.StatusInProgress
+		owner := tmSnap.ID
+		if _, err := board.Update(id, task.UpdateOptions{Status: &inProgress, Owner: &owner}); err != nil {
+			t.Fatalf("re-claim: %v", err)
+		}
+		review := task.StatusPendingReview
+		if _, err := board.Update(id, task.UpdateOptions{Status: &review}); err != nil {
+			t.Fatalf("re-deliver: %v", err)
+		}
+	}
+
+	// A downstream dependent must stay blocked through the park.
+	dependent := board.Create("downstream", "", "", nil)
+	id := deliver()
+	if _, err := board.Update(dependent.ID, task.UpdateOptions{AddBlockedBy: []string{id}}); err != nil {
+		t.Fatalf("add dependency: %v", err)
+	}
+
+	var notified []string
+	mgr.SetDoneSummarySink(func(_, _, taskID, summary string) {
+		notified = append(notified, taskID+": "+summary)
+	})
+	decide := TeamReviewDecideTool{Manager: mgr}
+
+	for i := 1; i < maxReviewRejections; i++ {
+		res, err := decide.Execute(context.Background(), mustJSON(t, map[string]interface{}{
+			"team_id": team.ID, "task_id": id, "verdict": "changes", "note": "attempt fix",
+		}))
+		if err != nil || res.IsError {
+			t.Fatalf("rejection %d: %v %s", i, err, res.Content)
+		}
+		got, _ := board.Get(id)
+		if got.Status != task.StatusPending || got.Owner != tmSnap.ID {
+			t.Fatalf("rejection %d rework state = %s/%q, want pending/%s", i, got.Status, got.Owner, tmSnap.ID)
+		}
+		if got.Metadata["review_rejections"] != strconv.Itoa(i) {
+			t.Fatalf("rejection %d count = %q", i, got.Metadata["review_rejections"])
+		}
+		if _, parked := got.Metadata["permanent_error"]; parked {
+			t.Fatalf("rejection %d must not park below the cap: %v", i, got.Metadata)
+		}
+		if len(notified) != 0 {
+			t.Fatalf("rejection %d must not notify the leader yet", i)
+		}
+		redeliver(id)
+	}
+
+	res, err := decide.Execute(context.Background(), mustJSON(t, map[string]interface{}{
+		"team_id": team.ID, "task_id": id, "verdict": "reject", "note": "third attempt still broken",
+	}))
+	if err != nil || res.IsError {
+		t.Fatalf("cap rejection: %v %s", err, res.Content)
+	}
+	if !strings.Contains(res.Content, "parked") || !strings.Contains(res.Content, permanentErrorReviewExceeded) {
+		t.Fatalf("cap confirmation must explain the park: %s", res.Content)
+	}
+
+	got, _ := board.Get(id)
+	if got.Status != task.StatusPending {
+		t.Fatalf("parked task status = %s, want pending", got.Status)
+	}
+	if got.Owner != "" {
+		t.Fatalf("parked task owner = %q, want cleared", got.Owner)
+	}
+	if got.Metadata["permanent_error"] != permanentErrorReviewExceeded {
+		t.Fatalf("parked task permanent_error = %q", got.Metadata["permanent_error"])
+	}
+	if got.Metadata["review_rejections"] != strconv.Itoa(maxReviewRejections) {
+		t.Fatalf("parked task rejection count = %q, want %d", got.Metadata["review_rejections"], maxReviewRejections)
+	}
+	if got.Metadata["review_note"] != "third attempt still broken" {
+		t.Fatalf("parked task lost the final review note: %v", got.Metadata)
+	}
+
+	if len(notified) != 1 {
+		t.Fatalf("leader notifications = %d, want exactly 1 park note", len(notified))
+	}
+	if !strings.Contains(notified[0], id) || !strings.Contains(notified[0], permanentErrorReviewExceeded) {
+		t.Fatalf("park notification missing task/error: %q", notified[0])
+	}
+
+	// The dependent must still be blocked by the parked task.
+	dep, _ := board.Get(dependent.ID)
+	if len(dep.BlockedBy) != 1 || dep.BlockedBy[0] != id {
+		t.Fatalf("dependency edge lost: %v", dep.BlockedBy)
+	}
+
+	// A parked task refuses further verdicts (owner is gone, no rework left).
+	res, err = decide.Execute(context.Background(), mustJSON(t, map[string]interface{}{
+		"team_id": team.ID, "task_id": id, "verdict": "changes", "note": "again",
+	}))
+	if err != nil {
+		t.Fatalf("verdict on parked task returned error: %v", err)
+	}
+	if !res.IsError || !strings.Contains(res.Content, "parked with permanent_error") {
+		t.Fatalf("verdict on a parked task must be refused: %s", res.Content)
 	}
 }
