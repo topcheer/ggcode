@@ -127,18 +127,29 @@ func TestRestoredHistoryDropsAgentOrchestrationTools(t *testing.T) {
 	if got, want := toolEntryNames(t, app, sh), []string{"delegate"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("restored tool rows = %v, want %v", got, want)
 	}
-	sh.SetMessages([]Message{
-		{Role: "tool", ToolName: "team_create", ToolResult: "ok"},
-		{Role: "tool", ToolName: "wait_agent", ToolResult: "done"},
+	// Shell methods mutate the node tree; with App.Run rendering on its own
+	// goroutine they must run on the UI thread, as production events do.
+	uiEval(t, app, func() bool {
+		sh.SetMessages([]Message{
+			{Role: "tool", ToolName: "team_create", ToolResult: "ok"},
+			{Role: "tool", ToolName: "wait_agent", ToolResult: "done"},
+		})
+		return true
 	})
 	if got, want := toolEntryNames(t, app, sh), []string{"wait_agent"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("switched tool rows = %v, want %v", got, want)
 	}
-	sh.AppendMessage(Message{Role: "tool", ToolName: "list_agents", ToolResult: "[]"})
+	uiEval(t, app, func() bool {
+		sh.AppendMessage(Message{Role: "tool", ToolName: "list_agents", ToolResult: "[]"})
+		return true
+	})
 	if got, want := toolEntryNames(t, app, sh), []string{"wait_agent"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("append hidden tool changed rows to %v, want %v", got, want)
 	}
-	sh.AppendMessage(Message{Role: "tool", ToolName: "teammate_results", ToolResult: "x"})
+	uiEval(t, app, func() bool {
+		sh.AppendMessage(Message{Role: "tool", ToolName: "teammate_results", ToolResult: "x"})
+		return true
+	})
 	if got, want := toolEntryNames(t, app, sh), []string{"wait_agent", "teammate_results"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("append keep-list tool rows = %v, want %v", got, want)
 	}

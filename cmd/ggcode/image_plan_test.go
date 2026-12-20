@@ -14,6 +14,14 @@ func TestDetectImagePlanRecognizesWarp(t *testing.T) {
 		want imageproto.Plan
 	}{
 		{
+			name: "kitty keeps upstream display-again support",
+			env:  map[string]string{"TERM": "xterm-kitty", "KITTY_WINDOW_ID": "1"},
+			// go-opentui v0.4.10: a=p / d=i are used only on full Kitty terminals.
+			want: imageproto.Plan{Protocol: imageproto.Kitty, KittyPlace: true},
+		},
+		{
+			// Warp renders Kitty images but is not trusted with a=p: the plan
+			// ggcode builds for it has no KittyPlace, so images re-transmit.
 			name: "warp terminal program",
 			env:  map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "WarpTerminal"},
 			want: imageproto.Plan{Protocol: imageproto.Kitty},

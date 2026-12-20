@@ -281,8 +281,13 @@ func TestAgentViewOpenersCoverListPanelsAndAgentsDialog(t *testing.T) {
 	sh.elapsedTickInterval = 20 * time.Millisecond
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
-	sh.HandleAgentUpdate(AgentUpdate{ID: "a-running", Name: "runner", Kind: "subagent", Status: "working", StreamKind: "text", Text: "running text"})
-	sh.HandleAgentUpdate(AgentUpdate{ID: "a-done", Name: "finisher", Kind: "subagent", Status: "done", Result: "finished text", Done: true})
+	// Shell methods mutate the node tree; with App.Run rendering on its own
+	// goroutine they run on the UI thread, as production events do.
+	uiEval(t, app, func() bool {
+		sh.HandleAgentUpdate(AgentUpdate{ID: "a-running", Name: "runner", Kind: "subagent", Status: "working", StreamKind: "text", Text: "running text"})
+		sh.HandleAgentUpdate(AgentUpdate{ID: "a-done", Name: "finisher", Kind: "subagent", Status: "done", Result: "finished text", Done: true})
+		return true
+	})
 
 	// Subagents list panel: Enter opens the selected (first) agent.
 	uiEval(t, app, func() bool { sh.OpenSubagents(); return true })

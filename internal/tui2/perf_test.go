@@ -119,8 +119,14 @@ func TestSoakLargeMixedTranscriptSetMessages(t *testing.T) {
 	if tools == 0 {
 		t.Fatal("soak transcript contains no tool entries")
 	}
-	if elapsed > 500*time.Millisecond {
-		t.Fatalf("SetMessages + first render took %s, want <500ms", elapsed)
+	// The bound guards against O(n) regressions; the race detector's
+	// instrumentation makes the same work several times slower.
+	limit := 500 * time.Millisecond
+	if raceEnabled {
+		limit = 5 * time.Second
+	}
+	if elapsed > limit {
+		t.Fatalf("SetMessages + first render took %s, want <%s", elapsed, limit)
 	}
 	t.Logf("soak %d entries (%d tools): SetMessages + first render in %s", entries, tools, elapsed)
 }
