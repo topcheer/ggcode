@@ -95,7 +95,15 @@ type Manager struct {
 
 	workingDir string
 
-	systemPromptBuilder func(name, teamName, workingDir string) string
+	systemPromptBuilder func(name, teamName, teamID, workingDir string) string
+
+	// doneSummarySink receives a teammate's task-completion note when the
+	// team leader is not a teammate in this team (the default team's leader
+	// is the session agent, not a teammate). The host wires it to the
+	// session-scoped leader inbox so the note is not silently dropped. It is
+	// a callback rather than a direct tool import to keep swarm free of the
+	// tool package's inbox dependency.
+	doneSummarySink func(teamID, teammateID, taskID, summary string)
 
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
@@ -695,9 +703,9 @@ func (m *Manager) constructTeammateAgent(team *Team, tm *Teammate) AgentRunner {
 	m.mu.Unlock()
 	var systemPrompt string
 	if builder != nil {
-		systemPrompt = builder(tm.Name, team.Name, wd)
+		systemPrompt = builder(tm.Name, team.Name, team.ID, wd)
 	} else {
-		systemPrompt = buildTeammateSystemPrompt(tm.Name, team.Name, wd)
+		systemPrompt = buildTeammateSystemPrompt(tm.Name, team.Name, team.ID, wd)
 	}
 	var agent AgentRunner
 	if m.agentFactory != nil {
@@ -964,10 +972,34 @@ func (m *Manager) SetWorkingDir(dir string) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) SetSystemPromptBuilder(fn func(name, teamName, workingDir string) string) {
+func (m *Manager) SetSystemPromptBuilder(fn func(name, teamName, teamID, workingDir string) string) {
 	m.mu.Lock()
 	m.systemPromptBuilder = fn
 	m.mu.Unlock()
+}
+
+// SetDoneSummarySink installs the fallback delivery path for teammate
+// completion notes whose team leader cannot receive them (leader empty or
+// not a member of this team). Wiring it to the session leader inbox closes
+// the default-team notification loop; without a sink the note stays
+// advisory and is only logged.
+func (m *Manager) SetDoneSummarySink(fn func(teamID, teammateID, taskID, summary string)) {
+	m.mu.Lock()
+	m.doneSummarySink = fn
+	m.mu.Unlock()
+}
+
+// deliverDoneSummaryToSink forwards one completion note to the wired sink
+// and reports whether a sink accepted it.
+func (m *Manager) deliverDoneSummaryToSink(teamID, teammateID, taskID, summary string) bool {
+	m.mu.Lock()
+	sink := m.doneSummarySink
+	m.mu.Unlock()
+	if sink == nil {
+		return false
+	}
+	sink(teamID, teammateID, taskID, summary)
+	return true
 }
 
 func (m *Manager) GetTeammateResult(teamID, tmID string) (string, bool) {
@@ -1206,9 +1238,14 @@ func (m *Manager) NotifyIdleRunners(teamID string) {
 	}
 }
 
-func buildTeammateSystemPrompt(name, teamName, workingDir string) string {
+func buildTeammateSystemPrompt(name, teamName, teamID, workingDir string) string {
+	teamRef := fmt.Sprintf("%q", teamName)
+	if teamID != "" {
+		teamRef += fmt.Sprintf(" (team_id: %q)", teamID)
+	}
 	prompt := fmt.Sprintf(
-		"You are a teammate named %q in team %q. "+
+		"You are a teammate named %q in team %s. "+
+			"Pass the team_id above to teammate_list, send_message, swarm_task_* and the other team tools. "+
 			"Work like a professional collaborative team member. "+
 			"Use the shared task board as the source of truth for tracked work. "+
 			"If a task is assigned to you directly via inbox, start it immediately and do not re-claim it from the board first. "+
@@ -1221,7 +1258,7 @@ func buildTeammateSystemPrompt(name, teamName, workingDir string) string {
 			"Do not spawn further sub-agents or teammates. "+
 			"Do not use emoji with Variation Selector-16 (U+FE0F, e.g. warning_sign+VS16) — use plain text instead to avoid terminal rendering issues. "+
 			"Report results concisely and mark tracked tasks complete when done.",
-		name, teamName,
+		name, teamRef,
 	)
 	if workingDir != "" {
 		prompt += fmt.Sprintf("\n\nWorking directory: %s", workingDir)

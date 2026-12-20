@@ -690,7 +690,7 @@ func TestManager_CancelAll_Empty(t *testing.T) {
 }
 
 func TestBuildTeammateSystemPrompt_WithWorkingDir(t *testing.T) {
-	prompt := buildTeammateSystemPrompt("researcher", "review-team", "/home/user/project")
+	prompt := buildTeammateSystemPrompt("researcher", "review-team", "team-9", "/home/user/project")
 	if !containsSubstr(prompt, `researcher`) {
 		t.Error("expected teammate name in prompt")
 	}
@@ -719,7 +719,7 @@ func TestManager_SystemPromptBuilder(t *testing.T) {
 	m.SetWorkingDir("/test/dir")
 
 	called := false
-	m.SetSystemPromptBuilder(func(name, teamName, workingDir string) string {
+	m.SetSystemPromptBuilder(func(name, teamName, teamID, workingDir string) string {
 		called = true
 		if name != "tester" {
 			t.Errorf("expected name %q, got %q", "tester", name)
@@ -759,7 +759,7 @@ func TestManager_SystemPromptBuilder_FallbackToMinimal(t *testing.T) {
 }
 
 func TestBuildTeammateSystemPrompt_NoWorkingDir(t *testing.T) {
-	prompt := buildTeammateSystemPrompt("researcher", "review-team", "")
+	prompt := buildTeammateSystemPrompt("researcher", "review-team", "team-9", "")
 	if containsSubstr(prompt, "Working directory:") {
 		t.Error("should not contain 'Working directory:' when empty")
 	}

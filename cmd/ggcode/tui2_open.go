@@ -3257,6 +3257,11 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	agentFactory := openTUISubagentFactory(ag, registry)
 	swarmAgentFactory := openTUISwarmAgentFactory(ag, registry)
 	rebindOpenTUIChildFactories(registry, agentFactory, workingDir)
+	// Session-scoped worker->leader report channel. Installed BEFORE any
+	// sub-agent/teammate toolset is cloned so report_to_leader reaches this
+	// session's inbox from every worker, and the agent's turn-start feed
+	// consumes the SAME queue the manual leader_inbox tool drains.
+	leaderInbox := wireOpenTUILeaderInbox(registry, ag, openTUISessionIDGetter(ag, resumeID))
 	if deps.subMgr != nil {
 		deps.subMgr.SetOnUpdate(func(sa *subagent.SubAgent) {
 			if sa == nil {
@@ -3303,6 +3308,11 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Text: "\n" + text + "\n"})
 		})
 		deps.subMgr.StartStreamBatcher()
+		// #5700 idle wake for the default frontend: a finished sub-agent
+		// wakes an idle parent with one batched digest turn instead of
+		// waiting for the user to speak again. The listener is UI-thread
+		// safe and stops with the shell event loop.
+		sh.StartSubagentIdleWake(deps.subMgr)
 	}
 	if registry != nil && policy != nil {
 		switcher := &openTUIModeSwitcher{policy: policy}
@@ -3419,6 +3429,25 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	}
 	swarmMgr.JournalsEnabled = true
 	swarmMgr.SetWorkingDir(workingDir)
+	if leaderInbox != nil {
+		// US3 fallback: a teammate's completion note whose team leader is not
+		// a teammate (default team) lands in the session leader inbox instead
+		// of being silently dropped. The summary is the same text the leader
+		// would have received through the teammate inbox.
+		leaderSID := openTUISessionIDGetter(ag, resumeID)
+		swarmMgr.SetDoneSummarySink(func(teamID, teammateID, taskID, summary string) {
+			content := summary
+			if teamID != "" {
+				content += "\nteam: " + teamID
+			}
+			if taskID != "" {
+				content += "\ntask: " + taskID
+			}
+			if _, err := leaderInbox.Push(leaderSID(), teammateID, "teammate", summary, content); err != nil {
+				debug.Log("tui2", "teammate done-summary to leader inbox failed (team %s, teammate %s): %v", teamID, teammateID, err)
+			}
+		})
+	}
 	if backend != nil {
 		// Feed the full-screen agent view from the same event rings the
 		// subagent_context tool reads (sub-agent runs first, then teammates).
@@ -3438,10 +3467,11 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			backend.RecordUsage(usage, "swarm")
 		})
 	}
-	swarmMgr.SetSystemPromptBuilder(func(name, teamName, wd string) string {
+	swarmMgr.SetSystemPromptBuilder(func(name, teamName, teamID, wd string) string {
 		return agentruntime.BuildTeammateSystemPrompt(agentruntime.SubAgentPromptContext{
 			Cfg:        cfg,
 			WorkingDir: wd,
+			TeamID:     teamID,
 			Registry:   registry,
 			CommandMgr: deps.commandMgr,
 			GitStatus:  func() string { return detectGitStatus(wd) },
@@ -3694,6 +3724,81 @@ func openTUISpawnAgentModelResolver(ag *agent.Agent) func() string {
 			return mp.ModelName()
 		}
 		return ""
+	}
+}
+
+// openTUISessionIDGetter resolves the live session id for the leader-inbox
+// tools and feeds. The agent changes session on rebind, so the getter must
+// stay live; resumeID is only a fallback for backend-less shells.
+func openTUISessionIDGetter(ag *agent.Agent, fallback string) func() string {
+	return func() string {
+		if ag != nil {
+			if sid := ag.SessionID(); sid != "" {
+				return sid
+			}
+		}
+		return fallback
+	}
+}
+
+// wireOpenTUILeaderInbox installs the session-scoped worker->leader report
+// channel for the default frontend and connects the agent's turn-start feed
+// to the same store the tools use.
+//
+// The shared root wiring may already have registered the pair. Its store is
+// reused so report_to_leader pushes, the leader_inbox pull and the automatic
+// turn-start injection all share one queue. The registration is replaced
+// because older wiring registered the pull half as a zero value, whose
+// unexported leader flag is false - every leader_inbox call then failed with
+// the "leader-only" error even on the leader.
+func wireOpenTUILeaderInbox(registry *toolpkg.Registry, ag *agent.Agent, sessionID func() string) *toolpkg.LeaderInboxStore {
+	if registry == nil {
+		return toolpkg.NewLeaderInboxStore()
+	}
+	if sessionID == nil {
+		sessionID = openTUISessionIDGetter(ag, "")
+	}
+	store := toolpkg.NewLeaderInboxStore()
+	if existing, ok := registry.Get("leader_inbox"); ok {
+		if it, ok := existing.(toolpkg.LeaderInboxTool); ok && it.Inbox != nil {
+			store = it.Inbox
+		}
+	}
+	registry.Unregister("report_to_leader")
+	registry.Unregister("leader_inbox")
+	_ = registry.Register(toolpkg.NewReportToLeaderTool(store, sessionID))
+	_ = registry.Register(toolpkg.NewLeaderInboxTool(store, sessionID))
+	if ag != nil {
+		ag.SetLeaderInboxFeed(openTUILeaderInboxFeed(store, sessionID))
+	}
+	return store
+}
+
+// openTUILeaderInboxFeed adapts the session-scoped store's consume-once
+// Drain to the agent's turn-start feed. Drain is the acknowledgment: a
+// report injected at turn start can never be injected (or manually pulled)
+// a second time.
+func openTUILeaderInboxFeed(store *toolpkg.LeaderInboxStore, sessionID func() string) func() []agent.LeaderInboxEntry {
+	return func() []agent.LeaderInboxEntry {
+		if store == nil || sessionID == nil {
+			return nil
+		}
+		msgs := store.Drain(sessionID())
+		if len(msgs) == 0 {
+			return nil
+		}
+		out := make([]agent.LeaderInboxEntry, 0, len(msgs))
+		for _, m := range msgs {
+			out = append(out, agent.LeaderInboxEntry{
+				Seq:     m.Seq,
+				From:    m.From,
+				Kind:    m.Kind,
+				Summary: m.Summary,
+				Content: m.Content,
+				At:      m.Timestamp,
+			})
+		}
+		return out
 	}
 }
 

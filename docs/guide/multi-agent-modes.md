@@ -118,6 +118,13 @@ The model name is displayed in the TUI as `[model-name]` in the sub-agent label,
 5. `Manager.Complete()` stores full output (no truncation)
 6. Parent retrieves result via `wait_agent` or `list_agents`
 
+### Completion delivery
+
+- **Parent running**: a completion feed drains finished runs and injects them at the next conversation-loop iteration (#5700).
+- **Parent idle (TUI2)**: the shell listens on `subagent.Manager.IdleWakeCh()`. On a wake it drains only reports enqueued after the last turn ended (`DrainIdleReportsSince(lastTurnEndedAt)`) and starts exactly ONE digest turn containing every report's id, name, terminal status and summary — N simultaneous finishes still cost one turn. No wake fires while a turn or compaction is running, and the drain is consume-once, so a report never wakes the parent twice.
+- **Cancel silence**: `CancelRun` silences idle reports until the next submission re-arms them, and finishing a turn consumes any stale wake edge — an interrupted parent is not self-woken by a late report. Results stay pollable with `wait_agent`/`list_agents`.
+- **Mailbox**: `send_message` reaches a pending/running sub-agent at its next iteration. A terminal (completed/failed/cancelled) run rejects the send with an actionable error instead of claiming success.
+
 ### Provider Freshness
 
 Sub-agents always use the parent agent's **current runtime provider**, not the provider that was active at process startup. If you switch models mid-session via the model picker, subsequently spawned sub-agents will use the new provider. This ensures sub-agents respect runtime configuration changes.
@@ -158,6 +165,7 @@ For tasks where a single attempt frequently fails (tricky refactor, elusive bug,
 **Wire-up**: `cmd/ggcode/root.go` → `swarm.NewManager(cfg, prov, factory, builder)`  
 **Live context**: the leader can watch any teammate in-flight with `subagent_context` (`agent_id: tm-N`) - same header + recent-events view as for sub-agents, sourced from the teammate's event ring; `teammate_results` only ever shows the latest completed output, so use `subagent_context` for "is it stuck?".
 **Persistence**: teammates survive restarts - journals, manifest, and the `team_restore` entry path are covered in [persistent-teams.md](persistent-teams.md) (#5829). Discover what exists with `team_list`: live teams with each member's status, plus persisted-but-not-restored teams with their manifest roster (the system-prompt `## Persistent Teams` section is only a build-time snapshot).
+**Identity in the prompt**: the teammate system prompt carries its `team_id` (alongside the team name), so `teammate_list`, `send_message`, `swarm_task_*` and the review tools can be called directly - the teammate no longer has to learn the id from a failed call.
 
 ### Tool Access
 
@@ -220,16 +228,20 @@ Teammates and sub-agents do **not** have the `lanchat` tool: it would dial the L
 
 # Worker-to-Leader Report Channel
 
-**Code**: `internal/tool/leader_inbox.go`  
-**Wire-up**: `cmd/ggcode/root.go` (CLI/TUI), `internal/agentruntime/subsystems.go` (headless/desktop)  
-**Session-scoped**: queues are keyed by the session ID; a worker can only reach the leader of its own session
+- **Code**: `internal/tool/leader_inbox.go`
+- **Wire-up**: `cmd/ggcode/root.go` (CLI/TUI), `cmd/ggcode/tui2_open.go` (default opentui frontend), `internal/agentruntime/subsystems.go` (headless/desktop)
+- **Session-scoped**: queues are keyed by the session ID; a worker can only reach the leader of its own session
 
 Sub-agents (`agent-*`) and teammates (`tm-*`) can push a mid-run report to their leader instead of staying silent until the final poll:
 
-- `report_to_leader` (worker-only): enqueues one report into the leader's inbox for the current session. Pull-based — the leader is not interrupted; delivery confirms enqueue only. Use it for early completion, blockers, or mid-run decisions; the final result still goes through the normal result channel.
+- `report_to_leader` (worker-only): enqueues one report into the leader's inbox for the current session. Pull-based — delivery confirms enqueue only. Use it for early completion, blockers, or mid-run decisions; the final result still goes through the normal result channel.
 - `leader_inbox` (leader-only): drains and consumes the current session's pending reports (read = ack). Returns only this session's messages, never other sessions'.
+- **Automatic turn-start injection (TUI2)**: the agent also has a leader-inbox feed. At the start of every turn (before the model request) it drains the same session store and injects ONE merged user message with each report's sender, kind, summary and content. The drain is the ack, so a report is never injected twice and manually calling `leader_inbox` afterwards returns only newer reports. `cmd/ggcode/tui2_open.go` wires the feed to the same `LeaderInboxStore` the tools use.
+- **Leader identity**: register the pull half with `tool.NewLeaderInboxTool` on every leader path. A zero-value `LeaderInboxTool{}` has its unexported leader flag false and refuses even the leader's own calls with the "leader-only" error; worker clones still refuse (`Clone` flips the flag).
 - Role boundaries ride the registry clone: the leader's own `report_to_leader` instance refuses to run, and worker toolsets receive a `leader_inbox` clone that refuses to drain. Clones freeze the session ID at spawn time, so a worker keeps reporting into the session it was spawned in even if the leader switches sessions (Ctrl+L / `/session`) — the stale session's inbox is dropped on rebind.
 - Each session's inbox is bounded (64 reports); further pushes are rejected until the leader drains it.
+- **Teammate completion summaries**: when a teammate finishes a task, the one-line `[done <name>] task <id>: <first line>` note goes to `team.LeaderID`'s inbox if that leader is a teammate. In the default team the leader is the session agent, not a teammate, so the swarm manager falls back to a host sink — TUI2 wires it to the session leader inbox (the report above), so the note is not dropped. A note is delivered exactly once: the fallback is used only when the teammate path cannot deliver.
+- **Send semantics**: teammate messages carry the sender's actor id (`tm-*`) as `From`; without an actor the legacy `"leader"` label remains. `send_message` to a sub-agent is only accepted while the run is pending/running; a completed/failed/cancelled run returns an actionable error (use `wait_agent`/`task_output` or spawn a new agent) instead of a false success.
 
 ### Dependency Findings Handoff (team blackboard)
 

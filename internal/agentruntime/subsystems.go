@@ -271,8 +271,8 @@ func NewSwarmManager(
 		// Session-scoped worker->leader report channel (session id is
 		// confirmed at construction here; freeze it into the tools).
 		inbox := tool.NewLeaderInboxStore()
-		_ = registry.Register(tool.ReportToLeaderTool{Inbox: inbox, SessionID: func() string { return sessionID }})
-		_ = registry.Register(tool.LeaderInboxTool{Inbox: inbox, SessionID: func() string { return sessionID }})
+		_ = registry.Register(tool.NewReportToLeaderTool(inbox, func() string { return sessionID }))
+		_ = registry.Register(tool.NewLeaderInboxTool(inbox, func() string { return sessionID }))
 	}
 	return mgr
 }

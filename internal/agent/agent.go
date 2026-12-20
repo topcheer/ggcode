@@ -203,9 +203,12 @@ type Agent struct {
 	diffConfirm            DiffConfirmFunc
 	onInterrupt            interruptionHandler
 	subagentCompletionFeed func() []SubagentCompletion
+	leaderInboxFeed        func() []LeaderInboxEntry
 	mailboxFeed            MailboxFeed
 	subagentNotified       map[string]bool
 	subagentNotifiedMu     sync.Mutex
+	leaderInboxNotified    map[uint64]bool
+	leaderInboxNotifiedMu  sync.Mutex
 	projectMemory          map[string]struct{}
 	supportsVision         bool
 	lastTool               string

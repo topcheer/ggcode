@@ -259,8 +259,12 @@ func buildPersistentTeamsHint() string {
 }
 
 type SubAgentPromptContext struct {
-	Cfg              *config.Config
-	WorkingDir       string
+	Cfg        *config.Config
+	WorkingDir string
+	// TeamID identifies the swarm team of a teammate prompt. It is empty for
+	// one-shot sub-agents; BuildTeammateSystemPrompt stamps it into the prompt
+	// so the teammate can call team tools without probing for the id.
+	TeamID           string
 	Registry         *tool.Registry
 	CommandMgr       *commands.Manager
 	GlobalAutoMem    *memory.AutoMemory
@@ -310,6 +314,11 @@ func BuildTeammateSystemPrompt(ctx SubAgentPromptContext, name, teamName string)
 
 	prompt += "\n\n## Teammate Constraints\n"
 	prompt += fmt.Sprintf("You are a teammate named %q in team %q.\n", name, teamName)
+	if teamID := strings.TrimSpace(ctx.TeamID); teamID != "" {
+		// Tool schemas take a team_id; handing it over up front avoids an
+		// extra failed call that only "learns" the id from an error.
+		prompt += fmt.Sprintf("This team's id is team_id=%q: pass it to `teammate_list`, `send_message`, `swarm_task_*`, `team_review_*` and the other team tools.\n", teamID)
+	}
 	prompt += "Work like a professional collaborative team member.\n"
 	prompt += "Use the shared task board as the source of truth for tracked work.\n"
 	prompt += "If a task is assigned to you directly via inbox, start it immediately and do not re-claim it from the board first.\n"

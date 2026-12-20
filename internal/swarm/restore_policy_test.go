@@ -86,7 +86,7 @@ func TestAutoRestoreTeammateReceivesSetters(t *testing.T) {
 		return []session.RefusalRule{{ID: 1, Rule: "do not touch prod"}}, []string{"prod.conf"}
 	})
 	m2.SetUsageHandler(func(provider.TokenUsage) {})
-	m2.SetSystemPromptBuilder(func(name, teamName, wd string) string {
+	m2.SetSystemPromptBuilder(func(name, teamName, teamID, wd string) string {
 		return "CUSTOM TEAM PROMPT"
 	})
 

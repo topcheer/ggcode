@@ -820,8 +820,8 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	// with leader_inbox. Queues are keyed by the session id resolved live
 	// from the agent; worker toolsets receive clones that freeze it.
 	leaderInboxStore := tool.NewLeaderInboxStore()
-	_ = registry.Register(tool.ReportToLeaderTool{Inbox: leaderInboxStore, SessionID: func() string { return ag.SessionID() }})
-	_ = registry.Register(tool.LeaderInboxTool{Inbox: leaderInboxStore, SessionID: func() string { return ag.SessionID() }})
+	_ = registry.Register(tool.NewReportToLeaderTool(leaderInboxStore, func() string { return ag.SessionID() }))
+	_ = registry.Register(tool.NewLeaderInboxTool(leaderInboxStore, func() string { return ag.SessionID() }))
 
 	// Memory v2: resident memory curator. It watches memory save/delete
 	// events and runs a debounced headless curation pass (tag, merge,
@@ -1733,7 +1733,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	})
 	// teammates hold a read-only copy of the session's refusal rules
 	swarmMgr.SetRefusalRuleGetter(ag.RefusalRuleState)
-	swarmMgr.SetSystemPromptBuilder(func(name, teamName, wd string) string {
+	swarmMgr.SetSystemPromptBuilder(func(name, teamName, teamID, wd string) string {
 		remoteAgentsInfo := ""
 		if a2aRegistry != nil {
 			if instances := a2aRegistry.CachedInstances(); len(instances) > 0 {
@@ -1743,6 +1743,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		return agentruntime.BuildTeammateSystemPrompt(agentruntime.SubAgentPromptContext{
 			Cfg:              cfg,
 			WorkingDir:       wd,
+			TeamID:           teamID,
 			Registry:         registry,
 			CommandMgr:       commandMgr,
 			GlobalAutoMem:    autoMem,

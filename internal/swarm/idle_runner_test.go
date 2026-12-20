@@ -911,3 +911,102 @@ func TestIdleRunner_AttributesResultsByToolCallID(t *testing.T) {
 		t.Fatalf("results misattributed: %q", got)
 	}
 }
+
+// FR-006: a completion note from a teammate whose team leader is not a
+// teammate (the default team: leader = session agent) must reach the
+// host sink instead of being silently dropped.
+func TestDoneSummaryFallsBackToSinkWhenLeaderIsNotTeammate(t *testing.T) {
+	m := newTestManager()
+	defer m.Shutdown()
+	type note struct {
+		teamID, teammateID, taskID, summary string
+	}
+	var notes []note
+	m.SetDoneSummarySink(func(teamID, teammateID, taskID, summary string) {
+		notes = append(notes, note{teamID, teammateID, taskID, summary})
+	})
+	tm := &Teammate{ID: "tm-1", Name: "worker", Inbox: make(chan MailMessage, 8)}
+	team := &Team{ID: "team-1", Name: "default", LeaderID: "main", Teammates: map[string]*Teammate{"tm-1": tm}}
+
+	sendDoneSummaryToLeader(m, team, tm, "task-7", "first line\nsecond line")
+
+	if len(notes) != 1 {
+		t.Fatalf("sink calls = %d, want 1 (leader is not a teammate)", len(notes))
+	}
+	n := notes[0]
+	if n.teamID != "team-1" || n.teammateID != "tm-1" || n.taskID != "task-7" {
+		t.Fatalf("sink note ids = %+v", n)
+	}
+	if !strings.Contains(n.summary, "[done worker] task task-7") || !strings.Contains(n.summary, "first line") {
+		t.Fatalf("sink summary = %q", n.summary)
+	}
+	if strings.Contains(n.summary, "second line") {
+		t.Fatalf("sink summary must carry only the first result line: %q", n.summary)
+	}
+}
+
+// A leaderless team falls back the same way.
+func TestDoneSummaryFallsBackToSinkWhenLeaderEmpty(t *testing.T) {
+	m := newTestManager()
+	defer m.Shutdown()
+	var got string
+	m.SetDoneSummarySink(func(_, _, _, summary string) { got = summary })
+	tm := &Teammate{ID: "tm-2", Name: "worker", Inbox: make(chan MailMessage, 8)}
+	team := &Team{ID: "team-2", Name: "empty", Teammates: map[string]*Teammate{"tm-2": tm}}
+
+	sendDoneSummaryToLeader(m, team, tm, "", "ad-hoc result")
+
+	if !strings.Contains(got, "[done worker]") || !strings.Contains(got, "ad-hoc result") {
+		t.Fatalf("sink summary = %q", got)
+	}
+}
+
+// When the leader IS a teammate the existing inbox path wins and the sink
+// must not fire (no duplicate delivery).
+func TestDoneSummaryToTeammateLeaderDoesNotUseSink(t *testing.T) {
+	m := newTestManager()
+	defer m.Shutdown()
+	sinkCalls := 0
+	m.SetDoneSummarySink(func(_, _, _, _ string) { sinkCalls++ })
+	leader := &Teammate{ID: "tm-9", Name: "lead", Inbox: make(chan MailMessage, 8)}
+	worker := &Teammate{ID: "tm-1", Name: "worker", Inbox: make(chan MailMessage, 8)}
+	team := &Team{ID: "team-3", Name: "t", LeaderID: "tm-9", Teammates: map[string]*Teammate{"tm-1": worker, "tm-9": leader}}
+	// SendToTeammate resolves the team through the manager's map.
+	m.mu.Lock()
+	m.teams[team.ID] = team
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.teams, team.ID)
+		m.mu.Unlock()
+	}()
+
+	sendDoneSummaryToLeader(m, team, worker, "task-1", "ok")
+
+	if sinkCalls != 0 {
+		t.Fatalf("sink called %d times for a teammate leader; want 0 (no duplicate)", sinkCalls)
+	}
+	select {
+	case got := <-leader.Inbox:
+		if !strings.HasPrefix(got.Summary, "[done worker]") || got.From != "tm-1" {
+			t.Fatalf("leader inbox = %+v", got)
+		}
+	default:
+		t.Fatal("teammate leader inbox received no done-summary")
+	}
+}
+
+// A teammate that is its own leader is never messaged; the sink stays idle.
+func TestDoneSummarySelfLeaderNoop(t *testing.T) {
+	m := newTestManager()
+	defer m.Shutdown()
+	sinkCalls := 0
+	m.SetDoneSummarySink(func(_, _, _, _ string) { sinkCalls++ })
+	tm := &Teammate{ID: "tm-1", Name: "solo", Inbox: make(chan MailMessage, 8)}
+	team := &Team{ID: "team-4", Name: "solo", LeaderID: "tm-1", Teammates: map[string]*Teammate{"tm-1": tm}}
+
+	sendDoneSummaryToLeader(m, team, tm, "task-1", "ok")
+	if sinkCalls != 0 {
+		t.Fatalf("self-addressed summary hit the sink %d times", sinkCalls)
+	}
+}

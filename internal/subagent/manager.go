@@ -1219,6 +1219,14 @@ func (m *Manager) SendToAgent(id string, msg AgentMessage) error {
 	if !ok {
 		return fmt.Errorf("sub-agent %q not found", id)
 	}
+	// Terminal agents never reach another iteration: enqueuing would be a
+	// silent dead letter ("sent" but never read). Reject with the recovery
+	// paths instead; pending/running keep the mailbox semantics.
+	switch status := sa.getStatus(); status {
+	case StatusPending, StatusRunning:
+	default:
+		return fmt.Errorf("sub-agent %q is %s: its run has ended, so a mailbox message would never be read; use wait_agent or task_output to read its result, or spawn_agent with a new task for follow-up work", id, status)
+	}
 	select {
 	case sa.Mailbox <- msg:
 		return nil

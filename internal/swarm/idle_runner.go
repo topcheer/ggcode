@@ -488,16 +488,32 @@ func firstResultLine(result string) string {
 	return util.Truncate(strings.TrimSpace(result), 120)
 }
 
-// sendDoneSummaryToLeader drops the completion note into the team leader's
-// inbox (team.LeaderID) after a successful task. Leaderless teams,
-// self-addressed notes, and delivery failures (leader not a teammate in
-// this team, inbox full, shutting down) are logged and skipped: the note
-// is advisory and must never fail the task itself.
+// sendDoneSummaryToLeader delivers the completion note to the team leader
+// after a successful task. When the team leader is a teammate (team.LeaderID
+// resolves to a member) the note goes to that teammate's inbox. When the
+// leader is empty or not a member of this team - the default team's leader is
+// the session agent, not a teammate - the note falls back to the host's
+// done-summary sink (the session leader inbox), so it is not silently
+// dropped. A note is never delivered twice: the sink is used only when the
+// teammate path cannot deliver. Delivery problems remain advisory and never
+// fail the task itself.
 func sendDoneSummaryToLeader(mgr *Manager, team *Team, tm *Teammate, taskID, result string) {
-	if mgr == nil || team == nil || team.LeaderID == "" || team.LeaderID == tm.ID {
+	if mgr == nil || team == nil || team.LeaderID == tm.ID {
 		return
 	}
 	summary := buildDoneSummary(tm.Name, taskID, result)
+	if team.LeaderID == "" {
+		if !mgr.deliverDoneSummaryToSink(team.ID, tm.ID, taskID, summary) {
+			debug.Log("swarm", "teammate %s done-summary dropped: team %s has no leader and no leader-inbox sink is wired", tm.ID, team.ID)
+		}
+		return
+	}
+	if _, isTeammate := team.getTeammate(team.LeaderID); !isTeammate {
+		if !mgr.deliverDoneSummaryToSink(team.ID, tm.ID, taskID, summary) {
+			debug.Log("swarm", "teammate %s done-summary to leader %s not delivered: leader is not a teammate in team %s and no leader-inbox sink is wired", tm.ID, team.LeaderID, team.ID)
+		}
+		return
+	}
 	if err := mgr.SendToTeammate(team.ID, team.LeaderID, MailMessage{
 		From:    tm.ID,
 		Content: summary,
@@ -505,6 +521,9 @@ func sendDoneSummaryToLeader(mgr *Manager, team *Team, tm *Teammate, taskID, res
 		Type:    "message",
 	}); err != nil {
 		debug.Log("swarm", "teammate %s done-summary to leader %s not delivered: %v", tm.ID, team.LeaderID, err)
+		if mgr.deliverDoneSummaryToSink(team.ID, tm.ID, taskID, summary) {
+			return
+		}
 	}
 }
 

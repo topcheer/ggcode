@@ -1643,10 +1643,11 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 	b.mu.Lock()
 	b.swarmMgr = swarms
 	b.mu.Unlock()
-	swarms.SetSystemPromptBuilder(func(name, teamName, wd string) string {
+	swarms.SetSystemPromptBuilder(func(name, teamName, teamID, wd string) string {
 		return agentruntime.BuildTeammateSystemPrompt(agentruntime.SubAgentPromptContext{
 			Cfg:              b.cfg,
 			WorkingDir:       wd,
+			TeamID:           teamID,
 			Registry:         b.registry,
 			CommandMgr:       commandMgr,
 			GlobalAutoMem:    autoMem,
