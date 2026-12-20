@@ -442,7 +442,7 @@ func TestToolPreviewHeightMatchesRenderedLines(t *testing.T) {
 			// pressed node and go-opentui drops the click.
 			uiEval(t, app, func() bool { sh.list.ScrollToIndex(i); return true })
 			text = waitText(t, app, sim, header)
-			clickCell(t, sim, 40, rowContaining(text, header))
+			clickCell(t, sim, 40, settledRowContaining(t, app, sim, header))
 			waitForUI(t, app, fmt.Sprintf("width %d: click expands %q", width, header), func() bool { return sh.entries[i].Tool.Expanded })
 		}
 		waitText(t, app, sim, "needle hit-20")
@@ -501,7 +501,7 @@ func TestToolPreviewClickExpandsAndReturns(t *testing.T) {
 		t.Fatalf("expanded rendered %d body rows, want %d:\n%s", got, full, text)
 	}
 
-	clickCell(t, sim, 40, rowContaining(text, "List numbers"))
+	clickCell(t, sim, 40, settledRowContaining(t, app, sim, "List numbers"))
 	waitNoText(t, app, sim, "row-30")
 	waitText(t, app, sim, "row-09")
 }

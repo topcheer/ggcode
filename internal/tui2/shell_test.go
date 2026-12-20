@@ -385,6 +385,29 @@ func clickCell(t *testing.T, sim tcell.SimulationScreen, x, y int) {
 	sim.InjectMouse(x, y, tcell.ButtonNone, 0)
 }
 
+// settledRowContaining waits until the screen stops changing (two identical
+// captures in a row) and returns the row holding want. Tool previews and
+// markdown bodies are measured asynchronously, so the first frame that shows a
+// header may not be the frame a click lands on; clicking from that frame
+// misses the row when another test has warmed the measure cache first.
+func settledRowContaining(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, want string) int {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	var prev string
+	for time.Now().Before(deadline) {
+		cur := uiText(t, app, sim)
+		if cur == prev {
+			if row := rowContaining(cur, want); row >= 0 {
+				return row
+			}
+		}
+		prev = cur
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("screen never settled on a row containing %q; screen:\n%s", want, prev)
+	return -1
+}
+
 func typeAndEnter(sim tcell.SimulationScreen, text string) {
 	sim.InjectKeyBytes([]byte(text))
 	sim.InjectKey(tcell.KeyEnter, 0, 0)

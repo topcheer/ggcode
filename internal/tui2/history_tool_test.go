@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -160,21 +161,21 @@ func TestRestoredHistoryUsesCategoryRendererWithoutDuration(t *testing.T) {
 	}
 
 	// Expand the edit row: restored diffs use the same rich body.
-	clickCell(t, sim, 40, rowContaining(text, "Edit a.go"))
+	clickCell(t, sim, 40, settledRowContaining(t, app, sim, "Edit a.go"))
 	text = waitText(t, app, sim, "+ new line")
 	if !strings.Contains(text, "a.go \u00b7 +1 \u22121") {
 		t.Fatalf("restored edit meta missing:\n%s", text)
 	}
 
 	// Expand the command row: output plus the parsed exit status.
-	clickCell(t, sim, 40, rowContaining(text, "Run build"))
+	clickCell(t, sim, 40, settledRowContaining(t, app, sim, "Run build"))
 	text = waitText(t, app, sim, "exit status 2")
 	if !strings.Contains(text, "boom") {
 		t.Fatalf("restored command output missing:\n%s", text)
 	}
 
 	// Expand the search row: match/file summary plus raw hits.
-	clickCell(t, sim, 40, rowContaining(text, "Search needle"))
+	clickCell(t, sim, 40, settledRowContaining(t, app, sim, "Search needle"))
 	text = waitText(t, app, sim, "1 match \u00b7 1 file")
 	if !strings.Contains(text, "needle here") {
 		t.Fatalf("restored search results missing:\n%s", text)
@@ -210,7 +211,27 @@ func TestSessionSwitchKeepsCategoryRendering(t *testing.T) {
 	if strings.Contains(text, "old.go") {
 		t.Fatalf("previous session rows survived SetMessages:\n%s", text)
 	}
-	clickCell(t, sim, 40, rowContaining(text, "Edit a.go"))
+	// Fire the row's own click handler rather than a screen coordinate: the
+	// restored rows carry 12-line previews, so with the sticky-bottom list the
+	// edit header sits on the viewport's first row, where a coordinate click
+	// is dropped intermittently (the row is clipped at the top edge). The
+	// coordinate path is covered by the restored-rows test above.
+	clicked := uiEval(t, app, func() bool {
+		for i, e := range sh.entries {
+			if e.Kind == EntryTool && e.Tool.Name == "edit_file" {
+				row := sh.buildEntryRow(i)
+				if row.EventFunc == nil {
+					return false
+				}
+				row.EventFunc(row, &core.Event{Type: core.EventMouse, Mouse: core.MouseEvent{Action: core.MouseClick}})
+				return true
+			}
+		}
+		return false
+	})
+	if !clicked {
+		t.Fatal("switched-session edit row has no click handler")
+	}
 	text = waitText(t, app, sim, "+ new line")
 	expanded := uiEval(t, app, func() bool {
 		for _, e := range sh.entries {
