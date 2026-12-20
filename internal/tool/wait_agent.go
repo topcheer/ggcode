@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -119,7 +120,16 @@ func annotateWorktree(content string, snap subagent.Snapshot) string {
 		return content
 	}
 	content += fmt.Sprintf("\n\nIsolated worktree: %s (branch: %s)", snap.Worktree, filepath.Base(snap.Worktree))
+	state := probeWorktreeDelivery(snap.Worktree)
+	content += "\n" + renderWorktreeState(state)
+	if note := strings.TrimSpace(snap.WorktreeNote); note != "" {
+		content += "\nWorktree delivery note: " + note
+	}
 	if snap.Status == subagent.StatusCompleted {
+		if state.Err == nil && state.Dirty {
+			content += "\n[Delivery hint: the worktree still has uncommitted changes after the run - auto-commit did not deliver them. " +
+				"Commit them in the worktree before calling merge_worktree, or inspect with git status.]"
+		}
 		if n := unpushedCommitCount(snap.Worktree); n > 0 {
 			branch := filepath.Base(snap.Worktree)
 			content += fmt.Sprintf(
@@ -129,6 +139,56 @@ func annotateWorktree(content string, snap subagent.Snapshot) string {
 		}
 	}
 	return content
+}
+
+// worktreeDeliveryState is the delivery view of an isolation worktree: the
+// dirty flag, the last commit subject, and a probe error when the path is no
+// longer a readable git worktree. FR-003: wait_agent/list_agents show it so a
+// parent can tell delivered work from work that never got committed.
+type worktreeDeliveryState struct {
+	Dirty      bool
+	LastCommit string
+	Err        error
+}
+
+// probeWorktreeDelivery runs read-only git probes with a short deadline; the
+// annotation path must never stall a wait_agent/list_agents call.
+func probeWorktreeDelivery(worktreePath string) worktreeDeliveryState {
+	var state worktreeDeliveryState
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	statusCmd := exec.CommandContext(ctx, "git", "-C", worktreePath, "status", "--porcelain")
+	statusCmd.Env = append(os.Environ(), "GIT_PAGER=cat")
+	statusOut, err := statusCmd.Output()
+	if err != nil {
+		state.Err = err
+		return state
+	}
+	state.Dirty = len(strings.TrimSpace(string(statusOut))) > 0
+
+	logCmd := exec.CommandContext(ctx, "git", "-C", worktreePath, "log", "-1", "--format=%h %s")
+	logCmd.Env = append(os.Environ(), "GIT_PAGER=cat")
+	if logOut, err := logCmd.Output(); err == nil {
+		state.LastCommit = strings.TrimSpace(string(logOut))
+	}
+	return state
+}
+
+// renderWorktreeState renders the dirty/last-commit half of the annotation.
+func renderWorktreeState(state worktreeDeliveryState) string {
+	if state.Err != nil {
+		return "Worktree state: unknown (not a readable git worktree)"
+	}
+	dirty := "clean"
+	if state.Dirty {
+		dirty = "uncommitted changes"
+	}
+	last := state.LastCommit
+	if last == "" {
+		last = "no commits yet"
+	}
+	return fmt.Sprintf("Worktree state: %s; last commit: %s", dirty, last)
 }
 
 func unpushedCommitCount(worktree string) int {

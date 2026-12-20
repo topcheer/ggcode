@@ -398,6 +398,14 @@ func (t SpawnAgentTool) Launch(ctx context.Context, opts LaunchOptions) (string,
 		runWorkDir = worktreePath
 	}
 
+	// Isolated runs auto-commit their dirty worktree when the run ends, so
+	// merge_worktree can deliver the branch; the runner logs a failure and
+	// keeps the run result unchanged.
+	var onWorktreeComplete func(ctx context.Context, agentID, worktreePath, task string) error
+	if worktreePath != "" {
+		onWorktreeComplete = autoCommitAgentWorktree
+	}
+
 	prov := t.currentProvider()
 	safego.Go("tool.spawnAgent.subagent", func() {
 
@@ -421,6 +429,8 @@ func (t SpawnAgentTool) Launch(ctx context.Context, opts LaunchOptions) (string,
 			MaxToolCalls:        opts.MaxToolCalls,
 			RereadPolicy:        opts.RereadPolicy,
 			WorkingDir:          runWorkDir,
+			WorktreePath:        worktreePath,
+			OnWorktreeComplete:  onWorktreeComplete,
 			OnUsage:             t.OnUsage,
 			OnMetric:            t.OnMetric,
 			SystemPromptBuilder: t.SystemPromptBuilder,

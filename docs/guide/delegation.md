@@ -70,6 +70,16 @@ Reliability guarantees for async delegation:
 - **Partial output on failure**: text received before a failure is kept as the run result (retrieve it with `task_output`) and a bounded excerpt is included in the error instead of being silently discarded.
 - **Rejected starts are errors**: if the sub-agent manager refuses the run (concurrent limit, lifetime budget, shutdown), `delegate` returns an error with the manager's reason instead of claiming a delegation was started.
 
+## Isolated Worktree Delivery
+
+When the underlying agent run uses `isolation: "worktree"` (ggcode sub-agents; the isolation mode is reported with the spawn), delivery works as follows:
+
+- The worktree is based on the parent's current `HEAD` (falling back to `origin/main` → `main` → `master` when `HEAD` is unborn), so local parent commits are visible to the worker.
+- When the run ends (success, failure, or cancellation) ggcode auto-commits any dirty worktree on the agent branch (`subagent <id>: <task summary>`, no empty commits, nothing pushed). A failed auto-commit never fails the run; `wait_agent`/`list_agents` show the dirty state and the delivery note.
+- Use `merge_worktree` to deliver the branch back into the parent tree. Stale, clean, already-merged agent worktrees can be cleaned with `worktree_gc` (dry run by default; `dry_run=false` removes the worktree and, unless `include_branches=false`, its merged branch).
+
+See [Multi-Agent Modes](multi-agent-modes.md#filesystem-isolation-isolation-worktree) for the full delivery and garbage-collection rules.
+
 ## Delegation vs A2A
 
 | Feature | `delegate` | `a2a_remote` |

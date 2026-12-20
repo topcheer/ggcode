@@ -40,7 +40,7 @@ const (
 
 var trialForkBlockedTools = []string{
 	"spawn_agent", "wait_agent", "list_agents",
-	"enter_worktree", "exit_worktree", "list_worktree",
+	"enter_worktree", "exit_worktree", "list_worktree", "worktree_gc",
 	"trial_fork", "delegate", "restart", "switch_mode", "config", "im",
 }
 

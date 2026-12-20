@@ -83,6 +83,25 @@ func formatSubAgentSnapshot(snap subagent.Snapshot) string {
 	if task != "" {
 		sb.WriteString(fmt.Sprintf("    Task: %s\n", truncate(task, 80)))
 	}
+	if snap.Worktree != "" {
+		// FR-003: delivery state must be visible without a wait_agent.
+		stateText := "state unknown"
+		if state := probeWorktreeDelivery(snap.Worktree); state.Err == nil {
+			stateText = "clean"
+			if state.Dirty {
+				stateText = "uncommitted changes"
+			}
+			if state.LastCommit != "" {
+				stateText += "; last commit: " + state.LastCommit
+			} else {
+				stateText += "; no commits yet"
+			}
+		}
+		sb.WriteString(fmt.Sprintf("    Worktree: %s (%s)\n", snap.Worktree, stateText))
+		if note := strings.TrimSpace(snap.WorktreeNote); note != "" {
+			sb.WriteString(fmt.Sprintf("    Worktree note: %s\n", truncate(note, 160)))
+		}
+	}
 	if snap.ToolCallCount > 0 {
 		sb.WriteString(fmt.Sprintf("    Tool calls: %d\n", snap.ToolCallCount))
 	}

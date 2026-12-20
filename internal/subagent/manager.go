@@ -60,12 +60,16 @@ type AgentMessage struct {
 }
 
 type SubAgent struct {
-	ID               string
-	Name             string
-	Task             string
-	DisplayTask      string
-	Model            string
-	Worktree         string
+	ID          string
+	Name        string
+	Task        string
+	DisplayTask string
+	Model       string
+	Worktree    string
+	// WorktreeNote explains a failed worktree delivery (auto-commit), so
+	// wait_agent/list_agents can show why a finished run still has a dirty
+	// isolation tree. Empty when delivery succeeded or was not attempted.
+	WorktreeNote     string
 	Tools            []string
 	ToolCallCount    int
 	Status           Status
@@ -98,6 +102,7 @@ type Snapshot struct {
 	DisplayTask     string
 	Model           string
 	Worktree        string
+	WorktreeNote    string
 	Tools           []string
 	ToolCallCount   int
 	Status          Status
@@ -311,6 +316,7 @@ func (s *SubAgent) snapshot() Snapshot {
 		DisplayTask:     s.DisplayTask,
 		Model:           s.Model,
 		Worktree:        s.Worktree,
+		WorktreeNote:    s.WorktreeNote,
 		Tools:           append([]string(nil), s.Tools...),
 		ToolCallCount:   s.ToolCallCount,
 		Status:          s.Status,
@@ -622,6 +628,20 @@ func (m *Manager) SetWorktree(id, path string) {
 	}
 	sa.mu.Lock()
 	sa.Worktree = path
+	sa.mu.Unlock()
+}
+
+// SetWorktreeNote records why worktree delivery (auto-commit) failed, for
+// wait_agent/list_agents. An empty note clears a previous failure.
+func (m *Manager) SetWorktreeNote(id, note string) {
+	m.mu.Lock()
+	sa, ok := m.agents[id]
+	m.mu.Unlock()
+	if !ok {
+		return
+	}
+	sa.mu.Lock()
+	sa.WorktreeNote = note
 	sa.mu.Unlock()
 }
 

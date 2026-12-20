@@ -56,6 +56,7 @@ var TeammateDeniedTools = []string{
 	"trial_fork",
 	"enter_worktree",
 	"exit_worktree",
+	"worktree_gc",
 	"merge_worktree",
 	"subagent_context",
 	"task_output",

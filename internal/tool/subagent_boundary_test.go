@@ -176,6 +176,7 @@ func sensitiveChildTools() []Tool {
 		&TrialForkTool{},
 		EnterWorktree{},
 		ExitWorktree{},
+		&WorktreeGCTool{},
 		MergeWorktree{},
 		SubagentContextTool{},
 		TaskOutputTool{},
