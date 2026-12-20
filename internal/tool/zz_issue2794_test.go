@@ -77,8 +77,8 @@ func TestIssue2794DoubleCompleteRejected(t *testing.T) {
 	if !second.IsError {
 		t.Fatalf("second complete must be rejected, got success: %s", second.Content)
 	}
-	if !strings.Contains(second.Content, "already completed") {
-		t.Fatalf("second complete should hit the already-completed guard, got: %s", second.Content)
+	if !strings.Contains(second.Content, "already approved") {
+		t.Fatalf("second complete should hit the already-accepted guard, got: %s", second.Content)
 	}
 }
 

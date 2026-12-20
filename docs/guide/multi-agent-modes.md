@@ -208,19 +208,22 @@ root.go:
 2. Teammate enters idle loop, polls team task board periodically
 3. On task/message received → `handleMessage()` → `executeTask()` → `agent.RunStream()`
 4. Output collected in `strings.Builder`, stored as `LastResult`
-5. Leader retrieves via `teammate_results` or `send_message` reply channel. A per-teammate query (`teammate_id`) returns the archived result of that teammate's most recently completed board task when one exists, falling back to the session-level `LastResult` — so later unrelated work does not overwrite the answer to the task you asked about (#5890); whole-team queries return each teammate's latest session output
+5. Leader retrieves via `teammate_results` or `send_message` reply channel. A per-teammate query (`teammate_id`) returns the archived result of that teammate's most recently delivered board task (pending_review/approved; legacy completed boards included) when one exists, falling back to the session-level `LastResult` — so later unrelated work does not overwrite the answer to the task you asked about (#5890); whole-team queries return each teammate's latest session output
 
 ### Review gate (delivery is not acceptance)
 
-A teammate marks its own task complete (`swarm_task_complete`) with a concise result when it *believes* it is done - that is a **delivery**. The leader owns acceptance:
+A teammate marks its own `in_progress` task complete (`swarm_task_complete`, plus a concise result) when it *believes* it is done - that is a **delivery**. The leader owns acceptance. Statuses: `pending` → `in_progress` → `pending_review` → `approved`; `changes_requested` is recorded in `metadata["review_state"]` while the task sits at `pending` for rework. Legacy `completed` keeps its old "already accepted" meaning (old boards load unchanged and still unblock dependents).
 
-1. `team_review_digest` lists every teammate's latest delivery (task subject, result head, VERIFIED/unverified flag).
-2. `team_review_decide` per item: `approve` completes the board task; `changes` / `reject` (note required) sends `[review <verdict>] <note>` to the teammate's inbox, wakes it, and resets a completed task to `pending` for rework.
-3. The leader assigns follow-up tasks that build on a delivery **only after** `approve`; the teammate re-delivers with `swarm_task_complete` after rework so the leader re-reviews.
+1. Delivery: a successful run moves the board task to `pending_review` and archives its result. An empty result is **not** a delivery: it returns to `pending` with `empty_result`/`error` metadata for a retry (or parks with `permanent_error=empty_result` at the retry cap) and never enters review.
+2. `team_review_digest` lists `pending_review` tasks **by task**, not by teammate: `task_id`, owner, subject, result head, VERIFIED/unverified flag. One teammate can have several deliveries in the queue.
+3. `team_review_decide` takes `task_id` (preferred; it works even after the teammate shut down) or the legacy `teammate_id`. `approve` only accepts a `pending_review` task and moves it to `approved`, recording `reviewed_by`/`reviewed_at` and clearing any `permanent_error`. `changes` / `reject` require a note: the task returns to `pending` with the **original owner retained**, `review_state=changes_requested`, `review_rejections` incremented, and the `[review <verdict>] <note>` message sent to the owner's inbox.
+4. Dependencies: only `approved` (or legacy `completed`) blockers release downstream work. `pending_review`, `changes_requested` rework, and `permanent_error` keep dependents blocked.
+5. The leader assigns follow-up tasks that build on a delivery **only after** `approve`; the teammate reworks the same task and re-delivers with `swarm_task_complete` so the leader re-reviews. Do not create a duplicate task for rework.
+6. A team member (actor `tm-*`) can only complete its own `in_progress` task (→ `pending_review`). The leader/main can complete a `pending`/`in_progress` task, which is explicit acceptance (→ `approved`); completing a `pending_review` task is rejected so the verdict is always recorded by `team_review_decide`.
 
 ### Task Ordering with `depends_on`
 
-`swarm_task_create` accepts `depends_on`: a list of prerequisite task IDs that must complete before this task becomes runnable. While any dependency is incomplete the task stays parked on the board — it is not delivered to any inbox (even with an `assignee` set), `swarm_task_claim` rejects claims, and `swarm_task_list` shows it as `(blocked by: ...)`. The board unblocks automatically as dependencies complete; no manual unblock step exists. Unknown dependency IDs are rejected at creation (the task is not created). Use this to express cross-teammate ordering (e.g. "review" blocked by "implement") instead of polling completion yourself.
+`swarm_task_create` accepts `depends_on`: a list of prerequisite task IDs that must be **approved** (legacy `completed` counts) before this task becomes runnable. While any dependency is pending, in progress, awaiting review, in rework, or permanently failed, the task stays parked on the board — it is not delivered to any inbox (even with an `assignee` set), `swarm_task_claim` rejects claims, and `swarm_task_list` shows it as `(blocked by: ...)`. The board unblocks automatically when the blocker is approved in review; no manual unblock step exists. Unknown dependency IDs are rejected at creation (the task is not created). Use this to express cross-teammate ordering (e.g. "review" blocked by "implement") instead of polling completion yourself.
 
 #
 Teammates and sub-agents do **not** have the `lanchat` tool: it would dial the LAN under the leader's seat identity (name/role/team), letting a worker impersonate the main agent externally. Workers report through `report_to_leader`; external-facing messaging stays leader-only.
@@ -245,10 +248,10 @@ Sub-agents (`agent-*`) and teammates (`tm-*`) can push a mid-run report to their
 
 ### Dependency Findings Handoff (team blackboard)
 
-When a teammate completes a board task, its final output is persisted on the
+When a teammate delivers a board task, its final output is persisted on the
 task itself (`metadata["result"]`, capped at 2000 runes). When a later task
 with `BlockedBy` dependencies is claimed from the board, the persisted
-results of its completed dependencies are appended to the claim prompt
+results of its approved (or legacy completed) dependencies are appended to the claim prompt
 (bounded: max 6 entries, 800 runes each, 4800 runes total — the same cost
 profile as the subagent findings handoff). This closes the dependency-chain
 content gap: `BlockedBy` used to convey ordering only, forcing the claiming

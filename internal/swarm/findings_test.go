@@ -47,8 +47,8 @@ func TestPersistTaskResult_OnCompletion(t *testing.T) {
 	tryClaimPendingTask(context.Background(), tm, teamOf(mgr, t), &countingAgent{}, mgr, nil, time.Second)
 
 	got, ok := board.Get(created.ID)
-	if !ok || got.Status != task.StatusCompleted {
-		t.Fatalf("task must be completed, got %+v", got)
+	if !ok || got.Status != task.StatusPendingReview {
+		t.Fatalf("task must be in pending_review, got %+v", got)
 	}
 	result := got.Metadata[resultMetaKey]
 	if !strings.Contains(result, "result for:") {
@@ -76,11 +76,14 @@ func TestPersistTaskResult_EmptySkipped(t *testing.T) {
 	tryClaimPendingTask(context.Background(), tm, teamOf(mgr, t), quietAgent{}, mgr, nil, time.Second)
 
 	got, _ := board.Get(created.ID)
-	if got.Status != task.StatusCompleted {
-		t.Fatalf("task must still complete, got %s", got.Status)
+	if got.Status != task.StatusPending {
+		t.Fatalf("empty output must not complete or enter review, got %s", got.Status)
 	}
 	if _, ok := got.Metadata[resultMetaKey]; ok {
 		t.Fatalf("empty output must not write %s metadata", resultMetaKey)
+	}
+	if got.Metadata["empty_result"] != "true" {
+		t.Fatalf("empty output reason not recorded: %v", got.Metadata)
 	}
 }
 
@@ -273,4 +276,33 @@ func teamOf(mgr *Manager, t *testing.T) *Team {
 	}
 	t.Fatalf("no team on manager")
 	return nil
+}
+
+// An approved delivery (the review-gate equivalent of completed) feeds its
+// archived result into dependent claim prompts.
+func TestDepFindingsInjectedFromApprovedDependency(t *testing.T) {
+	mgr, board, tm := newClaimHarness(t)
+	dep := board.Create("scan module", "d", "", nil)
+	approved := task.StatusApproved
+	if _, err := board.Update(dep.ID, task.UpdateOptions{
+		Status:   &approved,
+		Metadata: map[string]string{resultMetaKey: "found 3 call sites in api.go"},
+	}); err != nil {
+		t.Fatalf("approve dep: %v", err)
+	}
+	blocked := board.Create("fix call sites", "d", "", nil)
+	if _, err := board.Update(blocked.ID, task.UpdateOptions{AddBlockedBy: []string{dep.ID}}); err != nil {
+		t.Fatalf("add dep: %v", err)
+	}
+
+	agent := &countingAgent{}
+	tryClaimPendingTask(context.Background(), tm, teamOf(mgr, t), agent, mgr, nil, time.Second)
+
+	prompts := agent.getPrompts()
+	if len(prompts) != 1 {
+		t.Fatalf("expected 1 claim prompt, got %d", len(prompts))
+	}
+	if !strings.Contains(prompts[0], "["+dep.ID+"] scan module: found 3 call sites in api.go") {
+		t.Fatalf("approved dep finding missing from claim prompt:\n%s", prompts[0])
+	}
 }

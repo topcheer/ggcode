@@ -153,3 +153,51 @@ func TestBoardStats(t *testing.T) {
 		t.Error("corrupt snapshot should not be ok")
 	}
 }
+
+// Review-gate statuses must round-trip unchanged through board.json. Before
+// the review gate they were unknown to IsValidStatus and RestoreJSON silently
+// downgraded them to pending, losing the review queue on restart.
+func TestTaskBoardSnapshotRestoresReviewStatuses(t *testing.T) {
+	m := NewManager()
+	review := m.Create("delivered", "", "", nil)
+	approved := m.Create("accepted", "", "", nil)
+	rework := m.Create("rework", "", "", nil)
+	legacy := m.Create("legacy", "", "", nil)
+
+	statuses := map[string]TaskStatus{
+		review.ID:   StatusPendingReview,
+		approved.ID: StatusApproved,
+		rework.ID:   StatusChangesRequested,
+		legacy.ID:   StatusCompleted,
+	}
+	for id, st := range statuses {
+		if _, err := m.Update(id, UpdateOptions{Status: &st}); err != nil {
+			t.Fatalf("set %s: %v", id, err)
+		}
+	}
+	if _, err := m.Update(review.ID, UpdateOptions{Metadata: map[string]string{"result": "delivered text"}}); err != nil {
+		t.Fatalf("archive result: %v", err)
+	}
+
+	data, err := m.SnapshotJSON()
+	if err != nil {
+		t.Fatalf("SnapshotJSON: %v", err)
+	}
+	m2 := NewManager()
+	if err := m2.RestoreJSON(data); err != nil {
+		t.Fatalf("RestoreJSON: %v", err)
+	}
+	for id, want := range statuses {
+		got, ok := m2.Get(id)
+		if !ok {
+			t.Fatalf("task %s lost on restore", id)
+		}
+		if got.Status != want {
+			t.Errorf("task %s status = %q, want %q (review statuses must survive restore)", id, got.Status, want)
+		}
+	}
+	gotReview, _ := m2.Get(review.ID)
+	if gotReview.Metadata["result"] != "delivered text" {
+		t.Errorf("archived result lost on restore: %v", gotReview.Metadata)
+	}
+}

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/swarm"
 	"github.com/topcheer/ggcode/internal/task"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type SwarmTaskCreateTool struct {
@@ -42,7 +44,7 @@ func (t SwarmTaskCreateTool) Parameters() json.RawMessage {
 		"depends_on": {
 			"type": "array",
 			"items": {"type": "string"},
-			"description": "Optional task IDs that must complete before this task can be claimed or delivered. Creates a dependency edge on the board; claiming is rejected while any dependency is not completed (auto-unblocks when they complete). Cyclic dependencies are rejected."
+			"description": "Optional task IDs that must be approved before this task can be claimed or delivered. Creates a dependency edge on the board; claiming is rejected while any dependency is not approved (legacy completed counts as approved). Pending-review/rework tasks keep dependents blocked; the board unblocks automatically on approve. Cyclic dependencies are rejected."
 		}
 	},
 	"required": [
@@ -161,7 +163,7 @@ func formatTaskPrompt(tk task.Task) string {
 	sb.WriteString("\nIf this task reached you by direct assignment, start it directly and do not re-claim it from the board first.")
 	sb.WriteString("\nBefore creating any new follow-up task, check whether related work is already tracked so you avoid duplicate effort.")
 	sb.WriteString("\nIf you need help or discover specialized follow-up work, send one targeted request or create one clear handoff task with enough context.")
-	sb.WriteString("\nComplete this task now and return the final result. The teammate runner will update the task board when you finish.")
+	sb.WriteString("\nReturn the final result with evidence (tests run, files changed). A successful run is a delivery: the teammate runner records it as pending_review, and the leader reviews it by task_id before dependent work may start. The teammate runner will update the task board when you finish.")
 	return sb.String()
 }
 
@@ -173,7 +175,17 @@ func unmetDependencies(tm *task.Manager, taskID string) []string {
 	var unmet []string
 	for _, depID := range tk.BlockedBy {
 		dep, ok := tm.Get(depID)
-		if !ok || dep.Status != task.StatusCompleted {
+		if !ok {
+			unmet = append(unmet, depID)
+			continue
+		}
+		// Review gate: only accepted work (approved / legacy completed)
+		// unblocks dependents, and a permanently parked blocker never does.
+		if !task.IsAcceptedStatus(dep.Status) {
+			unmet = append(unmet, depID)
+			continue
+		}
+		if _, parked := dep.Metadata["permanent_error"]; parked {
 			unmet = append(unmet, depID)
 		}
 	}
@@ -336,7 +348,7 @@ type SwarmTaskCompleteTool struct {
 
 func (t SwarmTaskCompleteTool) Name() string { return "swarm_task_complete" }
 func (t SwarmTaskCompleteTool) Description() string {
-	return "Mark a task on the team's task board as completed. This updates board state only; it does not stop a running teammate or retrieve output. Use teammate_results to read the teammate's latest completed output."
+	return "Mark a task on the team's task board complete. A teammate (actor tm-*) may complete only its OWN in_progress task: that is a delivery, and the task moves to pending_review for the leader's verdict. The leader/main may complete a pending or in_progress task, which accepts it directly as approved. Already accepted, changes-requested, or pending_review tasks are rejected (review those with team_review_decide). This updates board state only; it does not stop a running teammate or retrieve output. Use teammate_results to read the teammate's latest delivered output."
 }
 func (t SwarmTaskCompleteTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -362,7 +374,7 @@ func (t SwarmTaskCompleteTool) Parameters() json.RawMessage {
 	]
 }`)
 }
-func (t SwarmTaskCompleteTool) Execute(_ context.Context, input json.RawMessage) (Result, error) {
+func (t SwarmTaskCompleteTool) Execute(ctx context.Context, input json.RawMessage) (Result, error) {
 	if t.Manager == nil {
 		return Result{IsError: true, Content: "swarm_task_complete: swarm manager not available"}, nil
 	}
@@ -383,21 +395,71 @@ func (t SwarmTaskCompleteTool) Execute(_ context.Context, input json.RawMessage)
 	if !ok {
 		return Result{IsError: true, Content: fmt.Sprintf("task %s not found", args.TaskID)}, nil
 	}
-	switch cur.Status {
-	case task.StatusCompleted:
-		return Result{IsError: true, Content: fmt.Sprintf("task %s is already completed (owner %q)", cur.ID, cur.Owner)}, nil
-	case task.StatusInProgress:
-	default:
+
+	actor := util.ActorFromContext(ctx)
+	if strings.HasPrefix(actor, "tm-") {
+		// Teammate delivery: own in_progress task only, and it is NOT
+		// acceptance. The leader reviews it by task_id.
+		if cur.Owner != actor {
+			return Result{IsError: true, Content: fmt.Sprintf(
+				"teammate %s cannot complete task %s: it is owned by %q - only the owner delivers its own task",
+				actor, cur.ID, cur.Owner)}, nil
+		}
+		if cur.Status != task.StatusInProgress {
+			if task.IsAwaitingReview(cur.Status) || task.IsAcceptedStatus(cur.Status) {
+				return Result{IsError: true, Content: fmt.Sprintf(
+					"task %s is already %s (owner %q) - nothing to deliver", cur.ID, cur.Status, cur.Owner)}, nil
+			}
+			return Result{IsError: true, Content: fmt.Sprintf(
+				"teammate %s can only complete its own in_progress task; task %s is %s - claim it first with swarm_task_claim",
+				actor, cur.ID, cur.Status)}, nil
+		}
+		expected := task.StatusInProgress
+		pendingReview := task.StatusPendingReview
+		updated, uerr := tm.Update(args.TaskID, task.UpdateOptions{
+			ExpectedStatus: &expected,
+			Status:         &pendingReview,
+			Metadata:       map[string]string{"review_state": "pending_review"},
+		})
+		if uerr != nil {
+			return Result{IsError: true, Content: uerr.Error()}, nil
+		}
+		t.Manager.EmitBoardUpdated(args.TeamID)
+		return Result{Content: fmt.Sprintf("Task %s delivered by %s; pending review.\n", updated.ID, actor)}, nil
 	}
-	expected := task.TaskStatus(cur.Status)
-	completed := task.TaskStatus(task.StatusCompleted)
-	updated, err := tm.Update(args.TaskID, task.UpdateOptions{
-		Status:         &completed,
+
+	// Leader/main: explicit acceptance. Pending or in_progress work can be
+	// accepted directly; a delivery already in review must go through
+	// team_review_decide (which records the verdict per task).
+	if task.IsAcceptedStatus(cur.Status) {
+		return Result{IsError: true, Content: fmt.Sprintf("task %s is already %s (owner %q)", cur.ID, cur.Status, cur.Owner)}, nil
+	}
+	if task.IsAwaitingReview(cur.Status) {
+		return Result{IsError: true, Content: fmt.Sprintf(
+			"task %s is pending_review - decide it with team_review_decide{team_id, task_id, verdict}", cur.ID)}, nil
+	}
+	if cur.Status != task.StatusPending && cur.Status != task.StatusInProgress {
+		return Result{IsError: true, Content: fmt.Sprintf(
+			"task %s is %s; cannot complete it from this state", cur.ID, cur.Status)}, nil
+	}
+	reviewer := actor
+	if reviewer == "" {
+		reviewer = "leader"
+	}
+	expected := cur.Status
+	approved := task.StatusApproved
+	updated, uerr := tm.Update(args.TaskID, task.UpdateOptions{
 		ExpectedStatus: &expected,
+		Status:         &approved,
+		Metadata: map[string]string{
+			"reviewed_by": reviewer,
+			"reviewed_at": time.Now().UTC().Format(time.RFC3339),
+		},
+		RemoveMetadata: []string{"permanent_error", "review_state"},
 	})
-	if err != nil {
-		return Result{IsError: true, Content: err.Error()}, nil
+	if uerr != nil {
+		return Result{IsError: true, Content: uerr.Error()}, nil
 	}
 	t.Manager.EmitBoardUpdated(args.TeamID)
-	return Result{Content: fmt.Sprintf("Task %s completed.\n", updated.ID)}, nil
+	return Result{Content: fmt.Sprintf("Task %s approved (explicit leader acceptance by %s).\n", updated.ID, reviewer)}, nil
 }

@@ -1050,7 +1050,14 @@ func (m *Manager) GetTeammateTaskResult(teamID, tmID string) (taskID, result str
 	}
 	var bestAt time.Time
 	for _, tk := range team.Tasks.List() {
-		if tk.Owner != tmID || tk.Status != task.StatusCompleted {
+		if tk.Owner != tmID {
+			continue
+		}
+		// A delivered task is in pending_review under the review gate; only
+		// queued/running work has no delivery to report. Legacy boards still
+		// carry completed, and changes_requested keeps the previous delivery
+		// for context, so both stay readable here.
+		if tk.Status == task.StatusPending || tk.Status == task.StatusInProgress {
 			continue
 		}
 		r := strings.TrimSpace(tk.Metadata[resultMetaKey])

@@ -330,11 +330,11 @@ func TestBoardTaskDoneSummaryCarriesTaskID(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		cur, ok := board.Get(tk.ID)
-		if ok && cur.Status == task.StatusCompleted {
+		if ok && cur.Status == task.StatusPendingReview {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("board task %s never completed (status=%v)", tk.ID, cur.Status)
+			t.Fatalf("board task %s never entered pending_review (status=%v)", tk.ID, cur.Status)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -343,7 +343,7 @@ func TestBoardTaskDoneSummaryCarriesTaskID(t *testing.T) {
 	if !ok {
 		t.Fatalf("leader inbox never received the done-summary for board task %s", tk.ID)
 	}
-	want := "[done worker] task " + tk.ID + ": board result line 1"
+	want := "[done worker] task " + tk.ID + " pending review: board result line 1"
 	if got.Summary != want {
 		t.Fatalf("done-summary = %q, want %q", got.Summary, want)
 	}

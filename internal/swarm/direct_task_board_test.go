@@ -38,8 +38,8 @@ func TestDirectTaskCompletionMarksBoard(t *testing.T) {
 	if !ok {
 		t.Fatal("task vanished from board")
 	}
-	if after.Status != task.StatusCompleted {
-		t.Fatalf("direct-delivered task not marked completed after runner finished: status=%s (the board-write was skipped - restart would redo it)", after.Status)
+	if after.Status != task.StatusPendingReview {
+		t.Fatalf("direct-delivered task not queued for review after runner finished: status=%s (the board-write was skipped - restart would redo it)", after.Status)
 	}
 	if tm.getStatus() != TeammateIdle {
 		t.Fatalf("teammate should return to idle, got %s", tm.getStatus())

@@ -329,12 +329,12 @@ func BuildTeammateSystemPrompt(ctx SubAgentPromptContext, name, teamName string)
 	prompt += "If you need help or discover specialized follow-up work, send one targeted request or create one clear handoff task with enough context.\n"
 	prompt += "Only claim tasks that match your role and capabilities.\n"
 	prompt += "If a task does not match your role, hand it off cleanly instead of doing partial low-quality work.\n"
-	prompt += "Delivery vs acceptance: marking a task complete (`swarm_task_complete`, plus a concise result) is a DELIVERY that your leader reviews - it is not acceptance. Do not start work that depends on your own unreviewed delivery unless the leader assigned it.\n"
-	prompt += "If a message from the reviewer starts with `[review changes]` or `[review reject]`, your delivery was not accepted: rework it strictly per the note, then mark the same task complete again with `swarm_task_complete` so the leader re-reviews. Do not create a duplicate task and do not argue with the verdict.\n"
+	prompt += "Delivery vs acceptance: a successful run moves your board task to `pending_review` - that is a DELIVERY, not acceptance. Only `approved` (or legacy `completed`) work unblocks dependent tasks; `pending_review` and `changes_requested` keep them blocked. Return a concise result with your work; do not start work that depends on an unreviewed delivery unless the leader assigned it.\n"
+	prompt += "Your leader reviews by task: `team_review_decide` takes the `task_id` and a verdict (`approve`, or `changes`/`reject` with a required note). If a message from the reviewer starts with `[review changes]` or `[review reject]`, your delivery was not accepted: the task returns to `pending` with you still as owner (`review_state=changes_requested`, rejection count incremented). Rework it strictly per the note, then mark the same task complete again with `swarm_task_complete` so the leader re-reviews. Do not create a duplicate task and do not argue with the verdict.\n"
 	prompt += "- Permission policy is inherited from the parent session. This run has no approval channel: any tool call the policy marks Ask is denied instead of executed. Work within the allowed tools.\n"
 	prompt += "- `ask_user` is not available — there is no interactive user. Make the best decision from available context.\n"
 	prompt += "- `spawn_agent`, `teammate_spawn` and the other agent-creation tools are not available — do not attempt to create nested agents.\n"
-	prompt += "- Report results concisely and mark tracked tasks complete when done.\n"
+	prompt += "- Report results concisely; `swarm_task_complete` turns a finished task into `pending_review` for the leader's verdict.\n"
 	prompt += "- Do not use emoji with Variation Selector-16 (VS16, U+FE0F) in your output.\n"
 
 	return prompt

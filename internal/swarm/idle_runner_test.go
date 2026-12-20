@@ -390,8 +390,8 @@ func TestIdleRunner_PollsTaskBoardAndClaims(t *testing.T) {
 	if len(tasks) != 1 {
 		t.Fatalf("expected 1 task, got %d", len(tasks))
 	}
-	if tasks[0].Status != task.StatusCompleted {
-		t.Errorf("task status = %s, want completed", tasks[0].Status)
+	if tasks[0].Status != task.StatusPendingReview {
+		t.Errorf("task status = %s, want pending_review", tasks[0].Status)
 	}
 	if tasks[0].Owner != "tm-1" {
 		t.Errorf("task owner = %q, want tm-1", tasks[0].Owner)
@@ -447,8 +447,8 @@ func TestIdleRunner_MultiplePendingTasks(t *testing.T) {
 	}
 
 	for _, tk := range taskMgr.List() {
-		if tk.Status != task.StatusCompleted {
-			t.Errorf("task %q status = %s, want completed", tk.Subject, tk.Status)
+		if tk.Status != task.StatusPendingReview {
+			t.Errorf("task %q status = %s, want pending_review", tk.Subject, tk.Status)
 		}
 	}
 }
@@ -506,7 +506,7 @@ func TestIdleRunner_NoPollWhenWorking(t *testing.T) {
 
 	picked := false
 	for _, tk := range taskMgr.List() {
-		if tk.Status == task.StatusCompleted {
+		if tk.Status == task.StatusPendingReview {
 			picked = true
 		}
 	}
@@ -652,8 +652,8 @@ func TestIdleRunner_ClaimsUnassignedTask(t *testing.T) {
 		t.Errorf("expected 1 agent call, got %d", agent.getCalls())
 	}
 	tasks := taskMgr.List()
-	if tasks[0].Status != task.StatusCompleted {
-		t.Errorf("task should be completed, got %s", tasks[0].Status)
+	if tasks[0].Status != task.StatusPendingReview {
+		t.Errorf("task should be pending review, got %s", tasks[0].Status)
 	}
 }
 
@@ -928,7 +928,7 @@ func TestDoneSummaryFallsBackToSinkWhenLeaderIsNotTeammate(t *testing.T) {
 	tm := &Teammate{ID: "tm-1", Name: "worker", Inbox: make(chan MailMessage, 8)}
 	team := &Team{ID: "team-1", Name: "default", LeaderID: "main", Teammates: map[string]*Teammate{"tm-1": tm}}
 
-	sendDoneSummaryToLeader(m, team, tm, "task-7", "first line\nsecond line")
+	sendDoneSummaryToLeader(m, team, tm, "task-7", "first line\nsecond line", false)
 
 	if len(notes) != 1 {
 		t.Fatalf("sink calls = %d, want 1 (leader is not a teammate)", len(notes))
@@ -954,7 +954,7 @@ func TestDoneSummaryFallsBackToSinkWhenLeaderEmpty(t *testing.T) {
 	tm := &Teammate{ID: "tm-2", Name: "worker", Inbox: make(chan MailMessage, 8)}
 	team := &Team{ID: "team-2", Name: "empty", Teammates: map[string]*Teammate{"tm-2": tm}}
 
-	sendDoneSummaryToLeader(m, team, tm, "", "ad-hoc result")
+	sendDoneSummaryToLeader(m, team, tm, "", "ad-hoc result", false)
 
 	if !strings.Contains(got, "[done worker]") || !strings.Contains(got, "ad-hoc result") {
 		t.Fatalf("sink summary = %q", got)
@@ -981,7 +981,7 @@ func TestDoneSummaryToTeammateLeaderDoesNotUseSink(t *testing.T) {
 		m.mu.Unlock()
 	}()
 
-	sendDoneSummaryToLeader(m, team, worker, "task-1", "ok")
+	sendDoneSummaryToLeader(m, team, worker, "task-1", "ok", false)
 
 	if sinkCalls != 0 {
 		t.Fatalf("sink called %d times for a teammate leader; want 0 (no duplicate)", sinkCalls)
@@ -1005,8 +1005,149 @@ func TestDoneSummarySelfLeaderNoop(t *testing.T) {
 	tm := &Teammate{ID: "tm-1", Name: "solo", Inbox: make(chan MailMessage, 8)}
 	team := &Team{ID: "team-4", Name: "solo", LeaderID: "tm-1", Teammates: map[string]*Teammate{"tm-1": tm}}
 
-	sendDoneSummaryToLeader(m, team, tm, "task-1", "ok")
+	sendDoneSummaryToLeader(m, team, tm, "task-1", "ok", false)
 	if sinkCalls != 0 {
 		t.Fatalf("self-addressed summary hit the sink %d times", sinkCalls)
+	}
+}
+
+// emptyAgent finishes successfully but produces no output - the "nothing to
+// review" delivery the gate must not queue.
+type emptyAgent struct{}
+
+func (a *emptyAgent) RunStream(ctx context.Context, _ string, _ func(provider.StreamEvent), _ ...string) error {
+	return nil
+}
+
+func TestParkEmptyDeliveryNeverEntersReview(t *testing.T) {
+	board := task.NewManager()
+	claimed := board.Create("empty claimed task", "", "", map[string]string{"retry_attempts": "2"})
+	inProgress := task.StatusInProgress
+	if _, err := board.Update(claimed.ID, task.UpdateOptions{Status: &inProgress}); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := board.Get(claimed.ID)
+
+	parkEmptyDelivery(board, &Teammate{ID: "tm-1"}, cur)
+
+	got, ok := board.Get(claimed.ID)
+	if !ok {
+		t.Fatal("task vanished")
+	}
+	if got.Status != task.StatusPending {
+		t.Fatalf("empty delivery status = %q, want pending (never pending_review/completed)", got.Status)
+	}
+	if got.Metadata["empty_result"] != "true" || got.Metadata["error"] != emptyDeliveryError {
+		t.Fatalf("empty delivery reason not recorded: %v", got.Metadata)
+	}
+	if got.Metadata["retry_attempts"] != "3" {
+		t.Fatalf("retry_attempts = %q, want 3", got.Metadata["retry_attempts"])
+	}
+	if got.Metadata["permanent_error"] != "empty_result" {
+		t.Fatalf("retry-cap empty delivery must park: %v", got.Metadata)
+	}
+}
+
+// An empty result from a direct-inbox board task must not enter review; it
+// returns to pending with the reason recorded so it can be retried.
+func TestDirectTaskEmptyResultDoesNotEnterReview(t *testing.T) {
+	mgr := newTestManager()
+	snap := mgr.CreateTeam("direct-empty", "")
+	team := &Team{ID: snap.ID, Name: "direct-empty", LeaderID: "leader"}
+	board, err := mgr.EnsureTaskManager(team.ID)
+	if err != nil {
+		t.Fatalf("ensure board: %v", err)
+	}
+	tk := board.Create("collect", "desc", "", map[string]string{"assignee": "tm-7"})
+	tm := &Teammate{ID: "tm-7", Name: "ops", Status: TeammateIdle, Inbox: make(chan MailMessage, 4)}
+
+	handleMessage(context.Background(), tm, team, &emptyAgent{}, mgr, nil, time.Minute,
+		MailMessage{From: "leader", Type: "task", TaskID: tk.ID, Content: "collect"})
+
+	after, ok := board.Get(tk.ID)
+	if !ok {
+		t.Fatal("task vanished from board")
+	}
+	if after.Status != task.StatusPending {
+		t.Fatalf("empty direct delivery status = %q, want pending", after.Status)
+	}
+	if after.Metadata["empty_result"] != "true" {
+		t.Fatalf("empty direct delivery reason not recorded: %v", after.Metadata)
+	}
+	if after.Owner != "" {
+		t.Fatalf("empty delivery must return to the pool, owner = %q", after.Owner)
+	}
+}
+
+// The retry-cap park for empty output keeps the task visible but must keep it
+// off the claim queue (idle poller skips permanent_error tasks).
+func TestEmptyDeliveryParkedTaskIsNotClaimed(t *testing.T) {
+	taskMgr := task.NewManager()
+	parked := taskMgr.Create("parked empty", "", "", map[string]string{
+		"empty_result":    "true",
+		"permanent_error": "empty_result",
+	})
+	agent := &countingAgent{}
+	tm := &Teammate{ID: "tm-1", Name: "worker", Status: TeammateIdle, Inbox: make(chan MailMessage, 16)}
+	team := &Team{ID: "team-1", Name: "test", LeaderID: "leader", Teammates: map[string]*Teammate{"tm-1": tm}, Tasks: taskMgr}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tm.ctx = ctx
+	mgr := newTestManager()
+	mgr.mu.Lock()
+	mgr.teams[team.ID] = team
+	mgr.mu.Unlock()
+	go runTeammateLoop(ctx, tm, team, agent, mgr, nil, 30*time.Minute)
+
+	time.Sleep(300 * time.Millisecond)
+
+	if agent.getCalls() != 0 {
+		t.Fatalf("parked empty delivery was re-claimed %d time(s)", agent.getCalls())
+	}
+	got, _ := taskMgr.Get(parked.ID)
+	if got.Status != task.StatusPending {
+		t.Fatalf("parked empty task status = %q, want pending", got.Status)
+	}
+}
+
+func TestBuildDoneSummaryMarksPendingReview(t *testing.T) {
+	got := buildDoneSummary("worker", "task-7", "first line\nsecond line", true)
+	want := "[done worker] task task-7 pending review: first line"
+	if got != want {
+		t.Fatalf("done summary = %q, want %q", got, want)
+	}
+	adHoc := buildDoneSummary("worker", "", "ad-hoc result", false)
+	if adHoc != "[done worker]: ad-hoc result" {
+		t.Fatalf("ad-hoc done summary = %q", adHoc)
+	}
+}
+
+// Direct-inbox board tasks must carry the task ID and "pending review" in the
+// done summary even though CurrentTaskID is only set by the claim path.
+func TestDirectTaskDoneSummaryCarriesTaskIDAndPendingReview(t *testing.T) {
+	mgr := newTestManager()
+	defer mgr.Shutdown()
+	var summaries []string
+	mgr.SetDoneSummarySink(func(_, _, _, summary string) {
+		summaries = append(summaries, summary)
+	})
+	snap := mgr.CreateTeam("direct-summary", "")
+	team := &Team{ID: snap.ID, Name: "direct-summary", LeaderID: ""}
+	board, err := mgr.EnsureTaskManager(team.ID)
+	if err != nil {
+		t.Fatalf("ensure board: %v", err)
+	}
+	tk := board.Create("collect", "desc", "", map[string]string{"assignee": "tm-7"})
+	tm := &Teammate{ID: "tm-7", Name: "ops", Status: TeammateIdle, Inbox: make(chan MailMessage, 4)}
+
+	handleMessage(context.Background(), tm, team, &countingAgent{}, mgr, nil, time.Minute,
+		MailMessage{From: "leader", Type: "task", TaskID: tk.ID, Content: "collect"})
+
+	if len(summaries) != 1 {
+		t.Fatalf("done summaries = %d, want 1", len(summaries))
+	}
+	want := "[done ops] task " + tk.ID + " pending review: "
+	if !strings.HasPrefix(summaries[0], want) {
+		t.Fatalf("done summary = %q, want prefix %q", summaries[0], want)
 	}
 }

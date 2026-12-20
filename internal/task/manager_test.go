@@ -1,6 +1,7 @@
 package task
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -252,5 +253,110 @@ func TestIssue2581_TransitiveCrossArrayCycleRejectedAtomically(t *testing.T) {
 
 	if _, err2 := m.Update(tt.ID, UpdateOptions{Status: &done, AddBlocks: []string{b.ID}, AddBlockedBy: []string{c.ID}}); err2 == nil {
 		t.Fatal("retry after rejection must also fail")
+	}
+}
+
+// Review gate status model: deliveries wait in pending_review; only approved
+// (or legacy completed) counts as accepted. changes_requested is a valid
+// board status even though rework parks the task at pending.
+func TestReviewStatuses(t *testing.T) {
+	for _, st := range []TaskStatus{StatusPendingReview, StatusChangesRequested, StatusApproved, StatusCompleted} {
+		if !IsValidStatus(string(st)) {
+			t.Errorf("status %q must be valid", st)
+		}
+	}
+	accepted := map[TaskStatus]bool{
+		StatusPending:          false,
+		StatusInProgress:       false,
+		StatusPendingReview:    false,
+		StatusChangesRequested: false,
+		StatusApproved:         true,
+		StatusCompleted:        true,
+	}
+	for st, want := range accepted {
+		if got := IsAcceptedStatus(st); got != want {
+			t.Errorf("IsAcceptedStatus(%q) = %v, want %v", st, got, want)
+		}
+	}
+	if !IsAwaitingReview(StatusPendingReview) || IsAwaitingReview(StatusApproved) {
+		t.Error("IsAwaitingReview must match only pending_review")
+	}
+}
+
+func TestUpdateRemoveMetadata(t *testing.T) {
+	m := NewManager()
+	created := m.Create("parked", "", "", map[string]string{
+		"permanent_error": "quota",
+		"review_state":    "changes_requested",
+		"keep":            "yes",
+	})
+
+	approved := StatusApproved
+	updated, err := m.Update(created.ID, UpdateOptions{
+		Status:         &approved,
+		RemoveMetadata: []string{"permanent_error", "review_state"},
+		Metadata:       map[string]string{"reviewed_by": "leader"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, parked := updated.Metadata["permanent_error"]; parked {
+		t.Error("permanent_error must be deleted, not blanked")
+	}
+	if _, rework := updated.Metadata["review_state"]; rework {
+		t.Error("review_state must be deleted on approve")
+	}
+	if updated.Metadata["keep"] != "yes" || updated.Metadata["reviewed_by"] != "leader" {
+		t.Errorf("unrelated/new metadata lost: %v", updated.Metadata)
+	}
+}
+
+func TestDigestCountsReviewQueues(t *testing.T) {
+	m := NewManager()
+	pending := m.Create("waiting", "", "", nil)
+	inProgress := m.Create("running", "", "", nil)
+	review := m.Create("delivered", "", "", nil)
+	rework := m.Create("rework", "", "", nil)
+	accepted := m.Create("accepted", "", "", nil)
+
+	set := func(id string, st TaskStatus) {
+		t.Helper()
+		if _, err := m.Update(id, UpdateOptions{Status: &st}); err != nil {
+			t.Fatalf("set %s: %v", id, err)
+		}
+	}
+	set(inProgress.ID, StatusInProgress)
+	set(review.ID, StatusPendingReview)
+	set(rework.ID, StatusChangesRequested)
+	set(accepted.ID, StatusApproved)
+
+	digest := m.Digest(0, 0)
+	for _, want := range []string{
+		"1 pending", "1 in_progress", "1 pending_review", "1 changes_requested",
+		"- " + pending.ID + " [pending]",
+		"- " + review.ID + " [pending_review]",
+		"- " + rework.ID + " [changes_requested]",
+	} {
+		if !strings.Contains(digest, want) {
+			t.Errorf("digest missing %q:\n%s", want, digest)
+		}
+	}
+	if strings.Contains(digest, accepted.ID) {
+		t.Errorf("accepted task must not be listed as open work:\n%s", digest)
+	}
+}
+
+func TestDigestEmptyWhenOnlyAccepted(t *testing.T) {
+	m := NewManager()
+	tk := m.Create("done", "", "", nil)
+	set := func(id string, st TaskStatus) {
+		t.Helper()
+		if _, err := m.Update(id, UpdateOptions{Status: &st}); err != nil {
+			t.Fatalf("set %s: %v", id, err)
+		}
+	}
+	set(tk.ID, StatusApproved)
+	if got := m.Digest(0, 0); got != "" {
+		t.Fatalf("digest = %q, want empty when nothing is open", got)
 	}
 }
