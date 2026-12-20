@@ -1,8 +1,13 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"testing"
+	"time"
 
+	"github.com/topcheer/ggcode/internal/auth"
+	"github.com/topcheer/ggcode/internal/auth/authtest"
 	"github.com/topcheer/ggcode/internal/config"
 )
 
@@ -45,5 +50,53 @@ func TestOpenTUIModelOptionsEnumeratesAndDeduplicates(t *testing.T) {
 	}
 	if got := openTUIModelOptions(nil); len(got) != 0 {
 		t.Fatalf("nil config options = %+v", got)
+	}
+}
+
+func devecoModelConfig() *config.Config {
+	return &config.Config{
+		Vendor: "deveco", Endpoint: "cn", Model: "glm-5.3",
+		Vendors: map[string]config.VendorConfig{
+			"deveco": {
+				DisplayName: "DevEco Code",
+				Endpoints: map[string]config.EndpointConfig{
+					"cn": {AuthType: "oauth", Models: []string{"glm-5.3", "deepseek-x"}},
+				},
+			},
+		},
+	}
+}
+
+// DevEco Code options carry the login state instead of a key state: without a
+// login they ask for Enter to start it; ggcode's own login counts.
+func TestOpenTUIModelOptionsDevEcoLoginStatus(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("DEVECO_CONFIG_DIR", t.TempDir())
+	for _, o := range openTUIModelOptions(devecoModelConfig()) {
+		if !o.LoginBased || !o.LoginNeeded || o.KeyMissing || o.KeyStatus != "not logged in: enter to log in" {
+			t.Fatalf("logged out option = %+v", o)
+		}
+	}
+
+	sess := &auth.DevEcoSession{JWT: authtest.DevEcoJWTFor(t, time.Now().Add(time.Hour), "u-1"), ExpiresAt: time.Now().Add(time.Hour)}
+	if err := auth.SaveDevEcoSession(sess, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range openTUIModelOptions(devecoModelConfig()) {
+		if !o.LoginBased || o.LoginNeeded || o.KeyMissing || o.KeyStatus != "logged in" {
+			t.Fatalf("logged in option = %+v", o)
+		}
+	}
+}
+
+// The interactive start offers the login only for the not-logged-in failure.
+func TestDevEcoLoginNeeded(t *testing.T) {
+	if !devEcoLoginNeeded(fmt.Errorf("resolving provider selection: %w", auth.ErrDevEcoNotLoggedIn)) {
+		t.Fatal("wrapped not-logged-in error not recognized")
+	}
+	for _, err := range []error{nil, errors.New("deveco: not logged in"), fmt.Errorf("other: %w", auth.ErrDevEcoLoginCancelled)} {
+		if devEcoLoginNeeded(err) {
+			t.Fatalf("%v mistaken for the not-logged-in failure", err)
+		}
 	}
 }

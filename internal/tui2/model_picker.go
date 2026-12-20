@@ -9,6 +9,8 @@ import (
 	"github.com/topcheer/go-opentui/route"
 	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
+
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 func (s *Shell) modelSummary() string {
@@ -165,6 +167,13 @@ func (s *Shell) OpenModelPicker() {
 		switch ev.Key {
 		case core.KeyUp, core.KeyDown, core.KeyHome, core.KeyEnd:
 			if sel.Node.KeyFunc != nil && sel.Node.KeyFunc(sel.Node, ev) {
+				s.updateModelPickerHint()
+				return true
+			}
+		}
+		// ctrl+x logs ggcode out of the highlighted login-based vendor.
+		if ev.Key == core.KeyRune && ev.Mods&core.ModCtrl != 0 && (ev.Rune == 'x' || ev.Rune == 'X') {
+			if s.logoutHighlightedVendor() {
 				return true
 			}
 		}
@@ -228,13 +237,97 @@ func (s *Shell) filterModels(query string) {
 		s.modelSel.SetSelected(currentIdx)
 	}
 	if s.modelHint != nil {
-		switch {
-		case len(items) == 0:
-			s.modelHint.SetText("No matching models \u00b7 esc close")
-		case len(items) == 1:
-			s.modelHint.SetText("1 model \u00b7 enter switch \u00b7 esc close")
-		default:
-			s.modelHint.SetText(fmt.Sprintf("%d models \u00b7 \u2191\u2193 navigate \u00b7 enter switch \u00b7 esc close", len(items)))
+		s.modelHint.SetText(s.modelPickerHint(len(items)))
+	}
+}
+
+// highlightedModelOption is the option under the picker's cursor, if any.
+func (s *Shell) highlightedModelOption() (ModelOption, bool) {
+	if s.modelSel == nil || len(s.modelHits) == 0 {
+		return ModelOption{}, false
+	}
+	idx := s.modelSel.SelectedIndex()
+	if idx < 0 || idx >= len(s.modelHits) {
+		return ModelOption{}, false
+	}
+	return s.modelOptions[s.modelHits[idx]], true
+}
+
+// modelPickerHint is the picker's footer: the count and, for a vendor that
+// takes a login instead of a key, what the highlighted entry offers - enter
+// logs in, ctrl+x logs out.
+func (s *Shell) modelPickerHint(count int) string {
+	var hint string
+	switch {
+	case count == 0:
+		hint = "No matching models \u00b7 esc close"
+	case count == 1:
+		hint = "1 model \u00b7 enter switch \u00b7 esc close"
+	default:
+		hint = fmt.Sprintf("%d models \u00b7 \u2191\u2193 navigate \u00b7 enter switch \u00b7 esc close", count)
+	}
+	if opt, ok := s.highlightedModelOption(); ok && opt.LoginBased {
+		action := s.trUI("ctrl+x logs out")
+		if opt.LoginNeeded {
+			action = s.trUI("enter logs in (opens the browser)")
+		}
+		hint = strings.Replace(hint, " \u00b7 esc close", " \u00b7 "+action+" \u00b7 esc close", 1)
+	}
+	return hint
+}
+
+// updateModelPickerHint refreshes the footer after the cursor moved.
+func (s *Shell) updateModelPickerHint() {
+	if s.modelHint != nil {
+		s.modelHint.SetText(s.modelPickerHint(len(s.modelHits)))
+	}
+}
+
+// logoutHighlightedVendor drops ggcode's login of the highlighted login-based
+// vendor (ctrl+x). It reports whether the key was consumed: a vendor without
+// a login to drop leaves the key alone.
+func (s *Shell) logoutHighlightedVendor() bool {
+	opt, ok := s.highlightedModelOption()
+	if !ok || !opt.LoginBased || opt.LoginNeeded {
+		return false
+	}
+	if s.opts.OnVendorLogout == nil {
+		s.toast(s.trUI("Logout is unavailable in this session"), s.theme.Warning)
+		return true
+	}
+	name := modelOptionVendorName(opt)
+	stillLoggedIn, err := s.opts.OnVendorLogout(opt.Vendor)
+	if err != nil {
+		s.toast(s.trUI("Logout failed")+": "+err.Error(), s.theme.Danger)
+		return true
+	}
+	s.markVendorLoggedOut(opt.Vendor, stillLoggedIn)
+	switch {
+	case stillLoggedIn:
+		// Another login of the vendor (the DevEco Code CLI's) still works.
+		s.toast(s.trUI("Logged out")+" \u00b7 "+s.trUI("another login remains"), s.theme.Success)
+		s.SetStatus(name + ": " + s.trUI("logged in"))
+	default:
+		s.toast(s.trUI("Logged out of")+" "+name, s.theme.Success)
+		s.SetStatus(name + ": " + s.trUI("not logged in"))
+	}
+	if s.modelOpen && s.modelIn != nil {
+		s.filterModels(s.modelIn.Value())
+	}
+	return true
+}
+
+// markVendorLoggedOut restates the vendor's options after ggcode's login was
+// dropped: still a login (another one remains) or none (choose to log in).
+func (s *Shell) markVendorLoggedOut(vendor string, stillLoggedIn bool) {
+	for i := range s.modelOptions {
+		if !strings.EqualFold(s.modelOptions[i].Vendor, vendor) || !s.modelOptions[i].LoginBased {
+			continue
+		}
+		s.modelOptions[i].LoginNeeded = !stillLoggedIn
+		s.modelOptions[i].KeyStatus = "not logged in: enter to log in"
+		if stillLoggedIn {
+			s.modelOptions[i].KeyStatus = "logged in"
 		}
 	}
 }
@@ -260,6 +353,12 @@ func (s *Shell) switchModel(opt ModelOption) bool {
 		s.toast(s.trUI("API key missing for")+" "+modelOptionVendorName(opt), s.theme.Warning)
 		return false
 	}
+	if opt.LoginNeeded {
+		// The vendor takes a login, not a key: do it now; the switch is
+		// applied once the session lands.
+		s.startVendorLogin(opt)
+		return false
+	}
 	if s.isCurrentModel(opt) {
 		s.SetStatus("Already using " + opt.Model)
 		return true
@@ -276,4 +375,70 @@ func (s *Shell) switchModel(opt ModelOption) bool {
 	s.SetStatus(fmt.Sprintf("Model: %s · %s", opt.Model, s.modelOptionDetail(opt, false)))
 	s.toast("Switched model to "+opt.Model, s.theme.Success)
 	return true
+}
+
+// startVendorLogin logs into the vendor of opt when it takes a login instead
+// of an API key (DevEco Code): the host starts the callback server and opens
+// the browser, the page URL is shown while the answer is awaited, and the
+// model switch that asked for it is applied once the session is stored.
+func (s *Shell) startVendorLogin(opt ModelOption) {
+	if s.vendorLoginBusy {
+		s.toast(s.trUI("Login already in progress"), s.theme.Warning)
+		return
+	}
+	if s.opts.OnVendorLogin == nil {
+		s.toast(s.trUI("Login is unavailable in this session"), s.theme.Warning)
+		return
+	}
+	name := modelOptionVendorName(opt)
+	s.vendorLoginBusy = true
+	s.SetStatus(name + ": " + s.trUI("waiting for the browser login"))
+	s.toast(s.trUI("Opening the browser for the login")+" ("+name+")", s.theme.Warning)
+	safego.Go("tui2-vendor-login", func() {
+		who, err := s.opts.OnVendorLogin(opt.Vendor, func(url string, openErr error) {
+			s.ui(func() {
+				if openErr != nil {
+					s.appendEntry(&Entry{Kind: EntrySystem, Text: name + ": " + s.trUI("the browser did not open; sign in at") + "\n" + url}, true)
+				}
+				s.SetStatus(name + ": " + s.trUI("waiting for the browser login"))
+			})
+		})
+		s.ui(func() {
+			s.vendorLoginBusy = false
+			if err != nil {
+				s.toast(s.trUI("Login failed")+": "+err.Error(), s.theme.Danger)
+				s.SetStatus(name + ": " + s.trUI("login failed"))
+				return
+			}
+			s.markVendorLoggedIn(opt.Vendor)
+			if who = strings.TrimSpace(who); who != "" {
+				s.SetStatus(name + ": " + s.trUI("logged in as") + " " + who)
+				s.toast(s.trUI("Connected to")+" "+name+" ("+who+")", s.theme.Success)
+			} else {
+				s.toast(s.trUI("Connected to")+" "+name, s.theme.Success)
+			}
+			if s.modelOpen && s.modelIn != nil {
+				s.filterModels(s.modelIn.Value())
+			}
+			// The switch the login was asked for; the picker closes on success
+			// as it does for any other switch.
+			loggedIn := opt
+			loggedIn.LoginNeeded = false
+			loggedIn.KeyStatus = "logged in"
+			if s.switchModel(loggedIn) && s.modelDLG != nil {
+				s.modelDLG.Close()
+			}
+		})
+	})
+}
+
+// markVendorLoggedIn clears the login marker of the vendor's options now that
+// the session is stored.
+func (s *Shell) markVendorLoggedIn(vendor string) {
+	for i := range s.modelOptions {
+		if strings.EqualFold(s.modelOptions[i].Vendor, vendor) && s.modelOptions[i].LoginNeeded {
+			s.modelOptions[i].LoginNeeded = false
+			s.modelOptions[i].KeyStatus = "logged in"
+		}
+	}
 }

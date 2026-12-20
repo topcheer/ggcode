@@ -532,7 +532,18 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 
 	prov, resolved, err := ResolveProvider(cfg)
 	if err != nil {
-		return err
+		// The configured vendor is DevEco Code and nobody logged in: do the
+		// HUAWEI ID login now (the page opens in the browser, the callback takes
+		// the answer) instead of exiting before the TUI could offer it.
+		if devEcoLoginNeeded(err) && !plain && term.IsTerminal(int(os.Stdin.Fd())) {
+			fmt.Fprintln(os.Stderr, "DevEco Code is not logged in: starting the HUAWEI ID login.")
+			if loginErr := runDevEcoLogin(context.Background()); loginErr == nil {
+				prov, resolved, err = ResolveProvider(cfg)
+			}
+		}
+		if err != nil {
+			return err
+		}
 	}
 	trace.Mark("resolve provider")
 

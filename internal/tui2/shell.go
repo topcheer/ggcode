@@ -168,6 +168,8 @@ type Options struct {
 	ActiveProfile          string
 	OnProfileSelect        func(path string) error
 	OnModelSwitch          func(vendor, endpoint, model string) error
+	OnVendorLogin          VendorLoginFunc // vendors that take a login instead of a key (DevEco Code)
+	OnVendorLogout         VendorLogoutFunc
 	ModelOptions           []ModelOption
 	OnTurnComplete         func()
 	MCPProvider            func() []MCPInfo
@@ -539,6 +541,8 @@ type Shell struct {
 	modelHint    *widgets.Text
 	modelHits    []int
 	modelOptions []ModelOption
+	// vendorLoginBusy keeps one browser login running at a time.
+	vendorLoginBusy bool
 
 	helpOpen bool
 	helpDLG  *widgets.Dialog

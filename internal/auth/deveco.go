@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,8 +23,9 @@ import (
 )
 
 // ProviderDevEco is the vendor id of DevEco Code's built-in model channel. The
-// channel issues no API key: `deveco auth login` (the DevEco Code CLI) stores a
-// HUAWEI ID session, and a 30-minute access token is minted from it.
+// channel issues no API key: a HUAWEI ID login (`ggcode login deveco`, or the
+// DevEco Code CLI's `deveco auth login`) stores a session, and a 30-minute
+// access token is minted from it.
 const ProviderDevEco = "deveco"
 
 // DevEcoBaseURL is where DevEco Code's auth router and model endpoint live.
@@ -187,48 +187,22 @@ func DevEcoJWTExpiry(jwt string) (time.Time, bool) {
 // FetchDevEcoAccessToken exchanges the session for the access token the model
 // endpoint takes. The token lives 30 minutes; DevEcoTokenSource renews it.
 func FetchDevEcoAccessToken(ctx context.Context, baseURL, jwt string) (string, error) {
-	if strings.TrimSpace(jwt) == "" {
-		return "", errors.New("deveco: no session token")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+devEcoTokenCheckPath, nil)
+	info, err := checkDevEcoSession(ctx, baseURL, jwt, true)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("refresh", "true")
-	req.Header.Set("jwtToken", jwt)
-	// The CLI calls itself this on every request it makes to DevEco.
-	req.Header.Set("User-Agent", DevEcoUserAgent())
-	resp, err := devEcoClient.Do(req)
-	if err != nil {
-		// The URL carries no secret, the error may still: say only this much.
-		return "", fmt.Errorf("deveco: token request failed: %w", err)
+	if !info.Status || strings.TrimSpace(info.UserInfo.AccessToken) == "" {
+		return "", errors.New("deveco: the DevEco Code login was refused; run `ggcode login deveco` (or `deveco auth login`)")
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, devEcoResponseLimit))
-	if err != nil {
-		return "", fmt.Errorf("deveco: reading token response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		// The body is not echoed: it would carry the session back.
-		return "", fmt.Errorf("deveco: token request answered HTTP %d", resp.StatusCode)
-	}
-	var out struct {
-		Status   bool `json:"status"`
-		UserInfo struct {
-			AccessToken string `json:"accessToken"`
-		} `json:"userInfo"`
-	}
-	if err := json.Unmarshal(body, &out); err != nil {
-		return "", fmt.Errorf("deveco: token response is not JSON: %w", err)
-	}
-	if !out.Status || strings.TrimSpace(out.UserInfo.AccessToken) == "" {
-		return "", errors.New("deveco: the DevEco Code login was refused; run `deveco auth login`")
-	}
-	return strings.TrimSpace(out.UserInfo.AccessToken), nil
+	return strings.TrimSpace(info.UserInfo.AccessToken), nil
 }
 
-// HasDevEcoLogin reports whether the DevEco Code CLI holds a login ggcode can use.
+// HasDevEcoLogin reports whether ggcode can use a DevEco Code login: its own
+// (`ggcode login deveco`) or the DevEco Code CLI's, either still valid.
 func HasDevEcoLogin() bool {
+	if _, ok := storedDevEcoSession(nil); ok {
+		return true
+	}
 	jwt, err := LoadDevEcoJWT("")
 	if err != nil {
 		return false
@@ -281,14 +255,14 @@ func (s *DevEcoTokenSource) Token(ctx context.Context) (string, error) {
 	if s.token != "" && time.Now().Before(s.expiry) {
 		return s.token, nil
 	}
-	jwt, err := LoadDevEcoJWT(s.configDir)
+	jwt, err := s.session()
 	if err != nil {
 		return "", err
 	}
 	// An expired session is refused here: the endpoint would be asked for
 	// nothing it can grant.
 	if exp, ok := DevEcoJWTExpiry(jwt); ok && !time.Now().Before(exp) {
-		return "", errors.New("deveco: the DevEco Code login has expired; run `deveco auth login`")
+		return "", errors.New("deveco: the DevEco Code login has expired; run `ggcode login deveco` (or `deveco auth login`)")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -306,6 +280,29 @@ func (s *DevEcoTokenSource) Token(ctx context.Context) (string, error) {
 	s.expiry = time.Now().Add(devEcoTokenLifetime - devEcoRefreshMargin)
 	debug.Log("auth", "deveco: access token minted, replaced at %s", s.expiry.Format(time.RFC3339))
 	return token, nil
+}
+
+// ErrDevEcoNotLoggedIn marks every "no DevEco Code login" failure, however
+// deep it sits in a resolution chain, so a caller that can do the login (the
+// TUI start, the model picker) offers it instead of just failing.
+var ErrDevEcoNotLoggedIn = errors.New("deveco: not logged in")
+
+// session is the HUAWEI ID session to mint from: ggcode's own login when the
+// source works on the defaults, else the DevEco Code CLI's login in
+// configDir. A source pointed at a CLI directory reads that one alone, so
+// an override (or a test fixture) is exactly what is used.
+func (s *DevEcoTokenSource) session() (string, error) {
+	if s.configDir == "" {
+		if jwt, ok := storedDevEcoSession(nil); ok {
+			return jwt, nil
+		}
+	}
+	jwt, err := LoadDevEcoJWT(s.configDir)
+	if err != nil && s.configDir == "" {
+		// Nothing anywhere: name both ways in.
+		return "", fmt.Errorf("%w; run `ggcode login deveco` (a HUAWEI ID browser login) or `deveco auth login` (DevEco Code CLI): %w", ErrDevEcoNotLoggedIn, err)
+	}
+	return jwt, err
 }
 
 // Invalidate forgets the cached token; the next Token call mints a new one.
@@ -397,7 +394,7 @@ func DevEcoStateDir() string {
 // channel use its data for tool improvement, as the CLI keeps the answer, per
 // account, in its data directory. Nothing on record means no.
 func (s *DevEcoTokenSource) ImprovementConsent() bool {
-	jwt, err := LoadDevEcoJWT(s.configDir)
+	jwt, err := s.session()
 	if err != nil {
 		return false
 	}
@@ -435,7 +432,7 @@ func (s *DevEcoTokenSource) ImprovementConsent() bool {
 	return false
 }
 
-// devEcoUserID is the userId claim of the CLI's session, the account it opened.
+// devEcoUserID is the userId claim of the session, the account it opened.
 func devEcoUserID(jwt string) string {
 	parts := strings.Split(strings.TrimSpace(jwt), ".")
 	if len(parts) != 3 {

@@ -20,6 +20,7 @@ import (
 	"github.com/topcheer/ggcode/internal/acpclient"
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/agentruntime"
+	auth "github.com/topcheer/ggcode/internal/auth"
 	commandspkg "github.com/topcheer/ggcode/internal/commands"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/cron"
@@ -1405,6 +1406,25 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			}
 			return nil
 		},
+		// DevEco Code takes a login instead of a key: the picker starts it (the
+		// page opens in the browser) and applies the switch once it is done.
+		OnVendorLogin: func(vendor string, onOpen func(url string, openErr error)) (string, error) {
+			if vendor != auth.ProviderDevEco {
+				return "", fmt.Errorf("vendor %q takes no login", vendor)
+			}
+			return devEcoLogin(context.Background(), onOpen)
+		},
+		// ctrl+x in the picker drops ggcode's own login; the DevEco Code CLI's,
+		// when present, keeps working and the picker says so.
+		OnVendorLogout: func(vendor string) (bool, error) {
+			if vendor != auth.ProviderDevEco {
+				return false, fmt.Errorf("vendor %q takes no login", vendor)
+			}
+			if err := devEcoLogout(); err != nil {
+				return false, err
+			}
+			return auth.HasDevEcoLogin(), nil
+		},
 		OnSessionDelete: func(id string) error {
 			if store == nil {
 				return fmt.Errorf("session store unavailable")
@@ -1941,14 +1961,27 @@ func openTUIModelOptions(cfg *config.Config) []tui2.ModelOption {
 			if key == "" {
 				key = strings.TrimSpace(vc.APIKey)
 			}
-			auth := strings.ToLower(strings.TrimSpace(ep.AuthType))
-			keyMissing := key == "" && auth != "oauth"
+			authType := strings.ToLower(strings.TrimSpace(ep.AuthType))
+			keyMissing := key == "" && authType != "oauth"
 			keyStatus := "key ready"
+			loginNeeded := false
+			loginBased := false
 			switch {
-			case auth == "oauth":
+			case authType == "oauth":
 				keyStatus = "oauth"
 			case keyMissing:
 				keyStatus = "key missing"
+			}
+			if vendor == auth.ProviderDevEco {
+				// The channel takes a login, not a key: the picker offers the login
+				// (enter, while nobody is logged in) and the logout (ctrl+x).
+				loginBased = true
+				loginNeeded = !auth.HasDevEcoLogin()
+				keyMissing = false
+				keyStatus = "logged in"
+				if loginNeeded {
+					keyStatus = "not logged in: enter to log in"
+				}
 			}
 			for _, model := range models {
 				out = append(out, tui2.ModelOption{
@@ -1959,6 +1992,8 @@ func openTUIModelOptions(cfg *config.Config) []tui2.ModelOption {
 					EndpointName: endpoint,
 					KeyStatus:    keyStatus,
 					KeyMissing:   keyMissing,
+					LoginBased:   loginBased,
+					LoginNeeded:  loginNeeded,
 				})
 			}
 		}
