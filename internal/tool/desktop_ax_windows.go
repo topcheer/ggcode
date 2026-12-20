@@ -499,14 +499,14 @@ func desktopFindPIDWindows(query string) int {
 }
 
 // desktopGrabWindowWindows captures a process's window with PrintWindow.
-func desktopGrabWindowWindows(pid int, _ string, r screen.Rect, maxEdge int) (goimage.Image, error) {
+func desktopGrabWindowWindows(pid int, _ string, r screen.Rect, maxEdge int) (goimage.Image, screen.Rect, error) {
 	if pid <= 0 {
-		return nil, fmt.Errorf("window capture needs a process (app=<name>)")
+		return nil, screen.Rect{}, fmt.Errorf("window capture needs a process (app=<name>)")
 	}
 	script := strings.ReplaceAll(desktopUIAPrintWindowPS, "__PID__", strconv.Itoa(pid))
 	out, err := runDesktopPowerShell(script, 20*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, screen.Rect{}, err
 	}
 	s := strings.TrimSpace(string(out))
 	if strings.HasPrefix(s, "{") {
@@ -515,17 +515,17 @@ func desktopGrabWindowWindows(pid int, _ string, r screen.Rect, maxEdge int) (go
 		}
 		_ = json.Unmarshal([]byte(s), &res)
 		if res.Error != "" {
-			return nil, fmt.Errorf("%s", res.Error)
+			return nil, screen.Rect{}, fmt.Errorf("%s", res.Error)
 		}
-		return nil, fmt.Errorf("window capture: %s", desktopPSTail(out))
+		return nil, screen.Rect{}, fmt.Errorf("window capture: %s", desktopPSTail(out))
 	}
 	png, err := base64.StdEncoding.DecodeString(s)
 	if err != nil {
-		return nil, fmt.Errorf("window capture output: %w", err)
+		return nil, screen.Rect{}, fmt.Errorf("window capture output: %w", err)
 	}
 	img, err := stdpng.Decode(bytes.NewReader(png))
 	if err != nil {
-		return nil, fmt.Errorf("decoding window capture: %w", err)
+		return nil, screen.Rect{}, fmt.Errorf("decoding window capture: %w", err)
 	}
 	// Physical pixels: bring the picture to the requested edge (the caller
 	// scales the element list from picture width / logical width).
@@ -537,5 +537,7 @@ func desktopGrabWindowWindows(pid int, _ string, r screen.Rect, maxEdge int) (go
 		xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, img.Bounds(), xdraw.Src, nil)
 		img = dst
 	}
-	return img, nil
+	// The picture is the process's largest window - the one the walk reported
+	// as AXWindow - so its frame is the one the caller passed.
+	return img, r, nil
 }

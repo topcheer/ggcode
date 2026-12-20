@@ -4,7 +4,6 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -23,7 +22,7 @@ func TestDesktopReleaseAllLive(t *testing.T) {
 	desktopHeldNote(desktopParams{Action: "mouse_down", X: 7, Y: 8})
 	desktopHeldNote(desktopParams{Action: "move", X: 400, Y: 300})
 
-	res, err := DesktopControlTool{}.Execute(context.Background(), json.RawMessage(`{"action":"release_all"}`))
+	res, err := DesktopControlTool{}.Execute(context.Background(), driveMode(t, `{"action":"release_all"}`))
 	if err != nil {
 		t.Fatalf("Execute: unexpected error %v", err)
 	}

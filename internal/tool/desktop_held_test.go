@@ -2,7 +2,6 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -55,7 +54,7 @@ func TestDesktopHeldRegistryTracksButtonsAndCursor(t *testing.T) {
 
 func TestDesktopReleaseAllNothingHeld(t *testing.T) {
 	resetDesktopHeld(t)
-	res, err := DesktopControlTool{}.Execute(context.Background(), json.RawMessage(`{"action":"release_all"}`))
+	res, err := DesktopControlTool{}.Execute(context.Background(), driveMode(t, `{"action":"release_all"}`))
 	if err != nil {
 		t.Fatalf("Execute: unexpected error %v", err)
 	}
@@ -66,7 +65,7 @@ func TestDesktopReleaseAllNothingHeld(t *testing.T) {
 
 func TestDesktopDryRunReleaseAll(t *testing.T) {
 	resetDesktopHeld(t)
-	res, err := DesktopControlTool{}.Execute(context.Background(), json.RawMessage(`{"action":"release_all","dry_run":true}`))
+	res, err := DesktopControlTool{}.Execute(context.Background(), driveMode(t, `{"action":"release_all","dry_run":true}`))
 	if err != nil || res.IsError {
 		t.Fatalf("dry_run release_all (empty): err=%v res=%+v", err, res)
 	}
@@ -75,7 +74,7 @@ func TestDesktopDryRunReleaseAll(t *testing.T) {
 	}
 
 	desktopHeldNote(desktopParams{Action: "mouse_down", X: 12, Y: 34})
-	res, err = DesktopControlTool{}.Execute(context.Background(), json.RawMessage(`{"action":"release_all","dry_run":true}`))
+	res, err = DesktopControlTool{}.Execute(context.Background(), driveMode(t, `{"action":"release_all","dry_run":true}`))
 	if err != nil || res.IsError {
 		t.Fatalf("dry_run release_all: err=%v res=%+v", err, res)
 	}

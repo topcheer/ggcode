@@ -365,8 +365,10 @@ static CGImageRef gg_capture_window_sck(int pid, const char *title, double x, do
 // gg_capture_window captures one window (RGBA, alpha 255) without bringing it
 // to the front: pid plus title and/or frame identify it; max_edge bounds the
 // long edge. Returns NULL on failure and sets *err (free with gg_free_string).
+// *out_frame (x, y, w, h; points) receives the frame the capture used - the
+// walk's, else the window's own bounds - so the caller can map coordinates.
 uint8_t *gg_capture_window(int pid, const char *title, double x, double y, double w, double h, int max_edge, int show_cursor,
-                           int *out_w, int *out_h, int *out_stride, char **err) {
+                           int *out_w, int *out_h, int *out_stride, double *out_frame, char **err) {
     @autoreleasepool {
 #if GG_HAVE_SCK
         CGRect frame = CGRectMake(x, y, w, h);
@@ -380,6 +382,10 @@ uint8_t *gg_capture_window(int pid, const char *title, double x, double y, doubl
         if (frame.size.width <= 0 || frame.size.height <= 0) {
             if (err) *err = strdup("screen/mac: window has no frame");
             return NULL;
+        }
+        if (out_frame) {
+            out_frame[0] = frame.origin.x; out_frame[1] = frame.origin.y;
+            out_frame[2] = frame.size.width; out_frame[3] = frame.size.height;
         }
         // Pixels = points x the backing scale of the screen the window is on.
         double scale = [[NSScreen mainScreen] backingScaleFactor];

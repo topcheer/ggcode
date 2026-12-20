@@ -53,10 +53,16 @@ func runDesktopBatch(ctx context.Context, top desktopParams) (Result, error) {
 			failed = true
 			break
 		}
+		var named struct {
+			Mode string `json:"mode"`
+		}
+		_ = json.Unmarshal(raw, &named)
 		clampDesktopDefaults(&sp)
-		// Items cannot override the batch's mode (clamp already defaulted
-		// an empty one to drive): background/guide apply to every item.
-		if top.Mode == "background" || top.Mode == "guide" {
+		// Items inherit the batch's mode (an item naming none gets the batch's,
+		// whatever it is); a background or guide batch applies to every item,
+		// and an item may still opt into the safer background mode inside a
+		// drive batch.
+		if named.Mode == "" || top.Mode == "background" || top.Mode == "guide" {
 			sp.Mode = top.Mode
 		}
 		if sp.App == "" {

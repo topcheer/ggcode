@@ -107,13 +107,13 @@ func TestDesktopBackgroundModeObservesWithoutCapture(t *testing.T) {
 
 func TestDesktopModeValidationAndDefault(t *testing.T) {
 	res := runDesktopMode(t, map[string]any{"action": "mouse_position", "mode": "bg"})
-	if !res.IsError || !strings.Contains(res.Content, `mode "bg" is not one of drive, background, guide`) {
+	if !res.IsError || !strings.Contains(res.Content, `mode "bg" is not one of background, drive, guide`) {
 		t.Errorf("unknown mode: %+v", res)
 	}
 	p := desktopParams{Action: "mouse_position"}
 	clampDesktopDefaults(&p)
-	if p.Mode != "drive" {
-		t.Errorf("default mode: %q want drive", p.Mode)
+	if p.Mode != "background" {
+		t.Errorf("default mode: %q want background (real input is the explicit mode=drive fallback)", p.Mode)
 	}
 	// An unknown mode is rejected before any clamping, never silently
 	// turned into drive (a typo must not turn a look-only run into acting).

@@ -82,8 +82,10 @@ int gg_find_pid(const char *query);
 // Captures one window of a process (RGBA, alpha 255) without raising it:
 // ScreenCaptureKit renders an occluded window; a minimized one has no pixels.
 // title and/or frame identify the window when a process has several. Returns
-// NULL on failure and sets *err (free with gg_free_string).
+// NULL on failure and sets *err (free with gg_free_string). The frame the
+// capture used (points, top-left origin) comes back through out_frame[4]
+// (x, y, w, h) when it is not NULL.
 uint8_t *gg_capture_window(int pid, const char *title, double x, double y, double w, double h, int max_edge, int show_cursor,
-                           int *out_w, int *out_h, int *out_stride, char **err);
+                           int *out_w, int *out_h, int *out_stride, double *out_frame, char **err);
 
 #endif

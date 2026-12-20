@@ -374,6 +374,11 @@ func (r *agentRun) exec(ctx context.Context, c agentCommand) bool {
 		}
 	}
 	p.ConfirmRisky = confirmed
+	// The agent's plan is real input by construction (coordinates, keys,
+	// find_and_click): drive mode, whatever desktop_control's default is.
+	if p.Mode == "" {
+		p.Mode = "drive"
+	}
 	raw, _ := json.Marshal(p)
 	start := time.Now()
 	res, err := DesktopControlTool{WorkingDir: r.tool.WorkingDir}.Execute(ctx, raw)
@@ -435,7 +440,9 @@ func (r *agentRun) observe(ctx context.Context) Result {
 	// against the real screen is worth far more than one planned blind. Only
 	// input is withheld.
 	annotate := r.frames // include_frame wants the refs drawn on the picture
-	p := desktopParams{Action: "observe", Annotate: &annotate}
+	// The agent plans from the whole screen (coordinates, keys): a drive
+	// observation, whatever desktop_control's default mode is.
+	p := desktopParams{Action: "observe", Mode: "drive", Annotate: &annotate}
 	if r.frames {
 		p.MaxWidth = agentFrameMaxWidth
 	}

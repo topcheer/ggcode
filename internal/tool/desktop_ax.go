@@ -47,8 +47,11 @@ type desktopAXHooks struct {
 	Walk func(pid, maxDepth int) (desktopFrontmostInfo, axActions, bool)
 	// FindPID resolves an application name / bundle id / pid string.
 	FindPID func(query string) int
-	// GrabWindow captures one window of a process without raising it.
-	GrabWindow func(pid int, title string, r screen.Rect, maxEdge int) (stdimage.Image, error)
+	// GrabWindow captures one window of a process without raising it. r is the
+	// frame the walk reported (empty when none); the second result is the frame
+	// the capture used - the window's own bounds when the walk reported none,
+	// else r (empty when the platform cannot tell).
+	GrabWindow func(pid int, title string, r screen.Rect, maxEdge int) (stdimage.Image, screen.Rect, error)
 }
 
 var desktopAX = struct {
@@ -152,16 +155,16 @@ func desktopTargetPID(app string) (int, error) {
 // desktopBackgroundRefuses names the actions background mode never performs
 // because they would show on the user's desktop: real pointer events, raw
 // button holds and window moves. Keystrokes are refused too unless they are
-// a lone return, which maps to the element's AXConfirm.
+// a lone return, which maps to the element's AXConfirm. Letting go of a
+// button (release_all, mouse_up) stays available: it moves nothing and is
+// the way out of a hold started in drive mode.
 func desktopBackgroundRefuses(p desktopParams) (string, bool) {
 	switch p.Action {
-	case "move", "drag", "mouse_down", "mouse_up", "modifier_click", "release_all", "hold_key",
+	case "move", "drag", "mouse_down", "modifier_click", "hold_key",
 		"focus_window", "close_window", "minimize_window", "maximize_window", "set_window_bounds":
 		return fmt.Sprintf("action %q moves the cursor or the user's windows; background mode never does (switch to mode=drive for it)", p.Action), true
 	case "double_click", "triple_click", "right_click", "middle_click":
-		return fmt.Sprintf("background mode presses elements (click @dN); %q needs a real pointer event (mode=drive)", p.Action), true
-	case "find_and_click", "wait_and_click":
-		return "find_and_click synthesizes a pointer click; in background mode run find_element and then click @dN (pressed through accessibility)", true
+		return fmt.Sprintf("background mode presses elements (click @dN, or x/y of the element); %q needs a real pointer event (mode=drive)", p.Action), true
 	case "key_press", "key_combo":
 		if p.Action == "key_press" && screen.NormalizeKey(strings.TrimSpace(p.Text)) == "return" {
 			return "", false
@@ -179,10 +182,13 @@ func desktopBackgroundMessage(reason string) string {
 // desktopBackgroundAction performs an element action through the
 // accessibility snapshot. It returns the result and whether it handled the
 // action; anything else (observe, list_windows, menu_select, open) continues
-// through the normal dispatch.
-func desktopBackgroundAction(_ context.Context, p desktopParams) (Result, bool) {
+// through the normal dispatch. An element is named by a ref from the latest
+// observation, by a coordinate (hit-tested on a fresh walk) or by a text
+// (find_and_click): all three end in the same accessibility press, so a
+// coordinate-driven agent loop needs no real input for a plain click.
+func desktopBackgroundAction(ctx context.Context, p desktopParams) (Result, bool) {
 	switch p.Action {
-	case "click", "type", "scroll", "key_press":
+	case "click", "type", "scroll", "key_press", "find_and_click", "wait_and_click":
 	default:
 		return Result{}, false
 	}
@@ -190,7 +196,10 @@ func desktopBackgroundAction(_ context.Context, p desktopParams) (Result, bool) 
 		return Result{IsError: true, Content: desktopBackgroundMessage(reason)}, true
 	}
 	if !desktopAXAvailable() {
-		return Result{IsError: true, Content: "background actions need the accessibility bridge (macOS for now); use mode=drive here"}, true
+		return Result{IsError: true, Content: "background actions need an accessibility bridge, which this platform does not have yet; use mode=drive here"}, true
+	}
+	if p.Action == "find_and_click" || p.Action == "wait_and_click" || (p.Action == "click" && p.Ref == "" && (p.X != 0 || p.Y != 0)) {
+		return desktopBackgroundPressTarget(ctx, p)
 	}
 	snap, _ := desktopAXSnapshot()
 	if snap == nil {
@@ -213,7 +222,7 @@ func desktopBackgroundAction(_ context.Context, p desktopParams) (Result, bool) 
 	switch p.Action {
 	case "click":
 		if idx < 0 {
-			return Result{IsError: true, Content: "background clicks act on an element: pass ref=@dN from the observation"}, true
+			return Result{IsError: true, Content: "background clicks act on an element: pass ref=@dN from the observation, or the x/y of the element"}, true
 		}
 		err = snap.Press(idx)
 		what = "pressed " + p.Ref + " through accessibility"
@@ -309,8 +318,9 @@ func desktopAppElements(ctx context.Context, maxDepth, pid int) (desktopFrontmos
 
 // desktopBackgroundWindowCapture captures the walked app's window without
 // raising it, returning the window's screen rect as well (it frames the
-// element list even when there is no picture). ok=false leaves the
-// observation as an element list; note says why.
+// element list even when there is no picture; empty when neither the walk
+// nor the capture could tell it). ok=false leaves the observation as an
+// element list; note says why.
 func desktopBackgroundWindowCapture(pid int, info desktopFrontmostInfo, maxEdge int) (shot ResultImage, wr screen.Rect, ok bool, note string) {
 	desktopAX.Lock()
 	grab := desktopAX.hooks.GrabWindow
@@ -321,16 +331,25 @@ func desktopBackgroundWindowCapture(pid int, info desktopFrontmostInfo, maxEdge 
 			break
 		}
 	}
+	if (wr.W <= 0 || wr.H <= 0) && info.Bounds.Valid {
+		// Walks that report the window's bounds outside the element list
+		// (Windows UIA) still frame the picture.
+		wr = screen.Rect{X: int(info.Bounds.X), Y: int(info.Bounds.Y), W: int(info.Bounds.W), H: int(info.Bounds.H)}
+	}
 	if grab == nil || pid <= 0 {
 		return ResultImage{}, wr, false, "window capture is not available on this platform"
 	}
-	img, err := grab(pid, info.Window, wr, maxEdge)
+	img, used, err := grab(pid, info.Window, wr, maxEdge)
 	if err != nil {
 		debug.Log("screen", "background window capture unavailable: %v", err)
 		return ResultImage{}, wr, false, err.Error()
 	}
 	if img == nil {
 		return ResultImage{}, wr, false, "window capture returned no pixels"
+	}
+	// The capture knows what it captured: its frame wins when it reports one.
+	if used.W > 0 && used.H > 0 {
+		wr = used
 	}
 	opts := image.ScreenshotOptions{}
 	finalized, ferr := image.FinalizeBitmap(img, opts)
@@ -345,7 +364,12 @@ func desktopBackgroundWindowCapture(pid int, info desktopFrontmostInfo, maxEdge 
 func desktopBackgroundDryRunNote(p desktopParams) string {
 	switch p.Action {
 	case "click":
+		if p.Ref == "" && (p.X != 0 || p.Y != 0) {
+			return fmt.Sprintf("would press the element at (%d,%d) through accessibility (no pointer event, nothing raised)", p.X, p.Y)
+		}
 		return fmt.Sprintf("would press %s through accessibility (no pointer event, nothing raised)", desktopRefOr(p.Ref, "the focused element"))
+	case "find_and_click", "wait_and_click":
+		return fmt.Sprintf("would find %q and press it through accessibility (no pointer event, nothing raised)", strings.TrimSpace(p.Text))
 	case "type":
 		target := desktopRefOr(p.Ref, "the app's focused element")
 		if p.ClearFirst {
@@ -368,12 +392,17 @@ func desktopRefOr(ref, fallback string) string {
 }
 
 // desktopBackgroundObserveNote is the header line of a background observation.
-func desktopBackgroundObserveNote(app string, pid int, captured bool, captureNote string) string {
+// framed says whether the window's screen frame is known (walk or capture):
+// only then can element coordinates be given in picture pixels.
+func desktopBackgroundObserveNote(app string, pid int, captured, framed bool, captureNote string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "\n[background mode: app %q (pid %d) acted on through accessibility - no pointer events, nothing raised; ", app, pid)
-	if captured {
-		sb.WriteString("window captured through ScreenCaptureKit (the window as it renders, even when covered); element coordinates are PICTURE pixels: screen point = window origin + pixel * scale as describeDesktopCapture reports]")
-	} else {
+	switch {
+	case captured && framed:
+		sb.WriteString("window captured without raising it (the window as it renders, even when covered); element coordinates are PICTURE pixels: screen point = window origin + pixel * scale as describeDesktopCapture reports]")
+	case captured:
+		sb.WriteString("window captured without raising it, but neither the walk nor the capture reported its frame: element coordinates are SCREEN coordinates and the picture is for reading only]")
+	default:
 		sb.WriteString("no window capture: element list only (SCREEN coordinates in logical points)")
 		if captureNote != "" {
 			sb.WriteString(" (" + captureNote + ")")

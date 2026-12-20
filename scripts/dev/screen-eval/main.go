@@ -685,7 +685,9 @@ func runTask(ctx context.Context, target *target, base string, t task, repeat in
 	_ = contentOK
 	if dump != "" {
 		_ = os.MkdirAll(dump, 0o755)
-		obs, _ := tool.DesktopControlTool{}.Execute(ctx, json.RawMessage(`{"action":"observe"}`))
+		// The reference observation is a drive one: the whole display, whatever
+		// desktop_control's default mode is.
+		obs, _ := tool.DesktopControlTool{}.Execute(ctx, json.RawMessage(`{"action":"observe","mode":"drive"}`))
 		_ = os.WriteFile(filepath.Join(dump, fmt.Sprintf("%s-run%d-observe.txt", t.id, repeat)), []byte(obs.Content), 0o644)
 	}
 

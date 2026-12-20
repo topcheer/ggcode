@@ -2,7 +2,6 @@ package tool
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -98,7 +97,7 @@ func TestDesktopRiskyActionConfirmLayers(t *testing.T) {
 func TestDesktopDenyBeatsConfirmInExecute(t *testing.T) {
 	tool := DesktopControlTool{}
 	// Even with confirm_risky=true, destructive typed text is refused.
-	res, err := tool.Execute(context.Background(), json.RawMessage(`{"action":"type","text":"sudo rm -rf /","confirm_risky":true}`))
+	res, err := tool.Execute(context.Background(), driveMode(t, `{"action":"type","text":"sudo rm -rf /","confirm_risky":true}`))
 	if err != nil {
 		t.Fatalf("Execute: unexpected error %v", err)
 	}
@@ -110,7 +109,7 @@ func TestDesktopDenyBeatsConfirmInExecute(t *testing.T) {
 	}
 
 	// A force-quit chord is denied too.
-	res, err = tool.Execute(context.Background(), json.RawMessage(`{"action":"key_combo","text":"cmd+alt+esc","confirm_risky":true}`))
+	res, err = tool.Execute(context.Background(), driveMode(t, `{"action":"key_combo","text":"cmd+alt+esc","confirm_risky":true}`))
 	if err != nil {
 		t.Fatalf("Execute: unexpected error %v", err)
 	}
@@ -120,7 +119,7 @@ func TestDesktopDenyBeatsConfirmInExecute(t *testing.T) {
 
 	// A multiline type without confirm_risky asks for confirm_risky (the
 	// confirm layer, not the deny layer).
-	res, err = tool.Execute(context.Background(), json.RawMessage(`{"action":"type","text":"one\ntwo"}`))
+	res, err = tool.Execute(context.Background(), driveMode(t, `{"action":"type","text":"one\ntwo"}`))
 	if err != nil {
 		t.Fatalf("Execute: unexpected error %v", err)
 	}
@@ -129,7 +128,7 @@ func TestDesktopDenyBeatsConfirmInExecute(t *testing.T) {
 	}
 
 	// A batch item is gated the same way: the deny stops the batch.
-	res, err = tool.Execute(context.Background(), json.RawMessage(`{"action":"batch","actions":[{"action":"type","text":"sudo reboot"}]}`))
+	res, err = tool.Execute(context.Background(), driveMode(t, `{"action":"batch","actions":[{"action":"type","text":"sudo reboot"}]}`))
 	if err != nil {
 		t.Fatalf("Execute: unexpected error %v", err)
 	}
@@ -139,7 +138,7 @@ func TestDesktopDenyBeatsConfirmInExecute(t *testing.T) {
 }
 
 func TestDesktopDryRunReportsDeny(t *testing.T) {
-	res, err := DesktopControlTool{}.Execute(context.Background(), json.RawMessage(`{"action":"type","text":"sudo rm -rf /","dry_run":true}`))
+	res, err := DesktopControlTool{}.Execute(context.Background(), driveMode(t, `{"action":"type","text":"sudo rm -rf /","dry_run":true}`))
 	if err != nil {
 		t.Fatalf("Execute: unexpected error %v", err)
 	}
@@ -149,7 +148,7 @@ func TestDesktopDryRunReportsDeny(t *testing.T) {
 	if !strings.Contains(res.Content, "gate: would deny outright (confirm_risky does not override)") {
 		t.Errorf("dry_run deny preview lacks the deny verdict:\n%s", res.Content)
 	}
-	res, err = DesktopControlTool{}.Execute(context.Background(), json.RawMessage(`{"action":"key_combo","text":"cmd+alt+esc","dry_run":true}`))
+	res, err = DesktopControlTool{}.Execute(context.Background(), driveMode(t, `{"action":"key_combo","text":"cmd+alt+esc","dry_run":true}`))
 	if err != nil {
 		t.Fatalf("Execute: unexpected error %v", err)
 	}
