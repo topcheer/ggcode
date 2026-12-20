@@ -38,10 +38,22 @@ type LeaderInboxStore struct {
 	mu      sync.Mutex
 	queues  map[string][]InboxMessage
 	nextSeq uint64
+	// wake is the edge-triggered idle-wake signal (capacity 1): a successful
+	// Push drops a token without blocking, and the TUI2 listener turns one
+	// received token into at most one digest turn. Buffered+non-blocking by
+	// design: a burst of reports coalesces into a single wake.
+	wake chan struct{}
+	// wakeSilenced suppresses wake signals while the leader is cancelling a
+	// run. Pushes still enqueue (reports are never lost); only the idle wake
+	// stays disarmed until the next submission re-arms it.
+	wakeSilenced bool
 }
 
 func NewLeaderInboxStore() *LeaderInboxStore {
-	return &LeaderInboxStore{queues: make(map[string][]InboxMessage)}
+	return &LeaderInboxStore{
+		queues: make(map[string][]InboxMessage),
+		wake:   make(chan struct{}, 1),
+	}
 }
 
 // NewReportToLeaderTool returns the LEADER-side instance of the push half.
@@ -85,7 +97,60 @@ func (s *LeaderInboxStore) Push(sessionID, from, kind, summary, content string) 
 		Timestamp: time.Now(),
 	}
 	s.queues[sid] = append(q, msg)
+	if s.wake != nil && !s.wakeSilenced {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+			// A wake is already pending; one digest will drain everything.
+		}
+	}
 	return msg, nil
+}
+
+// WakeCh exposes the capacity-1 idle-wake edge channel. A consumer that
+// receives one token drains the inbox and starts at most one digest turn;
+// concurrent pushes coalesce into that single pending wake.
+func (s *LeaderInboxStore) WakeCh() <-chan struct{} {
+	if s == nil {
+		return nil
+	}
+	return s.wake
+}
+
+// ConsumeWake clears a pending wake edge without touching queued reports.
+// Called when a leader run ends: reports pushed during the run keep their
+// in-run turn-start delivery slot but must not self-wake the finished run.
+func (s *LeaderInboxStore) ConsumeWake() {
+	if s == nil {
+		return
+	}
+	select {
+	case <-s.wake:
+	default:
+	}
+}
+
+// SilenceWake disarms the idle wake for the cancel flow and clears any
+// pending edge. Pushes keep enqueueing so worker reports survive; the next
+// user submission calls ArmWake to re-enable the idle wake.
+func (s *LeaderInboxStore) SilenceWake() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.wakeSilenced = true
+	s.mu.Unlock()
+	s.ConsumeWake()
+}
+
+// ArmWake re-enables idle-wake signals after SilenceWake.
+func (s *LeaderInboxStore) ArmWake() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.wakeSilenced = false
+	s.mu.Unlock()
 }
 
 // Drain returns and consumes every pending report of ONE session

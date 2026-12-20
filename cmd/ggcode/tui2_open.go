@@ -3263,6 +3263,13 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	// session's inbox from every worker, and the agent's turn-start feed
 	// consumes the SAME queue the manual leader_inbox tool drains.
 	leaderInbox := wireOpenTUILeaderInbox(registry, ag, openTUISessionIDGetter(ag, resumeID))
+	// 3b: worker reports pushed while the leader is idle wake it with one
+	// batched digest turn instead of waiting for the next user message. The
+	// listener is UI-thread safe, consumes the SAME store the turn-start feed
+	// and the leader_inbox tool drain, and stops with the shell event loop.
+	if leaderInbox != nil {
+		sh.StartLeaderInboxIdleWake(leaderInbox, openTUISessionIDGetter(ag, resumeID))
+	}
 	if deps.subMgr != nil {
 		deps.subMgr.SetOnUpdate(func(sa *subagent.SubAgent) {
 			if sa == nil {
@@ -3444,7 +3451,14 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			if taskID != "" {
 				content += "\ntask: " + taskID
 			}
-			if _, err := leaderInbox.Push(leaderSID(), teammateID, "teammate", summary, content); err != nil {
+			// Teammate notes keep kind=teammate; liveness notes sent by the
+			// swarm manager (from "swarm", no tm-* id) are labelled as such
+			// so the idle-wake digest attributes them correctly.
+			kind := "teammate"
+			if !strings.HasPrefix(teammateID, "tm-") {
+				kind = "swarm"
+			}
+			if _, err := leaderInbox.Push(leaderSID(), teammateID, kind, summary, content); err != nil {
 				debug.Log("tui2", "teammate done-summary to leader inbox failed (team %s, teammate %s): %v", teamID, teammateID, err)
 			}
 		})

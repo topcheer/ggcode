@@ -46,6 +46,38 @@ const swarmStreamBatchInterval = 500 * time.Millisecond
 
 const swarmCancelTimeout = 5 * time.Second
 
+const (
+	// staleInProgressTimeout is how long an in_progress task may go without a
+	// board update before the watchdog reclaims it. A hung agent otherwise
+	// holds a claimed task forever: no teammate may re-claim it and the
+	// dependent chain stays blocked (workstream 3b).
+	staleInProgressTimeout = 30 * time.Minute
+	// staleScanInterval is the watchdog scan cadence. Deliberately a
+	// constant: 3b adds no CLI flag or config knob for liveness.
+	staleScanInterval = time.Minute
+)
+
+// staleWatchdogTick is staleScanInterval in production. Var so tests can
+// shorten the cadence without waiting a minute (same pattern as
+// swarmTeardownLoopWait).
+var staleWatchdogTick = staleScanInterval
+
+// Reassignment metadata keys written onto a reclaimed board task. They keep
+// the handoff auditable: who owned the work, when it was taken back and why
+// (shutdown / crash / stale_in_progress).
+const (
+	metaReassignedFrom = "reassigned_from"
+	metaReassignedAt   = "reassigned_at"
+	metaReassignReason = "reassign_reason"
+)
+
+// Reassign reasons recorded in the task metadata.
+const (
+	reassignReasonShutdown = "teammate_shutdown"
+	reassignReasonCrash    = "teammate_crash"
+	reassignReasonStale    = "stale_in_progress"
+)
+
 type Manager struct {
 	// BoardRoot overrides the on-disk root for team board persistence
 	// (#5540). Empty (production default) uses util.ConfigDir(); tests set
@@ -115,6 +147,15 @@ type Manager struct {
 	streamRsnBuf    map[string]*strings.Builder
 	streamBatchDone chan struct{}
 	shutdownOnce    sync.Once
+
+	// staleWatchdogDone closes when the in_progress watchdog goroutine exits
+	// (rootCtx cancelled by Shutdown). Tests wait on it to pin teardown.
+	staleWatchdogDone chan struct{}
+
+	// persistPending counts in-flight async board snapshots. Shutdown drains
+	// it so a write cannot land after teardown returned and race workspace
+	// cleanup (the same hazard manifestMu is drained for).
+	persistPending atomic.Int64
 
 	// Persistent teams (#5829). #5860 rewrite: the CONFIRMED session id is
 	// the single namespace - teams live under swarm/teams/<sessionID>/ and
@@ -203,23 +244,25 @@ func newManager(cfg config.SwarmConfig, sessionID string, prov provider.Provider
 	// (a manager-side zero-default would make that indistinguishable).
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	mgr := &Manager{
-		teams:           make(map[string]*Team),
-		deletedTeams:    make(map[string]deletedTeam),
-		provider:        prov,
-		providerGetter:  getter,
-		cfg:             cfg,
-		agentFactory:    factory,
-		toolBuilder:     builder,
-		results:         make(map[string]string),
-		rootCtx:         rootCtx,
-		rootCancel:      rootCancel,
-		streamTextBuf:   make(map[string]*strings.Builder),
-		streamRsnBuf:    make(map[string]*strings.Builder),
-		streamBatchDone: make(chan struct{}),
+		teams:             make(map[string]*Team),
+		deletedTeams:      make(map[string]deletedTeam),
+		provider:          prov,
+		providerGetter:    getter,
+		cfg:               cfg,
+		agentFactory:      factory,
+		toolBuilder:       builder,
+		results:           make(map[string]string),
+		rootCtx:           rootCtx,
+		rootCancel:        rootCancel,
+		streamTextBuf:     make(map[string]*strings.Builder),
+		streamRsnBuf:      make(map[string]*strings.Builder),
+		streamBatchDone:   make(chan struct{}),
+		staleWatchdogDone: make(chan struct{}),
 	}
 	if sessionID != "" {
 		mgr.sessionID.Store(sessionID)
 	}
+	mgr.startStaleWatchdog()
 	return mgr
 }
 func (m *Manager) SetUsageHandler(fn func(provider.TokenUsage)) {
@@ -311,6 +354,15 @@ func (m *Manager) Shutdown() {
 	// cannot deadlock against the lock held here.
 	m.manifestMu.Lock()
 	m.manifestMu.Unlock()
+
+	// Same hazard for async board snapshots (EmitBoardUpdated): a write that
+	// lands after Shutdown returned recreates board.json under a directory
+	// the caller is about to remove. Bounded so a wedged filesystem cannot
+	// hang teardown.
+	drainDeadline := time.Now().Add(swarmTeardownLoopWait)
+	for m.persistPending.Load() > 0 && time.Now().Before(drainDeadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // swarmTeardownLoopWait bounds how long Shutdown / ShutdownTeammate wait for a
@@ -346,6 +398,235 @@ func waitTeammateLoopDone(tm *Teammate, deadline time.Time) bool {
 	case <-timer.C:
 		debug.Log("swarm", "teardown: teammate %s loop still running after %s", tm.ID, remaining)
 		return false
+	}
+}
+
+// startStaleWatchdog runs the periodic in_progress reclaim scan. It stops
+// when the manager root context is cancelled (Shutdown): leaving a ticker
+// behind would keep touching boards after teardown.
+func (m *Manager) startStaleWatchdog() {
+	if m == nil || m.rootCtx == nil {
+		return
+	}
+	interval := staleWatchdogTick
+	if interval <= 0 {
+		interval = staleScanInterval
+	}
+	safego.Go("swarm.staleWatchdog", func() {
+		defer close(m.staleWatchdogDone)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				// A tick that raced the shutdown must not start a scan that
+				// could enqueue a board write after teardown.
+				if m.rootCtx.Err() != nil {
+					return
+				}
+				m.scanStaleInProgressTasks(time.Now())
+			case <-m.rootCtx.Done():
+				return
+			}
+		}
+	})
+}
+
+// scanStaleInProgressTasks reclaims in_progress board tasks that can no
+// longer make progress: their owner is not a working teammate (idle,
+// shutting down, gone) or the task has not been updated for longer than
+// staleInProgressTimeout. Candidate status changes go through the board's
+// ExpectedStatus CAS so a task that finished (or moved to review) between
+// the scan and the write is never clobbered. Non-in_progress statuses are
+// never touched. Returns the number of tasks rolled back.
+func (m *Manager) scanStaleInProgressTasks(now time.Time) int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	teams := make([]*Team, 0, len(m.teams))
+	for _, team := range m.teams {
+		teams = append(teams, team)
+	}
+	m.mu.Unlock()
+
+	reaped := 0
+	for _, team := range teams {
+		board := m.GetTaskManager(team.ID)
+		if board == nil {
+			continue
+		}
+		cutoff := now.Add(-staleInProgressTimeout)
+		var reapedIDs []string
+		for _, tk := range board.List() {
+			if tk.Status != task.StatusInProgress {
+				continue
+			}
+			// Fast working+fresh tasks are the only protected class: a
+			// working owner whose task stopped updating is exactly the hung
+			// agent this watchdog exists for.
+			if tk.UpdatedAt.After(cutoff) && m.teammateWorking(team, tk.Owner) {
+				continue
+			}
+			meta := map[string]string{
+				metaReassignReason: reassignReasonStale,
+				metaReassignedAt:   now.UTC().Format(time.RFC3339),
+			}
+			if tk.Owner != "" {
+				meta[metaReassignedFrom] = tk.Owner
+				// A direct-assigned task keeps assignee=tm-X metadata; the
+				// idle claimer skips non-matching assignees, so clearing it
+				// is what makes the task claimable again.
+				meta["assignee"] = ""
+			}
+			expected := task.StatusInProgress
+			pending := task.StatusPending
+			owner := ""
+			if _, err := board.Update(tk.ID, task.UpdateOptions{
+				ExpectedStatus: &expected,
+				Status:         &pending,
+				Owner:          &owner,
+				Metadata:       meta,
+			}); err != nil {
+				// Status changed underneath us (completion / review) or the
+				// board rejected the write; leave it alone and log.
+				debug.Log("swarm", "stale watchdog: reclaim of task %s skipped: %v", tk.ID, err)
+				continue
+			}
+			debug.Log("swarm", "stale watchdog: task %s reclaimed from owner %q (team %s)", tk.ID, tk.Owner, team.ID)
+			reaped++
+			reapedIDs = append(reapedIDs, tk.ID)
+		}
+		if len(reapedIDs) == 0 {
+			continue
+		}
+		m.EmitBoardUpdated(team.ID)
+		m.NotifyLeader(team.ID, strings.Join(reapedIDs, ", "), fmt.Sprintf(
+			"[liveness] stale in_progress: %d task(s) rolled back to pending (reason=%s): %s. They are claimable again; re-dispatch or review the board.",
+			len(reapedIDs), reassignReasonStale, strings.Join(reapedIDs, ", ")))
+	}
+	return reaped
+}
+
+// teammateWorking reports whether tmID is a live teammate of team whose
+// status is working.
+func (m *Manager) teammateWorking(team *Team, tmID string) bool {
+	if team == nil || tmID == "" {
+		return false
+	}
+	tm, ok := team.getTeammate(tmID)
+	if !ok {
+		return false
+	}
+	return tm.getStatus() == TeammateWorking
+}
+
+// reassignTeammateTasks rolls every task the given teammate still owns and
+// that cannot finish without it back to pending with the owner cleared:
+// pending (including rework parked with review_state=changes_requested),
+// in_progress and changes_requested. pending_review deliveries stay for
+// leader review - the work is done and only a verdict is missing. Callers
+// must invoke this only after the teammate is stopped/crashed, so the task
+// cannot be reclaimed while it is still being worked. Every write is
+// CAS-guarded by the observed status; a task that moved (e.g. to
+// pending_review) is left untouched. Returns the number reassigned and
+// emits one board update + leader notification when anything changed.
+func (m *Manager) reassignTeammateTasks(teamID, teammateID, reason string) int {
+	if m == nil || teamID == "" || teammateID == "" {
+		return 0
+	}
+	board := m.GetTaskManager(teamID)
+	if board == nil {
+		return 0
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var reassignedIDs []string
+	for _, tk := range board.List() {
+		if tk.Owner != teammateID || !reassignableForLiveness(tk.Status) {
+			continue
+		}
+		meta := map[string]string{
+			metaReassignedFrom: teammateID,
+			metaReassignedAt:   now,
+			metaReassignReason: reason,
+			// See scanStaleInProgressTasks: a stale assignee marker would
+			// keep the pending task invisible to every other claimer.
+			"assignee": "",
+		}
+		expected := tk.Status
+		pending := task.StatusPending
+		owner := ""
+		if _, err := board.Update(tk.ID, task.UpdateOptions{
+			ExpectedStatus: &expected,
+			Status:         &pending,
+			Owner:          &owner,
+			Metadata:       meta,
+		}); err != nil {
+			debug.Log("swarm", "reassign %s of task %s from %s skipped: %v", reason, tk.ID, teammateID, err)
+			continue
+		}
+		debug.Log("swarm", "reassigned task %s from %s (%s, team %s)", tk.ID, teammateID, reason, teamID)
+		reassignedIDs = append(reassignedIDs, tk.ID)
+	}
+	if len(reassignedIDs) == 0 {
+		return 0
+	}
+	m.EmitBoardUpdated(teamID)
+	m.NotifyLeader(teamID, strings.Join(reassignedIDs, ", "), fmt.Sprintf(
+		"[liveness] teammate %s is gone (%s): %d task(s) rolled back to pending and unowned: %s. They are claimable again; re-dispatch or take them over.",
+		teammateID, reason, len(reassignedIDs), strings.Join(reassignedIDs, ", ")))
+	return len(reassignedIDs)
+}
+
+// reassignableForLiveness reports whether work in status can be taken away
+// from a gone owner. pending (queued or parked for rework), in_progress and
+// the explicit changes_requested status are; pending_review is a finished
+// delivery awaiting a verdict and accepted statuses are done.
+func reassignableForLiveness(status task.TaskStatus) bool {
+	switch status {
+	case task.StatusPending, task.StatusInProgress, task.StatusChangesRequested:
+		return true
+	default:
+		return false
+	}
+}
+
+// NotifyLeader delivers a board-liveness note to the team leader. A
+// teammate leader receives it in its inbox; when the leader is the session
+// agent (or no longer a team member) the note goes through the configured
+// done-summary sink (the session leader inbox) instead of being dropped.
+// Notification is best-effort: reassignment/parking must not fail because
+// the leader is unreachable.
+func (m *Manager) NotifyLeader(teamID, taskID, summary string) {
+	if m == nil || teamID == "" || strings.TrimSpace(summary) == "" {
+		return
+	}
+	m.mu.Lock()
+	team, ok := m.teams[teamID]
+	m.mu.Unlock()
+	if !ok {
+		return
+	}
+	line := firstResultLine(summary)
+	if line == "" {
+		line = "swarm board update"
+	}
+	if leaderID := team.LeaderID; leaderID != "" {
+		if _, isTeammate := team.getTeammate(leaderID); isTeammate {
+			if err := m.SendToTeammate(teamID, leaderID, MailMessage{
+				From:    "swarm",
+				Content: summary,
+				Summary: line,
+				Type:    "message",
+			}); err == nil {
+				return
+			} else {
+				debug.Log("swarm", "leader notify for team %s to %s not delivered: %v", teamID, leaderID, err)
+			}
+		}
+	}
+	if !m.deliverDoneSummaryToSink(teamID, "swarm", taskID, summary) {
+		debug.Log("swarm", "leader notify for team %s dropped: no teammate leader and no leader-inbox sink wired", teamID)
 	}
 }
 
@@ -793,7 +1074,8 @@ func (m *Manager) ShutdownTeammate(teamID, tmID string) error {
 	// "clean" marker. A loop that ignores cancellation past the deadline is
 	// stamped "crashed" so RestoreTeam WARNs instead of trusting the marker.
 	footer := "clean"
-	if !waitTeammateLoopDone(tm, time.Now().Add(swarmTeardownLoopWait)) {
+	loopStopped := waitTeammateLoopDone(tm, time.Now().Add(swarmTeardownLoopWait))
+	if !loopStopped {
 		footer = "crashed"
 	}
 
@@ -804,6 +1086,17 @@ func (m *Manager) ShutdownTeammate(teamID, tmID string) error {
 	if err := m.removeManifestTeammate(teamID, tmID); err != nil {
 		debug.Log("swarm", "manifest member removal for %s/%s failed: %v", teamID, tmID, err)
 	}
+
+	// 3b: the teammate can no longer work, so the tasks it still owns must
+	// not stay bound to a dead owner. Runs after the loop has been waited
+	// for (a wedged loop is treated as the crash it is) and CAS-guards every
+	// write, so a task delivered to pending_review in the meantime is left
+	// for review instead of being yanked back.
+	reason := reassignReasonShutdown
+	if !loopStopped {
+		reason = reassignReasonCrash
+	}
+	m.reassignTeammateTasks(teamID, tmID, reason)
 
 	m.emit(Event{
 		Type:       "teammate_shutdown",

@@ -381,17 +381,26 @@ type Shell struct {
 	idleWakeStopOnce sync.Once
 	idleWakeOnce     sync.Once
 	idleWakeMu       sync.Mutex
-	confirmAction    string
-	confirmUntil     time.Time
-	cancel           context.CancelFunc
-	cancelRequested  bool
-	queued           []queuedPrompt
-	queuedMu         sync.Mutex
-	lastPrompt       string
-	nextTurn         int
-	activeTurn       atomic.Int64
-	spinnerStop      func()
-	elapsedStop      func()
+	// leaderInboxWake is the session-inbox wake listener (workstream 3b):
+	// leaderWakeStore is the shared LeaderInboxStore, leaderWakeSession
+	// resolves the live session id, leaderWakeStop tears the listener down.
+	leaderWakeMu       sync.Mutex
+	leaderWakeStore    *toolpkg.LeaderInboxStore
+	leaderWakeSession  func() string
+	leaderWakeStop     chan struct{}
+	leaderWakeStopOnce sync.Once
+	leaderWakeOnce     sync.Once
+	confirmAction      string
+	confirmUntil       time.Time
+	cancel             context.CancelFunc
+	cancelRequested    bool
+	queued             []queuedPrompt
+	queuedMu           sync.Mutex
+	lastPrompt         string
+	nextTurn           int
+	activeTurn         atomic.Int64
+	spinnerStop        func()
+	elapsedStop        func()
 	// elapsedTickInterval is the refresh period of the running-tool elapsed
 	// suffix; zero means the 1s production default. Tests shorten it so they do
 	// not wait on wall-clock seconds.
@@ -1464,6 +1473,7 @@ func (s *Shell) Run() error {
 	defer s.flushPendingDraft()
 	defer s.stopJumpBottom()
 	defer s.StopSubagentIdleWake()
+	defer s.StopLeaderInboxIdleWake()
 	s.startSidebarUsage()
 	defer s.stopSidebarUsage()
 	defer func() {
@@ -1865,6 +1875,8 @@ func (s *Shell) Submit(text string) {
 	// Any submission re-arms the idle-report queue after a cancel silenced
 	// it (#5700), so a cancelled run never leaves the wake permanently off.
 	s.armIdleWake()
+	// Same contract for the leader-inbox idle wake (3b).
+	s.armLeaderWake()
 	if s.opts.OnUserPrompt != nil && text != "" {
 		s.opts.OnUserPrompt(text, s.promptSourceAdapter)
 	}
@@ -1948,6 +1960,9 @@ func (s *Shell) CancelRun() {
 		// (#5700 cancel-silence); results stay pollable via wait_agent and
 		// the next user submission re-arms the wake.
 		s.silenceIdleWake()
+		// A cancelled leader must not be self-woken by a late worker report
+		// either (3b); the reports stay queued for the turn-start feed.
+		s.silenceLeaderWake()
 		s.cancelQueued()
 		s.cancel()
 		s.SetStatus("Cancelling\u2026")
@@ -3534,6 +3549,8 @@ func (s *Shell) finishTurn(turn int, err error) {
 	// A report enqueued during this run keeps its in-run delivery slot for
 	// the next run but must not fire an idle wake on its own (#5700).
 	s.consumeIdleWake()
+	// Same finished-leader silence for the inbox wake (3b).
+	s.consumeLeaderWake()
 	s.updateTerminalTitle()
 	s.detectImagesInEntries(s.turnStartEntry, len(s.entries), true)
 	s.refreshComposerPlaceholder()

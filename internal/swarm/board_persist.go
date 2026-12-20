@@ -130,7 +130,9 @@ func (m *Manager) persistTeamBoardNow(teamID string, tm *task.Manager) error {
 }
 
 func (m *Manager) persistTeamBoardAsync(teamID string, tm *task.Manager) {
+	m.persistPending.Add(1)
 	safego.Go("swarm.boardPersist", func() {
+		defer m.persistPending.Add(-1)
 		persistMu.Lock()
 		defer persistMu.Unlock()
 		if err := m.persistTeamBoardNow(teamID, tm); err != nil {
