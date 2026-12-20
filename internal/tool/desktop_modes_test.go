@@ -16,6 +16,11 @@ func runDesktopMode(t *testing.T, params map[string]any) Result {
 	}
 	res, err := DesktopControlTool{}.Execute(context.Background(), raw)
 	if err != nil {
+		if strings.Contains(err.Error(), "executable file not found") {
+			// A CI runner without the platform tool (xdotool on Linux): the
+			// action got past the mode gate, which is what these tests check.
+			t.Skipf("platform tool missing: %v", err)
+		}
 		t.Fatalf("Execute: %v", err)
 	}
 	return res
@@ -51,11 +56,6 @@ func TestDesktopGuideModeDescribesInsteadOfActing(t *testing.T) {
 
 func TestDesktopGuideModeKeepsReadOnlyActions(t *testing.T) {
 	res := runDesktopMode(t, map[string]any{"action": "mouse_position", "mode": "guide"})
-	if res.IsError && strings.Contains(res.Content, "executable file not found") {
-		// A CI runner without the platform tool (xdotool on Linux): guide
-		// mode let the action through, which is what this test is about.
-		t.Skipf("platform tool missing: %s", res.Content)
-	}
 	if res.IsError {
 		t.Fatalf("guide mouse_position: %s", res.Content)
 	}
