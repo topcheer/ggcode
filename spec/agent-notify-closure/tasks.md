@@ -67,9 +67,9 @@
 
 ## Phase 8: Delivery
 
-- [ ] T032 Verify main tree untouched
-- [ ] T033 Commit explicit paths with conventional message `feat(agent): close notification and message loops for tui2`
-- [ ] T034 Push `feat/agent-notify-closure` and create Ready PR (check existing; body-file; include spec); return URL
+- [X] T032 Verify main tree untouched
+- [X] T033 Commit explicit paths with conventional message `feat(agent): close notification and message loops for tui2`
+- [X] T034 Push `feat/agent-notify-closure` and create Ready PR (check existing; body-file; include spec); return URL
 
 ## Phase 9: Verification
 
