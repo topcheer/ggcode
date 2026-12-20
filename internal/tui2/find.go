@@ -215,6 +215,26 @@ func (s *Shell) filterFind(query string) {
 				Description: searchSnippet(hay, q, 64),
 			})
 		}
+		// Tracked agents are not transcript rows; a hit opens the agent's
+		// full-screen view instead of scrolling. Encoded as -(index+1)
+		// into agentOrder, newest first like the entry hits above.
+		for i := len(s.agentOrder) - 1; i >= 0; i-- {
+			id := s.agentOrder[i]
+			e := s.agentEntries[id]
+			if e == nil {
+				continue
+			}
+			hay := s.entrySearchText(e)
+			if hay == "" || !strings.Contains(strings.ToLower(hay), q) {
+				continue
+			}
+			s.findHits = append(s.findHits, -1-i)
+			items = append(items, widgets.SelectItem{
+				ID:          "find-agent-" + id,
+				Label:       s.searchRoleLabel(e),
+				Description: searchSnippet(hay, q, 64),
+			})
+		}
 	}
 	s.findSel.SetItems(items)
 	if s.findHint != nil {
@@ -242,7 +262,16 @@ func (s *Shell) jumpToFindSelection() {
 		return
 	}
 	entryIdx := s.findHits[selIdx]
-	if entryIdx < 0 || entryIdx >= len(s.entries) {
+	if entryIdx < 0 {
+		// Agent hit: open its full-screen view once the find dialog is gone.
+		if idx := -1 - entryIdx; idx >= 0 && idx < len(s.agentOrder) {
+			id := s.agentOrder[idx]
+			s.findDLG.Close()
+			s.ui(func() { s.OpenAgentView(id) })
+		}
+		return
+	}
+	if entryIdx >= len(s.entries) {
 		return
 	}
 	// Clear prior highlight, mark the target, and scroll it into view before

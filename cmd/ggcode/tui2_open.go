@@ -3160,6 +3160,88 @@ func rebindOpenTUIChildFactories(registry *toolpkg.Registry, factory subagent.Ag
 	}
 }
 
+// openTUIAgentContextMaxEvents caps the event ring handed to the full-screen
+// agent view; it mirrors the sub-agent ring size so a finished run shows all
+// of its recorded events.
+const openTUIAgentContextMaxEvents = 400
+
+// openTUIAgentContext adapts the subagent_context tool's data sources (the
+// sub-agent manager's per-run event ring, then the swarm manager's
+// per-teammate ring) into the tui2 full-screen agent view snapshot. Events
+// come back in ring order, oldest first.
+func openTUIAgentContext(subMgr *subagent.Manager, swarmMgr *swarm.Manager, agentID string) (*tui2.AgentContextSnapshot, error) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return nil, errors.New("agent id is required")
+	}
+	if subMgr != nil {
+		if snap, ok := subMgr.Snapshot(agentID); ok {
+			events, _ := subMgr.RecentEvents(snap.ID, openTUIAgentContextMaxEvents)
+			out := &tui2.AgentContextSnapshot{
+				AgentID: snap.ID, Name: snap.Name, Kind: "subagent",
+				Status: string(snap.Status), Model: snap.Model, CurrentTool: snap.CurrentTool,
+				Result: snap.Result, EventsDropped: snap.EventsDropped,
+			}
+			if snap.Error != "" {
+				out.Result = snap.Error
+			}
+			for _, ev := range events {
+				kind := tui2.AgentContextText
+				switch ev.Type {
+				case subagent.AgentEventReasoning:
+					kind = tui2.AgentContextReasoning
+				case subagent.AgentEventToolCall:
+					kind = tui2.AgentContextToolCall
+				case subagent.AgentEventToolResult:
+					kind = tui2.AgentContextToolResult
+				case subagent.AgentEventError:
+					kind = tui2.AgentContextError
+				}
+				if (kind == tui2.AgentContextToolCall || kind == tui2.AgentContextToolResult) && ev.ToolName == "" {
+					// Malformed tool event: show its text rather than an empty row.
+					kind = tui2.AgentContextText
+				}
+				out.Events = append(out.Events, tui2.AgentContextEvent{
+					Kind: kind, Text: ev.Text, ToolName: ev.ToolName, ToolID: ev.ToolID,
+					ToolArgs: ev.ToolArgs, ToolResult: ev.Result, IsError: ev.IsError,
+				})
+			}
+			return out, nil
+		}
+	}
+	if swarmMgr != nil {
+		if snap, ok := swarmMgr.TeammateSnapshot(agentID); ok {
+			out := &tui2.AgentContextSnapshot{
+				AgentID: snap.ID, Name: snap.Name, Kind: "teammate",
+				Status: string(snap.Status), CurrentTool: snap.CurrentTask,
+				Result: snap.LastResult, EventsDropped: snap.EventsDropped,
+			}
+			for _, ev := range snap.Events {
+				kind := tui2.AgentContextText
+				switch ev.Type {
+				case swarm.TeammateEventReasoning:
+					kind = tui2.AgentContextReasoning
+				case swarm.TeammateEventToolCall:
+					kind = tui2.AgentContextToolCall
+				case swarm.TeammateEventToolResult:
+					kind = tui2.AgentContextToolResult
+				case swarm.TeammateEventError:
+					kind = tui2.AgentContextError
+				}
+				if (kind == tui2.AgentContextToolCall || kind == tui2.AgentContextToolResult) && ev.ToolName == "" {
+					kind = tui2.AgentContextText
+				}
+				out.Events = append(out.Events, tui2.AgentContextEvent{
+					Kind: kind, Text: ev.Text, ToolName: ev.ToolName, ToolID: ev.ToolID,
+					ToolArgs: ev.ToolArgs, ToolResult: ev.Result, IsError: ev.IsError,
+				})
+			}
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown worker %q", agentID)
+}
+
 // wireOpenTUIRuntime wires subagent/swarm streaming events into the shell and
 // registers team/subagent tools that the legacy REPL normally installs.
 func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.PermissionPolicy, cfg *config.Config, registry *toolpkg.Registry, workingDir, resumeID string, deps tui2RuntimeDeps, backend *tui2.AgentBackend, onSwarmReady func(*swarm.Manager)) {
@@ -3337,6 +3419,13 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	}
 	swarmMgr.JournalsEnabled = true
 	swarmMgr.SetWorkingDir(workingDir)
+	if backend != nil {
+		// Feed the full-screen agent view from the same event rings the
+		// subagent_context tool reads (sub-agent runs first, then teammates).
+		backend.SetAgentContextFn(func(ctx context.Context, agentID string) (*tui2.AgentContextSnapshot, error) {
+			return openTUIAgentContext(deps.subMgr, swarmMgr, agentID)
+		})
+	}
 	if onSwarmReady != nil {
 		onSwarmReady(swarmMgr)
 	}

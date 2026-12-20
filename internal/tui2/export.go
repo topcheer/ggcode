@@ -56,20 +56,7 @@ func (s *Shell) transcriptMarkdown() string {
 				b.WriteString("\n```\n\n")
 			}
 		case EntrySubagent:
-			kind := e.Agent.Kind
-			if kind == "" {
-				kind = "agent"
-			}
-			name := e.Agent.Name
-			if name == "" {
-				name = e.Agent.ID
-			}
-			status := statusWord(&e.Agent)
-			fmt.Fprintf(&b, "### Agent · %s %s · %s\n\n", kind, name, status)
-			if body := strings.TrimSpace(subagentBodyText(e.Agent)); body != "" {
-				b.WriteString(body)
-				b.WriteString("\n\n")
-			}
+			writeAgentExport(&b, e)
 		case EntrySystem:
 			text := strings.TrimSpace(e.Text)
 			if text != "" {
@@ -99,7 +86,33 @@ func (s *Shell) transcriptMarkdown() string {
 			}
 		}
 	}
+	// Agent progress is no longer a main-transcript row (it is shown in the
+	// sidebar SubAgents section and the full-screen view), but exports keep
+	// including every tracked agent's output in first-seen order.
+	for _, id := range s.agentOrder {
+		if e := s.agentEntries[id]; e != nil {
+			writeAgentExport(&b, e)
+		}
+	}
 	return strings.TrimSpace(b.String())
+}
+
+// writeAgentExport renders one agent's identity and streamed body.
+func writeAgentExport(b *strings.Builder, e *Entry) {
+	kind := e.Agent.Kind
+	if kind == "" {
+		kind = "agent"
+	}
+	name := e.Agent.Name
+	if name == "" {
+		name = e.Agent.ID
+	}
+	status := statusWord(&e.Agent)
+	fmt.Fprintf(b, "### Agent \u00b7 %s %s \u00b7 %s\n\n", kind, name, status)
+	if body := strings.TrimSpace(subagentBodyText(e.Agent)); body != "" {
+		b.WriteString(body)
+		b.WriteString("\n\n")
+	}
 }
 
 // copyTranscriptMarkdown copies the transcript as Markdown to the clipboard.

@@ -168,12 +168,56 @@ type ApprovalBridge interface {
 	ApprovalResolved(id, toolName, decision string)
 }
 
+// AgentContextEventKind identifies one row of an agent's ordered event stream.
+type AgentContextEventKind uint8
+
+const (
+	AgentContextText AgentContextEventKind = iota
+	AgentContextReasoning
+	AgentContextToolCall
+	AgentContextToolResult
+	AgentContextError
+)
+
+// AgentContextEvent is one ordered event from a sub-agent or teammate's
+// in-memory ring: the same material the subagent_context tool renders for the
+// model. ToolCall carries Name+Args, ToolResult carries Name+Result+IsError.
+type AgentContextEvent struct {
+	Kind       AgentContextEventKind
+	Text       string
+	ToolName   string
+	ToolID     string
+	ToolArgs   string
+	ToolResult string
+	IsError    bool
+}
+
+// AgentContextSnapshot is the full-screen agent view's data: identity/header
+// fields plus the ordered events. Events may be empty for a live agent whose
+// runtime only streams text; the view then falls back to AgentState.
+type AgentContextSnapshot struct {
+	AgentID     string
+	Name        string
+	Kind        string
+	Status      string
+	Model       string
+	CurrentTool string
+	Result      string
+	Events      []AgentContextEvent
+	// EventsDropped counts older ring entries that were evicted.
+	EventsDropped int
+}
+
 // Backend is the narrow seam between the opentui shell and the agent layer.
 // Production uses AgentBackend; tests use a fake implementing the same calls.
 type Backend interface {
 	Info() SessionInfo
 	RunTurn(ctx context.Context, prompt string, req TurnRequest) error
 	AllowToolAlways(toolName string)
+	// AgentContext returns a worker's ordered event stream (text, reasoning,
+	// tool calls, tool results) for the full-screen agent view. It returns an
+	// error when the worker is unknown or the runtime exposes no event ring.
+	AgentContext(ctx context.Context, agentID string) (*AgentContextSnapshot, error)
 }
 
 // RefusalInhibitor is implemented by backends whose agent can suppress the

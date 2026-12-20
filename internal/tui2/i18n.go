@@ -494,6 +494,16 @@ var zhUIStrings = map[string]string{
 	"char":                "字符",
 	"chars":               "字符",
 	"more":                "更多",
+
+	// Agent surfaces (agent_sidebar.go / agent_view.go): sidebar SubAgents
+	// section, bottom status strip and the full-screen agent view.
+	"SubAgents":                        "子代理",
+	"agents":                           "个代理",
+	"Agent view":                       "代理视图",
+	"waiting for output…":              "等待输出…",
+	"completed without textual output": "完成，无文本输出",
+	"esc back · click rows to expand":  "Esc 返回 · 点击行展开",
+	"structured events unavailable · showing live text only": "结构化事件不可用 · 仅显示实时文本",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or
