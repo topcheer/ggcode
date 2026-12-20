@@ -2910,15 +2910,24 @@ func (s *Shell) terminalTitle() string {
 	if model == "" {
 		model = strings.TrimSpace(s.opts.Model)
 	}
-	workspace := strings.TrimSpace(info.WorkingDir)
-	if workspace == "" {
-		workspace = strings.TrimSpace(s.opts.ActiveWorkspace)
-	}
-	title := TerminalTitle(workspace, model)
+	title := TerminalTitle(s.workspaceRoot(info.WorkingDir), model)
 	if s.running {
 		title = "> " + title
 	}
 	return title
+}
+
+// workspaceRoot is the workspace the terminal is attached to: the directory
+// ggcode was launched in (or the one picked in the workspace switcher), not
+// the agent's current working directory. The agent moves into a git worktree
+// when enter_worktree runs, and that must not rename the terminal tab or the
+// sidebar's workspace label - the worktree shows up as the branch instead.
+// The agent's directory is only the fallback when no workspace is attached.
+func (s *Shell) workspaceRoot(agentDir string) string {
+	if root := strings.TrimSpace(s.opts.ActiveWorkspace); root != "" {
+		return root
+	}
+	return strings.TrimSpace(agentDir)
 }
 
 func (s *Shell) updateTerminalTitle() {
@@ -2971,7 +2980,8 @@ func (s *Shell) updateWorkspace(dir string) {
 		return
 	}
 	dir = strings.TrimSpace(dir)
-	if dir == "" {
+	root := s.workspaceRoot(dir)
+	if root == "" {
 		s.workspaceText.Node.Visible = false
 		s.workspaceText.Node.MarkDirty()
 		if s.branchText != nil {
@@ -2980,7 +2990,9 @@ func (s *Shell) updateWorkspace(dir string) {
 		}
 		return
 	}
-	s.workspaceText.SetText(displayWorkspacePath(dir))
+	// The label names the workspace root; the branch follows the agent's
+	// current directory, so a worktree shows up as its branch.
+	s.workspaceText.SetText(displayWorkspacePath(root))
 	s.workspaceText.Node.Visible = true
 	s.workspaceText.Node.MarkDirty()
 	if s.branchText != nil {
