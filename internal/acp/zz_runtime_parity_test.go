@@ -404,6 +404,8 @@ func TestSessionPromptIsTheInteractiveAppsPrompt(t *testing.T) {
 	_ = duringTurn.Register(parityProbeTool{name: "compact_context"})
 	_ = duringTurn.Register(parityProbeTool{name: "recall_compacted"})
 	_ = duringTurn.Register(parityProbeTool{name: "set_goal"})
+	_ = duringTurn.Register(parityProbeTool{name: "complete_goal"})
+	_ = duringTurn.Register(parityProbeTool{name: "wait_for_external"})
 	want := agentruntime.BuildInteractiveSystemPrompt(cfg, w.cwd, mode, duringTurn, rt.commands, rt.globalMemory, rt.projectMemory, "", "")
 	if got := prov.systemPrompt(); !strings.Contains(got, want) {
 		t.Fatalf("the session's system prompt does not carry the interactive app's.%s", divergence(got, want))

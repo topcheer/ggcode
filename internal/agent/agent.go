@@ -222,6 +222,7 @@ type Agent struct {
 	autopilotGoal              string
 	autopilotGoalAsked         bool
 	autopilotGoalSet           bool
+	autopilotToolEnd           *autopilotToolEnd
 	postCompactNote            atomic.Pointer[postCompactNoteSources]
 	autopilotStrategistCount   int
 	suppressAutopilotInjection bool
@@ -614,12 +615,14 @@ func (a *Agent) SetPermissionPolicy(policy permission.PermissionPolicy) {
 		a.setAutopilotGoalLocked("")
 		a.autopilotGoalAsked = false
 		a.autopilotGoalSet = false
+		a.autopilotToolEnd = nil
 	}
 
 	if oldMode.IsCruiseMode() && !newMode.IsCruiseMode() {
 		a.setAutopilotGoalLocked("")
 		a.autopilotGoalAsked = false
 		a.autopilotGoalSet = false
+		a.autopilotToolEnd = nil
 	}
 	a.policy = policy
 }

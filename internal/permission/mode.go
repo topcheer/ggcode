@@ -155,6 +155,11 @@ func IsAlwaysAllowedTool(name string) bool {
 
 	case "recall_compacted", "set_goal", "remember_refusal":
 		return true
+
+	// Ending or parking the autopilot goal is conversation state too, like
+	// declaring it: nothing to approve, allowed in every mode.
+	case "complete_goal", "wait_for_external":
+		return true
 	}
 	return false
 }
