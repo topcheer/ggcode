@@ -338,6 +338,12 @@ type Shell struct {
 	modeText               *widgets.Text
 	modelText              *widgets.Text
 	meter                  *widgets.Meter
+	// meterCompact is the width-driven compact meter mode (no token usage in
+	// its text); meterInfo is the last SessionInfo so the text can be rebuilt
+	// when the mode changes on resize.
+	meterCompact bool
+	meterInfo    SessionInfo
+	meterInfoSet bool
 
 	entries     []*Entry
 	nextEntryID int
@@ -722,30 +728,19 @@ func (s *Shell) handleResize(w, h int) {
 	s.applySidebarAuto(w)
 	s.updateShortcutHint(w)
 	s.updateAgentsStripVisibility(w)
+	s.updateMeterWidth(w)
 }
 
-// updateShortcutHint keeps the persistent ctrl+b sidebar hint visible only
-// where the status bar has room for it. The sidebar's own shortcut strip and
-// the welcome screen already mention ctrl+b, but neither is visible once the
-// sidebar is hidden or the transcript fills the screen.
+// updateShortcutHint shows the persistent ctrl+b sidebar hint on terminals
+// wide enough for the fixed controls. The status message never influences
+// it: the activity text has a zero flex basis, so a long message truncates
+// inside its own segment instead of pushing the resident segments around
+// (they keep their width, and nothing jumps while statuses change).
 func (s *Shell) updateShortcutHint(w int) {
 	if s.sidebarToggleHint == nil {
 		return
 	}
-	show := w >= 72
-	if show && s.statusText != nil {
-		status := s.statusRaw
-		if status == "" {
-			status = s.statusText.Value
-		}
-		// Roughly the width left for the status message once the fixed
-		// controls and this hint are placed. Hide the hint instead of letting
-		// a long status message (for example "Switched to Session 00") be
-		// truncated; it returns on the next short status or resize.
-		if avail := w - 64; avail < 8 || textutil.Width(s.trUI(status)) > avail {
-			show = false
-		}
-	}
+	show := w >= statusHintMinWidth
 	if s.sidebarToggleHint.Node.Visible != show {
 		s.sidebarToggleHint.Node.Visible = show
 	}
@@ -1213,6 +1208,46 @@ func (s *Shell) buildComposer(root *core.Node) {
 	s.composerWrap.AddChild(s.composer.Node)
 }
 
+// statusBasisWidth is the flex basis of the activity text in the status
+// bar: wide terminals give it all the room the resident segments leave, while
+// narrow ones keep at least this much before the shrink phase runs.
+const statusBasisWidth = 24
+
+// The hint, the agents strip and the ctx meter follow width-driven rules so
+// none of them changes while statuses change: the hint hides below
+// statusHintMinWidth columns, and below statusMeterCompactBelow the meter
+// drops to its compact width (label, bar and percentage only) so the
+// activity keeps a readable share.
+const (
+	statusHintMinWidth      = 96
+	statusMeterFullWidth    = 36
+	statusMeterCompactWidth = 18
+	statusMeterCompactBelow = 120
+)
+
+// updateMeterWidth applies the width-driven meter rule (see the constants)
+// and re-renders the meter text for the new width.
+func (s *Shell) updateMeterWidth(w int) {
+	if s.meter == nil {
+		return
+	}
+	width := statusMeterFullWidth
+	compact := w < statusMeterCompactBelow
+	if compact {
+		width = statusMeterCompactWidth
+	}
+	if int(s.meter.Node.Style.Width.Value) != width {
+		s.meter.Node.Style.Width = core.Px(width)
+		s.meter.Node.MarkDirty()
+	}
+	if s.meterCompact != compact {
+		s.meterCompact = compact
+		if s.meterInfoSet {
+			s.updateMeter(s.meterInfo)
+		}
+	}
+}
+
 func (s *Shell) buildStatus(root *core.Node) {
 	th := s.theme
 	bar := core.NewNode("tui2.status.bar")
@@ -1242,6 +1277,14 @@ func (s *Shell) buildStatus(root *core.Node) {
 		Truncate: true,
 	})
 	s.statusText.Node.Style.Height = core.Px(1)
+	// The activity text has a fixed flex basis (independent of its length)
+	// and grows into whatever the resident segments leave, so a long message
+	// never pushes (or re-sizes) the hint, model, mode and ctx meter - it
+	// truncates with an ellipsis inside its own segment instead, and the
+	// fixed controls keep their width while statuses change. Only when the
+	// terminal is too narrow for the resident segments plus this basis does
+	// the usual shrink run (width-driven, never status-driven).
+	s.statusText.Node.Style.Width = core.Px(statusBasisWidth)
 	s.statusText.Node.Style.FlexGrow = 1
 	s.statusText.Node.Style.FlexShrink = 1
 	bar.AddChild(s.statusText.Node)
@@ -1294,10 +1337,11 @@ func (s *Shell) buildStatus(root *core.Node) {
 		FillStyle:  core.Style{Fg: th.Success, Bg: th.Panel, Bold: true},
 		TrackStyle: core.Style{Fg: th.Border, Bg: th.Panel},
 	})
-	s.meter.Node.Style.Width = core.Px(36)
-	s.meter.Node.Style.MinWidth = core.Px(18)
-	// The meter yields before the status message: shrink is weighted by
-	// flex-shrink x basis, so a 10x weight takes it to its minimum first.
+	s.meter.Node.Style.Width = core.Px(statusMeterFullWidth)
+	s.meter.Node.Style.MinWidth = core.Px(statusMeterCompactWidth)
+	// The status text's basis does not depend on its length, so the meter
+	// only yields further when the terminal is too narrow even for the compact
+	// layout - never because the activity message is long.
 	s.meter.Node.Style.FlexShrink = 10
 	bar.AddChild(s.meter.Node)
 }
@@ -2866,15 +2910,24 @@ func (s *Shell) terminalTitle() string {
 	if model == "" {
 		model = strings.TrimSpace(s.opts.Model)
 	}
-	workspace := strings.TrimSpace(info.WorkingDir)
-	if workspace == "" {
-		workspace = strings.TrimSpace(s.opts.ActiveWorkspace)
-	}
-	title := TerminalTitle(workspace, model)
+	title := TerminalTitle(s.workspaceRoot(info.WorkingDir), model)
 	if s.running {
 		title = "> " + title
 	}
 	return title
+}
+
+// workspaceRoot is the workspace the terminal is attached to: the directory
+// ggcode was launched in (or the one picked in the workspace switcher), not
+// the agent's current working directory. The agent moves into a git worktree
+// when enter_worktree runs, and that must not rename the terminal tab or the
+// sidebar's workspace label - the worktree shows up as the branch instead.
+// The agent's directory is only the fallback when no workspace is attached.
+func (s *Shell) workspaceRoot(agentDir string) string {
+	if root := strings.TrimSpace(s.opts.ActiveWorkspace); root != "" {
+		return root
+	}
+	return strings.TrimSpace(agentDir)
 }
 
 func (s *Shell) updateTerminalTitle() {
@@ -2927,7 +2980,8 @@ func (s *Shell) updateWorkspace(dir string) {
 		return
 	}
 	dir = strings.TrimSpace(dir)
-	if dir == "" {
+	root := s.workspaceRoot(dir)
+	if root == "" {
 		s.workspaceText.Node.Visible = false
 		s.workspaceText.Node.MarkDirty()
 		if s.branchText != nil {
@@ -2936,7 +2990,9 @@ func (s *Shell) updateWorkspace(dir string) {
 		}
 		return
 	}
-	s.workspaceText.SetText(displayWorkspacePath(dir))
+	// The label names the workspace root; the branch follows the agent's
+	// current directory, so a worktree shows up as its branch.
+	s.workspaceText.SetText(displayWorkspacePath(root))
 	s.workspaceText.Node.Visible = true
 	s.workspaceText.Node.MarkDirty()
 	if s.branchText != nil {
@@ -2951,6 +3007,7 @@ func (s *Shell) updateMeter(info SessionInfo) {
 	if s.meter == nil {
 		return
 	}
+	s.meterInfo, s.meterInfoSet = info, true
 	th := s.theme
 	if info.ContextWindow <= 0 {
 		s.meter.SetValue(0)
@@ -2967,7 +3024,11 @@ func (s *Shell) updateMeter(info SessionInfo) {
 	if rounded > 999 {
 		rounded = 999
 	}
-	text := fmt.Sprintf("%d%% \u00b7 %s/%s", rounded, compactTokens(info.ContextUsed), compactTokens(info.ContextWindow))
+	text := fmt.Sprintf("%d%%", rounded)
+	if !s.meterCompact {
+		// The full width also shows the token usage.
+		text = fmt.Sprintf("%d%% \u00b7 %s/%s", rounded, compactTokens(info.ContextUsed), compactTokens(info.ContextWindow))
+	}
 	s.meter.SetText(text)
 	s.meter.SetValue(ratio)
 	fg := th.Success

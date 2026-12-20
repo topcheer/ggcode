@@ -446,7 +446,7 @@ func typeAndEnter(sim tcell.SimulationScreen, text string) {
 }
 
 func TestShellRendersLayoutWelcomeAndMeter(t *testing.T) {
-	sim := newSim(t, 100, 30)
+	sim := newSim(t, 120, 30) // wide enough for the status bar's resident segments plus a long activity
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	backend := &fakeBackend{info: SessionInfo{
 		Vendor:        "test",

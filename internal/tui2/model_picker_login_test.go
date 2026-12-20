@@ -46,6 +46,9 @@ func TestModelPickerLogsIntoDevEcoBeforeSwitching(t *testing.T) {
 		},
 	})
 	startRun(t, app)
+	// The status bar's resident segments keep their width, so the 43-column
+	// login status needs a terminal wide enough to show it in full.
+	resizeSim(t, sim, 120, 30)
 	waitText(t, app, sim, "model-a")
 
 	sim.InjectKey(tcell.KeyRune, 'm', tcell.ModAlt)

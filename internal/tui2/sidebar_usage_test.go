@@ -135,23 +135,85 @@ func TestSidebarCtrlBHintVisibleAndStableAcrossToggle(t *testing.T) {
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	sh := New(Options{App: app, SessionName: "hint", Backend: &fakeBackend{}})
 	startRun(t, app)
+	resizeSim(t, sim, 120, 30)
+	waitForUI(t, app, "terminal at 120 columns", func() bool { return app.Root().Bounds.W == 120 })
 	waitText(t, app, sim, "ctrl+b sidebar")
 
 	sim.InjectKey(tcell.KeyCtrlB, 0, 0)
 	waitForUI(t, app, "sidebar hidden", func() bool { return !sh.sidebarShown && !sh.sidebarWrap.Visible })
 	waitText(t, app, sim, "ctrl+b sidebar")
 
-	// Long transient statuses keep the full message by yielding the hint.
-	uiEval(t, app, func() bool { sh.SetStatus("Switched to Session 00"); return true })
-	waitForUI(t, app, "hint yields to long status", func() bool { return !sh.sidebarToggleHint.Node.Visible })
+	// A long activity truncates inside its own segment; the resident segments
+	// (hint, model, mode, ctx meter) keep their exact bounds.
+	type seg struct{ x, w int }
+	resident := func() [4]seg {
+		return [4]seg{
+			{sh.sidebarToggleHint.Node.Bounds.X, sh.sidebarToggleHint.Node.Bounds.W},
+			{sh.modelText.Node.Bounds.X, sh.modelText.Node.Bounds.W},
+			{sh.modeText.Node.Bounds.X, sh.modeText.Node.Bounds.W},
+			{sh.meter.Node.Bounds.X, sh.meter.Node.Bounds.W},
+		}
+	}
+	before := uiEval(t, app, resident)
+	if before[3].w != statusMeterFullWidth {
+		t.Fatalf("meter width = %d, want the full %d", before[3].w, statusMeterFullWidth)
+	}
+	uiEval(t, app, func() bool {
+		sh.SetStatus("Agent deep research: market and cadence, review latency, release cadence, pricing model and demand signals, running a long tool call")
+		return true
+	})
+	waitForUI(t, app, "long status rendered", func() bool { return sh.statusText.Node.Bounds.W > 0 })
+	if got := uiEval(t, app, func() bool {
+		return sh.statusText.Node.Bounds.Right() <= sh.sidebarToggleHint.Node.Bounds.X
+	}); !got {
+		t.Fatal("status segment overruns the resident hint")
+	}
+	text := waitText(t, app, sim, "Agent deep research")
+	if !strings.Contains(text, "\u2026") {
+		t.Fatalf("long status was not truncated inside its segment:\n%s", text)
+	}
+	if after := uiEval(t, app, resident); after != before {
+		t.Fatalf("resident segments moved with a long status:\nbefore=%v\n after=%v", before, after)
+	}
+	if got := uiEval(t, app, func() int { return sh.meter.Node.Bounds.W }); got != statusMeterFullWidth {
+		t.Fatalf("meter yielded to a long status: width = %d, want %d", got, statusMeterFullWidth)
+	}
+	waitText(t, app, sim, "ctrl+b sidebar")
 	uiEval(t, app, func() bool { sh.SetStatus("Ready"); return true })
-	waitForUI(t, app, "hint returns on Ready", func() bool { return sh.sidebarToggleHint.Node.Visible })
+	waitForUI(t, app, "status back to Ready", func() bool { return sh.statusText.Value == "Ready" })
+	if got := uiEval(t, app, resident); got != before {
+		t.Fatalf("resident segments moved after Ready:\nbefore=%v\n after=%v", before, got)
+	}
 
 	// Narrow terminals hide the hint instead of starving the status message.
 	uiEval(t, app, func() bool { sh.updateShortcutHint(60); return true })
 	waitForUI(t, app, "hint hidden on narrow width", func() bool { return !sh.sidebarToggleHint.Node.Visible })
 	uiEval(t, app, func() bool { sh.updateShortcutHint(100); return true })
 	waitForUI(t, app, "hint returns on wide width", func() bool { return sh.sidebarToggleHint.Node.Visible })
+
+	// Below the full-meter threshold the meter drops to its compact width -
+	// width-driven, so it stays put across statuses there too.
+	resizeSim(t, sim, 100, 30)
+	waitForUI(t, app, "compact meter on a 100-column terminal", func() bool {
+		return app.Root().Bounds.W == 100 && sh.meter.Node.Bounds.W == statusMeterCompactWidth && sh.sidebarToggleHint.Node.Visible
+	})
+	compact := uiEval(t, app, resident)
+	uiEval(t, app, func() bool { sh.SetStatus("Renamed session to a fairly long title"); return true })
+	waitForUI(t, app, "long status rendered on the narrower terminal", func() bool {
+		return sh.statusText.Value == "Renamed session to a fairly long title"
+	})
+	if got := uiEval(t, app, resident); got != compact {
+		t.Fatalf("resident segments moved with a long status at 100 columns:\nbefore=%v\n after=%v", compact, got)
+	}
+	waitText(t, app, sim, "Renamed session to a fairly long title")
+
+	// Below the hint threshold the hint hides (width-driven) and the meter
+	// keeps its label in compact mode.
+	resizeSim(t, sim, 80, 30)
+	waitForUI(t, app, "hint hidden at 80 columns", func() bool {
+		return app.Root().Bounds.W == 80 && !sh.sidebarToggleHint.Node.Visible && sh.meter.Node.Bounds.W == statusMeterCompactWidth
+	})
+	waitText(t, app, sim, "ctx")
 
 	sim.InjectKey(tcell.KeyCtrlB, 0, 0)
 	waitForUI(t, app, "sidebar shown again", func() bool { return sh.sidebarShown && sh.sidebarWrap.Visible })
