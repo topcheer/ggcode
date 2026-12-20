@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/go-opentui/core"
@@ -37,6 +38,16 @@ type ToolState struct {
 	Running  bool
 	IsError  bool
 	Expanded bool
+	// StartedAt records when the transcript row was first created (streaming
+	// chunk, tool-call done or a result-only row). Restored history rows keep
+	// the zero value, which renders without any elapsed/duration suffix.
+	StartedAt time.Time
+	// Duration freezes when the call finishes, fails or is cancelled. A zero
+	// duration means "unknown" (history restore) and is never rendered.
+	Duration time.Duration
+	// Cancelled marks a call abandoned by a turn that was cancelled or ended
+	// with an error. Cancelled rows must never render as successful.
+	Cancelled bool
 }
 
 // Entry is one transcript row. Assistant/reasoning text is mutated as stream
@@ -72,6 +83,13 @@ type Entry struct {
 	ChatTarget   string
 
 	imageScanSeen map[string]bool
+
+	// toolBody memoizes the width-independent expanded-body plan for EntryTool
+	// rows (see tool_row.go). Its inputs (name, args, result, state flags and
+	// UI language) are re-compared on every access so streamed argument
+	// updates and /language switches rebuild the plan; width-dependent heights
+	// are never cached here.
+	toolBody toolBodyCache
 }
 
 const maxToolText = 4000
@@ -212,16 +230,7 @@ func (s *Shell) entryHeader(e *Entry) string {
 		return fmt.Sprintf("%d chars \u00b7 click to expand", len([]rune(strings.TrimSpace(e.Text))))
 	case EntryTool:
 		head := toolDisplayLabel(e.Tool.Name, e.Tool.Args)
-		if e.Tool.IsError {
-			return head + " \u00b7 failed"
-		}
-		if spawnAgentIDFromTool(e.Tool) != "" {
-			head += " \u00b7 click"
-		}
-		if e.Tool.Running {
-			return head + " \u00b7 running"
-		}
-		return head
+		return head + s.toolHeaderSuffix(e)
 	case EntrySubagent:
 		kind := e.Agent.Kind
 		if kind == "" {
@@ -323,18 +332,7 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 		if !e.Tool.Expanded {
 			return 0
 		}
-		ah := 0
-		if args := toolArgsText(e.Tool.Args); args != "" {
-			ah = wrappedHeight("args  "+args, cw, textutil.WrapWord)
-		}
-		rh := 0
-		if res := toolResultDisplay(e.Tool); res != "" {
-			rh = wrappedHeight("result  "+res, cw, textutil.WrapWord)
-		}
-		if ah == 0 && rh == 0 {
-			ah = 1
-		}
-		return ah + rh
+		return s.toolBodyHeight(e, cw)
 	case EntryImage:
 		_, rows := imageThumbCellSize(e.Image, imageThumbRows)
 		return rows
@@ -391,6 +389,9 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 		if e.Tool.IsError {
 			return th.Danger
 		}
+		if e.Tool.Cancelled {
+			return th.Muted
+		}
 		if e.Tool.Running {
 			return th.Warning
 		}
@@ -442,10 +443,9 @@ func (s *Shell) entryMarkerGlyph(e *Entry) string {
 	case EntryReasoning:
 		return "\u2726"
 	case EntryTool:
-		if e.Tool.IsError || !e.Tool.Running {
-			return "\u25cf"
-		}
-		return "\u25d0"
+		// One glyph per category; running/failed/cancelled state is conveyed
+		// by the gutter color and the header suffix instead.
+		return s.toolMarkerGlyph(e)
 	case EntrySubagent:
 		if e.Agent.Kind == "teammate" {
 			return "\u25c6"
@@ -480,6 +480,12 @@ func (s *Shell) entryHeaderStyle(e *Entry, roleColor core.Color) core.Style {
 	case EntryTool:
 		if e.Tool.IsError {
 			return core.Style{Fg: th.Danger, Bold: true}
+		}
+		if e.Tool.Cancelled {
+			return core.Style{Fg: th.Muted, Bold: true}
+		}
+		if e.Tool.Running {
+			return core.Style{Fg: th.Warning, Bold: true}
 		}
 		return core.Style{Fg: th.Accent, Bold: true}
 	case EntrySubagent:
@@ -653,37 +659,7 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 		}
 	case EntryTool:
 		if e.Tool.Expanded {
-			added := false
-			if args := toolArgsText(e.Tool.Args); args != "" {
-				body := widgets.NewText(row.ID+".args", widgets.TextOptions{
-					Text:  "args  " + args,
-					Style: core.Style{Fg: th.Warning},
-					Wrap:  textutil.WrapWord,
-				})
-				add(body.Node)
-				added = true
-			}
-			if res := toolResultDisplay(e.Tool); res != "" {
-				st := core.Style{Fg: th.Success}
-				if e.Tool.IsError {
-					st = core.Style{Fg: th.Danger}
-				}
-				body := widgets.NewText(row.ID+".result", widgets.TextOptions{
-					Text:  "result  " + res,
-					Style: st,
-					Wrap:  textutil.WrapWord,
-				})
-				add(body.Node)
-				added = true
-			}
-			if !added {
-				body := widgets.NewText(row.ID+".waiting", widgets.TextOptions{
-					Text:  "waiting for result\u2026",
-					Style: core.Style{Fg: th.Muted, Italic: true},
-					Wrap:  textutil.WrapWord,
-				})
-				add(body.Node)
-			}
+			s.addToolBodyNodes(row.ID, e, add)
 		}
 	}
 	return row

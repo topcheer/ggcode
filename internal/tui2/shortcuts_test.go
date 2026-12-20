@@ -96,7 +96,7 @@ func TestAltETogglesNewestExpandableRow(t *testing.T) {
 	waitForUI(t, app, "alt+e expands latest tool row", func() bool {
 		return len(sh.entries) == 1 && sh.entries[0].Tool.Expanded
 	})
-	text := waitText(t, app, sim, "args")
+	text := waitText(t, app, sim, "README.md \u00b7 1 line")
 	if !strings.Contains(text, "hello") {
 		t.Fatalf("expanded tool row missing result:\n%s", text)
 	}
@@ -106,7 +106,7 @@ func TestAltETogglesNewestExpandableRow(t *testing.T) {
 	waitForUI(t, app, "second alt+e collapses tool row", func() bool {
 		return len(sh.entries) == 1 && !sh.entries[0].Tool.Expanded
 	})
-	waitNoText(t, app, sim, "args")
+	waitNoText(t, app, sim, "hello")
 	waitText(t, app, sim, "Collapsed Read README.md row")
 }
 

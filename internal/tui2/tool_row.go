@@ -1,0 +1,843 @@
+package tui2
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+// The tool-row renderer lives here: category glyphs, the collapsed header
+// suffix (status/duration/expand affordance) and the expanded body plan.
+// entry.go delegates its EntryTool branches to these helpers so that
+// VirtualList height measurement and row drawing always derive from the same
+// width-independent plan.
+
+// Category glyphs. All are single-width, monochrome Unicode symbols (never
+// emoji) so alignment stays stable across terminal fonts; the row's state is
+// conveyed by color and by the header suffix, not by swapping the glyph.
+const (
+	toolGlyphRead    = "\u25a4" // ▤
+	toolGlyphEdit    = "\u270e" // ✎
+	toolGlyphSearch  = "\u2315" // ⌕
+	toolGlyphCommand = "$"
+	toolGlyphWeb     = "\u25c8" // ◈
+	toolGlyphAgent   = "\u25c6" // ◆
+	toolGlyphGeneric = "\u25cf" // ●
+)
+
+// toolCategoryGlyph maps a category to its gutter glyph.
+func toolCategoryGlyph(category toolpkg.ToolCategory) string {
+	switch category {
+	case toolpkg.ToolCategoryRead:
+		return toolGlyphRead
+	case toolpkg.ToolCategoryEdit:
+		return toolGlyphEdit
+	case toolpkg.ToolCategorySearch:
+		return toolGlyphSearch
+	case toolpkg.ToolCategoryCommand:
+		return toolGlyphCommand
+	case toolpkg.ToolCategoryWeb:
+		return toolGlyphWeb
+	case toolpkg.ToolCategoryAgent:
+		return toolGlyphAgent
+	default:
+		return toolGlyphGeneric
+	}
+}
+
+// toolCategory resolves the presentation category of a tool row.
+func (s *Shell) toolCategory(e *Entry) toolpkg.ToolCategory {
+	if e == nil || e.Kind != EntryTool {
+		return toolpkg.ToolCategoryGeneric
+	}
+	return toolpkg.CategoryOf(e.Tool.Name)
+}
+
+// toolMarkerGlyph returns the category glyph shown in the left gutter.
+func (s *Shell) toolMarkerGlyph(e *Entry) string {
+	return toolCategoryGlyph(s.toolCategory(e))
+}
+
+// toolHeaderSuffix renders the collapsed-row suffix in priority order:
+// failed > cancelled > running <elapsed> > <duration>, followed by the expand
+// affordance. Only chrome text goes through trUI; labels stay verbatim.
+func (s *Shell) toolHeaderSuffix(e *Entry) string {
+	if e == nil || e.Kind != EntryTool {
+		return ""
+	}
+	t := &e.Tool
+	parts := make([]string, 0, 3)
+	switch {
+	case t.IsError:
+		parts = append(parts, s.trUI("failed"))
+	case t.Cancelled:
+		parts = append(parts, s.trUI("cancelled"))
+	case t.Running:
+		status := s.trUI("running")
+		if elapsed := formatToolDuration(toolElapsed(t, time.Now())); elapsed != "" {
+			status += " " + elapsed
+		}
+		parts = append(parts, status)
+	default:
+		if d := formatToolDuration(t.Duration); d != "" {
+			parts = append(parts, d)
+		}
+	}
+	// Spawn rows open the live agent panel on click, so their affordance stays
+	// the historical "click" instead of the expand hint.
+	if spawnAgentIDFromTool(*t) != "" {
+		parts = append(parts, "click")
+	} else if !t.Expanded {
+		parts = append(parts, s.trUI("click to expand"))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " \u00b7 " + strings.Join(parts, " \u00b7 ")
+}
+
+// toolElapsed returns the elapsed time for a running tool, or the frozen
+// duration once finished. Zero means "unknown" (for example restored history).
+func toolElapsed(t *ToolState, now time.Time) time.Duration {
+	if t == nil {
+		return 0
+	}
+	if t.Running {
+		if t.StartedAt.IsZero() {
+			return 0
+		}
+		if elapsed := now.Sub(t.StartedAt); elapsed > 0 {
+			return elapsed
+		}
+		return 0
+	}
+	return t.Duration
+}
+
+// toolDurationSince returns now-started when a start time is known, otherwise
+// zero (unknown timing is never rendered).
+func toolDurationSince(started, now time.Time) time.Duration {
+	if started.IsZero() {
+		return 0
+	}
+	if elapsed := now.Sub(started); elapsed > 0 {
+		return elapsed
+	}
+	return 0
+}
+
+// refreshRunningToolRows rebuilds only the rows whose live elapsed time is
+// visible. It runs once per second from the elapsed ticker started alongside
+// the status spinner, so a long tool call updates without touching the rest of
+// the transcript.
+func (s *Shell) refreshRunningToolRows() {
+	if s.list == nil {
+		return
+	}
+	for i, e := range s.entries {
+		if e.Kind != EntryTool || !e.Tool.Running || e.Tool.StartedAt.IsZero() {
+			continue
+		}
+		s.list.Refresh(i)
+	}
+}
+
+// formatToolDuration renders a tool duration compactly: "<0.1s", "0.4s",
+// "12s", "1m12s". Zero (unknown) renders as an empty string so rows without
+// timing data never show a fabricated value, and sub-100ms calls floor to
+// "<0.1s" so in-process tools never display a meaningless "0.0s".
+func formatToolDuration(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	if d < 100*time.Millisecond {
+		return "<0.1s"
+	}
+	if d < 10*time.Second {
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+	seconds := int((d + 500*time.Millisecond) / time.Second)
+	if seconds < 60 {
+		return fmt.Sprintf("%ds", seconds)
+	}
+	return fmt.Sprintf("%dm%ds", seconds/60, seconds%60)
+}
+
+// toolBodyItemKind identifies how one expanded-body item is drawn.
+type toolBodyItemKind uint8
+
+const (
+	// toolBodyMeta is a muted information line (path/line-count, exit status,
+	// search summary). It wraps at the content width.
+	toolBodyMeta toolBodyItemKind = iota
+	// toolBodyLabel is a muted one-line section label ("args", "output").
+	toolBodyLabel
+	// toolBodyText is body text (file content, command output, raw result).
+	// It wraps and is colored by tone.
+	toolBodyText
+	// toolBodyDiff is unified diff text: one visual line per diff line
+	// (widgets.Diff with Wrap disabled), colored add/del/hunk.
+	toolBodyDiff
+)
+
+// toolBodyTone selects the foreground color of a text item.
+type toolBodyTone uint8
+
+const (
+	toolBodyToneText toolBodyTone = iota
+	toolBodyToneMuted
+	toolBodyToneDanger
+)
+
+// toolBodyItem is one element of a tool row's expanded body. Items are
+// width-independent: heights are computed on demand by toolBodyHeight.
+type toolBodyItem struct {
+	kind toolBodyItemKind
+	text string
+	tone toolBodyTone
+}
+
+// --- Expanded body plan -----------------------------------------------------
+
+// toolBodyFlags packs the ToolState bits that shape the body plan.
+const (
+	toolBodyFlagError uint8 = 1 << iota
+	toolBodyFlagCancelled
+	toolBodyFlagRunning
+)
+
+func toolBodyFlags(t *ToolState) uint8 {
+	var f uint8
+	if t.IsError {
+		f |= toolBodyFlagError
+	}
+	if t.Cancelled {
+		f |= toolBodyFlagCancelled
+	}
+	if t.Running {
+		f |= toolBodyFlagRunning
+	}
+	return f
+}
+
+// toolBodyCache memoizes a built plan together with the exact inputs it was
+// built from.
+type toolBodyCache struct {
+	name, args, result, lang string
+	flags                    uint8
+	items                    []toolBodyItem
+}
+
+// uiLanguage returns the active UI language under the language lock.
+func (s *Shell) uiLanguage() string {
+	if s == nil {
+		return ""
+	}
+	s.languageMu.RLock()
+	lang := s.language
+	s.languageMu.RUnlock()
+	return lang
+}
+
+// toolBodyItems returns the cached, width-independent expanded-body plan for a
+// tool row. Both toolBodyHeight and addToolBodyNodes consume this plan so the
+// VirtualList measurement always matches the drawn lines.
+//
+// Validity is checked by comparing the inputs field by field instead of
+// rebuilding a concatenated key string on every measure pass: Go compares
+// string lengths before their bytes, so an unchanged row costs no allocation,
+// while streamed argument updates and /language switches still rebuild the
+// plan (its chrome is translated).
+func (s *Shell) toolBodyItems(e *Entry) []toolBodyItem {
+	if e == nil || e.Kind != EntryTool {
+		return nil
+	}
+	t := &e.Tool
+	lang := s.uiLanguage()
+	flags := toolBodyFlags(t)
+	c := &e.toolBody
+	if len(c.items) > 0 && c.name == t.Name && c.args == t.Args && c.result == t.Result && c.flags == flags && c.lang == lang {
+		return c.items
+	}
+	items := s.buildToolBodyItems(e)
+	e.toolBody = toolBodyCache{name: t.Name, args: t.Args, result: t.Result, lang: lang, flags: flags, items: items}
+	return items
+}
+
+func (s *Shell) buildToolBodyItems(e *Entry) []toolBodyItem {
+	t := &e.Tool
+	switch s.toolCategory(e) {
+	case toolpkg.ToolCategoryRead:
+		return s.readToolBodyItems(t)
+	case toolpkg.ToolCategoryEdit:
+		return s.editToolBodyItems(t)
+	case toolpkg.ToolCategorySearch:
+		return s.searchToolBodyItems(t)
+	case toolpkg.ToolCategoryCommand:
+		return s.commandToolBodyItems(t)
+	case toolpkg.ToolCategoryWeb:
+		return s.webToolBodyItems(t)
+	default:
+		return s.genericToolBodyItems(t)
+	}
+}
+
+// toolBodyTextTone colors result text: failures red, cancelled rows dimmed,
+// everything else the regular transcript color.
+func toolBodyTextTone(t *ToolState) toolBodyTone {
+	switch {
+	case t.IsError:
+		return toolBodyToneDanger
+	case t.Cancelled:
+		return toolBodyToneMuted
+	default:
+		return toolBodyToneText
+	}
+}
+
+// toolBodyEmptyItem renders the "waiting"/"no output" placeholder so an
+// expanded row is never a blank block.
+func (s *Shell) toolBodyEmptyItem(t *ToolState) toolBodyItem {
+	if t.Running {
+		return toolBodyItem{kind: toolBodyText, text: s.trUI("waiting for result…"), tone: toolBodyToneMuted}
+	}
+	return toolBodyItem{kind: toolBodyText, text: s.trUI("no output"), tone: toolBodyToneMuted}
+}
+
+// toolCountLabel picks the singular/plural chrome label for a count.
+func (s *Shell) toolCountLabel(n int, singular, plural string) string {
+	if n == 1 {
+		return s.trUI(singular)
+	}
+	return s.trUI(plural)
+}
+
+// toolResultSection appends the labelled raw-result section used by the
+// generic fallback and by failed edit previews (error detail must stay
+// visible).
+func (s *Shell) toolResultSection(t *ToolState, text string) []toolBodyItem {
+	if strings.TrimSpace(text) == "" {
+		return []toolBodyItem{s.toolBodyEmptyItem(t)}
+	}
+	return []toolBodyItem{
+		{kind: toolBodyLabel, text: s.trUI("result")},
+		{kind: toolBodyText, text: truncateToolText(text), tone: toolBodyTextTone(t)},
+	}
+}
+
+func (s *Shell) readToolBodyItems(t *ToolState) []toolBodyItem {
+	items := make([]toolBodyItem, 0, 2)
+	if meta := s.readToolMeta(t); meta != "" {
+		items = append(items, toolBodyItem{kind: toolBodyMeta, text: meta, tone: toolBodyToneMuted})
+	}
+	if strings.TrimSpace(t.Result) == "" {
+		return append(items, s.toolBodyEmptyItem(t))
+	}
+	items = append(items, toolBodyItem{
+		kind: toolBodyText,
+		text: truncateToolText(t.Result),
+		tone: toolBodyTextTone(t),
+	})
+	return items
+}
+
+// readToolMeta summarizes the read target: "path · 120 lines".
+func (s *Shell) readToolMeta(t *ToolState) string {
+	path := toolPathFromArgs(t.Args)
+	lines := countToolTextLines(t.Result)
+	switch {
+	case path != "" && lines > 0:
+		return fmt.Sprintf("%s \u00b7 %d %s", path, lines, s.toolCountLabel(lines, "line", "lines"))
+	case path != "":
+		return path
+	case lines > 0:
+		return fmt.Sprintf("%d %s", lines, s.toolCountLabel(lines, "line", "lines"))
+	}
+	return ""
+}
+
+func (s *Shell) editToolBodyItems(t *ToolState) []toolBodyItem {
+	label, diff, ok := toolDiffPreview(t.Name, t.Args)
+	if !ok || strings.TrimSpace(diff) == "" || diffLineCount(diff) == 0 {
+		// No structured diff available (for example batch_replace): keep the
+		// generic args/result view so no information is lost.
+		return s.genericToolBodyItems(t)
+	}
+	added, removed := toolDiffStat(diff)
+	meta := strings.TrimSpace(label)
+	if meta == "" {
+		meta = toolDisplayLabel(t.Name, t.Args)
+	}
+	if added > 0 || removed > 0 {
+		meta = fmt.Sprintf("%s \u00b7 +%d \u2212%d", meta, added, removed)
+	}
+	items := []toolBodyItem{
+		{kind: toolBodyMeta, text: meta, tone: toolBodyToneMuted},
+		{kind: toolBodyDiff, text: diff},
+	}
+	if t.IsError {
+		// The diff shows what was attempted; the error text explains why it
+		// failed, so both stay visible.
+		items = append(items, s.toolResultSection(t, t.Result)...)
+	}
+	return items
+}
+
+func (s *Shell) searchToolBodyItems(t *ToolState) []toolBodyItem {
+	items := make([]toolBodyItem, 0, 2)
+	if meta := s.searchToolMeta(t); meta != "" {
+		tone := toolBodyToneMuted
+		if t.IsError {
+			tone = toolBodyToneDanger
+		}
+		items = append(items, toolBodyItem{kind: toolBodyMeta, text: meta, tone: tone})
+	}
+	if strings.TrimSpace(t.Result) == "" {
+		return append(items, s.toolBodyEmptyItem(t))
+	}
+	items = append(items, toolBodyItem{
+		kind: toolBodyText,
+		text: truncateToolText(t.Result),
+		tone: toolBodyTextTone(t),
+	})
+	return items
+}
+
+// searchToolMeta summarizes match/file counts, and states zero hits
+// explicitly instead of leaving the expansion ambiguous. A running search with
+// no result yet shows no summary: the waiting placeholder covers it instead of
+// a premature "0 matches".
+func (s *Shell) searchToolMeta(t *ToolState) string {
+	if t.IsError || (t.Running && strings.TrimSpace(t.Result) == "") {
+		return ""
+	}
+	matches, files := toolSearchStats(t.Result)
+	if matches == 0 || toolSearchZeroResult(t.Result) {
+		return fmt.Sprintf("0 %s \u00b7 %s", s.trUI("matches"), s.trUI("no matches"))
+	}
+	switch strings.ToLower(strings.TrimSpace(t.Name)) {
+	case "glob":
+		return fmt.Sprintf("%d %s", matches, s.toolCountLabel(matches, "file", "files"))
+	case "code_search":
+		// Semantic search ranks files; its header/footer lines are not hits.
+		if n, ok := codeSearchRankedFiles(t.Result); ok {
+			return fmt.Sprintf("%d %s", n, s.toolCountLabel(n, "file", "files"))
+		}
+	}
+	return fmt.Sprintf("%d %s \u00b7 %d %s",
+		matches, s.toolCountLabel(matches, "match", "matches"),
+		files, s.toolCountLabel(files, "file", "files"))
+}
+
+func (s *Shell) commandToolBodyItems(t *ToolState) []toolBodyItem {
+	items := make([]toolBodyItem, 0, 4)
+	if cmd := toolCommandFromArgs(t.Args); cmd != "" {
+		items = append(items, toolBodyItem{kind: toolBodyMeta, text: cmd, tone: toolBodyToneMuted})
+	}
+	if status, ok := toolExitStatus(t.Result); ok {
+		tone := toolBodyToneMuted
+		if status != 0 {
+			tone = toolBodyToneDanger
+		}
+		items = append(items, toolBodyItem{
+			kind: toolBodyMeta,
+			text: fmt.Sprintf("%s %d", s.trUI("exit status"), status),
+			tone: tone,
+		})
+	}
+	items = append(items, toolBodyItem{kind: toolBodyLabel, text: s.trUI("output")})
+	if strings.TrimSpace(t.Result) == "" {
+		return append(items, s.toolBodyEmptyItem(t))
+	}
+	items = append(items, toolBodyItem{
+		kind: toolBodyText,
+		text: truncateToolText(t.Result),
+		tone: toolBodyTextTone(t),
+	})
+	return items
+}
+
+func (s *Shell) webToolBodyItems(t *ToolState) []toolBodyItem {
+	if strings.TrimSpace(t.Result) == "" {
+		return []toolBodyItem{s.toolBodyEmptyItem(t)}
+	}
+	first, rest := splitToolFirstLine(t.Result)
+	items := []toolBodyItem{{kind: toolBodyMeta, text: compactOneLine(first, 120), tone: toolBodyToneMuted}}
+	if strings.TrimSpace(rest) != "" {
+		items = append(items, toolBodyItem{
+			kind: toolBodyText,
+			text: truncateToolText(rest),
+			tone: toolBodyTextTone(t),
+		})
+	}
+	return items
+}
+
+func (s *Shell) genericToolBodyItems(t *ToolState) []toolBodyItem {
+	items := make([]toolBodyItem, 0, 4)
+	if args := toolArgsText(t.Args); strings.TrimSpace(args) != "" {
+		items = append(items,
+			toolBodyItem{kind: toolBodyLabel, text: s.trUI("args")},
+			toolBodyItem{kind: toolBodyText, text: args, tone: toolBodyToneText},
+		)
+	}
+	if result := toolResultDisplay(*t); strings.TrimSpace(result) != "" {
+		items = append(items, s.toolResultSection(t, result)...)
+	}
+	if len(items) == 0 {
+		items = append(items, s.toolBodyEmptyItem(t))
+	}
+	return items
+}
+
+// --- Plan extraction helpers ------------------------------------------------
+
+// toolPathArgsRaw covers the path-bearing argument shapes of the read tools.
+type toolPathArgsRaw struct {
+	FilePath  string          `json:"file_path"`
+	Path      string          `json:"path"`
+	Directory string          `json:"directory"`
+	Files     json.RawMessage `json:"files"`
+}
+
+// toolPathFromArgs extracts the primary target path from tool arguments.
+func toolPathFromArgs(args string) string {
+	raw := strings.TrimSpace(args)
+	if raw == "" {
+		return ""
+	}
+	var parsed toolPathArgsRaw
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return ""
+	}
+	if path := firstApprovalPath(parsed.FilePath, parsed.Path); path != "" {
+		return path
+	}
+	if path := strings.TrimSpace(parsed.Directory); path != "" {
+		return path
+	}
+	if len(parsed.Files) > 0 {
+		var files []struct {
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(parsed.Files, &files); err == nil && len(files) > 0 {
+			return strings.TrimSpace(files[0].Path)
+		}
+	}
+	return ""
+}
+
+// toolCommandArgsRaw covers the command argument shapes of the shell tools.
+type toolCommandArgsRaw struct {
+	Command string `json:"command"`
+	Cmd     string `json:"cmd"`
+}
+
+// toolCommandFromArgs returns the command line, compacted to a single line.
+func toolCommandFromArgs(args string) string {
+	raw := strings.TrimSpace(args)
+	if raw == "" {
+		return ""
+	}
+	var parsed toolCommandArgsRaw
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return ""
+	}
+	cmd := firstApprovalPath(parsed.Command, parsed.Cmd)
+	if cmd == "" {
+		return ""
+	}
+	return compactOneLine(cmd, 200)
+}
+
+// countToolTextLines counts the non-empty trailing-trimmed lines of a result.
+func countToolTextLines(text string) int {
+	trimmed := strings.TrimRight(text, "\n")
+	if strings.TrimSpace(trimmed) == "" {
+		return 0
+	}
+	return strings.Count(trimmed, "\n") + 1
+}
+
+// toolSearchStats counts result lines and distinct files for the search
+// family. Line shapes it understands:
+//
+//	path:line:content   grep / search_files / lsp hits (count mode: path:count)
+//	path-line-content   ripgrep context lines (-A/-B/-C); never counted as
+//	                    extra matches when the file also has a hit
+//	--                  ripgrep group separator (ignored)
+//	anything else       plain path lists (glob) and notices
+//
+// A colon right after a Windows drive letter ("C:\src\a.go:12") belongs to
+// the path, not to the separator.
+func toolSearchStats(result string) (matches, files int) {
+	type row struct {
+		path    string
+		context bool
+	}
+	var (
+		rows     []row
+		hitPaths = make(map[string]bool)
+	)
+	for _, line := range strings.Split(result, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line == "--" {
+			continue
+		}
+		kind, path := classifySearchLine(line)
+		if kind == searchLineHit {
+			hitPaths[path] = true
+		}
+		rows = append(rows, row{path: path, context: kind == searchLineContext})
+	}
+	seen := make(map[string]bool, len(hitPaths))
+	for _, r := range rows {
+		if r.context && hitPaths[r.path] {
+			continue
+		}
+		matches++
+		seen[r.path] = true
+	}
+	return matches, len(seen)
+}
+
+type searchLineKind uint8
+
+const (
+	searchLinePlain searchLineKind = iota
+	searchLineHit
+	searchLineContext
+)
+
+// classifySearchLine parses one result line of the search family into its
+// kind and file path. Context lines often carry URLs or clock times in their
+// content ("host:8080", "12:30"), so a context separator that appears before
+// the first hit separator wins.
+func classifySearchLine(line string) (searchLineKind, string) {
+	hitIdx := searchLineSeparator(line, ':')
+	ctxIdx := searchLineSeparator(line, '-')
+	switch {
+	case ctxIdx >= 0 && (hitIdx < 0 || ctxIdx < hitIdx):
+		return searchLineContext, line[:ctxIdx]
+	case hitIdx >= 0:
+		return searchLineHit, line[:hitIdx]
+	}
+	return searchLinePlain, line
+}
+
+// searchLineSeparator returns the index of the first sep that starts a
+// numeric field ("path:12:...", "path-12-...", "path:12"), or -1. A colon
+// right after a Windows drive letter belongs to the path and is skipped.
+func searchLineSeparator(line string, sep byte) int {
+	start := 0
+	if sep == ':' && len(line) > 2 && line[1] == ':' && (line[2] == '\\' || line[2] == '/') {
+		start = 2
+	}
+	for i := start; i < len(line); i++ {
+		if line[i] != sep {
+			continue
+		}
+		j := i + 1
+		for j < len(line) && line[j] >= '0' && line[j] <= '9' {
+			j++
+		}
+		if j == i+1 {
+			continue
+		}
+		// The number must be delimited (":" or " " after a hit line number,
+		// "-" after a context line number) or end the line (count mode).
+		if j == len(line) || line[j] == ':' || line[j] == sep || line[j] == ' ' {
+			return i
+		}
+	}
+	return -1
+}
+
+// toolSearchZeroResult recognizes the common "nothing matched" phrasings so
+// the summary can state zero hits instead of counting the notice as a match.
+func toolSearchZeroResult(result string) bool {
+	lower := strings.ToLower(strings.TrimSpace(result))
+	for _, hint := range []string{"no matches", "no files matched", "no results", "0 matches", "no files found"} {
+		if strings.HasPrefix(lower, hint) {
+			return true
+		}
+	}
+	return false
+}
+
+// codeSearchRankedFiles extracts the result count from code_search's
+// "Ranked N file(s) by relevance" header so the summary reports files instead
+// of counting the header, list and footer lines as matches.
+func codeSearchRankedFiles(result string) (int, bool) {
+	for _, line := range strings.Split(result, "\n") {
+		lower := strings.ToLower(strings.TrimSpace(line))
+		if strings.HasPrefix(lower, "ranked ") {
+			return parseIntAfter(lower, "ranked ")
+		}
+	}
+	return 0, false
+}
+
+// toolExitStatus extracts an exit code from the command result text:
+// "Command failed: exit status 2" or "[Exit Code] 127: ...". Only those two
+// result lines are trusted, so arbitrary command output that happens to
+// mention an exit status is not misread. ok is false when the text carries no
+// parseable code, so we never fabricate a zero.
+func toolExitStatus(result string) (status int, ok bool) {
+	for _, line := range strings.Split(result, "\n") {
+		lower := strings.ToLower(strings.TrimSpace(line))
+		switch {
+		case strings.HasPrefix(lower, "command failed:"):
+			if value, found := parseIntAfter(lower, "exit status "); found {
+				return value, true
+			}
+		case strings.HasPrefix(lower, "[exit code]"):
+			if value, found := parseIntAfter(lower, "[exit code] "); found {
+				return value, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func parseIntAfter(line, marker string) (int, bool) {
+	idx := strings.Index(strings.ToLower(line), marker)
+	if idx < 0 {
+		return 0, false
+	}
+	rest := line[idx+len(marker):]
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, false
+	}
+	value, err := strconv.Atoi(rest[:end])
+	if err != nil {
+		return 0, false
+	}
+	return value, true
+}
+
+// toolDiffStat counts added/removed lines in unified diff text, ignoring the
+// "+++"/"---" file headers.
+func toolDiffStat(diff string) (added, removed int) {
+	for _, line := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
+			continue
+		case strings.HasPrefix(line, "+"):
+			added++
+		case strings.HasPrefix(line, "-"):
+			removed++
+		}
+	}
+	return added, removed
+}
+
+// splitToolFirstLine splits a result into its first line and the remainder.
+func splitToolFirstLine(text string) (first, rest string) {
+	text = strings.TrimRight(text, "\n")
+	if idx := strings.Index(text, "\n"); idx >= 0 {
+		return text[:idx], text[idx+1:]
+	}
+	return text, ""
+}
+
+// diffLineCount mirrors widgets.Diff's no-wrap layout so the measured height
+// equals the drawn line count.
+func diffLineCount(text string) int {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if text == "" {
+		return 0
+	}
+	text = strings.TrimSuffix(text, "\n")
+	return strings.Count(text, "\n") + 1
+}
+
+// --- Height and drawing -----------------------------------------------------
+
+// toolBodyHeight returns the expanded body height at content width cw. It is
+// derived from the same plan addToolBodyNodes draws.
+func (s *Shell) toolBodyHeight(e *Entry, cw int) int {
+	if cw < 1 {
+		cw = 1
+	}
+	total := 0
+	for _, item := range s.toolBodyItems(e) {
+		total += item.height(cw)
+	}
+	return total
+}
+
+func (item toolBodyItem) height(cw int) int {
+	switch item.kind {
+	case toolBodyLabel:
+		// One truncated line; labels never carry newlines.
+		return 1
+	case toolBodyDiff:
+		return diffLineCount(item.text)
+	default:
+		return wrappedHeight(item.text, cw, textutil.WrapWord)
+	}
+}
+
+// toolBodyToneColor maps a body tone onto the active theme.
+func (s *Shell) toolBodyToneColor(tone toolBodyTone) core.Color {
+	switch tone {
+	case toolBodyToneMuted:
+		return s.theme.Muted
+	case toolBodyToneDanger:
+		return s.theme.Danger
+	default:
+		return s.theme.Text
+	}
+}
+
+// addToolBodyNodes appends the expanded-body widgets for a tool row.
+func (s *Shell) addToolBodyNodes(rowID string, e *Entry, add func(*core.Node)) {
+	th := s.theme
+	for i, item := range s.toolBodyItems(e) {
+		id := fmt.Sprintf("%s.body.%d", rowID, i)
+		if item.kind == toolBodyDiff {
+			if diffLineCount(item.text) == 0 {
+				continue
+			}
+			view := widgets.NewDiff(id, widgets.DiffOptions{
+				Text:      item.text,
+				Style:     core.Style{Fg: th.Text},
+				AddStyle:  core.Style{Fg: th.Success},
+				DelStyle:  core.Style{Fg: th.Danger},
+				HunkStyle: core.Style{Fg: th.Accent, Bold: true},
+				MetaStyle: core.Style{Fg: th.Muted},
+				Wrap:      false,
+			})
+			add(view.Node)
+			continue
+		}
+		if item.kind == toolBodyLabel {
+			label := widgets.NewText(id, widgets.TextOptions{
+				Text:     item.text,
+				Style:    core.Style{Fg: th.Muted},
+				Wrap:     textutil.NoWrap,
+				Truncate: true,
+			})
+			add(label.Node)
+			continue
+		}
+		body := widgets.NewText(id, widgets.TextOptions{
+			Text:  item.text,
+			Style: core.Style{Fg: s.toolBodyToneColor(item.tone)},
+			Wrap:  textutil.WrapWord,
+		})
+		add(body.Node)
+	}
+}

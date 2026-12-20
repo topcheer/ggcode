@@ -360,11 +360,16 @@ type Shell struct {
 	nextTurn        int
 	activeTurn      atomic.Int64
 	spinnerStop     func()
-	jumpStop        func()
-	listWrap        *core.Node
-	jumpBottom      *widgets.Button
-	pendingImages   []attachedImage
-	turnStartEntry  int
+	elapsedStop     func()
+	// elapsedTickInterval is the refresh period of the running-tool elapsed
+	// suffix; zero means the 1s production default. Tests shorten it so they do
+	// not wait on wall-clock seconds.
+	elapsedTickInterval time.Duration
+	jumpStop            func()
+	listWrap            *core.Node
+	jumpBottom          *widgets.Button
+	pendingImages       []attachedImage
+	turnStartEntry      int
 
 	imageMu            sync.Mutex
 	imageCache         map[string]*imageCacheEntry
@@ -1396,6 +1401,9 @@ func entryFromMessage(m Message) *Entry {
 		// session does not bury the visible answer; click expands it.
 		return &Entry{Kind: EntryReasoning, Text: m.Text}
 	case "tool", "tool_call", "function":
+		// Restored rows go through the same category renderer as live rows.
+		// The session log records no per-call timing, so StartedAt/Duration
+		// stay zero and the header omits any duration.
 		return &Entry{
 			Kind: EntryTool, Done: true,
 			Tool: ToolState{
@@ -1980,6 +1988,16 @@ func (s *Shell) startSpinner() {
 			}
 		}
 	})
+	// Separate ticker for the "running 12s" elapsed suffix: it refreshes only
+	// still-running tool rows, so a long call does not re-render the whole
+	// transcript every tick (elapsedTickInterval; 1s in production).
+	interval := s.elapsedTickInterval
+	if interval <= 0 {
+		interval = time.Second
+	}
+	s.elapsedStop = s.app.AddTicker(interval, func(time.Time) {
+		s.refreshRunningToolRows()
+	})
 }
 
 func (s *Shell) busyPlaceholderText() string {
@@ -1996,6 +2014,10 @@ func (s *Shell) stopSpinner() {
 	if s.spinnerStop != nil {
 		s.spinnerStop()
 		s.spinnerStop = nil
+	}
+	if s.elapsedStop != nil {
+		s.elapsedStop()
+		s.elapsedStop = nil
 	}
 	if s.statusIcon != nil {
 		s.statusIcon.Frames = []string{"\u25cf"}
@@ -3270,13 +3292,19 @@ func (s *Shell) finishTurn(turn int, err error) {
 		s.currentAssistant.Done = true
 		s.refreshEntry(s.currentAssistant)
 	}
+	// Any tool still running when the turn ends was abandoned (user cancel,
+	// turn error or a truncated event stream). It is marked cancelled with a
+	// frozen duration so it never renders as a successful call.
+	finishedAt := time.Now()
 	for _, e := range s.entries {
 		if e.Kind == EntryTool && e.Tool.Running {
 			e.Tool.Running = false
+			e.Tool.Cancelled = true
+			e.Tool.Duration = toolDurationSince(e.Tool.StartedAt, finishedAt)
 			s.refreshEntry(e)
 		}
 	}
-	s.appendTurnSummary(canceled, failed, time.Now())
+	s.appendTurnSummary(canceled, failed, finishedAt)
 	s.running = false
 	s.updateTerminalTitle()
 	s.detectImagesInEntries(s.turnStartEntry, len(s.entries), true)
