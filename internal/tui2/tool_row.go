@@ -337,6 +337,7 @@ func (s *Shell) readToolBodyItems(t *ToolState) []toolBodyItem {
 	if meta := s.readToolMeta(t); meta != "" {
 		items = append(items, toolBodyItem{kind: toolBodyMeta, text: meta, tone: toolBodyToneMuted})
 	}
+	items = append(items, s.argsToolBodyItems(t, readArgHide)...)
 	if strings.TrimSpace(t.Result) == "" {
 		return append(items, s.toolBodyEmptyItem(t))
 	}
@@ -378,10 +379,9 @@ func (s *Shell) editToolBodyItems(t *ToolState) []toolBodyItem {
 	if added > 0 || removed > 0 {
 		meta = fmt.Sprintf("%s \u00b7 +%d \u2212%d", meta, added, removed)
 	}
-	items := []toolBodyItem{
-		{kind: toolBodyMeta, text: meta, tone: toolBodyToneMuted},
-		{kind: toolBodyDiff, text: diff},
-	}
+	items := []toolBodyItem{{kind: toolBodyMeta, text: meta, tone: toolBodyToneMuted}}
+	items = append(items, s.argsToolBodyItems(t, editArgHide)...)
+	items = append(items, toolBodyItem{kind: toolBodyDiff, text: diff})
 	if t.IsError {
 		// The diff shows what was attempted; the error text explains why it
 		// failed, so both stay visible.
@@ -399,6 +399,7 @@ func (s *Shell) searchToolBodyItems(t *ToolState) []toolBodyItem {
 		}
 		items = append(items, toolBodyItem{kind: toolBodyMeta, text: meta, tone: tone})
 	}
+	items = append(items, s.argsToolBodyItems(t, searchArgHide)...)
 	if strings.TrimSpace(t.Result) == "" {
 		return append(items, s.toolBodyEmptyItem(t))
 	}
@@ -441,6 +442,7 @@ func (s *Shell) commandToolBodyItems(t *ToolState) []toolBodyItem {
 	if cmd := toolCommandFromArgs(t.Args); cmd != "" {
 		items = append(items, toolBodyItem{kind: toolBodyMeta, text: cmd, tone: toolBodyToneMuted})
 	}
+	items = append(items, s.argsToolBodyItems(t, commandArgHide)...)
 	if status, ok := toolExitStatus(t.Result); ok {
 		tone := toolBodyToneMuted
 		if status != 0 {
@@ -465,11 +467,15 @@ func (s *Shell) commandToolBodyItems(t *ToolState) []toolBodyItem {
 }
 
 func (s *Shell) webToolBodyItems(t *ToolState) []toolBodyItem {
+	items := s.argsToolBodyItems(t, nil)
 	if strings.TrimSpace(t.Result) == "" {
-		return []toolBodyItem{s.toolBodyEmptyItem(t)}
+		if len(items) == 0 {
+			return []toolBodyItem{s.toolBodyEmptyItem(t)}
+		}
+		return items
 	}
 	first, rest := splitToolFirstLine(t.Result)
-	items := []toolBodyItem{{kind: toolBodyMeta, text: compactOneLine(first, 120), tone: toolBodyToneMuted}}
+	items = append(items, toolBodyItem{kind: toolBodyMeta, text: compactOneLine(first, 120), tone: toolBodyToneMuted})
 	if strings.TrimSpace(rest) != "" {
 		items = append(items, toolBodyItem{
 			kind: toolBodyText,
@@ -481,18 +487,45 @@ func (s *Shell) webToolBodyItems(t *ToolState) []toolBodyItem {
 }
 
 func (s *Shell) genericToolBodyItems(t *ToolState) []toolBodyItem {
-	items := make([]toolBodyItem, 0, 4)
-	if args := toolArgsText(t.Args); strings.TrimSpace(args) != "" {
-		items = append(items,
-			toolBodyItem{kind: toolBodyLabel, text: s.trUI("args")},
-			toolBodyItem{kind: toolBodyText, text: args, tone: toolBodyToneText},
-		)
-	}
+	items := s.argsToolBodyItems(t, nil)
 	if result := toolResultDisplay(*t); strings.TrimSpace(result) != "" {
 		items = append(items, s.toolResultSection(t, result)...)
 	}
 	if len(items) == 0 {
 		items = append(items, s.toolBodyEmptyItem(t))
+	}
+	return items
+}
+
+// Keys each category already surfaces in its header or meta line. The args
+// section only adds what is not visible yet (flags, limits, scopes...), so a
+// row never repeats itself.
+var (
+	readArgHide    = map[string]bool{"file_path": true, "path": true, "directory": true, "files": true}
+	editArgHide    = map[string]bool{"file_path": true, "path": true, "files": true, "old_text": true, "new_text": true, "replacement": true}
+	searchArgHide  = map[string]bool{"pattern": true, "query": true}
+	commandArgHide = map[string]bool{"command": true, "cmd": true, "description": true}
+)
+
+// argsToolBodyItems renders a call's arguments as labelled fields (see
+// toolpkg.DescribeToolArgs): "Pattern  needle", "After  3", "Ignore case",
+// and for long or nested values a muted summary followed by the body. Keys in
+// hide are skipped. Short values are regular text; flags and summaries are
+// muted so the eye lands on the values.
+func (s *Shell) argsToolBodyItems(t *ToolState, hide map[string]bool) []toolBodyItem {
+	var items []toolBodyItem
+	for _, f := range toolpkg.DescribeToolArgs(t.Name, t.Args) {
+		if hide[f.Key] {
+			continue
+		}
+		tone := toolBodyToneText
+		if f.Kind != toolpkg.ArgFieldShort {
+			tone = toolBodyToneMuted
+		}
+		items = append(items, toolBodyItem{kind: toolBodyMeta, text: f.Line(), tone: tone})
+		if f.Body != "" {
+			items = append(items, toolBodyItem{kind: toolBodyText, text: truncateToolText(f.Body), tone: toolBodyToneText})
+		}
 	}
 	return items
 }

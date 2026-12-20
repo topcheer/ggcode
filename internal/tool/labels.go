@@ -369,7 +369,11 @@ func DescribeTool(toolName, rawArgs string) ToolPresentation {
 		}
 		return toolPres("Exec", compactSingleLineNoTruncate(preview))
 	default:
-
+		if server, short, ok := SplitMCPToolName(toolName); ok {
+			// MCP calls read as "Create Issue · github": the humanised tool
+			// name first, the server as the qualifier.
+			return toolPres(prettifyToolName(short), "\u00b7 "+server)
+		}
 		return toolPres(prettifyToolName(toolName), compactArgsPreview(rawArgs))
 	}
 }

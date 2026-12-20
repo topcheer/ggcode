@@ -406,23 +406,23 @@ func TestReadToolBodyMetaAndContent(t *testing.T) {
 	}
 }
 
-func TestGenericToolBodyFallsBackToArgsAndResult(t *testing.T) {
+func TestGenericToolBodyRendersArgFieldsAndResult(t *testing.T) {
 	sh := toolRowTestShell()
 	e := &Entry{Kind: EntryTool, Tool: ToolState{
 		Name:   "mcp__custom__thing",
-		Args:   `{"alpha":1}`,
+		Args:   `{"alpha":1,"beta":"x"}`,
 		Result: "custom payload",
 	}}
 	items := sh.toolBodyItems(e)
 	texts := toolBodyItemTexts(items)
 	if len(items) != 4 {
-		t.Fatalf("generic body items = %v, want args label/text + result label/text", texts)
+		t.Fatalf("generic body items = %v, want two arg fields + result label/text", texts)
 	}
-	if items[0].kind != toolBodyLabel || items[0].text != sh.trUI("args") {
-		t.Fatalf("generic args label = %+v", items[0])
+	if items[0].kind != toolBodyMeta || items[0].text != "Alpha  1" || items[0].tone != toolBodyToneText {
+		t.Fatalf("generic arg field = %+v", items[0])
 	}
-	if !strings.Contains(texts[1], `"alpha": 1`) {
-		t.Fatalf("generic args text = %q, want pretty JSON", texts[1])
+	if items[1].kind != toolBodyMeta || items[1].text != "Beta  x" {
+		t.Fatalf("generic arg field = %+v", items[1])
 	}
 	if items[2].kind != toolBodyLabel || items[2].text != sh.trUI("result") {
 		t.Fatalf("generic result label = %+v", items[2])
@@ -438,6 +438,95 @@ func TestGenericToolBodyFallsBackToArgsAndResult(t *testing.T) {
 	}
 }
 
+// TestGenericToolBodyLongAndNestedArgs pins the data-driven argument
+// presentation for MCP/plugin tools: labelled fields in call order, long
+// text as summary + body, short lists inline, nested values as indented JSON,
+// empty/false values dropped, and the header naming tool and server.
+func TestGenericToolBodyLongAndNestedArgs(t *testing.T) {
+	sh := toolRowTestShell()
+	e := &Entry{Kind: EntryTool, Tool: ToolState{
+		Name:   "mcp__github__create_issue",
+		Args:   `{"title":"tool rows lose args","body":"line one\nline two","labels":["bug","tui"],"assignees":[],"dry_run":false,"filter":{"state":"open"}}`,
+		Result: `{"number":6126,"url":"https://example.test/6126"}`,
+	}}
+	items := sh.toolBodyItems(e)
+	joined := strings.Join(toolBodyItemTexts(items), "\n")
+	for _, want := range []string{
+		"Title  tool rows lose args",
+		"Body  \u00b7  17 B \u00b7 2 lines",
+		"line two",
+		"Labels  bug, tui",
+		"Filter  \u00b7  object \u00b7 1 key(s)",
+		"{\n  \"state\": \"open\"\n}",
+		"{\n  \"number\": 6126,\n  \"url\": \"https://example.test/6126\"\n}",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("generic body missing %q:\n%s", want, joined)
+		}
+	}
+	for _, unwanted := range []string{"assignees", "dry_run", "\"title\""} {
+		if strings.Contains(joined, unwanted) {
+			t.Fatalf("generic body leaked %q:\n%s", unwanted, joined)
+		}
+	}
+	// Long/nested bodies are regular text; their summary lines are muted.
+	if items[2].kind != toolBodyText || items[1].tone != toolBodyToneMuted || items[5].kind != toolBodyText {
+		t.Fatalf("body item shape = %+v", items)
+	}
+	if got := sh.entryHeader(e); !strings.Contains(got, "Create Issue \u00b7 github") {
+		t.Fatalf("mcp header = %q, want tool \u00b7 server", got)
+	}
+}
+
+// TestCategoryBodiesSurfaceSecondaryArgs pins that category rows add the
+// arguments their header/meta line does not show yet (flags, limits, scopes)
+// without repeating the primary target.
+func TestCategoryBodiesSurfaceSecondaryArgs(t *testing.T) {
+	sh := toolRowTestShell()
+	cases := []struct {
+		name, tool, args, result string
+		want, hidden             []string
+	}{
+		{"grep flags", "grep", `{"pattern":"needle","type":"go","after":3,"ignore_case":true,"head_limit":50,"output_mode":"content"}`, "a.go:1: needle",
+			[]string{"Type  go", "After  3", "Ignore case", "Limit  50", "Mode  content"}, []string{"Pattern  needle"}},
+		{"read window", "read_file", `{"path":"a.go","offset":120,"limit":50}`, "one\ntwo",
+			[]string{"Offset  120", "Limit  50"}, []string{"Path  a.go"}},
+		{"edit flags", "edit_file", `{"file_path":"a.go","old_text":"x","new_text":"y","replace_all":true}`, "ok",
+			[]string{"Replace all"}, []string{"Old text", "File  a.go"}},
+		{"command options", "run_command", `{"command":"sleep 1","description":"Wait","timeout":30,"detach":true}`, "ok",
+			[]string{"Timeout  30", "Detach"}, []string{"Command  sleep 1", "Wait"}},
+		{"browser action", "browser", `{"action":"navigate","url":"https://example.com","wait_for":"#app"}`, "loaded",
+			[]string{"Action  navigate", "URL  https://example.com", "Wait for  #app"}, nil},
+	}
+	for _, tc := range cases {
+		e := &Entry{Kind: EntryTool, Tool: ToolState{Name: tc.tool, Args: tc.args, Result: tc.result}}
+		joined := strings.Join(toolBodyItemTexts(sh.toolBodyItems(e)), "\n")
+		for _, want := range tc.want {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("%s: body missing %q:\n%s", tc.name, want, joined)
+			}
+		}
+		for _, hidden := range tc.hidden {
+			if strings.Contains(joined, hidden) {
+				t.Fatalf("%s: body repeated %q:\n%s", tc.name, hidden, joined)
+			}
+		}
+	}
+}
+
+func TestUnknownJSONResultIsIndented(t *testing.T) {
+	sh := toolRowTestShell()
+	e := &Entry{Kind: EntryTool, Tool: ToolState{Name: "mcp__x__y", Args: `{"q":1}`, Result: `{"items":[1,2],"ok":true}`}}
+	joined := strings.Join(toolBodyItemTexts(sh.toolBodyItems(e)), "\n")
+	if !strings.Contains(joined, "{\n  \"items\": [\n    1,\n    2\n  ],\n  \"ok\": true\n}") {
+		t.Fatalf("json result not indented:\n%s", joined)
+	}
+	plain := &Entry{Kind: EntryTool, Tool: ToolState{Name: "mcp__x__y", Args: `{"q":1}`, Result: "hello\nworld"}}
+	if got := strings.Join(toolBodyItemTexts(sh.toolBodyItems(plain)), "\n"); !strings.Contains(got, "hello\nworld") {
+		t.Fatalf("plain result changed:\n%s", got)
+	}
+}
+
 func TestWebToolBodyFirstLineMeta(t *testing.T) {
 	sh := toolRowTestShell()
 	e := &Entry{Kind: EntryTool, Tool: ToolState{
@@ -446,11 +535,14 @@ func TestWebToolBodyFirstLineMeta(t *testing.T) {
 		Result: "200 OK\nbody line 1\nbody line 2",
 	}}
 	items := sh.toolBodyItems(e)
-	if len(items) != 2 || items[0].kind != toolBodyMeta || items[0].text != "200 OK" {
+	if len(items) != 3 || items[0].kind != toolBodyMeta || items[0].text != "URL  https://example.com" {
+		t.Fatalf("web body = %v, want url field + first-line meta", toolBodyItemTexts(items))
+	}
+	if items[1].kind != toolBodyMeta || items[1].text != "200 OK" {
 		t.Fatalf("web body = %v, want first-line meta", toolBodyItemTexts(items))
 	}
-	if !strings.Contains(items[1].text, "body line 2") {
-		t.Fatalf("web body text = %q", items[1].text)
+	if !strings.Contains(items[2].text, "body line 2") {
+		t.Fatalf("web body text = %q", items[2].text)
 	}
 }
 
@@ -983,8 +1075,8 @@ func TestToolBodyChromeLocalizesToChinese(t *testing.T) {
 	if strings.Contains(genericText, "args") || strings.Contains(genericText, "result") {
 		t.Fatalf("zh generic body leaked English labels:\n%s", genericText)
 	}
-	if !strings.Contains(genericText, "\u53c2\u6570") || !strings.Contains(genericText, "\u7ed3\u679c") {
-		t.Fatalf("zh generic body missing labels:\n%s", genericText)
+	if !strings.Contains(genericText, "\u7ed3\u679c") {
+		t.Fatalf("zh generic body missing result label:\n%s", genericText)
 	}
 }
 
