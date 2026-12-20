@@ -394,7 +394,7 @@ internal/
     jsonrpc.go             # JSON-RPC protocol implementation
     oauth.go               # OAuth 2.1: metadata discovery, DCR, device flow, token refresh
     install.go             # MCP server installation (npm, npx, etc.)
-    migration.go           # MCP config migration from legacy formats
+    migration.go           # MCP config migration from legacy formats (diagnostics go to the debug log only, category "mcp")
     presets.go             # MCP preset definitions
 
   memory/                  # Project and auto memory

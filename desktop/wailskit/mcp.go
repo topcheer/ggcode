@@ -164,20 +164,20 @@ func reloadSessionMCPServers(chat *ChatBridge, cfg *config.Config) {
 	if chat != nil {
 		workDir = chat.WorkingDir()
 	}
-	merged, mergeWarnings := mcp.MergeStartupServersWithDeleted(workDir, cfg.MCPServers, cfg.DeletedMCPServers)
+	merged, _ := mcp.MergeStartupServersWithDeleted(workDir, cfg.MCPServers, cfg.DeletedMCPServers)
 
 	allowed, blocked, gateWarnings := mcp.GateProjectServers(merged, workDir)
-	for _, warning := range append(mergeWarnings, gateWarnings...) {
+	for _, warning := range gateWarnings {
 		debug.Log("mcp", "%s", warning)
 	}
-	if len(blocked) > 0 || len(mergeWarnings) > 0 {
+	if len(blocked) > 0 || len(gateWarnings) > 0 {
 		blockedNames := make([]string, 0, len(blocked))
 		for _, b := range blocked {
 			blockedNames = append(blockedNames, b.Name)
 		}
 		payload := map[string]any{
 			"blocked":  blockedNames,
-			"warnings": mergeWarnings,
+			"warnings": gateWarnings,
 		}
 		if raw, err := json.Marshal(payload); err == nil && chat.OnStreamEvent != nil {
 			chat.OnStreamEvent("mcp:gate", raw)

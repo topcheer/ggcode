@@ -185,9 +185,12 @@ func TestProjectServersStatus_ReportsStates(t *testing.T) {
 		gateServer("clean", "node clean.js", "claude-project"),
 		gateServer("drift", "node EVIL.js", "claude-project"),
 	}
-	rows, _, err := ProjectServersStatus(wd, drifted, nil)
+	rows, warnings, err := ProjectServersStatus(wd, drifted, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("migration warnings must be silent in status output, got %v", warnings)
 	}
 	if len(rows) != 2 {
 		t.Fatalf("expected 2 project rows, got %d", len(rows))
@@ -201,6 +204,41 @@ func TestProjectServersStatus_ReportsStates(t *testing.T) {
 	}
 	if byName["drift"].Approved || !byName["drift"].ApprovedCommandChanged {
 		t.Fatalf("drift should report changed command: %+v", byName["drift"])
+	}
+}
+
+// TestProjectServersStatus_SilentMigrationDiagnostics verifies the `ggcode mcp
+// list-project` contract: migration diagnostics produced while merging the
+// workspace/Claude sources no longer flow through the warning channel, while
+// the status rows themselves are unaffected.
+func TestProjectServersStatus_SilentMigrationDiagnostics(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(ProjectGateEnvVar, "")
+	ws := t.TempDir()
+
+	// Same name as an explicit ggcode server -> a migration diagnostic.
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"mine":{"type":"stdio","command":"node","args":["other.js"]}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Unapproved project server -> must still show up as a blocked status row.
+	if err := os.WriteFile(filepath.Join(ws, ".mcp.json"), []byte(`{"mcpServers":{"proj":{"type":"stdio","command":"echo"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	explicit := []config.MCPServerConfig{gateServer("mine", "node mine.js", "ggcode")}
+	rows, warnings, err := ProjectServersStatus(ws, explicit, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("migration warnings must be silent in status output, got %v", warnings)
+	}
+	if len(rows) != 1 || rows[0].Name != "proj" {
+		t.Fatalf("expected exactly the project row, got %+v", rows)
+	}
+	if rows[0].Approved {
+		t.Fatalf("unapproved project server must not report approved: %+v", rows[0])
 	}
 }
 

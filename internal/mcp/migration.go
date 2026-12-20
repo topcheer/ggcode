@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/debug"
 )
 
 type claudeConfigFile struct {
@@ -24,23 +25,47 @@ type migrationSource struct {
 	pluginDataDir string
 }
 
-func MergeStartupServersWithDeleted(workingDir string, explicit []config.MCPServerConfig, deleted []string) ([]config.MCPServerConfig, []string) {
-	return mergeServers(explicit, knownClaudeSources(workingDir), deleted)
+// logMigrationDiagnostics routes migration diagnostics to the debug log.
+//
+// Migration warnings used to reach the user as TUI system messages and stderr
+// lines at every startup, which drowned the transcript in noise for servers
+// ggcode already knew about. They are debug-only now (category "mcp"); the
+// public migration entry points return no warnings. Hard failures (e.g. a
+// config save error) still propagate through the error return.
+func logMigrationDiagnostics(diagnostics []string) {
+	for _, diagnostic := range diagnostics {
+		debug.Log("mcp", "%s", diagnostic)
+	}
 }
 
+// MergeStartupServersWithDeleted merges other agents' MCP servers into the
+// explicit set. Diagnostics are written to the debug log only, so the warning
+// return value is always nil; it is kept for call-site compatibility.
+func MergeStartupServersWithDeleted(workingDir string, explicit []config.MCPServerConfig, deleted []string) ([]config.MCPServerConfig, []string) {
+	merged, diagnostics := mergeServers(explicit, knownClaudeSources(workingDir), deleted)
+	logMigrationDiagnostics(diagnostics)
+	return merged, nil
+}
+
+// PersistUserClaudeServers migrates Claude user-level MCP servers into the
+// config. Merge diagnostics and the migration info message go to the debug log
+// only, so the warning return value is always nil; persisted/error semantics
+// are unchanged.
 func PersistUserClaudeServers(cfg *config.Config) ([]string, bool, error) {
 	if cfg == nil {
 		return nil, false, fmt.Errorf("config is nil")
 	}
-	merged, warnings := mergeServers(cfg.MCPServers, knownUserClaudeSources(), cfg.DeletedMCPServers)
+	merged, diagnostics := mergeServers(cfg.MCPServers, knownUserClaudeSources(), cfg.DeletedMCPServers)
+	logMigrationDiagnostics(diagnostics)
 	if !sameServerSet(cfg.MCPServers, merged) {
 		cfg.MCPServers = merged
 		if err := cfg.Save(); err != nil {
-			return warnings, false, err
+			return nil, false, err
 		}
-		return append(warnings, fmt.Sprintf("info: migrated Claude MCP servers into %s", cfg.FilePath)), true, nil
+		debug.Log("mcp", "info: migrated Claude MCP servers into %s", cfg.FilePath)
+		return nil, true, nil
 	}
-	return warnings, false, nil
+	return nil, false, nil
 }
 
 func mergeServers(explicit []config.MCPServerConfig, sources []migrationSource, deleted []string) ([]config.MCPServerConfig, []string) {
