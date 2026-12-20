@@ -14,6 +14,16 @@ const maxAutopilotStrategistCalls = 100
 
 const strategistCompleteMarker = "<GOAL_ACHIEVED/>"
 
+// strategistWaitingMarker declares that no actionable work remains and the
+// next step depends on an external event (PR review, CI, human approval,
+// external service state, ...). Unlike completion it keeps the autopilot goal
+// open so the next cron/user-triggered run can resume the same goal.
+const strategistWaitingMarker = "<WAITING_FOR_EXTERNAL/>"
+
+// maxStrategistWaitReasonRunes bounds the waiting reason echoed into the
+// transcript; a strategist that quotes the whole goal must not flood it.
+const maxStrategistWaitReasonRunes = 240
+
 func stripStrategistCompleteMarker(s string) string {
 	if idx := indexFoldASCII(s, strategistCompleteMarker); idx >= 0 {
 		return strings.TrimSpace(s[idx+len(strategistCompleteMarker):])
@@ -21,16 +31,47 @@ func stripStrategistCompleteMarker(s string) string {
 	return s
 }
 
+func stripStrategistWaitingMarker(s string) string {
+	if idx := indexFoldASCII(s, strategistWaitingMarker); idx >= 0 {
+		return strings.TrimSpace(s[idx+len(strategistWaitingMarker):])
+	}
+	return s
+}
+
+// compactStrategistWaitReason reduces a strategist waiting reason to a single
+// trimmed line: first line only, internal whitespace collapsed, and truncated
+// to maxStrategistWaitReasonRunes with an ellipsis. Empty input stays empty so
+// the caller can supply its generic fallback.
+func compactStrategistWaitReason(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if idx := strings.IndexAny(s, "\r\n"); idx >= 0 {
+		s = s[:idx]
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) > maxStrategistWaitReasonRunes {
+		s = string(runes[:maxStrategistWaitReasonRunes]) + "…"
+	}
+	return s
+}
+
 type strategistResult struct {
 	Guidance string
 	Complete bool
+	// Waiting reports <WAITING_FOR_EXTERNAL/>: end the run cleanly but keep
+	// the autopilot goal. Complete wins when both markers appear.
+	Waiting bool
 }
 
-func (a *Agent) runAutopilotStrategist(ctx context.Context, lastAssistantText string) (*strategistResult, error) {
-	goal := a.getAutopilotGoal()
-	contextStr := a.extractStrategistContext()
-
-	systemPrompt := `You are an autonomous task strategist embedded in a coding agent running in autopilot mode.
+// autopilotStrategistSystemPrompt is the strategist's instructions. It is a
+// package constant so tests can pin the exact contract the strategist sees.
+const autopilotStrategistSystemPrompt = `You are an autonomous task strategist embedded in a coding agent running in autopilot mode.
 
 Your role is to analyze the current conversation state and decide what the agent should do next. You have full visibility into the conversation history (summary of earlier work + recent exchanges).
 
@@ -61,10 +102,24 @@ IMPORTANT — Completion signal format:
 - If the goal is NOT yet achieved and you want the agent to CONTINUE working, you MUST NOT emit <GOAL_ACHIEVED/> — even to negate it. Do not write "don't emit <GOAL_ACHIEVED/>", do not quote it, do not mention it. Just give the next instruction plainly. Any appearance of <GOAL_ACHIEVED/> in your response is treated as a stop signal.
 - Remember: false completion wastes the user's time because they must manually check and redo incomplete work. When in doubt, continue — not stop.
 
+Waiting for external state:
+- Use the wait signal ONLY when no actionable work remains right now and the next real progress depends on an external event: PR review/merge, a CI run, an external test suite or deployment, human approval or manual action, a cron schedule, or another external service.
+- Format: start your response with <WAITING_FOR_EXTERNAL/> on the first line, then put one concise reason on the next line (a single line; for example "Waiting for PR review" or "Waiting for CI run to finish").
+- Do NOT emit it while work remains, while verification is incomplete, or as an excuse to stop. If you can still verify, fix, or advance the goal, give guidance instead.
+- It is mutually exclusive with <GOAL_ACHIEVED/>. If the goal is complete, emit only the completion marker — completion wins when both would apply.
+- The wait signal ends the current run cleanly while the autopilot goal stays open; the next cron or user trigger resumes the same goal. No guidance is injected.
+- If the external event has a predictable time, prefer telling the agent to schedule a one-shot cron before ending, e.g. cron_create(one_shot=true, after="3m", prompt="Re-check CI and continue") — this is the correct way to wait longer than a short sleep.
+
 If and only if ALL the above conditions are met, start your response with <GOAL_ACHIEVED/> on the first line and provide a brief summary on the following line.
 
 Be specific and actionable. Reference concrete findings from the conversation. Do not repeat generic advice. Do not hedge — give a clear, confident direction.
-Your response will be injected directly as a user message into the agent's next turn, so write it as a direct instruction to the agent.`
+Unless you emit a stop signal, your response will be injected directly as a user message into the agent's next turn, so write it as a direct instruction to the agent.`
+
+func (a *Agent) runAutopilotStrategist(ctx context.Context, lastAssistantText string) (*strategistResult, error) {
+	goal := a.getAutopilotGoal()
+	contextStr := a.extractStrategistContext()
+
+	systemPrompt := autopilotStrategistSystemPrompt
 
 	userPrompt := fmt.Sprintf(`## Autopilot Goal
 %s
@@ -108,9 +163,15 @@ What should the agent do next?`, goal, contextStr, lastAssistantText, a.autopilo
 
 	if strings.Contains(upper, strategistCompleteMarker) {
 		result.Complete = true
+	} else if strings.Contains(upper, strategistWaitingMarker) {
+		// Completion precedence: <GOAL_ACHIEVED/> is checked first, so a
+		// response carrying both markers finishes the goal instead of
+		// silently parking it.
+		result.Waiting = true
+		result.Guidance = compactStrategistWaitReason(stripStrategistWaitingMarker(result.Guidance))
 	}
 
-	debug.Log("agent", "autopilot strategist: complete=%t guidance_len=%d", result.Complete, len(result.Guidance))
+	debug.Log("agent", "autopilot strategist: complete=%t waiting=%t guidance_len=%d", result.Complete, result.Waiting, len(result.Guidance))
 	return result, nil
 }
 

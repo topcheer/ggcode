@@ -274,6 +274,22 @@ func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatRes
 					st.asyncVerifyStats = runStats
 				}
 				return chatTurnFatal, nil
+			} else if result.Waiting {
+				// External wait: end the current run cleanly but keep the goal
+				// open so a later cron/user-triggered run can resume it. No
+				// guidance is injected - repeating the full goal/strategy in
+				// context is exactly the churn this signal replaces.
+				reason := result.Guidance
+				if reason == "" {
+					reason = "no actionable work remains until the external state changes"
+				}
+				debug.Log("agent", "Iteration %d: strategist declared external wait: %s", iter+1, reason)
+				onEvent(provider.StreamEvent{
+					Type:       provider.StreamEventSystem,
+					Text:       fmt.Sprintf("[Strategist: waiting for external state - %s]", reason),
+					SystemRich: true,
+				})
+				return chatTurnFatal, nil
 			} else if result.Guidance != "" {
 				debug.Log("agent", "Iteration %d: strategist injecting guidance (%d chars)", iter+1, len(result.Guidance))
 				a.contextManager.Add(provider.Message{

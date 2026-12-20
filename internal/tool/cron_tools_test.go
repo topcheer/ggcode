@@ -607,3 +607,47 @@ func TestCronCreateTool_ExecuteFiresOneShot(t *testing.T) {
 		t.Error("expected NextFire to be set")
 	}
 }
+
+func TestParseCronDelay(t *testing.T) {
+	cases := []struct {
+		name         string
+		after        string
+		afterSeconds *int
+		want         time.Duration
+		wantErr      bool
+	}{
+		{name: "no delay", want: 0},
+		{name: "after minutes", after: "3m", want: 3 * time.Minute},
+		{name: "after seconds", after: "90s", want: 90 * time.Second},
+		{name: "after hours", after: "1h", want: time.Hour},
+		{name: "after with surrounding spaces", after: " 1h ", want: time.Hour},
+		{name: "after_seconds", afterSeconds: intPtr(90), want: 90 * time.Second},
+		{name: "exactly 90 days", after: "2160h", want: maxCronDelay},
+		{name: "after and after_seconds conflict", after: "3m", afterSeconds: intPtr(90), wantErr: true},
+		{name: "invalid duration", after: "soon", wantErr: true},
+		{name: "bare number has no unit", after: "3", wantErr: true},
+		{name: "zero duration", after: "0s", wantErr: true},
+		{name: "negative duration", after: "-1m", wantErr: true},
+		{name: "zero seconds", afterSeconds: intPtr(0), wantErr: true},
+		{name: "negative seconds", afterSeconds: intPtr(-5), wantErr: true},
+		{name: "over 90 days", after: "2161h", wantErr: true},
+		{name: "over 90 days in seconds", afterSeconds: intPtr(int(maxCronDelay/time.Second) + 1), wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseCronDelay(tc.after, tc.afterSeconds)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parseCronDelay(%q, %v) = %v, want an error", tc.after, tc.afterSeconds, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseCronDelay(%q, %v) error = %v", tc.after, tc.afterSeconds, err)
+			}
+			if got != tc.want {
+				t.Fatalf("parseCronDelay(%q, %v) = %v, want %v", tc.after, tc.afterSeconds, got, tc.want)
+			}
+		})
+	}
+}

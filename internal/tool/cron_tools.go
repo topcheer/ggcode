@@ -18,8 +18,10 @@ type CronCreateTool struct {
 
 func (t CronCreateTool) Name() string { return "cron_create" }
 func (t CronCreateTool) Description() string {
-	return "Create a scheduled job that enqueues a prompt at cron-specified intervals. " +
-		"Set recurring=false for one-shot reminders (in-memory only, not persisted). " +
+	return "Create a scheduled job that enqueues a prompt at cron-specified intervals, or a deferred one-shot. " +
+		"Two one-shot forms: one_shot=true plus a cron expression is an in-memory one-shot (recurring=false stays in-memory and is not persisted); " +
+		"after/after_seconds is a durable delayed one-shot that fires once at now+delay, removes itself, and is persisted across restarts - no cron expression needed. " +
+		"Copyable delayed example: cron_create(one_shot=true, after=\"3m\", prompt=\"Re-check CI and continue\", description=\"Re-check CI\"). " +
 		"One-shot jobs whose computed next fire is more than 90 days away are rejected unless far=true - " +
 		"far-future one-shot schedules are almost always a cron field parsing slip. " +
 		"A time-only one-shot whose target time has already passed today rolls the fire to tomorrow (+~24h) and is rejected unless tomorrow=true; " +
@@ -32,7 +34,15 @@ func (t CronCreateTool) Parameters() json.RawMessage {
 	"properties": {
 		"cron": {
 			"type": "string",
-			"description": "Cron expression (e.g. '*/5 * * * *' for every 5 minutes)"
+			"description": "Cron expression (e.g. '*/5 * * * *' for every 5 minutes). Exactly one of cron, after, or after_seconds is required."
+		},
+		"after": {
+			"type": "string",
+			"description": "Durable one-shot delay as a Go duration string (e.g. \"90s\", \"3m\", \"1h\"). Mutually exclusive with cron and after_seconds; implies a one-shot job that fires once at now+after, is removed automatically, and persists across restarts."
+		},
+		"after_seconds": {
+			"type": "integer",
+			"description": "Durable one-shot delay in whole seconds (e.g. 180). Equivalent to after=\"180s\"; mutually exclusive with cron and after."
 		},
 		"prompt": {
 			"type": "string",
@@ -68,7 +78,6 @@ func (t CronCreateTool) Parameters() json.RawMessage {
 		}
 	},
 	"required": [
-		"cron",
 		"prompt",
 		"description"
 	]
@@ -79,23 +88,62 @@ func (t CronCreateTool) Execute(_ context.Context, input json.RawMessage) (Resul
 		return Result{IsError: true, Content: "cron_create: scheduler not available"}, nil
 	}
 	var args struct {
-		Cron        string `json:"cron"`
-		Prompt      string `json:"prompt"`
-		Recurring   *bool  `json:"recurring"`
-		OneShot     *bool  `json:"one_shot"`
-		Far         *bool  `json:"far"`
-		Tomorrow    *bool  `json:"tomorrow"`
-		QueueIfBusy *bool  `json:"queue_if_busy"`
-		FarAck      *bool  `json:"far_horizon_ack"`
+		Cron         string `json:"cron"`
+		After        string `json:"after"`
+		AfterSeconds *int   `json:"after_seconds"`
+		Prompt       string `json:"prompt"`
+		Recurring    *bool  `json:"recurring"`
+		OneShot      *bool  `json:"one_shot"`
+		Far          *bool  `json:"far"`
+		Tomorrow     *bool  `json:"tomorrow"`
+		QueueIfBusy  *bool  `json:"queue_if_busy"`
+		FarAck       *bool  `json:"far_horizon_ack"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("invalid input: %v", err)}, nil
 	}
-	if args.Cron == "" {
-		return Result{IsError: true, Content: "cron expression is required"}, nil
-	}
 	if args.Prompt == "" {
 		return Result{IsError: true, Content: "prompt is required"}, nil
+	}
+
+	delay, err := parseCronDelay(args.After, args.AfterSeconds)
+	if err != nil {
+		return Result{IsError: true, Content: err.Error()}, nil
+	}
+	if args.Cron == "" && delay == 0 {
+		return Result{IsError: true, Content: "exactly one of cron, after, or after_seconds is required: pass a cron expression, or a delay such as after=\"3m\""}, nil
+	}
+	if args.Cron != "" && delay > 0 {
+		return Result{IsError: true, Content: "cron and after/after_seconds are mutually exclusive: pass either a cron expression or a delay (e.g. after=\"3m\"), not both"}, nil
+	}
+
+	queueIfBusy := false
+	if args.QueueIfBusy != nil {
+		queueIfBusy = *args.QueueIfBusy
+	}
+
+	// Delay mode: a durable one-shot at now+delay. Delay implies one-shot, so
+	// an explicit recurring=true or one_shot=false is a contradictory intent
+	// and is rejected instead of silently overridden.
+	if delay > 0 {
+		if args.Recurring != nil && *args.Recurring {
+			return Result{IsError: true, Content: fmt.Sprintf("after/after_seconds imply a one-shot job; recurring=true conflicts with a %s delay", delay)}, nil
+		}
+		if args.OneShot != nil && !*args.OneShot {
+			return Result{IsError: true, Content: fmt.Sprintf("after/after_seconds create a one-shot job; one_shot=false conflicts with a %s delay", delay)}, nil
+		}
+		fireAt := time.Now().Add(delay)
+		job, err := t.Scheduler.CreateOneShotAt(fireAt, args.Prompt, queueIfBusy)
+		if err != nil {
+			return Result{IsError: true, Content: err.Error()}, nil
+		}
+		note := "(durable one-shot: fires once and is removed automatically; persisted across restarts)"
+		note += fmt.Sprintf("\nnext fire: %s (%s from now)", job.NextFire.Format("2006-01-02 15:04"), humanDelta(time.Until(job.NextFire)))
+		content, err := jsonContentWithNote(job, note)
+		if err != nil {
+			return Result{IsError: true, Content: fmt.Sprintf("cron_create: %v", err)}, nil
+		}
+		return Result{Content: content}, nil
 	}
 
 	recurring := true
@@ -107,11 +155,6 @@ func (t CronCreateTool) Execute(_ context.Context, input json.RawMessage) (Resul
 	// expected to exceed 5 minutes (sleep-discipline routing).
 	if args.OneShot != nil && *args.OneShot {
 		recurring = false
-	}
-
-	queueIfBusy := false
-	if args.QueueIfBusy != nil {
-		queueIfBusy = *args.QueueIfBusy
 	}
 
 	// #5353 far-future one-shot trap: two seats (OBS-041, OBS-049) deleted and
@@ -173,7 +216,6 @@ func (t CronCreateTool) Execute(_ context.Context, input json.RawMessage) (Resul
 	}
 
 	var job cron.Job
-	var err error
 	if far {
 		job, err = t.Scheduler.CreateAcknowledgedFar(args.Cron, args.Prompt, recurring, queueIfBusy, true)
 	} else {
@@ -293,6 +335,42 @@ func humanDelta(d time.Duration) string {
 }
 
 const oneShotFarFutureDays = 90
+
+// maxCronDelay bounds after/after_seconds one-shot delays. Anything further
+// out is almost certainly a unit slip (e.g. "90m" written as "90h").
+const maxCronDelay = 90 * 24 * time.Hour
+
+// parseCronDelay validates the simple delay inputs of cron_create. Exactly
+// one of after (Go duration string) and afterSeconds (integer seconds) may be
+// set; no delay at all is valid (the cron-expression path) and returns 0.
+func parseCronDelay(after string, afterSeconds *int) (time.Duration, error) {
+	after = strings.TrimSpace(after)
+	if after != "" && afterSeconds != nil {
+		return 0, fmt.Errorf("after and after_seconds are mutually exclusive: pass only one of them (e.g. after=\"3m\" or after_seconds=180)")
+	}
+	if after == "" && afterSeconds == nil {
+		return 0, nil
+	}
+
+	var d time.Duration
+	if after != "" {
+		parsed, err := time.ParseDuration(after)
+		if err != nil {
+			return 0, fmt.Errorf("invalid after duration %q: use a Go duration string such as \"90s\", \"3m\", or \"1h\"", after)
+		}
+		d = parsed
+	} else {
+		d = time.Duration(*afterSeconds) * time.Second
+	}
+
+	if d <= 0 {
+		return 0, fmt.Errorf("cron delay must be positive: use after=\"90s\"/\"3m\"/\"1h\" or after_seconds > 0")
+	}
+	if d > maxCronDelay {
+		return 0, fmt.Errorf("cron delay %s exceeds the 90-day limit: use a shorter after duration such as \"3m\" or \"1h\"", d)
+	}
+	return d, nil
+}
 
 func oneShotFarFutureRejection(next time.Time, days int) string {
 	return fmt.Sprintf(
