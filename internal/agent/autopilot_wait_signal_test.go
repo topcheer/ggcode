@@ -90,6 +90,25 @@ func TestStrategistWaitMarkerParsing(t *testing.T) {
 			wantGuidance: "<GOAL_ACHIEVED/>\n<WAITING_FOR_EXTERNAL/>\nAll work is verified.",
 		},
 		{
+			name:         "marker after leading whitespace on its own line",
+			response:     "  \t<Waiting_For_External/>   Deploy pending.",
+			wantWaiting:  true,
+			wantGuidance: "Deploy pending.",
+		},
+		{
+			// The marker quoted or negated inside guidance is vocabulary, not a
+			// signal: parking the run on it would stop work the strategist asked
+			// to continue.
+			name:         "marker quoted inside guidance is not a wait",
+			response:     "Do not emit <WAITING_FOR_EXTERNAL/> yet: the build is still broken. Run go test ./... and fix the failures.",
+			wantGuidance: "Do not emit <WAITING_FOR_EXTERNAL/> yet: the build is still broken. Run go test ./... and fix the failures.",
+		},
+		{
+			name:         "marker at the end of a guidance sentence is not a wait",
+			response:     "Continue with step 2, then 3; only stop with <waiting_for_external/> once CI is green.",
+			wantGuidance: "Continue with step 2, then 3; only stop with <waiting_for_external/> once CI is green.",
+		},
+		{
 			name:         "plain guidance is not a wait",
 			response:     "Continue with step 2.",
 			wantGuidance: "Continue with step 2.",
@@ -357,9 +376,60 @@ func TestStrategistPromptDocumentsWaitingSignal(t *testing.T) {
 		"completion wins",
 		"autopilot goal stays open",
 		`cron_create(one_shot=true, after="3m"`,
+		"never write <WAITING_FOR_EXTERNAL/> inside guidance",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("strategist system prompt must mention %q", want)
 		}
+	}
+}
+
+// A strategist that mentions the marker inside its guidance (a negation) is
+// giving guidance: the run continues with it injected instead of parking.
+func TestAutopilotQuotedWaitMarkerIsGuidance(t *testing.T) {
+	guidance := "Do not emit <WAITING_FOR_EXTERNAL/> yet: the build is still broken. Run go test ./... and fix the failures."
+	p := &waitSignalProvider{strategistResponses: []string{
+		guidance,
+		"<GOAL_ACHIEVED/>\nAll green.",
+	}}
+	a := newWaitSignalAgent(p, "get the build green")
+
+	events, err := collectSystemEvents(a, "go")
+	if err != nil {
+		t.Fatalf("run error = %v", err)
+	}
+	if got := atomic.LoadInt32(&p.turns); got != 2 {
+		t.Fatalf("model turns = %d, want 2 (the quoted marker must not end the run)", got)
+	}
+	if strings.Contains(strings.Join(events, "\n"), "waiting for external state") {
+		t.Fatalf("a quoted marker must not render as a wait; events:\n%s", strings.Join(events, "\n"))
+	}
+	found := false
+	for _, msg := range agentMessages(t, a) {
+		if msg.Role == "user" && strings.Contains(textOf(msg), guidance) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the guidance carrying the quoted marker must be injected verbatim")
+	}
+}
+
+// The parked goal says how it resumes, so a wait is never mistaken for a
+// finished session.
+func TestAutopilotWaitSignalSaysHowItResumes(t *testing.T) {
+	p := &waitSignalProvider{strategistResponses: []string{"<WAITING_FOR_EXTERNAL/>\nWaiting for CI."}}
+	a := newWaitSignalAgent(p, "watch CI")
+
+	events, err := collectSystemEvents(a, "go")
+	if err != nil {
+		t.Fatalf("run error = %v", err)
+	}
+	joined := strings.Join(events, "\n")
+	if !strings.Contains(joined, "Autopilot goal kept open - it resumes on your next message or on a scheduled cron") {
+		t.Fatalf("the wait must say how the goal resumes; events:\n%s", joined)
+	}
+	if strings.Count(joined, "Autopilot goal kept open") != 1 {
+		t.Fatalf("resume hint = %d, want exactly 1; events:\n%s", strings.Count(joined, "Autopilot goal kept open"), joined)
 	}
 }

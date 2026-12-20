@@ -32,10 +32,30 @@ func stripStrategistCompleteMarker(s string) string {
 }
 
 func stripStrategistWaitingMarker(s string) string {
-	if idx := indexFoldASCII(s, strategistWaitingMarker); idx >= 0 {
+	if idx := strategistWaitingMarkerIndex(s); idx >= 0 {
 		return strings.TrimSpace(s[idx+len(strategistWaitingMarker):])
 	}
 	return s
+}
+
+// strategistWaitingMarkerIndex returns the byte offset at which the waiting
+// marker starts a line of s (leading whitespace allowed, ASCII case-
+// insensitive), or -1. The marker is a signal, not vocabulary: a guidance that
+// mentions it mid-sentence - "do not emit <WAITING_FOR_EXTERNAL/> yet,
+// continue with X" - is guidance, and parking the run on it would silently
+// stop work that the strategist explicitly asked to continue. The completion
+// marker is handled the same way its prompt demands it: never mentioned
+// unless meant.
+func strategistWaitingMarkerIndex(s string) int {
+	offset := 0
+	for _, line := range strings.Split(s, "\n") {
+		lead := len(line) - len(strings.TrimLeft(line, " \t\r"))
+		if indexFoldASCII(line[lead:], strategistWaitingMarker) == 0 {
+			return offset + lead
+		}
+		offset += len(line) + 1
+	}
+	return -1
 }
 
 // compactStrategistWaitReason reduces a strategist waiting reason to a single
@@ -106,6 +126,7 @@ Waiting for external state:
 - Use the wait signal ONLY when no actionable work remains right now and the next real progress depends on an external event: PR review/merge, a CI run, an external test suite or deployment, human approval or manual action, a cron schedule, or another external service.
 - Format: start your response with <WAITING_FOR_EXTERNAL/> on the first line, then put one concise reason on the next line (a single line; for example "Waiting for PR review" or "Waiting for CI run to finish").
 - Do NOT emit it while work remains, while verification is incomplete, or as an excuse to stop. If you can still verify, fix, or advance the goal, give guidance instead.
+- The marker is a signal, not vocabulary: never write <WAITING_FOR_EXTERNAL/> inside guidance - do not quote it, do not negate it, do not tell the agent not to emit it. To continue, just give the next instruction plainly.
 - It is mutually exclusive with <GOAL_ACHIEVED/>. If the goal is complete, emit only the completion marker — completion wins when both would apply.
 - The wait signal ends the current run cleanly while the autopilot goal stays open; the next cron or user trigger resumes the same goal. No guidance is injected.
 - If the external event has a predictable time, prefer telling the agent to schedule a one-shot cron before ending, e.g. cron_create(one_shot=true, after="3m", prompt="Re-check CI and continue") — this is the correct way to wait longer than a short sleep.
@@ -163,12 +184,14 @@ What should the agent do next?`, goal, contextStr, lastAssistantText, a.autopilo
 
 	if strings.Contains(upper, strategistCompleteMarker) {
 		result.Complete = true
-	} else if strings.Contains(upper, strategistWaitingMarker) {
+	} else if idx := strategistWaitingMarkerIndex(result.Guidance); idx >= 0 {
 		// Completion precedence: <GOAL_ACHIEVED/> is checked first, so a
 		// response carrying both markers finishes the goal instead of
-		// silently parking it.
+		// silently parking it. The waiting marker counts only at the start of
+		// a line: an in-sentence mention is guidance (see
+		// strategistWaitingMarkerIndex).
 		result.Waiting = true
-		result.Guidance = compactStrategistWaitReason(stripStrategistWaitingMarker(result.Guidance))
+		result.Guidance = compactStrategistWaitReason(result.Guidance[idx+len(strategistWaitingMarker):])
 	}
 
 	debug.Log("agent", "autopilot strategist: complete=%t waiting=%t guidance_len=%d", result.Complete, result.Waiting, len(result.Guidance))
