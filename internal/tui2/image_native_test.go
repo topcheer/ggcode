@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -259,19 +258,32 @@ func TestNativeImagePlanITerm2AndTmuxPassthrough(t *testing.T) {
 	})
 }
 
+// primeNativeThumb makes the thumbnail pipeline synchronous for a test: it
+// decodes ref, stores the cache entry and pre-renders the PNG payload for the
+// cell box a maxRows thumbnail uses, so the next draw records the image.
+func primeNativeThumb(t *testing.T, sh *Shell, ref ImageRef, maxRows int) {
+	t.Helper()
+	img, err := decodeImageRef(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := ref.cacheKey()
+	sh.imageCachePut(key, img, nil)
+	cols, rows := sh.thumbCellSizeKey(key, ref, maxRows)
+	pxW, pxH := thumbPixelBox(cols, rows)
+	sh.imageMu.Lock()
+	defer sh.imageMu.Unlock()
+	c := sh.imageCache[key]
+	c.thumbPNG = map[string][]byte{fmt.Sprintf("%dx%d", pxW, pxH): encodeThumbPNG(img, pxW, pxH)}
+}
+
 func TestNativeImageDrawClipsToViewport(t *testing.T) {
 	path := writeTestPNG(t)
 	sim := newSim(t, 40, 20)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	sh := New(Options{App: app, SessionName: "native-clip", Backend: &fakeBackend{}, ImageProtocol: imageproto.Kitty})
 	ref := ImageRef{Path: path, Label: "dot.png", Source: "test"}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sh.imageMu.Lock()
-	sh.imageEncoded = map[string][]byte{ref.cacheKey(): data}
-	sh.imageMu.Unlock()
+	primeNativeThumb(t, sh, ref, 8)
 	node := sh.imageEntryNode("clip.image", ref, 8)
 	node.SetBounds(core.Rect{X: 10, Y: 5, W: 20, H: 8})
 	var draws []core.ImageDraw
