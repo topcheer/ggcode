@@ -64,9 +64,18 @@ func TestSubagentStreamingFeedsSidebarAndPanel(t *testing.T) {
 	if got := uiEval(t, app, func() int { return len(sh.agentEntries) }); got != 1 {
 		t.Fatalf("tracked agent entries = %d, want 1", got)
 	}
-	// Open the live panel while the subagent is still streaming.
+	// Open the Agents & teams panel while the subagent is still streaming:
+	// the row is a hotspot carrying only its name and status, never the
+	// streamed text; Enter opens the selected agent's full-screen view, which
+	// then follows the stream live.
 	typeAndEnter(sim, "/agents")
 	waitText(t, app, sim, "Agents & teams")
+	waitText(t, app, sim, "sa-1")
+	waitNoText(t, app, sim, "first chunk")
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "view opens from the agents panel", func() bool {
+		return sh.agentView != nil && sh.agentView.agentID == "sa-1" && !sh.agentsOpen
+	})
 	waitText(t, app, sim, "first chunk")
 	close(release)
 	waitForUI(t, app, "subagent completes in panel", func() bool {
@@ -76,7 +85,7 @@ func TestSubagentStreamingFeedsSidebarAndPanel(t *testing.T) {
 	waitText(t, app, sim, "second chunk")
 	waitText(t, app, sim, "final report")
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
-	waitNoText(t, app, sim, "Agents & teams")
+	waitForUI(t, app, "view closes", func() bool { return sh.agentView == nil })
 	waitText(t, app, sim, "leader done")
 	// The frozen duration is stamped on completion.
 	if got := uiEval(t, app, func() time.Duration { return sh.agents["sa-1"].Duration }); got <= 0 {
@@ -276,7 +285,7 @@ func TestAgentViewOpenersCoverListPanelsAndAgentsDialog(t *testing.T) {
 	sh.HandleAgentUpdate(AgentUpdate{ID: "a-done", Name: "finisher", Kind: "subagent", Status: "done", Result: "finished text", Done: true})
 
 	// Subagents list panel: Enter opens the selected (first) agent.
-	sh.OpenSubagents()
+	uiEval(t, app, func() bool { sh.OpenSubagents(); return true })
 	waitText(t, app, sim, "Subagents")
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForUI(t, app, "view opens from subagents panel", func() bool {
@@ -287,7 +296,7 @@ func TestAgentViewOpenersCoverListPanelsAndAgentsDialog(t *testing.T) {
 	waitForUI(t, app, "view closes", func() bool { return sh.agentView == nil })
 
 	// /agents overview: Enter opens the first running agent.
-	sh.OpenAgents()
+	uiEval(t, app, func() bool { sh.OpenAgents(); return true })
 	waitText(t, app, sim, "Agents & teams")
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForUI(t, app, "view opens from agents dialog", func() bool {
@@ -303,10 +312,125 @@ func TestAgentViewOpenersCoverListPanelsAndAgentsDialog(t *testing.T) {
 		sh.agents["a-running"].Status = "done"
 		return true
 	})
-	sh.OpenAgents()
+	uiEval(t, app, func() bool { sh.OpenAgents(); return true })
 	waitText(t, app, sim, "Agents & teams")
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForUI(t, app, "view opens for the latest agent", func() bool {
 		return sh.agentView != nil && sh.agentView.agentID == "a-done"
 	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "view closes", func() bool { return sh.agentView == nil })
+
+	// ↑↓ move the cursor: Enter opens the agent under the cursor, not the
+	// first one. (Both are done now, so the latest agent is pre-selected.)
+	uiEval(t, app, func() bool { sh.OpenAgents(); return true })
+	waitText(t, app, sim, "Agents & teams")
+	sim.InjectKey(tcell.KeyUp, 0, 0)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "Enter opens the selected agent", func() bool {
+		return sh.agentView != nil && sh.agentView.agentID == "a-running" && !sh.agentsOpen
+	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "view closes", func() bool { return sh.agentView == nil })
+}
+
+// TestAgentsPanelShowsStatusOnlyAndRowsAreHotspots pins the Agents & teams
+// panel contract: rows carry only status, elapsed time, current tool and team
+// (never the agent's task or output), teammates can sit at idle, the cursor
+// lands on the primary agent and clicking a row moves it.
+func TestAgentsPanelShowsStatusOnlyAndRowsAreHotspots(t *testing.T) {
+	// 140 columns: the dialog caps at 70% width, and the rows must fit
+	// "name  status · elapsed · tool" without truncating the tool.
+	sim := newSim(t, 140, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "agents-status", Backend: &fakeBackend{}})
+	sh.elapsedTickInterval = 20 * time.Millisecond
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	resizeSim(t, sim, 140, 32)
+	sh.HandleAgentUpdate(AgentUpdate{ID: "tm-1", Name: "ops-infra", Kind: "teammate", TeamID: "team-1", Status: "idle", Text: "SECRET-TASK-TEXT"})
+	sh.HandleAgentUpdate(AgentUpdate{ID: "tm-2", Name: "backend-svc", Kind: "teammate", TeamID: "team-1", Status: "working", CurrentTool: "run_command", Text: "SECRET-BODY-TEXT"})
+	uiEval(t, app, func() bool {
+		sh.agents["tm-1"].StartedAt = time.Now().Add(-90 * time.Second)
+		sh.agents["tm-2"].StartedAt = time.Now().Add(-3 * time.Second)
+		return true
+	})
+	uiEval(t, app, func() bool { sh.OpenAgents(); return true })
+	waitText(t, app, sim, "Agents & teams")
+	text := waitText(t, app, sim, "ops-infra")
+	for _, want := range []string{"idle", "1m30s", "backend-svc", "working", "run_command", "2 agents · 1 active"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("agents panel missing %q:\n%s", want, text)
+		}
+	}
+	for _, banned := range []string{"SECRET-TASK-TEXT", "SECRET-BODY-TEXT", "waiting for output"} {
+		if strings.Contains(text, banned) {
+			t.Fatalf("agents panel leaks %q:\n%s", banned, text)
+		}
+	}
+	// The running agent is the primary one, so the cursor starts on its row
+	// and the detail pane is its status card (facts only, no messages).
+	waitText(t, app, sim, "id: tm-2")
+	card := uiEval(t, app, func() string { return sh.agentOverviewDetail(sh.agentsPanel, 0) })
+	for _, want := range []string{"# backend-svc", "kind: teammate", "id: tm-2", "team: team-1", "tool: run_command"} {
+		if !strings.Contains(card, want) {
+			t.Fatalf("status card missing %q:\n%s", want, card)
+		}
+	}
+	if strings.Contains(card, "SECRET-BODY-TEXT") {
+		t.Fatalf("status card leaks the agent's text:\n%s", card)
+	}
+	items := uiEval(t, app, func() string {
+		var b strings.Builder
+		for _, it := range sh.agentOverviewItems("") {
+			b.WriteString(it.Label + " | " + it.Description + "\n")
+		}
+		return b.String()
+	})
+	for _, want := range []string{"ops-infra | idle · 1m30s", "backend-svc | working · ", "s · run_command"} {
+		if !strings.Contains(items, want) {
+			t.Fatalf("rows missing %q:\n%s", want, items)
+		}
+	}
+	// Rows are hotspots: clicking the idle teammate's row moves the cursor
+	// and the status card follows.
+	y := settledRowContaining(t, app, sim, "ops-infra")
+	if y < 0 {
+		t.Fatalf("ops-infra row not found:\n%s", uiText(t, app, sim))
+	}
+	clickCell(t, sim, strings.Index(strings.Split(uiText(t, app, sim), "\n")[y], "ops-infra")+2, y)
+	waitText(t, app, sim, "id: tm-1")
+	if got := uiEval(t, app, func() string {
+		item, _ := sh.agentsPanel.selected()
+		return item.ID
+	}); got != "tm-1" {
+		t.Fatalf("clicked row selection = %q, want tm-1", got)
+	}
+	text = uiText(t, app, sim)
+	if strings.Contains(text, "SECRET-TASK-TEXT") {
+		t.Fatalf("status card leaks the agent's task text:\n%s", text)
+	}
+
+	// Enter opens the clicked agent; ←/→ then switch the full-screen view
+	// between the agents in place, wrapping around at both ends.
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "Enter opens the clicked agent", func() bool {
+		return sh.agentView != nil && sh.agentView.agentID == "tm-1" && !sh.agentsOpen
+	})
+	waitText(t, app, sim, "switch agent")
+	sim.InjectKey(tcell.KeyRight, 0, 0)
+	waitForUI(t, app, "→ switches to the next agent", func() bool {
+		return sh.agentView != nil && sh.agentView.agentID == "tm-2"
+	})
+	waitText(t, app, sim, "backend-svc")
+	sim.InjectKey(tcell.KeyRight, 0, 0)
+	waitForUI(t, app, "→ wraps to the first agent", func() bool {
+		return sh.agentView != nil && sh.agentView.agentID == "tm-1"
+	})
+	sim.InjectKey(tcell.KeyLeft, 0, 0)
+	waitForUI(t, app, "← wraps back to the last agent", func() bool {
+		return sh.agentView != nil && sh.agentView.agentID == "tm-2"
+	})
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "view closes", func() bool { return sh.agentView == nil })
 }

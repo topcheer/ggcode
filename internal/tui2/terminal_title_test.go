@@ -60,6 +60,48 @@ func TestShellUpdatesStaticTerminalTitle(t *testing.T) {
 	}
 }
 
+// The agent's working directory moves into a git worktree when enter_worktree
+// runs; the terminal title and the sidebar's workspace label track the
+// workspace the terminal is attached to, and the worktree shows up as the
+// branch instead.
+func TestTerminalTitleIgnoresAgentWorktreeSwitch(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{Model: "glm-5.4", WorkingDir: "/tmp/TailCoop", Mode: "bypass"}}
+	sh := New(Options{App: app, SessionName: "tail", Backend: backend, ActiveWorkspace: "/tmp/TailCoop"})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	if got := uiEval(t, app, func() string { return sim.GetTitle() }); got != "TailCoop [glm-5.4]" {
+		t.Fatalf("initial terminal title = %q, want %q", got, "TailCoop [glm-5.4]")
+	}
+
+	uiEval(t, app, func() bool {
+		backend.mu.Lock()
+		backend.info.WorkingDir = "/tmp/TailCoop/.ggcode/worktrees/split-tunnel-design"
+		backend.mu.Unlock()
+		sh.running = true
+		sh.updateInfo()
+		return true
+	})
+	if got := uiEval(t, app, func() string { return sim.GetTitle() }); got != "> TailCoop [glm-5.4]" {
+		t.Fatalf("terminal title followed the agent into its worktree: %q", got)
+	}
+	if got := uiEval(t, app, func() string { return sh.workspaceText.Value }); got != displayWorkspacePath("/tmp/TailCoop") {
+		t.Fatalf("sidebar workspace label = %q, want %q", got, displayWorkspacePath("/tmp/TailCoop"))
+	}
+
+	// Without an attached workspace the agent's directory is still the
+	// fallback (the previous behaviour).
+	uiEval(t, app, func() bool {
+		sh.opts.ActiveWorkspace = ""
+		sh.updateInfo()
+		return true
+	})
+	if got := uiEval(t, app, func() string { return sim.GetTitle() }); got != "> split-tunnel-design [glm-5.4]" {
+		t.Fatalf("fallback terminal title = %q, want the agent directory", got)
+	}
+}
+
 func TestRunTurnMarksTerminalTitleActive(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})

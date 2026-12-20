@@ -503,6 +503,10 @@ var zhUIStrings = map[string]string{
 	"waiting for output…":              "等待输出…",
 	"completed without textual output": "完成，无文本输出",
 	"esc back · click rows to expand":  "Esc 返回 · 点击行展开",
+	"←/→ switch agent":                 "←/→ 切换代理",
+	"Agents & teammates":               "代理与队友",
+	"Filter agents…":                   "筛选代理…",
+	"no agents yet":                    "暂无代理",
 	"structured events unavailable · showing live text only": "结构化事件不可用 · 仅显示实时文本",
 }
 

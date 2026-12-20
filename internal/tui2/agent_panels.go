@@ -177,7 +177,8 @@ func (s *Shell) OpenAgentLive(agentID string) {
 	}
 }
 
-// agentLiveCounts reports active and total tracked subagents/teammates.
+// agentLiveCounts reports working (not done, not idle/shutdown) and total
+// tracked subagents/teammates.
 func (s *Shell) agentLiveCounts() (active, total int) {
 	for _, id := range s.agentOrder {
 		st := s.agents[id]
@@ -185,7 +186,7 @@ func (s *Shell) agentLiveCounts() (active, total int) {
 			continue
 		}
 		total++
-		if !st.Done {
+		if agentIsActive(st) {
 			active++
 		}
 	}
