@@ -80,8 +80,24 @@
 
 <!-- verification_scope: build-only -->
 
-- [ ] T037 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
-- [ ] T038 Deploy/smoke: build binary, `--version`, run focused reliability scenarios; capture `/tmp/agent-reliability-smoke.txt`
+- [X] T037 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
+- [X] T038 Deploy/smoke: build binary, `--version`, run focused reliability scenarios; capture `/tmp/agent-reliability-smoke.txt`
+
+### T038 Per-Story Verification Results (2026-12-21, build-only)
+
+**Gates**: `go build -tags goolm ./...` PASS; `go vet -tags goolm` on subagent/tool/tui2/agentruntime/cmd/wailskit PASS; full `make test` PASS (all packages `ok`, legacy tui excluded); focused `-race` runs on the new reliability tests PASS; smoke binary `/tmp/ggcode-agent-reliability --version` → `dev`; `/tmp/agent-reliability-smoke.txt` → 26 PASS / 0 FAIL.
+
+**Note**: `make verify-ci` reaches the goroutine-protection gate and fails on 3 pre-existing unprotected goroutines untouched by this PR (`internal/auth/deveco_login.go:131,192`, `internal/tool/screen_ring.go:104`); its darwin `CGO_ENABLED=0` vet also trips the pre-existing `desktop_ax_live_common_test.go` symbol mismatch. Both are environment/pre-existing, not introduced here.
+
+| Story | Result | Evidence |
+|---|---|---|
+| US1 Spawn 拒绝不假成功 | PASS | `TestSpawnAgentToolRejectsSyntheticSpawn`, `TestUseNamedAgentRejectsSyntheticSpawn`, `TestDelegateAsyncRejectsSyntheticSpawn`, `TestSpawnAgentLaunchSyntheticErrorIsNotWorktreeError`, `TestRunBestOfNRejectsSyntheticCandidate`, `TestRunWorkflowRejectsSyntheticStep` |
+| US2 重复 spawn 防护 | PASS | `TestManagerFindActiveByTask`, `TestSpawnAgentLaunchRejectsDuplicateActiveTask`, `TestSpawnAgentExecuteRejectsDuplicateActiveTask`, `TestUseNamedAgentRejectsDuplicateActiveTask`, `TestActiveDuplicateErrorAllowsTerminalAndDifferentTask` |
+| US3 TUI2 取消级联 | PASS | `TestCancelRunInvokesSubagentCanceler`, `TestCancelRunWhenIdleDoesNotCancelSubagents`, `TestCancelRunSilencesIdleBeforeCancellingSubagents`, `TestCancelRunWithoutSubagentCanceler`, `TestOpenTUICancelSubagentsCancelsRunsButNotPersistentTeams` |
+| US4 Skill/trial manager 回收 | PASS | `TestForkSkillShutsDownPrivateManager` (success/failure), `TestTrialForkShutsDownPrivateManager` (partial-success/all-failed) |
+| US5 TUI2 干净退出 | PASS | `TestShutdownTUI2SwarmWritesCleanFooter`; full `cmd/ggcode` suite PASS |
+| US6 Async delegate timeout/activity | PASS | `TestDelegateAsyncRefreshesActivityOnTextAndUsesManagerTimeout`, `TestDelegateAsyncPreservesPartialTextOnFailure`, `TestDelegateAsyncHonorsManagerTimeout` |
+| US7 安全交付 | PASS | PR #6152 OPEN/Ready, base `main`, contains `spec/agent-reliability/`; main tree clean; no `internal/tui`, WebUI/ACP/IM, `go.mod`/`go.sum` changes; branch level with `origin/main` (`de4c20a`) |
 
 ---
 
