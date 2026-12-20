@@ -271,9 +271,12 @@ def node_name(node):
     if n <= 0 or n > 80:
         return ""
     try:
-        return (node.get_text(0, n) or "").strip()
+        return (Atspi.Text.get_text(node, 0, n) or "").strip()
     except Exception:
-        return ""
+        try:
+            return (node.get_text(0, n) or "").strip()
+        except Exception:
+            return ""
 
 def walk(node, depth):
     if node is None or depth > max_depth:

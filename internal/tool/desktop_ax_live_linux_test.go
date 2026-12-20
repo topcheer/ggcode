@@ -3,6 +3,7 @@
 package tool
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,8 +103,25 @@ func TestDesktopBackgroundLiveLinuxZenity(t *testing.T) {
 	if pid == 0 {
 		t.Skip("zenity did not register on the accessibility bus (is at-spi2-core's registry running on this session bus?)")
 	}
-	time.Sleep(800 * time.Millisecond)
-	els := bgLiveSnapshot(t, "zenity")
+	// The process is on /proc before it is on the accessibility bus: wait for
+	// the walk to see it (up to ~8 s).
+	var els []desktopElement
+	for i := 0; i < 16; i++ {
+		res, err := bgLiveTry(map[string]any{"action": "snapshot_ui", "mode": "background", "app": "zenity"})
+		if err == nil && !res.IsError {
+			if jerr := json.Unmarshal([]byte(res.Content), &els); jerr == nil && len(els) > 0 {
+				break
+			}
+		} else if err != nil {
+			t.Logf("zenity not walkable yet: %v", err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if len(els) == 0 {
+		t.Fatalf("zenity (pid %d) never appeared on the accessibility bus", pid)
+	}
+	time.Sleep(500 * time.Millisecond) // let the dialog finish laying out
+	els = bgLiveSnapshot(t, "zenity")
 	area, ok := bgLiveTextArea(els)
 	if !ok {
 		var seen []string

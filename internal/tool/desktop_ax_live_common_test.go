@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,15 @@ func bgLiveRun(t *testing.T, params map[string]any) Result {
 		t.Fatalf("execute %v: %v", params["action"], err)
 	}
 	return res
+}
+
+// bgLiveTry executes one desktop_control call without failing the test.
+func bgLiveTry(params map[string]any) (Result, error) {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return Result{}, err
+	}
+	return DesktopControlTool{}.Execute(context.Background(), raw)
 }
 
 // bgLiveSnapshot observes an app in background mode and returns its elements.
@@ -68,13 +78,20 @@ func bgLiveFind(els []desktopElement, role string, labels ...string) (desktopEle
 	return desktopElement{}, false
 }
 
-// bgLiveTextArea finds the document's text area.
+// bgLiveTextArea finds the document's text field: a named text role first,
+// then any element whose accessibility actions include a value (Windows
+// documents, GTK4 "text" entries), then any text role.
 func bgLiveTextArea(els []desktopElement) (desktopElement, bool) {
 	if e, ok := bgLiveFind(els, "AXTextArea"); ok {
 		return e, true
 	}
 	for _, e := range els {
-		if e.Role == "AXTextArea" || e.Role == "AXTextField" || e.Role == "AXEdit" || e.Role == "AXDocument" {
+		if slices.Contains(e.Actions, "AXValue") {
+			return e, true
+		}
+	}
+	for _, e := range els {
+		if e.Role == "AXTextArea" || e.Role == "AXTextField" || e.Role == "AXEdit" || e.Role == "AXDocument" || desktopIsTextRole(e.Role) {
 			return e, true
 		}
 	}

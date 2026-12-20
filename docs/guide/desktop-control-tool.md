@@ -100,8 +100,13 @@ stream runs.
 
 Background mode lets the agent operate an application while the user keeps
 working in another one: nothing is brought to the front, the cursor never
-moves, and no keystroke is sent to the system. It needs the Accessibility
-permission (macOS first; Windows and Linux fall back to the element list).
+moves, and no keystroke is sent to the system. Platform support:
+
+| Platform | Walk and actions                                           | Window picture                                  |
+| -------- | ---------------------------------------------------------- | ----------------------------------------------- |
+| macOS    | Accessibility (needs the Accessibility permission)          | ScreenCaptureKit (needs Screen Recording)        |
+| Windows  | UI Automation through PowerShell (no permission needed)     | PrintWindow (even when covered; needs a desktop) |
+| Linux    | AT-SPI (python3-gi + at-spi2-core on a session bus)         | none: element list only (no compositor contract) |
 
 1. `observe` or `snapshot_ui` with `app=<name>` walks that application (the
    frontmost one when `app` is omitted) and keeps its element handles. The
@@ -109,18 +114,23 @@ permission (macOS first; Windows and Linux fall back to the element list).
    field's content (`value="..."`).
 2. Act on the refs: `click` presses the element; `type` inserts the text into
    the field (or replaces it with `clear_first=true`); `key_press
-text=return` confirms the field; `scroll` brings the element into view.
-   `type` without a ref goes to the application's own focused element.
-3. The observation after an action captures the target's window through the
-   compositor (an occluded window renders as it would appear) when Screen
-   Recording is granted; the element list is then in picture coordinates.
-   Without it the list stays in screen coordinates and says so.
+   text=return` confirms the field (macOS); `scroll` brings the element into
+   view. `type` without a ref goes to the application's own focused element
+   (macOS; Windows and Linux need a ref - a background app holds no focus).
+3. The observation after an action captures the target's window (macOS
+   through the compositor: an occluded window renders as it would appear;
+   Windows through PrintWindow) when available, and the element list is then
+   in picture coordinates. Otherwise the list stays in screen coordinates and
+   says so.
 
 Actions that would show on the desktop are refused with the reason (real
 pointer events, `move`, `drag`, `hold_key`, raw keystrokes other than a lone
 `return`, window focus/close/minimize): `find_and_click` becomes `find_element`
 plus `click @dN`. `open` and `launch_app` open the target in the background
-(`open -g`). The safety gates (`confirm_risky`, denied targets) run exactly as
+(`open -g` on macOS; on Windows and Linux the new process is started
+normally and may activate its own window - that is the application's doing,
+the background actions that follow never touch it). The safety gates
+(`confirm_risky`, denied targets) run exactly as
 in drive mode. Refs come from the latest observation; a new snapshot releases
 the previous handles.
 

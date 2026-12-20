@@ -60,6 +60,19 @@ def children(node):
             out.append((i, ch))
     return out
 
+def read_text(node, start, end):
+    # PyGObject (Ubuntu 24.04) binds Accessible.get_text(self) over the Text
+    # interface's get_text(start, end); the explicit interface call works on
+    # every version seen, the plain method on older ones.
+    try:
+        return Atspi.Text.get_text(node, start, end) or ""
+    except Exception:
+        pass
+    try:
+        return node.get_text(start, end) or ""
+    except Exception:
+        return ""
+
 def node_name(node):
     name = safe(lambda: node.get_name()) or ""
     if name:
@@ -73,7 +86,7 @@ def node_name(node):
     n = safe(lambda: node.get_character_count(), 0) or 0
     if n <= 0 or n > 80:
         return ""
-    return (safe(lambda: node.get_text(0, n)) or "").strip()
+    return read_text(node, 0, n).strip()
 
 def text_value(node):
     n = safe(lambda: node.get_character_count(), 0) or 0
@@ -81,7 +94,7 @@ def text_value(node):
         return ""
     if n > 2000:
         n = 2000
-    return safe(lambda: node.get_text(0, n)) or ""
+    return read_text(node, 0, n)
 
 def action_names(node):
     ai = safe(lambda: node.get_action_iface())
@@ -127,6 +140,9 @@ def pick_window(app):
 
 text_roles = {"entry", "text", "password text", "terminal", "document text", "paragraph"}
 
+def node_editable(node):
+    return safe(lambda: node.get_editable_text_iface()) is not None
+
 def walk(node, depth, max_depth, path, out):
     if node is None or depth > max_depth or len(out) > 4000:
         return
@@ -134,12 +150,16 @@ def walk(node, depth, max_depth, path, out):
     ext = safe(lambda: node.get_extents(Atspi.CoordType.SCREEN))
     name = node_name(node)
     x, y, w, h = (ext.x, ext.y, ext.width, ext.height) if ext is not None else (0, 0, 0, 0)
-    if w > 0 or h > 0 or name:
+    editable = node_editable(node)
+    # An editable text (GTK4 entries are role "text") counts even before it
+    # has an extent; static text without a name or extent is skipped.
+    if w > 0 or h > 0 or name or editable:
         st = safe(lambda: node.get_state_set())
         enabled = st is None or st.contains(Atspi.StateType.ENABLED) or st.contains(Atspi.StateType.SENSITIVE)
+        value = text_value(node) if (role in text_roles or editable) else ""
         out.append({"role": role, "name": name, "x": x, "y": y, "w": w, "h": h, "depth": depth,
                     "path": path, "enabled": bool(enabled), "actions": action_names(node),
-                    "value": text_value(node) if role in text_roles else ""})
+                    "editable": bool(editable), "value": value})
     for i, child in children(node):
         walk(child, depth + 1, max_depth, (path + "/" + str(i)) if path else str(i), out)
 
@@ -233,17 +253,18 @@ elif cmd == "find":
 `
 
 type linuxAXFlat struct {
-	Role    string   `json:"role"`
-	Name    string   `json:"name"`
-	X       int      `json:"x"`
-	Y       int      `json:"y"`
-	W       int      `json:"w"`
-	H       int      `json:"h"`
-	Depth   int      `json:"depth"`
-	Path    string   `json:"path"`
-	Enabled bool     `json:"enabled"`
-	Actions []string `json:"actions"`
-	Value   string   `json:"value"`
+	Role     string   `json:"role"`
+	Name     string   `json:"name"`
+	X        int      `json:"x"`
+	Y        int      `json:"y"`
+	W        int      `json:"w"`
+	H        int      `json:"h"`
+	Depth    int      `json:"depth"`
+	Path     string   `json:"path"`
+	Enabled  bool     `json:"enabled"`
+	Editable bool     `json:"editable"`
+	Actions  []string `json:"actions"`
+	Value    string   `json:"value"`
 }
 
 type linuxAXWalkResult struct {
@@ -322,6 +343,83 @@ func (s *linuxAXSnapshot) Value(i int) (string, error) {
 func (s *linuxAXSnapshot) PID() int { return s.pid }
 func (s *linuxAXSnapshot) Close()   {}
 
+// linuxAXRole maps an AT-SPI role name to the AX-style name the element
+// lists use on every platform (the model reads one vocabulary).
+func linuxAXRole(raw string, editable bool) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "push button", "button", "toggle button", "push button menu":
+		return "AXButton"
+	case "check box", "check button":
+		return "AXCheckBox"
+	case "radio button":
+		return "AXRadioButton"
+	case "entry":
+		return "AXTextField"
+	case "password text", "password":
+		return "AXSecureTextField"
+	case "text":
+		if editable {
+			return "AXTextField" // a GTK4 entry
+		}
+		return "AXStaticText"
+	case "label":
+		return "AXStaticText"
+	case "menu item", "check menu item", "radio menu item":
+		return "AXMenuItem"
+	case "menu":
+		return "AXMenu"
+	case "menu bar":
+		return "AXMenuBar"
+	case "dialog", "frame", "window", "alert":
+		return "AXWindow"
+	case "combo box":
+		return "AXComboBox"
+	case "link":
+		return "AXLink"
+	case "slider":
+		return "AXSlider"
+	case "spin button":
+		return "AXIncrementor"
+	case "scroll bar":
+		return "AXScrollBar"
+	case "separator":
+		return "AXSeparator"
+	case "table":
+		return "AXTable"
+	case "table cell":
+		return "AXCell"
+	case "tree", "tree table":
+		return "AXOutline"
+	case "tree item", "list item", "table row":
+		return "AXRow"
+	case "tab", "page tab", "page tab list":
+		return "AXTabGroup"
+	case "toolbar":
+		return "AXToolbar"
+	case "progress bar":
+		return "AXProgressIndicator"
+	case "image":
+		return "AXImage"
+	case "document frame", "document web", "document":
+		return "AXWebArea"
+	case "panel", "filler", "viewport", "title bar", "scroll pane", "split pane", "layered pane", "box", "grouping":
+		return "AXGroup"
+	case "", "unknown", "invalid role":
+		return "AXUnknown"
+	}
+	// Anything else: AX + the role with spaces removed, title-cased words.
+	var sb strings.Builder
+	sb.WriteString("AX")
+	for _, w := range strings.Fields(strings.ToLower(raw)) {
+		if w == "" {
+			continue
+		}
+		sb.WriteString(strings.ToUpper(w[:1]))
+		sb.WriteString(w[1:])
+	}
+	return sb.String()
+}
+
 // linuxAXAction maps an AT-SPI action name to the AX-style name the element
 // list shows.
 func linuxAXAction(name string) string {
@@ -362,11 +460,17 @@ func desktopAXWalkLinux(pid, maxDepth int) (desktopFrontmostInfo, axActions, boo
 	els := make([]desktopElement, 0, len(res.Elements))
 	snap := &linuxAXSnapshot{pid: res.PID}
 	for i, f := range res.Elements {
-		acts := make([]string, 0, len(f.Actions)+1)
-		for _, a := range f.Actions {
-			acts = append(acts, linuxAXAction(a))
+		interactive := linuxInteractiveRole(f.Role) || f.Editable
+		var acts []string
+		// Actions are listed for interactive elements only (GTK labels expose
+		// clipboard actions that mean nothing to a click).
+		if interactive {
+			acts = make([]string, 0, len(f.Actions)+1)
+			for _, a := range f.Actions {
+				acts = append(acts, linuxAXAction(a))
+			}
 		}
-		if f.Value != "" {
+		if f.Value != "" || f.Editable {
 			acts = append(acts, "AXValue")
 		}
 		role := f.Role
@@ -376,8 +480,8 @@ func desktopAXWalkLinux(pid, maxDepth int) (desktopFrontmostInfo, axActions, boo
 			label = "" // the content is not the field's name
 		}
 		els = append(els, desktopElement{
-			Role: role, Label: label, X: float64(f.X), Y: float64(f.Y), W: float64(f.W), H: float64(f.H), Depth: f.Depth,
-			Enabled: f.Enabled, Interactive: linuxInteractiveRole(role),
+			Role: linuxAXRole(role, f.Editable), Label: label, X: float64(f.X), Y: float64(f.Y), W: float64(f.W), H: float64(f.H), Depth: f.Depth,
+			Enabled: f.Enabled, Interactive: interactive,
 			Actions: acts, Value: value, Secure: strings.Contains(strings.ToLower(role), "password"), AX: i,
 		})
 		snap.paths = append(snap.paths, f.Path)
