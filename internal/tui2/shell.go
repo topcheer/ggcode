@@ -169,6 +169,7 @@ type Options struct {
 	OnProfileSelect        func(path string) error
 	OnModelSwitch          func(vendor, endpoint, model string) error
 	OnVendorLogin          VendorLoginFunc // vendors that take a login instead of a key (DevEco Code)
+	OnVendorLogout         VendorLogoutFunc
 	ModelOptions           []ModelOption
 	OnTurnComplete         func()
 	MCPProvider            func() []MCPInfo

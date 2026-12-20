@@ -137,7 +137,8 @@ channel is opened by a HUAWEI ID login.
    - In the model picker (`/model` or `/provider`) the DevEco Code models read
      `not logged in: enter to log in`; Enter on one opens the browser page,
      takes the answer on the local callback and switches to the model once the
-     session is stored.
+     session is stored. On a logged-in entry, `ctrl+x` drops ggcode's own login
+     again (the DevEco Code CLI's, if any, keeps working).
 2. Point ggcode at the vendor:
 
 ```yaml

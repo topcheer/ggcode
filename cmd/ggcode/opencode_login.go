@@ -47,7 +47,7 @@ func runLogout(vendor string) error {
 			return fmt.Errorf("dropping opencode credential: %w", err)
 		}
 	case "deveco":
-		if err := auth.ForgetDevEcoSession(nil); err != nil {
+		if err := devEcoLogout(); err != nil {
 			return fmt.Errorf("dropping deveco credential: %w", err)
 		}
 	default:
@@ -64,6 +64,12 @@ func runLogout(vendor string) error {
 func runDevEcoLogin(ctx context.Context) error {
 	_, err := devEcoLogin(ctx, nil)
 	return err
+}
+
+// devEcoLogout drops ggcode's own DevEco Code session from its credential
+// store; the DevEco Code CLI's login, if any, is not ggcode's to remove.
+func devEcoLogout() error {
+	return auth.ForgetDevEcoSession(nil)
 }
 
 // devEcoLogin is runDevEcoLogin for a host that shows the login itself (the

@@ -19,9 +19,13 @@ type ModelOption struct {
 	EndpointName string
 	KeyStatus    string
 	KeyMissing   bool
-	// LoginNeeded marks a vendor that takes a login instead of an API key
-	// (DevEco Code) while nobody is logged in: choosing the model starts the
-	// login (OnVendorLogin) and applies the switch once the session lands.
+	// LoginBased marks a vendor that takes a login instead of an API key
+	// (DevEco Code): the picker offers the login (enter) and the logout
+	// (ctrl+x) for it.
+	LoginBased bool
+	// LoginNeeded marks such a vendor while nobody is logged in: choosing the
+	// model starts the login (OnVendorLogin) and applies the switch once the
+	// session lands.
 	LoginNeeded bool
 }
 
@@ -30,6 +34,10 @@ type ModelOption struct {
 // page URL (and why the browser did not open, when it did not) and returns
 // the account once the session is stored.
 type VendorLoginFunc func(vendor string, onOpen func(url string, openErr error)) (who string, err error)
+
+// VendorLogoutFunc drops ggcode's own login of such a vendor and reports
+// whether a login of it still works (the DevEco Code CLI's, when present).
+type VendorLogoutFunc func(vendor string) (stillLoggedIn bool, err error)
 
 // SessionSummary is one entry in the session sidebar.
 type SessionSummary struct {

@@ -73,7 +73,7 @@ func TestOpenTUIModelOptionsDevEcoLoginStatus(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("DEVECO_CONFIG_DIR", t.TempDir())
 	for _, o := range openTUIModelOptions(devecoModelConfig()) {
-		if !o.LoginNeeded || o.KeyMissing || o.KeyStatus != "not logged in: enter to log in" {
+		if !o.LoginBased || !o.LoginNeeded || o.KeyMissing || o.KeyStatus != "not logged in: enter to log in" {
 			t.Fatalf("logged out option = %+v", o)
 		}
 	}
@@ -83,7 +83,7 @@ func TestOpenTUIModelOptionsDevEcoLoginStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, o := range openTUIModelOptions(devecoModelConfig()) {
-		if o.LoginNeeded || o.KeyMissing || o.KeyStatus != "logged in" {
+		if !o.LoginBased || o.LoginNeeded || o.KeyMissing || o.KeyStatus != "logged in" {
 			t.Fatalf("logged in option = %+v", o)
 		}
 	}

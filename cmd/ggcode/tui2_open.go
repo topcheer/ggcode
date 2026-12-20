@@ -1414,6 +1414,17 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			}
 			return devEcoLogin(context.Background(), onOpen)
 		},
+		// ctrl+x in the picker drops ggcode's own login; the DevEco Code CLI's,
+		// when present, keeps working and the picker says so.
+		OnVendorLogout: func(vendor string) (bool, error) {
+			if vendor != auth.ProviderDevEco {
+				return false, fmt.Errorf("vendor %q takes no login", vendor)
+			}
+			if err := devEcoLogout(); err != nil {
+				return false, err
+			}
+			return auth.HasDevEcoLogin(), nil
+		},
 		OnSessionDelete: func(id string) error {
 			if store == nil {
 				return fmt.Errorf("session store unavailable")
@@ -1954,6 +1965,7 @@ func openTUIModelOptions(cfg *config.Config) []tui2.ModelOption {
 			keyMissing := key == "" && authType != "oauth"
 			keyStatus := "key ready"
 			loginNeeded := false
+			loginBased := false
 			switch {
 			case authType == "oauth":
 				keyStatus = "oauth"
@@ -1961,8 +1973,9 @@ func openTUIModelOptions(cfg *config.Config) []tui2.ModelOption {
 				keyStatus = "key missing"
 			}
 			if vendor == auth.ProviderDevEco {
-				// The channel takes a login, not a key: choosing a model while
-				// nobody is logged in starts the login from the picker.
+				// The channel takes a login, not a key: the picker offers the login
+				// (enter, while nobody is logged in) and the logout (ctrl+x).
+				loginBased = true
 				loginNeeded = !auth.HasDevEcoLogin()
 				keyMissing = false
 				keyStatus = "logged in"
@@ -1979,6 +1992,7 @@ func openTUIModelOptions(cfg *config.Config) []tui2.ModelOption {
 					EndpointName: endpoint,
 					KeyStatus:    keyStatus,
 					KeyMissing:   keyMissing,
+					LoginBased:   loginBased,
 					LoginNeeded:  loginNeeded,
 				})
 			}
