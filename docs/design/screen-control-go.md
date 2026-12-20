@@ -179,14 +179,55 @@ systems and `!cgo` builds keep the `screencapture` CLI as the fallback.
 
 ## Milestones
 
-| Phase | Scope | Done when |
-|-------|-------|-----------|
-| **M0 core** | `internal/screen`: types, `GridGate`, `ChangeGate`, `FrameRing`, `Mapping`, `PlanEvents`, `Settle`, `Capturer` + unit tests and benchmarks | `go test ./internal/screen/...` green; gate on a 1280x720 frame < 2 ms |
-| **M1 macOS bridge** | `internal/screen/mac`: CGEvent post (mouse, key, unicode, scroll), display list, AX tree walk, ScreenCaptureKit one-shot capture with cached `SCShareableContent`; permission preflight | local test: post < 1 ms, grab 30-60 ms, AX walk < 50 ms; `CGO_ENABLED=0` build still passes |
-| **M2 tools** | `screenshot` ring path + `wait_change_ms`; `desktop_control` change-driven settle, seq-matched elements, `dry_run`, held state, in-process input on macOS; Windows GDI capture | existing tests green; before/after bench on this Mac |
-| **M3 safety** | gate layers, heuristic + optional decider, modes, kill switch, private binding | gate rule tests (zh/en risk words, terminal deny, newline type confirm, BACKS_OUT exception) |
-| **M4 screen_agent** | line grammar, streamed dispatch loop, instant grammar, decider, repeat guard, replan watch, `scripts/dev/screen-bench` | live task run on a fixture window; bench report; dangerous case blocked |
-| **M5 platforms** | Windows Graphics.Capture, Linux X11 in-process, Wayland portal | CI smoke on each OS |
+Status as of 2026-12-20 (commit hashes are the landing commits on `main`).
+
+| Phase | Scope | Done when | Status |
+|-------|-------|-----------|--------|
+| **M0 core** | `internal/screen`: types, `GridGate`, `ChangeGate`, `FrameRing`, `Mapping`, `PlanEvents`, `Settle`, `Capturer` + unit tests and benchmarks | `go test ./internal/screen/...` green; gate on a 1280x720 frame < 2 ms | Done (`4682c2785`); push backends (`ErrNoFrame`), frame thumbnails and first-frame-immediate pacing added with the ring |
+| **M1 macOS bridge** | `internal/screen/mac`: CGEvent post (mouse, key, unicode, scroll), display list, AX tree walk, ScreenCaptureKit one-shot capture with cached `SCShareableContent`; permission preflight | local test: post < 1 ms, grab 30-60 ms, AX walk < 50 ms; `CGO_ENABLED=0` build still passes | Done (`8a7b37b38`); ScreenCaptureKit `SCStream` push capture added with the ring |
+| **M2 tools** | `screenshot` ring path + `wait_change_ms`; `desktop_control` change-driven settle, seq-matched elements, `dry_run`, held state, in-process input on macOS; Windows GDI capture | existing tests green; before/after bench on this Mac | Done (`7c2a470ac`, `4fdf77062`, `c5730e00c`, `37dfcaec2`, `f8a18c9d4`, `8221cf617`, `a24d9574a`); the resident capture ring now feeds the settle and the change watch (see below) |
+| **M3 safety** | gate layers, heuristic + optional decider, modes, kill switch, private binding | gate rule tests (zh/en risk words, terminal deny, newline type confirm, BACKS_OUT exception) | Gates done (`927d1d807`, `c8b35a01e`, `a5d7cb619`, `e263f724f`, `f70a90b87`, `28d76a82b`); `background` and `guide` modes added (`desktop_control` `mode`), `drive` is the default |
+| **M4 screen_agent** | line grammar, streamed dispatch loop, instant grammar, decider, repeat guard, replan watch, `scripts/dev/screen-bench` | live task run on a fixture window; bench report; dangerous case blocked | Done (`048bbfd7c`, `e2265af00`) |
+| **M5 platforms** | Windows Graphics.Capture, Linux X11 in-process, Wayland portal | CI smoke on each OS | Partial: Windows GDI `BitBlt` + SendInput done, no Graphics.Capture, no `menu_select`; Linux X11 in-process done, Wayland has no portal/PipeWire capture (XWayland fallback only) |
+
+## Continuous capture ring (freefall follow-up)
+
+The freefall design keeps a resident 4 fps ScreenCaptureKit stream, a change
+gate and an 8-frame ring, so a step's first visible frame is *waited for* rather
+than polled for with one-shot grabs. `internal/screen` always had the gate and
+the ring; the tools now use them:
+
+- `internal/screen/mac.StreamGrabber` runs one `SCStream` per display
+  (`macOS 14+`, cgo). The bridge swizzles BGRA to RGBA and hands each frame to
+  the cgo-exported receiver through a C-allocated handle; `Grab` returns the
+  next pushed frame, or `screen.ErrNoFrame` when none arrived before the
+  deadline (a still screen pushes nothing, which is not a failure).
+- `internal/tool/screen_ring.go` owns the process-wide ring: started by the
+  first consumer, shared by all, stopped 20 s after the last release (and
+  restarted on demand after a lost stream). Windows and X11 use their polling
+  grabbers at the same 4 fps; other platforms have no ring and keep the probe
+  paths. Ring frames are 320 px (the probe size): gating and JPEG-encoding a
+  frame costs 1-2 ms and thumbnails are comparable with the probe's.
+- Consumers: `desktop_control`'s fixed settle waits for a changed frame
+  captured after the action (`Captured` is the stream arrival time, so a frame
+  that arrived before the post never counts) and then for 200 ms of quiet;
+  `settle_mode=stable` reads the ring instead of polling probes; `screenshot`
+  `wait_change_ms` / `since_seq` park on the ring and register ring frames.
+- `Thumbnail` is now a box average (the mean luma of the pixels under each
+  cell) instead of a point sample, so a thumbnail depends on the screen, not
+  on which backend delivered the frame or at what size. The stream and the
+  one-shot screenshot apply different compositor downscale filters, so frames
+  from different sources still differ by up to ~2 on text-heavy screens:
+  watched frames record their source and cross-source comparisons use a
+  wider margin (`screenChangeThreshold`).
+- `desktop_control` `mode`: `drive` (default), `background` (observation =
+  accessibility element list only, no pixels, no ring; works without Screen
+  Recording), `guide` (state-changing actions are validated and described,
+  never executed; read-only actions run).
+
+Remaining: Windows Graphics.Capture (push frames) and `menu_select`; Wayland
+portal/PipeWire capture; `TestInputPostsMouseAtCursor` skips when the cursor is
+being moved by someone else instead of failing.
 
 ## Testing and benchmarks
 

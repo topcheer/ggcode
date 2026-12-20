@@ -289,20 +289,224 @@ static CGImageRef gg_capture_sck(uint32_t display_id, int tw, int th, double tim
 }
 #endif
 
+// --- continuous capture (ScreenCaptureKit stream) ---------------------------
+//
+// The one-shot grab above pays ~60-80 ms per frame for the capture request
+// round trip. A stream lets the compositor push frames as the screen changes
+// (bounded by minimumFrameInterval), which is what the capture ring and the
+// change-driven settle are designed around: a click's first visible frame
+// arrives on its own instead of being polled for.
+
+// gg_display_pixels returns the display's native pixel size (backing scale
+// included) and true on success.
+static bool gg_display_pixels(uint32_t display_id, int *pw, int *ph) {
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode((CGDirectDisplayID)display_id);
+    if (mode) {
+        *pw = (int)CGDisplayModeGetPixelWidth(mode);
+        *ph = (int)CGDisplayModeGetPixelHeight(mode);
+        CGDisplayModeRelease(mode);
+    }
+    if (*pw <= 0 || *ph <= 0) {
+        CGRect b = CGDisplayBounds((CGDirectDisplayID)display_id);
+        *pw = (int)llround(b.size.width);
+        *ph = (int)llround(b.size.height);
+    }
+    return *pw > 0 && *ph > 0;
+}
+
+#if GG_HAVE_SCK
+@interface GGStreamDelegate : NSObject <SCStreamOutput, SCStreamDelegate>
+@property (nonatomic, assign) void *cbCtx;
+@property (nonatomic, assign) int64_t seq;
+@property (nonatomic, assign) BOOL stopped;
+@end
+
+@implementation GGStreamDelegate
+
+// ScreenCaptureKit is asked for BGRA; the pixels are swizzled to RGBA (alpha
+// forced to 255) into a packed buffer so a Go image.NRGBA can wrap it without
+// a conversion pass.
+- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer ofType:(SCStreamOutputType)type {
+    if (type != SCStreamOutputTypeScreen || !self.cbCtx) return;
+    CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sampleBuffer);
+    if (!pb) return;
+    CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+    const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(pb);
+    size_t bpr = CVPixelBufferGetBytesPerRow(pb);
+    int w = (int)CVPixelBufferGetWidth(pb), h = (int)CVPixelBufferGetHeight(pb);
+    if (base && w > 0 && h > 0) {
+        size_t stride = (size_t)w * 4;
+        uint8_t *rgba = (uint8_t *)malloc(stride * (size_t)h);
+        if (rgba) {
+            for (int y = 0; y < h; y++) {
+                const uint8_t *src = base + (size_t)y * bpr;
+                uint8_t *dst = rgba + (size_t)y * stride;
+                for (int x = 0; x < w; x++) {
+                    dst[0] = src[2];
+                    dst[1] = src[1];
+                    dst[2] = src[0];
+                    dst[3] = 255;
+                    src += 4;
+                    dst += 4;
+                }
+            }
+            self.seq++;
+            // The cgo-exported Go receiver copies the pixels; see stream.go.
+            ggGoStreamFrame(self.cbCtx, rgba, w, h, (int)stride, CACurrentMediaTime(), self.seq);
+            free(rgba);
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+}
+
+- (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
+    self.stopped = YES;
+}
+
+@end
+
+@interface GGStreamEntry : NSObject
+@property (nonatomic, retain) SCStream *stream;
+@property (nonatomic, retain) GGStreamDelegate *delegate;
+@property (nonatomic, retain) dispatch_queue_t queue;
+@end
+
+@implementation GGStreamEntry
+- (void)dealloc {
+    [_stream release];
+    [_delegate release];
+    [_queue release];
+    [super dealloc];
+}
+@end
+
+static NSMutableDictionary *gg_streams = nil;
+#endif
+
+int gg_stream_start(uint32_t display_id, int max_edge, double fps, int show_cursor, void *ctx, char **err) {
+#if GG_HAVE_SCK
+    if (@available(macOS 14.0, *)) {
+        NSLock *lock = gg_lock();
+        [lock lock];
+        if (!gg_streams) gg_streams = [[NSMutableDictionary alloc] init];
+        BOOL running = gg_streams[@(display_id)] != nil;
+        [lock unlock];
+        if (running) {
+            gg_set_err(err, @"a capture stream is already running for this display");
+            return -1;
+        }
+        SCShareableContent *content = gg_shareable_content(2.0, false);
+        if (!content) {
+            gg_set_err(err, @"ScreenCaptureKit shareable content unavailable");
+            return -1;
+        }
+        SCDisplay *target = nil;
+        for (SCDisplay *d in content.displays) {
+            if (d.displayID == display_id) {
+                target = d;
+                break;
+            }
+        }
+        if (!target) {
+            [content release];
+            gg_set_err(err, @"display not found in the shareable content");
+            return -1;
+        }
+        int pw = 0, ph = 0;
+        gg_display_pixels(display_id, &pw, &ph);
+        int tw = 0, th = 0;
+        gg_fit(pw, ph, max_edge, &tw, &th);
+
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:@[]];
+        SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
+        cfg.width = (size_t)tw;
+        cfg.height = (size_t)th;
+        cfg.scalesToFit = YES;
+        cfg.pixelFormat = kCVPixelFormatType_32BGRA;
+        cfg.showsCursor = show_cursor ? YES : NO;
+        int rate = fps > 0 ? (int)(fps + 0.5) : 4;
+        if (rate < 1) rate = 1;
+        if (rate > 60) rate = 60;
+        cfg.minimumFrameInterval = CMTimeMake(1, rate);
+        cfg.queueDepth = 3;
+
+        GGStreamDelegate *del = [[GGStreamDelegate alloc] init];
+        del.cbCtx = ctx;
+        SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:cfg delegate:del];
+        dispatch_queue_t queue = dispatch_queue_create("dev.ggcode.screen.stream", DISPATCH_QUEUE_SERIAL);
+        NSError *opErr = nil;
+        BOOL ok = [stream addStreamOutput:del type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&opErr];
+        if (ok) {
+            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+            __block NSError *startErr = nil;
+            [stream startCaptureWithCompletionHandler:^(NSError *e) {
+                startErr = e;
+                dispatch_semaphore_signal(sem);
+            }];
+            if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) != 0) {
+                ok = NO;
+                opErr = [NSError errorWithDomain:@"dev.ggcode.screen" code:1
+                                        userInfo:@{NSLocalizedDescriptionKey: @"startCapture timed out"}];
+            } else if (startErr) {
+                ok = NO;
+                opErr = startErr;
+            }
+        }
+        [filter release];
+        [cfg release];
+        [content release];
+        if (!ok) {
+            gg_set_err(err, opErr ? opErr.localizedDescription : @"stream setup failed");
+            [stream release];
+            [del release];
+            return -1;
+        }
+        GGStreamEntry *entry = [[GGStreamEntry alloc] init];
+        entry.stream = stream;
+        entry.delegate = del;
+        entry.queue = queue;
+        [lock lock];
+        gg_streams[@(display_id)] = entry;
+        [lock unlock];
+        [entry release];
+        [stream release];
+        [del release];
+        return 0;
+    }
+    gg_set_err(err, @"ScreenCaptureKit streams need macOS 14 or later");
+    return -1;
+#else
+    (void)display_id; (void)max_edge; (void)fps; (void)show_cursor; (void)ctx;
+    gg_set_err(err, @"built without ScreenCaptureKit");
+    return -1;
+#endif
+}
+
+void gg_stream_stop(uint32_t display_id) {
+#if GG_HAVE_SCK
+    if (@available(macOS 14.0, *)) {
+        NSLock *lock = gg_lock();
+        [lock lock];
+        GGStreamEntry *entry = [gg_streams[@(display_id)] retain];
+        [gg_streams removeObjectForKey:@(display_id)];
+        [lock unlock];
+        if (!entry) return;
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        [entry.stream stopCaptureWithCompletionHandler:^(NSError *e) {
+            dispatch_semaphore_signal(sem);
+        }];
+        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+        [entry release];
+    }
+#else
+    (void)display_id;
+#endif
+}
+
 uint8_t *gg_capture_display(uint32_t display_id, int max_edge, int show_cursor, const char *backend,
                             int *out_w, int *out_h, int *out_stride, char **err) {
     int pw = 0, ph = 0;
-    CGDisplayModeRef mode = CGDisplayCopyDisplayMode((CGDirectDisplayID)display_id);
-    if (mode) {
-        pw = (int)CGDisplayModeGetPixelWidth(mode);
-        ph = (int)CGDisplayModeGetPixelHeight(mode);
-        CGDisplayModeRelease(mode);
-    }
-    if (pw <= 0 || ph <= 0) {
-        CGRect b = CGDisplayBounds((CGDirectDisplayID)display_id);
-        pw = (int)llround(b.size.width);
-        ph = (int)llround(b.size.height);
-    }
+    gg_display_pixels(display_id, &pw, &ph);
     int tw = 0, th = 0;
     gg_fit(pw, ph, max_edge, &tw, &th);
 

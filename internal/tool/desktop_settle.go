@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/image"
+	"github.com/topcheer/ggcode/internal/screen"
 )
 
 const (
@@ -50,6 +51,26 @@ func desktopStableProbeFor() desktopStableProbe {
 	return desktopStableProbe{name: "cli", poll: desktopStablePoll, grab: func(context.Context) []byte { return desktopFrameSignature() }}
 }
 
+// desktopBackgroundStableWait is what settle_mode=stable waits in background
+// mode, where stability cannot be watched without capturing pixels.
+const desktopBackgroundStableWait = 400 * time.Millisecond
+
+// settleStable waits for the screen to go quiet: from the resident ring when
+// the caller holds one (no probe grabs), otherwise by polling probes.
+func settleStable(ctx context.Context, p desktopParams, maxWait time.Duration) {
+	if p.Mode == "background" {
+		// No pixels in background mode: the stable probes capture the
+		// screen, so fall back to the default fixed settle.
+		sleepCtx(ctx, desktopBackgroundStableWait)
+		return
+	}
+	if p.settle != nil && p.settle.ring != nil {
+		waitDesktopStableWithRing(ctx, p.settle.ring, maxWait)
+		return
+	}
+	waitDesktopStable(ctx, maxWait)
+}
+
 // waitDesktopStable blocks until two consecutive frames match or maxWait
 // elapses. Returns true when the screen became stable.
 func waitDesktopStable(ctx context.Context, maxWait time.Duration) bool {
@@ -77,6 +98,39 @@ func waitDesktopStable(ctx context.Context, maxWait time.Duration) bool {
 		case <-ctx.Done():
 			return false
 		case <-time.After(probe.poll):
+		}
+	}
+}
+
+// waitDesktopStableWithRing is the ring-fed stable settle: the screen is
+// quiet once the ring has seen no changed frame for two frame intervals while
+// still verifying the current frame (a live stream, not a stalled one), or
+// once maxWait elapses. No probe is grabbed: the gate already judged every
+// pushed frame.
+func waitDesktopStableWithRing(ctx context.Context, ring *screen.Capturer, maxWait time.Duration) bool {
+	if maxWait <= 0 {
+		return false
+	}
+	start := time.Now()
+	deadline := start.Add(maxWait)
+	quiet := 2 * ringInterval()
+	for {
+		newest := ring.Ring.Newest()
+		if newest != nil && time.Since(newest.VerifiedT) <= ringInterval() && ring.Ring.LastChangedT().Before(time.Now().Add(-quiet)) {
+			return true
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return false
+		}
+		pause := desktopStableNativePoll
+		if remaining < pause {
+			pause = remaining
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(pause):
 		}
 	}
 }

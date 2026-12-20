@@ -23,7 +23,25 @@ func runDesktopBatch(ctx context.Context, top desktopParams) (Result, error) {
 	}
 	lines := make([]string, 0, len(top.Actions))
 	failed := false
+	// The batch observes once at the end: hold the resident ring from the
+	// first item so the last item's reaction is already in the ring when the
+	// settle looks for it, and stamp each item's post time.
+	observeParams := top
+	observeParams.Action = "batch"
+	observeParams.Ref = ""
+	if top.DryRun {
+		observeParams.Observe = "none"
+	}
+	if observeParams.Observe != "none" && top.SettleMs > 0 {
+		if ring, release, ok := screenRingAcquire(); ok {
+			observeParams.settle = &settleInput{ring: ring, release: release}
+			defer release()
+		}
+	}
 	for i, raw := range top.Actions {
+		if observeParams.settle != nil {
+			observeParams.settle.postedAt = time.Now()
+		}
 		var sp desktopParams
 		if err := json.Unmarshal(raw, &sp); err != nil {
 			lines = append(lines, fmt.Sprintf("%d. %s: invalid action object: %v", i+1, "?", err))
@@ -36,6 +54,10 @@ func runDesktopBatch(ctx context.Context, top desktopParams) (Result, error) {
 			break
 		}
 		clampDesktopDefaults(&sp)
+		if top.Mode == "guide" && desktopGuideBlocks(sp.Action, sp.Open) {
+			sp.DryRun = true // guide mode never acts; the item is described instead
+			sp.Mode = top.Mode
+		}
 		sp.Observe = "none" // one observation for the whole batch
 		sp.ConfirmRisky = top.ConfirmRisky
 		if top.DryRun {
@@ -59,12 +81,6 @@ func runDesktopBatch(ctx context.Context, top desktopParams) (Result, error) {
 	if failed {
 		out.Content += "\nBatch stopped at the first error; later items were not run."
 		return out, nil
-	}
-	observeParams := top
-	observeParams.Action = "batch"
-	observeParams.Ref = ""
-	if top.DryRun {
-		observeParams.Observe = "none"
 	}
 	return annotateDesktopErrcode(observeDesktopAfter(ctx, observeParams, out)), nil
 }

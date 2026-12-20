@@ -225,9 +225,8 @@ func (t ScreenshotTool) executeCapture(ctx context.Context, params screenshotPar
 			watchBase = &rec
 		} else {
 			// Baseline: the screen as it is right now, before waiting.
-			thumb, w, h, pok := screenWatchProbeFn(ctx)
-			if pok {
-				watchBase = &screenFrameRec{At: time.Now(), Thumb: thumb, W: w, H: h}
+			if rec, pok := screenWatchProbeFn(ctx); pok {
+				watchBase = &rec
 			}
 		}
 		if watchBase != nil {
@@ -235,7 +234,7 @@ func (t ScreenshotTool) executeCapture(ctx context.Context, params screenshotPar
 			if wait <= 0 {
 				wait = screenWatchDefaultWait
 			}
-			res := screenWaitForChange(ctx, watchBase.Thumb, wait)
+			res := screenWaitForChange(ctx, *watchBase, wait)
 			waitRes = &res
 		}
 	}
@@ -271,19 +270,19 @@ func (t ScreenshotTool) executeCapture(ctx context.Context, params screenshotPar
 	// Register the watched frame so a follow-up call can pass its seq.
 	watchNote := ""
 	if watch {
-		thumb, w, h := []uint8(nil), 0, 0
+		rec := screenFrameRec{At: time.Now(), W: 0, H: 0}
 		if waitRes != nil && len(waitRes.Thumb) > 0 {
-			thumb, w, h = waitRes.Thumb, waitRes.W, waitRes.H
-		} else if t, tw, th, pok := screenWatchProbeFn(ctx); pok {
-			thumb, w, h = t, tw, th
+			rec.Thumb, rec.W, rec.H, rec.Source = waitRes.Thumb, waitRes.W, waitRes.H, waitRes.Source
+		} else if r, pok := screenWatchProbeFn(ctx); pok {
+			rec = r
 		}
 		if watchBase == nil {
 			if prev, has := screenWatch.latest(); has {
 				watchBase = &prev
 			}
 		}
-		seq := screenWatch.add(thumb, w, h, time.Now())
-		watchNote = strings.TrimPrefix(watchSummary(seq, watchBase, thumb, w, h, waitRes), "\n")
+		seq := screenWatch.add(rec)
+		watchNote = strings.TrimPrefix(watchSummary(seq, watchBase, rec.Thumb, rec.W, rec.H, rec.Source, waitRes), "\n")
 	}
 
 	img := result.Image

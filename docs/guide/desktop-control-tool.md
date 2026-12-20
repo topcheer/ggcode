@@ -55,6 +55,7 @@ conversion, and at the default size `screen = image pixel + origin`.
 | -------------------- | -------------------------------------------------------------------------------------------- |
 | `settle_ms`          | 0-5000 ms to wait before observing (default 400); raise it when launching slow apps          |
 | `settle_mode`        | `fixed` (default) or `stable`: poll until two consecutive frames match (bounded by `settle_ms`, min 1.5 s) |
+| `mode`               | `drive` (default), `background` or `guide` - see [Modes](#modes-drive-background-guide)             |
 | `observe_max_width`  | downscale the image to at most this width for cheap overviews (default 0 = 1:1); the header then reports the scale, e.g. `2.00x: screen = image pixel x 0.50 + origin (0,0)` |
 | `observe_format`     | `jpeg` (default, quality 85) or `png`                                                        |
 | `annotate`           | `false` turns the boxes and `@d` labels off (default on)                                     |
@@ -76,6 +77,24 @@ all, the observation header says so:
 
 Scrolling, moving, typing and detected reactions carry no such hint, and
 platforms without the native probe never claim a miss.
+
+Both settles read the resident capture ring when the platform has one
+(macOS 14+: a 4 fps ScreenCaptureKit stream; Windows and X11: 4 fps polling
+grabs). The ring starts with the first consumer, is shared by every settle
+and change watch in the process, and stops 20 s after the last one; the
+observation screenshot itself is always a fresh full-resolution capture,
+never a ring frame. macOS shows its screen-recording indicator while the
+stream runs.
+
+### Modes: `drive`, `background`, `guide`
+
+| `mode`        | What it does                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------ |
+| `drive`       | the default: act, then observe with a screenshot                                                      |
+| `background`  | observe from the accessibility tree only - no pixels are captured at any step, so it works without Screen Recording and never shows a shared screen; the settle is a fixed wait |
+| `guide`       | state-changing actions (click, type, keys, scroll, drag, window/app actions) are validated and described - target, position, gate verdict - but never executed; read-only actions run normally |
+
+`guide` is for walking a user through a click by click while they keep their hands on the mouse; the result of a blocked action reads like a dry run (`would click @d3 (center 412,88)`). Batch items inherit the mode unless they set their own.
 
 ### `observe`
 
@@ -285,6 +304,15 @@ Any of these makes the capture *watched*: it registers its frame's coarse
 An unknown `since_seq` is rejected with the latest `seq` in the message. Plain
 captures (no watch parameter) do not probe or register anything, so nothing
 changes for callers that just want a picture.
+
+On a platform with the resident capture ring (see desktop_control above) a
+watched wait reads the ring's frames instead of taking a grab every poll:
+the baseline and the registered frame carry their source (`ring` or `probe`).
+Stream and one-shot frames of the same still screen differ slightly by the
+compositor's downscale filter, so a comparison across sources uses a wider
+margin than a same-source one; the summary says which applied:
+
+    since seq 7: changed=false score=1.6 (base ring, frame probe: cross-source margin 3.75)
 
 ## Platform notes
 

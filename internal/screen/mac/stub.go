@@ -5,6 +5,7 @@ package mac
 import (
 	"context"
 	"image"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/screen"
 )
@@ -58,3 +59,26 @@ func (*Grabber) Name() string { return "mac-unavailable" }
 func (*Grabber) Grab(context.Context, screen.DisplayGeometry, int) (image.Image, error) {
 	return nil, ErrUnsupported
 }
+
+// StreamGrabber is the stub continuous-capture backend.
+type StreamGrabber struct {
+	HideCursor bool
+	FPS        float64
+}
+
+// Name implements screen.Grabber.
+func (*StreamGrabber) Name() string { return "mac-unavailable" }
+
+// Grab implements screen.Grabber and always fails with ErrUnsupported.
+func (*StreamGrabber) Grab(context.Context, screen.DisplayGeometry, int) (image.Image, error) {
+	return nil, ErrUnsupported
+}
+
+// LastFrameTime reports no frame time without the native bridge.
+func (*StreamGrabber) LastFrameTime() time.Time { return time.Time{} }
+
+// Close is a no-op without the native bridge.
+func (*StreamGrabber) Close() {}
+
+// StreamsRunning reports no streams without the native bridge.
+func StreamsRunning() int { return 0 }
