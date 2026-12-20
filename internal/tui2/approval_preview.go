@@ -87,6 +87,13 @@ func approvalPreview(toolName, input string) (label, preview string, ok bool) {
 	return approvalMultiEditPreview(toolName, input)
 }
 
+// toolDiffPreview exposes the approval diff generator to the transcript tool
+// row renderer. It is a thin wrapper: the approval dialog keeps using
+// approvalPreview directly, so its behavior is unchanged.
+func toolDiffPreview(toolName, args string) (label, diff string, ok bool) {
+	return approvalPreview(toolName, args)
+}
+
 type approvalEditPair struct {
 	OldText string `json:"old_text"`
 	NewText string `json:"new_text"`

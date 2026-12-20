@@ -452,6 +452,21 @@ var zhUIStrings = map[string]string{
 	"Owner session":    "所属会话",
 	"unassigned":       "未分配",
 	"Bound in another workspace; binding it here moves the channel to this workspace.": "绑定在其他工作区；在此处绑定会把该频道迁移到本工作区。",
+
+	// Tool-row chrome (see tool_row.go). Tool labels, arguments and results
+	// stay verbatim; only these fixed pieces are translated.
+	"click to expand":     "点击展开",
+	"cancelled":           "已取消",
+	"running":             "运行中",
+	"no output":           "无输出",
+	"no matches":          "无匹配",
+	"diff":                "差异",
+	"result":              "结果",
+	"exit status":         "退出码",
+	"files":               "个文件",
+	"line":                "行",
+	"lines":               "行",
+	"waiting for result…": "等待结果…",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or

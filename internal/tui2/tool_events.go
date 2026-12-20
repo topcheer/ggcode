@@ -3,6 +3,7 @@ package tui2
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/provider"
 )
@@ -49,10 +50,11 @@ func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
 		target = s.appendEntry(&Entry{
 			Kind: EntryTool,
 			Tool: ToolState{
-				ID:      tc.ID,
-				Name:    tc.Name,
-				Args:    string(tc.Arguments),
-				Running: true,
+				ID:        tc.ID,
+				Name:      tc.Name,
+				Args:      string(tc.Arguments),
+				Running:   true,
+				StartedAt: time.Now(),
 			},
 		}, false)
 	} else {
@@ -64,6 +66,9 @@ func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
 		}
 		if len(tc.Arguments) > 0 {
 			target.Tool.Args = string(tc.Arguments)
+		}
+		if target.Tool.StartedAt.IsZero() {
+			target.Tool.StartedAt = time.Now()
 		}
 		s.refreshEntry(target)
 	}
@@ -81,10 +86,11 @@ func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
 		target = s.appendEntry(&Entry{
 			Kind: EntryTool,
 			Tool: ToolState{
-				ID:      tc.ID,
-				Name:    tc.Name,
-				Args:    string(tc.Arguments),
-				Running: true,
+				ID:        tc.ID,
+				Name:      tc.Name,
+				Args:      string(tc.Arguments),
+				Running:   true,
+				StartedAt: time.Now(),
 			},
 		}, false)
 	} else {
@@ -96,6 +102,9 @@ func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
 		}
 		if len(tc.Arguments) > 0 {
 			target.Tool.Args = string(tc.Arguments)
+		}
+		if target.Tool.StartedAt.IsZero() {
+			target.Tool.StartedAt = time.Now()
 		}
 		s.refreshEntry(target)
 	}
@@ -110,6 +119,8 @@ func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr 
 	if target == nil {
 		s.currentAssistant = nil
 		s.currentReasoning = nil
+		// No start event was ever seen, so StartedAt/Duration stay zero: the
+		// row renders without a duration instead of a fabricated one.
 		target = s.appendEntry(&Entry{
 			Kind: EntryTool,
 			Tool: ToolState{
@@ -135,6 +146,11 @@ func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr 
 		target.Tool.Result = result
 		target.Tool.IsError = isErr
 		target.Tool.Running = false
+		target.Tool.Cancelled = false
+		// Freeze the measured elapsed time; a row that never recorded a start
+		// (provider emitted only a result) keeps Duration zero so no bogus
+		// timing is shown.
+		target.Tool.Duration = toolDurationSince(target.Tool.StartedAt, time.Now())
 		target.Done = true
 		s.refreshEntry(target)
 	}

@@ -67,3 +67,53 @@ accessibility floors.
   `TestThemePickerAppliesLive` and `TestRoleColorsAcrossThemes`.
 - `TestTinyLayoutKeepsComposerUsable` — 40×10 render keeps the composer focused and
   produces a non-empty screen.
+
+## Tool-call rows (2026-12-20)
+
+tui2 renders every transcript tool call from a per-category plan
+(`internal/tui2/tool_row.go`, category mapping in `internal/tool/category.go`).
+The collapsed row stays one line: category glyph + friendly label + status /
+duration / expand affordance. Expanding renders the category-specific body.
+
+### Category matrix
+
+| Category | Glyph | Tools (representative) | Collapsed row | Expanded body |
+|---|---|---|---|---|
+| Read | `▤` U+25A4 | `read_file`, `multi_file_read`, `list_directory` | `▤ Read README.md · 0.1s · click to expand` | meta `path · N lines` (localized count) + file content |
+| Edit | `✎` U+270E | `edit_file`, `write_file`, `multi_edit*`, `multi_file_edit`, `multi_file_write`, `apply_patch`, `batch_replace`, `notebook_edit` | `✎ Edit internal/tui2/entry.go · 1.2s` | meta `path · +12 −3` + colored unified diff (add=green, del=red, hunk=accent); multi-file diffs carry `--- path` segments; a failed edit appends the error `result` section |
+| Search | `⌕` U+2315 | `glob`, `grep`, `search_files`, `code_search` | `⌕ Search CategoryOf · 0.1s` | meta `N matches · M files` (`glob`: `N files`; zero hits: `0 matches · no matches`) + raw hits |
+| Command | `$` | `run_command`, `bash`, `powershell`, `start_command`, `stop_command`, `*_command` | `$ ls -la · 0.8s · click to expand` | command line meta + `exit status N` when the result carries one (`Command failed: exit status N` / `[Exit Code] N`; never fabricated) + `output` section (or `no output`) |
+| Web | `◈` U+25C8 | `browser`, `web_fetch`, `web_search` | `◈ Fetch example.com · 0.4s` | first result line as meta + remaining body |
+| Agent | `◆` U+25C6 | `spawn_agent`, `teammate_*`, `task_*`, `swarm_*`, `cron_*`, `*_namedagent`, agent/team management | `◆ Spawn agent … · click` (click opens the live agent panel) | generic args/result sections |
+| Generic | `●` U+25CF | MCP/plugin/unknown tools | `● Tool Name · 0.3s · click to expand` | `args` and `result` sections (muted labels, pretty-printed JSON args) |
+
+### State and timing
+
+- Colors carry state (the glyph never changes with state): running = Warning,
+  failed = Danger, cancelled = Muted, success = Success (gutter icon color; the
+  success header text stays Accent bold).
+- Durations render as `<0.1s`, `0.4s`, `12s`, `1m12s`; unknown timing (restored
+  history) renders no duration at all.
+- Header suffix priority: `failed` > `cancelled` > `running <elapsed>` >
+  `<duration>`, then `· click to expand` for collapsed rows (spawn rows keep
+  `· click`).
+- A 1-second ticker (started/stopped with the status spinner) refreshes only
+  running tool rows, so the elapsed suffix updates live without touching the
+  rest of the transcript.
+- A tool abandoned by a cancelled/failed turn is marked `cancelled` with a
+  frozen duration; it never renders as a successful call.
+- Restored history rows go through the same renderer. The session log records
+  no per-call timing, so those rows show no duration at all.
+
+### Tests pinning the matrix
+
+- `internal/tool/category_test.go` — full tool-name-to-category mapping.
+- `TestToolCategoryGlyphsAreDistinct`, `TestToolMarkerGlyphPerCategory` — glyph matrix.
+- `TestToolHeaderSuffixComposition`, `TestCollapsedRowsExposeExpandAffordance` — header/suffix/affordance.
+- `TestEditToolBodyRendersDiffWithCounts`, `TestCommandToolBodyShowsOutputAndExitStatus`,
+  `TestSearchToolBodySummarizesHitsAndZeroHits`, `TestReadToolBodyMetaAndContent`,
+  `TestGenericToolBodyFallsBackToArgsAndResult` — per-category bodies.
+- `TestExpandedToolBodyHeightMatchesRenderedLines` — plan height equals rendered rows at two widths.
+- `TestToolResultFreezesMeasuredDuration`, `TestElapsedTickerUpdatesRunningRow`,
+  `TestTurnCancelMarksRunningToolCancelled`, `TestElapsedTickerStopsWithTurn` — state/timing.
+- `TestRestoredHistoryUsesCategoryRendererWithoutDuration`, `TestSessionSwitchKeepsCategoryRendering` — history parity.
