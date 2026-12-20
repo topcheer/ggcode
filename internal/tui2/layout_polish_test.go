@@ -51,7 +51,7 @@ func TestTranscriptUsesColoredRoleMarkersWithWhitespace(t *testing.T) {
 			t.Fatalf("transcript should not show role label %q:\n%s", banned, text)
 		}
 	}
-	for _, want := range []string{"❯ hello question", "✦", "click to expand", "● answer text", "$ ls -la"} {
+	for _, want := range []string{"❯ hello question", "✦", "● answer text", "$ ls -la"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("transcript missing marker/content %q:\n%s", want, text)
 		}

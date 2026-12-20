@@ -27,7 +27,6 @@ func TestLoadedSessionHistoryRendersToolCallsAndResults(t *testing.T) {
 	for _, want := range []string{
 		"ls -la",
 		"Read README.md \u00b7 failed",
-		"click to expand",
 		"Let me inspect.",
 		"All done.",
 	} {
@@ -81,8 +80,10 @@ func TestLoadedSessionThinkingIsCollapsedByDefault(t *testing.T) {
 	})
 	startRun(t, app)
 	text := waitText(t, app, sim, "Let me inspect.")
-	if !strings.Contains(text, "click to expand") {
-		t.Fatalf("historical thinking header should be collapsed:\n%s", text)
+	// The collapsed thinking block shows only its size; the row itself is the
+	// expand target (no hint text).
+	if !strings.Contains(text, "28 chars") {
+		t.Fatalf("historical thinking header should be collapsed to a size footer:\n%s", text)
 	}
 	if strings.Contains(text, "THINKING") {
 		t.Fatalf("historical thinking must not show a role label:\n%s", text)
@@ -93,14 +94,14 @@ func TestLoadedSessionThinkingIsCollapsedByDefault(t *testing.T) {
 	if expanded := uiEval(t, app, func() bool { return sh.entries[1].Expanded }); expanded {
 		t.Fatal("loaded reasoning entry must be collapsed by default")
 	}
-	y := rowContaining(text, "click to expand")
+	y := rowContaining(text, "28 chars")
 	if y < 0 {
 		t.Fatalf("thinking row missing:\n%s", text)
 	}
 	clickCell(t, sim, 40, y)
 	text = waitText(t, app, sim, "I should list the directory.")
-	if strings.Contains(text, "click to expand") {
-		t.Fatalf("expanded thinking should not keep the collapse hint:\n%s", text)
+	if strings.Contains(text, "28 chars") {
+		t.Fatalf("expanded thinking should drop the size footer:\n%s", text)
 	}
 }
 
@@ -148,9 +149,9 @@ func TestRestoredHistoryUsesCategoryRendererWithoutDuration(t *testing.T) {
 		t.Fatalf("restored tool headers = %v, want 3", headers)
 	}
 	for i, want := range []string{
-		"Edit a.go \u00b7 click to expand",
-		"Run build \u00b7 failed \u00b7 click to expand",
-		"Search needle \u00b7 click to expand",
+		"Edit a.go",
+		"Run build \u00b7 failed",
+		"Search needle",
 	} {
 		if headers[i] != want {
 			t.Fatalf("restored header %d = %q, want %q", i, headers[i], want)
@@ -209,8 +210,16 @@ func TestSessionSwitchKeepsCategoryRendering(t *testing.T) {
 	}
 	clickCell(t, sim, 40, rowContaining(text, "Edit a.go"))
 	text = waitText(t, app, sim, "+ new line")
-	if strings.Contains(text, "Edit a.go \u00b7 click to expand") {
-		t.Fatalf("switched-session edit row kept its collapsed hint after expansion:\n%s", text)
+	expanded := uiEval(t, app, func() bool {
+		for _, e := range sh.entries {
+			if e.Kind == EntryTool && e.Tool.Name == "edit_file" {
+				return e.Tool.Expanded
+			}
+		}
+		return false
+	})
+	if !expanded {
+		t.Fatal("switched-session edit row did not expand on click")
 	}
 	if headers := uiEval(t, app, func() []string {
 		out := make([]string, 0, 3)

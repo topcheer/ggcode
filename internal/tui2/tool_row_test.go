@@ -94,28 +94,28 @@ func TestToolHeaderSuffixComposition(t *testing.T) {
 		{
 			name: "completed with duration",
 			tool: ToolState{Name: "run_command", Args: `{"command":"ls -la"}`, Duration: 800 * time.Millisecond, StartedAt: now.Add(-time.Second)},
-			want: "ls -la \u00b7 0.8s \u00b7 click to expand",
+			want: "ls -la \u00b7 0.8s",
 		},
 		{
 			name: "completed without duration (history)",
 			tool: ToolState{Name: "read_file", Args: `{"path":"README.md"}`},
-			want: "Read README.md \u00b7 click to expand",
+			want: "Read README.md",
 		},
 		{
 			name: "failed wins over duration",
 			tool: ToolState{Name: "read_file", Args: `{"path":"README.md"}`, IsError: true, Duration: 2 * time.Second},
-			want: "Read README.md \u00b7 failed \u00b7 click to expand",
+			want: "Read README.md \u00b7 failed",
 		},
 		{
 			name: "cancelled",
 			tool: ToolState{Name: "run_command", Args: `{"command":"sleep 99"}`, Cancelled: true, Duration: 1500 * time.Millisecond},
-			want: "sleep 99 \u00b7 cancelled \u00b7 click to expand",
+			want: "sleep 99 \u00b7 cancelled",
 		},
 		{
 			name: "zh failed localized",
 			lang: "zh",
 			tool: ToolState{Name: "read_file", Args: `{"path":"README.md"}`, IsError: true, Duration: 2 * time.Second},
-			want: "Read README.md \u00b7 失败 \u00b7 点击展开",
+			want: "Read README.md \u00b7 失败",
 		},
 		{
 			name: "running with elapsed",
@@ -145,9 +145,6 @@ func TestToolHeaderSuffixComposition(t *testing.T) {
 		if tc.name == "running with elapsed" || tc.name == "zh localized chrome" {
 			if !strings.HasPrefix(got, tc.want) {
 				t.Fatalf("%s: header = %q, want prefix %q", tc.name, got, tc.want)
-			}
-			if !strings.HasSuffix(got, "\u00b7 "+sh.trUI("click to expand")) {
-				t.Fatalf("%s: header = %q, want expand affordance", tc.name, got)
 			}
 			if !strings.Contains(got, "running") && !strings.Contains(got, "运行中") {
 				t.Fatalf("%s: header = %q, want running status", tc.name, got)
@@ -1001,25 +998,24 @@ func TestCollapsedRowsExposeExpandAffordance(t *testing.T) {
 		}}, true)
 		return true
 	})
+	// The collapsed row carries no hint: the row itself is the hotspot.
 	text := waitText(t, app, sim, "Read README.md")
-	if !strings.Contains(text, "click to expand") {
-		t.Fatalf("collapsed tool row missing expand affordance:\n%s", text)
+	if strings.Contains(text, "click to expand") {
+		t.Fatalf("collapsed tool row must not repeat the expand hint:\n%s", text)
 	}
-	if !strings.Contains(text, "click") || strings.Contains(text, "click to expand") && !strings.Contains(text, "worker") {
+	y := rowContaining(text, "worker")
+	if y < 0 || !strings.Contains(strings.Split(text, "\n")[y], "click") {
 		t.Fatalf("expected the spawn row to keep its own affordance:\n%s", text)
 	}
 
-	y := rowContaining(text, "Read README.md")
+	y = rowContaining(text, "Read README.md")
 	clickCell(t, sim, 40, y)
-	text = waitNoText(t, app, sim, "Read README.md \u00b7 click to expand")
-	if !strings.Contains(text, "hello") {
+	text = waitText(t, app, sim, "hello")
+	if !strings.Contains(text, "README.md") {
 		t.Fatalf("expanded row missing content:\n%s", text)
 	}
 	clickCell(t, sim, 40, rowContaining(text, "Read README.md"))
-	text = waitText(t, app, sim, "Read README.md \u00b7 click to expand")
-	if !strings.Contains(text, "click to expand") {
-		t.Fatalf("collapse hint did not return:\n%s", text)
-	}
+	waitNoText(t, app, sim, "hello")
 }
 
 func TestElapsedTickerStopsWithTurn(t *testing.T) {
@@ -1155,7 +1151,7 @@ func TestResultOnlyToolRowKeepsTimingUnknown(t *testing.T) {
 		}
 		return ""
 	})
-	if want := "ls \u00b7 click to expand"; header != want {
+	if want := "ls"; header != want {
 		t.Fatalf("result-only header = %q, want %q", header, want)
 	}
 }
