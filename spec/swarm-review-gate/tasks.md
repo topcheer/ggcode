@@ -74,8 +74,24 @@
 
 <!-- verification_scope: build-only -->
 
-- [ ] T034 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
-- [ ] T035 Deploy/smoke: build binary, `--version`, run focused review-gate scenario tests; capture `/tmp/swarm-review-gate-smoke.txt`
+- [X] T034 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
+- [X] T035 Deploy/smoke: build binary, `--version`, run focused review-gate scenario tests; capture `/tmp/swarm-review-gate-smoke.txt`
+
+### T035 Per-Story Verification Results
+
+**Scope**: `build-only` (Go repo — no devecocli / `verify_ui`) · **Head under test**: `ff8234d6e` · **origin/main**: `751285c4a` (branch 2 ahead / 0 behind — no merge needed) · **Smoke log**: `/tmp/swarm-review-gate-smoke.txt`
+
+| Story | Result | Evidence |
+|---|---|---|
+| US1 交付进入 pending_review（board + direct-inbox、空结果、done summary） | PASS | `go test ./internal/swarm` ok (e.g. `TestIdleRunner_PollsTaskBoardAndClaims`, `TestDirectTaskCompletionMarksBoard`, `TestParkEmptyDeliveryNeverEntersReview`, `TestDirectTaskEmptyResultDoesNotEnterReview`, `TestBuildDoneSummaryMarksPendingReview`, `TestDirectTaskDoneSummaryCarriesTaskIDAndPendingReview`) |
+| US2 按任务评审 digest/decide、审计、rework、shutdown 后 task_id | PASS | `go test ./internal/tool` ok (`TestTeamReviewGate_PerTaskApproveAndRework`, `TestTeamReviewDigest_ListsPendingReviewTasks`, `TestTeamReviewDecide_TaskIDWorksAfterOwnerShutdown`, `TestTeamReviewDecide_ChangesNotifiesOwnerAndEmitsBoardEvent`); smoke 3/3 pass |
+| US3 依赖门禁、rework 阻塞、历史 completed 兼容、permanent_error 清除、持久化 | PASS | `./internal/swarm` `TestAllBlockersCompleteReviewGate` / `TestDependentStaysBlockedThroughRework` / `TestLegacyCompletedBlockerStillUnblocks` 3/3; `./internal/task` `TestReviewStatuses` / `TestTaskBoardSnapshotRestoresReviewStatuses` / `TestDigestCountsReviewQueues` 4/4; `./internal/tool` approve-clears-permanent_error 3/3 |
+| US4 task_complete actor/owner/status | PASS | `./internal/tool` 6/6 smoke: teammate own in_progress → pending_review, foreign/not-in_progress errors, leader pending/in_progress → approved, leader rejects review/terminal, leader clears permanent_error |
+| US5 安全交付（worktree/branch/PR、主树干净） | PASS | PR #6148 OPEN non-draft, base `main`, MERGEABLE, includes `spec/swarm-review-gate/{spec,plan,tasks}.md`; main tree `git status --short` empty; diff has no `internal/tui`, `go.mod`, `go.sum` changes |
+
+**Gate commands**: `go build -tags goolm ./...` exit 0 · `go vet -tags goolm` on task/swarm/tool/agentruntime exit 0 · pinned gofmt clean · affected suites `internal/task` 0.449s, `internal/swarm` 8.884s, `internal/tool` 137.573s, `internal/agentruntime` 27.453s — all `ok` · focused smoke 16/16 PASS, 0 FAIL, no panic/fatal · `/tmp/ggcode-swarm-review --version` → `dev`. PR CI at `ff8234d6e`: Test / Analyze (×6) / Format / webui-dist-freshness etc. all pass.
+
+**Known pre-existing (not from this PR)**: goroutine gate reports 3 unprotected launches in `internal/auth/deveco_login.go:131,192` and `internal/tool/screen_ring.go:104` — files unchanged by this branch (identical at `751285c4a`), so a full local `make verify-ci` aborts at the goroutine step; the equivalent gofmt/build/vet/test steps were run individually and pass.
 
 ---
 
