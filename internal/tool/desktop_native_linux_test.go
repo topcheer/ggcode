@@ -100,7 +100,7 @@ func TestDesktopControlNativeX11(t *testing.T) {
 func TestDesktopToolNativePipelineX11(t *testing.T) {
 	requireX11(t)
 	tool := DesktopControlTool{}
-	input, _ := json.Marshal(map[string]any{"action": "move", "x": 130, "y": 100, "settle_ms": 300})
+	input, _ := json.Marshal(map[string]any{"action": "move", "x": 130, "y": 100, "settle_ms": 300, "mode": "drive"})
 	res, err := tool.Execute(context.Background(), input)
 	if err != nil {
 		t.Fatalf("move through the tool: %v", err)

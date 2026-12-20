@@ -122,7 +122,7 @@ func TestDesktopToolNativePipelineWindows(t *testing.T) {
 	requireWinDesktop(t)
 	tool := DesktopControlTool{}
 	// A real move through the tool: gates, native planner, native settle probe.
-	input, _ := json.Marshal(map[string]any{"action": "move", "x": 130, "y": 100, "settle_ms": 300})
+	input, _ := json.Marshal(map[string]any{"action": "move", "x": 130, "y": 100, "settle_ms": 300, "mode": "drive"})
 	res, err := tool.Execute(context.Background(), input)
 	if err != nil {
 		t.Fatalf("move through the tool: %v", err)
@@ -134,7 +134,7 @@ func TestDesktopToolNativePipelineWindows(t *testing.T) {
 		t.Fatalf("cursor at (%v,%v), want (130,100)", x, y)
 	}
 	// Observe: native capture plus the UIA element walk, in-process image.
-	input, _ = json.Marshal(map[string]any{"action": "observe", "max_depth": 2})
+	input, _ = json.Marshal(map[string]any{"action": "observe", "max_depth": 2, "mode": "drive"})
 	res, err = tool.Execute(context.Background(), input)
 	if err != nil {
 		t.Fatalf("observe through the tool: %v", err)
