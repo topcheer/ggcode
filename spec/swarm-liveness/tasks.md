@@ -64,9 +64,9 @@
 
 ## Phase 8: Delivery
 
-- [ ] T029 Verify main tree untouched
-- [ ] T030 Commit explicit paths with conventional message `feat(swarm): reassign stale work and wake idle leaders`
-- [ ] T031 Push `feat/swarm-liveness` and create Ready PR (check existing; body-file; include spec); return URL
+- [X] T029 Verify main tree untouched
+- [X] T030 Commit explicit paths with conventional message `feat(swarm): reassign stale work and wake idle leaders`
+- [X] T031 Push `feat/swarm-liveness` and create Ready PR (check existing; body-file; include spec); return URL
 
 ## Phase 9: Verification
 
