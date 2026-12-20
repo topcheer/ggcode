@@ -314,11 +314,12 @@ func TestAgentViewRendersSnapshotAndToggles(t *testing.T) {
 	sim := newSim(t, 110, 32)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	backend := &fakeBackend{}
+	result := "package a\n" + strings.Repeat("// note line filling the preview\n", 20)
 	backend.setAgentContext("sa-view",
 		AgentContextEvent{Kind: AgentContextReasoning, Text: "weighing options"},
 		AgentContextEvent{Kind: AgentContextText, Text: "**bold** plan"},
 		AgentContextEvent{Kind: AgentContextToolCall, ToolID: "t1", ToolName: "read_file", ToolArgs: `{"path":"/tmp/a.go"}`},
-		AgentContextEvent{Kind: AgentContextToolResult, ToolID: "t1", ToolName: "read_file", ToolResult: "package a"},
+		AgentContextEvent{Kind: AgentContextToolResult, ToolID: "t1", ToolName: "read_file", ToolResult: result},
 	)
 	sh := New(Options{App: app, SessionName: "view", Backend: backend})
 	startRun(t, app)
@@ -329,37 +330,48 @@ func TestAgentViewRendersSnapshotAndToggles(t *testing.T) {
 	waitText(t, app, sim, "Agent view")
 	waitText(t, app, sim, "explorer \u00b7 working")
 	waitText(t, app, sim, "subagent")
-	// Text renders as Markdown, thinking and tool rows start collapsed.
+	// Text renders as Markdown; thinking starts collapsed while tool rows
+	// show the same 12-line preview as the main panel.
 	waitText(t, app, sim, "bold plan")
 	waitText(t, app, sim, "Thinking \u00b7 16 chars")
-	waitText(t, app, sim, "Read /tmp/a.go")
-	waitNoText(t, app, sim, "package a")
+	text := waitText(t, app, sim, "Read /tmp/a.go")
+	if !strings.Contains(text, "click") {
+		t.Fatalf("tool header missing the expand hint:\n%s", text)
+	}
+	waitText(t, app, sim, "package a")
 	waitNoText(t, app, sim, "weighing options")
 	waitText(t, app, sim, "esc back \u00b7 click rows to expand")
 	waitNoText(t, app, sim, "structured events unavailable")
 
-	// Clicking the tool row expands its body with the main panel's renderer.
-	text := uiText(t, app, sim)
-	clickCell(t, sim, 40, rowContaining(text, "Read /tmp/a.go"))
-	waitText(t, app, sim, "package a")
+	// Clicking the tool row expands the full body with the main panel's
+	// renderer (the hidden-line count leaves the header); clicking again
+	// returns to the preview.
+	hidden := regexp.MustCompile(`\+\d+ lines`).FindString(text)
+	if hidden == "" {
+		t.Fatalf("preview header missing the hidden-line count:\n%s", text)
+	}
+	clickCell(t, sim, 40, settledRowContaining(t, app, sim, "Read /tmp/a.go"))
+	waitNoText(t, app, sim, hidden)
 	waitNoText(t, app, sim, "weighing options")
+	// The expanded body pushes the header off screen on a 32-row terminal;
+	// the whole row is the click target, so click a visible body line.
+	clickCell(t, sim, 40, settledRowContaining(t, app, sim, "// note line filling the preview"))
+	waitText(t, app, sim, hidden)
+
 	// Clicking the thinking row expands it as muted Markdown.
-	text = uiText(t, app, sim)
-	clickCell(t, sim, 40, rowContaining(text, "Thinking"))
+	clickCell(t, sim, 40, settledRowContaining(t, app, sim, "Thinking"))
 	waitText(t, app, sim, "weighing options")
-	// Collapse again by clicking the tool header.
-	text = uiText(t, app, sim)
-	clickCell(t, sim, 40, rowContaining(text, "Read /tmp/a.go"))
-	waitNoText(t, app, sim, "package a")
 
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "agent view closes on esc", func() bool { return sh.agentView == nil })
 	waitNoText(t, app, sim, "esc back")
 	waitForUI(t, app, "focus returns to composer", func() bool { return app.Focused() == sh.composer.Node })
-	// A fresh view starts collapsed again.
+	// A fresh view starts from the preview again: the result's first line is
+	// visible, the thinking block is collapsed.
 	uiEval(t, app, func() bool { sh.OpenAgentView("sa-view"); return true })
 	waitForUI(t, app, "agent view reopens", func() bool { return sh.agentView != nil })
-	waitNoText(t, app, sim, "package a")
+	waitText(t, app, sim, "package a")
+	waitNoText(t, app, sim, "weighing options")
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "agent view closes", func() bool { return sh.agentView == nil })
 }

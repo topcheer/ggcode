@@ -270,7 +270,7 @@ func (s *Shell) agentRowsFromState(st *AgentState) []agentViewRow {
 	}
 	var rows []agentViewRow
 	if r := strings.TrimSpace(st.Reasoning); r != "" {
-		rows = append(rows, agentViewRow{kind: agentViewReasoning, text: r})
+		rows = append(rows, reasoningRow(r))
 	}
 	if t := strings.TrimSpace(st.Text); t != "" {
 		rows = append(rows, agentViewRow{kind: agentViewText, text: t})
@@ -288,6 +288,13 @@ func (s *Shell) agentRowsFromState(st *AgentState) []agentViewRow {
 		}
 	}
 	return rows
+}
+
+// reasoningRow builds a thinking row. It carries a reasoning Entry so the
+// header and body reuse the main panel's helpers (entryHeader /
+// reasoningMarkdownOpts) instead of a second rendering path.
+func reasoningRow(text string) agentViewRow {
+	return agentViewRow{kind: agentViewReasoning, text: text, entry: &Entry{Kind: EntryReasoning, Text: text}}
 }
 
 // agentRowsFromSnapshot converts the ordered event ring into transcript-like
@@ -312,7 +319,7 @@ func agentRowsFromSnapshot(snap *AgentContextSnapshot) []agentViewRow {
 			if strings.TrimSpace(ev.Text) == "" {
 				continue
 			}
-			rows = append(rows, agentViewRow{kind: agentViewReasoning, text: ev.Text})
+			rows = append(rows, reasoningRow(ev.Text))
 		case AgentContextToolCall:
 			rows = append(rows, agentViewRow{kind: agentViewTool, entry: &Entry{
 				Kind: EntryTool,
@@ -435,10 +442,11 @@ func (v *agentViewState) heightFor(s *Shell, index, width int) int {
 			h = 1 // "Thinking - N chars" header
 		}
 	case agentViewTool:
-		h = 1 // label header
-		if v.isExpanded(index) {
-			h += s.toolBodyHeight(r.entry, cw)
-		}
+		// Same anatomy as the main panel: header plus a 12-line preview, or
+		// the full body once the row is expanded. The plan applies the cap so
+		// measurement and drawing stay in sync.
+		r.entry.Tool.Expanded = v.isExpanded(index)
+		h = 1 + s.toolBodyHeight(r.entry, cw)
 	case agentViewNotice:
 		h = wrappedHeight(r.text, cw, textutil.WrapWord)
 	}
@@ -472,13 +480,15 @@ func (v *agentViewState) build(s *Shell, index int) *core.Node {
 		roleColor = th.Thinking
 		glyph = "\u2726"
 		clickable = true
-		if !expanded {
-			head = fmt.Sprintf("%s \u00b7 %d %s", s.trUI("Thinking"), len([]rune(strings.TrimSpace(r.text))), s.trUI("chars"))
-		}
+		r.entry.Expanded = expanded
+		// Same header as the main panel: the char count, since snapshots carry
+		// no timing; and the same toned-down markdown body.
+		head = s.entryHeader(r.entry)
 	case agentViewTool:
 		roleColor = s.entryRoleColor(r.entry)
 		glyph = s.toolMarkerGlyph(r.entry)
 		headStyle = s.entryHeaderStyle(r.entry, roleColor)
+		r.entry.Tool.Expanded = expanded
 		head = toolDisplayLabel(r.entry.Tool.Name, r.entry.Tool.Args) + s.toolHeaderSuffix(r.entry)
 		clickable = true
 	case agentViewNotice:
@@ -543,16 +553,10 @@ func (v *agentViewState) build(s *Shell, index int) *core.Node {
 		add(s.newMarkdownNode(row.ID+".body", r.text))
 	case agentViewReasoning:
 		if expanded {
-			opts := s.markdownOpts(r.text)
-			opts.Style = core.Style{Fg: th.Muted, Italic: true}
-			md := s.newMarkdown(row.ID+".body", opts)
-			md.Node.Style.Width = core.Percent(100)
-			add(md.Node)
+			add(s.newMarkdownNodeWith(row.ID+".body", r.text, s.reasoningMarkdownOpts))
 		}
 	case agentViewTool:
-		if expanded {
-			s.addToolBodyNodes(row.ID, r.entry, add)
-		}
+		s.addToolBodyNodes(row.ID, r.entry, add)
 	case agentViewNotice:
 		style := core.Style{Fg: th.Muted}
 		if r.isError {
