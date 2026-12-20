@@ -42,6 +42,18 @@ uint8_t *gg_capture_display(uint32_t display_id, int max_edge, int show_cursor, 
                             int *out_w, int *out_h, int *out_stride, char **err);
 void gg_free_buffer(void *p);
 
+// Continuous capture (macOS 14+): one ScreenCaptureKit stream per display
+// pushes frames already downscaled to max_edge as packed RGBA (stride = w*4)
+// to the cgo-exported ggGoStreamFrame(ctx, rgba, w, h, stride, t, seq) on a
+// private serial queue; the screen-control capture ring consumes them. The
+// receiver must copy the pixels it needs: the buffer is freed when it
+// returns. seq counts the frames of this stream from 1. gg_stream_start
+// returns 0 on success and -1 on failure (sets *err). gg_stream_stop is
+// idempotent and blocks until the stream has ended.
+extern void ggGoStreamFrame(void *ctx, uint8_t *rgba, int w, int h, int stride, double t, int64_t seq);
+int gg_stream_start(uint32_t display_id, int max_edge, double fps, int show_cursor, void *ctx, char **err);
+void gg_stream_stop(uint32_t display_id);
+
 // Frontmost app accessibility walk as JSON (free with gg_free_string).
 char *gg_ax_tree(int max_depth, int max_nodes, int budget_ms, int child_cap);
 char *gg_focused_app(void);

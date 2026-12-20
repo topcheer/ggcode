@@ -193,7 +193,13 @@ func (g *GridGate) Feed(grid []uint8, width, height int) *Rect {
 // Reset drops the baseline so the next Feed reports a full-frame change.
 func (g *GridGate) Reset() { g.last = nil }
 
-// Thumbnail returns a ThumbW x ThumbH greyscale thumbnail of img.
+// Thumbnail returns a ThumbW x ThumbH greyscale thumbnail of img. Every
+// cell holds the MEAN luma of the frame pixels under it (box average), not a
+// point sample: text that survives in a sharp 1024 px stream frame would
+// otherwise alias cell by cell while the compositor-blurred 320 px probe of
+// the same screen stays smooth, and thumbnails from the two sources could not
+// be compared. Averaging makes the thumbnail depend on the screen content,
+// not on which backend delivered the frame.
 func Thumbnail(img image.Image) []uint8 {
 	out := make([]uint8, ThumbW*ThumbH)
 	if img == nil {
@@ -204,51 +210,87 @@ func Thumbnail(img image.Image) []uint8 {
 	if w <= 0 || h <= 0 {
 		return out
 	}
-	// Fast paths for the buffer types the capture backends hand over; the
-	// generic path boxes a colour per sample (5760 allocations per frame).
-	switch src := img.(type) {
-	case *image.RGBA:
-		x0, y0 := b.Min.X-src.Rect.Min.X, b.Min.Y-src.Rect.Min.Y
-		for row := 0; row < ThumbH; row++ {
-			sy := min(h-1, (row*h+h/2)/ThumbH)
-			base := (y0 + sy) * src.Stride
-			for col := 0; col < ThumbW; col++ {
-				sx := min(w-1, (col*w+w/2)/ThumbW)
-				off := base + (x0+sx)*4
-				out[row*ThumbW+col] = luma(src.Pix[off], src.Pix[off+1], src.Pix[off+2])
-			}
+	// Cell bounds are exact frame-pixel ranges (at least one pixel).
+	type span struct{ start, end int }
+	xs := make([]span, ThumbW)
+	ys := make([]span, ThumbH)
+	for col := 0; col < ThumbW; col++ {
+		x0, x1 := col*w/ThumbW, (col+1)*w/ThumbW
+		if x1 <= x0 {
+			x1 = x0 + 1
 		}
-		return out
-	case *image.NRGBA:
-		x0, y0 := b.Min.X-src.Rect.Min.X, b.Min.Y-src.Rect.Min.Y
-		for row := 0; row < ThumbH; row++ {
-			sy := min(h-1, (row*h+h/2)/ThumbH)
-			base := (y0 + sy) * src.Stride
-			for col := 0; col < ThumbW; col++ {
-				sx := min(w-1, (col*w+w/2)/ThumbW)
-				off := base + (x0+sx)*4
-				out[row*ThumbW+col] = luma(src.Pix[off], src.Pix[off+1], src.Pix[off+2])
-			}
-		}
-		return out
-	case *image.Gray:
-		x0, y0 := b.Min.X-src.Rect.Min.X, b.Min.Y-src.Rect.Min.Y
-		for row := 0; row < ThumbH; row++ {
-			sy := min(h-1, (row*h+h/2)/ThumbH)
-			base := (y0 + sy) * src.Stride
-			for col := 0; col < ThumbW; col++ {
-				sx := min(w-1, (col*w+w/2)/ThumbW)
-				out[row*ThumbW+col] = src.Pix[base+x0+sx]
-			}
-		}
-		return out
+		xs[col] = span{x0, x1}
 	}
 	for row := 0; row < ThumbH; row++ {
-		sy := b.Min.Y + min(h-1, (row*h+h/2)/ThumbH)
-		for col := 0; col < ThumbW; col++ {
-			sx := b.Min.X + min(w-1, (col*w+w/2)/ThumbW)
-			r, g, bl, _ := img.At(sx, sy).RGBA()
-			out[row*ThumbW+col] = luma(uint8(r>>8), uint8(g>>8), uint8(bl>>8))
+		y0, y1 := row*h/ThumbH, (row+1)*h/ThumbH
+		if y1 <= y0 {
+			y1 = y0 + 1
+		}
+		ys[row] = span{y0, y1}
+	}
+	// Fast paths for the buffer types the capture backends hand over; the
+	// generic path boxes a colour per sample.
+	switch src := img.(type) {
+	case *image.RGBA:
+		ox, oy := b.Min.X-src.Rect.Min.X, b.Min.Y-src.Rect.Min.Y
+		for row := 0; row < ThumbH; row++ {
+			for col := 0; col < ThumbW; col++ {
+				var sum, n int
+				for y := ys[row].start; y < ys[row].end; y++ {
+					base := (oy + y) * src.Stride
+					for x := xs[col].start; x < xs[col].end; x++ {
+						off := base + (ox+x)*4
+						sum += int(luma(src.Pix[off], src.Pix[off+1], src.Pix[off+2]))
+						n++
+					}
+				}
+				out[row*ThumbW+col] = uint8(sum / n)
+			}
+		}
+	case *image.NRGBA:
+		ox, oy := b.Min.X-src.Rect.Min.X, b.Min.Y-src.Rect.Min.Y
+		for row := 0; row < ThumbH; row++ {
+			for col := 0; col < ThumbW; col++ {
+				var sum, n int
+				for y := ys[row].start; y < ys[row].end; y++ {
+					base := (oy + y) * src.Stride
+					for x := xs[col].start; x < xs[col].end; x++ {
+						off := base + (ox+x)*4
+						sum += int(luma(src.Pix[off], src.Pix[off+1], src.Pix[off+2]))
+						n++
+					}
+				}
+				out[row*ThumbW+col] = uint8(sum / n)
+			}
+		}
+	case *image.Gray:
+		ox, oy := b.Min.X-src.Rect.Min.X, b.Min.Y-src.Rect.Min.Y
+		for row := 0; row < ThumbH; row++ {
+			for col := 0; col < ThumbW; col++ {
+				var sum, n int
+				for y := ys[row].start; y < ys[row].end; y++ {
+					base := (oy + y) * src.Stride
+					for x := xs[col].start; x < xs[col].end; x++ {
+						sum += int(src.Pix[base+ox+x])
+						n++
+					}
+				}
+				out[row*ThumbW+col] = uint8(sum / n)
+			}
+		}
+	default:
+		for row := 0; row < ThumbH; row++ {
+			for col := 0; col < ThumbW; col++ {
+				var sum, n int
+				for y := ys[row].start; y < ys[row].end; y++ {
+					for x := xs[col].start; x < xs[col].end; x++ {
+						r, g, bl, _ := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+						sum += int(luma(uint8(r>>8), uint8(g>>8), uint8(bl>>8)))
+						n++
+					}
+				}
+				out[row*ThumbW+col] = uint8(sum / n)
+			}
 		}
 	}
 	return out

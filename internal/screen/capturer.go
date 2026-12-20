@@ -13,16 +13,35 @@ import (
 // Grabber captures one display. Grab returns the display image; Capturer
 // downscales it to MaxEdge, gates, and encodes JPEG. Platform backends
 // (internal/screen/mac) implement it; a fake serves tests.
+//
+// A push-capture backend (a ScreenCaptureKit stream) may return ErrNoFrame
+// when no frame arrived before the context deadline: the screen looked
+// unchanged, so the loop verifies the previous frame instead of failing.
 type Grabber interface {
 	Name() string
 	Grab(ctx context.Context, d DisplayGeometry, maxEdge int) (image.Image, error)
 }
 
+// ErrNoFrame is returned by a push-capture Grabber when the stream delivered
+// no frame before the deadline. It is not a capture failure: ScreenCaptureKit
+// stops pushing frames while the screen is still.
+var ErrNoFrame = errors.New("screen: no frame")
+
+// StreamGrabber is a Grabber whose frames arrive from a push stream. Its
+// Close releases the stream; the capture ring calls it when the loop stops.
+type StreamGrabber interface {
+	Grabber
+	Close()
+}
+
 // CaptureStats is a snapshot of the capture loop counters.
 type CaptureStats struct {
-	Backend      string
-	Grabs        int
-	Kept         int
+	Backend string
+	Grabs   int
+	Kept    int
+	// Verified counts grabs that found no new frame (push backends on a still
+	// screen): the previous frame was confirmed instead of replaced.
+	Verified     int
 	Failures     int
 	LastGrabMS   float64
 	LastEncodeMS float64
@@ -97,8 +116,24 @@ func (c *Capturer) CaptureOnce(ctx context.Context) (*Frame, error) {
 	}
 	now := c.now()
 	started := time.Now()
-	img, err := c.Backend.Grab(ctx, c.Display, c.MaxEdge)
+	// A push backend parks until a frame arrives; bound that wait to one
+	// frame interval when the caller gave no deadline so a still screen
+	// still produces regular verifications instead of one long grab.
+	grabCtx := ctx
+	if _, ok := ctx.Deadline(); !ok && c.FPS > 0 {
+		var cancel context.CancelFunc
+		grabCtx, cancel = context.WithTimeout(ctx, time.Duration(float64(time.Second)/c.FPS))
+		defer cancel()
+	}
+	img, err := c.Backend.Grab(grabCtx, c.Display, c.MaxEdge)
 	grabMS := msSince(started)
+	if errors.Is(err, ErrNoFrame) {
+		// The stream saw no change within the deadline: the previous frame
+		// still describes the screen, so stamp it verified.
+		c.Ring.Verify(c.now())
+		c.record(grabMS, 0, false, ErrNoFrame)
+		return nil, nil
+	}
 	if err != nil {
 		c.record(grabMS, 0, false, err)
 		return nil, err
@@ -110,6 +145,15 @@ func (c *Capturer) CaptureOnce(ctx context.Context) (*Frame, error) {
 	}
 	if c.MaxEdge > 0 {
 		img = Downscale(img, c.MaxEdge)
+	}
+	// A push backend knows when its frame was delivered; a frame that arrived
+	// before an action was posted must not count as the action's result even
+	// if the loop processes it later, so the frame carries that time.
+	captured := now
+	if bt, ok := c.Backend.(interface{ LastFrameTime() time.Time }); ok {
+		if ft := bt.LastFrameTime(); !ft.IsZero() && !ft.After(now.Add(50*time.Millisecond)) {
+			captured = ft
+		}
 	}
 	keep, changed, score, rect := c.Gate.CheckRect(img, now)
 	if !keep {
@@ -127,10 +171,11 @@ func (c *Capturer) CaptureOnce(ctx context.Context) (*Frame, error) {
 	b := img.Bounds()
 	f := &Frame{
 		JPEG:        jpegBytes,
+		Thumb:       Thumbnail(img),
 		Width:       b.Dx(),
 		Height:      b.Dy(),
-		T:           now,
-		Captured:    now,
+		T:           captured,
+		Captured:    captured,
 		VerifiedT:   now,
 		Display:     c.Display,
 		Changed:     changed,
@@ -154,20 +199,18 @@ func (c *Capturer) CaptureOnce(ctx context.Context) (*Frame, error) {
 // first kept frame means the stream is gone (permission revoked, display
 // removed, screen locked): the loop reports it through OnCaptureLost and
 // stops, leaving the last frames readable.
+//
+// The first grab runs at once and every later one interval after the previous
+// grab STARTED, so a push backend that returns as soon as a frame arrives is
+// not penalised by a full sleep on top of its own wait.
 func (c *Capturer) Start(ctx context.Context) {
 	c.ensure()
 	interval := time.Duration(float64(time.Second) / c.FPS)
 	if interval < 20*time.Millisecond {
 		interval = 20 * time.Millisecond
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
+		started := time.Now()
 		if _, err := c.CaptureOnce(ctx); err != nil {
 			if ctx.Err() != nil {
 				return
@@ -183,6 +226,15 @@ func (c *Capturer) Start(ctx context.Context) {
 				}
 				return
 			}
+		}
+		pause := interval - time.Since(started)
+		if pause < 0 {
+			pause = 0
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pause):
 		}
 	}
 }
@@ -204,6 +256,12 @@ func (c *Capturer) record(grabMS, encMS float64, kept bool, err error) {
 	c.stats.Grabs++
 	if kept {
 		c.stats.Kept++
+	}
+	if errors.Is(err, ErrNoFrame) {
+		c.stats.Verified++
+		c.stats.LastError = ""
+		c.stats.LastGrabMS = grabMS
+		return
 	}
 	if err != nil {
 		c.stats.Failures++

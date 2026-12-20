@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 type DesktopControlTool struct {
@@ -89,7 +90,17 @@ find_element / find_and_click / wait_and_click accept index (1-based) to pick th
 of the smallest one. type accepts clear_first=true to select-all before typing (form fields that
 already hold text).
 
-Platform support: all actions on macOS; on Linux both X11 (xdotool/wmctrl; UI-tree actions via AT-SPI python3-gi) and Wayland (ydotool + ydotoold for input; UI-tree actions via AT-SPI — display-server independent; scroll has no ydotool equivalent and window management has no Wayland protocol for external clients); on Windows mouse/keyboard/app plus window management (Win32: list/focus/close/minimize/maximize/set_window_bounds, display_info) via SendInput and EnumWindows, element lists through UI Automation (PowerShell, System.Windows.Automation); menu_items is macOS-only. maximize_window is idempotent on every platform: a no-op when the window is already maximized/fullscreen, so retries never restore the window (#4058).`
+Platform support: all actions on macOS; on Linux both X11 (xdotool/wmctrl; UI-tree actions via AT-SPI python3-gi) and Wayland (ydotool + ydotoold for input; UI-tree actions via AT-SPI — display-server independent; scroll has no ydotool equivalent and window management has no Wayland protocol for external clients); on Windows mouse/keyboard/app plus window management (Win32: list/focus/close/minimize/maximize/set_window_bounds, display_info) via SendInput and EnumWindows, element lists through UI Automation (PowerShell, System.Windows.Automation); menu_items is macOS-only. maximize_window is idempotent on every platform: a no-op when the window is already maximized/fullscreen, so retries never restore the window (#4058).
+
+Modes (mode parameter):
+  drive (default): act, settle, observe with a screenshot + element list. The settle watches a resident
+    capture stream (macOS) so the observation returns as soon as the UI reacted.
+  background: observe without capturing the screen - the element list alone (accessibility tree, screen
+    coordinates, @d refs), no screenshot, no change tracking. Works without Screen Recording permission;
+    use it when the screen is shared or private. Input actions still post.
+  guide: never act. State-changing actions are validated and described instead of run (planned events,
+    gate verdict, resolved coordinates); read-only actions (snapshot_ui, find_element, list_windows,
+    observe, ...) run normally. Use it to walk a UI and tell the human what to click.`
 }
 
 func (DesktopControlTool) Parameters() json.RawMessage {
@@ -124,6 +135,7 @@ func (DesktopControlTool) Parameters() json.RawMessage {
     "index": {"type": "integer", "default": 0, "minimum": 0, "description": "For find_element/find_and_click/wait_and_click: 1-based match to use when several elements match; 0 = smallest-area match (default)."},
     "clear_first": {"type": "boolean", "default": false, "description": "For type: select-all (cmd+a / ctrl+a) before typing so existing field content is replaced."},
     "settle_mode": {"type": "string", "enum": ["fixed", "stable"], "default": "fixed", "description": "fixed: wait settle_ms then observe. stable: poll until two consecutive frames match (bounded by settle_ms, min 1.5s) - for slow apps."},
+    "mode": {"type": "string", "enum": ["drive", "background", "guide"], "default": "drive", "description": "How to work: drive = act and observe (default). background = observe through the accessibility tree only (element list with screen coordinates and @d refs, no screenshot): works without Screen Recording permission and never captures pixels - use on shared screens or for privacy. guide = navigate and read only: state-changing actions are validated and described (planned events, gate verdict, resolved target) but never executed - tell the human what to click."},
     "capture": {"type": "string", "enum": ["auto", "window", "display"], "default": "auto", "description": "Observation capture target: auto = display under the mouse cursor (where you just acted); window = frontmost window only (far fewer tokens); display = primary display."},
     "observe_format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg", "description": "Observation image format (jpeg quality 85 by default; png for pixel-exact UI)."},
     "observe_max_width": {"type": "integer", "default": 0, "minimum": 0, "description": "Downscale the observation image to at most this width (0 = 1:1 logical). Cheaper overviews; the header then reports the scale to apply to coordinates."},
@@ -141,7 +153,11 @@ func (DesktopControlTool) Parameters() json.RawMessage {
 }
 
 type desktopParams struct {
-	Action     string `json:"action"`
+	Action string `json:"action"`
+	// Mode shapes how the agent works: drive (default: act and observe),
+	// background (observe through the accessibility tree only, never capture
+	// pixels), guide (navigate and read only; never act).
+	Mode       string `json:"mode"`
 	X          int    `json:"x"`
 	Y          int    `json:"y"`
 	Text       string `json:"text"`
@@ -173,6 +189,10 @@ type desktopParams struct {
 	Actions      []json.RawMessage `json:"actions"`
 	ConfirmRisky bool              `json:"confirm_risky"`
 	DryRun       bool              `json:"dry_run"`
+	// settle is set by runDesktopSingle / runDesktopBatch (never from JSON):
+	// the resident capture ring and the moment the action was posted, so the
+	// settle waits for a frame captured after the action instead of polling.
+	settle *settleInput
 }
 
 func normalizeModifiers(spec string) ([]string, error) {
@@ -379,7 +399,15 @@ func (t DesktopControlTool) Execute(ctx context.Context, input json.RawMessage) 
 	if err := json.Unmarshal(input, &params); err != nil {
 		return Result{}, fmt.Errorf("parse params: %w", err)
 	}
+	switch params.Mode {
+	case "", "drive", "background", "guide":
+	default:
+		return Result{IsError: true, Content: fmt.Sprintf("mode %q is not one of drive, background, guide", params.Mode)}, nil
+	}
 	clampDesktopDefaults(&params)
+	if params.Mode == "guide" && desktopGuideBlocks(params.Action, params.Open) {
+		params.DryRun = true
+	}
 	if len(params.Actions) > 0 || params.Action == "batch" {
 		res, err := runDesktopBatch(ctx, params)
 		if err != nil {
@@ -400,6 +428,20 @@ func (t DesktopControlTool) Execute(ctx context.Context, input json.RawMessage) 
 		return res, err
 	}
 	return annotateDesktopErrcode(releaseHeldIfCancelled(ctx, res)), nil
+}
+
+// desktopGuideBlocks reports whether guide mode refuses to run the action:
+// everything that posts input, opens things or changes windows/apps, plus
+// menu_items when it would open the menu. Waiting, looking and asking stay
+// available so the agent can walk the UI; a batch is judged per item.
+func desktopGuideBlocks(action string, open bool) bool {
+	if action == "batch" || action == "wait_for" {
+		return false
+	}
+	if action == "menu_items" {
+		return open
+	}
+	return desktopActionChangesState(action) || action == "mouse_down" || action == "release_all"
 }
 
 // runDesktopSingle resolves the ref, runs one action (gating risky ones)
@@ -434,16 +476,28 @@ func runDesktopSingle(ctx context.Context, p desktopParams) (Result, error) {
 	if reason, risky := desktopHeuristicRisk(desktopTargetLabel(p)); risky && !p.ConfirmRisky {
 		return Result{IsError: true, Content: desktopRiskyMessage(reason)}, nil
 	}
-	// Pre-action frame for the change-driven settle (darwin native probe):
-	// it lets the observation return as soon as the UI reacts.
+	// Pre-action frame for the change-driven settle. With the resident ring
+	// running (macOS ScreenCaptureKit stream) the settle reads frames from it,
+	// so no probe grab is taken; otherwise the native probe supplies the
+	// pre-action signature.
 	var before []byte
-	if p.Observe != "none" && desktopActionObserves(p) && p.SettleMode != "stable" && p.SettleMs > 0 && nativeFrameProbeAvailable() {
-		if sig, ok := nativeFrameSignature(ctx); ok {
-			before = sig
+	if p.Mode != "background" && p.Observe != "none" && desktopActionObserves(p) && p.SettleMs > 0 {
+		if ring, release, ok := screenRingAcquire(); ok {
+			p.settle = &settleInput{ring: ring, release: release}
+		} else if p.SettleMode != "stable" && nativeFrameProbeAvailable() {
+			if sig, ok := nativeFrameSignature(ctx); ok {
+				before = sig
+			}
 		}
+	}
+	if p.settle != nil {
+		defer p.settle.release()
 	}
 	// #5209 D4: same Execute-level errcode choke point as the browser tool
 	// (narrow scope: browser + desktop_control only).
+	if p.settle != nil {
+		p.settle.postedAt = time.Now()
+	}
 	res, err := executeDesktopAction(ctx, p)
 	if err != nil {
 		return res, err
@@ -514,6 +568,11 @@ func clampDesktopDefaults(params *desktopParams) {
 	case "stable":
 	default:
 		params.SettleMode = "fixed"
+	}
+	switch params.Mode {
+	case "background", "guide":
+	default:
+		params.Mode = "drive"
 	}
 	switch params.Capture {
 	case "window", "display":

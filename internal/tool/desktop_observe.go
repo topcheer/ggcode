@@ -21,6 +21,7 @@ import (
 	"github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/ocr"
 	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/screen"
 )
 
 // desktopObserveElementCap bounds the compact element list (tokens per step);
@@ -267,8 +268,15 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 	// The accessibility walk and the screenshot are independent read-only
 	// processes; run them concurrently so the observation costs roughly the
 	// slower of the two instead of their sum.
+	background := p.Mode == "background"
+	if background {
+		// Background mode never captures pixels (works without Screen
+		// Recording and leaves shared screens private): the element list is
+		// the whole observation, in screen points.
+		p.Observe = "auto"
+	}
 	var walkCh chan desktopWalkResult
-	if p.Observe != "screenshot" {
+	if p.Observe != "screenshot" || background {
 		walkCh = make(chan desktopWalkResult, 1)
 		safego.Go("desktop-observe-walk", func() {
 			info, err := desktopFrontmostElements(ctx, p.MaxDepth)
@@ -276,13 +284,23 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 		})
 	}
 
-	shot, imgScale, rawPath, rawScale, shotErr := captureDesktopObserve(ctx, target, p)
-	if shotErr != nil {
-		fmt.Fprintf(&sb, "\nScreenshot failed: %v", shotErr)
+	var shot ResultImage
+	var rawPath string
+	var rawScale float64
+	imgScale := 1.0
+	var shotErr error
+	if background {
+		shotErr = errDesktopBackground
+		sb.WriteString("\n[background mode: no screen capture - element list only, SCREEN coordinates in logical points]")
 	} else {
-		res.Images = append(res.Images, shot)
-		if rawPath != "" {
-			defer os.Remove(rawPath)
+		shot, imgScale, rawPath, rawScale, shotErr = captureDesktopObserve(ctx, target, p)
+		if shotErr != nil {
+			fmt.Fprintf(&sb, "\nScreenshot failed: %v", shotErr)
+		} else {
+			res.Images = append(res.Images, shot)
+			if rawPath != "" {
+				defer os.Remove(rawPath)
+			}
 		}
 	}
 
@@ -351,7 +369,11 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 	}
 	lines, hidden := renderDesktopElements(els, cap, view)
 	if len(lines) > 0 {
-		sb.WriteString("\nElements (IMAGE coordinates - they match the picture; refs valid until the next snapshot_ui/observation):")
+		if background {
+			sb.WriteString("\nElements (SCREEN coordinates, logical points from the top-left of the primary display; refs valid until the next snapshot_ui/observation):")
+		} else {
+			sb.WriteString("\nElements (IMAGE coordinates - they match the picture; refs valid until the next snapshot_ui/observation):")
+		}
 		for _, l := range lines {
 			sb.WriteString("\n  " + l)
 		}
@@ -395,22 +417,38 @@ func splitDesktopOffscreen(els []desktopElement, win desktopWindow) (visible, of
 	return visible, offscreen
 }
 
+// errDesktopBackground stands in for a failed capture in background mode so
+// the rest of the observation pipeline (OCR, annotation) is skipped without
+// special-casing every step.
+var errDesktopBackground = errors.New("background mode: screen capture skipped")
+
 // desktopOffscreenListCap bounds the off-screen name list in the observation.
 const desktopOffscreenListCap = 12
 
 // settleOutcome reports how long the settle waited and, when change tracking
-// was active (a pre-action frame on a platform with the native probe),
-// whether the screen actually reacted.
+// was active (a pre-action frame on a platform with the native probe, or
+// the resident ring), whether the screen actually reacted.
 type settleOutcome struct {
 	Waited  time.Duration
 	Tracked bool
 	Changed bool
 }
 
-// settleDesktop waits for the UI to react: in "stable" mode until two
-// consecutive small frames match (bounded by settle_ms); in the default mode
-// a fixed settle_ms, shortened to the moment the screen has reacted when the
-// pre-action frame is known and the native probe is available.
+// settleInput is what runDesktopSingle / runDesktopBatch hand the settle:
+// the resident capture ring and the moment the action was posted. The settle
+// then waits for a frame captured after the action instead of polling the
+// screen with probe grabs.
+type settleInput struct {
+	ring     *screen.Capturer
+	release  func()
+	postedAt time.Time
+}
+
+// settleDesktop waits for the UI to react: in "stable" mode until the
+// screen goes quiet (two consecutive frames match, or the ring stops seeing
+// changes; bounded by settle_ms); in the default mode a fixed settle_ms,
+// shortened to the moment the screen has reacted when the pre-action frame is
+// known (ring, or native probe).
 func settleDesktop(ctx context.Context, p desktopParams, before []byte) settleOutcome {
 	start := time.Now()
 	if p.SettleMode == "stable" {
@@ -418,12 +456,16 @@ func settleDesktop(ctx context.Context, p desktopParams, before []byte) settleOu
 		if maxWait < desktopStableMinWait {
 			maxWait = desktopStableMinWait
 		}
-		waitDesktopStable(ctx, maxWait)
+		settleStable(ctx, p, maxWait)
 		return settleOutcome{Waited: time.Since(start)}
 	}
 	wait := time.Duration(p.SettleMs) * time.Millisecond
 	if wait <= 0 {
 		return settleOutcome{Waited: time.Since(start)}
+	}
+	if p.settle != nil && p.settle.ring != nil {
+		changed := waitRingReacted(ctx, p.settle.ring, p.settle.postedAt, wait)
+		return settleOutcome{Waited: time.Since(start), Tracked: true, Changed: changed}
 	}
 	if len(before) > 0 && nativeFrameProbeAvailable() {
 		changed := waitDesktopReacted(ctx, before, wait)
@@ -434,6 +476,32 @@ func settleDesktop(ctx context.Context, p desktopParams, before []byte) settleOu
 	case <-time.After(wait):
 	}
 	return settleOutcome{Waited: time.Since(start)}
+}
+
+// waitRingReacted waits for the ring's first changed frame captured after the
+// action and then for the UI to go quiet again (no further change for
+// desktopReactSettleGrace), all bounded by maxWait. true means the screen
+// reacted.
+func waitRingReacted(ctx context.Context, ring *screen.Capturer, postedAt time.Time, maxWait time.Duration) bool {
+	deadline := time.Now().Add(maxWait)
+	f := ring.Ring.WaitChangeAfter(ctx, postedAt, nil, maxWait)
+	if f == nil {
+		return false // nothing changed within settle_ms
+	}
+	for {
+		until := time.Now().Add(desktopReactSettleGrace)
+		if until.After(deadline) {
+			until = deadline
+		}
+		if !time.Now().Before(until) {
+			return true
+		}
+		next := ring.Ring.WaitChangeAfter(ctx, f.T, nil, time.Until(until))
+		if next == nil {
+			return true
+		}
+		f = next
+	}
 }
 
 // desktopReactSettleGrace bounds how long the settle keeps watching after the

@@ -175,6 +175,13 @@ func TestInputPostsMouseAtCursor(t *testing.T) {
 	if !Permissions().Accessibility {
 		t.Skip("accessibility permission not granted")
 	}
+	// The test posts a move onto the cursor's own position and checks that
+	// the cursor is still there. On a shared desktop somebody else may move
+	// the mouse meanwhile; when the cursor is already in motion the check
+	// cannot tell our post from their movement, so skip instead of failing.
+	if cursorInMotion(150 * time.Millisecond) {
+		t.Skip("cursor is being moved by someone else; retry when the desktop is idle")
+	}
 	x, y, err := CursorPosition()
 	if err != nil {
 		t.Fatalf("CursorPosition: %v", err)
@@ -199,8 +206,26 @@ func TestInputPostsMouseAtCursor(t *testing.T) {
 		t.Fatalf("CursorPosition after move: %v", err)
 	}
 	if math.Abs(nx-x) > 1 || math.Abs(ny-y) > 1 {
+		if cursorInMotion(150 * time.Millisecond) {
+			t.Skip("cursor moved during the test by someone else")
+		}
 		t.Errorf("cursor moved: got %.1f,%.1f want ~%.1f,%.1f", nx, ny, x, y)
 	}
+}
+
+// cursorInMotion samples the pointer twice and reports whether it moved in
+// between (another user or agent is driving the desktop).
+func cursorInMotion(window time.Duration) bool {
+	x1, y1, err := CursorPosition()
+	if err != nil {
+		return true
+	}
+	time.Sleep(window)
+	x2, y2, err := CursorPosition()
+	if err != nil {
+		return true
+	}
+	return math.Abs(x2-x1) > 0.5 || math.Abs(y2-y1) > 0.5
 }
 
 func TestInputPostErrorsAndNoOps(t *testing.T) {

@@ -56,7 +56,10 @@ func (d DisplayGeometry) PixelSize() (int, int) {
 
 // Frame is one captured frame after change gating and JPEG encoding.
 type Frame struct {
-	JPEG        []byte
+	JPEG []byte
+	// Thumb is the 96x60 grey thumbnail of the kept frame (see Thumbnail);
+	// change watchers compare it without decoding JPEG.
+	Thumb       []uint8
 	Width       int
 	Height      int
 	Seq         uint64

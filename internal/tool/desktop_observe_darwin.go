@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // desktopFrontmostJXA walks the frontmost app's accessibility tree with a
@@ -133,7 +134,11 @@ func desktopFrontmostElements(ctx context.Context, maxDepth int) (desktopFrontmo
 		return info, nil
 	}
 	script := fmt.Sprintf(desktopFrontmostJXA, desktopWalkBudgetMs, desktopWalkMaxNodes, maxDepth, desktopWalkChildCap)
-	res, err := runJXA(ctx, script)
+	// The script's own budget bounds a working walk; a stalled System Events
+	// (headless or busy session) must not eat minutes of the turn.
+	jxaCtx, cancel := context.WithTimeout(ctx, time.Duration(desktopWalkBudgetMs)*time.Millisecond+10*time.Second)
+	defer cancel()
+	res, err := runJXA(jxaCtx, script)
 	if err != nil {
 		return desktopFrontmostInfo{}, err
 	}
