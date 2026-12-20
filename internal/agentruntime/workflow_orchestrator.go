@@ -288,6 +288,9 @@ func RunWorkflow(ctx context.Context, spawner CandidateSpawner, snaps SnapshotSo
 				Tools:       st.Tools,
 				Model:       st.Model,
 			})
+			if err == nil {
+				err = syntheticLaunchError(id, snaps)
+			}
 			if err != nil {
 				if retryStep(i, "launch failed") {
 					continue
@@ -364,6 +367,9 @@ func RunWorkflow(ctx context.Context, spawner CandidateSpawner, snaps SnapshotSo
 			DisplayTask: "workflow synthesis",
 		})
 		if err == nil {
+			err = syntheticLaunchError(id, snaps)
+		}
+		if err == nil {
 			if out, ok := waitOne(ctx, snaps, id, poll); ok && out.Status == subagent.StatusCompleted {
 				rep.Synthesis = out.Result
 			} else if ctx.Err() != nil {
@@ -392,6 +398,9 @@ func runVerifier(ctx context.Context, spawner CandidateSpawner, snaps SnapshotSo
 		Task:        verifierTaskPrefix + st.Verifier + "\n\nWorker result to attack:\n" + workerResult,
 		DisplayTask: "workflow verify " + st.ID,
 	})
+	if err == nil {
+		err = syntheticLaunchError(id, snaps)
+	}
 	if err != nil {
 		return ""
 	}

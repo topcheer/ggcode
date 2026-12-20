@@ -169,7 +169,21 @@ func (t UseNamedAgentTool) Execute(ctx context.Context, input json.RawMessage) (
 		}
 	}
 
+	// Duplicate guard: the same template + exact task already pending/running
+	// is the same work in flight. Reject with the existing ID (wait_agent /
+	// task_output) instead of starting a second run; terminal runs never match.
+	if err := activeDuplicateError(t.Manager, task, tmpl.Name); err != nil {
+		return Result{IsError: true, Content: err.Error()}, nil
+	}
+
 	id := t.Manager.Spawn(tmpl.Name, task, displayTask, allowedTools, ctx)
+
+	// Synthetic ID = the manager rejected the spawn (limit/budget/shutdown).
+	// Report its reason and return before building the toolset or starting
+	// the runner goroutine - a rejected spawn must not look like it started.
+	if err := syntheticSpawnError(t.Manager, id); err != nil {
+		return Result{IsError: true, Content: err.Error()}, nil
+	}
 
 	var allToolInfo []subagent.ToolInfo
 	if t.Tools != nil {

@@ -394,13 +394,18 @@ type Shell struct {
 	confirmUntil       time.Time
 	cancel             context.CancelFunc
 	cancelRequested    bool
-	queued             []queuedPrompt
-	queuedMu           sync.Mutex
-	lastPrompt         string
-	nextTurn           int
-	activeTurn         atomic.Int64
-	spinnerStop        func()
-	elapsedStop        func()
+	// subagentCanceler is the cancel cascade hooked by the runtime
+	// (production: subMgr.CancelAll). CancelRun invokes it so cancelling the
+	// turn also cancels that turn's sub-agents (workstream 4a).
+	subagentCancelMu sync.Mutex
+	subagentCanceler func()
+	queued           []queuedPrompt
+	queuedMu         sync.Mutex
+	lastPrompt       string
+	nextTurn         int
+	activeTurn       atomic.Int64
+	spinnerStop      func()
+	elapsedStop      func()
 	// elapsedTickInterval is the refresh period of the running-tool elapsed
 	// suffix; zero means the 1s production default. Tests shorten it so they do
 	// not wait on wall-clock seconds.
@@ -1952,6 +1957,35 @@ func (s *Shell) Submit(text string) {
 	s.startTurn(text, imgs)
 }
 
+// SetSubagentCanceler wires the sub-agent cancel cascade invoked by
+// CancelRun (production: subMgr.CancelAll, see cmd/ggcode/tui2_open.go).
+// Persistent swarm teams are deliberately NOT part of this hook: an
+// interrupted turn must not tear down a team that survives across turns
+// (#5856 persistent-team semantics).
+func (s *Shell) SetSubagentCanceler(fn func()) {
+	if s == nil {
+		return
+	}
+	s.subagentCancelMu.Lock()
+	s.subagentCanceler = fn
+	s.subagentCancelMu.Unlock()
+}
+
+// cancelSubagents runs the wired sub-agent canceler, if any. Called from
+// CancelRun after idle reports are silenced, so the cancelled children's
+// terminal reports are dropped instead of waking the interrupted parent.
+func (s *Shell) cancelSubagents() {
+	if s == nil {
+		return
+	}
+	s.subagentCancelMu.Lock()
+	fn := s.subagentCanceler
+	s.subagentCancelMu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
 // CancelRun cancels the in-flight turn and any follow-ups queued behind it.
 func (s *Shell) CancelRun() {
 	if s.running && s.cancel != nil {
@@ -1965,6 +1999,9 @@ func (s *Shell) CancelRun() {
 		s.silenceLeaderWake()
 		s.cancelQueued()
 		s.cancel()
+		// Cancelling the turn also stops that turn's sub-agents; the silent
+		// idle reports above cover the reports their cancellation enqueues.
+		s.cancelSubagents()
 		s.SetStatus("Cancelling\u2026")
 	}
 }

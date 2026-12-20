@@ -25,6 +25,28 @@ type CandidateSpawner interface {
 	Launch(ctx context.Context, opts tool.LaunchOptions) (id string, worktree string, err error)
 }
 
+// syntheticLaunchError turns a rejected spawn reported through a synthetic ID
+// (sa-limit-*/sa-budget-*/sa-shutdown-*) into an error. SpawnAgentTool already
+// rejects before starting a runner goroutine, but the orchestrators accept any
+// CandidateSpawner implementation, so they re-check rather than poll an agent
+// that will never run. The manager's recorded reason rides along through the
+// snapshot source when it can see the rejected agent.
+func syntheticLaunchError(id string, snaps SnapshotSource) error {
+	if !subagent.IsSyntheticID(id) {
+		return nil
+	}
+	reason := ""
+	if snaps != nil {
+		if s, ok := snaps.Snapshot(id); ok {
+			reason = strings.TrimSpace(s.Error)
+		}
+	}
+	if reason == "" {
+		reason = "the sub-agent manager rejected the spawn (no reason recorded)"
+	}
+	return fmt.Errorf("sub-agent spawn rejected (%s): %s", id, reason)
+}
+
 type SnapshotSource interface {
 	Snapshot(id string) (subagent.Snapshot, bool)
 	RunningCount() int
@@ -170,6 +192,9 @@ func RunBestOfN(ctx context.Context, spawner CandidateSpawner, snaps SnapshotSou
 			Model:       model,
 			Isolation:   isolation,
 		})
+		if err == nil {
+			err = syntheticLaunchError(id, snaps)
+		}
 		if err != nil {
 			rep.Err = fmt.Sprintf("best_of_n: candidate %d/%d failed to launch: %v", i, n, err)
 

@@ -63,6 +63,13 @@ Some agents run asynchronously as sub-agents. When this happens, ggcode returns 
 - Results are displayed inline when ready
 - When a sub-agent finishes while the main agent is still working, a short completion notice (with a result summary) is pushed into the main agent's context at its next turn boundary, so it never has to poll blindly — multiple simultaneous completions arrive as one merged notice
 
+Reliability guarantees for async delegation:
+
+- **Manager timeout**: the delegated run is bounded by the sub-agent manager timeout (`subagents.timeout`, 180 min by default), so an external agent that never answers cannot hang the delegation indefinitely.
+- **Activity refresh**: streamed text refreshes the run's activity timestamp (throttled to 1s), so a chatty external agent is not reaped by the 5-minute inactivity watchdog.
+- **Partial output on failure**: text received before a failure is kept as the run result (retrieve it with `task_output`) and a bounded excerpt is included in the error instead of being silently discarded.
+- **Rejected starts are errors**: if the sub-agent manager refuses the run (concurrent limit, lifetime budget, shutdown), `delegate` returns an error with the manager's reason instead of claiming a delegation was started.
+
 ## Delegation vs A2A
 
 | Feature | `delegate` | `a2a_remote` |
