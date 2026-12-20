@@ -66,12 +66,28 @@ func (f *fakeAX) Close()                           { f.closed++ }
 // button and a text field, and returns the snapshot plus the element indices.
 func bgFixture(t *testing.T, grabOK bool) *fakeAX {
 	t.Helper()
+	return bgFixtureEls(t, bgGrab{
+		ok: grabOK,
+		els: []desktopElement{
+			{Role: "AXWindow", X: 100, Y: 50, W: 400, H: 200, AX: 0},
+			{Role: "AXButton", Label: "Save", X: 110, Y: 60, W: 80, H: 20, Interactive: true, Actions: []string{"AXPress"}, AX: 1},
+			{Role: "AXTextField", Label: "Query", X: 110, Y: 90, W: 200, H: 20, Interactive: true, AX: 2},
+		},
+	})
+}
+
+// bgGrab shapes the fake capture: els is what the walk reports, ok whether the
+// capture succeeds, frame what it says it captured (zero = it cannot tell).
+type bgGrab struct {
+	ok    bool
+	els   []desktopElement
+	frame screen.Rect
+}
+
+func bgFixtureEls(t *testing.T, g bgGrab) *fakeAX {
+	t.Helper()
 	snap := newFakeAX(4242)
-	els := []desktopElement{
-		{Role: "AXWindow", X: 100, Y: 50, W: 400, H: 200, AX: 0},
-		{Role: "AXButton", Label: "Save", X: 110, Y: 60, W: 80, H: 20, Interactive: true, Actions: []string{"AXPress"}, AX: 1},
-		{Role: "AXTextField", Label: "Query", X: 110, Y: 90, W: 200, H: 20, Interactive: true, AX: 2},
-	}
+	els := g.els
 	old := swapDesktopAXHooks(desktopAXHooks{
 		Walk: func(pid, maxDepth int) (desktopFrontmostInfo, axActions, bool) {
 			if pid != 4242 {
@@ -91,11 +107,14 @@ func bgFixture(t *testing.T, grabOK bool) *fakeAX {
 			}
 			return 0
 		},
-		GrabWindow: func(pid int, title string, r screen.Rect, maxEdge int) (stdimage.Image, error) {
-			if !grabOK {
-				return nil, errors.New("Screen Recording not granted")
+		GrabWindow: func(pid int, title string, r screen.Rect, maxEdge int) (stdimage.Image, screen.Rect, error) {
+			if !g.ok {
+				return nil, screen.Rect{}, errors.New("Screen Recording not granted")
 			}
-			return stdimage.NewNRGBA(stdimage.Rect(0, 0, 200, 100)), nil
+			if g.frame.W > 0 {
+				return stdimage.NewNRGBA(stdimage.Rect(0, 0, 200, 100)), g.frame, nil
+			}
+			return stdimage.NewNRGBA(stdimage.Rect(0, 0, 200, 100)), r, nil
 		},
 	})
 	t.Cleanup(func() {
@@ -284,6 +303,52 @@ func TestDesktopBackgroundObservesTargetWindow(t *testing.T) {
 	// SCREEN coordinates when there is no picture.
 	if !strings.Contains(res.Content, "center (150,70)") {
 		t.Errorf("element list not in screen coordinates without a picture: %q", res.Content)
+	}
+}
+
+// bgNoWindow is the fixture walk without its window: apps such as Finder
+// with no open window expose no AXWindow to frame a picture.
+func bgNoWindow() []desktopElement {
+	return []desktopElement{
+		{Role: "AXButton", Label: "Save", X: 110, Y: 60, W: 80, H: 20, Interactive: true, Actions: []string{"AXPress"}, AX: 1},
+		{Role: "AXTextField", Label: "Query", X: 110, Y: 90, W: 200, H: 20, Interactive: true, AX: 2},
+	}
+}
+
+func TestDesktopBackgroundFrameFromCapture(t *testing.T) {
+	// The walk reports no window but the capture knows what it grabbed: its
+	// frame maps the list into picture coordinates.
+	bgFixtureEls(t, bgGrab{ok: true, els: bgNoWindow(), frame: screen.Rect{X: 100, Y: 50, W: 400, H: 200}})
+	button, _ := bgObserve(t)
+	res := runDesktopMode(t, map[string]any{"action": "click", "mode": "background", "app": "Notes", "ref": button, "settle_ms": 1, "ocr": "off"})
+	if res.IsError || len(res.Images) != 1 {
+		t.Fatalf("frame from capture: err=%v images=%d %q", res.IsError, len(res.Images), res.Content)
+	}
+	for _, want := range []string{"Capture: background window - origin (100,50) 400x200 logical", "element coordinates are PICTURE pixels", "center (25,10) 40x10"} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("frame from capture lacks %q:\n%s", want, res.Content)
+		}
+	}
+}
+
+func TestDesktopBackgroundFrameUnknown(t *testing.T) {
+	// Neither the walk nor the capture can tell the frame: the picture is for
+	// reading only and the list stays in screen coordinates, labelled so.
+	bgFixtureEls(t, bgGrab{ok: true, els: bgNoWindow()})
+	button, _ := bgObserve(t)
+	res := runDesktopMode(t, map[string]any{"action": "click", "mode": "background", "app": "Notes", "ref": button, "settle_ms": 1, "ocr": "off"})
+	if res.IsError || len(res.Images) != 1 {
+		t.Fatalf("frame unknown: err=%v images=%d %q", res.IsError, len(res.Images), res.Content)
+	}
+	for _, want := range []string{"frame not reported", "neither the walk nor the capture reported its frame", "Elements (SCREEN coordinates", "center (150,70)"} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("frame unknown lacks %q:\n%s", want, res.Content)
+		}
+	}
+	for _, unwanted := range []string{"0x0 logical", "PICTURE pixels"} {
+		if strings.Contains(res.Content, unwanted) {
+			t.Errorf("frame unknown must not claim %q:\n%s", unwanted, res.Content)
+		}
 	}
 }
 

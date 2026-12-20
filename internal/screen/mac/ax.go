@@ -227,31 +227,35 @@ func FindPID(query string) int {
 // compositor renders an occluded window (a minimized one has no pixels). The
 // title and the frame (points) identify the window when the process has
 // several; max_edge bounds the long edge. The pixels are RGBA with stride
-// w*4. Needs Screen Recording.
-func GrabWindow(pid int, title string, frame screen.Rect, maxEdge int) (pix []byte, w, h, stride int, err error) {
+// w*4. Needs Screen Recording. The returned rect is the frame the capture
+// used (points, top-left origin): the given one, else the window's own bounds
+// when the walk reported none, else empty.
+func GrabWindow(pid int, title string, frame screen.Rect, maxEdge int) (pix []byte, w, h, stride int, used screen.Rect, err error) {
 	if !Permissions().ScreenCapture {
-		return nil, 0, 0, 0, fmt.Errorf("%w: Screen Recording (System Settings > Privacy & Security > Screen Recording)", ErrPermission)
+		return nil, 0, 0, 0, screen.Rect{}, fmt.Errorf("%w: Screen Recording (System Settings > Privacy & Security > Screen Recording)", ErrPermission)
 	}
 	if pid <= 0 {
-		return nil, 0, 0, 0, errors.New("screen/mac: window capture needs a process")
+		return nil, 0, 0, 0, screen.Rect{}, errors.New("screen/mac: window capture needs a process")
 	}
 	t := cstr(title)
 	defer C.free(unsafe.Pointer(t))
 	var cerr *C.char
+	var cf [4]C.double
 	buf := C.gg_capture_window(C.int(pid), t, C.double(frame.X), C.double(frame.Y), C.double(frame.W), C.double(frame.H),
-		C.int(maxEdge), 0, (*C.int)(unsafe.Pointer(&w)), (*C.int)(unsafe.Pointer(&h)), (*C.int)(unsafe.Pointer(&stride)), &cerr)
+		C.int(maxEdge), 0, (*C.int)(unsafe.Pointer(&w)), (*C.int)(unsafe.Pointer(&h)), (*C.int)(unsafe.Pointer(&stride)), &cf[0], &cerr)
 	if buf == nil {
 		msg := "screen/mac: window capture failed"
 		if cerr != nil {
 			msg = C.GoString(cerr)
 			C.gg_free_string(cerr)
 		}
-		return nil, 0, 0, 0, errors.New(msg)
+		return nil, 0, 0, 0, screen.Rect{}, errors.New(msg)
 	}
+	used = screen.Rect{X: int(cf[0]), Y: int(cf[1]), W: int(cf[2]), H: int(cf[3])}
 	n := stride * h
 	src := unsafe.Slice((*byte)(unsafe.Pointer(buf)), n)
 	pix = make([]byte, n)
 	copy(pix, src)
 	C.gg_free_buffer(unsafe.Pointer(buf))
-	return pix, w, h, stride, nil
+	return pix, w, h, stride, used, nil
 }

@@ -47,8 +47,11 @@ type desktopAXHooks struct {
 	Walk func(pid, maxDepth int) (desktopFrontmostInfo, axActions, bool)
 	// FindPID resolves an application name / bundle id / pid string.
 	FindPID func(query string) int
-	// GrabWindow captures one window of a process without raising it.
-	GrabWindow func(pid int, title string, r screen.Rect, maxEdge int) (stdimage.Image, error)
+	// GrabWindow captures one window of a process without raising it. r is the
+	// frame the walk reported (empty when none); the second result is the frame
+	// the capture used - the window's own bounds when the walk reported none,
+	// else r (empty when the platform cannot tell).
+	GrabWindow func(pid int, title string, r screen.Rect, maxEdge int) (stdimage.Image, screen.Rect, error)
 }
 
 var desktopAX = struct {
@@ -311,8 +314,9 @@ func desktopAppElements(ctx context.Context, maxDepth, pid int) (desktopFrontmos
 
 // desktopBackgroundWindowCapture captures the walked app's window without
 // raising it, returning the window's screen rect as well (it frames the
-// element list even when there is no picture). ok=false leaves the
-// observation as an element list; note says why.
+// element list even when there is no picture; empty when neither the walk
+// nor the capture could tell it). ok=false leaves the observation as an
+// element list; note says why.
 func desktopBackgroundWindowCapture(pid int, info desktopFrontmostInfo, maxEdge int) (shot ResultImage, wr screen.Rect, ok bool, note string) {
 	desktopAX.Lock()
 	grab := desktopAX.hooks.GrabWindow
@@ -323,16 +327,25 @@ func desktopBackgroundWindowCapture(pid int, info desktopFrontmostInfo, maxEdge 
 			break
 		}
 	}
+	if (wr.W <= 0 || wr.H <= 0) && info.Bounds.Valid {
+		// Walks that report the window's bounds outside the element list
+		// (Windows UIA) still frame the picture.
+		wr = screen.Rect{X: int(info.Bounds.X), Y: int(info.Bounds.Y), W: int(info.Bounds.W), H: int(info.Bounds.H)}
+	}
 	if grab == nil || pid <= 0 {
 		return ResultImage{}, wr, false, "window capture is not available on this platform"
 	}
-	img, err := grab(pid, info.Window, wr, maxEdge)
+	img, used, err := grab(pid, info.Window, wr, maxEdge)
 	if err != nil {
 		debug.Log("screen", "background window capture unavailable: %v", err)
 		return ResultImage{}, wr, false, err.Error()
 	}
 	if img == nil {
 		return ResultImage{}, wr, false, "window capture returned no pixels"
+	}
+	// The capture knows what it captured: its frame wins when it reports one.
+	if used.W > 0 && used.H > 0 {
+		wr = used
 	}
 	opts := image.ScreenshotOptions{}
 	finalized, ferr := image.FinalizeBitmap(img, opts)
@@ -370,12 +383,17 @@ func desktopRefOr(ref, fallback string) string {
 }
 
 // desktopBackgroundObserveNote is the header line of a background observation.
-func desktopBackgroundObserveNote(app string, pid int, captured bool, captureNote string) string {
+// framed says whether the window's screen frame is known (walk or capture):
+// only then can element coordinates be given in picture pixels.
+func desktopBackgroundObserveNote(app string, pid int, captured, framed bool, captureNote string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "\n[background mode: app %q (pid %d) acted on through accessibility - no pointer events, nothing raised; ", app, pid)
-	if captured {
-		sb.WriteString("window captured through ScreenCaptureKit (the window as it renders, even when covered); element coordinates are PICTURE pixels: screen point = window origin + pixel * scale as describeDesktopCapture reports]")
-	} else {
+	switch {
+	case captured && framed:
+		sb.WriteString("window captured without raising it (the window as it renders, even when covered); element coordinates are PICTURE pixels: screen point = window origin + pixel * scale as describeDesktopCapture reports]")
+	case captured:
+		sb.WriteString("window captured without raising it, but neither the walk nor the capture reported its frame: element coordinates are SCREEN coordinates and the picture is for reading only]")
+	default:
 		sb.WriteString("no window capture: element list only (SCREEN coordinates in logical points)")
 		if captureNote != "" {
 			sb.WriteString(" (" + captureNote + ")")

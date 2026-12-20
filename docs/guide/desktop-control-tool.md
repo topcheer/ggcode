@@ -128,8 +128,13 @@ moves, and no keystroke is sent to the system. Platform support:
 3. The observation after an action captures the target's window (macOS
    through the compositor: an occluded window renders as it would appear;
    Windows through PrintWindow) when available, and the element list is then
-   in picture coordinates. Otherwise the list stays in screen coordinates and
-   says so.
+   in picture coordinates: the `Capture:` header names the window's origin and
+   scale, which the capture itself reports (an app whose tree exposes no
+   window element, such as Finder with none open, still gets its real frame on
+   macOS). When neither the walk nor the capture can tell the frame, the
+   picture is included for reading only and the list stays in screen
+   coordinates, labelled so. `observe_max_width` bounds the picture like a
+   drive capture.
 
 Actions that would show on the desktop are refused with the reason (real
 pointer events, `move`, `drag`, `hold_key`, raw keystrokes other than a lone

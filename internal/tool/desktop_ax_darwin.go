@@ -83,11 +83,12 @@ func desktopAXWalkDarwin(pid, maxDepth int) (desktopFrontmostInfo, axActions, bo
 
 // desktopGrabWindowDarwin captures one window of a process through
 // ScreenCaptureKit's window filter: the compositor renders an occluded
-// window and nothing is raised.
-func desktopGrabWindowDarwin(pid int, title string, r screen.Rect, maxEdge int) (stdimage.Image, error) {
-	pix, w, h, stride, err := mac.GrabWindow(pid, title, r, maxEdge)
+// window and nothing is raised. The frame the capture used comes back with
+// the picture (the walk's, else the window's own bounds).
+func desktopGrabWindowDarwin(pid int, title string, r screen.Rect, maxEdge int) (stdimage.Image, screen.Rect, error) {
+	pix, w, h, stride, used, err := mac.GrabWindow(pid, title, r, maxEdge)
 	if err != nil {
-		return nil, err
+		return nil, screen.Rect{}, err
 	}
 	img := stdimage.NewNRGBA(stdimage.Rect(0, 0, w, h))
 	copy(img.Pix, pix[:w*h*4])
@@ -97,5 +98,5 @@ func desktopGrabWindowDarwin(pid int, title string, r screen.Rect, maxEdge int) 
 			copy(img.Pix[y*w*4:(y+1)*w*4], pix[y*stride:y*stride+w*4])
 		}
 	}
-	return img, nil
+	return img, used, nil
 }

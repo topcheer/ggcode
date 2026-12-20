@@ -71,6 +71,6 @@ func (*AXSnapshot) FocusedSetValue(string) error { return ErrUnsupported }
 func FindPID(string) int { return 0 }
 
 // GrabWindow always fails without the native bridge.
-func GrabWindow(int, string, screen.Rect, int) ([]byte, int, int, int, error) {
-	return nil, 0, 0, 0, ErrUnsupported
+func GrabWindow(int, string, screen.Rect, int) ([]byte, int, int, int, screen.Rect, error) {
+	return nil, 0, 0, 0, screen.Rect{}, ErrUnsupported
 }

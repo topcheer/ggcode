@@ -125,9 +125,12 @@ func TestGrabWindowCapturesFrontmostWindow(t *testing.T) {
 	if frame.IsEmpty() {
 		t.Skip("the frontmost app has no window to grab")
 	}
-	pix, w, h, stride, err := GrabWindow(s.PID(), s.Result.Window, frame, 640)
+	pix, w, h, stride, used, err := GrabWindow(s.PID(), s.Result.Window, frame, 640)
 	if err != nil {
 		t.Fatalf("GrabWindow: %v", err)
+	}
+	if used.W <= 0 || used.H <= 0 {
+		t.Errorf("GrabWindow did not report the frame it used: %+v", used)
 	}
 	if w <= 0 || h <= 0 || stride != w*4 || len(pix) != stride*h {
 		t.Fatalf("GrabWindow: %dx%d stride %d len %d", w, h, stride, len(pix))

@@ -342,7 +342,7 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 		if background {
 			// The mode is described even without an element list (no accessibility
 			// bus on a headless CI runner, a process without windows).
-			sb.WriteString(desktopBackgroundObserveNote(desktopAXAppName(), p.appPID, false, ""))
+			sb.WriteString(desktopBackgroundObserveNote(desktopAXAppName(), p.appPID, false, false, ""))
 		}
 		fmt.Fprintf(&sb, "\nElement list unavailable: %v", walk.err)
 		res.Content += sb.String()
@@ -353,22 +353,34 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 		// The walked app's window: captured without raising it when Screen
 		// Recording is granted, else listed only. With a picture the element
 		// list is rendered in its coordinates, as in drive mode.
-		bgShot, wr, ok, note := desktopBackgroundWindowCapture(p.appPID, info, screenshotOutWidth(image.ScreenshotOptions{}))
+		// The picture's long edge: the default output width, capped by
+		// observe_max_width like a drive capture.
+		bgEdge := screenshotOutWidth(image.ScreenshotOptions{})
+		if p.MaxWidth > 0 && p.MaxWidth < bgEdge {
+			bgEdge = p.MaxWidth
+		}
+		bgShot, wr, ok, note := desktopBackgroundWindowCapture(p.appPID, info, bgEdge)
 		if ok {
 			shot, shotErr = bgShot, nil
 			res.Images = append(res.Images, shot)
-			target = desktopCaptureRect{X: wr.X, Y: wr.Y, W: wr.W, H: wr.H, Kind: "window", Label: "background window", MaxWidth: shot.Width}
-			if wr.W > 0 {
+			// With the window's frame the list is rendered in picture
+			// coordinates, as in drive mode; without it (the walk and the
+			// capture could not tell) the picture is for reading only and the
+			// list stays in screen coordinates.
+			target = desktopCaptureRect{Kind: "window", Label: "background window", MaxWidth: shot.Width}
+			framed := wr.W > 0 && wr.H > 0
+			if framed {
+				target.X, target.Y, target.W, target.H = wr.X, wr.Y, wr.W, wr.H
 				// Points per picture pixel (the view divides by it).
 				imgScale = float64(wr.W) / float64(shot.Width)
 			}
-			sb.WriteString(desktopBackgroundObserveNote(info.App, p.appPID, true, ""))
+			sb.WriteString(desktopBackgroundObserveNote(info.App, p.appPID, true, framed, ""))
 			sb.WriteString(describeDesktopCapture(target, shot, imgScale))
 		} else {
 			if wr.W > 0 && !info.Bounds.Valid {
 				info.Bounds = desktopWindow{X: float64(wr.X), Y: float64(wr.Y), W: float64(wr.W), H: float64(wr.H), Valid: true}
 			}
-			sb.WriteString(desktopBackgroundObserveNote(info.App, p.appPID, false, note))
+			sb.WriteString(desktopBackgroundObserveNote(info.App, p.appPID, false, false, note))
 		}
 	}
 	if info.App != "" {
@@ -397,14 +409,14 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 		walkEls, offscreen = splitDesktopOffscreen(walkEls, info.Bounds)
 	}
 	els := elementsIntersecting(walkEls, target)
-	if shotErr == nil {
+	if shotErr == nil && target.W > 0 {
 		els = mergeOCRElements(ctx, p, els, shot, rawPath, rawScale, target)
 	}
 	els = storeDesktopRefs(els)
 
 	// Boxes and @d labels are drawn on the image so the list and the picture
-	// can be read together.
-	if shotErr == nil && desktopAnnotate(p) && len(els) > 0 {
+	// can be read together (not without a frame: the boxes would not line up).
+	if shotErr == nil && target.W > 0 && desktopAnnotate(p) && len(els) > 0 {
 		if annotated, err := annotateDesktopImage(shot, els, target, imgScale, p.Format); err == nil {
 			shot = annotated
 			res.Images[len(res.Images)-1] = shot
@@ -418,7 +430,7 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 	}
 	lines, hidden := renderDesktopElements(els, cap, view)
 	if len(lines) > 0 {
-		if background && shotErr != nil {
+		if background && (shotErr != nil || target.W <= 0) {
 			sb.WriteString("\nElements (SCREEN coordinates, logical points from the top-left of the primary display; refs valid until the next snapshot_ui/observation):")
 		} else {
 			sb.WriteString("\nElements (IMAGE coordinates - they match the picture; refs valid until the next snapshot_ui/observation):")
@@ -655,6 +667,11 @@ func minDuration(a, b time.Duration) time.Duration {
 // describeDesktopCapture states how image pixels map onto screen coordinates.
 func describeDesktopCapture(target desktopCaptureRect, shot ResultImage, imgScale float64) string {
 	var sb strings.Builder
+	if target.Kind == "window" && target.W <= 0 {
+		// A window picture without a known frame: nothing maps onto it.
+		fmt.Fprintf(&sb, "\nCapture: %s - frame not reported; image %dx%d (the window as it renders); element coordinates below are SCREEN coordinates, not picture pixels", target.Label, shot.Width, shot.Height)
+		return sb.String()
+	}
 	fmt.Fprintf(&sb, "\nCapture: %s - origin (%d,%d) %dx%d logical", target.Label, target.X, target.Y, target.W, target.H)
 	if target.Scale > 0 && target.Scale != 1 {
 		fmt.Fprintf(&sb, " (display scale %.1f)", target.Scale)
