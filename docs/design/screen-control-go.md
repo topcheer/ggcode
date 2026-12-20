@@ -235,7 +235,16 @@ the ring; the tools now use them:
   coordinates. Text field values are read back (`AXValue`, never for secure
   fields) so the model sees what it typed. Pointer events, raw keystrokes and
   window moves are refused in this mode; `open`/`launch_app` use `open -g`.
-  Windows (UIA) and Linux (AT-SPI) keep the element-list-only behaviour.
+  The same contract holds on Windows (UI Automation through PowerShell: every
+  element keeps its `RuntimeId`; `Invoke`/`Toggle`/`Select`/`Expand`,
+  `ValuePattern` set/insert, `ScrollItemPattern`; `PrintWindow` for the window
+  picture; focusing refused because it activates the window) and on Linux
+  (AT-SPI through python3/PyGObject: child-index paths as handles,
+  `doAction`, EditableText `set_text_contents`/`insert_text`, `scroll_to`;
+  no occluded-window capture without a compositor contract, so lists only).
+  Each platform registers `desktopAXHooks{Walk, FindPID, GrabWindow}`; the
+  tests swap in a fake retained snapshot, and `GGCODE_DESKTOP_LIVE=1` live
+  tests run on the tart macOS/Linux VMs and the Windows VM.
 
 Remaining: Windows Graphics.Capture (push frames) and `menu_select`; Wayland
 portal/PipeWire capture; `TestInputPostsMouseAtCursor` skips when the cursor is
