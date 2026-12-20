@@ -209,8 +209,14 @@ func executeDesktopControl(ctx context.Context, p desktopParams) (Result, error)
 		return xdotoolResult(ctx, "getactivewindow", "getwindowname")
 
 	case "snapshot_ui":
+		if p.appPID > 0 || p.Mode == "background" {
+			return snapshotUIFor(ctx, p.MaxDepth, p.appPID)
+		}
 		return atspiSnapshot(ctx, p.MaxDepth)
 	case "find_element", "find_and_click", "wait_and_click":
+		if p.appPID > 0 || p.Mode == "background" {
+			return findElementFor(ctx, p.Text, p.MaxDepth, p.appPID)
+		}
 		return atspiLocate(ctx, p)
 	case "display_info":
 		return Result{}, fmt.Errorf("desktop_control: action %q is not supported on Linux X11 (no xdotool equivalent; try Wayland compositors' wlr-output-management or the XRandR CLI)", p.Action)
@@ -265,9 +271,12 @@ def node_name(node):
     if n <= 0 or n > 80:
         return ""
     try:
-        return (node.get_text(0, n) or "").strip()
+        return (Atspi.Text.get_text(node, 0, n) or "").strip()
     except Exception:
-        return ""
+        try:
+            return (node.get_text(0, n) or "").strip()
+        except Exception:
+            return ""
 
 def walk(node, depth):
     if node is None or depth > max_depth:

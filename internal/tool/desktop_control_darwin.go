@@ -77,6 +77,11 @@ end tell`, applescriptQuote(p.Text)))
 	case "open":
 		return openTarget(ctx, p)
 	case "launch_app":
+		if p.Mode == "background" {
+			// `open -g` launches without bringing the app forward; "activate"
+			// would raise it over the user's work.
+			return launchAppBackground(ctx, p)
+		}
 		return appleScriptResult(ctx, fmt.Sprintf(`
 tell application %s
   activate
@@ -104,9 +109,9 @@ end tell`)
 	case "menu_select":
 		return menuSelect(ctx, p)
 	case "snapshot_ui":
-		return snapshotUI(ctx, p.MaxDepth)
+		return snapshotUIFor(ctx, p.MaxDepth, p.appPID)
 	case "find_element":
-		return findElement(ctx, p.Text, p.MaxDepth)
+		return findElementFor(ctx, p.Text, p.MaxDepth, p.appPID)
 	case "find_and_click":
 		return findAndClick(ctx, p.Text, p.MaxDepth, p.Index)
 	case "wait_and_click":
@@ -503,15 +508,35 @@ func openTarget(ctx context.Context, p desktopParams) (Result, error) {
 	if target == "" {
 		return Result{}, fmt.Errorf("open requires 'text' (URL or file path)")
 	}
-	args := []string{target}
-	if app := strings.TrimSpace(p.App); app != "" {
-		args = append([]string{"-a", app}, args...)
+	var args []string
+	if p.Mode == "background" {
+		args = append(args, "-g") // open in the background: nothing comes forward
 	}
+	if app := strings.TrimSpace(p.App); app != "" {
+		args = append(args, "-a", app)
+	}
+	args = append(args, target)
 	cmd := exec.CommandContext(ctx, "open", args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return Result{}, fmt.Errorf("open failed: %w\n%s", err, string(out))
 	}
 	return Result{Content: "OK: opened " + target}, nil
+}
+
+// launchAppBackground launches an application without activating it.
+func launchAppBackground(ctx context.Context, p desktopParams) (Result, error) {
+	app := strings.TrimSpace(p.App)
+	if app == "" {
+		app = strings.TrimSpace(p.Text)
+	}
+	if app == "" {
+		return Result{}, fmt.Errorf("launch_app requires 'app'")
+	}
+	cmd := exec.CommandContext(ctx, "open", "-g", "-a", app)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return Result{}, fmt.Errorf("launch_app failed: %w\n%s", err, string(out))
+	}
+	return Result{Content: "OK: launched " + app + " in the background"}, nil
 }
 
 func setWindowBounds(ctx context.Context, p desktopParams) (Result, error) {

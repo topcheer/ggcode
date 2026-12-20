@@ -91,10 +91,48 @@ stream runs.
 | `mode`        | What it does                                                                                           |
 | ------------- | ------------------------------------------------------------------------------------------------------ |
 | `drive`       | the default: act, then observe with a screenshot                                                      |
-| `background`  | observe from the accessibility tree only - no pixels are captured at any step, so it works without Screen Recording and never shows a shared screen; the settle is a fixed wait |
+| `background`  | control an application without disturbing the desktop: `click`/`type`/`scroll`/`key_press return` act on the element a ref names through accessibility (no pointer event, nothing raised, the user's app keeps the keyboard), the observation walks the target app and captures at most its own window - see [Background control](#background-control-modebackground) |
 | `guide`       | state-changing actions (click, type, keys, scroll, drag, window/app actions) are validated and described - target, position, gate verdict - but never executed; read-only actions run normally |
 
 `guide` is for walking a user through a click by click while they keep their hands on the mouse; the result of a blocked action reads like a dry run (`would click @d3 (center 412,88)`). Batch items inherit the mode unless they set their own.
+
+### Background control (`mode=background`)
+
+Background mode lets the agent operate an application while the user keeps
+working in another one: nothing is brought to the front, the cursor never
+moves, and no keystroke is sent to the system. Platform support:
+
+| Platform | Walk and actions                                           | Window picture                                  |
+| -------- | ---------------------------------------------------------- | ----------------------------------------------- |
+| macOS    | Accessibility (needs the Accessibility permission)          | ScreenCaptureKit (needs Screen Recording)        |
+| Windows  | UI Automation through PowerShell (no permission needed)     | PrintWindow (even when covered; needs a desktop) |
+| Linux    | AT-SPI (python3-gi + at-spi2-core on a session bus)         | none: element list only (no compositor contract) |
+
+1. `observe` or `snapshot_ui` with `app=<name>` walks that application (the
+   frontmost one when `app` is omitted) and keeps its element handles. The
+   list shows each element's accessibility actions (`ax:press`) and a text
+   field's content (`value="..."`).
+2. Act on the refs: `click` presses the element; `type` inserts the text into
+   the field (or replaces it with `clear_first=true`); `key_press
+   text=return` confirms the field (macOS); `scroll` brings the element into
+   view. `type` without a ref goes to the application's own focused element
+   (macOS; Windows and Linux need a ref - a background app holds no focus).
+3. The observation after an action captures the target's window (macOS
+   through the compositor: an occluded window renders as it would appear;
+   Windows through PrintWindow) when available, and the element list is then
+   in picture coordinates. Otherwise the list stays in screen coordinates and
+   says so.
+
+Actions that would show on the desktop are refused with the reason (real
+pointer events, `move`, `drag`, `hold_key`, raw keystrokes other than a lone
+`return`, window focus/close/minimize): `find_and_click` becomes `find_element`
+plus `click @dN`. `open` and `launch_app` open the target in the background
+(`open -g` on macOS; on Windows and Linux the new process is started
+normally and may activate its own window - that is the application's doing,
+the background actions that follow never touch it). The safety gates
+(`confirm_risky`, denied targets) run exactly as
+in drive mode. Refs come from the latest observation; a new snapshot releases
+the previous handles.
 
 ### `observe`
 

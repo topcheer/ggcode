@@ -49,6 +49,10 @@ type AXElement struct {
 	Path        string  `json:"path,omitempty"`
 	Interactive bool    `json:"interactive,omitempty"`
 	Secure      bool    `json:"secure,omitempty"`
+	// Actions are the accessibility action names the element supports
+	// (AXPress, AXConfirm, AXScrollToVisible, ...): what a background action
+	// can do with it. Filled for interactive elements only.
+	Actions []string `json:"actions,omitempty"`
 }
 
 // AXTreeResult is one frontmost-app accessibility walk.

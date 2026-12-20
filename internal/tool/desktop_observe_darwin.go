@@ -129,10 +129,12 @@ func desktopFrontmostElements(ctx context.Context, maxDepth int) (desktopFrontmo
 		maxDepth = 8
 	}
 	// Native AXUIElement walk (~17 ms) replaces the osascript walker whenever
-	// the cgo bridge is available and Accessibility is granted.
+	// the cgo bridge is available and Accessibility granted; it also keeps the
+	// element handles for background actions, which the JXA list cannot offer.
 	if info, ok := desktopFrontmostElementsNative(maxDepth); ok {
 		return info, nil
 	}
+	setDesktopAXSnapshot(nil, "")
 	script := fmt.Sprintf(desktopFrontmostJXA, desktopWalkBudgetMs, desktopWalkMaxNodes, maxDepth, desktopWalkChildCap)
 	// The script's own budget bounds a working walk; a stalled System Events
 	// (headless or busy session) must not eat minutes of the turn.

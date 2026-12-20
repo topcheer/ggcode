@@ -220,10 +220,31 @@ the ring; the tools now use them:
   from different sources still differ by up to ~2 on text-heavy screens:
   watched frames record their source and cross-source comparisons use a
   wider margin (`screenChangeThreshold`).
-- `desktop_control` `mode`: `drive` (default), `background` (observation =
-  accessibility element list only, no pixels, no ring; works without Screen
-  Recording), `guide` (state-changing actions are validated and described,
-  never executed; read-only actions run).
+- `desktop_control` `mode`: `drive` (default), `guide` (state-changing actions
+  are validated and described, never executed; read-only actions run), and
+  `background` - control without disturbing the desktop. A retained
+  accessibility walk (`mac.AXTreeSnapshot`) keeps the AXUIElement handles
+  behind the refs; `click`/`type`/`scroll`/`key_press return` act on them
+  (`AXPress`, `AXInsertText`/`AXValue`, `AXScrollToVisible`, `AXConfirm`,
+  focus for fields) with `AXUIElementSetMessagingTimeout` bounding each call;
+  the target process is resolved from `app` (`gg_find_pid`), so a
+  non-frontmost app is walked and acted on without being raised. The
+  observation captures that app's window through ScreenCaptureKit's window
+  filter (`SCContentFilter` with the window, ignoring frames of other apps)
+  when Screen Recording is granted; the list then renders in picture
+  coordinates. Text field values are read back (`AXValue`, never for secure
+  fields) so the model sees what it typed. Pointer events, raw keystrokes and
+  window moves are refused in this mode; `open`/`launch_app` use `open -g`.
+  The same contract holds on Windows (UI Automation through PowerShell: every
+  element keeps its `RuntimeId`; `Invoke`/`Toggle`/`Select`/`Expand`,
+  `ValuePattern` set/insert, `ScrollItemPattern`; `PrintWindow` for the window
+  picture; focusing refused because it activates the window) and on Linux
+  (AT-SPI through python3/PyGObject: child-index paths as handles,
+  `doAction`, EditableText `set_text_contents`/`insert_text`, `scroll_to`;
+  no occluded-window capture without a compositor contract, so lists only).
+  Each platform registers `desktopAXHooks{Walk, FindPID, GrabWindow}`; the
+  tests swap in a fake retained snapshot, and `GGCODE_DESKTOP_LIVE=1` live
+  tests run on the tart macOS/Linux VMs and the Windows VM.
 
 Remaining: Windows Graphics.Capture (push frames) and `menu_select`; Wayland
 portal/PipeWire capture; `TestInputPostsMouseAtCursor` skips when the cursor is

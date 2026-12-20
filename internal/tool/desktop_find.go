@@ -17,7 +17,13 @@ type desktopClick func(ctx context.Context, x, y int) (Result, error)
 
 // snapshotUI returns the frontmost app's elements numbered with @d refs.
 func snapshotUI(ctx context.Context, maxDepth int) (Result, error) {
-	info, err := desktopFrontmostElements(ctx, maxDepth)
+	return snapshotUIFor(ctx, maxDepth, 0)
+}
+
+// snapshotUIFor is snapshotUI for the frontmost app (pid 0) or a given one;
+// the walk keeps its element handles for background actions.
+func snapshotUIFor(ctx context.Context, maxDepth, pid int) (Result, error) {
+	info, err := desktopAppElements(ctx, maxDepth, pid)
 	if err != nil {
 		return Result{}, err
 	}
@@ -32,7 +38,12 @@ func snapshotUI(ctx context.Context, maxDepth int) (Result, error) {
 // findElement returns the elements whose role/label/value contains the
 // search text (case-insensitive), numbered with @d refs.
 func findElement(ctx context.Context, searchText string, maxDepth int) (Result, error) {
-	info, err := desktopFrontmostElements(ctx, maxDepth)
+	return findElementFor(ctx, searchText, maxDepth, 0)
+}
+
+// findElementFor is findElement for the frontmost app (pid 0) or a given one.
+func findElementFor(ctx context.Context, searchText string, maxDepth, pid int) (Result, error) {
+	info, err := desktopAppElements(ctx, maxDepth, pid)
 	if err != nil {
 		return Result{}, err
 	}
@@ -48,13 +59,14 @@ func findElement(ctx context.Context, searchText string, maxDepth int) (Result, 
 	// Refs are per snapshot: number the full tree so a ref from a concurrent
 	// snapshot_ui stays meaningful, then report the matching subset.
 	all := storeDesktopRefs(info.Elements)
-	byOriginal := make(map[desktopElement]string, len(all))
+	// The element structs carry slices (actions), so the lookup keys on a
+	// rendered identity instead of the struct value.
+	byOriginal := make(map[string]string, len(all))
 	for _, e := range all {
-		byOriginal[desktopElement{Role: e.Role, Label: e.Label, X: e.X, Y: e.Y, W: e.W, H: e.H, Depth: e.Depth}] = e.Ref
+		byOriginal[desktopFindKey(e)] = e.Ref
 	}
 	for i := range matches {
-		key := desktopElement{Role: matches[i].Role, Label: matches[i].Label, X: matches[i].X, Y: matches[i].Y, W: matches[i].W, H: matches[i].H, Depth: matches[i].Depth}
-		matches[i].Ref = byOriginal[key]
+		matches[i].Ref = byOriginal[desktopFindKey(matches[i])]
 	}
 	if len(matches) == 0 {
 		return Result{Content: "[]"}, nil
@@ -64,6 +76,11 @@ func findElement(ctx context.Context, searchText string, maxDepth int) (Result, 
 		return Result{}, err
 	}
 	return Result{Content: content}, nil
+}
+
+// desktopFindKey identifies an element between two walks of the same tree.
+func desktopFindKey(e desktopElement) string {
+	return fmt.Sprintf("%s|%s|%v,%v,%v,%v|%d", e.Role, e.Label, e.X, e.Y, e.W, e.H, e.Depth)
 }
 
 // findAndClickWith finds the element by text and clicks its centre with the

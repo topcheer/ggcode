@@ -338,10 +338,10 @@ func executeDesktopControl(ctx context.Context, p desktopParams) (Result, error)
 		return Result{Content: fmt.Sprintf("virtual screen: %dx%d logical pixels (multi-monitor extent)", int32(cx), int32(cy))}, nil
 
 	case "snapshot_ui":
-		return snapshotUI(ctx, p.MaxDepth)
+		return snapshotUIFor(ctx, p.MaxDepth, p.appPID)
 
 	case "find_element":
-		return findElement(ctx, p.Text, p.MaxDepth)
+		return findElementFor(ctx, p.Text, p.MaxDepth, p.appPID)
 
 	case "find_and_click":
 		return findAndClickWith(ctx, p.Text, p.MaxDepth, p.Index, winLeftClick)

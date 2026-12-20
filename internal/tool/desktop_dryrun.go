@@ -23,6 +23,8 @@ func desktopDryRunResult(p desktopParams) Result {
 	var sb strings.Builder
 	if p.Mode == "guide" {
 		fmt.Fprintf(&sb, "guide mode: %s not executed (mode=drive to act)", p.Action)
+	} else if p.Mode == "background" {
+		fmt.Fprintf(&sb, "background mode %s: no pointer events, nothing raised (dry_run)", p.Action)
 	} else {
 		fmt.Fprintf(&sb, "dry_run %s: nothing posted or captured", p.Action)
 	}
@@ -52,6 +54,16 @@ func desktopDryRunResult(p desktopParams) Result {
 // desktopDryRunPlan plans the OS events an action would post, or explains in
 // prose why the action has no event plan (window/app/menu actions).
 func desktopDryRunPlan(p desktopParams) (dryRunPlan, error) {
+	if p.Mode == "background" {
+		// Background actions have no input events: say what accessibility
+		// would do, or why the action is refused in this mode.
+		if reason, refuse := desktopBackgroundRefuses(p); refuse {
+			return dryRunPlan{Note: "background mode: " + reason}, nil
+		}
+		if note := desktopBackgroundDryRunNote(p); note != "" {
+			return dryRunPlan{Note: note}, nil
+		}
+	}
 	switch p.Action {
 	case "modifier_click":
 		return desktopDryRunModifierClick(p)
