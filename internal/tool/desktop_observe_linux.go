@@ -10,26 +10,27 @@ import (
 	"github.com/topcheer/ggcode/internal/image"
 )
 
-// desktopFrontmostElements reuses the AT-SPI probe behind snapshot_ui. The
-// walk has no time budget on this platform; the depth cap is the only bound.
-func desktopFrontmostElements(ctx context.Context, maxDepth int) (desktopFrontmostInfo, error) {
-	els, err := atspiRun(ctx, maxDepth)
-	if err != nil {
-		return desktopFrontmostInfo{}, err
+// desktopFrontmostElements walks the active window's application through
+// AT-SPI (the hook walker, so the elements keep their handles for background
+// actions). The walk has no time budget here; the depth cap is the only bound.
+func desktopFrontmostElements(_ context.Context, maxDepth int) (desktopFrontmostInfo, error) {
+	desktopAX.Lock()
+	walk := desktopAX.hooks.Walk
+	desktopAX.Unlock()
+	if walk == nil {
+		return desktopFrontmostInfo{}, fmt.Errorf("AT-SPI walker unavailable")
 	}
-	out := make([]desktopElement, 0, len(els))
-	for _, e := range els {
-		out = append(out, desktopElement{
-			Role:        e.Role,
-			Label:       e.Name,
-			X:           float64(e.X),
-			Y:           float64(e.Y),
-			W:           float64(e.W),
-			H:           float64(e.H),
-			Interactive: linuxInteractiveRole(e.Role),
-		})
+	info, snap, ok := walk(0, maxDepth)
+	if !ok {
+		setDesktopAXSnapshot(nil, "")
+		reason := desktopAXLastWalkError()
+		if reason == "" {
+			reason = "is there an active window, and is the accessibility bus running?"
+		}
+		return desktopFrontmostInfo{}, fmt.Errorf("AT-SPI could not walk the active window (%s)", reason)
 	}
-	return desktopFrontmostInfo{Elements: out}, nil
+	setDesktopAXSnapshot(snap, "")
+	return info, nil
 }
 
 func linuxInteractiveRole(role string) bool {

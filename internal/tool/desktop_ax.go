@@ -14,6 +14,7 @@ import (
 	stdimage "image"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/image"
@@ -66,6 +67,19 @@ func registerDesktopAXHooks(h desktopAXHooks) {
 	desktopAX.Unlock()
 }
 
+// desktopAXLastError is the last platform walk failure's reason, for the
+// message a caller gets when a walk is unavailable.
+var desktopAXLastError atomic.Value // string
+
+func desktopAXSetLastError(reason string) { desktopAXLastError.Store(reason) }
+
+func desktopAXLastWalkError() string {
+	if v, ok := desktopAXLastError.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
 // swapDesktopAXHooks installs hooks and returns the previous ones (tests
 // restore them).
 func swapDesktopAXHooks(h desktopAXHooks) desktopAXHooks {
@@ -99,6 +113,14 @@ func desktopAXSnapshot() (axActions, int) {
 	desktopAX.Lock()
 	defer desktopAX.Unlock()
 	return desktopAX.snap, desktopAX.pid
+}
+
+// desktopAXAppName is the application of the retained snapshot ("" when
+// none).
+func desktopAXAppName() string {
+	desktopAX.Lock()
+	defer desktopAX.Unlock()
+	return desktopAX.app
 }
 
 // desktopAXAvailable reports whether background actions can run here.
@@ -252,7 +274,7 @@ func desktopBackgroundAction(_ context.Context, p desktopParams) (Result, bool) 
 // desktopIsTextRole reports whether an element takes text.
 func desktopIsTextRole(role string) bool {
 	switch role {
-	case "AXTextField", "AXTextArea", "AXComboBox", "AXSecureTextField", "AXSearchField", "Text", "Edit", "Document":
+	case "AXTextField", "AXTextArea", "AXComboBox", "AXSecureTextField", "AXSearchField", "Text", "Edit", "Document", "entry", "password text", "terminal":
 		return true
 	}
 	return false
@@ -275,7 +297,11 @@ func desktopAppElements(ctx context.Context, maxDepth, pid int) (desktopFrontmos
 	info, snap, ok := walk(pid, maxDepth)
 	if !ok {
 		setDesktopAXSnapshot(nil, "")
-		return desktopFrontmostInfo{}, fmt.Errorf("the accessibility bridge could not walk pid %d (is it running, and is Accessibility granted?)", pid)
+		reason := desktopAXLastWalkError()
+		if reason == "" {
+			reason = "is it running, and is Accessibility granted?"
+		}
+		return desktopFrontmostInfo{}, fmt.Errorf("the accessibility bridge could not walk pid %d (%s)", pid, reason)
 	}
 	setDesktopAXSnapshot(snap, info.App)
 	return info, nil

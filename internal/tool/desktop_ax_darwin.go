@@ -28,6 +28,7 @@ func init() {
 // ok=false falls back to the JXA walker.
 func desktopAXWalkDarwin(pid, maxDepth int) (desktopFrontmostInfo, axActions, bool) {
 	if !mac.Permissions().Accessibility {
+		desktopAXSetLastError("Accessibility permission not granted")
 		return desktopFrontmostInfo{}, nil, false
 	}
 	// Chromium and Electron nest their web content deep: the page of a Chrome
@@ -49,6 +50,7 @@ func desktopAXWalkDarwin(pid, maxDepth int) (desktopFrontmostInfo, axActions, bo
 	}
 	snap, err := mac.AXTreeSnapshot(pid, opts)
 	if err != nil {
+		desktopAXSetLastError(err.Error())
 		debug.Log("screen", "native accessibility walk (pid %d) unavailable: %v", pid, err)
 		return desktopFrontmostInfo{}, nil, false
 	}

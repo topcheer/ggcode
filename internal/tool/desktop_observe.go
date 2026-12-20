@@ -339,6 +339,11 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 	}
 	walk := <-walkCh
 	if walk.err != nil {
+		if background {
+			// The mode is described even without an element list (no accessibility
+			// bus on a headless CI runner, a process without windows).
+			sb.WriteString(desktopBackgroundObserveNote(desktopAXAppName(), p.appPID, false, ""))
+		}
 		fmt.Fprintf(&sb, "\nElement list unavailable: %v", walk.err)
 		res.Content += sb.String()
 		return res
