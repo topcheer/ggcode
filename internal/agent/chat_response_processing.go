@@ -289,6 +289,13 @@ func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatRes
 					Text:       fmt.Sprintf("[Strategist: waiting for external state - %s]", reason),
 					SystemRich: true,
 				})
+				// Say how the parked goal resumes, so a wait without a
+				// scheduled resume is not mistaken for a finished session.
+				onEvent(provider.StreamEvent{
+					Type:       provider.StreamEventSystem,
+					Text:       "[Autopilot goal kept open - it resumes on your next message or on a scheduled cron; nothing runs until then.]",
+					SystemRich: true,
+				})
 				return chatTurnFatal, nil
 			} else if result.Guidance != "" {
 				debug.Log("agent", "Iteration %d: strategist injecting guidance (%d chars)", iter+1, len(result.Guidance))

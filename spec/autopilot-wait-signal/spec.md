@@ -104,6 +104,7 @@ LLM 可以用 `cron_create` 的 `after`（如 `"3m"`、`"90s"`）或 `after_seco
 
 - 等待标记与完成标记同时出现：完成优先。
 - 等待标记嵌在长文本中/大小写不同：不区分大小写检测，并剥离标记。
+- 等待标记出现在句子中间（引用/否定，如 "Do not emit <WAITING_FOR_EXTERNAL/> yet"）：不算信号，整段按普通 guidance 注入；标记只有在某一行行首（允许前导空白）才算。
 - 等待原因为空/多行/超长：取首行、去空白、截断（约 240 rune）；为空时使用通用原因。
 - 策略师只在无工具调用的回合被调用；等待信号不会跳过仍有工具工作的回合。
 - `after` 与 `cron` 同时提供：报错；`after` 与 `recurring=true`：报错；`after` ≤0 或 >90 天：报错；`after_seconds` 非整数由 JSON 解码报错。
@@ -117,10 +118,10 @@ LLM 可以用 `cron_create` 的 `after`（如 `"3m"`、`"90s"`）或 `after_seco
 
 ### Functional Requirements
 
-- **FR-001**: 策略师响应必须支持 `<WAITING_FOR_EXTERNAL/>` 标记，大小写不敏感；`<GOAL_ACHIEVED/>` 优先级更高。
+- **FR-001**: 策略师响应必须支持 `<WAITING_FOR_EXTERNAL/>` 标记，大小写不敏感，且必须在某一行行首（允许前导空白）才算；句子中的引用/否定不算信号。`<GOAL_ACHIEVED/>` 优先级更高。
 - **FR-002**: 等待标记触发时，agent 必须干净结束当前 run（无 error/cancel 语义），不得进入普通 guidance 注入分支。
 - **FR-003**: 等待标记触发时，autopilot goal 必须保留，不得调用 `ClearAutopilotGoal`。
-- **FR-004**: 等待标记触发时，只发出**一条**简短 system 消息，格式为 `[Strategist: waiting for external state - <reason>]`；reason 为首行、去空白、截断后的文本；为空时使用通用原因。
+- **FR-004**: 等待标记触发时，发出一条简短 system 消息，格式为 `[Strategist: waiting for external state - <reason>]`；reason 为首行、去空白、截断后的文本；为空时使用通用原因。随后再发一条恢复提示（goal 保留，下一条消息或定时 cron 触发时恢复），避免把等待误认为会话已结束。
 - **FR-005**: 等待标记触发时，不得把完整 goal 或 strategy guidance 作为 user 消息注入上下文（避免长文本重复）。
 - **FR-006**: 策略师系统提示必须说明等待标记的用途、格式、适用场景（PR 审核/CI/cron/人工审批/外部服务）、禁止滥用（仍有可执行工作时不得等待），以及与完成标记的优先级。
 - **FR-007**: `cron_create` 必须支持 `after`（Go duration 字符串，如 `"90s"`、`"3m"`、`"1h"`）与 `after_seconds`（整数）两种延迟写法；两者等价，且只能与 `one_shot`/一次性任务一起使用。
