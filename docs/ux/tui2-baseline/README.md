@@ -339,3 +339,28 @@ and tight-height layout, full view render/toggle/Esc/fallback/live follow,
 status strip) and `agents_test.go` (streaming feeds the sidebar and panel,
 teammate view, row click opens the view and follows output, spawn results stay
 out of the transcript, export/find/info keep agent output, Enter openers).
+
+## Status bar: resident segments keep their width (2026-12-20)
+
+The bottom bar has one flexible segment and fixed ones. The activity text
+(`Ready`, `Agent <task>: <tool>...`) has a fixed 24-column flex basis
+(independent of its length) with `flex-grow: 1`, so it grows into whatever
+the other segments leave and truncates with an ellipsis inside that width.
+The resident segments - `ctrl+b sidebar`, the agents strip, `<model> \u25be`,
+the mode and the `ctx` meter - never change width while statuses change, so
+nothing jumps while a run reports progress. Previously a long status hid the
+hint and collapsed the meter to its minimum; both moved on every status
+change.
+
+Narrow terminals are handled by width-driven rules only: the hint hides below
+96 columns (was 72), and below 120 columns the meter uses its compact
+18-column width with a percentage-only text (`ctx [\u2588\u2588] 42%`, no
+token usage) so the activity keeps a readable share. None of these depends on
+the status text.
+
+Tests: `TestSidebarCtrlBHintVisibleAndStableAcrossToggle` asserts the resident
+segments' bounds are identical before, during and after a long status (at 120
+columns with the full meter, at 100 columns with the compact one), that the
+status truncates with an ellipsis without overrunning the hint, and that the
+hint/meter rules follow the width (80 columns: hint hidden, compact meter
+still shows its label).
