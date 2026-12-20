@@ -632,6 +632,30 @@ func (m *Manager) Get(id string) (*SubAgent, bool) {
 	return sa, ok
 }
 
+// FindActiveByTask returns a pending or running sub-agent whose effective
+// task and description (the spawn `name`) match the arguments exactly.
+// Terminal agents never match, so work that already finished - successfully,
+// failed or cancelled - can be spawned again. The spawn entrypoints use this
+// to reject a duplicate spawn with the existing ID instead of paying for a
+// second parallel run of the same work. Matching is exact (whitespace-trimmed
+// only): no semantic similarity, so a reworded task is a new spawn.
+func (m *Manager) FindActiveByTask(task, description string) (*SubAgent, bool) {
+	task = strings.TrimSpace(task)
+	description = strings.TrimSpace(description)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, sa := range m.agents {
+		sa.mu.Lock()
+		match := strings.TrimSpace(sa.Task) == task && strings.TrimSpace(sa.Name) == description
+		status := sa.Status
+		sa.mu.Unlock()
+		if match && (status == StatusPending || status == StatusRunning) {
+			return sa, true
+		}
+	}
+	return nil, false
+}
+
 func (m *Manager) SnapshotByID(id string) (Snapshot, bool) {
 	sa, ok := m.Get(id)
 	if !ok || sa == nil {

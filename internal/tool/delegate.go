@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/subagent"
@@ -256,10 +257,22 @@ func (t DelegateTool) executeAsync(
 		task = strings.TrimSpace(params.Prompt)
 	}
 	id := mgr.Spawn(title, task, params.Prompt, nil, ctx)
+
+	// Synthetic ID = the manager rejected the spawn (limit/budget/shutdown).
+	// Close the client acquired for this call and report the reason instead
+	// of starting the delegation goroutine.
+	if err := syntheticSpawnError(mgr, id); err != nil {
+		_ = client.Close()
+		return Result{Content: err.Error(), IsError: true}
+	}
 	mgr.Notify(id)
 
 	safego.Go("delegate-tool", func() {
 		defer client.Close()
+
+		// Declared before the recover defer so a panic can still preserve the
+		// text the external agent already streamed.
+		var streamedText strings.Builder
 
 		defer func() {
 			if r := recover(); r != nil {
@@ -272,11 +285,15 @@ func (t DelegateTool) executeAsync(
 					})
 				}
 				mgr.Notify(id)
-				mgr.Complete(id, "", err)
+				mgr.Complete(id, streamedText.String(), err)
 			}
 		}()
 
-		runCtx, cancel := context.WithCancel(mgr.RootContext())
+		// The manager timeout bounds the external run: without it a wedged
+		// external agent (or one that never answers) would only stop when the
+		// whole session unwinds. SetCancel registers this cancel func so
+		// CancelAll (TUI2 cancel cascade) can stop the delegation too.
+		runCtx, cancel := context.WithTimeout(mgr.RootContext(), mgr.Timeout())
 
 		defer cancel()
 		if !mgr.SetCancel(id, cancel) {
@@ -286,9 +303,13 @@ func (t DelegateTool) executeAsync(
 		mgr.UpdateActivity(id, "delegating", "", "")
 
 		var latestResult *ACPPromptResult
-		var streamedText strings.Builder
 		pendingTools := newPendingToolEventStore()
 		var textBuf strings.Builder
+		// Activity refresh is throttled to 1s: ACP text arrives per token, and
+		// every UpdateActivity takes the manager/agent locks and notifies the
+		// UI. One refresh per second is far below the 5-minute inactivity
+		// watchdog and keeps a chatty agent from looking stalled.
+		lastActivityRefresh := time.Time{}
 		flushText := func() {
 			if textBuf.Len() == 0 {
 				return
@@ -307,6 +328,13 @@ func (t DelegateTool) executeAsync(
 			case ACPPromptEventText:
 				streamedText.WriteString(ev.Text)
 				textBuf.WriteString(ev.Text)
+				// Text output is real progress from the external agent: refresh
+				// the activity timestamp so the inactivity watchdog does not
+				// reap a delegate that is actively producing text.
+				if now := time.Now(); now.Sub(lastActivityRefresh) >= time.Second {
+					lastActivityRefresh = now
+					mgr.UpdateActivity(id, "streaming", "", "")
+				}
 				mgr.NotifyStreamText(id, ev.Text)
 				if textBuf.Len() >= 800 {
 					flushText()
@@ -364,6 +392,13 @@ func (t DelegateTool) executeAsync(
 		latestResult = res
 		flushText()
 		if err != nil {
+			// Preserve what the external agent already produced: the partial
+			// text becomes the run result (readable with task_output) and is
+			// echoed, bounded, in the error so the failure is never silent.
+			partial := strings.TrimSpace(streamedText.String())
+			if partial == "" && latestResult != nil {
+				partial = strings.TrimSpace(latestResult.Text)
+			}
 			if sa, ok := mgr.Get(id); ok {
 				sa.AppendEvent(subagent.AgentEvent{
 					Type:    subagent.AgentEventError,
@@ -372,7 +407,7 @@ func (t DelegateTool) executeAsync(
 				})
 			}
 			mgr.Notify(id)
-			mgr.Complete(id, "", err)
+			mgr.Complete(id, partial, delegatePartialError(err, partial, id))
 			return
 		}
 		if latestResult == nil {
@@ -389,6 +424,26 @@ func (t DelegateTool) executeAsync(
 		id,
 		id,
 	)}
+}
+
+// delegatePartialErrorRunes bounds the partial output echoed inside a failed
+// delegate's error. The full text is kept as the run result.
+const delegatePartialErrorRunes = 800
+
+// delegatePartialError annotates a failed external-agent run with the text it
+// already streamed: an external agent that dies mid-answer must not look like
+// it produced nothing. The full partial output is stored as the sub-agent
+// result (task_output), and a bounded excerpt rides in the error itself.
+func delegatePartialError(err error, partial, id string) error {
+	partial = strings.TrimSpace(partial)
+	if partial == "" {
+		return err
+	}
+	excerpt := partial
+	if runes := []rune(excerpt); len(runes) > delegatePartialErrorRunes {
+		excerpt = string(runes[:delegatePartialErrorRunes]) + "\u2026 (truncated)"
+	}
+	return fmt.Errorf("%w\n[partial output received before the failure (full text kept as the run result; read it with task_output %q)]:\n%s", err, id, excerpt)
 }
 
 func formatDelegateOutput(title string, result *ACPPromptResult) string {

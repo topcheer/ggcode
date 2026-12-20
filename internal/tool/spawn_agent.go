@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -284,7 +285,11 @@ func (t SpawnAgentTool) Execute(ctx context.Context, input json.RawMessage) (Res
 		RereadPolicy: rereadPolicy,
 	})
 	if err != nil {
-		return Result{IsError: true, Content: fmt.Sprintf("%v. Fix the git state or retry with isolation=none.", err)}, nil
+		var isoErr isolationWorktreeError
+		if errors.As(err, &isoErr) {
+			return Result{IsError: true, Content: fmt.Sprintf("%v. Fix the git state or retry with isolation=none.", err)}, nil
+		}
+		return Result{IsError: true, Content: err.Error()}, nil
 	}
 
 	budgetLine := "Budget: unbounded (no max_tool_calls) - the run ends when the task is complete or it is cancelled."
@@ -322,11 +327,40 @@ type LaunchOptions struct {
 	MaxToolCalls int
 }
 
+// isolationWorktreeError marks a Launch failure caused by isolation worktree
+// creation. The tool appends the git-state remedy only for this class: spawn
+// rejections and duplicate guards already carry their own actionable message.
+type isolationWorktreeError struct{ err error }
+
+func (e isolationWorktreeError) Error() string {
+	return "isolation worktree creation failed: " + e.err.Error()
+}
+
+func (e isolationWorktreeError) Unwrap() error { return e.err }
+
 func (t SpawnAgentTool) Launch(ctx context.Context, opts LaunchOptions) (string, string, error) {
 	// Negative values mean the same as omitted: unbounded.
 	opts.MaxToolCalls = normalizeMaxToolCalls(opts.MaxToolCalls)
 
+	// Duplicate guard: an exact (task, description) pair that is already
+	// pending/running means the same work is in flight. Reject with the
+	// existing ID before Spawn so a repeated call neither starts a second
+	// parallel run nor burns a lifetime-budget slot. Terminal agents never
+	// match, so a finished task can be spawned again.
+	if err := activeDuplicateError(t.Manager, opts.Task, opts.Name); err != nil {
+		return "", "", err
+	}
+
 	id := t.Manager.Spawn(opts.Name, opts.Task, opts.DisplayTask, opts.Tools, ctx)
+
+	// A synthetic ID means the manager rejected this spawn (concurrency
+	// limit, lifetime budget, or shutdown). Surface the manager's reason as
+	// an error and return BEFORE the model bookkeeping, the isolation
+	// worktree and the runner goroutine: a rejected spawn must not report
+	// success, burn a worktree/branch, or leave a blocked goroutine behind.
+	if err := syntheticSpawnError(t.Manager, id); err != nil {
+		return id, "", err
+	}
 
 	displayModel := opts.Model
 	if displayModel == "" {
@@ -345,7 +379,7 @@ func (t SpawnAgentTool) Launch(ctx context.Context, opts LaunchOptions) (string,
 
 	worktreePath, err := t.setupIsolationWorktree(ctx, opts.Isolation, id)
 	if err != nil {
-		return id, "", fmt.Errorf("isolation worktree creation failed: %w", err)
+		return id, "", isolationWorktreeError{err: err}
 	}
 
 	var allToolInfo []subagent.ToolInfo

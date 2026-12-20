@@ -71,6 +71,45 @@ func TestManagerGetNonexistent(t *testing.T) {
 	}
 }
 
+func TestManagerFindActiveByTask(t *testing.T) {
+	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 5})
+	pendingID := mgr.Spawn("build the parser", "implement parser", "", nil, context.Background())
+
+	sa, ok := mgr.FindActiveByTask("implement parser", "build the parser")
+	if !ok || sa == nil || sa.ID != pendingID {
+		t.Fatalf("pending exact match: got (%v, %v), want ID %q", sa, ok, pendingID)
+	}
+	if _, ok := mgr.FindActiveByTask("implement parser", "another description"); ok {
+		t.Error("description mismatch must not match")
+	}
+	if _, ok := mgr.FindActiveByTask("implement lexer", "build the parser"); ok {
+		t.Error("task mismatch must not match")
+	}
+
+	runningID := mgr.Spawn("review the parser", "review parser", "", nil, context.Background())
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mgr.SetCancel(runningID, cancel)
+	sa, ok = mgr.FindActiveByTask("review parser", "review the parser")
+	if !ok || sa == nil || sa.ID != runningID {
+		t.Fatalf("running exact match: got (%v, %v), want ID %q", sa, ok, runningID)
+	}
+
+	mgr.Complete(pendingID, "done", nil)
+	if _, ok := mgr.FindActiveByTask("implement parser", "build the parser"); ok {
+		t.Error("completed agents must not block a respawn")
+	}
+
+	mgr.Complete(runningID, "", context.Canceled)
+	if _, ok := mgr.FindActiveByTask("review parser", "review the parser"); ok {
+		t.Error("failed agents must not block a respawn")
+	}
+
+	if _, ok := mgr.FindActiveByTask("", ""); ok {
+		t.Error("empty arguments must not match a non-empty spawn")
+	}
+}
+
 func TestManagerSnapshotNotFound(t *testing.T) {
 	mgr := NewManager(config.SubAgentConfig{})
 	_, ok := mgr.Snapshot("nonexistent")

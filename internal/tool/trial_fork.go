@@ -106,6 +106,12 @@ func (t *TrialForkTool) Parameters() json.RawMessage {
 }`)
 }
 
+// newTrialForkSubagentManager builds the private sub-agent manager of a
+// trial-fork run. Package-level so lifecycle tests can observe that every
+// return path shuts the manager down; production always uses
+// subagent.NewManager.
+var newTrialForkSubagentManager = subagent.NewManager
+
 func (t *TrialForkTool) Clone() Tool { cp := *t; return &cp }
 
 func (t *TrialForkTool) Execute(ctx context.Context, input json.RawMessage) (Result, error) {
@@ -153,7 +159,11 @@ func (t *TrialForkTool) Execute(ctx context.Context, input json.RawMessage) (Res
 		branches[i], dirs[i] = branch, dir
 	}
 
-	mgr := subagent.NewManager(config.SubAgentConfig{MaxConcurrent: len(in.Strategies), Timeout: timeout})
+	mgr := newTrialForkSubagentManager(config.SubAgentConfig{MaxConcurrent: len(in.Strategies), Timeout: timeout})
+	// Private to this trial run: Shutdown on EVERY return path (winner,
+	// partial success, all failed, timeout) so no watchdog/ticker goroutine
+	// outlives the call.
+	defer mgr.Shutdown()
 	allToolInfo := make([]subagent.ToolInfo, 0, len(t.Tools.List()))
 	for _, tl := range t.Tools.List() {
 		allToolInfo = append(allToolInfo, tl)

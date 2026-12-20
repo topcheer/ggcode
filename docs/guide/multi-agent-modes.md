@@ -129,6 +129,15 @@ The model name is displayed in the TUI as `[model-name]` in the sub-agent label,
 
 Sub-agents always use the parent agent's **current runtime provider**, not the provider that was active at process startup. If you switch models mid-session via the model picker, subsequently spawned sub-agents will use the new provider. This ensures sub-agents respect runtime configuration changes.
 
+### Reliability and reclaim (workstream 4a)
+
+- **Rejected spawns are errors, never false successes**: `Manager.Spawn` returns a synthetic ID (`sa-limit-*`, `sa-budget-*`, `sa-shutdown-*`) when the concurrent limit, the lifetime budget, or a shutting-down manager refuses the run. Every entrypoint — `spawn_agent`, `use_namedagent`, async `delegate`, and the `best_of_n` / `workflow_run` candidate spawner — checks `subagent.IsSyntheticID` before starting a runner goroutine or creating an isolation worktree and returns the manager's reason (e.g. "concurrent sub-agent limit reached (16). Wait for existing sub-agents to finish...") as an error result. No worktree/branch is created for a rejected spawn.
+- **Duplicate spawn guard**: an exact `task` + `description` pair already pending/running is rejected with the existing agent ID and the recovery path (`wait_agent`, `task_output`, `send_message`, or `cancel_agent` first). Different wording, a different description, or a terminal run (completed/failed/cancelled) does not block a new spawn, so retries after a failure stay possible. `use_namedagent` applies the same guard on template name + task.
+- **TUI2 cancel cascade**: `CancelRun` (Esc / Ctrl+C on a running turn) cancels the turn's sub-agents through `subMgr.CancelAll`. Persistent swarm teams are deliberately NOT cancelled — only an explicit `teammate_shutdown` / `team_delete` stops them (#5856 persistent-team semantics). Idle reports are silenced before the cancel, so the cancelled children's terminal reports cannot wake the interrupted parent; results stay pollable via `wait_agent`.
+- **Private managers are reclaimed**: fork-mode skills and `trial_fork` create a private `subagent.Manager`; it is shut down on every return path (success, failure, partial success), so its watchdog/ticker goroutines do not outlive the call.
+- **Clean TUI2 exit**: the opentui shell calls `swarm.Manager.Shutdown` when it exits normally, flushing a `clean` journal footer per teammate so the next restore does not report a normal quit as crashed. No team is a safe no-op; `Shutdown` is idempotent, so an earlier explicit teardown cannot double-finalize.
+- **Async delegate timeout/activity**: the delegated external-agent run is bounded by the sub-agent manager timeout (default from `subagents.timeout`, 180 min) instead of running unbounded, and streamed text refreshes the run's activity timestamp (throttled to 1s) so the 5-minute inactivity watchdog does not reap a delegation that is actively answering. On failure, the text already received is kept as the run result (read it with `task_output`) and a bounded excerpt is included in the error.
+
 ### Best-of-N Sampling
 
 **Spawned by**: `best_of_n` tool (implementation: `internal/agentruntime/bon_orchestrator.go`)

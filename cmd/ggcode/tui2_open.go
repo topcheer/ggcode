@@ -191,6 +191,29 @@ func rebindOpenTUISwarm(mgr *swarm.Manager, sessionID string) {
 	}
 }
 
+// openTUICancelSubagents builds the TUI2 cancel cascade: Shell.CancelRun calls
+// it to stop the turn's sub-agents. It deliberately takes only the sub-agent
+// manager - persistent swarm teams survive an interrupted turn (#5856), so
+// only an explicit teammate_shutdown / team_delete stops them.
+func openTUICancelSubagents(subMgr *subagent.Manager) func() {
+	if subMgr == nil {
+		return nil
+	}
+	return func() { subMgr.CancelAll() }
+}
+
+// shutdownTUI2Swarm finalizes the TUI2 session's swarm journals on normal
+// exit: manager.Shutdown cancels teammates and flushes a clean footer per
+// teammate, so the next restore does not report a normal quit as crashed. A
+// nil manager (no swarm wired) or a manager with no teams is a safe no-op;
+// Shutdown is idempotent, so an earlier explicit teardown cannot panic here.
+func shutdownTUI2Swarm(mgr *swarm.Manager) {
+	if mgr == nil {
+		return
+	}
+	mgr.Shutdown()
+}
+
 // openTUITunnelSessionInfo snapshots the live backend selection for the
 // mobile share. PrepareOnlineShare replays the cached host info, so refreshing
 // it before every bind keeps the phone's model/mode header correct after a
@@ -453,6 +476,15 @@ func runOpenTUI(
 	// swarmMgr is created by wireOpenTUIRuntime (after the shell exists) and is
 	// rebound whenever the active session changes, like the legacy TUI.
 	var swarmMgr *swarm.Manager
+	// Clean TUI2 exit (workstream 4a): shutting the shell down finalizes every
+	// team journal with a clean footer, so the next restore does not report a
+	// normal quit as crashed. No team is a safe no-op and Shutdown is
+	// idempotent, so a session switch or an explicit team teardown does not
+	// double-finalize. The defer reads swarmMgr at exit time, after the
+	// onSwarmReady callback below has assigned it.
+	defer func() {
+		shutdownTUI2Swarm(swarmMgr)
+	}()
 	imEmitter := im.NewIMEmitter(deps.imMgr, cfg.Language, workingDir)
 	// Mirror the legacy TUI/daemon output-mode contract so remote channels get
 	// the verbosity the operator configured (wechat defaults to summaries).
@@ -3321,6 +3353,11 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		// waiting for the user to speak again. The listener is UI-thread
 		// safe and stops with the shell event loop.
 		sh.StartSubagentIdleWake(deps.subMgr)
+		// Workstream 4a cancel cascade: interrupting the turn also cancels
+		// the turn's sub-agents. Persistent swarm teams are intentionally
+		// excluded here (#5856): only an explicit teammate_shutdown /
+		// team_delete stops them.
+		sh.SetSubagentCanceler(openTUICancelSubagents(deps.subMgr))
 	}
 	if registry != nil && policy != nil {
 		switcher := &openTUIModeSwitcher{policy: policy}

@@ -231,6 +231,12 @@ func (t SkillTool) resolveSkill(ctx context.Context, name, rawArgs string) (*com
 	return cmd, Result{}, true
 }
 
+// newForkSkillSubagentManager builds the private sub-agent manager of a
+// fork-mode skill execution. Package-level so lifecycle tests can observe that
+// every return path shuts the manager down; production always uses
+// subagent.NewManager.
+var newForkSkillSubagentManager = subagent.NewManager
+
 func (t SkillTool) executeForkedSkill(ctx context.Context, cmd *commands.Command, args string) (Result, error) {
 	if cmd == nil {
 		return Result{IsError: true, Content: "skill is unavailable"}, nil
@@ -248,7 +254,11 @@ func (t SkillTool) executeForkedSkill(ctx context.Context, cmd *commands.Command
 		return Result{IsError: true, Content: fmt.Sprintf("skill %q has no executable content", cmd.Name)}, nil
 	}
 
-	mgr := subagent.NewManager(config.SubAgentConfig{MaxConcurrent: 1, Timeout: 5 * time.Minute})
+	mgr := newForkSkillSubagentManager(config.SubAgentConfig{MaxConcurrent: 1, Timeout: 5 * time.Minute})
+	// This manager is private to the fork: shut it down on EVERY return path
+	// (success, error, cancellation) so its watchdog/ticker goroutines stop
+	// and the per-manager resources are released.
+	defer mgr.Shutdown()
 	id := mgr.Spawn(cmd.Name, task, cmd.Name, cmd.AllowedTools, ctx)
 	allToolInfo := make([]subagent.ToolInfo, 0, len(t.Tools.List()))
 	for _, tl := range t.Tools.List() {
