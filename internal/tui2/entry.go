@@ -184,7 +184,8 @@ func toolDisplayLabel(name, args string) string {
 }
 
 // toolResultDisplay favours the structured result presentation when the tool
-// layer provides one, otherwise it falls back to the truncated raw result.
+// layer provides one, then an indented view of JSON documents (typical for
+// MCP and plugin tools), otherwise the truncated raw result.
 func toolResultDisplay(t ToolState) string {
 	if strings.TrimSpace(t.Result) == "" {
 		return ""
@@ -200,6 +201,9 @@ func toolResultDisplay(t ToolState) string {
 		case payload != "":
 			return payload
 		}
+	}
+	if pretty, ok := toolpkg.PrettyJSONText(t.Result); ok {
+		return truncateToolText(pretty)
 	}
 	return truncateToolText(t.Result)
 }

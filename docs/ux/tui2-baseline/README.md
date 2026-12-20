@@ -79,13 +79,39 @@ duration / expand affordance. Expanding renders the category-specific body.
 
 | Category | Glyph | Tools (representative) | Collapsed row | Expanded body |
 |---|---|---|---|---|
-| Read | `▤` U+25A4 | `read_file`, `multi_file_read`, `list_directory` | `▤ Read README.md · 0.1s · click to expand` | meta `path · N lines` (localized count) + file content |
-| Edit | `✎` U+270E | `edit_file`, `write_file`, `multi_edit*`, `multi_file_edit`, `multi_file_write`, `apply_patch`, `batch_replace`, `notebook_edit` | `✎ Edit internal/tui2/entry.go · 1.2s` | meta `path · +12 −3` + colored unified diff (add=green, del=red, hunk=accent); multi-file diffs carry `--- path` segments; a failed edit appends the error `result` section |
-| Search | `⌕` U+2315 | `glob`, `grep`, `search_files`, `code_search` | `⌕ Search CategoryOf · 0.1s` | meta `N matches · M files` (`glob`: `N files`; zero hits: `0 matches · no matches`) + raw hits |
-| Command | `$` | `run_command`, `bash`, `powershell`, `start_command`, `stop_command`, `*_command` | `$ ls -la · 0.8s · click to expand` | command line meta + `exit status N` when the result carries one (`Command failed: exit status N` / `[Exit Code] N`; never fabricated) + `output` section (or `no output`) |
-| Web | `◈` U+25C8 | `browser`, `web_fetch`, `web_search` | `◈ Fetch example.com · 0.4s` | first result line as meta + remaining body |
-| Agent | `◆` U+25C6 | `spawn_agent`, `teammate_*`, `task_*`, `swarm_*`, `cron_*`, `*_namedagent`, agent/team management | `◆ Spawn agent … · click` (click opens the live agent panel) | generic args/result sections |
-| Generic | `●` U+25CF | MCP/plugin/unknown tools | `● Tool Name · 0.3s · click to expand` | `args` and `result` sections (muted labels, pretty-printed JSON args) |
+| Read | `▤` U+25A4 | `read_file`, `multi_file_read`, `list_directory` | `▤ Read README.md · 0.1s · click to expand` | meta `path · N lines` (localized count) + secondary args (`Offset  120`, `Limit  50`) + file content |
+| Edit | `✎` U+270E | `edit_file`, `write_file`, `multi_edit*`, `multi_file_edit`, `multi_file_write`, `apply_patch`, `batch_replace`, `notebook_edit` | `✎ Edit internal/tui2/entry.go · 1.2s` | meta `path · +12 −3` + secondary args (`Replace all`, `Dry run`) + colored unified diff (add=green, del=red, hunk=accent); multi-file diffs carry `--- path` segments; a failed edit appends the error `result` section |
+| Search | `⌕` U+2315 | `glob`, `grep`, `search_files`, `code_search` | `⌕ Search CategoryOf · 0.1s` | meta `N matches · M files` (`glob`: `N files`; zero hits: `0 matches · no matches`) + secondary args (`Type  go`, `After  3`, `Ignore case`) + raw hits |
+| Command | `$` | `run_command`, `bash`, `powershell`, `start_command`, `stop_command`, `*_command` | `$ ls -la · 0.8s · click to expand` | command line meta + secondary args (`Timeout  30`, `Detach`) + `exit status N` when the result carries one (`Command failed: exit status N` / `[Exit Code] N`; never fabricated) + `output` section (or `no output`) |
+| Web | `◈` U+25C8 | `browser`, `web_fetch`, `web_search` | `◈ Fetch example.com · 0.4s` | argument fields (`URL  …`, `Action  navigate`, `Wait for  #app`) + first result line as meta + remaining body |
+| Agent | `◆` U+25C6 | `spawn_agent`, `teammate_*`, `task_*`, `swarm_*`, `cron_*`, `*_namedagent`, agent/team management | `◆ Spawn agent … · click` (click opens the live agent panel) | argument fields + structured `result` section |
+| Generic | `●` U+25CF | MCP/plugin/unknown tools | `● Create Issue · github · 0.3s · click to expand` (MCP: humanised tool name, server as qualifier) | argument fields + `result` section (see below) |
+
+### Argument fields (all tools)
+
+Every category renders arguments through one data-driven presentation
+(`tool.DescribeToolArgs` in `internal/tool/args_pres.go`), so built-in,
+plugin and MCP tools need no per-tool code:
+
+- Key order is the order the caller used (JSON maps are unordered; the raw
+  document is decoded in order). Well-known keys get labels (`file_path` →
+  `File`, `before` → `Before`); other keys are humanised (`maxCount` → `Max
+  Count`, `user_id` → `User ID`).
+- Empty values, `false` booleans, `null`, empty lists/objects and the
+  `description` that already forms the row header are dropped; `arg_rationale`
+  (audit metadata) is never shown.
+- Values by shape: short single-line values inline (`Pattern  needle`); long or
+  multi-line text as a muted summary (`Content  ·  1.2 KB · 34 lines`) followed
+  by the text; short string lists inline (`Labels  bug, tui`), longer lists as
+  a bulleted body; nested objects/arrays as a shape summary + indented JSON
+  (HTML not escaped); `true` flags as a bare label (`Ignore case`).
+- Category rows hide the keys their header/meta already shows (the path,
+  pattern, command or diff texts) and only add what is new; generic/Agent/Web
+  rows show every field. Short values are regular text, flags and summaries
+  muted.
+- Results: `tool.DescribeToolResult` when the tool layer has a structured view;
+  otherwise a pure JSON document is shown indented (`{"number": 6126}`), and
+  anything else verbatim. Raw tool output is never rewritten.
 
 ### State and timing
 
@@ -112,7 +138,10 @@ duration / expand affordance. Expanding renders the category-specific body.
 - `TestToolHeaderSuffixComposition`, `TestCollapsedRowsExposeExpandAffordance` — header/suffix/affordance.
 - `TestEditToolBodyRendersDiffWithCounts`, `TestCommandToolBodyShowsOutputAndExitStatus`,
   `TestSearchToolBodySummarizesHitsAndZeroHits`, `TestReadToolBodyMetaAndContent`,
-  `TestGenericToolBodyFallsBackToArgsAndResult` — per-category bodies.
+  `TestGenericToolBodyRendersArgFieldsAndResult`, `TestGenericToolBodyLongAndNestedArgs`,
+  `TestCategoryBodiesSurfaceSecondaryArgs`, `TestUnknownJSONResultIsIndented` — per-category bodies.
+- `internal/tool/args_pres_test.go` — field ordering, labels/humanising, hide
+  rules, value shaping, `SplitMCPToolName`, MCP header, `PrettyJSONText`.
 - `TestExpandedToolBodyHeightMatchesRenderedLines` — plan height equals rendered rows at two widths.
 - `TestToolResultFreezesMeasuredDuration`, `TestElapsedTickerUpdatesRunningRow`,
   `TestTurnCancelMarksRunningToolCancelled`, `TestElapsedTickerStopsWithTurn` — state/timing.
