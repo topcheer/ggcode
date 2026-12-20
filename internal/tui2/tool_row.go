@@ -1088,7 +1088,13 @@ func (s *Shell) truncateCodeItem(item toolBodyItem, cw, maxLines int) toolBodyIt
 	}
 	candidate := func(k int) toolBodyItem {
 		cand := item
-		cand.text = strings.Join(append(append(make([]string, 0, k+1), lines[:k]...), "\u2026"), "\n")
+		var sb strings.Builder
+		for _, line := range lines[:k] {
+			sb.WriteString(line)
+			sb.WriteByte('\n')
+		}
+		sb.WriteString("\u2026")
+		cand.text = sb.String()
 		return cand
 	}
 	lo, hi := 0, min(len(lines)-1, maxLines-1)
