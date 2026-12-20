@@ -75,8 +75,26 @@
 
 <!-- verification_scope: build-only -->
 
-- [ ] T035 Build/test: `go build -tags goolm ./...` + affected test suites; optionally `make verify-ci`
-- [ ] T036 Deploy/smoke: build binary, `--version`, run focused notification/message scenario tests; capture `/tmp/agent-notify-closure-smoke.txt`
+- [X] T035 Build/test: `go build -tags goolm ./...` + affected test suites; optionally `make verify-ci`
+- [X] T036 Deploy/smoke: build binary, `--version`, run focused notification/message scenario tests; capture `/tmp/agent-notify-closure-smoke.txt`
+
+### Verification results (build-only scope, 2026-12-20)
+
+| Item | Status | Evidence |
+|---|---|---|
+| T035 build | PASS | `go build -tags goolm ./...` exit 0 (attempt 1); CI-shape cross builds `GOOS=windows GOARCH=amd64` and `GOOS=darwin GOARCH=arm64` exit 0; `go vet -tags goolm ./...` exit 0; pinned `gofmt -l ./cmd ./internal` clean; `git diff --check` clean |
+| T035 tests | PASS | `GOMEMLIMIT=2GiB GOGC=50 go test -tags goolm -count=1 -p 1 -parallel 1 -timeout 600s ./internal/tui2/... ./internal/subagent/... ./internal/agent/... ./internal/agentruntime/... ./internal/swarm/... ./internal/tool/... ./cmd/ggcode/...` → all 7 groups ok (tui2 22.3s, subagent 5.4s, agent 38.2s, agentruntime 27.7s, swarm 8.7s, tool 139.7s, cmd/ggcode 26.4s) |
+| T036 smoke | PASS | `/tmp/ggcode-agent-notify --version` → `dev`; 28/28 focused scenario tests PASS, no panic/fatal; log `/tmp/agent-notify-closure-smoke.txt` |
+| US1 TUI2 idle wake | PASS | 4/4: batches-into-one-digest, no-fire-while-running, consume-once, cancel-silences-until-next-submit (`internal/tui2`) |
+| US2 leader inbox | PASS | 10/10: 5 feed tests (`internal/agent`), 3 TUI2 wiring tests (`cmd/ggcode`), 2 leader-instance registration tests (`internal/tool`); manual `leader_inbox` retains leader-only gate |
+| US3 done summary / identity | PASS | 12/12: 4 sink-fallback tests (`internal/swarm`), 3 prompt/team_id tests (`internal/agentruntime`), 5 send_message actor/semantics tests (`internal/tool`) |
+| US4 terminal send_message | PASS | 2/2: rejects completed/failed/cancelled, keeps pending/running mailbox (`internal/subagent`) |
+| US5 safe delivery | PASS | PR #6145 OPEN/Ready, base `main`, includes `spec/agent-notify-closure/{spec,plan,tasks}.md`; no `internal/tui/` changes; `go.mod`/`go.sum` unchanged; main tree untouched (only another agent's unrelated uncommitted tui2 edits) |
+| tui2 UX compatibility | PASS | Net diff vs `797f35a37` preserves #6144 `backend.SetAgentContextFn` block and adds done-summary sink; full `internal/tui2` package green (covers #6143/#6144) |
+| PR CI | NOTE | Analyze×5, CodeQL, Format, Site build, mobile-test, Screen backends×2, webui-dist-freshness, GitGuardian pass; `Test` pending at verification time |
+| Goroutine check (local `verify-ci` only) | PRE-EXISTING | 3 unprotected launches in `internal/auth/deveco_login.go:131,192` and `internal/tool/screen_ring.go:104` exist unchanged on `797f35a37`; not touched by this PR and not part of CI `Test`. New feature code uses `safego.Go` |
+
+Scope note: `Verification_Scope = build-only`, so per-story `verify_ui` and the Phase 2 final pass are not applicable (Go repo, no HarmonyOS UI). Automatic injection covers only the leader inbox; WebUI/ACP/IM fan-out remains Workstream 5.
 
 ---
 
