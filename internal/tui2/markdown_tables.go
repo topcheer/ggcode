@@ -230,9 +230,15 @@ func (s *Shell) tableNode(id string, tbl *mdTable) *core.Node {
 // newMarkdownNode builds a markdown widget, splitting GFM tables into aligned
 // TextTable children so tables wrap and align properly.
 func (s *Shell) newMarkdownNode(id, text string) *core.Node {
+	return s.newMarkdownNodeWith(id, text, s.markdownOpts)
+}
+
+// newMarkdownNodeWith is newMarkdownNode with a custom options builder, so a
+// thinking block renders markdown in its muted base style.
+func (s *Shell) newMarkdownNodeWith(id, text string, opts func(string) widgets.MarkdownOptions) *core.Node {
 	segs := splitMarkdownTables(text)
 	if !hasMarkdownTables(segs) {
-		return s.newMarkdown(id, s.markdownOpts(text)).Node
+		return s.newMarkdown(id, opts(text)).Node
 	}
 	root := core.NewNode(id)
 	root.Style.Direction = core.Column
@@ -247,13 +253,13 @@ func (s *Shell) newMarkdownNode(id, text string) *core.Node {
 		if strings.TrimSpace(seg.text) == "" {
 			continue
 		}
-		md := s.newMarkdown(fmt.Sprintf("%s.md.%d", id, i), s.markdownOpts(seg.text))
+		md := s.newMarkdown(fmt.Sprintf("%s.md.%d", id, i), opts(seg.text))
 		md.Node.Style.Width = core.Percent(100)
 		root.AddChild(md.Node)
 		added++
 	}
 	if added == 0 {
-		return s.newMarkdown(id, s.markdownOpts(text)).Node
+		return s.newMarkdown(id, opts(text)).Node
 	}
 	return root
 }

@@ -46,7 +46,8 @@ func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
 	target := s.findRunningTool(tc)
 	if target == nil {
 		s.currentAssistant = nil
-		s.currentReasoning = nil
+		// A tool call ends the thinking block; its duration freezes here.
+		s.endReasoning(time.Now())
 		target = s.appendEntry(&Entry{
 			Kind: EntryTool,
 			Tool: ToolState{
@@ -72,6 +73,7 @@ func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
 		}
 		s.refreshEntry(target)
 	}
+	s.syncTodosFromTool(target.Tool.Name, target.Tool.Args)
 	s.SetStatus("Preparing " + toolDisplayLabel(target.Tool.Name, target.Tool.Args) + "\u2026")
 }
 
@@ -82,7 +84,8 @@ func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
 	target := s.findRunningTool(tc)
 	if target == nil {
 		s.currentAssistant = nil
-		s.currentReasoning = nil
+		// A tool call ends the thinking block; its duration freezes here.
+		s.endReasoning(time.Now())
 		target = s.appendEntry(&Entry{
 			Kind: EntryTool,
 			Tool: ToolState{
@@ -108,6 +111,7 @@ func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
 		}
 		s.refreshEntry(target)
 	}
+	s.syncTodosFromTool(target.Tool.Name, target.Tool.Args)
 	s.SetStatus("Running " + toolDisplayLabel(target.Tool.Name, target.Tool.Args) + "\u2026")
 }
 
@@ -118,7 +122,8 @@ func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr 
 	target := s.findRunningTool(tc)
 	if target == nil {
 		s.currentAssistant = nil
-		s.currentReasoning = nil
+		// A tool call ends the thinking block; its duration freezes here.
+		s.endReasoning(time.Now())
 		// No start event was ever seen, so StartedAt/Duration stay zero: the
 		// row renders without a duration instead of a fabricated one.
 		target = s.appendEntry(&Entry{
@@ -166,6 +171,7 @@ func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr 
 		s.SetStatus("Tool finished: " + label)
 	}
 	s.detectImagesInEntry(target, true)
+	s.syncTodosFromTool(target.Tool.Name, target.Tool.Args)
 }
 
 // serverToolText extracts a readable description from a server-tool event.

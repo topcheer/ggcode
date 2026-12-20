@@ -507,6 +507,9 @@ func (s *Shell) applySidebarHeights() {
 
 	s.sidebarDashSpaced = false
 	baseDashH := len(s.sidebarDashboardRows())
+	// The TODO section (todo_write list) is a fixed block between the history
+	// viewport and the dashboard; it is zero rows while there are no todos.
+	todoH := s.sidebarTodoHeight()
 
 	emptyH := 0
 	if s.sidebarEmpty != nil && s.sidebarEmpty.Node.Visible {
@@ -542,7 +545,7 @@ func (s *Shell) applySidebarHeights() {
 	// session, and while filtering History is allowed to render so old matches
 	// remain visible and selectable.
 	if histRows > 0 && s.sidebarFilterText == "" {
-		nonHistory := logoH + controlsH + todayNeeded + baseDashH + workspaceH
+		nonHistory := logoH + controlsH + todayNeeded + baseDashH + workspaceH + todoH
 		minHistory := 1 + min(histRows, 5)
 		if nonHistory+minHistory > usable {
 			histRows = 0
@@ -569,7 +572,7 @@ func (s *Shell) applySidebarHeights() {
 			twoLine = 1 + min(histRows, 5)*2
 		}
 		total := func(h int) int {
-			return logoH + controlsH + todayNeeded + h + baseDashH + workspaceH
+			return logoH + controlsH + todayNeeded + h + baseDashH + workspaceH + todoH
 		}
 		baseTwo := total(twoLine)
 		baseOne := total(oneLine)
@@ -639,7 +642,7 @@ func (s *Shell) applySidebarHeights() {
 		hintVisible = false
 		dashSpaced = false
 		gapLogo, gapLists, gapTodayHistory, gapHistoryDash, gapFooter, gapFooterSplit = false, false, false, false, false, false
-		fixed := logoH + controlsH + baseDashH + workspaceH
+		fixed := logoH + controlsH + baseDashH + workspaceH + todoH
 		remaining := max(0, usable-fixed)
 
 		historyCompact := false
@@ -736,6 +739,16 @@ func (s *Shell) applySidebarHeights() {
 		s.sidebarTodayList.Node.Visible = todayH > 0
 		s.sidebarTodayList.Node.Style.Height = core.Px(todayH)
 		s.sidebarTodayList.Node.MarkDirty()
+	}
+	if s.sidebarTodo != nil {
+		// Only touch the node when its budget changed: applySidebarHeights
+		// runs on every status/dashboard refresh, and a needless dirty mark
+		// here would relayout the sidebar each time.
+		if visible := todoH > 0; s.sidebarTodo.Visible != visible || s.sidebarTodo.Style.Height != core.Px(todoH) {
+			s.sidebarTodo.Visible = visible
+			s.sidebarTodo.Style.Height = core.Px(todoH)
+			s.sidebarTodo.MarkDirty()
+		}
 	}
 	if s.sidebarHint != nil {
 		s.sidebarHint.Node.Visible = hintVisible

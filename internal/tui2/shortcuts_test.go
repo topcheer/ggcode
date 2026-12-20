@@ -77,36 +77,44 @@ func TestAltArrowCyclesSessionsAndModalGuard(t *testing.T) {
 }
 
 func TestAltETogglesNewestExpandableRow(t *testing.T) {
-	sim := newSim(t, 100, 28)
+	// Tall enough that the expanded 20-line row stays fully on screen.
+	sim := newSim(t, 100, 44)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	sh := New(Options{App: app, SessionName: "expand", Backend: &fakeBackend{}})
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
+	resizeAfterRun(t, app, sim, 100, 44)
 
+	// The body exceeds the 12-line preview, so the tail ("line-20") is only
+	// visible once the row is expanded.
+	var body strings.Builder
+	for i := 1; i <= 20; i++ {
+		fmt.Fprintf(&body, "line-%02d\n", i)
+	}
 	uiEval(t, app, func() bool {
 		sh.appendEntry(&Entry{
 			Kind: EntryTool,
-			Tool: ToolState{Name: "read_file", Args: `{"path":"README.md"}`, Result: "hello"},
+			Tool: ToolState{Name: "read_file", Args: `{"path":"README.md"}`, Result: body.String()},
 		}, true)
 		return true
 	})
 	waitText(t, app, sim, "Read README.md")
+	waitNoText(t, app, sim, "line-20")
 
 	sim.InjectKey(tcell.KeyRune, 'e', tcell.ModAlt)
 	waitForUI(t, app, "alt+e expands latest tool row", func() bool {
 		return len(sh.entries) == 1 && sh.entries[0].Tool.Expanded
 	})
-	text := waitText(t, app, sim, "README.md \u00b7 1 line")
-	if !strings.Contains(text, "hello") {
-		t.Fatalf("expanded tool row missing result:\n%s", text)
-	}
+	waitText(t, app, sim, "README.md \u00b7 20 lines")
+	waitText(t, app, sim, "line-20")
 	waitText(t, app, sim, "Expanded Read README.md row")
 
 	sim.InjectKey(tcell.KeyRune, 'e', tcell.ModAlt)
 	waitForUI(t, app, "second alt+e collapses tool row", func() bool {
 		return len(sh.entries) == 1 && !sh.entries[0].Tool.Expanded
 	})
-	waitNoText(t, app, sim, "hello")
+	waitNoText(t, app, sim, "line-20")
+	waitText(t, app, sim, "line-01")
 	waitText(t, app, sim, "Collapsed Read README.md row")
 }
 

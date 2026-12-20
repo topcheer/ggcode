@@ -174,7 +174,7 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 		}
 		s.agentEntries[id] = entry
 		s.currentAssistant = nil
-		s.currentReasoning = nil
+		s.endReasoning(time.Now())
 		s.appendEntry(entry, false)
 		s.SetStatus(fmt.Sprintf("Agent %s %s", label, statusWord(st)))
 	} else {
