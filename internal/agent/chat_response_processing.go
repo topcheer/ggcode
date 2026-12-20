@@ -242,6 +242,15 @@ func (a *Agent) handleNoToolResponse(ctx context.Context, resp *provider.ChatRes
 			return chatTurnContinue, nil
 		}
 
+		// A run end the model requested with complete_goal / wait_for_external
+		// is deterministic: it is honoured here, before the strategist is
+		// consulted. complete_goal already cleared the goal (so the strategist
+		// branch below would not run anyway); wait_for_external keeps it.
+		if end := a.takeAutopilotToolEnd(); end != nil && !a.suppressAutopilotInjection && a.currentMode().IsCruiseMode() {
+			a.finishAutopilotToolEnd(end, iter, onEvent, runStats, st)
+			return chatTurnFatal, nil
+		}
+
 		if !a.suppressAutopilotInjection && a.currentMode().IsCruiseMode() && a.hasAutopilotGoal() && a.autopilotStrategistCount < maxAutopilotStrategistCalls {
 			a.strategistNoProgressCount++
 			a.autopilotStrategistCount++
