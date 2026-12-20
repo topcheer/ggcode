@@ -5,55 +5,80 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/topcheer/ggcode/internal/swarm"
 	"github.com/topcheer/ggcode/internal/task"
 )
 
-// The review gate the master protocol relies on: a teammate's self-complete
-// is a delivery; `changes` sends it back and reopens the task, `approve`
-// accepts it. Exercises the real swarm.Manager board, not a stub.
-func TestTeamReviewGate_BounceReopensAndApproveCompletes(t *testing.T) {
+// The review gate the master protocol relies on: a teammate's delivery lands
+// in pending_review (owned by the teammate), approve accepts exactly that
+// task, and changes sends it back to pending with the same owner for rework.
+func TestTeamReviewGate_PerTaskApproveAndRework(t *testing.T) {
 	mgr := swarmTestManager(t)
 	team := mgr.CreateTeam("gate", "leader")
 	tmSnap, err := mgr.SpawnTeammate(team.ID, "worker", "32", nil)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
-
-	// Unassigned task so the nil-factory teammate does not consume it; the
-	// teammate claims and self-completes it like idle_runner would.
 	board, err := mgr.EnsureTaskManager(team.ID)
 	if err != nil {
 		t.Fatalf("task manager: %v", err)
 	}
-	createdTask := board.Create("implement gate", "do it", "", nil)
-	taskID := createdTask.ID
 
-	claim := SwarmTaskClaimTool{Manager: mgr}
-	if res, err := claim.Execute(context.Background(), mustJSON(t, map[string]interface{}{
-		"team_id": team.ID, "task_id": taskID, "owner": tmSnap.ID,
-	})); err != nil || res.IsError {
-		t.Fatalf("claim: %v %s", err, res.Content)
+	// Simulate the runner's delivery: claim -> in_progress, finish ->
+	// pending_review with the archived result.
+	deliver := func(subject, result string) string {
+		created := board.Create(subject, "do it", "", nil)
+		inProgress := task.StatusInProgress
+		owner := tmSnap.ID
+		if _, err := board.Update(created.ID, task.UpdateOptions{Status: &inProgress, Owner: &owner}); err != nil {
+			t.Fatalf("claim %s: %v", created.ID, err)
+		}
+		review := task.StatusPendingReview
+		if _, err := board.Update(created.ID, task.UpdateOptions{Status: &review, Metadata: map[string]string{"result": result}}); err != nil {
+			t.Fatalf("deliver %s: %v", created.ID, err)
+		}
+		return created.ID
 	}
-	complete := SwarmTaskCompleteTool{Manager: mgr}
-	if res, err := complete.Execute(context.Background(), mustJSON(t, map[string]interface{}{
-		"team_id": team.ID, "task_id": taskID,
-	})); err != nil || res.IsError {
-		t.Fatalf("self-complete: %v %s", err, res.Content)
-	}
-	assertBoardStatus(t, board, taskID, task.StatusCompleted)
+	first := deliver("implement gate", "VERIFIED: go test ./... passed")
+	second := deliver("write docs", "draft only, not verified")
 
 	decide := TeamReviewDecideTool{Manager: mgr}
 
+	// approve without task_id falls back to the teammate's latest task -
+	// here that is deliberately ambiguous, so per-task review is the contract.
+	res, err := decide.Execute(context.Background(), mustJSON(t, map[string]interface{}{
+		"team_id": team.ID, "task_id": first, "verdict": "approve",
+	}))
+	if err != nil || res.IsError {
+		t.Fatalf("approve: %v %s", err, res.Content)
+	}
+	approved, _ := board.Get(first)
+	if approved.Status != task.StatusApproved {
+		t.Fatalf("approved task status = %q, want approved", approved.Status)
+	}
+	if approved.Metadata["reviewed_by"] != "leader" || approved.Metadata["reviewed_at"] == "" {
+		t.Fatalf("approve must record reviewer/time: %v", approved.Metadata)
+	}
+	// Approving one task must not accept a sibling delivery.
+	other, _ := board.Get(second)
+	if other.Status != task.StatusPendingReview {
+		t.Fatalf("sibling task status = %q, want pending_review (per-task review)", other.Status)
+	}
+	if res, _ := decide.Execute(context.Background(), mustJSON(t, map[string]interface{}{
+		"team_id": team.ID, "task_id": first, "verdict": "approve",
+	})); !res.IsError {
+		t.Fatalf("second approve of an approved task must be rejected, got %s", res.Content)
+	}
+
 	// changes without a note is refused
 	if res, _ := decide.Execute(context.Background(), mustJSON(t, map[string]interface{}{
-		"team_id": team.ID, "teammate_id": tmSnap.ID, "verdict": "changes",
+		"team_id": team.ID, "task_id": second, "verdict": "changes",
 	})); !res.IsError {
 		t.Fatalf("changes without note must be refused, got %s", res.Content)
 	}
 
-	// changes with a note reopens the delivered task
-	res, err := decide.Execute(context.Background(), mustJSON(t, map[string]interface{}{
-		"team_id": team.ID, "teammate_id": tmSnap.ID, "verdict": "changes", "note": "add tests",
+	res, err = decide.Execute(context.Background(), mustJSON(t, map[string]interface{}{
+		"team_id": team.ID, "task_id": second, "verdict": "changes", "note": "add tests",
 	}))
 	if err != nil || res.IsError {
 		t.Fatalf("changes: %v %s", err, res.Content)
@@ -61,38 +86,189 @@ func TestTeamReviewGate_BounceReopensAndApproveCompletes(t *testing.T) {
 	if !strings.Contains(res.Content, "Changes") {
 		t.Fatalf("want bounce confirmation, got %s", res.Content)
 	}
-	assertBoardStatus(t, board, taskID, task.StatusPending)
+	reworked, _ := board.Get(second)
+	if reworked.Status != task.StatusPending {
+		t.Fatalf("rework task status = %q, want pending", reworked.Status)
+	}
+	if reworked.Owner != tmSnap.ID {
+		t.Fatalf("rework task owner = %q, want original owner %q", reworked.Owner, tmSnap.ID)
+	}
+	if reworked.Metadata["review_state"] != "changes_requested" || reworked.Metadata["review_rejections"] != "1" {
+		t.Fatalf("rework review metadata missing: %v", reworked.Metadata)
+	}
+	if reworked.Metadata["review_note"] != "add tests" {
+		t.Fatalf("review note not recorded: %v", reworked.Metadata)
+	}
 
-	// the teammate re-delivers, the leader approves -> completed again
-	if res, err := complete.Execute(context.Background(), mustJSON(t, map[string]interface{}{
-		"team_id": team.ID, "task_id": taskID,
-	})); err != nil || res.IsError {
-		t.Fatalf("re-complete: %v %s", err, res.Content)
+	// The teammate re-delivers the same task; that keeps the rejection count.
+	inProgress := task.StatusInProgress
+	owner := tmSnap.ID
+	if _, err := board.Update(second, task.UpdateOptions{Status: &inProgress, Owner: &owner}); err != nil {
+		t.Fatalf("re-claim: %v", err)
+	}
+	review := task.StatusPendingReview
+	if _, err := board.Update(second, task.UpdateOptions{Status: &review}); err != nil {
+		t.Fatalf("re-deliver: %v", err)
 	}
 	res, err = decide.Execute(context.Background(), mustJSON(t, map[string]interface{}{
-		"team_id": team.ID, "teammate_id": tmSnap.ID, "verdict": "approve",
+		"team_id": team.ID, "task_id": second, "verdict": "approve",
 	}))
 	if err != nil || res.IsError || !strings.Contains(res.Content, "APPROVED") {
-		t.Fatalf("approve: %v %s", err, res.Content)
+		t.Fatalf("approve after rework: %v %s", err, res.Content)
 	}
-	assertBoardStatus(t, board, taskID, task.StatusCompleted)
+	assertBoardStatus(t, board, second, task.StatusApproved)
+	if got, _ := board.Get(second); got.Metadata["review_rejections"] != "1" {
+		t.Fatalf("approve must not reset the rejection audit: %v", got.Metadata)
+	}
 }
 
-func TestTeamReviewDigest_ListsTeammatesAndNextStep(t *testing.T) {
+func TestTeamReviewDigest_ListsPendingReviewTasks(t *testing.T) {
 	mgr := swarmTestManager(t)
 	team := mgr.CreateTeam("digest", "leader")
-	if _, err := mgr.SpawnTeammate(team.ID, "worker", "32", nil); err != nil {
+	tmSnap, err := mgr.SpawnTeammate(team.ID, "worker", "32", nil)
+	if err != nil {
 		t.Fatalf("spawn: %v", err)
+	}
+	board, err := mgr.EnsureTaskManager(team.ID)
+	if err != nil {
+		t.Fatalf("task manager: %v", err)
+	}
+
+	// Two deliveries from the SAME teammate must both appear: the digest is a
+	// per-task queue, not latest-per-teammate.
+	verified := board.Create("fix login bug", "", "", nil)
+	unverified := board.Create("write e2e", "", "", nil)
+	review := task.StatusPendingReview
+	owner := tmSnap.ID
+	if _, err := board.Update(verified.ID, task.UpdateOptions{Status: &review, Owner: &owner, Metadata: map[string]string{"result": "VERIFIED: all tests passed"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.Update(unverified.ID, task.UpdateOptions{Status: &review, Owner: &owner, Metadata: map[string]string{"result": "draft only"}}); err != nil {
+		t.Fatal(err)
+	}
+	// An already approved task must not show up.
+	done := board.Create("already done", "", "", nil)
+	approved := task.StatusApproved
+	if _, err := board.Update(done.ID, task.UpdateOptions{Status: &approved}); err != nil {
+		t.Fatal(err)
 	}
 
 	res, err := TeamReviewDigestTool{Manager: mgr}.Execute(context.Background(), mustJSON(t, map[string]interface{}{"team_id": team.ID}))
 	if err != nil || res.IsError {
 		t.Fatalf("digest: %v %s", err, res.Content)
 	}
-	for _, want := range []string{"worker", "unverified", "(no result yet)", "team_review_decide"} {
+	for _, want := range []string{
+		verified.ID, "owner: " + tmSnap.ID, "fix login bug", "[VERIFIED]",
+		unverified.ID, "write e2e", "[unverified]",
+		"team_review_decide", "task_id",
+	} {
 		if !strings.Contains(res.Content, want) {
 			t.Fatalf("digest must contain %q, got:\n%s", want, res.Content)
 		}
+	}
+	if strings.Contains(res.Content, done.ID) {
+		t.Fatalf("approved task must not be listed for review:\n%s", res.Content)
+	}
+
+	// A team with no deliveries says so explicitly.
+	empty, err := TeamReviewDigestTool{Manager: mgr}.Execute(context.Background(), mustJSON(t, map[string]interface{}{
+		"team_id": mgr.CreateTeam("no-review", "leader").ID,
+	}))
+	if err != nil || empty.IsError {
+		t.Fatalf("empty digest: %v %s", err, empty.Content)
+	}
+	if !strings.Contains(empty.Content, "No tasks pending review") {
+		t.Fatalf("empty digest must say no tasks pending review, got %q", empty.Content)
+	}
+}
+
+// A pending_review task must be reviewable after its owner shut down and was
+// removed from the team: task_id is the authority, not a live teammate.
+func TestTeamReviewDecide_TaskIDWorksAfterOwnerShutdown(t *testing.T) {
+	mgr := swarmTestManager(t)
+	team := mgr.CreateTeam("shutdown-review", "leader")
+	tmSnap, err := mgr.SpawnTeammate(team.ID, "worker", "32", nil)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	board, err := mgr.EnsureTaskManager(team.ID)
+	if err != nil {
+		t.Fatalf("task manager: %v", err)
+	}
+	tk := board.Create("orphaned delivery", "", "", nil)
+	review := task.StatusPendingReview
+	owner := tmSnap.ID
+	if _, err := board.Update(tk.ID, task.UpdateOptions{Status: &review, Owner: &owner}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.ShutdownTeammate(team.ID, tmSnap.ID); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	if _, live := mgr.GetTeam(team.ID); !live {
+		t.Fatal("team must still exist")
+	}
+
+	var events []swarm.Event
+	mgr.SetOnUpdate(func(ev swarm.Event) {
+		if ev.Type == "team_board_updated" {
+			events = append(events, ev)
+		}
+	})
+	decide := TeamReviewDecideTool{Manager: mgr}
+	res, err := decide.Execute(context.Background(), mustJSON(t, map[string]interface{}{
+		"team_id": team.ID, "task_id": tk.ID, "verdict": "approve",
+	}))
+	if err != nil || res.IsError {
+		t.Fatalf("approve after shutdown: %v %s", err, res.Content)
+	}
+	assertBoardStatus(t, board, tk.ID, task.StatusApproved)
+	if len(events) == 0 {
+		t.Fatal("approve must emit a board updated event")
+	}
+}
+
+// changes/reject must deliver the note to the teammate inbox, retain the
+// owner, and emit a board updated event.
+func TestTeamReviewDecide_ChangesNotifiesOwnerAndEmitsBoardEvent(t *testing.T) {
+	mgr := swarmTestManager(t)
+	team := mgr.CreateTeam("rework-events", "leader")
+	tmSnap, err := mgr.SpawnTeammate(team.ID, "worker", "32", nil)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	board, err := mgr.EnsureTaskManager(team.ID)
+	if err != nil {
+		t.Fatalf("task manager: %v", err)
+	}
+	tk := board.Create("needs rework", "", "", nil)
+	review := task.StatusPendingReview
+	owner := tmSnap.ID
+	if _, err := board.Update(tk.ID, task.UpdateOptions{Status: &review, Owner: &owner}); err != nil {
+		t.Fatal(err)
+	}
+
+	var events int
+	mgr.SetOnUpdate(func(ev swarm.Event) {
+		if ev.Type == "team_board_updated" {
+			events++
+		}
+	})
+	decide := TeamReviewDecideTool{Manager: mgr}
+	res, err := decide.Execute(context.Background(), mustJSON(t, map[string]interface{}{
+		"team_id": team.ID, "task_id": tk.ID, "verdict": "reject", "note": "wrong approach",
+	}))
+	if err != nil || res.IsError {
+		t.Fatalf("reject: %v %s", err, res.Content)
+	}
+	if !strings.Contains(res.Content, "note delivered") {
+		t.Fatalf("reject confirmation should report delivery, got %s", res.Content)
+	}
+	got, _ := board.Get(tk.ID)
+	if got.Status != task.StatusPending || got.Owner != tmSnap.ID {
+		t.Fatalf("rework state = status %q owner %q, want pending/%s", got.Status, got.Owner, tmSnap.ID)
+	}
+	if events == 0 {
+		t.Fatal("reject must emit a board updated event")
 	}
 }
 
@@ -146,7 +322,7 @@ func TestResultClaimsVerification_WholeWordsAndNegation(t *testing.T) {
 	}
 
 	digest := renderTeamReviewDigest([]teamReviewItem{
-		{TeammateID: "tm-1", TeammateName: "w", HasResult: true, Summary: "not VERIFIED", Confident: resultClaimsVerification("not VERIFIED")},
+		{TaskID: "task-1", Owner: "tm-1", HasResult: true, Summary: "not VERIFIED", Confident: resultClaimsVerification("not VERIFIED")},
 	})
 	if !strings.Contains(digest, "[unverified]") || strings.Contains(digest, "[VERIFIED]") {
 		t.Errorf("a negated claim must render as unverified, got:\n%s", digest)

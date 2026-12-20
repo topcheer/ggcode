@@ -173,41 +173,60 @@ func handleMessage(
 	result, taskErr := executeTask(ctx, agent, msg, tm, onEvent, team, taskTimeout)
 
 	// Direct-delivered board tasks (swarm_task_create with assignee) carry
-	// their task ID on the message. Mark the board task completed here -
+	// their task ID on the message. Mark the board task delivered here -
 	// historically this path only replied to the leader and never touched
 	// the board, so finished direct tasks stayed pending forever and every
 	// restart re-claimed and re-ran them.
+	//
+	// Review gate: a successful delivery is NOT acceptance. The task enters
+	// pending_review and dependents stay blocked until a reviewer approves.
+	deliveredForReview := false
 	if msg.TaskID != "" && taskErr == nil && ctx.Err() == nil {
 		if board := mgr.GetTaskManager(team.ID); board != nil {
 			pending := task.StatusPending
 			inProgress := task.StatusInProgress
-			completed := task.StatusCompleted
 			if existing, ok := board.Get(msg.TaskID); ok &&
 				(existing.Status == pending || existing.Status == inProgress) {
-				owner := tm.ID
-				if _, uerr := board.Update(msg.TaskID, task.UpdateOptions{
-					ExpectedStatus: &inProgress,
-					Owner:          &owner,
-					Status:         &completed,
-				}); uerr != nil {
-					// Task may never have been claimed (still pending).
-					if _, uerr2 := board.Update(msg.TaskID, task.UpdateOptions{
-						ExpectedStatus: &pending,
-						Owner:          &owner,
-						Status:         &completed,
-					}); uerr2 != nil {
-						debug.Log("swarm", "teammate %s direct-task completion of %s failed: %v", tm.ID, msg.TaskID, uerr2)
+				if strings.TrimSpace(result) == "" {
+					// Empty output is not a delivery: never queue it for review.
+					parkEmptyDirectDelivery(board, tm, msg.TaskID, existing)
+				} else {
+					owner := tm.ID
+					pendingReview := task.StatusPendingReview
+					// CAS from the observed status first, then the two legal
+					// pre-delivery states (claimed / never claimed). Either way
+					// the task lands in pending_review with the delivering
+					// teammate as owner.
+					moved := false
+					for _, from := range []task.TaskStatus{existing.Status, inProgress, pending} {
+						fromStatus := from
+						if _, uerr := board.Update(msg.TaskID, task.UpdateOptions{
+							ExpectedStatus: &fromStatus,
+							Owner:          &owner,
+							Status:         &pendingReview,
+							Metadata:       map[string]string{"review_state": "pending_review"},
+						}); uerr == nil {
+							moved = true
+							break
+						}
+					}
+					if moved {
+						deliveredForReview = true
+						// Stale-results fix: the direct-delivery path
+						// historically only flipped the board status and never
+						// archived the output, while the claim path
+						// (persistTaskResult above) did. GetTeammateTaskResult
+						// prefers the newest board-archived result, so once ONE
+						// task had a stored result every later direct-delivered
+						// task reported that old output forever. Archive here to
+						// keep both paths equivalent.
+						persistTaskResult(board, msg.TaskID, result)
+						debug.Log("swarm", "teammate %s direct-task %s delivered (pending_review)", tm.ID, msg.TaskID)
+					} else {
+						debug.Log("swarm", "teammate %s direct-task %s delivery transition failed (task changed externally)", tm.ID, msg.TaskID)
 					}
 				}
-				debug.Log("swarm", "teammate %s direct-task %s marked completed on board", tm.ID, msg.TaskID)
 			}
-			// Stale-results fix: the direct-delivery path historically only
-			// flipped the board status and never archived the output, while
-			// the claim path (persistTaskResult above) did. GetTeammateTaskResult
-			// prefers the newest board-archived result, so once ONE task had a
-			// stored result every later direct-delivered task reported that
-			// old output forever. Archive here to keep both paths equivalent.
-			persistTaskResult(board, msg.TaskID, result)
 		}
 	}
 
@@ -227,9 +246,16 @@ func handleMessage(
 
 	// Auto done-summary back-report: after a successful task, drop a short
 	// completion note into the leader's inbox so persistent-team leads see
-	// finished work without polling teammate_results.
-	if taskErr == nil && ctx.Err() == nil {
-		sendDoneSummaryToLeader(mgr, team, tm, currentTaskID, result)
+	// finished work without polling teammate_results. Empty output is a failed
+	// delivery, not completion: no done note. Direct-inbox board tasks carry
+	// their id on the message (CurrentTaskID is only set by the claim path),
+	// so fall back to msg.TaskID.
+	if taskErr == nil && ctx.Err() == nil && strings.TrimSpace(result) != "" {
+		summaryTaskID := currentTaskID
+		if summaryTaskID == "" {
+			summaryTaskID = msg.TaskID
+		}
+		sendDoneSummaryToLeader(mgr, team, tm, summaryTaskID, result, deliveredForReview)
 	}
 
 	if ctx.Err() != nil {
@@ -280,6 +306,12 @@ func tryClaimPendingTask(
 	eligible := make([]task.Task, 0, 8)
 	for _, tk := range tmMgr.List() {
 		if tk.Status != pending {
+			continue
+		}
+		// A permanent failure parked the task with permanent_error; a pending
+		// status keeps it visible on the board, but it must never be re-run
+		// (empty deliveries and other exhausted retries park this way).
+		if _, parked := tk.Metadata["permanent_error"]; parked {
 			continue
 		}
 
@@ -416,20 +448,24 @@ func tryClaimPendingTask(
 					}
 				}
 			}
+		} else if strings.TrimSpace(result) == "" {
+			// Empty output is a failed delivery, not a reviewable one.
+			parkEmptyDelivery(tmMgr, tm, claimed)
 		} else {
-			completed := task.StatusCompleted
+			pendingReview := task.StatusPendingReview
 			if _, uerr := tmMgr.Update(claimed.ID, task.UpdateOptions{
 				ExpectedStatus: &inProgress,
-				Status:         &completed,
+				Status:         &pendingReview,
+				Metadata:       map[string]string{"review_state": "pending_review"},
 			}); uerr != nil {
-				debug.Log("swarm", "teammate %s completion of %s failed: %v", tm.ID, claimed.ID, uerr)
+				debug.Log("swarm", "teammate %s delivery of %s into pending_review failed: %v", tm.ID, claimed.ID, uerr)
 			}
 
 			persistTaskResult(tmMgr, claimed.ID, result)
 
 			// Board tasks carry a real task ID: mail the same done-summary
 			// note to the leader as the direct-inbox path does.
-			sendDoneSummaryToLeader(mgr, team, tm, claimed.ID, result)
+			sendDoneSummaryToLeader(mgr, team, tm, claimed.ID, result, true)
 		}
 		if onEvent != nil {
 			onEvent(Event{Type: "team_board_updated", TeamID: team.ID, Timestamp: time.Now()})
@@ -460,14 +496,90 @@ func tryClaimPendingTask(
 
 const maxTransientTaskRetries = 3
 
+// emptyDeliveryError is recorded on the board when a teammate returns no usable
+// output. Empty output is never a delivery: it must not enter pending_review
+// (or be reported as completed), so it follows the transient retry path.
+const emptyDeliveryError = "empty result: teammate returned no output"
+
+// emptyDeliveryMetadata increments the retry counter and records why the task
+// did not reach review. At the retry cap the task is parked with
+// permanent_error=empty_result; the idle poller skips permanent_error tasks, so
+// it stays visible but is not re-run forever.
+func emptyDeliveryMetadata(previous map[string]string) (map[string]string, int) {
+	attempts := 0
+	if v, ok := previous["retry_attempts"]; ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			attempts = n
+		}
+	}
+	attempts++
+	meta := map[string]string{
+		"empty_result":   "true",
+		"error":          emptyDeliveryError,
+		"retry_attempts": strconv.Itoa(attempts),
+	}
+	if attempts >= maxTransientTaskRetries {
+		meta["permanent_error"] = "empty_result"
+	}
+	return meta, attempts
+}
+
+// parkEmptyDelivery applies the transient retry path to a claimed run that
+// produced no output: back to pending (never pending_review/completed), with
+// the reason on the board.
+func parkEmptyDelivery(tmMgr *task.Manager, tm *Teammate, claimed task.Task) {
+	meta, attempts := emptyDeliveryMetadata(claimed.Metadata)
+	inProgress := task.StatusInProgress
+	pending := task.StatusPending
+	owner := ""
+	if _, uerr := tmMgr.Update(claimed.ID, task.UpdateOptions{
+		ExpectedStatus: &inProgress,
+		Status:         &pending,
+		Owner:          &owner,
+		Metadata:       meta,
+	}); uerr != nil {
+		debug.Log("swarm", "teammate %s empty-delivery rollback of %s failed: %v", tm.ID, claimed.ID, uerr)
+		return
+	}
+	debug.Log("swarm", "teammate %s task %s returned an empty result (attempt %d/%d): back to pending, not reviewed",
+		tm.ID, claimed.ID, attempts, maxTransientTaskRetries)
+}
+
+// parkEmptyDirectDelivery is the direct-inbox twin of parkEmptyDelivery: the
+// task returns to pending for a retry and never enters review.
+func parkEmptyDirectDelivery(board *task.Manager, tm *Teammate, taskID string, existing task.Task) {
+	meta, attempts := emptyDeliveryMetadata(existing.Metadata)
+	inProgress := task.StatusInProgress
+	pending := task.StatusPending
+	owner := ""
+	for _, from := range []task.TaskStatus{existing.Status, inProgress, pending} {
+		fromStatus := from
+		if _, uerr := board.Update(taskID, task.UpdateOptions{
+			ExpectedStatus: &fromStatus,
+			Status:         &pending,
+			Owner:          &owner,
+			Metadata:       meta,
+		}); uerr == nil {
+			debug.Log("swarm", "teammate %s direct-task %s returned an empty result (attempt %d/%d): back to pending, not reviewed",
+				tm.ID, taskID, attempts, maxTransientTaskRetries)
+			return
+		}
+	}
+	debug.Log("swarm", "teammate %s direct-task %s empty-delivery reset failed (task changed externally)", tm.ID, taskID)
+}
+
 // buildDoneSummary renders the one-line completion note mailed to the team
-// leader when a teammate finishes a task: "[done <name>] task <id>: <first
-// line of result>". The task segment is omitted for ad-hoc inbox work that
-// carries no board task ID; the result line is capped at 120 characters.
-func buildDoneSummary(teammateName, taskID, result string) string {
+// leader when a teammate finishes a task: "[done <name>] task <id> pending
+// review: <first line of result>". The task segment is omitted for ad-hoc
+// inbox work that carries no board task ID; the result line is capped at 120
+// characters.
+func buildDoneSummary(teammateName, taskID, result string, pendingReview bool) string {
 	head := fmt.Sprintf("[done %s]", teammateName)
 	if taskID != "" {
 		head += fmt.Sprintf(" task %s", taskID)
+	}
+	if pendingReview {
+		head += " pending review"
 	}
 	if first := firstResultLine(result); first != "" {
 		head += ": " + first
@@ -497,11 +609,11 @@ func firstResultLine(result string) string {
 // dropped. A note is never delivered twice: the sink is used only when the
 // teammate path cannot deliver. Delivery problems remain advisory and never
 // fail the task itself.
-func sendDoneSummaryToLeader(mgr *Manager, team *Team, tm *Teammate, taskID, result string) {
+func sendDoneSummaryToLeader(mgr *Manager, team *Team, tm *Teammate, taskID, result string, pendingReview bool) {
 	if mgr == nil || team == nil || team.LeaderID == tm.ID {
 		return
 	}
-	summary := buildDoneSummary(tm.Name, taskID, result)
+	summary := buildDoneSummary(tm.Name, taskID, result, pendingReview)
 	if team.LeaderID == "" {
 		if !mgr.deliverDoneSummaryToSink(team.ID, tm.ID, taskID, summary) {
 			debug.Log("swarm", "teammate %s done-summary dropped: team %s has no leader and no leader-inbox sink is wired", tm.ID, team.ID)
@@ -866,7 +978,10 @@ func allBlockersComplete(tmMgr *task.Manager, tk task.Task) bool {
 
 			return false
 		}
-		if blocker.Status != task.StatusCompleted {
+		// Review gate: only accepted work unblocks dependents. A delivery in
+		// pending_review/changes_requested is not accepted yet, and a parked
+		// permanent_error must never run downstream work.
+		if !task.IsAcceptedStatus(blocker.Status) {
 			return false
 		}
 

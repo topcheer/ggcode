@@ -9,7 +9,17 @@ import (
 	"github.com/topcheer/ggcode/internal/util"
 )
 
-const resultMetaKey = "result"
+// TaskResultMetadataKey is the Metadata key that archives a task's delivery
+// result on the board. Exported so the review tools can render the same text
+// the runner stored.
+const TaskResultMetadataKey = "result"
+
+const resultMetaKey = TaskResultMetadataKey
+
+// TaskDeliveryResult returns the archived delivery result of a board task, or "".
+func TaskDeliveryResult(tk task.Task) string {
+	return strings.TrimSpace(tk.Metadata[TaskResultMetadataKey])
+}
 
 const boardResultMaxRunes = 2000
 
@@ -47,7 +57,10 @@ func depFindingsPrompt(board *task.Manager, tk task.Task) string {
 			break
 		}
 		dep, ok := board.Get(depID)
-		if !ok || dep.Status != task.StatusCompleted {
+		if !ok || !task.IsAcceptedStatus(dep.Status) {
+			continue
+		}
+		if _, parked := dep.Metadata["permanent_error"]; parked {
 			continue
 		}
 		result := strings.TrimSpace(dep.Metadata[resultMetaKey])

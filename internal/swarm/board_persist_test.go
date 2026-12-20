@@ -116,3 +116,54 @@ func TestBoardPersistenceMissingFileStartsEmpty(t *testing.T) {
 		t.Errorf("missing board should start empty, got %d task(s)", len(tasks))
 	}
 }
+
+// The review queue must survive a restart: loadTeamBoard only rolls back
+// in_progress (the previous owner died); pending_review / changes_requested /
+// approved are durable review state.
+func TestBoardPersistenceKeepsReviewStatuses(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	m := newBoardTestManager(t)
+	team := m.CreateTeam("review-persist", "leader-1")
+	tm, err := m.EnsureTaskManager(team.ID)
+	if err != nil {
+		t.Fatalf("EnsureTaskManager: %v", err)
+	}
+
+	review := tm.Create("delivered", "", "", nil)
+	approved := tm.Create("accepted", "", "", nil)
+	rework := tm.Create("rework", "", "", nil)
+	running := tm.Create("running", "", "", nil)
+
+	reviewSt, approvedSt, reworkSt, runningSt := task.StatusPendingReview, task.StatusApproved, task.StatusChangesRequested, task.StatusInProgress
+	for id, st := range map[string]task.TaskStatus{
+		review.ID:   reviewSt,
+		approved.ID: approvedSt,
+		rework.ID:   reworkSt,
+		running.ID:  runningSt,
+	} {
+		if _, err := tm.Update(id, task.UpdateOptions{Status: &st}); err != nil {
+			t.Fatalf("set %s: %v", id, err)
+		}
+	}
+	if err := m.persistTeamBoardNow(team.ID, tm); err != nil {
+		t.Fatalf("persist: %v", err)
+	}
+
+	m2 := newBoardTestManager(t)
+	restored := m2.loadTeamBoard(team.ID)
+	for id, want := range map[string]task.TaskStatus{
+		review.ID:   task.StatusPendingReview,
+		approved.ID: task.StatusApproved,
+		rework.ID:   task.StatusChangesRequested,
+		running.ID:  task.StatusPending, // only in_progress rolls back
+	} {
+		got, ok := restored.Get(id)
+		if !ok {
+			t.Fatalf("task %s lost on load", id)
+		}
+		if got.Status != want {
+			t.Errorf("task %s status after load = %q, want %q", id, got.Status, want)
+		}
+	}
+}

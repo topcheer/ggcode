@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"sort"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/swarm"
 	"github.com/topcheer/ggcode/internal/task"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // reviewConfidenceRes match a delivery's claim that it verified its work in
@@ -57,41 +60,41 @@ func precededByNegation(before string) bool {
 }
 
 type teamReviewItem struct {
-	TeammateID   string
-	TeammateName string
-	TaskSubject  string
-	Summary      string
-	HasResult    bool
-	Confident    bool
+	TaskID    string
+	Owner     string
+	Subject   string
+	Summary   string
+	HasResult bool
+	Confident bool
 }
 
 func renderTeamReviewDigest(items []teamReviewItem) string {
 	if len(items) == 0 {
-		return "No teammate output pending review.\n"
+		return "No tasks pending review.\n"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Batch review digest: %d teammate(s) pending verdict\n\n", len(items))
+	fmt.Fprintf(&b, "Review digest: %d task(s) pending review\n\n", len(items))
 	for _, it := range items {
-		name := it.TeammateName
-		if name == "" {
-			name = it.TeammateID
+		owner := it.Owner
+		if owner == "" {
+			owner = "(unowned)"
 		}
 		conf := "unverified"
 		if it.Confident {
 			conf = "VERIFIED"
 		}
-		fmt.Fprintf(&b, "─── %s (%s) [%s] ───\n", name, it.TeammateID, conf)
-		if it.TaskSubject != "" {
-			fmt.Fprintf(&b, "task: %s\n", it.TaskSubject)
+		fmt.Fprintf(&b, "─── %s [%s] owner: %s ───\n", it.TaskID, conf, owner)
+		if it.Subject != "" {
+			fmt.Fprintf(&b, "task: %s\n", it.Subject)
 		}
 		if it.HasResult {
 			fmt.Fprintf(&b, "%s\n", it.Summary)
 		} else {
-			b.WriteString("(no result yet)\n")
+			b.WriteString("(no result archived)\n")
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("Decide each item with team_review_decide{team_id, teammate_id, verdict: approve|changes| reject, note}.\n")
+	b.WriteString("Decide each task with team_review_decide{team_id, task_id, verdict: approve|changes|reject, note}.\n")
 	return b.String()
 }
 
@@ -135,8 +138,8 @@ type TeamReviewDigestTool struct {
 
 func (t TeamReviewDigestTool) Name() string { return "team_review_digest" }
 func (t TeamReviewDigestTool) Description() string {
-	return "Render a batch review digest of all teammate deliveries in a team: per teammate - name, board task subject, first lines of the latest output, and a VERIFIED/unverified confidence flag (tail-of-result word check). " +
-		"Use when N teammates have delivered work and you (or the user) need to review all of it in one pass, then decide each item with team_review_decide. Scaled oversight for parallel teammate work."
+	return "List every board task currently in pending_review for a team - one entry per task with task_id, owner, subject, the first lines of its archived result, and a VERIFIED/unverified confidence flag (tail-of-result word check). " +
+		"Use it to review deliveries, then decide each task with team_review_decide{team_id, task_id, ...}. Per-task review is required: a teammate may own several deliveries, and approving one must not accept another."
 }
 func (t TeamReviewDigestTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
@@ -161,27 +164,31 @@ func (t TeamReviewDigestTool) Execute(_ context.Context, input json.RawMessage) 
 	if err := json.Unmarshal(input, &args); err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("invalid input: %v", err)}, nil
 	}
-	team, ok := t.Manager.GetTeam(args.TeamID)
-	if !ok {
+	if _, ok := t.Manager.GetTeam(args.TeamID); !ok {
 		return Result{IsError: true, Content: fmt.Sprintf("team %q not found", args.TeamID)}, nil
 	}
-	results := t.Manager.GetTeamResults(args.TeamID)
 	tm := t.Manager.GetTaskManager(args.TeamID)
+	if tm == nil {
+		return Result{Content: renderTeamReviewDigest(nil)}, nil
+	}
 
-	items := make([]teamReviewItem, 0, len(team.Teammates))
-	for _, ts := range team.Teammates {
-		item := teamReviewItem{TeammateID: ts.ID, TeammateName: ts.Name, HasResult: false}
-		if res, ok := results[ts.ID]; ok && res != "" {
-			item.HasResult = true
-			item.Summary = summarizeResult(res, 3, 600)
-			item.Confident = resultClaimsVerification(res)
+	var items []teamReviewItem
+	for _, tk := range tm.List() {
+		if !task.IsAwaitingReview(tk.Status) {
+			continue
 		}
-		if t, found := latestTeammateTask(tm, ts.ID); found {
-			item.TaskSubject = t.Subject
+		item := teamReviewItem{
+			TaskID:  tk.ID,
+			Owner:   tk.Owner,
+			Subject: tk.Subject,
+		}
+		if result := swarm.TaskDeliveryResult(tk); result != "" {
+			item.HasResult = true
+			item.Summary = summarizeResult(result, 3, 600)
+			item.Confident = resultClaimsVerification(result)
 		}
 		items = append(items, item)
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].TeammateID < items[j].TeammateID })
 	return Result{Content: renderTeamReviewDigest(items)}, nil
 }
 
@@ -191,32 +198,35 @@ type TeamReviewDecideTool struct {
 
 func (t TeamReviewDecideTool) Name() string { return "team_review_decide" }
 func (t TeamReviewDecideTool) Description() string {
-	return "Apply a review verdict to one teammate's latest delivery: approve|changes|reject (optionally with a note). " +
-		"approve completes the teammate's latest board task (normal attribution chain). changes/reject sends the note back to the teammate and resets the task to pending for rework. " +
-		"Use after team_review_digest to decide items one by one."
+	return "Apply a review verdict to one delivered board task: approve|changes|reject (optionally with a note). " +
+		"Pass task_id (preferred; works even after the teammate shut down) or teammate_id for the legacy latest-task lookup. " +
+		"approve accepts a pending_review delivery, records reviewed_by/reviewed_at and clears any permanent_error - only approved tasks unblock dependents. " +
+		"changes/reject require a note, keep the original owner, increment review_rejections and put the task back to pending for rework."
 }
 func (t TeamReviewDecideTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
 			"team_id": {"type": "string", "description": "Team ID"},
-			"teammate_id": {"type": "string", "description": "Teammate the verdict applies to"},
-			"verdict": {"type": "string", "enum": ["approve", "changes", "reject"], "description": "approve = accept and complete the board task; changes = request rework (note sent back, task reset to pending); reject = refuse delivery (same routing as changes)."},
-			"note": {"type": "string", "description": "Optional verdict rationale; required in practice for changes/reject so the teammate knows what to fix."},
+			"task_id": {"type": "string", "description": "Board task to review (preferred; required for per-task decisions and for tasks whose owner is gone)"},
+			"teammate_id": {"type": "string", "description": "Optional owner filter / legacy selector. Without task_id, reviews this teammate's latest board task"},
+			"verdict": {"type": "string", "enum": ["approve", "changes", "reject"], "description": "approve = accept the delivery (pending_review -> approved); changes = request rework (note sent back, task returns to pending with the owner retained); reject = refuse delivery (same routing as changes)."},
+			"note": {"type": "string", "description": "Verdict rationale. Required for changes/reject so the teammate knows what to fix; optional for approve."},
 			"description": {
 				"type": "string",
 				"description": "REQUIRED. Brief activity label shown in the UI, in the user's language."
 			}
 		},
-		"required": ["team_id", "teammate_id", "verdict", "description"]
+		"required": ["team_id", "verdict", "description"]
 	}`)
 }
-func (t TeamReviewDecideTool) Execute(_ context.Context, input json.RawMessage) (Result, error) {
+func (t TeamReviewDecideTool) Execute(ctx context.Context, input json.RawMessage) (Result, error) {
 	if t.Manager == nil {
 		return Result{IsError: true, Content: "team_review_decide: swarm manager not available"}, nil
 	}
 	var args struct {
 		TeamID     string `json:"team_id"`
+		TaskID     string `json:"task_id"`
 		TeammateID string `json:"teammate_id"`
 		Verdict    string `json:"verdict"`
 		Note       string `json:"note"`
@@ -227,52 +237,174 @@ func (t TeamReviewDecideTool) Execute(_ context.Context, input json.RawMessage) 
 	if args.Verdict != "approve" && args.Verdict != "changes" && args.Verdict != "reject" {
 		return Result{IsError: true, Content: fmt.Sprintf("invalid verdict %q (want approve|changes|reject)", args.Verdict)}, nil
 	}
+	if strings.TrimSpace(args.TaskID) == "" && strings.TrimSpace(args.TeammateID) == "" {
+		return Result{IsError: true, Content: "task_id is required (or teammate_id for the legacy latest-task lookup)"}, nil
+	}
 	team, ok := t.Manager.GetTeam(args.TeamID)
 	if !ok {
 		return Result{IsError: true, Content: fmt.Sprintf("team %q not found", args.TeamID)}, nil
 	}
-	known := false
-	for _, ts := range team.Teammates {
-		if ts.ID == args.TeammateID {
-			known = true
-			break
-		}
-	}
-	if !known {
-		return Result{IsError: true, Content: fmt.Sprintf("teammate %q not found in team %q", args.TeammateID, args.TeamID)}, nil
+	tm := t.Manager.GetTaskManager(args.TeamID)
+	if tm == nil {
+		return Result{IsError: true, Content: fmt.Sprintf("team %q has no task board", args.TeamID)}, nil
 	}
 
-	tm := t.Manager.GetTaskManager(args.TeamID)
-	boardTask, found := latestTeammateTask(tm, args.TeammateID)
+	var boardTask task.Task
+	var found bool
+	if args.TaskID != "" {
+		// Per-task review: the board lookup is the authority. The teammate
+		// may have shut down and been removed from the team map - the review
+		// must still work.
+		boardTask, found = tm.Get(args.TaskID)
+		if !found {
+			return Result{IsError: true, Content: fmt.Sprintf("task %s not found on team %q's board", args.TaskID, args.TeamID)}, nil
+		}
+		if args.TeammateID != "" {
+			owner := boardTask.Owner
+			if owner == "" {
+				owner = boardTask.Metadata["assignee"]
+			}
+			if owner != "" && owner != args.TeammateID {
+				return Result{IsError: true, Content: fmt.Sprintf(
+					"task %s belongs to %q, not teammate %q - pass the matching task_id/teammate_id", args.TaskID, owner, args.TeammateID)}, nil
+			}
+		}
+	} else {
+		known := false
+		for _, ts := range team.Teammates {
+			if ts.ID == args.TeammateID {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return Result{IsError: true, Content: fmt.Sprintf("teammate %q not found in team %q (pass task_id to review a task whose owner is gone)", args.TeammateID, args.TeamID)}, nil
+		}
+		boardTask, found = latestTeammateTask(tm, args.TeammateID)
+		if !found {
+			return Result{IsError: true, Content: fmt.Sprintf("no board task owned by %q - nothing to review; if work was ad-hoc (send_message), just acknowledge directly", args.TeammateID)}, nil
+		}
+	}
+
+	reviewer := util.ActorFromContext(ctx)
+	if reviewer == "" {
+		reviewer = "leader"
+	}
+	reviewedAt := time.Now().UTC().Format(time.RFC3339)
+	ownerLabel := boardTask.Owner
+	if ownerLabel == "" {
+		ownerLabel = boardTask.Metadata["assignee"]
+	}
+	if ownerLabel == "" {
+		ownerLabel = args.TeammateID
+	}
+	if ownerLabel == "" {
+		ownerLabel = "(unowned)"
+	}
 
 	switch args.Verdict {
 	case "approve":
-		if !found {
-			return Result{IsError: true, Content: fmt.Sprintf("no board task owned by %q - nothing to complete; if work was ad-hoc (send_message), just acknowledge directly", args.TeammateID)}, nil
+		if boardTask.Status != task.StatusPendingReview {
+			return Result{IsError: true, Content: fmt.Sprintf(
+				"task %s is %s, not pending_review - approve only accepts a delivered task (use swarm_task_complete for explicit leader acceptance of queued work)",
+				boardTask.ID, boardTask.Status)}, nil
 		}
-		completed := task.TaskStatus("completed")
-		if _, err := tm.Update(boardTask.ID, task.UpdateOptions{Status: &completed}); err != nil {
-			return Result{IsError: true, Content: fmt.Sprintf("complete task %s: %v", boardTask.ID, err)}, nil
+		expected := task.StatusPendingReview
+		approved := task.StatusApproved
+		meta := map[string]string{
+			"reviewed_by": reviewer,
+			"reviewed_at": reviewedAt,
 		}
-		return Result{Content: fmt.Sprintf("APPROVED %s: board task %q completed.\n", args.TeammateID, boardTask.Subject)}, nil
+		if strings.TrimSpace(args.Note) != "" {
+			meta["review_note"] = args.Note
+		}
+		updated, err := tm.Update(boardTask.ID, task.UpdateOptions{
+			ExpectedStatus: &expected,
+			Status:         &approved,
+			Metadata:       meta,
+			// An approve is the acceptance event: a prior permanent failure
+			// marker must not keep dependents blocked afterwards.
+			RemoveMetadata: []string{"permanent_error", "review_state"},
+		})
+		if err != nil {
+			return Result{IsError: true, Content: fmt.Sprintf("approve task %s: %v", boardTask.ID, err)}, nil
+		}
+		t.Manager.EmitBoardUpdated(args.TeamID)
+		return Result{Content: fmt.Sprintf("APPROVED %s: task %s approved (reviewed_by=%s).\n", ownerLabel, updated.ID, reviewer)}, nil
+
 	default:
-		if args.Note == "" {
+		if strings.TrimSpace(args.Note) == "" {
 			return Result{IsError: true, Content: fmt.Sprintf("%s needs a note so the teammate knows what to fix", args.Verdict)}, nil
 		}
-		msg := fmt.Sprintf("[review %s] %s", args.Verdict, args.Note)
-		if err := t.Manager.SendToTeammate(args.TeamID, args.TeammateID, swarm.MailMessage{
-			From: "reviewer", Content: msg, Summary: fmt.Sprintf("review %s: %s", args.Verdict, firstLine(args.Note)), Type: "message",
-		}); err != nil {
-			return Result{IsError: true, Content: fmt.Sprintf("bounce note to %s: %v", args.TeammateID, err)}, nil
+		if _, parked := boardTask.Metadata["permanent_error"]; parked {
+			return Result{IsError: true, Content: fmt.Sprintf(
+				"task %s is parked with permanent_error=%q - it is a failed run, not a delivery; create a fresh task instead of reworking it",
+				boardTask.ID, boardTask.Metadata["permanent_error"])}, nil
 		}
-		if found && boardTask.Status == "completed" {
-			pending := task.TaskStatus("pending")
-			if _, err := tm.Update(boardTask.ID, task.UpdateOptions{Status: &pending}); err != nil {
-				return Result{IsError: true, Content: fmt.Sprintf("reset task %s to pending: %v", boardTask.ID, err)}, nil
+		if boardTask.Status != task.StatusPendingReview && boardTask.Status != task.StatusCompleted {
+			return Result{IsError: true, Content: fmt.Sprintf(
+				"task %s is %s, not a delivered task - changes/reject only apply to pending_review (legacy completed) deliveries",
+				boardTask.ID, boardTask.Status)}, nil
+		}
+
+		rejections := 0
+		if v, ok := boardTask.Metadata["review_rejections"]; ok {
+			if n, err := strconv.Atoi(v); err == nil {
+				rejections = n
 			}
 		}
-		return Result{Content: fmt.Sprintf("%s %s: note sent back for rework.\n", strings.ToUpper(args.Verdict[:1])+args.Verdict[1:], args.TeammateID)}, nil
+		rejections++
+		expected := boardTask.Status
+		pending := task.StatusPending
+		updated, err := tm.Update(boardTask.ID, task.UpdateOptions{
+			ExpectedStatus: &expected,
+			Status:         &pending,
+			// No Owner in the options: rework keeps the original owner so the
+			// task does not become an unowned/foreign pending task.
+			Metadata: map[string]string{
+				"review_state":      "changes_requested",
+				"review_rejections": strconv.Itoa(rejections),
+				"review_note":       args.Note,
+				"reviewed_by":       reviewer,
+				"reviewed_at":       reviewedAt,
+			},
+		})
+		if err != nil {
+			return Result{IsError: true, Content: fmt.Sprintf("reset task %s for rework: %v", boardTask.ID, err)}, nil
+		}
+
+		reworkOwner := updated.Owner
+		if reworkOwner == "" {
+			reworkOwner = updated.Metadata["assignee"]
+		}
+		delivery := " (no owner to notify)"
+		if reworkOwner != "" {
+			msg := fmt.Sprintf("[review %s] %s", args.Verdict, args.Note)
+			if err := t.Manager.SendToTeammate(args.TeamID, reworkOwner, swarm.MailMessage{
+				From: "reviewer", Content: msg,
+				Summary: fmt.Sprintf("review %s: %s", args.Verdict, firstLine(args.Note)), Type: "message",
+			}); err != nil {
+				// A shut-down/removed teammate must not block the verdict:
+				// the board state is the source of truth and rework ownership
+				// stays with the original teammate (reassignment is 3b).
+				debug.Log("swarm", "review note for task %s to %s not delivered: %v", updated.ID, reworkOwner, err)
+				delivery = fmt.Sprintf(" (note not delivered: %v)", err)
+			} else {
+				delivery = " (note delivered)"
+			}
+		}
+		t.Manager.EmitBoardUpdated(args.TeamID)
+		title := strings.ToUpper(args.Verdict[:1]) + args.Verdict[1:]
+		return Result{Content: fmt.Sprintf("%s %s: task %s back to pending for rework (owner %s retained, review_rejections=%d)%s.\n",
+			title, ownerLabel, updated.ID, reworkOwnerOrNone(reworkOwner), rejections, delivery)}, nil
 	}
+}
+
+func reworkOwnerOrNone(owner string) string {
+	if owner == "" {
+		return "(unowned)"
+	}
+	return owner
 }
 
 func firstLine(s string) string {

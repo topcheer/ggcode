@@ -14,11 +14,32 @@ type TaskStatus string
 const (
 	StatusPending    TaskStatus = "pending"
 	StatusInProgress TaskStatus = "in_progress"
-	StatusCompleted  TaskStatus = "completed"
+	// StatusPendingReview is a delivered task waiting for a leader verdict.
+	// Dependents stay blocked until the delivery is accepted.
+	StatusPendingReview TaskStatus = "pending_review"
+	// StatusChangesRequested marks a task parked in rework. The board moves
+	// it back to StatusPending (so the existing poller can re-claim it) and
+	// records review_state=changes_requested in Metadata; the status value is
+	// kept valid for boards/queries that address the rework state directly.
+	StatusChangesRequested TaskStatus = "changes_requested"
+	// StatusApproved is a delivery a reviewer (or the leader acting
+	// explicitly) accepted. Only accepted tasks unblock dependents.
+	StatusApproved TaskStatus = "approved"
+	// StatusCompleted is the legacy accepted status from before the review
+	// gate. New writes use StatusApproved; old boards keep loading and keep
+	// unblocking dependents.
+	StatusCompleted TaskStatus = "completed"
 )
 
 func ValidStatuses() []TaskStatus {
-	return []TaskStatus{StatusPending, StatusInProgress, StatusCompleted}
+	return []TaskStatus{
+		StatusPending,
+		StatusInProgress,
+		StatusPendingReview,
+		StatusChangesRequested,
+		StatusApproved,
+		StatusCompleted,
+	}
 }
 
 func IsValidStatus(s string) bool {
@@ -28,6 +49,19 @@ func IsValidStatus(s string) bool {
 		}
 	}
 	return false
+}
+
+// IsAcceptedStatus reports whether a task status means the work was accepted:
+// approved, or legacy completed from before the review gate. Dependencies and
+// delivery gates must use this instead of comparing to StatusCompleted alone.
+func IsAcceptedStatus(s TaskStatus) bool {
+	return s == StatusApproved || s == StatusCompleted
+}
+
+// IsAwaitingReview reports whether a task status is a delivery in the review
+// queue.
+func IsAwaitingReview(s TaskStatus) bool {
+	return s == StatusPendingReview
 }
 
 type Task struct {
@@ -67,6 +101,11 @@ type UpdateOptions struct {
 	AddBlocks      []string
 	AddBlockedBy   []string
 	Metadata       map[string]string
+	// RemoveMetadata deletes keys after Metadata is merged. Metadata alone
+	// cannot clear a key (merge semantics), and clearing review/error markers
+	// (e.g. permanent_error on approve) needs a real delete so presence-based
+	// checks stay honest.
+	RemoveMetadata []string
 }
 
 type Manager struct {
@@ -176,11 +215,15 @@ func (m *Manager) Digest(maxTasks, maxChars int) string {
 	}
 
 	stats, body := m.digestStats(maxTasks)
-	if stats.pending+stats.inProgress == 0 {
+	if stats.pending+stats.inProgress+stats.pendingReview+stats.changesRequested == 0 {
 		return ""
 	}
 
-	header := fmt.Sprintf("Task board: %d pending, %d in_progress, %d completed. Task IDs remain valid; call task_list for full details.", stats.pending, stats.inProgress, stats.completed)
+	// Keep the historical "pending, in_progress, completed" prefix (completed
+	// now counts approved + legacy completed) so existing prompt consumers keep
+	// parsing it; review-gate queues are appended.
+	header := fmt.Sprintf("Task board: %d pending, %d in_progress, %d completed, %d pending_review, %d changes_requested. Task IDs remain valid; call task_list for full details.",
+		stats.pending, stats.inProgress, stats.accepted, stats.pendingReview, stats.changesRequested)
 	out := header
 	if body != "" {
 		out += "\n" + body
@@ -204,12 +247,18 @@ func (m *Manager) digestStats(maxTasks int) (digestStats, string) {
 		switch t.Status {
 		case StatusInProgress:
 			st.inProgress++
-		case StatusCompleted:
-			st.completed++
+		case StatusPendingReview:
+			st.pendingReview++
+		case StatusChangesRequested:
+			st.changesRequested++
+		case StatusApproved, StatusCompleted:
+			st.accepted++
 		default:
 			st.pending++
 		}
-		if t.Status != StatusCompleted && st.lines < maxTasks {
+		// Accepted work is done; every other status still needs attention,
+		// including deliveries waiting for a review verdict.
+		if !IsAcceptedStatus(t.Status) && st.lines < maxTasks {
 			st.lines++
 			fmt.Fprintf(&sb, "- %s [%s] %s\n", t.ID, t.Status, truncateDigestSubject(t.Subject))
 		}
@@ -218,10 +267,12 @@ func (m *Manager) digestStats(maxTasks int) (digestStats, string) {
 }
 
 type digestStats struct {
-	pending    int
-	inProgress int
-	completed  int
-	lines      int
+	pending          int
+	inProgress       int
+	pendingReview    int
+	changesRequested int
+	accepted         int
+	lines            int
 }
 
 func truncateDigestSubject(s string) string {
@@ -350,6 +401,11 @@ func (m *Manager) Update(taskID string, opts UpdateOptions) (Task, error) {
 		}
 		for k, v := range opts.Metadata {
 			t.Metadata[k] = v
+		}
+	}
+	if len(opts.RemoveMetadata) > 0 && t.Metadata != nil {
+		for _, k := range opts.RemoveMetadata {
+			delete(t.Metadata, k)
 		}
 	}
 
