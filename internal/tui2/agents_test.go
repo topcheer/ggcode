@@ -276,7 +276,7 @@ func TestAgentViewOpenersCoverListPanelsAndAgentsDialog(t *testing.T) {
 	sh.HandleAgentUpdate(AgentUpdate{ID: "a-done", Name: "finisher", Kind: "subagent", Status: "done", Result: "finished text", Done: true})
 
 	// Subagents list panel: Enter opens the selected (first) agent.
-	sh.OpenSubagents()
+	uiEval(t, app, func() bool { sh.OpenSubagents(); return true })
 	waitText(t, app, sim, "Subagents")
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForUI(t, app, "view opens from subagents panel", func() bool {
@@ -287,7 +287,7 @@ func TestAgentViewOpenersCoverListPanelsAndAgentsDialog(t *testing.T) {
 	waitForUI(t, app, "view closes", func() bool { return sh.agentView == nil })
 
 	// /agents overview: Enter opens the first running agent.
-	sh.OpenAgents()
+	uiEval(t, app, func() bool { sh.OpenAgents(); return true })
 	waitText(t, app, sim, "Agents & teams")
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForUI(t, app, "view opens from agents dialog", func() bool {
@@ -303,7 +303,7 @@ func TestAgentViewOpenersCoverListPanelsAndAgentsDialog(t *testing.T) {
 		sh.agents["a-running"].Status = "done"
 		return true
 	})
-	sh.OpenAgents()
+	uiEval(t, app, func() bool { sh.OpenAgents(); return true })
 	waitText(t, app, sim, "Agents & teams")
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForUI(t, app, "view opens for the latest agent", func() bool {
