@@ -147,9 +147,26 @@
 
 **Purpose**: 构建、场景冒烟与 UI 行为验证
 
-- [ ] T036 Build and test: `go build -tags goolm ./...` and `go test -tags goolm ./internal/agent/... ./internal/tool/... ./internal/cron/...` in the worktree root; optionally `make verify-ci`; fix any failures
-- [ ] T037 Deploy/smoke: build the binary (`go build -tags goolm -o /tmp/ggcode-autopilot-wait ./cmd/ggcode`), run `--version`, and run the focused autopilot wait-signal + cron delay scenario tests as deploy evidence; capture outputs to `/tmp/autopilot-wait-smoke.txt`
-- [ ] T038 Run UI verification for User Story 1–4 scenarios: waiting signal ends a mock autopilot run after one strategist call with goal retained and one message; `cron_create after="3m"` creates a durable one-shot with readable result; sleep ≥60s hint vs <60s no hint; existing regressions pass; PR exists from the dedicated worktree/branch. Record pass/fail per story in `spec/autopilot-wait-signal/tasks.md`
+- [X] T036 Build and test: `go build -tags goolm ./...` and `go test -tags goolm ./internal/agent/... ./internal/tool/... ./internal/cron/...` in the worktree root; optionally `make verify-ci`; fix any failures
+- [X] T037 Deploy/smoke: build the binary (`go build -tags goolm -o /tmp/ggcode-autopilot-wait ./cmd/ggcode`), run `--version`, and run the focused autopilot wait-signal + cron delay scenario tests as deploy evidence; capture outputs to `/tmp/autopilot-wait-smoke.txt`
+- [X] T038 Run UI verification for User Story 1–4 scenarios: waiting signal ends a mock autopilot run after one strategist call with goal retained and one message; `cron_create after="3m"` creates a durable one-shot with readable result; sleep ≥60s hint vs <60s no hint; existing regressions pass; PR exists from the dedicated worktree/branch. Record pass/fail per story in `spec/autopilot-wait-signal/tasks.md`
+
+### T038 Verification Results (2026-12-20)
+
+| User Story | Result | Evidence (worktree, `-tags goolm`) |
+|---|---|---|
+| US1 策略师等待信号 | PASS | `go test -count=1 ./internal/agent -run '^(TestStrategistWaitMarkerParsing\|TestCompactStrategistWaitReason\|TestStripStrategistWaitingMarker\|TestAutopilotWaitSignalEndsRunOnce\|TestAutopilotWaitSignalEmptyReasonUsesGenericText\|TestAutopilotWaitSignalCaseInsensitiveEndToEnd\|TestAutopilotWaitSignalCompletePrecedenceEndToEnd\|TestAutopilotWaitSignalRetainedGoalResumesNextRun\|TestAutopilotNormalGuidanceStillInjected\|TestStrategistPromptDocumentsWaitingSignal\|TestAutopilotNoProgressNeverForceTerminates)$' -v` — 11/11 top-level tests PASS (attempt 1; Phase 2 final pass PASS) |
+| US2 一次性 cron 延迟 | PASS | `go test -count=1 ./internal/tool -run '^(TestParseCronDelay\|TestParseCronDelayAfterSecondsOverflowGuard\|TestCronCreateTool_AfterCreatesDurableOneShot\|TestCronCreateTool_AfterSecondsCreatesDurableOneShot\|TestCronCreateTool_DelayConflicts\|TestCronCreateTool_ParametersDocumentDelay\|TestDescribeCronCreateResultDelayedOneShot\|TestDescribeCronCreateResultCronExpressionUnchanged\|TestDescribeCronCreateResultDelayedRequiresNextFire\|TestCronCreateOneShotSelfDeletes)$' -v` — 10/10 PASS (attempt 2 after overflow-guard fix; Phase 2 final pass PASS) |
+| US3 sleep 引导 | PASS | `go test -count=1 ./internal/tool -run '^(TestSleep_Basic\|TestSleep_WithMilliseconds\|TestSleep_ExceedsMax\|TestSleep_NegativeSeconds\|TestSleepToolDescriptionClarifiesDelayUse\|TestSleep_ContextCancellation\|TestSleepCronHintBoundaries\|TestSleepToolDescriptionMentions60sRule\|TestSleep_ShortSleepHasNoCronHint\|TestSleep_OverLimitMentionsAfter)$' -v` — 10/10 PASS (attempt 1; Phase 2 final pass PASS) |
+| US4 无回归与交付 | PASS | Full `./internal/agent/... ./internal/tool/... ./internal/cron/...` suite green; no-progress/complete/guidance + cron-expression + sleep-boundary focused tests PASS; PR #6134 OPEN/Ready/base `main`/head `feat/autopilot-wait-signal` @ `89cf3354d` with `spec/autopilot-wait-signal/{spec,plan,tasks}.md`; main tree clean; dedicated worktree present (Phase 2 final pass PASS) |
+
+Build/smoke evidence:
+
+- `go build -tags goolm ./...` PASS; `go vet -tags goolm ./internal/agent/... ./internal/tool/... ./internal/cron/...` PASS; pinned gofmt clean.
+- Binary `/tmp/ggcode-autopilot-wait --version` → `dev`; scenario smoke captured at `/tmp/autopilot-wait-smoke.txt`.
+- Per-story fix: `internal/tool/cron_tools.go` + `cron_tools_test.go` now bound `after_seconds` before multiplying by `time.Second`, closing a 64-bit overflow that could turn a >90-day value into a small positive delay; commit `89cf3354d` pushed to the PR branch.
+- Phase 2 final pass: all four stories re-verified with no fixes — PASS (authoritative).
+- Caveats (environmental, not feature regressions): local `make verify-ci` under darwin + `CGO_ENABLED=0` fails `go vet` on pre-existing `internal/tool/desktop_ax_live_common_test.go` (`bgLivePermissionOK` is only defined in darwin+cgo/linux/windows test files) — reproducible on `origin/main` 02801461b and unrelated to this feature; one full-suite run hit the real-cursor flake `TestNativeCommandMoveIsHandledWhenPermitted`, which passed on rerun.
 
 ---
 
