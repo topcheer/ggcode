@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/opentui"
@@ -17,8 +18,8 @@ func TestLockedSessionShowsMarkerAndBlocksSwitch(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "Active", Backend: &fakeBackend{},
 		Sessions: []SessionSummary{
-			{ID: "s1", Title: "Active", Detail: "demo"},
-			{ID: "s2", Title: "Remote", Detail: "demo", Locked: true, LockHolderPID: 4242},
+			{ID: "s1", Title: "Active", Detail: "demo", UpdatedAt: time.Now()},
+			{ID: "s2", Title: "Remote", Detail: "demo", Locked: true, LockHolderPID: 4242, UpdatedAt: time.Now()},
 		},
 		ActiveSessionID: "s1",
 		OnSessionSelect: func(id string) error {
@@ -55,8 +56,8 @@ func TestSessionPickerLockedKeepsPanelOpenAndShowsSuspendedHint(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "Active", Backend: &fakeBackend{},
 		Sessions: []SessionSummary{
-			{ID: "s1", Title: "Active", Detail: "demo"},
-			{ID: "s2", Title: "Locked elsewhere", Detail: "demo", Locked: true, LockHolderPID: 777, LockHolderSuspended: true},
+			{ID: "s1", Title: "Active", Detail: "demo", UpdatedAt: time.Now()},
+			{ID: "s2", Title: "Locked elsewhere", Detail: "demo", Locked: true, LockHolderPID: 777, LockHolderSuspended: true, UpdatedAt: time.Now()},
 		},
 		ActiveSessionID: "s1",
 		BeforeSessionSelect: func(id string) error {

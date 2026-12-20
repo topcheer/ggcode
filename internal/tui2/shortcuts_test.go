@@ -42,9 +42,9 @@ func TestAltArrowCyclesSessionsAndModalGuard(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "One", Backend: &fakeBackend{},
 		Sessions: []SessionSummary{
-			{ID: "s1", Title: "One", Detail: "demo"},
-			{ID: "s2", Title: "Two", Detail: "demo"},
-			{ID: "s3", Title: "Three", Detail: "demo"},
+			{ID: "s1", Title: "One", Detail: "demo", UpdatedAt: time.Now()},
+			{ID: "s2", Title: "Two", Detail: "demo", UpdatedAt: time.Now()},
+			{ID: "s3", Title: "Three", Detail: "demo", UpdatedAt: time.Now()},
 		},
 		ActiveSessionID: "s1",
 	})
@@ -153,7 +153,7 @@ func TestKeyboardButtonActivationInDeleteDialog(t *testing.T) {
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	sh := New(Options{
 		App: app, SessionName: "keys", Backend: &fakeBackend{},
-		Sessions:        []SessionSummary{{ID: "k1", Title: "Keys", Detail: "demo"}},
+		Sessions:        []SessionSummary{{ID: "k1", Title: "Keys", Detail: "demo", UpdatedAt: time.Now()}},
 		ActiveSessionID: "k1",
 	})
 	startRun(t, app)

@@ -407,8 +407,8 @@ func TestShellRendersLayoutWelcomeAndMeter(t *testing.T) {
 		Backend:         backend,
 		ActiveSessionID: "sess-1",
 		Sessions: []SessionSummary{
-			{ID: "sess-1", Title: "demo", Detail: "demo-model"},
-			{ID: "sess-2", Title: "other", Detail: "opentui"},
+			{ID: "sess-1", Title: "demo", Detail: "demo-model", UpdatedAt: time.Now()},
+			{ID: "sess-2", Title: "other", Detail: "opentui", UpdatedAt: time.Now()},
 		},
 	})
 	app.RenderFrame()
@@ -600,8 +600,8 @@ func TestShellPaletteSessionsSidebarAndResize(t *testing.T) {
 		ActiveSessionID: "sess-1",
 		Messages:        []Message{{Role: "system", Text: "Welcome message"}},
 		Sessions: []SessionSummary{
-			{ID: "sess-1", Title: "demo", Detail: "demo-model"},
-			{ID: "sess-2", Title: "other", Detail: "opentui"},
+			{ID: "sess-1", Title: "demo", Detail: "demo-model", UpdatedAt: time.Now()},
+			{ID: "sess-2", Title: "other", Detail: "opentui", UpdatedAt: time.Now()},
 		},
 		OnSessionSelect: func(id string) error { selected <- id; return nil },
 	})

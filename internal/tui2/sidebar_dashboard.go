@@ -524,6 +524,9 @@ func (s *Shell) applySidebarHeights() {
 	if len(s.sidebarHistoryRows) > 0 {
 		histRows = len(s.sidebarHistoryRows) - 1 // minus the History header
 	}
+	// Dropdown mode: the header is the collapsed History trigger and the
+	// rows live in the anchored dropdown, so the section is exactly one row.
+	histTrigger := len(s.sidebarHistoryRows) > 0 && histRows == 0 && s.sidebarHistoryCollapsed()
 	todayNeeded := 0
 	for _, row := range s.sidebarTodayRows {
 		if row.IsHeader {
@@ -589,6 +592,9 @@ func (s *Shell) applySidebarHeights() {
 			histH = oneLine
 			spacious = true
 		}
+		if histTrigger {
+			histH = 1
+		}
 		if spacious {
 			todayH = todayNeeded
 			spare := usable - total(histH)
@@ -600,7 +606,7 @@ func (s *Shell) applySidebarHeights() {
 				dashSpaced = true
 				spare--
 			}
-			if spare > 0 && (todayNeeded > 0 || histRows > 0) {
+			if spare > 0 && (todayNeeded > 0 || histRows > 0 || histTrigger) {
 				gapHistoryDash = true
 				spare--
 			}
@@ -608,11 +614,11 @@ func (s *Shell) applySidebarHeights() {
 				gapFooter = true
 				spare--
 			}
-			if spare > 0 && (todayNeeded > 0 || histRows > 0) {
+			if spare > 0 && (todayNeeded > 0 || histRows > 0 || histTrigger) {
 				gapLists = true
 				spare--
 			}
-			if spare > 0 && todayNeeded > 0 && histRows > 0 {
+			if spare > 0 && todayNeeded > 0 && (histRows > 0 || histTrigger) {
 				gapTodayHistory = true
 				spare--
 			}
@@ -638,6 +644,9 @@ func (s *Shell) applySidebarHeights() {
 
 		historyCompact := false
 		histNeeded := 0
+		if histTrigger {
+			histNeeded = 1
+		}
 		if histRows > 0 {
 			twoLine := 1 + min(histRows, 5)*2
 			oneLine := 1 + min(histRows, 5)
@@ -666,7 +675,11 @@ func (s *Shell) applySidebarHeights() {
 				todayH = min(todayNeeded, max(0, remaining-histH))
 			}
 		}
-		if histRows == 0 {
+		if histTrigger {
+			// The trigger is the one History row that survives tight heights, but
+			// never at the cost of every Today row.
+			histH = min(histNeeded, max(0, remaining-todayH))
+		} else if histRows == 0 {
 			histH = 0
 		}
 		if histH > histNeeded {
@@ -708,8 +721,8 @@ func (s *Shell) applySidebarHeights() {
 		node.MarkDirty()
 	}
 	setGap(s.sidebarGapLogo, gapLogo)
-	setGap(s.sidebarGapLists, gapLists && (todayNeeded > 0 || histRows > 0))
-	setGap(s.sidebarGapTodayHistory, gapTodayHistory && todayNeeded > 0 && histRows > 0)
+	setGap(s.sidebarGapLists, gapLists && (todayNeeded > 0 || histRows > 0 || histTrigger))
+	setGap(s.sidebarGapTodayHistory, gapTodayHistory && todayNeeded > 0 && (histRows > 0 || histTrigger))
 	setGap(s.sidebarGapHistoryDash, gapHistoryDash)
 	setGap(s.sidebarGapFooter, gapFooter && (hintVisible || workspaceH > 0))
 	setGap(s.sidebarGapFooterSplit, gapFooterSplit && hintVisible && workspaceH > 0)

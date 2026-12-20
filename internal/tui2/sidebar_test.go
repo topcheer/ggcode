@@ -38,7 +38,20 @@ func TestSidebarVirtualListScrollsAndKeepsActiveVisible(t *testing.T) {
 		Sessions: sessions, ActiveSessionID: "s11",
 	})
 	startRun(t, app)
-	text := waitText(t, app, sim, "Session 11")
+	text := waitText(t, app, sim, "History ▾")
+	if strings.Contains(text, "Session 11") {
+		t.Fatalf("history sessions should sit behind the trigger; screen:\n%s", text)
+	}
+	// The scrollable viewport serves the filter results now: every session
+	// matches "session", so the full list renders inline starting at the
+	// top (filter semantics). Scroll the virtual list to the end so the active
+	// (last) session is visible.
+	uiEval(t, app, func() bool {
+		sh.filterSidebarSessions("session")
+		sh.sidebarList.ScrollToIndex(len(sessions) - 1)
+		return true
+	})
+	text = waitText(t, app, sim, "Session 11")
 	left := sidebarColumns(text)
 	if !strings.Contains(left, "Session 11") {
 		t.Fatalf("active session not visible in sidebar:\n%s", text)

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/opentui"
@@ -27,8 +28,8 @@ func TestRenameSessionDialogValidationAndPersistenceCallback(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "Old title", Backend: &fakeBackend{},
 		Sessions: []SessionSummary{
-			{ID: "s1", Title: "Old title", Detail: "demo"},
-			{ID: "s2", Title: "Second session", Detail: "demo"},
+			{ID: "s1", Title: "Old title", Detail: "demo", UpdatedAt: time.Now()},
+			{ID: "s2", Title: "Second session", Detail: "demo", UpdatedAt: time.Now()},
 		},
 		ActiveSessionID: "s1",
 		OnSessionRename: func(id, title string) error {
@@ -86,8 +87,8 @@ func TestDeleteSessionConfirmCancelKeyboardAndCallback(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "Danger zone", Backend: &fakeBackend{},
 		Sessions: []SessionSummary{
-			{ID: "s1", Title: "Danger zone", Detail: "demo"},
-			{ID: "s2", Title: "Keep me", Detail: "demo"},
+			{ID: "s1", Title: "Danger zone", Detail: "demo", UpdatedAt: time.Now()},
+			{ID: "s2", Title: "Keep me", Detail: "demo", UpdatedAt: time.Now()},
 		},
 		ActiveSessionID: "s1",
 		OnSessionDelete: func(id string) error {
@@ -138,8 +139,8 @@ func TestDeleteSessionLocalFallbackMouseAndLastSession(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "Local one", Backend: &fakeBackend{},
 		Sessions: []SessionSummary{
-			{ID: "l1", Title: "Local one", Detail: "demo"},
-			{ID: "l2", Title: "Local two", Detail: "demo"},
+			{ID: "l1", Title: "Local one", Detail: "demo", UpdatedAt: time.Now()},
+			{ID: "l2", Title: "Local two", Detail: "demo", UpdatedAt: time.Now()},
 		},
 		ActiveSessionID: "l1",
 	})
@@ -191,8 +192,8 @@ func TestSessionPinUnpinPaletteAndSlash(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "Pinny", Backend: &fakeBackend{},
 		Sessions: []SessionSummary{
-			{ID: "p1", Title: "Pinny", Detail: "demo"},
-			{ID: "p2", Title: "Other", Detail: "demo"},
+			{ID: "p1", Title: "Pinny", Detail: "demo", UpdatedAt: time.Now()},
+			{ID: "p2", Title: "Other", Detail: "demo", UpdatedAt: time.Now()},
 		},
 		ActiveSessionID: "p1",
 		OnSessionPin: func(id string, pinned bool) error {
