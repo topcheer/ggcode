@@ -56,6 +56,11 @@ var imageCacheClock atomic.Int64
 
 func imageCacheTick() int64 { return imageCacheClock.Add(1) }
 
+// imageDecodeSem bounds concurrent full-size decodes. Fast-scrolling a
+// transcript full of Retina screenshots would otherwise start one ~20 MB
+// decode per newly visible row at once and starve the UI thread of CPU.
+var imageDecodeSem = make(chan struct{}, 2)
+
 // ImageRef identifies an image shown in the transcript. Path-backed images
 // render lazily from disk; embedded images (clipboard paste) carry Data.
 type ImageRef struct {
@@ -728,7 +733,9 @@ func (s *Shell) imageForRefKey(ref ImageRef, key string) (img image.Image, faile
 		return nil, false
 	}
 	safego.Go("tui2-image-decode", func() {
+		imageDecodeSem <- struct{}{}
 		img, err := decodeImageRef(ref)
+		<-imageDecodeSem
 		s.ui(func() {
 			s.imageCachePut(key, img, err)
 			s.imageMu.Lock()

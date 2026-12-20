@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -187,14 +186,19 @@ func TestNativeTranscriptScrollFlushesRealThumbnails(t *testing.T) {
 
 	// One scrolled frame re-places every visible thumbnail. Before the fix
 	// it re-sent each full file (base64 of the file's bytes); now only the
-	// thumbnails travel.
+	// thumbnails travel. The scroll runs on the UI thread; the running app
+	// renders and flushes it.
 	tty.Reset()
-	sh.list.ScrollBy(-1)
-	start := time.Now()
-	app.RenderFrame()
+	uiEval(t, app, func() bool {
+		sh.list.ScrollBy(-1)
+		return true
+	})
+	waitForUI(t, app, "scrolled frame flushing the native thumbnails", func() bool {
+		return strings.Count(tty.String(), "\x1b_Ga=T,f=100,t=d,c=") >= 2
+	})
 	frame := tty.String()
 	perThumb := len(frame) / max(thumbs, 1)
-	t.Logf("one scrolled frame: %d bytes to the terminal (~%d bytes per thumbnail) in %v", len(frame), perThumb, time.Since(start))
+	t.Logf("one scrolled frame: %d bytes to the terminal (~%d bytes per thumbnail)", len(frame), perThumb)
 	if got := strings.Count(frame, "\x1b_Ga=T,f=100,t=d,c="); got < 2 {
 		t.Fatalf("placed %d native thumbnails in the scrolled frame, want at least 2 visible", got)
 	}
