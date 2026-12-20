@@ -68,7 +68,7 @@
 
 - [X] T031 Verify main tree untouched
 - [X] T032 Commit explicit paths with conventional message `feat(swarm): make delivery review a real gate`
-- [ ] T033 Push `feat/swarm-review-gate` and create Ready PR (check existing; body-file; include spec); return URL
+- [X] T033 Push `feat/swarm-review-gate` and create Ready PR (check existing; body-file; include spec); return URL
 
 ## Phase 9: Verification
 
