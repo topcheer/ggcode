@@ -540,8 +540,9 @@ func TestShellStreamsToolApprovalAndCancels(t *testing.T) {
 		t.Fatalf("expanded tool args missing:\n%s", text)
 	}
 
-	// Click the thinking row to expand reasoning.
-	y = rowContaining(text, "28 chars")
+	// Click the thinking row (its header reads "Thinking <duration>") to
+	// expand reasoning.
+	y = rowContaining(text, "Thinking")
 	if y < 0 {
 		t.Fatalf("thinking row not found:\n%s", text)
 	}

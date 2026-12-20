@@ -80,9 +80,9 @@ func TestLoadedSessionThinkingIsCollapsedByDefault(t *testing.T) {
 	})
 	startRun(t, app)
 	text := waitText(t, app, sim, "Let me inspect.")
-	// The collapsed thinking block shows only its size; the row itself is the
-	// expand target (no hint text).
-	if !strings.Contains(text, "28 chars") {
+	// The collapsed thinking block shows only its size (restored history has
+	// no timing); the row itself is the expand target (no hint text).
+	if !strings.Contains(text, "Thinking \u00b7 28 chars") {
 		t.Fatalf("historical thinking header should be collapsed to a size footer:\n%s", text)
 	}
 	if strings.Contains(text, "THINKING") {
@@ -94,7 +94,7 @@ func TestLoadedSessionThinkingIsCollapsedByDefault(t *testing.T) {
 	if expanded := uiEval(t, app, func() bool { return sh.entries[1].Expanded }); expanded {
 		t.Fatal("loaded reasoning entry must be collapsed by default")
 	}
-	y := rowContaining(text, "28 chars")
+	y := rowContaining(text, "Thinking \u00b7 28 chars")
 	if y < 0 {
 		t.Fatalf("thinking row missing:\n%s", text)
 	}
@@ -124,6 +124,7 @@ func TestRestoredHistoryUsesCategoryRendererWithoutDuration(t *testing.T) {
 		Messages: restoredHistoryMessages(),
 	})
 	startRun(t, app)
+	resizeAfterRun(t, app, sim, 120, 36)
 	text := waitText(t, app, sim, "Edit a.go")
 	for _, want := range []string{toolGlyphEdit + " Edit a.go", toolGlyphCommand + " Run build", toolGlyphSearch + " Search needle"} {
 		if !strings.Contains(text, want) {
@@ -193,6 +194,7 @@ func TestSessionSwitchKeepsCategoryRendering(t *testing.T) {
 		},
 	})
 	startRun(t, app)
+	resizeAfterRun(t, app, sim, 120, 36)
 	waitText(t, app, sim, "Read old.go")
 
 	uiEval(t, app, func() bool {
@@ -219,7 +221,7 @@ func TestSessionSwitchKeepsCategoryRendering(t *testing.T) {
 		return false
 	})
 	if !expanded {
-		t.Fatal("switched-session edit row did not expand on click")
+		t.Fatalf("switched-session edit row did not expand on click:\n%s", uiText(t, app, sim))
 	}
 	if headers := uiEval(t, app, func() []string {
 		out := make([]string, 0, 3)

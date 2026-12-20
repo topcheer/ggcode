@@ -334,10 +334,11 @@ func (s *Shell) confirmDeleteSession(st *deleteSessionState) {
 		s.opts.SessionName = s.sessions[0].Title
 		s.entries = nil
 		s.currentAssistant = nil
-		s.currentReasoning = nil
+		s.endReasoning(time.Now())
 		s.seenImages = nil
 		s.list.Reload(0)
 		s.updateTranscriptVisibility()
+		s.clearTodos()
 		s.history = nil
 	}
 	if st.dialog != nil {

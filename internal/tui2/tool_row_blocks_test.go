@@ -308,7 +308,7 @@ func TestChecklistGlyphs(t *testing.T) {
 	if g, role := checkGlyph(toolpkg.CheckDone); g != "[x] " || role != toolpkg.RoleSuccess {
 		t.Fatalf("done glyph = %q %v", g, role)
 	}
-	if g, role := checkGlyph(toolpkg.CheckActive); g != "[>] " || role != toolpkg.RoleWarning {
+	if g, role := checkGlyph(toolpkg.CheckActive); g != "[.] " || role != toolpkg.RoleWarning {
 		t.Fatalf("active glyph = %q %v", g, role)
 	}
 	w := sh.checkWidget("t.check", toolBodyItem{kind: toolBodyCheck, text: "x", check: toolpkg.CheckPending})

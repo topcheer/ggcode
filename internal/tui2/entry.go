@@ -74,6 +74,15 @@ type Entry struct {
 	// referenced it, so rescans can append more images after existing ones.
 	ImageParentID string
 
+	// ReasoningStarted records when a thinking block first received text. The
+	// zero value (restored history) means the timing is unknown and the header
+	// falls back to the character count.
+	ReasoningStarted time.Time
+	// ReasoningDuration freezes when the block ends (assistant text begins, a
+	// tool call starts or the turn finishes). While it is zero and the turn is
+	// still active the header shows the live elapsed time instead.
+	ReasoningDuration time.Duration
+
 	// ShellCommand/ShellOutput/ShellStatus carry the legacy $ shell-mode
 	// transcript row. ChatKind/ChatTarget carry LAN chat metadata.
 	ShellCommand string
@@ -87,9 +96,15 @@ type Entry struct {
 	// toolBody memoizes the width-independent expanded-body plan for EntryTool
 	// rows (see tool_row.go). Its inputs (name, args, result, state flags and
 	// UI language) are re-compared on every access so streamed argument
-	// updates and /language switches rebuild the plan; width-dependent heights
-	// are never cached here.
+	// updates and /language switches rebuild the plan.
 	toolBody toolBodyCache
+	// toolPlan memoizes the width-dependent projection of that plan (preview
+	// or expanded) so repeated VirtualList measurements of the same row at the
+	// same width never re-truncate the body.
+	toolPlan    toolBodyPlan
+	toolPlanCW  int
+	toolPlanExp bool
+	toolPlanOK  bool
 }
 
 const maxToolText = 4000
@@ -233,8 +248,14 @@ func (s *Shell) entryHeader(e *Entry) string {
 		if e.Expanded {
 			return ""
 		}
-		// The collapsed block is the click target; no expand hint.
-		return fmt.Sprintf("%d chars", len([]rune(strings.TrimSpace(e.Text))))
+		// The collapsed block is the click target; no expand hint. Live rows
+		// show how long the model thought; restored history has no timing, so
+		// it shows the size instead.
+		if d := formatToolDuration(s.reasoningElapsed(e, time.Now())); d != "" {
+			return s.trUI("Thinking") + " " + d
+		}
+		n := len([]rune(strings.TrimSpace(e.Text)))
+		return fmt.Sprintf("%s \u00b7 %d %s", s.trUI("Thinking"), n, s.toolCountLabel(n, "char", "chars"))
 	case EntryTool:
 		head := toolDisplayLabel(e.Tool.Name, e.Tool.Args)
 		return head + s.toolHeaderSuffix(e)
@@ -321,7 +342,12 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 		if !e.Expanded {
 			return 0
 		}
-		return wrappedHeight(e.Text, cw, textutil.WrapWord)
+		// Rendered as markdown like assistant text, so it measures the same way.
+		h := s.markdownHeightWithTables(e.Text, cw)
+		if h < 1 {
+			h = 1
+		}
+		return h
 	case EntrySubagent:
 		if !e.Agent.Expanded {
 			return 0
@@ -336,9 +362,8 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 		}
 		return h
 	case EntryTool:
-		if !e.Tool.Expanded {
-			return 0
-		}
+		// Collapsed rows show a preview of the body (toolPreviewLines); the
+		// plan applies the cap so measurement and drawing stay in sync.
 		return s.toolBodyHeight(e, cw)
 	case EntryImage:
 		_, rows := imageThumbCellSize(e.Image, imageThumbRows)
@@ -617,12 +642,9 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 		add(s.newMarkdownNode(row.ID+".body", e.Text))
 	case EntryReasoning:
 		if e.Expanded {
-			body := widgets.NewText(row.ID+".body", widgets.TextOptions{
-				Text:  e.Text,
-				Style: core.Style{Fg: th.Muted, Italic: true},
-				Wrap:  textutil.WrapWord,
-			})
-			add(body.Node)
+			// Thinking is model-authored markdown (lists, code, emphasis); it
+			// is only toned down, never rendered as one italic block.
+			add(s.newMarkdownNodeWith(row.ID+".body", e.Text, s.reasoningMarkdownOpts))
 		}
 	case EntrySystem:
 		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
@@ -665,9 +687,9 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 			add(s.newMarkdownNode(row.ID+".body", bodyText))
 		}
 	case EntryTool:
-		if e.Tool.Expanded {
-			s.addToolBodyNodes(row.ID, e, add)
-		}
+		// Both the collapsed preview and the expanded body come from the same
+		// plan; the row height already accounts for whichever is shown.
+		s.addToolBodyNodes(row.ID, e, add)
 	}
 	return row
 }

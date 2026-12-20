@@ -66,15 +66,18 @@ func (s *Shell) toolMarkerGlyph(e *Entry) string {
 }
 
 // toolHeaderSuffix renders the collapsed-row suffix in priority order:
-// failed > cancelled > running <elapsed> > <duration>. The whole collapsed row
-// is already a click target (and alt+e toggles it), so no expand hint is
-// appended. Only chrome text goes through trUI; labels stay verbatim.
+// failed > cancelled > running <elapsed> > <duration>, then the preview
+// summary. A collapsed row whose body exceeds the preview advertises the rest
+// as "+N lines" with a "click" hint; a body that fits stays bare because the
+// row itself is already the click target (alt+e toggles it too). Only chrome
+// text goes through trUI; labels stay verbatim.
 func (s *Shell) toolHeaderSuffix(e *Entry) string {
 	if e == nil || e.Kind != EntryTool {
 		return ""
 	}
 	t := &e.Tool
-	parts := make([]string, 0, 3)
+	spawn := spawnAgentIDFromTool(*t) != ""
+	parts := make([]string, 0, 4)
 	switch {
 	case t.IsError:
 		parts = append(parts, s.trUI("failed"))
@@ -91,9 +94,14 @@ func (s *Shell) toolHeaderSuffix(e *Entry) string {
 			parts = append(parts, d)
 		}
 	}
+	if !spawn {
+		if hidden := s.toolBodyHiddenLines(e); hidden > 0 {
+			parts = append(parts, fmt.Sprintf("+%d %s", hidden, s.toolCountLabel(hidden, "line", "lines")), "click")
+		}
+	}
 	// Spawn rows open the live agent panel on click, so their affordance stays
 	// the historical "click".
-	if spawnAgentIDFromTool(*t) != "" {
+	if spawn {
 		parts = append(parts, "click")
 	}
 	if len(parts) == 0 {
@@ -169,7 +177,10 @@ func formatToolDuration(d time.Duration) string {
 	return fmt.Sprintf("%dm%ds", seconds/60, seconds%60)
 }
 
-// toolBodyItemKind identifies how one expanded-body item is drawn.
+// toolBodyItemKind identifies how one expanded-body item is drawn. Text-like
+// kinds (meta/text/rich/code/output/diff) can be cut to a line budget for the
+// collapsed preview; label/table/check are atomic and are either shown whole
+// or hidden.
 type toolBodyItemKind uint8
 
 const (
@@ -287,6 +298,7 @@ func (s *Shell) toolBodyItems(e *Entry) []toolBodyItem {
 	}
 	items := s.buildToolBodyItems(e)
 	e.toolBody = toolBodyCache{name: t.Name, args: t.Args, result: t.Result, lang: lang, flags: flags, items: items}
+	e.toolPlanOK = false
 	return items
 }
 
@@ -519,7 +531,11 @@ func (s *Shell) webToolBodyItems(t *ToolState) []toolBodyItem {
 }
 
 func (s *Shell) genericToolBodyItems(t *ToolState) []toolBodyItem {
-	items := s.argsToolBodyItems(t, nil)
+	var hide map[string]bool
+	if strings.TrimSpace(t.Name) == "todo_write" {
+		hide = todoArgHide
+	}
+	items := s.argsToolBodyItems(t, hide)
 	if structured := s.resultBlockItems(t); structured != nil {
 		return append(items, structured...)
 	}
@@ -540,6 +556,10 @@ var (
 	editArgHide    = map[string]bool{"file_path": true, "path": true, "files": true, "old_text": true, "new_text": true, "replacement": true}
 	searchArgHide  = map[string]bool{"pattern": true, "query": true}
 	commandArgHide = map[string]bool{"command": true, "cmd": true, "description": true}
+	// todoArgHide drops the raw todos document: the result checklist renders
+	// the same list, and the JSON block would otherwise push it behind the
+	// collapsed preview.
+	todoArgHide = map[string]bool{"todos": true}
 )
 
 // argsToolBodyItems renders a call's arguments as labelled fields (see
@@ -833,21 +853,261 @@ func diffLineCount(text string) int {
 
 // --- Height and drawing -----------------------------------------------------
 
-// toolBodyHeight returns the expanded body height at content width cw. It is
-// derived from the same plan addToolBodyNodes draws.
-func (s *Shell) toolBodyHeight(e *Entry, cw int) int {
+// --- Preview plan ------------------------------------------------------------
+
+// toolPreviewLines is the maximum body height a collapsed tool row shows; the
+// rest stays behind the row's click target, summarised in the header.
+const toolPreviewLines = 12
+
+// toolBodyPlan is the width-dependent projection of a tool body: the items to
+// draw and the number of lines a collapsed preview keeps hidden. height is
+// always the sum of the drawn items' measured heights, so VirtualList
+// measurement and drawing cannot disagree.
+type toolBodyPlan struct {
+	items  []toolBodyItem
+	hidden int
+	height int
+}
+
+// toolBodyPlanFor returns the (cached) plan of a tool row at content width cw:
+// the full item list when expanded, otherwise the preview capped at
+// toolPreviewLines lines.
+func (s *Shell) toolBodyPlanFor(e *Entry, cw int) toolBodyPlan {
 	if cw < 1 {
 		cw = 1
 	}
-	total := 0
-	for _, item := range s.toolBodyItems(e) {
-		if h := s.itemHeight(item, cw); h > 0 {
-			total += h
+	expanded := e.Tool.Expanded
+	// Validate the item plan before trusting the cached projection: a rebuild
+	// (streamed args, an arriving result, a state flag, a language switch)
+	// resets toolPlanOK, and that reset must happen on every access - the
+	// plan cache alone cannot see those inputs change at a constant width.
+	s.toolBodyItems(e)
+	if e.toolPlanOK && e.toolPlanCW == cw && e.toolPlanExp == expanded {
+		return e.toolPlan
+	}
+	p := s.buildToolBodyPlan(e, cw, expanded)
+	e.toolPlan, e.toolPlanCW, e.toolPlanExp, e.toolPlanOK = p, cw, expanded, true
+	return p
+}
+
+// toolItemHeight measures one item with the widget that draws it.
+func (s *Shell) toolItemHeight(item toolBodyItem, cw int) int {
+	if h := s.itemHeight(item, cw); h > 0 {
+		return h
+	}
+	return item.height(cw)
+}
+
+// toolBodyPartial reports whether an item can be cut to a line budget.
+func toolBodyPartial(kind toolBodyItemKind) bool {
+	switch kind {
+	case toolBodyMeta, toolBodyText, toolBodyRich, toolBodyCode, toolBodyOutput, toolBodyDiff:
+		return true
+	}
+	return false
+}
+
+func (s *Shell) buildToolBodyPlan(e *Entry, cw int, expanded bool) toolBodyPlan {
+	items := s.toolBodyItems(e)
+	p := toolBodyPlan{}
+	if expanded {
+		p.items = items
+		for _, item := range items {
+			p.height += s.toolItemHeight(item, cw)
+		}
+		return p
+	}
+	budget := toolPreviewLines
+	for i, item := range items {
+		full := s.toolItemHeight(item, cw)
+		if full <= 0 {
+			p.items = append(p.items, item)
 			continue
 		}
-		total += item.height(cw)
+		// A label only earns its line when the section it titles can show at
+		// least a first line below it; otherwise the label is hidden too.
+		if item.kind == toolBodyLabel && i+1 < len(items) && budget >= 1 {
+			next := items[i+1]
+			need := 1
+			if !toolBodyPartial(next.kind) {
+				need = s.toolItemHeight(next, cw)
+			}
+			if budget < 1+need {
+				p.hidden += s.hiddenToolBodyHeight(items[i:], cw)
+				return p
+			}
+		}
+		if full <= budget {
+			p.items = append(p.items, item)
+			p.height += full
+			budget -= full
+			continue
+		}
+		if budget > 0 && toolBodyPartial(item.kind) {
+			part := s.truncateToolBodyItem(item, cw, budget)
+			if h := s.toolItemHeight(part, cw); h > 0 {
+				p.items = append(p.items, part)
+				p.height += h
+				p.hidden += max(0, full-h)
+				p.hidden += s.hiddenToolBodyHeight(items[i+1:], cw)
+				return p
+			}
+		}
+		// Atomic item (or an empty truncation) that does not fit: it and
+		// everything after it stays behind the preview.
+		p.hidden += s.hiddenToolBodyHeight(items[i:], cw)
+		return p
+	}
+	return p
+}
+
+func (s *Shell) hiddenToolBodyHeight(items []toolBodyItem, cw int) int {
+	total := 0
+	for _, item := range items {
+		total += s.toolItemHeight(item, cw)
 	}
 	return total
+}
+
+// toolBodyHiddenLines is the number of body lines a collapsed row keeps behind
+// its preview at the transcript's current width (zero when it all fits).
+func (s *Shell) toolBodyHiddenLines(e *Entry) int {
+	if e == nil || e.Kind != EntryTool || e.Tool.Expanded {
+		return 0
+	}
+	return s.toolBodyPlanFor(e, s.toolContentWidth()).hidden
+}
+
+// toolContentWidth is the content width the transcript measures rows at: the
+// list's inner width minus the entry gutter. Before the first layout (or in
+// unit tests without a list) a conventional terminal width is assumed so the
+// header summary is still meaningful.
+func (s *Shell) toolContentWidth() int {
+	if s.list == nil || s.list.Node == nil {
+		return 80
+	}
+	inner := s.list.Node.Bounds.Inset(s.list.Node.Style.Padding)
+	if inner.W <= 0 {
+		return 80
+	}
+	return s.contentWidth(inner.W)
+}
+
+// truncateToolBodyItem cuts a partially showable item down to at most maxLines
+// rendered lines; the cut is marked with a trailing ellipsis.
+func (s *Shell) truncateToolBodyItem(item toolBodyItem, cw, maxLines int) toolBodyItem {
+	if maxLines < 1 {
+		maxLines = 1
+	}
+	switch item.kind {
+	case toolBodyOutput:
+		return s.truncateOutputItem(item, cw-2*outputPanelPad, maxLines)
+	case toolBodyCode:
+		return s.truncateCodeItem(item, cw, maxLines)
+	case toolBodyDiff:
+		lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(item.text, "\r\n", "\n"), "\n"), "\n")
+		if len(lines) > maxLines {
+			lines = append(lines[:maxLines-1:maxLines-1], "\u2026")
+			item.text = strings.Join(lines, "\n")
+		}
+		return item
+	case toolBodyRich:
+		// Keep the wrapped-line geometry: the kept visual lines become one
+		// plain text run so the cut can be marked exactly.
+		item.text, _ = truncateTextToLines(spanLineText(item.rich), cw, maxLines)
+		item.rich = nil
+		item.kind = toolBodyText
+		item.tone = toolBodyToneText
+		return item
+	default:
+		item.text, _ = truncateTextToLines(item.text, cw, maxLines)
+		return item
+	}
+}
+
+// truncateTextToLines cuts text to its first maxLines wrapped lines. When
+// something was cut the last kept line is shortened so a trailing ellipsis
+// fits without wrapping, which keeps the result at exactly maxLines lines.
+func truncateTextToLines(text string, cw, maxLines int) (string, bool) {
+	if cw < 1 {
+		cw = 1
+	}
+	if maxLines < 1 {
+		maxLines = 1
+	}
+	lines := textutil.Wrap(text, cw, textutil.WrapWord)
+	if len(lines) <= maxLines {
+		return text, false
+	}
+	kept := append([]string(nil), lines[:maxLines]...)
+	kept[maxLines-1] = textutil.Truncate(kept[maxLines-1], max(1, cw-1), "") + "\u2026"
+	return strings.Join(kept, "\n"), true
+}
+
+// truncateOutputItem keeps whole output lines while they fit in maxLines-1
+// rows, cuts the straddling line to the rows it has left and ends with a
+// muted ellipsis row. The panel measures at its padded text width.
+func (s *Shell) truncateOutputItem(item toolBodyItem, innerW, maxLines int) toolBodyItem {
+	out := make([][]toolpkg.Span, 0, len(item.lines))
+	used := 0
+	i := 0
+	for ; i < len(item.lines); i++ {
+		h := wrappedHeight(spanLineText(item.lines[i]), innerW, textutil.WrapWord)
+		if used+h > maxLines-1 {
+			break
+		}
+		out = append(out, item.lines[i])
+		used += h
+	}
+	if i < len(item.lines) && maxLines-1-used > 0 {
+		if cut, _ := truncateTextToLines(spanLineText(item.lines[i]), innerW, maxLines-1-used); cut != "" {
+			out = append(out, []toolpkg.Span{{Text: cut, Role: toolpkg.RoleText}})
+		}
+	}
+	out = append(out, []toolpkg.Span{{Text: "\u2026", Role: toolpkg.RoleMuted}})
+	item.lines = out
+	var sb strings.Builder
+	for j, line := range out {
+		if j > 0 {
+			sb.WriteByte('\n')
+		}
+		sb.WriteString(spanLineText(line))
+	}
+	item.text = sb.String()
+	return item
+}
+
+// truncateCodeItem keeps the largest prefix of code lines whose widget (long
+// lines wrap, a gutter may be present) still measures within maxLines, then
+// appends an ellipsis line. The widget itself decides, so the preview height
+// is exact by construction.
+func (s *Shell) truncateCodeItem(item toolBodyItem, cw, maxLines int) toolBodyItem {
+	lines := strings.Split(strings.ReplaceAll(item.text, "\r\n", "\n"), "\n")
+	if len(lines) <= 1 {
+		return item
+	}
+	candidate := func(k int) toolBodyItem {
+		cand := item
+		cand.text = strings.Join(append(append(make([]string, 0, k+1), lines[:k]...), "\u2026"), "\n")
+		return cand
+	}
+	lo, hi := 0, min(len(lines)-1, maxLines-1)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if s.codeBlockWidget("measure.code.preview", candidate(mid)).HeightFor(cw) <= maxLines {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return candidate(lo)
+}
+
+// toolBodyHeight returns the body height at content width cw for whichever
+// view the row shows (preview or expanded). It is derived from the same plan
+// addToolBodyNodes draws.
+func (s *Shell) toolBodyHeight(e *Entry, cw int) int {
+	return s.toolBodyPlanFor(e, cw).height
 }
 
 func (item toolBodyItem) height(cw int) int {
@@ -874,10 +1134,11 @@ func (s *Shell) toolBodyToneColor(tone toolBodyTone) core.Color {
 	}
 }
 
-// addToolBodyNodes appends the expanded-body widgets for a tool row.
+// addToolBodyNodes appends the body widgets for a tool row: the full plan
+// when expanded, otherwise the preview-capped plan the row height came from.
 func (s *Shell) addToolBodyNodes(rowID string, e *Entry, add func(*core.Node)) {
 	th := s.theme
-	for i, item := range s.toolBodyItems(e) {
+	for i, item := range s.toolBodyPlanFor(e, s.toolContentWidth()).items {
 		id := fmt.Sprintf("%s.body.%d", rowID, i)
 		if s.addStructuredNode(id, item, add) {
 			continue

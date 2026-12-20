@@ -471,6 +471,10 @@ var zhUIStrings = map[string]string{
 	"line":                "行",
 	"lines":               "行",
 	"waiting for result…": "等待结果…",
+	"Thinking":            "思考",
+	"char":                "字符",
+	"chars":               "字符",
+	"more":                "更多",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or

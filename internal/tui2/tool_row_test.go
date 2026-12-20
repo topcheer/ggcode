@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -192,17 +193,25 @@ func TestCollapsedToolRowStaysSingleLineAtNarrowWidth(t *testing.T) {
 	waitForUI(t, app, "terminal resized", func() bool { return app.Root().Bounds.W == 40 })
 	text := waitText(t, app, sim, "after-marker")
 
-	// The collapsed tool row is one header line plus the blank spacer.
-	if h := uiEval(t, app, func() int { return sh.entryHeight(0, 40) }); h != 2 {
-		t.Fatalf("collapsed tool entry height at width 40 = %d, want 2", h)
+	// The header stays one truncated line (never wraps); the preview body
+	// follows directly and the next entry starts exactly where the row height
+	// says it does, so nothing overlaps.
+	lw := uiEval(t, app, func() int { return listInnerWidth(sh) })
+	want := uiEval(t, app, func() int {
+		return 1 + sh.entryBodyHeight(sh.entries[0], sh.contentWidth(lw)) + 1
+	})
+	if h := uiEval(t, app, func() int { return sh.entryHeight(0, lw) }); h != want {
+		t.Fatalf("tool entry height at width 40 = %d, want %d", h, want)
 	}
 	toolRow := rowContaining(text, toolGlyphRead)
 	if toolRow < 0 {
 		t.Fatalf("tool row with read glyph missing:\n%s", text)
 	}
-	nextRow := rowContaining(text, "after-marker")
-	if nextRow <= toolRow+1 {
-		t.Fatalf("tool row wrapped instead of truncating (row %d, next %d):\n%s", toolRow, nextRow, text)
+	if header := strings.Split(text, "\n")[toolRow]; !strings.Contains(header, "\u2026") {
+		t.Fatalf("long header should truncate with an ellipsis, got %q", header)
+	}
+	if nextRow := rowContaining(text, "after-marker"); nextRow != toolRow+want {
+		t.Fatalf("next entry at row %d, want %d (header %d + height %d):\n%s", nextRow, toolRow+want, toolRow, want, text)
 	}
 }
 
@@ -733,21 +742,33 @@ func TestExpandedEditDiffColorsAddAndDelDifferently(t *testing.T) {
 }
 
 func TestToolRowsExpandAndCollapseWithoutOverlap(t *testing.T) {
-	sim := newSim(t, 120, 44)
+	sim := newSim(t, 120, 90)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	sh := New(Options{App: app, SessionName: "expand-sim", Backend: &fakeBackend{}})
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
+	resizeSim(t, sim, 120, 90)
+	waitForUI(t, app, "terminal resized", func() bool { return app.Root().Bounds.H == 90 })
 
+	// Every body is longer than the 12-line preview, so its last line only
+	// shows once the row is expanded.
+	var oldText, newText, output, hits strings.Builder
+	for i := 1; i <= 15; i++ {
+		fmt.Fprintf(&oldText, "old line %02d\n", i)
+		fmt.Fprintf(&newText, "new line %02d\n", i)
+		fmt.Fprintf(&output, "out-%02d\n", i)
+		fmt.Fprintf(&hits, "a.go:%d: hit-%02d\n", i, i)
+	}
+	editArgs, _ := json.Marshal(map[string]string{"file_path": "a.go", "old_text": oldText.String(), "new_text": newText.String()})
 	uiEval(t, app, func() bool {
 		sh.appendEntry(&Entry{Kind: EntryTool, Tool: ToolState{
-			Name: "edit_file", Args: `{"file_path":"a.go","old_text":"old line","new_text":"new line"}`, Result: "ok",
+			Name: "edit_file", Args: string(editArgs), Result: "ok",
 		}}, false)
 		sh.appendEntry(&Entry{Kind: EntryTool, Tool: ToolState{
-			Name: "run_command", Args: `{"command":"echo hi","description":"Run echo"}`, Result: "hi",
+			Name: "run_command", Args: `{"command":"echo hi","description":"Run echo"}`, Result: output.String(),
 		}}, false)
 		sh.appendEntry(&Entry{Kind: EntryTool, Tool: ToolState{
-			Name: "grep", Args: `{"pattern":"needle"}`, Result: "a.go:1: needle here",
+			Name: "grep", Args: `{"pattern":"needle"}`, Result: hits.String(),
 		}}, false)
 		sh.appendEntry(&Entry{Kind: EntryAssistant, Text: "tail-marker", Done: true}, true)
 		return true
@@ -762,10 +783,18 @@ func TestToolRowsExpandAndCollapseWithoutOverlap(t *testing.T) {
 		}
 		startY[h] = y
 	}
+	bodyMarkers := []string{"+ new line 15", "out-15", "hit-15"}
+	for i, marker := range bodyMarkers {
+		if rowContaining(text, marker) >= 0 {
+			t.Fatalf("%s: tail %q visible before expanding:\n%s", headers[i], marker, text)
+		}
+		if !strings.Contains(strings.Split(text, "\n")[startY[headers[i]]], "+") {
+			t.Fatalf("%s: collapsed header should advertise hidden lines:\n%s", headers[i], text)
+		}
+	}
 
 	// Expand every row in order. Rows above must keep their position (the
 	// list is not scrolled), and each header must appear exactly once.
-	bodyMarkers := []string{"+ new line", "hi", "needle here"}
 	for i, header := range headers {
 		y := rowContaining(text, header)
 		if y < 0 {
@@ -981,15 +1010,23 @@ func TestTurnCancelMarksRunningToolCancelled(t *testing.T) {
 }
 
 func TestCollapsedRowsExposeExpandAffordance(t *testing.T) {
-	sim := newSim(t, 110, 28)
+	// Tall enough that the expanded 20-line row keeps its header on screen
+	// (app.Run re-inits the tcell sim at 80x25, so reapply the geometry).
+	sim := newSim(t, 110, 50)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	sh := New(Options{App: app, SessionName: "affordance", Backend: &fakeBackend{}})
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
+	resizeSim(t, sim, 110, 50)
+	waitForUI(t, app, "terminal resized", func() bool { return app.Root().Bounds.H == 50 })
 
+	var body strings.Builder
+	for i := 1; i <= 20; i++ {
+		fmt.Fprintf(&body, "line-%02d\n", i)
+	}
 	uiEval(t, app, func() bool {
 		sh.appendEntry(&Entry{Kind: EntryTool, Tool: ToolState{
-			Name: "read_file", Args: `{"path":"README.md"}`, Result: "hello",
+			Name: "read_file", Args: `{"path":"README.md"}`, Result: body.String(),
 		}}, false)
 		sh.appendEntry(&Entry{Kind: EntryTool, Tool: ToolState{
 			Name:   "spawn_agent",
@@ -998,24 +1035,48 @@ func TestCollapsedRowsExposeExpandAffordance(t *testing.T) {
 		}}, true)
 		return true
 	})
-	// The collapsed row carries no hint: the row itself is the hotspot.
+	// A body longer than the preview advertises the hidden lines with the
+	// compact "+N lines · click" suffix (never "click to expand"); a spawn row
+	// keeps only its own "click" affordance because it opens the agent panel.
 	text := waitText(t, app, sim, "Read README.md")
 	if strings.Contains(text, "click to expand") {
 		t.Fatalf("collapsed tool row must not repeat the expand hint:\n%s", text)
 	}
-	y := rowContaining(text, "worker")
-	if y < 0 || !strings.Contains(strings.Split(text, "\n")[y], "click") {
-		t.Fatalf("expected the spawn row to keep its own affordance:\n%s", text)
+	y := rowContaining(text, "Read README.md")
+	if y < 0 {
+		t.Fatalf("read header missing:\n%s", text)
+	}
+	// The sidebar border shares the screen row, so match within the line.
+	readLine := strings.Split(text, "\n")[y]
+	if !strings.Contains(readLine, " \u00b7 +") || !strings.Contains(readLine, " lines \u00b7 click") {
+		t.Fatalf("collapsed read header should end with '+N lines · click':\n%s", text)
+	}
+	if rowContaining(text, "line-20") >= 0 {
+		t.Fatalf("tail of a long body must stay behind the preview:\n%s", text)
+	}
+	spawnY := rowContaining(text, "worker")
+	if spawnY < 0 {
+		t.Fatalf("spawn header missing:\n%s", text)
+	}
+	spawnLine := strings.Split(text, "\n")[spawnY]
+	if !strings.Contains(spawnLine, "\u00b7 click") || strings.Contains(spawnLine, " \u00b7 +") {
+		t.Fatalf("expected the spawn row to keep only its own affordance:\n%s", text)
 	}
 
-	y = rowContaining(text, "Read README.md")
+	// Click expands to the full body (suffix gone); click again returns to the
+	// preview, whose first lines stay visible.
 	clickCell(t, sim, 40, y)
-	text = waitText(t, app, sim, "hello")
-	if !strings.Contains(text, "README.md") {
-		t.Fatalf("expanded row missing content:\n%s", text)
+	text = waitText(t, app, sim, "line-20")
+	readY := rowContaining(text, "Read README.md")
+	if readY < 0 {
+		t.Fatalf("expanded read header went missing:\n%s", text)
 	}
-	clickCell(t, sim, 40, rowContaining(text, "Read README.md"))
-	waitNoText(t, app, sim, "hello")
+	if strings.Contains(strings.Split(text, "\n")[readY], " \u00b7 +") {
+		t.Fatalf("expanded header must drop the preview suffix:\n%s", text)
+	}
+	clickCell(t, sim, 40, readY)
+	waitNoText(t, app, sim, "line-20")
+	waitText(t, app, sim, "line-01")
 }
 
 func TestElapsedTickerStopsWithTurn(t *testing.T) {
