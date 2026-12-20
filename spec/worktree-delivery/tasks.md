@@ -63,8 +63,25 @@
 
 <!-- verification_scope: build-only -->
 
-- [ ] T026 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
-- [ ] T027 Deploy/smoke: build binary, `--version`, run focused worktree delivery/GC scenarios; capture `/tmp/worktree-delivery-smoke.txt`
+- [X] T026 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
+- [X] T027 Deploy/smoke: build binary, `--version`, run focused worktree delivery/GC scenarios; capture `/tmp/worktree-delivery-smoke.txt`
+
+### Verification results (2026-12-21)
+
+- Build: `go build -tags goolm ./...` PASS; `go vet -tags goolm` on affected packages PASS; pinned gofmt PASS.
+- Tests: `go test -tags goolm -count=1 -p 1 -parallel 1 ./internal/subagent/... ./internal/tool/... ./internal/agentruntime/... ./cmd/ggcode/...` PASS (`subagent` 5.8s, `tool` 138.2s, `agentruntime` 31.0s, `cmd/ggcode` 26.6s).
+- Smoke (`/tmp/worktree-delivery-smoke.txt`): 5/5 runner hook, 9/9 auto-commit/base/annotation, 8/8 GC PASS; binary `/tmp/ggcode-worktree-delivery --version` OK; no panic/fatal.
+- Boundary: `TestSubAgentToolBoundaryAudit` + `TestTeammateToolBoundaryAudit` PASS (`worktree_gc` registered and denied to children/teammates; trial_fork list updated).
+- Delivery: PR #6153 Ready, contains `spec/worktree-delivery/{spec,plan,tasks}.md`; main tree clean; `internal/tui`/WebUI/ACP/IM and `go.mod`/`go.sum` untouched; `origin/main` merged (branch current).
+
+| Story | Result | Evidence |
+|---|---|---|
+| US1 隔离 worktree 自动提交 | PASS | runner hook 5/5 (success/failure/timeout/hook-error/not-called-without-worktree; panic path source-verified in recover defer), auto-commit dirty/clean/failure/merge-delivery 4/4, wait_agent/list_agents annotations 3/3 |
+| US2 Worktree base 优先 HEAD | PASS | `TestResolveWorktreeBasePrefersParentHEAD`, `TestResolveWorktreeBaseFallsBackToOriginMainWithoutHEAD` |
+| US3 Worktree GC | PASS | dry-run/live/include_branches/skips/current/per-item error/non-git/negative-hours 8/8 |
+| US4 安全交付 | PASS | isolated worktree + branch + Ready PR with spec; main tree clean |
+
+Pre-existing, not from this PR (reproduced on `origin/main`): on macOS `make verify-ci` with default `CGO_ENABLED=0` fails vet (`bgLivePermissionOK`); goroutine gate flags `internal/auth/deveco_login.go` and `internal/tool/screen_ring.go`; `internal/im` `TestJSONFileBindingStore_OldFileWithoutContextToken` is environment-flaky (`/tmp/ws` exists → duplicate map key → map-order-dependent). Out of scope (IM deferred to Workstream 5).
 
 ---
 
