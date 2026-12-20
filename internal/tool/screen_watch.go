@@ -266,6 +266,10 @@ func watchSummary(seq uint64, base *screenFrameRec, thumb []uint8, w, h int, sou
 		changed := score >= screenChangeThreshold(base.Source, source)
 		sb.WriteString("\nsince seq " + strconv.FormatUint(base.Seq, 10) + ": changed=" + strconv.FormatBool(changed) +
 			" score=" + strconv.FormatFloat(score, 'f', 1, 64))
+		if base.Source != source && base.Source != "" && source != "" {
+			sb.WriteString(" (cross-source " + base.Source + "/" + source + ": margin " +
+				strconv.FormatFloat(screenChangeThreshold(base.Source, source), 'f', 1, 64) + ")")
+		}
 		if changed {
 			if rect := screen.ThumbRect(base.Thumb, thumb, w, h, screenWatchRectDelta); rect != nil {
 				sb.WriteString(" rect=" + rectString(*rect))

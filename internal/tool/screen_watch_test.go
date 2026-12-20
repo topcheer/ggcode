@@ -169,10 +169,10 @@ func TestScreenWaitForChangeCrossSourceMargin(t *testing.T) {
 	}
 	// The summary applies the same margin to its since-seq line.
 	thumb := testThumb(103)
-	if got := watchSummary(9, &ringBase, thumb, 1280, 800, frameSourceProbe, nil); !strings.Contains(got, "changed=false score=3.0") {
+	if got := watchSummary(9, &ringBase, thumb, 1280, 800, frameSourceProbe, nil); !strings.Contains(got, "changed=false score=3.0 (cross-source ring/probe: margin 3.8)") {
 		t.Errorf("cross-source summary: %q", got)
 	}
-	if got := watchSummary(10, &base, thumb, 1280, 800, frameSourceProbe, nil); !strings.Contains(got, "changed=true score=3.0") {
+	if got := watchSummary(10, &base, thumb, 1280, 800, frameSourceProbe, nil); !strings.Contains(got, "changed=true score=3.0") || strings.Contains(got, "cross-source") {
 		t.Errorf("same-source summary: %q", got)
 	}
 }
