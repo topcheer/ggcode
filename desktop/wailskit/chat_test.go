@@ -5,8 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/tool"
 )
 
 func TestMergeTunnelUserMessages(t *testing.T) {
@@ -251,5 +254,33 @@ func TestBuildSessionHistorySkipsSystemMessages(t *testing.T) {
 	}
 	if history[1].Role != "assistant" || history[1].Content != "answer" {
 		t.Fatalf("unexpected second entry: %+v", history[1])
+	}
+}
+
+// FR-001: desktop one-shot children (spawn_agent / named agents / skill
+// forks / trial forks) inherit the parent permission policy and never inherit
+// the approval handler.
+func TestWailsSubagentFactoryInheritsParentPolicy(t *testing.T) {
+	parent := agent.NewAgent(nil, nil, "parent", 0)
+	parentPolicy := permission.NewConfigPolicyWithMode(map[string]permission.Decision{
+		"write_file": permission.Ask,
+	}, []string{t.TempDir()}, permission.SupervisedMode)
+	parent.SetPermissionPolicy(parentPolicy)
+
+	factory := newWailsSubagentFactory(func() *agent.Agent { return parent })
+	child := factory(nil, tool.NewRegistry(), "child", 2).(*agent.Agent)
+	if got := child.PermissionPolicy(); got != parentPolicy {
+		t.Fatalf("child policy = %#v, want the parent snapshot %#v", got, parentPolicy)
+	}
+	if child.ApprovalHandler() != nil {
+		t.Fatal("child must not inherit an approval handler")
+	}
+}
+
+func TestWailsSubagentFactoryNilParentDoesNotPanic(t *testing.T) {
+	factory := newWailsSubagentFactory(func() *agent.Agent { return nil })
+	child := factory(nil, tool.NewRegistry(), "child", 2).(*agent.Agent)
+	if child.PermissionPolicy() != nil {
+		t.Fatal("nil parent must not invent a policy")
 	}
 }

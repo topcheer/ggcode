@@ -123,6 +123,16 @@ func (t SkillTool) Execute(ctx context.Context, input json.RawMessage) (Result, 
 	if !resolved {
 		return errResult, nil
 	}
+	// A fork-mode skill spawns a private sub-agent manager outside the host's
+	// child factory, which would bypass the inherited policy and the child
+	// tool boundary. Sub-agents and teammates may still load the same skill
+	// inline; only the fork execution shape is unavailable to them.
+	if strings.EqualFold(strings.TrimSpace(cmd.Context), "fork") && isChildActorContext(ctx) {
+		return Result{IsError: true, Content: fmt.Sprintf(
+			"skill %q uses fork execution, which is not available to sub-agents or teammates: a forked skill would spawn a private agent outside the child permission/tool boundary. Load the skill inline, or fork it from the parent session.",
+			cmd.Name,
+		)}, nil
+	}
 	if recorder, ok := t.Skills.(skillUsageRecorder); ok {
 		recorder.RecordUsage(cmd.Name)
 	}

@@ -63,6 +63,9 @@ func setupRealE2E(t *testing.T, name, workspaceDir string) *e2eEnv {
 	ag := agent.NewAgent(prov, registry, fmt.Sprintf(
 		"You are ggcode A2A agent for %s. Execute tasks precisely and concisely.", name,
 	), 10)
+	// FR-009: full-task children inherit the host policy; without one the
+	// handler now refuses the task.
+	ag.SetPermissionPolicy(policy)
 
 	handler := NewTaskHandler(workspaceDir, ag, registry,
 		WithMaxTasks(3),

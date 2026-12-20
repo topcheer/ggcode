@@ -36,7 +36,7 @@ func TestBuildSubAgentSystemPrompt_FullContext(t *testing.T) {
 	}{
 		{"working dir", "/tmp/test-project"},
 		{"task", "review the code"},
-		{"sub-agent constraint: bypass", "Permission mode is bypass"},
+		{"sub-agent constraint: inherited policy", "Permission policy is inherited from the parent session"},
 		{"sub-agent constraint: no ask_user", "`ask_user` is not available"},
 		{"sub-agent constraint: no spawn", "`spawn_agent` is not available"},
 		{"VS16 emoji", "Variation Selector-16"},
@@ -58,8 +58,8 @@ func TestBuildSubAgentSystemPrompt_NilFields(t *testing.T) {
 
 	prompt := BuildSubAgentSystemPrompt(ctx, "do something", "")
 
-	if !strings.Contains(prompt, "Permission mode is bypass") {
-		t.Error("prompt should contain bypass constraint even with nil fields")
+	if !strings.Contains(prompt, "Permission policy is inherited from the parent session") {
+		t.Error("prompt should contain the inherited-policy constraint even with nil fields")
 	}
 	if !strings.Contains(prompt, "do something") {
 		t.Error("prompt should contain the task description")
@@ -91,7 +91,7 @@ func TestBuildTeammateSystemPrompt_FullContext(t *testing.T) {
 		{"teammate name", `"researcher"`},
 		{"team name", `"review-team"`},
 		{"working dir", "/tmp/test-project"},
-		{"teammate constraint: bypass", "Permission mode is bypass"},
+		{"teammate constraint: inherited policy", "Permission policy is inherited from the parent session"},
 		{"teammate constraint: no ask_user", "`ask_user` is not available"},
 		{"teammate constraint: no spawn_agent", "`spawn_agent`"},
 		{"teammate constraint: no teammate_spawn", "`teammate_spawn`"},
@@ -120,8 +120,29 @@ func TestBuildTeammateSystemPrompt_NilFields(t *testing.T) {
 	if !strings.Contains(prompt, `"dev-team"`) {
 		t.Error("prompt should contain team name")
 	}
-	if !strings.Contains(prompt, "Permission mode is bypass") {
-		t.Error("prompt should contain bypass constraint")
+	if !strings.Contains(prompt, "Permission policy is inherited from the parent session") {
+		t.Error("prompt should contain the inherited-policy constraint")
+	}
+}
+
+// FR-003: child prompts must not claim the run bypasses permissions; they
+// must state that the parent policy is inherited and Ask calls fail closed.
+func TestBuildChildPromptsDescribeInheritedPolicyAndFailClosedAsk(t *testing.T) {
+	ctx := SubAgentPromptContext{WorkingDir: "/tmp/test"}
+
+	sub := BuildSubAgentSystemPrompt(ctx, "task", "")
+	team := BuildTeammateSystemPrompt(ctx, "coder", "dev-team")
+
+	for name, prompt := range map[string]string{"sub-agent": sub, "teammate": team} {
+		if strings.Contains(prompt, "Permission mode is bypass") {
+			t.Errorf("%s prompt still claims bypass", name)
+		}
+		if !strings.Contains(prompt, "Permission policy is inherited from the parent session") {
+			t.Errorf("%s prompt missing inherited-policy statement", name)
+		}
+		if !strings.Contains(prompt, "marks Ask is denied") {
+			t.Errorf("%s prompt missing fail-closed Ask statement", name)
+		}
 	}
 }
 
@@ -157,8 +178,8 @@ func TestBuildSubAgentSystemPrompt_WithMemory(t *testing.T) {
 
 	prompt := BuildSubAgentSystemPrompt(ctx, "task", "")
 
-	if !strings.Contains(prompt, "Permission mode is bypass") {
-		t.Error("prompt should contain bypass constraint")
+	if !strings.Contains(prompt, "Permission policy is inherited from the parent session") {
+		t.Error("prompt should contain the inherited-policy constraint")
 	}
 }
 

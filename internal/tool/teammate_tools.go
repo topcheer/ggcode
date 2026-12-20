@@ -7,7 +7,8 @@ package tool
 // Why each group:
 //   - no interactive user, no nested agents, no session-scoped control:
 //     ask_user / spawn_agent-family / best_of_n / workflow_run /
-//     use_namedagent / delegate / wait_agent / list_agents / cancel_agent /
+//     use_namedagent / create-namedagent family / delegate / wait_agent /
+//     list_agents / cancel_agent / switch_mode / restart / config / im /
 //     compact_context / team lifecycle / teammate_spawn / teammate_shutdown /
 //     remember_refusal / forget_refusal (the session's refusal rules are the
 //     user's to set and to lift; a teammate holds a read-only copy)
@@ -15,6 +16,10 @@ package tool
 //   - leader-seat identity: lanchat (#5917), a2a_remote / a2a_send_task
 //     (they act as this workspace's leader toward other instances)
 //   - leader-only review + inbox: team_review_* / leader_inbox
+//   - delivery/workspace control and cross-agent observation: trial_fork,
+//     the worktree tools (enter/exit/merge_worktree), subagent_context and
+//     task_output - a teammate owns its own seat, not the parent's session
+//     or another agent's run.
 var TeammateDeniedTools = []string{
 	"ask_user",
 	"compact_context",
@@ -24,10 +29,19 @@ var TeammateDeniedTools = []string{
 	"best_of_n",
 	"workflow_run",
 	"use_namedagent",
+	"create_namedagent",
+	"list_namedagent",
+	"delete_namedagent",
 	"delegate",
 	"wait_agent",
 	"list_agents",
 	"cancel_agent",
+	"switch_mode",
+	"restart",
+	"config",
+	"im",
+	"enter_plan_mode",
+	"exit_plan_mode",
 
 	"teammate_spawn",
 	"teammate_shutdown",
@@ -38,6 +52,13 @@ var TeammateDeniedTools = []string{
 	"team_review_digest",
 	"team_review_decide",
 	"leader_inbox",
+
+	"trial_fork",
+	"enter_worktree",
+	"exit_worktree",
+	"merge_worktree",
+	"subagent_context",
+	"task_output",
 
 	"lanchat",
 	"a2a_remote",

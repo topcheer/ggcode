@@ -210,6 +210,7 @@ func (t UseNamedAgentTool) Execute(ctx context.Context, input json.RawMessage) (
 			BuildToolSet: func(allowedTools []string, _ []subagent.ToolInfo) interface{} {
 				cloned := tools.Clone()
 				blockSubAgentTools(cloned)
+				filterNamedAgentMCPServers(cloned, tmpl.MCPServers)
 
 				cloned.Unregister("create_namedagent")
 				cloned.Unregister("use_namedagent")
@@ -243,5 +244,27 @@ func (t UseNamedAgentTool) Clone() Tool {
 		OnMetric:            t.OnMetric,
 		SystemPromptBuilder: t.SystemPromptBuilder,
 		AvailableModels:     t.AvailableModels,
+	}
+}
+
+// filterNamedAgentMCPServers applies a template's mcp_servers allowlist to the
+// child registry. An empty list keeps the historical "no filter" behavior;
+// a non-empty list removes every mcp__<server>__* tool whose server is not
+// named, regardless of how the server's tools were registered.
+func filterNamedAgentMCPServers(reg *Registry, servers []string) {
+	if reg == nil || len(servers) == 0 {
+		return
+	}
+	allowed := make(map[string]bool, len(servers))
+	for _, server := range servers {
+		if name := strings.TrimSpace(server); name != "" {
+			allowed[name] = true
+		}
+	}
+	for _, toolName := range reg.ToolNames() {
+		server, _, ok := SplitMCPToolName(toolName)
+		if ok && !allowed[server] {
+			reg.Unregister(toolName)
+		}
 	}
 }
