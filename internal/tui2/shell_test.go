@@ -64,6 +64,13 @@ type fakeBackend struct {
 	compactErr    error
 	compactBlock  <-chan struct{}
 	compactBegun  chan struct{}
+
+	// agentCtx serves AgentContext (full-screen agent view); agentCtxErr
+	// models a runtime without an event ring. Calls are counted so tests can
+	// assert the view's refresh throttling.
+	agentCtx     map[string]*AgentContextSnapshot
+	agentCtxErr  error
+	agentCtxCall int
 }
 
 func (f *fakeBackend) Info() SessionInfo {
@@ -211,6 +218,31 @@ func (f *fakeBackend) AllowToolAlways(toolName string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.allow = append(f.allow, toolName)
+}
+
+func (f *fakeBackend) AgentContext(ctx context.Context, agentID string) (*AgentContextSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentCtxCall++
+	if f.agentCtxErr != nil {
+		return nil, f.agentCtxErr
+	}
+	snap := f.agentCtx[agentID]
+	if snap == nil {
+		return nil, fmt.Errorf("unknown worker %q", agentID)
+	}
+	copySnap := *snap
+	copySnap.Events = append([]AgentContextEvent(nil), snap.Events...)
+	return &copySnap, nil
+}
+
+func (f *fakeBackend) setAgentContext(id string, events ...AgentContextEvent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.agentCtx == nil {
+		f.agentCtx = map[string]*AgentContextSnapshot{}
+	}
+	f.agentCtx[id] = &AgentContextSnapshot{AgentID: id, Kind: "subagent", Status: "running", Events: events}
 }
 
 func (f *fakeBackend) CyclePermissionMode() (string, error) {

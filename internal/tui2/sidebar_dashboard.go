@@ -540,12 +540,23 @@ func (s *Shell) applySidebarHeights() {
 	}
 
 	controlsH := 3 + emptyH
+	// The SubAgents section (between History and the dashboard) is a fixed
+	// part of the column budget; zero when no agent is tracked. It yields
+	// first on tight columns: never more than a third of the usable height,
+	// and never at the cost of the fixed chrome.
+	agentsH := s.sidebarAgentsHeight()
+	if limit := usable / 3; agentsH > limit {
+		agentsH = max(1, limit)
+	}
+	if over := logoH + controlsH + baseDashH + workspaceH + agentsH - usable; over > 0 {
+		agentsH = max(0, agentsH-over)
+	}
 	// History is the first section to go when the column cannot fit the other
 	// sections plus a compact history viewport. The filter still searches every
 	// session, and while filtering History is allowed to render so old matches
 	// remain visible and selectable.
 	if histRows > 0 && s.sidebarFilterText == "" {
-		nonHistory := logoH + controlsH + todayNeeded + baseDashH + workspaceH + todoH
+		nonHistory := logoH + controlsH + todayNeeded + baseDashH + agentsH + workspaceH + todoH
 		minHistory := 1 + min(histRows, 5)
 		if nonHistory+minHistory > usable {
 			histRows = 0
@@ -572,7 +583,7 @@ func (s *Shell) applySidebarHeights() {
 			twoLine = 1 + min(histRows, 5)*2
 		}
 		total := func(h int) int {
-			return logoH + controlsH + todayNeeded + h + baseDashH + workspaceH + todoH
+			return logoH + controlsH + todayNeeded + h + baseDashH + agentsH + workspaceH + todoH
 		}
 		baseTwo := total(twoLine)
 		baseOne := total(oneLine)
@@ -642,7 +653,7 @@ func (s *Shell) applySidebarHeights() {
 		hintVisible = false
 		dashSpaced = false
 		gapLogo, gapLists, gapTodayHistory, gapHistoryDash, gapFooter, gapFooterSplit = false, false, false, false, false, false
-		fixed := logoH + controlsH + baseDashH + workspaceH + todoH
+		fixed := logoH + controlsH + baseDashH + agentsH + workspaceH + todoH
 		remaining := max(0, usable-fixed)
 
 		historyCompact := false
@@ -755,6 +766,9 @@ func (s *Shell) applySidebarHeights() {
 		if hintVisible {
 			s.sidebarHint.Node.MarkDirty()
 		}
+	}
+	if s.agentSidebar != nil {
+		s.agentSidebar.applyHeight(agentsH)
 	}
 	s.sidebarWrap.MarkDirty()
 }

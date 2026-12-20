@@ -417,6 +417,14 @@ type Shell struct {
 	subagentsPanel *listPanelState
 	swarmPanel     *listPanelState
 	agentLivePanel *listPanelState
+	// agentSidebar is the right-sidebar SubAgents section, agentsStrip the
+	// bottom "N agents" status segment, agentView the open full-screen view,
+	// and agentTickStop the 1s elapsed ticker kept alive while agents run
+	// (see agent_sidebar.go / agent_view.go).
+	agentSidebar  *agentSidebarState
+	agentsStrip   *widgets.Text
+	agentView     *agentViewState
+	agentTickStop func()
 
 	mcpPanel               *listPanelState
 	mcpInfos               []MCPInfo
@@ -638,7 +646,9 @@ func New(opts Options) *Shell {
 	s.historyNav = -1
 	s.lastPrompt = lastUserPromptFromMessages(opts.Messages)
 	for _, m := range opts.Messages {
-		s.appendEntry(entryFromMessage(m), false)
+		if e := restoredEntry(m); e != nil {
+			s.appendEntry(e, false)
+		}
 	}
 	s.detectImagesInEntries(0, len(s.entries), false)
 	s.list.Reload(len(s.entries))
@@ -656,6 +666,7 @@ func New(opts Options) *Shell {
 	if w, _ := s.app.Size(); w > 0 {
 		s.applySidebarAuto(w)
 		s.updateShortcutHint(w)
+		s.updateAgentsStripVisibility(w)
 	}
 	if lang := strings.TrimSpace(opts.Language); lang != "" {
 		s.SetLanguage(lang)
@@ -695,6 +706,7 @@ func (s *Shell) handleResize(w, h int) {
 	}
 	s.applySidebarAuto(w)
 	s.updateShortcutHint(w)
+	s.updateAgentsStripVisibility(w)
 }
 
 // updateShortcutHint keeps the persistent ctrl+b sidebar hint visible only
@@ -998,6 +1010,11 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarTodo = s.newSidebarTodo()
 	s.sidebarWrap.AddChild(s.sidebarTodo)
 
+	// SubAgents section: after the todos and before the dashboard, visible
+	// only while agents are tracked (height budget in applySidebarHeights).
+	s.agentSidebar = s.newSidebarAgentsSection()
+	s.sidebarWrap.AddChild(s.agentSidebar.node)
+
 	s.sidebarDash = s.newSidebarDashboard()
 	s.sidebarWrap.AddChild(s.sidebarDash)
 	s.sidebarGapFooter = s.newSidebarSpacer("tui2.sidebar.gap.footer")
@@ -1214,6 +1231,11 @@ func (s *Shell) buildStatus(root *core.Node) {
 	s.statusText.Node.Style.FlexShrink = 1
 	bar.AddChild(s.statusText.Node)
 
+	// "N agents" segment: click opens the agent list; hidden without agents
+	// or on narrow terminals (updateAgentsStripVisibility).
+	s.agentsStrip = s.newAgentsStrip()
+	bar.AddChild(s.agentsStrip.Node)
+
 	s.sidebarToggleHint = widgets.NewText("tui2.status.shortcut", widgets.TextOptions{
 		Text:  "ctrl+b sidebar",
 		Style: core.Style{Fg: th.Muted, Bg: th.Panel, Dim: true},
@@ -1294,6 +1316,7 @@ func (s *Shell) bindKeys() {
 		{"model.open", "alt+m", "Model picker", s.OpenModelPicker},
 		{"image.preview_latest", "alt+i", "Preview latest image", s.OpenLatestImagePreview},
 		{"toasts.open", "alt+t", "Notification history", s.OpenToastHistory},
+		{"agents.open", "alt+a", "Agents & teams", s.OpenAgents},
 		{"bookmark.toggle", "alt+b", "Bookmark latest response", s.toggleBookmarkLatest},
 		{"message.copy_last", "alt+c", "Copy latest response", s.copyLastResponse},
 		{"selection.copy", "ctrl+shift+c", "Copy selection", func() { s.app.CopySelection() }},
@@ -1575,7 +1598,9 @@ func (s *Shell) updateTranscriptVisibility() {
 
 // AppendMessage adds a transcript row and keeps the list stuck to the bottom.
 func (s *Shell) AppendMessage(m Message) {
-	s.appendEntry(entryFromMessage(m), true)
+	if e := restoredEntry(m); e != nil {
+		s.appendEntry(e, true)
+	}
 	s.syncTodosFromTool(m.ToolName, m.ToolArgs)
 }
 
@@ -2291,10 +2316,11 @@ func (s *Shell) SetMessages(msgs []Message) {
 	s.resetHistoryFromMessages(msgs)
 	s.lastPrompt = lastUserPromptFromMessages(msgs)
 	for _, m := range msgs {
-		e := entryFromMessage(m)
-		e.ID = fmt.Sprintf("entry-%d", s.nextEntryID)
-		s.nextEntryID++
-		s.entries = append(s.entries, e)
+		if e := restoredEntry(m); e != nil {
+			e.ID = fmt.Sprintf("entry-%d", s.nextEntryID)
+			s.nextEntryID++
+			s.entries = append(s.entries, e)
+		}
 	}
 	s.detectImagesInEntries(0, len(s.entries), false)
 	s.list.Reload(len(s.entries))

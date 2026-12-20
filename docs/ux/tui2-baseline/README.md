@@ -283,3 +283,59 @@ click toggle / result arriving at a constant width, sidebar TODO section
 live + restored + narrow layout) plus the updated `tool_row_test.go`,
 `shortcuts_test.go`, `history_tool_test.go`, `shell_test.go` and
 `tool_row_blocks_test.go` assertions.
+
+## Agents sidebar + full-screen view (2026-12-20)
+
+Sub-agent and swarm progress left the main transcript. The chat panel now
+reads as a conversation with the leader; the workers live in the sidebar, in a
+full-screen view and in the status strip. Files: `internal/tui2/agent_sidebar.go`,
+`internal/tui2/agent_view.go`, `agents.go`, `agent_panels.go`.
+
+- **Hidden orchestration rows.** `hiddenAgentTool(name)` hides every
+  `ToolCategoryAgent` call from the transcript (chunk, call-done, result and
+  restored history) except the keep-list whose results the user reads:
+  `delegate`, `leader_inbox`, `teammate_results`, `team_review_digest`,
+  `wait_agent`. The category map (`internal/tool/category.go`) stays the
+  source of truth, so new `task_*` / `swarm_*` / `cron_*` / `*_namedagent`
+  tools hide without further edits. A nameless first chunk still creates the
+  usual placeholder row; it is dropped again as soon as the name arrives.
+- **Sub-agent progress rows** (`EntrySubagent`) are no longer appended to
+  `s.entries`. The records stay in `agentEntries`: `/export` appends an
+  `### Agent` block per tracked agent, `/info` counts them, and `/find`
+  indexes them (an agent hit opens the full-screen view instead of scrolling).
+- **Sidebar `SUBAGENTS n/m` section** between History and the dashboard, visible
+  only while agents are tracked: header with running/total counts (click opens
+  the Agents panel), one row per agent - status dot, name, elapsed, current
+  tool or status - capped at six rows followed by `+N more`. Row click opens the
+  full-screen view. Elapsed time (`StartedAt` stamped at first sight, `Duration`
+  frozen at completion) ticks once per second while any agent runs, including
+  after the leader's turn ended (teammates keep working). The section is part
+  of `applySidebarHeights`: it never exceeds a third of the usable height and
+  yields before the fixed chrome.
+- **Full-screen agent view** (`OpenAgentView`): header `name · status · elapsed
+  · kind[ · model]`, then the agent's conversation rendered with the main
+  panel's vocabulary - text as Markdown, `Thinking · N chars` rows that expand
+  into muted Markdown, tool rows with the shared label/suffix helpers whose
+  bodies use `addToolBodyNodes` when expanded. Data comes from
+  `Backend.AgentContext`, which the runtime backs with the same rings the
+  `subagent_context` tool reads (`subagent.Manager.Snapshot/RecentEvents` for
+  `agent-*`, `swarm.Manager.TeammateSnapshot` for `tm-*`); a tool result fills
+  the matching open call so call and output share one row. Without a ring (or
+  on error) the view falls back to the streamed `AgentState` text/reasoning and
+  says so in a notice row. Live updates re-fetch at most once per second and
+  keep the scroll position unless the viewport is at the bottom (then it
+  follows). Esc returns to the transcript. Openers: sidebar rows, the status
+  strip, `/find` hits, Enter inside the agent list panels (Agent loop /
+  Subagents / Swarm) and Enter in the `/agents` overview (first running agent,
+  else the most recent one). `Alt+A` opens the overview.
+- **Status strip** `◆ N agents` between the status message and the sidebar
+  hint: bold while something runs, dim once everything finished, click opens
+  the Agents panel. Hidden without agents and below 60 columns so the
+  mode/model controls stay visible.
+
+Tests: `internal/tui2/agent_sidebar_test.go` (predicate, hidden rows incl.
+placeholder and restored history, find jump, sidebar section incl. `+N more`
+and tight-height layout, full view render/toggle/Esc/fallback/live follow,
+status strip) and `agents_test.go` (streaming feeds the sidebar and panel,
+teammate view, row click opens the view and follows output, spawn results stay
+out of the transcript, export/find/info keep agent output, Enter openers).

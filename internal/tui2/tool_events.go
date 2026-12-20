@@ -43,6 +43,10 @@ func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
 	if tc.ID == "" && tc.Name == "" && len(tc.Arguments) == 0 {
 		return
 	}
+	if hiddenAgentTool(tc.Name) {
+		s.skipHiddenAgentTool(tc, true)
+		return
+	}
 	target := s.findRunningTool(tc)
 	if target == nil {
 		s.currentAssistant = nil
@@ -81,6 +85,10 @@ func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
 // it is updated in place (never duplicated), otherwise a new running row is
 // appended.
 func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
+	if hiddenAgentTool(tc.Name) {
+		s.skipHiddenAgentTool(tc, true)
+		return
+	}
 	target := s.findRunningTool(tc)
 	if target == nil {
 		s.currentAssistant = nil
@@ -119,6 +127,12 @@ func (s *Shell) applyToolCallDone(tc provider.ToolCallDelta) {
 // exists (for example a provider/runtime emitted only a result event), a
 // completed tool row is still rendered so tool activity never disappears.
 func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr bool) {
+	if hiddenAgentTool(tc.Name) {
+		// A result for a hidden tool never gets a row of its own; a placeholder
+		// created by an earlier nameless chunk is dropped here.
+		s.skipHiddenAgentTool(tc, false)
+		return
+	}
 	target := s.findRunningTool(tc)
 	if target == nil {
 		s.currentAssistant = nil

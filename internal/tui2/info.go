@@ -98,6 +98,9 @@ func (s *Shell) sessionInfoText() string {
 			others++
 		}
 	}
+	// Tracked agents live outside s.entries (sidebar + full-screen view) but
+	// still count as agent rows in the transcript summary.
+	agents += s.trackedAgentCount()
 	rows := fmt.Sprintf("%d %s", len(s.entries), s.trUI("rows"))
 	if len(s.entries) == 1 {
 		rows = s.trUI("1 row")
