@@ -366,7 +366,7 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 		// plan applies the cap so measurement and drawing stay in sync.
 		return s.toolBodyHeight(e, cw)
 	case EntryImage:
-		_, rows := imageThumbCellSize(e.Image, imageThumbRows)
+		_, rows := s.thumbCellSize(e.Image, imageThumbRows)
 		return rows
 	case EntryImageAlias:
 		return 0

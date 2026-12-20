@@ -41,6 +41,13 @@ const (
 	// Without a cap both maps grew for the lifetime of the session.
 	imageCacheLimit   = 64
 	imageEncodedLimit = 64
+	// thumbCellPxW/thumbCellPxH are the assumed logical pixel size of a
+	// terminal cell, doubled for HiDPI screens: a native thumbnail is
+	// rendered at that resolution (capped at thumbMaxPx per side) so the
+	// terminal scales a small, crisp picture instead of a full screenshot.
+	thumbCellPxW = 16
+	thumbCellPxH = 32
+	thumbMaxPx   = 640
 )
 
 // imageCacheClock is a monotonic LRU clock. It only orders accesses within a
@@ -63,9 +70,27 @@ type imageCacheEntry struct {
 	img    image.Image
 	err    error
 	thumbs map[string]*image.RGBA
+	// thumbPNG holds PNG payloads downscaled to a thumbnail's pixel box
+	// (keyed "WxH"): what native protocols get for transcript thumbnails,
+	// so a frame that re-sends them writes kilobytes, not the full-size file.
+	thumbPNG map[string][]byte
+	// halfCells caches the per-cell colours of each thumbs bitmap, so a
+	// half-block frame does not sample the bitmap again.
+	halfCells map[string][]halfBlockCell
 	// lastUsed orders entries for eviction; it is only read/written under
 	// Shell.imageMu.
 	lastUsed int64
+}
+
+// halfBlockCell is one rendered cell of a half-block thumbnail: the upper-half
+// block glyph with the top pixel as foreground and the bottom as background.
+type halfBlockCell struct {
+	fg, bg core.Color
+}
+
+// imageDim is a cached pixel size read from an image header.
+type imageDim struct {
+	w, h int
 }
 
 type imagePreviewState struct {
@@ -558,16 +583,21 @@ func decodeImageRef(ref ImageRef) (image.Image, error) {
 
 // imageCachePut stores a decoded image and evicts the least recently used
 // entries beyond imageCacheLimit. Safe to call from any goroutine; the cache
-// is guarded by Shell.imageMu.
+// is guarded by Shell.imageMu. Thumbnail payloads made for the key survive
+// the re-decode that follows a terminal resize or a released bitmap.
 func (s *Shell) imageCachePut(key string, img image.Image, err error) {
 	s.imageMu.Lock()
 	defer s.imageMu.Unlock()
 	if s.imageCache == nil {
 		s.imageCache = map[string]*imageCacheEntry{}
 	}
-	s.imageCache[key] = &imageCacheEntry{
+	entry := &imageCacheEntry{
 		img: img, err: err, thumbs: map[string]*image.RGBA{}, lastUsed: imageCacheTick(),
 	}
+	if prev := s.imageCache[key]; prev != nil {
+		entry.thumbPNG = prev.thumbPNG
+	}
+	s.imageCache[key] = entry
 	s.evictImageCacheLocked(imageCacheLimit)
 }
 
@@ -671,19 +701,21 @@ func (s *Shell) evictImageEncodedLocked(limit int) {
 	}
 }
 
-// imageForRef returns a decoded image, loading it asynchronously if needed.
+// imageForRefKey returns a decoded image, loading it asynchronously if needed.
+// key is ref.cacheKey() computed once by the caller (it stats the file).
 // failed is true when a previous decode failed.
-func (s *Shell) imageForRef(ref ImageRef) (img image.Image, failed bool) {
-	key := ref.cacheKey()
+func (s *Shell) imageForRefKey(ref ImageRef, key string) (img image.Image, failed bool) {
 	if key == "" {
 		return nil, true
 	}
 	s.imageMu.Lock()
-	if c := s.imageCache[key]; c != nil {
+	if c := s.imageCache[key]; c != nil && (c.img != nil || c.err != nil) {
 		c.lastUsed = imageCacheTick()
 		s.imageMu.Unlock()
 		return c.img, c.err != nil
 	}
+	// Not decoded yet, or the bitmap was released after its thumbnails were
+	// made (see releaseBitmapIfNative): decode once, asynchronously.
 	loading := s.imageLoading[key]
 	if !loading {
 		if s.imageLoading == nil {
@@ -733,28 +765,51 @@ func fitImageSize(sw, sh, boxW, boxH int) (int, int) {
 	return w, h
 }
 
-func (s *Shell) scaledImage(ref ImageRef, w, h int) *image.RGBA {
-	if w <= 0 || h <= 0 {
-		return nil
-	}
-	key := ref.cacheKey()
+// cacheEntryTouch returns the cache entry for key and marks it recently used.
+func (s *Shell) cacheEntryTouch(key string) *imageCacheEntry {
 	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
 	c := s.imageCache[key]
 	if c != nil {
 		c.lastUsed = imageCacheTick()
 	}
-	s.imageMu.Unlock()
+	return c
+}
+
+// scaledImageKey returns ref's bitmap scaled to w x h, computing it once per
+// size. key is the entry's cache key (see imageForRefKey).
+func (s *Shell) scaledImageKey(key string, w, h int) *image.RGBA {
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	c := s.cacheEntryTouch(key)
 	if c == nil || c.img == nil {
 		return nil
 	}
 	tkey := fmt.Sprintf("%dx%d", w, h)
-	if t := c.thumbs[tkey]; t != nil {
+	if t := s.thumbBitmapGet(c, tkey); t != nil {
 		return t
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	xdraw.BiLinear.Scale(dst, dst.Bounds(), c.img, c.img.Bounds(), xdraw.Over, nil)
+	return s.thumbBitmapPut(c, tkey, dst)
+}
+
+func (s *Shell) thumbBitmapGet(c *imageCacheEntry, tkey string) *image.RGBA {
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	return c.thumbs[tkey]
+}
+
+// thumbBitmapPut keeps dst for tkey unless another caller stored one first.
+func (s *Shell) thumbBitmapPut(c *imageCacheEntry, tkey string, dst *image.RGBA) *image.RGBA {
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
 	if c.thumbs == nil {
 		c.thumbs = map[string]*image.RGBA{}
+	}
+	if t := c.thumbs[tkey]; t != nil {
+		return t
 	}
 	c.thumbs[tkey] = dst
 	return dst
@@ -771,14 +826,63 @@ func pixelRGB(c image.Image, x, y int) (uint8, uint8, uint8) {
 	return uint8(r >> 8), uint8(g >> 8), uint8(b >> 8)
 }
 
-// drawHalfBlockImage renders img fitted into bounds using upper-half-block
+// halfBlockCellsKey returns the per-cell colours of the scaled thumbnail, so
+// a half-block frame does not sample the bitmap again. The cells are stored
+// on the cache entry together with the bitmap they were made from.
+func (s *Shell) halfBlockCellsKey(key, tkey string, scaled *image.RGBA) []halfBlockCell {
+	if c := s.cacheEntryTouch(key); c != nil {
+		if cells := s.halfCellsGet(c, tkey); cells != nil {
+			return cells
+		}
+	}
+	tw, th := scaled.Bounds().Dx(), scaled.Bounds().Dy()
+	pairs := int(math.Ceil(float64(th) / 2))
+	cells := make([]halfBlockCell, 0, tw*pairs)
+	for row := 0; row < pairs; row++ {
+		for x := 0; x < tw; x++ {
+			tr, tg, tb := pixelRGB(scaled, x, row*2)
+			br, bg, bb := tr, tg, tb
+			if row*2+1 < th {
+				br, bg, bb = pixelRGB(scaled, x, row*2+1)
+			}
+			cells = append(cells, halfBlockCell{fg: core.RGB(tr, tg, tb), bg: core.RGB(br, bg, bb)})
+		}
+	}
+	if c := s.cacheEntryTouch(key); c != nil {
+		cells = s.halfCellsPut(c, tkey, cells)
+	}
+	return cells
+}
+
+func (s *Shell) halfCellsGet(c *imageCacheEntry, tkey string) []halfBlockCell {
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	return c.halfCells[tkey]
+}
+
+// halfCellsPut keeps cells for tkey unless another caller stored some first.
+func (s *Shell) halfCellsPut(c *imageCacheEntry, tkey string, cells []halfBlockCell) []halfBlockCell {
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	if c.halfCells == nil {
+		c.halfCells = map[string][]halfBlockCell{}
+	}
+	if prev := c.halfCells[tkey]; prev != nil {
+		return prev
+	}
+	c.halfCells[tkey] = cells
+	return cells
+}
+
+// drawHalfBlockImage renders ref fitted into bounds using upper-half-block
 // cells (two vertical pixels per terminal cell). It is the universal fallback
-// that works without Kitty/Sixel support.
-func (s *Shell) drawHalfBlockImage(ctx *core.DrawContext, bounds core.Rect, ref ImageRef) {
+// that works without Kitty/Sixel support. key is ref.cacheKey() computed once
+// by the caller; every cache lookup on the frame path uses it.
+func (s *Shell) drawHalfBlockImage(ctx *core.DrawContext, bounds core.Rect, ref ImageRef, key string) {
 	if bounds.W <= 0 || bounds.H <= 0 {
 		return
 	}
-	img, failed := s.imageForRef(ref)
+	img, failed := s.imageForRefKey(ref, key)
 	if img == nil {
 		msg := "loading image\u2026"
 		if failed {
@@ -791,35 +895,29 @@ func (s *Shell) drawHalfBlockImage(ctx *core.DrawContext, bounds core.Rect, ref 
 	if tw == 0 || th == 0 {
 		return
 	}
-	scaled := s.scaledImage(ref, tw, th)
+	scaled := s.scaledImageKey(key, tw, th)
 	if scaled == nil {
 		return
 	}
+	cells := s.halfBlockCellsKey(key, fmt.Sprintf("%dx%d", tw, th), scaled)
 	// Thumbnails are small, left-aligned attachments: do not center them
 	// inside the row (their bounds are already aspect-sized at build time).
-	offX := 0
-	pairs := int(math.Ceil(float64(th) / 2))
-	if pairs > bounds.H {
-		pairs = bounds.H
-	}
-	offY := 0
-	for row := 0; row < pairs; row++ {
-		for x := 0; x < tw; x++ {
-			tr, tg, tb := pixelRGB(scaled, x, row*2)
-			br, bg, bb := tr, tg, tb
-			if row*2+1 < th {
-				br, bg, bb = pixelRGB(scaled, x, row*2+1)
-			}
-			ctx.Text(bounds.X+offX+x, bounds.Y+offY+row, "\u2580", core.Style{
-				Fg: core.RGB(tr, tg, tb),
-				Bg: core.RGB(br, bg, bb),
-			}, "")
+	style := core.Style{}
+	for i := 0; i < len(cells); i++ {
+		row := i / tw
+		if row >= bounds.H {
+			break
 		}
+		style.Fg = cells[i].fg
+		style.Bg = cells[i].bg
+		ctx.Text(bounds.X+i%tw, bounds.Y+row, "\u2580", style, "")
 	}
 }
 
-func (s *Shell) nativeImageData(ref ImageRef) ([]byte, bool) {
-	key := ref.cacheKey()
+// nativePayload returns the full-size encoded payload of ref for native image
+// protocols (the fullscreen preview), loading it asynchronously if needed.
+// key is ref.cacheKey() computed once by the caller.
+func (s *Shell) nativePayload(ref ImageRef, key string) ([]byte, bool) {
 	if key == "" {
 		return nil, true
 	}
@@ -899,7 +997,150 @@ func encodeNativeImage(ref ImageRef) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// thumbPixelBox is the pixel size a cols x rows cell thumbnail is rendered
+// at: the assumed cell size doubled for HiDPI screens, capped per side.
+func thumbPixelBox(cols, rows int) (int, int) {
+	w, h := max(cols, 1)*thumbCellPxW, max(rows, 1)*thumbCellPxH
+	if w > thumbMaxPx {
+		h = max(h*thumbMaxPx/w, 1)
+		w = thumbMaxPx
+	}
+	if h > thumbMaxPx {
+		w = max(w*thumbMaxPx/h, 1)
+		h = thumbMaxPx
+	}
+	return w, h
+}
+
+// encodeThumbPNG scales img to fit a pxW x pxH box (aspect kept) and returns
+// it as an opaque PNG, which compresses far better than an RGBA one.
+func encodeThumbPNG(img image.Image, pxW, pxH int) []byte {
+	w, h := fitImageSize(img.Bounds().Dx(), img.Bounds().Dy(), pxW, pxH)
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	scaled := image.NewRGBA(image.Rect(0, 0, w, h))
+	xdraw.BiLinear.Scale(scaled, scaled.Bounds(), img, img.Bounds(), xdraw.Over, nil)
+	opaque := image.NewNRGBA(image.Rect(0, 0, w, h))
+	stddraw.Draw(opaque, opaque.Bounds(), scaled, scaled.Bounds().Min, stddraw.Src)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, opaque); err != nil {
+		return nil
+	}
+	return buf.Bytes()
+}
+
+// nativeThumbPNG returns the PNG of ref downscaled to the pixel box of a
+// cols x rows cell thumbnail, computing it off the UI thread once per size.
+// Native protocols get this for transcript thumbnails, so a frame that
+// re-sends them (scrolling moves every placement) writes kilobytes instead
+// of the full-size file; the fullscreen preview keeps the full payload.
+func (s *Shell) nativeThumbPNG(ref ImageRef, key string, cols, rows int) ([]byte, bool) {
+	if key == "" {
+		return nil, true
+	}
+	pxW, pxH := thumbPixelBox(cols, rows)
+	tkey := fmt.Sprintf("%dx%d", pxW, pxH)
+	c := s.cacheEntryTouch(key)
+	if c != nil && c.err != nil {
+		return nil, true
+	}
+	if c != nil {
+		if data := s.thumbPNGGet(c, tkey); data != nil {
+			// An empty payload is the sentinel of an earlier encode failure.
+			return data, len(data) == 0
+		}
+	}
+	if c == nil || c.img == nil {
+		// Decode first (asynchronously, once); the next frame asks again.
+		s.imageForRefKey(ref, key)
+		return nil, false
+	}
+	if !s.thumbPNGLoadingBegin(key, tkey) {
+		return nil, false
+	}
+	img := c.img
+	safego.Go("tui2-image-thumb", func() {
+		data := encodeThumbPNG(img, pxW, pxH)
+		s.ui(func() {
+			s.thumbPNGLoadingEnd(key, tkey)
+			if c2 := s.cacheEntryTouch(key); c2 != nil && c2.img == img {
+				s.thumbPNGPut(c2, tkey, data)
+				s.releaseBitmapIfNative(key, img)
+			}
+			if s.app != nil {
+				s.app.RequestRender()
+			}
+		})
+	})
+	return nil, false
+}
+
+// releaseBitmapIfNative drops the full-size bitmap once its thumbnail payload
+// exists: native protocols only send encoded thumbnails, and a Retina
+// screenshot decodes to ~20 MB per image. A resize that needs another size
+// simply decodes again (asynchronously).
+func (s *Shell) releaseBitmapIfNative(key string, img image.Image) {
+	if !s.imageProtocol.Native() {
+		return
+	}
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	if c := s.imageCache[key]; c != nil && c.img == img {
+		c.img = nil
+		c.thumbs = nil
+		c.halfCells = nil
+	}
+}
+
+func (s *Shell) thumbPNGGet(c *imageCacheEntry, tkey string) []byte {
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	return c.thumbPNG[tkey]
+}
+
+// thumbPNGPut keeps data for tkey unless another caller stored one first.
+// A nil payload is stored empty as the sentinel of an encode failure, so a
+// broken image is reported once instead of being retried every frame.
+func (s *Shell) thumbPNGPut(c *imageCacheEntry, tkey string, data []byte) {
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	if data == nil {
+		data = []byte{}
+	}
+	if c.thumbPNG == nil {
+		c.thumbPNG = map[string][]byte{}
+	}
+	if c.thumbPNG[tkey] == nil {
+		c.thumbPNG[tkey] = data
+	}
+}
+
+// thumbPNGLoadingBegin marks the thumbnail as being generated; it reports
+// false when another goroutine is already doing it.
+func (s *Shell) thumbPNGLoadingBegin(key, tkey string) bool {
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	if s.imageThumbLoading == nil {
+		s.imageThumbLoading = map[string]bool{}
+	}
+	lkey := key + "/" + tkey
+	if s.imageThumbLoading[lkey] {
+		return false
+	}
+	s.imageThumbLoading[lkey] = true
+	return true
+}
+
+func (s *Shell) thumbPNGLoadingEnd(key, tkey string) {
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	delete(s.imageThumbLoading, key+"/"+tkey)
+}
+
 func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
+	// The cache key stats the file; compute it once per node, not per frame.
+	key := ref.cacheKey()
 	if s.imageProtocol.Native() {
 		img := widgets.NewImage(id+".native", widgets.ImageOptions{
 			Fit:   core.ImageFitContain,
@@ -907,10 +1148,11 @@ func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
 			Style: core.Style{Fg: s.theme.Muted, Bg: s.theme.Bg},
 		})
 		node := img.Node
+		var cols, thumbRows int
 		if rows > 0 {
-			cols, h := imageThumbCellSize(ref, rows)
+			cols, thumbRows = s.thumbCellSizeKey(key, ref, rows)
 			node.Style.Width = core.Px(cols)
-			node.Style.Height = core.Px(h)
+			node.Style.Height = core.Px(thumbRows)
 		} else {
 			node.Style.Width = core.Percent(100)
 			node.Style.FlexGrow = 1
@@ -925,7 +1167,13 @@ func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
 			if s.nativeImageCoveredByModal(n) {
 				return
 			}
-			data, failed := s.nativeImageData(ref)
+			var data []byte
+			var failed bool
+			if rows > 0 {
+				data, failed = s.nativeThumbPNG(ref, key, cols, thumbRows)
+			} else {
+				data, failed = s.nativePayload(ref, key)
+			}
 			if len(data) > 0 {
 				img.Data = data
 				if origDraw != nil {
@@ -961,7 +1209,7 @@ func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
 	}
 	node := core.NewNode(id)
 	if rows > 0 {
-		cols, h := imageThumbCellSize(ref, rows)
+		cols, h := s.thumbCellSizeKey(key, ref, rows)
 		node.Style.Width = core.Px(cols)
 		node.Style.Height = core.Px(h)
 	} else {
@@ -972,7 +1220,7 @@ func (s *Shell) imageEntryNode(id string, ref ImageRef, rows int) *core.Node {
 	node.AcceptsMouse = false
 	node.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: s.theme.Bg})
-		s.drawHalfBlockImage(ctx, n.Bounds, ref)
+		s.drawHalfBlockImage(ctx, n.Bounds, ref, key)
 	}
 	return node
 }
@@ -1014,16 +1262,62 @@ func imageRefDimensions(ref ImageRef) (int, int, bool) {
 	return cfg.Width, cfg.Height, true
 }
 
+// imageDimensions returns ref's pixel size read from its header alone, cached
+// per cache key: row building and height measurement ask for it every time a
+// row scrolls back into view, and a stat plus header parse is wasted work.
+func (s *Shell) imageDimensions(key string, ref ImageRef) (int, int, bool) {
+	if key == "" {
+		return imageRefDimensions(ref)
+	}
+	s.imageMu.Lock()
+	if d, ok := s.imageDims[key]; ok {
+		s.imageMu.Unlock()
+		return d.w, d.h, true
+	}
+	s.imageMu.Unlock()
+	w, h, ok := imageRefDimensions(ref)
+	if !ok {
+		return 0, 0, false
+	}
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	if s.imageDims == nil {
+		s.imageDims = map[string]imageDim{}
+	}
+	d := s.imageDims[key]
+	if d == (imageDim{}) {
+		d = imageDim{w: w, h: h}
+		s.imageDims[key] = d
+	}
+	return d.w, d.h, true
+}
+
 // imageThumbCellSize picks a compact, aspect-correct cell box for an image
 // thumbnail. Terminal cells are roughly twice as tall as wide, so
 // cols/rows ≈ 2 * imageAspect. Thumbnails are capped at imageThumbMaxCols
 // columns and maxRows rows; tall images shrink their width, wide images
 // shrink their height.
 func imageThumbCellSize(ref ImageRef, maxRows int) (cols, rows int) {
+	w, h, ok := imageRefDimensions(ref)
+	return thumbCellsFor(w, h, ok, maxRows)
+}
+
+// thumbCellSize is the cached variant of imageThumbCellSize: the header is
+// parsed once per image (see imageDimensions).
+func (s *Shell) thumbCellSize(ref ImageRef, maxRows int) (cols, rows int) {
+	return s.thumbCellSizeKey(ref.cacheKey(), ref, maxRows)
+}
+
+// thumbCellSizeKey is thumbCellSize with a precomputed cache key.
+func (s *Shell) thumbCellSizeKey(key string, ref ImageRef, maxRows int) (cols, rows int) {
+	w, h, ok := s.imageDimensions(key, ref)
+	return thumbCellsFor(w, h, ok, maxRows)
+}
+
+func thumbCellsFor(w, h int, ok bool, maxRows int) (cols, rows int) {
 	if maxRows < 1 {
 		maxRows = 1
 	}
-	w, h, ok := imageRefDimensions(ref)
 	if !ok || w <= 0 || h <= 0 {
 		return imageThumbMaxCols, maxRows
 	}

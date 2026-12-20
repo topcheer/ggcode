@@ -390,6 +390,8 @@ type Shell struct {
 	seenImages         map[string]imageSeen
 	imagePreview       *imagePreviewState
 	imageProtocol      imageproto.Protocol
+	imageDims          map[string]imageDim // header pixel sizes per cache key
+	imageThumbLoading  map[string]bool     // thumbnails being generated off the UI thread
 
 	streamMu         sync.Mutex
 	pendingText      string

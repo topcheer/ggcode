@@ -186,7 +186,7 @@ func (s *Shell) refreshPendingPreview() {
 	s.composerPreviewText.Node.Style.FlexShrink = 0
 	s.composerPreview.AddChild(s.composerPreviewText.Node)
 
-	cols, rows := imageThumbCellSize(ref, imageThumbRows)
+	cols, rows := s.thumbCellSize(ref, imageThumbRows)
 	bodyH := rows
 	if bodyH < 2 {
 		bodyH = 2

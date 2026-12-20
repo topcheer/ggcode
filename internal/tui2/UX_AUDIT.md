@@ -23,7 +23,10 @@ baseline and the prioritized backlog for making it a complete daily driver.
 - Safe fallbacks: images degrade to half-block; panels close with `Esc`/`Ctrl+C`.
 - Session context is visible: model in the header, mode/context in the status
   bar, workspace and branch in the sidebar footer.
-- Fast paths: virtualized transcript, cached image thumbnails, cached image plan.
+- Fast paths: virtualized transcript, cached half-block thumbnails, real
+  downscaled PNG thumbnails for native image protocols (a scrolled frame
+  re-sends kilobytes, not the full-size file), cached image plan, header
+  pixel sizes cached per image.
 
 ## Implemented in this slice
 
