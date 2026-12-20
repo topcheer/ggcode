@@ -961,6 +961,7 @@ type cronJobResultView struct {
 	Prompt    string `json:"Prompt"`
 	Recurring bool   `json:"Recurring"`
 	NextFire  string `json:"NextFire"`
+	Persist   bool   `json:"Persist"`
 }
 
 func describeCronCreateResult(trimmed string) (ToolResultPresentation, bool) {
@@ -972,8 +973,12 @@ func describeCronCreateResult(trimmed string) (ToolResultPresentation, bool) {
 	job.CronExpr = strings.TrimSpace(job.CronExpr)
 	job.Prompt = strings.TrimSpace(job.Prompt)
 	job.NextFire = strings.TrimSpace(job.NextFire)
+
+	// Durable delayed one-shot (cron_create after/after_seconds): no cron
+	// expression, NextFire is authoritative. It still needs a readable
+	// summary instead of falling back to the raw JSON payload.
 	if job.CronExpr == "" {
-		return ToolResultPresentation{}, false
+		return describeDelayedCronOneShot(job)
 	}
 
 	summary := "Scheduled " + job.CronExpr
@@ -999,6 +1004,38 @@ func describeCronCreateResult(trimmed string) (ToolResultPresentation, bool) {
 	}
 	if job.Prompt != "" {
 		payload = append(payload, "Prompt: "+job.Prompt)
+	}
+
+	return ToolResultPresentation{
+		Summary:     summary,
+		Payload:     strings.Join(payload, "\n"),
+		PayloadMode: "cron_job",
+	}, true
+}
+
+func describeDelayedCronOneShot(job cronJobResultView) (ToolResultPresentation, bool) {
+	if job.NextFire == "" {
+		return ToolResultPresentation{}, false
+	}
+
+	summary := "Scheduled one-shot at " + job.NextFire
+	if job.ID != "" {
+		summary += " — " + job.ID
+	}
+
+	var payload []string
+	if job.ID != "" {
+		payload = append(payload, "Job ID: "+job.ID)
+	}
+	payload = append(payload, "Mode: one-shot")
+	payload = append(payload, "Next fire: "+job.NextFire)
+	if job.Prompt != "" {
+		payload = append(payload, "Prompt: "+job.Prompt)
+	}
+	if job.Persist {
+		payload = append(payload, "Durable: yes")
+	} else {
+		payload = append(payload, "Durable: no")
 	}
 
 	return ToolResultPresentation{

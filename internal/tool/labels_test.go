@@ -1017,3 +1017,58 @@ func TestParseStringSlice(t *testing.T) {
 		})
 	}
 }
+
+func TestDescribeCronCreateResultDelayedOneShot(t *testing.T) {
+	raw := `{"ID":"cron-7-abc","CronExpr":"","Prompt":"Re-check CI","Recurring":false,"NextFire":"2026-12-20T15:04:05+08:00","Persist":true}`
+	pres, ok := describeCronCreateResult(raw)
+	if !ok {
+		t.Fatal("delayed one-shot result must be presented, not fall back to raw JSON")
+	}
+	if want := "Scheduled one-shot at 2026-12-20T15:04:05+08:00 — cron-7-abc"; pres.Summary != want {
+		t.Fatalf("Summary = %q, want %q", pres.Summary, want)
+	}
+	for _, want := range []string{
+		"Job ID: cron-7-abc",
+		"Mode: one-shot",
+		"Next fire: 2026-12-20T15:04:05+08:00",
+		"Prompt: Re-check CI",
+		"Durable: yes",
+	} {
+		if !strings.Contains(pres.Payload, want) {
+			t.Fatalf("Payload = %q, want it to contain %q", pres.Payload, want)
+		}
+	}
+	if pres.PayloadMode != "cron_job" {
+		t.Fatalf("PayloadMode = %q, want cron_job", pres.PayloadMode)
+	}
+}
+
+func TestDescribeCronCreateResultCronExpressionUnchanged(t *testing.T) {
+	raw := `{"ID":"cron-1","CronExpr":"*/5 * * * *","Prompt":"check status","Recurring":true,"NextFire":"2026-12-20T15:04:05+08:00"}`
+	pres, ok := describeCronCreateResult(raw)
+	if !ok {
+		t.Fatal("cron expression result must be presented")
+	}
+	if want := "Scheduled */5 * * * * — cron-1"; pres.Summary != want {
+		t.Fatalf("Summary = %q, want %q", pres.Summary, want)
+	}
+	if !strings.Contains(pres.Payload, "Cron: */5 * * * *") || !strings.Contains(pres.Payload, "Mode: recurring") {
+		t.Fatalf("Payload = %q, want the existing cron-expression shape", pres.Payload)
+	}
+
+	// One-shot by cron expression keeps the existing summary.
+	rawOneShot := `{"ID":"cron-2","CronExpr":"30 9 * * *","Prompt":"standup","Recurring":false,"NextFire":"2026-12-21T09:30:00+08:00"}`
+	presOneShot, ok := describeCronCreateResult(rawOneShot)
+	if !ok {
+		t.Fatal("one-shot cron expression result must be presented")
+	}
+	if want := "Scheduled one-shot 30 9 * * * — cron-2"; presOneShot.Summary != want {
+		t.Fatalf("Summary = %q, want %q", presOneShot.Summary, want)
+	}
+}
+
+func TestDescribeCronCreateResultDelayedRequiresNextFire(t *testing.T) {
+	if _, ok := describeCronCreateResult(`{"ID":"cron-9","CronExpr":"","NextFire":""}`); ok {
+		t.Fatal("a cron-less result without NextFire must not be presented as a delayed one-shot")
+	}
+}
