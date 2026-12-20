@@ -314,7 +314,8 @@ func TestCommandToolBodyShowsOutputAndExitStatus(t *testing.T) {
 		if item.kind == toolBodyLabel && item.text == sh.trUI("output") {
 			hasOutputLabel = true
 		}
-		if item.kind == toolBodyText && strings.Contains(item.text, "some output") {
+		// Multi-line output renders as a panel; single-line output as text.
+		if (item.kind == toolBodyText || item.kind == toolBodyOutput) && strings.Contains(item.text, "some output") {
 			hasOutputText = true
 		}
 	}
@@ -393,17 +394,15 @@ func TestReadToolBodyMetaAndContent(t *testing.T) {
 		Result: "line one\nline two\nline three\n",
 	}}
 	items := sh.toolBodyItems(e)
-	if len(items) != 3 {
+	if len(items) != 2 {
 		t.Fatalf("read body items = %v", toolBodyItemTexts(items))
 	}
 	if !strings.Contains(items[0].text, "README.md") || !strings.Contains(items[0].text, "3") || !strings.Contains(items[0].text, sh.trUI("lines")) {
 		t.Fatalf("read meta = %q, want path · 3 lines", items[0].text)
 	}
-	if items[1].kind != toolBodyLabel || items[1].text != sh.trUI("result") {
-		t.Fatalf("read result label = %+v", items[1])
-	}
-	if items[2].kind != toolBodyText || !strings.Contains(items[2].text, "line two") {
-		t.Fatalf("read content item = %+v", items[2])
+	// Unnumbered file content is a code block in the file's language.
+	if items[1].kind != toolBodyCode || items[1].lang != "md" || !strings.Contains(items[1].text, "line two") {
+		t.Fatalf("read content item = %+v", items[1])
 	}
 
 	running := &Entry{Kind: EntryTool, Tool: ToolState{Name: "read_file", Args: `{"path":"x.go"}`, Running: true}}
@@ -544,14 +543,12 @@ func TestWebToolBodyFirstLineMeta(t *testing.T) {
 		Result: "200 OK\nbody line 1\nbody line 2",
 	}}
 	items := sh.toolBodyItems(e)
-	if len(items) != 3 || items[0].kind != toolBodyRich || items[0].text != "URL  https://example.com" {
+	if len(items) != 2 || items[0].kind != toolBodyRich || items[0].text != "URL  https://example.com" {
 		t.Fatalf("web body = %v, want url field", toolBodyItemTexts(items))
 	}
-	if items[1].kind != toolBodyLabel || items[1].text != sh.trUI("result") {
-		t.Fatalf("web body = %v, want result label before unstructured text", toolBodyItemTexts(items))
-	}
-	if items[2].text != "200 OK\nbody line 1\nbody line 2" {
-		t.Fatalf("web body text = %q", items[2].text)
+	// Multi-line page text is an output panel (no label: the panel separates itself).
+	if items[1].kind != toolBodyOutput || items[1].text != "200 OK\nbody line 1\nbody line 2" || len(items[1].lines) != 3 {
+		t.Fatalf("web body = %+v", items[1])
 	}
 }
 

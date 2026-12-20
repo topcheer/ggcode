@@ -195,6 +195,8 @@ const (
 	toolBodyCode
 	// toolBodyCheck is one checklist row.
 	toolBodyCheck
+	// toolBodyOutput is a panel of styled lines (terminal-like tool output).
+	toolBodyOutput
 )
 
 // toolBodyTone selects the foreground color of a text item.
@@ -215,6 +217,7 @@ type toolBodyItem struct {
 	text  string
 	tone  toolBodyTone
 	rich  []toolpkg.Span
+	lines [][]toolpkg.Span // toolBodyOutput
 	lang  string
 	start int
 	table *toolpkg.Table
@@ -338,15 +341,18 @@ func (s *Shell) toolCountLabel(n int, singular, plural string) string {
 
 // toolResultSection appends the labelled raw-result section used by the
 // generic fallback and by failed edit previews (error detail must stay
-// visible).
+// visible). Multi-line text becomes an output panel.
 func (s *Shell) toolResultSection(t *ToolState, text string) []toolBodyItem {
+	text = strings.TrimRight(text, "\n")
 	if strings.TrimSpace(text) == "" {
 		return []toolBodyItem{s.toolBodyEmptyItem(t)}
 	}
-	return []toolBodyItem{
-		{kind: toolBodyLabel, text: s.trUI("result")},
-		{kind: toolBodyText, text: truncateToolText(text), tone: toolBodyTextTone(t)},
+	tone := toolBodyTextTone(t)
+	body := toolBodyItem{kind: toolBodyText, text: truncateToolText(text), tone: tone}
+	if strings.Contains(text, "\n") {
+		body = toolBodyItem{kind: toolBodyOutput, text: truncateToolText(text), lines: toolpkg.TerminalLines(truncateToolText(text), s.toneRole(tone))}
 	}
+	return []toolBodyItem{{kind: toolBodyLabel, text: s.trUI("result")}, body}
 }
 
 func (s *Shell) readToolBodyItems(t *ToolState) []toolBodyItem {

@@ -550,6 +550,9 @@ func SwarmTaskCreateResultMarkdown(result string) string {
 }
 
 func DescribeToolResult(toolName, rawArgs, result string, isError bool) (ToolResultPresentation, bool) {
+	// Persisted results carry the model-facing spotlight fence; every surface
+	// using this presentation (IM, web, mobile, legacy TUI) is read by humans.
+	result = StripUntrustedOutput(result)
 	trimmed := strings.TrimSpace(result)
 	if trimmed == "" {
 		return ToolResultPresentation{}, true

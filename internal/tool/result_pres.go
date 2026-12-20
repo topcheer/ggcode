@@ -11,6 +11,9 @@ import (
 // keeps the generic fields/JSON presentation. Errors (isError) keep their
 // text; parsers only add structure when the shape is recognised.
 func ResultBlocks(toolName, rawArgs, result string, isError bool) ([]PresBlock, bool) {
+	// Restored sessions carry the model-facing spotlight fence; humans only
+	// want the tool's real output.
+	result = StripUntrustedOutput(result)
 	if strings.TrimSpace(result) == "" {
 		return nil, false
 	}
@@ -91,19 +94,19 @@ func toneOrMuted(isError bool) Role {
 	return RoleMuted
 }
 
-// textOrNotes is the shared fallback: the tool's output, then harness notes
-// in muted text.
+// textOrNotes is the shared fallback: the tool's output in a panel (status
+// words coloured), then harness notes in muted text.
 func textOrNotes(result string, tone Role) []PresBlock {
 	out, notes := SplitHarnessNotes(result)
 	var blocks []PresBlock
 	if s := strings.TrimRight(out, "\n"); s != "" {
-		blocks = append(blocks, textBlock(s, tone))
+		blocks = append(blocks, proseOrOutput(s, tone, true))
 	}
 	if s := strings.TrimRight(notes, "\n"); s != "" {
 		blocks = append(blocks, textBlock(s, RoleMuted))
 	}
 	if len(blocks) == 0 {
-		blocks = append(blocks, textBlock(strings.TrimRight(result, "\n"), tone))
+		blocks = append(blocks, proseOrOutput(strings.TrimRight(result, "\n"), tone, true))
 	}
 	return blocks
 }
@@ -117,14 +120,14 @@ func commandOutputBlocks(result string, isError bool) []PresBlock {
 		if IsUnifiedDiff(s) {
 			blocks = append(blocks, PresBlock{Kind: BlockDiff, Text: s})
 		} else {
-			blocks = append(blocks, textBlock(s, toneFor(isError)))
+			blocks = append(blocks, proseOrOutput(s, toneFor(isError), true))
 		}
 	}
 	if s := strings.TrimRight(notes, "\n"); s != "" {
 		blocks = append(blocks, textBlock(s, RoleMuted))
 	}
 	if len(blocks) == 0 {
-		blocks = append(blocks, textBlock(strings.TrimRight(result, "\n"), toneFor(isError)))
+		blocks = append(blocks, proseOrOutput(strings.TrimRight(result, "\n"), toneFor(isError), true))
 	}
 	return blocks
 }
@@ -230,12 +233,22 @@ func jobBlocks(result string, isError bool) []PresBlock {
 
 func readFileBlocks(path, result string, isError bool) []PresBlock {
 	if isError {
-		return []PresBlock{textBlock(strings.TrimRight(result, "\n"), RoleDanger)}
+		return []PresBlock{proseOrOutput(strings.TrimRight(result, "\n"), RoleDanger, false)}
 	}
 	if nl, ok := ParseNumberedLines(result); ok {
 		return []PresBlock{codeBlock(strings.Join(nl.Lines, "\n"), langForPath(path), nl.Start)}
 	}
-	return []PresBlock{textBlock(strings.TrimRight(result, "\n"), RoleText)}
+	return []PresBlock{fileBodyBlock(path, strings.TrimRight(result, "\n"))}
+}
+
+// fileBodyBlock renders unnumbered file content: a code block in the file's
+// language (markdown included) so it sits in a panel like the inputs, falling
+// back to a plain output panel for unknown extensions.
+func fileBodyBlock(path, body string) PresBlock {
+	if lang := langForPath(path); lang != "" {
+		return codeBlock(body, lang, 0)
+	}
+	return proseOrOutput(body, RoleText, false)
 }
 
 var fileMarkerRe = regexp.MustCompile(`^=== FILE: (.*) ===$`)
@@ -273,7 +286,7 @@ func multiFileReadBlocks(result string, isError bool) []PresBlock {
 		if nl, ok := ParseNumberedLines(body); ok {
 			blocks = append(blocks, codeBlock(strings.Join(nl.Lines, "\n"), langForPath(segPath), nl.Start))
 		} else if body != "" {
-			blocks = append(blocks, textBlock(body, RoleText))
+			blocks = append(blocks, fileBodyBlock(segPath, body))
 		}
 	}
 	for ; i < len(lines); i++ {
@@ -338,11 +351,11 @@ var spawnIDRe = regexp.MustCompile(`(?:spawned with ID:|started with ID:) (\S+)`
 
 func spawnBlocks(result string, isError bool) []PresBlock {
 	if isError {
-		return []PresBlock{textBlock(strings.TrimRight(result, "\n"), RoleDanger)}
+		return []PresBlock{proseOrOutput(strings.TrimRight(result, "\n"), RoleDanger, false)}
 	}
 	m := spawnIDRe.FindStringSubmatch(result)
 	if m == nil {
-		return []PresBlock{textBlock(strings.TrimRight(result, "\n"), RoleText)}
+		return []PresBlock{proseOrOutput(strings.TrimRight(result, "\n"), RoleText, false)}
 	}
 	blocks := []PresBlock{richBlock(fieldLine("ID", m[1], RoleAccent, true))}
 	for _, line := range strings.Split(strings.TrimRight(result, "\n"), "\n") {
@@ -399,7 +412,7 @@ func agentTitleLine(ab agentBlock) []Span {
 
 func agentStatusBlocks(result string, isError bool) []PresBlock {
 	if isError {
-		return []PresBlock{textBlock(strings.TrimRight(result, "\n"), RoleDanger)}
+		return []PresBlock{proseOrOutput(strings.TrimRight(result, "\n"), RoleDanger, false)}
 	}
 	out, notes := SplitHarnessNotes(result)
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
@@ -409,7 +422,7 @@ func agentStatusBlocks(result string, isError bool) []PresBlock {
 	}
 	blocks := []PresBlock{richBlock(agentTitleLine(ab))}
 	if task := ab.Fields["Task"]; task != "" {
-		blocks = append(blocks, textBlock(task, RoleText))
+		blocks = append(blocks, proseOrOutput(task, RoleText, false))
 	}
 	for _, k := range ab.FieldOrder {
 		if k == "Task" {
@@ -422,7 +435,7 @@ func agentStatusBlocks(result string, isError bool) []PresBlock {
 		blocks = append(blocks, richBlock(fieldLine(k, ab.Fields[k], role, k == "ID")))
 	}
 	if rest := strings.TrimRight(strings.Join(lines[n:], "\n"), "\n"); rest != "" {
-		blocks = append(blocks, textBlock(rest, RoleText))
+		blocks = append(blocks, proseOrOutput(rest, RoleText, false))
 	}
 	if s := strings.TrimRight(notes, "\n"); s != "" {
 		blocks = append(blocks, textBlock(s, RoleMuted))
@@ -506,7 +519,7 @@ func subagentContextBlocks(result string, isError bool) []PresBlock {
 		blocks = append(blocks, richBlock(mlines...))
 	}
 	if s := strings.TrimRight(strings.Join(body, "\n"), "\n"); s != "" {
-		blocks = append(blocks, textBlock(s, RoleText))
+		blocks = append(blocks, proseOrOutput(s, RoleText, false))
 	}
 	if s := strings.TrimRight(notes, "\n"); s != "" {
 		blocks = append(blocks, textBlock(s, RoleMuted))

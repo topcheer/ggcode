@@ -1403,12 +1403,14 @@ func entryFromMessage(m Message) *Entry {
 	case "tool", "tool_call", "function":
 		// Restored rows go through the same category renderer as live rows.
 		// The session log records no per-call timing, so StartedAt/Duration
-		// stay zero and the header omits any duration.
+		// stay zero and the header omits any duration. Persisted results are
+		// fenced for the model (<untrusted_tool_output>); the fence is stripped
+		// here so every consumer sees the tool's real output.
 		return &Entry{
 			Kind: EntryTool, Done: true,
 			Tool: ToolState{
 				ID: m.ToolID, Name: m.ToolName, Args: m.ToolArgs,
-				Result: m.ToolResult, IsError: m.ToolError,
+				Result: toolpkg.StripUntrustedOutput(m.ToolResult), IsError: m.ToolError,
 			},
 		}
 	case "error":
