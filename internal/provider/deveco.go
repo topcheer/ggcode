@@ -395,5 +395,5 @@ func (rt *devecoHeaderRoundTripper) bearer(ctx context.Context) (token string, f
 	if rt.apiKey != "" {
 		return rt.apiKey, false, nil
 	}
-	return "", false, errors.New("deveco: not logged in; run `deveco auth login` (the DevEco Code CLI)")
+	return "", false, fmt.Errorf("%w; run `ggcode login deveco` (a HUAWEI ID browser login) or `deveco auth login` (the DevEco Code CLI)", auth.ErrDevEcoNotLoggedIn)
 }

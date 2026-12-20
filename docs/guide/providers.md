@@ -129,6 +129,15 @@ channel is opened by a HUAWEI ID login.
    ggcode's credential store (`~/.ggcode/provider_auth.json`); the DevEco Code
    CLI does not have to be installed. A login made with the CLI
    (`deveco auth login`) is used as well when ggcode has none of its own.
+
+   The TUI offers the same login where the missing one shows up:
+
+   - Started with DevEco Code as the vendor and no login, ggcode runs the login
+     before the TUI opens (the page opens in the browser) instead of exiting.
+   - In the model picker (`/model` or `/provider`) the DevEco Code models read
+     `not logged in: enter to log in`; Enter on one opens the browser page,
+     takes the answer on the local callback and switches to the model once the
+     session is stored.
 2. Point ggcode at the vendor:
 
 ```yaml

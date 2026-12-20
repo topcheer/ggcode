@@ -282,6 +282,11 @@ func (s *DevEcoTokenSource) Token(ctx context.Context) (string, error) {
 	return token, nil
 }
 
+// ErrDevEcoNotLoggedIn marks every "no DevEco Code login" failure, however
+// deep it sits in a resolution chain, so a caller that can do the login (the
+// TUI start, the model picker) offers it instead of just failing.
+var ErrDevEcoNotLoggedIn = errors.New("deveco: not logged in")
+
 // session is the HUAWEI ID session to mint from: ggcode's own login when the
 // source works on the defaults, else the DevEco Code CLI's login in
 // configDir. A source pointed at a CLI directory reads that one alone, so
@@ -295,7 +300,7 @@ func (s *DevEcoTokenSource) session() (string, error) {
 	jwt, err := LoadDevEcoJWT(s.configDir)
 	if err != nil && s.configDir == "" {
 		// Nothing anywhere: name both ways in.
-		return "", fmt.Errorf("deveco: not logged in; run `ggcode login deveco` (a HUAWEI ID browser login) or `deveco auth login` (DevEco Code CLI): %w", err)
+		return "", fmt.Errorf("%w; run `ggcode login deveco` (a HUAWEI ID browser login) or `deveco auth login` (DevEco Code CLI): %w", ErrDevEcoNotLoggedIn, err)
 	}
 	return jwt, err
 }

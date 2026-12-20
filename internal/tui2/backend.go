@@ -19,7 +19,17 @@ type ModelOption struct {
 	EndpointName string
 	KeyStatus    string
 	KeyMissing   bool
+	// LoginNeeded marks a vendor that takes a login instead of an API key
+	// (DevEco Code) while nobody is logged in: choosing the model starts the
+	// login (OnVendorLogin) and applies the switch once the session lands.
+	LoginNeeded bool
 }
+
+// VendorLoginFunc logs the shell into a vendor that takes a login instead of
+// an API key (DevEco Code): the host runs the browser login, tells onOpen the
+// page URL (and why the browser did not open, when it did not) and returns
+// the account once the session is stored.
+type VendorLoginFunc func(vendor string, onOpen func(url string, openErr error)) (who string, err error)
 
 // SessionSummary is one entry in the session sidebar.
 type SessionSummary struct {

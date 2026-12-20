@@ -9,6 +9,8 @@ import (
 	"github.com/topcheer/go-opentui/route"
 	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
+
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 func (s *Shell) modelSummary() string {
@@ -260,6 +262,12 @@ func (s *Shell) switchModel(opt ModelOption) bool {
 		s.toast(s.trUI("API key missing for")+" "+modelOptionVendorName(opt), s.theme.Warning)
 		return false
 	}
+	if opt.LoginNeeded {
+		// The vendor takes a login, not a key: do it now; the switch is
+		// applied once the session lands.
+		s.startVendorLogin(opt)
+		return false
+	}
 	if s.isCurrentModel(opt) {
 		s.SetStatus("Already using " + opt.Model)
 		return true
@@ -276,4 +284,70 @@ func (s *Shell) switchModel(opt ModelOption) bool {
 	s.SetStatus(fmt.Sprintf("Model: %s · %s", opt.Model, s.modelOptionDetail(opt, false)))
 	s.toast("Switched model to "+opt.Model, s.theme.Success)
 	return true
+}
+
+// startVendorLogin logs into the vendor of opt when it takes a login instead
+// of an API key (DevEco Code): the host starts the callback server and opens
+// the browser, the page URL is shown while the answer is awaited, and the
+// model switch that asked for it is applied once the session is stored.
+func (s *Shell) startVendorLogin(opt ModelOption) {
+	if s.vendorLoginBusy {
+		s.toast(s.trUI("Login already in progress"), s.theme.Warning)
+		return
+	}
+	if s.opts.OnVendorLogin == nil {
+		s.toast(s.trUI("Login is unavailable in this session"), s.theme.Warning)
+		return
+	}
+	name := modelOptionVendorName(opt)
+	s.vendorLoginBusy = true
+	s.SetStatus(name + ": " + s.trUI("waiting for the browser login"))
+	s.toast(s.trUI("Opening the browser for the login")+" ("+name+")", s.theme.Warning)
+	safego.Go("tui2-vendor-login", func() {
+		who, err := s.opts.OnVendorLogin(opt.Vendor, func(url string, openErr error) {
+			s.ui(func() {
+				if openErr != nil {
+					s.appendEntry(&Entry{Kind: EntrySystem, Text: name + ": " + s.trUI("the browser did not open; sign in at") + "\n" + url}, true)
+				}
+				s.SetStatus(name + ": " + s.trUI("waiting for the browser login"))
+			})
+		})
+		s.ui(func() {
+			s.vendorLoginBusy = false
+			if err != nil {
+				s.toast(s.trUI("Login failed")+": "+err.Error(), s.theme.Danger)
+				s.SetStatus(name + ": " + s.trUI("login failed"))
+				return
+			}
+			s.markVendorLoggedIn(opt.Vendor)
+			if who = strings.TrimSpace(who); who != "" {
+				s.SetStatus(name + ": " + s.trUI("logged in as") + " " + who)
+				s.toast(s.trUI("Connected to")+" "+name+" ("+who+")", s.theme.Success)
+			} else {
+				s.toast(s.trUI("Connected to")+" "+name, s.theme.Success)
+			}
+			if s.modelOpen && s.modelIn != nil {
+				s.filterModels(s.modelIn.Value())
+			}
+			// The switch the login was asked for; the picker closes on success
+			// as it does for any other switch.
+			loggedIn := opt
+			loggedIn.LoginNeeded = false
+			loggedIn.KeyStatus = "logged in"
+			if s.switchModel(loggedIn) && s.modelDLG != nil {
+				s.modelDLG.Close()
+			}
+		})
+	})
+}
+
+// markVendorLoggedIn clears the login marker of the vendor's options now that
+// the session is stored.
+func (s *Shell) markVendorLoggedIn(vendor string) {
+	for i := range s.modelOptions {
+		if strings.EqualFold(s.modelOptions[i].Vendor, vendor) && s.modelOptions[i].LoginNeeded {
+			s.modelOptions[i].LoginNeeded = false
+			s.modelOptions[i].KeyStatus = "logged in"
+		}
+	}
 }

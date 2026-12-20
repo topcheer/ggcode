@@ -62,38 +62,61 @@ func runLogout(vendor string) error {
 // and the session lands in ggcode's credential store. The DevEco Code CLI
 // is not needed for it.
 func runDevEcoLogin(ctx context.Context) error {
+	_, err := devEcoLogin(ctx, nil)
+	return err
+}
+
+// devEcoLogin is runDevEcoLogin for a host that shows the login itself (the
+// TUI): report, when not nil, gets the page URL and the browser error (nil
+// when the browser opened) instead of stdout, and no progress is printed. It
+// returns the account that signed in.
+func devEcoLogin(ctx context.Context, report func(url string, openErr error)) (string, error) {
 	w := os.Stdout
 	login, err := auth.StartDevEcoLogin(ctx, "")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer login.Close()
-	fmt.Fprintf(w, "DevEco Code login (HUAWEI ID)\n")
-	fmt.Fprintf(w, "  Open in browser: %s\n", login.URL)
-	if err := login.OpenBrowser(); err != nil {
-		fmt.Fprintf(w, "  (the browser did not open by itself: %v)\n", err)
+	openErr := login.OpenBrowser()
+	if report != nil {
+		report(login.URL, openErr)
+	} else {
+		fmt.Fprintf(w, "DevEco Code login (HUAWEI ID)\n")
+		fmt.Fprintf(w, "  Open in browser: %s\n", login.URL)
+		if openErr != nil {
+			fmt.Fprintf(w, "  (the browser did not open by itself: %v)\n", openErr)
+		}
+		fmt.Fprintf(w, "  Waiting for the login (up to %s, Ctrl-C to stop)...\n", login.Timeout)
 	}
-	fmt.Fprintf(w, "  Waiting for the login (up to %s, Ctrl-C to stop)...\n", login.Timeout)
 	sess, err := login.Wait(ctx)
 	if err != nil {
 		if errors.Is(err, auth.ErrDevEcoLoginCancelled) {
-			return fmt.Errorf("deveco login cancelled")
+			return "", fmt.Errorf("deveco login cancelled")
 		}
-		return err
+		return "", err
 	}
 	if err := auth.SaveDevEcoSession(sess, nil); err != nil {
-		return fmt.Errorf("storing deveco credential: %w", err)
+		return "", fmt.Errorf("storing deveco credential: %w", err)
 	}
 	who := sess.UserName
 	if who == "" {
 		who = sess.UserID
 	}
-	fmt.Fprintf(w, "Logged in to DevEco Code%s. Credential stored for vendor deveco", devEcoWho(who))
-	if !sess.ExpiresAt.IsZero() {
-		fmt.Fprintf(w, " (session expires %s)", sess.ExpiresAt.Format(time.RFC3339))
+	if report == nil {
+		fmt.Fprintf(w, "Logged in to DevEco Code%s. Credential stored for vendor deveco", devEcoWho(who))
+		if !sess.ExpiresAt.IsZero() {
+			fmt.Fprintf(w, " (session expires %s)", sess.ExpiresAt.Format(time.RFC3339))
+		}
+		fmt.Fprintln(w)
 	}
-	fmt.Fprintln(w)
-	return nil
+	return who, nil
+}
+
+// devEcoLoginNeeded reports whether err is the "DevEco Code is not logged
+// in" failure of a provider resolution, which the interactive start can
+// clear by doing the login instead of exiting.
+func devEcoLoginNeeded(err error) bool {
+	return err != nil && errors.Is(err, auth.ErrDevEcoNotLoggedIn)
 }
 
 func devEcoWho(who string) string {

@@ -216,6 +216,7 @@ func TestDevEcoTokenSourceRefusesAnExpiredLoginOffline(t *testing.T) {
 func TestHasDevEcoLoginFollowsTheCLIStore(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("DEVECO_CONFIG_DIR", dir)
+	t.Setenv("HOME", t.TempDir()) // ggcode's own login must not be the machine's
 	if HasDevEcoLogin() {
 		t.Fatal("reported a login where the CLI stored none")
 	}
