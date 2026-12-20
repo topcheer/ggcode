@@ -185,3 +185,35 @@ plugin and MCP tools need no per-tool code:
 - `TestToolResultFreezesMeasuredDuration`, `TestElapsedTickerUpdatesRunningRow`,
   `TestTurnCancelMarksRunningToolCancelled`, `TestElapsedTickerStopsWithTurn` — state/timing.
 - `TestRestoredHistoryUsesCategoryRendererWithoutDuration`, `TestSessionSwitchKeepsCategoryRendering` — history parity.
+
+
+## Anchored dropdowns (2026-12-20)
+
+go-opentui v0.4.9 adds `widgets.Dropdown`: a true floating list anchored to
+a node (opens below it, flips above near the screen bottom, shrinks when
+neither side fits, clamps horizontally, closes on pick / outside click / Esc /
+Tab, re-places itself on resize) and `App.ShowDropdown`, which pushes it as
+the top modal layer with the list focused. Design notes:
+`specs/tui2-dropdown/spec.md`.
+
+tui2 consumers:
+
+- Sidebar **History** is a one-row trigger `History ▾ N` instead of a permanent
+  five-row viewport. Click / Enter / Space on it (or its row) opens every older
+  session as a dropdown under the trigger; the active session is preselected and
+  a pick switches sessions. Filtering the sidebar (`Alt+F`) still renders
+  matching history rows inline so results stay visible while typing; clearing
+  the filter restores the trigger. The trigger survives short terminals when at
+  least one row is free after the Today rows. Keyboard: the palette command
+  `Open session history` (`Ctrl+P`) opens the dropdown anchored to the trigger.
+- Status bar **model** segment (`<model> ▾`, hidden until a model is
+  configured): every configured model with vendor/endpoint as the description,
+  `current` marked, models without a key disabled, plus `Search models…`
+  which opens the full picker (Alt+M unchanged).
+- Status bar **mode** segment (`SUPERVISED` / `BYPASS`): Supervised / Bypass
+  with `current` first; Shift+Tab cycling unchanged.
+
+Tests: `internal/tui2/dropdown_test.go` (trigger-only sidebar, anchored panel,
+keyboard and mouse picks, Esc, filter keeps rows inline, status-bar dropdowns,
+no stacking on an open layer) plus `widgets/dropdown_test.go` and
+`opentui/dropdown_test.go` in go-opentui.

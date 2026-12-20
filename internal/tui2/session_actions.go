@@ -3,6 +3,7 @@ package tui2
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
@@ -326,7 +327,7 @@ func (s *Shell) confirmDeleteSession(st *deleteSessionState) {
 	if len(s.sessions) == 0 {
 		id := fmt.Sprintf("local-%d", s.newSessSeq+1)
 		s.newSessSeq++
-		s.sessions = []SessionSummary{{ID: id, Title: "New session", Detail: s.sessionDetail()}}
+		s.sessions = []SessionSummary{{ID: id, Title: "New session", Detail: s.sessionDetail(), UpdatedAt: time.Now()}}
 	}
 	if wasActive {
 		s.activeSess = s.sessions[0].ID

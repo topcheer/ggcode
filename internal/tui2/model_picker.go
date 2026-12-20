@@ -247,26 +247,33 @@ func (s *Shell) selectModelFromPicker() {
 	if idx < 0 || idx >= len(s.modelHits) {
 		return
 	}
-	opt := s.modelOptions[s.modelHits[idx]]
+	if s.switchModel(s.modelOptions[s.modelHits[idx]]) {
+		s.modelDLG.Close()
+	}
+}
+
+// switchModel applies opt through the host's OnModelSwitch. It reports whether
+// the surface that asked (picker dialog or status-bar dropdown) should close;
+// rejections keep it open with a toast.
+func (s *Shell) switchModel(opt ModelOption) bool {
 	if opt.KeyMissing {
 		s.toast(s.trUI("API key missing for")+" "+modelOptionVendorName(opt), s.theme.Warning)
-		return
+		return false
 	}
 	if s.isCurrentModel(opt) {
-		s.modelDLG.Close()
 		s.SetStatus("Already using " + opt.Model)
-		return
+		return true
 	}
 	if s.opts.OnModelSwitch == nil {
 		s.toast("Model switching is unavailable in this session", s.theme.Warning)
-		return
+		return false
 	}
 	if err := s.opts.OnModelSwitch(opt.Vendor, opt.Endpoint, opt.Model); err != nil {
 		s.toast("Switch failed: "+err.Error(), s.theme.Danger)
-		return
+		return false
 	}
-	s.modelDLG.Close()
 	s.updateInfo()
 	s.SetStatus(fmt.Sprintf("Model: %s · %s", opt.Model, s.modelOptionDetail(opt, false)))
 	s.toast("Switched model to "+opt.Model, s.theme.Success)
+	return true
 }

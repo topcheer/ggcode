@@ -363,6 +363,14 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run:   func() { s.SelectSession(sess.ID) },
 		})
 	}
+	if s.sidebarHistoryCollapsed() && s.sidebarHistorySessionCount() > 0 {
+		cmds = append(cmds, paletteCommand{
+			id:    "session.history",
+			title: "Open session history",
+			desc:  fmt.Sprintf("Pick one of the %d older sessions", s.sidebarHistorySessionCount()),
+			run:   func() { s.OpenSidebarHistory(s.historyAnchor()) },
+		})
+	}
 	mode := strings.ToUpper(strings.TrimSpace(s.info().Mode))
 	if mode == "" {
 		mode = "DEFAULT"

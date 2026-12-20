@@ -7,10 +7,14 @@ import (
 )
 
 // sidebarRow is either a one-line recency header or a two-line session row.
+// A Trigger header is the collapsed History section: clicking it opens the
+// session list as a dropdown anchored to the header instead of rendering the
+// rows inline.
 type sidebarRow struct {
 	Header   string
 	Session  SessionSummary
 	IsHeader bool
+	Trigger  bool
 }
 
 // buildSidebarRows groups sessions into Pinned / Today / This week / Earlier

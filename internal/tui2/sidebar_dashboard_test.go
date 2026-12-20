@@ -155,13 +155,13 @@ func TestSidebarSpaciousLayoutAddsWhitespace(t *testing.T) {
 		return n
 	}
 
-	// A medium-tall terminal trades two-line history rows for five compact
-	// rows plus visible blank lines between sections.
+	// A medium-tall terminal keeps the one-row History trigger and spends the
+	// freed rows on visible blank lines between sections.
 	sh.sidebarTerminalH = 38
 	sh.sidebarCompact = false
 	sh.rebuildSidebar()
-	if !sh.sidebarHistoryCompact {
-		t.Fatal("expected one-line history rows at medium height to make room for spacing")
+	if sh.sidebarHistoryCompact {
+		t.Fatal("collapsed history has no inline rows to compact")
 	}
 	if !sh.sidebarDashSpaced {
 		t.Fatal("expected a gap between stats and hotspot rows")
@@ -174,16 +174,19 @@ func TestSidebarSpaciousLayoutAddsWhitespace(t *testing.T) {
 			t.Fatalf("key sidebar spacer not visible at h=38")
 		}
 	}
-	if sh.sidebarList.Node.Style.Height.Value != 6 {
-		t.Fatalf("history viewport height = %v, want 6 (header + five sessions)", sh.sidebarList.Node.Style.Height.Value)
+	if sh.sidebarList.Node.Style.Height.Value != 1 {
+		t.Fatalf("history trigger height = %v, want 1", sh.sidebarList.Node.Style.Height.Value)
+	}
+	if len(sh.sidebarHistoryAll) != 7 || sh.sidebarHistorySessionCount() != 7 {
+		t.Fatalf("history sessions behind the trigger = %d/%d, want 7", len(sh.sidebarHistoryAll), sh.sidebarHistorySessionCount())
 	}
 
-	// Very tall terminals restore two-line history rows and the shortcut hint
-	// while keeping section gaps.
+	// Very tall terminals keep the trigger and show the shortcut hint while
+	// keeping section gaps.
 	sh.sidebarTerminalH = 48
 	sh.rebuildSidebar()
-	if sh.sidebarHistoryCompact {
-		t.Fatal("expected two-line history rows on a very tall terminal")
+	if sh.sidebarList.Node.Style.Height.Value != 1 {
+		t.Fatalf("history trigger height on a tall terminal = %v, want 1", sh.sidebarList.Node.Style.Height.Value)
 	}
 	if !sh.sidebarHint.Node.Visible {
 		t.Fatal("expected shortcut hint when extra space is available")
@@ -323,8 +326,10 @@ func TestSidebarHidesHistoryWhenHeightTightButFilterFindsOldSessions(t *testing.
 	if !strings.Contains(text, "Today One") || !strings.Contains(text, "today detail") {
 		t.Fatalf("today section should keep two-line session rows; screen:\n%s", text)
 	}
-	if strings.Contains(text, "History") || strings.Contains(text, "Hist 1") {
-		t.Fatalf("history section should be hidden when the sidebar is too short; screen:\n%s", text)
+	// The collapsed History trigger survives short terminals; only its rows
+	// stay hidden until opened.
+	if !strings.Contains(text, "History ▾") || strings.Contains(text, "Hist 1") {
+		t.Fatalf("history trigger should stay reachable when the sidebar is short; screen:\n%s", text)
 	}
 
 	sim.InjectKey(tcell.KeyRune, 'f', tcell.ModAlt)

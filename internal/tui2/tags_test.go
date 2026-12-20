@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/opentui"
@@ -19,8 +20,8 @@ func TestSessionTagsSlashAndSidebar(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "Tagged", Backend: &fakeBackend{},
 		Sessions: []SessionSummary{
-			{ID: "s1", Title: "Tagged", Detail: "demo · now", Tags: append([]string(nil), tags...)},
-			{ID: "s2", Title: "Other", Detail: "demo · 1h ago", Tags: []string{"archive"}},
+			{ID: "s1", Title: "Tagged", Detail: "demo · now", UpdatedAt: time.Now(), Tags: append([]string(nil), tags...)},
+			{ID: "s2", Title: "Other", Detail: "demo · 1h ago", UpdatedAt: time.Now(), Tags: []string{"archive"}},
 		},
 		ActiveSessionID: "s1",
 		OnSessionTags: func(id string, add, remove []string) ([]string, error) {

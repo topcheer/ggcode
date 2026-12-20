@@ -287,6 +287,7 @@ type Shell struct {
 	sidebarRows            []sidebarRow
 	sidebarTodayRows       []sidebarRow
 	sidebarHistoryRows     []sidebarRow
+	sidebarHistoryAll      []sidebarRow
 	sidebarGapLogo         *core.Node
 	sidebarGapLists        *core.Node
 	sidebarGapTodayHistory *core.Node
@@ -295,6 +296,7 @@ type Shell struct {
 	sidebarGapFooterSplit  *core.Node
 	sidebarDashSpaced      bool
 	sidebarFilterText      string
+	sidebarHistoryTrigger  *core.Node // collapsed History header; anchors the dropdown
 	sidebarGrouping        string
 	sidebarCompact         bool
 	sidebarHistoryCompact  bool
@@ -328,6 +330,7 @@ type Shell struct {
 	sidebarToggleHint      *widgets.Text
 	statusRaw              string
 	modeText               *widgets.Text
+	modelText              *widgets.Text
 	meter                  *widgets.Meter
 
 	entries     []*Entry
@@ -752,7 +755,7 @@ func (s *Shell) initSessions() {
 		if title == "" {
 			title = "default"
 		}
-		s.sessions = []SessionSummary{{ID: id, Title: title, Detail: s.sessionDetail()}}
+		s.sessions = []SessionSummary{{ID: id, Title: title, Detail: s.sessionDetail(), UpdatedAt: time.Now()}}
 		s.activeSess = id
 	}
 	if s.activeSess == "" {
@@ -1204,6 +1207,21 @@ func (s *Shell) buildStatus(root *core.Node) {
 	s.sidebarToggleHint.Node.Style.Margin = core.Insets{Left: 1}
 	bar.AddChild(s.sidebarToggleHint.Node)
 
+	// Model quick-switcher: click (or Enter) opens the anchored model dropdown;
+	// the full filterable picker stays on Alt+M.
+	s.modelText = widgets.NewText("tui2.status.model", widgets.TextOptions{
+		Text:     "▾",
+		Style:    core.Style{Fg: th.Accent, Bg: th.Panel},
+		Wrap:     textutil.NoWrap,
+		Truncate: true,
+	})
+	s.modelText.Node.Style.Height = core.Px(1)
+	s.modelText.Node.Style.FlexShrink = 0
+	s.modelText.Node.Style.MaxWidth = core.Px(20)
+	s.modelText.Node.Style.Margin = core.Insets{Left: 1, Right: 1}
+	s.clickableSegment(s.modelText, s.OpenModelDropdown)
+	bar.AddChild(s.modelText.Node)
+
 	s.modeText = widgets.NewText("tui2.status.mode", widgets.TextOptions{
 		Style: core.Style{Fg: th.Warning, Bold: true, Bg: th.Panel},
 		Wrap:  textutil.NoWrap,
@@ -1211,6 +1229,9 @@ func (s *Shell) buildStatus(root *core.Node) {
 	s.modeText.Node.Style.Height = core.Px(1)
 	s.modeText.Node.Style.FlexShrink = 0
 	s.modeText.Node.Style.Margin = core.Insets{Left: 1, Right: 1}
+	// Permission-mode switcher: click (or Enter) opens the anchored mode
+	// dropdown; Shift+Tab keeps cycling.
+	s.clickableSegment(s.modeText, s.OpenModeDropdown)
 	bar.AddChild(s.modeText.Node)
 
 	s.meter = widgets.NewMeter("tui2.status.meter", widgets.MeterOptions{
@@ -1221,7 +1242,9 @@ func (s *Shell) buildStatus(root *core.Node) {
 	})
 	s.meter.Node.Style.Width = core.Px(36)
 	s.meter.Node.Style.MinWidth = core.Px(18)
-	s.meter.Node.Style.FlexShrink = 1
+	// The meter yields before the status message: shrink is weighted by
+	// flex-shrink x basis, so a 10x weight takes it to its minimum first.
+	s.meter.Node.Style.FlexShrink = 10
 	bar.AddChild(s.meter.Node)
 }
 
@@ -2206,7 +2229,7 @@ func (s *Shell) SetSessions(list []SessionSummary, activeID string) {
 		if title == "" {
 			title = "default"
 		}
-		s.sessions = []SessionSummary{{ID: id, Title: title, Detail: s.sessionDetail()}}
+		s.sessions = []SessionSummary{{ID: id, Title: title, Detail: s.sessionDetail(), UpdatedAt: time.Now()}}
 	}
 	if s.activeSess == "" {
 		s.activeSess = s.sessions[0].ID
@@ -2426,7 +2449,7 @@ func (s *Shell) NewSession() {
 	s.newSessSeq++
 	id := fmt.Sprintf("local-%d", s.newSessSeq)
 	title := fmt.Sprintf("New session %d", s.newSessSeq)
-	s.sessions = append(s.sessions, SessionSummary{ID: id, Title: title, Detail: s.sessionDetail()})
+	s.sessions = append(s.sessions, SessionSummary{ID: id, Title: title, Detail: s.sessionDetail(), UpdatedAt: time.Now()})
 	s.activeSess = id
 	s.ClearTranscript()
 	s.lastPrompt = ""
@@ -2482,6 +2505,9 @@ func (s *Shell) buildSidebarRowNode(row sidebarRow, compact bool, prefix string)
 		label := row.Header
 		header := core.NewNode("tui2.sidebar.header." + label)
 		header.Style.Height = core.Px(1)
+		if row.Trigger {
+			return s.decorateHistoryTrigger(header, label)
+		}
 		header.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 			ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
 			ctx.Text(n.Bounds.X, n.Bounds.Y, textutil.Truncate(label, n.Bounds.W, "…"), core.Style{Fg: th.Accent, Bg: th.Panel, Bold: true, Dim: true}, "")
@@ -2620,10 +2646,17 @@ func (s *Shell) rebuildSidebar() {
 	s.sidebarRows = s.buildSidebarRows(s.sidebarSessions)
 	today, history := s.splitSidebarRowsForUI(s.sidebarRows)
 	s.sidebarTodayRows = today
+	s.sidebarHistoryAll = history
 	if len(history) > 0 {
-		s.sidebarHistoryRows = make([]sidebarRow, 0, len(history)+1)
-		s.sidebarHistoryRows = append(s.sidebarHistoryRows, sidebarRow{Header: s.trUI("History"), IsHeader: true})
-		s.sidebarHistoryRows = append(s.sidebarHistoryRows, history...)
+		if s.sidebarHistoryCollapsed() {
+			// Dropdown mode: only the clickable History trigger stays inline;
+			// the rows live in the anchored dropdown.
+			s.sidebarHistoryRows = []sidebarRow{{Header: s.trUI("History"), IsHeader: true, Trigger: true}}
+		} else {
+			s.sidebarHistoryRows = make([]sidebarRow, 0, len(history)+1)
+			s.sidebarHistoryRows = append(s.sidebarHistoryRows, sidebarRow{Header: s.trUI("History"), IsHeader: true})
+			s.sidebarHistoryRows = append(s.sidebarHistoryRows, history...)
+		}
 	} else {
 		s.sidebarHistoryRows = nil
 	}
@@ -2771,6 +2804,26 @@ func (s *Shell) updateInfo() {
 			mode = "DEFAULT"
 		}
 		s.modeText.SetText(s.trUI(mode))
+	}
+	if s.modelText != nil {
+		// Compact trigger: the model name only (vendor/endpoint live in the
+		// dropdown rows); hidden until a model is configured so the status
+		// message keeps its room.
+		model := strings.TrimSpace(info.Model)
+		if model == "" {
+			model = strings.TrimSpace(s.opts.Model)
+		}
+		if model == "" {
+			if s.modelText.Node.Visible {
+				s.modelText.Node.Visible = false
+				s.modelText.Node.MarkDirty()
+			}
+		} else {
+			if !s.modelText.Node.Visible {
+				s.modelText.Node.Visible = true
+			}
+			s.modelText.SetText(model + " ▾")
+		}
 	}
 	s.updateMeter(info)
 	s.refreshSidebarDashboard()
