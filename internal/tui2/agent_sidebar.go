@@ -100,13 +100,25 @@ func (s *Shell) runningAgentCount() int {
 	return n
 }
 
-// primaryAgentID returns the first still-running agent, else the most
-// recently seen one, else "". It is the Enter target of the Agents panel.
+// primaryAgentID returns the first agent still working, else the first one
+// that is not finished (an idle teammate), else the most recently seen one,
+// else "". It is the initial cursor of the Agents & teams panel.
 func (s *Shell) primaryAgentID() string {
+	notDone := ""
 	for _, id := range s.agentOrder {
-		if st := s.agents[id]; st != nil && !st.Done {
+		st := s.agents[id]
+		if st == nil {
+			continue
+		}
+		if agentIsActive(st) {
 			return id
 		}
+		if notDone == "" && !st.Done {
+			notDone = id
+		}
+	}
+	if notDone != "" {
+		return notDone
 	}
 	for i := len(s.agentOrder) - 1; i >= 0; i-- {
 		if st := s.agents[s.agentOrder[i]]; st != nil {

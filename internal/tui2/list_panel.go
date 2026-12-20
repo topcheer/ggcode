@@ -54,6 +54,9 @@ type listPanelConfig struct {
 	// count, so a long list uses the space above the footer hint. The Select
 	// is re-windowed after the first layout and on every terminal resize.
 	FillList bool
+	// LeftWidth overrides the list pane width (default 42%) for panels whose
+	// rows carry a longer status line than the detail pane needs room for.
+	LeftWidth *core.Dimension
 }
 
 // listPanelState holds the widgets of one open searchable list panel.
@@ -157,6 +160,9 @@ func (s *Shell) openListPanel(cfg listPanelConfig) *listPanelState {
 	left := core.NewNode(cfg.ID + ".left")
 	left.Style.Direction = core.Column
 	left.Style.Width = core.Percent(42)
+	if cfg.LeftWidth != nil {
+		left.Style.Width = *cfg.LeftWidth
+	}
 	left.Style.MinWidth = core.Px(28)
 	left.Style.FlexShrink = 0
 	left.Style.Height = core.Percent(100)

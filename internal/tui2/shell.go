@@ -432,9 +432,7 @@ type Shell struct {
 	agentOrder     []string
 	agentEntries   map[string]*Entry
 	agentsOpen     bool
-	agentsDLG      *widgets.Dialog
-	agentsMD       *widgets.Markdown
-	agentsHint     *widgets.Text
+	agentsPanel    *listPanelState
 	subagentsPanel *listPanelState
 	swarmPanel     *listPanelState
 	agentLivePanel *listPanelState
