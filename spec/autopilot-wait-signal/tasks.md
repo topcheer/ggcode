@@ -136,8 +136,8 @@
 **Purpose**: 提交、推送并创建包含 spec 的 Ready PR
 
 - [X] T033 Verify the main tree is untouched: `git -C /Volumes/new/ggai/ggcode status --short` shows no files for this feature
-- [ ] T034 Commit in the worktree with explicit paths only (agent/tool code + tests + docs + `spec/autopilot-wait-signal/`), using a conventional message such as `feat(autopilot): add external-wait signal and one-shot cron delay`
-- [ ] T035 Push `feat/autopilot-wait-signal` and create a Ready PR (check `gh pr list --head ...` first; `gh pr create --base main --head feat/autopilot-wait-signal --title ... --body-file ...`); include summary, behavior, test plan, and spec path; return the PR URL
+- [X] T034 Commit in the worktree with explicit paths only (agent/tool code + tests + docs + `spec/autopilot-wait-signal/`), using a conventional message such as `feat(autopilot): add external-wait signal and one-shot cron delay`
+- [X] T035 Push `feat/autopilot-wait-signal` and create a Ready PR (check `gh pr list --head ...` first; `gh pr create --base main --head feat/autopilot-wait-signal --title ... --body-file ...`); include summary, behavior, test plan, and spec path; return the PR URL
 
 ---
 
