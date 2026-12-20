@@ -79,13 +79,13 @@ duration / expand affordance. Expanding renders the category-specific body.
 
 | Category | Glyph | Tools (representative) | Collapsed row | Expanded body |
 |---|---|---|---|---|
-| Read | `▤` U+25A4 | `read_file`, `multi_file_read`, `list_directory` | `▤ Read README.md · 0.1s · click to expand` | meta `path · N lines` (localized count) + secondary args (`Offset  120`, `Limit  50`) + file content |
-| Edit | `✎` U+270E | `edit_file`, `write_file`, `multi_edit*`, `multi_file_edit`, `multi_file_write`, `apply_patch`, `batch_replace`, `notebook_edit` | `✎ Edit internal/tui2/entry.go · 1.2s` | meta `path · +12 −3` + secondary args (`Replace all`, `Dry run`) + colored unified diff (add=green, del=red, hunk=accent); multi-file diffs carry `--- path` segments; a failed edit appends the error `result` section |
-| Search | `⌕` U+2315 | `glob`, `grep`, `search_files`, `code_search` | `⌕ Search CategoryOf · 0.1s` | meta `N matches · M files` (`glob`: `N files`; zero hits: `0 matches · no matches`) + secondary args (`Type  go`, `After  3`, `Ignore case`) + raw hits |
-| Command | `$` | `run_command`, `bash`, `powershell`, `start_command`, `stop_command`, `*_command` | `$ ls -la · 0.8s · click to expand` | command line meta + secondary args (`Timeout  30`, `Detach`) + `exit status N` when the result carries one (`Command failed: exit status N` / `[Exit Code] N`; never fabricated) + `output` section (or `no output`) |
-| Web | `◈` U+25C8 | `browser`, `web_fetch`, `web_search` | `◈ Fetch example.com · 0.4s` | argument fields (`URL  …`, `Action  navigate`, `Wait for  #app`) + first result line as meta + remaining body |
-| Agent | `◆` U+25C6 | `spawn_agent`, `teammate_*`, `task_*`, `swarm_*`, `cron_*`, `*_namedagent`, agent/team management | `◆ Spawn agent … · click` (click opens the live agent panel) | argument fields + structured `result` section |
-| Generic | `●` U+25CF | MCP/plugin/unknown tools | `● Create Issue · github · 0.3s · click to expand` (MCP: humanised tool name, server as qualifier) | argument fields + `result` section (see below) |
+| Read | `▤` U+25A4 | `read_file`, `multi_file_read`, `list_directory` | `▤ Read README.md · 0.1s · click to expand` | meta `path · N lines` (localized count) + secondary args (`Offset  120`, `Limit  50`) + file content: a syntax-highlighted code block with a muted line-number gutter that starts at the read offset (`NNNN<TAB>` output is parsed back into code + numbers; `[indent: …]` dropped); `multi_file_read` shows a `summary` line and a `path · N lines` meta per segment |
+| Edit | `✎` U+270E | `edit_file`, `write_file`, `multi_edit*`, `multi_file_edit`, `multi_file_write`, `apply_patch`, `batch_replace`, `notebook_edit` | `✎ Edit internal/tui2/entry.go · 1.2s` | meta `path · +12 −3` + secondary args (`Replace all`, `Dry run`) + colored unified diff (add=green, del=red, hunk=accent); multi-file diffs carry `--- path` segments; a failed edit appends the error `result` section. JSON results (`batch_replace`, `file_ops`, `multi_file_edit`) render `Summary` + a `path | status | matches` table with status colors; `multi_file_write` text results render `✓`/`✗` colored lines |
+| Search | `⌕` U+2315 | `glob`, `grep`, `search_files`, `code_search` | `⌕ Search CategoryOf · 0.1s` | meta `N matches · M files` (`glob`: `N files`; zero hits: `0 matches · no matches`) + secondary args (`Type  go`, `After  3`, `Ignore case`) + hits as styled lines (path muted, `:line:` accent, content verbatim) |
+| Command | `$` | `run_command`, `bash`, `powershell`, `start_command`, `stop_command`, `*_command` | `$ ls -la · 0.8s · click to expand` | multi-line commands as an `sh` code block (the leading `# comment` the header carries is dropped) + secondary args (`Timeout  30`, `Detach`) + `exit status N` when the result carries one (`Command failed: exit status N` / `[Exit Code] N`; never fabricated) + `output` section (or `no output`); output containing a unified diff renders as a diff. Background jobs (`wait/read/stop_command`) render `Status  completed   Duration  32s   Lines  134` (status colored) + the job's command as code + output; harness notes (`[fallback] …`, `[Overseer: …]`) are split off and dimmed |
+| Web | `◈` U+25C8 | `browser`, `web_fetch`, `web_search` | `◈ Fetch example.com · 0.4s` | argument fields (`URL  …`, `Action  navigate`, `Wait for  #app`) + body. `web_search` results render per result: numbered bold title, underlined accent URL, snippet text, blank line between; `web_fetch` hides the echoed prompt and colors HTTP errors red; `browser` shows `URL`/`Title` fields + content |
+| Agent | `◆` U+25C6 | `spawn_agent`, `teammate_*`, `task_*`, `swarm_*`, `cron_*`, `*_namedagent`, agent/team management | `◆ Spawn agent … · click` (click opens the live agent panel); `todo_write` header shows `Todo 3/10 done` | argument fields + structured result: `wait_agent` → bold title + `[state]` colored + `(elapsed)` then `ID`/`Tool calls`/`Phase` fields; `list_agents` → `ID | State | Elapsed | Task` table; `cron_list`/`teammate_list`/`swarm_task_list` → tables with status colors; `task_*`/`ask_user`/`cron_create` JSON → identity fields (`ID` accent, `Status` colored, `Subject` bold) + bodies; `todo_write` → checklist (`[x]` green, `[>]` amber, `[ ]` muted); model guidance (`send_message`…) muted |
+| Generic | `●` U+25CF | MCP/plugin/unknown tools | `● Create Issue · github · 0.3s · click to expand` (MCP: humanised tool name, server as qualifier) | argument fields + result: pure JSON as a highlighted `json` code block, `mcp[server]: API Error: …` red, otherwise a `result` section (see below) |
 
 ### Argument fields (all tools)
 
@@ -102,16 +102,24 @@ plugin and MCP tools need no per-tool code:
   (audit metadata) is never shown.
 - Values by shape: short single-line values inline (`Pattern  needle`); long or
   multi-line text as a muted summary (`Content  ·  1.2 KB · 34 lines`) followed
-  by the text; short string lists inline (`Labels  bug, tui`), longer lists as
-  a bulleted body; nested objects/arrays as a shape summary + indented JSON
-  (HTML not escaped); `true` flags as a bare label (`Ignore case`).
+  by the text — or by a highlighted code block for commands (`sh`), file
+  `content` (language from the written path) and `code`; short string lists
+  inline (`Labels  bug, tui`), longer lists as a bulleted body; nested
+  objects/arrays as a shape summary + a highlighted `json` code block (HTML not
+  escaped); `true` flags as a bare label (`Ignore case`).
 - Category rows hide the keys their header/meta already shows (the path,
   pattern, command or diff texts) and only add what is new; generic/Agent/Web
-  rows show every field. Short values are regular text, flags and summaries
-  muted.
-- Results: `tool.DescribeToolResult` when the tool layer has a structured view;
-  otherwise a pure JSON document is shown indented (`{"number": 6126}`), and
-  anything else verbatim. Raw tool output is never rewritten.
+  rows show every field. Short values are regular text with muted labels, flags
+  and summaries muted.
+- Results go through the per-family presentation (`tool.ResultBlocks` in
+  `internal/tool/result_pres*.go`, designed in `specs/tui2-tool-rendering/`):
+  styled lines, tables with status colors, code with gutters, checklists and
+  diffs for the ~20 tool families that have a recognizable output shape (see the
+  matrix). Tools without a family parser keep the generic path:
+  `tool.DescribeToolResult` when the tool layer has a structured view, otherwise
+  a pure JSON document highlighted (`{"number": 6126}`), anything else verbatim
+  under a muted `result` label. Raw tool output is never rewritten: parsers only
+  split, label and colour; every value is a verbatim substring.
 
 ### State and timing
 
@@ -142,6 +150,14 @@ plugin and MCP tools need no per-tool code:
   `TestCategoryBodiesSurfaceSecondaryArgs`, `TestUnknownJSONResultIsIndented` — per-category bodies.
 - `internal/tool/args_pres_test.go` — field ordering, labels/humanising, hide
   rules, value shaping, `SplitMCPToolName`, MCP header, `PrettyJSONText`.
+- `internal/tool/result_pres_test.go` — per-family result parsers with real
+  session shapes: harness-note splitting, numbered file reads, job blocks,
+  todo checklists, agent blocks, list tables, JSON documents, git/search/listing,
+  web, memory, CI/LSP, MCP and the unknown-tool fallback.
+- `TestStructuredResultBodies`, `TestStructuredBodiesMeasureAndDraw`,
+  `TestWebToolBodySearchResults`, `TestCommandCodeBlock`, `TestChecklistGlyphs`
+  (`internal/tui2/tool_row_blocks_test.go`) — block-to-widget mapping, height
+  parity at 40/80/120 columns, code gutters, status colors.
 - `TestExpandedToolBodyHeightMatchesRenderedLines` — plan height equals rendered rows at two widths.
 - `TestToolResultFreezesMeasuredDuration`, `TestElapsedTickerUpdatesRunningRow`,
   `TestTurnCancelMarksRunningToolCancelled`, `TestElapsedTickerStopsWithTurn` — state/timing.

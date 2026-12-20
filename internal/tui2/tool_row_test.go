@@ -298,14 +298,15 @@ func TestCommandToolBodyShowsOutputAndExitStatus(t *testing.T) {
 	}}
 	items := sh.toolBodyItems(e)
 	texts := toolBodyItemTexts(items)
-	if !strings.Contains(texts[0], "missing-cmd --flag") {
-		t.Fatalf("command meta = %q, want the command line", texts[0])
+	// A single-line command is already the row header; the body does not repeat it.
+	if got := sh.entryHeader(e); !strings.Contains(got, "missing-cmd --flag") {
+		t.Fatalf("header = %q, want the command line", got)
 	}
-	if !strings.Contains(texts[1], sh.trUI("exit status")) || !strings.Contains(texts[1], "127") {
-		t.Fatalf("command exit meta = %q, want exit status 127", texts[1])
+	if !strings.Contains(texts[0], sh.trUI("exit status")) || !strings.Contains(texts[0], "127") {
+		t.Fatalf("command exit meta = %q, want exit status 127", texts[0])
 	}
-	if items[1].tone != toolBodyToneDanger {
-		t.Fatalf("nonzero exit tone = %v, want danger", items[1].tone)
+	if items[0].tone != toolBodyToneDanger {
+		t.Fatalf("nonzero exit tone = %v, want danger", items[0].tone)
 	}
 	hasOutputLabel := false
 	hasOutputText := false
@@ -360,8 +361,12 @@ func TestSearchToolBodySummarizesHitsAndZeroHits(t *testing.T) {
 	if !strings.Contains(items[0].text, sh.trUI("matches")) || !strings.Contains(items[0].text, sh.trUI("files")) {
 		t.Fatalf("search meta = %q, want localized labels", items[0].text)
 	}
-	if items[1].kind != toolBodyText || !strings.Contains(items[1].text, "needle here") {
-		t.Fatalf("search body missing raw results: %+v", items[1])
+	// Hits are styled lines: muted path, accent line number, verbatim content.
+	if items[1].kind != toolBodyRich || items[1].text != "a.go:12: needle here" || items[1].rich[1].Role != toolpkg.RoleAccent {
+		t.Fatalf("search hits = %+v", items[1])
+	}
+	if len(items) != 4 || items[3].text != "b.go:9: needle again" {
+		t.Fatalf("one styled line per hit: %v", toolBodyItemTexts(items))
 	}
 
 	zero := &Entry{Kind: EntryTool, Tool: ToolState{Name: "grep", Args: `{"pattern":"absent"}`, Result: "No matches found"}}
@@ -388,14 +393,17 @@ func TestReadToolBodyMetaAndContent(t *testing.T) {
 		Result: "line one\nline two\nline three\n",
 	}}
 	items := sh.toolBodyItems(e)
-	if len(items) != 2 {
+	if len(items) != 3 {
 		t.Fatalf("read body items = %v", toolBodyItemTexts(items))
 	}
 	if !strings.Contains(items[0].text, "README.md") || !strings.Contains(items[0].text, "3") || !strings.Contains(items[0].text, sh.trUI("lines")) {
 		t.Fatalf("read meta = %q, want path · 3 lines", items[0].text)
 	}
-	if items[1].kind != toolBodyText || !strings.Contains(items[1].text, "line two") {
-		t.Fatalf("read content item = %+v", items[1])
+	if items[1].kind != toolBodyLabel || items[1].text != sh.trUI("result") {
+		t.Fatalf("read result label = %+v", items[1])
+	}
+	if items[2].kind != toolBodyText || !strings.Contains(items[2].text, "line two") {
+		t.Fatalf("read content item = %+v", items[2])
 	}
 
 	running := &Entry{Kind: EntryTool, Tool: ToolState{Name: "read_file", Args: `{"path":"x.go"}`, Running: true}}
@@ -418,10 +426,10 @@ func TestGenericToolBodyRendersArgFieldsAndResult(t *testing.T) {
 	if len(items) != 4 {
 		t.Fatalf("generic body items = %v, want two arg fields + result label/text", texts)
 	}
-	if items[0].kind != toolBodyMeta || items[0].text != "Alpha  1" || items[0].tone != toolBodyToneText {
+	if items[0].kind != toolBodyRich || items[0].text != "Alpha  1" || items[0].rich[1].Role != toolpkg.RoleText || items[0].rich[0].Role != toolpkg.RoleMuted {
 		t.Fatalf("generic arg field = %+v", items[0])
 	}
-	if items[1].kind != toolBodyMeta || items[1].text != "Beta  x" {
+	if items[1].kind != toolBodyRich || items[1].text != "Beta  x" {
 		t.Fatalf("generic arg field = %+v", items[1])
 	}
 	if items[2].kind != toolBodyLabel || items[2].text != sh.trUI("result") {
@@ -469,8 +477,9 @@ func TestGenericToolBodyLongAndNestedArgs(t *testing.T) {
 			t.Fatalf("generic body leaked %q:\n%s", unwanted, joined)
 		}
 	}
-	// Long/nested bodies are regular text; their summary lines are muted.
-	if items[2].kind != toolBodyText || items[1].tone != toolBodyToneMuted || items[5].kind != toolBodyText {
+	// Long text bodies are regular text under a muted summary line; nested
+	// values and JSON results are highlighted code blocks.
+	if items[2].kind != toolBodyText || !spansAllMuted(items[1].rich) || items[5].kind != toolBodyCode || items[5].lang != "json" || items[6].kind != toolBodyCode || items[6].lang != "json" {
 		t.Fatalf("body item shape = %+v", items)
 	}
 	if got := sh.entryHeader(e); !strings.Contains(got, "Create Issue \u00b7 github") {
@@ -535,13 +544,13 @@ func TestWebToolBodyFirstLineMeta(t *testing.T) {
 		Result: "200 OK\nbody line 1\nbody line 2",
 	}}
 	items := sh.toolBodyItems(e)
-	if len(items) != 3 || items[0].kind != toolBodyMeta || items[0].text != "URL  https://example.com" {
-		t.Fatalf("web body = %v, want url field + first-line meta", toolBodyItemTexts(items))
+	if len(items) != 3 || items[0].kind != toolBodyRich || items[0].text != "URL  https://example.com" {
+		t.Fatalf("web body = %v, want url field", toolBodyItemTexts(items))
 	}
-	if items[1].kind != toolBodyMeta || items[1].text != "200 OK" {
-		t.Fatalf("web body = %v, want first-line meta", toolBodyItemTexts(items))
+	if items[1].kind != toolBodyLabel || items[1].text != sh.trUI("result") {
+		t.Fatalf("web body = %v, want result label before unstructured text", toolBodyItemTexts(items))
 	}
-	if !strings.Contains(items[2].text, "body line 2") {
+	if items[2].text != "200 OK\nbody line 1\nbody line 2" {
 		t.Fatalf("web body text = %q", items[2].text)
 	}
 }

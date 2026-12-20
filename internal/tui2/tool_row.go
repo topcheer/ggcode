@@ -185,6 +185,16 @@ const (
 	// toolBodyDiff is unified diff text: one visual line per diff line
 	// (widgets.Diff with Wrap disabled), colored add/del/hunk.
 	toolBodyDiff
+	// toolBodyRich is one line of styled spans (label + coloured value, a
+	// search hit, a status row) drawn with widgets.RichText.
+	toolBodyRich
+	// toolBodyTable is an aligned table with per-cell styles.
+	toolBodyTable
+	// toolBodyCode is highlighted code, optionally with a line-number gutter
+	// starting at start.
+	toolBodyCode
+	// toolBodyCheck is one checklist row.
+	toolBodyCheck
 )
 
 // toolBodyTone selects the foreground color of a text item.
@@ -197,11 +207,18 @@ const (
 )
 
 // toolBodyItem is one element of a tool row's expanded body. Items are
-// width-independent: heights are computed on demand by toolBodyHeight.
+// width-independent: heights are computed on demand by toolBodyHeight. The
+// structured kinds (rich/table/code/check) carry the tool layer's data so the
+// renderer maps them onto widgets; text always holds the plain projection.
 type toolBodyItem struct {
-	kind toolBodyItemKind
-	text string
-	tone toolBodyTone
+	kind  toolBodyItemKind
+	text  string
+	tone  toolBodyTone
+	rich  []toolpkg.Span
+	lang  string
+	start int
+	table *toolpkg.Table
+	check toolpkg.CheckStatus
 }
 
 // --- Expanded body plan -----------------------------------------------------
@@ -341,6 +358,9 @@ func (s *Shell) readToolBodyItems(t *ToolState) []toolBodyItem {
 	if strings.TrimSpace(t.Result) == "" {
 		return append(items, s.toolBodyEmptyItem(t))
 	}
+	if structured := s.resultBlockItems(t); structured != nil {
+		return append(items, structured...)
+	}
 	items = append(items, toolBodyItem{
 		kind: toolBodyText,
 		text: truncateToolText(t.Result),
@@ -403,6 +423,9 @@ func (s *Shell) searchToolBodyItems(t *ToolState) []toolBodyItem {
 	if strings.TrimSpace(t.Result) == "" {
 		return append(items, s.toolBodyEmptyItem(t))
 	}
+	if structured := s.resultBlockItems(t); structured != nil {
+		return append(items, structured...)
+	}
 	items = append(items, toolBodyItem{
 		kind: toolBodyText,
 		text: truncateToolText(t.Result),
@@ -439,9 +462,7 @@ func (s *Shell) searchToolMeta(t *ToolState) string {
 
 func (s *Shell) commandToolBodyItems(t *ToolState) []toolBodyItem {
 	items := make([]toolBodyItem, 0, 4)
-	if cmd := toolCommandFromArgs(t.Args); cmd != "" {
-		items = append(items, toolBodyItem{kind: toolBodyMeta, text: cmd, tone: toolBodyToneMuted})
-	}
+	items = append(items, s.commandCodeItems(t)...)
 	items = append(items, s.argsToolBodyItems(t, commandArgHide)...)
 	if status, ok := toolExitStatus(t.Result); ok {
 		tone := toolBodyToneMuted
@@ -457,6 +478,9 @@ func (s *Shell) commandToolBodyItems(t *ToolState) []toolBodyItem {
 	items = append(items, toolBodyItem{kind: toolBodyLabel, text: s.trUI("output")})
 	if strings.TrimSpace(t.Result) == "" {
 		return append(items, s.toolBodyEmptyItem(t))
+	}
+	if structured := s.resultBlockItemsOpts(t, false); structured != nil {
+		return append(items, structured...)
 	}
 	items = append(items, toolBodyItem{
 		kind: toolBodyText,
@@ -474,6 +498,9 @@ func (s *Shell) webToolBodyItems(t *ToolState) []toolBodyItem {
 		}
 		return items
 	}
+	if structured := s.resultBlockItems(t); structured != nil {
+		return append(items, structured...)
+	}
 	first, rest := splitToolFirstLine(t.Result)
 	items = append(items, toolBodyItem{kind: toolBodyMeta, text: compactOneLine(first, 120), tone: toolBodyToneMuted})
 	if strings.TrimSpace(rest) != "" {
@@ -488,6 +515,9 @@ func (s *Shell) webToolBodyItems(t *ToolState) []toolBodyItem {
 
 func (s *Shell) genericToolBodyItems(t *ToolState) []toolBodyItem {
 	items := s.argsToolBodyItems(t, nil)
+	if structured := s.resultBlockItems(t); structured != nil {
+		return append(items, structured...)
+	}
 	if result := toolResultDisplay(*t); strings.TrimSpace(result) != "" {
 		items = append(items, s.toolResultSection(t, result)...)
 	}
@@ -508,26 +538,13 @@ var (
 )
 
 // argsToolBodyItems renders a call's arguments as labelled fields (see
-// toolpkg.DescribeToolArgs): "Pattern  needle", "After  3", "Ignore case",
-// and for long or nested values a muted summary followed by the body. Keys in
-// hide are skipped. Short values are regular text; flags and summaries are
-// muted so the eye lands on the values.
+// toolpkg.DescribeToolArgs / ArgBlocks): "Pattern  needle", "After  3", "Ignore
+// case", and for long or nested values a muted summary followed by the body
+// (plain text, or a highlighted code block for commands, file content and JSON).
+// Keys in hide are skipped. Short values are regular text; flags and summaries
+// are muted so the eye lands on the values.
 func (s *Shell) argsToolBodyItems(t *ToolState, hide map[string]bool) []toolBodyItem {
-	var items []toolBodyItem
-	for _, f := range toolpkg.DescribeToolArgs(t.Name, t.Args) {
-		if hide[f.Key] {
-			continue
-		}
-		tone := toolBodyToneText
-		if f.Kind != toolpkg.ArgFieldShort {
-			tone = toolBodyToneMuted
-		}
-		items = append(items, toolBodyItem{kind: toolBodyMeta, text: f.Line(), tone: tone})
-		if f.Body != "" {
-			items = append(items, toolBodyItem{kind: toolBodyText, text: truncateToolText(f.Body), tone: toolBodyToneText})
-		}
-	}
-	return items
+	return s.argsBlockItems(t, hide)
 }
 
 // --- Plan extraction helpers ------------------------------------------------
@@ -571,6 +588,19 @@ func toolPathFromArgs(args string) string {
 type toolCommandArgsRaw struct {
 	Command string `json:"command"`
 	Cmd     string `json:"cmd"`
+}
+
+// toolCommandRaw returns the command text as written (multi-line).
+func toolCommandRaw(args string) string {
+	raw := strings.TrimSpace(args)
+	if raw == "" {
+		return ""
+	}
+	var parsed toolCommandArgsRaw
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(firstApprovalPath(parsed.Command, parsed.Cmd))
 }
 
 // toolCommandFromArgs returns the command line, compacted to a single line.
@@ -806,6 +836,10 @@ func (s *Shell) toolBodyHeight(e *Entry, cw int) int {
 	}
 	total := 0
 	for _, item := range s.toolBodyItems(e) {
+		if h := s.itemHeight(item, cw); h > 0 {
+			total += h
+			continue
+		}
 		total += item.height(cw)
 	}
 	return total
@@ -840,6 +874,9 @@ func (s *Shell) addToolBodyNodes(rowID string, e *Entry, add func(*core.Node)) {
 	th := s.theme
 	for i, item := range s.toolBodyItems(e) {
 		id := fmt.Sprintf("%s.body.%d", rowID, i)
+		if s.addStructuredNode(id, item, add) {
+			continue
+		}
 		if item.kind == toolBodyDiff {
 			if diffLineCount(item.text) == 0 {
 				continue
