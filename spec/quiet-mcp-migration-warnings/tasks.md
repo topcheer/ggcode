@@ -125,9 +125,22 @@
 
 **Purpose**: 构建、启动冒烟与 UI 场景验证
 
-- [ ] T029 Build and test: `go build -tags goolm ./...` and `go test -tags goolm ./internal/mcp/... ./internal/agentruntime/... ./desktop/wailskit/... ./cmd/ggcode/...` in the worktree root; fix any failures
-- [ ] T030 Deploy/smoke: build `ggcode` and launch it in a PTY with a temp `HOME` containing a duplicate `~/.claude.json`; capture stderr/pane to `/tmp/quiet-mcp-smoke.txt`; confirm no migration warning lines and no crash. Also run `ggcode mcp list-project` with a temp config and confirm stderr is clean while status output remains
-- [ ] T031 Run UI verification for User Story 1–4 scenarios: no migration system rows in tui2 startup, gate warning still visible for an unapproved project server, `ggcode mcp` status output intact, and the PR exists from the dedicated worktree/branch. Use the affected-package tests plus the PTY capture; HarmonyOS `verify_ui` is not applicable to this Go CLI/TUI. Record pass/fail per story in `spec/quiet-mcp-migration-warnings/tasks.md`
+- [X] T029 Build and test: `go build -tags goolm ./...` and `go test -tags goolm ./internal/mcp/... ./internal/agentruntime/... ./desktop/wailskit/... ./cmd/ggcode/...` in the worktree root; fix any failures
+- [X] T030 Deploy/smoke: build `ggcode` and launch it in a PTY with a temp `HOME` containing a duplicate `~/.claude.json`; capture stderr/pane to `/tmp/quiet-mcp-smoke.txt`; confirm no migration warning lines and no crash. Also run `ggcode mcp list-project` with a temp config and confirm stderr is clean while status output remains
+- [X] T031 Run UI verification for User Story 1–4 scenarios: no migration system rows in tui2 startup, gate warning still visible for an unapproved project server, `ggcode mcp` status output intact, and the PR exists from the dedicated worktree/branch. Use the affected-package tests plus the PTY capture; HarmonyOS `verify_ui` is not applicable to this Go CLI/TUI. Record pass/fail per story in `spec/quiet-mcp-migration-warnings/tasks.md`
+
+**Verification summary (2026-12-20, commit `8fb1dcb6c`, worktree root)**:
+
+- T029: `go build -tags goolm ./...` OK; affected tests (`./internal/mcp/... ./internal/agentruntime/... ./desktop/wailskit/... ./cmd/ggcode/...`) all `ok`; `go vet -tags goolm` on the same packages OK; pinned gofmt clean; goroutine check OK; full `make verify-ci` passed.
+- T030: `/tmp/ggcode-quiet-mcp` with temp `HOME` (8 个同名 stdio server + 1 个新增 server). `ggcode mcp install` stderr = 0 字节（pre-fix 对照：8 条 "skipped migrated MCP server" + 1 条 info = 9 行）；`mcp list` stdout 正常列出 10 个 server 且 stderr = 0 字节；`mcp list-project` stdout 显示 `proj-unapproved blocked echo` 且 stderr = 0 字节；tmux 120x40 TUI 启动无崩溃、pane 与 stderr 均无迁移告警（pre-fix 对照 pane 含 9 条迁移 system 行），迁移结果仍持久化（`fresh-migrated` 写入 `mcp_servers.yaml`）。
+- Captures: `/tmp/quiet-mcp-smoke.txt`（post-fix pane）、`/tmp/quiet-mcp-tui-err.txt`（post-fix stderr）、`/tmp/prefix-mcp-smoke.txt`（pre-fix 对照 pane）、`/tmp/prefix-mcp-err.txt`（pre-fix 对照 stderr）。
+
+| Story | Scenario | Result | Evidence commands |
+|---|---|---|---|
+| US1 | 同名迁移源启动全入口无迁移告警，门禁 warning 保留 | PASS | `go test -tags goolm -count=1 ./internal/agentruntime -run '^(TestStartupNoticesSilentForMigrationDiagnostics|TestStartupNoticesCollectedFromMCPGate)$' -v`（2/2 PASS）；`go test -tags goolm -count=1 ./desktop/wailskit -run '^TestReloadSessionMCPServersGatesProjectServers$' -v`（PASS）；`go test -tags goolm -count=1 ./internal/mcp -run '^(TestMergeStartupServersWithDeleted_SilentDiagnostics|TestProjectServersStatus_SilentMigrationDiagnostics)$' -v`（2/2 PASS）；PTY/stderr smoke（见 T030） |
+| US2 | 诊断可在 debug 日志追溯，保存失败仍致命，门禁/状态输出保留 | PASS | `go test -tags goolm -count=1 ./internal/mcp -run '^(TestPersistUserClaudeServers_HardErrorOnSaveFailure|TestMergeStartupServersWithDeleted_SilentDiagnostics)$' -v`（2/2 PASS，`debug.SetLiveSink` 断言 category=mcp）；`go test -tags goolm -count=1 ./internal/mcp -run '^TestProjectServersStatus_ReportsStates$' -v`（PASS）；`ggcode mcp list-project` smoke（见 T030） |
+| US3 | 合并/去重/持久化/tombstone 语义不变 | PASS | `go test -tags goolm -count=1 ./internal/mcp -run '^(TestMergeStartupServersWithDeleted_MergeSemanticsRegression|TestMergeStartupServersWithDeleted_TombstoneSemantics|TestPersistUserClaudeServers_PersistsOnlyNewServers|TestPersistUserClaudeServers_WritesIntoConfig|TestPersistUserClaudeServers_SkipsProjectMCPFile)$' -v`（5/5 PASS）；冒烟持久化结果 = 8 个显式 server + fresh-migrated |
+| US4 | 独立 worktree/分支 + Ready PR，主树无本特性改动 | PASS | `gh pr view 6127 --json number,state,isDraft,baseRefName,headRefName,files,url`（OPEN、Ready、base=main、head=fix/quiet-mcp-migration-warnings、含 spec.md/plan.md/tasks.md）；`git -C /Volumes/new/ggai/ggcode status --short` 为空；`git worktree list` 含 `.ggcode/worktrees/quiet-mcp-migration-warnings` |
 
 ---
 
