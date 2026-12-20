@@ -220,10 +220,22 @@ the ring; the tools now use them:
   from different sources still differ by up to ~2 on text-heavy screens:
   watched frames record their source and cross-source comparisons use a
   wider margin (`screenChangeThreshold`).
-- `desktop_control` `mode`: `drive` (default), `background` (observation =
-  accessibility element list only, no pixels, no ring; works without Screen
-  Recording), `guide` (state-changing actions are validated and described,
-  never executed; read-only actions run).
+- `desktop_control` `mode`: `drive` (default), `guide` (state-changing actions
+  are validated and described, never executed; read-only actions run), and
+  `background` - control without disturbing the desktop. A retained
+  accessibility walk (`mac.AXTreeSnapshot`) keeps the AXUIElement handles
+  behind the refs; `click`/`type`/`scroll`/`key_press return` act on them
+  (`AXPress`, `AXInsertText`/`AXValue`, `AXScrollToVisible`, `AXConfirm`,
+  focus for fields) with `AXUIElementSetMessagingTimeout` bounding each call;
+  the target process is resolved from `app` (`gg_find_pid`), so a
+  non-frontmost app is walked and acted on without being raised. The
+  observation captures that app's window through ScreenCaptureKit's window
+  filter (`SCContentFilter` with the window, ignoring frames of other apps)
+  when Screen Recording is granted; the list then renders in picture
+  coordinates. Text field values are read back (`AXValue`, never for secure
+  fields) so the model sees what it typed. Pointer events, raw keystrokes and
+  window moves are refused in this mode; `open`/`launch_app` use `open -g`.
+  Windows (UIA) and Linux (AT-SPI) keep the element-list-only behaviour.
 
 Remaining: Windows Graphics.Capture (push frames) and `menu_select`; Wayland
 portal/PipeWire capture; `TestInputPostsMouseAtCursor` skips when the cursor is

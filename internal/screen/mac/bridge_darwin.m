@@ -287,7 +287,130 @@ static CGImageRef gg_capture_sck(uint32_t display_id, int tw, int th, double tim
     }
     return NULL;
 }
+
+// gg_find_window picks the SCWindow of a process: by title when given, else
+// the largest (the main window). An occluded window still has pixels; a
+// minimized one does not and the capture below fails for it.
+static SCWindow *gg_find_window(SCShareableContent *content, int pid, const char *title, double x, double y, double w, double h) {
+    SCWindow *best = nil;
+    double best_area = -1;
+    NSString *want = title && *title ? [NSString stringWithUTF8String:title] : nil;
+    for (SCWindow *win in content.windows) {
+        if (win.owningApplication.processID != pid) continue;
+        CGRect f = win.frame;
+        double area = f.size.width * f.size.height;
+        if (want.length) {
+            // Title first; a title-less or renamed window falls back to the
+            // frame the accessibility walk reported.
+            if ([win.title isEqualToString:want]) return win;
+            if (fabs(f.origin.x - x) <= 2 && fabs(f.origin.y - y) <= 2 && fabs(f.size.width - w) <= 2 && fabs(f.size.height - h) <= 2) return win;
+            continue;
+        }
+        if (area > best_area) {
+            best = win;
+            best_area = area;
+        }
+    }
+    return best;
+}
+
+// gg_capture_window_sck captures one window of a process through
+// ScreenCaptureKit (macOS 14+): the compositor renders the window even when
+// other windows cover it, and nothing is raised or focused to do so.
+static CGImageRef gg_capture_window_sck(int pid, const char *title, double x, double y, double w, double h,
+                                        int tw, int th, double timeout_s, int show_cursor, char **err) {
+    if (@available(macOS 14.0, *)) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            SCShareableContent *content = gg_shareable_content(timeout_s, attempt > 0);
+            if (!content) {
+                if (err) *err = strdup("screen/mac: no shareable content (is Screen Recording granted?)");
+                return NULL;
+            }
+            SCWindow *win = gg_find_window(content, pid, title, x, y, w, h);
+            if (!win) {
+                [content release];
+                if (attempt == 0) continue; // stale cache: refresh once and retry
+                if (err) *err = strdup("screen/mac: the window was not found (closed or minimized: a minimized window has no pixels)");
+                return NULL;
+            }
+            SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:win];
+            SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
+            cfg.width = (size_t)tw;
+            cfg.height = (size_t)th;
+            cfg.showsCursor = show_cursor ? YES : NO;
+            cfg.scalesToFit = YES;
+            if (@available(macOS 14.0, *)) cfg.ignoreShadowsSingleWindow = YES;
+            __block CGImageRef shot = NULL;
+            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+            [SCScreenshotManager captureImageWithFilter:filter
+                                          configuration:cfg
+                                      completionHandler:^(CGImageRef img, NSError *e) {
+                                          if (img) shot = CGImageRetain(img);
+                                          dispatch_semaphore_signal(sem);
+                                      }];
+            if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout_s * NSEC_PER_SEC))) != 0) {
+                shot = NULL;
+            }
+            [filter release];
+            [cfg release];
+            [content release];
+            if (shot) return shot;
+        }
+    }
+    if (err) *err = strdup("screen/mac: window capture needs macOS 14 or newer");
+    return NULL;
+}
 #endif
+
+// gg_capture_window captures one window (RGBA, alpha 255) without bringing it
+// to the front: pid plus title and/or frame identify it; max_edge bounds the
+// long edge. Returns NULL on failure and sets *err (free with gg_free_string).
+uint8_t *gg_capture_window(int pid, const char *title, double x, double y, double w, double h, int max_edge, int show_cursor,
+                           int *out_w, int *out_h, int *out_stride, char **err) {
+    @autoreleasepool {
+#if GG_HAVE_SCK
+        CGRect frame = CGRectMake(x, y, w, h);
+        if ((frame.size.width <= 0 || frame.size.height <= 0)) {
+            // No frame from the walk: the window's own bounds decide.
+            SCShareableContent *probe = gg_shareable_content(2.0, false);
+            SCWindow *pw = probe ? gg_find_window(probe, pid, title, x, y, w, h) : nil;
+            if (pw) frame = pw.frame;
+            [probe release];
+        }
+        if (frame.size.width <= 0 || frame.size.height <= 0) {
+            if (err) *err = strdup("screen/mac: window has no frame");
+            return NULL;
+        }
+        // Pixels = points x the backing scale of the screen the window is on.
+        double scale = [[NSScreen mainScreen] backingScaleFactor];
+        for (NSScreen *s in [NSScreen screens]) {
+            if (CGRectContainsPoint(s.frame, CGPointMake(frame.origin.x, frame.origin.y))) {
+                scale = s.backingScaleFactor;
+                break;
+            }
+        }
+        int tw = (int)llround(frame.size.width * scale), th = (int)llround(frame.size.height * scale);
+        gg_fit(tw, th, max_edge, &tw, &th);
+        char *werr = NULL;
+        CGImageRef img = gg_capture_window_sck(pid, title, frame.origin.x, frame.origin.y, frame.size.width, frame.size.height, tw, th, 4.0, show_cursor, &werr);
+        if (werr) {
+            if (err) *err = werr; else free(werr);
+            return NULL;
+        }
+        if (!img) {
+            if (err) *err = strdup("screen/mac: window capture failed");
+            return NULL;
+        }
+        uint8_t *buf = gg_image_to_rgba(img, tw, th, out_w, out_h, out_stride);
+        CGImageRelease(img);
+        if (!buf && err) *err = strdup("screen/mac: out of memory");
+        return buf;
+#else
+        if (err) *err = strdup("screen/mac: window capture needs ScreenCaptureKit (cgo build)");
+        return NULL;
+#endif
+    }
+}
 
 // --- continuous capture (ScreenCaptureKit stream) ---------------------------
 //
@@ -622,8 +745,19 @@ static NSSet *gg_leaf_roles(void) {
     return s;
 }
 
+// gg_ax_actions lists the action names an element supports (AXPress,
+// AXConfirm, AXScrollToVisible, ...): what a background action can do with it.
+static NSArray *gg_ax_actions(AXUIElementRef el) {
+    CFArrayRef names = NULL;
+    if (AXUIElementCopyActionNames(el, &names) != kAXErrorSuccess || !names) return nil;
+    NSArray *out = [(NSArray *)names copy];
+    CFRelease(names);
+    return [out autorelease];
+}
+
 static void gg_ax_walk(AXUIElementRef el, int depth, int max_depth, int max_nodes, int child_cap,
-                       double deadline, NSMutableArray *els, int *nodes, NSString **truncated,
+                       double deadline, NSMutableArray *els, NSMutableArray *handles, int *action_queries,
+                       int *nodes, NSString **truncated,
                        NSString *parent_path) {
     if (depth > max_depth) {
         if (!*truncated) *truncated = @"depth";
@@ -662,7 +796,7 @@ static void gg_ax_walk(AXUIElementRef el, int depth, int max_depth, int max_node
         label = [[label substringToIndex:500] stringByAppendingString:@"…"];
     }
     if (has_frame || label.length > 0) {
-        [els addObject:@{
+        NSMutableDictionary *d = [NSMutableDictionary dictionaryWithDictionary:@{
             @"role": role,
             @"label": label ?: @"",
             @"x": @(has_frame ? x : 0),
@@ -675,6 +809,17 @@ static void gg_ax_walk(AXUIElementRef el, int depth, int max_depth, int max_node
             @"interactive": @([gg_interactive_roles() containsObject:role]),
             @"secure": @(secure)
         }];
+        // One IPC per interactive element, bounded: the actions tell the
+        // planner what a background (accessibility) action can do here.
+        if ([gg_interactive_roles() containsObject:role] && *action_queries < 200) {
+            (*action_queries)++;
+            NSArray *acts = gg_ax_actions(el);
+            if (acts.count) d[@"actions"] = acts;
+        }
+        [els addObject:d];
+        // handles[i] is the live AXUIElement of els[i] for the snapshot's
+        // lifetime; the element stays addressable after the walk returns.
+        if (handles) [handles addObject:(id)el];
     }
     // Leaf roles have no useful children, and a huge child list (a terminal
     // grid, a 500-row table) would eat the budget: skip both and let the
@@ -695,7 +840,7 @@ static void gg_ax_walk(AXUIElementRef el, int depth, int max_depth, int max_node
     for (CFIndex i = 0; i < n; i++) {
         AXUIElementRef kid = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
         if (!kid || CFGetTypeID(kid) != AXUIElementGetTypeID()) continue;
-        gg_ax_walk(kid, depth + 1, max_depth, max_nodes, child_cap, deadline, els, nodes, truncated, path);
+        gg_ax_walk(kid, depth + 1, max_depth, max_nodes, child_cap, deadline, els, handles, action_queries, nodes, truncated, path);
         if (*nodes >= max_nodes || CACurrentMediaTime() > deadline) {
             if (!*truncated) *truncated = *nodes >= max_nodes ? @"nodes" : @"time";
             break;
@@ -723,14 +868,29 @@ static pid_t gg_frontmost_window_owner(void) {
     return owner;
 }
 
+// gg_ax_snap is a retained walk: the live AXUIElements of the reported list
+// (same order) plus the application element, so an action can address an
+// element after the walk returned. Freed with gg_ax_snap_free.
+typedef struct {
+    NSMutableArray *handles;   // AXUIElementRef per reported element
+    AXUIElementRef app;
+    pid_t pid;
+} gg_ax_snap;
+
 // gg_ax_walk_app walks one process and returns the result dictionary, or
-// nil when the process has no accessibility element.
-static NSDictionary *gg_ax_walk_app(pid_t pid, int max_depth, int max_nodes, int budget_ms, int child_cap) {
+// nil when the process has no accessibility element. *out_snap, when given,
+// receives the retained elements (caller frees); otherwise they are released.
+static NSDictionary *gg_ax_walk_app(pid_t pid, int max_depth, int max_nodes, int budget_ms, int child_cap,
+                                    gg_ax_snap **out_snap) {
     NSRunningApplication *info = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     AXUIElementRef app = AXUIElementCreateApplication(pid);
     if (!app) {
         return nil;
     }
+    // A hung or busy app must not stall the walk for the default 6 s per
+    // message: every attribute read and action through this element (and the
+    // elements derived from it) gives up after 1 s and reports the error.
+    AXUIElementSetMessagingTimeout(app, 1.0);
     // Chromium and Electron apps only build their accessibility tree once
     // an assistive client announces itself, the way VoiceOver and
     // ChromeDriver do by setting AXEnhancedUserInterface on the
@@ -753,6 +913,8 @@ static NSDictionary *gg_ax_walk_app(pid_t pid, int max_depth, int max_nodes, int
     if (budget_ms <= 0) budget_ms = 2500;
     double deadline = CACurrentMediaTime() + (double)budget_ms / 1000.0;
     NSMutableArray *els = [NSMutableArray array];
+    NSMutableArray *handles = out_snap ? [[NSMutableArray alloc] init] : nil;
+    int action_queries = 0;
     int nodes = 0;
     NSString *truncated = nil;
 
@@ -775,7 +937,7 @@ static NSDictionary *gg_ax_walk_app(pid_t pid, int max_depth, int max_nodes, int
                         if (!menu || CFGetTypeID(menu) != AXUIElementGetTypeID()) continue;
                         if (gg_ax_frame(menu, &mx, &my, &mw, &mh) && mw > 0 && mh > 0) {
                             NSString *mpath = [NSString stringWithFormat:@"/AXMenuBar[0]/AXMenuBarItem[%ld]", (long)i];
-                            gg_ax_walk(menu, 0, max_depth, max_nodes, child_cap, deadline, els, &nodes, &truncated, mpath);
+                            gg_ax_walk(menu, 0, max_depth, max_nodes, child_cap, deadline, els, handles, &action_queries, &nodes, &truncated, mpath);
                         }
                     }
                     CFRelease(menus);
@@ -786,7 +948,7 @@ static NSDictionary *gg_ax_walk_app(pid_t pid, int max_depth, int max_nodes, int
         CFRelease(mbar);
     }
 
-    gg_ax_walk(app, 0, max_depth, max_nodes, child_cap, deadline, els, &nodes, &truncated, @"");
+    gg_ax_walk(app, 0, max_depth, max_nodes, child_cap, deadline, els, handles, &action_queries, &nodes, &truncated, @"");
 
     NSString *win = @"";
     CFTypeRef fw = NULL;
@@ -806,29 +968,51 @@ static NSDictionary *gg_ax_walk_app(pid_t pid, int max_depth, int max_nodes, int
         @"truncated_reason": truncated ?: @"",
         @"elements": els
     };
+    if (out_snap) {
+        gg_ax_snap *s = (gg_ax_snap *)malloc(sizeof(gg_ax_snap));
+        if (s) {
+            s->handles = handles;
+            s->app = app;
+            s->pid = pid;
+            *out_snap = s;
+            return out;
+        }
+    }
+    if (handles) CFRelease(handles);
     CFRelease(app);
-        return out;
+    return out;
 }
 
-char *gg_ax_tree(int max_depth, int max_nodes, int budget_ms, int child_cap) {
+// gg_ax_tree_snap walks the frontmost application (pid 0) or a given process
+// and hands out a snapshot handle with the JSON. The JSON must be freed with
+// gg_free_string, the snapshot with gg_ax_snap_free.
+char *gg_ax_tree_snap(int pid, int max_depth, int max_nodes, int budget_ms, int child_cap, uintptr_t *out_snap) {
     @autoreleasepool {
-        // The frontmost application is the first candidate. A process that
-        // just died stays registered as frontmost until something else is
-        // activated, and its tree is empty (seen live: after the browser of
-        // the previous task was killed, every walk of the next one returned 0
-        // elements for the window owner of the frontmost normal window).
         NSMutableArray *candidates = [NSMutableArray array];
-        NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
-        if (front && !front.terminated) [candidates addObject:@(front.processIdentifier)];
-        pid_t owner = gg_frontmost_window_owner();
-        if (owner > 0 && ![candidates containsObject:@(owner)]) [candidates addObject:@(owner)];
+        if (pid <= 0) {
+            // The frontmost application is the first candidate. A process that
+            // just died stays registered as frontmost until something else is
+            // activated, and its tree is empty (seen live: after the browser of
+            // the previous task was killed, every walk of the next one returned 0
+            // elements for the window owner of the frontmost normal window).
+            NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+            if (front && !front.terminated) [candidates addObject:@(front.processIdentifier)];
+            pid_t owner = gg_frontmost_window_owner();
+            if (owner > 0 && ![candidates containsObject:@(owner)]) [candidates addObject:@(owner)];
+        } else {
+            [candidates addObject:@(pid)];
+        }
         if (candidates.count == 0) {
             return strdup("{\"error\":\"no frontmost application\"}");
         }
         NSDictionary *out = nil;
+        gg_ax_snap *snap = NULL;
         for (NSNumber *cand in candidates) {
-            NSDictionary *res = gg_ax_walk_app(cand.intValue, max_depth, max_nodes, budget_ms, child_cap);
+            gg_ax_snap *cand_snap = NULL;
+            NSDictionary *res = gg_ax_walk_app(cand.intValue, max_depth, max_nodes, budget_ms, child_cap, &cand_snap);
             if (!res) continue;
+            if (snap) gg_ax_snap_free((uintptr_t)snap); // an earlier candidate with no elements: superseded
+            snap = cand_snap;
             out = res;
             if ([res[@"elements"] count] > 0) break;
         }
@@ -836,11 +1020,212 @@ char *gg_ax_tree(int max_depth, int max_nodes, int budget_ms, int child_cap) {
             return strdup("{\"error\":\"cannot create application element\"}");
         }
         NSData *json = [NSJSONSerialization dataWithJSONObject:out options:0 error:NULL];
-        if (!json) return NULL;
+        if (!json) {
+            gg_ax_snap_free((uintptr_t)snap);
+            return NULL;
+        }
         NSString *s = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
         char *res = s ? strdup([s UTF8String]) : NULL;
         [s release];
+        if (!res) {
+            gg_ax_snap_free((uintptr_t)snap);
+            return NULL;
+        }
+        if (out_snap) *out_snap = (uintptr_t)snap; else gg_ax_snap_free((uintptr_t)snap);
         return res;
+    }
+}
+
+char *gg_ax_tree(int max_depth, int max_nodes, int budget_ms, int child_cap) {
+    return gg_ax_tree_snap(0, max_depth, max_nodes, budget_ms, child_cap, NULL);
+}
+
+void gg_ax_snap_free(uintptr_t h) {
+    gg_ax_snap *s = (gg_ax_snap *)h;
+    if (!s) return;
+    if (s->handles) CFRelease(s->handles);
+    if (s->app) CFRelease(s->app);
+    free(s);
+}
+
+static AXUIElementRef gg_ax_el(gg_ax_snap *s, int idx) {
+    if (!s || !s->handles || idx < 0 || idx >= CFArrayGetCount((CFArrayRef)s->handles)) return NULL;
+    AXUIElementRef el = (AXUIElementRef)CFArrayGetValueAtIndex((CFArrayRef)s->handles, idx);
+    return (el && CFGetTypeID(el) == AXUIElementGetTypeID()) ? el : NULL;
+}
+
+// gg_ax_error maps an AXError to the message Go reports.
+static char *gg_ax_error(const char *what, AXError err) {
+    const char *reason = "unknown error";
+    switch (err) {
+        case kAXErrorFailure: reason = "the application rejected the request"; break;
+        case kAXErrorIllegalArgument: reason = "illegal argument"; break;
+        case kAXErrorInvalidUIElement: reason = "the element is gone (the app closed or rebuilt its UI); observe again"; break;
+        case kAXErrorCannotComplete: reason = "the application did not answer in time (busy or hung)"; break;
+        case kAXErrorAttributeUnsupported: reason = "the element does not support this attribute"; break;
+        case kAXErrorActionUnsupported: reason = "the element supports no such action"; break;
+        case kAXErrorNotificationUnsupported: reason = "notification unsupported"; break;
+        case kAXErrorNotImplemented: reason = "not implemented by the application"; break;
+        default: break;
+    }
+    char buf[256];
+    snprintf(buf, sizeof(buf), "%s: %s (AXError %d)", what, reason, (int)err);
+    return strdup(buf);
+}
+
+char *gg_ax_perform(uintptr_t h, int idx, const char *action) {
+    @autoreleasepool {
+        AXUIElementRef el = gg_ax_el((gg_ax_snap *)h, idx);
+        if (!el) return strdup("element index out of range: observe again");
+        CFStringRef name = CFStringCreateWithCString(NULL, action ?: "", kCFStringEncodingUTF8);
+        AXError err = AXUIElementPerformAction(el, name);
+        CFRelease(name);
+        return err == kAXErrorSuccess ? NULL : gg_ax_error(action ?: "action", err);
+    }
+}
+
+char *gg_ax_set_value(uintptr_t h, int idx, const char *value) {
+    @autoreleasepool {
+        AXUIElementRef el = gg_ax_el((gg_ax_snap *)h, idx);
+        if (!el) return strdup("element index out of range: observe again");
+        CFStringRef v = CFStringCreateWithCString(NULL, value ?: "", kCFStringEncodingUTF8);
+        AXError err = AXUIElementSetAttributeValue(el, kAXValueAttribute, v);
+        CFRelease(v);
+        return err == kAXErrorSuccess ? NULL : gg_ax_error("set value", err);
+    }
+}
+
+// gg_ax_insert_text sets the selected text range of a text element: text goes
+// in at the caret (or replaces the selection) without a keystroke, so the
+// app needs neither focus nor the frontmost slot.
+char *gg_ax_insert_text(uintptr_t h, int idx, const char *text) {
+    @autoreleasepool {
+        AXUIElementRef el = gg_ax_el((gg_ax_snap *)h, idx);
+        if (!el) return strdup("element index out of range: observe again");
+        CFStringRef v = CFStringCreateWithCString(NULL, text ?: "", kCFStringEncodingUTF8);
+        AXError err = AXUIElementSetAttributeValue(el, CFSTR("AXSelectedText"), v);
+        CFRelease(v);
+        return err == kAXErrorSuccess ? NULL : gg_ax_error("insert text", err);
+    }
+}
+
+char *gg_ax_set_focused(uintptr_t h, int idx, int focused) {
+    @autoreleasepool {
+        AXUIElementRef el = gg_ax_el((gg_ax_snap *)h, idx);
+        if (!el) return strdup("element index out of range: observe again");
+        AXError err = AXUIElementSetAttributeValue(el, kAXFocusedAttribute, focused ? kCFBooleanTrue : kCFBooleanFalse);
+        return err == kAXErrorSuccess ? NULL : gg_ax_error("set focused", err);
+    }
+}
+
+// gg_ax_value reads an element's value; *err is set (free with gg_free_string)
+// when NULL is returned.
+char *gg_ax_value(uintptr_t h, int idx, char **err) {
+    @autoreleasepool {
+        AXUIElementRef el = gg_ax_el((gg_ax_snap *)h, idx);
+        if (!el) {
+            if (err) *err = strdup("element index out of range: observe again");
+            return NULL;
+        }
+        CFTypeRef v = NULL;
+        AXError e = AXUIElementCopyAttributeValue(el, kAXValueAttribute, &v);
+        if (e != kAXErrorSuccess) {
+            if (err) *err = gg_ax_error("read value", e);
+            return NULL;
+        }
+        if (!v) return strdup("");
+        char *out = NULL;
+        if (CFGetTypeID(v) == CFStringGetTypeID()) {
+            out = strdup([(__bridge NSString *)v UTF8String]);
+        } else {
+            out = strdup("");
+        }
+        CFRelease(v);
+        return out;
+    }
+}
+
+// gg_ax_focused returns the app's own focused element (what the app would
+// type into), or NULL when it has none. Caller releases. It lives on even when
+// the app is not frontmost: typing by value goes there.
+static AXUIElementRef gg_ax_focused(gg_ax_snap *s) {
+    if (!s || !s->app) return NULL;
+    CFTypeRef f = NULL;
+    if (AXUIElementCopyAttributeValue(s->app, kAXFocusedUIElementAttribute, &f) != kAXErrorSuccess || !f) return NULL;
+    if (CFGetTypeID(f) != AXUIElementGetTypeID()) {
+        CFRelease(f);
+        return NULL;
+    }
+    return (AXUIElementRef)f;
+}
+
+// gg_ax_focused_index reports which reported element is the app's focused
+// one, or -1.
+int gg_ax_focused_index(uintptr_t h) {
+    @autoreleasepool {
+        gg_ax_snap *s = (gg_ax_snap *)h;
+        AXUIElementRef f = gg_ax_focused(s);
+        if (!f) return -1;
+        int idx = -1;
+        if (s && s->handles) {
+            for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)s->handles); i++) {
+                if (CFEqual(f, CFArrayGetValueAtIndex((CFArrayRef)s->handles, i))) {
+                    idx = (int)i;
+                    break;
+                }
+            }
+        }
+        CFRelease(f);
+        return idx;
+    }
+}
+
+char *gg_ax_focused_insert_text(uintptr_t h, const char *text) {
+    @autoreleasepool {
+        AXUIElementRef f = gg_ax_focused((gg_ax_snap *)h);
+        if (!f) return strdup("the application has no focused element; pass ref=@dN of a text field");
+        CFStringRef v = CFStringCreateWithCString(NULL, text ?: "", kCFStringEncodingUTF8);
+        AXError err = AXUIElementSetAttributeValue(f, CFSTR("AXSelectedText"), v);
+        CFRelease(v);
+        CFRelease(f);
+        return err == kAXErrorSuccess ? NULL : gg_ax_error("insert text into the focused element", err);
+    }
+}
+
+char *gg_ax_focused_set_value(uintptr_t h, const char *value) {
+    @autoreleasepool {
+        AXUIElementRef f = gg_ax_focused((gg_ax_snap *)h);
+        if (!f) return strdup("the application has no focused element; pass ref=@dN of a text field");
+        CFStringRef v = CFStringCreateWithCString(NULL, value ?: "", kCFStringEncodingUTF8);
+        AXError err = AXUIElementSetAttributeValue(f, kAXValueAttribute, v);
+        CFRelease(v);
+        CFRelease(f);
+        return err == kAXErrorSuccess ? NULL : gg_ax_error("set the focused element's value", err);
+    }
+}
+
+int gg_find_pid(const char *query) {
+    @autoreleasepool {
+        if (!query || !*query) return 0;
+        NSString *q = [NSString stringWithUTF8String:query];
+        NSInteger numeric = [q integerValue];
+        if (numeric > 0 && [[NSString stringWithFormat:@"%ld", (long)numeric] isEqualToString:q]) {
+            return (int)numeric;
+        }
+        NSArray *apps = [NSRunningApplication runningApplicationsWithBundleIdentifier:q];
+        if (apps.count > 0) return (int)[(NSRunningApplication *)apps[0] processIdentifier];
+        for (NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+            if ([app.localizedName caseInsensitiveCompare:q] == NSOrderedSame) return (int)app.processIdentifier;
+        }
+        // A prefix matches too ("Text" for TextEdit); among several matches
+        // a running one wins.
+        NSRunningApplication *best = nil;
+        for (NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+            if ([app.localizedName rangeOfString:q options:NSCaseInsensitiveSearch | NSAnchoredSearch].location != NSNotFound) {
+                if (!best || (best.terminated && !app.terminated)) best = app;
+            }
+        }
+        return best ? (int)best.processIdentifier : 0;
     }
 }
 

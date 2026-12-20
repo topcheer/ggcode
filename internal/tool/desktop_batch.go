@@ -54,6 +54,21 @@ func runDesktopBatch(ctx context.Context, top desktopParams) (Result, error) {
 			break
 		}
 		clampDesktopDefaults(&sp)
+		// Items cannot override the batch's mode (clamp already defaulted
+		// an empty one to drive): background/guide apply to every item.
+		if top.Mode == "background" || top.Mode == "guide" {
+			sp.Mode = top.Mode
+		}
+		if sp.App == "" {
+			sp.App = top.App // and the batch's target app
+		}
+		if pid, err := desktopTargetPIDFor(sp); err != nil {
+			lines = append(lines, fmt.Sprintf("%d. app: %v", i+1, err))
+			failed = true
+			break
+		} else {
+			sp.appPID = pid
+		}
 		if top.Mode == "guide" && desktopGuideBlocks(sp.Action, sp.Open) {
 			sp.DryRun = true // guide mode never acts; the item is described instead
 			sp.Mode = top.Mode
@@ -132,7 +147,7 @@ func waitForDesktop(ctx context.Context, p desktopParams) (Result, error) {
 	start := time.Now()
 	var lastWindow, lastMatch string
 	for {
-		info, err := desktopFrontmostElements(ctx, minInt(p.MaxDepth, 6))
+		info, err := desktopAppElements(ctx, minInt(p.MaxDepth, 6), p.appPID)
 		if err != nil {
 			return Result{}, fmt.Errorf("wait_for: %w", err)
 		}

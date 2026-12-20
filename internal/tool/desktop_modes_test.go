@@ -78,13 +78,14 @@ func TestDesktopBackgroundModeObservesWithoutCapture(t *testing.T) {
 	p := desktopParams{Action: "click", Observe: "auto", Mode: "background", SettleMs: 1}
 	res := observeDesktopAfter(context.Background(), p, Result{Content: "OK"})
 	if len(res.Images) != 0 {
-		t.Fatalf("background observation attached %d image(s); it must never capture pixels", len(res.Images))
+		t.Fatalf("background observation attached %d image(s); it must never capture the display", len(res.Images))
 	}
-	if !strings.Contains(res.Content, "[background mode: no screen capture") {
+	if !strings.Contains(res.Content, "[background mode:") {
 		t.Errorf("background note missing: %q", res.Content)
 	}
-	// Even observe=screenshot (image only) yields the element list instead
-	// of a picture, since there is no picture.
+	// Even observe=screenshot (image only) yields the element list (and at
+	// most the target window), since the display is never captured in
+	// background mode.
 	p2 := desktopParams{Action: "click", Observe: "screenshot", Mode: "background", SettleMs: 1}
 	res = observeDesktopAfter(context.Background(), p2, Result{Content: "OK"})
 	if len(res.Images) != 0 || !strings.Contains(res.Content, "background mode") {

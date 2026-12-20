@@ -14,6 +14,7 @@ import (
 	"fmt"
 	goimage "image"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,16 @@ type desktopElement struct {
 	Enabled     bool    `json:"enabled"`
 	Path        string  `json:"path,omitempty"`
 	Interactive bool    `json:"interactive,omitempty"`
+	// Actions are the accessibility actions the element supports ("AXPress",
+	// "AXConfirm", ...): what a background action can do with it.
+	Actions []string `json:"actions,omitempty"`
+	// AX is the element's index in the retained accessibility snapshot the
+	// observation kept (macOS native walk), -1 when there is none. It is
+	// what a background action resolves a ref to; never shown to the model.
+	AX int `json:"-"`
+	// Value is a text field's content (never a secure field's).
+	Value  string `json:"value,omitempty"`
+	Secure bool   `json:"secure,omitempty"`
 }
 
 func (e desktopElement) centerX() int { return int(e.X + e.W/2) }
@@ -250,15 +261,27 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 	var sb strings.Builder
 	sb.WriteString(desktopObserveHeader(p, settle))
 
-	target, targetErr := desktopCaptureTarget(ctx, p.Capture)
-	if targetErr != nil || target.W <= 0 || target.H <= 0 {
-		w, h, _, sizeErr := desktopPrimaryLogicalSize(ctx)
-		target = desktopCaptureRect{X: 0, Y: 0, W: w, H: h, Kind: "display", Label: "primary display"}
-		if targetErr == nil {
-			targetErr = errors.New("empty capture target")
-		}
-		if sizeErr != nil && w <= 0 {
-			targetErr = fmt.Errorf("capture target: %v (display size: %v)", targetErr, sizeErr)
+	// Background mode frames the target app's window from the walk below: no
+	// capture-target query (an osascript round-trip that can stall on a busy
+	// or headless session) and no display size lookup.
+	background := p.Mode == "background"
+	var target desktopCaptureRect
+	var targetErr error
+	if background {
+		target = desktopCaptureRect{X: 0, Y: 0, W: 1 << 30, H: 1 << 30, Kind: "display", Label: "screen"}
+	} else {
+		target, targetErr = desktopCaptureTarget(ctx, p.Capture)
+	}
+	if !background {
+		if targetErr != nil || target.W <= 0 || target.H <= 0 {
+			w, h, _, sizeErr := desktopPrimaryLogicalSize(ctx)
+			target = desktopCaptureRect{X: 0, Y: 0, W: w, H: h, Kind: "display", Label: "primary display"}
+			if targetErr == nil {
+				targetErr = errors.New("empty capture target")
+			}
+			if sizeErr != nil && w <= 0 {
+				targetErr = fmt.Errorf("capture target: %v (display size: %v)", targetErr, sizeErr)
+			}
 		}
 	}
 	if target.MaxWidth <= 0 {
@@ -268,18 +291,18 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 	// The accessibility walk and the screenshot are independent read-only
 	// processes; run them concurrently so the observation costs roughly the
 	// slower of the two instead of their sum.
-	background := p.Mode == "background"
 	if background {
-		// Background mode never captures pixels (works without Screen
-		// Recording and leaves shared screens private): the element list is
-		// the whole observation, in screen points.
+		// Background mode observes the target app (the frontmost one unless
+		// app names another) through accessibility and captures only its
+		// window, through the compositor: nothing is raised or focused. The
+		// window is known only after the walk, so the capture follows it.
 		p.Observe = "auto"
 	}
 	var walkCh chan desktopWalkResult
 	if p.Observe != "screenshot" || background {
 		walkCh = make(chan desktopWalkResult, 1)
 		safego.Go("desktop-observe-walk", func() {
-			info, err := desktopFrontmostElements(ctx, p.MaxDepth)
+			info, err := desktopAppElements(ctx, p.MaxDepth, p.appPID)
 			walkCh <- desktopWalkResult{info: info, err: err}
 		})
 	}
@@ -291,7 +314,6 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 	var shotErr error
 	if background {
 		shotErr = errDesktopBackground
-		sb.WriteString("\n[background mode: no screen capture - element list only, SCREEN coordinates in logical points]")
 	} else {
 		shot, imgScale, rawPath, rawScale, shotErr = captureDesktopObserve(ctx, target, p)
 		if shotErr != nil {
@@ -322,6 +344,28 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 		return res
 	}
 	info := walk.info
+	if background {
+		// The walked app's window: captured without raising it when Screen
+		// Recording is granted, else listed only. With a picture the element
+		// list is rendered in its coordinates, as in drive mode.
+		bgShot, wr, ok, note := desktopBackgroundWindowCapture(p.appPID, info, screenshotOutWidth(image.ScreenshotOptions{}))
+		if ok {
+			shot, shotErr = bgShot, nil
+			res.Images = append(res.Images, shot)
+			target = desktopCaptureRect{X: wr.X, Y: wr.Y, W: wr.W, H: wr.H, Kind: "window", Label: "background window", MaxWidth: shot.Width}
+			if wr.W > 0 {
+				// Points per picture pixel (the view divides by it).
+				imgScale = float64(wr.W) / float64(shot.Width)
+			}
+			sb.WriteString(desktopBackgroundObserveNote(info.App, p.appPID, true, ""))
+			sb.WriteString(describeDesktopCapture(target, shot, imgScale))
+		} else {
+			if wr.W > 0 && !info.Bounds.Valid {
+				info.Bounds = desktopWindow{X: float64(wr.X), Y: float64(wr.Y), W: float64(wr.W), H: float64(wr.H), Valid: true}
+			}
+			sb.WriteString(desktopBackgroundObserveNote(info.App, p.appPID, false, note))
+		}
+	}
 	if info.App != "" {
 		fmt.Fprintf(&sb, "\nFrontmost: %s", info.App)
 		if info.Window != "" {
@@ -369,7 +413,7 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 	}
 	lines, hidden := renderDesktopElements(els, cap, view)
 	if len(lines) > 0 {
-		if background {
+		if background && shotErr != nil {
 			sb.WriteString("\nElements (SCREEN coordinates, logical points from the top-left of the primary display; refs valid until the next snapshot_ui/observation):")
 		} else {
 			sb.WriteString("\nElements (IMAGE coordinates - they match the picture; refs valid until the next snapshot_ui/observation):")
@@ -912,6 +956,18 @@ func filterDesktopContainerRoles(els []desktopElement) []desktopElement {
 // renderDesktopElements formats interactive elements first (then labelled
 // static text), capping the list and reporting how many were left out.
 // Coordinates are rendered in the observation image's frame (view).
+// desktopValuePreviewRunes bounds a field value shown in the element list.
+const desktopValuePreviewRunes = 60
+
+// desktopValuePreview shortens a field value for the element list.
+func desktopValuePreview(v string) string {
+	r := []rune(v)
+	if len(r) <= desktopValuePreviewRunes {
+		return v
+	}
+	return string(r[:desktopValuePreviewRunes]) + "..."
+}
+
 func renderDesktopElements(els []desktopElement, cap int, view desktopView) ([]string, int) {
 	var interactive, other []desktopElement
 	for _, e := range els {
@@ -940,6 +996,12 @@ func renderDesktopElements(els []desktopElement, cap int, view desktopView) ([]s
 		ix, iy, iw, ih := view.init(e)
 		line := fmt.Sprintf("%s %-11s %s center (%d,%d) %dx%d",
 			e.Ref, role, desktopLabelQuote(e.Label), int(ix+iw/2), int(iy+ih/2), int(iw), int(ih))
+		if acts := desktopShortActions(e.Actions); acts != "" {
+			line += " ax:" + acts
+		}
+		if e.Value != "" && !e.Secure {
+			line += " value=" + strconv.Quote(desktopValuePreview(e.Value))
+		}
 		lines = append(lines, line)
 	}
 	return lines, hidden
@@ -1046,10 +1108,17 @@ func renderDesktopSnapshotJSON(els []desktopElement, truncated bool) (string, er
 		Ref     string `json:"ref,omitempty"`
 		Center  []int  `json:"center,omitempty"`
 		Notes   string `json:"notes,omitempty"`
+		// Actions the element supports (what a background click can do) and a
+		// text field's content (never a secure field's).
+		Actions []string `json:"actions,omitempty"`
+		Value   string   `json:"value,omitempty"`
 	}
 	outEls := make([]out, 0, len(els)+1)
 	for _, e := range els {
-		o := out{Role: e.Role, Label: e.Label, Enabled: e.Enabled, Depth: e.Depth, Path: e.Path, Ref: e.Ref}
+		o := out{Role: e.Role, Label: e.Label, Enabled: e.Enabled, Depth: e.Depth, Path: e.Path, Ref: e.Ref, Actions: e.Actions}
+		if !e.Secure {
+			o.Value = desktopValuePreview(e.Value)
+		}
 		if e.hasFrame() {
 			o.Frame = &frame{e.X, e.Y, e.W, e.H}
 			o.Center = []int{e.centerX(), e.centerY()}

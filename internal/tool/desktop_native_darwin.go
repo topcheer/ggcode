@@ -64,8 +64,32 @@ func nativeKeyComboEvents(parts []string) ([]screen.Event, bool) {
 	return evs, true
 }
 
+// nativeMinDepth is the depth floor of the native accessibility walk.
+const nativeMinDepth = 14
+
+// desktopWalkBudget is the native walk's time budget.
+func desktopWalkBudget() time.Duration {
+	return time.Duration(desktopWalkBudgetMs) * time.Millisecond
+}
+
+// desktopInfoFromAX converts a bridge walk into the tool's element list;
+// element i keeps index i as its handle (AX) for background actions.
+func desktopInfoFromAX(res mac.AXTreeResult) desktopFrontmostInfo {
+	els := make([]desktopElement, 0, len(res.Elements))
+	for i, el := range res.Elements {
+		els = append(els, desktopElement{
+			Role: el.Role, Label: el.Label,
+			X: el.X, Y: el.Y, W: el.W, H: el.H,
+			Depth: el.Depth, Enabled: el.Enabled, Path: el.Path, Interactive: el.Interactive,
+			Actions: el.Actions, Secure: el.Secure, AX: i,
+		})
+	}
+	return desktopFrontmostInfo{App: res.App, Window: res.Window, Elements: els, Truncated: res.Truncated, Truncation: res.TruncatedReason}
+}
+
 // desktopFrontmostElementsNative walks the frontmost app's accessibility tree
-// through the native bridge. ok=false falls back to the JXA walker.
+// through the native bridge, keeping the element handles for background
+// actions. ok=false falls back to the JXA walker.
 func desktopFrontmostElementsNative(maxDepth int) (desktopFrontmostInfo, bool) {
 	if !mac.Permissions().Accessibility {
 		return desktopFrontmostInfo{}, false
@@ -78,30 +102,10 @@ func desktopFrontmostElementsNative(maxDepth int) (desktopFrontmostInfo, bool) {
 	// depth (the node and time caps bound it), so the floor costs nothing,
 	// while the JXA fallback keeps the caller's depth for its per-round-trip
 	// cost.
-	const nativeMinDepth = 14
-	if maxDepth < nativeMinDepth {
-		maxDepth = nativeMinDepth
-	}
-	opts := mac.AXOptions{
-		MaxDepth: maxDepth,
-		MaxNodes: desktopWalkMaxNodes,
-		ChildCap: desktopWalkChildCap,
-		Budget:   time.Duration(desktopWalkBudgetMs) * time.Millisecond,
-	}
-	res, err := mac.AXTree(opts)
-	if err != nil {
+	info, snap, ok := desktopAXWalkDarwin(0, maxDepth)
+	if !ok {
 		return desktopFrontmostInfo{}, false
 	}
-	els := make([]desktopElement, 0, len(res.Elements))
-	for _, el := range res.Elements {
-		els = append(els, desktopElement{
-			Role: el.Role, Label: el.Label,
-			X: el.X, Y: el.Y, W: el.W, H: el.H,
-			Depth: el.Depth, Enabled: el.Enabled, Path: el.Path, Interactive: el.Interactive,
-		})
-	}
-	if d, ok := nativeMainDisplay(); ok {
-		cacheDesktopPrimarySize(int(d.WidthPt), int(d.HeightPt), d.Scale)
-	}
-	return desktopFrontmostInfo{App: res.App, Window: res.Window, Elements: els, Truncated: res.Truncated, Truncation: res.TruncatedReason}, true
+	setDesktopAXSnapshot(snap, info.App)
+	return info, true
 }

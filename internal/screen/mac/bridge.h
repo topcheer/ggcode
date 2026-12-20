@@ -59,4 +59,31 @@ char *gg_ax_tree(int max_depth, int max_nodes, int budget_ms, int child_cap);
 char *gg_focused_app(void);
 void gg_free_string(char *p);
 
+// Accessibility walk with a retained snapshot: the snapshot keeps the live
+// AXUIElement of every reported element (same index) plus the application
+// element, so an action can address an element after the walk. pid 0 walks the
+// frontmost app, pid > 0 that process (a background app). The JSON is freed
+// with gg_free_string, the snapshot with gg_ax_snap_free. Action entry points
+// return NULL on success and a malloc'd error string otherwise (gg_free_string).
+char *gg_ax_tree_snap(int pid, int max_depth, int max_nodes, int budget_ms, int child_cap, uintptr_t *out_snap);
+void gg_ax_snap_free(uintptr_t snap);
+char *gg_ax_perform(uintptr_t snap, int idx, const char *action);
+char *gg_ax_set_value(uintptr_t snap, int idx, const char *value);
+char *gg_ax_insert_text(uintptr_t snap, int idx, const char *text);
+char *gg_ax_set_focused(uintptr_t snap, int idx, int focused);
+char *gg_ax_value(uintptr_t snap, int idx, char **err);
+int gg_ax_focused_index(uintptr_t snap);
+char *gg_ax_focused_insert_text(uintptr_t snap, const char *text);
+char *gg_ax_focused_set_value(uintptr_t snap, const char *value);
+// gg_find_pid resolves a running application by name, bundle id or numeric
+// pid; 0 when nothing matches.
+int gg_find_pid(const char *query);
+
+// Captures one window of a process (RGBA, alpha 255) without raising it:
+// ScreenCaptureKit renders an occluded window; a minimized one has no pixels.
+// title and/or frame identify the window when a process has several. Returns
+// NULL on failure and sets *err (free with gg_free_string).
+uint8_t *gg_capture_window(int pid, const char *title, double x, double y, double w, double h, int max_edge, int show_cursor,
+                           int *out_w, int *out_h, int *out_stride, char **err);
+
 #endif

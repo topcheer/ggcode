@@ -120,7 +120,7 @@ func (DesktopControlTool) Parameters() json.RawMessage {
     "x": {"type": "integer", "description": "X coordinate (logical pixels from left). Required for mouse position actions."},
     "y": {"type": "integer", "description": "Y coordinate (logical pixels from top). Required for mouse position actions."},
     "text": {"type": "string", "description": "Text to type (for 'type') or key combo string (for 'key_combo'/'key_press') or app name (for 'launch_app'/'quit_app'/'focus_window') or menu path like 'File > Save' (for 'menu_select') or modifiers like 'cmd+shift' (for 'modifier_click') or URL/file path (for 'open') or window title substring (for 'set_window_bounds' on Linux/Windows). Key names: 'delete' is backspace on macOS but forward delete on Windows/Linux; use 'backspace' or 'forward-delete' (macOS only) for unambiguous behavior."},
-    "app": {"type": "string", "description": "Application name: to open the target with (for 'open'), or the app whose menu bar to use (for 'menu_select', default frontmost). Not yet honored for 'set_window_bounds': target that action's window via 'text' (title substring) on Linux/Windows, or the frontmost window on macOS."},
+    "app": {"type": "string", "description": "Application name. In mode=background it selects the application to observe and act on (the frontmost one when omitted) without raising it. Also: the app to open the target with (for 'open'), or whose menu bar to use (for 'menu_select'). Not yet honored for 'set_window_bounds': target that action's window via 'text' (title substring) on Linux/Windows, or the frontmost window on macOS."},
     "button": {"type": "string", "enum": ["left", "right", "middle"], "default": "left", "description": "Mouse button for click actions."},
     "direction": {"type": "string", "enum": ["up", "down"], "default": "down", "description": "Scroll direction."},
     "amount": {"type": "integer", "default": 1, "minimum": 1, "description": "Scroll amount (number of steps)."},
@@ -131,11 +131,11 @@ func (DesktopControlTool) Parameters() json.RawMessage {
     "timeout_ms": {"type": "integer", "default": 5000, "minimum": 1, "description": "Timeout for wait_and_click (polls for element)."},
     "observe": {"type": "string", "enum": ["auto", "screenshot", "full", "none"], "default": "auto", "description": "What to return after a state-changing action: auto = screenshot (logical 1:1) + interactive elements with @d refs; screenshot = image only (faster); full = image + whole accessibility tree; none = action text only."},
     "settle_ms": {"type": "integer", "default": 400, "minimum": 0, "maximum": 5000, "description": "Milliseconds to wait for the UI to react before observing (default 400; raise for slow apps/launches)."},
-    "ref": {"type": "string", "description": "Element reference from a previous snapshot_ui or observation, e.g. \"@d3\". click/double_click/triple_click/right_click/middle_click/modifier_click/type/scroll/move/drag/mouse_down/mouse_up then target the element's center instead of x/y (type clicks it first). Refs stay valid until the next snapshot."},
+    "ref": {"type": "string", "description": "Element reference from a previous snapshot_ui or observation, e.g. \"@d3\". click/double_click/triple_click/right_click/middle_click/modifier_click/type/scroll/move/drag/mouse_down/mouse_up then target the element's center instead of x/y (type clicks it first). In mode=background, click/type/scroll/key_press act on the element through accessibility (no pointer event): the ref is required for click and scroll. Refs stay valid until the next snapshot."},
     "index": {"type": "integer", "default": 0, "minimum": 0, "description": "For find_element/find_and_click/wait_and_click: 1-based match to use when several elements match; 0 = smallest-area match (default)."},
     "clear_first": {"type": "boolean", "default": false, "description": "For type: select-all (cmd+a / ctrl+a) before typing so existing field content is replaced."},
     "settle_mode": {"type": "string", "enum": ["fixed", "stable"], "default": "fixed", "description": "fixed: wait settle_ms then observe. stable: poll until two consecutive frames match (bounded by settle_ms, min 1.5s) - for slow apps."},
-    "mode": {"type": "string", "enum": ["drive", "background", "guide"], "default": "drive", "description": "How to work: drive = act and observe (default). background = observe through the accessibility tree only (element list with screen coordinates and @d refs, no screenshot): works without Screen Recording permission and never captures pixels - use on shared screens or for privacy. guide = navigate and read only: state-changing actions are validated and described (planned events, gate verdict, resolved target) but never executed - tell the human what to click."},
+    "mode": {"type": "string", "enum": ["drive", "background", "guide"], "default": "drive", "description": "How to work: drive = act and observe (default). background = operate an application without disturbing the user: observe/snapshot_ui walk the app (app=<name>, else frontmost) through accessibility, then click/type/scroll/key_press return act on the element the ref names - no pointer moves, nothing raised, the user's app keeps the keyboard; the observation captures at most that app's window (needs Screen Recording, else element list only). Pointer events, raw keystrokes and window moves are refused in this mode. guide = navigate and read only: state-changing actions are validated and described (planned events, gate verdict, resolved target) but never executed - tell the human what to click."},
     "capture": {"type": "string", "enum": ["auto", "window", "display"], "default": "auto", "description": "Observation capture target: auto = display under the mouse cursor (where you just acted); window = frontmost window only (far fewer tokens); display = primary display."},
     "observe_format": {"type": "string", "enum": ["jpeg", "png"], "default": "jpeg", "description": "Observation image format (jpeg quality 85 by default; png for pixel-exact UI)."},
     "observe_max_width": {"type": "integer", "default": 0, "minimum": 0, "description": "Downscale the observation image to at most this width (0 = 1:1 logical). Cheaper overviews; the header then reports the scale to apply to coordinates."},
@@ -193,6 +193,9 @@ type desktopParams struct {
 	// the resident capture ring and the moment the action was posted, so the
 	// settle waits for a frame captured after the action instead of polling.
 	settle *settleInput
+	// appPID is the resolved `app` (0 = frontmost), set by Execute / the batch
+	// loop: background mode observes and acts on that process.
+	appPID int
 }
 
 func normalizeModifiers(spec string) ([]string, error) {
@@ -405,6 +408,16 @@ func (t DesktopControlTool) Execute(ctx context.Context, input json.RawMessage) 
 		return Result{IsError: true, Content: fmt.Sprintf("mode %q is not one of drive, background, guide", params.Mode)}, nil
 	}
 	clampDesktopDefaults(&params)
+	if pid, err := desktopTargetPIDFor(params); err != nil {
+		return Result{IsError: true, Content: err.Error()}, nil
+	} else {
+		params.appPID = pid
+	}
+	if params.Mode == "background" && len(params.Actions) == 0 {
+		if reason, refuse := desktopBackgroundRefuses(params); refuse {
+			return Result{IsError: true, Content: desktopBackgroundMessage(reason)}, nil
+		}
+	}
 	if params.Mode == "guide" && desktopGuideBlocks(params.Action, params.Open) {
 		params.DryRun = true
 	}
@@ -430,6 +443,45 @@ func (t DesktopControlTool) Execute(ctx context.Context, input json.RawMessage) 
 	return annotateDesktopErrcode(releaseHeldIfCancelled(ctx, res)), nil
 }
 
+// desktopTargetPIDFor resolves `app` into a process for background mode's
+// observation and element actions. Other modes, and open/launch_app (where
+// `app` names the handler, which need not run), resolve nothing.
+func desktopTargetPIDFor(p desktopParams) (int, error) {
+	if p.Mode != "background" || p.App == "" || p.Action == "open" || p.Action == "launch_app" {
+		return 0, nil
+	}
+	return desktopTargetPID(p.App)
+}
+
+// desktopShortActions renders an element's accessibility actions compactly
+// for the element list ("press,confirm"). The bridge reports
+// NSAccessibility action descriptions, which may carry selector details on
+// further lines; only the name counts, and the common UI actions are hidden
+// when a richer set is present.
+func desktopShortActions(actions []string) string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(actions))
+	for i, a := range actions {
+		name := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(a, "AX")))
+		if j := strings.IndexAny(name, "\n\r"); j >= 0 {
+			name = name[:j]
+		}
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		if len(out) == desktopMaxListedActions {
+			out = append(out, fmt.Sprintf("+%d more", len(actions)-i))
+			break
+		}
+		out = append(out, name)
+	}
+	return strings.Join(out, ",")
+}
+
+const desktopMaxListedActions = 6
+
 // desktopGuideBlocks reports whether guide mode refuses to run the action:
 // everything that posts input, opens things or changes windows/apps, plus
 // menu_items when it would open the menu. Waiting, looking and asking stay
@@ -448,11 +500,18 @@ func desktopGuideBlocks(action string, open bool) bool {
 // and appends the observation. Shared by the single-action path and every
 // item of a batch.
 func runDesktopSingle(ctx context.Context, p desktopParams) (Result, error) {
+	// Background mode never posts pointer input: a refused action is
+	// refused before anything else (even before its ref is resolved).
+	if p.Mode == "background" {
+		if reason, refuse := desktopBackgroundRefuses(p); refuse {
+			return Result{IsError: true, Content: desktopBackgroundMessage(reason)}, nil
+		}
+	}
 	// A ref from a previous snapshot_ui / observation names an element; the
 	// registry holds its frame, so the action targets the element's center.
 	secure := false
 	if p.Ref != "" {
-		if !desktopActionAcceptsRef(p.Action) {
+		if !desktopActionAcceptsRef(p.Action) && !(p.Mode == "background" && p.Action == "key_press") {
 			return Result{IsError: true, Content: fmt.Sprintf("ref is not supported for action %q (use x/y or text)", p.Action)}, nil
 		}
 		e, ok := desktopRefElement(p.Ref)
@@ -475,6 +534,19 @@ func runDesktopSingle(ctx context.Context, p desktopParams) (Result, error) {
 	// names an irreversible action unless it is a back-out button.
 	if reason, risky := desktopHeuristicRisk(desktopTargetLabel(p)); risky && !p.ConfirmRisky {
 		return Result{IsError: true, Content: desktopRiskyMessage(reason)}, nil
+	}
+	// Background mode acts on the element through accessibility (after the
+	// same gates) and observes the target app: no pointer event, nothing raised.
+	if p.Mode == "background" {
+		if res, handled := desktopBackgroundAction(ctx, p); handled {
+			if res.IsError {
+				return annotateDesktopErrcode(res), nil
+			}
+			if p.Observe != "none" && desktopActionObserves(p) {
+				res = observeDesktopAfter(ctx, p, res)
+			}
+			return annotateDesktopErrcode(res), nil
+		}
 	}
 	// Pre-action frame for the change-driven settle. With the resident ring
 	// running (macOS ScreenCaptureKit stream) the settle reads frames from it,
