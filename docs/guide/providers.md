@@ -22,7 +22,7 @@ ggcode ships with presets for common providers. Each preset includes a default e
 | Kimi Coding | `kimi` | `https://api.moonshot.cn/v1` |
 | Volcengine Ark | `ark` | `https://ark.cn-beijing.volces.com/api/v3` |
 | GitHub Copilot | `github-copilot` | (uses GitHub OAuth) |
-| DevEco Code | `deveco` | (uses the DevEco Code CLI login) |
+| DevEco Code | `deveco` | (HUAWEI ID login: `ggcode login deveco`) |
 | AI Gateway | `ai-gateway` | `https://aihubmix.com/v1` |
 
 > Note: Moonshot/Kimi endpoints validate tool JSON Schemas more strictly than
@@ -121,9 +121,14 @@ With `request_timeout` set, the deadline is a **fail-fast contract**: when it fi
 ## DevEco Code (HUAWEI ID login)
 
 `deveco` is DevEco Code's built-in model channel. It issues no API key: the
-channel is opened by the login of the DevEco Code CLI (`deveco`).
+channel is opened by a HUAWEI ID login.
 
-1. Install the DevEco Code CLI and log in once: `deveco auth login` (a HUAWEI ID browser login).
+1. Log in once with ggcode itself: `ggcode login deveco`. It opens the same
+   HUAWEI ID page the DevEco Code CLI opens, takes the answer on a local
+   callback (`127.0.0.1:10101`, else `34567`-`34570`) and keeps the session in
+   ggcode's credential store (`~/.ggcode/provider_auth.json`); the DevEco Code
+   CLI does not have to be installed. A login made with the CLI
+   (`deveco auth login`) is used as well when ggcode has none of its own.
 2. Point ggcode at the vendor:
 
 ```yaml
@@ -132,10 +137,10 @@ endpoint: cn
 model: DeepSeek-V4.1-Flash-1017   # or GLM-5.3
 ```
 
-That is all. ggcode reads the CLI's login where the CLI keeps it
-(`~/.config/deveco`, or `DEVECO_CONFIG_DIR`), mints the channel's 30-minute
-access token itself and renews it while a session runs. Nothing is copied into
-ggcode's own credential store.
+That is all. ggcode mints the channel's 30-minute access token itself and
+renews it while a session runs. An expired login is reported with the command
+that renews it; ggcode's own login is dropped again with
+`ggcode login deveco --logout` (the CLI's login is not ggcode's to remove).
 
 | Model | Context | Max output | Notes |
 |-------|---------|------------|-------|
@@ -179,9 +184,9 @@ impersonate:
     User-Agent: deveco/0.2.6
 ```
 
-> The integration follows the CLI's private login storage and its token
-> endpoint; neither is a documented contract. If a CLI update changes them,
-> log in again with the current CLI and update ggcode.
+> The integration follows the CLI's login flow, its private login storage and
+> its token endpoint; none of them is a documented contract. If a CLI update
+> changes them, log in again with the current CLI and update ggcode.
 
 ## Custom Vendors
 
