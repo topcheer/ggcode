@@ -378,22 +378,15 @@ func (h *TaskHandler) executeAgent(ctx context.Context, perm *SkillPermission, s
 		return "", fmt.Errorf("no agent available for skill %s", skill)
 	}
 
-	maxIter := perm.MaxIterations
-
-	reg := h.agent.ToolRegistry()
-	if len(perm.AllowedTools) > 0 {
-		reg = restrictRegistry(reg, perm.AllowedTools)
+	a, err := h.newTaskChildAgent(perm, skill)
+	if err != nil {
+		return "", err
 	}
-	a := agent.NewAgent(h.agent.Provider(), reg, h.agent.SystemPrompt(), maxIter)
-	h.propagateWorkingDir(a)
-	// a remote peer's request is bound by the refusal rules of the host's
-	// session, read-only
-	a.InheritRefusalRules(h.agent)
 
 	prompt := buildAgentPrompt(skill, text)
 
 	var buf strings.Builder
-	err := a.RunStream(ctx, prompt, func(event provider.StreamEvent) {
+	err = a.RunStream(ctx, prompt, func(event provider.StreamEvent) {
 		defer safego.Recover("a2a.executeAgent.streamCallback")
 		if event.Type == provider.StreamEventText {
 			buf.WriteString(event.Text)
@@ -404,6 +397,30 @@ func (h *TaskHandler) executeAgent(ctx context.Context, perm *SkillPermission, s
 	}
 
 	return buf.String(), nil
+}
+
+// newTaskChildAgent creates the agent that runs a remote full-task. It
+// inherits the host session's permission policy and refusal rules, gets a
+// child-filtered registry, and never receives an approval handler: a policy
+// Ask therefore fails closed. A host without a policy refuses the task rather
+// than letting the remote peer run ungated.
+func (h *TaskHandler) newTaskChildAgent(perm *SkillPermission, skill string) (*agent.Agent, error) {
+	if h.agent == nil {
+		return nil, fmt.Errorf("no agent available for skill %s", skill)
+	}
+	parentPolicy := h.agent.PermissionPolicy()
+	if parentPolicy == nil {
+		return nil, fmt.Errorf("a2a full-task refused for skill %s: the host agent has no permission policy to inherit", skill)
+	}
+	maxIter := 0
+	if perm != nil {
+		maxIter = perm.MaxIterations
+	}
+	a := agent.NewAgent(h.agent.Provider(), h.childRegistry(perm), h.agent.SystemPrompt(), maxIter)
+	a.SetPermissionPolicy(parentPolicy)
+	h.propagateWorkingDir(a)
+	a.InheritRefusalRules(h.agent)
+	return a, nil
 }
 
 func (h *TaskHandler) propagateWorkingDir(a *agent.Agent) {
@@ -733,6 +750,27 @@ var skillPermissions = map[string]*SkillPermission{
 	SkillCodeEdit:    {AllowedTools: []string{"read_file", "write_file", "edit_file", "search_files"}, MaxIterations: 0},
 	SkillCodeReview:  {AllowedTools: []string{"read_file", "list_directory", "search_files", "git_diff"}, MaxIterations: 0},
 	SkillFullTask:    {AllowedTools: nil, MaxIterations: 0},
+}
+
+// childRegistry builds the tool set an A2A full-task child may hold: the
+// skill's allowlist when one is declared, otherwise a clone of the host
+// registry (never the shared registry itself), minus every child-denied tool.
+func (h *TaskHandler) childRegistry(perm *SkillPermission) *tool.Registry {
+	if h.agent == nil {
+		return nil
+	}
+	src := h.agent.ToolRegistry()
+	if src == nil {
+		return nil
+	}
+	reg := src
+	if perm != nil && len(perm.AllowedTools) > 0 {
+		reg = restrictRegistry(src, perm.AllowedTools)
+	} else {
+		reg = src.Clone()
+	}
+	tool.BlockSubAgentTools(reg)
+	return reg
 }
 
 func restrictRegistry(src *tool.Registry, allowed []string) *tool.Registry {

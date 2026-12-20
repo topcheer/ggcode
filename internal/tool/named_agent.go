@@ -211,7 +211,11 @@ func (t ListNamedAgentTool) Execute(ctx context.Context, input json.RawMessage) 
 		if tmpl.Model != "" {
 			modelInfo = tmpl.Model
 		}
-		sb.WriteString(fmt.Sprintf("- **%s**: %s (tools: %s, model: %s)\n", tmpl.Name, tmpl.Description, toolInfo, modelInfo))
+		mcpInfo := ""
+		if len(tmpl.MCPServers) > 0 {
+			mcpInfo = fmt.Sprintf(", mcp_servers: %s", strings.Join(tmpl.MCPServers, ", "))
+		}
+		sb.WriteString(fmt.Sprintf("- **%s**: %s (tools: %s%s, model: %s)\n", tmpl.Name, tmpl.Description, toolInfo, mcpInfo, modelInfo))
 	}
 	sb.WriteString("\nUse use_namedagent to invoke any of these with a task.")
 	return Result{Content: sb.String()}, nil

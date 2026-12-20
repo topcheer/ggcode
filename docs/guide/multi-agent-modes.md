@@ -1,6 +1,6 @@
 # Multi-Agent Execution Modes
 
-> Last updated: 2026-11-22
+> Last updated: 2026-12-20
 
 ggcode has multiple mechanisms for delegating work to independent agents. Each differs in isolation level, tool access, and workspace semantics.
 
@@ -26,9 +26,9 @@ Tools are sourced from the main agent's `*tool.Registry` at spawn time:
 ```
 spawn_agent.go BuildToolSet():
   allToolInfo = t.Tools.List()  // snapshot of registry at this moment
-  for each tool:
-    exclude: spawn_agent, wait_agent, list_agents  (prevent recursion)
-    register everything else
+  cloned = t.Tools.Clone()
+  tool.BlockSubAgentTools(cloned)  // static deny list + SubAgentBlocked markers
+  register allowed subset of cloned
 ```
 
 | Tool Category | Available? | Notes |
@@ -37,6 +37,37 @@ spawn_agent.go BuildToolSet():
 | Skill tool | ✅ | Shared instance |
 | MCP tools | ⚠️ | Only those registered at spawn time. MCP servers that connect **after** spawn are not available. |
 | Agent tools (spawn_agent, etc.) | ❌ | Excluded to prevent recursion |
+| Session-control / delivery tools | ❌ | `switch_mode`, `restart`, `config`, `im`, `delegate`, named-agent and team tools, `trial_fork`, worktree/merge, `subagent_context`, `task_output`, plan-mode and `leader_inbox` |
+
+### Permission and tool boundary
+
+Every local child (one-shot `spawn_agent`, `use_namedagent`, a fork-mode skill, and
+`trial_fork`) is created by the host's agent factory and inherits the parent
+agent's `PermissionPolicy` snapshot at spawn time (`SetPermissionPolicy`). The
+child does **not** inherit the parent's approval handler: that handler belongs
+to the parent's interactive turn. A tool call the inherited policy marks `Ask`
+therefore fails closed with an explicit "no approval handler" denial instead
+of executing or prompting on the parent's behalf. Switching modes in the parent
+after a spawn does not rewrite an already-created child's snapshot; spawn a new
+child to pick up the new policy.
+
+The child tool set is `parent registry clone - subAgentBlockedTools - every
+SubAgentBlockedTool`. The marker lives on the tool type (for example
+`SwitchModeTool.SubAgentBlocked()`), so a new session-control tool is denied as
+soon as it is registered. `internal/tool/subagent_boundary_test.go` audits the
+full builtin registry: a tool that is neither marked nor explicitly classified
+as child-safe fails the test. Fork-mode skills are additionally rejected for a
+sub-agent/teammate actor (`sa-*`/`tm-*`), because a fork would spawn a private
+agent outside this boundary; the same skill still loads inline.
+
+Named agents with a non-empty `mcp_servers` list get only those servers'
+`mcp__<server>__*` tools (an empty list means "no MCP filter", preserving the
+previous behavior). `list_namedagent` prints the restriction.
+
+A2A full-task runs follow the same contract: the child inherits the host
+agent's policy, its registry is cloned and run through
+`tool.BlockSubAgentTools`, and a host with no policy refuses the task instead
+of running it ungated.
 
 ### Workspace
 
@@ -138,7 +169,7 @@ root.go:
   }
 ```
 
-1. Every tool in `tool.TeammateDeniedTools` is removed: `ask_user`, agent-creation tools (`spawn_agent`, `best_of_n`, `workflow_run`, `use_namedagent`, `delegate`, `wait_agent`, `list_agents`, `cancel_agent`), team/teammate lifecycle (`team_create`, `team_delete`, `team_restore`, `teammate_spawn`, `teammate_shutdown`), leader-only review and inbox (`team_review_digest`, `team_review_decide`, `leader_inbox`), and leader-seat identity (`lanchat`, `a2a_remote`, `a2a_send_task`).
+1. Every tool in `tool.TeammateDeniedTools` is removed: `ask_user`, agent-creation tools (`spawn_agent`, `best_of_n`, `workflow_run`, the `use_namedagent`/`create_namedagent`/`list_namedagent`/`delete_namedagent` family, `delegate`, `wait_agent`, `list_agents`, `cancel_agent`), session control (`switch_mode`, `restart`, `config`, `im`, `enter_plan_mode`, `exit_plan_mode`), team/teammate lifecycle (`team_create`, `team_delete`, `team_restore`, `team_list`, `team_review_digest`, `team_review_decide`, `teammate_spawn`, `teammate_shutdown`, `leader_inbox`), delivery/workspace control (`trial_fork`, `enter_worktree`, `exit_worktree`, `merge_worktree`), cross-agent observation (`subagent_context`, `task_output`), and leader-seat identity (`lanchat`, `a2a_remote`, `a2a_send_task`). Collaboration (`send_message`, `report_to_leader`, `teammate_results`), the task board (`swarm_task_*`) and the normal task tools stay available; `internal/tool/teammate_boundary_test.go` audits the full registry for unclassified tools.
 2. If `teammate_spawn` was given `tools`, everything not in that list is removed too (real allowlist; an empty list inherits the full denied-filtered surface).
 
 | Tool Category | Available? | Notes |

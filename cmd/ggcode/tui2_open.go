@@ -3054,6 +3054,77 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 	return bridge
 }
 
+// newOpenTUIChildAgent builds a child agent for the TUI2 session. A child
+// inherits the parent's permission policy snapshot (FR-001) and never gets an
+// approval handler: the parent's handler is bound to the interactive turn, so
+// a policy Ask in the child must fail closed rather than prompt on the
+// parent's behalf. When the parent has no policy (daemon/pipe-style wiring),
+// the child stays ungated for now; TUI2 always installs one before spawning.
+func newOpenTUIChildAgent(parent *agent.Agent, fallback *toolpkg.Registry, prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) *agent.Agent {
+	reg, _ := tools.(*toolpkg.Registry)
+	if reg == nil {
+		reg = fallback
+	}
+	a := agent.NewAgent(prov, reg, systemPrompt, maxTurns)
+	if parent != nil {
+		a.SetWorkingDir(parent.WorkingDir())
+		if policy := parent.PermissionPolicy(); policy != nil {
+			a.SetPermissionPolicy(policy)
+		} else {
+			debug.Log("tui2", "child agent created without a parent permission policy; tool permission gate is inactive")
+		}
+	}
+	return a
+}
+
+// openTUISubagentFactory is the one-shot sub-agent factory for TUI2
+// (spawn_agent / named agents / skill forks / trial forks all use it).
+func openTUISubagentFactory(parent *agent.Agent, fallback *toolpkg.Registry) subagent.AgentFactory {
+	return func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
+		return newOpenTUIChildAgent(parent, fallback, prov, tools, systemPrompt, maxTurns)
+	}
+}
+
+// openTUISwarmAgentFactory is the teammate factory for TUI2. The swarm
+// manager also applies its policy getter (#5464); inheriting here keeps a
+// restored/created teammate consistent even before that getter runs.
+func openTUISwarmAgentFactory(parent *agent.Agent, fallback *toolpkg.Registry) swarm.AgentFactory {
+	return func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) swarm.AgentRunner {
+		return newOpenTUIChildAgent(parent, fallback, prov, tools, systemPrompt, maxTurns)
+	}
+}
+
+// rebindOpenTUIChildFactories points tools that were registered before the
+// TUI2 runtime existed (skill/fork and trial_fork come from root.go's shared
+// registry) at the policy-inheriting child factory. Their own callbacks and
+// fields are preserved; only the factory and working dir are refreshed.
+func rebindOpenTUIChildFactories(registry *toolpkg.Registry, factory subagent.AgentFactory, workingDir string) {
+	if registry == nil || factory == nil {
+		return
+	}
+	if tl, ok := registry.Get("skill"); ok {
+		if st, ok := tl.(toolpkg.SkillTool); ok {
+			st.AgentFactory = factory
+			if workingDir != "" {
+				st.WorkingDir = workingDir
+			}
+			_ = registry.Unregister("skill")
+			_ = registry.Register(st)
+		}
+	}
+	if tl, ok := registry.Get("trial_fork"); ok {
+		if tf, ok := tl.(*toolpkg.TrialForkTool); ok {
+			rebound := *tf
+			rebound.AgentFactory = factory
+			if workingDir != "" {
+				rebound.WorkingDir = workingDir
+			}
+			_ = registry.Unregister("trial_fork")
+			_ = registry.Register(&rebound)
+		}
+	}
+}
+
 // wireOpenTUIRuntime wires subagent/swarm streaming events into the shell and
 // registers team/subagent tools that the legacy REPL normally installs.
 func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.PermissionPolicy, cfg *config.Config, registry *toolpkg.Registry, workingDir, resumeID string, deps tui2RuntimeDeps, backend *tui2.AgentBackend, onSwarmReady func(*swarm.Manager)) {
@@ -3066,28 +3137,9 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		}
 		return deps.prov
 	}
-	agentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
-		reg, _ := tools.(*toolpkg.Registry)
-		if reg == nil {
-			reg = registry
-		}
-		a := agent.NewAgent(prov, reg, systemPrompt, maxTurns)
-		if ag != nil {
-			a.SetWorkingDir(ag.WorkingDir())
-		}
-		return a
-	}
-	swarmAgentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) swarm.AgentRunner {
-		reg, _ := tools.(*toolpkg.Registry)
-		if reg == nil {
-			reg = registry
-		}
-		a := agent.NewAgent(prov, reg, systemPrompt, maxTurns)
-		if ag != nil {
-			a.SetWorkingDir(ag.WorkingDir())
-		}
-		return a
-	}
+	agentFactory := openTUISubagentFactory(ag, registry)
+	swarmAgentFactory := openTUISwarmAgentFactory(ag, registry)
+	rebindOpenTUIChildFactories(registry, agentFactory, workingDir)
 	if deps.subMgr != nil {
 		deps.subMgr.SetOnUpdate(func(sa *subagent.SubAgent) {
 			if sa == nil {
@@ -3253,9 +3305,6 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	if onSwarmReady != nil {
 		onSwarmReady(swarmMgr)
 	}
-	for _, snap := range swarmMgr.AutoRestoreSessionTeams() {
-		debug.Log("tui2", "auto-restored session team %s (%s): %d member(s)", snap.ID, snap.Name, len(snap.Teammates))
-	}
 	swarmMgr.SetPermissionPolicyGetter(func() permission.PermissionPolicy { return policy })
 	if ag != nil {
 		swarmMgr.SetRefusalRuleGetter(ag.RefusalRuleState)
@@ -3274,6 +3323,13 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			GitStatus:  func() string { return detectGitStatus(wd) },
 		}, name, teamName)
 	})
+	// #5464 regression: restore AFTER every setter. constructTeammateAgent
+	// reads the policy/refusal/usage/prompt getters while SpawnTeammate runs,
+	// so restoring earlier brought teammates back with no policy, no refusal
+	// rules, no usage recording, and the fallback prompt.
+	for _, snap := range swarmMgr.AutoRestoreSessionTeams() {
+		debug.Log("tui2", "auto-restored session team %s (%s): %d member(s)", snap.ID, snap.Name, len(snap.Teammates))
+	}
 	swarmMgr.SetOnUpdate(func(ev swarm.Event) {
 		base := tui2.AgentUpdate{
 			ID: ev.TeammateID, Name: ev.TeammateName, Kind: "teammate",

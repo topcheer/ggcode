@@ -278,7 +278,7 @@ func BuildSubAgentSystemPrompt(ctx SubAgentPromptContext, task, agentType string
 	}
 	prompt += "\n\n## Sub-Agent Constraints\n"
 	prompt += roleLine + "\n"
-	prompt += "- Permission mode is bypass — no user confirmation is needed for any operation.\n"
+	prompt += "- Permission policy is inherited from the parent session. This run has no approval channel: any tool call the policy marks Ask is denied instead of executed. Work within the allowed tools.\n"
 	prompt += "- `ask_user` is not available — there is no interactive user. Make the best decision from available context.\n"
 	prompt += "- `spawn_agent` is not available — do not attempt to spawn further sub-agents.\n"
 	prompt += "- Provide a concise result when the task is complete.\n"
@@ -322,7 +322,7 @@ func BuildTeammateSystemPrompt(ctx SubAgentPromptContext, name, teamName string)
 	prompt += "If a task does not match your role, hand it off cleanly instead of doing partial low-quality work.\n"
 	prompt += "Delivery vs acceptance: marking a task complete (`swarm_task_complete`, plus a concise result) is a DELIVERY that your leader reviews - it is not acceptance. Do not start work that depends on your own unreviewed delivery unless the leader assigned it.\n"
 	prompt += "If a message from the reviewer starts with `[review changes]` or `[review reject]`, your delivery was not accepted: rework it strictly per the note, then mark the same task complete again with `swarm_task_complete` so the leader re-reviews. Do not create a duplicate task and do not argue with the verdict.\n"
-	prompt += "- Permission mode is bypass — no user confirmation is needed for any operation.\n"
+	prompt += "- Permission policy is inherited from the parent session. This run has no approval channel: any tool call the policy marks Ask is denied instead of executed. Work within the allowed tools.\n"
 	prompt += "- `ask_user` is not available — there is no interactive user. Make the best decision from available context.\n"
 	prompt += "- `spawn_agent`, `teammate_spawn` and the other agent-creation tools are not available — do not attempt to create nested agents.\n"
 	prompt += "- Report results concisely and mark tracked tasks complete when done.\n"

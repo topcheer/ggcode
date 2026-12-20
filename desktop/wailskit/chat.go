@@ -1510,9 +1510,11 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 		return b.RequestApproval(ctx, b.nextInteractionRequestID(), toolName, input)
 	})
 
-	agentFactory := func(prov provider.Provider, t interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
-		return agent.NewAgent(prov, t.(*tool.Registry), systemPrompt, maxTurns)
-	}
+	agentFactory := newWailsSubagentFactory(func() *agent.Agent {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.agent
+	})
 
 	subAgentPromptBuilder := func(task, agentType string) string {
 		return agentruntime.BuildSubAgentSystemPrompt(agentruntime.SubAgentPromptContext{

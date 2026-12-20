@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/tool"
 )
@@ -86,6 +87,12 @@ func stubWorkspace() string {
 }
 
 func newHandler(a *agent.Agent, reg *tool.Registry) *TaskHandler {
+	// Full-task children now refuse a host without a policy (FR-009); these
+	// fixtures exercise routing/allowlists, so give them an explicit bypass
+	// policy instead of the old ungated nil.
+	if a != nil && a.PermissionPolicy() == nil {
+		a.SetPermissionPolicy(permission.NewConfigPolicyWithMode(nil, nil, permission.BypassMode))
+	}
 	return NewTaskHandler(stubWorkspace(), a, reg,
 		WithMaxTasks(5), WithTimeout(10*time.Second))
 }
