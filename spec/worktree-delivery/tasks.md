@@ -57,7 +57,7 @@
 
 - [X] T023 Verify main tree untouched
 - [X] T024 Commit explicit paths with conventional message `feat(worktree): auto-commit and garbage-collect agent worktrees`
-- [ ] T025 Push `feat/worktree-delivery` and create Ready PR (check existing; body-file; include spec); return URL
+- [X] T025 Push `feat/worktree-delivery` and create Ready PR (check existing; body-file; include spec); return URL
 
 ## Phase 8: Verification
 
