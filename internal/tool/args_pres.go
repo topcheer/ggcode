@@ -41,6 +41,9 @@ type ArgField struct {
 	Value string
 	Body  string
 	Kind  ArgFieldKind
+	// Lang is the CodeBlock language for a Long/Code body ("json" for nested
+	// values, "sh" for commands, a file language for content); empty means plain.
+	Lang string
 }
 
 // Line is the one-line form of the field: "Pattern  needle",
@@ -157,6 +160,12 @@ func argField(key string, val any) (ArgField, bool) {
 
 // stringField keeps short single-line values inline and demotes long or
 // multi-line text to a summary line plus a body block.
+// argLangs maps long-text argument keys onto a CodeBlock language.
+var argLangs = map[string]string{
+	"command": "sh", "cmd": "sh", "code": "js", "expression": "js", "script": "sh", "sql": "sql", "query": "sql",
+	"cron": "sh", "regex": "go",
+}
+
 func stringField(key, label, s string) ArgField {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -168,7 +177,11 @@ func stringField(key, label, s string) ArgField {
 	if !strings.Contains(s, "\n") && len([]rune(s)) <= argShortValueMax {
 		return ArgField{Key: key, Label: label, Value: s, Kind: ArgFieldShort}
 	}
-	return ArgField{Key: key, Label: label, Value: textSummary(s), Body: s, Kind: ArgFieldLong}
+	lang := argLangs[key]
+	if lang == "" && key == "content" && IsUnifiedDiff(s) {
+		lang = "diff"
+	}
+	return ArgField{Key: key, Label: label, Value: textSummary(s), Body: s, Kind: ArgFieldLong, Lang: lang}
 }
 
 // listField joins short string lists inline and renders longer ones as a
@@ -192,7 +205,7 @@ func codeField(key, label string, val any) ArgField {
 	if err := enc.Encode(val); err != nil {
 		return ArgField{Key: key, Label: label, Value: compactSingleLine(stringValue(val)), Kind: ArgFieldShort}
 	}
-	return ArgField{Key: key, Label: label, Value: valueShape(val), Body: strings.TrimRight(buf.String(), "\n"), Kind: ArgFieldCode}
+	return ArgField{Key: key, Label: label, Value: valueShape(val), Body: strings.TrimRight(buf.String(), "\n"), Kind: ArgFieldCode, Lang: "json"}
 }
 
 func valueShape(val any) string {

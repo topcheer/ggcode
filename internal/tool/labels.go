@@ -145,6 +145,9 @@ func DescribeTool(toolName, rawArgs string) ToolPresentation {
 	case "mobile_device":
 		return mobileDeviceLabel(args)
 	case "todo_write":
+		if total, done, ok := todoCounts(args); ok {
+			return toolPres(fmt.Sprintf("Todo %d/%d done", done, total), "")
+		}
 		return toolPres("Update Todos", "")
 	case "ask_user":
 		return toolPres("Ask", displayTarget(askUserTarget(args)))
@@ -425,6 +428,26 @@ func extractFirstLineComment(cmd string) string {
 		return strings.TrimSpace(strings.TrimPrefix(first, "# "))
 	}
 	return ""
+}
+
+// todoCounts summarises a todo_write call for its header: total items and how
+// many are done. ok is false when the arguments carry no todos array.
+func todoCounts(args map[string]any) (total, done int, ok bool) {
+	todos, isList := args["todos"].([]any)
+	if !isList {
+		return 0, 0, false
+	}
+	for _, t := range todos {
+		m, isObj := t.(map[string]any)
+		if !isObj {
+			continue
+		}
+		switch strings.ToLower(argStr(m, "status")) {
+		case "done", "completed", "x":
+			done++
+		}
+	}
+	return len(todos), done, true
 }
 
 func toolTitleLooksGeneric(toolName, title string, base ToolPresentation) bool {

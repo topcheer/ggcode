@@ -206,9 +206,16 @@ func TestDescribeTool(t *testing.T) {
 		{
 			name: "todo_write", toolName: "todo_write",
 			rawArgs:     `{"todos":[{"id":"1","content":"test"}]}`,
-			wantName:    "Update Todos",
+			wantName:    "Todo 0/1 done",
 			wantDetail:  "",
-			wantDisplay: "Update Todos",
+			wantDisplay: "Todo 0/1 done",
+		},
+		{
+			name: "todo_write counts done", toolName: "todo_write",
+			rawArgs:     `{"todos":[{"id":"1","content":"a","status":"done"},{"id":"2","content":"b","status":"in_progress"},{"id":"3","content":"c","status":"completed"}]}`,
+			wantName:    "Todo 2/3 done",
+			wantDetail:  "",
+			wantDisplay: "Todo 2/3 done",
 		},
 		{
 			name: "ask_user with prompt", toolName: "ask_user",
