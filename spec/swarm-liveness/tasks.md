@@ -72,8 +72,20 @@
 
 <!-- verification_scope: build-only -->
 
-- [ ] T032 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
-- [ ] T033 Deploy/smoke: build binary, `--version`, run focused liveness/wake/cap scenarios; capture `/tmp/swarm-liveness-smoke.txt`
+- [X] T032 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
+- [X] T033 Deploy/smoke: build binary, `--version`, run focused liveness/wake/cap scenarios; capture `/tmp/swarm-liveness-smoke.txt`
+
+### T033 Verification Results (build-only, head `a0bd2984a` + this record)
+
+| Story | Result | Evidence |
+|---|---|---|
+| US1 Shutdown/crash 重分配 | **PASS** | `go test -tags goolm -count=1 ./internal/swarm -run '^(TestShutdownTeammateReassignsOnlyItsOwnWork\|TestPanicReassignsOwnedWork\|TestReassignableTaskStatuses)$' -v` → 3/3 PASS; statuses pending/in_progress/changes_requested → pending, owner+assignee cleared, `reassigned_from`/`reassigned_at`/`reassign_reason`, `pending_review`/approved/foreign untouched, 1 batched leader note + `team_board_updated` |
+| US2 Stale in_progress watchdog | **PASS** | `go test -tags goolm -count=1 ./internal/swarm -run '^(TestStaleWatchdogScanDecisions\|TestStaleWatchdogIgnoresNonInProgress\|TestStaleWatchdogTickerRunsAndStopsOnShutdown)$' -v` → 3/3 PASS; working+fresh kept, stale/owner-not-working/unknown-owner/unowned reclaimed, non-in_progress untouched, ticker exits on `Shutdown` |
+| US3 Leader inbox idle wake | **PASS** | `go test -tags goolm -count=1 ./internal/tui2 -run '^(TestLeaderInboxIdleWakeBatchesReportsIntoOneDigestTurn\|TestLeaderInboxIdleWakeDoesNotFireWhileRunning\|TestLeaderInboxIdleWakeCancelSilenceUntilNextSubmit\|TestFormatLeaderInboxDigest)$' -v` + `./internal/tool -run '^TestLeaderInboxPushSignalsWakeCoalesced$'` → 5/5 PASS; cap-1 coalesced wake, exactly 1 batched digest, no wake while running, cancel silence + re-arm, consume-once |
+| US4 Rejection 上限 | **PASS** | `go test -tags goolm -count=1 ./internal/tool -run '^(TestTeamReviewDecide_ParksAtRejectionCap\|TestTeamReviewGate_PerTaskApproveAndRework\|TestTeamReviewDecide_TaskIDWorksAfterOwnerShutdown\|TestTeamReviewDecide_ChangesNotifiesOwnerAndEmitsBoardEvent)$' -v` → 4/4 PASS; rejections 1–2 keep 3a rework, 3rd parks pending + `permanent_error=review_rejections_exceeded`, owner cleared, dependents blocked, leader notified once, further verdicts refused |
+| US5 安全交付 | **PASS** | Worktree `.ggcode/worktrees/swarm-liveness`, branch `feat/swarm-liveness`, Ready PR #6151 with spec; main tree clean; no legacy TUI/WebUI/ACP/IM or go.mod/go.sum changes; all PR checks green |
+
+Build gates: `go build -tags goolm ./...` OK; `go test -tags goolm -count=1 -p 1 -parallel 1` on the 22 CI-selected packages OK; `go vet -tags goolm` on swarm/tool/tui2/cmd/ggcode OK; pinned gofmt clean; goroutine gate only the two known pre-existing findings (`internal/auth/deveco_login.go`, `internal/tool/screen_ring.go`). Smoke log: `/tmp/swarm-liveness-smoke.txt` (binary `--version` OK, 15/15 focused tests PASS, no panic/fatal).
 
 ---
 
