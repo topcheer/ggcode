@@ -58,6 +58,9 @@ type agentViewState struct {
 	lastFetch time.Time
 	dirty     bool
 	tickStop  func()
+	// hintText is the footer hint last pushed to the Text widget (which has
+	// no getter), so refreshHeader only rewrites it when it changes.
+	hintText string
 }
 
 // OpenAgentView opens a full-screen view of one subagent/teammate: a one-line
@@ -133,6 +136,16 @@ func (s *Shell) OpenAgentView(agentID string) {
 
 	origKey := dlg.Root.KeyFunc
 	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		switch ev.Key {
+		case core.KeyLeft:
+			if s.switchAgentView(v, -1) {
+				return true
+			}
+		case core.KeyRight:
+			if s.switchAgentView(v, 1) {
+				return true
+			}
+		}
 		if v.key(ev) {
 			return true
 		}
@@ -261,6 +274,59 @@ func (v *agentViewState) refreshHeader(s *Shell) {
 	}
 	v.header.SetText(strings.Join(parts, " \u00b7 "))
 	v.header.Node.MarkDirty()
+	// The footer hint advertises ←/→ only when there is another agent to
+	// switch to; teammates may be idle, they still count.
+	if v.hint != nil {
+		hint := s.trUI("esc back \u00b7 click rows to expand")
+		if s.trackedAgentCount() > 1 {
+			hint += " \u00b7 " + s.trUI("\u2190/\u2192 switch agent")
+		}
+		if v.hintText != hint {
+			v.hintText = hint
+			v.hint.SetText(hint)
+		}
+	}
+}
+
+// switchAgentView moves the open full-screen view to the previous/next
+// tracked agent in place (←/→), like flipping channels: header, rows and the
+// live follow all move to the target agent. It reports whether the view
+// changed; with a single agent there is nothing to switch to.
+func (s *Shell) switchAgentView(v *agentViewState, delta int) bool {
+	if v == nil || s.agentView != v || delta == 0 {
+		return false
+	}
+	ids := make([]string, 0, len(s.agentOrder))
+	cur := 0
+	for _, id := range s.agentOrder {
+		if s.agents[id] == nil {
+			continue
+		}
+		if id == v.agentID {
+			cur = len(ids)
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) < 2 {
+		return false
+	}
+	next := ids[(cur+delta+len(ids))%len(ids)]
+	if next == v.agentID {
+		return false
+	}
+	v.agentID = next
+	v.expanded = map[string]bool{}
+	v.snapshot = nil
+	v.fallback = false
+	v.dirty = false
+	v.loading = false
+	// Bump the generation so a fetch still in flight for the previous agent
+	// is dropped when it lands.
+	v.gen++
+	v.refreshHeader(s)
+	v.setRows(s, s.agentRowsFromState(s.agents[next]))
+	v.reload(s)
+	return true
 }
 
 // agentRowsFromState builds rows from the streamed AgentState text/reasoning.

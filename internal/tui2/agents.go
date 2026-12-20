@@ -6,11 +6,32 @@ import (
 	"time"
 
 	"github.com/topcheer/go-opentui/core"
-	"github.com/topcheer/go-opentui/opentui"
-	"github.com/topcheer/go-opentui/route"
-	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
 )
+
+// agentIsActive reports whether an agent is still working: not finished and
+// not parked at idle/shutdown (teammates sit idle between board tasks).
+func agentIsActive(st *AgentState) bool {
+	if st == nil || st.Done {
+		return false
+	}
+	switch st.Status {
+	case "idle", "shutdown":
+		return false
+	}
+	return true
+}
+
+// activeAgentCount counts agents that are still working right now.
+func (s *Shell) activeAgentCount() int {
+	n := 0
+	for _, id := range s.agentOrder {
+		if agentIsActive(s.agents[id]) {
+			n++
+		}
+	}
+	return n
+}
 
 // AgentState tracks the live state of one subagent or swarm teammate for the
 // transcript and the live Agents/teams panel.
@@ -225,158 +246,149 @@ func statusWord(st *AgentState) string {
 	return "working"
 }
 
-// OpenAgents opens the live Agents & teams panel. It is safe to open while a
-// turn or teammates are running.
+// OpenAgents opens the live Agents & teams panel: one selectable row per
+// subagent/teammate carrying only its status, elapsed time and current tool
+// (never its task or output text), with a status card (kind, team, timing) in
+// the detail pane. Rows are hover/click hotspots, ↑↓ move the selection and Enter opens
+// the selected agent's full-screen view. It is safe to open while a turn or
+// teammates are running.
 func (s *Shell) OpenAgents() {
-	if s.agentsOpen || s.approval != nil || s.liveTopLayer() != nil {
+	if s.agentsOpen || s.agentsPanel != nil || s.approval != nil || s.liveTopLayer() != nil {
 		return
 	}
+	// The rows carry "status · elapsed · tool", so the list takes a wider
+	// share than the default; the status card fits in the rest.
+	agentsLeftWidth := core.Percent(60)
 	s.agentsOpen = true
-	th := s.theme
-	cleanup := func() {
-		s.agentsOpen = false
-		s.agentsDLG = nil
-		s.agentsMD = nil
-		s.agentsHint = nil
-	}
-	dlg := widgets.NewDialog(widgets.DialogOptions{
-		ID:          "agents",
-		Title:       "Agents & teams",
-		Width:       86,
-		ScrollBody:  true,
-		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
-		BorderStyle: core.Style{Fg: th.Accent},
-		OnClose:     cleanup,
-	})
-	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
-		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
-	}
-	md := s.newMarkdown("agents.body", s.markdownOpts(""))
-	md.Node.Style.Width = core.Percent(100)
-	dlg.Body.AddChild(md.Node)
-	bindDialogScrollKeys(dlg)
-	// Enter opens the full-screen view of the first running (or most recent)
-	// agent; a specific agent is one click away from the sidebar rows.
-	origAgentsKey := dlg.Root.KeyFunc
-	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
-		if ev.Key == core.KeyEnter {
-			if id := s.primaryAgentID(); id != "" {
-				dlg.Close()
-				s.OpenAgentView(id)
-				return true
+	p := s.openListPanel(listPanelConfig{
+		ID:             "agents",
+		Title:          "Agents & teams",
+		ListTitle:      "Agents & teammates",
+		Placeholder:    "Filter agents\u2026",
+		Width:          100,
+		LeftWidth:      &agentsLeftWidth,
+		SelectedID:     s.primaryAgentID(),
+		FillList:       true,
+		Items:          s.agentOverviewItems,
+		DetailMarkdown: s.agentOverviewDetail,
+		PollInterval:   time.Second,
+		// Elapsed times advance once a second while anything is still
+		// working; idle teammates and finished panels stop polling.
+		Poll: func(*listPanelState) bool { return s.activeAgentCount() > 0 },
+		Hint: func(n int) string {
+			if n == 0 {
+				return s.trUI("no agents yet") + " \u00b7 " + s.trUI("esc close")
 			}
-		}
-		if origAgentsKey != nil {
-			return origAgentsKey(n, ev)
-		}
-		return false
-	}
-	hint := widgets.NewText("agents.hint", widgets.TextOptions{
-		Text:  "live \u00b7 " + s.trUI("enter open") + " \u00b7 " + s.trUI("\u2191\u2193 pgup/pgdn scroll \u00b7 esc close"),
-		Style: core.Style{Fg: th.Muted},
-		Wrap:  textutil.NoWrap,
+			return fmt.Sprintf("%d %s \u00b7 %d active \u00b7 \u2191\u2193 switch \u00b7 %s \u00b7 %s", n, s.trUI("agents"), s.activeAgentCount(), s.trUI("enter open"), s.trUI("esc close"))
+		},
+		OnSelect: func(pl *listPanelState, _ widgets.SelectItem, _ int) {
+			if pl != nil {
+				pl.updateDetail()
+			}
+		},
+		OnKey: s.agentPanelEnterKey,
+		OnClose: func() {
+			s.agentsOpen = false
+			s.agentsPanel = nil
+		},
 	})
-	hint.Node.Style.Height = core.Px(1)
-	dlg.Footer.AddChild(hint.Node)
-
-	s.agentsDLG = dlg
-	s.agentsMD = md
-	s.agentsHint = hint
-	s.refreshAgentsPanel()
-	r := route.Route{Kind: route.Dialog, ID: "agents"}
-	s.nav.Bind(r, opentui.ViewBinding{
-		Node: dlg.Root, Focus: dlg.Root, Modal: true,
-		Close: dlg.Close, OnClose: cleanup,
-	})
-	if !s.nav.Push(r) {
-		cleanup()
-		dlg.Close()
-	}
-}
-
-func (s *Shell) refreshAgentsPanel() {
-	if !s.agentsOpen || s.agentsMD == nil || s.agentsDLG == nil {
+	if p == nil {
+		s.agentsOpen = false
 		return
 	}
-	atBottom := true
-	if sc := s.agentsDLG.Scroll; sc != nil {
-		atBottom = sc.MaxOffset() == 0 || sc.Offset() >= sc.MaxOffset()
-	}
-	s.agentsMD.SetText(s.agentsPanelMarkdown())
-	if sc := s.agentsDLG.Scroll; sc != nil && atBottom {
-		sc.ScrollToBottom()
-	}
-	active := 0
-	for _, id := range s.agentOrder {
-		if st := s.agents[id]; st != nil && !st.Done {
-			active++
-		}
-	}
-	if s.agentsHint != nil {
-		if active > 0 {
-			s.agentsHint.SetText(fmt.Sprintf("%d active \u00b7 %d total \u00b7 live \u00b7 %s \u00b7 %s", active, len(s.agentOrder), s.trUI("enter open"), s.trUI("esc close")))
-		} else if len(s.agentOrder) > 0 {
-			s.agentsHint.SetText(fmt.Sprintf("%d agents \u00b7 live \u00b7 %s \u00b7 %s", len(s.agentOrder), s.trUI("enter open"), s.trUI("esc close")))
-		}
-	}
+	s.agentsPanel = p
 }
 
-func (s *Shell) agentsPanelMarkdown() string {
-	if len(s.agentOrder) == 0 {
-		return "# Agents & teams\n\nNo active or recent subagents yet.\n\n" +
-			"- **spawn_agent** / **best_of_n** / **workflow_run** start subagents\n" +
-			"- **teammate_spawn** starts swarm teammates\n\n" +
-			"Streaming output and final results appear here live while they work."
-	}
-	var b strings.Builder
-	b.WriteString("# Agents & teams\n\n")
+// agentOverviewItems lists every tracked agent as one row: status icon and
+// name on the left, "status · elapsed · tool" on the right. The row never
+// carries the agent's task, streamed output or result.
+func (s *Shell) agentOverviewItems(q string) []widgets.SelectItem {
+	q = strings.ToLower(strings.TrimSpace(q))
+	items := make([]widgets.SelectItem, 0, len(s.agentOrder))
 	for _, id := range s.agentOrder {
 		st := s.agents[id]
 		if st == nil {
 			continue
 		}
-		kind := st.Kind
-		if kind == "" {
-			kind = "subagent"
+		name := agentDisplayName(st)
+		hay := strings.ToLower(strings.Join([]string{name, st.ID, st.Kind, st.Status, st.CurrentTool, st.TeamID}, " "))
+		if q != "" && !strings.Contains(hay, q) {
+			continue
 		}
-		name := st.Name
-		if name == "" {
-			name = st.ID
-		}
-		status := statusWord(st)
-		icon := "\u25cf"
-		if st.Done && !st.IsError {
-			icon = "\u2713"
-		} else if st.IsError {
-			icon = "\u2717"
-		}
-		fmt.Fprintf(&b, "## %s %s \u00b7 %s\n\n", icon, name, status)
-		meta := []string{"kind: " + kind}
-		if st.ID != "" && st.ID != name {
-			meta = append(meta, "id: "+st.ID)
-		}
-		if st.TeamID != "" {
-			meta = append(meta, "team: "+st.TeamID)
-		}
-		if st.CurrentTool != "" && !st.Done {
-			meta = append(meta, "tool: "+st.CurrentTool)
-		}
-		if st.StreamKind != "" && !st.Done {
-			meta = append(meta, "stream: "+st.StreamKind)
-		}
-		b.WriteString(strings.Join(meta, " \u00b7 ") + "\n\n")
-		body := subagentBodyText(*st)
-		if strings.TrimSpace(body) == "" {
-			if st.Done {
-				body = "_completed without textual output_"
-			} else {
-				body = "_waiting for output\u2026_"
-			}
-		}
-		b.WriteString(body)
-		b.WriteString("\n\n")
+		items = append(items, widgets.SelectItem{
+			ID:          st.ID,
+			Label:       agentStatusIcon(st) + " " + name,
+			Description: agentOverviewLine(st),
+		})
 	}
+	return items
+}
+
+// agentOverviewLine is the one-line status under an agent row: status word,
+// elapsed time and the tool it is running right now. The team lives in the
+// status card so the row fits a 110-column terminal without truncation.
+func agentOverviewLine(st *AgentState) string {
+	parts := []string{statusWord(st)}
+	if elapsed := agentElapsed(st, time.Now()); elapsed != "" {
+		parts = append(parts, elapsed)
+	}
+	if st.CurrentTool != "" && !st.Done {
+		parts = append(parts, st.CurrentTool)
+	}
+	return strings.Join(parts, " \u00b7 ")
+}
+
+// agentOverviewDetail renders the selected agent's status card: identity,
+// status and elapsed, kind/team/tool and timing facts. It deliberately omits
+// the agent's task text, streamed output and result; those live in the
+// full-screen view behind Enter.
+func (s *Shell) agentOverviewDetail(pl *listPanelState, _ int) string {
+	item, ok := pl.selected()
+	if !ok {
+		return ""
+	}
+	st := s.agents[item.ID]
+	if st == nil {
+		return ""
+	}
+	kind := agentKind(st)
+	name := agentDisplayName(st)
+	status := agentStatusIcon(st) + " " + statusWord(st)
+	if elapsed := agentElapsed(st, time.Now()); elapsed != "" {
+		status += " \u00b7 " + elapsed
+	}
+	facts := []string{"kind: " + kind}
+	if st.ID != "" && st.ID != name {
+		facts = append(facts, "id: "+st.ID)
+	}
+	if st.TeamID != "" {
+		facts = append(facts, "team: "+st.TeamID)
+	}
+	if st.CurrentTool != "" && !st.Done {
+		facts = append(facts, "tool: "+st.CurrentTool)
+	}
+	if st.StreamKind != "" && !st.Done {
+		facts = append(facts, "stream: "+st.StreamKind)
+	}
+	if !st.StartedAt.IsZero() {
+		facts = append(facts, "started: "+st.StartedAt.Local().Format("15:04:05"))
+	}
+	if st.Done && st.Duration > 0 {
+		facts = append(facts, "ran: "+st.Duration.Round(time.Second).String())
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n**%s**\n\n", name, status)
+	b.WriteString(strings.Join(facts, " \u00b7 ") + "\n")
 	return b.String()
+}
+
+// refreshAgentsPanel pushes agent updates into the open Agents & teams panel
+// (rows, elapsed times and the selected agent's status card).
+func (s *Shell) refreshAgentsPanel() {
+	if !s.agentsOpen || s.agentsPanel == nil {
+		return
+	}
+	s.agentsPanel.refreshLive()
 }
 
 // AgentSnapshot returns a copy of tracked subagent/teammate states in display

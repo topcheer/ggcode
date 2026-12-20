@@ -304,8 +304,9 @@ full-screen view and in the status strip. Files: `internal/tui2/agent_sidebar.go
   `### Agent` block per tracked agent, `/info` counts them, and `/find`
   indexes them (an agent hit opens the full-screen view instead of scrolling).
 - **Sidebar `SUBAGENTS n/m` section** between History and the dashboard, visible
-  only while agents are tracked: header with running/total counts (click opens
-  the Agents panel), one row per agent - status dot, name, elapsed, current
+  only while agents are tracked: header with working/total counts (click opens
+  the Agents panel; a teammate parked at `idle`/`shutdown` counts as not
+  working), one row per agent - status dot, name, elapsed, current
   tool or status - capped at six rows followed by `+N more`. Row click opens the
   full-screen view. Elapsed time (`StartedAt` stamped at first sight, `Duration`
   frozen at completion) ticks once per second while any agent runs, including
@@ -324,10 +325,21 @@ full-screen view and in the status strip. Files: `internal/tui2/agent_sidebar.go
   on error) the view falls back to the streamed `AgentState` text/reasoning and
   says so in a notice row. Live updates re-fetch at most once per second and
   keep the scroll position unless the viewport is at the bottom (then it
-  follows). Esc returns to the transcript. Openers: sidebar rows, the status
+  follows). Esc returns to the transcript. `←`/`→` switch the view to the
+  previous/next tracked agent in place (wrapping; the footer hint advertises it
+  only while more than one agent is tracked). Openers: sidebar rows, the status
   strip, `/find` hits, Enter inside the agent list panels (Agent loop /
-  Subagents / Swarm) and Enter in the `/agents` overview (first running agent,
-  else the most recent one). `Alt+A` opens the overview.
+  Subagents / Swarm) and Enter in the `/agents` overview (see below).
+  `Alt+A` opens the overview.
+- **Agents & teams overview** (`OpenAgents`, `/agents`, `Alt+A`, the sidebar
+  header, the status strip): a list panel, one hover/click hotspot per agent -
+  status icon + name, then `status · elapsed · current tool` - and a status
+  card in the detail pane (status, elapsed, kind, id, team, tool, started/ran).
+  It never shows an agent's task text, streamed output or result: those belong
+  to the full-screen view behind Enter. The cursor starts on the primary agent
+  (first working, else first unfinished, else the most recent); `↑`/`↓` move it,
+  a click moves it too, Enter opens that agent's full-screen view. The rows
+  refresh live; elapsed times tick once per second while anything works.
 - **Status strip** `◆ N agents` between the status message and the sidebar
   hint: bold while something runs, dim once everything finished, click opens
   the Agents panel. Hidden without agents and below 60 columns so the
@@ -338,7 +350,9 @@ placeholder and restored history, find jump, sidebar section incl. `+N more`
 and tight-height layout, full view render/toggle/Esc/fallback/live follow,
 status strip) and `agents_test.go` (streaming feeds the sidebar and panel,
 teammate view, row click opens the view and follows output, spawn results stay
-out of the transcript, export/find/info keep agent output, Enter openers).
+out of the transcript, export/find/info keep agent output, Enter openers, the
+overview's status-only rows incl. an idle teammate, click hotspots and `←`/`→`
+switching in the view).
 
 ## Status bar: resident segments keep their width (2026-12-20)
 
@@ -346,7 +360,7 @@ The bottom bar has one flexible segment and fixed ones. The activity text
 (`Ready`, `Agent <task>: <tool>...`) has a fixed 24-column flex basis
 (independent of its length) with `flex-grow: 1`, so it grows into whatever
 the other segments leave and truncates with an ellipsis inside that width.
-The resident segments - `ctrl+b sidebar`, the agents strip, `<model> \u25be`,
+The resident segments - `ctrl+b sidebar`, the agents strip, `<model> ▾`,
 the mode and the `ctx` meter - never change width while statuses change, so
 nothing jumps while a run reports progress. Previously a long status hid the
 hint and collapsed the meter to its minimum; both moved on every status
@@ -354,7 +368,7 @@ change.
 
 Narrow terminals are handled by width-driven rules only: the hint hides below
 96 columns (was 72), and below 120 columns the meter uses its compact
-18-column width with a percentage-only text (`ctx [\u2588\u2588] 42%`, no
+18-column width with a percentage-only text (`ctx [██] 42%`, no
 token usage) so the activity keeps a readable share. None of these depends on
 the status text.
 
