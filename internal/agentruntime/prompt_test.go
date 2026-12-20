@@ -77,6 +77,7 @@ func TestBuildTeammateSystemPrompt_FullContext(t *testing.T) {
 	ctx := SubAgentPromptContext{
 		Cfg:              cfg,
 		WorkingDir:       "/tmp/test-project",
+		TeamID:           "team-42",
 		Registry:         reg,
 		GitStatus:        func() string { return "## main" },
 		RemoteAgentsInfo: func() string { return "" },
@@ -90,6 +91,7 @@ func TestBuildTeammateSystemPrompt_FullContext(t *testing.T) {
 	}{
 		{"teammate name", `"researcher"`},
 		{"team name", `"review-team"`},
+		{"team id", `team_id="team-42"`},
 		{"working dir", "/tmp/test-project"},
 		{"teammate constraint: inherited policy", "Permission policy is inherited from the parent session"},
 		{"teammate constraint: no ask_user", "`ask_user` is not available"},
@@ -330,5 +332,18 @@ func TestIssue5657PlanModeGetsPlanHintNotSupervised(t *testing.T) {
 	b := BuildInteractiveSystemPrompt(&config.Config{}, "/w", permission.BypassMode, nil, nil, nil, nil, "", "")
 	if !strings.Contains(b, "## Autopilot") {
 		t.Fatal("bypass autopilot section must remain intact")
+	}
+}
+
+// FR-007: the teammate prompt carries the team id only when one is known;
+// an empty id must not render a dangling label.
+func TestBuildTeammateSystemPromptTeamID(t *testing.T) {
+	withID := BuildTeammateSystemPrompt(SubAgentPromptContext{WorkingDir: "/tmp/t", TeamID: "team-7"}, "w", "t")
+	if !strings.Contains(withID, `team_id="team-7"`) {
+		t.Fatal("prompt must include team_id when the context carries one")
+	}
+	withoutID := BuildTeammateSystemPrompt(SubAgentPromptContext{WorkingDir: "/tmp/t"}, "w", "t")
+	if strings.Contains(withoutID, "team_id=") {
+		t.Fatal("prompt must not mention a team_id when none is known")
 	}
 }

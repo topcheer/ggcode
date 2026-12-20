@@ -248,3 +248,54 @@ func TestLeaderInboxRegistryCloneWiring(t *testing.T) {
 		t.Fatalf("refused clone drain must not consume, queue len %d", got)
 	}
 }
+
+// TestNewLeaderInboxToolExecutesOnLeader pins the constructor fix: a leader
+// registered through NewLeaderInboxTool must be able to drain. The old
+// zero-value registration left the identity flag false, so every call -
+// including the leader's own - returned the "leader-only" error.
+func TestNewLeaderInboxToolExecutesOnLeader(t *testing.T) {
+	store := NewLeaderInboxStore()
+	if _, err := store.Push("session-A", "agent-1", "subagent", "blocked", "need the spec"); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	leader := NewLeaderInboxTool(store, func() string { return "session-A" })
+	res, err := leader.Execute(context.Background(), jsonInput(t, map[string]string{"description": "drain"}))
+	if err != nil {
+		t.Fatalf("leader_inbox execute: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("leader_inbox refused its own leader instance: %+v", res)
+	}
+	if !strings.Contains(res.Content, "need the spec") {
+		t.Fatalf("drain did not return the pending report: %s", res.Content)
+	}
+	if got := store.Len("session-A"); got != 0 {
+		t.Fatalf("drain must consume (pull = ack), queue len %d", got)
+	}
+	// A worker clone of the constructor-built leader still refuses.
+	clone := leader.Clone()
+	res, err = clone.Execute(context.Background(), jsonInput(t, nil))
+	if err != nil || !res.IsError {
+		t.Fatalf("worker clone must refuse: err=%v res=%+v", err, res)
+	}
+}
+
+// TestNewReportToLeaderToolIsLeaderInstance pins the push-half constructor:
+// the registered leader instance refuses to report to itself, while its
+// clone (the worker toolset) pushes into the shared store.
+func TestNewReportToLeaderToolIsLeaderInstance(t *testing.T) {
+	store := NewLeaderInboxStore()
+	leaderSide := NewReportToLeaderTool(store, func() string { return "session-A" })
+	res, err := leaderSide.Execute(context.Background(), jsonInput(t, map[string]string{"message": "self"}))
+	if err != nil || !res.IsError {
+		t.Fatalf("leader instance must refuse report_to_leader: err=%v res=%+v", err, res)
+	}
+	worker := leaderSide.Clone()
+	res, err = worker.Execute(context.Background(), jsonInput(t, map[string]string{"message": "from worker", "from": "tm-1"}))
+	if err != nil || res.IsError {
+		t.Fatalf("worker clone push failed: err=%v res=%+v", err, res)
+	}
+	if got := store.Len("session-A"); got != 1 {
+		t.Fatalf("worker push must land in the shared store, len %d", got)
+	}
+}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/swarm"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type SendMessageTool struct {
@@ -55,7 +56,7 @@ func (t SendMessageTool) Parameters() json.RawMessage {
 	]
 }`)
 }
-func (t SendMessageTool) Execute(_ context.Context, input json.RawMessage) (Result, error) {
+func (t SendMessageTool) Execute(ctx context.Context, input json.RawMessage) (Result, error) {
 	if t.Manager == nil && t.SwarmMgr == nil {
 		return Result{IsError: true, Content: "send_message: no message routing available (no sub-agent or swarm manager)"}, nil
 	}
@@ -75,15 +76,20 @@ func (t SendMessageTool) Execute(_ context.Context, input json.RawMessage) (Resu
 		return Result{IsError: true, Content: "message is required"}, nil
 	}
 
+	// Sender attribution: the run's actor (teammate id / sub-agent id) is
+	// authoritative; the session leader is only the fallback, so a worker's
+	// message is never mislabelled "leader" or "main".
+	actor := strings.TrimSpace(util.ActorFromContext(ctx))
+
 	if args.TeamID != "" && t.SwarmMgr != nil {
-		return t.sendToSwarm(args.To, args.Message, args.Summary, args.TeamID)
+		return t.sendToSwarm(messageSenderFrom(actor, "leader"), args.To, args.Message, args.Summary, args.TeamID)
 	}
 
 	if args.TeamID == "" && t.SwarmMgr != nil && strings.HasPrefix(args.To, "tm-") {
 		for _, team := range t.SwarmMgr.ListTeams() {
 			for _, tm := range team.Teammates {
 				if tm.ID == args.To {
-					return t.sendToSwarm(args.To, args.Message, args.Summary, team.ID)
+					return t.sendToSwarm(messageSenderFrom(actor, "leader"), args.To, args.Message, args.Summary, team.ID)
 				}
 			}
 		}
@@ -91,7 +97,7 @@ func (t SendMessageTool) Execute(_ context.Context, input json.RawMessage) (Resu
 	}
 
 	msg := subagent.AgentMessage{
-		From:    "main",
+		From:    messageSenderFrom(actor, "main"),
 		Message: args.Message,
 		Summary: args.Summary,
 	}
@@ -107,7 +113,7 @@ func (t SendMessageTool) Execute(_ context.Context, input json.RawMessage) (Resu
 		if t.SwarmMgr != nil {
 			for _, team := range t.SwarmMgr.ListTeams() {
 				swarmMsg := swarm.MailMessage{
-					From:    "leader",
+					From:    messageSenderFrom(actor, "leader"),
 					Content: args.Message,
 					Summary: args.Summary,
 					Type:    "message",
@@ -132,9 +138,9 @@ func (t SendMessageTool) Execute(_ context.Context, input json.RawMessage) (Resu
 	return Result{IsError: true, Content: fmt.Sprintf("Agent %q not found (no sub-agent manager configured)", args.To)}, nil
 }
 
-func (t SendMessageTool) sendToSwarm(to, message, summary, teamID string) (Result, error) {
+func (t SendMessageTool) sendToSwarm(from, to, message, summary, teamID string) (Result, error) {
 	msg := swarm.MailMessage{
-		From:    "leader",
+		From:    from,
 		Content: message,
 		Summary: summary,
 		Type:    "task",
@@ -153,4 +159,14 @@ func (t SendMessageTool) sendToSwarm(to, message, summary, teamID string) (Resul
 	}
 
 	return Result{Content: fmt.Sprintf("Task-like message sent to teammate %s. This is not tracked on the task board; use teammate_results to collect the latest output when ready. For tracked work, use swarm_task_create instead.\n", to)}, nil
+}
+
+// messageSenderFrom picks the sender identity for mailbox/inbox messages:
+// the run's actor when known (teammate tm-* or sub-agent agent-*), else the
+// legacy fallback for that transport.
+func messageSenderFrom(actor, fallback string) string {
+	if a := strings.TrimSpace(actor); a != "" {
+		return a
+	}
+	return fallback
 }

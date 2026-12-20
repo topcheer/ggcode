@@ -44,6 +44,22 @@ func NewLeaderInboxStore() *LeaderInboxStore {
 	return &LeaderInboxStore{queues: make(map[string][]InboxMessage)}
 }
 
+// NewReportToLeaderTool returns the LEADER-side instance of the push half.
+// It is the instance that goes into the leader's registry; worker toolsets
+// get worker-enabled clones through Registry.Clone, and the unexported
+// identity flag is not caller-settable.
+func NewReportToLeaderTool(inbox *LeaderInboxStore, sessionID func() string) ReportToLeaderTool {
+	return ReportToLeaderTool{Inbox: inbox, SessionID: sessionID}
+}
+
+// NewLeaderInboxTool returns the LEADER-side instance of the pull half.
+// Using the constructor is mandatory on every leader registration path:
+// a zero-value struct literal leaves the identity flag false, so the tool
+// refuses every call with the "leader-only" error even on the leader.
+func NewLeaderInboxTool(inbox *LeaderInboxStore, sessionID func() string) LeaderInboxTool {
+	return LeaderInboxTool{Inbox: inbox, SessionID: sessionID, leader: true}
+}
+
 // Push enqueues one report into the inbox of the given session. Pushes
 // without a resolvable session id are rejected: session scoping is the
 // hard requirement, so an unscoped message is never accepted.

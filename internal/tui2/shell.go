@@ -353,19 +353,32 @@ type Shell struct {
 	autoSidebarHidden bool
 	wasNarrow         bool
 
-	running         bool
-	compacting      bool
-	confirmAction   string
-	confirmUntil    time.Time
-	cancel          context.CancelFunc
-	cancelRequested bool
-	queued          []queuedPrompt
-	queuedMu        sync.Mutex
-	lastPrompt      string
-	nextTurn        int
-	activeTurn      atomic.Int64
-	spinnerStop     func()
-	elapsedStop     func()
+	running    bool
+	compacting bool
+	// lastTurnEndedAt is when the most recent turn finished. The sub-agent
+	// idle wake drains only reports enqueued after it (#5700 finished-parent
+	// silence): reports already pending at run end belong to the next run's
+	// in-run completion feed, not to a self-wake.
+	lastTurnEndedAt time.Time
+	// idleWakeMgr is the sub-agent manager whose idle reports wake an idle
+	// parent (StartSubagentIdleWake). idleWakeStop tears the listener down;
+	// nil when no wake source was wired.
+	idleWakeMgr      idleReportSource
+	idleWakeStop     chan struct{}
+	idleWakeStopOnce sync.Once
+	idleWakeOnce     sync.Once
+	idleWakeMu       sync.Mutex
+	confirmAction    string
+	confirmUntil     time.Time
+	cancel           context.CancelFunc
+	cancelRequested  bool
+	queued           []queuedPrompt
+	queuedMu         sync.Mutex
+	lastPrompt       string
+	nextTurn         int
+	activeTurn       atomic.Int64
+	spinnerStop      func()
+	elapsedStop      func()
 	// elapsedTickInterval is the refresh period of the running-tool elapsed
 	// suffix; zero means the 1s production default. Tests shorten it so they do
 	// not wait on wall-clock seconds.
@@ -1366,6 +1379,7 @@ func (s *Shell) App() *opentui.App { return s.app }
 func (s *Shell) Run() error {
 	defer s.flushPendingDraft()
 	defer s.stopJumpBottom()
+	defer s.StopSubagentIdleWake()
 	s.startSidebarUsage()
 	defer s.stopSidebarUsage()
 	defer func() {
@@ -1743,6 +1757,9 @@ func (s *Shell) forceComposerMode(mode composerMode) {
 // the legacy OnSubmit hook / local echo when no backend is attached).
 func (s *Shell) Submit(text string) {
 	text = strings.TrimSpace(text)
+	// Any submission re-arms the idle-report queue after a cancel silenced
+	// it (#5700), so a cancelled run never leaves the wake permanently off.
+	s.armIdleWake()
 	if s.opts.OnUserPrompt != nil && text != "" {
 		s.opts.OnUserPrompt(text, s.promptSourceAdapter)
 	}
@@ -1822,6 +1839,10 @@ func (s *Shell) Submit(text string) {
 func (s *Shell) CancelRun() {
 	if s.running && s.cancel != nil {
 		s.cancelRequested = true
+		// An interrupted parent must not be woken by a late idle report
+		// (#5700 cancel-silence); results stay pollable via wait_agent and
+		// the next user submission re-arms the wake.
+		s.silenceIdleWake()
 		s.cancelQueued()
 		s.cancel()
 		s.SetStatus("Cancelling\u2026")
@@ -3355,6 +3376,10 @@ func (s *Shell) finishTurn(turn int, err error) {
 	// turn error or a truncated event stream). It is marked cancelled with a
 	// frozen duration so it never renders as a successful call.
 	finishedAt := time.Now()
+	// The idle wake cutoff moves with every finished turn: a report enqueued
+	// before this instant is left to the next run's completion feed instead
+	// of self-waking the parent (#5700).
+	s.lastTurnEndedAt = finishedAt
 	for _, e := range s.entries {
 		if e.Kind == EntryTool && e.Tool.Running {
 			e.Tool.Running = false
@@ -3365,6 +3390,9 @@ func (s *Shell) finishTurn(turn int, err error) {
 	}
 	s.appendTurnSummary(canceled, failed, finishedAt)
 	s.running = false
+	// A report enqueued during this run keeps its in-run delivery slot for
+	// the next run but must not fire an idle wake on its own (#5700).
+	s.consumeIdleWake()
 	s.updateTerminalTitle()
 	s.detectImagesInEntries(s.turnStartEntry, len(s.entries), true)
 	s.refreshComposerPlaceholder()

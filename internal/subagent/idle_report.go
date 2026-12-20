@@ -1,6 +1,8 @@
 package subagent
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
@@ -192,4 +194,39 @@ func (m *Manager) IdleReportStats() (pending int, dropped int) {
 	m.idleMu.Lock()
 	defer m.idleMu.Unlock()
 	return len(m.idleQueue), m.idleDropped
+}
+
+// FormatIdleReportDigest renders drained idle reports as the single
+// synthetic user turn that wakes an idle parent (#5700). Batching keeps the
+// wake cost at one model turn regardless of how many children finished
+// while the parent was idle. Each line carries the child's ID, name,
+// terminal status and result summary so the parent can decide whether to
+// harvest the full output with wait_agent.
+func FormatIdleReportDigest(reports []IdleReport) string {
+	if len(reports) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	if len(reports) == 1 {
+		b.WriteString("A sub-agent run finished while you were idle:\n")
+	} else {
+		b.WriteString(fmt.Sprintf("%d sub-agent runs finished while you were idle:\n", len(reports)))
+	}
+	for _, r := range reports {
+		name := r.Name
+		if name == "" {
+			name = r.ID
+		}
+		status := "completed"
+		if r.Status != StatusCompleted {
+			status = strings.ToUpper(string(r.Status))
+		}
+		line := fmt.Sprintf("- %s (%s): %s", r.ID, name, status)
+		if s := strings.TrimSpace(r.Summary); s != "" {
+			line += " - " + s
+		}
+		b.WriteString(line + "\n")
+	}
+	b.WriteString("When a result is relevant to your current task, harvest the full output with wait_agent or list_agents; otherwise continue what you were doing. Do not re-spawn.")
+	return b.String()
 }

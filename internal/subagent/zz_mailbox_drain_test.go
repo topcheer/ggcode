@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -64,11 +65,22 @@ func TestDrainMailboxUnknownIDNoop(t *testing.T) {
 }
 
 type mailboxFeedCapturingRunner struct {
-	feed  func() []AgentMessage
-	wired bool
+	feed    func() []AgentMessage
+	wired   bool
+	started chan struct{}
+	release chan struct{}
 }
 
 func (r *mailboxFeedCapturingRunner) RunStream(ctx context.Context, prompt string, onEvent func(provider.StreamEvent), origin ...string) error {
+	if r.started != nil {
+		close(r.started)
+	}
+	if r.release != nil {
+		select {
+		case <-r.release:
+		case <-ctx.Done():
+		}
+	}
 	return nil
 }
 
@@ -80,24 +92,35 @@ func (r *mailboxFeedCapturingRunner) SetMailboxFeed(fn func() []AgentMessage) {
 // TestRunWiresMailboxFeedIntoAgentLoop pins the runner wiring: Run must
 // install a non-blocking mailbox drain into the sub-agent's agent instance
 // so send_message deliveries surface as conversation input instead of dead
-// letters.
+// letters. The send happens while the run is still live: a terminal run now
+// rejects mailbox messages outright (FR-009), and that case is pinned in
+// mailbox_terminal_test.go.
 func TestRunWiresMailboxFeedIntoAgentLoop(t *testing.T) {
 	m := NewManager(config.SubAgentConfig{})
 	id := m.Spawn("tester", "task body", "task body", nil, context.Background())
-	fake := &mailboxFeedCapturingRunner{}
-	Run(context.Background(), RunnerConfig{
-		Task:    "task body",
-		Manager: func() *Manager { return m }(),
-		AgentFactory: func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) AgentRunner {
-			return fake
-		},
-		SubAgentID: id,
-	})
+	fake := &mailboxFeedCapturingRunner{started: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Run(context.Background(), RunnerConfig{
+			Task:    "task body",
+			Manager: func() *Manager { return m }(),
+			AgentFactory: func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) AgentRunner {
+				return fake
+			},
+			SubAgentID: id,
+		})
+	}()
+	select {
+	case <-fake.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunnerConfig run never started")
+	}
 	if !fake.wired || fake.feed == nil {
 		t.Fatal("Run must wire SetMailboxFeed into the sub-agent's agent loop")
 	}
 	if err := m.SendToAgent(id, AgentMessage{From: "main", Message: "steer left", Summary: "redirect"}); err != nil {
-		t.Fatalf("send after run: %v", err)
+		t.Fatalf("send to a running sub-agent: %v", err)
 	}
 	msgs := fake.feed()
 	if len(msgs) != 1 || msgs[0].Message != "steer left" || msgs[0].From != "main" || msgs[0].Summary != "redirect" {
@@ -105,5 +128,11 @@ func TestRunWiresMailboxFeedIntoAgentLoop(t *testing.T) {
 	}
 	if again := fake.feed(); len(again) != 0 {
 		t.Fatalf("feed must be consume-once, got %d on second call", len(again))
+	}
+	close(fake.release)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunnerConfig run did not finish")
 	}
 }

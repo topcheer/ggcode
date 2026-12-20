@@ -137,3 +137,17 @@ they never appear as user sessions.
   flushes a `clean` footer; a panic flushes `crashed`.
 - `team_delete` removes the whole team directory (board, manifest) —
   a deleted team is not restorable.
+
+## Completion notifications
+
+A teammate's task result still lands on the board / `teammate_results`, and
+the one-line `[done <name>] task <id>: <first line>` note goes to the team
+leader's inbox when `team.LeaderID` is a teammate in that team. In the
+default team the leader is the session agent, not a teammate: the manager
+then hands the note to the host's done-summary sink, which TUI2 wires to the
+session-scoped leader inbox, so the lead turn picks it up (automatically at
+the next turn start). A note is delivered exactly once — the fallback is
+used only when the teammate path cannot deliver.
+
+Every teammate prompt includes its `team_id`, so a restored or freshly
+spawned teammate can address the board and its peers without probing.
