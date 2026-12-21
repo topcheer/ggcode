@@ -1135,6 +1135,13 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 		}
 	}
 
+	// 5b2c: same-workspace A2A peers could not see the daemon's delegate
+	// sub-agents - the daemon never installed an introspector at all.
+	// Children/inflight are the faces a swarm-less daemon can serve
+	// truthfully. subMgr exists here and a2aSrv is nil when A2A is disabled
+	// or the start failed, in which case the helper no-ops.
+	wireDaemonA2AIntrospector(a2aSrv, subMgr)
+
 	if commandMgr != nil {
 		stop := make(chan struct{})
 		defer close(stop)
