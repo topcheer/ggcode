@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -147,6 +148,23 @@ type AgentRunner interface {
 	Messages() []provider.Message
 }
 
+// AgentSnapshot is the connect-time state of one subagent/teammate stream the
+// hosting runtime can replay to a browser that (re)connected mid-run
+// (workstream 5b2b). It mirrors tui2.AgentState without making webui depend on
+// tui2; frames reuse the existing subagent_delta/subagent_done contract so the
+// frontend needs no changes.
+type AgentSnapshot struct {
+	ID        string
+	Name      string
+	Kind      string
+	TeamID    string
+	Status    string
+	Result    string
+	IsError   bool
+	Done      bool
+	UpdatedAt time.Time
+}
+
 type Server struct {
 	cfg             *config.Config
 	authToken       string
@@ -160,6 +178,7 @@ type Server struct {
 	chatCommandFn   func(text string) error
 	chatControlsFn  func() map[string]string
 	queueSnapshotFn func() []string
+	agentSnapshotFn func() []AgentSnapshot
 	wsMu            sync.Mutex
 	queueSinks      map[*wsOutbound]struct{}
 	a2aDiscoverFn   A2ADiscoverFunc
@@ -211,6 +230,17 @@ func (s *Server) SetKnightActionFn(fn KnightActionFunc) {
 
 func (s *Server) SetKnightSkillContentFn(fn KnightSkillContentFunc) {
 	s.knightContentFn = fn
+}
+
+// SetAgentSnapshotFn installs the connect-time agent snapshot source
+// (workstream 5b2b): every new WebSocket connection replays these records as
+// subagent_delta/subagent_done frames after the queue snapshot. nil clears the
+// source, and a nil or empty snapshot emits no frames (hosts without agent
+// streams behave exactly as before).
+func (s *Server) SetAgentSnapshotFn(fn func() []AgentSnapshot) {
+	s.wsMu.Lock()
+	s.agentSnapshotFn = fn
+	s.wsMu.Unlock()
 }
 
 func (s *Server) SetStatusFn(fn RuntimeStatusFunc) {

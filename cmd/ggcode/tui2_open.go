@@ -3051,6 +3051,29 @@ type tui2WebUIShell interface {
 	// SetAgentEventSink installs the subagent/teammate event fan-out used by a
 	// hosted WebUI (workstream 5b1); nil clears it.
 	SetAgentEventSink(func(provider.StreamEvent))
+	// AgentSnapshot returns tracked subagent/teammate states so a reconnecting
+	// browser can replay them (workstream 5b2b).
+	AgentSnapshot() []tui2.AgentState
+}
+
+// tui2AgentSnapshotsToWebUI converts shell agent states into the WebUI
+// connect-time snapshot contract (workstream 5b2b).
+func tui2AgentSnapshotsToWebUI(states []tui2.AgentState) []webui.AgentSnapshot {
+	out := make([]webui.AgentSnapshot, 0, len(states))
+	for _, st := range states {
+		out = append(out, webui.AgentSnapshot{
+			ID:        st.ID,
+			Name:      st.Name,
+			Kind:      st.Kind,
+			TeamID:    st.TeamID,
+			Status:    st.Status,
+			Result:    st.Result,
+			IsError:   st.IsError,
+			Done:      st.Done,
+			UpdatedAt: st.Updated,
+		})
+	}
+	return out
 }
 
 // wireOpenTUIWebUI connects the local WebUI server to the tui2 chat stream and
@@ -3070,6 +3093,11 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 		// the sink stays nil, so the TUI-only path is untouched.
 		sh.SetAgentEventSink(bridge.BroadcastEvent)
 	}
+	// 5b2b: WebUI 重连/刷新后恢复 agent 面板。Shell 聚合 subagent 与
+	// teammate,连接建立时由 server 回放一次(仍走 subagent_delta/done 契约)。
+	srv.SetAgentSnapshotFn(func() []webui.AgentSnapshot {
+		return tui2AgentSnapshotsToWebUI(sh.AgentSnapshot())
+	})
 	srv.SetChatCommandFn(func(text string) error {
 		sh.SubmitExternal(text)
 		return nil
