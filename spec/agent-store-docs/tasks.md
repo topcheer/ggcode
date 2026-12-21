@@ -55,8 +55,18 @@
 
 <!-- verification_scope: build-only -->
 
-- [ ] T021 Build/test: `go build -tags goolm ./...` + `./internal/subagent/...`; optionally `make verify-ci`
-- [ ] T022 Deploy/smoke: build binary, `--version`, run focused template lock/version scenarios; capture `/tmp/agent-store-docs-smoke.txt`
+- [X] T021 Build/test: `go build -tags goolm ./...` + `./internal/subagent/...`; optionally `make verify-ci`
+- [X] T022 Deploy/smoke: build binary, `--version`, run focused template lock/version scenarios; capture `/tmp/agent-store-docs-smoke.txt`
+
+### Verification results (build-only)
+
+| Story | Scope | Result | Evidence |
+|---|---|---|---|
+| US1 模板跨进程安全 | Version 0→1 round-trip/legacy; cross-process lock release/stale/timeout; concurrent Save/same-name/Delete/no deadlock | **PASS** | `go build -tags goolm ./...` exit 0; `go test -tags goolm -count=1 -p 1 -parallel 1 ./internal/subagent/...` ok (11.2s); `go vet -tags goolm ./internal/subagent/...` exit 0; 9/9 focused tests PASS, 0 panic/fatal (`/tmp/agent-store-docs-smoke.txt`) |
+| US2 文档与实现一致 | ARCHITECTURE cancel/swarm gate, delegation APIs, WebUI fan-out/reconnect, ACP policy, persistent-teams review state, template version/lock | **PASS** | Claims source-audited; one legacy-TUI cancel drift fixed during verification (ARCHITECTURE: fallback interrupt cancels sub-agents only; `/clear` + confirmed exit still cancel swarm) |
+| US3 安全交付 | Worktree/branch/Ready PR with spec; main tree clean | **PASS** | PR #6164 OPEN/Ready, base main, head feat/agent-store-docs, includes `spec/agent-store-docs/*`; main tree `git status --short` empty; behind origin/main = 0 |
+
+Pre-existing (not this PR): `make verify-ci` aborts at `go vet` with `CGO_ENABLED=0` on darwin — `internal/tool/desktop_ax_live_common_test.go` references `bgLivePermissionOK`, defined only under `darwin && cgo` (and non-darwin OS files); identical on `origin/main` and untouched by this branch.
 
 ---
 
