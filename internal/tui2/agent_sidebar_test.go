@@ -10,7 +10,6 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/provider"
-	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -191,17 +190,26 @@ func TestFindJumpsFromAgentHitToFullScreenView(t *testing.T) {
 
 // assertSidebarSectionsDoNotOverlap checks that the sidebar column stacks its
 // visible sections without overlap.
-func assertSidebarSectionsDoNotOverlap(t *testing.T, sh *Shell) {
+func assertSidebarSectionsDoNotOverlap(t *testing.T, app *opentui.App, sh *Shell) {
 	t.Helper()
-	var prev *core.Node
-	for _, ch := range sh.sidebarWrap.ChildNodes {
-		if !ch.Visible || ch.Bounds.H <= 0 {
-			continue
+	// Bounds are read on the UI thread: App.Run lays out on its own goroutine.
+	type section struct {
+		id          string
+		top, bottom int
+	}
+	sections := uiEval(t, app, func() []section {
+		var out []section
+		for _, ch := range sh.sidebarWrap.ChildNodes {
+			if ch.Visible && ch.Bounds.H > 0 {
+				out = append(out, section{id: ch.ID, top: ch.Bounds.Y, bottom: ch.Bounds.Bottom()})
+			}
 		}
-		if prev != nil && ch.Bounds.Y < prev.Bounds.Bottom() {
-			t.Fatalf("sidebar overlap: %s (bottom %d) vs %s (top %d)", prev.ID, prev.Bounds.Bottom(), ch.ID, ch.Bounds.Y)
+		return out
+	})
+	for i := 1; i < len(sections); i++ {
+		if sections[i].top < sections[i-1].bottom {
+			t.Fatalf("sidebar overlap: %s (bottom %d) vs %s (top %d)", sections[i-1].id, sections[i-1].bottom, sections[i].id, sections[i].top)
 		}
-		prev = ch
 	}
 }
 
@@ -250,7 +258,7 @@ func TestSidebarSubAgentsSectionListsAgents(t *testing.T) {
 	})
 	waitText(t, app, sim, "2m5s")
 	waitNoText(t, app, sim, "1m5s")
-	assertSidebarSectionsDoNotOverlap(t, sh)
+	assertSidebarSectionsDoNotOverlap(t, app, sh)
 	// The section sits between the History list and the dashboard.
 	if got := uiEval(t, app, func() bool {
 		return sh.agentSidebar.node.Bounds.Bottom() <= sh.sidebarDash.Bounds.Y && sh.agentSidebar.node.Bounds.Y >= sh.sidebarList.Node.Bounds.Bottom()
@@ -306,7 +314,7 @@ func TestSidebarSubAgentsSectionListsAgents(t *testing.T) {
 	// narrow auto-hide rule still applies below 72 columns.
 	resizeSim(t, sim, 76, 22)
 	waitForUI(t, app, "layout applied after resize", func() bool { return sh.sidebarTerminalH == 22 && sh.agentSidebar.node.Bounds.W > 0 })
-	assertSidebarSectionsDoNotOverlap(t, sh)
+	assertSidebarSectionsDoNotOverlap(t, app, sh)
 	if !uiEval(t, app, func() bool {
 		return sh.agentSidebar.node.Visible && sh.agentSidebar.node.Bounds.H >= 1 && sh.agentSidebar.node.Bounds.H <= 6
 	}) {

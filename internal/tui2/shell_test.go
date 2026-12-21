@@ -469,7 +469,8 @@ func TestShellRendersLayoutWelcomeAndMeter(t *testing.T) {
 	app.RenderFrame()
 	text := screenText(sim)
 	for _, want := range []string{
-		"ggcode", "SESSIONS", "demo", "other", "demo-model",
+		// The welcome block is the wordmark, its tagline and a few hints.
+		"AI CODING CLI TOOL", "SESSIONS", "demo", "other", "demo-model",
 		"Ask a question", "Ctrl+P", "Message or /command\u2026", "Ready",
 		"SUPERVISED", "ctx", "23%", "30k/128k",
 	} {
@@ -714,7 +715,7 @@ func TestShellPaletteSessionsSidebarAndResize(t *testing.T) {
 		t.Fatalf("list width did not shrink on resize: before=%d after=%d", beforeW, afterW)
 	}
 	text = uiText(t, app, sim)
-	for _, want := range []string{"ggcode", "Transcript cleared", "ctx"} {
+	for _, want := range []string{"AI CODING CLI TOOL", "Transcript cleared", "ctx"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("after resize missing %q:\n%s", want, text)
 		}

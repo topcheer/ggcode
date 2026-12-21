@@ -508,6 +508,19 @@ var zhUIStrings = map[string]string{
 	"Filter agents…":                   "筛选代理…",
 	"no agents yet":                    "暂无代理",
 	"structured events unavailable · showing live text only": "结构化事件不可用 · 仅显示实时文本",
+	// Empty-session welcome hint (welcome.go).
+	"Ask a question or describe a task":                             "输入问题或描述任务",
+	"Type /help for every shortcut and command":                     "输入 /help 查看全部快捷键与命令",
+	"Enter send · Ctrl+J newline · Ctrl+P palette · Ctrl+B sidebar": "Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板 · Ctrl+B 侧栏",
+	"Enter send · Ctrl+J newline · Ctrl+P palette":                  "Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板",
+	"@ file · $ shell · # LAN chat · / command · Shift+Tab mode":    "@ 引用文件 · $ 执行命令 · # 局域网聊天 · / 斜杠命令 · Shift+Tab 切换模式",
+	"@ file · $ shell · # chat · Shift+Tab mode":                    "@ 文件 · $ 命令 · # 聊天 · Shift+Tab 切换模式",
+	"Ctrl+F find · Alt+I latest image · Ctrl+Shift+C copy":          "Ctrl+F 查找 · Alt+I 最新图片 · Ctrl+Shift+C 复制",
+	"Ctrl+F find · Ctrl+Shift+C copy":                               "Ctrl+F 查找 · Ctrl+Shift+C 复制",
+	"Enter send · Ctrl+P palette":                                   "Enter 发送 · Ctrl+P 命令面板",
+	"@ file · $ shell · # chat":                                     "@ 文件 · $ 命令 · # 聊天",
+	"Ctrl+F find":                                                   "Ctrl+F 查找",
+	"/help for all shortcuts":                                       "/help 查看全部快捷键",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or
