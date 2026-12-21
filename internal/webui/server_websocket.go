@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -158,6 +159,12 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 	deltaDrops := int64(0)
 	// 连接建立先推一次队列全量快照(重连/切会话后同步)
 	send(s.queueSnapshotMsg())
+	// 5b2b: 再回放一次 subagent/teammate 快照,重连/刷新后 agent 面板不丢失。
+	// 复用现有 subagent_delta/done 契约;未注入快照面(其他宿主/测试)不发帧,
+	// 实时事件仍走下面的订阅路径,行为不变。
+	for _, frame := range s.connectAgentSnapshotFrames() {
+		send(frame)
+	}
 	sendTerminal := func(msg map[string]interface{}) {
 		if msg["type"] == "done" && deltaDrops > 0 {
 			msg["dropped_deltas"] = deltaDrops
@@ -494,6 +501,67 @@ func userAck(msg *wsUserMessage) map[string]interface{} {
 		ackExtras["file_names"] = fileNames
 	}
 	return ackExtras
+}
+
+// agentSnapshotTerminal reports whether a snapshot record already finished:
+// Done, or a status the agent runtime uses to close a stream.
+func agentSnapshotTerminal(a AgentSnapshot) bool {
+	if a.Done {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(a.Status)) {
+	case "done", "failed", "cancelled":
+		return true
+	}
+	return false
+}
+
+// agentSnapshotFrames converts connect-time agent records into the existing
+// subagent_delta/subagent_done WS contract (workstream 5b2b). Finished streams
+// replay their result as done; everything still live replays a text delta
+// carrying the status line so a reconnecting browser redisplays the agent
+// panel. Records without an id are skipped, and an empty snapshot yields no
+// frames.
+func agentSnapshotFrames(snapshot []AgentSnapshot) []map[string]interface{} {
+	frames := make([]map[string]interface{}, 0, len(snapshot))
+	for _, a := range snapshot {
+		if strings.TrimSpace(a.ID) == "" {
+			continue
+		}
+		if agentSnapshotTerminal(a) {
+			frames = append(frames, map[string]interface{}{
+				"type": "subagent_done", "id": a.ID,
+				"result": a.Result, "is_error": a.IsError,
+			})
+			continue
+		}
+		name := strings.TrimSpace(a.Name)
+		if name == "" {
+			name = a.ID
+		}
+		status := strings.TrimSpace(a.Status)
+		if status == "" {
+			status = "running"
+		}
+		frames = append(frames, map[string]interface{}{
+			"type": "subagent_delta", "id": a.ID, "kind": "text",
+			"text": fmt.Sprintf("[agent %s %s]", name, status),
+		})
+	}
+	return frames
+}
+
+// connectAgentSnapshotFrames reads the installed snapshot source and builds
+// the replay frames for a freshly connected WebSocket. No source → nil, so
+// hosts without an agent stream keep sending only the queue snapshot.
+func (s *Server) connectAgentSnapshotFrames() []map[string]interface{} {
+	s.wsMu.Lock()
+	fn := s.agentSnapshotFn
+	s.wsMu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return agentSnapshotFrames(fn())
 }
 
 func streamEventToJSON(event provider.StreamEvent) map[string]interface{} {
