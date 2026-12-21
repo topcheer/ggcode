@@ -64,8 +64,8 @@ func TestSlashCompletionTabAndArrows(t *testing.T) {
 	sim.InjectKey(tcell.KeyCtrlU, 0, 0)
 	waitForUI(t, app, "composer cleared", func() bool { return sh.composer.Value() == "" })
 	sim.InjectKeyBytes([]byte("/m"))
-	waitForUI(t, app, "/m matches model, mode and mcp", func() bool {
-		return sh.slashBar.Node.Visible && len(sh.slashList) == 3
+	waitForUI(t, app, "/m matches model, mode, mcp and mem", func() bool {
+		return sh.slashBar.Node.Visible && len(sh.slashList) == 4
 	})
 	sim.InjectKey(tcell.KeyDown, 0, 0)
 	waitForUI(t, app, "down selects /mode", func() bool {

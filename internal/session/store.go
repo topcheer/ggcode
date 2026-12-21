@@ -1035,15 +1035,21 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 			debug.Log("session", "loadSession %s: I/O error at offset %d after %d message records: %v", id, byteOffset, len(allMessages), rerr)
 		}
 		lineLen := consumed
-		line := strings.TrimSpace(string(raw))
-		if line == "" {
+		// Trim and decode in place (#6162): readLineLimitedCounted returns a
+		// private slice, so the string(raw) + []byte(line) pair this replaced
+		// copied every line twice more. On a large session that doubled the
+		// restore's transient garbage (870 MB of JSONL -> ~1.7 GB of pages,
+		// which a memory-pressured macOS keeps compressed in the footprint
+		// long after the Go runtime released them).
+		line := bytes.TrimSpace(raw)
+		if len(line) == 0 {
 			if rerr != nil {
 				break
 			}
 			continue
 		}
 		var rec jsonlRecord
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+		if err := json.Unmarshal(line, &rec); err != nil {
 
 			debug.Log("session", "loadSession %s: skipping malformed JSONL line at offset %d: %v", id, byteOffset-lineLen, err)
 			continue

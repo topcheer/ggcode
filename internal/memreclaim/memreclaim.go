@@ -86,22 +86,54 @@ func Start() (stop func()) {
 				var ms runtime.MemStats
 				(*statsFn.Load())(&ms)
 				writeStatsLine(&ms, false) // #5682 stats: no-op unless GGCODE_MEM_SAMPLE=1
-				if idleOf(&ms) >= threshold {
-					debug.Log("memreclaim", "reclaim: idle spans over threshold, forcing FreeOSMemory")
-					(*forceFn.Load())()
-				}
+				reclaimIfIdle(&ms, threshold, "interval")
 			}
 		}
 	})
 	return func() { once.Do(func() { close(done) }) }
 }
 
-// idleSpanBytes reports HeapIdle-HeapInuse: spans the runtime has freed
-// (or reserved) but not yet returned to the OS.
+// PromptThreshold is the idle-span bound ReclaimIfIdle uses after a known
+// large transient (session restore, big tool output): 64 MB. The periodic
+// loop waits for Threshold (512 MB) because a reclaim is a short STW GC;
+// right after a multi-hundred-MB load that cost is already paid by the GC
+// the load itself triggered, and on darwin the freed pages must be handed
+// back BEFORE the memory compressor swallows them - a page that was
+// compressed first stays in the footprint (Activity Monitor keeps counting
+// it) even after the runtime releases it.
+const PromptThreshold uint64 = 64 << 20
+
+// ReclaimIfIdle forces FreeOSMemory when idle (freed, not yet returned) spans
+// exceed threshold. Returns whether a reclaim ran.
+func ReclaimIfIdle(threshold uint64) bool {
+	var ms runtime.MemStats
+	(*statsFn.Load())(&ms)
+	return reclaimIfIdle(&ms, threshold, "prompt")
+}
+
+// ReclaimNow forces a GC plus FreeOSMemory unconditionally (/mem gc).
+func ReclaimNow() {
+	(*forceFn.Load())()
+}
+
+func reclaimIfIdle(ms *runtime.MemStats, threshold uint64, why string) bool {
+	if idleOf(ms) < threshold {
+		return false
+	}
+	debug.Log("memreclaim", "reclaim (%s): %d idle bytes over threshold, forcing FreeOSMemory", why, idleOf(ms))
+	(*forceFn.Load())()
+	return true
+}
+
+// idleOf reports the freed-but-not-returned span bytes: HeapIdle minus the
+// part already released to the OS. (HeapIdle counts released spans too, so
+// without the subtraction every tick after a big release would reclaim again
+// for nothing.)
 
 func idleOf(ms *runtime.MemStats) uint64 {
-	if ms.HeapIdle > ms.HeapInuse {
-		return ms.HeapIdle - ms.HeapInuse
+	idle := ms.HeapIdle
+	if ms.HeapReleased < idle {
+		return idle - ms.HeapReleased
 	}
 	return 0
 }

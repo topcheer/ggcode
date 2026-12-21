@@ -232,6 +232,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.redoCheckpoint()
 	case "/debug":
 		s.OpenDebug()
+	case "/mem", "/memstat":
+		s.handleMemSlash(arg)
 	case "/tasks", "/todo":
 		s.OpenTasks()
 	case "/cron":
