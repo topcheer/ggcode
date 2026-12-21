@@ -159,7 +159,7 @@ func (t SpawnAgentTool) Parameters() json.RawMessage {
 		"mode": {
 			"type": "string",
 			"enum": ["default", "research"],
-			"description": "Optional calibration of the same-file reread circuit breaker for read-heavy runs. 'research': the per-file reread threshold is raised from 3 to 12, the run receives a warning it can heed at that point, and only continued re-reading (24+) terminates it - use it for read-only research/verification tasks where re-opening a file across iterations is legitimate. 'default': strict breaker (terminate after 3 same-file reads with no intervening edit) regardless of toolset. If omitted, the calibration is chosen automatically: runs whose toolset contains no edit tool get 'research', all others get 'default'. The 'Explore' subagent_type implies 'research'."
+			"description": "Optional calibration of the same-file reread circuit breaker for read-heavy runs. 'research': the per-file reread threshold is raised from 3 to 12, the run receives a warning it can heed at that point, and only continued re-reading (24+) terminates it - use it for read-only research/verification tasks where re-opening a file across iterations is legitimate. 'default': strict breaker (terminate after 3 re-reads of the same lines with no intervening edit - same path AND an overlapping offset/limit window; paging through a large file with successive offsets is forward progress and never counts) regardless of toolset. If omitted, the calibration is chosen automatically: runs whose toolset contains no edit tool get 'research', all others get 'default'. The 'Explore' subagent_type implies 'research'."
 		},
 		"isolation": {
 			"type": "string",
