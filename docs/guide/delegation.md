@@ -102,8 +102,8 @@ See [A2A Protocol](a2a.md) for delegating to remote ggcode instances.
 There is no automatic cross-teammate aggregation API. A delegation is read back through the same sub-agent surfaces whether it ran inline or async:
 
 - `list_agents` — every run with its status and a live snapshot (`Executing <tool> for <age>` while a tool runs, `Last activity <age> ago` when quiet).
-- `wait_agent` — blocks until one run finishes; its progress summaries carry `(running)` / `(idle <age>)` so a stuck run is distinguishable from a working one.
-- `task_output` — returns the accumulated output of a run, including the partial text kept when the run fails or is cancelled; the error itself carries a bounded excerpt.
+- `wait_agent` — waits up to `wait_seconds` (default 30, max 1800) for one run to finish, then returns its snapshot; progress summaries carry `(running)` / `(idle <age>)` so a stuck run is distinguishable from a working one.
+- `task_output` — returns the accumulated output of a run, including the partial text kept when the run fails or is cancelled; a run that produced no text reports `[failed] <error>`.
 
 The manager timeout and the 5-minute inactivity watchdog can both end a run; text streamed before that point is never discarded. For team work, each delivery is read with `teammate_results`, and the task board's review gate (`team_review_digest` / `team_review_decide`) is what accepts it — nothing merges teammate outputs automatically.
 
