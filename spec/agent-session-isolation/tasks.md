@@ -63,9 +63,9 @@
 
 ## Phase 8: Delivery
 
-- [ ] T028 Verify main tree untouched
-- [ ] T029 Commit explicit paths with conventional message `feat(agent): isolate subagents by session and account delegated usage`
-- [ ] T030 Push `feat/agent-session-isolation` and create Ready PR (check existing; body-file; include spec); return URL
+- [X] T028 Verify main tree untouched
+- [X] T029 Commit explicit paths with conventional message `feat(agent): isolate subagents by session and account delegated usage`
+- [X] T030 Push `feat/agent-session-isolation` and create Ready PR (check existing; body-file; include spec); return URL
 
 ## Phase 9: Verification
 
