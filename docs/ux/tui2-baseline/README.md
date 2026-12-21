@@ -265,7 +265,10 @@ their duration, tool calls preview their body, todos surface in the sidebar).
 - `checkGlyph` renders `[x]` done, `[.]` in progress, `[ ]` pending (inline
   `todo_write` checklist is visible through the preview).
 - Sidebar **TODO** section between the history list and the dashboard, only
-  while the session has todos: title `TODO 2/5`, rows `glyph content`
+  while the session has an open todo: hidden when the list is empty and again
+  once every item is settled (done / failed / blocked / cancelled, like the
+  legacy TUI); a new open item brings it back. The list stays reachable from
+  the tasks panel. Visible state: title `TODO 2/5`, rows `glyph content`
   truncated to width, at most six rows then `+N more` (zh: `+N 更多`). Any row
   or the title opens `OpenTasks`. Height is budgeted in `applySidebarHeights`
   (`todoH` in `nonHistory`, `total`, `fixed`), so it follows the compact
