@@ -1201,6 +1201,7 @@ func (m *Manager) Summarize(ctx context.Context, prov provider.Provider) error {
 		}},
 	}
 	newMsgs = append(newMsgs, summaryMsg)
+	persisted := []provider.Message{summaryMsg}
 	if stateText != "" {
 		stateMsg := provider.Message{
 			ID:   newMessageID(),
@@ -1211,6 +1212,7 @@ func (m *Manager) Summarize(ctx context.Context, prov provider.Provider) error {
 			}},
 		}
 		newMsgs = append(newMsgs, stateMsg)
+		persisted = append(persisted, stateMsg)
 	}
 	newMsgs = append(newMsgs, plan.recentMsgs...)
 	newMsgs = append(newMsgs, extraMsgs...)
@@ -1226,7 +1228,17 @@ func (m *Manager) Summarize(ctx context.Context, prov provider.Provider) error {
 	debug.Log("ctx", "Summarize: msgs=%d→%d oldTokens=%d newTokens=%d summaryChars=%d summaryEstimatedTokens=%d extraMsgs=%d stateTextChars=%d total=%s apply=%s",
 		oldLen, len(newMsgs), oldTokens, m.tokenCountLocked(), len(summaryText), EstimateTokens(summaryText), len(extraMsgs), len(stateText),
 		time.Since(t0).Round(time.Millisecond), time.Since(tState).Round(time.Millisecond))
+	persistFn := m.onPersist
 	m.mu.Unlock()
+	// Persist the summary (and the post-compact state) the way ApplyCompactResult
+	// does: the checkpoint recorded after a compaction points at the summary's
+	// ID, so without the message on disk a reload cannot rebuild the compacted
+	// context and falls back to the whole transcript.
+	if persistFn != nil {
+		for _, msg := range persisted {
+			persistFn(msg)
+		}
+	}
 	return nil
 }
 

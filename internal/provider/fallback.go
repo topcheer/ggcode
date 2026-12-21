@@ -538,6 +538,28 @@ func (f *FallbackProvider) SetSessionID(sessionID string) {
 	})
 }
 
+// SetPromptCacheKey forwards the sticky-routing key to every chain member
+// so failover keeps it (the wrapper used to swallow it, leaving the whole
+// chain without a prompt_cache_key).
+func (f *FallbackProvider) SetPromptCacheKey(key string) {
+	f.forEach(func(p Provider) {
+		if pcs, ok := p.(PromptCacheKeySetter); ok {
+			pcs.SetPromptCacheKey(key)
+		}
+	})
+}
+
+// PromptCacheKey reports the active member's key.
+func (f *FallbackProvider) PromptCacheKey() string {
+	f.mu.RLock()
+	active := f.activeLocked()
+	f.mu.RUnlock()
+	if pcs, ok := active.(PromptCacheKeySetter); ok {
+		return pcs.PromptCacheKey()
+	}
+	return ""
+}
+
 func (f *FallbackProvider) SetToolChoice(choice string) {
 	f.forEach(func(p Provider) {
 		if tc, ok := p.(ToolChoiceProvider); ok {

@@ -249,6 +249,9 @@ type queuedPrompt struct {
 	entry  *Entry
 	images []attachedImage
 	hidden bool
+	// origin is forwarded as TurnRequest.Origin (humanTurnOrigin unless a
+	// scheduler wrote the prompt).
+	origin string
 }
 
 // Shell is the opentui ggcode shell: header, session sidebar, transcript,
@@ -1794,7 +1797,7 @@ func (s *Shell) SubmitCron(text string, queueIfBusy bool) {
 			}
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[cron] firing (queued) (%s)", ts)}, true)
 			s.queuedMu.Lock()
-			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true})
+			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true, origin: humanTurnOrigin})
 			s.queuedMu.Unlock()
 			s.updateHeaderHint()
 			return
@@ -1993,7 +1996,7 @@ func (s *Shell) Submit(text string) {
 		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true}, true)
 		s.appendImageRefsForAttachments(entry, imgs)
 		s.queuedMu.Lock()
-		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs})
+		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs, origin: humanTurnOrigin})
 		n := len(s.queued)
 		s.queuedMu.Unlock()
 		s.updateHeaderHint()
@@ -2265,7 +2268,7 @@ func (s *Shell) startNextQueued() bool {
 		}
 	}
 	s.updateHeaderHint()
-	s.startTurn(next.text, next.images)
+	s.startTurnAs(next.text, next.images, next.origin)
 	return true
 }
 
@@ -3585,7 +3588,15 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 	}
 }
 
+// startTurn submits a prompt the user typed (composer, queued follow-up,
+// slash command or cron firing): the turn is tagged as the user's own words.
 func (s *Shell) startTurn(prompt string, images []attachedImage) {
+	s.startTurnAs(prompt, images, humanTurnOrigin)
+}
+
+// startTurnAs submits a prompt with an explicit turn origin (empty for
+// machine-written turns such as the idle digests; see TurnRequest.Origin).
+func (s *Shell) startTurnAs(prompt string, images []attachedImage, origin string) {
 	s.lastPrompt = prompt
 	s.nextTurn++
 	turn := s.nextTurn
@@ -3625,11 +3636,11 @@ func (s *Shell) startTurn(prompt string, images []attachedImage) {
 				panic(r)
 			}
 		}()
-		s.runBackendTurn(ctx, turn, prompt, content, images, workingDir)
+		s.runBackendTurn(ctx, turn, prompt, content, images, workingDir, origin)
 	})
 }
 
-func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, content []provider.ContentBlock, images []attachedImage, workingDir string) {
+func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, content []provider.ContentBlock, images []attachedImage, workingDir, origin string) {
 	backend := s.backend
 	// Expand @mentions off the UI thread: the transcript keeps the original
 	// mention text while the model receives the referenced file contents.
@@ -3645,6 +3656,7 @@ func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, con
 	}
 	req := TurnRequest{
 		Content: content,
+		Origin:  origin,
 		OnEvent: func(ev provider.StreamEvent) {
 			s.onBackendEvent(turn, ev)
 		},

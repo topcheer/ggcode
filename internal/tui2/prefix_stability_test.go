@@ -37,17 +37,41 @@ type recordingProvider struct {
 	mu      sync.Mutex
 	streams [][]provider.StreamEvent
 	calls   []recordedCall
+	// chatText is returned from non-streaming Chat calls (compaction summaries).
+	chatText string
+	// rejectImages fails ChatStream with a 400-style error for any request
+	// that carries an image block, like an endpoint without vision support.
+	rejectImages bool
 }
 
 func (p *recordingProvider) Name() string { return "recording" }
 
 func (p *recordingProvider) Chat(ctx context.Context, messages []provider.Message, tools []provider.ToolDefinition) (*provider.ChatResponse, error) {
 	p.record(messages, tools)
-	return &provider.ChatResponse{Message: provider.Message{Role: "assistant"}}, nil
+	msg := provider.Message{Role: "assistant"}
+	if p.chatText != "" {
+		msg.Content = []provider.ContentBlock{provider.TextBlock(p.chatText)}
+	}
+	return &provider.ChatResponse{Message: msg}, nil
+}
+
+// requestHasImage reports whether any message carries an image block.
+func requestHasImage(messages []provider.Message) bool {
+	for _, m := range messages {
+		for _, b := range m.Content {
+			if b.Type == "image" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (p *recordingProvider) ChatStream(ctx context.Context, messages []provider.Message, tools []provider.ToolDefinition) (<-chan provider.StreamEvent, error) {
 	p.record(messages, tools)
+	if p.rejectImages && requestHasImage(messages) {
+		return nil, fmt.Errorf("status code: 400: image blocks are not supported")
+	}
 	p.mu.Lock()
 	idx := len(p.calls) - 1
 	var events []provider.StreamEvent

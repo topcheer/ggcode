@@ -130,6 +130,10 @@ func (t DelegateTool) Description() string {
 	if len(agents) == 0 {
 		return "Delegate a task to an external AI coding agent. No agents currently available."
 	}
+	// The description is part of the cached tools array: list the agents in
+	// a stable order (the registry may hand back map order) so the prefix
+	// bytes do not flip between runs.
+	sort.Strings(agents)
 
 	var descs []string
 	for _, name := range agents {

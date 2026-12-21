@@ -19,6 +19,10 @@ import (
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
 
+// humanTurnOrigin tags a user turn as the user's own words (the composer,
+// queued follow-ups, slash prompts); see TurnRequest.Origin.
+const humanTurnOrigin = agent.OriginHuman
+
 // AgentBackend bridges the tui2 shell to the existing ggcode agent, session
 // store, and permission policy.
 type AgentBackend struct {
@@ -82,8 +86,29 @@ func NewAgentBackend(ag *agent.Agent, policy permission.PermissionPolicy) *Agent
 		// a restart in the middle of a long tool-using turn lost every message
 		// the turn had produced so far.
 		ag.SetPersistHandler(b.persistMessage)
+		// Record compaction cut points on the attached session, like the legacy
+		// TUI (internal/tui/repl.go) and the daemon do. Without it a reload
+		// restored the pre-compaction transcript instead of the compacted one.
+		ag.SetCheckpointHandler(b.saveCheckpoint)
 	}
 	return b
+}
+
+// saveCheckpoint is the agent's compaction checkpoint hook: it persists the
+// summary message id, the last kept message id and the token count so the
+// session reloads in its compacted form (the same bytes the live session had
+// been caching) rather than replaying the whole transcript and compacting
+// again on the first turn.
+func (b *AgentBackend) saveCheckpoint(summaryMsgID, lastMsgID string, tokenCount int) {
+	b.mu.Lock()
+	store, ses := b.store, b.ses
+	b.mu.Unlock()
+	if store == nil || ses == nil {
+		return
+	}
+	if err := store.AppendCheckpoint(ses, summaryMsgID, lastMsgID, tokenCount); err != nil {
+		debug.Log("tui2", "checkpoint save failed: %v", err)
+	}
 }
 
 // AttachSession associates the backend with the store and session whose
@@ -373,6 +398,9 @@ func (b *AgentBackend) CompactContext(ctx context.Context) (int, int, error) {
 	if err := cm.Summarize(ctx, b.ag.SummarizationProvider()); err != nil {
 		return before, before, err
 	}
+	// Persist the cut point: Summarize itself does not record one, so a
+	// reload would otherwise bring back the pre-compaction transcript.
+	b.ag.SaveCheckpointWithLastMsgID("")
 	after := cm.TokenCount()
 	b.saveSession("")
 	return before, after, nil
@@ -454,25 +482,46 @@ func (b *AgentBackend) RunTurn(ctx context.Context, prompt string, req TurnReque
 	b.usageTurnIndex++
 	b.mu.Unlock()
 
-	onEvent := func(ev provider.StreamEvent) {
-		if req.OnEvent != nil {
-			req.OnEvent(ev)
-		}
-	}
-
 	var err error
 	if len(req.Content) > 0 {
-		err = b.ag.RunStreamWithContent(ctx, req.Content, onEvent)
+		err = b.runUserTurn(ctx, prompt, req)
 		if err != nil && !errors.Is(err, context.Canceled) && provider.IsImageBlockFallbackCandidate(err) {
 			// The endpoint rejected native image blocks; retry the same turn
-			// text-only so the user still gets a response.
-			err = b.ag.RunStream(ctx, prompt, onEvent)
+			// text-only so the user still gets a response. The rejected turn
+			// is dropped from the live context first: left in place, its image
+			// would be re-sent and rejected on every later request, and the
+			// retry would leave two user turns for one prompt.
+			b.ag.RemoveLastUserMessage()
+			textOnly := req
+			textOnly.Content = nil
+			err = b.runUserTurn(ctx, prompt, textOnly)
 		}
 	} else {
-		err = b.ag.RunStream(ctx, prompt, onEvent)
+		err = b.runUserTurn(ctx, prompt, req)
 	}
 	b.saveSession(prompt)
 	return err
+}
+
+// runUserTurn runs one user turn through the agent, tagging it with the
+// request's origin (agent.OriginHuman for the user's own words) when given.
+func (b *AgentBackend) runUserTurn(ctx context.Context, prompt string, req TurnRequest) error {
+	ag, content, origin := b.ag, req.Content, req.Origin
+	// The agent always receives a non-nil stream sink.
+	onEvent := req.OnEvent
+	if onEvent == nil {
+		onEvent = func(provider.StreamEvent) {}
+	}
+	if origin == "" {
+		if len(content) > 0 {
+			return ag.RunStreamWithContent(ctx, content, onEvent)
+		}
+		return ag.RunStream(ctx, prompt, onEvent)
+	}
+	if len(content) > 0 {
+		return ag.RunStreamWithContent(ctx, content, onEvent, origin)
+	}
+	return ag.RunStream(ctx, prompt, onEvent, origin)
 }
 
 // recordTurnUsage folds the turn's token usage and metric events into the

@@ -884,6 +884,15 @@ func (a *Agent) SetProvider(p provider.Provider) {
 
 	a.serverToolSearch = false
 	a.syncContextManagerProviderLocked()
+	// Keep the sticky-routing key bound to the session on the new provider
+	// as well: SetSessionID only set it on the provider that was current at
+	// the time, so a model switch or a session provider swap silently
+	// dropped it (see docs/design/prompt-prefix-cache.md).
+	if a.sessionID != "" {
+		if pcs, ok := p.(provider.PromptCacheKeySetter); ok {
+			pcs.SetPromptCacheKey("ggcode-" + a.sessionID)
+		}
+	}
 }
 func (a *Agent) Provider() provider.Provider {
 	a.mu.Lock()

@@ -253,7 +253,10 @@ func buildPersistentTeamsHint() string {
 	sb.WriteString("The following persistent teams exist on disk (cross-restart; member journals intact). ")
 	sb.WriteString("When the user mentions, asks about, or asks to resume/resume one of these teams, call `team_restore` with its name to bring it back, then `teammate_list` / `swarm_task_list` to resume managing it. This list is a snapshot from prompt build time; call `team_list` to see the live teams AND the persisted-but-not-restored teams with their members at any moment.\n\n")
 	for _, t := range teams {
-		sb.WriteString(fmt.Sprintf("- **%s** (%s): %d member(s), last active %s\n", t.Name, t.TeamID, t.Members, t.LastActive.Format("2006-01-02 15:04")))
+		// Day precision only: the head is rebuilt on events (skills changed,
+		// save_memory, settings), and a minute-level stamp turned every rebuild
+		// after team activity into a different system prompt (full cache miss).
+		sb.WriteString(fmt.Sprintf("- **%s** (%s): %d member(s), last active %s\n", t.Name, t.TeamID, t.Members, t.LastActive.Format("2006-01-02")))
 	}
 	return sb.String()
 }

@@ -71,6 +71,16 @@ func mcpSamplingHandlerWith(ctx context.Context, params mcp.SamplingParams, p pr
 		return nil, fmt.Errorf("no LLM provider available for sampling")
 	}
 
+	// The sampling override below is provider state. Keep it off the shared
+	// instance: sub-agents and teammates call through the same provider object,
+	// and a request built during this call would go out with the MCP
+	// server's temperature/stop/max_tokens (samplingMaxTokensMu only
+	// serializes sampling calls). Providers that can be cloned get a per-call
+	// copy carrying the same model; the others keep set-and-restore.
+	if mp, ok := p.(provider.ModelNameProvider); ok {
+		p = provider.CloneProviderWithModel(p, mp.ModelName())
+	}
+
 	var messages []provider.Message
 	if strings.TrimSpace(params.SystemPrompt) != "" {
 		messages = append(messages, provider.Message{
