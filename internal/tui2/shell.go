@@ -318,7 +318,7 @@ type Shell struct {
 	branchText             *widgets.Text
 	sidebarHint            *widgets.Text
 	welcomeWrap            *core.Node
-	welcome                *widgets.Markdown
+	welcome                *core.Node
 	list                   *widgets.VirtualList
 	composerWrap           *core.Node
 	composer               *widgets.Textarea
@@ -1092,11 +1092,8 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.welcomeWrap.Style.FlexGrow = 1
 	s.welcomeWrap.Style.FlexShrink = 1
 	s.welcomeWrap.Style.Padding = core.Symmetric(0, 2)
-	s.welcome = s.newMarkdown("tui2.welcome", s.markdownOpts(""))
-	s.welcome.Node.Style.Width = core.Percent(100)
-	s.welcomeWrap.AddChild(s.welcome.Node)
-	s.welcome.SetText(welcomeText)
-	main.AddChild(s.welcomeWrap)
+	s.welcome = s.newWelcomeHint()
+	s.welcomeWrap.AddChild(s.welcome)
 
 	s.list = widgets.NewVirtualList("tui2.list", widgets.VirtualListOptions{
 		StickyBottom:  true,
@@ -1135,6 +1132,9 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	// the shell, so the hotspot is synced from a slow UI ticker.
 	s.jumpStop = s.app.AddTicker(150*time.Millisecond, func(time.Time) { s.syncJumpBottom() })
 	main.AddChild(s.listWrap)
+	// Below the transcript so startup notices stay on top while the
+	// welcome is up; hidden once the conversation starts.
+	main.AddChild(s.welcomeWrap)
 	return body
 }
 
@@ -1546,8 +1546,6 @@ const (
 	composerBusyPlaceholder = "Follow-up\u2026  (enter queues \u00b7 esc cancels run)"
 )
 
-const welcomeText = "# ggcode\n\nAsk a question or describe a task.\n\n- **Ctrl+P** command palette \u00b7 **Ctrl+B** sidebar\n- **Enter** send \u00b7 **Ctrl+J** newline \u00b7 **PgUp/PgDn** scroll\n- **$** shell \u00b7 **#** LAN chat \u00b7 **@** file mention\n- **Shift+Tab** permission mode \u00b7 **Ctrl+C** cancel\n- **Ctrl+F** find \u00b7 **Ctrl+R** prompt history\n- **Alt+\u2191/\u2193** sessions \u00b7 **Alt+E** expand \u00b7 **Ctrl+G** effort\n- **Alt+I** latest image \u00b7 **Alt+C** copy last response\n- **Alt+F** filter sidebar \u00b7 **Alt+T** notification history \u00b7 **Alt+B** bookmark\n- Drag to select text \u00b7 **Ctrl+Shift+C** copy"
-
 func entryFromMessage(m Message) *Entry {
 	switch strings.ToLower(m.Role) {
 	case "user":
@@ -1626,12 +1624,53 @@ func (s *Shell) syncJumpBottom() {
 	if s.jumpBottom == nil || s.list == nil {
 		return
 	}
+	if s.list.Node.Visible && !s.conversationStarted() && s.layoutNotices(false) {
+		s.list.Node.MarkDirty()
+	}
 	away := s.list.Node.Visible && s.list.MaxOffset() > 0 && s.list.Offset() < s.list.MaxOffset()
 	if s.jumpBottom.Node.Visible == away {
 		return
 	}
 	s.jumpBottom.Node.Visible = away
 	s.jumpBottom.Node.MarkDirty()
+}
+
+// layoutNotices sizes the transcript list while the welcome hint is up: it
+// shows only startup notices at their natural height so the hint stays
+// centered in the pane below them. A VirtualList measures to zero, so
+// FlexGrow alone would collapse it; the height is re-synced by the UI
+// ticker because a resize re-wraps the notices. Once a conversation has
+// started the list takes the whole pane again.
+func (s *Shell) layoutNotices(started bool) bool {
+	changed := false
+	if started {
+		if s.list.Node.Style.FlexGrow != 1 {
+			s.list.Node.Style.FlexGrow = 1
+			changed = true
+		}
+		if s.list.Node.Style.Height != core.Auto() {
+			s.list.Node.Style.Height = core.Auto()
+			changed = true
+		}
+		return changed
+	}
+	if s.list.Node.Style.FlexGrow != 0 {
+		s.list.Node.Style.FlexGrow = 0
+		changed = true
+	}
+	w := s.list.Node.Bounds.W
+	if w <= 0 {
+		w = 80
+	}
+	h := 2 // the list's top padding plus one spare row, so the scrollbar stays hidden
+	for i := range s.entries {
+		h += s.entryHeight(i, w)
+	}
+	if s.list.Node.Style.Height != core.Px(h) {
+		s.list.Node.Style.Height = core.Px(h)
+		changed = true
+	}
+	return changed
 }
 
 // jumpToLatest scrolls the transcript back to its newest row and resumes
@@ -1651,15 +1690,32 @@ func (s *Shell) stopJumpBottom() {
 	}
 }
 
+// conversationStarted reports whether the transcript holds anything a
+// user or the model produced. Startup notices (EntrySystem) alone leave
+// the welcome hint up: they are not a conversation, and hiding the hint
+// behind "Knight is disabled" left a new session looking empty.
+func (s *Shell) conversationStarted() bool {
+	for _, e := range s.entries {
+		if e.Kind != EntrySystem {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Shell) updateTranscriptVisibility() {
 	has := len(s.entries) > 0
+	started := s.conversationStarted()
 	changed := false
-	if s.welcomeWrap != nil && s.welcomeWrap.Visible == has {
-		s.welcomeWrap.Visible = !has
+	if s.welcomeWrap != nil && s.welcomeWrap.Visible == started {
+		s.welcomeWrap.Visible = !started
 		changed = true
 	}
 	if s.list != nil && s.list.Node.Visible != has {
 		s.list.Node.Visible = has
+		changed = true
+	}
+	if s.list != nil && s.layoutNotices(started) {
 		changed = true
 	}
 	s.syncJumpBottom()
@@ -3630,7 +3686,7 @@ func (s *Shell) SetLanguage(lang string) {
 	if lang == "zh" {
 		s.composer.Placeholder = "输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板）"
 		if s.welcome != nil {
-			s.welcome.SetText("# ggcode\n\n输入问题或描述任务。\n\n- **Ctrl+P** 命令面板 · **Ctrl+B** 侧栏\n- **Enter** 发送 · **Ctrl+J** 换行 · **PgUp/PgDn** 滚动\n- **Shift+Tab** 权限模式 · **Ctrl+C** 取消\n- **Ctrl+F** 查找 · **Ctrl+R** 历史提示\n- **Alt+F** 过滤侧栏 · **Alt+T** 通知历史 · **Alt+B** 书签\n- 拖动选择文本 · **Ctrl+Shift+C** 复制")
+			s.welcome.MarkDirty()
 		}
 		if s.sidebarHint != nil {
 			s.sidebarHint.SetText("ctrl+b · alt+f · ctrl+n")
@@ -3642,7 +3698,7 @@ func (s *Shell) SetLanguage(lang string) {
 	} else {
 		s.composer.Placeholder = composerIdlePlaceholder
 		if s.welcome != nil {
-			s.welcome.SetText(welcomeText)
+			s.welcome.MarkDirty()
 		}
 		if s.sidebarHint != nil {
 			s.sidebarHint.SetText("ctrl+b · alt+f · ctrl+n")
