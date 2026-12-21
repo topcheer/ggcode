@@ -47,9 +47,9 @@
 
 ## Phase 6: Delivery
 
-- [ ] T018 Verify main tree untouched
-- [ ] T019 Commit explicit paths with conventional message `fix(subagent): lock templates across processes and refresh docs`
-- [ ] T020 Push `feat/agent-store-docs` and create Ready PR (check existing; body-file; include spec); return URL
+- [X] T018 Verify main tree untouched
+- [X] T019 Commit explicit paths with conventional message `fix(subagent): lock templates across processes and refresh docs`
+- [X] T020 Push `feat/agent-store-docs` and create Ready PR (check existing; body-file; include spec); return URL
 
 ## Phase 7: Verification
 
