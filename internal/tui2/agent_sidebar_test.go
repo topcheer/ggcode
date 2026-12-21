@@ -190,18 +190,27 @@ func TestFindJumpsFromAgentHitToFullScreenView(t *testing.T) {
 // --- B. Sidebar SubAgents section ---------------------------------------------
 
 // assertSidebarSectionsDoNotOverlap checks that the sidebar column stacks its
-// visible sections without overlap.
-func assertSidebarSectionsDoNotOverlap(t *testing.T, sh *Shell) {
+// visible sections without overlap. Node bounds are written by App.Run's
+// layout pass, so they are read on the UI thread (race-clean).
+func assertSidebarSectionsDoNotOverlap(t *testing.T, app *opentui.App, sh *Shell) {
 	t.Helper()
-	var prev *core.Node
-	for _, ch := range sh.sidebarWrap.ChildNodes {
-		if !ch.Visible || ch.Bounds.H <= 0 {
-			continue
+	var overlap string
+	uiEval(t, app, func() bool {
+		var prev *core.Node
+		for _, ch := range sh.sidebarWrap.ChildNodes {
+			if !ch.Visible || ch.Bounds.H <= 0 {
+				continue
+			}
+			if prev != nil && ch.Bounds.Y < prev.Bounds.Bottom() {
+				overlap = fmt.Sprintf("sidebar overlap: %s (bottom %d) vs %s (top %d)", prev.ID, prev.Bounds.Bottom(), ch.ID, ch.Bounds.Y)
+				return true
+			}
+			prev = ch
 		}
-		if prev != nil && ch.Bounds.Y < prev.Bounds.Bottom() {
-			t.Fatalf("sidebar overlap: %s (bottom %d) vs %s (top %d)", prev.ID, prev.Bounds.Bottom(), ch.ID, ch.Bounds.Y)
-		}
-		prev = ch
+		return true
+	})
+	if overlap != "" {
+		t.Fatal(overlap)
 	}
 }
 
@@ -250,7 +259,7 @@ func TestSidebarSubAgentsSectionListsAgents(t *testing.T) {
 	})
 	waitText(t, app, sim, "2m5s")
 	waitNoText(t, app, sim, "1m5s")
-	assertSidebarSectionsDoNotOverlap(t, sh)
+	assertSidebarSectionsDoNotOverlap(t, app, sh)
 	// The section sits between the History list and the dashboard.
 	if got := uiEval(t, app, func() bool {
 		return sh.agentSidebar.node.Bounds.Bottom() <= sh.sidebarDash.Bounds.Y && sh.agentSidebar.node.Bounds.Y >= sh.sidebarList.Node.Bounds.Bottom()
@@ -306,7 +315,7 @@ func TestSidebarSubAgentsSectionListsAgents(t *testing.T) {
 	// narrow auto-hide rule still applies below 72 columns.
 	resizeSim(t, sim, 76, 22)
 	waitForUI(t, app, "layout applied after resize", func() bool { return sh.sidebarTerminalH == 22 && sh.agentSidebar.node.Bounds.W > 0 })
-	assertSidebarSectionsDoNotOverlap(t, sh)
+	assertSidebarSectionsDoNotOverlap(t, app, sh)
 	if !uiEval(t, app, func() bool {
 		return sh.agentSidebar.node.Visible && sh.agentSidebar.node.Bounds.H >= 1 && sh.agentSidebar.node.Bounds.H <= 6
 	}) {
