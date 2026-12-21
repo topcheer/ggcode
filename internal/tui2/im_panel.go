@@ -13,6 +13,8 @@ import (
 	"github.com/topcheer/go-opentui/route"
 	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
+
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 // imPanelKeybind is one keyboard action in the IM adapter list. The footer hint
@@ -839,18 +841,42 @@ func (s *Shell) showIMQR(name string) {
 		s.toast("IM pairing QR is unavailable", s.theme.Warning)
 		return
 	}
-	qr, uri, err := s.opts.OnIMQR(name)
-	if err != nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "IM pairing QR failed: " + err.Error()}, true)
-		s.toast("IM pairing QR failed", s.theme.Danger)
+	if s.imQRPending == name {
 		return
 	}
-	subtitle := "Scan to pair " + name
-	if uri != "" {
-		subtitle += "\nContact: " + uri
+	// A QQ share link and Signal's device-link QR are network round trips,
+	// so the platform-specific QR is resolved off the UI goroutine and the
+	// dialog opens on it (#6168).
+	s.imQRPending = name
+	s.SetStatus(s.trUI("Generating QR...") + " " + name)
+	onIMQR := s.opts.OnIMQR
+	safego.Go("tui2-im-qr", func() {
+		src, err := onIMQR(name)
+		s.ui(func() {
+			s.imQRPending = ""
+			if err != nil {
+				s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("IM pairing QR failed: ") + err.Error()}, true)
+				s.toast(s.trUI("IM pairing QR failed"), s.theme.Danger)
+				return
+			}
+			title := s.imQRTitle(src)
+			s.OpenQRDialog(title, src.URI, src.QR, s.trUI(src.Hint))
+			s.SetStatus(title)
+		})
+	})
+}
+
+// imQRTitle localizes the kind suffix of a QR dialog title; the platform
+// name stays as the platform spells it.
+func (s *Shell) imQRTitle(src IMQRSource) string {
+	switch src.Kind {
+	case IMQRShare:
+		return src.Platform + " - " + s.trUI("add the bot")
+	case IMQRLogin:
+		return src.Platform + " - " + s.trUI("login QR")
+	default:
+		return src.Platform + " - " + s.trUI("contact QR")
 	}
-	s.OpenQRDialog("IM pairing QR", uri, qr, subtitle)
-	s.SetStatus("IM pairing QR: " + name)
 }
 
 func (s *Shell) imPanelAction(action, name string) {

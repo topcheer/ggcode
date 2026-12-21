@@ -1716,22 +1716,13 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			}
 			return deps.imMgr.ClearChannelByAdapter(name)
 		},
-		OnIMQR: func(name string) (string, string, error) {
+		OnIMQR: func(name string) (tui2.IMQRSource, error) {
 			if deps.imMgr == nil {
-				return "", "", fmt.Errorf("IM runtime unavailable")
+				return tui2.IMQRSource{}, fmt.Errorf("IM runtime unavailable")
 			}
-			snap := deps.imMgr.Snapshot()
-			for _, adapter := range snap.Adapters {
-				if adapter.Name != name || adapter.ContactURI == "" {
-					continue
-				}
-				qr, err := tunnel.QRCodeForURL(adapter.ContactURI)
-				if err != nil {
-					return "", adapter.ContactURI, err
-				}
-				return qr, adapter.ContactURI, nil
-			}
-			return "", "", fmt.Errorf("adapter %q has no pairing contact yet; start it and wait for login", name)
+			// Provider-aware: QQ share link, WhatsApp login QR, Signal
+			// device-link QR or the bot's contact link (#6168).
+			return tui2.ResolveIMQR(context.Background(), imQRDeps(deps.imMgr, cfg, workingDir), name)
 		},
 		PluginProvider: func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
 		TaskProvider: func() []tui2.TaskInfo {

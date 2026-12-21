@@ -43,6 +43,21 @@ ggcode im config list
 ggcode im config remove my-tg
 ```
 
+## Pairing from the TUI
+
+Open `/im`, select an adapter and press `q` (**Show QR**). Each platform hands out its QR differently, and the panel picks the one that platform uses:
+
+| Platform | What the QR is | After scanning |
+|----------|----------------|----------------|
+| QQ | a bot **share link** minted by the running adapter, carrying the workspace directory name as callback data | Add the bot in QQ, send it any message; the chat shows a 4-digit pairing code in the TUI |
+| WhatsApp | the link-device login QR the running adapter publishes | Scan with WhatsApp → Linked devices |
+| Signal | the device-link QR fetched from the signal-cli REST API (`base_url`), re-rendered for the terminal | Signal → Settings → Linked devices → Link new device |
+| Telegram, Discord, Slack, Feishu, DingTalk, WeCom, Matrix, Mattermost | the bot's contact link | Open the chat, send `bind` |
+
+A configured QQ adapter is started on the way and the workspace's QQ channel is pre-bound, so the share link is available right after configuration - no login step exists for the official QQ bot API. An adapter bound in *another* workspace is not started from this seat (its QR belongs to the session that owns it). When a platform has nothing to show yet, the panel says what it still needs (start the adapter, start the signal-cli REST API, wait for the login QR) instead of a generic "no pairing contact".
+
+**The pairing code goes in the chat, not the composer.** When a channel asks to bind, the dialog shows the 4-digit code and waits for it to arrive *from that chat*; typing it into the composer is recognised (a transcript line tells you where to send it and the dialog comes back) and is never sent to the model. `Esc` in the dialog rejects the request; three rejects blacklist the channel for 15 minutes.
+
 ## Daemon Mode Slash Commands
 
 In daemon mode, the following slash commands are available in any connected IM channel:
