@@ -67,6 +67,14 @@ package memreclaim
 // N defaults to 10 (GGCODE_MEM_SAMPLE_TOP). Dir override:
 // GGCODE_MEM_SAMPLE_JSONL_DIR. Full profiles remain available on demand
 // via the built-in pprof port.
+//
+// NATIVE (#6162): every record also carries native.mallocBytes (live bytes in
+// the C allocator's default zone) and native.footprintBytes (the process's OS
+// footprint, the number Activity Monitor shows) where the platform reports
+// them (darwin with cgo). Memory that is native-only never shows in topSites:
+// a seat whose footprint dwarfs heapInuse is leaking in a framework, not in
+// Go, and `heap`/`vmmap` on that pid - not a heap profile - names the
+// objects.
 import (
 	"bufio"
 	"bytes"
@@ -203,6 +211,10 @@ type statsRecord struct {
 	AllocTail   *allocTailStat   `json:"allocTailSites,omitempty"`
 	AllocTotal  uint64           `json:"allocSitesTotal,omitempty"`
 	Attribution *attributionStat `json:"attribution,omitempty"`
+
+	// Native (#6162): C-allocator bytes and the OS footprint, absent where
+	// the platform reports neither.
+	Native *NativeMemory `json:"native,omitempty"`
 }
 
 // samplerState carries the previous record's counters so each new record
@@ -277,6 +289,12 @@ func writeStatsLine(ms *runtime.MemStats, force bool) {
 		TopSites:     agg.Top,
 		SitesTotal:   agg.Total,
 		SampleRate:   agg.Rate,
+	}
+	// Native side (#6162): the C allocator and the OS footprint sit outside
+	// every number above; a record with a small heapInuse and a multi-GB
+	// native block is a cgo/framework leak, not a Go one.
+	if nat := nativeStatsFn(); nat.MallocBytes > 0 || nat.FootprintBytes > 0 {
+		rec.Native = &nat
 	}
 	if agg.Tail.Sites > 0 {
 		rec.TailSites = &agg.Tail

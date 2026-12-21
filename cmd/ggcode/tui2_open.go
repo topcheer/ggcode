@@ -30,6 +30,7 @@ import (
 	"github.com/topcheer/ggcode/internal/knight"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/memory"
+	"github.com/topcheer/ggcode/internal/memreclaim"
 	"github.com/topcheer/ggcode/internal/metrics"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/plugin"
@@ -392,6 +393,14 @@ func runOpenTUI(
 			debug.Log("tui2", "resume load %s: %v", resumeID, err)
 		} else if loaded != nil {
 			ses = loaded
+		}
+		// The load of a large session leaves hundreds of MB of freed spans
+		// behind. Hand them back now rather than at the next 30-minute
+		// memreclaim tick: on a memory-pressured macOS the compressor takes
+		// idle pages first, and a compressed page stays in the footprint
+		// after the runtime releases it (#6162).
+		if memreclaim.ReclaimIfIdle(memreclaim.PromptThreshold) {
+			debug.Log("tui2", "resume load %s: reclaimed idle spans", resumeID)
 		}
 	}
 	if ses == nil {

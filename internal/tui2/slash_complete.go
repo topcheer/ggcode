@@ -48,6 +48,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/undo", "Undo the latest file checkpoint"},
 	{"/redo", "Redo the last undone checkpoint"},
 	{"/debug", "Open the in-memory debug log"},
+	{"/mem", "Memory summary; /mem dump writes a heap profile, /mem gc frees now"},
 	{"/tasks", "Browse the task board and todo list"},
 	{"/cron", "Browse scheduled cron jobs"},
 	{"/plugins", "Browse loaded plugins"},

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -39,7 +40,12 @@ const (
 	// imageCacheLimit caps decoded bitmaps (each can be tens of MB) and
 	// imageEncodedLimit caps the PNG payloads kept for native image protocols.
 	// Without a cap both maps grew for the lifetime of the session.
+	// imageCacheBudget additionally bounds the decoded PIXELS kept across
+	// entries (full bitmap + scaled thumbs + half-block cells): 64 entries of
+	// Retina screenshots are 1-3 GB on terminals that keep bitmaps (every
+	// non-native image protocol), so the LRU also evicts by bytes (#6162).
 	imageCacheLimit   = 64
+	imageCacheBudget  = 256 << 20
 	imageEncodedLimit = 64
 	// thumbCellPxW/thumbCellPxH are the assumed logical pixel size of a
 	// terminal cell, doubled for HiDPI screens: a native thumbnail is
@@ -607,9 +613,11 @@ func (s *Shell) imageCachePut(key string, img image.Image, err error) {
 }
 
 // evictImageCacheLocked drops least-recently-used decoded bitmaps until at
-// most limit entries remain. The caller must hold Shell.imageMu.
+// most limit entries remain and their decoded pixels fit imageCacheBudget.
+// One entry always survives: the one being rendered. The caller must hold
+// Shell.imageMu.
 func (s *Shell) evictImageCacheLocked(limit int) {
-	for len(s.imageCache) > limit {
+	for len(s.imageCache) > 1 && (len(s.imageCache) > limit || s.imageCacheBytesLocked() > imageCacheBudget) {
 		oldestKey := ""
 		var oldest int64
 		for k, v := range s.imageCache {
@@ -624,6 +632,62 @@ func (s *Shell) evictImageCacheLocked(limit int) {
 		// The encoded payload is only useful while the bitmap is cached.
 		s.imageEncodedDeleteLocked(oldestKey)
 	}
+}
+
+// imageCacheBytesLocked sums the decoded pixels held by the cache. The
+// caller must hold Shell.imageMu.
+func (s *Shell) imageCacheBytesLocked() int64 {
+	var n int64
+	for _, c := range s.imageCache {
+		n += c.sizeBytes()
+	}
+	return n
+}
+
+// ImageCacheStats reports the decoded-image cache for /mem: entry count and
+// the bytes they pin.
+func (s *Shell) ImageCacheStats() (entries int, bytes int64) {
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	return len(s.imageCache), s.imageCacheBytesLocked()
+}
+
+var halfBlockCellBytes = int64(reflect.TypeOf(halfBlockCell{}).Size())
+
+// sizeBytes estimates the memory an entry pins: the full bitmap (the decoder's
+// own buffers where the type names them, else 4 bytes per pixel), the scaled
+// thumbs, the half-block cell caches and the encoded thumbnail payloads.
+func (c *imageCacheEntry) sizeBytes() int64 {
+	var n int64
+	if c.img != nil {
+		switch im := c.img.(type) {
+		case *image.RGBA:
+			n += int64(len(im.Pix))
+		case *image.NRGBA:
+			n += int64(len(im.Pix))
+		case *image.RGBA64:
+			n += int64(len(im.Pix))
+		case *image.NRGBA64:
+			n += int64(len(im.Pix))
+		case *image.YCbCr:
+			n += int64(len(im.Y)) + int64(len(im.Cb)) + int64(len(im.Cr))
+		default:
+			r := c.img.Bounds()
+			n += int64(r.Dx()) * int64(r.Dy()) * 4
+		}
+	}
+	for _, t := range c.thumbs {
+		if t != nil {
+			n += int64(len(t.Pix))
+		}
+	}
+	for _, cells := range c.halfCells {
+		n += int64(len(cells)) * halfBlockCellBytes
+	}
+	for _, p := range c.thumbPNG {
+		n += int64(len(p))
+	}
+	return n
 }
 
 // imageCacheTouchLocked marks key as recently used. The caller must hold
