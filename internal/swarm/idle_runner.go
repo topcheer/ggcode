@@ -391,7 +391,13 @@ func tryClaimPendingTask(
 			return
 		}
 
-		if taskErr != nil {
+		if taskErr != nil && errors.Is(taskErr, errTaskTimeout) {
+			// A timeout is not transient: the task needed more than
+			// teammate_timeout, and the transient retry ladder re-ran it to the
+			// same wall maxTransientTaskRetries times (3x tokens). Park it for the
+			// leader, who can re-dispatch with a larger timeout if the work is real.
+			parkTimedOutTask(tmMgr, tm, claimed, taskErr)
+		} else if taskErr != nil {
 
 			fc := provider.ClassifyLLMError(taskErr)
 			if fc == provider.FailureQuota || fc == provider.FailureAuth {
@@ -501,6 +507,32 @@ func tryClaimPendingTask(
 }
 
 const maxTransientTaskRetries = 3
+
+// errTaskTimeout marks a teammate task that hit teammate_timeout (executeTask
+// wraps the run error with it); the claim path parks such a task instead of
+// retrying it.
+var errTaskTimeout = errors.New("teammate task exceeded time limit")
+
+// parkTimedOutTask parks a task that hit teammate_timeout as completed with
+// permanent_error=timeout. A timeout is not a transient failure: re-running the
+// task spends the same tokens to hit the same wall, so the transient retry
+// ladder only multiplied the cost; the idle poller skips permanent_error tasks,
+// and the leader re-dispatches with a larger timeout if the work is real.
+func parkTimedOutTask(tmMgr *task.Manager, tm *Teammate, claimed task.Task, taskErr error) {
+	completed := task.StatusCompleted
+	inProgress := task.StatusInProgress
+	errMsg := util.Truncate(taskErr.Error(), 200)
+	meta := map[string]string{"permanent_error": "timeout", "error": errMsg}
+	meta = attachAttribution(meta, buildFailureAttribution(tm, claimed.ID, taskErr))
+	if _, uerr := tmMgr.Update(claimed.ID, task.UpdateOptions{
+		ExpectedStatus: &inProgress,
+		Status:         &completed,
+		Metadata:       meta,
+	}); uerr != nil {
+		debug.Log("swarm", "teammate %s timeout park of %s failed: %v", tm.ID, claimed.ID, uerr)
+	}
+	debug.Log("swarm", "teammate %s task %s exceeded teammate_timeout, parked as completed(timeout): %v", tm.ID, claimed.ID, taskErr)
+}
 
 // emptyDeliveryError is recorded on the board when a teammate returns no usable
 // output. Empty output is never a delivery: it must not enter pending_review
@@ -960,6 +992,7 @@ func executeTask(
 		debug.Log("swarm", "teammate %s RunStream error: %v output_len=%d", tm.ID, err, output.Len())
 		if subCtx.Err() == context.DeadlineExceeded {
 			output.WriteString("\n[timeout: task exceeded time limit]")
+			err = fmt.Errorf("%w: %w", errTaskTimeout, err)
 		} else if subCtx.Err() == context.Canceled {
 			output.WriteString("\n[cancelled]")
 		} else if streamErr == nil {

@@ -281,23 +281,48 @@ func setTeammateStatus(t *testing.T, m *Manager, teamID, tmID string, status Tea
 	tm.setStatus(status)
 }
 
+// setTeammateHeartbeat backdates the teammate's LastActiveAt as if its last
+// run event happened at the given time.
+func setTeammateHeartbeat(t *testing.T, m *Manager, teamID, tmID string, at time.Time) {
+	t.Helper()
+	m.mu.Lock()
+	team, ok := m.teams[teamID]
+	m.mu.Unlock()
+	if !ok {
+		t.Fatalf("team %s vanished", teamID)
+	}
+	tm, ok := team.getTeammate(tmID)
+	if !ok {
+		t.Fatalf("teammate %s vanished", tmID)
+	}
+	tm.mu.Lock()
+	tm.LastActiveAt = at
+	tm.mu.Unlock()
+}
+
 // US2-1/2/3: the scan reclaims in_progress work whose owner stopped working
 // or whose task went stale, while a working owner with a fresh task is left
-// alone. Owner-less in_progress work is reclaimed too.
+// alone. Owner-less in_progress work is reclaimed too. A working owner's
+// heartbeat (run events) protects a task whose board row went stale: the row
+// only changes on claim/delivery, so a long task streams for an hour without
+// a board update and must not be run twice.
 func TestStaleWatchdogScanDecisions(t *testing.T) {
 	cases := []struct {
-		name   string
-		owner  string
-		status TeammateStatus
-		age    time.Duration
-		want   bool
+		name      string
+		owner     string
+		status    TeammateStatus
+		age       time.Duration
+		heartbeat bool
+		want      bool
 	}{
-		{"working and fresh", "owner", TeammateWorking, time.Minute, false},
-		{"working but stale", "owner", TeammateWorking, staleInProgressTimeout + time.Minute, true},
-		{"idle owner is reclaimed immediately", "owner", TeammateIdle, time.Minute, true},
-		{"shutting-down owner is reclaimed immediately", "owner", TeammateShuttingDown, time.Minute, true},
-		{"unknown owner is reclaimed", "ghost", TeammateWorking, time.Minute, true},
-		{"unowned in_progress is reclaimed", "", TeammateWorking, time.Minute, true},
+		{"working and fresh", "owner", TeammateWorking, time.Minute, false, false},
+		{"working but stale", "owner", TeammateWorking, staleInProgressTimeout + time.Minute, false, true},
+		{"working, stale row, fresh heartbeat is kept", "owner", TeammateWorking, staleInProgressTimeout + time.Minute, true, false},
+		{"idle owner is reclaimed immediately", "owner", TeammateIdle, time.Minute, false, true},
+		{"idle owner with a fresh heartbeat is still reclaimed", "owner", TeammateIdle, staleInProgressTimeout + time.Minute, true, true},
+		{"shutting-down owner is reclaimed immediately", "owner", TeammateShuttingDown, time.Minute, false, true},
+		{"unknown owner is reclaimed", "ghost", TeammateWorking, time.Minute, false, true},
+		{"unowned in_progress is reclaimed", "", TeammateWorking, time.Minute, false, true},
 	}
 	for _, tc := range cases {
 		m := livenessManager(t)
@@ -317,6 +342,11 @@ func TestStaleWatchdogScanDecisions(t *testing.T) {
 		tk := ownedBoardTask(t, board, "work", task.StatusInProgress, tc.owner, nil)
 		// Simulate age without sleeping: scan as if "now" is later.
 		scanAt := time.Now().Add(tc.age - time.Minute)
+		if tc.heartbeat {
+			// The owner streamed an event a minute before the scan: the board
+			// row is stale, the teammate is not.
+			setTeammateHeartbeat(t, m, team.ID, tc.owner, scanAt.Add(-time.Minute))
+		}
 
 		var notified []string
 		m.SetDoneSummarySink(func(_, _, _, summary string) { notified = append(notified, summary) })

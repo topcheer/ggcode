@@ -42,6 +42,13 @@ func TestCascadeHint_SkipsNonApplicable(t *testing.T) {
 		{"same model different case", subagent.Snapshot{ID: "a", Status: subagent.StatusFailed, Model: "GLM-5.3"}, "glm-5.3"},
 		{"inherited model unknown", subagent.Snapshot{ID: "a", Status: subagent.StatusFailed}, "glm-5.3"},
 		{"parent model unknown", subagent.Snapshot{ID: "a", Status: subagent.StatusFailed, Model: "glm-4.5-air"}, ""},
+		// Stopped runs are not capability failures: the breaker/budget/timeout/
+		// cancel ended them, so an escalation would only re-spend the tokens.
+		{"stopped by the reread breaker", subagent.Snapshot{ID: "a", Status: subagent.StatusFailed, Model: "glm-4.5-air", Error: "same-file reread loop: \"x.go\" read 4 times with no intervening edit (#5013 reread breaker)"}, "glm-5.3"},
+		{"stopped by the tool-call budget", subagent.Snapshot{ID: "a", Status: subagent.StatusFailed, Model: "glm-4.5-air", Error: "tool call budget (40 calls) exhausted"}, "glm-5.3"},
+		{"stopped by the run timeout", subagent.Snapshot{ID: "a", Status: subagent.StatusFailed, Model: "glm-4.5-air", Error: "sub-agent timed out after 3h0m0s"}, "glm-5.3"},
+		{"cancelled by the parent", subagent.Snapshot{ID: "a", Status: subagent.StatusFailed, Model: "glm-4.5-air", Error: "sub-agent cancelled"}, "glm-5.3"},
+		{"context canceled", subagent.Snapshot{ID: "a", Status: subagent.StatusFailed, Model: "glm-4.5-air", Error: "context canceled"}, "glm-5.3"},
 	}
 	for _, tc := range cases {
 		if got := cascadeEscalationHint(tc.snap, tc.par); got != "" {
