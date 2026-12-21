@@ -73,6 +73,7 @@ func RegisterBuiltinTools(registry *Registry, policy permission.PermissionPolicy
 		&EnterWorktree{WorkingDir: workingDir},
 		&ExitWorktree{WorkingDir: workingDir},
 		&ListWorktree{WorkingDir: workingDir},
+		&WorktreeGCTool{WorkingDir: workingDir},
 		MergeWorktree{WorkingDir: workingDir},
 
 		// JobManager is wired so run_command's documented auto-background path

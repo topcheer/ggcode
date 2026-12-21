@@ -15,37 +15,134 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 )
 
+// resolveWorktreeBase picks the commit an isolation worktree starts from.
+//
+// HEAD first: a sub-agent must see the parent tree's local commits, including
+// work not pushed anywhere (the old origin/main-first order based the worktree
+// on the remote tip and silently hid them, #4778). origin/main/main/master
+// are fallbacks for an unborn HEAD (fresh clone with no checkout), and each
+// fallback note says exactly which ref was used so the tool output and the
+// docs cannot drift.
 func resolveWorktreeBase(ctx context.Context, gitRoot string) (base string, note string) {
-	warn := func(ref string) string {
-		return fmt.Sprintf("Warning: worktree is based on %s (%.7s), NOT origin/main - the remote was unreachable or has no main branch; it may carry unmerged commits (#4778).", ref, base)
+	revParse := func(ref string) (string, bool) {
+		c := exec.CommandContext(ctx, "git", "rev-parse", "--verify", ref+"^{commit}")
+		c.Dir = gitRoot
+		c.Env = append(os.Environ(), "GIT_PAGER=cat")
+		out, err := c.Output()
+		if err != nil {
+			return "", false
+		}
+		return strings.TrimSpace(string(out)), true
 	}
 
+	if head, ok := revParse("HEAD"); ok {
+		return head, fmt.Sprintf("Base: HEAD @ %.7s (includes the parent tree's local commits).", head)
+	}
+
+	// Unborn HEAD: the fetch is a best-effort attempt to refresh the remote
+	// ref that a fallback would use; an unreachable remote just leaves the
+	// local refs as they are.
 	fetch := exec.CommandContext(ctx, "git", "fetch", "origin", "main", "--quiet")
 	fetch.Dir = gitRoot
 	fetch.Env = append(os.Environ(), "GIT_PAGER=cat")
 	_ = fetch.Run()
 	for _, ref := range []string{"origin/main", "main", "master"} {
-		c := exec.CommandContext(ctx, "git", "rev-parse", "--verify", ref+"^{commit}")
-		c.Dir = gitRoot
-		c.Env = append(os.Environ(), "GIT_PAGER=cat")
-		out, err := c.Output()
-		if err == nil {
-			base = strings.TrimSpace(string(out))
-			if ref == "origin/main" {
-				return base, fmt.Sprintf("Base: origin/main @ %.7s.", base)
-			}
-			return base, warn(ref)
+		sha, ok := revParse(ref)
+		if !ok {
+			continue
 		}
-	}
-
-	c := exec.CommandContext(ctx, "git", "rev-parse", "HEAD")
-	c.Dir = gitRoot
-	c.Env = append(os.Environ(), "GIT_PAGER=cat")
-	if out, err := c.Output(); err == nil {
-		base = strings.TrimSpace(string(out))
-		return base, warn("HEAD")
+		if ref == "origin/main" {
+			return sha, fmt.Sprintf("Base: origin/main @ %.7s (HEAD was unavailable).", sha)
+		}
+		return sha, fmt.Sprintf("Warning: worktree is based on %s (%.7s), NOT origin/main - HEAD was unavailable and the remote has no main branch; it may carry unmerged commits (#4778).", ref, sha)
 	}
 	return "HEAD", "Warning: could not resolve a base commit; using HEAD as-is."
+}
+
+// autoCommitAgentWorktree delivers a finished isolated sub-agent run: when
+// the worktree has uncommitted changes it stages and commits them on the
+// sub-agent branch, so merge_worktree has a branch commit to merge instead
+// of reporting "Already up to date" over a dirty tree. A clean worktree is a
+// no-op (never an empty commit). The caller runs this on success, failure and
+// cancellation and treats an error as a delivery warning, not a run failure.
+func autoCommitAgentWorktree(ctx context.Context, agentID, worktreePath, task string) error {
+	if worktreePath == "" {
+		return nil
+	}
+
+	statusCmd := exec.CommandContext(ctx, "git", "status", "--porcelain")
+	statusCmd.Dir = worktreePath
+	statusCmd.Env = append(os.Environ(), "GIT_PAGER=cat")
+	statusOut, err := statusCmd.Output()
+	if err != nil {
+		return fmt.Errorf("git status in %s: %w", worktreePath, err)
+	}
+	if len(strings.TrimSpace(string(statusOut))) == 0 {
+		debug.Log("tool.worktree", "auto-commit skipped for %s: worktree is clean", worktreePath)
+		return nil
+	}
+
+	env := agentWorktreeCommitEnv(ctx, worktreePath)
+
+	addCmd := exec.CommandContext(ctx, "git", "add", "-A")
+	addCmd.Dir = worktreePath
+	addCmd.Env = env
+	if out, err := addCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git add -A in %s: %s", worktreePath, strings.TrimSpace(string(out)))
+	}
+
+	message := agentWorktreeCommitMessage(agentID, task)
+	// --no-verify: parent-repo commit hooks (formatting, signing, ticket
+	// checks) must not block or slow delivery of a sub-agent's work.
+	commitCmd := exec.CommandContext(ctx, "git", "commit", "--no-verify", "-m", message)
+	commitCmd.Dir = worktreePath
+	commitCmd.Env = env
+	if out, err := commitCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git commit in %s: %s", worktreePath, strings.TrimSpace(string(out)))
+	}
+	debug.Log("tool.worktree", "auto-committed dirty isolation worktree %s for subagent %s: %s", worktreePath, agentID, message)
+	return nil
+}
+
+// agentWorktreeCommitEnv adds the ggcode fallback identity only when git
+// cannot resolve one from the environment or the repository/global config.
+// The probe runs in the worktree so a repository-local identity wins.
+func agentWorktreeCommitEnv(ctx context.Context, worktreePath string) []string {
+	env := append(os.Environ(), "GIT_PAGER=cat")
+	probe := exec.CommandContext(ctx, "git", "var", "GIT_AUTHOR_IDENT")
+	probe.Dir = worktreePath
+	probe.Env = env
+	if err := probe.Run(); err != nil {
+		env = append(env,
+			"GIT_AUTHOR_NAME=ggcode", "GIT_AUTHOR_EMAIL=noreply@ggcode.dev",
+			"GIT_COMMITTER_NAME=ggcode", "GIT_COMMITTER_EMAIL=noreply@ggcode.dev")
+	}
+	return env
+}
+
+// agentWorktreeCommitMessage builds "subagent <id>: <task summary>" with the
+// task's first non-empty line, capped so one long task line does not produce
+// an unreadable commit subject.
+func agentWorktreeCommitMessage(agentID, task string) string {
+	summary := ""
+	for _, line := range strings.Split(task, "\n") {
+		if s := strings.TrimSpace(line); s != "" {
+			summary = strings.Join(strings.Fields(s), " ")
+			break
+		}
+	}
+	const maxSummaryRunes = 72
+	if r := []rune(summary); len(r) > maxSummaryRunes {
+		summary = string(r[:maxSummaryRunes]) + "..."
+	}
+	if summary == "" {
+		summary = "worktree delivery"
+	}
+	id := strings.TrimSpace(agentID)
+	if id == "" {
+		id = "unknown"
+	}
+	return fmt.Sprintf("subagent %s: %s", id, summary)
 }
 
 type EnterWorktree struct {

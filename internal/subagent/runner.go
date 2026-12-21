@@ -24,6 +24,12 @@ const subagentRedactedReasoningPlaceholder = "Reasoning hidden by model."
 // context window instead of waiting for the ~90% reactive threshold.
 const subagentEarlyCompactRatio = 0.70
 
+// worktreeCompleteTimeout bounds the OnWorktreeComplete hook. The hook runs
+// detached from the run context (a cancelled or timed-out run must still
+// deliver its edits), so it carries its own deadline instead of inheriting
+// a context that is already dead.
+const worktreeCompleteTimeout = 2 * time.Minute
+
 type ToolInfo interface {
 	Name() string
 }
@@ -81,11 +87,47 @@ type RunnerConfig struct {
 	// RefusalRules yields the refusal rules of the session that delegated
 	// this work, for the gate of the agent that runs it; nil for none.
 	RefusalRules func() (rules []session.RefusalRule, protectedFiles []string)
+
+	// WorktreePath is the isolated worktree this run writes to ("" when the
+	// run shares the parent tree). It is passed through to
+	// OnWorktreeComplete; the runner never derives it from the manager.
+	WorktreePath string
+
+	// OnWorktreeComplete runs once the run is over (success, failure or
+	// cancellation) and before the run is reported complete, so delivery
+	// work - committing a dirty isolation worktree - is visible to a
+	// wait_agent that observes the terminal status. The hook is best-effort:
+	// an error is logged (and surfaced as the run's worktree note) but never
+	// changes the run result. nil disables it.
+	OnWorktreeComplete func(ctx context.Context, agentID, worktreePath, task string) error
 }
 
 func Run(ctx context.Context, cfg RunnerConfig) {
 
+	// completeWorktree delivers an isolation worktree before the run is
+	// reported complete: a dirty tree is auto-committed so merge_worktree
+	// has a branch commit to merge. It runs on every exit path (success,
+	// failure, cancellation, panic) with a detached bounded context, and it
+	// never changes the run result - a delivery failure is logged and
+	// exposed through the run's worktree note instead.
+	completeWorktree := func() {
+		if cfg.OnWorktreeComplete == nil || cfg.WorktreePath == "" {
+			return
+		}
+		hookCtx, cancel := context.WithTimeout(context.Background(), worktreeCompleteTimeout)
+		defer cancel()
+		if err := cfg.OnWorktreeComplete(hookCtx, cfg.SubAgentID, cfg.WorktreePath, cfg.Task); err != nil {
+			debug.Log("subagent", "Run: worktree delivery failed id=%s path=%s error=%v", cfg.SubAgentID, cfg.WorktreePath, err)
+			if cfg.Manager != nil {
+				cfg.Manager.SetWorktreeNote(cfg.SubAgentID, "auto-commit failed: "+err.Error())
+			}
+			return
+		}
+		debug.Log("subagent", "Run: worktree delivery finished id=%s path=%s", cfg.SubAgentID, cfg.WorktreePath)
+	}
+
 	if err := cfg.Manager.acquireSlot(ctx, cfg.SubAgentID); err != nil {
+		completeWorktree()
 		cfg.Manager.Complete(cfg.SubAgentID, "", fmt.Errorf("failed to acquire slot: %w", err))
 		return
 	}
@@ -94,6 +136,7 @@ func Run(ctx context.Context, cfg RunnerConfig) {
 	defer func() {
 		if r := recover(); r != nil {
 			debug.Log("subagent", "panic recovered subagent=%s error=%v stack=%s", cfg.SubAgentID, r, string(runtimedebug.Stack()))
+			completeWorktree()
 			cfg.Manager.Complete(cfg.SubAgentID, "", fmt.Errorf("sub-agent panic: %v", r))
 		}
 	}()
@@ -106,6 +149,7 @@ func Run(ctx context.Context, cfg RunnerConfig) {
 	defer cancel()
 	if !cfg.Manager.SetCancel(cfg.SubAgentID, cancel) {
 
+		completeWorktree()
 		cfg.Manager.Complete(cfg.SubAgentID, "", context.Canceled)
 		return
 	}
@@ -149,6 +193,7 @@ func Run(ctx context.Context, cfg RunnerConfig) {
 		}
 	}
 	if cfg.AgentFactory == nil {
+		completeWorktree()
 		cfg.Manager.Complete(cfg.SubAgentID, "", fmt.Errorf("AgentFactory not configured"))
 		return
 	}
@@ -420,6 +465,11 @@ func Run(ctx context.Context, cfg RunnerConfig) {
 	})
 
 	flushText()
+
+	// Deliver the isolation worktree before Complete: wait_agent observes
+	// the terminal status and must see the auto-commit outcome, not a
+	// stale dirty tree.
+	completeWorktree()
 
 	result := output.String()
 

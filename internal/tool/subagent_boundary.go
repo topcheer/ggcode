@@ -35,6 +35,8 @@ func (t CreateNamedAgentTool) SubAgentBlocked() bool { return true }
 
 func (t ListNamedAgentTool) SubAgentBlocked() bool { return true }
 
+func (t *WorktreeGCTool) SubAgentBlocked() bool { return true }
+
 func (t DeleteNamedAgentTool) SubAgentBlocked() bool { return true }
 
 func (t TeamRestoreTool) SubAgentBlocked() bool { return true }

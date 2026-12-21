@@ -321,6 +321,12 @@ func DescribeTool(toolName, rawArgs string) ToolPresentation {
 		return toolPres("Exit Worktree", displayTarget(argStr(args, "action")))
 	case "list_worktree":
 		return toolPres("List Worktrees", "")
+	case "worktree_gc":
+		mode := "dry run"
+		if argStr(args, "dry_run") == "false" {
+			mode = "delete"
+		}
+		return toolPres("Clean Worktrees", mode)
 	case "use_namedagent":
 		name := argStr(args, "name")
 		task := argStr(args, "task")
