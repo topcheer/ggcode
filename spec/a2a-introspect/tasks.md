@@ -60,8 +60,22 @@
 
 <!-- verification_scope: build-only -->
 
-- [ ] T023 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
-- [ ] T024 Deploy/smoke: build binary, `--version`, run focused introspection scenarios; capture `/tmp/a2a-introspect-smoke.txt`
+- [X] T023 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
+  - `go build -tags goolm ./...` → exit 0
+  - `go test -tags goolm -count=1 -p 1 -parallel 1 ./cmd/ggcode/... ./internal/a2aintrospect/...` → `ok cmd/ggcode 27.2s`, `ok internal/a2aintrospect 0.5s`
+  - `go vet -tags goolm ./cmd/ggcode/... ./internal/a2aintrospect/...` → exit 0
+  - `make verify-ci` → pre-existing darwin/CGO-disabled vet gap in untouched `internal/tool` (`bgLivePermissionOK` under `//go:build darwin && cgo`), identical to `origin/main`; passes with `CGO_ENABLED=1`. Goroutine check reports 3 pre-existing unprotected launches in untouched files. Neither is from this PR.
+- [X] T024 Deploy/smoke: build binary, `--version`, run focused introspection scenarios; capture `/tmp/a2a-introspect-smoke.txt`
+  - `/tmp/ggcode-a2a-introspect --version` → `dev`
+  - Focused smoke: 7/7 PASS, 0 FAIL/panic/fatal
+
+### Per-Story Results (T024, build-only)
+
+| Story | Result | Evidence |
+|---|---|---|
+| US1 TUI2 children/teams | PASS | `TestA2AChildrenFromMapsAndAttachesEvents`, `TestOpenTUIA2ASourcesEmptySeat`, `TestA2APlanFromParts`, `TestOpenTUIA2APlanFaceReadsGoalGraphBestEffort` pass; TUI2 wiring after swarm ready (`tui2_open.go:1852`), Sources install points confirmed |
+| US2 Daemon children | PASS | `TestDaemonA2ASourcesChildrenInflightOnly`, `TestA2AIntrospectorWiringNilServerSafe` pass; daemon wiring after A2A start (`daemon.go:1143`), children/inflight only, nil server safe |
+| US3 No-regression delivery | PASS | Legacy `SetIntrospectorV3` block untouched (root.go diff is the single deps field); no `internal/tui`/WebUI/ACP/IM changes; go.mod/go.sum unchanged; PR #6163 Ready with spec; main tree clean; all CI checks pass |
 
 ---
 
