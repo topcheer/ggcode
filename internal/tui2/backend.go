@@ -157,6 +157,14 @@ type TurnRequest struct {
 	// blocks). It is used for image attachments; ordinary text turns leave it
 	// nil and send only the prompt string.
 	Content []provider.ContentBlock
+	// Origin marks whose words the turn is: humanTurnOrigin (agent.OriginHuman)
+	// for the user's own typing (composer, queued follow-ups, slash prompts);
+	// empty for machine-written turns such as the idle digests. Human turns are
+	// exempt from the session store's duplicate-prompt collapse on reload
+	// (session.dedupeUserMsgs) and may record session rules from the user's
+	// words; the legacy TUI passes OriginHuman on the same paths
+	// (internal/tui/submit.go).
+	Origin string
 }
 
 // ApprovalBridge mirrors local tool-approval state to remote surfaces (IM and

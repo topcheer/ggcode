@@ -3,6 +3,7 @@ package acpclient
 import (
 	"context"
 	"encoding/json"
+	"sort"
 
 	acpgo "github.com/topcheer/ggcode-acp-go"
 	"github.com/topcheer/ggcode/internal/debug"
@@ -33,11 +34,17 @@ func NewClientManager(workingDir string, policy permission.PermissionPolicy) *Cl
 	return &ClientManager{inner: acpgo.NewClientManager(workingDir, permissionPolicyAdapter{inner: policy})}
 }
 
+// Available returns the discovered agent names in a stable (sorted) order.
+// The underlying manager iterates a map, and every consumer that renders
+// the list into a prompt (the delegate tool description, which sits in the
+// cached tools array) needs the same bytes on every call.
 func (m *ClientManager) Available() []string {
 	if m == nil || m.inner == nil {
 		return nil
 	}
-	return m.inner.Available()
+	names := m.inner.Available()
+	sort.Strings(names)
+	return names
 }
 
 func (m *ClientManager) AgentInfo(name string) (title, description string, ok bool) {

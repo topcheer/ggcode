@@ -131,7 +131,9 @@ func (s *Shell) leaderInboxIdleDigest() {
 		Text: fmt.Sprintf("[leader] idle digest · %d report(s) (%s)", len(msgs), time.Now().Format("15:04:05")),
 		Done: true,
 	}, true)
-	s.startTurn(digest, nil)
+	// Machine-written digest: not the user's own words, so the turn carries no
+	// human origin (keeps reload dedupe and session-rule recording off it).
+	s.startTurnAs(digest, nil, "")
 }
 
 // FormatLeaderInboxDigest renders drained leader-inbox reports as the single

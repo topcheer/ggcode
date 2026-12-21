@@ -184,6 +184,55 @@ A controlled probe against the live `zai/cn-coding-openai` endpoint
   needs a full read-only window, and only recovery from a failed edit
   escalates at once.
 
+## Determinism gaps closed by the 2026-12-21 audit
+
+The tui2 request path was audited end to end (`internal/tui2` → `agent` →
+`context` → `provider`) with the invariant above as the yardstick. The
+append-only message list held; the gaps were in the **tools array**, the
+**request parameters** and **restore fidelity**. Each is pinned by a test:
+
+- `delegate` listed the discovered ACP agents in Go map order
+  (`internal/tool/delegate.go`); with two or more agents installed nearly
+  every run shipped a different tools array — a full miss at the very head
+  of the prefix. The registry returns a sorted list now
+  (`internal/acpclient/manager.go`), and the description sorts again
+  (`TestDelegateToolDefinitionIsDeterministic`).
+- tui2 user turns carried no `Origin`, unlike every other frontend: the
+  session store collapsed repeated identical human prompts on reload and
+  no session rule could ever be recorded. Composer, queued follow-ups,
+  slash prompts and cron firings are `agent.OriginHuman`; machine-written
+  idle digests stay untagged (`TurnRequest.Origin`,
+  `TestShellUserTurnsCarryHumanOriginAndSurviveReload`).
+- tui2 did not wire the agent's compaction checkpoint handler and the
+  manual `/compact` summary was never persisted, so a reload replayed the
+  whole uncompacted transcript (a different, larger prefix than the live
+  one, and large enough to compact again). `Summarize` persists the
+  summary now and the backend records the cut point
+  (`TestBackendCompactRecordsCheckpointAndRestoresCompactedContext`).
+- The image-block fallback left the rejected image turn in the live
+  context, so every later request re-sent it (and paid the rejection) and
+  the retry added a second user turn. The rejected turn is removed before
+  the retry (`TestShellImageFallbackDropsRejectedTurn`).
+- `prompt_cache_key` was bound once, to the provider current at the time;
+  a model switch or session provider swap dropped it and the fallback
+  wrapper never forwarded it (`agent.SetProvider`,
+  `FallbackProvider.SetPromptCacheKey`).
+- The persistent-teams hint in the head carried a minute-level "last
+  active" stamp, so every head rebuild after team activity changed the
+  bytes; it is day-level now (`agentruntime/prompt.go`).
+- MCP `sampling/createMessage` set its temperature/stop/max_tokens on the
+  shared provider instance; sub-agents calling through the same object in
+  that window inherited them. The override lives on a per-call copy
+  (`agentruntime/mcp_sampling.go`).
+
+Still open, by design or pending a decision: usage hints from past
+failures ride the tool **description** (`internal/agent/tool_usage_hints.go`),
+so a qualifying tool error costs two cold requests (hint appears, then
+disappears after the next success); moving them into the turn-context tail
+would keep the array stable. MCP servers that connect or reconnect
+mid-session change the array once per event; adaptive `reasoning_effort`
+and `tool_search` activation remain the documented exceptions.
+
 ## Instrumentation
 
 Two layers, `internal/context/prefix_drift.go`.

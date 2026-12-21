@@ -127,7 +127,9 @@ func (s *Shell) subagentIdleDigest(source idleReportSource) {
 		Text: fmt.Sprintf("[subagent] idle digest · %d report(s) (%s)", len(fresh), time.Now().Format("15:04:05")),
 		Done: true,
 	}, true)
-	s.startTurn(digest, nil)
+	// Machine-written digest: not the user's own words, so the turn carries no
+	// human origin (keeps reload dedupe and session-rule recording off it).
+	s.startTurnAs(digest, nil, "")
 }
 
 // idleManager returns the wired idle-report source, if any.
