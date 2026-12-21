@@ -3048,6 +3048,9 @@ type tui2WebUIShell interface {
 	ResolveApprovalByID(string, permission.Decision, bool) bool
 	PendingAskUser() (string, toolpkg.AskUserRequest, bool)
 	ResolveAskUserRemote(string, toolpkg.AskUserResponse) bool
+	// SetAgentEventSink installs the subagent/teammate event fan-out used by a
+	// hosted WebUI (workstream 5b1); nil clears it.
+	SetAgentEventSink(func(provider.StreamEvent))
 }
 
 // wireOpenTUIWebUI connects the local WebUI server to the tui2 chat stream and
@@ -3062,6 +3065,10 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 		bridge = webui.NewTUIChatBridge(ag, tui2WebchatSender{shell: func() tui2WebUIShell { return sh }})
 		srv.SetChatBridge(bridge)
 		bridge.SetInteractionResponder(newTUI2InteractionResponder(sh))
+		// 5b1: the browser is a subscriber of subagent/teammate events too,
+		// not just the main agent stream. Without a WebUI no bridge exists and
+		// the sink stays nil, so the TUI-only path is untouched.
+		sh.SetAgentEventSink(bridge.BroadcastEvent)
 	}
 	srv.SetChatCommandFn(func(text string) error {
 		sh.SubmitExternal(text)
@@ -3302,6 +3309,26 @@ func openTUIAgentContext(subMgr *subagent.Manager, swarmMgr *swarm.Manager, agen
 	return nil, fmt.Errorf("unknown worker %q", agentID)
 }
 
+// emitSwarmAgentEvent mirrors one swarm teammate update onto the shell's agent
+// event fan-out (workstream 5b1) so a TUI2-hosted WebUI can render teammate
+// output. The mapping deliberately mirrors the TUI's own AgentUpdate merge:
+// streamed text is a delta, and only an idle carrying a task result closes the
+// teammate's stream (done). Other lifecycle events stay TUI-only; reconnect
+// snapshots are workstream 5b2.
+func emitSwarmAgentEvent(sh *tui2.Shell, ev swarm.Event) {
+	if sh == nil {
+		return
+	}
+	switch ev.Type {
+	case "teammate_text":
+		sh.EmitAgentDelta(ev.TeammateID, "text", ev.Result)
+	case "teammate_idle":
+		if ev.Result != "" {
+			sh.EmitAgentDone(ev.TeammateID, ev.Result, ev.Error != nil)
+		}
+	}
+}
+
 // wireOpenTUIRuntime wires subagent/swarm streaming events into the shell and
 // registers team/subagent tools that the legacy REPL normally installs.
 func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.PermissionPolicy, cfg *config.Config, registry *toolpkg.Registry, workingDir, resumeID string, deps tui2RuntimeDeps, backend *tui2.AgentBackend, onSwarmReady func(*swarm.Manager)) {
@@ -3358,12 +3385,18 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 				ID: sa.ID, Name: sa.Name, Kind: "subagent",
 				Status: "done", Result: text, IsError: isErr, Done: true,
 			})
+			// 5b1: mirror the same completion onto the agent event bus so a
+			// TUI2-hosted WebUI closes the sub-agent stream. Exactly-once is
+			// enforced by the shell (cancel + backfill double-Complete).
+			sh.EmitAgentDone(sa.ID, text, isErr)
 		})
 		deps.subMgr.SetOnStreamText(func(id, text string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "streaming", StreamKind: "text", Text: text})
+			sh.EmitAgentDelta(id, "text", text)
 		})
 		deps.subMgr.SetOnReasoning(func(id, text string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "thinking", StreamKind: "reasoning", Text: text})
+			sh.EmitAgentDelta(id, "reasoning", text)
 		})
 		deps.subMgr.SetOnToolCall(func(id, toolID, toolName, displayName, args, detail string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "working", CurrentTool: toolName})
@@ -3604,6 +3637,10 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			return
 		}
 		sh.HandleAgentUpdate(base)
+		// 5b1: the same teammate progress also reaches a TUI2-hosted WebUI.
+		// HandleAgentUpdate stays the TUI path; the fan-out mirrors only what
+		// the TUI itself applied (idle without a result only parks a teammate).
+		emitSwarmAgentEvent(sh, ev)
 	})
 	swarmMgr.StartStreamBatcher()
 	for _, ts := range swarmMgr.ListTeamStatuses() {

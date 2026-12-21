@@ -462,6 +462,17 @@ type Shell struct {
 	agentView     *agentViewState
 	agentTickStop func()
 
+	// agentEventSink is the optional fan-out target for sub-agent/teammate
+	// events (workstream 5b1; production installs the WebUI bridge's
+	// BroadcastEvent). Nil - the TUI-only path - makes every emit a no-op.
+	// agentDoneSent dedupes subagent_done per agent ID because the manager can
+	// report the same completion twice (cancel then backfill). Both are
+	// guarded by agentEventMu: callbacks arrive from agent goroutines while the
+	// sink is installed on the UI thread.
+	agentEventMu   sync.Mutex
+	agentEventSink func(provider.StreamEvent)
+	agentDoneSent  map[string]bool
+
 	mcpPanel               *listPanelState
 	mcpInfos               []MCPInfo
 	imPanel                *listPanelState
@@ -2040,6 +2051,68 @@ func (s *Shell) cancelSubagents() {
 	if fn != nil {
 		fn()
 	}
+}
+
+// SetAgentEventSink installs the optional fan-out target for sub-agent and
+// swarm-teammate events (workstream 5b1). The runtime installer passes the
+// WebUI bridge's BroadcastEvent once the bridge exists; without a WebUI the
+// sink stays nil and every emit is a no-op, so TUI-only behaviour is
+// unchanged. A nil fn clears the sink.
+func (s *Shell) SetAgentEventSink(fn func(provider.StreamEvent)) {
+	if s == nil {
+		return
+	}
+	s.agentEventMu.Lock()
+	s.agentEventSink = fn
+	s.agentEventMu.Unlock()
+}
+
+// EmitAgentDelta fans out one live sub-agent/teammate text or reasoning
+// chunk. Deltas are cumulative streaming fragments and may repeat; nothing is
+// deduped here.
+func (s *Shell) EmitAgentDelta(id, kind, text string) {
+	s.emitAgentEvent(SubagentDeltaEvent(id, kind, text))
+}
+
+// EmitAgentDone fans out one completion frame for a sub-agent or teammate.
+// The manager can report the same agent's completion twice (cancel then
+// backfill), and a remote frontend must close the agent's stream only once,
+// so done frames are emitted at most once per agent ID.
+func (s *Shell) EmitAgentDone(id, result string, isError bool) {
+	s.emitAgentEvent(SubagentDoneEvent(id, result, isError))
+}
+
+// emitAgentEvent forwards ev to the installed sink. Nil sink means nobody is
+// listening (no WebUI): the call is a no-op and consumes no dedupe state, so a
+// sink installed later still receives the next completion.
+func (s *Shell) emitAgentEvent(ev provider.StreamEvent) {
+	if s == nil {
+		return
+	}
+	s.agentEventMu.Lock()
+	sink := s.agentEventSink
+	if sink == nil {
+		s.agentEventMu.Unlock()
+		return
+	}
+	if ev.Type == provider.StreamEventSubagentDone && ev.Subagent != nil {
+		// Dedupe only addressable agents: an empty ID cannot be keyed and
+		// must not collapse unrelated completions into a single frame.
+		if id := strings.TrimSpace(ev.Subagent.ID); id != "" {
+			if s.agentDoneSent == nil {
+				s.agentDoneSent = make(map[string]bool)
+			}
+			if s.agentDoneSent[id] {
+				s.agentEventMu.Unlock()
+				return
+			}
+			s.agentDoneSent[id] = true
+		}
+	}
+	s.agentEventMu.Unlock()
+	// Call the sink outside the lock: it fans out to remote subscribers and
+	// must never run under a Shell mutex.
+	sink(ev)
 }
 
 // CancelRun cancels the in-flight turn and any follow-ups queued behind it.

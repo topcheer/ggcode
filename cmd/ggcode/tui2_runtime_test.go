@@ -361,6 +361,7 @@ func (fakeWebUIShell) PendingAskUser() (string, toolpkg.AskUserRequest, bool) {
 	return "", toolpkg.AskUserRequest{}, false
 }
 func (fakeWebUIShell) ResolveAskUserRemote(string, toolpkg.AskUserResponse) bool { return false }
+func (fakeWebUIShell) SetAgentEventSink(func(provider.StreamEvent))              {}
 
 func TestWireOpenTUIWebUIEnablesChatWebSocket(t *testing.T) {
 	srv := webui.NewServer(&config.Config{})
