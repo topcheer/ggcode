@@ -53,8 +53,19 @@
 
 <!-- verification_scope: build-only -->
 
-- [ ] T019 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
-- [ ] T020 Deploy/smoke: build binary, `--version`, run focused snapshot scenarios; capture `/tmp/webui-agent-snapshot-smoke.txt`
+- [X] T019 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
+- [X] T020 Deploy/smoke: build binary, `--version`, run focused snapshot scenarios; capture `/tmp/webui-agent-snapshot-smoke.txt`
+
+### Verification record (2026-12-21, build-only)
+
+| Story | Result | Evidence |
+|---|---|---|
+| US1 重连后恢复 agent 流 (P1) | PASS | `go build -tags goolm ./...` OK; `go test -tags goolm -count=1 -p 1 -parallel 1 ./internal/webui/... ./internal/tui2/... ./cmd/ggcode/...` all ok; focused `TestAgentSnapshotFrames`/`TestE2EAgentSnapshotOnConnect` PASS (4/4 webui) |
+| US2 无快照源兼容 (P2) | PASS | `TestConnectAgentSnapshotFramesNilSafe`/`TestE2EAgentSnapshotNoSourceSendsNoFrames` PASS; TUI2 wiring `TestTUI2AgentSnapshotsToWebUI`/`TestWireOpenTUIWebUIAgentSnapshotReplay` PASS (2/2 cmd) |
+| US3 安全交付 (P2) | PASS | `go vet` clean; PR #6160 OPEN/Ready, base main, includes `spec/webui-agent-snapshot/`; main tree clean; `web/`, `internal/tui`, ACP/IM/A2A, go.mod/go.sum unchanged; origin/main == merge-base (branch 0 behind / 2 ahead) |
+| Smoke | PASS | `/tmp/ggcode-webui-snapshot --version` → `dev`; `/tmp/webui-agent-snapshot-smoke.txt` 6/6 PASS, no panic/fatal |
+
+CI on PR #6160: Test / Analyze / Format / webui-dist-freshness / Screen backends / mobile-test all pass.
 
 ---
 
