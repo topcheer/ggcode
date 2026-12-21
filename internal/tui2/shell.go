@@ -315,35 +315,39 @@ type Shell struct {
 	sidebarTerminalH       int
 	sidebarUsage           []UsageInfo
 	sidebarUsageInflight   bool
-	sidebarUsageStop       func()
-	sidebarUsageKickStop   func()
-	workspaceText          *widgets.Text
-	branchText             *widgets.Text
-	sidebarHint            *widgets.Text
-	welcomeWrap            *core.Node
-	welcome                *core.Node
-	list                   *widgets.VirtualList
-	composerWrap           *core.Node
-	composer               *widgets.Textarea
-	composerPrompt         *widgets.Text
-	composerMode           composerMode
-	shellRun               *shellRunState
-	composerPreview        *core.Node
-	composerPreviewText    *widgets.Text
-	composerPreviewImage   *core.Node
-	composerPreviewRemove  *widgets.Text
-	stickyScreen           *stickyImageScreen
-	frameNativeRects       []core.Rect
-	slashBar               *widgets.Text
-	slashList              []slashCommandSpec
-	slashIdx               int
-	statusIcon             *widgets.Spinner
-	statusText             *widgets.Text
-	sidebarToggleHint      *widgets.Text
-	statusRaw              string
-	modeText               *widgets.Text
-	modelText              *widgets.Text
-	meter                  *widgets.Meter
+	// sidebarUsageGen invalidates an in-flight probe when the provider it must
+	// read changed (active session switched, /model re-run): the result of an
+	// older generation is dropped instead of being shown next to the new one.
+	sidebarUsageGen       uint64
+	sidebarUsageStop      func()
+	sidebarUsageKickStop  func()
+	workspaceText         *widgets.Text
+	branchText            *widgets.Text
+	sidebarHint           *widgets.Text
+	welcomeWrap           *core.Node
+	welcome               *core.Node
+	list                  *widgets.VirtualList
+	composerWrap          *core.Node
+	composer              *widgets.Textarea
+	composerPrompt        *widgets.Text
+	composerMode          composerMode
+	shellRun              *shellRunState
+	composerPreview       *core.Node
+	composerPreviewText   *widgets.Text
+	composerPreviewImage  *core.Node
+	composerPreviewRemove *widgets.Text
+	stickyScreen          *stickyImageScreen
+	frameNativeRects      []core.Rect
+	slashBar              *widgets.Text
+	slashList             []slashCommandSpec
+	slashIdx              int
+	statusIcon            *widgets.Spinner
+	statusText            *widgets.Text
+	sidebarToggleHint     *widgets.Text
+	statusRaw             string
+	modeText              *widgets.Text
+	modelText             *widgets.Text
+	meter                 *widgets.Meter
 	// meterCompact is the width-driven compact meter mode (no token usage in
 	// its text); meterInfo is the last SessionInfo so the text can be rebuilt
 	// when the mode changes on resize.
@@ -2532,6 +2536,7 @@ func (s *Shell) ToggleSidebar() {
 // SetSessions replaces the sidebar entries and active session.
 func (s *Shell) SetSessions(list []SessionSummary, activeID string) {
 	s.sessions = append([]SessionSummary(nil), list...)
+	prev := s.activeSess
 	if activeID != "" {
 		s.activeSess = activeID
 	}
@@ -2548,6 +2553,12 @@ func (s *Shell) SetSessions(list []SessionSummary, activeID string) {
 	}
 	if s.activeSess == "" {
 		s.activeSess = s.sessions[0].ID
+	}
+	// A real switch changes the provider the usage row must describe; probe
+	// it now rather than at the next tick (a restored session bound to another
+	// vendor showed the previous one's quota for up to a minute).
+	if prev != "" && prev != s.activeSess {
+		s.RefreshUsage()
 	}
 	s.rebuildSidebar()
 	s.updateHeader()

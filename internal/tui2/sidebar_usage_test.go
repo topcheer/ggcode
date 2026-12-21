@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -128,6 +129,57 @@ func TestSidebarUsageRefreshesFromProvider(t *testing.T) {
 	waitForUI(t, app, "sidebar usage refreshed", func() bool {
 		return len(sh.sidebarUsage) == 1 && sh.sidebarUsage[0].Balance == "\u00a542.00"
 	})
+}
+
+// Switching the active session must re-probe the usage row at once (the host
+// resolves the session's provider), and a probe still in flight for the
+// previous session is dropped when it lands instead of being shown.
+func TestSidebarUsageRefreshesOnSessionSwitchAndDropsStaleProbe(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseStale := func() { releaseOnce.Do(func() { close(release) }) }
+	names := []string{"", "vendor-old", "vendor-new"}
+	var calls atomic.Int32
+	provider := func() []UsageInfo {
+		n := int(calls.Add(1))
+		if n == 1 {
+			<-release // the previous session's probe is slow
+		}
+		return []UsageInfo{{Vendor: names[n]}}
+	}
+	sh := New(Options{App: app, SessionName: "usage-switch", Backend: &fakeBackend{}, UsageProvider: provider})
+	startRun(t, app)
+	uiEval(t, app, func() bool { sh.startSidebarUsage(); return true })
+	t.Cleanup(func() {
+		uiEval(t, app, func() bool { sh.stopSidebarUsage(); return true })
+		releaseStale()
+	})
+	waitForUI(t, app, "first probe in flight", func() bool { return calls.Load() == 1 && sh.sidebarUsageInflight })
+
+	// The switch happens while that probe is still running: no second probe
+	// can start yet, but the generation moved on.
+	uiEval(t, app, func() bool { sh.SetSessions([]SessionSummary{{ID: "s2", Title: "second"}}, "s2"); return true })
+	if sh.sidebarUsageGen != 1 || calls.Load() != 1 {
+		t.Fatalf("switch: gen=%d calls=%d, want gen 1 and no second probe while one is in flight", sh.sidebarUsageGen, calls.Load())
+	}
+	releaseStale()
+	waitForUI(t, app, "stale probe dropped, new one shown", func() bool {
+		u, ok := sh.sidebarUsageEntry()
+		return ok && u.Vendor == "vendor-new"
+	})
+	if u, _ := sh.sidebarUsageEntry(); u.Vendor != "vendor-old" && u.Vendor != "vendor-new" {
+		t.Fatalf("sidebar usage = %+v", u)
+	}
+
+	// Re-publishing the same active session (a title update) does not re-probe.
+	calls.Store(100)
+	uiEval(t, app, func() bool { sh.SetSessions([]SessionSummary{{ID: "s2", Title: "renamed"}}, "s2"); return true })
+	time.Sleep(50 * time.Millisecond)
+	if calls.Load() != 100 {
+		t.Fatalf("same-session SetSessions re-probed: calls=%d", calls.Load()-100)
+	}
 }
 
 func TestSidebarCtrlBHintVisibleAndStableAcrossToggle(t *testing.T) {
