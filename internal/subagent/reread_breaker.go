@@ -3,10 +3,16 @@ package subagent
 // #5013 Ask-2: same-file repeated-read circuit breaker. Task-contract prose
 // has zero enforcement power; a sub-agent that loops on reads burns tokens
 // until a human cancels (sa-2: 173 reads / sa-3: 181 reads). This breaker is
-// deterministic: more than rereadBreakerLimit identical-path reads with no
-// intervening edit trips it, and the runner terminates the run with a partial
-// result. Edits reset the window because re-reading a file you just changed
-// is legitimate verification, not a loop.
+// deterministic: more than rereadBreakerLimit re-reads of the SAME LINES with
+// no intervening edit trip it, and the runner terminates the run with a
+// partial result. Edits reset the window because re-reading a file you just
+// changed is legitimate verification, not a loop.
+//
+// A read counts as a re-read only when at least rereadOverlapFraction of its
+// line window was already read in this run. Paging through a large file with
+// successive offsets (380/180, 560/120, 680/130, 810/300) never overlaps, so
+// it never counts; the first version keyed on the path alone and killed a
+// code-review run on its fourth page, wasting everything the run had spent.
 //
 // #5737: the strict calibration conflates "same path read again" with "loop"
 // for read-only research runs, where re-reading a file across iterations IS
@@ -23,6 +29,7 @@ package subagent
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -36,6 +43,16 @@ const (
 	rereadResearchWarnLimit = 12
 	rereadResearchTripLimit = 24
 )
+
+// rereadOverlapFraction is the share of a read's line window that must have
+// been read before for the read to count as a re-read. Half: a window that
+// merely straddles a page boundary (the last lines of the previous page plus
+// new ones) is forward progress, while the same window - or a window that
+// drifted a few lines over the same lines - is the loop shape.
+const rereadOverlapFraction = 0.5
+
+// rereadEOF marks a window that runs to the end of the file (no limit).
+const rereadEOF = math.MaxInt32
 
 var rereadBreakerReadTools = map[string]bool{
 	"read_file":       true,
@@ -67,7 +84,7 @@ const (
 	RereadPolicyAuto RereadPolicy = iota
 
 	// RereadPolicyDefault forces the strict #5013 breaker (trip after
-	// rereadBreakerLimit same-path reads with no intervening edit)
+	// rereadBreakerLimit same-lines reads with no intervening edit)
 	// regardless of the toolset.
 	RereadPolicyDefault
 
@@ -84,24 +101,40 @@ const (
 	rereadTrip
 )
 
+// rereadWindow is a 1-based inclusive line range a read asks for;
+// end == rereadEOF means "to the end of the file".
+type rereadWindow struct{ start, end int }
+
+// rereadTarget is one (path, line window) pair of a read-class call.
+type rereadTarget struct {
+	path   string
+	window rereadWindow
+}
+
 type rereadBreaker struct {
 	counts  map[string]int
 	tripped string
 	warned  map[string]bool
 	policy  RereadPolicy
+	// covered remembers, per path, the line ranges this run has already
+	// read (merged, sorted): only reads of lines already covered count.
+	covered map[string][]rereadWindow
 }
 
 func newRereadBreakerWithPolicy(policy RereadPolicy) *rereadBreaker {
 	return &rereadBreaker{
-		counts: make(map[string]int),
-		warned: make(map[string]bool),
-		policy: policy,
+		counts:  make(map[string]int),
+		warned:  make(map[string]bool),
+		covered: make(map[string][]rereadWindow),
+		policy:  policy,
 	}
 }
 
-// rereadBreakerPaths extracts the file paths a read-class call touches
-// (best effort: JSON parse failures yield no paths and never trip).
-func rereadBreakerPaths(toolName, rawArgs string) []string {
+// rereadBreakerTargets extracts the (path, line window) pairs a read-class
+// call asks for (best effort: JSON parse failures yield nothing and never
+// trip). offset is 1-based (0 or omitted = from the first line); limit 0 or
+// omitted = to the end of the file.
+func rereadBreakerTargets(toolName, rawArgs string) []rereadTarget {
 	if !rereadBreakerReadTools[toolName] || strings.TrimSpace(rawArgs) == "" {
 		return nil
 	}
@@ -109,20 +142,47 @@ func rereadBreakerPaths(toolName, rawArgs string) []string {
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
 		return nil
 	}
-	var paths []string
-	if p, ok := args["path"].(string); ok && p != "" {
-		paths = append(paths, p)
+	var targets []rereadTarget
+	if p, ok := args["path"].(string); ok && strings.TrimSpace(p) != "" {
+		targets = append(targets, rereadTarget{path: strings.TrimSpace(p), window: rereadWindowOf(args["offset"], args["limit"])})
 	}
 	if files, ok := args["files"].([]any); ok {
 		for _, f := range files {
 			if fm, ok := f.(map[string]any); ok {
-				if p, ok := fm["path"].(string); ok && p != "" {
-					paths = append(paths, p)
+				if p, ok := fm["path"].(string); ok && strings.TrimSpace(p) != "" {
+					targets = append(targets, rereadTarget{path: strings.TrimSpace(p), window: rereadWindowOf(fm["offset"], fm["limit"])})
 				}
 			}
 		}
 	}
-	return paths
+	return targets
+}
+
+// rereadWindowOf turns read_file's offset/limit arguments into a line window.
+func rereadWindowOf(offsetRaw, limitRaw any) rereadWindow {
+	start := rereadArgInt(offsetRaw)
+	if start < 1 {
+		start = 1
+	}
+	if limit := rereadArgInt(limitRaw); limit > 0 {
+		return rereadWindow{start: start, end: start + limit - 1}
+	}
+	return rereadWindow{start: start, end: rereadEOF}
+}
+
+// rereadArgInt reads an integer argument as json.Unmarshal delivers it
+// (float64) or as a Go int.
+func rereadArgInt(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	case json.Number:
+		i, _ := n.Int64()
+		return int(i)
+	}
+	return 0
 }
 
 // recordAction observes one tool call and reports the breaker's verdict:
@@ -133,37 +193,93 @@ func (b *rereadBreaker) recordAction(toolName, rawArgs string) (path string, cou
 		return "", 0, rereadNone
 	}
 	if rereadBreakerEditTools[toolName] {
-
 		// A mutation makes subsequent reads of the same file legitimate
 		// verification - reset the window (and any pending warning).
-		b.counts = make(map[string]int)
-		b.warned = make(map[string]bool)
+		b.reset()
 		return "", 0, rereadNone
 	}
-	for _, p := range rereadBreakerPaths(toolName, rawArgs) {
-		key := strings.TrimSpace(p)
-		if key == "" {
+	for _, t := range rereadBreakerTargets(toolName, rawArgs) {
+		reread := rereadIsReread(b.covered[t.path], t.window)
+		b.covered[t.path] = rereadMergeWindow(b.covered[t.path], t.window)
+		if !reread {
+			// Forward progress: lines the run has not seen yet. The first
+			// read of a path still opens its count, so the limits keep the
+			// documented meaning ("read more than 3 times"): a whole-file
+			// loop trips on its 4th read, not its 5th.
+			if b.counts[t.path] == 0 {
+				b.counts[t.path] = 1
+			}
 			continue
 		}
-		b.counts[key]++
-		n := b.counts[key]
+		b.counts[t.path]++
+		n := b.counts[t.path]
 		if b.policy == RereadPolicyResearch {
 			if n >= rereadResearchTripLimit {
-				b.tripped = key
-				return key, n, rereadTrip
+				b.tripped = t.path
+				return t.path, n, rereadTrip
 			}
-			if n > rereadResearchWarnLimit && !b.warned[key] {
-				b.warned[key] = true
-				return key, n, rereadWarn
+			if n > rereadResearchWarnLimit && !b.warned[t.path] {
+				b.warned[t.path] = true
+				return t.path, n, rereadWarn
 			}
 			continue
 		}
 		if n > rereadBreakerLimit {
-			b.tripped = key
-			return key, n, rereadTrip
+			b.tripped = t.path
+			return t.path, n, rereadTrip
 		}
 	}
 	return "", 0, rereadNone
+}
+
+// reset forgets every read so far (an edit makes re-reading legitimate).
+func (b *rereadBreaker) reset() {
+	b.counts = make(map[string]int)
+	b.warned = make(map[string]bool)
+	b.covered = make(map[string][]rereadWindow)
+}
+
+// rereadIsReread reports whether at least rereadOverlapFraction of w was
+// already covered. A window that runs to the end of the file covers every
+// previously read line from its start on, so any overlap makes it a re-read.
+func rereadIsReread(covered []rereadWindow, w rereadWindow) bool {
+	overlapped := 0
+	for _, c := range covered {
+		s := max(c.start, w.start)
+		e := min(c.end, w.end)
+		if e >= s {
+			overlapped += e - s + 1
+		}
+	}
+	if overlapped == 0 {
+		return false
+	}
+	if w.end == rereadEOF {
+		return true
+	}
+	return float64(overlapped) >= rereadOverlapFraction*float64(w.end-w.start+1)
+}
+
+// rereadMergeWindow adds w to the sorted, merged covered ranges of a path.
+func rereadMergeWindow(covered []rereadWindow, w rereadWindow) []rereadWindow {
+	out := append(append([]rereadWindow(nil), covered...), w)
+	// Insertion sort by start: the lists are tiny (pages of a few files).
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].start < out[j-1].start; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	merged := out[:0]
+	for _, cur := range out {
+		if n := len(merged); n > 0 && cur.start <= merged[n-1].end+1 {
+			if cur.end > merged[n-1].end {
+				merged[n-1].end = cur.end
+			}
+			continue
+		}
+		merged = append(merged, cur)
+	}
+	return merged
 }
 
 func (b *rereadBreaker) reason() string {
@@ -183,7 +299,7 @@ func (b *rereadBreaker) reason() string {
 // into the run's mailbox so the model can course-correct before the hard
 // stop.
 func (b *rereadBreaker) warning(path string, count int) string {
-	return fmt.Sprintf("same-file reread warning: %q has been read %d times with no intervening edit; re-reading it further will terminate the run at %d reads - derive what you need from the reads already in your context (#5737 reread breaker, research policy)",
+	return fmt.Sprintf("same-file reread warning: %q has been read %d times with no intervening edit; re-reading the same lines further will terminate the run at %d reads - derive what you need from the reads already in your context (#5737 reread breaker, research policy)",
 		path, count, rereadResearchTripLimit)
 }
 
