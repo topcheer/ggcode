@@ -52,9 +52,9 @@
 
 ## Phase 7: Delivery
 
-- [ ] T020 Verify main tree untouched
-- [ ] T021 Commit explicit paths with conventional message `feat(a2a): expose tui2 and daemon agent introspection`
-- [ ] T022 Push `feat/a2a-introspect` and create Ready PR (check existing; body-file; include spec); return URL
+- [X] T020 Verify main tree untouched
+- [X] T021 Commit explicit paths with conventional message `feat(a2a): expose tui2 and daemon agent introspection`
+- [X] T022 Push `feat/a2a-introspect` and create Ready PR (check existing; body-file; include spec); return URL
 
 ## Phase 8: Verification
 
