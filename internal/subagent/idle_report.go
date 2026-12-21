@@ -16,11 +16,15 @@ import (
 // parent's in-run completion feed or the idle wake), so consecutive idles
 // never double-wake the parent.
 type IdleReport struct {
-	ID      string
-	Name    string
-	Status  Status
-	Summary string
-	At      time.Time
+	ID   string
+	Name string
+	// SessionID is the session that spawned the child (workstream 5a); the
+	// queue only ever delivers reports of the manager's current session, so a
+	// finished run can never wake a parent that moved on to another session.
+	SessionID string
+	Status    Status
+	Summary   string
+	At        time.Time
 }
 
 const (
@@ -47,10 +51,11 @@ func (m *Manager) enqueueIdleReport(sa *SubAgent) {
 	}
 	sa.idleReportSent = true
 	rep := IdleReport{
-		ID:     sa.ID,
-		Name:   sa.Name,
-		Status: sa.Status,
-		At:     time.Now(),
+		ID:        sa.ID,
+		Name:      sa.Name,
+		SessionID: sa.SessionID,
+		Status:    sa.Status,
+		At:        time.Now(),
 	}
 	switch {
 	case sa.Result != "":
@@ -64,6 +69,12 @@ func (m *Manager) enqueueIdleReport(sa *SubAgent) {
 	defer m.idleMu.Unlock()
 	if m.idleSilenced {
 		debug.Log("subagent", "idle-report silenced (parent cancelled), dropping report for %s (poll via wait_agent)", rep.ID)
+		return
+	}
+	if m.idleSession != "" && rep.SessionID != m.idleSession {
+		// A run that outlived its session (cancelled on switch, finishing
+		// late) must never inject its result into the new session.
+		debug.Log("subagent", "idle-report for old session %q dropped (current %q), agent %s", rep.SessionID, m.idleSession, rep.ID)
 		return
 	}
 	if len(m.idleQueue) >= maxIdleReports {
@@ -117,8 +128,22 @@ func (m *Manager) DrainIdleReports() []IdleReport {
 	if len(m.idleQueue) == 0 {
 		return nil
 	}
-	out := m.idleQueue
+	if m.idleSession == "" {
+		out := m.idleQueue
+		m.idleQueue = nil
+		return out
+	}
+	out := make([]IdleReport, 0, len(m.idleQueue))
+	for _, r := range m.idleQueue {
+		if r.SessionID == m.idleSession {
+			out = append(out, r)
+		}
+		// Reports of any other session are stale: dropped, never delivered.
+	}
 	m.idleQueue = nil
+	if len(out) == 0 {
+		return nil
+	}
 	return out
 }
 
@@ -127,7 +152,8 @@ func (m *Manager) DrainIdleReports() []IdleReport {
 // were already pending when the parent's previous run ended (delivered by
 // the next run's in-run feed) do not self-wake a freshly finished parent,
 // while reports arriving while the parent is idle wake it exactly once
-// with a batched digest (#5700 finished-parent silence).
+// with a batched digest (#5700 finished-parent silence). Reports of any
+// other session are never returned (workstream 5a).
 func (m *Manager) DrainIdleReportsSince(cutoff time.Time) []IdleReport {
 	m.idleMu.Lock()
 	defer m.idleMu.Unlock()
@@ -135,6 +161,10 @@ func (m *Manager) DrainIdleReportsSince(cutoff time.Time) []IdleReport {
 	var fresh []IdleReport
 	kept := m.idleQueue[:0]
 	for _, r := range m.idleQueue {
+		if m.idleSession != "" && r.SessionID != m.idleSession {
+			// Stale report from a previous session: drop, never deliver.
+			continue
+		}
 		if r.At.After(cutoff) {
 			fresh = append(fresh, r)
 		} else {
@@ -171,8 +201,21 @@ func (m *Manager) SilenceIdleReports() {
 	m.idleMu.Lock()
 	defer m.idleMu.Unlock()
 	m.idleSilenced = true
-	dropped := len(m.idleQueue)
-	m.idleQueue = nil
+	dropped := 0
+	if m.idleSession == "" {
+		dropped = len(m.idleQueue)
+		m.idleQueue = nil
+	} else {
+		kept := m.idleQueue[:0]
+		for _, r := range m.idleQueue {
+			if r.SessionID == m.idleSession {
+				dropped++
+				continue
+			}
+			kept = append(kept, r)
+		}
+		m.idleQueue = kept
+	}
 	m.consumeWakeLocked()
 	if dropped > 0 {
 		debug.Log("subagent", "idle-reports silenced: dropped %d pending report(s) (poll via wait_agent)", dropped)
@@ -186,6 +229,34 @@ func (m *Manager) ArmIdleReports() {
 	m.idleMu.Lock()
 	m.idleSilenced = false
 	m.idleMu.Unlock()
+}
+
+// rebindIdleSession points the queue at a new session and drops every queued
+// report that belongs to another one (workstream 5a). Called by SetSession;
+// the wake edge is cleared so a stale report that was already signalled can
+// never wake the new session's parent.
+func (m *Manager) rebindIdleSession(sessionID string) {
+	m.idleMu.Lock()
+	defer m.idleMu.Unlock()
+	m.idleSession = sessionID
+	dropped := 0
+	kept := m.idleQueue[:0]
+	for _, r := range m.idleQueue {
+		if r.SessionID != sessionID {
+			dropped++
+			continue
+		}
+		kept = append(kept, r)
+	}
+	if len(kept) == 0 {
+		m.idleQueue = nil
+		m.consumeWakeLocked()
+	} else {
+		m.idleQueue = kept
+	}
+	if dropped > 0 {
+		debug.Log("subagent", "idle-report session rebind to %q dropped %d old report(s)", sessionID, dropped)
+	}
 }
 
 // IdleReportStats reports the queue depth and the number of reports

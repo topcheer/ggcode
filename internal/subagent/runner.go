@@ -274,9 +274,23 @@ func Run(ctx context.Context, cfg RunnerConfig) {
 			})
 		}
 	}
-	if cfg.OnUsage != nil {
+	// Usage reaches two consumers: the host callback (session ledger) and the
+	// manager's per-run counters (list_agents model/token observability,
+	// workstream 5a). The counters are accumulated even when the host passed
+	// no callback, so a run is observable regardless of its spawn path.
+	onUsage := cfg.OnUsage
+	if cfg.Manager != nil && cfg.SubAgentID != "" {
+		mgr, id, hostUsage := cfg.Manager, cfg.SubAgentID, onUsage
+		onUsage = func(usage provider.TokenUsage) {
+			mgr.RecordTokenUsage(id, usage)
+			if hostUsage != nil {
+				hostUsage(usage)
+			}
+		}
+	}
+	if onUsage != nil {
 		if usageAware, ok := subAgent.(usageHandlerSetter); ok {
-			usageAware.SetUsageHandler(cfg.OnUsage)
+			usageAware.SetUsageHandler(onUsage)
 		}
 	}
 
@@ -545,10 +559,56 @@ func writeFullResultReceipt(subAgentID, full string) string {
 	return path
 }
 
+// ResultReceiptMaxAge is how long an over-cap sub-agent receipt stays on
+// disk before a startup sweep removes it. Receipts exist for verbatim
+// re-reads during review/closure, which happen within days, never months.
+const ResultReceiptMaxAge = 30 * 24 * time.Hour
+
+// SweepResultReceipts removes receipt files older than maxAge from
+// <home>/.ggcode/subagent-results (workstream 5a). Receipts are write-only
+// handoff files: every over-cap run used to leave one behind forever. Fresh
+// files are preserved; a missing directory is not an error. Individual
+// stat/remove failures are logged and skipped so one bad entry cannot abort
+// the sweep. MaxAge <= 0 falls back to ResultReceiptMaxAge.
+func SweepResultReceipts(maxAge time.Duration) (int, error) {
+	if maxAge <= 0 {
+		maxAge = ResultReceiptMaxAge
+	}
+	dir := filepath.Join(config.HomeDir(), ".ggcode", "subagent-results")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	cutoff := time.Now().Add(-maxAge)
+	removed := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".txt") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			debug.Log("subagent", "receipt sweep: stat %s: %v", entry.Name(), err)
+			continue
+		}
+		if !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+			debug.Log("subagent", "receipt sweep: remove %s: %v", entry.Name(), err)
+			continue
+		}
+		removed++
+	}
+	return removed, nil
+}
+
 func Wait(ctx context.Context, mgr *Manager, id string) (string, error) {
 	sa, ok := mgr.Get(id)
 	if !ok {
-		return "", fmt.Errorf("sub-agent %s not found", id)
+		return "", mgr.notFoundErr(id)
 	}
 
 	done := sa.doneChan()
@@ -604,7 +664,7 @@ type SnapshotProgressFunc func(summary string)
 func WaitForSnapshotWithProgress(ctx context.Context, mgr *Manager, id string, wait time.Duration, progressFn SnapshotProgressFunc) (Snapshot, error) {
 	sa, ok := mgr.Get(id)
 	if !ok {
-		return Snapshot{}, fmt.Errorf("sub-agent %s not found", id)
+		return Snapshot{}, mgr.notFoundErr(id)
 	}
 
 	if wait <= 0 {

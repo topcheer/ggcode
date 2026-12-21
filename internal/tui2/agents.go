@@ -75,6 +75,14 @@ type AgentUpdate struct {
 
 const maxAgentStreamRunes = 16000
 
+// maxTrackedTerminalAgents bounds how many finished agent records the UI map
+// keeps (workstream 5a). The manager already bounds its own terminal records;
+// without a UI-side cap every spawn of a long session would also keep an
+// AgentState + Entry alive forever. Only Done agents are pruned - a running
+// agent is never dropped, and manager records (wait_agent/list_agents) are
+// untouched.
+const maxTrackedTerminalAgents = 50
+
 func trimAgentStream(s string) string {
 	r := []rune(s)
 	if len(r) <= maxAgentStreamRunes {
@@ -227,6 +235,57 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 		}
 	}
 	s.refreshAgentViewFor(id)
+	s.refreshAgentPanels()
+	s.pruneTerminalAgents()
+}
+
+// pruneTerminalAgents caps the number of finished agents kept in the UI maps.
+// agentOrder is append-ordered (oldest first), so the oldest terminals are
+// dropped first; the running agent in front of them and every unfinished one
+// stay. Only the UI bookkeeping is touched - manager records, wait_agent and
+// exports of the live transcript are unaffected.
+func (s *Shell) pruneTerminalAgents() {
+	terminals := 0
+	for _, id := range s.agentOrder {
+		if st := s.agents[id]; st != nil && st.Done {
+			terminals++
+		}
+	}
+	if terminals <= maxTrackedTerminalAgents {
+		return
+	}
+	drop := terminals - maxTrackedTerminalAgents
+	kept := s.agentOrder[:0]
+	for _, id := range s.agentOrder {
+		st := s.agents[id]
+		if drop > 0 && st != nil && st.Done {
+			delete(s.agents, id)
+			delete(s.agentEntries, id)
+			drop--
+			continue
+		}
+		kept = append(kept, id)
+	}
+	s.agentOrder = kept
+}
+
+// ResetAgents drops every tracked subagent/teammate UI record, e.g. when the
+// host switches sessions (workstream 5a): the new session must not show the
+// previous session's runs. Manager records live elsewhere and are unaffected.
+func (s *Shell) ResetAgents() {
+	if s == nil {
+		return
+	}
+	s.ui(func() { s.resetAgents() })
+}
+
+func (s *Shell) resetAgents() {
+	if v := s.agentView; v != nil && v.dlg != nil {
+		v.dlg.Close()
+	}
+	s.agents = map[string]*AgentState{}
+	s.agentOrder = nil
+	s.agentEntries = map[string]*Entry{}
 	s.refreshAgentPanels()
 }
 

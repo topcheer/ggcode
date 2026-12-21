@@ -10,6 +10,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -189,27 +190,27 @@ func TestFindJumpsFromAgentHitToFullScreenView(t *testing.T) {
 // --- B. Sidebar SubAgents section ---------------------------------------------
 
 // assertSidebarSectionsDoNotOverlap checks that the sidebar column stacks its
-// visible sections without overlap.
+// visible sections without overlap. Node bounds are written by App.Run's
+// layout pass, so they are read on the UI thread (race-clean).
 func assertSidebarSectionsDoNotOverlap(t *testing.T, app *opentui.App, sh *Shell) {
 	t.Helper()
-	// Bounds are read on the UI thread: App.Run lays out on its own goroutine.
-	type section struct {
-		id          string
-		top, bottom int
-	}
-	sections := uiEval(t, app, func() []section {
-		var out []section
+	var overlap string
+	uiEval(t, app, func() bool {
+		var prev *core.Node
 		for _, ch := range sh.sidebarWrap.ChildNodes {
-			if ch.Visible && ch.Bounds.H > 0 {
-				out = append(out, section{id: ch.ID, top: ch.Bounds.Y, bottom: ch.Bounds.Bottom()})
+			if !ch.Visible || ch.Bounds.H <= 0 {
+				continue
 			}
+			if prev != nil && ch.Bounds.Y < prev.Bounds.Bottom() {
+				overlap = fmt.Sprintf("sidebar overlap: %s (bottom %d) vs %s (top %d)", prev.ID, prev.Bounds.Bottom(), ch.ID, ch.Bounds.Y)
+				return true
+			}
+			prev = ch
 		}
-		return out
+		return true
 	})
-	for i := 1; i < len(sections); i++ {
-		if sections[i].top < sections[i-1].bottom {
-			t.Fatalf("sidebar overlap: %s (bottom %d) vs %s (top %d)", sections[i-1].id, sections[i-1].bottom, sections[i].id, sections[i].top)
-		}
+	if overlap != "" {
+		t.Fatal(overlap)
 	}
 }
 
