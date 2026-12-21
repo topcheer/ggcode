@@ -117,6 +117,14 @@ func NewAgentLoop(
 	al.mode = permission.ParsePermissionMode(mode).String()
 	al.policy.SetMode(permission.ParsePermissionMode(al.mode))
 
+	// The session's sub-agents inherit this policy through the runtime: their
+	// factory was registered before this loop existed and reads the policy
+	// when it spawns a child, so a mode the user switches to reaches the
+	// children created afterwards.
+	if rt := session.Runtime(); rt != nil {
+		rt.SetPermissionPolicyProvider(func() permission.PermissionPolicy { return al.policy })
+	}
+
 	// The agent is assembled the way the interactive app assembles its own, so
 	// the model is configured, limited and verified identically.
 	// max_iterations 0 means unlimited, same as the main loop: no forced cap.

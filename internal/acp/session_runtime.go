@@ -12,6 +12,7 @@ import (
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/memory"
+	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/tool"
@@ -53,6 +54,13 @@ type SessionRuntime struct {
 	mu       sync.Mutex
 	provider provider.Provider
 	resolved *config.ResolvedEndpoint
+
+	// policyMu guards policyProvider, the source of the permission policy a
+	// sub-agent inherits. The loop of the session sets it once it has built
+	// the session's policy; a spawn reads it, so a mode switch that happened
+	// in between is followed by children created afterwards.
+	policyMu       sync.RWMutex
+	policyProvider func() permission.PermissionPolicy
 }
 
 // SetRuntime hands the handler the application's runtime core, built for
@@ -104,6 +112,37 @@ func (r *SessionRuntime) SetProvider(prov provider.Provider, resolved *config.Re
 func (r *SessionRuntime) Resolved() *config.ResolvedEndpoint {
 	_, resolved := r.Provider()
 	return resolved
+}
+
+// SetPermissionPolicyProvider makes fn the source of the permission policy a
+// sub-agent inherits. The session's loop sets it once it built the policy;
+// the sub-agent factory reads it when it spawns a child, so a mode the user
+// switched to reaches the children created afterwards.
+func (r *SessionRuntime) SetPermissionPolicyProvider(fn func() permission.PermissionPolicy) {
+	if r == nil {
+		return
+	}
+	r.policyMu.Lock()
+	r.policyProvider = fn
+	r.policyMu.Unlock()
+}
+
+// permissionPolicy is the policy a sub-agent created now inherits. It is nil
+// when no loop has set a provider yet - before the session's first turn, say -
+// and the caller then keeps the legacy behavior: a child without an
+// agent-level policy. The provider is called outside the lock because the
+// policy it reads belongs to the loop, not to this runtime.
+func (r *SessionRuntime) permissionPolicy() permission.PermissionPolicy {
+	if r == nil {
+		return nil
+	}
+	r.policyMu.RLock()
+	fn := r.policyProvider
+	r.policyMu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
 }
 
 // Close stops what belongs to this session alone.
@@ -253,6 +292,19 @@ func (rt *SessionRuntime) registerAgents() {
 	agentFactory := func(p provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
 		a := agent.NewAgent(p, tools.(*tool.Registry), systemPrompt, maxTurns)
 		a.SetWorkingDir(cwd)
+		// A sub-agent inherits the session's policy as it stands at spawn
+		// time, so the mode the user switched to reaches children created
+		// after it. No approval handler is installed: a policy Ask fails
+		// closed, and only the session's own agent puts questions to the
+		// client. Before the session's first turn there is no policy to
+		// inherit; the child then keeps the legacy behavior and runs without
+		// an agent-level gate.
+		policy := rt.permissionPolicy()
+		if policy == nil {
+			debug.Log("acp", "session in %s: sub-agent spawned before a permission policy was available; it runs without an agent-level policy", cwd)
+			return a
+		}
+		a.SetPermissionPolicy(policy)
 		return a
 	}
 	promptBuilder := rt.subAgentPromptBuilder(cfg, cwd)
