@@ -321,7 +321,11 @@ full-screen view and in the status strip. Files: `internal/tui2/agent_sidebar.go
   `Backend.AgentContext`, which the runtime backs with the same rings the
   `subagent_context` tool reads (`subagent.Manager.Snapshot/RecentEvents` for
   `agent-*`, `swarm.Manager.TeammateSnapshot` for `tm-*`); a tool result fills
-  the matching open call so call and output share one row. Without a ring (or
+  the matching open call so call and output share one row. Consecutive text and
+  reasoning events merge into one block - the rings only coalesce deltas that
+  land within a 50 ms window, so a slow stream arrives as one event per chunk,
+  and the view shows one `Thinking` row per model block, not per chunk; any
+  other event kind starts a new block. Without a ring (or
   on error) the view falls back to the streamed `AgentState` text/reasoning and
   says so in a notice row. Live updates re-fetch at most once per second and
   keep the scroll position unless the viewport is at the bottom (then it

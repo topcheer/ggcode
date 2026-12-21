@@ -364,10 +364,14 @@ func reasoningRow(text string) agentViewRow {
 }
 
 // agentRowsFromSnapshot converts the ordered event ring into transcript-like
-// rows. Consecutive text events merge into one block (they are flush windows
-// of a continuous stream); a tool result fills the matching open tool call so
-// the call and its output share one expandable row, exactly like the main
-// panel pairs a tool call with its result.
+// rows. Consecutive text AND reasoning events merge into one block: the ring
+// only coalesces deltas that land within its 50 ms window (subagent
+// manager appendEvent), so a slow stream hands the view one event per chunk,
+// and the main panel shows the same stream as a single thinking block. Any
+// other event kind starts a new block, mirroring the model's own block
+// boundaries; a tool result fills the matching open tool call so the call
+// and its output share one expandable row, exactly like the main panel pairs
+// a tool call with its result.
 func agentRowsFromSnapshot(snap *AgentContextSnapshot) []agentViewRow {
 	rows := make([]agentViewRow, 0, len(snap.Events))
 	for _, ev := range snap.Events {
@@ -383,6 +387,11 @@ func agentRowsFromSnapshot(snap *AgentContextSnapshot) []agentViewRow {
 			rows = append(rows, agentViewRow{kind: agentViewText, text: ev.Text})
 		case AgentContextReasoning:
 			if strings.TrimSpace(ev.Text) == "" {
+				continue
+			}
+			if n := len(rows); n > 0 && rows[n-1].kind == agentViewReasoning {
+				rows[n-1].text += ev.Text
+				rows[n-1].entry.Text = rows[n-1].text
 				continue
 			}
 			rows = append(rows, reasoningRow(ev.Text))

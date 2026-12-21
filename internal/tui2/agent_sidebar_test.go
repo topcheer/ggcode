@@ -396,6 +396,48 @@ func TestAgentViewRendersSnapshotAndToggles(t *testing.T) {
 	waitForUI(t, app, "agent view closes", func() bool { return sh.agentView == nil })
 }
 
+// The ring coalesces deltas only within a 50 ms window, so a slow stream
+// arrives as one reasoning event per chunk. The view must still show one
+// thinking block per model block (like the main panel), not one row per
+// chunk; a text event in between starts a new block.
+func TestAgentViewMergesConsecutiveThinkingChunks(t *testing.T) {
+	sim := newSim(t, 110, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{}
+	backend.setAgentContext("sa-think",
+		AgentContextEvent{Kind: AgentContextReasoning, Text: "The user "},
+		AgentContextEvent{Kind: AgentContextReasoning, Text: "wants a "},
+		AgentContextEvent{Kind: AgentContextReasoning, Text: "review."},
+		AgentContextEvent{Kind: AgentContextText, Text: "Reading the diff first."},
+		AgentContextEvent{Kind: AgentContextReasoning, Text: "Second thought"},
+	)
+	sh := New(Options{App: app, SessionName: "view-think", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	sh.HandleAgentUpdate(AgentUpdate{ID: "sa-think", Name: "reviewer", Kind: "subagent", Status: "working"})
+	uiEval(t, app, func() bool { sh.OpenAgentView("sa-think"); return true })
+	waitForUI(t, app, "agent view opens", func() bool { return sh.agentView != nil })
+	text := waitText(t, app, sim, "Reading the diff first.")
+	// One collapsed header per block, sized by the merged text (24 and 14
+	// chars); the per-chunk sizes must not appear.
+	for _, want := range []string{"Thinking \u00b7 24 chars", "Thinking \u00b7 14 chars"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing merged thinking header %q:\n%s", want, text)
+		}
+	}
+	for _, stray := range []string{"Thinking \u00b7 9 chars", "Thinking \u00b7 8 chars", "Thinking \u00b7 7 chars"} {
+		if strings.Contains(text, stray) {
+			t.Fatalf("per-chunk thinking row %q leaked into the view:\n%s", stray, text)
+		}
+	}
+	if n := strings.Count(text, "Thinking ·"); n != 2 {
+		t.Fatalf("thinking rows = %d, want 2 (one per block):\n%s", n, text)
+	}
+	// Expanding the first block shows the merged text.
+	clickCell(t, sim, 40, settledRowContaining(t, app, sim, "Thinking \u00b7 24 chars"))
+	waitText(t, app, sim, "The user wants a review.")
+}
+
 func TestAgentViewFallsBackToLiveTextWithoutEventRing(t *testing.T) {
 	sim := newSim(t, 100, 28)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
