@@ -353,13 +353,16 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 		// The walked app's window: captured without raising it when Screen
 		// Recording is granted, else listed only. With a picture the element
 		// list is rendered in its coordinates, as in drive mode.
+		// The frontmost walk reports the app's process too, so its window is
+		// captured like a named app's.
+		bgPID := desktopWalkedPID(p.appPID)
 		// The picture's long edge: the default output width, capped by
 		// observe_max_width like a drive capture.
 		bgEdge := screenshotOutWidth(image.ScreenshotOptions{})
 		if p.MaxWidth > 0 && p.MaxWidth < bgEdge {
 			bgEdge = p.MaxWidth
 		}
-		bgShot, wr, ok, note := desktopBackgroundWindowCapture(p.appPID, info, bgEdge)
+		bgShot, wr, ok, note := desktopBackgroundWindowCapture(bgPID, info, bgEdge)
 		if ok {
 			shot, shotErr = bgShot, nil
 			res.Images = append(res.Images, shot)
@@ -374,13 +377,13 @@ func observeDesktopAfter(ctx context.Context, p desktopParams, res Result, befor
 				// Points per picture pixel (the view divides by it).
 				imgScale = float64(wr.W) / float64(shot.Width)
 			}
-			sb.WriteString(desktopBackgroundObserveNote(info.App, p.appPID, true, framed, ""))
+			sb.WriteString(desktopBackgroundObserveNote(info.App, bgPID, true, framed, ""))
 			sb.WriteString(describeDesktopCapture(target, shot, imgScale))
 		} else {
 			if wr.W > 0 && !info.Bounds.Valid {
 				info.Bounds = desktopWindow{X: float64(wr.X), Y: float64(wr.Y), W: float64(wr.W), H: float64(wr.H), Valid: true}
 			}
-			sb.WriteString(desktopBackgroundObserveNote(info.App, p.appPID, false, false, note))
+			sb.WriteString(desktopBackgroundObserveNote(info.App, bgPID, false, false, note))
 		}
 	}
 	if info.App != "" {

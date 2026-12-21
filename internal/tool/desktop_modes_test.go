@@ -80,22 +80,31 @@ func TestDesktopGuideModeKeepsReadOnlyActions(t *testing.T) {
 }
 
 func TestDesktopBackgroundModeObservesWithoutCapture(t *testing.T) {
-	p := desktopParams{Action: "click", Observe: "auto", Mode: "background", SettleMs: 1}
-	res := observeDesktopAfter(context.Background(), p, Result{Content: "OK"})
-	if len(res.Images) != 0 {
-		t.Fatalf("background observation attached %d image(s); it must never capture the display", len(res.Images))
+	// The display is never captured in background mode: at most the walked
+	// app's window is, the frontmost app's included when Screen Recording is
+	// granted on this machine, and the note says so when a picture came.
+	check := func(observe string) {
+		t.Helper()
+		p := desktopParams{Action: "click", Observe: observe, Mode: "background", SettleMs: 1}
+		res := observeDesktopAfter(context.Background(), p, Result{Content: "OK"})
+		if !strings.Contains(res.Content, "[background mode:") {
+			t.Errorf("background note missing: %q", res.Content)
+		}
+		if len(res.Images) > 1 {
+			t.Fatalf("background observation attached %d images; at most the app's window", len(res.Images))
+		}
+		if len(res.Images) == 1 && !strings.Contains(res.Content, "window captured without raising it") {
+			t.Fatalf("background image is not a window capture: %q", res.Content)
+		}
+		if len(res.Images) == 0 && !strings.Contains(res.Content, "no window capture") {
+			t.Errorf("background observation without a picture does not say so: %q", res.Content)
+		}
 	}
-	if !strings.Contains(res.Content, "[background mode:") {
-		t.Errorf("background note missing: %q", res.Content)
-	}
+	check("auto")
 	// Even observe=screenshot (image only) yields the element list (and at
 	// most the target window), since the display is never captured in
 	// background mode.
-	p2 := desktopParams{Action: "click", Observe: "screenshot", Mode: "background", SettleMs: 1}
-	res = observeDesktopAfter(context.Background(), p2, Result{Content: "OK"})
-	if len(res.Images) != 0 || !strings.Contains(res.Content, "background mode") {
-		t.Errorf("background observe=screenshot: images=%d content=%q", len(res.Images), res.Content)
-	}
+	check("screenshot")
 	// Background never arms the ring or the pixel probes for the settle:
 	// a stable settle is a fixed short wait there.
 	start := time.Now()

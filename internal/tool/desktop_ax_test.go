@@ -90,7 +90,7 @@ func bgFixtureEls(t *testing.T, g bgGrab) *fakeAX {
 	els := g.els
 	old := swapDesktopAXHooks(desktopAXHooks{
 		Walk: func(pid, maxDepth int) (desktopFrontmostInfo, axActions, bool) {
-			if pid != 4242 {
+			if pid != 4242 && pid != 0 { // 0 = the frontmost walk, the same app here
 				return desktopFrontmostInfo{}, nil, false
 			}
 			out := append([]desktopElement{}, els...)

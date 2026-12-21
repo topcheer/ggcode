@@ -65,7 +65,12 @@ func nativeKeyComboEvents(parts []string) ([]screen.Event, bool) {
 }
 
 // nativeMinDepth is the depth floor of the native accessibility walk.
-const nativeMinDepth = 14
+// Electron apps nest their web content deeper than Chrome's: ZCode's settings
+// page exposes its web area at 14 and its buttons at 22 (measured live; at
+// the earlier floor of 14 the walk was cut at the web area and nothing was
+// pressable), while the walk stays ~100 ms at that depth (the node and time
+// caps bound it).
+const nativeMinDepth = 24
 
 // desktopWalkBudget is the native walk's time budget.
 func desktopWalkBudget() time.Duration {

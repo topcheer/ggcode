@@ -119,7 +119,14 @@ moves, and no keystroke is sent to the system. Platform support:
 1. `observe` or `snapshot_ui` with `app=<name>` walks that application (the
    frontmost one when `app` is omitted) and keeps its element handles. The
    list shows each element's accessibility actions (`ax:press`) and a text
-   field's content (`value="..."`).
+   field's content (`value="..."`). The frontmost app's window is captured
+   like a named app's; a walker that cannot tell which process it walked
+   (no element handles) lists elements only and says `pass app=<name>`.
+   Electron apps (VS Code, ZCode) nest their web content deep - ZCode's
+   settings page exposes its web area at depth 14 and its buttons at 22 -
+   so the native walk's depth floor is 24 regardless of `max_depth`; a
+   `[element walk truncated by the depth bound]` note means the page is
+   deeper still: raise `max_depth`.
 2. Act on the element: `click` presses it - named by a ref, by `x`/`y` (the
    element under the point is found on a fresh walk, so a coordinate-driven
    loop works too), or by text through `find_and_click` / `wait_and_click`
