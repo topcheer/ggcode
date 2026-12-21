@@ -11,21 +11,24 @@ package memreclaim
 // NativeMemory makes that gap explicit in every record.
 
 // NativeMemory is process memory outside the Go heap. A field is 0 when the
-// platform cannot report it.
+// platform cannot report it. The JSON names are the sampler's contract
+// (statsRecord.Native, Snapshot.Native, /mem dump's snapshot.json): the
+// configuration guide documents them as mallocBytes / mallocNodes /
+// footprintBytes.
 type NativeMemory struct {
 	// MallocBytes is the live byte count of the C allocator's default zone
 	// (malloc_zone_statistics size_in_use on darwin).
-	MallocBytes uint64
+	MallocBytes uint64 `json:"mallocBytes"`
 	// MallocNodes is the number of live allocations in that zone (the default
 	// zone is where Foundation/AppKit objects live; the nano/scalable zones are
 	// not included). A leak of
 	// many small framework objects (NSError + block per failed call) shows
 	// here long before the byte count is impressive: 78 million nodes was
 	// 4.6 GB (#6162).
-	MallocNodes uint64
+	MallocNodes uint64 `json:"mallocNodes"`
 	// FootprintBytes is the OS's memory footprint of the process (darwin
 	// phys_footprint: resident dirty pages plus compressed pages).
-	FootprintBytes uint64
+	FootprintBytes uint64 `json:"footprintBytes"`
 }
 
 // nativeStatsFn is the platform hook (seam for tests).

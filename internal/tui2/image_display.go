@@ -45,7 +45,6 @@ const (
 	// Retina screenshots are 1-3 GB on terminals that keep bitmaps (every
 	// non-native image protocol), so the LRU also evicts by bytes (#6162).
 	imageCacheLimit   = 64
-	imageCacheBudget  = 256 << 20
 	imageEncodedLimit = 64
 	// thumbCellPxW/thumbCellPxH are the assumed logical pixel size of a
 	// terminal cell, doubled for HiDPI screens: a native thumbnail is
@@ -55,6 +54,13 @@ const (
 	thumbCellPxH = 32
 	thumbMaxPx   = 640
 )
+
+// imageCacheBudgetVar bounds the decoded pixels kept across cache entries
+// (full bitmap + scaled thumbs + half-block cells): 64 entries of Retina
+// screenshots are 1-3 GB on terminals that keep bitmaps (every non-native
+// image protocol), so the LRU also evicts by bytes (#6162). A var so the
+// budget test can lower it instead of allocating hundreds of MB of bitmaps.
+var imageCacheBudgetVar int64 = 256 << 20
 
 // imageCacheClock is a monotonic LRU clock. It only orders accesses within a
 // single cache, so sharing it across shells is harmless.
@@ -617,7 +623,8 @@ func (s *Shell) imageCachePut(key string, img image.Image, err error) {
 // One entry always survives: the one being rendered. The caller must hold
 // Shell.imageMu.
 func (s *Shell) evictImageCacheLocked(limit int) {
-	for len(s.imageCache) > 1 && (len(s.imageCache) > limit || s.imageCacheBytesLocked() > imageCacheBudget) {
+	budget := atomic.LoadInt64(&imageCacheBudgetVar)
+	for len(s.imageCache) > 1 && (len(s.imageCache) > limit || s.imageCacheBytesLocked() > budget) {
 		oldestKey := ""
 		var oldest int64
 		for k, v := range s.imageCache {
@@ -644,12 +651,26 @@ func (s *Shell) imageCacheBytesLocked() int64 {
 	return n
 }
 
-// ImageCacheStats reports the decoded-image cache for /mem: entry count and
-// the bytes they pin.
-func (s *Shell) ImageCacheStats() (entries int, bytes int64) {
+// imageCacheBudget is the decoded-pixel budget of the image cache.
+func imageCacheBudget() int64 { return atomic.LoadInt64(&imageCacheBudgetVar) }
+
+// setImageCacheBudget overrides the decoded-pixel budget (tests).
+func setImageCacheBudget(b int64) func() {
+	prev := atomic.SwapInt64(&imageCacheBudgetVar, b)
+	return func() { atomic.StoreInt64(&imageCacheBudgetVar, prev) }
+}
+
+// ImageCacheStats reports the image caches for /mem: decoded entry count and
+// the decoded bytes they pin (bitmap + thumbs + half-block cells + thumbnail
+// PNGs), plus the encoded payload bytes kept for native image protocols
+// (imageEncoded, bounded by imageEncodedLimit only - not by the budget).
+func (s *Shell) ImageCacheStats() (entries int, decoded int64, encoded int64) {
 	s.imageMu.Lock()
 	defer s.imageMu.Unlock()
-	return len(s.imageCache), s.imageCacheBytesLocked()
+	for _, p := range s.imageEncoded {
+		encoded += int64(len(p))
+	}
+	return len(s.imageCache), s.imageCacheBytesLocked(), encoded
 }
 
 var halfBlockCellBytes = int64(reflect.TypeOf(halfBlockCell{}).Size())
