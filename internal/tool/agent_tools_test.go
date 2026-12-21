@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/subagent"
 )
 
@@ -69,6 +70,30 @@ func TestSendMessage_TargetNotFound(t *testing.T) {
 	}
 	if !result.IsError {
 		t.Error("expected error for nonexistent agent")
+	}
+}
+
+func TestListAgentsShowsModelAndTokens(t *testing.T) {
+	mgr := subagent.NewManager(config.SubAgentConfig{})
+	defer mgr.Shutdown()
+	id := mgr.Spawn("worker", "task", "task", nil, context.Background())
+	sa, _ := mgr.Get(id)
+	sa.SetModel("test-model-1")
+	mgr.RecordTokenUsage(id, provider.TokenUsage{InputTokens: 1200, OutputTokens: 340})
+
+	lt := ListAgentsTool{Manager: mgr}
+	result, err := lt.Execute(context.Background(), json.RawMessage(`{"description":"list"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError {
+		t.Fatalf("unexpected error result: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "Model: test-model-1") {
+		t.Fatalf("list_agents must show the model:\n%s", result.Content)
+	}
+	if !strings.Contains(result.Content, "Tokens: 1200 in / 340 out") {
+		t.Fatalf("list_agents must show per-agent tokens:\n%s", result.Content)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/safego"
 )
 
@@ -60,17 +61,27 @@ type AgentMessage struct {
 }
 
 type SubAgent struct {
-	ID          string
-	Name        string
-	Task        string
+	ID   string
+	Name string
+	Task string
+	// DisplayTask is the human-readable task shown in the UI.
 	DisplayTask string
 	Model       string
-	Worktree    string
+	// SessionID is the host session that spawned this run (workstream 5a).
+	// Empty for hosts that never call Manager.SetSession (desktop/ACP legacy
+	// compatibility). Immutable after Spawn publishes the record.
+	SessionID string
+	Worktree  string
 	// WorktreeNote explains a failed worktree delivery (auto-commit), so
 	// wait_agent/list_agents can show why a finished run still has a dirty
 	// isolation tree. Empty when delivery succeeded or was not attempted.
-	WorktreeNote     string
-	Tools            []string
+	WorktreeNote string
+	Tools        []string
+	// InputTokens/OutputTokens accumulate this run's provider spend from the
+	// runner's usage hook so list_agents can show per-agent cost without the
+	// parent having to scrape the session ledger (workstream 5a).
+	InputTokens      int64
+	OutputTokens     int64
 	ToolCallCount    int
 	Status           Status
 	CurrentPhase     string
@@ -101,10 +112,13 @@ type Snapshot struct {
 	Task            string
 	DisplayTask     string
 	Model           string
+	SessionID       string
 	Worktree        string
 	WorktreeNote    string
 	Tools           []string
 	ToolCallCount   int
+	InputTokens     int64
+	OutputTokens    int64
 	Status          Status
 	CurrentPhase    string
 	CurrentTool     string
@@ -127,6 +141,9 @@ type StatusInfo struct {
 	ID           string
 	Name         string
 	Model        string
+	SessionID    string
+	InputTokens  int64
+	OutputTokens int64
 	Status       Status
 	CurrentPhase string
 	EndedAt      time.Time
@@ -315,10 +332,13 @@ func (s *SubAgent) snapshot() Snapshot {
 		Task:            s.Task,
 		DisplayTask:     s.DisplayTask,
 		Model:           s.Model,
+		SessionID:       s.SessionID,
 		Worktree:        s.Worktree,
 		WorktreeNote:    s.WorktreeNote,
 		Tools:           append([]string(nil), s.Tools...),
 		ToolCallCount:   s.ToolCallCount,
+		InputTokens:     s.InputTokens,
+		OutputTokens:    s.OutputTokens,
 		Status:          s.Status,
 		CurrentPhase:    s.CurrentPhase,
 		CurrentTool:     s.CurrentTool,
@@ -347,6 +367,9 @@ func (s *SubAgent) statusInfo() StatusInfo {
 		ID:           s.ID,
 		Name:         s.Name,
 		Model:        s.Model,
+		SessionID:    s.SessionID,
+		InputTokens:  s.InputTokens,
+		OutputTokens: s.OutputTokens,
 		Status:       s.Status,
 		CurrentPhase: s.CurrentPhase,
 		EndedAt:      s.EndedAt,
@@ -373,8 +396,16 @@ type Manager struct {
 
 	maxConcurrent int
 
-	maxTotal     int
-	totalSpawned int
+	maxTotal int
+	// sessionID scopes every spawn/list/find/send/cancel to the host's active
+	// session (workstream 5a). Empty keeps the legacy process-wide behavior
+	// for hosts that never call SetSession (desktop/ACP compatibility).
+	sessionID string
+	// spawnedBySession is the per-session max_total counter. A session's
+	// bucket starts at zero on SetSession and is dropped when the manager
+	// leaves it, so switching A -> B -> A starts A's budget fresh instead of
+	// leaking the previous run's spend.
+	spawnedBySession map[string]int
 
 	cancelAllTimeout time.Duration
 
@@ -396,6 +427,10 @@ type Manager struct {
 	idleWake     chan struct{}
 	idleDropped  int
 	idleSilenced bool
+	// idleSession is the session the idle-report queue belongs to, set by
+	// SetSession. Reports from any other session are never queued or drained;
+	// empty keeps the legacy unscoped behavior.
+	idleSession string
 }
 
 func NewManager(cfg config.SubAgentConfig) *Manager {
@@ -422,6 +457,7 @@ func NewManager(cfg config.SubAgentConfig) *Manager {
 		inactivityTimeout: 5 * time.Minute,
 		maxConcurrent:     max,
 		maxTotal:          cfg.MaxTotal,
+		spawnedBySession:  make(map[string]int),
 		semOwners:         make(map[string]bool),
 		idleWake:          make(chan struct{}, 1),
 	}
@@ -527,11 +563,15 @@ func (m *Manager) Spawn(name, task, displayTask string, tools []string, ctx cont
 	select {
 	case <-m.rootCtx.Done():
 		errID := fmt.Sprintf("sa-shutdown-%d", time.Now().UnixNano())
+		m.mu.Lock()
+		sessionID := m.sessionID
+		m.mu.Unlock()
 		sa := &SubAgent{
 			ID:           errID,
 			Name:         name,
 			Task:         task,
 			DisplayTask:  displayTask,
+			SessionID:    sessionID,
 			Status:       StatusFailed,
 			CurrentPhase: "rejected",
 			CreatedAt:    time.Now(),
@@ -549,17 +589,23 @@ func (m *Manager) Spawn(name, task, displayTask string, tools []string, ctx cont
 
 	m.mu.Lock()
 
-	if m.maxTotal > 0 && m.totalSpawned >= m.maxTotal {
+	sessionID := m.sessionID
+	if m.spawnedBySession == nil {
+		m.spawnedBySession = make(map[string]int)
+	}
+	spawned := m.spawnedBySession[sessionID]
+	if m.maxTotal > 0 && spawned >= m.maxTotal {
 		errID := fmt.Sprintf("sa-budget-%d", time.Now().UnixNano())
 		sa := &SubAgent{
 			ID:           errID,
 			Name:         name,
 			Task:         task,
 			DisplayTask:  displayTask,
+			SessionID:    sessionID,
 			Status:       StatusFailed,
 			CurrentPhase: "rejected",
 			CreatedAt:    time.Now(),
-			Error:        fmt.Errorf("sub-agent spawn budget exhausted: %d/%d lifetime spawns used (subagents.max_total). Raise the budget in config or continue without new sub-agents.", m.totalSpawned, m.maxTotal),
+			Error:        fmt.Errorf("sub-agent spawn budget exhausted: %d/%d spawns used in this session (subagents.max_total). Raise the budget in config or continue without new sub-agents.", spawned, m.maxTotal),
 			done:         make(chan struct{}),
 		}
 		close(sa.done)
@@ -570,6 +616,9 @@ func (m *Manager) Spawn(name, task, displayTask string, tools []string, ctx cont
 	}
 	running := 0
 	for _, sa := range m.agents {
+		if sa.SessionID != sessionID {
+			continue
+		}
 		sa.mu.Lock()
 		if sa.Status == StatusRunning || sa.Status == StatusPending {
 			running++
@@ -584,6 +633,7 @@ func (m *Manager) Spawn(name, task, displayTask string, tools []string, ctx cont
 			Name:         name,
 			Task:         task,
 			DisplayTask:  displayTask,
+			SessionID:    sessionID,
 			Status:       StatusFailed,
 			CurrentPhase: "rejected",
 			CreatedAt:    time.Now(),
@@ -598,13 +648,14 @@ func (m *Manager) Spawn(name, task, displayTask string, tools []string, ctx cont
 	}
 	m.nextID++
 	id := fmt.Sprintf("sa-%d", m.nextID)
-	m.totalSpawned++
+	m.spawnedBySession[sessionID] = spawned + 1
 
 	sa := &SubAgent{
 		ID:           id,
 		Name:         name,
 		Task:         task,
 		DisplayTask:  displayTask,
+		SessionID:    sessionID,
 		Tools:        tools,
 		Status:       StatusPending,
 		CurrentPhase: "pending",
@@ -617,6 +668,110 @@ func (m *Manager) Spawn(name, task, displayTask string, tools []string, ctx cont
 	m.mu.Unlock()
 
 	return id
+}
+
+// SessionID returns the session the manager is currently scoped to. Empty
+// means no SetSession call has been made (legacy process-wide behavior).
+func (m *Manager) SessionID() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sessionID
+}
+
+// inCurrentSessionLocked reports whether sa belongs to the manager's current
+// session. Callers hold m.mu. An empty session keeps the legacy "every agent
+// is visible" behavior so hosts that never call SetSession (desktop/ACP) are
+// unchanged.
+func (m *Manager) inCurrentSessionLocked(sa *SubAgent) bool {
+	if m.sessionID == "" {
+		return true
+	}
+	return sa.SessionID == m.sessionID
+}
+
+// SetSession scopes the manager to sessionID (workstream 5a). On a real
+// change it cancels the previous session's pending/running agents, deletes
+// their records, drops their queued idle reports, and starts a fresh
+// per-session spawn budget - one-shot runs never outlive the session that
+// spawned them. Persistent swarm teams are managed by internal/swarm and are
+// deliberately untouched (#5856). Calling it with the current id is a no-op;
+// an empty id restores the legacy unscoped behavior.
+func (m *Manager) SetSession(sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	m.mu.Lock()
+	old := m.sessionID
+	if old == sessionID {
+		m.mu.Unlock()
+		return
+	}
+	m.sessionID = sessionID
+	if m.spawnedBySession == nil {
+		m.spawnedBySession = make(map[string]int)
+	}
+	m.spawnedBySession[sessionID] = 0
+	var cancelIDs []string
+	for id, sa := range m.agents {
+		if sa.SessionID != old {
+			continue
+		}
+		switch sa.getStatus() {
+		case StatusPending, StatusRunning:
+			cancelIDs = append(cancelIDs, id)
+		}
+	}
+	m.mu.Unlock()
+
+	// Drop the old session's report queue before cancelling: Cancel enqueues
+	// a terminal report for each cancelled agent, which the new session must
+	// never see.
+	m.rebindIdleSession(sessionID)
+
+	for _, id := range cancelIDs {
+		m.cancelAgent(id, false)
+	}
+
+	m.mu.Lock()
+	for id, sa := range m.agents {
+		if sa.SessionID != old {
+			continue
+		}
+		delete(m.agents, id)
+		delete(m.lastNotify, id)
+	}
+	delete(m.spawnedBySession, old)
+	m.mu.Unlock()
+
+	debug.Log("subagent", "session scope %q -> %q: cancelled %d old agent(s)", old, sessionID, len(cancelIDs))
+}
+
+// notFoundErr builds the missing-agent error for wait/poll paths, naming the
+// session scope when one is active: after SetSession an old session's IDs are
+// gone, and "not found in this session" tells the parent why.
+func (m *Manager) notFoundErr(id string) error {
+	if m.SessionID() != "" {
+		return fmt.Errorf("sub-agent %s not found in this session", id)
+	}
+	return fmt.Errorf("sub-agent %s not found", id)
+}
+
+// RecordTokenUsage folds one provider usage event into the run's cumulative
+// token counters (list_agents observability, workstream 5a). Unknown ids are
+// a no-op: the run may have finished and aged out of the map while a late
+// usage event was still in flight.
+func (m *Manager) RecordTokenUsage(id string, usage provider.TokenUsage) {
+	if usage.InputTokens <= 0 && usage.OutputTokens <= 0 {
+		return
+	}
+	m.mu.Lock()
+	sa, ok := m.agents[id]
+	m.mu.Unlock()
+	if !ok || sa == nil {
+		return
+	}
+	sa.mu.Lock()
+	sa.InputTokens += int64(usage.InputTokens)
+	sa.OutputTokens += int64(usage.OutputTokens)
+	sa.mu.Unlock()
 }
 
 func (m *Manager) SetWorktree(id, path string) {
@@ -665,6 +820,9 @@ func (m *Manager) FindActiveByTask(task, description string) (*SubAgent, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, sa := range m.agents {
+		if !m.inCurrentSessionLocked(sa) {
+			continue
+		}
 		sa.mu.Lock()
 		match := strings.TrimSpace(sa.Task) == task && strings.TrimSpace(sa.Name) == description
 		status := sa.Status
@@ -726,7 +884,9 @@ func (m *Manager) List() []*SubAgent {
 	defer m.mu.Unlock()
 	out := make([]*SubAgent, 0, len(m.agents))
 	for _, sa := range m.agents {
-		out = append(out, sa)
+		if m.inCurrentSessionLocked(sa) {
+			out = append(out, sa)
+		}
 	}
 	return out
 }
@@ -793,7 +953,9 @@ func (m *Manager) Statuses() []StatusInfo {
 	defer m.mu.Unlock()
 	out := make([]StatusInfo, 0, len(m.agents))
 	for _, sa := range m.agents {
-		out = append(out, sa.statusInfo())
+		if m.inCurrentSessionLocked(sa) {
+			out = append(out, sa.statusInfo())
+		}
 	}
 	return out
 }
@@ -803,6 +965,9 @@ func (m *Manager) RunningCount() int {
 	defer m.mu.Unlock()
 	count := 0
 	for _, sa := range m.agents {
+		if !m.inCurrentSessionLocked(sa) {
+			continue
+		}
 		if sa.getStatus() == StatusRunning {
 			count++
 		}
@@ -811,11 +976,20 @@ func (m *Manager) RunningCount() int {
 }
 
 func (m *Manager) Cancel(id string) bool {
+	return m.cancelAgent(id, true)
+}
+
+// cancelAgent is the shared cancel path. enforceSession is false only for
+// SetSession's own teardown: by then the manager already points at the new
+// session, so the public session filter would refuse to cancel the very
+// agents the switch is abandoning.
+func (m *Manager) cancelAgent(id string, enforceSession bool) bool {
 	m.mu.Lock()
 	sa, ok := m.agents[id]
+	current := ok && (!enforceSession || m.inCurrentSessionLocked(sa))
 	m.mu.Unlock()
-	if !ok {
-		debug.Log("cancel", "Cancel: agent not found id=%s", id)
+	if !ok || !current {
+		debug.Log("cancel", "Cancel: agent not found in current session id=%s", id)
 		return false
 	}
 	sa.mu.Lock()
@@ -1259,9 +1433,17 @@ func (m *Manager) SetOnComplete(fn func(*SubAgent)) {
 func (m *Manager) SendToAgent(id string, msg AgentMessage) error {
 	m.mu.Lock()
 	sa, ok := m.agents[id]
+	current := ok && m.inCurrentSessionLocked(sa)
+	scoped := m.sessionID != ""
 	m.mu.Unlock()
 	if !ok {
+		if scoped {
+			return fmt.Errorf("sub-agent %q not found in this session", id)
+		}
 		return fmt.Errorf("sub-agent %q not found", id)
+	}
+	if !current {
+		return fmt.Errorf("sub-agent %q not found in this session", id)
 	}
 	// Terminal agents never reach another iteration: enqueuing would be a
 	// silent dead letter ("sent" but never read). Reject with the recovery
@@ -1307,6 +1489,9 @@ func (m *Manager) Broadcast(msg AgentMessage) []string {
 	defer m.mu.Unlock()
 	var sent []string
 	for _, sa := range m.agents {
+		if !m.inCurrentSessionLocked(sa) {
+			continue
+		}
 		if sa.getStatus() == StatusRunning {
 			select {
 			case sa.Mailbox <- msg:

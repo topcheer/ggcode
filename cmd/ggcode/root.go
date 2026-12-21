@@ -964,6 +964,15 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	safego.Go("startup.subagentSweep", func() {
 		wd, _ := os.Getwd()
 		subagent.SweepStaleWorkspaceDirs(wd, 90*24*time.Hour)
+		// Over-cap sub-agent results are persisted as receipt files under
+		// ~/.ggcode/subagent-results and were never reclaimed (workstream
+		// 5a). They only serve verbatim re-reads during review/closure, so
+		// anything older than 30 days is stale; fresh receipts are kept.
+		if n, err := subagent.SweepResultReceipts(subagent.ResultReceiptMaxAge); err != nil {
+			debug.Log("subagent", "receipt sweep failed: %v", err)
+		} else if n > 0 {
+			debug.Log("subagent", "receipt sweep removed %d stale receipt(s)", n)
+		}
 	})
 
 	var replPendingSessionLock *session.SessionLock

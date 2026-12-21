@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,9 +188,51 @@ func TestActivateTUISessionRestoresLanChatIdentity(t *testing.T) {
 	ag := agent.NewAgent(nil, toolpkg.NewRegistry(), "", 0)
 	ses := session.NewSession("vendor", "endpoint", "model")
 	ses.ID = "sess-1"
-	activateTUISession(ag, nil, nil, ses, nil, second, &config.Config{})
+	activateTUISession(ag, nil, nil, ses, nil, second, &config.Config{}, nil)
 	if second.HumanNick() != "alice_dev" || second.Role() != "dev" || second.Team() != "team" {
 		t.Fatalf("identity = %q/%q/%q, want alice_dev/dev/team", second.HumanNick(), second.Role(), second.Team())
+	}
+}
+
+// Workstream 5a: child usage must land in both ledgers exactly once - the
+// session backend for accounting and the parent budget for winding down.
+func TestOpenTUIRecordDelegatedUsageRollsIntoParentBudget(t *testing.T) {
+	ag := agent.NewAgent(nil, toolpkg.NewRegistry(), "", 0)
+	backend := tui2.NewAgentBackend(ag, nil)
+	openTUIRecordDelegatedUsage(backend, ag, provider.TokenUsage{InputTokens: 120, OutputTokens: 30}, "subagent")
+	if got := ag.DelegatedTokenUsage(); got != 150 {
+		t.Fatalf("delegated usage = %d, want 150", got)
+	}
+	if got := ag.SessionTokenUsed(); got != 150 {
+		t.Fatalf("session tokens = %d, want 150 (no double count)", got)
+	}
+	// Nil-safe: desktop/ACP may run without a backend or agent.
+	openTUIRecordDelegatedUsage(nil, nil, provider.TokenUsage{InputTokens: 1, OutputTokens: 1}, "swarm")
+}
+
+// Workstream 5a: activating a session must scope the process-wide sub-agent
+// manager to it, so a switch abandons the previous session's runs instead of
+// leaving them listable/cancellable from the new one.
+func TestActivateTUISessionScopesSubAgentManager(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	mgr := subagent.NewManager(config.SubAgentConfig{})
+	defer mgr.Shutdown()
+	mgr.SetSession("old-session")
+	old := mgr.Spawn("worker", "old task", "old task", nil, context.Background())
+	if subagent.IsSyntheticID(old) {
+		t.Fatalf("seed spawn rejected: %s", old)
+	}
+
+	ag := agent.NewAgent(nil, toolpkg.NewRegistry(), "", 0)
+	ses := session.NewSession("vendor", "endpoint", "model")
+	ses.ID = "new-session"
+	activateTUISession(ag, nil, nil, ses, nil, nil, &config.Config{}, mgr)
+
+	if got := mgr.SessionID(); got != "new-session" {
+		t.Fatalf("manager session = %q, want new-session", got)
+	}
+	if _, ok := mgr.Get(old); ok {
+		t.Fatal("old-session agent must not survive the session activation")
 	}
 }
 

@@ -202,6 +202,22 @@ func openTUICancelSubagents(subMgr *subagent.Manager) func() {
 	return func() { subMgr.CancelAll() }
 }
 
+// openTUIRecordDelegatedUsage is the TUI2 accounting point for a child run's
+// provider spend (spawn_agent, named agents, swarm teammates). It records the
+// event in the session ledger exactly once AND folds it into the parent
+// agent's token budget (workstream 5a): delegated work is real session spend,
+// so the budget must wind the parent down instead of letting a spawn loop
+// run unbounded. Cost limits that cannot be derived from tokens are not
+// synchronized here.
+func openTUIRecordDelegatedUsage(backend *tui2.AgentBackend, ag *agent.Agent, usage provider.TokenUsage, source string) {
+	if backend != nil {
+		backend.RecordUsage(usage, source)
+	}
+	if ag != nil {
+		ag.RecordDelegatedTokenUsage(int64(usage.InputTokens), int64(usage.OutputTokens))
+	}
+}
+
 // shutdownTUI2Swarm finalizes the TUI2 session's swarm journals on normal
 // exit: manager.Shutdown cancels teammates and flushes a clean footer per
 // teammate, so the next restore does not report a normal quit as crashed. A
@@ -436,7 +452,7 @@ func runOpenTUI(
 			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), adapterName, deps.imMgr)
 		})
 	}
-	activateTUISession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg)
+	activateTUISession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg, deps.subMgr)
 	applySessionProvider(ag, cfg, ses)
 
 	initPromptTarget := openTUIProjectMemoryInitTarget(workingDir)
@@ -594,8 +610,9 @@ func runOpenTUI(
 				debug.Log("tui2", "switch session %s: %v", id, err)
 				return fmt.Errorf("loading session: %w", err)
 			}
-			activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg)
+			activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr)
 			rebindOpenTUISwarm(swarmMgr, loaded.ID)
+			sh.ResetAgents()
 			bindOpenTUITunnelSession(shareHost, loaded, store, backend, cfg, workingDir)
 			applySessionProvider(ag, cfg, loaded)
 			sh.SetMessages(messagesFromSession(loaded))
@@ -614,8 +631,9 @@ func runOpenTUI(
 					debug.Log("tui2", "save new session: %v", err)
 				}
 			}
-			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg)
+			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr)
 			rebindOpenTUISwarm(swarmMgr, ns.ID)
+			sh.ResetAgents()
 			bindOpenTUITunnelSession(shareHost, ns, store, backend, cfg, workingDir)
 			sh.SetMessages(nil)
 			sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
@@ -1329,7 +1347,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return hits
 		},
 		OnSessionBranch: func(dropRounds int, rewind bool) (tui2.BranchResult, error) {
-			result, err := openTUIBranchSession(ag, backend, cfg, deps.imMgr, deps.lanchat, store, workingDir, dropRounds, rewind, locks)
+			result, err := openTUIBranchSession(ag, backend, cfg, deps.imMgr, deps.lanchat, store, workingDir, dropRounds, rewind, locks, deps.subMgr)
 			if err == nil {
 				branchID := result.Summary.ID
 				if branchID == "" {
@@ -1338,6 +1356,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 					}
 				}
 				rebindOpenTUISwarm(swarmMgr, branchID)
+				sh.ResetAgents()
 				bindOpenTUITunnelSession(shareHost, backend.Session(), store, backend, cfg, workingDir)
 			}
 			return result, err
@@ -1475,8 +1494,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				if err := locks.switchTo(ns.ID); err != nil {
 					debug.Log("tui2", "lock replacement session: %v", err)
 				}
-				activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg)
+				activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr)
 				rebindOpenTUISwarm(swarmMgr, ns.ID)
+				sh.ResetAgents()
 				bindOpenTUITunnelSession(shareHost, ns, store, backend, cfg, workingDir)
 				sh.SetMessages(nil)
 				sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
@@ -2097,9 +2117,16 @@ func applySessionProvider(ag *agent.Agent, cfg *config.Config, ses *session.Sess
 }
 
 // activateTUISession swaps the agent context and backend store reference to ses.
-func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session, imMgr *im.Manager, lanchatHub *lanchat.Hub, cfg *config.Config) {
+func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session, imMgr *im.Manager, lanchatHub *lanchat.Hub, cfg *config.Config, subMgr *subagent.Manager) {
 	if ag == nil || ses == nil {
 		return
+	}
+	// Session isolation (workstream 5a): scope the process-wide sub-agent
+	// manager to this session before restoring it. A real switch cancels the
+	// old session's pending/running runs and drops its idle reports, so no
+	// stale agent ID or wake can leak into the new session.
+	if subMgr != nil {
+		subMgr.SetSession(ses.ID)
 	}
 	// Stop per-message persistence before restoring: RestoreSessionIntoAgent
 	// replays the stored history through AddMessage, and an active persist
@@ -3403,9 +3430,7 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			WorkingDir:          workingDir,
 			SystemPromptBuilder: sysPrompt,
 			OnUsage: func(usage provider.TokenUsage) {
-				if backend != nil {
-					backend.RecordUsage(usage, "subagent")
-				}
+				openTUIRecordDelegatedUsage(backend, ag, usage, "subagent")
 			},
 			OnMetric: func(ev metrics.MetricEvent) {
 				if backend != nil {
@@ -3450,9 +3475,7 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			AgentFactory:    agentFactory,
 			WorkingDir:      workingDir,
 			OnUsage: func(usage provider.TokenUsage) {
-				if backend != nil {
-					backend.RecordUsage(usage, "subagent")
-				}
+				openTUIRecordDelegatedUsage(backend, ag, usage, "subagent")
 			},
 			OnMetric: func(ev metrics.MetricEvent) {
 				if backend != nil {
@@ -3514,9 +3537,9 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	if ag != nil {
 		swarmMgr.SetRefusalRuleGetter(ag.RefusalRuleState)
 	}
-	if backend != nil {
+	if backend != nil || ag != nil {
 		swarmMgr.SetUsageHandler(func(usage provider.TokenUsage) {
-			backend.RecordUsage(usage, "swarm")
+			openTUIRecordDelegatedUsage(backend, ag, usage, "swarm")
 		})
 	}
 	swarmMgr.SetSystemPromptBuilder(func(name, teamName, teamID, wd string) string {
