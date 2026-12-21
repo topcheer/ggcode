@@ -236,7 +236,7 @@ type Options struct {
 	OnIMRebind        func(name string) error
 	OnIMUnbind        func(name string) error
 	OnIMClearChannel  func(name string) error
-	OnIMQR            func(name string) (qr, uri string, err error)
+	OnIMQR            func(name string) (IMQRSource, error)
 	OnIMPairingReject func() error
 	SettingsProvider  func() SettingsInput
 	OnSettingsSave    func(SettingsInput) error
@@ -487,6 +487,9 @@ type Shell struct {
 	imLastPairingSignature string
 	imVisibleAdapters      int
 	qrDlg                  *widgets.Dialog
+	imQRPending            string // adapter whose QR is resolving off the UI goroutine ("" when idle)
+	imPairLastCode         string // last pairing code the dialog showed: typed after Esc it is still recognised (#6168)
+	imPairLastAt           time.Time
 	sharePanel             *connectionPanelState
 	webuiPanel             *connectionPanelState
 	lastShareInvite        ShareInvite
@@ -1956,12 +1959,17 @@ func (s *Shell) Submit(text string) {
 	s.armIdleWake()
 	// Same contract for the leader-inbox idle wake (3b).
 	s.armLeaderWake()
-	if s.opts.OnUserPrompt != nil && text != "" {
-		s.opts.OnUserPrompt(text, s.promptSourceAdapter)
-	}
 	if text == "" {
 		s.clearDraftForSession(s.activeSess)
 		return
+	}
+	// Before the OnUserPrompt mirror: a typed pairing code is not a prompt
+	// and must not reach the model, the tunnel or the IM mirror (#6168).
+	if s.composerMode == composerNormal && s.interceptIMPairingCode(text) {
+		return
+	}
+	if s.opts.OnUserPrompt != nil && text != "" {
+		s.opts.OnUserPrompt(text, s.promptSourceAdapter)
 	}
 	if s.composerMode == composerShell {
 		s.clearDraftForSession(s.activeSess)

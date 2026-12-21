@@ -5,9 +5,13 @@
 package qrcode
 
 import (
+	"bytes"
 	"fmt"
+	"image/png"
 	"strings"
 
+	gozxing "github.com/makiuchi-d/gozxing"
+	gozxingqrcode "github.com/makiuchi-d/gozxing/qrcode"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
@@ -20,6 +24,26 @@ func RenderCompact(content string) (string, error) {
 		return "", err
 	}
 	return renderBitmap(bitmap), nil
+}
+
+// RenderFromPNG decodes the QR code carried by a PNG (a login QR a service
+// hands out as an image: Signal's qrcodelink, WeChat's qrcode_img_content)
+// and re-renders its content as a compact terminal QR, so the TUI can show
+// it in the same dialog as every other QR (#6168).
+func RenderFromPNG(pngData []byte) (string, error) {
+	img, err := png.Decode(bytes.NewReader(pngData))
+	if err != nil {
+		return "", fmt.Errorf("QR PNG decode: %w", err)
+	}
+	bmp, err := gozxing.NewBinaryBitmapFromImage(img)
+	if err != nil {
+		return "", fmt.Errorf("QR bitmap: %w", err)
+	}
+	result, err := gozxingqrcode.NewQRCodeReader().Decode(bmp, nil)
+	if err != nil {
+		return "", fmt.Errorf("QR content decode: %w", err)
+	}
+	return RenderCompact(result.String())
 }
 
 // Bitmap returns the quiet-zone-padded module bitmap for content.

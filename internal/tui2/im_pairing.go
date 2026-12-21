@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"strings"
+	"time"
 
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
@@ -111,6 +112,12 @@ func (s *Shell) ShowIMPairingUI(info *IMPairingInfo) {
 	if s.imPairing == nil {
 		return
 	}
+	if code := strings.TrimSpace(info.Code); code != "" {
+		// Remembered so a code typed after the dialog was dismissed (Esc
+		// rejects the challenge) is still recognised as a pairing attempt.
+		s.imPairLastCode = code
+		s.imPairLastAt = time.Now()
+	}
 	s.imPairing.info = info
 	s.imPairing.apply()
 }
@@ -171,4 +178,60 @@ func (st *imPairingState) apply() {
 	if st.cancel != nil {
 		st.cancel.SetLabel("Cancel")
 	}
+}
+
+// imLastPairingTTL is how long a dismissed pairing code is still recognised
+// when typed into the composer: the challenge itself lives 5 minutes, so
+// 10 covers a code shown right before the dialog was closed.
+const imLastPairingTTL = 10 * time.Minute
+
+// interceptIMPairingCode keeps the IM pairing code out of the model. The
+// pairing dialog tells the user to send the code in the IM chat, but a user
+// who types it into the composer would otherwise spend a model turn on four
+// digits, and on a failing provider sit through the whole retry ladder
+// (#6168). Only a submission equal to the pending challenge's code (or to a
+// code shown recently) is intercepted; anything else goes to the model.
+func (s *Shell) interceptIMPairingCode(text string) bool {
+	typed := strings.TrimSpace(text)
+	if typed == "" {
+		return false
+	}
+	platform := ""
+	code := ""
+	if pending := s.pendingIMPairingFor(""); pending != nil {
+		platform, code = strings.TrimSpace(pending.Platform), strings.TrimSpace(pending.Code)
+	}
+	if code == "" {
+		// No live challenge: the dialog was dismissed (Esc rejects it), but
+		// the digits on screen a moment ago are still what the user typed.
+		if s.imPairLastCode != typed || time.Since(s.imPairLastAt) > imLastPairingTTL {
+			return false
+		}
+		s.composer.Clear()
+		s.clearDraftForSession(s.activeSess)
+		s.hideSlashSuggestions()
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("That looks like the last IM pairing code, but that request is no longer pending (Esc in the dialog rejects it). Send \"bind\" in the chat again and enter the new code there; it is not a prompt.")}, true)
+		s.toast(s.trUI("Pairing request closed - send bind again"), s.theme.Warning)
+		return true
+	}
+	if typed != code {
+		return false
+	}
+	if platform == "" {
+		platform = "IM"
+	}
+	info := *s.pendingIMPairingFor("")
+	s.composer.Clear()
+	s.clearDraftForSession(s.activeSess)
+	s.hideSlashSuggestions()
+	message := strings.Replace(strings.Replace(
+		s.trUI("That is the %s pairing code. Send it in the %s chat to confirm binding (Esc in the pairing dialog rejects); it is not a prompt."),
+		"%s", platform, 1), "%s", platform, 1)
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: message}, true)
+	toast := strings.Replace(strings.Replace(s.trUI("Pairing code %s - send it in %s"), "%s", code, 1), "%s", platform, 1)
+	s.toast(toast, s.theme.Warning)
+	// The dialog may have been dismissed while the challenge is still
+	// pending (5-minute TTL): bring it back so the code stays on screen.
+	s.ShowIMPairingUI(&info)
+	return true
 }
