@@ -14,19 +14,22 @@ import (
 	"github.com/topcheer/go-opentui/opentui"
 )
 
-// The decoded-image cache is bounded by bytes, not only by entry count: 20
-// Retina-size bitmaps (24 MB each) must not all stay resident (#6162).
+// The decoded-image cache is bounded by bytes, not only by entry count. The
+// budget is lowered for the test so it needs 20 small bitmaps (3 MB each)
+// instead of hundreds of MB of Retina pixels on a loaded runner (#6162).
 func TestImageCacheBudgetEvictsByBytes(t *testing.T) {
+	t.Cleanup(setImageCacheBudget(12 << 20))
 	sh := &Shell{}
-	const each = 3000 * 2000 * 4 // image.NewRGBA over a 3000x2000 rect
+	const each = 1000 * 750 * 4 // image.NewRGBA over a 1000x750 rect
 	for i := 0; i < 20; i++ {
-		sh.imageCachePut(fmt.Sprintf("img-%02d", i), image.NewRGBA(image.Rect(0, 0, 3000, 2000)), nil)
+		sh.imageCachePut(fmt.Sprintf("img-%02d", i), image.NewRGBA(image.Rect(0, 0, 1000, 750)), nil)
 	}
+	budget := imageCacheBudget()
 	sh.imageMu.Lock()
 	got, n := sh.imageCacheBytesLocked(), len(sh.imageCache)
 	sh.imageMu.Unlock()
-	if got > imageCacheBudget+each {
-		t.Fatalf("cache holds %d bytes over %d entries, want <= budget + one entry (%d)", got, n, imageCacheBudget+each)
+	if got > budget+each {
+		t.Fatalf("cache holds %d bytes over %d entries, want <= budget + one entry (%d)", got, n, budget+each)
 	}
 	if n >= 20 {
 		t.Fatalf("all %d bitmaps stayed cached; the byte budget must evict", n)
@@ -44,16 +47,22 @@ func TestImageCacheBudgetEvictsByBytes(t *testing.T) {
 			t.Fatalf("newest %s must survive the byte eviction", k)
 		}
 	}
-	entries, bytes := sh.ImageCacheStats()
-	if entries != n || bytes != got {
-		t.Fatalf("ImageCacheStats = %d/%d, want %d/%d", entries, bytes, n, got)
+	// imageEncoded (native protocols' PNG payloads) is reported alongside the
+	// decoded cache, separately: it is entry-capped, not part of the budget.
+	sh.imageMu.Lock()
+	sh.imageEncoded = map[string][]byte{"a": make([]byte, 3000), "b": make([]byte, 500)}
+	sh.imageMu.Unlock()
+	entries, decoded, encoded := sh.ImageCacheStats()
+	if entries != n || decoded != got || encoded != 3500 {
+		t.Fatalf("ImageCacheStats = %d/%d/%d, want %d/%d/3500", entries, decoded, encoded, n, got)
 	}
 }
 
 // One oversized bitmap still renders: eviction never empties the cache.
 func TestImageCacheBudgetKeepsSingleEntry(t *testing.T) {
+	t.Cleanup(setImageCacheBudget(1 << 20))
 	sh := &Shell{}
-	sh.imageCachePut("big", image.NewRGBA(image.Rect(0, 0, 8000, 8000)), nil)
+	sh.imageCachePut("big", image.NewRGBA(image.Rect(0, 0, 1200, 1200)), nil)
 	if len(sh.imageCache) != 1 {
 		t.Fatalf("a single oversized bitmap must stay cached, got %d entries", len(sh.imageCache))
 	}

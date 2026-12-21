@@ -61,11 +61,16 @@ func (s *Shell) handleMemSlash(arg string) {
 	}
 }
 
-// memorySummary is the one-line reading shown in the transcript.
+// memorySummary is the one-line reading shown in the transcript. The image
+// cache line names both caches: decoded pixels (budgeted) and the encoded
+// payloads kept for native protocols (entry-capped only).
 func (s *Shell) memorySummary() string {
 	snap := memreclaim.Take()
-	entries, bytes := s.ImageCacheStats()
-	return fmt.Sprintf("%s %s | %s %d / %s", s.trUI("Memory:"), snap.Summary(), s.trUI("image cache"), entries, memreclaim.MiB(uint64(bytes)))
+	entries, decoded, encoded := s.ImageCacheStats()
+	if encoded > 0 {
+		return fmt.Sprintf("%s %s | %s %d / %s (+ %s %s)", s.trUI("Memory:"), snap.Summary(), s.trUI("decoded image cache"), entries, memreclaim.MiB(uint64(decoded)), memreclaim.MiB(uint64(encoded)), s.trUI("encoded"))
+	}
+	return fmt.Sprintf("%s %s | %s %d / %s", s.trUI("Memory:"), snap.Summary(), s.trUI("decoded image cache"), entries, memreclaim.MiB(uint64(decoded)))
 }
 
 // dumpMemoryProfiles writes the three artifacts an investigation needs:
@@ -92,10 +97,12 @@ func (s *Shell) dumpMemoryProfiles(transcriptEntries int) (string, error) {
 		_ = f.Close()
 	}
 	snap := memreclaim.Take()
-	entries, bytes := s.ImageCacheStats()
+	entries, decoded, encoded := s.ImageCacheStats()
 	blob, _ := json.MarshalIndent(map[string]any{
-		"snapshot":   snap,
-		"imageCache": map[string]any{"entries": entries, "bytes": bytes},
+		"snapshot": snap,
+		"imageCache": map[string]any{
+			"entries": entries, "decodedBytes": decoded, "encodedBytes": encoded,
+		},
 		"transcript": transcriptEntries,
 	}, "", "  ")
 	if err := os.WriteFile(filepath.Join(dir, "snapshot.json"), blob, 0o600); err != nil {

@@ -6,7 +6,8 @@ package tui2
 var zhUIStrings = map[string]string{
 	// /mem (#6162)
 	"Memory:":             "内存：",
-	"image cache":         "图片缓存",
+	"decoded image cache": "解码图片缓存",
+	"encoded":             "编码载荷",
 	"Before /mem gc:":     "/mem gc 之前：",
 	"Memory dump failed:": "内存快照导出失败：",
 	"Writing heap.pb.gz, goroutines.txt and snapshot.json ...": "正在写入 heap.pb.gz、goroutines.txt、snapshot.json ...",

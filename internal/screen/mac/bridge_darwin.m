@@ -304,11 +304,12 @@ static SCShareableContent *gg_shareable_content(double timeout_s, bool refresh) 
     gg_content_refreshed = now;
     @autoreleasepool {
         gg_handoff *h = gg_handoff_new(gg_release_nsobject);
-        if (!h) { // allocation failure: fail the fetch, never block without a slot
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        if (!h || !sem) { // allocation failure: fail the fetch, never block without a slot
+            if (h) gg_handoff_abandon(h);
             [lock unlock];
             return nil;
         }
-        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
         dispatch_retain(sem); // the completion block's reference; it may run after the timeout below
         [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *c, NSError *e) {
             gg_handoff_store(h, c ? [c retain] : NULL);
@@ -370,8 +371,8 @@ static CGImageRef gg_capture_sck(uint32_t display_id, int tw, int th, double tim
                 cfg.scalesToFit = YES;
                 gg_handoff *h = gg_handoff_new(gg_release_cgimage);
                 dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-                dispatch_retain(sem); // the completion block's reference; it may run after the timeout
-                if (h) { // NULL only under allocation failure: the grab just fails
+                if (h && sem) { // either NULL only under allocation failure: the grab just fails
+                    dispatch_retain(sem); // the completion block's reference; it may run after the timeout
                     [SCScreenshotManager captureImageWithFilter:filter
                                                   configuration:cfg
                                               completionHandler:^(CGImageRef img, NSError *err) {
@@ -384,8 +385,10 @@ static CGImageRef gg_capture_sck(uint32_t display_id, int tw, int th, double tim
                     } else {
                         shot = gg_handoff_take(h); // the image outlives the pool: the caller releases it
                     }
+                    dispatch_release(sem);
+                } else if (h) {
+                    gg_handoff_abandon(h); // nothing to wait on; the slot must not leak
                 }
-                dispatch_release(sem);
                 [filter release];
                 [cfg release];
             }
@@ -451,9 +454,9 @@ static CGImageRef gg_capture_window_sck(int pid, const char *title, double x, do
             cfg.ignoreShadowsSingleWindow = YES; // the branch is already gated on macOS 14
             gg_handoff *h = gg_handoff_new(gg_release_cgimage);
             dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-            dispatch_retain(sem); // the completion block's reference; it may run after the timeout
             CGImageRef taken = NULL;
-            if (h) { // NULL only under allocation failure: the grab just fails
+            if (h && sem) { // either NULL only under allocation failure: the grab just fails
+                dispatch_retain(sem); // the completion block's reference; it may run after the timeout
                 [SCScreenshotManager captureImageWithFilter:filter
                                               configuration:cfg
                                           completionHandler:^(CGImageRef img, NSError *e) {
@@ -466,13 +469,17 @@ static CGImageRef gg_capture_window_sck(int pid, const char *title, double x, do
                 } else {
                     taken = gg_handoff_take(h); // the image outlives the pool: the caller releases it
                 }
+                dispatch_release(sem);
+            } else if (h) {
+                gg_handoff_abandon(h); // nothing to wait on; the slot must not leak
             }
-            dispatch_release(sem);
             [filter release];
             [cfg release];
             [content release];
             if (taken) return taken;
         }
+        if (err && !*err) *err = strdup("screen/mac: window capture failed (the window may be minimized, hidden or protected)");
+        return NULL;
     }
     if (err) *err = strdup("screen/mac: window capture needs macOS 14 or newer");
     return NULL;
@@ -691,20 +698,26 @@ int gg_stream_start(uint32_t display_id, int max_edge, double fps, int show_curs
         __block NSString *startErrDesc = nil;
         if (ok) {
             dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-            dispatch_retain(sem); // the completion block's reference; it may run after the timeout
-            [stream startCaptureWithCompletionHandler:^(NSError *e) {
-                startErrDesc = [e.localizedDescription copy];
-                dispatch_semaphore_signal(sem);
+            if (sem) {
+                dispatch_retain(sem); // the completion block's reference; it may run after the timeout
+                [stream startCaptureWithCompletionHandler:^(NSError *e) {
+                    startErrDesc = [e.localizedDescription copy];
+                    dispatch_semaphore_signal(sem);
+                    dispatch_release(sem);
+                }];
+                if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) != 0) {
+                    ok = NO;
+                    opErr = [NSError errorWithDomain:@"dev.ggcode.screen" code:1
+                                            userInfo:@{NSLocalizedDescriptionKey: @"startCapture timed out"}];
+                } else if (startErrDesc) {
+                    ok = NO;
+                }
                 dispatch_release(sem);
-            }];
-            if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) != 0) {
+            } else { // allocation failure: cannot wait for the start
                 ok = NO;
-                opErr = [NSError errorWithDomain:@"dev.ggcode.screen" code:1
-                                        userInfo:@{NSLocalizedDescriptionKey: @"startCapture timed out"}];
-            } else if (startErrDesc) {
-                ok = NO;
+                opErr = [NSError errorWithDomain:@"dev.ggcode.screen" code:2
+                                        userInfo:@{NSLocalizedDescriptionKey: @"startCapture: out of memory"}];
             }
-            dispatch_release(sem);
         }
         [filter release];
         [cfg release];
@@ -749,13 +762,15 @@ void gg_stream_stop(uint32_t display_id) {
         [lock unlock];
         if (!entry) return;
         dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-        dispatch_retain(sem); // the completion block's reference; it may run after the timeout
-        [entry.stream stopCaptureWithCompletionHandler:^(NSError *e) {
-            dispatch_semaphore_signal(sem);
+        if (sem) { // NULL only under allocation failure: the entry is retired anyway, just do not wait
+            dispatch_retain(sem); // the completion block's reference; it may run after the timeout
+            [entry.stream stopCaptureWithCompletionHandler:^(NSError *e) {
+                dispatch_semaphore_signal(sem);
+                dispatch_release(sem);
+            }];
+            dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
             dispatch_release(sem);
-        }];
-        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
-        dispatch_release(sem);
+        }
         [entry release];
     }
 #else

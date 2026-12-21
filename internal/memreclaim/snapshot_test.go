@@ -1,6 +1,10 @@
 package memreclaim
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -107,4 +111,51 @@ func TestMiBFormatting(t *testing.T) {
 			t.Fatalf("MiB(%d) = %q, want %q", c.b, got, c.want)
 		}
 	}
+}
+
+// The JSON names are the documented contract (configuration guide): the
+// sampler record and /mem dump's snapshot.json carry mallocBytes /
+// mallocNodes / footprintBytes, never the Go field names.
+func TestNativeMemoryJSONKeys(t *testing.T) {
+	b, err := json.Marshal(NativeMemory{MallocBytes: 1, MallocNodes: 2, FootprintBytes: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"mallocBytes", "mallocNodes", "footprintBytes"} {
+		if _, ok := m[k]; !ok {
+			t.Fatalf("native block lacks the documented key %q: %s", k, b)
+		}
+	}
+	for _, k := range []string{"MallocBytes", "MallocNodes", "FootprintBytes"} {
+		if _, ok := m[k]; ok {
+			t.Fatalf("Go field name %q leaked into the native JSON: %s", k, b)
+		}
+	}
+	if nativeStatsFn() == (NativeMemory{}) {
+		t.Skip("no native hook on this platform")
+	}
+	dir := t.TempDir()
+	t.Setenv("GGCODE_MEM_SAMPLE_JSONL_DIR", dir)
+	t.Setenv("GGCODE_MEM_SAMPLE", "1")
+	var ms runtime.MemStats
+	ms.HeapInuse = 11 << 20
+	ms.HeapIdle = 13 << 20
+	writeStatsLine(&ms, true)
+	raw, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("memstats-%d.jsonl", os.Getpid())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.Contains(line, `"heapInuseBytes":11534336`) {
+			if !strings.Contains(line, `"native":{"mallocBytes":`) || !strings.Contains(line, `"mallocNodes":`) || !strings.Contains(line, `"footprintBytes":`) {
+				t.Fatalf("sampler record does not carry the documented native keys: %s", line)
+			}
+			return
+		}
+	}
+	t.Fatal("synthetic record missing")
 }
