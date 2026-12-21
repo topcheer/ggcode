@@ -52,8 +52,22 @@
 
 <!-- verification_scope: build-only -->
 
-- [ ] T018 Build/test: `go build -tags goolm ./...` + `./internal/acp/...`; optionally `make verify-ci`
-- [ ] T019 Deploy/smoke: build binary, `--version`, run focused ACP policy scenarios; capture `/tmp/acp-subagent-policy-smoke.txt`
+- [X] T018 Build/test: `go build -tags goolm ./...` + `./internal/acp/...`; optionally `make verify-ci`
+- [X] T019 Deploy/smoke: build binary, `--version`, run focused ACP policy scenarios; capture `/tmp/acp-subagent-policy-smoke.txt`
+
+### Verification Results — 2026-12-21 (build-only)
+
+| Story | Result | Evidence |
+|---|---|---|
+| US1 子代理继承 policy (P1) | PASS | Focused ACP policy tests 5/5 PASS (`TestSessionRuntimePermissionPolicyProvider`, `TestACPSubAgentInheritsSessionPolicy`, `TestACPSubAgentFollowsModeSwitch`, `TestACPSubAgentWithoutPolicyProviderKeepsLegacyBehavior`, `TestACPSubAgentAskFailsClosed`); provider test race-clean under `-race` |
+| US2 无回归 (P2) | PASS | `go build -tags goolm ./...` ok; `go test -tags goolm -count=1 -p 1 -parallel 1 ./internal/acp/... ./internal/subagent/... ./internal/permission/... ./internal/agentruntime/...` all ok; `go vet` on same packages clean |
+| US3 安全交付 (P2) | PASS | PR #6158 Ready/OPEN; includes `spec/acp-subagent-policy/{spec,plan,tasks}.md`; main tree clean; all PR checks pass |
+
+Notes:
+
+- Smoke artifact: `/tmp/acp-subagent-policy-smoke.txt`; binary `/tmp/ggcode-acp-policy --version` → `dev` (exit 0).
+- `make verify-ci` stops at `go vet ./...` on a pre-existing darwin + `CGO_ENABLED=0` issue: `internal/tool/desktop_ax_live_common_test.go:22:6: undefined: bgLivePermissionOK`. Reproduced identically on a pristine `origin/main` snapshot; this PR does not touch `internal/tool`.
+- ACP `-race` outside the provider test hits the pre-existing harness race (`InteractiveRuntimeCore.Close` vs `sessionidx.Manager.Start`); CI does not run ACP with `-race`. No regression from this PR.
 
 ---
 
