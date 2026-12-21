@@ -50,9 +50,9 @@
 
 ## Phase 7: Delivery
 
-- [ ] T018 Verify main tree untouched
-- [ ] T019 Commit explicit paths with conventional message `feat(tui2): fan out agent events to webui`
-- [ ] T020 Push `feat/webui-agent-events` and create Ready PR (check existing; body-file; include spec); return URL
+- [x] T018 Verify main tree untouched
+- [x] T019 Commit explicit paths with conventional message `feat(tui2): fan out agent events to webui`
+- [x] T020 Push `feat/webui-agent-events` and create Ready PR (check existing; body-file; include spec); return URL
 
 ## Phase 8: Verification
 
