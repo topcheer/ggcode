@@ -71,8 +71,26 @@
 
 <!-- verification_scope: build-only -->
 
-- [ ] T031 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
-- [ ] T032 Deploy/smoke: build binary, `--version`, run focused session/usage/observability scenarios; capture `/tmp/agent-session-isolation-smoke.txt`
+- [X] T031 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
+- [X] T032 Deploy/smoke: build binary, `--version`, run focused session/usage/observability scenarios; capture `/tmp/agent-session-isolation-smoke.txt`
+
+### Verification results (2026-12-21)
+
+- Build: `go build -tags goolm ./...` PASS (attempt 1); `go vet -tags goolm` on affected packages PASS; pinned gofmt PASS.
+- Tests: `go test -tags goolm -count=1 -p 1 -parallel 1 ./internal/subagent/... ./internal/tool/... ./internal/tui2/... ./cmd/ggcode/... ./desktop/wailskit/...` PASS except pre-existing darwin-flaky `internal/tool TestScreenRingLiveThumbnailNoise` (live screen capture, file untouched by this PR, fails in isolation; full `internal/tool` PASS with it skipped: subagent 6.1s, tool 127.0s skipped-flake, tui2 24.3s, cmd/ggcode 28.2s, desktop/wailskit 12.6s).
+- Smoke (`/tmp/agent-session-isolation-smoke.txt`): binary `/tmp/ggcode-session-isolation --version` = `dev`; 19/19 focused tests PASS (session scope 7/7, tokens/receipts/runner 5/5, list_agents 1/1, TUI2 wiring 2/2, TUI2 agent-map prune 3/3, desktop delegated usage 1/1); no panic/fatal.
+- Main freshness: `origin/main` = `2aeb07711` (unchanged; branch 0 behind / 2 ahead) — no merge needed.
+- Delivery: PR #6154 OPEN/Ready, base `main`, contains `spec/agent-session-isolation/{spec,plan,tasks}.md`; main tree clean; `internal/tui`/WebUI/ACP/IM and `go.mod`/`go.sum` untouched; Analyze/Format/Screen backends/webui-dist-freshness PASS, `Test` pending at verification time (re-runs on this docs commit).
+
+| Story | Result | Evidence |
+|---|---|---|
+| US1 Session 隔离 | PASS | session_scope tests 7/7: Spawn tags session, SetSession cancels+hides old, session-aware not-found errors, old idle reports dropped, per-session max_total/max_concurrent, same-id no-op + empty restores legacy; TUI2 `TestActivateTUISessionScopesSubAgentManager` |
+| US2 委派用量回滚父预算 | PASS | TUI2 `TestOpenTUIRecordDelegatedUsageRollsIntoParentBudget` + desktop `TestRecordDelegatedUsageRollsIntoParentBudget`; code: session ledger recorded once, `RecordDelegatedTokenUsage` only adds to parent token budget (no double session count) |
+| US3 list_agents/receipts/agent map | PASS | `TestListAgentsShowsModelAndTokens`; runner usage 3/3 (manager accumulation with/without host callback, host handler forwarded); receipts sweep 2/2 (stale `.txt` only, fresh kept, missing dir not an error, 30d constant); TUI2 prune 3/3 (cap-at-50 terminal only, running never pruned, `ResetAgents` clears) |
+| US4 max_concurrent 文档一致 | PASS | `docs/guide/configuration.md` states `0 = default 16`; code `max <= 0 → 16` confirmed |
+| US5 安全交付 | PASS | isolated worktree + `feat/agent-session-isolation` + Ready PR #6154 with spec; main tree clean |
+
+Pre-existing, not from this PR (files untouched by the branch): darwin-only live screen test `TestScreenRingLiveThumbnailNoise` (environment-dependent stream-vs-probe noise); goroutine gate flags `internal/auth/deveco_login.go` and `internal/tool/screen_ring.go`. Out of scope for 5a: WebUI/ACP/IM event fan-out, template store, full docs drift (5b/5c).
 
 ---
 
