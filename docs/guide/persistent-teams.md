@@ -106,8 +106,12 @@ Restore scans **this session's namespace** only:
 Every board change persists to `board.json` immediately (synchronous flush
 on each mutation, including the teammate's own claim / complete / rollback
 transitions), so a task a teammate finished before the restart comes back
-as `completed` and is never re-claimed. Only `in_progress` work - by
-definition unfinished - rolls back.
+with the status it was persisted at — `pending_review` for a delivery the
+leader has not reviewed yet, `approved` once accepted — and is never
+re-claimed. Review-gate state is durable too: dependents of a task that is
+not yet approved stay blocked (`pending_review`, rework, and permanently
+failed all keep them parked; legacy `completed` boards keep their accepted
+meaning). Only `in_progress` work - by definition unfinished - rolls back.
 
 Liveness does not wait for a restart: a `teammate_shutdown` or teammate
 panic reassigns the `pending`/`in_progress`/rework tasks that teammate still
