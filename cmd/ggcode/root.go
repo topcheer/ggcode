@@ -1281,6 +1281,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 			lanchat:             lanchatHub,
 			imMgr:               imMgr,
 			subMgr:              subMgr,
+			a2aServer:           a2aServer,
 			prov:                prov,
 			commandMgr:          commandMgr,
 			configPath:          cfgFile,

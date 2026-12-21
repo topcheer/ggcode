@@ -17,6 +17,7 @@ import (
 	"time"
 
 	etunnel "github.com/topcheer/etunnel/sdk"
+	"github.com/topcheer/ggcode/internal/a2a"
 	"github.com/topcheer/ggcode/internal/acpclient"
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/agentruntime"
@@ -145,6 +146,7 @@ type tui2RuntimeDeps struct {
 	mcpMgr              *plugin.MCPManager
 	imMgr               *im.Manager
 	subMgr              *subagent.Manager
+	a2aServer           *a2a.Server
 	prov                provider.Provider
 	commandMgr          *commandspkg.Manager
 	systemPromptBuilder func(task, agentType string) string
@@ -1842,6 +1844,12 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		// confirmed on the session the backend already serves before any team
 		// tool can run.
 		rebindOpenTUISwarm(m, ses.ID)
+		// 5b2c: same-workspace A2A peers read this seat through the v3
+		// introspector. Legacy root.go installs the full face set after the
+		// REPL exists, but TUI2 returns before that code runs, so peers used
+		// to see an empty children/plan. Install the minimal set here, once
+		// the swarm manager exists (deps.a2aServer is nil when A2A is off).
+		wireOpenTUIA2AIntrospector(deps.a2aServer, deps.subMgr, m, deps.taskMgr, currentSessionID, workingDir)
 	})
 	if ag != nil {
 		legacytui.SetupReflection(ag, func() *cron.Scheduler { return cronScheduler })
