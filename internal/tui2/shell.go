@@ -304,6 +304,8 @@ type Shell struct {
 	sidebarGapLists        *core.Node
 	sidebarGapTodayHistory *core.Node
 	sidebarGapHistoryDash  *core.Node
+	sidebarGapTodoAgents   *core.Node
+	sidebarGapAgentsDash   *core.Node
 	sidebarGapFooter       *core.Node
 	sidebarGapFooterSplit  *core.Node
 	sidebarDashSpaced      bool
@@ -1056,11 +1058,18 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 	s.sidebarTodoHover = -1
 	s.sidebarTodo = s.newSidebarTodo()
 	s.sidebarWrap.AddChild(s.sidebarTodo)
+	// Structural one-row gap between the TODO list and the SubAgents section
+	// (both are stacked lists; without the gap their headers read as one block).
+	s.sidebarGapTodoAgents = s.newSidebarSpacer("tui2.sidebar.gap.todoAgents")
+	s.sidebarWrap.AddChild(s.sidebarGapTodoAgents)
 
 	// SubAgents section: after the todos and before the dashboard, visible
 	// only while agents are tracked (height budget in applySidebarHeights).
 	s.agentSidebar = s.newSidebarAgentsSection()
 	s.sidebarWrap.AddChild(s.agentSidebar.node)
+	// Structural gap between the SubAgents list and the stats block below it.
+	s.sidebarGapAgentsDash = s.newSidebarSpacer("tui2.sidebar.gap.agentsDash")
+	s.sidebarWrap.AddChild(s.sidebarGapAgentsDash)
 
 	s.sidebarDash = s.newSidebarDashboard()
 	s.sidebarWrap.AddChild(s.sidebarDash)
