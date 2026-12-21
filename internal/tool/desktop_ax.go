@@ -292,14 +292,22 @@ func desktopIsTextRole(role string) bool {
 // desktopAppElements walks the frontmost app or, with pid > 0, a background
 // one, keeping the element handles for background actions.
 func desktopAppElements(ctx context.Context, maxDepth, pid int) (desktopFrontmostInfo, error) {
-	if pid <= 0 {
-		// The platform walker: the native walk keeps the handles, the JXA
-		// fallback clears them.
-		return desktopFrontmostElements(ctx, maxDepth)
-	}
 	desktopAX.Lock()
 	walk := desktopAX.hooks.Walk
 	desktopAX.Unlock()
+	if pid <= 0 {
+		// The frontmost app: the native walk (pid 0) keeps the handles and
+		// reports the app's process, so its window can be captured like a
+		// named app's. Without the bridge the platform walker runs (the JXA
+		// fallback clears the handles, and no process is known to capture).
+		if walk != nil {
+			if info, snap, ok := walk(0, maxDepth); ok {
+				setDesktopAXSnapshot(snap, info.App)
+				return info, nil
+			}
+		}
+		return desktopFrontmostElements(ctx, maxDepth)
+	}
 	if walk == nil {
 		return desktopFrontmostInfo{}, fmt.Errorf("observing a background app by pid is not supported on this platform yet")
 	}
@@ -336,8 +344,13 @@ func desktopBackgroundWindowCapture(pid int, info desktopFrontmostInfo, maxEdge 
 		// (Windows UIA) still frame the picture.
 		wr = screen.Rect{X: int(info.Bounds.X), Y: int(info.Bounds.Y), W: int(info.Bounds.W), H: int(info.Bounds.H)}
 	}
-	if grab == nil || pid <= 0 {
+	if grab == nil {
 		return ResultImage{}, wr, false, "window capture is not available on this platform"
+	}
+	if pid <= 0 {
+		// The walk named no process (a frontmost walk without handles): say
+		// what would make the capture possible instead of blaming the platform.
+		return ResultImage{}, wr, false, "the walk did not report which process owns the window (pass app=<name> to capture a window)"
 	}
 	img, used, err := grab(pid, info.Window, wr, maxEdge)
 	if err != nil {
@@ -358,6 +371,17 @@ func desktopBackgroundWindowCapture(pid int, info desktopFrontmostInfo, maxEdge 
 		return ResultImage{}, wr, false, ferr.Error()
 	}
 	return shotFromImage(finalized, opts.OutputPath), wr, true, ""
+}
+
+// desktopWalkedPID is the process of the app that was just walked: the
+// resolved `app`, else the one the native frontmost walk reported (0 when the
+// walker could not tell, e.g. the JXA fallback).
+func desktopWalkedPID(appPID int) int {
+	if appPID > 0 {
+		return appPID
+	}
+	_, pid := desktopAXSnapshot()
+	return pid
 }
 
 // desktopBackgroundDryRunNote describes what a background action would do.
