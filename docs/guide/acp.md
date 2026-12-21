@@ -169,6 +169,8 @@ The picker (`modes.availableModes` and the `mode` config option) is the applicat
 
 A session's permissions are the application's interactive ones: `tool_permissions`, `allowed_dirs` and `~/.ggcode/permission_rules.json` apply exactly as in the TUI, and an **Always allow** answer in the IDE is written to that same file, so every ggcode front-end shares it.
 
+The session's sub-agents inherit that policy: `spawn_agent`, `use_namedagent` and the other spawn paths read it when the child is created, so a mode switch (`session/set_mode`, `session/set_config_option`, or the model's `switch_mode`) reaches sub-agents spawned afterwards. A sub-agent never gets the session's client approval bridge, though: a tool call the inherited policy marks **Ask** fails closed with an explicit "no approval handler" denial instead of prompting the IDE on the parent's behalf or running ungated.
+
 Switching sends a `current_mode_update` notification, whichever side changed the mode: the client through `session/set_mode` or `session/set_config_option`, or the model through its `switch_mode` tool. A `config_option_update` with the complete configuration state follows, so that a client reading `configOptions` sees the new value too.
 
 ### Configuration Options

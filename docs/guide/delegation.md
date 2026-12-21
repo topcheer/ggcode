@@ -97,20 +97,13 @@ See [A2A Protocol](a2a.md) for delegating to remote ggcode instances.
 - Each agent uses its own API key — configure them per the agent's documentation
 - Agents must support ACP (Agent Client Protocol) mode
 
-## 团队结果聚合（AggregateResults）
+## Reading Results
 
-`swarm.AggregateResults` 将 N 个 teammate 的任务产出折叠为一份确定性聚合报告（MoA 式聚合的确定性层，P0 不含 LLM 裁决）：
+There is no automatic cross-teammate aggregation API. A delegation is read back through the same sub-agent surfaces whether it ran inline or async:
 
-1. **冲突检测**：同一文件路径被多个产出引用 → `Conflicts[]`（含各方名单）
-2. **融合**：带标签拼接 + 冲突节显式标注
-3. **可追溯报告**：文件并集/`NeedsAdjudication` 标志
+- `list_agents` — every run with its status and a live snapshot (`Executing <tool> for <age>` while a tool runs, `Last activity <age> ago` when quiet).
+- `wait_agent` — blocks until one run finishes; its progress summaries carry `(running)` / `(idle <age>)` so a stuck run is distinguishable from a working one.
+- `task_output` — returns the accumulated output of a run, including the partial text kept when the run fails or is cancelled; the error itself carries a bounded excerpt.
 
-约束：**绝不静默合并冲突编辑**——冲突只标记交由上层裁决；纯 inform-only。
+The manager timeout and the 5-minute inactivity watchdog can both end a run; text streamed before that point is never discarded. For team work, each delivery is read with `teammate_results`, and the task board's review gate (`team_review_digest` / `team_review_decide`) is what accepts it — nothing merges teammate outputs automatically.
 
-## 能力协商（Capability Negotiation）
-
-`swarm.NegotiateCapability(teamID, tmID, requiredTools)` 在**派单前**回答：该 teammate 的工具白名单是否覆盖任务所需。
-
-- `Teammate.AllowedTools`（排序记录，nil/空=继承全量工具面）；`TeammateSnapshot`/`TeammateStatusInfo` 同步暴露
-- 返回**排序缺集** `missing`（nil=覆盖 OK）；未知 teammate/team 报错
-- **inform-only**：不强制拦截——调用方按缺集决定放行/告警/改派

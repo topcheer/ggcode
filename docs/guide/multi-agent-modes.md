@@ -64,6 +64,14 @@ Named agents with a non-empty `mcp_servers` list get only those servers'
 `mcp__<server>__*` tools (an empty list means "no MCP filter", preserving the
 previous behavior). `list_namedagent` prints the restriction.
 
+Named agent templates live at `~/.ggcode/subagents/<workspace-hash>/<name>.json`.
+Each file carries `version: 1`; files written before versioning have no
+`version` field, load as version 1, and are upgraded on the next save.
+`create_namedagent` / `delete_namedagent` serialize through a `<dir>/.lock`
+file (`O_EXCL`, 50 ms retry, 2 s timeout, 30 s stale reclaim), so two ggcode
+processes sharing a workspace cannot lose an update or delete each other's
+template; the JSON write itself stays atomic.
+
 A2A full-task runs follow the same contract: the child inherits the host
 agent's policy, its registry is cloned and run through
 `tool.BlockSubAgentTools`, and a host with no policy refuses the task instead

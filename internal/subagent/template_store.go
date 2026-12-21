@@ -17,6 +17,32 @@ import (
 	"github.com/topcheer/ggcode/internal/util"
 )
 
+const (
+	// namedAgentTemplateVersion is the schema version Save writes. Files
+	// created before versioning have no "version" field; they load as this
+	// version (0 on disk means "legacy", never a second format to support).
+	namedAgentTemplateVersion = 1
+
+	// templateLockFileName is the cross-process lock inside a template store
+	// directory. Two ggcode processes sharing a workspace share this dir, so
+	// Save/Delete must serialize on a file, not only on the in-process mutex.
+	templateLockFileName = ".lock"
+
+	// templateLockRetryInterval is how often a blocked writer retries while
+	// another process holds the lock.
+	templateLockRetryInterval = 50 * time.Millisecond
+
+	// templateLockTimeout bounds the wait for a live holder. A writer that
+	// cannot get the lock in time reports an error instead of blocking the
+	// tool call forever.
+	templateLockTimeout = 2 * time.Second
+
+	// templateLockStaleAfter is the age at which a lock file is treated as
+	// abandoned: its owner died (crash, kill -9) without removing it. Reclaim
+	// it so a dead process cannot wedge every later Save/Delete.
+	templateLockStaleAfter = 30 * time.Second
+)
+
 type NamedAgentTemplate struct {
 	Name         string    `json:"name"`
 	Description  string    `json:"description"`
@@ -27,6 +53,7 @@ type NamedAgentTemplate struct {
 	Model        string    `json:"model,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+	Version      int       `json:"version,omitempty"`
 }
 
 type TemplateStore struct {
@@ -50,12 +77,66 @@ func (s *TemplateStore) TemplateDir() string {
 	return s.dir
 }
 
+// acquireTemplateLock takes the cross-process lock for a template store
+// directory and returns the function that releases it. The lock is a file
+// created with O_CREATE|O_EXCL: the process that creates it owns the store
+// until release removes it, so a portable filesystem is enough (no flock and
+// no platform-specific syscall).
+//
+// A live holder is retried every templateLockRetryInterval for at most
+// templateLockTimeout; a lock older than templateLockStaleAfter is treated as
+// abandoned and reclaimed, so a process that died without releasing cannot
+// wedge the store. Callers must take this lock BEFORE the in-process mutex
+// and defer both releases, which keeps one global lock order (file, then mu)
+// and makes an in-process deadlock impossible.
+func acquireTemplateLock(dir string) (release func(), err error) {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return nil, fmt.Errorf("create subagent dir: %w", err)
+	}
+	path := filepath.Join(dir, templateLockFileName)
+	deadline := time.Now().Add(templateLockTimeout)
+	for {
+		f, openErr := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if openErr == nil {
+			// The pid is diagnostic only (a human reading the dir understands
+			// which process owns it); a write failure does not void the lock.
+			if _, werr := fmt.Fprintf(f, "%d\n", os.Getpid()); werr != nil {
+				debug.Log("subagent", "template lock: writing owner pid to %s: %v", path, werr)
+			}
+			if cerr := f.Close(); cerr != nil {
+				debug.Log("subagent", "template lock: closing %s: %v", path, cerr)
+			}
+			return func() {
+				if rerr := os.Remove(path); rerr != nil && !os.IsNotExist(rerr) {
+					debug.Log("subagent", "template lock: releasing %s: %v", path, rerr)
+				}
+			}, nil
+		}
+		if !os.IsExist(openErr) {
+			return nil, fmt.Errorf("acquire template lock %s: %w", path, openErr)
+		}
+		if info, statErr := os.Stat(path); statErr == nil && time.Since(info.ModTime()) > templateLockStaleAfter {
+			if rerr := os.Remove(path); rerr == nil {
+				debug.Log("subagent", "template lock: removed stale lock %s", path)
+				continue
+			}
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("template store %s is locked by another process (lock file %s): timed out after %s", dir, path, templateLockTimeout)
+		}
+		time.Sleep(templateLockRetryInterval)
+	}
+}
+
 func (s *TemplateStore) Save(t NamedAgentTemplate) error {
+	release, err := acquireTemplateLock(s.dir)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.MkdirAll(s.dir, 0755); err != nil {
-		return fmt.Errorf("create subagent dir: %w", err)
-	}
 	now := time.Now()
 
 	if existing, err := s.loadByName(t.Name); err == nil && !existing.CreatedAt.IsZero() {
@@ -64,6 +145,7 @@ func (s *TemplateStore) Save(t NamedAgentTemplate) error {
 		t.CreatedAt = now
 	}
 	t.UpdatedAt = now
+	t.Version = namedAgentTemplateVersion
 	data, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal template: %w", err)
@@ -114,6 +196,11 @@ func (s *TemplateStore) loadByName(name string) (NamedAgentTemplate, error) {
 	if err := json.Unmarshal(data, &t); err != nil {
 		return NamedAgentTemplate{}, fmt.Errorf("unmarshal template %q: %w", name, err)
 	}
+	if t.Version == 0 {
+		// Legacy file written before versioning: present it as the current
+		// version so callers see one shape. Save upgrades it on next write.
+		t.Version = namedAgentTemplateVersion
+	}
 
 	if t.Name != "" && strings.TrimSpace(strings.ToLower(t.Name)) != strings.TrimSpace(strings.ToLower(name)) {
 		return NamedAgentTemplate{}, fmt.Errorf("load template %q: filename collision with %q", name, t.Name)
@@ -154,6 +241,9 @@ func (s *TemplateStore) List() ([]NamedAgentTemplate, error) {
 			debug.Log("subagent", "List: skipping unparseable template file %s: %v", entry.Name(), jerr)
 			continue
 		}
+		if t.Version == 0 {
+			t.Version = namedAgentTemplateVersion
+		}
 		result = append(result, t)
 	}
 	sort.Slice(result, func(i, j int) bool {
@@ -163,6 +253,12 @@ func (s *TemplateStore) List() ([]NamedAgentTemplate, error) {
 }
 
 func (s *TemplateStore) Delete(name string) error {
+	release, err := acquireTemplateLock(s.dir)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
