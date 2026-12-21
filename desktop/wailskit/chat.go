@@ -1543,12 +1543,12 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 			}
 		}
 		return nil
-	}, b.workingDir, func(usage provider.TokenUsage) { b.recordSessionUsage(usage, "subagent") }, b.metricCollector.Emit, agentFactory, subAgentPromptBuilder)
+	}, b.workingDir, func(usage provider.TokenUsage) { b.recordDelegatedUsage(usage, "subagent") }, b.metricCollector.Emit, agentFactory, subAgentPromptBuilder)
 
 	b.mu.Lock()
 	b.subAgentMgr = subAgents
 	b.mu.Unlock()
-	_ = b.registry.Register(agentruntime.NewSkillTool(commandMgr, mcpMgr, p, b.registry, agentFactory, b.workingDir, func(usage provider.TokenUsage) { b.recordSessionUsage(usage, "subagent") }, b.skillOnMetric, subAgentPromptBuilder))
+	_ = b.registry.Register(agentruntime.NewSkillTool(commandMgr, mcpMgr, p, b.registry, agentFactory, b.workingDir, func(usage provider.TokenUsage) { b.recordDelegatedUsage(usage, "subagent") }, b.skillOnMetric, subAgentPromptBuilder))
 	_ = b.registry.Register(tool.CreateSkillTool{CommandMgr: commandMgr, WorkingDir: b.workingDir})
 	agentruntime.RegisterDelegateTool(b.registry, b.acpClientMgr, func() *subagent.Manager {
 		b.mu.Lock()
@@ -1631,6 +1631,10 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 		return tool.TeammateRegistry(b.registry, allowedTools)
 	}
 	swarms := agentruntime.NewSwarmManager(b.cfg.Swarm, b.CurrentSessionID(), p, b.registry, nil, swarmFactory, toolBuilder)
+	// Delegated usage (workstream 5a): a teammate run is session spend and
+	// parent-budget spend exactly like a spawn_agent child, so record it once
+	// in each ledger.
+	swarms.SetUsageHandler(func(usage provider.TokenUsage) { b.recordDelegatedUsage(usage, "swarm") })
 	// #5464: teammates must be permission-gated like the primary agent
 	// (L1315 policy above) - thread the active policy through.
 	swarms.SetPermissionPolicyGetter(func() permission.PermissionPolicy {
@@ -2907,6 +2911,21 @@ func buildWailsSystemPrompt(cfg *config.Config, workingDir string, mode permissi
 		cfg = config.DefaultConfig()
 	}
 	return agentruntime.BuildInteractiveSystemPrompt(cfg, workingDir, mode, nil, commandMgr, globalAutoMem, projectAutoMem, "", "")
+}
+
+// recordDelegatedUsage accounts a child run's provider spend (sub-agent,
+// skill child or swarm teammate) exactly once in the session ledger and once
+// in the parent agent's token budget (workstream 5a). Recording only the
+// session ledger let a desktop spawn loop spend without ever winding the
+// parent down.
+func (b *ChatBridge) recordDelegatedUsage(usage provider.TokenUsage, source string) {
+	b.recordSessionUsage(usage, source)
+	b.mu.Lock()
+	ag := b.agent
+	b.mu.Unlock()
+	if ag != nil {
+		ag.RecordDelegatedTokenUsage(int64(usage.InputTokens), int64(usage.OutputTokens))
+	}
 }
 
 func (b *ChatBridge) recordSessionUsage(usage provider.TokenUsage, source string) {

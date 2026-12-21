@@ -11,13 +11,14 @@ import (
 	"github.com/topcheer/ggcode/internal/metrics"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/tui2"
 )
 
 // openTUIBranchSession forks (or rewinds) the active session, saves it and
 // switches the agent/backend to it. Returns the summary and transcript rows so
 // the opentui shell can update in place.
-func openTUIBranchSession(ag *agent.Agent, backend *tui2.AgentBackend, cfg *config.Config, imMgr *im.Manager, lanchatHub *lanchat.Hub, store session.Store, workingDir string, dropRounds int, rewind bool, locks *tui2SessionLocks) (tui2.BranchResult, error) {
+func openTUIBranchSession(ag *agent.Agent, backend *tui2.AgentBackend, cfg *config.Config, imMgr *im.Manager, lanchatHub *lanchat.Hub, store session.Store, workingDir string, dropRounds int, rewind bool, locks *tui2SessionLocks, subMgr *subagent.Manager) (tui2.BranchResult, error) {
 	var result tui2.BranchResult
 	if backend == nil {
 		return result, fmt.Errorf("agent backend unavailable")
@@ -116,7 +117,7 @@ func openTUIBranchSession(ag *agent.Agent, backend *tui2.AgentBackend, cfg *conf
 			return result, fmt.Errorf("lock branch session: %w", err)
 		}
 	}
-	activateTUISession(ag, backend, store, branched, imMgr, lanchatHub, cfg)
+	activateTUISession(ag, backend, store, branched, imMgr, lanchatHub, cfg, subMgr)
 	applySessionProvider(ag, cfg, branched)
 	summaries := loadSessionSummaries(store, workingDir, branched.ID, branched.Title)
 	summary := tui2.SessionSummary{

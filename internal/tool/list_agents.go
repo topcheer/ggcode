@@ -83,6 +83,14 @@ func formatSubAgentSnapshot(snap subagent.Snapshot) string {
 	if task != "" {
 		sb.WriteString(fmt.Sprintf("    Task: %s\n", truncate(task, 80)))
 	}
+	if snap.Model != "" {
+		sb.WriteString(fmt.Sprintf("    Model: %s\n", truncate(snap.Model, 80)))
+	}
+	if snap.InputTokens > 0 || snap.OutputTokens > 0 {
+		// Per-run observability (workstream 5a): a parent comparing two
+		// finished runs can see which one burned the tokens.
+		sb.WriteString(fmt.Sprintf("    Tokens: %d in / %d out\n", snap.InputTokens, snap.OutputTokens))
+	}
 	if snap.Worktree != "" {
 		// FR-003: delivery state must be visible without a wait_agent.
 		stateText := "state unknown"

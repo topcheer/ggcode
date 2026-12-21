@@ -51,6 +51,35 @@ func TestRun_ForwardsUsageHandlerToSubAgent(t *testing.T) {
 	if runner.onUsage == nil {
 		t.Fatal("expected sub-agent usage handler to be installed")
 	}
+	snap, ok := mgr.Snapshot(id)
+	if !ok {
+		t.Fatal("snapshot not found")
+	}
+	if snap.InputTokens != 17 || snap.OutputTokens != 6 {
+		t.Fatalf("manager token counters = %d/%d, want 17/6", snap.InputTokens, snap.OutputTokens)
+	}
+}
+
+func TestRun_AccumulatesTokensWithoutHostCallback(t *testing.T) {
+	mgr := NewManager(config.SubAgentConfig{MaxConcurrent: 1, Timeout: time.Second})
+	id := mgr.Spawn("worker", "task", "task", nil, context.Background())
+
+	Run(context.Background(), RunnerConfig{
+		Task:       "task",
+		Manager:    mgr,
+		SubAgentID: id,
+		AgentFactory: func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) AgentRunner {
+			return &usageAwareTestRunner{}
+		},
+	})
+
+	snap, ok := mgr.Snapshot(id)
+	if !ok {
+		t.Fatal("snapshot not found")
+	}
+	if snap.InputTokens != 17 || snap.OutputTokens != 6 {
+		t.Fatalf("usage must be accumulated without a host callback, got %d/%d", snap.InputTokens, snap.OutputTokens)
+	}
 }
 
 type toolOrderTestRunner struct{}
