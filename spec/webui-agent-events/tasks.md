@@ -58,8 +58,31 @@
 
 <!-- verification_scope: build-only -->
 
-- [ ] T021 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
-- [ ] T022 Deploy/smoke: build binary, `--version`, run focused event fan-out scenarios; capture `/tmp/webui-agent-events-smoke.txt`
+- [x] T021 Build/test: `go build -tags goolm ./...` + affected suites; optionally `make verify-ci`
+- [x] T022 Deploy/smoke: build binary, `--version`, run focused event fan-out scenarios; capture `/tmp/webui-agent-events-smoke.txt`
+
+### Verification results (2026-12-21, build-only)
+
+Head `8307fd59a`; base `origin/main` `4b55cdb92` (0 behind, fresh via GitHub API — `git fetch` port 443 was blocked).
+
+| Check | Command | Result |
+|---|---|---|
+| Build | `go build -tags goolm ./...` | PASS (exit 0) |
+| Affected tests | `go test -tags goolm -count=1 -p 1 -parallel 1 ./internal/tui2/... ./internal/webui/... ./cmd/ggcode/...` | PASS (tui2 24.7s, webui 4.3s, cmd/ggcode 26.4s) |
+| Vet | `go vet -tags goolm` on same packages | PASS (exit 0) |
+| Smoke binary | `/tmp/ggcode-webui-agent-events --version` | PASS (`dev`, exit 0) |
+| Race | `-race` on new tui2 + cmd/ggcode fan-out tests | PASS |
+| Pinned gofmt | `scripts/dev/gofmt-pinned.sh -l` on 6 changed Go files | PASS (empty) |
+| PR CI | `gh pr checks 6157` | PASS (Test 10m22s, Analyze ×5, Format, CodeQL, webui-dist-freshness, …) |
+| Scope | diff vs `origin/main` | 6 code + 3 spec files; no `internal/tui`/ACP/IM/A2A; `go.mod`/`go.sum` unchanged |
+| Main tree | `git -C /Volumes/new/ggai/ggcode status --short` | Clean (empty) |
+
+| Story | Result | Evidence |
+|---|---|---|
+| US1 Subagent stream → WebUI | PASS | `TestSubagentEventMapping`, `TestEmitAgentDeltaFansOutEveryChunk`, `TestEmitAgentDoneExactlyOncePerID`, `TestEmitAgentDoneConcurrentExactlyOnce`; callbacks emit after `HandleAgentUpdate` (`tui2_open.go:3380,3393,3397`) |
+| US2 Teammate stream → WebUI | PASS | `TestEmitSwarmAgentEventFansOutTeammateStream`, `TestEmitSwarmAgentEventNilSinkNoOp`; `emitSwarmAgentEvent` after `HandleAgentUpdate`, idle-without-result emits no done |
+| US3 Exactly-once / no regression | PASS | `TestEmitAgentDoneExactlyOncePerID`, `TestEmitAgentDoneConcurrentExactlyOnce`, `TestEmitAgentEventNilSinkNoOp`, `TestWireOpenTUIWebUIInstallsAgentEventSink` (main text event still broadcast); manager double-`onComplete` (cancel+backfill) covered |
+| US4 Safe delivery | PASS | PR #6157 OPEN/Ready, base `main`, spec included, main tree clean |
 
 ---
 
