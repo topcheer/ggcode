@@ -276,7 +276,7 @@ swarm:
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `max_teammates_per_team` | int | 16 | Maximum teammates allowed in a single team |
-| `teammate_timeout` | duration | 0 (none) | Maximum duration for a single teammate task |
+| `teammate_timeout` | duration | 0 (none) | Maximum duration for a single teammate task. A task that hits it is parked for the leader (`permanent_error=timeout`, not re-claimed) instead of being retried into the same timeout; re-dispatch it, with a larger timeout if the work is real |
 | `inbox_size` | int | 32 | Task inbox buffer size per teammate |
 | `teammate_early_compact_ratio` | float | 0.70 | Context-window fraction at which teammate agents proactively pre-compact; 0 disables (mirrors the sub-agent runner) |
 

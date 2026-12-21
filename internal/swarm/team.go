@@ -114,17 +114,29 @@ func (t *Teammate) setLastResult(result string) {
 }
 
 // touchActive stamps LastActiveAt (tm.mu-protected). Called on message-loop
-// activity (handleMessage entry/completion and task claim/completion) so
-// teammate_list / teammate_results can surface liveness.
+// activity (handleMessage entry/completion and task claim/completion, every
+// ring event) so teammate_list / teammate_results can surface liveness and
+// the stale-task watchdog can tell a working teammate from a hung one.
 func (t *Teammate) touchActive() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.LastActiveAt = time.Now()
 }
 
+// lastActive reports the teammate's heartbeat (tm.mu-protected read).
+func (t *Teammate) lastActive() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.LastActiveAt
+}
+
+// appendEvent records a run event in the ring and stamps the heartbeat: a
+// teammate that is streaming text, reasoning or tool traffic is working on
+// its task even when the board row itself has not changed for half an hour.
 func (t *Teammate) appendEvent(ev TeammateEvent) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.LastActiveAt = time.Now()
 	if len(t.events) >= maxTeammateEvents {
 		t.events = t.events[1:]
 		t.eventsDropped++

@@ -49,6 +49,14 @@ func cascadeEscalationHint(snap subagent.Snapshot, parentModel string) string {
 	if snap.Status != subagent.StatusFailed {
 		return ""
 	}
+	// A run that was STOPPED says nothing about the model's capability: the
+	// breaker, the tool-call budget, the timeout or a cancel ended it, not a
+	// wrong answer. Hinting an escalation here makes the parent re-run the
+	// whole task on its own model - the same work, paid for twice - and the
+	// second run hits the same wall.
+	if cascadeFailureIsStop(snap.Error) {
+		return ""
+	}
 	runModel := strings.TrimSpace(snap.Model)
 	parent := strings.TrimSpace(parentModel)
 	if runModel == "" || parent == "" || strings.EqualFold(runModel, parent) {
@@ -57,6 +65,30 @@ func cascadeEscalationHint(snap subagent.Snapshot, parentModel string) string {
 	return fmt.Sprintf(
 		"    [cascade escalation] This sub-agent ran on alternate model %q (your current model: %q). Its failure may reflect %q's capability limit rather than task infeasibility. Before concluding that, escalate once: re-run the task on your own model (spawn_agent without model=, or use_namedagent with model=%q).",
 		runModel, parent, runModel, parent)
+}
+
+// cascadeStopMarkers are failure texts of runs that were stopped rather than
+// answered wrongly (sub-agent runner / agent loop wording, matched case-
+// insensitively): a cancel, a timeout, the tool-call budget, the reread
+// breaker, a context deadline.
+var cascadeStopMarkers = []string{
+	"cancelled", "canceled", "timed out", "timeout", "deadline exceeded",
+	"budget", "reread loop",
+}
+
+// cascadeFailureIsStop reports whether a failed run's error says it was
+// stopped (breaker, budget, timeout, cancel) instead of failing on the task.
+func cascadeFailureIsStop(errText string) bool {
+	msg := strings.ToLower(strings.TrimSpace(errText))
+	if msg == "" {
+		return false
+	}
+	for _, m := range cascadeStopMarkers {
+		if strings.Contains(msg, m) {
+			return true
+		}
+	}
+	return false
 }
 
 func maybeCascadeHint(tracker *CascadeHintTracker, snap subagent.Snapshot, parentModel string) string {

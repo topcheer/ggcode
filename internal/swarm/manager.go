@@ -48,9 +48,12 @@ const swarmCancelTimeout = 5 * time.Second
 
 const (
 	// staleInProgressTimeout is how long an in_progress task may go without a
-	// board update before the watchdog reclaims it. A hung agent otherwise
-	// holds a claimed task forever: no teammate may re-claim it and the
-	// dependent chain stays blocked (workstream 3b).
+	// board update AND without a run event from its working owner before the
+	// watchdog reclaims it. A hung agent otherwise holds a claimed task
+	// forever: no teammate may re-claim it and the dependent chain stays
+	// blocked (workstream 3b). A working teammate that keeps producing
+	// events (text, reasoning, tool calls) is not hung, however old its
+	// board row is - the row only changes on claim and delivery.
 	staleInProgressTimeout = 30 * time.Minute
 	// staleScanInterval is the watchdog scan cadence. Deliberately a
 	// constant: 3b adds no CLI flag or config knob for liveness.
@@ -462,10 +465,14 @@ func (m *Manager) scanStaleInProgressTasks(now time.Time) int {
 			if tk.Status != task.StatusInProgress {
 				continue
 			}
-			// Fast working+fresh tasks are the only protected class: a
-			// working owner whose task stopped updating is exactly the hung
-			// agent this watchdog exists for.
-			if tk.UpdatedAt.After(cutoff) && m.teammateWorking(team, tk.Owner) {
+			// Protected: a WORKING owner whose task row is fresh, or whose
+			// heartbeat is fresh. The board row only changes on claim/delivery,
+			// so a task that has been streaming text, reasoning or tool traffic
+			// for an hour is not hung - reclaiming it would run it twice and
+			// drop the first delivery. The hung agent this watchdog exists for
+			// produces no events; an idle, shutting-down or unknown owner is
+			// reclaimed whatever the row says (it abandoned the task).
+			if m.teammateWorking(team, tk.Owner) && (tk.UpdatedAt.After(cutoff) || m.teammateHeartbeatFresh(team, tk.Owner, cutoff)) {
 				continue
 			}
 			meta := map[string]string{
@@ -519,6 +526,21 @@ func (m *Manager) teammateWorking(team *Team, tmID string) bool {
 		return false
 	}
 	return tm.getStatus() == TeammateWorking
+}
+
+// teammateHeartbeatFresh reports whether tmID's heartbeat (LastActiveAt,
+// stamped on message-loop activity and on every run event) is not older than
+// cutoff. Callers pair it with teammateWorking: an idle or shutting-down
+// owner is not protected by a recent heartbeat.
+func (m *Manager) teammateHeartbeatFresh(team *Team, tmID string, cutoff time.Time) bool {
+	if team == nil || tmID == "" {
+		return false
+	}
+	tm, ok := team.getTeammate(tmID)
+	if !ok {
+		return false
+	}
+	return tm.lastActive().After(cutoff)
 }
 
 // reassignTeammateTasks rolls every task the given teammate still owns and
