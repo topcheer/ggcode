@@ -46,8 +46,8 @@
 ## Phase 6: Delivery
 
 - [X] T016 Verify main tree untouched
-- [ ] T017 Commit explicit paths with conventional message `feat(webui): replay agent snapshot on reconnect`
-- [ ] T018 Push `feat/webui-agent-snapshot` and create Ready PR (check existing; body-file; include spec); return URL
+- [X] T017 Commit explicit paths with conventional message `feat(webui): replay agent snapshot on reconnect`
+- [X] T018 Push `feat/webui-agent-snapshot` and create Ready PR (check existing; body-file; include spec); return URL
 
 ## Phase 7: Verification
 
