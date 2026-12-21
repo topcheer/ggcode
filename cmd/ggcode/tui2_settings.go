@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/ggcode/internal/usage"
 )
@@ -64,14 +65,42 @@ func openTUISettingInfos(cfg *config.Config) []tui2.SettingInfo {
 	return settings
 }
 
+// usageSelection is the endpoint the usage probes read.
+type usageSelection struct{ Vendor, Endpoint, Model string }
+
+// usageSelectionFor picks the active session's provider, falling back to
+// the global config selection field by field. applySessionProvider binds a
+// restored or switched session's provider to the agent only and leaves the
+// config untouched (other sessions keep their own selection), so a probe
+// that read cfg alone showed the global default vendor's quota next to a
+// session that talked to a different one - until the user re-ran /model.
+func usageSelectionFor(cfg *config.Config, ses *session.Session) usageSelection {
+	sel := usageSelection{}
+	if cfg != nil {
+		sel = usageSelection{Vendor: cfg.Vendor, Endpoint: cfg.Endpoint, Model: cfg.Model}
+	}
+	if ses != nil {
+		if v := strings.TrimSpace(ses.Vendor); v != "" {
+			sel.Vendor = v
+		}
+		if e := strings.TrimSpace(ses.Endpoint); e != "" {
+			sel.Endpoint = e
+		}
+		if m := strings.TrimSpace(ses.Model); m != "" {
+			sel.Model = m
+		}
+	}
+	return sel
+}
+
 // openTUIUsageInfos fetches quota/balance usage for the active endpoint using
 // the same usage probes as the legacy Bubble Tea TUI. It is called from a
 // background goroutine by the usage panel.
-func openTUIUsageInfos(cfg *config.Config) []tui2.UsageInfo {
+func openTUIUsageInfos(cfg *config.Config, sel usageSelection) []tui2.UsageInfo {
 	if cfg == nil {
 		return nil
 	}
-	resolved, err := cfg.ResolveEndpointSelection(cfg.Vendor, cfg.Endpoint, cfg.Model)
+	resolved, err := cfg.ResolveEndpointSelection(sel.Vendor, sel.Endpoint, sel.Model)
 	if err != nil || resolved == nil || resolved.APIKey == "" {
 		return nil
 	}
@@ -106,11 +135,11 @@ func openTUIUsageInfos(cfg *config.Config) []tui2.UsageInfo {
 // openTUIUsageRetry makes the next openTUIUsageInfos re-probe the active
 // endpoint instead of reading a cached failure back (the usage panel was
 // opened or refreshed). A vendor that asked for back off keeps its pacing.
-func openTUIUsageRetry(cfg *config.Config) {
+func openTUIUsageRetry(cfg *config.Config, sel usageSelection) {
 	if cfg == nil {
 		return
 	}
-	resolved, err := cfg.ResolveEndpointSelection(cfg.Vendor, cfg.Endpoint, cfg.Model)
+	resolved, err := cfg.ResolveEndpointSelection(sel.Vendor, sel.Endpoint, sel.Model)
 	if err != nil || resolved == nil || resolved.BaseURL == "" {
 		return
 	}

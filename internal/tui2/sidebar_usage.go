@@ -47,6 +47,18 @@ func (s *Shell) stopSidebarUsage() {
 	}
 }
 
+// RefreshUsage re-probes the vendor usage right away. The host calls it when
+// the provider the row must describe changed (active session switched,
+// /model re-run); an older probe still in flight is invalidated by the
+// generation bump and its result is dropped when it lands.
+func (s *Shell) RefreshUsage() {
+	if s.opts.UsageProvider == nil {
+		return
+	}
+	s.sidebarUsageGen++
+	s.refreshSidebarUsage()
+}
+
 // refreshSidebarUsage runs UsageProvider off the UI thread. It is called from
 // the ticker, the startup kick, and tests through the UI event loop.
 func (s *Shell) refreshSidebarUsage() {
@@ -55,6 +67,7 @@ func (s *Shell) refreshSidebarUsage() {
 	}
 	s.sidebarUsageInflight = true
 	provider := s.opts.UsageProvider
+	gen := s.sidebarUsageGen
 	safego.Go("tui2-sidebar-usage", func() {
 		returned := false
 		defer func() {
@@ -66,6 +79,12 @@ func (s *Shell) refreshSidebarUsage() {
 		returned = true
 		s.ui(func() {
 			s.sidebarUsageInflight = false
+			if gen != s.sidebarUsageGen {
+				// The provider changed under this probe: show nothing of it and
+				// start the one that describes the current selection.
+				s.refreshSidebarUsage()
+				return
+			}
 			s.sidebarUsage = res
 			s.refreshSidebarDashboard()
 		})

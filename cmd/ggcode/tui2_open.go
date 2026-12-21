@@ -674,8 +674,8 @@ func runOpenTUI(
 		},
 		ConfigProvider: func() []tui2.SettingInfo { return openTUISettingInfos(cfg) },
 		StatsProvider:  func() string { return backend.SessionStatsMarkdown() },
-		UsageProvider:  func() []tui2.UsageInfo { return openTUIUsageInfos(cfg) },
-		UsageRetry:     func() { openTUIUsageRetry(cfg) },
+		UsageProvider:  func() []tui2.UsageInfo { return openTUIUsageInfos(cfg, usageSelectionFor(cfg, backend.Session())) },
+		UsageRetry:     func() { openTUIUsageRetry(cfg, usageSelectionFor(cfg, backend.Session())) },
 		GoalProvider:   func() string { return openTUIGoalReport(workingDir) },
 		OnThemeSelect: func(name string) error {
 			canon, ok := tui2.CanonicalThemeName(name)
@@ -1466,6 +1466,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 					}
 				}
 				sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
+				// The sidebar usage row reads the session's provider; re-probe now
+				// instead of waiting for the next 60 s tick.
+				sh.RefreshUsage()
 			}
 			return nil
 		},
