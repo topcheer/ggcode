@@ -63,17 +63,17 @@
 
 ### Verification results (2026-12-21, build-only)
 
-Head `8307fd59a`; base `origin/main` `4b55cdb92` (0 behind, fresh via GitHub API — `git fetch` port 443 was blocked).
+Initial verification at head `8307fd59a`; `origin/main` advanced to `d60c09d8c` (#6156 tui2 empty-session welcome hint) and was merged as `8d8568d1e`; all gates below were re-run on the merge commit.
 
 | Check | Command | Result |
 |---|---|---|
-| Build | `go build -tags goolm ./...` | PASS (exit 0) |
-| Affected tests | `go test -tags goolm -count=1 -p 1 -parallel 1 ./internal/tui2/... ./internal/webui/... ./cmd/ggcode/...` | PASS (tui2 24.7s, webui 4.3s, cmd/ggcode 26.4s) |
-| Vet | `go vet -tags goolm` on same packages | PASS (exit 0) |
-| Smoke binary | `/tmp/ggcode-webui-agent-events --version` | PASS (`dev`, exit 0) |
+| Build | `go build -tags goolm ./...` | PASS (exit 0, pre- and post-merge) |
+| Affected tests | `go test -tags goolm -count=1 -p 1 -parallel 1 ./internal/tui2/... ./internal/webui/... ./cmd/ggcode/...` | PASS (pre-merge tui2 24.7s / webui 4.3s / cmd 26.4s; post-merge 25.7s / 4.5s / 26.4s) |
+| Vet | `go vet -tags goolm` on same packages | PASS (exit 0, pre- and post-merge) |
+| Smoke binary | `/tmp/ggcode-webui-agent-events --version` | PASS (`dev`, exit 0; rebuilt post-merge) |
 | Race | `-race` on new tui2 + cmd/ggcode fan-out tests | PASS |
-| Pinned gofmt | `scripts/dev/gofmt-pinned.sh -l` on 6 changed Go files | PASS (empty) |
-| PR CI | `gh pr checks 6157` | PASS (Test 10m22s, Analyze ×5, Format, CodeQL, webui-dist-freshness, …) |
+| Pinned gofmt | `scripts/dev/gofmt-pinned.sh -l` on changed Go files | PASS (empty, incl. merged `shell.go`) |
+| PR CI | `gh pr checks 6157` | PASS on `8307fd59a` and `ba61f5e90` (Test 10m22s / 9m15s, Analyze ×5, Format, CodeQL, webui-dist-freshness, …) |
 | Scope | diff vs `origin/main` | 6 code + 3 spec files; no `internal/tui`/ACP/IM/A2A; `go.mod`/`go.sum` unchanged |
 | Main tree | `git -C /Volumes/new/ggai/ggcode status --short` | Clean (empty) |
 
