@@ -265,11 +265,25 @@ their duration, tool calls preview their body, todos surface in the sidebar).
 - `checkGlyph` renders `[x]` done, `[.]` in progress, `[ ]` pending (inline
   `todo_write` checklist is visible through the preview).
 - Sidebar **TODO** section between the history list and the dashboard, only
-  while the session has todos: title `TODO 2/5`, rows `glyph content`
+  while the session has an open todo: hidden when the list is empty and again
+  once every item is settled (done / failed / blocked / cancelled, like the
+  legacy TUI); a new open item brings it back. The list stays reachable from
+  the tasks panel. Visible state: title `TODO 2/5`, rows `glyph content`
   truncated to width, at most six rows then `+N more` (zh: `+N 更多`). Any row
   or the title opens `OpenTasks`. Height is budgeted in `applySidebarHeights`
   (`todoH` in `nonHistory`, `total`, `fixed`), so it follows the compact
   layout and `applySidebarAuto` like the other sections.
+- Structural blank rows around the **SubAgents** section: one row between the
+  TODO list and the `SUBAGENTS` header, one between the agent rows and the
+  stats block (`input` / `output` / `cached input` / `cache ratio`), so the
+  three stacked lists never read as one. Each row exists only while both
+  neighbours are on screen; it is part of the fixed height budget
+  (`agentsGapH`), so a short column shrinks the agents section itself before
+  the separation disappears. Tests: `internal/tui2/sidebar_section_gaps_test.go`.
+- Sidebar token stats come from `AgentBackend.Info()`: the usage bucket of the
+  session's current vendor/endpoint, falling back to the session total when
+  that bucket is empty (a session must never show `input 0 / output 0` while
+  it has recorded spend). Tests: `backend_usage_fallback_test.go`.
 - Live state: `applyToolChunk/Done/Result` call `syncTodosFromTool`, which
   parses the `todo_write` arguments (`{"todos":[{id,content,status}]}`); an
   empty list clears the section, a partial JSON chunk is ignored. Restored

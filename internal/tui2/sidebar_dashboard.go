@@ -548,15 +548,29 @@ func (s *Shell) applySidebarHeights() {
 	if limit := usable / 3; agentsH > limit {
 		agentsH = max(1, limit)
 	}
-	if over := logoH + controlsH + baseDashH + workspaceH + agentsH - usable; over > 0 {
+	// Structural gaps around the SubAgents section (TODO → SUBAGENTS and
+	// SUBAGENTS → stats): one row each, only while both neighbours are on
+	// screen. They are part of the fixed budget, so a tight column shrinks the
+	// agents section itself before it drops the separation.
+	agentsGapH := 0
+	if agentsH > 0 {
+		agentsGapH = 1
+		if todoH > 0 {
+			agentsGapH++
+		}
+	}
+	if over := logoH + controlsH + baseDashH + workspaceH + agentsH + agentsGapH - usable; over > 0 {
 		agentsH = max(0, agentsH-over)
+		if agentsH == 0 {
+			agentsGapH = 0
+		}
 	}
 	// History is the first section to go when the column cannot fit the other
 	// sections plus a compact history viewport. The filter still searches every
 	// session, and while filtering History is allowed to render so old matches
 	// remain visible and selectable.
 	if histRows > 0 && s.sidebarFilterText == "" {
-		nonHistory := logoH + controlsH + todayNeeded + baseDashH + agentsH + workspaceH + todoH
+		nonHistory := logoH + controlsH + todayNeeded + baseDashH + agentsH + agentsGapH + workspaceH + todoH
 		minHistory := 1 + min(histRows, 5)
 		if nonHistory+minHistory > usable {
 			histRows = 0
@@ -583,7 +597,7 @@ func (s *Shell) applySidebarHeights() {
 			twoLine = 1 + min(histRows, 5)*2
 		}
 		total := func(h int) int {
-			return logoH + controlsH + todayNeeded + h + baseDashH + agentsH + workspaceH + todoH
+			return logoH + controlsH + todayNeeded + h + baseDashH + agentsH + agentsGapH + workspaceH + todoH
 		}
 		baseTwo := total(twoLine)
 		baseOne := total(oneLine)
@@ -653,7 +667,7 @@ func (s *Shell) applySidebarHeights() {
 		hintVisible = false
 		dashSpaced = false
 		gapLogo, gapLists, gapTodayHistory, gapHistoryDash, gapFooter, gapFooterSplit = false, false, false, false, false, false
-		fixed := logoH + controlsH + baseDashH + agentsH + workspaceH + todoH
+		fixed := logoH + controlsH + baseDashH + agentsH + agentsGapH + workspaceH + todoH
 		remaining := max(0, usable-fixed)
 
 		historyCompact := false
@@ -738,6 +752,8 @@ func (s *Shell) applySidebarHeights() {
 	setGap(s.sidebarGapLists, gapLists && (todayNeeded > 0 || histRows > 0 || histTrigger))
 	setGap(s.sidebarGapTodayHistory, gapTodayHistory && todayNeeded > 0 && (histRows > 0 || histTrigger))
 	setGap(s.sidebarGapHistoryDash, gapHistoryDash)
+	setGap(s.sidebarGapTodoAgents, agentsGapH > 1)
+	setGap(s.sidebarGapAgentsDash, agentsGapH > 0)
 	setGap(s.sidebarGapFooter, gapFooter && (hintVisible || workspaceH > 0))
 	setGap(s.sidebarGapFooterSplit, gapFooterSplit && hintVisible && workspaceH > 0)
 

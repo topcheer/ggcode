@@ -162,7 +162,11 @@ func (s *Session) UsageForEndpoint(vendor, endpoint string) provider.TokenUsage 
 	hasHistory := len(s.UsageHistory) > 0
 	s.endpointStatsMu.RUnlock()
 	if key == "" {
-		if !hasBuckets && !hasHistory {
+		if !hasBuckets {
+			// No per-endpoint accounting exists: a session without vendor/endpoint
+			// metadata never keys a bucket (AddUsageForEndpoint is a no-op for
+			// the empty key), so TokenUsage is the only aggregate. Usage history
+			// alone must not turn that total into 0.
 			return s.TokenUsage
 		}
 		return provider.TokenUsage{}

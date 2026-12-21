@@ -90,9 +90,28 @@ func (s *Shell) clearTodos() {
 	s.refreshSidebarTodos()
 }
 
-// sidebarTodoHeight is the row count of the TODO section (0 when hidden).
+// todosAllSettled reports whether every item reached a terminal state. The
+// legacy TUI hid its todo sidebar in that case (internal/tui/activity_groups.go):
+// a finished checklist carries no live state, so the section steps aside (the
+// list stays reachable from the tasks panel).
+func todosAllSettled(todos []toolpkg.Todo) bool {
+	for _, td := range todos {
+		if todoStatus(td.Status) == toolpkg.CheckDone {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(td.Status)) {
+		case "failed", "blocked", "cancelled", "canceled":
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// sidebarTodoHeight is the row count of the TODO section (0 when hidden: no
+// todos, or every todo settled).
 func (s *Shell) sidebarTodoHeight() int {
-	if len(s.todos) == 0 {
+	if len(s.todos) == 0 || todosAllSettled(s.todos) {
 		return 0
 	}
 	h := 1 + min(len(s.todos), sidebarTodoMaxRows)
@@ -105,7 +124,7 @@ func (s *Shell) sidebarTodoHeight() int {
 // sidebarTodoRows builds the title row ("TODO 2/5"), the visible checklist
 // rows and the "+N more" summary. Every row opens the tasks panel.
 func (s *Shell) sidebarTodoRows() []sidebarDashRow {
-	if len(s.todos) == 0 {
+	if len(s.todos) == 0 || todosAllSettled(s.todos) {
 		return nil
 	}
 	th := s.theme

@@ -209,6 +209,16 @@ func (b *AgentBackend) Info() SessionInfo {
 			info.Model = m
 		}
 		sessionUsage := ses.UsageForEndpoint(ses.Vendor, ses.Endpoint)
+		if sessionUsage.Total() <= 0 {
+			// Nothing is attributed to the session's current vendor/endpoint
+			// (bucket miss, or a session without provider metadata). The
+			// session total is the only aggregate then; showing 0 for a session
+			// that has recorded spend is never right (the sidebar reported
+			// input/output/cached = 0 for a 380M-token session this way).
+			if total := ses.TokenUsage; total.Total() > 0 {
+				sessionUsage = total
+			}
+		}
 		if sessionUsage.Total() > 0 || usage.Total() == 0 {
 			usage = sessionUsage
 		}
