@@ -44,9 +44,9 @@
 
 ## Phase 6: Delivery
 
-- [ ] T015 Verify main tree untouched
-- [ ] T016 Commit explicit paths with conventional message `feat(acp): inherit session policy in subagents`
-- [ ] T017 Push `feat/agent-introspect-policy` and create Ready PR (check existing; body-file; include spec); return URL
+- [X] T015 Verify main tree untouched
+- [X] T016 Commit explicit paths with conventional message `feat(acp): inherit session policy in subagents`
+- [X] T017 Push `feat/agent-introspect-policy` and create Ready PR (check existing; body-file; include spec); return URL
 
 ## Phase 7: Verification
 
