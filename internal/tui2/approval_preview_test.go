@@ -46,6 +46,42 @@ func TestApprovalPreviewEditFileDiffAndWriteFile(t *testing.T) {
 	}
 }
 
+// #6195: the arguments the preview is handed may carry the camelCase /
+// Anthropic aliases - the streamed call's do (the transcript tool row's, and
+// before the agent's admission-time rewrite the approval dialog's). Read as
+// old_text / new_text they must produce the same diff as a canonical payload;
+// before, a camelCase multi_file_edit showed an EMPTY diff in the approval
+// dialog while the edit itself would have applied - the user approved blind.
+func TestApprovalPreviewReadsEditKeyAliases(t *testing.T) {
+	label, preview, ok := approvalPreview("edit_file", `{"file_path":"demo.go","oldText":"old line\n","newText":"new line\n"}`)
+	if !ok || label != "demo.go" || !strings.Contains(preview, "- old line") || !strings.Contains(preview, "+ new line") {
+		t.Fatalf("camelCase edit_file preview = %q %q ok=%v", label, preview, ok)
+	}
+	label, preview, ok = approvalPreview("edit_file", `{"file_path":"demo.go","old_string":"a\n","new_string":"b\n"}`)
+	if !ok || label != "demo.go" || !strings.Contains(preview, "- a") || !strings.Contains(preview, "+ b") {
+		t.Fatalf("old_string/new_string edit_file preview = %q %q ok=%v", label, preview, ok)
+	}
+	// A canonical key present always wins over the alias.
+	_, preview, ok = approvalPreview("edit_file", `{"file_path":"demo.go","old_text":"canon\n","oldText":"alias\n","newText":"new\n"}`)
+	if !ok || !strings.Contains(preview, "- canon") || strings.Contains(preview, "- alias") {
+		t.Fatalf("canonical-over-alias edit_file preview = %q ok=%v", preview, ok)
+	}
+	label, preview, ok = approvalPreview("multi_edit_file", `{"file_path":"multi.go","edits":[{"oldText":"a\n","newText":"b\n"},{"old_string":"c\n","new_string":"d\n"}]}`)
+	if !ok || label != "multi.go" || !strings.Contains(preview, "- a") || !strings.Contains(preview, "+ d") {
+		t.Fatalf("aliased multi_edit_file preview = %q %q ok=%v", label, preview, ok)
+	}
+	const multiFile = `{"files":[{"path":"a.go","edits":[{"oldText":"x\n","newText":"y\n"}]}]}`
+	label, preview, ok = approvalPreview("multi_file_edit", multiFile)
+	if !ok || label != "a.go" || !strings.Contains(preview, "- x") || !strings.Contains(preview, "+ y") {
+		t.Fatalf("camelCase multi_file_edit preview = %q %q ok=%v", label, preview, ok)
+	}
+	// The transcript tool row renders the streamed (raw) arguments through the
+	// same generator.
+	if _, diff, ok := toolDiffPreview("multi_file_edit", multiFile); !ok || !strings.Contains(diff, "+ y") {
+		t.Fatalf("toolDiffPreview for a camelCase multi_file_edit = %q ok=%v", diff, ok)
+	}
+}
+
 func TestApprovalDialogShowsEditDiffPreview(t *testing.T) {
 	sim := newSim(t, 100, 32)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})

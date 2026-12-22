@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	diffpkg "github.com/topcheer/ggcode/internal/diff"
+	"github.com/topcheer/ggcode/internal/tool"
 )
 
 const (
@@ -36,6 +37,12 @@ func firstApprovalPath(filePath, path string) string {
 // approvalPreview returns a readable diff/content preview for edit and write
 // tool approvals, so users can review changes before allowing the call.
 func approvalPreview(toolName, input string) (label, preview string, ok bool) {
+	// #6195: the args here may be the streamed call's, before the agent's
+	// admission-time rewrite (the transcript tool row's are), so read edit key
+	// aliases (oldText / old_string ...) as old_text / new_text. Without this a
+	// camelCase multi_file_edit showed an EMPTY diff in the approval dialog while
+	// the edit itself would have applied - the user approved blind.
+	input = string(tool.NormalizeEditKeyAliases([]byte(input)))
 	switch toolName {
 	case "edit_file":
 		var args struct {

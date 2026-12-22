@@ -19,7 +19,7 @@ func (t MultiEditFile) PreviewChanges(input json.RawMessage) ([]PlannedFileEdit,
 		} `json:"edits"`
 	}
 	editKeys := editsKeys(input) // as sent, before alias normalization
-	input = normalizeEditKeyAliases(input)
+	input = NormalizeEditKeyAliases(input)
 	if err := json.Unmarshal(input, &args); err != nil {
 		return nil, err
 	}

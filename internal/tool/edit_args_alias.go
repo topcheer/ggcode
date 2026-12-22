@@ -15,9 +15,20 @@ import (
 // empty old_text and was rejected with "old_text must not be empty" - identical
 // on retry, and uncorrectable for the model because nothing named the key.
 //
-// Two pieces fix this: normalizeEditKeyAliases copies alias values under the
-// canonical names before the decoders run, and editKeysHint names the keys an
-// edit object actually carried when old_text is still empty.
+// Two pieces fix this: NormalizeEditKeyAliases copies alias values under the
+// canonical names, and editKeysHint names the keys an edit object actually
+// carried when old_text is still empty.
+//
+// The rewrite runs at two layers. The edit tools opt in through the
+// ArgumentNormalizer interface, so the agent applies it once when a call is
+// admitted (#6195) and everything ahead of Execute - the permission policy, the
+// approval preview, ValidateRequiredParams, preflightRequiredCheck,
+// computeFileChange - sees the canonical keys; the decoders call it again as
+// defense in depth (a call that reaches Execute without passing the agent, as
+// from code_execution's sandbox). The display-only decoders (tui2 approval
+// preview, the IM / daemon / chat / ACP formatters) call it on the raw
+// arguments they are handed, which may come from the streamed tool call before
+// admission.
 //
 // Precedence rule: a canonical key that is already present always wins (even
 // when its value is empty). Alias keys are left in the object so nothing else
@@ -35,13 +46,14 @@ var editKeyAliases = map[string]string{
 	"new_string": "new_text",
 }
 
-// normalizeEditKeyAliases returns raw with every JSON object in it rewritten
+// NormalizeEditKeyAliases returns raw with every JSON object in it rewritten
 // so that, for each alias in editKeyAliases whose canonical key is absent,
 // the canonical key is added with the alias value. A payload without aliases
 // is returned byte-for-byte unchanged (nothing is re-marshalled); malformed
 // JSON is returned unchanged so the caller's regular decode reports the error
-// exactly as before.
-func normalizeEditKeyAliases(raw json.RawMessage) json.RawMessage {
+// exactly as before. Exported for the agent's admission hook (through
+// ArgumentNormalizer) and the display-only decoders.
+func NormalizeEditKeyAliases(raw json.RawMessage) json.RawMessage {
 	if !json.Valid(raw) {
 		return raw
 	}
@@ -59,6 +71,24 @@ func normalizeEditKeyAliases(raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	return out
+}
+
+// NormalizeArguments opts EditFile into the agent's admission-time alias
+// rewrite (see ArgumentNormalizer).
+func (t EditFile) NormalizeArguments(raw json.RawMessage) json.RawMessage {
+	return NormalizeEditKeyAliases(raw)
+}
+
+// NormalizeArguments opts MultiEditFile into the agent's admission-time alias
+// rewrite (see ArgumentNormalizer).
+func (t MultiEditFile) NormalizeArguments(raw json.RawMessage) json.RawMessage {
+	return NormalizeEditKeyAliases(raw)
+}
+
+// NormalizeArguments opts MultiFileEdit into the agent's admission-time alias
+// rewrite (see ArgumentNormalizer).
+func (t MultiFileEdit) NormalizeArguments(raw json.RawMessage) json.RawMessage {
+	return NormalizeEditKeyAliases(raw)
 }
 
 // applyEditKeyAliases walks every object and array of the decoded payload

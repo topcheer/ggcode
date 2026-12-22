@@ -63,6 +63,28 @@ var mandatoryApprovalTools = map[string]bool{
 	"forget_refusal": true,
 }
 
+// normalizeToolArguments applies the called tool's opt-in argument normalizer
+// (tool.ArgumentNormalizer; the edit tools rewrite oldText / newText /
+// old_string / new_string as old_text / new_text). A name that is not
+// registered, a tool that does not opt in, or an empty payload comes back
+// byte-for-byte unchanged - no tool ever gains keys its schema did not ask
+// for. Called once per call at the top of executeToolWithPermissionGate.
+func (a *Agent) normalizeToolArguments(name string, raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || a.tools == nil {
+		return raw
+	}
+	t, ok := a.tools.Get(name)
+	if !ok {
+		return raw
+	}
+	if n, ok := t.(tool.ArgumentNormalizer); ok {
+		if out := n.NormalizeArguments(raw); len(out) > 0 {
+			return out
+		}
+	}
+	return raw
+}
+
 func (a *Agent) executeToolWithPermissionGate(ctx context.Context, tc provider.ToolCallDelta, onEvent func(provider.StreamEvent)) tool.Result {
 	if err := ctx.Err(); err != nil {
 		return tool.Result{Content: err.Error(), IsError: true}
@@ -72,6 +94,18 @@ func (a *Agent) executeToolWithPermissionGate(ctx context.Context, tc provider.T
 	// and the file-write confirmation both need the id of the call they are
 	// approving (see ToolCallIDFromContext).
 	ctx = withToolCallID(ctx, tc.ID)
+
+	// #6195: canonicalize key aliases ONCE, at admission. Everything below reads
+	// these bytes - the permission policy, the approval memory, the approval
+	// handler (whose input is the approval dialog's diff preview), the audit,
+	// then executeToolInner's CoerceArguments / ValidateRequiredParams, the
+	// preflight required-check and computeFileChange - and all of them decode
+	// the schema's canonical keys only. Before this, a camelCase edit_file call
+	// died at ValidateRequiredParams with "missing required parameters:
+	// old_text, new_text" and never reached the decoder-level rewrite. Only a
+	// tool that opts in (tool.ArgumentNormalizer) is rewritten; the streamed
+	// tool call and the transcript keep the bytes the model sent.
+	tc.Arguments = a.normalizeToolArguments(tc.Name, tc.Arguments)
 
 	a.mu.RLock()
 	policy := a.policy

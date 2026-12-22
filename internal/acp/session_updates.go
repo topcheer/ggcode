@@ -213,6 +213,8 @@ func editDiffArgs(toolName string, rawInput json.RawMessage) (string, []diffText
 	if len(rawInput) == 0 {
 		return "", nil
 	}
+	// #6195: edit key aliases (oldText / old_string ...) diff as old_text / new_text.
+	rawInput = tool.NormalizeEditKeyAliases(rawInput)
 	var args struct {
 		FilePath string `json:"file_path"`
 		Path     string `json:"path"`

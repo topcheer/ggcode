@@ -12,6 +12,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/markdown"
 	"github.com/topcheer/ggcode/internal/security"
+	"github.com/topcheer/ggcode/internal/tool"
 	"regexp"
 )
 
@@ -312,7 +313,8 @@ func (t *BaseToolItem) renderEditDiff() string {
 			} `json:"edits"`
 		} `json:"files"`
 	}
-	_ = json.Unmarshal([]byte(t.rawArgs), &args)
+	// #6195: edit key aliases (oldText / old_string ...) count as old_text / new_text.
+	_ = json.Unmarshal(tool.NormalizeEditKeyAliases([]byte(t.rawArgs)), &args)
 
 	var added, removed int
 	if len(args.Files) > 0 {

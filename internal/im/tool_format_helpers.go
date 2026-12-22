@@ -1299,6 +1299,7 @@ func countResultLines(result string) int {
 }
 
 func countEditLines(rawArgs string) (added, removed int) {
+	rawArgs = string(tool.NormalizeEditKeyAliases([]byte(rawArgs))) // #6195: edit key aliases
 	var args struct {
 		OldText string `json:"old_text"`
 		NewText string `json:"new_text"`

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -44,16 +45,16 @@ func TestNormalizeEditKeyAliases(t *testing.T) {
 			want: `{"oldStr":"a","newStr":"b","foo":1}`},
 	}
 	for _, tc := range cases {
-		got := string(normalizeEditKeyAliases(json.RawMessage(tc.in)))
+		got := string(NormalizeEditKeyAliases(json.RawMessage(tc.in)))
 		if got != tc.want {
-			t.Errorf("%s: normalizeEditKeyAliases(%s)\n got %s\nwant %s", tc.name, tc.in, got, tc.want)
+			t.Errorf("%s: NormalizeEditKeyAliases(%s)\n got %s\nwant %s", tc.name, tc.in, got, tc.want)
 		}
 	}
 }
 
 func TestNormalizeEditKeyAliases_CanonicalOnlyIsByteIdentical(t *testing.T) {
 	in := json.RawMessage("{\n  \"old_text\" : \"a\",\n  \"new_text\": \"b\"\n}")
-	got := normalizeEditKeyAliases(in)
+	got := NormalizeEditKeyAliases(in)
 	if string(got) != string(in) {
 		t.Fatalf("canonical-only payload was rewritten:\n got %s\nwant %s", got, in)
 	}
@@ -135,6 +136,10 @@ func writeAliasFixture(t *testing.T) string {
 	return fp
 }
 
+// Decoder-level rewrite (defense in depth): Execute is called directly, the
+// way code_execution's sandbox reaches a tool. The live runtime path - where
+// ValidateRequiredParams runs BEFORE Execute and used to reject this payload -
+// is pinned in internal/agent (TestPR6195_EditFileTopLevelAliasesThroughTheGate).
 func TestEditFile_CamelCaseTopLevelAliases(t *testing.T) {
 	fp := writeAliasFixture(t)
 	input, _ := json.Marshal(map[string]any{"file_path": fp, "oldText": "alpha", "newText": "ALPHA"})
@@ -278,6 +283,9 @@ func TestMultiEditFile_EmptyOldTextListsKeys(t *testing.T) {
 	}
 }
 
+// Decoder-level hint (Execute called directly - code_execution's path). In
+// the live runtime an empty old_text is stopped earlier, by the agent's
+// ValidateRequiredParams, with its own "missing required parameter" message.
 func TestEditFile_EmptyOldTextListsKeys(t *testing.T) {
 	fp := writeAliasFixture(t)
 	input, _ := json.Marshal(map[string]any{"file_path": fp, "oldText": "", "newText": "x"})
@@ -309,5 +317,67 @@ func TestPlanTextEdits_EmptyOldTextWithoutKeysKeepsMessage(t *testing.T) {
 	_, _, msg = planTextEdits("x\n", []textEdit{{NewText: "y", Keys: []string{"foo"}}})
 	if msg != "edits[0]: old_text must not be empty (got keys: foo; expected old_text/new_text)" {
 		t.Errorf("planTextEdits with keys: %q", msg)
+	}
+}
+
+// The edit tools opt into the agent's admission-time rewrite (#6195); the
+// other file tools do not - opt-in keeps a tool whose real parameter is, say,
+// old_string from gaining an old_text key it never asked for.
+func TestArgumentNormalizer_EditToolsOptIn(t *testing.T) {
+	raw := json.RawMessage(`{"file_path":"/x","oldText":"a","newText":"b"}`)
+	want := string(NormalizeEditKeyAliases(raw))
+	for _, tc := range []struct {
+		name string
+		t    Tool
+	}{
+		{"edit_file", EditFile{}},
+		{"multi_edit_file", MultiEditFile{}},
+		{"multi_file_edit", MultiFileEdit{}},
+	} {
+		n, ok := tc.t.(ArgumentNormalizer)
+		if !ok {
+			t.Errorf("%s does not implement ArgumentNormalizer", tc.name)
+			continue
+		}
+		if got := string(n.NormalizeArguments(raw)); got != want {
+			t.Errorf("%s NormalizeArguments = %s, want %s", tc.name, got, want)
+		}
+		// Idempotent: a second pass over admitted bytes changes nothing.
+		if again := string(n.NormalizeArguments(json.RawMessage(want))); again != want {
+			t.Errorf("%s NormalizeArguments is not idempotent: %s", tc.name, again)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		t    Tool
+	}{
+		{"write_file", WriteFile{}},
+		{"multi_file_write", MultiFileWrite{}},
+	} {
+		if _, ok := tc.t.(ArgumentNormalizer); ok {
+			t.Errorf("%s must not opt in: its parameters have no aliases", tc.name)
+		}
+	}
+}
+
+// An aliased edit_file reads as Edit, not Create: the label checks old_text,
+// which the alias hid (DescribeTool feeds the TUI rows, webui, desktop and ACP titles).
+func TestDescribeTool_EditFileAliasesLabelAsEdit(t *testing.T) {
+	canonical := DescribeTool("edit_file", `{"file_path":"demo.go","old_text":"old\n","new_text":"new\n"}`)
+	for _, args := range []string{
+		`{"file_path":"demo.go","oldText":"old\n","newText":"new\n"}`,
+		`{"file_path":"demo.go","old_string":"old\n","new_string":"new\n"}`,
+	} {
+		got := DescribeTool("edit_file", args)
+		if got != canonical {
+			t.Errorf("DescribeTool(%s) = %+v, want the canonical presentation %+v", args, got, canonical)
+		}
+		if strings.Contains(got.DisplayName, "Create") {
+			t.Errorf("DescribeTool(%s) labelled the edit as a create: %+v", args, got)
+		}
+	}
+	// An edit without any old text is still a create.
+	if got := DescribeTool("edit_file", `{"file_path":"demo.go","new_text":"x"}`); !strings.Contains(got.DisplayName, "Create") {
+		t.Errorf("edit_file without old_text must still label as Create, got %+v", got)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	charm "charm.land/glamour/v2"
 	"github.com/topcheer/ggcode/internal/chat"
 	"github.com/topcheer/ggcode/internal/rexcache"
+	"github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/util"
 )
 
@@ -470,6 +471,7 @@ func formatEditBody(lang Lang, rawArgs string, isError bool) string {
 	if isError {
 		return ""
 	}
+	rawArgs = string(tool.NormalizeEditKeyAliases([]byte(rawArgs))) // #6195: edit key aliases
 	var args struct {
 		OldText string `json:"old_text"`
 		NewText string `json:"new_text"`

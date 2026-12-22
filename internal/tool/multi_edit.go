@@ -69,7 +69,7 @@ func (t MultiEditFile) Execute(ctx context.Context, input json.RawMessage) (Resu
 		} `json:"edits"`
 	}
 	editKeys := editsKeys(input) // as sent, before alias normalization
-	input = normalizeEditKeyAliases(input)
+	input = NormalizeEditKeyAliases(input)
 	if err := json.Unmarshal(input, &args); err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("invalid input: %v", err)}, nil
 	}

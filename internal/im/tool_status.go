@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/util"
 )
 
@@ -25,6 +26,9 @@ type ToolPresentation struct {
 }
 
 func DescribeTool(lang ToolLanguage, toolName, rawArgs string) ToolPresentation {
+	// #6195: read edit key aliases as the canonical keys so an aliased edit_file
+	// labels as edit, not create (the label reads old_text, which the alias hid).
+	rawArgs = string(tool.NormalizeEditKeyAliases([]byte(rawArgs)))
 	args := parseToolArgs(rawArgs)
 	fileTarget := displayToolFileTarget(extractFilePath(toolName, rawArgs))
 

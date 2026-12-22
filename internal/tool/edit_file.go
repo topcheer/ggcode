@@ -65,7 +65,7 @@ func (t EditFile) Execute(ctx context.Context, input json.RawMessage) (Result, e
 		ReplaceAll bool   `json:"replace_all"`
 	}
 	keys := objectKeys(input) // as sent, before alias normalization
-	input = normalizeEditKeyAliases(input)
+	input = NormalizeEditKeyAliases(input)
 	if err := json.Unmarshal(input, &args); err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("invalid input: %v", err)}, nil
 	}

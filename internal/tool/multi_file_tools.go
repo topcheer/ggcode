@@ -511,7 +511,7 @@ func (t MultiFileEdit) parseInput(input json.RawMessage) (string, []multiFileEdi
 		} `json:"files"`
 	}
 	editKeys := filesEditsKeys(input) // as sent, before alias normalization
-	input = normalizeEditKeyAliases(input)
+	input = NormalizeEditKeyAliases(input)
 	if err := json.Unmarshal(input, &args); err != nil {
 		return "", nil, &Result{IsError: true, Content: fmt.Sprintf("invalid input: %v", err)}
 	}
