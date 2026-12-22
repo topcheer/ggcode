@@ -286,8 +286,11 @@ plain JSON-RPC method behind the server's existing auth).
 A seat run by the TUI serves all eight faces (until v1.3.347 its runtime
 wired only children, inflight and plan, so peers saw a seat without
 status / schedule / activity / conversation / env); a daemon-mode seat
-serves children and inflight only. Faces a seat cannot serve are omitted
-from the snapshot rather than returned empty.
+serves children and inflight only; a `--plain` run starts the A2A server
+but installs no introspector, so `runtime/snapshot` answers `-32002` for
+it. A face a seat cannot serve is omitted from the snapshot; a face it
+serves with nothing to show is present and empty (an idle seat's
+`conversation: 0 turns`).
 
 **Cross-workspace is open by default.** A seat in any workspace on the
 LAN can read any other seat's snapshot - the same reach `message/send` /

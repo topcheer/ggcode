@@ -171,7 +171,10 @@ func a2aInflightFaceWithMain(subMgr *subagent.Manager, ag *agent.Agent) func() *
 
 // a2aConversationTurns reads the live session's recent turns from the JSONL
 // store (role + text, verbatim). An empty or "__new__" session id, a missing
-// store or an unreadable file yields no turns - never an error.
+// store or an unreadable file yields no turns - never an error. A nil
+// sessionDir means the default store (session.DefaultDir(), where the TUI
+// writes its sessions), like the legacy face; NewJSONLStore("") would fail
+// on MkdirAll and silently kill the face.
 func a2aConversationTurns(sessionID func() string, sessionDir func() (string, error)) []a2a.RuntimeConversationTurn {
 	sid := ""
 	if sessionID != nil {
@@ -180,13 +183,15 @@ func a2aConversationTurns(sessionID func() string, sessionDir func() (string, er
 	if sid == "" || sid == "__new__" {
 		return nil
 	}
-	dir := ""
+	var dir string
+	var err error
 	if sessionDir != nil {
-		d, err := sessionDir()
-		if err != nil || d == "" {
-			return nil
-		}
-		dir = d
+		dir, err = sessionDir()
+	} else {
+		dir, err = session.DefaultDir()
+	}
+	if err != nil || dir == "" {
+		return nil
 	}
 	st, err := session.NewJSONLStore(dir)
 	if err != nil {

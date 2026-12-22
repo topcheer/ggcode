@@ -111,11 +111,25 @@ func TestA2AScheduleFaceMapsJobsAndTasks(t *testing.T) {
 	if got == nil || len(got.Crons) != 2 {
 		t.Fatalf("schedule = %+v", got)
 	}
-	recur, oneShot := got.Crons[0], got.Crons[1]
-	if recur.ID == "" || recur.Cron != "*/5 * * * *" || recur.Prompt != "check ci" || recur.NextFire == "" || recur.LastFire != "" || recur.FireCount != 0 || recur.MissedCount != 0 {
+	// Scheduler.List() ranges a map: pick the jobs by expression, not index.
+	var recur, oneShot *a2a.RuntimeCron
+	for i := range got.Crons {
+		switch got.Crons[i].Cron {
+		case "*/5 * * * *":
+			recur = &got.Crons[i]
+		case "":
+			if got.Crons[i].Prompt == "remind me" {
+				oneShot = &got.Crons[i]
+			}
+		}
+	}
+	if recur == nil || oneShot == nil {
+		t.Fatalf("both jobs must be listed: %+v", got.Crons)
+	}
+	if recur.ID == "" || recur.Prompt != "check ci" || recur.NextFire == "" || recur.LastFire != "" || recur.FireCount != 0 || recur.MissedCount != 0 {
 		t.Fatalf("recurring cron = %+v", recur)
 	}
-	if oneShot.Cron != "" || oneShot.Prompt != "remind me" || oneShot.NextFire != fireAt.Format(time.RFC3339) {
+	if oneShot.ID == "" || oneShot.NextFire != fireAt.Format(time.RFC3339) || oneShot.FireCount != 0 {
 		t.Fatalf("pending one-shot = %+v", oneShot)
 	}
 	// The pure mapper carries the fire-health block and the task board.
@@ -173,6 +187,7 @@ func TestA2AActivityFacePagesTheRingNewestFirst(t *testing.T) {
 }
 
 func TestA2AConversationFaceReadsTheLiveSession(t *testing.T) {
+	home := t.TempDir()
 	dir := t.TempDir()
 	ses := session.Session{ID: "s-live"}
 	for i := 0; i < 3; i++ {
@@ -205,10 +220,49 @@ func TestA2AConversationFaceReadsTheLiveSession(t *testing.T) {
 	if turns, _, _ = a2aConversationFace(nil, dirOf)("", 5); len(turns) != 0 {
 		t.Fatalf("no resolver must yield no turns: %+v", turns)
 	}
-	// A nil dir resolver falls back to the default store: the temp session is
-	// not there, so no turns - but still an answer, never a panic.
-	if turns, _, _ = a2aConversationFace(func() string { return "s-live" }, nil)("", 5); len(turns) != 0 {
-		t.Fatalf("default-store fallback must not invent turns: %+v", turns)
+	// Production wiring has no sessionDir: the face must read the default
+	// store (where the TUI writes), not fail on an empty dir. Redirect HOME so
+	// the default store is this test's.
+	t.Setenv("HOME", home)
+	defaultDir, err := session.DefaultDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(defaultDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	homeSes := session.Session{ID: "s-home"}
+	for i := 0; i < 2; i++ {
+		role := "user"
+		if i == 1 {
+			role = "assistant"
+		}
+		homeSes.Messages = append(homeSes.Messages, provider.Message{Role: role, Content: []provider.ContentBlock{{Type: "text", Text: "home-turn" + string(rune('a'+i))}}})
+	}
+	hb, _ := json.Marshal(&homeSes)
+	if err := os.WriteFile(filepath.Join(defaultDir, "s-home.jsonl"), append(hb, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Through the sources as tui2_open wires them (no sessionDir at all) and
+	// the real snapshot handler: the turns must come back.
+	src := openTUIA2ASources(openTUIA2ADeps{sessionID: func() string { return "s-home" }})
+	handle := a2a.NewRuntimeSnapshotHandlerV3(src, time.Now)
+	snap, rpcErr := handle(json.RawMessage(`{"depth":"full","category":"content"}`))
+	if rpcErr != nil {
+		t.Fatalf("snapshot: %v", rpcErr)
+	}
+	if snap.Conversation == nil || len(snap.Conversation.Turns) != 2 || snap.Conversation.Turns[0].Text != "home-turna" || snap.Conversation.Turns[1].Role != "assistant" {
+		t.Fatalf("the default store must serve the live session's turns: %+v", snap.Conversation)
+	}
+	// And directly: a nil resolver means the default store, an explicit one wins.
+	if turns, _, _ := a2aConversationFace(func() string { return "s-home" }, nil)("", 5); len(turns) != 2 {
+		t.Fatalf("nil dir resolver must read the default store: %+v", turns)
+	}
+	if turns, _, _ := a2aConversationFace(func() string { return "s-home" }, dirOf)("", 5); len(turns) != 0 {
+		t.Fatalf("an explicit dir must win over the default store: %+v", turns)
+	}
+	if turns, _, _ := a2aConversationFace(func() string { return "s-live" }, nil)("", 5); len(turns) != 0 {
+		t.Fatalf("a session that is not in the default store must yield no turns: %+v", turns)
 	}
 }
 
