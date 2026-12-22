@@ -100,6 +100,11 @@ type UsageInfo struct {
 	Windows []UsageWindowInfo
 	Source  string
 	Error   string
+	// Stale marks an entry whose latest probe failed but which still carries the
+	// last successful Balance / Windows: the sidebar keeps showing them (with
+	// this flag and the Error) until a probe succeeds again instead of
+	// replacing the numbers with "probe failed".
+	Stale bool
 }
 
 // UsageWindowInfo describes one quota window (for example a 5h or weekly cap).

@@ -85,10 +85,33 @@ func (s *Shell) refreshSidebarUsage() {
 				s.refreshSidebarUsage()
 				return
 			}
-			s.sidebarUsage = res
+			if len(res) > 0 && res[0].Error == "" {
+				s.sidebarUsageGood = res
+			}
+			s.sidebarUsage = keepLastGoodUsage(s.sidebarUsageGood, res)
 			s.refreshSidebarDashboard()
 		})
 	})
+}
+
+// keepLastGoodUsage keeps the sidebar's last successful values when the latest
+// probe failed: the balance and quota windows the human was looking at do not
+// blink to "probe failed" on one bad probe - the row shows them flagged Stale
+// (with the failure attached for the usage panel) until a probe succeeds again.
+// A vendor that never had a good value, or a different vendor, shows the
+// failure as before.
+func keepLastGoodUsage(good, next []UsageInfo) []UsageInfo {
+	if len(next) == 0 || next[0].Error == "" || len(good) == 0 {
+		return next
+	}
+	last := good[0]
+	if last.Vendor != next[0].Vendor || (last.Balance == "" && len(last.Windows) == 0) {
+		return next
+	}
+	kept := last
+	kept.Error = next[0].Error
+	kept.Stale = true
+	return append([]UsageInfo{kept}, next[1:]...)
 }
 
 func (s *Shell) sidebarUsageEntry() (UsageInfo, bool) {
@@ -106,7 +129,7 @@ func (s *Shell) sidebarVendorUsageRows(width int, th Theme) []sidebarDashRow {
 		return nil
 	}
 	rows := []sidebarDashRow{s.sidebarLinkRow(s.trUI("Usage"), u.Vendor, th, s.OpenUsage)}
-	if u.Error != "" {
+	if u.Error != "" && !u.Stale {
 		// A rate limit is the vendor's Retry-After at work, not a dead probe:
 		// say so, the panel shows the error and the back-off details.
 		label := s.trUI("probe failed")
@@ -125,6 +148,14 @@ func (s *Shell) sidebarVendorUsageRows(width int, th Theme) []sidebarDashRow {
 	for _, w := range u.Windows {
 		value := fmt.Sprintf("%.0f%%", w.UsedPercent)
 		rows = append(rows, sidebarUsageTableRow(w.Label, value, width, th, sidebarUsagePercentColor(w.UsedPercent, th)))
+	}
+	if u.Stale {
+		// Last successful values, kept through the failed probe; the panel has
+		// the error.
+		rows = append(rows, sidebarDashRow{
+			Segments: []sidebarDashSeg{seg(s.trUI("last known value"), th.Muted, false)},
+			Action:   s.OpenUsage,
+		})
 	}
 	if len(rows) == 1 {
 		rows = append(rows, sidebarDashRow{

@@ -29,7 +29,7 @@ Slash commands are typed directly in the chat input within the TUI.
 
 | Command | Description |
 |---------|-------------|
-| `/model [name]` | Show or switch the current model |
+| `/model [name]` | Show or switch the current model. Also works while a run is in progress: the picker opens over the running turn and the switch applies from the model's next request. |
 | `/provider [vendor] [endpoint]` | Show or switch LLM provider |
 | `/impersonate [provider/model]` | Impersonate a provider/model for testing |
 | `/lang [en\|zh-CN]` | Switch interface language; the settings form applies the language on save too. Any `zh*` code (the first-run wizard stores `zh-CN`) selects the Chinese catalog; other codes are rejected because only the zh and en catalogs ship. |

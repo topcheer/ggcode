@@ -575,6 +575,11 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	if s.paletteOpen && s.paletteDLG != nil {
 		s.paletteDLG.Close()
 	}
+	// The model picker has no running gate either (legacy parity): an approval
+	// that lands while it is open takes focus the same way.
+	if s.modelOpen && s.modelDLG != nil {
+		s.modelDLG.Close()
+	}
 	th := s.theme
 	var st *approvalState
 	cleanup := func() {

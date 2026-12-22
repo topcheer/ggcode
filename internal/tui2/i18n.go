@@ -236,6 +236,7 @@ var zhUIStrings = map[string]string{
 	"probe failed":                                 "探测失败",
 	"rate limited":                                 "请求受限",
 	"no usage data":                                "无用数据",
+	"last known value":                             "上次成功值",
 	"vendor":                                       "服务商",
 	"used":                                         "已用",
 	"resets":                                       "重置",

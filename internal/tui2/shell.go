@@ -321,7 +321,10 @@ type Shell struct {
 	sidebarHistoryCompact  bool
 	sidebarTerminalH       int
 	sidebarUsage           []UsageInfo
-	sidebarUsageInflight   bool
+	// sidebarUsageGood is the last successful probe per vendor; a failed probe
+	// keeps its values on the row (flagged Stale) instead of blanking them.
+	sidebarUsageGood     []UsageInfo
+	sidebarUsageInflight bool
 	// sidebarUsageGen invalidates an in-flight probe when the provider it must
 	// read changed (active session switched, /model re-run): the result of an
 	// older generation is dropped instead of being shown next to the new one.
@@ -1864,7 +1867,7 @@ func (s *Shell) SubmitExternalFrom(adapter, text string) {
 		}
 		s.promptSourceAdapter = adapter
 		defer func() { s.promptSourceAdapter = "" }()
-		s.Submit(text)
+		s.submitExternal(text, nil)
 	})
 }
 
@@ -1927,7 +1930,6 @@ func (s *Shell) SubmitExternalContent(adapter, text string, blocks []provider.Co
 		for _, img := range imgs {
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: "Attached image: " + img.placeholder}, true)
 		}
-		s.pendingImages = append(s.pendingImages, imgs...)
 		for _, r := range rejected {
 			s.appendEntry(&Entry{Kind: EntryError, Text: "Remote image rejected: " + r}, true)
 		}
@@ -1938,7 +1940,7 @@ func (s *Shell) SubmitExternalContent(adapter, text string, blocks []provider.Co
 		}
 		s.promptSourceAdapter = adapter
 		defer func() { s.promptSourceAdapter = "" }()
-		s.Submit(prompt)
+		s.submitExternal(prompt, imgs)
 		reason <- ""
 	})
 	select {
@@ -1951,6 +1953,36 @@ func (s *Shell) SubmitExternalContent(adapter, text string, blocks []provider.Co
 		abandoned.Store(true)
 		return s.trUI("The TUI is busy · please resend in a moment")
 	}
+}
+
+// submitExternal runs the shared Submit path for a prompt that did not come from
+// the composer (cron, LAN chat, IM, WebUI, mobile tunnel) without letting it
+// take the human's in-progress composer state. Submit clears the composer and
+// consumes pendingImages for the prompt it starts; for an external prompt that
+// would wipe a half-typed message and attach the human's pasted images to
+// somebody else's turn. The typed draft and the pasted images therefore stay
+// in the composer for the human's own submission; only the images the external
+// message carried travel with it.
+func (s *Shell) submitExternal(text string, images []attachedImage) {
+	var draft string
+	if s.composer != nil {
+		draft = s.composer.Value()
+	}
+	humanImages := s.pendingImages
+	s.pendingImages = append([]attachedImage(nil), images...)
+	defer func() {
+		s.pendingImages = humanImages
+		s.refreshPendingPreview()
+		// Restore the draft only when Submit emptied the composer: a slash
+		// command may have put its own text back (/edit), which must win.
+		if s.composer != nil && draft != "" && strings.TrimSpace(s.composer.Value()) == "" {
+			s.composer.SetValue(draft)
+			// Submit dropped the stored draft; the change hook re-arms the
+			// debounced save and the slash suggestions like typing would.
+			s.onComposerChange(draft)
+		}
+	}()
+	s.Submit(text)
 }
 
 // forceComposerMode switches the composer mode even while a turn is running.
