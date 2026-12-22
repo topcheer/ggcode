@@ -50,9 +50,14 @@ func itoa(i int) string {
 	return string(b)
 }
 
+// The goroutines insert 5 x 100 distinct patterns (plus the two from the
+// tests above): 502 entries, under maxEntries (512). With 8 x 100 the cache
+// hit its cap mid-test and reset, so "Compile then Must reuses the entry"
+// failed 3/30 runs on main - the reuse contract only holds below the cap,
+// and the reset-on-cap behaviour is a deliberate bound, not a race.
 func TestConcurrentCompileIsRaceFree(t *testing.T) {
 	var wg sync.WaitGroup
-	for g := 0; g < 8; g++ {
+	for g := 0; g < 5; g++ {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
