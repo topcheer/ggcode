@@ -587,8 +587,6 @@ export namespace wailskit {
 	    a2aHost: string;
 	    streamEncoder: string;
 	    streamFPS: number;
-	    knightEnabled: boolean;
-	    knightTrustLevel: string;
 	    sidebarVisible?: boolean;
 	    workDir: string;
 	    needsSetup: boolean;
@@ -622,8 +620,6 @@ export namespace wailskit {
 	        this.a2aHost = source["a2aHost"];
 	        this.streamEncoder = source["streamEncoder"];
 	        this.streamFPS = source["streamFPS"];
-	        this.knightEnabled = source["knightEnabled"];
-	        this.knightTrustLevel = source["knightTrustLevel"];
 	        this.sidebarVisible = source["sidebarVisible"];
 	        this.workDir = source["workDir"];
 	        this.needsSetup = source["needsSetup"];

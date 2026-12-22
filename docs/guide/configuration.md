@@ -280,20 +280,6 @@ swarm:
 | `inbox_size` | int | 32 | Task inbox buffer size per teammate |
 | `teammate_early_compact_ratio` | float | 0.70 | Context-window fraction at which teammate agents proactively pre-compact; 0 disables (mirrors the sub-agent runner) |
 
-## Knight
-
-Knight is an autonomous code quality agent that runs during idle time. Disabled by default.
-
-```yaml
-knight:
-  enabled: false
-  trust_level: staged    # readonly | staged | auto
-  daily_token_budget: 5000000   # 5M tokens default; 0 = unlimited
-  idle_delay_sec: 300    # Wait time before Knight starts tasks
-  quiet_hours:           # No tasks during these hours
-    # - "22:00-08:00"
-```
-
 ## Cron Jobs
 
 Cron jobs support a `queue_if_busy` parameter (default: `false`):

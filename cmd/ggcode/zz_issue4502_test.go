@@ -14,7 +14,7 @@ func TestIssue4502_MainPromptDetectsGitStatusLazily(t *testing.T) {
 		t.Skip("source not readable in this environment")
 	}
 	s := string(b)
-	idx := strings.Index(s, "buildCurrentSystemPrompt := func() (string, []string) {")
+	idx := strings.Index(s, "buildCurrentSystemPrompt := func() string {")
 	if idx < 0 {
 		t.Fatal("buildCurrentSystemPrompt not found")
 	}

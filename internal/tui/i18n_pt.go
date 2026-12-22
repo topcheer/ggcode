@@ -335,9 +335,6 @@ func ptCatalog(key string) string {
 	case "interrupted":
 		return "[interrompido]\n\n"
 
-	case "knight.unavailable":
-		return "Knight não está disponível"
-
 	case "label.agents":
 		return "agentes"
 	case "label.branch":
@@ -483,8 +480,6 @@ func ptCatalog(key string) string {
 		return "Alternar painel do inspetor"
 	case "slash.irc":
 		return "Gerenciar vinculação do canal IRC"
-	case "slash.knight":
-		return "Gerenciar agente autônomo em segundo plano"
 	case "slash.matrix":
 		return "Gerenciar vinculação do canal Matrix"
 	case "slash.mattermost":

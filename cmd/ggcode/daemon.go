@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -26,7 +25,6 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/intentions"
-	"github.com/topcheer/ggcode/internal/knight"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/mcp"
 	"github.com/topcheer/ggcode/internal/permission"
@@ -199,10 +197,6 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 		defer resolvedMu.Unlock()
 		return resolved
 	}
-	_, knightProv, err := resolveKnightProvider(cfg, resolved, prov)
-	if err != nil {
-		return err
-	}
 
 	workingDir, _ := os.Getwd()
 	mode := agentruntime.InteractivePermissionMode(cfg, bypass)
@@ -229,19 +223,6 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 		return a
 	}
 
-	var knightAgent *knight.Knight
-
-	knightFactory := func(systemPrompt string, maxTurns int, onUsage func(provider.TokenUsage)) (knight.AgentRunner, error) {
-		a := agent.NewAgent(knightProv, registry, systemPrompt, maxTurns)
-		if ag != nil {
-			a.SetWorkingDir(ag.WorkingDir())
-		}
-		if onUsage != nil {
-			a.SetUsageHandler(onUsage)
-		}
-		return a, nil
-	}
-
 	skillTool := agentruntime.NewSkillTool(commandMgr, mcpMgr, prov, registry, skillAgentFactory, workingDir, nil, nil, nil)
 	if os.Getenv("GGCODE_TRIAL_FORK") != "" {
 		_ = registry.Register(&tool.TrialForkTool{
@@ -250,25 +231,6 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 			AgentFactory: skillAgentFactory,
 			WorkingDir:   workingDir,
 		})
-	}
-	skillTool.OnSkillUsed = func(ref string) {
-		if knightAgent != nil {
-			knightAgent.RecordSkillUse(ref)
-		}
-	}
-	skillTool.OnSkillCompleted = func(event tool.SkillExecutionEvent) {
-		if knightAgent == nil {
-			return
-		}
-		if event.Err != nil || event.Result.IsError {
-			knightAgent.RecordSkillEffectiveness(event.Ref, 1)
-			return
-		}
-		if event.Mode == tool.SkillExecutionModeFork {
-			knightAgent.RecordSkillEffectiveness(event.Ref, 4)
-			return
-		}
-		knightAgent.RecordSkillEffectiveness(event.Ref, 3)
 	}
 
 	var subMgr *subagent.Manager
@@ -297,10 +259,10 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 
 	var a2aReg a2aRegistrySlot
 
-	buildCurrentSystemPrompt := func() (string, []string) {
-		return agentruntime.BuildInteractiveSystemPromptWithPromptRefs(cfg, workingDir, mode, registry, commandMgr, autoMem, projectAutoMem, gitStatus, a2aReg.remoteAgentsInfo())
+	buildCurrentSystemPrompt := func() string {
+		return agentruntime.BuildInteractiveSystemPrompt(cfg, workingDir, mode, registry, commandMgr, autoMem, projectAutoMem, gitStatus, a2aReg.remoteAgentsInfo())
 	}
-	systemPrompt, promptSkillRefs := buildCurrentSystemPrompt()
+	systemPrompt := buildCurrentSystemPrompt()
 
 	skillTool.SystemPromptBuilder = func(task, agentType string) string {
 		return agentruntime.BuildSubAgentSystemPrompt(agentruntime.SubAgentPromptContext{
@@ -321,13 +283,6 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 	// acts through desktop_control.
 	_ = registry.Register(tool.ScreenAgentTool{Provider: prov, WorkingDir: workingDir})
 
-	var promptSkillRefsMu sync.RWMutex
-	currentPromptSkillRefs := func() []string {
-		promptSkillRefsMu.RLock()
-		defer promptSkillRefsMu.RUnlock()
-		return append([]string(nil), promptSkillRefs...)
-	}
-
 	// cronSchedulerRef is the late-bound slot for the cron scheduler (#5530):
 	// the agent's run-completion reflection is registered below, before the
 	// scheduler is created; the atomic pointer lets the reflection goroutine
@@ -342,31 +297,9 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 
 	core.SetConfigAgent(ag)
 	refreshAgentSystemPrompt := func() {
-		nextPrompt, nextRefs := buildCurrentSystemPrompt()
-
-		promptSkillRefsMu.Lock()
-		systemPrompt = nextPrompt
-		promptSkillRefs = append(promptSkillRefs[:0], nextRefs...)
-		promptSkillRefsMu.Unlock()
-		ag.UpdateSystemPrompt(nextPrompt)
-		if knightAgent != nil {
-			knightAgent.RecordSkillPromptExposure(nextRefs)
-		}
+		ag.UpdateSystemPrompt(buildCurrentSystemPrompt())
 	}
 	saveMemoryTool.SetAfterSave(refreshAgentSystemPrompt)
-	ag.SetRunResultWithContentHandler(func(content []provider.ContentBlock, err error) {
-		if knightAgent == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return
-		}
-		refs := currentPromptSkillRefs()
-		if len(refs) == 0 {
-			return
-		}
-		knightAgent.RecordPromptSkillOutcome(refs, err == nil)
-		if scenarioErr := knightAgent.RecordPromptSkillScenario(refs, content, err == nil, err); scenarioErr != nil {
-			debug.Log("daemon", "Knight scenario record failed: %v", scenarioErr)
-		}
-	})
 	setupDaemonReflection(ag, workingDir, cronSchedulerRef.Load)
 	agentruntime.ApplyResolvedLimitsToAgent(ag, resolved)
 	agentruntime.StartAsyncRelayModelLimitRefresh(cfg, resolved, ag, nil)
@@ -866,11 +799,6 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 
 	_, _ = agentruntime.ApplyProjectMemoryToAgent(ag, workingDir)
 
-	homeDir, _ := os.UserHomeDir()
-	knightAgent = knight.New(cfg.Knight(), homeDir, workingDir, store)
-	knightAgent.SetFactory(knightFactory)
-	bridge.SetActivityHook(knightAgent.NotifyActivity)
-
 	var lanchatHub *lanchat.Hub
 	bridge.SetRestartHook(func() {
 		daemonRestartRequested = true
@@ -960,47 +888,6 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 			agentruntime.ApplyProviderToAgent(ag, prov, resolved)
 			return nil
 		})
-	debug.Log("daemon", "Knight config: enabled=%v trust=%s budget=%d idle=%ds capabilities=%v",
-		cfg.Knight().Enabled, cfg.Knight().TrustLevel, cfg.Knight().DailyTokenBudget,
-		cfg.Knight().IdleDelaySec, cfg.Knight().Capabilities)
-	if cfg.Knight().Enabled {
-
-		knightAgent.SetEmitter(emitter)
-
-		knightAgent.SetEventSink(&knight.FuncSink{
-			OnStart: func(taskName string) {
-				fmt.Fprintf(os.Stderr, "🌙 Knight: starting %s\r\n", taskName)
-			},
-			OnComplete: func(taskName string, report string, duration time.Duration) {
-				suffix := ""
-				if duration > 0 {
-					suffix = fmt.Sprintf(" (%.0fs)", duration.Seconds())
-				}
-
-				safeReport := strings.ReplaceAll(report, "\n", "\r\n")
-				fmt.Fprintf(os.Stderr, "🌙 Knight %s completed%s - %s\r\n", taskName, suffix, safeReport)
-			},
-		})
-		if err := knightAgent.Start(context.Background()); err != nil {
-			if errors.Is(err, knight.ErrLockConflict) {
-				pid, _ := knight.LockHeldBy(workingDir)
-				fmt.Fprintf(os.Stderr, "🌙 %s\n", knight.FormatLockMessage(pid))
-			} else {
-				fmt.Fprintf(os.Stderr, "Knight startup warning: %v\n", err)
-			}
-		} else {
-			defer knightAgent.Stop()
-			if commandMgr.Reload() {
-				refreshAgentSystemPrompt()
-			} else {
-				knightAgent.RecordSkillPromptExposure(currentPromptSkillRefs())
-			}
-			fmt.Fprintf(os.Stderr, "🌙 Knight started (budget: %dM tokens/day)\n", cfg.Knight().DailyTokenBudget/1_000_000)
-		}
-	} else {
-		fmt.Fprintf(os.Stderr, "Knight is disabled. Use /knight on to enable.\n")
-	}
-
 	var a2aSrv *a2a.Server
 
 	var a2aHandler *a2a.TaskHandler
@@ -1334,125 +1221,6 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 			})
 		}
 		return result
-	})
-	webuiSrv.SetKnightStatusFn(func() webui.KnightStatus {
-		if knightAgent == nil {
-			return webui.KnightStatus{Enabled: false, Status: "not initialized"}
-		}
-		used, remaining, limit := knightAgent.BudgetStatus()
-		status := webui.KnightStatus{
-			Enabled: true,
-			Running: knightAgent.Running(),
-			Status:  knightAgent.Status(),
-			Budget: webui.KnightBudget{
-				Used:      used,
-				Remaining: remaining,
-				Limit:     limit,
-			},
-		}
-		if idx := knightAgent.Index(); idx != nil {
-			if active, err := idx.ActiveSkills(); err == nil {
-				for _, s := range active {
-					status.Active = append(status.Active, webui.KnightSkill{
-						Name:        s.Meta.Name,
-						Description: s.Meta.Description,
-						Scope:       s.Scope,
-						CreatedBy:   s.Meta.CreatedBy,
-						UsageCount:  s.Meta.UsageCount,
-						Frozen:      s.Meta.Frozen,
-						Platforms:   s.Meta.Platforms,
-					})
-				}
-			}
-			if staging, err := idx.StagingSkills(); err == nil {
-				for _, s := range staging {
-					status.Staging = append(status.Staging, webui.KnightSkill{
-						Name:        s.Meta.Name,
-						Description: s.Meta.Description,
-						Scope:       s.Scope,
-						Staging:     true,
-						CreatedBy:   s.Meta.CreatedBy,
-						UsageCount:  s.Meta.UsageCount,
-						Frozen:      s.Meta.Frozen,
-						Platforms:   s.Meta.Platforms,
-					})
-				}
-			}
-		}
-		if q := knightAgent.Queue(); q != nil {
-			if items, err := q.List(); err == nil {
-				for _, c := range items {
-					status.Queue = append(status.Queue, webui.KnightCandidate{
-						Name:           c.Name,
-						Description:    c.Description,
-						Category:       c.Category,
-						Score:          c.Score,
-						EvidenceCount:  c.EvidenceCount,
-						Reason:         c.Reason,
-						SourceSessions: c.SourceSessions,
-					})
-				}
-			}
-		}
-		return status
-	})
-	webuiSrv.SetKnightActionFn(func(action, skillName string, params map[string]interface{}) error {
-		if knightAgent == nil {
-			return fmt.Errorf("Knight not initialized")
-		}
-		switch action {
-		case "promote":
-			return knightAgent.PromoteStaging(skillName)
-		case "reject":
-			return knightAgent.RejectStaging(skillName)
-		case "freeze":
-			return knightAgent.SetSkillFrozen(skillName, true)
-		case "unfreeze":
-			return knightAgent.SetSkillFrozen(skillName, false)
-		case "rollback":
-			return knightAgent.RollbackSkill(skillName)
-		case "record_effectiveness":
-			score := 3
-			if v, ok := params["score"]; ok {
-				if f, ok := v.(float64); ok {
-					score = int(f)
-				}
-			}
-			knightAgent.RecordSkillEffectiveness(skillName, score)
-			return nil
-		case "analyze":
-			return knightAgent.PerformSkillAnalysis(context.Background())
-		case "validate":
-			_, err := knightAgent.PerformSkillValidation(context.Background())
-			return err
-		case "delete_queue":
-			if q := knightAgent.Queue(); q != nil {
-				return q.Remove(knight.SkillCandidate{Name: skillName})
-			}
-			return fmt.Errorf("candidate queue not available")
-		default:
-			return fmt.Errorf("unknown action: %s", action)
-		}
-	})
-	webuiSrv.SetKnightSkillContentFn(func(name string, staging bool) (string, error) {
-		if knightAgent == nil {
-			return "", fmt.Errorf("Knight not initialized")
-		}
-		var entry *knight.SkillEntry
-		var err error
-		if staging {
-			entry, err = knightAgent.FindStagingSkill(name)
-		} else {
-			entry, err = knightAgent.FindActiveSkill(name)
-		}
-		if err != nil || entry == nil {
-			return "", fmt.Errorf("skill %q not found", name)
-		}
-		data, err := os.ReadFile(entry.Path)
-		if err != nil {
-			return "", fmt.Errorf("read skill file: %w", err)
-		}
-		return string(data), nil
 	})
 	webuiSrv.SetSessionStore(store, workingDir)
 	webuiSrv.SetChatBridge(bridge)

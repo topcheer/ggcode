@@ -10,27 +10,6 @@ FALLBACK_ANSWER = "Yes, proceed with your best judgment."
 ZAI_DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/coding/paas/v4"
 ZAI_DEFAULT_MODEL = "glm-5-turbo"
 
-def _load_zai_config_from_ref() -> tuple[str, str]:
-    ref_paths = [
-        "/tmp/knight-teamclaw-smoke3/baseline-config.yaml",
-    ]
-    for rp in ref_paths:
-        try:
-            with open(rp) as f:
-                content = f.read()
-
-            in_zai = False
-            for line in content.split("\n"):
-                if "display_name: Z.ai" in line:
-                    in_zai = True
-                if in_zai and "api_key:" in line and "${" not in line:
-                    key = line.split("api_key:")[1].strip()
-                    if key and not key.startswith("$"):
-                        return key
-        except Exception:
-            pass
-    return ""
-
 class LLMClient:
 
     def __init__(
@@ -44,8 +23,6 @@ class LLMClient:
         self.timeout = timeout
 
         resolved_key = api_key or os.getenv("ZAI_API_KEY") or os.getenv("OPENAI_API_KEY")
-        if not resolved_key:
-            resolved_key = _load_zai_config_from_ref()
 
         resolved_base = base_url or os.getenv("ZAI_BASE_URL") or os.getenv("OPENAI_BASE_URL", ZAI_DEFAULT_BASE_URL)
 

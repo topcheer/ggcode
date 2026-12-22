@@ -203,10 +203,6 @@ func (m *Model) submitHiddenText(text string) tea.Cmd {
 
 func (m *Model) submitTextWithDisplay(text string, addToHistory bool, displayInChat bool) tea.Cmd {
 
-	if m.knight != nil && (strings.TrimSpace(text) != "" || len(m.pendingImages) > 0) {
-		m.knight.NotifyActivity()
-	}
-
 	if addToHistory {
 		if text != "" {
 			m.history = append(m.history, text)
@@ -252,9 +248,6 @@ func (m *Model) handleCommandWithDisplay(text string, displayInChat bool) tea.Cm
 		// #5700: any user-initiated submission re-arms the idle-report
 		// queue after a cancel silenced it.
 		m.subAgentMgr.ArmIdleReports()
-	}
-	if m.knight != nil && strings.TrimSpace(text) != "" {
-		m.knight.NotifyActivity()
 	}
 	if shellCommand, ok := parseShellCommand(text); ok {
 		m.setShellMode(true)
@@ -531,8 +524,6 @@ func (m *Model) handleCommandWithDisplay(text string, displayInChat bool) tea.Cm
 			return m.handleStatusCommand()
 		case "/tmux":
 			return m.handleTmuxCommand(parts)
-		case "/knight":
-			return m.handleKnightCommand(parts)
 		case "/update":
 			return m.handleUpdateCommand()
 		case "/restart":

@@ -23,12 +23,12 @@ func TestWelcomeHintShowsUnderStartupNotices(t *testing.T) {
 	sim := newSim(t, 84, 40)
 	app := opentui.New(opentui.Options{Screen: sim})
 	sh := New(Options{App: app, SessionName: "new", Backend: &fakeBackend{}, Messages: []Message{
-		{Role: "system", Text: "Knight is disabled. Use /knight on to enable."},
+		{Role: "system", Text: "Zebra feature is disabled. Use /zebra on to enable."},
 	}})
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question or describe a task")
 	text := uiText(t, app, sim)
-	noticeY, headlineY := strings.Index(text, "Knight is disabled"), strings.Index(text, "Ask a question")
+	noticeY, headlineY := strings.Index(text, "Zebra feature is disabled"), strings.Index(text, "Ask a question")
 	if noticeY < 0 || headlineY < 0 || noticeY > headlineY {
 		t.Fatalf("notice should sit above the welcome hint:\n%s", text)
 	}

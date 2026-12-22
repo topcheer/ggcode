@@ -674,8 +674,6 @@ func ruCatalog(key string) string {
 		return "Управление привязкой WhatsApp-канала"
 	case "slash.impersonate":
 		return "Имитировать CLI-инструмент для отображения в shell-промпте"
-	case "slash.knight":
-		return "Управление автономным фоновым агентом"
 	case "slash.stream":
 		return "Настройка режима потокового вывода"
 	case "slash.diff":
@@ -976,9 +974,6 @@ func ruCatalog(key string) string {
 		return "## Накопленные инсайты запуска\n\n"
 	case "reflect.memory_location":
 		return "Расположение памяти: %s\n"
-
-	case "knight.unavailable":
-		return "Knight недоступен"
 
 	case "pairing.rejected":
 		return "Текущий запрос на сопряжение был отклонён. Инициируйте заново для продолжения."

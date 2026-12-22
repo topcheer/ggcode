@@ -29,7 +29,6 @@ func deOnboardTexts() map[string]string {
 		"mode_auto":        "automatisch ausführen, riskante Vorgänge bestätigen",
 		"mode_bypass":      "alles automatisch ausführen",
 		"mode_autopilot":   "voll autonomer Agent",
-		"knight":           "Knight-Agent：",
 		"a2a":              "A2A-Server：",
 		"step_im":          "IM-Kanäle konfigurieren (Enter zum Fertigstellen, S zum Überspringen)",
 		"im_telegram":      "Telegram",

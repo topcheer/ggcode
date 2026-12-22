@@ -162,8 +162,6 @@ func MergeInstance(global, instance *Config) {
 		global.instanceFields["plugins"] = true
 	}
 
-	mergeKnightConfig(&global.KnightConfig, &instance.KnightConfig, global.instanceFields, explicit)
-
 	mergeA2AConfigFields(&global.A2A, &instance.A2A, global.instanceFields, explicit)
 
 	mergeSubAgentConfig(&global.SubAgents, &instance.SubAgents, global.instanceFields)
@@ -224,47 +222,6 @@ func mergeIMConfig(global, instance *IMConfig, tracked map[string]bool) {
 			global.Adapters[k] = v
 			tracked["im"] = true
 		}
-	}
-}
-
-func mergeKnightConfig(global, instance *KnightConfig, tracked map[string]bool, explicit func(string) bool) {
-
-	if !global.Enabled && instance.Enabled {
-
-		global.Enabled = instance.Enabled
-		tracked["knight"] = true
-	} else if explicit("knight.enabled") && global.Enabled != instance.Enabled {
-		global.Enabled = instance.Enabled
-		tracked["knight"] = true
-	}
-
-	if global.TrustLevel == "" && instance.TrustLevel != "" || explicit("knight.trust_level") {
-		global.TrustLevel = instance.TrustLevel
-		tracked["knight"] = true
-	}
-	if global.DailyTokenBudget == 0 && instance.DailyTokenBudget != 0 || explicit("knight.daily_token_budget") {
-		global.DailyTokenBudget = instance.DailyTokenBudget
-		tracked["knight"] = true
-	}
-	if global.IdleDelaySec == 0 && instance.IdleDelaySec != 0 || explicit("knight.idle_delay_sec") {
-		global.IdleDelaySec = instance.IdleDelaySec
-		tracked["knight"] = true
-	}
-	if len(global.Capabilities) == 0 && len(instance.Capabilities) > 0 {
-		global.Capabilities = instance.Capabilities
-		tracked["knight"] = true
-	}
-	if global.Vendor == "" && instance.Vendor != "" {
-		global.Vendor = instance.Vendor
-		tracked["knight"] = true
-	}
-	if global.Endpoint == "" && instance.Endpoint != "" {
-		global.Endpoint = instance.Endpoint
-		tracked["knight"] = true
-	}
-	if global.Model == "" && instance.Model != "" {
-		global.Model = instance.Model
-		tracked["knight"] = true
 	}
 }
 

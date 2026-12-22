@@ -132,6 +132,11 @@ def wait_for_healthz(base_url: str, timeout: float = 30.0) -> bool:
 
 TASK_IDLE_TIMEOUT = 30.0
 
+# Single eval mode label: used for output file stems ({mode}.csv, scorecard,
+# logs/<mode>/) and the trend.jsonl "mode" field. There is no assisted arm to
+# compare against any more, so the former baseline/assisted mode switch is gone.
+EVAL_MODE = "agent"
+
 def consume_sse_events(
     base_url: str,
     llm: LLMClient,
@@ -141,7 +146,6 @@ def consume_sse_events(
 ) -> dict:
     summary = {
         "rounds": 0,
-        "knight_reports": 0,
         "tool_calls": 0,
         "tool_errors": 0,
         "ask_user_count": 0,
@@ -193,9 +197,6 @@ def consume_sse_events(
                     elif event_type == "round_done":
                         summary["rounds"] += 1
                         seen_round_done = True
-
-                    elif event_type == "knight_report":
-                        summary["knight_reports"] += 1
 
                     elif event_type == "tool_result":
                         summary["tool_calls"] += 1
@@ -362,7 +363,7 @@ def run_task(
             print(f"[eval] SSE worker error: {e}")
             traceback.print_exc()
             sse_result[0] = {
-                "rounds": 0, "knight_reports": 0, "tool_calls": 0,
+                "rounds": 0, "tool_calls": 0,
                 "tool_errors": 0, "ask_user_count": 0, "text_chunks": 0,
                 "timed_out": False, "completed": False, "events": [],
             }
@@ -402,7 +403,7 @@ def run_task(
 
     sse_thread.join(timeout=timeout + 60)
     summary = sse_result[0] or {
-        "rounds": 0, "knight_reports": 0, "tool_calls": 0,
+        "rounds": 0, "tool_calls": 0,
         "tool_errors": 0, "ask_user_count": 0, "text_chunks": 0,
         "timed_out": True, "completed": False, "events": [],
     }
@@ -443,7 +444,6 @@ def run_task(
         "tool_calls": metrics.get("total_tool_calls", summary["tool_calls"]),
         "tool_errors": metrics.get("tool_errors", summary["tool_errors"]),
         "ask_user_count": metrics.get("ask_user_count", summary["ask_user_count"]),
-        "knight_reports": summary["knight_reports"],
         "user_messages": metrics.get("user_messages", 1),
         "rework_count": metrics.get("rework_count", 0),
         "verify_status": verify_status,
@@ -454,70 +454,70 @@ def run_task(
     status = "DONE" if success else ("TIMEOUT" if summary["timed_out"] else "PARTIAL")
     print(f"[eval] Task {task_id} {status}: elapsed={result['elapsed_sec']}s "
           f"tools={result['tool_calls']} errors={result['tool_errors']} "
-          f"rounds={result['rounds']} knight={result['knight_reports']}")
+          f"rounds={result['rounds']}")
 
     return result
 
-def compute_knight_score(baseline: list[dict], knight: list[dict]) -> dict:
-    if not baseline or not knight:
+# Aggregate agent score from a (baseline, candidate) pair of collapsed result
+# lists. The `knight_score` key is deliberately kept: it is the persisted metric
+# name the regression gate and committed baselines read (trend.jsonl `score`).
+# Weights sum to 0.90 - the former 0.10 skill-report term went away with the
+# assisted mode; the remaining weights are unchanged.
+def compute_score(baseline: list[dict], candidate: list[dict]) -> dict:
+    if not baseline or not candidate:
         return {"knight_score": 0, "note": "insufficient data"}
 
     baseline_map = {r["task_id"]: r for r in baseline}
-    knight_map = {r["task_id"]: r for r in knight}
-    common_ids = set(baseline_map) & set(knight_map)
+    candidate_map = {r["task_id"]: r for r in candidate}
+    common_ids = set(baseline_map) & set(candidate_map)
     if not common_ids:
         return {"knight_score": 0, "note": "no common tasks"}
 
     n = len(common_ids)
 
     b_success = sum(1 for tid in common_ids if baseline_map[tid].get("success"))
-    k_success = sum(1 for tid in common_ids if knight_map[tid].get("success"))
-    success_delta = (k_success - b_success) / n
+    c_success = sum(1 for tid in common_ids if candidate_map[tid].get("success"))
+    success_delta = (c_success - b_success) / n
 
     def avg_improvement(key, higher_is_better=False):
         vals = []
         for tid in common_ids:
             b_v = baseline_map[tid].get(key, 0)
-            k_v = knight_map[tid].get(key, 0)
+            c_v = candidate_map[tid].get(key, 0)
             base = max(b_v, 1)
             if higher_is_better:
-                vals.append((k_v - b_v) / base)
+                vals.append((c_v - b_v) / base)
             else:
-                vals.append((b_v - k_v) / base)
+                vals.append((b_v - c_v) / base)
         return sum(vals) / len(vals) if vals else 0
 
     time_avg = avg_improvement("elapsed_sec")
     tool_avg = avg_improvement("tool_calls")
     turn_avg = avg_improvement("rounds")
 
-    k_reports = sum(knight_map[tid].get("knight_reports", 0) for tid in common_ids)
-    skill_rate = min(k_reports / max(n, 1), 1.0)
-
-    k_errors = sum(knight_map[tid].get("tool_errors", 0) for tid in common_ids)
+    c_errors = sum(candidate_map[tid].get("tool_errors", 0) for tid in common_ids)
     b_errors = sum(baseline_map[tid].get("tool_errors", 0) for tid in common_ids)
-    trust = max(0, (b_errors - k_errors)) / max(b_errors, 1)
+    trust = max(0, (b_errors - c_errors)) / max(b_errors, 1)
 
-    knight_score = (
+    score = (
         0.35 * max(min(success_delta, 1), -1)
         + 0.20 * max(min(time_avg, 1), -1)
         + 0.15 * max(min(tool_avg, 1), -1)
         + 0.10 * max(min(turn_avg, 1), -1)
-        + 0.10 * skill_rate
         + 0.10 * max(min(trust, 1), 0)
     )
 
     return {
-        "knight_score": round(knight_score, 4),
+        "knight_score": round(score, 4),
         "success_delta": round(success_delta, 4),
         "time_improvement": round(time_avg, 4),
         "tool_reduction": round(tool_avg, 4),
         "turn_reduction": round(turn_avg, 4),
-        "skill_rate": round(skill_rate, 4),
         "trust_score": round(trust, 4),
         "baseline_success_rate": round(b_success / n, 4),
-        "knight_success_rate": round(k_success / n, 4),
+        "candidate_success_rate": round(c_success / n, 4),
 
-        "pass_at_k": round(k_success / n, 4),
+        "pass_at_k": round(c_success / n, 4),
         "n_tasks": n,
     }
 
@@ -539,7 +539,7 @@ def collapse_repeats(results: list[dict]) -> list[dict]:
 
     mean_fields = (
         "elapsed_sec", "tool_calls", "tool_errors", "ask_user_count",
-        "rounds", "knight_reports", "user_messages", "rework_count",
+        "rounds", "user_messages", "rework_count",
     )
     collapsed: list[dict] = []
     for base in order:
@@ -567,18 +567,18 @@ def collapse_repeats(results: list[dict]) -> list[dict]:
 
 def write_scorecard(path: str, results: list[dict], score: dict, mode: str):
     with open(path, "w") as f:
-        f.write(f"# Knight Evaluation Scorecard ({mode})\n\n")
+        f.write(f"# Agent Evaluation Scorecard ({mode})\n\n")
         f.write(f"**Date:** {time.strftime('%Y-%m-%d %H:%M')}\n")
         f.write(f"**Tasks:** {len(results)}\n")
         f.write(f"**Mode:** {mode}\n\n")
 
-        f.write("## Knight Score\n\n")
+        f.write("## Score\n\n")
         for k, v in score.items():
             f.write(f"- **{k}:** {v}\n")
 
         f.write("\n## Per-Task Results\n\n")
-        f.write("| Task | Type | Success | Elapsed | Tools | Errors | Rounds | Knight |\n")
-        f.write("|------|------|---------|---------|-------|--------|--------|--------|\n")
+        f.write("| Task | Type | Success | Elapsed | Tools | Errors | Rounds |\n")
+        f.write("|------|------|---------|---------|-------|--------|--------|\n")
         for r in results:
             f.write(
                 f"| {r['task_id']} | {r.get('task_type', '')} | "
@@ -586,8 +586,7 @@ def write_scorecard(path: str, results: list[dict], score: dict, mode: str):
                 f"{r.get('elapsed_sec', 0):.1f}s | "
                 f"{r.get('tool_calls', 0)} | "
                 f"{r.get('tool_errors', 0)} | "
-                f"{r.get('rounds', 0)} | "
-                f"{r.get('knight_reports', 0)} |\n"
+                f"{r.get('rounds', 0)} |\n"
             )
 
         successes = [r for r in results if r.get("success")]
@@ -615,7 +614,6 @@ def write_scorecard(path: str, results: list[dict], score: dict, mode: str):
 
 def generate_config(
     output_path: str,
-    mode: str,
     port_file: str,
     metrics_path: str,
 ):
@@ -624,20 +622,6 @@ def generate_config(
         "endpoint": "cn-coding-openai",
         "model": "glm-5-turbo",
     }
-
-    if mode == "knight":
-        config["knight"] = {
-            "enabled": True,
-            "trust_level": "staged",
-            "model": "glm-5-air",
-            "idle_delay_sec": 60,
-            "capabilities": [
-                "skill_creation",
-                "skill_validation",
-                "regression_testing",
-                "doc_sync",
-            ],
-        }
 
     config["im"] = {
         "enabled": True,
@@ -660,18 +644,6 @@ def generate_config(
         f.write(f"endpoint: {config['endpoint']}\n")
         f.write(f"model: {config['model']}\n\n")
 
-        if "knight" in config:
-            k = config["knight"]
-            f.write("knight:\n")
-            f.write(f"  enabled: {str(k['enabled']).lower()}\n")
-            f.write(f"  trust_level: {k['trust_level']}\n")
-            f.write(f"  model: {k['model']}\n")
-            f.write(f"  idle_delay_sec: {k['idle_delay_sec']}\n")
-            f.write("  capabilities:\n")
-            for cap in k["capabilities"]:
-                f.write(f"    - {cap}\n")
-            f.write("\n")
-
         im = config["im"]
         f.write("im:\n")
         f.write(f"  enabled: {str(im['enabled']).lower()}\n")
@@ -689,7 +661,7 @@ def generate_config(
 CSV_FIELDS = [
     "run_id", "phase", "mode", "task_id", "task_type",
     "success", "timed_out", "elapsed_sec", "tool_calls",
-    "tool_errors", "ask_user_count", "knight_reports",
+    "tool_errors", "ask_user_count",
     "user_messages", "rounds", "rework_count",
     "verify_status", "verify_detail", "failure_mode",
 ]
@@ -763,7 +735,7 @@ def run_single_mode(
         port_file = str((out_dir / f".{mode}-port").resolve())
         metrics_path = str((out_dir / f"{mode}-metrics.json").resolve())
         config_path = str((out_dir / f"{mode}-config.yaml").resolve())
-        generate_config(config_path, mode, port_file, metrics_path)
+        generate_config(config_path, port_file, metrics_path)
 
         proc = start_daemon(config_path, port_file, working_dir or os.getcwd())
         base_url, shutdown_token = read_port_file(port_file)
@@ -801,7 +773,7 @@ def run_single_mode(
 
     score_path = str(out_dir / f"{mode}.scorecard.md")
     collapsed = collapse_repeats(results)
-    score = compute_knight_score(collapsed, collapsed)
+    score = compute_score(collapsed, collapsed)
     score["flaky_tasks"] = sorted(c["task_id"] for c in collapsed if c.get("flaky"))
     write_scorecard(score_path, results, score, mode)
     if trend_spec:
@@ -823,44 +795,12 @@ def git_reset_workdir(workdir: str):
     except Exception as e:
         print(f"[eval] WARNING: git reset failed: {e}")
 
-def write_ab_scorecard(score_path: str, tasks: list, baseline_results: list,
-                       knight_results: list, score: dict):
-    with open(score_path, "w") as f:
-        f.write("# Knight A/B Comparison\n\n")
-        f.write(f"**Date:** {time.strftime('%Y-%m-%d %H:%M')}\n")
-        f.write(f"**Baseline tasks:** {len(baseline_results)}\n")
-        f.write(f"**Knight tasks:** {len(knight_results)}\n\n")
-
-        f.write("## Knight Score\n\n")
-        for k, v in score.items():
-            f.write(f"- **{k}:** {v}\n")
-
-        f.write("\n## Head-to-Head\n\n")
-        f.write("| Task | B.Success | B.Tools | B.Time | K.Success | K.Tools | K.Time | Delta |\n")
-        f.write("|------|-----------|---------|--------|-----------|---------|--------|-------|\n")
-        b_map = {r["task_id"]: r for r in baseline_results}
-        k_map = {r["task_id"]: r for r in knight_results}
-        for tid in [t["id"] for t in tasks]:
-            b = b_map.get(tid, {})
-            k = k_map.get(tid, {})
-            b_s = "PASS" if b.get("success") else "FAIL"
-            k_s = "PASS" if k.get("success") else "FAIL"
-            delta = ""
-            if b.get("tool_calls") and k.get("tool_calls"):
-                d = b["tool_calls"] - k["tool_calls"]
-                delta = f"{d:+d} tools"
-            f.write(
-                f"| {tid} | {b_s} | {b.get('tool_calls', 0)} | "
-                f"{b.get('elapsed_sec', 0):.1f}s | {k_s} | "
-                f"{k.get('tool_calls', 0)} | {k.get('elapsed_sec', 0):.1f}s | {delta} |\n"
-            )
-
 def write_final_report(path: str, all_results: list, duration_hours: float):
     total_execs = sum(len(res) for _, _, res in all_results)
     total_pass = sum(1 for _, _, res in all_results for r in res if r.get("success"))
 
     with open(path, "w") as f:
-        f.write("# Knight Multi-Round Evaluation Report\n\n")
+        f.write("# Agent Multi-Round Evaluation Report\n\n")
         f.write(f"**Duration:** {duration_hours:.1f} hours\n")
         f.write(f"**Total task executions:** {total_execs}\n")
         f.write(f"**Overall success rate:** {total_pass}/{total_execs} "
@@ -869,7 +809,7 @@ def write_final_report(path: str, all_results: list, duration_hours: float):
         rounds_seen = set(rn for rn, _, _ in all_results)
         f.write(f"**Rounds completed:** {len(rounds_seen)}\n\n")
 
-        for mode in ["baseline", "knight"]:
+        for mode in sorted({m for _, m, _ in all_results}):
             mode_results = [r for _, m, res in all_results if m == mode for r in res]
             if not mode_results:
                 continue
@@ -898,14 +838,10 @@ def write_final_report(path: str, all_results: list, duration_hours: float):
     print(f"[eval] Final report saved to {path}")
 
 def main():
-    parser = argparse.ArgumentParser(description="Knight evaluation orchestrator")
+    parser = argparse.ArgumentParser(description="Agent evaluation orchestrator")
     parser.add_argument("--base-url", help="Dummy adapter base URL")
     parser.add_argument("--port-file", help="Path to dummy adapter port file")
     parser.add_argument("--output", required=True, help="Output directory for CSVs and scorecards")
-    parser.add_argument("--mode", default="knight", choices=["baseline", "knight"],
-                        help="Eval mode")
-    parser.add_argument("--ab", action="store_true",
-                        help="Run A/B comparison (baseline then knight)")
     parser.add_argument("--auto", action="store_true",
                         help="Auto-start/stop ggcode daemon")
     parser.add_argument("--run-id", default=time.strftime("%Y%m%d-%H%M%S"),
@@ -1009,14 +945,13 @@ def main():
         max_rounds = args.rounds
         deadline = None
 
-    mode_label = "A/B" if args.ab else args.mode
     duration_label = f"{args.duration}h" if use_duration else f"{max_rounds} rounds"
     print(f"\n{'#'*60}")
-    print(f"  Knight Evaluation - {args.templates}")
+    print(f"  Agent Evaluation - {args.templates}")
     print(f"  Tasks: {len(tasks)} | Templates: {args.templates} | Repeat: {args.repeat}")
     print(f"  Workdir: {working_dir}")
     print(f"  Output: {args.output}")
-    print(f"  Mode: {mode_label}")
+    print(f"  Mode: {EVAL_MODE}")
     print(f"  Duration: {duration_label}")
     print(f"{'#'*60}")
 
@@ -1044,45 +979,17 @@ def main():
         round_run_id = f"{args.run_id}-r{round_num:03d}"
 
         try:
-            if args.ab:
-
-                baseline_results = run_single_mode(
-                    "baseline", tasks, llm, args.output, round_run_id,
-                    auto=args.auto, working_dir=working_dir, trend_spec=None,
-                    repeat=args.repeat,
-                )
-                all_results.append((round_num, "baseline", baseline_results))
-
-                print(f"\n[eval] Baseline complete. Starting Knight mode...")
-                time.sleep(2)
-
-                knight_results = run_single_mode(
-                    "knight", tasks, llm, args.output, round_run_id,
-                    auto=args.auto, working_dir=working_dir,
-                    trend_spec=None if args.no_trend else {
-                        "task_set": args.templates, "task_version": task_version,
-                        "meta": {"sample": args.sample, "repeat": args.repeat, "ab": True},
-                    },
-                    repeat=args.repeat,
-                )
-                all_results.append((round_num, "knight", knight_results))
-
-                score = compute_knight_score(
-                    collapse_repeats(baseline_results), collapse_repeats(knight_results))
-                score_path = str(Path(args.output) / f"round-{round_num:03d}-ab.scorecard.md")
-                write_ab_scorecard(score_path, tasks, baseline_results, knight_results, score)
-
-            elif args.auto:
+            if args.auto:
                 results = run_single_mode(
-                    args.mode, tasks, llm, args.output, round_run_id,
+                    EVAL_MODE, tasks, llm, args.output, round_run_id,
                     auto=True, working_dir=working_dir,
                     trend_spec=None if args.no_trend else {
                         "task_set": args.templates, "task_version": task_version,
-                        "meta": {"sample": args.sample, "repeat": args.repeat, "ab": False},
+                        "meta": {"sample": args.sample, "repeat": args.repeat},
                     },
                     repeat=args.repeat,
                 )
-                all_results.append((round_num, args.mode, results))
+                all_results.append((round_num, EVAL_MODE, results))
 
             else:
 
@@ -1100,8 +1007,8 @@ def main():
 
                 out_dir = Path(args.output)
                 out_dir.mkdir(parents=True, exist_ok=True)
-                csv_path = str(out_dir / f"{args.mode}.csv")
-                log_dir = str(out_dir / "logs" / args.mode)
+                csv_path = str(out_dir / f"{EVAL_MODE}.csv")
+                log_dir = str(out_dir / "logs" / EVAL_MODE)
                 Path(log_dir).mkdir(parents=True, exist_ok=True)
 
                 write_csv_header(csv_path)
@@ -1118,15 +1025,15 @@ def main():
                         log_file = f"{log_dir}/{args.run_id}_{t['id']}.ndjson"
                         result = run_task(base_url, t, llm, log_file, working_dir=working_dir)
                         result["run_id"] = args.run_id
-                        result["phase"] = args.mode
-                        result["mode"] = args.mode
+                        result["phase"] = EVAL_MODE
+                        result["mode"] = EVAL_MODE
                         results.append(result)
                         append_csv_row(csv_path, result)
 
-                score_path = str(out_dir / f"{args.mode}.scorecard.md")
-                score = compute_knight_score(collapse_repeats(results), collapse_repeats(results))
-                write_scorecard(score_path, results, score, args.mode)
-                all_results.append((round_num, args.mode, results))
+                score_path = str(out_dir / f"{EVAL_MODE}.scorecard.md")
+                score = compute_score(collapse_repeats(results), collapse_repeats(results))
+                write_scorecard(score_path, results, score, EVAL_MODE)
+                all_results.append((round_num, EVAL_MODE, results))
                 break
 
         except Exception as e:
@@ -1144,14 +1051,6 @@ def main():
         duration_h = (time.time() - start_time) / 3600
         report_path = str(Path(args.output) / "final-report.md")
         write_final_report(report_path, all_results, duration_h)
-
-        if args.ab:
-            agg_b = [r for _, m, res in all_results if m == "baseline" for r in res]
-            agg_k = [r for _, m, res in all_results if m == "knight" for r in res]
-            if agg_b and agg_k:
-                agg_score = compute_knight_score(collapse_repeats(agg_b), collapse_repeats(agg_k))
-                agg_path = str(Path(args.output) / "ab-comparison.scorecard.md")
-                write_ab_scorecard(agg_path, tasks, agg_b, agg_k, agg_score)
 
     print(f"\n{'#'*60}")
     print(f"  EVALUATION COMPLETE")

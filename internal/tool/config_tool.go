@@ -41,7 +41,7 @@ func (t ConfigTool) Parameters() json.RawMessage {
 			},
 			"list": {
 				"type": "boolean",
-				"description": "List all settings. Optionally filter by section: 'core', 'api_key', 'vendors', 'mcp', 'im', 'a2a', 'knight' 'oauth', 'runtime'. Empty string or omitted lists everything."
+				"description": "List all settings. Optionally filter by section: 'core', 'api_key', 'vendors', 'mcp', 'im', 'a2a', 'oauth', 'runtime'. Empty string or omitted lists everything."
 			},
 			"delete": {
 				"type": "boolean",

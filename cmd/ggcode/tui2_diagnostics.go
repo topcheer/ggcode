@@ -5,13 +5,10 @@ import (
 	"strconv"
 	"strings"
 
-	"context"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
-	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/cost"
-	"github.com/topcheer/ggcode/internal/knight"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/runeval"
@@ -22,15 +19,13 @@ import (
 // openTUIDiagnostic dispatches /evidence, /why, /refusals, /traj,
 // /export-training and /runreport to the same agent helpers used by the
 // legacy Bubble Tea TUI.
-func openTUIDiagnostic(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, workingDir, kind, arg string, k *knight.Knight, hub *lanchat.Hub, cfg *config.Config) (string, error) {
+func openTUIDiagnostic(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, workingDir, kind, arg string, hub *lanchat.Hub) (string, error) {
 	if ag == nil {
 		return "", fmt.Errorf("agent unavailable")
 	}
 	switch kind {
 	case "cost":
 		return openTUICostReport(backend, arg), nil
-	case "knight":
-		return openTUIKnightReport(k, cfg, arg), nil
 	case "lanchat":
 		return openTUILanChatReport(hub, arg), nil
 	case "evidence":
@@ -305,186 +300,6 @@ func humanTokens(n int) string {
 		return fmt.Sprintf("%.1fk", float64(n)/1_000)
 	default:
 		return fmt.Sprintf("%d", n)
-	}
-}
-
-// openTUIKnightReport renders Knight guardian status/subcommands for /knight.
-func openTUIKnightReport(k *knight.Knight, cfg *config.Config, arg string) string {
-	fields := strings.Fields(arg)
-	sub := "status"
-	if len(fields) > 0 {
-		sub = strings.ToLower(fields[0])
-	}
-	if sub == "on" || sub == "off" {
-		enable := sub == "on"
-		if cfg == nil {
-			return "Config is not available."
-		}
-		if err := cfg.SaveKnightEnabled(enable); err != nil {
-			return fmt.Sprintf("Failed to update Knight setting: %v", err)
-		}
-		if k == nil {
-			if enable {
-				return "Knight enabled. Restart to apply."
-			}
-			return "Knight disabled. Restart to apply."
-		}
-		if enable {
-			if err := k.Enable(context.Background()); err != nil {
-				return fmt.Sprintf("Knight config saved, but failed to start: %v", err)
-			}
-			return "Knight enabled and started."
-		}
-		k.Disable()
-		return "Knight disabled and stopped."
-	}
-	if k == nil {
-		return "Knight is not available in this session."
-	}
-	switch sub {
-	case "status", "":
-		lines := []string{"Knight status: " + k.Status()}
-		if k.Running() {
-			lines = append(lines, "running: yes")
-		} else {
-			lines = append(lines, "running: no")
-		}
-		used, remaining, limit := k.BudgetStatus()
-		if limit == 0 {
-			lines = append(lines, fmt.Sprintf("budget: %d tokens used / unlimited", used))
-		} else {
-			lines = append(lines, fmt.Sprintf("budget: %d used / %d remaining / %d total", used, remaining, limit))
-		}
-		if q := k.Queue(); q != nil {
-			if items, err := q.List(); err == nil {
-				lines = append(lines, fmt.Sprintf("queued candidates: %d", len(items)))
-			}
-		}
-		if idx := k.Index(); idx != nil {
-			if active, err := idx.ActiveSkills(); err == nil {
-				lines = append(lines, fmt.Sprintf("active skills: %d", len(active)))
-			}
-			if staging, err := idx.StagingSkills(); err == nil {
-				lines = append(lines, fmt.Sprintf("staging skills: %d", len(staging)))
-			}
-		}
-		return strings.Join(lines, "\n")
-	case "budget":
-		used, remaining, limit := k.BudgetStatus()
-		if limit == 0 {
-			return fmt.Sprintf("Knight budget: %d tokens used / unlimited", used)
-		}
-		return fmt.Sprintf("Knight budget: %d used / %d remaining / %d total", used, remaining, limit)
-	case "queue":
-		q := k.Queue()
-		if q == nil {
-			return "No Knight queue available."
-		}
-		items, err := q.List()
-		if err != nil {
-			return fmt.Sprintf("Error: %v", err)
-		}
-		if len(items) == 0 {
-			return "No deferred Knight candidates."
-		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "Deferred Knight candidates (%d):\n", len(items))
-		for _, item := range items {
-			age := "new"
-			if !item.FirstQueuedAt.IsZero() {
-				age = fmt.Sprintf("%dd", int(time.Since(item.FirstQueuedAt).Hours()/24))
-			}
-			fmt.Fprintf(&b, "  • %s:%s [priority=%.1f, touches=%d, age=%s, category=%s, evidence=%d]\n", item.Scope, item.Name, item.QueuePriority, item.QueueTouchCount, age, item.Category, item.EvidenceCount)
-		}
-		return strings.TrimRight(b.String(), "\n")
-	case "skills":
-		idx := k.Index()
-		if idx == nil {
-			return "Knight skill index unavailable."
-		}
-		active, _ := idx.ActiveSkills()
-		if len(active) == 0 {
-			return "No active Knight skills."
-		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "Active Knight skills (%d):\n", len(active))
-		for _, s := range active {
-			status := "✓"
-			if s.Meta.Frozen {
-				status = "🔒"
-			}
-			ref := knight.FormatSkillRefForDisplay(s.Scope, s.Name)
-			used, _, _ := k.SkillUsage(ref)
-			exposed, _ := k.SkillPromptExposure(ref)
-			okN, failN := k.SkillPromptOutcome(ref)
-			fmt.Fprintf(&b, "  %s %s (%s): %s [shown=%d, runs=+%d/-%d, used=%d]\n", status, s.Name, s.Scope, s.Meta.Description, exposed, okN, failN, used)
-		}
-		return strings.TrimRight(b.String(), "\n")
-	case "staging":
-		idx := k.Index()
-		if idx == nil {
-			return "Knight skill index unavailable."
-		}
-		staging, _ := idx.StagingSkills()
-		if len(staging) == 0 {
-			return "No staging Knight skills."
-		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "Staging Knight skills (%d):\n", len(staging))
-		for _, s := range staging {
-			fmt.Fprintf(&b, "  • %s (%s): %s\n", s.Name, s.Scope, s.Meta.Description)
-		}
-		return strings.TrimRight(b.String(), "\n")
-	case "policies":
-		policies := k.AutoPolicies()
-		if len(policies) == 0 {
-			return "No Knight auto policies configured."
-		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "Knight auto policies (%d):\n", len(policies))
-		for _, p := range policies {
-			eff := "active"
-			if !p.Effective {
-				eff = "inactive"
-				if p.Reason != "" {
-					eff += ": " + p.Reason
-				}
-			}
-			fmt.Fprintf(&b, "  • %s [%s] (%s): %s Guardrail: %s\n", p.Name, p.Mode, eff, p.Description, p.Guardrail)
-		}
-		return strings.TrimRight(b.String(), "\n")
-	case "memory":
-		entries, err := k.RecentSemanticMemory(20)
-		if err != nil {
-			return fmt.Sprintf("Error: %v", err)
-		}
-		if len(entries) == 0 {
-			return "No Knight semantic memory yet."
-		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "Knight semantic memory (%d):\n", len(entries))
-		for _, e := range entries {
-			when := ""
-			if !e.Time.IsZero() {
-				when = e.Time.Format("2006-01-02 15:04") + " "
-			}
-			fmt.Fprintf(&b, "  • %s[%s] %s\n", when, e.Kind, e.Summary)
-		}
-		return strings.TrimRight(b.String(), "\n")
-	case "audit":
-		report, err := k.RunGovernanceAudit(30 * 24 * time.Hour)
-		if err != nil {
-			return fmt.Sprintf("Error: %v", err)
-		}
-		return report.FormatHuman()
-	case "reflect":
-		report, err := k.RunSelfReflection(context.Background(), 7*24*time.Hour)
-		if err != nil {
-			return fmt.Sprintf("Error: %v", err)
-		}
-		return report.FormatHuman()
-	default:
-		return "Knight commands: status, budget, queue, skills, staging, policies, memory, audit, reflect, on, off"
 	}
 }
 

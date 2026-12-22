@@ -29,7 +29,6 @@ func viOnboardTexts() map[string]string {
 		"mode_auto":        "tự động thực thi, xác nhận thao tác rủi ro",
 		"mode_bypass":      "tự động thực thi mọi thứ",
 		"mode_autopilot":   "tác nhân hoàn toàn tự chủ",
-		"knight":           "Tác nhân Knight：",
 		"a2a":              "Máy chủ A2A：",
 		"step_im":          "Cấu hình kênh IM (Enter để hoàn tất, S để bỏ qua)",
 		"im_telegram":      "Telegram",

@@ -14,7 +14,6 @@ var instanceResetManagedKeys = []string{
 }
 
 var instanceResetNestedKeys = map[string][]string{
-	"knight":    {"trust_level", "daily_token_budget", "idle_delay_sec"},
 	"subagents": {"max_concurrent", "timeout"},
 	"swarm":     {"max_teammates_per_team", "teammate_timeout", "inbox_size", "poll_interval"},
 

@@ -37,16 +37,16 @@ def validate_template(module_name: str) -> list[str]:
         timeout = task.get("timeout_sec")
         if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout <= 0:
             errors.append(f"{module_name}[{i}] ({tid or '?'}): timeout_sec must be a positive int, got {timeout!r}")
-        for flag in ("expect_ask_user", "expect_knight"):
+        for flag in ("expect_ask_user",):
             if flag in task and not isinstance(task[flag], bool):
                 errors.append(f"{module_name}[{i}] ({tid or '?'}): {flag} must be bool, got {task[flag]!r}")
     return errors
 
-def smoke_compute_knight_score() -> list[str]:
-    from run_eval import compute_knight_score
+def smoke_compute_score() -> list[str]:
+    from run_eval import compute_score
 
     errors = []
-    empty = compute_knight_score([], [])
+    empty = compute_score([], [])
     if empty.get("knight_score") != 0 or "note" not in empty:
         errors.append(f"empty-input contract broken: {empty!r}")
 
@@ -54,18 +54,21 @@ def smoke_compute_knight_score() -> list[str]:
         "task_id": "t1", "success": True, "elapsed_sec": 100,
         "tool_calls": 20, "rounds": 5, "tool_errors": 4,
     }]
-    knight = [{
+    candidate = [{
         "task_id": "t1", "success": True, "elapsed_sec": 50,
-        "tool_calls": 10, "rounds": 4, "tool_errors": 0, "knight_reports": 1,
+        "tool_calls": 10, "rounds": 4, "tool_errors": 0,
     }]
-    got = compute_knight_score(baseline, knight)
-    expected = 0.395
+    # hand-computed: success_delta 0 -> 0; time (100-50)/100=.5 -> .20*.5=.10;
+    # tools (20-10)/20=.5 -> .15*.5=.075; rounds (5-4)/5=.2 -> .10*.2=.02;
+    # trust (4-0)/4=1 -> .10; total .295
+    got = compute_score(baseline, candidate)
+    expected = 0.295
     if abs(got.get("knight_score", -1) - expected) > 1e-9:
         errors.append(
             f"score formula drifted: got {got.get('knight_score')!r}, expected {expected} "
             f"(if re-weighted intentionally, update the hand-computed expectation here)"
         )
-    if got.get("n_tasks") != 1 or got.get("knight_success_rate") != 1.0:
+    if got.get("n_tasks") != 1 or got.get("candidate_success_rate") != 1.0:
         errors.append(f"aux fields wrong: {got!r}")
     return errors
 
@@ -77,9 +80,9 @@ def main() -> int:
         except Exception as exc:
             all_errors.append(f"{module}: import failed: {exc}")
     try:
-        all_errors += smoke_compute_knight_score()
+        all_errors += smoke_compute_score()
     except Exception as exc:
-        all_errors.append(f"compute_knight_score smoke raised: {exc}")
+        all_errors.append(f"compute_score smoke raised: {exc}")
 
     if all_errors:
         print("[eval-check] FAILED:")

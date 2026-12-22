@@ -59,11 +59,6 @@ export const sessionsApi = {
   history: () => api.get<unknown[]>("/api/chat/history"),
 };
 
-export const knightApi = {
-  get: () => api.get<Record<string, unknown>>("/api/knight"),
-  skills: () => api.get<Record<string, unknown>>("/api/knight/skills"),
-};
-
 export const generalApi = {
   get: () => api.get<Record<string, unknown>>("/api/general"),
 };

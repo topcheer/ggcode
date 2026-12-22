@@ -29,7 +29,6 @@ func ruOnboardTexts() map[string]string {
 		"mode_auto":        "автовыполнение, подтверждение рискованных операций",
 		"mode_bypass":      "автовыполнение всего",
 		"mode_autopilot":   "полностью автономный агент",
-		"knight":           "Агент Knight：",
 		"a2a":              "Сервер A2A：",
 		"step_im":          "Настройка IM-каналов (Enter для завершения, S для пропуска)",
 		"im_telegram":      "Telegram",

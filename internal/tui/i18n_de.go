@@ -682,8 +682,6 @@ func deCatalog(key string) string {
 		return "WhatsApp-Kanalbindung verwalten"
 	case "slash.impersonate":
 		return "CLI-Tool für Shell-Prompt-Anzeige imitieren"
-	case "slash.knight":
-		return "Autonomen Hintergrund-Agent verwalten"
 	case "slash.stream":
 		return "Streaming-Ausgabemodus konfigurieren"
 	case "slash.diff":
@@ -999,9 +997,6 @@ Maus:
 		return "## Gesammelte Lauf-Einsichten\n\n"
 	case "reflect.memory_location":
 		return "Memory-Speicherort: %s\n"
-
-	case "knight.unavailable":
-		return "Knight ist nicht verfügbar"
 
 	case "pairing.rejected":
 		return "Die aktuelle Pairing-Anfrage wurde abgelehnt. Bitte neu initiieren, um fortzufahren."

@@ -30,8 +30,8 @@
 │ 状态点  │ │ @mention · 模型 · 发送/停止   │ │          │
 └────────┴─┴──────────────────────────┴─┴──────────┘
 ```
-- **首屏 = WelcomeScreen**：居中大 composer + 快捷入口（现有 7 个设置域收进右上齿轮，不占主导航）
-- 七大域（config/vendors/mcp/im/a2a/sessions/knight）保留为设置页子路由，视觉降权
+- **首屏 = WelcomeScreen**：居中大 composer + 快捷入口（现有 6 个设置域收进右上齿轮，不占主导航）
+- 六大域（config/vendors/mcp/im/a2a/sessions）保留为设置页子路由，视觉降权
 - 侧栏 Pane 按需弹出（diff 预览/文件树），移动端降级为底部抽屉
 - 键盘映射表（全流程键盘可达）
 
@@ -184,7 +184,7 @@
 **阶段**（每阶段独立可验收，文件级改动清单）：
 - **P0 骨架**（验收：双主题目检+路由骨架可导航）：新建 `web/`（Vite 脚手架：`package.json`/`vite.config.ts`（dev proxy→:8090 或现 webui 端口）/`tsconfig.json`）；`web/src/styles/tokens.css`（§3 变量表落码）；`web/src/App.tsx`+三栏骨架组件；`Makefile` 加 `webui-build` target（pnpm build→拷贝进 `internal/webui/dist`）；`internal/webui/dist/index.html` 原样保留为回退开关
 - **P1 聊天页**（验收：流式 60fps+断网重连≤3s 不丢消息+快捷键全流程）：`web/src/pages/Chat.tsx`；`web/src/chat/MessageList.tsx`（虚拟滚动）/`MessageBubble.tsx`/`ToolCallBlock.tsx`（状态机：running→success/destructive+耗时徽章）/`Markdown.tsx`（流式增量渲染）；`web/src/chat/Composer.tsx`（mention 弹层+发光活跃态）；`web/src/ws/client.ts`（重连+队列补发）；`web/src/store/`（Zustand：会话/消息/连接态）
-- **P2 设置域七页**（验收：25 端点全量表单读写回归）：`web/src/pages/settings/{Config,Vendors,Mcp,Im,A2a,Sessions,Knight}.tsx` + `web/src/api/`（按域分模块类型化客户端）
+- **P2 设置域六页**（验收：全部 REST 端点全量表单读写回归）：`web/src/pages/settings/{Config,Vendors,Mcp,Im,A2a,Sessions}.tsx` + `web/src/api/`（按域分模块类型化客户端）
 - **P3 收尾**（验收：e2e 聊天流回归绿）：删 `internal/webui/dist/index.html` 旧件；`server_e2e_test.go` 扩聊天流用例；README/docs 同步
 
 ## 7. 验收标准

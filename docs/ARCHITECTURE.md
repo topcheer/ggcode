@@ -134,7 +134,6 @@ internal/
     instance.go            # Instance paths, LoadInstanceConfig, SetInstancePaths
     instance_delta.go      # Instance-scoped delta config
     vendor_defaults.go     # Built-in vendor defaults (protocols, base URLs, models)
-    knight.go              # Knight-specific config
     onboard.go             # First-run onboarding config
     context_window.go      # Context window size management and overrides
     secure_write.go        # Atomic file write with temp + rename
@@ -365,19 +364,6 @@ internal/
 
   install/                 # Self-update and install
     install.go             # Self-update logic (download, verify, replace binary)
-
-  knight/                  # Knight: background autonomous agent
-    analyzer.go            # Code change analysis and pattern extraction
-    budget.go              # Daily token budget management
-    budget_buckets.go     # Budget bucket allocation per category
-    auto_policy.go         # Auto-policy decision engine
-    auto_promote_eval_log.go  # Auto-promotion evaluation logging
-    usage_tracker.go       # Usage tracking and reporting
-    ab_replay.go           # A/B replay for skill evaluation
-    skill_promoter.go      # Skill promotion pipeline
-    skill_validator.go     # Skill validation
-    skill_scenario_log.go  # Skill scenario logging
-    candidate_name.go      # Candidate name generation
 
   lsp/                     # LSP client integration
     client.go              # Generic LSP client (gopls, rust-analyzer, clangd, etc.)

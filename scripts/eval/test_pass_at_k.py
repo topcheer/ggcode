@@ -5,14 +5,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from run_eval import collapse_repeats, compute_knight_score
+from run_eval import collapse_repeats, compute_score
 
 def _res(tid, success=True, elapsed=10.0, tools=5, verify="artifact_verified"):
     return {
         "task_id": tid, "task_type": "code", "success": success,
         "timed_out": False, "completed": success, "elapsed_sec": elapsed,
         "tool_calls": tools, "tool_errors": 0, "ask_user_count": 0,
-        "knight_reports": 0, "user_messages": 1, "rounds": 1,
+        "user_messages": 1, "rounds": 1,
         "rework_count": 0, "verify_status": verify, "verify_detail": "",
     }
 
@@ -55,9 +55,9 @@ def test_score_exposes_pass_at_k():
         _res("a#r1"), _res("a#r2"),
         _res("b#r1", success=False), _res("b#r2"),
     ])
-    score = compute_knight_score(collapsed, collapsed)
+    score = compute_score(collapsed, collapsed)
     assert score["pass_at_k"] == 0.5
-    assert score["knight_success_rate"] == 0.5
+    assert score["candidate_success_rate"] == 0.5
 
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):

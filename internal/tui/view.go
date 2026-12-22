@@ -307,7 +307,7 @@ func (m Model) isAnyPanelOpen() bool {
 		m.whatsappPanel != nil || m.streamPanel != nil ||
 		m.skillsPanel != nil || m.hooksPanel != nil ||
 
-		m.statsPanel != nil || m.knightPanel != nil ||
+		m.statsPanel != nil ||
 		m.inspectorPanel != nil || m.lanChatPanel != nil
 }
 

@@ -19,10 +19,8 @@ const (
 )
 
 const (
-	GateKnight        = "knight"
-	GateKnightStaging = "knight-staging"
-	GateAuto          = "auto"
-	GateManual        = "manual"
+	GateAuto   = "auto"
+	GateManual = "manual"
 )
 
 var autoMemoryPrefixes = []string{"research-", "build-", "release-", "preference-"}
@@ -120,12 +118,9 @@ func scanSkills(rep *Report, dir, scope string, disabled map[string]bool) {
 			e.Type = TypeSkillStaged
 			e.Enabled = false
 		}
-		switch e.Type {
-		case TypeSkill:
-			e.PromotionGate = GateKnight
-		default:
-			e.PromotionGate = GateKnightStaging
-		}
+		// No automated skill promoter exists any more: active and staged skills
+		// are promoted by the user, so both report the manual gate.
+		e.PromotionGate = GateManual
 		rep.Entries = append(rep.Entries, e)
 	}
 }

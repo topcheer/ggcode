@@ -330,22 +330,6 @@ func TestPTY_SlashHarnessPanel(t *testing.T) {
 	t.Logf("after /harness panel:\n%s", lastN(screen, 500))
 }
 
-func TestPTY_SlashKnight(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping PTY test in short mode")
-	}
-	h := startGGCode(t, ptyOptions{})
-	defer h.quit()
-	h.waitForText("Type a message", 5*time.Second)
-	h.drainOutput()
-
-	h.typeAndSend("/knight")
-	time.Sleep(500 * time.Millisecond)
-
-	screen := h.snapshot()
-	t.Logf("after /knight:\n%s", lastN(screen, 400))
-}
-
 func (h *ptyHarness) typeAndSend(text string) {
 	for _, ch := range text {
 		h.sendKey(string(ch))

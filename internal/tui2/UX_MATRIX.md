@@ -60,7 +60,6 @@ Status legend: **done** = keyboard path verified; **partial** = usable but a gap
 | LAN chat report | `/lanchat` | scroll, Esc | click | unavailable | composer | partial |
 | Impersonate | `/impersonate` | scroll, Esc | click | unavailable | composer | partial |
 | Stream | `/stream` | scroll, Esc | click | unavailable | composer | partial |
-| Knight | `/knight` | scroll, Esc | click | unavailable | composer | partial |
 | Update review | `/update` | Up/Down, Enter, Esc | click | no update/error | composer | partial |
 | Onboarding | `/onboard`, first run | form navigation, Enter, Esc | click | validation | composer | partial |
 | Toast history | Alt+T | scroll, Esc | click | empty | composer | partial |
@@ -88,7 +87,7 @@ Status legend: **done** = keyboard path verified; **partial** = usable but a gap
 | `/model`, `/profiles`, `/workspaces` | pickers | partial |
 | `/mcp`, `/im`, `/skills`, `/tools`, `/plugins`, `/hooks` | panels | partial |
 | `/cron`, `/tasks`, `/agents`, `/swarm`, `/subagents` | panels | partial |
-| `/context`, `/goal`, `/stats`, `/usage`, `/lanchat`, `/impersonate`, `/stream`, `/knight` | panels | partial |
+| `/context`, `/goal`, `/stats`, `/usage`, `/lanchat`, `/impersonate`, `/stream` | panels | partial |
 | `/update`, `/onboard`, `/inspector` | panels | partial |
 | Keyboard-first operation | global contract | partial (audit pending) |
 | Mouse equivalence | global contract | partial (audit pending) |
@@ -103,7 +102,7 @@ edge-state gap; **low** = cosmetic or documentation-only. Owner names the follow
 | `#` LAN chat | unread prefill unavailable; hub exposes no unread feed | medium | LAN chat hub |
 | `@` file mention | insertion is append-only; `Textarea` exposes no cursor read/write API | medium | opentui upstream |
 | `listPanel`-backed panels | footer hint slot exists and shows `enter … · esc close`; per-row action audit remains partial | medium | tui2 panels |
-| Custom scroll panels (help, stats, usage, lanchat report, impersonate, stream, knight, toast history) | no per-action hint line; Esc/scroll only | medium | tui2 panels |
+| Custom scroll panels (help, stats, usage, lanchat report, impersonate, stream, toast history) | no per-action hint line; Esc/scroll only | medium | tui2 panels |
 | Sessions, session picker, branches, checkpoints, find/history, bookmarks | keyboard map exists; row-level action audit not exhaustive | medium | tui2 panels |
 | Forms (MCP, IM, cron, onboarding) | form navigation and Ctrl+S/Esc exist; validation-state audit not exhaustive | medium | tui2 forms |
 | Image preview, ask-user dialog | keyboard paths exist; focus/hover visual audit not exhaustive | medium | tui2 dialogs |

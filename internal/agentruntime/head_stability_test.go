@@ -123,7 +123,7 @@ func buildHeadFrom(t *testing.T, dir string, sc *SectionCollector) string {
 		snap := sc.Snapshot()
 		snapPtr = &snap
 	}
-	head, _ := buildInteractiveSystemPrompt(&config.Config{}, dir, permission.SupervisedMode, nil, nil, nil, nil, vcs.Summary(ctx, dir), "", snapPtr)
+	head := buildInteractiveSystemPrompt(&config.Config{}, dir, permission.SupervisedMode, nil, nil, nil, nil, vcs.Summary(ctx, dir), "", snapPtr)
 	return head
 }
 

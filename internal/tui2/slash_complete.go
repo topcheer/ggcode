@@ -77,7 +77,6 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/traj", "List, clear, export or import trajectory learnings"},
 	{"/runreport", "Evaluate run quality for this session or all sessions"},
 	{"/cost", "Show token cost breakdown for this session"},
-	{"/knight", "Inspect or toggle the Knight self-evolution guardian"},
 	{"/lanchat", "Show LAN chat node status, peers and recent messages"},
 	{"/theme", "Show or select the TUI theme (dark/light/high-contrast)"},
 	{"/export-training", "Export a training sample from this session"},

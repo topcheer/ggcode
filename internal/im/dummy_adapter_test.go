@@ -38,14 +38,6 @@ func TestEvalMetrics_RecordEvent(t *testing.T) {
 
 	m.RecordEvent(OutboundEvent{
 		Kind: OutboundEventText,
-		Text: "🌙 Knight detected a pattern",
-	})
-	if m.KnightReports != 1 {
-		t.Errorf("KnightReports=%d, want 1", m.KnightReports)
-	}
-
-	m.RecordEvent(OutboundEvent{
-		Kind: OutboundEventText,
 		Text: "Round complete: 5 tool calls (4 success, 1 failure)",
 	})
 	if m.Rounds != 1 {
@@ -68,10 +60,10 @@ func TestEvalMetrics_RecordEvent(t *testing.T) {
 func TestEvalMetrics_Reset(t *testing.T) {
 	m := NewEvalMetrics()
 	m.TotalToolCalls = 5
-	m.KnightReports = 2
+	m.Rounds = 2
 	m.Reset()
-	if m.TotalToolCalls != 0 || m.KnightReports != 0 {
-		t.Errorf("Reset did not clear metrics: TotalToolCalls=%d, KnightReports=%d", m.TotalToolCalls, m.KnightReports)
+	if m.TotalToolCalls != 0 || m.Rounds != 0 {
+		t.Errorf("Reset did not clear metrics: TotalToolCalls=%d, Rounds=%d", m.TotalToolCalls, m.Rounds)
 	}
 }
 

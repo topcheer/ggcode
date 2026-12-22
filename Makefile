@@ -2,7 +2,7 @@ BINARY  := bin/ggcode
 PKG     := github.com/topcheer/ggcode/cmd/ggcode
 INSTALLER_PKG := github.com/topcheer/ggcode/cmd/ggcode-installer
 
-.PHONY: build build-all build-desktop-wails webui-sync-artifacts test lint verify-ci ci knight-eval install install-installer install-git-hooks clean store-deploy store-deploy-ios store-deploy-android store-version store-screenshots sync-model-caps
+.PHONY: build build-all build-desktop-wails webui-sync-artifacts test lint verify-ci ci agent-eval install install-installer install-git-hooks clean store-deploy store-deploy-ios store-deploy-android store-version store-screenshots sync-model-caps
 
 TAGS := goolm
 
@@ -58,11 +58,11 @@ sync-model-caps:
 	@go build -tags "$(TAGS)" ./internal/config/ || (echo "sync-model-caps: generated code failed to build" && exit 1)
 	@echo "sync-model-caps: done. Review 'git diff internal/config/' and include it in your commit."
 
-knight-eval:
-	./scripts/dev/knight-eval.sh
+agent-eval:
+	./scripts/dev/agent-eval.sh
 
 # r358: deterministic eval-harness integrity gate (task templates + scoring
-# formula smoke). Zero-LLM, CI-safe; the real LLM eval stays on knight-eval.
+# formula smoke). Zero-LLM, CI-safe; the real LLM eval stays on agent-eval.
 eval-check:
 	python3 scripts/eval/validate_tasks.py
 

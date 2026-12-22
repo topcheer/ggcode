@@ -27,7 +27,6 @@ import (
 	"github.com/topcheer/ggcode/internal/cron"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
-	"github.com/topcheer/ggcode/internal/knight"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/memory"
 	"github.com/topcheer/ggcode/internal/memreclaim"
@@ -154,7 +153,6 @@ type tui2RuntimeDeps struct {
 	taskMgr             *task.Manager
 	cronScheduler       *cron.Scheduler
 	pluginMgr           *plugin.Manager
-	knight              *knight.Knight
 	lanchat             *lanchat.Hub
 	configPath          string
 	openSessionsOnStart bool
@@ -763,15 +761,9 @@ func runOpenTUI(
 			return cfg.Save()
 		},
 		OnDiagnostic: func(kind, arg string) (string, error) {
-			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.knight, deps.lanchat, cfg)
+			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.lanchat)
 		},
 		LANChat: newTUI2LanChatSink(deps.lanchat),
-		OnKnightReport: func(section string) string {
-			return openTUIKnightReport(deps.knight, cfg, section)
-		},
-		OnKnightAction: func(action string) (string, error) {
-			return openTUIKnightReport(deps.knight, cfg, action), nil
-		},
 		OnExportTrace: func(id string, otel bool) (string, error) {
 			ses := backend.Session()
 			if strings.TrimSpace(id) != "" {

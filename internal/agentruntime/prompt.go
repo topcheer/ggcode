@@ -27,21 +27,6 @@ func BuildInteractiveSystemPrompt(
 	gitStatus string,
 	remoteAgentsInfo string,
 ) string {
-	prompt, _ := BuildInteractiveSystemPromptWithPromptRefs(cfg, workingDir, mode, registry, commandMgr, globalAutoMem, projectAutoMem, gitStatus, remoteAgentsInfo)
-	return prompt
-}
-
-func BuildInteractiveSystemPromptWithPromptRefs(
-	cfg *config.Config,
-	workingDir string,
-	mode permission.PermissionMode,
-	registry *tool.Registry,
-	commandMgr *commands.Manager,
-	globalAutoMem *memory.AutoMemory,
-	projectAutoMem *memory.AutoMemory,
-	gitStatus string,
-	remoteAgentsInfo string,
-) (string, []string) {
 	snap, hasSnap := globalSectionSnapshotFor(workingDir)
 	var snapPtr *sectionSnapshot
 	if hasSnap {
@@ -52,8 +37,8 @@ func BuildInteractiveSystemPromptWithPromptRefs(
 
 // buildInteractiveSystemPrompt assembles the head from a section snapshot
 // supplied by the caller (nil = no collector: read the working directory).
-// Split from BuildInteractiveSystemPromptWithPromptRefs so tests can pin the
-// snapshot instead of racing the process-global collector.
+// Split from BuildInteractiveSystemPrompt so tests can pin the snapshot
+// instead of racing the process-global collector.
 func buildInteractiveSystemPrompt(
 	cfg *config.Config, workingDir string, mode permission.PermissionMode, registry *tool.Registry, commandMgr *commands.Manager,
 	globalAutoMem *memory.AutoMemory,
@@ -61,7 +46,7 @@ func buildInteractiveSystemPrompt(
 	gitStatus string,
 	remoteAgentsInfo string,
 	snap *sectionSnapshot,
-) (string, []string) {
+) string {
 	toolNames := sortedToolNames(registry)
 	customCmdNames := make([]string, 0)
 	if commandMgr != nil {
@@ -115,11 +100,9 @@ func buildInteractiveSystemPrompt(
 		prompt += buildPythonSymbolsSection(workingDir)
 		prompt += buildPackageDepsSection(workingDir)
 	}
-	var promptSkillRefs []string
 	skillsLen := 0
 	if commandMgr != nil {
-		skillsPrompt, refs := BuildSkillsSystemPromptWithPromptRefs(commandMgr.List())
-		promptSkillRefs = refs
+		skillsPrompt := BuildSkillsSystemPrompt(commandMgr.List())
 		skillsLen = len(skillsPrompt)
 		if skillsPrompt != "" {
 			prompt += "\n\n## Skills\n" + skillsPrompt
@@ -214,7 +197,7 @@ func buildInteractiveSystemPrompt(
 	debug.Log("prompt-budget", "total=%d (~%dtok) base=%d skills=%d remote=%d automem=%d namedagents=%d snapshot{%s}",
 		len(prompt), len(prompt)/4, baseLen, skillsLen,
 		len(remoteAgentsInfo), 0, len(namedAgentInfo), snapLens)
-	return prompt, promptSkillRefs
+	return prompt
 }
 
 func buildNamedAgentHint(workingDir string) string {
@@ -397,7 +380,7 @@ func buildSharedAgentPrompt(ctx SubAgentPromptContext, task string) string {
 	}
 
 	if ctx.CommandMgr != nil {
-		skillsPrompt, _ := BuildSkillsSystemPromptWithPromptRefs(ctx.CommandMgr.List())
+		skillsPrompt := BuildSkillsSystemPrompt(ctx.CommandMgr.List())
 		if skillsPrompt != "" {
 			prompt += "\n\n## Skills\n" + skillsPrompt
 		}

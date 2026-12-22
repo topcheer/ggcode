@@ -30,7 +30,6 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/image"
-	"github.com/topcheer/ggcode/internal/knight"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/mcp"
 	"github.com/topcheer/ggcode/internal/memory"
@@ -264,7 +263,6 @@ type Model struct {
 	cancelFunc             func()
 	shellCancelFunc        func()
 	pendingResumeID        string
-	knightRunning          int
 	lspInstallInFlight     bool
 	policy                 permission.PermissionPolicy
 	spinner                *ToolSpinner
@@ -286,7 +284,6 @@ type Model struct {
 	imManager            *im.Manager
 	streamManager        *stream.Manager
 	streamPanel          *streamPanelState
-	knightPanel          *knightPanelState
 	streamViewState      *streamViewStateData
 	imRuntimeState       *imRuntimeState
 	imEmitter            *im.IMEmitter
@@ -317,11 +314,9 @@ type Model struct {
 	usageTurnIndex       int
 	lastMetricDigestTurn int
 	metricCollectorFlush func()
-	knight               *knight.Knight
 
 	imEnsure *imEnsureGuard
 
-	knightTasks          *knightCancelSet
 	mcpManager           mcpManager
 	mode                 permission.PermissionMode
 	configSaveScope      string
@@ -686,7 +681,6 @@ func NewModel(a *agent.Agent, policy permission.PermissionPolicy) Model {
 
 	m := Model{
 		imEnsure:               &imEnsureGuard{},
-		knightTasks:            &knightCancelSet{},
 		input:                  ta,
 		chatList:               chat.NewList(80, 20),
 		chatStyles:             chat.DefaultStyles(),
@@ -1298,7 +1292,6 @@ func (m *Model) panelRegistry() []panelEntry {
 		{"usagePanel", func() bool { return m.usagePanel != nil }, func() { m.usagePanel = nil }},
 		{"inspectorPanel", func() bool { return m.inspectorPanel != nil }, m.closeInspectorPanel},
 		{"streamPanel", func() bool { return m.streamPanel != nil }, m.closeStreamPanel},
-		{"knightPanel", func() bool { return m.knightPanel != nil }, m.closeKnightPanel},
 		{"impersonatePanel", func() bool { return m.impersonatePanel != nil }, m.closeImpersonatePanel},
 		{"lanChatPanel", func() bool { return m.lanChatPanel != nil }, m.closeLanChatPanel},
 		{"langOptions", func() bool { return len(m.langOptions) > 0 }, func() { m.langOptions = nil }},
@@ -1574,25 +1567,6 @@ func (m *Model) SetSubAgentManager(mgr *subagent.Manager) {
 
 func (m *Model) SetJobManager(jm *toolpkg.CommandJobManager) {
 	m.jobManager = jm
-}
-
-func (m *Model) SetKnight(k *knight.Knight) {
-	m.knight = k
-
-	if k != nil {
-		k.SetEventSink(&knight.FuncSink{
-			OnStart: func(taskName string) {
-				if m.program != nil {
-					m.program.Send(knightTaskEventMsg{TaskName: taskName})
-				}
-			},
-			OnComplete: func(taskName string, report string, duration time.Duration) {
-				if m.program != nil {
-					m.program.Send(knightTaskEventMsg{TaskName: taskName, Report: report, Duration: duration})
-				}
-			},
-		})
-	}
 }
 
 func (m *Model) saveConfig() error {

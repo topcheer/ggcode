@@ -18,8 +18,7 @@ Output is JSON on stdout, suitable for scripting, diffing, and CI checks.
 
 | Type | Store | Promotion gate |
 |------|-------|----------------|
-| `skill` | `.ggcode/skills/*/SKILL.md` (project + global) | `knight` — skill lifecycle governance |
-| `skill-staged` | `.ggcode/skills-staging/*/SKILL.md` | `knight-staging` — awaiting dawn promotion gate |
+| `skill` | `.ggcode/skills/*/SKILL.md` (project + global) | `manual` — user-authored, or accepted from a reflection skill suggestion |
 | `memory` | `.ggcode/memory/*.md` (project + global) | `auto` (research-/build-/release-/preference- prefixes) or `manual` |
 | `traj-insight` | `.ggcode/trajectory-learnings.jsonl` | `auto` — auto-extracted per run, confidence-ranked (panel-only; no prompt gate) |
 
@@ -42,7 +41,7 @@ The report ends with per-type `counts`. Missing stores simply contribute no entr
   "generated_at": "2026-10-13T17:06:30.681824Z",
   "workspace": "/Volumes/new/ggai/ggcode",
   "home": "/Users/zhanju",
-  "counts": { "memory": 1493, "skill": 6, "skill-staged": 1, "traj-insight": 2 },
+  "counts": { "memory": 1493, "skill": 6, "traj-insight": 2 },
   "entries": [
     {
       "name": "deploy",
@@ -52,7 +51,7 @@ The report ends with per-type `counts`. Missing stores simply contribute no entr
       "sha256": "5860ac0e4244",
       "bytes": 1495,
       "enabled": true,
-      "promotion_gate": "knight"
+      "promotion_gate": "manual"
     }
   ]
 }

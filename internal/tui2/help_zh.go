@@ -69,7 +69,6 @@ const helpTextZH = `# 键盘快捷键
 - **/traj [list|clear [global]|export [path]|import [path]]** — 轨迹学习
 - **/runreport [all]** — 评估会话或跨会话运行质量
 - **/cost** — 显示当前会话的 Token 成本
-- **/knight [status|budget|queue|skills|staging|policies|memory|audit|reflect|on|off]** — Knight 守护
 - **/lanchat [status|peers|messages]** — 局域网聊天节点/同伴/最近消息
 - **/theme [dark|light|high-contrast]** — 显示或保存 TUI 主题
 - **/export-training** — 从当前会话导出训练样本

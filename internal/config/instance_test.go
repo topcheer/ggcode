@@ -615,64 +615,6 @@ func TestDeepCopyConfig_Nil(t *testing.T) {
 	}
 }
 
-func TestMergeInstance_KnightConfig(t *testing.T) {
-	global := &Config{KnightConfig: KnightConfig{Enabled: false}}
-	instance := &Config{KnightConfig: KnightConfig{
-		Enabled:          true,
-		TrustLevel:       "auto",
-		DailyTokenBudget: 10_000_000,
-		IdleDelaySec:     600,
-		Vendor:           "openai",
-		Endpoint:         "gpt-4o",
-		Model:            "gpt-4o-mini",
-		Capabilities:     []string{"skill_creation"},
-	}}
-
-	MergeInstance(global, instance)
-
-	if !global.KnightConfig.Enabled {
-		t.Error("Knight Enabled should be filled from instance")
-	}
-	if global.KnightConfig.TrustLevel != "auto" {
-		t.Errorf("Knight TrustLevel = %q, want %q", global.KnightConfig.TrustLevel, "auto")
-	}
-	if global.KnightConfig.DailyTokenBudget != 10_000_000 {
-		t.Errorf("Knight DailyTokenBudget = %d, want %d", global.KnightConfig.DailyTokenBudget, 10_000_000)
-	}
-	if global.KnightConfig.IdleDelaySec != 600 {
-		t.Errorf("Knight IdleDelaySec = %d, want %d", global.KnightConfig.IdleDelaySec, 600)
-	}
-	if global.KnightConfig.Vendor != "openai" {
-		t.Errorf("Knight Vendor = %q, want %q", global.KnightConfig.Vendor, "openai")
-	}
-	if global.KnightConfig.Endpoint != "gpt-4o" {
-		t.Errorf("Knight Endpoint = %q, want %q", global.KnightConfig.Endpoint, "gpt-4o")
-	}
-	if global.KnightConfig.Model != "gpt-4o-mini" {
-		t.Errorf("Knight Model = %q, want %q", global.KnightConfig.Model, "gpt-4o-mini")
-	}
-}
-
-func TestMergeInstance_KnightConfig_GlobalWins(t *testing.T) {
-	global := &Config{KnightConfig: KnightConfig{
-		TrustLevel:       "staged",
-		DailyTokenBudget: 5_000_000,
-	}}
-	instance := &Config{KnightConfig: KnightConfig{
-		TrustLevel:       "auto",
-		DailyTokenBudget: 10_000_000,
-	}}
-
-	MergeInstance(global, instance)
-
-	if global.KnightConfig.TrustLevel != "staged" {
-		t.Errorf("global Knight TrustLevel should win, got %q", global.KnightConfig.TrustLevel)
-	}
-	if global.KnightConfig.DailyTokenBudget != 5_000_000 {
-		t.Errorf("global Knight DailyTokenBudget should win, got %d", global.KnightConfig.DailyTokenBudget)
-	}
-}
-
 func TestMergeInstance_A2AConfig(t *testing.T) {
 	global := &Config{}
 	instance := &Config{A2A: A2AConfig{

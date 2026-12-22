@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"strings"
 	"sync"
 	"time"
@@ -267,54 +266,6 @@ func (m *Model) shutdownAll() {
 	if m.jobManager != nil {
 		jm := m.jobManager
 		safego.Go("tui.shutdownAll.commandJobs", func() { jm.ShutdownAll(2 * time.Second) })
-	}
-
-	m.cancelKnightTasks()
-}
-
-type knightTaskHandle struct {
-	cancel context.CancelFunc
-}
-
-type knightCancelSet struct {
-	mu      sync.Mutex
-	handles []*knightTaskHandle
-}
-
-func (m *Model) registerKnightTask() (context.Context, *knightTaskHandle) {
-
-	ctx, cancel := context.WithCancel(context.Background())
-	h := &knightTaskHandle{cancel: cancel}
-	m.knightTasks.mu.Lock()
-	m.knightTasks.handles = append(m.knightTasks.handles, h)
-	m.knightTasks.mu.Unlock()
-	return ctx, h
-}
-
-func (m *Model) releaseKnightTask(h *knightTaskHandle) {
-	if m.knightTasks == nil {
-		return
-	}
-	m.knightTasks.mu.Lock()
-	for i, cur := range m.knightTasks.handles {
-		if cur == h {
-			m.knightTasks.handles = append(m.knightTasks.handles[:i], m.knightTasks.handles[i+1:]...)
-			break
-		}
-	}
-	m.knightTasks.mu.Unlock()
-}
-
-func (m *Model) cancelKnightTasks() {
-	if m.knightTasks == nil {
-		return
-	}
-	m.knightTasks.mu.Lock()
-	handles := m.knightTasks.handles
-	m.knightTasks.handles = nil
-	m.knightTasks.mu.Unlock()
-	for _, h := range handles {
-		h.cancel()
 	}
 }
 

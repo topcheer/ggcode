@@ -230,10 +230,9 @@ func (al *AgentLoop) systemPrompt() string {
 		return config.BuildSystemPrompt(al.cfg.ExtraPrompt, al.session.CWD, "", nil, "", nil, nil)
 	}
 	mode := permission.ParsePermissionMode(al.mode)
-	prompt, _ := agentruntime.BuildInteractiveSystemPromptWithPromptRefs(
+	return agentruntime.BuildInteractiveSystemPrompt(
 		al.cfg, al.session.CWD, mode, al.registry, rt.commands, rt.globalMemory, rt.projectMemory,
 		agentruntime.GitStatusSummary(al.session.CWD), "")
-	return prompt
 }
 
 // Dispose releases what the loop registered for its turn: the tools bound to

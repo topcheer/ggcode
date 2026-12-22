@@ -67,9 +67,6 @@ func (a *configAccess) Get(key string) (string, error) {
 	if v, ok, err := a.getA2ASectionKey(key); ok {
 		return v, err
 	}
-	if v, ok, err := a.getKnightSectionKey(key); ok {
-		return v, err
-	}
 	if v, ok, err := a.getGatesSectionKey(key); ok {
 		return v, err
 	}
@@ -207,18 +204,6 @@ func (a *configAccess) getA2ASectionKey(key string) (string, bool, error) {
 	return "", false, nil
 }
 
-func (a *configAccess) getKnightSectionKey(key string) (string, bool, error) {
-	switch {
-	case key == "knight.enabled":
-		return strconv.FormatBool(a.cfg.KnightConfig.Enabled), true, nil
-	case key == "knight.budget":
-		return strconv.Itoa(a.cfg.KnightConfig.DailyTokenBudget), true, nil
-	case key == "knight.idle_seconds":
-		return strconv.Itoa(a.cfg.KnightConfig.IdleDelaySec), true, nil
-	}
-	return "", false, nil
-}
-
 func (a *configAccess) getRuntimeSectionKey(key string) (string, bool, error) {
 	switch {
 	case key == "allowed_dirs":
@@ -266,9 +251,6 @@ func (a *configAccess) Set(key, value string) error {
 		return err
 	}
 	if handled, err := a.setA2ASectionKey(key, value); handled {
-		return err
-	}
-	if handled, err := a.setKnightSectionKey(key, value); handled {
 		return err
 	}
 	if handled, err := a.setGatesSectionKey(key, value); handled {
@@ -383,32 +365,6 @@ func (a *configAccess) setA2ASectionKey(key, value string) (bool, error) {
 	return false, nil
 }
 
-func (a *configAccess) setKnightSectionKey(key, value string) (bool, error) {
-	switch {
-	case key == "knight.enabled":
-		b, err := strconv.ParseBool(value)
-		if err != nil {
-			return true, fmt.Errorf("invalid knight.enabled: %w", err)
-		}
-		return true, a.cfg.SaveKnightEnabled(b)
-	case key == "knight.budget":
-		n, err := strconv.Atoi(value)
-		if err != nil {
-			return true, fmt.Errorf("invalid knight.budget: %w", err)
-		}
-		a.cfg.KnightConfig.DailyTokenBudget = n
-		return true, a.saveAndPatch("knight.daily_token_budget", value)
-	case key == "knight.idle_seconds":
-		n, err := strconv.Atoi(value)
-		if err != nil {
-			return true, fmt.Errorf("invalid knight.idle_seconds: %w", err)
-		}
-		a.cfg.KnightConfig.IdleDelaySec = n
-		return true, a.saveAndPatch("knight.idle_delay_sec", value)
-	}
-	return false, nil
-}
-
 func (a *configAccess) setRuntimeSectionKey(key, value string) (bool, error) {
 	switch {
 	case key == "allowed_dirs":
@@ -444,7 +400,6 @@ func (a *configAccess) List(section string) (string, error) {
 		sb.WriteString(a.listSectionMCP())
 		sb.WriteString(a.listSectionIM())
 		sb.WriteString(a.listSectionA2A())
-		sb.WriteString(a.listSectionKnight())
 		sb.WriteString(a.listSectionGates())
 		sb.WriteString(a.listSectionRuntime())
 	case "core":
@@ -459,14 +414,12 @@ func (a *configAccess) List(section string) (string, error) {
 		sb.WriteString(a.listSectionIM())
 	case "a2a":
 		sb.WriteString(a.listSectionA2A())
-	case "knight":
-		sb.WriteString(a.listSectionKnight())
 	case "gates":
 		sb.WriteString(a.listSectionGates())
 	case "runtime":
 		sb.WriteString(a.listSectionRuntime())
 	default:
-		return "", fmt.Errorf("unknown section %q (valid: core, api_key, vendors, mcp, im, a2a, knight, gates, runtime)", section)
+		return "", fmt.Errorf("unknown section %q (valid: core, api_key, vendors, mcp, im, a2a, gates, runtime)", section)
 	}
 
 	return sb.String(), nil
@@ -1146,11 +1099,6 @@ func (a *configAccess) listSectionA2A() string {
 	return fmt.Sprintf("== A2A ==\n  disabled: %v\n  host: %s\n  port: %d\n  auth: %s\n",
 		a.cfg.A2A.Disabled, a.cfg.A2A.Host, a.cfg.A2A.Port,
 		strings.Join(methods, "+"))
-}
-
-func (a *configAccess) listSectionKnight() string {
-	return fmt.Sprintf("== Knight ==\n  enabled: %v\n  budget: %d\n  idle_seconds: %d\n",
-		a.cfg.KnightConfig.Enabled, a.cfg.KnightConfig.DailyTokenBudget, a.cfg.KnightConfig.IdleDelaySec)
 }
 
 func (a *configAccess) listSectionRuntime() string {

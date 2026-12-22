@@ -2,7 +2,6 @@ package im
 
 import (
 	"regexp"
-	"strings"
 	"sync"
 	"time"
 )
@@ -26,9 +25,6 @@ type EvalMetrics struct {
 
 	InputTokens  int
 	OutputTokens int
-
-	KnightReports int
-	StagedSkills  int
 
 	ElapsedMs int64
 
@@ -71,11 +67,7 @@ func (m *EvalMetrics) RecordEvent(event OutboundEvent) {
 		}
 
 	case OutboundEventText:
-		text := event.Text
-		if strings.HasPrefix(text, "🌙 ") {
-			m.KnightReports++
-		}
-		if roundPattern.MatchString(text) {
+		if roundPattern.MatchString(event.Text) {
 			m.Rounds++
 		}
 
@@ -104,8 +96,6 @@ func (m *EvalMetrics) Reset() {
 	m.Rounds = 0
 	m.InputTokens = 0
 	m.OutputTokens = 0
-	m.KnightReports = 0
-	m.StagedSkills = 0
 	m.ElapsedMs = 0
 	m.lastToolName = ""
 	m.askStart = make(map[string]time.Time)
@@ -131,8 +121,6 @@ func (m *EvalMetrics) Snapshot() map[string]interface{} {
 		"rounds":           m.Rounds,
 		"ask_user_count":   m.AskUserCount,
 		"user_messages":    m.UserMessages,
-		"knight_reports":   m.KnightReports,
-		"staged_skills":    m.StagedSkills,
 		"elapsed_ms":       m.ElapsedMs,
 		"input_tokens":     m.InputTokens,
 		"output_tokens":    m.OutputTokens,

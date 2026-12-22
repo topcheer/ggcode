@@ -35,8 +35,6 @@ func TestDiagnosticSlashCommands(t *testing.T) {
 				return "Run report: score 0.91", nil
 			case "cost":
 				return "Session Cost Breakdown:\nTotal tokens: 1.2k", nil
-			case "knight":
-				return "Knight status: idle", nil
 			case "lanchat":
 				return "LAN chat node: node-1", nil
 			case "fail":
@@ -57,7 +55,6 @@ func TestDiagnosticSlashCommands(t *testing.T) {
 		{"/runreport all", "score 0.91"},
 		{"/export-training", "Exported 2 training sample(s)."},
 		{"/cost", "Total tokens: 1.2k"},
-		{"/knight status", "Knight status: idle"},
 		{"/lanchat peers", "LAN chat node: node-1"},
 	} {
 		typeAndEnter(sim, tc.cmd)
@@ -72,7 +69,7 @@ func TestDiagnosticSlashCommands(t *testing.T) {
 	mu.Lock()
 	got := strings.Join(calls, ",")
 	mu.Unlock()
-	want := "evidence|,why|3,refusals|clear,traj|list,runreport|all,export-training|,cost|,knight|status,lanchat|peers"
+	want := "evidence|,why|3,refusals|clear,traj|list,runreport|all,export-training|,cost|,lanchat|peers"
 	if got != want {
 		t.Fatalf("diagnostic calls = %q want %q", got, want)
 	}

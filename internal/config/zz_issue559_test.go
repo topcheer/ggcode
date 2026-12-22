@@ -3,10 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 func TestIssue559F_ExpandEnvDefaultValue(t *testing.T) {
@@ -115,50 +112,5 @@ func TestIssue559E_LoadExternalVendorsKeepsBuiltinEndpoints(t *testing.T) {
 	}
 	if vc.DisplayName != "Z.ai Custom" {
 		t.Errorf("external display_name override not applied: %q", vc.DisplayName)
-	}
-}
-
-func TestIssue559G_KnightExplicitFalsePersists(t *testing.T) {
-	kc := KnightConfig{Enabled: false}
-	kc.SetEnabledExplicitly()
-	data, err := yaml.Marshal(kc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "enabled: false") {
-		t.Errorf("explicit disable not persisted, got:\n%s", data)
-	}
-	var back KnightConfig
-	if err := yaml.Unmarshal(data, &back); err != nil {
-		t.Fatal(err)
-	}
-	if back.Enabled {
-		t.Error("explicit false came back as true after round-trip")
-	}
-	if !back.HasExplicitEnabled() {
-		t.Error("enabledSet lost after round-trip")
-	}
-}
-
-func TestIssue559G_KnightUnsetStillOmitted(t *testing.T) {
-	kc := KnightConfig{Enabled: false}
-	data, err := yaml.Marshal(kc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(data), "enabled") {
-		t.Errorf("unset enabled should stay omitted, got:\n%s", data)
-	}
-}
-
-func TestIssue559G_KnightExplicitTrueMarshals(t *testing.T) {
-	kc := KnightConfig{Enabled: true}
-	kc.SetEnabledExplicitly()
-	data, err := yaml.Marshal(kc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "enabled: true") {
-		t.Errorf("explicit true missing, got:\n%s", data)
 	}
 }

@@ -42,8 +42,6 @@ vendors:
 		t.Fatal(err)
 	}
 	instYAML := `
-knight:
-  trust_level: high
 subagents:
   max_concurrent: 7
 swarm:
@@ -61,9 +59,6 @@ a2a:
 		t.Fatalf("LoadWithInstance: %v", err)
 	}
 
-	if cfg.KnightConfig.TrustLevel != "high" {
-		t.Fatalf("knight.trust_level should be merged in memory, got %q", cfg.KnightConfig.TrustLevel)
-	}
 	if cfg.SubAgents.MaxConcurrent != 7 {
 		t.Fatalf("subagents.max_concurrent should be merged in memory, got %d", cfg.SubAgents.MaxConcurrent)
 	}
@@ -82,7 +77,7 @@ a2a:
 	if err != nil {
 		t.Fatalf("reading global config: %v", err)
 	}
-	for _, leaked := range []string{"trust_level", "max_concurrent", "inbox_size", "4545"} {
+	for _, leaked := range []string{"max_concurrent", "inbox_size", "4545"} {
 		if strings.Contains(string(global), leaked) {
 			t.Errorf("instance key %q leaked into global ggcode.yaml (#609). file:\n%s", leaked, global)
 		}
@@ -92,7 +87,7 @@ a2a:
 	if err != nil {
 		t.Fatalf("reading instance config: %v", err)
 	}
-	for _, want := range []string{"trust_level", "max_concurrent", "inbox_size", "4545"} {
+	for _, want := range []string{"max_concurrent", "inbox_size", "4545"} {
 		if !strings.Contains(string(inst), want) {
 			t.Errorf("instance key %q should remain in the instance file. file:\n%s", want, inst)
 		}
@@ -102,10 +97,9 @@ a2a:
 func TestIssue609InstanceFieldsRegistered(t *testing.T) {
 	global := &Config{}
 	instance := &Config{
-		KnightConfig: KnightConfig{TrustLevel: "high"},
-		A2A:          A2AConfig{MaxTasks: 11},
-		SubAgents:    SubAgentConfig{MaxConcurrent: 7},
-		Swarm:        SwarmConfig{InboxSize: 64},
+		A2A:       A2AConfig{MaxTasks: 11},
+		SubAgents: SubAgentConfig{MaxConcurrent: 7},
+		Swarm:     SwarmConfig{InboxSize: 64},
 	}
 	MergeInstance(global, instance)
 
@@ -114,7 +108,7 @@ func TestIssue609InstanceFieldsRegistered(t *testing.T) {
 	for _, f := range fields {
 		have[f] = true
 	}
-	for _, key := range []string{"knight", "a2a", "subagents", "swarm"} {
+	for _, key := range []string{"a2a", "subagents", "swarm"} {
 		if !have[key] {
 			t.Errorf("instanceFields missing %q after MergeInstance; got %v", key, fields)
 		}

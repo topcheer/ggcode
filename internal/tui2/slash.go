@@ -206,12 +206,6 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.runDiagnostic("runreport", arg)
 	case "/cost":
 		s.runDiagnostic("cost", arg)
-	case "/knight":
-		if strings.TrimSpace(arg) == "" {
-			s.OpenKnight()
-		} else {
-			s.runDiagnostic("knight", arg)
-		}
 	case "/lanchat":
 		s.runDiagnostic("lanchat", arg)
 	case "/theme":

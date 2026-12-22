@@ -335,8 +335,6 @@ func localizeSlashDescription(lang Language, cmd string) string {
 		return tr(lang, "slash.im")
 	case "/impersonate":
 		return tr(lang, "slash.impersonate")
-	case "/knight":
-		return tr(lang, "slash.knight")
 	case "/stream":
 		return tr(lang, "slash.stream")
 	case "/diff":

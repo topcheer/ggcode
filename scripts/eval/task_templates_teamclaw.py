@@ -15,7 +15,6 @@ TASKS = [
             "Run 'node tests/test-role-registry.mjs' to verify."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -31,7 +30,6 @@ TASKS = [
             "Use TypeBox for the schema."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -46,7 +44,6 @@ TASKS = [
             "Add the endpoint near the existing /api/v1/workers and /api/v1/tasks endpoints."
         ),
         "expect_ask_user": False,
-        "expect_knight": True,
         "timeout_sec": 600,
     },
     {
@@ -63,7 +60,6 @@ TASKS = [
             "new tasks stay in 'pending' until a slot opens."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -79,7 +75,6 @@ TASKS = [
             "in src/src/types.ts accordingly."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -96,7 +91,6 @@ TASKS = [
             "Write backward-compatible code that doesn't break existing installations."
         ),
         "expect_ask_user": False,
-        "expect_knight": True,
         "timeout_sec": 600,
     },
     {
@@ -112,7 +106,6 @@ TASKS = [
             "to verify these patterns are detected."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
 
@@ -128,7 +121,6 @@ TASKS = [
             "Re-run all three test files to confirm they pass."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -143,7 +135,6 @@ TASKS = [
             "with a 'timeout' reason. Add logging when this happens."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -157,7 +148,6 @@ TASKS = [
             "Each test should verify the specific bug scenario doesn't regress."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
 
@@ -172,7 +162,6 @@ TASKS = [
             "Fix any discrepancies — update DESIGN.md to match reality."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 300,
     },
     {
@@ -186,7 +175,6 @@ TASKS = [
             "RESULT_DELIVERABLE_KINDS constants explaining what they validate."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 300,
     },
     {
@@ -199,7 +187,6 @@ TASKS = [
             "Update any inaccurate descriptions or broken references."
         ),
         "expect_ask_user": False,
-        "expect_knight": True,
         "timeout_sec": 300,
     },
 
@@ -215,7 +202,6 @@ TASKS = [
             "you should ask clarifying questions before implementing."
         ),
         "expect_ask_user": True,
-        "expect_knight": False,
         "timeout_sec": 900,
     },
     {
@@ -228,11 +214,8 @@ TASKS = [
             "Consider how priority interacts with the existing FIFO task assignment. "
             "Add a priority field to TaskInfo, update the task router, "
             "and add it to the create_task controller tool parameters. "
-            "After completing this task, remain idle for 60 seconds to observe "
-            "if Knight performs any idle-time analysis."
         ),
         "expect_ask_user": True,
-        "expect_knight": True,
         "timeout_sec": 900,
     },
 ]

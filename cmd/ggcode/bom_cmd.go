@@ -18,8 +18,8 @@ func newBOMCmd() *cobra.Command {
 		Long: `Aggregate every persisted learning artifact that currently shapes agent
 behavior into one deterministic inventory:
 
-  skill         active skills (.ggcode/skills/*/SKILL.md)          gate: knight
-  skill-staged  skills awaiting promotion (skills-staging/)   gate: knight-staging
+  skill         active skills (.ggcode/skills/*/SKILL.md)          gate: manual
+  skill-staged  skills awaiting promotion (skills-staging/)   gate: manual
   memory        persisted memories (memory/*.md)              gate: auto|manual
   traj-insight  trajectory learnings (trajectory-learnings.jsonl) gate: auto
 

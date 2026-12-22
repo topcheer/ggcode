@@ -98,7 +98,6 @@ Slash commands are typed directly in the chat input within the TUI.
 
 | Command | Description |
 |---------|-------------|
-| `/knight` | Knight auto-evolution |
 | `/tmux` | Manage tmux session |
 | `/bug` | Report a bug |
 | `/reflect` | Trigger agent self-reflection on recent runs |

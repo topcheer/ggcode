@@ -10,7 +10,7 @@ import (
 )
 
 // TestPanelEndpointShapes 钉前端 adapters.ts 依赖的端点形状契约:
-// 异形端点(cron 顶层数组/skills 双键/IM 平面对象)的 JSON 形状漂移会静默
+// 异形端点(cron 顶层数组/IM 平面对象)的 JSON 形状漂移会静默
 // 破坏前端归一层,此处钉死后端输出防漂移。前端契约源:web/src/panels/adapters.ts。
 func TestPanelEndpointShapes(t *testing.T) {
 	s := &Server{cfg: &config.Config{}}
@@ -24,21 +24,6 @@ func TestPanelEndpointShapes(t *testing.T) {
 		var arr []map[string]interface{}
 		if err := json.Unmarshal(rec.Body.Bytes(), &arr); err != nil {
 			t.Fatalf("cron/jobs 必须是顶层数组(空环境回落 []): %v, body=%s", err, rec.Body.String())
-		}
-	})
-
-	t.Run("skills_dual_keys", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		s.handleKnightSkills(rec, httptest.NewRequest(http.MethodGet, "/api/knight/skills", nil))
-		var m map[string]interface{}
-		if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
-			t.Fatalf("knight/skills 必须是对象: %v, body=%s", err, rec.Body.String())
-		}
-		if _, ok := m["active"]; !ok {
-			t.Errorf("knight/skills 缺 active 键: %v", m)
-		}
-		if _, ok := m["staging"]; !ok {
-			t.Errorf("knight/skills 缺 staging 键: %v", m)
 		}
 	})
 

@@ -29,7 +29,6 @@ func TestIMEmitterNil(t *testing.T) {
 	if e.HasTargets() {
 		t.Error("nil HasTargets should be false")
 	}
-	e.EmitKnightReport("report")
 	if s := e.FormatAskUserPrompt(`{"title":"test"}`); s != "" {
 		t.Error("nil FormatAskUserPrompt should return empty")
 	}
@@ -178,33 +177,6 @@ func TestIMEmitterEmitRoundSummary(t *testing.T) {
 	}
 	if !strings.Contains(last.Text, "completed") {
 		t.Errorf("text should contain 'completed': %q", last.Text)
-	}
-}
-
-func TestIMEmitterEmitKnightReport(t *testing.T) {
-	mgr := NewManager()
-	sink := &namedCaptureSink{name: "qq"}
-	mgr.RegisterSink(sink)
-	mgr.currentBindings["qq"] = &ChannelBinding{Adapter: "qq", ChannelID: "ch1"}
-
-	e := NewIMEmitter(mgr, "en", "/tmp")
-	e.EmitKnightReport("daily scan: 3 issues found")
-	time.Sleep(150 * time.Millisecond)
-
-	events := sink.events()
-	if len(events) == 0 {
-		t.Fatal("expected knight report event")
-	}
-	last := events[len(events)-1]
-	if !strings.Contains(last.Text, "daily scan") {
-		t.Errorf("text = %q", last.Text)
-	}
-
-	sink.reset()
-	e.EmitKnightReport("")
-	time.Sleep(50 * time.Millisecond)
-	if len(sink.events()) != 0 {
-		t.Error("empty knight report should not emit")
 	}
 }
 

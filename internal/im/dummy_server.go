@@ -130,11 +130,6 @@ func outboundToSSE(event OutboundEvent) (string, []byte) {
 	switch event.Kind {
 	case OutboundEventText:
 		text := event.Text
-		if strings.HasPrefix(text, "🌙 ") {
-			data, _ := json.Marshal(map[string]string{"kind": "knight_report", "content": text})
-			return "knight_report", data
-		}
-
 		if roundPattern.MatchString(text) {
 			data, _ := json.Marshal(map[string]string{"kind": "round_done", "content": text})
 			return "round_done", data

@@ -33,23 +33,6 @@ type skillUsageRecorder interface {
 	RecordUsage(name string)
 }
 
-type SkillExecutionMode string
-
-const (
-	SkillExecutionModeInline SkillExecutionMode = "inline"
-	SkillExecutionModeFork   SkillExecutionMode = "fork"
-	SkillExecutionModeMCP    SkillExecutionMode = "mcp"
-)
-
-type SkillExecutionEvent struct {
-	Name   string
-	Ref    string
-	Scope  string
-	Mode   SkillExecutionMode
-	Result Result
-	Err    error
-}
-
 type SkillTool struct {
 	Skills              SkillLookup
 	NameLister          SkillNameLister
@@ -60,8 +43,6 @@ type SkillTool struct {
 	WorkingDir          string
 	OnUsage             func(provider.TokenUsage)
 	OnMetric            func(metrics.MetricEvent)
-	OnSkillUsed         func(ref string)
-	OnSkillCompleted    func(event SkillExecutionEvent)
 	SystemPromptBuilder func(task, agentType string) string
 }
 
@@ -136,25 +117,16 @@ func (t SkillTool) Execute(ctx context.Context, input json.RawMessage) (Result, 
 	if recorder, ok := t.Skills.(skillUsageRecorder); ok {
 		recorder.RecordUsage(cmd.Name)
 	}
-	ref := skillRefForCommand(cmd)
-	if t.OnSkillUsed != nil {
-		t.OnSkillUsed(ref)
-	}
 	if cmd.LoadedFrom == commands.LoadedFromMCP {
 
 		if t.Runtime == nil {
-			msg := "MCP runtime unavailable: this skill was loaded from an MCP server whose runtime is not available in the current session. Reconnect the MCP server or use a local skill."
-			t.notifySkillCompleted(cmd, SkillExecutionModeMCP, Result{IsError: true, Content: msg}, nil)
 			return Result{IsError: true, Content: "skill '" + cmd.Name + "' requires the MCP runtime, which is unavailable"}, nil
 		}
 		result, _ := t.executeMCPPromptSkill(ctx, cmd.Name, strings.TrimSpace(args.Args))
-		t.notifySkillCompleted(cmd, SkillExecutionModeMCP, result, nil)
 		return result, nil
 	}
 	if strings.EqualFold(strings.TrimSpace(cmd.Context), "fork") {
-		result, err := t.executeForkedSkill(ctx, cmd, strings.TrimSpace(args.Args))
-		t.notifySkillCompleted(cmd, SkillExecutionModeFork, result, err)
-		return result, err
+		return t.executeForkedSkill(ctx, cmd, strings.TrimSpace(args.Args))
 	}
 	workDir, _ := os.Getwd()
 	content := cmd.Expand(map[string]string{
@@ -186,7 +158,6 @@ func (t SkillTool) Execute(ctx context.Context, input json.RawMessage) (Result, 
 			},
 		},
 	}
-	t.notifySkillCompleted(cmd, SkillExecutionModeInline, result, nil)
 	return result, nil
 }
 
@@ -376,51 +347,6 @@ func parseMCPPromptArgs(raw string) (map[string]interface{}, error) {
 	return map[string]interface{}{"input": raw}, nil
 }
 
-func (t SkillTool) notifySkillCompleted(cmd *commands.Command, mode SkillExecutionMode, result Result, err error) {
-	if t.OnSkillCompleted == nil {
-		return
-	}
-	name := ""
-	scope := ""
-	ref := ""
-	if cmd != nil {
-		name = cmd.Name
-		scope = skillScopeForCommand(cmd)
-		ref = skillRefForCommand(cmd)
-	}
-	t.OnSkillCompleted(SkillExecutionEvent{
-		Name:   name,
-		Ref:    ref,
-		Scope:  scope,
-		Mode:   mode,
-		Result: result,
-		Err:    err,
-	})
-}
-
-func skillRefForCommand(cmd *commands.Command) string {
-	if cmd == nil {
-		return ""
-	}
-	if scope := skillScopeForCommand(cmd); scope != "" {
-		return scope + ":" + strings.TrimSpace(cmd.Name)
-	}
-	return strings.TrimSpace(cmd.Name)
-}
-
-func skillScopeForCommand(cmd *commands.Command) string {
-	if cmd == nil {
-		return ""
-	}
-	if cmd.Source == commands.SourceProject {
-		return "project"
-	}
-	if cmd.LoadedFrom == commands.LoadedFromSkills && cmd.Source == commands.SourceUser {
-		return "global"
-	}
-	return ""
-}
-
 func (t SkillTool) Clone() Tool {
 	return SkillTool{
 		Skills:              t.Skills,
@@ -432,8 +358,6 @@ func (t SkillTool) Clone() Tool {
 		WorkingDir:          t.WorkingDir,
 		OnUsage:             t.OnUsage,
 		OnMetric:            t.OnMetric,
-		OnSkillUsed:         t.OnSkillUsed,
-		OnSkillCompleted:    t.OnSkillCompleted,
 		SystemPromptBuilder: t.SystemPromptBuilder,
 	}
 }

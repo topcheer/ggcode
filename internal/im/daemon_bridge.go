@@ -69,7 +69,6 @@ type DaemonBridge struct {
 	interactiveMsgIDs       map[string]string
 	multiSelectChosen       map[string]bool
 	followSink              daemon.FollowSink
-	onActivity              func()
 	onRunStateChange        func(bool)
 	onUserMessage           func([]provider.ContentBlock)
 	onRestart               func()
@@ -228,12 +227,6 @@ func (b *DaemonBridge) handleInteractiveCallback(cb InteractiveCallback) {
 func (b *DaemonBridge) SetFollowSink(sink daemon.FollowSink) {
 	b.mu.Lock()
 	b.followSink = sink
-	b.mu.Unlock()
-}
-
-func (b *DaemonBridge) SetActivityHook(fn func()) {
-	b.mu.Lock()
-	b.onActivity = fn
 	b.mu.Unlock()
 }
 
@@ -490,15 +483,6 @@ func (b *DaemonBridge) SubmitInboundMessage(ctx context.Context, msg InboundMess
 		return fmt.Errorf("daemon bridge not initialized")
 	}
 	text := strings.TrimSpace(msg.Text)
-
-	if text != "" || len(msg.Attachments) > 0 {
-		b.mu.Lock()
-		onActivity := b.onActivity
-		b.mu.Unlock()
-		if onActivity != nil {
-			onActivity()
-		}
-	}
 
 	b.mu.Lock()
 	hasPendingApproval := b.pendingApproval != nil
@@ -1398,15 +1382,6 @@ func (b *DaemonBridge) SendUserMessage(content []provider.ContentBlock) {
 		return
 	}
 	b.notifyUserMessage(content)
-
-	if text != "" || len(content) > 0 {
-		b.mu.Lock()
-		onActivity := b.onActivity
-		b.mu.Unlock()
-		if onActivity != nil {
-			onActivity()
-		}
-	}
 
 	ctx2, queued := b.tryQueueOrBeginRun(content, "webchat: ")
 	if queued {

@@ -37,7 +37,7 @@ func TestScenario_BusySafeCommandsExecuteImmediately(t *testing.T) {
 func TestScenario_BusyUnsafeCommandsAreQueued(t *testing.T) {
 	unsafeCommands := []string{
 		"/exit", "/quit", "/clear", "/compact", "/undo",
-		"/update", "/knight run", "/init",
+		"/update", "/init",
 		"hello world", "",
 	}
 	for _, cmd := range unsafeCommands {

@@ -795,8 +795,6 @@ func enCatalog(key string) string {
 		return "Manage WhatsApp channel binding"
 	case "slash.impersonate":
 		return "Impersonate a CLI tool for shell prompt display"
-	case "slash.knight":
-		return "Manage autonomous background agent"
 	case "slash.stream":
 		return "Configure streaming output mode"
 	case "slash.diff":
@@ -1179,8 +1177,6 @@ Mouse:
 		return "## Accumulated Run Insights\n\n"
 	case "reflect.memory_location":
 		return "Memory location: %s\n"
-	case "knight.unavailable":
-		return "Knight is not available"
 	case "pairing.rejected":
 		return "The current pairing request has been rejected. Please re-initiate to continue."
 	case "pairing.blacklisted":

@@ -11,7 +11,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestLoad_KnightDailyBudgetZeroDisablesBudgetChecking(t *testing.T) {
+// The Knight feature was removed from ggcode. A stale `knight:` block left in an
+// existing user config must never break startup or a later save: yaml.v3 ignores
+// unknown keys on Load (no KnownFields/strict decode), and both save paths
+// (patchConfigFile's raw-map rewrite and Save()'s deep merge) keep it as an
+// unknown raw key instead of erroring or corrupting the file.
+func TestLoad_StaleKnightBlockIsLenient(t *testing.T) {
 	withTestHome(t)
 	path := filepath.Join(t.TempDir(), "ggcode.yaml")
 	content := `
@@ -19,6 +24,8 @@ vendor: zai
 endpoint: cn-coding-openai
 model: glm-5-turbo
 knight:
+  enabled: true
+  trust_level: staged
   daily_token_budget: 0
 vendors:
   zai:
@@ -35,42 +42,34 @@ vendors:
 
 	cfg, err := Load(path)
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("Load() with a stale knight block error = %v", err)
 	}
-	if got := cfg.Knight().DailyTokenBudget; got != 0 {
-		t.Fatalf("expected explicit daily_token_budget=0 to survive defaults, got %d", got)
+	if cfg.Model != "glm-5-turbo" || cfg.Vendor != "zai" {
+		t.Fatalf("rest of config must still load; vendor=%q model=%q", cfg.Vendor, cfg.Model)
 	}
-}
 
-func TestResolveKnightEndpointFallsBackToActiveSelection(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.Vendor = "zai"
-	cfg.Endpoint = "cn-coding-openai"
-	cfg.Model = "glm-5-turbo"
+	assertKnightBlockKept := func(step string, extra ...string) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%s: reading config back: %v", step, err)
+		}
+		for _, want := range append([]string{"knight:", "enabled: true", "trust_level: staged", "daily_token_budget: 0"}, extra...) {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s: expected %q in saved config (stale knight block must be preserved as an unknown key); file:\n%s", step, want, data)
+			}
+		}
+	}
 
-	resolved, err := cfg.ResolveKnightEndpoint()
-	if err != nil {
-		t.Fatalf("ResolveKnightEndpoint() error = %v", err)
+	if err := cfg.SaveLanguagePreference("en"); err != nil {
+		t.Fatalf("patchConfigFile save with a stale knight block error = %v", err)
 	}
-	if resolved.VendorID != "zai" || resolved.EndpointID != "cn-coding-openai" || resolved.Model != "glm-5-turbo" {
-		t.Fatalf("unexpected knight fallback resolution: %+v", resolved)
-	}
-}
+	assertKnightBlockKept("patch", "language: en")
 
-func TestResolveKnightEndpointAllowsPartialOverride(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.Vendor = "zai"
-	cfg.Endpoint = "cn-coding-openai"
-	cfg.Model = "glm-5-turbo"
-	cfg.KnightConfig = KnightConfig{Model: "glm-5-air"}
-
-	resolved, err := cfg.ResolveKnightEndpoint()
-	if err != nil {
-		t.Fatalf("ResolveKnightEndpoint() error = %v", err)
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save() with a stale knight block error = %v", err)
 	}
-	if resolved.VendorID != "zai" || resolved.EndpointID != "cn-coding-openai" || resolved.Model != "glm-5-air" {
-		t.Fatalf("unexpected knight partial override resolution: %+v", resolved)
-	}
+	assertKnightBlockKept("save")
 }
 
 func TestBuildSystemPrompt(t *testing.T) {

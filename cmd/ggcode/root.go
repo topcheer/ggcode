@@ -3,16 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -31,7 +28,6 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/intentions"
-	"github.com/topcheer/ggcode/internal/knight"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/mcp"
 	"github.com/topcheer/ggcode/internal/memory"
@@ -547,12 +543,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	}
 	trace.Mark("resolve provider")
 
-	_, knightProv, err := resolveKnightProvider(cfg, resolved, prov)
-	if err != nil {
-		return err
-	}
-	trace.Mark("resolve knight provider")
-
 	workingDir, _ := os.Getwd()
 	trace.Mark("working directory")
 
@@ -620,41 +610,11 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		a.SetWorkingDir(ag.WorkingDir())
 		return a
 	}
-	var knightAgent *knight.Knight
-	knightFactory := func(systemPrompt string, maxTurns int, onUsage func(provider.TokenUsage)) (knight.AgentRunner, error) {
-		a := agent.NewAgent(knightProv, registry, systemPrompt, maxTurns)
-		if ag != nil {
-			a.SetWorkingDir(ag.WorkingDir())
-		}
-		if onUsage != nil {
-			a.SetUsageHandler(onUsage)
-		}
-		return a, nil
-	}
 	skillTool := agentruntime.NewSkillTool(commandMgr, mcpMgr, prov, registry, skillAgentFactory, workingDir, func(usage provider.TokenUsage) {
 		if skillUsageHandler != nil {
 			skillUsageHandler(usage)
 		}
 	}, nil, nil)
-	skillTool.OnSkillUsed = func(ref string) {
-		if knightAgent != nil {
-			knightAgent.RecordSkillUse(ref)
-		}
-	}
-	skillTool.OnSkillCompleted = func(event tool.SkillExecutionEvent) {
-		if knightAgent == nil {
-			return
-		}
-		if event.Err != nil || event.Result.IsError {
-			knightAgent.RecordSkillEffectiveness(event.Ref, 1)
-			return
-		}
-		if event.Mode == tool.SkillExecutionModeFork {
-			knightAgent.RecordSkillEffectiveness(event.Ref, 4)
-			return
-		}
-		knightAgent.RecordSkillEffectiveness(event.Ref, 3)
-	}
 
 	var subMgr *subagent.Manager
 
@@ -715,19 +675,19 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	// history already restored) and fresh workspaces.
 	var shiftHandoffBrief string
 
-	buildCurrentSystemPrompt := func() (string, []string) {
+	buildCurrentSystemPrompt := func() string {
 		// #5339: the same-workspace roster carries live state (membership,
 		// idle/busy flags) and used to ride the head, so every peer flip
 		// rewrote the cached prefix. It now rides the per-turn volatile tail
 		// (see AddTurnContextSection below).
-		prompt, promptRefs := agentruntime.BuildInteractiveSystemPromptWithPromptRefs(cfg, workingDir, mode, registry, commandMgr, autoMem, projectAutoMem, detectGitStatus(workingDir), "")
+		prompt := agentruntime.BuildInteractiveSystemPrompt(cfg, workingDir, mode, registry, commandMgr, autoMem, projectAutoMem, detectGitStatus(workingDir), "")
 		if shiftHandoffBrief != "" {
 			prompt += "\n\n" + shiftHandoffBrief
 		}
-		return prompt, promptRefs
+		return prompt
 	}
-	systemPrompt, promptSkillRefs := buildCurrentSystemPrompt()
-	trace.Mark(fmt.Sprintf("build initial system prompt skills=%d bytes=%d", len(promptSkillRefs), len(systemPrompt)))
+	systemPrompt := buildCurrentSystemPrompt()
+	trace.Mark(fmt.Sprintf("build initial system prompt bytes=%d", len(systemPrompt)))
 
 	skillTool.SystemPromptBuilder = func(task, agentType string) string {
 		remoteAgentsInfo := ""
@@ -767,13 +727,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 			WorkingDir:   workingDir,
 		})
 		trace.Mark("register trial_fork tool")
-	}
-
-	var promptSkillRefsMu sync.RWMutex
-	currentPromptSkillRefs := func() []string {
-		promptSkillRefsMu.RLock()
-		defer promptSkillRefsMu.RUnlock()
-		return append([]string(nil), promptSkillRefs...)
 	}
 
 	subMgr = subagent.NewManager(cfg.SubAgents)
@@ -896,31 +849,10 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	defer close(sweepStop)
 	trace.Mark("start memory sweep scheduler")
 	refreshAgentSystemPrompt := func() {
-		nextPrompt, nextRefs := buildCurrentSystemPrompt()
-
-		promptSkillRefsMu.Lock()
-		systemPrompt = nextPrompt
-		promptSkillRefs = append(promptSkillRefs[:0], nextRefs...)
-		promptSkillRefsMu.Unlock()
-		ag.UpdateSystemPrompt(nextPrompt)
-		if knightAgent != nil {
-			knightAgent.RecordSkillPromptExposure(nextRefs)
-		}
+		systemPrompt = buildCurrentSystemPrompt()
+		ag.UpdateSystemPrompt(systemPrompt)
 	}
 	saveMemoryTool.SetAfterSave(refreshAgentSystemPrompt)
-	ag.SetRunResultWithContentHandler(func(content []provider.ContentBlock, err error) {
-		if knightAgent == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return
-		}
-		refs := currentPromptSkillRefs()
-		if len(refs) == 0 {
-			return
-		}
-		knightAgent.RecordPromptSkillOutcome(refs, err == nil)
-		if scenarioErr := knightAgent.RecordPromptSkillScenario(refs, content, err == nil, err); scenarioErr != nil {
-			debug.Log("root", "Knight scenario record failed: %v", scenarioErr)
-		}
-	})
 	agentruntime.ApplyResolvedLimitsToAgent(ag, resolved)
 	agentruntime.ApplyVerifyConfigToAgent(ag, cfg)
 	agentruntime.StartAsyncRelayModelLimitRefresh(cfg, resolved, ag, nil)
@@ -1088,31 +1020,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		}
 	}
 
-	homeDir, _ := os.UserHomeDir()
-	knightAgent = knight.New(cfg.Knight(), homeDir, workingDir, store)
-	knightAgent.SetFactory(knightFactory)
-	trace.Mark("create knight")
-
-	var knightConflictHint string
-	if cfg.Knight().Enabled {
-		if err := knightAgent.Start(context.Background()); err != nil {
-			if errors.Is(err, knight.ErrLockConflict) {
-				pid, _ := knight.LockHeldBy(workingDir)
-				knightConflictHint = knight.FormatLockMessage(pid)
-			} else {
-				debug.Log("root", "Knight startup warning: %v", err)
-			}
-		} else {
-			defer knightAgent.Stop()
-			if commandMgr.Reload() {
-				refreshAgentSystemPrompt()
-			} else {
-				knightAgent.RecordSkillPromptExposure(currentPromptSkillRefs())
-			}
-		}
-	}
-	trace.Mark("start knight")
-
 	mcpInfos := toTuiMCPInfos(mcpMgr.Snapshot())
 	trace.Mark("build tui mcp info")
 
@@ -1254,9 +1161,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		if imMgr != nil {
 			defer imMgr.UnregisterInstance()
 		}
-		if knightAgent != nil {
-			knightAgent.SetEmitter(im.NewIMEmitter(imMgr, cfg.Language, workingDir))
-		}
 		if cfg.IM.Enabled {
 			controller, err := im.StartCurrentBindingAdapter(context.Background(), cfg.IM, imMgr)
 			if err != nil {
@@ -1267,17 +1171,9 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	}
 	if frontend != "bubbletea" {
 		trace.Mark("opentui frontend fork")
-		if knightConflictHint != "" {
-			startupNotices = append(startupNotices, knightConflictHint)
-		} else if cfg.Knight().Enabled {
-			startupNotices = append(startupNotices, "Knight auto-evolution is enabled. Use /knight off to disable.")
-		} else {
-			startupNotices = append(startupNotices, "Knight is disabled. Use /knight on to enable.")
-		}
 		return runOpenTUI(ag, policy, cfg, store, workingDir, resumeID, replPendingSessionLock, startupNotices, registry, tui2RuntimeDeps{
 			mcpMgr:              mcpMgr,
 			pluginMgr:           pluginMgr,
-			knight:              knightAgent,
 			lanchat:             lanchatHub,
 			imMgr:               imMgr,
 			subMgr:              subMgr,
@@ -1338,12 +1234,8 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	repl.SetCommandsManager(commandMgr)
 	repl.SetSkillsChangedHook(refreshAgentSystemPrompt)
 	repl.SetSystemPromptRebuilder(func() string {
-		nextPrompt, nextRefs := buildCurrentSystemPrompt()
-		promptSkillRefsMu.Lock()
-		systemPrompt = nextPrompt
-		promptSkillRefs = append(promptSkillRefs[:0], nextRefs...)
-		promptSkillRefsMu.Unlock()
-		return nextPrompt
+		systemPrompt = buildCurrentSystemPrompt()
+		return systemPrompt
 	})
 	repl.SetAutoMemory(autoMem)
 	repl.SetAutoMemoryFiles(autoFiles)
@@ -1371,15 +1263,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	repl.SetSubAgentManager(subMgr, prov, registry)
 	repl.SetAskUserTool(registry)
 	repl.SetCommandPane(registry, workingDir)
-	repl.SetKnight(knightAgent)
-
-	if knightConflictHint != "" {
-		repl.SetKnightStartupHint(knightConflictHint)
-	} else if cfg.Knight().Enabled {
-		repl.SetKnightStartupHint("Knight auto-evolution is enabled. Use /knight off to disable.")
-	} else {
-		repl.SetKnightStartupHint("Knight is disabled. Use /knight on to enable.")
-	}
 	trace.Mark("wire repl dependencies")
 
 	taskMgr := task.NewManager()
@@ -1524,19 +1407,20 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 				}
 			}
 			// #5635 P2: mounted skills are peer-visible runtime state too
-			// (knight index, same truth the webui status panel reports).
-			if knightAgent != nil {
-				if idx := knightAgent.Index(); idx != nil {
-					if active, err := idx.ActiveSkills(); err == nil {
-						for _, s := range active {
-							state := s.Scope
-							if s.Staging {
-								state = "staging"
-							}
-							ev.Skills = append(ev.Skills, a2a.RuntimeEnvService{Name: s.Name, State: state})
-						}
-					}
+			// (command manager: the same truth the system prompt lists; the
+			// wire states stay "global"/"project" as before).
+			for _, c := range commandMgr.List() {
+				if c == nil || c.LoadedFrom != commands.LoadedFromSkills {
+					continue
 				}
+				state := string(c.Source)
+				if c.Source == commands.SourceUser {
+					state = "global"
+				}
+				if !c.Enabled {
+					state = "disabled"
+				}
+				ev.Skills = append(ev.Skills, a2a.RuntimeEnvService{Name: c.Name, State: state})
 			}
 			// #5635: mounted integrations are runtime memory state the peer
 			// must see - MCP server mounts (name/status/tool count) and IM
@@ -1790,124 +1674,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 			return imSnapshotToWebUI(imMgr.Snapshot(), cfg)
 		})
 	}
-
-	webuiSrv.SetKnightStatusFn(func() webui.KnightStatus {
-		if knightAgent == nil {
-			return webui.KnightStatus{Enabled: false, Status: "not initialized"}
-		}
-		used, remaining, limit := knightAgent.BudgetStatus()
-		status := webui.KnightStatus{
-			Enabled: true,
-			Running: knightAgent.Running(),
-			Status:  knightAgent.Status(),
-			Budget: webui.KnightBudget{
-				Used:      used,
-				Remaining: remaining,
-				Limit:     limit,
-			},
-		}
-		if idx := knightAgent.Index(); idx != nil {
-			if active, err := idx.ActiveSkills(); err == nil {
-				for _, s := range active {
-					status.Active = append(status.Active, webui.KnightSkill{
-						Name:        s.Meta.Name,
-						Description: s.Meta.Description,
-						Scope:       s.Scope,
-						CreatedBy:   s.Meta.CreatedBy,
-						UsageCount:  s.Meta.UsageCount,
-						Frozen:      s.Meta.Frozen,
-						Platforms:   s.Meta.Platforms,
-					})
-				}
-			}
-			if staging, err := idx.StagingSkills(); err == nil {
-				for _, s := range staging {
-					status.Staging = append(status.Staging, webui.KnightSkill{
-						Name:        s.Meta.Name,
-						Description: s.Meta.Description,
-						Scope:       s.Scope,
-						Staging:     true,
-						CreatedBy:   s.Meta.CreatedBy,
-						UsageCount:  s.Meta.UsageCount,
-						Frozen:      s.Meta.Frozen,
-						Platforms:   s.Meta.Platforms,
-					})
-				}
-			}
-		}
-		if q := knightAgent.Queue(); q != nil {
-			if items, err := q.List(); err == nil {
-				for _, c := range items {
-					status.Queue = append(status.Queue, webui.KnightCandidate{
-						Name:           c.Name,
-						Description:    c.Description,
-						Category:       c.Category,
-						Score:          c.Score,
-						EvidenceCount:  c.EvidenceCount,
-						Reason:         c.Reason,
-						SourceSessions: c.SourceSessions,
-					})
-				}
-			}
-		}
-		return status
-	})
-	webuiSrv.SetKnightActionFn(func(action, skillName string, params map[string]interface{}) error {
-		if knightAgent == nil {
-			return fmt.Errorf("Knight not initialized")
-		}
-		switch action {
-		case "promote":
-			return knightAgent.PromoteStaging(skillName)
-		case "reject":
-			return knightAgent.RejectStaging(skillName)
-		case "freeze":
-			return knightAgent.SetSkillFrozen(skillName, true)
-		case "unfreeze":
-			return knightAgent.SetSkillFrozen(skillName, false)
-		case "rollback":
-			return knightAgent.RollbackSkill(skillName)
-		case "record_effectiveness":
-			score, err := knightScoreFromParams(params)
-			if err != nil {
-				return err
-			}
-			knightAgent.RecordSkillEffectiveness(skillName, score)
-			return nil
-		case "analyze":
-			return knightAgent.PerformSkillAnalysis(context.Background())
-		case "validate":
-			_, err := knightAgent.PerformSkillValidation(context.Background())
-			return err
-		case "delete_queue":
-			if q := knightAgent.Queue(); q != nil {
-				return q.Remove(knight.SkillCandidate{Name: skillName})
-			}
-			return fmt.Errorf("candidate queue not available")
-		default:
-			return fmt.Errorf("unknown action: %s", action)
-		}
-	})
-	webuiSrv.SetKnightSkillContentFn(func(name string, staging bool) (string, error) {
-		if knightAgent == nil {
-			return "", fmt.Errorf("Knight not initialized")
-		}
-		var entry *knight.SkillEntry
-		var err error
-		if staging {
-			entry, err = knightAgent.FindStagingSkill(name)
-		} else {
-			entry, err = knightAgent.FindActiveSkill(name)
-		}
-		if err != nil || entry == nil {
-			return "", fmt.Errorf("skill %q not found", name)
-		}
-		data, err := os.ReadFile(entry.Path)
-		if err != nil {
-			return "", fmt.Errorf("read skill file: %w", err)
-		}
-		return string(data), nil
-	})
 
 	tuiBridge := webui.NewTUIChatBridge(ag, &tuiWebchatSender{repl: repl})
 	webuiSrv.SetChatBridge(tuiBridge)
@@ -2225,19 +1991,6 @@ func localA2ASkills(m *commands.Manager) []a2a.Skill {
 		})
 	}
 	return out
-}
-
-func knightScoreFromParams(params map[string]any) (int, error) {
-	score := 3
-	if v, ok := params["score"]; ok {
-		if f, ok := v.(float64); ok {
-			score = int(math.Round(f))
-		}
-	}
-	if score < 1 || score > 5 {
-		return 0, fmt.Errorf("invalid score %d: must be within 1-5", score)
-	}
-	return score, nil
 }
 
 var a2aTimeoutWarnf = func(format string, args ...any) {
