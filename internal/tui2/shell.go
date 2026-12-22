@@ -1978,7 +1978,7 @@ func (s *Shell) Submit(text string) {
 	s.armIdleWake()
 	// Same contract for the leader-inbox idle wake (3b).
 	s.armLeaderWake()
-	if text == "" {
+	if text == "" && len(s.pendingImages) == 0 {
 		s.clearDraftForSession(s.activeSess)
 		return
 	}
@@ -2181,21 +2181,56 @@ func (s *Shell) Quit() {
 }
 
 // cancelQueued marks queued follow-up rows as cancelled and clears the queue.
+// cancelQueued runs when a turn is cancelled: the typed follow-ups are put
+// back into the composer (text before the current draft, images re-attached)
+// instead of vanishing, as the legacy TUI did (S1#72). Hidden prompts
+// (scheduler-written) stay queued for the next run, invisible by design.
 func (s *Shell) cancelQueued() {
 	s.queuedMu.Lock()
 	queued := append([]queuedPrompt(nil), s.queued...)
 	s.queued = nil
+	for _, q := range queued {
+		if q.hidden {
+			s.queued = append(s.queued, q)
+		}
+	}
 	s.queuedMu.Unlock()
 	if len(queued) == 0 {
 		return
 	}
+	var restored []string
+	var restoredImgs []attachedImage
 	for _, q := range queued {
+		if q.hidden {
+			continue
+		}
+		if strings.TrimSpace(q.text) != "" {
+			restored = append(restored, strings.TrimSpace(q.text))
+		}
+		restoredImgs = append(restoredImgs, q.images...)
 		if q.entry == nil {
 			continue
 		}
 		q.entry.Queued = false
 		q.entry.Cancelled = true
 		s.refreshEntry(q.entry)
+	}
+	if len(restored) > 0 && s.composer != nil {
+		pending := strings.Join(restored, "\n\n")
+		draft := strings.TrimSpace(s.composer.Value())
+		switch {
+		case draft == "":
+			s.composer.SetValue(pending)
+		case draft == pending:
+			// already there
+		default:
+			s.composer.SetValue(pending + "\n\n" + draft)
+		}
+		s.composer.Node.MarkDirty()
+	}
+	if len(restoredImgs) > 0 {
+		s.pendingImages = append(s.pendingImages, restoredImgs...)
+		s.refreshPendingPreview()
 	}
 	s.updateHeaderHint()
 }
@@ -3530,7 +3565,9 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			s.queueDelta(turn, ev.Text, "")
 		}
 	case provider.StreamEventReasoning:
-		if ev.Text != "" {
+		// Anthropic emits a literal placeholder for redacted thinking blocks;
+		// the legacy TUI never showed it (S1#45).
+		if ev.Text != "" && ev.Text != "__redacted_thinking__" {
 			s.queueDelta(turn, "", ev.Text)
 		}
 	case provider.StreamEventSystem:
