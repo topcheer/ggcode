@@ -38,7 +38,7 @@ func waitIdle(t *testing.T, sh *Shell) {
 }
 
 // US3-1/2: reports pushed while the leader is idle wake it exactly once and
-// arrive as ONE batched digest with from/kind/summary/content, truncated.
+// arrive as ONE batched digest with from/kind/summary and the content verbatim.
 func TestLeaderInboxIdleWakeBatchesReportsIntoOneDigestTurn(t *testing.T) {
 	_, backend, store := newLeaderWakeShell(t)
 
@@ -57,13 +57,13 @@ func TestLeaderInboxIdleWakeBatchesReportsIntoOneDigestTurn(t *testing.T) {
 		"tm-1 (teammate): review requested",
 		"please re-check the parser",
 		"agent-2 (subagent): found a leak",
+		// The body goes in whole: a truncated note sent the leader to the
+		// worker's result channel for the rest, i.e. another turn.
+		"TAIL-MARKER",
 	} {
 		if !strings.Contains(digest, want) {
 			t.Errorf("digest missing %q:\n%s", want, digest)
 		}
-	}
-	if strings.Contains(digest, "TAIL-MARKER") {
-		t.Errorf("digest did not truncate long content:\n%s", digest)
 	}
 	if strings.Contains(digest, "leader_inbox will not return them again") == false {
 		t.Errorf("digest missing consume-once notice:\n%s", digest)

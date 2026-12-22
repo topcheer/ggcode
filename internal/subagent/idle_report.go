@@ -1,6 +1,8 @@
 package subagent
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -23,8 +25,16 @@ type IdleReport struct {
 	// finished run can never wake a parent that moved on to another session.
 	SessionID string
 	Status    Status
-	Summary   string
-	At        time.Time
+	// Summary is the short output preview (bounded by idleReportSummaryRunes)
+	// kept for the legacy TUI's report listing.
+	Summary string
+	// Result is the run's full result (or full error text) as stored on the
+	// agent - already bounded by the manager's result cap, with a receipt
+	// path inside when the original output was larger. The parent gets it
+	// verbatim in the completion notice (in-run and idle-wake) so it never
+	// has to spend a harvest turn on wait_agent to read what the child said.
+	Result string
+	At     time.Time
 }
 
 const (
@@ -34,8 +44,8 @@ const (
 	// wait_agent/list_agents polling, which is the documented fallback.
 	maxIdleReports = 64
 
-	// idleReportSummaryRunes bounds the per-report output summary carried
-	// in the queue; full outputs are harvested via wait_agent.
+	// idleReportSummaryRunes bounds the per-report output preview carried
+	// in the queue for the UI listing; the full output travels in Result.
 	idleReportSummaryRunes = 400
 )
 
@@ -58,10 +68,18 @@ func (m *Manager) enqueueIdleReport(sa *SubAgent) {
 		At:        time.Now(),
 	}
 	switch {
+	case sa.Error != nil && sa.Result != "":
+		// A failed run keeps its partial output and says why it failed; the
+		// parent used to see only the output and re-spawn blindly.
+		rep.Summary = util.Truncate(sa.Result, idleReportSummaryRunes)
+		rep.Result = sa.Result + "\n\n[error] " + sa.Error.Error()
 	case sa.Result != "":
 		rep.Summary = util.Truncate(sa.Result, idleReportSummaryRunes)
-	case sa.Error != nil:
+		rep.Result = sa.Result
+	case sa.Error != nil && !errors.Is(sa.Error, context.Canceled):
+		// A user cancel carries nothing to read: the status line says CANCELLED.
 		rep.Summary = util.Truncate(sa.Error.Error(), idleReportSummaryRunes)
+		rep.Result = sa.Error.Error()
 	}
 	sa.mu.Unlock()
 
@@ -89,21 +107,23 @@ func (m *Manager) enqueueIdleReport(sa *SubAgent) {
 	}
 }
 
-// refreshIdleReport backfills a queued report's summary when a late result
-// arrives for an agent whose report was enqueued with an empty summary
-// (Complete's backfill path). No-op when no report is queued for the agent.
+// refreshIdleReport backfills a queued report's preview and result when a
+// late result arrives for an agent whose report was enqueued with an empty
+// summary (Complete's backfill path). No-op when no report is queued for the
+// agent.
 func (m *Manager) refreshIdleReport(sa *SubAgent) {
 	sa.mu.Lock()
-	id, summary := sa.ID, sa.Result
+	id, result := sa.ID, sa.Result
 	sa.mu.Unlock()
-	if summary == "" {
+	if result == "" {
 		return
 	}
 	m.idleMu.Lock()
 	defer m.idleMu.Unlock()
 	for i := range m.idleQueue {
 		if m.idleQueue[i].ID == id && m.idleQueue[i].Summary == "" {
-			m.idleQueue[i].Summary = util.Truncate(summary, idleReportSummaryRunes)
+			m.idleQueue[i].Summary = util.Truncate(result, idleReportSummaryRunes)
+			m.idleQueue[i].Result = result
 			return
 		}
 	}
@@ -279,9 +299,9 @@ func FormatIdleReportDigest(reports []IdleReport) string {
 	}
 	var b strings.Builder
 	if len(reports) == 1 {
-		b.WriteString("A sub-agent run finished while you were idle:\n")
+		b.WriteString("A sub-agent run finished while you were idle. Its full result is below:\n")
 	} else {
-		b.WriteString(fmt.Sprintf("%d sub-agent runs finished while you were idle:\n", len(reports)))
+		b.WriteString(fmt.Sprintf("%d sub-agent runs finished while you were idle. Their full results are below:\n", len(reports)))
 	}
 	for _, r := range reports {
 		name := r.Name
@@ -292,12 +312,16 @@ func FormatIdleReportDigest(reports []IdleReport) string {
 		if r.Status != StatusCompleted {
 			status = strings.ToUpper(string(r.Status))
 		}
-		line := fmt.Sprintf("- %s (%s): %s", r.ID, name, status)
-		if s := strings.TrimSpace(r.Summary); s != "" {
-			line += " - " + s
+		b.WriteString(fmt.Sprintf("\n=== %s (%s): %s ===\n", r.ID, name, status))
+		body := strings.TrimSpace(r.Result)
+		if body == "" {
+			body = strings.TrimSpace(r.Summary)
 		}
-		b.WriteString(line + "\n")
+		if body == "" {
+			body = "(no output was produced; list_agents shows this run's events)"
+		}
+		b.WriteString(body + "\n")
 	}
-	b.WriteString("When a result is relevant to your current task, harvest the full output with wait_agent or list_agents; otherwise continue what you were doing. Do not re-spawn.")
+	b.WriteString("\nThe results above are complete (a [full receipt: ...] line inside a result points at an even longer original). Use them directly; do not re-spawn, and do not call wait_agent for these runs.")
 	return b.String()
 }

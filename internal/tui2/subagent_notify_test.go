@@ -143,8 +143,8 @@ func TestSubagentIdleWakeBatchesReportsIntoOneDigestTurn(t *testing.T) {
 
 	now := time.Now()
 	src.push(
-		subagent.IdleReport{ID: "agent-1", Name: "scout", Status: subagent.StatusCompleted, Summary: "found the parser", At: now},
-		subagent.IdleReport{ID: "agent-2", Name: "tester", Status: subagent.StatusFailed, Summary: "suite red", At: now},
+		subagent.IdleReport{ID: "agent-1", Name: "scout", Status: subagent.StatusCompleted, Summary: "found the parser", Result: "found the parser\nFULL-BODY-1", At: now},
+		subagent.IdleReport{ID: "agent-2", Name: "tester", Status: subagent.StatusFailed, Summary: "suite red", Result: "suite red\nFULL-BODY-2", At: now},
 		subagent.IdleReport{ID: "agent-3", Name: "writer", Status: subagent.StatusCompleted, At: now},
 	)
 	src.signal()
@@ -158,9 +158,14 @@ func TestSubagentIdleWakeBatchesReportsIntoOneDigestTurn(t *testing.T) {
 	digest := backend.Prompt(0)
 	for _, want := range []string{
 		"3 sub-agent runs finished while you were idle",
-		"agent-1 (scout): completed - found the parser",
-		"agent-2 (tester): FAILED - suite red",
-		"agent-3 (writer): completed",
+		"=== agent-1 (scout): completed ===",
+		"found the parser",
+		"FULL-BODY-1",
+		"=== agent-2 (tester): FAILED ===",
+		"FULL-BODY-2",
+		"=== agent-3 (writer): completed ===",
+		// No preview-only teaser: the parent must not need wait_agent.
+		"do not call wait_agent",
 	} {
 		if !strings.Contains(digest, want) {
 			t.Errorf("digest missing %q:\n%s", want, digest)
