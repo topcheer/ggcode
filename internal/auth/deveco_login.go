@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 // DevEco Code's login is a HUAWEI ID browser login: the CLI opens a page on
@@ -128,11 +129,11 @@ func startDevEcoLogin(ctx context.Context, baseURL string, ports []int, timeout 
 		port := ln.Addr().(*net.TCPAddr).Port
 		l.URL = fmt.Sprintf("%s%s?port=%d&appid=%s&code=%s", baseURL, devEcoLoginPage, port, devEcoAppID, l.state)
 		l.Callback = fmt.Sprintf("http://127.0.0.1:%d%s", port, devEcoCallbackPath)
-		go func() {
+		safego.Go("auth.devecoLogin.serve", func() {
 			if err := l.server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				debug.Log("auth", "deveco: login server stopped: %v", err)
 			}
-		}()
+		})
 		return l, nil
 	}
 	return nil, fmt.Errorf("deveco: the login's callback ports are all in use (%v): %w", ports, lastErr)
@@ -189,7 +190,7 @@ func (l *DevEcoLogin) OpenBrowser() error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	go func() { _ = cmd.Wait() }()
+	safego.Go("auth.devecoLogin.browserWait", func() { _ = cmd.Wait() })
 	return nil
 }
 

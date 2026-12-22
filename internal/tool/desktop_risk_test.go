@@ -48,6 +48,9 @@ func TestDesktopHeuristicRisk(t *testing.T) {
 }
 
 func TestDesktopTargetLabel(t *testing.T) {
+	// desktopRefs is a package-level registry other tests fill; @d1 must be
+	// unknown here on every iteration (-count>1), not only the first.
+	resetDesktopRefs()
 	cases := []struct {
 		p    desktopParams
 		want string
