@@ -21,7 +21,7 @@ The core agent loop is complemented by several subsystems:
 - **Agentic loop**: user prompt → LLM → tool calls → execute → feed results back → repeat
 - **Extensible tools**: built-in tools + MCP servers + Go plugin interface
 - **Safe by default**: permission policy with path sandbox and dangerous-command detection
-- **Multi-surface**: TUI (opentui; the legacy Bubble Tea frontend was removed in v1.3.337, `--plain` is the line-oriented frontend), Desktop (Wails/React), Daemon (headless + IM), Pipe (non-interactive), ACP (editor integration)
+- **Multi-surface**: TUI (opentui, the only TUI since v1.3.337 - the legacy Bubble Tea package was deleted in v1.3.342; `--plain` is the line-oriented frontend), Desktop (Wails/React), Daemon (headless + IM), Pipe (non-interactive), ACP (editor integration)
 - **Portable config**: YAML with `${ENV_VAR}` expansion
 - **Multi-instance collaboration**: A2A protocol with multi-auth, auto-discovery, MCP bridge
 - **Mobile tunnel**: event persistence, replay-on-reconnect, active session tracking
@@ -185,20 +185,16 @@ internal/
     sleep.go               # Sleep/delay tool
     worktree.go            # Enter/exit git worktree tools
 
-  tui2/                    # Default terminal UI (opentui / go-opentui)
-  tui/                     # Legacy Bubble Tea TUI, unreachable since v1.3.337 and deleted in Phase 3 D2 (reference only until then)
-    model.go               # Model struct, Init, configuration methods
-    model_update.go        # Update loop: message routing, key handling, agent lifecycle
-    model_messages.go      # Message types (streamMsg, doneMsg, errMsg, etc.)
-    model_approval.go      # Approval/diff confirmation selection lists
-    model_pending.go       # Pending state helpers (device codes, questionnaires)
-    model_clipboard.go     # Clipboard image loading
-    model_terminal.go      # Terminal utility helpers (open URL, resize)
-    view.go                # View rendering, status bar, autocomplete
-    commands.go            # Slash command handlers
-    submit.go              # Message submission and agent startup
-    resize.go              # Window resize handling
-    repl.go                # REPL: wires Model to Agent, session, cost, tools
+  tui2/                    # Default terminal UI (opentui / go-opentui); the legacy Bubble Tea package was deleted in v1.3.342
+    shell.go               # Shell struct: transcript, layout, composer, key handling, layer stack
+    backend.go             # Backend interface the shell talks to (agent events -> UI events)
+    entry.go               # Transcript entries (message, tool row, reasoning) and their rendering
+    tool_row.go            # Collapsed/expanded tool rows, streamed tail, follow/pause (U1)
+    tool_progress.go       # ApplyToolProgress/ApplyToolResult for running tool rows
+    slash.go               # Slash command dispatch (/help, /model, /guidance, ...)
+    keybindings.go         # Default key map, cfg.UI.Keybindings overrides, /keys listing
+    i18n.go                # zhUIStrings table + (*Shell).trUI
+    approval_preview.go    # Approval dialog: diff/args preview, allow/deny
     completion.go          # Slash command autocomplete logic
     viewport.go            # Scrollable viewport with auto-follow
     spinner.go             # Tool execution spinner

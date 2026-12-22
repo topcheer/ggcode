@@ -16,9 +16,9 @@ After implementing any key binding change in `model_update.go`, read the **compl
 
 ## Steps
 
-1. **Map the dispatch chain**: After writing a new key handler, read `model_update.go` from the first key switch to your new case. List every branch that matches the same key string.
+1. **Map the dispatch chain**: After writing a new key handler, read `internal/tui2/keys_behavior.go` / `shell.go` (the key dispatch) from the first key switch to your new case. List every branch that matches the same key string.
 2. **Check for early returns**: For each earlier branch, confirm it either does NOT match the same key or is gated by a condition (e.g., `m.loading`, `m.subAgentFollow.isActive()`) that won't block your intended path.
-3. **Verify with grep**: Run `grep -n '"up"\|"down"\|"left"\|"right"\|"ctrl+n"' internal/tui/model_update.go` to see ALL locations where that key is handled, and confirm your handler is reachable.
+3. **Verify with grep**: Run `grep -n '"up"\|"down"\|"left"\|"right"\|"ctrl+n"' internal/tui2/keys_behavior.go internal/tui2/shell.go` to see ALL locations where that key is handled, and confirm your handler is reachable.
 4. **Test the feature**: After building, describe what the user should see when pressing the key. If you can't run the TUI, at minimum trace the code path by reading each conditional branch in order.
 5. **Check for missing UI hints**: If the feature has a keyboard shortcut, verify the hint is shown in the input area when the feature is available (e.g., add "ctrl+n follow" to the hints when subagent/teammate slots exist).
 

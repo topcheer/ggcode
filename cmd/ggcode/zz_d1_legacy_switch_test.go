@@ -12,8 +12,8 @@ import (
 )
 
 // Phase 3 D1: cmd/ggcode no longer depends on the legacy Bubble Tea package
-// (internal/tui). Only internal/citestselect still names it, and that
-// reference goes with the package itself (B4).
+// (internal/tui, deleted in Phase 3 D2). The guard keeps the import from
+// coming back.
 func TestCmdGgcodeNoLongerImportsLegacyTUI(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {

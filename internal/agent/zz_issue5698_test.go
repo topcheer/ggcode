@@ -365,7 +365,10 @@ func TestIssue5698KeyValidation(t *testing.T) {
 
 // TestIssue5698WiringAnchors pins the integration points (repo
 // regex-on-source convention): render + consume in the prompt assembly,
-// hydration in the TUI session switch, and the /instructions route.
+// hydration in the TUI session switch, and the /instructions route. The
+// frontend anchors point at tui2 (the only TUI since the legacy package was
+// deleted in v1.3.342): hydration lives in cmd/ggcode's session activation,
+// the route in internal/tui2/slash.go.
 func TestIssue5698WiringAnchors(t *testing.T) {
 	read := func(path string) string {
 		data, err := os.ReadFile(filepath.Join(".", path))
@@ -381,12 +384,12 @@ func TestIssue5698WiringAnchors(t *testing.T) {
 	if !strings.Contains(inject, "consumeKeyedInstructionAnnounce(keyedAnnounced)") {
 		t.Errorf("prompt assembly must consume announce bits at the ship decision")
 	}
-	tuiModel := read("../tui/model.go")
-	if !strings.Contains(tuiModel, "AttachKeyedInstructions(ses.ID, ses.KeyedInstructions, instrSink)") {
-		t.Errorf("TUI SetSession must hydrate keyed instructions + sink")
+	tuiOpen := read("../../cmd/ggcode/tui2_open.go")
+	if !strings.Contains(tuiOpen, "AttachKeyedInstructions(ses.ID, ses.KeyedInstructions, instrSink)") {
+		t.Errorf("tui2 session activation must hydrate keyed instructions + sink")
 	}
-	tuiCmds := read("../tui/commands.go")
-	if !strings.Contains(tuiCmds, "\"/instructions\"") {
+	tuiSlash := read("../tui2/slash.go")
+	if !strings.Contains(tuiSlash, "\"/instructions\"") {
 		t.Errorf("/instructions command route missing")
 	}
 }

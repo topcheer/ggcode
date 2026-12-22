@@ -20,7 +20,7 @@ Run these before claiming work is done. All commands below were executed against
 
 ```bash
 make verify-ci                          # THE gate: scripts/dev/verify-ci.sh (gofmt + build + vet + goroutine check + tests)
-make test                               # full suite, memory-throttled (legacy internal/tui tests excluded)
+make test                               # full suite, memory-throttled
 make lint                               # go vet -tags goolm ./...
 
 # single package / single test while iterating
@@ -48,9 +48,8 @@ Traps that cost real time here:
   and uses `600s`.
 - CI test selection (`.github/workflows/ci.yml`) is path-aware on PRs via `internal/citestselect`; go.mod/go.sum/
   selector changes or ambiguity fail open to the full suite. Label a PR `full-test` to force it.
-- Legacy `internal/tui` is reference/fallback code: it is still compiled and `go vet`'d, but its tests are
-  deliberately excluded from `make test` and CI. When changing the `--tui=bubbletea` fallback, run
-  `go test -tags goolm ./internal/tui/...` manually.
+- The legacy Bubble Tea `internal/tui` package was deleted (v1.3.342, tui2-retirement Phase 3 D2); `internal/tui2`
+  (go-opentui) is the only TUI and `--plain` the line-oriented frontend.
 - The `webui-dist-freshness` CI job fails when `web/**` changed but `internal/webui/dist` was not rebuilt:
   run `make build-all` (not just `make build`) and commit `internal/webui/dist`.
 - Pre-commit (`.githooks/pre-commit`, install with `make install-git-hooks`) runs pinned gofmt on staged files,
@@ -76,7 +75,6 @@ cmd/ggcode-installer/  Go installer that downloads release binaries
 internal/agent/        agent loop, tool dispatch, autopilot strategist, sub-agent notify, compaction   (largest logic surface)
 internal/tool/         ~168 built-in tools: registry + the core set (builtin.go), sandbox/file guard, risk ledger
 internal/tui2/         default opentui shell (go-opentui), panels, onboarding, approvals, i18n
-internal/tui/          legacy Bubble Tea v2 fallback (--tui=bubbletea) kept for reference; tests excluded from CI
 internal/agentruntime/ runtime assembly + subsystems wiring shared by TUI/daemon/desktop; run-reflection
                        pipeline (SetupReflection) shared by every frontend
 internal/provider/     protocol adapters (openai / anthropic / gemini), retry, friendly errors
@@ -128,9 +126,9 @@ merge in through `internal/mcp` + `internal/plugin`.
   resolve once through `config.ResolveEndpointSelection`, don't scatter vendor logic into callers.
 - **Permission modes**: canonical values are `supervised` and `bypass`; `auto`→supervised and
   `autopilot`→bypass are legacy aliases (`internal/permission/mode.go`); `plan` is tool-internal only.
-- **i18n**: TUI text goes through the `tr(lang, key)` catalog system; register a module's strings with
-  `registerCatalog(en, zh)` in `init()`. Languages are normalized in `internal/uilang`
-  (aliased as `internal/tui.Language` for the legacy TUI).
+- **i18n**: tui2 UI text goes through `s.trUI(text)` with the zh table in `internal/tui2/i18n.go`
+  (`zhUIStrings`, keyed by the English string); the plain frontend uses `plainTr(lang, key)` with
+  `plainCatalogs` in `cmd/ggcode/plain_i18n.go`. Languages are normalized in `internal/uilang`.
 - **TUI panels**: full-screen panels use `renderContextBox`; compact elements (status bar) use
   `renderContextBoxAuto`. Composer position must stay fixed regardless of panel height.
 - **WebUI**: `web/` is React+TS built by pnpm (`web/package.json`, `packageManager: pnpm@9.15.9`); the Go side

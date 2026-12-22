@@ -83,10 +83,8 @@ itself is deleted in Phase 3 D2.
   warning are gone from `cmd/ggcode`, which no longer imports `internal/tui`
   (`TestCmdGgcodeNoLongerImportsLegacyTUI`). The plain/dumb-terminal paths use
   `confirmHomeDirPlain` and the plain i18n catalog in `cmd/ggcode`.
-- `internal/tui` itself is still compiled until Phase 3 D2 deletes it (only
-  `internal/citestselect` still names it). Its tests are intentionally
-  excluded from CI. When changing it, run `go test -tags goolm
-  ./internal/tui/...` manually.
+- `internal/tui` was deleted by Phase 3 D2 (v1.3.342); nothing compiles it any more
+  and the audit lives in `docs/reviews/tui2-retirement/`.
 
 ## Remaining work to remove Bubble Tea
 
@@ -95,7 +93,8 @@ itself is deleted in Phase 3 D2.
    (Phase 0 B2 + Phase 3 D1).
 2. ~~Remove the legacy fork, onboarding entry, picker and HOME warning from
    `cmd/ggcode`.~~ Done (Phase 3 D1, v1.3.337).
-3. Phase 3 D2: delete `internal/tui`, fix `internal/citestselect`'s
+3. ~~Phase 3 D2: delete `internal/tui`, fix `internal/citestselect`'s
    `legacyTUIBase` (Phase 0 B4), `go mod tidy` the `charm.land/bubbletea`,
    `bubbles` and `lipgloss` requirements, and update the docs that still
-   describe the legacy tree.
+   describe the legacy tree.~~ Done (v1.3.342; `lipgloss` stayed - `internal/chat`
+   uses it).

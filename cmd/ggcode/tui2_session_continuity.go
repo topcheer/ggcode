@@ -31,7 +31,7 @@ import (
 // switch path goes through; the helpers below are what it calls.
 
 // sessionContinuityNotices ports the legacy TUI's switchToSession notices
-// (internal/tui/commands_slash.go) to the tui2 activation hook: a session
+// (the deleted legacy TUI's commands_slash.go) to the tui2 activation hook: a session
 // whose last run did not end cleanly gets a crash-recovery notice, a session
 // whose last run was interrupted gets a continuation notice. Both are consumed
 // from the run journal, so each shows exactly once (the dedup window). Like
@@ -151,7 +151,7 @@ func afterActivateSession(deps tui2AfterActivateDeps, ses *session.Session) {
 }
 
 // startTUI2SignalQuit routes SIGHUP (terminal closed, ssh dropped) into the
-// shell's graceful-quit path, like the legacy REPL (internal/tui/repl.go).
+// shell's graceful-quit path, like the deleted legacy REPL did.
 // Without it the default disposition kills the process outright and none of
 // runOpenTUI's defers run - session lock release, port file, run-journal
 // footer, scheduler shutdown, ACP CloseAll (tui2-retirement S2#109/S6#75;
@@ -198,7 +198,7 @@ type tui2ExitCleanup struct {
 }
 
 // cleanupOpenTUIExit mirrors the legacy REPL's post-Run cleanup
-// (internal/tui/repl.go): unbind the IM runtime (adapters and the binding
+// (as the deleted legacy REPL did): unbind the IM runtime (adapters and the binding
 // watcher stop), close the ACP clients, persist the active session once an
 // in-flight turn has returned, and delete a session that never had a user
 // message together with its IM channel bindings (tui2-retirement

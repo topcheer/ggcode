@@ -63,7 +63,6 @@ days. Now every session owns exactly one, and `GC removed stale profile dir` (vi
 |----------|---------|-----------------|
 | `GGCODE_DEBUG` | Enable debug logging. | `1` / `true` / `all` = all categories; comma list (`agent,provider`) = only those categories. |
 | `GGCODE_DEBUG_<CATEGORY>` | Enable a single category (e.g. `GGCODE_DEBUG_AGENT=1`). Category suffixes are defined in `internal/debug`. | `1`; `2` / `verbose` / `trace` for higher verbosity (where supported). |
-| `GGCODE_DEBUG_BUBBLETEA` | Bubble Tea debug logging. | Set to enable. |
 | `GGCODE_PPROF` | Serve `net/http/pprof` on a port. | Port number (e.g. `GGCODE_PPROF=6060 ggcode`); a port number in the marker file `~/.ggcode/pprof-port` enables it for the next relaunch without changing the environment. For a running TUI, `/mem dump` writes a heap profile and goroutine dump without a port. |
 | `GGCODE_AUDIT_LEDGER` | Write a verifiable audit ledger of agent runs. | Path to `audit.jsonl`. |
 | `GGCODE_TRAINING_EXPORT` | Export trajectories (secret-pattern redacted) for training/analysis. | `1` to enable the sampling outlet. |

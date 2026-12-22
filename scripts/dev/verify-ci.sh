@@ -360,9 +360,6 @@ if ! run_with_oom_retry "go list (test chunks)" \
   exit 1
 fi
 for _subdir in $(cut -d/ -f5 "${test_chunks_file}" | sort -u); do
-  if [ "${_subdir}" = "tui" ]; then
-    continue # legacy Bubble Tea UI is reference-only; CI runs tui2
-  fi
   [ -n "${_subdir}" ] && test_chunks="${test_chunks} ./internal/${_subdir}"
 done
 rm -f "${test_chunks_file}"

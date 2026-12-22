@@ -3,13 +3,10 @@ module github.com/topcheer/ggcode
 go 1.26.10
 
 require (
-	charm.land/bubbles/v2 v2.2.2
-	charm.land/bubbletea/v2 v2.1.2
 	charm.land/glamour/v2 v2.0.1
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/BurntSushi/toml v1.6.0
 	github.com/anthropics/anthropic-sdk-go v1.84.0
-	github.com/atotto/clipboard v0.1.4
 	github.com/charmbracelet/x/ansi v0.11.10
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/chromedp/cdproto v0.160.7
@@ -28,7 +25,6 @@ require (
 	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/mattn/go-ieproxy v0.0.12
 	github.com/mattn/go-runewidth v0.0.31
-	github.com/muesli/reflow v0.3.0
 	github.com/nbd-wtf/go-nostr v0.52.3
 	github.com/pion/logging v0.2.4
 	github.com/pion/webrtc/v4 v4.2.27
@@ -60,6 +56,7 @@ require (
 
 require (
 	cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
+	github.com/charmbracelet/x/exp/golden v0.1.0 // indirect
 	github.com/gdamore/encoding v1.0.1 // indirect
 )
 

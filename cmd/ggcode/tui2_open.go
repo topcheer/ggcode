@@ -345,7 +345,7 @@ func applyPreparedUpdate(ctx context.Context, svc updatePreparer, resume string,
 	if err := ops.apply(prepared); err != nil {
 		// #5753: this process keeps serving the old image; annotate the arm
 		// record so the restart handshake reports the failed apply (same as
-		// the legacy internal/tui execRestart path).
+		// the deleted legacy TUI's execRestart path).
 		ops.recordFail("apply-binary", err)
 		return "", fmt.Errorf("update %s prepared but applying the binary failed: %w", prepared.Version, err)
 	}

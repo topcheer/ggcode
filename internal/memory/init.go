@@ -16,7 +16,7 @@ var projectPathHints = []projectPathHint{
 	{Path: "cmd/ggcode", Description: "main CLI entrypoint and startup wiring"},
 	{Path: "cmd/ggcode-installer", Description: "Go-based installer that downloads release binaries"},
 	{Path: "internal/agent", Description: "agent loop, tool execution, and autopilot continuation"},
-	{Path: "internal/tui", Description: "Bubble Tea terminal UI, slash commands, and activity views"},
+	{Path: "internal/tui2", Description: "default terminal UI (opentui): shell, tool rows, slash commands"},
 	{Path: "internal/provider", Description: "provider protocol adapters and endpoint runtime selection"},
 	{Path: "internal/memory", Description: "project memory and auto-memory loading"},
 	{Path: "internal/subagent", Description: "sub-agent spawning, tracking, and coordination"},

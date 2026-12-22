@@ -77,7 +77,7 @@ jobs:
             exit 0
           fi
           if [ "$sel" = "all" ]; then
-            pkgs="$(go list -tags goolm ./cmd/... ./internal/... ./desktop/wailskit/... | grep -v -E '/internal/tui($|/)')"
+            pkgs="$(go list -tags goolm ./cmd/... ./internal/... ./desktop/wailskit/...)"
             # shellcheck disable=SC2086
             GOMEMLIMIT=2GiB GOGC=50 go test -tags goolm -p 1 -timeout 300s $pkgs
           else
