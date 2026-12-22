@@ -147,7 +147,6 @@ var zhUIStrings = map[string]string{
 	"no prompts":                        "无需确认",
 	"Search models…":                    "搜索模型…",
 	"filter · vendors · endpoints":      "过滤 · 供应商 · 端点",
-	"Clear transcript":                  "清空对话",
 	"Quit ggcode":                       "退出 ggcode",
 	"Cancel run / clear composer":       "取消运行 / 清空输入框",
 	"Cycle permission mode":             "切换权限模式",
@@ -542,6 +541,38 @@ var zhUIStrings = map[string]string{
 	"@ file · $ shell · # chat":                                     "@ 文件 · $ 命令 · # 聊天",
 	"Ctrl+F find":                                                   "Ctrl+F 查找",
 	"/help for all shortcuts":                                       "/help 查看全部快捷键",
+
+	// /regen and /skill suggest|accept (v1.3.322); a separate block so the
+	// long keys do not re-align the table above. "Clear transcript" is gone:
+	// /clear is a new session now.
+	"Nothing to regenerate yet.": "还没有可重新生成的内容。",
+	"Nothing to regenerate":      "无可重新生成",
+	"Regenerating":               "正在重新生成",
+	"Skill suggestions":          "技能建议",
+	"No skill suggestions":       "暂无技能建议",
+	"Usage: /skill suggest | /skill accept <idx> [confirm|draft] [name]":                                      "用法：/skill suggest | /skill accept <序号> [confirm|draft] [名称]",
+	"No skill suggestions recorded. Suggestions appear after a workflow succeeds twice (skill_suggest gate).": "暂无技能建议。同一工作流成功两次后会出现建议（skill_suggest 门控）。",
+
+	// LAN chat inbox (v1.3.322 follow-ups to #6185).
+	"Approve":                        "批准",
+	"Reject":                         "拒绝",
+	"Always":                         "总是允许",
+	"Later":                          "稍后",
+	"Trust node":                     "信任节点",
+	"LAN chat · approval":            "局域网聊天 · 审批",
+	"LAN chat approval":              "局域网聊天审批",
+	"No pending requests.":           "没有待处理的请求。",
+	"No LAN chat approvals":          "没有待处理的局域网聊天审批",
+	"No pending LAN chat approvals.": "没有待处理的局域网聊天审批。",
+	"LAN chat approval waiting · /lanchat approvals": "局域网聊天审批等待处理 · /lanchat approvals",
+	"LAN chat request rejected":                      "已拒绝局域网聊天请求",
+	"[LAN Chat] %s: %s — # to reply":                 "[局域网聊天] %s：%s — # 回复",
+	"%s (%s, node %s) asks this agent:\n\n%s":        "%s（%s，节点 %s）请求本代理执行：\n\n%s",
+	"\n\n%d of %d pending":                           "\n\n待处理 %d / %d",
+	"Always approving %s":                            "总是允许 %s",
+	"Trusted node %s":                                "已信任节点 %s",
+	"Approved %s":                                    "已批准 %s",
+	"enter approve once · a always for nick · t trust node · n reject · ↑↓ browse · esc later": "enter 批准一次 · a 总是允许该昵称 · t 信任节点 · n 拒绝 · ↑↓ 切换 · esc 稍后",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or

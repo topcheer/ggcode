@@ -138,6 +138,44 @@ func TestLANChatApprovalDialogDecisions(t *testing.T) {
 	waitForUI(t, app, "trusted and approved", func() bool {
 		return len(inbox.trusted) == 1 && inbox.trusted[0] == "node-erin" && len(inbox.approved) == 3 && inbox.approved[2] == "m4"
 	})
+
+	// y approves once, as the legacy popup did.
+	inbox.pending = []LANChatPendingMessage{{ID: "m5", FromNick: "frank_agent", FromNodeID: "node-frank", FromRole: "agent", Content: "lint"}}
+	sh.RequestLANChatApproval()
+	waitForUI(t, app, "dialog reopened for frank", func() bool { return sh.lanChatApproval != nil })
+	sim.InjectKey(tcell.KeyRune, 'y', 0)
+	waitForUI(t, app, "y approved once", func() bool {
+		return len(inbox.approved) == 4 && inbox.approved[3] == "m5" && len(inbox.policies) == 1
+	})
+}
+
+// The LAN inbox strings follow the language: zh transcript line, dialog hint
+// and the "nothing pending" answer.
+func TestLANChatInboxStringsTranslatedInZh(t *testing.T) {
+	inbox := &fakeLANInbox{}
+	sh, app, _ := newLANInboxShell(t, inbox)
+	uiEval(t, app, func() bool { sh.SetLanguage("zh-CN"); return true })
+	sh.InboundLANChat(LANChatInboundMessage{FromNick: "alice", FromNodeID: "n1", FromRole: "human", Content: "hi"})
+	// Checked at the model: the simulation screen interleaves stale wide-rune
+	// cells, so zh text is not matched on screen.
+	waitForUI(t, app, "zh transcript line", func() bool {
+		for _, e := range sh.entries {
+			if strings.Contains(e.Text, "[局域网聊天] alice：hi — # 回复") {
+				return true
+			}
+		}
+		return false
+	})
+	inbox.pending = []LANChatPendingMessage{{ID: "m1", FromNick: "bob_agent", FromNodeID: "node-bob", FromRole: "agent", Content: "run"}}
+	sh.RequestLANChatApproval()
+	waitForUI(t, app, "approval dialog open", func() bool { return sh.lanChatApproval != nil })
+	texts := uiEval(t, app, func() [2]string {
+		return [2]string{sh.lanChatApproval.body.Value, sh.lanChatApproval.hint.Value}
+	})
+	body, hint := texts[0], texts[1]
+	if !strings.Contains(body, "请求本代理执行") || !strings.Contains(hint, "enter 批准一次 · a 总是允许该昵称") {
+		t.Fatalf("zh dialog body=%q hint=%q", body, hint)
+	}
 }
 
 // With nothing pending the dialog does not open and /lanchat approvals says so.

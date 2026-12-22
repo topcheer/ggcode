@@ -18,7 +18,13 @@ type Regenerator interface {
 // with the old answer still in context (tui2-retirement audit S1#62, S2#50).
 func (s *Shell) regenerateLast() {
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
+		return
+	}
+	if s.compacting {
+		// Dropping the Q&A now and then refusing the Submit would leave the
+		// transcript without the pair until /retry; wait for the compaction.
+		s.toast(s.trUI("Compacting context \u00b7 please wait"), s.theme.Warning)
 		return
 	}
 	regen, ok := s.backend.(Regenerator)
@@ -35,12 +41,12 @@ func (s *Shell) regenerateLast() {
 		return
 	}
 	if prompt == "" {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Nothing to regenerate yet."}, true)
-		s.SetStatus("Nothing to regenerate")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Nothing to regenerate yet.")}, true)
+		s.SetStatus(s.trUI("Nothing to regenerate"))
 		return
 	}
 	s.dropEntriesFromLastUser()
-	s.SetStatus("Regenerating")
+	s.SetStatus(s.trUI("Regenerating"))
 	s.Submit(prompt)
 }
 
