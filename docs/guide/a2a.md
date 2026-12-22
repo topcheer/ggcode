@@ -283,6 +283,12 @@ Eight faces, one hop, verbatim, no redaction (the v1/v2 HMAC/domain-key
 machinery was REMOVED by the final design ruling - runtime/snapshot is a
 plain JSON-RPC method behind the server's existing auth).
 
+A seat run by the TUI serves all eight faces (until v1.3.347 its runtime
+wired only children, inflight and plan, so peers saw a seat without
+status / schedule / activity / conversation / env); a daemon-mode seat
+serves children and inflight only. Faces a seat cannot serve are omitted
+from the snapshot rather than returned empty.
+
 **Cross-workspace is open by default.** A seat in any workspace on the
 LAN can read any other seat's snapshot - the same reach `message/send` /
 `a2a_remote` already have behind the first auth gate. (Earlier builds

@@ -149,3 +149,19 @@ func (a *Agent) CurrentTool() CurrentToolCallSnapshot {
 		StartedAt:  a.currentTool.startedAt,
 	}
 }
+
+// SetCurrentToolForTest pins the in-flight tool call exactly as the tool
+// loop's begin does, for callers outside the package that exercise the
+// inflight face (cmd/ggcode's A2A introspector tests); started overrides the
+// begin time when non-zero. ClearCurrentToolForTest is the loop's clear.
+func (a *Agent) SetCurrentToolForTest(tool, args string, started time.Time) {
+	a.currentTool.begin(tool, args)
+	if !started.IsZero() {
+		a.currentTool.mu.Lock()
+		a.currentTool.startedAt = started
+		a.currentTool.mu.Unlock()
+	}
+}
+
+// ClearCurrentToolForTest resets the in-flight tool call (the loop's clear).
+func (a *Agent) ClearCurrentToolForTest() { a.currentTool.clear() }

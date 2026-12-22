@@ -69,7 +69,7 @@ func TestA2AInflightFromFiltersRunning(t *testing.T) {
 }
 
 func TestOpenTUIA2ASourcesEmptySeat(t *testing.T) {
-	src := openTUIA2ASources(nil, nil, nil, nil, "")
+	src := openTUIA2ASources(openTUIA2ADeps{})
 	snap, err := src.RuntimeSnapshotV3(a2a.SnapshotRequest{})
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
@@ -86,9 +86,9 @@ func TestOpenTUIA2ASourcesEmptySeat(t *testing.T) {
 	if snap.Inflight != nil {
 		t.Fatalf("empty seat inflight = %+v", snap.Inflight)
 	}
-	// Minimal scope: the other faces stay unwired and are omitted.
-	if snap.Status != nil || snap.Conversation != nil || snap.Activity != nil || snap.Env != nil || snap.Schedule != nil {
-		t.Fatalf("unexpected faces wired: %+v", snap)
+	// S6#23: every face is wired; an empty seat presents them empty, not nil.
+	if snap.Status == nil || snap.Status.Busy || snap.Conversation == nil || len(snap.Conversation.Turns) != 0 || snap.Activity == nil || snap.Env == nil || snap.Env.Workspace != "" || snap.Schedule == nil || len(snap.Schedule.Crons) != 0 {
+		t.Fatalf("empty seat must present the remaining faces empty: %+v", snap)
 	}
 }
 
@@ -216,11 +216,11 @@ func TestDaemonA2ASourcesChildrenInflightOnly(t *testing.T) {
 
 func TestA2AIntrospectorWiringNilServerSafe(t *testing.T) {
 	// A2A disabled / failed start leaves the server nil; wiring must no-op.
-	wireOpenTUIA2AIntrospector(nil, nil, nil, nil, nil, "")
+	wireOpenTUIA2AIntrospector(nil, openTUIA2ADeps{})
 	wireDaemonA2AIntrospector(nil, nil)
 
 	// Nil managers on a live (zero-value) server must install empty-safe
 	// sources rather than panic.
-	wireOpenTUIA2AIntrospector(&a2a.Server{}, nil, nil, nil, nil, "")
+	wireOpenTUIA2AIntrospector(&a2a.Server{}, openTUIA2ADeps{})
 	wireDaemonA2AIntrospector(&a2a.Server{}, nil)
 }

@@ -1,17 +1,12 @@
 package main
 
-// Minimal A2A introspection for the TUI2 and daemon frontends (workstream
-// 5b2c). Legacy root.go installs the full eight v3 faces after the REPL
-// exists; TUI2 returns through runOpenTUI before that wiring and the daemon
-// never had an introspector at all, so same-workspace peers saw empty
-// children/plan faces even while this seat ran sub-agents or teams.
-//
-// Only the faces both frontends can serve truthfully are installed here:
-// children + inflight from the sub-agent manager, and (TUI2 only) plan from
-// the swarm teams/board plus the session task board/todos, with the goal
-// graph read best-effort. Remaining faces stay nil, which Sources omits from
-// the snapshot. Every manager is optional: a nil one yields an empty face
-// instead of a panic, because both frontends wire progressively.
+// A2A introspection for the TUI2 and daemon frontends (workstream 5b2c, then
+// tui2-retirement S6#23). This file holds the children/inflight/plan builders
+// both frontends share and the wiring; the TUI2-only faces (status, schedule,
+// activity, conversation, env) live in a2a_introspect_faces.go and mirror the
+// legacy root.go definitions against the handles runOpenTUI already holds.
+// Every manager is optional: a nil one yields an empty face instead of a
+// panic, because both frontends wire progressively.
 
 import (
 	"encoding/json"
@@ -204,18 +199,6 @@ func a2aGoalNodesFromFile(path string) []a2a.RuntimeGoalNode {
 	return out
 }
 
-// openTUIA2ASources is the TUI2 introspection surface: children, inflight,
-// and plan. Other v3 faces stay nil and are omitted from the snapshot.
-func openTUIA2ASources(subMgr *subagent.Manager, swarmMgr *swarm.Manager, taskMgr *task.Manager, sessionID func() string, workingDir string) *a2aintrospect.Sources {
-	return &a2aintrospect.Sources{
-		Children: a2aChildrenFace(subMgr),
-		Inflight: a2aInflightFace(subMgr),
-		Plan: func() *a2a.RuntimePlan {
-			return openTUIA2APlanFace(swarmMgr, taskMgr, sessionID, workingDir)
-		},
-	}
-}
-
 // daemonA2ASources is the daemon slice: children/inflight only. The daemon
 // has no swarm manager, so no plan face is offered.
 func daemonA2ASources(subMgr *subagent.Manager) *a2aintrospect.Sources {
@@ -228,11 +211,11 @@ func daemonA2ASources(subMgr *subagent.Manager) *a2aintrospect.Sources {
 // wireOpenTUIA2AIntrospector installs the TUI2 sources once the swarm manager
 // is ready (wireOpenTUIRuntime's onSwarmReady callback). A2A disabled at
 // startup leaves the server nil: skip instead of panicking.
-func wireOpenTUIA2AIntrospector(srv *a2a.Server, subMgr *subagent.Manager, swarmMgr *swarm.Manager, taskMgr *task.Manager, sessionID func() string, workingDir string) {
+func wireOpenTUIA2AIntrospector(srv *a2a.Server, deps openTUIA2ADeps) {
 	if srv == nil {
 		return
 	}
-	srv.SetIntrospectorV3(openTUIA2ASources(subMgr, swarmMgr, taskMgr, sessionID, workingDir))
+	srv.SetIntrospectorV3(openTUIA2ASources(deps))
 }
 
 // wireDaemonA2AIntrospector installs the daemon sources. A2A disabled (or a
