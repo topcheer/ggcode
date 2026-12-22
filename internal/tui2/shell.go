@@ -2589,6 +2589,16 @@ func (s *Shell) SetSessions(list []SessionSummary, activeID string) {
 
 // SetMessages replaces the transcript with a fresh set of messages (used when
 // resuming or switching sessions). It is ignored while a turn is running.
+// AppendSystemNote shows a host-side notice (for example the resume
+// reconciliation after a task board restore) in the transcript; safe off the
+// UI thread.
+func (s *Shell) AppendSystemNote(text string) {
+	if s == nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	s.ui(func() { s.appendEntry(&Entry{Kind: EntrySystem, Text: text}, true) })
+}
+
 func (s *Shell) SetMessages(msgs []Message) {
 	if s.running {
 		return
