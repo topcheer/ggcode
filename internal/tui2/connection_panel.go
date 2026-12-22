@@ -448,7 +448,7 @@ func (s *Shell) OpenWebUIPanel() {
 		if s.opts.OnETunnelStop != nil {
 			actions = append(actions, connectionPanelAction{key: 'x', label: "Stop tunnel [x]", desc: "Stop the active public WebUI tunnel.", run: func(st *connectionPanelState) {
 				if err := s.opts.OnETunnelStop(); err != nil {
-					st.setNote("Stop failed: " + err.Error())
+					st.setNote(s.trUI("Stop failed") + ": " + err.Error())
 					return
 				}
 				st.setNote("etunnel stopped.")
@@ -536,7 +536,7 @@ func (s *Shell) OpenSharePanel() {
 		return
 	}
 	if s.opts.OnShareStart == nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "Sharing is not available in this session."}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Sharing is not available in this session.")}, true)
 		s.SetStatus("Sharing unavailable")
 		return
 	}
@@ -566,10 +566,10 @@ func (s *Shell) OpenSharePanel() {
 				st.setNote(s.trUI("Share is already active."))
 				return
 			}
-			st.setNote("Starting share tunnel…")
+			st.setNote(s.trUI("Starting share tunnel…"))
 			s.startShareAsync(func(invite ShareInvite, err error) {
 				if err != nil {
-					st.setNote("Share failed: " + err.Error())
+					st.setNote(s.trUI("Share failed") + ": " + err.Error())
 				} else {
 					st.setNote(s.trUI("Share active."))
 				}
@@ -577,14 +577,14 @@ func (s *Shell) OpenSharePanel() {
 		}},
 		{key: 'x', label: "Stop sharing [x]", desc: "Stop the active mobile pairing tunnel.", run: func(st *connectionPanelState) {
 			if err := s.stopShare(); err != nil {
-				st.setNote("Stop failed: " + err.Error())
+				st.setNote(s.trUI("Stop failed") + ": " + err.Error())
 				return
 			}
 			st.setNote(s.trUI("Share stopped."))
 		}},
 		{key: 'q', label: "Show QR code [q]", desc: "Open the pairing QR code in a scannable dialog.", run: func(st *connectionPanelState) {
 			if strings.TrimSpace(s.lastShareInvite.URL) == "" {
-				st.setNote("Start the share first.")
+				st.setNote(s.trUI("Start the share first."))
 				return
 			}
 			s.OpenQRDialog("Mobile share QR", s.lastShareInvite.URL, s.lastShareInvite.QRCode, "Scan with GGCode Mobile")

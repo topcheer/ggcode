@@ -153,11 +153,15 @@ func TestShareRefreshStringsLocalizedZh(t *testing.T) {
 // and connection_panel.go used to set them as fixed English, so a zh user saw
 // "Share active." on a zh panel).
 //
-// Shared-note property: the panel's start action and the /share flow both set
-// the same "Share active." note on this panel, so for the visible note each
-// setter alone is masked by the other - this test goes red only when BOTH are
-// back to fixed English (verified). What it pins is the user-visible outcome
-// plus the translation entries themselves (checked through trUI below).
+// Per direction, exactly one of the two setters that write the same note is
+// pinned by the visible outcome (each single-setter mutation was run): the
+// panel's start callback runs BEFORE the /share flow's setNote (lifecycle.go),
+// so for "Share active." the LIFECYCLE setter wins and the panel setter alone
+// is masked; for "Share stopped." the lifecycle note is written inside
+// stopShare() before the panel action writes its own, so the PANEL setter wins
+// and the lifecycle setter alone is masked. The lifecycle-only setter for
+// "Sharing is not available." is pinned by TestShareStopUnavailableNoteLocalizedZh.
+// The translation entries themselves are checked through trUI at the end.
 func TestSharePanelNotesLocalizedZh(t *testing.T) {
 	sim := newSim(t, 100, 32)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
@@ -200,6 +204,13 @@ func TestSharePanelNotesLocalizedZh(t *testing.T) {
 			t.Fatalf("%s: panel note = %q, want %q", label, got, want)
 		}
 	}
+	// The 'q' action with no share yet speaks zh on the panel (checked before
+	// the first start: lastShareInvite stays set after a stop).
+	uiEval(t, app, func() bool {
+		sh.sharePanel.actions['q'].run(sh.sharePanel)
+		return true
+	})
+	waitForUI(t, app, "zh qr-first note", func() bool { return sh.sharePanel.note == "请先启动共享。" })
 	uiEval(t, app, func() bool {
 		sh.sharePanel.actions['s'].run(sh.sharePanel)
 		return true
@@ -215,12 +226,40 @@ func TestSharePanelNotesLocalizedZh(t *testing.T) {
 		return true
 	})
 	expectNote("zh share stopped note", "共享已停止。")
-	// The /share flow's own panel notes (lifecycle.go) have entries as well.
+	// The /share flow's own panel notes (lifecycle.go) and the panel's remaining
+	// strings have entries as well.
 	for key, want := range map[string]string{
 		"Share active.": "共享已开启。", "Share stopped.": "共享已停止。", "Sharing is not available.": "共享不可用。",
+		"Starting share tunnel…": "正在启动共享隧道…", "Start the share first.": "请先启动共享。", "Stop failed": "停止失败",
 	} {
 		if got := sh.trUI(key); got != want {
 			t.Fatalf("trUI(%q) = %q, want %q", key, got, want)
 		}
 	}
+}
+
+// The /share stop path with no OnShareStop callback sets the panel note from
+// lifecycle.go (the only setter of "Sharing is not available."); the panel's
+// stop action then overwrites it with its translated "Stop failed: ..." prefix.
+func TestShareStopUnavailableNoteLocalizedZh(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	// OnShareStart only opens the panel; it is never called here (no 's').
+	sh := New(Options{
+		App: app, SessionName: "share-stop-unavailable-zh", Backend: &fakeBackend{}, Language: "zh",
+		OnShareStart: func() (ShareInvite, error) { return ShareInvite{URL: "https://share.example/#token=none"}, nil },
+	})
+	startRun(t, app)
+	waitForUI(t, app, "zh shell ready", func() bool { return sh.composer != nil && sh.composer.Placeholder != "" })
+	uiEval(t, app, func() bool { sh.OpenSharePanel(); return true })
+	waitForUI(t, app, "share panel", func() bool { return sh.sharePanel != nil })
+	uiEval(t, app, func() bool { _ = sh.stopShare(); return true })
+	waitForUI(t, app, "zh unavailable note from the /share stop path", func() bool { return sh.sharePanel.note == "共享不可用。" })
+	uiEval(t, app, func() bool {
+		sh.sharePanel.actions['x'].run(sh.sharePanel)
+		return true
+	})
+	waitForUI(t, app, "zh stop-failed prefix from the panel action", func() bool {
+		return strings.HasPrefix(sh.sharePanel.note, "停止失败: ")
+	})
 }

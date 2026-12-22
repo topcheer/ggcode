@@ -184,6 +184,8 @@ var zhUIStrings = map[string]string{
 	"Starting share tunnel":                     "正在启动共享隧道",
 	"Starting share tunnel…":                    "正在启动共享隧道…",
 	"Share failed":                              "共享失败",
+	"Start the share first.":                    "请先启动共享。",
+	"Stop failed":                               "停止失败",
 	"Share active.":                             "共享已开启。",
 	"Share is already active.":                  "共享已处于开启状态。",
 	"Share tunnel active":                       "共享隧道已建立",
