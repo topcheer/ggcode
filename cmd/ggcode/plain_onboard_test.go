@@ -161,6 +161,11 @@ func TestRunPlainOnboardAndRestartAppliesAndReexecs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load before: %v", err)
 	}
+	// Enter everywhere keeps the existing key, and the wizard only clears the
+	// first-run marker when a usable key exists (persistOnboardOutcome): pin
+	// the key so the assertion does not depend on the developer's exported
+	// ZAI_API_KEY (CI has none - review note).
+	t.Setenv("ZAI_API_KEY", "sk-test-onboard-key-000")
 	plainOnboardStdin = strings.NewReader(strings.Repeat("\n", 10))
 	var out bytes.Buffer
 	plainOnboardStdout = &out
