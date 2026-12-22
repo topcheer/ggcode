@@ -72,7 +72,52 @@ func (s *Shell) InboundLANChat(msg LANChatInboundMessage) {
 	})
 }
 
-// prefillLANChatReply is the legacy "# to reply": entering chat mode with
+// lanChatEventLimit bounds the LAN chat event log shown in the panel;
+// lanChatEventLineRunes bounds one line of it.
+const (
+	lanChatEventLimit     = 50
+	lanChatEventLineRunes = 400
+)
+
+// InboundLANChatEvent records a receipt or presence line (delivered /
+// approved / completed, peer online / offline, nick change) for the LAN chat
+// panel's Events section. The legacy TUI wrote these into its chat-mode
+// buffer; they do not touch the main transcript or the unread counter.
+func (s *Shell) InboundLANChatEvent(text string) {
+	if s == nil {
+		return
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	// Receipt reasons come from the network (handlers.go accepts up to 1 MiB);
+	// the panel needs a line, not a payload.
+	if r := []rune(text); len(r) > lanChatEventLineRunes {
+		text = string(r[:lanChatEventLineRunes]) + "…"
+	}
+	s.ui(func() {
+		s.lanChatEvents = append(s.lanChatEvents, text)
+		if len(s.lanChatEvents) > lanChatEventLimit {
+			s.lanChatEvents = append([]string(nil), s.lanChatEvents[len(s.lanChatEvents)-lanChatEventLimit:]...)
+		}
+	})
+}
+
+// lanChatEventsSection renders the newest events first for the panel.
+func (s *Shell) lanChatEventsSection() string {
+	if len(s.lanChatEvents) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Events (newest first)\n")
+	for i := len(s.lanChatEvents) - 1; i >= 0; i-- {
+		b.WriteString(s.lanChatEvents[i])
+		b.WriteByte('\n')
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
 // unread messages addresses the last sender and clears the counter.
 func (s *Shell) prefillLANChatReply() {
 	if s.lanChatUnread == 0 {

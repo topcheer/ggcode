@@ -176,30 +176,33 @@ type Options struct {
 	OnVendorLogout         VendorLogoutFunc
 	ModelOptions           []ModelOption
 	OnTurnComplete         func()
-	MCPProvider            func() []MCPInfo
-	OnMCPAction            func(action, name string) error
-	IMProvider             func() []IMAdapterInfo
-	IMPairingProvider      func() *IMPairingInfo
-	OnIMAction             func(action, name string) error
-	TaskProvider           func() []TaskInfo
-	OnTaskStatus           func(id, status string) error
-	CronProvider           func() []CronInfo
-	OnCronAction           func(action, id string) error
-	OnCronCreate           func(schedule, prompt string, recurring, queueIfBusy bool) error
-	OnCronUpdate           func(id, schedule, prompt string, queueIfBusy bool) error
-	OnCronValidate         func(schedule string) (string, error)
-	OnWebUIURL             func() string
-	OnOpenURL              func(string) error
-	OnShareStart           func() (ShareInvite, error)
-	OnShareStop            func() error
-	OnShareStatus          func() string
-	ApprovalBridge         ApprovalBridge
-	OnETunnelStart         func() (ETunnelInvite, error)
-	OnETunnelStop          func() error
-	OnETunnelStatus        func() ETunnelStatus
-	OnETunnelSetup         func(subdomain, token string) error
-	OnETunnelLogin         func(onAuthURL func(string)) (<-chan ETunnelLoginResult, error)
-	OnStreamEvent          func(provider.StreamEvent)
+	// OnTurnFinished reports how the run ended (failed or canceled by the
+	// user); hosts use it for receipts and presence (LAN chat busy flag).
+	OnTurnFinished    func(failed, canceled bool)
+	MCPProvider       func() []MCPInfo
+	OnMCPAction       func(action, name string) error
+	IMProvider        func() []IMAdapterInfo
+	IMPairingProvider func() *IMPairingInfo
+	OnIMAction        func(action, name string) error
+	TaskProvider      func() []TaskInfo
+	OnTaskStatus      func(id, status string) error
+	CronProvider      func() []CronInfo
+	OnCronAction      func(action, id string) error
+	OnCronCreate      func(schedule, prompt string, recurring, queueIfBusy bool) error
+	OnCronUpdate      func(id, schedule, prompt string, queueIfBusy bool) error
+	OnCronValidate    func(schedule string) (string, error)
+	OnWebUIURL        func() string
+	OnOpenURL         func(string) error
+	OnShareStart      func() (ShareInvite, error)
+	OnShareStop       func() error
+	OnShareStatus     func() string
+	ApprovalBridge    ApprovalBridge
+	OnETunnelStart    func() (ETunnelInvite, error)
+	OnETunnelStop     func() error
+	OnETunnelStatus   func() ETunnelStatus
+	OnETunnelSetup    func(subdomain, token string) error
+	OnETunnelLogin    func(onAuthURL func(string)) (<-chan ETunnelLoginResult, error)
+	OnStreamEvent     func(provider.StreamEvent)
 	// OnUserPrompt fires for every submitted prompt. sourceAdapter is the IM
 	// adapter that delivered it ("" for local/webui/tunnel input) so mirrors can
 	// skip echoing a message back to the channel it came from.
@@ -503,6 +506,7 @@ type Shell struct {
 	lanChatUnread          int
 	lanChatLastSender      LANChatInboundMessage
 	lanChatApproval        *lanChatApprovalState
+	lanChatEvents          []string
 	lanChatMentionPanel    *listPanelState
 	impersonatePanel       *listPanelState
 	streamPanel            *listPanelState
@@ -3786,6 +3790,9 @@ func (s *Shell) finishTurn(turn int, err error) {
 	s.resetStreamPending(turn)
 	s.activeTurn.Store(0)
 	s.updateInfo()
+	if s.opts.OnTurnFinished != nil {
+		s.opts.OnTurnFinished(failed, canceled)
+	}
 	if s.opts.OnTurnComplete != nil {
 		s.opts.OnTurnComplete()
 	}

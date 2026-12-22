@@ -191,6 +191,16 @@ approves once, `A` always approves that nick, `T` trusts the sender's node,
 (`/lanchat approvals` reopens it). An approved message runs as a local turn
 prefixed `[LAN Chat from nick]:`.
 
+`/lanchat` opens the LAN chat workbench: node status, peers, recent messages
+and an **Events** section (newest first) with the delivery receipts for
+messages you sent (`delivered`, `pending approval`, `approved`, `agent
+running`, `completed`, `rejected`), peers coming online or going offline and
+nick changes. Opening it clears the unread count, as `#` does. While a turn
+runs your seat is marked busy in presence, and when the turn that an approved
+peer message started ends, the peer gets a `completed` receipt (a rejection
+receipt when the run failed or was cancelled), so its agent does not wait for
+the 10-minute timeout.
+
 ### Team-Based Collaboration
 
 The LLM is aware of team membership through both the tool `list` output and

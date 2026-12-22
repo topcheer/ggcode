@@ -20,6 +20,15 @@ func (s *Shell) OpenLanChat() {
 			report = got
 		}
 	}
+	// Opening the panel is how the legacy TUI cleared the LAN unread count
+	// (lanchat_panel.go); the "#" reply prefill does the same.
+	if s.lanChatUnread != 0 {
+		s.lanChatUnread = 0
+		s.updateHeaderHint()
+	}
+	if events := s.lanChatEventsSection(); events != "" {
+		report = events + "\n\n" + report
+	}
 	sections := strings.Split(report, "\n\n")
 	items := make([]widgets.SelectItem, 0, len(sections))
 	for i, section := range sections {
