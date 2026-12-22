@@ -19,6 +19,7 @@ const helpText = `# Keyboard shortcuts
 - **Ctrl+R** prompt history · **Ctrl+F** find in transcript
 - **PgUp/PgDn** scroll transcript · **Alt+Home/End** jump to top/bottom
 - **Alt+E** expand newest tool/thinking row
+- **Ctrl+O** running tool's full output · **Alt+P** pause/resume its follow · **Ctrl+X** abort the run
 - **Shift+Tab** cycle permission mode
 - **Alt+M** switch model · **Ctrl+G** cycle reasoning effort
 - **Alt+↑/↓** previous/next session

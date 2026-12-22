@@ -169,7 +169,7 @@
 
 | # | 提升项 | 用户得到什么 | 覆盖的条目 | 其中 P0/P1 由谁交付 | 体量 |
 |---|---|---|---|---|---|
-| U1 | **运行中工具的实时输出**：每个工具行边跑边流式显示，follow/暂停、展开折叠、跳到侧栏全屏、行内中止；验证（auto-verify）的进度行与 ✅/❌ 证据行同管线 | 长命令不再"黑盒两分钟"；失败的命令一眼看到 tail | S1#39 S6#46 S1#49 S6#45 S1#45 | PR-R1（流式）/ PR-R2（redacted-thinking） | M |
+| U1 | **运行中工具的实时输出**：每个工具行边跑边流式显示，follow/暂停、展开折叠、跳到侧栏全屏、行内中止；验证（auto-verify）的进度行与 ✅/❌ 证据行同管线 | 长命令不再"黑盒两分钟"；失败的命令一眼看到 tail | S1#39 S6#46 S1#49 S6#45 S1#45 | PR-R1（流式）/ PR-R2（redacted-thinking）/ PR-R1b（follow/暂停、全量输出面板、行内中止） | M |
 | U2 | **统一待处理收件箱**：审批 / ask_user / LAN DM 审批 / cron 结果 / 子代理完成，汇成一个按优先级排序的收件箱，状态栏未读角标 + 完成铃声与桌面通知 + `input_bell_delay` 后的"需要输入"通知 + IM/移动端推送同一事件源 | 离开终端也不会错过阻塞点；回来一眼看到所有等待自己的事 | F9 S1#67 S1#68 S3#15 F7 S4#33 S4#34 | PR-N（通知）/ PR-L1（LAN 审批与收件箱） | M |
 | U3 | **会话连续性卡片**：恢复会话时的"欢迎回来"卡片（标题 / 消息数 / tokens / 触碰文件 / 最后一条预览 / 分支-HEAD-dirty 指纹对账 / 任务板 / 崩溃窗口提示） | 切会话与重启不再丢任务板与上下文；崩溃恢复真正生效（并给 #6179 的重放保护播种） | S2#88 S2#89 S2#90 S2#91 S3#38 S2#83 | PR-K1 | M |
 | U4 | **权限透明化**：`/permissions` 面板展示当前模式、已持久化的前缀规则、会话级/项目级作用域如实标注；`a` 生成可编辑的前缀规则并 SaveRules；恢复会话还原模式；审批对话框全部过 i18n catalog | "始终允许"真的持久；不会再出现 supervised 会话恢复成 bypass | F5 S3#3 S2#86 S3#57 | PR-S | S |
@@ -224,6 +224,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6197 PR-R2b 取消后不开跑 | #6194 评审遗留：取消运行后不再自动开跑下一条排队提示词（隐藏的 cron 提示词留到用户下次提交），与旧 TUI 的 `!wasCanceled` 一致 | `S1#72` | v1.3.332 |
 | #6193 Phase 0 B3 纯文本向导 / picker | `--plain` / `TERM=dumb` 的首次运行向导改为逐行编号菜单（`cmd/ggcode/plain_onboard.go`：语言/供应商/端点/API key/模型/模式/A2A，自定义供应商），`--resume-picker` 改为编号文本列表；这些路径不再启动 Bubble Tea 向导/选择器。密钥提示只显示环境变量名 | Phase 0 B3（`S6#87`） | v1.3.328 |
 | #6199 PR-R1 流式输出 | 运行中的工具行流式显示输出（折叠行预览最后一行、展开显示尾部，120 ms 合并刷新）；验证进度行与 ✅/❌ 证据行进 transcript | `S1#39` `S6#46` `S1#49` `S6#45` | v1.3.334 |
+| PR-R1b 运行中工具行（本 PR） | 展开的运行中行尾对齐保留最新 10 行（`… N more lines`）；`Alt+P`/行内 `⏸ pause` 冻结视图而输出继续（`⏸ paused`，`▶ follow` 恢复）；`Ctrl+O`/`⤢ full output` 打开跟随最新行的全量输出面板（Esc 返回，结束后显示结果）；`Ctrl+X`/`✕ abort` 走与双击 Esc 相同的 `CancelRun` 路径，行以 cancelled 收尾；zh 文案、`/help` `/keys` 列出键位 | `U1` 余项 | v1.3.339 |
 
 | Phase 3 D1 移除 Bubble Tea 入口（本 PR） | `--tui=bubbletea`/`legacy` 改为明确报错（`--tui=opentui` 保留为弃用 no-op，重启/更新握手不再传该 flag）；删除 `cmd/ggcode` 中的旧 REPL fork 及其 WebUI/IM/A2A 桥接、Bubble Tea 向导入口、`resume_picker.go`、Bubble Tea HOME 警告（纯文本版迁入 `cmd/ggcode/home_warn_plain.go`）；`cmd/ggcode` 不再 import `internal/tui`（仅剩 citestselect，随 D2 删除） | Phase 3 | v1.3.337 |
 

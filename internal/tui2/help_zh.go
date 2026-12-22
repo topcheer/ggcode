@@ -11,6 +11,7 @@ const helpTextZH = `# 键盘快捷键
 - **Ctrl+R** 提示历史 · **Ctrl+F** 在对话中查找
 - **PgUp/PgDn** 滚动对话 · **Alt+Home/End** 跳到顶部/底部
 - **Alt+E** 展开最新的工具/思考行
+- **Ctrl+O** 运行中工具的完整输出 · **Alt+P** 暂停/恢复跟随 · **Ctrl+X** 中止本轮运行
 - **Shift+Tab** 切换权限模式
 - **Alt+M** 切换模型 · **Ctrl+G** 切换推理强度
 - **Alt+↑/↓** 上一个/下一个会话

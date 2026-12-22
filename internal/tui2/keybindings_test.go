@@ -13,7 +13,8 @@ func TestCustomKeybindingOverridesDefault(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "keys", Backend: &fakeBackend{},
 		Keybindings: map[string]string{
-			"palette.open": "alt+p",
+			// alt+p is the running tool's follow/pause key (PR-R1b); alt+g is free.
+			"palette.open": "alt+g",
 			"toasts.open":  "ctrl+p",
 		},
 	})
@@ -26,19 +27,19 @@ func TestCustomKeybindingOverridesDefault(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitNoText(t, app, sim, "Notification history")
 
-	// alt+p is the new palette binding.
-	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt)
+	// alt+g is the new palette binding.
+	sim.InjectKey(tcell.KeyRune, 'g', tcell.ModAlt)
 	waitText(t, app, sim, "Commands")
-	waitForUI(t, app, "alt+p opens palette", func() bool { return sh.paletteOpen })
+	waitForUI(t, app, "alt+g opens palette", func() bool { return sh.paletteOpen })
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitNoText(t, app, sim, "Commands")
 
 	// /keys lists the effective binding.
 	typeAndEnter(sim, "/keys")
 	waitText(t, app, sim, "Shortcuts")
-	waitText(t, app, sim, "alt+p")
+	waitText(t, app, sim, "alt+g")
 	waitForUI(t, app, "effective binding recorded", func() bool {
-		return sh.keyBindings["palette.open"] == "alt+p" && sh.keyBindings["toasts.open"] == "ctrl+p"
+		return sh.keyBindings["palette.open"] == "alt+g" && sh.keyBindings["toasts.open"] == "ctrl+p"
 	})
 }
 

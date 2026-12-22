@@ -54,6 +54,12 @@ type ToolState struct {
 	// previews in the collapsed row, the tail fills the expanded body until
 	// the result arrives. Capped; the final Result replaces it in the body.
 	Output string
+	// Paused freezes the follow view of a running tool's streamed output
+	// (PR-R1b): the body keeps showing PausedOutput while Output keeps
+	// updating, so the user can read while the call continues.
+	Paused bool
+	// PausedOutput is the streamed tail captured when follow was paused.
+	PausedOutput string
 }
 
 // maxToolOutput caps the streamed tail kept on a running row.

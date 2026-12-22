@@ -166,12 +166,15 @@ func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr 
 		target.Tool.IsError = isErr
 		target.Tool.Running = false
 		target.Tool.Cancelled = false
+		target.Tool.Paused = false
+		target.Tool.PausedOutput = ""
 		// Freeze the measured elapsed time; a row that never recorded a start
 		// (provider emitted only a result) keeps Duration zero so no bogus
 		// timing is shown.
 		target.Tool.Duration = toolDurationSince(target.Tool.StartedAt, time.Now())
 		target.Done = true
 		s.refreshEntry(target)
+		s.refreshToolOutputPanel()
 	}
 	label := toolDisplayLabel(target.Tool.Name, target.Tool.Args)
 	if label == "" || label == "tool" {

@@ -443,10 +443,10 @@ func TestGenericToolBodyRendersArgFieldsAndResult(t *testing.T) {
 	if !strings.Contains(texts[3], "custom payload") {
 		t.Fatalf("generic result text = %q", texts[3])
 	}
-	// No args yet (streaming): only the muted placeholder.
+	// No args yet (streaming): the affordance line, then the muted placeholder.
 	pending := &Entry{Kind: EntryTool, Tool: ToolState{Name: "mcp__custom__thing", Running: true}}
 	pendingItems := sh.toolBodyItems(pending)
-	if len(pendingItems) != 1 || pendingItems[0].text != sh.trUI("waiting for result…") {
+	if len(pendingItems) != 2 || pendingItems[0].kind != toolBodyActions || pendingItems[1].text != sh.trUI("waiting for result…") {
 		t.Fatalf("pending generic body = %v", toolBodyItemTexts(pendingItems))
 	}
 }
@@ -1259,8 +1259,8 @@ func TestSearchMetaPerToolShape(t *testing.T) {
 	if got := sh.searchToolMeta(&running.Tool); got != "" {
 		t.Fatalf("running search meta = %q, want none", got)
 	}
-	if items := sh.toolBodyItems(running); len(items) != 1 || items[0].text != sh.trUI("waiting for result…") {
-		t.Fatalf("running search body = %v, want waiting placeholder", toolBodyItemTexts(items))
+	if items := sh.toolBodyItems(running); len(items) != 2 || items[0].kind != toolBodyActions || items[1].text != sh.trUI("waiting for result…") {
+		t.Fatalf("running search body = %v, want the affordance line and the waiting placeholder", toolBodyItemTexts(items))
 	}
 	// Windows paths keep the drive letter.
 	win := &Entry{Kind: EntryTool, Tool: ToolState{Name: "grep", Result: "C:\\src\\a.go:12: x\nC:\\src\\b.go:7: y\n"}}

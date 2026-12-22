@@ -34,6 +34,7 @@ func (s *Shell) ApplyToolProgress(toolID, toolName, output string) {
 		}
 		e.Tool.Output = toolOutputTail(output)
 		s.refreshEntry(e)
+		s.refreshToolOutputPanel()
 		return
 	}
 }

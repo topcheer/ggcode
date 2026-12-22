@@ -1,0 +1,194 @@
+package tui2
+
+// Running-tool row affordances (tui2-retirement audit U1 remainder, PR-R1b):
+// follow/pause of the streamed tail, the full-output panel (tool_output_panel.go)
+// and the inline abort. The tail a running row shows is tail-aligned like the
+// legacy TUI's body (chat.FormatBody kept the newest lines), so the newest
+// output stays in view while the call runs; a pause freezes that view while
+// the stream continues, and abort goes through the one cancellation path the
+// double Esc/Ctrl+C interrupt uses.
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
+	"github.com/topcheer/go-opentui/widgets"
+)
+
+// toolFollowLines is how many wrapped lines of streamed output a running row's
+// body keeps (legacy parity: chat.ToolBodyMaxLines).
+const toolFollowLines = 10
+
+// toolShownOutput is the streamed text a running row displays: the live tail
+// while following, the snapshot taken when follow was paused.
+func toolShownOutput(t *ToolState) string {
+	if t.Paused {
+		return t.PausedOutput
+	}
+	return t.Output
+}
+
+// tailTextToLines keeps the last maxLines wrapped lines of text and reports
+// how many wrapped lines were cut before them.
+func tailTextToLines(text string, cw, maxLines int) (string, int) {
+	if cw < 1 {
+		cw = 1
+	}
+	if maxLines < 1 {
+		maxLines = 1
+	}
+	text = strings.TrimRight(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), "\n")
+	if text == "" {
+		return "", 0
+	}
+	wrapped := textutil.Wrap(text, cw, textutil.WrapWord)
+	if len(wrapped) <= maxLines {
+		return text, 0
+	}
+	hidden := len(wrapped) - maxLines
+	return strings.Join(wrapped[hidden:], "\n"), hidden
+}
+
+// projectToolBodyItem expands the item plan's follow marker into the hint and
+// tail items the row draws at this width; every other item projects to itself.
+func (s *Shell) projectToolBodyItem(item toolBodyItem, cw int) []toolBodyItem {
+	if !item.follow {
+		return []toolBodyItem{item}
+	}
+	tail, hidden := tailTextToLines(item.text, cw, toolFollowLines)
+	var out []toolBodyItem
+	if hidden > 0 {
+		// The translated template keeps its %d slot; substituting the count
+		// (instead of a non-constant Sprintf format) keeps zh word order intact.
+		hint := strings.ReplaceAll(s.trUI("… %d more lines"), "%d", strconv.Itoa(hidden))
+		out = append(out, toolBodyItem{kind: toolBodyText, text: hint, tone: toolBodyToneMuted})
+	}
+	if tail != "" {
+		out = append(out, toolBodyItem{kind: toolBodyText, text: tail, tone: item.tone})
+	}
+	return out
+}
+
+// toolRunningActionsItem is a running row's affordance line: pause/resume
+// follow and the full-output panel once output streams, abort always.
+func (s *Shell) toolRunningActionsItem(t *ToolState) toolBodyItem {
+	var parts []string
+	if strings.TrimSpace(toolShownOutput(t)) != "" {
+		if t.Paused {
+			parts = append(parts, "▶ "+s.trUI("follow"))
+		} else {
+			parts = append(parts, "⏸ "+s.trUI("pause"))
+		}
+		parts = append(parts, "⤢ "+s.trUI("full output"))
+	}
+	parts = append(parts, "✕ "+s.trUI("abort"))
+	return toolBodyItem{kind: toolBodyActions, text: strings.Join(parts, "   "), tone: toolBodyToneMuted}
+}
+
+// toolActionsNode draws the affordance line as clickable segments. A segment's
+// click is consumed here, so it never toggles the row's expand state.
+func (s *Shell) toolActionsNode(id string, e *Entry) *core.Node {
+	th := s.theme
+	t := &e.Tool
+	row := core.NewNode(id + ".actions")
+	row.Style.Direction = core.Row
+	row.Style.AlignItems = core.AlignCenter
+	row.Style.Height = core.Px(1)
+	row.Style.FlexShrink = 0
+	add := func(key, label string, fg core.Color, run func()) {
+		seg := widgets.NewText(id+".actions."+key, widgets.TextOptions{
+			Text:     label,
+			Style:    core.Style{Fg: fg},
+			Wrap:     textutil.NoWrap,
+			Truncate: true,
+		})
+		seg.Node.Style.Height = core.Px(1)
+		seg.Node.Style.FlexShrink = 0
+		s.clickableSegment(seg, func(*core.Node) { run() })
+		row.AddChild(seg.Node)
+		if gap := widgets.NewText(id+".actions.gap."+key, widgets.TextOptions{Text: "   ", Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap}); gap != nil {
+			gap.Node.Style.Height = core.Px(1)
+			gap.Node.Style.FlexShrink = 0
+			row.AddChild(gap.Node)
+		}
+	}
+	if strings.TrimSpace(toolShownOutput(t)) != "" {
+		if t.Paused {
+			add("follow", "▶ "+s.trUI("follow"), th.Accent, func() { s.setToolFollow(e, true) })
+		} else {
+			add("pause", "⏸ "+s.trUI("pause"), th.Muted, func() { s.setToolFollow(e, false) })
+		}
+		add("full", "⤢ "+s.trUI("full output"), th.Muted, func() { s.OpenToolOutputPanel(e) })
+	}
+	add("abort", "✕ "+s.trUI("abort"), th.Danger, func() { s.AbortRunningTool() })
+	return row
+}
+
+// setToolFollow pauses or resumes the follow view of a running tool row: a
+// pause snapshots the streamed tail so the user can read while the output
+// keeps arriving; resuming returns to the live tail.
+func (s *Shell) setToolFollow(e *Entry, follow bool) {
+	if e == nil || e.Kind != EntryTool || !e.Tool.Running {
+		return
+	}
+	if follow == !e.Tool.Paused {
+		return
+	}
+	if follow {
+		e.Tool.Paused = false
+		e.Tool.PausedOutput = ""
+		s.SetStatus("Following output")
+	} else {
+		e.Tool.Paused = true
+		e.Tool.PausedOutput = e.Tool.Output
+		s.SetStatus("Output paused")
+	}
+	s.refreshEntry(e)
+}
+
+// newestRunningTool returns the newest running tool row, skipping rows the
+// filter rejects (nil accepts any).
+func (s *Shell) newestRunningTool(keep func(*ToolState) bool) *Entry {
+	for i := len(s.entries) - 1; i >= 0; i-- {
+		e := s.entries[i]
+		if e.Kind != EntryTool || !e.Tool.Running {
+			continue
+		}
+		if keep != nil && !keep(&e.Tool) {
+			continue
+		}
+		return e
+	}
+	return nil
+}
+
+// ToggleRunningToolFollow pauses or resumes the newest running tool row that
+// has streamed output (alt+p).
+func (s *Shell) ToggleRunningToolFollow() bool {
+	if s.liveTopLayer() != nil {
+		return false
+	}
+	e := s.newestRunningTool(func(t *ToolState) bool { return strings.TrimSpace(toolShownOutput(t)) != "" })
+	if e == nil {
+		s.toast(s.trUI("No running tool with output to pause"), s.theme.Muted)
+		return false
+	}
+	s.setToolFollow(e, e.Tool.Paused)
+	return true
+}
+
+// AbortRunningTool cancels the run from a running tool row (ctrl+x and the
+// row's abort segment): the same CancelRun path the double Esc/Ctrl+C
+// interrupt takes, so the rows end as cancelled exactly like an interrupt.
+func (s *Shell) AbortRunningTool() {
+	if s.liveTopLayer() != nil {
+		return
+	}
+	if !s.running {
+		s.toast(s.trUI("No running tool to abort"), s.theme.Muted)
+		return
+	}
+	s.CancelRun()
+}
