@@ -177,6 +177,11 @@ func TestRunningToolOutputPanelFollowsAndCloses(t *testing.T) {
 			t.Fatalf("the panel must show the whole tail (%q missing):\n%s", want, text)
 		}
 	}
+	// Ctrl+O toggles the open panel closed and open again.
+	sim.InjectKey(tcell.KeyCtrlO, 0, 0)
+	waitForUI(t, app, "panel toggled closed", func() bool { return sh.toolPanel == nil })
+	sim.InjectKey(tcell.KeyCtrlO, 0, 0)
+	waitForUI(t, app, "panel toggled open", func() bool { return sh.toolPanel != nil && sh.toolOutputPanelIsTop() })
 	// The panel follows the stream: the newest line arrives, the head scrolls out.
 	streamLines(sh, 60)
 	text = waitText(t, app, sim, "out-060")
@@ -193,9 +198,10 @@ func TestRunningToolOutputPanelFollowsAndCloses(t *testing.T) {
 	if !strings.Contains(body, "out-060") || !strings.Contains(body, "out-001") {
 		t.Fatalf("the panel body must hold the whole streamed tail:\n%q", body)
 	}
-	// Esc returns to the transcript; the row survives.
+	// Esc returns to the transcript; the row survives and the composer has focus again.
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "panel closed", func() bool { return sh.toolPanel == nil && sh.liveTopLayer() == nil })
+	waitForUI(t, app, "focus returns to composer", func() bool { return app.Focused() == sh.composer.Node })
 	if sh.newestRunningTool(nil) == nil {
 		t.Fatalf("the running row must survive the panel")
 	}
@@ -211,11 +217,52 @@ func TestRunningToolOutputPanelFollowsAndCloses(t *testing.T) {
 	}
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "panel closed again", func() bool { return sh.toolPanel == nil })
-	// Nothing running: ctrl+o toasts instead of opening a layer.
+	// Nothing running: ctrl+o says so instead of opening a layer.
 	sim.InjectKey(tcell.KeyCtrlO, 0, 0)
-	waitForUI(t, app, "no panel without a running tool", func() bool { return true })
+	waitText(t, app, sim, "No running tool")
 	if sh.toolPanel != nil || sh.liveTopLayer() != nil {
 		t.Fatalf("ctrl+o must not open the panel when no tool runs")
+	}
+}
+
+// A pause does not outlive its call: whether the call finishes normally or the
+// turn is abandoned, the row stops being paused and drops its snapshot.
+func TestRunningRowPauseClearsWhenTheCallEnds(t *testing.T) {
+	sim := newSim(t, 110, 40)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	release := make(chan struct{})
+	sh := startStreamingTool(t, app, sim, streamingToolBackend(release, nil), "tool-pause-finish")
+	sim.InjectKey(tcell.KeyCtrlB, 0, 0) // hide the sidebar: the header sign needs the width
+	waitNoText(t, app, sim, "SESSIONS")
+	streamLines(sh, 5)
+	waitText(t, app, sim, "⏸ pause") // the pause affordance needs streamed output
+	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt)
+	waitForUI(t, app, "row paused", func() bool {
+		e := sh.newestRunningTool(nil)
+		return e != nil && e.Tool.Paused && e.Tool.PausedOutput != ""
+	})
+	// Output that arrives after the pause is counted, not shown, in the header
+	// (streamLines replaces the tail: 8 lines after a 5-line snapshot = +3).
+	streamLines(sh, 8)
+	waitText(t, app, sim, "+3 new lines")
+	if text := uiText(t, app, sim); strings.Contains(text, "out-008") {
+		t.Fatalf("a paused row must not show the lines that arrived after the pause:\n%s", text)
+	}
+	close(release)
+	waitForUI(t, app, "turn completes", func() bool { return !sh.running })
+	final := uiEval(t, app, func() ToolState {
+		for _, e := range sh.entries {
+			if e.Kind == EntryTool && e.Tool.ID == "t1" {
+				return e.Tool
+			}
+		}
+		return ToolState{}
+	})
+	if final.Running || final.Paused || final.PausedOutput != "" || final.Cancelled || final.Result != "done\n" {
+		t.Fatalf("a finished call drops its pause and shows the result: %+v", final)
+	}
+	if text := uiText(t, app, sim); strings.Contains(text, "paused") || strings.Contains(text, "new lines") {
+		t.Fatalf("a finished row shows no pause marker:\n%s", text)
 	}
 }
 
@@ -241,6 +288,11 @@ func TestRunningRowAbortCancelsLikeInterrupt(t *testing.T) {
 			line := strings.Split(uiText(t, app, sim), "\n")[row]
 			clickCell(t, sim, utf8.RuneCountInString(line[:strings.Index(line, "abort")])+2, row)
 		}},
+		{"ctrl+x with the output panel open", func(t *testing.T, sh *Shell, sim tcell.SimulationScreen, app *opentui.App) {
+			sim.InjectKey(tcell.KeyCtrlO, 0, 0)
+			waitForUI(t, app, "panel open", func() bool { return sh.toolPanel != nil && sh.toolOutputPanelIsTop() })
+			sim.InjectKey(tcell.KeyCtrlX, 0, 0)
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -249,13 +301,18 @@ func TestRunningRowAbortCancelsLikeInterrupt(t *testing.T) {
 			var cancelled atomic.Bool
 			sh := startStreamingTool(t, app, sim, streamingToolBackend(make(chan struct{}), &cancelled), "tool-abort")
 			streamLines(sh, 5)
-			waitText(t, app, sim, "✕ abort")
+			waitText(t, app, sim, "⏸ pause") // the pause affordance needs streamed output
+			// A paused row is abandoned too: its snapshot must not survive the cancel.
+			sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt)
+			waitForUI(t, app, "row paused", func() bool {
+				e := sh.newestRunningTool(nil)
+				return e != nil && e.Tool.Paused
+			})
 
 			c.abort(t, sh, sim, app)
-			waitForUI(t, app, "cancel requested through CancelRun", func() bool { return sh.cancelRequested })
-			if !cancelled.Load() {
-				t.Fatalf("the backend's context must be cancelled by the abort")
-			}
+			// The flag the backend goroutine sets is the proof the context was
+			// cancelled; read it only after it is set (no cross-goroutine race).
+			waitForUI(t, app, "backend context cancelled through CancelRun", func() bool { return sh.cancelRequested && cancelled.Load() })
 			waitForUI(t, app, "turn cancelled", func() bool { return !sh.running })
 			final := uiEval(t, app, func() ToolState {
 				for _, e := range sh.entries {
@@ -268,8 +325,14 @@ func TestRunningRowAbortCancelsLikeInterrupt(t *testing.T) {
 			if final.Running || !final.Cancelled || final.IsError || final.Result != "" {
 				t.Fatalf("the aborted row must end cancelled like an interrupt: %+v", final)
 			}
+			if final.Paused || final.PausedOutput != "" {
+				t.Fatalf("the abandonment must clear the pause snapshot: %+v", final)
+			}
 			if final.Duration <= 0 {
 				t.Fatalf("the aborted row freezes its duration: %+v", final)
+			}
+			if sh.toolPanel != nil {
+				t.Fatalf("the output panel must not outlive the aborted run")
 			}
 		})
 	}
@@ -285,4 +348,66 @@ func TestRunningRowAbortCancelsLikeInterrupt(t *testing.T) {
 	if sh.cancelRequested || sh.running {
 		t.Fatalf("ctrl+x with no running tool must not request a cancel")
 	}
+}
+
+// A cancel requested from off the UI thread (relay, IM adapter) ends the turn
+// through the same abandonment loop: the open panel stops saying it streams.
+func TestRunningToolOutputPanelReflectsCancel(t *testing.T) {
+	sim := newSim(t, 110, 40)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := startStreamingTool(t, app, sim, streamingToolBackend(make(chan struct{}), nil), "tool-panel-cancel")
+	streamLines(sh, 5)
+	sim.InjectKey(tcell.KeyCtrlO, 0, 0)
+	waitText(t, app, sim, "output (streaming)")
+	sh.CancelRunExternal()
+	waitForUI(t, app, "turn cancelled", func() bool { return !sh.running })
+	text := waitText(t, app, sim, "cancelled")
+	if strings.Contains(text, "output (streaming)") {
+		t.Fatalf("the panel must reflect the cancelled run, not a stale stream:\n%s", text)
+	}
+	hint := uiEval(t, app, func() string {
+		if sh.toolPanel == nil {
+			return ""
+		}
+		return sh.toolPanel.hint.Value
+	})
+	if hint != sh.trUI("esc close") {
+		t.Fatalf("a finished run's panel drops the follow hint: %q", hint)
+	}
+}
+
+// Behind a foreign layer the running-tool keys say so instead of silently
+// doing nothing; once the layer is gone they act again.
+func TestRunningToolKeysRespectOpenLayers(t *testing.T) {
+	sim := newSim(t, 110, 40)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := startStreamingTool(t, app, sim, streamingToolBackend(make(chan struct{}), nil), "tool-keys-layers")
+	streamLines(sh, 5)
+	waitText(t, app, sim, "⏸ pause")                 // the pause affordance needs streamed output
+	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModCtrl) // the command palette
+	waitText(t, app, sim, "Commands")
+	for _, key := range []struct {
+		name  string
+		press func()
+	}{
+		{"ctrl+x", func() { sim.InjectKey(tcell.KeyCtrlX, 0, 0) }},
+		{"ctrl+o", func() { sim.InjectKey(tcell.KeyCtrlO, 0, 0) }},
+		{"alt+p", func() { sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt) }},
+	} {
+		key.press()
+		waitText(t, app, sim, "Close the dialog first")
+	}
+	if sh.cancelRequested || sh.toolPanel != nil {
+		t.Fatalf("the keys must not act behind the palette: cancel=%v panel=%v", sh.cancelRequested, sh.toolPanel != nil)
+	}
+	if e := sh.newestRunningTool(nil); e == nil || e.Tool.Paused {
+		t.Fatalf("alt+p must not pause the row behind the palette: %+v", e)
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitNoText(t, app, sim, "Commands")
+	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt)
+	waitForUI(t, app, "alt+p pauses once the layer is gone", func() bool {
+		e := sh.newestRunningTool(nil)
+		return e != nil && e.Tool.Paused
+	})
 }

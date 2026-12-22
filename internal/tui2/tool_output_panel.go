@@ -22,13 +22,15 @@ type toolOutputPanel struct {
 }
 
 // OpenRunningToolOutput opens the full-output panel for the newest running
-// tool row (ctrl+o); pressed again it closes the open panel.
+// tool row (ctrl+o); pressed again it closes the open panel. A pending
+// approval wins over the toggle, and behind any other layer the key says so
+// instead of silently doing nothing.
 func (s *Shell) OpenRunningToolOutput() {
-	if p := s.toolPanel; p != nil {
-		p.dlg.Close()
+	if !s.runningToolKeysAllowed() {
 		return
 	}
-	if s.approval != nil || s.liveTopLayer() != nil {
+	if p := s.toolPanel; p != nil {
+		p.dlg.Close()
 		return
 	}
 	e := s.newestRunningTool(nil)
