@@ -2,8 +2,9 @@ package tui
 
 import (
 	"fmt"
-	"strings"
 	"sync"
+
+	"github.com/topcheer/ggcode/internal/uilang"
 )
 
 var (
@@ -34,53 +35,26 @@ func lookupModuleCatalog(lang Language, key string) (string, bool) {
 	return v, ok
 }
 
-type Language string
+// The interface-language vocabulary lives in internal/uilang (shared with
+// tui2 and plain mode); these aliases keep the legacy TUI compiling.
+type Language = uilang.Language
 
 const (
-	LangEnglish Language = "en"
-	LangZhCN    Language = "zh-CN"
-	LangJa      Language = "ja"
-	LangKo      Language = "ko"
-	LangEs      Language = "es"
-	LangFr      Language = "fr"
-	LangDe      Language = "de"
-	LangRu      Language = "ru"
-	LangPt      Language = "pt"
-	LangVi      Language = "vi"
-	LangZhTW    Language = "zh-TW"
+	LangEnglish = uilang.LangEnglish
+	LangZhCN    = uilang.LangZhCN
+	LangJa      = uilang.LangJa
+	LangKo      = uilang.LangKo
+	LangEs      = uilang.LangEs
+	LangFr      = uilang.LangFr
+	LangDe      = uilang.LangDe
+	LangRu      = uilang.LangRu
+	LangPt      = uilang.LangPt
+	LangVi      = uilang.LangVi
+	LangZhTW    = uilang.LangZhTW
 )
 
 func normalizeLanguage(s string) Language {
-
-	norm := strings.ToLower(strings.TrimSpace(s))
-	if i := strings.IndexByte(norm, '.'); i >= 0 {
-		norm = norm[:i]
-	}
-	norm = strings.ReplaceAll(norm, "_", "-")
-	switch norm {
-	case "zh", "zh-cn", "zh_hans", "zh-hans", "cn", "zh-sg":
-		return LangZhCN
-	case "ja", "ja-jp", "japanese", "jp":
-		return LangJa
-	case "ko", "ko-kr", "korean", "kr":
-		return LangKo
-	case "es", "es-es", "spanish":
-		return LangEs
-	case "fr", "fr-fr", "french":
-		return LangFr
-	case "de", "de-de", "german":
-		return LangDe
-	case "ru", "ru-ru", "russian":
-		return LangRu
-	case "pt", "pt-br", "pt-pt", "portuguese":
-		return LangPt
-	case "vi", "vi-vn", "vietnamese":
-		return LangVi
-	case "zh-tw", "zh-hant", "zh-hk", "zh-mo", "tw":
-		return LangZhTW
-	default:
-		return LangEnglish
-	}
+	return uilang.NormalizeLanguage(s)
 }
 
 func (m Model) currentLanguage() Language {

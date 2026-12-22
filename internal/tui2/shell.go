@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/topcheer/ggcode/internal/uilang"
 	"math"
 	"path/filepath"
 	"strings"
@@ -3813,11 +3814,21 @@ var _ = context.Background
 // cannot render at all (audit S5#65: "ja" used to be accepted and silently
 // rendered as English).
 func CanonicalLanguage(code string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(code)) {
-	case "zh", "zh-cn", "zh-hans", "zh-tw", "zh-hant", "chinese", "中文":
+	raw := strings.ToLower(strings.TrimSpace(code))
+	if raw == "chinese" || raw == "中文" {
 		return "zh", true
-	case "en", "en-us", "en-gb", "english":
-		return "en", true
+	}
+	// The shared normalizer accepts the regional and underscored variants the
+	// legacy TUI took (zh_CN, zh_hans, cn, zh-sg, zh-hk, ...); unknown codes
+	// fall back to English there, so only real English spellings map to "en".
+	switch lang := uilang.NormalizeLanguage(code); lang {
+	case uilang.LangZhCN, uilang.LangZhTW:
+		return "zh", true
+	case uilang.LangEnglish:
+		switch strings.ReplaceAll(raw, "_", "-") {
+		case "en", "en-us", "en-gb", "english":
+			return "en", true
+		}
 	}
 	return "", false
 }

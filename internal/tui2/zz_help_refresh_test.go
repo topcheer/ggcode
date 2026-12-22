@@ -163,3 +163,23 @@ func TestSlashCompletionListsRegenerateAndSkill(t *testing.T) {
 		}
 	}
 }
+
+// CanonicalLanguage accepts the regional/underscored variants the legacy TUI
+// took (review note on #6183) through the shared uilang normalizer, and still
+// rejects unknown codes instead of silently picking English.
+func TestCanonicalLanguageLegacyVariants(t *testing.T) {
+	for in, want := range map[string]string{
+		"zh": "zh", "zh-CN": "zh", "zh_CN": "zh", "zh_Hans": "zh", "cn": "zh", "zh-sg": "zh",
+		"zh-tw": "zh", "zh-Hant": "zh", "zh-hk": "zh", "tw": "zh", "chinese": "zh", "中文": "zh",
+		"en": "en", "en-us": "en", "EN_GB": "en", "english": "en",
+	} {
+		if got, ok := CanonicalLanguage(in); !ok || got != want {
+			t.Errorf("CanonicalLanguage(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"", "pt", "klingon", "fr"} {
+		if got, ok := CanonicalLanguage(in); ok {
+			t.Errorf("CanonicalLanguage(%q) = %q, true; want rejected", in, got)
+		}
+	}
+}
