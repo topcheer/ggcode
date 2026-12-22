@@ -254,6 +254,12 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/effort":
 		s.handleEffortSlash(arg)
 	default:
+		// Project commands from .ggcode/commands/*.md (F1): dispatch before
+		// the unknown-command reply; a catalog that does not know the name
+		// lets it fall through.
+		if s.dispatchCustomCommand(fields[0], arg) {
+			return true
+		}
 		s.appendEntry(&Entry{
 			Kind: EntrySystem,
 			Text: fmt.Sprintf("Unknown command %s. Type /help or press Ctrl+P for commands.", fields[0]),

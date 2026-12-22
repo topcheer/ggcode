@@ -1,0 +1,137 @@
+package tui2
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+// commandShell is a running shell with a fake catalog and a recording backend.
+type commandShell struct {
+	sh      *Shell
+	app     *opentui.App
+	sim     tcell.SimulationScreen
+	prompts *[]string
+}
+
+func contains(all []string, want string) bool {
+	for _, s := range all {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+type fakeCommandCatalog struct {
+	infos    []CustomCommandInfo
+	expanded map[string]string
+	uses     []string
+}
+
+func (c *fakeCommandCatalog) CustomCommands() []CustomCommandInfo { return c.infos }
+
+func (c *fakeCommandCatalog) ExpandCustomCommand(name, args string) (string, error) {
+	tpl, ok := c.expanded[name]
+	if !ok {
+		return "", ErrUnknownCustomCommand
+	}
+	c.uses = append(c.uses, name)
+	if tpl == "" {
+		return "", errors.New("/" + name + " is agent-only and cannot be run from the composer")
+	}
+	return strings.ReplaceAll(tpl, "$ARGS", args), nil
+}
+
+func newCustomCommandShell(t *testing.T, cat CustomCommandCatalog) *commandShell {
+	t.Helper()
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	prompts := &[]string{}
+	backend := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised"}}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		*prompts = append(*prompts, prompt)
+		return nil
+	}
+	sh := New(Options{App: app, SessionName: "custom", Backend: backend, CustomCommands: cat})
+	startRun(t, app)
+	return &commandShell{sh: sh, app: app, sim: sim, prompts: prompts}
+}
+
+// /name runs the project command's expanded prompt and shows the slash
+// command, not the template, in the transcript (audit F1, S2#76).
+func TestCustomCommandDispatchExpandsTemplateAndRecordsUse(t *testing.T) {
+	cat := &fakeCommandCatalog{
+		infos:    []CustomCommandInfo{{Name: "deploy", Description: "Deploy the app", ArgumentHint: "<target>"}},
+		expanded: map[string]string{"deploy": "Deploy the project to $ARGS using the shell."},
+	}
+	cs := newCustomCommandShell(t, cat)
+	typeAndEnter(cs.sim, "/deploy staging")
+	waitForUI(t, cs.app, "custom command ran", func() bool { return len(*cs.prompts) == 1 })
+	prompts := *cs.prompts
+	if prompts[0] != "Deploy the project to staging using the shell." {
+		t.Fatalf("prompt = %q", prompts[0])
+	}
+	if len(cat.uses) != 1 || cat.uses[0] != "deploy" {
+		t.Fatalf("usage recorded = %v, want [deploy]", cat.uses)
+	}
+	sh := cs.sh
+	users := 0
+	for _, e := range sh.entries {
+		if e.Kind == EntryUser {
+			users++
+			if e.Text != "/deploy staging" {
+				t.Fatalf("user row = %q, want the slash command", e.Text)
+			}
+		}
+	}
+	if users != 1 {
+		t.Fatalf("user rows = %d, want 1", users)
+	}
+	if got := uiEval(t, cs.app, func() []string { return sh.history }); len(got) == 0 || got[len(got)-1] != "/deploy staging" {
+		t.Fatalf("history = %v, want /deploy staging last", got)
+	}
+}
+
+func TestCustomCommandAgentOnlyAndUnknown(t *testing.T) {
+	cat := &fakeCommandCatalog{expanded: map[string]string{"internal-only": ""}}
+	cs := newCustomCommandShell(t, cat)
+	sh, app, sim := cs.sh, cs.app, cs.sim
+	typeAndEnter(sim, "/internal-only")
+	waitForUI(t, app, "agent-only refused", func() bool {
+		return len(sh.entries) > 0 && sh.entries[len(sh.entries)-1].Kind == EntrySystem &&
+			strings.Contains(sh.entries[len(sh.entries)-1].Text, "agent-only")
+	})
+	typeAndEnter(sim, "/nope")
+	waitText(t, app, sim, "Unknown command /nope")
+	if len(*cs.prompts) != 0 {
+		t.Fatalf("no turn must start, got %v", *cs.prompts)
+	}
+}
+
+// Completion offers project commands next to the built-ins.
+func TestCustomCommandCompletion(t *testing.T) {
+	cat := &fakeCommandCatalog{infos: []CustomCommandInfo{
+		{Name: "deploy", Description: "Deploy the app", ArgumentHint: "<target>"},
+		{Name: "describe", Description: "Write a description"},
+		{Name: "other", Description: "x"},
+	}}
+	cs := newCustomCommandShell(t, cat)
+	sh, app := cs.sh, cs.app
+	uiEval(t, app, func() bool { sh.onComposerChange("/dep"); return true })
+	if len(sh.slashList) != 1 || sh.slashList[0].name != "/deploy" || !strings.Contains(sh.slashList[0].desc, "<target>") {
+		t.Fatalf("slashList = %+v, want /deploy with its argument hint", sh.slashList)
+	}
+	uiEval(t, app, func() bool { sh.onComposerChange("/d"); return true })
+	names := []string{}
+	for _, c := range sh.slashList {
+		names = append(names, c.name)
+	}
+	if strings.Join(names, " ") == "" || !contains(names, "/deploy") || !contains(names, "/describe") {
+		t.Fatalf("completion for /d = %v, want /deploy and /describe among the matches", names)
+	}
+}

@@ -119,10 +119,13 @@ type Options struct {
 	// UsageRetry makes the next UsageProvider call re-probe instead of
 	// returning a cached failure (called when the usage panel opens or the
 	// user refreshes it).
-	UsageRetry          func()
-	GoalProvider        func() string
-	OnDiagnostic        func(kind, arg string) (string, error)
-	OnInitProject       func() (string, error)
+	UsageRetry    func()
+	GoalProvider  func() string
+	OnDiagnostic  func(kind, arg string) (string, error)
+	OnInitProject func() (string, error)
+	// CustomCommands exposes .ggcode/commands/*.md as /name (dispatch and
+	// completion); nil keeps "Unknown command" for them.
+	CustomCommands      CustomCommandCatalog
 	OnExportTrace       func(id string, otel bool) (string, error)
 	OnBugReport         func() string
 	OnCommitPrompt      func(amend bool, custom string) (string, error)

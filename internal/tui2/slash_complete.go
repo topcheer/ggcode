@@ -137,6 +137,8 @@ func (s *Shell) onComposerChange(text string) {
 			matches = append(matches, c)
 		}
 	}
+	// Project commands (F1) complete alongside the built-ins.
+	matches = append(matches, s.customCommandMatches(prefix)...)
 	if len(matches) == 0 {
 		s.hideSlashSuggestions()
 		return
