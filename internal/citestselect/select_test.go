@@ -17,9 +17,7 @@ const (
 	leaf  = "github.com/topcheer/ggcode/internal/leaf"
 	skkit = "github.com/topcheer/ggcode/desktop/wailskit"
 
-	legacyTUI  = "github.com/topcheer/ggcode/internal/tui"
-	legacyPane = "github.com/topcheer/ggcode/internal/tui/cmdpane"
-	tui2Pkg    = "github.com/topcheer/ggcode/internal/tui2"
+	tui2Pkg = "github.com/topcheer/ggcode/internal/tui2"
 )
 
 func testGraph() Graph {
@@ -146,20 +144,10 @@ func TestSelectUnmatchedRootPathFailsOpen(t *testing.T) {
 	}
 }
 
-func TestSelectExcludesLegacyTUIButKeepsTUI2(t *testing.T) {
-	g := testGraph()
-	g.DirToPkg["internal/tui"] = legacyTUI
-	g.DirToPkg["internal/tui/cmdpane"] = legacyPane
+func TestSelectKeepsTUI2(t *testing.T) {
+	g := Graph{DirToPkg: map[string]string{}, Imports: map[string][]string{}}
 	g.DirToPkg["internal/tui2"] = tui2Pkg
-	g.Imports[legacyTUI] = []string{legacyPane}
-	g.Imports[legacyPane] = nil
 	g.Imports[tui2Pkg] = nil
-
-	for _, changed := range []string{"internal/tui/foo_test.go", "internal/tui/cmdpane/pane_test.go"} {
-		if got := Select([]string{changed}, g); got.Mode != ModeNone {
-			t.Errorf("Select(%q) = %+v, want mode %s (legacy tui tests excluded)", changed, got, ModeNone)
-		}
-	}
 	assertPackages(t, []string{"internal/tui2/foo_test.go"}, g, []string{tui2Pkg})
 }
 

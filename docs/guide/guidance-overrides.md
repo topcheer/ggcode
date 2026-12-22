@@ -33,4 +33,4 @@ The override file is global (your home directory): a suppressed tag stays suppre
 
 - `internal/agent/guidance_stats.go` — per-run firing stats and the hints file
 - `internal/agent/harness_tuning.go` — the manual override store consulted by the guidance budget
-- `internal/tui/commands_stats.go` — the `/guidance` command
+- `internal/tui2/slash.go` — the `/guidance` command

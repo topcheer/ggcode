@@ -17,7 +17,7 @@ ggcode has multiple mechanisms for delegating work to independent agents. Each d
 
 **Code**: `internal/subagent/` (manager.go, runner.go)  
 **Spawned by**: `spawn_agent` tool, `skill` tool  
-**Wire-up**: `internal/tui/repl.go` → `SetSubAgentManager()`
+**Wire-up**: `cmd/ggcode/tui2_open.go` (`tui2RuntimeDeps.SubMgr`) → the opentui shell
 
 ### Tool Access
 

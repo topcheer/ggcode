@@ -21,7 +21,7 @@ The core agent loop is complemented by several subsystems:
 - **Agentic loop**: user prompt → LLM → tool calls → execute → feed results back → repeat
 - **Extensible tools**: built-in tools + MCP servers + Go plugin interface
 - **Safe by default**: permission policy with path sandbox and dangerous-command detection
-- **Multi-surface**: TUI (opentui; the legacy Bubble Tea frontend was removed in v1.3.337, `--plain` is the line-oriented frontend), Desktop (Wails/React), Daemon (headless + IM), Pipe (non-interactive), ACP (editor integration)
+- **Multi-surface**: TUI (opentui, the only TUI since v1.3.337 - the legacy Bubble Tea package was deleted in v1.3.342; `--plain` is the line-oriented frontend), Desktop (Wails/React), Daemon (headless + IM), Pipe (non-interactive), ACP (editor integration)
 - **Portable config**: YAML with `${ENV_VAR}` expansion
 - **Multi-instance collaboration**: A2A protocol with multi-auth, auto-discovery, MCP bridge
 - **Mobile tunnel**: event persistence, replay-on-reconnect, active session tracking
@@ -186,7 +186,6 @@ internal/
     worktree.go            # Enter/exit git worktree tools
 
   tui2/                    # Default terminal UI (opentui / go-opentui)
-  tui/                     # Legacy Bubble Tea TUI, unreachable since v1.3.337 and deleted in Phase 3 D2 (reference only until then)
     model.go               # Model struct, Init, configuration methods
     model_update.go        # Update loop: message routing, key handling, agent lifecycle
     model_messages.go      # Message types (streamMsg, doneMsg, errMsg, etc.)

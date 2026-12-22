@@ -228,9 +228,9 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 
 | Phase 3 D1 移除 Bubble Tea 入口（本 PR） | `--tui=bubbletea`/`legacy` 改为明确报错（`--tui=opentui` 保留为弃用 no-op，重启/更新握手不再传该 flag）；删除 `cmd/ggcode` 中的旧 REPL fork 及其 WebUI/IM/A2A 桥接、Bubble Tea 向导入口、`resume_picker.go`、Bubble Tea HOME 警告（纯文本版迁入 `cmd/ggcode/home_warn_plain.go`）；`cmd/ggcode` 不再 import `internal/tui`（仅剩 citestselect，随 D2 删除） | Phase 3 | v1.3.337 |
 
-**Phase 0 进度**：B1 ✅（#6192）、B2 ✅（#6190）、B3 ✅（#6193）、B4 随 D2 删除时同步。
+**Phase 0 进度**：B1 ✅（#6192）、B2 ✅（#6190）、B3 ✅（#6193）、B4 ✅（本 PR，随 D2）。
 
-**Phase 3 进度**：D1 移除入口（本 PR，评审中 #6202）；D2 删除 `internal/tui` + B4 + `go mod tidy`，待 PR-IM 落地后开始。
+**Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` + B4 + `go mod tidy` + 文档收口（本 PR，评审中）。
 
 **未关闭、仍按 §4 排队**：PR-IM，以及 `S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
 
