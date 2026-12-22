@@ -2,7 +2,7 @@
 
 The goal graph tool (`goal_graph`) provides a persistent, project-scoped hierarchical goal structure for long-horizon work. It stores a `goal -> milestone -> task` tree in `.ggcode/goal-graph.json` so progress survives across sessions.
 
-Different from the session-scoped task board and todo list: those die with the session; the goal graph is the durable layer a new session discovers via `action=resume`.
+Different from the session-scoped task board and todo list (in `tui2` the task board is saved with its session on switch and exit and restored on resume, with a reconciliation note when the workspace changed in between; it still belongs to one session): the goal graph is the durable layer a new session discovers via `action=resume`.
 
 ## Actions
 

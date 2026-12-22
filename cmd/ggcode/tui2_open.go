@@ -443,6 +443,7 @@ func runOpenTUI(
 	}
 	taskMgr := task.NewManager()
 	deps.taskMgr = taskMgr
+	resumeNotes := &resumeNoteHolder{}
 	cronSessionID := resumeID
 	if cronSessionID == "__new__" {
 		cronSessionID = ""
@@ -454,6 +455,9 @@ func runOpenTUI(
 	}
 	if ag != nil {
 		ag.SetTaskBoardSnapshotter(func() string { return taskMgr.Digest(20, 1200) })
+		// The resume reconciliation note (workspace changed since the task
+		// board snapshot) rides the system prompt of the session it belongs to.
+		ag.AddSystemPromptLayer("resume-reconciliation", resumeNotes.get)
 		registerOpenTUILanChatTool(ag.ToolRegistry(), deps.lanchat, cfg)
 	}
 	if deps.imMgr != nil {
@@ -465,6 +469,8 @@ func runOpenTUI(
 		})
 	}
 	activateTUISession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg, deps.subMgr)
+	restoreOpenTUITaskBoard(taskMgr, ses)
+	startupResumeNote := reconcileOpenTUIResume(resumeNotes, ses, workingDir)
 	applySessionProvider(ag, cfg, ses)
 
 	initPromptTarget := openTUIProjectMemoryInitTarget(workingDir)
@@ -667,6 +673,8 @@ func runOpenTUI(
 			if err := locks.switchTo(id); err != nil {
 				return err
 			}
+			// The board belongs to the session being left (S2#91 S3#38).
+			snapshotOpenTUITaskBoard(backend, taskMgr, workingDir)
 			loaded, err := store.Load(id)
 			if err != nil || loaded == nil {
 				if prev := backend.Session(); prev != nil {
@@ -679,6 +687,10 @@ func runOpenTUI(
 				return fmt.Errorf("loading session: %w", err)
 			}
 			activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr)
+			restoreOpenTUITaskBoard(taskMgr, loaded)
+			if note := reconcileOpenTUIResume(resumeNotes, loaded, workingDir); note != "" {
+				sh.AppendSystemNote(note)
+			}
 			rebindOpenTUISwarm(swarmMgr, loaded.ID)
 			sh.ResetAgents()
 			bindOpenTUITunnelSession(shareHost, loaded, store, backend, cfg, workingDir)
@@ -694,12 +706,15 @@ func runOpenTUI(
 				sh.SetStatus("Session lock unavailable: " + err.Error())
 				return
 			}
+			snapshotOpenTUITaskBoard(backend, taskMgr, workingDir)
 			if store != nil {
 				if err := store.Save(ns); err != nil {
 					debug.Log("tui2", "save new session: %v", err)
 				}
 			}
 			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr)
+			restoreOpenTUITaskBoard(taskMgr, ns)
+			reconcileOpenTUIResume(resumeNotes, ns, workingDir)
 			rebindOpenTUISwarm(swarmMgr, ns.ID)
 			sh.ResetAgents()
 			bindOpenTUITunnelSession(shareHost, ns, store, backend, cfg, workingDir)
@@ -1394,6 +1409,8 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return hits
 		},
 		OnSessionBranch: func(dropRounds int, rewind bool) (tui2.BranchResult, error) {
+			// The branch copies the stored board: make sure it is current.
+			snapshotOpenTUITaskBoard(backend, taskMgr, workingDir)
 			result, err := openTUIBranchSession(ag, backend, cfg, deps.imMgr, deps.lanchat, store, workingDir, dropRounds, rewind, locks, deps.subMgr)
 			if err == nil {
 				branchID := result.Summary.ID
@@ -1814,6 +1831,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return fmt.Errorf("unknown cron action %q", action)
 		},
 	})
+	if startupResumeNote != "" {
+		sh.AppendSystemNote(startupResumeNote)
+	}
 	sh.OpenInitPrompt(initPromptTarget)
 	if deps.lanchat != nil {
 		wireOpenTUILanChat(deps.lanchat, sh.SubmitExternal)
@@ -1915,6 +1935,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	}
 	err := sh.Run()
 	if !sh.Running() {
+		snapshotOpenTUITaskBoard(backend, taskMgr, workingDir)
 		backend.SyncSession()
 	}
 	return err

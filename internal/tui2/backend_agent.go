@@ -866,6 +866,26 @@ func (b *AgentBackend) SyncSession() {
 	b.saveSession("")
 }
 
+// SnapshotTaskBoard stores the live task board and the workspace fingerprint
+// next to it on the attached session, then persists the session, so the board
+// survives a restart or a session switch (the legacy TUI's
+// task_board_persistence.go; audit S2#91 S3#38).
+func (b *AgentBackend) SnapshotTaskBoard(tasksJSON, envJSON []byte) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	ses := b.ses
+	if ses == nil {
+		b.mu.Unlock()
+		return
+	}
+	ses.TasksJSON = tasksJSON
+	ses.TasksEnvJSON = envJSON
+	b.mu.Unlock()
+	b.saveSession("")
+}
+
 func compactTitle(s string, maxRunes int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	r := []rune(s)
