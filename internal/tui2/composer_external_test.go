@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -374,7 +375,11 @@ func TestModelSwitchDuringRunToastLocalizedZh(t *testing.T) {
 	waitForUI(t, app, "filtered to model-b", func() bool { return len(sh.modelHits) == 1 })
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForUI(t, app, "switch applied mid-run", func() bool { return backend.Info().Model == "model-b" })
-	waitText(t, app, sim, "模型已切换为")
-	waitText(t, app, sim, "自下一次请求起生效")
+	// The simulation screen renders each CJK glyph double-wide with a space in
+	// between, so the text is compared with the spaces removed (home_warn_test).
+	waitForUI(t, app, "zh toast", func() bool {
+		text := strings.ReplaceAll(screenText(sim), " ", "")
+		return strings.Contains(text, "模型已切换为") && strings.Contains(text, "自下一次请求起生效")
+	})
 	uiEval(t, app, func() bool { sh.running = false; return true })
 }
