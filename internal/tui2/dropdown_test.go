@@ -42,6 +42,12 @@ func findNode(n *core.Node, id string) *core.Node {
 
 // openDropdownPanel returns the open dropdown's panel bounds (the layer root's
 // only child) or false when no dropdown layer is open.
+// topLayerHasID reports whether the live top layer's root carries idPrefix.
+func topLayerHasID(sh *Shell, idPrefix string) bool {
+	top := sh.liveTopLayer()
+	return top != nil && strings.HasPrefix(top.Node.ID, idPrefix)
+}
+
 func openDropdownPanel(sh *Shell) (core.Rect, bool) {
 	top := sh.liveTopLayer()
 	if top == nil || len(top.Node.ChildNodes) == 0 {
@@ -255,9 +261,12 @@ func TestPaletteOpensSessionHistoryDropdown(t *testing.T) {
 	})
 	startRun(t, app)
 	openPaletteCommand(t, sim, app, "open session history")
+	// Enter both picks the command and closes the palette; the palette layer
+	// is still the top layer until the next frame, so wait for the history
+	// dropdown by ID rather than for "some layer with a panel" (that raced
+	// under GOMAXPROCS=1: the assertion then read the palette's panel).
 	waitForUI(t, app, "history dropdown opened from the palette", func() bool {
-		_, ok := openDropdownPanel(sh)
-		return ok
+		return topLayerHasID(sh, "tui2.sidebar.history.dropdown")
 	})
 	trigger := uiEval(t, app, func() core.Rect { return sh.sidebarHistoryTrigger.Bounds })
 	panel := uiEval(t, app, func() core.Rect { p, _ := openDropdownPanel(sh); return p })

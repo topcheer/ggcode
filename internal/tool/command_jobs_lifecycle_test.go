@@ -2,6 +2,7 @@ package tool
 
 import (
 	"context"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -96,8 +97,15 @@ func TestResolveJobMemLimitEnvOverride(t *testing.T) {
 	}
 
 	t.Setenv("GGCODE_JOB_MEM_LIMIT", "not-a-number")
-	if got := resolveJobMemLimit(); got != jobMemLimitDefault {
-		t.Fatalf("invalid env should fall back to default %d, got %d", jobMemLimitDefault, got)
+	// An invalid override falls back to the runtime limit when the process has
+	// one (GOMEMLIMIT exported in the developer's or CI's environment - this
+	// test used to be red there), else to the default.
+	want := jobMemLimitDefault
+	if lim := debug.SetMemoryLimit(-1); lim > 0 && lim < 1<<62 {
+		want = uint64(lim) + uint64(lim)/2
+	}
+	if got := resolveJobMemLimit(); got != want {
+		t.Fatalf("invalid env should fall back to %d, got %d", want, got)
 	}
 }
 
