@@ -168,8 +168,8 @@ var Categories = []Category{
 
 	{
 		Name: "tui", EnvSuffix: "TUI",
-		Description: "TUI model updates, repl, completion, submit",
-		Tags:        []string{"tui", "repl", "completion", "command-gate", "layout"},
+		Description: "TUI model updates, repl, completion, submit, run reflection",
+		Tags:        []string{"tui", "repl", "completion", "command-gate", "layout", "reflection"},
 	},
 	{
 		Name: "webui", EnvSuffix: "WEBUI",

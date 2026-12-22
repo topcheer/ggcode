@@ -77,7 +77,8 @@ internal/agent/        agent loop, tool dispatch, autopilot strategist, sub-agen
 internal/tool/         ~168 built-in tools: registry + the core set (builtin.go), sandbox/file guard, risk ledger
 internal/tui2/         default opentui shell (go-opentui), panels, onboarding, approvals, i18n
 internal/tui/          legacy Bubble Tea v2 fallback (--tui=bubbletea) kept for reference; tests excluded from CI
-internal/agentruntime/ runtime assembly + subsystems wiring shared by TUI/daemon/desktop
+internal/agentruntime/ runtime assembly + subsystems wiring shared by TUI/daemon/desktop; run-reflection
+                       pipeline (SetupReflection) shared by every frontend
 internal/provider/     protocol adapters (openai / anthropic / gemini), retry, friendly errors
 internal/config/       vendor/endpoint/model schema, built-in vendor defaults, context-window table, display i18n
 internal/session/      JSONL session store, index, checkpoint, lock probe
@@ -128,7 +129,8 @@ merge in through `internal/mcp` + `internal/plugin`.
 - **Permission modes**: canonical values are `supervised` and `bypass`; `auto`→supervised and
   `autopilot`→bypass are legacy aliases (`internal/permission/mode.go`); `plan` is tool-internal only.
 - **i18n**: TUI text goes through the `tr(lang, key)` catalog system; register a module's strings with
-  `registerCatalog(en, zh)` in `init()`. Languages are normalized (`internal/tui/i18n.go`).
+  `registerCatalog(en, zh)` in `init()`. Languages are normalized in `internal/uilang`
+  (aliased as `internal/tui.Language` for the legacy TUI).
 - **TUI panels**: full-screen panels use `renderContextBox`; compact elements (status bar) use
   `renderContextBoxAuto`. Composer position must stay fixed regardless of panel height.
 - **WebUI**: `web/` is React+TS built by pnpm (`web/package.json`, `packageManager: pnpm@9.15.9`); the Go side

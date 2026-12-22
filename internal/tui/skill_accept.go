@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/memory"
 
@@ -34,7 +35,7 @@ func loadSkillSuggestions(workingDir string) []string {
 	if autoMem == nil {
 		return nil
 	}
-	existing, err := autoMem.LoadKey(skillSuggestMemoryKey)
+	existing, err := autoMem.LoadKey(agentruntime.SkillSuggestMemoryKey)
 	if err != nil {
 		return nil
 	}
@@ -77,7 +78,7 @@ func (m *Model) acceptSkillSuggestion(idxArg string, confirmed bool, nameArgs []
 	line := lines[idx-1]
 	name := skillNameFromArgs(nameArgs)
 	if name == "" {
-		name = slugifySkillName(suggestionTaskKey(line))
+		name = slugifySkillName(agentruntime.SuggestionTaskKey(line))
 	}
 	if name == "" {
 		m.chatWriteSystem(nextSystemID(), "Could not derive a skill name; pass one: /skill accept <idx> confirm <name>")
@@ -88,7 +89,7 @@ func (m *Model) acceptSkillSuggestion(idxArg string, confirmed bool, nameArgs []
 	if i := strings.Index(task, "] "); i >= 0 {
 		task = task[i+2:]
 	}
-	task = truncateSuggestion(task, 80)
+	task = agentruntime.TruncateSuggestion(task, 80)
 
 	skillDir := filepath.Join(workDir, ".ggcode", "skills", name)
 	skillPath := filepath.Join(skillDir, "SKILL.md")
@@ -137,7 +138,7 @@ func (m *Model) acceptSkillSuggestion(idxArg string, confirmed bool, nameArgs []
 		}
 	}
 	if autoMem := memory.NewProjectAutoMemory(workDir); autoMem != nil {
-		if sErr := autoMem.SaveMemoryWithSource(skillSuggestMemoryKey, strings.Join(remaining, "\n"), "skill-accept"); sErr != nil {
+		if sErr := autoMem.SaveMemoryWithSource(agentruntime.SkillSuggestMemoryKey, strings.Join(remaining, "\n"), "skill-accept"); sErr != nil {
 			debug.Log("tui", "skill-accept: consume-line save failed (skill written anyway): %v", sErr)
 		}
 	}
@@ -158,7 +159,7 @@ func (m *Model) draftSkillSuggestion(idxArg string, nameArgs []string) tea.Cmd {
 	}
 	name := skillNameFromArgs(nameArgs)
 	if name == "" {
-		name = slugifySkillName(suggestionTaskKey(lines[idx-1]))
+		name = slugifySkillName(agentruntime.SuggestionTaskKey(lines[idx-1]))
 	}
 	if name == "" {
 		m.chatWriteSystem(nextSystemID(), "Could not derive a skill name; pass one: /skill accept <idx> draft <name>")

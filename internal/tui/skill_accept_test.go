@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/memory"
 )
 
@@ -46,24 +47,6 @@ func TestSkillDraftPrompt(t *testing.T) {
 	}
 }
 
-func TestSuggestionEvidenceTail(t *testing.T) {
-	stats := skillWorthyStats()
-	stats.FilesEdited = []string{"/a/b/main.go", "/a/b/util.go", "/c/d.go", "/e/f.go"}
-	stats.SuccessfulCommands = []string{"go build ./...", "go test ./util/ -count=1"}
-	tail := suggestionEvidenceTail(stats)
-	if !strings.Contains(tail, "files: main.go,util.go,d.go") {
-		t.Errorf("files tail wrong: %q", tail)
-	}
-	if !strings.Contains(tail, "cmds: go build ./...") {
-		t.Errorf("cmds tail wrong: %q", tail)
-	}
-
-	line := "- [2026-10-02] tidy (tools: edit_file; " + tail + ") - recurring workflow"
-	if k := suggestionTaskKey(line); k != "tidy" {
-		t.Errorf("task key drifted: %q", k)
-	}
-}
-
 func TestSkillAcceptLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	autoMem := memory.NewProjectAutoMemory(dir)
@@ -71,7 +54,7 @@ func TestSkillAcceptLifecycle(t *testing.T) {
 		t.Skip("project auto memory unavailable")
 	}
 	line := "- [2026-10-02] release the app (tools: run_command, git_tag) - recurring workflow; consider create_skill to persist it as an invocable skill"
-	if err := autoMem.SaveMemoryWithSource(skillSuggestMemoryKey, line, "skill-suggest"); err != nil {
+	if err := autoMem.SaveMemoryWithSource(agentruntime.SkillSuggestMemoryKey, line, "skill-suggest"); err != nil {
 		t.Fatalf("seed suggestion: %v", err)
 	}
 
@@ -80,11 +63,11 @@ func TestSkillAcceptLifecycle(t *testing.T) {
 		t.Fatalf("loadSkillSuggestions = %v", lines)
 	}
 
-	name := slugifySkillName(suggestionTaskKey(lines[0]))
+	name := slugifySkillName(agentruntime.SuggestionTaskKey(lines[0]))
 	skillPath := filepath.Join(dir, ".ggcode", "skills", name, "SKILL.md")
 
 	remaining := lines[1:]
-	if err := autoMem.SaveMemoryWithSource(skillSuggestMemoryKey, strings.Join(remaining, "\n"), "skill-accept"); err != nil {
+	if err := autoMem.SaveMemoryWithSource(agentruntime.SkillSuggestMemoryKey, strings.Join(remaining, "\n"), "skill-accept"); err != nil {
 		t.Fatalf("consume: %v", err)
 	}
 	if reload := loadSkillSuggestions(dir); len(reload) != 0 {

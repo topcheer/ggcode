@@ -1,20 +1,26 @@
-package tui
+package agentruntime
 
 import (
 	"fmt"
 	"slices"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
-
 	"github.com/topcheer/ggcode/internal/agent"
-	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/cron"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/memory"
 )
 
-func setupReflection(a *agent.Agent, cronSchedulerFn func() *cron.Scheduler) {
+// SetupReflection installs the shared run-reflection pipeline on the agent:
+// cron outcome reporting (#5530), experience capture, skill suggestions and
+// missed-skill notices, snippet distillation, preference capture and the
+// auto-memory insight merge. tui2 and the legacy TUI wire the same function
+// so behaviour stays at parity (tui2-retirement Phase 0 B1). The diagnostics
+// use the "reflection" debug tag (routed to the TUI logger).
+func SetupReflection(a *agent.Agent, cronSchedulerFn func() *cron.Scheduler) {
+	if a == nil {
+		return
+	}
 	a.SetReflectionFunc(func(stats agent.RunStats) {
 		// Cron no-diff terminal-state wiring (#5530): report every completed
 		// run's produced-diff signal before the ShouldReflect gate - an idle
@@ -22,7 +28,7 @@ func setupReflection(a *agent.Agent, cronSchedulerFn func() *cron.Scheduler) {
 		// skips and the guard exists to detect. Cron prompts are submitted
 		// with the doc-sync reminder appended, so the decoration is stripped
 		// before the exact-prompt match.
-		agentruntime.ReportCronRunOutcome(cronSchedulerFn, stats, stripDocSyncReminder)
+		ReportCronRunOutcome(cronSchedulerFn, stats, StripDocSyncReminder)
 
 		if !agent.ShouldReflect(stats) {
 			return
@@ -69,7 +75,7 @@ func setupReflection(a *agent.Agent, cronSchedulerFn func() *cron.Scheduler) {
 		existing, err := autoMem.LoadKey(key)
 		if err != nil {
 
-			debug.Log("tui", "reflection: failed to load existing insights, skipping save: %v", err)
+			debug.Log("reflection", "reflection: failed to load existing insights, skipping save: %v", err)
 			return
 		}
 		if existing != "" {
@@ -77,21 +83,14 @@ func setupReflection(a *agent.Agent, cronSchedulerFn func() *cron.Scheduler) {
 		}
 
 		if err := autoMem.SaveMemory(key, insights); err != nil {
-			debug.Log("tui", "reflection: failed to save insights: %v", err)
+			debug.Log("reflection", "reflection: failed to save insights: %v", err)
 		} else {
 
 			autoMem.RecordOutcome(key, runOutcome(stats))
-			debug.Log("tui", "reflection: saved insights (%d chars, %d tools, %d files, %d commands, outcome=%s)",
+			debug.Log("reflection", "reflection: saved insights (%d chars, %d tools, %d files, %d commands, outcome=%s)",
 				len(insights), len(stats.ToolCalls), len(stats.FilesEdited), len(stats.CommandsRun), runOutcome(stats))
 		}
 	})
-}
-
-// SetupReflection exposes the shared run-reflection pipeline to non-Bubbletea
-// frontends (tui2) so cron outcome reporting, auto-memory insights, experience
-// capture and skill suggestions stay at parity.
-func SetupReflection(a *agent.Agent, cronSchedulerFn func() *cron.Scheduler) {
-	setupReflection(a, cronSchedulerFn)
 }
 
 func runOutcome(stats agent.RunStats) string {
@@ -135,7 +134,7 @@ func recordExperienceCase(a *agent.Agent, stats agent.RunStats) (repeatedTask bo
 
 	_, updated, err := store.Record(stats.UserPrompt, b.String(), outcome, stats.FilesEdited)
 	if err != nil {
-		debug.Log("tui", "experience: record failed: %v", err)
+		debug.Log("reflection", "experience: record failed: %v", err)
 		return false
 	}
 	return updated
@@ -179,40 +178,30 @@ func topToolCalls(calls map[string]int, n int) string {
 	return strings.Join(parts, ", ")
 }
 
-func (m *Model) handleReflectCommand() tea.Cmd {
-	if m.agent == nil {
-		m.chatWriteSystem(nextSystemID(), m.t("reflect.no_agent"))
-		return nil
-	}
+// DocSyncReminderSuffix is the documentation-sync reminder WithDocSyncReminder
+// appends to cron prompts; the cron outcome correlation strips exactly this
+// (#5530).
+const DocSyncReminderSuffix = "\n\n[Reminder] If this task involves code changes, update related documentation (docs/guide/, README.md, docs/design/) to keep them in sync."
 
-	workingDir := m.agent.WorkingDir()
-	if workingDir == "" {
-		m.chatWriteSystem(nextSystemID(), m.t("reflect.no_workdir"))
-		return nil
+// WithDocSyncReminder appends the documentation-sync reminder to a cron prompt
+// unless the prompt already mentions documentation keywords.
+func WithDocSyncReminder(prompt string) string {
+	lower := strings.ToLower(prompt)
+	for _, kw := range []string{"doc", "文档", "readme", "changelog", "release note"} {
+		if strings.Contains(lower, kw) {
+			return prompt
+		}
 	}
+	return prompt + DocSyncReminderSuffix
+}
 
-	autoMem := memory.NewProjectAutoMemory(workingDir)
-	if autoMem == nil {
-		m.chatWriteSystem(nextSystemID(), m.t("reflect.no_memory"))
-		return nil
+// StripDocSyncReminder inverts WithDocSyncReminder: it removes the exact
+// reminder suffix when present so the raw prompt (e.g. a cron job's prompt)
+// can be correlated back to its originating job by exact match (#5530).
+// Prompts without the suffix are returned unchanged.
+func StripDocSyncReminder(prompt string) string {
+	if strings.HasSuffix(prompt, DocSyncReminderSuffix) {
+		return strings.TrimSuffix(prompt, DocSyncReminderSuffix)
 	}
-
-	content, _, err := autoMem.LoadAll()
-	if err != nil {
-		m.chatWriteSystem(nextSystemID(), fmt.Sprintf(m.t("reflect.load_failed"), err))
-		return nil
-	}
-
-	if content == "" {
-		m.chatWriteSystem(nextSystemID(), m.t("reflect.empty"))
-		return nil
-	}
-
-	var b strings.Builder
-	b.WriteString(m.t("reflect.title"))
-	b.WriteString(content)
-	b.WriteString("\n\n---\n")
-	b.WriteString(fmt.Sprintf(m.t("reflect.memory_location"), autoMem.Dir()))
-	m.chatWriteSystem(nextSystemID(), b.String())
-	return nil
+	return prompt
 }

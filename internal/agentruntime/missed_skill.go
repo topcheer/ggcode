@@ -1,4 +1,4 @@
-package tui
+package agentruntime
 
 import (
 	"fmt"
@@ -105,7 +105,7 @@ func detectMissedSkills(workingDir string, stats agent.RunStats) {
 
 	existing, err := autoMem.LoadKey(missedSkillMemoryKey)
 	if err != nil {
-		debug.Log("tui", "missed-skill: failed to load existing, skipping save: %v", err)
+		debug.Log("reflection", "missed-skill: failed to load existing, skipping save: %v", err)
 		return
 	}
 	merged := mergeMissedSkills(existing, hits)
@@ -116,10 +116,10 @@ func detectMissedSkills(workingDir string, stats agent.RunStats) {
 		return
 	}
 	if err := autoMem.SaveMemoryWithSource(missedSkillMemoryKey, merged, "missed-skill"); err != nil {
-		debug.Log("tui", "missed-skill: save failed: %v", err)
+		debug.Log("reflection", "missed-skill: save failed: %v", err)
 		return
 	}
-	debug.Log("tui", "missed-skill: recorded %d missed-skill notice(s): %v", len(hits), hits)
+	debug.Log("reflection", "missed-skill: recorded %d missed-skill notice(s): %v", len(hits), hits)
 }
 
 func maybeStripStaleRoutingHealth(workingDir string, librarySize int) {
@@ -148,10 +148,10 @@ func maybeStripStaleRoutingHealth(workingDir string, librarySize int) {
 	}
 	merged := strings.TrimSpace(strings.Join(kept, "\n"))
 	if err := autoMem.SaveMemoryWithSource(missedSkillMemoryKey, merged, "missed-skill"); err != nil {
-		debug.Log("tui", "missed-skill: stale routing-health strip failed: %v", err)
+		debug.Log("reflection", "missed-skill: stale routing-health strip failed: %v", err)
 		return
 	}
-	debug.Log("tui", "missed-skill: stripped stale routing-health sentinel (library now %d)", librarySize)
+	debug.Log("reflection", "missed-skill: stripped stale routing-health sentinel (library now %d)", librarySize)
 }
 
 func mergeMissedSkills(existing string, hits []string) string {

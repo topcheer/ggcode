@@ -1,4 +1,4 @@
-package tui
+package agentruntime
 
 import (
 	"regexp"
@@ -83,7 +83,7 @@ func distillCommands(st *tool.CmdSnippetTool, cmds []string) int {
 		}
 		if _, err := st.SaveAutoSnippet(snippetName(cmd), cmd,
 			"distilled from a successful run", []string{"auto", "distilled"}); err != nil {
-			debug.Log("tui", "distill: save snippet failed: %v", err)
+			debug.Log("reflection", "distill: save snippet failed: %v", err)
 			continue
 		}
 		saved++
@@ -101,7 +101,7 @@ func distillSnippetsFromRun(a *agent.Agent, stats agent.RunStats) {
 	}
 	st := &tool.CmdSnippetTool{WorkingDir: workingDir}
 	if saved := distillCommands(st, stats.SuccessfulCommands); saved > 0 {
-		debug.Log("tui", "distill: persisted %d snippet(s) from run", saved)
+		debug.Log("reflection", "distill: persisted %d snippet(s) from run", saved)
 	}
 }
 
