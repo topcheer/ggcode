@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -285,4 +286,100 @@ func TestSidebarUsageStaleMarkerLocalized(t *testing.T) {
 	if findSidebarDashRow(rows, "上次成功值") < 0 || findSidebarDashRow(rows, "探测失败") >= 0 {
 		t.Fatalf("stale marker not localized or failure shown: %v", rows)
 	}
+}
+
+// A slash command's own put-back wins over the draft restore: an external
+// "/edit" leaves the last prompt in the composer, not the half-typed draft.
+func TestSubmitExternalEditPutBackWins(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "external-edit", Backend: &fakeBackend{}})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+	uiEval(t, app, func() bool {
+		sh.lastPrompt = "the last prompt"
+		sh.composer.SetValue("half typed")
+		return true
+	})
+	sh.SubmitExternal("/edit")
+	waitForUI(t, app, "/edit put the last prompt back", func() bool {
+		return sh.composer.Value() == "the last prompt"
+	})
+}
+
+// An external command that switches the session (/new through the WebUI
+// command bridge) must not write the old session's draft or images under the
+// new one; the old session keeps its draft.
+func TestSubmitExternalSessionSwitchKeepsOldSessionDraft(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "external-switch", Backend: &fakeBackend{}, DraftsDir: t.TempDir()})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+	before := uiEval(t, app, func() string {
+		sh.composer.SetValue("old draft")
+		sh.onComposerChange("old draft")
+		sh.pendingImages = []attachedImage{{
+			filename: "pasted.png", placeholder: "[pasted image]",
+			img: ggimage.Image{Data: []byte("x"), MIME: "image/png"},
+		}}
+		return sh.activeSess
+	})
+	// The external message carries an image too: a switching command's images
+	// belong to that command, not to the session it switched to.
+	sh.SubmitExternalContent("", "/new", []provider.ContentBlock{provider.ImageBlock("image/png", testPNGBase64(t))})
+	waitForUI(t, app, "session switched", func() bool { return sh.activeSess != before })
+	type composerState struct {
+		text   string
+		images int
+	}
+	got := uiEval(t, app, func() composerState { return composerState{sh.composer.Value(), len(sh.pendingImages)} })
+	if got.text != "" || got.images != 0 {
+		t.Fatalf("new session composer = %q with %d images, want empty", got.text, got.images)
+	}
+	if draft := uiEval(t, app, func() string { return sh.loadSessionDraft(before) }); draft != "old draft" {
+		t.Fatalf("the old session's stored draft = %q, want the typed draft kept with its session", draft)
+	}
+}
+
+// The mid-run switch toast is localized as a whole (the zh toast must not mix
+// an English "Switched model to" with a zh suffix): reverting trUI on either
+// fragment leaves the package green unless the rendered zh text is pinned.
+func TestModelSwitchDuringRunToastLocalizedZh(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{Model: "model-a", Vendor: "openai", Endpoint: "main", Mode: "auto"}}
+	sh := New(Options{
+		App: app, SessionName: "model-run-zh", Backend: backend, Language: "zh",
+		ModelOptions: []ModelOption{
+			{Vendor: "openai", Endpoint: "main", Model: "model-a", VendorName: "OpenAI", EndpointName: "main"},
+			{Vendor: "openai", Endpoint: "main", Model: "model-b", VendorName: "OpenAI", EndpointName: "main"},
+		},
+		OnModelSwitch: func(vendor, endpoint, model string) error {
+			backend.mu.Lock()
+			backend.info.Vendor, backend.info.Endpoint, backend.info.Model = vendor, endpoint, model
+			backend.mu.Unlock()
+			return nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "model-a")
+	uiEval(t, app, func() bool { sh.running = true; return true })
+	sim.InjectKey(tcell.KeyRune, 'm', tcell.ModAlt)
+	waitForUI(t, app, "picker opens during a run", func() bool {
+		return sh.modelOpen && sh.modelIn != nil && app.Focused() == sh.modelIn.Node
+	})
+	sim.InjectKeyBytes([]byte("model-b"))
+	waitForUI(t, app, "filtered to model-b", func() bool { return len(sh.modelHits) == 1 })
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "switch applied mid-run", func() bool { return backend.Info().Model == "model-b" })
+	// The simulation screen renders each CJK glyph double-wide with a space in
+	// between, so the text is compared with the spaces removed (home_warn_test).
+	waitForUI(t, app, "zh toast", func() bool {
+		text := strings.ReplaceAll(screenText(sim), " ", "")
+		return strings.Contains(text, "模型已切换为") && strings.Contains(text, "自下一次请求起生效")
+	})
+	uiEval(t, app, func() bool { sh.running = false; return true })
 }

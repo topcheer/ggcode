@@ -378,10 +378,10 @@ func (s *Shell) switchModel(opt ModelOption) bool {
 	if s.running {
 		// The provider is swapped under the agent lock; the in-flight turn's
 		// next request picks it up.
-		s.toast("Switched model to "+opt.Model+" · applies from the next request", s.theme.Success)
+		s.toast(s.trUI("Switched model to")+" "+opt.Model+" · "+s.trUI("applies from the next request"), s.theme.Success)
 		return true
 	}
-	s.toast("Switched model to "+opt.Model, s.theme.Success)
+	s.toast(s.trUI("Switched model to")+" "+opt.Model, s.theme.Success)
 	return true
 }
 

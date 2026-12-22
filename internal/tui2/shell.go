@@ -1969,8 +1969,28 @@ func (s *Shell) submitExternal(text string, images []attachedImage) {
 		draft = s.composer.Value()
 	}
 	humanImages := s.pendingImages
+	// The composer belongs to a session. An external slash command may switch
+	// it synchronously under the submit (/new, /clear, /reset, /branch, /fork,
+	// /rewind, /branch-switch <id> through the WebUI command bridge; /resume
+	// opens the picker and switches later, outside submitExternal); the old
+	// session's draft and images must then not be written under the new one.
+	sess := s.activeSess
 	s.pendingImages = append([]attachedImage(nil), images...)
 	defer func() {
+		if s.activeSess != sess {
+			// Session switched under the submit: leave the new session's
+			// composer as the command left it, but keep the human's draft with
+			// the session it was typed in (Submit cleared that session's stored
+			// draft before dispatching the command). The images the external
+			// message carried belong to that command's turn, not to the new
+			// session.
+			s.pendingImages = nil
+			if draft != "" && s.draftsEnabled() {
+				_ = s.saveSessionDraft(sess, draft)
+			}
+			s.refreshPendingPreview()
+			return
+		}
 		s.pendingImages = humanImages
 		s.refreshPendingPreview()
 		// Restore the draft only when Submit emptied the composer: a slash

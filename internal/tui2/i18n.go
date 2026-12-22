@@ -237,6 +237,8 @@ var zhUIStrings = map[string]string{
 	"rate limited":                                 "请求受限",
 	"no usage data":                                "无用数据",
 	"last known value":                             "上次成功值",
+	"applies from the next request":                "自下一次请求起生效",
+	"Switched model to":                            "模型已切换为",
 	"vendor":                                       "服务商",
 	"used":                                         "已用",
 	"resets":                                       "重置",
