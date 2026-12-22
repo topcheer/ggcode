@@ -232,11 +232,6 @@ var Categories = []Category{
 		Description: "Port file write/read/cleanup for instance discovery",
 		Tags:        []string{"runfile"},
 	},
-	{
-		Name: "bubbletea", EnvSuffix: "BUBBLETEA",
-		Description: "Bubble Tea framework internal trace (TEA_TRACE), controlled independently via GGCODE_DEBUG_BUBBLETEA",
-		Tags:        []string{},
-	},
 }
 
 var tagToCategory map[string]string
@@ -516,8 +511,6 @@ func Close() {
 	if ms != nil {
 		ms.Close()
 	}
-
-	cleanupBubbleteaTrace()
 }
 
 const staleLogMaxAge = 14 * 24 * time.Hour
@@ -579,20 +572,6 @@ func extractPidFromLogName(name string) int {
 		}
 	}
 	return pid
-}
-
-func cleanupBubbleteaTrace() {
-	pid := os.Getpid()
-	path := filepath.Join(defaultLogDir, fmt.Sprintf("ggcode-bubbletea-%d.log", pid))
-
-	if te := os.Getenv("TEA_TRACE"); te == path {
-		_ = os.Remove(path)
-
-		matches, _ := filepath.Glob(path + ".*")
-		for _, m := range matches {
-			_ = os.Remove(m)
-		}
-	}
 }
 
 type asyncFileSink struct {
