@@ -2,8 +2,10 @@ package tui2
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
+	"github.com/topcheer/ggcode/internal/secretfield"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 	"github.com/topcheer/go-opentui/route"
@@ -14,6 +16,16 @@ import (
 type imFormField struct {
 	spec  imFieldSpec
 	input *widgets.Input
+}
+
+// imKVField is one free-form form row: an extra key the platform spec does not
+// cover, or an "env.NAME" environment variable (S4#21). nodes are the dialog
+// children removed when the row is deleted.
+type imKVField struct {
+	key    string
+	input  *widgets.Input
+	delBtn *widgets.Button
+	nodes  []*core.Node
 }
 
 type imFormState struct {
@@ -29,6 +41,13 @@ type imFormState struct {
 	toggleBtn      *widgets.Button
 	errText        *widgets.Text
 	originalExtra  map[string]string
+	originalEnv    map[string]string
+	extraFields    []imKVField
+	envFields      []imKVField
+	envRemoved     []string
+	newKeyInput    *widgets.Input
+	newValueInput  *widgets.Input
+	addKeyNodes    []*core.Node
 }
 
 type imPickerState struct {
@@ -170,7 +189,10 @@ func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel 
 		cfg.Enabled = true
 	}
 	th := s.theme
-	st := &imFormState{original: original, platform: spec, returnPanel: returnPanel, returnPlatform: returnPlatform, enabled: cfg.Enabled, originalExtra: cfg.Extra}
+	st := &imFormState{
+		original: original, platform: spec, returnPanel: returnPanel, returnPlatform: returnPlatform,
+		enabled: cfg.Enabled, originalExtra: cfg.Extra, originalEnv: cfg.Env,
+	}
 	cleanup := func() {
 		s.imForm = nil
 		st.dlg = nil
@@ -246,6 +268,98 @@ func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel 
 			dlg.Body.AddChild(h.Node)
 		}
 	}
+
+	// S4#21: every extra key the platform spec does not cover stays editable,
+	// and the env block is edited as "env.NAME" rows (secret-looking values are
+	// never echoed: blank keeps the current one), like the legacy
+	// internal/tui/im_edit.go. Rows can be added ("env." prefix routes a new key
+	// to the env block) and env rows can be deleted.
+	specKeys := map[string]bool{"workspace": true}
+	for _, field := range spec.Fields {
+		specKeys[field.Key] = true
+	}
+	isSecretKey := func(key string) bool {
+		return secretfield.LooksLikeSecretField(strings.TrimPrefix(key, "env."))
+	}
+	// kvRow appends a row and returns it; the caller records it in the state.
+	// preexisting marks a row loaded from the saved adapter: its secret value
+	// is never echoed (blank keeps the current one). A row the user just added
+	// carries the value they typed - wiping it silently re-saved the old value
+	// or rejected the save (S4#21 review).
+	kvRow := func(id, key, value string, deletable, preexisting bool) imKVField {
+		secret := isSecretKey(key)
+		placeholder := "value"
+		if secret && preexisting && value != "" {
+			// Never echo an existing secret; leave blank to keep it.
+			placeholder = "•••• (leave blank to keep current)"
+			value = ""
+		}
+		l := widgets.NewText(id+".label", widgets.TextOptions{Text: key, Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap})
+		l.Node.Style.Height = core.Px(1)
+		dlg.Body.AddChild(l.Node)
+		in := input(id, value, placeholder, secret)
+		row := imKVField{key: key, input: in, nodes: []*core.Node{l.Node, in.Node}}
+		if deletable {
+			del := widgets.NewButton(id+".delete", widgets.ButtonOptions{
+				Label: "Delete", Style: core.Style{Fg: th.Danger}, Padding: core.Symmetric(0, 1),
+				OnClick: func() { s.deleteIMKVRow(st, row) },
+			})
+			del.Node.Style.FlexShrink = 0
+			dlg.Body.AddChild(del.Node)
+			row.delBtn = del
+			row.nodes = append(row.nodes, del.Node)
+		}
+		return row
+	}
+	var extraKeys []string
+	for k := range cfg.Extra {
+		if !specKeys[k] {
+			extraKeys = append(extraKeys, k)
+		}
+	}
+	sort.Strings(extraKeys)
+	if len(extraKeys) > 0 {
+		label("im.form.extra.label", "Extra options")
+		for _, key := range extraKeys {
+			st.extraFields = append(st.extraFields, kvRow("im.form.extra."+key, key, cfg.Extra[key], false, true))
+		}
+	}
+	envKeys := make([]string, 0, len(cfg.Env))
+	for k := range cfg.Env {
+		envKeys = append(envKeys, k)
+	}
+	sort.Strings(envKeys)
+	if len(envKeys) > 0 {
+		label("im.form.env.label", "Environment variables")
+		for _, key := range envKeys {
+			st.envFields = append(st.envFields, kvRow("im.form.env."+key, "env."+key, cfg.Env[key], true, true))
+		}
+	}
+	// The "new key" controls stay last: rows added later are inserted before
+	// them by moving these nodes back to the end of the body.
+	var newKeyLabel *core.Node
+	labelNode := func(id, text string) *core.Node {
+		l := widgets.NewText(id, widgets.TextOptions{Text: text, Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap})
+		l.Node.Style.Height = core.Px(1)
+		dlg.Body.AddChild(l.Node)
+		return l.Node
+	}
+	newKeyLabel = labelNode("im.form.newkey.label", "New key (env.NAME adds an environment variable)")
+	st.newKeyInput = input("im.form.newkey", "", "name or env.NAME", false)
+	st.newValueInput = input("im.form.newvalue", "", "value", false)
+	st.newKeyInput.OnChange = func(v string) {
+		st.newValueInput.Mask = 0
+		if isSecretKey(strings.TrimSpace(v)) {
+			st.newValueInput.Mask = '•'
+		}
+	}
+	addKey := widgets.NewButton("im.form.addkey", widgets.ButtonOptions{
+		Label: "Add key", Style: core.Style{Fg: th.Accent, Bold: true}, Padding: core.Symmetric(0, 1),
+		OnClick: func() { s.addIMKVRow(st, kvRow) },
+	})
+	addKey.Node.Style.FlexShrink = 0
+	dlg.Body.AddChild(addKey.Node)
+	st.addKeyNodes = []*core.Node{newKeyLabel, st.newKeyInput.Node, st.newValueInput.Node, addKey.Node}
 	hint := widgets.NewText("im.form.hint", widgets.TextOptions{Text: "ctrl+s save · esc cancel", Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap})
 	hint.Node.Style.FlexGrow = 1
 	dlg.Footer.AddChild(hint.Node)
@@ -263,6 +377,9 @@ func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel 
 	dlg.Footer.AddChild(cancelBtn.Node)
 	saveBtn.Node.Style.FlexShrink = 0
 	cancelBtn.Node.Style.FlexShrink = 0
+	// The extra/env rows (S4#21) can push the body past the card: let the
+	// keyboard scroll it (End/PgDn) like the other ScrollBody dialogs.
+	bindDialogScrollKeys(dlg)
 	origRootKey := dlg.Root.KeyFunc
 	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
 		if ev.Key == core.KeyRune && ev.Mods&core.ModCtrl != 0 && (ev.Rune == 's' || ev.Rune == 'S') {
@@ -305,9 +422,18 @@ func (s *Shell) saveIMForm(st *imFormState) {
 		return
 	}
 	// Preserve keys the platform form does not expose (for example custom
-	// adapter options added by the runtime).
+	// adapter options added by the runtime); the free-form rows below override
+	// them, and the env block travels with the save (S4#21).
 	for k, v := range st.originalExtra {
 		in.Extra[k] = v
+	}
+	in.Env = make(map[string]string, len(st.originalEnv))
+	for k, v := range st.originalEnv {
+		in.Env[k] = v
+	}
+	in.EnvRemoved = append([]string(nil), st.envRemoved...)
+	for _, key := range in.EnvRemoved {
+		delete(in.Env, key)
 	}
 	for _, field := range st.fields {
 		value := strings.TrimSpace(field.input.Value())
@@ -332,6 +458,32 @@ func (s *Shell) saveIMForm(st *imFormState) {
 			in.Extra[field.spec.Key] = value
 		}
 	}
+	// Unknown extra keys: a blank secret-looking value keeps the current one,
+	// any other value is written as typed.
+	for _, row := range st.extraFields {
+		value := strings.TrimSpace(row.input.Value())
+		if value == "" && secretfield.LooksLikeSecretField(row.key) {
+			value = st.originalExtra[row.key]
+		}
+		if value != "" || !secretfield.LooksLikeSecretField(row.key) {
+			in.Extra[row.key] = value
+		}
+	}
+	// Env rows: a blank secret-looking value keeps the current one; a blank
+	// non-secret value is rejected (delete the row to remove the key).
+	for _, row := range st.envFields {
+		key := strings.TrimPrefix(row.key, "env.")
+		value := strings.TrimSpace(row.input.Value())
+		if value == "" && secretfield.LooksLikeSecretField(key) {
+			value = st.originalEnv[key]
+		}
+		if value == "" {
+			st.errText.SetText(row.key + " needs a value (delete the row to remove it).")
+			s.app.Focus(row.input.Node)
+			return
+		}
+		in.Env[key] = value
+	}
 	if err := s.opts.OnIMSave(st.original, in); err != nil {
 		st.errText.SetText(compactOneLine(err.Error(), 120))
 		return
@@ -344,4 +496,110 @@ func (s *Shell) saveIMForm(st *imFormState) {
 		s.toast("Updated IM adapter "+in.Name, s.theme.Success)
 		s.SetStatus("IM adapter updated")
 	}
+}
+
+// deleteIMKVRow removes a free-form row from the open IM form (S4#21). Only
+// env rows carry a Delete button; a key that is already saved is remembered in
+// envRemoved so the save drops it through the config API.
+func (s *Shell) deleteIMKVRow(st *imFormState, row imKVField) {
+	if st == nil || st.dlg == nil {
+		return
+	}
+	for _, n := range row.nodes {
+		st.dlg.Body.RemoveChild(n)
+	}
+	st.envFields = removeIMKVField(st.envFields, row.key)
+	st.extraFields = removeIMKVField(st.extraFields, row.key)
+	if strings.HasPrefix(row.key, "env.") {
+		name := strings.TrimPrefix(row.key, "env.")
+		if _, saved := st.originalEnv[name]; saved {
+			st.envRemoved = append(st.envRemoved, name)
+		}
+	}
+	st.errText.SetText("")
+}
+
+func removeIMKVField(rows []imKVField, key string) []imKVField {
+	out := rows[:0]
+	for _, r := range rows {
+		if r.key != key {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// removeIMRemovedEnv drops name from the envRemoved list: an env key deleted in
+// this form session and added back keeps its place in the env block.
+func removeIMRemovedEnv(list []string, name string) []string {
+	out := list[:0]
+	for _, k := range list {
+		if k != name {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// addIMKVRow appends the "New key" row (S4#21): "env.NAME" becomes an env row
+// (deletable, like the legacy editor's env.* fields), anything else an extra
+// key row. The new-key controls move back to the end of the body.
+func (s *Shell) addIMKVRow(st *imFormState, kvRow func(id, key, value string, deletable, preexisting bool) imKVField) {
+	if st == nil || st.dlg == nil || st.newKeyInput == nil || st.newValueInput == nil {
+		return
+	}
+	st.errText.SetText("")
+	key := strings.TrimSpace(st.newKeyInput.Value())
+	if key == "" {
+		st.errText.SetText("Key is required (name, or env.NAME for an environment variable).")
+		s.app.Focus(st.newKeyInput.Node)
+		return
+	}
+	name := strings.TrimPrefix(key, "env.")
+	if name == "" || name != strings.TrimSpace(name) || strings.ContainsAny(name, " \t") {
+		st.errText.SetText("Invalid key " + key + ".")
+		s.app.Focus(st.newKeyInput.Node)
+		return
+	}
+	value := st.newValueInput.Value()
+	if strings.HasPrefix(key, "env.") {
+		for _, r := range st.envFields {
+			if r.key == key {
+				st.errText.SetText(key + " already has a row.")
+				s.app.Focus(st.newKeyInput.Node)
+				return
+			}
+		}
+		row := kvRow("im.form.env."+name, key, value, true, false)
+		st.envFields = append(st.envFields, row)
+		// A key deleted earlier in this form session and added back is no longer
+		// being removed: the typed value replaces the saved one.
+		st.envRemoved = removeIMRemovedEnv(st.envRemoved, name)
+	} else {
+		taken := key == "workspace"
+		for _, field := range st.platform.Fields {
+			if field.Key == key {
+				taken = true
+			}
+		}
+		for _, r := range st.extraFields {
+			if r.key == key {
+				taken = true
+			}
+		}
+		if taken {
+			st.errText.SetText(key + " already has a field.")
+			s.app.Focus(st.newKeyInput.Node)
+			return
+		}
+		st.extraFields = append(st.extraFields, kvRow("im.form.extra."+key, key, value, false, false))
+	}
+	st.newKeyInput.SetValue("")
+	st.newValueInput.SetValue("")
+	st.newValueInput.Mask = 0
+	for _, n := range st.addKeyNodes {
+		st.dlg.Body.RemoveChild(n)
+		st.dlg.Body.AddChild(n)
+	}
+	s.app.Focus(st.newKeyInput.Node)
 }

@@ -31,6 +31,12 @@ Connect ggcode to instant messaging platforms so you can send prompts and receiv
 ggcode im config add --platform telegram --name my-tg --token YOUR_TOKEN
 ```
 
+### Edit an Adapter from the TUI
+
+In the interactive frontend, `/im` → **Edit** opens the adapter's form (ctrl+s saves, esc cancels). Besides the platform fields, name, workspace and the enabled switch, the form lists every other `extra` key the adapter carries under **Extra options**, and its `env.*` keys as `env.NAME` rows. **Add key** appends a row: a name becomes an extra key, `env.NAME` an environment variable (env rows have a **Delete** button, which drops the key on save). Secret-looking values (tokens, passwords, API keys) are never echoed - the row shows `•••• (leave blank to keep current)`, so overwrite by typing a new value and leave it blank to keep the stored one.
+
+Saving writes through the config APIs key by key, so fields the form does not show (`targets`, `allow_from`, `transport`, ...) survive the edit. A running adapter is stopped and started again so the change takes effect immediately; a disabled adapter is stopped and not started.
+
 ### List Adapters
 
 ```bash

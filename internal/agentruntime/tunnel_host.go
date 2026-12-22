@@ -124,6 +124,11 @@ type ShareConfig struct {
 	OnConnected func(info tunnel.RelayConnectedState)
 
 	ClientTag string
+
+	// RelayURL overrides the relay the share session is issued on. Empty means
+	// tunnel.DefaultRelayURL; tests point it at a local fake relay so the real
+	// issue/dial path runs without the public relay.
+	RelayURL string
 }
 
 type ShareResult struct {
@@ -148,14 +153,40 @@ func (h *TunnelHost) StartShare(cfg ShareConfig) (*ShareResult, error) {
 		return nil, fmt.Errorf("tunnel: workspace is required")
 	}
 
+	// S4#40: a second /share while the share is alive re-shows the SAME invite
+	// instead of replacing the relay session. Before, every call closed the
+	// previous session and issued a new room, which dropped a phone that had
+	// already paired; the legacy TUI only re-displayed the QR
+	// (internal/tui/tunnel.go: tunnelSession != nil -> refreshTunnelInvite).
+	// start_share never gets here with a live share (it refuses on
+	// ShareActive()) and has no "new session" intent, so there is no force flag.
+	if res := h.liveShareInvite(); res != nil {
+		// Keep the host's cached info current (model/mode/language may have
+		// changed since the first start). No wire traffic: the phone keeps its
+		// session and the broker/relay client are left untouched.
+		h.SetSessionInfo(tunnel.SessionInfoData{
+			Workspace: cfg.Workspace,
+			Model:     cfg.Model,
+			Provider:  cfg.Provider,
+			Mode:      cfg.Mode,
+			Version:   cfg.Version,
+			Language:  cfg.Language,
+		})
+		return res, nil
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	relayURL := cfg.RelayURL
+	if relayURL == "" {
+		relayURL = tunnel.DefaultRelayURL
+	}
 	clientTag := cfg.ClientTag
 	if clientTag == "" {
 		clientTag = "ggcode"
 	}
-	sess := tunnel.NewSession(tunnel.DefaultRelayURL, tunnel.WithClientMetadata(clientTag, cfg.Version))
+	sess := tunnel.NewSession(relayURL, tunnel.WithClientMetadata(clientTag, cfg.Version))
 	info, err := sess.Start(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("tunnel start: %w", err)
@@ -231,6 +262,33 @@ func (h *TunnelHost) StartShare(cfg ShareConfig) (*ShareResult, error) {
 	}, nil
 }
 
+// liveShareInvite returns the invite of the active share while its relay
+// session is still alive, or nil when there is no active share or the session
+// is dead (closed: relay dropped for good / stopped behind the host's back, or
+// never started so there is no invite). StartShare reuses the live invite and
+// starts a fresh session for the nil case, like it did before S4#40.
+func (h *TunnelHost) liveShareInvite() *ShareResult {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ref := h.activeShare
+	if ref == nil || ref.session == nil || ref.session.Closed() {
+		return nil
+	}
+	info := ref.session.Info()
+	if info == nil {
+		return nil
+	}
+	return &ShareResult{
+		ConnectURL: info.ConnectURL,
+		QRCode:     info.QRCode,
+		QRCodePNG:  info.QRCodePNG,
+		Token:      info.Token,
+		RoomID:     info.RoomID,
+		Broker:     ref.broker,
+		Session:    ref.session,
+	}
+}
+
 func (h *TunnelHost) StopShare() {
 	h.mu.Lock()
 	ref := h.activeShare
@@ -288,7 +346,9 @@ func (h *TunnelHost) ReleaseShare() {
 func (h *TunnelHost) GetShareInfo() *ShareResult {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.activeShare == nil || h.activeShare.session == nil {
+	// A closed session is not an active share either (S4#40): its invite is
+	// unreachable, and reporting it kept ShareActive()/start_share refusing.
+	if h.activeShare == nil || h.activeShare.session == nil || h.activeShare.session.Closed() {
 		return nil
 	}
 	info := h.activeShare.session.Info()
@@ -312,7 +372,7 @@ func (h *TunnelHost) ShareStatusSnapshot() map[string]any {
 	h.mu.Lock()
 	ref := h.activeShare
 	h.mu.Unlock()
-	if ref == nil || ref.session == nil {
+	if ref == nil || ref.session == nil || ref.session.Closed() {
 		return out
 	}
 	out["active"] = true

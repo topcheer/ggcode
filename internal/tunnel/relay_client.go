@@ -784,6 +784,16 @@ func (rc *RelayClient) OnAck(fn func(ackType, messageID string)) {
 	rc.onAck = fn
 }
 
+// isClosed reports whether the relay client was closed (Close / CloseGracefully).
+// A closed client never reconnects, so a host deciding whether "the active
+// share" can still be reused treats it as dead (S4#40). A relay disconnect on
+// its own is NOT closure: the run loop keeps reconnecting to the same room.
+func (rc *RelayClient) isClosed() bool {
+	rc.closeMu.Lock()
+	defer rc.closeMu.Unlock()
+	return rc.closed
+}
+
 func (rc *RelayClient) Close() {
 	rc.closeMu.Lock()
 	rc.closed = true

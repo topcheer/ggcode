@@ -314,14 +314,18 @@ type MCPServerConfigInfo struct {
 }
 
 // IMAdapterConfigInfo is the editable configuration of one IM adapter.
-// EnvNames holds variable names only; secret values are resolved from the
-// process environment at save time and are never displayed by the form.
+// Extra carries the platform fields plus every unknown extra key; Env carries
+// the adapter's env block (S4#21). The form never echoes a secret-looking
+// value: a blank secret input means "keep the current one", and EnvRemoved
+// lists env keys whose rows were deleted so the save can drop them.
 type IMAdapterConfigInfo struct {
-	Name      string
-	Platform  string
-	Enabled   bool
-	Workspace string
-	Extra     map[string]string
+	Name       string
+	Platform   string
+	Enabled    bool
+	Workspace  string
+	Extra      map[string]string
+	Env        map[string]string
+	EnvRemoved []string
 }
 
 // IMAdapterInfo describes one IM adapter for the /im panel.

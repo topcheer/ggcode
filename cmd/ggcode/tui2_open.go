@@ -1617,58 +1617,28 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 					}
 				}
 				workspace := extra["workspace"]
+				env := make(map[string]string, len(acfg.Env))
+				for k, v := range acfg.Env {
+					env[k] = v
+				}
 				out = append(out, tui2.IMAdapterConfigInfo{
 					Name: name, Platform: acfg.Platform, Enabled: acfg.Enabled,
-					Workspace: workspace, Extra: extra,
+					Workspace: workspace, Extra: extra, Env: env,
 				})
 			}
 			return out
 		},
 		OnIMSave: func(original string, in tui2.IMAdapterConfigInfo) error {
-			extra := make(map[string]interface{}, len(in.Extra)+1)
-			for k, v := range in.Extra {
-				extra[k] = v
-			}
-			extra["workspace"] = in.Workspace
-			adapter := config.IMAdapterConfig{
-				Enabled: in.Enabled, Platform: in.Platform, Extra: extra,
-			}
-			var old config.IMAdapterConfig
-			var oldBindings []string
-			if original != "" {
-				old = cfg.IM.Adapters[original]
-				if deps.imMgr != nil {
-					oldBindings = deps.imMgr.AdapterBindings(original)
-				}
-				if err := cfg.RemoveIMAdapter(original); err != nil {
-					return err
-				}
-			}
-			if err := cfg.AddIMAdapter(in.Name, adapter); err != nil {
-				// Keep the old configuration if the new one cannot be written.
-				if original != "" {
-					_ = cfg.AddIMAdapter(original, old)
-				}
-				return err
-			}
+			var imMgr imSaveRuntime
 			if deps.imMgr != nil {
-				if original != "" && original != in.Name {
-					_ = deps.imMgr.UnbindAdapter(original)
-					for _, ws := range oldBindings {
-						if strings.EqualFold(strings.TrimSpace(ws), strings.TrimSpace(workingDir)) {
-							_ = deps.imMgr.BindAdapterToWorkspace(in.Name, workingDir)
-							break
-						}
-					}
-				}
-				deps.imMgr.StartUnstartedOwnedAdapters()
-				if in.Enabled {
-					if err := im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), in.Name, deps.imMgr); err != nil {
-						return fmt.Errorf("saved, but adapter failed to start: %w", err)
-					}
-				}
+				imMgr = deps.imMgr
 			}
-			return nil
+			return saveOpenTUIIMAdapter(imSaveDeps{
+				cfg: cfg, mgr: imMgr, workingDir: workingDir,
+				startNamed: func(name string) error {
+					return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, deps.imMgr)
+				},
+			}, original, in)
 		},
 		OnIMDelete: func(name string) error {
 			if deps.imMgr != nil {
