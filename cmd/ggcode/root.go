@@ -189,8 +189,10 @@ func NewRootCmd() *cobra.Command {
 				switch {
 				case legacyBubbleTeaFrontend():
 					onboard = func() error { return runOnboardAndRestart(cfg, true) }
-				case plainFlag || isDumbTerminal():
-					// The linear frontends get the line-oriented wizard (Phase 0 B3).
+				case (plainFlag || isDumbTerminal()) && onboardTTYAvailable():
+					// The linear frontends get the line-oriented wizard (Phase 0
+					// B3); without a terminal the default path keeps the
+					// "export X_API_KEY" guidance instead of blocking on stdin.
 					onboard = func() error { return runPlainOnboardAndRestart(cfg, true) }
 				}
 				if err := onboard(); err != nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/uilang"
+	"golang.org/x/term"
 )
 
 // The line-oriented setup wizard for terminals without a screen frontend
@@ -197,16 +198,16 @@ func plainOnboardPickProvider(cfg *config.Config, in *bufio.Reader, out io.Write
 	if err != nil {
 		return nil, nil, err
 	}
-	// APIKeyEnvHint is whatever the vendor's key field holds - for a vendor
-	// shipped with a literal key that is the key itself, so it is never
-	// shown; only the preferred env var name is.
 	apiKey := ""
 	if preset.NeedsAPIKey {
-		note := "API key (input is echoed on this terminal; empty keeps the existing key)"
-		if hint := config.PreferredVendorAPIKeyEnvVar(preset.ID); plainOnboardLooksLikeEnvName(hint) {
-			note = "API key (input is echoed on this terminal; empty keeps " + hint + ")"
+		// APIKeyEnvHint is whatever the vendor's key field holds - for a vendor
+		// shipped with a literal key that is the key itself, so only a name
+		// that looks like an env var is ever shown.
+		hint := ""
+		if h := config.PreferredVendorAPIKeyEnvVar(preset.ID); plainOnboardLooksLikeEnvName(h) {
+			hint = h
 		}
-		if apiKey, err = plainOnboardRead(in, out, note, ""); err != nil {
+		if apiKey, err = plainOnboardReadSecret(in, out, plainOnboardSecretNote(hint), "api key"); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -344,7 +345,7 @@ func plainOnboardPickMode(in *bufio.Reader, out io.Writer) (string, error) {
 }
 
 func plainOnboardPickA2A(in *bufio.Reader, out io.Writer) (bool, error) {
-	answer, err := plainOnboardRead(in, out, "Enable A2A (other local agents can send tasks to this one)? [Y/n]", "y")
+	answer, err := plainOnboardRead(in, out, "Enable A2A (other local agents can send tasks to this one)?", "Y/n")
 	if err != nil {
 		return false, err
 	}
@@ -372,7 +373,7 @@ func plainOnboardCustom(in *bufio.Reader, out io.Writer) (*onboardCustomProvider
 	if baseURL == "" {
 		return nil, fmt.Errorf("a base URL is required for a custom provider")
 	}
-	apiKey, err := plainOnboardRead(in, out, "API key (input is echoed on this terminal; empty for a local server)", "")
+	apiKey, err := plainOnboardReadSecret(in, out, plainOnboardCustomSecretNote(), "api key")
 	if err != nil {
 		return nil, err
 	}
@@ -455,13 +456,47 @@ func plainOnboardRead(in *bufio.Reader, out io.Writer, label, def string) (strin
 	}
 	fmt.Fprintf(out, "%s: ", prompt)
 	line, err := in.ReadString('\n')
+	return plainOnboardLine(label, def, line, err)
+}
+
+// plainOnboardReadSecret reads the API key. On a terminal the input is taken
+// with echo switched off (x/term ReadPassword), as the Bubble Tea wizard
+// masks the field with bullets: a pty line discipline would otherwise echo
+// the typed key into the terminal transcript. Pipes and closed stdin (tests,
+// scripts) keep the plain line reader - nothing is echoed there. `name` is
+// the short label used in errors, `label` the full prompt.
+func plainOnboardReadSecret(in *bufio.Reader, out io.Writer, label, name string) (string, error) {
+	fmt.Fprintf(out, "%s: ", label)
+	if f, ok := plainOnboardStdin.(*os.File); ok && in.Buffered() == 0 && term.IsTerminal(int(f.Fd())) {
+		raw, err := term.ReadPassword(int(f.Fd()))
+		fmt.Fprintln(out)
+		return plainOnboardLine(name, "", string(raw), err)
+	}
+	line, err := in.ReadString('\n')
+	return plainOnboardLine(name, "", line, err)
+}
+
+// plainOnboardSecretNote is the key prompt; whether the input is hidden
+// depends on stdin being a terminal.
+func plainOnboardSecretNote(hint string) string {
+	keeps := "the existing key"
+	if hint != "" {
+		keeps = hint
+	}
+	if f, ok := plainOnboardStdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		return "API key (input hidden; empty keeps " + keeps + ")"
+	}
+	return "API key (input is echoed on this terminal; empty keeps " + keeps + ")"
+}
+
+func plainOnboardLine(name, def, line string, err error) (string, error) {
 	trimmed := strings.TrimSpace(line)
 	if err != nil {
 		if trimmed == "" {
 			if def != "" {
 				return def, nil
 			}
-			return "", fmt.Errorf("reading %s: %w", strings.ToLower(label), err)
+			return "", fmt.Errorf("reading %s: %w", strings.ToLower(name), err)
 		}
 	}
 	if trimmed == "" {
@@ -489,4 +524,13 @@ func runPlainOnboardAndRestart(cfg *config.Config, reexec bool) error {
 		return err
 	}
 	return finishOnboarding(cfg, result, reexec)
+}
+
+// plainOnboardCustomSecretNote is the key prompt of the custom-provider
+// branch (no existing key to keep; empty means a local server).
+func plainOnboardCustomSecretNote() string {
+	if f, ok := plainOnboardStdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		return "API key (input hidden; empty for a local server)"
+	}
+	return "API key (input is echoed on this terminal; empty for a local server)"
 }

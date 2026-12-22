@@ -75,7 +75,7 @@ Appends a model to the **active endpoint** (deduplicated; optional `--apikey` up
 
 ## First-run Setup and Session Picking
 
-- **Setup is a line-oriented wizard.** When no provider is configured yet (or you run `ggcode onboard`) on `--plain` or `TERM=dumb`, setup asks numbered questions - language, provider, endpoint, API key (echoed; empty keeps the existing key), model (a number from the list or any model id), permission mode, A2A - and writes the same config the full-screen wizards write. `Enter` keeps the default shown in brackets, `q` cancels. The screen wizards never launch on these terminals.
+- **Setup is a line-oriented wizard.** When no provider is configured yet (or you run `ggcode onboard`) on `--plain` or `TERM=dumb` with a terminal, setup asks numbered questions - language, provider, endpoint, API key (hidden on a terminal, echoed when stdin is a pipe; empty keeps the existing key), model (a number from the list or any model id), permission mode, A2A - and writes the same config the full-screen wizards write, except that it does not configure IM adapters (add them in `ggcode.yaml` or with `/im` afterwards). `Enter` keeps the default shown in brackets, `q` cancels. The screen wizards never launch on these terminals; without a terminal (a pipe or closed stdin) the first run prints the `export X_API_KEY` guidance instead of asking questions.
 - **`--resume-picker` is a numbered list.** Sessions are grouped as *Current workspace* and *Other workspaces*, printed once; answer with the number to resume, or press `Enter` / `q` to start a new session.
 
 ## Behavior Differences

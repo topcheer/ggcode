@@ -157,6 +157,10 @@ func TestRunPlainOnboardAndRestartAppliesAndReexecs(t *testing.T) {
 	t.Cleanup(func() { onboardReexec, plainOnboardStdin, plainOnboardStdout = origExec, origIn, origOut })
 	var argv []string
 	onboardReexec = func(_ string, a []string, _ []string) error { argv = a; return nil }
+	before, err := config.Load(cfg.FilePath)
+	if err != nil {
+		t.Fatalf("Load before: %v", err)
+	}
 	plainOnboardStdin = strings.NewReader(strings.Repeat("\n", 10))
 	var out bytes.Buffer
 	plainOnboardStdout = &out
@@ -171,10 +175,14 @@ func TestRunPlainOnboardAndRestartAppliesAndReexecs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	// Enter everywhere keeps the config's current preset vendor.
-	before, _ := config.Load(cfg.FilePath)
+	// Enter everywhere keeps the config's current preset vendor and writes a
+	// model; the first-run marker is cleared (review note: the old assertion
+	// compared the reloaded file with itself).
 	if reloaded.Vendor != before.Vendor || reloaded.Model == "" {
 		t.Fatalf("reloaded = vendor:%q model:%q (before: vendor %q)", reloaded.Vendor, reloaded.Model, before.Vendor)
+	}
+	if reloaded.OnboardIncomplete {
+		t.Fatalf("the first-run marker must be cleared by the wizard")
 	}
 }
 
@@ -229,6 +237,18 @@ func TestPickResumeSessionPlainRetriesOnBadNumber(t *testing.T) {
 	}
 }
 
+// TestPickResumeSessionPlainEOFStartsNew: a closed stdin on the picker is
+// "start a new session", like Enter and q (review note).
+func TestPickResumeSessionPlainEOFStartsNew(t *testing.T) {
+	wd, _ := plainPickerWorkspace(t)
+	store := &plainPickerStore{sessions: []*session.Session{{ID: "s-1", Title: "one", Workspace: wd}}}
+	var out bytes.Buffer
+	id, err := pickResumeSessionPlain(store, wd, bufio.NewReader(strings.NewReader("")), &out)
+	if err != nil || id != "" {
+		t.Fatalf("closed stdin picked (%q, %v), want a new session", id, err)
+	}
+}
+
 // TestPickResumeSessionPlainEmptyStoreStartsNew: nothing to list, nothing
 // asked.
 func TestPickResumeSessionPlainEmptyStoreStartsNew(t *testing.T) {
@@ -276,20 +296,45 @@ func TestRunPlainOnboardTypedModelId(t *testing.T) {
 }
 
 // TestRunPlainOnboardNeverPrintsLiteralKeyHint: a vendor shipped with a
-// literal key has that key as its APIKeyEnvHint; the menu must show the
-// display name only.
+// literal key has that key as its APIKeyEnvHint; the key prompt must show
+// the display name (or env var name) only, and the typed key must never be
+// printed back. The script reaches the key prompt of a literal-hint vendor
+// and types a key (review B2: the old script cancelled at the provider menu
+// and never reached the prompt it was asserting about).
 func TestRunPlainOnboardNeverPrintsLiteralKeyHint(t *testing.T) {
-	_, out, _, err := plainOnboardScript(t, "\nq\n")
-	if err != nil && !errors.Is(err, plainOnboardCancelled) {
-		t.Fatalf("runPlainOnboard: %v", err)
-	}
-	for _, p := range config.VendorPresets() {
+	var literal *config.VendorPreset
+	for i := range config.VendorPresets() {
+		p := config.VendorPresets()[i]
 		hint := strings.TrimSpace(p.APIKeyEnvHint)
-		if len(hint) < 8 || plainOnboardLooksLikeEnvName(hint) {
-			continue
+		if p.NeedsAPIKey && len(hint) >= 8 && !plainOnboardLooksLikeEnvName(hint) {
+			literal = &p
+			break
 		}
-		if strings.Contains(out.String(), hint) {
-			t.Fatalf("vendor %s: the literal key hint leaked into the wizard output", p.ID)
-		}
+	}
+	if literal == nil {
+		t.Skip("no vendor preset ships a literal key hint")
+	}
+	typed := "sk-typed-SECRET-key-12345"
+	// Model discovery must not leave the machine: a dead proxy fails it at
+	// once and the wizard falls back to the preset list.
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:9")
+	answers := "1\n" + literal.DisplayName + "\n" + typed + "\n\n\n\n\n"
+	_, out, got, err := plainOnboardScript(t, answers)
+	if err != nil {
+		t.Fatalf("runPlainOnboard: %v\ntranscript:\n%s", err, out.String())
+	}
+	transcript := out.String()
+	if !strings.Contains(transcript, "API key") {
+		t.Fatalf("the script must reach the key prompt:\n%s", transcript)
+	}
+	if got.APIKey != typed {
+		t.Fatalf("typed key must be taken as the provider key, got %q", got.APIKey)
+	}
+	if strings.Contains(transcript, literal.APIKeyEnvHint) {
+		t.Fatalf("vendor %s: the literal key hint leaked into the wizard output", literal.ID)
+	}
+	if strings.Contains(transcript, typed) {
+		t.Fatalf("the typed key leaked into the wizard output")
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -52,7 +53,10 @@ func plainResumePickerAsk(entries []plainResumeEntry, in *bufio.Reader, out io.W
 	for {
 		line, err := plainOnboardRead(in, out, "Resume which session? [number] (Enter starts a new session)", "")
 		if err != nil {
-			if err == plainOnboardCancelled {
+			// q and a closed stdin both mean "start a new session": the
+			// prompt promises that Enter does, and EOF is Enter without a
+			// terminal (review note).
+			if err == plainOnboardCancelled || errors.Is(err, io.EOF) {
 				return "", nil
 			}
 			return "", err
