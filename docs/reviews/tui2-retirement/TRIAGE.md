@@ -191,7 +191,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | Phase 0 解耦 | B1 反思流水线迁 `agentruntime`；B2 语言枚举 + plain 文案迁中立包；B3（= S6#87）非 TTY 向导 / dumb picker 改走 tui2 或纯文本；B4 citestselect | 把 `internal/tui` 临时改名为 `_tui` 后 `go build -tags goolm ./...` 仍通过 |
 | Phase 1 删前必补（P0 + P1，51 条含 B1-B4 → 11 个 PR） | **PR-S 安全包**：IM 远程门禁 + 回执 + `/quit` 守卫（F6 S3#21 S4#28 S3#22）、PermissionMode 还原（S2#86）、API key 脱敏 + 友好错误（S1#69）、`a` 前缀规则持久化（F5 S3#3）。**PR-C2 命令语义（小，先合）**：`/clear`→新会话（S1#24 S2#7）、`/regen` 语义（S1#62 S2#50）、`/skill suggest\|accept`（S1#85 S5#30）、手动 `/compact` 触发 hooks（S1#79 S2#29）、`/lang` 保存即生效（S5#65 S5#66）。**PR-C1 自定义命令**：`.ggcode/commands` 加载/模板/补全/用量 + 2s 热重载（F1 S1#86 S2#76 S2#108 S6#65）。**PR-K1 会话连续性**：崩溃恢复 + 播种（S2#88）、任务板持久化与对账（S2#90 S2#91 S3#38）。**PR-K2 生命周期礼仪**：cron 重绑（S2#104 S6#35）、SIGHUP（S6#75 S2#109）、退出清理（S2#99 S6#70 S6#20 S6#73）。**PR-R2 快修**：redacted-thinking 过滤（S1#45）、`runtime` 实时 provider（S6#64）、取消恢复排队提示词（S1#72）、纯图片提交（S1#34）、图片路径落盘（S1#29）。**PR-R1 流式输出**：实时工具输出（S1#39 S6#46）、验证证据行（S1#49 S6#45）。**PR-N 通知**：OnCompletion / OnInputNeeded（F9 S1#67 S1#68 S3#15 S6#59）。**PR-L1 LAN chat**：入站消息 + 未读 + 审批弹窗（S4#33 S4#35 F7）。**PR-L2 A2A introspector**：8 面（S6#23）。**PR-IM**：`/share` 刷新（S4#40，relay 侧）、编辑即重启适配器（S4#21）。 | 每条在真机路径上验一次（通知铃声在 kitty/tmux 里、IM 远程命令在真 IM 上、SIGHUP 关终端），不能只靠单测；`docs/releases/v1.3.31x.md` 逐 PR 记录 |
 | Phase 2 删除后按域排期（P2 → U5 U6 U9 U10 U11 U12） | 连接与密钥页（F3 F4）、多席位工作台其余（S4#36 S5#45 S4#34 S4#38 S4#22）、IM 远程面补全（S4#12 S4#14 S4#9 S4#10 S4#18 S4#19）、移动端/WebUI 一致、终端集成、P2/P3 池 | 按 U 表逐项验收 |
-| Phase 3 删除 | 移除 `internal/tui`、`cmd/ggcode/resume_picker.go`、`--tui` 开关（保留 `--plain`），`go.mod` 去掉 bubbletea/lipgloss 直接依赖；更新 `docs/design/tui2-default-migration.md`、`docs/guide/desktop-control-tool.md` 等引用；release note 把本文件 §2 的"噪音"与"已拆除"逐条列为**有意放弃** | `make verify-ci` 通过；`--plain`/dumb 终端首次运行向导可用 |
+| Phase 3 删除 ✅（#6202 + #6205） | 移除 `internal/tui`、`cmd/ggcode/resume_picker.go`、`--tui` 开关（保留 `--plain`），`go.mod` 去掉 bubbletea/lipgloss 直接依赖；更新 `docs/design/tui2-default-migration.md`、`docs/guide/desktop-control-tool.md` 等引用；release note 把本文件 §2 的"噪音"与"已拆除"逐条列为**有意放弃** | `make verify-ci` 通过；`--plain`/dumb 终端首次运行向导可用 |
 
 ## 5. 需要用户拍板（已给默认建议）
 
@@ -226,13 +226,15 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6196 PR-N 通知 | 完成铃声/桌面通知与"需要输入"延迟响铃按 `/notify` 触发（同一事件源） | `F9` `S1#67` `S1#68` `S3#15` `S6#59` | v1.3.331 |
 | #6199 PR-R1 流式输出 | 运行中的工具行流式显示输出（折叠行预览最后一行、展开显示尾部，120 ms 合并刷新）；验证进度行与 ✅/❌ 证据行进 transcript | `S1#39` `S6#46` `S1#49` `S6#45` | v1.3.334 |
 | #6206 PR-R1b 运行中工具行 | 展开的运行中行尾对齐保留最新 10 行（`… N more lines`）；`Alt+P`/行内 `⏸ pause` 冻结视图而输出继续（`⏸ paused`，`▶ follow` 恢复）；`Ctrl+O`/`⤢ full output` 打开跟随最新行的全量输出面板（Esc 返回，结束后显示结果）；`Ctrl+X`/`✕ abort` 走与双击 Esc 相同的 `CancelRun` 路径，行以 cancelled 收尾；zh 文案、`/help` `/keys` 列出键位 | `U1` 余项 | v1.3.339 |
-| PR-R1b follow-up（本 PR） | #6206 评审遗留：turn 结束的 abandonment 循环一并清掉 Paused/PausedOutput 并刷新输出面板（UI 线程外的取消也不再有"(streaming)"标题与陈旧尾部）；暂停中的折叠行标题显示 `⏸ paused · +N new lines`；`Alt+P`/`Ctrl+O`/`Ctrl+X` 在其他对话框后面 toast "Close the dialog first" 而非静默无效，输出面板打开时 `Ctrl+X` 关面板并中止、`Alt+P` 暂停、`Ctrl+O` 切换，approval 优先于切换；测试读后端 cancelled 标志不再有 -race 偶发 | `U1` 余项 | v1.3.343 |
+| PR-R1b follow-up（#6209） | #6206 评审遗留：turn 结束的 abandonment 循环一并清掉 Paused/PausedOutput 并刷新输出面板（UI 线程外的取消也不再有"(streaming)"标题与陈旧尾部）；暂停中的折叠行标题显示 `⏸ paused · +N new lines`；`Alt+P`/`Ctrl+O`/`Ctrl+X` 在其他对话框后面 toast "Close the dialog first" 而非静默无效，输出面板打开时 `Ctrl+X` 关面板并中止、`Alt+P` 暂停、`Ctrl+O` 切换，approval 优先于切换；测试读后端 cancelled 标志不再有 -race 偶发 | `U1` 余项 | v1.3.343 |
 
-| Phase 3 D1 移除 Bubble Tea 入口（本 PR） | `--tui=bubbletea`/`legacy` 改为明确报错（`--tui=opentui` 保留为弃用 no-op，重启/更新握手不再传该 flag）；删除 `cmd/ggcode` 中的旧 REPL fork 及其 WebUI/IM/A2A 桥接、Bubble Tea 向导入口、`resume_picker.go`、Bubble Tea HOME 警告（纯文本版迁入 `cmd/ggcode/home_warn_plain.go`）；`cmd/ggcode` 不再 import `internal/tui`（仅剩 citestselect，随 D2 删除） | Phase 3 | v1.3.337 |
+| Phase 3 D1 移除 Bubble Tea 入口（#6202） | `--tui=bubbletea`/`legacy` 改为明确报错（`--tui=opentui` 保留为弃用 no-op，重启/更新握手不再传该 flag）；删除 `cmd/ggcode` 中的旧 REPL fork 及其 WebUI/IM/A2A 桥接、Bubble Tea 向导入口、`resume_picker.go`、Bubble Tea HOME 警告（纯文本版迁入 `cmd/ggcode/home_warn_plain.go`）；`cmd/ggcode` 不再 import `internal/tui`（仅剩 citestselect，随 D2 删除） | Phase 3 | v1.3.337 |
 
-**Phase 0 进度**：B1 ✅（#6192）、B2 ✅（#6190）、B3 ✅（#6193）、B4 ✅（本 PR，随 D2）。
+**Phase 0 进度**：B1 ✅（#6192）、B2 ✅（#6190）、B3 ✅（#6193）、B4 ✅（#6205）。
 
-**Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` + B4 + `go mod tidy` + 文档收口（本 PR，评审中）。
+| Phase 3 D2 删除 `internal/tui`（#6205） | 390 文件 / ~90k 行删除；B4（citestselect 不再特殊处理）；`go mod tidy` 去掉 bubbletea/bubbles/clipboard/reflow 直接依赖（lipgloss 由 `internal/chat` 使用，保留）；`make test` / CI / release 工作流不再过滤该树；`GGCODE_DEBUG_BUBBLETEA` 接线随唯一消费者移除；AGENTS.md / ARCHITECTURE / 三篇 guide / 迁移设计文档收口；release note 逐条列出有意放弃的项（§2 噪音 + 已拆除） | Phase 3 | v1.3.342 |
+
+**Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：`S6#23`（排期中）、PR-IM（#6208）、§2 的 P2/P3 池。
 
 **未关闭、仍按 §4 排队**：PR-IM；`S6#23`（A2A introspector 8 面，P1 删前必补里唯一未在删除前落地的一条：删除不改变用户可见状态——旧实现自 v1.3.337 起已不可达，tui2 的 3/8 面是现行缺口；按 U6 排到删除后，旧实现可在 `338b0143b` 阅读）；以及 `S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
 
