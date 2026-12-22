@@ -359,7 +359,7 @@ ggcode version                         # Print version, commit, and build date
 | `--output <path>` | Output file path (default: stdout) |
 | `--output-schema <path>` | JSON Schema the final response must conform to (pipe mode) |
 | `--resume [id]` | Resume a session |
-| `--resume-picker` | Open session picker |
+| `--resume-picker` | Open session picker (a numbered text list on `--plain` / `TERM=dumb`) |
 | `--new-session` | Skip auto-resume, always start a new session |
 | `--plain` | Linear no-TUI frontend (also auto-selected when `TERM=dumb` or unset). See [Plain Mode](plain-mode.md) |
 | `--persist-session` | With `--plain`: append every message to the session store (write-only; auto-resume/picker ignore these sessions) |

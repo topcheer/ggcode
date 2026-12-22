@@ -300,8 +300,13 @@ func newOnboardCmd(cfgFile *string) *cobra.Command {
 			// suppresses the automatic prompt. No re-exec afterwards: os.Args is
 			// `onboard` itself, so re-running it would loop the wizard.
 			cfg.OnboardIncomplete = false
-			if legacyBubbleTeaFrontend() || isDumbTerminal() {
+			if legacyBubbleTeaFrontend() {
 				return runOnboardAndRestart(cfg, false)
+			}
+			if isDumbTerminal() {
+				// No screen frontend on a dumb terminal: the line-oriented
+				// wizard (Phase 0 B3) instead of the Bubble Tea one.
+				return runPlainOnboardAndRestart(cfg, false)
 			}
 			return runOpenTUIOnboardAndRestart(cfg, false)
 		},
