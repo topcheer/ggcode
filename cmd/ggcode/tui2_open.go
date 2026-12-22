@@ -591,6 +591,7 @@ func runOpenTUI(
 			debug.Log("tui2", "restart failed: %v", err)
 		}
 	}
+	lanSink := newTUI2LanChatSink(deps.lanchat)
 	sh = tui2.New(tui2.Options{
 		Theme:                &theme,
 		ThemeName:            themeName,
@@ -766,7 +767,7 @@ func runOpenTUI(
 		OnDiagnostic: func(kind, arg string) (string, error) {
 			return openTUIDiagnostic(ag, backend, store, workingDir, kind, arg, deps.lanchat)
 		},
-		LANChat: newTUI2LanChatSink(deps.lanchat),
+		LANChat: lanSink,
 		OnExportTrace: func(id string, otel bool) (string, error) {
 			ses := backend.Session()
 			if strings.TrimSpace(id) != "" {
@@ -1816,6 +1817,10 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	sh.OpenInitPrompt(initPromptTarget)
 	if deps.lanchat != nil {
 		wireOpenTUILanChat(deps.lanchat, sh.SubmitExternal)
+		wireOpenTUILanChatInbox(deps.lanchat, sh)
+		if lanSink != nil {
+			lanSink.submit = sh.SubmitExternal
+		}
 	}
 	if deps.imMgr != nil {
 		var pairingMu sync.Mutex
@@ -3839,6 +3844,30 @@ func wireOpenTUILanChat(hub *lanchat.Hub, submit func(string)) {
 	})
 }
 
+// wireOpenTUILanChatInbox registers the hub callbacks the legacy TUI had:
+// inbound human messages reach the transcript with the unread counter, and a
+// peer agent's approval request opens the approval dialog instead of expiring
+// unseen (tui2-retirement audit S4#33, S4#35, F7).
+func wireOpenTUILanChatInbox(hub *lanchat.Hub, sh *tui2.Shell) {
+	if hub == nil || sh == nil {
+		return
+	}
+	self := hub.NodeID()
+	hub.SetCallbacks(
+		func(msg lanchat.Message) {
+			sh.InboundLANChat(tui2.LANChatInboundMessage{
+				FromNick: msg.FromNick, FromNodeID: msg.FromNodeID, FromRole: msg.FromRole, Content: msg.Content,
+				ToAgent: msg.IsDirectToAgent() && msg.ToNodeID == self,
+			})
+		},
+		nil,
+		nil,
+		nil,
+		func(lanchat.PendingAgentMsg) { sh.RequestLANChatApproval() },
+		nil,
+	)
+}
+
 func newTUI2LanChatSink(hub *lanchat.Hub) *tui2LanChatSink {
 	if hub == nil {
 		return nil
@@ -3848,6 +3877,9 @@ func newTUI2LanChatSink(hub *lanchat.Hub) *tui2LanChatSink {
 
 type tui2LanChatSink struct {
 	hub *lanchat.Hub
+	// submit runs an approved peer message as a local turn (set once the
+	// shell exists; the legacy TUI did the same after ApproveMessage).
+	submit func(string)
 }
 
 func (s *tui2LanChatSink) Available() bool { return s != nil && s.hub != nil }
@@ -3883,6 +3915,57 @@ func (s *tui2LanChatSink) SendDirect(nodeID, role, text string) error {
 		return fmt.Errorf("LAN chat unavailable")
 	}
 	return s.hub.SendDirect(context.Background(), nodeID, role, text, nil)
+}
+
+// The approval queue (tui2.LANChatInboxSink).
+func (s *tui2LanChatSink) PendingAgentMessages() []tui2.LANChatPendingMessage {
+	if !s.Available() {
+		return nil
+	}
+	pending := s.hub.PendingApprovals()
+	out := make([]tui2.LANChatPendingMessage, 0, len(pending))
+	for _, p := range pending {
+		out = append(out, tui2.LANChatPendingMessage{
+			ID: p.Message.ID, FromNick: p.Message.FromNick, FromNodeID: p.Message.FromNodeID,
+			FromRole: p.Message.FromRole, Content: p.Message.Content, Received: p.Received,
+		})
+	}
+	return out
+}
+
+func (s *tui2LanChatSink) ApproveAgentMessage(id string) error {
+	if !s.Available() {
+		return fmt.Errorf("LAN chat unavailable")
+	}
+	msg, err := s.hub.ApproveMessage(id)
+	if err != nil {
+		return err
+	}
+	// The hub only dequeues on approval; the approved message still has to
+	// start the local turn, as the legacy TUI did after its popup.
+	if msg != nil && s.submit != nil {
+		s.submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content))
+	}
+	return nil
+}
+
+func (s *tui2LanChatSink) RejectAgentMessage(id, reason string) error {
+	if !s.Available() {
+		return fmt.Errorf("LAN chat unavailable")
+	}
+	return s.hub.RejectMessage(id, reason)
+}
+
+func (s *tui2LanChatSink) SetPeerApprovalPolicy(nick, policy string) {
+	if s.Available() {
+		s.hub.SetApprovalPolicy(nick, policy)
+	}
+}
+
+func (s *tui2LanChatSink) TrustPeer(nodeID string, trusted bool) {
+	if s.Available() {
+		s.hub.SetTrustedPeer(nodeID, trusted)
+	}
 }
 
 // openTUIAvailableModels returns the models configured for the active vendor
