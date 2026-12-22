@@ -2,7 +2,7 @@
 
 ## Overview
 
-Adaptive sampling dynamically adjusts the LLM's temperature parameter on a per-turn basis, matching the sampling behavior to the current task phase. This is complementary to adaptive effort (which controls reasoning depth) — sampling controls output diversity.
+Adaptive sampling dynamically adjusts the LLM's temperature parameter on a per-turn basis, matching the sampling behavior to the current task phase. The reasoning effort is not adapted any more (the adaptive effort switcher was removed; the effort is the user's, `high` by default) — sampling controls output diversity only.
 
 ## Motivation
 
@@ -17,7 +17,7 @@ All major coding agents (Claude Code, Cursor, Aider, Codex CLI) use a fixed temp
 
 ### Phase Detection
 
-The controller uses a sliding window of recent tool interactions (same as adaptive effort) to classify the current task phase:
+The controller uses a sliding window of recent tool interactions (the same shape the removed adaptive effort switcher used) to classify the current task phase:
 
 | Phase | Temperature | Trigger Condition |
 |-------|------------|-------------------|
@@ -38,7 +38,7 @@ Priority order: error recovery > code editing > creative > exploration.
 
 ### User Override
 
-When the user explicitly sets temperature via config (`temperature` field) or slash command, the controller stays dormant. This matches the adaptive effort pattern.
+When the user explicitly sets temperature via config (`temperature` field) or slash command, the controller stays dormant. This matches the contract the effort has always had with an explicit setting.
 
 ### Provider Support
 
@@ -61,13 +61,15 @@ When a provider does not implement this interface (e.g., Copilot), the controlle
 | `internal/provider/openai.go` | OpenAI temperature/topP in API request |
 | `internal/provider/gemini.go` | Gemini temperature/topP in API request |
 
-## Relationship to Adaptive Effort
+## Relationship to Reasoning Effort
 
-| Aspect | Adaptive Effort | Adaptive Sampling |
-|--------|----------------|-------------------|
+The adaptive effort switcher (per-turn reasoning depth) was removed: the effort is the user's and only changes when the user switches it. Sampling stays adaptive under an unset temperature.
+
+| Aspect | Reasoning effort (manual) | Adaptive Sampling |
+|--------|---------------------------|------------------|
 | Controls | Reasoning depth (thinking budget) | Output diversity (temperature) |
 | Interface | `ReasoningEffortProvider` | `SamplingConfigProvider` |
 | Granularity | low/medium/high | 0.0-0.5 continuous |
-| Composable | Yes — both can be active simultaneously | Yes |
+| Composable | Yes — the user's effort applies while sampling adapts | Yes |
 
 Both controllers run before each `streamChatResponse` call and restore their respective parameters afterward.

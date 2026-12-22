@@ -90,8 +90,6 @@ func (a *Agent) runConversationLoop(ctx context.Context, onEvent func(provider.S
 
 		a.driftRecurrence.recordIteration(i + 1)
 
-		effortApplied, effortPrev := a.applyAdaptiveEffort()
-
 		cascadeSwapped := a.applyModelCascade()
 
 		// A server hot-loaded since the last iteration must be searchable in
@@ -108,7 +106,7 @@ func (a *Agent) runConversationLoop(ctx context.Context, onEvent func(provider.S
 
 		msgs = a.contextManager.Messages()
 
-		resp, textBuf, toolCalls, truncated, policyBlocked, reasoningChars, err := a.chatTurn(ctx, msgs, activeToolDefs, onEvent, effortApplied, effortPrev, cascadeSwapped)
+		resp, textBuf, toolCalls, truncated, policyBlocked, reasoningChars, err := a.chatTurn(ctx, msgs, activeToolDefs, onEvent, cascadeSwapped)
 		if err != nil {
 			action, finalErr := a.handleChatTurnError(ctx, err, textBuf, onEvent, turnCounters, runStats)
 			if action == chatTurnContinue {

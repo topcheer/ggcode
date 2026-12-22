@@ -31,13 +31,12 @@ const (
 	chatTurnFatal                          // return the paired error
 )
 
-// chatTurn performs one chat-stream call with the effort/cascade restore
-// defer (former 11-line inline closure, flattened; zero logic change).
-func (a *Agent) chatTurn(ctx context.Context, msgs []provider.Message, activeToolDefs []provider.ToolDefinition, onEvent func(provider.StreamEvent), effortApplied string, effortPrev string, cascadeSwapped bool) (*provider.ChatResponse, string, []provider.ToolCallDelta, bool, bool, int, error) {
+// chatTurn performs one chat-stream call with the cascade restore defer
+// (the effort restore left with the adaptive effort switcher: the effort is
+// the user's, set with /effort or reasoning_effort, and never changes
+// behind their back).
+func (a *Agent) chatTurn(ctx context.Context, msgs []provider.Message, activeToolDefs []provider.ToolDefinition, onEvent func(provider.StreamEvent), cascadeSwapped bool) (*provider.ChatResponse, string, []provider.ToolCallDelta, bool, bool, int, error) {
 	defer func() {
-		if effortApplied != "" {
-			a.restoreEffort(effortPrev)
-		}
 		if cascadeSwapped {
 			a.restoreModelCascade()
 		}

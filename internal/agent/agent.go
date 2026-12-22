@@ -300,7 +300,6 @@ type Agent struct {
 	planDrift           *planDriftState
 	unverifiedClaim     *unverifiedClaimState
 	userSentiment       *userSentimentState
-	effortAdapter       *adaptiveEffortState
 	branchGuard         *branchGuardState
 	destructiveGuard    *gitDestructiveState
 	turnImpact          *turnImpactRecorder
@@ -498,7 +497,6 @@ func NewAgent(p provider.Provider, tools *tool.Registry, systemPrompt string, ma
 		lastGoodCheckpoint:     newLastGoodCheckpoint(),
 		toolDedup:              newToolDedupLedger(),
 		refusalRules:           newRefusalRuleStore(),
-		effortAdapter:          newAdaptiveEffortStateDetectOverride(p),
 		sessionTimeout:         newSessionTimeoutState(0),
 		userSentiment:          newUserSentimentState(),
 		transientRetryBudget:   maxTransientRetryBudgetPerRun,
@@ -900,16 +898,7 @@ func (a *Agent) Provider() provider.Provider {
 	return a.provider
 }
 func (a *Agent) SetReasoningEffort(effort string) bool {
-	ok := a.setReasoningEffortInternal(effort)
-	if ok {
-
-		a.mu.Lock()
-		if a.effortAdapter != nil {
-			a.effortAdapter.setUserOverride(effort != "")
-		}
-		a.mu.Unlock()
-	}
-	return ok
+	return a.setReasoningEffortInternal(effort)
 }
 
 func (a *Agent) setReasoningEffortInternal(effort string) bool {

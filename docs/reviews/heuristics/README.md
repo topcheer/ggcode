@@ -13,9 +13,9 @@
 | # | 机制 | 位置 | 为什么烧 | 处置 |
 |---|---|---|---|---|
 | 1 | **idle-wake 隐藏回合**：子代理完成 / leader inbox 推送 / teammate done-summary 到达时，若主代理空闲就 `startTurnAs(digest)` 起一个新回合 | `internal/tui2/subagent_notify.go:102-138`, `leader_inbox_notify.go:98-137`, `idle_runner.go:253-265` | 每次都是**主模型 + 完整上下文**的回合；摘要只有 400/800 字，通常还要再一轮 `wait_agent`/`teammate_results` 才拿到结果。N 个子代理陆续结束 = N 次唤醒 + N 次收割；无配置项、无防抖 | 改成可配置（默认只在 autopilot 开）；done-summary 只进 UI 与运行中注入，不唤醒；唤醒时携带完整结果 |
-| 2 | **自适应 reasoning effort 切换**（默认开） | `internal/agent/adaptive_effort.go:224-311`，构造 `agent.go:501` | 代码自己的注释：provider 按 effort 值分别缓存，**每切一次整段前缀冷读**（300K 上下文 = 300K 未缓存输入 token）；编辑失败后的升级不限次数；只在 debug 日志可见 | 每次切换发 `StreamEventSystem` 并记 token 代价；错误恢复升级设上限；加配置项（默认关） |
+| 2 | **自适应 reasoning effort 切换**（默认开） | `internal/agent/adaptive_effort.go:224-311`，构造 `agent.go:501` | 代码自己的注释：provider 按 effort 值分别缓存，**每切一次整段前缀冷读**（300K 上下文 = 300K 未缓存输入 token）；编辑失败后的升级不限次数；只在 debug 日志可见 | **已删除**（用户决定 2026-12-22）：默认 `reasoning_effort=high`，只保留 `/effort` 手动切换；provider 对拒绝该参数的模型重试一次并记住 |
 | 3 | **context-window 探测器** | `internal/provider/context_probe.go:21-32,423-444` | 未知 (vendor, baseURL, model) 时后台一次发 1M / 512K / … token 的 padding 请求，预算上限 1.5M；预算算术 bug：1M 被拒后 512K 也放不下 → 钱花了、窗口没探到；用户不知情 | 探测前发系统事件说明上限；从最小档开始；修预算算术 |
-| 4 | **429 / 配额重试锯齿**：外层默认无限次（`attempt 57/0` 实测），每次吃掉一个 `max_iterations` 槽并重发整段 prompt；provider 层 timeout 类错误默认 `1<<30` 次原地重试 | `internal/agent/chat_turn_error.go:73-98`, `agent.go:57-96`, `provider/retry.go:271-299` | 5 小时配额耗尽被重试 57 轮 × 每轮最多 20 次，持续 80+ 分钟（429 不计费，但耗尽迭代预算、占住会话） | 默认有限上限（如 12 次 / 30 分钟）后给出可读错误；重试不计入 `max_iterations`；配置文件可调；配了 fallback 链则立即切换（`fallback.go` 已是正确做法） |
+| 4 | **429 / 配额重试锯齿**：外层默认无限次（`attempt 57/0` 实测），每次吃掉一个 `max_iterations` 槽并重发整段 prompt；provider 层 timeout 类错误默认 `1<<30` 次原地重试 | `internal/agent/chat_turn_error.go:73-98`, `agent.go:57-96`, `provider/retry.go:271-299` | 5 小时配额耗尽被重试 57 轮 × 每轮最多 20 次，持续 80+ 分钟（429 不计费，但耗尽迭代预算、占住会话） | **按设计保留**（用户决定 2026-12-22）：无限重试保证套餐余量耗尽后 run 留在原地供人手工驱动，不改。只可单独讨论副作用（重试消耗 `max_iterations` 槽） |
 | 5 | **级联升级提示**：失败子代理若用了别的模型，就提示父代理"用自己的模型再跑一次" | `internal/tool/subagent_cascade.go:48-60` | breaker / 超时 / 预算 / 取消导致的失败不是能力问题，提示会让父代理把整个任务重跑一遍（2× token），第二次撞同一堵墙 | **已修**：stopped 类失败不再给提示 |
 | 6 | **stale in_progress 看门狗**：任务行 >30 分钟没更新就回收重派，即使 owner 正在工作 | `internal/swarm/manager.go:442-509` | 任何超过 30 分钟的 teammate 任务都会被跑两遍，第一份交付因 CAS 失败被丢 | **已修**：owner 的运行事件作为心跳，在工作的 teammate 不再被回收；idle/关闭中/未知 owner 照旧回收 |
 | 7 | **超时任务走瞬时重试**：`teammate_timeout` 到期被当成瞬时错误，回到 pending 重跑 3 次 | `internal/swarm/idle_runner.go:394-460` | 同一任务 3× token，撞同一堵墙 | **已修**：超时直接 park（`permanent_error=timeout`）给 leader 决定 |
@@ -53,4 +53,8 @@
 
 - 已修（PR #6173）：reread breaker 按"同一批行"计数。
 - 已修（本 PR）：级联升级提示对 stopped 类失败静默；stale in_progress 看门狗认心跳；超时任务不再重试。
-- 建议下一批（需要定默认值）：idle-wake 可配置、adaptive effort 可见+可关+错误升级设限、429 重试上限与迭代计数、context probe 预告与预算修正、harness 调优默认关、情绪升级不合成 user 消息、tool dedup 只对改写命令、inactivity timeout 可配置。
+- 已修（PR #6174，已合）：级联升级提示对 stopped 类失败静默；stale in_progress 看门狗认心跳；超时任务不再重试。
+- 已修（PR #6176）：idle-wake 与运行中注入都携带子代理**完整结果**（不截断、无配置项，默认注入）；子代理 inactivity 看门狗不再误判在途 LLM 请求与排队的 spawn（无新配置项）。
+- 已删（本 PR）：自适应 reasoning effort 切换；默认 `reasoning_effort=high`，仅 `/effort` 手动切换。
+- 按设计保留（用户决定 2026-12-22）：429 / 配额无限重试（一.4）。
+- 待删（下一 PR，用户决定 2026-12-22）：harness 自动调优与 stale-heuristic 检测、情绪升级、tool-call dedup；context-window probe 逻辑删除（TUI2 未接线）。

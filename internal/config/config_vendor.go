@@ -194,7 +194,7 @@ func (c *Config) ResolveEndpointSelection(vendor, endpoint, model string) (*Reso
 		Model:               model,
 		ContextWindow:       contextWindow,
 		MaxTokens:           maxTokens,
-		ReasoningEffort:     strings.TrimSpace(ep.ReasoningEffort),
+		ReasoningEffort:     util.FirstNonEmpty(strings.TrimSpace(ep.ReasoningEffort), DefaultReasoningEffort),
 		Logprobs:            ep.Logprobs,
 		TextVerbosity:       strings.TrimSpace(ep.TextVerbosity),
 		ToolChoice:          strings.TrimSpace(ep.ToolChoice),

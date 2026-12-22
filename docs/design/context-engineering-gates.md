@@ -32,7 +32,7 @@ Common cache-busting patterns in coding agents:
 - **Dynamic tool pruning**: adding/removing tools mid-run busts the tools breakpoint
 - **System prompt mutations**: intelligence gates injecting advisory text into the system prompt
 - **Pinned context updates**: mid-conversation pin operations modify the prefix
-- **Adaptive effort changes**: frequent effort level switches may affect cache stability
+- **Reasoning effort switches**: the effort is changed only by the user (`/effort`), and each change may affect cache stability
 
 ### What It Does
 
