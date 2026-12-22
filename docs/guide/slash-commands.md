@@ -50,6 +50,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/redo` | Redo previously undone file changes |
 | `/checkpoints` | Show available checkpoints |
 | `/hooks` | View configured lifecycle hooks and validation status |
+| `/notify [mode <all\|long\|errors\|off> \| bell <on\|off> \| desktop <on\|off> \| min_duration <seconds>]` | Show or change notification settings (terminal bell / desktop notification on run completion, delayed ring while the agent waits for you); applies live, see [Notifications](#notifications-default-tui2-interface) |
 | `/cron [subcommand]` | Manage scheduled cron jobs (list, create, delete, pause, resume) |
 
 ## Tools & Integrations
@@ -200,6 +201,12 @@ Quick-send messages to other ggcode instances on your LAN directly from the main
 - **Quitting is graceful.** `Ctrl+Q`, `/quit`, `/exit` and a terminal hang-up (SIGHUP, e.g. an ssh session dropping) all take the same path: an in-flight turn is cancelled and waited for, the active session is persisted, and a session you never typed into is deleted again together with its IM channel bindings. The session lock, the WebUI port file and the cron scheduler are released on the way out, so the next start does not report a clean quit as a crash.
 - **Crash and continuation notices.** When the previous run of a session did not end cleanly (crash, `kill -9`, terminal closed without the graceful path), switching to it shows a `[Crash Recovery]` notice naming the interrupted task; a cancelled run shows a `Continuation point:` notice instead. Each notice appears once, and a side-effecting tool call that already ran before the crash is refused on replay inside the 30-minute crash window instead of duplicating its effect.
 - **`/cron` jobs belong to the session.** `/cron list|create|update|pause|resume|delete` and the agent's cron tools act on the active session's job store: switching sessions rebinds the scheduler, so the previous session's jobs stop firing and the new session's jobs load.
+
+### Notifications (default `tui2` interface)
+
+- **Completion bell / desktop notification.** When a run finishes the terminal bell rings (and, with `desktop: true`, the OS shows a "ggcode: task complete" / "ggcode: task failed" notification) according to `notifications.mode`: `off` never, `errors` only for failed runs, `long` for successful runs that lasted at least `min_duration_sec` (failures always), `all` for every run. A run you cancel yourself stays silent. `bell: false` silences the bell, `desktop: true` turns the desktop notification on.
+- **Delayed "input needed" ring.** When a permission prompt or an `ask_user` question is waiting for you, the bell rings (desktop notification: "ggcode: input needed") once `input_bell_delay_sec` after the dialog opened (default 5 s; a negative value disables it), unless you answered before then. Answering, closing the dialog, switching sessions or quitting cancels it, so nothing rings after the fact or after exit.
+- **Settings apply live.** `/notify mode all`, `/notify bell off`, `/notify desktop on`, `/notify min_duration 10` take effect on the next run without a restart; `/notify` alone shows the current values. The same keys can be set in `ggcode.yaml` under `notifications:` (including `input_bell_delay_sec`).
 
 ## Project Commands
 

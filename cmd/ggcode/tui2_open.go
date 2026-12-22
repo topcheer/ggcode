@@ -537,17 +537,22 @@ func runOpenTUI(
 	}
 	imMirror := newTUI2IMMirror(imEmitter, cfg.Language)
 	tunnelRun := &tunnelRunState{}
+	// Completion and input-needed notifications (tui2_notify.go); the shell
+	// is resolved at call time because it is created below.
+	notifier := newOpenTUINotifier(cfg, func() *tui2.Shell { return sh })
 	approvalBridge := &tui2ApprovalBridge{
 		shell:   func() *tui2.Shell { return sh },
 		emitter: imEmitter,
 		broker:  func() *tunnel.Broker { return shareHost.ShareBroker() },
 		lang:    cfg.Language,
+		notify:  notifier,
 	}
 	askBridge := &tui2AskUserBridge{
 		im:     imMirror,
 		broker: func() *tunnel.Broker { return shareHost.ShareBroker() },
 		webui:  func() *webui.TUIChatBridge { return webuiBridge },
 		shell:  func() *tui2.Shell { return sh },
+		notify: notifier,
 	}
 	imagePlan := detectImagePlan(os.Getenv, true)
 	// applyModelSwitch is the one provider/model switch path: the local /model
@@ -1321,11 +1326,13 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			if lanSink != nil {
 				lanSink.RunStarted()
 			}
+			notifier.TurnStarted()
 		},
 		OnTurnFinished: func(failed, canceled bool) {
 			if lanSink != nil {
 				lanSink.RunFinished(failed, canceled)
 			}
+			notifier.TurnFinished(failed, canceled)
 		},
 		OnTurnError: func(err error) {
 			tunnelRun.idle(shareHost, "error")
@@ -1943,6 +1950,8 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	stopSignalQuit := startTUI2SignalQuit(sh.RequestQuit)
 	defer stopSignalQuit()
 	err := sh.Run()
+	// The loop is gone: no notification may ring after the exit cleanup.
+	notifier.Stop()
 	// Exit cleanup with legacy parity (persist, empty-session delete, IM
 	// unbind, ACP CloseAll): cleanupOpenTUIExit. The task board is snapshotted
 	// into the session after the turn returned and right before the final
