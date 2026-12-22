@@ -354,7 +354,11 @@ func openTUILanChatReport(hub *lanchat.Hub, arg string) string {
 		fmt.Fprintf(&b, "agent: %s\n", hub.AgentNick())
 		fmt.Fprintf(&b, "participants: %d (%d online)\n", len(participants), online)
 		fmt.Fprintf(&b, "recent messages: %d\n", len(hub.Messages()))
-		fmt.Fprintf(&b, "pending approvals: %d\n", len(hub.PendingApprovals()))
+		if n := len(hub.PendingApprovals()); n > 0 {
+			fmt.Fprintf(&b, "pending approvals: %d \u00b7 /lanchat approvals to decide\n", n)
+		} else {
+			b.WriteString("pending approvals: 0\n")
+		}
 		return strings.TrimRight(b.String(), "\n")
 	case "peers":
 		participants := hub.Participants()

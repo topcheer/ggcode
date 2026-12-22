@@ -211,6 +211,10 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/cost":
 		s.runDiagnostic("cost", arg)
 	case "/lanchat":
+		if a := strings.TrimSpace(arg); a == "approvals" || a == "approval" {
+			s.OpenLANChatApprovals()
+			return true
+		}
 		s.runDiagnostic("lanchat", arg)
 	case "/theme":
 		s.applyTheme(arg)

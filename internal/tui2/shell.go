@@ -497,6 +497,9 @@ type Shell struct {
 	skillsPanel            *listPanelState
 	lanChatPanel           *listPanelState
 	lanChat                LANChatSink
+	lanChatUnread          int
+	lanChatLastSender      LANChatInboundMessage
+	lanChatApproval        *lanChatApprovalState
 	lanChatMentionPanel    *listPanelState
 	impersonatePanel       *listPanelState
 	streamPanel            *listPanelState
@@ -2184,6 +2187,9 @@ func (s *Shell) updateHeaderHint() {
 	text := "ctrl+p commands"
 	if n := s.queuedCount(); n > 0 {
 		text = fmt.Sprintf("ctrl+p commands \u00b7 %d queued", n)
+	}
+	if n := s.lanChatUnread; n > 0 {
+		text += fmt.Sprintf(" \u00b7 %d LAN unread", n)
 	}
 	s.headerHint.SetText(text)
 	s.headerHint.Node.MarkDirty()

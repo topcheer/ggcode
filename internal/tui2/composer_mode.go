@@ -60,6 +60,7 @@ func (s *Shell) handleComposerModeKey(ev *core.KeyEvent) bool {
 				return false
 			}
 			s.enterComposerMode(composerChat)
+			s.prefillLANChatReply()
 			return true
 		case '@':
 			if s.composerAtWordBoundary() {
