@@ -187,7 +187,10 @@ Available inside the TUI and over IM (`/usage`):
   vendors: zai, kimi, minimax, deepseek, moonshot, anthropic-oauth,
   openrouter, siliconflow.
 - The right sidebar renders the same data continuously (refreshes every
-  3 minutes; yellow at 80% window usage, red at 95%).
+  60 s; data is cached 3 minutes; yellow at 80% window usage, red at 95%).
+  A failed probe does not blank the row: the last successfully fetched
+  balance and windows stay, marked "last known value", until a probe succeeds
+  again; only a vendor that never returned data shows "probe failed".
 - Vendors without a usage endpoint show nothing (ambient information -
   never an error). Data is cached 3 minutes; rate-limited endpoints are
   re-probed only after the server's Retry-After window (#2150).

@@ -106,10 +106,12 @@ func (s *Shell) isCurrentModel(o ModelOption) bool {
 
 // OpenModelPicker opens the model switcher modal.
 func (s *Shell) OpenModelPicker() {
-	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
-		return
-	}
+	// No running gate: the legacy TUI opens its model panel during a run
+	// (internal/tui/commands.go /model -> openModelPanel, no guard) and the
+	// switch reaches the agent through OnModelSwitch -> SetProvider under the
+	// agent lock, so the running turn's next request already uses the new
+	// model. Refusing with "Run in progress" left the human unable to switch
+	// models from the local UI while the IM /model command could.
 	if s.compacting {
 		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
 		return
@@ -373,6 +375,12 @@ func (s *Shell) switchModel(opt ModelOption) bool {
 	}
 	s.updateInfo()
 	s.SetStatus(fmt.Sprintf("Model: %s · %s", opt.Model, s.modelOptionDetail(opt, false)))
+	if s.running {
+		// The provider is swapped under the agent lock; the in-flight turn's
+		// next request picks it up.
+		s.toast("Switched model to "+opt.Model+" · applies from the next request", s.theme.Success)
+		return true
+	}
 	s.toast("Switched model to "+opt.Model, s.theme.Success)
 	return true
 }
