@@ -469,7 +469,7 @@ func runOpenTUI(
 			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), adapterName, deps.imMgr)
 		})
 	}
-	activateTUISession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg, deps.subMgr)
+	continuity := activateTUISession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 	restoreOpenTUITaskBoard(taskMgr, ses)
 	startupResumeNote := reconcileOpenTUIResume(resumeNotes, ses, workingDir)
 	applySessionProvider(ag, cfg, ses)
@@ -487,6 +487,7 @@ func runOpenTUI(
 		msgs = append(msgs, tui2.Message{Role: "system", Text: strings.Join(notices, "\n\n")})
 	}
 	msgs = append(msgs, messagesFromSession(ses)...)
+	msgs = openTUISystemNotices(msgs, continuity)
 
 	themeName := strings.TrimSpace(cfg.UI.Theme)
 	if envTheme := strings.TrimSpace(os.Getenv("GGCODE_TUI_THEME")); envTheme != "" {
@@ -520,6 +521,13 @@ func runOpenTUI(
 	defer func() {
 		shutdownTUI2Swarm(swarmMgr)
 	}()
+	// afterActivate is the post-activation chain shared by the session switch,
+	// /new and delete-replacement paths (afterActivateSession in
+	// tui2_session_continuity.go); the captures resolve at call time, so the
+	// swarm manager may still be nil on the first call.
+	afterActivate := func(ses *session.Session) {
+		afterActivateSession(tui2AfterActivateDeps{SwarmMgr: swarmMgr, Shell: sh, ShareHost: shareHost, Store: store, Backend: backend, Cfg: cfg, WorkingDir: workingDir, TaskMgr: taskMgr, ResumeNotes: resumeNotes}, ses)
+	}
 	imEmitter := im.NewIMEmitter(deps.imMgr, cfg.Language, workingDir)
 	// Mirror the legacy TUI/daemon output-mode contract so remote channels get
 	// the verbosity the operator configured (wechat defaults to summaries).
@@ -687,16 +695,11 @@ func runOpenTUI(
 				debug.Log("tui2", "switch session %s: %v", id, err)
 				return fmt.Errorf("loading session: %w", err)
 			}
-			activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr)
-			restoreOpenTUITaskBoard(taskMgr, loaded)
-			if note := reconcileOpenTUIResume(resumeNotes, loaded, workingDir); note != "" {
-				sh.AppendSystemNote(note)
-			}
-			rebindOpenTUISwarm(swarmMgr, loaded.ID)
-			sh.ResetAgents()
-			bindOpenTUITunnelSession(shareHost, loaded, store, backend, cfg, workingDir)
+			notices := activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+			afterActivate(loaded)
 			applySessionProvider(ag, cfg, loaded)
 			sh.SetMessages(messagesFromSession(loaded))
+			appendOpenTUISystemNotices(sh, notices)
 			sh.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
 			sh.SetStatus("Switched to " + loaded.Title)
 			return nil
@@ -713,12 +716,8 @@ func runOpenTUI(
 					debug.Log("tui2", "save new session: %v", err)
 				}
 			}
-			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr)
-			restoreOpenTUITaskBoard(taskMgr, ns)
-			reconcileOpenTUIResume(resumeNotes, ns, workingDir)
-			rebindOpenTUISwarm(swarmMgr, ns.ID)
-			sh.ResetAgents()
-			bindOpenTUITunnelSession(shareHost, ns, store, backend, cfg, workingDir)
+			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+			afterActivate(ns)
 			sh.SetMessages(nil)
 			sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 			sh.SetStatus("Started new session")
@@ -1420,7 +1419,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		OnSessionBranch: func(dropRounds int, rewind bool) (tui2.BranchResult, error) {
 			// The branch copies the stored board: make sure it is current.
 			snapshotOpenTUITaskBoard(backend, taskMgr, workingDir)
-			result, err := openTUIBranchSession(ag, backend, cfg, deps.imMgr, deps.lanchat, store, workingDir, dropRounds, rewind, locks, deps.subMgr)
+			result, err := openTUIBranchSession(ag, backend, cfg, deps.imMgr, deps.lanchat, store, workingDir, dropRounds, rewind, locks, deps.subMgr, cronScheduler)
 			if err == nil {
 				branchID := result.Summary.ID
 				if branchID == "" {
@@ -1537,10 +1536,8 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				if err := locks.switchTo(ns.ID); err != nil {
 					debug.Log("tui2", "lock replacement session: %v", err)
 				}
-				activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr)
-				rebindOpenTUISwarm(swarmMgr, ns.ID)
-				sh.ResetAgents()
-				bindOpenTUITunnelSession(shareHost, ns, store, backend, cfg, workingDir)
+				activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+				afterActivate(ns)
 				sh.SetMessages(nil)
 				sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 				sh.SetStatus("Deleted session \u00b7 started new session")
@@ -1942,11 +1939,19 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			}),
 		})
 	}
+	// SIGHUP (terminal closed) takes the same graceful path as Ctrl+Q and
+	// /quit so every defer above runs; see startTUI2SignalQuit.
+	stopSignalQuit := startTUI2SignalQuit(sh.RequestQuit)
+	defer stopSignalQuit()
 	err := sh.Run()
-	if !sh.Running() {
-		snapshotOpenTUITaskBoard(backend, taskMgr, workingDir)
-		backend.SyncSession()
-	}
+	// Exit cleanup with legacy parity (persist, empty-session delete, IM
+	// unbind, ACP CloseAll): cleanupOpenTUIExit. The task board is snapshotted
+	// into the session after the turn returned and right before the final
+	// sync (#6188), so a quit mid-turn still records the latest board.
+	cleanupOpenTUIExit(tui2ExitCleanup{
+		backend: backend, shell: sh, store: store, imMgr: deps.imMgr, acpMgr: deps.acpMgr,
+		snapshotBoard: func() { snapshotOpenTUITaskBoard(backend, taskMgr, workingDir) },
+	})
 	return err
 }
 
@@ -2188,7 +2193,13 @@ func applySessionProvider(ag *agent.Agent, cfg *config.Config, ses *session.Sess
 	agentruntime.ApplyProviderToAgent(ag, prov, resolved)
 }
 
-// activateTUISession swaps the agent context and backend store reference to ses.
+// activateTUISession swaps the agent context and backend store reference to ses
+// and is the one hook every session change goes through (startup resume,
+// sidebar switch, /new, delete-replacement, branch). Besides restoring the
+// context it ports the legacy switchToSession side effects (PR-K1, see
+// tui2_session_continuity.go): crash-recovery/continuation notices are
+// returned for the caller to show (and the crash-replay guard is seeded),
+// and the cron scheduler is rebound to the session's own job store.
 // restoreSessionPermissionMode applies the mode saved on the session to the
 // live policy: a session that ran supervised must not resume as bypass just
 // because the process happened to start with --bypass (tui2-retirement audit
@@ -2207,9 +2218,9 @@ func restoreSessionPermissionMode(backend *tui2.AgentBackend, ses *session.Sessi
 	}
 }
 
-func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session, imMgr *im.Manager, lanchatHub *lanchat.Hub, cfg *config.Config, subMgr *subagent.Manager) {
+func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session, imMgr *im.Manager, lanchatHub *lanchat.Hub, cfg *config.Config, subMgr *subagent.Manager, cronScheduler *cron.Scheduler) []string {
 	if ag == nil || ses == nil {
-		return
+		return nil
 	}
 	// Session isolation (workstream 5a): scope the process-wide sub-agent
 	// manager to this session before restoring it. A real switch cancels the
@@ -2234,6 +2245,9 @@ func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store sessi
 	}
 	ag.AttachKeyedInstructions(ses.ID, ses.KeyedInstructions, instrSink)
 	agentruntime.RestoreSessionIntoAgent(ag, ses)
+	// Before AttachSession: the notices join the agent context only, never the
+	// session file (legacy parity, see sessionContinuityNotices).
+	notices := sessionContinuityNotices(ag, ses.ID)
 	if backend != nil {
 		backend.AttachSession(store, ses)
 		restoreSessionPermissionMode(backend, ses)
@@ -2247,6 +2261,8 @@ func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store sessi
 		lanchatHub.SetSessionID(filepath.Join(config.ConfigDir(), "lanchat"), ses.ID)
 	}
 	writeTUI2PortFile(ses.ID)
+	rebindOpenTUICron(cronScheduler, ses.ID, workspace)
+	return notices
 }
 
 // bindOpenTUIIMSession points the IM runtime at the active session and starts

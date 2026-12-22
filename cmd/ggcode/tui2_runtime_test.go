@@ -188,7 +188,7 @@ func TestActivateTUISessionRestoresLanChatIdentity(t *testing.T) {
 	ag := agent.NewAgent(nil, toolpkg.NewRegistry(), "", 0)
 	ses := session.NewSession("vendor", "endpoint", "model")
 	ses.ID = "sess-1"
-	activateTUISession(ag, nil, nil, ses, nil, second, &config.Config{}, nil)
+	activateTUISession(ag, nil, nil, ses, nil, second, &config.Config{}, nil, nil)
 	if second.HumanNick() != "alice_dev" || second.Role() != "dev" || second.Team() != "team" {
 		t.Fatalf("identity = %q/%q/%q, want alice_dev/dev/team", second.HumanNick(), second.Role(), second.Team())
 	}
@@ -226,7 +226,7 @@ func TestActivateTUISessionScopesSubAgentManager(t *testing.T) {
 	ag := agent.NewAgent(nil, toolpkg.NewRegistry(), "", 0)
 	ses := session.NewSession("vendor", "endpoint", "model")
 	ses.ID = "new-session"
-	activateTUISession(ag, nil, nil, ses, nil, nil, &config.Config{}, mgr)
+	activateTUISession(ag, nil, nil, ses, nil, nil, &config.Config{}, mgr, nil)
 
 	if got := mgr.SessionID(); got != "new-session" {
 		t.Fatalf("manager session = %q, want new-session", got)
