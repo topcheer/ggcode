@@ -506,6 +506,14 @@ func runOpenTUI(
 	}
 	etCtl := &webui.TunnelCtl{}
 	defer etCtl.StopTunnel()
+	// The `runtime` tool answers from live values under tui2 (S6#64): the
+	// session, permission mode, vendor/model, IM adapters, mobile share and
+	// etunnel state, as the legacy REPL's provider did.
+	wireOpenTUIRuntimeTool(registry, &openTUIRuntimeStatus{
+		cfg: cfg, ag: ag, policy: policy, session: currentSessionID, imMgr: deps.imMgr,
+		mobile:  func() toolpkg.RuntimeMobileInfo { return openTUIMobileInfo(shareHost) },
+		etunnel: func() toolpkg.RuntimeEtunnelInfo { return openTUIEtunnelInfo(etCtl, cfg) },
+	})
 	var sh *tui2.Shell
 	var webuiBridge *webui.TUIChatBridge
 	// swarmMgr is created by wireOpenTUIRuntime (after the shell exists) and is

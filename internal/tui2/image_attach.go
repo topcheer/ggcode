@@ -1,8 +1,11 @@
 package tui2
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -114,16 +117,72 @@ func (s *Shell) clipboardImages() ([]ggimage.Image, error) {
 	return ggimage.ReadClipboardImages()
 }
 
-// attachClipboardImages appends decoded clipboard images as pending attachments.
+// clipboardImageCacheDir is where clipboard images are written so the
+// "[Attached image path(s)]" hint names a file tools can read (legacy
+// parity, S1#29): it matters when the endpoint lacks vision or rejects
+// image blocks and the model must inspect the path.
+func clipboardImageCacheDir() string {
+	return filepath.Join(os.TempDir(), "ggcode-images")
+}
+
+// persistClipboardImage writes one clipboard image to the cache dir and
+// returns its path, or "" when that fails (the attachment then keeps a
+// display-only filename).
+func persistClipboardImage(img ggimage.Image) string {
+	dir := clipboardImageCacheDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return ""
+	}
+	path := filepath.Join(dir, "ggcode-image-"+hex.EncodeToString(suffix[:])+ggimage.ExtensionForMIME(img.MIME))
+	if err := os.WriteFile(path, img.Data, 0o600); err != nil {
+		return ""
+	}
+	return path
+}
+
+// cleanupOldTempImages drops clipboard images older than a day, as the
+// legacy TUI did at startup.
+func cleanupOldTempImages() {
+	entries, err := os.ReadDir(clipboardImageCacheDir())
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-24 * time.Hour)
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if info.ModTime().Before(cutoff) {
+			os.Remove(filepath.Join(clipboardImageCacheDir(), e.Name()))
+		}
+	}
+}
+
+// attachClipboardImages appends decoded clipboard images as pending
+// attachments, each written to the cache dir so its path can be hinted.
 func (s *Shell) attachClipboardImages(imgs []ggimage.Image) {
+	cleanupOldTempImages()
 	for i, img := range imgs {
 		ext := strings.TrimPrefix(img.MIME, "image/")
 		if ext == "" || ext == img.MIME {
 			ext = "png"
 		}
 		filename := fmt.Sprintf("clipboard-%d-%d.%s", time.Now().UnixNano(), i, ext)
+		sourcePath := persistClipboardImage(img)
+		if sourcePath != "" {
+			filename = filepath.Base(sourcePath)
+		}
 		s.pendingImages = append(s.pendingImages, attachedImage{
 			filename:    filename,
+			sourcePath:  sourcePath,
 			placeholder: ggimage.Placeholder(filename, img),
 			img:         img,
 		})
