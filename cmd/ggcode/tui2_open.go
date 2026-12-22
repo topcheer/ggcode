@@ -387,6 +387,9 @@ func runOpenTUI(
 	if deps.lanchat != nil {
 		defer deps.lanchat.Close()
 	}
+	// Project commands and skills hot-reload every 2 s (legacy TUI parity);
+	// a changed set also refreshes the system prompt's skills section.
+	defer startTUI2CommandReload(deps.commandMgr, deps.refreshSystemPrompt)()
 	var ses *session.Session
 	if store != nil && resumeID != "" && resumeID != "__new__" {
 		if loaded, err := store.Load(resumeID); err != nil {
@@ -1085,6 +1088,7 @@ func runOpenTUI(
 				return fmt.Errorf("unknown stream action %q", action)
 			}
 		},
+		CustomCommands: newTUI2CustomCommands(deps.commandMgr, func() string { return workingDir }),
 		OnInitProject: func() (string, error) {
 			targetPath, _, err := memory.ResolveProjectMemoryInitTarget(workingDir)
 			if err != nil {
