@@ -7,8 +7,7 @@ import "strings"
 // bindings, so showing the shortcut next to the description saves a trip to
 // /help.
 var paletteShortcutHints = map[string]string{
-	"session.new":            "ctrl+n",
-	"chat.clear":             "ctrl+l",
+	"session.new":            "ctrl+n · ctrl+l",
 	"help.open":              "/help",
 	"info.open":              "/info",
 	"toasts.open":            "alt+t",

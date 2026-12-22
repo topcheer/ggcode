@@ -10,8 +10,8 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/sessions` | List and resume sessions |
 | `/search <query>` | Search message content across all saved sessions |
 | `/resume` | Resume a specific session |
-| `/compact` | Compact conversation to save context. Summarizes the older part of the history with the `aux_model` when one is configured (else the main model), splitting payloads over ~12K tokens into up to 4 equal blocks summarized in parallel over the streaming transport; the debug log (`[ctx] Summarize:` / `summarizeParallel:` lines) carries per-phase and per-block timings. Long text blocks (pasted logs, injected archives) are capped in the summary payload; tool results already were. |
-| `/clear` | Clear conversation |
+| `/compact` | Compact conversation to save context. Summarizes the older part of the history with the `aux_model` when one is configured (else the main model), splitting payloads over ~12K tokens into up to 4 equal blocks summarized in parallel over the streaming transport; the debug log (`[ctx] Summarize:` / `summarizeParallel:` lines) carries per-phase and per-block timings. The `pre_compact` and `compaction` hooks fire with trigger `manual`, as for an automatic compaction. Long text blocks (pasted logs, injected archives) are capped in the summary payload; tool results already were. |
+| `/clear` | Start a new session (same as `/new`): fresh context, agent state and history. The old session stays on disk and in the sidebar. A view-only wipe is "Clear transcript (view only)" in the command palette; the model keeps its context there. |
 | `/context` | Show context window usage, breakdown, and provenance (external-source/injection-flagged) summary |
 | `/copy` | Copy conversation to clipboard |
 | `/export [path]` | Export session to file |
@@ -32,7 +32,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/model [name]` | Show or switch the current model |
 | `/provider [vendor] [endpoint]` | Show or switch LLM provider |
 | `/impersonate [provider/model]` | Impersonate a provider/model for testing |
-| `/lang [en\|zh-CN]` | Switch interface language |
+| `/lang [en\|zh-CN]` | Switch interface language; the settings form applies the language on save too. Any `zh*` code (the first-run wizard stores `zh-CN`) selects the Chinese catalog; other codes are rejected because only the zh and en catalogs ship. |
 | `/stream` | Toggle stream mode |
 | `/pc` | Open provider config panel |
 
@@ -59,6 +59,8 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/mcp` | Show MCP server status |
 | `/im` | Show IM adapter status |
 | `/skills` | Manage skills. The agent can also search skills by keyword via the skill tool (prefix `?`, e.g. `"?deploy"`). |
+| `/skill suggest` | List the skill suggestions recorded by the `skill_suggest` gate (a workflow that succeeded twice) |
+| `/skill accept <n> [confirm\|draft] [name]` | Preview suggestion `<n>` as a `SKILL.md` scaffold; `confirm` writes it to `.ggcode/skills/<name>/SKILL.md` and consumes the suggestion line, `draft` asks the agent to distil the suggestion into a skill draft instead |
 | `/plugins` | Manage plugins |
 | `/image` | Image handling: `/image paste` (or `Ctrl+V`) attaches every image on the clipboard — a multi-select copy in Finder / Photos / Explorer attaches all of them (up to 16), non-image files in the selection are skipped. On macOS a HEIC/HEIF photo or a TIFF file copied in Finder is converted on paste (HEIC → JPEG with the portrait orientation baked in, TIFF → PNG); `/image list`, `/image remove` (or `Ctrl+H`); `/image <path>` attaches a file, the same formats plus HEIC/HEIF and TIFF on macOS |
 | `/todo` | View/manage todo list |
@@ -68,7 +70,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/diff [file]` | Show git diff in chat |
 | `/edit` | Edit last user message and resubmit |
 | `/retry` | Retry last agent turn |
-| `/regenerate` | Regenerate last response |
+| `/regenerate` (`/regen`) | Drop the last answer from the model context, the session history and the transcript, then re-run the same prompt in its place. `/retry` instead sends the prompt again as a new turn with the old answer still in context. |
 | `/continue-task` | Resume the task interrupted by a crash in this session (available right after the `[Crash Recovery]` notice appears; one-shot) |
 
 ## LAN Chat
@@ -180,7 +182,7 @@ Quick-send messages to other ggcode instances on your LAN directly from the main
 | `Ctrl+C` | Cancel current operation |
 | `Ctrl+D` | Exit ggcode |
 | `Ctrl+R` | Toggle sidebar visibility |
-| `Ctrl+L` | Clear screen (equivalent to `/clear`) |
+| `Ctrl+L` | Start a new session (equivalent to `/clear`, which is `/new`) |
 | `Ctrl+G` | Cycle reasoning effort level |
 | `Ctrl+O` | Cycle output style (default → concise → detailed → socratic) |
 | `Ctrl+\` | Toggle compact mode (hide/show sidebar) |

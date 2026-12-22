@@ -113,7 +113,7 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.NewSession,
 		},
 		{
-			id: "chat.clear", title: "Clear transcript", desc: "Remove all rows from the current view",
+			id: "chat.clear", title: "Clear transcript (view only)", desc: "Remove all rows from the current view; the model context is untouched (use New session for a fresh context)",
 			run: s.ClearTranscript,
 		},
 		{

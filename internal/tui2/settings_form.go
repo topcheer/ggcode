@@ -127,8 +127,10 @@ func (s *Shell) saveSettingsForm(st *settingsFormState) {
 		s.app.Focus(st.theme.Node)
 		return
 	}
-	if in.Language == "" {
-		st.errText.SetText("Language is required.")
+	if canon, ok := CanonicalLanguage(in.Language); ok {
+		in.Language = canon
+	} else {
+		st.errText.SetText("Language must be zh or en (the two catalogs this interface renders).")
 		s.app.Focus(st.language.Node)
 		return
 	}
@@ -159,6 +161,10 @@ func (s *Shell) saveSettingsForm(st *settingsFormState) {
 		s.opts.ThemeName = name
 		s.app.Root().MarkDirty()
 	}
+	// Apply the language now: the settings form used to persist cfg.Language
+	// without touching the running shell, so the UI stayed in the old
+	// language until a restart (audit S5#65).
+	s.SetLanguage(in.Language)
 	st.dlg.Close()
 	s.toast("Settings saved", s.theme.Success)
 	s.SetStatus("Settings saved")

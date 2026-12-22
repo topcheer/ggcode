@@ -391,6 +391,39 @@ func (b *AgentBackend) SetReasoningEffort(raw string) (string, bool) {
 	return want, true
 }
 
+// RegenerateLast drops the last assistant group from the live context and the
+// session history and returns the user prompt it answered ("" when there is
+// no response to drop), so /regen re-runs the prompt in place of its answer.
+func (b *AgentBackend) RegenerateLast() (string, error) {
+	if b.ag == nil {
+		return "", fmt.Errorf("tui2: agent backend is not initialized")
+	}
+	cm := b.ag.ContextManager()
+	if cm == nil {
+		return "", fmt.Errorf("tui2: context manager is unavailable")
+	}
+	prompt := cm.RemoveLastAssistantGroup()
+	if prompt == "" {
+		return "", nil
+	}
+	b.mu.Lock()
+	if b.ses != nil && len(b.ses.Messages) > 0 {
+		lastUser := -1
+		for i := len(b.ses.Messages) - 1; i >= 0; i-- {
+			if b.ses.Messages[i].Role == "user" {
+				lastUser = i
+				break
+			}
+		}
+		if lastUser >= 0 {
+			b.ses.Messages = b.ses.Messages[:lastUser+1]
+		}
+	}
+	b.mu.Unlock()
+	b.saveSession("")
+	return prompt, nil
+}
+
 // CompactContext summarizes older conversation messages and returns the
 // token counts before and after compaction.
 func (b *AgentBackend) CompactContext(ctx context.Context) (int, int, error) {
@@ -406,13 +439,32 @@ func (b *AgentBackend) CompactContext(ctx context.Context) (int, int, error) {
 	}
 	b.ag.CancelPreCompact()
 	before := cm.TokenCount()
+	// The checkpoint's cut point is the last message before the summary
+	// (what the legacy TUI recorded): with "" the agent falls back to the
+	// last message after Summarize, i.e. the summary itself.
+	lastMsgID := ""
+	if msgs := cm.Messages(); len(msgs) > 0 {
+		lastMsgID = msgs[len(msgs)-1].ID
+	}
+	// User hook scripts configured for pre_compact / compaction fire for a
+	// manual compact too (trigger "manual"), as in the legacy TUI; a hook
+	// error is reported and never blocks the compaction (audit S1#79, S2#29).
+	hookCfg := b.ag.GetHookConfig()
+	if res := hookspkg.RunPreCompactHooks(hookCfg, hookspkg.HookEnv{
+		TokenBefore: before, CompactTrigger: "manual",
+	}); res.Err != nil {
+		debug.Log("hooks", "pre_compact hook error (non-fatal): %v", res.Err)
+	}
 	if err := cm.Summarize(ctx, b.ag.SummarizationProvider()); err != nil {
 		return before, before, err
 	}
 	// Persist the cut point: Summarize itself does not record one, so a
 	// reload would otherwise bring back the pre-compaction transcript.
-	b.ag.SaveCheckpointWithLastMsgID("")
+	b.ag.SaveCheckpointWithLastMsgID(lastMsgID)
 	after := cm.TokenCount()
+	hookspkg.RunCompactionHooks(hookCfg, hookspkg.HookEnv{
+		TokenBefore: before, TokenAfter: after, CompactTrigger: "manual",
+	})
 	b.saveSession("")
 	return before, after, nil
 }

@@ -1403,7 +1403,7 @@ func (s *Shell) bindKeys() {
 		{"sidebar.toggle", "ctrl+b", "Toggle session sidebar", s.ToggleSidebar},
 		{"sidebar.filter", "alt+f", "Filter sessions", s.FocusSidebarFilter},
 		{"session.new", "ctrl+n", "New session", s.NewSession},
-		{"chat.clear", "ctrl+l", "Clear transcript", s.ClearTranscript},
+		{"chat.clear", "ctrl+l", "New session (legacy /clear)", s.NewSession},
 		{"app.quit", "ctrl+q", "Quit ggcode", func() {
 			if s.running {
 				s.CancelRun()
@@ -3785,9 +3785,26 @@ var _ = context.Background
 // SetLanguage swaps the core chrome strings live. Full legacy i18n catalog
 // parity is tracked separately; this covers composer, welcome, sidebar hint,
 // panel titles/actions and status labels.
+// CanonicalLanguage maps a configured or typed language code to the one of
+// the two catalogs tui2 renders ("zh" or "en"); ok is false for a code tui2
+// cannot render at all (audit S5#65: "ja" used to be accepted and silently
+// rendered as English).
+func CanonicalLanguage(code string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "zh", "zh-cn", "zh-hans", "zh-tw", "zh-hant", "chinese", "中文":
+		return "zh", true
+	case "en", "en-us", "en-gb", "english":
+		return "en", true
+	}
+	return "", false
+}
+
 func (s *Shell) SetLanguage(lang string) {
-	lang = strings.ToLower(strings.TrimSpace(lang))
-	if lang != "zh" {
+	// Any zh* code (the wizard stores "zh-CN") selects the Chinese catalog;
+	// anything else falls back to English.
+	if canon, ok := CanonicalLanguage(lang); ok {
+		lang = canon
+	} else {
 		lang = "en"
 	}
 	s.languageMu.Lock()

@@ -54,21 +54,15 @@ const (
 	owSummary
 )
 
+// onboardLanguages lists only the codes the shell can render: tui2 ships zh
+// and en catalogs, and offering the other nine legacy languages produced a
+// wizard choice that rendered as English (tui2-retirement audit S5#66).
 var onboardLanguages = []struct {
 	code string
 	name string
 }{
 	{"en", "English"},
 	{"zh-CN", "简体中文"},
-	{"zh-TW", "繁體中文"},
-	{"ja", "日本語"},
-	{"ko", "한국어"},
-	{"es", "Español"},
-	{"fr", "Français"},
-	{"de", "Deutsch"},
-	{"ru", "Русский"},
-	{"pt", "Português"},
-	{"vi", "Tiếng Việt"},
 }
 
 var onboardProtocols = []string{"openai", "anthropic", "ollama"}

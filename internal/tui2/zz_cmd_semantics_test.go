@@ -1,0 +1,315 @@
+package tui2
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/hooks"
+	"github.com/topcheer/ggcode/internal/memory"
+	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/tool"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+// /clear delegates to the host's new-session path (audit S1#24, S2#7).
+func TestClearStartsFreshSessionThroughHost(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	newed := 0
+	var sh *Shell
+	sh = New(Options{
+		App: app, SessionName: "clear", Backend: &fakeBackend{},
+		Messages: []Message{{Role: "user", Text: "hello"}},
+		// The host clears the view the way tui2_open.go does.
+		OnNewSession: func() { newed++; sh.SetMessages(nil) },
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "hello")
+	typeAndEnter(sim, "/clear")
+	waitForUI(t, app, "/clear starts a new session", func() bool { return newed == 1 })
+	if len(sh.entries) != 0 {
+		t.Fatalf("entries after /clear = %d, want 0", len(sh.entries))
+	}
+}
+
+// /regen drops the previous answer from the transcript and re-runs the prompt
+// the backend hands back (audit S1#62, S2#50).
+func TestRegenerateDropsLastAnswerAndRerunsPrompt(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised"}}
+	backend.regenFn = func() (string, error) { return "hello", nil }
+	var prompts []string
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		prompts = append(prompts, prompt)
+		return nil
+	}
+	sh := New(Options{
+		App: app, SessionName: "regen", Backend: backend,
+		Messages: []Message{{Role: "user", Text: "hello"}, {Role: "assistant", Text: "old answer"}},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "old answer")
+	typeAndEnter(sim, "/regen")
+	waitForUI(t, app, "/regen re-runs the prompt", func() bool { return len(prompts) == 1 && prompts[0] == "hello" })
+	if prompts[0] != "hello" {
+		t.Fatalf("regen prompt = %q", prompts[0])
+	}
+	users, olds := 0, 0
+	for _, e := range sh.entries {
+		switch {
+		case e.Kind == EntryUser && e.Text == "hello":
+			users++
+		case strings.Contains(e.Text, "old answer"):
+			olds++
+		}
+	}
+	if users != 1 || olds != 0 {
+		t.Fatalf("after /regen: user rows = %d (want 1), old answer rows = %d (want 0)", users, olds)
+	}
+}
+
+func TestRegenerateNothingYet(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised"}}
+	backend.runFn = func(context.Context, string, TurnRequest) error { return nil }
+	sh := New(Options{App: app, SessionName: "regen-none", Backend: backend})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/regen")
+	waitForUI(t, app, "nothing to regenerate", func() bool {
+		return len(sh.entries) > 0 && sh.entries[len(sh.entries)-1].Kind == EntrySystem &&
+			strings.Contains(sh.entries[len(sh.entries)-1].Text, "Nothing to regenerate")
+	})
+}
+
+// A backend without a live context (no Regenerator) keeps the /retry
+// behaviour for /regen.
+func TestRegenerateFallsBackToRetryWithoutRegenerator(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	inner := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised"}}
+	var prompts []string
+	inner.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		prompts = append(prompts, prompt)
+		return nil
+	}
+	sh := New(Options{App: app, SessionName: "regen-fallback", Backend: struct{ Backend }{inner}})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "hello")
+	waitForUI(t, app, "first turn done", func() bool { return len(prompts) == 1 && !sh.Running() })
+	typeAndEnter(sim, "/regen")
+	waitForUI(t, app, "/regen resends without a regenerator", func() bool { return len(prompts) == 2 && prompts[1] == "hello" })
+}
+
+// The agent backend removes the assistant group from the live context and
+// the session history and hands back the prompt it answered.
+func TestAgentBackendRegenerateLastTruncatesContextAndSession(t *testing.T) {
+	ag := agent.NewAgent(&blockingProvider{started: make(chan struct{}), release: make(chan struct{})}, tool.NewRegistry(), "", 5)
+	cm := ag.ContextManager()
+	cm.Add(provider.Message{Role: "user", Content: []provider.ContentBlock{provider.TextBlock("hello")}})
+	cm.Add(provider.Message{Role: "assistant", Content: []provider.ContentBlock{provider.TextBlock("hi")}})
+	st, err := session.NewJSONLStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol := permission.NewConfigPolicyWithMode(nil, nil, permission.SupervisedMode)
+	ag.SetPermissionPolicy(pol)
+	backend := NewAgentBackend(ag, pol)
+	backend.AttachSession(st, &session.Session{ID: "regen-1", Title: "Regen", Workspace: "/tmp", Vendor: "zai", Endpoint: "default", Model: "glm"})
+	// The in-memory history the legacy TUI truncated; JSONL stores own
+	// ses.Messages through their per-message persist handler, so set it the
+	// way a non-JSONL store would have it.
+	backend.Session().Messages = []provider.Message{
+		{Role: "user", Content: []provider.ContentBlock{provider.TextBlock("hello")}},
+		{Role: "assistant", Content: []provider.ContentBlock{provider.TextBlock("hi")}},
+	}
+	prompt, err := backend.RegenerateLast()
+	if err != nil || prompt != "hello" {
+		t.Fatalf("RegenerateLast = %q, %v; want \"hello\"", prompt, err)
+	}
+	msgs := cm.Messages()
+	if len(msgs) != 1 || msgs[0].Role != "user" {
+		t.Fatalf("context after regen = %d messages, want only the user message", len(msgs))
+	}
+	if ses := backend.Session(); ses == nil || len(ses.Messages) != 1 || ses.Messages[0].Role != "user" ||
+		len(ses.ContextMessages) != 1 || ses.ContextMessages[0].Role != "user" {
+		t.Fatalf("session history after regen must end at the user prompt (messages=%d context=%d)",
+			len(ses.Messages), len(ses.ContextMessages))
+	}
+	if again, err := backend.RegenerateLast(); again != "" || err != nil {
+		t.Fatalf("second RegenerateLast = %q, %v; want nothing", again, err)
+	}
+}
+
+// Manual /compact fires the pre_compact and compaction hooks with trigger
+// "manual" (audit S1#79, S2#29).
+func TestCompactContextRunsManualHooks(t *testing.T) {
+	dir := t.TempDir()
+	pre, post := filepath.Join(dir, "pre"), filepath.Join(dir, "post")
+	// Summarize streams the summary from the provider: release the scripted
+	// stream up front so it completes.
+	prov := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	close(prov.release)
+	ag := agent.NewAgent(prov, tool.NewRegistry(), "", 5)
+	ag.SetHookConfig(hooks.HookConfig{
+		PreCompact:   []hooks.Hook{{Match: "*", Command: "echo fired >> " + pre}},
+		OnCompaction: []hooks.Hook{{Match: "*", Command: "echo fired >> " + post}},
+	})
+	cm := ag.ContextManager()
+	cm.Add(provider.Message{Role: "user", Content: []provider.ContentBlock{provider.TextBlock("hello")}})
+	cm.Add(provider.Message{Role: "assistant", Content: []provider.ContentBlock{provider.TextBlock("hi")}})
+	pol := permission.NewConfigPolicyWithMode(nil, nil, permission.SupervisedMode)
+	ag.SetPermissionPolicy(pol)
+	backend := NewAgentBackend(ag, pol)
+	if _, _, err := backend.CompactContext(context.Background()); err != nil {
+		t.Fatalf("CompactContext: %v", err)
+	}
+	if _, err := os.Stat(pre); err != nil {
+		t.Fatalf("pre_compact hook did not fire for a manual compact: %v", err)
+	}
+	// on_compaction hooks dispatch asynchronously (hooks.Dispatch).
+	deadline := time.Now().Add(5 * time.Second)
+	var statErr error
+	for {
+		if _, statErr = os.Stat(post); statErr == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("compaction hook did not fire for a manual compact: %v", statErr)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// /skill suggest lists the recorded suggestions; /skill accept <n> [confirm]
+// previews, then writes the project skill and consumes the line (audit S1#85).
+func TestSkillSuggestAndAcceptWriteProjectSkill(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".ggcode"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	autoMem := memory.NewProjectAutoMemory(dir)
+	if autoMem == nil {
+		t.Fatal("project auto memory unavailable")
+	}
+	if err := autoMem.SaveMemoryWithSource(skillSuggestMemoryKey, "- [x] Deploy the site (tools: git, shell)\n- [y] Run the tests", "test"); err != nil {
+		t.Fatal(err)
+	}
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised", WorkingDir: dir}}
+	sh := New(Options{App: app, SessionName: "skill-accept", Backend: backend, Messages: []Message{{Role: "user", Text: "hi"}}})
+	startRun(t, app)
+	waitText(t, app, sim, "hi")
+
+	typeAndEnter(sim, "/skill suggest")
+	waitText(t, app, sim, "Recorded skill suggestions (2)")
+	skillPath := filepath.Join(dir, ".ggcode", "skills", "deploy-the-site", "SKILL.md")
+	if _, err := os.Stat(skillPath); err == nil {
+		t.Fatal("listing must not write a skill")
+	}
+
+	typeAndEnter(sim, "/skill accept 1")
+	waitForUI(t, app, "preview shown", func() bool {
+		for _, e := range sh.entries {
+			if e.Kind == EntrySystem && strings.Contains(e.Text, "Preview of") && strings.Contains(e.Text, "deploy-the-site") {
+				return true
+			}
+		}
+		return false
+	})
+	if _, err := os.Stat(skillPath); err == nil {
+		t.Fatal("preview must not write the skill")
+	}
+
+	typeAndEnter(sim, "/skill accept 1 confirm")
+	waitForUI(t, app, "skill written", func() bool {
+		data, err := os.ReadFile(skillPath)
+		return err == nil && strings.Contains(string(data), "name: deploy-the-site") && strings.Contains(string(data), "Observed tools: git, shell")
+	})
+	if got := loadSkillSuggestions(dir); len(got) != 1 || !strings.Contains(got[0], "Run the tests") {
+		t.Fatalf("suggestion line not consumed: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".ggcode", "memory")); err != nil {
+		t.Fatalf("memory dir: %v", err)
+	}
+}
+
+func TestSuggestionHelpers(t *testing.T) {
+	if got := suggestionTaskKey("- [x] Deploy the site (tools: git)"); got != "Deploy the site" {
+		t.Fatalf("suggestionTaskKey = %q", got)
+	}
+	if got := slugifySkillName("Deploy the site!"); got != "deploy-the-site" {
+		t.Fatalf("slugifySkillName = %q", got)
+	}
+	if got := truncateSuggestion("abcdef", 3); got != "abc" {
+		t.Fatalf("truncateSuggestion = %q", got)
+	}
+}
+
+func TestCanonicalLanguage(t *testing.T) {
+	for in, want := range map[string]string{"zh": "zh", "zh-CN": "zh", "zh-TW": "zh", "CHINESE": "zh", "中文": "zh", "en": "en", "en-US": "en", "english": "en"} {
+		if got, ok := CanonicalLanguage(in); !ok || got != want {
+			t.Fatalf("CanonicalLanguage(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"ja", "fr", "", "klingon"} {
+		if got, ok := CanonicalLanguage(in); ok {
+			t.Fatalf("CanonicalLanguage(%q) = %q, ok; tui2 cannot render it", in, got)
+		}
+	}
+	sim := newSim(t, 100, 20)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "lang", Backend: &fakeBackend{}})
+	sh.SetLanguage("zh-CN")
+	if sh.language != "zh" {
+		t.Fatalf("SetLanguage(zh-CN) left language %q, want zh", sh.language)
+	}
+	sh.SetLanguage("ja")
+	if sh.language != "en" {
+		t.Fatalf("SetLanguage(ja) left language %q, want en", sh.language)
+	}
+}
+
+// The settings form rejects a language tui2 cannot render and applies the
+// saved one immediately (audit S5#65, S5#66).
+func TestSettingsFormValidatesAndAppliesLanguage(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	current := SettingsInput{Theme: "dark", Language: "en", DefaultMode: "supervised", MaxIterations: 0, SubagentsTimeout: "0s"}
+	var saved []SettingsInput
+	sh := New(Options{
+		App: app, SessionName: "settings-lang", Backend: &fakeBackend{},
+		ConfigProvider: func() []SettingInfo {
+			return []SettingInfo{{Group: "ui", Key: "theme", Value: current.Theme}, {Group: "core", Key: "max_iterations", Value: "0"}}
+		},
+		SettingsProvider: func() SettingsInput { return current },
+		OnSettingsSave:   func(in SettingsInput) error { saved = append(saved, in); current = in; return nil },
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "/config")
+	waitText(t, app, sim, "Configuration")
+	clickText(t, sim, app, "Edit settings")
+	waitForUI(t, app, "settings form open", func() bool { return sh.settingsForm != nil })
+	uiEval(t, app, func() bool { sh.settingsForm.language.SetValue("ja"); return true })
+	clickText(t, sim, app, "Save")
+	waitForUI(t, app, "unsupported language rejected", func() bool {
+		return sh.settingsForm != nil && strings.Contains(sh.settingsForm.errText.Value, "zh or en")
+	})
+	uiEval(t, app, func() bool { sh.settingsForm.language.SetValue("zh-CN"); return true })
+	clickText(t, sim, app, "Save")
+	waitForUI(t, app, "language saved and applied", func() bool {
+		return len(saved) == 1 && saved[0].Language == "zh" && sh.language == "zh" && sh.settingsForm == nil
+	})
+}
