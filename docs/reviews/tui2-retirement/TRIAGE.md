@@ -220,6 +220,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | Phase 0 B1 反思流水线（本 PR） | `SetupReflection` 及其 skill 建议/漏用技能/snippet 蒸馏/经验记录从 `internal/tui` 迁到 `internal/agentruntime`；tui2 与旧 TUI 共用同一函数；`cmd/ggcode/tui2_open.go` 不再 import 旧包 | Phase 0 B1（`S6#40`） | v1.3.327 |
 
 | PR-R2 快修（本 PR） | `__redacted_thinking__` 过滤、`runtime` 工具实时 provider（tui2 下不再是"未配置"降级输出）、取消恢复排队提示词与图片、纯图片提交、剪贴板图片落盘到 `ggcode-images` 供路径提示 | `S1#45` `S6#64` `S1#72` `S1#34` `S1#29` | v1.3.329 |
+| PR-R2b 取消后不开跑（本 PR） | #6194 评审遗留：取消运行后不再自动开跑下一条排队提示词（隐藏的 cron 提示词留到用户下次提交），与旧 TUI 的 `!wasCanceled` 一致 | `S1#72` | v1.3.332 |
 **Phase 0 进度**：B1 ✅（本 PR）、B2 ✅（#6190）、B3 未开始（非 TTY 向导 / dumb picker 改走 tui2 或纯文本）、B4 删除时同步。
 
 **未关闭、仍按 §4 排队**：PR-K1（#6191，评审中：崩溃恢复/种子/cron 绑定/SIGHUP/退出清理）、PR-R1（流式输出）、PR-N、PR-IM，以及 `S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。

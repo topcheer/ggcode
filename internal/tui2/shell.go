@@ -3855,7 +3855,12 @@ func (s *Shell) finishTurn(turn int, err error) {
 	if s.liveTopLayer() == nil {
 		s.app.Focus(s.composer.Node)
 	}
-	s.startNextQueued()
+	// A cancelled run does not auto-start the next queued prompt: the hidden
+	// (scheduler-written) prompts that survive a cancel wait for the user's
+	// next submission, as in the legacy TUI (update_done.go: !wasCanceled).
+	if !canceled {
+		s.startNextQueued()
+	}
 }
 
 // Ensure Backend implementations can rely on this compile-time seam.
