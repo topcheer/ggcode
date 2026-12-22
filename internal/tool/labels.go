@@ -23,6 +23,11 @@ var namedAgentModelResolver func(name string) string
 
 func DescribeTool(toolName, rawArgs string) ToolPresentation {
 	args := parseToolArgs(rawArgs)
+	// #6195: read edit key aliases (oldText / old_string ...) as the canonical
+	// keys, so an aliased edit_file labels as Edit, not Create (the label
+	// reads old_text, which the alias hid). Display-only; the raw payload that
+	// the callers keep is untouched.
+	applyEditKeyAliases(args)
 	fileTarget := extractFileTarget(toolName, rawArgs)
 
 	specialLabelTools := map[string]bool{

@@ -73,6 +73,23 @@ type SandboxSafe interface {
 	SandboxSafe() bool
 }
 
+// ArgumentNormalizer is an optional Tool interface for a tool that tolerates
+// key aliases in its arguments - the edit tools, which accept oldText / newText
+// and Anthropic's old_string / new_string for old_text / new_text (#6195).
+//
+// The agent calls NormalizeArguments ONCE on the raw tool-call arguments when
+// the call is admitted, before anything else reads them: the permission
+// policy, the approval preview, the required-parameter validation and the
+// file-change simulation all run ahead of Execute and decode the schema's
+// canonical keys only, so a decoder-level rewrite alone never reached them.
+// The tool's Execute normalizes again as defense in depth; the rewrite is
+// idempotent and leaves the alias keys in place. Opt-in keeps every other
+// tool's bytes untouched: a tool whose real parameter is named old_string
+// (an MCP server's, say) must not gain an old_text key it never asked for.
+type ArgumentNormalizer interface {
+	NormalizeArguments(raw json.RawMessage) json.RawMessage
+}
+
 type Registry struct {
 	tools map[string]Tool
 	// parent is the registry a scope falls back to for the names it does not

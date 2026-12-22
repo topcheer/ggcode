@@ -68,6 +68,8 @@ func (t MultiEditFile) Execute(ctx context.Context, input json.RawMessage) (Resu
 			NewText string `json:"new_text"`
 		} `json:"edits"`
 	}
+	editKeys := editsKeys(input) // as sent, before alias normalization
+	input = NormalizeEditKeyAliases(input)
 	if err := json.Unmarshal(input, &args); err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("invalid input: %v", err)}, nil
 	}
@@ -100,7 +102,7 @@ func (t MultiEditFile) Execute(ctx context.Context, input json.RawMessage) (Resu
 	content := string(data)
 	edits := make([]textEdit, len(args.Edits))
 	for i, edit := range args.Edits {
-		edits[i] = textEdit{OldText: edit.OldText, NewText: edit.NewText}
+		edits[i] = textEdit{OldText: edit.OldText, NewText: edit.NewText, Keys: nth(editKeys, i)}
 	}
 	original := content
 	content, _, msg := planTextEdits(content, edits)

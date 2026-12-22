@@ -28,6 +28,10 @@ const (
 type textEdit struct {
 	OldText string
 	NewText string
+	// Keys lists the key names the edit object carried in the raw tool
+	// payload (sorted), so an empty OldText can name them back to the model
+	// (editKeysHint). nil = unknown, no hint.
+	Keys []string
 }
 
 type PlannedFileEdit struct {
@@ -138,7 +142,7 @@ func planTextEdits(content string, edits []textEdit) (string, int, string) {
 	var problems []string
 	for i, edit := range edits {
 		if edit.OldText == "" {
-			problems = append(problems, fmt.Sprintf("edits[%d]: old_text must not be empty", i))
+			problems = append(problems, fmt.Sprintf("edits[%d]: old_text must not be empty%s", i, editKeysHint(edit.Keys)))
 			continue
 		}
 		mr := resolveOldText(content, edit.OldText)
