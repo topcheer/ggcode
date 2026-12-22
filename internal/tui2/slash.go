@@ -48,7 +48,11 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/stats":
 		s.OpenStats()
 	case "/clear", "/reset":
-		s.ClearTranscript()
+		// Legacy /clear started a fresh session (context, agent state and
+		// history); emptying only the view left the model with the whole
+		// context behind an empty transcript (tui2-retirement audit S1#24,
+		// S2#7). Ctrl+L is bound to NewSession for the same reason.
+		s.NewSession()
 	case "/new":
 		s.NewSession()
 	case "/quit", "/exit":
@@ -67,7 +71,7 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/retry":
 		s.retryLastPrompt()
 	case "/regen", "/regenerate":
-		s.retryLastPrompt()
+		s.regenerateLast()
 	case "/allow":
 		s.handleAllowSlash(arg)
 	case "/edit":
@@ -602,12 +606,9 @@ func (s *Shell) handleLanguageSlash(arg string) {
 		s.OpenSettingsForm()
 		return
 	}
-	switch lang {
-	case "zh", "zh-cn", "chinese":
-		lang = "zh"
-	case "en", "en-us", "english":
-		lang = "en"
-	default:
+	if canon, ok := CanonicalLanguage(lang); ok {
+		lang = canon
+	} else {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Usage: /lang zh|en"}, true)
 		return
 	}
@@ -693,6 +694,10 @@ func (s *Shell) handleSkillSlash(arg string) {
 	name := strings.TrimSpace(arg)
 	if name == "" {
 		s.OpenSkills()
+		return
+	}
+	if parts := strings.Fields(name); parts[0] == "suggest" || parts[0] == "suggestions" || parts[0] == "accept" {
+		s.handleSkillSuggestionCommand(parts)
 		return
 	}
 	cat, ok := s.backend.(SkillCatalog)

@@ -159,9 +159,13 @@ func TestSlashModeEffortRenameTitleSidebarClear(t *testing.T) {
 	typeAndEnter(sim, "/sidebar")
 	waitForUI(t, app, "/sidebar shows sidebar again", func() bool { return sh.sidebarShown })
 
+	// /clear is a fresh session (legacy semantics), not a view-only wipe.
+	before := uiEval(t, app, func() int { return len(sh.sessions) })
 	typeAndEnter(sim, "/clear")
-	waitForUI(t, app, "/clear empties transcript", func() bool { return len(sh.entries) == 0 })
-	waitText(t, app, sim, "Transcript cleared")
+	waitForUI(t, app, "/clear starts a fresh session", func() bool {
+		return len(sh.entries) == 0 && len(sh.sessions) == before+1
+	})
+	waitText(t, app, sim, "Started New session")
 }
 
 func TestSlashCommandWhileRunningIsNotQueuedAsPrompt(t *testing.T) {

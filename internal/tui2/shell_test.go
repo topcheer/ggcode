@@ -43,12 +43,13 @@ func screenText(sim tcell.SimulationScreen) string {
 }
 
 type fakeBackend struct {
-	mu     sync.Mutex
-	info   SessionInfo
-	effort string
-	allow  []string
-	runFn  func(context.Context, string, TurnRequest) error
-	runErr error
+	mu      sync.Mutex
+	info    SessionInfo
+	effort  string
+	allow   []string
+	runFn   func(context.Context, string, TurnRequest) error
+	runErr  error
+	regenFn func() (string, error)
 
 	skills        []SkillInfo
 	skillsCalls   int
@@ -71,6 +72,15 @@ type fakeBackend struct {
 	agentCtx     map[string]*AgentContextSnapshot
 	agentCtxErr  error
 	agentCtxCall int
+}
+
+// RegenerateLast makes the fake a Regenerator: the prompt the test wants the
+// backend to hand back for /regen ("" = nothing to regenerate).
+func (f *fakeBackend) RegenerateLast() (string, error) {
+	if f.regenFn == nil {
+		return "", nil
+	}
+	return f.regenFn()
 }
 
 func (f *fakeBackend) Info() SessionInfo {
