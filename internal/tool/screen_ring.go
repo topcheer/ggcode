@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/screen"
 )
 
@@ -101,10 +102,10 @@ func (h *screenRing) acquire() (ring *screen.Capturer, release func(), ok bool) 
 		c.OnCaptureLost = func(err error) { h.streamLost(err) }
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
-		go func() {
+		safego.Go("screen.ring", func() {
 			defer close(done)
 			c.Start(ctx)
-		}()
+		})
 		h.cap, h.cancel, h.done = c, cancel, done
 		h.closers = []func(){src.grabber.Close}
 		h.started = time.Now()
