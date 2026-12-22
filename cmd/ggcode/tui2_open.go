@@ -535,6 +535,61 @@ func runOpenTUI(
 		shell:  func() *tui2.Shell { return sh },
 	}
 	imagePlan := detectImagePlan(os.Getenv, true)
+	// applyModelSwitch is the one provider/model switch path: the local /model
+	// picker (OnModelSwitch) and the IM /provider, /model commands share it.
+	applyModelSwitch := func(vendor, endpoint, model string) error {
+		if cfg == nil {
+			return fmt.Errorf("config unavailable")
+		}
+		if err := cfg.SetActiveSelection(vendor, endpoint, model); err != nil {
+			return err
+		}
+		resolved, prov, err := agentruntime.ResolveCurrentSelection(cfg)
+		if err != nil {
+			return err
+		}
+		if ag != nil {
+			agentruntime.ApplyProviderToAgent(ag, prov, resolved)
+		}
+		if err := cfg.Save(); err != nil {
+			debug.Log("tui2", "save config after model switch: %v", err)
+		}
+		if cur := backend.Session(); cur != nil {
+			cur.Vendor = vendor
+			cur.Endpoint = endpoint
+			cur.Model = model
+			cur.UpdatedAt = time.Now()
+			if store != nil {
+				if err := store.AppendMetaToDisk(cur); err != nil {
+					debug.Log("tui2", "persist model switch: %v", err)
+				}
+			}
+			sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
+			// The sidebar usage row reads the session's provider; re-probe now
+			// instead of waiting for the next 60 s tick.
+			sh.RefreshUsage()
+		}
+		return nil
+	}
+	// restartOpenTUI execs a fresh process on the current session; the local
+	// /restart and the IM /restart share it.
+	restartOpenTUI := func(debugMode bool) {
+		execPath, _ := os.Executable()
+		args := tui2RestartArgs(deps.configPath, currentSessionID(), ag != nil && ag.IsAutopilotMode())
+		if debugMode {
+			_ = os.Setenv("GGCODE_DEBUG", "1")
+		}
+		lockID := locks.currentSessionID()
+		locks.release()
+		removeTUI2PortFile()
+		if deps.lanchat != nil {
+			deps.lanchat.Close()
+		}
+		if err := restart.ExecRestart(execPath, args, os.Environ()); err != nil {
+			_ = locks.switchTo(lockID)
+			debug.Log("tui2", "restart failed: %v", err)
+		}
+	}
 	sh = tui2.New(tui2.Options{
 		Theme:                &theme,
 		ThemeName:            themeName,
@@ -1261,23 +1316,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		OnAskUserQuestion: askBridge.Asked,
 		OnAskUserResolved: askBridge.Resolved,
 		OnSkillsChanged:   deps.refreshSystemPrompt,
-		OnRestart: func(debugMode bool) {
-			execPath, _ := os.Executable()
-			args := tui2RestartArgs(deps.configPath, currentSessionID(), ag != nil && ag.IsAutopilotMode())
-			if debugMode {
-				_ = os.Setenv("GGCODE_DEBUG", "1")
-			}
-			lockID := locks.currentSessionID()
-			locks.release()
-			removeTUI2PortFile()
-			if deps.lanchat != nil {
-				deps.lanchat.Close()
-			}
-			if err := restart.ExecRestart(execPath, args, os.Environ()); err != nil {
-				_ = locks.switchTo(lockID)
-				debug.Log("tui2", "restart failed: %v", err)
-			}
-		},
+		OnRestart:         restartOpenTUI,
 		OnUpdateReview: func() (tui2.UpdateReview, error) {
 			execPath, _ := os.Executable()
 			svc := update.NewService(version.Display(), execPath, deps.configPath, workingDir)
@@ -1438,40 +1477,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			sh.SetSessions(summaries(activeID, activeTitle), activeID)
 			return nil
 		},
-		OnModelSwitch: func(vendor, endpoint, model string) error {
-			if cfg == nil {
-				return fmt.Errorf("config unavailable")
-			}
-			if err := cfg.SetActiveSelection(vendor, endpoint, model); err != nil {
-				return err
-			}
-			resolved, prov, err := agentruntime.ResolveCurrentSelection(cfg)
-			if err != nil {
-				return err
-			}
-			if ag != nil {
-				agentruntime.ApplyProviderToAgent(ag, prov, resolved)
-			}
-			if err := cfg.Save(); err != nil {
-				debug.Log("tui2", "save config after model switch: %v", err)
-			}
-			if cur := backend.Session(); cur != nil {
-				cur.Vendor = vendor
-				cur.Endpoint = endpoint
-				cur.Model = model
-				cur.UpdatedAt = time.Now()
-				if store != nil {
-					if err := store.AppendMetaToDisk(cur); err != nil {
-						debug.Log("tui2", "persist model switch: %v", err)
-					}
-				}
-				sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
-				// The sidebar usage row reads the session's provider; re-probe now
-				// instead of waiting for the next 60 s tick.
-				sh.RefreshUsage()
-			}
-			return nil
-		},
+		OnModelSwitch: applyModelSwitch,
 		// DevEco Code takes a login instead of a key: the picker starts it (the
 		// page opens in the browser) and applies the switch once it is done.
 		OnVendorLogin: func(vendor string, onOpen func(url string, openErr error)) (string, error) {
@@ -1880,6 +1886,30 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			shell:   func() *tui2.Shell { return sh },
 			emitter: imEmitter,
 			lang:    cfg.Language,
+			// IM slash commands go through the shared registry: gated /mode,
+			// receipts on the channel, TUI-only commands refused (#2185).
+			remote: newTUI2RemoteSlash(tui2RemoteSlashOptions{
+				Manager:          deps.imMgr,
+				Agent:            func() *agent.Agent { return ag },
+				WorkingDir:       workingDir,
+				Config:           cfg,
+				SwitchMode:       func(mode string) error { return sh.SetPermissionModeExternal(mode) },
+				ApplyModelSwitch: applyModelSwitch,
+				OnRestart: func(debugMode bool) (string, error) {
+					restartOpenTUI(debugMode)
+					if debugMode {
+						return "Restarting with debug logging (GGCODE_DEBUG=1)...", nil
+					}
+					return "Restarting...", nil
+				},
+				Etunnel: func(args []string) (string, error) {
+					return webui.ControlEt(etCtl, tui2ETLocalAddr(webuiURL), cfg.ETunnel.Subdomain, cfg.ETunnel.Token, tui2ETPlan(cfg), func(subdomain, token string) error {
+						cfg.ETunnel.Subdomain = subdomain
+						cfg.ETunnel.Token = token
+						return cfg.Save()
+					}, args)
+				},
+			}),
 		})
 	}
 	err := sh.Run()
@@ -2128,6 +2158,24 @@ func applySessionProvider(ag *agent.Agent, cfg *config.Config, ses *session.Sess
 }
 
 // activateTUISession swaps the agent context and backend store reference to ses.
+// restoreSessionPermissionMode applies the mode saved on the session to the
+// live policy: a session that ran supervised must not resume as bypass just
+// because the process happened to start with --bypass (tui2-retirement audit
+// S2#86; the legacy TUI restored it here too). New sessions carry the
+// configured default in PermissionMode, so the same call applies it.
+func restoreSessionPermissionMode(backend *tui2.AgentBackend, ses *session.Session) {
+	if backend == nil || ses == nil {
+		return
+	}
+	mode := strings.TrimSpace(ses.PermissionMode)
+	if mode == "" {
+		return
+	}
+	if _, err := backend.SetPermissionMode(mode); err != nil {
+		debug.Log("tui2", "restore permission mode %q for session %s: %v", mode, ses.ID, err)
+	}
+}
+
 func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store session.Store, ses *session.Session, imMgr *im.Manager, lanchatHub *lanchat.Hub, cfg *config.Config, subMgr *subagent.Manager) {
 	if ag == nil || ses == nil {
 		return
@@ -2157,6 +2205,7 @@ func activateTUISession(ag *agent.Agent, backend *tui2.AgentBackend, store sessi
 	agentruntime.RestoreSessionIntoAgent(ag, ses)
 	if backend != nil {
 		backend.AttachSession(store, ses)
+		restoreSessionPermissionMode(backend, ses)
 	}
 	workspace := strings.TrimSpace(ses.Workspace)
 	if workspace == "" {

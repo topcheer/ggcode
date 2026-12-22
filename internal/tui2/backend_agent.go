@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
 	hookspkg "github.com/topcheer/ggcode/internal/hooks"
 	"github.com/topcheer/ggcode/internal/metrics"
@@ -438,16 +439,53 @@ func (b *AgentBackend) CycleReasoningEffort() (string, bool) {
 	return next, true
 }
 
-func (b *AgentBackend) AllowToolAlways(toolName string) {
-	if strings.TrimSpace(toolName) == "" {
-		return
+// AllowToolAlways records "always allow" the way the legacy TUI did
+// (tui2-retirement audit F5): for a shell command the rule is the command
+// prefix pattern (`npm test*`), persisted to permission_rules.json so it survives
+// restarts; other tools get a persisted per-tool override. It returns the
+// rule that was recorded, or "" when nothing changed.
+func (b *AgentBackend) AllowToolAlways(toolName, input string) string {
+	toolName = strings.TrimSpace(toolName)
+	if toolName == "" {
+		return ""
 	}
 	pol := b.policy
 	if pol == nil && b.ag != nil {
 		pol = b.ag.PermissionPolicy()
 	}
-	if pol != nil {
-		pol.SetOverride(toolName, permission.Allow)
+	if pol == nil {
+		return ""
+	}
+	cp, isConfig := pol.(*permission.ConfigPolicy)
+	if isConfig {
+		if cmd := permission.ExtractCommandFromInput(input); cmd != "" {
+			if pattern := permission.CommandPrefixToPattern(cmd); pattern != "" {
+				cp.AllowCommandPattern(pattern)
+				persistPermissionRules(cp)
+				return pattern
+			}
+		}
+	}
+	pol.SetOverride(toolName, permission.Allow)
+	if isConfig {
+		persistPermissionRules(cp)
+	}
+	return toolName
+}
+
+// persistPermissionRules writes the live overrides and command patterns to
+// permission_rules.json (the same snapshot the legacy TUI wrote after every "always
+// allow"); a failed write is logged, the in-memory rule still applies.
+func persistPermissionRules(cp *permission.ConfigPolicy) {
+	if cp == nil {
+		return
+	}
+	dir := config.ConfigDir()
+	if dir == "" {
+		return
+	}
+	if err := permission.SaveRules(permission.RulesFilePath(dir), permission.SnapshotRules(cp, dir)); err != nil {
+		debug.Log("tui2", "failed to persist permission rules: %v", err)
 	}
 }
 

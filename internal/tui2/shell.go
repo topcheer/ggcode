@@ -3713,7 +3713,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 			s.SetStatus("Cancelled")
 		} else {
 			failed = true
-			s.appendEntry(&Entry{Kind: EntryError, Text: err.Error(), Done: true}, false)
+			s.appendEntry(&Entry{Kind: EntryError, Text: s.userFacingError(err), Done: true}, false)
 			if hint := providerErrorGuidance(err); hint != "" {
 				s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI(hint), Done: true}, false)
 			}

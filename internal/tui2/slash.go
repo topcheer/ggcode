@@ -492,10 +492,13 @@ func (s *Shell) handleAllowSlash(arg string) {
 		s.SetStatus("Allow tool unavailable")
 		return
 	}
-	allower.AllowToolAlways(toolName)
-	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Always allowing tool: " + toolName}, true)
-	s.SetStatus("Always allowing tool: " + toolName)
-	s.toast("Always allowing "+toolName, s.theme.Success)
+	rule := allower.AllowToolAlways(toolName, "")
+	if rule == "" {
+		rule = toolName
+	}
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Always allowing tool: " + rule + " (saved to permission_rules.json)"}, true)
+	s.SetStatus("Always allowing tool: " + rule)
+	s.toast(alwaysAllowToast(toolName, rule), s.theme.Success)
 }
 
 func (s *Shell) handleInitSlash() {

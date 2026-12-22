@@ -17,11 +17,14 @@ func TestAgentBackendPolicyModeAndAllowAlways(t *testing.T) {
 	if got := policy.GetDecision("bash"); got != permission.Ask {
 		t.Fatalf("initial decision = %v want ask", got)
 	}
-	backend.AllowToolAlways("bash")
+	t.Setenv("HOME", t.TempDir()) // AllowToolAlways persists to permission_rules.json
+	if rule := backend.AllowToolAlways("bash", ""); rule != "bash" {
+		t.Fatalf("rule = %q want bash", rule)
+	}
 	if got := policy.GetDecision("bash"); got != permission.Allow {
 		t.Fatalf("decision after AllowToolAlways = %v want allow", got)
 	}
-	backend.AllowToolAlways("   ")
+	backend.AllowToolAlways("   ", "")
 	if got := policy.GetDecision("bash"); got != permission.Allow {
 		t.Fatalf("blank AllowToolAlways changed decision to %v", got)
 	}

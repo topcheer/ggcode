@@ -12,6 +12,8 @@ import (
 
 	anthropic "github.com/anthropics/anthropic-sdk-go"
 	"github.com/sashabaranov/go-openai"
+
+	"github.com/topcheer/ggcode/internal/security"
 )
 
 func UserFacingError(err error) string {
@@ -282,8 +284,12 @@ const blindSpotRawLimit = 400
 
 var blindSpotSecretRe = regexp.MustCompile(`(?i)(api[_-]?key|token|secret|password|authorization)["'\s:=]+[^\s"',;]{8,}`)
 
+// sanitizeRawError masks key=value-style secrets and then bare key-shaped
+// values (sk-..., sk-ant-..., ghp_..., ...) a gateway may echo back in its
+// error body: the raw text reaches transcripts, IM channels and session
+// exports through every frontend (tui2-retirement audit S1#69).
 func sanitizeRawError(raw string) string {
-	return blindSpotSecretRe.ReplaceAllString(raw, "$1=[REDACTED]")
+	return security.RedactForDisplay(blindSpotSecretRe.ReplaceAllString(raw, "$1=[REDACTED]"))
 }
 
 func truncateRawError(raw string) string {
