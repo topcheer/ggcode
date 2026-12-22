@@ -648,11 +648,20 @@ func (h *Hub) Messages() []Message {
 	return out
 }
 
+// PendingApprovals returns the approval queue. Entries that expired since
+// the last inbound message are pruned here too (the interactive frontends
+// list the queue when their approval dialog opens), and their senders get
+// the same rejection receipt the inbound path sends.
 func (h *Hub) PendingApprovals() []PendingAgentMsg {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	h.mu.Lock()
+	evicted := h.expirePendingApprovalsLocked()
 	out := make([]PendingAgentMsg, len(h.pendingApproval))
 	copy(out, h.pendingApproval)
+	h.mu.Unlock()
+	for _, ev := range evicted {
+		e := ev
+		safego.Go("lanchat.sendReceipt", func() { h.sendReceipt(e.msg, StatusRejected, e.reason) })
+	}
 	return out
 }
 
@@ -2033,6 +2042,8 @@ func (h *Hub) postToPeerWithFallback(ctx context.Context, endpoint string, msgTy
 
 	if err := h.postToPeerTCPDirect(ctx, endpoint, msgType, payload); err == nil {
 		return nil
+	} else {
+		debug.Log("lanchat", "tcp post to %s (%s) failed: %v", endpoint, msgType, err)
 	}
 
 	if h.udpTransport == nil {
@@ -2278,7 +2289,10 @@ type evictedPending struct {
 	reason string
 }
 
-func (h *Hub) prunePendingApprovalsLocked() []evictedPending {
+// expirePendingApprovalsLocked drops requests older than pendingApprovalTTL
+// and returns them for the rejection receipts. It does not touch the capacity
+// cap, so a full queue stays full until the next inbound message makes room.
+func (h *Hub) expirePendingApprovalsLocked() []evictedPending {
 	now := time.Now()
 	kept := h.pendingApproval[:0]
 	var removed []evictedPending
@@ -2294,7 +2308,13 @@ func (h *Hub) prunePendingApprovalsLocked() []evictedPending {
 		kept = append(kept, p)
 	}
 	h.pendingApproval = kept
+	return removed
+}
 
+// prunePendingApprovalsLocked expires old requests and then makes room for
+// the next one by dropping the oldest while the queue is at capacity.
+func (h *Hub) prunePendingApprovalsLocked() []evictedPending {
+	removed := h.expirePendingApprovalsLocked()
 	for len(h.pendingApproval) >= maxPendingApprovals {
 		oldest := h.pendingApproval[0]
 		h.pendingApproval = h.pendingApproval[1:]

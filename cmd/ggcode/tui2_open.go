@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	etunnel "github.com/topcheer/etunnel/sdk"
 	"github.com/topcheer/ggcode/internal/a2a"
@@ -1304,6 +1305,14 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			host := shareHost
 			shareMu.Unlock()
 			tunnelRun.prompt(host)
+			if lanSink != nil {
+				lanSink.RunStarted()
+			}
+		},
+		OnTurnFinished: func(failed, canceled bool) {
+			if lanSink != nil {
+				lanSink.RunFinished(failed, canceled)
+			}
 		},
 		OnTurnError: func(err error) {
 			tunnelRun.idle(shareHost, "error")
@@ -1816,7 +1825,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	})
 	sh.OpenInitPrompt(initPromptTarget)
 	if deps.lanchat != nil {
-		wireOpenTUILanChat(deps.lanchat, sh.SubmitExternal)
+		wireOpenTUILanChatTracked(deps.lanchat, sh.SubmitExternal, lanSink.noteApproved)
 		wireOpenTUILanChatInbox(deps.lanchat, sh)
 		if lanSink != nil {
 			lanSink.submit = sh.SubmitExternal
@@ -3836,10 +3845,20 @@ func openTUIPluginInfos(mgr *plugin.Manager) []tui2.PluginInfo {
 // tui2 agent loop. Without this callback the hub accepts and approves the
 // message but nothing starts a local turn, so peer agents never get a reply.
 func wireOpenTUILanChat(hub *lanchat.Hub, submit func(string)) {
+	wireOpenTUILanChatTracked(hub, submit, nil)
+}
+
+// wireOpenTUILanChatTracked is wireOpenTUILanChat with a hook for the message
+// that started the turn, so the host can send the completion receipt when
+// the run ends (legacy update_done.go did the same for both approval paths).
+func wireOpenTUILanChatTracked(hub *lanchat.Hub, submit func(string), approved func(lanchat.Message)) {
 	if hub == nil || submit == nil {
 		return
 	}
 	hub.SetOnAutoApprove(func(msg lanchat.Message) {
+		if approved != nil {
+			approved(msg)
+		}
 		submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content))
 	})
 }
@@ -3852,19 +3871,137 @@ func wireOpenTUILanChatInbox(hub *lanchat.Hub, sh *tui2.Shell) {
 	if hub == nil || sh == nil {
 		return
 	}
-	self := hub.NodeID()
+	// SetCallbacks replaces all six slots, so the receipt/presence wiring
+	// registers the message and approval callbacks too.
+	wireOpenTUILanChatEvents(hub, sh)
+}
+
+// lanChatDisplay strips control runes from network-supplied display fields
+// (nicks, endpoints, reasons), as the legacy panel did.
+func lanChatDisplay(s string) string {
+	if !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 0x20 && r != 0x7f {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// lanChatReceiptLine formats a delivery receipt for the Events log the way
+// the legacy chat buffer did; "" for receipts that are not shown (agents'
+// receipts, unknown statuses).
+func lanChatReceiptLine(r lanchat.Receipt) string {
+	if r.FromRole == lanchat.RoleAgent {
+		return ""
+	}
+	id := r.MessageID
+	if utf8.RuneCountInString(id) > 8 {
+		id = string([]rune(id)[:8])
+	}
+	from := lanChatDisplay(r.FromNick)
+	if from == "" {
+		from = lanChatDisplay(r.FromNodeID)
+		if utf8.RuneCountInString(from) > 8 {
+			from = string([]rune(from)[:8])
+		}
+	}
+	suffix := id
+	if from != "" {
+		suffix = fmt.Sprintf("%s from %s", id, from)
+	}
+	switch r.Status {
+	case lanchat.StatusDelivered:
+		return fmt.Sprintf("  [delivered] %s", suffix)
+	case lanchat.StatusPending:
+		return fmt.Sprintf("  [pending approval] %s", suffix)
+	case lanchat.StatusApproved:
+		return fmt.Sprintf("  [approved] %s", suffix)
+	case lanchat.StatusProcessing:
+		return fmt.Sprintf("  [agent running] %s", suffix)
+	case lanchat.StatusCompleted:
+		return fmt.Sprintf("  [completed] %s", suffix)
+	case lanchat.StatusRejected:
+		reason := lanChatDisplay(r.Reason)
+		if reason == "" {
+			reason = "(no reason given)"
+		}
+		return fmt.Sprintf("  [rejected] %s: %s", suffix, reason)
+	}
+	return ""
+}
+
+// wireOpenTUILanChatEvents feeds the receipt and presence callbacks the legacy
+// TUI showed in its chat buffer: delivery/approval/completion receipts for
+// messages this seat sent, peers coming online/offline and nick changes.
+func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell) {
 	hub.SetCallbacks(
 		func(msg lanchat.Message) {
 			sh.InboundLANChat(tui2.LANChatInboundMessage{
 				FromNick: msg.FromNick, FromNodeID: msg.FromNodeID, FromRole: msg.FromRole, Content: msg.Content,
-				ToAgent: msg.IsDirectToAgent() && msg.ToNodeID == self,
+				ToAgent: msg.IsDirectToAgent() && msg.ToNodeID == hub.NodeID(),
 			})
 		},
-		nil,
-		nil,
-		nil,
+		func(r lanchat.Receipt) {
+			if line := lanChatReceiptLine(r); line != "" {
+				sh.InboundLANChatEvent(line)
+			}
+		},
+		func(p lanchat.Participant) {
+			nick := lanChatDisplay(p.HumanNick)
+			if nick == "" {
+				nick = "(unknown)"
+			}
+			ep := lanChatDisplay(p.Endpoint)
+			ep = strings.TrimPrefix(strings.TrimPrefix(ep, "https://"), "http://")
+			wsInfo := ""
+			if pn := lanChatDisplay(p.ProjectName); pn != "" {
+				wsInfo = " · " + pn
+			} else if ws := lanChatDisplay(p.Workspace); ws != "" {
+				if parts := strings.Split(ws, "/"); len(parts) > 0 {
+					wsInfo = " · " + parts[len(parts)-1]
+				}
+			}
+			if len(p.Languages) > 0 {
+				clean := make([]string, 0, len(p.Languages))
+				for _, l := range p.Languages {
+					if c := lanChatDisplay(l); c != "" {
+						clean = append(clean, c)
+					}
+				}
+				if len(clean) > 0 {
+					wsInfo += fmt.Sprintf(" [%s]", strings.Join(clean, ","))
+				}
+			}
+			sh.InboundLANChatEvent(fmt.Sprintf("[LAN Chat] %s is online (from %s)%s", nick, ep, wsInfo))
+		},
+		func(nodeID, humanNick string) {
+			nick := lanChatDisplay(humanNick)
+			if nick == "" {
+				nick = "(unknown)"
+			}
+			sh.InboundLANChatEvent(fmt.Sprintf("[LAN Chat] %s went offline", nick))
+		},
 		func(lanchat.PendingAgentMsg) { sh.RequestLANChatApproval() },
-		nil,
+		func(nodeID, oldNick, newNick string) {
+			// #5625: the hub does not filter no-op changes; "alice is now
+			// alice" is noise (legacy parity).
+			if lanChatDisplay(oldNick) == lanChatDisplay(newNick) {
+				return
+			}
+			old := lanChatDisplay(oldNick)
+			if old == "" {
+				old = "(unknown)"
+			}
+			nick := lanChatDisplay(newNick)
+			if nick == "" {
+				nick = "(unknown)"
+			}
+			sh.InboundLANChatEvent(fmt.Sprintf("[LAN Chat] %s is now %s", old, nick))
+		},
 	)
 }
 
@@ -3880,6 +4017,50 @@ type tui2LanChatSink struct {
 	// submit runs an approved peer message as a local turn (set once the
 	// shell exists; the legacy TUI did the same after ApproveMessage).
 	submit func(string)
+	// receiptMu guards pendingReceipt: the approved peer message whose turn
+	// is running; it gets a Completed/NotCompleted receipt when the run ends.
+	receiptMu      sync.Mutex
+	pendingReceipt string
+}
+
+// noteApproved records the message that is about to start a local turn.
+func (s *tui2LanChatSink) noteApproved(msg lanchat.Message) {
+	if s == nil || msg.ID == "" {
+		return
+	}
+	s.receiptMu.Lock()
+	s.pendingReceipt = msg.ID
+	s.receiptMu.Unlock()
+}
+
+// RunStarted marks this seat's agent busy for peers (presence) while a turn
+// runs; the legacy TUI called SetAgentBusy at the same points.
+func (s *tui2LanChatSink) RunStarted() {
+	if s.Available() {
+		s.hub.SetAgentBusy(true)
+	}
+}
+
+// RunFinished clears the busy flag and answers the approved peer message:
+// Completed when the turn ended normally, NotCompleted when it failed or was
+// cancelled (legacy update_done.go).
+func (s *tui2LanChatSink) RunFinished(failed, canceled bool) {
+	if !s.Available() {
+		return
+	}
+	s.hub.SetAgentBusy(false)
+	s.receiptMu.Lock()
+	id := s.pendingReceipt
+	s.pendingReceipt = ""
+	s.receiptMu.Unlock()
+	if id == "" {
+		return
+	}
+	if failed || canceled {
+		s.hub.NotifyAgentNotCompleted(id)
+		return
+	}
+	s.hub.NotifyAgentComplete(id)
 }
 
 func (s *tui2LanChatSink) Available() bool { return s != nil && s.hub != nil }
@@ -3943,8 +4124,11 @@ func (s *tui2LanChatSink) ApproveAgentMessage(id string) error {
 	}
 	// The hub only dequeues on approval; the approved message still has to
 	// start the local turn, as the legacy TUI did after its popup.
-	if msg != nil && s.submit != nil {
-		s.submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content))
+	if msg != nil {
+		s.noteApproved(*msg)
+		if s.submit != nil {
+			s.submit(fmt.Sprintf("[LAN Chat from %s]: %s", msg.FromNick, msg.Content))
+		}
 	}
 	return nil
 }

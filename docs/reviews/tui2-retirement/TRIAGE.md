@@ -201,3 +201,19 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | S6#38 | Intentions 引擎（#5260）在 tui2 不注册 `intention_*` 工具，已存意图静默失效 | 接线：镜像 daemon.go 的 store + engine + RegisterIntentionTools 几行即可，store 是工作区级的；若确认无人用，则连引擎、ADR 与文档一起退役 |
 | S6#39 | idle maintenance / consolidation（`cfg.idle`，"Sleep-Time Compute"）在 tui2 从不运行 | 不迁；但若删除配置键，须在同一 PR 里删除 daemon 侧接线（`daemon.go` 的 ApplyIdleMaintenance）与 `docs/guide/configuration.md` 条目，否则 daemon 模式下该键仍然生效、release note 说谎。与本轮"静默花费的启发式一律拆除"一致 |
 | S4#16 F8 | PrivateClaw `/pc` 会话管理是否保留 | 保留（P2）：它是 PrivateClaw 产品面，统一 `/im` 面板无法创建/绑定/续期 PC 会话；若 PrivateClaw 有真实用户，它是现有 client 之上一个很小的 CRUD 面板，可提前进 Phase 1 |
+
+## 6. 落地记录（Phase 1，2026-12-22）
+
+每个 PR 都是 main 上一次 squash merge，带测试与 release note，并由另一席位（ggcode_dev_agent ↔ master_coordinator2）从只读导出做交叉评审、以 PR 评论作为 review of record 后再合入。
+
+| PR | 内容 | 关闭的条目 | release note |
+|---|---|---|---|
+| #6181 PR-S 安全包 | IM 远程命令门禁 + 回执、`/quit` 守卫、PermissionMode 随会话还原、API key 脱敏 + 友好错误、`a` 前缀规则持久化 | `F6` `S3#21` `S4#28` `S3#22` `S2#86` `S1#69` `F5` `S3#3` | v1.3.317 |
+| #6182 Knight 拆除 | 删除 `internal/knight*` 与 daemon/root/skill-tool 接线（228 文件，-22605 行） | §5 "随 Knight 整体拆除" 全部 | v1.3.318 |
+| #6183 PR-C2 命令语义 | `/clear`/Ctrl+L 开新会话、`/regen` 真重生成、手动 `/compact` 跑钩子、`/skill suggest|accept`、`/lang` 保存即生效（zh→zh-CN 归一） | `S1#24` `S2#7` `S1#62` `S2#50` `S5#65` `S5#66` | v1.3.319 |
+| #6184 PR-C1 项目命令 | `.ggcode/commands` 的 `/name`：展开、补全、用量记录、2s 热重载；IM 侧不可达 | `F1` `S1#86` `S2#76` | v1.3.320 |
+| #6185 PR-L1 LAN chat 收件箱 | 入站消息进 transcript + 未读 + `#` 回复预填、对端 agent DM 审批弹窗（enter/a/t/n/方向键/esc）、`/lanchat approvals`、批准后本地起一轮 | `S4#33` `S4#35` `F7` | v1.3.321 |
+| #6186 PR-C3 跟进 | `/help`（中英）与补全追上 `/regen` `/skill` 新 `/clear`；`/regen` 压缩期守卫；LAN 收件箱与 `/regen` `/skill` 文案过 `trUI`；`y` 批准；`/lanchat approvals` 被占时 toast；文档：内置命令优先于同名文件 | #6183/#6184/#6185 评审的非阻塞项 | v1.3.322 |
+| PR-L2 LAN chat 对齐（本 PR） | 回执/上下线/改昵称进 `/lanchat` 面板的 Events 段；运行期 `SetAgentBusy`；一轮结束向对端发 Completed/NotCompleted 回执（两条批准路径）；打开面板清未读；`PendingApprovals` 读时清理过期项 | U6 的"回执"、§2 评审遗留 | v1.3.323 |
+
+**未关闭、仍按 §4 排队**：PR-K1（崩溃恢复/种子/cron 绑定/SIGHUP）、PR-K2（任务板持久化 + compact 钩子）、PR-R2/R1（实时反馈）、PR-N、PR-IM，以及 `S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
