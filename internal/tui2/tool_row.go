@@ -562,7 +562,7 @@ func (s *Shell) genericToolBodyItems(t *ToolState) []toolBodyItem {
 // row never repeats itself.
 var (
 	readArgHide    = map[string]bool{"file_path": true, "path": true, "directory": true, "files": true}
-	editArgHide    = map[string]bool{"file_path": true, "path": true, "files": true, "old_text": true, "new_text": true, "replacement": true}
+	editArgHide    = map[string]bool{"file_path": true, "path": true, "files": true, "old_text": true, "new_text": true, "replacement": true, "oldText": true, "newText": true, "old_string": true, "new_string": true}
 	searchArgHide  = map[string]bool{"pattern": true, "query": true}
 	commandArgHide = map[string]bool{"command": true, "cmd": true, "description": true}
 	// todoArgHide drops the raw todos document: the result checklist renders

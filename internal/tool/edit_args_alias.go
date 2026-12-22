@@ -24,8 +24,10 @@ import (
 // admitted (#6195) and everything ahead of Execute - the permission policy, the
 // approval preview, ValidateRequiredParams, preflightRequiredCheck,
 // computeFileChange - sees the canonical keys; the decoders call it again as
-// defense in depth (a call that reaches Execute without passing the agent, as
-// from code_execution's sandbox). The display-only decoders (tui2 approval
+// defense in depth (a call that reaches Execute without passing the agent,
+// i.e. any direct Execute caller; code_execution's sandbox cannot reach the
+// edit tools today - its tool allowlist is read-only tools plus shell and
+// lanchat). The display-only decoders (tui2 approval
 // preview, the IM / daemon / chat / ACP formatters) call it on the raw
 // arguments they are handed, which may come from the streamed tool call before
 // admission.

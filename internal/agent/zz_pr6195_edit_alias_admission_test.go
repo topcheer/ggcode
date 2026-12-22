@@ -245,6 +245,13 @@ func TestPR6195_NonOptInToolArgumentsUntouched(t *testing.T) {
 	if m["oldText"] != "x" || m["newText"] != "y" || m["old_string"] != "z" {
 		t.Fatalf("non-opt-in tool lost its own parameters: %s", probe.got)
 	}
+	// The probe's view alone cannot prove the gate leaves the arguments alone:
+	// StripUnknownParams removes injected keys before Execute, so a
+	// normalizeToolArguments that rewrites EVERY tool would still pass the
+	// assertions above. The rewrite must be byte-identical for this tool.
+	if got := a.normalizeToolArguments(probe.Name(), json.RawMessage(args)); string(got) != args {
+		t.Fatalf("non-opt-in tool arguments rewritten:\n got %s\nwant %s", got, args)
+	}
 }
 
 func TestPR6195_NormalizeToolArgumentsEdges(t *testing.T) {
