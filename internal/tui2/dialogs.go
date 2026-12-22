@@ -478,6 +478,9 @@ type approvalState struct {
 	// openedAt is when this modal appeared; remote bridges compare it with
 	// inbound reply timestamps to drop answers to an earlier, expired prompt.
 	openedAt time.Time
+	// rule is what "Always allow [a]" recorded: a command prefix pattern for
+	// shell commands, otherwise the tool name (shown in the toast).
+	rule string
 }
 
 // allowToolForProject records a tool as always allowed for this project/session.
@@ -695,8 +698,8 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 			},
 		},
 		{
-			Label: "Always allow tool [a]",
-			Desc:  "Remember this tool for the rest of the session.",
+			Label: "Always allow [a]",
+			Desc:  "Save a rule (command prefix for shell commands) in permission_rules.json.",
 			Style: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
 			Hover: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
 			OnClick: func() {
@@ -704,8 +707,8 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 			},
 		},
 		{
-			Label: "Always allow project [p]",
-			Desc:  "Remember this tool for this project.",
+			Label: "Allow for this session [p]",
+			Desc:  "Remember this tool until the session ends (not saved).",
 			Style: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
 			Hover: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
 			OnClick: func() {
@@ -786,8 +789,8 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 	if decision == permission.Allow {
 		switch scope {
 		case approvalToolAlways:
-			if s.backend != nil {
-				s.backend.AllowToolAlways(st.toolName)
+			if allower, ok := s.backend.(ToolAllower); ok {
+				st.rule = allower.AllowToolAlways(st.toolName, st.input)
 			}
 		case approvalProjectAlways:
 			s.allowToolForProject(st.toolName)
@@ -809,9 +812,9 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 		case permission.Allow:
 			switch scope {
 			case approvalToolAlways:
-				s.toast("Always allowing "+st.toolName, s.theme.Success)
+				s.toast(alwaysAllowToast(st.toolName, st.rule), s.theme.Success)
 			case approvalProjectAlways:
-				s.toast("Always allowing "+st.toolName+" in this project", s.theme.Success)
+				s.toast("Allowing "+st.toolName+" for this session", s.theme.Success)
 			default:
 				s.toast("Allowed "+st.toolName, s.theme.Success)
 			}
@@ -929,4 +932,13 @@ func (s *Shell) resolveApprovalExternal(id string, decision permission.Decision,
 	case <-time.After(2 * time.Second):
 		return false
 	}
+}
+
+// alwaysAllowToast names the rule "Always allow" recorded: the command prefix
+// pattern for shell commands, the tool otherwise.
+func alwaysAllowToast(toolName, rule string) string {
+	if rule == "" || rule == toolName {
+		return "Always allowing " + toolName + " (saved)"
+	}
+	return "Always allowing " + toolName + " (" + rule + ", saved)"
 }

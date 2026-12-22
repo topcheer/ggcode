@@ -214,10 +214,11 @@ func (f *fakeBackend) CompactContext(ctx context.Context) (int, int, error) {
 	return before, after, err
 }
 
-func (f *fakeBackend) AllowToolAlways(toolName string) {
+func (f *fakeBackend) AllowToolAlways(toolName, input string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.allow = append(f.allow, toolName)
+	return toolName
 }
 
 func (f *fakeBackend) AgentContext(ctx context.Context, agentID string) (*AgentContextSnapshot, error) {
@@ -807,7 +808,7 @@ func TestShellApprovalDenyAndAlwaysAllow(t *testing.T) {
 	// Mouse click the Allow button in the approval footer.
 	typeAndEnter(sim, "third")
 	text = waitText(t, app, sim, "Permission required")
-	y := rowContaining(text, "Always allow tool")
+	y := rowContaining(text, "Always allow [a]")
 	if y < 0 {
 		t.Fatalf("approval footer not found:\n%s", text)
 	}

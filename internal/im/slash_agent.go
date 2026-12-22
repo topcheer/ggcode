@@ -27,13 +27,79 @@ func (b *DaemonBridge) liveAgent() *agent.Agent {
 	return a
 }
 
+// AgentSlashDeps is the SlashDeps implementation over a live agent. The daemon
+// bridge and the opentui frontend (cmd/ggcode) share it so the IM command
+// registry - including the im.remote_dangerous_commands gate on /mode - behaves
+// the same whichever frontend owns the session (#2185/#2205).
+type AgentSlashDeps struct {
+	// Agent returns the live agent, or nil when none is attached.
+	Agent func() *agent.Agent
+	// WorkingDir scopes the instance-config lookup for the /mode gate and git diff.
+	WorkingDir string
+	// RemoteDangerous overrides the im.remote_dangerous_commands config lookup
+	// (tests). nil reads the instance config like the daemon does.
+	RemoteDangerous *bool
+	// SwitchModeFn, when set, applies /mode through the frontend's own switch
+	// path so its UI shows the new mode; nil switches the agent's policy here.
+	SwitchModeFn func(mode string) error
+	// Etunnel, when set, backs /et; nil makes /et unavailable over IM.
+	Etunnel func(args []string) (string, error)
+}
+
+func (d *AgentSlashDeps) agent() *agent.Agent {
+	if d.Agent == nil {
+		return nil
+	}
+	return d.Agent()
+}
+
+func (d *AgentSlashDeps) EtunnelControl(args []string) (string, error) {
+	if d.Etunnel == nil {
+		return "", fmt.Errorf("etunnel control not available in this mode")
+	}
+	return d.Etunnel(args)
+}
+
+// slashDeps is the AgentSlashDeps view of the daemon bridge; every SlashDeps
+// method below delegates to it so both frontends run the same code.
+func (b *DaemonBridge) slashDeps() *AgentSlashDeps {
+	b.mu.Lock()
+	dir := b.workingDir
+	b.mu.Unlock()
+	return &AgentSlashDeps{
+		Agent:           b.liveAgent,
+		WorkingDir:      dir,
+		RemoteDangerous: b.remoteDangerousOverride,
+		Etunnel:         b.EtunnelControl,
+	}
+}
+
 func (b *DaemonBridge) SessionCostSummary() (string, error) {
+	return b.slashDeps().SessionCostSummary()
+}
+func (b *DaemonBridge) SessionUsageSummary() (string, error) {
+	return b.slashDeps().SessionUsageSummary()
+}
+func (b *DaemonBridge) CurrentMode() string            { return b.slashDeps().CurrentMode() }
+func (b *DaemonBridge) SwitchMode(name string) error   { return b.slashDeps().SwitchMode(name) }
+func (b *DaemonBridge) ToolList() (string, error)      { return b.slashDeps().ToolList() }
+func (b *DaemonBridge) ModifiedFiles() (string, error) { return b.slashDeps().ModifiedFiles() }
+func (b *DaemonBridge) GitDiff(args []string) (string, error) {
+	return b.slashDeps().GitDiff(args)
+}
+func (b *DaemonBridge) RefusalSummary() (string, error)     { return b.slashDeps().RefusalSummary() }
+func (b *DaemonBridge) ForgetRefusal(n int) (string, error) { return b.slashDeps().ForgetRefusal(n) }
+func (b *DaemonBridge) ClearRefusals() (string, error)      { return b.slashDeps().ClearRefusals() }
+
+func (b *DaemonBridge) remoteDangerousAllowed() bool { return b.slashDeps().remoteDangerousAllowed() }
+
+func (d *AgentSlashDeps) SessionCostSummary() (string, error) {
 	return BuildCrossSessionCostSummary()
 }
 
-func (b *DaemonBridge) SessionUsageSummary() (string, error) {
+func (d *AgentSlashDeps) SessionUsageSummary() (string, error) {
 
-	cfg := config.LoadInstanceConfig(b.workingDir)
+	cfg := config.LoadInstanceConfig(d.WorkingDir)
 	if cfg == nil || cfg.Vendor == "" {
 		return "usage: no active vendor", nil
 	}
@@ -68,25 +134,28 @@ func imUsageService() *usage.Service {
 	return imUsageServiceInst
 }
 
-func (b *DaemonBridge) CurrentMode() string {
-	a := b.liveAgent()
+func (d *AgentSlashDeps) CurrentMode() string {
+	a := d.agent()
 	if a == nil {
 		return "(no agent attached)"
 	}
 	return a.PermissionPolicy().Mode().String()
 }
 
-func (b *DaemonBridge) SwitchMode(name string) error {
+func (d *AgentSlashDeps) SwitchMode(name string) error {
 
 	if !permission.IsValidPermissionMode(name) {
 		return fmt.Errorf("unknown permission mode %q (valid: supervised, bypass; legacy aliases auto/autopilot normalize)", name)
 	}
 	newMode := permission.ParsePermissionMode(name)
 	if (newMode == permission.BypassMode || newMode == permission.AutopilotMode) &&
-		!b.remoteDangerousAllowed() {
+		!d.remoteDangerousAllowed() {
 		return fmt.Errorf("switching to %s over IM requires the im.remote_dangerous_commands opt-in (config yaml) - refusing zero-confirmation privilege escalation (#2185/#2205)", newMode)
 	}
-	a := b.liveAgent()
+	if d.SwitchModeFn != nil {
+		return d.SwitchModeFn(newMode.String())
+	}
+	a := d.agent()
 	if a == nil {
 		return fmt.Errorf("no agent attached")
 	}
@@ -99,16 +168,16 @@ func (b *DaemonBridge) SwitchMode(name string) error {
 	return nil
 }
 
-func (b *DaemonBridge) remoteDangerousAllowed() bool {
-	if b.remoteDangerousOverride != nil {
-		return *b.remoteDangerousOverride
+func (d *AgentSlashDeps) remoteDangerousAllowed() bool {
+	if d.RemoteDangerous != nil {
+		return *d.RemoteDangerous
 	}
-	cfg := config.LoadInstanceConfig(b.workingDir)
+	cfg := config.LoadInstanceConfig(d.WorkingDir)
 	return cfg != nil && cfg.IM.RemoteDangerousCommands
 }
 
-func (b *DaemonBridge) ToolList() (string, error) {
-	a := b.liveAgent()
+func (d *AgentSlashDeps) ToolList() (string, error) {
+	a := d.agent()
 	if a == nil {
 		return "No agent attached.", nil
 	}
@@ -137,8 +206,8 @@ func (b *DaemonBridge) ToolList() (string, error) {
 	return sb.String(), nil
 }
 
-func (b *DaemonBridge) ModifiedFiles() (string, error) {
-	a := b.liveAgent()
+func (d *AgentSlashDeps) ModifiedFiles() (string, error) {
+	a := d.agent()
 	if a == nil {
 		return "No agent attached.", nil
 	}
@@ -195,10 +264,8 @@ func SanitizeGitDiffArgs(args []string) []string {
 	return out
 }
 
-func (b *DaemonBridge) GitDiff(args []string) (string, error) {
-	b.mu.Lock()
-	dir := b.workingDir
-	b.mu.Unlock()
+func (d *AgentSlashDeps) GitDiff(args []string) (string, error) {
+	dir := d.WorkingDir
 	gitArgs := append([]string{"diff"}, SanitizeGitDiffArgs(args)...)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -226,8 +293,8 @@ func (b *DaemonBridge) GitDiff(args []string) (string, error) {
 
 // RefusalSummary backs the IM /refusals command: the persisted user-refusal
 // ledger exactly as the TUI command lists it.
-func (b *DaemonBridge) RefusalSummary() (string, error) {
-	a := b.liveAgent()
+func (d *AgentSlashDeps) RefusalSummary() (string, error) {
+	a := d.agent()
 	if a == nil {
 		return "No agent attached.", nil
 	}
@@ -237,8 +304,8 @@ func (b *DaemonBridge) RefusalSummary() (string, error) {
 // ForgetRefusal drops the 1-based entry the user picked from /refusals. This is
 // the user-only surgical path: the tool gate blocks every agent write to the
 // ledger file, and an IM turn records nothing by itself (entry-point inhibit).
-func (b *DaemonBridge) ForgetRefusal(n int) (string, error) {
-	a := b.liveAgent()
+func (d *AgentSlashDeps) ForgetRefusal(n int) (string, error) {
+	a := d.agent()
 	if a == nil {
 		return "", fmt.Errorf("no agent attached")
 	}
@@ -250,8 +317,8 @@ func (b *DaemonBridge) ForgetRefusal(n int) (string, error) {
 
 // ClearRefusals wipes the persisted refusal ledger on the user's explicit
 // /refusals clear over IM (same semantics as the TUI command).
-func (b *DaemonBridge) ClearRefusals() (string, error) {
-	a := b.liveAgent()
+func (d *AgentSlashDeps) ClearRefusals() (string, error) {
+	a := d.agent()
 	if a == nil {
 		return "", fmt.Errorf("no agent attached")
 	}

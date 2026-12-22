@@ -91,6 +91,10 @@ type tui2IMBridge struct {
 	shell   func() *tui2.Shell
 	emitter imTextEmitter
 	lang    string
+	// remote runs IM slash commands through the shared im registry (gated
+	// /mode, channel receipts, TUI-only commands refused). When nil, slash
+	// commands fall through to the local dispatcher as before.
+	remote *tui2RemoteSlash
 }
 
 func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundMessage) error {
@@ -111,6 +115,18 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 				} else {
 					_ = b.emitter.EmitText("I couldn't parse that questionnaire answer. Reply with choice numbers or plain text.")
 				}
+			}
+			return nil
+		}
+	}
+	// Slash commands never reach the local dispatcher: the shared registry
+	// answers on the channel, keeps the im.remote_dangerous_commands gate on
+	// /mode, and refuses TUI-only commands (a remote /quit must not exit the
+	// TUI). Unknown commands get the registry's "Unknown command" receipt.
+	if strings.HasPrefix(text, "/") && !im.IsInboundShellCommand(text) && b.remote != nil {
+		if receipt, handled := b.remote.handle(text, msg.Envelope.Adapter); handled {
+			if receipt != "" && b.emitter != nil {
+				_ = b.emitter.EmitText(receipt)
 			}
 			return nil
 		}

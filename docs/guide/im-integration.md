@@ -58,9 +58,9 @@ A configured QQ adapter is started on the way and the workspace's QQ channel is 
 
 **The pairing code goes in the chat, not the composer.** When a channel asks to bind, the dialog shows the 4-digit code and waits for it to arrive *from that chat*; typing it into the composer is recognised (a transcript line tells you where to send it and the dialog comes back) and is never sent to the model. `Esc` in the dialog rejects the request; three rejects blacklist the channel for 15 minutes.
 
-## Daemon Mode Slash Commands
+## Slash Commands Over IM
 
-In daemon mode, the following slash commands are available in any connected IM channel:
+The following slash commands are available in any connected IM channel - in daemon mode and in the interactive frontends (opentui `tui2` and the legacy Bubble Tea TUI) once the session has a bound adapter. Every frontend routes them through the same registry (`internal/im/slash_registry.go`), so the rules are identical:
 
 | Command | Description |
 |---------|-------------|
@@ -71,6 +71,11 @@ In daemon mode, the following slash commands are available in any connected IM c
 | `/restart` | Restart daemon (unmutes all — mute is in-memory) |
 | `/refusals [forget <n> \| clear]` | List this session's refusal rules, end rule `<n>`, or end all of them (same subcommands as the TUI command) - see [Session refusal rules](session-refusal-rules.md) |
 | `/help` | Show available commands |
+
+- The sender gets a receipt on the channel for every command (result or error), and unknown commands get the registry's "Unknown command" reply instead of being run as a prompt.
+- `/mode` to `bypass`/`autopilot` is refused over IM unless `im.remote_dangerous_commands: true` is set in the instance config (`.ggcode/ggcode.yaml` of the workspace) - a zero-confirmation privilege escalation from a chat window is never the default. In the interactive frontends the switch goes through the TUI's own mode path, so the header and status bar show the new mode.
+- TUI-only commands (`/quit`, panel and picker commands) are not in the registry, so a remote sender gets the "Unknown command" reply and nothing runs; a remote `/quit` must never exit the terminal session.
+- `/model <name>` and `/provider <vendor>` switch through the same path as the local picker (saved to config and persisted on the session); `/restart` in `tui2` execs a fresh process on the current session.
 
 ## LLM Tool: `im`
 

@@ -30,7 +30,7 @@ func TestApprovalProjectAlwaysSkipsNextPrompt(t *testing.T) {
 	typeAndEnter(sim, "write files")
 	text := waitText(t, app, sim, "Permission required")
 
-	if !containsAll(text, "Always allow tool", "Always allow project") {
+	if !containsAll(text, "Always allow [a]", "Allow for this session [p]") {
 		t.Fatalf("approval buttons missing:\n%s", text)
 	}
 	sim.InjectKey(tcell.KeyRune, 'p', 0)
@@ -44,7 +44,7 @@ func TestApprovalProjectAlwaysSkipsNextPrompt(t *testing.T) {
 			t.Fatalf("approval decision %d not received", i)
 		}
 	}
-	waitText(t, app, sim, "Always allowing write_file in this project")
+	waitText(t, app, sim, "Allowing write_file for this session")
 	if got := backend.allowedTools(); len(got) != 0 {
 		t.Fatalf("project allow should not call AllowToolAlways: %v", got)
 	}

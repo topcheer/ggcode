@@ -221,7 +221,7 @@ type AgentContextSnapshot struct {
 type Backend interface {
 	Info() SessionInfo
 	RunTurn(ctx context.Context, prompt string, req TurnRequest) error
-	AllowToolAlways(toolName string)
+	AllowToolAlways(toolName, input string) string
 	// AgentContext returns a worker's ordered event stream (text, reasoning,
 	// tool calls, tool results) for the full-screen agent view. It returns an
 	// error when the worker is unknown or the runtime exposes no event ring.
@@ -386,10 +386,11 @@ type ContextDocs struct {
 	KeyedInstructions  []KeyedInstructionInfo
 }
 
-// ToolAllower is implemented by backends that can persist a per-tool
-// always-allow override on the live permission policy.
+// ToolAllower is implemented by backends that can record an always-allow
+// rule on the live permission policy. It returns the rule that was recorded
+// (a command prefix pattern for shell commands, otherwise the tool name).
 type ToolAllower interface {
-	AllowToolAlways(toolName string)
+	AllowToolAlways(toolName, input string) string
 }
 
 // SkillCatalog is implemented by backends that can enumerate skills.

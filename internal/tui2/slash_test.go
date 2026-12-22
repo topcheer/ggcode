@@ -196,8 +196,9 @@ type allowBackend struct {
 	allowed []string
 }
 
-func (b *allowBackend) AllowToolAlways(name string) {
+func (b *allowBackend) AllowToolAlways(name, input string) string {
 	b.allowed = append(b.allowed, name)
+	return name
 }
 
 func TestAllowSlashAddsAlwaysAllowOverride(t *testing.T) {

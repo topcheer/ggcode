@@ -87,7 +87,9 @@ func TestGenericErrorHasNoGuidance(t *testing.T) {
 	waitText(t, app, sim, "Ask a question")
 
 	typeAndEnter(sim, "hello")
-	waitText(t, app, sim, "something unexpected happened")
+	// Generic errors keep their (redacted) text under the friendly title.
+	waitText(t, app, sim, "Request failed")
+	waitText(t, app, sim, "Raw error: something unexpected")
 	waitNoText(t, app, sim, "Auth failed")
 	waitNoText(t, app, sim, "Rate/quota limited")
 	waitNoText(t, app, sim, "Network or timeout")
