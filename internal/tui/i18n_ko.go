@@ -650,8 +650,6 @@ func koCatalog(key string) string {
 		return "WhatsApp 채널 바인딩 관리"
 	case "slash.impersonate":
 		return "쉘 프롬프트 표시를 위한 CLI 도구 가장"
-	case "slash.knight":
-		return "자율 백그라운드 에이전트 관리"
 	case "slash.stream":
 		return "스트리밍 출력 모드 구성"
 	case "slash.diff":
@@ -874,8 +872,6 @@ func koCatalog(key string) string {
 		return "## 누적 실행 인사이트\n\n"
 	case "reflect.memory_location":
 		return "메모리 위치: %s\n"
-	case "knight.unavailable":
-		return "Knight를 사용할 수 없습니다"
 	case "pairing.rejected":
 		return "현재 페어링 요청이 거부되었습니다. 다시 시도해 주세요."
 	case "pairing.blacklisted":

@@ -140,8 +140,6 @@ type Options struct {
 	OnImpersonateReport func() string
 	OnStreamReport      func() string
 	OnStreamAction      func(action string) error
-	OnKnightReport      func(section string) string
-	OnKnightAction      func(action string) (string, error)
 	OnboardingRequired  bool
 	// OpenSessionsOnStart opens the session picker as soon as the shell starts
 	// (used by --resume-picker on the default opentui frontend).
@@ -502,7 +500,6 @@ type Shell struct {
 	lanChatMentionPanel    *listPanelState
 	impersonatePanel       *listPanelState
 	streamPanel            *listPanelState
-	knightPanel            *listPanelState
 	onboardPanel           *listPanelState
 	language               string
 	languageMu             sync.RWMutex
@@ -1723,7 +1720,7 @@ func (s *Shell) stopJumpBottom() {
 // conversationStarted reports whether the transcript holds anything a
 // user or the model produced. Startup notices (EntrySystem) alone leave
 // the welcome hint up: they are not a conversation, and hiding the hint
-// behind "Knight is disabled" left a new session looking empty.
+// behind a lone notice left a new session looking empty.
 func (s *Shell) conversationStarted() bool {
 	for _, e := range s.entries {
 		if e.Kind != EntrySystem {

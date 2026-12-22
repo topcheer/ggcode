@@ -806,8 +806,6 @@ func zhCatalog(key string) string {
 		return "管理 WhatsApp 渠道绑定"
 	case "slash.impersonate":
 		return "伪装 CLI 工具以在 shell prompt 中显示"
-	case "slash.knight":
-		return "管理自主后台 Agent"
 	case "slash.stream":
 		return "配置流式输出模式"
 	case "slash.im":
@@ -1180,8 +1178,6 @@ func zhCatalog(key string) string {
 		return "## 累积的运行洞察\n\n"
 	case "reflect.memory_location":
 		return "记忆位置：%s\n"
-	case "knight.unavailable":
-		return "Knight 不可用"
 	default:
 
 		if v, ok := lookupModuleCatalog(LangZhCN, key); ok {

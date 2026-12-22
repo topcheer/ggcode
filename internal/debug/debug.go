@@ -183,11 +183,6 @@ var Categories = []Category{
 	},
 
 	{
-		Name: "knight", EnvSuffix: "KNIGHT",
-		Description: "Knight scheduler, analyzer, runner",
-		Tags:        []string{"knight"},
-	},
-	{
 		Name: "swarm", EnvSuffix: "SWARM",
 		Description: "Swarm multi-agent teammates and task board",
 		Tags:        []string{"swarm"},

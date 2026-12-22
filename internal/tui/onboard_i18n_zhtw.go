@@ -29,7 +29,6 @@ func zhTWOnboardTexts() map[string]string {
 		"mode_auto":        "自動執行，危險操作確認",
 		"mode_bypass":      "全部自動執行",
 		"mode_autopilot":   "完全自主代理",
-		"knight":           "Knight 代理：",
 		"a2a":              "A2A 服務：",
 		"step_im":          "設定 IM 管道（Enter 完成，S 跳過）",
 		"im_telegram":      "Telegram",

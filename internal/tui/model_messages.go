@@ -2,10 +2,8 @@ package tui
 
 import (
 	tea "charm.land/bubbletea/v2"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
-	"github.com/topcheer/ggcode/internal/knight"
 	"github.com/topcheer/ggcode/internal/mcp"
 	"github.com/topcheer/ggcode/internal/metrics"
 	"github.com/topcheer/ggcode/internal/plugin"
@@ -32,12 +30,6 @@ type toolProgressMsg struct {
 type streamMsg string
 
 type doneMsg struct{}
-
-type knightTaskEventMsg struct {
-	TaskName string
-	Report   string
-	Duration time.Duration
-}
 
 type errMsg struct{ err error }
 
@@ -210,19 +202,6 @@ type agentInterruptMsg struct {
 	Text  string
 }
 
-type knightTaskResultMsg struct {
-	Goal   string
-	Result knight.TaskResult
-	Err    error
-}
-
-type knightProjectProposalResultMsg struct {
-	Goal     string
-	Proposal knight.ProjectImprovementProposal
-	Result   knight.TaskResult
-	Err      error
-}
-
 type setProgramMsg struct {
 	Program *tea.Program
 }
@@ -282,10 +261,6 @@ type webchatUserMsg struct {
 type webuiReadyMsg struct {
 	Addr  string
 	Token string
-}
-
-type knightStartupHintMsg struct {
-	Hint string
 }
 
 type tmuxStartupSetupMsg struct {

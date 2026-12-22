@@ -468,34 +468,6 @@ func TestAgentRunResultHandler(t *testing.T) {
 	}
 }
 
-func TestAgentRunResultWithContentHandler(t *testing.T) {
-	mp := &mockProvider{
-		chatResp: &provider.ChatResponse{
-			Message: provider.Message{
-				Role:    "assistant",
-				Content: []provider.ContentBlock{{Type: "text", Text: "done"}},
-			},
-			Usage: provider.TokenUsage{InputTokens: 10, OutputTokens: 2},
-		},
-	}
-	a := NewAgent(mp, tool.NewRegistry(), "", 1)
-	var got []provider.ContentBlock
-	a.SetRunResultWithContentHandler(func(content []provider.ContentBlock, err error) {
-		if err != nil {
-			t.Fatalf("run result error = %v, want nil", err)
-		}
-		got = content
-	})
-
-	content := []provider.ContentBlock{provider.TextBlock("hello with context"), provider.ImageBlock("image/png", "base64")}
-	if err := a.RunStreamWithContent(context.Background(), content, func(provider.StreamEvent) {}); err != nil {
-		t.Fatalf("RunStreamWithContent() error = %v", err)
-	}
-	if len(got) != 2 || got[0].Text != "hello with context" || got[1].ImageMIME != "image/png" {
-		t.Fatalf("unexpected handler content: %#v", got)
-	}
-}
-
 func TestAgent_AddMessage(t *testing.T) {
 	mp := &mockProvider{}
 	a := NewAgent(mp, tool.NewRegistry(), "", 1)

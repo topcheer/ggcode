@@ -47,12 +47,6 @@ type IMActionFunc func(adapter string, action string) error
 
 type A2ADiscoverFunc func() []A2ADiscoveredInstance
 
-type KnightStatusFunc func() KnightStatus
-
-type KnightActionFunc func(action, skillName string, params map[string]interface{}) error
-
-type KnightSkillContentFunc func(name string, staging bool) (string, error)
-
 type RuntimeStatusFunc func() RuntimeStatus
 
 type RuntimeStatus struct {
@@ -83,46 +77,6 @@ type MobileConnInfo struct {
 	RelayURL    string `json:"relay_url,omitempty"`
 	SessionID   string `json:"session_id,omitempty"`
 	ConnectCode string `json:"connect_code,omitempty"`
-}
-
-type KnightStatus struct {
-	Enabled bool              `json:"enabled"`
-	Running bool              `json:"running"`
-	Status  string            `json:"status"`
-	Budget  KnightBudget      `json:"budget"`
-	Active  []KnightSkill     `json:"active"`
-	Staging []KnightSkill     `json:"staging"`
-	Queue   []KnightCandidate `json:"queue"`
-}
-
-type KnightBudget struct {
-	Used      int `json:"used"`
-	Remaining int `json:"remaining"`
-	Limit     int `json:"limit"`
-}
-
-type KnightSkill struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Scope       string   `json:"scope"`
-	Staging     bool     `json:"staging"`
-	CreatedBy   string   `json:"created_by"`
-	UsageCount  int      `json:"usage_count"`
-	Frozen      bool     `json:"frozen"`
-	Platforms   []string `json:"platforms,omitempty"`
-	Path        string   `json:"path,omitempty"`
-	CreatedAt   string   `json:"created_at,omitempty"`
-	UpdatedAt   string   `json:"updated_at,omitempty"`
-}
-
-type KnightCandidate struct {
-	Name           string   `json:"name"`
-	Description    string   `json:"description"`
-	Category       string   `json:"category"`
-	Score          float64  `json:"score"`
-	EvidenceCount  int      `json:"evidence_count"`
-	Reason         string   `json:"reason,omitempty"`
-	SourceSessions []string `json:"source_sessions,omitempty"`
 }
 
 type A2ADiscoveredInstance struct {
@@ -182,9 +136,6 @@ type Server struct {
 	wsMu            sync.Mutex
 	queueSinks      map[*wsOutbound]struct{}
 	a2aDiscoverFn   A2ADiscoverFunc
-	knightStatusFn  KnightStatusFunc
-	knightActionFn  KnightActionFunc
-	knightContentFn KnightSkillContentFunc
 	statusFn        RuntimeStatusFunc
 	panelDataFns    map[string]func() any // webui 面板注入式数据面(SetPanelDataFn)
 	sessionStore    session.Store
@@ -218,18 +169,6 @@ func (s *Server) SetRestartFn(fn func()) {
 
 func (s *Server) SetA2ADiscoverFn(fn A2ADiscoverFunc) {
 	s.a2aDiscoverFn = fn
-}
-
-func (s *Server) SetKnightStatusFn(fn KnightStatusFunc) {
-	s.knightStatusFn = fn
-}
-
-func (s *Server) SetKnightActionFn(fn KnightActionFunc) {
-	s.knightActionFn = fn
-}
-
-func (s *Server) SetKnightSkillContentFn(fn KnightSkillContentFunc) {
-	s.knightContentFn = fn
 }
 
 // SetAgentSnapshotFn installs the connect-time agent snapshot source
@@ -390,10 +329,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/chat/ws", a(s.handleChatWS))
 	s.mux.HandleFunc("/api/chat/history", a(s.handleChatHistory))
 	s.mux.HandleFunc("/api/restart", a(s.handleRestart))
-	s.mux.HandleFunc("/api/knight", a(s.handleKnight))
-	s.mux.HandleFunc("/api/knight/skills", a(s.handleKnightSkills))
-	s.mux.HandleFunc("/api/knight/action", a(s.handleKnightAction))
-	s.mux.HandleFunc("/api/knight/skill-content", a(s.handleKnightSkillContent))
 	s.registerPanelRoutes()
 	s.mux.HandleFunc("/api/status", a(s.handleStatus))
 }

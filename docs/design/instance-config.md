@@ -2,7 +2,7 @@
 
 ## Problem
 
-1. **No instance-level config**: Only A2A has `.ggcode/a2a.yaml` override. All other config fields (model, IM, MCP, knight, etc.) are global-only.
+1. **No instance-level config**: Only A2A has `.ggcode/a2a.yaml` override. All other config fields (model, IM, MCP, etc.) are global-only.
 2. **Save() leaks merged config**: `Config.Save()` does `yaml.Marshal(c)` which serializes the entire in-memory config (including A2A overrides from `.ggcode/a2a.yaml`) back to the global file.
 3. **TUI/WebUI panels all write global**: No UI to save config at instance level.
 

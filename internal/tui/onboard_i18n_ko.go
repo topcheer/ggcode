@@ -29,7 +29,6 @@ func koOnboardTexts() map[string]string {
 		"mode_auto":        "자동 실행, 위험 작업은 확인",
 		"mode_bypass":      "모두 자동 실행",
 		"mode_autopilot":   "완전 자율 에이전트",
-		"knight":           "Knight 에이전트：",
 		"a2a":              "A2A 서버：",
 		"step_im":          "IM 채널 설정 (Enter로 완료, S로 건너뛰기)",
 		"im_telegram":      "Telegram",

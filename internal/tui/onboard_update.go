@@ -381,7 +381,7 @@ func (m *onboardModel) updateOptional(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.optCursor--
 		}
 	case "down", "j":
-		if m.optCursor < 2 {
+		if m.optCursor < 1 {
 			m.optCursor++
 		}
 	case "left", "h":
@@ -410,8 +410,6 @@ func (m *onboardModel) toggleOpt(forward bool) {
 			m.optMode = (m.optMode - 1 + len(modeLabels)) % len(modeLabels)
 		}
 	case 1:
-		m.optKnight = !m.optKnight
-	case 2:
 		m.optA2A = !m.optA2A
 	}
 }

@@ -29,7 +29,6 @@ func ptOnboardTexts() map[string]string {
 		"mode_auto":        "auto-executar, confirmar operações arriscadas",
 		"mode_bypass":      "auto-executar tudo",
 		"mode_autopilot":   "agente totalmente autônomo",
-		"knight":           "Agente Knight：",
 		"a2a":              "Servidor A2A：",
 		"step_im":          "Configurar canais IM (Enter para finalizar, S para pular)",
 		"im_telegram":      "Telegram",

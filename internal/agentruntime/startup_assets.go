@@ -10,7 +10,6 @@ import (
 
 	"github.com/topcheer/ggcode/internal/commands"
 	"github.com/topcheer/ggcode/internal/debug"
-	"github.com/topcheer/ggcode/internal/knight"
 	"github.com/topcheer/ggcode/internal/memory"
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/tool"
@@ -130,7 +129,7 @@ func firstClause(s string, max int) string {
 	return strings.TrimSpace(s)
 }
 
-func BuildSkillsSystemPromptWithPromptRefs(skills []*commands.Command) (string, []string) {
+func BuildSkillsSystemPrompt(skills []*commands.Command) string {
 	var lines []string
 	lines = append(lines,
 		"Use the skill tool to load reusable workflows when they clearly match the user's task.",
@@ -149,7 +148,6 @@ func BuildSkillsSystemPromptWithPromptRefs(skills []*commands.Command) (string, 
 	included := 0
 	mcpSkillCount := 0
 	mcpServers := make(map[string]struct{})
-	var promptSkillRefs []string
 	for _, skill := range prioritizedSkillsForPrompt(skills) {
 		name := strings.TrimSpace(skill.Name)
 		if name == "" {
@@ -178,9 +176,6 @@ func BuildSkillsSystemPromptWithPromptRefs(skills []*commands.Command) (string, 
 		lines = append(lines, line)
 		total += len(line) + 1
 		included++
-		if ref := skillPromptExposureRef(skill); ref != "" {
-			promptSkillRefs = append(promptSkillRefs, ref)
-		}
 	}
 	if mcpSkillCount > 0 {
 		servers := sortedStringKeys(mcpServers)
@@ -197,7 +192,7 @@ func BuildSkillsSystemPromptWithPromptRefs(skills []*commands.Command) (string, 
 	if hidden := countModelVisibleSkills(skills) - included - mcpSkillCount; hidden > 0 {
 		lines = append(lines, fmt.Sprintf("- ... and %d more skills. Use skill: \"?\" to browse all, or skill: \"?keyword\" to search by topic.", hidden))
 	}
-	return strings.Join(lines, "\n"), promptSkillRefs
+	return strings.Join(lines, "\n")
 }
 
 func BuildMCPSkillCommands(snapshots []tool.MCPServerSnapshot) []*commands.Command {
@@ -225,24 +220,6 @@ func BuildMCPSkillCommands(snapshots []tool.MCPServerSnapshot) []*commands.Comma
 		}
 	}
 	return out
-}
-
-func skillPromptExposureRef(skill *commands.Command) string {
-	if skill == nil || skill.LoadedFrom != commands.LoadedFromSkills {
-		return ""
-	}
-	name := strings.TrimSpace(skill.Name)
-	if name == "" {
-		return ""
-	}
-	switch skill.Source {
-	case commands.SourceProject:
-		return knight.FormatSkillRefForDisplay("project", name)
-	case commands.SourceUser:
-		return knight.FormatSkillRefForDisplay("global", name)
-	default:
-		return ""
-	}
 }
 
 func prioritizedSkillsForPrompt(skills []*commands.Command) []*commands.Command {

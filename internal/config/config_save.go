@@ -548,22 +548,6 @@ func (c *Config) SaveDefaultModePreference(mode string) error {
 	return nil
 }
 
-func (c *Config) SaveKnightEnabled(enabled bool) error {
-	if err := c.patchConfigFile(func(raw map[string]interface{}) {
-		knightMap, _ := raw["knight"].(map[string]interface{})
-		if knightMap == nil {
-			knightMap = map[string]interface{}{}
-		}
-		knightMap["enabled"] = enabled
-		raw["knight"] = knightMap
-	}); err != nil {
-		return err
-	}
-	c.KnightConfig.Enabled = enabled
-	c.KnightConfig.SetEnabledExplicitly()
-	return nil
-}
-
 func (c *Config) SaveA2AEnabled(enabled bool) error {
 	if err := c.patchConfigFile(func(raw map[string]interface{}) {
 		a2aMap, _ := raw["a2a"].(map[string]interface{})

@@ -3,7 +3,7 @@ name: "verify-keybinding-reachability"
 description: "After adding TUI key handlers, trace the full key event dispatch chain to confirm no competing handler intercepts the event before it reaches your new code."
 scope: "project"
 platforms: ["darwin", "linux", "windows"]
-created_by: "knight"
+created_by: "agent"
 ---
 
 # verify-keybinding-reachability

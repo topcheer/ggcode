@@ -689,8 +689,6 @@ func jaCatalog(key string) string {
 		return "WhatsAppチャネルバインディングを管理"
 	case "slash.impersonate":
 		return "シェルプロンプト表示用にCLIツールを偽装"
-	case "slash.knight":
-		return "自律バックグラウンドエージェントを管理"
 	case "slash.stream":
 		return "ストリーミング出力モードを設定"
 	case "slash.diff":
@@ -985,8 +983,6 @@ func jaCatalog(key string) string {
 		return "## 蓄積された実行インサイト\n\n"
 	case "reflect.memory_location":
 		return "メモリの場所: %s\n"
-	case "knight.unavailable":
-		return "Knight は利用できません"
 	case "pairing.rejected":
 		return "現在のペアリングリクエストは拒否されました。続行するには再開始してください。"
 	case "pairing.blacklisted":

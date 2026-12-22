@@ -64,10 +64,10 @@ func TestBuildAggregatesAllClasses(t *testing.T) {
 	if e := findEntry(rep, TypeSkill, "global", "review"); e == nil || e.Enabled {
 		t.Errorf("global skill review should be disabled, got %+v", e)
 	}
-	if e := findEntry(rep, TypeSkill, "project", "deploy"); e == nil || !e.Enabled || e.PromotionGate != GateKnight {
+	if e := findEntry(rep, TypeSkill, "project", "deploy"); e == nil || !e.Enabled || e.PromotionGate != GateManual {
 		t.Errorf("project skill deploy wrong: %+v", e)
 	}
-	if e := findEntry(rep, TypeSkillStaged, "project", "candidate"); e == nil || e.Enabled || e.PromotionGate != GateKnightStaging {
+	if e := findEntry(rep, TypeSkillStaged, "project", "candidate"); e == nil || e.Enabled || e.PromotionGate != GateManual {
 		t.Errorf("staged skill wrong: %+v", e)
 	}
 	if e := findEntry(rep, TypeMemory, "project", "research-r1-impl"); e == nil || e.PromotionGate != GateAuto {

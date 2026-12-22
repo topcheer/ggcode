@@ -4,7 +4,6 @@
  * - /api/im/adapters/<name>  → 平面 config.IMAdapterConfig 对象(POST/PUT 可写,
  *   secret 字段值 "__unchanged__" 表示保持不变)
  * - /api/cron/jobs           → 顶层 CronJobView[] {id,cron_expr,prompt,recurring,paused}
- * - /api/knight/skills       → {active:[],staging:[]}
  * - /api/mcp                 → 顶层 entries[](name/runtime.status 嵌套)
  */
 import type { FormData_, ListDetailData, SelectData, SelectOption } from "./types";
@@ -156,17 +155,6 @@ export function adaptListDetail(raw: unknown, dataUrl: string): ListDetailData {
         title: String(e.name ?? rt.name ?? "?"),
         subtitle: String(rt.status ?? rt.state ?? ""),
         badges: String(rt.status ?? "") === "connected" ? ["connected"] : [],
-      });
-    }
-  } else if (dataUrl.startsWith("/api/knight/skills")) {
-    const o = (raw ?? {}) as { active?: RawItem[]; staging?: RawItem[] };
-    for (const s of [...(o.active ?? []), ...(o.staging ?? [])]) {
-      const staged = (o.staging ?? []).includes(s);
-      items.push({
-        id: String(s.name ?? s.id ?? ""),
-        title: String(s.name ?? s.id ?? "?"),
-        subtitle: String(s.description ?? "").slice(0, 80),
-        badges: staged ? ["staging"] : ["active"],
       });
     }
   } else if (dataUrl === "/api/sessions") {

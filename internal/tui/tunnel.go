@@ -935,10 +935,6 @@ func (m *Model) handleTunnelInboundMsg(msg tunnelInboundMsg) (tea.Model, tea.Cmd
 		})
 	}
 
-	if m.knight != nil {
-		m.knight.NotifyActivity()
-	}
-
 	if len(msg.images) > 0 {
 		for _, img := range msg.images {
 			decoded, err := imagepkg.Decode(base64DecodeTunnelImage(img.Data))
@@ -969,8 +965,7 @@ func (m *Model) handleTunnelInboundMsg(msg tunnelInboundMsg) (tea.Model, tea.Cmd
 		}
 	}
 
-	if m.cancelFunc == nil && !m.loading && !m.projectMemoryLoading &&
-		m.knightRunning == 0 {
+	if m.cancelFunc == nil && !m.loading && !m.projectMemoryLoading {
 
 		m.chatWriteUser(nextChatID(), text)
 		m.chatListScrollToBottom()

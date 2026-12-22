@@ -35,7 +35,6 @@ var panelRegistry = map[string]panelSpec{
 	// ── 原型 list-detail:列表+详情+行内动作 ─────────────────────
 	"sessions":  {Kind: "list-detail", Title: "Sessions", DataURL: "/api/sessions", CmdPrefix: "/resume", NoArg: true},
 	"resume":    {Kind: "list-detail", Title: "Resume Session", DataURL: "/api/sessions", CmdPrefix: "/resume", NoArg: true},
-	"skills":    {Kind: "list-detail", Title: "Skills", DataURL: "/api/knight/skills", CmdPrefix: "/skill", NoArg: true},
 	"plugins":   {Kind: "list-detail", Title: "Plugins", DataURL: "/api/panel/plugins", CmdPrefix: "", NoArg: true},
 	"memory":    {Kind: "list-detail", Title: "Memory", DataURL: "/api/panel/memory", CmdPrefix: "", NoArg: true},
 	"tags":      {Kind: "list-detail", Title: "Tags", DataURL: "/api/panel/tags", CmdPrefix: "", NoArg: true},

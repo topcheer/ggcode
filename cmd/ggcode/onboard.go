@@ -33,7 +33,6 @@ type onboardOutcome struct {
 	APIKey         string
 	Model          string
 	Mode           string
-	Knight         bool
 	A2A            bool
 	IMAdapters     map[string]config.IMAdapterConfig
 	CustomProvider *onboardCustomProvider
@@ -50,7 +49,6 @@ func legacyOnboardOutcome(result *tui.OnboardResult) *onboardOutcome {
 		APIKey:     result.APIKey,
 		Model:      result.Model,
 		Mode:       result.Mode,
-		Knight:     result.Knight,
 		A2A:        result.A2A,
 		IMAdapters: result.IMAdapters,
 	}
@@ -220,9 +218,6 @@ func applyOnboardingOutcome(cfg *config.Config, result *onboardOutcome) error {
 	}
 
 	cfg.DefaultMode = result.Mode
-	if result.Knight {
-		cfg.KnightConfig = config.KnightConfig{Enabled: true}
-	}
 	if result.A2A {
 
 		cfg.A2A.Disabled = false

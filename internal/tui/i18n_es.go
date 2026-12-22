@@ -650,8 +650,6 @@ func esCatalog(key string) string {
 		return "Gestionar vinculación de canal WhatsApp"
 	case "slash.impersonate":
 		return "Suplantar una herramienta CLI para la visualización del prompt de shell"
-	case "slash.knight":
-		return "Gestionar agente autonomo en segúndo plano"
 	case "slash.stream":
 		return "Configurar modo de salida en streaming"
 	case "slash.diff":
@@ -947,8 +945,6 @@ Raton:
 		return "## Insights de Ejecución Acumulados\n\n"
 	case "reflect.memory_location":
 		return "Ubicación de memoria: %s\n"
-	case "knight.unavailable":
-		return "Knight no está disponible"
 	case "pairing.rejected":
 		return "La solicitud de vinculación actual ha sido rechazada. Por favor reinicie para continúar."
 	case "pairing.blacklisted":

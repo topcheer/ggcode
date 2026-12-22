@@ -650,8 +650,6 @@ func viCatalog(key string) string {
 		return "Quản lý liên kết kênh WhatsApp"
 	case "slash.impersonate":
 		return "Giả lập CLI tool cho hiển thị shell prompt"
-	case "slash.knight":
-		return "Quản lý agent nền tự động"
 	case "slash.stream":
 		return "Cấu hình chế độ đầu ra streaming"
 	case "slash.diff":
@@ -942,8 +940,6 @@ Chuột:
 		return "## Insight lượt chạy tích lũy\n\n"
 	case "reflect.memory_location":
 		return "Vị trí bộ nhớ: %s\n"
-	case "knight.unavailable":
-		return "Knight không khả dụng"
 	case "pairing.rejected":
 		return "Yêu cầu ghép nối hiện tại đã bị từ chối. Vui lòng khởi tạo lại để tiếp tục."
 	case "pairing.blacklisted":

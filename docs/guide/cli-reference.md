@@ -300,9 +300,9 @@ ggcode bom                      # Inventory for the current workspace + home
 ggcode bom --workspace /path    # Inventory for another workspace
 ```
 
-Aggregates skills, staged skills, memories, and trajectory insights into one
+Aggregates skills, memories, and trajectory insights into one
 deterministic JSON inventory with content hash, source path, and the promotion
-gate each artifact passed (`knight` / `knight-staging` / `auto` / `manual`).
+gate each artifact passed (`auto` / `manual`).
 Read-only.
 
 ### report

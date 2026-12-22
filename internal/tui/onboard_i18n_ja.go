@@ -29,7 +29,6 @@ func jaOnboardTexts() map[string]string {
 		"mode_auto":        "自動実行、危険操作は確認",
 		"mode_bypass":      "すべて自動実行",
 		"mode_autopilot":   "完全自律エージェント",
-		"knight":           "Knight エージェント：",
 		"a2a":              "A2A サーバー：",
 		"step_im":          "IM チャンネル設定（Enter で完了、S でスキップ）",
 		"im_telegram":      "Telegram",

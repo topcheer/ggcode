@@ -146,8 +146,7 @@ func TestPromptHintsNameOnlyRegisteredTools(t *testing.T) {
 
 	build := func(registry *tool.Registry) string {
 		t.Helper()
-		prompt, _ := BuildInteractiveSystemPromptWithPromptRefs(cfg, wd, permission.SupervisedMode, registry, nil, nil, nil, "", "")
-		return prompt
+		return BuildInteractiveSystemPrompt(cfg, wd, permission.SupervisedMode, registry, nil, nil, nil, "", "")
 	}
 
 	bare := tool.NewRegistry()

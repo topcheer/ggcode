@@ -650,8 +650,6 @@ func frCatalog(key string) string {
 		return "Gérér la liaison de canal WhatsApp"
 	case "slash.impersonate":
 		return "Usurper un outil CLI pour l'affichâge du prompt shell"
-	case "slash.knight":
-		return "Gérér l'agent autonome en arriere-plan"
 	case "slash.stream":
 		return "Configurer le mode de sortie en streaming"
 	case "slash.diff":
@@ -947,8 +945,6 @@ Souris:
 		return "## Insights d'Exécution Accumules\n\n"
 	case "reflect.memory_location":
 		return "Emplacement de mémoire: %s\n"
-	case "knight.unavailable":
-		return "Knight n'est pas disponible"
 	case "pairing.rejected":
 		return "La demandé de liaison actuelle a été rejetée. Veuillez redémarrer pour continuer."
 	case "pairing.blacklisted":

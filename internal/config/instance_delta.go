@@ -39,8 +39,6 @@ func (c *Config) marshalInstanceDelta() map[string]interface{} {
 
 	c.diffA2A(&c.A2A, &c.globalSnap.A2A, delta)
 
-	c.diffKnight(&c.KnightConfig, &c.globalSnap.KnightConfig, delta)
-
 	if c.Impersonation.Preset != c.globalSnap.Impersonation.Preset ||
 		c.Impersonation.CustomVersion != c.globalSnap.Impersonation.CustomVersion ||
 		!reflect.DeepEqual(c.Impersonation.CustomHeaders, c.globalSnap.Impersonation.CustomHeaders) {
@@ -246,40 +244,6 @@ func (*Config) diffA2A(current, global *A2AConfig, delta map[string]interface{})
 
 	if len(a2aDelta) > 0 {
 		delta["a2a"] = a2aDelta
-	}
-}
-
-func (*Config) diffKnight(current, global *KnightConfig, delta map[string]interface{}) {
-	knightDelta := map[string]interface{}{}
-
-	if current.Enabled != global.Enabled {
-		knightDelta["enabled"] = current.Enabled
-	}
-
-	if current.TrustLevel != global.TrustLevel {
-		knightDelta["trust_level"] = current.TrustLevel
-	}
-	if current.DailyTokenBudget != global.DailyTokenBudget {
-		knightDelta["daily_token_budget"] = current.DailyTokenBudget
-	}
-	if current.IdleDelaySec != global.IdleDelaySec {
-		knightDelta["idle_delay_sec"] = current.IdleDelaySec
-	}
-	if len(current.Capabilities) > 0 && len(global.Capabilities) == 0 {
-		knightDelta["capabilities"] = current.Capabilities
-	}
-	if current.Vendor != global.Vendor && current.Vendor != "" {
-		knightDelta["vendor"] = current.Vendor
-	}
-	if current.Endpoint != global.Endpoint && current.Endpoint != "" {
-		knightDelta["endpoint"] = current.Endpoint
-	}
-	if current.Model != global.Model && current.Model != "" {
-		knightDelta["model"] = current.Model
-	}
-
-	if len(knightDelta) > 0 {
-		delta["knight"] = knightDelta
 	}
 }
 

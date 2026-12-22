@@ -19,7 +19,7 @@ func TestR484_StaleThresholds(t *testing.T) {
 		t.Fatal("7-day-old skill is not stale")
 	}
 	if stalePenalty(idx, "stale", now) != 4 {
-		t.Fatal("45-day-old skill must take the 30-day penalty (knight notice threshold)")
+		t.Fatal("45-day-old skill must take the 30-day penalty")
 	}
 	if stalePenalty(idx, "zombie", now) != 8 {
 		t.Fatal("120-day-old skill must take the deep-stale penalty")

@@ -35,35 +35,14 @@ func TestIssue2702_A2AAPIKeyClearSurvivesReload(t *testing.T) {
 	}
 }
 
-func TestIssue2702_KnightDisableSurvivesReload(t *testing.T) {
-	instance := load2702(t, "knight:\n  enabled: false\n")
-	global := &Config{KnightConfig: KnightConfig{Enabled: true}}
-
-	MergeInstance(global, instance)
-
-	if global.KnightConfig.Enabled {
-		t.Fatal("explicit instance knight.enabled=false resurrected global true on reload (#2702)")
-	}
-}
-
 func TestIssue2702_GapFillSemanticsUnchanged(t *testing.T) {
 	instance := load2702(t, "language: zh-CN\n")
-	global := &Config{A2A: A2AConfig{Port: 9000}, KnightConfig: KnightConfig{Enabled: true}}
+	global := &Config{A2A: A2AConfig{Port: 9000}}
 
 	MergeInstance(global, instance)
 
 	if global.A2A.Port != 9000 {
 		t.Errorf("global a2a.port must stay when instance has no a2a section, got %d", global.A2A.Port)
-	}
-	if !global.KnightConfig.Enabled {
-		t.Error("global knight.enabled must stay when instance has no knight section")
-	}
-
-	instanceTrue := load2702(t, "knight:\n  enabled: true\n")
-	globalFalse := &Config{KnightConfig: KnightConfig{Enabled: false}}
-	MergeInstance(globalFalse, instanceTrue)
-	if !globalFalse.KnightConfig.Enabled {
-		t.Error("explicit instance knight.enabled=true must override global false (#2702 symmetric)")
 	}
 }
 

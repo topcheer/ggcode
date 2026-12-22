@@ -84,7 +84,6 @@ internal/session/      JSONL session store, index, checkpoint, lock probe
 internal/context/      context manager, token counting, compaction  (import as ctxpkg)
 internal/memory/       project memory (GGCODE.md/AGENTS.md/CLAUDE.md/COPILOT.md) + auto-memory, file-driven (project.go)
 internal/commands/     markdown-backed skills & custom slash commands, loader precedence
-internal/knight/       LLM eval harness (`make knight-eval`; task templates in scripts/eval)
 internal/im/           IM adapters (QQ, WeChat/WeCom, Telegram, Discord, Slack, Feishu, DingTalk, Matrix, WhatsApp, ...)
 internal/webui/        HTTP + WebSocket server, go:embed of dist/, serves web/ build output
 internal/lanchat/      zero-config mDNS P2P messaging between local instances

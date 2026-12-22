@@ -27,13 +27,7 @@ func (m *Model) handleWebchatUserMsg(msg webchatUserMsg) (Model, tea.Cmd) {
 		return *m, nil
 	}
 
-	if m.knight != nil {
-		m.knight.NotifyActivity()
-	}
-
-	if m.cancelFunc == nil && !m.loading && !m.projectMemoryLoading &&
-		m.knightRunning == 0 {
-
+	if m.cancelFunc == nil && !m.loading && !m.projectMemoryLoading {
 		m.chatWriteUser(nextChatID(), text)
 		m.chatListScrollToBottom()
 		m.appendUserMessage(text)

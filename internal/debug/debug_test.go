@@ -84,7 +84,7 @@ func TestPerCategoryEnvOverridesGlobal(t *testing.T) {
 
 	Log("agent", "agent msg")
 	Log("openai", "openai msg")
-	Log("knight", "knight msg - should be filtered")
+	Log("swarm", "swarm msg - should be filtered")
 
 	time.Sleep(200 * time.Millisecond)
 
@@ -98,16 +98,16 @@ func TestPerCategoryEnvOverridesGlobal(t *testing.T) {
 		t.Errorf("expected openai log: %v", err)
 	}
 
-	knightPath := filepath.Join(defaultLogDir, fmt.Sprintf("ggcode-knight-%d.log", pid))
-	if _, err := os.Stat(knightPath); !os.IsNotExist(err) {
-		t.Error("expected knight log to NOT exist when not in per-category env")
+	swarmPath := filepath.Join(defaultLogDir, fmt.Sprintf("ggcode-swarm-%d.log", pid))
+	if _, err := os.Stat(swarmPath); !os.IsNotExist(err) {
+		t.Error("expected swarm log to NOT exist when not in per-category env")
 	}
 }
 
 func TestPerCategoryEnvIgnoredWhenGlobalSet(t *testing.T) {
 
 	os.Setenv("GGCODE_DEBUG_AGENT", "1")
-	os.Setenv(envKey, "knight")
+	os.Setenv(envKey, "swarm")
 	defer os.Unsetenv("GGCODE_DEBUG_AGENT")
 	defer os.Unsetenv(envKey)
 
@@ -127,7 +127,7 @@ func TestPerCategoryEnvIgnoredWhenGlobalSet(t *testing.T) {
 	pid := os.Getpid()
 
 	Log("agent", "agent msg")
-	Log("knight", "knight msg")
+	Log("swarm", "swarm msg")
 
 	time.Sleep(200 * time.Millisecond)
 
@@ -136,9 +136,9 @@ func TestPerCategoryEnvIgnoredWhenGlobalSet(t *testing.T) {
 		t.Errorf("expected agent log (per-category override): %v", err)
 	}
 
-	knightPath := filepath.Join(defaultLogDir, fmt.Sprintf("ggcode-knight-%d.log", pid))
-	if _, err := os.Stat(knightPath); !os.IsNotExist(err) {
-		t.Error("expected knight log to NOT exist (global ignored when per-category set)")
+	swarmPath := filepath.Join(defaultLogDir, fmt.Sprintf("ggcode-swarm-%d.log", pid))
+	if _, err := os.Stat(swarmPath); !os.IsNotExist(err) {
+		t.Error("expected swarm log to NOT exist (global ignored when per-category set)")
 	}
 }
 

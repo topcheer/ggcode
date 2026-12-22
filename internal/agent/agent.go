@@ -650,12 +650,6 @@ func (a *Agent) SetRunResultHandler(fn func(error)) {
 	}
 }
 
-func (a *Agent) SetRunResultWithContentHandler(fn func([]provider.ContentBlock, error)) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.onRunResult = fn
-}
-
 func (a *Agent) SetRunHealthHandler(fn func(error)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

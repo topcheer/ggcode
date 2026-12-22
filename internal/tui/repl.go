@@ -26,7 +26,6 @@ import (
 	"github.com/topcheer/ggcode/internal/cron"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
-	"github.com/topcheer/ggcode/internal/knight"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/markdown"
 	"github.com/topcheer/ggcode/internal/memory"
@@ -66,7 +65,6 @@ type REPL struct {
 	systemPromptBuilder func(task, agentType string) string
 	webuiAddr           string
 	webuiToken          string
-	knightStartupHint   string
 	metricCollector     *metrics.Collector
 	metricCancel        context.CancelFunc
 	workingDir          string
@@ -555,14 +553,6 @@ func (r *REPL) SetIMManager(mgr *im.Manager) {
 
 func (r *REPL) SetAutoMemory(am *memory.AutoMemory) {
 	r.model.SetAutoMemory(am)
-}
-
-func (r *REPL) SetKnight(k *knight.Knight) {
-	r.model.SetKnight(k)
-}
-
-func (r *REPL) SetKnightStartupHint(hint string) {
-	r.knightStartupHint = hint
 }
 
 func (r *REPL) SetWebUIBridge(b WebUIEventBroadcaster) {
@@ -1614,9 +1604,6 @@ func (r *REPL) Run() error {
 		debug.Log("repl", "startup timing repl.startupMsg sent initial messages duration=%s", time.Since(start).Round(time.Millisecond))
 		if r.webuiAddr != "" {
 			r.program.Send(webuiReadyMsg{Addr: r.webuiAddr, Token: r.webuiToken})
-		}
-		if r.knightStartupHint != "" {
-			r.program.Send(knightStartupHintMsg{Hint: r.knightStartupHint})
 		}
 
 		if r.agent != nil {

@@ -1,7 +1,7 @@
 name: agent-eval
 
 # r442: LiveBench-style continuous agent evaluation. Weekly rotation-sampled
-# Knight eval against the built binary, gated by scripts/eval/regression_gate.py
+# Agent eval against the built binary, gated by scripts/eval/regression_gate.py
 # against the committed baseline (tests/eval-baselines/). Tuesday 04:00 UTC to
 # stay clear of Monday's model-caps-sync. RUN_ID suffix (from GITHUB_RUN_ID)
 # keeps cron and manual dispatch products from colliding, same pattern as

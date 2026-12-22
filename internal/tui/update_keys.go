@@ -216,10 +216,6 @@ func (m Model) handleKeyPress(msg tea.KeyPressMsg, spinnerCmd tea.Cmd) (tea.Mode
 		return m.updateStreamPanel(msg)
 	}
 
-	if m.knightPanel != nil {
-		return m.updateKnightPanel(msg)
-	}
-
 	// #5864: an approval raised while a teammate (impersonate) panel is open
 	// used to be unreachable - the panel swallowed every key below before the
 	// pendingApproval branch could answer the gate, freezing the TUI.

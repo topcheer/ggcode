@@ -43,17 +43,12 @@ reset_workdir() {
     ok "Test project reset to clean state."
 }
 
-MODE_FLAG=""
 EXTRA_ARGS=()
-TASKS_ARG=""
 WORKDIR=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --knight)   MODE_FLAG="--mode knight"; shift ;;
-        --baseline) MODE_FLAG="--mode baseline"; shift ;;
-        --ab)       MODE_FLAG="--ab"; shift ;;
-        --tasks)    TASKS_ARG="--tasks $2"; shift 2 ;;
+        --tasks)    EXTRA_ARGS+=("--tasks" "$2"); shift 2 ;;
         --no-llm)   EXTRA_ARGS+=("--no-llm"); shift ;;
         --llm-model) EXTRA_ARGS+=("--llm-model" "$2"); shift 2 ;;
         --output)   OUTPUT_DIR="$2"; shift 2 ;;
@@ -63,9 +58,6 @@ while [[ $# -gt 0 ]]; do
             echo "Usage: $0 [OPTIONS]"
             echo ""
             echo "Options:"
-            echo "  --knight       Run Knight-assisted mode only"
-            echo "  --baseline     Run baseline mode only"
-            echo "  --ab           Run A/B comparison (default)"
             echo "  --tasks IDS    Comma-separated task IDs"
             echo "  --no-llm       Skip LLM, use raw task descriptions"
             echo "  --llm-model M  Use specific LLM model"
@@ -79,21 +71,16 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ -z "${MODE_FLAG}" ]]; then
-    MODE_FLAG="--ab"
-fi
-
 WORKDIR="${WORKDIR:-$HOME/ggai/eval-workbench}"
 WORKDIR="$(eval echo "${WORKDIR}")"
 
 timestamp="$(date +"%Y%m%d-%H%M%S")"
-OUTPUT_DIR="${OUTPUT_DIR:-${repo_root}/.tmp/knight-eval-${timestamp}}"
+OUTPUT_DIR="${OUTPUT_DIR:-${repo_root}/.tmp/agent-eval-${timestamp}}"
 
 echo ""
 echo "========================================================"
-echo "  Knight Automated Evaluation"
+echo "  Agent Automated Evaluation"
 echo "========================================================"
-echo "  Mode:      ${MODE_FLAG}"
 echo "  Workdir:   ${WORKDIR}"
 echo "  Output:    ${OUTPUT_DIR}"
 echo "  Timestamp: ${timestamp}"
@@ -110,16 +97,17 @@ mkdir -p "${OUTPUT_DIR}"
 
 info "Starting evaluation orchestrator..."
 
+# `set -e` would abort before the exit code is captured, so branch on the
+# command instead of reading `$?` afterwards. The `${arr[@]+"${arr[@]}"}` form
+# is the bash-3.2-safe empty-array expansion under `set -u`.
+exit_code=0
 python3 "${repo_root}/scripts/eval/run_eval.py" \
-    ${MODE_FLAG} \
     --auto \
     --workdir "${WORKDIR}" \
     --output "${OUTPUT_DIR}" \
     --run-id "${timestamp}" \
-    ${TASKS_ARG} \
-    "${EXTRA_ARGS[@]}"
-
-exit_code=$?
+    ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
+    || exit_code=$?
 
 echo ""
 echo "========================================================"
@@ -134,15 +122,12 @@ echo "Results:"
 echo "  Workdir:   ${WORKDIR}"
 echo "  Output:    ${OUTPUT_DIR}"
 
-for sc in "${OUTPUT_DIR}/ab-comparison.scorecard.md" \
-         "${OUTPUT_DIR}/knight.scorecard.md" \
-         "${OUTPUT_DIR}/baseline.scorecard.md"; do
-    if [[ -f "${sc}" ]]; then
-        echo ""
-        echo "--- $(basename "${sc}") ---"
-        cat "${sc}"
-    fi
-done
+sc="${OUTPUT_DIR}/agent.scorecard.md"
+if [[ -f "${sc}" ]]; then
+    echo ""
+    echo "--- $(basename "${sc}") ---"
+    cat "${sc}"
+fi
 
 echo ""
 info "Full results: ${OUTPUT_DIR}"

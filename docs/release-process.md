@@ -131,7 +131,6 @@ Tier assignment by file:
 - `internal/context/integration_test.go` — context summarization
 - `internal/im/adapter_close_e2e_test.go` — adapter lifecycle
 - `internal/im/pc_e2e_test.go` — PC adapter
-- `internal/knight/knight_e2e_test.go` — knight runtime
 - `internal/mcp/integration_test.go` — MCP protocol
 - `internal/swarm/e2e_test.go` — swarm orchestration
 - `internal/swarm/collab_e2e_test.go` — collaborative editing

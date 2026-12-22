@@ -8,8 +8,8 @@ import (
 // The empty-session hint: a new session shows the logo, one headline and
 // the few shortcuts a first-time user needs, as a block of centered single
 // lines in the middle of the transcript pane. It stays up while the
-// transcript holds no conversation row (startup notices such as the knight
-// hint do not count) and hides with the first message.
+// transcript holds no conversation row (startup notices do not count) and
+// hides with the first message.
 //
 // Every hint has a compact variant for narrow panes; a line that fits in
 // neither form is skipped rather than wrapped, so the block stays "a few

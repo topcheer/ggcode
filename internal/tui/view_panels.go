@@ -56,8 +56,6 @@ func (m Model) renderContextPanel() string {
 		return m.renderMCPPanel()
 	case m.streamPanel != nil:
 		return m.renderStreamPanel()
-	case m.knightPanel != nil:
-		return m.renderKnightPanel()
 	case m.skillsPanel != nil:
 		return m.renderSkillsPanel()
 	case m.statsPanel != nil:

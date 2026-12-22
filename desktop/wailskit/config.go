@@ -164,9 +164,6 @@ type FullConfig struct {
 	StreamEncoder string `json:"streamEncoder"`
 	StreamFPS     int    `json:"streamFPS"`
 
-	KnightEnabled    bool   `json:"knightEnabled"`
-	KnightTrustLevel string `json:"knightTrustLevel"`
-
 	SidebarVisible *bool `json:"sidebarVisible"`
 
 	WorkDir string `json:"workDir"`
@@ -226,9 +223,6 @@ func GetFullConfig() (*FullConfig, error) {
 
 		StreamEncoder: cfg.Stream.HardwareEncoder,
 		StreamFPS:     cfg.Stream.FPS,
-
-		KnightEnabled:    cfg.KnightConfig.Enabled,
-		KnightTrustLevel: cfg.KnightConfig.TrustLevel,
 
 		SidebarVisible: cfg.UI.SidebarVisible,
 		WorkDir:        workDir,
@@ -431,12 +425,6 @@ func UpdateConfig(values map[string]interface{}) error {
 	if v, ok := values["a2aHost"].(string); ok {
 		cfg.A2A.Host = v
 	}
-	if v, ok := values["knightEnabled"].(bool); ok {
-		cfg.KnightConfig.Enabled = v
-	}
-	if v, ok := values["knightTrustLevel"].(string); ok {
-		cfg.KnightConfig.TrustLevel = v
-	}
 	if v, ok := values["sidebarVisible"].(bool); ok {
 		cfg.UI.SidebarVisible = &v
 	}
@@ -476,8 +464,6 @@ var updateConfigInstanceKeys = map[string]string{
 	"a2aDisabled":              "a2a",
 	"a2aPort":                  "a2a",
 	"a2aHost":                  "a2a",
-	"knightEnabled":            "knight",
-	"knightTrustLevel":         "knight",
 	"sidebarVisible":           "ui",
 }
 

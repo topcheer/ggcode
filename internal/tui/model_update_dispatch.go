@@ -112,7 +112,6 @@ func init() {
 	regUpdatePlain(func(m Model, msg etTunnelReadyMsg) (tea.Model, tea.Cmd) { return m.handleEtTunnelReadyMsg(msg) })
 	regUpdatePlain(func(m Model, msg etLoginAuthMsg) (tea.Model, tea.Cmd) { return m.handleEtLoginAuthMsg(msg) })
 	regUpdatePlain(func(m Model, msg etLoginDoneMsg) (tea.Model, tea.Cmd) { return m.handleEtLoginDoneMsg(msg) })
-	regUpdatePlain(func(m Model, msg knightStartupHintMsg) (tea.Model, tea.Cmd) { return m.handleKnightStartupHintMsg(msg) })
 	regUpdate(func(m Model, msg shellCommandStreamMsg, spinnerCmd tea.Cmd) (tea.Model, tea.Cmd) {
 		return m.handleShellCommandStreamMsg(msg, spinnerCmd)
 	})
@@ -127,11 +126,6 @@ func init() {
 	regUpdatePlain(func(m Model, msg restorePendingImagesMsg) (tea.Model, tea.Cmd) {
 		return m.handleRestorePendingImagesMsg(msg)
 	})
-	regUpdatePlain(func(m Model, msg knightTaskResultMsg) (tea.Model, tea.Cmd) { return m.handleKnightTaskResultMsg(msg) })
-	regUpdatePlain(func(m Model, msg knightProjectProposalResultMsg) (tea.Model, tea.Cmd) {
-		return m.handleKnightProjectProposalResultMsg(msg)
-	})
-	regUpdatePlain(func(m Model, msg knightTaskEventMsg) (tea.Model, tea.Cmd) { return m.handleKnightTaskEventMsg(msg) })
 	regUpdatePlain(func(m Model, msg initPromptCheckMsg) (tea.Model, tea.Cmd) {
 		m.initPromptActive = msg.needsInit
 		return m, nil

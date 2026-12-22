@@ -29,7 +29,6 @@ func frOnboardTexts() map[string]string {
 		"mode_auto":        "auto-exécuter, confirmer opérations risquées",
 		"mode_bypass":      "tout auto-exécuter",
 		"mode_autopilot":   "agent entièrement autonome",
-		"knight":           "Agent Knight：",
 		"a2a":              "Serveur A2A：",
 		"step_im":          "Configurer les canaux IM (Entrée pour terminer, S pour ignorer)",
 		"im_telegram":      "Telegram",

@@ -27,7 +27,6 @@ type OnboardResult struct {
 	APIKey         string
 	Model          string
 	Mode           string
-	Knight         bool
 	A2A            bool
 	IMAdapters     map[string]config.IMAdapterConfig
 	CustomProvider *CustomProviderConfig
@@ -105,7 +104,6 @@ type onboardModel struct {
 
 	optCursor int
 	optMode   int
-	optKnight bool
 	optA2A    bool
 
 	imCursor  int
@@ -240,7 +238,6 @@ func RunOnboard(cfg *config.Config) (*OnboardResult, error) {
 			APIKey:     om.apiKeyInput.Value(),
 			Model:      selectedModel,
 			Mode:       modeLabels[om.optMode],
-			Knight:     om.optKnight,
 			A2A:        om.optA2A,
 		}
 

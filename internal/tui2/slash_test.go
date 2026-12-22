@@ -530,35 +530,6 @@ func TestBatchFourSlashCommandsAndPanels(t *testing.T) {
 	waitForUI(t, app, "stream closed", func() bool { return sh.streamPanel == nil })
 }
 
-func TestKnightWorkbenchSectionsAndActions(t *testing.T) {
-	sim := newSim(t, 110, 32)
-	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
-	reportSection := ""
-	action := ""
-	sh := New(Options{
-		App: app, SessionName: "knight", Backend: &fakeBackend{},
-		OnKnightReport: func(section string) string {
-			reportSection = section
-			return "Knight " + section + " detail"
-		},
-		OnKnightAction: func(a string) (string, error) {
-			action = a
-			return "Knight " + a + " result", nil
-		},
-	})
-	startRun(t, app)
-	waitText(t, app, sim, "Ask a question")
-	typeAndEnter(sim, "/knight")
-	waitForUI(t, app, "knight panel", func() bool { return sh.knightPanel != nil })
-	if len(knightSections) != 8 {
-		t.Fatalf("knight sections = %d, want 8", len(knightSections))
-	}
-	clickText(t, sim, app, "budget")
-	waitForUI(t, app, "budget section detail", func() bool { return reportSection == "budget" })
-	clickText(t, sim, app, "Reflect")
-	waitForUI(t, app, "reflect action", func() bool { return action == "reflect" })
-}
-
 func TestUpdateReviewPanelCancelAndConfirm(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})

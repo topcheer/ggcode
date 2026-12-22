@@ -100,7 +100,7 @@ Feature: `tui2-ux-parity` · Scope: `internal/tui2`, `cmd/ggcode` wiring, shared
 **Audit scope (minimum):**
 - Sidebar/session list, session picker, model/provider picker, theme picker, command palette, find, history, notifications/toasts.
 - Agents/subagents/swarm panels, tasks, checkpoints, branches, files/diff, context/instructions, goals.
-- MCP, IM, skills, tools, plugins, hooks, cron, stats, usage, debug, lanchat, stream, impersonate, knight, update, onboarding.
+- MCP, IM, skills, tools, plugins, hooks, cron, stats, usage, debug, lanchat, stream, impersonate, update, onboarding.
 - Composer, slash completion, image preview, approval dialogs, ask-user dialogs, mobile share/session flows where applicable.
 
 ### R6 — Visual and interaction polish

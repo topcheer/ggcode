@@ -205,16 +205,6 @@ func (m *onboardModel) viewOptional() string {
 		cursor = "> "
 	}
 	onOff := m.tr("off")
-	if m.optKnight {
-		onOff = m.tr("on")
-	}
-	b.WriteString(fmt.Sprintf("  %s%s %s\n", cursor, m.tr("knight"), onOff))
-
-	cursor = "  "
-	if m.optCursor == 2 {
-		cursor = "> "
-	}
-	onOff = m.tr("off")
 	if m.optA2A {
 		onOff = m.tr("on")
 	}

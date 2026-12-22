@@ -69,9 +69,6 @@ func TestIssue2936NestedResetAllAffectedFields(t *testing.T) {
 		t.Fatalf("LoadWithInstance: %v", err)
 	}
 
-	cfg.KnightConfig.TrustLevel = "high"
-	cfg.KnightConfig.DailyTokenBudget = 1000
-	cfg.KnightConfig.IdleDelaySec = 60
 	cfg.SubAgents.MaxConcurrent = 5
 	cfg.SubAgents.Timeout = 2 * time.Minute
 	cfg.Swarm.MaxTeammatesPerTeam = 30
@@ -86,9 +83,6 @@ func TestIssue2936NestedResetAllAffectedFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	cfg2.KnightConfig.TrustLevel = ""
-	cfg2.KnightConfig.DailyTokenBudget = 0
-	cfg2.KnightConfig.IdleDelaySec = 0
 	cfg2.SubAgents.MaxConcurrent = 0
 	cfg2.SubAgents.Timeout = 0
 	cfg2.Swarm.MaxTeammatesPerTeam = 0
@@ -102,15 +96,6 @@ func TestIssue2936NestedResetAllAffectedFields(t *testing.T) {
 	cfg3, err := LoadWithInstance(globalPath, workspace)
 	if err != nil {
 		t.Fatalf("reload after reset: %v", err)
-	}
-	if cfg3.KnightConfig.TrustLevel != "" {
-		t.Errorf("knight.trust_level resurrected as %q", cfg3.KnightConfig.TrustLevel)
-	}
-	if cfg3.KnightConfig.DailyTokenBudget != 0 {
-		t.Errorf("knight.daily_token_budget resurrected as %d", cfg3.KnightConfig.DailyTokenBudget)
-	}
-	if cfg3.KnightConfig.IdleDelaySec != 0 {
-		t.Errorf("knight.idle_delay_sec resurrected as %d", cfg3.KnightConfig.IdleDelaySec)
 	}
 	if cfg3.SubAgents.MaxConcurrent != 0 {
 		t.Errorf("subagents.max_concurrent resurrected as %d", cfg3.SubAgents.MaxConcurrent)

@@ -10,7 +10,7 @@ DEFAULT_DIM_THRESHOLD = 0.10
 
 DIMENSIONS = [
     "success_delta", "pass_at_k", "time_improvement", "tool_reduction",
-    "turn_reduction", "skill_rate", "trust_score",
+    "turn_reduction", "trust_score",
 ]
 
 def dim_mean(window: list[dict], dim: str) -> float | None:

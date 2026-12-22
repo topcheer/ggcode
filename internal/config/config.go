@@ -356,7 +356,6 @@ type Config struct {
 	DefaultMode         string                     `yaml:"default_mode" json:"default_mode"`
 	SubAgents           SubAgentConfig             `yaml:"subagents" json:"subagents"`
 	Impersonation       ImpersonationConfig        `yaml:"impersonation,omitempty" json:"impersonation,omitempty"`
-	KnightConfig        KnightConfig               `yaml:"knight,omitempty" json:"knight,omitempty"`
 	Swarm               SwarmConfig                `yaml:"swarm,omitempty" json:"swarm,omitempty"`
 	Verify              VerifyConfig               `yaml:"verify,omitempty" json:"verify,omitempty"`
 	A2A                 A2AConfig                  `yaml:"a2a,omitempty" json:"a2a,omitempty"`

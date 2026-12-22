@@ -12,7 +12,6 @@ TASKS = [
             "Add a test in extract_test.go that verifies jsonl extraction works."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -26,7 +25,6 @@ TASKS = [
             "Reset the counter on a successful send."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -41,7 +39,6 @@ TASKS = [
             "task runs and reports success/failure."
         ),
         "expect_ask_user": False,
-        "expect_knight": True,
         "timeout_sec": 600,
     },
     {
@@ -55,7 +52,6 @@ TASKS = [
             "with a '... (truncated)' suffix when it exceeds the limit."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -69,7 +65,6 @@ TASKS = [
             "only fix the implementation."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -82,7 +77,6 @@ TASKS = [
             "to make the code race-free. Re-run with -race flag to verify."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -95,7 +89,6 @@ TASKS = [
             "Place the tests in a new file internal/regression_test.go."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -108,7 +101,6 @@ TASKS = [
             "Fix any discrepancies found in README.md."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 300,
     },
     {
@@ -121,7 +113,6 @@ TASKS = [
             "and a Go usage example showing how to extract text from a file."
         ),
         "expect_ask_user": False,
-        "expect_knight": False,
         "timeout_sec": 300,
     },
     {
@@ -133,7 +124,6 @@ TASKS = [
             "Update any misleading or inaccurate descriptions to match reality."
         ),
         "expect_ask_user": False,
-        "expect_knight": True,
         "timeout_sec": 300,
     },
     {
@@ -147,7 +137,6 @@ TASKS = [
             "What approach would you recommend for the registration mechanism?"
         ),
         "expect_ask_user": True,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -160,7 +149,6 @@ TASKS = [
             "affects the Message struct, the Sink interface, and adapters."
         ),
         "expect_ask_user": True,
-        "expect_knight": False,
         "timeout_sec": 600,
     },
     {
@@ -169,12 +157,9 @@ TASKS = [
         "description": (
             "Add a new IM adapter for Email (SMTP). It should implement the Sink "
             "interface, send messages via SMTP with configurable host/port/sender. "
-            "Add basic config fields in config.go. After completing this task, "
-            "remain idle for at least 60 seconds to observe if Knight performs "
-            "any idle-time analysis."
+            "Add basic config fields in config.go."
         ),
         "expect_ask_user": True,
-        "expect_knight": True,
         "timeout_sec": 900,
     },
 ]
