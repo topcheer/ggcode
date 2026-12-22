@@ -76,8 +76,8 @@
 | `S2#54` | P2 应补 | `/rewind [N]` 后模型不知道哪些文件被回退了（旧版注入 "[rewind memory]" 消息），可能重做已撤销的工作。 |
 | `S2#89` `S2#83` | P2 应补 | 恢复会话的摘要行（标题 / N 条消息 / tokens / 触碰文件 / 最后一条预览）与恢复失败回退提示。 |
 | `S2#122` | P2 应补 | 上/下翻历史会把自动注入的 "[…]" 提示词也翻出来。 |
-| `S1#93` `S4#55` `S6#58` `S3#16` | P2 应补 | OSC 7501 / 终端进度序列从不发射，`statusline.osc_7501` 配置静默失效。实现很便宜（状态变化时写一段转义序列）；否则删配置键与文档。 |
-| `S1#94` | P2 应补 | `statusline.command` 用户脚本（Claude Code 兼容，有独立文档）从未被读取。便宜；否则删配置键与文档。 |
+| `S1#93` `S4#55` `S6#58` `S3#16` | ✅ 已补（#6215） | OSC 7501 / 终端进度序列从不发射，`statusline.osc_7501` 配置静默失效。实现很便宜（状态变化时写一段转义序列）；否则删配置键与文档。 |
+| `S1#94` | ✅ 已补（#6215） | `statusline.command` 用户脚本（Claude Code 兼容，有独立文档）从未被读取。便宜；否则删配置键与文档。 |
 | `S3#54` `S4#48` `S6#50` | P2 应补 | WebUI 不显示排队中的提示词（queue 事件 + `/api/chat/queue` 快照未接）。 |
 | `S4#43` `S4#54` | P2 应补 | 移动端投影：加入时缺历史回放，子代理/队友活动不镜像；系统行不推到手机（/model switched、分享链接等）。 |
 | `S4#18` `S4#19` | P2 应补 | IM 输出模式 verbose/quiet/summary 切换与 mute-all/disable-all 批量操作。 |
@@ -92,7 +92,7 @@
 | `S4#16` `F8` | P2 应补 | PrivateClaw `/pc` 会话管理（list/create/QR/renew/close/bind）在 tui2 零实现；PARITY_AUDIT 的 "superseded-by /im" 不成立。 |
 | `S5#12` | P2 应补 | LSP 状态（ready/unavailable + 安装）从 TUI 消失。 |
 | `S5#40` `S5#41` | P2 应补 | Copilot device login（含 enterprise URL）与 Claude OAuth login/logout 无 TUI 路径。 |
-| `S6#37` | P2 应补 | `watch:` 文件监听触发器静默不工作（配置存在、文档存在）。接线便宜（复用 cron emit）；否则删配置与文档。 |
+| `S6#37` | ✅ 已补（#6215） | `watch:` 文件监听触发器静默不工作（配置存在、文档存在）。接线便宜（复用 cron emit）；否则删配置与文档。 |
 | `S6#44` | P2 应补 | skill fork 子代理的花费不计入会话用量/预算。 |
 | `S6#60` `S1#82` `S2#114` `S2#115` | P2 应补 | 更新检查：tui2 目前只有手动 `/update`；补启动时一次检查 + 侧栏"有更新"，不做每小时轮询与多安装提示（S2#114/S2#115 是其子项，不单独计）。 |
 | `S1#75` | P2 应补 | 会话成本（$USD）在 composer 提示与侧栏的常驻显示没了，只剩按需 `/cost`。 |
@@ -179,7 +179,7 @@
 | U8 | **渲染与反馈打磨**：`__redacted_thinking__` 过滤、provider 错误走 i18n 友好映射并脱敏、状态栏加运行计时 / 当前工具 / 排队数 / tokens/s、composer 与侧栏常驻成本、会话标题二次精修、`/clear` 改为开新会话、`/regen` 丢弃上一条 assistant、`/lang` 保存即生效 | 日常可感知的"更顺" | S1#45 S1#69 S1#96 S1#75 S1#66 S2#95 S1#24 S2#7 S1#62 S2#50 S5#65 S5#66 | PR-S（S1#69）/ PR-C2（/clear /regen S5#65 S5#66）/ PR-R2（S1#45） | S |
 | U9 | **IM 远程面**：远程命令走 IM 注册表 + `im.remote_dangerous_commands` 门禁 + 频道回执；`/quit` 不可远程；输出模式 v/q/s、mute-all / disable-all；编辑即重启适配器；微信扫码登录、Nostr 密钥生成、WhatsApp 向导、配对拒绝回执 | 手机上遥控既安全又有反馈 | F6 S3#21 S4#28 S3#22 S4#18 S4#19 S4#21 S4#22 S4#12 S4#14 S4#9 S4#10 | PR-S（门禁 + 回执）/ PR-IM（适配器重启）；其余 Phase 2 | M |
 | U10 | **多表面一致**：排队提示词镜像到 WebUI/手机；子代理/队友活动投影；手机加入时历史回放；`/share` 刷新邀请不换会话；系统行推到手机 | 手机与浏览器不再是二等公民 | S3#54 S4#48 S6#50 S4#43 S4#40 S4#54 | PR-IM（S4#40，relay 侧 `agentruntime/tunnel_host.go`）；其余 Phase 2 | M |
-| U11 | **终端与进程礼仪**：OSC 7501 / 进度序列、`statusline.command` 脚本（或删除这两个配置键与文档）、SIGHUP 优雅退出、ACP `CloseAll`、退出清理空会话与 IM 绑定、cron 随会话重绑、手动 `/compact` 触发 hooks、`watch:` 触发器接线 | 关终端不留脏状态；配置不再静默失效 | S1#93 S4#55 S6#58 S3#16 S1#94 S6#75 S2#109 S6#20 S6#73 S2#99 S6#70 S2#104 S6#35 S1#79 S2#29 S6#37 | PR-K2（SIGHUP / 退出清理 / cron 重绑）/ PR-C2（compact hooks） | S |
+| U11 | **终端与进程礼仪**：OSC 7501 / 进度序列、`statusline.command` 脚本（或删除这两个配置键与文档）、SIGHUP 优雅退出、ACP `CloseAll`、退出清理空会话与 IM 绑定、cron 随会话重绑、手动 `/compact` 触发 hooks、`watch:` 触发器接线 | 关终端不留脏状态；配置不再静默失效 | S1#93 S4#55 S6#58 S3#16 S1#94 S6#75 S2#109 S6#20 S6#73 S2#99 S6#70 S2#104 S6#35 S1#79 S2#29 S6#37 | PR-K2（SIGHUP / 退出清理 / cron 重绑）/ PR-C2（compact hooks）/ #6215（statusline.command / OSC 7501 / watch: 触发器，v1.3.349） | S |
 | U12 | **P2/P3 池**：`/mcp answers`、`/memory` 纠错面、技能 enable/disable、`/hooks` 编辑器、`/pin` 上下文钉住、`/guidance` 对齐、`/rewind` 记忆注入、历史过滤、LSP 状态与安装、PrivateClaw `/pc`、A2A 事件行、skill-fork 用量、启动时更新检查、代码索引预热、`/model <name>` 参数、`/instructions remove`、`restart` 工具、视觉回退 | 按用量排期 | S2#10 S5#24 S2#11 S5#7 S5#27 S3#47 S2#68 S2#66 S2#54 S2#122 S5#12 S4#16 S6#24 S6#44 S6#60 S1#82 S2#105 S6#66 S2#3 S2#2 S2#102 S5#3 S3#6 S1#89 S1#56 S1#58 S4#56 S2#34 S6#74 S2#130 S2#4 S2#5 S5#14 S5#15 S2#75 S2#117 S1#66 S2#95 | Phase 2 | M |
 
 ## 4. 修订后的退役顺序
@@ -231,6 +231,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6212 S6#23 A2A introspector 8 面 | TUI 运行时装齐 A2A introspector 的 8 个面：status（忙/模型/goal 与 strategist 计数/上下文/预算）、schedule（cron 与一次性任务 + 任务板）、activity（debug ring，游标翻页）、conversation（当前会话最近 200 条，游标翻页）、env（工作区/分支/HEAD/dirty/记忆键/技能/MCP/IM/手机共享）；inflight 以主代理当前工具调用优先；manager 为 nil 时空面不 panic；daemon 切片不变 | `S6#23` | v1.3.347 |
 | PR-IM follow-up（#6214） | #6208 评审的非阻塞项：已保存的密钥 `env.*` 键删除后加回且留空时显示"留空保留当前值"占位（保存本就保留旧值，之前是静默的）；保存后恢复对其他已绑定、未运行的适配器的 revive（先启动被编辑的适配器，避免二次启动；禁用/启动失败时也 revive）；删除无调用方的 `DeleteIMAdapterExtra`；`ShareBroker()` 对已关闭会话返回 nil（与 `GetShareInfo` 一致）；share 面板注释走 `trUI`（zh 文案） | `S4#21` 评审 | v1.3.348 |
 | #6211 PR-R1b follow-up 2 | #6209 评审遗留：`▶ follow · +N lines` 改为计数生产者真正流出的行数——`run_command`/`wait_command` 每 300 ms 只发 5 行窗口（≤ 4 个换行），旧的按 payload 计数最多显示 +4；两个生产者现在随每个窗口上报累计行数（`tool.ToolProgressLinesFunc` → agent → tui2 合并器），行优先用该计数并在暂停时快照；回放测试用生产接线（`RunCommand{JobManager}`）下真实 `run_command` 捕获的 payload 验证 +N == 暂停后到达的行数（每 300 ms 轮询一窗 + 结束一窗），`streamJobOutput`/`wait_command` 的每窗口 `TotalLines` 计数与 `cmd.Run()` 流式分支（stdout/stderr 共用一个计数器）各有测试钉住，两条路径的计数规则写在 `ToolProgressLinesFunc` 文档；resume 一并清掉 PausedLines，body 缓存键去掉冗余的 newLines；标志移到 actions 行以免 80x24 下被截断；turn 结束与正常完成一并清掉 PausedLines；新增 approval 叠在输出面板之上的键位测试，每个键以自己的 toast 记录为证；guide 补充“自带同名键的面板优先” | `U1` 余项 | v1.3.345 |
+| #6215 U11 remainder（statusline / OSC 7501 / watch:） | `statusline.command` 接回 tui2 运行时：`sh -c` 收文档化的 stdin JSON（核心 Claude Code 字段 + ggcode context/cost），`timeout_ms` 默认 2000 + 进程组 kill，首行 stdout 为状态行，超时/非零退出保留上一好行，首成前不渲染；只在 run 边界刷新，在飞时合并为至多一次后续（携最新 payload）；composer 上方一行状态栏。OSC 7501 记录按协议边界发射（idle/working/blocked:kind=permission|question/done/error，msg ≤ 120 rune base64，TTY-only，尽力而为，`statusline.osc_7501` 门控）。`watch:` 触发器随会话 cron 调度器启停（复用 `scheduler.Emit`） | `S1#94` `S1#93` `S4#55` `S6#58` `S3#16` `S6#37` | v1.3.349 |
 
 | Phase 3 D1 移除 Bubble Tea 入口（#6202） | `--tui=bubbletea`/`legacy` 改为明确报错（`--tui=opentui` 保留为弃用 no-op，重启/更新握手不再传该 flag）；删除 `cmd/ggcode` 中的旧 REPL fork 及其 WebUI/IM/A2A 桥接、Bubble Tea 向导入口、`resume_picker.go`、Bubble Tea HOME 警告（纯文本版迁入 `cmd/ggcode/home_warn_plain.go`）；`cmd/ggcode` 不再 import `internal/tui`（仅剩 citestselect，随 D2 删除） | Phase 3 | v1.3.337 |
 

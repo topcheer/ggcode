@@ -94,6 +94,8 @@ func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp ch
 		selected: make([]map[int]bool, len(req.Questions)),
 		freeform: make([]string, len(req.Questions)),
 	}
+	// The questionnaire is the protocol's blocked:kind=question boundary.
+	s.osc.blocked(oscKindQuestion, "Question: "+req.Title)
 	for i := range st.selected {
 		st.selected[i] = map[int]bool{}
 	}
@@ -118,6 +120,7 @@ func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp ch
 		}
 		s.toast("Question cancelled", th.Warning)
 		if s.running {
+			s.osc.working()
 			s.SetStatus("Resuming run\u2026")
 		} else {
 			s.SetStatus("Ready")
@@ -376,6 +379,7 @@ func (s *Shell) resolveAskUser(st *askUserState, status string) {
 		s.opts.OnAskUserResolved(st.id, st.req, out)
 	}
 	if s.running {
+		s.osc.working()
 		s.SetStatus("Resuming run\u2026")
 	} else {
 		s.SetStatus("Ready")

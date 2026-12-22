@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/filemention"
 	ggimage "github.com/topcheer/ggcode/internal/image"
@@ -247,6 +248,12 @@ type Options struct {
 	OnSettingsSave    func(SettingsInput) error
 	PluginProvider    func() []PluginInfo
 	Theme             *Theme
+	// StatusLine enables the user-scripted status line (docs/guide/statusline.md):
+	// a command runs at run boundaries and its first stdout line renders as a
+	// persistent bar above the composer; OSC7501 emits the OSC 7501 program-status
+	// records at state transitions. The zero value keeps both off (no node, no
+	// process, no write).
+	StatusLine config.StatusLineConfig
 }
 
 type queuedPrompt struct {
@@ -364,6 +371,14 @@ type Shell struct {
 	meterCompact bool
 	meterInfo    SessionInfo
 	meterInfoSet bool
+	// statusLine is the user-scripted status line runner (nil when
+	// statusline.command is unset); statusLineBar is its one-line widget above
+	// the composer, hidden until the first successful refresh.
+	statusLine    *statusLineRunner
+	statusLineBar *widgets.Text
+	// osc emits the OSC 7501 program-status records (nil-safe no-op when
+	// statusline.osc_7501 is unset).
+	osc *oscStatus
 
 	entries     []*Entry
 	nextEntryID int
@@ -717,6 +732,9 @@ func New(opts Options) *Shell {
 	body := s.buildBody(root)
 	_ = body
 	s.buildSlashBar(root)
+	if command := strings.TrimSpace(opts.StatusLine.Command); command != "" {
+		s.statusLine = newStatusLineRunner(command, time.Duration(opts.StatusLine.TimeoutMS)*time.Millisecond, s.statusLineDelivered)
+	}
 	s.buildComposer(root)
 	s.buildStatus(root)
 	s.bindKeys()
@@ -741,6 +759,9 @@ func New(opts Options) *Shell {
 		s.scheduleDraftSave(draft)
 	}
 	s.app.Focus(s.composer.Node)
+	// Startup is the idle boundary of the OSC 7501 protocol.
+	s.osc = newOSCStatus(opts.StatusLine.OSC7501)
+	s.osc.idle()
 	s.app.OnResize(s.handleResize)
 	if w, _ := s.app.Size(); w > 0 {
 		s.applySidebarAuto(w)
@@ -1189,6 +1210,7 @@ func (s *Shell) buildBody(root *core.Node) *core.Node {
 
 func (s *Shell) buildComposer(root *core.Node) {
 	th := s.theme
+	s.buildStatusLineBar(root)
 	s.composerPreview = core.NewNode("tui2.composer.preview")
 	s.composerPreview.Style.Direction = core.Column
 	s.composerPreview.Style.FlexShrink = 0
@@ -3761,6 +3783,8 @@ func (s *Shell) startTurnAs(prompt string, images []attachedImage, origin string
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	s.running = true
+	s.osc.working()
+	s.refreshStatusLine()
 	if s.opts.OnTurnStart != nil {
 		s.opts.OnTurnStart()
 	}
@@ -3908,6 +3932,8 @@ func (s *Shell) finishTurn(turn int, err error) {
 	s.resetStreamPending(turn)
 	s.activeTurn.Store(0)
 	s.updateInfo()
+	s.osc.outcome(failed, canceled)
+	s.refreshStatusLine()
 	if s.opts.OnTurnFinished != nil {
 		s.opts.OnTurnFinished(failed, canceled)
 	}

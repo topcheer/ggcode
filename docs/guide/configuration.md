@@ -333,7 +333,9 @@ watch:
 - Detection is polling-based (2s interval, no fsnotify dependency), so it
   behaves identically on macOS/Linux/Windows.
 - Triggers are configuration-driven (not persisted like cron jobs) and are
-  active in both the interactive TUI and daemon sessions.
+  active in both the interactive TUI and daemon sessions; the TUI runtime
+  starts the poller with its session cron scheduler and stops it on exit
+  (v1.3.349).
 
 ## Idle Maintenance (Sleep-Time Compute)
 
