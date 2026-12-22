@@ -1,15 +1,14 @@
 package main
 
 import (
+	"github.com/topcheer/ggcode/internal/uilang"
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/config"
-
-	"github.com/topcheer/ggcode/internal/tui"
 )
 
-var plainCatalogs = map[tui.Language]map[string]string{
-	tui.LangEnglish: {
+var plainCatalogs = map[uilang.Language]map[string]string{
+	uilang.LangEnglish: {
 		"banner":             "ggcode linear frontend (no TUI) - /help for commands, Ctrl-D to exit",
 		"askuser.off":        "[plain] ask_user disabled - the agent ends its turn and you answer by typing the next line",
 		"notice":             "[notice]",
@@ -78,7 +77,7 @@ var plainCatalogs = map[tui.Language]map[string]string{
 		"setkey.ok":          "[plain] api key set on endpoint %q",
 		"setkey.savefail":    "[plain] api key set but not persisted:",
 	},
-	tui.LangZhCN: {
+	uilang.LangZhCN: {
 		"banner":             "ggcode 线性前端（无 TUI）- /help 查看命令，Ctrl-D 退出",
 		"askuser.off":        "[plain] ask_user 已禁用 - 模型结束回合后，输入下一行即是你的回答",
 		"notice":             "[提示]",
@@ -149,25 +148,25 @@ var plainCatalogs = map[tui.Language]map[string]string{
 	},
 }
 
-var plainLang = tui.LangEnglish
+var plainLang = uilang.LangEnglish
 
-func plainTr(lang tui.Language, key string) string {
+func plainTr(lang uilang.Language, key string) string {
 	if c, ok := plainCatalogs[lang]; ok {
 		if v, ok := c[key]; ok {
 			return v
 		}
 	}
-	if v, ok := plainCatalogs[tui.LangEnglish][key]; ok {
+	if v, ok := plainCatalogs[uilang.LangEnglish][key]; ok {
 		return v
 	}
 	return key
 }
 
-func plainLangFromConfig(cfgLanguage string) tui.Language {
+func plainLangFromConfig(cfgLanguage string) uilang.Language {
 	if strings.TrimSpace(cfgLanguage) == "" {
-		return tui.LangEnglish
+		return uilang.LangEnglish
 	}
-	return tui.NormalizeLanguage(cfgLanguage)
+	return uilang.NormalizeLanguage(cfgLanguage)
 }
 
 func cfgLang(cfg *config.Config) string {

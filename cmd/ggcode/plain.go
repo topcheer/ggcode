@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"github.com/topcheer/ggcode/internal/uilang"
 	"io"
 	"os"
 	"os/exec"
@@ -21,7 +22,6 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/tool"
-	"github.com/topcheer/ggcode/internal/tui"
 	"golang.org/x/term"
 )
 
@@ -186,8 +186,8 @@ func handlePlainCommand(line string, ag *agent.Agent, cfg *config.Config) bool {
 			fmt.Println(plainTr(plainLang, "lang.usage"))
 			return false
 		}
-		next := tui.NormalizeLanguage(args[0])
-		if next != tui.LangEnglish && next != tui.LangZhCN {
+		next := uilang.NormalizeLanguage(args[0])
+		if next != uilang.LangEnglish && next != uilang.LangZhCN {
 			fmt.Println(plainTr(plainLang, "lang.unknown"), args[0])
 			return false
 		}

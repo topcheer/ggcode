@@ -1,16 +1,16 @@
 package main
 
 import (
+	"github.com/topcheer/ggcode/internal/uilang"
 	"sort"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/config"
-	"github.com/topcheer/ggcode/internal/tui"
 )
 
 func TestPlainCatalogKeyParity(t *testing.T) {
-	en := plainCatalogs[tui.LangEnglish]
-	zh := plainCatalogs[tui.LangZhCN]
+	en := plainCatalogs[uilang.LangEnglish]
+	zh := plainCatalogs[uilang.LangZhCN]
 	if len(en) == 0 || len(zh) == 0 {
 		t.Fatalf("catalogs must be non-empty (en=%d zh=%d)", len(en), len(zh))
 	}
@@ -32,30 +32,30 @@ func TestPlainCatalogKeyParity(t *testing.T) {
 }
 
 func TestPlainTrFallback(t *testing.T) {
-	if got := plainTr(tui.LangEnglish, "banner"); got == "" || got == "banner" {
+	if got := plainTr(uilang.LangEnglish, "banner"); got == "" || got == "banner" {
 		t.Errorf("en lookup failed: %q", got)
 	}
-	if got := plainTr(tui.LangZhCN, "banner"); got == "" || got == "banner" {
+	if got := plainTr(uilang.LangZhCN, "banner"); got == "" || got == "banner" {
 		t.Errorf("zh lookup failed: %q", got)
 	}
 
-	if got := plainTr(tui.Language("fr"), "banner"); got != plainTr(tui.LangEnglish, "banner") {
+	if got := plainTr(uilang.Language("fr"), "banner"); got != plainTr(uilang.LangEnglish, "banner") {
 		t.Errorf("unsupported language must fall back to en, got %q", got)
 	}
 
-	if got := plainTr(tui.LangEnglish, "no.such.key"); got != "no.such.key" {
+	if got := plainTr(uilang.LangEnglish, "no.such.key"); got != "no.such.key" {
 		t.Errorf("unknown key must echo the key, got %q", got)
 	}
 }
 
 func TestPlainLangFromConfig(t *testing.T) {
-	if got := plainLangFromConfig(""); got != tui.LangEnglish {
+	if got := plainLangFromConfig(""); got != uilang.LangEnglish {
 		t.Errorf("empty config language = %q, want en", got)
 	}
-	if got := plainLangFromConfig("zh_CN.UTF-8"); got != tui.LangZhCN {
+	if got := plainLangFromConfig("zh_CN.UTF-8"); got != uilang.LangZhCN {
 		t.Errorf("POSIX locale zh_CN.UTF-8 = %q, want zh-CN", got)
 	}
-	if got := plainLangFromConfig("en"); got != tui.LangEnglish {
+	if got := plainLangFromConfig("en"); got != uilang.LangEnglish {
 		t.Errorf("en = %q, want en", got)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/topcheer/ggcode/internal/uilang"
 	"io"
 	"os"
 	"path/filepath"
@@ -159,9 +160,9 @@ func NewRootCmd() *cobra.Command {
 			if !bypassFlag {
 				wd, _ := os.Getwd()
 				if home, err := os.UserHomeDir(); err == nil && wd == home {
-					lang := tui.LangEnglish
+					lang := uilang.LangEnglish
 					if cfg.Language != "" {
-						lang = tui.NormalizeLanguage(cfg.Language)
+						lang = uilang.NormalizeLanguage(cfg.Language)
 					}
 
 					var confirmed bool
