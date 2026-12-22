@@ -12,7 +12,7 @@ func TestStreamingProgressWriterFlushEmptyNoEmit(t *testing.T) {
 	var count int
 	progress := func(_, _, _ string) { count++ }
 	var buf bytes.Buffer
-	w := newStreamingProgressWriter(&buf, nil, progress)
+	w := newStreamingProgressWriter(&buf, nil, commandProgress{text: progress}, new(int64))
 	w.flush()
 	if count != 0 {
 		t.Fatalf("flush with no lines must not emit, got %d", count)
@@ -29,7 +29,7 @@ func TestStreamingProgressWriterFlushEmitsThrottledTail(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	w := newStreamingProgressWriter(&buf, nil, progress)
+	w := newStreamingProgressWriter(&buf, nil, commandProgress{text: progress}, new(int64))
 
 	w.Write([]byte("first line\n"))
 	w.Write([]byte("last burst line\n"))
@@ -63,7 +63,7 @@ func TestStreamingProgressWriterFlushThenWrite(t *testing.T) {
 		mu.Unlock()
 	}
 	var buf bytes.Buffer
-	w := newStreamingProgressWriter(&buf, nil, progress)
+	w := newStreamingProgressWriter(&buf, nil, commandProgress{text: progress}, new(int64))
 	w.Write([]byte("a\n"))
 	w.flush()
 	w.lastEmit = time.Time{}

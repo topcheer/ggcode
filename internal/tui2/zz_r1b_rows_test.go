@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -265,35 +267,102 @@ func TestRunningRowPauseClearsWhenTheCallEnds(t *testing.T) {
 	}
 }
 
-// The "+N lines" sign counts streamed lines on the uncapped output: past the
-// 8 KiB tail both windows hold the same number of lines, so counting the
-// tails would read zero for a chatty log.
-func TestPausedRowCountsLinesPastTheOutputCap(t *testing.T) {
+// The "+N lines" sign must hold on the payloads the shipped producer emits.
+// run_command streams a 5-line window at most every 300 ms, so a 300-line
+// command arrives as ~18 windows of at most 4 newlines each; counting the
+// windows would read at most +4 however long the stream. The producer reports
+// its cumulative line count next to every window (tool.ToolProgressLinesFunc),
+// and the row prefers it. Captured from the real RunCommand and replayed
+// through ApplyToolProgress with alt+p at the halfway window, the sign must
+// read exactly the lines that arrived after the pause.
+func TestPausedRowCountsLinesFromRealRunCommandPayloads(t *testing.T) {
+	type emit struct {
+		text  string
+		lines int
+	}
+	var emits []emit
+	ctx := context.WithValue(context.Background(), toolpkg.ToolProgressKey{}, toolpkg.ToolProgressFunc(
+		func(_, _, output string) { emits = append(emits, emit{text: output}) },
+	))
+	ctx = context.WithValue(ctx, toolpkg.ToolProgressLinesKey{}, toolpkg.ToolProgressLinesFunc(
+		func(_ string, n int) {
+			// The count follows its window; a count without one still records.
+			if len(emits) > 0 && emits[len(emits)-1].lines == 0 {
+				emits[len(emits)-1].lines = n
+				return
+			}
+			emits = append(emits, emit{lines: n})
+		},
+	))
+	rc := toolpkg.RunCommand{WorkingDir: t.TempDir()}
+	input := json.RawMessage(`{"command": "for i in $(seq 1 300); do echo line-$i; sleep 0.01; done", "timeout": 60}`)
+	if _, err := rc.Execute(ctx, input); err != nil {
+		t.Fatalf("run_command: %v", err)
+	}
+	// Producer contract: windows of at most 5 lines, each carrying a
+	// monotonically growing cumulative count that ends at the stream's length.
+	if len(emits) < 10 {
+		t.Fatalf("a 300-line command at 10 ms per line must emit ~18 windows, got %d", len(emits))
+	}
+	for i, e := range emits {
+		if e.text == "" || e.lines <= 0 {
+			t.Fatalf("window %d must carry text and count: %+v", i, e)
+		}
+		if n := strings.Count(e.text, "\n"); n > 4 {
+			t.Fatalf("window %d carries %d newlines, want a 5-line window at most", i, n)
+		}
+		if i > 0 && e.lines < emits[i-1].lines {
+			t.Fatalf("window %d count %d is below the previous %d", i, e.lines, emits[i-1].lines)
+		}
+	}
+	if last := emits[len(emits)-1].lines; last != 300 {
+		t.Fatalf("final cumulative count = %d, want 300", last)
+	}
+
+	// Replay into the row the way the coalescer delivers updates (UI thread).
 	sim := newSim(t, 110, 40)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
-	sh := startStreamingTool(t, app, sim, streamingToolBackend(make(chan struct{}), nil), "tool-pause-cap")
-	// 300 lines of 40 bytes = 12 KB, past the cap the row keeps.
-	big := func(n int) string {
-		var b strings.Builder
-		for i := 1; i <= n; i++ {
-			fmt.Fprintf(&b, "line-%036d\n", i)
+	sh := startStreamingTool(t, app, sim, streamingToolBackend(make(chan struct{}), nil), "tool-pause-replay")
+	half := len(emits) / 2
+	uiEval(t, app, func() bool {
+		for i := 0; i < half; i++ {
+			sh.ApplyToolProgress("t1", "bash", emits[i].text, emits[i].lines)
 		}
-		return b.String()
-	}
-	sh.ToolProgress("t1", "bash", big(300))
+		return true
+	})
 	waitText(t, app, sim, "⏸ pause") // the pause affordance needs streamed output
 	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt)
 	waitForUI(t, app, "row paused", func() bool {
 		e := sh.newestRunningTool(nil)
-		return e != nil && e.Tool.Paused && e.Tool.PausedLines == 300
+		return e != nil && e.Tool.Paused && e.Tool.PausedLines == emits[half-1].lines
 	})
-	if got := uiEval(t, app, func() int {
-		return len(sh.newestRunningTool(nil).Tool.Output)
-	}); got > maxToolOutput {
+	uiEval(t, app, func() bool {
+		for i := half; i < len(emits); i++ {
+			sh.ApplyToolProgress("t1", "bash", emits[i].text, emits[i].lines)
+		}
+		return true
+	})
+	want := 300 - emits[half-1].lines
+	if want < 100 {
+		t.Fatalf("the replay leaves only %d lines after the pause; want a long tail", want)
+	}
+	waitText(t, app, sim, fmt.Sprintf("+%d lines", want))
+	e := sh.newestRunningTool(nil)
+	if e.Tool.OutputLines != 300 || e.Tool.PausedLines != emits[half-1].lines {
+		t.Fatalf("OutputLines=%d PausedLines=%d, want 300 and %d", e.Tool.OutputLines, e.Tool.PausedLines, emits[half-1].lines)
+	}
+	if got := len(e.Tool.Output); got > maxToolOutput {
 		t.Fatalf("the row keeps the capped tail: %d bytes", got)
 	}
-	sh.ToolProgress("t1", "bash", big(900))
-	waitText(t, app, sim, "+600 lines")
+	// Window-only payloads (a producer without the count) still fall back to
+	// counting the window, so a plain producer's sign stays small but true.
+	uiEval(t, app, func() bool {
+		sh.ApplyToolProgress("t1", "bash", "[...] x\ny", 0)
+		return true
+	})
+	if got := uiEval(t, app, func() int { return sh.newestRunningTool(nil).Tool.OutputLines }); got != 1 {
+		t.Fatalf("a payload without a count is counted itself: OutputLines=%d, want 1", got)
+	}
 }
 
 // (c) inline abort: ctrl+x and the row's abort segment cancel the run through

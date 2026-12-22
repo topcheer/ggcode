@@ -104,6 +104,62 @@ func TestToolProgressCoalescerRearmsWhileFlushing(t *testing.T) {
 	}
 }
 
+// A producer reports its cumulative line count right after its window; one
+// flush delivers both for the tool, whichever order they were staged in, and
+// a count without a window is still delivered.
+func TestToolProgressCoalescerMergesLinesWithWindow(t *testing.T) {
+	timers := &fakeTimers{}
+	var batches [][]toolProgressUpdate
+	c := newToolProgressCoalescer(func(b []toolProgressUpdate) { batches = append(batches, b) })
+	c.after = timers.after
+
+	c.stage("t1", "run_command", "[...] a\nb")
+	c.stageLines("t1", 120)
+	c.stageLines("t2", 7)
+	c.stage("", "ignored", "x")
+	c.stageLines("", 9)
+	if got := timers.pending(); got != 1 {
+		t.Fatalf("one flush must be scheduled, got %d", got)
+	}
+	timers.fire()
+	if len(batches) != 1 || len(batches[0]) != 2 {
+		t.Fatalf("one batch with two tools expected, got %d batches / %d entries", len(batches), len(batches[0]))
+	}
+	byID := map[string]toolProgressUpdate{}
+	for _, u := range batches[0] {
+		byID[u.toolID] = u
+	}
+	if u := byID["t1"]; u.toolName != "run_command" || u.output != "[...] a\nb" || u.lines != 120 {
+		t.Fatalf("window and count must travel together: %+v", u)
+	}
+	if u := byID["t2"]; u.output != "" || u.lines != 7 {
+		t.Fatalf("a count without a window must still be delivered: %+v", u)
+	}
+	// Within one pending entry the count survives a newer window, and a count
+	// staged first is kept for the window that follows (either order).
+	c.stageLines("t1", 120)
+	c.stage("t1", "run_command", "[...] c")
+	if u := c.pending["t1"]; u.output != "[...] c" || u.lines != 120 {
+		t.Fatalf("a newer window must keep the pending count: %+v", u)
+	}
+	c.stage("t3", "wait_command", "[...] d")
+	c.stageLines("t3", 5)
+	if u := c.pending["t3"]; u.output != "[...] d" || u.lines != 5 {
+		t.Fatalf("a count staged after its window must land on it: %+v", u)
+	}
+	timers.fire()
+	if len(batches) != 2 || len(batches[1]) != 2 {
+		t.Fatalf("second batch with two tools expected, got %d batches / %d entries", len(batches), len(batches[len(batches)-1]))
+	}
+	for _, u := range batches[1] {
+		if (u.toolID == "t1" && (u.output != "[...] c" || u.lines != 120)) || (u.toolID == "t3" && (u.output != "[...] d" || u.lines != 5)) {
+			t.Fatalf("window and count must travel together: %+v", u)
+		}
+	}
+	var nilCoalescer *toolProgressCoalescer
+	nilCoalescer.stageLines("t1", 1) // must not panic
+}
+
 func TestToolProgressCoalescerNilAndEmptyIgnored(t *testing.T) {
 	var nilCoalescer *toolProgressCoalescer
 	nilCoalescer.stage("t1", "bash", "x") // must not panic
@@ -136,7 +192,7 @@ func TestOpenTUIWiresToolProgressAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read tui2_tool_progress.go: %v", err)
 	}
-	for _, want := range []string{"ag.SetToolProgressCallback(coalescer.stage)", "ag.SetVerifyCallbacks(sh.VerifyProgress, sh.VerifyResult)"} {
+	for _, want := range []string{"ag.SetToolProgressCallback(coalescer.stage)", "ag.SetToolProgressLinesCallback(coalescer.stageLines)", "ag.SetVerifyCallbacks(sh.VerifyProgress, sh.VerifyResult)"} {
 		if !strings.Contains(string(impl), want) {
 			t.Fatalf("tui2_tool_progress.go must contain %q", want)
 		}

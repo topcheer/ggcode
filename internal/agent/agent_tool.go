@@ -499,6 +499,33 @@ func auditInvariantWarn(toolName, id string) {
 	debug.Log("agent", "[invariants] WARN %s on %s", id, toolName)
 }
 
+// withToolProgress installs the agent's tool-progress callbacks for one tool
+// call, pinned to the call's id: the text window (tool.ToolProgressFunc)
+// and, when the consumer wants it, the producer's cumulative line count
+// (tool.ToolProgressLinesFunc). A context that already carries a progress
+// source is left alone.
+func (a *Agent) withToolProgress(ctx context.Context, toolID string) context.Context {
+	if a.onToolProgress == nil || ctx.Value(tool.ToolProgressKey{}) != nil {
+		return ctx
+	}
+	fn := a.onToolProgress
+	ctx = context.WithValue(ctx, tool.ToolProgressKey{}, tool.ToolProgressFunc(
+		func(_, toolName, output string) {
+			a.midToolInterruptCheckpoint(toolName)
+			fn(toolID, toolName, output)
+		},
+	))
+	if a.onToolProgressLines != nil {
+		linesFn := a.onToolProgressLines
+		ctx = context.WithValue(ctx, tool.ToolProgressLinesKey{}, tool.ToolProgressLinesFunc(
+			func(_ string, lines int) {
+				linesFn(toolID, lines)
+			},
+		))
+	}
+	return ctx
+}
+
 func (a *Agent) executeToolInner(ctx context.Context, tc provider.ToolCallDelta) tool.Result {
 	if err := ctx.Err(); err != nil {
 		return tool.Result{Content: err.Error(), IsError: true}
@@ -512,16 +539,7 @@ func (a *Agent) executeToolInner(ctx context.Context, tc provider.ToolCallDelta)
 	}()
 	ctx = toolCtx
 
-	if a.onToolProgress != nil && ctx.Value(tool.ToolProgressKey{}) == nil {
-		fn := a.onToolProgress
-		toolID := tc.ID
-		ctx = context.WithValue(ctx, tool.ToolProgressKey{}, tool.ToolProgressFunc(
-			func(_, toolName, output string) {
-				a.midToolInterruptCheckpoint(toolName)
-				fn(toolID, toolName, output)
-			},
-		))
-	}
+	ctx = a.withToolProgress(ctx, tc.ID)
 
 	if tc.Name == ToolSearchToolName && a.toolSearch != nil {
 		a.syncToolSearch(nil)

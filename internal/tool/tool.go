@@ -16,7 +16,23 @@ import (
 
 type ToolProgressKey struct{}
 
+// ToolProgressFunc streams a tool's partial output while it runs. output is
+// a short tail WINDOW of the output so far (run_command emits at most the
+// last 5 lines, at most every 300 ms), never the whole stream.
 type ToolProgressFunc func(toolID, toolName, output string)
+
+// ToolProgressLinesKey carries ToolProgressLinesFunc; absent means the
+// consumer does not read line counts (nil func, no cost).
+type ToolProgressLinesKey struct{}
+
+// ToolProgressLinesFunc reports the cumulative number of output lines a
+// streaming producer has written so far. The text window cannot carry it -
+// a 5-line window holds at most 4 newlines however long the stream - so a
+// producer that windows its output calls this right after the matching
+// ToolProgressFunc emit, with the same toolID ("" = the current call). A
+// consumer that shows "N lines since X" uses it instead of counting the
+// window.
+type ToolProgressLinesFunc func(toolID string, lines int)
 
 type Result struct {
 	Content             string             `json:"content"`
