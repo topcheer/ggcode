@@ -71,6 +71,14 @@ static void gg_handoff_abandon(gg_handoff *h) {
     gg_handoff_release(h);
 }
 
+// Allocation failed before the completion block could be scheduled: no block
+// will ever drop the second reference, so both are released here. abandon
+// alone leaves the struct alive (the leak the #6162 follow-up review noted).
+static void gg_handoff_discard(gg_handoff *h) {
+    gg_handoff_abandon(h);
+    gg_handoff_release(h);
+}
+
 // The block stores its +1 result, or releases it when the waiter is gone, and
 // drops its own reference.
 static void gg_handoff_store(gg_handoff *h, void *result) {
@@ -306,7 +314,7 @@ static SCShareableContent *gg_shareable_content(double timeout_s, bool refresh) 
         gg_handoff *h = gg_handoff_new(gg_release_nsobject);
         dispatch_semaphore_t sem = dispatch_semaphore_create(0);
         if (!h || !sem) { // allocation failure: fail the fetch, never block without a slot
-            if (h) gg_handoff_abandon(h);
+            if (h) gg_handoff_discard(h);
             [lock unlock];
             return nil;
         }
@@ -387,7 +395,7 @@ static CGImageRef gg_capture_sck(uint32_t display_id, int tw, int th, double tim
                     }
                     dispatch_release(sem);
                 } else if (h) {
-                    gg_handoff_abandon(h); // nothing to wait on; the slot must not leak
+                    gg_handoff_discard(h); // no block was scheduled: drop both references
                 }
                 [filter release];
                 [cfg release];
@@ -471,7 +479,7 @@ static CGImageRef gg_capture_window_sck(int pid, const char *title, double x, do
                 }
                 dispatch_release(sem);
             } else if (h) {
-                gg_handoff_abandon(h); // nothing to wait on; the slot must not leak
+                gg_handoff_discard(h); // no block was scheduled: drop both references
             }
             [filter release];
             [cfg release];
