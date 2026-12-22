@@ -14,7 +14,7 @@ const helpTextZH = `# 键盘快捷键
 - **Shift+Tab** 切换权限模式
 - **Alt+M** 切换模型 · **Ctrl+G** 切换推理强度
 - **Alt+↑/↓** 上一个/下一个会话
-- **Ctrl+N** 新建会话 · **Ctrl+L** 清空对话
+- **Ctrl+N / Ctrl+L** 新建会话
 - **Ctrl+V** 粘贴图片或文本 · **Ctrl+Shift+C** 复制 · **Alt+I** 图片 · **Alt+C** 复制回复 · **Ctrl+Q** 退出
 - 审批：**y** 允许 · **a** 总是允许 · **n/Esc** 拒绝 · 提问：**↑↓/Space/Enter**
 - **Ctrl+C** 按一次关闭面板 · 按两次退出/停止运行
@@ -23,7 +23,7 @@ const helpTextZH = `# 键盘快捷键
 
 - 输入 **/** 显示内联命令建议 · **↑↓** 选择 · **Tab** 补全
 - **/help** — 帮助 · **/onboard** — 重新打开设置
-- **/clear** — 清空当前对话
+- **/clear** — 新建会话（/new 的别名）
 - **/new** — 新建会话
 - **/find** — 在当前对话中查找
 - **/history** — 回忆之前的提示
@@ -85,7 +85,8 @@ const helpTextZH = `# 键盘快捷键
 - **/stop** — 停止当前运行
 - **/copy** — 复制上一条助手回复
 - **/edit** — 把上一条提示加载到输入框编辑
-- **/retry** — 重新发送上一条提示
+- **/retry** — 重新发送上一条提示 · **/regen** — 丢弃上一个回答并重新生成
+- **/skill suggest** / **/skill accept** — 查看已记录的技能建议
 - **/export** — 将对话复制为 Markdown
 - **/expand** — 展开/折叠最新的工具或思考行
 - **/sidebar** — 切换会话侧栏

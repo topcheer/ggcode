@@ -22,7 +22,7 @@ const helpText = `# Keyboard shortcuts
 - **Shift+Tab** cycle permission mode
 - **Alt+M** switch model · **Ctrl+G** cycle reasoning effort
 - **Alt+↑/↓** previous/next session
-- **Ctrl+N** new session · **Ctrl+L** clear transcript
+- **Ctrl+N / Ctrl+L** new session
 - **Ctrl+V** paste image or text · **Ctrl+Shift+C** copy · **Alt+I** image · **Alt+C** copy reply · **Ctrl+Q** quit
 - Approvals: **y** allow · **a** always · **n/Esc** deny · Questions: **↑↓/Space/Enter**
 - **Ctrl+C** once closes a panel · twice quits/stops a run
@@ -31,8 +31,7 @@ const helpText = `# Keyboard shortcuts
 
 - Type **/** for inline command suggestions · **↑↓** choose · **Tab** complete
 - **/help** — help · **/onboard** — reopen setup
-- **/clear** — clear the transcript
-- **/new** — start a new session
+- **/new** — start a new session · **/clear** — alias of /new
 - **/find** — search the transcript
 - **/history** — recall an earlier prompt
 - **/toasts** — recent toast notifications
@@ -93,7 +92,8 @@ const helpText = `# Keyboard shortcuts
 - **/stop** — stop the running turn
 - **/copy** — copy the last assistant response
 - **/edit** — load the last prompt into the composer for editing
-- **/retry** — resend the last prompt
+- **/retry** — resend the last prompt · **/regen** — drop the last answer and regenerate it
+- **/skill suggest** / **/skill accept** — review recorded skill suggestions
 - **/export** — copy the transcript as Markdown
 - **/expand** — expand/collapse the newest tool or thinking row
 - **/sidebar** — toggle the session sidebar

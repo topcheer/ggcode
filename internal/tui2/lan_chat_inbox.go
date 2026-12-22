@@ -66,7 +66,7 @@ func (s *Shell) InboundLANChat(msg LANChatInboundMessage) {
 		}
 		s.lanChatUnread++
 		s.lanChatLastSender = msg
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[LAN Chat] %s: %s \u2014 # to reply", nick, msg.Content)}, true)
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf(s.trUI("[LAN Chat] %s: %s — # to reply"), nick, msg.Content)}, true)
 		s.updateHeaderHint()
 		s.toast("LAN chat \u00b7 "+nick, s.theme.Accent)
 	})
@@ -90,6 +90,7 @@ func (s *Shell) prefillLANChatReply() {
 type lanChatApprovalState struct {
 	dialog *widgets.Dialog
 	body   *widgets.Text
+	hint   *widgets.Text
 	idx    int
 }
 
@@ -107,7 +108,7 @@ func (s *Shell) RequestLANChatApproval() {
 		if s.approval != nil || s.liveTopLayer() != nil {
 			// A tool approval or another dialog has the floor; the request
 			// stays pending in the hub and /lanchat approvals reopens it.
-			s.toast("LAN chat approval waiting \u00b7 /lanchat approvals", s.theme.Warning)
+			s.toast(s.trUI("LAN chat approval waiting \u00b7 /lanchat approvals"), s.theme.Warning)
 			return
 		}
 		s.openLANChatApproval()
@@ -139,7 +140,7 @@ func (s *Shell) openLANChatApproval() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "lanchat-approval",
-		Title:       "LAN chat \u00b7 approval",
+		Title:       s.trUI("LAN chat \u00b7 approval"),
 		Width:       72,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Warning},
@@ -155,11 +156,12 @@ func (s *Shell) openLANChatApproval() {
 	})
 	dlg.Body.AddChild(body.Node)
 	hint := widgets.NewText("lanchat.approval.hint", widgets.TextOptions{
-		Text:  "enter approve once \u00b7 a always for nick \u00b7 t trust node \u00b7 n reject \u00b7 \u2191\u2193 browse \u00b7 esc later",
+		Text:  s.trUI("enter approve once \u00b7 a always for nick \u00b7 t trust node \u00b7 n reject \u00b7 \u2191\u2193 browse \u00b7 esc later"),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
 	dlg.Body.AddChild(hint.Node)
+	// hint is kept for tests and for a language switch while open.
 	btn := func(id, label string, style core.Style, fn func()) *widgets.Button {
 		b := widgets.NewButton(id, widgets.ButtonOptions{
 			Label: label, Style: style, Hover: style, Padding: core.Symmetric(0, 1), OnClick: fn,
@@ -167,13 +169,13 @@ func (s *Shell) openLANChatApproval() {
 		dlg.Footer.AddChild(b.Node)
 		return b
 	}
-	once := btn("lanchat.approval.once", "Approve", core.Style{Fg: th.Bg, Bg: th.Success, Bold: true}, nil)
-	always := btn("lanchat.approval.always", "Always", core.Style{Fg: th.Text, Bg: th.Panel}, nil)
-	trust := btn("lanchat.approval.trust", "Trust node", core.Style{Fg: th.Text, Bg: th.Panel}, nil)
-	reject := btn("lanchat.approval.reject", "Reject", core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true}, nil)
-	btn("lanchat.approval.later", "Later", core.Style{Fg: th.Text, Bg: th.Panel}, func() { dlg.Close() })
+	once := btn("lanchat.approval.once", s.trUI("Approve"), core.Style{Fg: th.Bg, Bg: th.Success, Bold: true}, nil)
+	always := btn("lanchat.approval.always", s.trUI("Always"), core.Style{Fg: th.Text, Bg: th.Panel}, nil)
+	trust := btn("lanchat.approval.trust", s.trUI("Trust node"), core.Style{Fg: th.Text, Bg: th.Panel}, nil)
+	reject := btn("lanchat.approval.reject", s.trUI("Reject"), core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true}, nil)
+	btn("lanchat.approval.later", s.trUI("Later"), core.Style{Fg: th.Text, Bg: th.Panel}, func() { dlg.Close() })
 
-	st = &lanChatApprovalState{dialog: dlg, body: body}
+	st = &lanChatApprovalState{dialog: dlg, body: body, hint: hint}
 	once.OnClick = func() { s.resolveLANChatApproval(st, lanChatApproveOnce) }
 	always.OnClick = func() { s.resolveLANChatApproval(st, lanChatApproveAlways) }
 	trust.OnClick = func() { s.resolveLANChatApproval(st, lanChatApproveTrust) }
@@ -203,6 +205,10 @@ func (s *Shell) openLANChatApproval() {
 			case 'a', 'A':
 				s.resolveLANChatApproval(st, lanChatApproveAlways)
 				return true
+			case 'y', 'Y':
+				// The legacy popup also accepted y (lanchat_panel.go).
+				s.resolveLANChatApproval(st, lanChatApproveOnce)
+				return true
 			case 't', 'T':
 				s.resolveLANChatApproval(st, lanChatApproveTrust)
 				return true
@@ -215,7 +221,7 @@ func (s *Shell) openLANChatApproval() {
 	}
 	s.lanChatApproval = st
 	s.renderLANChatApproval(st)
-	s.SetStatus("LAN chat approval")
+	s.SetStatus(s.trUI("LAN chat approval"))
 	r := route.Route{Kind: route.Dialog, ID: "lanchat.approval"}
 	s.nav.Bind(r, opentui.ViewBinding{
 		Node: dlg.Root, Focus: once.Node, Modal: true,
@@ -237,7 +243,7 @@ func (s *Shell) renderLANChatApproval(st *lanChatApprovalState) {
 		st.idx = len(pending) - 1
 	}
 	if st.idx < 0 {
-		st.body.SetText("No pending requests.")
+		st.body.SetText(s.trUI("No pending requests."))
 		return
 	}
 	p := pending[st.idx]
@@ -249,9 +255,9 @@ func (s *Shell) renderLANChatApproval(st *lanChatApprovalState) {
 	if role == "" {
 		role = "agent"
 	}
-	text := fmt.Sprintf("%s (%s, node %s) asks this agent:\n\n%s", nick, role, shortNodeID(p.FromNodeID), p.Content)
+	text := fmt.Sprintf(s.trUI("%s (%s, node %s) asks this agent:\n\n%s"), nick, role, shortNodeID(p.FromNodeID), p.Content)
 	if len(pending) > 1 {
-		text += fmt.Sprintf("\n\n%d of %d pending", st.idx+1, len(pending))
+		text += fmt.Sprintf(s.trUI("\n\n%d of %d pending"), st.idx+1, len(pending))
 	}
 	st.body.SetText(text)
 	st.body.Node.MarkDirty()
@@ -308,13 +314,13 @@ func (s *Shell) resolveLANChatApproval(st *lanChatApprovalState, action lanChatA
 	s.SetStatus(func() string {
 		switch action {
 		case lanChatReject:
-			return "LAN chat request rejected"
+			return s.trUI("LAN chat request rejected")
 		case lanChatApproveAlways:
-			return "Always approving " + p.FromNick
+			return fmt.Sprintf(s.trUI("Always approving %s"), p.FromNick)
 		case lanChatApproveTrust:
-			return "Trusted node " + shortNodeID(p.FromNodeID)
+			return fmt.Sprintf(s.trUI("Trusted node %s"), shortNodeID(p.FromNodeID))
 		default:
-			return "Approved " + p.FromNick
+			return fmt.Sprintf(s.trUI("Approved %s"), p.FromNick)
 		}
 	}())
 	s.refreshLANChatApproval(st)
@@ -341,12 +347,13 @@ func (s *Shell) LANChatApprovalOpen() bool { return s != nil && s.lanChatApprova
 // when requests are pending, otherwise says so.
 func (s *Shell) OpenLANChatApprovals() {
 	if s.liveTopLayer() != nil {
+		s.toast(s.trUI("LAN chat approval waiting \u00b7 /lanchat approvals"), s.theme.Warning)
 		return
 	}
 	inbox := s.lanChatInbox()
 	if inbox == nil || len(inbox.PendingAgentMessages()) == 0 {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "No pending LAN chat approvals."}, true)
-		s.SetStatus("No LAN chat approvals")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("No pending LAN chat approvals.")}, true)
+		s.SetStatus(s.trUI("No LAN chat approvals"))
 		return
 	}
 	s.openLANChatApproval()

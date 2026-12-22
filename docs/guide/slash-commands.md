@@ -209,4 +209,5 @@ Deploy the current branch to $ARGS. Working directory: $DIR. Run the test suite 
 
 - `$ARGS` is replaced with everything after the command name, `$DIR` with the session's working directory; the expanded text is sent as the prompt while the transcript shows `/<name> <args>`.
 - `user-invocable: false` keeps the command for the model only; running it from the composer is refused.
+- A file named like a built-in command (`model.md`, `help.md`, ...) is ignored: built-ins always win.
 - Commands complete next to the built-in slash commands while typing `/<prefix>` (description and argument hint included), their use is counted towards the skills ranking, and the directories are re-read every 2 seconds, so a file added while ggcode runs is usable without a restart.

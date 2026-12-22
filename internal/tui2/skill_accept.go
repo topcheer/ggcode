@@ -32,8 +32,8 @@ func (s *Shell) handleSkillSuggestionCommand(parts []string) {
 		}
 		s.acceptSkillSuggestion(parts[1], len(parts) >= 3 && parts[2] == "confirm", skillNameArgs(parts))
 	default:
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Usage: /skill suggest | /skill accept <idx> [confirm|draft] [name]"}, true)
-		s.SetStatus("Skill suggestions")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Usage: /skill suggest | /skill accept <idx> [confirm|draft] [name]")}, true)
+		s.SetStatus(s.trUI("Skill suggestions"))
 	}
 }
 
@@ -68,8 +68,8 @@ func loadSkillSuggestions(workingDir string) []string {
 func (s *Shell) listSkillSuggestions() {
 	lines := loadSkillSuggestions(s.skillWorkingDir())
 	if len(lines) == 0 {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "No skill suggestions recorded. Suggestions appear after a workflow succeeds twice (skill_suggest gate)."}, true)
-		s.SetStatus("No skill suggestions")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("No skill suggestions recorded. Suggestions appear after a workflow succeeds twice (skill_suggest gate).")}, true)
+		s.SetStatus(s.trUI("No skill suggestions"))
 		return
 	}
 	var b strings.Builder
