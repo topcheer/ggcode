@@ -134,7 +134,6 @@ func (a *Agent) buildRunTurnContextD1(ctx context.Context, content []provider.Co
 	a.clearGoalIfNotAutopilot()
 	a.maybeInjectAutopilotGoalCollection()
 	a.maybeInjectCorrectionFeedback()
-	a.maybeInjectSentimentFeedback(rsc.userPromptForStats)
 	a.maybeInjectPendingMCPAnswers()
 
 	a.mu.RLock()

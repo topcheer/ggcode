@@ -309,7 +309,7 @@ func summarizeGuidanceStats(lines []string, claimsOn bool) string {
 	}
 	if len(staleTags) > 0 {
 		sort.Strings(staleTags)
-		b.WriteString(fmt.Sprintf("\nstale (harness-flagged, sa-109 auto-suppress candidates):\n"))
+		b.WriteString(fmt.Sprintf("\nstale (flagged by older versions; nothing acts on these any more):\n"))
 		for _, t := range staleTags {
 			b.WriteString("  - " + t + "\n")
 		}

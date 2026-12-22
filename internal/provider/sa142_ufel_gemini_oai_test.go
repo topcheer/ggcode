@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sashabaranov/go-openai"
 	"google.golang.org/genai"
 )
 
@@ -208,33 +207,6 @@ func TestSA142_GeminiChatToolUseAndFinishReasons(t *testing.T) {
 	}
 }
 
-func TestSA142_GeminiProbes(t *testing.T) {
-
-	p := newSA142Gemini(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if strings.Contains(r.URL.Path, "/models/") && r.Method == http.MethodGet {
-			fmt.Fprint(w, `{"name":"models/gemini-sa142","inputTokenLimit":123456,"displayName":"SA142"}`)
-			return
-		}
-
-		w.WriteHeader(http.StatusInternalServerError)
-		fmt.Fprint(w, `{"error":{"code":500,"message":"boom"}}`)
-	})
-	if got := p.probeModelsAPI(context.Background(), "gemini-sa142"); got != 123456 {
-		t.Fatalf("probeModelsAPI = %d, want 123456", got)
-	}
-	if err := p.probeChat(context.Background(), []Message{{Role: "user", Content: []ContentBlock{{Type: "text", Text: "hi"}}}}); err == nil {
-		t.Fatal("probeChat must surface the 500")
-	}
-
-	if got := tryModelsAPI(context.Background(), p); got != 123456 {
-		t.Fatalf("tryModelsAPI(gemini) = %d", got)
-	}
-	if got := tryModelsAPI(context.Background(), &mockProvider{name: "m"}); got != 0 {
-		t.Fatalf("tryModelsAPI(mock) = %d, want 0", got)
-	}
-}
-
 type sa142ProbeProvider struct {
 	name     string
 	probeErr error
@@ -256,48 +228,6 @@ func (m *sa142ProbeProvider) CountTokens(ctx context.Context, messages []Message
 func (m *sa142ProbeProvider) probeChat(ctx context.Context, messages []Message) error {
 	m.probes++
 	return m.probeErr
-}
-
-func TestSA142_ProbePhases(t *testing.T) {
-
-	overflow := &sa142ProbeProvider{name: "p", probeErr: errors.New("request too large: maximum context length is 48000 tokens")}
-	if got := trySimpleProbe(context.Background(), overflow); got != 48000 {
-		t.Fatalf("trySimpleProbe = %d, want 48000", got)
-	}
-
-	vague := &sa142ProbeProvider{name: "p", probeErr: errors.New("conversation context exceeded")}
-	if got := trySimpleProbe(context.Background(), vague); got != 0 {
-		t.Fatalf("vague context probe = %d, want 0", got)
-	}
-
-	auth := &sa142ProbeProvider{name: "p", probeErr: &openai.APIError{HTTPStatusCode: 401, Message: "invalid key"}}
-	if got := trySimpleProbe(context.Background(), auth); got != -1 {
-		t.Fatalf("auth probe = %d, want -1", got)
-	}
-
-	limited := &sa142ProbeProvider{name: "p", probeErr: &openai.APIError{HTTPStatusCode: 429, Message: "slow down"}}
-	if got := trySimpleProbe(context.Background(), limited); got != 0 {
-		t.Fatalf("429 probe = %d, want 0", got)
-	}
-
-	ok := &sa142ProbeProvider{name: "p"}
-	if got := tryTierProbe(context.Background(), ok, 64000); got != 64000 {
-		t.Fatalf("tier success = %d, want 64000", got)
-	}
-
-	if got := tryTierProbe(context.Background(), overflow, 128000); got != 48000 {
-		t.Fatalf("tier overflow = %d, want 48000", got)
-	}
-
-	if err := chatNoRetry(context.Background(), &mockProvider{name: "x"}, nil); err == nil {
-		t.Fatal("chatNoRetry must reject providers without probeChat")
-	}
-	if got := parseContextWindowFromError(nil); got != 0 {
-		t.Fatalf("parseContextWindowFromError(nil) = %d", got)
-	}
-	if got := parseContextWindowFromError(errors.New("nothing here")); got != 0 {
-		t.Fatalf("parse plain = %d", got)
-	}
 }
 
 func TestSA142_OpenAIAccessors(t *testing.T) {

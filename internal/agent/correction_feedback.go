@@ -76,36 +76,3 @@ func (a *Agent) maybeInjectCorrectionFeedback() {
 
 	cpMgr.ClearCorrections()
 }
-
-func (a *Agent) maybeInjectSentimentFeedback(userPrompt string) {
-	if a.userSentiment == nil {
-		return
-	}
-
-	fb := a.userSentiment.analyzeAndUpdate(userPrompt)
-	if fb.Level == 0 {
-		return
-	}
-
-	guidance := buildSentimentGuidance(fb)
-	if guidance == "" {
-		return
-	}
-
-	a.contextManager.Add(provider.Message{
-		Role: "user",
-		Content: []provider.ContentBlock{
-			{Type: "text", Text: guidance},
-		},
-	})
-
-	debug.Log("agent", "%s", formatSentimentLogLine(fb))
-
-	if shouldResetMonitoringOnFeedback(fb) {
-
-		a.resetOverseer(userPrompt)
-		a.confidence.reset()
-		a.resetPlanner()
-		debug.Log("agent", "reset monitoring systems due to strong negative user feedback (level=%d)", fb.Level)
-	}
-}

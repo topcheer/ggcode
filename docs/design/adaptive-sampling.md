@@ -72,4 +72,4 @@ The adaptive effort switcher (per-turn reasoning depth) was removed: the effort 
 | Granularity | low/medium/high | 0.0-0.5 continuous |
 | Composable | Yes — the user's effort applies while sampling adapts | Yes |
 
-Both controllers run before each `streamChatResponse` call and restore their respective parameters afterward.
+The sampling controller runs before each `streamChatResponse` call and restores the temperature afterward; the effort controller that used to run beside it was removed (the effort is the user's, see `docs/guide/providers.md`).

@@ -5,23 +5,25 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
 )
 
-const (
-	tuningDeliveredWindow = 20
-	tuningFollowupRuns    = 3
-	tuningMinFollowups    = 5
-	tuningDefaultBaseline = 0.3
-	tuningMaxOverrides    = 3
-	tuningRelockRuns      = 20
-	tuningConfirmations   = 2
-	tuningSuppressTier    = 0
-)
+// Manual guidance-tag overrides.
+//
+// `/guidance suppress <tag>` writes a tier-0 override for a guidance
+// hint tag into ~/.ggcode/harness-overrides.json and the guidance budget
+// stops delivering that tag; `/guidance reset <tag>` removes it again.
+//
+// The automatic tuner that used to live here (end-of-run flush -> stale
+// heuristic detector -> "override accepted") was removed: it silently
+// suppressed hints for the model across every workspace based on a proxy
+// (whether later runs delivered any hint whose text contained "error" or
+// "fail"), with no config key and no user-visible event.
+
+const tuningSuppressTier = 0
 
 type tierOverride struct {
 	Tier      int       `json:"tier"`
@@ -35,7 +37,6 @@ type harnessOverride map[string]tierOverride
 var (
 	harnessMu        sync.Mutex
 	harnessOverrides harnessOverride
-	harnessConfirmed = map[string]int{}
 	harnessPathFn    = defaultHarnessOverridesPath
 )
 
@@ -93,178 +94,6 @@ func storeHarnessOverrides(path string, o harnessOverride) error {
 	return os.Rename(tmpName, path)
 }
 
-type tuningRun struct {
-	deliv   bool
-	errMark bool
-}
-
-func tuningRunsFor(tag string, recs []guidanceStatRecord) []tuningRun {
-	var runs []tuningRun
-	idx := map[string]int{}
-	for _, r := range recs {
-		if r.Type == "stale_heuristic" || r.TS == "" {
-			continue
-		}
-		i, ok := idx[r.TS]
-		if !ok {
-			i = len(runs)
-			idx[r.TS] = i
-			runs = append(runs, tuningRun{})
-		}
-		lower := strings.ToLower(r.Tag)
-		if strings.Contains(lower, "error") || strings.Contains(lower, "fail") {
-			runs[i].errMark = true
-		}
-		if r.Tag == tag && r.Delivered > 0 {
-			runs[i].deliv = true
-		}
-	}
-	return runs
-}
-
-func followupError(runs []tuningRun, delivered []int) (float64, int) {
-	if len(delivered) == 0 {
-		return 0, 0
-	}
-	hits, total := 0, 0
-	for _, i := range delivered {
-		hit := false
-		for j := i + 1; j < len(runs) && j <= i+tuningFollowupRuns; j++ {
-			total++
-			if runs[j].errMark {
-				hit = true
-			}
-		}
-		if hit {
-			hits++
-		}
-	}
-	return float64(hits) / float64(len(delivered)), total
-}
-
-func proposeTierChange(tag string, stats []guidanceStatRecord) bool {
-	runs := tuningRunsFor(tag, stats)
-	var delivered []int
-	for i, r := range runs {
-		if r.deliv {
-			delivered = append(delivered, i)
-		}
-	}
-	if len(delivered) == 0 {
-		return false
-	}
-	var recent, earlier []int
-	if len(delivered) > tuningDeliveredWindow {
-		recent = delivered[len(delivered)-tuningDeliveredWindow:]
-		earlier = delivered[:len(delivered)-tuningDeliveredWindow]
-	} else {
-		recent = delivered
-	}
-	ratio, total := followupError(runs, recent)
-	if total < tuningMinFollowups {
-		return false
-	}
-	baseline := tuningDefaultBaseline
-	if b, n := followupError(runs, earlier); n >= tuningMinFollowups {
-		baseline = b
-	}
-	return ratio <= baseline+1e-9
-}
-
-func runsSinceOverride(appliedAt time.Time, recs []guidanceStatRecord) int {
-	seen := map[string]bool{}
-	n := 0
-	for _, r := range recs {
-		if r.Type == "stale_heuristic" || r.TS == "" || seen[r.TS] {
-			continue
-		}
-		seen[r.TS] = true
-		if t, err := time.Parse(time.RFC3339, r.TS); err == nil && t.After(appliedAt) {
-			n++
-		}
-	}
-	return n
-}
-
-func tuningModelFor(recs []guidanceStatRecord) string {
-	model := ""
-	for i := len(recs) - 1; i >= 0; i-- {
-		if recs[i].Model != "" {
-			model = recs[i].Model
-			if recs[i].Type == "stale_heuristic" {
-				break
-			}
-		}
-	}
-	return model
-}
-
-func tuningCountModel(o harnessOverride, model string) int {
-	n := 0
-	for _, ov := range o {
-		if ov.Model == model {
-			n++
-		}
-	}
-	return n
-}
-
-func MaybeTuneHarness(staleTags []string, statsPath string) error {
-	if len(staleTags) == 0 {
-		return nil
-	}
-	recs := readGuidanceStatTail(statsPath)
-	if len(recs) == 0 {
-		return nil
-	}
-	model := tuningModelFor(recs)
-	if model == "" {
-		return nil
-	}
-	overridesPath := harnessPathFn()
-	if overridesPath == "" {
-		return nil
-	}
-	harnessMu.Lock()
-	defer harnessMu.Unlock()
-	cur := loadHarnessOverrides(overridesPath)
-	changed := false
-	for _, tag := range staleTags {
-		if tag == "" {
-			continue
-		}
-		if ov, ok := cur[tag]; ok {
-
-			if ov.Tier <= tuningSuppressTier {
-				continue
-			}
-			if runsSinceOverride(ov.AppliedAt, recs) < tuningRelockRuns {
-				continue
-			}
-		}
-		harnessConfirmed[tag]++
-		if harnessConfirmed[tag] < tuningConfirmations {
-			continue
-		}
-		if !proposeTierChange(tag, recs) {
-			continue
-		}
-		if tuningCountModel(cur, model) >= tuningMaxOverrides {
-			continue
-		}
-		cur[tag] = tierOverride{Tier: tuningSuppressTier, Version: 1, Model: model, AppliedAt: time.Now().UTC()}
-		changed = true
-		debug.Log("harness-tuning", "override accepted: %q -> tier %d (model %s)", tag, tuningSuppressTier, model)
-	}
-	if changed {
-		if err := storeHarnessOverrides(overridesPath, cur); err != nil {
-			return err
-		}
-		harnessOverrides = cur
-	}
-	return nil
-}
-
 func harnessOverrideSuppresses(tag string) bool {
 	return !ApplyOverridesToAllow(func(string) bool { return true })(tag)
 }
@@ -289,6 +118,7 @@ func ApplyOverridesToAllow(allow func(tag string) bool) func(tag string) bool {
 	}
 }
 
+// SetHarnessSuppressed records a manual suppress for a guidance tag.
 func SetHarnessSuppressed(tag string) error {
 	if tag == "" {
 		return errors.New("harness override: empty tag")
@@ -309,6 +139,7 @@ func SetHarnessSuppressed(tag string) error {
 	return nil
 }
 
+// ClearHarnessOverride removes a manual suppress; it reports whether one existed.
 func ClearHarnessOverride(tag string) (bool, error) {
 	if tag == "" {
 		return false, errors.New("harness override: empty tag")

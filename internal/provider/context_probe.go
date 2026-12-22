@@ -1,50 +1,27 @@
 package provider
 
+// Context-window knowledge, inferred from real overflow errors only.
+//
+// The proactive context-window probe (tiered requests of up to 1.5M tokens
+// against an unknown model, silently, on model switch) was removed: it spent
+// up to 1.5M input tokens per unknown model in one burst and its budget gave
+// up after the first rejected tier. What remains parses the exact window out
+// of an actual "context length exceeded" error (InferContextWindowFromError),
+// caches it per vendor|baseURL|model, and never sends a request of its own.
+
 import (
-	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
-	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/util"
 )
-
-var probeTiers = []int{
-	1_000_000,
-	512_000,
-	256_000,
-	200_000,
-	168_000,
-	128_000,
-	100_000,
-	64_000,
-}
-
-const probeTokenBudget = 1_500_000
-
-func tierFitsBudget(spent, nextTier, budget int) bool {
-	return spent+nextTier <= budget
-}
-
-var (
-	probeInflightMu sync.Mutex
-	probeInflight   = map[string]bool{}
-)
-
-type ProbeResult struct {
-	Key           string
-	ContextWindow int
-	FromCache     bool
-}
 
 var (
 	probeCacheMu sync.RWMutex
@@ -332,248 +309,4 @@ func MakeProbeKey(vendor, baseURL, model string) string {
 		strings.TrimSpace(baseURL),
 		strings.TrimSpace(model),
 	}, "|")
-}
-
-func ProbeContextWindow(ctx context.Context, p Provider, vendor, baseURL, model string, onResult func(ProbeResult)) {
-	if p == nil {
-		debug.Log("probe", "skipped: provider is nil")
-		return
-	}
-	if strings.TrimSpace(vendor) == "" || strings.TrimSpace(model) == "" {
-		debug.Log("probe", "skipped: empty vendor=%q or model=%q", vendor, model)
-		return
-	}
-
-	key := MakeProbeKey(vendor, baseURL, model)
-	debug.Log("probe", "starting probe for key=%s", key)
-
-	if cached := LookupProbeCache(key); cached > 0 {
-		debug.Log("probe", "cache HIT: key=%s window=%d — applying synchronously", key, cached)
-		onResult(ProbeResult{Key: key, ContextWindow: cached, FromCache: true})
-		return
-	}
-
-	if known := LookupKnownModelContextWindow(model); known > 0 {
-		debug.Log("probe", "known model: %s → context_window=%d — applying synchronously (caching)", model, known)
-		SetProbeCache(key, known)
-		onResult(ProbeResult{Key: key, ContextWindow: known, FromCache: false})
-		return
-	}
-
-	probeInflightMu.Lock()
-	if probeInflight[key] {
-		probeInflightMu.Unlock()
-		debug.Log("probe", "in-flight probe for key=%s suppressed duplicate launch", key)
-		return
-	}
-	probeInflight[key] = true
-	probeInflightMu.Unlock()
-
-	debug.Log("probe", "cache MISS: key=%s — launching background goroutine", key)
-
-	safego.Go("provider.contextProbe", func() {
-		defer func() {
-			probeInflightMu.Lock()
-			delete(probeInflight, key)
-			probeInflightMu.Unlock()
-		}()
-		start := time.Now()
-		window := probeInBackground(ctx, p, key)
-		elapsed := time.Since(start)
-		if window > 0 {
-			debug.Log("probe", "COMPLETE: key=%s window=%d took=%s", key, window, elapsed)
-		} else {
-			debug.Log("probe", "FAILED: key=%s no window found took=%s — will use inferContextWindow fallback", key, elapsed)
-		}
-		onResult(ProbeResult{Key: key, ContextWindow: window, FromCache: false})
-	})
-}
-
-func probeInBackground(ctx context.Context, p Provider, key string) int {
-
-	if window := tryModelsAPI(ctx, p); window > 0 {
-		debug.Log("probe", "models API returned context_window=%d", window)
-		SetProbeCache(key, window)
-		return window
-	}
-
-	if ctx.Err() != nil {
-		debug.Log("probe", "aborting: context error after models API: %v", ctx.Err())
-		return 0
-	}
-
-	simpleResult := trySimpleProbe(ctx, p)
-	if simpleResult > 0 {
-		SetProbeCache(key, simpleResult)
-		return simpleResult
-	}
-	if simpleResult < 0 {
-
-		debug.Log("probe", "simple probe signalled abort, stopping all probing")
-		return 0
-	}
-
-	if ctx.Err() != nil {
-		debug.Log("probe", "aborting: context error after simple probe: %v", ctx.Err())
-		return 0
-	}
-
-	debug.Log("probe", "simple probe inconclusive, starting tiered probing with %d tiers", len(probeTiers))
-
-	spent := 0
-	for i, tier := range probeTiers {
-		if ctx.Err() != nil {
-			debug.Log("probe", "tiered probe cancelled at tier[%d]=%d: %v", i, tier, ctx.Err())
-			break
-		}
-		if !tierFitsBudget(spent, tier, probeTokenBudget) {
-			debug.Log("probe", "tiered probe budget exhausted after %d tokens (next tier %d would exceed %d) — set context_window in config to avoid probing", spent, tier, probeTokenBudget)
-			return 0
-		}
-		w := tryTierProbe(ctx, p, tier)
-		spent += tier
-		if w > 0 {
-			SetProbeCache(key, w)
-			return w
-		}
-
-		if w < 0 {
-			debug.Log("probe", "tiered probe aborting at tier[%d]=%d (auth failure)", i, tier)
-			return 0
-		}
-	}
-
-	return 0
-}
-
-func tryModelsAPI(ctx context.Context, p Provider) int {
-	if p.Name() != "gemini" {
-		debug.Log("probe", "models API: skipped — %s does not expose token limits", p.Name())
-		return 0
-	}
-
-	gp, ok := p.(*GeminiProvider)
-	if !ok {
-		debug.Log("probe", "models API: skipped — cannot cast to GeminiProvider")
-		return 0
-	}
-
-	debug.Log("probe", "models API: querying Gemini models endpoint for %s", gp.model)
-	return gp.probeModelsAPI(ctx, gp.model)
-}
-
-type prober interface {
-	probeChat(ctx context.Context, messages []Message) error
-}
-
-func chatNoRetry(ctx context.Context, p Provider, msgs []Message) error {
-	pp, ok := p.(prober)
-	if !ok {
-		return fmt.Errorf("provider %T does not implement probeChat", p)
-	}
-	return pp.probeChat(ctx, msgs)
-}
-
-func trySimpleProbe(ctx context.Context, p Provider) int {
-	msgs := []Message{
-		{Role: "user", Content: []ContentBlock{{Type: "text", Text: "hi"}}},
-	}
-
-	debug.Log("probe", "sending simple probe (no-retry)")
-	err := chatNoRetry(ctx, p, msgs)
-	if err != nil {
-
-		if w := parseContextWindowFromError(err); w > 0 {
-			return w
-		}
-
-		errMsg := strings.ToLower(err.Error())
-		isContextError := strings.Contains(errMsg, "context") ||
-			strings.Contains(errMsg, "token limit") ||
-			strings.Contains(errMsg, "too long") ||
-			strings.Contains(errMsg, "exceeds")
-
-		if isContextError {
-
-			debug.Log("probe", "simple probe hit context limit but couldn't parse exact value")
-			return 0
-		}
-		if containsAny(errMsg, authKeywords) || containsAnyAnchored(errMsg, authStatusPatterns) {
-			debug.Log("probe", "simple probe auth error (aborting all probing): %v", err)
-			return -1
-		}
-		debug.Log("probe", "simple probe inconclusive error (rate-limit/network/5xx/timeout/unknown — deferring to tiers): %v", err)
-		return 0
-	}
-
-	debug.Log("probe", "simple probe succeeded (no-retry)")
-	return 0
-}
-
-func tryTierProbe(ctx context.Context, p Provider, tier int) int {
-	padding := strings.Repeat("a ", tier)
-
-	msgs := []Message{
-		{Role: "user", Content: []ContentBlock{{Type: "text", Text: padding}}},
-	}
-
-	debug.Log("probe", "sending tier probe: target=%dK padding_chars=%d padding_tokens≈%d",
-		tier/1000, len(padding), tier)
-
-	start := time.Now()
-	err := chatNoRetry(ctx, p, msgs)
-	elapsed := time.Since(start)
-
-	if err == nil {
-		debug.Log("probe", "tier %dK SUCCEEDED in %s — context window >= %dK", tier/1000, elapsed, tier/1000)
-		return tier
-	}
-
-	if ctx.Err() != nil {
-		debug.Log("probe", "tier %dK aborted after %s: %v", tier/1000, elapsed, ctx.Err())
-		return 0
-	}
-
-	if w := parseContextWindowFromError(err); w > 0 {
-		debug.Log("probe", "tier %dK overflow — extracted exact limit=%dK from error", tier/1000, w/1000)
-		return w
-	}
-
-	errMsg := strings.ToLower(err.Error())
-
-	if IsContextOverflowError(err) {
-
-		debug.Log("probe", "tier %dK FAILED in %s: context overflow (no exact value) — trying next tier", tier/1000, elapsed)
-		return 0
-	}
-
-	if containsAny(errMsg, authKeywords) || containsAnyAnchored(errMsg, authStatusPatterns) {
-		debug.Log("probe", "tier %dK FAILED in %s: auth error (aborting all probing): %v", tier/1000, elapsed, err)
-		return -1
-	}
-
-	if containsAny(errMsg, rateLimitKeywords) || isRateLimitStatusHit(errMsg) {
-		debug.Log("probe", "tier %dK FAILED in %s: rate limit (inconclusive, may retry): %v", tier/1000, elapsed, err)
-		return 0
-	}
-
-	if containsAny(errMsg, networkKeywords) {
-		debug.Log("probe", "tier %dK FAILED in %s: network error (inconclusive, may retry): %v", tier/1000, elapsed, err)
-		return 0
-	}
-
-	if strings.Contains(errMsg, " 5") && (containsAny(errMsg, []string{"500", "502", "503", "504", "529"}) ||
-		containsAnyAnchored(errMsg, []string{" 500 ", " 500,", " 500\n", " 502 ", " 502,", " 502\n",
-			" 503 ", " 503,", " 503\n", " 504 ", " 504,", " 504\n", " 529 ", " 529,", " 529\n"})) {
-		debug.Log("probe", "tier %dK FAILED in %s: 5xx error (inconclusive, may retry): %v", tier/1000, elapsed, err)
-		return 0
-	}
-
-	if strings.Contains(errMsg, "timeout") || strings.Contains(errMsg, "deadline") {
-		debug.Log("probe", "tier %dK FAILED in %s: timeout (inconclusive, may retry): %v", tier/1000, elapsed, err)
-		return 0
-	}
-
-	debug.Log("probe", "tier %dK FAILED in %s: unknown error (inconclusive, may retry): %v", tier/1000, elapsed, err)
-	return 0
 }

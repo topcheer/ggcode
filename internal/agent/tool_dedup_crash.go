@@ -28,10 +28,10 @@ func crashSidecarPath(sessionID string) string {
 }
 
 func (a *Agent) appendCrashSidecar(name, args string) {
-	if a == nil || a.sessionID == "" || a.dedupLedger() == nil {
+	if a == nil || a.sessionID == "" || a.crashReplayGuard() == nil {
 		return
 	}
-	if !isMutatingTool(name) {
+	if !isSideEffectTool(name, args) {
 		return
 	}
 	path := crashSidecarPath(a.sessionID)
@@ -76,17 +76,17 @@ func trimCrashSidecar(path string) {
 	_ = os.WriteFile(path, kept, 0o644)
 }
 
-func (l *toolDedupLedger) seedCrashWindow(calls []crashMutatingCall, now time.Time) {
-	if l == nil {
+func (g *crashReplayGuard) seedCrashWindow(calls []crashMutatingCall, now time.Time) {
+	if g == nil {
 		return
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	for _, c := range calls {
 		if now.Sub(c.At) > crashDedupTTL || c.At.IsZero() {
 			continue
 		}
-		l.crashTable[crashFingerprint(c.Name, c.Args)] = c.At
+		g.table[crashFingerprint(c.Name, c.Args)] = c.At
 	}
 }
 
@@ -99,8 +99,8 @@ func SeedCrashDedup(a *Agent, sessionID string) int {
 	if a == nil || sessionID == "" {
 		return 0
 	}
-	ledger := a.dedupLedger()
-	if ledger == nil {
+	guard := a.crashReplayGuard()
+	if guard == nil {
 		return 0
 	}
 	path := crashSidecarPath(sessionID)
@@ -123,9 +123,11 @@ func SeedCrashDedup(a *Agent, sessionID string) int {
 			seeded++
 		}
 	}
-	before := len(ledger.crashTable)
-	ledger.seedCrashWindow(parseCrashSidecar(data), now)
-	debug.Log("tool-dedup", "crash-restore window seeded: %d calls (table %d->%d)", seeded, before, len(ledger.crashTable))
+	guard.mu.Lock()
+	before := len(guard.table)
+	guard.mu.Unlock()
+	guard.seedCrashWindow(parseCrashSidecar(data), now)
+	debug.Log("tool-dedup", "crash-restore window seeded: %d calls (table %d->%d)", seeded, before, len(guard.table))
 	return seeded
 }
 

@@ -413,12 +413,9 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 				a.toolMemo.invalidateAll()
 				a.commandCache.invalidate()
 				a.speculator.invalidateCache()
-				// The dedup ledger fingerprints tool+args only, so without
-				// this the identical command in the new tree is replayed
-				// from the old tree's recorded result.
-				if l := a.dedupLedger(); l != nil {
-					l.reset()
-				}
+				// The crash-replay guard fingerprints tool+args only, so
+				// the new tree must not inherit the old tree's window.
+				a.crashReplayGuard().reset()
 			}
 			debug.Log("agent", "working dir changed: %s -> %s (suggested by %s)", oldDir, result.SuggestedWorkingDir, tc.Name)
 		}

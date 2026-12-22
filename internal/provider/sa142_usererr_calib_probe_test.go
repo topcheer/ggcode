@@ -1,13 +1,11 @@
 package provider
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/sashabaranov/go-openai"
@@ -269,59 +267,5 @@ func TestSA142_CopilotHelpers(t *testing.T) {
 func TestSA142_MakeProbeKey(t *testing.T) {
 	if got := MakeProbeKey(" v ", " u ", " m "); got != "v|u|m" {
 		t.Fatalf("MakeProbeKey = %q", got)
-	}
-}
-
-func TestSA142_ProbeContextWindow(t *testing.T) {
-
-	called := false
-	ProbeContextWindow(context.Background(), nil, "vendor", "url", "model", func(ProbeResult) { called = true })
-	if called {
-		t.Fatal("nil provider must not invoke onResult")
-	}
-
-	p := &mockProvider{name: "mock", chatErr: errors.New("down")}
-	ProbeContextWindow(context.Background(), p, "  ", "url", "model", func(ProbeResult) { called = true })
-	if called {
-		t.Fatal("empty vendor must not invoke onResult")
-	}
-	ProbeContextWindow(context.Background(), p, "vendor", "url", " ", func(ProbeResult) { called = true })
-	if called {
-		t.Fatal("empty model must not invoke onResult")
-	}
-
-	cacheKey := MakeProbeKey("sa142-cache-vendor", "url", "model")
-	SetProbeCache(cacheKey, 555000)
-	resCh := make(chan ProbeResult, 1)
-	ProbeContextWindow(context.Background(), p, "sa142-cache-vendor", "url", "model", func(r ProbeResult) { resCh <- r })
-	select {
-	case r := <-resCh:
-		if !r.FromCache || r.ContextWindow != 555000 {
-			t.Fatalf("cache hit = %+v, want cached 555000", r)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("cache-hit probe did not call back synchronously")
-	}
-
-	resCh = make(chan ProbeResult, 1)
-	ProbeContextWindow(context.Background(), p, "sa142-known-vendor", "url", "claude-sonnet-4", func(r ProbeResult) { resCh <- r })
-	select {
-	case r := <-resCh:
-		if r.FromCache || r.ContextWindow != 200_000 {
-			t.Fatalf("known model = %+v, want 200000 not-from-cache", r)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("known-model probe did not call back")
-	}
-
-	resCh = make(chan ProbeResult, 1)
-	ProbeContextWindow(context.Background(), p, "sa142-bg-vendor", "url", "unknown-sa142-model", func(r ProbeResult) { resCh <- r })
-	select {
-	case r := <-resCh:
-		if r.FromCache || r.ContextWindow != 0 {
-			t.Fatalf("background failure = %+v, want 0 not-from-cache", r)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("background probe did not finish")
 	}
 }

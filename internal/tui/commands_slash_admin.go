@@ -600,7 +600,6 @@ func (m *Model) tryActivateCurrentSelection() error {
 		}
 		agentruntime.StartAsyncRelayModelLimitRefreshWithSession(m.config, resolved, m.agent, sessionCW, sessionMT, nil)
 
-		m.startContextProbe()
 	}
 
 	m.setActiveRuntimeSelection(resolved.VendorID, resolved.EndpointID, resolved.Model)
@@ -638,8 +637,6 @@ func (m *Model) ensureProviderSync() {
 	agentruntime.StartAsyncRelayModelLimitRefreshWithSession(m.config, resolved, m.agent, sessionCW, sessionMT, nil)
 	m.setActiveRuntimeSelection(resolved.VendorID, resolved.EndpointID, resolved.Model)
 	m.syncSessionSelection()
-
-	m.startContextProbe()
 }
 
 func (m *Model) syncSessionSelection() {

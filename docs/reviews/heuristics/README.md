@@ -52,9 +52,8 @@
 ## 五、处置状态
 
 - 已修（PR #6173）：reread breaker 按"同一批行"计数。
-- 已修（本 PR）：级联升级提示对 stopped 类失败静默；stale in_progress 看门狗认心跳；超时任务不再重试。
 - 已修（PR #6174，已合）：级联升级提示对 stopped 类失败静默；stale in_progress 看门狗认心跳；超时任务不再重试。
 - 已修（PR #6176）：idle-wake 与运行中注入都携带子代理**完整结果**（不截断、无配置项，默认注入）；子代理 inactivity 看门狗不再误判在途 LLM 请求与排队的 spawn（无新配置项）。
-- 已删（本 PR）：自适应 reasoning effort 切换；默认 `reasoning_effort=high`，仅 `/effort` 手动切换。
+- 已删（PR #6178，已合）：自适应 reasoning effort 切换；默认 `reasoning_effort=high`，仅 `/effort` 手动切换。
+- 已删（PR #6179）：harness 自动调优 + "stale heuristic" 检测（保留 `/guidance` 统计与手动 suppress/reset）；用户情绪升级；60s tool-call dedup 账本（只保留崩溃恢复窗口内对真实副作用调用的拒绝）；context-window 主动探测（保留从真实溢出错误推断窗口）。
 - 按设计保留（用户决定 2026-12-22）：429 / 配额无限重试（一.4）。
-- 待删（下一 PR，用户决定 2026-12-22）：harness 自动调优与 stale-heuristic 检测、情绪升级、tool-call dedup；context-window probe 逻辑删除（TUI2 未接线）。

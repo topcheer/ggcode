@@ -360,8 +360,6 @@ func (r *REPL) OnConfigProviderChanged() {
 		return
 	}
 
-	r.model.startContextProbe()
-
 	r.sendTUI(providerChangedMsg{})
 }
 

@@ -287,8 +287,8 @@ type Agent struct {
 	diskSpace            *diskSpaceState
 	transientRetryBudget int
 	mutateLedger         *mutatingLedger
-	toolDedup            *toolDedupLedger
-	toolDedupOnce        sync.Once
+	crashGuard           *crashReplayGuard
+	crashGuardOnce       sync.Once
 	metadata             map[string]string
 	argSizeGuardFires    int
 	refusalRules         *refusalRuleStore
@@ -299,7 +299,6 @@ type Agent struct {
 	lastExecutedTool    string
 	planDrift           *planDriftState
 	unverifiedClaim     *unverifiedClaimState
-	userSentiment       *userSentimentState
 	branchGuard         *branchGuardState
 	destructiveGuard    *gitDestructiveState
 	turnImpact          *turnImpactRecorder
@@ -495,10 +494,8 @@ func NewAgent(p provider.Provider, tools *tool.Registry, systemPrompt string, ma
 		verifyRegression:       newVerifyRegressionState(),
 		selfCorrectionGate:     newSelfCorrectionGateState(),
 		lastGoodCheckpoint:     newLastGoodCheckpoint(),
-		toolDedup:              newToolDedupLedger(),
 		refusalRules:           newRefusalRuleStore(),
 		sessionTimeout:         newSessionTimeoutState(0),
-		userSentiment:          newUserSentimentState(),
 		transientRetryBudget:   maxTransientRetryBudgetPerRun,
 		mutateLedger:           newMutatingLedger(),
 		cacheEffMonitor:        newCacheEffMonitor(),
