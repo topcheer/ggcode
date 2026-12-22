@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
@@ -268,13 +269,15 @@ func TestRunningRowPauseClearsWhenTheCallEnds(t *testing.T) {
 }
 
 // The "+N lines" sign must hold on the payloads the shipped producer emits.
-// run_command streams a 5-line window at most every 300 ms, so a 300-line
-// command arrives as ~18 windows of at most 4 newlines each; counting the
-// windows would read at most +4 however long the stream. The producer reports
-// its cumulative line count next to every window (tool.ToolProgressLinesFunc),
-// and the row prefers it. Captured from the real RunCommand and replayed
-// through ApplyToolProgress with alt+p at the halfway window, the sign must
-// read exactly the lines that arrived after the pause.
+// Every production registry wires RunCommand with a JobManager, so the TUI's
+// run_command streams through the job path: a 5-line window per 300 ms poll
+// plus the final window, so a 300-line command arrives as ~11 windows of at
+// most 4 newlines each; counting the windows would read at most +4 however
+// long the stream. The producer reports its cumulative line count next to
+// every window (tool.ToolProgressLinesFunc), and the row prefers it. Captured
+// from the real RunCommand on its production wiring and replayed through
+// ApplyToolProgress with alt+p at the halfway window, the sign must read
+// exactly the lines that arrived after the pause.
 func TestPausedRowCountsLinesFromRealRunCommandPayloads(t *testing.T) {
 	type emit struct {
 		text  string
@@ -294,15 +297,28 @@ func TestPausedRowCountsLinesFromRealRunCommandPayloads(t *testing.T) {
 			emits = append(emits, emit{lines: n})
 		},
 	))
-	rc := toolpkg.RunCommand{WorkingDir: t.TempDir()}
+	// Production wiring: the registry's RunCommand always carries a
+	// JobManager (builtin.go via interactive_core.go); without one the tool
+	// would take the cmd.Run() streaming branch the TUI never uses.
+	dir := t.TempDir()
+	rc := toolpkg.RunCommand{WorkingDir: dir, JobManager: toolpkg.NewCommandJobManager(dir)}
+	started := time.Now()
 	input := json.RawMessage(`{"command": "for i in $(seq 1 300); do echo line-$i; sleep 0.01; done", "timeout": 60}`)
-	if _, err := rc.Execute(ctx, input); err != nil {
+	res, err := rc.Execute(ctx, input)
+	if err != nil {
 		t.Fatalf("run_command: %v", err)
 	}
-	// Producer contract: windows of at most 5 lines, each carrying a
-	// monotonically growing cumulative count that ends at the stream's length.
-	if len(emits) < 10 {
-		t.Fatalf("a 300-line command at 10 ms per line must emit ~18 windows, got %d", len(emits))
+	if res.IsError {
+		t.Fatalf("run_command failed: %s", res.Content)
+	}
+	// Producer contract: one window per 300 ms poll plus the final one, at
+	// most 5 lines each, carrying a monotonically growing cumulative count
+	// that ends at the stream's length. The expected count follows the measured
+	// duration (a loaded machine stretches the 10 ms sleeps), not a fixed range.
+	elapsed := time.Since(started)
+	expect := int(elapsed/(300*time.Millisecond)) + 2
+	if n := len(emits); n < expect-2 || n > expect+3 {
+		t.Fatalf("a 300-line command at 10 ms per line (%s) must emit ~%d windows, got %d", elapsed, expect, n)
 	}
 	for i, e := range emits {
 		if e.text == "" || e.lines <= 0 {
@@ -317,6 +333,10 @@ func TestPausedRowCountsLinesFromRealRunCommandPayloads(t *testing.T) {
 	}
 	if last := emits[len(emits)-1].lines; last != 300 {
 		t.Fatalf("final cumulative count = %d, want 300", last)
+	}
+	// The production path ends with the job's completion window.
+	if final := emits[len(emits)-1]; !strings.HasPrefix(final.text, "[completed] ") || !strings.Contains(final.text, "line-300") {
+		t.Fatalf("final window = %q, want the completed-prefixed tail showing line-300", final.text)
 	}
 
 	// Replay into the row the way the coalescer delivers updates (UI thread).
@@ -362,6 +382,21 @@ func TestPausedRowCountsLinesFromRealRunCommandPayloads(t *testing.T) {
 	})
 	if got := uiEval(t, app, func() int { return sh.newestRunningTool(nil).Tool.OutputLines }); got != 1 {
 		t.Fatalf("a payload without a count is counted itself: OutputLines=%d, want 1", got)
+	}
+	// Resuming (▶ follow) clears the pause snapshot together with its line
+	// count: a resumed row never reports lines since a pause that is gone.
+	type followState struct {
+		paused       bool
+		pausedLines  int
+		pausedOutput string
+	}
+	state := uiEval(t, app, func() followState {
+		e := sh.newestRunningTool(nil)
+		sh.setToolFollow(e, true)
+		return followState{paused: e.Tool.Paused, pausedLines: e.Tool.PausedLines, pausedOutput: e.Tool.PausedOutput}
+	})
+	if state.paused || state.pausedLines != 0 || state.pausedOutput != "" {
+		t.Fatalf("resume must clear the pause and its count: %+v", state)
 	}
 }
 

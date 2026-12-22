@@ -139,6 +139,9 @@ func (s *Shell) setToolFollow(e *Entry, follow bool) {
 	if follow {
 		e.Tool.Paused = false
 		e.Tool.PausedOutput = ""
+		// The pause snapshot's line count goes with it: a stale PausedLines
+		// would keep reporting lines since a pause that no longer exists.
+		e.Tool.PausedLines = 0
 		s.SetStatus("Following output")
 	} else {
 		e.Tool.Paused = true

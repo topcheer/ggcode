@@ -32,6 +32,13 @@ type ToolProgressLinesKey struct{}
 // ToolProgressFunc emit, with the same toolID ("" = the current call). A
 // consumer that shows "N lines since X" uses it instead of counting the
 // window.
+//
+// Counting rule, per producer path: the streaming writer (cmd.Run() without a
+// JobManager) counts '\n' bytes only - no CR normalization, and a final
+// partial line is not counted; the job path (every production registry:
+// run_command's streamJobOutput and wait_command) reports job.TotalLines, which
+// normalizes CR/CRLF and counts the final partial line. Both are cumulative
+// for the whole stream (stdout + stderr share one counter).
 type ToolProgressLinesFunc func(toolID string, lines int)
 
 type Result struct {

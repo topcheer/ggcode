@@ -91,6 +91,11 @@ func TestStreamingProgressWriterReportsCumulativeLines(t *testing.T) {
 	if got := atomic.LoadInt64(total); got != 310 {
 		t.Fatalf("counter = %d, want 310", got)
 	}
+	// Both writers share that one counter (production wires stdout and stderr
+	// through the same linesTotal, run_command.go streamOutput).
+	if out.linesTotal != errw.linesTotal {
+		t.Fatal("stdout and stderr writers must share one line counter")
+	}
 	// A window is never empty: emitTailLocked always prefixes the tail.
 	mu.Lock()
 	defer mu.Unlock()

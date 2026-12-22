@@ -278,11 +278,8 @@ func toolBodyFlags(t *ToolState) uint8 {
 type toolBodyCache struct {
 	name, args, result, lang string
 	output                   string
-	// newLines is the paused row's "+N lines" count: the plan is rebuilt when
-	// it changes even though the shown output is frozen.
-	newLines int
-	flags    uint8
-	items    []toolBodyItem
+	flags                    uint8
+	items                    []toolBodyItem
 }
 
 // uiLanguage returns the active UI language under the language lock.
@@ -314,13 +311,15 @@ func (s *Shell) toolBodyItems(e *Entry) []toolBodyItem {
 	flags := toolBodyFlags(t)
 	c := &e.toolBody
 	// output is the text the row shows (the live tail, or the paused snapshot),
-	// so a paused row does not rebuild on every streamed batch.
-	newLines := toolPausedNewLines(t)
-	if len(c.items) > 0 && c.name == t.Name && c.args == t.Args && c.result == t.Result && c.output == toolShownOutput(t) && c.newLines == newLines && c.flags == flags && c.lang == lang {
+	// so a paused row does not rebuild on every streamed batch. The "+N lines"
+	// sign is not part of the key: the actions node is built live from the
+	// entry on every measure pass (tool_row_actions.go), so the plan does not
+	// need a rebuild when only the count moved.
+	if len(c.items) > 0 && c.name == t.Name && c.args == t.Args && c.result == t.Result && c.output == toolShownOutput(t) && c.flags == flags && c.lang == lang {
 		return c.items
 	}
 	items := s.buildToolBodyItems(e)
-	e.toolBody = toolBodyCache{name: t.Name, args: t.Args, result: t.Result, output: toolShownOutput(t), newLines: newLines, lang: lang, flags: flags, items: items}
+	e.toolBody = toolBodyCache{name: t.Name, args: t.Args, result: t.Result, output: toolShownOutput(t), lang: lang, flags: flags, items: items}
 	e.toolPlanOK = false
 	return items
 }
