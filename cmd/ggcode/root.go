@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -185,8 +186,12 @@ func NewRootCmd() *cobra.Command {
 				// The automatic first-run wizard re-execs this command once a
 				// provider is configured; `ggcode onboard` itself must not.
 				onboard := func() error { return runOpenTUIOnboardAndRestart(cfg, true) }
-				if legacyBubbleTeaFrontend() || plainFlag || isDumbTerminal() {
+				switch {
+				case legacyBubbleTeaFrontend():
 					onboard = func() error { return runOnboardAndRestart(cfg, true) }
+				case plainFlag || isDumbTerminal():
+					// The linear frontends get the line-oriented wizard (Phase 0 B3).
+					onboard = func() error { return runPlainOnboardAndRestart(cfg, true) }
 				}
 				if err := onboard(); err != nil {
 					fmt.Fprintf(os.Stderr, "Onboard failed: %v\n", err)
@@ -197,8 +202,9 @@ func NewRootCmd() *cobra.Command {
 
 			newSession, _ := cmd.Flags().GetBool("new-session")
 			// The legacy Bubble Tea picker is only used by the fallback
-			// frontend (and the plain/dumb-terminal paths). The default opentui
-			// frontend opens its own native session picker after startup.
+			// frontend; the plain/dumb-terminal paths list the sessions as text
+			// (Phase 0 B3). The default opentui frontend opens its own native
+			// session picker after startup.
 			legacyPicker := legacyBubbleTeaFrontend() || plainFlag || isDumbTerminal()
 			if resumePickerFlag && legacyPicker {
 				sessionDir, _ := session.DefaultDir()
@@ -206,7 +212,12 @@ func NewRootCmd() *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("creating session store for picker: %w", err)
 				}
-				selectedID, err := pickResumeSession(store, session.CurrentWorkspacePath())
+				var selectedID string
+				if legacyBubbleTeaFrontend() {
+					selectedID, err = pickResumeSession(store, session.CurrentWorkspacePath())
+				} else {
+					selectedID, err = pickResumeSessionPlain(store, session.CurrentWorkspacePath(), bufio.NewReader(plainOnboardStdin), plainOnboardStdout)
+				}
 				if err != nil {
 					return err
 				}

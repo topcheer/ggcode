@@ -31,7 +31,7 @@
 |---|---|---|---|
 | B1 | tui2 自己 import 了旧包：`cmd/ggcode/tui2_open.go:47` `legacytui "github.com/topcheer/ggcode/internal/tui"`，只为 `SetupReflection`（`:1866-1868`：cron 结果上报、自动记忆、经验采集、技能建议） | S6#40 | 把 `internal/tui/reflection.go` 迁到 `internal/agentruntime`（它只依赖 agent/cron/tool）。✅ 已解耦：流水线迁到 `internal/agentruntime`（SetupReflection），tui2_open.go 不再 import 旧包 |
 | B2 | `--plain` / `TERM=dumb` 线性前端（`cmd/ggcode/plain.go:24,189-190`、`plain_i18n.go:8-12,152-170`）用旧包的 `Language` 枚举、`NormalizeLanguage` 与按 `tui.Language` 键控的文案表；`root.go:166-174` 用 `tui.ConfirmHomeDirPlain` | S6#86 | 把语言枚举 + plain 文案表搬到中立包（如 `internal/uilang`），plain 前端保留。✅ 已解耦：`internal/uilang`（#6190） |
-| B3 | `--tui=bubbletea` / `--plain` / dumb 终端的首次运行向导只有 `tui.RunOnboard`（`onboard.go:99,192,308-309`）；dumb 终端的 `--resume-picker` 走 Bubble Tea 选择器（`resume_picker.go`） | S6#87 | 非 TTY 路径改走 `tui2.RunOnboardingWizard` 或一个纯文本向导；dumb 的 picker 用已有的 plain 列表 |
+| B3 | `--tui=bubbletea` / `--plain` / dumb 终端的首次运行向导只有 `tui.RunOnboard`（`onboard.go:99,192,308-309`）；dumb 终端的 `--resume-picker` 走 Bubble Tea 选择器（`resume_picker.go`） | S6#87 | 非 TTY 路径改走 `tui2.RunOnboardingWizard` 或一个纯文本向导；dumb 的 picker 用已有的 plain 列表。✅ plain/dumb 已解耦（纯文本向导与编号 picker）；bubbletea 回退前端在删除前仍用 `tui.RunOnboard` |
 | B4 | `internal/citestselect/select.go:83` 的 `legacyTUIBase` 常量指向旧包（CI 测试选择） | 本次核查 | 删除时同步更新 |
 
 ## 3. 用户可见的功能级阻塞（无替代，必须补）

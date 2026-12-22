@@ -73,6 +73,11 @@ Anything not starting with `/` is sent to the agent as a conversation turn.
 
 Appends a model to the **active endpoint** (deduplicated; optional `--apikey` updates the endpoint key at the same time). Unlike `/provider --add-endpoint`, this never creates an endpoint — the active one is the target by definition. Switch to the new model afterwards with `/model <name>`.
 
+## First-run Setup and Session Picking
+
+- **Setup is a line-oriented wizard.** When no provider is configured yet (or you run `ggcode onboard`) on `--plain` or `TERM=dumb`, setup asks numbered questions - language, provider, endpoint, API key (echoed; empty keeps the existing key), model (a number from the list or any model id), permission mode, A2A - and writes the same config the full-screen wizards write. `Enter` keeps the default shown in brackets, `q` cancels. The screen wizards never launch on these terminals.
+- **`--resume-picker` is a numbered list.** Sessions are grouped as *Current workspace* and *Other workspaces*, printed once; answer with the number to resume, or press `Enter` / `q` to start a new session.
+
 ## Behavior Differences
 
 - **No autopilot injections.** Even when the global default mode is `bypass`/`autopilot`, the linear frontend skips the goal-collection meta-instruction and the end-of-turn strategist prompt — a text answer ends the run and returns to the prompt. The permission surface itself is unchanged (still bypass if configured); only the behavioral injections are suppressed.
