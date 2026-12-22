@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -64,6 +65,12 @@ func (f *fakeIMSaveRuntime) Snapshot() im.StatusSnapshot {
 func (f *fakeIMSaveRuntime) StopAdapter(name string) {
 	f.events = append(f.events, "stop:"+name)
 	f.running[name] = false
+}
+
+// StartUnstartedOwnedAdapters records the revive call the save makes after the
+// edited adapter is started, like the real manager's revive pass.
+func (f *fakeIMSaveRuntime) StartUnstartedOwnedAdapters() {
+	f.events = append(f.events, "start-unstarted")
 }
 
 // startRecorder returns a startNamed hook that records into the same timeline
@@ -157,8 +164,8 @@ func TestSaveOpenTUIIMAdapterRestartsRunningAdapter(t *testing.T) {
 	if err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: rt.startRecorder(), workingDir: "/tmp/ws2"}, "slack-team", in); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	if !reflect.DeepEqual(rt.events, []string{"stop:slack-team", "start:slack-team"}) {
-		t.Fatalf("runtime events = %v, want stop then start", rt.events)
+	if !reflect.DeepEqual(rt.events, []string{"stop:slack-team", "start:slack-team", "start-unstarted"}) {
+		t.Fatalf("runtime events = %v, want stop, start, then the revive pass", rt.events)
 	}
 
 	saved := reloadIMSaveAdapter(t, cfgPath, "slack-team")
@@ -191,8 +198,8 @@ func TestSaveOpenTUIIMAdapterDisabledDoesNotStart(t *testing.T) {
 	if err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: rt.startRecorder(), workingDir: "/tmp/ws"}, "slack-team", in); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	if !reflect.DeepEqual(rt.events, []string{"stop:slack-team"}) {
-		t.Fatalf("runtime events = %v, want [stop:slack-team] and no start", rt.events)
+	if !reflect.DeepEqual(rt.events, []string{"stop:slack-team", "start-unstarted"}) {
+		t.Fatalf("runtime events = %v, want [stop:slack-team], no start of it, then the revive pass", rt.events)
 	}
 	if saved := reloadIMSaveAdapter(t, cfgPath, "slack-team"); saved.Enabled {
 		t.Fatal("adapter must be disabled on disk")
@@ -212,8 +219,8 @@ func TestSaveOpenTUIIMAdapterStartsWithoutStopWhenIdle(t *testing.T) {
 	if err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: rt.startRecorder(), workingDir: "/tmp/ws"}, "slack-team", in); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	if !reflect.DeepEqual(rt.events, []string{"start:slack-team"}) {
-		t.Fatalf("runtime events = %v, want only start", rt.events)
+	if !reflect.DeepEqual(rt.events, []string{"start:slack-team", "start-unstarted"}) {
+		t.Fatalf("runtime events = %v, want start then the revive pass", rt.events)
 	}
 
 	// No runtime at all (config-only embedding): still persisted, and nothing
@@ -258,5 +265,28 @@ func TestSaveOpenTUIIMAdapterRenameCarriesHiddenFields(t *testing.T) {
 	saved := reloadIMSaveAdapter(t, cfgPath, "slack-renamed")
 	if !reflect.DeepEqual(saved.AllowFrom, []string{"U123"}) || saved.OutputMode != "compact" || len(saved.Targets) != 1 || saved.Env["DEBUG"] != "1" {
 		t.Fatalf("hidden adapter fields lost on rename: %+v", saved)
+	}
+}
+
+// S4#21 review: a save also revives the other owned adapters that are
+// configured but not running, like the pre-S4#21 editor did - after the edited
+// adapter is started (so the revive pass cannot start it twice), also when the
+// edited adapter fails to start (the config is saved either way).
+func TestSaveOpenTUIIMAdapterRevivesUnstartedOwnedAdapters(t *testing.T) {
+	cfg, _ := loadIMSaveTestConfig(t)
+	rt := newFakeIMSaveRuntime()
+	in := tui2.IMAdapterConfigInfo{
+		Name: "slack-team", Platform: "slack", Enabled: true, Workspace: "/tmp/ws",
+		Extra: map[string]string{"bot_token": "xoxb-old", "custom_opt": "v1", "workspace": "/tmp/ws"},
+		Env:   map[string]string{"SLACK_BOT_TOKEN": "old-env-token", "DEBUG": "1"},
+	}
+	err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: func(string) error {
+		return errors.New("dial failed")
+	}, workingDir: "/tmp/ws"}, "slack-team", in)
+	if err == nil || !strings.Contains(err.Error(), "saved, but adapter failed to start: dial failed") {
+		t.Fatalf("a failed start must still report 'saved', got %v", err)
+	}
+	if !reflect.DeepEqual(rt.events, []string{"start-unstarted"}) {
+		t.Fatalf("runtime events = %v, want the revive pass even when the edited adapter failed to start", rt.events)
 	}
 }

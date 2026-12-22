@@ -148,3 +148,79 @@ func TestShareRefreshStringsLocalizedZh(t *testing.T) {
 		}
 	}
 }
+
+// S4#21 review: the share panel's own notes go through trUI too (lifecycle.go
+// and connection_panel.go used to set them as fixed English, so a zh user saw
+// "Share active." on a zh panel).
+//
+// Shared-note property: the panel's start action and the /share flow both set
+// the same "Share active." note on this panel, so for the visible note each
+// setter alone is masked by the other - this test goes red only when BOTH are
+// back to fixed English (verified). What it pins is the user-visible outcome
+// plus the translation entries themselves (checked through trUI below).
+func TestSharePanelNotesLocalizedZh(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var sh *Shell
+	var starts, stops atomic.Int32
+	sh = New(Options{
+		App: app, SessionName: "share-panel-zh", Backend: &fakeBackend{}, Language: "zh",
+		OnShareStart: func() (ShareInvite, error) {
+			starts.Add(1)
+			return ShareInvite{URL: "https://share.example/#token=zh"}, nil
+		},
+		OnShareStop: func() error { stops.Add(1); return nil },
+		// ShareActive() itself calls OnShareStatus, so the state is tracked
+		// through the start/stop counters instead of asking the shell.
+		OnShareStatus: func() string {
+			if starts.Load() > 0 && stops.Load() == 0 {
+				return "https://share.example/#token=zh"
+			}
+			return ""
+		},
+	})
+	startRun(t, app)
+	waitForUI(t, app, "zh shell ready", func() bool { return sh.composer != nil && sh.composer.Placeholder != "" })
+	uiEval(t, app, func() bool { sh.OpenSharePanel(); return true })
+	waitForUI(t, app, "share panel", func() bool { return sh.sharePanel != nil })
+	// CJK glyphs come back spaced out of the simulated screen, so the note is
+	// read from the panel state (on the UI goroutine, like every waitForUI
+	// predicate) rather than the rendered text.
+	note := func() string {
+		if sh.sharePanel == nil {
+			return ""
+		}
+		return sh.sharePanel.note
+	}
+	expectNote := func(label, want string) {
+		t.Helper()
+		var got string
+		waitForUI(t, app, label, func() bool { got = note(); return got == want })
+		if got != want {
+			t.Fatalf("%s: panel note = %q, want %q", label, got, want)
+		}
+	}
+	uiEval(t, app, func() bool {
+		sh.sharePanel.actions['s'].run(sh.sharePanel)
+		return true
+	})
+	expectNote("zh share active note", "共享已开启。")
+	uiEval(t, app, func() bool {
+		sh.sharePanel.actions['s'].run(sh.sharePanel)
+		return true
+	})
+	expectNote("zh already-active note", "共享已处于开启状态。")
+	uiEval(t, app, func() bool {
+		sh.sharePanel.actions['x'].run(sh.sharePanel)
+		return true
+	})
+	expectNote("zh share stopped note", "共享已停止。")
+	// The /share flow's own panel notes (lifecycle.go) have entries as well.
+	for key, want := range map[string]string{
+		"Share active.": "共享已开启。", "Share stopped.": "共享已停止。", "Sharing is not available.": "共享不可用。",
+	} {
+		if got := sh.trUI(key); got != want {
+			t.Fatalf("trUI(%q) = %q, want %q", key, got, want)
+		}
+	}
+}

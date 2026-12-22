@@ -249,6 +249,9 @@ func TestStartShareReusesLiveSessionAndReplacesDeadOne(t *testing.T) {
 	if out := h.ShareStatusSnapshot(); out["active"] != false {
 		t.Fatalf("ShareStatusSnapshot() active=%v for a closed session, want false", out["active"])
 	}
+	if got := h.ShareBroker(); got != nil {
+		t.Fatalf("ShareBroker() = %p for a closed session, want nil like GetShareInfo (no client can answer approvals)", got)
+	}
 
 	third, err := h.StartShare(cfg)
 	if err != nil {

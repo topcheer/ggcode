@@ -563,7 +563,7 @@ func (s *Shell) OpenSharePanel() {
 	actions := []connectionPanelAction{
 		{key: 's', label: "Start sharing [s]", desc: "Start the mobile pairing tunnel.", run: func(st *connectionPanelState) {
 			if s.opts.OnShareStatus != nil && strings.TrimSpace(s.opts.OnShareStatus()) != "" {
-				st.setNote("Share is already active.")
+				st.setNote(s.trUI("Share is already active."))
 				return
 			}
 			st.setNote("Starting share tunnel…")
@@ -571,7 +571,7 @@ func (s *Shell) OpenSharePanel() {
 				if err != nil {
 					st.setNote("Share failed: " + err.Error())
 				} else {
-					st.setNote("Share active.")
+					st.setNote(s.trUI("Share active."))
 				}
 			})
 		}},
@@ -580,7 +580,7 @@ func (s *Shell) OpenSharePanel() {
 				st.setNote("Stop failed: " + err.Error())
 				return
 			}
-			st.setNote("Share stopped.")
+			st.setNote(s.trUI("Share stopped."))
 		}},
 		{key: 'q', label: "Show QR code [q]", desc: "Open the pairing QR code in a scannable dialog.", run: func(st *connectionPanelState) {
 			if strings.TrimSpace(s.lastShareInvite.URL) == "" {

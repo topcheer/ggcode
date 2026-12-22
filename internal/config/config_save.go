@@ -806,33 +806,6 @@ func (c *Config) PatchIMAdapter(name string, patch func(adapter map[string]inter
 	return c.patchIMAdapterUnlocked(name, patch)
 }
 
-// DeleteIMAdapterExtra removes one extra key from an adapter, in memory and on
-// disk, like SetIMAdapterExtra does for a value (S4#21: the tui2 IM form can
-// drop keys the legacy editor only added).
-func (c *Config) DeleteIMAdapterExtra(name, key string) error {
-	if c == nil {
-		return fmt.Errorf("config is nil")
-	}
-	c.imAdaptersMu.Lock()
-	defer c.imAdaptersMu.Unlock()
-	name = strings.TrimSpace(name)
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return fmt.Errorf("key is required")
-	}
-	adapter, ok := c.IM.Adapters[name]
-	if !ok {
-		return fmt.Errorf("IM adapter %q not found", name)
-	}
-	delete(adapter.Extra, key)
-	c.IM.Adapters[name] = adapter
-	return c.patchIMAdapterUnlocked(name, func(a map[string]interface{}) {
-		if extra, ok := a["extra"].(map[string]interface{}); ok {
-			delete(extra, key)
-		}
-	})
-}
-
 // DeleteIMAdapterEnv removes one env key from an adapter, in memory and on
 // disk, like SetIMAdapterEnv does for a value (S4#21).
 func (c *Config) DeleteIMAdapterEnv(name, key string) error {

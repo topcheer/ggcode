@@ -315,11 +315,13 @@ func (h *TunnelHost) StopShare() {
 
 // ShareBroker returns the broker of the active share session, or nil when no
 // share is running. It is used by remote approval bridging so a mobile client
-// can answer the same tool approval the local TUI is showing.
+// can answer the same tool approval the local TUI is showing. A closed session
+// counts as no share, like GetShareInfo and ShareStatusSnapshot (S4#40): its
+// broker has no reachable client to answer anything.
 func (h *TunnelHost) ShareBroker() *tunnel.Broker {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.activeShare == nil {
+	if h.activeShare == nil || h.activeShare.session == nil || h.activeShare.session.Closed() {
 		return nil
 	}
 	return h.activeShare.broker
