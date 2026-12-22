@@ -2,15 +2,19 @@
 
 Date: 2026-12-17
 
-The default interactive frontend is **opentui** (`internal/tui2`, built on
-`go-opentui`). `--tui=bubbletea` (alias `--tui=legacy`) keeps the old Bubble Tea
-REPL available as a fallback and as reference implementation while the tea
-logic is removed. The end state is to delete the Bubble Tea wiring entirely.
+The default and only interactive frontend is **opentui** (`internal/tui2`,
+built on `go-opentui`). The legacy Bubble Tea REPL was removed from the binary
+in v1.3.337 (tui2-retirement Phase 3 D1); `--tui` stays registered as a
+deprecated no-op so restart/update handoffs from older installs keep working,
+and `--tui=bubbletea` / `--tui=legacy` fail with a message that names the two
+remaining frontends (default opentui, `--plain`). The `internal/tui` package
+itself is deleted in Phase 3 D2.
 
 ## Current status
 
-- `--tui` defaults to `opentui`; `normalizeTUIFrontend` rejects unknown values
-  and routes only explicit `bubbletea`/`legacy` to the old REPL.
+- `--tui` is deprecated: `normalizeTUIFrontend` accepts ""/`opentui` as a
+  no-op and rejects `bubbletea`/`legacy` and unknown values with the
+  removal message (`TestNormalizeTUIFrontendRemovedBubbleTeaNamesTheAlternatives`).
 - The default startup path no longer launches Bubble Tea programs:
   - HOME-directory warning: native `tui2.ConfirmHomeDir` dialog.
   - First-run setup and `ggcode onboard`: native `tui2.RunOnboardingWizard`
@@ -20,7 +24,9 @@ logic is removed. The end state is to delete the Bubble Tea wiring entirely.
   - `--resume-picker`: native tui2 session picker opened on shell start
     (`Options.OpenSessionsOnStart`).
   - `/restart`, `/update` and workspace/profile switches: `tui2RestartArgs`
-    preserves `--tui=opentui`, config path, bypass and the active session.
+    preserves the config path, bypass and the active session; no frontend
+    flag is passed any more (opentui is the default, `--tui=opentui` from an
+    older handoff is a no-op).
   - IM outbound mirror (`cmd/ggcode/tui2_im_emit.go`): the opentui shell feeds
     every stream event, prompt, turn error, cron firing and `ask_user` question
     into an `im.IMEmitter` with the legacy TUI's emission contract (tool status,
@@ -70,22 +76,26 @@ logic is removed. The end state is to delete the Bubble Tea wiring entirely.
     queued (or skipped with a reason for the sender); goroutines launched by
     the shell go through `safego`, and a panicking compactor, usage fetch or
     backend turn resets the shell's busy flags instead of wedging the UI.
-- Legacy paths that still intentionally use Bubble Tea:
-  - `--tui=bubbletea` (REPL, HOME warning, onboarding, resume picker).
-  - `--plain` / dumb-terminal startup still calls `tui.ConfirmHomeDirPlain` and
-    plain-mode i18n helpers from `internal/tui` (no Bubble Tea event loop, but
-    the package is still imported).
-  - `internal/tui` itself remains compiled because the fallback is available at
-    runtime. Its tests are intentionally excluded from CI; the package is still
-    compiled and vetted. When changing the fallback, run
-    `go test -tags goolm ./internal/tui/...` manually.
+- No startup path launches a Bubble Tea program any more (v1.3.337,
+  tui2-retirement Phase 3 D1): the legacy REPL fork, its WebUI/IM/A2A bridge
+  wiring, the Bubble Tea onboarding entry (`runOnboardAndRestart`), the
+  Bubble Tea `--resume-picker` (`resume_picker.go`) and the Bubble Tea HOME
+  warning are gone from `cmd/ggcode`, which no longer imports `internal/tui`
+  (`TestCmdGgcodeNoLongerImportsLegacyTUI`). The plain/dumb-terminal paths use
+  `confirmHomeDirPlain` and the plain i18n catalog in `cmd/ggcode`.
+- `internal/tui` itself is still compiled until Phase 3 D2 deletes it (only
+  `internal/citestselect` still names it). Its tests are intentionally
+  excluded from CI. When changing it, run `go test -tags goolm
+  ./internal/tui/...` manually.
 
 ## Remaining work to remove Bubble Tea
 
-1. Extract shared language/plain-i18n helpers out of `internal/tui` so
-   `cmd/ggcode/plain*.go` no longer imports the legacy package.
-2. Move the remaining legacy calls behind an explicit legacy adapter/build tag
-   (keeping the old sources as reference), then remove the `internal/tui`
-   dependency from the default binary.
-3. Delete `internal/tui` and the `charm.land/bubbletea`, `bubbles` and
-   `lipgloss` module requirements once opentui parity is signed off.
+1. ~~Extract shared language/plain-i18n helpers out of `internal/tui` so
+   `cmd/ggcode/plain*.go` no longer imports the legacy package.~~ Done
+   (Phase 0 B2 + Phase 3 D1).
+2. ~~Remove the legacy fork, onboarding entry, picker and HOME warning from
+   `cmd/ggcode`.~~ Done (Phase 3 D1, v1.3.337).
+3. Phase 3 D2: delete `internal/tui`, fix `internal/citestselect`'s
+   `legacyTUIBase` (Phase 0 B4), `go mod tidy` the `charm.land/bubbletea`,
+   `bubbles` and `lipgloss` requirements, and update the docs that still
+   describe the legacy tree.

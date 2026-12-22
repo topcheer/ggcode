@@ -18,21 +18,21 @@ func TestTUI2RestartArgsPreserveFrontendConfigResumeBypass(t *testing.T) {
 			configPath: "/tmp/ggcode.yaml",
 			resumeID:   "sess-1",
 			bypass:     true,
-			want:       []string{"--tui=opentui", "--config", "/tmp/ggcode.yaml", "--resume", "sess-1", "--bypass"},
+			want:       []string{"--config", "/tmp/ggcode.yaml", "--resume", "sess-1", "--bypass"},
 		},
 		{
 			name:       "minimal update handoff",
 			configPath: "",
 			resumeID:   "",
 			bypass:     false,
-			want:       []string{"--tui=opentui"},
+			want:       []string{},
 		},
 		{
 			name:       "workspace join",
 			configPath: "/tmp/profile.yaml",
 			resumeID:   "active-session",
 			bypass:     false,
-			want:       []string{"--tui=opentui", "--config", "/tmp/profile.yaml", "--resume", "active-session"},
+			want:       []string{"--config", "/tmp/profile.yaml", "--resume", "active-session"},
 		},
 	}
 	for _, tc := range cases {

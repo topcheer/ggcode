@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/topcheer/ggcode/internal/config"
-	"github.com/topcheer/ggcode/internal/tui"
 	"github.com/topcheer/ggcode/internal/tui2"
 )
 
@@ -25,7 +24,7 @@ type onboardCustomProvider struct {
 }
 
 // onboardOutcome is the frontend-neutral result of the setup wizard, shared
-// between the legacy Bubble Tea fallback and the default opentui wizard.
+// between the opentui wizard and the line-oriented (plain) wizard.
 type onboardOutcome struct {
 	Language       string
 	VendorID       string
@@ -36,29 +35,6 @@ type onboardOutcome struct {
 	A2A            bool
 	IMAdapters     map[string]config.IMAdapterConfig
 	CustomProvider *onboardCustomProvider
-}
-
-func legacyOnboardOutcome(result *tui.OnboardResult) *onboardOutcome {
-	if result == nil {
-		return nil
-	}
-	out := &onboardOutcome{
-		Language:   result.Language,
-		VendorID:   result.VendorID,
-		EndpointID: result.EndpointID,
-		APIKey:     result.APIKey,
-		Model:      result.Model,
-		Mode:       result.Mode,
-		A2A:        result.A2A,
-		IMAdapters: result.IMAdapters,
-	}
-	if cp := result.CustomProvider; cp != nil {
-		out.CustomProvider = &onboardCustomProvider{
-			Name: cp.Name, Protocol: cp.Protocol, BaseURL: cp.BaseURL,
-			APIKey: cp.APIKey, Model: cp.Model,
-		}
-	}
-	return out
 }
 
 func tui2OnboardOutcome(sel *tui2.OnboardSelection) *onboardOutcome {
@@ -85,21 +61,6 @@ func tui2OnboardOutcome(sel *tui2.OnboardSelection) *onboardOutcome {
 // onboardReexec replaces the process with the post-onboarding handoff command.
 // A variable so tests can observe the argv without losing the test process.
 var onboardReexec = syscall.Exec
-
-// runOnboardAndRestart is the legacy Bubble Tea setup wizard, kept for the
-// explicit --tui=bubbletea fallback and plain/dumb-terminal paths. reexec is
-// the automatic first-run handoff: the command the user typed runs again, now
-// with a provider.
-func runOnboardAndRestart(cfg *config.Config, reexec bool) error {
-	if !onboardTTYAvailable() {
-		return onboardingNeedsTTYError(cfg)
-	}
-	result, err := tui.RunOnboard(cfg)
-	if err != nil {
-		return err
-	}
-	return finishOnboarding(cfg, legacyOnboardOutcome(result), reexec)
-}
 
 // runOpenTUIOnboardAndRestart is the native opentui first-run setup used by
 // the default frontend; it never links or launches the Bubble Tea wizard.
@@ -300,9 +261,6 @@ func newOnboardCmd(cfgFile *string) *cobra.Command {
 			// suppresses the automatic prompt. No re-exec afterwards: os.Args is
 			// `onboard` itself, so re-running it would loop the wizard.
 			cfg.OnboardIncomplete = false
-			if legacyBubbleTeaFrontend() {
-				return runOnboardAndRestart(cfg, false)
-			}
 			if isDumbTerminal() {
 				// No screen frontend on a dumb terminal: the line-oriented
 				// wizard (Phase 0 B3) instead of the Bubble Tea one.

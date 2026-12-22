@@ -4,12 +4,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/topcheer/ggcode/internal/tui"
+	"github.com/topcheer/ggcode/internal/uilang"
 )
 
 func TestIssue4752_SwitchHintUsesEndpointName(t *testing.T) {
 	prev := plainLang
-	plainLang = tui.LangEnglish
+	plainLang = uilang.LangEnglish
 	t.Cleanup(func() { plainLang = prev })
 	h := switchHint("myep")
 	if !strings.Contains(h, "/endpoint myep") {
@@ -19,7 +19,7 @@ func TestIssue4752_SwitchHintUsesEndpointName(t *testing.T) {
 		t.Fatalf("hint must not leak model ids, got %q", h)
 	}
 
-	if h != plainTr(tui.LangEnglish, "add.switchhint")+"myep" {
+	if h != plainTr(uilang.LangEnglish, "add.switchhint")+"myep" {
 		t.Fatalf("hint must be catalog-based, got %q", h)
 	}
 	if switchHint("") != "" {
@@ -37,7 +37,7 @@ func TestIssue4752_CatalogCoversWiredKeys(t *testing.T) {
 		"addmodel.nofound", "addmodel.duplicate", "addmodel.ok",
 		"addmodel.savefail",
 	}
-	for _, lang := range []tui.Language{tui.LangEnglish, tui.LangZhCN} {
+	for _, lang := range []uilang.Language{uilang.LangEnglish, uilang.LangZhCN} {
 		cat, ok := plainCatalogs[lang]
 		if !ok {
 			t.Fatalf("catalog missing for %v", lang)
@@ -51,7 +51,7 @@ func TestIssue4752_CatalogCoversWiredKeys(t *testing.T) {
 }
 
 func TestIssue4752_FormatVerbsPreserved(t *testing.T) {
-	for _, lang := range []tui.Language{tui.LangEnglish, tui.LangZhCN} {
+	for _, lang := range []uilang.Language{uilang.LangEnglish, uilang.LangZhCN} {
 		if got := strings.Count(plainTr(lang, "add.ok"), "%q"); got != 2 {
 			t.Fatalf("%v add.ok must have two %%q verbs, got %d", lang, got)
 		}
