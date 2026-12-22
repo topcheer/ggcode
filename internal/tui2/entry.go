@@ -3,6 +3,7 @@ package tui2
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/topcheer/ggcode/internal/util"
 	"strings"
 	"time"
 
@@ -63,7 +64,8 @@ func toolOutputTail(out string) string {
 	if len(out) <= maxToolOutput {
 		return out
 	}
-	return out[len(out)-maxToolOutput:]
+	// Snap to a rune start: a CJK/emoji tail must not open with half a rune.
+	return out[util.SnapToRuneStart(out, len(out)-maxToolOutput):]
 }
 
 // toolOutputPreview is the collapsed-row preview of a running tool's output:

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -122,6 +123,37 @@ func TestToolProgressStreamsIntoRunningRow(t *testing.T) {
 	}); got {
 		t.Fatalf("a late progress update must not change a finished row")
 	}
+	// ...nor its stored tail (the ApplyToolProgress !Running guard)...
+	if got := uiEval(t, app, func() string {
+		for _, e := range sh.entries {
+			if e.Kind == EntryTool && e.Tool.ID == "t1" {
+				return e.Tool.Output
+			}
+		}
+		return ""
+	}); strings.Contains(got, "late") {
+		t.Fatalf("a late progress update must not overwrite a finished row's stored tail, got %q", got)
+	}
+	// ...and the expanded finished row shows the result, never the stale tail.
+	uiEval(t, app, func() bool {
+		for _, e := range sh.entries {
+			if e.Kind == EntryTool && e.Tool.ID == "t1" {
+				e.Tool.Expanded = true
+				sh.refreshEntry(e)
+			}
+		}
+		return true
+	})
+	finished := waitText(t, app, sim, "done")
+	if strings.Contains(finished, "step 3") || strings.Contains(finished, "late") {
+		t.Fatalf("the expanded finished row must show the result instead of the streamed tail:\n%s", finished)
+	}
+	// A finished row with no result must fall back to the "no output" item,
+	// never to its stale streamed tail (review mutation M3).
+	item := sh.toolBodyEmptyItem(&ToolState{Output: "step 3\n", Running: false})
+	if item.text != sh.trUI("no output") {
+		t.Fatalf("finished row empty body = %q, want the no-output item", item.text)
+	}
 }
 
 // S1#49 / S6#45: verification leaves a progress row and an evidence row;
@@ -172,5 +204,12 @@ func TestToolOutputHelpers(t *testing.T) {
 	}
 	if got := toolOutputTail(strings.Repeat("y", maxToolOutput+10)); len(got) != maxToolOutput {
 		t.Fatalf("tail must cap at %d bytes, got %d", maxToolOutput, len(got))
+	}
+	// A multi-byte tail starts on a rune boundary (review note: the byte cut
+	// used to open a CJK tail with half a rune).
+	cjk := strings.Repeat("中", maxToolOutput/3+4)
+	tail := toolOutputTail(cjk)
+	if !utf8.ValidString(tail) || len(tail)%3 != 0 || !strings.HasSuffix(cjk, tail) {
+		t.Fatalf("cjk tail must start on a rune boundary and keep the end of the output: valid=%v len=%d", utf8.ValidString(tail), len(tail))
 	}
 }
