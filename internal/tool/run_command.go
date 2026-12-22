@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
@@ -299,11 +301,11 @@ func (t RunCommand) Execute(ctx context.Context, input json.RawMessage) (Result,
 		t.OnPreExec(args.Command, args.Description)
 	}
 
-	progressFn, _ := ctx.Value(ToolProgressKey{}).(ToolProgressFunc)
+	prog := commandProgressFrom(ctx)
 
 	var stdout, stderr = newBoundedOutputWriter(2 * maxOutputSize), newBoundedOutputWriter(2 * maxOutputSize)
 	var pwOut, pwErr *streamingProgressWriter
-	pwOut, pwErr = t.wireCommandOutput(cmd, stdout, stderr, progressFn)
+	pwOut, pwErr = t.wireCommandOutput(cmd, stdout, stderr, prog)
 
 	if isGUI {
 		if err := cmd.Start(); err != nil {
@@ -335,7 +337,7 @@ func (t RunCommand) Execute(ctx context.Context, input json.RawMessage) (Result,
 		if isDevServerCommand(args.Command) {
 			delay = autoBackgroundDelay
 		}
-		return t.executeWithAutoBackground(ctx, cmdCtx, cancel, cmd, args.Command, time.Duration(args.Timeout)*time.Second, delay, progressFn)
+		return t.executeWithAutoBackground(ctx, cmdCtx, cancel, cmd, args.Command, time.Duration(args.Timeout)*time.Second, delay, prog)
 	}
 
 	err = cmd.Run()
@@ -344,7 +346,7 @@ func (t RunCommand) Execute(ctx context.Context, input json.RawMessage) (Result,
 		time.Sleep(shellOutageBackoff)
 		if util.ShellAvailable() {
 			debug.Log("run_command", "S-16: shell channel self-healed; retrying command after spawn ENOENT")
-			if cmd2, pw2o, pw2e, buildErr := t.rebuildShellCommand(cmdCtx, retryCommandFromCmd(cmd, args.Command), cmd, stdout, stderr, progressFn, sandboxed); buildErr == nil {
+			if cmd2, pw2o, pw2e, buildErr := t.rebuildShellCommand(cmdCtx, retryCommandFromCmd(cmd, args.Command), cmd, stdout, stderr, prog, sandboxed); buildErr == nil {
 				cmd, pwOut, pwErr = cmd2, pw2o, pw2e
 				err = cmd2.Run()
 			}
@@ -363,7 +365,7 @@ func (t RunCommand) Execute(ctx context.Context, input json.RawMessage) (Result,
 		}
 	}
 
-	if progressFn != nil {
+	if prog.text != nil {
 		if pwOut != nil {
 			pwOut.flush()
 		}
@@ -497,7 +499,7 @@ func truncateMiddleSpill(s string, maxLen int, label string, spiller func(source
 	return head + marker + tail
 }
 
-func (t RunCommand) executeWithAutoBackground(ctx context.Context, cmdCtx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, command string, timeout time.Duration, delay time.Duration, progressFn ToolProgressFunc) (Result, error) {
+func (t RunCommand) executeWithAutoBackground(ctx context.Context, cmdCtx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, command string, timeout time.Duration, delay time.Duration, prog commandProgress) (Result, error) {
 	if t.JobManager == nil {
 		return Result{IsError: true, Content: "command job manager not available"}, nil
 	}
@@ -534,7 +536,7 @@ func (t RunCommand) executeWithAutoBackground(ctx context.Context, cmdCtx contex
 		return Result{IsError: true, Content: "failed to start command job"}, nil
 	}
 
-	streamJobOutput(ctx, job, delay, progressFn)
+	streamJobOutput(ctx, job, delay, prog)
 	snap := t.JobManager.snapshot(job)
 	snapshot = &snap
 	if snapshot.Status == CommandJobRunning {
@@ -683,7 +685,7 @@ func pressureLine() string {
 	return ""
 }
 
-func (t RunCommand) rebuildShellCommand(ctx context.Context, command string, failed *exec.Cmd, stdout, stderr *boundedOutputWriter, progressFn ToolProgressFunc, sandboxed bool) (*exec.Cmd, *streamingProgressWriter, *streamingProgressWriter, error) {
+func (t RunCommand) rebuildShellCommand(ctx context.Context, command string, failed *exec.Cmd, stdout, stderr *boundedOutputWriter, prog commandProgress, sandboxed bool) (*exec.Cmd, *streamingProgressWriter, *streamingProgressWriter, error) {
 	cmd2, _, err := util.NewShellCommandContext(ctx, command)
 	if err != nil {
 		return nil, nil, nil, err
@@ -698,7 +700,7 @@ func (t RunCommand) rebuildShellCommand(ctx context.Context, command string, fai
 			return nil, nil, nil, wrapErr
 		}
 	}
-	pw2o, pw2e := t.wireCommandOutput(cmd2, stdout, stderr, progressFn)
+	pw2o, pw2e := t.wireCommandOutput(cmd2, stdout, stderr, prog)
 	return cmd2, pw2o, pw2e, nil
 }
 
@@ -758,13 +760,13 @@ func commandJobOutputSize(job *CommandJob) int {
 	return job.TotalLines + len(job.ErrText)
 }
 
-// streamJobOutput streams job output to progressFn until the job finishes,
+// streamJobOutput streams job output to prog until the job finishes,
 // the caller gives up, or the command stalls for delay without producing any
 // output. The detach deadline is stall-based, not total-runtime: a command
 // that keeps printing (go test per-package results, build logs) stays in the
 // foreground even past delay, while only a command that has produced nothing
 // for delay is moved to the background.
-func streamJobOutput(ctx context.Context, job *CommandJob, delay time.Duration, progressFn ToolProgressFunc) {
+func streamJobOutput(ctx context.Context, job *CommandJob, delay time.Duration, prog commandProgress) {
 	pollInterval := 300 * time.Millisecond
 	stallDeadline := time.Now().Add(delay)
 	ticker := time.NewTicker(pollInterval)
@@ -779,9 +781,9 @@ func streamJobOutput(ctx context.Context, job *CommandJob, delay time.Duration, 
 		default:
 		}
 
-		if progressFn != nil {
+		if prog.text != nil {
 			if snap := snapshotJobLines(job, 5); snap != "" {
-				progressFn("", "run_command", snap)
+				prog.emit("run_command", snap, jobTotalLines(job))
 			}
 		}
 
@@ -803,9 +805,9 @@ func streamJobOutput(ctx context.Context, job *CommandJob, delay time.Duration, 
 			return
 		case <-job.done:
 
-			if progressFn != nil {
+			if prog.text != nil {
 				if snap := snapshotJobLines(job, 5); snap != "" {
-					progressFn("", "run_command", snap)
+					prog.emit("run_command", snap, jobTotalLines(job))
 				}
 			}
 			return
@@ -839,6 +841,14 @@ func snapshotJobLines(job *CommandJob, n int) string {
 		sb.WriteString(util.StripANSI(line))
 	}
 	return sb.String()
+}
+
+// jobTotalLines is the job's cumulative output line count (the number the
+// 5-line snapshot window cannot carry).
+func jobTotalLines(job *CommandJob) int {
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	return job.TotalLines
 }
 
 func (t RunCommand) applyCommandGate(gate *CommandGate, command string) (cleanedCmd, preWarning, blocked string) {
@@ -899,23 +909,57 @@ func (t RunCommand) buildFailureMessage(command, combinedOutput, errOutput strin
 	return msg
 }
 
+// commandProgress is what run_command's streaming paths emit through: the
+// text window (ToolProgressFunc) plus the producer's cumulative line count
+// (ToolProgressLinesFunc), so a consumer can tell how much scrolled past the
+// 5-line window. Either may be nil.
+type commandProgress struct {
+	text  ToolProgressFunc
+	lines ToolProgressLinesFunc
+}
+
+// commandProgressFrom reads the callbacks the agent loop installed under
+// the two context keys (absent = nil).
+func commandProgressFrom(ctx context.Context) commandProgress {
+	prog := commandProgress{}
+	prog.text, _ = ctx.Value(ToolProgressKey{}).(ToolProgressFunc)
+	prog.lines, _ = ctx.Value(ToolProgressLinesKey{}).(ToolProgressLinesFunc)
+	return prog
+}
+
+// emit sends one text window followed by the cumulative line count behind
+// it. An empty window or count is skipped.
+func (p commandProgress) emit(toolName, body string, total int) {
+	if p.text != nil && body != "" {
+		p.text("", toolName, body)
+	}
+	if p.lines != nil && total > 0 {
+		p.lines("", total)
+	}
+}
+
 type streamingProgressWriter struct {
 	buf      io.Writer
 	extra    io.Writer
-	progress ToolProgressFunc
+	prog     commandProgress
 	pending  []byte
 	lastBody string
 	lastEmit time.Time
-	mu       sync.Mutex
+	// linesTotal counts newlines written so far across every writer that
+	// shares it (stdout and stderr), so each window can report the stream's
+	// real length.
+	linesTotal *int64
+	mu         sync.Mutex
 }
 
 const maxPendingProgress = 16 * 1024
 
-func newStreamingProgressWriter(buf io.Writer, extra io.Writer, progress ToolProgressFunc) *streamingProgressWriter {
+func newStreamingProgressWriter(buf io.Writer, extra io.Writer, prog commandProgress, linesTotal *int64) *streamingProgressWriter {
 	return &streamingProgressWriter{
-		buf:      buf,
-		extra:    extra,
-		progress: progress,
+		buf:        buf,
+		extra:      extra,
+		prog:       prog,
+		linesTotal: linesTotal,
 	}
 }
 
@@ -927,6 +971,9 @@ func (w *streamingProgressWriter) Write(p []byte) (int, error) {
 	if w.extra != nil {
 		w.extra.Write(p)
 	}
+
+	// Every write counts, throttled or not: the count is the stream's length.
+	atomic.AddInt64(w.linesTotal, int64(bytes.Count(p, []byte{'\n'})))
 
 	w.mu.Lock()
 	w.pending = append(w.pending, p...)
@@ -944,7 +991,7 @@ func (w *streamingProgressWriter) Write(p []byte) (int, error) {
 	w.lastBody = body
 	w.mu.Unlock()
 
-	w.progress("", "run_command", body)
+	w.prog.emit("run_command", body, int(atomic.LoadInt64(w.linesTotal)))
 	return n, nil
 }
 
@@ -978,13 +1025,13 @@ func (w *streamingProgressWriter) flush() {
 	if len(w.pending) == 0 {
 
 		if w.lastBody != "" {
-			w.progress("", "run_command", w.lastBody)
+			w.prog.emit("run_command", w.lastBody, int(atomic.LoadInt64(w.linesTotal)))
 		}
 		return
 	}
 	body := w.emitTailLocked()
 	w.lastBody = body
-	w.progress("", "run_command", body)
+	w.prog.emit("run_command", body, int(atomic.LoadInt64(w.linesTotal)))
 }
 
 var commandEnvOverrides = []string{
@@ -999,14 +1046,15 @@ func normalizedCommandEnv() []string {
 	return append(util.StripSecretEnv(os.Environ()), commandEnvOverrides...)
 }
 
-func (t *RunCommand) wireCommandOutput(cmd *exec.Cmd, stdout, stderr *boundedOutputWriter, progressFn ToolProgressFunc) (*streamingProgressWriter, *streamingProgressWriter) {
-	if progressFn != nil {
+func (t *RunCommand) wireCommandOutput(cmd *exec.Cmd, stdout, stderr *boundedOutputWriter, prog commandProgress) (*streamingProgressWriter, *streamingProgressWriter) {
+	if prog.text != nil {
 		var tee io.Writer
 		if t.OutputTee != nil {
 			tee = t.OutputTee
 		}
-		pwOut := newStreamingProgressWriter(stdout, tee, progressFn)
-		pwErr := newStreamingProgressWriter(stderr, tee, progressFn)
+		linesTotal := new(int64)
+		pwOut := newStreamingProgressWriter(stdout, tee, prog, linesTotal)
+		pwErr := newStreamingProgressWriter(stderr, tee, prog, linesTotal)
 		cmd.Stdout = pwOut
 		cmd.Stderr = pwErr
 		return pwOut, pwErr

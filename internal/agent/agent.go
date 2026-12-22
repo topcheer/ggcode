@@ -383,6 +383,7 @@ type Agent struct {
 	onVerifyProgress         func(text string)
 	onVerifyResult           func(VerifyResult)
 	onToolProgress           func(toolID, toolName, output string)
+	onToolProgressLines      func(toolID string, lines int)
 	midTool                  midToolInterruptState
 	mu                       sync.RWMutex
 }
@@ -717,6 +718,16 @@ func (a *Agent) SetToolProgressCallback(fn func(toolID, toolName, output string)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.onToolProgress = fn
+}
+
+// SetToolProgressLinesCallback registers the sink for streaming producers'
+// cumulative line counts (tool.ToolProgressLinesFunc): the text callback's
+// window is bounded, this count is not. Optional - without it the producer
+// still emits text windows; a consumer that shows "N lines since X" sets both.
+func (a *Agent) SetToolProgressLinesCallback(fn func(toolID string, lines int)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.onToolProgressLines = fn
 }
 
 func (a *Agent) SetApprovalHandler(fn ApprovalFunc) {

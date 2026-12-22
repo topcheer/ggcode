@@ -2,14 +2,18 @@ package tui2
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -232,8 +236,6 @@ func TestRunningRowPauseClearsWhenTheCallEnds(t *testing.T) {
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	release := make(chan struct{})
 	sh := startStreamingTool(t, app, sim, streamingToolBackend(release, nil), "tool-pause-finish")
-	sim.InjectKey(tcell.KeyCtrlB, 0, 0) // hide the sidebar: the header sign needs the width
-	waitNoText(t, app, sim, "SESSIONS")
 	streamLines(sh, 5)
 	waitText(t, app, sim, "⏸ pause") // the pause affordance needs streamed output
 	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt)
@@ -241,10 +243,10 @@ func TestRunningRowPauseClearsWhenTheCallEnds(t *testing.T) {
 		e := sh.newestRunningTool(nil)
 		return e != nil && e.Tool.Paused && e.Tool.PausedOutput != ""
 	})
-	// Output that arrives after the pause is counted, not shown, in the header
-	// (streamLines replaces the tail: 8 lines after a 5-line snapshot = +3).
+	// Output that arrives after the pause is counted, not shown, in the actions
+	// line (streamLines replaces the tail: 8 lines after a 5-line snapshot = +3).
 	streamLines(sh, 8)
-	waitText(t, app, sim, "+3 new lines")
+	waitText(t, app, sim, "+3 lines")
 	if text := uiText(t, app, sim); strings.Contains(text, "out-008") {
 		t.Fatalf("a paused row must not show the lines that arrived after the pause:\n%s", text)
 	}
@@ -261,8 +263,140 @@ func TestRunningRowPauseClearsWhenTheCallEnds(t *testing.T) {
 	if final.Running || final.Paused || final.PausedOutput != "" || final.Cancelled || final.Result != "done\n" {
 		t.Fatalf("a finished call drops its pause and shows the result: %+v", final)
 	}
-	if text := uiText(t, app, sim); strings.Contains(text, "paused") || strings.Contains(text, "new lines") {
+	if text := uiText(t, app, sim); strings.Contains(text, "paused") || strings.Contains(text, "+3 lines") {
 		t.Fatalf("a finished row shows no pause marker:\n%s", text)
+	}
+}
+
+// The "+N lines" sign must hold on the payloads the shipped producer emits.
+// Every production registry wires RunCommand with a JobManager, so the TUI's
+// run_command streams through the job path: a 5-line window per 300 ms poll
+// plus the final window, so a 300-line command arrives as ~11 windows of at
+// most 4 newlines each; counting the windows would read at most +4 however
+// long the stream. The producer reports its cumulative line count next to
+// every window (tool.ToolProgressLinesFunc), and the row prefers it. Captured
+// from the real RunCommand on its production wiring and replayed through
+// ApplyToolProgress with alt+p at the halfway window, the sign must read
+// exactly the lines that arrived after the pause.
+func TestPausedRowCountsLinesFromRealRunCommandPayloads(t *testing.T) {
+	type emit struct {
+		text  string
+		lines int
+	}
+	var emits []emit
+	ctx := context.WithValue(context.Background(), toolpkg.ToolProgressKey{}, toolpkg.ToolProgressFunc(
+		func(_, _, output string) { emits = append(emits, emit{text: output}) },
+	))
+	ctx = context.WithValue(ctx, toolpkg.ToolProgressLinesKey{}, toolpkg.ToolProgressLinesFunc(
+		func(_ string, n int) {
+			// The count follows its window; a count without one still records.
+			if len(emits) > 0 && emits[len(emits)-1].lines == 0 {
+				emits[len(emits)-1].lines = n
+				return
+			}
+			emits = append(emits, emit{lines: n})
+		},
+	))
+	// Production wiring: the registry's RunCommand always carries a
+	// JobManager (builtin.go via interactive_core.go); without one the tool
+	// would take the cmd.Run() streaming branch the TUI never uses.
+	dir := t.TempDir()
+	rc := toolpkg.RunCommand{WorkingDir: dir, JobManager: toolpkg.NewCommandJobManager(dir)}
+	started := time.Now()
+	input := json.RawMessage(`{"command": "for i in $(seq 1 300); do echo line-$i; sleep 0.01; done", "timeout": 60}`)
+	res, err := rc.Execute(ctx, input)
+	if err != nil {
+		t.Fatalf("run_command: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("run_command failed: %s", res.Content)
+	}
+	// Producer contract: one window per 300 ms poll plus the final one, at
+	// most 5 lines each, carrying a monotonically growing cumulative count
+	// that ends at the stream's length. The expected count follows the measured
+	// duration (a loaded machine stretches the 10 ms sleeps), not a fixed range.
+	elapsed := time.Since(started)
+	expect := int(elapsed/(300*time.Millisecond)) + 2
+	if n := len(emits); n < expect-2 || n > expect+3 {
+		t.Fatalf("a 300-line command at 10 ms per line (%s) must emit ~%d windows, got %d", elapsed, expect, n)
+	}
+	for i, e := range emits {
+		if e.text == "" || e.lines <= 0 {
+			t.Fatalf("window %d must carry text and count: %+v", i, e)
+		}
+		if n := strings.Count(e.text, "\n"); n > 4 {
+			t.Fatalf("window %d carries %d newlines, want a 5-line window at most", i, n)
+		}
+		if i > 0 && e.lines < emits[i-1].lines {
+			t.Fatalf("window %d count %d is below the previous %d", i, e.lines, emits[i-1].lines)
+		}
+	}
+	if last := emits[len(emits)-1].lines; last != 300 {
+		t.Fatalf("final cumulative count = %d, want 300", last)
+	}
+	// The production path ends with the job's completion window.
+	if final := emits[len(emits)-1]; !strings.HasPrefix(final.text, "[completed] ") || !strings.Contains(final.text, "line-300") {
+		t.Fatalf("final window = %q, want the completed-prefixed tail showing line-300", final.text)
+	}
+
+	// Replay into the row the way the coalescer delivers updates (UI thread).
+	sim := newSim(t, 110, 40)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := startStreamingTool(t, app, sim, streamingToolBackend(make(chan struct{}), nil), "tool-pause-replay")
+	half := len(emits) / 2
+	uiEval(t, app, func() bool {
+		for i := 0; i < half; i++ {
+			sh.ApplyToolProgress("t1", "bash", emits[i].text, emits[i].lines)
+		}
+		return true
+	})
+	waitText(t, app, sim, "⏸ pause") // the pause affordance needs streamed output
+	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt)
+	waitForUI(t, app, "row paused", func() bool {
+		e := sh.newestRunningTool(nil)
+		return e != nil && e.Tool.Paused && e.Tool.PausedLines == emits[half-1].lines
+	})
+	uiEval(t, app, func() bool {
+		for i := half; i < len(emits); i++ {
+			sh.ApplyToolProgress("t1", "bash", emits[i].text, emits[i].lines)
+		}
+		return true
+	})
+	want := 300 - emits[half-1].lines
+	if want < 100 {
+		t.Fatalf("the replay leaves only %d lines after the pause; want a long tail", want)
+	}
+	waitText(t, app, sim, fmt.Sprintf("+%d lines", want))
+	e := sh.newestRunningTool(nil)
+	if e.Tool.OutputLines != 300 || e.Tool.PausedLines != emits[half-1].lines {
+		t.Fatalf("OutputLines=%d PausedLines=%d, want 300 and %d", e.Tool.OutputLines, e.Tool.PausedLines, emits[half-1].lines)
+	}
+	if got := len(e.Tool.Output); got > maxToolOutput {
+		t.Fatalf("the row keeps the capped tail: %d bytes", got)
+	}
+	// Window-only payloads (a producer without the count) still fall back to
+	// counting the window, so a plain producer's sign stays small but true.
+	uiEval(t, app, func() bool {
+		sh.ApplyToolProgress("t1", "bash", "[...] x\ny", 0)
+		return true
+	})
+	if got := uiEval(t, app, func() int { return sh.newestRunningTool(nil).Tool.OutputLines }); got != 1 {
+		t.Fatalf("a payload without a count is counted itself: OutputLines=%d, want 1", got)
+	}
+	// Resuming (▶ follow) clears the pause snapshot together with its line
+	// count: a resumed row never reports lines since a pause that is gone.
+	type followState struct {
+		paused       bool
+		pausedLines  int
+		pausedOutput string
+	}
+	state := uiEval(t, app, func() followState {
+		e := sh.newestRunningTool(nil)
+		sh.setToolFollow(e, true)
+		return followState{paused: e.Tool.Paused, pausedLines: e.Tool.PausedLines, pausedOutput: e.Tool.PausedOutput}
+	})
+	if state.paused || state.pausedLines != 0 || state.pausedOutput != "" {
+		t.Fatalf("resume must clear the pause and its count: %+v", state)
 	}
 }
 
@@ -386,6 +520,10 @@ func TestRunningToolKeysRespectOpenLayers(t *testing.T) {
 	waitText(t, app, sim, "⏸ pause")                 // the pause affordance needs streamed output
 	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModCtrl) // the command palette
 	waitText(t, app, sim, "Commands")
+	before := uiEval(t, app, func() int { return len(sh.toastHistorySnapshot()) })
+	// Each key must say so for itself: the on-screen text alone could be the
+	// first toast still living (3 s), so wait for the history to grow per key.
+	want := before
 	for _, key := range []struct {
 		name  string
 		press func()
@@ -395,7 +533,19 @@ func TestRunningToolKeysRespectOpenLayers(t *testing.T) {
 		{"alt+p", func() { sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt) }},
 	} {
 		key.press()
-		waitText(t, app, sim, "Close the dialog first")
+		want++
+		wantNow := want
+		waitForUI(t, app, key.name+" said so", func() bool { return len(sh.toastHistorySnapshot()) >= wantNow })
+	}
+	waitText(t, app, sim, "Close the dialog first")
+	records := uiEval(t, app, func() []toastRecord { return sh.toastHistorySnapshot() })
+	if len(records) != before+3 {
+		t.Fatalf("toast history = %d records, want %d (one per key)", len(records), before+3)
+	}
+	for _, rec := range records[:3] {
+		if rec.Message != sh.trUI("Close the dialog first") {
+			t.Fatalf("toast = %q, want the close-the-dialog notice", rec.Message)
+		}
 	}
 	if sh.cancelRequested || sh.toolPanel != nil {
 		t.Fatalf("the keys must not act behind the palette: cancel=%v panel=%v", sh.cancelRequested, sh.toolPanel != nil)
@@ -410,4 +560,62 @@ func TestRunningToolKeysRespectOpenLayers(t *testing.T) {
 		e := sh.newestRunningTool(nil)
 		return e != nil && e.Tool.Paused
 	})
+}
+
+// A pending approval stacked over the output panel wins over every running-tool
+// key: the keys say so and the panel stays as it was.
+func TestRunningToolKeysUnderApprovalKeepThePanel(t *testing.T) {
+	sim := newSim(t, 110, 40)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := startStreamingTool(t, app, sim, streamingToolBackend(make(chan struct{}), nil), "tool-keys-approval")
+	streamLines(sh, 5)
+	sim.InjectKey(tcell.KeyCtrlO, 0, 0)
+	waitForUI(t, app, "panel open", func() bool { return sh.toolPanel != nil && sh.toolOutputPanelIsTop() })
+	uiEval(t, app, func() bool {
+		sh.openApprovalDialog("apr-1", "bash", "ls", make(chan permission.Decision, 1))
+		return true
+	})
+	waitForUI(t, app, "approval stacked over the panel", func() bool { return sh.approval != nil && !sh.toolOutputPanelIsTop() })
+	want := uiEval(t, app, func() int { return len(sh.toastHistorySnapshot()) })
+	for _, press := range []func(){
+		func() { sim.InjectKey(tcell.KeyCtrlO, 0, 0) },
+		func() { sim.InjectKey(tcell.KeyCtrlX, 0, 0) },
+		func() { sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt) },
+	} {
+		press()
+		want++
+		wantNow := want
+		waitForUI(t, app, "the key said so under the approval", func() bool { return len(sh.toastHistorySnapshot()) >= wantNow })
+	}
+	waitText(t, app, sim, "Close the dialog first")
+	if sh.toolPanel == nil || sh.cancelRequested {
+		t.Fatalf("the approval must win over the keys: panel=%v cancel=%v", sh.toolPanel != nil, sh.cancelRequested)
+	}
+	if e := sh.newestRunningTool(nil); e == nil || e.Tool.Paused {
+		t.Fatalf("alt+p must not pause the row under the approval: %+v", e)
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0) // esc later: the approval goes, the panel stays
+	waitForUI(t, app, "approval dismissed", func() bool { return sh.approval == nil })
+	if sh.toolPanel == nil {
+		t.Fatalf("the panel must survive the approval")
+	}
+	// The approval itself wins even when it is not the top layer: a pending
+	// approval with nothing stacked over it still makes the keys say so.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "panel closed", func() bool { return sh.toolPanel == nil && sh.liveTopLayer() == nil })
+	uiEval(t, app, func() bool { sh.approval = &approvalState{}; return true })
+	want = uiEval(t, app, func() int { return len(sh.toastHistorySnapshot()) })
+	for _, press := range []func(){
+		func() { sim.InjectKey(tcell.KeyCtrlO, 0, 0) },
+		func() { sim.InjectKey(tcell.KeyCtrlX, 0, 0) },
+	} {
+		press()
+		want++
+		wantNow := want
+		waitForUI(t, app, "the key said so under the bare approval", func() bool { return len(sh.toastHistorySnapshot()) >= wantNow })
+	}
+	if sh.toolPanel != nil || sh.cancelRequested {
+		t.Fatalf("a pending approval must win over the keys: panel=%v cancel=%v", sh.toolPanel != nil, sh.cancelRequested)
+	}
+	uiEval(t, app, func() bool { sh.approval = nil; return true })
 }

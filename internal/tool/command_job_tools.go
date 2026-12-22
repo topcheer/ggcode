@@ -263,7 +263,7 @@ func (t WaitCommandTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		tailLines = 5
 	}
 
-	progressFn, _ := ctx.Value(ToolProgressKey{}).(ToolProgressFunc)
+	prog := commandProgressFrom(ctx)
 
 	pollInterval := 2 * time.Second
 	deadline := time.Now().Add(wait)
@@ -280,9 +280,9 @@ func (t WaitCommandTool) Execute(ctx context.Context, input json.RawMessage) (Re
 		}
 		lastSnap = snap
 
-		if progressFn != nil {
-			output := formatStreamingOutput(snap, tailLines)
-			progressFn("", "wait_command", output)
+		if prog.text != nil {
+			// The tail window is bounded; TotalLines is the stream's real length.
+			prog.emit("wait_command", formatStreamingOutput(snap, tailLines), snap.TotalLines)
 		}
 
 		if isFinishedCommandStatus(snap.Status) {

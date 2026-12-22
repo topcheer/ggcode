@@ -3883,6 +3883,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 			// open output panel must not outlive the run they described.
 			e.Tool.Paused = false
 			e.Tool.PausedOutput = ""
+			e.Tool.PausedLines = 0
 			s.refreshEntry(e)
 		}
 	}

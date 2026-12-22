@@ -77,7 +77,7 @@ func (s *Shell) toolRunningActionsItem(t *ToolState) toolBodyItem {
 	var parts []string
 	if strings.TrimSpace(toolShownOutput(t)) != "" {
 		if t.Paused {
-			parts = append(parts, "▶ "+s.trUI("follow"))
+			parts = append(parts, s.pausedFollowLabel(t))
 		} else {
 			parts = append(parts, "⏸ "+s.trUI("pause"))
 		}
@@ -116,7 +116,7 @@ func (s *Shell) toolActionsNode(id string, e *Entry) *core.Node {
 	}
 	if strings.TrimSpace(toolShownOutput(t)) != "" {
 		if t.Paused {
-			add("follow", "▶ "+s.trUI("follow"), th.Accent, func() { s.setToolFollow(e, true) })
+			add("follow", s.pausedFollowLabel(t), th.Accent, func() { s.setToolFollow(e, true) })
 		} else {
 			add("pause", "⏸ "+s.trUI("pause"), th.Muted, func() { s.setToolFollow(e, false) })
 		}
@@ -139,26 +139,41 @@ func (s *Shell) setToolFollow(e *Entry, follow bool) {
 	if follow {
 		e.Tool.Paused = false
 		e.Tool.PausedOutput = ""
+		// The pause snapshot's line count goes with it: a stale PausedLines
+		// would keep reporting lines since a pause that no longer exists.
+		e.Tool.PausedLines = 0
 		s.SetStatus("Following output")
 	} else {
 		e.Tool.Paused = true
 		e.Tool.PausedOutput = e.Tool.Output
+		e.Tool.PausedLines = e.Tool.OutputLines
 		s.SetStatus("Output paused")
 	}
 	s.refreshEntry(e)
 }
 
 // toolPausedNewLines counts the streamed lines a paused row has not shown yet
-// (the live tail minus the pause snapshot); zero while following.
+// (the cumulative uncapped count minus its value at the pause); zero while
+// following. Counting the tails instead would read zero past the 8 KiB cap,
+// where both windows hold the same number of lines.
 func toolPausedNewLines(t *ToolState) int {
 	if !t.Paused {
 		return 0
 	}
-	n := strings.Count(t.Output, "\n") - strings.Count(t.PausedOutput, "\n")
-	if n < 0 {
-		return 0
+	if n := t.OutputLines - t.PausedLines; n > 0 {
+		return n
 	}
-	return n
+	return 0
+}
+
+// pausedFollowLabel is the follow segment's text: "▶ follow", plus the lines
+// that arrived since the pause when there are any.
+func (s *Shell) pausedFollowLabel(t *ToolState) string {
+	label := "▶ " + s.trUI("follow")
+	if n := toolPausedNewLines(t); n > 0 {
+		label += " · +" + strconv.Itoa(n) + " " + s.toolCountLabel(n, "line", "lines")
+	}
+	return label
 }
 
 // runningToolKeysAllowed reports whether the running-tool keys (alt+p, ctrl+o,

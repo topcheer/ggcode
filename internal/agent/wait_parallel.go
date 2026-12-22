@@ -9,7 +9,6 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/safego"
-	"github.com/topcheer/ggcode/internal/tool"
 )
 
 var parallelWaitTools = map[string]bool{
@@ -130,17 +129,7 @@ func (a *Agent) preExecuteWaitTools(ctx context.Context, toolCalls []provider.To
 				return
 			}
 
-			execCtx := ctx
-			if a.onToolProgress != nil {
-				fn := a.onToolProgress
-				toolID := tc.ID
-				execCtx = context.WithValue(execCtx, tool.ToolProgressKey{}, tool.ToolProgressFunc(
-					func(_, toolName, output string) {
-						a.midToolInterruptCheckpoint(toolName)
-						fn(toolID, toolName, output)
-					},
-				))
-			}
+			execCtx := a.withToolProgress(ctx, tc.ID)
 
 			start := time.Now()
 			result, err := t.Execute(execCtx, p.args)

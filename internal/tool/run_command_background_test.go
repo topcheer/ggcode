@@ -157,7 +157,7 @@ func startAutoBackgroundJob(t *testing.T, rc RunCommand, command string, timeout
 		cmd.Dir = rc.WorkingDir
 	}
 	cmd.Env = normalizedCommandEnv()
-	res, err := rc.executeWithAutoBackground(context.Background(), cmdCtx, cancel, cmd, command, timeout, delay, nil)
+	res, err := rc.executeWithAutoBackground(context.Background(), cmdCtx, cancel, cmd, command, timeout, delay, commandProgress{})
 	if err != nil {
 		t.Fatalf("executeWithAutoBackground: %v", err)
 	}

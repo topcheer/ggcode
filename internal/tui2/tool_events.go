@@ -168,6 +168,7 @@ func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr 
 		target.Tool.Cancelled = false
 		target.Tool.Paused = false
 		target.Tool.PausedOutput = ""
+		target.Tool.PausedLines = 0
 		// Freeze the measured elapsed time; a row that never recorded a start
 		// (provider emitted only a result) keeps Duration zero so no bogus
 		// timing is shown.

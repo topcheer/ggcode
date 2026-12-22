@@ -16,6 +16,9 @@ const toolProgressFlushInterval = 120 * time.Millisecond
 
 type toolProgressUpdate struct {
 	toolID, toolName, output string
+	// lines is the producer's cumulative line count (tool.ToolProgressLinesFunc),
+	// 0 when the producer reports none - the window is then all there is.
+	lines int
 }
 
 // toolProgressCoalescer keeps the latest output per running tool and posts
@@ -40,18 +43,39 @@ func newToolProgressCoalescer(flush func([]toolProgressUpdate)) *toolProgressCoa
 }
 
 // stage records the latest output of one tool and schedules a flush if none
-// is pending.
+// is pending. A line count staged for the same tool is kept until the next
+// one arrives (the producer sends the window first, the count right after).
 func (c *toolProgressCoalescer) stage(toolID, toolName, output string) {
 	if c == nil || toolID == "" {
 		return
 	}
 	c.mu.Lock()
-	c.pending[toolID] = toolProgressUpdate{toolID: toolID, toolName: toolName, output: output}
-	flushPending := c.flushAt != nil
-	if !flushPending {
+	u := c.pending[toolID]
+	u.toolID, u.toolName, u.output = toolID, toolName, output
+	c.pending[toolID] = u
+	c.scheduleLocked()
+	c.mu.Unlock()
+}
+
+// stageLines records the producer's cumulative line count of one tool and
+// schedules a flush if none is pending.
+func (c *toolProgressCoalescer) stageLines(toolID string, lines int) {
+	if c == nil || toolID == "" {
+		return
+	}
+	c.mu.Lock()
+	u := c.pending[toolID]
+	u.toolID, u.lines = toolID, lines
+	c.pending[toolID] = u
+	c.scheduleLocked()
+	c.mu.Unlock()
+}
+
+// scheduleLocked arms the flush timer if none is pending (mu held).
+func (c *toolProgressCoalescer) scheduleLocked() {
+	if c.flushAt == nil {
 		c.flushAt = c.after(toolProgressFlushInterval, c.drain)
 	}
-	c.mu.Unlock()
 }
 
 // drain hands the pending batch to flush and re-arms itself if staging
@@ -81,10 +105,11 @@ func wireOpenTUIToolProgress(ag *agent.Agent, sh *tui2.Shell) {
 	coalescer := newToolProgressCoalescer(func(batch []toolProgressUpdate) {
 		sh.Post(func() {
 			for _, u := range batch {
-				sh.ApplyToolProgress(u.toolID, u.toolName, u.output)
+				sh.ApplyToolProgress(u.toolID, u.toolName, u.output, u.lines)
 			}
 		})
 	})
 	ag.SetToolProgressCallback(coalescer.stage)
+	ag.SetToolProgressLinesCallback(coalescer.stageLines)
 	ag.SetVerifyCallbacks(sh.VerifyProgress, sh.VerifyResult)
 }
