@@ -54,7 +54,7 @@
 | `S1#45` | P1 删前必补 | Anthropic `__redacted_thinking__` 占位符被原样渲染成 THINKING 行。 |
 | `S4#33` | P1 删前必补 | LAN chat 入站消息在 transcript 里不可见、无未读计数——LAN 协作用户的消息被静默吞掉（本机 33 席位的环境里是日常路径）。 |
 | `S4#35` `F7` | P1 删前必补 | LAN chat 对端 agent 的 DM 审批弹窗未注册 onApprovalReq，待审请求在 hub 侧超时。 |
-| `S6#23` | P1 删前必补 | A2A introspector 8 面只剩 3：对端看不到本席位的 status/schedule/activity/conversation/env，inflight 缺主代理 CurrentTool 优先级。 |
+| `S6#23` | P1 删前必补 | A2A introspector 8 面只剩 3：对端看不到本席位的 status/schedule/activity/conversation/env，inflight 缺主代理 CurrentTool 优先级。**done #6212**（v1.3.347）：TUI 运行时在 swarm 就绪后装齐 8 面，manager 为 nil 时空面不 panic。 |
 | `S5#65` `S5#66` | P1 删前必补 | `/lang` 设置保存后不生效：shell 只认 zh/en（`zh-CN` 被渲染成英文，首次运行向导恰恰存的是 `zh-CN`），其他语言码被静默当成英文。SetLanguage 归一化 `zh*` 别名并在设置保存后调用，向导语言列表与 shell 能渲染的对齐（复审补充，约 15 行）。 |
 | `S1#85` `S5#30` | P1 删前必补 | `/skill suggest\|accept` 缺：反思流水线记录的技能建议无处列出/接受（依赖 B1 把反思流水线迁到 agentruntime）。 |
 
@@ -228,6 +228,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6206 PR-R1b 运行中工具行 | 展开的运行中行尾对齐保留最新 10 行（`… N more lines`）；`Alt+P`/行内 `⏸ pause` 冻结视图而输出继续（`⏸ paused`，`▶ follow` 恢复）；`Ctrl+O`/`⤢ full output` 打开跟随最新行的全量输出面板（Esc 返回，结束后显示结果）；`Ctrl+X`/`✕ abort` 走与双击 Esc 相同的 `CancelRun` 路径，行以 cancelled 收尾；zh 文案、`/help` `/keys` 列出键位 | `U1` 余项 | v1.3.339 |
 | PR-R1b follow-up（#6209） | #6206 评审遗留：turn 结束的 abandonment 循环一并清掉 Paused/PausedOutput 并刷新输出面板（UI 线程外的取消也不再有"(streaming)"标题与陈旧尾部）；暂停中的折叠行标题显示 `⏸ paused · +N new lines`；`Alt+P`/`Ctrl+O`/`Ctrl+X` 在其他对话框后面 toast "Close the dialog first" 而非静默无效，输出面板打开时 `Ctrl+X` 关面板并中止、`Alt+P` 暂停、`Ctrl+O` 切换，approval 优先于切换；测试读后端 cancelled 标志不再有 -race 偶发 | `U1` 余项 | v1.3.343 |
 | PR-IM `/share` 刷新 + IM 编辑（本 PR） | `TunnelHost.StartShare` 在活跃会话存活时幂等：重复 `/share` 重新展示同一邀请，不掉线已配对手机（会话已关闭则换新）；`/im` 编辑表单可改任意 `extra` 键与 `env.*` 键（密钥不回显、可增删），保存走 `SetIMAdapterExtra/Env`，运行中的适配器先停再启 | `S4#40` `S4#21` | v1.3.344 |
+| #6212 S6#23 A2A introspector 8 面 | TUI 运行时装齐 A2A introspector 的 8 个面：status（忙/模型/goal 与 strategist 计数/上下文/预算）、schedule（cron 与一次性任务 + 任务板）、activity（debug ring，游标翻页）、conversation（当前会话最近 200 条，游标翻页）、env（工作区/分支/HEAD/dirty/记忆键/技能/MCP/IM/手机共享）；inflight 以主代理当前工具调用优先；manager 为 nil 时空面不 panic；daemon 切片不变 | `S6#23` | v1.3.347 |
 
 | Phase 3 D1 移除 Bubble Tea 入口（#6202） | `--tui=bubbletea`/`legacy` 改为明确报错（`--tui=opentui` 保留为弃用 no-op，重启/更新握手不再传该 flag）；删除 `cmd/ggcode` 中的旧 REPL fork 及其 WebUI/IM/A2A 桥接、Bubble Tea 向导入口、`resume_picker.go`、Bubble Tea HOME 警告（纯文本版迁入 `cmd/ggcode/home_warn_plain.go`）；`cmd/ggcode` 不再 import `internal/tui`（仅剩 citestselect，随 D2 删除） | Phase 3 | v1.3.337 |
 
@@ -235,9 +236,9 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 
 | Phase 3 D2 删除 `internal/tui`（#6205） | 390 文件 / ~90k 行删除；B4（citestselect 不再特殊处理）；`go mod tidy` 去掉 bubbletea/bubbles/clipboard/reflow 直接依赖（lipgloss 由 `internal/chat` 使用，保留）；`make test` / CI / release 工作流不再过滤该树；`GGCODE_DEBUG_BUBBLETEA` 接线随唯一消费者移除；AGENTS.md / ARCHITECTURE / 三篇 guide / 迁移设计文档收口；release note 逐条列出有意放弃的项（§2 噪音 + 已拆除） | Phase 3 | v1.3.342 |
 
-**Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：`S6#23`（排期中）、PR-IM（#6208）、§2 的 P2/P3 池。
+**Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：`S6#23`（#6212）、PR-IM（#6208）、§2 的 P2/P3 池。
 
-**未关闭、仍按 §4 排队**：`S6#23`（A2A introspector 8 面，P1 删前必补里唯一未在删除前落地的一条：删除不改变用户可见状态——旧实现自 v1.3.337 起已不可达，tui2 的 3/8 面是现行缺口；按 U6 排到删除后，旧实现可在 `338b0143b` 阅读）；以及 `S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
+**未关闭、仍按 §4 排队**：`S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
 
 **交叉评审遗留（非阻塞，P2 排期）**：
 - PR-L2（#6187）：`noteApproved` 在 submit 之前置位，压缩期丢弃已批准提示词会让下一轮 unrelated 的运行误发 Completed；hub `HandlePresence` 无条件覆盖 endpoint（`hub.go:910`，应加 `p.Endpoint != ""` 守卫）。
