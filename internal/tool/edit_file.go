@@ -64,11 +64,16 @@ func (t EditFile) Execute(ctx context.Context, input json.RawMessage) (Result, e
 		NewText    string `json:"new_text"`
 		ReplaceAll bool   `json:"replace_all"`
 	}
+	keys := objectKeys(input) // as sent, before alias normalization
+	input = normalizeEditKeyAliases(input)
 	if err := json.Unmarshal(input, &args); err != nil {
 		return Result{IsError: true, Content: fmt.Sprintf("invalid input: %v", err)}, nil
 	}
 
 	if msg := CheckRequired("file_path", args.FilePath, "old_text", args.OldText); msg != "" {
+		if args.FilePath != "" && args.OldText == "" {
+			msg += editKeysHint(keys)
+		}
 		return Result{IsError: true, Content: "Error: " + msg}, nil
 	}
 

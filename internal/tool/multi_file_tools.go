@@ -510,6 +510,8 @@ func (t MultiFileEdit) parseInput(input json.RawMessage) (string, []multiFileEdi
 			} `json:"edits"`
 		} `json:"files"`
 	}
+	editKeys := filesEditsKeys(input) // as sent, before alias normalization
+	input = normalizeEditKeyAliases(input)
 	if err := json.Unmarshal(input, &args); err != nil {
 		return "", nil, &Result{IsError: true, Content: fmt.Sprintf("invalid input: %v", err)}
 	}
@@ -545,7 +547,9 @@ func (t MultiFileEdit) parseInput(input json.RawMessage) (string, []multiFileEdi
 		validatedEdits := make([]textEdit, len(f.Edits))
 		for j, edit := range f.Edits {
 			if edit.OldText == "" {
-				return "", nil, &Result{IsError: true, Content: fmt.Sprintf("files[%d].edits[%d]: old_text must not be empty", i, j)}
+				return "", nil, &Result{IsError: true, Content: fmt.Sprintf(
+					"files[%d].edits[%d]: old_text must not be empty%s", i, j, editKeysHint(nth(nth(editKeys, i), j)),
+				)}
 			}
 			validatedEdits[j] = textEdit{OldText: edit.OldText, NewText: edit.NewText}
 			totalPayloadBytes += len(edit.OldText) + len(edit.NewText)

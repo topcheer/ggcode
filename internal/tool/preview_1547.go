@@ -18,6 +18,8 @@ func (t MultiEditFile) PreviewChanges(input json.RawMessage) ([]PlannedFileEdit,
 			NewText string `json:"new_text"`
 		} `json:"edits"`
 	}
+	editKeys := editsKeys(input) // as sent, before alias normalization
+	input = normalizeEditKeyAliases(input)
 	if err := json.Unmarshal(input, &args); err != nil {
 		return nil, err
 	}
@@ -34,7 +36,7 @@ func (t MultiEditFile) PreviewChanges(input json.RawMessage) ([]PlannedFileEdit,
 	}
 	edits := make([]textEdit, len(args.Edits))
 	for i, e := range args.Edits {
-		edits[i] = textEdit{OldText: e.OldText, NewText: e.NewText}
+		edits[i] = textEdit{OldText: e.OldText, NewText: e.NewText, Keys: nth(editKeys, i)}
 	}
 	original := string(data)
 	content, _, msg := planTextEdits(original, edits)
