@@ -1708,6 +1708,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			if deps.imMgr == nil {
 				return fmt.Errorf("IM runtime unavailable")
 			}
+			// The challenge is not needed here: the manager sends the
+			// pairing-rejected receipt to the peer itself (tui2-retirement
+			// S4#22), so every caller of RejectPendingPairing delivers it.
 			_, _, err := deps.imMgr.RejectPendingPairing()
 			if err != nil && !errors.Is(err, im.ErrNoPendingPairing) {
 				return err

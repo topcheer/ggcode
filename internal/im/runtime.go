@@ -104,6 +104,24 @@ func UnauthorizedMessage(lang string) string {
 	return "You are not an authorized user."
 }
 
+// PairingRejectedMessage is the receipt the peer receives after the owner
+// rejects the pending pairing challenge on screen - the legacy TUI's
+// pairing.rejected / pairing.blacklisted strings (tui2-retirement S4#22). The
+// IM side has no translation table: like UnauthorizedMessage, the language
+// switch is the table.
+func PairingRejectedMessage(lang string, blacklisted bool) string {
+	if lang == "zh-CN" {
+		if blacklisted {
+			return "该渠道因多次被拒绝，已被加入黑名单。"
+		}
+		return "当前配对请求已被拒绝，如需继续请重新发起。"
+	}
+	if blacklisted {
+		return "This channel has been blacklisted due to multiple rejections."
+	}
+	return "The current pairing request has been rejected. Please re-initiate to continue."
+}
+
 func NewManager() *Manager {
 	return &Manager{
 		currentBindings:  make(map[string]*ChannelBinding),
@@ -963,7 +981,35 @@ func (m *Manager) RejectPendingPairing() (*PairingChallenge, bool, error) {
 	if cb != nil {
 		cb(snapshot)
 	}
+	m.sendPairingRejectedReceipt(&challenge, blacklisted)
 	return &challenge, blacklisted, nil
+}
+
+// sendPairingRejectedReceipt tells the peer that the owner turned the
+// challenge down. It is sent from the manager - not from the TUI callback - so
+// every caller of RejectPendingPairing delivers it; the tui2 wiring discarded
+// the challenge and with it the receipt (tui2-retirement S4#22). SendDirect
+// only needs the adapter's registered sink, which outlives the reject. The
+// send runs off the caller's goroutine because that caller is the TUI's UI
+// thread (the pairing dialog's OnClose) and sendWithTimeout may retry for up
+// to a minute on a dead network - the legacy TUI ran the same send inside a
+// tea.Cmd, and HandlePairingInbound does the same for its rebind notice. A
+// failure (adapter already down) is logged, not returned: the reject has
+// already taken effect and must not be reported as failed.
+func (m *Manager) sendPairingRejectedReceipt(challenge *PairingChallenge, blacklisted bool) {
+	if challenge == nil {
+		return
+	}
+	binding := challenge.ReplyBinding()
+	if strings.TrimSpace(binding.ChannelID) == "" {
+		return
+	}
+	event := OutboundEvent{Kind: OutboundEventText, Text: PairingRejectedMessage(m.Language(), blacklisted)}
+	safego.Go("im.pairingRejectedReceipt", func() {
+		if err := m.SendDirect(context.Background(), binding, event); err != nil {
+			debug.Log("im", "pairing rejected receipt not delivered adapter=%s channel=%s: %v", binding.Adapter, binding.ChannelID, err)
+		}
+	})
 }
 
 const (
