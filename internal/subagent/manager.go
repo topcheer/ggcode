@@ -102,8 +102,17 @@ type SubAgent struct {
 	goroutineStarted bool
 	lastActivity     time.Time
 	toolExecuting    bool
-	idleReportSent   bool
-	mu               sync.Mutex
+	// busy is set from the moment the run's goroutine starts until its
+	// RunStream returns: in that window the run is building its tool set,
+	// waiting on the model (which may think silently for minutes), sleeping
+	// in a rate-limit backoff or executing a tool - none of which is
+	// inactivity, so the watchdog leaves it alone. slotWaiting is set while
+	// Run is queued in acquireSlot behind max_concurrent - a queued spawn is
+	// not a broken spawn.
+	busy           bool
+	slotWaiting    bool
+	idleReportSent bool
+	mu             sync.Mutex
 }
 
 type Snapshot struct {
@@ -311,6 +320,32 @@ func (s *SubAgent) setToolExecuting(executing bool) {
 	}
 }
 
+// setBusy marks the run's goroutine as started (busy=true) or finished. The
+// inactivity watchdog never stops a busy run; a stuck run is bounded by the
+// run timeout instead.
+func (s *SubAgent) setBusy(runBusy bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.busy = runBusy
+	if runBusy {
+		s.lastActivity = time.Now()
+	}
+}
+
+// MarkSlotWaiting records that a run's goroutine is queued in acquireSlot
+// waiting for a max_concurrent slot (waiting=true) or has passed it. The
+// pending watchdog leaves queued spawns alone: they start as soon as a slot
+// frees, and only a spawn whose Run was never invoked is a contract breach.
+func (m *Manager) MarkSlotWaiting(id string, waiting bool) {
+	sa, ok := m.Get(id)
+	if !ok || sa == nil {
+		return
+	}
+	sa.mu.Lock()
+	sa.slotWaiting = waiting
+	sa.mu.Unlock()
+}
+
 func (s *SubAgent) setProgressSummary(summary string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -491,20 +526,31 @@ func (m *Manager) reapInactiveAgents() {
 		isPending := sa.Status == StatusPending && !sa.goroutineStarted
 		isStale := !sa.lastActivity.IsZero() && sa.lastActivity.Before(threshold)
 		toolRunning := sa.toolExecuting
+		runBusy := sa.busy
+		slotWaiting := sa.slotWaiting
 		sa.mu.Unlock()
-		if isRunning && isStale && !toolRunning {
+		// A started run is busy by definition (tool set, model wait, rate-limit
+		// backoff, tool execution): none of that is inactivity, and a silent
+		// reasoning model or a non-streaming proxy used to be killed here.
+		// The watchdog only stops a running entry whose goroutine never
+		// registered as started (contract breach) - the run timeout bounds a
+		// genuinely stuck run.
+		if isRunning && isStale && !toolRunning && !runBusy {
 			stale = append(stale, id)
 			continue
 		}
 
-		if isPending && sa.CreatedAt.Before(threshold) {
+		// A spawn queued behind max_concurrent is waiting for a slot, not
+		// broken: it starts as soon as one frees. Only a pending entry whose
+		// Run was never invoked is the contract violation this catches.
+		if isPending && !slotWaiting && sa.CreatedAt.Before(threshold) {
 			stalePending = append(stalePending, id)
 		}
 	}
 	m.mu.Unlock()
 	for _, id := range stale {
 		debug.Log("subagent", "watchdog: cancelling stale sub-agent %s (no activity for %v)", id, m.inactivityTimeout)
-		m.Cancel(id)
+		m.cancelAgent(id, true, fmt.Errorf("sub-agent stopped by the inactivity watchdog: no events, no tool call and no model request for %v", m.inactivityTimeout))
 
 		staleID := id
 		safego.Go("subagent.watchdog.reclaim", func() {
@@ -727,7 +773,7 @@ func (m *Manager) SetSession(sessionID string) {
 	m.rebindIdleSession(sessionID)
 
 	for _, id := range cancelIDs {
-		m.cancelAgent(id, false)
+		m.cancelAgent(id, false, nil)
 	}
 
 	m.mu.Lock()
@@ -976,14 +1022,15 @@ func (m *Manager) RunningCount() int {
 }
 
 func (m *Manager) Cancel(id string) bool {
-	return m.cancelAgent(id, true)
+	return m.cancelAgent(id, true, nil)
 }
 
 // cancelAgent is the shared cancel path. enforceSession is false only for
 // SetSession's own teardown: by then the manager already points at the new
 // session, so the public session filter would refuse to cancel the very
-// agents the switch is abandoning.
-func (m *Manager) cancelAgent(id string, enforceSession bool) bool {
+// agents the switch is abandoning. reason replaces the recorded error so a
+// watchdog stop is distinguishable from a user cancel (nil = context.Canceled).
+func (m *Manager) cancelAgent(id string, enforceSession bool, reason error) bool {
 	m.mu.Lock()
 	sa, ok := m.agents[id]
 	current := ok && (!enforceSession || m.inCurrentSessionLocked(sa))
@@ -1005,7 +1052,11 @@ func (m *Manager) cancelAgent(id string, enforceSession bool) bool {
 	}
 	sa.Status = StatusCancelled
 	sa.CurrentPhase = "cancelled"
-	sa.Error = context.Canceled
+	if reason == nil {
+		sa.Error = context.Canceled
+	} else {
+		sa.Error = reason
+	}
 	sa.EndedAt = time.Now()
 	sa.toolExecuting = false
 	debug.Log("cancel", "Cancel: set Status=Cancelled id=%s goroutineStarted=%v", id, sa.goroutineStarted)

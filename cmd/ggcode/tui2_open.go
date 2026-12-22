@@ -3968,6 +3968,7 @@ func openTUISubagentCompletionFeed(mgr *subagent.Manager) func() []agent.Subagen
 				Name:    rep.Name,
 				Failed:  rep.Status == subagent.StatusFailed || rep.Status == subagent.StatusCancelled,
 				Summary: rep.Summary,
+				Result:  rep.Result,
 			})
 		}
 		return out

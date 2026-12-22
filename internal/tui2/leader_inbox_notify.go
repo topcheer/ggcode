@@ -12,12 +12,9 @@ import (
 
 const (
 	// leaderInboxSummaryRunes bounds one report's summary line in the
-	// idle-wake digest.
+	// idle-wake digest; the report body goes in verbatim so the leader
+	// never needs a second turn to read what the worker wrote.
 	leaderInboxSummaryRunes = 200
-	// leaderInboxContentRunes bounds one report's body. Reports are
-	// self-contained notes; the full text stays retrievable through the
-	// worker's own result channel.
-	leaderInboxContentRunes = 800
 )
 
 // StartLeaderInboxIdleWake starts the listener that wakes an IDLE leader when
@@ -168,7 +165,7 @@ func FormatLeaderInboxDigest(msgs []toolpkg.InboxMessage) string {
 			line += ": " + summary
 		}
 		b.WriteString(line + "\n")
-		content := truncateRunes(m.Content, leaderInboxContentRunes)
+		content := strings.TrimSpace(m.Content)
 		if content != "" && content != summary {
 			b.WriteString("  " + strings.ReplaceAll(content, "\n", "\n  ") + "\n")
 		}

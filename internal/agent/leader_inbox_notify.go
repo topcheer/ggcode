@@ -10,10 +10,11 @@ import (
 )
 
 const (
-	// leaderInboxContentRunes bounds one report's content in the injected
-	// batch. Reports are self-contained notes, not task output; the full
-	// text stays retrievable by the worker's own result channel.
-	leaderInboxContentRunes = 800
+	// leaderInboxSummaryRunes bounds one report's summary line in the
+	// injected batch; the report's content itself goes in verbatim (see
+	// injectLeaderInboxReports) so the leader never needs a second turn to
+	// read what the worker wrote.
+	leaderInboxSummaryRunes = 200
 	// leaderInboxSeenCap bounds the defensive duplicate-suppression set. The
 	// feed contract is consume-once (tool.LeaderInboxStore.Drain), so this
 	// map only guards against a misbehaving feed; it must not grow without
@@ -104,11 +105,13 @@ func (a *Agent) injectLeaderInboxReports() bool {
 		if e.Seq != 0 {
 			line = fmt.Sprintf("- [#%d] %s (%s)", e.Seq, from, kind)
 		}
-		if s := truncateRunes(strings.TrimSpace(e.Summary), subagentNotifySummaryRunes); s != "" {
+		if s := truncateRunes(strings.TrimSpace(e.Summary), leaderInboxSummaryRunes); s != "" {
 			line += ": " + s
 		}
 		b.WriteString(line + "\n")
-		if c := truncateRunes(strings.TrimSpace(e.Content), leaderInboxContentRunes); c != "" && c != strings.TrimSpace(e.Summary) {
+		// Content verbatim: a truncated note sent the leader to the worker's
+		// result channel for the rest, i.e. another full-context turn.
+		if c := strings.TrimSpace(e.Content); c != "" && c != strings.TrimSpace(e.Summary) {
 			b.WriteString("  " + strings.ReplaceAll(c, "\n", "\n  ") + "\n")
 		}
 	}

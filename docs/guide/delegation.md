@@ -61,7 +61,7 @@ Some agents run asynchronously as sub-agents. When this happens, ggcode returns 
 - Use `wait_agent` to wait for a specific delegation to complete
 - Snapshots distinguish stuck from progressing: an agent mid-tool shows `Executing <tool> for <age>`, an otherwise quiet one shows `Last activity <age> ago` (`wait_agent` progress summaries likewise carry `(running)` / `(idle <age>)`)
 - Results are displayed inline when ready
-- When a sub-agent finishes while the main agent is still working, a short completion notice (with a result summary) is pushed into the main agent's context at its next turn boundary, so it never has to poll blindly — multiple simultaneous completions arrive as one merged notice
+- When a sub-agent finishes while the main agent is still working, a completion notice carrying the run's **full result** (or full error text) is pushed into the main agent's context at its next turn boundary, so it never has to poll blindly or spend a `wait_agent` turn to read what the child said — multiple simultaneous completions arrive as one merged notice
 
 Reliability guarantees for async delegation:
 
@@ -105,5 +105,5 @@ There is no automatic cross-teammate aggregation API. A delegation is read back 
 - `wait_agent` — waits up to `wait_seconds` (default 30, max 1800) for one run to finish, then returns its snapshot; progress summaries carry `(running)` / `(idle <age>)` so a stuck run is distinguishable from a working one.
 - `task_output` — returns the accumulated output of a run, including the partial text kept when the run fails or is cancelled; a run that produced no text reports `[failed] <error>`.
 
-The manager timeout and the 5-minute inactivity watchdog can both end a run; text streamed before that point is never discarded. For team work, each delivery is read with `teammate_results`, and the task board's review gate (`team_review_digest` / `team_review_decide`) is what accepts it — nothing merges teammate outputs automatically.
+The manager timeout can end a run; text streamed before that point is never discarded. The inactivity watchdog never stops a started run — a model thinking silently, a rate-limit backoff or a long tool call are all normal work — it only fails a `pending` entry whose `Run` was never invoked (a spawn queued behind `max_concurrent` keeps waiting), and such a stop is reported as "stopped by the inactivity watchdog", not as a cancel. For team work, each delivery is read with `teammate_results`, and the task board's review gate (`team_review_digest` / `team_review_decide`) is what accepts it — nothing merges teammate outputs automatically.
 

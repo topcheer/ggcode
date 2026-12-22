@@ -19,7 +19,7 @@ func notifyTexts(ag *Agent) []string {
 			continue
 		}
 		for _, b := range m.Content {
-			if b.Type == "text" && strings.Contains(b.Text, "sub-agent run finished") {
+			if b.Type == "text" && strings.Contains(b.Text, "sub-agent run") {
 				out = append(out, b.Text)
 			}
 		}
@@ -82,17 +82,19 @@ func TestSubagentNotifyBaselineThenPush(t *testing.T) {
 	}
 }
 
-func TestSubagentNotifySummaryTruncated(t *testing.T) {
+func TestSubagentNotifyCarriesFullResult(t *testing.T) {
 	ag := newNotifyTestAgent(t)
 	long := strings.Repeat("x", 50) + "。" + strings.Repeat("y", 400)
+	tail := strings.Repeat("z", 300)
+	full := long + tail
 	ag.SetSubagentCompletionFeed(func() []SubagentCompletion {
 		return []SubagentCompletion{{ID: "sa-big", Name: "big", Summary: long}}
 	})
 	ag.injectSubagentCompletions()
 	ag.SetSubagentCompletionFeed(func() []SubagentCompletion {
 		return []SubagentCompletion{
-			{ID: "sa-big2", Name: "big", Summary: long},
-			{ID: "sa-big", Name: "big", Summary: long},
+			{ID: "sa-big2", Name: "big", Summary: long, Result: full},
+			{ID: "sa-big", Name: "big", Summary: long, Result: full},
 		}
 	})
 	if !ag.injectSubagentCompletions() {
@@ -102,9 +104,13 @@ func TestSubagentNotifySummaryTruncated(t *testing.T) {
 	if len(texts) != 1 {
 		t.Fatalf("want 1 notice, got %d", len(texts))
 	}
-
-	if got := len([]rune(texts[0])); got > 600 {
-		t.Errorf("notice too long (%d runes): summary truncation broken", got)
+	// The tail of a 750-rune result used to be cut at 200 runes, which sent
+	// the parent to wait_agent for the rest. The whole result must be inline.
+	if !strings.Contains(texts[0], tail) {
+		t.Errorf("notice does not carry the full result (tail missing): %d runes", len([]rune(texts[0])))
+	}
+	if strings.Contains(texts[0], "harvest the full output") {
+		t.Errorf("notice still tells the parent to harvest via wait_agent")
 	}
 }
 

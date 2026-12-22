@@ -126,11 +126,16 @@ func Run(ctx context.Context, cfg RunnerConfig) {
 		debug.Log("subagent", "Run: worktree delivery finished id=%s path=%s", cfg.SubAgentID, cfg.WorktreePath)
 	}
 
+	// Queued behind max_concurrent: tell the pending watchdog this run is
+	// waiting for a slot rather than never having been started.
+	cfg.Manager.MarkSlotWaiting(cfg.SubAgentID, true)
 	if err := cfg.Manager.acquireSlot(ctx, cfg.SubAgentID); err != nil {
+		cfg.Manager.MarkSlotWaiting(cfg.SubAgentID, false)
 		completeWorktree()
 		cfg.Manager.Complete(cfg.SubAgentID, "", fmt.Errorf("failed to acquire slot: %w", err))
 		return
 	}
+	cfg.Manager.MarkSlotWaiting(cfg.SubAgentID, false)
 	defer cfg.Manager.releaseSlot(cfg.SubAgentID)
 
 	defer func() {
@@ -167,6 +172,13 @@ func Run(ctx context.Context, cfg RunnerConfig) {
 		sa.mu.Lock()
 		sa.goroutineStarted = true
 		sa.mu.Unlock()
+		// From here until RunStream returns the run is either building its
+		// tool set, waiting on the model (which may think silently for
+		// minutes), sleeping in a rate-limit backoff or executing a tool -
+		// none of which is inactivity. The inactivity watchdog leaves such a
+		// run alone; a truly stuck run is bounded by the run timeout.
+		sa.setBusy(true)
+		defer sa.setBusy(false)
 		debug.Log("cancel", "Run: goroutine started id=%s", cfg.SubAgentID)
 	}
 
