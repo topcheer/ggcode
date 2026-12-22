@@ -41,10 +41,6 @@ func init() {
 	regUpdatePlain(func(m Model, msg tmuxStartupSetupMsg) (tea.Model, tea.Cmd) { return m.handleTmuxStartupSetupMsg(msg) })
 	regUpdatePlain(func(m Model, msg providerChangedMsg) (tea.Model, tea.Cmd) { return m.handleProviderChangedMsg(msg) })
 
-	regUpdatePlain(func(m Model, msg contextProbeResultMsg) (tea.Model, tea.Cmd) {
-		m.applyProbeResult(msg.result)
-		return m, nil
-	})
 	regUpdatePlain(func(m Model, msg mcpServersUpdatedMsg) (tea.Model, tea.Cmd) {
 		m.applyMCPServersUpdate(msg)
 		return m, nil

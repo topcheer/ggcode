@@ -372,9 +372,11 @@ sent the whole prefix uncached (providers keep a separate prompt cache per
 the parameter costs one failed request per provider: the request is retried
 without it and the rejection is remembered until you switch the effort.
 
-When the effort level is empty (default), no reasoning parameters are sent and
-the model uses its default behavior. If a model does not support reasoning, the
-provider automatically retries without the parameter (no manual intervention needed).
+When the effort level is empty (`/effort auto`), no reasoning parameters are
+sent and the model uses its default behavior; empty is no longer the default -
+an unset effort resolves to `high`. If a model does not support reasoning, the
+provider retries the request once without the parameter and remembers the
+rejection for the rest of the session.
 
 ### Thinking Mode (Anthropic)
 

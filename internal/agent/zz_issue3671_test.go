@@ -13,7 +13,7 @@ import (
 func TestIssue3671_MutatingCallRecordedToSidecar(t *testing.T) {
 	dir := withCrashSidecarDir(t)
 
-	a := &Agent{sessionID: "issue3671-sidecar", toolDedup: newToolDedupLedger()}
+	a := &Agent{sessionID: "issue3671-sidecar", crashGuard: newCrashReplayGuard()}
 	a.appendCrashSidecar("write_file", `{"path":"/tmp/x.go","content":"x"}`)
 	data, err := os.ReadFile(filepath.Join(dir, "issue3671-sidecar_mutating.jsonl"))
 	if err != nil {

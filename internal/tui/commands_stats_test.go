@@ -63,7 +63,7 @@ func TestSummarizeGuidanceStats(t *testing.T) {
 		t.Errorf("expected descending sort by total, got: %s", out)
 	}
 
-	if !strings.Contains(out, "stale (harness-flagged") || !strings.Contains(out, "Old Detector") {
+	if !strings.Contains(out, "stale (flagged by older versions") || !strings.Contains(out, "Old Detector") {
 		t.Errorf("expected stale tag list, got: %s", out)
 	}
 	if strings.Contains(out[:fi], "Old Detector") {

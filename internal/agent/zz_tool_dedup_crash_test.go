@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/topcheer/ggcode/internal/tool"
 )
 
 func withCrashSidecarDir(t *testing.T) string {
@@ -38,11 +36,11 @@ func TestCrashDedupSuppressesReplayedCall(t *testing.T) {
 	writeSidecar(t, sid, []crashMutatingCall{
 		{Name: "im", Args: `{"adapter":"dd","message":"deploy done"}`, At: time.Now().Add(-2 * time.Minute)},
 	})
-	l := newToolDedupLedger()
-	if n := SeedCrashDedup(&Agent{sessionID: sid, toolDedup: l}, sid); n != 1 {
+	g := newCrashReplayGuard()
+	if n := SeedCrashDedup(&Agent{sessionID: sid, crashGuard: g}, sid); n != 1 {
 		t.Fatalf("seeded = %d, want 1", n)
 	}
-	res := l.suppressDuplicate("im", `{"adapter":"dd","message":"deploy done"}`)
+	res := g.suppressCrashReplay("im", `{"adapter":"dd","message":"deploy done"}`)
 	if res == nil {
 		t.Fatal("replayed call not suppressed")
 	}
@@ -63,26 +61,12 @@ func TestCrashDedupWindowExpiry(t *testing.T) {
 	writeSidecar(t, sid, []crashMutatingCall{
 		{Name: "im", Args: `{"m":"x"}`, At: time.Now().Add(-31 * time.Minute)},
 	})
-	l := newToolDedupLedger()
-	if n := SeedCrashDedup(&Agent{sessionID: sid, toolDedup: l}, sid); n != 0 {
+	g := newCrashReplayGuard()
+	if n := SeedCrashDedup(&Agent{sessionID: sid, crashGuard: g}, sid); n != 0 {
 		t.Fatalf("seeded = %d, want 0 (outside window)", n)
 	}
-	if res := l.suppressDuplicate("im", `{"m":"x"}`); res != nil {
+	if res := g.suppressCrashReplay("im", `{"m":"x"}`); res != nil {
 		t.Fatalf("expired entry suppressed: %v", res)
-	}
-}
-
-func TestCrashDedupEpochFreeFingerprint(t *testing.T) {
-	withCrashSidecarDir(t)
-	sid := "crash-epoch"
-	writeSidecar(t, sid, []crashMutatingCall{
-		{Name: "im", Args: `{"m":"push"}`, At: time.Now().Add(-3 * time.Minute)},
-	})
-	l := newToolDedupLedger()
-	l.record("edit_file", `{"path":"a.go"}`, tool.Result{Content: "edited"})
-	SeedCrashDedup(&Agent{sessionID: sid, toolDedup: l}, sid)
-	if res := l.suppressDuplicate("im", `{"m":"push"}`); res == nil {
-		t.Fatal("epoch bump masked crash-window replay")
 	}
 }
 
@@ -94,8 +78,8 @@ func TestCrashDedupTornTailTolerated(t *testing.T) {
 	if err := os.WriteFile(crashSidecarPath(sid), append(append(good, '\n'), []byte(torn)...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	l := newToolDedupLedger()
-	if n := SeedCrashDedup(&Agent{sessionID: sid, toolDedup: l}, sid); n != 1 {
+	g := newCrashReplayGuard()
+	if n := SeedCrashDedup(&Agent{sessionID: sid, crashGuard: g}, sid); n != 1 {
 		t.Fatalf("seeded = %d, want 1 intact line", n)
 	}
 }
@@ -106,12 +90,12 @@ func TestCrashDedupSeedOneShot(t *testing.T) {
 	writeSidecar(t, sid, []crashMutatingCall{
 		{Name: "im", Args: `{"m":"z"}`, At: time.Now().Add(-time.Minute)},
 	})
-	l := newToolDedupLedger()
-	SeedCrashDedup(&Agent{sessionID: sid, toolDedup: l}, sid)
+	g := newCrashReplayGuard()
+	SeedCrashDedup(&Agent{sessionID: sid, crashGuard: g}, sid)
 	if _, err := os.Stat(crashSidecarPath(sid)); !os.IsNotExist(err) {
 		t.Fatal("sidecar not consumed after seed")
 	}
-	if n := SeedCrashDedup(&Agent{sessionID: sid, toolDedup: l}, sid); n != 0 {
+	if n := SeedCrashDedup(&Agent{sessionID: sid, crashGuard: g}, sid); n != 0 {
 		t.Fatalf("second seed = %d, want 0", n)
 	}
 }
@@ -137,7 +121,7 @@ func TestAppendCrashSidecarGating(t *testing.T) {
 	withCrashSidecarDir(t)
 	sid := "crash-append"
 	t.Setenv("GGCODE_TOOL_DEDUP", "")
-	a := &Agent{sessionID: sid, toolDedup: newToolDedupLedger()}
+	a := &Agent{sessionID: sid, crashGuard: newCrashReplayGuard()}
 	a.appendCrashSidecar("read_file", `{}`)
 	a.appendCrashSidecar("im", `{"m":"1"}`)
 	data, err := os.ReadFile(crashSidecarPath(sid))
@@ -149,5 +133,41 @@ func TestAppendCrashSidecarGating(t *testing.T) {
 	}
 	if strings.Contains(string(data), "read_file") {
 		t.Fatal("non-mutating tool leaked into sidecar")
+	}
+}
+
+// A read-only shell poll is not a side effect: it is neither recorded to the
+// sidecar nor refused after a crash restore (the removed 60 s ledger replayed
+// its stale output instead of re-running it).
+func TestCrashReplayGuard_IgnoresReadOnlyShellPoll(t *testing.T) {
+	withCrashSidecarDir(t)
+	sid := "crash-readonly-poll"
+	t.Setenv("GGCODE_TOOL_DEDUP", "")
+	a := &Agent{sessionID: sid, crashGuard: newCrashReplayGuard()}
+	a.appendCrashSidecar("run_command", `{"command":"cat build.log"}`)
+	if _, err := os.Stat(crashSidecarPath(sid)); !os.IsNotExist(err) {
+		t.Fatal("read-only shell poll must not be recorded to the sidecar")
+	}
+	writeSidecar(t, sid, []crashMutatingCall{
+		{Name: "run_command", Args: `{"command":"cat build.log"}`, At: time.Now().Add(-time.Minute)},
+		{Name: "run_command", Args: `{"command":"sed -i s/a/b/ x.go"}`, At: time.Now().Add(-time.Minute)},
+	})
+	if n := SeedCrashDedup(&Agent{sessionID: sid, crashGuard: a.crashGuard}, sid); n != 2 {
+		t.Fatalf("seeded = %d, want 2 (filtering happens at suppression time)", n)
+	}
+	if res := a.crashGuard.suppressCrashReplay("run_command", `{"command":"cat build.log"}`); res != nil {
+		t.Fatalf("read-only poll must re-run after a crash restore, got: %q", res.Content)
+	}
+	if res := a.crashGuard.suppressCrashReplay("run_command", `{"command":"sed -i s/a/b/ x.go"}`); res == nil {
+		t.Fatal("a workspace-rewriting command replayed after a crash must be refused")
+	}
+}
+
+// Identical mutating calls inside one live run are never suppressed any more:
+// the second one runs (the user asked for the dedup ledger to be gone).
+func TestCrashReplayGuard_NoLiveSuppression(t *testing.T) {
+	g := newCrashReplayGuard()
+	if res := g.suppressCrashReplay("git_commit", `{"message":"x"}`); res != nil {
+		t.Fatalf("without a seeded crash window nothing may be suppressed, got: %q", res.Content)
 	}
 }

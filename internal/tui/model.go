@@ -922,99 +922,6 @@ func (m *Model) SetProgram(p *tea.Program) {
 	m.refreshCachedGitBranch()
 }
 
-func (m *Model) currentProbeKey() (string, bool) {
-	res, err := m.config.ResolveActiveEndpoint()
-	if err != nil || res.VendorID == "" || res.Model == "" {
-		return "", false
-	}
-	return provider.MakeProbeKey(res.VendorID, res.BaseURL, res.Model), true
-}
-
-func (m *Model) startContextProbe() {
-	if m.config == nil || !m.config.ProbeContext {
-		return
-	}
-	if m.agent == nil {
-		debug.Log("probe", "startContextProbe skipped: agent is nil")
-		return
-	}
-	if m.config == nil {
-		debug.Log("probe", "startContextProbe skipped: config is nil")
-		return
-	}
-	prov := m.agent.Provider()
-	if prov == nil {
-		debug.Log("probe", "startContextProbe skipped: provider is nil (no active LLM configured)")
-		return
-	}
-	resolved, err := m.config.ResolveActiveEndpoint()
-	if err != nil {
-		debug.Log("probe", "startContextProbe skipped: resolve failed: %v", err)
-		return
-	}
-	if resolved.Model == "" {
-		debug.Log("probe", "startContextProbe skipped: no model selected")
-		return
-	}
-
-	if m.session != nil && m.session.ContextWindow > 0 {
-		debug.Log("probe", "startContextProbe skipped: session-level context_window=%d", m.session.ContextWindow)
-		return
-	}
-	if ep := m.config.ActiveEndpointConfig(); ep != nil {
-		if ep.ContextWindow > 0 {
-			debug.Log("probe", "startContextProbe skipped: endpoint-level context_window=%d", ep.ContextWindow)
-			return
-		}
-		if ml, ok := ep.ModelLimits[resolved.Model]; ok && ml.ContextWindow > 0 {
-			debug.Log("probe", "startContextProbe skipped: per-model context_window=%d for %s", ml.ContextWindow, resolved.Model)
-			return
-		}
-	}
-
-	debug.Log("probe", "startContextProbe: vendor=%s model=%s baseURL=%s",
-		resolved.VendorID, resolved.Model, resolved.BaseURL)
-
-	provider.ProbeContextWindow(context.Background(), prov,
-		resolved.VendorID, resolved.BaseURL, resolved.Model,
-		func(r provider.ProbeResult) {
-			if m.tuiSend != nil {
-				m.tuiSend(contextProbeResultMsg{result: r})
-				return
-			}
-
-			m.applyProbeResult(r)
-		})
-}
-
-type contextProbeResultMsg struct {
-	result provider.ProbeResult
-}
-
-func (m *Model) applyProbeResult(r provider.ProbeResult) {
-
-	if cur, ok := m.currentProbeKey(); ok && cur != r.Key {
-		debug.Log("probe", "dropping stale probe result key=%s (now %s)", r.Key, cur)
-		return
-	}
-	if r.ContextWindow > 0 {
-		debug.Log("probe", "applying context_window=%d fromCache=%v to agent",
-			r.ContextWindow, r.FromCache)
-		m.agent.ContextManager().SetContextWindow(r.ContextWindow)
-
-		if m.session != nil && m.session.ContextWindow == 0 {
-			m.session.ContextWindow = r.ContextWindow
-			if m.sessionStore != nil {
-				if err := m.sessionStore.AppendMetaToDisk(m.session); err != nil {
-					debug.Log("tui", "contextWindow persist: %v", err)
-				}
-			}
-		}
-	} else {
-		debug.Log("probe", "probe returned 0 (no result), keeping current context window setting")
-	}
-}
-
 func (m *Model) SetCronScheduler(s *cron.Scheduler) {
 	m.cronScheduler = s
 	if m.cronOutcome == nil {
@@ -1105,10 +1012,6 @@ func (m *Model) SetSession(ses *session.Session, store session.Store) {
 		if err := m.sessionStore.AppendMetaToDisk(m.session); err != nil {
 			debug.Log("tui", "session restore meta persist: %v", err)
 		}
-	}
-
-	if ses.ContextWindow <= 0 {
-		m.startContextProbe()
 	}
 
 	m.bindTunnelProjectionSession()
@@ -1497,7 +1400,6 @@ func (m *Model) SetConfig(cfg *config.Config) {
 		}
 	}
 
-	m.startContextProbe()
 }
 
 func (m *Model) SetSystemPromptRebuilder(fn func() string) {

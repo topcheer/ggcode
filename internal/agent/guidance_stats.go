@@ -130,10 +130,4 @@ func (a *Agent) flushGuidanceStats() {
 	debug.Log("guidance-stats", "flushed %d tag(s) to %s", len(a.guidanceStats), path)
 
 	a.writeGuidanceHints(workingDir)
-
-	analyzeStaleGuidance(path, model)
-
-	if err := MaybeTuneHarness(staleHeuristicSummary(path, model), path); err != nil {
-		debug.Log("guidance-stats", "harness tuning skipped: %v", err)
-	}
 }

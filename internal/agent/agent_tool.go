@@ -334,10 +334,11 @@ func (a *Agent) executeTool(ctx context.Context, tc provider.ToolCallDelta) tool
 		a.wfTraceRecord(tc, res)
 		return res
 	}
-	if suppressed := a.dedupLedger().suppressDuplicate(tc.Name, string(tc.Arguments)); suppressed != nil {
+	// Crash-window replay guard: a side-effecting call that already ran before
+	// the previous run crashed is refused with a notice instead of running twice.
+	if suppressed := a.crashReplayGuard().suppressCrashReplay(tc.Name, string(tc.Arguments)); suppressed != nil {
 		return *suppressed
 	}
-
 	if wf := a.workflowEngineLazy(); wf != nil {
 		if wv := wf.checkPreconditions(tc.Name, tc.Arguments); wv != nil {
 			var msg string
@@ -358,7 +359,6 @@ func (a *Agent) executeTool(ctx context.Context, tc provider.ToolCallDelta) tool
 				return tool.Result{Content: msg, IsError: true}
 			}
 			res := runTraced()
-			a.dedupLedger().record(tc.Name, string(tc.Arguments), res)
 
 			if !res.IsError {
 				a.appendCrashSidecar(tc.Name, string(tc.Arguments))
@@ -381,7 +381,6 @@ func (a *Agent) executeTool(ctx context.Context, tc provider.ToolCallDelta) tool
 				return tool.Result{Content: msg, IsError: true}
 			}
 			res := runTraced()
-			a.dedupLedger().record(tc.Name, string(tc.Arguments), res)
 
 			if !res.IsError {
 				a.appendCrashSidecar(tc.Name, string(tc.Arguments))
@@ -396,7 +395,6 @@ func (a *Agent) executeTool(ctx context.Context, tc provider.ToolCallDelta) tool
 		}
 	}
 	res := runTraced()
-	a.dedupLedger().record(tc.Name, string(tc.Arguments), res)
 
 	if !res.IsError {
 		a.appendCrashSidecar(tc.Name, string(tc.Arguments))
