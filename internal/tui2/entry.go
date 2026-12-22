@@ -3,11 +3,11 @@ package tui2
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/topcheer/ggcode/internal/util"
 	"strings"
 	"time"
 
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
+	"github.com/topcheer/ggcode/internal/util"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"

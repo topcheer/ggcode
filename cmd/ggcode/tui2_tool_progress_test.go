@@ -56,8 +56,11 @@ func TestToolProgressCoalescerBatchesLatestPerTool(t *testing.T) {
 		t.Fatalf("nothing flushes before the interval, got %d batch(es)", len(batches))
 	}
 	timers.fire()
-	if len(batches) != 1 || len(batches[0]) != 2 {
-		t.Fatalf("one batch with two tools expected, got %d batch(es) of %d", len(batches), len(batches[0]))
+	if len(batches) != 1 {
+		t.Fatalf("one batch expected after the interval, got %d", len(batches))
+	}
+	if len(batches[0]) != 2 {
+		t.Fatalf("one batch with two tools expected, got %d", len(batches[0]))
 	}
 	latest := map[string]string{}
 	for _, u := range batches[0] {
