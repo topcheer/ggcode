@@ -308,10 +308,6 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 			}
 		}
 
-		if a.effortAdapter != nil {
-			a.effortAdapter.recordToolResultErr(tc.Name, result.IsError, result.Content)
-		}
-
 		a.cascade.noteError(result.IsError)
 
 		if tc.Name == "run_command" && a.testFails != nil {

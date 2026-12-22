@@ -363,7 +363,14 @@ Effort levels:
 | `medium` | `reasoning_effort: medium` | `budget_tokens` ~16K | `thinkingBudget` ~50% |
 | `high` | `reasoning_effort: high` | `budget_tokens` ~32K | `thinkingBudget` ~75% |
 
-When no effort is configured, ggcode adapts it to the recent tool results: higher after a failed edit, lower during read-only work. Switching is deliberately rare, because providers keep a separate prompt cache per `reasoning_effort` value and each switch re-sends the context uncached. A recommendation must hold for three evaluations in a row, a run gets at most two automatic switches, a downgrade needs six consecutive read-only results, and only recovery from a failed edit escalates immediately. Setting an effort explicitly turns adaptation off.
+Reasoning effort (`reasoning_effort`) is the user's: `high` unless you set
+another level (`/effort <level>` or the config key), and it changes only when
+you switch it. Nothing adjusts it behind your back — the per-turn effort
+adapter that watched recent tool results was removed, because every switch
+sent the whole prefix uncached (providers keep a separate prompt cache per
+`reasoning_effort` value) and the switches were silent. A model that rejects
+the parameter costs one failed request per provider: the request is retried
+without it and the rejection is remembered until you switch the effort.
 
 When the effort level is empty (default), no reasoning parameters are sent and
 the model uses its default behavior. If a model does not support reasoning, the

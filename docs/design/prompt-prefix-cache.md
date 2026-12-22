@@ -178,11 +178,11 @@ A controlled probe against the live `zai/cn-coding-openai` endpoint
   query per task (`tool_search_match.go`).
 - **The cache is partitioned by `reasoning_effort`.** The parameter never
   enters the messages, yet a changed value is a cold request, and returning
-  to a value used before hits that value's own, older entry. Adaptive effort
-  therefore switches rarely (`adaptive_effort.go`): a recommendation must
-  hold for three evaluations, a run gets two automatic switches, a downgrade
-  needs a full read-only window, and only recovery from a failed edit
-  escalates at once.
+  to a value used before hits that value's own, older entry. The effort is
+  therefore the user's and only changes when the user switches it
+  (`/effort`, `reasoning_effort`); the per-turn adaptive switcher that used
+  to flip it on tool results was removed (each of its switches was a silent
+  cold full-prefix request).
 
 ## Determinism gaps closed by the 2026-12-21 audit
 

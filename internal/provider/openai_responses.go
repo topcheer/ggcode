@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
@@ -30,6 +31,11 @@ type OpenAIResponsesProvider struct {
 	promptCacheKey    string
 	toolChoice        string
 	maxTokensOverride int
+
+	// reasoningEffortRejected is set once the server has rejected the reasoning
+	// parameter for this model, so later requests skip it instead of paying a
+	// failed request each time (the default effort is no longer empty).
+	reasoningEffortRejected atomic.Bool
 
 	background bool
 	pollDelay  time.Duration
@@ -65,6 +71,9 @@ func (p *OpenAIResponsesProvider) Name() string { return "openai-responses" }
 
 func (p *OpenAIResponsesProvider) SetReasoningEffort(effort string) {
 	p.reasoningEffort = normalizeResponsesEffort(effort)
+	// A new effort value gets a fresh chance: the model behind the endpoint may
+	// have changed since the last rejection.
+	p.reasoningEffortRejected.Store(false)
 }
 
 func (p *OpenAIResponsesProvider) ReasoningEffort() string { return p.reasoningEffort }
@@ -335,7 +344,7 @@ func (p *OpenAIResponsesProvider) buildRequest(messages []Message, tools []ToolD
 	if budget > 0 {
 		req.MaxOutputTokens = budget
 	}
-	if p.reasoningEffort != "" {
+	if p.reasoningEffort != "" && !p.reasoningEffortRejected.Load() {
 		req.Reasoning = &responsesReasoning{Effort: p.reasoningEffort}
 	}
 	if p.textVerbosity != "" {
@@ -627,6 +636,14 @@ func (p *OpenAIResponsesProvider) post(ctx context.Context, req *responsesReques
 			return p.post(ctx, req)
 		}
 
+		if req.Reasoning != nil && responsesRejectsReasoning(snippet) {
+			// This model does not take the reasoning parameter: drop it for this
+			// request and remember, so the next one does not fail first.
+			req.Reasoning = nil
+			p.reasoningEffortRejected.Store(true)
+			return p.post(ctx, req)
+		}
+
 		if req.ServiceTier != "" && responsesRejectsServiceTier(snippet) {
 			req.ServiceTier = ""
 			return p.post(ctx, req)
@@ -655,6 +672,23 @@ func responsesRejectsServiceTier(snippet []byte) bool {
 		return false
 	}
 	for _, marker := range []string{"unknown", "unsupported", "unrecognized", "unexpected", "invalid"} {
+		if strings.Contains(s, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// responsesRejectsReasoning reports a server error that names the reasoning
+// parameter as unsupported or invalid (e.g. a non-reasoning model behind an
+// OpenAI-compatible endpoint). Mirrors the chat-completions classifier
+// retryWithoutReasoningEffort.
+func responsesRejectsReasoning(snippet []byte) bool {
+	s := strings.ToLower(string(snippet))
+	if !strings.Contains(s, "reasoning") && !strings.Contains(s, "effort") {
+		return false
+	}
+	for _, marker := range []string{"unknown", "unsupported", "unrecognized", "unexpected", "invalid", "not supported", "does not support"} {
 		if strings.Contains(s, marker) {
 			return true
 		}

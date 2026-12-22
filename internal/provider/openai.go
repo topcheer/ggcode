@@ -27,23 +27,28 @@ const (
 )
 
 type OpenAIProvider struct {
-	client           *openai.Client
-	model            string
-	maxTokens        int
-	cap              *adaptiveCap
-	reasoningEffort  string
-	toolChoice       string
-	strictTools      map[string]bool
-	serviceTier      string
-	temperature      float64
-	samplingOverride atomic.Pointer[SamplingOverride]
-	topP             float64
-	responseSchema   json.RawMessage
-	name             string
-	baseURL          string
-	transport        *headerInjectingTransport
-	logprobs         bool
-	policy           callPolicy
+	client          *openai.Client
+	model           string
+	maxTokens       int
+	cap             *adaptiveCap
+	reasoningEffort string
+	// reasoningEffortRejected is set once the server has rejected
+	// reasoning_effort for this model, so later requests skip the parameter
+	// instead of paying a failed request each time (the default effort is no
+	// longer empty).
+	reasoningEffortRejected atomic.Bool
+	toolChoice              string
+	strictTools             map[string]bool
+	serviceTier             string
+	temperature             float64
+	samplingOverride        atomic.Pointer[SamplingOverride]
+	topP                    float64
+	responseSchema          json.RawMessage
+	name                    string
+	baseURL                 string
+	transport               *headerInjectingTransport
+	logprobs                bool
+	policy                  callPolicy
 }
 
 func (p *OpenAIProvider) ModelName() string { return p.model }
@@ -88,6 +93,9 @@ func (p *OpenAIProvider) SetReasoningEffort(effort string) {
 	switch effort {
 	case "", "low", "medium", "high":
 		p.reasoningEffort = effort
+		// A new effort value gets a fresh chance: the model behind the
+		// endpoint may have changed since the last rejection.
+		p.reasoningEffortRejected.Store(false)
 	}
 }
 
@@ -151,7 +159,7 @@ func (p *OpenAIProvider) probeChat(ctx context.Context, messages []Message) erro
 }
 
 func (p *OpenAIProvider) applyReasoningEffort(req *openai.ChatCompletionRequest) bool {
-	if p.reasoningEffort == "" {
+	if p.reasoningEffort == "" || p.reasoningEffortRejected.Load() {
 		return false
 	}
 	req.ReasoningEffort = p.reasoningEffort
@@ -246,7 +254,10 @@ func retryWithoutServiceTier(err error) bool {
 func (p *OpenAIProvider) createChatCompletion(ctx context.Context, req openai.ChatCompletionRequest, hasReasoningEffort bool) (openai.ChatCompletionResponse, error) {
 	resp, err := p.client.CreateChatCompletion(ctx, req)
 	if err != nil && hasReasoningEffort && retryWithoutReasoningEffort(err) {
+		// This model does not take the parameter: drop it and remember, so the
+		// next request does not fail first.
 		req.ReasoningEffort = ""
+		p.reasoningEffortRejected.Store(true)
 		resp, err = p.client.CreateChatCompletion(ctx, req)
 	}
 	if err != nil && req.ServiceTier != "" && retryWithoutServiceTier(err) {
@@ -260,6 +271,7 @@ func (p *OpenAIProvider) createChatCompletionStream(ctx context.Context, req ope
 	stream, err := p.client.CreateChatCompletionStream(ctx, req)
 	if err != nil && hasReasoningEffort && retryWithoutReasoningEffort(err) {
 		req.ReasoningEffort = ""
+		p.reasoningEffortRejected.Store(true)
 		stream, err = p.client.CreateChatCompletionStream(ctx, req)
 	}
 	if err != nil && req.ServiceTier != "" && retryWithoutServiceTier(err) {

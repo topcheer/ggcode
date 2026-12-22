@@ -173,6 +173,13 @@ type ResolvedEndpoint struct {
 	ResponsesBackground bool
 }
 
+// DefaultReasoningEffort is the reasoning effort applied when neither the
+// endpoint config nor /effort sets one. The effort is the user's and never
+// changes behind their back (the adaptive switcher was removed); without a
+// setting the model reasons at "high". A server that rejects the parameter
+// for a model is handled by the provider: one retry without it, remembered.
+const DefaultReasoningEffort = "high"
+
 type ToolPermission string
 
 const (

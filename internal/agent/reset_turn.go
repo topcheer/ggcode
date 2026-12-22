@@ -21,9 +21,6 @@ func (a *Agent) resetTurnDetectors() {
 
 	a.integrationResetForRun()
 	a.resetSelfMod()
-	if a.effortAdapter != nil {
-		a.effortAdapter.reset()
-	}
 
 	a.giveupRevert = &giveupRevertState{}
 	a.editCoverage.reset()

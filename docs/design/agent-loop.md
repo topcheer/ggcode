@@ -33,7 +33,7 @@ All optimization layers are deterministic and run in-process without extra LLM c
 | Tool output guard | `tool_output_guard.go` | Progressive output truncation by context fill level |
 | Exit code intelligence | `exit_code_intel.go` | Translates signal-based exit codes (137=OOM, 139=segfault, 134=abort, etc.) into actionable diagnostic hints appended to command failure messages |
 | Pre-compaction memory flush | `agent_preflush.go` + `internal/memory/preflush.go` | Persist constraint-line facts to the `compaction-facts` project memory key BEFORE summarization folds the slice (idempotent, deterministic; survives compaction chains) |
-| Adaptive effort | `adaptive_effort.go` | Per-turn reasoning effort adaptation based on tool complexity (Opus 5 effort toggle pattern) |
+| Reasoning effort | (no module — `adaptive_effort.go` removed) | The effort is the user's: `high` by default, changed only by `/effort` or `reasoning_effort`; the former per-turn adapter cost a cold full-prefix request per silent switch |
 | Adaptive sampling | `adaptive_sampling.go` | Per-turn temperature adaptation based on task phase: low for edits/errors, higher for exploration/creative |
 | Command caching | `command_cache.go` | Deterministic build/test command result caching |
 | Prompt cache keepalive | `cache_keepalive.go` | Anthropic prompt-cache warming pings during idle (saves ~83K tokens on resume) |
@@ -117,4 +117,4 @@ The `SamplingConfigProvider` interface (`internal/provider/provider.go`) exposes
 | Error recovery | 0.0 | 2+ consecutive tool errors |
 | Creative | 0.5 | git_commit / docs writing |
 
-The controller is dormant when the user explicitly sets temperature via config or slash command. It applies temperature for exactly one LLM turn then restores the previous value, matching the ephemeral pattern used by adaptive effort. See `docs/design/adaptive-sampling.md` for full design details.
+The controller is dormant when the user explicitly sets temperature via config or slash command. It applies temperature for exactly one LLM turn then restores the previous value (the ephemeral pattern the removed adaptive effort switcher used as well). See `docs/design/adaptive-sampling.md` for full design details.
