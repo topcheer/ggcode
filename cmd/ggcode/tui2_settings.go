@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/ggcode/internal/usage"
@@ -93,6 +94,36 @@ func usageSelectionFor(cfg *config.Config, ses *session.Session) usageSelection 
 	return sel
 }
 
+// resolveUsageSelection resolves the endpoint the usage row must describe.
+// A restored session can carry a selection the config no longer resolves - a
+// vendor renamed or removed, an endpoint dropped, its key cleared - and
+// applySessionProvider then leaves the agent on the configured selection. The
+// row describes that selection too: before #6166 it showed the configured
+// vendor by accident, after it the whole section vanished with no hint why.
+func resolveUsageSelection(cfg *config.Config, sel usageSelection) *config.ResolvedEndpoint {
+	resolved, err := cfg.ResolveEndpointSelection(sel.Vendor, sel.Endpoint, sel.Model)
+	if err == nil && resolved != nil && resolved.APIKey != "" {
+		return resolved
+	}
+	reason := "no api key configured"
+	if err != nil {
+		reason = err.Error()
+	} else if resolved == nil {
+		reason = "endpoint resolved to nothing"
+	}
+	if cfgSel := usageSelectionFor(cfg, nil); cfgSel != sel {
+		debug.Log("tui2", "usage: selection %s/%s/%s is not usable (%s); showing the configured selection %s/%s/%s",
+			sel.Vendor, sel.Endpoint, sel.Model, reason, cfgSel.Vendor, cfgSel.Endpoint, cfgSel.Model)
+		fallback, ferr := cfg.ResolveEndpointSelection(cfgSel.Vendor, cfgSel.Endpoint, cfgSel.Model)
+		if ferr != nil || fallback == nil {
+			debug.Log("tui2", "usage: configured selection %s/%s/%s is not usable either: %v", cfgSel.Vendor, cfgSel.Endpoint, cfgSel.Model, ferr)
+			return nil
+		}
+		return fallback
+	}
+	return nil
+}
+
 // openTUIUsageInfos fetches quota/balance usage for the active endpoint using
 // the same usage probes as the legacy Bubble Tea TUI. It is called from a
 // background goroutine by the usage panel.
@@ -100,8 +131,8 @@ func openTUIUsageInfos(cfg *config.Config, sel usageSelection) []tui2.UsageInfo 
 	if cfg == nil {
 		return nil
 	}
-	resolved, err := cfg.ResolveEndpointSelection(sel.Vendor, sel.Endpoint, sel.Model)
-	if err != nil || resolved == nil || resolved.APIKey == "" {
+	resolved := resolveUsageSelection(cfg, sel)
+	if resolved == nil || resolved.APIKey == "" {
 		return nil
 	}
 	svc := usage.DefaultService()
@@ -139,8 +170,8 @@ func openTUIUsageRetry(cfg *config.Config, sel usageSelection) {
 	if cfg == nil {
 		return
 	}
-	resolved, err := cfg.ResolveEndpointSelection(sel.Vendor, sel.Endpoint, sel.Model)
-	if err != nil || resolved == nil || resolved.BaseURL == "" {
+	resolved := resolveUsageSelection(cfg, sel)
+	if resolved == nil || resolved.BaseURL == "" {
 		return
 	}
 	svc := usage.DefaultService()
