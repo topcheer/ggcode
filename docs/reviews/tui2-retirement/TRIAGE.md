@@ -227,6 +227,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6199 PR-R1 流式输出 | 运行中的工具行流式显示输出（折叠行预览最后一行、展开显示尾部，120 ms 合并刷新）；验证进度行与 ✅/❌ 证据行进 transcript | `S1#39` `S6#46` `S1#49` `S6#45` | v1.3.334 |
 | #6206 PR-R1b 运行中工具行 | 展开的运行中行尾对齐保留最新 10 行（`… N more lines`）；`Alt+P`/行内 `⏸ pause` 冻结视图而输出继续（`⏸ paused`，`▶ follow` 恢复）；`Ctrl+O`/`⤢ full output` 打开跟随最新行的全量输出面板（Esc 返回，结束后显示结果）；`Ctrl+X`/`✕ abort` 走与双击 Esc 相同的 `CancelRun` 路径，行以 cancelled 收尾；zh 文案、`/help` `/keys` 列出键位 | `U1` 余项 | v1.3.339 |
 | PR-R1b follow-up（#6209） | #6206 评审遗留：turn 结束的 abandonment 循环一并清掉 Paused/PausedOutput 并刷新输出面板（UI 线程外的取消也不再有"(streaming)"标题与陈旧尾部）；暂停中的折叠行标题显示 `⏸ paused · +N new lines`；`Alt+P`/`Ctrl+O`/`Ctrl+X` 在其他对话框后面 toast "Close the dialog first" 而非静默无效，输出面板打开时 `Ctrl+X` 关面板并中止、`Alt+P` 暂停、`Ctrl+O` 切换，approval 优先于切换；测试读后端 cancelled 标志不再有 -race 偶发 | `U1` 余项 | v1.3.343 |
+| PR-IM `/share` 刷新 + IM 编辑（本 PR） | `TunnelHost.StartShare` 在活跃会话存活时幂等：重复 `/share` 重新展示同一邀请，不掉线已配对手机（会话已关闭则换新）；`/im` 编辑表单可改任意 `extra` 键与 `env.*` 键（密钥不回显、可增删），保存走 `SetIMAdapterExtra/Env`，运行中的适配器先停再启 | `S4#40` `S4#21` | v1.3.344 |
 
 | Phase 3 D1 移除 Bubble Tea 入口（#6202） | `--tui=bubbletea`/`legacy` 改为明确报错（`--tui=opentui` 保留为弃用 no-op，重启/更新握手不再传该 flag）；删除 `cmd/ggcode` 中的旧 REPL fork 及其 WebUI/IM/A2A 桥接、Bubble Tea 向导入口、`resume_picker.go`、Bubble Tea HOME 警告（纯文本版迁入 `cmd/ggcode/home_warn_plain.go`）；`cmd/ggcode` 不再 import `internal/tui`（仅剩 citestselect，随 D2 删除） | Phase 3 | v1.3.337 |
 
@@ -236,7 +237,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 
 **Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：`S6#23`（排期中）、PR-IM（#6208）、§2 的 P2/P3 池。
 
-**未关闭、仍按 §4 排队**：PR-IM；`S6#23`（A2A introspector 8 面，P1 删前必补里唯一未在删除前落地的一条：删除不改变用户可见状态——旧实现自 v1.3.337 起已不可达，tui2 的 3/8 面是现行缺口；按 U6 排到删除后，旧实现可在 `338b0143b` 阅读）；以及 `S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
+**未关闭、仍按 §4 排队**：`S6#23`（A2A introspector 8 面，P1 删前必补里唯一未在删除前落地的一条：删除不改变用户可见状态——旧实现自 v1.3.337 起已不可达，tui2 的 3/8 面是现行缺口；按 U6 排到删除后，旧实现可在 `338b0143b` 阅读）；以及 `S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
 
 **交叉评审遗留（非阻塞，P2 排期）**：
 - PR-L2（#6187）：`noteApproved` 在 submit 之前置位，压缩期丢弃已批准提示词会让下一轮 unrelated 的运行误发 Completed；hub `HandlePresence` 无条件覆盖 endpoint（`hub.go:910`，应加 `p.Endpoint != ""` 守卫）。

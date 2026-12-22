@@ -26,6 +26,8 @@ ggcode mobile pair
 
 Scan the QR code with the ggcode Mobile app to complete pairing.
 
+In the terminal frontend, `/share` shows the same invite as a QR code in the dialog. Running `/share` again while the share is live re-shows that invite (status line: "Refreshing share invite") without starting a new relay session, so a phone that already paired stays connected; the dialog's stop action ends the share.
+
 ## Features
 
 ### Chat & Interaction

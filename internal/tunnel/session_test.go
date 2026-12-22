@@ -77,6 +77,29 @@ func TestSessionStopWithClient(t *testing.T) {
 	}
 }
 
+// S4#40: Closed() is the liveness signal TunnelHost.StartShare uses to decide
+// whether the active share can be reused. A never-started session and an open
+// relay client are alive; Stop() (and only a close) makes it dead.
+func TestSessionClosedReflectsRelayClientClose(t *testing.T) {
+	sess := NewSession("wss://relay.example.com")
+	if sess.Closed() {
+		t.Fatal("never-started session must not report closed")
+	}
+	rc := testRelayClient(t, "wss://relay.example.com")
+	sess.client = rc
+	if sess.Closed() {
+		t.Fatal("open relay client must not report closed")
+	}
+	sess.Stop()
+	if !sess.Closed() {
+		t.Fatal("Stop() must mark the session closed")
+	}
+	var nilSess *Session
+	if nilSess.Closed() {
+		t.Fatal("nil session must not panic or report closed")
+	}
+}
+
 func TestSessionStopGracefullyWithClient(t *testing.T) {
 	sess := NewSession("wss://relay.example.com")
 	rc := testRelayClient(t, "wss://relay.example.com")

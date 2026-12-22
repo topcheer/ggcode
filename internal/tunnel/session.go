@@ -226,6 +226,21 @@ func (s *Session) Stop() {
 	}
 }
 
+// Closed reports whether the session's relay client was closed (Stop /
+// StopGracefully / DestroyGracefully). Callers that reuse "the active share"
+// must treat a closed session as dead and start a fresh one: a closed client
+// never reconnects, so its invite can no longer be reached (S4#40). A session
+// that was never started reports false; it has no Info() either.
+func (s *Session) Closed() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	client := s.client
+	s.mu.RUnlock()
+	return client != nil && client.isClosed()
+}
+
 func (s *Session) RefreshInvite(ctx context.Context) (*SessionInfo, error) {
 	if err := validateRelayURLSecurity(s.relayURL); err != nil {
 		return nil, err

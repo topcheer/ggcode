@@ -174,15 +174,23 @@ func (s *Shell) ShareActive() bool {
 
 func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 	if s.opts.OnShareStart == nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "Sharing is not available in this session."}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Sharing is not available in this session.")}, true)
 		s.SetStatus("Sharing unavailable")
 		if cb != nil {
 			cb(ShareInvite{}, fmt.Errorf("sharing unavailable"))
 		}
 		return
 	}
-	s.SetStatus("Starting share tunnel")
-	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Starting share tunnel…"}, true)
+	// S4#40: with a live share the host re-shows the SAME invite instead of
+	// replacing the relay session (which dropped a paired phone), so the second
+	// /share reads as a refresh, not a new tunnel.
+	if s.ShareActive() {
+		s.SetStatus("Refreshing share invite")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Refreshing share invite…")}, true)
+	} else {
+		s.SetStatus("Starting share tunnel")
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Starting share tunnel…")}, true)
+	}
 	start := s.opts.OnShareStart
 	safego.Go("tui2-share-start", func() {
 		invite, err := start()
@@ -191,9 +199,9 @@ func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 				cb(invite, err)
 			}
 			if err != nil {
-				s.appendEntry(&Entry{Kind: EntryError, Text: "Share failed: " + err.Error()}, true)
+				s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Share failed") + ": " + err.Error()}, true)
 				s.SetStatus("Share failed")
-				s.toast("Share failed", s.theme.Danger)
+				s.toast(s.trUI("Share failed"), s.theme.Danger)
 				s.refreshConnectionPanel(s.sharePanel, nil)
 				return
 			}
@@ -203,7 +211,7 @@ func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 				_ = s.app.CopyText(invite.URL)
 			}
 			s.SetStatus("Sharing: " + invite.URL)
-			s.toast("Share tunnel active", s.theme.Success)
+			s.toast(s.trUI("Share tunnel active"), s.theme.Success)
 			if s.sharePanel != nil {
 				s.sharePanel.setNote("Share active.")
 			}
@@ -224,7 +232,7 @@ func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 
 func (s *Shell) stopShare() error {
 	if s.opts.OnShareStop == nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "Sharing is not available in this session."}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Sharing is not available in this session.")}, true)
 		s.SetStatus("Sharing unavailable")
 		if s.sharePanel != nil {
 			s.sharePanel.setNote("Sharing is not available.")
@@ -233,13 +241,13 @@ func (s *Shell) stopShare() error {
 		return fmt.Errorf("sharing unavailable")
 	}
 	if err := s.opts.OnShareStop(); err != nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "Stop share failed: " + err.Error()}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Stop share failed") + ": " + err.Error()}, true)
 		s.SetStatus("Stop share failed")
 		return err
 	}
-	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Share tunnel stopped."}, true)
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Share tunnel stopped.")}, true)
 	s.SetStatus("Sharing stopped")
-	s.toast("Share tunnel stopped", s.theme.Success)
+	s.toast(s.trUI("Share tunnel stopped"), s.theme.Success)
 	if s.sharePanel != nil {
 		s.sharePanel.setNote("Share stopped.")
 	}

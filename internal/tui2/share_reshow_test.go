@@ -1,0 +1,150 @@
+package tui2
+
+import (
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+// S4#40: a second /share while the share is live re-shows the same invite.
+// TunnelHost.StartShare is idempotent for a live session (it no longer
+// replaces the relay session and drops a paired phone), so the shell only has
+// to re-render whatever OnShareStart returns: the QR dialog comes back with the
+// same URL, no "Share failed" flicker, and /share stop calls OnShareStop once.
+func TestShareTwiceReshowsSameInviteAndStopStopsOnce(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	invite := ShareInvite{URL: "https://share.example/#token=same", QRCode: "QR-LINE-1\nQR-LINE-2"}
+	var mu sync.Mutex
+	starts, stops := 0, 0
+	sh := New(Options{
+		App: app, SessionName: "share-reshow", Backend: &fakeBackend{},
+		OnShareStart: func() (ShareInvite, error) {
+			mu.Lock()
+			starts++
+			mu.Unlock()
+			return invite, nil
+		},
+		OnShareStop: func() error {
+			mu.Lock()
+			stops++
+			mu.Unlock()
+			return nil
+		},
+		OnShareStatus: func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			if starts > 0 && stops == 0 {
+				return invite.URL
+			}
+			return ""
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+
+	typeAndEnter(sim, "/share")
+	waitForUI(t, app, "first share invite", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return starts == 1 && sh.qrDlg != nil && sh.lastShareInvite.URL == invite.URL
+	})
+	waitText(t, app, sim, invite.URL)
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "first QR closed", func() bool { return sh.qrDlg == nil })
+
+	// Second /share with the share still live: the same invite comes back.
+	typeAndEnter(sim, "/share")
+	waitForUI(t, app, "second /share re-shows the same invite", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return starts == 2 && sh.qrDlg != nil && sh.lastShareInvite.URL == invite.URL
+	})
+	screen := waitText(t, app, sim, "QR-LINE-1")
+	if !strings.Contains(screen, invite.URL) {
+		t.Fatalf("second QR dialog does not show the invite URL; screen:\n%s", screen)
+	}
+	if strings.Contains(screen, "Share failed") {
+		t.Fatalf("second /share flickered into an error state; screen:\n%s", screen)
+	}
+	mu.Lock()
+	got, gotStarts := sh.lastShareInvite, starts
+	mu.Unlock()
+	if got.URL != invite.URL || got.QRCode != invite.QRCode {
+		t.Fatalf("second invite differs from the first:\n got=%+v\nwant=%+v", got, invite)
+	}
+	if gotStarts != 2 {
+		t.Fatalf("OnShareStart called %d times, want 2", gotStarts)
+	}
+	joined := strings.Join(entriesText(sh), "\n")
+	if strings.Contains(joined, "Share failed") {
+		t.Fatalf("no share failure expected while the share is live; entries:\n%s", joined)
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "second QR closed", func() bool { return sh.qrDlg == nil })
+
+	// The explicit stop path is unchanged: exactly one OnShareStop.
+	typeAndEnter(sim, "/share stop")
+	waitForUI(t, app, "share stopped", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return stops == 1 && strings.Contains(strings.Join(entriesText(sh), "\n"), "Share tunnel stopped")
+	})
+	mu.Lock()
+	gotStarts, gotStops := starts, stops
+	mu.Unlock()
+	if gotStarts != 2 || gotStops != 1 {
+		t.Fatalf("OnShareStart=%d OnShareStop=%d, want 2/1", gotStarts, gotStops)
+	}
+	if sh.ShareActive() {
+		t.Fatal("ShareActive() must be false after /share stop")
+	}
+}
+
+// S4#40: the refresh message and the share flow's other fixed strings have zh
+// translations (entries are translated at the call site, status lines through
+// SetStatus -> trUI). Pinned on the entry texts, which are not rendered.
+func TestShareRefreshStringsLocalizedZh(t *testing.T) {
+	sim := newSim(t, 100, 32)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	invite := ShareInvite{URL: "https://share.example/#token=same", QRCode: "QR-LINE-1"}
+	var starts, stops atomic.Int32
+	sh := New(Options{
+		App: app, SessionName: "share-reshow-zh", Backend: &fakeBackend{}, Language: "zh",
+		OnShareStart: func() (ShareInvite, error) { starts.Add(1); return invite, nil },
+		OnShareStop:  func() error { stops.Add(1); return nil },
+		OnShareStatus: func() string {
+			if starts.Load() > 0 && stops.Load() == 0 {
+				return invite.URL
+			}
+			return ""
+		},
+	})
+	startRun(t, app)
+	waitForUI(t, app, "zh shell ready", func() bool { return sh.composer != nil && sh.composer.Placeholder != "" })
+	typeAndEnter(sim, "/share")
+	waitForUI(t, app, "first share invite", func() bool { return starts.Load() == 1 && sh.qrDlg != nil })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "first QR closed", func() bool { return sh.qrDlg == nil })
+	typeAndEnter(sim, "/share")
+	waitForUI(t, app, "second share invite", func() bool { return starts.Load() == 2 && sh.qrDlg != nil })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "second QR closed", func() bool { return sh.qrDlg == nil })
+	typeAndEnter(sim, "/share stop")
+	waitForUI(t, app, "share stopped", func() bool { return stops.Load() == 1 })
+	joined := strings.Join(entriesText(sh), "\n")
+	for _, want := range []string{"正在启动共享隧道…", "正在刷新共享邀请…", "共享隧道已停止。"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("zh share entry %q missing; entries:\n%s", want, joined)
+		}
+	}
+	for _, english := range []string{"Starting share tunnel", "Refreshing share invite", "Share tunnel stopped"} {
+		if strings.Contains(joined, english) {
+			t.Fatalf("untranslated %q in the zh share flow; entries:\n%s", english, joined)
+		}
+	}
+}
