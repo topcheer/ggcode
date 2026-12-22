@@ -408,6 +408,13 @@ type Shell struct {
 	confirmUntil       time.Time
 	cancel             context.CancelFunc
 	cancelRequested    bool
+	// turnDone is closed when the in-flight backend turn's goroutine returns
+	// (after RunTurn, before finishTurn is posted). The runtime's exit cleanup
+	// waits on it so a quit mid-turn persists the session only after the agent
+	// stopped writing to it; turnDoneMu guards the pointer because the waiter
+	// runs outside the UI thread.
+	turnDoneMu sync.Mutex
+	turnDone   chan struct{}
 	// subagentCanceler is the cancel cascade hooked by the runtime
 	// (production: subMgr.CancelAll). CancelRun invokes it so cancelling the
 	// turn also cancels that turn's sub-agents (workstream 4a).
@@ -1412,12 +1419,7 @@ func (s *Shell) bindKeys() {
 		{"sidebar.filter", "alt+f", "Filter sessions", s.FocusSidebarFilter},
 		{"session.new", "ctrl+n", "New session", s.NewSession},
 		{"chat.clear", "ctrl+l", "New session (legacy /clear)", s.NewSession},
-		{"app.quit", "ctrl+q", "Quit ggcode", func() {
-			if s.running {
-				s.CancelRun()
-			}
-			s.app.Quit()
-		}},
+		{"app.quit", "ctrl+q", "Quit ggcode", s.Quit},
 		{"app.interrupt", "ctrl+c", "Cancel run / clear composer", s.handleInterrupt},
 		{"mode.cycle", "shift+tab", "Cycle permission mode", s.handleModeCycleKey},
 		{"find.open", "ctrl+f", "Find in transcript", s.OpenFind},
@@ -2165,6 +2167,17 @@ func (s *Shell) CancelRun() {
 		s.cancelSubagents()
 		s.SetStatus("Cancelling\u2026")
 	}
+}
+
+// Quit is the one graceful-exit path shared by Ctrl+Q, /quit and the SIGHUP
+// handler (RequestQuit): an in-flight turn is cancelled first so the backend
+// stops writing to the session, then the event loop stops and Run returns to
+// the runtime's exit cleanup (session persist, lock release, ACP CloseAll).
+func (s *Shell) Quit() {
+	if s.running {
+		s.CancelRun()
+	}
+	s.app.Quit()
 }
 
 // cancelQueued marks queued follow-up rows as cancelled and clears the queue.
@@ -3676,7 +3689,12 @@ func (s *Shell) startTurnAs(prompt string, images []attachedImage, origin string
 	s.list.ScrollToBottom()
 	content := s.buildTurnContent(prompt, images)
 	workingDir := s.info().WorkingDir
+	done := make(chan struct{})
+	s.turnDoneMu.Lock()
+	s.turnDone = done
+	s.turnDoneMu.Unlock()
 	safego.Go("tui2-backend-turn", func() {
+		defer close(done)
 		defer func() {
 			if r := recover(); r != nil {
 				// A backend panic must not leave the shell stuck "running":

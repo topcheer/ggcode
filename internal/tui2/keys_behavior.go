@@ -86,10 +86,7 @@ func (s *Shell) handleInterrupt() {
 				return
 			}
 		}
-		if s.running {
-			s.CancelRun()
-		}
-		s.app.Quit()
+		s.Quit()
 		return
 	}
 	s.confirmAction = want

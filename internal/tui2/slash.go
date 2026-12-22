@@ -56,10 +56,7 @@ func (s *Shell) handleSlashCommand(text string) bool {
 	case "/new":
 		s.NewSession()
 	case "/quit", "/exit":
-		if s.running {
-			s.CancelRun()
-		}
-		s.app.Quit()
+		s.Quit()
 	case "/model", "/models", "/provider":
 		s.OpenModelPicker()
 	case "/find":

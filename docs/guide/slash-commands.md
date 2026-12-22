@@ -195,6 +195,12 @@ Quick-send messages to other ggcode instances on your LAN directly from the main
 
 > **Note:** The agent can also undo its own edits programmatically via the `undo_edit` tool (actions: `undo`, `list`, `revert`). This shares the same checkpoint store as the user-facing `/undo` command.
 
+### Session lifecycle (default `tui2` interface)
+
+- **Quitting is graceful.** `Ctrl+Q`, `/quit`, `/exit` and a terminal hang-up (SIGHUP, e.g. an ssh session dropping) all take the same path: an in-flight turn is cancelled and waited for, the active session is persisted, and a session you never typed into is deleted again together with its IM channel bindings. The session lock, the WebUI port file and the cron scheduler are released on the way out, so the next start does not report a clean quit as a crash.
+- **Crash and continuation notices.** When the previous run of a session did not end cleanly (crash, `kill -9`, terminal closed without the graceful path), switching to it shows a `[Crash Recovery]` notice naming the interrupted task; a cancelled run shows a `Continuation point:` notice instead. Each notice appears once, and a side-effecting tool call that already ran before the crash is refused on replay inside the 30-minute crash window instead of duplicating its effect.
+- **`/cron` jobs belong to the session.** `/cron list|create|update|pause|resume|delete` and the agent's cron tools act on the active session's job store: switching sessions rebinds the scheduler, so the previous session's jobs stop firing and the new session's jobs load.
+
 ## Project Commands
 
 A Markdown file in `.ggcode/commands/<name>.md` (project) or `~/.ggcode/commands/<name>.md` (user) becomes the slash command `/<name>` in every frontend, including the default `tui2` interface:
