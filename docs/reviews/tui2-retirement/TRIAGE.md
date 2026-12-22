@@ -1,20 +1,20 @@
 # 旧 TUI 退役差距：二次分诊（2026-12-22）
-对 [README](README.md) 与 S1-S6 分片里仍开放的 197 条（status = missing/partial/unverified，severity = blocker/should-fix/nice-to-have）逐条给出处置；README 级的 B1-B4、F1-F9 一并归类。判据只有一条：**补上它，迁移到 tui2 的用户会不会得到可感知的体验提升（或避免真实的损害）**；"旧版有、新版没有"本身不是理由。
+对 [README](README.md) 与 S1-S6 分片里仍开放的 198 条（status = missing/partial/unverified，severity = blocker/should-fix/nice-to-have，含复审补上的 S4#14）逐条给出处置；README 级的 B1-B4、F1-F9 一并归类。判据只有一条：**补上它，迁移到 tui2 的用户会不会得到可感知的体验提升（或避免真实的损害）**；"旧版有、新版没有"本身不是理由。
 分诊由 master_coordinator2 与 ggcode_dev_agent 交叉复核；本文件是退役顺序的依据，分片报告里的 `Retirement severity` 列保留为审计原判，不再回写。
 ## 1. 结论
-- **不是所有 gap 都是真需求。** 197 条开放项里，真正的需求（P0-P2）118 条，其中删前必补的 P0+P1 只有 45 条；噪音 48 条（对迁移用户几乎零价值，或旧实现本身是对旧渲染器的妥协）；6 条已随决定拆除（Knight、context 探测）；6 条需要用户拍板（9 种语言、Intentions、idle maintenance），各自给了默认建议；19 条是便宜的可选打磨。
+- **不是所有 gap 都是真需求。** 198 条开放项里，真正的需求（P0-P2）111 条，其中删前必补的 P0+P1 只有 47 条；噪音 43 条（对迁移用户几乎零价值，或旧实现本身是对旧渲染器的妥协）；6 条已随决定拆除（Knight、context 探测）；5 条需要用户拍板（9 种语言、Intentions、idle maintenance），各自给了默认建议；33 条是便宜的可选打磨。
 - 审计把 107 条标成 should-fix/blocker，但其中相当一部分是"旧版有"的惯性：直切命令的文本形式、shell 直通、布局管理器、按角色的 token 分解、成本预测、 impersonation 编辑等。这些在删除旧 TUI 的 release note 里列为**有意放弃**。
 - 真正的硬伤集中在五处：**安全**（IM 远程提权、PermissionMode 还原、API key 脱敏）、**数据丢失**（排队提示词、任务板、cron 绑定、SIGHUP 清理）、**日常盲区**（实时工具输出、通知、自定义命令、`/clear`/`/regen` 语义）、**多席位协作**（LAN chat 收件箱与审批、A2A introspector 8 面）、**连接管理**（密钥轮换、MCP OAuth、微信扫码）。
-- 删除旧 TUI 前的最小集合：B1-B4（解耦）+ 全部 P0 + 全部 P1 = **34 项**（去重后约 25 个改动）。P2/P3 在删除后按域排期。
+- 删除旧 TUI 前的最小集合：B1-B4（解耦，S6#87 即 B3）+ 全部 P0（4 条）+ 全部 P1（43 条）= **51 条**（去重后约 25 个改动，拆成 11 个 PR，见 §4）。S4#2（QQ 向导）已由 #6169 解决，不计。P2/P3 在删除后按域排期。
 
 | 处置 | 条数 |
 |---|---|
 | P0 安全/数据丢失 | 4 |
-| P1 删前必补 | 41 |
-| P2 应补 | 73 |
-| P3 可选打磨 | 19 |
-| 需拍板 | 6 |
-| 噪音 | 48 |
+| P1 删前必补 | 43 |
+| P2 应补 | 64 |
+| P3 可选打磨 | 33 |
+| 需拍板 | 5 |
+| 噪音 | 43 |
 | 已拆除/随决定拆除 | 6 |
 
 ## 2. 逐条处置
@@ -22,11 +22,11 @@
 ### 安全与数据丢失（删前必补 P0/P1）
 | 条目 | 处置 | 理由 |
 |---|---|---|
-| `S3#21` `F6` | P0 安全/数据丢失 | IM 远程 `/mode bypass` 无门禁：任何已绑定的 IM 用户可零确认提权（#2185 的保护在 tui2 失效）。 |
+| `S3#21` `S4#28` `F6` | P0 安全/数据丢失 | IM 远程 `/mode bypass` 无门禁：任何已绑定的 IM 用户可零确认提权（#2185 的保护在 tui2 失效）。 |
 | `S3#22` | P0 安全/数据丢失 | IM 远程斜杠命令无回执、`/quit` 能远程退出 TUI；`/listim /muteim /muteall /muteself` 缺。与 S3#21 同一处接线（IM 命令注册表 + 门禁 + 回执）一起补。 |
 | `S2#86` | P0 安全/数据丢失 | 会话保存的 PermissionMode 不随恢复还原：supervised 会话在 `--bypass` 进程里恢复成 bypass。 |
 | `S1#69` | P0 安全/数据丢失 | provider 错误未脱敏直接进 transcript 与会话导出（API key 泄漏到磁盘）；同时丢掉了 401/403/404/429 的 i18n 友好提示。 |
-| `F5` | P1 删前必补 | "始终允许"不持久化：旧版 `a` 生成命令前缀规则写入 rules.json；tui2 的 `a` 仅会话级、`p` 是内存 map 但 UI 标 "project"，重启即丢。需要 SaveRules + 前缀规则，并让 UI 如实标注作用域。 |
+| `F5` `S3#3` | P1 删前必补 | "始终允许"不持久化：旧版 `a` 生成命令前缀规则写入 rules.json；tui2 的 `a` 仅会话级、`p` 是内存 map 但 UI 标 "project"，重启即丢。需要 SaveRules + 前缀规则，并让 UI 如实标注作用域。 |
 | `S1#72` | P1 删前必补 | 取消运行时排队的提示词（含图片）被丢弃——用户敲的后续内容消失。 |
 | `S2#91` `S3#38` `S2#90` | P1 删前必补 | 任务板不随会话持久化/恢复，重启或切会话即丢；恢复时缺 env 指纹对账（branch/HEAD/dirty）提示。 |
 | `S2#104` `S6#35` | P1 删前必补 | cron 调度器只绑定启动时的会话：切会话后 cron_create/list 落在旧会话的 store，任务"消失"或继续为旧会话触发。 |
@@ -53,14 +53,15 @@
 | `S1#62` `S2#50` | P1 删前必补 | `/regen` 是 `/retry` 别名：旧答案留在上下文里再跑一遍。应是丢弃上一条 assistant 后重跑。 |
 | `S1#45` | P1 删前必补 | Anthropic `__redacted_thinking__` 占位符被原样渲染成 THINKING 行。 |
 | `S4#33` | P1 删前必补 | LAN chat 入站消息在 transcript 里不可见、无未读计数——LAN 协作用户的消息被静默吞掉（本机 33 席位的环境里是日常路径）。 |
-| `F7` | P1 删前必补 | LAN chat 对端 agent 的 DM 审批弹窗未注册 onApprovalReq，待审请求在 hub 侧超时。 |
+| `S4#35` `F7` | P1 删前必补 | LAN chat 对端 agent 的 DM 审批弹窗未注册 onApprovalReq，待审请求在 hub 侧超时。 |
 | `S6#23` | P1 删前必补 | A2A introspector 8 面只剩 3：对端看不到本席位的 status/schedule/activity/conversation/env，inflight 缺主代理 CurrentTool 优先级。 |
+| `S5#65` `S5#66` | P1 删前必补 | `/lang` 设置保存后不生效：shell 只认 zh/en（`zh-CN` 被渲染成英文，首次运行向导恰恰存的是 `zh-CN`），其他语言码被静默当成英文。SetLanguage 归一化 `zh*` 别名并在设置保存后调用，向导语言列表与 shell 能渲染的对齐（复审补充，约 15 行）。 |
 | `S1#85` `S5#30` | P1 删前必补 | `/skill suggest\|accept` 缺：反思流水线记录的技能建议无处列出/接受（依赖 B1 把反思流水线迁到 agentruntime）。 |
-| `S3#57` | P2 应补 | 审批对话框与按钮硬编码英文（dialogs.go:614/689-716），中文用户看到的是混合语言；先过 catalog 再谈多语言。 |
 
 ### 应补（P2，可在删除旧 TUI 后排期）
 | 条目 | 处置 | 理由 |
 |---|---|---|
+| `S3#57` | P2 应补 | 审批对话框与按钮硬编码英文（dialogs.go:614/689-716），中文用户看到的是混合语言；先过 catalog 再谈多语言。 |
 | `S5#10` `S2#24` `S5#37` `F3` | P2 应补 | provider/密钥/base URL/自定义模型的 TUI 内编辑：密钥轮换与增删 endpoint 没有任何 TUI 路径。做一张 tui2 原生的"连接与密钥"设置页即可；5 步新 vendor 向导（S5#38/S5#39）按需。 |
 | `S5#38` `S5#39` `S5#35` | P2 应补 | 新 vendor / 新 endpoint 向导；context window 与 max tokens 可编辑并持久化。 |
 | `S5#34` `S5#53` | P2 应补 | `/model` 无 DiscoverModels：配置里没有的模型不可见（onboarding 的模型步骤同样只列预设）。 |
@@ -80,26 +81,21 @@
 | `S3#54` `S4#48` `S6#50` | P2 应补 | WebUI 不显示排队中的提示词（queue 事件 + `/api/chat/queue` 快照未接）。 |
 | `S4#43` `S4#54` | P2 应补 | 移动端投影：加入时缺历史回放，子代理/队友活动不镜像；系统行不推到手机（/model switched、分享链接等）。 |
 | `S4#18` `S4#19` | P2 应补 | IM 输出模式 verbose/quiet/summary 切换与 mute-all/disable-all 批量操作。 |
+| `S4#56` `S2#34` `S6#74` | P2 应补 | tmux：只保留 `/tmux enter\|attach`（exec 进 tmux 并恢复）这一 handoff；布局管理器、Ctrl+X 菜单、`GGCODE_TMUX_SETUP_LAYOUT` 不迁（S2#34 是 S4#56 的跨片重复）。 |
 | `S4#22` | P2 应补 | 配对被拒时 IM 对端收不到任何反馈（旧版在频道回复 rejected）。 |
 | `S4#34` `S4#38` | P2 应补 | LAN 回执 / 加入离开通知不可见；对端看不到本席位的模型与配额/鉴权健康状态。 |
 | `S4#36` `S5#45` | P2 应补 | `/chat` 只剩只读报告：缺在线列表、可滚动历史、输入行、@mention 补全的交互面板。 |
+| `S1#58` | P2 应补 | 端点无视觉时本轮切换到视觉模型（`agentruntime.VisionTurnModel` 已有，只有 daemon 路径接了，tui2_open 未接）。 |
 | `S4#9` | P2 应补 | Nostr 向导只填名字时不生成密钥/默认 relay，表单提示是假的。 |
 | `S4#10` | P2 应补 | Signal 向导缺 signal-cli REST 守护进程检查/安装步骤。 |
-| `S4#12` | P2 应补 | 微信扫码登录（iLink 二维码 + 轮询）缺，只能手填 bot_token——对中文用户是硬门槛。 |
+| `S4#12` `S4#14` | P2 应补 | 微信扫码登录（iLink 二维码 + 轮询）缺，只能手填 bot_token——对中文用户是硬门槛；WhatsApp 向导缺（`/whatsapp` 落到未过滤的 `/im`，im_platforms.go 无 spec，复审补充）。 |
 | `S4#16` `F8` | P2 应补 | PrivateClaw `/pc` 会话管理（list/create/QR/renew/close/bind）在 tui2 零实现；PARITY_AUDIT 的 "superseded-by /im" 不成立。 |
 | `S5#12` | P2 应补 | LSP 状态（ready/unavailable + 安装）从 TUI 消失。 |
-| `S5#54` | P2 应补 | 首次运行向导缺 A2A 开关（旧版默认开启）——A2A 不再随首次运行启用；Knight 开关随 Knight 拆除。 |
 | `S5#40` `S5#41` | P2 应补 | Copilot device login（含 enterprise URL）与 Claude OAuth login/logout 无 TUI 路径。 |
-| `S6#24` | P2 应补 | 远端 A2A 任务的生命周期事件不在 TUI 显示（任务仍执行，只是没有反馈）。 |
 | `S6#37` | P2 应补 | `watch:` 文件监听触发器静默不工作（配置存在、文档存在）。接线便宜（复用 cron emit）；否则删配置与文档。 |
 | `S6#44` | P2 应补 | skill fork 子代理的花费不计入会话用量/预算。 |
-| `S6#60` `S1#82` `S2#114` `S2#115` | P2 应补 | 更新检查：只做启动时一次 + 侧栏"有更新"，不做每小时轮询与多安装提示。 |
-| `S2#105` `S6#66` | P2 应补 | 代码索引启动预热与进度提示（首次 `@` 搜索不再等待）。 |
-| `S3#6` `S1#89` | P2 应补 | 审批挂起时不能排队后续提示词；审批前的 composer 草稿不再暂存/恢复。 |
+| `S6#60` `S1#82` `S2#114` `S2#115` | P2 应补 | 更新检查：tui2 目前只有手动 `/update`；补启动时一次检查 + 侧栏"有更新"，不做每小时轮询与多安装提示（S2#114/S2#115 是其子项，不单独计）。 |
 | `S1#75` | P2 应补 | 会话成本（$USD）在 composer 提示与侧栏的常驻显示没了，只剩按需 `/cost`。 |
-| `S1#66` `S2#95` | P2 应补 | 会话标题自动生成/二次精修（tui2 为 partial）。 |
-| `S4#56` `S2#34` `S6#74` `S1#22` | P2 应补 | tmux：只保留 `/tmux enter\|attach`（exec 进 tmux 并恢复）这一 handoff；布局管理器、Ctrl+X 菜单、`GGCODE_TMUX_SETUP_LAYOUT` 不迁。 |
-| `S1#56` `S1#58` | P2 应补 | `@file` 展开失败时 pending 图片应恢复（partial）；端点无视觉时本轮切换到视觉模型（`agentruntime.VisionTurnModel` 已有，只有 daemon 路径接了，tui2_open 未接）。 |
 | `S3#40` | P3 可选打磨 | todo 活动分组 / 侧栏在首个 todo 出现时自动展开：可选打磨。 |
 
 ### 可选打磨（P3：便宜就顺手做，不做也不影响迁移）
@@ -116,7 +112,15 @@
 | `S3#33` | P3 可选打磨 | plan mode 进入/退出的提示行。 |
 | `S2#12` | P3 可选打磨 | `/undo` 后失效 speculator/tool-memo 缓存（未验证影响）。 |
 | `S2#85` | P3 可选打磨 | 恢复超大会话时的截断提示（未验证 tui2 路径是否已截断）。 |
-| `S2#130` | P3 可选打磨 | tmux `enter` exec on exit（未评估）。 |
+| `S2#130` | P3 可选打磨 | tmux `enter` exec on exit：审计未评估，实现 `/tmux enter` 时顺带验证。 |
+| `S2#4` `S2#5` `S5#14` `S5#15` | P3 可选打磨 | `/model <name>`、`/provider <vendor>` 带参数时参数被静默丢弃（只开选择器）：按精确/前缀解析并切换，否则把参数预填进选择器（复审补充，约 20 行）。 |
+| `S2#75` | P3 可选打磨 | 迁移前 `/instructions put` 写入的 keyed instruction 在 tui2 无处移除：给上下文面板加 remove，或随旧 TUI 一起退役并在 release note 说明（复审补充）。 |
+| `S2#117` | P3 可选打磨 | `restart` 工具在 tui2 下 Requester 为 nil（模型重建二进制后调用得到 'not available in this host'）：注入 Requester 或从 tui2 注册表隐藏（复审补充）。 |
+| `S3#6` `S1#89` | P3 可选打磨 | 审批挂起时排队后续提示词：S3#6 与 S1#89 是同一行为的跨片重复，草稿暂存一半已被 S3#5 取代。 |
+| `S6#24` | P3 可选打磨 | 远端 A2A 任务的生命周期事件行（任务仍执行，只缺反馈）。 |
+| `S2#105` `S6#66` | P3 可选打磨 | 代码索引启动预热与进度提示（首次 `@` 搜索等待）。 |
+| `S1#56` | P3 可选打磨 | `@file` 展开失败时 pending 图片应恢复（边缘情况）。 |
+| `S1#66` `S2#95` | P3 可选打磨 | 会话标题自动生成/二次精修（当前首行 48 字符标题对 /resume 够用）。 |
 
 ### 噪音（不补：对迁移用户几乎零价值，或旧实现本身是妥协）
 | 条目 | 处置 | 理由 |
@@ -130,9 +134,9 @@
 | `S1#70` | 噪音 | blind-spot 错误的开文件日志提示——旧版也只是一条提示。 |
 | `S1#76` `S1#77` `S1#78` `S2#74` | 噪音 | 上下文条的阈值/预警文案、pre-compact 进度、按角色的 token 分解与 provenance：tui2 已有 meter 与 `/inspector`，不再复刻。 |
 | `S1#80` | 已拆除/随决定拆除 | 主动 context-window 探测已随 #6179 删除；模型切换后 relay 目录刷新可并入 `/model` 发现（S5#34）。 |
+| `S1#22` | 噪音 | Ctrl+X tmux 菜单与 `GGCODE_TMUX_SETUP_LAYOUT` 启动布局：不迁（`/tmux enter\|attach` 见 P2）。复审纠正。 |
 | `S1#99` | 噪音 | tmux 命令面板（side pane tail 工具日志）。 |
-| `S1#100` `S5#63` `S5#66` `S5#64` | 需拍板 | 9 种语言（ja/ko/es/fr/de/ru/pt/vi/zh-TW）整体消失。旧目录只有 434-458/1292 键的覆盖，直接导入是半翻译界面。默认建议：不导入；先把审批/对话框全部过 catalog（S3#57），之后如需多语言用一次性 LLM 翻译生成完整目录再评估。 |
-| `S2#4` `S2#5` `S5#14` `S5#15` | 噪音 | `/model <name>`、`/provider <vendor>` 文本直切：tui2 有选择器。 |
+| `S1#100` `S5#63` `S5#64` | 需拍板 | 9 种语言（ja/ko/es/fr/de/ru/pt/vi/zh-TW）整体消失。旧目录只有 434-458/1292 键的覆盖，直接导入是半翻译界面。默认建议：不导入；先把审批/对话框全部过 catalog（S3#57），之后如需多语言用一次性 LLM 翻译生成完整目录再评估。 |
 | `S2#6` `S5#44` | 噪音 | `/impersonate` 的预设/版本/自定义 header 编辑：tui2 明确不激活 impersonation header，属于开发调试特性；保留配置级能力即可。 |
 | `S2#13` | 噪音 | `/files` 列出 agent 改过的文件——命令名已被复用。 |
 | `S2#21` `S5#4` | 噪音 | `/export <id>` 导出任意会话：当前会话可导出到剪贴板。 |
@@ -142,15 +146,14 @@
 | `S2#39` `S3#45` `S5#47` `S5#48` | 噪音 | `/stream config` 目标增删改与命名目标启停：RTMP 推流目标继续在 ggcode.yaml 里改。 |
 | `S2#45` | 噪音 | `/debug export` 文件导出（模型侧有 debug_log export）。 |
 | `S2#73` | 噪音 | `/forecast` 成本预测：旧版也未文档化，删掉 tui2 的桩。 |
-| `S2#75` | 噪音 | `/instructions put\|remove`：直接编辑 AGENTS.md。 |
-| `S2#117` | 噪音 | agent 请求重启的 `restart` 工具（Requester/Nudger）：随更新检查降级为启动时一次后不再需要。 |
 | `S3#10` | 噪音 | bypass 模式下罕见提示的红色标题。 |
 | `S4#20` | 噪音 | 多实例自动 mute 的可见性提示——核心保护仍在。 |
 | `S4#27` `S4#51` `S4#52` `S4#53` | 噪音 | `$cmd`/`!cmd` shell 直通（本来就是 opt-in 且少用）及其到隧道/WebUI 的镜像、完成后的自动续跑。 |
 | `S4#26` | 噪音 | IM emit 格式化的 partial 差异（按输出模式的状态行）。 |
+| `S5#54` | 噪音 | 首次运行向导的 A2A 开关：A2A 本来就默认开启（`cfg.A2A.Disabled` 零值 false，服务对所有前端启动，旧向导只是显式写 false）；Knight 开关随 Knight 拆除。复审纠正。 |
 | `S5#26` | 噪音 | 技能目录的分组/分页展示（Bundled/Project/User/Plugin…）——列表可用即可。 |
 | `S5#60` | 噪音 | onboarding 的 `s` 跳过键。 |
-| `S6#63` `S5#65` | 噪音 | config 热重载的 UI 通知（探测重启已删；providerChanged 的表头刷新可顺手）、语言驱动回复语言的 partial。 |
+| `S6#63` | 噪音 | config 热重载的 UI 通知（探测重启已删；providerChanged 的表头刷新可顺手）。语言相关的 S5#65 已升为 P1。 |
 | `S6#78` `S6#82` | 噪音 | stdout 健康监控 / 启动 trace marks（开发诊断）。 |
 | `S6#38` | 需拍板 | Intentions 引擎（#5260，有 ADR 与文档）：`intention_*` 工具不在 tui2 注册表，已存意图静默失效。默认建议：接线（注册工具很便宜）；若用户认为该特性无人用则连引擎与文档一起退役。 |
 | `S6#39` | 需拍板 | idle maintenance / consolidation（"Sleep-Time Compute"，`cfg.idle`）：空闲时自动压缩/整理会消耗 token。默认建议：不迁，删除配置键与文档（与本轮"静默花费的启发式一律拆除"一致）。 |
@@ -162,40 +165,39 @@
 
 ## 3. tui2 侧的体验提升（不只是追平）
 
-分诊只回答"补不补"；这一节回答"既然 go-opentui 完全自主可控，迁移后的体验能不能比旧版更好"。按价值排序，每项标明它吸收了哪些 KEEP 条目，S/M/L 是在 tui2 现有结构上的大致体量。
+分诊只回答"补不补"；这一节回答"既然 go-opentui 完全自主可控，迁移后的体验能不能比旧版更好"。按价值排序，每项标明它吸收了哪些 KEEP 条目与由哪个 Phase 1 PR 交付其中的 P0/P1 部分，S/M/L 是在 tui2 现有结构上的大致体量。
 
-| # | 提升项 | 用户得到什么 | 覆盖的条目 | 体量 |
-|---|---|---|---|---|
-| U1 | **运行中工具的实时输出**：每个工具行边跑边流式显示，follow/暂停、展开折叠、跳到侧栏全屏、行内中止；验证（auto-verify）的进度行与 ✅/❌ 证据行同管线 | 长命令不再"黑盒两分钟"；失败的命令一眼看到 tail | S1#39 S6#46 S1#49 S6#45 S1#45 | M |
-| U2 | **统一待处理收件箱**：审批 / ask_user / LAN DM 审批 / cron 结果 / 子代理完成，汇成一个按优先级排序的收件箱，状态栏未读角标 + 完成铃声与桌面通知 + `input_bell_delay` 后的"需要输入"通知 + IM/移动端推送同一事件源 | 离开终端也不会错过阻塞点；回来一眼看到所有等待自己的事 | F9 S1#67 S1#68 S3#15 F7 S4#33 S4#34 | M |
-| U3 | **会话连续性卡片**：恢复会话时的"欢迎回来"卡片（标题 / 消息数 / tokens / 触碰文件 / 最后一条预览 / 分支-HEAD-dirty 指纹对账 / 任务板 / 崩溃窗口提示） | 切会话与重启不再丢任务板与上下文；崩溃恢复真正生效（并给 #6179 的重放保护播种） | S2#88 S2#89 S2#90 S2#91 S3#38 S2#83 | M |
-| U4 | **权限透明化**：`/permissions` 面板展示当前模式、已持久化的前缀规则、会话级/项目级作用域如实标注；`a` 生成可编辑的前缀规则并 SaveRules；恢复会话还原模式；审批对话框全部过 i18n catalog | "始终允许"真的持久；不会再出现 supervised 会话恢复成 bypass | F5 S2#86 S3#57 | S |
-| U5 | **连接与密钥设置页**：vendor/endpoint 的 key、base URL、自定义模型、context window / max tokens 可编辑，`DiscoverModels` 列出端点真实模型，OAuth 登录（Copilot device / Claude / MCP DCR + device-code 横幅），reset auth / uninstall，保存即同步 provider 并脱敏显示 | 轮换密钥、加端点、登 OAuth 不用回 shell 重跑 onboard | F3 F4 S5#10 S2#24 S5#37 S5#38 S5#39 S5#35 S5#34 S5#53 S5#40 S5#41 S5#20 S5#21 | L |
-| U6 | **多席位工作台**：LAN chat 收件箱（入站消息进 transcript、未读、回执、@mention 补全）+ 可交互 `/chat` 面板 + 对端 DM 审批弹窗 + 对端健康（模型/配额/鉴权）；`/peers` 面板承载 A2A introspector 的 8 个面（status / inflight / conversation / activity / children / schedule / env / plan，带游标翻页） | 一个终端里看懂并操作整个局域网机队 | S4#33 F7 S4#36 S5#45 S4#34 S4#38 S6#23 S4#22 | L |
-| U7 | **命令与技能热层**：`.ggcode/commands` 自定义命令（$DIR/$ARGS、补全、2s 热重载、用量记录）+ "Did you mean" + 参数占位提示 + Ctrl+P 面板同时搜内置/自定义命令与会话 | 项目命令即写即用，不用重启 | F1 S1#86 S2#76 S2#108 S6#65 S1#87 S2#77 S2#78 S2#79 | M |
-| U8 | **渲染与反馈打磨**：`__redacted_thinking__` 过滤、provider 错误走 i18n 友好映射并脱敏、状态栏加运行计时 / 当前工具 / 排队数 / tokens/s、composer 与侧栏常驻成本、会话标题二次精修、`/clear` 改为开新会话、`/regen` 丢弃上一条 assistant | 日常可感知的"更顺" | S1#45 S1#69 S1#96 S1#75 S1#66 S2#95 S1#24 S2#7 S1#62 S2#50 | S |
-| U9 | **IM 远程面**：远程命令走 IM 注册表 + `im.remote_dangerous_commands` 门禁 + 频道回执；`/quit` 不可远程；输出模式 v/q/s、mute-all / disable-all；编辑即重启适配器；微信扫码登录、Nostr 密钥生成、配对拒绝回执 | 手机上遥控既安全又有反馈 | F6 S3#21 S3#22 S4#18 S4#19 S4#21 S4#22 S4#12 S4#9 S4#10 | M |
-| U10 | **多表面一致**：排队提示词镜像到 WebUI/手机；子代理/队友活动投影；手机加入时历史回放；`/share` 刷新邀请不换会话；系统行推到手机 | 手机与浏览器不再是二等公民 | S3#54 S4#48 S6#50 S4#43 S4#40 S4#54 | M |
-| U11 | **终端与进程礼仪**：OSC 7501 / 进度序列、`statusline.command` 脚本（或删除这两个配置键与文档）、SIGHUP 优雅退出、ACP `CloseAll`、退出清理空会话与 IM 绑定、cron 随会话重绑、手动 `/compact` 触发 hooks | 关终端不留脏状态；配置不再静默失效 | S1#93 S4#55 S6#58 S3#16 S1#94 S6#75 S2#109 S6#20 S6#73 S2#99 S6#70 S2#104 S6#35 S1#79 S2#29 S6#37 | S |
-| U12 | **P2 池**：`/mcp answers`、`/memory` 纠错面、技能 enable/disable、`/hooks` 编辑器、`/pin` 上下文钉住、`/guidance` 对齐、`/rewind` 记忆注入、历史过滤、LSP 状态与安装、PrivateClaw `/pc`、A2A 事件行、skill-fork 用量、启动时更新检查、代码索引预热 | 按用量排期 | S2#10 S5#24 S2#11 S5#7 S5#27 S3#47 S2#68 S2#66 S2#54 S2#122 S5#12 S4#16 S6#24 S6#44 S6#60 S2#105 S6#66 S2#3 S2#2 S2#102 S5#3 S3#6 S1#89 S1#56 S1#58 S4#56 S2#34 S6#74 S1#22 | M |
+| # | 提升项 | 用户得到什么 | 覆盖的条目 | 其中 P0/P1 由谁交付 | 体量 |
+|---|---|---|---|---|---|
+| U1 | **运行中工具的实时输出**：每个工具行边跑边流式显示，follow/暂停、展开折叠、跳到侧栏全屏、行内中止；验证（auto-verify）的进度行与 ✅/❌ 证据行同管线 | 长命令不再"黑盒两分钟"；失败的命令一眼看到 tail | S1#39 S6#46 S1#49 S6#45 S1#45 | PR-R1（流式）/ PR-R2（redacted-thinking） | M |
+| U2 | **统一待处理收件箱**：审批 / ask_user / LAN DM 审批 / cron 结果 / 子代理完成，汇成一个按优先级排序的收件箱，状态栏未读角标 + 完成铃声与桌面通知 + `input_bell_delay` 后的"需要输入"通知 + IM/移动端推送同一事件源 | 离开终端也不会错过阻塞点；回来一眼看到所有等待自己的事 | F9 S1#67 S1#68 S3#15 F7 S4#33 S4#34 | PR-N（通知）/ PR-L1（LAN 审批与收件箱） | M |
+| U3 | **会话连续性卡片**：恢复会话时的"欢迎回来"卡片（标题 / 消息数 / tokens / 触碰文件 / 最后一条预览 / 分支-HEAD-dirty 指纹对账 / 任务板 / 崩溃窗口提示） | 切会话与重启不再丢任务板与上下文；崩溃恢复真正生效（并给 #6179 的重放保护播种） | S2#88 S2#89 S2#90 S2#91 S3#38 S2#83 | PR-K1 | M |
+| U4 | **权限透明化**：`/permissions` 面板展示当前模式、已持久化的前缀规则、会话级/项目级作用域如实标注；`a` 生成可编辑的前缀规则并 SaveRules；恢复会话还原模式；审批对话框全部过 i18n catalog | "始终允许"真的持久；不会再出现 supervised 会话恢复成 bypass | F5 S3#3 S2#86 S3#57 | PR-S | S |
+| U5 | **连接与密钥设置页**：vendor/endpoint 的 key、base URL、自定义模型、context window / max tokens 可编辑，`DiscoverModels` 列出端点真实模型，OAuth 登录（Copilot device / Claude / MCP DCR + device-code 横幅），reset auth / uninstall，保存即同步 provider 并脱敏显示 | 轮换密钥、加端点、登 OAuth 不用回 shell 重跑 onboard | F3 F4 S5#10 S2#24 S5#37 S5#38 S5#39 S5#35 S5#34 S5#53 S5#40 S5#41 S5#20 S5#21 | Phase 2 | L |
+| U6 | **多席位工作台**：LAN chat 收件箱（入站消息进 transcript、未读、回执、@mention 补全）+ 可交互 `/chat` 面板 + 对端 DM 审批弹窗 + 对端健康（模型/配额/鉴权）；`/peers` 面板承载 A2A introspector 的 8 个面（status / inflight / conversation / activity / children / schedule / env / plan，带游标翻页） | 一个终端里看懂并操作整个局域网机队 | S4#33 S4#35 F7 S4#36 S5#45 S4#34 S4#38 S6#23 S4#22 | PR-L1（LAN 入站 + 审批）/ PR-L2（introspector 8 面）；其余 Phase 2 | L |
+| U7 | **命令与技能热层**：`.ggcode/commands` 自定义命令（$DIR/$ARGS、补全、2s 热重载、用量记录）+ "Did you mean" + 参数占位提示 + Ctrl+P 面板同时搜内置/自定义命令与会话 | 项目命令即写即用，不用重启 | F1 S1#86 S2#76 S2#108 S6#65 S1#87 S2#77 S2#78 S2#79 | PR-C1 | M |
+| U8 | **渲染与反馈打磨**：`__redacted_thinking__` 过滤、provider 错误走 i18n 友好映射并脱敏、状态栏加运行计时 / 当前工具 / 排队数 / tokens/s、composer 与侧栏常驻成本、会话标题二次精修、`/clear` 改为开新会话、`/regen` 丢弃上一条 assistant、`/lang` 保存即生效 | 日常可感知的"更顺" | S1#45 S1#69 S1#96 S1#75 S1#66 S2#95 S1#24 S2#7 S1#62 S2#50 S5#65 S5#66 | PR-S（S1#69）/ PR-C2（/clear /regen S5#65 S5#66）/ PR-R2（S1#45） | S |
+| U9 | **IM 远程面**：远程命令走 IM 注册表 + `im.remote_dangerous_commands` 门禁 + 频道回执；`/quit` 不可远程；输出模式 v/q/s、mute-all / disable-all；编辑即重启适配器；微信扫码登录、Nostr 密钥生成、WhatsApp 向导、配对拒绝回执 | 手机上遥控既安全又有反馈 | F6 S3#21 S4#28 S3#22 S4#18 S4#19 S4#21 S4#22 S4#12 S4#14 S4#9 S4#10 | PR-S（门禁 + 回执）/ PR-IM（适配器重启）；其余 Phase 2 | M |
+| U10 | **多表面一致**：排队提示词镜像到 WebUI/手机；子代理/队友活动投影；手机加入时历史回放；`/share` 刷新邀请不换会话；系统行推到手机 | 手机与浏览器不再是二等公民 | S3#54 S4#48 S6#50 S4#43 S4#40 S4#54 | PR-IM（S4#40，relay 侧 `agentruntime/tunnel_host.go`）；其余 Phase 2 | M |
+| U11 | **终端与进程礼仪**：OSC 7501 / 进度序列、`statusline.command` 脚本（或删除这两个配置键与文档）、SIGHUP 优雅退出、ACP `CloseAll`、退出清理空会话与 IM 绑定、cron 随会话重绑、手动 `/compact` 触发 hooks、`watch:` 触发器接线 | 关终端不留脏状态；配置不再静默失效 | S1#93 S4#55 S6#58 S3#16 S1#94 S6#75 S2#109 S6#20 S6#73 S2#99 S6#70 S2#104 S6#35 S1#79 S2#29 S6#37 | PR-K2（SIGHUP / 退出清理 / cron 重绑）/ PR-C2（compact hooks） | S |
+| U12 | **P2/P3 池**：`/mcp answers`、`/memory` 纠错面、技能 enable/disable、`/hooks` 编辑器、`/pin` 上下文钉住、`/guidance` 对齐、`/rewind` 记忆注入、历史过滤、LSP 状态与安装、PrivateClaw `/pc`、A2A 事件行、skill-fork 用量、启动时更新检查、代码索引预热、`/model <name>` 参数、`/instructions remove`、`restart` 工具、视觉回退 | 按用量排期 | S2#10 S5#24 S2#11 S5#7 S5#27 S3#47 S2#68 S2#66 S2#54 S2#122 S5#12 S4#16 S6#24 S6#44 S6#60 S1#82 S2#105 S6#66 S2#3 S2#2 S2#102 S5#3 S3#6 S1#89 S1#56 S1#58 S4#56 S2#34 S6#74 S2#130 S2#4 S2#5 S5#14 S5#15 S2#75 S2#117 S1#66 S2#95 | Phase 2 | M |
 
 ## 4. 修订后的退役顺序
 
-Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）。
+Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）。Phase 1 的 11 个 PR 按此顺序：**PR-S → PR-C2 → PR-C1 → PR-K1 → PR-K2 → PR-R2 → PR-R1 → PR-N → PR-L1 → PR-L2 → PR-IM**（先安全，再审计的头号硬伤 F1，再数据丢失，再日常反馈；过大的单元按子系统拆开，便于评审）。
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
-| Phase 0 解耦 | B1 反思流水线迁 `agentruntime`；B2 语言枚举 + plain 文案迁中立包；B3 非 TTY 向导 / dumb picker 改走 tui2 或纯文本；B4 citestselect | 把 `internal/tui` 临时改名为 `_tui` 后 `go build -tags goolm ./...` 仍通过 |
-| Phase 1 删前必补（P0 + P1，45 条 → 约 8 个 PR） | **PR-S 安全包**：IM 远程门禁 + 回执 + `/quit` 守卫（F6 S3#21 S3#22）、PermissionMode 还原（S2#86）、API key 脱敏 + 友好错误（S1#69）、`a` 前缀规则持久化（F5）。**PR-R 运行时反馈**：实时工具输出（S1#39 S6#46）、验证证据行（S1#49 S6#45）、redacted-thinking 过滤（S1#45）、`runtime` 实时 provider（S6#64）、取消恢复排队提示词（S1#72）、纯图片提交（S1#34）、图片路径落盘（S1#29）。**PR-N 通知**：OnCompletion / OnInputNeeded（F9 S1#67 S1#68 S3#15 S6#59）。**PR-C 命令与技能**：自定义命令 + 补全 + 热重载（F1 S1#86 S2#76 S2#108 S6#65）、`/skill suggest\|accept`（S1#85 S5#30）、`/clear`→新会话（S1#24 S2#7）、`/regen` 语义（S1#62 S2#50）。**PR-K 会话连续性**：崩溃恢复 + 播种（S2#88）、任务板持久化与对账（S2#90 S2#91 S3#38）、cron 重绑（S2#104 S6#35）、SIGHUP（S6#75 S2#109）、退出清理（S2#99 S6#70 S6#20 S6#73）、compact hooks（S1#79 S2#29）。**PR-L 多席位**：LAN chat 入站 + 审批（S4#33 F7）、A2A introspector 8 面（S6#23）。**PR-IM 适配器**：`/share` 刷新（S4#40）、编辑即重启适配器（S4#21）。 | 每条在真机路径上验一次（通知铃声在 kitty/tmux 里、IM 远程命令在真 IM 上、SIGHUP 关终端），不能只靠单测；`docs/releases/v1.3.31x.md` 逐 PR 记录 |
-| Phase 2 删除后按域排期（P2 → U5 U6 U9 U10 U11 U12） | 连接与密钥页（F3 F4）、多席位工作台（S4#36 S5#45 S4#34 S4#38 S4#22）、IM 远程面补全（S4#12 S4#9 S4#10 S4#18 S4#19）、移动端/WebUI 一致、终端集成、P2 池 | 按 U 表逐项验收 |
+| Phase 0 解耦 | B1 反思流水线迁 `agentruntime`；B2 语言枚举 + plain 文案迁中立包；B3（= S6#87）非 TTY 向导 / dumb picker 改走 tui2 或纯文本；B4 citestselect | 把 `internal/tui` 临时改名为 `_tui` 后 `go build -tags goolm ./...` 仍通过 |
+| Phase 1 删前必补（P0 + P1，51 条含 B1-B4 → 11 个 PR） | **PR-S 安全包**：IM 远程门禁 + 回执 + `/quit` 守卫（F6 S3#21 S4#28 S3#22）、PermissionMode 还原（S2#86）、API key 脱敏 + 友好错误（S1#69）、`a` 前缀规则持久化（F5 S3#3）。**PR-C2 命令语义（小，先合）**：`/clear`→新会话（S1#24 S2#7）、`/regen` 语义（S1#62 S2#50）、`/skill suggest\|accept`（S1#85 S5#30）、手动 `/compact` 触发 hooks（S1#79 S2#29）、`/lang` 保存即生效（S5#65 S5#66）。**PR-C1 自定义命令**：`.ggcode/commands` 加载/模板/补全/用量 + 2s 热重载（F1 S1#86 S2#76 S2#108 S6#65）。**PR-K1 会话连续性**：崩溃恢复 + 播种（S2#88）、任务板持久化与对账（S2#90 S2#91 S3#38）。**PR-K2 生命周期礼仪**：cron 重绑（S2#104 S6#35）、SIGHUP（S6#75 S2#109）、退出清理（S2#99 S6#70 S6#20 S6#73）。**PR-R2 快修**：redacted-thinking 过滤（S1#45）、`runtime` 实时 provider（S6#64）、取消恢复排队提示词（S1#72）、纯图片提交（S1#34）、图片路径落盘（S1#29）。**PR-R1 流式输出**：实时工具输出（S1#39 S6#46）、验证证据行（S1#49 S6#45）。**PR-N 通知**：OnCompletion / OnInputNeeded（F9 S1#67 S1#68 S3#15 S6#59）。**PR-L1 LAN chat**：入站消息 + 未读 + 审批弹窗（S4#33 S4#35 F7）。**PR-L2 A2A introspector**：8 面（S6#23）。**PR-IM**：`/share` 刷新（S4#40，relay 侧）、编辑即重启适配器（S4#21）。 | 每条在真机路径上验一次（通知铃声在 kitty/tmux 里、IM 远程命令在真 IM 上、SIGHUP 关终端），不能只靠单测；`docs/releases/v1.3.31x.md` 逐 PR 记录 |
+| Phase 2 删除后按域排期（P2 → U5 U6 U9 U10 U11 U12） | 连接与密钥页（F3 F4）、多席位工作台其余（S4#36 S5#45 S4#34 S4#38 S4#22）、IM 远程面补全（S4#12 S4#14 S4#9 S4#10 S4#18 S4#19）、移动端/WebUI 一致、终端集成、P2/P3 池 | 按 U 表逐项验收 |
 | Phase 3 删除 | 移除 `internal/tui`、`cmd/ggcode/resume_picker.go`、`--tui` 开关（保留 `--plain`），`go.mod` 去掉 bubbletea/lipgloss 直接依赖；更新 `docs/design/tui2-default-migration.md`、`docs/guide/desktop-control-tool.md` 等引用；release note 把本文件 §2 的"噪音"与"已拆除"逐条列为**有意放弃** | `make verify-ci` 通过；`--plain`/dumb 终端首次运行向导可用 |
 
 ## 5. 需要用户拍板（已给默认建议）
 
 | 条目 | 问题 | 默认建议 |
 |---|---|---|
-| S1#100 S5#63 S5#64 S5#66 | 9 种界面语言（ja/ko/es/fr/de/ru/pt/vi/zh-TW）是否恢复 | 不直接导入旧目录（覆盖不到 40%，是半翻译界面）；先让审批/对话框全部过 catalog，之后若要多语言，用一次性 LLM 翻译生成**完整**目录并校对，再按 zh-TW/ja/ko 顺序评估 |
-| S6#38 | Intentions 引擎（#5260）在 tui2 不注册 `intention_*` 工具，已存意图静默失效 | 接线（注册工具很便宜，是用户主动声明的能力，不属于静默启发式）；若确认无人用，则连引擎、ADR 与文档一起退役 |
-| S6#39 | idle maintenance / consolidation（`cfg.idle`，"Sleep-Time Compute"）在 tui2 从不运行 | 不迁，删除配置键与文档——空闲时自动消耗 token 与本轮"静默花费的启发式一律拆除"的方向一致 |
-| S4#16 F8 | PrivateClaw `/pc` 会话管理是否保留 | 保留（P2）：它是 PrivateClaw 产品面，统一 `/im` 面板无法创建/绑定/续期 PC 会话 |
-| S3#45 S5#47 S5#48 S2#39 | `/stream config`（RTMP 推流目标）是否需要 TUI 内编辑 | 不需要：继续在 ggcode.yaml 里配置 |
+| S1#100 S5#63 S5#64 | 9 种界面语言（ja/ko/es/fr/de/ru/pt/vi/zh-TW）是否恢复 | 不直接导入旧目录（覆盖不到 40%，是半翻译界面）；先把审批/对话框全部过 catalog（S3#57），之后若要多语言，用一次性 LLM 翻译生成**完整**目录并校对，再按 zh-TW/ja/ko 顺序评估。S5#65/S5#66（`zh-CN` 被渲染成英文）是独立的现行 bug，已进 P1，不在此决策内 |
+| S6#38 | Intentions 引擎（#5260）在 tui2 不注册 `intention_*` 工具，已存意图静默失效 | 接线：镜像 daemon.go 的 store + engine + RegisterIntentionTools 几行即可，store 是工作区级的；若确认无人用，则连引擎、ADR 与文档一起退役 |
+| S6#39 | idle maintenance / consolidation（`cfg.idle`，"Sleep-Time Compute"）在 tui2 从不运行 | 不迁；但若删除配置键，须在同一 PR 里删除 daemon 侧接线（`daemon.go` 的 ApplyIdleMaintenance）与 `docs/guide/configuration.md` 条目，否则 daemon 模式下该键仍然生效、release note 说谎。与本轮"静默花费的启发式一律拆除"一致 |
+| S4#16 F8 | PrivateClaw `/pc` 会话管理是否保留 | 保留（P2）：它是 PrivateClaw 产品面，统一 `/im` 面板无法创建/绑定/续期 PC 会话；若 PrivateClaw 有真实用户，它是现有 client 之上一个很小的 CRUD 面板，可提前进 Phase 1 |
