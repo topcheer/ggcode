@@ -284,6 +284,15 @@ their duration, tool calls preview their body, todos surface in the sidebar).
   session's current vendor/endpoint, falling back to the session total when
   that bucket is empty (a session must never show `input 0 / output 0` while
   it has recorded spend). Tests: `backend_usage_fallback_test.go`.
+- Sidebar vendor usage (the `Usage` row with balance / quota windows) describes
+  the provider the active session talks to: the session's own
+  vendor/endpoint/model when the config resolves it, otherwise the configured
+  selection - the one `applySessionProvider` leaves the agent on when a restored
+  session names a vendor, endpoint or key the config no longer has. A failing
+  probe renders `probe failed` (never a blank section); a provider without a
+  probe renders no row. Switching sessions or re-running `/model` re-probes and
+  drops the in-flight result of the previous selection. Tests:
+  `cmd/ggcode/tui2_usage_retry_test.go`, `internal/tui2/sidebar_usage_test.go`.
 - Live state: `applyToolChunk/Done/Result` call `syncTodosFromTool`, which
   parses the `todo_write` arguments (`{"todos":[{id,content,status}]}`); an
   empty list clears the section, a partial JSON chunk is ignored. Restored

@@ -147,3 +147,86 @@ func TestOpenTUIUsageInfosProbeTheSessionProviderNotTheConfigDefault(t *testing.
 		t.Fatalf("the session vendor must not be probed for the config default: calls=%d", probe.calls.Load())
 	}
 }
+
+// usageCfgProbe stands for the configured (global default) vendor - the one the
+// agent actually runs on when a restored session's own selection cannot resolve.
+type usageCfgProbe struct {
+	calls atomic.Int32
+	fail  atomic.Bool
+}
+
+func (p *usageCfgProbe) Vendor() string { return "usage-cfg-test" }
+
+func (p *usageCfgProbe) MatchesURL(baseURL string) bool {
+	return baseURL == "https://usage-cfg.invalid/v4"
+}
+
+func (p *usageCfgProbe) Fetch(ctx context.Context, baseURL, apiKey string) (*usage.UsageInfo, error) {
+	p.calls.Add(1)
+	if p.fail.Load() {
+		return nil, errors.New("boom")
+	}
+	balance := 1.5
+	return &usage.UsageInfo{Vendor: p.Vendor(), Source: "test", Balance: &balance}, nil
+}
+
+// A restored session can name a selection the config no longer resolves - a
+// vendor renamed or removed, an endpoint dropped, its key cleared. The agent
+// then stays on the configured selection (applySessionProvider), so the usage
+// row must describe that selection too instead of vanishing with the section;
+// the retry hook must re-probe that same vendor.
+func TestOpenTUIUsageInfosFallBackToTheConfiguredSelectionWhenTheSessionCannotResolve(t *testing.T) {
+	probe := &usageCfgProbe{}
+	usage.DefaultService().Register(probe)
+	usage.DefaultService().Register(&usageSessionProbe{})
+	cfg := usageRetryTestConfig()
+	cfg.Vendor, cfg.Endpoint = "usage-cfg-test", "e"
+	cfg.Vendors["usage-cfg-test"] = config.VendorConfig{
+		Endpoints: map[string]config.EndpointConfig{
+			"e": {BaseURL: "https://usage-cfg.invalid/v4", APIKey: "k", SelectedModel: "m", Models: []string{"m"}},
+		},
+	}
+	cfg.Vendors["usage-session-test"] = config.VendorConfig{
+		Endpoints: map[string]config.EndpointConfig{
+			"e": {BaseURL: "https://usage-session.invalid/v4", APIKey: "k", SelectedModel: "m", Models: []string{"m"}},
+		},
+	}
+	cfg.Vendors["usage-nokey-test"] = config.VendorConfig{
+		Endpoints: map[string]config.EndpointConfig{
+			"e": {BaseURL: "https://usage-nokey.invalid/v4", SelectedModel: "m", Models: []string{"m"}},
+		},
+	}
+
+	// The row shows the configured vendor's result - a failure included, not a
+	// blank section - and the retry hook re-probes that vendor.
+	ghost := usageSelectionFor(cfg, &session.Session{Vendor: "ghost-vendor", Endpoint: "e", Model: "m"})
+	probe.fail.Store(true)
+	infos := openTUIUsageInfos(cfg, ghost)
+	if len(infos) != 1 || infos[0].Vendor != "usage-cfg-test" || infos[0].Error != "boom" || probe.calls.Load() != 1 {
+		t.Fatalf("unresolvable session: infos=%+v calls=%d, want the configured vendor's probe result", infos, probe.calls.Load())
+	}
+	if infos = openTUIUsageInfos(cfg, ghost); probe.calls.Load() != 1 {
+		t.Fatalf("the failure must be cached for the next tick: calls=%d", probe.calls.Load())
+	}
+	probe.fail.Store(false)
+	openTUIUsageRetry(cfg, ghost)
+	if infos = openTUIUsageInfos(cfg, ghost); len(infos) != 1 || infos[0].Balance != "1.50" || probe.calls.Load() != 2 {
+		t.Fatalf("after openTUIUsageRetry: infos=%+v calls=%d, want the configured vendor re-probed", infos, probe.calls.Load())
+	}
+
+	cases := []struct {
+		name string
+		ses  *session.Session
+		want string
+	}{
+		{"vendor removed from the config", &session.Session{Vendor: "ghost-vendor", Endpoint: "e", Model: "m"}, "usage-cfg-test"},
+		{"endpoint removed from the vendor", &session.Session{Vendor: "usage-session-test", Endpoint: "gone", Model: "m"}, "usage-cfg-test"},
+		{"vendor without a key", &session.Session{Vendor: "usage-nokey-test", Endpoint: "e", Model: "m"}, "usage-cfg-test"},
+		{"session selection resolves", &session.Session{Vendor: "usage-session-test", Endpoint: "e", Model: "m"}, "usage-session-test"},
+	}
+	for _, c := range cases {
+		if infos := openTUIUsageInfos(cfg, usageSelectionFor(cfg, c.ses)); len(infos) != 1 || infos[0].Vendor != c.want {
+			t.Errorf("%s: infos = %+v, want one entry for %q", c.name, infos, c.want)
+		}
+	}
+}
