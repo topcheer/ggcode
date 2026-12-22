@@ -3625,6 +3625,8 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		if ag != nil {
 			ag.SetSubagentCompletionFeed(openTUISubagentCompletionFeed(deps.subMgr))
 		}
+		// Live tool output and verification evidence rows (PR-R1).
+		wireOpenTUIToolProgress(ag, sh)
 		_ = registry.Register(toolpkg.TaskOutputTool{Provider: deps.subMgr})
 		_ = registry.Register(spawn)
 		_ = registry.Register(toolpkg.LLMCallTool{

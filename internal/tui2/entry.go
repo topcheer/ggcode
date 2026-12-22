@@ -3,6 +3,7 @@ package tui2
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/topcheer/ggcode/internal/util"
 	"strings"
 	"time"
 
@@ -48,6 +49,42 @@ type ToolState struct {
 	// Cancelled marks a call abandoned by a turn that was cancelled or ended
 	// with an error. Cancelled rows must never render as successful.
 	Cancelled bool
+	// Output is the partial output streamed by a running tool (the agent's
+	// tool-progress callback, tui2-retirement S1#39/S6#46): the last line
+	// previews in the collapsed row, the tail fills the expanded body until
+	// the result arrives. Capped; the final Result replaces it in the body.
+	Output string
+}
+
+// maxToolOutput caps the streamed tail kept on a running row.
+const maxToolOutput = 8 * 1024
+
+// toolOutputTail keeps the last maxToolOutput bytes of a streamed output.
+func toolOutputTail(out string) string {
+	if len(out) <= maxToolOutput {
+		return out
+	}
+	// Snap to a rune start: a CJK/emoji tail must not open with half a rune.
+	return out[util.SnapToRuneStart(out, len(out)-maxToolOutput):]
+}
+
+// toolOutputPreview is the collapsed-row preview of a running tool's output:
+// its last non-empty line, shortened.
+func toolOutputPreview(out string) string {
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		const maxPreview = 60
+		r := []rune(line)
+		if len(r) > maxPreview {
+			return string(r[:maxPreview]) + "\u2026"
+		}
+		return line
+	}
+	return ""
 }
 
 // Entry is one transcript row. Assistant/reasoning text is mutated as stream

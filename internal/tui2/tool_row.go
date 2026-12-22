@@ -89,6 +89,9 @@ func (s *Shell) toolHeaderSuffix(e *Entry) string {
 			status += " " + elapsed
 		}
 		parts = append(parts, status)
+		if preview := toolOutputPreview(t.Output); preview != "" {
+			parts = append(parts, "\u25b8 "+preview)
+		}
 	default:
 		if d := formatToolDuration(t.Duration); d != "" {
 			parts = append(parts, d)
@@ -261,6 +264,7 @@ func toolBodyFlags(t *ToolState) uint8 {
 // built from.
 type toolBodyCache struct {
 	name, args, result, lang string
+	output                   string
 	flags                    uint8
 	items                    []toolBodyItem
 }
@@ -293,11 +297,11 @@ func (s *Shell) toolBodyItems(e *Entry) []toolBodyItem {
 	lang := s.uiLanguage()
 	flags := toolBodyFlags(t)
 	c := &e.toolBody
-	if len(c.items) > 0 && c.name == t.Name && c.args == t.Args && c.result == t.Result && c.flags == flags && c.lang == lang {
+	if len(c.items) > 0 && c.name == t.Name && c.args == t.Args && c.result == t.Result && c.output == t.Output && c.flags == flags && c.lang == lang {
 		return c.items
 	}
 	items := s.buildToolBodyItems(e)
-	e.toolBody = toolBodyCache{name: t.Name, args: t.Args, result: t.Result, lang: lang, flags: flags, items: items}
+	e.toolBody = toolBodyCache{name: t.Name, args: t.Args, result: t.Result, output: t.Output, lang: lang, flags: flags, items: items}
 	e.toolPlanOK = false
 	return items
 }
@@ -337,6 +341,11 @@ func toolBodyTextTone(t *ToolState) toolBodyTone {
 // expanded row is never a blank block.
 func (s *Shell) toolBodyEmptyItem(t *ToolState) toolBodyItem {
 	if t.Running {
+		// Live output of the running call (S1#39): the streamed tail until
+		// the result arrives.
+		if strings.TrimSpace(t.Output) != "" {
+			return toolBodyItem{kind: toolBodyText, text: truncateToolText(toolOutputTail(t.Output)), tone: toolBodyToneMuted}
+		}
 		return toolBodyItem{kind: toolBodyText, text: s.trUI("waiting for result…"), tone: toolBodyToneMuted}
 	}
 	return toolBodyItem{kind: toolBodyText, text: s.trUI("no output"), tone: toolBodyToneMuted}
