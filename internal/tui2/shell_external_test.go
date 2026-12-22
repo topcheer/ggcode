@@ -126,3 +126,32 @@ func TestRevTranscriptMarkdownSyncReturnsPromptlyWhenClosed(t *testing.T) {
 		t.Fatalf("snapshot after close took %v, want an immediate return", took)
 	}
 }
+
+// Post is the notification timer's way onto the loop: the callback runs on the
+// UI thread, is dropped once the shell is closed (nothing rings after a quit)
+// and a nil shell is a no-op.
+func TestPostRunsOnLoopAndDropsAfterClose(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "post"})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+
+	ran := make(chan struct{}, 1)
+	sh.Post(func() { ran <- struct{}{} })
+	select {
+	case <-ran:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Post callback did not run on the loop")
+	}
+
+	uiEval(t, app, func() string { close(sh.closed); return "" })
+	sh.Post(func() { t.Error("Post ran after the shell closed") })
+	// Give the loop a chance to (not) run it.
+	uiEval(t, app, func() string { return "" })
+
+	var nilShell *Shell
+	nilShell.Post(func() { t.Error("Post on a nil shell ran") })
+	nilShell.Post(nil)
+}

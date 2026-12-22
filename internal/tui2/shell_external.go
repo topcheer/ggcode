@@ -27,6 +27,18 @@ func (s *Shell) RequestQuit() {
 	s.ui(s.Quit)
 }
 
+// Post runs fn on the UI thread for a caller outside it (the tui2
+// notification timer rings the bell from the loop, like every other shell
+// callback). It is the goroutine-safe form of the shell's internal dispatch:
+// dropped once the loop has stopped (so nothing rings after a quit), run
+// inline before the loop starts.
+func (s *Shell) Post(fn func()) {
+	if s == nil {
+		return
+	}
+	s.ui(fn)
+}
+
 // WaitTurnDone waits for an in-flight backend turn to return, up to timeout.
 // The graceful-quit path cancels the turn first; the runtime's exit cleanup
 // calls this before the final session sync so the agent has stopped writing

@@ -23,11 +23,17 @@ type tui2ApprovalBridge struct {
 	broker  func() *tunnel.Broker
 	webui   *webui.TUIChatBridge
 	lang    string
+	// notify arms the delayed "input needed" bell while the approval modal
+	// waits and cancels it when the approval resolves (tui2 notifications).
+	notify *tui2Notifier
 }
 
 func (b *tui2ApprovalBridge) ApprovalRequested(id, toolName, input string) {
 	if b == nil || strings.TrimSpace(id) == "" {
 		return
+	}
+	if b.notify != nil {
+		b.notify.InputNeeded(inputKindApproval, "Approval needed: "+toolName)
 	}
 	lang := tui2IMLanguage(b.lang)
 	if b.emitter != nil {
@@ -49,6 +55,9 @@ func (b *tui2ApprovalBridge) ApprovalRequested(id, toolName, input string) {
 func (b *tui2ApprovalBridge) ApprovalResolved(id, toolName, decision string) {
 	if b == nil || strings.TrimSpace(id) == "" {
 		return
+	}
+	if b.notify != nil {
+		b.notify.InputAnswered()
 	}
 	lang := tui2IMLanguage(b.lang)
 	if b.emitter != nil {

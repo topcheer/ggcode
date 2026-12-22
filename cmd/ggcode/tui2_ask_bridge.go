@@ -20,6 +20,10 @@ type tui2AskUserBridge struct {
 	broker func() *tunnel.Broker
 	webui  func() *webui.TUIChatBridge
 	shell  func() *tui2.Shell
+	// notify arms the delayed "input needed" bell when the questionnaire
+	// opens and cancels it when the questionnaire is resolved (tui2
+	// notifications).
+	notify *tui2Notifier
 }
 
 // Asked is the Shell OnAskUserQuestion hook: the IM mirror pushes every
@@ -28,6 +32,9 @@ type tui2AskUserBridge struct {
 func (b *tui2AskUserBridge) Asked(id string, req toolpkg.AskUserRequest, idx int) {
 	if b == nil {
 		return
+	}
+	if idx == 0 && b.notify != nil {
+		b.notify.InputNeeded(inputKindQuestion, "Question: "+req.Title)
 	}
 	b.im.AskUserQuestion(req, idx)
 	if idx != 0 {
@@ -50,6 +57,9 @@ func (b *tui2AskUserBridge) Asked(id string, req toolpkg.AskUserRequest, idx int
 func (b *tui2AskUserBridge) Resolved(id string, req toolpkg.AskUserRequest, resp toolpkg.AskUserResponse) {
 	if b == nil {
 		return
+	}
+	if b.notify != nil {
+		b.notify.InputAnswered()
 	}
 	b.im.AskUserResolved(req, resp)
 	if broker := b.broker(); broker != nil {
