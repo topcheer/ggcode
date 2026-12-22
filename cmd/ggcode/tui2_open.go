@@ -453,6 +453,11 @@ func runOpenTUI(
 		defer cronScheduler.Shutdown()
 		deps.cronScheduler = cronScheduler
 	}
+	// `watch:` triggers fire into the session scheduler's emit like cron jobs
+	// (the daemon's wiring, daemon.go); the poller ends with the runtime.
+	if stop := startOpenTUIWatchTriggers(cfg, workingDir, cronScheduler); stop != nil {
+		defer stop()
+	}
 	if ag != nil {
 		ag.SetTaskBoardSnapshotter(func() string { return taskMgr.Digest(20, 1200) })
 		// The resume reconciliation note (workspace changed since the task
@@ -679,6 +684,7 @@ func runOpenTUI(
 		OnboardingRequired:  strings.TrimSpace(cfg.Vendor) == "" || strings.TrimSpace(cfg.Model) == "",
 		OpenSessionsOnStart: deps.openSessionsOnStart && strings.TrimSpace(cfg.Vendor) != "" && strings.TrimSpace(cfg.Model) != "",
 		Title:               tui2.TerminalTitle(workingDir, cfg.Model),
+		StatusLine:          cfg.StatusLine,
 		SessionName:         ses.Title,
 		Model:               cfg.Model,
 		Vendor:              cfg.Vendor,

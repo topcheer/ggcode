@@ -582,6 +582,9 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	}
 	th := s.theme
 	var st *approvalState
+	// The permission dialog (which carries the diff preview for edit tools) is
+	// the protocol's blocked:kind=permission boundary.
+	s.osc.blocked(oscKindPermission, "Approval needed: "+toolName)
 	cleanup := func() {
 		if st != nil && !st.resolved {
 			st.resolved = true
@@ -833,6 +836,7 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 			return
 		}
 		if s.running {
+			s.osc.working()
 			s.SetStatus("Resuming run\u2026")
 		} else {
 			s.SetStatus("Ready")
