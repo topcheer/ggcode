@@ -88,8 +88,11 @@ func (s *Shell) toolHeaderSuffix(e *Entry) string {
 		if elapsed := formatToolDuration(toolElapsed(t, time.Now())); elapsed != "" {
 			status += " " + elapsed
 		}
+		if t.Paused {
+			status += " · ⏸ " + s.trUI("paused")
+		}
 		parts = append(parts, status)
-		if preview := toolOutputPreview(t.Output); preview != "" {
+		if preview := toolOutputPreview(toolShownOutput(t)); preview != "" {
 			parts = append(parts, "\u25b8 "+preview)
 		}
 	default:
@@ -210,6 +213,9 @@ const (
 	toolBodyCheck
 	// toolBodyOutput is a panel of styled lines (terminal-like tool output).
 	toolBodyOutput
+	// toolBodyActions is a running row's clickable affordance line (pause /
+	// full output / abort, PR-R1b); one row high, never cut.
+	toolBodyActions
 )
 
 // toolBodyTone selects the foreground color of a text item.
@@ -235,6 +241,9 @@ type toolBodyItem struct {
 	start int
 	table *toolpkg.Table
 	check toolpkg.CheckStatus
+	// follow marks a running row's streamed-tail item: the width-dependent
+	// plan cuts it to the newest lines (toolFollowLines) instead of its head.
+	follow bool
 }
 
 // --- Expanded body plan -----------------------------------------------------
@@ -244,6 +253,7 @@ const (
 	toolBodyFlagError uint8 = 1 << iota
 	toolBodyFlagCancelled
 	toolBodyFlagRunning
+	toolBodyFlagPaused
 )
 
 func toolBodyFlags(t *ToolState) uint8 {
@@ -256,6 +266,9 @@ func toolBodyFlags(t *ToolState) uint8 {
 	}
 	if t.Running {
 		f |= toolBodyFlagRunning
+	}
+	if t.Paused {
+		f |= toolBodyFlagPaused
 	}
 	return f
 }
@@ -297,31 +310,40 @@ func (s *Shell) toolBodyItems(e *Entry) []toolBodyItem {
 	lang := s.uiLanguage()
 	flags := toolBodyFlags(t)
 	c := &e.toolBody
-	if len(c.items) > 0 && c.name == t.Name && c.args == t.Args && c.result == t.Result && c.output == t.Output && c.flags == flags && c.lang == lang {
+	// output is the text the row shows (the live tail, or the paused snapshot),
+	// so a paused row does not rebuild on every streamed batch.
+	if len(c.items) > 0 && c.name == t.Name && c.args == t.Args && c.result == t.Result && c.output == toolShownOutput(t) && c.flags == flags && c.lang == lang {
 		return c.items
 	}
 	items := s.buildToolBodyItems(e)
-	e.toolBody = toolBodyCache{name: t.Name, args: t.Args, result: t.Result, output: t.Output, lang: lang, flags: flags, items: items}
+	e.toolBody = toolBodyCache{name: t.Name, args: t.Args, result: t.Result, output: toolShownOutput(t), lang: lang, flags: flags, items: items}
 	e.toolPlanOK = false
 	return items
 }
 
 func (s *Shell) buildToolBodyItems(e *Entry) []toolBodyItem {
 	t := &e.Tool
+	var items []toolBodyItem
 	switch s.toolCategory(e) {
 	case toolpkg.ToolCategoryRead:
-		return s.readToolBodyItems(t)
+		items = s.readToolBodyItems(t)
 	case toolpkg.ToolCategoryEdit:
-		return s.editToolBodyItems(t)
+		items = s.editToolBodyItems(t)
 	case toolpkg.ToolCategorySearch:
-		return s.searchToolBodyItems(t)
+		items = s.searchToolBodyItems(t)
 	case toolpkg.ToolCategoryCommand:
-		return s.commandToolBodyItems(t)
+		items = s.commandToolBodyItems(t)
 	case toolpkg.ToolCategoryWeb:
-		return s.webToolBodyItems(t)
+		items = s.webToolBodyItems(t)
 	default:
-		return s.genericToolBodyItems(t)
+		items = s.genericToolBodyItems(t)
 	}
+	// A running row leads with its affordance line (pause / full output / abort,
+	// PR-R1b) so the collapsed preview shows it too.
+	if t.Running {
+		items = append([]toolBodyItem{s.toolRunningActionsItem(t)}, items...)
+	}
+	return items
 }
 
 // toolBodyTextTone colors result text: failures red, cancelled rows dimmed,
@@ -342,9 +364,10 @@ func toolBodyTextTone(t *ToolState) toolBodyTone {
 func (s *Shell) toolBodyEmptyItem(t *ToolState) toolBodyItem {
 	if t.Running {
 		// Live output of the running call (S1#39): the streamed tail until
-		// the result arrives.
-		if strings.TrimSpace(t.Output) != "" {
-			return toolBodyItem{kind: toolBodyText, text: truncateToolText(toolOutputTail(t.Output)), tone: toolBodyToneMuted}
+		// the result arrives. The plan cuts it to the newest lines at the row's
+		// width (PR-R1b follow view); a paused row shows its snapshot instead.
+		if out := toolShownOutput(t); strings.TrimSpace(out) != "" {
+			return toolBodyItem{kind: toolBodyText, text: out, tone: toolBodyToneMuted, follow: true}
 		}
 		return toolBodyItem{kind: toolBodyText, text: s.trUI("waiting for result…"), tone: toolBodyToneMuted}
 	}
@@ -917,8 +940,14 @@ func toolBodyPartial(kind toolBodyItemKind) bool {
 }
 
 func (s *Shell) buildToolBodyPlan(e *Entry, cw int, expanded bool) toolBodyPlan {
-	items := s.toolBodyItems(e)
 	p := toolBodyPlan{}
+	// The follow marker becomes the hint + newest-lines tail at this width;
+	// every other item projects to itself.
+	plan := s.toolBodyItems(e)
+	items := make([]toolBodyItem, 0, len(plan)+1)
+	for _, item := range plan {
+		items = append(items, s.projectToolBodyItem(item, cw)...)
+	}
 	if expanded {
 		p.items = items
 		for _, item := range items {
@@ -1155,6 +1184,10 @@ func (s *Shell) addToolBodyNodes(rowID string, e *Entry, add func(*core.Node)) {
 	th := s.theme
 	for i, item := range s.toolBodyPlanFor(e, s.toolContentWidth()).items {
 		id := fmt.Sprintf("%s.body.%d", rowID, i)
+		if item.kind == toolBodyActions {
+			add(s.toolActionsNode(id, e))
+			continue
+		}
 		if s.addStructuredNode(id, item, add) {
 			continue
 		}

@@ -208,6 +208,18 @@ Quick-send messages to other ggcode instances on your LAN directly from the main
 - **Delayed "input needed" ring.** When a permission prompt or an `ask_user` question is waiting for you, the bell rings (desktop notification: "ggcode: input needed") once `input_bell_delay_sec` after the dialog opened (default 5 s; a negative value disables it), unless you answered before then. Answering, closing the dialog, switching sessions or quitting cancels it, so nothing rings after the fact or after exit.
 - **Settings apply live.** `/notify mode all`, `/notify bell off`, `/notify desktop on`, `/notify min_duration 10` take effect on the next run without a restart; `/notify` alone shows the current values. The same keys can be set in `ggcode.yaml` under `notifications:` (including `input_bell_delay_sec`).
 
+### Running tool rows (default `tui2` interface)
+
+While a tool call runs, its row streams the output so far (the last line in the collapsed header, the newest lines in the expanded body), and the row offers three affordances - each a key plus a clickable segment on the row:
+
+| Key | Row segment | Action |
+|-----|-------------|--------|
+| `Alt+P` | `⏸ pause` / `▶ follow` | Freeze the expanded body on the lines shown now while the output keeps streaming (the header says `⏸ paused`); press again to return to the live tail. |
+| `Ctrl+O` | `⤢ full output` | Open the running tool's whole streamed output in a panel that follows the newest line (`PgUp`/`PgDn` scroll, `Esc` returns, `Ctrl+O` toggles). When the call ends the panel shows the result. |
+| `Ctrl+X` | `✕ abort` | Cancel the run through the same path as the double `Esc`/`Ctrl+C` interrupt, so the row ends as cancelled exactly like an interrupt. |
+
+The expanded running body keeps the last 10 wrapped lines of the stream (an `… N more lines` hint counts the rest), tail-aligned like the legacy TUI, so a long command's newest line stays in view. The actions are configurable under `ui.keybindings` as `tool.toggle_follow`, `tool.output_panel` and `tool.abort`. In this interface `Ctrl+O` and `Ctrl+X` are the running-tool keys above; the generic table's output-style cycle and tmux menu belonged to the removed legacy frontend.
+
 ## Project Commands
 
 A Markdown file in `.ggcode/commands/<name>.md` (project) or `~/.ggcode/commands/<name>.md` (user) becomes the slash command `/<name>` in every frontend, including the default `tui2` interface:

@@ -1,0 +1,288 @@
+package tui2
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/go-opentui/opentui"
+)
+
+// U1 remainder (PR-R1b): a running tool row follows its streamed tail
+// (tail-aligned like the legacy chat.FormatBody), alt+p freezes that view
+// while the stream continues, ctrl+o opens the whole tail in a panel that
+// follows the newest line, and ctrl+x / the row's abort segment cancel the run
+// through the same CancelRun path as the double Esc interrupt.
+
+// streamingToolBackend emits one bash tool call (t1) and holds the turn open
+// until release or ctx cancellation, like the PR-R1 streaming test.
+func streamingToolBackend(release chan struct{}, cancelled *atomic.Bool) *fakeBackend {
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		req.OnEvent(provider.StreamEvent{
+			Type: provider.StreamEventToolCallChunk,
+			Tool: provider.ToolCallDelta{ID: "t1", Name: "bash", Arguments: []byte(`{"command":"sleep 100"`)},
+		})
+		req.OnEvent(provider.StreamEvent{
+			Type: provider.StreamEventToolCallDone,
+			Tool: provider.ToolCallDelta{ID: "t1", Name: "bash", Arguments: []byte(`{"command":"sleep 100"}`)},
+		})
+		select {
+		case <-release:
+		case <-ctx.Done():
+			if cancelled != nil {
+				cancelled.Store(true)
+			}
+			return ctx.Err()
+		}
+		req.OnEvent(provider.StreamEvent{
+			Type:   provider.StreamEventToolResult,
+			Tool:   provider.ToolCallDelta{ID: "t1", Name: "bash"},
+			Result: "done\n",
+		})
+		req.OnEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+		return nil
+	}
+	return backend
+}
+
+// startStreamingTool drives a shell until tool t1 runs, expands its row and
+// returns the shell.
+func startStreamingTool(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, backend *fakeBackend, session string) *Shell {
+	t.Helper()
+	sh := New(Options{App: app, SessionName: session, Backend: backend})
+	startRun(t, app) // cleanup is registered with the test
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "go")
+	waitForUI(t, app, "running tool row", func() bool { return sh.newestRunningTool(nil) != nil })
+	uiEval(t, app, func() bool {
+		e := sh.newestRunningTool(nil)
+		if e != nil {
+			e.Tool.Expanded = true
+			sh.refreshEntry(e)
+		}
+		return true
+	})
+	return sh
+}
+
+// streamLines feeds n numbered lines to tool t1 ("out-001" .. "out-NNN").
+func streamLines(sh *Shell, n int) {
+	var b strings.Builder
+	for i := 1; i <= n; i++ {
+		fmt.Fprintf(&b, "out-%03d\n", i)
+	}
+	sh.ToolProgress("t1", "bash", b.String())
+}
+
+func TestTailTextToLinesKeepsNewestWrappedLines(t *testing.T) {
+	if got, hidden := tailTextToLines("a\nb\nc\n", 40, 10); got != "a\nb\nc" || hidden != 0 {
+		t.Fatalf("short text must pass through: %q hidden=%d", got, hidden)
+	}
+	got, hidden := tailTextToLines("1\n2\n3\n4\n5", 40, 3)
+	if got != "3\n4\n5" || hidden != 2 {
+		t.Fatalf("tail = %q hidden=%d, want the last 3 lines and 2 cut", got, hidden)
+	}
+	// Long lines wrap first; the budget counts wrapped lines.
+	got, hidden = tailTextToLines(strings.Repeat("x", 30)+"\n"+"y", 10, 2)
+	if got != "xxxxxxxxxx\ny" || hidden != 2 {
+		t.Fatalf("wrapped tail = %q hidden=%d, want the last wrapped line of the long row plus y", got, hidden)
+	}
+	if got, _ := tailTextToLines("", 40, 10); got != "" {
+		t.Fatalf("empty text = %q", got)
+	}
+	if got, _ := tailTextToLines("a\r\nb\r\n", 40, 10); got != "a\nb" {
+		t.Fatalf("CRLF text = %q, want normalized lines", got)
+	}
+}
+
+// (a) follow/pause: the expanded running row keeps the newest lines; alt+p
+// freezes the view while Output keeps updating; alt+p again returns to the
+// live tail.
+func TestRunningRowFollowsTailAndPauses(t *testing.T) {
+	sim := newSim(t, 110, 40)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	release := make(chan struct{})
+	sh := startStreamingTool(t, app, sim, streamingToolBackend(release, nil), "tool-follow")
+
+	streamLines(sh, 30)
+	text := waitText(t, app, sim, "… 20 more lines")
+	if !strings.Contains(text, "out-030") {
+		t.Fatalf("the newest streamed line must be in view:\n%s", text)
+	}
+	if strings.Contains(text, "out-005") {
+		t.Fatalf("the tail view must scroll the oldest lines out:\n%s", text)
+	}
+	// The row carries its affordance line (click targets for the same keys).
+	for _, want := range []string{"⏸ pause", "⤢ full output", "✕ abort"} {
+		if rowContaining(text, want) < 0 {
+			t.Fatalf("the running row must show %q:\n%s", want, text)
+		}
+	}
+
+	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt)
+	waitForUI(t, app, "row paused", func() bool {
+		e := sh.newestRunningTool(nil)
+		return e != nil && e.Tool.Paused
+	})
+	text = waitText(t, app, sim, "▶ follow")
+	if !strings.Contains(text, "paused") {
+		t.Fatalf("a paused row must say so in its header:\n%s", text)
+	}
+	// The stream continues underneath; the view stays frozen.
+	streamLines(sh, 40)
+	waitForUI(t, app, "stream kept updating", func() bool {
+		e := sh.newestRunningTool(nil)
+		return e != nil && strings.Contains(e.Tool.Output, "out-040")
+	})
+	text = uiText(t, app, sim)
+	if strings.Contains(text, "out-040") || !strings.Contains(text, "out-030") {
+		t.Fatalf("a paused row must keep the frozen tail while output continues:\n%s", text)
+	}
+
+	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt)
+	text = waitText(t, app, sim, "out-040")
+	waitForUI(t, app, "row resumed", func() bool {
+		e := sh.newestRunningTool(nil)
+		return e != nil && !e.Tool.Paused && e.Tool.PausedOutput == ""
+	})
+	if !strings.Contains(text, "… 30 more lines") || strings.Contains(text, "▶ follow") {
+		t.Fatalf("resuming must return to the live tail and the pause segment:\n%s", text)
+	}
+	close(release)
+	waitForUI(t, app, "turn completes", func() bool { return !sh.running })
+}
+
+// (b) ctrl+o opens the running tool's whole streamed tail in a panel that
+// follows the newest line; Esc returns to the transcript; the result replaces
+// the tail once the call ends.
+func TestRunningToolOutputPanelFollowsAndCloses(t *testing.T) {
+	sim := newSim(t, 110, 40)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	release := make(chan struct{})
+	sh := startStreamingTool(t, app, sim, streamingToolBackend(release, nil), "tool-panel")
+
+	streamLines(sh, 12)
+	waitText(t, app, sim, "… 2 more lines") // the row keeps 10 of 12
+	sim.InjectKey(tcell.KeyCtrlO, 0, 0)
+	waitForUI(t, app, "panel open", func() bool { return sh.toolPanel != nil && sh.liveTopLayer() != nil })
+	text := waitText(t, app, sim, "output (streaming)")
+	for _, want := range []string{"out-001", "out-012", "esc close"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the panel must show the whole tail (%q missing):\n%s", want, text)
+		}
+	}
+	// The panel follows the stream: the newest line arrives, the head scrolls out.
+	streamLines(sh, 60)
+	text = waitText(t, app, sim, "out-060")
+	if strings.Contains(text, "out-001") {
+		t.Fatalf("the panel follows the newest line, so the head must scroll out:\n%s", text)
+	}
+	// ...and it is the panel body that carries the stream, not the row behind it.
+	body := uiEval(t, app, func() string {
+		if sh.toolPanel == nil {
+			return ""
+		}
+		return sh.toolPanel.body.Value
+	})
+	if !strings.Contains(body, "out-060") || !strings.Contains(body, "out-001") {
+		t.Fatalf("the panel body must hold the whole streamed tail:\n%q", body)
+	}
+	// Esc returns to the transcript; the row survives.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "panel closed", func() bool { return sh.toolPanel == nil && sh.liveTopLayer() == nil })
+	if sh.newestRunningTool(nil) == nil {
+		t.Fatalf("the running row must survive the panel")
+	}
+	// Reopened, the panel shows the result once the call ends and stops saying
+	// it streams.
+	sim.InjectKey(tcell.KeyCtrlO, 0, 0)
+	waitForUI(t, app, "panel reopened", func() bool { return sh.toolPanel != nil })
+	close(release)
+	waitForUI(t, app, "turn completes", func() bool { return !sh.running })
+	text = waitText(t, app, sim, "done")
+	if strings.Contains(text, "output (streaming)") || strings.Contains(text, "out-060") {
+		t.Fatalf("a finished tool's panel shows the result, not the stale tail:\n%s", text)
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "panel closed again", func() bool { return sh.toolPanel == nil })
+	// Nothing running: ctrl+o toasts instead of opening a layer.
+	sim.InjectKey(tcell.KeyCtrlO, 0, 0)
+	waitForUI(t, app, "no panel without a running tool", func() bool { return true })
+	if sh.toolPanel != nil || sh.liveTopLayer() != nil {
+		t.Fatalf("ctrl+o must not open the panel when no tool runs")
+	}
+}
+
+// (c) inline abort: ctrl+x and the row's abort segment cancel the run through
+// CancelRun - the same path and the same end state as the double Esc
+// interrupt: the row ends cancelled, never successful.
+func TestRunningRowAbortCancelsLikeInterrupt(t *testing.T) {
+	cases := []struct {
+		name  string
+		abort func(t *testing.T, sh *Shell, sim tcell.SimulationScreen, app *opentui.App)
+	}{
+		{"ctrl+x", func(t *testing.T, sh *Shell, sim tcell.SimulationScreen, _ *opentui.App) {
+			sim.InjectKey(tcell.KeyCtrlX, 0, 0)
+		}},
+		{"esc esc (legacy interrupt)", func(t *testing.T, sh *Shell, sim tcell.SimulationScreen, _ *opentui.App) {
+			sim.InjectKey(tcell.KeyEsc, 0, 0)
+			sim.InjectKey(tcell.KeyEsc, 0, 0)
+		}},
+		{"click abort segment", func(t *testing.T, sh *Shell, sim tcell.SimulationScreen, app *opentui.App) {
+			row := settledRowContaining(t, app, sim, "✕ abort")
+			// screenText is one rune per cell and the segments carry multi-byte
+			// glyphs, so the column is a rune count, not a byte offset.
+			line := strings.Split(uiText(t, app, sim), "\n")[row]
+			clickCell(t, sim, utf8.RuneCountInString(line[:strings.Index(line, "abort")])+2, row)
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sim := newSim(t, 110, 40)
+			app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+			var cancelled atomic.Bool
+			sh := startStreamingTool(t, app, sim, streamingToolBackend(make(chan struct{}), &cancelled), "tool-abort")
+			streamLines(sh, 5)
+			waitText(t, app, sim, "✕ abort")
+
+			c.abort(t, sh, sim, app)
+			waitForUI(t, app, "cancel requested through CancelRun", func() bool { return sh.cancelRequested })
+			if !cancelled.Load() {
+				t.Fatalf("the backend's context must be cancelled by the abort")
+			}
+			waitForUI(t, app, "turn cancelled", func() bool { return !sh.running })
+			final := uiEval(t, app, func() ToolState {
+				for _, e := range sh.entries {
+					if e.Kind == EntryTool && e.Tool.ID == "t1" {
+						return e.Tool
+					}
+				}
+				return ToolState{}
+			})
+			if final.Running || !final.Cancelled || final.IsError || final.Result != "" {
+				t.Fatalf("the aborted row must end cancelled like an interrupt: %+v", final)
+			}
+			if final.Duration <= 0 {
+				t.Fatalf("the aborted row freezes its duration: %+v", final)
+			}
+		})
+	}
+	// With nothing running the key says so instead of touching anything.
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim})
+	sh := New(Options{App: app, SessionName: "tool-abort-idle", Backend: &fakeBackend{}})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+	sim.InjectKey(tcell.KeyCtrlX, 0, 0)
+	waitText(t, app, sim, "No running tool to abort")
+	if sh.cancelRequested || sh.running {
+		t.Fatalf("ctrl+x with no running tool must not request a cancel")
+	}
+}

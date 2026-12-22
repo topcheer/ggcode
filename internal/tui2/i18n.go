@@ -575,6 +575,23 @@ var zhUIStrings = map[string]string{
 	"Always approving %s":                            "总是允许 %s",
 	"Trusted node %s":                                "已信任节点 %s",
 	"Approved %s":                                    "已批准 %s",
+	// Running tool rows (PR-R1b): follow/pause, full-output panel, abort.
+	"pause":                                "暂停",
+	"follow":                               "跟随",
+	"full output":                          "完整输出",
+	"abort":                                "中止",
+	"paused":                               "已暂停",
+	"output (streaming)":                   "输出（流式）",
+	"… %d more lines":                      "… 还有 %d 行",
+	"No running tool":                      "没有运行中的工具",
+	"No running tool with output to pause": "没有可暂停输出的运行中工具",
+	"No running tool to abort":             "没有可中止的运行中工具",
+	"Following output":                     "跟随输出中",
+	"Output paused":                        "输出已暂停",
+	"esc close · follows the newest line":  "Esc 关闭 · 自动跟随最新一行",
+	"Running tool: full output panel":      "运行中工具：完整输出面板",
+	"Running tool: pause/resume following output": "运行中工具：暂停/恢复跟随输出",
+	"Running tool: abort the run":                 "运行中工具：中止本轮运行",
 	"enter approve once · a always for nick · t trust node · n reject · ↑↓ browse · esc later": "enter 批准一次 · a 总是允许该昵称 · t 信任节点 · n 拒绝 · ↑↓ 切换 · esc 稍后",
 }
 

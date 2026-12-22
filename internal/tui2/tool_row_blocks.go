@@ -123,6 +123,8 @@ func (s *Shell) itemHeight(item toolBodyItem, cw int) int {
 	case toolBodyOutput:
 		// RichText measures text only; the panel's padding narrows the text box.
 		return s.outputWidget("measure.output", item).HeightFor(cw - 2*outputPanelPad)
+	case toolBodyActions:
+		return 1
 	default:
 		return 0
 	}

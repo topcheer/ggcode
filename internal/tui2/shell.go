@@ -560,6 +560,7 @@ type Shell struct {
 	debugOpen              bool
 	debugDLG               *widgets.Dialog
 	debugText              *widgets.Text
+	toolPanel              *toolOutputPanel
 	tasksPanel             *listPanelState
 	cronPanel              *listPanelState
 	cronForm               *cronFormState
@@ -1429,6 +1430,9 @@ func (s *Shell) bindKeys() {
 		{"history.open", "ctrl+r", "Prompt history", s.OpenHistory},
 		{"effort.cycle", "ctrl+g", "Cycle reasoning effort", s.cycleReasoningEffort},
 		{"transcript.toggle_last", "alt+e", "Expand/collapse last tool output", func() { s.ToggleLastExpandable() }},
+		{"tool.output_panel", "ctrl+o", "Running tool: full output panel", s.OpenRunningToolOutput},
+		{"tool.toggle_follow", "alt+p", "Running tool: pause/resume following output", func() { s.ToggleRunningToolFollow() }},
+		{"tool.abort", "ctrl+x", "Running tool: abort the run", s.AbortRunningTool},
 		{"session.prev", "alt+up", "Previous session", func() { s.CycleSession(-1) }},
 		{"session.next", "alt+down", "Next session", func() { s.CycleSession(1) }},
 		{"model.open", "alt+m", "Model picker", s.OpenModelPicker},
