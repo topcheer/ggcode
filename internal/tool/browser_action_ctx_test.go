@@ -3,6 +3,9 @@ package tool
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -172,5 +175,85 @@ func TestBrowserActionsReturnOnCancelledCaller(t *testing.T) {
 				t.Errorf("got %+v (err %v), want a context-canceled failure", res, err)
 			}
 		})
+	}
+}
+
+// TestBrowserStatusCancelledCallerReturnsAtOnce pins the step of the status
+// report that the table test above cannot make deterministic: besides the
+// per-tab probe (which actionCtx already cancels) the report spawns
+// `chrome --version`, and that spawn - not chromedp - is what blocked the
+// status subtest for exactly its 5s cap in a full package run (the first
+// Chrome exec of the test binary took 3.8-5.0s on a loaded macOS machine,
+// 0.03s warm). With the tab an earlier action left behind still present, a
+// cancelled caller must get the report at once: it still succeeds, still lists
+// the leftover tab, and carries no version because the probe is skipped - an
+// already-cancelled context never starts the process.
+func TestBrowserStatusCancelledCallerReturnsAtOnce(t *testing.T) {
+	b, _ := newFakeChromeBrowser(t) // the profile's "default" tab is the leftover
+
+	caller, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	res, err := b.doStatus(caller)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("status under a cancelled caller: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("status report failed: %+v", res)
+	}
+	if !strings.Contains(res.Content, "Session: default [active]") {
+		t.Errorf("status report does not list the leftover tab:\n%s", res.Content)
+	}
+	if strings.Contains(res.Content, "(v") {
+		t.Errorf("a cancelled caller still waited for the chrome --version probe (version in report):\n%s", res.Content)
+	}
+	if elapsed > time.Second {
+		t.Errorf("status blocked %v under a cancelled caller", elapsed)
+	}
+}
+
+// slowChromeStandIn writes an executable that answers `--version` never (it
+// sleeps 30s). `exec sleep` keeps the PID of the stand-in so the context kill
+// reaches the process that holds the output pipe; a plain `sleep 30` child
+// would keep the pipe open after the shell dies and Output would wait for it.
+func slowChromeStandIn(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in is a /bin/sh script")
+	}
+	path := filepath.Join(t.TempDir(), "chrome")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestGetChromeVersionHonoursCallerCancel: the version probe's own 5s cap is
+// not the caller's budget. An already-cancelled caller must not start the
+// process at all, and a cancellation landing mid-probe must kill it instead
+// of waiting for the cap. Before the fix the probe took no context and sat
+// out the full 5s on a Chrome that did not answer.
+func TestGetChromeVersionHonoursCallerCancel(t *testing.T) {
+	chrome := slowChromeStandIn(t)
+
+	caller, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	if ver := getChromeVersion(caller, chrome); ver != 0 {
+		t.Errorf("version = %d under a cancelled caller, want 0", ver)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("an already-cancelled caller waited %v for the chrome --version probe", elapsed)
+	}
+
+	caller2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	timer := time.AfterFunc(100*time.Millisecond, cancel2)
+	defer timer.Stop()
+	start = time.Now()
+	getChromeVersion(caller2, chrome)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("cancelling mid-probe still waited %v (the probe's own cap is 5s)", elapsed)
 	}
 }

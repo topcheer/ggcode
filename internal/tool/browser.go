@@ -499,8 +499,19 @@ func findChromeExecutable() string {
 	return ""
 }
 
-func getChromeVersion(chromePath string) int {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+// getChromeVersion reports Chrome's major version (0 when it cannot be read).
+// The `chrome --version` spawn runs under the caller's context with a 5s cap
+// of its own (the Windows chrome.exe hang guard, pinned by
+// TestBrowserWindowsTimeoutPins): an already-cancelled caller never starts
+// the process (exec.CommandContext fails in Start) and a cancellation that
+// lands mid-probe kills it. The spawn is not cheap - for the first Chrome exec
+// of a process on macOS it took 3.8-5.0s on a loaded machine and 0.03s warm -
+// so a caller that bounds the whole action must bound the probe too; before
+// the ctx parameter only the cap did, and a status report under a cancelled
+// caller sat out the full 5s (TestBrowserActionsReturnOnCancelledCaller/status
+// flake).
+func getChromeVersion(ctx context.Context, chromePath string) int {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, chromePath, "--version")
 	applyCreateNoWindow(cmd)
@@ -590,7 +601,10 @@ func (b *Browser) getProfile(name string, headless *bool) (*browserProfile, erro
 		return nil, fmt.Errorf("%s\n\nThe browser tool requires Chrome or Chromium to be installed on this system.", chromeNotFoundHelp())
 	}
 
-	chromeVersion := getChromeVersion(chromePath)
+	// getProfile has no caller context (getSession predates ctx propagation);
+	// the version here only drives the too-old warning, so the probe keeps its
+	// own 5s cap as before.
+	chromeVersion := getChromeVersion(context.Background(), chromePath)
 	if chromeVersion > 0 && chromeVersion < minChromeMajorVersion {
 
 		fmt.Fprintf(os.Stderr, "[browser] WARNING: Chrome %d detected, recommended version is %d+\n", chromeVersion, minChromeMajorVersion)
@@ -1356,15 +1370,46 @@ func (b *Browser) doContent(ctx context.Context, profile, session string, headle
 	return Result{Content: sb.String()}, nil
 }
 
+// doStatus is a best-effort report: every profile and tab with the page each
+// live tab shows, then the Chrome install. Probe errors are swallowed (a tab
+// that cannot be probed is listed without URL/title) and the report always
+// succeeds - but it must still honour the caller's cancellation on every step
+// (the order-dependent flake in TestBrowserActionsReturnOnCancelledCaller/
+// status). The per-tab probe goes through actionCtx. The `chrome --version`
+// spawn that follows used to run with only its own 5s cap and under b.mu: under
+// a cancelled caller it sat out the whole cap whenever Chrome answered slowly
+// (the first Chrome exec of a process took 3.8-5.0s on a loaded macOS box),
+// and while it ran every other browser action waited on the lock. It now runs
+// under the caller's context (getChromeVersion never starts the process for
+// an already-cancelled caller) and outside b.mu - it touches no browser state.
 func (b *Browser) doStatus(ctx context.Context) (Result, error) {
+	var sb strings.Builder
+	if !b.statusProfiles(ctx, &sb) {
+		return Result{Content: "No active browser profiles. Use 'navigate' to start a browser session."}, nil
+	}
+
+	chromePath := findChromeExecutable()
+	if chromePath != "" {
+		sb.WriteString(fmt.Sprintf("\nChrome: %s", chromePath))
+		if ver := getChromeVersion(ctx, chromePath); ver > 0 {
+			sb.WriteString(fmt.Sprintf(" (v%d)", ver))
+		}
+		sb.WriteString("\n")
+	}
+
+	return Result{Content: sb.String()}, nil
+}
+
+// statusProfiles appends the profile/tab section of the status report under
+// b.mu and reports false when there is no profile at all.
+func (b *Browser) statusProfiles(ctx context.Context, sb *strings.Builder) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	if len(b.profiles) == 0 {
-		return Result{Content: "No active browser profiles. Use 'navigate' to start a browser session."}, nil
+		return false
 	}
 
-	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("Browser Status (%d profile(s) active):\n\n", len(b.profiles)))
 
 	for name, p := range b.profiles {
@@ -1388,18 +1433,7 @@ func (b *Browser) doStatus(ctx context.Context) (Result, error) {
 			}
 		}
 	}
-
-	chromePath := findChromeExecutable()
-	if chromePath != "" {
-		sb.WriteString(fmt.Sprintf("\nChrome: %s", chromePath))
-		ver := getChromeVersion(chromePath)
-		if ver > 0 {
-			sb.WriteString(fmt.Sprintf(" (v%d)", ver))
-		}
-		sb.WriteString("\n")
-	}
-
-	return Result{Content: sb.String()}, nil
+	return true
 }
 
 func (b *Browser) doCloseSession(profile, session string) (Result, error) {

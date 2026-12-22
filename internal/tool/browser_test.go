@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
@@ -188,7 +189,7 @@ func TestGetChromeVersion(t *testing.T) {
 	if path == "" {
 		t.Skip("no Chrome/Chromium installed")
 	}
-	ver := getChromeVersion(path)
+	ver := getChromeVersion(context.Background(), path)
 	if ver == 0 {
 		t.Skip("could not determine Chrome version")
 	}
