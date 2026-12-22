@@ -3,10 +3,11 @@ package im
 import "testing"
 
 // #6195: the IM formatters decode old_text / new_text only, while the
-// arguments they are handed may still carry the camelCase / Anthropic aliases
-// (the streamed call's do - the result event's are rewritten at admission, the
-// done event's are not). Aliased payloads must count and label exactly like
-// canonical ones; before, an aliased edit showed +0 -0 and was labelled Create.
+// arguments they are handed may still carry the camelCase / Anthropic aliases:
+// every stream event carries the raw arguments (admission rewrites only the
+// copy the gate executes, the transcript tool_use keeps the bytes as sent).
+// Aliased payloads must count and label exactly like canonical ones; before,
+// an aliased edit showed +0 -0 and was labelled Create.
 func TestEditKeyAliasesInIMFormatters(t *testing.T) {
 	const canonical = `{"file_path":"/x/a.go","old_text":"a\nb","new_text":"c"}`
 	added, removed := countEditLines(canonical)
