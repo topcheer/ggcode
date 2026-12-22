@@ -148,6 +148,38 @@ func (s *Shell) setToolFollow(e *Entry, follow bool) {
 	s.refreshEntry(e)
 }
 
+// toolPausedNewLines counts the streamed lines a paused row has not shown yet
+// (the live tail minus the pause snapshot); zero while following.
+func toolPausedNewLines(t *ToolState) int {
+	if !t.Paused {
+		return 0
+	}
+	n := strings.Count(t.Output, "\n") - strings.Count(t.PausedOutput, "\n")
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+// runningToolKeysAllowed reports whether the running-tool keys (alt+p, ctrl+o,
+// ctrl+x) may act: not under a pending approval, and not behind a layer other
+// than the output panel. Otherwise it says so, so the key is never a silent
+// no-op the user has to guess about.
+func (s *Shell) runningToolKeysAllowed() bool {
+	if s.approval == nil && (s.liveTopLayer() == nil || s.toolOutputPanelIsTop()) {
+		return true
+	}
+	s.toast(s.trUI("Close the dialog first"), s.theme.Muted)
+	return false
+}
+
+// toolOutputPanelIsTop reports whether the output panel is the live top layer.
+func (s *Shell) toolOutputPanelIsTop() bool {
+	p := s.toolPanel
+	top := s.liveTopLayer()
+	return p != nil && top != nil && top.Node == p.dlg.Root
+}
+
 // newestRunningTool returns the newest running tool row, skipping rows the
 // filter rejects (nil accepts any).
 func (s *Shell) newestRunningTool(keep func(*ToolState) bool) *Entry {
@@ -165,9 +197,10 @@ func (s *Shell) newestRunningTool(keep func(*ToolState) bool) *Entry {
 }
 
 // ToggleRunningToolFollow pauses or resumes the newest running tool row that
-// has streamed output (alt+p).
+// has streamed output (alt+p). Behind a foreign layer the key says so instead
+// of silently doing nothing; the output panel itself is not in the way.
 func (s *Shell) ToggleRunningToolFollow() bool {
-	if s.liveTopLayer() != nil {
+	if !s.runningToolKeysAllowed() {
 		return false
 	}
 	e := s.newestRunningTool(func(t *ToolState) bool { return strings.TrimSpace(toolShownOutput(t)) != "" })
@@ -182,9 +215,15 @@ func (s *Shell) ToggleRunningToolFollow() bool {
 // AbortRunningTool cancels the run from a running tool row (ctrl+x and the
 // row's abort segment): the same CancelRun path the double Esc/Ctrl+C
 // interrupt takes, so the rows end as cancelled exactly like an interrupt.
+// With the output panel open the panel is closed first - it describes the run
+// being aborted; behind any other layer the key says so instead of doing
+// nothing silently.
 func (s *Shell) AbortRunningTool() {
-	if s.liveTopLayer() != nil {
+	if !s.runningToolKeysAllowed() {
 		return
+	}
+	if p := s.toolPanel; p != nil {
+		p.dlg.Close()
 	}
 	if !s.running {
 		s.toast(s.trUI("No running tool to abort"), s.theme.Muted)

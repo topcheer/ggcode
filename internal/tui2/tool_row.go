@@ -90,6 +90,11 @@ func (s *Shell) toolHeaderSuffix(e *Entry) string {
 		}
 		if t.Paused {
 			status += " · ⏸ " + s.trUI("paused")
+			// The frozen preview does not move, so the header counts what arrived
+			// since the pause (the translated template keeps its %d slot).
+			if n := toolPausedNewLines(t); n > 0 {
+				status += " · " + strings.ReplaceAll(s.trUI("+%d new lines"), "%d", strconv.Itoa(n))
+			}
 		}
 		parts = append(parts, status)
 		if preview := toolOutputPreview(toolShownOutput(t)); preview != "" {

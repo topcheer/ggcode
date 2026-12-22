@@ -3879,9 +3879,14 @@ func (s *Shell) finishTurn(turn int, err error) {
 			e.Tool.Running = false
 			e.Tool.Cancelled = true
 			e.Tool.Duration = toolDurationSince(e.Tool.StartedAt, finishedAt)
+			// An abandoned row stops following too: its pause snapshot and the
+			// open output panel must not outlive the run they described.
+			e.Tool.Paused = false
+			e.Tool.PausedOutput = ""
 			s.refreshEntry(e)
 		}
 	}
+	s.refreshToolOutputPanel()
 	s.appendTurnSummary(canceled, failed, finishedAt)
 	s.running = false
 	// A report enqueued during this run keeps its in-run delivery slot for

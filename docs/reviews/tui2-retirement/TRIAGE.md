@@ -224,7 +224,8 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6197 PR-R2b 取消后不开跑 | #6194 评审遗留：取消运行后不再自动开跑下一条排队提示词（隐藏的 cron 提示词留到用户下次提交），与旧 TUI 的 `!wasCanceled` 一致 | `S1#72` | v1.3.332 |
 | #6193 Phase 0 B3 纯文本向导 / picker | `--plain` / `TERM=dumb` 的首次运行向导改为逐行编号菜单（`cmd/ggcode/plain_onboard.go`：语言/供应商/端点/API key/模型/模式/A2A，自定义供应商），`--resume-picker` 改为编号文本列表；这些路径不再启动 Bubble Tea 向导/选择器。密钥提示只显示环境变量名 | Phase 0 B3（`S6#87`） | v1.3.328 |
 | #6199 PR-R1 流式输出 | 运行中的工具行流式显示输出（折叠行预览最后一行、展开显示尾部，120 ms 合并刷新）；验证进度行与 ✅/❌ 证据行进 transcript | `S1#39` `S6#46` `S1#49` `S6#45` | v1.3.334 |
-| PR-R1b 运行中工具行（本 PR） | 展开的运行中行尾对齐保留最新 10 行（`… N more lines`）；`Alt+P`/行内 `⏸ pause` 冻结视图而输出继续（`⏸ paused`，`▶ follow` 恢复）；`Ctrl+O`/`⤢ full output` 打开跟随最新行的全量输出面板（Esc 返回，结束后显示结果）；`Ctrl+X`/`✕ abort` 走与双击 Esc 相同的 `CancelRun` 路径，行以 cancelled 收尾；zh 文案、`/help` `/keys` 列出键位 | `U1` 余项 | v1.3.339 |
+| #6206 PR-R1b 运行中工具行 | 展开的运行中行尾对齐保留最新 10 行（`… N more lines`）；`Alt+P`/行内 `⏸ pause` 冻结视图而输出继续（`⏸ paused`，`▶ follow` 恢复）；`Ctrl+O`/`⤢ full output` 打开跟随最新行的全量输出面板（Esc 返回，结束后显示结果）；`Ctrl+X`/`✕ abort` 走与双击 Esc 相同的 `CancelRun` 路径，行以 cancelled 收尾；zh 文案、`/help` `/keys` 列出键位 | `U1` 余项 | v1.3.339 |
+| PR-R1b follow-up（本 PR） | #6206 评审遗留：turn 结束的 abandonment 循环一并清掉 Paused/PausedOutput 并刷新输出面板（UI 线程外的取消也不再有"(streaming)"标题与陈旧尾部）；暂停中的折叠行标题显示 `⏸ paused · +N new lines`；`Alt+P`/`Ctrl+O`/`Ctrl+X` 在其他对话框后面 toast "Close the dialog first" 而非静默无效，输出面板打开时 `Ctrl+X` 关面板并中止、`Alt+P` 暂停、`Ctrl+O` 切换，approval 优先于切换；测试读后端 cancelled 标志不再有 -race 偶发 | `U1` 余项 | v1.3.343 |
 
 | Phase 3 D1 移除 Bubble Tea 入口（本 PR） | `--tui=bubbletea`/`legacy` 改为明确报错（`--tui=opentui` 保留为弃用 no-op，重启/更新握手不再传该 flag）；删除 `cmd/ggcode` 中的旧 REPL fork 及其 WebUI/IM/A2A 桥接、Bubble Tea 向导入口、`resume_picker.go`、Bubble Tea HOME 警告（纯文本版迁入 `cmd/ggcode/home_warn_plain.go`）；`cmd/ggcode` 不再 import `internal/tui`（仅剩 citestselect，随 D2 删除） | Phase 3 | v1.3.337 |
 
