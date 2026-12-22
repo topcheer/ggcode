@@ -286,3 +286,57 @@ func TestSidebarUsageStaleMarkerLocalized(t *testing.T) {
 		t.Fatalf("stale marker not localized or failure shown: %v", rows)
 	}
 }
+
+// A slash command's own put-back wins over the draft restore: an external
+// "/edit" leaves the last prompt in the composer, not the half-typed draft.
+func TestSubmitExternalEditPutBackWins(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "external-edit", Backend: &fakeBackend{}})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+	uiEval(t, app, func() bool {
+		sh.lastPrompt = "the last prompt"
+		sh.composer.SetValue("half typed")
+		return true
+	})
+	sh.SubmitExternal("/edit")
+	waitForUI(t, app, "/edit put the last prompt back", func() bool {
+		return sh.composer.Value() == "the last prompt"
+	})
+}
+
+// An external command that switches the session (/new through the WebUI
+// command bridge) must not write the old session's draft or images under the
+// new one; the old session keeps its draft.
+func TestSubmitExternalSessionSwitchKeepsOldSessionDraft(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{App: app, SessionName: "external-switch", Backend: &fakeBackend{}, DraftsDir: t.TempDir()})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+	before := uiEval(t, app, func() string {
+		sh.composer.SetValue("old draft")
+		sh.onComposerChange("old draft")
+		sh.pendingImages = []attachedImage{{
+			filename: "pasted.png", placeholder: "[pasted image]",
+			img: ggimage.Image{Data: []byte("x"), MIME: "image/png"},
+		}}
+		return sh.activeSess
+	})
+	sh.SubmitExternal("/new")
+	waitForUI(t, app, "session switched", func() bool { return sh.activeSess != before })
+	type composerState struct {
+		text   string
+		images int
+	}
+	got := uiEval(t, app, func() composerState { return composerState{sh.composer.Value(), len(sh.pendingImages)} })
+	if got.text != "" || got.images != 0 {
+		t.Fatalf("new session composer = %q with %d images, want empty", got.text, got.images)
+	}
+	if draft := uiEval(t, app, func() string { return sh.loadSessionDraft(before) }); draft != "old draft" {
+		t.Fatalf("the old session's stored draft = %q, want the typed draft kept with its session", draft)
+	}
+}
