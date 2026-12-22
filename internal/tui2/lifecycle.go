@@ -213,7 +213,7 @@ func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 			s.SetStatus("Sharing: " + invite.URL)
 			s.toast(s.trUI("Share tunnel active"), s.theme.Success)
 			if s.sharePanel != nil {
-				s.sharePanel.setNote("Share active.")
+				s.sharePanel.setNote(s.trUI("Share active."))
 			}
 			s.refreshConnectionPanel(s.sharePanel, nil)
 			s.refreshSidebarDashboard()
@@ -235,7 +235,7 @@ func (s *Shell) stopShare() error {
 		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Sharing is not available in this session.")}, true)
 		s.SetStatus("Sharing unavailable")
 		if s.sharePanel != nil {
-			s.sharePanel.setNote("Sharing is not available.")
+			s.sharePanel.setNote(s.trUI("Sharing is not available."))
 			s.refreshConnectionPanel(s.sharePanel, nil)
 		}
 		return fmt.Errorf("sharing unavailable")
@@ -249,7 +249,7 @@ func (s *Shell) stopShare() error {
 	s.SetStatus("Sharing stopped")
 	s.toast(s.trUI("Share tunnel stopped"), s.theme.Success)
 	if s.sharePanel != nil {
-		s.sharePanel.setNote("Share stopped.")
+		s.sharePanel.setNote(s.trUI("Share stopped."))
 	}
 	s.refreshConnectionPanel(s.sharePanel, nil)
 	s.refreshSidebarDashboard()

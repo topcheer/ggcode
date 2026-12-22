@@ -293,6 +293,12 @@ func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel 
 			// Never echo an existing secret; leave blank to keep it.
 			placeholder = "•••• (leave blank to keep current)"
 			value = ""
+		} else if secret && !preexisting && strings.HasPrefix(key, "env.") && st.originalEnv[strings.TrimPrefix(key, "env.")] != "" {
+			// A saved secret env key deleted and added back in this form session
+			// (S4#21 review): a blank value still keeps the saved one on save,
+			// so the row says so instead of showing the plain "value" hint. A
+			// typed value is kept as typed.
+			placeholder = "•••• (leave blank to keep current)"
 		}
 		l := widgets.NewText(id+".label", widgets.TextOptions{Text: key, Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap})
 		l.Node.Style.Height = core.Px(1)
@@ -458,13 +464,11 @@ func (s *Shell) saveIMForm(st *imFormState) {
 			in.Extra[field.spec.Key] = value
 		}
 	}
-	// Unknown extra keys: a blank secret-looking value keeps the current one,
-	// any other value is written as typed.
+	// Unknown extra keys: a blank secret-looking value keeps the current one
+	// (in.Extra is pre-seeded from the saved adapter above and such a row is
+	// left alone), any other value is written as typed.
 	for _, row := range st.extraFields {
 		value := strings.TrimSpace(row.input.Value())
-		if value == "" && secretfield.LooksLikeSecretField(row.key) {
-			value = st.originalExtra[row.key]
-		}
 		if value != "" || !secretfield.LooksLikeSecretField(row.key) {
 			in.Extra[row.key] = value
 		}

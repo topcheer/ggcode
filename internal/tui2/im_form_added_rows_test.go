@@ -204,3 +204,58 @@ func TestIMFormBlankSecretRowsKeepCurrentValues(t *testing.T) {
 		t.Fatalf("EnvRemoved = %v, want empty", got.EnvRemoved)
 	}
 }
+
+// S4#21 review: a saved secret env key deleted and added back with a BLANK
+// value keeps the saved one on save (the save path restores it), so the row must
+// say so - the plain "value" hint made the keep-saved behaviour silent.
+func TestIMFormReAddedSavedSecretKeyBlankKeepsSavedValue(t *testing.T) {
+	sim := newSim(t, 110, 90)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	configs := []IMAdapterConfigInfo{{
+		Name: "tg-team", Platform: "custom", Enabled: true, Workspace: "/tmp/ws",
+		Extra: map[string]string{"workspace": "/tmp/ws"},
+		Env:   map[string]string{"API_KEY": "OLD-VALUE"},
+	}}
+	var saved []IMAdapterConfigInfo
+	sh := New(Options{
+		App: app, SessionName: "im-readded-secret", Backend: &fakeBackend{},
+		IMConfigProvider: func() []IMAdapterConfigInfo { return configs },
+		OnIMSave: func(_ string, in IMAdapterConfigInfo) error {
+			saved = append(saved, in)
+			return nil
+		},
+	})
+	startRun(t, app)
+	waitText(t, app, sim, "Ask a question")
+	uiEval(t, app, func() bool { sh.OpenIMForm("tg-team"); return true })
+	waitForUI(t, app, "edit form open", func() bool { return sh.imForm != nil && sh.imForm.original == "tg-team" })
+	scrollFormPages(t, app, sim, 4)
+
+	deleteIMKVRowViaForm(t, sh, "env.API_KEY")
+	addIMKVRowViaForm(t, sim, sh, "env.API_KEY", "")
+	in := imKVRowInput(sh.imForm.envFields, "env.API_KEY")
+	if in == nil {
+		t.Fatal("env.API_KEY row missing after the re-add")
+	}
+	if got := in.Placeholder; got != "•••• (leave blank to keep current)" {
+		t.Fatalf("re-added saved secret key placeholder = %q, want the keep-current hint (blank keeps OLD-VALUE on save)", got)
+	}
+	if got := in.Value(); got != "" {
+		t.Fatalf("re-added row must render the typed (blank) value, got %q", got)
+	}
+	// A brand-new secret key still has the plain hint: there is nothing saved to keep.
+	addIMKVRowViaForm(t, sim, sh, "env.TELEGRAM_BOT_TOKEN", "")
+	if got := imKVRowInput(sh.imForm.envFields, "env.TELEGRAM_BOT_TOKEN").Placeholder; got != "value" {
+		t.Fatalf("new secret key placeholder = %q, want the plain value hint", got)
+	}
+	deleteIMKVRowViaForm(t, sh, "env.TELEGRAM_BOT_TOKEN")
+
+	clickText(t, sim, app, "Save & connect")
+	waitForUI(t, app, "form saved", func() bool { return len(saved) == 1 && sh.imForm == nil })
+	if got := saved[0].Env["API_KEY"]; got != "OLD-VALUE" {
+		t.Fatalf("blank re-added saved secret key must keep the saved value, got %+v (envRemoved %v)", saved[0].Env, saved[0].EnvRemoved)
+	}
+	if len(saved[0].EnvRemoved) != 0 {
+		t.Fatalf("EnvRemoved = %v, want empty", saved[0].EnvRemoved)
+	}
+}

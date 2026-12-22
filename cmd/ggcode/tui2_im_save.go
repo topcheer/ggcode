@@ -11,13 +11,14 @@ import (
 )
 
 // imSaveRuntime is the slice of *im.Manager the IM form save needs. Tests pass
-// a recorder so the stop -> start order can be asserted (S4#21).
+// a recorder so the stop -> start -> revive order can be asserted (S4#21).
 type imSaveRuntime interface {
 	AdapterBindings(name string) []string
 	UnbindAdapter(name string) error
 	BindAdapterToWorkspace(name, workspace string) error
 	Snapshot() im.StatusSnapshot
 	StopAdapter(name string)
+	StartUnstartedOwnedAdapters()
 }
 
 // imSaveDeps groups what saveOpenTUIIMAdapter needs from the tui2 runtime.
@@ -56,7 +57,8 @@ func imAdapterRunning(mgr imSaveRuntime, name string) bool {
 // editor did: tui2 never stopped it, so editing a token left the old
 // goroutine connected (RegisterAdapterCancel overwrites the cancel map) and
 // the old connection kept answering. A disabled adapter is stopped and not
-// started.
+// started. Like the pre-S4#21 editor, a save then revives the other owned
+// adapters that are configured but not running.
 func saveOpenTUIIMAdapter(d imSaveDeps, original string, in tui2.IMAdapterConfigInfo) error {
 	if d.cfg == nil {
 		return fmt.Errorf("config unavailable")
@@ -81,11 +83,17 @@ func saveOpenTUIIMAdapter(d imSaveDeps, original string, in tui2.IMAdapterConfig
 	if wasRunning {
 		d.mgr.StopAdapter(stopName)
 	}
-	if !in.Enabled || d.startNamed == nil {
-		return nil
+	// The edited adapter starts first; then every other owned adapter that is
+	// configured but not running is revived (StartUnstartedOwnedAdapters skips
+	// the one just started, so it is not started twice). A disabled adapter is
+	// not started; the others still are.
+	var startErr error
+	if in.Enabled && d.startNamed != nil {
+		startErr = d.startNamed(in.Name)
 	}
-	if err := d.startNamed(in.Name); err != nil {
-		return fmt.Errorf("saved, but adapter failed to start: %w", err)
+	d.mgr.StartUnstartedOwnedAdapters()
+	if startErr != nil {
+		return fmt.Errorf("saved, but adapter failed to start: %w", startErr)
 	}
 	return nil
 }
