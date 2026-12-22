@@ -609,7 +609,6 @@ var zhUIStrings = map[string]string{
 	"Running tool: full output panel":      "运行中工具：完整输出面板",
 	"Running tool: pause/resume following output": "运行中工具：暂停/恢复跟随输出",
 	"Running tool: abort the run":                 "运行中工具：中止本轮运行",
-	"+%d new lines":                               "+%d 行新输出",
 	"Close the dialog first":                      "请先关闭当前对话框",
 	"enter approve once · a always for nick · t trust node · n reject · ↑↓ browse · esc later": "enter 批准一次 · a 总是允许该昵称 · t 信任节点 · n 拒绝 · ↑↓ 切换 · esc 稍后",
 }

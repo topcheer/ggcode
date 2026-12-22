@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/opentui"
 )
@@ -232,8 +233,6 @@ func TestRunningRowPauseClearsWhenTheCallEnds(t *testing.T) {
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	release := make(chan struct{})
 	sh := startStreamingTool(t, app, sim, streamingToolBackend(release, nil), "tool-pause-finish")
-	sim.InjectKey(tcell.KeyCtrlB, 0, 0) // hide the sidebar: the header sign needs the width
-	waitNoText(t, app, sim, "SESSIONS")
 	streamLines(sh, 5)
 	waitText(t, app, sim, "⏸ pause") // the pause affordance needs streamed output
 	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt)
@@ -241,10 +240,10 @@ func TestRunningRowPauseClearsWhenTheCallEnds(t *testing.T) {
 		e := sh.newestRunningTool(nil)
 		return e != nil && e.Tool.Paused && e.Tool.PausedOutput != ""
 	})
-	// Output that arrives after the pause is counted, not shown, in the header
-	// (streamLines replaces the tail: 8 lines after a 5-line snapshot = +3).
+	// Output that arrives after the pause is counted, not shown, in the actions
+	// line (streamLines replaces the tail: 8 lines after a 5-line snapshot = +3).
 	streamLines(sh, 8)
-	waitText(t, app, sim, "+3 new lines")
+	waitText(t, app, sim, "+3 lines")
 	if text := uiText(t, app, sim); strings.Contains(text, "out-008") {
 		t.Fatalf("a paused row must not show the lines that arrived after the pause:\n%s", text)
 	}
@@ -261,9 +260,40 @@ func TestRunningRowPauseClearsWhenTheCallEnds(t *testing.T) {
 	if final.Running || final.Paused || final.PausedOutput != "" || final.Cancelled || final.Result != "done\n" {
 		t.Fatalf("a finished call drops its pause and shows the result: %+v", final)
 	}
-	if text := uiText(t, app, sim); strings.Contains(text, "paused") || strings.Contains(text, "new lines") {
+	if text := uiText(t, app, sim); strings.Contains(text, "paused") || strings.Contains(text, "+3 lines") {
 		t.Fatalf("a finished row shows no pause marker:\n%s", text)
 	}
+}
+
+// The "+N lines" sign counts streamed lines on the uncapped output: past the
+// 8 KiB tail both windows hold the same number of lines, so counting the
+// tails would read zero for a chatty log.
+func TestPausedRowCountsLinesPastTheOutputCap(t *testing.T) {
+	sim := newSim(t, 110, 40)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := startStreamingTool(t, app, sim, streamingToolBackend(make(chan struct{}), nil), "tool-pause-cap")
+	// 300 lines of 40 bytes = 12 KB, past the cap the row keeps.
+	big := func(n int) string {
+		var b strings.Builder
+		for i := 1; i <= n; i++ {
+			fmt.Fprintf(&b, "line-%036d\n", i)
+		}
+		return b.String()
+	}
+	sh.ToolProgress("t1", "bash", big(300))
+	waitText(t, app, sim, "⏸ pause") // the pause affordance needs streamed output
+	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt)
+	waitForUI(t, app, "row paused", func() bool {
+		e := sh.newestRunningTool(nil)
+		return e != nil && e.Tool.Paused && e.Tool.PausedLines == 300
+	})
+	if got := uiEval(t, app, func() int {
+		return len(sh.newestRunningTool(nil).Tool.Output)
+	}); got > maxToolOutput {
+		t.Fatalf("the row keeps the capped tail: %d bytes", got)
+	}
+	sh.ToolProgress("t1", "bash", big(900))
+	waitText(t, app, sim, "+600 lines")
 }
 
 // (c) inline abort: ctrl+x and the row's abort segment cancel the run through
@@ -386,6 +416,10 @@ func TestRunningToolKeysRespectOpenLayers(t *testing.T) {
 	waitText(t, app, sim, "⏸ pause")                 // the pause affordance needs streamed output
 	sim.InjectKey(tcell.KeyRune, 'p', tcell.ModCtrl) // the command palette
 	waitText(t, app, sim, "Commands")
+	before := uiEval(t, app, func() int { return len(sh.toastHistorySnapshot()) })
+	// Each key must say so for itself: the on-screen text alone could be the
+	// first toast still living (3 s), so wait for the history to grow per key.
+	want := before
 	for _, key := range []struct {
 		name  string
 		press func()
@@ -395,7 +429,19 @@ func TestRunningToolKeysRespectOpenLayers(t *testing.T) {
 		{"alt+p", func() { sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt) }},
 	} {
 		key.press()
-		waitText(t, app, sim, "Close the dialog first")
+		want++
+		wantNow := want
+		waitForUI(t, app, key.name+" said so", func() bool { return len(sh.toastHistorySnapshot()) >= wantNow })
+	}
+	waitText(t, app, sim, "Close the dialog first")
+	records := uiEval(t, app, func() []toastRecord { return sh.toastHistorySnapshot() })
+	if len(records) != before+3 {
+		t.Fatalf("toast history = %d records, want %d (one per key)", len(records), before+3)
+	}
+	for _, rec := range records[:3] {
+		if rec.Message != sh.trUI("Close the dialog first") {
+			t.Fatalf("toast = %q, want the close-the-dialog notice", rec.Message)
+		}
 	}
 	if sh.cancelRequested || sh.toolPanel != nil {
 		t.Fatalf("the keys must not act behind the palette: cancel=%v panel=%v", sh.cancelRequested, sh.toolPanel != nil)
@@ -410,4 +456,62 @@ func TestRunningToolKeysRespectOpenLayers(t *testing.T) {
 		e := sh.newestRunningTool(nil)
 		return e != nil && e.Tool.Paused
 	})
+}
+
+// A pending approval stacked over the output panel wins over every running-tool
+// key: the keys say so and the panel stays as it was.
+func TestRunningToolKeysUnderApprovalKeepThePanel(t *testing.T) {
+	sim := newSim(t, 110, 40)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := startStreamingTool(t, app, sim, streamingToolBackend(make(chan struct{}), nil), "tool-keys-approval")
+	streamLines(sh, 5)
+	sim.InjectKey(tcell.KeyCtrlO, 0, 0)
+	waitForUI(t, app, "panel open", func() bool { return sh.toolPanel != nil && sh.toolOutputPanelIsTop() })
+	uiEval(t, app, func() bool {
+		sh.openApprovalDialog("apr-1", "bash", "ls", make(chan permission.Decision, 1))
+		return true
+	})
+	waitForUI(t, app, "approval stacked over the panel", func() bool { return sh.approval != nil && !sh.toolOutputPanelIsTop() })
+	want := uiEval(t, app, func() int { return len(sh.toastHistorySnapshot()) })
+	for _, press := range []func(){
+		func() { sim.InjectKey(tcell.KeyCtrlO, 0, 0) },
+		func() { sim.InjectKey(tcell.KeyCtrlX, 0, 0) },
+		func() { sim.InjectKey(tcell.KeyRune, 'p', tcell.ModAlt) },
+	} {
+		press()
+		want++
+		wantNow := want
+		waitForUI(t, app, "the key said so under the approval", func() bool { return len(sh.toastHistorySnapshot()) >= wantNow })
+	}
+	waitText(t, app, sim, "Close the dialog first")
+	if sh.toolPanel == nil || sh.cancelRequested {
+		t.Fatalf("the approval must win over the keys: panel=%v cancel=%v", sh.toolPanel != nil, sh.cancelRequested)
+	}
+	if e := sh.newestRunningTool(nil); e == nil || e.Tool.Paused {
+		t.Fatalf("alt+p must not pause the row under the approval: %+v", e)
+	}
+	sim.InjectKey(tcell.KeyEsc, 0, 0) // esc later: the approval goes, the panel stays
+	waitForUI(t, app, "approval dismissed", func() bool { return sh.approval == nil })
+	if sh.toolPanel == nil {
+		t.Fatalf("the panel must survive the approval")
+	}
+	// The approval itself wins even when it is not the top layer: a pending
+	// approval with nothing stacked over it still makes the keys say so.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "panel closed", func() bool { return sh.toolPanel == nil && sh.liveTopLayer() == nil })
+	uiEval(t, app, func() bool { sh.approval = &approvalState{}; return true })
+	want = uiEval(t, app, func() int { return len(sh.toastHistorySnapshot()) })
+	for _, press := range []func(){
+		func() { sim.InjectKey(tcell.KeyCtrlO, 0, 0) },
+		func() { sim.InjectKey(tcell.KeyCtrlX, 0, 0) },
+	} {
+		press()
+		want++
+		wantNow := want
+		waitForUI(t, app, "the key said so under the bare approval", func() bool { return len(sh.toastHistorySnapshot()) >= wantNow })
+	}
+	if sh.toolPanel != nil || sh.cancelRequested {
+		t.Fatalf("a pending approval must win over the keys: panel=%v cancel=%v", sh.toolPanel != nil, sh.cancelRequested)
+	}
+	uiEval(t, app, func() bool { sh.approval = nil; return true })
 }

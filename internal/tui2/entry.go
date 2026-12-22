@@ -60,6 +60,12 @@ type ToolState struct {
 	Paused bool
 	// PausedOutput is the streamed tail captured when follow was paused.
 	PausedOutput string
+	// OutputLines is the cumulative number of streamed lines so far, counted on
+	// the uncapped output (Output itself is the capped tail); PausedLines is
+	// its value when follow was paused, so the "+N lines" sign a paused row
+	// shows stays true past the cap.
+	OutputLines int
+	PausedLines int
 }
 
 // maxToolOutput caps the streamed tail kept on a running row.

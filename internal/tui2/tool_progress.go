@@ -32,6 +32,9 @@ func (s *Shell) ApplyToolProgress(toolID, toolName, output string) {
 		if !e.Tool.Running {
 			return
 		}
+		// The row keeps the capped tail; the line count is cumulative on the
+		// uncapped output so a paused row's "+N lines" sign survives the cap.
+		e.Tool.OutputLines = strings.Count(output, "\n")
 		e.Tool.Output = toolOutputTail(output)
 		s.refreshEntry(e)
 		s.refreshToolOutputPanel()

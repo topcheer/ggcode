@@ -90,11 +90,6 @@ func (s *Shell) toolHeaderSuffix(e *Entry) string {
 		}
 		if t.Paused {
 			status += " · ⏸ " + s.trUI("paused")
-			// The frozen preview does not move, so the header counts what arrived
-			// since the pause (the translated template keeps its %d slot).
-			if n := toolPausedNewLines(t); n > 0 {
-				status += " · " + strings.ReplaceAll(s.trUI("+%d new lines"), "%d", strconv.Itoa(n))
-			}
 		}
 		parts = append(parts, status)
 		if preview := toolOutputPreview(toolShownOutput(t)); preview != "" {
@@ -283,8 +278,11 @@ func toolBodyFlags(t *ToolState) uint8 {
 type toolBodyCache struct {
 	name, args, result, lang string
 	output                   string
-	flags                    uint8
-	items                    []toolBodyItem
+	// newLines is the paused row's "+N lines" count: the plan is rebuilt when
+	// it changes even though the shown output is frozen.
+	newLines int
+	flags    uint8
+	items    []toolBodyItem
 }
 
 // uiLanguage returns the active UI language under the language lock.
@@ -317,11 +315,12 @@ func (s *Shell) toolBodyItems(e *Entry) []toolBodyItem {
 	c := &e.toolBody
 	// output is the text the row shows (the live tail, or the paused snapshot),
 	// so a paused row does not rebuild on every streamed batch.
-	if len(c.items) > 0 && c.name == t.Name && c.args == t.Args && c.result == t.Result && c.output == toolShownOutput(t) && c.flags == flags && c.lang == lang {
+	newLines := toolPausedNewLines(t)
+	if len(c.items) > 0 && c.name == t.Name && c.args == t.Args && c.result == t.Result && c.output == toolShownOutput(t) && c.newLines == newLines && c.flags == flags && c.lang == lang {
 		return c.items
 	}
 	items := s.buildToolBodyItems(e)
-	e.toolBody = toolBodyCache{name: t.Name, args: t.Args, result: t.Result, output: toolShownOutput(t), lang: lang, flags: flags, items: items}
+	e.toolBody = toolBodyCache{name: t.Name, args: t.Args, result: t.Result, output: toolShownOutput(t), newLines: newLines, lang: lang, flags: flags, items: items}
 	e.toolPlanOK = false
 	return items
 }
