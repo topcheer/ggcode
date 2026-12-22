@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/agentruntime"
+	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/session"
 )
 
@@ -95,4 +98,39 @@ func plainResumePickerLine(ses *session.Session, currentWorkspace string) string
 		meta = append(meta, workspace)
 	}
 	return title + "  " + strings.Join(meta, " | ")
+}
+
+// filterLockedSessions, groupResumePickerSessions and compactWorkspaceLabel came
+// from the removed Bubble Tea picker (resume_picker.go); the numbered plain
+// picker keeps using them unchanged.
+func groupResumePickerSessions(sessions []*session.Session, currentWorkspace string) ([]*session.Session, []*session.Session) {
+	return agentruntime.GroupWorkspaceSessions(sessions, currentWorkspace)
+}
+func filterLockedSessions(sessions []*session.Session, storeDir string) []*session.Session {
+	if storeDir == "" {
+		return sessions
+	}
+	filtered := make([]*session.Session, 0, len(sessions))
+	for _, ses := range sessions {
+		if ses == nil {
+			continue
+		}
+		if session.IsSessionLocked(storeDir, ses.ID) {
+			debug.Log("resume-picker", "skipping locked session %s", ses.ID)
+			continue
+		}
+		filtered = append(filtered, ses)
+	}
+	return filtered
+}
+func compactWorkspaceLabel(path string) string {
+	normalized := session.NormalizeWorkspacePath(path)
+	if normalized == "" {
+		return ""
+	}
+	base := filepath.Base(normalized)
+	if base == "." || base == string(filepath.Separator) || base == "" {
+		return normalized
+	}
+	return base + " — " + normalized
 }

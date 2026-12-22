@@ -57,7 +57,7 @@ func recordingOps(order *[]string, execErr error) updateRestartOps {
 func TestTUI2ApplyPreparedUpdateAppliesThenExecsResolvedBinary(t *testing.T) {
 	var order []string
 	svc := &fakeUpdatePreparer{prepared: update.PreparedUpdate{Version: "9.9.9", ManifestPath: "manifest.json"}}
-	args := []string{"--tui=opentui", "--resume", "s1"}
+	args := []string{"--resume", "s1"}
 	msg, err := applyPreparedUpdate(context.Background(), svc, "s1", args, recordingOps(&order, nil), func() {
 		order = append(order, "release")
 	})

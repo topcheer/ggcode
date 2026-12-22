@@ -21,7 +21,7 @@ The core agent loop is complemented by several subsystems:
 - **Agentic loop**: user prompt → LLM → tool calls → execute → feed results back → repeat
 - **Extensible tools**: built-in tools + MCP servers + Go plugin interface
 - **Safe by default**: permission policy with path sandbox and dangerous-command detection
-- **Multi-surface**: TUI (opentui default; legacy Bubble Tea fallback via `--tui=bubbletea`), Desktop (Wails/React), Daemon (headless + IM), Pipe (non-interactive), ACP (editor integration)
+- **Multi-surface**: TUI (opentui; the legacy Bubble Tea frontend was removed in v1.3.337, `--plain` is the line-oriented frontend), Desktop (Wails/React), Daemon (headless + IM), Pipe (non-interactive), ACP (editor integration)
 - **Portable config**: YAML with `${ENV_VAR}` expansion
 - **Multi-instance collaboration**: A2A protocol with multi-auth, auto-discovery, MCP bridge
 - **Mobile tunnel**: event persistence, replay-on-reconnect, active session tracking
@@ -186,7 +186,7 @@ internal/
     worktree.go            # Enter/exit git worktree tools
 
   tui2/                    # Default terminal UI (opentui / go-opentui)
-  tui/                     # Legacy terminal UI (Bubble Tea fallback; migration/reference only)
+  tui/                     # Legacy Bubble Tea TUI, unreachable since v1.3.337 and deleted in Phase 3 D2 (reference only until then)
     model.go               # Model struct, Init, configuration methods
     model_update.go        # Update loop: message routing, key handling, agent lifecycle
     model_messages.go      # Message types (streamMsg, doneMsg, errMsg, etc.)
@@ -507,7 +507,7 @@ CI alignment: `scripts/dev/verify-ci.sh` mirrors the CI pipeline and clears prov
 
 ## Key Patterns
 
-- **TUI streaming**: Agent runs in a goroutine; the default opentui shell consumes backend callbacks on its UI loop, while the legacy Bubble Tea fallback still uses `tea.Program.Send()`
+- **TUI streaming**: Agent runs in a goroutine; the opentui shell consumes backend callbacks on its UI loop (the legacy `tea.Program.Send()` path went away with the Bubble Tea frontend in v1.3.337)
 - **Permission policy**: Two layers — tool-level `ShouldAsk` + dangerous-command detection
 - **Import cycle avoidance**: Shared types defined in downstream packages; `internal/context` imported as `ctxpkg`; `cost.TokenUsage` defined locally to avoid importing `provider`
 - **Platform-specific files**: Go build tags for OS-specific code (`clipboard_darwin.go`, `clipboard_linux.go`, `clipboard_windows.go`, `run_command_unix.go` with `//go:build unix`, `run_command_other.go` with `//go:build !unix`)
@@ -520,13 +520,13 @@ CI alignment: `scripts/dev/verify-ci.sh` mirrors the CI pipeline and clears prov
 - **IM mute**: In-memory only (not persisted to binding store). `MuteAllExcept(adapter)` prevents self-mute race. Daemon restart recovers all adapters.
 - **WebUI ChatBridge**: Decouples WebSocket chat from agent implementation via `ChatBridge` interface (`SendUserMessage`, `Messages`, `Subscribe`). Two implementations:
   - `DaemonBridge` (daemon mode): Injects webchat messages through `pendingInterruptions` into agent's `SetInterruptionHandler`. Broadcasts events from agent stream callback.
-  - `TUIChatBridge` (TUI mode): Routes webchat messages through `program.Send(webchatUserMsg)` into bubbletea event loop. No direct agent access — TUI handles queuing/interruption identically to keyboard input.
+  - `TUIChatBridge` (TUI mode): Routes webchat messages through `tui2WebchatSender.SendWebchatMessage` into the opentui shell's external-prompt path (`submitExternal` on the UI thread, the same path LAN/IM prompts take). No direct agent access — TUI handles queuing/interruption identically to keyboard input.
 - **Tunnel event persistence**: Tunnel events are no longer persisted to session JSONL — the projection store (`~/.ggcode/mobile-projection/<sessionID>.json`) is the sole durable copy; `replayCanonicalEvents()` replays recorded events on reconnect, and the `TunnelEventsComplete` flag ensures only fully-recorded event sets are used for replay (incomplete sets fall back to snapshot-based recovery). The in-memory `Session.TunnelEvents` copy (desktop/TUI compatibility views) is serialized by the session-scoped `TunnelEventsMu` leaf lock (#2917): `TunnelHost.recordEvent` appends from publisher goroutines while desktop/TUI readers go through `SnapshotTunnelEvents()`.
 - **Relay backpressure**: Peer writes in `ggcode-relay` use blocking sends with a 30s write deadline instead of buffered channel drops, preventing silent data loss during slow connections.
 - **Relay event dedup**: `room.upsertHistoryEvent()` deduplicates by sessionID+eventID so replayed events don't accumulate. `snapshot_reset` (empty eventID) is not persisted to SQLite.
 - **Swarm task board**: Tasks are assigned to specific teammates via `swarm_task_create` with `assignee`, which pushes directly to the assignee's inbox. Unassigned tasks can be claimed by any idle teammate. Task completion is tracked on a shared board visible to all teammates. `swarm_task_create` also accepts `depends_on` (a list of prerequisite task IDs): a task with incomplete dependencies stays blocked on the board — it is not delivered to any inbox and `swarm_task_claim` rejects claims — and unblocks automatically once every dependency is **approved** in review. Legacy boards whose blockers are `completed` (the pre-review-gate accepted status) still unblock; `pending_review`, rework (`changes_requested`) and permanently failed blockers keep dependents parked. `swarm_task_list` annotates blocked tasks with `(blocked by: ...)`.
 - **TunnelHost unified management**: `agentruntime.TunnelHost` manages tunnel event streaming for all three surfaces (TUI, Daemon, Wails). Stream callbacks route through `PushStreamEvent` → broker → event recorder (persist) → session store → online broker (forward to mobile).
-- **Interrupt/exit cascading**: ctrl+c/esc calls `cancelActiveRun()`, which cancels every running sub-agent (`subAgentMgr.CancelAll()`) and silences their pending idle reports so a late completion cannot wake the interrupted parent. On the default TUI2 shell, persistent swarm teams are deliberately **not** cancelled (#5856): a team survives across turns, so interrupting a turn must not tear it down — team lifecycle stays explicit (`teammate_shutdown` / `team_delete` / process exit). The legacy Bubble Tea fallback follows the same interrupt rule: its `cancelActiveRun()` cancels sub-agents only, while `/clear` and the confirmed-exit path still call `swarmMgr.CancelAll()`.
+- **Interrupt/exit cascading**: ctrl+c/esc calls `cancelActiveRun()`, which cancels every running sub-agent (`subAgentMgr.CancelAll()`) and silences their pending idle reports so a late completion cannot wake the interrupted parent. On the default TUI2 shell, persistent swarm teams are deliberately **not** cancelled (#5856): a team survives across turns, so interrupting a turn must not tear it down — team lifecycle stays explicit (`teammate_shutdown` / `team_delete` / process exit).
 - **Config validation**: Legacy `provider`/`providers` keys are explicitly rejected at load time; only `vendor`/`endpoint`/`vendors` schema is supported.
 
 ## Desktop Architecture (Wails)
@@ -746,9 +746,9 @@ The WebUI subsystem provides an HTTP+WebSocket interface for browser-based inter
           │   DaemonBridge     │  │    TUIChatBridge        │
           │   (daemon mode)    │  │    (TUI mode)           │
           │                    │  │                         │
-          │ pendingInterrupts  │  │ program.Send()          │
-          │ → agent interrupt  │  │ → bubbletea event loop  │
-          │                    │  │ → startAgent /           │
+          │ pendingInterrupts  │  │ tui2WebchatSender       │
+          │ → agent interrupt  │  │ → shell.submitExternal   │
+          │                    │  │ → startTurn /            │
           │ broadcastEvent()   │  │   queuePendingSubmission │
           │ from agent stream  │  │                         │
           │ callback           │  │ BroadcastEvent()        │
@@ -805,5 +805,5 @@ The WebUI subsystem provides an HTTP+WebSocket interface for browser-based inter
 
 1. **WebSocket**: Per-connection write goroutine with buffered channel (256). Read/write fully separated.
 2. **DaemonBridge.SendUserMessage**: TOCTOU-safe — cancelFunc check and run-slot claim happen under a single mutex lock.
-3. **TUIChatBridge**: No direct agent access. Messages route through bubbletea event loop (`program.Send`), identical to keyboard input.
+3. **TUIChatBridge**: No direct agent access. Messages route through the opentui shell's `submitExternal` (`tui2WebchatSender`), the same external-prompt path as LAN chat and IM.
 4. **Broadcast**: Non-blocking sends to subscriber channels. Slow subscribers drop events instead of blocking.

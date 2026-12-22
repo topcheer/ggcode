@@ -3,13 +3,11 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/topcheer/ggcode/internal/uilang"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +18,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/topcheer/ggcode/internal/a2a"
-	"github.com/topcheer/ggcode/internal/a2aintrospect"
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/auth"
@@ -29,31 +26,20 @@ import (
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
-	"github.com/topcheer/ggcode/internal/intentions"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/mcp"
-	"github.com/topcheer/ggcode/internal/memory"
-	"github.com/topcheer/ggcode/internal/permission"
-	"github.com/topcheer/ggcode/internal/plugin"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/restart"
-	"github.com/topcheer/ggcode/internal/runfile"
 	"github.com/topcheer/ggcode/internal/util"
 
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/swarm"
-	"github.com/topcheer/ggcode/internal/task"
 	"github.com/topcheer/ggcode/internal/tool"
-	"github.com/topcheer/ggcode/internal/tui"
 	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/ggcode/internal/update"
-	"github.com/topcheer/ggcode/internal/usage"
 	"github.com/topcheer/ggcode/internal/version"
-	"github.com/topcheer/ggcode/internal/webui"
-
-	"os/exec"
 )
 
 var persistSessionFlag bool
@@ -167,12 +153,9 @@ func NewRootCmd() *cobra.Command {
 					}
 
 					var confirmed bool
-					switch {
-					case plainFlag || isDumbTerminal():
-						confirmed = tui.ConfirmHomeDirPlain(lang)
-					case legacyBubbleTeaFrontend():
-						confirmed = tui.ConfirmHomeDir(lang)
-					default:
+					if plainFlag || isDumbTerminal() {
+						confirmed = confirmHomeDirPlain(lang)
+					} else {
 						confirmed = tui2.ConfirmHomeDir(cfg.Language)
 					}
 					if !confirmed {
@@ -186,10 +169,7 @@ func NewRootCmd() *cobra.Command {
 				// The automatic first-run wizard re-execs this command once a
 				// provider is configured; `ggcode onboard` itself must not.
 				onboard := func() error { return runOpenTUIOnboardAndRestart(cfg, true) }
-				switch {
-				case legacyBubbleTeaFrontend():
-					onboard = func() error { return runOnboardAndRestart(cfg, true) }
-				case (plainFlag || isDumbTerminal()) && onboardTTYAvailable():
+				if (plainFlag || isDumbTerminal()) && onboardTTYAvailable() {
 					// The linear frontends get the line-oriented wizard (Phase 0
 					// B3); without a terminal the default path keeps the
 					// "export X_API_KEY" guidance instead of blocking on stdin.
@@ -203,23 +183,16 @@ func NewRootCmd() *cobra.Command {
 			}
 
 			newSession, _ := cmd.Flags().GetBool("new-session")
-			// The legacy Bubble Tea picker is only used by the fallback
-			// frontend; the plain/dumb-terminal paths list the sessions as text
-			// (Phase 0 B3). The default opentui frontend opens its own native
-			// session picker after startup.
-			legacyPicker := legacyBubbleTeaFrontend() || plainFlag || isDumbTerminal()
-			if resumePickerFlag && legacyPicker {
+			// The plain/dumb-terminal paths list the sessions as text (Phase 0
+			// B3). The default opentui frontend opens its own native session
+			// picker after startup.
+			if resumePickerFlag && (plainFlag || isDumbTerminal()) {
 				sessionDir, _ := session.DefaultDir()
 				store, err := session.NewJSONLStore(sessionDir)
 				if err != nil {
 					return fmt.Errorf("creating session store for picker: %w", err)
 				}
-				var selectedID string
-				if legacyBubbleTeaFrontend() {
-					selectedID, err = pickResumeSession(store, session.CurrentWorkspacePath())
-				} else {
-					selectedID, err = pickResumeSessionPlain(store, session.CurrentWorkspacePath(), bufio.NewReader(plainOnboardStdin), plainOnboardStdout)
-				}
+				selectedID, err := pickResumeSessionPlain(store, session.CurrentWorkspacePath(), bufio.NewReader(plainOnboardStdin), plainOnboardStdout)
 				if err != nil {
 					return err
 				}
@@ -257,7 +230,8 @@ func NewRootCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&bypassFlag, "bypass", false, "start in bypass permission mode (auto-approve safe ops, warn on dangerous)")
 	cmd.Flags().BoolVar(&plainFlag, "plain", false, "linear frontend: no TUI frames, line-oriented IO for dumb terminals/screen readers (sets NO_COLOR; TERM=dumb auto-selects)")
 	cmd.Flags().BoolVar(&persistSessionFlag, "persist-session", false, "persist each message of a --plain session to the session store (write-only; no auto-resume)")
-	cmd.Flags().StringVar(&tuiFrontendFlag, "tui", "opentui", "interactive TUI frontend: opentui (default) or bubbletea (legacy fallback)")
+	cmd.Flags().StringVar(&tuiFrontendFlag, "tui", "opentui", "deprecated: the opentui frontend is the only TUI; opentui is accepted as a no-op, bubbletea was removed (use --plain for the line-oriented frontend)")
+	_ = cmd.Flags().MarkDeprecated("tui", "the opentui frontend is the only TUI; --tui=opentui is accepted as a no-op, the legacy Bubble Tea frontend was removed (use --plain for the line-oriented frontend)")
 	cmd.Flags().StringVar(&outputPath, "output", "", "output file path (default: stdout)")
 	cmd.Flags().StringVar(&outputSchemaPath, "output-schema", "", "path to a JSON Schema the final response must conform to (structured outputs; supported endpoints constrain decoding, others fall back to prompt guidance)")
 
@@ -513,30 +487,26 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// normalizeTUIFrontend resolves the --tui flag. opentui is the default
-// frontend; bubbletea stays available as the legacy fallback while the old
-// tea implementation is still kept for reference.
+// normalizeTUIFrontend resolves the deprecated --tui flag. The opentui
+// frontend is the only TUI: "" and "opentui" are accepted as a no-op (restart
+// and update handoffs still pass --tui=opentui from older installs), while
+// the removed Bubble Tea frontend and anything else are rejected with a hint
+// that names the two remaining frontends.
 func normalizeTUIFrontend(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "opentui":
 		return "opentui", nil
 	case "bubbletea", "legacy":
-		return "bubbletea", nil
+		return "", fmt.Errorf("--tui=bubbletea was removed: the legacy Bubble Tea frontend is gone; run without --tui for the default opentui frontend or add --plain for the line-oriented frontend")
 	default:
-		return "", fmt.Errorf("unknown --tui frontend %q (want opentui or bubbletea)", raw)
+		return "", fmt.Errorf("unknown --tui frontend %q (only opentui is available; the legacy Bubble Tea frontend was removed - use --plain for the line-oriented frontend)", raw)
 	}
-}
-
-func legacyBubbleTeaFrontend() bool {
-	frontend, err := normalizeTUIFrontend(tuiFrontendFlag)
-	return err == nil && frontend == "bubbletea"
 }
 
 func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error {
 	trace := newStartupTrace("root.run")
 	defer trace.Mark("return")
-	frontend, err := normalizeTUIFrontend(tuiFrontendFlag)
-	if err != nil {
+	if _, err := normalizeTUIFrontend(tuiFrontendFlag); err != nil {
 		return err
 	}
 
@@ -607,17 +577,9 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		// letting the stale arm masquerade as a completed rollout.
 		startupNotices = append(startupNotices, stale)
 	}
-	autoFiles := startupAssets.AutoFiles
 	commandMgr := startupAssets.CommandManager
 	trace.Mark("build interactive runtime core")
 
-	projectMemoryLoader := func() (string, []string, error) {
-		files, err := memory.ProjectMemoryFilesForPath(workingDir)
-		if err != nil {
-			return "", nil, err
-		}
-		return memory.BuildProjectMemoryHint(files, workingDir), files, nil
-	}
 	var skillUsageHandler func(provider.TokenUsage)
 	skillAgentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
 		a := agent.NewAgent(prov, tools.(*tool.Registry), systemPrompt, maxTurns)
@@ -1034,9 +996,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		}
 	}
 
-	mcpInfos := toTuiMCPInfos(mcpMgr.Snapshot())
-	trace.Mark("build tui mcp info")
-
 	if plain || isDumbTerminal() {
 		trace.Mark("linear frontend fork")
 		// stdout, not stderr: the linear frontend's channel is stdout and stderr
@@ -1054,10 +1013,9 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 
 	var a2aServer *a2a.Server
 
-	var a2aTaskHandler *a2a.TaskHandler
 	if !cfg.A2A.Disabled {
 
-		a2aSrv, a2aReg, a2aHandler, a2aStopRefresh, err := startA2AServer(cfg, ag, registry, workingDir, seatIdentityLookup(func() *lanchat.Hub { return lanchatHub }))
+		a2aSrv, a2aReg, _, a2aStopRefresh, err := startA2AServer(cfg, ag, registry, workingDir, seatIdentityLookup(func() *lanchat.Hub { return lanchatHub }))
 		if err != nil {
 
 			debug.Log("root", "A2A server startup warning: %v", err)
@@ -1066,7 +1024,6 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		} else {
 			a2aServer = a2aSrv
 			a2aRegistry = a2aReg
-			a2aTaskHandler = a2aHandler
 
 			a2aSrv.SetSkills(append(a2a.DefaultSkills(), localA2ASkills(commandMgr)...))
 
@@ -1183,749 +1140,40 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 			defer controller.Stop()
 		}
 	}
-	if frontend != "bubbletea" {
-		trace.Mark("opentui frontend fork")
-		return runOpenTUI(ag, policy, cfg, store, workingDir, resumeID, replPendingSessionLock, startupNotices, registry, tui2RuntimeDeps{
-			mcpMgr:              mcpMgr,
-			pluginMgr:           pluginMgr,
-			lanchat:             lanchatHub,
-			imMgr:               imMgr,
-			subMgr:              subMgr,
-			a2aServer:           a2aServer,
-			prov:                prov,
-			commandMgr:          commandMgr,
-			configPath:          cfgFile,
-			openSessionsOnStart: resumePickerFlag && !plain,
-			core:                core,
-			acpMgr:              acpClientMgr,
-			refreshSystemPrompt: refreshAgentSystemPrompt,
-			systemPromptBuilder: func(task, agentType string) string {
-				remoteAgentsInfo := ""
-				if a2aRegistry != nil {
-					if instances := a2aRegistry.CachedInstances(); len(instances) > 0 {
-						remoteAgentsInfo = a2a.FormatRemoteAgents(instances, buildRemoteAgentMeta())
-					}
+	trace.Mark("opentui frontend fork")
+	return runOpenTUI(ag, policy, cfg, store, workingDir, resumeID, replPendingSessionLock, startupNotices, registry, tui2RuntimeDeps{
+		mcpMgr:              mcpMgr,
+		pluginMgr:           pluginMgr,
+		lanchat:             lanchatHub,
+		imMgr:               imMgr,
+		subMgr:              subMgr,
+		a2aServer:           a2aServer,
+		prov:                prov,
+		commandMgr:          commandMgr,
+		configPath:          cfgFile,
+		openSessionsOnStart: resumePickerFlag && !plain,
+		core:                core,
+		acpMgr:              acpClientMgr,
+		refreshSystemPrompt: refreshAgentSystemPrompt,
+		systemPromptBuilder: func(task, agentType string) string {
+			remoteAgentsInfo := ""
+			if a2aRegistry != nil {
+				if instances := a2aRegistry.CachedInstances(); len(instances) > 0 {
+					remoteAgentsInfo = a2a.FormatRemoteAgents(instances, buildRemoteAgentMeta())
 				}
-				return agentruntime.BuildSubAgentSystemPrompt(agentruntime.SubAgentPromptContext{
-					Cfg:              cfg,
-					WorkingDir:       workingDir,
-					Registry:         registry,
-					CommandMgr:       commandMgr,
-					GlobalAutoMem:    autoMem,
-					ProjectAutoMem:   projectAutoMem,
-					GitStatus:        func() string { return detectGitStatus(workingDir) },
-					RemoteAgentsInfo: func() string { return remoteAgentsInfo },
-				}, task, agentType)
-			},
-		})
-	}
-
-	repl := tui.NewREPL(ag, policy, startupNotices)
-	skillUsageHandler = repl.SessionUsageHandler()
-	if a2aTaskHandler != nil {
-		repl.SetA2AHandler(a2aTaskHandler)
-	}
-	if lanchatHub != nil {
-		repl.SetLanChatHub(lanchatHub)
-	}
-	trace.Mark("create repl")
-
-	repl.SetRuntimeStatusProvider()
-	trace.Mark("setup im")
-
-	if execPath, err := os.Executable(); err == nil {
-		repl.SetUpdateService(update.NewService(version.Display(), execPath, cfgFile, workingDir))
-	}
-	trace.Mark("setup update service")
-
-	repl.SetConfig(cfg)
-	repl.SetSessionStore(store)
-	repl.SetIMManager(imMgr)
-	repl.SetMCPServers(mcpInfos)
-	repl.SetMCPManager(mcpMgr)
-	repl.SetCore(core)
-	repl.SetPluginManager(pluginMgr)
-	repl.SetCommandsManager(commandMgr)
-	repl.SetSkillsChangedHook(refreshAgentSystemPrompt)
-	repl.SetSystemPromptRebuilder(func() string {
-		systemPrompt = buildCurrentSystemPrompt()
-		return systemPrompt
+			}
+			return agentruntime.BuildSubAgentSystemPrompt(agentruntime.SubAgentPromptContext{
+				Cfg:              cfg,
+				WorkingDir:       workingDir,
+				Registry:         registry,
+				CommandMgr:       commandMgr,
+				GlobalAutoMem:    autoMem,
+				ProjectAutoMem:   projectAutoMem,
+				GitStatus:        func() string { return detectGitStatus(workingDir) },
+				RemoteAgentsInfo: func() string { return remoteAgentsInfo },
+			}, task, agentType)
+		},
 	})
-	repl.SetAutoMemory(autoMem)
-	repl.SetAutoMemoryFiles(autoFiles)
-	repl.SetProjectMemoryLoader(projectMemoryLoader)
-	repl.SetSystemPromptBuilder(func(task, agentType string) string {
-		remoteAgentsInfo := ""
-		if a2aRegistry != nil {
-			if instances := a2aRegistry.CachedInstances(); len(instances) > 0 {
-				remoteAgentsInfo = a2a.FormatRemoteAgents(instances, buildRemoteAgentMeta())
-			}
-		}
-		return agentruntime.BuildSubAgentSystemPrompt(agentruntime.SubAgentPromptContext{
-			Cfg:            cfg,
-			WorkingDir:     workingDir,
-			Registry:       registry,
-			CommandMgr:     commandMgr,
-			GlobalAutoMem:  autoMem,
-			ProjectAutoMem: projectAutoMem,
-
-			GitStatus:        func() string { return detectGitStatus(workingDir) },
-			RemoteAgentsInfo: func() string { return remoteAgentsInfo },
-		}, task, agentType)
-	})
-	repl.SetJobManager(registry.JobManager())
-	repl.SetSubAgentManager(subMgr, prov, registry)
-	repl.SetAskUserTool(registry)
-	repl.SetCommandPane(registry, workingDir)
-	trace.Mark("wire repl dependencies")
-
-	taskMgr := task.NewManager()
-	repl.SetTaskManager(taskMgr, registry)
-
-	ag.SetTaskBoardSnapshotter(func() string { return taskMgr.Digest(20, 1200) })
-
-	cronSessionID := resumeID
-	if cronSessionID == "__new__" {
-		cronSessionID = ""
-	}
-	cronScheduler := agentruntime.NewSessionCronScheduler(cronSessionID, workingDir, nil)
-	repl.SetCronScheduler(cronScheduler, registry)
-
-	fileWatch := agentruntime.NewFileWatchTrigger(cfg.Watch, workingDir, cronScheduler.Emit)
-	fileWatch.Start()
-	defer fileWatch.Stop()
-
-	// #5260 prospective intention layer: workspace-level store, engine
-	// surfaces fired intentions through the same session emit path as cron.
-	intentionStore := intentions.NewStore(intentions.DefaultStorePath(), cronSessionID)
-	intentionEngine := intentions.NewEngine(intentionStore, workingDir, cronScheduler.Emit)
-	intentionEngine.Start()
-	defer intentionEngine.Stop()
-	agentruntime.RegisterIntentionTools(registry, intentionStore, intentionEngine)
-	var teamRef *swarm.Manager // team view source (plan face); backfilled when swarmMgr is created below
-
-	// #5597 v3: seven-face introspector, default ON, plain method (trust
-	// machinery removed per the final design ruling). Faces wired to real
-	// sources; inflight/children carry shapes until P2 instrumentation.
-	if a2aServer != nil && !cfg.A2A.Disabled {
-		statusFace := func() *a2a.RuntimeStatus {
-			p := lanchatHub.SelfParticipant()
-			st := &a2a.RuntimeStatus{Busy: p.AgentBusy, Model: cfg.Model}
-			if p.AgentStatusSince > 0 {
-				st.BusySince = time.Unix(p.AgentStatusSince, 0).UTC().Format(time.RFC3339)
-				st.Spinner = p.AgentStatus
-			}
-			// #5635 P2: live run counters from the agent's thread-safe
-			// snapshot - these fields existed on RuntimeStatus but were
-			// never filled (issue #5635 status-face gap).
-			rs := ag.RuntimeStats()
-			st.Goal = rs.Goal
-			st.Iteration = rs.Iterations
-			st.TokensIn = rs.TokensIn
-			st.TokensOut = rs.TokensOut
-			st.ContextPct = rs.ContextPct
-			// goal_progress block: autopilot health so peers can tell
-			// "winding down" from "stuck" without reading the goal text.
-			st.GoalProgress = &a2a.RuntimeGoalProgress{
-				HasGoal:       rs.Goal != "",
-				StrategistRun: rs.StrategistCalls,
-				NoProgressRun: rs.NoProgressStreak,
-			}
-			if rs.BudgetTotal > 0 {
-				st.BudgetPct = float64(rs.BudgetUsed) / float64(rs.BudgetTotal) * 100
-			}
-			return st
-		}
-		scheduleFace := func() *a2a.RuntimeSchedule {
-			sch := &a2a.RuntimeSchedule{}
-			for _, j := range cronScheduler.List() {
-				rc := a2a.RuntimeCron{ID: j.ID, Cron: j.CronExpr, Prompt: j.Prompt}
-				if !j.NextFire.IsZero() {
-					rc.NextFire = j.NextFire.UTC().Format(time.RFC3339)
-				}
-				// #5657-followup item 6: fire health so peers can tell a
-				// live schedule from a silently dead one.
-				if !j.LastFire.IsZero() {
-					rc.LastFire = j.LastFire.UTC().Format(time.RFC3339)
-				}
-				rc.FireCount = j.FireCount
-				rc.MissedCount = j.MissedCount
-				sch.Crons = append(sch.Crons, rc)
-			}
-			if m := repl.TaskManager(); m != nil {
-				for _, tk := range m.List() {
-					sch.Todos = append(sch.Todos, a2a.RuntimeTodo{
-						ID: tk.ID, Subject: tk.Subject, Status: string(tk.Status), ActiveForm: tk.ActiveForm,
-					})
-				}
-			}
-			return sch
-		}
-		activityFace := func(cursor string, limit int) ([]a2a.RuntimeActivityEvent, []a2a.RuntimeFileTouch, string, bool) {
-			// #5635 P2: read the in-memory debug ring (debug.Log dual-writes
-			// disk + ring) instead of tailing the on-disk JSONL - no disk
-			// I/O on the introspection path, and tool name / OK come from the
-			// log line shape where available.
-			return a2aintrospect.ActivityFromRingEntries(debug.RingHistory(limit, "")), nil, "", false
-		}
-		convStore := func() []a2a.RuntimeConversationTurn {
-			// #5635: interactive seats (REPL) have no cron session ID - the
-			// old gate returned nil for them, so introspect showed 0 turns
-			// even right after a resume of a long-lived session. Fall back
-			// to the REPL's current session, which IS the live memory-state
-			// pointer (recent turns are read from the session ledger).
-			sid := cronSessionID
-			if sid == "" || sid == "__new__" {
-				if repl != nil {
-					sid = repl.CurrentSessionID()
-				}
-			}
-			if sid == "" || sid == "__new__" {
-				return nil
-			}
-			dir, err := session.DefaultDir()
-			if err != nil {
-				return nil
-			}
-			st, err := session.NewJSONLStore(dir)
-			if err != nil {
-				return nil
-			}
-			msgs := st.RecentMessages(sid, 200)
-			turns := make([]a2a.RuntimeConversationTurn, 0, len(msgs))
-			for _, m := range msgs {
-				turns = append(turns, a2a.RuntimeConversationTurn{Role: m.Role, Text: m.Content})
-			}
-			return turns
-		}
-		gitOut := func(args ...string) string {
-			args = append([]string{"-C", workingDir}, args...)
-			b, err := exec.Command("git", args...).Output()
-			if err != nil {
-				return ""
-			}
-			return strings.TrimSpace(string(b))
-		}
-		envFace := func() *a2a.RuntimeEnv {
-			ev := &a2a.RuntimeEnv{Workspace: workingDir, Provider: cfg.Vendor}
-			ev.Branch = gitOut("rev-parse", "--abbrev-ref", "HEAD")
-			ev.Head = gitOut("rev-parse", "--short", "HEAD")
-			if st := gitOut("status", "--porcelain"); st != "" {
-				ev.DirtyFiles = len(strings.Fields(st))
-			}
-			// Memory index (keys only): what this agent remembers, for
-			// cross-seat knowledge reuse without exposing content.
-			if autoMem != nil {
-				if keys, kerr := autoMem.List(); kerr == nil {
-					ev.MemoryKeys = keys
-				}
-			}
-			// #5635 P2: mounted skills are peer-visible runtime state too
-			// (command manager: the same truth the system prompt lists; the
-			// wire states stay "global"/"project" as before).
-			for _, c := range commandMgr.List() {
-				if c == nil || c.LoadedFrom != commands.LoadedFromSkills {
-					continue
-				}
-				state := string(c.Source)
-				if c.Source == commands.SourceUser {
-					state = "global"
-				}
-				if !c.Enabled {
-					state = "disabled"
-				}
-				ev.Skills = append(ev.Skills, a2a.RuntimeEnvService{Name: c.Name, State: state})
-			}
-			// #5635: mounted integrations are runtime memory state the peer
-			// must see - MCP server mounts (name/status/tool count) and IM
-			// adapters (name/status), verbatim from the live managers.
-			if mcpMgr != nil {
-				for _, info := range mcpMgr.Snapshot() {
-					svc := a2a.RuntimeEnvService{Name: info.Name, State: string(info.Status)}
-					if info.Disabled {
-						svc.State = "disabled"
-					}
-					svc.Error = info.Error
-					svc.Tools = len(info.ToolNames)
-					ev.MCPServers = append(ev.MCPServers, svc)
-				}
-			}
-			if imMgr != nil {
-				for _, a := range imMgr.Snapshot().Adapters {
-					state := a.Status
-					if a.Healthy {
-						state = "connected"
-					}
-					ev.IMAdapters = append(ev.IMAdapters, a2a.RuntimeEnvService{Name: a.Name, State: state, Error: a.LastError})
-				}
-			}
-			// #5635 P2: mobile share/tunnel connection state, reusing the
-			// same provider truth the local `runtime` tool reports.
-			if registry != nil {
-				if t, ok := registry.Get("runtime"); ok {
-					if rt, ok := t.(tool.RuntimeTool); ok && rt.Provider != nil {
-						mi := rt.Provider.RuntimeMobile()
-						ev.Mobile = &a2a.RuntimeMobileState{
-							Connected: mi.Connected,
-							RelayURL:  mi.RelayURL,
-							SessionID: mi.SessionID,
-						}
-					}
-				}
-			}
-			return ev
-		}
-		inflightFace := func() *a2a.RuntimeInflight {
-			// #5635 P2: the MAIN agent's in-flight tool call (loop
-			// instrumentation) takes precedence - it is the seat's own
-			// current action; sub-agent inflight remains the fallback.
-			inflight := a2aintrospect.InflightFromSubagents(subMgr.List())
-			if ct := ag.CurrentTool(); ct.Tool != "" {
-				if inflight == nil {
-					inflight = &a2a.RuntimeInflight{}
-				}
-				inflight.Tool = ct.Tool
-				inflight.ParamsHead = ct.ParamsHead
-				inflight.StartedAt = ct.StartedAt.UTC().Format(time.RFC3339)
-			}
-			return inflight
-		}
-		childrenFace := func() *a2a.RuntimeChildren {
-			ch := &a2a.RuntimeChildren{
-				Subagents: a2aintrospect.FromSubagents(subMgr.List()),
-			}
-			// #5637: peer-side in-flight visibility of running sub-agents.
-			a2aintrospect.AttachSubagentEvents(ch.Subagents, subMgr, 10)
-			if registry != nil {
-				if jm := registry.JobManager(); jm != nil {
-					ch.Jobs = a2aintrospect.FromCommandJobs(jm.List())
-				}
-			}
-			return ch
-		}
-		// #5635 P2: plan face - the declared working set (todos / goal
-		// graph / task board), same truth the tools persist. Files are read
-		// live so a peer sees the current state without tool round-trips.
-		planFace := func() *a2a.RuntimePlan {
-			pl := &a2a.RuntimePlan{}
-			// #5657-followup item 7: cross-seat collaboration view - teams
-			// this seat runs (brief keeps member states, full adds the board).
-			if teamRef != nil {
-				boards := map[string]swarm.TeamBoardSnapshot{}
-				for _, b := range teamRef.ListTeamBoards() {
-					boards[b.ID] = b
-				}
-				for _, ts := range teamRef.ListTeamStatuses() {
-					tv := a2a.RuntimeTeamView{TeamID: ts.ID, Name: ts.Name, LeaderID: ts.LeaderID, TaskCount: ts.TaskCount}
-					for _, m := range ts.Teammates {
-						tv.Members = append(tv.Members, a2a.RuntimeTeamMate{Nick: m.Name, State: string(m.Status), CurrentTask: m.CurrentTask})
-					}
-					if b, ok := boards[ts.ID]; ok {
-						for _, tk := range b.Tasks {
-							tv.Tasks = append(tv.Tasks, a2a.RuntimeBoardTask{ID: tk.ID, Subject: tk.Subject, Status: tk.Status, Assignee: tk.Assignee})
-						}
-					}
-					pl.Teams = append(pl.Teams, tv)
-				}
-			}
-			sid := ""
-			if repl != nil {
-				sid = repl.CurrentSessionID()
-			}
-			if b, err := os.ReadFile(tool.TodoFilePath(sid)); err == nil {
-				var todos []tool.Todo
-				if json.Unmarshal(b, &todos) == nil {
-					for _, t := range todos {
-						pl.Todos = append(pl.Todos, a2a.RuntimePlanTodo{ID: t.ID, Content: t.Content, Status: t.Status})
-					}
-				}
-			}
-			if b, err := os.ReadFile(filepath.Join(workingDir, ".ggcode", "goal-graph.json")); err == nil {
-				var gg struct {
-					Nodes map[string]struct {
-						ID       string `json:"id"`
-						Level    string `json:"level"`
-						Title    string `json:"title"`
-						Parent   string `json:"parent"`
-						Status   string `json:"status"`
-						NextStep string `json:"next_step"`
-					} `json:"nodes"`
-				}
-				if json.Unmarshal(b, &gg) == nil {
-					ids := make([]string, 0, len(gg.Nodes))
-					for id := range gg.Nodes {
-						ids = append(ids, id)
-					}
-					sort.Strings(ids)
-					for _, id := range ids {
-						n := gg.Nodes[id]
-						pl.GoalNodes = append(pl.GoalNodes, a2a.RuntimeGoalNode{ID: n.ID, Level: n.Level, Title: n.Title, Parent: n.Parent, Status: n.Status, NextStep: n.NextStep})
-					}
-				}
-			}
-			if taskMgr != nil {
-				for _, t := range taskMgr.List() {
-					pl.Tasks = append(pl.Tasks, a2a.RuntimePlanTask{ID: t.ID, Subject: t.Subject, Status: string(t.Status), Owner: t.Owner, ActiveForm: t.ActiveForm, Blocks: t.Blocks, BlockedBy: t.BlockedBy})
-				}
-			}
-			return pl
-		}
-		a2aServer.SetIntrospectorV3(&a2aintrospect.Sources{
-			Status:   statusFace,
-			Inflight: inflightFace,
-			Children: childrenFace,
-			Schedule: scheduleFace,
-			Activity: activityFace,
-			Conversation: func(cursor string, limit int) ([]a2a.RuntimeConversationTurn, string, bool) {
-				return a2aintrospect.ConversationFromTurns(convStore())(cursor, limit)
-			},
-			Env:  envFace,
-			Plan: planFace,
-		})
-	}
-
-	idleMaint := agentruntime.ApplyIdleMaintenance(ag, cfg.Idle)
-
-	agentruntime.AttachIdleConsolidation(idleMaint, autoMem, workingDir)
-	defer idleMaint.Stop()
-	repl.SetPlanModeTools(registry)
-	repl.SetSendMessageTool(subMgr, registry)
-	repl.SetTaskOutputTool(subMgr, registry)
-	trace.Mark("register repl tools")
-
-	swarmAgentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) swarm.AgentRunner {
-		reg, _ := tools.(*tool.Registry)
-		if reg == nil {
-			reg = registry
-		}
-		a := agent.NewAgent(prov, reg, systemPrompt, maxTurns)
-		a.SetWorkingDir(ag.WorkingDir())
-		return a
-	}
-	// Single source of truth for what a teammate may hold (internal/tool/
-	// teammate_tools.go): denied-first, then allowedTools as a real allowlist
-	// (it used to be discarded here, so teammates inherited leader-only and
-	// nested-agent tools such as team_review_* / a2a_remote / best_of_n).
-	swarmToolBuilder := func(allowedTools []string) interface{} {
-		return tool.TeammateRegistry(registry, allowedTools)
-	}
-	swarmMgr := swarm.NewManagerWithProviderGetter(cfg.Swarm, resumeID, prov, func() provider.Provider {
-		if ag != nil {
-			return ag.Provider()
-		}
-		return prov
-	}, swarmAgentFactory, swarmToolBuilder)
-	// Persistent teams (#5829): enable teammate session journals.
-	swarmMgr.JournalsEnabled = true
-	// #5837: teams are session-scoped; bind the manager and rebuild this
-	// session's persisted teams right away (process-level prompt filter is
-	// set earlier, right after agent creation - see Review B-2 note).
-	// #5858 defect B (LuckyRobin diagnosis): the OLD order was
-	// SetOwnerSession -> AutoRestore -> SetWorkingDir, so the auto-restore
-	// scan ran with WorkingDir unset (wrong store + wrong filter). Working
-	// dir FIRST, then session bind (empty-race-safe via the SetOwnerSession
-	// guard), then auto-restore. Store = GLOBAL (#5853 ruling): no
-	// workspace BoardRoot override.
-	swarmMgr.SetWorkingDir(ag.WorkingDir())
-	for _, snap := range swarmMgr.AutoRestoreSessionTeams() {
-		debug.Log("swarm", "auto-restored session team %s (%s): %d member(s)", snap.ID, snap.Name, len(snap.Teammates))
-	}
-	// #5657-followup item 7: backfill the team view source for the plan
-	// face closure (declared before the introspector is wired).
-	teamRef = swarmMgr
-	swarmMgr.SetUsageHandler(repl.SessionUsageHandler())
-	// #5464: teammates must be permission-gated like the primary agent
-	// (ag.SetPermissionPolicy above) - thread the active policy through.
-	swarmMgr.SetPermissionPolicyGetter(func() permission.PermissionPolicy {
-		return policy
-	})
-	// teammates hold a read-only copy of the session's refusal rules
-	swarmMgr.SetRefusalRuleGetter(ag.RefusalRuleState)
-	swarmMgr.SetSystemPromptBuilder(func(name, teamName, teamID, wd string) string {
-		remoteAgentsInfo := ""
-		if a2aRegistry != nil {
-			if instances := a2aRegistry.CachedInstances(); len(instances) > 0 {
-				remoteAgentsInfo = a2a.FormatRemoteAgents(instances, buildRemoteAgentMeta())
-			}
-		}
-		return agentruntime.BuildTeammateSystemPrompt(agentruntime.SubAgentPromptContext{
-			Cfg:              cfg,
-			WorkingDir:       wd,
-			TeamID:           teamID,
-			Registry:         registry,
-			CommandMgr:       commandMgr,
-			GlobalAutoMem:    autoMem,
-			ProjectAutoMem:   projectAutoMem,
-			GitStatus:        func() string { return detectGitStatus(wd) },
-			RemoteAgentsInfo: func() string { return remoteAgentsInfo },
-		}, name, teamName)
-	})
-	repl.SetSwarmManager(swarmMgr, registry)
-	repl.SetACPClientManager(acpClientMgr)
-	trace.Mark("setup swarm")
-
-	webuiSrv := webui.NewServer(cfg)
-	webuiSrv.SetSessionStore(store, workingDir)
-	trace.Mark("create webui")
-
-	webuiSrv.SetMCPStatusFn(func() map[string]webui.MCPRuntimeStatus {
-		return mcpSnapshotToWebUI(mcpMgr.Snapshot())
-	})
-
-	webuiSrv.SetA2ADiscoverFn(func() []webui.A2ADiscoveredInstance {
-		if a2aRegistry == nil {
-			return nil
-		}
-		instances, err := a2aRegistry.Discover()
-		if err != nil {
-			return nil
-		}
-		return a2aInstancesToWebUI(instances)
-	})
-
-	if imMgr != nil {
-		webuiSrv.SetIMStatusFn(func() []webui.IMRuntimeStatus {
-			return imSnapshotToWebUI(imMgr.Snapshot(), cfg)
-		})
-	}
-
-	tuiBridge := webui.NewTUIChatBridge(ag, &tuiWebchatSender{repl: repl})
-	webuiSrv.SetChatBridge(tuiBridge)
-	repl.SetWebUIBridge(tuiBridge)
-	// #5865: browser tabs answer ask-type gates through the bridge; the REPL
-	// turns the response into a tea message resolved by the Model.
-	tuiBridge.SetInteractionResponder(repl.ResolveWebUIInteraction)
-	// 会话切换执行面注入(webui 发起,实际切换由 TUI resume 全链执行)
-	webuiSrv.SetTunnelStatusFn(repl.TunnelStatusSnapshot)
-	webuiSrv.SetCronListFn(func() []webui.CronJobView {
-		jobs := repl.CronJobsSnapshot()
-		out := make([]webui.CronJobView, 0, len(jobs))
-		for _, j := range jobs {
-			p := j.Prompt
-			if len(p) > 120 {
-				p = p[:120] + "\u2026"
-			}
-			out = append(out, webui.CronJobView{ID: j.ID, CronExpr: j.CronExpr, Prompt: p, Recurring: j.Recurring, Paused: j.Paused, CreatedAt: j.CreatedAt.Format("2006-01-02T15:04:05Z07:00")})
-		}
-		return out
-	})
-	webuiSrv.SetSessionSwitchFn(repl.RequestSessionSwitch)
-	// 聊天三能力(模型/effort/mode)注入:webui 复用 TUI slash 命令全链
-	webuiSrv.SetChatCommandFn(repl.SubmitCommand)
-	webuiSrv.SetChatControlsFn(repl.ChatControlsSnapshot)
-	// usage/plugins 数据面(#5714 收口):均不依赖 TUI 面板态——
-	// plugins=pluginMgr.Results() 即席读;usage=独立 usage.Service 即席探测
-	// (只探有 key 的 vendor,5s 超时;零 vendor 可探时返回显式空态)。
-	webuiSrv.SetPanelDataFn("plugins", func() any {
-		results := pluginMgr.Results()
-		items := make([]map[string]any, 0, len(results))
-		for _, r := range results {
-			status := "loaded"
-			if !r.Success {
-				status = "failed"
-			}
-			items = append(items, map[string]any{
-				"id": r.Name, "title": r.Name,
-				"subtitle": fmt.Sprintf("%s (%d tools)", status, len(r.Tools)),
-				"badges":   []string{status},
-			})
-		}
-		return map[string]any{"kind": "list-detail", "items": items}
-	})
-	webuiSrv.SetPanelDataFn("usage", func() any {
-		svc := usage.NewService()
-		type target struct{ vendor, baseURL, key string }
-		targets := make([]target, 0, len(cfg.Vendors))
-		for vname, v := range cfg.Vendors {
-			for ename, ep := range v.Endpoints {
-				if ep.BaseURL == "" || ep.APIKey == "" {
-					continue
-				}
-				targets = append(targets, target{vname, ep.BaseURL, ep.APIKey})
-				_ = ename
-			}
-		}
-		if len(targets) == 0 {
-			return map[string]any{"kind": "stats", "sections": []any{}, "emptyReason": "no vendor with API key configured"}
-		}
-		metrics := make([]map[string]string, 0, len(targets))
-		for _, tg := range targets {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			info, err := svc.Get(ctx, tg.vendor, tg.baseURL, tg.key)
-			cancel()
-			if err != nil || info == nil {
-				metrics = append(metrics, map[string]string{"label": tg.vendor, "value": "unavailable"})
-				continue
-			}
-			val := "n/a"
-			if info.Balance != nil {
-				val = fmt.Sprintf("%.2f", *info.Balance)
-			}
-			metrics = append(metrics, map[string]string{"label": tg.vendor, "value": val})
-		}
-		return map[string]any{
-			"kind":     "stats",
-			"sections": []map[string]any{{"title": "Vendor Usage", "metrics": metrics}},
-		}
-	})
-	webuiSrv.SetPanelDataFn("memory", func() any {
-		entries, err := core.AutoMemory.ListDetailed()
-		if err != nil {
-			return map[string]any{"kind": "list-detail", "items": []any{}, "error": err.Error()}
-		}
-		items := make([]map[string]any, 0, len(entries))
-		for _, e := range entries {
-			items = append(items, map[string]any{"id": e.Key, "title": e.Key, "subtitle": fmt.Sprintf("%d uses", e.Uses), "badges": []string{fmt.Sprintf("%d uses", e.Uses)}})
-		}
-		return map[string]any{"kind": "list-detail", "items": items}
-	})
-	webuiSrv.SetPanelDataFn("tags", func() any {
-		sessions, err := store.List()
-		if err != nil {
-			return map[string]any{"kind": "list-detail", "items": []any{}, "error": err.Error()}
-		}
-		counts := map[string]int{}
-		for _, ses := range sessions {
-			for _, t := range ses.Tags {
-				counts[t]++
-			}
-		}
-		type tagItem struct {
-			name  string
-			count int
-		}
-		list := make([]tagItem, 0, len(counts))
-		for t, n := range counts {
-			list = append(list, tagItem{t, n})
-		}
-		sort.Slice(list, func(i, j int) bool { return list[i].name < list[j].name })
-		items := make([]map[string]any, 0, len(list))
-		for _, it := range list {
-			items = append(items, map[string]any{"id": it.name, "title": it.name, "subtitle": fmt.Sprintf("%d sessions", it.count)})
-		}
-		return map[string]any{"kind": "list-detail", "items": items}
-	})
-	webuiSrv.SetPanelDataFn("stats", func() any {
-		st := repl.RuntimeStatus()
-		return map[string]any{
-			"kind": "stats",
-			"sections": []map[string]any{{
-				"title": "Runtime",
-				"metrics": []map[string]string{
-					{"label": "Workspace", "value": st.Workspace},
-					{"label": "PID", "value": fmt.Sprintf("%d", st.PID)},
-					{"label": "Model", "value": st.Vendor + "/" + st.Model},
-					{"label": "Mode", "value": st.PermissionMode},
-					{"label": "Context", "value": fmt.Sprintf("%d", st.ContextWindow)},
-				},
-			}},
-		}
-	})
-	// 插入消息队列:三事件广播(append/dequeue/clear)+连接时快照
-	repl.SetQueueNotifyFn(webuiSrv.EmitQueueEvent)
-	webuiSrv.SetQueueSnapshotFn(repl.QueuedSubmissions)
-
-	// 子代理实时流一等接线(§6.1):manager 回调构造 StreamEvent 广播进总线,
-	// TUI/webui/桌面共用同一契约(webui WS 由 streamEventToJSON 转 subagent_delta 帧)
-	subMgr.SetOnStreamText(func(agentID, text string) {
-		tuiBridge.BroadcastEvent(provider.StreamEvent{
-			Type:     provider.StreamEventSubagentDelta,
-			Subagent: &provider.SubagentEvent{ID: agentID, Kind: "text", Text: text},
-		})
-	})
-	subMgr.SetOnReasoning(func(agentID, text string) {
-		tuiBridge.BroadcastEvent(provider.StreamEvent{
-			Type:     provider.StreamEventSubagentDelta,
-			Subagent: &provider.SubagentEvent{ID: agentID, Kind: "reasoning", Text: text},
-		})
-	})
-
-	webuiSrv.SetRestartFn(func() {
-		repl.InjectRestart()
-	})
-
-	trace.Mark("wire webui callbacks")
-
-	actualAddr, webuiErr := webuiSrv.Start("127.0.0.1:0")
-	if webuiErr != nil {
-
-		debug.Log("root", "webui failed to start: %v", webuiErr)
-	} else {
-		defer webuiSrv.Close()
-
-		repl.SetWebUIReadyAddr(actualAddr, webuiSrv.Token())
-		// /webui tunnel 控制器:etunnel 隧道映射本 WebUI 到公网(../et SDK)
-		tunnelCtl := &webui.TunnelCtl{}
-		repl.SetWebUITunnelCtl(tunnelCtl)
-
-		repl.SetWorkingDir(workingDir)
-		webuiSrv.SetStatusFn(repl.RuntimeStatus)
-
-		actualSessionID := resumeID
-		if actualSessionID == "__new__" || actualSessionID == "" {
-			actualSessionID = ""
-		}
-
-		repl.SetInitialSessionID(actualSessionID, cfg.DefaultMode)
-
-		if actualSessionID != "" {
-			if err := runfile.Write(runfile.PortFile{
-				Addr:      actualAddr,
-				Token:     webuiSrv.Token(),
-				PID:       os.Getpid(),
-				SessionID: actualSessionID,
-				Workspace: workingDir,
-				Mode:      cfg.DefaultMode,
-			}); err != nil {
-				debug.Log("root", "failed to write port file for session %s: %v", actualSessionID, err)
-			}
-		}
-
-		// #5860: the session-created callback (fires on EVERY SetSession,
-		// including resume) is the single confirmation point. #5872: a
-		// DIFFERENT id here is a legitimate session switch (Ctrl+L / /session),
-		// not a programming error - re-bind instead of tripping the
-		// ConfirmSession panic guard.
-		repl.SetSessionCreatedCallback(func(sessionID string) {
-			if prev := swarmMgr.SessionNamespace(); prev != "" && prev != sessionID {
-				swarmMgr.RebindSession(sessionID)
-				// Session-switch lifecycle: drop the previous session's
-				// worker->leader inbox so the new session's leader can never
-				// inherit reports addressed to the old one.
-				leaderInboxStore.DropSession(prev)
-			} else {
-				swarmMgr.ConfirmSession(sessionID)
-			}
-			repl.HandleSessionCreated(sessionID)
-		})
-
-		defer func() {
-			runfile.Remove(repl.CurrentSessionID())
-		}()
-
-		repl.SetPreExecCleanup(func() {
-
-			runfile.Remove(repl.CurrentSessionID())
-			if lanchatHub != nil {
-				lanchatHub.Close()
-			}
-		})
-	}
-	trace.Mark("start webui")
-
-	if resumeID != "" && resumeID != "__new__" {
-		repl.SetResumeID(resumeID)
-	}
-	if replPendingSessionLock != nil {
-		repl.SetSessionLock(replPendingSessionLock)
-	}
-
-	core.SetConfigUINotify(func() {
-		repl.OnConfigProviderChanged()
-	})
-
-	trace.Mark("before repl run")
-	return repl.Run()
 }
 
 type startupTrace struct {
@@ -1947,17 +1195,6 @@ func (t *startupTrace) Mark(label string) {
 	now := time.Now()
 	debug.Log("root", "startup timing %s %-44s delta=%s total=%s", t.name, label, now.Sub(t.last).Round(time.Millisecond), now.Sub(t.start).Round(time.Millisecond))
 	t.last = now
-}
-
-type tuiWebchatSender struct {
-	repl *tui.REPL
-}
-
-func (s *tuiWebchatSender) SendWebchatMessage(text string, images []provider.ContentBlock) {
-	if s.repl == nil {
-		return
-	}
-	s.repl.InjectWebchatMessage(text, images)
 }
 
 func a2aAPIKey(cfg *config.Config) string {
@@ -2354,24 +1591,6 @@ func init() {
 // does), which is how non-repository workspaces read as repositories.
 func detectGitStatus(workingDir string) string {
 	return agentruntime.GitStatusSummary(workingDir)
-}
-
-func toTuiMCPInfos(infos []plugin.MCPServerInfo) []tui.MCPInfo {
-	out := make([]tui.MCPInfo, 0, len(infos))
-	for _, info := range infos {
-		out = append(out, tui.MCPInfo{
-			Name:          info.Name,
-			ToolNames:     info.ToolNames,
-			PromptNames:   info.PromptNames,
-			ResourceNames: info.ResourceNames,
-			Connected:     info.Status == plugin.MCPStatusConnected,
-			Pending:       info.Status == plugin.MCPStatusPending,
-			Error:         info.Error,
-			Transport:     info.Transport,
-			Migrated:      info.Migrated,
-		})
-	}
-	return out
 }
 
 func writerIsTerminal(w io.Writer) bool {

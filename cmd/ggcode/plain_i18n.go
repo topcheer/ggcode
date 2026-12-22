@@ -9,6 +9,8 @@ import (
 
 var plainCatalogs = map[uilang.Language]map[string]string{
 	uilang.LangEnglish: {
+		"home.warn.title":    "⚠  You are in your HOME directory",
+		"home.warn.message":  "ggcode works best when launched inside a project directory.\nRunning in HOME may expose personal files and produce noisy results.\n\nPlease cd into your project folder and try again.",
 		"banner":             "ggcode linear frontend (no TUI) - /help for commands, Ctrl-D to exit",
 		"askuser.off":        "[plain] ask_user disabled - the agent ends its turn and you answer by typing the next line",
 		"notice":             "[notice]",
@@ -78,6 +80,8 @@ var plainCatalogs = map[uilang.Language]map[string]string{
 		"setkey.savefail":    "[plain] api key set but not persisted:",
 	},
 	uilang.LangZhCN: {
+		"home.warn.title":    "⚠  你正在 HOME 目录下启动",
+		"home.warn.message":  "ggcode 在项目目录下运行效果最佳。\n在 HOME 目录运行可能会暴露个人文件并产生嘈杂的结果。\n\n请先 cd 到你的项目目录再启动。",
 		"banner":             "ggcode 线性前端（无 TUI）- /help 查看命令，Ctrl-D 退出",
 		"askuser.off":        "[plain] ask_user 已禁用 - 模型结束回合后，输入下一行即是你的回答",
 		"notice":             "[提示]",

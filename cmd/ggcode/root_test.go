@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -253,38 +252,6 @@ func TestGroupResumePickerSessionsGroupsCurrentWorkspaceFirst(t *testing.T) {
 	}
 	if len(otherGroup) != 1 || otherGroup[0].ID != "other-newest" {
 		t.Fatalf("unexpected other workspace grouping: %+v", otherGroup)
-	}
-}
-
-func TestResumePickerPaginatesEachGroupSeparately(t *testing.T) {
-	current := filepath.Join(string(filepath.Separator), "work", "current")
-	other := filepath.Join(string(filepath.Separator), "work", "other")
-	var sessions []*session.Session
-	for i := 0; i < 7; i++ {
-		sessions = append(sessions, &session.Session{ID: fmt.Sprintf("current-%d", i), Title: fmt.Sprintf("Current %d", i), Workspace: current})
-	}
-	for i := 0; i < 6; i++ {
-		sessions = append(sessions, &session.Session{ID: fmt.Sprintf("other-%d", i), Title: fmt.Sprintf("Other %d", i), Workspace: other})
-	}
-	currentGroup, otherGroup := groupResumePickerSessions(sessions, current)
-	model := newResumePickerModel(currentGroup, otherGroup, current)
-	if got := len(model.visibleItemsForGroup(resumePickerCurrentWorkspace)); got != 5 {
-		t.Fatalf("current first page count = %d, want 5", got)
-	}
-	if got := len(model.visibleItemsForGroup(resumePickerOtherWorkspaces)); got != 5 {
-		t.Fatalf("other first page count = %d, want 5", got)
-	}
-	model.turnPage(1)
-	currentItems := model.visibleItemsForGroup(resumePickerCurrentWorkspace)
-	if len(currentItems) != 2 || currentItems[0].session.ID != "current-5" {
-		t.Fatalf("unexpected current second page: %+v", currentItems)
-	}
-	model.cursorGroup = resumePickerOtherWorkspaces
-	model.cursorIndex = 0
-	model.turnPage(1)
-	otherItems := model.visibleItemsForGroup(resumePickerOtherWorkspaces)
-	if len(otherItems) != 1 || otherItems[0].session.ID != "other-5" {
-		t.Fatalf("unexpected other second page: %+v", otherItems)
 	}
 }
 

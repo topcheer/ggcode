@@ -286,11 +286,11 @@ func registerOpenTUILanChatTool(registry *toolpkg.Registry, hub *lanchat.Hub, cf
 }
 
 // tui2RestartArgs builds the command line for an exec handoff from the opentui
-// shell. Every restart path (manual /restart, /update, workspace/profile switch)
-// must preserve the frontend flag; update used to omit --tui=opentui and fell
-// back to the legacy Bubble Tea UI after restarting.
+// shell. The opentui frontend is the default, so no frontend flag is passed;
+// an older install's handoff that still passes --tui=opentui is accepted as a
+// no-op by the flag (the Bubble Tea frontend it used to select was removed).
 func tui2RestartArgs(configPath, resumeID string, bypass bool) []string {
-	args := []string{"--tui=opentui"}
+	args := []string{}
 	if configPath != "" {
 		args = append(args, "--config", configPath)
 	}
@@ -363,7 +363,7 @@ func applyPreparedUpdate(ctx context.Context, svc updatePreparer, resume string,
 	return fmt.Sprintf("Update %s prepared; restarting ggcode…", prepared.Version), nil
 }
 
-// runOpenTUI is the default opentui frontend (legacy Bubble Tea is selected with --tui=bubbletea). It reuses the same agent,
+// runOpenTUI is the opentui frontend (the only TUI; --plain is the line-oriented frontend). It reuses the same agent,
 // permission policy, and session store as the Bubble Tea REPL, wiring them
 // through tui2.AgentBackend.
 func runOpenTUI(
