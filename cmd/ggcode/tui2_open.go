@@ -44,7 +44,6 @@ import (
 	"github.com/topcheer/ggcode/internal/swarm"
 	"github.com/topcheer/ggcode/internal/task"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
-	legacytui "github.com/topcheer/ggcode/internal/tui"
 	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/ggcode/internal/tunnel"
 	"github.com/topcheer/ggcode/internal/update"
@@ -1888,7 +1887,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		wireOpenTUIA2AIntrospector(deps.a2aServer, deps.subMgr, m, deps.taskMgr, currentSessionID, workingDir)
 	})
 	if ag != nil {
-		legacytui.SetupReflection(ag, func() *cron.Scheduler { return cronScheduler })
+		agentruntime.SetupReflection(ag, func() *cron.Scheduler { return cronScheduler })
 	}
 	wireOpenTUIExternalTools(registry, sh, deps, cfg, shareHost)
 	if deps.acpMgr != nil {

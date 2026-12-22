@@ -718,7 +718,7 @@ func NewModel(a *agent.Agent, policy permission.PermissionPolicy) Model {
 	}
 
 	if a != nil {
-		setupReflection(a, m.cronSchedulerLive)
+		agentruntime.SetupReflection(a, m.cronSchedulerLive)
 	}
 
 	// Shared live share-face store: initialized exactly once here so every

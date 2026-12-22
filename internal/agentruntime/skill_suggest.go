@@ -1,4 +1,4 @@
-package tui
+package agentruntime
 
 import (
 	"fmt"
@@ -10,7 +10,9 @@ import (
 	"github.com/topcheer/ggcode/internal/memory"
 )
 
-const skillSuggestMemoryKey = "skill-suggestions"
+// SkillSuggestMemoryKey is the project auto-memory key the run-reflection
+// pipeline records skill suggestions under (/skill suggest | accept).
+const SkillSuggestMemoryKey = "skill-suggestions"
 
 const skillSuggestCap = 20
 
@@ -38,7 +40,7 @@ func skillSuggestionText(stats agent.RunStats) string {
 	if i := strings.IndexAny(task, "\n"); i >= 0 {
 		task = task[:i]
 	}
-	task = truncateSuggestion(task, 120)
+	task = TruncateSuggestion(task, 120)
 	tools := topToolCalls(stats.ToolCalls, 3)
 	var b strings.Builder
 	fmt.Fprintf(&b, "- [%s] %s", time.Now().UTC().Format("2006-01-02"), task)
@@ -76,7 +78,7 @@ func suggestionEvidenceTail(stats agent.RunStats) string {
 	if n := len(stats.SuccessfulCommands); n > 0 {
 		cmds := make([]string, 0, 2)
 		for _, c := range stats.SuccessfulCommands {
-			cmds = append(cmds, truncateSuggestion(strings.TrimSpace(c), 60))
+			cmds = append(cmds, TruncateSuggestion(strings.TrimSpace(c), 60))
 			if len(cmds) == 2 {
 				break
 			}
@@ -86,7 +88,7 @@ func suggestionEvidenceTail(stats agent.RunStats) string {
 	return strings.Join(parts, "; ")
 }
 
-func truncateSuggestion(s string, max int) string {
+func TruncateSuggestion(s string, max int) string {
 	r := []rune(s)
 	if len(r) <= max {
 		return s
@@ -106,9 +108,9 @@ func suggestSkillFromRun(workingDir string, stats agent.RunStats, repeatedTask b
 		return
 	}
 
-	existing, err := autoMem.LoadKey(skillSuggestMemoryKey)
+	existing, err := autoMem.LoadKey(SkillSuggestMemoryKey)
 	if err != nil {
-		debug.Log("tui", "skill-suggest: failed to load existing, skipping save: %v", err)
+		debug.Log("reflection", "skill-suggest: failed to load existing, skipping save: %v", err)
 		return
 	}
 	line := skillSuggestionText(stats)
@@ -116,15 +118,15 @@ func suggestSkillFromRun(workingDir string, stats agent.RunStats, repeatedTask b
 		return
 	}
 	merged := mergeSkillSuggestions(existing, line)
-	if err := autoMem.SaveMemoryWithSource(skillSuggestMemoryKey, merged, "skill-suggest"); err != nil {
-		debug.Log("tui", "skill-suggest: save failed: %v", err)
+	if err := autoMem.SaveMemoryWithSource(SkillSuggestMemoryKey, merged, "skill-suggest"); err != nil {
+		debug.Log("reflection", "skill-suggest: save failed: %v", err)
 		return
 	}
-	debug.Log("tui", "skill-suggest: recorded recurring-workflow suggestion")
+	debug.Log("reflection", "skill-suggest: recorded recurring-workflow suggestion")
 }
 
 func mergeSkillSuggestions(existing, line string) string {
-	taskKey := suggestionTaskKey(line)
+	taskKey := SuggestionTaskKey(line)
 	var kept []string
 	if s := strings.TrimSpace(existing); s != "" {
 		for _, l := range strings.Split(s, "\n") {
@@ -132,7 +134,7 @@ func mergeSkillSuggestions(existing, line string) string {
 			if l == "" || strings.HasPrefix(l, "#") {
 				continue
 			}
-			if suggestionTaskKey(l) == taskKey {
+			if SuggestionTaskKey(l) == taskKey {
 				continue
 			}
 			kept = append(kept, l)
@@ -145,7 +147,7 @@ func mergeSkillSuggestions(existing, line string) string {
 	return strings.Join(kept, "\n")
 }
 
-func suggestionTaskKey(line string) string {
+func SuggestionTaskKey(line string) string {
 	s := line
 	if i := strings.Index(s, " (tools:"); i >= 0 {
 		s = s[:i]

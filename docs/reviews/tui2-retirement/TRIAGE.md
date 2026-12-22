@@ -214,6 +214,16 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6184 PR-C1 项目命令 | `.ggcode/commands` 的 `/name`：展开、补全、用量记录、2s 热重载；IM 侧不可达 | `F1` `S1#86` `S2#76` | v1.3.320 |
 | #6185 PR-L1 LAN chat 收件箱 | 入站消息进 transcript + 未读 + `#` 回复预填、对端 agent DM 审批弹窗（enter/a/t/n/方向键/esc）、`/lanchat approvals`、批准后本地起一轮 | `S4#33` `S4#35` `F7` | v1.3.321 |
 | #6186 PR-C3 跟进 | `/help`（中英）与补全追上 `/regen` `/skill` 新 `/clear`；`/regen` 压缩期守卫；LAN 收件箱与 `/regen` `/skill` 文案过 `trUI`；`y` 批准；`/lanchat approvals` 被占时 toast；文档：内置命令优先于同名文件 | #6183/#6184/#6185 评审的非阻塞项 | v1.3.322 |
-| PR-L2 LAN chat 对齐（本 PR） | 回执/上下线/改昵称进 `/lanchat` 面板的 Events 段；运行期 `SetAgentBusy`；一轮结束向对端发 Completed/NotCompleted 回执（两条批准路径）；打开面板清未读；`PendingApprovals` 读时清理过期项 | U6 的"回执"、§2 评审遗留 | v1.3.323 |
+| #6187 PR-L2 LAN chat 对齐 | 回执/上下线/改昵称进 `/lanchat` 面板的 Events 段（改昵称的 A→A 噪音过滤，行宽 400 runes 上限）；运行期 `SetAgentBusy`；一轮结束向对端发 Completed/NotCompleted 回执（失败与取消都是 NotCompleted，两条批准路径）；打开面板清未读；`PendingApprovals` 读时清理过期项 | U6 的"回执"、§2 评审遗留 | v1.3.323 |
+| #6188 PR-K2 任务板持久化 | 任务板随会话存取（与旧 TUI 同一 `TasksJSON`/`TasksEnvJSON` 字段，跨前端可往返）；切换/`/new`/branch 前快照；恢复时对账提示层 | `S2#90` `S2#91` `S3#38` | v1.3.324 |
+| #6190 Phase 0 B2 语言词汇 | `Language`/`Lang*`/`NormalizeLanguage` 迁到中立的 `internal/uilang`（旧包保留别名）；plain 模式不再 import 旧包；tui2 `/lang` 接受旧版地区变体（`zh_CN` `zh_Hans` `cn` `zh-hk` `tw` …） | Phase 0 B2（`S6#86` 的一部分） | v1.3.325 |
+| Phase 0 B1 反思流水线（本 PR） | `SetupReflection` 及其 skill 建议/漏用技能/snippet 蒸馏/经验记录从 `internal/tui` 迁到 `internal/agentruntime`；tui2 与旧 TUI 共用同一函数；`cmd/ggcode/tui2_open.go` 不再 import 旧包 | Phase 0 B1（`S6#40`） | v1.3.327 |
 
-**未关闭、仍按 §4 排队**：PR-K1（崩溃恢复/种子/cron 绑定/SIGHUP）、PR-K2（任务板持久化 + compact 钩子）、PR-R2/R1（实时反馈）、PR-N、PR-IM，以及 `S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
+**Phase 0 进度**：B1 ✅（本 PR）、B2 ✅（#6190）、B3 未开始（非 TTY 向导 / dumb picker 改走 tui2 或纯文本）、B4 删除时同步。
+
+**未关闭、仍按 §4 排队**：PR-K1（#6191，评审中：崩溃恢复/种子/cron 绑定/SIGHUP/退出清理）、PR-R2/R1（实时反馈）、PR-N、PR-IM，以及 `S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
+
+**交叉评审遗留（非阻塞，P2 排期）**：
+- PR-L2（#6187）：`noteApproved` 在 submit 之前置位，压缩期丢弃已批准提示词会让下一轮 unrelated 的运行误发 Completed；hub `HandlePresence` 无条件覆盖 endpoint（`hub.go:910`，应加 `p.Endpoint != ""` 守卫）。
+- PR-K2（#6188）：`SnapshotTaskBoard` 解锁后重读 `b.ses`（非原子，目前无害）；每次切换两次 `CaptureEnvFingerprint`（各 ≤8 次 git spawn）跑在 UI 线程；detached HEAD 显示 "HEAD" 而非旧版的 "(detached)"；`persistEligible` 门无测试；对账提示文案仅英文（面向模型，与旧版一致）。
+- PR-B2（#6190）：`uilang` 的 `"zh_hans"` 分支不可达（`_`→`-` 先行，原样搬运）；`shell.go` 的英文门禁未剥 `.UTF-8` 后缀（`en_US.UTF-8` 仍被拒，主分支原本两者都拒）。

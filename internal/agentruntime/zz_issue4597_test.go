@@ -1,4 +1,4 @@
-package tui
+package agentruntime
 
 import (
 	"os"

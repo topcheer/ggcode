@@ -1,4 +1,4 @@
-package tui
+package agentruntime
 
 import (
 	"fmt"
@@ -141,7 +141,7 @@ func memLoadSkillKey(dir string) (string, error) {
 	if m == nil {
 		return "", fmt.Errorf("no store")
 	}
-	return m.LoadKey(skillSuggestMemoryKey)
+	return m.LoadKey(SkillSuggestMemoryKey)
 }
 
 func TestSkillSuggestionTextFlagsRecovered(t *testing.T) {
@@ -155,5 +155,23 @@ func TestSkillSuggestionTextFlagsRecovered(t *testing.T) {
 	clean := skillSuggestionText(skillWorthyStats())
 	if strings.Contains(clean, "recovered") {
 		t.Fatalf("clean run should not carry recovery flag, got: %s", clean)
+	}
+}
+
+func TestSuggestionEvidenceTail(t *testing.T) {
+	stats := skillWorthyStats()
+	stats.FilesEdited = []string{"/a/b/main.go", "/a/b/util.go", "/c/d.go", "/e/f.go"}
+	stats.SuccessfulCommands = []string{"go build ./...", "go test ./util/ -count=1"}
+	tail := suggestionEvidenceTail(stats)
+	if !strings.Contains(tail, "files: main.go,util.go,d.go") {
+		t.Errorf("files tail wrong: %q", tail)
+	}
+	if !strings.Contains(tail, "cmds: go build ./...") {
+		t.Errorf("cmds tail wrong: %q", tail)
+	}
+
+	line := "- [2026-10-02] tidy (tools: edit_file; " + tail + ") - recurring workflow"
+	if k := SuggestionTaskKey(line); k != "tidy" {
+		t.Errorf("task key drifted: %q", k)
 	}
 }

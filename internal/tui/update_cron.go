@@ -6,13 +6,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/topcheer/ggcode/internal/agentruntime"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/tunnel"
 )
 
 func (m *Model) handleCronPromptMsg(msg cronPromptMsg) (Model, tea.Cmd) {
 
-	prompt := withDocSyncReminder(msg.Prompt)
+	prompt := agentruntime.WithDocSyncReminder(msg.Prompt)
 	ts := time.Now().Format("15:04:05")
 
 	if !m.loading && !m.projectMemoryLoading {
