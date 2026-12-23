@@ -147,6 +147,51 @@ type ConnectConfigInfo struct {
 	ContextWindow, MaxTokens                   int
 }
 
+// PCInfo is the /pc page's view of the PrivateClaw relay adapter and its
+// sessions (A9, S4#16 F8). It never carries a session key or an invite
+// payload: the invite URI (which embeds the key) exists only in PCResult and
+// is shown only inside the QR dialog. Status is the adapter state the host
+// reads from the IM snapshot ("not running" | "idle" | "connecting" |
+// "connected" | "error" | "disconnected"; translated by the shell) and Relay
+// is the relay host shown once in the list title.
+type PCInfo struct {
+	Adapter   string
+	Relay     string
+	Status    string
+	LastError string // redacted by the host; shown next to Status "error"
+	Sessions  []PCSessionRow
+}
+
+// PCSessionRow is one relay session as the list shows it.
+type PCSessionRow struct {
+	SessionID        string
+	Label            string
+	State            string // "awaiting_hello" | "active" (translated by the shell)
+	GroupMode        bool
+	ParticipantCount int
+	ExpiresAt        time.Time
+	Expired          bool
+	Bound            bool // bound to this workspace
+}
+
+// PCRequest is one /pc operation: Op is "create" | "renew" | "close" | "bind" |
+// "unbind"; SessionID names the row (create has none); Label and Group are the
+// create form's fields.
+type PCRequest struct {
+	Op        string
+	SessionID string
+	Label     string
+	Group     bool
+}
+
+// PCResult is the outcome of a /pc operation handed back to the UI goroutine.
+// InviteURI is a credential (it embeds the session key): it is only ever
+// passed to the QR dialog, never to a row, a toast, the status line or a log.
+type PCResult struct {
+	SessionID string
+	InviteURI string `json:"-"`
+}
+
 // SessionSearchHit is one cross-session content match shown by /search.
 type SessionSearchHit struct {
 	SessionID string

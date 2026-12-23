@@ -379,6 +379,11 @@ im:
 
 IM adapters (QQ, Telegram, Discord, Slack, DingTalk, Feishu, etc.) are configured at runtime via the TUI or daemon. See [IM Integration](./im-integration.md) for details.
 
+PrivateClaw (relay sessions for the phone / desktop app) needs no adapter entry
+by default; a configured entry takes `extra.relay_base_url` (or `relay_url`),
+`extra.provider_label`, `extra.session_ttl_ms` and `extra.welcome_message`. Its
+sessions are managed with `/pc` - see [PrivateClaw](./privateclaw.md).
+
 ## Memory
 
 Memory v2: durable memories (global + project) are no longer injected into

@@ -46,7 +46,7 @@
 | F5 | **"始终允许"语义**：旧 `a` = 按命令前缀生成规则（`npm test*`）持久化到 `rules.json` | `commands_slash.go:281-328, 838-850`、`permission.SaveRules` | `a` = 整个工具会话级放行（`backend_agent.go:431-442`）；`p` = 内存 map，UI 标 "project" 但重启即丢（`dialogs.go:484-500`）；无任何 `SaveRules` | S3#3 |
 | F6 | **IM 远程命令安全门**：`im.remote_dangerous_commands` 门禁（#2185）、IM 斜杠命令走 IM 注册表并回执到频道 | `im_bridge.go`、`commands_slash_im.go` | IM 发来的 `/xxx` 直接进本地 dispatcher（`tui2_approval_bridge.go:106-137` → `shell.go:1980-1986` → `slash.go:254`）：`/mode bypass` 无门禁、`/quit` 能远程退出 TUI、频道无回执；`/listim /muteim /muteall /muteself` 缺 | S3#21, S4#28/22 |
 | F7 | **LAN chat 对端 agent 的 DM 审批弹窗**（Enter 批准 / A 始终 / T 信任节点 / N 拒绝） | `lanchat_panel.go:101, 377-456` | 只接了 `SetOnAutoApprove`（`tui2_open.go:3801`）；未注册 `onApprovalReq`，待审请求在 hub 侧超时（`hub.go:2287-2290`） | S4#35 |
-| F8 | **PrivateClaw `/pc` 会话管理**（list/create/QR/renew/close/bind） | `pc_panel.go:43-320` | 无任何 tui2 代码；`PARITY_AUDIT` 写的"superseded-by /im"不成立 | S4#16 |
+| F8 | **PrivateClaw `/pc` 会话管理**（list/create/QR/renew/close/bind） | `pc_panel.go:43-320` | 无任何 tui2 代码；`PARITY_AUDIT` 写的"superseded-by /im"不成立。**done（#6240）**：tui2 原生 `/pc` 面板 | S4#16 |
 
 ## 4. 应修复（去重后按域）
 
@@ -107,7 +107,7 @@
 
 | `PARITY_AUDIT.md` 条目 | 实际 |
 |---|---|
-| `/pc` superseded-by `/im` | tui2 无 PrivateClaw 代码（F8） |
+| `/pc` superseded-by `/im` | tui2 无 PrivateClaw 代码（F8）→ 已补：tui2 原生 `/pc`（#6240） |
 | `/regen` `/regenerate` done (alias of `/retry`) | 语义不同：未丢弃上一条 assistant（4.1） |
 | `/skill` done | 只有 `/skill <name>` 插提示词；`suggest/accept` 缺 |
 | `/notify` done | 只有设置界面；通知从不触发（4.5） |
@@ -119,7 +119,7 @@
 
 **Phase 0 — 解耦（删前必做，小）**：B1 反思流水线迁 `agentruntime`；B2 语言枚举 + plain 文案迁中立包；B3 非默认路径的向导/picker 改走 tui2 或纯文本；B4 citestselect。验收：`go build ./...` 在 `internal/tui` 改名为 `_tui` 后仍通过（临时验证手法）。
 
-**Phase 1 — 功能阻塞（中）**：F1 自定义命令（含补全、热重载）；F2 图片提交；F5 规则持久化（`SaveRules` + 前缀规则 UI）；F6 IM 远程命令门禁与回执；F7 LAN chat 审批弹窗；F9 通知接线（`OnCompletion`/`OnInputNeeded`）——虽然 S6 标 should-fix，但它是长任务日常依赖，建议随 Phase 1 一起；F3/F4（provider 编辑、MCP OAuth）与 F8（PrivateClaw）按用户量排期，若决定放弃需在 release note 明示并删除对应文档。
+**Phase 1 — 功能阻塞（中）**：F1 自定义命令（含补全、热重载）；F2 图片提交；F5 规则持久化（`SaveRules` + 前缀规则 UI）；F6 IM 远程命令门禁与回执；F7 LAN chat 审批弹窗；F9 通知接线（`OnCompletion`/`OnInputNeeded`）——虽然 S6 标 should-fix，但它是长任务日常依赖，建议随 Phase 1 一起；F3/F4（provider 编辑、MCP OAuth）与 F8（PrivateClaw）按用户量排期，若决定放弃需在 release note 明示并删除对应文档。（F8 已落地：tui2 原生 `/pc`，#6240。）
 
 **Phase 2 — 应修复 P0（中）**：会话 PermissionMode 还原、cron 重绑、`/clear` 语义、`/regen` 语义、工具实时输出、技能/命令热重载、`runtime` 工具 provider、SIGHUP、statusline 脚本/OSC7501、i18n 至少把 9 种语言的旧目录导入 tui2（旧表是数据，可直接复用），其余按分片报告逐条勾。
 

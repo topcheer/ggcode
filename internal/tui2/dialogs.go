@@ -209,6 +209,10 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: s.OpenIM,
 		},
 		{
+			id: "pc.open", title: "PrivateClaw sessions", desc: "Create, invite, renew, close and bind PrivateClaw relay sessions (/pc)",
+			run: s.OpenPC,
+		},
+		{
 			id: "agents.open", title: "Agents & teams", desc: "Live subagent and swarm teammate streaming output (/agents)",
 			run: s.OpenAgents,
 		},
