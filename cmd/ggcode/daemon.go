@@ -558,11 +558,6 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 	defer intentionEngine.Stop()
 	agentruntime.RegisterIntentionTools(registry, intentionStore, intentionEngine)
 
-	idleMaint := agentruntime.ApplyIdleMaintenance(ag, cfg.Idle)
-
-	agentruntime.AttachIdleConsolidation(idleMaint, autoMem, workingDir)
-	defer idleMaint.Stop()
-
 	subMgr = subagent.NewManager(cfg.SubAgents)
 	defer subMgr.Shutdown()
 

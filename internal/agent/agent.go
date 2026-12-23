@@ -218,7 +218,6 @@ type Agent struct {
 	currentTool                currentToolCall
 	precompact                 *precompactState
 	precompactCooldownUntil    time.Time
-	idleMaint                  *IdleMaintainer
 	shutdownCtx                context.Context
 	shutdownCancel             context.CancelFunc
 	probeKey                   string
@@ -1242,22 +1241,6 @@ func (a *Agent) RunStream(ctx context.Context, userMsg string, onEvent func(prov
 	return a.RunStreamWithContent(ctx, content, onEvent, origin...)
 }
 
-func (a *Agent) SetIdleMaintainer(m *IdleMaintainer) {
-	if a == nil || m == nil {
-		return
-	}
-	a.mu.Lock()
-	a.idleMaint = m
-	a.mu.Unlock()
-}
-
-func (a *Agent) currentIdleMaintainer() *IdleMaintainer {
-	a.mu.Lock()
-	m := a.idleMaint
-	a.mu.Unlock()
-	return m
-}
-
 func userPromptForStatsSafe(content []provider.ContentBlock) string {
 	var sb strings.Builder
 	for _, b := range content {
@@ -1286,11 +1269,6 @@ func (a *Agent) RunStreamWithContent(ctx context.Context, content []provider.Con
 	debug.Log("agent", "RunStreamWithContent START content_blocks=%d", len(content))
 
 	a.getUserEditObserver().CheckTurnBoundary()
-
-	if im := a.currentIdleMaintainer(); im != nil {
-		im.RunBegin()
-		defer im.RunEnd()
-	}
 
 	defer func() {
 		if r := recover(); r != nil {

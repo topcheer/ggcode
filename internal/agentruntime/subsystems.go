@@ -3,15 +3,12 @@ package agentruntime
 import (
 	"context"
 	"path/filepath"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/acpclient"
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/cron"
-	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/intentions"
-	"github.com/topcheer/ggcode/internal/memory"
 	"github.com/topcheer/ggcode/internal/metrics"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -19,11 +16,6 @@ import (
 	"github.com/topcheer/ggcode/internal/swarm"
 	"github.com/topcheer/ggcode/internal/tool"
 )
-
-// User directive: default idle-maintenance window. Sleep-time compute (memory
-// consolidation sweep + pre-compact check) waits for this many minutes of
-// continuous inactivity before firing; overridable via idle.after_min.
-const defaultIdleAfterMin = 360
 
 func CronStorePaths(sessionID string) (sessionPath, legacyPath string) {
 	base := filepath.Join(config.HomeDir(), ".ggcode")
@@ -44,48 +36,6 @@ func NewSessionCronScheduler(sessionID, workingDir string, enqueue func(prompt s
 
 	scheduler.Load()
 	return scheduler
-}
-
-func ApplyIdleMaintenance(ag *agent.Agent, cfg config.IdleConfig) *agent.IdleMaintainer {
-	if ag == nil || !cfg.Enabled {
-		return nil
-	}
-	afterMin := cfg.AfterMin
-	if afterMin <= 0 {
-		// User directive: the old 10-minute floor fired sleep-time
-		// compute after any coffee-break pause in long-lived sessions. 6
-		// hours keeps it in the genuinely long-idle window; an explicit
-		// after_min still overrides.
-		afterMin = defaultIdleAfterMin
-	}
-	ratio := cfg.PrecompactRatio
-	if ratio <= 0 {
-		ratio = 0.6
-	}
-	m := agent.NewIdleMaintainer(time.Duration(afterMin)*time.Minute, ratio,
-		func() float64 {
-			cm := ag.ContextManager()
-			if cm == nil {
-				return 0
-			}
-			return cm.UsageRatio()
-		},
-		func() { ag.StartPreCompact() })
-	ag.SetIdleMaintainer(m)
-	m.Start()
-	return m
-}
-
-func AttachIdleConsolidation(m *agent.IdleMaintainer, autoMem *memory.AutoMemory, workingDir string) {
-	if m == nil || autoMem == nil {
-		return
-	}
-	m.SetMaintenance(func() {
-		report := autoMem.Consolidate(workingDir)
-		if report.Scanned > 0 {
-			debug.Log("memory", "idle re-consolidation: %s", report.String())
-		}
-	})
 }
 
 func RegisterCronTools(registry *tool.Registry, scheduler *cron.Scheduler) {

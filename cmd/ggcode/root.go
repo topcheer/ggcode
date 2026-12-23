@@ -564,6 +564,10 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	startupAssets := core.StartupAssets
 
 	startupNotices := core.StartupNotices
+	// S6#39 (D5): a config file that still carries a removed key (`idle:`)
+	// loads with that key ignored; surface the loader's notice once at
+	// startup, here and in --plain, like the MCP gate warnings.
+	startupNotices = append(startupNotices, config.DeprecatedKeyNotices()...)
 	// #5367: post-exec self-check. If this process was started by a restart
 	// exec, verify the running image matches the recorded intent and surface
 	// the actually-running revision (loud banner on mismatch).
