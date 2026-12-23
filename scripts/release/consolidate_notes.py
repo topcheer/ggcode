@@ -29,6 +29,8 @@ PREFIX_GROUP = {
 # keyword (lowercased substring of the bullet) -> group, applied when the prefix is
 # unknown or when the bullet carries no prefix.
 KEYWORD_GROUP = [
+    ("tui2 `/im`", "tui2"),
+    ("tui2 share panel", "tui2"),
     ("knight", "retirement"),
     ("run-reflection pipeline", "retirement"),
     ("tui2-retirement phase 0", "retirement"),
@@ -53,6 +55,23 @@ KEYWORD_GROUP = [
     ("tui2 layout", "tui2"),
     ("`desktop_control`", "tui2"),
 ]
+# tui2 `/im` and the share panel are tui2 features even when the bullet mentions the
+# legacy Bubble Tea TUI it restores parity with - they are tested before "bubble tea".
+
+# Upgrade-note bullets that are meaningless or false inside the merged release.
+UPGRADE_DROP_IF = [
+    "the legacy tui's behaviour is unchanged",
+    "bubble tea fallback",
+    "`#` unread-message prefill is deferred",
+]
+# Post-generation rewordings of folded sentences that read wrong in one release.
+HAND_FIXES = [
+    ("Since this release nothing reached it any more",
+     "Since the D1 entry-point removal nothing reached it any more"),
+    ("like the editor did before v1.3.311",
+     "like the editor did before this release's /im work"),
+]
+FOLDED = re.compile(r"v1\.3\.3(?:1[1-9]|[2-4][0-9]|5[0-5])\b")
 GROUPS = [
     ("retirement", "Legacy TUI retirement and Knight removal"),
     ("tui2", "Terminal UI (tui2)"),
@@ -88,11 +107,13 @@ def group_of(bullet):
 
 
 def fold_versions(text):
-    text = re.sub(r"\(v1\.3\.3[1-5][0-9]\)", "(this release)", text)
-    text = re.sub(r"\b(in|since|shipped in|from|until|landed in|of) v1\.3\.3[1-5][0-9]\b", r"\1 this release", text, flags=re.IGNORECASE)
-    text = re.sub(r"\(follow-up to v1\.3\.3[1-5][0-9],", "(follow-up to this release's earlier /im work,", text)
-    text = re.sub(r"the v1\.3\.3[1-5][0-9] note", "this release's note", text)
-    text = re.sub(r"v1\.3\.3[1-5][0-9]", "v1.3.311", text)
+    before310 = text.count("v1.3.310")
+    text = re.sub(r"\(v1\.3\.3(?:1[1-9]|[2-4][0-9]|5[0-5])\)", "(this release)", text)
+    text = re.sub(r"\b(in|since|shipped in|from|until|landed in|of) v1\.3\.3(?:1[1-9]|[2-4][0-9]|5[0-5])\b", r"\1 this release", text, flags=re.IGNORECASE)
+    text = re.sub(r"\(follow-up to v1\.3\.3(?:1[1-9]|[2-4][0-9]|5[0-5]),", "(follow-up to this release's earlier /im work,", text)
+    text = re.sub(r"the v1\.3\.3(?:1[1-9]|[2-4][0-9]|5[0-5]) note", "this release's note", text)
+    text = FOLDED.sub("v1.3.311", text)
+    assert text.count("v1.3.310") == before310, "v1.3.310 (the published release) must never be rewritten"
     return text
 
 
@@ -126,6 +147,11 @@ def main():
             if head is None:
                 continue
             h = head.lower()
+            if not (h.startswith("fixes") or h.startswith("highlights") or h.startswith("upgrade") or h.startswith("compare")):
+                # non-standard sections (e.g. the audit's "deliberately not
+                # carried over" list) are kept whole - prose paragraph included
+                extra[(head, ver)] = ["\n".join(body).strip()]
+                continue
             for b, cont in bullets(body):
                 item = [b] + cont
                 tail = []
@@ -135,6 +161,14 @@ def main():
                 if h.startswith("compare"):
                     continue
                 if h.startswith("upgrade"):
+                    if b.strip() == "- None.":
+                        continue
+                    m = re.match(r"- None\b[;.]?(?:\s*for users \([^)]*\))?\.?\s*", b)
+                    if m and m.end() < len(b):
+                        b = "- " + b[m.end():]
+                        text = "\n".join([b] + cont).rstrip()
+                    if any(k in text.lower() for k in UPGRADE_DROP_IF):
+                        continue
                     upgrades.append(text)
                 elif h.startswith("fixes") or h.startswith("highlights"):
                     g = group_of(b)
@@ -142,8 +176,7 @@ def main():
                         unmapped.append((ver, b[:90]))
                         g = "runtime" if not b.startswith("- tui2") else "tui2"
                     fixes[g].append(text)
-                else:
-                    extra.setdefault(head, []).append(text)
+
     if unmapped:
         print("UNMAPPED bullets (review the keyword table):", file=sys.stderr)
         for u in unmapped:
@@ -178,22 +211,37 @@ def main():
     if upgrades:
         o.append("## Upgrade notes")
         o.append("")
+        o.append("Most changes need no migration; only the items below do.")
+        o.append("")
         for it in upgrades:
             o.append(fold_versions(it))
         o.append("")
-    for head, items in extra.items():
-        o.append(f"## {head}")
-        o.append("")
+    heads = []
+    for (head, ver), items in extra.items():
+        if head not in heads:
+            heads.append(head)
+            o.append(f"## {head}")
+            o.append("")
         for it in items:
-            o.append(fold_versions(it))
-        o.append("")
+            if it:
+                o.append(fold_versions(it))
+                o.append("")
     o.append("## Compare")
     o.append("")
     o.append(f"- Full diff: https://github.com/topcheer/ggcode/compare/v1.3.310...{out}")
     o.append("")
     text = "\n".join(o)
+    for a, b in HAND_FIXES:
+        assert text.count(a) == 1, (a, text.count(a))
+        text = text.replace(a, b)
+    out_path = os.path.join(REL, f"{out}.md")
+    if os.path.exists(out_path):
+        first = open(out_path, encoding="utf-8").read(4096)
+        if first.startswith(f"# ggcode {out}") and "One release for everything merged since" in first:
+            sys.stderr.write(f"{out_path} is already the folded note; re-running would duplicate - rename it first\n")
+            sys.exit(2)
     if "--write" in sys.argv[4:]:
-        with open(os.path.join(REL, f"{out}.md"), "w", encoding="utf-8") as fh:
+        with open(out_path, "w", encoding="utf-8") as fh:
             fh.write(text)
     else:
         sys.stdout.write(text)

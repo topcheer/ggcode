@@ -24,4 +24,4 @@ tui2 work that replaced them.
 
 `docs/releases/v1.3.311.md` is the draft for the next release (the tag number is fixed at
 release time; if the release is numbered differently, rename the file to match the tag
-before tagging). The last published release is `v1.3.310`.
+before tagging and update the `# ggcode vX.Y.Z` heading and the Compare link inside it). The last published release is `v1.3.310`.
