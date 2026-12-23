@@ -158,6 +158,11 @@ type tui2RuntimeDeps struct {
 	core                *agentruntime.InteractiveRuntimeCore
 	acpMgr              *acpclient.ClientManager
 	refreshSystemPrompt func()
+	// shareBroker returns the broker of the active mobile share (nil when
+	// none) so the runtime wiring can mirror sub-agent/teammate activity to
+	// the phone without owning the share host (D4, S4#43 S4#54). Filled by
+	// runOpenTUI once the host exists.
+	shareBroker func() *tunnel.Broker
 }
 
 // newOpenTUITunnelHost returns the runtime-owned tunnel host. The host is
@@ -505,6 +510,7 @@ func runOpenTUI(
 	streamMgr := stream.NewManager(cfg.Stream)
 	shareHost := newOpenTUITunnelHost(deps.core)
 	defer shareHost.StopShare()
+	deps.shareBroker = shareHost.ShareBroker
 	bindOpenTUITunnelSession(shareHost, ses, store, backend, cfg, workingDir)
 	var shareMu sync.Mutex
 	if cfg != nil {
@@ -3762,6 +3768,10 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	if leaderInbox != nil {
 		sh.StartLeaderInboxIdleWake(leaderInbox, openTUISessionIDGetter(ag, resumeID))
 	}
+	// D4 (S4#43 S4#54): sub-agent/teammate activity is mirrored to the mobile
+	// share. The managers keep one callback per hook, so the projection is
+	// called from the callbacks installed below, right after each TUI update.
+	subagentTunnel := wireOpenTUISubagentTunnel(nil, deps.shareBroker)
 	if deps.subMgr != nil {
 		deps.subMgr.SetOnUpdate(func(sa *subagent.SubAgent) {
 			if sa == nil {
@@ -3771,6 +3781,8 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 				ID: sa.ID, Name: sa.Name, Kind: "subagent",
 				Status: string(sa.Status), CurrentTool: sa.CurrentTool,
 			})
+			// D4 (S4#43 S4#54): the same agent reaches the mobile share.
+			subagentTunnel.onUpdate(sa)
 		})
 		deps.subMgr.SetOnComplete(func(sa *subagent.SubAgent) {
 			if sa == nil {
@@ -3795,20 +3807,26 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			// TUI2-hosted WebUI closes the sub-agent stream. Exactly-once is
 			// enforced by the shell (cancel + backfill double-Complete).
 			sh.EmitAgentDone(sa.ID, text, isErr)
+			// D4 (S4#43 S4#54): the phone gets a bounded summary, not the body.
+			subagentTunnel.onComplete(sa)
 		})
 		deps.subMgr.SetOnStreamText(func(id, text string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "streaming", StreamKind: "text", Text: text})
 			sh.EmitAgentDelta(id, "text", text)
+			subagentTunnel.onStreamText(id, text)
 		})
 		deps.subMgr.SetOnReasoning(func(id, text string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "thinking", StreamKind: "reasoning", Text: text})
 			sh.EmitAgentDelta(id, "reasoning", text)
+			subagentTunnel.onReasoning(id, text)
 		})
 		deps.subMgr.SetOnToolCall(func(id, toolID, toolName, displayName, args, detail string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "working", CurrentTool: toolName})
+			subagentTunnel.onToolCall(id, toolID, toolName, displayName, args, detail)
 		})
 		deps.subMgr.SetOnToolResult(func(id, toolID, toolName, displayName, detail, result string, isError bool) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "working"})
+			subagentTunnel.onToolResult(id, toolID, toolName, displayName, detail, result, isError)
 		})
 		deps.subMgr.SetOnSystem(func(id, text string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Text: "\n" + text + "\n"})
@@ -3937,6 +3955,7 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		return
 	}
 	swarmMgr.JournalsEnabled = true
+	subagentTunnel.setSwarmMgr(swarmMgr)
 	swarmMgr.SetWorkingDir(workingDir)
 	if leaderInbox != nil {
 		// US3 fallback: a teammate's completion note whose team leader is not
@@ -4049,6 +4068,8 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		// HandleAgentUpdate stays the TUI path; the fan-out mirrors only what
 		// the TUI itself applied (idle without a result only parks a teammate).
 		emitSwarmAgentEvent(sh, ev)
+		// D4 (S4#43 S4#54): and to the mobile share, result bodies bounded.
+		subagentTunnel.onSwarmEvent(ev)
 	})
 	swarmMgr.StartStreamBatcher()
 	for _, ts := range swarmMgr.ListTeamStatuses() {

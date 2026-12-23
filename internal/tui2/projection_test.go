@@ -178,8 +178,8 @@ func TestRedactProjection(t *testing.T) {
 		{"", ""},
 	}
 	for _, c := range cases {
-		if got := redactProjection(c.in); got != c.want {
-			t.Fatalf("redactProjection(%q) = %q, want %q", c.in, got, c.want)
+		if got := RedactProjection(c.in); got != c.want {
+			t.Fatalf("RedactProjection(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

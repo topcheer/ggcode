@@ -16,12 +16,36 @@ func PushTunnelSwarmEvent(
 	displayName func(string, string) string,
 	detail func(string, string) string,
 ) {
+	PushTunnelSwarmEventMapped(currentBroker, mgr, ev, displayName, detail, nil)
+}
+
+// PushTunnelSwarmEventMapped is PushTunnelSwarmEvent with an optional mapper
+// for the result text on the result-bearing events: teammate_tool_result's
+// tool output, teammate_idle's final result and teammate_error's message. A
+// host that must not put result bodies on the wire (tui2, D4 S4#43/S4#54)
+// passes a mapper that bounds or empties them; nil keeps the verbatim text
+// every other caller relies on. Stream deltas (teammate_text / reasoning)
+// are progress and are never mapped.
+func PushTunnelSwarmEventMapped(
+	currentBroker func() *tunnel.Broker,
+	mgr *swarm.Manager,
+	ev swarm.Event,
+	displayName func(string, string) string,
+	detail func(string, string) string,
+	result func(swarm.Event, string) string,
+) {
 	if currentBroker == nil {
 		return
 	}
 	broker := currentBroker()
 	if broker == nil {
 		return
+	}
+	resultText := func(text string) string {
+		if result == nil {
+			return text
+		}
+		return result(ev, text)
 	}
 
 	subagentTunnelReasoningMsgID := func(agentID string) string {
@@ -44,7 +68,7 @@ func PushTunnelSwarmEvent(
 
 	case "teammate_tool_result":
 		broker.PushReasoningDone(subagentTunnelReasoningMsgID(ev.TeammateID))
-		broker.PushSubagentToolResult(ev.TeammateID, ev.ToolID, ev.CurrentTool, "", "", ev.Result, ev.IsError)
+		broker.PushSubagentToolResult(ev.TeammateID, ev.ToolID, ev.CurrentTool, "", "", resultText(ev.Result), ev.IsError)
 
 	case "teammate_reasoning":
 
@@ -79,14 +103,15 @@ func PushTunnelSwarmEvent(
 
 	case "teammate_idle":
 		broker.PushReasoningDone(subagentTunnelReasoningMsgID(ev.TeammateID))
-		if ev.Result != "" {
+		final := resultText(ev.Result)
+		if final != "" {
 			msgID := fmt.Sprintf("tm-%s", ev.TeammateID)
-			broker.PushSubagentText(ev.TeammateID, msgID, ev.Result, true)
+			broker.PushSubagentText(ev.TeammateID, msgID, final, true)
 		}
 		success := ev.Error == nil
-		summary := ev.Result
+		summary := final
 		if ev.Error != nil {
-			summary = ev.Error.Error()
+			summary = resultText(ev.Error.Error())
 		}
 		broker.PushSubagentComplete(ev.TeammateID, ev.TeammateName, summary, success)
 
@@ -98,6 +123,7 @@ func PushTunnelSwarmEvent(
 		if ev.Error != nil {
 			errMsg = ev.Error.Error()
 		}
+		errMsg = resultText(errMsg)
 		broker.PushSubagentComplete(ev.TeammateID, ev.TeammateName, errMsg, false)
 	}
 }

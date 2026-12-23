@@ -20,11 +20,13 @@ import (
 // "Share URL:" row); the hosted WebUI row carries #token=.
 var projectionSecretRe = regexp.MustCompile(`(?:auth_ticket|renew_token|kx_pub|#token)=[^\s]*`)
 
-// redactProjection removes share credentials from a line before it leaves the
-// TUI for the phone. The transcript keeps the real URL - the operator copies
-// it from the screen - while the phone only needs to know that a share
-// exists; a relay credential must not travel to a second device.
-func redactProjection(text string) string {
+// RedactProjection removes share credentials from a line before it leaves the
+// TUI for a phone. The transcript keeps the real URL - the operator copies
+// it from the screen - while a phone only needs to know that a share exists;
+// a relay credential must not travel to a second device. Exported for the
+// host wiring, which applies the same rule to the sub-agent / teammate
+// summaries it projects (D4, S4#43 S4#54).
+func RedactProjection(text string) string {
 	return projectionSecretRe.ReplaceAllString(text, "<redacted>")
 }
 
@@ -78,5 +80,5 @@ func (s *Shell) projectSystemRow(text string) {
 	if sink == nil {
 		return
 	}
-	sink(redactProjection(text))
+	sink(RedactProjection(text))
 }
