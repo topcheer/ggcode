@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -119,6 +120,31 @@ func waitStripped(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, wa
 	waitForUI(t, app, "screen shows "+needle, func() bool {
 		return strings.Contains(strings.ReplaceAll(screenText(sim), " ", ""), needle)
 	})
+}
+
+// The session-switch palette title is composed from a catalog pattern: the
+// pre-fix code built "Switch session: <title>" first and looked that up, so
+// the row stayed English on every non-English palette (#6235 review).
+func TestCatalogLanguagesSessionSwitchRowTranslated(t *testing.T) {
+	for _, lang := range []string{"zh-TW", "ja", "ko"} {
+		sim := newSim(t, 110, 30)
+		app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+		backend := &fakeBackend{info: SessionInfo{Model: "demo-model", Mode: "auto"}}
+		sh := New(Options{App: app, SessionName: "switch-" + lang, Backend: backend, Language: lang,
+			Sessions: []SessionSummary{{ID: "sess-1", Title: "demo"}, {ID: "sess-2", Title: "current"}}})
+		sh.SetSessions(sh.sessions, "sess-2")
+		cat := langCatalog(lang)
+		want := fmt.Sprintf(cat["Switch session: %s"], "demo")
+		var got string
+		for _, c := range sh.paletteCommands() {
+			if c.id == "session.switch.sess-1" {
+				got = c.title
+			}
+		}
+		if got != want {
+			t.Errorf("%s: session-switch row = %q, want the catalog pattern %q", lang, got, want)
+		}
+	}
 }
 
 func TestCatalogLanguagesApprovalDialog(t *testing.T) {

@@ -121,3 +121,27 @@ func TestETunnelSlashOpensUnifiedWebUIPanelWithoutLocalServer(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "unified panel closed", func() bool { return sh.webuiPanel == nil })
 }
+
+// zh: the panel's footer caption goes through the catalog (#6235 review: it
+// was a bare "esc close" literal next to the cataloged "Actions").
+func TestWebUIPanelCaptionLocalizedZh(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "webui-caption-zh", Backend: &fakeBackend{}, Language: "zh",
+		OnWebUIURL: func() string { return "http://127.0.0.1:1/" },
+	})
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "问")
+	typeAndEnter(sim, "/webui")
+	waitForUI(t, app, "webui panel", func() bool { return sh.webuiPanel != nil })
+	if got := uiEval(t, app, func() string {
+		if sh.webuiPanel.caption == nil {
+			return "<no caption>"
+		}
+		return sh.webuiPanel.caption.Value
+	}); got != zhUIStrings["esc close"] {
+		t.Fatalf("zh caption = %q, want %q", got, zhUIStrings["esc close"])
+	}
+}

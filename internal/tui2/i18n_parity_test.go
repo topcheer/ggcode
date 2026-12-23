@@ -14,8 +14,9 @@ var fmtVerb = regexp.MustCompile(`%[-+ #0-9.]*[sdvqtc]`)
 var backtickSpan = regexp.MustCompile("`[^`]*`")
 
 // untranslatedOK lists keys whose value may equal the key in a catalog: a
-// label that is already language-neutral.
-var untranslatedOK = map[string]bool{"Base URL": true}
+// label that is already language-neutral (ko proofreading kept "diff" as
+// the product term, zh-TW / ja / zh translate it).
+var untranslatedOK = map[string]bool{"Base URL": true, "diff": true}
 
 // backtickDeviations lists "lang\x00key" pairs whose value legitimately drops
 // the key's backticked spans. zh predates the parity rule: its session-lock
@@ -165,13 +166,13 @@ func TestTrUILangPassThrough(t *testing.T) {
 	}
 }
 
-// TestRegisteredCatalogsAreFilled: the three L1 catalogs are complete. It is
-// skipped while a catalog is registered but not yet generated (the infra
-// commit), so the parity test stays the only gate there.
+// TestRegisteredCatalogsAreFilled: the three L1 catalogs are complete. The
+// parity test alone also passes on an empty registry, so an empty or missing
+// catalog is a failure here.
 func TestRegisteredCatalogsAreFilled(t *testing.T) {
 	for _, lang := range []string{"zh-TW", "ja", "ko"} {
-		if len(catalogs[lang]) == 0 {
-			t.Skipf("%s catalog not generated yet", lang)
+		if len(catalogs[lang]) < len(zhUIStrings) {
+			t.Fatalf("%s catalog has %d entries, zh has %d", lang, len(catalogs[lang]), len(zhUIStrings))
 		}
 	}
 }

@@ -134,7 +134,7 @@ merge in through `internal/mcp` + `internal/plugin`.
   resolve once through `config.ResolveEndpointSelection`, don't scatter vendor logic into callers.
 - **Permission modes**: canonical values are `supervised` and `bypass`; `auto`→supervised and
   `autopilot`→bypass are legacy aliases (`internal/permission/mode.go`); `plan` is tool-internal only.
-- **i18n**: tui2 UI text goes through `s.trUI(text)` with the zh table in `internal/tui2/i18n.go`
+- **i18n**: tui2 UI text goes through `s.trUI(text)` with the per-language catalogs (`internal/tui2/i18n_zh.go` for zh, `i18n_zh_tw.go` / `i18n_ja.go` / `i18n_ko.go`, registered in `internal/tui2/i18n.go`; every new key needs an entry in all four - `TestCatalogKeyParity`)
   (`zhUIStrings`, keyed by the English string); the plain frontend uses `plainTr(lang, key)` with
   `plainCatalogs` in `cmd/ggcode/plain_i18n.go`. Languages are normalized in `internal/uilang`.
 - **TUI panels**: full-screen panels use `renderContextBox`; compact elements (status bar) use

@@ -358,7 +358,7 @@ func (s *Shell) paletteCommands() []paletteCommand {
 		sess := sess
 		cmds = append(cmds, paletteCommand{
 			id:    "session.switch." + sess.ID,
-			title: fmt.Sprintf("Switch session: %s", sess.Title),
+			title: fmt.Sprintf(s.trUI("Switch session: %s"), sess.Title),
 			desc:  "Open the session \"" + sess.Title + "\"",
 			run:   func() { s.SelectSession(sess.ID) },
 		})

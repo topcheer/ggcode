@@ -54,9 +54,10 @@ const (
 	owSummary
 )
 
-// onboardLanguages lists only the codes the shell can render: tui2 ships zh
-// and en catalogs, and offering the other nine legacy languages produced a
-// wizard choice that rendered as English (tui2-retirement audit S5#66).
+// onboardLanguages lists the codes the wizard offers. It predates the L1
+// catalogs (zh-TW / ja / ko): offering the other nine legacy languages
+// produced a wizard choice that rendered as English (tui2-retirement audit
+// S5#66); extending it to the L1 codes is a follow-up (L1b).
 var onboardLanguages = []struct {
 	code string
 	name string
