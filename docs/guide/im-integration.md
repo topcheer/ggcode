@@ -59,10 +59,37 @@ Open `/im`, select an adapter and press `q` (**Show QR**). Each platform hands o
 | WhatsApp | the link-device login QR the running adapter publishes | Scan with WhatsApp → Linked devices |
 | Signal | the device-link QR fetched from the signal-cli REST API (`base_url`), re-rendered for the terminal | Signal → Settings → Linked devices → Link new device |
 | Telegram, Discord, Slack, Feishu, DingTalk, WeCom, Matrix, Mattermost | the bot's contact link | Open the chat, send `bind` |
+| Nostr | the bot's npub (`nostr:npub…`), published by the running adapter | Open the profile in a Nostr client and DM the bot |
+| WeChat | no QR of its own: press `a` to log in with an iLink QR (see below) | Scan with WeChat, confirm on the phone |
 
 A configured QQ adapter is started on the way and the workspace's QQ channel is pre-bound, so the share link is available right after configuration - no login step exists for the official QQ bot API. An adapter bound in *another* workspace is not started from this seat (its QR belongs to the session that owns it). When a platform has nothing to show yet, the panel says what it still needs (start the adapter, start the signal-cli REST API, wait for the login QR) instead of a generic "no pairing contact".
 
 **The pairing code goes in the chat, not the composer.** When a channel asks to bind, the dialog shows the 4-digit code and waits for it to arrive *from that chat*; typing it into the composer is recognised (a transcript line tells you where to send it and the dialog comes back) and is never sent to the model. `Esc` in the dialog rejects the request; three rejects blacklist the channel for 15 minutes. The peer is not left waiting either way: a reject answers in the requesting channel with "The current pairing request has been rejected. Please re-initiate to continue." (zh: "当前配对请求已被拒绝，如需继续请重新发起。"), and the reject that blacklists the channel answers "This channel has been blacklisted due to multiple rejections." (zh: "该渠道因多次被拒绝，已被加入黑名单。") - the language follows the IM runtime's language.
+
+## Platform logins from the TUI
+
+Three platforms need more than a pasted token. The legacy per-platform panels each had their own flow; the `/im` panel carries the same semantics:
+
+### WeChat QR login
+
+`/wechat` opens the IM panel scoped to WeChat. Press `a` (**Scan QR to log in**, zh "扫码登录") - it works with a WeChat adapter selected (that adapter gets the new token) and with none configured yet (the login creates the first one). ggcode requests a login QR from iLink (`get_bot_qrcode`), shows it in the QR dialog ("Scan QR Code with WeChat", zh "请用微信扫描二维码") and polls its status every 1.5 s:
+
+| Status | What happens |
+|--------|--------------|
+| `wait` / empty | keep polling |
+| `scanned` | the status line changes to "Scanned! Waiting for confirmation..." (zh "已扫码！等待确认中...") |
+| `confirmed` | the dialog closes, the `bot_token` is saved and the adapter starts: "WeChat Bot authorized successfully! (name)" (zh "微信机器人授权成功！（name）") |
+| anything else | the login ended: "QR auth ended (status). Press 'a' to restart." (zh "扫码授权已结束（status）。按 'a' 重新开始。") |
+
+Eight consecutive poll errors stop the login (the status line says so); closing the dialog ends it too. What is persisted is exactly the legacy payload: a `wechat` adapter (`wechat-2`, `wechat-3`, ... when taken) with `enabled: true` and `extra.bot_token`, or the new `bot_token` on the selected adapter - nothing else. A `base_url` extra on the adapter is honoured for both the QR request and the polls.
+
+### WhatsApp
+
+WhatsApp needs no token: create the adapter with a name only (`/whatsapp` or `/wa`, then `n`; the two optional extras are `store_dir` for the session database and `proxy`). Saving starts the adapter and opens its login QR right away - "Adapter \"name\" created — scan QR code to pair" (zh "适配器 \"name\" 已创建 — 扫码配对"). The QR itself comes from the running adapter once it has connected to WhatsApp, so the panel retries for a few seconds before it says "name is waiting for WhatsApp to emit the login QR - press q again in a moment"; `q` shows the login QR (or, once paired, the `wa.me` contact QR) at any time. Scan it with WhatsApp → Settings → Linked devices → Link a device.
+
+### Nostr keys
+
+Create the adapter with a name only: a blank **Private Key** generates one (the hint used to promise this without doing it), and blank **Relays** default to `wss://relay.damus.io,wss://nos.lol,wss://relay.nostr.band`; both are written to the adapter's `extra` (`private_key` as hex, `relays`), like the legacy panel did. After saving, the QR dialog shows the public key - title "Nostr — Public Key" (zh "Nostr — 公钥"), the QR encodes `nostr:<npub>`, the npub is listed under it - and the status line and toast carry the one-time message "Generated key for name — save this nsec: nsec…" (zh "已为 name 生成密钥 — 请保存此 nsec: nsec…"). The nsec is shown there and in the toast history only, never in the transcript; save it, it is not recoverable. From then on `q` shows the contact QR of the npub. An adapter created without a key (a pasted key is validated first) gets one through **Generate Nostr keys** (zh "生成 Nostr 密钥") on the nostr panel, which restarts the adapter and shows the same dialog.
 
 ## Slash Commands Over IM
 
