@@ -564,7 +564,7 @@ var zhUIStrings = map[string]string{
 	"Ctrl+F find":                                                   "Ctrl+F 查找",
 	"/help for all shortcuts":                                       "/help 查看全部快捷键",
 
-	// /regen and /skill suggest|accept (v1.3.322); a separate block so the
+	// /regen and /skill suggest|accept (v1.3.311); a separate block so the
 	// long keys do not re-align the table above. "Clear transcript" is gone:
 	// /clear is a new session now.
 	"Nothing to regenerate yet.": "还没有可重新生成的内容。",
@@ -575,7 +575,7 @@ var zhUIStrings = map[string]string{
 	"Usage: /skill suggest | /skill accept <idx> [confirm|draft] [name]":                                      "用法：/skill suggest | /skill accept <序号> [confirm|draft] [名称]",
 	"No skill suggestions recorded. Suggestions appear after a workflow succeeds twice (skill_suggest gate).": "暂无技能建议。同一工作流成功两次后会出现建议（skill_suggest 门控）。",
 
-	// LAN chat inbox (v1.3.322 follow-ups to #6185).
+	// LAN chat inbox (v1.3.311 follow-ups to #6185).
 	"Approve":                        "批准",
 	"Reject":                         "拒绝",
 	"Always":                         "总是允许",

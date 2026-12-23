@@ -9,7 +9,7 @@
 
 ## Gap 判定（sa-57/59 轮）
 
-ggcode 已实现"该问时问"侧：`ambiguity_point`、`input_underspec`（引用同一 IGR 框架）、`loop_detect` 全部是促问方向（`user_sentiment` 关键词情绪升级已于 v1.3.316 删除）。**"不该问时别问"侧无任何确定性门**——`internal/tool/ask_user.go` 只有 schema 校验与单请求内 question-ID 去重。
+ggcode 已实现"该问时问"侧：`ambiguity_point`、`input_underspec`（引用同一 IGR 框架）、`loop_detect` 全部是促问方向（`user_sentiment` 关键词情绪升级已于 v1.3.311 删除）。**"不该问时别问"侧无任何确定性门**——`internal/tool/ask_user.go` 只有 schema 校验与单请求内 question-ID 去重。
 
 注意与 r24 Ask gate（#3368，permission 层审批节流+审计）完全不同轴：r24 管的是**权限问询的频率与审计**，r27 管的是**问题内容的信息增益**。
 

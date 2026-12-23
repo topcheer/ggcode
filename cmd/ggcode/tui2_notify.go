@@ -15,7 +15,7 @@ import (
 // S3#15, S6#59; PR-N). The legacy TUI rang its bell from the bubbletea
 // handlers (the legacy update_done.go handleAgentDoneMsg / handleErrMsg and
 // update_approval.go scheduleInputBell / handleInputBellMsg - that TUI was
-// deleted in v1.3.342, see docs/reviews/tui2-retirement/); tui2
+// deleted in v1.3.311, see docs/reviews/tui2-retirement/); tui2
 // only had the /notify settings editor, so the config was saved and never read.
 //
 // One event source: runOpenTUI owns a tui2Notifier and the shell hooks call

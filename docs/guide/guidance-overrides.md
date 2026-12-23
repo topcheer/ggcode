@@ -14,7 +14,7 @@ The last delivered text per tag goes to `.ggcode/memory/guidance-hints.jsonl`.
 
 ## What it no longer does
 
-Two automatic mechanisms that sat on top of these stats were removed (v1.3.316):
+Two automatic mechanisms that sat on top of these stats were removed (v1.3.311):
 
 - the **cross-model "stale heuristic" detector** (a tag never delivered to the current model while another model still delivered it was flagged stale, and the flag was written back into the same file as `stale_heuristic` records); switching models in a project was enough to flag a hint stale, and
 - the **harness auto-tuner** (a flagged tag, confirmed over two runs and passing a proxy test - whether later runs delivered any hint whose text contained "error" or "fail" - was suppressed for the model across every workspace and persisted to `~/.ggcode/harness-overrides.json`, silently).

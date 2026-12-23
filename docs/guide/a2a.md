@@ -283,7 +283,7 @@ Eight faces, one hop, verbatim, no redaction (the v1/v2 HMAC/domain-key
 machinery was REMOVED by the final design ruling - runtime/snapshot is a
 plain JSON-RPC method behind the server's existing auth).
 
-A seat run by the TUI serves all eight faces (until v1.3.347 its runtime
+A seat run by the TUI serves all eight faces (until v1.3.311 its runtime
 wired only children, inflight and plan, so peers saw a seat without
 status / schedule / activity / conversation / env); a daemon-mode seat
 serves children and inflight only; a `--plain` run starts the A2A server

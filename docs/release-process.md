@@ -39,7 +39,7 @@ Notes:
 
 ### 3.1 Update release notes
 
-Copy the template or a recent release file and create:
+There is **one notes file per release**, named after the tag; PRs do not create one each (their release-note text travels in the PR body and is folded into the draft - see `docs/releases/README.md`). At release time, confirm the draft carries the final version number:
 
 ```bash
 docs/releases/vX.Y.Z.md
