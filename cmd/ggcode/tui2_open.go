@@ -1811,7 +1811,13 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		OnIMWechatPoll: func(name, token string) (string, string, error) {
 			return wechatPollOpenTUI(cfg, name, token)
 		},
-		PluginProvider: func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
+		// Signal daemon step (S4#10): the form's status line probes the entered
+		// base_url, docker on PATH gates the install offer, and d runs the
+		// legacy Docker command off the UI goroutine.
+		OnIMSignalDaemonCheck:     signalDaemonCheckOpenTUI,
+		OnIMSignalDockerAvailable: signalDaemonDockerAvailableOpenTUI,
+		OnIMSignalDaemonInstall:   signalDaemonInstallOpenTUI,
+		PluginProvider:            func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
 		TaskProvider: func() []tui2.TaskInfo {
 			if taskMgr == nil {
 				return nil

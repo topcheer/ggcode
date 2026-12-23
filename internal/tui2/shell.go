@@ -286,6 +286,17 @@ type Options struct {
 	OnIMWechatQR      func(name string) (qr string, token string, err error)
 	OnIMWechatPoll    func(name, token string) (status, botToken string, err error)
 	OnIMWechatConfirm func(name, botToken string) (adapterName string, err error)
+	// Signal daemon step (legacy signal panel's d / r, S4#10): the Signal
+	// form shows whether the signal-cli REST API at the entered base_url is
+	// reachable. OnIMSignalDaemonCheck probes it (GET /v1/about, bounded by
+	// the host to a few seconds; "" = the adapter's default base URL);
+	// OnIMSignalDockerAvailable says whether docker is on PATH (the host runs
+	// exec.LookPath, tui2 never does) and gates the install offer;
+	// OnIMSignalDaemonInstall runs the Docker install and returns its combined
+	// output for the transcript.
+	OnIMSignalDaemonCheck     func(baseURL string) error
+	OnIMSignalDockerAvailable func() bool
+	OnIMSignalDaemonInstall   func() (string, error)
 	// IMOutputModeProvider reports the global output mode ("" = verbose); the
 	// /im panel shows it and o cycles it through OnIMOutputMode. O cycles the
 	// selected adapter's own override through OnIMAdapterOutputMode ("" =

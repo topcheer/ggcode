@@ -48,6 +48,9 @@ type imFormState struct {
 	newKeyInput    *widgets.Input
 	newValueInput  *widgets.Input
 	addKeyNodes    []*core.Node
+	// daemon is the Signal form's signal-cli daemon block (nil for every
+	// other platform, S4#10).
+	daemon *imSignalDaemonState
 }
 
 type imPickerState struct {
@@ -226,6 +229,11 @@ func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel 
 		l.Node.Style.Height = core.Px(1)
 		dlg.Body.AddChild(l.Node)
 	}
+	// The Signal form carries the legacy daemon check right under the intro
+	// (the legacy panel showed it above its create section, S4#10).
+	if spec.ID == "signal" {
+		s.addIMSignalDaemonBlock(st, dlg)
+	}
 	input := func(id, value, placeholder string, secret bool) *widgets.Input {
 		var mask rune
 		if secret {
@@ -390,6 +398,9 @@ func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel 
 	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
 		if ev.Key == core.KeyRune && ev.Mods&core.ModCtrl != 0 && (ev.Rune == 's' || ev.Rune == 'S') {
 			s.saveIMForm(st)
+			return true
+		}
+		if s.imSignalDaemonKey(st, ev) {
 			return true
 		}
 		if origRootKey != nil {
