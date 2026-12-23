@@ -190,7 +190,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 |---|---|---|
 | Phase 0 解耦 | B1 反思流水线迁 `agentruntime`；B2 语言枚举 + plain 文案迁中立包；B3（= S6#87）非 TTY 向导 / dumb picker 改走 tui2 或纯文本；B4 citestselect | 把 `internal/tui` 临时改名为 `_tui` 后 `go build -tags goolm ./...` 仍通过 |
 | Phase 1 删前必补（P0 + P1，51 条含 B1-B4 → 11 个 PR） | **PR-S 安全包**：IM 远程门禁 + 回执 + `/quit` 守卫（F6 S3#21 S4#28 S3#22）、PermissionMode 还原（S2#86）、API key 脱敏 + 友好错误（S1#69）、`a` 前缀规则持久化（F5 S3#3）。**PR-C2 命令语义（小，先合）**：`/clear`→新会话（S1#24 S2#7）、`/regen` 语义（S1#62 S2#50）、`/skill suggest\|accept`（S1#85 S5#30）、手动 `/compact` 触发 hooks（S1#79 S2#29）、`/lang` 保存即生效（S5#65 S5#66）。**PR-C1 自定义命令**：`.ggcode/commands` 加载/模板/补全/用量 + 2s 热重载（F1 S1#86 S2#76 S2#108 S6#65）。**PR-K1 会话连续性**：崩溃恢复 + 播种（S2#88）、任务板持久化与对账（S2#90 S2#91 S3#38）。**PR-K2 生命周期礼仪**：cron 重绑（S2#104 S6#35）、SIGHUP（S6#75 S2#109）、退出清理（S2#99 S6#70 S6#20 S6#73）。**PR-R2 快修**：redacted-thinking 过滤（S1#45）、`runtime` 实时 provider（S6#64）、取消恢复排队提示词（S1#72）、纯图片提交（S1#34）、图片路径落盘（S1#29）。**PR-R1 流式输出**：实时工具输出（S1#39 S6#46）、验证证据行（S1#49 S6#45）。**PR-N 通知**：OnCompletion / OnInputNeeded（F9 S1#67 S1#68 S3#15 S6#59）。**PR-L1 LAN chat**：入站消息 + 未读 + 审批弹窗（S4#33 S4#35 F7）。**PR-L2 A2A introspector**：8 面（S6#23）。**PR-IM**：`/share` 刷新（S4#40，relay 侧）、编辑即重启适配器（S4#21）。 | 每条在真机路径上验一次（通知铃声在 kitty/tmux 里、IM 远程命令在真 IM 上、SIGHUP 关终端），不能只靠单测；`docs/releases/v1.3.31x.md` 逐 PR 记录 |
-| Phase 2 删除后按域排期（P2 → U5 U6 U9 U10 U11 U12） | 连接与密钥页（F3 F4）、多席位工作台其余（S4#36 S5#45 S4#34 S4#38 S4#22）、IM 远程面补全（S4#12 S4#14 S4#9 S4#10 S4#18 S4#19）、移动端/WebUI 一致、终端集成、P2/P3 池 | 按 U 表逐项验收 |
+| Phase 2 删除后按域排期（P2 → U5 U6 U9 U10 U11 U12；**进行中**，见 §6 末尾） | 连接与密钥页（F3 F4）、多席位工作台其余（S4#36 S5#45 S4#34 S4#38 S4#22）、IM 远程面补全（S4#12 S4#14 S4#9 S4#10 S4#18 S4#19）、移动端/WebUI 一致、终端集成、P2/P3 池 | 按 U 表逐项验收 |
 | Phase 3 删除 ✅（#6202 + #6205） | 移除 `internal/tui`、`cmd/ggcode/resume_picker.go`、`--tui` 开关（保留 `--plain`），`go.mod` 去掉 bubbletea/lipgloss 直接依赖；更新 `docs/design/tui2-default-migration.md`、`docs/guide/desktop-control-tool.md` 等引用；release note 把本文件 §2 的"噪音"与"已拆除"逐条列为**有意放弃** | `make verify-ci` 通过；`--plain`/dumb 终端首次运行向导可用 |
 
 ## 5. 需要用户拍板（已给默认建议）
@@ -202,7 +202,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | S6#39 | idle maintenance / consolidation（`cfg.idle`，"Sleep-Time Compute"）在 tui2 从不运行 | 不迁；但若删除配置键，须在同一 PR 里删除 daemon 侧接线（`daemon.go` 的 ApplyIdleMaintenance）与 `docs/guide/configuration.md` 条目，否则 daemon 模式下该键仍然生效、release note 说谎。与本轮"静默花费的启发式一律拆除"一致 |
 | S4#16 F8 | PrivateClaw `/pc` 会话管理是否保留 | 保留（P2）：它是 PrivateClaw 产品面，统一 `/im` 面板无法创建/绑定/续期 PC 会话；若 PrivateClaw 有真实用户，它是现有 client 之上一个很小的 CRUD 面板，可提前进 Phase 1 |
 
-## 6. 落地记录（Phase 1，2026-12-22）
+## 6. 落地记录（Phase 0-3，2026-12-22 ~ 12-23）
 
 每个 PR 都是 main 上一次 squash merge，带测试与 release note，并由另一席位（ggcode_dev_agent ↔ master_coordinator2）从只读导出做交叉评审、以 PR 评论作为 review of record 后再合入。
 
@@ -227,7 +227,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6199 PR-R1 流式输出 | 运行中的工具行流式显示输出（折叠行预览最后一行、展开显示尾部，120 ms 合并刷新）；验证进度行与 ✅/❌ 证据行进 transcript | `S1#39` `S6#46` `S1#49` `S6#45` | v1.3.334 |
 | #6206 PR-R1b 运行中工具行 | 展开的运行中行尾对齐保留最新 10 行（`… N more lines`）；`Alt+P`/行内 `⏸ pause` 冻结视图而输出继续（`⏸ paused`，`▶ follow` 恢复）；`Ctrl+O`/`⤢ full output` 打开跟随最新行的全量输出面板（Esc 返回，结束后显示结果）；`Ctrl+X`/`✕ abort` 走与双击 Esc 相同的 `CancelRun` 路径，行以 cancelled 收尾；zh 文案、`/help` `/keys` 列出键位 | `U1` 余项 | v1.3.339 |
 | PR-R1b follow-up（#6209） | #6206 评审遗留：turn 结束的 abandonment 循环一并清掉 Paused/PausedOutput 并刷新输出面板（UI 线程外的取消也不再有"(streaming)"标题与陈旧尾部）；暂停中的折叠行标题显示 `⏸ paused · +N new lines`；`Alt+P`/`Ctrl+O`/`Ctrl+X` 在其他对话框后面 toast "Close the dialog first" 而非静默无效，输出面板打开时 `Ctrl+X` 关面板并中止、`Alt+P` 暂停、`Ctrl+O` 切换，approval 优先于切换；测试读后端 cancelled 标志不再有 -race 偶发 | `U1` 余项 | v1.3.343 |
-| PR-IM `/share` 刷新 + IM 编辑（本 PR） | `TunnelHost.StartShare` 在活跃会话存活时幂等：重复 `/share` 重新展示同一邀请，不掉线已配对手机（会话已关闭则换新）；`/im` 编辑表单可改任意 `extra` 键与 `env.*` 键（密钥不回显、可增删），保存走 `SetIMAdapterExtra/Env`，运行中的适配器先停再启 | `S4#40` `S4#21` | v1.3.344 |
+| PR-IM `/share` 刷新 + IM 编辑（#6208） | `TunnelHost.StartShare` 在活跃会话存活时幂等：重复 `/share` 重新展示同一邀请，不掉线已配对手机（会话已关闭则换新）；`/im` 编辑表单可改任意 `extra` 键与 `env.*` 键（密钥不回显、可增删），保存走 `SetIMAdapterExtra/Env`，运行中的适配器先停再启 | `S4#40` `S4#21` | v1.3.344 |
 | #6212 S6#23 A2A introspector 8 面 | TUI 运行时装齐 A2A introspector 的 8 个面：status（忙/模型/goal 与 strategist 计数/上下文/预算）、schedule（cron 与一次性任务 + 任务板）、activity（debug ring，游标翻页）、conversation（当前会话最近 200 条，游标翻页）、env（工作区/分支/HEAD/dirty/记忆键/技能/MCP/IM/手机共享）；inflight 以主代理当前工具调用优先；manager 为 nil 时空面不 panic；daemon 切片不变 | `S6#23` | v1.3.347 |
 | PR-IM follow-up（#6214） | #6208 评审的非阻塞项：已保存的密钥 `env.*` 键删除后加回且留空时显示"留空保留当前值"占位（保存本就保留旧值，之前是静默的）；保存后恢复对其他已绑定、未运行的适配器的 revive（先启动被编辑的适配器，避免二次启动；禁用/启动失败时也 revive）；删除无调用方的 `DeleteIMAdapterExtra`；`ShareBroker()` 对已关闭会话返回 nil（与 `GetShareInfo` 一致）；share 面板注释走 `trUI`（zh 文案） | `S4#21` 评审 | v1.3.348 |
 | #6211 PR-R1b follow-up 2 | #6209 评审遗留：`▶ follow · +N lines` 改为计数生产者真正流出的行数——`run_command`/`wait_command` 每 300 ms 只发 5 行窗口（≤ 4 个换行），旧的按 payload 计数最多显示 +4；两个生产者现在随每个窗口上报累计行数（`tool.ToolProgressLinesFunc` → agent → tui2 合并器），行优先用该计数并在暂停时快照；回放测试用生产接线（`RunCommand{JobManager}`）下真实 `run_command` 捕获的 payload 验证 +N == 暂停后到达的行数（每 300 ms 轮询一窗 + 结束一窗），`streamJobOutput`/`wait_command` 的每窗口 `TotalLines` 计数与 `cmd.Run()` 流式分支（stdout/stderr 共用一个计数器）各有测试钉住，两条路径的计数规则写在 `ToolProgressLinesFunc` 文档；resume 一并清掉 PausedLines，body 缓存键去掉冗余的 newLines；标志移到 actions 行以免 80x24 下被截断；turn 结束与正常完成一并清掉 PausedLines；新增 approval 叠在输出面板之上的键位测试，每个键以自己的 toast 记录为证；guide 补充“自带同名键的面板优先” | `U1` 余项 | v1.3.345 |
@@ -239,7 +239,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 
 | Phase 3 D2 删除 `internal/tui`（#6205） | 390 文件 / ~90k 行删除；B4（citestselect 不再特殊处理）；`go mod tidy` 去掉 bubbletea/bubbles/clipboard/reflow 直接依赖（lipgloss 由 `internal/chat` 使用，保留）；`make test` / CI / release 工作流不再过滤该树；`GGCODE_DEBUG_BUBBLETEA` 接线随唯一消费者移除；AGENTS.md / ARCHITECTURE / 三篇 guide / 迁移设计文档收口；release note 逐条列出有意放弃的项（§2 噪音 + 已拆除） | Phase 3 | v1.3.342 |
 
-**Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：§2 的 P2/P3 池。
+**Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：§2 的 P2/P3 池——**Phase 2 已开始**：U11 终端集成第一批（`S1#93` `S4#55` `S6#58` `S3#16` `S1#94` `S6#37` → #6215 ✅）、U9 IM 远程面第一批（`S4#18` `S4#19` `S4#22`，进行中）；其余按 §4 的 U 表排期。
 
 **未关闭、仍按 §4 排队**：`S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
 
