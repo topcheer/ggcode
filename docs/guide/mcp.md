@@ -56,6 +56,8 @@ Remove a server:
 ggcode mcp uninstall my-server
 ```
 
+In the TUI, open `/mcp`, highlight the server and press `x` (confirmed first): this removes the entry **and** the server's stored OAuth credential (`mcp:<name>` in `~/.ggcode/provider_auth.json`). The CLI uninstall above removes the configuration only.
+
 ## Pre-configured Servers
 
 The default config includes these servers:
@@ -249,6 +251,17 @@ MCP servers start automatically when ggcode launches. If a server fails to start
 
 For MCP servers that require authentication (e.g., remote HTTP servers like Cloudflare MCP), ggcode handles the full OAuth 2.1 flow automatically — dynamic client registration, PKCE, browser-based authorization, and token refresh.
 
+### Log in from the /mcp panel
+
+When a server reports **auth required**, open `/mcp` and highlight it. The detail shows the *MCP Device Authorization* block:
+
+- Press `l` to start the login. ggcode registers a client (dynamic client registration) and runs the device-code grant when the server offers one: the block shows the **user code** and the **verification URL** (the code is copied to the clipboard; `c` copies it again, `o` opens the page in your browser). Servers without a device endpoint fall back to the browser authorization-code flow - the block shows the URL to open.
+- The block counts the time left while it waits (`waiting for authorization...`); once you approve in the browser it reads `authenticated successfully` and the server reconnects by itself. Expired codes and denials show their reason; server response bodies never appear in the panel.
+- Closing the panel cancels a running login; press `l` to start over. A second `l` while one runs is refused.
+- `a` **reset auth** (after a confirmation) forgets the server's own credential and reconnects, which asks for a new login - see "Reset Auth (Switch Account)" below. `x` **uninstall** (after a confirmation) removes the server and its credential.
+
+The block appears only for servers that actually require OAuth; a server that is merely still connecting does not show it.
+
 ### Token Storage
 
 OAuth tokens are persisted to `~/.ggcode/provider_auth.json` using two types of keys:
@@ -270,7 +283,7 @@ This dual-key design means:
 
 To re-authenticate a specific MCP server with a different account:
 
-**TUI**: Open the MCP panel (`m` then select MCP, or use the panel switcher), highlight the server, press `a`.
+**TUI**: Open the `/mcp` panel, highlight the server, press `a` and confirm.
 
 **Desktop**: Go to Settings > MCP Servers, click the key icon next to an HTTP/WS server.
 
