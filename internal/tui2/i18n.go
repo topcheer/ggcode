@@ -715,6 +715,9 @@ var zhUIStrings = map[string]string{
 	"Nostr key generation failed: ":             "Nostr 密钥生成失败：",
 	"IM adapter created":                        "IM 适配器已创建",
 	"IM adapter updated":                        "IM 适配器已更新",
+	// #6217 follow-up: the running-guard toasts were never translated
+	"Run in progress · IM actions are read-only while running":  "运行中 · IM 操作在运行期间只读",
+	"Run in progress · MCP actions are read-only while running": "运行中 · MCP 操作在运行期间只读",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or

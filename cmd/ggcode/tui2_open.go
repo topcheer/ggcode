@@ -3077,13 +3077,19 @@ func openTUIIMBulkAction(cfg *config.Config, mgr *im.Manager, action string, sav
 	if action == "enable-all" {
 		// The adapters to switch back on in the config are the ones disabled
 		// right now. EnableAll restarts them through onRestart, which reads
-		// the config, so the flags go first.
+		// the config, so the flags go first; a failed restart rolls them back.
 		names = disabledBindingAdapters(mgr)
 		if err = setIMAdaptersEnabled(cfg, names, true); err != nil {
 			return 0, err
 		}
 		count, err = mgr.EnableAll()
+		if err != nil {
+			return count, rollbackOpenTUIIMEnableAll(cfg, mgr, err)
+		}
 	} else {
+		// DisableAll has no error return (its store failures are only
+		// logged), so there is nothing to roll back: the flags follow the
+		// runtime state after the fact.
 		count, err = mgr.DisableAll()
 		if err == nil {
 			names = disabledBindingAdapters(mgr)
@@ -3094,6 +3100,23 @@ func openTUIIMBulkAction(cfg *config.Config, mgr *im.Manager, action string, sav
 		return count, err
 	}
 	return count, save()
+}
+
+// rollbackOpenTUIIMEnableAll undoes a failed enable-all (#6217 follow-up).
+// EnableAll puts every binding whose restart failed back into the disabled
+// set, so DisabledBindings names exactly the adapters that must be switched
+// off in the config again; the flags were written enabled before the restarts
+// (onRestart reads the config), so without this the config promised adapters
+// the runtime is not serving. The returned error says how many were restored.
+func rollbackOpenTUIIMEnableAll(cfg *config.Config, mgr *im.Manager, cause error) error {
+	failed := disabledBindingAdapters(mgr)
+	if len(failed) == 0 {
+		return cause
+	}
+	if err := setIMAdaptersEnabled(cfg, failed, false); err != nil {
+		return fmt.Errorf("enable-all failed (restoring the config for %d adapter(s) failed too: %v): %w", len(failed), err, cause)
+	}
+	return fmt.Errorf("enable-all failed (config restored for %d adapter(s)): %w", len(failed), cause)
 }
 
 // setIMAdaptersEnabled persists the enabled flag of the configured adapters

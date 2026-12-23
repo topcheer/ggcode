@@ -269,7 +269,7 @@ func (s *Shell) mcpPanelAction(action, name string) {
 		return
 	}
 	if s.running {
-		s.toast("Run in progress \u00b7 MCP actions are read-only while running", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 MCP actions are read-only while running"), s.theme.Warning)
 		return
 	}
 	if err := s.opts.OnMCPAction(action, name); err != nil {

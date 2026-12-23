@@ -785,7 +785,7 @@ func cycleIMAdapterOutputMode(mode string) string {
 // OnIMOutputMode (config im.output_mode + the emitter).
 func (s *Shell) imCycleOutputMode() {
 	if s.running {
-		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		s.toast(s.trUI("Run in progress · IM actions are read-only while running"), s.theme.Warning)
 		return
 	}
 	if s.opts.OnIMOutputMode == nil {
@@ -822,7 +822,7 @@ func (s *Shell) imCycleAdapterOutputMode(name string) {
 		return
 	}
 	if s.running {
-		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		s.toast(s.trUI("Run in progress · IM actions are read-only while running"), s.theme.Warning)
 		return
 	}
 	if s.opts.OnIMAdapterOutputMode == nil {
@@ -1287,7 +1287,7 @@ func (s *Shell) imPanelAction(action, name string) {
 		return
 	}
 	if s.running {
-		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		s.toast(s.trUI("Run in progress · IM actions are read-only while running"), s.theme.Warning)
 		return
 	}
 	before := s.imInfoByName(name)
@@ -1528,7 +1528,7 @@ func (s *Shell) OpenIMDisableAllConfirm() {
 // not how many adapters happen to be muted afterwards.
 func (s *Shell) imPanelBulkAction(action string) {
 	if s.running {
-		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		s.toast(s.trUI("Run in progress · IM actions are read-only while running"), s.theme.Warning)
 		return
 	}
 	if s.opts.OnIMAction == nil {

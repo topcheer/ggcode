@@ -122,7 +122,7 @@ Both operations **drop the connection** (cancel adapter context + close sink). T
 | Binding location | `currentBindings` (stays active) | `disabledBindings` (moved out) |
 | UI shows | Muted badge | Removed from active list |
 | Restore speed | Faster (unmute) | Slower (enable) |
-| Persisted | No (in-memory) | No (in-memory) |
+| Persisted | No (in-memory) | Yes (`enabled: false` in the config; `E` writes `enabled: true` back) |
 
 ### Workspace Scope
 
@@ -174,7 +174,9 @@ Mute is runtime-only (not persisted; a restart recovers adapters unmuted) while 
   from IM while a questionnaire is open answers it — a partial answer moves to
   the next question — instead of starting a new turn.
 - IM adapters can be enabled/disabled/muted at runtime without restarting — via slash commands, the TUI IM panel, or the `im` tool.
-- Mute state is in-memory — daemon restart recovers all adapters unmuted. Disable state is also in-memory.
+- Mute state is in-memory — daemon restart recovers all adapters unmuted. Disable is
+  persisted: it writes `enabled: false` to the adapter's config entry (`im.adapters.<name>.enabled`),
+  and enabling it again (`E` in the `/im` panel, or the per-adapter toggle) writes `enabled: true` back.
 - Tool result delivery granularity is controlled by the output mode - the global
   `im.output_mode`, overridden per adapter by `im.adapters.<name>.output_mode`
   (see [Output modes](#output-modes)):
