@@ -54,6 +54,122 @@ func waitPost(t *testing.T, app *opentui.App, desc string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", desc)
 }
 
+// End to end over the hub's HTTP transport, both seats on loopback httptest
+// servers: a human DM reaches the receiver, its "delivered" receipt travels
+// back and lands in the sender's transcript (S4#34), and a peer's rename lands
+// in the sender's transcript with the legacy wording while a no-op rename does
+// not. One opentui app (the sender's shell); the receiver only records what it
+// got.
+func TestWireOpenTUILanChatReceiptAndRenameEndToEnd(t *testing.T) {
+	newHub := func(t *testing.T, node, nick string) (*lanchat.Hub, *httptest.Server) {
+		t.Helper()
+		hub := lanchat.NewHub(node, "tui", "http://"+node, "test-key",
+			lanchat.NewStore(t.TempDir()), lanchat.WorkspaceMeta{})
+		t.Cleanup(hub.Close)
+		mux := http.NewServeMux()
+		lanchat.MountHandlers(mux, hub, 0)
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+		return hub, srv
+	}
+	receiver, receiverSrv := newHub(t, "receiver-node", "receiver")
+	sender, senderSrv := newHub(t, "sender-node", "alice")
+	// A stable nick for the receipt line ("from receiver_developer"); the
+	// hub composes nick_role, so the role is the default human role.
+	if err := receiver.SetNickRoleTeam("receiver", "developer", "ggcode"); err != nil {
+		t.Fatalf("SetNickRoleTeam: %v", err)
+	}
+	var mu sync.Mutex
+	var received []string
+	receiver.SetCallbacks(
+		func(msg lanchat.Message) {
+			mu.Lock()
+			received = append(received, msg.FromNick+": "+msg.Content)
+			mu.Unlock()
+		},
+		func(lanchat.Receipt) {}, func(lanchat.Participant) {}, func(string, string) {},
+		func(lanchat.PendingAgentMsg) {}, func(string, string, string) {},
+	)
+	sim := tcell.NewSimulationScreen("UTF-8")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(100, 30)
+	t.Cleanup(sim.Fini)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := tui2.New(tui2.Options{
+		App: app, SessionName: "lan-receipt-e2e", OnSubmit: func(string) {}, OnUserPrompt: func(string, string) {},
+		LANChat: newTUI2LanChatSink(sender),
+	})
+	startTUI2App(t, app)
+	wireOpenTUILanChatInbox(sender, sh)
+	// Each hub knows the other's real endpoint (receipts are HTTP posts back).
+	receiver.HandlePresence(lanchat.Participant{
+		NodeID: "sender-node", HumanNick: "alice", AgentNick: "alice_agent",
+		Endpoint: senderSrv.URL, Online: true, LastSeen: time.Now().Unix(),
+	})
+	sender.HandlePresence(lanchat.Participant{
+		NodeID: "receiver-node", HumanNick: "receiver", AgentNick: "receiver_agent",
+		Endpoint: receiverSrv.URL, Online: true, LastSeen: time.Now().Unix(),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// 1. Human DM -> the receiver gets it; its "delivered" receipt travels
+	//    back and the sender's transcript shows it.
+	if err := sender.SendDirect(ctx, "receiver-node", lanchat.RoleHuman, "is CI green?", nil); err != nil {
+		t.Fatalf("SendDirect: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock()
+		n := len(received)
+		mu.Unlock()
+		if n > 0 || !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	got := append([]string(nil), received...)
+	mu.Unlock()
+	if len(got) != 1 || !strings.Contains(got[0], "is CI green?") {
+		t.Fatalf("receiver got %#v, want the human DM once", got)
+	}
+	waitPost(t, app, "delivered receipt in the sender transcript", func() bool {
+		md := sh.TranscriptMarkdown()
+		return strings.Contains(md, "[delivered]") && strings.Contains(md, "from receiver")
+	})
+	// A receipt is a confirmation, never something that waits on the user.
+	if n := postString(t, app, func() string {
+		var b strings.Builder
+		for _, it := range sh.InboxItems() {
+			b.WriteString(it.Title)
+			b.WriteByte('|')
+		}
+		return b.String()
+	}); strings.Contains(n, "delivered") {
+		t.Fatalf("receipt became an inbox item: %q", n)
+	}
+	// 2. Rename -> legacy wording; a no-op rename is noise and renders nothing.
+	sender.HandleNickChange(lanchat.NickChange{
+		NodeID: "receiver-node", HumanNick: "receiver2", AgentNick: "receiver_agent", Role: "human", Team: "ggcode",
+		Timestamp: time.Now().Unix(),
+	})
+	waitPost(t, app, "rename notice in the sender transcript", func() bool {
+		md := sh.TranscriptMarkdown()
+		return strings.Contains(md, "[LAN Chat] receiver is now known as receiver2")
+	})
+	sender.HandleNickChange(lanchat.NickChange{
+		NodeID: "receiver-node", HumanNick: "receiver2", AgentNick: "receiver_agent", Role: "human", Team: "ggcode",
+		Timestamp: time.Now().Unix(),
+	})
+	time.Sleep(200 * time.Millisecond)
+	md := postString(t, app, func() string { return sh.TranscriptMarkdown() })
+	if got := strings.Count(md, "is now known as"); got != 1 {
+		t.Fatalf("rename notices = %d, want exactly 1 (no-op rename must not render): %q", got, md)
+	}
+}
+
 // End to end over the hub's HTTP transport: a peer's human broadcast lands in
 // the transcript through the callbacks, and a peer agent's DM opens the
 // approval dialog; approving it on the keyboard runs the local turn

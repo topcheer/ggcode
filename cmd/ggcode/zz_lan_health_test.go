@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/config"
@@ -170,5 +172,73 @@ func TestLanChatEffectiveModelFollowsTheSession(t *testing.T) {
 	}
 	if got := lanChatEffectiveModel(cfg, &session.Session{Model: "  "}); got != "glm-5.4" {
 		t.Fatalf("model with a blank session selection = %q, want the config model", got)
+	}
+}
+
+// A resumed or branched session that carries its own vendor / endpoint / model
+// moves the agent and the hub together, so presence names the model the seat
+// actually runs (S4#38); a session on the config's own selection changes
+// nothing, and a missing hub is fine.
+func TestApplySessionProviderTellsTheHubTheModel(t *testing.T) {
+	cfg := &config.Config{Vendor: "v1", Endpoint: "e1", Model: "m1", Vendors: map[string]config.VendorConfig{
+		"v1": {Endpoints: map[string]config.EndpointConfig{"e1": {APIKey: "k1", Protocol: "openai", BaseURL: "https://one.test", SelectedModel: "m1"}}},
+		"v2": {Endpoints: map[string]config.EndpointConfig{"e2": {APIKey: "k2", Protocol: "openai", BaseURL: "https://two.test", SelectedModel: "m2"}}},
+	}}
+	hub := newLanHealthHub(t)
+	ag := agent.NewAgent(nil, toolpkg.NewRegistry(), "", 1)
+	applySessionProvider(ag, cfg, &session.Session{Vendor: "v1", Endpoint: "e1", Model: "m1"}, hub)
+	if got := hub.SelfParticipant().Model; got != "" {
+		t.Fatalf("hub model after a no-op session selection = %q, want unchanged (empty)", got)
+	}
+	applySessionProvider(ag, cfg, &session.Session{Vendor: "v2", Endpoint: "e2", Model: "m2"}, hub)
+	if got := hub.SelfParticipant().Model; got != "m2" {
+		t.Fatalf("hub model after the session's own selection = %q, want m2 (the endpoint's selected model)", got)
+	}
+	applySessionProvider(ag, cfg, &session.Session{Vendor: "v1", Endpoint: "e1", Model: "m1"}, nil)
+	if got := hub.SelfParticipant().Model; got != "m2" {
+		t.Fatalf("hub model after a nil-hub call = %q, want m2 kept", got)
+	}
+}
+
+// The default /lanchat report lists the online peers with model, busy flag and
+// health status, so a degraded seat is visible without /lanchat peers (S4#38).
+func TestLanChatReportListsOnlinePeersWithHealth(t *testing.T) {
+	hub := newLanHealthHub(t)
+	now := time.Now().Unix()
+	for _, p := range []lanchat.Participant{
+		{NodeID: "p1", HumanNick: "alice", AgentNick: "alice_dev_agent", Role: "dev", Endpoint: "http://p1", LastSeen: now,
+			Model: "glm-5.4", AgentBusy: true, AgentStatus: lanchat.AgentStatusQuota},
+		{NodeID: "p2", HumanNick: "bob", Role: "dev", Endpoint: "http://p2", LastSeen: now, Model: "glm-5.3"},
+	} {
+		// HandlePresence marks a newly seen peer online itself.
+		hub.HandlePresence(p)
+	}
+	report := openTUILanChatReport(hub, "")
+	for _, want := range []string{"online peers (2):", "alice (dev) · glm-5.4 · busy · quota", "bob (dev) · glm-5.3"} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("report lacks %q:\n%s", want, report)
+		}
+	}
+	// Offline peers (and this seat itself) stay out of the block.
+	block := lanChatOnlinePeersBlock([]lanchat.Participant{
+		{NodeID: "self", HumanNick: "me", Role: "dev", Online: true},
+		{NodeID: "p1", HumanNick: "alice", Role: "dev", Online: true, Model: "glm-5.4"},
+		{NodeID: "p3", HumanNick: "carol", Role: "dev", Online: false, Model: "glm-5.2"},
+	}, "self")
+	if strings.Contains(block, "carol") || strings.Contains(block, "me ") || !strings.Contains(block, "online peers (1):") {
+		t.Fatalf("block = %q, want alice only", block)
+	}
+	// The block is its own section for the /lanchat panel (split on blank lines).
+	if !strings.Contains(report, "\n\nonline peers (2):") {
+		t.Fatalf("online peers block is not a separate section:\n%s", report)
+	}
+	fresh := openTUILanChatReport(newLanHealthHub(t), "")
+	if strings.Contains(fresh, "online peers") {
+		t.Fatalf("empty roster still rendered a peers block:\n%s", fresh)
+	}
+	// Control runes from the network never reach the line; an ok status is omitted.
+	line := lanChatPeerLine(lanchat.Participant{HumanNick: "ev\r\nil", Role: "dev", Model: "m\x1b[31m", AgentStatus: lanchat.AgentStatusOK})
+	if line != "evil (dev) · m[31m" {
+		t.Fatalf("peer line = %q", line)
 	}
 }

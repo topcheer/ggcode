@@ -4174,7 +4174,7 @@ func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell) {
 			if nick == "" {
 				nick = "(unknown)"
 			}
-			sh.InboundLANChatEvent(fmt.Sprintf("[LAN Chat] %s is now %s", old, nick))
+			sh.InboundLANChatEvent(fmt.Sprintf("[LAN Chat] %s is now known as %s", old, nick))
 		},
 	)
 }
