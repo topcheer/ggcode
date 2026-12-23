@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -246,15 +247,12 @@ func TestIssue5753StaleArmStartupNotice(t *testing.T) {
 
 	// Dead arming pid with a young record: loud startup alarm, record
 	// consumed (removed) so it reports once.
-	dead := exec.Command("true")
-	if err := dead.Run(); err != nil {
-		t.Fatal(err)
-	}
+	deadPID := issue5753ExitedPID(t)
 	rec := ArmRecord{
 		TargetPath: "/opt/ggcode/bin/ggcode",
 		Revision:   "145acc13c7c6",
 		ArmedAt:    time.Now().Add(-2 * time.Minute),
-		PID:        dead.Process.Pid,
+		PID:        deadPID,
 		Reason:     "binary sync",
 		ExecStage:  "exec",
 		ExecError:  "fork/exec /bin/ggcode: permission denied",
@@ -291,7 +289,7 @@ func TestIssue5753StaleArmStartupNotice(t *testing.T) {
 
 	// Expired foreign record: swept silently.
 	rec3 := rec
-	rec3.PID = dead.Process.Pid + 1000000 // ensure not self, not alive
+	rec3.PID = deadPID + 1000000 // ensure not self, not alive
 	rec3.ArmedAt = time.Now().Add(-3 * ArmRecordAlarmWindow)
 	if err := saveArmRecord(rec3); err != nil {
 		t.Fatal(err)
@@ -302,6 +300,24 @@ func TestIssue5753StaleArmStartupNotice(t *testing.T) {
 	if _, err := os.Stat(ArmRecordPath(rec3.PID)); !os.IsNotExist(err) {
 		t.Error("expired record must be swept")
 	}
+}
+
+// issue5753ExitedPID runs a per-OS no-op command to completion and returns
+// its pid: a pid that is guaranteed dead. "true" is not on PATH on Windows
+// (exec fails before the test reaches its assertions), so the Windows arm
+// uses cmd's builtin exit.
+func issue5753ExitedPID(t *testing.T) int {
+	t.Helper()
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/c", "exit", "0")
+	} else {
+		cmd = exec.Command("true")
+	}
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
 }
 
 func TestIssue5753FileRevisionOnTestBinary(t *testing.T) {
