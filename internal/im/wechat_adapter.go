@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -237,7 +238,7 @@ func WechatRequestQRCode(ctx context.Context, baseURL string) (token, imgContent
 // phone saw it, "scanned" once it did, "confirmed" together with the bot
 // token once the user approved; any other status means the login ended.
 func WechatPollQRCode(ctx context.Context, baseURL, token string) (status, botToken string, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wechatQRURL(baseURL, ilinkGetQRCodeStatus)+"?qrcode="+token, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wechatQRURL(baseURL, ilinkGetQRCodeStatus)+"?qrcode="+url.QueryEscape(token), nil)
 	if err != nil {
 		return "", "", fmt.Errorf("create status request: %w", err)
 	}

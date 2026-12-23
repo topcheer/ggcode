@@ -1,12 +1,25 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/im"
 )
+
+// wechatQRRequestOpenTUI is the shell's OnIMWechatQR: the QR image content
+// iLink wants rendered first, the poll token second - the reverse of
+// im.WechatRequestQRCode's (token, imgContent) order, which is why the wiring
+// goes through a named function instead of returning positionally (a direct
+// `return im.WechatRequestQRCode(...)` renders the token as the QR and polls
+// with the image URL). The base URL is the selected adapter's extra, or the
+// public host when there is none yet.
+func wechatQRRequestOpenTUI(cfg *config.Config, name string) (qr string, token string, err error) {
+	token, imgContent, err := im.WechatRequestQRCode(context.Background(), imAdapterExtraString(cfg, name, "base_url"))
+	return imgContent, token, err
+}
 
 // confirmOpenTUIWechatLogin persists the bot token a confirmed WeChat QR login
 // returned (the legacy panel's saveWechatBotToken, S4#12). With no adapter

@@ -12,10 +12,13 @@ import (
 
 // OpenQRDialog shows a scannable QR code in a modal. QR content is intentionally
 // kept out of the transcript: a 40-line code in the chat scrollback is both
-// unreadable and impossible to scan once it scrolls away.
-func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) {
+// unreadable and impossible to scan once it scrolls away. It reports whether
+// the dialog opened: false when another QR is already up or the navigator
+// refused the route (the WeChat login ends instead of polling against
+// nothing, S4#12).
+func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) bool {
 	if s.qrDlg != nil {
-		return
+		return false
 	}
 	th := s.theme
 	var sub *widgets.Text
@@ -113,7 +116,9 @@ func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) {
 	if !s.nav.Push(r) {
 		cleanup()
 		dlg.Close()
+		return false
 	}
+	return true
 }
 
 // setQRDialogSubtitle updates the status line of the open QR dialog in place.
@@ -132,7 +137,13 @@ func (s *Shell) closeQRDialog() {
 	if s.qrDlg == nil {
 		return
 	}
-	if !s.nav.Pop() {
-		s.qrDlg.Close()
+	// Pop only when the QR dialog is the top route: a questionnaire or IM
+	// pairing pushed above it during a login must not be closed in its place
+	// (closing it auto-denies), so otherwise the dialog is closed directly.
+	if top, ok := s.nav.Top(); ok && top.Kind == route.Dialog && strings.HasPrefix(top.ID, "qr.") {
+		if s.nav.Pop() {
+			return
+		}
 	}
+	s.qrDlg.Close()
 }

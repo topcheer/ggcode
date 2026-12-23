@@ -36,13 +36,13 @@ func imNostrTestShell(t *testing.T, language string) (*Shell, tcell.SimulationSc
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			st.saved = append(st.saved, in)
-			return imNostrSaveResult, nil
+			return imNostrSaveResult, st.saveErr
 		},
 		OnIMNostrKeygen: func(name string) (IMSaveResult, error) {
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			st.keygens = append(st.keygens, name)
-			return imNostrSaveResult, nil
+			return imNostrSaveResult, st.keygenErr
 		},
 	})
 	if language != "" {
@@ -67,9 +67,11 @@ func imNostrTestShell(t *testing.T, language string) (*Shell, tcell.SimulationSc
 }
 
 type imNostrTestState struct {
-	mu      sync.Mutex
-	saved   []IMAdapterConfigInfo
-	keygens []string
+	mu        sync.Mutex
+	saved     []IMAdapterConfigInfo
+	keygens   []string
+	saveErr   error // returned with the result: "saved, but adapter failed to start"
+	keygenErr error
 }
 
 func (st *imNostrTestState) snapshot() (saved []IMAdapterConfigInfo, keygens []string) {

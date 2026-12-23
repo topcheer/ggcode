@@ -1763,7 +1763,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		// WeChat QR login (S4#12): iLink's QR + status polls; the base URL is the
 		// selected adapter's, or the public host when there is none yet.
 		OnIMWechatQR: func(name string) (string, string, error) {
-			return im.WechatRequestQRCode(context.Background(), imAdapterExtraString(cfg, name, "base_url"))
+			return wechatQRRequestOpenTUI(cfg, name)
 		},
 		OnIMWechatPoll: func(name, token string) (string, string, error) {
 			return im.WechatPollQRCode(context.Background(), imAdapterExtraString(cfg, name, "base_url"), token)
@@ -3084,7 +3084,7 @@ func openTUIIMBulkAction(cfg *config.Config, mgr *im.Manager, action string, sav
 		}
 		count, err = mgr.EnableAll()
 		if err != nil {
-			return count, rollbackOpenTUIIMEnableAll(cfg, mgr, err)
+			return count, rollbackOpenTUIIMEnableAll(cfg, mgr, names, err)
 		}
 	} else {
 		// DisableAll has no error return (its store failures are only
@@ -3105,18 +3105,31 @@ func openTUIIMBulkAction(cfg *config.Config, mgr *im.Manager, action string, sav
 // rollbackOpenTUIIMEnableAll undoes a failed enable-all (#6217 follow-up).
 // EnableAll puts every binding whose restart failed back into the disabled
 // set, so DisabledBindings names exactly the adapters that must be switched
-// off in the config again; the flags were written enabled before the restarts
-// (onRestart reads the config), so without this the config promised adapters
-// the runtime is not serving. The returned error says how many were restored.
-func rollbackOpenTUIIMEnableAll(cfg *config.Config, mgr *im.Manager, cause error) error {
-	failed := disabledBindingAdapters(mgr)
+// off in the config again - restricted to `enabled`, the adapters whose flags
+// this enable-all wrote, so an adapter disabled for another reason is left
+// alone; the flags were written enabled before the restarts (onRestart reads
+// the config), so without this the config promised adapters the runtime is
+// not serving. The error says how many were restored (the panel prefixes the
+// action name). Error-path note: setIMAdapterEnabled patches the file at
+// once, so skipping save() here still leaves disk = memory.
+func rollbackOpenTUIIMEnableAll(cfg *config.Config, mgr *im.Manager, enabled []string, cause error) error {
+	wanted := make(map[string]bool, len(enabled))
+	for _, name := range enabled {
+		wanted[name] = true
+	}
+	var failed []string
+	for _, name := range disabledBindingAdapters(mgr) {
+		if wanted[name] {
+			failed = append(failed, name)
+		}
+	}
 	if len(failed) == 0 {
 		return cause
 	}
 	if err := setIMAdaptersEnabled(cfg, failed, false); err != nil {
-		return fmt.Errorf("enable-all failed (restoring the config for %d adapter(s) failed too: %v): %w", len(failed), err, cause)
+		return fmt.Errorf("config not restored for %d adapter(s) after the failed enable-all (%v): %w", len(failed), err, cause)
 	}
-	return fmt.Errorf("enable-all failed (config restored for %d adapter(s)): %w", len(failed), cause)
+	return fmt.Errorf("config restored for %d adapter(s): %w", len(failed), cause)
 }
 
 // setIMAdaptersEnabled persists the enabled flag of the configured adapters

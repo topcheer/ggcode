@@ -82,6 +82,10 @@ func (s *Shell) imNostrKeygen(name string) {
 		s.imPanel.refresh(true)
 	}
 	if err != nil {
+		// The host may have persisted the key and only failed to start the
+		// adapter: the nsec was generated either way and is shown once - never
+		// again (the keygen button disappears once a key exists).
+		s.showIMSaveResult("nostr", result)
 		s.toast(s.trUI("Nostr key generation failed: ")+err.Error(), s.theme.Danger)
 		return
 	}

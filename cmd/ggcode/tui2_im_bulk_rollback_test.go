@@ -51,7 +51,7 @@ func TestOpenTUIIMBulkActionEnableAllRollsBackOnRestartFailure(t *testing.T) {
 		return im.StartNamedAdapter(ctx, withPorts, name, mgr)
 	})
 	count, err := openTUIIMBulkAction(cfg, mgr, "enable-all", save)
-	if err == nil || !strings.Contains(err.Error(), "enable-all failed (config restored for 1 adapter(s))") || !strings.Contains(err.Error(), "dummy-b") || !strings.Contains(err.Error(), "dial: refused") {
+	if err == nil || !strings.Contains(err.Error(), "config restored for 1 adapter(s)") || !strings.Contains(err.Error(), "dummy-b") || !strings.Contains(err.Error(), "dial: refused") || strings.Count(err.Error(), "enable-all") != 1 {
 		t.Fatalf("enable-all err = %v, want the restore notice around the restart failure", err)
 	}
 	if count != 2 {

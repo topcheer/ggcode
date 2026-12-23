@@ -490,6 +490,9 @@ func (s *Shell) saveIMForm(st *imFormState) {
 	}
 	result, err := s.opts.OnIMSave(st.original, in)
 	if err != nil {
+		// A Nostr key may be on disk although the adapter did not start: the
+		// one-time nsec is shown before the form reports the error (S4#9).
+		s.showIMSaveResult(in.Platform, result)
 		st.errText.SetText(compactOneLine(err.Error(), 120))
 		return
 	}
@@ -502,8 +505,8 @@ func (s *Shell) saveIMForm(st *imFormState) {
 			s.toast(fmt.Sprintf(s.trUI("Adapter %q created — scan QR code to pair"), in.Name), s.theme.Success)
 			s.SetStatus(s.trUI("IM adapter created"))
 		} else {
-			s.toast("Updated IM adapter "+in.Name, s.theme.Success)
-			s.SetStatus("IM adapter updated")
+			s.toast(fmt.Sprintf(s.trUI("Updated IM adapter %s"), in.Name), s.theme.Success)
+			s.SetStatus(s.trUI("IM adapter updated"))
 		}
 		s.showIMQRWhenReady(in.Name)
 		return
@@ -521,11 +524,11 @@ func (s *Shell) saveIMForm(st *imFormState) {
 		return
 	}
 	if st.original == "" {
-		s.toast("Created IM adapter "+in.Name, s.theme.Success)
-		s.SetStatus("IM adapter created")
+		s.toast(fmt.Sprintf(s.trUI("Created IM adapter %s"), in.Name), s.theme.Success)
+		s.SetStatus(s.trUI("IM adapter created"))
 	} else {
-		s.toast("Updated IM adapter "+in.Name, s.theme.Success)
-		s.SetStatus("IM adapter updated")
+		s.toast(fmt.Sprintf(s.trUI("Updated IM adapter %s"), in.Name), s.theme.Success)
+		s.SetStatus(s.trUI("IM adapter updated"))
 	}
 }
 

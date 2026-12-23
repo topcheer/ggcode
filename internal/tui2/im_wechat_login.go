@@ -135,7 +135,14 @@ func (s *Shell) showIMWechatLoginQR(st *imWechatLoginState, imgContent, token st
 	}
 	st.token = token
 	title := s.imQRTitle(IMQRSource{Kind: IMQRLogin, Platform: imPlatformTitle("wechat")})
-	s.OpenQRDialog(title, "", qr, s.trUI("Scan QR Code with WeChat"))
+	// Another QR (etunnel / mobile share) may have opened while the request
+	// was in flight: the login ends instead of writing its status line into
+	// that dialog or closing it on "confirmed".
+	if !s.OpenQRDialog(title, "", qr, s.trUI("Scan QR Code with WeChat")) {
+		s.endIMWechatLogin(st)
+		s.toast(s.trUI("WeChat QR login cancelled: another QR code is open"), s.theme.Warning)
+		return
+	}
 	s.SetStatus(title)
 	s.scheduleIMWechatPoll(st)
 }
@@ -200,8 +207,8 @@ func (s *Shell) confirmIMWechatLogin(name, botToken string) {
 		s.imPanel.refresh(true)
 	}
 	if err != nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("WeChat Bot authorized, but saving failed: ") + err.Error()}, true)
-		s.toast(s.trUI("WeChat Bot authorized, but saving failed"), s.theme.Danger)
+		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("WeChat Bot authorized, but the adapter could not be saved or started: ") + err.Error()}, true)
+		s.toast(s.trUI("WeChat Bot authorized, but the adapter could not be saved or started"), s.theme.Danger)
 		s.SetStatus(s.trUI("WeChat QR login failed"))
 		return
 	}

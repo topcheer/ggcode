@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -108,5 +110,28 @@ func TestNextWechatAdapterName(t *testing.T) {
 	cfg.IM.Adapters["wechat-2"] = config.IMAdapterConfig{Platform: "wechat"}
 	if got := nextWechatAdapterName(cfg); got != "wechat-3" {
 		t.Fatalf("wechat and wechat-2 taken -> %q", got)
+	}
+}
+
+// The shell's OnIMWechatQR contract is (qr image content, poll token) - the
+// reverse of im.WechatRequestQRCode's (token, imgContent). The wiring goes
+// through wechatQRRequestOpenTUI so the two never get swapped (a positional
+// return rendered the token as the QR and polled with the image URL).
+func TestWechatQRRequestOpenTUIReturnsImageThenToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ilink/bot/get_bot_qrcode" {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ret":0,"qrcode":"TOKEN-1","qrcode_img_content":"https://weixin.qq.com/x/IMG"}`))
+	}))
+	defer srv.Close()
+	cfg, _ := loadIMSaveTestConfig(t)
+	if err := cfg.AddIMAdapter("wx-main", config.IMAdapterConfig{Enabled: true, Platform: "wechat", Extra: map[string]interface{}{"base_url": srv.URL}}); err != nil {
+		t.Fatalf("AddIMAdapter: %v", err)
+	}
+	qr, token, err := wechatQRRequestOpenTUI(cfg, "wx-main")
+	if err != nil || qr != "https://weixin.qq.com/x/IMG" || token != "TOKEN-1" {
+		t.Fatalf("wechatQRRequestOpenTUI = qr %q, token %q, %v; want the image content first, the token second", qr, token, err)
 	}
 }
