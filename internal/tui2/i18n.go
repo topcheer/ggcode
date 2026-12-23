@@ -139,7 +139,6 @@ var zhUIStrings = map[string]string{
 	"Opened in browser":                                                                                                                      "已在浏览器中打开",
 	"MCP login is unavailable in this session":                                                                                               "当前会话无法使用 MCP 登录",
 	"No login needed for %s":                                                                                                                 "%s 无需登录",
-	"Run in progress · MCP actions are read-only while running":                                                                              "任务进行中 · 运行期间 MCP 操作为只读",
 	"Resetting MCP auth is unavailable in this session":                                                                                      "当前会话无法重置 MCP 认证",
 	"Reset auth failed":                                                                                                                      "重置认证失败",
 	"Reset credentials for %s — reconnecting...":                                                                                             "已重置 %s 的凭据 — 正在重连...",
