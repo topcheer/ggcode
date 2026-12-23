@@ -103,7 +103,9 @@ func connectTestShell(t *testing.T, language string, infos []ConnectInfo) (*Shel
 	stop := startRun(t, app)
 	t.Cleanup(stop)
 	waitText(t, app, sim, "connect")
-	sh.OpenConnect()
+	// Open through the composer like a user does: the shell's Open* methods
+	// push layers and must run on the UI goroutine (race detector).
+	typeAndEnter(sim, "/connect")
 	waitForUI(t, app, "connect panel listed", func() bool {
 		st.mu.Lock()
 		defer st.mu.Unlock()
@@ -260,7 +262,7 @@ func TestConnectPanelUnavailableWithoutProvider(t *testing.T) {
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	sh := New(Options{App: app, SessionName: "connect-none", Backend: &fakeBackend{}})
 	startRun(t, app)
-	sh.OpenConnect()
+	uiEval(t, app, func() bool { sh.OpenConnect(); return true })
 	waitForUI(t, app, "unavailable toast", func() bool {
 		return len(sh.toastHistorySnapshot()) == 1 && sh.toastHistorySnapshot()[0].Message == "Connections are not available here"
 	})
@@ -370,14 +372,15 @@ func TestConnectPanelDiscoverCountsAndRedactsErrors(t *testing.T) {
 	waitForUI(t, app, "failure toast", func() bool { return connectLastToast(sh) == "Discovery failed: Request failed. Please retry shortly" })
 	toast := connectLastToast(sh)
 	screen := uiText(t, app, sim)
-	for _, rendered := range []string{toast, screen, sh.connectPanel.hint.Value, sh.statusText.Value} {
+	hint, status := uiEval(t, app, func() string { return sh.connectPanel.hint.Value }), uiEval(t, app, func() string { return sh.statusText.Value })
+	for _, rendered := range []string{toast, screen, hint, status} {
 		if strings.Contains(rendered, "sk-sentinel-123") || strings.Contains(rendered, "Raw error") {
 			t.Fatalf("raw discovery error leaked into rendered text: %q", rendered)
 		}
 	}
 	// Unsupported endpoints and a second concurrent press are refused.
 	selectRow(t, app, sh, "deveco", "")
-	sh.connectPanel.cfg.OnKey(sh.connectPanel, keyRune('r'))
+	uiEval(t, app, func() bool { return sh.connectPanel.cfg.OnKey(sh.connectPanel, keyRune('r')) })
 	waitForUI(t, app, "unsupported toast", func() bool {
 		return connectLastToast(sh) == "This endpoint does not support model discovery"
 	})
@@ -414,10 +417,11 @@ func TestConnectPanelEditKeysOpenTheRightForm(t *testing.T) {
 	}
 	for _, tc := range cases {
 		selectRow(t, app, sh, "openai", "default")
-		sh.connectPanel.cfg.OnKey(sh.connectPanel, keyRune(tc.key))
+		uiEval(t, app, func() bool { return sh.connectPanel.cfg.OnKey(sh.connectPanel, keyRune(tc.key)) })
 		waitForUI(t, app, string(tc.key)+" opened the form", func() bool { return sh.connectForm != nil })
-		if sh.connectForm.req.mode != tc.mode || sh.connectForm.dlg.Title.Value != tc.title {
-			t.Fatalf("key %q opened mode %q / title %q, want %q / %q", string(tc.key), sh.connectForm.req.mode, sh.connectForm.dlg.Title.Value, tc.mode, tc.title)
+		mode, title := uiEval(t, app, func() string { return sh.connectForm.req.mode }), uiEval(t, app, func() string { return sh.connectForm.dlg.Title.Value })
+		if mode != tc.mode || title != tc.title {
+			t.Fatalf("key %q opened mode %q / title %q, want %q / %q", string(tc.key), mode, title, tc.mode, tc.title)
 		}
 		uiEval(t, app, func() bool { sh.connectForm.dlg.Close(); return true })
 		waitForUI(t, app, "form closed", func() bool { return sh.connectForm == nil })

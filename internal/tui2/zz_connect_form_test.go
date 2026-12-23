@@ -9,7 +9,16 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
+	"github.com/topcheer/go-opentui/widgets"
 )
+
+// connectFormErrorTextIn reads the form's error line (call on the UI goroutine).
+func (sh *Shell) connectFormErrorTextIn() string {
+	if sh.connectForm == nil || sh.connectForm.errText == nil {
+		return ""
+	}
+	return sh.connectForm.errText.Value
+}
 
 // keyFacts is the key input's observable state read on the UI goroutine.
 type keyFacts struct {
@@ -72,7 +81,7 @@ func TestConnectFormKeyKeepRotateClear(t *testing.T) {
 		if !present || mask != '\u2022' || value != "" {
 			t.Fatalf("%s: key input present=%v mask=%q value=%q, want masked and blank", tc.name, present, mask, value)
 		}
-		if got := sh.connectForm.apiKey.Placeholder; got != connectKeepPlaceholder {
+		if got := uiEval(t, app, func() string { return sh.connectForm.apiKey.Placeholder }); got != connectKeepPlaceholder {
 			t.Fatalf("%s: placeholder = %q, want the keep-current hint", tc.name, got)
 		}
 		if got := uiText(t, app, sim); !strings.Contains(got, "OPENAI_DEFAULT_API_KEY") {
@@ -97,11 +106,11 @@ func TestConnectFormKeyKeepRotateClear(t *testing.T) {
 		// Toggle then type: the toggle must drop.
 		if tc.toggle && tc.typed != "" {
 			sim.InjectKeyBytes([]byte("x"))
-			if sh.connectForm.clearSelected {
+			if uiEval(t, app, func() bool { return sh.connectForm.clearSelected }) {
 				t.Fatalf("%s: typing did not clear the toggle", tc.name)
 			}
 		}
-		keyIn := sh.connectForm.apiKey
+		keyIn := uiEval(t, app, func() *widgets.Input { return sh.connectForm.apiKey })
 		sim.InjectKey(tcell.KeyCtrlS, 0, 0)
 		waitForUI(t, app, tc.name+": saved", func() bool { return len(st.savesSnapshot()) == 1 && sh.connectForm == nil })
 		got := st.savesSnapshot()[0]
@@ -134,7 +143,7 @@ func TestConnectFormKeyKeepRotateClear(t *testing.T) {
 func TestConnectFormKeyScopeAndNewKeyPlaceholder(t *testing.T) {
 	sh, sim, app, st := connectTestShell(t, "", nil)
 	openConnectFormIn(t, app, sh, connectKeyReq(true))
-	if !sh.connectForm.req.vendorScoped {
+	if !uiEval(t, app, func() bool { return sh.connectForm.req.vendorScoped }) {
 		t.Fatal("K must open the vendor-scoped key form")
 	}
 	sim.InjectKey(tcell.KeyCtrlS, 0, 0)
@@ -146,7 +155,7 @@ func TestConnectFormKeyScopeAndNewKeyPlaceholder(t *testing.T) {
 
 	// New endpoint under relay: no key stored -> plain placeholder.
 	openConnectFormIn(t, app, sh, connectFormReq{mode: connectModeEndpoint, vendor: "relay", vendors: []string{"openai", "relay"}, endpoints: []string{"eu", "us"}})
-	if got := sh.connectForm.apiKey.Placeholder; got == connectKeepPlaceholder || got == "" {
+	if got := uiEval(t, app, func() string { return sh.connectForm.apiKey.Placeholder }); got == connectKeepPlaceholder || got == "" {
 		t.Fatalf("new endpoint key placeholder = %q, want the plain paste hint", got)
 	}
 	if facts := uiEval(t, app, func() keyFacts { return sh.connectKeyFactsIn() }); facts.mask != '\u2022' || facts.value != "" {
@@ -230,8 +239,8 @@ func TestConnectFormValidation(t *testing.T) {
 		sh, _, app, st := connectTestShell(t, "", nil)
 		openConnectFormIn(t, app, sh, tc.req)
 		uiEval(t, app, func() bool { tc.fill(sh.connectForm); return true })
-		sh.saveConnectForm(sh.connectForm)
-		if got := sh.connectFormErrorText(); got != tc.wantErr {
+		uiEval(t, app, func() bool { sh.saveConnectForm(sh.connectForm); return true })
+		if got := uiEval(t, app, func() string { return sh.connectFormErrorTextIn() }); got != tc.wantErr {
 			t.Errorf("%s: errText = %q, want %q", tc.name, got, tc.wantErr)
 		}
 		if got := uiEval(t, app, func() *core.Node { return app.Focused() }); got != tc.focus(sh.connectForm) {
@@ -254,7 +263,7 @@ func TestConnectFormValidSaves(t *testing.T) {
 		openConnectFormIn(t, app, sh, req)
 		uiEval(t, app, func() bool { fill(sh.connectForm); return true })
 		before := len(st.savesSnapshot())
-		sh.saveConnectForm(sh.connectForm)
+		uiEval(t, app, func() bool { sh.saveConnectForm(sh.connectForm); return true })
 		waitForUI(t, app, "saved", func() bool { return len(st.savesSnapshot()) == before+1 })
 		return st.savesSnapshot()[len(st.savesSnapshot())-1]
 	}
@@ -317,12 +326,13 @@ func TestConnectFormHostErrorRedactedAndEscCancels(t *testing.T) {
 	if sh.connectForm == nil {
 		t.Fatal("form closed on a host error")
 	}
-	errLine := sh.connectFormErrorText()
+	errLine := uiEval(t, app, func() string { return sh.connectFormErrorTextIn() })
 	if errLine == "" || !strings.HasPrefix(errLine, "Request failed. Please retry shortly") {
 		t.Fatalf("errText = %q, want the friendly mapping", errLine)
 	}
 	screen := uiText(t, app, sim)
-	for _, rendered := range []string{errLine, screen, connectLastToast(sh), sh.statusText.Value} {
+	status := uiEval(t, app, func() string { return sh.statusText.Value })
+	for _, rendered := range []string{errLine, screen, connectLastToast(sh), status} {
 		if strings.Contains(rendered, "sk-sentinel-123") || strings.Contains(rendered, "Raw error") || strings.Contains(rendered, "sk-typed-KEY") {
 			t.Fatalf("a key leaked into rendered text: %q", rendered)
 		}
@@ -332,7 +342,7 @@ func TestConnectFormHostErrorRedactedAndEscCancels(t *testing.T) {
 	if got := st.savesSnapshot()[0].APIKey; got != "sk-typed-KEY-000000000000" {
 		t.Fatalf("host did not receive the typed key: %q", got)
 	}
-	keyIn := sh.connectForm.apiKey
+	keyIn := uiEval(t, app, func() *widgets.Input { return sh.connectForm.apiKey })
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "form closed by esc", func() bool { return sh.connectForm == nil })
 	if len(st.savesSnapshot()) != 1 {
@@ -368,15 +378,15 @@ func TestConnectFormZhStrings(t *testing.T) {
 	if got := uiEval(t, app, func() string { return sh.connectForm.clearKey.Label }); got != "清除密钥：关" {
 		t.Fatalf("zh toggle label = %q", got)
 	}
-	sh.saveConnectForm(sh.connectForm)
+	uiEval(t, app, func() bool { sh.saveConnectForm(sh.connectForm); return true })
 	waitForUI(t, app, "saved", func() bool { return sh.connectForm == nil })
 	if got := connectLastToast(sh); got != "已保存" {
 		t.Fatalf("zh toast = %q", got)
 	}
 	// Validation message in zh.
 	openConnectFormIn(t, app, sh, connectFormReq{mode: connectModeVendor, vendors: []string{"openai"}})
-	sh.saveConnectForm(sh.connectForm)
-	if got := sh.connectFormErrorText(); got != "服务商 ID 不能为空。" {
+	uiEval(t, app, func() bool { sh.saveConnectForm(sh.connectForm); return true })
+	if got := uiEval(t, app, func() string { return sh.connectFormErrorTextIn() }); got != "服务商 ID 不能为空。" {
 		t.Fatalf("zh validation = %q", got)
 	}
 }

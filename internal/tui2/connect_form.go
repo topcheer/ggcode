@@ -526,11 +526,3 @@ func (s *Shell) connectInputValue(in *widgets.Input) string {
 	}
 	return in.Value()
 }
-
-// connectFormErrorText reads the form's error line (used in tests).
-func (s *Shell) connectFormErrorText() string {
-	if s == nil || s.connectForm == nil || s.connectForm.errText == nil {
-		return ""
-	}
-	return s.connectForm.errText.Value
-}
