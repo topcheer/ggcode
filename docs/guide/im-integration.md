@@ -68,7 +68,7 @@ A configured QQ adapter is started on the way and the workspace's QQ channel is 
 
 ## Platform logins from the TUI
 
-Three platforms need more than a pasted token. The legacy per-platform panels each had their own flow; the `/im` panel carries the same semantics:
+Four platforms need more than a pasted token. The legacy per-platform panels each had their own flow; the `/im` panel carries the same semantics:
 
 ### WeChat QR login
 
@@ -90,6 +90,20 @@ WhatsApp needs no token: create the adapter with a name only (`/whatsapp` or `/w
 ### Nostr keys
 
 Create the adapter with a name only: a blank **Private Key** generates one (the hint used to promise this without doing it), and blank **Relays** default to `wss://relay.damus.io,wss://nos.lol,wss://relay.nostr.band`; both are written to the adapter's `extra` (`private_key` as hex, `relays`), like the legacy panel did. After saving, the QR dialog shows the public key - title "Nostr — Public Key" (zh "Nostr — 公钥"), the QR encodes `nostr:<npub>`, the npub is listed under it - and the status line and toast carry the one-time message "Generated key for name — save this nsec: nsec…" (zh "已为 name 生成密钥 — 请保存此 nsec: nsec…"). The nsec is shown there and in the toast history only, never in the transcript; save it, it is not recoverable. From then on `q` shows the contact QR of the npub. An adapter created without a key (a pasted key is validated first) gets one through **Generate Nostr keys** (zh "生成 Nostr 密钥") on the nostr panel, which restarts the adapter and shows the same dialog.
+
+### Signal daemon check
+
+Signal adapters talk to a local [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) (`base_url`, default `http://127.0.0.1:8080`). The Signal form (`/signal`, then `n`) carries the legacy panel's daemon step: a **signal-cli Daemon** (zh "signal-cli 守护进程") status line that probes the `base_url` you entered - `GET /v1/about` with a 3 s deadline, off the UI thread - when the form opens and whenever you press `r` (**Re-check**, zh "重新检查"):
+
+| Line | Meaning |
+|------|---------|
+| "Checking..." (zh "检查中...") | a probe is running |
+| "✓ signal-cli-rest-api is reachable" (zh "✓ signal-cli-rest-api 可达") | the daemon answered (any status below 500 counts, so a reverse proxy's 404 still means it is up) |
+| "✕ signal-cli-rest-api is NOT reachable" (zh "✕ signal-cli-rest-api 不可达") + "Press d to install via Docker, r to re-check" (zh "按 d 通过 Docker 安装，按 r 重新检查") | nothing answered; the probe error is shown under the hint |
+| "Installing signal-cli-rest-api via Docker (this may take a minute)..." (zh "正在通过 Docker 安装 signal-cli-rest-api (可能需要一分钟)...") | `d` (**Install via Docker**, zh "通过 Docker 安装") is running |
+| "docker was not found on PATH — install signal-cli-rest-api yourself, r to re-check" (zh "未在 PATH 中找到 docker — 请自行安装 signal-cli-rest-api，按 r 重新检查") | no `docker` executable on `PATH`: the install is not offered (`d` does nothing), start the daemon yourself and press `r` |
+
+`d` runs exactly the legacy command under a 120 s limit - `docker run -d --name signal-cli-rest-api -p 8080:8080 -v signal-cli-config:/home/.local/share/signal-cli/ bbernhard/signal-cli-rest-api:latest` - records its combined output in the transcript, waits 3 s for the container's API and re-probes. The keys work when no text field has the focus (a field takes the letter as input); the buttons work from anywhere. The daemon result never blocks **Save & connect**: the adapter is saved and started either way, and its own start reports the daemon (health check against `/v1/health`), so you can configure the adapter first and bring the daemon up later.
 
 ## Slash Commands Over IM
 
