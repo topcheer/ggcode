@@ -41,6 +41,10 @@ isolation and merge rules are specified in
   system row, queued silently while the agent is busy - and a turn that fails is
   filed in the inbox as `Intention <id> failed`. With no captured
   intentions the engine polls an empty store and emits nothing.
-- **Storage**: workspace-level single file `~/.ggcode/intentions/intentions.json`
-  with cross-process locking, so multiple seats sharing a workspace do not
-  double-capture or double-fire.
+- **Storage**: a single store file per `$HOME`,
+  `~/.ggcode/intentions/intentions.json`, shared by every seat and session on
+  the machine (not per workspace), with cross-process locking, so seats
+  polling the same store do not double-capture or double-fire. A relative
+  file-cue glob is resolved against the working directory of the session that
+  polls it first, so capture relative cues from the project they belong to
+  (or use an absolute path).

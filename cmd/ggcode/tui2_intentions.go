@@ -18,11 +18,15 @@ import (
 // is nil when nothing started (no shell or no registry).
 //
 // The engine's emit deliberately does not reuse the session cron scheduler's
-// Emit the daemon binds to: runOpenTUI builds that scheduler with a nil
-// enqueue and only installs the metadata-aware cron path afterwards (#6229),
-// so a bare cronScheduler.Emit drops every fired intention on the floor here.
+// Emit the daemon binds to. Emit carries the daemon / wailskit signature (a
+// prompt and a queue flag, no turn info), and under tui2 it delivers only
+// once installOpenTUICronEnqueue has installed the scheduler's enqueue - which
+// runOpenTUI does right before this wiring (#6229), so Emit is no longer a
+// no-op there; the nil-enqueue Emit the scheduler is built with is what drops.
 // A fired cue goes through sh.SubmitCronJob(prompt, queueIfBusy, turn info)
-// directly: the prompt enters the session like a cron firing - an
+// instead: the explicit, enqueue-independent path, and the one that lets the
+// wiring attach the intention's turn info (CronTurnInfo.Origin). The prompt
+// enters the session like a cron firing - an
 // "[intention] firing" system row ("[cron] firing" for the scheduler's own
 // jobs), a turn started on the shell's UI thread, queued silently while the
 // agent is busy - carrying the intention's full provenance, and a failed turn

@@ -42,6 +42,7 @@ type Engine struct {
 	interval   time.Duration
 
 	mu        sync.Mutex
+	started   bool
 	stopped   bool
 	snapshots map[string]map[string]fileFingerprint // intention ID -> path -> fingerprint
 	primed    map[string]bool
@@ -64,7 +65,8 @@ func NewEngine(store *Store, workingDir string, emit func(prompt string, queueIf
 }
 
 // Start launches the poll loop (nil/empty-store safe: a nil engine or a
-// store with no active file/time intentions does nothing).
+// store with no active file/time intentions does nothing). Once it has run,
+// Started reports true until Stop.
 func (e *Engine) Start() {
 	if e == nil || e.store == nil {
 		return
@@ -74,6 +76,7 @@ func (e *Engine) Start() {
 		e.mu.Unlock()
 		return
 	}
+	e.started = true
 	e.mu.Unlock()
 	safego.Go("intentions-engine", func() {
 		ticker := time.NewTicker(e.interval)
@@ -113,6 +116,28 @@ func (e *Engine) isStopped() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.stopped
+}
+
+// Started reports whether the poll loop is running: false before Start, on
+// a nil engine and once Stop has run.
+func (e *Engine) Started() bool {
+	if e == nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.started && !e.stopped
+}
+
+// SetNextFireForTest moves a time cue's scheduled fire time (normally the
+// next cron match, minute-granular) so a test can make it due at once.
+func (e *Engine) SetNextFireForTest(id string, at time.Time) {
+	e.mu.Lock()
+	if e.nextFire == nil {
+		e.nextFire = map[string]time.Time{}
+	}
+	e.nextFire[id] = at
+	e.mu.Unlock()
 }
 
 // Poll runs one activation pass. Exported for tests and manual ticks. A pass

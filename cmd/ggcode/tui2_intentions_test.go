@@ -19,10 +19,12 @@ import (
 // S6#38 (D5): under the default TUI the `intention` tool (the #5260
 // prospective intention layer) must be on the shell's registry - before this
 // wiring stored intentions were invisible to the model under tui2 and a cue
-// that matched never surfaced. The engine's emit must reach the shell through
-// SubmitCron: the session cron scheduler runOpenTUI builds carries a nil
-// enqueue until installOpenTUICronEnqueue installs the cron path, so a bare
-// cronScheduler.Emit (the daemon's binding) fires nothing here.
+// that matched never surfaced. The engine's emit reaches the shell through
+// SubmitCronJob with the intention's turn info: the session cron scheduler
+// runOpenTUI builds starts with a nil enqueue (the Emit that drops) and only
+// gains one when installOpenTUICronEnqueue runs just before the wiring - Emit
+// delivers after that, but as a plain cron turn without the turn info the
+// intention's row and inbox label need.
 //
 // The tests run the production wiring on a real shell (newNotifyShell) under
 // a temporary HOME, so the store resolves to
@@ -122,8 +124,9 @@ func runIntention(t *testing.T, it toolpkg.IntentionTool, args string) string {
 	return res.Content
 }
 
-// The wiring registers the single `intention` tool with the engine attached,
-// and an empty store lists as "no active intentions".
+// The wiring registers the single `intention` tool with the engine attached
+// (and started - the poll loop is what surfaces file and time cues), and an
+// empty store lists as "no active intentions".
 func TestWireOpenTUIIntentionsRegistersTheTool(t *testing.T) {
 	sh, _ := intentionShell(t, nil)
 	registry := toolpkg.NewRegistry()
@@ -137,12 +140,21 @@ func TestWireOpenTUIIntentionsRegistersTheTool(t *testing.T) {
 	if it.Store == nil || it.Engine == nil {
 		t.Fatalf("the tool must carry the store and the engine, got %+v", it)
 	}
+	if !it.Engine.Started() {
+		t.Fatal("the wiring must start the engine's poll loop")
+	}
+	stop()
+	if it.Engine.Started() {
+		t.Fatal("Started() must be false once the engine is stopped")
+	}
 	if got := runIntention(t, it, `{"action":"list"}`); got != "no active intentions" {
 		t.Fatalf("empty store list = %q, want \"no active intentions\"", got)
 	}
 }
 
-// No shell or no registry: nothing is registered and nothing starts.
+// No shell or no registry: nothing is registered and nothing starts (the
+// wiring returns no stop, no tool carries an engine, and an engine nobody
+// started does not report Started).
 func TestWireOpenTUIIntentionsNoopWithoutShellOrRegistry(t *testing.T) {
 	sh, _ := intentionShell(t, nil)
 	registry := toolpkg.NewRegistry()
@@ -154,6 +166,10 @@ func TestWireOpenTUIIntentionsNoopWithoutShellOrRegistry(t *testing.T) {
 	}
 	if stop := wireOpenTUIIntentions(sh, nil, t.TempDir()); stop != nil {
 		t.Fatal("without a registry nothing may start")
+	}
+	fresh := intentions.NewEngine(intentions.NewStore(intentions.DefaultStorePath(), ""), t.TempDir(), func(string, bool) {})
+	if fresh.Started() {
+		t.Fatal("an engine that was never started must not report Started")
 	}
 }
 
@@ -381,10 +397,50 @@ func waitForTranscript(t *testing.T, sh *tui2.Shell, want string, n int) string 
 	return ""
 }
 
+// The poll loop pin (the observe path above is push-based and never touches
+// it): a time cue captured through the tool on the wired store, due now, is
+// picked up by the 2 s poll loop and delivered to the backend as a
+// "[intention " prompt with its provenance - the first test that exercises
+// the loop through the wiring rather than Engine.Poll by hand.
+func TestOpenTUIIntentionPollLoopDeliversADueTimeCue(t *testing.T) {
+	got := make(chan string, 4)
+	sh, _ := intentionShell(t, func(prompt string) { got <- prompt })
+	it := wireIntentions(t, sh, toolpkg.NewRegistry())
+	if !it.Engine.Started() {
+		t.Fatal("the poll loop must be running")
+	}
+	receipt := runIntention(t, it, `{"action":"put","statement":"re-run the eval suite","cue_family":"time","cue_pattern":"0 9 * * *","origin_excerpt":"every morning, re-run the eval suite"}`)
+	_, rest, ok := strings.Cut(receipt, "intention captured: id=")
+	if !ok {
+		t.Fatalf("put receipt = %q", receipt)
+	}
+	id, _, _ := strings.Cut(rest, " ")
+	// A cron expression has minute granularity; the hook makes the cue due
+	// now so the next poll (<= 2 s) fires it.
+	it.Engine.SetNextFireForTest(id, time.Now().Add(-time.Second))
+
+	select {
+	case prompt := <-got:
+		if !strings.HasPrefix(prompt, "[intention "+id+"]") {
+			t.Fatalf("the turn must start with the fired intention, got %q", prompt)
+		}
+		if !strings.Contains(prompt, "re-run the eval suite") {
+			t.Fatalf("the fired prompt must carry the statement, got %q", prompt)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the poll loop never delivered the due time cue")
+	}
+	waitForTUI2Idle(t, sh)
+	items := it.Store.List(false)
+	if len(items) != 1 || items[0].ID != id || items[0].FireCount != 1 {
+		t.Fatalf("the time cue must have fired exactly once, got %+v", items)
+	}
+}
+
 // The wiring must live in runOpenTUI itself, right after the cron enqueue is
 // installed on the shell: a helper nobody calls leaves stored intentions
-// invisible again, and a call before the shell's enqueue exists would bind
-// the engine to a scheduler whose Emit is a no-op (#6229).
+// invisible again, and the engine must not be able to emit before the shell's
+// own scheduler wiring is complete.
 func TestOpenTUIWiresIntentionsIntoTheShellRegistry(t *testing.T) {
 	body := runOpenTUIBody(t)
 	cron := strings.Index(body, "installOpenTUICronEnqueue(sh, cronScheduler)")

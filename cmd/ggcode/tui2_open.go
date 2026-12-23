@@ -1986,8 +1986,10 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	installOpenTUICronEnqueue(sh, cronScheduler)
 	// S6#38 (D5): the intention layer - store, poll engine and the `intention`
 	// tool on the agent's registry. A fired cue enters the session through
-	// sh.SubmitCron like a cron firing (not the scheduler's Emit, which is a
-	// no-op under tui2 until the enqueue above is installed); the engine ends
+	// sh.SubmitCronJob with the intention's turn info, not the scheduler's
+	// Emit: Emit carries no turn info (it is the daemon / wailskit binding)
+	// and delivers here only since the enqueue above was installed - the
+	// nil-enqueue Emit the scheduler was built with drops. The engine ends
 	// with the runtime. The deferred stop covers the early returns; the
 	// explicit stop() right after sh.Run() is what protects the exit window.
 	stop := func() {}

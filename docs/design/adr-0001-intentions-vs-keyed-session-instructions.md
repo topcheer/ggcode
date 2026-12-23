@@ -24,7 +24,8 @@ guidance into a one-shot trigger).
 ## Decision
 
 1. **Namespace isolation.** Intentions persist under `memory.intentions.*`
-   (single workspace-level store file `~/.ggcode/intentions/intentions.json`
+   (single per-`$HOME` store file `~/.ggcode/intentions/intentions.json`, shared
+   by every seat and session on the machine - not per workspace -
    with an explicit `"namespace": "memory.intentions"` marker, cross-process
    flock sidecar). Keyed session instructions stay under
    `session.instructions.*`. Neither layer reads or writes the other's keys.
