@@ -136,7 +136,7 @@
 | `S1#80` | 已拆除/随决定拆除 | 主动 context-window 探测已随 #6179 删除；模型切换后 relay 目录刷新可并入 `/model` 发现（S5#34）。 |
 | `S1#22` | 噪音 | Ctrl+X tmux 菜单与 `GGCODE_TMUX_SETUP_LAYOUT` 启动布局：不迁（`/tmux enter\|attach` 见 P2）。复审纠正。 |
 | `S1#99` | 噪音 | tmux 命令面板（side pane tail 工具日志）。 |
-| `S1#100` `S5#63` `S5#64` | ✅ L1 已补（#6235）；es/fr/de/ru/pt/vi 排 L2 | zh-TW / ja / ko 以**完整**目录恢复（972 键，与 `zhUIStrings` 键集 / 占位符对齐，`TestCatalogKeyParity`），`/lang` 接受并持久化规范码（zh-hk/zh-mo/tw → zh-TW）。旧目录未导入（只有 434-458/1292 键，是半翻译界面）：目录由一次性 LLM 翻译生成并经交叉校对。es/fr/de/ru/pt/vi 注册为待发布语言，`/lang` 答 "coming in the next release"。 |
+| `S1#100` `S5#63` `S5#64` | ✅ L1 已补（#6235）；es/fr/de/ru/pt/vi 排 L2 | zh-TW / ja / ko 以**完整**目录恢复（974 键，与 `zhUIStrings` 键集 / 占位符对齐，`TestCatalogKeyParity`），`/lang` 接受并持久化规范码（zh-hk/zh-mo/tw → zh-TW）。旧目录未导入（只有 434-458/1292 键，是半翻译界面）：目录由一次性 LLM 翻译生成并经交叉校对。es/fr/de/ru/pt/vi 注册为待发布语言，`/lang` 答 "coming in the next release"。 |
 | `S2#6` `S5#44` | 噪音 | `/impersonate` 的预设/版本/自定义 header 编辑：tui2 明确不激活 impersonation header，属于开发调试特性；保留配置级能力即可。 |
 | `S2#13` | 噪音 | `/files` 列出 agent 改过的文件——命令名已被复用。 |
 | `S2#21` `S5#4` | 噪音 | `/export <id>` 导出任意会话：当前会话可导出到剪贴板。 |
@@ -223,7 +223,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6185 PR-L1 LAN chat 收件箱 | 入站消息进 transcript + 未读 + `#` 回复预填、对端 agent DM 审批弹窗（enter/a/t/n/方向键/esc）、`/lanchat approvals`、批准后本地起一轮 | `S4#33` `S4#35` `F7` | v1.3.311 |
 | #6186 PR-C3 跟进 | `/help`（中英）与补全追上 `/regen` `/skill` 新 `/clear`；`/regen` 压缩期守卫；LAN 收件箱与 `/regen` `/skill` 文案过 `trUI`；`y` 批准；`/lanchat approvals` 被占时 toast；文档：内置命令优先于同名文件 | #6183/#6184/#6185 评审的非阻塞项 | v1.3.311 |
 | #6187 PR-L2 LAN chat 对齐 | 回执/上下线/改昵称进 `/lanchat` 面板的 Events 段（改昵称的 A→A 噪音过滤，行宽 400 runes 上限）；运行期 `SetAgentBusy`；一轮结束向对端发 Completed/NotCompleted 回执（失败与取消都是 NotCompleted，两条批准路径）；打开面板清未读；`PendingApprovals` 读时清理过期项 | U6 的"回执"、§2 评审遗留 | v1.3.311 |
-| #6235 L1 多语言目录 | 按语言分文件（i18n_zh.go 原样迁出、i18n_zh_tw/ja/ko.go 完整目录 972 键）、`catalogs` 注册表、键集/占位符对齐测试（TestCatalogKeyParity）、`/lang` 接受 zh-TW/ja/ko 并对 L2 代码（es fr de ru pt vi）答 "coming in the next release"、S3#57 全部审批/确认文案过 trUI（+88 键）、pty 验收 zh-TW/ja/ko | `S3#57` `S1#100` `S5#63` `S5#64` | v1.3.311（PR 正文折叠） |
+| #6235 L1 多语言目录 | 按语言分文件（i18n_zh.go 原样迁出、i18n_zh_tw/ja/ko.go 完整目录 974 键）、`catalogs` 注册表、键集/占位符对齐测试（TestCatalogKeyParity）、`/lang` 接受 zh-TW/ja/ko 并对 L2 代码（es fr de ru pt vi）答 "coming in the next release"、S3#57 全部审批/确认文案过 trUI（+88 键）、pty 验收 zh-TW/ja/ko | `S3#57` `S1#100` `S5#63` `S5#64` | v1.3.311（PR 正文折叠） |
 | #6188 PR-K2 任务板持久化 | 任务板随会话存取（与旧 TUI 同一 `TasksJSON`/`TasksEnvJSON` 字段，跨前端可往返）；切换/`/new`/branch 前快照；恢复时对账提示层 | `S2#90` `S2#91` `S3#38` | v1.3.311 |
 | #6190 Phase 0 B2 语言词汇 | `Language`/`Lang*`/`NormalizeLanguage` 迁到中立的 `internal/uilang`（旧包保留别名）；plain 模式不再 import 旧包；tui2 `/lang` 接受旧版地区变体（`zh_CN` `zh_Hans` `cn` `zh-hk` `tw` …） | Phase 0 B2（`S6#86` 的一部分） | v1.3.311 |
 | #6191 PR-K1 会话连续性 | 每次会话激活统一钩子：崩溃恢复/续点提示（各一次）+ 崩溃重放保护播种（#6179）、cron 按会话重绑、SIGHUP 优雅退出、退出时取消在途轮次并等待后再落盘 | `S2#88` `S2#99` `S2#104` `S2#109` `S6#35` `S6#20` `S6#70` `S6#73` `S6#75` | v1.3.311 |
