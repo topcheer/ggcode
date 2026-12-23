@@ -37,8 +37,9 @@ isolation and merge rules are specified in
   code or takes actions autonomously.
 - **Availability**: the `intention` tool and the poll engine are wired in the
   default TUI (tui2), the daemon and the desktop app (not in `--plain`). In
-  the TUI a fired cue starts a turn the way a cron job does - a `[cron] firing`
-  system row, queued silently while the agent is busy. With no captured
+  the TUI a fired cue starts a turn the way a cron job does - an `[intention] firing`
+  system row, queued silently while the agent is busy - and a turn that fails is
+  filed in the inbox as `Intention <id> failed`. With no captured
   intentions the engine polls an empty store and emits nothing.
 - **Storage**: workspace-level single file `~/.ggcode/intentions/intentions.json`
   with cross-process locking, so multiple seats sharing a workspace do not

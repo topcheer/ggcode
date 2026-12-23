@@ -1988,8 +1988,11 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	// tool on the agent's registry. A fired cue enters the session through
 	// sh.SubmitCron like a cron firing (not the scheduler's Emit, which is a
 	// no-op under tui2 until the enqueue above is installed); the engine ends
-	// with the runtime.
-	if stop := wireOpenTUIIntentions(sh, registry, workingDir); stop != nil {
+	// with the runtime. The deferred stop covers the early returns; the
+	// explicit stop() right after sh.Run() is what protects the exit window.
+	stop := func() {}
+	if engineStop := wireOpenTUIIntentions(sh, registry, workingDir); engineStop != nil {
+		stop = engineStop
 		defer stop()
 	}
 	// D4 (S4#54): transcript system rows and projected host notices reach the
@@ -2084,6 +2087,11 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	stopSignalQuit := startTUI2SignalQuit(sh.RequestQuit)
 	defer stopSignalQuit()
 	err := sh.Run()
+	// The loop is gone: stop the intentions engine before anything below tears
+	// the shell down, while the UI goroutine is still alive for a cue that is
+	// mid-fire; a due cue from here on stays active for the next session
+	// instead of being consumed by a closed shell.
+	stop()
 	// The loop is gone: no notification may ring after the exit cleanup.
 	notifier.Stop()
 	// Exit cleanup with legacy parity (persist, empty-session delete, IM

@@ -209,3 +209,69 @@ func TestNilAndEmptySafe(t *testing.T) {
 	defer e2.Stop()
 	time.Sleep(50 * time.Millisecond)
 }
+
+// D5 follow-up: a host defers Stop and also calls it explicitly when its
+// surface goes away, so Stop must be idempotent - and once it has run no cue
+// may fire: a due time cue polled afterwards and an event cue observed
+// afterwards are neither emitted nor marked fired (both stay active for the
+// next session) and the store file is left untouched.
+func TestEngineStopIsIdempotentAndFireRespectsStopped(t *testing.T) {
+	s, e, prompts := newTestEngine(t)
+	timed, err := s.Put(Intention{
+		Statement:     "weekly report",
+		CueFamily:     CueTime,
+		CuePattern:    "0 9 * * 1",
+		OriginExcerpt: "every Monday at 9, weekly report",
+	})
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	event, err := s.Put(Intention{
+		Statement:     "continue the release",
+		CueFamily:     CueEvent,
+		CuePattern:    "CI green",
+		OriginExcerpt: "when CI is green, continue the release",
+	})
+	if err != nil {
+		t.Fatalf("put event: %v", err)
+	}
+	e.Poll() // schedules nextFire, fires nothing
+	if len(*prompts) != 0 {
+		t.Fatalf("primed poll fired: %v", *prompts)
+	}
+	// The time cue is due.
+	e.mu.Lock()
+	e.nextFire[timed.ID] = time.Now().Add(-time.Minute)
+	e.mu.Unlock()
+	before := readFile(t, s.path)
+
+	e.Stop()
+	e.Stop() // idempotent: the second call neither panics nor changes anything
+	if !e.isStopped() {
+		t.Fatal("Stop must leave the engine stopped")
+	}
+
+	e.Poll()
+	e.Observe("tool_result", "CI green on #5257")
+	if len(*prompts) != 0 {
+		t.Fatalf("a stopped engine emitted %v", *prompts)
+	}
+	for _, id := range []string{timed.ID, event.ID} {
+		got, ok := s.FindByID(id)
+		if !ok || got.State != StatePending || got.FireCount != 0 || !got.Active() {
+			t.Fatalf("intention %s after a stopped poll = %+v, want still pending, unfired and active", id, got)
+		}
+	}
+	if after := readFile(t, s.path); after != before {
+		t.Fatalf("a stopped poll rewrote the store:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(data)
+}

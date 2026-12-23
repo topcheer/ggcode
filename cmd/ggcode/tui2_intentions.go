@@ -21,20 +21,37 @@ import (
 // Emit the daemon binds to: runOpenTUI builds that scheduler with a nil
 // enqueue and only installs the metadata-aware cron path afterwards (#6229),
 // so a bare cronScheduler.Emit drops every fired intention on the floor here.
-// A fired cue goes through sh.SubmitCron(prompt, queueIfBusy) directly: the
-// prompt enters the session like a cron firing - a "[cron] firing" system
-// row, a turn started on the shell's UI thread, queued silently while the
-// agent is busy - carrying the intention's full provenance.
+// A fired cue goes through sh.SubmitCronJob(prompt, queueIfBusy, turn info)
+// directly: the prompt enters the session like a cron firing - an
+// "[intention] firing" system row ("[cron] firing" for the scheduler's own
+// jobs), a turn started on the shell's UI thread, queued silently while the
+// agent is busy - carrying the intention's full provenance, and a failed turn
+// is filed as "Intention <id> failed" rather than as a cron job.
 //
 // Fixed cost with an empty store: one goroutine polling every 2 s (a failed
 // os.ReadFile), no prompt and no file written - the same cost the daemon pays,
 // kept so an intention captured later in the session polls without a restart.
+// The returned stop is idempotent: runOpenTUI defers it for the early returns
+// and calls it explicitly the moment the UI loop ends, before the exit cleanup
+// tears the shell down - a cue firing in that window stays active for the next
+// session instead of being marked fired for an emit the closed shell drops.
 func wireOpenTUIIntentions(sh *tui2.Shell, registry *toolpkg.Registry, workingDir string) (stop func()) {
 	if sh == nil || registry == nil {
 		return nil
 	}
 	store := intentions.NewStore(intentions.DefaultStorePath(), "")
-	engine := intentions.NewEngine(store, workingDir, sh.SubmitCron)
+	engine := intentions.NewEngine(store, workingDir, func(prompt string, queueIfBusy bool) {
+		if id, ok := intentions.IntentionIDFromPrompt(prompt); ok {
+			sh.SubmitCronJob(prompt, queueIfBusy, tui2.CronTurnInfo{
+				JobID:  "intention " + id,
+				Origin: tui2.CronOriginIntention,
+			})
+			return
+		}
+		// The engine only emits fired-intention prompts; anything else takes
+		// the plain cron path so it is never dropped.
+		sh.SubmitCron(prompt, queueIfBusy)
+	})
 	agentruntime.RegisterIntentionTools(registry, store, engine)
 	engine.Start()
 	return engine.Stop

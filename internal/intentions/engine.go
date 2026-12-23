@@ -20,6 +20,10 @@ const (
 	DefaultCooldown = 10 * time.Second
 )
 
+// promptPrefix opens every prompt the engine emits for a fired intention;
+// IntentionIDFromPrompt is its inverse and firedPrompt its only writer.
+const promptPrefix = "[intention "
+
 type fileFingerprint struct {
 	mtime time.Time
 	size  int64
@@ -42,6 +46,7 @@ type Engine struct {
 	snapshots map[string]map[string]fileFingerprint // intention ID -> path -> fingerprint
 	primed    map[string]bool
 	nextFire  map[string]time.Time // time-family scheduled fires
+	stopOnce  sync.Once
 }
 
 // NewEngine builds an engine over store. emit enqueues a prompt into the
@@ -85,17 +90,33 @@ func (e *Engine) Start() {
 	})
 }
 
-// Stop terminates the poll loop. Safe on nil and double-stop.
+// Stop terminates the poll loop for good. Idempotent and safe on nil: the first
+// call flips the engine to stopped, so a pass that has not yet reached fire's
+// stopped check will not fire - a due intention stays active for the next
+// session instead of being marked fired for an emit nobody receives (fire
+// checks the flag before the store mutation; the poll loop stops with it). A
+// fire already past that check completes its emit. A host may therefore both
+// defer Stop and call it explicitly at the moment its surface goes away.
 func (e *Engine) Stop() {
 	if e == nil {
 		return
 	}
-	e.mu.Lock()
-	e.stopped = true
-	e.mu.Unlock()
+	e.stopOnce.Do(func() {
+		e.mu.Lock()
+		e.stopped = true
+		e.mu.Unlock()
+	})
 }
 
-// Poll runs one activation pass. Exported for tests and manual ticks.
+// isStopped reports whether Stop has run.
+func (e *Engine) isStopped() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.stopped
+}
+
+// Poll runs one activation pass. Exported for tests and manual ticks. A pass
+// that finds the engine stopped ends at once: fire would refuse every cue.
 func (e *Engine) Poll() {
 	if e == nil || e.store == nil {
 		return
@@ -104,6 +125,9 @@ func (e *Engine) Poll() {
 	for _, in := range e.store.List(false) {
 		if !in.Active() {
 			continue
+		}
+		if e.isStopped() {
+			return
 		}
 		switch in.CueFamily {
 		case CueFile:
@@ -214,6 +238,13 @@ func (e *Engine) pollTime(in Intention, now time.Time) {
 // fire applies the lifecycle transition and surfaces the intention
 // in-session with provenance (AC-3: no silent autonomous action).
 func (e *Engine) fire(in Intention) {
+	if e.isStopped() {
+		// Stopped between the listing and here: leave the intention active so
+		// the next session's engine surfaces it, rather than marking it fired
+		// for an emit the stopped host would drop.
+		debug.Log("intentions", "fire: engine stopped, intention %s left active", in.ID)
+		return
+	}
 	if e.emit == nil {
 		debug.Log("intentions", "fire: no emit path, intention %s not surfaced", in.ID)
 	}
@@ -251,9 +282,25 @@ func (e *Engine) fire(in Intention) {
 }
 
 func firedPrompt(in Intention) string {
-	return fmt.Sprintf("[intention %s] Condition met — deferred task due now.\n"+
+	return fmt.Sprintf(promptPrefix+"%s] Condition met — deferred task due now.\n"+
 		"Task: %s\n"+
 		"Captured from (session %s, %s): %q\n"+
 		"Act on it in this turn, then confirm via the intention tool (action=realize, id=%s) — or retire it if obsolete (action=retire, id=%s).",
 		in.ID, in.Statement, in.OriginSession, in.CreatedAt.Format(time.RFC3339), in.OriginExcerpt, in.ID, in.ID)
+}
+
+// IntentionIDFromPrompt returns the intention a fired-intention prompt names
+// ("[intention <id>] ...", firedPrompt's shape) so the host that receives the
+// emit can label the turn without re-parsing the prefix on its own. ok is
+// false for any prompt that is not a fired intention.
+func IntentionIDFromPrompt(prompt string) (string, bool) {
+	rest, ok := strings.CutPrefix(prompt, promptPrefix)
+	if !ok {
+		return "", false
+	}
+	id, _, ok := strings.Cut(rest, "]")
+	if !ok || id == "" || strings.ContainsAny(id, " \t\n\r]") {
+		return "", false
+	}
+	return id, true
 }
