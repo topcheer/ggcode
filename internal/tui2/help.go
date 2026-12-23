@@ -62,6 +62,7 @@ const helpText = `# Keyboard shortcuts
 - **/hooks** — configured hook events and actions
 - **/info** — session model, mode, context usage and transcript stats
 - **/stats** — session latency, token, tool and per-turn metrics
+- **/inbox** — everything waiting for you (approvals, questions, LAN messages, cron results, reports), by priority
 - **/config** — browse safe configuration settings
 - **/tag <tag>...** / **/untag <tag>...** / **/tags** — manage session tags
 - **/branch [N]** / **/fork [N]** — fork this session, optionally dropping N turns

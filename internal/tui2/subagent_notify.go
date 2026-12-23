@@ -122,6 +122,8 @@ func (s *Shell) subagentIdleDigest(source idleReportSource) {
 		inhibitor.InhibitNextRefusalRuleWrite()
 	}
 	debug.Log("tui2", "sub-agent idle wake: %d fresh report(s), submitting one digest turn", len(fresh))
+	// The digest row below is the items' open target (U2).
+	s.fileSubagentDoneItems(fresh, len(s.entries))
 	s.appendEntry(&Entry{
 		Kind: EntrySystem,
 		Text: fmt.Sprintf("[subagent] idle digest · %d report(s) (%s)", len(fresh), time.Now().Format("15:04:05")),

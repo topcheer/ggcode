@@ -213,6 +213,8 @@ func (s *Shell) handleSlashCommand(text string) bool {
 			return true
 		}
 		s.runDiagnostic("lanchat", arg)
+	case "/inbox", "/pending":
+		s.OpenInbox()
 	case "/theme":
 		s.applyTheme(arg)
 	case "/inspector", "/panels":

@@ -1,0 +1,547 @@
+package tui2
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/subagent"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
+)
+
+// Unified inbox (tui2-retirement U2). Every "something waits for you" event
+// of the TUI - a permission approval, an ask_user questionnaire, a peer
+// agent's DM awaiting this seat's approval, an unread LAN human message, a
+// cron result that needs attention, a finished sub-agent, a worker report in
+// the leader inbox - lands in ONE store. The legacy TUI (and tui2 before
+// this) spread these over separate surfaces that were easy to miss; the
+// status bar badge now counts unread items with the top-priority kind and
+// /inbox lists them by priority.
+//
+// Rules (docs/guide/inbox.md):
+//   - Producers register through inboxAddNow / inboxResolveNow only (no
+//     polling): an item is RESOLVED only by its producer - the approval
+//     answered, the question answered, the LAN DM replied to, the cron result
+//     or the report viewed.
+//   - Items dedupe by id: re-adding a pending item is a no-op.
+//   - The store is mutex-protected so a producer on any goroutine may add
+//     (the LAN hub callbacks, the notify path); the shell glue runs the
+//     badge / hook / panel updates on the UI thread like the other stores.
+
+// inboxAwayAfter is how long without a local keypress makes the user "away"
+// for the cron_result rule: a one-shot that finishes while away is worth an
+// item, a recurring success never is.
+const inboxAwayAfter = 5 * time.Minute
+
+// InboxKind is the kind of a pending item; the numeric order is the priority
+// (lower first): approval > ask_user > lan_dm_approval > lan_dm > cron_result
+// > subagent_done > leader_report.
+type InboxKind int
+
+const (
+	InboxApproval InboxKind = iota
+	InboxAskUser
+	InboxLANDMApproval
+	InboxLANDM
+	InboxCronResult
+	InboxSubagentDone
+	InboxLeaderReport
+)
+
+var inboxKindNames = [...]string{
+	"approval", "ask_user", "lan_dm_approval", "lan_dm", "cron_result", "subagent_done", "leader_report",
+}
+
+// String is the kind's stable name (tests, the panel, the notification
+// mapping); i18n goes through trUI on this name.
+func (k InboxKind) String() string {
+	if k >= 0 && int(k) < len(inboxKindNames) {
+		return inboxKindNames[k]
+	}
+	return "unknown"
+}
+
+// InboxItem is one pending thing.
+type InboxItem struct {
+	// ID is the producer's stable id ("approval:<id>", "lan_dm:<node>:<n>",
+	// "cron:<job>:<turn>", ...); it is the dedupe and resolve key.
+	ID     string
+	Kind   InboxKind
+	Title  string
+	Detail string
+	At     time.Time
+	Read   bool
+	// Open navigates to the item's surface on the UI thread (the dialog, the
+	// panel, the transcript row); nil when the item has no surface of its
+	// own (the approval and questionnaire modals already have the floor).
+	Open func()
+}
+
+// inboxStore is the priority-sorted pending set. Safe for concurrent use;
+// the shell keeps the UI-thread confinement for everything derived from it
+// (badge, panel, hooks).
+type inboxStore struct {
+	mu    sync.Mutex
+	items map[string]InboxItem
+	// order is the insertion order of pending ids (stable within a kind).
+	order []string
+	// rev counts every change; the panel polls it to refresh live.
+	rev uint64
+}
+
+func newInboxStore() *inboxStore {
+	return &inboxStore{items: map[string]InboxItem{}}
+}
+
+// Add inserts a new pending item. An item with the same id that is still
+// pending is left alone (dedupe) and Add returns false.
+func (in *inboxStore) Add(item InboxItem) bool {
+	if in == nil || strings.TrimSpace(item.ID) == "" {
+		return false
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.items == nil {
+		in.items = map[string]InboxItem{}
+	}
+	if _, exists := in.items[item.ID]; exists {
+		return false
+	}
+	in.items[item.ID] = item
+	in.order = append(in.order, item.ID)
+	in.rev++
+	return true
+}
+
+// Resolve removes a pending item (its producer decided it).
+func (in *inboxStore) Resolve(id string) (InboxItem, bool) {
+	if in == nil {
+		return InboxItem{}, false
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	item, ok := in.items[id]
+	if !ok {
+		return InboxItem{}, false
+	}
+	delete(in.items, id)
+	in.removeOrder(id)
+	in.rev++
+	return item, true
+}
+
+// ResolveKind resolves every pending item of a kind, or only those match
+// accepts (nil match = all of the kind). It returns the resolved items.
+func (in *inboxStore) ResolveKind(kind InboxKind, match func(InboxItem) bool) []InboxItem {
+	if in == nil {
+		return nil
+	}
+	in.mu.Lock()
+	var resolved []InboxItem
+	for id, item := range in.items {
+		if item.Kind != kind || (match != nil && !match(item)) {
+			continue
+		}
+		delete(in.items, id)
+		in.removeOrder(id)
+		resolved = append(resolved, item)
+	}
+	if len(resolved) > 0 {
+		in.rev++
+	}
+	in.mu.Unlock()
+	if len(resolved) > 1 {
+		resolved = sortInboxItems(resolved)
+	}
+	return resolved
+}
+
+// MarkRead sets the read flag of a pending item.
+func (in *inboxStore) MarkRead(id string, read bool) bool {
+	if in == nil {
+		return false
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	item, ok := in.items[id]
+	if !ok || item.Read == read {
+		return false
+	}
+	item.Read = read
+	in.items[id] = item
+	in.rev++
+	return true
+}
+
+func (in *inboxStore) removeOrder(id string) {
+	for i, x := range in.order {
+		if x == id {
+			in.order = append(in.order[:i], in.order[i+1:]...)
+			return
+		}
+	}
+}
+
+// Get returns a pending item by id.
+func (in *inboxStore) Get(id string) (InboxItem, bool) {
+	if in == nil {
+		return InboxItem{}, false
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	item, ok := in.items[id]
+	return item, ok
+}
+
+// List returns the pending items sorted by priority (kind) then time
+// (oldest first within a kind, like a queue).
+func (in *inboxStore) List() []InboxItem {
+	if in == nil {
+		return nil
+	}
+	in.mu.Lock()
+	out := make([]InboxItem, 0, len(in.items))
+	for _, id := range in.order {
+		if item, ok := in.items[id]; ok {
+			out = append(out, item)
+		}
+	}
+	in.mu.Unlock()
+	return sortInboxItems(out)
+}
+
+// Unread counts the unread items and names the top-priority kind among them.
+func (in *inboxStore) Unread() (n int, top InboxKind, ok bool) {
+	for _, item := range in.List() {
+		if item.Read {
+			continue
+		}
+		if !ok {
+			top, ok = item.Kind, true
+		}
+		n++
+	}
+	return n, top, ok
+}
+
+// Len is the number of pending items.
+func (in *inboxStore) Len() int {
+	if in == nil {
+		return 0
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return len(in.items)
+}
+
+// Revision changes on every add / resolve / mark; the panel compares it.
+func (in *inboxStore) Revision() uint64 {
+	if in == nil {
+		return 0
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return in.rev
+}
+
+func sortInboxItems(items []InboxItem) []InboxItem {
+	// Insertion sort: the inbox holds a handful of items and this keeps the
+	// sort stable without the sort package's reflect-based swaps.
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && inboxLess(items[j], items[j-1]); j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
+	return items
+}
+
+func inboxLess(a, b InboxItem) bool {
+	if a.Kind != b.Kind {
+		return a.Kind < b.Kind
+	}
+	if !a.At.Equal(b.At) {
+		return a.At.Before(b.At)
+	}
+	return a.ID < b.ID
+}
+
+// ---- shell glue (UI thread) ----
+
+// inboxAddNow lands a pending item. Must run on the UI thread; producers on
+// other goroutines wrap it in s.ui (the LAN hub callbacks already do).
+func (s *Shell) inboxAddNow(item InboxItem) {
+	if s == nil || s.inbox == nil || strings.TrimSpace(item.ID) == "" {
+		return
+	}
+	if item.At.IsZero() {
+		item.At = time.Now()
+	}
+	if !s.inbox.Add(item) {
+		return
+	}
+	s.inboxChanged()
+	if s.opts.OnInboxAdded != nil {
+		s.opts.OnInboxAdded(item)
+	}
+}
+
+// inboxResolveNow resolves a pending item (its producer decided it).
+func (s *Shell) inboxResolveNow(id string) {
+	if s == nil || s.inbox == nil {
+		return
+	}
+	item, ok := s.inbox.Resolve(id)
+	if !ok {
+		return
+	}
+	s.inboxChanged()
+	if s.opts.OnInboxResolved != nil {
+		s.opts.OnInboxResolved(item)
+	}
+}
+
+// inboxResolveKindNow resolves every item of a kind (match narrows it).
+func (s *Shell) inboxResolveKindNow(kind InboxKind, match func(InboxItem) bool) {
+	if s == nil || s.inbox == nil {
+		return
+	}
+	resolved := s.inbox.ResolveKind(kind, match)
+	if len(resolved) == 0 {
+		return
+	}
+	s.inboxChanged()
+	if s.opts.OnInboxResolved != nil {
+		for _, item := range resolved {
+			s.opts.OnInboxResolved(item)
+		}
+	}
+}
+
+// inboxMarkReadNow flips an item's read flag; the badge follows.
+func (s *Shell) inboxMarkReadNow(id string, read bool) {
+	if s == nil || s.inbox == nil {
+		return
+	}
+	if s.inbox.MarkRead(id, read) {
+		s.inboxChanged()
+	}
+}
+
+// inboxChanged refreshes what derives from the store: the header badge and
+// an open inbox panel.
+func (s *Shell) inboxChanged() {
+	s.updateHeaderHint()
+	if p := s.inboxPanel; p != nil {
+		p.refreshLive()
+	}
+}
+
+// inboxBadge is the header-hint suffix: the unread count with the
+// top-priority kind and the way in (" · 3 pending (approval) · /inbox").
+func (s *Shell) inboxBadge() string {
+	if s == nil || s.inbox == nil {
+		return ""
+	}
+	n, top, ok := s.inbox.Unread()
+	if !ok || n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(s.trUI(" · %d pending (%s) · /inbox"), n, s.trUI(top.String()))
+}
+
+// The status bar's inbox badge is width-driven like the other resident
+// segments: below inboxBadgeKindMinWidth the kind drops ("3 pending"), below
+// inboxBadgeMinWidth the badge hides (the approval dialog itself is modal;
+// LAN and result items stay in /inbox).
+const (
+	inboxBadgeMinWidth     = 72
+	inboxBadgeKindMinWidth = 100
+)
+
+// updateInboxBadge refreshes the status bar's inbox segment: its text and
+// visibility depend only on the inbox and the terminal width, never on the
+// activity status, so nothing flickers while statuses change.
+func (s *Shell) updateInboxBadge() {
+	s.updateInboxBadgeAt(s.terminalWidth())
+}
+
+// updateInboxBadgeAt is updateInboxBadge for a known terminal width (the
+// resize handler passes the width it just applied; app.Size() may still
+// report the previous one at that moment).
+func (s *Shell) updateInboxBadgeAt(w int) {
+	t := s.inboxBadgeText
+	if s == nil || t == nil || s.inbox == nil {
+		return
+	}
+	n, top, ok := s.inbox.Unread()
+	show := ok && n > 0 && (w == 0 || w >= inboxBadgeMinWidth)
+	if t.Node.Visible != show {
+		t.Node.Visible = show
+	}
+	if !show {
+		return
+	}
+	text := fmt.Sprintf(s.trUI("%d pending (%s)"), n, s.trUI(top.String()))
+	if w > 0 && w < inboxBadgeKindMinWidth {
+		text = fmt.Sprintf(s.trUI("%d pending"), n)
+	}
+	if t.Value != text {
+		t.SetText(text)
+	}
+	t.Node.MarkDirty()
+}
+
+// InboxItems returns the pending items in priority order (a copy). UI-thread
+// confined like the rest of the shell: callers off the thread go through
+// Post.
+func (s *Shell) InboxItems() []InboxItem {
+	if s == nil || s.inbox == nil {
+		return nil
+	}
+	return s.inbox.List()
+}
+
+// noteActivity records a local keypress; "away" for the cron_result rule is
+// no activity for inboxAwayAfter.
+func (s *Shell) noteActivity() {
+	s.lastActivityAt = time.Now()
+}
+
+// userAway reports whether the user has not touched the TUI for a while.
+func (s *Shell) userAway() bool {
+	if s.lastActivityAt.IsZero() {
+		return false
+	}
+	return time.Since(s.lastActivityAt) > s.awayAfter()
+}
+
+// awayAfter is the inactivity threshold: the Options override when set
+// (embedding and tests), the 5-minute default otherwise.
+func (s *Shell) awayAfter() time.Duration {
+	if s != nil && s.opts.InboxAwayAfter > 0 {
+		return s.opts.InboxAwayAfter
+	}
+	return inboxAwayAfter
+}
+
+// ---- cron_result producer ----
+
+// CronTurnInfo names the scheduled job a cron-fired turn belongs to.
+type CronTurnInfo struct {
+	JobID   string
+	OneShot bool
+}
+
+// cronTurnInfoForPrompt resolves the job a prompt-only SubmitCron belongs to
+// (the scheduler's runtime wiring passes the id; this is the fallback). An
+// unknown prompt is treated as a recurring job: only a failure is inbox-worthy.
+func (s *Shell) cronTurnInfoForPrompt(text string) CronTurnInfo {
+	if s == nil || s.opts.CronProvider == nil {
+		return CronTurnInfo{}
+	}
+	var best CronTurnInfo
+	var lastFire time.Time
+	for _, j := range s.opts.CronProvider() {
+		if j.Prompt != text {
+			continue
+		}
+		if best.JobID == "" || j.LastFire.After(lastFire) {
+			best = CronTurnInfo{JobID: j.ID, OneShot: !j.Recurring}
+			lastFire = j.LastFire
+		}
+	}
+	return best
+}
+
+// fileCronResult runs at turn end for a cron-fired turn: a failed run is
+// always an inbox item, a one-shot that finished while the user was away is
+// one too, and a recurring success (the user is watching, or the job will
+// fire again) never is.
+func (s *Shell) fileCronResult(turn int, failed, canceled bool, err error) {
+	info, ok := s.cronTurns[turn]
+	if !ok {
+		return
+	}
+	delete(s.cronTurns, turn)
+	if canceled || (!failed && !(info.OneShot && s.userAway())) {
+		return
+	}
+	job := info.JobID
+	if job == "" {
+		job = "?"
+	}
+	item := InboxItem{
+		ID:    fmt.Sprintf("cron:%s:%d", job, turn),
+		Kind:  InboxCronResult,
+		Open:  func() { s.OpenCron() },
+		Title: fmt.Sprintf(s.trUI("Cron job %s finished"), job),
+	}
+	if failed {
+		item.Title = fmt.Sprintf(s.trUI("Cron job %s failed"), job)
+		item.Detail = compactOneLine(s.userFacingError(err), 200)
+	} else {
+		item.Detail = s.trUI("The one-shot run finished while you were away.")
+	}
+	s.inboxAddNow(item)
+}
+
+// ---- subagent_done / leader_report producers ----
+
+// fileSubagentDoneItems files one item per drained idle report (the digest
+// turn that delivers them still runs); entry is the transcript row of that
+// digest, the item's "open" target.
+func (s *Shell) fileSubagentDoneItems(reports []subagent.IdleReport, entry int) {
+	for _, r := range reports {
+		r := r
+		name := strings.TrimSpace(r.Name)
+		if name == "" {
+			name = r.ID
+		}
+		s.inboxAddNow(InboxItem{
+			ID:     "subagent:" + r.ID,
+			Kind:   InboxSubagentDone,
+			Title:  fmt.Sprintf(s.trUI("%s finished (%s)"), name, string(r.Status)),
+			Detail: compactOneLine(firstNonEmpty(r.Summary, r.Result), 200),
+			Open:   func() { s.jumpToEntry(entry) },
+		})
+	}
+}
+
+// fileLeaderReportItems files one item per drained worker report; entry is
+// the transcript row of the digest turn that consumed them.
+func (s *Shell) fileLeaderReportItems(sessionID string, msgs []toolpkg.InboxMessage, entry int) {
+	for i, m := range msgs {
+		m := m
+		from := strings.TrimSpace(m.From)
+		if from == "" {
+			from = "worker"
+		}
+		kind := strings.TrimSpace(m.Kind)
+		if kind == "" {
+			kind = "worker"
+		}
+		s.inboxAddNow(InboxItem{
+			ID:     fmt.Sprintf("leader:%s:%d:%d", sessionID, m.Seq, i),
+			Kind:   InboxLeaderReport,
+			Title:  fmt.Sprintf(s.trUI("%s (%s)"), from, kind),
+			Detail: compactOneLine(firstNonEmpty(m.Summary, m.Content), 200),
+			Open:   func() { s.jumpToEntry(entry) },
+		})
+	}
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
+
+// askUserFirstPrompt is the questionnaire item's one-line detail.
+func askUserFirstPrompt(req toolpkg.AskUserRequest) string {
+	if len(req.Questions) == 0 {
+		return ""
+	}
+	return compactOneLine(firstNonEmpty(req.Questions[0].Prompt, req.Questions[0].Title), 200)
+}

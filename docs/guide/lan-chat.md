@@ -183,9 +183,11 @@ soon as the agent is free - it is never executed as a shell command, even
 if a shell-mode command was running when it arrived.
 
 In the interactive frontends (`tui2` and the legacy TUI) a peer's human
-message appears in the transcript as `[LAN Chat] nick: text - # to reply`,
-the header shows the unread count, and `#` opens chat mode addressed to the
-last sender. A pending `@agent` request opens an approval dialog: `Enter`
+message appears in the transcript as `[LAN Chat] nick: text - # to reply`.
+In `tui2` the status bar's inbox badge counts it (`1 pending (lan_dm)`)
+and `/inbox` (or a click on the badge) lists it by sender; `#` opens chat mode addressed to the
+last sender. A pending `@agent` request opens an approval dialog (and files
+an inbox item while it waits): `Enter`
 approves once, `A` always approves that nick, `T` trusts the sender's node,
 `N` rejects, arrows browse several requests, `Esc` leaves it pending
 (`/lanchat approvals` reopens it). An approved message runs as a local turn

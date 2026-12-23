@@ -123,6 +123,8 @@ func (s *Shell) leaderInboxIdleDigest() {
 		inhibitor.InhibitNextRefusalRuleWrite()
 	}
 	debug.Log("tui2", "leader inbox idle wake: %d report(s), submitting one digest turn", len(msgs))
+	// The digest row below is the items' open target (U2).
+	s.fileLeaderReportItems(sid, msgs, len(s.entries))
 	s.appendEntry(&Entry{
 		Kind: EntrySystem,
 		Text: fmt.Sprintf("[leader] idle digest · %d report(s) (%s)", len(msgs), time.Now().Format("15:04:05")),

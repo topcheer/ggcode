@@ -25,6 +25,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/find", "Search the transcript"},
 	{"/history", "Recall an earlier prompt"},
 	{"/toasts", "Show recent toast notifications"},
+	{"/inbox", "Everything waiting for you: approvals, questions, LAN messages, cron results, sub-agent and worker reports"},
 	{"/bookmark", "Bookmark the latest assistant response"},
 	{"/note", "Bookmark the latest response with a note"},
 	{"/bookmarks", "Jump to a bookmarked response"},
@@ -120,6 +121,7 @@ func (s *Shell) buildSlashBar(root *core.Node) {
 
 // onComposerChange refreshes inline slash-command suggestions.
 func (s *Shell) onComposerChange(text string) {
+	s.noteActivity()
 	if s.slashBar == nil {
 		return
 	}

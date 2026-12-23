@@ -40,7 +40,7 @@ func waitIdle(t *testing.T, sh *Shell) {
 // US3-1/2: reports pushed while the leader is idle wake it exactly once and
 // arrive as ONE batched digest with from/kind/summary and the content verbatim.
 func TestLeaderInboxIdleWakeBatchesReportsIntoOneDigestTurn(t *testing.T) {
-	_, backend, store := newLeaderWakeShell(t)
+	sh, backend, store := newLeaderWakeShell(t)
 
 	longBody := strings.Repeat("a", 900) + "TAIL-MARKER"
 	pushLeaderInbox(t, store, "tm-1", "teammate", "review requested", "please re-check the parser")
@@ -70,6 +70,16 @@ func TestLeaderInboxIdleWakeBatchesReportsIntoOneDigestTurn(t *testing.T) {
 	}
 	if got := store.Len(leaderWakeTestSession); got != 0 {
 		t.Fatalf("inbox len after digest = %d, want 0 (consume-once)", got)
+	}
+	// U2: each drained report is also a leader_report inbox item whose open
+	// target is the digest row; the digest turn filed them exactly once.
+	items := sh.inbox.List()
+	if len(items) != 2 || items[0].Title != "tm-1 (teammate)" || items[0].Detail != "review requested" ||
+		items[1].Title != "agent-2 (subagent)" || items[1].Kind != InboxLeaderReport {
+		t.Fatalf("leader_report items = %+v", items)
+	}
+	if it, _ := sh.inbox.Get("leader:" + leaderWakeTestSession + ":1:0"); it.Open == nil {
+		t.Fatal("the first report item must open its digest row")
 	}
 }
 

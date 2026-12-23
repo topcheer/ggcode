@@ -558,15 +558,16 @@ func runOpenTUI(
 		emitter: imEmitter,
 		broker:  func() *tunnel.Broker { return shareHost.ShareBroker() },
 		lang:    cfg.Language,
-		notify:  notifier,
 	}
 	askBridge := &tui2AskUserBridge{
 		im:     imMirror,
 		broker: func() *tunnel.Broker { return shareHost.ShareBroker() },
 		webui:  func() *webui.TUIChatBridge { return webuiBridge },
 		shell:  func() *tui2.Shell { return sh },
-		notify: notifier,
 	}
+	// The delayed "input needed" bell subscribes to the unified inbox: the
+	// approval / ask_user items arm it when filed and cancel it when resolved.
+	inboxAdded, inboxResolved := inboxNotifyHooks(notifier)
 	imagePlan := detectImagePlan(os.Getenv, true)
 	// applyModelSwitch is the one provider/model switch path: the local /model
 	// picker (OnModelSwitch) and the IM /provider, /model commands share it.
@@ -1355,6 +1356,8 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		OnCronFiring:      imMirror.CronFiring,
 		OnAskUserQuestion: askBridge.Asked,
 		OnAskUserResolved: askBridge.Resolved,
+		OnInboxAdded:      inboxAdded,
+		OnInboxResolved:   inboxResolved,
 		OnSkillsChanged:   deps.refreshSystemPrompt,
 		OnRestart:         restartOpenTUI,
 		OnUpdateReview: func() (tui2.UpdateReview, error) {
@@ -1872,9 +1875,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	}
 	wireOpenTUIAskUser(registry, sh)
 	if cronScheduler != nil {
-		cronScheduler.SetEnqueue(func(prompt string, queueIfBusy bool) {
-			sh.SubmitCron(prompt, queueIfBusy)
-		})
+		// The meta variant names the fired job so the turn can file a
+		// cron_result inbox item (tui2 U2).
+		cronScheduler.SetEnqueueMeta(cronInboxEnqueue(sh))
 	}
 	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps, backend, func(m *swarm.Manager) {
 		swarmMgr = m
@@ -3576,6 +3579,16 @@ func emitSwarmAgentEvent(sh *tui2.Shell, ev swarm.Event) {
 
 // wireOpenTUIRuntime wires subagent/swarm streaming events into the shell and
 // registers team/subagent tools that the legacy REPL normally installs.
+// cronInboxEnqueue routes the session scheduler's metadata-aware enqueue into
+// the shell: the fired job's id and one-shot flag travel with the prompt so
+// the finished turn can file a cron_result inbox item (tui2 U2); the
+// daemon's plain enqueue path is unchanged.
+func cronInboxEnqueue(sh *tui2.Shell) func(prompt string, queueIfBusy bool, meta cron.EnqueueMeta) {
+	return func(prompt string, queueIfBusy bool, meta cron.EnqueueMeta) {
+		sh.SubmitCronJob(prompt, queueIfBusy, tui2.CronTurnInfo{JobID: meta.ID, OneShot: !meta.Recurring})
+	}
+}
+
 func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.PermissionPolicy, cfg *config.Config, registry *toolpkg.Registry, workingDir, resumeID string, deps tui2RuntimeDeps, backend *tui2.AgentBackend, onSwarmReady func(*swarm.Manager)) {
 	if sh == nil {
 		return

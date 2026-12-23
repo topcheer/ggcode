@@ -74,10 +74,14 @@ type sessionStore struct {
 }
 
 type Scheduler struct {
-	mu          sync.Mutex
-	jobs        map[string]*Job
-	nextID      int
-	enqueue     func(prompt string, queueIfBusy bool)
+	mu      sync.Mutex
+	jobs    map[string]*Job
+	nextID  int
+	enqueue func(prompt string, queueIfBusy bool)
+	// enqueueMeta, when set, receives the fired job's id and kind next to the
+	// prompt so a frontend can attribute the run's result to its job (the tui2
+	// unified inbox); fireJob prefers it over enqueue.
+	enqueueMeta func(prompt string, queueIfBusy bool, meta EnqueueMeta)
 	timers      map[string]*time.Timer
 	generations map[string]uint64
 	lastEnqueue map[string]time.Time
@@ -872,6 +876,21 @@ func (s *Scheduler) SetEnqueue(fn func(prompt string, queueIfBusy bool)) {
 	}
 }
 
+// EnqueueMeta names the job a fired prompt belongs to.
+type EnqueueMeta struct {
+	ID        string
+	Recurring bool
+}
+
+// SetEnqueueMeta installs the metadata-aware enqueue (see Scheduler.enqueueMeta).
+func (s *Scheduler) SetEnqueueMeta(fn func(prompt string, queueIfBusy bool, meta EnqueueMeta)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if fn != nil {
+		s.enqueueMeta = fn
+	}
+}
+
 func (s *Scheduler) Emit(prompt string, queueIfBusy bool) {
 	s.mu.Lock()
 	fn := s.enqueue
@@ -947,6 +966,7 @@ func (s *Scheduler) fireJob(job *Job, gen uint64) {
 	s.lastEnqueue[job.ID] = now
 	job.LastFire = now
 	job.FireCount++
+	enqueueMeta := s.enqueueMeta
 	s.mu.Unlock()
 
 	// #5753: the restart resume nudge is the handshake's delivery moment.
@@ -962,7 +982,11 @@ func (s *Scheduler) fireJob(job *Job, gen uint64) {
 		}
 	}
 
-	s.enqueue(prompt, queueIfBusy)
+	if enqueueMeta != nil {
+		enqueueMeta(prompt, queueIfBusy, EnqueueMeta{ID: job.ID, Recurring: job.Recurring})
+	} else {
+		s.enqueue(prompt, queueIfBusy)
+	}
 
 	s.mu.Lock()
 	if s.generations[job.ID] != gen {
