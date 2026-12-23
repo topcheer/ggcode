@@ -484,8 +484,18 @@ func (p *listPanelState) syncActions() {
 			continue
 		}
 		label := strings.TrimSpace(p.actions[i].Label(p))
-		if label == "" {
-			label = "·"
+		// An empty label hides the button: an action that does not apply to the
+		// selection (Nostr keygen for an adapter that already has a key, S4#9)
+		// takes no footer space. No panel relied on the old "·" placeholder.
+		visible := label != ""
+		if btn.Node.Visible != visible {
+			btn.Node.Visible = visible
+		}
+		if !visible {
+			if btn.Label != "" {
+				btn.SetLabel("")
+			}
+			continue
 		}
 		if btn.Label != label {
 			btn.SetLabel(label)

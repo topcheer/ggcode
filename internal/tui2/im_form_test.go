@@ -88,18 +88,18 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 			return out
 		},
 		IMConfigProvider: func() []IMAdapterConfigInfo { return append([]IMAdapterConfigInfo(nil), configs...) },
-		OnIMSave: func(original string, in IMAdapterConfigInfo) error {
+		OnIMSave: func(original string, in IMAdapterConfigInfo) (IMSaveResult, error) {
 			saved = append(saved, in)
 			if original != "" {
 				for i := range configs {
 					if configs[i].Name == original {
 						configs[i] = in
-						return nil
+						return IMSaveResult{}, nil
 					}
 				}
 			}
 			configs = append(configs, in)
-			return nil
+			return IMSaveResult{}, nil
 		},
 		OnIMQR: func(name string) (IMQRSource, error) {
 			qrShown = name

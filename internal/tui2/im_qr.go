@@ -175,18 +175,38 @@ func resolveSignalQR(deps IMQRDeps, name, title string) (IMQRSource, error) {
 		Hint: "Signal -> Settings -> Linked devices -> Link new device, then scan."}, nil
 }
 
+// imQRNotYet says what the platform still needs before it has a QR. It is a
+// type so a caller can tell "not yet" from a real failure (the post-create
+// auto-open retries it) and the shell can translate the template.
+type imQRNotYet struct {
+	platform, name string
+}
+
+func (e imQRNotYet) Error() string { return fmt.Sprintf(e.template(), e.name) }
+
+// template is the English text with the adapter name as its only verb; the
+// zh catalog keys on it.
+func (e imQRNotYet) template() string {
+	switch e.platform {
+	case "qq":
+		return "%s has no share link yet: start the adapter first (configured App ID + App Secret is all it needs)"
+	case "signal":
+		return "%s has no login QR yet: start the adapter (it needs the signal-cli REST API) first"
+	case "whatsapp":
+		// The adapter emits the link-device QR once whatsmeow is connected.
+		return "%s is waiting for WhatsApp to emit the login QR - press q again in a moment"
+	case "wechat":
+		// A token-less wechat adapter never publishes a QR: the login is the
+		// iLink QR `a` requests (S4#12).
+		return "%s has no login QR: press a to scan one with WeChat"
+	default:
+		return "%s has no QR code yet: start the adapter and wait for it to log in"
+	}
+}
+
 // imQRNotYetError says what the platform still needs before it has a QR.
 func imQRNotYetError(platform, name string) error {
-	switch platform {
-	case "qq":
-		return fmt.Errorf("%s has no share link yet: start the adapter first (configured App ID + App Secret is all it needs)", name)
-	case "signal":
-		return fmt.Errorf("%s has no login QR yet: start the adapter (it needs the signal-cli REST API) first", name)
-	case "whatsapp", "wechat":
-		return fmt.Errorf("%s has no login QR yet: start the adapter and the QR appears here", name)
-	default:
-		return fmt.Errorf("%s has no QR code yet: start the adapter and wait for it to log in", name)
-	}
+	return imQRNotYet{platform: platform, name: name}
 }
 
 // imPlatformDisplayNames covers platforms without a setup recipe in

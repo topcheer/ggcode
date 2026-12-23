@@ -1645,17 +1645,14 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			}
 			return out
 		},
-		OnIMSave: func(original string, in tui2.IMAdapterConfigInfo) error {
-			var imMgr imSaveRuntime
-			if deps.imMgr != nil {
-				imMgr = deps.imMgr
-			}
-			return saveOpenTUIIMAdapter(imSaveDeps{
-				cfg: cfg, mgr: imMgr, workingDir: workingDir,
-				startNamed: func(name string) error {
-					return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, deps.imMgr)
-				},
-			}, original, in)
+		OnIMSave: func(original string, in tui2.IMAdapterConfigInfo) (tui2.IMSaveResult, error) {
+			return saveOpenTUIIMAdapter(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), original, in)
+		},
+		OnIMNostrKeygen: func(name string) (tui2.IMSaveResult, error) {
+			return nostrKeygenOpenTUIIMAdapter(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), name)
+		},
+		OnIMWechatConfirm: func(name, botToken string) (string, error) {
+			return confirmOpenTUIWechatLogin(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), name, botToken)
 		},
 		OnIMDelete: func(name string) error {
 			if deps.imMgr != nil {
@@ -1762,6 +1759,14 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			// Provider-aware: QQ share link, WhatsApp login QR, Signal
 			// device-link QR or the bot's contact link (#6168).
 			return tui2.ResolveIMQR(context.Background(), imQRDeps(deps.imMgr, cfg, workingDir), name)
+		},
+		// WeChat QR login (S4#12): iLink's QR + status polls; the base URL is the
+		// selected adapter's, or the public host when there is none yet.
+		OnIMWechatQR: func(name string) (string, string, error) {
+			return wechatQRRequestOpenTUI(cfg, name)
+		},
+		OnIMWechatPoll: func(name, token string) (string, string, error) {
+			return im.WechatPollQRCode(context.Background(), imAdapterExtraString(cfg, name, "base_url"), token)
 		},
 		PluginProvider: func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
 		TaskProvider: func() []tui2.TaskInfo {
@@ -3072,13 +3077,19 @@ func openTUIIMBulkAction(cfg *config.Config, mgr *im.Manager, action string, sav
 	if action == "enable-all" {
 		// The adapters to switch back on in the config are the ones disabled
 		// right now. EnableAll restarts them through onRestart, which reads
-		// the config, so the flags go first.
+		// the config, so the flags go first; a failed restart rolls them back.
 		names = disabledBindingAdapters(mgr)
 		if err = setIMAdaptersEnabled(cfg, names, true); err != nil {
 			return 0, err
 		}
 		count, err = mgr.EnableAll()
+		if err != nil {
+			return count, rollbackOpenTUIIMEnableAll(cfg, mgr, names, err)
+		}
 	} else {
+		// DisableAll has no error return (its store failures are only
+		// logged), so there is nothing to roll back: the flags follow the
+		// runtime state after the fact.
 		count, err = mgr.DisableAll()
 		if err == nil {
 			names = disabledBindingAdapters(mgr)
@@ -3089,6 +3100,36 @@ func openTUIIMBulkAction(cfg *config.Config, mgr *im.Manager, action string, sav
 		return count, err
 	}
 	return count, save()
+}
+
+// rollbackOpenTUIIMEnableAll undoes a failed enable-all (#6217 follow-up).
+// EnableAll puts every binding whose restart failed back into the disabled
+// set, so DisabledBindings names exactly the adapters that must be switched
+// off in the config again - restricted to `enabled`, the adapters whose flags
+// this enable-all wrote, so an adapter disabled for another reason is left
+// alone; the flags were written enabled before the restarts (onRestart reads
+// the config), so without this the config promised adapters the runtime is
+// not serving. The error says how many were restored (the panel prefixes the
+// action name). Error-path note: setIMAdapterEnabled patches the file at
+// once, so skipping save() here still leaves disk = memory.
+func rollbackOpenTUIIMEnableAll(cfg *config.Config, mgr *im.Manager, enabled []string, cause error) error {
+	wanted := make(map[string]bool, len(enabled))
+	for _, name := range enabled {
+		wanted[name] = true
+	}
+	var failed []string
+	for _, name := range disabledBindingAdapters(mgr) {
+		if wanted[name] {
+			failed = append(failed, name)
+		}
+	}
+	if len(failed) == 0 {
+		return cause
+	}
+	if err := setIMAdaptersEnabled(cfg, failed, false); err != nil {
+		return fmt.Errorf("config not restored for %d adapter(s) after the failed enable-all (%v): %w", len(failed), err, cause)
+	}
+	return fmt.Errorf("config restored for %d adapter(s): %w", len(failed), cause)
 }
 
 // setIMAdaptersEnabled persists the enabled flag of the configured adapters

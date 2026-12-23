@@ -61,10 +61,10 @@ func TestIMFormEditsExtraAndEnvAndMasksSecrets(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "im-env", Backend: &fakeBackend{},
 		IMConfigProvider: func() []IMAdapterConfigInfo { return configs },
-		OnIMSave: func(original string, in IMAdapterConfigInfo) error {
+		OnIMSave: func(original string, in IMAdapterConfigInfo) (IMSaveResult, error) {
 			savedOriginal = append(savedOriginal, original)
 			saved = append(saved, in)
-			return nil
+			return IMSaveResult{}, nil
 		},
 	})
 	startRun(t, app)
@@ -173,7 +173,7 @@ func TestIMFormRejectsBlankEnvValue(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "im-env-blank", Backend: &fakeBackend{},
 		IMConfigProvider: func() []IMAdapterConfigInfo { return configs },
-		OnIMSave:         func(string, IMAdapterConfigInfo) error { saves++; return nil },
+		OnIMSave:         func(string, IMAdapterConfigInfo) (IMSaveResult, error) { saves++; return IMSaveResult{}, nil },
 	})
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")

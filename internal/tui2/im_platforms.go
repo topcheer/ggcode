@@ -89,6 +89,16 @@ var imPlatformSpecs = []imPlatformSpec{
 		},
 	},
 	{
+		// Name-only: the login QR comes from the running adapter once it is
+		// paired (legacy whatsapp panel, S4#14); both extras are optional.
+		ID: "whatsapp", Title: "WhatsApp", Summary: "Link-device QR",
+		Setup: "Create it with a name only, then scan the QR with WhatsApp: Settings > Linked devices > Link a device.",
+		Fields: []imFieldSpec{
+			{Key: "store_dir", Label: "Store dir (optional)", Placeholder: "~/.ggcode/credentials/whatsapp/<name>"},
+			{Key: "proxy", Label: "Proxy (optional)", Placeholder: "socks5://…"},
+		},
+	},
+	{
 		ID: "matrix", Title: "Matrix", Summary: "Homeserver + access token",
 		Setup: "Create a Matrix account/bot, then paste the homeserver URL and access token.",
 		Fields: []imFieldSpec{
@@ -124,10 +134,10 @@ var imPlatformSpecs = []imPlatformSpec{
 	},
 	{
 		ID: "nostr", Title: "Nostr", Summary: "Private key + relays",
-		Setup: "Paste a Nostr private key (or leave blank to generate one) and relay URLs.",
+		Setup: "Leave the private key blank to generate one (the nsec is shown once after saving) or paste your own; relays default to a public trio when left blank.",
 		Fields: []imFieldSpec{
 			{Key: "private_key", Label: "Private Key (optional)", Placeholder: "leave blank to generate", Secret: true},
-			requiredText("relays", "Relays", "wss://relay.example.com"),
+			{Key: "relays", Label: "Relays (optional)", Placeholder: "wss://relay.example.com,wss://…"},
 		},
 	},
 	{

@@ -677,14 +677,19 @@ func (m *Manager) EnableAll() (int, error) {
 		}
 	}
 	var restartErrs []error
+	var failed []string
 	for _, name := range toRestart {
-		if onRestart != nil {
-			if err := onRestart(name); err != nil {
-				debug.Log("im", "enable-all restart adapter %s: %v", name, err)
-
-				restartErrs = append(restartErrs, fmt.Errorf("adapter %s: %w", name, err))
-			}
+		if onRestart == nil {
+			break
 		}
+		if err := onRestart(name); err != nil {
+			debug.Log("im", "enable-all restart adapter %s: %v", name, err)
+			failed = append(failed, name)
+			restartErrs = append(restartErrs, fmt.Errorf("adapter %s: %w", name, err))
+		}
+	}
+	if len(failed) > 0 {
+		m.rollbackEnableAll(failed)
 	}
 	_ = skipped
 
@@ -693,6 +698,41 @@ func (m *Manager) EnableAll() (int, error) {
 		return count, fmt.Errorf("enable-all restart failed: %w", errors.Join(restartErrs...))
 	}
 	return count, nil
+}
+
+// rollbackEnableAll puts the bindings whose adapter could not be restarted
+// back into the disabled set after a failed EnableAll: the runtime must not
+// carry a live binding nothing serves, DisabledBindings then names exactly
+// the adapters the caller has to switch off in the config again (the tui2
+// enable-all does, #6217 follow-up), and `E` can retry them.
+func (m *Manager) rollbackEnableAll(failed []string) {
+	workspace := ""
+	if m.session != nil {
+		workspace = m.session.Workspace
+	}
+	m.mu.Lock()
+	for _, name := range failed {
+		binding, ok := m.currentBindings[name]
+		if !ok {
+			continue
+		}
+		m.disabledBindings[name] = binding
+		delete(m.currentBindings, name)
+		m.stopAdapter(name)
+	}
+	store := m.bindingStore
+	snapshot, cb := m.snapshotAndCallbackLocked()
+	m.mu.Unlock()
+	if cb != nil {
+		cb(snapshot)
+	}
+	for _, name := range failed {
+		if store != nil && workspace != "" {
+			if err := store.UpdateSessionID(workspace, name, ""); err != nil {
+				debug.Log("im", "EnableAll rollback: failed to clear LastSessionID for %s: %v", name, err)
+			}
+		}
+	}
 }
 
 func (m *Manager) ApplyAdapterConfig(adapters map[string]bool) {

@@ -161,7 +161,7 @@ func TestSaveOpenTUIIMAdapterRestartsRunningAdapter(t *testing.T) {
 	// Deleting a row removes the key from the desired env too, like the form does.
 	delete(in.Env, "DEBUG")
 
-	if err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: rt.startRecorder(), workingDir: "/tmp/ws2"}, "slack-team", in); err != nil {
+	if _, err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: rt.startRecorder(), workingDir: "/tmp/ws2"}, "slack-team", in); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	if !reflect.DeepEqual(rt.events, []string{"stop:slack-team", "start:slack-team", "start-unstarted"}) {
@@ -195,7 +195,7 @@ func TestSaveOpenTUIIMAdapterDisabledDoesNotStart(t *testing.T) {
 		Extra: map[string]string{"bot_token": "xoxb-old", "custom_opt": "v1", "workspace": "/tmp/ws"},
 		Env:   map[string]string{"SLACK_BOT_TOKEN": "old-env-token", "DEBUG": "1"},
 	}
-	if err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: rt.startRecorder(), workingDir: "/tmp/ws"}, "slack-team", in); err != nil {
+	if _, err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: rt.startRecorder(), workingDir: "/tmp/ws"}, "slack-team", in); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	if !reflect.DeepEqual(rt.events, []string{"stop:slack-team", "start-unstarted"}) {
@@ -216,7 +216,7 @@ func TestSaveOpenTUIIMAdapterStartsWithoutStopWhenIdle(t *testing.T) {
 		Extra: map[string]string{"bot_token": "xoxb-old", "custom_opt": "v1", "workspace": "/tmp/ws"},
 		Env:   map[string]string{"SLACK_BOT_TOKEN": "old-env-token", "DEBUG": "1"},
 	}
-	if err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: rt.startRecorder(), workingDir: "/tmp/ws"}, "slack-team", in); err != nil {
+	if _, err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: rt.startRecorder(), workingDir: "/tmp/ws"}, "slack-team", in); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	if !reflect.DeepEqual(rt.events, []string{"start:slack-team", "start-unstarted"}) {
@@ -226,7 +226,7 @@ func TestSaveOpenTUIIMAdapterStartsWithoutStopWhenIdle(t *testing.T) {
 	// No runtime at all (config-only embedding): still persisted, and nothing
 	// is started.
 	in.Extra["custom_opt"] = "v9"
-	if err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, workingDir: "/tmp/ws"}, "slack-team", in); err != nil {
+	if _, err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, workingDir: "/tmp/ws"}, "slack-team", in); err != nil {
 		t.Fatalf("config-only save: %v", err)
 	}
 	if saved := reloadIMSaveAdapter(t, cfgPath, "slack-team"); saved.Extra["custom_opt"] != "v9" {
@@ -246,7 +246,7 @@ func TestSaveOpenTUIIMAdapterRenameCarriesHiddenFields(t *testing.T) {
 		Extra: map[string]string{"bot_token": "xoxb-old", "custom_opt": "v1", "workspace": "/tmp/ws"},
 		Env:   map[string]string{"SLACK_BOT_TOKEN": "old-env-token", "DEBUG": "1"},
 	}
-	if err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: rt.startRecorder(), workingDir: "/tmp/ws"}, "slack-team", in); err != nil {
+	if _, err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: rt.startRecorder(), workingDir: "/tmp/ws"}, "slack-team", in); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	joined := strings.Join(rt.events, ",")
@@ -280,7 +280,7 @@ func TestSaveOpenTUIIMAdapterRevivesUnstartedOwnedAdapters(t *testing.T) {
 		Extra: map[string]string{"bot_token": "xoxb-old", "custom_opt": "v1", "workspace": "/tmp/ws"},
 		Env:   map[string]string{"SLACK_BOT_TOKEN": "old-env-token", "DEBUG": "1"},
 	}
-	err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: func(string) error {
+	_, err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg, mgr: rt, startNamed: func(string) error {
 		return errors.New("dial failed")
 	}, workingDir: "/tmp/ws"}, "slack-team", in)
 	if err == nil || !strings.Contains(err.Error(), "saved, but adapter failed to start: dial failed") {

@@ -12,13 +12,25 @@ import (
 
 // OpenQRDialog shows a scannable QR code in a modal. QR content is intentionally
 // kept out of the transcript: a 40-line code in the chat scrollback is both
-// unreadable and impossible to scan once it scrolls away.
-func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) {
+// unreadable and impossible to scan once it scrolls away. It reports whether
+// the dialog opened: false when another QR is already up or the navigator
+// refused the route (the WeChat login ends instead of polling against
+// nothing, S4#12).
+func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) bool {
 	if s.qrDlg != nil {
-		return
+		return false
 	}
 	th := s.theme
-	cleanup := func() { s.qrDlg = nil }
+	var sub *widgets.Text
+	cleanup := func() {
+		s.qrDlg = nil
+		s.qrSubtitle = nil
+		// The WeChat login polls while its QR dialog is up; closing the dialog
+		// ends the login instead of leaving polls running against nothing (S4#12).
+		if st := s.imWechatLogin; st != nil {
+			s.endIMWechatLogin(st)
+		}
+	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "qr",
 		Title:       title,
@@ -33,12 +45,13 @@ func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) {
 	}
 	dlg.Body.Style.Gap = 1
 	if subtitle = strings.TrimSpace(subtitle); subtitle != "" {
-		sub := widgets.NewText("qr.subtitle", widgets.TextOptions{
+		sub = widgets.NewText("qr.subtitle", widgets.TextOptions{
 			Text:  subtitle,
 			Style: core.Style{Fg: th.Muted},
 			Wrap:  textutil.WrapWord,
 		})
 		dlg.Body.AddChild(sub.Node)
+		s.qrSubtitle = sub
 	}
 	if qr = strings.TrimSpace(qr); qr != "" {
 		code := widgets.NewText("qr.code", widgets.TextOptions{
@@ -103,5 +116,34 @@ func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) {
 	if !s.nav.Push(r) {
 		cleanup()
 		dlg.Close()
+		return false
 	}
+	return true
+}
+
+// setQRDialogSubtitle updates the status line of the open QR dialog in place.
+// The dialog is otherwise static; the WeChat login uses it to show the poll
+// status (S4#12). A dialog opened without a subtitle has no line to update.
+func (s *Shell) setQRDialogSubtitle(text string) {
+	if s.qrSubtitle != nil {
+		s.qrSubtitle.SetText(text)
+	}
+}
+
+// closeQRDialog closes the QR dialog from code. The navigator owns its route,
+// so it is popped first (which closes the dialog); the direct close is the
+// fallback when the route is already gone.
+func (s *Shell) closeQRDialog() {
+	if s.qrDlg == nil {
+		return
+	}
+	// Pop only when the QR dialog is the top route: a questionnaire or IM
+	// pairing pushed above it during a login must not be closed in its place
+	// (closing it auto-denies), so otherwise the dialog is closed directly.
+	if top, ok := s.nav.Top(); ok && top.Kind == route.Dialog && strings.HasPrefix(top.ID, "qr.") {
+		if s.nav.Pop() {
+			return
+		}
+	}
+	s.qrDlg.Close()
 }

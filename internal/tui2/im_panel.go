@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -80,12 +81,18 @@ func imPanelActionForKey(key string) string {
 }
 
 // imPanelHintText renders the footer hint from imPanelKeybinds so the hint and
-// the actual key bindings share one source of truth.
-func (s *Shell) imPanelHintText(count, total int) string {
+// the actual key bindings share one source of truth. extra hints (the WeChat
+// login's `a`, only when it applies) go after the per-adapter keys.
+func (s *Shell) imPanelHintText(count, total int, extra ...string) string {
 	parts := make([]string, 0, len(imPanelKeybinds)+6)
 	parts = append(parts, fmt.Sprintf("%d/%d", count, total), s.trUI("adapters"), s.imGlobalOutputModeHint(), s.trUI("tab list"))
 	for _, kb := range imPanelKeybinds {
 		parts = append(parts, s.trUI(kb.hint))
+	}
+	for _, key := range extra {
+		if key != "" {
+			parts = append(parts, key)
+		}
 	}
 	for _, kb := range imPanelBatchKeybinds {
 		parts = append(parts, s.trUI(kb.hint))
@@ -302,7 +309,7 @@ func (s *Shell) openIMPanel(initialQuery string) {
 			if count > s.imVisibleAdapters {
 				count = s.imVisibleAdapters
 			}
-			return s.imPanelHintText(count, len(s.imInfos))
+			return s.imPanelHintText(count, len(s.imInfos), s.imWechatLoginHintKey(initialQuery))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			if imIsSectionHeader(item.ID) {
@@ -333,6 +340,14 @@ func (s *Shell) openIMPanel(initialQuery string) {
 				return false
 			}
 			switch ev.Rune {
+			case 'a', 'A':
+				// WeChat QR login (legacy `a`, S4#12): the selected wechat adapter,
+				// or a new one when the panel is scoped to wechat (/wechat).
+				if name, ok := s.imWechatLoginTarget(pl, ok, item); ok {
+					s.startIMWechatLogin(name)
+					return true
+				}
+				return false
 			case 'n', 'N':
 				s.imAddAdapter()
 				return true
@@ -393,12 +408,33 @@ func (s *Shell) openIMPanel(initialQuery string) {
 		},
 		PollInterval: 2 * time.Second,
 		OnClose:      func() { s.imPanel = nil },
+		Actions:      s.imPanelExtraActions(),
 	})
 	s.imPanel = p
 	s.imLastPairingSignature = s.imPairingSignature()
 	if pending := s.pendingIMPairingFor(""); pending != nil {
 		s.ShowIMPairingUI(pending)
 	}
+}
+
+// imPanelExtraActions is the unified /im panel's conditional footer actions,
+// hidden (empty label) unless they apply to the selection: "Generate Nostr
+// keys" while a nostr adapter without a private key is selected (S4#9) -
+// the platform panel carries the same action.
+func (s *Shell) imPanelExtraActions() []listPanelAction {
+	return []listPanelAction{{
+		Label: func(pl *listPanelState) string {
+			if item, ok := pl.selected(); ok && !imIsSectionHeader(item.ID) && s.imAdapterMissingNostrKey(item.ID) {
+				return s.trUI("Generate Nostr keys")
+			}
+			return ""
+		},
+		OnClick: func(pl *listPanelState) {
+			if item, ok := pl.selected(); ok {
+				s.imNostrKeygen(item.ID)
+			}
+		},
+	}}
 }
 
 // imWorkspaceInfos merges the provider snapshot (config + live runtime, every
@@ -749,7 +785,7 @@ func cycleIMAdapterOutputMode(mode string) string {
 // OnIMOutputMode (config im.output_mode + the emitter).
 func (s *Shell) imCycleOutputMode() {
 	if s.running {
-		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		s.toast(s.trUI("Run in progress · IM actions are read-only while running"), s.theme.Warning)
 		return
 	}
 	if s.opts.OnIMOutputMode == nil {
@@ -786,7 +822,7 @@ func (s *Shell) imCycleAdapterOutputMode(name string) {
 		return
 	}
 	if s.running {
-		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		s.toast(s.trUI("Run in progress · IM actions are read-only while running"), s.theme.Warning)
 		return
 	}
 	if s.opts.OnIMAdapterOutputMode == nil {
@@ -944,10 +980,22 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 			return ""
 		},
 		Hint: func(n int) string {
-			if len(cfgs) == 0 {
-				return s.trUI("no adapters configured for this platform") + " · " + s.trUI("n new") + " · " + s.trUI("esc close")
+			keys := []string{s.trUI("n new")}
+			if spec.ID == "wechat" {
+				// The QR login needs no adapter: with none configured it creates the first one (S4#12).
+				keys = append([]string{s.trUI("a scan QR to log in")}, keys...)
 			}
-			return fmt.Sprintf("%d/%d %s · %s · %s · %s · %s · %s", n, len(cfgs), s.trUI("adapters"), s.trUI("tab list"), s.trUI("enter mute/unmute"), s.trUI("n new"), s.trUI("q QR"), s.trUI("esc close"))
+			if spec.ID == "whatsapp" {
+				// Legacy whatsapp panel's inline-create key, same as n (S4#14).
+				keys = append([]string{s.trUI("i new")}, keys...)
+			}
+			if len(cfgs) == 0 {
+				return s.trUI("no adapters configured for this platform") + " · " + strings.Join(keys, " · ") + " · " + s.trUI("esc close")
+			}
+			parts := []string{fmt.Sprintf("%d/%d", n, len(cfgs)), s.trUI("adapters"), s.trUI("tab list"), s.trUI("enter mute/unmute")}
+			parts = append(parts, keys...)
+			parts = append(parts, s.trUI("q QR"), s.trUI("esc close"))
+			return strings.Join(parts, " · ")
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.imPanelAction("mute", item.ID)
@@ -960,6 +1008,24 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 				return false
 			}
 			switch ev.Rune {
+			case 'a', 'A':
+				if spec.ID != "wechat" {
+					return false
+				}
+				// Legacy `a`: scan a login QR; with no adapter selected the host creates one (S4#12).
+				name := ""
+				if item, ok := pl.selected(); ok {
+					name = item.ID
+				}
+				s.startIMWechatLogin(name)
+				return true
+			case 'i', 'I':
+				// Legacy whatsapp panel's inline-create key; same as n (S4#14).
+				if spec.ID != "whatsapp" {
+					return false
+				}
+				s.openIMFormFor(spec, "", true, spec.ID)
+				return true
 			case 'n', 'N':
 				s.openIMFormFor(spec, "", true, spec.ID)
 				return true
@@ -986,7 +1052,7 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 		},
 		PollInterval: 4 * time.Second,
 		OnClose:      func() { s.imPanel = nil },
-		Actions: []listPanelAction{
+		Actions: append([]listPanelAction{
 			{
 				Label:   func(pl *listPanelState) string { return "New " + spec.Title + " adapter" },
 				OnClick: func(pl *listPanelState) { s.openIMFormFor(spec, "", true, spec.ID) },
@@ -1069,9 +1135,45 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 					}
 				},
 			},
-		},
+		}, s.imPlatformExtraActions(spec)...),
 	})
 	s.imPanel = p
+}
+
+// imPlatformExtraActions lists the footer actions only one platform has, so
+// the generic panel does not grow a button per platform: WeChat's QR login
+// (legacy `a`, S4#12) and Nostr's keygen for an adapter without a key (S4#9).
+// An empty label hides the button (list_panel.go).
+func (s *Shell) imPlatformExtraActions(spec imPlatformSpec) []listPanelAction {
+	var out []listPanelAction
+	if spec.ID == "wechat" {
+		out = append(out, listPanelAction{
+			Label: func(*listPanelState) string { return s.trUI("Scan QR to log in") },
+			OnClick: func(pl *listPanelState) {
+				name := ""
+				if item, ok := pl.selected(); ok {
+					name = item.ID
+				}
+				s.startIMWechatLogin(name)
+			},
+		})
+	}
+	if spec.ID == "nostr" {
+		out = append(out, listPanelAction{
+			Label: func(pl *listPanelState) string {
+				if item, ok := pl.selected(); ok && s.imAdapterMissingNostrKey(item.ID) {
+					return s.trUI("Generate Nostr keys")
+				}
+				return ""
+			},
+			OnClick: func(pl *listPanelState) {
+				if item, ok := pl.selected(); ok {
+					s.imNostrKeygen(item.ID)
+				}
+			},
+		})
+	}
+	return out
 }
 
 func (s *Shell) imInfoByName(name string) *IMAdapterInfo {
@@ -1099,18 +1201,72 @@ func (s *Shell) showIMQR(name string) {
 	onIMQR := s.opts.OnIMQR
 	safego.Go("tui2-im-qr", func() {
 		src, err := onIMQR(name)
-		s.ui(func() {
-			s.imQRPending = ""
-			if err != nil {
-				s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("IM pairing QR failed: ") + err.Error()}, true)
-				s.toast(s.trUI("IM pairing QR failed"), s.theme.Danger)
-				return
-			}
-			title := s.imQRTitle(src)
-			s.OpenQRDialog(title, src.URI, src.QR, s.trUI(src.Hint))
-			s.SetStatus(title)
-		})
+		s.ui(func() { s.presentIMQR(src, err) })
 	})
+}
+
+// imQRWhenReadyInterval and imQRWhenReadyAttempts bound the retries of the
+// post-create QR open; the interval is a var so tests can shorten it.
+var imQRWhenReadyInterval = time.Second
+
+const imQRWhenReadyAttempts = 8
+
+// showIMQRWhenReady is showIMQR for an adapter that has just been started:
+// WhatsApp publishes its link-device QR only once whatsmeow is connected, so
+// a "not yet" answer is retried for a few seconds before it is reported
+// (S4#14). Any other error or a success ends the retries at once.
+func (s *Shell) showIMQRWhenReady(name string) {
+	if s.opts.OnIMQR == nil {
+		s.showIMQR(name)
+		return
+	}
+	if s.imQRPending == name {
+		return
+	}
+	s.imQRPending = name
+	s.SetStatus(s.trUI("Generating QR...") + " " + name)
+	onIMQR := s.opts.OnIMQR
+	safego.Go("tui2-im-qr-ready", func() {
+		var src IMQRSource
+		var err error
+		for attempt := 1; ; attempt++ {
+			src, err = onIMQR(name)
+			var notYet imQRNotYet
+			if err == nil || attempt >= imQRWhenReadyAttempts || !errors.As(err, &notYet) {
+				break
+			}
+			select {
+			case <-s.closed:
+				return
+			case <-time.After(imQRWhenReadyInterval):
+			}
+		}
+		s.ui(func() { s.presentIMQR(src, err) })
+	})
+}
+
+// presentIMQR opens the dialog for a resolved QR, or reports the failure, on
+// the UI goroutine.
+func (s *Shell) presentIMQR(src IMQRSource, err error) {
+	s.imQRPending = ""
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("IM pairing QR failed: ") + s.imQRErrText(err)}, true)
+		s.toast(s.trUI("IM pairing QR failed"), s.theme.Danger)
+		return
+	}
+	title := s.imQRTitle(src)
+	s.OpenQRDialog(title, src.URI, src.QR, s.trUI(src.Hint))
+	s.SetStatus(title)
+}
+
+// imQRErrText is a QR resolver error in the active language: the "not yet"
+// answers have zh templates, anything else is reported verbatim.
+func (s *Shell) imQRErrText(err error) string {
+	var notYet imQRNotYet
+	if errors.As(err, &notYet) {
+		return fmt.Sprintf(s.trUI(notYet.template()), notYet.name)
+	}
+	return err.Error()
 }
 
 // imQRTitle localizes the kind suffix of a QR dialog title; the platform
@@ -1131,7 +1287,7 @@ func (s *Shell) imPanelAction(action, name string) {
 		return
 	}
 	if s.running {
-		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		s.toast(s.trUI("Run in progress · IM actions are read-only while running"), s.theme.Warning)
 		return
 	}
 	before := s.imInfoByName(name)
@@ -1321,7 +1477,9 @@ func (s *Shell) openIMConfirmDialog(slot **widgets.Dialog, o imConfirmDialog) {
 }
 
 // imConfirmBodyLines estimates the rendered height of a confirmation body at
-// the dialog width, counting wrapped lines, so no line is clipped.
+// the dialog width, counting wrapped lines, so no line is clipped. Lines are
+// measured in terminal cells (displayWidth), not runes: a Chinese body is two
+// cells per rune and used to be promised half the lines it needs (#6217).
 func imConfirmBodyLines(body string, width int) int {
 	usable := width - 8
 	if usable < 20 {
@@ -1329,7 +1487,7 @@ func imConfirmBodyLines(body string, width int) int {
 	}
 	lines := 0
 	for _, line := range strings.Split(body, "\n") {
-		n := (len([]rune(line)) + usable - 1) / usable
+		n := (displayWidth(line) + usable - 1) / usable
 		if n < 1 {
 			n = 1
 		}
@@ -1370,7 +1528,7 @@ func (s *Shell) OpenIMDisableAllConfirm() {
 // not how many adapters happen to be muted afterwards.
 func (s *Shell) imPanelBulkAction(action string) {
 	if s.running {
-		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		s.toast(s.trUI("Run in progress · IM actions are read-only while running"), s.theme.Warning)
 		return
 	}
 	if s.opts.OnIMAction == nil {

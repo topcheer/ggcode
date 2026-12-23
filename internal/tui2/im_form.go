@@ -488,17 +488,47 @@ func (s *Shell) saveIMForm(st *imFormState) {
 		}
 		in.Env[key] = value
 	}
-	if err := s.opts.OnIMSave(st.original, in); err != nil {
+	result, err := s.opts.OnIMSave(st.original, in)
+	if err != nil {
+		// A Nostr key may be on disk although the adapter did not start: the
+		// one-time nsec is shown before the form reports the error (S4#9).
+		s.showIMSaveResult(in.Platform, result)
 		st.errText.SetText(compactOneLine(err.Error(), 120))
 		return
 	}
 	st.dlg.Close()
+	if in.Platform == "whatsapp" && in.Enabled {
+		// Legacy whatsapp panel (S4#14): a name-only create whose login QR comes
+		// from the running adapter, so the QR opens right away for pairing; a
+		// disabled adapter is not started and has nothing to show.
+		if st.original == "" {
+			s.toast(fmt.Sprintf(s.trUI("Adapter %q created — scan QR code to pair"), in.Name), s.theme.Success)
+			s.SetStatus(s.trUI("IM adapter created"))
+		} else {
+			s.toast(fmt.Sprintf(s.trUI("Updated IM adapter %s"), in.Name), s.theme.Success)
+			s.SetStatus(s.trUI("IM adapter updated"))
+		}
+		s.showIMQRWhenReady(in.Name)
+		return
+	}
+	if result.QR != nil {
+		// A save that produced a QR (the Nostr keygen's npub, with the one-time
+		// nsec as its notice) shows it in the QR dialog instead of a plain toast
+		// (S4#9).
+		s.showIMSaveResult(in.Platform, result)
+		if st.original == "" {
+			s.SetStatus(s.trUI("IM adapter created"))
+		} else {
+			s.SetStatus(s.trUI("IM adapter updated"))
+		}
+		return
+	}
 	if st.original == "" {
-		s.toast("Created IM adapter "+in.Name, s.theme.Success)
-		s.SetStatus("IM adapter created")
+		s.toast(fmt.Sprintf(s.trUI("Created IM adapter %s"), in.Name), s.theme.Success)
+		s.SetStatus(s.trUI("IM adapter created"))
 	} else {
-		s.toast("Updated IM adapter "+in.Name, s.theme.Success)
-		s.SetStatus("IM adapter updated")
+		s.toast(fmt.Sprintf(s.trUI("Updated IM adapter %s"), in.Name), s.theme.Success)
+		s.SetStatus(s.trUI("IM adapter updated"))
 	}
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -44,6 +45,21 @@ func imAdapterRunning(mgr imSaveRuntime, name string) bool {
 	return false
 }
 
+// openTUIIMSaveDeps is the save wiring the IM form and the WeChat QR login
+// share: the config, the runtime (nil = no IM runtime) and the named start.
+func openTUIIMSaveDeps(cfg *config.Config, mgr *im.Manager, workingDir string) imSaveDeps {
+	var runtime imSaveRuntime
+	if mgr != nil {
+		runtime = mgr
+	}
+	return imSaveDeps{
+		cfg: cfg, mgr: runtime, workingDir: workingDir,
+		startNamed: func(name string) error {
+			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, mgr)
+		},
+	}
+}
+
 // saveOpenTUIIMAdapter persists the IM form and restarts the adapter (S4#21).
 //
 // Editing an existing adapter under the same name goes through the config
@@ -59,9 +75,17 @@ func imAdapterRunning(mgr imSaveRuntime, name string) bool {
 // the old connection kept answering. A disabled adapter is stopped and not
 // started. Like the pre-S4#21 editor, a save then revives the other owned
 // adapters that are configured but not running.
-func saveOpenTUIIMAdapter(d imSaveDeps, original string, in tui2.IMAdapterConfigInfo) error {
+//
+// For a nostr adapter the legacy create rules run first (S4#9): a blank
+// private_key generates one and blank relays get the default trio; the result
+// carries the npub QR and the one-time nsec notice for the form to show.
+func saveOpenTUIIMAdapter(d imSaveDeps, original string, in tui2.IMAdapterConfigInfo) (tui2.IMSaveResult, error) {
 	if d.cfg == nil {
-		return fmt.Errorf("config unavailable")
+		return tui2.IMSaveResult{}, fmt.Errorf("config unavailable")
+	}
+	result, err := prepareOpenTUINostrKey(&in)
+	if err != nil {
+		return tui2.IMSaveResult{}, err
 	}
 	// Whether the adapter runs is read before anything is replaced: a rename
 	// unbinds the old name on the way, and the stop must still happen.
@@ -72,13 +96,13 @@ func saveOpenTUIIMAdapter(d imSaveDeps, original string, in tui2.IMAdapterConfig
 	wasRunning := imAdapterRunning(d.mgr, stopName)
 	if old, ok := d.cfg.GetIMAdapter(in.Name); ok && original == in.Name && old.Platform == in.Platform {
 		if err := patchOpenTUIIMAdapter(d.cfg, in.Name, in); err != nil {
-			return err
+			return tui2.IMSaveResult{}, err
 		}
 	} else if err := replaceOpenTUIIMAdapter(d, original, in); err != nil {
-		return err
+		return tui2.IMSaveResult{}, err
 	}
 	if d.mgr == nil {
-		return nil
+		return result, nil
 	}
 	if wasRunning {
 		d.mgr.StopAdapter(stopName)
@@ -93,9 +117,9 @@ func saveOpenTUIIMAdapter(d imSaveDeps, original string, in tui2.IMAdapterConfig
 	}
 	d.mgr.StartUnstartedOwnedAdapters()
 	if startErr != nil {
-		return fmt.Errorf("saved, but adapter failed to start: %w", startErr)
+		return result, fmt.Errorf("saved, but adapter failed to start: %w", startErr)
 	}
-	return nil
+	return result, nil
 }
 
 // patchOpenTUIIMAdapter applies the form to an existing adapter key by key.
