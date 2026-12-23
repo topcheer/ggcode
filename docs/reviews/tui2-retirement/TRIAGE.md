@@ -92,7 +92,7 @@
 | `S4#16` `F8` | P2 保留（A9） | PrivateClaw `/pc` 会话管理（list/create/QR/renew/close/bind）在 tui2 零实现；PARITY_AUDIT 的 "superseded-by /im" 不成立。 |
 | `S5#12` | P2 应补 | LSP 状态（ready/unavailable + 安装）从 TUI 消失。 |
 | `S5#40` `S5#41` | P2 应补 | Copilot device login（含 enterprise URL）与 Claude OAuth login/logout 无 TUI 路径。 |
-| `S6#37` | ✅ 已补（#6215）；接线在 #6215 ~ #6229 之间失效，已修复 | `watch:` 文件监听触发器静默不工作（配置存在、文档存在）。接线便宜（复用 cron emit）；否则删配置与文档。**修复注记**：#6215 把触发器绑到 `scheduler.Emit`，但 tui2 的会话 scheduler 以 nil enqueue 构造（`tui2_open.go` `NewSessionCronScheduler(..., nil)` → `cron.NewScheduler` 换成 no-op），且只安装了 `SetEnqueueMeta`（仅 cron 任务路径使用），`Emit` 恒为 no-op——`watch:` 在 tui2 里从未投递过；现有测试注入了真实闭包所以一直绿。（本 PR）用 `installOpenTUICronEnqueue` 同时安装 meta 与普通 enqueue（→ `sh.SubmitCron`），并以生产构造路径端到端钉住。 |
+| `S6#37` | ✅ 已补（#6215）；接线在 #6215 ~ #6229 之间失效，已修复 | `watch:` 文件监听触发器静默不工作（配置存在、文档存在）。接线便宜（复用 cron emit）；否则删配置与文档。**修复注记**：#6215 把触发器绑到 `scheduler.Emit`，但 tui2 的会话 scheduler 以 nil enqueue 构造（`tui2_open.go` `NewSessionCronScheduler(..., nil)` → `cron.NewScheduler` 换成 no-op），且只安装了 `SetEnqueueMeta`（仅 cron 任务路径使用），`Emit` 恒为 no-op——`watch:` 在 tui2 里从未投递过；现有测试注入了真实闭包所以一直绿。#6229 用 `installOpenTUICronEnqueue` 同时安装 meta 与普通 enqueue（→ `sh.SubmitCron`），并以生产构造路径端到端钉住。 |
 | `S6#44` | P2 应补 | skill fork 子代理的花费不计入会话用量/预算。 |
 | `S6#60` `S1#82` `S2#114` `S2#115` | P2 应补 | 更新检查：tui2 目前只有手动 `/update`；补启动时一次检查 + 侧栏"有更新"，不做每小时轮询与多安装提示（S2#114/S2#115 是其子项，不单独计）。 |
 | `S1#75` | P2 应补 | 会话成本（$USD）在 composer 提示与侧栏的常驻显示没了，只剩按需 `/cost`。 |
