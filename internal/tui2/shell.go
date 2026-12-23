@@ -2802,6 +2802,8 @@ func (s *Shell) SetSessions(list []SessionSummary, activeID string) {
 
 // SetMessages replaces the transcript with a fresh set of messages (used when
 // resuming or switching sessions). It is ignored while a turn is running.
+// The transcript-bound inbox items (subagent_done / leader_report) resolve
+// with the transcript their open target pointed at.
 // AppendSystemNote shows a host-side notice (for example the resume
 // reconciliation after a task board restore) in the transcript; safe off the
 // UI thread.
@@ -2841,6 +2843,9 @@ func (s *Shell) SetMessages(msgs []Message) {
 	s.replayTodosFromMessages(msgs)
 	s.refreshSidebarTodos()
 	s.updateInfo()
+	// Report items point at rows of the transcript just replaced (a session
+	// switch, a new session, a branch); see resolveReportItemsNow.
+	s.resolveReportItemsNow()
 }
 
 // SelectSession activates the sidebar entry with id, invokes OnSessionSelect,
@@ -3945,6 +3950,10 @@ func (s *Shell) runBackendTurn(ctx context.Context, turn int, prompt string, con
 
 func (s *Shell) finishTurn(turn int, err error) {
 	if int64(turn) != s.activeTurn.Load() {
+		// A superseded turn (the shell moved on before its backend reported
+		// back) never reaches fileCronResult below; drop its cron job here so
+		// cronTurns does not keep one entry per such turn for the session's life.
+		delete(s.cronTurns, turn)
 		return
 	}
 	s.flushDeltas(turn)

@@ -133,24 +133,58 @@ func (in *inboxStore) Resolve(id string) (InboxItem, bool) {
 
 // ResolveKind resolves every pending item of a kind, or only those match
 // accepts (nil match = all of the kind). It returns the resolved items.
+// match is producer code and never runs under the store's lock: the kind's
+// items are snapshotted first, matched outside, then removed.
 func (in *inboxStore) ResolveKind(kind InboxKind, match func(InboxItem) bool) []InboxItem {
 	if in == nil {
 		return nil
 	}
+	candidates := in.itemsOfKind(kind)
+	matched := make([]InboxItem, 0, len(candidates))
+	for _, item := range candidates {
+		if match == nil || match(item) {
+			matched = append(matched, item)
+		}
+	}
+	return in.removeAll(matched)
+}
+
+// itemsOfKind snapshots the pending items of a kind in insertion order.
+func (in *inboxStore) itemsOfKind(kind InboxKind) []InboxItem {
 	in.mu.Lock()
+	defer in.mu.Unlock()
+	var out []InboxItem
+	for _, id := range in.order {
+		if item, ok := in.items[id]; ok && item.Kind == kind {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// removeAll removes the listed items that are still pending and returns
+// exactly those, sorted by priority. An item its producer resolved in the
+// meantime (while a ResolveKind match ran outside the lock) is skipped: that
+// resolution already fired its own event.
+func (in *inboxStore) removeAll(items []InboxItem) []InboxItem {
+	if len(items) == 0 {
+		return nil
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
 	var resolved []InboxItem
-	for id, item := range in.items {
-		if item.Kind != kind || (match != nil && !match(item)) {
+	for _, item := range items {
+		if _, still := in.items[item.ID]; !still {
 			continue
 		}
-		delete(in.items, id)
-		in.removeOrder(id)
+		delete(in.items, item.ID)
+		in.removeOrder(item.ID)
 		resolved = append(resolved, item)
 	}
-	if len(resolved) > 0 {
-		in.rev++
+	if len(resolved) == 0 {
+		return nil
 	}
-	in.mu.Unlock()
+	in.rev++
 	if len(resolved) > 1 {
 		resolved = sortInboxItems(resolved)
 	}
@@ -536,6 +570,17 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// resolveReportItemsNow resolves the transcript-bound kinds (subagent_done,
+// leader_report). Their Open target is a row of the transcript they were
+// filed against, so they cannot outlive that transcript: SetMessages runs
+// this when a session switch, a new session or a branch replaces it. The
+// other kinds (a pending approval, a question, a LAN DM) are not the old
+// transcript's and survive the switch as they are.
+func (s *Shell) resolveReportItemsNow() {
+	s.inboxResolveKindNow(InboxSubagentDone, nil)
+	s.inboxResolveKindNow(InboxLeaderReport, nil)
 }
 
 // askUserFirstPrompt is the questionnaire item's one-line detail.

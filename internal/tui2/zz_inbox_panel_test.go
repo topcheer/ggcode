@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/topcheer/go-opentui/core"
 )
 
 // /inbox through the real shell: the panel lists by priority with a group
@@ -111,8 +112,17 @@ func TestInboxBadgeWidthRules(t *testing.T) {
 	}
 	resizeInboxShell(t, app, sim, sh, 120)
 	waitForUI(t, app, "badge back", func() bool { return badgeValue(sh) == "1 pending (lan_dm)" })
-	// The segment's click target is OpenInbox - the slash command's path.
-	uiEval(t, app, func() bool { sh.OpenInbox(); return true })
+	// The segment's click target is the slash command's path: a click event on
+	// the badge node (what clickableSegment installs) opens /inbox.
+	var consumed bool
+	uiEval(t, app, func() bool {
+		n := sh.inboxBadgeText.Node
+		consumed = n.EventFunc(n, &core.Event{Type: core.EventMouse, Mouse: core.MouseEvent{Action: core.MouseClick}})
+		return true
+	})
+	if !consumed {
+		t.Fatal("the badge must consume the click")
+	}
 	waitForUI(t, app, "inbox open", func() bool { return sh.inboxPanel != nil })
 }
 

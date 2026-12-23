@@ -166,7 +166,12 @@ func (s *Shell) clearLANChatUnread() {
 
 // syncLANApprovalItems mirrors the hub's pending peer-DM queue into the inbox:
 // every pending request is an item (dedupe keeps re-adds cheap), a request
-// that left the queue (decided here or expired) resolves its item.
+// that left the queue (decided here or expired) resolves its item. The hub
+// pushes new requests but not expirations, so a lan_dm_approval that lapses
+// there resolves on the next sync only - the next request, or the user
+// opening the surface (/lanchat approvals, the item's open), which is why
+// OpenLANChatApprovals syncs before anything else: a lapsed item self-heals
+// on open.
 func (s *Shell) syncLANApprovalItems() {
 	inbox := s.lanChatInbox()
 	pending := map[string]bool{}
@@ -453,6 +458,11 @@ func (s *Shell) LANChatApprovalOpen() bool { return s != nil && s.lanChatApprova
 // OpenLANChatApprovals is the "/lanchat approvals" entry: opens the dialog
 // when requests are pending, otherwise says so.
 func (s *Shell) OpenLANChatApprovals() {
+	// Sync before the early returns: a request that lapsed in the hub leaves
+	// its item behind until the next sync, and opening the surface is the
+	// user's way of asking "what is pending" - the answer must be the hub's,
+	// not the stale item's.
+	s.syncLANApprovalItems()
 	if s.liveTopLayer() != nil {
 		s.toast(s.trUI("LAN chat approval waiting \u00b7 /lanchat approvals"), s.theme.Warning)
 		return

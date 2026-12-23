@@ -126,6 +126,36 @@ func TestInboxStoreResolveKindAndMarkRead(t *testing.T) {
 	}
 }
 
+// ResolveKind never runs the caller's match under the store's lock: a match
+// that reads the store (a producer comparing against the pending set) must
+// not deadlock on the non-reentrant mutex, and an item its producer resolves
+// while match runs is not reported a second time.
+func TestInboxStoreResolveKindMatchRunsOutsideLock(t *testing.T) {
+	in := newInboxStore()
+	now := time.Now()
+	in.Add(inboxTestItem(InboxLANDMApproval, "m1", now))
+	in.Add(inboxTestItem(InboxLANDMApproval, "m2", now.Add(time.Second)))
+	resolved := in.ResolveKind(InboxLANDMApproval, func(it InboxItem) bool {
+		_, still := in.Get(it.ID) // takes the lock
+		return still && in.Len() == 2 && it.ID == "lan_dm_approval:m1"
+	})
+	if len(resolved) != 1 || resolved[0].ID != "lan_dm_approval:m1" || in.Len() != 1 {
+		t.Fatalf("ResolveKind with a store-reading match = %v, len=%d", ids(resolved), in.Len())
+	}
+	// The producer resolves an item while match runs: the later removal
+	// skips it (that resolution already fired its own event).
+	in.Add(inboxTestItem(InboxLANDMApproval, "m3", now))
+	resolved = in.ResolveKind(InboxLANDMApproval, func(it InboxItem) bool {
+		if it.ID == "lan_dm_approval:m2" {
+			in.Resolve("lan_dm_approval:m2")
+		}
+		return true
+	})
+	if len(resolved) != 1 || resolved[0].ID != "lan_dm_approval:m3" || in.Len() != 0 {
+		t.Fatalf("ResolveKind after a producer resolved mid-match = %v, want only m3; len=%d", ids(resolved), in.Len())
+	}
+}
+
 // Thread confinement: producers on other goroutines (the LAN hub callbacks,
 // the idle digest) add while the UI thread lists; run under -race.
 func TestInboxStoreConcurrentAddsAreRaceFree(t *testing.T) {

@@ -265,6 +265,18 @@ func TestInboxCronResultRules(t *testing.T) {
 	if items[0].Open == nil {
 		t.Fatal("a cron result must open the cron panel")
 	}
+	// Still away, recurring success: nothing - the job fires again, so a
+	// recurring success is never inbox-worthy, away or not (pinned here for
+	// the shell; the cmd/ggcode cron test covers the scheduler's enqueue).
+	if !uiEval(t, app, func() bool { return sh.userAway() }) {
+		t.Fatal("precondition: the user must still be away")
+	}
+	uiEval(t, app, func() bool { sh.inboxResolveNow(items[0].ID); return true })
+	sh.SubmitCronJob("tick", false, CronTurnInfo{JobID: "daily-1"})
+	waitIdle()
+	if got := uiEval(t, app, func() []InboxItem { return sh.InboxItems() }); len(got) != 0 {
+		t.Fatalf("a recurring success while away filed %v", ids(got))
+	}
 	// A keypress ends "away".
 	uiEval(t, app, func() bool { sh.noteActivity(); return true })
 	if uiEval(t, app, func() bool { return sh.userAway() }) {
@@ -272,7 +284,107 @@ func TestInboxCronResultRules(t *testing.T) {
 	}
 }
 
-func itoa(n int) string { return strings.TrimSpace(strings.Replace(string(rune('0'+n%10)), "", "", 0)) }
+// Typing and submitting count as activity for the cron_result "away" rule
+// (the release note's claim): a typed key refreshes lastActivityAt through
+// the composer's change hook, a submission through Submit itself - the
+// composer's Clear does not fire OnChange, so nothing else stamps it there.
+func TestInboxTypingAndSubmitCountAsActivity(t *testing.T) {
+	sh, app, sim := newInboxShell(t, nil)
+	goAway := func() {
+		uiEval(t, app, func() bool { sh.lastActivityAt = time.Now().Add(-10 * time.Minute); return true })
+		if !uiEval(t, app, func() bool { return sh.userAway() }) {
+			t.Fatal("precondition: ten idle minutes must count as away")
+		}
+	}
+	// A typed key reaches the composer and ends "away".
+	goAway()
+	sim.InjectKeyBytes([]byte("h"))
+	waitForUI(t, app, "typed key in the composer", func() bool { return sh.composer.Value() == "h" })
+	if uiEval(t, app, func() bool { return sh.userAway() }) {
+		t.Fatal("still away after a keypress: typing must count as activity")
+	}
+	// A submission counts by itself.
+	goAway()
+	uiEval(t, app, func() bool { sh.Submit("hello"); return true })
+	if uiEval(t, app, func() bool { return sh.userAway() }) {
+		t.Fatal("still away after a submission: Submit must count as activity")
+	}
+	waitForUI(t, app, "run finished", func() bool { return !sh.Running() })
+}
+
+// A cancelled cron turn files nothing - not even a one-shot that was running
+// while the user was away: the user stopped it themselves (fileCronResult's
+// canceled short-circuit).
+func TestInboxCronResultCanceledTurnFilesNothing(t *testing.T) {
+	backendRun := make(chan struct{}, 2)
+	sh, app, _ := newInboxShell(t, func(_ *Options, b *fakeBackend) {
+		b.runFn = func(ctx context.Context, _ string, _ TurnRequest) error {
+			backendRun <- struct{}{}
+			<-ctx.Done() // honours the cancel like the real backend
+			return ctx.Err()
+		}
+	})
+	uiEval(t, app, func() bool { sh.lastActivityAt = time.Now().Add(-10 * time.Minute); return true })
+	sh.SubmitCronJob("tick", false, CronTurnInfo{JobID: "oneshot-c", OneShot: true})
+	<-backendRun
+	waitForUI(t, app, "cron turn running", func() bool { return sh.Running() })
+	uiEval(t, app, func() bool { sh.CancelRun(); return true })
+	waitForUI(t, app, "run finished", func() bool { return !sh.Running() })
+	// The run ended as a cancel (not a failure, which would file regardless).
+	if cancelled := uiEval(t, app, func() bool {
+		for _, e := range sh.entries {
+			if e.Text == "Cancelled" {
+				return true
+			}
+		}
+		return false
+	}); !cancelled {
+		t.Fatal("the run was not recorded as cancelled")
+	}
+	if got := uiEval(t, app, func() []InboxItem { return sh.InboxItems() }); len(got) != 0 {
+		t.Fatalf("a cancelled one-shot while away filed %v", ids(got))
+	}
+}
+
+// A superseded turn's late finishTurn (the shell moved on to the next turn
+// before its backend reported back) must still drop the turn's cronTurns
+// entry: the early return used to keep one entry per such turn for the rest
+// of the session.
+func TestInboxSupersededCronTurnDropsItsCronTurnsEntry(t *testing.T) {
+	release := make(chan struct{})
+	backendRun := make(chan struct{}, 4)
+	sh, app, _ := newInboxShell(t, func(_ *Options, b *fakeBackend) {
+		b.runFn = func(context.Context, string, TurnRequest) error {
+			backendRun <- struct{}{}
+			<-release
+			return nil
+		}
+	})
+	sh.SubmitCronJob("tick", false, CronTurnInfo{JobID: "oneshot-s", OneShot: true})
+	<-backendRun
+	waitForUI(t, app, "cron turn running", func() bool { return sh.Running() })
+	cronTurn := nextTurnUI(t, app, sh)
+	if n := uiEval(t, app, func() int { return len(sh.cronTurns) }); n != 1 {
+		t.Fatalf("cronTurns before the finish = %d entries, want the cron turn's", n)
+	}
+	// The next turn starts before the cron turn's backend reports back, so
+	// the cron turn's own finish takes the superseded early return (driven
+	// through the shell's start / finish pair like osc_status_test does).
+	uiEval(t, app, func() bool {
+		sh.startTurnAs("next turn", nil, humanTurnOrigin)
+		sh.finishTurn(cronTurn, nil)
+		return true
+	})
+	if !uiEval(t, app, func() bool { return sh.Running() }) {
+		t.Fatal("a superseded finish must not finish the active turn")
+	}
+	if n := uiEval(t, app, func() int { return len(sh.cronTurns) }); n != 0 {
+		t.Fatalf("cronTurns after a superseded finish = %d entries, want none", n)
+	}
+	close(release)
+	<-backendRun
+	waitForUI(t, app, "second run finished", func() bool { return !sh.Running() })
+}
 
 // The queued cron path keeps the job: a one-shot queued behind a running
 // turn files its result when it eventually runs while the user is away.
@@ -331,4 +443,83 @@ func TestInboxReportItemsFromIdleDigests(t *testing.T) {
 	if items[0].Open == nil || items[1].Open == nil {
 		t.Fatal("report items must open their digest row")
 	}
+}
+
+// subagent_done / leader_report items are bound to a row of the transcript
+// they were filed against; a session switch replaces the transcript, so the
+// switch resolves them - otherwise their open would jump into the new
+// session's rows at the old index. The other kinds (a LAN DM here, a pending
+// approval or question likewise) are not the old transcript's and survive.
+func TestInboxReportItemsResolveOnSessionSwitch(t *testing.T) {
+	var resolved []string
+	var sh *Shell
+	var app *opentui.App
+	sh, app, _ = newInboxShell(t, func(o *Options, _ *fakeBackend) {
+		o.Sessions = []SessionSummary{{ID: "inbox", Title: "inbox"}, {ID: "ses-2", Title: "other"}}
+		o.ActiveSessionID = "inbox"
+		// The real host's OnSessionSelect (cmd/ggcode tui2_open.go): load the
+		// session, then replace the transcript through SetMessages.
+		o.OnSessionSelect = func(string) error {
+			sh.SetMessages([]Message{{Role: "user", Text: "other session"}})
+			return nil
+		}
+		o.OnInboxResolved = func(it InboxItem) { resolved = append(resolved, it.ID) }
+	})
+	uiEval(t, app, func() bool {
+		sh.appendEntry(&Entry{Kind: EntrySystem, Text: "[subagent] idle digest \u00b7 1 report(s)", Done: true}, true)
+		digest := len(sh.entries) - 1
+		sh.fileSubagentDoneItems([]subagent.IdleReport{{ID: "agent-7", Name: "researcher", Status: subagent.StatusCompleted}}, digest)
+		sh.fileLeaderReportItems("inbox", []toolpkg.InboxMessage{{Seq: 4, From: "agent-9", Kind: "subagent"}}, digest)
+		return true
+	})
+	sh.InboundLANChat(LANChatInboundMessage{FromNick: "alice", FromNodeID: "node-alice", FromRole: "human", Content: "still here?"})
+	waitForUI(t, app, "three pending", func() bool { return sh.inbox.Len() == 3 })
+	if err := sh.RequestSessionSwitch("ses-2"); err != nil {
+		t.Fatalf("session switch failed: %v", err)
+	}
+	if got := uiEval(t, app, func() int { return len(sh.entries) }); got != 1 {
+		t.Fatalf("transcript rows after the switch = %d, want the new session's single row", got)
+	}
+	if inboxHas(t, app, sh, "subagent:agent-7") || inboxHas(t, app, sh, "leader:inbox:4:0") {
+		t.Fatal("transcript-bound report items survived the session switch")
+	}
+	if !inboxHas(t, app, sh, "lan_dm:node-alice:1") {
+		t.Fatal("a LAN DM is not the old transcript's and must survive the switch")
+	}
+	if want := "subagent:agent-7,leader:inbox:4:0"; strings.Join(resolved, ",") != want {
+		t.Fatalf("resolved events = %v, want %v", resolved, want)
+	}
+}
+
+// A lan_dm_approval that lapsed in the hub (the hub pushes requests, not
+// expirations) resolves when the user opens its surface with nothing else
+// pending: the open syncs the hub's queue first, so the stale item
+// self-heals instead of outliving its request.
+func TestInboxLapsedLANApprovalResolvesOnOpen(t *testing.T) {
+	inbox := &fakeLANInbox{}
+	inbox.pending = []LANChatPendingMessage{{ID: "m3", FromNick: "dave", FromNodeID: "node-dave-123456", FromRole: "agent", Content: "ship it?"}}
+	sh, app, _ := newInboxShell(t, func(o *Options, _ *fakeBackend) { o.LANChat = inbox })
+	// Deferred behind a tool approval: the item is the only trace of it.
+	uiEval(t, app, func() bool {
+		sh.openApprovalDialog("apr-lan2", "bash", "ls", make(chan permission.Decision, 1))
+		return true
+	})
+	waitForUI(t, app, "approval open", func() bool { return sh.approval != nil })
+	sh.RequestLANChatApproval()
+	waitForUI(t, app, "lan approval item", func() bool { _, ok := sh.inbox.Get("lan_dm_approval:m3"); return ok })
+	uiEval(t, app, func() bool { sh.resolveApproval("apr-lan2", permission.Allow, approvalOnce); return true })
+	waitForUI(t, app, "approval resolved", func() bool { return sh.approval == nil })
+	// The request lapses in the hub; nothing pushes that, the item stays.
+	uiEval(t, app, func() bool { inbox.pending = nil; return true })
+	if !inboxHas(t, app, sh, "lan_dm_approval:m3") {
+		t.Fatal("m3 must be pending before the open")
+	}
+	uiEval(t, app, func() bool { sh.OpenLANChatApprovals(); return true })
+	if inboxHas(t, app, sh, "lan_dm_approval:m3") {
+		t.Fatal("a lapsed request's item must resolve when its surface is opened")
+	}
+	if sh.LANChatApprovalOpen() {
+		t.Fatal("no dialog without a pending request")
+	}
+	inboxUnreadIs(t, app, sh, 0, InboxLANDMApproval)
 }
