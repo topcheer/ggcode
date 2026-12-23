@@ -74,14 +74,24 @@ type sessionStore struct {
 }
 
 type Scheduler struct {
-	mu      sync.Mutex
-	jobs    map[string]*Job
-	nextID  int
+	mu     sync.Mutex
+	jobs   map[string]*Job
+	nextID int
+	// enqueue is nil until a frontend installs one (SetEnqueue). The daemon
+	// and the desktop host pass a real one to NewScheduler and never park
+	// anything; tui2 passes nil and installs it later.
 	enqueue func(prompt string, queueIfBusy bool)
 	// enqueueMeta, when set, receives the fired job's id and kind next to the
 	// prompt so a frontend can attribute the run's result to its job (the tui2
 	// unified inbox); fireJob prefers it over enqueue.
 	enqueueMeta func(prompt string, queueIfBusy bool, meta EnqueueMeta)
+	// pending holds the emissions made while no enqueue was installed (see
+	// pendingEmit), in emission order, until SetEnqueue / SetEnqueueMeta flush
+	// them. tui2 constructs the scheduler before the shell exists (nil enqueue,
+	// installed later by cmd/ggcode's installOpenTUICronEnqueue); a one-shot
+	// that fell due while ggcode was down must survive that window instead of
+	// being dropped (#6229).
+	pending     []pendingEmit
 	timers      map[string]*time.Timer
 	generations map[string]uint64
 	lastEnqueue map[string]time.Time
@@ -96,10 +106,11 @@ const defaultPatrolInterval = 30 * time.Second
 
 const patrolGrace = 2 * time.Second
 
+// NewScheduler accepts a nil enqueue: the frontend that has nothing to deliver
+// to yet (tui2, before its shell exists) keeps it nil so deliver parks the
+// scheduler's emissions until SetEnqueue / SetEnqueueMeta install one, instead
+// of silently dropping them (#6229).
 func NewScheduler(enqueue func(prompt string, queueIfBusy bool), storePath string) *Scheduler {
-	if enqueue == nil {
-		enqueue = func(string, bool) {}
-	}
 	s := &Scheduler{
 		nextID:      0,
 		jobs:        make(map[string]*Job),
@@ -230,8 +241,10 @@ func (s *Scheduler) Load() {
 				// downtime). Its intent ("continue the prior task") is still
 				// valid for the session that just resumed, so deliver the prompt
 				// once now instead of silently dropping it (#5428). The store
-				// rewrite below prunes the entry so it cannot re-fire.
-				s.enqueue(jj.Prompt, jj.QueueIfBusy)
+				// rewrite below prunes the entry so it cannot re-fire. Routed through
+				// deliver: with no enqueue installed yet (tui2 resumes before its
+				// shell exists) the prompt waits for one instead of being lost.
+				s.deliver(pendingEmit{prompt: jj.Prompt, queueIfBusy: jj.QueueIfBusy, meta: EnqueueMeta{ID: jj.ID, Recurring: jj.Recurring}, hasMeta: true})
 				expiredFired++
 				// Mark the ID as known so the merge in save() treats its
 				// on-disk entry as intentionally absent and prunes it instead
@@ -868,12 +881,15 @@ func (s *Scheduler) Resume(id string) error {
 	return nil
 }
 
+// SetEnqueue installs the plain enqueue and flushes whatever was parked while
+// none was installed. A nil fn keeps the current one.
 func (s *Scheduler) SetEnqueue(fn func(prompt string, queueIfBusy bool)) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if fn != nil {
 		s.enqueue = fn
 	}
+	s.mu.Unlock()
+	s.flush()
 }
 
 // EnqueueMeta names the job a fired prompt belongs to.
@@ -882,22 +898,88 @@ type EnqueueMeta struct {
 	Recurring bool
 }
 
-// SetEnqueueMeta installs the metadata-aware enqueue (see Scheduler.enqueueMeta).
+// SetEnqueueMeta installs the metadata-aware enqueue (see
+// Scheduler.enqueueMeta) and flushes whatever was parked while no enqueue was
+// installed. A nil fn keeps the current one.
 func (s *Scheduler) SetEnqueueMeta(fn func(prompt string, queueIfBusy bool, meta EnqueueMeta)) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if fn != nil {
 		s.enqueueMeta = fn
 	}
+	s.mu.Unlock()
+	s.flush()
 }
 
-func (s *Scheduler) Emit(prompt string, queueIfBusy bool) {
-	s.mu.Lock()
-	fn := s.enqueue
-	s.mu.Unlock()
-	if fn != nil {
-		fn(prompt, queueIfBusy)
+// pendingEmit is one emission made while no enqueue was installed, parked in
+// Scheduler.pending until a setter flushes it. hasMeta marks a job's emission
+// (fireJob, Load's expired one-shot) so the flush can prefer the
+// metadata-aware enqueue for it, as fireJob does.
+type pendingEmit struct {
+	prompt      string
+	queueIfBusy bool
+	meta        EnqueueMeta
+	hasMeta     bool
+}
+
+// routeLocked returns the delivery of e through the enqueue installed right
+// now - the metadata-aware one for a job's emission when present, else the
+// plain one - or nil when e must stay parked. Callers hold s.mu; the returned
+// closure must run without it (it enters the frontend, which may call back
+// into the scheduler).
+func (s *Scheduler) routeLocked(e pendingEmit) func() {
+	if e.hasMeta && s.enqueueMeta != nil {
+		meta := s.enqueueMeta
+		return func() { meta(e.prompt, e.queueIfBusy, e.meta) }
 	}
+	if s.enqueue != nil {
+		enqueue := s.enqueue
+		return func() { enqueue(e.prompt, e.queueIfBusy) }
+	}
+	return nil
+}
+
+// deliver emits e now when an enqueue is installed, or parks it in pending
+// until one is.
+func (s *Scheduler) deliver(e pendingEmit) {
+	s.mu.Lock()
+	run := s.routeLocked(e)
+	if run == nil {
+		s.pending = append(s.pending, e)
+	}
+	s.mu.Unlock()
+	if run != nil {
+		run()
+	}
+}
+
+// flush delivers the parked emissions that have a path now, in order, and
+// leaves the rest parked ahead of anything that arrives meanwhile. Taking
+// and putting back happen under one lock hold, so a setter running
+// concurrently never misses an entry the other setter left behind.
+func (s *Scheduler) flush() {
+	s.mu.Lock()
+	var due []func()
+	held := s.pending[:0]
+	for _, e := range s.pending {
+		if run := s.routeLocked(e); run != nil {
+			due = append(due, run)
+			continue
+		}
+		held = append(held, e)
+	}
+	s.pending = held
+	s.mu.Unlock()
+	for _, run := range due {
+		run()
+	}
+}
+
+// Emit delivers a prompt that carries no job (the `watch:` triggers) through
+// the plain enqueue only: the metadata-aware one would file it as a job with
+// an empty id. With none installed the prompt is parked (tui2, before its
+// shell exists) instead of being dropped (#6229).
+func (s *Scheduler) Emit(prompt string, queueIfBusy bool) {
+	s.deliver(pendingEmit{prompt: prompt, queueIfBusy: queueIfBusy})
 }
 
 func (s *Scheduler) scheduleJob(job *Job) {
@@ -966,7 +1048,6 @@ func (s *Scheduler) fireJob(job *Job, gen uint64) {
 	s.lastEnqueue[job.ID] = now
 	job.LastFire = now
 	job.FireCount++
-	enqueueMeta := s.enqueueMeta
 	s.mu.Unlock()
 
 	// #5753: the restart resume nudge is the handshake's delivery moment.
@@ -982,11 +1063,11 @@ func (s *Scheduler) fireJob(job *Job, gen uint64) {
 		}
 	}
 
-	if enqueueMeta != nil {
-		enqueueMeta(prompt, queueIfBusy, EnqueueMeta{ID: job.ID, Recurring: job.Recurring})
-	} else {
-		s.enqueue(prompt, queueIfBusy)
-	}
+	// The metadata-aware enqueue when installed (tui2's inbox attributes the
+	// run to its job), else the plain one (the daemon) - the same choice as
+	// before, made under the lock; with neither installed yet the emission is
+	// parked for the frontend instead of lost (#6229).
+	s.deliver(pendingEmit{prompt: prompt, queueIfBusy: queueIfBusy, meta: EnqueueMeta{ID: job.ID, Recurring: job.Recurring}, hasMeta: true})
 
 	s.mu.Lock()
 	if s.generations[job.ID] != gen {
@@ -1093,4 +1174,7 @@ func (s *Scheduler) Shutdown() {
 	for id := range s.lastEnqueue {
 		delete(s.lastEnqueue, id)
 	}
+	// Parked emissions go with the scheduler: nothing is flushed after this,
+	// so a frontend that is going away gets no late callback.
+	s.pending = nil
 }

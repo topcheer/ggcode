@@ -3689,8 +3689,10 @@ func cronInboxEnqueue(sh *tui2.Shell) func(prompt string, queueIfBusy bool, meta
 
 // installOpenTUICronEnqueue routes both of the session scheduler's enqueue
 // paths into the shell, once the shell exists. runOpenTUI builds the scheduler
-// with a nil enqueue (NewSessionCronScheduler runs before there is a shell,
-// and cron.NewScheduler turns nil into a no-op), so until this runs nothing
+// with a nil enqueue (NewSessionCronScheduler runs before there is a shell;
+// cron.NewScheduler parks what the scheduler emits until an enqueue is
+// installed - a one-shot Load finds already due at resume, a timer firing
+// during startup - where it used to drop them), so until this runs nothing
 // the scheduler emits reaches the agent:
 //   - the meta variant (fireJob, the cron jobs) names the fired job so the
 //     turn can file a cron_result inbox item (tui2 U2);
