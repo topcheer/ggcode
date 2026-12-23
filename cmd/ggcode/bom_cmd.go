@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/topcheer/ggcode/internal/bom"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func newBOMCmd() *cobra.Command {
@@ -38,9 +39,9 @@ Examples:
 				workspace = wd
 			}
 			if home == "" {
-				h, err := os.UserHomeDir()
-				if err != nil {
-					return fmt.Errorf("resolve home: %w", err)
+				h := util.HomeDir()
+				if h == "" {
+					return fmt.Errorf("resolve home: home directory is unknown")
 				}
 				home = h
 			}

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -58,8 +59,8 @@ func EnsureOnPath(dir string) (bool, error) {
 }
 
 func pathProfileTargets() []string {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		return nil
 	}
 	shell := filepath.Base(os.Getenv("SHELL"))

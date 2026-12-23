@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func expandHomePath(path string) string {
@@ -14,8 +16,8 @@ func expandHomePath(path string) string {
 		return path
 	}
 	if len(path) == 1 || path[1] == '/' {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
+		home := util.HomeDir()
+		if home == "" {
 			return path
 		}
 		if len(path) == 1 {

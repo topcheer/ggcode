@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type PortFile struct {
@@ -158,8 +159,8 @@ func readAtPath(p string) (*PortFile, error) {
 }
 
 func homeDir() string {
-	h, err := os.UserHomeDir()
-	if err != nil {
+	h := util.HomeDir()
+	if h == "" {
 		return ""
 	}
 	return h

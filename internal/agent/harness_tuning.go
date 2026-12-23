@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // Manual guidance-tag overrides.
@@ -41,8 +42,8 @@ var (
 )
 
 func defaultHarnessOverridesPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		return ""
 	}
 	return filepath.Join(home, ".ggcode", "harness-overrides.json")

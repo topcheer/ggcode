@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // workspacePathMaxLen is the usable width of the sidebar's workspace line
@@ -14,8 +16,7 @@ const workspacePathMaxLen = sidebarWidth - 4
 // stays readable without hiding which project is active.
 func displayWorkspacePath(dir string) string {
 	display := dir
-	home, err := os.UserHomeDir()
-	if err == nil && home != "" {
+	if home := util.HomeDir(); home != "" {
 		if dir == home {
 			display = "~"
 		} else if strings.HasPrefix(dir, home+string(filepath.Separator)) {

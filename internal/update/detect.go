@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type OtherInstall struct {
@@ -27,7 +29,7 @@ func DetectDualScopeWindows() *DualScopeInstall {
 	if runtime.GOOS != "windows" {
 		return nil
 	}
-	home, _ := os.UserHomeDir()
+	home := util.HomeDir()
 	localAppData := os.Getenv("LOCALAPPDATA")
 	if localAppData == "" {
 		localAppData = filepath.Join(home, "AppData", "Local")
@@ -101,7 +103,7 @@ func FindOtherInstalls(currentPath string) []OtherInstall {
 		}
 	}
 
-	home, _ := os.UserHomeDir()
+	home := util.HomeDir()
 
 	switch runtime.GOOS {
 	case "darwin":

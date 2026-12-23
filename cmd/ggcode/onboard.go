@@ -13,6 +13,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type onboardCustomProvider struct {
@@ -195,7 +196,7 @@ func applyOnboardingOutcome(cfg *config.Config, result *onboardOutcome) error {
 	}
 
 	if cfg.FilePath == "" {
-		dir, _ := os.UserHomeDir()
+		dir := util.HomeDir()
 		cfg.FilePath = filepath.Join(dir, ".ggcode", "ggcode.yaml")
 	}
 

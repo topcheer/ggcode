@@ -146,7 +146,7 @@ func NewRootCmd() *cobra.Command {
 
 			if !bypassFlag {
 				wd, _ := os.Getwd()
-				if home, err := os.UserHomeDir(); err == nil && wd == home {
+				if home := util.HomeDir(); home != "" && wd == home {
 					lang := uilang.LangEnglish
 					if cfg.Language != "" {
 						lang = uilang.NormalizeLanguage(cfg.Language)

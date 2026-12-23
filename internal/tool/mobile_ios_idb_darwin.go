@@ -30,6 +30,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -70,7 +71,7 @@ type idbInstall struct {
 var sharedIDBLocator = newIDBLocator()
 
 func newIDBLocator() *idbLocator {
-	home, _ := os.UserHomeDir()
+	home := util.HomeDir()
 	return &idbLocator{
 		lookPath: exec.LookPath,
 		stat: func(p string) bool {

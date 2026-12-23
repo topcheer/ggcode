@@ -205,9 +205,9 @@ func (t CreateSkillTool) checkDuplicate(name string) error {
 
 func resolveSkillsDir(scope, workingDir string) (string, error) {
 	if scope == "global" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("cannot determine home directory: %v", err)
+		home := util.HomeDir()
+		if home == "" {
+			return "", fmt.Errorf("cannot determine home directory")
 		}
 		return filepath.Join(home, ".ggcode", "skills"), nil
 	}

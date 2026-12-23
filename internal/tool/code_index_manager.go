@@ -18,6 +18,7 @@ import (
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type CodeIndexManager struct {
@@ -103,8 +104,8 @@ func NewCodeIndexManager(workingDir string) *CodeIndexManager {
 }
 
 func isHomeDirectory(dir string) bool {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := util.HomeDir()
+	if home == "" {
 		return false
 	}
 	return sameDirPath(dir, home)

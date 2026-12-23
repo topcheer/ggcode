@@ -21,6 +21,7 @@ import (
 
 	ggimage "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/util"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 	"github.com/topcheer/go-opentui/route"
@@ -242,7 +243,7 @@ func (s *Shell) resolveImagePath(raw string) string {
 		}
 	}
 	if raw == "~" || strings.HasPrefix(raw, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
+		if home := util.HomeDir(); home != "" {
 			raw = filepath.Join(home, strings.TrimPrefix(raw, "~/"))
 		}
 	}

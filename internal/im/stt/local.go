@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type whisperFlavor int
@@ -127,7 +128,7 @@ func (w *LocalWhisper) modelDownloaded(model string) bool {
 	if w.downloadedModels[model] {
 		return true
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home := util.HomeDir(); home != "" {
 		if _, err := os.Stat(filepath.Join(home, ".cache", "whisper", model+".pt")); err == nil {
 			if w.downloadedModels == nil {
 				w.downloadedModels = map[string]bool{}
@@ -263,7 +264,7 @@ func (w *LocalWhisper) unavailableErr() error {
 var cppModelSearchDirs = defaultCPPModelSearchDirs
 
 func defaultCPPModelSearchDirs() []string {
-	home, _ := os.UserHomeDir()
+	home := util.HomeDir()
 	var dirs []string
 	if home != "" {
 		dirs = append(dirs,

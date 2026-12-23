@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // CronJobView /api/cron/jobs 输出行(前端 CronPage 消费契约)。
@@ -50,8 +52,8 @@ func (s *Server) handleCronJobs(w http.ResponseWriter, r *http.Request) {
 // scanLegacyCronStore 独立模式回落:扫描 ~/.ggcode/cron-jobs/*.json 聚合
 // 全部任务(兼容 scheduler 的 {"jobs":[...]} 包裹与裸数组两形态;.flock 跳过)。
 func (s *Server) scanLegacyCronStore() []CronJobView {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		return []CronJobView{}
 	}
 	dir := filepath.Join(home, ".ggcode", "cron-jobs")

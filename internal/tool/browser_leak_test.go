@@ -285,3 +285,98 @@ func TestTouchProfileAfterAction(t *testing.T) {
 		t.Fatal("touchProfile must not create profiles")
 	}
 }
+
+// gcTestRoot isolates the profile root under a temp HOME (honoured by
+// util.HomeDir on every OS) with the TTL set to 0 so every dir is aged.
+func gcTestRoot(t *testing.T) string {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GGCODE_BROWSER_PROFILE_TTL_DAYS", "0")
+	root := browserProfilesRoot()
+	if err := os.MkdirAll(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// agedProfileDir creates a profile dir under root whose mtime is 48h old.
+func agedProfileDir(t *testing.T, root, name string) string {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(dir, past, past); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// ownedProfileSymlink writes the Chrome-style SingletonLock symlink that
+// names pid as the owner. Windows needs Developer Mode (or
+// SeCreateSymbolicLinkPrivilege) to create symlinks; skip rather than fail.
+func ownedProfileSymlink(t *testing.T, dir string, pid int) {
+	t.Helper()
+	if err := os.Symlink("host-"+strconv.Itoa(pid), filepath.Join(dir, "SingletonLock")); err != nil {
+		t.Skipf("cannot create a symlink on this host: %v", err)
+	}
+}
+
+// TestGCLiveOwnerProfileSurvives: a TTL-aged profile whose recorded owner
+// is this very process must never be collected. Windows used to hard-code
+// processAlive to false, so every owner looked dead and the GC deleted the
+// profile out of a running browser session.
+func TestGCLiveOwnerProfileSurvives(t *testing.T) {
+	root := gcTestRoot(t)
+	live := agedProfileDir(t, root, "owned-live")
+	ownedProfileSymlink(t, live, os.Getpid())
+	unowned := agedProfileDir(t, root, "unowned-aged") // control
+
+	b := &Browser{}
+	b.gcStaleBrowserProfiles()
+
+	if _, err := os.Stat(live); err != nil {
+		t.Fatalf("profile with a live owner must survive GC: %v", err)
+	}
+	if _, err := os.Stat(unowned); !os.IsNotExist(err) {
+		t.Fatalf("unowned aged profile must be removed, stat err=%v", err)
+	}
+}
+
+// TestGCUnknownLivenessKeepsOwnedProfile: when the OS cannot prove the owner
+// is gone (EPERM, ERROR_ACCESS_DENIED, lookup error) the GC must keep the
+// profile - fail closed. The seam models "unknown" as alive.
+func TestGCUnknownLivenessKeepsOwnedProfile(t *testing.T) {
+	root := gcTestRoot(t)
+	owned := agedProfileDir(t, root, "owned-unknown")
+	ownedProfileSymlink(t, owned, 4194304)             // any owner; liveness is injected below
+	unowned := agedProfileDir(t, root, "unowned-aged") // control
+
+	old := processAlive
+	processAlive = func(int) bool { return true }
+	t.Cleanup(func() { processAlive = old })
+
+	b := &Browser{}
+	b.gcStaleBrowserProfiles()
+
+	if _, err := os.Stat(owned); err != nil {
+		t.Fatalf("profile whose owner liveness is unknown must survive GC: %v", err)
+	}
+	if _, err := os.Stat(unowned); !os.IsNotExist(err) {
+		t.Fatalf("unowned aged profile must still be removed, stat err=%v", err)
+	}
+}
+
+// TestBrowserProfilesRootHonoursHomeOverride pins that the GC root (and the
+// profile creation path, same homeDir()) follows the HOME override on every
+// OS. os.UserHomeDir() ignores $HOME on Windows, so the GC used to run
+// against the real %USERPROFILE%\.ggcode even in HOME-isolated tests.
+func TestBrowserProfilesRootHonoursHomeOverride(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	want := filepath.Join(tmp, ".ggcode", "browser-profiles")
+	if got := browserProfilesRoot(); got != want {
+		t.Fatalf("browserProfilesRoot() = %q, want %q (must follow the HOME override)", got, want)
+	}
+}

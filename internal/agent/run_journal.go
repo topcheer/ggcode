@@ -25,7 +25,7 @@ var journalDirFunc = defaultJournalDir
 func defaultJournalDir() string {
 	configDir, err := os.UserConfigDir()
 	if err != nil || configDir == "" {
-		home, _ := os.UserHomeDir()
+		home := util.HomeDir()
 		return filepath.Join(home, ".ggcode", "journals")
 	}
 	return filepath.Join(configDir, "ggcode", "journals")

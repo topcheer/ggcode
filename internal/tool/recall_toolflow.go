@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/memory"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -61,8 +61,8 @@ func (t *RecallToolFlowTool) Execute(ctx context.Context, input json.RawMessage)
 
 	dir := t.sessionsDir
 	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
+		home := util.HomeDir()
+		if home == "" {
 			return Result{Content: "cannot locate home directory for session storage; nothing to mine."}, nil
 		}
 		dir = filepath.Join(home, ".ggcode", "sessions")

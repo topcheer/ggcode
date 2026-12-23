@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // ctxStats records one JSONL line per completed agent turn:
@@ -74,8 +75,8 @@ type ctxStatsSampler struct {
 
 func newCtxStatsSampler() *ctxStatsSampler {
 	s := &ctxStatsSampler{enabled: true}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		s.enabled = false
 		return s
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/memory"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -40,7 +41,7 @@ func userSkillNames(workingDir string) []string {
 	dirs := []string{
 		filepath.Join(workingDir, ".ggcode", "skills"),
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home := util.HomeDir(); home != "" {
 		dirs = append(dirs, filepath.Join(home, ".ggcode", "skills"))
 	}
 	seen := map[string]bool{}

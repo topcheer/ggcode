@@ -3,11 +3,12 @@ package lanchat
 import (
 	"fmt"
 	"math/rand"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const DefaultRole = "developer"
@@ -29,7 +30,7 @@ func DefaultTeamFor(workspace string) string {
 	if workspace == "" {
 		return DefaultTeam
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home := util.HomeDir(); home != "" {
 		if canonicalWorkspaceComparable(workspace) == canonicalWorkspaceComparable(home) {
 			return HomeTeam
 		}

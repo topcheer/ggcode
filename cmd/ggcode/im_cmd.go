@@ -17,6 +17,7 @@ import (
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/secretfield"
 	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func imValidatePlatform(platform string) (string, error) {
@@ -851,7 +852,7 @@ func printBindings(out io.Writer, workspace string, asJSON bool) error {
 	fmt.Fprintln(tw, "ADAPTER\tPLATFORM\tWORKSPACE\tCHANNEL_ID\tBOUND")
 	for _, b := range bindings {
 		ws := b.Workspace
-		if home, err := os.UserHomeDir(); err == nil {
+		if home := util.HomeDir(); home != "" {
 			if strings.HasPrefix(ws, home) {
 				ws = "~" + ws[len(home):]
 			}

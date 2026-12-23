@@ -16,6 +16,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -132,6 +133,14 @@ func (b *Browser) evictLRUBrowserProfiles() {
 		debug.Log("browser", "evicted LRU profile %q (over cap %d, unused for %s)", c.name, maxBrowserProfiles, idleFor)
 	}
 }
+
+// processAlive reports whether the owner recorded in a profile's lock still
+// runs. Unknown liveness counts as alive: the GC must never delete a profile
+// it cannot prove orphaned. The Windows implementation used to hard-code
+// false, so every owner looked dead and stale-profile GC deleted live
+// browser sessions; util.IsProcessAlive keeps OpenProcess/EPERM "alive".
+// It is a var so tests can model "unknown" liveness.
+var processAlive = util.IsProcessAlive
 
 func browserProfilesRoot() string {
 	return filepath.Join(homeDir(), ".ggcode", "browser-profiles")

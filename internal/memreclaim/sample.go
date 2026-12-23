@@ -90,6 +90,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const defaultTopSites = 10
@@ -102,7 +104,7 @@ func samplingEnabled() bool {
 	case "1", "true":
 		return true
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home := util.HomeDir(); home != "" {
 		if _, err := os.Stat(filepath.Join(home, ".ggcode", "mem-sample")); err == nil {
 			return true
 		}
@@ -266,8 +268,8 @@ func writeStatsLine(ms *runtime.MemStats, force bool) {
 	}
 	dir := os.Getenv("GGCODE_MEM_SAMPLE_JSONL_DIR")
 	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
+		home := util.HomeDir()
+		if home == "" {
 			return // unsymbolized block
 		}
 		dir = filepath.Join(home, ".ggcode")

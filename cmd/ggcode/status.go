@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/topcheer/ggcode/internal/runfile"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func newStatusCmd() *cobra.Command {
@@ -431,7 +432,7 @@ func defaultStr(s, fallback string) string {
 }
 
 func shortPath(p string) string {
-	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(p, home) {
+	if home := util.HomeDir(); home != "" && strings.HasPrefix(p, home) {
 		return "~" + p[len(home):]
 	}
 	return p

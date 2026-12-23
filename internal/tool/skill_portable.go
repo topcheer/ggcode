@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/commands"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type SkillManifest struct {
@@ -379,8 +380,7 @@ func openSkillSource(source string) (io.Reader, func(), error) {
 	}
 
 	if strings.HasPrefix(source, "~/") {
-		home, err := os.UserHomeDir()
-		if err == nil {
+		if home := util.HomeDir(); home != "" {
 			source = filepath.Join(home, source[2:])
 		}
 	}
