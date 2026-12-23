@@ -115,9 +115,13 @@ type Options struct {
 	OnSessionTags       func(id string, add, remove []string) ([]string, error)
 	OnSessionBranch     func(dropRounds int, rewind bool) (BranchResult, error)
 	OnSessionBranches   func() []BranchInfo
-	ConfigProvider      func() []SettingInfo
-	StatsProvider       func() string
-	UsageProvider       func() []UsageInfo
+	// OnSessionBranchLoaded runs on the UI goroutine after a /branch has
+	// replaced the transcript with the branched session's messages - the
+	// moment a share rebind may snapshot the tail as that session's History.
+	OnSessionBranchLoaded func()
+	ConfigProvider        func() []SettingInfo
+	StatsProvider         func() string
+	UsageProvider         func() []UsageInfo
 	// UsageRetry makes the next UsageProvider call re-probe instead of
 	// returning a cached failure (called when the usage panel opens or the
 	// user refreshes it).
@@ -598,6 +602,12 @@ type Shell struct {
 	// goroutine by appendEntry.
 	systemRowMu   sync.Mutex
 	systemRowSink func(text string)
+	// tailCache is the newest bounded transcript tail, computed on the UI
+	// goroutine (transcript_tail.go): TranscriptTail serves it fresh instead of
+	// hopping to the UI goroutine, which stalls when that goroutine is the
+	// caller or is blocked on the reader (session switch while sharing, #6233
+	// review). Nil until first computed; dropped by invalidateTranscriptTail.
+	tailCache atomic.Pointer[transcriptTailCache]
 
 	mcpPanel *listPanelState
 	mcpInfos []MCPInfo
@@ -2973,6 +2983,7 @@ func (s *Shell) SetMessages(msgs []Message) {
 	if s.running {
 		return
 	}
+	s.invalidateTranscriptTail()
 	s.entries = nil
 	s.currentAssistant = nil
 	s.currentReasoning = nil
@@ -3210,6 +3221,7 @@ func (s *Shell) ClearTranscript() {
 		s.toast("Cannot clear while running \u00b7 esc to cancel", s.theme.Warning)
 		return
 	}
+	s.invalidateTranscriptTail()
 	s.entries = nil
 	s.currentAssistant = nil
 	s.currentReasoning = nil

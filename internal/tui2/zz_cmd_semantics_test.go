@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,9 +47,14 @@ func TestRegenerateDropsLastAnswerAndRerunsPrompt(t *testing.T) {
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	backend := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised"}}
 	backend.regenFn = func() (string, error) { return "hello", nil }
+	// prompts is appended on the backend goroutine and read on the UI
+	// goroutine: guard it (a -race flake, #6233 review round 3 verification).
+	var promptMu sync.Mutex
 	var prompts []string
 	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		promptMu.Lock()
 		prompts = append(prompts, prompt)
+		promptMu.Unlock()
 		return nil
 	}
 	sh := New(Options{
@@ -58,19 +64,32 @@ func TestRegenerateDropsLastAnswerAndRerunsPrompt(t *testing.T) {
 	startRun(t, app)
 	waitText(t, app, sim, "old answer")
 	typeAndEnter(sim, "/regen")
-	waitForUI(t, app, "/regen re-runs the prompt", func() bool { return len(prompts) == 1 && prompts[0] == "hello" })
-	if prompts[0] != "hello" {
-		t.Fatalf("regen prompt = %q", prompts[0])
+	waitForUI(t, app, "/regen re-runs the prompt", func() bool {
+		promptMu.Lock()
+		defer promptMu.Unlock()
+		return len(prompts) == 1 && prompts[0] == "hello"
+	})
+	promptMu.Lock()
+	regenPrompt := prompts[0]
+	promptMu.Unlock()
+	if regenPrompt != "hello" {
+		t.Fatalf("regen prompt = %q", regenPrompt)
 	}
-	users, olds := 0, 0
-	for _, e := range sh.entries {
-		switch {
-		case e.Kind == EntryUser && e.Text == "hello":
-			users++
-		case strings.Contains(e.Text, "old answer"):
-			olds++
+	// sh.entries is written on the UI goroutine (the turn summary row lands
+	// there after the re-run): read it there too.
+	counts := uiEval(t, app, func() [2]int {
+		counts := [2]int{}
+		for _, e := range sh.entries {
+			switch {
+			case e.Kind == EntryUser && e.Text == "hello":
+				counts[0]++
+			case strings.Contains(e.Text, "old answer"):
+				counts[1]++
+			}
 		}
-	}
+		return counts
+	})
+	users, olds := counts[0], counts[1]
 	if users != 1 || olds != 0 {
 		t.Fatalf("after /regen: user rows = %d (want 1), old answer rows = %d (want 0)", users, olds)
 	}

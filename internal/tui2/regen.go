@@ -74,6 +74,8 @@ func (s *Shell) dropEntriesFromLastUser() {
 	s.entries = s.entries[:last]
 	s.currentAssistant = nil
 	s.currentReasoning = nil
+	// The transcript changed: a share must not seed the dropped rows.
+	s.invalidateTranscriptTail()
 	s.list.Reload(0)
 	s.updateTranscriptVisibility()
 }

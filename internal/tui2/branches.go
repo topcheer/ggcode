@@ -60,6 +60,11 @@ func (s *Shell) branchSession(rewind bool, arg string) {
 	s.activeSess = res.Summary.ID
 	s.opts.SessionName = res.Summary.Title
 	s.SetMessages(res.Messages)
+	// The host's share rebind (and anything else that snapshots the session)
+	// runs only now, with the branched session's transcript in place.
+	if cb := s.opts.OnSessionBranchLoaded; cb != nil {
+		cb()
+	}
 	s.rebuildSidebar()
 	s.updateHeader()
 	s.SetStatus("Switched to " + res.Summary.Title)

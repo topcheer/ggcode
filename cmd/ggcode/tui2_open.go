@@ -272,6 +272,18 @@ func bindOpenTUITunnelSession(host *agentruntime.TunnelHost, ses *session.Sessio
 	}
 }
 
+// rebindOpenTUITunnelSessionFromUI is bindOpenTUITunnelSession for callers
+// on the UI goroutine (session switch, /branch). The rebind asks the share
+// broker for a snapshot whose History the provider reads through
+// Shell.TranscriptTail - a hand-over to the very loop the caller is blocking
+// (#6233 review: 10 s stall, nil History). The tail is therefore cached on the
+// UI goroutine first, so that read - and the broker's concurrent one on a
+// relay (re)connect - is served from the cache instead of waiting for the loop.
+func rebindOpenTUITunnelSessionFromUI(sh *tui2.Shell, host *agentruntime.TunnelHost, ses *session.Session, store session.Store, backend *tui2.AgentBackend, cfg *config.Config, workingDir string) {
+	sh.SeedTranscriptTail(tui2ShareHistoryMaxEntries, tui2ShareHistoryMaxBytes)
+	bindOpenTUITunnelSession(host, ses, store, backend, cfg, workingDir)
+}
+
 // registerOpenTUILanChatTool exposes the LAN chat tool to the tui2 agent. The
 // legacy REPL registers it in SetLanChatHub; the opentui frontend never did, so
 // the model could not discover or call lanchat at all.
@@ -757,9 +769,12 @@ func runOpenTUI(
 				return fmt.Errorf("loading session: %w", err)
 			}
 			notices := activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+			// Reload the transcript BEFORE the activation hooks: the share rebind
+			// they run snapshots the transcript tail as the new session's History
+			// (#6233 review round 2 - it must never be the previous session's rows).
+			sh.SetMessages(messagesFromSession(loaded))
 			afterActivate(loaded)
 			applySessionProvider(ag, cfg, loaded, deps.lanchat)
-			sh.SetMessages(messagesFromSession(loaded))
 			appendOpenTUISystemNotices(sh, notices)
 			sh.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
 			sh.SetStatus("Switched to " + loaded.Title)
@@ -778,8 +793,9 @@ func runOpenTUI(
 				}
 			}
 			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
-			afterActivate(ns)
+			// Transcript first, then the activation hooks (see OnSessionSelect).
 			sh.SetMessages(nil)
+			afterActivate(ns)
 			sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 			sh.SetStatus("Started new session")
 		},
@@ -1217,12 +1233,15 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				Version:   version.Version,
 				Language:  cfg.Language,
 				ClientTag: "tui2",
-				SnapshotProvider: func() tunnel.BrokerSnapshot {
-					return tunnel.BrokerSnapshot{
-						SessionInfo: snapshotInfo(),
-						Status:      tunnelRun.snapshot(),
+				SnapshotProvider: tui2SnapshotProvider(snapshotInfo, tunnelRun.snapshot, func() []tui2.TranscriptTailItem {
+					// D4 (S4#43): a phone joining an empty relay room learns the
+					// conversation from the terminal transcript - its newest rows
+					// within the join replay bounds - instead of an empty screen.
+					if sh == nil {
+						return nil
 					}
-				},
+					return sh.TranscriptTail(tui2ShareHistoryMaxEntries, tui2ShareHistoryMaxBytes)
+				}),
 				OnCommand: func(cmd tunnel.GatewayMessage) {
 					agentruntime.RouteTunnelCommand(cmd, agentruntime.TunnelCommandHooks{
 						OnUserMessage: func(data tunnel.MessageData) {
@@ -1494,9 +1513,16 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				}
 				rebindOpenTUISwarm(swarmMgr, branchID)
 				sh.ResetAgents()
-				bindOpenTUITunnelSession(shareHost, backend.Session(), store, backend, cfg, workingDir)
+				// The share rebind waits for OnSessionBranchLoaded: the shell has
+				// not reloaded the branched session's transcript yet (#6233 review
+				// round 2).
 			}
 			return result, err
+		},
+		OnSessionBranchLoaded: func() {
+			// On the UI goroutine, after SetMessages(res.Messages): the seeded
+			// rebind snapshots the branched session's own transcript.
+			rebindOpenTUITunnelSessionFromUI(sh, shareHost, backend.Session(), store, backend, cfg, workingDir)
 		},
 		OnSessionBranches: func() []tui2.BranchInfo {
 			return openTUIBranchList(backend, store)
@@ -1607,8 +1633,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 					debug.Log("tui2", "lock replacement session: %v", err)
 				}
 				activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
-				afterActivate(ns)
+				// Transcript first, then the activation hooks (see OnSessionSelect).
 				sh.SetMessages(nil)
+				afterActivate(ns)
 				sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 				sh.SetStatus("Deleted session \u00b7 started new session")
 				return nil
