@@ -185,7 +185,7 @@ type Options struct {
 	OnMCPAction       func(action, name string) error
 	IMProvider        func() []IMAdapterInfo
 	IMPairingProvider func() *IMPairingInfo
-	OnIMAction        func(action, name string) error
+	OnIMAction        func(action, name string) (int, error) // batch actions ("mute-all" etc.) use name "" and report the count (S4#19)
 	TaskProvider      func() []TaskInfo
 	OnTaskStatus      func(id, status string) error
 	CronProvider      func() []CronInfo
@@ -584,6 +584,7 @@ type Shell struct {
 	imPicker               *imPickerState
 	imPairing              *imPairingState
 	imDeleteDlg            *widgets.Dialog
+	imConfirmDlg           *widgets.Dialog // batch-action confirmation (mute-all / disable-all)
 	settingsForm           *settingsFormState
 	pluginsPanel           *listPanelState
 	hooksPanel             *listPanelState

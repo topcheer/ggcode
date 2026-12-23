@@ -101,7 +101,7 @@ func TestIMPanelListsAndToggles(t *testing.T) {
 			defer mu.Unlock()
 			return append([]IMAdapterInfo(nil), infos...)
 		},
-		OnIMAction: func(action, name string) error {
+		OnIMAction: func(action, name string) (int, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			actions = append(actions, action+":"+name)
@@ -116,7 +116,7 @@ func TestIMPanelListsAndToggles(t *testing.T) {
 					infos[i].Enabled = !infos[i].Enabled
 				}
 			}
-			return nil
+			return 1, nil
 		},
 	})
 	startRun(t, app)

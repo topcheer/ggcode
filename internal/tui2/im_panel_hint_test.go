@@ -79,7 +79,7 @@ func TestIMPanelActionToastsResultingState(t *testing.T) {
 			defer mu.Unlock()
 			return []IMAdapterInfo{{Name: "slack-main", Platform: "slack", Enabled: enabled, Muted: muted, Status: "ok"}}
 		},
-		OnIMAction: func(action, name string) error {
+		OnIMAction: func(action, name string) (int, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			switch action {
@@ -88,7 +88,7 @@ func TestIMPanelActionToastsResultingState(t *testing.T) {
 			case "toggle":
 				enabled = !enabled
 			}
-			return nil
+			return 1, nil
 		},
 	})
 	stop := startRun(t, app)

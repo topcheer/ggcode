@@ -52,10 +52,10 @@ func TestOpenTUIIMInfosFromConfigAndActionValidation(t *testing.T) {
 	if infos[1].Name != "telegram" || !infos[1].Enabled || infos[1].Disabled || infos[1].Platform != "telegram" {
 		t.Fatalf("telegram info = %+v", infos[1])
 	}
-	if err := openTUIIMAction(cfg, nil, "bogus", "telegram", "/tmp"); err == nil {
+	if _, err := openTUIIMAction(cfg, nil, "bogus", "telegram", "/tmp"); err == nil {
 		t.Fatal("expected error for unknown IM action")
 	}
-	if err := openTUIIMAction(cfg, nil, "mute", "telegram", "/tmp"); err == nil {
+	if _, err := openTUIIMAction(cfg, nil, "mute", "telegram", "/tmp"); err == nil {
 		t.Fatal("expected error for mute without IM runtime")
 	}
 }
@@ -120,7 +120,7 @@ func TestOpenTUIIMActionEnableStartsDisabledBinding(t *testing.T) {
 		"dummy": {Enabled: false, Platform: "dummy"},
 	}
 
-	if err := openTUIIMAction(cfg, mgr, "toggle", "dummy", "/tmp/ws"); err != nil {
+	if _, err := openTUIIMAction(cfg, mgr, "toggle", "dummy", "/tmp/ws"); err != nil {
 		t.Fatalf("toggle: %v", err)
 	}
 	if !started["dummy"] {
