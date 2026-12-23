@@ -23,7 +23,7 @@ func (t *ListMemoryTool) Name() string { return "list_memory" }
 func (t *ListMemoryTool) Description() string {
 	return "List stored persistent memories (key + content preview + usage) so you can audit, update, or prune them. " +
 		"Update an entry by re-calling save_memory with the same key (supersede semantics; the overwritten version is archived to .history, never destroyed); remove it with delete_memory. " +
-		"Pass key to inspect one entry (current content + archived version count); pass key + as_of (RFC3339) to read the exact version that held at that instant (r488 Mem++ read-time temporal selection). " +
+		"Pass key to inspect one entry (current content + archived version count); pass key + as_of (RFC3339, nanosecond-precise) to read the exact version that held at that instant (r488 Mem++ read-time temporal selection): a version holds from its own write until the next version's archive stamp. " +
 		"Scope: 'all' (default), 'project', or 'global'. Does NOT list project memory files (GGCODE.md, AGENTS.md) - only auto-saved memories."
 }
 func (t *ListMemoryTool) Parameters() json.RawMessage {
@@ -41,7 +41,7 @@ func (t *ListMemoryTool) Parameters() json.RawMessage {
 			},
 			"as_of": {
 				"type": "string",
-				"description": "RFC3339 instant (e.g. 2026-10-07T09:00:00Z). Requires key. Returns the version of that key that held at this instant, from the non-destructive .history archive."
+				"description": "RFC3339 instant (e.g. 2026-10-07T09:00:00Z), nanosecond-precise. Requires key. Returns the version of that key that held at this instant, from the non-destructive .history archive: a version holds from its own write time until the next version's archive stamp."
 			}
 		}
 	}`)
