@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/lanchat"
@@ -54,13 +55,28 @@ func waitPost(t *testing.T, app *opentui.App, desc string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", desc)
 }
 
-// End to end over the hub's HTTP transport, both seats on loopback httptest
-// servers: a human DM reaches the receiver, its "delivered" receipt travels
-// back and lands in the sender's transcript (S4#34), and a peer's rename lands
-// in the sender's transcript with the legacy wording while a no-op rename does
-// not. One opentui app (the sender's shell); the receiver only records what it
-// got.
-func TestWireOpenTUILanChatReceiptAndRenameEndToEnd(t *testing.T) {
+// lanReceiptE2E is two hubs on loopback httptest servers and a tui2 shell on
+// the sender's side with the real wiring, for the receipt / rename end-to-end
+// tests. received records the DMs the receiver got, with their ids.
+type lanReceiptE2E struct {
+	sender   *lanchat.Hub
+	receiver *lanchat.Hub
+	app      *opentui.App
+	sh       *tui2.Shell
+	mu       sync.Mutex
+	received []lanchat.Message
+}
+
+func (e *lanReceiptE2E) got() []lanchat.Message {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]lanchat.Message(nil), e.received...)
+}
+
+// newLANReceiptE2E wires both seats and delivers one human DM from the sender
+// to the receiver; lang sets the sender shell's language ("" = English).
+func newLANReceiptE2E(t *testing.T, lang string) *lanReceiptE2E {
+	t.Helper()
 	newHub := func(t *testing.T, node, nick string) (*lanchat.Hub, *httptest.Server) {
 		t.Helper()
 		hub := lanchat.NewHub(node, "tui", "http://"+node, "test-key",
@@ -79,13 +95,12 @@ func TestWireOpenTUILanChatReceiptAndRenameEndToEnd(t *testing.T) {
 	if err := receiver.SetNickRoleTeam("receiver", "developer", "ggcode"); err != nil {
 		t.Fatalf("SetNickRoleTeam: %v", err)
 	}
-	var mu sync.Mutex
-	var received []string
+	e := &lanReceiptE2E{sender: sender, receiver: receiver}
 	receiver.SetCallbacks(
 		func(msg lanchat.Message) {
-			mu.Lock()
-			received = append(received, msg.FromNick+": "+msg.Content)
-			mu.Unlock()
+			e.mu.Lock()
+			e.received = append(e.received, msg)
+			e.mu.Unlock()
 		},
 		func(lanchat.Receipt) {}, func(lanchat.Participant) {}, func(string, string) {},
 		func(lanchat.PendingAgentMsg) {}, func(string, string, string) {},
@@ -102,6 +117,11 @@ func TestWireOpenTUILanChatReceiptAndRenameEndToEnd(t *testing.T) {
 		LANChat: newTUI2LanChatSink(sender),
 	})
 	startTUI2App(t, app)
+	if lang != "" {
+		if got := postString(t, app, func() string { sh.SetLanguage(lang); return "ok" }); got != "ok" {
+			t.Fatal("language not set")
+		}
+	}
 	wireOpenTUILanChatInbox(sender, sh)
 	// Each hub knows the other's real endpoint (receipts are HTTP posts back).
 	receiver.HandlePresence(lanchat.Participant{
@@ -112,37 +132,59 @@ func TestWireOpenTUILanChatReceiptAndRenameEndToEnd(t *testing.T) {
 		NodeID: "receiver-node", HumanNick: "receiver", AgentNick: "receiver_agent",
 		Endpoint: receiverSrv.URL, Online: true, LastSeen: time.Now().Unix(),
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	e.app, e.sh = app, sh
 	// 1. Human DM -> the receiver gets it; its "delivered" receipt travels
 	//    back and the sender's transcript shows it.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
 	if err := sender.SendDirect(ctx, "receiver-node", lanchat.RoleHuman, "is CI green?", nil); err != nil {
 		t.Fatalf("SendDirect: %v", err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
-	for {
-		mu.Lock()
-		n := len(received)
-		mu.Unlock()
-		if n > 0 || !time.Now().Before(deadline) {
-			break
-		}
+	for len(e.got()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	mu.Lock()
-	got := append([]string(nil), received...)
-	mu.Unlock()
-	if len(got) != 1 || !strings.Contains(got[0], "is CI green?") {
-		t.Fatalf("receiver got %#v, want the human DM once", got)
+	if got := e.got(); len(got) != 1 || !strings.Contains(got[0].Content, "is CI green?") {
+		t.Fatalf("receiver got %+v, want the human DM once", got)
 	}
-	waitPost(t, app, "delivered receipt in the sender transcript", func() bool {
-		md := sh.TranscriptMarkdown()
-		return strings.Contains(md, "[delivered]") && strings.Contains(md, "from receiver")
+	return e
+}
+
+// shortReceiptID cuts a message id the way the receipt row does.
+func shortReceiptID(id string) string {
+	if utf8.RuneCountInString(id) > 8 {
+		return string([]rune(id)[:8])
+	}
+	return id
+}
+
+// renamePeer renames the receiver on the sender's hub (the hub's own path for
+// a peer's nick change broadcast).
+func (e *lanReceiptE2E) renamePeer(t *testing.T, nick string) {
+	t.Helper()
+	e.sender.HandleNickChange(lanchat.NickChange{
+		NodeID: "receiver-node", HumanNick: nick, AgentNick: "receiver_agent", Role: "human", Team: "ggcode",
+		Timestamp: time.Now().Unix(),
+	})
+}
+
+// End to end over the hub's HTTP transport, both seats on loopback httptest
+// servers: a human DM reaches the receiver, its "delivered" receipt travels
+// back and lands in the sender's transcript with the legacy wording (S4#34),
+// and a peer's rename lands with the legacy wording while a no-op rename
+// renders nothing. The no-op check syncs on a second real rename instead of
+// sleeping: its notice proves the hub's callback goroutines drained up to it.
+func TestWireOpenTUILanChatReceiptAndRenameEndToEnd(t *testing.T) {
+	e := newLANReceiptE2E(t, "")
+	id := shortReceiptID(e.got()[0].ID)
+	waitPost(t, e.app, "delivered receipt in the sender transcript", func() bool {
+		md := e.sh.TranscriptMarkdown()
+		return strings.Contains(md, "[delivered] "+id+" from ")
 	})
 	// A receipt is a confirmation, never something that waits on the user.
-	if n := postString(t, app, func() string {
+	if n := postString(t, e.app, func() string {
 		var b strings.Builder
-		for _, it := range sh.InboxItems() {
+		for _, it := range e.sh.InboxItems() {
 			b.WriteString(it.Title)
 			b.WriteByte('|')
 		}
@@ -150,24 +192,36 @@ func TestWireOpenTUILanChatReceiptAndRenameEndToEnd(t *testing.T) {
 	}); strings.Contains(n, "delivered") {
 		t.Fatalf("receipt became an inbox item: %q", n)
 	}
-	// 2. Rename -> legacy wording; a no-op rename is noise and renders nothing.
-	sender.HandleNickChange(lanchat.NickChange{
-		NodeID: "receiver-node", HumanNick: "receiver2", AgentNick: "receiver_agent", Role: "human", Team: "ggcode",
-		Timestamp: time.Now().Unix(),
+	e.renamePeer(t, "receiver2")
+	waitPost(t, e.app, "rename notice in the sender transcript", func() bool {
+		return strings.Contains(e.sh.TranscriptMarkdown(), "[LAN Chat] receiver is now known as receiver2")
 	})
-	waitPost(t, app, "rename notice in the sender transcript", func() bool {
-		md := sh.TranscriptMarkdown()
-		return strings.Contains(md, "[LAN Chat] receiver is now known as receiver2")
+	// A no-op rename is noise and renders nothing: the next real rename is
+	// the sync point for the no-op's callback goroutine.
+	e.renamePeer(t, "receiver2")
+	e.renamePeer(t, "receiver3")
+	waitPost(t, e.app, "second rename notice", func() bool {
+		return strings.Count(e.sh.TranscriptMarkdown(), "is now known as") == 2 &&
+			strings.Contains(e.sh.TranscriptMarkdown(), "[LAN Chat] receiver2 is now known as receiver3")
 	})
-	sender.HandleNickChange(lanchat.NickChange{
-		NodeID: "receiver-node", HumanNick: "receiver2", AgentNick: "receiver_agent", Role: "human", Team: "ggcode",
-		Timestamp: time.Now().Unix(),
-	})
-	time.Sleep(200 * time.Millisecond)
-	md := postString(t, app, func() string { return sh.TranscriptMarkdown() })
-	if got := strings.Count(md, "is now known as"); got != 1 {
-		t.Fatalf("rename notices = %d, want exactly 1 (no-op rename must not render): %q", got, md)
+	if md := postString(t, e.app, func() string { return e.sh.TranscriptMarkdown() }); strings.Contains(md, "receiver2 is now known as receiver2") {
+		t.Fatalf("no-op rename rendered a notice: %q", md)
 	}
+}
+
+// The same rows in a zh shell come out in Chinese: the host hands the legacy
+// wording over as a template and the shell translates it (#6219 review).
+func TestWireOpenTUILanChatReceiptAndRenameEndToEndZh(t *testing.T) {
+	e := newLANReceiptE2E(t, "zh")
+	id := shortReceiptID(e.got()[0].ID)
+	waitPost(t, e.app, "zh delivered receipt in the sender transcript", func() bool {
+		return strings.Contains(e.sh.TranscriptMarkdown(), "[已送达] "+id+" 来自 ")
+	})
+	e.renamePeer(t, "receiver2")
+	waitPost(t, e.app, "zh rename notice in the sender transcript", func() bool {
+		md := e.sh.TranscriptMarkdown()
+		return strings.Contains(md, "[局域网聊天] receiver 现在称为 receiver2") && !strings.Contains(md, "is now known as")
+	})
 }
 
 // End to end over the hub's HTTP transport: a peer's human broadcast lands in
@@ -284,6 +338,103 @@ func TestLanChatReceiptLine(t *testing.T) {
 	}
 	if got := lanChatReceiptLine(lanchat.Receipt{MessageID: "id5", FromNick: "a\x1b[31mlice", FromRole: lanchat.RoleHuman, Status: lanchat.StatusDelivered}); got != "  [delivered] id5 from a[31mlice" {
 		t.Fatalf("control runes stripped: %q", got)
+	}
+}
+
+// The presence notices are templates plus args with the legacy wording: the
+// online row carries the nick, the endpoint without its scheme and the
+// project (else the workspace's last path element) with the languages, the
+// offline row the nick, and a rename is "" for a no-op change (#5625) - all
+// with control runes stripped and a missing nick shown as "(unknown)"
+// (#6219 review).
+func TestLanChatNoticeEvents(t *testing.T) {
+	if tmpl, args := lanChatOnlineEvent(lanchat.Participant{
+		HumanNick: "ala\x1b[31mice", Endpoint: "http://10.0.0.5:7777/", ProjectName: "ggcode", Languages: []string{"go", "", "py"},
+	}); tmpl != "[LAN Chat] %s is online (from %s)%s" || strings.Join(anyStrings(args...), "|") != "ala[31mice|10.0.0.5:7777/| · ggcode [go,py]" {
+		t.Fatalf("online = %q %v", tmpl, args)
+	}
+	if _, args := lanChatOnlineEvent(lanchat.Participant{Endpoint: "https://seat.example.com/x", Workspace: "/Volumes/new/ggai/ggcode"}); args[2] != " · ggcode" {
+		t.Fatalf("workspace suffix = %q, want the last path element", args[2])
+	}
+	if _, args := lanChatOnlineEvent(lanchat.Participant{}); args[0] != "(unknown)" || args[1] != "" || args[2] != "" {
+		t.Fatalf("empty presence = %v, want (unknown) with no endpoint / suffix", args)
+	}
+	if tmpl, args := lanChatOfflineEvent("bob"); tmpl != "[LAN Chat] %s went offline" || len(args) != 1 || args[0] != "bob" {
+		t.Fatalf("offline = %q %v", tmpl, args)
+	}
+	if _, args := lanChatOfflineEvent(""); args[0] != "(unknown)" {
+		t.Fatalf("offline without a nick = %v", args)
+	}
+	if tmpl, args := lanChatRenameEvent("ali\x1b[31mce", "alice2"); tmpl != "[LAN Chat] %s is now known as %s" || args[0] != "ali[31mce" || args[1] != "alice2" {
+		t.Fatalf("rename = %q %v", tmpl, args)
+	}
+	if tmpl, args := lanChatRenameEvent("", "alice"); tmpl != "[LAN Chat] %s is now known as %s" || args[0] != "(unknown)" {
+		t.Fatalf("rename from no nick = %q %v", tmpl, args)
+	}
+	if tmpl, args := lanChatRenameEvent("alice", "alice"); tmpl != "" || args != nil {
+		t.Fatalf("a no-op rename must answer an empty template, got %q %v", tmpl, args)
+	}
+}
+
+func anyStrings(vs ...any) []string {
+	out := make([]string, 0, len(vs))
+	for _, v := range vs {
+		s, _ := v.(string)
+		out = append(out, s)
+	}
+	return out
+}
+
+// The receipt rows are templates plus args with the legacy wording (the
+// "(no reason given)" placeholder included, so it translates too), and the
+// English rendering is the legacy text byte for byte.
+func TestLanChatReceiptEventTemplates(t *testing.T) {
+	if tmpl, args := lanChatReceiptEvent(lanchat.Receipt{MessageID: "abcd1234efgh", FromNick: "alice", FromRole: lanchat.RoleHuman, Status: lanchat.StatusDelivered}); tmpl != "  [delivered] %s from %s" || args[0] != "abcd1234" || args[1] != "alice" {
+		t.Fatalf("delivered = %q %v", tmpl, args)
+	}
+	if tmpl, args := lanChatReceiptEvent(lanchat.Receipt{MessageID: "id1", FromNodeID: "node-123456789", FromRole: lanchat.RoleHuman, Status: lanchat.StatusPending}); tmpl != "  [pending approval] %s from %s" || args[0] != "id1" || args[1] != "node-123" {
+		t.Fatalf("pending = %q %v", tmpl, args)
+	}
+	if tmpl, args := lanChatReceiptEvent(lanchat.Receipt{MessageID: "id2", FromRole: lanchat.RoleHuman, Status: lanchat.StatusApproved}); tmpl != "  [approved] %s" || len(args) != 1 || args[0] != "id2" {
+		t.Fatalf("approved without a sender = %q %v", tmpl, args)
+	}
+	if tmpl, args := lanChatReceiptEvent(lanchat.Receipt{MessageID: "id3", FromNick: "bob", FromRole: lanchat.RoleHuman, Status: lanchat.StatusRejected}); tmpl != "  [rejected] %s from %s: (no reason given)" || len(args) != 2 {
+		t.Fatalf("rejected without a reason = %q %v", tmpl, args)
+	}
+	if tmpl, args := lanChatReceiptEvent(lanchat.Receipt{MessageID: "id4", FromNick: "bob", FromRole: lanchat.RoleHuman, Status: lanchat.StatusRejected, Reason: "busy"}); tmpl != "  [rejected] %s from %s: %s" || args[2] != "busy" {
+		t.Fatalf("rejected with a reason = %q %v", tmpl, args)
+	}
+	if tmpl, _ := lanChatReceiptEvent(lanchat.Receipt{MessageID: "id5", FromNick: "bob", FromRole: lanchat.RoleAgent, Status: lanchat.StatusCompleted}); tmpl != "" {
+		t.Fatalf("an agent's receipt must not be shown, got %q", tmpl)
+	}
+	if tmpl, _ := lanChatReceiptEvent(lanchat.Receipt{MessageID: "id6", FromNick: "bob", FromRole: lanchat.RoleHuman, Status: "something-else"}); tmpl != "" {
+		t.Fatalf("an unknown status must not be shown, got %q", tmpl)
+	}
+	for _, status := range []string{lanchat.StatusDelivered, lanchat.StatusPending, lanchat.StatusApproved, lanchat.StatusProcessing, lanchat.StatusCompleted} {
+		if tmpl, _ := lanChatReceiptEvent(lanchat.Receipt{MessageID: "x", FromNick: "a", FromRole: lanchat.RoleHuman, Status: status}); !strings.HasPrefix(tmpl, "  [") || !strings.HasSuffix(tmpl, "] %s from %s") {
+			t.Fatalf("status %q = %q, want the legacy \"[...] id from nick\" shape", status, tmpl)
+		}
+	}
+}
+
+// The /lanchat report's online peers block is sorted by nick: Participants()
+// comes out of a map, so two peers whose nicks sort opposite to their
+// insertion order must still list alphabetically, with the self seat and the
+// offline peers left out (#6219 review).
+func TestLanChatOnlinePeersBlockSortedByNick(t *testing.T) {
+	peers := []lanchat.Participant{
+		{NodeID: "self", HumanNick: "me", Online: true},
+		{NodeID: "zeta", HumanNick: "zeta", Role: "dev", Model: "glm-5.4", Online: true, AgentBusy: true},
+		{NodeID: "alpha", HumanNick: "alpha", Role: "ops", Online: true, AgentStatus: lanchat.AgentStatusQuota},
+		{NodeID: "gamma", HumanNick: "gamma", Online: false},
+		{NodeID: "beta", AgentNick: "beta_agent", Online: true},
+	}
+	want := "online peers (3):\n  • alpha (ops) · quota\n  • beta_agent\n  • zeta (dev) · glm-5.4 · busy"
+	if got := lanChatOnlinePeersBlock(peers, "self"); got != want {
+		t.Fatalf("online peers block =\n%s\nwant\n%s", got, want)
+	}
+	if got := lanChatOnlinePeersBlock(peers[:1], "self"); got != "" {
+		t.Fatalf("only the self seat online = %q, want an empty block", got)
 	}
 }
 

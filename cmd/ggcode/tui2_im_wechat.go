@@ -21,6 +21,13 @@ func wechatQRRequestOpenTUI(cfg *config.Config, name string) (qr string, token s
 	return imgContent, token, err
 }
 
+// wechatPollOpenTUI is the shell's OnIMWechatPoll: one status poll of the QR
+// login, with the token the request issued, against the selected adapter's
+// iLink base URL (the public host when there is none yet).
+func wechatPollOpenTUI(cfg *config.Config, name, token string) (string, string, error) {
+	return im.WechatPollQRCode(context.Background(), imAdapterExtraString(cfg, name, "base_url"), token)
+}
+
 // confirmOpenTUIWechatLogin persists the bot token a confirmed WeChat QR login
 // returned (the legacy panel's saveWechatBotToken, S4#12). With no adapter
 // selected it creates "wechat", else "wechat-2", "wechat-3", ...; a selected

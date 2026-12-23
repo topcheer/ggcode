@@ -159,19 +159,18 @@ func TestWireOpenTUILanChatHealthSetsModelAndReporter(t *testing.T) {
 	wireOpenTUILanChatHealth(nil, ag, cfg)
 }
 
-func TestLanChatEffectiveModelFollowsTheSession(t *testing.T) {
-	if got := lanChatEffectiveModel(nil, nil); got != "" {
+// TestLanChatEffectiveModel: the wiring-time model is the config's selection,
+// trimmed; the session's own model reaches the hub through
+// applySessionProvider (TestApplySessionProviderTellsTheHubTheModel).
+func TestLanChatEffectiveModel(t *testing.T) {
+	if got := lanChatEffectiveModel(nil); got != "" {
 		t.Fatalf("model without config = %q, want empty", got)
 	}
-	cfg := &config.Config{Model: "glm-5.4"}
-	if got := lanChatEffectiveModel(cfg, nil); got != "glm-5.4" {
-		t.Fatalf("model without a session = %q, want the config model", got)
+	if got := lanChatEffectiveModel(&config.Config{Model: "glm-5.4"}); got != "glm-5.4" {
+		t.Fatalf("model = %q, want the config model", got)
 	}
-	if got := lanChatEffectiveModel(cfg, &session.Session{Model: " glm-5.3 "}); got != "glm-5.3" {
-		t.Fatalf("model with a session selection = %q, want the session model trimmed", got)
-	}
-	if got := lanChatEffectiveModel(cfg, &session.Session{Model: "  "}); got != "glm-5.4" {
-		t.Fatalf("model with a blank session selection = %q, want the config model", got)
+	if got := lanChatEffectiveModel(&config.Config{Model: " glm-5.3 "}); got != "glm-5.3" {
+		t.Fatalf("model = %q, want the config model trimmed", got)
 	}
 }
 

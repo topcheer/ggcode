@@ -94,6 +94,37 @@ func TestSaveOpenTUIIMAdapterNostrPastedKey(t *testing.T) {
 	}
 }
 
+// A second save of the same adapter does not regenerate the key: an edit
+// through the form carries the stored key for the secret it does not echo,
+// so the persisted key stays the one the first save generated and no QR / nsec
+// notice is produced a second time (#6221 follow-up).
+func TestSaveOpenTUIIMAdapterNostrEditKeepsTheGeneratedKey(t *testing.T) {
+	cfg, cfgPath := loadIMSaveTestConfig(t)
+	in := nostrConfigInfo("nostr-bot", "", "")
+	if _, err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg}, "", in); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	key := in.Extra["private_key"]
+	if len(key) != 64 {
+		t.Fatalf("precondition: the create must have generated a key, got %q", key)
+	}
+	edit := nostrConfigInfo("nostr-bot", key, "wss://relay.example.com")
+	result, err := saveOpenTUIIMAdapter(imSaveDeps{cfg: cfg}, "nostr-bot", edit)
+	if err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	if result.QR != nil || result.Notice != "" || result.NoticeArgs != nil {
+		t.Fatalf("an edit of a keyed adapter must not regenerate: %+v", result)
+	}
+	saved := reloadIMSaveAdapter(t, cfgPath, "nostr-bot")
+	if saved.Extra["private_key"] != key {
+		t.Fatalf("the edit changed the key: %q, want the generated %q", saved.Extra["private_key"], key)
+	}
+	if saved.Extra["relays"] != "wss://relay.example.com" {
+		t.Fatalf("the edit's relays were not saved: %+v", saved.Extra)
+	}
+}
+
 // The per-adapter "Generate Nostr keys" action fills in a key for a key-less
 // nostr adapter, restarts it like a saved edit and reports the result; a
 // second call, a non-nostr adapter and an unknown name are refused.

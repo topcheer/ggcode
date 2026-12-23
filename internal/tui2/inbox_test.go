@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -37,6 +38,53 @@ func TestInboxStoreOrdersByPriorityThenTime(t *testing.T) {
 	}
 	if n, top, ok := in.Unread(); !ok || n != len(wantIDs) || top != InboxApproval {
 		t.Fatalf("Unread = (%d, %v, %v), want all unread with approval on top", n, top, ok)
+	}
+}
+
+// ResolveKind returns the resolved items by priority (kind) and, within a
+// kind, in insertion order - the store's monotonic sequence - not by At /
+// id: a producer that stamps an older At, a same-tick pair, or ids that sort
+// as text ("...:10:0" before "...:9:0") must not reorder the result (#6220
+// review).
+func TestInboxStoreResolveKindReturnsInsertionOrderWithinKind(t *testing.T) {
+	in := newInboxStore()
+	base := time.Now()
+	// The later-added item carries the older At.
+	in.Add(inboxTestItem(InboxAskUser, "q-late", base.Add(time.Minute)))
+	in.Add(inboxTestItem(InboxAskUser, "q-early", base))
+	// Same tick, ids that sort opposite to the insertion order.
+	tick := base.Add(2 * time.Minute)
+	in.Add(inboxTestItem(InboxLeaderReport, "s:10:0", tick))
+	in.Add(inboxTestItem(InboxLeaderReport, "s:9:0", tick))
+	if got, want := ids(in.ResolveKind(InboxAskUser, nil)), "ask_user:q-late,ask_user:q-early"; strings.Join(got, ",") != want {
+		t.Fatalf("ResolveKind(ask_user) = %v, want insertion order %v", got, want)
+	}
+	if got, want := ids(in.ResolveKind(InboxLeaderReport, nil)), "leader_report:s:10:0,leader_report:s:9:0"; strings.Join(got, ",") != want {
+		t.Fatalf("ResolveKind(leader_report) = %v, want insertion order %v", got, want)
+	}
+	if in.Len() != 0 {
+		t.Fatalf("both kinds resolved, len = %d", in.Len())
+	}
+	// Across kinds the priority leads (removeAll is what ResolveKind ends
+	// in): approval first, then ask_user in insertion order, whatever order
+	// the caller listed them in.
+	in.Add(inboxTestItem(InboxAskUser, "y", base))
+	in.Add(inboxTestItem(InboxApproval, "x", base))
+	in.Add(inboxTestItem(InboxAskUser, "z", base.Add(time.Microsecond)))
+	listed := []InboxItem{inboxTestItem(InboxAskUser, "z", base), inboxTestItem(InboxApproval, "x", base), inboxTestItem(InboxAskUser, "y", base)}
+	if got, want := ids(in.removeAll(listed)), "approval:x,ask_user:y,ask_user:z"; strings.Join(got, ",") != want {
+		t.Fatalf("removeAll across kinds = %v, want %v", got, want)
+	}
+	if in.Len() != 0 {
+		t.Fatalf("removeAll left %d item(s)", in.Len())
+	}
+	// An item resolved by its producer in the meantime is still skipped and
+	// an item that is not pending is not reported.
+	in.Add(inboxTestItem(InboxCronResult, "a", base))
+	in.Add(inboxTestItem(InboxCronResult, "b", base))
+	in.Resolve("cron_result:a")
+	if got := ids(in.removeAll([]InboxItem{inboxTestItem(InboxCronResult, "a", base), inboxTestItem(InboxCronResult, "b", base), inboxTestItem(InboxCronResult, "ghost", base)})); strings.Join(got, ",") != "cron_result:b" {
+		t.Fatalf("removeAll with a since-resolved item = %v, want only b", got)
 	}
 }
 

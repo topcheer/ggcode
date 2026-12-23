@@ -917,6 +917,15 @@ func (a *signalAdapter) publishState(healthy bool, status, lastErr string) {
 }
 
 func CheckSignalDaemon(baseURL string) error {
+	return CheckSignalDaemonContext(context.Background(), baseURL)
+}
+
+// CheckSignalDaemonContext is CheckSignalDaemon under a caller's deadline:
+// GET {baseURL}/v1/about with the client's 5 s timeout, where ctx may cut it
+// shorter (the tui2 Signal form probes with 3 s, off the UI goroutine). Any
+// answer below 500 counts as reachable - the legacy panel's rule - so a
+// reverse proxy's 404 still says the daemon is up.
+func CheckSignalDaemonContext(ctx context.Context, baseURL string) error {
 	if baseURL == "" {
 		baseURL = signalDefaultBaseURL
 	}
@@ -925,7 +934,11 @@ func CheckSignalDaemon(baseURL string) error {
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
 	client := util.NewInsecureAwareClient(5 * time.Second)
-	resp, err := client.Get(baseURL + "/v1/about")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v1/about", nil)
+	if err != nil {
+		return fmt.Errorf("signal-cli daemon not reachable at %s: %w", baseURL, err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("signal-cli daemon not reachable at %s: %w", baseURL, err)
 	}

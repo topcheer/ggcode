@@ -160,6 +160,34 @@ func TestWechatPollQRCodeErrors(t *testing.T) {
 	}
 }
 
+// The poll token travels in the query escaped: iLink issues tokens the user
+// never types, and a reserved character in one must not split the query or
+// end the URL. The raw query is the escaped form and the server sees the
+// original token through r.URL.Query() (#6221 follow-up).
+func TestWechatPollQRCodeEscapesReservedTokenCharacters(t *testing.T) {
+	const token = "a b&c=d/e?f"
+	var mu sync.Mutex
+	var raw, seen string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		raw, seen = r.URL.RawQuery, r.URL.Query().Get("qrcode")
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"status":"wait"}`))
+	}))
+	defer srv.Close()
+	if _, _, err := WechatPollQRCode(context.Background(), srv.URL, token); err != nil {
+		t.Fatalf("WechatPollQRCode: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if raw != "qrcode=a+b%26c%3Dd%2Fe%3Ff" {
+		t.Fatalf("raw query = %q, want the escaped token", raw)
+	}
+	if seen != token {
+		t.Fatalf("the server saw qrcode = %q, want the original token %q", seen, token)
+	}
+}
+
 // An empty base URL means the public iLink host; a configured one is used as
 // written (surrounding slashes trimmed).
 func TestWechatQRURL(t *testing.T) {

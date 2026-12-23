@@ -121,6 +121,18 @@ func (s *Shell) InboundLANChatEvent(text string) {
 	})
 }
 
+// InboundLANChatEventf is InboundLANChatEvent for a notice the host composes
+// from a template: the template is translated in the shell's language (the
+// zh catalog keys on the English wording) and the args fill it, so the
+// receipt and presence rows are not English-only while the DM row was
+// translated already (#6219 review). An empty template records nothing.
+func (s *Shell) InboundLANChatEventf(template string, args ...any) {
+	if s == nil || template == "" {
+		return
+	}
+	s.InboundLANChatEvent(fmt.Sprintf(s.trUI(template), args...))
+}
+
 // lanChatEventsSection renders the newest events first for the panel.
 func (s *Shell) lanChatEventsSection() string {
 	if len(s.lanChatEvents) == 0 {

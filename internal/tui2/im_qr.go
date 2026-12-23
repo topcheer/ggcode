@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -207,6 +208,14 @@ func (e imQRNotYet) template() string {
 // imQRNotYetError says what the platform still needs before it has a QR.
 func imQRNotYetError(platform, name string) error {
 	return imQRNotYet{platform: platform, name: name}
+}
+
+// IsIMQRNotYet reports whether err is the resolver's "not yet" answer (also
+// through wrapping): the post-create auto-open retries it, and a host that
+// passes OnIMQR through can check it did so unwrapped.
+func IsIMQRNotYet(err error) bool {
+	var notYet imQRNotYet
+	return errors.As(err, &notYet)
 }
 
 // imPlatformDisplayNames covers platforms without a setup recipe in

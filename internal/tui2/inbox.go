@@ -163,7 +163,10 @@ func (in *inboxStore) itemsOfKind(kind InboxKind) []InboxItem {
 }
 
 // removeAll removes the listed items that are still pending and returns
-// exactly those, sorted by priority. An item its producer resolved in the
+// exactly those, sorted by priority (kind) and, within a kind, in the order
+// they were added: the store's insertion order is a monotonic sequence, so
+// the result depends neither on the clock resolution nor on ids sorting as
+// text ("...:10:0" before "...:9:0"). An item its producer resolved in the
 // meantime (while a ResolveKind match ran outside the lock) is skipped: that
 // resolution already fired its own event.
 func (in *inboxStore) removeAll(items []InboxItem) []InboxItem {
@@ -172,23 +175,42 @@ func (in *inboxStore) removeAll(items []InboxItem) []InboxItem {
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	var resolved []InboxItem
+	wanted := make(map[string]bool, len(items))
 	for _, item := range items {
-		if _, still := in.items[item.ID]; !still {
-			continue
+		if _, still := in.items[item.ID]; still {
+			wanted[item.ID] = true
 		}
-		delete(in.items, item.ID)
-		in.removeOrder(item.ID)
-		resolved = append(resolved, item)
+	}
+	var resolved []InboxItem
+	for _, id := range in.order {
+		if wanted[id] {
+			resolved = append(resolved, in.items[id])
+		}
 	}
 	if len(resolved) == 0 {
 		return nil
 	}
+	for _, item := range resolved {
+		delete(in.items, item.ID)
+		in.removeOrder(item.ID)
+	}
 	in.rev++
 	if len(resolved) > 1 {
-		resolved = sortInboxItems(resolved)
+		resolved = sortInboxItemsByKind(resolved)
 	}
 	return resolved
+}
+
+// sortInboxItemsByKind orders by priority (kind) alone and keeps the input
+// order within a kind (a stable insertion sort, like sortInboxItems; the
+// input is already in insertion order, which is what must survive).
+func sortInboxItemsByKind(items []InboxItem) []InboxItem {
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && items[j].Kind < items[j-1].Kind; j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
+	return items
 }
 
 // MarkRead sets the read flag of a pending item.

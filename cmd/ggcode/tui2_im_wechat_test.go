@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/config"
@@ -133,5 +134,56 @@ func TestWechatQRRequestOpenTUIReturnsImageThenToken(t *testing.T) {
 	qr, token, err := wechatQRRequestOpenTUI(cfg, "wx-main")
 	if err != nil || qr != "https://weixin.qq.com/x/IMG" || token != "TOKEN-1" {
 		t.Fatalf("wechatQRRequestOpenTUI = qr %q, token %q, %v; want the image content first, the token second", qr, token, err)
+	}
+}
+
+// The QR login's two host callbacks against one iLink: the request issues a
+// token and the FIRST poll carries exactly that token - not the QR image, not
+// a stale token, and escaped when it holds reserved characters - before the
+// confirm persists the bot token the poll answers with (the #6221 review's
+// "the first poll carries the issued token").
+func TestWechatQRLoginOpenTUIFirstPollCarriesTheIssuedToken(t *testing.T) {
+	const token = "tok-en-1?x&y=z"
+	var mu sync.Mutex
+	var polls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ilink/bot/get_bot_qrcode":
+			_, _ = w.Write([]byte(`{"ret":0,"qrcode":"` + token + `","qrcode_img_content":"https://weixin.qq.com/x/IMG"}`))
+		case "/ilink/bot/get_qrcode_status":
+			mu.Lock()
+			polls = append(polls, r.URL.Query().Get("qrcode"))
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"status":"confirmed","bot_token":"bot-token-9"}`))
+		default:
+			http.Error(w, "not found", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	cfg, cfgPath := loadIMSaveTestConfig(t)
+	if err := cfg.AddIMAdapter("wx-main", config.IMAdapterConfig{Enabled: true, Platform: "wechat", Extra: map[string]interface{}{"base_url": srv.URL}}); err != nil {
+		t.Fatalf("AddIMAdapter: %v", err)
+	}
+	qr, issued, err := wechatQRRequestOpenTUI(cfg, "wx-main")
+	if err != nil || qr != "https://weixin.qq.com/x/IMG" || issued != token {
+		t.Fatalf("request = qr %q, token %q, %v; want the image content and the issued token", qr, issued, err)
+	}
+	status, botToken, err := wechatPollOpenTUI(cfg, "wx-main", issued)
+	if err != nil || status != "confirmed" || botToken != "bot-token-9" {
+		t.Fatalf("first poll = %q, %q, %v; want confirmed with the bot token", status, botToken, err)
+	}
+	mu.Lock()
+	got := append([]string(nil), polls...)
+	mu.Unlock()
+	if len(got) != 1 || got[0] != token {
+		t.Fatalf("polls = %q, want exactly one poll carrying the issued token %q", got, token)
+	}
+	// The confirm lands the polled bot token in the selected adapter.
+	name, err := confirmOpenTUIWechatLogin(imSaveDeps{cfg: cfg}, "wx-main", botToken)
+	if err != nil || name != "wx-main" {
+		t.Fatalf("confirm = %q, %v", name, err)
+	}
+	if saved := reloadIMSaveAdapter(t, cfgPath, "wx-main"); saved.Extra["bot_token"] != "bot-token-9" || saved.Extra["base_url"] != srv.URL {
+		t.Fatalf("persisted wx-main = %+v, want the bot token next to the base_url", saved)
 	}
 }

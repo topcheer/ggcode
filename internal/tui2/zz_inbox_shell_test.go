@@ -523,3 +523,118 @@ func TestInboxLapsedLANApprovalResolvesOnOpen(t *testing.T) {
 	}
 	inboxUnreadIs(t, app, sh, 0, InboxLANDMApproval)
 }
+
+// The same self-heal on the live-top-layer path of OpenLANChatApprovals: a
+// tool approval has the floor (the LAN request was deferred behind it) and
+// the request then lapses in the hub. Opening the surface again cannot show a
+// dialog, but the sync runs before that early return, so the stale item
+// resolves instead of outliving its request (#6220 review).
+func TestInboxLapsedLANApprovalResolvesOnOpenUnderApproval(t *testing.T) {
+	inbox := &fakeLANInbox{}
+	inbox.pending = []LANChatPendingMessage{{ID: "m4", FromNick: "erin", FromNodeID: "node-erin-123456", FromRole: "agent", Content: "may I?"}}
+	sh, app, _ := newInboxShell(t, func(o *Options, _ *fakeBackend) { o.LANChat = inbox })
+	uiEval(t, app, func() bool {
+		sh.openApprovalDialog("apr-lan3", "bash", "ls", make(chan permission.Decision, 1))
+		return true
+	})
+	waitForUI(t, app, "approval open", func() bool { return sh.approval != nil })
+	sh.RequestLANChatApproval()
+	waitForUI(t, app, "lan approval item filed behind the approval", func() bool { _, ok := sh.inbox.Get("lan_dm_approval:m4"); return ok })
+	if sh.LANChatApprovalOpen() || !uiEval(t, app, func() bool { return sh.liveTopLayer() != nil }) {
+		t.Fatal("precondition: the tool approval holds the floor and no LAN dialog is up")
+	}
+	// The request lapses in the hub; nothing pushes that.
+	uiEval(t, app, func() bool { inbox.pending = nil; return true })
+	if !inboxHas(t, app, sh, "lan_dm_approval:m4") {
+		t.Fatal("precondition: the lapsed item is still pending before the open")
+	}
+	uiEval(t, app, func() bool { sh.OpenLANChatApprovals(); return true })
+	if inboxHas(t, app, sh, "lan_dm_approval:m4") {
+		t.Fatal("the open must sync before the top-layer early return: the lapsed item stayed")
+	}
+	if sh.LANChatApprovalOpen() {
+		t.Fatal("no LAN dialog may open while the approval has the floor")
+	}
+	if !uiEval(t, app, func() bool { return sh.approval != nil }) {
+		t.Fatal("the tool approval must keep the floor")
+	}
+	// The approval's own item is the only one left.
+	if items := sh.inbox.List(); len(items) != 1 || items[0].Kind != InboxApproval {
+		t.Fatalf("pending items = %v, want only the tool approval's", ids(items))
+	}
+}
+
+// The report-item resolve lives in SetMessages itself - the funnel a new
+// session and a branch go through - not only in the session switch:
+// SetMessages(nil) on a transcript with pending report items resolves them
+// (and only them) (#6220 review).
+func TestInboxReportItemsResolveOnSetMessages(t *testing.T) {
+	var resolved []string
+	sh, app, _ := newInboxShell(t, func(o *Options, _ *fakeBackend) {
+		o.OnInboxResolved = func(it InboxItem) { resolved = append(resolved, it.ID) }
+	})
+	uiEval(t, app, func() bool {
+		sh.appendEntry(&Entry{Kind: EntrySystem, Text: "[subagent] idle digest \u00b7 1 report(s)", Done: true}, true)
+		digest := len(sh.entries) - 1
+		sh.fileSubagentDoneItems([]subagent.IdleReport{{ID: "agent-7", Name: "researcher", Status: subagent.StatusCompleted}}, digest)
+		sh.fileLeaderReportItems("inbox", []toolpkg.InboxMessage{{Seq: 4, From: "agent-9", Kind: "subagent"}}, digest)
+		return true
+	})
+	sh.InboundLANChat(LANChatInboundMessage{FromNick: "alice", FromNodeID: "node-alice", FromRole: "human", Content: "still here?"})
+	waitForUI(t, app, "three pending", func() bool { return sh.inbox.Len() == 3 })
+	uiEval(t, app, func() bool { sh.SetMessages(nil); return true })
+	if got := uiEval(t, app, func() int { return len(sh.entries) }); got != 0 {
+		t.Fatalf("transcript rows after SetMessages(nil) = %d, want none", got)
+	}
+	if inboxHas(t, app, sh, "subagent:agent-7") || inboxHas(t, app, sh, "leader:inbox:4:0") {
+		t.Fatal("transcript-bound report items survived SetMessages(nil)")
+	}
+	if !inboxHas(t, app, sh, "lan_dm:node-alice:1") {
+		t.Fatal("a LAN DM is not the old transcript's and must survive")
+	}
+	if want := "subagent:agent-7,leader:inbox:4:0"; strings.Join(resolved, ",") != want {
+		t.Fatalf("resolved events = %v, want %v", resolved, want)
+	}
+}
+
+// A cron turn that ends normally (an active user, a recurring success) files
+// nothing, and still drops its cronTurns entry: fileCronResult deletes the
+// entry before it decides, so the map does not keep one entry per finished
+// cron turn for the session's life. A failed end (which does file an item)
+// cleans up the same way (#6220 review).
+func TestInboxCronTurnEndDropsItsCronTurnsEntry(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 4)
+	outcome := make(chan error, 4)
+	sh, app, _ := newInboxShell(t, func(_ *Options, b *fakeBackend) {
+		b.runFn = func(context.Context, string, TurnRequest) error {
+			started <- struct{}{}
+			<-release
+			return <-outcome
+		}
+	})
+	for _, tc := range []struct {
+		job  string
+		fail error
+	}{
+		{"daily-1", nil},
+		{"daily-2", errors.New("exit status 1: tests failed")},
+	} {
+		outcome <- tc.fail
+		sh.SubmitCronJob("tick", false, CronTurnInfo{JobID: tc.job})
+		<-started
+		if n := uiEval(t, app, func() int { return len(sh.cronTurns) }); n != 1 {
+			t.Fatalf("%s: cronTurns while the cron turn runs = %d, want its entry", tc.job, n)
+		}
+		release <- struct{}{}
+		waitForUI(t, app, "run finished", func() bool { return !sh.Running() })
+		if n := uiEval(t, app, func() int { return len(sh.cronTurns) }); n != 0 {
+			t.Fatalf("%s: cronTurns after the turn ended (fail=%v) = %d, want the entry dropped", tc.job, tc.fail, n)
+		}
+	}
+	// Only the failure filed an item; the normal end filed nothing.
+	items := sh.inbox.List()
+	if len(items) != 1 || items[0].ID != "cron:daily-2:"+strconv.Itoa(nextTurnUI(t, app, sh)) {
+		t.Fatalf("items = %v, want only the failed turn's cron result", ids(items))
+	}
+}

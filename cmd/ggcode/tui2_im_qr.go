@@ -50,6 +50,18 @@ func imQRDeps(mgr *im.Manager, cfg *config.Config, workingDir string) tui2.IMQRD
 	}
 }
 
+// imQROpenTUI is the shell's OnIMQR: the provider-aware QR of a configured
+// adapter (QQ share link, WhatsApp login QR, Signal device-link QR or the
+// bot's contact link, #6168). The resolver's "not yet" answer is returned
+// as is, so the post-create auto-open (tui2 showIMQRWhenReady) sees it typed
+// and retries instead of reporting a failure.
+func imQROpenTUI(cfg *config.Config, mgr *im.Manager, workingDir, name string) (tui2.IMQRSource, error) {
+	if mgr == nil {
+		return tui2.IMQRSource{}, fmt.Errorf("IM runtime unavailable")
+	}
+	return tui2.ResolveIMQR(context.Background(), imQRDeps(mgr, cfg, workingDir), name)
+}
+
 // ensureQQShareBinding mirrors the legacy QQ panel's ensureQQBotBinding: only
 // a running bot can mint a share link, and the chat the link opens has to
 // land on this workspace, so a configured adapter is started and the
