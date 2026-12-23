@@ -166,9 +166,14 @@ func TestIMSignalFormDaemonStatusRecheckAndInstall(t *testing.T) {
 	waitForUI(t, app, "installing", func() bool {
 		return imSignalStatusText(sh) == "Installing signal-cli-rest-api via Docker (this may take a minute)..."
 	})
-	if _, installs := st.snapshot(); installs != 1 {
-		t.Fatalf("installs = %d while installing, want the one in flight", installs)
-	}
+	// The status line is set before the install goroutine records the
+	// install, so under load the count can still read 0 here: poll for it
+	// while the fake still holds the install (flaked at 0.06 s under
+	// `make verify-ci` load; passed 5/5 in isolation).
+	waitForUI(t, app, "install in flight", func() bool {
+		_, installs := st.snapshot()
+		return installs == 1 && imSignalStatusText(sh) == "Installing signal-cli-rest-api via Docker (this may take a minute)..."
+	})
 	close(installGate)
 	waitForUI(t, app, "installed then reachable", func() bool {
 		_, installs := st.snapshot()
