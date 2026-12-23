@@ -68,6 +68,7 @@ func newLANInboxShell(t *testing.T, inbox *fakeLANInbox) (*Shell, *opentui.App, 
 func TestInboundLANChatShowsMessageAndCountsUnread(t *testing.T) {
 	inbox := &fakeLANInbox{}
 	sh, app, sim := newLANInboxShell(t, inbox)
+	resizeInboxShell(t, app, sim, sh, 110)
 	sh.InboundLANChat(LANChatInboundMessage{FromNick: "alice", FromNodeID: "n1", FromRole: "human", Content: "is CI green?"})
 	waitText(t, app, sim, "[LAN Chat] alice: is CI green?")
 	if sh.lanChatUnread != 1 || sh.lanChatLastSender.FromNick != "alice" {
@@ -82,8 +83,14 @@ func TestInboundLANChatShowsMessageAndCountsUnread(t *testing.T) {
 			t.Fatalf("agent DM leaked into the transcript: %q", e.Text)
 		}
 	}
-	if got := uiEval(t, app, func() string { return sh.headerHint.Value }); !strings.Contains(got, "1 LAN unread") {
-		t.Fatalf("header hint = %q, want the LAN unread count", got)
+	// The unified inbox badge (U2) carries the LAN unread count: one unread
+	// lan_dm item, named by kind, on the status bar.
+	if got := inboxBadgeText(t, app, sh); !strings.Contains(got, "1 pending (lan_dm)") {
+		t.Fatalf("badge = %q, want the LAN unread inbox badge", got)
+	}
+	waitText(t, app, sim, "1 pending (lan_dm)")
+	if n, top, ok := sh.inbox.Unread(); !ok || n != 1 || top != InboxLANDM {
+		t.Fatalf("inbox unread = (%d, %v, %v), want one lan_dm item", n, top, ok)
 	}
 }
 
@@ -99,6 +106,10 @@ func TestHashPrefillsReplyToLastSender(t *testing.T) {
 	})
 	if sh.lanChatUnread != 0 {
 		t.Fatalf("unread after # = %d, want 0", sh.lanChatUnread)
+	}
+	// The reply resolves the LAN inbox items with the counter (U2).
+	if n, _, ok := sh.inbox.Unread(); ok || n != 0 {
+		t.Fatalf("inbox still has %d unread after the reply", n)
 	}
 }
 

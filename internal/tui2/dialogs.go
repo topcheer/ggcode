@@ -596,6 +596,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		if s.approval != nil && s.approval.id == id {
 			s.approval = nil
 			s.approvalResolvedAt = time.Now()
+			s.inboxResolveNow("approval:" + id)
 			// The modal went away without a user decision (session switch,
 			// nav clear): hand the slot to the next queued request.
 			s.ui(func() { s.openNextApproval() })
@@ -772,6 +773,13 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 
 	st = &approvalState{id: id, toolName: toolName, input: input, decision: resp, dialog: dlg, scroll: approvalScroll, openedAt: time.Now()}
 	s.approval = st
+	// The approval is a pending inbox item (U2) until it is answered or
+	// closed; the modal keeps the floor, so the item has no open action.
+	s.inboxAddNow(InboxItem{
+		ID: "approval:" + id, Kind: InboxApproval,
+		Title:  "Approval needed: " + toolName,
+		Detail: compactOneLine(input, 200),
+	})
 	s.SetStatus("Waiting for approval: " + name)
 	if s.opts.ApprovalBridge != nil {
 		s.opts.ApprovalBridge.ApprovalRequested(id, toolName, input)
@@ -847,6 +855,7 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 	}
 	if s.approval != nil && s.approval.id == id {
 		s.approval = nil
+		s.inboxResolveNow("approval:" + id)
 	}
 	// Parallel tool call waiting behind this one: show it now.
 	s.openNextApproval()

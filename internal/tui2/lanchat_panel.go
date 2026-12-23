@@ -21,10 +21,10 @@ func (s *Shell) OpenLanChat() {
 		}
 	}
 	// Opening the panel is how the legacy TUI cleared the LAN unread count
-	// (lanchat_panel.go); the "#" reply prefill does the same.
+	// (lanchat_panel.go); the "#" reply prefill does the same. The unread
+	// messages' inbox items resolve with it (U2).
 	if s.lanChatUnread != 0 {
-		s.lanChatUnread = 0
-		s.updateHeaderHint()
+		s.clearLANChatUnread()
 	}
 	if events := s.lanChatEventsSection(); events != "" {
 		report = events + "\n\n" + report

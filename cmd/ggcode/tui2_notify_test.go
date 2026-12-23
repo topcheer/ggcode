@@ -565,11 +565,13 @@ func TestTUI2NotifierShellApprovalBellThroughBridge(t *testing.T) {
 	}
 	var sh *tui2.Shell
 	bridge := &tui2ApprovalBridge{
-		notify: n,
 		shell:  func() *tui2.Shell { return sh },
 		broker: func() *tunnel.Broker { return nil },
 	}
-	sh = newNotifyShell(t, backend, n, func(o *tui2.Options) { o.ApprovalBridge = bridge })
+	sh = newNotifyShell(t, backend, n, func(o *tui2.Options) {
+		o.ApprovalBridge = bridge
+		o.OnInboxAdded, o.OnInboxResolved = inboxNotifyHooks(n)
+	})
 
 	sh.SubmitExternal("run ls")
 	// The modal is up and unanswered: one ring after the delay, no repeat.
@@ -609,9 +611,9 @@ func TestTUI2NotifierShellApprovalBellThroughBridge(t *testing.T) {
 	waitForEvents(t, rec, "completion", 2)
 }
 
-// Real path for questions: the ask_user dialog opens (OnAskUserQuestion idx 0
-// arms the bell through tui2AskUserBridge), rings once while pending, and
-// OnAskUserResolved cancels it.
+// Real path for questions: the ask_user dialog opens (its inbox item arms the
+// bell through inboxNotifyHooks), rings once while pending, and the resolved
+// item cancels it.
 func TestTUI2NotifierShellAskUserBellThroughBridge(t *testing.T) {
 	rec := &notifyRecorder{}
 	n, _ := newTestNotifier(rec, newLiveConfig("all", 0), testBellDelay)
@@ -620,13 +622,13 @@ func TestTUI2NotifierShellAskUserBellThroughBridge(t *testing.T) {
 		im:     newTUI2IMMirror(nil, "en"),
 		broker: func() *tunnel.Broker { return nil },
 		webui:  func() *webui.TUIChatBridge { return nil },
-		notify: n,
 	}
 	var sh *tui2.Shell
 	bridge.shell = func() *tui2.Shell { return sh }
 	sh = newNotifyShell(t, &notifyTestBackend{}, n, func(o *tui2.Options) {
 		o.OnAskUserQuestion = bridge.Asked
 		o.OnAskUserResolved = bridge.Resolved
+		o.OnInboxAdded, o.OnInboxResolved = inboxNotifyHooks(n)
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())

@@ -66,6 +66,16 @@ func (s *Shell) InboundLANChat(msg LANChatInboundMessage) {
 		}
 		s.lanChatUnread++
 		s.lanChatLastSender = msg
+		// An unread LAN message is a pending inbox item (U2) until the user
+		// replies ("#") or opens the LAN panel; the counter above stays the
+		// reply-prefill state (#6185).
+		s.lanChatSeq++
+		s.inboxAddNow(InboxItem{
+			ID: fmt.Sprintf("lan_dm:%s:%d", msg.FromNodeID, s.lanChatSeq), Kind: InboxLANDM,
+			Title:  nick,
+			Detail: compactOneLine(msg.Content, 200),
+			Open:   func() { s.prefillLANChatReplyTo(msg) },
+		})
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf(s.trUI("[LAN Chat] %s: %s — # to reply"), nick, msg.Content)}, true)
 		s.updateHeaderHint()
 		s.toast("LAN chat \u00b7 "+nick, s.theme.Accent)
@@ -118,18 +128,58 @@ func (s *Shell) lanChatEventsSection() string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// unread messages addresses the last sender and clears the counter.
+// prefillLANChatReply addresses the last sender and clears the counter.
 func (s *Shell) prefillLANChatReply() {
 	if s.lanChatUnread == 0 {
 		return
 	}
-	nick := strings.TrimSpace(s.lanChatLastSender.FromNick)
-	s.lanChatUnread = 0
-	s.updateHeaderHint()
+	s.clearLANChatUnread()
+	s.prefillLANChatReplyTo(s.lanChatLastSender)
+}
+
+// prefillLANChatReplyTo addresses one sender (the "#" path for the last one,
+// the inbox's open action for any unread message).
+func (s *Shell) prefillLANChatReplyTo(msg LANChatInboundMessage) {
+	s.clearLANChatUnread()
+	nick := strings.TrimSpace(msg.FromNick)
 	if nick == "" {
 		return
 	}
 	s.composer.SetValue("@" + nick + " ")
+}
+
+// clearLANChatUnread zeroes the counter and resolves the LAN inbox items
+// (every unread message counts as read once the user is in the LAN panel or
+// replying).
+func (s *Shell) clearLANChatUnread() {
+	s.lanChatUnread = 0
+	s.inboxResolveKindNow(InboxLANDM, nil)
+	s.updateHeaderHint()
+}
+
+// syncLANApprovalItems mirrors the hub's pending peer-DM queue into the inbox:
+// every pending request is an item (dedupe keeps re-adds cheap), a request
+// that left the queue (decided here or expired) resolves its item.
+func (s *Shell) syncLANApprovalItems() {
+	inbox := s.lanChatInbox()
+	pending := map[string]bool{}
+	if inbox != nil {
+		for _, p := range inbox.PendingAgentMessages() {
+			p := p
+			pending["lan_dm_approval:"+p.ID] = true
+			nick := p.FromNick
+			if nick == "" {
+				nick = "(unknown)"
+			}
+			s.inboxAddNow(InboxItem{
+				ID: "lan_dm_approval:" + p.ID, Kind: InboxLANDMApproval,
+				Title:  fmt.Sprintf(s.trUI("%s asks this agent"), nick),
+				Detail: compactOneLine(p.Content, 200),
+				Open:   func() { s.OpenLANChatApprovals() },
+			})
+		}
+	}
+	s.inboxResolveKindNow(InboxLANDMApproval, func(item InboxItem) bool { return !pending[item.ID] })
 }
 
 type lanChatApprovalState struct {
@@ -146,6 +196,7 @@ func (s *Shell) RequestLANChatApproval() {
 		return
 	}
 	s.ui(func() {
+		s.syncLANApprovalItems()
 		if st := s.lanChatApproval; st != nil {
 			s.refreshLANChatApproval(st)
 			return
@@ -265,6 +316,7 @@ func (s *Shell) openLANChatApproval() {
 		return false
 	}
 	s.lanChatApproval = st
+	s.syncLANApprovalItems()
 	s.renderLANChatApproval(st)
 	s.SetStatus(s.trUI("LAN chat approval"))
 	r := route.Route{Kind: route.Dialog, ID: "lanchat.approval"}
@@ -355,6 +407,8 @@ func (s *Shell) resolveLANChatApproval(st *lanChatApprovalState, action lanChatA
 	}
 	if err != nil {
 		s.toast("LAN chat approval failed: "+err.Error(), s.theme.Danger)
+	} else {
+		s.inboxResolveNow("lan_dm_approval:" + p.ID)
 	}
 	s.SetStatus(func() string {
 		switch action {
@@ -374,6 +428,7 @@ func (s *Shell) resolveLANChatApproval(st *lanChatApprovalState, action lanChatA
 // refreshLANChatApproval re-reads the queue after a decision or a new
 // request; the dialog closes when nothing is pending.
 func (s *Shell) refreshLANChatApproval(st *lanChatApprovalState) {
+	s.syncLANApprovalItems()
 	inbox := s.lanChatInbox()
 	if inbox == nil || len(inbox.PendingAgentMessages()) == 0 {
 		st.dialog.Close()

@@ -189,6 +189,36 @@ func (n *tui2Notifier) InputAnswered() {
 	n.mu.Unlock()
 }
 
+// inboxNotifyHooks is the unified inbox subscription (tui2 U2): an approval
+// or ask_user item being filed arms the delayed input bell, its resolution
+// - by a decision, a submit, a cancel or the dialog closing - cancels it, so
+// an item resolved before the delay never rings. The other kinds never ring
+// (LAN messages and results are glanceable; the badge and /inbox carry
+// them). The bridges no longer call the bell themselves: the store is the
+// one event source, and its items are filed exactly when the dialog opens.
+func inboxNotifyHooks(n *tui2Notifier) (added func(tui2.InboxItem), resolved func(tui2.InboxItem)) {
+	kindOf := func(k tui2.InboxKind) (string, bool) {
+		switch k {
+		case tui2.InboxApproval:
+			return inputKindApproval, true
+		case tui2.InboxAskUser:
+			return inputKindQuestion, true
+		}
+		return "", false
+	}
+	added = func(it tui2.InboxItem) {
+		if kind, ok := kindOf(it.Kind); ok {
+			n.InputNeeded(kind, it.Title)
+		}
+	}
+	resolved = func(it tui2.InboxItem) {
+		if _, ok := kindOf(it.Kind); ok {
+			n.InputAnswered()
+		}
+	}
+	return added, resolved
+}
+
 // Stop cancels everything: the shell's event loop has returned (quit, SIGHUP
 // graceful quit, restart), so no bell may ring afterwards.
 func (n *tui2Notifier) Stop() {

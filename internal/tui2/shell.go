@@ -127,20 +127,30 @@ type Options struct {
 	OnInitProject func() (string, error)
 	// CustomCommands exposes .ggcode/commands/*.md as /name (dispatch and
 	// completion); nil keeps "Unknown command" for them.
-	CustomCommands      CustomCommandCatalog
-	OnExportTrace       func(id string, otel bool) (string, error)
-	OnBugReport         func() string
-	OnCommitPrompt      func(amend bool, custom string) (string, error)
-	OnLanChatReport     func() string
-	LANChat             LANChatSink
-	OnGuidance          func(arg string) string
-	OnForecast          func(arg string) string
-	OnLanguageChange    func(lang string) error
-	OnStyleChange       func(style string) error
-	OnNickChange        func(input string) (string, error)
-	OnReviewPrompt      func() (string, error)
-	OnReflect           func() (string, error)
-	OnNotifyChange      func(arg string) (string, error)
+	CustomCommands   CustomCommandCatalog
+	OnExportTrace    func(id string, otel bool) (string, error)
+	OnBugReport      func() string
+	OnCommitPrompt   func(amend bool, custom string) (string, error)
+	OnLanChatReport  func() string
+	LANChat          LANChatSink
+	OnGuidance       func(arg string) string
+	OnForecast       func(arg string) string
+	OnLanguageChange func(lang string) error
+	OnStyleChange    func(style string) error
+	OnNickChange     func(input string) (string, error)
+	OnReviewPrompt   func() (string, error)
+	OnReflect        func() (string, error)
+	OnNotifyChange   func(arg string) (string, error)
+	// OnInboxAdded / OnInboxResolved observe the unified inbox (U2): the
+	// first fires when a producer lands a pending item, the second when the
+	// producer resolves it (or the user views a result/report item). Both run
+	// on the UI thread; the notification wiring subscribes here so every kind
+	// notifies exactly once from one event source.
+	OnInboxAdded    func(InboxItem)
+	OnInboxResolved func(InboxItem)
+	// InboxAwayAfter overrides how long without a local keypress makes the
+	// user "away" for the cron_result rule (zero = the 5-minute default).
+	InboxAwayAfter      time.Duration
 	OnTmuxCommand       func(arg string) (string, error)
 	OnImpersonateReport func() string
 	OnStreamReport      func() string
@@ -263,6 +273,7 @@ type Options struct {
 	StatusLine config.StatusLineConfig
 }
 
+// queuedPrompt is one prompt waiting for the running turn to end.
 type queuedPrompt struct {
 	text   string
 	entry  *Entry
@@ -271,6 +282,9 @@ type queuedPrompt struct {
 	// origin is forwarded as TurnRequest.Origin (humanTurnOrigin unless a
 	// scheduler wrote the prompt).
 	origin string
+	// cron is the scheduled job a queued cron prompt belongs to, so the turn
+	// it starts can file a cron_result item (nil for every other prompt).
+	cron *CronTurnInfo
 }
 
 // Shell is the opentui ggcode shell: header, session sidebar, transcript,
@@ -296,6 +310,7 @@ type Shell struct {
 	brand            *widgets.Text
 	headerTitle      *widgets.Text
 	headerHint       *widgets.Text
+	inboxBadgeText   *widgets.Text
 	sidebarWrap      *core.Node
 	sidebarLogo      *core.Node
 	sidebarDash      *core.Node
@@ -540,61 +555,75 @@ type Shell struct {
 	lanChatLastSender      LANChatInboundMessage
 	lanChatApproval        *lanChatApprovalState
 	lanChatEvents          []string
-	lanChatMentionPanel    *listPanelState
-	impersonatePanel       *listPanelState
-	streamPanel            *listPanelState
-	onboardPanel           *listPanelState
-	language               string
-	languageMu             sync.RWMutex
-	updatePanel            *listPanelState
-	skillsList             []SkillInfo
-	toolsPanel             *listPanelState
-	toolsList              []ToolInfo
-	filesPanel             *listPanelState
-	fileRoot               string
-	fileDir                string
-	fileMentionMode        bool
-	sessionsPanel          *listPanelState
-	searchPanel            *listPanelState
-	searchCache            map[string][]SessionSearchHit
-	searchInflight         map[string]bool
-	configPanel            *listPanelState
-	usagePanel             *listPanelState
-	usageCache             []UsageInfo
-	usageLoaded            bool
-	usageInflight          bool
-	statsOpen              bool
-	statsDLG               *widgets.Dialog
-	statsMD                *widgets.Markdown
-	goalOpen               bool
-	goalDLG                *widgets.Dialog
-	goalMD                 *widgets.Markdown
-	inspectorPanel         *listPanelState
-	branchesPanel          *listPanelState
-	contextOpen            bool
-	contextDLG             *widgets.Dialog
-	contextMD              *widgets.Markdown
-	diffOpen               bool
-	diffDLG                *widgets.Dialog
-	diffView               *widgets.Diff
-	diffRoot               string
-	checkpointsPanel       *listPanelState
-	debugOpen              bool
-	debugDLG               *widgets.Dialog
-	debugText              *widgets.Text
-	toolPanel              *toolOutputPanel
-	tasksPanel             *listPanelState
-	cronPanel              *listPanelState
-	cronForm               *cronFormState
-	mcpForm                *mcpFormState
-	imForm                 *imFormState
-	imPicker               *imPickerState
-	imPairing              *imPairingState
-	imDeleteDlg            *widgets.Dialog
-	imConfirmDlg           *widgets.Dialog // batch-action confirmation (mute-all / disable-all)
-	settingsForm           *settingsFormState
-	pluginsPanel           *listPanelState
-	hooksPanel             *listPanelState
+	// inbox is the unified pending-items store (U2); inboxPanel is its open
+	// /inbox panel; lanChatSeq numbers inbound LAN human messages so each one
+	// gets a stable item id.
+	inbox      *inboxStore
+	inboxPanel *listPanelState
+	lanChatSeq int
+	// lastActivityAt is the last local keypress; "away" (no activity for
+	// inboxAwayAfter) decides whether a finished one-shot cron is inbox-worthy.
+	lastActivityAt time.Time
+	// cronTurnPending is the cron job the next started turn belongs to (set by
+	// SubmitCron / startNextQueued, consumed by startTurnAs); cronTurns maps
+	// a running turn to its cron job so finishTurn can file a cron_result.
+	cronTurnPending     *CronTurnInfo
+	cronTurns           map[int]CronTurnInfo
+	lanChatMentionPanel *listPanelState
+	impersonatePanel    *listPanelState
+	streamPanel         *listPanelState
+	onboardPanel        *listPanelState
+	language            string
+	languageMu          sync.RWMutex
+	updatePanel         *listPanelState
+	skillsList          []SkillInfo
+	toolsPanel          *listPanelState
+	toolsList           []ToolInfo
+	filesPanel          *listPanelState
+	fileRoot            string
+	fileDir             string
+	fileMentionMode     bool
+	sessionsPanel       *listPanelState
+	searchPanel         *listPanelState
+	searchCache         map[string][]SessionSearchHit
+	searchInflight      map[string]bool
+	configPanel         *listPanelState
+	usagePanel          *listPanelState
+	usageCache          []UsageInfo
+	usageLoaded         bool
+	usageInflight       bool
+	statsOpen           bool
+	statsDLG            *widgets.Dialog
+	statsMD             *widgets.Markdown
+	goalOpen            bool
+	goalDLG             *widgets.Dialog
+	goalMD              *widgets.Markdown
+	inspectorPanel      *listPanelState
+	branchesPanel       *listPanelState
+	contextOpen         bool
+	contextDLG          *widgets.Dialog
+	contextMD           *widgets.Markdown
+	diffOpen            bool
+	diffDLG             *widgets.Dialog
+	diffView            *widgets.Diff
+	diffRoot            string
+	checkpointsPanel    *listPanelState
+	debugOpen           bool
+	debugDLG            *widgets.Dialog
+	debugText           *widgets.Text
+	toolPanel           *toolOutputPanel
+	tasksPanel          *listPanelState
+	cronPanel           *listPanelState
+	cronForm            *cronFormState
+	mcpForm             *mcpFormState
+	imForm              *imFormState
+	imPicker            *imPickerState
+	imPairing           *imPairingState
+	imDeleteDlg         *widgets.Dialog
+	imConfirmDlg        *widgets.Dialog // batch-action confirmation (mute-all / disable-all)
+	settingsForm        *settingsFormState
+	pluginsPanel        *listPanelState
+	hooksPanel          *listPanelState
 
 	paletteOpen   bool
 	paletteDLG    *widgets.Dialog
@@ -746,6 +775,9 @@ func New(opts Options) *Shell {
 	s.buildComposer(root)
 	s.buildStatus(root)
 	s.bindKeys()
+	s.inbox = newInboxStore()
+	s.cronTurns = map[int]CronTurnInfo{}
+	s.noteActivity()
 
 	s.resetHistoryFromMessages(opts.Messages)
 	s.historyNav = -1
@@ -815,6 +847,7 @@ func (s *Shell) handleResize(w, h int) {
 	s.applySidebarAuto(w)
 	s.updateShortcutHint(w)
 	s.updateAgentsStripVisibility(w)
+	s.updateInboxBadgeAt(w)
 	s.updateMeterWidth(w)
 }
 
@@ -1384,6 +1417,21 @@ func (s *Shell) buildStatus(root *core.Node) {
 	s.statusText.Node.Style.FlexShrink = 1
 	bar.AddChild(s.statusText.Node)
 
+	// Inbox badge (U2): the unread count with the top kind, click opens
+	// /inbox. Hidden without unread items and on narrow terminals; its text
+	// changes only when the inbox does (never while statuses change), so it
+	// does not flicker per frame.
+	s.inboxBadgeText = widgets.NewText("tui2.status.inbox", widgets.TextOptions{
+		Style: core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel},
+		Wrap:  textutil.NoWrap,
+	})
+	s.inboxBadgeText.Node.Style.Height = core.Px(1)
+	s.inboxBadgeText.Node.Style.FlexShrink = 0
+	s.inboxBadgeText.Node.Style.Margin = core.Insets{Left: 1, Right: 1}
+	s.inboxBadgeText.Node.Visible = false
+	s.clickableSegment(s.inboxBadgeText, func(*core.Node) { s.OpenInbox() })
+	bar.AddChild(s.inboxBadgeText.Node)
+
 	// "N agents" segment: click opens the agent list; hidden without agents
 	// or on narrow terminals (updateAgentsStripVisibility).
 	s.agentsStrip = s.newAgentsStrip()
@@ -1502,7 +1550,8 @@ func (s *Shell) bindKeys() {
 	s.keybindingDescriptions = make(map[string]string, len(bindings))
 	for _, b := range bindings {
 		km.Bind(b.key, b.action)
-		km.On(b.action, b.on)
+		// Every bound key is a local keypress for the inbox's "away" rule.
+		km.On(b.action, func() { s.noteActivity(); b.on() })
 		defaults[b.action] = b.key
 		s.keyBindings[b.action] = b.key
 		s.keybindingOrder = append(s.keybindingOrder, b.action)
@@ -1837,9 +1886,26 @@ func (s *Shell) Running() bool { return s.running }
 // prompt is agent-authored: the transcript gets a "[cron] firing" system row,
 // the prompt itself never appears as a user message, and a busy agent queues
 // it silently (or skips it when queue_if_busy is false), matching legacy TUI.
+// SubmitCron handles a scheduled-job firing when only the prompt is known
+// (tests and callers without job metadata). The scheduler's runtime wiring
+// uses SubmitCronJob so the result can be attributed to its job.
 func (s *Shell) SubmitCron(text string, queueIfBusy bool) {
+	s.SubmitCronJob(text, queueIfBusy, CronTurnInfo{})
+}
+
+// SubmitCronJob handles a scheduled-job firing. Unlike a human submission, the
+// prompt is agent-authored: the transcript gets a "[cron] firing" system row,
+// the prompt itself never appears as a user message, and a busy agent queues
+// it silently (or skips it when queue_if_busy is false), matching legacy TUI.
+// meta names the job (empty JobID = unknown); the turn it starts files a
+// cron_result inbox item when it fails or a one-shot finishes while the user
+// is away (U2).
+func (s *Shell) SubmitCronJob(text string, queueIfBusy bool, meta CronTurnInfo) {
 	if s == nil || strings.TrimSpace(text) == "" {
 		return
+	}
+	if meta.JobID == "" {
+		meta = s.cronTurnInfoForPrompt(text)
 	}
 	text = WithCronDocSyncReminder(text)
 	s.ui(func() {
@@ -1860,7 +1926,8 @@ func (s *Shell) SubmitCron(text string, queueIfBusy bool) {
 			}
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[cron] firing (queued) (%s)", ts)}, true)
 			s.queuedMu.Lock()
-			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true, origin: humanTurnOrigin})
+			info := meta
+			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true, origin: humanTurnOrigin, cron: &info})
 			s.queuedMu.Unlock()
 			s.updateHeaderHint()
 			return
@@ -1874,6 +1941,8 @@ func (s *Shell) SubmitCron(text string, queueIfBusy bool) {
 		if s.opts.OnCronFiring != nil {
 			s.opts.OnCronFiring(sysMsg)
 		}
+		info := meta
+		s.cronTurnPending = &info
 		s.startTurn(text, nil)
 	})
 }
@@ -2058,6 +2127,7 @@ func (s *Shell) forceComposerMode(mode composerMode) {
 // Submit clears the composer and starts a turn on the backend (or forwards to
 // the legacy OnSubmit hook / local echo when no backend is attached).
 func (s *Shell) Submit(text string) {
+	s.noteActivity()
 	text = strings.TrimSpace(text)
 	// Any submission re-arms the idle-report queue after a cancel silenced
 	// it (#5700), so a cancelled run never leaves the wake permanently off.
@@ -2330,11 +2400,14 @@ func (s *Shell) updateHeaderHint() {
 	if n := s.queuedCount(); n > 0 {
 		text = fmt.Sprintf("ctrl+p commands \u00b7 %d queued", n)
 	}
-	if n := s.lanChatUnread; n > 0 {
-		text += fmt.Sprintf(" \u00b7 %d LAN unread", n)
-	}
+	// The unified inbox badge (U2) replaces the LAN unread count: LAN
+	// messages are inbox items, so their unread count is a subset of it.
+	text += s.inboxBadge()
 	s.headerHint.SetText(text)
 	s.headerHint.Node.MarkDirty()
+	// The header bar is no longer in the layout; the status bar carries the
+	// badge.
+	s.updateInboxBadge()
 }
 
 // queuedCount is safe to call from the UI thread and the agent's
@@ -2434,6 +2507,7 @@ func (s *Shell) startNextQueued() bool {
 		}
 	}
 	s.updateHeaderHint()
+	s.cronTurnPending = next.cron
 	s.startTurnAs(next.text, next.images, next.origin)
 	return true
 }
@@ -3785,6 +3859,12 @@ func (s *Shell) startTurnAs(prompt string, images []attachedImage, origin string
 	s.lastPrompt = prompt
 	s.nextTurn++
 	turn := s.nextTurn
+	// A cron-fired turn remembers its job so finishTurn can file a
+	// cron_result item (U2) for a failure or an away-time one-shot.
+	if s.cronTurnPending != nil {
+		s.cronTurns[turn] = *s.cronTurnPending
+		s.cronTurnPending = nil
+	}
 	s.activeTurn.Store(int64(turn))
 	s.resetStreamPending(turn)
 	s.turnStartEntry = len(s.entries)
@@ -3921,6 +4001,7 @@ func (s *Shell) finishTurn(turn int, err error) {
 	}
 	s.refreshToolOutputPanel()
 	s.appendTurnSummary(canceled, failed, finishedAt)
+	s.fileCronResult(turn, failed, canceled, err)
 	s.running = false
 	// A report enqueued during this run keeps its in-run delivery slot for
 	// the next run but must not fire an idle wake on its own (#5700).

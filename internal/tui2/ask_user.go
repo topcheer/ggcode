@@ -108,6 +108,7 @@ func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp ch
 		}
 		st.resolved = true
 		out := st.buildResponse(toolpkg.AskUserStatusCancelled)
+		s.inboxResolveNow("ask_user:" + st.id)
 		select {
 		case st.resp <- out:
 		default:
@@ -338,6 +339,13 @@ func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp ch
 	}
 
 	s.askUser = st
+	// The questionnaire is a pending inbox item (U2) until it is submitted
+	// or cancelled; the modal keeps the floor, so the item has no open action.
+	s.inboxAddNow(InboxItem{
+		ID: "ask_user:" + id, Kind: InboxAskUser,
+		Title:  "Question: " + req.Title,
+		Detail: askUserFirstPrompt(req),
+	})
 	s.SetStatus("Waiting for your answer")
 	r := route.Route{Kind: route.Dialog, ID: "askuser." + id}
 	s.nav.Bind(r, opentui.ViewBinding{
@@ -359,6 +367,7 @@ func (s *Shell) resolveAskUser(st *askUserState, status string) {
 		return
 	}
 	st.resolved = true
+	s.inboxResolveNow("ask_user:" + st.id)
 	out := st.buildResponse(status)
 	select {
 	case st.resp <- out:

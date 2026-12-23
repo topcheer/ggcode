@@ -174,6 +174,18 @@ func TestSubagentIdleWakeBatchesReportsIntoOneDigestTurn(t *testing.T) {
 	if drains, _, _ := src.stats(); drains != 1 {
 		t.Fatalf("drain count = %d, want 1 (consume-once)", drains)
 	}
+	// U2: each drained report is also a subagent_done inbox item (summary as
+	// the detail, the digest row as the open target), filed exactly once.
+	items := sh.inbox.List()
+	if len(items) != 3 || items[0].ID != "subagent:agent-1" || items[0].Title != "scout finished (completed)" ||
+		items[0].Detail != "found the parser" || items[1].ID != "subagent:agent-2" || items[1].Detail != "suite red" || items[2].ID != "subagent:agent-3" {
+		t.Fatalf("subagent_done items = %+v", items)
+	}
+	for _, it := range items {
+		if it.Kind != InboxSubagentDone || it.Open == nil {
+			t.Fatalf("item %+v must be a subagent_done row that opens the digest", it)
+		}
+	}
 }
 
 // US1-3: no idle wake while the parent is running; the in-run completion

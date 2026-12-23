@@ -16,6 +16,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/copy` | Copy conversation to clipboard |
 | `/export [path]` | Export session to file |
 | `/stats` | Open session statistics panel |
+| `/inbox` | (default `tui2` interface) Open the unified inbox: everything waiting on you, by priority (see Unified inbox below) |
 | `/cost` | Show session token usage and estimated cost |
 | `/mem` | Print a one-line memory reading for the running TUI: Go heap in use / released to the OS, goroutines, the C allocator and the process footprint (the Activity Monitor number, macOS), and the decoded-image cache. `/mem dump` writes `heap.pb.gz` (read with `go tool pprof -top <file>`), `goroutines.txt` and `snapshot.json` under `~/.ggcode/debug/mem-<timestamp>/` without restarting the TUI; `/mem gc` forces a GC and returns freed pages to the OS at once, printing the reading before and after |
 | `/runreport` | Evaluate this session's trajectory and print an offline efficiency scorecard (wasted calls, duplicate tool calls, error rate, token overhead); sessions with swarm/subagent activity also show a Coordination section (cross-agent duplicate work, message round trips, delegation chain integrity, parallel-layer waste, coordination token share) |
@@ -207,6 +208,21 @@ Quick-send messages to other ggcode instances on your LAN directly from the main
 - **Completion bell / desktop notification.** When a run finishes the terminal bell rings (and, with `desktop: true`, the OS shows a "ggcode: task complete" / "ggcode: task failed" notification) according to `notifications.mode`: `off` never, `errors` only for failed runs, `long` for successful runs that lasted at least `min_duration_sec` (failures always), `all` for every run. A run you cancel yourself stays silent. `bell: false` silences the bell, `desktop: true` turns the desktop notification on.
 - **Delayed "input needed" ring.** When a permission prompt or an `ask_user` question is waiting for you, the bell rings (desktop notification: "ggcode: input needed") once `input_bell_delay_sec` after the dialog opened (default 5 s; a negative value disables it), unless you answered before then. Answering, closing the dialog, switching sessions or quitting cancels it, so nothing rings after the fact or after exit.
 - **Settings apply live.** `/notify mode all`, `/notify bell off`, `/notify desktop on`, `/notify min_duration 10` take effect on the next run without a restart; `/notify` alone shows the current values. The same keys can be set in `ggcode.yaml` under `notifications:` (including `input_bell_delay_sec`).
+
+### Unified inbox (default `tui2` interface)
+
+Everything that waits on you lands in one inbox, and the status bar carries one badge for it: `2 pending (approval)` counts the unread items and names the most urgent kind; click it (or type `/inbox`) to open the list. On narrow terminals the kind drops (`2 pending`), below 72 columns the badge hides (the items stay). `Enter` opens the item's surface, `m` marks it read (with the list focused), `r` the reverse, `Esc` closes. The items, most urgent first:
+
+| Kind | Filed when | Resolved by |
+|------|-----------|-------------|
+| `approval` | a permission prompt has the floor | your decision, or the dialog closing |
+| `ask_user` | a questionnaire is open | submitting, cancelling, or the dialog closing |
+| `lan_dm_approval` | a peer's `@agent` request awaits approval (also while it is deferred behind another dialog) | deciding it, or the request lapsing |
+| `lan_dm` | an unread human message arrives over LAN Chat | replying with `#`, or opening `/lanchat` |
+| `cron_result` | a cron job **failed**, or a one-shot job finished while you were away (no keypress for 5 min; recurring successes never file) | opening the item (the cron panel) |
+| `subagent_done` / `leader_report` | the idle digest drains a finished report or a worker-to-leader report | opening the item (its digest row) |
+
+Result items are one glance and done (opening the panel clears them); the others are resolved only by the surface that filed them, so a prompt cannot be dismissed by reading about it. The badge is per-session (it does not survive a restart). The completion bell and the delayed "input needed" ring below subscribe to the same events: an `approval` or `ask_user` item resolved before the delay cancels the ring.
 
 ### Running tool rows (default `tui2` interface)
 
