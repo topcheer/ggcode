@@ -23,10 +23,11 @@ import (
 //     outcome of Shell.finishTurn goes through exactly one such pair): the
 //     completion bell + desktop notification per notifications.mode and
 //     min_duration, on success and on failure, like notify.OnCompletion;
-//   - InputNeeded / InputAnswered from the approval bridge and the ask_user
-//     bridge: a delayed "ggcode: input needed" ring input_bell_delay after a
-//     permission or question dialog started waiting, cancelled when it is
-//     answered, closed or the shell quits.
+//   - InputNeeded / InputAnswered from inboxNotifyHooks, the unified inbox
+//     subscription (tui2 U2): a delayed "ggcode: input needed" ring
+//     input_bell_delay after an approval or ask_user item is filed (exactly
+//     when its dialog starts waiting), cancelled when that item resolves -
+//     answered, submitted, closed or the shell quits.
 //
 // Mode, bell and desktop are read when a notification fires, the input bell
 // delay when it is armed (as legacy scheduleInputBell does), all from the live
