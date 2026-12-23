@@ -210,17 +210,17 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 |---|---|---|---|
 | #6181 PR-S 安全包 | IM 远程命令门禁 + 回执、`/quit` 守卫、PermissionMode 随会话还原、API key 脱敏 + 友好错误、`a` 前缀规则持久化 | `F6` `S3#21` `S4#28` `S3#22` `S2#86` `S1#69` `F5` `S3#3` | v1.3.317 |
 | #6182 Knight 拆除 | 删除 `internal/knight*` 与 daemon/root/skill-tool 接线（228 文件，-22605 行） | §5 "随 Knight 整体拆除" 全部 | v1.3.318 |
-| #6183 PR-C2 命令语义 | `/clear`/Ctrl+L 开新会话、`/regen` 真重生成、手动 `/compact` 跑钩子、`/skill suggest|accept`、`/lang` 保存即生效（zh→zh-CN 归一） | `S1#24` `S2#7` `S1#62` `S2#50` `S5#65` `S5#66` | v1.3.319 |
-| #6184 PR-C1 项目命令 | `.ggcode/commands` 的 `/name`：展开、补全、用量记录、2s 热重载；IM 侧不可达 | `F1` `S1#86` `S2#76` | v1.3.320 |
+| #6183 PR-C2 命令语义 | `/clear`/Ctrl+L 开新会话、`/regen` 真重生成、手动 `/compact` 跑钩子、`/skill suggest|accept`、`/lang` 保存即生效（zh→zh-CN 归一） | `S1#24` `S2#7` `S1#62` `S2#50` `S5#65` `S5#66` `S1#79` `S2#29` `S1#85` `S5#30` | v1.3.319 |
+| #6184 PR-C1 项目命令 | `.ggcode/commands` 的 `/name`：展开、补全、用量记录、2s 热重载；IM 侧不可达 | `F1` `S1#86` `S2#76` `S2#108` `S6#65` | v1.3.320 |
 | #6185 PR-L1 LAN chat 收件箱 | 入站消息进 transcript + 未读 + `#` 回复预填、对端 agent DM 审批弹窗（enter/a/t/n/方向键/esc）、`/lanchat approvals`、批准后本地起一轮 | `S4#33` `S4#35` `F7` | v1.3.321 |
 | #6186 PR-C3 跟进 | `/help`（中英）与补全追上 `/regen` `/skill` 新 `/clear`；`/regen` 压缩期守卫；LAN 收件箱与 `/regen` `/skill` 文案过 `trUI`；`y` 批准；`/lanchat approvals` 被占时 toast；文档：内置命令优先于同名文件 | #6183/#6184/#6185 评审的非阻塞项 | v1.3.322 |
 | #6187 PR-L2 LAN chat 对齐 | 回执/上下线/改昵称进 `/lanchat` 面板的 Events 段（改昵称的 A→A 噪音过滤，行宽 400 runes 上限）；运行期 `SetAgentBusy`；一轮结束向对端发 Completed/NotCompleted 回执（失败与取消都是 NotCompleted，两条批准路径）；打开面板清未读；`PendingApprovals` 读时清理过期项 | U6 的"回执"、§2 评审遗留 | v1.3.323 |
 | #6188 PR-K2 任务板持久化 | 任务板随会话存取（与旧 TUI 同一 `TasksJSON`/`TasksEnvJSON` 字段，跨前端可往返）；切换/`/new`/branch 前快照；恢复时对账提示层 | `S2#90` `S2#91` `S3#38` | v1.3.324 |
 | #6190 Phase 0 B2 语言词汇 | `Language`/`Lang*`/`NormalizeLanguage` 迁到中立的 `internal/uilang`（旧包保留别名）；plain 模式不再 import 旧包；tui2 `/lang` 接受旧版地区变体（`zh_CN` `zh_Hans` `cn` `zh-hk` `tw` …） | Phase 0 B2（`S6#86` 的一部分） | v1.3.325 |
-| #6191 PR-K1 会话连续性 | 每次会话激活统一钩子：崩溃恢复/续点提示（各一次）+ 崩溃重放保护播种（#6179）、cron 按会话重绑、SIGHUP 优雅退出、退出时取消在途轮次并等待后再落盘 | `S2#88` `S2#99` `S2#104` `S2#109` `S6#35` `S6#70` `S6#73` `S6#75` | v1.3.326 |
+| #6191 PR-K1 会话连续性 | 每次会话激活统一钩子：崩溃恢复/续点提示（各一次）+ 崩溃重放保护播种（#6179）、cron 按会话重绑、SIGHUP 优雅退出、退出时取消在途轮次并等待后再落盘 | `S2#88` `S2#99` `S2#104` `S2#109` `S6#35` `S6#20` `S6#70` `S6#73` `S6#75` | v1.3.326 |
 | #6192 Phase 0 B1 反思流水线 | `SetupReflection` 及其 skill 建议/漏用技能/snippet 蒸馏/经验记录从 `internal/tui` 迁到 `internal/agentruntime`；tui2 与旧 TUI 共用同一函数；`cmd/ggcode/tui2_open.go` 不再 import 旧包 | Phase 0 B1（`S6#40`） | v1.3.327 |
 
-| #6194 PR-R2 快修 | `__redacted_thinking__` 过滤、`runtime` 工具实时 provider（tui2 下不再是"未配置"降级输出）、取消恢复排队提示词与图片、纯图片提交、剪贴板图片落盘到 `ggcode-images` 供路径提示 | `S1#45` `S6#64` `S1#72` `S1#34` `S1#29` | v1.3.329 |
+| #6194 PR-R2 快修 | `__redacted_thinking__` 过滤、`runtime` 工具实时 provider（tui2 下不再是"未配置"降级输出）、取消恢复排队提示词与图片、纯图片提交、剪贴板图片落盘到 `ggcode-images` 供路径提示 | `S1#45` `S6#64` `S1#72` `S1#34` `F2` `S1#29` | v1.3.329 |
 | #6197 PR-R2b 取消后不开跑 | #6194 评审遗留：取消运行后不再自动开跑下一条排队提示词（隐藏的 cron 提示词留到用户下次提交），与旧 TUI 的 `!wasCanceled` 一致 | `S1#72` | v1.3.332 |
 | #6193 Phase 0 B3 纯文本向导 / picker | `--plain` / `TERM=dumb` 的首次运行向导改为逐行编号菜单（`cmd/ggcode/plain_onboard.go`：语言/供应商/端点/API key/模型/模式/A2A，自定义供应商），`--resume-picker` 改为编号文本列表；这些路径不再启动 Bubble Tea 向导/选择器。密钥提示只显示环境变量名 | Phase 0 B3（`S6#87`） | v1.3.328 |
 | #6196 PR-N 通知 | 完成铃声/桌面通知与"需要输入"延迟响铃按 `/notify` 触发（同一事件源） | `F9` `S1#67` `S1#68` `S3#15` `S6#59` | v1.3.331 |
