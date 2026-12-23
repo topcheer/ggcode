@@ -3369,6 +3369,13 @@ type tui2WebUIShell interface {
 	// SetAgentEventSink installs the subagent/teammate event fan-out used by a
 	// hosted WebUI (workstream 5b1); nil clears it.
 	SetAgentEventSink(func(provider.StreamEvent))
+	// SetQueueEventSink installs the prompt-queue mirror (D4, S3#54 S4#48
+	// S6#50): every append/dequeue/clear is announced to a hosted WebUI;
+	// nil clears it.
+	SetQueueEventSink(func(event, text string, count int))
+	// QueueSnapshot returns the visible queued prompts (hidden cron prompts
+	// excluded) for the WebUI's /api/chat/queue and connect-time frame.
+	QueueSnapshot() []string
 	// AgentSnapshot returns tracked subagent/teammate states so a reconnecting
 	// browser can replay them (workstream 5b2b).
 	AgentSnapshot() []tui2.AgentState
@@ -3411,6 +3418,13 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 		// the sink stays nil, so the TUI-only path is untouched.
 		sh.SetAgentEventSink(bridge.BroadcastEvent)
 	}
+	// D4 (S3#54 S4#48 S6#50): the browser mirrors the prompt queue from the
+	// tui2 host itself. The server has no REPL to ask any more, so the shell
+	// supplies the visible snapshot (connect frame + GET /api/chat/queue) and
+	// announces every mutation; wired outside the bridge guard because the
+	// queue exists even when the agent bridge is absent.
+	srv.SetQueueSnapshotFn(sh.QueueSnapshot)
+	sh.SetQueueEventSink(srv.EmitQueueEvent)
 	// 5b2b: WebUI 重连/刷新后恢复 agent 面板。Shell 聚合 subagent 与
 	// teammate,连接建立时由 server 回放一次(仍走 subagent_delta/done 契约)。
 	srv.SetAgentSnapshotFn(func() []webui.AgentSnapshot {
