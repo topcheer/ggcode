@@ -119,7 +119,7 @@ func openTUIBranchSession(ag *agent.Agent, backend *tui2.AgentBackend, cfg *conf
 		}
 	}
 	activateTUISession(ag, backend, store, branched, imMgr, lanchatHub, cfg, subMgr, cronScheduler)
-	applySessionProvider(ag, cfg, branched)
+	applySessionProvider(ag, cfg, branched, lanchatHub)
 	summaries := loadSessionSummaries(store, workingDir, branched.ID, branched.Title)
 	summary := tui2.SessionSummary{
 		ID: branched.ID, Title: branched.Title,

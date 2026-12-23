@@ -465,6 +465,9 @@ func runOpenTUI(
 		ag.AddSystemPromptLayer("resume-reconciliation", resumeNotes.get)
 		registerOpenTUILanChatTool(ag.ToolRegistry(), deps.lanchat, cfg)
 	}
+	// Presence for peers: the seat's model, run-health reporting and the
+	// degraded-seat probe (S4#38); the model follows the session below.
+	wireOpenTUILanChatHealth(deps.lanchat, ag, cfg)
 	if deps.imMgr != nil {
 		// EnableBinding/UnmuteBinding and the binding watcher start adapters
 		// through this callback. Without it the runtime only flips binding
@@ -476,7 +479,7 @@ func runOpenTUI(
 	continuity := activateTUISession(ag, backend, store, ses, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 	restoreOpenTUITaskBoard(taskMgr, ses)
 	startupResumeNote := reconcileOpenTUIResume(resumeNotes, ses, workingDir)
-	applySessionProvider(ag, cfg, ses)
+	applySessionProvider(ag, cfg, ses, deps.lanchat)
 
 	initPromptTarget := openTUIProjectMemoryInitTarget(workingDir)
 
@@ -584,6 +587,11 @@ func runOpenTUI(
 		}
 		if ag != nil {
 			agentruntime.ApplyProviderToAgent(ag, prov, resolved)
+		}
+		if deps.lanchat != nil {
+			// Peers see the model this seat now runs (also resets a degraded
+			// status, the hub's own rule for a model change).
+			deps.lanchat.SetModel(resolved.Model)
 		}
 		if err := cfg.Save(); err != nil {
 			debug.Log("tui2", "save config after model switch: %v", err)
@@ -716,7 +724,7 @@ func runOpenTUI(
 			}
 			notices := activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
 			afterActivate(loaded)
-			applySessionProvider(ag, cfg, loaded)
+			applySessionProvider(ag, cfg, loaded, deps.lanchat)
 			sh.SetMessages(messagesFromSession(loaded))
 			appendOpenTUISystemNotices(sh, notices)
 			sh.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
@@ -2188,8 +2196,9 @@ func wireOpenTUIAskUser(registry *toolpkg.Registry, sh *tui2.Shell) {
 // applySessionProvider switches the live agent provider when a resumed or
 // selected session was created with a different vendor/endpoint/model than
 // the global config selection. The config itself is left untouched so other
-// sessions keep their own selection.
-func applySessionProvider(ag *agent.Agent, cfg *config.Config, ses *session.Session) {
+// sessions keep their own selection. lanchatHub (optional) learns the model
+// the agent now runs so presence stays truthful (S4#38).
+func applySessionProvider(ag *agent.Agent, cfg *config.Config, ses *session.Session, lanchatHub *lanchat.Hub) {
 	if ag == nil || cfg == nil || ses == nil {
 		return
 	}
@@ -2217,6 +2226,9 @@ func applySessionProvider(ag *agent.Agent, cfg *config.Config, ses *session.Sess
 		return
 	}
 	agentruntime.ApplyProviderToAgent(ag, prov, resolved)
+	if lanchatHub != nil {
+		lanchatHub.SetModel(resolved.Model)
+	}
 }
 
 // activateTUISession swaps the agent context and backend store reference to ses
