@@ -1,7 +1,10 @@
+//go:build !windows
+
+// unix-only symbols (newUnixTransport); a cross-platform redesign is D7 - excluding the file keeps the rest of the package's tests compiling on Windows.
+
 package sessionidx
 
 import (
-	"context"
 	"io"
 	"net"
 	"net/http"
@@ -120,15 +123,6 @@ func TestLoopbackTransport_CarriesHTTP(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if string(body) != "pong" {
 		t.Fatalf("unexpected body: %q", body)
-	}
-}
-
-// dialContextFor adapts a Transport to net/http's DialContext so the
-// standard HTTP client can talk over the leader transport without
-// knowing its address scheme.
-func dialContextFor(tr Transport, timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
-	return func(context.Context, string, string) (net.Conn, error) {
-		return tr.Dial(timeout)
 	}
 }
 

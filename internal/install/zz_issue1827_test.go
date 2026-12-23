@@ -1,3 +1,7 @@
+//go:build !windows
+
+// unix-only symbols (upsertPathBlockFor); a cross-platform redesign is D7 - excluding the file keeps the rest of the package's tests compiling on Windows.
+
 package install
 
 import (

@@ -344,6 +344,10 @@ echo "[verify-ci] running go vet"
 
 run_with_oom_retry "go vet" env GOMEMLIMIT="${GOMEMLIMIT}" GOGC=50 go vet -tags goolm -p "${VERIFY_CI_VET_P:-${VC_P}}" ./...
 
+echo "[verify-ci] running go vet (GOOS=windows)"
+
+run_with_oom_retry "go vet (GOOS=windows)" env GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOMEMLIMIT="${GOMEMLIMIT}" GOGC=50 go vet -tags goolm -p "${VERIFY_CI_VET_P:-${VC_P}}" ./...
+
 echo "[verify-ci] running goroutine protection check"
 
 go run ./scripts/dev/goroutine_check.go ./internal ./cmd ./desktop
