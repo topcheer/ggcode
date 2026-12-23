@@ -206,7 +206,21 @@ type Options struct {
 	OnConnectDelete     func(kind, vendor, endpoint string) error // kind "vendor" | "endpoint"
 	OnConnectDiscover   func(vendor, endpoint string) (list func() ([]string, error), err error)
 	OnConnectDiscovered func(vendor, endpoint string, models []string) error
-	OnTurnComplete      func()
+	// /pc page (A9, S4#16 F8): PCProvider runs on the UI goroutine and reads
+	// memory only (the IM snapshot + the adapter's session list); PCInfo carries
+	// no session key and no invite payload. OnPCInvite resolves a session's
+	// invite URI on the UI goroutine (memory only: GetInviteURI) - the URI is a
+	// credential and goes straight into the QR dialog. OnPCAction prepares an
+	// operation on the UI goroutine (resolves the adapter / session, validates)
+	// and returns the blocking half - relay dial / request / binding-store
+	// write - to run off the UI thread, like OnConnectDiscover. OnPCDone runs on
+	// the UI goroutine with the result, on success AND on error (the host
+	// unbinds the workspace after a close even when the relay call failed).
+	PCProvider     func() PCInfo
+	OnPCInvite     func(sessionID string) (uri string, err error)
+	OnPCAction     func(op string, req PCRequest) (run func() (PCResult, error), err error) // op "create" | "renew" | "close" | "bind" | "unbind"
+	OnPCDone       func(op string, req PCRequest, res PCResult, err error) error
+	OnTurnComplete func()
 	// OnTurnFinished reports how the run ended (failed or canceled by the
 	// user); hosts use it for receipts and presence (LAN chat busy flag).
 	OnTurnFinished func(failed, canceled bool)
@@ -781,6 +795,14 @@ type Shell struct {
 	connectForm         *connectFormState
 	connectConfirm      *widgets.Dialog
 	connectDiscoverBusy bool
+	// pcPanel is the open /pc list panel (A9), pcForm its new-session dialog,
+	// pcConfirm its close / unbind confirmation; pcBusy keeps one relay
+	// operation running at a time (CloseSession cannot be cancelled and a dead
+	// relay holds it for the dial + request timeouts).
+	pcPanel   *listPanelState
+	pcForm    *pcFormState
+	pcConfirm *widgets.Dialog
+	pcBusy    bool
 	// vendorLoginBusy keeps one browser login running at a time.
 	vendorLoginBusy bool
 

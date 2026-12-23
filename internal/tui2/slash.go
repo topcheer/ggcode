@@ -65,6 +65,10 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		// switch command for both the local TUI and IM, and the IM registry
 		// keeps it as a remote switch.
 		s.OpenConnect()
+	case "/pc", "/privateclaw":
+		// PrivateClaw relay sessions (A9): list / create / invite / renew /
+		// close / bind over the existing adapter client.
+		s.OpenPC()
 	case "/find":
 		s.OpenFind()
 	case "/history":

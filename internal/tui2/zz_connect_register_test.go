@@ -76,14 +76,14 @@ func TestConnectHelpRows(t *testing.T) {
 	}
 }
 
-// The panel hub lists Connections (22 panels) and opens the page from it.
+// The panel hub lists Connections (23 panels: /pc joined in A9) and opens the page from it.
 func TestConnectInspectorHubEntry(t *testing.T) {
 	sh, sim, app, _ := connectTestShell(t, "", nil)
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "panel closed", func() bool { return sh.connectPanel == nil })
 	waitForUI(t, app, "composer focus", func() bool { return app.Focused() == sh.composer.Node })
 	typeAndEnter(sim, "/inspector")
-	waitText(t, app, sim, "Panels (22)")
+	waitText(t, app, sim, "Panels (23)")
 	// "Connections" sits below the visible window; filter to it ("connections"
 	// alone also matches the MCP row's description).
 	sim.InjectKeyBytes([]byte("endpoints"))

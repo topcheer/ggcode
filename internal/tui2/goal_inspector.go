@@ -85,6 +85,7 @@ func (s *Shell) OpenInspector() {
 	entries := []inspectorEntry{
 		{"mcp", "MCP servers", "Inspect MCP connections, reconnect, enable/disable, refresh", s.OpenMCP},
 		{"im", "IM adapters", "Inspect IM bridge adapters, mute and toggle", s.OpenIM},
+		{"pc", "PrivateClaw", "Relay sessions: create, invite, renew, close, bind", s.OpenPC},
 		{"agents", "Agents & teammates", "Live subagent and swarm streaming output", s.OpenAgents},
 		{"skills", "Skills", "Browse skills and insert invocation prompts", s.OpenSkills},
 		{"tools", "Tools", "Browse registered agent tools and copy names", s.OpenTools},
@@ -155,6 +156,7 @@ func (s *Shell) openInspectorEntry(pl *listPanelState, item widgets.SelectItem) 
 	entries := []inspectorEntry{
 		{"mcp", "", "", s.OpenMCP},
 		{"im", "", "", s.OpenIM},
+		{"pc", "", "", s.OpenPC},
 		{"agents", "", "", s.OpenAgents},
 		{"skills", "", "", s.OpenSkills},
 		{"tools", "", "", s.OpenTools},

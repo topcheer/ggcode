@@ -28,6 +28,7 @@ var paletteShortcutHints = map[string]string{
 	"sessions.open":          "/sessions",
 	"mcp.open":               "/mcp",
 	"im.open":                "/im",
+	"pc.open":                "/pc",
 	"agents.open":            "/agents",
 	"skills.open":            "/skills",
 	"tools.open":             "/tools",

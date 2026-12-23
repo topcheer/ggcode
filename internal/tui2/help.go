@@ -48,6 +48,7 @@ const helpText = `# Keyboard shortcuts
 - **/search <query>** — search message text across all sessions
 - **/mcp** — MCP servers panel (reconnect / refresh / enable / disable)
 - **/im** — unified IM workbench: add / edit / delete adapters, bind / rebind, pairing code, mute, enable/disable
+- **/pc** — PrivateClaw relay sessions (also /privateclaw): list, new (label / group), invite QR, renew, close, bind this workspace
 - **/agents** — live subagents & teammates streaming output
 - **/skills** — browse skills and insert an invocation prompt
 - **/tools** — browse registered tools and copy a tool name
