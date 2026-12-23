@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -244,8 +245,8 @@ func TestTuiPCCreateInviteRenewBindCloseOverFakeRelay(t *testing.T) {
 		t.Fatalf("bind: %v", err)
 	}
 	b := pcBindingFor(mgr, "privateclaw")
-	if b == nil || b.ChannelID != res.SessionID || b.TargetID != res.SessionID || !strings.HasSuffix(b.Workspace, "/ws") {
-		t.Fatalf("binding after bind = %+v (workspace is symlink-normalised on macOS)", b)
+	if b == nil || b.ChannelID != res.SessionID || b.TargetID != res.SessionID || filepath.Base(b.Workspace) != "ws" {
+		t.Fatalf("binding after bind = %+v (workspace is symlink-normalised on macOS; base name compared so Windows separators pass)", b)
 	}
 	if info = pc.infos(); !info.Sessions[0].Bound {
 		t.Fatal("the bound session must read as bound")
