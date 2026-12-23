@@ -20,6 +20,7 @@ var slashCommandSpecs = []slashCommandSpec{
 	{"/help", "Show keyboard shortcuts and slash commands"},
 	{"/new", "Start a new session"},
 	{"/model", "Switch model or provider"},
+	{"/connect", "Manage vendors, endpoints, API keys and discovered models"},
 	{"/mode", "Show or set permission mode"},
 	{"/effort", "Cycle or set reasoning effort"},
 	{"/find", "Search the transcript"},

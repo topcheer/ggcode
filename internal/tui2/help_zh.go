@@ -77,6 +77,7 @@ const helpTextZH = `# 键盘快捷键
 - **/inspector** — 列出所有可用视图的面板中心
 - **/usage** — 获取当前端点的服务商额度/余额
 - **/model** — 切换模型
+- **/connect** — 管理服务商、端点、API Key 与模型（/providers、/endpoints）
 - **/mode [supervised|bypass]** — 显示或设置权限模式
 - **/effort [auto|low|medium|high]** — 切换或设置推理强度
 - **/rename [title]** — 重命名当前会话

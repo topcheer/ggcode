@@ -187,7 +187,17 @@ type Options struct {
 	OnVendorLogin          VendorLoginFunc // vendors that take a login instead of a key (DevEco Code)
 	OnVendorLogout         VendorLogoutFunc
 	ModelOptions           []ModelOption
-	OnTurnComplete         func()
+	// /connect page (U5 F3): the shell reads vendor/endpoint rows only through
+	// ConnectProvider and never renders a key value - ConnectInfo carries status
+	// strings and the env var NAME, never the key. OnConnectSave receives the
+	// typed key from the masked form input; OnConnectDelete removes a vendor
+	// ("vendor") or endpoint ("endpoint"); OnConnectDiscover runs off the UI
+	// thread (ForceDiscoverModels) and returns model IDs only.
+	ConnectProvider   func() []ConnectInfo
+	OnConnectSave     func(ConnectConfigInfo) error
+	OnConnectDelete   func(kind, vendor, endpoint string) error // kind "vendor" | "endpoint"
+	OnConnectDiscover func(vendor, endpoint string) ([]string, error)
+	OnTurnComplete    func()
 	// OnTurnFinished reports how the run ended (failed or canceled by the
 	// user); hosts use it for receipts and presence (LAN chat busy flag).
 	OnTurnFinished    func(failed, canceled bool)
@@ -695,6 +705,17 @@ type Shell struct {
 	modelHint    *widgets.Text
 	modelHits    []int
 	modelOptions []ModelOption
+	// modelDropdown is the open status-bar model dropdown (nil when closed) so
+	// SetModelOptions can re-render its rows in place after the host changed the
+	// option list (/connect saves).
+	modelDropdown *widgets.Dropdown
+	// connectPanel is the open /connect list panel (U5 F3); connectForm is its
+	// open edit dialog; connectConfirm its delete confirmation;
+	// connectDiscoverBusy keeps one discovery running at a time.
+	connectPanel        *listPanelState
+	connectForm         *connectFormState
+	connectConfirm      *widgets.Dialog
+	connectDiscoverBusy bool
 	// vendorLoginBusy keeps one browser login running at a time.
 	vendorLoginBusy bool
 

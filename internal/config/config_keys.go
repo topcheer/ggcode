@@ -119,7 +119,9 @@ func syncVendorKeyEnv(vendor, apiKey string) {
 func clearAPIKeyRefEnv(ref string) {
 	if name, ok := envReferenceVarName(ref); ok {
 		if err := removeKeysEnv([]string{name}); err != nil {
-			debug.Log("config", "failed to remove %s from keys.env: %v", name, err)
+			// The variable name is derived from the key reference: keep it out of
+			// the log (CodeQL: clear-text logging of sensitive information).
+			debug.Log("config", "failed to remove a key reference from keys.env: %v", err)
 		}
 		os.Unsetenv(name)
 	}

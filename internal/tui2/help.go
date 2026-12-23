@@ -84,6 +84,7 @@ const helpText = `# Keyboard shortcuts
 - **/inspector** — panel hub listing every available view
 - **/usage** — fetch vendor quota / balance usage for the current endpoint
 - **/model** — switch model
+- **/connect** — vendors, endpoints, API keys and models (also /providers, /endpoints)
 - **/mode [supervised|bypass]** — show or set permission mode
 - **/effort [auto|low|medium|high]** — cycle or set reasoning effort
 - **/rename [title]** — rename the current session

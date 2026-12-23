@@ -70,6 +70,8 @@ See [Providers](./providers.md) for the full list of built-in vendor presets.
 
 API keys are stored in `~/.ggcode/keys.env` - **never** in the YAML file. This keeps secrets out of version control.
 
+In the default TUI, `/connect` manages vendors, endpoints and their keys (masked input; blank keeps the current key, a typed key rotates it) without touching either file by hand - see [Manage connections in the TUI](./providers.md#manage-connections-in-the-tui-connect).
+
 ```bash
 # keys.env (auto-managed by ggcode)
 OPENAI_API_KEY=sk-...

@@ -615,8 +615,22 @@ func (c *Config) RemoveVendor(name string) error {
 		return fmt.Errorf("vendor %q not found", name)
 	}
 
-	if vc := c.Vendors[name]; vc.APIKey != "" {
+	vc := c.Vendors[name]
+	if vc.APIKey != "" {
 		clearAPIKeyRefEnv(vc.APIKey)
+	}
+	// Endpoint-scoped keys (${VENDOR_EP_API_KEY}) go with the vendor: the
+	// /connect confirm dialog promises "every endpoint and key under it", and
+	// leaving the refs behind kept the secrets in keys.env and the process env.
+	epNames := make([]string, 0, len(vc.Endpoints))
+	for epName := range vc.Endpoints {
+		epNames = append(epNames, epName)
+	}
+	sort.Strings(epNames)
+	for _, epName := range epNames {
+		if ep := vc.Endpoints[epName]; ep.APIKey != "" {
+			clearAPIKeyRefEnv(ep.APIKey)
+		}
 	}
 	syncVendorKeyEnv(name, "")
 	delete(c.Vendors, name)

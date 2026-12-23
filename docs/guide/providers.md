@@ -95,6 +95,25 @@ vendors:
 
 Switch vendors at runtime using the `/provider` slash command or the `config` tool.
 
+### Manage connections in the TUI: `/connect`
+
+`/connect` (also `/providers`, `/endpoints`) opens the **Connections** page of the default TUI (`tui2`): one row per endpoint of every vendor, showing the protocol, the key status and the model count, with a detail pane for the base URL, the auth status and the environment variable the key comes from, the configured models and the context window / max tokens limits. `/provider` stays the switch command (and remains the IM remote switch); `/keys` is the keybindings panel.
+
+| Key | Action |
+|---|---|
+| `Enter` | switch to the endpoint (same as picking it in `/model`) |
+| `k` / `K` | edit the endpoint's API key / the vendor-level key |
+| `b` | edit protocol and base URL |
+| `l` | edit context window / max tokens |
+| `m` | edit the model list (one model per line) |
+| `r` | discover models: asks the endpoint for its real model list and appends it (bypasses the discovery cache, so a rotated key is used at once) |
+| `n` / `e` | new vendor (name, display name, first endpoint, protocol, base URL, key) / new endpoint under the selected vendor |
+| `d` / `D` | delete the endpoint / the vendor - both ask for confirmation; the active selection is refused, switch with `/model` first |
+
+Type to filter; `Esc` closes; `Ctrl+S` saves a form, `Esc` cancels it.
+
+Keys are never shown. The page reports `key ready` / `vendor key` (the endpoint inherits the vendor's key) / `key missing` / `oauth`, plus the env var **name** - never the value. The key input is masked and **blank keeps the current key**; a typed key replaces it (rotate) and applies from the next request, so there is no need to restart; `Clear key` removes it. Saving goes through the config setters, so the secret lands in `~/.ggcode/keys.env` and the YAML keeps a `${VAR}` reference; deleting an endpoint removes its `keys.env` entry.
+
 ## Timeouts & Retry Behavior
 
 Network errors (connection refused, DNS failures) and connection timeouts are retried automatically with exponential backoff. On the **default path** (no `request_timeout` configured), connection timeouts retry **in place without giving up**: the attempt cap and the backoff budget are lifted and only Ctrl-C (or the agent turn ending) stops the loop. So an unbounded retry never looks frozen, a system notice is printed after every 3rd consecutive timeout retry:
