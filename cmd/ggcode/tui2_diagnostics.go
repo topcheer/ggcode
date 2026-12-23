@@ -330,6 +330,53 @@ func openTUILanChatNick(hub *lanchat.Hub, input string) (string, error) {
 }
 
 // openTUILanChatReport renders LAN chat node status, peers and messages.
+// lanChatOnlinePeersBlock lists the online peers with what their presence
+// carries - model, busy flag and health status (quota / auth / rate_limited) -
+// so a degraded seat is visible without /lanchat peers (S4#38). Offline
+// peers stay in /lanchat peers; this seat and an empty roster return "".
+func lanChatOnlinePeersBlock(participants []lanchat.Participant, selfNodeID string) string {
+	var lines []string
+	for _, p := range participants {
+		// Participants() leads with this seat itself; the block lists peers.
+		if !p.Online || p.NodeID == selfNodeID {
+			continue
+		}
+		if line := strings.TrimSpace(lanChatPeerLine(p)); line != "" {
+			lines = append(lines, "  • "+line)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "online peers (" + strconv.Itoa(len(lines)) + "):\n" + strings.Join(lines, "\n")
+}
+
+// lanChatPeerLine is one peer as "nick (role) · model · busy · status"; the
+// status word is the wire token the hub broadcasts, shown only when degraded.
+func lanChatPeerLine(p lanchat.Participant) string {
+	nick := lanChatDisplay(p.HumanNick)
+	if nick == "" {
+		nick = lanChatDisplay(p.AgentNick)
+	}
+	role := lanChatDisplay(p.Role)
+	var b strings.Builder
+	if nick != "" && role != "" {
+		b.WriteString(nick + " (" + role + ")")
+	} else {
+		b.WriteString(nick)
+	}
+	if m := lanChatDisplay(p.Model); m != "" {
+		b.WriteString(" · " + m)
+	}
+	if p.AgentBusy {
+		b.WriteString(" · busy")
+	}
+	if st := lanChatDisplay(p.AgentStatus); st != "" && st != lanchat.AgentStatusOK {
+		b.WriteString(" · " + st)
+	}
+	return b.String()
+}
+
 func openTUILanChatReport(hub *lanchat.Hub, arg string) string {
 	if hub == nil {
 		return "LAN chat is not running in this session."
@@ -358,6 +405,10 @@ func openTUILanChatReport(hub *lanchat.Hub, arg string) string {
 			fmt.Fprintf(&b, "pending approvals: %d \u00b7 /lanchat approvals to decide\n", n)
 		} else {
 			b.WriteString("pending approvals: 0\n")
+		}
+		if peers := lanChatOnlinePeersBlock(participants, hub.NodeID()); peers != "" {
+			b.WriteString("\n\n")
+			b.WriteString(peers)
 		}
 		return strings.TrimRight(b.String(), "\n")
 	case "peers":

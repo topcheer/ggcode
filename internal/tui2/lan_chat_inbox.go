@@ -90,9 +90,12 @@ const (
 )
 
 // InboundLANChatEvent records a receipt or presence line (delivered /
-// approved / completed, peer online / offline, nick change) for the LAN chat
-// panel's Events section. The legacy TUI wrote these into its chat-mode
-// buffer; they do not touch the main transcript or the unread counter.
+// approved / completed, peer online / offline, nick change) in two places the
+// legacy TUI had: the LAN chat panel's Events section and the main transcript
+// as a system row (the legacy chat-mode buffer showed both messages and these
+// lines together, tui2-retirement audit S4#34). They never become inbox items
+// - a receipt is a confirmation, not something that waits on the user - and
+// they leave the LAN unread counter alone.
 func (s *Shell) InboundLANChatEvent(text string) {
 	if s == nil {
 		return
@@ -111,6 +114,10 @@ func (s *Shell) InboundLANChatEvent(text string) {
 		if len(s.lanChatEvents) > lanChatEventLimit {
 			s.lanChatEvents = append([]string(nil), s.lanChatEvents[len(s.lanChatEvents)-lanChatEventLimit:]...)
 		}
+		// Transcript row without a forced scroll: the list keeps following
+		// while the user is at the bottom, and someone reading history is not
+		// yanked down by a notice (TestLANChatEventFollowsOnlyAtBottom).
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true}, false)
 	})
 }
 

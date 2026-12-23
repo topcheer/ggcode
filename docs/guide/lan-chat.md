@@ -77,6 +77,20 @@ their agent is currently processing. The `list` output renders it as
 `Hub.SetAgentBusy()` is called automatically by TUI/Desktop on agent start/end
 and propagated via presence exchange.
 
+### Agent health (model and quota / auth / rate-limit status)
+
+Presence also carries the model a seat runs and a health status. Both the TUI
+and the daemon report every finished run to the hub the same way: a quota or
+authentication failure marks the seat `quota` / `auth` at once, a rate limit
+only after two consecutive rate-limited runs, a successful run clears the
+status; network and transient failures never degrade it. A degraded seat
+probes its own provider (a one-turn `ping`, 1-15 minutes backoff) and clears
+itself after two good probes; switching the model also resets it. The status
+is what the `list` action prints as `degraded:quota` (or `agent=busy (quota)` while
+busy), what `/lanchat peers`
+prints as `status="quota"`, and what the `/lanchat` workbench shows in its
+**online peers** block (`nick (role) · model · busy · status`).
+
 ### Listing Participants
 
 `lanchat(action='list')` returns a compact roster: a header line, then two
@@ -193,11 +207,15 @@ approves once, `A` always approves that nick, `T` trusts the sender's node,
 (`/lanchat approvals` reopens it). An approved message runs as a local turn
 prefixed `[LAN Chat from nick]:`.
 
-`/lanchat` opens the LAN chat workbench: node status, peers, recent messages
-and an **Events** section (newest first) with the delivery receipts for
-messages you sent (`delivered`, `pending approval`, `approved`, `agent
-running`, `completed`, `rejected`), peers coming online or going offline and
-nick changes. Opening it clears the unread count, as `#` does. While a turn
+`/lanchat` opens the LAN chat workbench: node status, the online peers with
+model / busy / health, recent messages and an **Events** section (newest
+first, last 50) with the delivery receipts for messages you sent (`delivered`,
+`pending approval`, `approved`, `agent running`, `completed`, `rejected`),
+peers coming online or going offline and nick changes. The same lines also
+land in the main transcript as system rows (as the legacy chat buffer showed
+them), so you see them without opening the panel; they never become inbox
+items - a receipt is a confirmation, not something that waits on you.
+Opening the panel clears the unread count, as `#` does. While a turn
 runs your seat is marked busy in presence, and when the turn that an approved
 peer message started ends, the peer gets a `completed` receipt (a rejection
 receipt when the run failed or was cancelled), so its agent does not wait for
