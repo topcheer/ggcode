@@ -235,5 +235,16 @@ func isOutsideWorkingDir(absPath, workingDir string) bool {
 		return true
 	}
 
-	return rel == ".." || strings.HasPrefix(rel, "../")
+	// Rel joins ".." elements with filepath.Separator ("\\" on Windows), so a
+	// "../" prefix test classifies every parent escape with a remainder as
+	// inside there; the separator-aware helper keeps the bare ".." arm.
+	return escapesViaDotDot(rel, filepath.Separator)
+}
+
+// escapesViaDotDot reports whether rel (as returned by filepath.Rel) leaves
+// the base directory. sep is filepath.Separator of the OS that produced rel:
+// on Windows Rel yields "..\\escape.md", on Unix "../escape.md". Names that
+// merely start with ".." ("..foo.md", "..weird/x.md") stay inside.
+func escapesViaDotDot(rel string, sep byte) bool {
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(sep))
 }
