@@ -595,11 +595,6 @@ func runOpenTUI(
 		if err := cfg.Save(); err != nil {
 			debug.Log("tui2", "save config after %s: %v", reason, err)
 		}
-		if cur := backend.Session(); cur != nil {
-			// The sidebar usage row reads the session's provider; re-probe now
-			// instead of waiting for the next 60 s tick.
-			sh.RefreshUsage()
-		}
 		return nil
 	}
 	// applyModelSwitch is the one provider/model switch path: the local /model
@@ -625,6 +620,11 @@ func runOpenTUI(
 				}
 			}
 			sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
+			// The sidebar usage row reads the session's selection (cur above);
+			// re-probe after the switch is applied, not before - usageSelectionFor
+			// prefers the session, so an earlier refresh described the old
+			// endpoint until the next 60 s tick.
+			sh.RefreshUsage()
 		}
 		return nil
 	}
