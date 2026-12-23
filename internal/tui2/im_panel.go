@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -963,6 +964,10 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 				// The QR login needs no adapter: with none configured it creates the first one (S4#12).
 				keys = append([]string{s.trUI("a scan QR to log in")}, keys...)
 			}
+			if spec.ID == "whatsapp" {
+				// Legacy whatsapp panel's inline-create key, same as n (S4#14).
+				keys = append([]string{s.trUI("i new")}, keys...)
+			}
 			if len(cfgs) == 0 {
 				return s.trUI("no adapters configured for this platform") + " · " + strings.Join(keys, " · ") + " · " + s.trUI("esc close")
 			}
@@ -992,6 +997,13 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 					name = item.ID
 				}
 				s.startIMWechatLogin(name)
+				return true
+			case 'i', 'I':
+				// Legacy whatsapp panel's inline-create key; same as n (S4#14).
+				if spec.ID != "whatsapp" {
+					return false
+				}
+				s.openIMFormFor(spec, "", true, spec.ID)
 				return true
 			case 'n', 'N':
 				s.openIMFormFor(spec, "", true, spec.ID)
@@ -1152,18 +1164,72 @@ func (s *Shell) showIMQR(name string) {
 	onIMQR := s.opts.OnIMQR
 	safego.Go("tui2-im-qr", func() {
 		src, err := onIMQR(name)
-		s.ui(func() {
-			s.imQRPending = ""
-			if err != nil {
-				s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("IM pairing QR failed: ") + err.Error()}, true)
-				s.toast(s.trUI("IM pairing QR failed"), s.theme.Danger)
-				return
-			}
-			title := s.imQRTitle(src)
-			s.OpenQRDialog(title, src.URI, src.QR, s.trUI(src.Hint))
-			s.SetStatus(title)
-		})
+		s.ui(func() { s.presentIMQR(src, err) })
 	})
+}
+
+// imQRWhenReadyInterval and imQRWhenReadyAttempts bound the retries of the
+// post-create QR open; the interval is a var so tests can shorten it.
+var imQRWhenReadyInterval = time.Second
+
+const imQRWhenReadyAttempts = 8
+
+// showIMQRWhenReady is showIMQR for an adapter that has just been started:
+// WhatsApp publishes its link-device QR only once whatsmeow is connected, so
+// a "not yet" answer is retried for a few seconds before it is reported
+// (S4#14). Any other error or a success ends the retries at once.
+func (s *Shell) showIMQRWhenReady(name string) {
+	if s.opts.OnIMQR == nil {
+		s.showIMQR(name)
+		return
+	}
+	if s.imQRPending == name {
+		return
+	}
+	s.imQRPending = name
+	s.SetStatus(s.trUI("Generating QR...") + " " + name)
+	onIMQR := s.opts.OnIMQR
+	safego.Go("tui2-im-qr-ready", func() {
+		var src IMQRSource
+		var err error
+		for attempt := 1; ; attempt++ {
+			src, err = onIMQR(name)
+			var notYet imQRNotYet
+			if err == nil || attempt >= imQRWhenReadyAttempts || !errors.As(err, &notYet) {
+				break
+			}
+			select {
+			case <-s.closed:
+				return
+			case <-time.After(imQRWhenReadyInterval):
+			}
+		}
+		s.ui(func() { s.presentIMQR(src, err) })
+	})
+}
+
+// presentIMQR opens the dialog for a resolved QR, or reports the failure, on
+// the UI goroutine.
+func (s *Shell) presentIMQR(src IMQRSource, err error) {
+	s.imQRPending = ""
+	if err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("IM pairing QR failed: ") + s.imQRErrText(err)}, true)
+		s.toast(s.trUI("IM pairing QR failed"), s.theme.Danger)
+		return
+	}
+	title := s.imQRTitle(src)
+	s.OpenQRDialog(title, src.URI, src.QR, s.trUI(src.Hint))
+	s.SetStatus(title)
+}
+
+// imQRErrText is a QR resolver error in the active language: the "not yet"
+// answers have zh templates, anything else is reported verbatim.
+func (s *Shell) imQRErrText(err error) string {
+	var notYet imQRNotYet
+	if errors.As(err, &notYet) {
+		return fmt.Sprintf(s.trUI(notYet.template()), notYet.name)
+	}
+	return err.Error()
 }
 
 // imQRTitle localizes the kind suffix of a QR dialog title; the platform

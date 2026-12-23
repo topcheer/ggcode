@@ -702,6 +702,11 @@ var zhUIStrings = map[string]string{
 	"WeChat Bot authorized, but saving failed":   "微信机器人已授权，但保存失败",
 	"WeChat Bot authorized":                      "微信机器人已授权",
 	"WeChat QR login failed":                     "微信二维码登录失败",
+	// WhatsApp wizard (S4#14, legacy internal/tui/i18n_whatsapp.go wording)
+	"i new": "i 新建",
+	"Adapter %q created — scan QR code to pair":                                   "适配器 %q 已创建 — 扫码配对",
+	"%s is waiting for WhatsApp to emit the login QR - press q again in a moment": "%s 正在等待 WhatsApp 给出登录二维码 - 稍后再按 q",
+	"%s has no login QR: press a to scan one with WeChat":                         "%s 没有登录二维码：按 a 用微信扫码",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or

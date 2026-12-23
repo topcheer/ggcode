@@ -143,7 +143,8 @@ func TestResolveIMQRErrorsNameWhatIsMissing(t *testing.T) {
 		{name: "qq without a share-link hook", deps: IMQRDeps{Workspace: "/w"}, adapter: "ggid", platform: "qq", wantErr: "no share link yet"},
 		{name: "signal service down", deps: IMQRDeps{SignalQR: func(string) ([]byte, error) { return nil, errors.New("connection refused") }}, adapter: "sig", platform: "signal", wantErr: "sig login QR: connection refused"},
 		{name: "signal service returned a non-QR image", deps: IMQRDeps{SignalQR: func(string) ([]byte, error) { return qrPNG(t, "https://example.com")[:20], nil }}, adapter: "sig", platform: "signal", wantErr: "sig login QR: QR PNG decode"},
-		{name: "whatsapp waiting for the login QR", deps: IMQRDeps{}, adapter: "wa", platform: "whatsapp", wantErr: "wa has no login QR yet"},
+		{name: "whatsapp waiting for the login QR", deps: IMQRDeps{}, adapter: "wa", platform: "whatsapp", wantErr: "wa is waiting for WhatsApp to emit the login QR - press q again in a moment"},
+		{name: "wechat has no QR of its own: press a", deps: IMQRDeps{}, adapter: "wx", platform: "wechat", wantErr: "wx has no login QR: press a to scan one with WeChat"},
 		{name: "platform without a QR yet", deps: IMQRDeps{}, adapter: "mx", platform: "matrix", wantErr: "mx has no QR code yet"},
 	}
 	for _, tc := range cases {

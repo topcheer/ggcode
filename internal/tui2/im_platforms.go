@@ -89,6 +89,16 @@ var imPlatformSpecs = []imPlatformSpec{
 		},
 	},
 	{
+		// Name-only: the login QR comes from the running adapter once it is
+		// paired (legacy whatsapp panel, S4#14); both extras are optional.
+		ID: "whatsapp", Title: "WhatsApp", Summary: "Link-device QR",
+		Setup: "Create it with a name only, then scan the QR with WhatsApp: Settings > Linked devices > Link a device.",
+		Fields: []imFieldSpec{
+			{Key: "store_dir", Label: "Store dir (optional)", Placeholder: "~/.ggcode/credentials/whatsapp/<name>"},
+			{Key: "proxy", Label: "Proxy (optional)", Placeholder: "socks5://…"},
+		},
+	},
+	{
 		ID: "matrix", Title: "Matrix", Summary: "Homeserver + access token",
 		Setup: "Create a Matrix account/bot, then paste the homeserver URL and access token.",
 		Fields: []imFieldSpec{
