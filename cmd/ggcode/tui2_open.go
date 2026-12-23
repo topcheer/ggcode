@@ -659,6 +659,10 @@ func runOpenTUI(
 			}
 		},
 	}
+	// pc hosts the /pc page (A9): PrivateClaw relay sessions over the existing
+	// adapter client. Its builtin-adapter controller ends with the runtime.
+	pc := newTuiPC(cfg, func() *im.Manager { return deps.imMgr })
+	defer pc.stop()
 	// restartOpenTUI execs a fresh process on the current session; the local
 	// /restart and the IM /restart share it.
 	restartOpenTUI := func(debugMode bool) {
@@ -1596,6 +1600,13 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		OnConnectDelete:     connect.remove,
 		OnConnectDiscover:   connect.discover,
 		OnConnectDiscovered: connect.discovered,
+		// /pc (A9, S4#16 F8): rows and the invite URI resolve on the UI
+		// goroutine, the relay calls run off it, OnPCDone lands back on it. The
+		// hooks stay nil without an IM runtime (the page then reports that).
+		PCProvider: pc.provider(),
+		OnPCInvite: pc.inviteHook(),
+		OnPCAction: pc.actionHook(),
+		OnPCDone:   pc.doneHook(),
 		// DevEco Code takes a login instead of a key: the picker starts it (the
 		// page opens in the browser) and applies the switch once it is done.
 		OnVendorLogin: func(vendor string, onOpen func(url string, openErr error)) (string, error) {

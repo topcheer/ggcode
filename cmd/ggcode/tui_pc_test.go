@@ -1,0 +1,492 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/im"
+	"github.com/topcheer/ggcode/internal/tui2"
+)
+
+// pcFakeRelay is the slice of relay.privateclaw.us the provider client needs
+// to run offline (lifted from internal/im/pc_relay_reconnect_test.go): it
+// upgrades /ws/provider, announces relay:provider_ready, answers
+// provider:create_session with relay:session_created and
+// provider:renew_session with relay:session_renewed, and records every
+// provider:* frame it saw.
+type pcFakeRelay struct {
+	srv    *httptest.Server
+	url    string
+	host   string
+	mu     sync.Mutex
+	conns  []*websocket.Conn
+	frames []string
+	writes sync.Mutex
+}
+
+func newPCFakeRelay(t *testing.T) *pcFakeRelay {
+	t.Helper()
+	fr := &pcFakeRelay{}
+	upgrader := websocket.Upgrader{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws/provider", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		fr.mu.Lock()
+		fr.conns = append(fr.conns, conn)
+		fr.mu.Unlock()
+		fr.send(conn, map[string]string{"type": "relay:provider_ready"})
+		for {
+			_, data, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			var msg struct {
+				Type      string `json:"type"`
+				RequestID string `json:"requestId"`
+				SessionID string `json:"sessionId"`
+			}
+			if json.Unmarshal(data, &msg) != nil {
+				continue
+			}
+			fr.mu.Lock()
+			fr.frames = append(fr.frames, msg.Type+":"+msg.SessionID)
+			fr.mu.Unlock()
+			switch msg.Type {
+			case "provider:create_session":
+				fr.send(conn, map[string]string{
+					"type": "relay:session_created", "requestId": msg.RequestID,
+					"sessionId": "sess-" + msg.RequestID, "expiresAt": pcFakeExpiry(),
+				})
+			case "provider:renew_session":
+				fr.send(conn, map[string]string{
+					"type": "relay:session_renewed", "requestId": msg.RequestID,
+					"sessionId": msg.SessionID, "expiresAt": pcFakeExpiry(),
+				})
+			}
+		}
+	})
+	fr.srv = httptest.NewServer(mux)
+	t.Cleanup(func() {
+		fr.kill()
+	})
+	fr.url = "ws" + strings.TrimPrefix(fr.srv.URL, "http") + "/ws/provider"
+	if u, err := url.Parse(fr.srv.URL); err == nil {
+		fr.host = u.Hostname()
+	}
+	return fr
+}
+
+func pcFakeExpiry() string {
+	return time.Now().Add(7 * 24 * time.Hour).UTC().Format(time.RFC3339)
+}
+
+func (fr *pcFakeRelay) send(conn *websocket.Conn, payload map[string]string) {
+	data, _ := json.Marshal(payload)
+	fr.writes.Lock()
+	defer fr.writes.Unlock()
+	_ = conn.WriteMessage(websocket.TextMessage, data)
+}
+
+func (fr *pcFakeRelay) seen() []string {
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	return append([]string(nil), fr.frames...)
+}
+
+// kill takes the relay offline: the listener and every accepted connection
+// go, so the next relay call has to dial again and fails fast.
+func (fr *pcFakeRelay) kill() {
+	fr.mu.Lock()
+	conns := fr.conns
+	fr.conns = nil
+	fr.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	fr.srv.Close()
+}
+
+// pcHostSetup is a /pc host over a fresh HOME (the session store lives
+// under ~/.ggcode), a binding store and a bound session, with or without a
+// configured privateclaw adapter pointing at the fake relay.
+func pcHostSetup(t *testing.T, configured bool) (*tuiPC, *im.Manager, *pcFakeRelay) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	fr := newPCFakeRelay(t)
+	cfg := &config.Config{}
+	if configured {
+		cfg.IM.Adapters = map[string]config.IMAdapterConfig{
+			"privateclaw": {Enabled: true, Platform: string(im.PlatformPrivateClaw), Extra: map[string]interface{}{"relay_base_url": fr.url}},
+		}
+	}
+	mgr := newTestIMManager(t)
+	mgr.BindSession(im.SessionBinding{SessionID: "sess-1", Workspace: "/tmp/ws"})
+	pc := newTuiPC(cfg, func() *im.Manager { return mgr })
+	t.Cleanup(pc.stop)
+	return pc, mgr, fr
+}
+
+// runPC executes an operation the way the page does: prepare on the "UI"
+// goroutine, the blocking half off it, the finish back on it.
+func runPC(t *testing.T, pc *tuiPC, op, id, label string, group bool) (tui2.PCResult, error) {
+	t.Helper()
+	req := tui2.PCRequest{Op: op, SessionID: id, Label: label, Group: group}
+	run, err := pc.action(op, req)
+	if err != nil {
+		return tui2.PCResult{}, err
+	}
+	if run == nil {
+		t.Fatalf("%s: the host returned no blocking half", op)
+	}
+	res, err := run()
+	if derr := pc.done(op, req, res, err); derr != nil && err == nil {
+		err = derr
+	}
+	return res, err
+}
+
+func pcBindingFor(mgr *im.Manager, adapter string) *im.ChannelBinding {
+	for _, b := range mgr.Snapshot().CurrentBindings {
+		if b.Adapter == adapter {
+			bb := b
+			return &bb
+		}
+	}
+	return nil
+}
+
+func pcCreate(t *testing.T, pc *tuiPC, label string, group bool) tui2.PCResult {
+	t.Helper()
+	res, err := runPC(t, pc, "create", "", label, group)
+	if err != nil {
+		t.Fatalf("create over the fake relay: %v", err)
+	}
+	if !strings.HasPrefix(res.SessionID, "sess-") {
+		t.Fatalf("created session id = %q", res.SessionID)
+	}
+	return res
+}
+
+// Before any operation the page reports the configured adapter as not running
+// with the relay host and no sessions; the hooks are wired.
+func TestTuiPCInfosBeforeStartAndHooks(t *testing.T) {
+	pc, _, fr := pcHostSetup(t, true)
+	if pc.provider() == nil || pc.inviteHook() == nil || pc.actionHook() == nil || pc.doneHook() == nil {
+		t.Fatal("hooks must be wired with an IM runtime")
+	}
+	info := pc.infos()
+	if info.Status != "not running" || info.Adapter != "privateclaw" || info.Relay != fr.host || len(info.Sessions) != 0 {
+		t.Fatalf("infos before start = %+v, want not running / privateclaw / %s / no sessions", info, fr.host)
+	}
+	// Without an IM runtime every hook is nil: the page reports unavailability.
+	none := newTuiPC(nil, func() *im.Manager { return nil })
+	if none.provider() != nil || none.inviteHook() != nil || none.actionHook() != nil || none.doneHook() != nil {
+		t.Fatal("hooks must stay nil without an IM runtime")
+	}
+	if got := none.infos(); got.Status != "not running" || got.Relay != pcDefaultRelayHost {
+		t.Fatalf("infos without runtime = %+v", got)
+	}
+	if _, err := none.action("create", tui2.PCRequest{Op: "create"}); err == nil {
+		t.Fatal("action without runtime must refuse")
+	} else {
+		var refusal *tui2.PCRefusal
+		if !errors.As(err, &refusal) || refusal.Reason != "PrivateClaw is unavailable in this session" {
+			t.Fatalf("refusal = %v", err)
+		}
+	}
+}
+
+// The full round trip over the fake relay through the real client: create
+// (invite URI handed to the page only), list, invite, bind, renew, unbind,
+// close; the relay sees every frame and the binding follows.
+func TestTuiPCCreateInviteRenewBindCloseOverFakeRelay(t *testing.T) {
+	pc, mgr, fr := pcHostSetup(t, true)
+	res := pcCreate(t, pc, "phone", false)
+	if !strings.HasPrefix(res.InviteURI, im.PCInviteURIPrefix) {
+		t.Fatalf("invite URI = %q, want the privateclaw://connect prefix", res.InviteURI)
+	}
+	info := pc.infos()
+	if len(info.Sessions) != 1 || info.Sessions[0].SessionID != res.SessionID || info.Sessions[0].Label != "phone" || info.Sessions[0].GroupMode {
+		t.Fatalf("infos after create = %+v", info.Sessions)
+	}
+	if info.Status != "connected" || info.Adapter != "privateclaw" || info.Sessions[0].Bound {
+		t.Fatalf("adapter state after create = %q / %q / bound=%v", info.Status, info.Adapter, info.Sessions[0].Bound)
+	}
+	// The list snapshot is secret-free by construction; the relay URL is the
+	// configured one, host only.
+	dump := fmt.Sprintf("%+v", info)
+	if strings.Contains(dump, "privateclaw://") || strings.Contains(dump, "payload=") || strings.Contains(dump, fr.url) {
+		t.Fatalf("infos carries invite material or the raw relay URL: %s", dump)
+	}
+	// Invite resolves in memory.
+	uri, err := pc.invite(res.SessionID)
+	if err != nil || !strings.HasPrefix(uri, im.PCInviteURIPrefix) {
+		t.Fatalf("invite = %q, %v", uri, err)
+	}
+	// Bind the workspace to the session: the adapter binding names the session.
+	if _, err := runPC(t, pc, "bind", res.SessionID, "", false); err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	b := pcBindingFor(mgr, "privateclaw")
+	if b == nil || b.ChannelID != res.SessionID || b.TargetID != res.SessionID || !strings.HasSuffix(b.Workspace, "/ws") {
+		t.Fatalf("binding after bind = %+v (workspace is symlink-normalised on macOS)", b)
+	}
+	if info = pc.infos(); !info.Sessions[0].Bound {
+		t.Fatal("the bound session must read as bound")
+	}
+	// Renew reaches the relay.
+	if _, err := runPC(t, pc, "renew", res.SessionID, "", false); err != nil {
+		t.Fatalf("renew: %v", err)
+	}
+	// Unbind (enter on a bound row) clears the selection, keeps the adapter bound.
+	if _, err := runPC(t, pc, "unbind", res.SessionID, "", false); err != nil {
+		t.Fatalf("unbind: %v", err)
+	}
+	if b = pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != "" {
+		t.Fatalf("binding after unbind = %+v", b)
+	}
+	if pc.infos().Sessions[0].Bound {
+		t.Fatal("the unbound session must read as unbound")
+	}
+	if _, err := runPC(t, pc, "bind", res.SessionID, "", false); err != nil {
+		t.Fatalf("rebind: %v", err)
+	}
+	// Close: the relay sees provider:close_session, the session and the
+	// binding's selection are gone.
+	if _, err := runPC(t, pc, "close", res.SessionID, "", false); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if got := pc.infos(); len(got.Sessions) != 0 {
+		t.Fatalf("sessions after close = %+v", got.Sessions)
+	}
+	if b = pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != "" {
+		t.Fatalf("binding after close = %+v", b)
+	}
+	frames := strings.Join(fr.seen(), "\n")
+	for _, want := range []string{"provider:create_session:", "provider:renew_session:" + res.SessionID, "provider:close_session:" + res.SessionID} {
+		if !strings.Contains(frames, want) {
+			t.Fatalf("relay did not see %q; frames:\n%s", want, frames)
+		}
+	}
+	// A group session carries groupMode.
+	gres := pcCreate(t, pc, "team", true)
+	if info = pc.infos(); len(info.Sessions) != 1 || info.Sessions[0].SessionID != gres.SessionID || !info.Sessions[0].GroupMode {
+		t.Fatalf("group create = %+v", info.Sessions)
+	}
+}
+
+// The close error path: the client cannot connect, so the local session
+// stays (the relay may still hold it) but the page calls done() on the error
+// too, and the host unbinds the workspace so nothing routes to a session the
+// user asked to close - the legacy page left the binding dangling.
+func TestTuiPCCloseUnbindsEvenWhenTheRelayIsDown(t *testing.T) {
+	pc, mgr, fr := pcHostSetup(t, true)
+	res := pcCreate(t, pc, "phone", false)
+	if _, err := runPC(t, pc, "bind", res.SessionID, "", false); err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	fr.kill()
+	// Let the client's read loop notice the peer close: the adapter drops its
+	// client and publishes "reconnecting". A close issued right after the kill
+	// could still write into the dead socket's kernel buffer and "succeed";
+	// once the client is gone the next relay call has to redial, and the
+	// closed listener refuses it.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && pc.infos().Status == "connected" {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := pc.infos().Status; got == "connected" {
+		t.Fatalf("adapter still reports connected after the relay died: %q", got)
+	}
+	_, err := runPC(t, pc, "close", res.SessionID, "", false)
+	if err == nil {
+		t.Fatal("close over a dead relay must fail")
+	}
+	// The client could not connect, so the session row stays for a retry; the
+	// binding no longer selects it.
+	if got := pc.infos(); len(got.Sessions) != 1 || got.Sessions[0].SessionID != res.SessionID {
+		t.Fatalf("a close that could not reach the relay must keep the session: %+v", got.Sessions)
+	}
+	if b := pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != "" || b.TargetID != "" {
+		t.Fatalf("binding after a failed close = %+v (the legacy page left it dangling)", b)
+	}
+	if pc.infos().Sessions[0].Bound {
+		t.Fatal("the session must read as unbound after the failed close")
+	}
+	// The error text is the relay's, never an invite.
+	if strings.Contains(err.Error(), "privateclaw://") || strings.Contains(err.Error(), "payload=") {
+		t.Fatalf("close error carries invite material: %v", err)
+	}
+}
+
+// Refusals: a bind without an active session, an operation on a session the
+// adapter no longer has.
+func TestTuiPCRefusals(t *testing.T) {
+	pc, _, _ := pcHostSetup(t, true)
+	mgr2 := newTestIMManager(t) // no session bound
+	pcNoSession := newTuiPC(pc.cfg, func() *im.Manager { return mgr2 })
+	t.Cleanup(pcNoSession.stop)
+	_, err := pcNoSession.action("bind", tui2.PCRequest{Op: "bind", SessionID: "sess-x"})
+	var refusal *tui2.PCRefusal
+	if !errors.As(err, &refusal) || refusal.Reason != "No active session - open a session first" {
+		t.Fatalf("bind without a session = %v", err)
+	}
+	if _, err := pcNoSession.action("unbind", tui2.PCRequest{Op: "unbind"}); !errors.As(err, &refusal) || refusal.Reason != "No active session - open a session first" {
+		t.Fatalf("unbind without a session = %v", err)
+	}
+	// Nothing is running yet: renew / close refuse with the catalog reason.
+	_, err = pc.action("renew", tui2.PCRequest{Op: "renew", SessionID: "sess-x"})
+	if !errors.As(err, &refusal) || refusal.Reason != "Session not found: it may have been closed." {
+		t.Fatalf("renew without an adapter = %v", err)
+	}
+	res := pcCreate(t, pc, "phone", false)
+	_, err = pc.action("close", tui2.PCRequest{Op: "close", SessionID: "sess-missing"})
+	if !errors.As(err, &refusal) || refusal.Reason != "Session not found: it may have been closed." {
+		t.Fatalf("close of a missing session = %v", err)
+	}
+	// An unknown op is a plain error, not a refusal.
+	if _, err := pc.action("explode", tui2.PCRequest{Op: "explode", SessionID: res.SessionID}); err == nil || errors.As(err, &refusal) {
+		t.Fatalf("unknown op = %v", err)
+	}
+	// An invite for a missing session is an error from the client.
+	if _, err := pc.invite("sess-missing"); err == nil {
+		t.Fatal("invite of a missing session must fail")
+	}
+}
+
+// A create against a dead relay fails within the dial timeout and the error
+// carries no key material (the session key is generated before the request).
+func TestTuiPCCreateWithTheRelayDownCarriesNoPayload(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	// A port that was listening a moment ago: connection refused at once.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadURL := "ws://" + l.Addr().String() + "/ws/provider"
+	_ = l.Close()
+	cfg := &config.Config{}
+	cfg.IM.Adapters = map[string]config.IMAdapterConfig{
+		"privateclaw": {Enabled: true, Platform: string(im.PlatformPrivateClaw), Extra: map[string]interface{}{"relay_base_url": deadURL}},
+	}
+	mgr := newTestIMManager(t)
+	mgr.BindSession(im.SessionBinding{SessionID: "sess-1", Workspace: "/tmp/ws"})
+	pc := newTuiPC(cfg, func() *im.Manager { return mgr })
+	t.Cleanup(pc.stop)
+	start := time.Now()
+	_, err = runPC(t, pc, "create", "", "phone", false)
+	if err == nil {
+		t.Fatal("create over a dead relay must fail")
+	}
+	if time.Since(start) > 30*time.Second {
+		t.Fatalf("create took %s against a closed port", time.Since(start))
+	}
+	for _, leak := range []string{"privateclaw://", "payload=", "sessionKey"} {
+		if strings.Contains(err.Error(), leak) {
+			t.Fatalf("create error carries %q: %v", leak, err)
+		}
+	}
+	// The adapter reports the error state for the status line.
+	if info := pc.infos(); info.Status != "error" || info.LastError == "" {
+		t.Fatalf("infos after a failed create = %+v, want the error state", info)
+	}
+}
+
+// ensure() starts the configured adapter through StartNamedAdapter (the legacy
+// page only knew StartPCAdapterOnly, which skips when a privateclaw adapter
+// is configured - the configured-but-unbound gap) and otherwise the builtin,
+// whose controller is kept and stopped with the runtime.
+func TestTuiPCEnsurePicksTheConfiguredAdapterThenTheBuiltin(t *testing.T) {
+	pc, mgr, _ := pcHostSetup(t, true)
+	pcCreate(t, pc, "phone", false)
+	names := map[string]bool{}
+	for _, st := range mgr.Snapshot().Adapters {
+		if st.Platform == im.PlatformPrivateClaw {
+			names[st.Name] = true
+		}
+	}
+	if !names["privateclaw"] || names[pcBuiltinAdapter] {
+		t.Fatalf("configured adapter must start under its own name, got %v", names)
+	}
+	pc.mu.Lock()
+	ctrl := pc.ctrl
+	pc.mu.Unlock()
+	if ctrl != nil {
+		t.Fatal("a configured adapter start must not create a builtin controller")
+	}
+
+	pcB, mgrB, _ := pcHostSetup(t, false)
+	// The builtin adapter dials the real default relay (it has no config
+	// entry), so the start path is exercised without a relay call.
+	a, name, err := pcB.ensure(context.Background(), pcB.cfg.IMSnapshot(), pcB.configuredName())
+	if err != nil || a == nil || name != pcBuiltinAdapter {
+		t.Fatalf("ensure without a config = %v / %q, want the builtin adapter", err, name)
+	}
+	if pcB.configuredName() != "" {
+		t.Fatal("no privateclaw entry may be configured in the builtin case")
+	}
+	names = map[string]bool{}
+	for _, st := range mgrB.Snapshot().Adapters {
+		if st.Platform == im.PlatformPrivateClaw {
+			names[st.Name] = true
+		}
+	}
+	if !names[pcBuiltinAdapter] {
+		t.Fatalf("without a config the builtin adapter must start, got %v", names)
+	}
+	if info := pcB.infos(); info.Adapter != pcBuiltinAdapter {
+		t.Fatalf("infos name the adapter %q, want the builtin", info.Adapter)
+	}
+	pcB.mu.Lock()
+	ctrl = pcB.ctrl
+	pcB.mu.Unlock()
+	if ctrl == nil {
+		t.Fatal("the builtin controller must be kept (the legacy page dropped it)")
+	}
+	// The page names the builtin, and stop() is idempotent.
+	if got := pcB.adapterName(); got != pcBuiltinAdapter {
+		t.Fatalf("adapterName = %q, want the builtin", got)
+	}
+	if b := pcBindingFor(mgrB, pcBuiltinAdapter); b != nil {
+		t.Fatal("ensure must not bind anything by itself")
+	}
+	pcB.stop()
+	pcB.stop()
+	pcB.mu.Lock()
+	ctrl = pcB.ctrl
+	pcB.mu.Unlock()
+	if ctrl != nil {
+		t.Fatal("stop() must drop the controller")
+	}
+}
+
+// pcRelayDisplayHost: host only, default when empty, raw text when unparsable.
+func TestPCRelayDisplayHost(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                       pcDefaultRelayHost,
+		"wss://relay.privateclaw.us/ws/provider": "relay.privateclaw.us",
+		"http://127.0.0.1:8080":                  "127.0.0.1",
+		"https://user:pw@relay.example/x":        "relay.example",
+		"relay.example":                          "relay.example",
+	} {
+		if got := pcRelayDisplayHost(in); got != want {
+			t.Errorf("pcRelayDisplayHost(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
