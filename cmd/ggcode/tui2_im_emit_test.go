@@ -12,14 +12,13 @@ import (
 
 // recordingSink captures every emission the run mirror drives.
 type recordingSink struct {
-	texts      []string
-	echoes     []string // "text|excludeAdapter"
-	statuses   []string
-	events     []im.OutboundEvent
-	rounds     []string
-	askTexts   []string
-	askCards   []string
-	outputMode string
+	texts    []string
+	echoes   []string // "text|excludeAdapter"
+	statuses []string
+	events   []im.OutboundEvent
+	rounds   []string
+	askTexts []string
+	askCards []string
 }
 
 func (r *recordingSink) EmitText(text string) error {
@@ -56,13 +55,6 @@ func (r *recordingSink) FormatAskUserPrompt(rawArgs string) string {
 	return "formatted:" + rawArgs
 }
 
-func (r *recordingSink) OutputMode() string {
-	if r.outputMode == "" {
-		return "verbose"
-	}
-	return r.outputMode
-}
-
 func TestTUI2IMMirrorRoundSummaryAndToolEvents(t *testing.T) {
 	sink := &recordingSink{}
 	m := newTUI2IMMirror(sink, "en")
@@ -79,8 +71,11 @@ func TestTUI2IMMirrorRoundSummaryAndToolEvents(t *testing.T) {
 	if len(sink.statuses) != 1 || sink.statuses[0] != "run_command" {
 		t.Fatalf("tool statuses = %v, want [run_command]", sink.statuses)
 	}
-	if len(sink.events) != 1 || sink.events[0].Kind != im.OutboundEventToolResult {
-		t.Fatalf("tool result events = %+v, want one tool_result in verbose mode", sink.events)
+	// One tool result for the verbose channels, then (at Done) the compact
+	// summary for the quiet / summary channels; no failures, so one event
+	// carries both masks.
+	if len(sink.events) != 2 || sink.events[0].Kind != im.OutboundEventToolResult || sink.events[1].ModeMask != im.ModeQuiet|im.ModeSummary {
+		t.Fatalf("events = %+v, want one tool_result then the compact summary masked quiet|summary", sink.events)
 	}
 	if got := sink.events[0].ToolRes.Detail; got == "" {
 		t.Fatalf("tool result Detail is empty; want a described detail")
@@ -94,23 +89,49 @@ func TestTUI2IMMirrorRoundSummaryAndToolEvents(t *testing.T) {
 	}
 }
 
-func TestTUI2IMMirrorOutputModeGatesToolResults(t *testing.T) {
-	sink := &recordingSink{outputMode: "summary"}
+// The mirror no longer decides by one effective mode: every tool result is
+// emitted with the mask of the modes that want it and the manager filters per
+// adapter at delivery. The mask keeps the legacy per-mode semantics: a success
+// is verbose-only, a failure also goes to quiet, the final text to everyone.
+func TestTUI2IMMirrorToolResultsCarryOutputModeMask(t *testing.T) {
+	sink := &recordingSink{}
 	m := newTUI2IMMirror(sink, "en")
+	m.HandleEvent(provider.StreamEvent{Type: provider.StreamEventToolCallDone, Tool: provider.ToolCallDelta{Name: "read_file"}})
 	m.HandleEvent(provider.StreamEvent{Type: provider.StreamEventToolResult, Tool: provider.ToolCallDelta{Name: "read_file"}, Result: "ok"})
-	if len(sink.events) != 0 {
-		t.Fatalf("summary mode emitted tool results: %+v", sink.events)
+	if len(sink.events) != 1 || sink.events[0].ModeMask != im.ModeVerbose {
+		t.Fatalf("successful tool result = %+v, want one event masked to verbose", sink.events)
 	}
-
-	sink = &recordingSink{outputMode: "quiet"}
-	m = newTUI2IMMirror(sink, "en")
-	m.HandleEvent(provider.StreamEvent{Type: provider.StreamEventToolResult, Tool: provider.ToolCallDelta{Name: "read_file"}, Result: "ok"})
-	if len(sink.events) != 0 {
-		t.Fatalf("quiet mode emitted a successful tool result: %+v", sink.events)
-	}
+	m.HandleEvent(provider.StreamEvent{Type: provider.StreamEventToolCallDone, Tool: provider.ToolCallDelta{Name: "read_file"}})
 	m.HandleEvent(provider.StreamEvent{Type: provider.StreamEventToolResult, Tool: provider.ToolCallDelta{Name: "read_file"}, Result: "boom", IsError: true})
-	if len(sink.events) != 1 || !sink.events[0].ToolRes.IsError {
-		t.Fatalf("quiet mode must still emit failed tool results: %+v", sink.events)
+	if len(sink.events) != 2 || sink.events[1].ModeMask != im.ModeVerbose|im.ModeQuiet {
+		t.Fatalf("failed tool result = %+v, want one event masked to verbose|quiet", sink.events)
+	}
+	if got := sink.events[1].ModeMask & im.ModeSummary; got != 0 {
+		t.Fatalf("summary mode must not get per-tool results: mask = %b", sink.events[1].ModeMask)
+	}
+	if len(m.round.PendingTools) != 2 {
+		t.Fatalf("PendingTools = %d, want both results kept for the round summary", len(m.round.PendingTools))
+	}
+	// At Done the compact summary follows for the non-verbose modes only:
+	// every tool for summary, the successes alone for quiet.
+	m.HandleEvent(provider.StreamEvent{Type: provider.StreamEventText, Text: "done"})
+	m.HandleEvent(provider.StreamEvent{Type: provider.StreamEventDone})
+	if len(sink.events) != 4 {
+		t.Fatalf("events after Done = %+v, want two results and two summary events", sink.events)
+	}
+	// read_file ran twice, once failed: the full list marks it ⚠ (partly
+	// failed), the success-only list ✓.
+	if got := sink.events[2]; got.Kind != im.OutboundEventText || got.ModeMask != im.ModeSummary || !strings.Contains(got.Text, "2 tool calls (1 ok, 1 failed)") || !strings.Contains(got.Text, "⚠ Read") {
+		t.Fatalf("summary-mode summary = %+v, want every tool masked to summary", got)
+	}
+	if got := sink.events[3]; got.Kind != im.OutboundEventText || got.ModeMask != im.ModeQuiet || !strings.Contains(got.Text, "✓ Read") || strings.Contains(got.Text, "⚠") {
+		t.Fatalf("quiet-mode summary = %+v, want the successes alone masked to quiet", got)
+	}
+	if sink.events[0].ModeMask&im.ModeSummary != 0 || sink.events[2].ModeMask&im.ModeVerbose != 0 {
+		t.Fatal("verbose channels must get the results and never the summary; summary channels the reverse")
+	}
+	if len(sink.rounds) != 1 || sink.rounds[0] != "done" {
+		t.Fatalf("final text must still reach every mode: %q", sink.rounds)
 	}
 }
 

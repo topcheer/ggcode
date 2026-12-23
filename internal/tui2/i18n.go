@@ -637,6 +637,23 @@ var zhUIStrings = map[string]string{
 
 	"Mute every bound adapter: connections drop, bindings stay.":                                              "将全部已绑定的适配器静音：连接会断开，绑定保留。",
 	"Disable every bound adapter: bindings move to disabled and the adapters are switched off in the config.": "将全部已绑定的适配器禁用：绑定移入已禁用，并在配置中关闭这些适配器。",
+
+	// /im panel output modes - o cycles the global mode, O the adapter's own
+	// (tui2-retirement S4#18). The mode names stay as the config values.
+	"o output mode":                   "o 输出模式",
+	"O adapter output mode":           "O 适配器输出模式",
+	"inherit":                         "继承全局",
+	"output: %s (o)":                  "输出模式：%s（o）",
+	" · output: %s (O)":               " · 输出模式：%s（O）",
+	"Output mode: %s":                 "输出模式：%s",
+	"IM: output mode %s":              "IM：输出模式 %s",
+	"%s output mode: %s":              "%s 输出模式：%s",
+	"IM: %s output mode %s":           "IM：%s 输出模式 %s",
+	"IM output modes are unavailable": "IM 输出模式不可用",
+
+	"verbose - every tool result sent individually": "verbose - 每个工具结果单独发送",
+	"quiet - aggregated summary + errors":           "quiet - 汇总摘要 + 错误",
+	"summary - final LLM text only":                 "summary - 仅最终 LLM 文本",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or

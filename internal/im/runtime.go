@@ -47,6 +47,14 @@ type Manager struct {
 
 	disabledBindings map[string]*ChannelBinding
 
+	// outputMode is the global output mode (config im.output_mode, forwarded by
+	// the emitter like the language); adapterOutputModes holds the per-adapter
+	// output_mode overrides from the config ("" = inherit). Delivery filters
+	// OutboundEvent.ModeMask per adapter against the resolved mode
+	// (tui2-retirement S4#18).
+	outputMode         string
+	adapterOutputModes map[string]string
+
 	adapterCancels map[string]context.CancelFunc
 
 	onRestart func(adapterName string) error
@@ -124,14 +132,15 @@ func PairingRejectedMessage(lang string, blacklisted bool) string {
 
 func NewManager() *Manager {
 	return &Manager{
-		currentBindings:  make(map[string]*ChannelBinding),
-		sinks:            make(map[string]Sink),
-		adapters:         make(map[string]AdapterState),
-		approvals:        make(map[string]*pendingApproval),
-		pairingStates:    make(map[string]PairingChannelState),
-		seenMessages:     make(map[string]time.Time),
-		disabledBindings: make(map[string]*ChannelBinding),
-		adapterCancels:   make(map[string]context.CancelFunc),
+		currentBindings:    make(map[string]*ChannelBinding),
+		sinks:              make(map[string]Sink),
+		adapters:           make(map[string]AdapterState),
+		approvals:          make(map[string]*pendingApproval),
+		pairingStates:      make(map[string]PairingChannelState),
+		seenMessages:       make(map[string]time.Time),
+		disabledBindings:   make(map[string]*ChannelBinding),
+		adapterCancels:     make(map[string]context.CancelFunc),
+		adapterOutputModes: make(map[string]string),
 	}
 }
 
@@ -1083,9 +1092,14 @@ func fanOutSend(ctx context.Context, targets []emitTarget, event OutboundEvent) 
 	return nil
 }
 
-func (m *Manager) Emit(ctx context.Context, event OutboundEvent) error {
-	m.mu.RLock()
-	var targets []emitTarget
+// emitTargetsLocked collects the delivery targets for event: every current
+// binding with a channel and a running sink, minus the ones include rejects.
+// This is the single delivery point where an event's ModeMask is applied: an
+// adapter whose effective output mode is not in the mask does not receive the
+// event (tui2-retirement S4#18). It also reports how many running adapters the
+// mask filtered out, so callers can tell "nobody wanted this event" apart from
+// "nothing is bound". Callers hold mu.RLock.
+func (m *Manager) emitTargetsLocked(event OutboundEvent, include func(binding *ChannelBinding, sink Sink) bool) (targets []emitTarget, filteredByMode int) {
 	for _, b := range m.currentBindings {
 		if strings.TrimSpace(b.ChannelID) == "" {
 			continue
@@ -1094,13 +1108,36 @@ func (m *Manager) Emit(ctx context.Context, event OutboundEvent) error {
 		if sink == nil {
 			continue
 		}
+		if event.ModeMask != 0 && event.ModeMask&ModeBit(m.resolveOutputModeLocked(b.Adapter, m.outputMode)) == 0 {
+			filteredByMode++
+			continue
+		}
+		if include != nil && !include(b, sink) {
+			continue
+		}
 		targets = append(targets, emitTarget{binding: *b, sink: sink})
 	}
+	return targets, filteredByMode
+}
+
+func (m *Manager) Emit(ctx context.Context, event OutboundEvent) error {
+	m.mu.RLock()
+	targets, filtered := m.emitTargetsLocked(event, nil)
 	m.mu.RUnlock()
 	if len(targets) == 0 {
-		return ErrNoChannelBound
+		return errNoTarget(filtered)
 	}
 	return fanOutSend(ctx, targets, event)
+}
+
+// errNoTarget reports an event that reached no adapter: nil when running
+// adapters were bound but their output modes filtered the event out (that is
+// the mask working, not a failure), ErrNoChannelBound otherwise.
+func errNoTarget(filteredByMode int) error {
+	if filteredByMode > 0 {
+		return nil
+	}
+	return ErrNoChannelBound
 }
 
 func (m *Manager) EmitExcept(ctx context.Context, event OutboundEvent, excludeAdapter string) error {
@@ -1112,23 +1149,10 @@ func (m *Manager) EmitExcept(ctx context.Context, event OutboundEvent, excludeAd
 
 func (m *Manager) EmitExceptAdapters(ctx context.Context, event OutboundEvent, excludeSet map[string]bool) error {
 	m.mu.RLock()
-	var targets []emitTarget
-	for _, b := range m.currentBindings {
-		if strings.TrimSpace(b.ChannelID) == "" {
-			continue
-		}
-		if excludeSet[b.Adapter] {
-			continue
-		}
-		sink := m.sinks[b.Adapter]
-		if sink == nil {
-			continue
-		}
-		targets = append(targets, emitTarget{binding: *b, sink: sink})
-	}
+	targets, filtered := m.emitTargetsLocked(event, func(b *ChannelBinding, _ Sink) bool { return !excludeSet[b.Adapter] })
 	m.mu.RUnlock()
 	if len(targets) == 0 {
-		return ErrNoChannelBound
+		return errNoTarget(filtered)
 	}
 	return fanOutSend(ctx, targets, event)
 }
@@ -1210,21 +1234,10 @@ func (m *Manager) SendInteractive(ctx context.Context, msg InteractiveMessage) m
 
 func (m *Manager) EmitToNonInteractive(ctx context.Context, event OutboundEvent) error {
 	m.mu.RLock()
-	var targets []emitTarget
-	for _, b := range m.currentBindings {
-		if strings.TrimSpace(b.ChannelID) == "" {
-			continue
-		}
-		sink := m.sinks[b.Adapter]
-		if sink == nil {
-			continue
-		}
-
-		if _, ok := sink.(InteractiveSender); ok {
-			continue
-		}
-		targets = append(targets, emitTarget{binding: *b, sink: sink})
-	}
+	targets, _ := m.emitTargetsLocked(event, func(_ *ChannelBinding, sink Sink) bool {
+		_, interactive := sink.(InteractiveSender)
+		return !interactive
+	})
 	m.mu.RUnlock()
 	if len(targets) == 0 {
 		return nil
@@ -1577,19 +1590,69 @@ func (m *Manager) PCAdapter() PCAdapterAPI {
 	return nil
 }
 
+// SetOutputMode stores the global output mode ("" = verbose). The emitter
+// forwards its mode here like the language, so the delivery filter sees the
+// same global the gating runs under.
+func (m *Manager) SetOutputMode(mode string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.outputMode = strings.TrimSpace(mode)
+	m.mu.Unlock()
+}
+
+// OutputMode returns the global output mode the delivery filter falls back to
+// ("" = verbose); the mirror of IMEmitter.OutputMode on the runtime side.
+func (m *Manager) OutputMode() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.outputMode
+}
+
+// ApplyAdapterOutputModes stores the per-adapter output_mode overrides from
+// the config (im.adapters.<name>.output_mode; "" or an unknown value =
+// inherit). cmd/ggcode calls it next to ApplyAdapterConfig and after every
+// panel change, so delivery filters by what the config says for each adapter.
+func (m *Manager) ApplyAdapterOutputModes(modes map[string]string) {
+	if m == nil {
+		return
+	}
+	next := make(map[string]string, len(modes))
+	for name, mode := range modes {
+		mode = strings.TrimSpace(mode)
+		if mode != "verbose" && mode != "quiet" && mode != "summary" {
+			continue
+		}
+		next[strings.TrimSpace(name)] = mode
+	}
+	m.mu.Lock()
+	m.adapterOutputModes = next
+	m.mu.Unlock()
+}
+
+// ResolveOutputMode returns the output mode adapterName's channel receives
+// under: its own configured mode when it has one, else the WeChat rule (an
+// adapter with no explicit mode on WeChat gets WechatDefaultOutputMode unless
+// the global already asks for something quieter), else globalMode. Callers
+// pass the global explicitly; the delivery filter uses the stored one.
 func (m *Manager) ResolveOutputMode(adapterName, globalMode string) string {
 	if m == nil {
 		return globalMode
 	}
 	m.mu.RLock()
-	state, ok := m.adapters[adapterName]
-	m.mu.RUnlock()
-	if !ok {
-		return globalMode
-	}
-	switch state.Platform {
-	case PlatformWechat:
+	defer m.mu.RUnlock()
+	return m.resolveOutputModeLocked(adapterName, globalMode)
+}
 
+func (m *Manager) resolveOutputModeLocked(adapterName, globalMode string) string {
+	if mode, ok := m.adapterOutputModes[strings.TrimSpace(adapterName)]; ok && mode != "" {
+		return mode
+	}
+	if state, ok := m.adapters[adapterName]; ok && state.Platform == PlatformWechat {
 		if globalMode == "" || globalMode == "verbose" {
 			return WechatDefaultOutputMode
 		}

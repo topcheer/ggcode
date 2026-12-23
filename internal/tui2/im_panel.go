@@ -34,6 +34,8 @@ var imPanelKeybinds = []imPanelKeybind{
 	{key: "b", action: "bind", hint: "b bind/rebind"},
 	{key: "q", action: "qr", hint: "q QR"},
 	{key: "m", action: "mute", hint: "m mute"},
+	{key: "o", action: "output-mode", hint: "o output mode"},
+	{key: "O", action: "adapter-output-mode", hint: "O adapter output mode"},
 }
 
 // imPanelBatchKeybind is one batch key: it acts on every bound adapter at once
@@ -80,8 +82,8 @@ func imPanelActionForKey(key string) string {
 // imPanelHintText renders the footer hint from imPanelKeybinds so the hint and
 // the actual key bindings share one source of truth.
 func (s *Shell) imPanelHintText(count, total int) string {
-	parts := make([]string, 0, len(imPanelKeybinds)+4)
-	parts = append(parts, fmt.Sprintf("%d/%d", count, total), s.trUI("adapters"), s.trUI("tab list"))
+	parts := make([]string, 0, len(imPanelKeybinds)+6)
+	parts = append(parts, fmt.Sprintf("%d/%d", count, total), s.trUI("adapters"), s.imGlobalOutputModeHint(), s.trUI("tab list"))
 	for _, kb := range imPanelKeybinds {
 		parts = append(parts, s.trUI(kb.hint))
 	}
@@ -103,6 +105,10 @@ func (s *Shell) imPanelDispatch(action, name string) {
 		s.imBindSelected(name)
 	case "qr":
 		s.showIMQR(name)
+	case "output-mode":
+		s.imCycleOutputMode()
+	case "adapter-output-mode":
+		s.imCycleAdapterOutputMode(name)
 	}
 }
 
@@ -350,6 +356,14 @@ func (s *Shell) openIMPanel(initialQuery string) {
 					s.imPanelAction("mute", item.ID)
 				}
 				return true
+			case 'o':
+				s.imCycleOutputMode()
+				return true
+			case 'O':
+				if ok {
+					s.imCycleAdapterOutputMode(item.ID)
+				}
+				return true
 			}
 			// The uppercase batch keys (legacy M/U/D/E) act on every bound
 			// adapter, not on the selected one, so they need no selection.
@@ -412,6 +426,7 @@ func (s *Shell) imWorkspaceInfos() []IMAdapterInfo {
 					out[idx].Platform = cfg.Platform
 				}
 				out[idx].Enabled = cfg.Enabled
+				out[idx].OutputMode = cfg.OutputMode
 				continue
 			}
 			// A config entry of another workspace that the provider did not
@@ -422,7 +437,7 @@ func (s *Shell) imWorkspaceInfos() []IMAdapterInfo {
 			index[cfg.Name] = len(out)
 			out = append(out, IMAdapterInfo{
 				Name: cfg.Name, Platform: cfg.Platform, Workspace: cfg.Workspace,
-				Enabled: cfg.Enabled, Status: "configured",
+				Enabled: cfg.Enabled, OutputMode: cfg.OutputMode, Status: "configured",
 			})
 		}
 	}
@@ -583,6 +598,13 @@ func (s *Shell) imDetailBuilder(p *listPanelState) *core.Node {
 	if info.Platform != "" {
 		heading += " · " + info.Platform
 	}
+	// The pane title carries the adapter's own output mode (selection-driven,
+	// so it is never stale) instead of a detail row: extra rows pushed the
+	// action buttons under the fold on small terminals.
+	heading += fmt.Sprintf(s.trUI(" · output: %s (O)"), s.imAdapterOutputModeLabel(*info))
+	if p.rightTitle != nil {
+		p.rightTitle.SetText(heading)
+	}
 	s.imDetailText(root, "im.detail.title", heading, s.theme.Accent)
 	s.imDetailText(root, "im.detail.state", "State: "+s.imStatusSummary(*info), s.theme.Text)
 	if info.Workspace != "" {
@@ -649,6 +671,151 @@ func (s *Shell) imDetailBuilder(p *listPanelState) *core.Node {
 	}
 	s.imDetailButton(left, "im.detail.delete", "Delete adapter", s.theme.Danger, func() { s.OpenIMDeleteConfirm(info.Name) })
 	return root
+}
+
+// imOutputModeDescriptions are the legacy panel.im.output_mode.* strings, shown
+// in the toast when a mode is switched to; the mode names stay as the config
+// values (verbose / quiet / summary).
+var imOutputModeDescriptions = []string{
+	"verbose - every tool result sent individually",
+	"quiet - aggregated summary + errors",
+	"summary - final LLM text only",
+}
+
+// imOutputModeDescription returns the description of mode ("" for unknown
+// modes).
+func imOutputModeDescription(mode string) string {
+	for _, desc := range imOutputModeDescriptions {
+		if strings.HasPrefix(desc, mode+" ") {
+			return desc
+		}
+	}
+	return ""
+}
+
+// imGlobalOutputMode is the global output mode the panel shows ("" = verbose).
+func (s *Shell) imGlobalOutputMode() string {
+	if s.opts.IMOutputModeProvider != nil {
+		if mode := strings.TrimSpace(s.opts.IMOutputModeProvider()); mode != "" {
+			return mode
+		}
+	}
+	return "verbose"
+}
+
+// imGlobalOutputModeHint is the status-line view of the global output mode
+// (tui2-retirement S4#18). It lives in the footer hint, which is re-read on
+// every refresh, rather than in detail rows: those pushed the action buttons
+// under the fold on small terminals. The selected adapter's own mode sits in
+// the detail pane title (see imDetailBuilder).
+func (s *Shell) imGlobalOutputModeHint() string {
+	return fmt.Sprintf(s.trUI("output: %s (o)"), s.imGlobalOutputMode())
+}
+
+// imAdapterOutputModeLabel names the adapter's own override ("" = inherit).
+func (s *Shell) imAdapterOutputModeLabel(info IMAdapterInfo) string {
+	if mode := strings.TrimSpace(info.OutputMode); mode != "" {
+		return mode
+	}
+	return s.trUI("inherit")
+}
+
+// cycleIMOutputMode is the o order: verbose -> quiet -> summary -> verbose.
+func cycleIMOutputMode(mode string) string {
+	switch mode {
+	case "verbose", "":
+		return "quiet"
+	case "quiet":
+		return "summary"
+	}
+	return "verbose"
+}
+
+// cycleIMAdapterOutputMode is the O order: inherit -> verbose -> quiet ->
+// summary -> inherit. An unknown stored value counts as inherit.
+func cycleIMAdapterOutputMode(mode string) string {
+	switch mode {
+	case "verbose":
+		return "quiet"
+	case "quiet":
+		return "summary"
+	case "summary":
+		return ""
+	}
+	return "verbose"
+}
+
+// imCycleOutputMode advances the global output mode and persists it through
+// OnIMOutputMode (config im.output_mode + the emitter).
+func (s *Shell) imCycleOutputMode() {
+	if s.running {
+		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		return
+	}
+	if s.opts.OnIMOutputMode == nil {
+		s.toast("IM output modes are unavailable", s.theme.Warning)
+		return
+	}
+	next := cycleIMOutputMode(s.imGlobalOutputMode())
+	if err := s.opts.OnIMOutputMode(next); err != nil {
+		s.toast("IM output mode failed: "+err.Error(), s.theme.Danger)
+		s.SetStatus("IM output mode failed")
+		return
+	}
+	s.toast(s.imOutputModeToastText(next), s.theme.Success)
+	s.SetStatus(fmt.Sprintf(s.trUI("IM: output mode %s"), next))
+	if s.imPanel != nil {
+		s.imPanel.refresh(true)
+	}
+}
+
+// imOutputModeToastText names the mode and, from the legacy descriptions, what
+// it means.
+func (s *Shell) imOutputModeToastText(mode string) string {
+	if desc := imOutputModeDescription(mode); desc != "" {
+		return fmt.Sprintf(s.trUI("Output mode: %s"), s.trUI(desc))
+	}
+	return fmt.Sprintf(s.trUI("Output mode: %s"), mode)
+}
+
+// imCycleAdapterOutputMode advances the selected adapter's own override and
+// persists it through OnIMAdapterOutputMode (config im.adapters.<name>.
+// output_mode + the runtime's delivery filter).
+func (s *Shell) imCycleAdapterOutputMode(name string) {
+	if strings.TrimSpace(name) == "" {
+		return
+	}
+	if s.running {
+		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		return
+	}
+	if s.opts.OnIMAdapterOutputMode == nil {
+		s.toast("IM output modes are unavailable", s.theme.Warning)
+		return
+	}
+	current := ""
+	if info := s.imInfoByName(name); info != nil {
+		current = strings.TrimSpace(info.OutputMode)
+	}
+	next := cycleIMAdapterOutputMode(current)
+	if err := s.opts.OnIMAdapterOutputMode(name, next); err != nil {
+		s.toast("IM adapter output mode failed: "+err.Error(), s.theme.Danger)
+		s.SetStatus("IM adapter output mode failed")
+		return
+	}
+	label := s.trUI("inherit")
+	if next != "" {
+		label = next
+		if desc := imOutputModeDescription(next); desc != "" {
+			label = s.trUI(desc)
+		}
+	}
+	s.imInfos = s.imWorkspaceInfos()
+	s.toast(fmt.Sprintf(s.trUI("%s output mode: %s"), name, label), s.theme.Success)
+	s.SetStatus(fmt.Sprintf(s.trUI("IM: %s output mode %s"), name, label))
+	if s.imPanel != nil {
+		s.imPanel.refresh(true)
+	}
 }
 
 func (s *Shell) imDetailText(root *core.Node, id, text string, fg core.Color) {

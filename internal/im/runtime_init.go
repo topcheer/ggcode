@@ -3,6 +3,7 @@ package im
 type RuntimeInitOptions struct {
 	Workspace        string
 	EnabledAdapters  map[string]bool
+	OutputModes      map[string]string // per-adapter output_mode overrides ("" = inherit)
 	OnUpdate         func(StatusSnapshot)
 	RegisterInstance bool
 }
@@ -45,6 +46,9 @@ func InitRuntime(opts RuntimeInitOptions) (*RuntimeInitResult, error) {
 	mgr.BindSession(SessionBinding{Workspace: opts.Workspace})
 	if len(opts.EnabledAdapters) > 0 {
 		mgr.ApplyAdapterConfig(opts.EnabledAdapters)
+	}
+	if len(opts.OutputModes) > 0 {
+		mgr.ApplyAdapterOutputModes(opts.OutputModes)
 	}
 	if opts.OnUpdate != nil {
 		mgr.SetOnUpdate(opts.OnUpdate)

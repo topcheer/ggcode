@@ -1629,7 +1629,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				}
 				out = append(out, tui2.IMAdapterConfigInfo{
 					Name: name, Platform: acfg.Platform, Enabled: acfg.Enabled,
-					Workspace: workspace, Extra: extra, Env: env,
+					Workspace: workspace, OutputMode: strings.TrimSpace(acfg.OutputMode), Extra: extra, Env: env,
 				})
 			}
 			return out
@@ -1716,6 +1716,15 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				return err
 			}
 			return nil
+		},
+		// /im output modes (tui2-retirement S4#18): o persists the global
+		// im.output_mode and switches the emitter (which forwards it to the
+		// runtime); O persists the adapter's own output_mode and reloads the
+		// per-adapter modes the delivery filter runs under.
+		IMOutputModeProvider: func() string { return imEmitter.OutputMode() },
+		OnIMOutputMode:       func(mode string) error { return setOpenTUIIMOutputMode(cfg, imEmitter, mode) },
+		OnIMAdapterOutputMode: func(name, mode string) error {
+			return setOpenTUIIMAdapterOutputMode(cfg, deps.imMgr, name, mode)
 		},
 		IMPairingProvider: func() *tui2.IMPairingInfo {
 			if deps.imMgr == nil {
@@ -2300,10 +2309,12 @@ func bindOpenTUIIMSession(mgr *im.Manager, cfg *config.Config, sessionID, worksp
 	}
 	if cfg != nil {
 		adapters := make(map[string]bool)
-		for name, acfg := range cfg.IMSnapshot().Adapters {
+		imCfg := cfg.IMSnapshot()
+		for name, acfg := range imCfg.Adapters {
 			adapters[name] = acfg.Enabled
 		}
 		mgr.ApplyAdapterConfig(adapters)
+		mgr.ApplyAdapterOutputModes(imAdapterOutputModes(imCfg))
 	}
 	mgr.StartUnstartedOwnedAdapters()
 }
@@ -2810,12 +2821,14 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager, workingDir, sessionStor
 	names := map[string]bool{}
 	platforms := map[string]string{}
 	enabled := map[string]bool{}
+	outputModes := map[string]string{}
 	workspaces := map[string]string{}
 	if cfg != nil {
 		for name, acfg := range cfg.IM.Adapters {
 			names[name] = true
 			platforms[name] = acfg.Platform
 			enabled[name] = acfg.Enabled
+			outputModes[name] = strings.TrimSpace(acfg.OutputMode)
 			if ws, ok := acfg.Extra["workspace"].(string); ok {
 				workspaces[name] = ws
 			}
@@ -2869,7 +2882,7 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager, workingDir, sessionStor
 	sort.Strings(ordered)
 	out := make([]tui2.IMAdapterInfo, 0, len(ordered))
 	for _, name := range ordered {
-		info := tui2.IMAdapterInfo{Name: name, Platform: platforms[name], Workspace: workspaces[name]}
+		info := tui2.IMAdapterInfo{Name: name, Platform: platforms[name], Workspace: workspaces[name], OutputMode: outputModes[name]}
 		if en, ok := enabled[name]; ok {
 			info.Enabled = en
 		} else {

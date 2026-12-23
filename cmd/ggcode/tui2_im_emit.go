@@ -23,7 +23,6 @@ type imSink interface {
 	EmitAskUser(text string)
 	EmitAskUserInteractive(title string, q toolpkg.AskUserQuestion, fallbackText string) map[string]string
 	FormatAskUserPrompt(rawArgs string) string
-	OutputMode() string
 }
 
 // tui2IMMirror pushes agent run activity to the bound IM channels with the same
@@ -84,24 +83,26 @@ func (m *tui2IMMirror) HandleEvent(ev provider.StreamEvent) {
 			Detail:       im.DescribeTool(m.lang, ev.Tool.Name, string(ev.Tool.Arguments)).Detail,
 			CallNotified: im.IsLongRunningTool(ev.Tool.Name),
 		}
-		switch m.sink.OutputMode() {
-		case "summary":
-			m.round.PendingTools = append(m.round.PendingTools, toolInfo)
-		case "quiet":
-			if ev.IsError {
-				m.sink.EmitEvent(im.OutboundEvent{Kind: im.OutboundEventToolResult, ToolRes: &toolInfo})
-			} else {
-				m.round.PendingTools = append(m.round.PendingTools, toolInfo)
-			}
-		default:
-			m.sink.EmitEvent(im.OutboundEvent{Kind: im.OutboundEventToolResult, ToolRes: &toolInfo})
+		// One event with the modes that want it (legacy per-mode semantics);
+		// the manager filters per adapter at delivery (tui2-retirement S4#18).
+		m.round.PendingTools = append(m.round.PendingTools, toolInfo)
+		mask := uint8(im.ModeVerbose)
+		if ev.IsError {
+			mask |= im.ModeQuiet
 		}
+		m.sink.EmitEvent(im.OutboundEvent{Kind: im.OutboundEventToolResult, ToolRes: &toolInfo, ModeMask: mask})
 	case provider.StreamEventDone:
 		m.flushRoundLocked()
 	}
 }
 
 func (m *tui2IMMirror) flushRoundLocked() {
+	// The compact tool summary for the quiet / summary channels, exactly as
+	// the daemon bridge emits it (the legacy TUI never flushed its pending
+	// tools, so those modes saw neither results nor a summary from it).
+	for _, ev := range im.ToolSummaryEvents(m.lang, m.round.PendingTools, m.round.ToolCalls, m.round.ToolSuccesses, m.round.ToolFailures) {
+		m.sink.EmitEvent(ev)
+	}
 	if m.round.HasVisibleOutput() {
 		m.sink.EmitRoundSummary(m.round.Text(), m.round.ToolCalls, m.round.ToolSuccesses, m.round.ToolFailures)
 	}
