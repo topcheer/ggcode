@@ -4,7 +4,7 @@ Date: 2026-12-17
 
 The default and only interactive frontend is **opentui** (`internal/tui2`,
 built on `go-opentui`). The legacy Bubble Tea REPL was removed from the binary
-in v1.3.337 (tui2-retirement Phase 3 D1); `--tui` stays registered as a
+in v1.3.311 (tui2-retirement Phase 3 D1); `--tui` stays registered as a
 deprecated no-op so restart/update handoffs from older installs keep working,
 and `--tui=bubbletea` / `--tui=legacy` fail with a message that names the two
 remaining frontends (default opentui, `--plain`). The `internal/tui` package
@@ -76,14 +76,14 @@ itself is deleted in Phase 3 D2.
     queued (or skipped with a reason for the sender); goroutines launched by
     the shell go through `safego`, and a panicking compactor, usage fetch or
     backend turn resets the shell's busy flags instead of wedging the UI.
-- No startup path launches a Bubble Tea program any more (v1.3.337,
+- No startup path launches a Bubble Tea program any more (v1.3.311,
   tui2-retirement Phase 3 D1): the legacy REPL fork, its WebUI/IM/A2A bridge
   wiring, the Bubble Tea onboarding entry (`runOnboardAndRestart`), the
   Bubble Tea `--resume-picker` (`resume_picker.go`) and the Bubble Tea HOME
   warning are gone from `cmd/ggcode`, which no longer imports `internal/tui`
   (`TestCmdGgcodeNoLongerImportsLegacyTUI`). The plain/dumb-terminal paths use
   `confirmHomeDirPlain` and the plain i18n catalog in `cmd/ggcode`.
-- `internal/tui` was deleted by Phase 3 D2 (v1.3.342); nothing compiles it any more
+- `internal/tui` was deleted by Phase 3 D2 (v1.3.311); nothing compiles it any more
   and the audit lives in `docs/reviews/tui2-retirement/`.
 
 ## Remaining work to remove Bubble Tea
@@ -92,9 +92,9 @@ itself is deleted in Phase 3 D2.
    `cmd/ggcode/plain*.go` no longer imports the legacy package.~~ Done
    (Phase 0 B2 + Phase 3 D1).
 2. ~~Remove the legacy fork, onboarding entry, picker and HOME warning from
-   `cmd/ggcode`.~~ Done (Phase 3 D1, v1.3.337).
+   `cmd/ggcode`.~~ Done (Phase 3 D1, v1.3.311).
 3. ~~Phase 3 D2: delete `internal/tui`, fix `internal/citestselect`'s
    `legacyTUIBase` (Phase 0 B4), `go mod tidy` the `charm.land/bubbletea`,
    `bubbles` and `lipgloss` requirements, and update the docs that still
-   describe the legacy tree.~~ Done (v1.3.342; `lipgloss` stayed - `internal/chat`
+   describe the legacy tree.~~ Done (v1.3.311; `lipgloss` stayed - `internal/chat`
    uses it).

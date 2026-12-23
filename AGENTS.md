@@ -48,7 +48,7 @@ Traps that cost real time here:
   and uses `600s`.
 - CI test selection (`.github/workflows/ci.yml`) is path-aware on PRs via `internal/citestselect`; go.mod/go.sum/
   selector changes or ambiguity fail open to the full suite. Label a PR `full-test` to force it.
-- The legacy Bubble Tea `internal/tui` package was deleted (v1.3.342, tui2-retirement Phase 3 D2); `internal/tui2`
+- The legacy Bubble Tea `internal/tui` package was deleted (v1.3.311, tui2-retirement Phase 3 D2); `internal/tui2`
   (go-opentui) is the only TUI and `--plain` the line-oriented frontend.
 - The `webui-dist-freshness` CI job fails when `web/**` changed but `internal/webui/dist` was not rebuilt:
   run `make build-all` (not just `make build`) and commit `internal/webui/dist`.
@@ -143,7 +143,7 @@ merge in through `internal/mcp` + `internal/plugin`.
 
 ## Releases and versioned surfaces
 
-Release notes in `docs/releases/vX.Y.Z.md` + pointer in `docs/releases/README.md`; then tag `vX.Y.Z` and let
+One release note per **release**, not per PR: a PR puts its release-note text in the PR body (see `docs/releases/README.md`), and the maintainer folds it into the draft for the upcoming release. Release notes in `docs/releases/vX.Y.Z.md` + pointer in `docs/releases/README.md`; then tag `vX.Y.Z` and let
 `.github/workflows/release-mas.yml` publish. Mobile version sync (`mobile/flutter` scripts) must happen **before**
 the tag — TestFlight/Play reject duplicate build numbers. Keep the `Current release` row in the snapshot table in sync.
 `make sync-model-caps` regenerates the model capability tables from models.dev and must be followed by the pinned

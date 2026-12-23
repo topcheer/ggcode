@@ -367,7 +367,7 @@ func TestIssue5698KeyValidation(t *testing.T) {
 // regex-on-source convention): render + consume in the prompt assembly,
 // hydration in the TUI session switch, and the /instructions route. The
 // frontend anchors point at tui2 (the only TUI since the legacy package was
-// deleted in v1.3.342): hydration lives in cmd/ggcode's session activation,
+// deleted in v1.3.311): hydration lives in cmd/ggcode's session activation,
 // the route in internal/tui2/slash.go.
 func TestIssue5698WiringAnchors(t *testing.T) {
 	read := func(path string) string {

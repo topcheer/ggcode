@@ -21,7 +21,7 @@ The core agent loop is complemented by several subsystems:
 - **Agentic loop**: user prompt → LLM → tool calls → execute → feed results back → repeat
 - **Extensible tools**: built-in tools + MCP servers + Go plugin interface
 - **Safe by default**: permission policy with path sandbox and dangerous-command detection
-- **Multi-surface**: TUI (opentui, the only TUI since v1.3.337 - the legacy Bubble Tea package was deleted in v1.3.342; `--plain` is the line-oriented frontend), Desktop (Wails/React), Daemon (headless + IM), Pipe (non-interactive), ACP (editor integration)
+- **Multi-surface**: TUI (opentui, the only TUI since v1.3.311, the release that also deleted the legacy Bubble Tea package; `--plain` is the line-oriented frontend), Desktop (Wails/React), Daemon (headless + IM), Pipe (non-interactive), ACP (editor integration)
 - **Portable config**: YAML with `${ENV_VAR}` expansion
 - **Multi-instance collaboration**: A2A protocol with multi-auth, auto-discovery, MCP bridge
 - **Mobile tunnel**: event persistence, replay-on-reconnect, active session tracking
@@ -185,7 +185,7 @@ internal/
     sleep.go               # Sleep/delay tool
     worktree.go            # Enter/exit git worktree tools
 
-  tui2/                    # Default terminal UI (opentui / go-opentui); the legacy Bubble Tea package was deleted in v1.3.342
+  tui2/                    # Default terminal UI (opentui / go-opentui); the legacy Bubble Tea package was deleted in v1.3.311
     shell.go               # Shell struct: transcript, layout, composer, key handling, layer stack
     backend.go             # Backend interface the shell talks to (agent events -> UI events)
     entry.go               # Transcript entries (message, tool row, reasoning) and their rendering
@@ -503,7 +503,7 @@ CI alignment: `scripts/dev/verify-ci.sh` mirrors the CI pipeline and clears prov
 
 ## Key Patterns
 
-- **TUI streaming**: Agent runs in a goroutine; the opentui shell consumes backend callbacks on its UI loop (the legacy `tea.Program.Send()` path went away with the Bubble Tea frontend in v1.3.337)
+- **TUI streaming**: Agent runs in a goroutine; the opentui shell consumes backend callbacks on its UI loop (the legacy `tea.Program.Send()` path went away with the Bubble Tea frontend in v1.3.311)
 - **Permission policy**: Two layers — tool-level `ShouldAsk` + dangerous-command detection
 - **Import cycle avoidance**: Shared types defined in downstream packages; `internal/context` imported as `ctxpkg`; `cost.TokenUsage` defined locally to avoid importing `provider`
 - **Platform-specific files**: Go build tags for OS-specific code (`clipboard_darwin.go`, `clipboard_linux.go`, `clipboard_windows.go`, `run_command_unix.go` with `//go:build unix`, `run_command_other.go` with `//go:build !unix`)

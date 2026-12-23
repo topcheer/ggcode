@@ -337,7 +337,7 @@ watch:
 - Triggers are configuration-driven (not persisted like cron jobs) and are
   active in both the interactive TUI and daemon sessions; the TUI runtime
   starts the poller with its session cron scheduler and stops it on exit
-  (v1.3.349).
+  (v1.3.311).
 
 ## Idle Maintenance (Sleep-Time Compute)
 
