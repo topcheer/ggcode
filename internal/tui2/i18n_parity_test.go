@@ -14,9 +14,10 @@ var fmtVerb = regexp.MustCompile(`%[-+ #0-9.]*[sdvqtc]`)
 var backtickSpan = regexp.MustCompile("`[^`]*`")
 
 // untranslatedOK lists keys whose value may equal the key in a catalog: a
-// label that is already language-neutral (ko proofreading kept "diff" as
-// the product term, zh-TW / ja / zh translate it).
-var untranslatedOK = map[string]bool{"Base URL": true, "diff": true}
+// label that is already language-neutral. Proofreading kept the product
+// terms as-is where the catalog convention says so (ko "diff", ja "LAN
+// chat" / "API key"); the other catalogs translate them.
+var untranslatedOK = map[string]bool{"Base URL": true, "diff": true, "LAN chat": true, "API key": true}
 
 // backtickDeviations lists "lang\x00key" pairs whose value legitimately drops
 // the key's backticked spans. zh predates the parity rule: its session-lock
