@@ -1651,6 +1651,22 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			}
 			return nil
 		},
+		// MCP OAuth lives in the host like on desktop/daemon: the login blocks
+		// on the panel's goroutine (ctx-cancelled on close); reset and the
+		// confirm-gated uninstall are synchronous. The panel only ever sees
+		// the verification URL, the user code and token health - never a token.
+		OnMCPOAuthLogin: func(ctx context.Context, server string, prompt func(tui2.MCPOAuthPrompt)) error {
+			return openTUIMCPOAuthLogin(ctx, deps.mcpMgr, server, prompt)
+		},
+		OnMCPOAuthReset: func(server string) error {
+			return openTUIMCPOAuthReset(deps.mcpMgr, cfg, auth.DefaultStore(), server)
+		},
+		OnMCPDelete: func(server string) error {
+			return openTUIMCPDelete(context.Background(), deps.mcpMgr, cfg, auth.DefaultStore(), server)
+		},
+		MCPOAuthProvider: func(server string) tui2.MCPOAuthHealth {
+			return openTUIMCPOAuthHealth(auth.DefaultStore(), server)
+		},
 		IMProvider: func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr, workingDir, storeDir) },
 		OnIMAction: func(action, name string) (int, error) {
 			return openTUIIMAction(cfg, deps.imMgr, action, name, workingDir)

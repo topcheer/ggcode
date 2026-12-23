@@ -338,6 +338,26 @@ type MCPServerConfigInfo struct {
 	Headers map[string]string
 }
 
+// MCPOAuthPrompt is what the host shows the user while a login waits for
+// them: the verification URL, the device user code ("" for the browser
+// auth-code flow), and non-fatal notes (dynamic client registration health).
+type MCPOAuthPrompt struct {
+	VerifyURL, UserCode string
+	OpenErr             error  // the host could not open the browser itself (nil = not tried / ok)
+	Note                string // trUI'd by the shell when it is one of the known notes
+	// ExpiresIn is how long the device code stays valid, counted from the
+	// moment the prompt arrives (0 = the host did not say); the panel shows
+	// the remaining time while it waits.
+	ExpiresIn time.Duration
+}
+
+// MCPOAuthHealth is the panel's view of a server's stored token - never the token.
+type MCPOAuthHealth struct {
+	Authorized, Expired bool
+	ExpiresAt           time.Time
+	HasRefresh          bool
+}
+
 // IMAdapterConfigInfo is the editable configuration of one IM adapter.
 // Extra carries the platform fields plus every unknown extra key; Env carries
 // the adapter's env block (S4#21). The form never echoes a secret-looking

@@ -21,6 +21,9 @@ func mdCodeBlock(text string) string {
 func (s *Shell) mcpDetailMarkdown(info MCPInfo) string {
 	var b strings.Builder
 	b.WriteString("## " + info.Name + "\n\n")
+	// The login banner leads: for a server that needs authentication it is
+	// the one thing the user came for.
+	b.WriteString(s.mcpOAuthBanner(info))
 	b.WriteString(mdField(s.trUI("status"), s.mcpStatusSummary(info)))
 	b.WriteString(mdField(s.trUI("transport"), info.Transport))
 	if info.OAuthRequired {
@@ -28,6 +31,13 @@ func (s *Shell) mcpDetailMarkdown(info MCPInfo) string {
 	}
 	if info.Pending {
 		b.WriteString(mdField(s.trUI("auth"), s.trUI("pending authentication")))
+	}
+	if s.mcpOAuth[info.Name] == nil && !info.OAuthRequired {
+		// A server that holds a token shows its health; a login in progress
+		// or a server asking for one shows it in the banner instead.
+		if h := s.mcpOAuthHealthText(info.Name, false); h != "" {
+			b.WriteString(mdField(s.trUI("auth"), h))
+		}
 	}
 	if info.Migrated {
 		b.WriteString(mdField(s.trUI("source"), s.trUI("migrated")))

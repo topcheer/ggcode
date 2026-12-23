@@ -125,8 +125,12 @@ func NewOAuthHandler(serverName, serverURL string, store *auth.Store) *OAuthHand
 	}
 }
 
+// LegacyProviderID is the per-server key OAuth tokens are saved under
+// ("mcp:<serverName>"); it takes priority over the shared issuer|resource key.
+func LegacyProviderID(serverName string) string { return "mcp:" + serverName }
+
 func (h *OAuthHandler) legacyProviderID() string {
-	return "mcp:" + h.serverName
+	return LegacyProviderID(h.serverName)
 }
 
 func (h *OAuthHandler) providerID() string {

@@ -200,9 +200,21 @@ type Options struct {
 	OnTurnComplete    func()
 	// OnTurnFinished reports how the run ended (failed or canceled by the
 	// user); hosts use it for receipts and presence (LAN chat busy flag).
-	OnTurnFinished    func(failed, canceled bool)
-	MCPProvider       func() []MCPInfo
-	OnMCPAction       func(action, name string) error
+	OnTurnFinished func(failed, canceled bool)
+	MCPProvider    func() []MCPInfo
+	OnMCPAction    func(action, name string) error
+	// OnMCPOAuthLogin runs one MCP OAuth login. It is BLOCKING: the /mcp panel
+	// calls it from a goroutine with a ctx it cancels when the panel closes,
+	// and the host reports the verification URL / device code back through
+	// prompt while it waits for the user. A nil error means the token is
+	// stored and the host has reconnected the server.
+	OnMCPOAuthLogin func(ctx context.Context, server string, prompt func(MCPOAuthPrompt)) error
+	// OnMCPOAuthReset deletes a server's stored tokens and forces a re-auth
+	// (synchronous).
+	OnMCPOAuthReset func(server string) error
+	// OnMCPDelete uninstalls a server; the panel confirms first.
+	OnMCPDelete       func(server string) error
+	MCPOAuthProvider  func(server string) MCPOAuthHealth
 	IMProvider        func() []IMAdapterInfo
 	IMPairingProvider func() *IMPairingInfo
 	OnIMAction        func(action, name string) (int, error) // batch actions ("mute-all" etc.) use name "" and report the count (S4#19)
@@ -554,8 +566,18 @@ type Shell struct {
 	agentEventSink func(provider.StreamEvent)
 	agentDoneSent  map[string]bool
 
-	mcpPanel               *listPanelState
-	mcpInfos               []MCPInfo
+	mcpPanel *listPanelState
+	mcpInfos []MCPInfo
+	// mcpOAuth holds the login flows the /mcp panel started, by server name
+	// (nil = none). UI-goroutine only; the login itself runs in safego.Go
+	// and reports through s.ui. mcpOAuthSig is the flow signature the Poll
+	// ticker last rendered; mcpConfirmDlg is the reset-auth / uninstall
+	// confirmation; mcpKeepFlowsOnClose is set by OpenMCPForm so the edit
+	// form's close/reopen round trip does not cancel a login in progress.
+	mcpOAuth               map[string]*mcpOAuthFlow
+	mcpOAuthSig            string
+	mcpConfirmDlg          *widgets.Dialog
+	mcpKeepFlowsOnClose    bool
 	imPanel                *listPanelState
 	imInfos                []IMAdapterInfo
 	imLastPairingSignature string
