@@ -68,7 +68,9 @@ registers as a new `CueFamily` case plus a poll hook — no schema change
   for activity inside the mutation, so two seats cannot double-fire.
 - Zero-config default behavior is unchanged: with no captured intentions the
   engine polls an empty store and emits nothing; wiring is additive at the
-  three construction sites (root, daemon, wailskit).
+  three construction sites (daemon, wailskit, tui2 - the default TUI, where
+  a fired cue is submitted through the shell like a cron firing rather than
+  through the session scheduler's emit).
 
 ## Keyed layer landed shape (#5698)
 
