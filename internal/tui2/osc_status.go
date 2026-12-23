@@ -71,6 +71,15 @@ func oscRecord(state, kind, msg string) string {
 	return b.String()
 }
 
+// emit writes one record to stdout synchronously and without a lock, by
+// design (legacy-identical): every caller is the UI goroutine - the shell's
+// state transitions (run start / turn end / approval, question and diff
+// dialogs) - so records stay in event order and never interleave. A
+// flow-controlled terminal (a stopped multiplexer pane, a full pipe) stalls
+// the UI loop until the write drains, exactly as the legacy TUI did. Never
+// call emit (or the idle/working/done/failed/blocked helpers) from another
+// goroutine: that is what would introduce interleaved records and the race
+// on writes (#6215 review).
 func (o *oscStatus) emit(state, kind, msg string) {
 	if o == nil || !o.enabled || oscIsTTY == nil || !oscIsTTY() {
 		return

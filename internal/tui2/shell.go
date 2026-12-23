@@ -1678,6 +1678,9 @@ func (s *Shell) Run() error {
 			if s.closed != nil {
 				close(s.closed)
 			}
+			// A statusline follow-up coalesced while the last refresh was in
+			// flight must not spawn after the TUI is gone (#6215 review).
+			s.statusLine.stop()
 		})
 	}()
 	return s.app.Run()

@@ -37,6 +37,9 @@ func TestStartOpenTUIWatchTriggersFiresIntoTheScheduler(t *testing.T) {
 	cfg := &config.Config{Watch: []config.WatchTriggerConfig{{
 		Globs:  []string{"watched.txt"},
 		Prompt: "watched: {files}",
+		// The 10 s default cooldown would still be active in the after-stop
+		// window below, so a no-op stop could never fire there (#6215 review).
+		CooldownSec: 1,
 	}}}
 	stop := startOpenTUIWatchTriggers(cfg, dir, scheduler)
 	if stop == nil {
@@ -68,7 +71,10 @@ func TestStartOpenTUIWatchTriggersFiresIntoTheScheduler(t *testing.T) {
 	case <-time.After(2500 * time.Millisecond):
 	}
 
-	// Stopped on exit: a later change never fires.
+	// Stopped on exit: a later change never fires. The window spans two poll
+	// intervals (2 s each) plus margin, and the 1 s cooldown has long elapsed,
+	// so a poller that survived stop() fires twice over in it (first poll
+	// marks the change pending, second fires) - this assertion can fail.
 	stop()
 	if err := os.WriteFile(file, []byte("v3-longer"), 0o644); err != nil {
 		t.Fatal(err)
@@ -76,7 +82,7 @@ func TestStartOpenTUIWatchTriggersFiresIntoTheScheduler(t *testing.T) {
 	select {
 	case p := <-fired:
 		t.Fatalf("fired after stop: %q", p)
-	case <-time.After(2500 * time.Millisecond):
+	case <-time.After(5500 * time.Millisecond):
 	}
 }
 
