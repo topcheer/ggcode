@@ -374,12 +374,12 @@ func TestStatusLineBarRendersAboveTheComposerAtRunBoundaries(t *testing.T) {
 func TestStatusLineRunnerStopDropsPendingFollowUp(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan string, 4)
-	var mu sync.Mutex
-	var delivered []string
+	// The runner clears `running` before it calls deliver, so idle does not
+	// mean delivered: wait on the delivery itself (#6232 review - the slice
+	// read raced the deliver call and flaked under -race at load).
+	delivered := make(chan string, 4)
 	r := newStatusLineRunner("unused", time.Second, func(text string, _ bool) {
-		mu.Lock()
-		defer mu.Unlock()
-		delivered = append(delivered, text)
+		delivered <- text
 	})
 	r.run = func(_ string, payload statusLinePayload, _ time.Duration) (string, bool) {
 		entered <- payload.SessionID
@@ -413,11 +413,18 @@ func TestStatusLineRunnerStopDropsPendingFollowUp(t *testing.T) {
 		t.Fatalf("a follow-up spawned after stop(): %q", got)
 	default:
 	}
-	mu.Lock()
-	got := strings.Join(delivered, "|")
-	mu.Unlock()
-	if got != "A" {
-		t.Fatalf("delivered = %q, want only the in-flight A", got)
+	select {
+	case got := <-delivered:
+		if got != "A" {
+			t.Fatalf("delivered %q, want only the in-flight A", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the in-flight invocation never delivered its outcome after stop()")
+	}
+	select {
+	case got := <-delivered:
+		t.Fatalf("a second delivery after stop(): %q", got)
+	default:
 	}
 	if _, running, spawns := r.snapshot(); running || spawns != 1 {
 		t.Fatalf("after stop: running=%v spawns=%d, want idle with 1 spawn", running, spawns)
