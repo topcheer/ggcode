@@ -683,6 +683,25 @@ var zhUIStrings = map[string]string{
 	"%s finished (%s)":   "%s 已完成（%s）",
 	"%s (%s)":            "%s（%s）",
 	"%s asks this agent": "%s 请求本代理",
+	// WeChat QR login (S4#12, legacy internal/tui/i18n_wechat.go wording)
+	"a scan QR to log in":                        "a 扫码登录",
+	"Scan QR to log in":                          "扫码登录",
+	"Requesting WeChat login QR...":              "正在请求微信登录二维码…",
+	"Scan QR Code with WeChat":                   "请用微信扫描二维码",
+	"Scanned! Waiting for confirmation...":       "已扫码！等待确认中...",
+	"Poll error: ":                               "轮询错误：",
+	"Poll failed %d times, stopped: %v":          "轮询失败 %d 次，已停止：%v",
+	"QR auth ended (%s). Press 'a' to restart.":  "扫码授权已结束（%s）。按 'a' 重新开始。",
+	"WeChat QR request failed: ":                 "微信二维码请求失败：",
+	"WeChat QR request failed":                   "微信二维码请求失败",
+	"WeChat QR render failed: ":                  "微信二维码渲染失败：",
+	"WeChat QR render failed":                    "微信二维码渲染失败",
+	"WeChat QR login is unavailable":             "微信扫码登录不可用",
+	"WeChat Bot authorized successfully! (%s)":   "微信机器人授权成功！（%s）",
+	"WeChat Bot authorized, but saving failed: ": "微信机器人已授权，但保存失败：",
+	"WeChat Bot authorized, but saving failed":   "微信机器人已授权，但保存失败",
+	"WeChat Bot authorized":                      "微信机器人已授权",
+	"WeChat QR login failed":                     "微信二维码登录失败",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or

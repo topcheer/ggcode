@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -42,6 +43,21 @@ func imAdapterRunning(mgr imSaveRuntime, name string) bool {
 		}
 	}
 	return false
+}
+
+// openTUIIMSaveDeps is the save wiring the IM form and the WeChat QR login
+// share: the config, the runtime (nil = no IM runtime) and the named start.
+func openTUIIMSaveDeps(cfg *config.Config, mgr *im.Manager, workingDir string) imSaveDeps {
+	var runtime imSaveRuntime
+	if mgr != nil {
+		runtime = mgr
+	}
+	return imSaveDeps{
+		cfg: cfg, mgr: runtime, workingDir: workingDir,
+		startNamed: func(name string) error {
+			return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, mgr)
+		},
+	}
 }
 
 // saveOpenTUIIMAdapter persists the IM form and restarts the adapter (S4#21).

@@ -1646,16 +1646,10 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return out
 		},
 		OnIMSave: func(original string, in tui2.IMAdapterConfigInfo) error {
-			var imMgr imSaveRuntime
-			if deps.imMgr != nil {
-				imMgr = deps.imMgr
-			}
-			return saveOpenTUIIMAdapter(imSaveDeps{
-				cfg: cfg, mgr: imMgr, workingDir: workingDir,
-				startNamed: func(name string) error {
-					return im.StartNamedAdapter(context.Background(), cfg.IMSnapshot(), name, deps.imMgr)
-				},
-			}, original, in)
+			return saveOpenTUIIMAdapter(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), original, in)
+		},
+		OnIMWechatConfirm: func(name, botToken string) (string, error) {
+			return confirmOpenTUIWechatLogin(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), name, botToken)
 		},
 		OnIMDelete: func(name string) error {
 			if deps.imMgr != nil {
@@ -1762,6 +1756,14 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			// Provider-aware: QQ share link, WhatsApp login QR, Signal
 			// device-link QR or the bot's contact link (#6168).
 			return tui2.ResolveIMQR(context.Background(), imQRDeps(deps.imMgr, cfg, workingDir), name)
+		},
+		// WeChat QR login (S4#12): iLink's QR + status polls; the base URL is the
+		// selected adapter's, or the public host when there is none yet.
+		OnIMWechatQR: func(name string) (string, string, error) {
+			return im.WechatRequestQRCode(context.Background(), imAdapterExtraString(cfg, name, "base_url"))
+		},
+		OnIMWechatPoll: func(name, token string) (string, string, error) {
+			return im.WechatPollQRCode(context.Background(), imAdapterExtraString(cfg, name, "base_url"), token)
 		},
 		PluginProvider: func() []tui2.PluginInfo { return openTUIPluginInfos(deps.pluginMgr) },
 		TaskProvider: func() []tui2.TaskInfo {

@@ -254,6 +254,15 @@ type Options struct {
 	OnIMClearChannel  func(name string) error
 	OnIMQR            func(name string) (IMQRSource, error)
 	OnIMPairingReject func() error
+	// WeChat QR login (legacy `a` on /wechat, S4#12): OnIMWechatQR requests a
+	// login QR for the adapter ("" = none selected) and returns the QR image
+	// content plus the poll token; OnIMWechatPoll reports its status
+	// (wait/scanned/confirmed/other) against the same adapter's base URL;
+	// OnIMWechatConfirm persists a confirmed bot token (creating the adapter
+	// when name is "") and returns the name used.
+	OnIMWechatQR      func(name string) (qr string, token string, err error)
+	OnIMWechatPoll    func(name, token string) (status, botToken string, err error)
+	OnIMWechatConfirm func(name, botToken string) (adapterName string, err error)
 	// IMOutputModeProvider reports the global output mode ("" = verbose); the
 	// /im panel shows it and o cycles it through OnIMOutputMode. O cycles the
 	// selected adapter's own override through OnIMAdapterOutputMode ("" =
@@ -541,8 +550,10 @@ type Shell struct {
 	imLastPairingSignature string
 	imVisibleAdapters      int
 	qrDlg                  *widgets.Dialog
-	imQRPending            string // adapter whose QR is resolving off the UI goroutine ("" when idle)
-	imPairLastCode         string // last pairing code the dialog showed: typed after Esc it is still recognised (#6168)
+	qrSubtitle             *widgets.Text       // the open QR dialog's status line (setQRDialogSubtitle)
+	imQRPending            string              // adapter whose QR is resolving off the UI goroutine ("" when idle)
+	imWechatLogin          *imWechatLoginState // a WeChat QR login polling while its dialog is up; nil when idle
+	imPairLastCode         string              // last pairing code the dialog showed: typed after Esc it is still recognised (#6168)
 	imPairLastAt           time.Time
 	sharePanel             *connectionPanelState
 	webuiPanel             *connectionPanelState

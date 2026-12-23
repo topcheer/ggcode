@@ -80,12 +80,18 @@ func imPanelActionForKey(key string) string {
 }
 
 // imPanelHintText renders the footer hint from imPanelKeybinds so the hint and
-// the actual key bindings share one source of truth.
-func (s *Shell) imPanelHintText(count, total int) string {
+// the actual key bindings share one source of truth. extra hints (the WeChat
+// login's `a`, only when it applies) go after the per-adapter keys.
+func (s *Shell) imPanelHintText(count, total int, extra ...string) string {
 	parts := make([]string, 0, len(imPanelKeybinds)+6)
 	parts = append(parts, fmt.Sprintf("%d/%d", count, total), s.trUI("adapters"), s.imGlobalOutputModeHint(), s.trUI("tab list"))
 	for _, kb := range imPanelKeybinds {
 		parts = append(parts, s.trUI(kb.hint))
+	}
+	for _, key := range extra {
+		if key != "" {
+			parts = append(parts, key)
+		}
 	}
 	for _, kb := range imPanelBatchKeybinds {
 		parts = append(parts, s.trUI(kb.hint))
@@ -302,7 +308,7 @@ func (s *Shell) openIMPanel(initialQuery string) {
 			if count > s.imVisibleAdapters {
 				count = s.imVisibleAdapters
 			}
-			return s.imPanelHintText(count, len(s.imInfos))
+			return s.imPanelHintText(count, len(s.imInfos), s.imWechatLoginHintKey(initialQuery))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			if imIsSectionHeader(item.ID) {
@@ -333,6 +339,14 @@ func (s *Shell) openIMPanel(initialQuery string) {
 				return false
 			}
 			switch ev.Rune {
+			case 'a', 'A':
+				// WeChat QR login (legacy `a`, S4#12): the selected wechat adapter,
+				// or a new one when the panel is scoped to wechat (/wechat).
+				if name, ok := s.imWechatLoginTarget(pl, ok, item); ok {
+					s.startIMWechatLogin(name)
+					return true
+				}
+				return false
 			case 'n', 'N':
 				s.imAddAdapter()
 				return true
@@ -944,10 +958,18 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 			return ""
 		},
 		Hint: func(n int) string {
-			if len(cfgs) == 0 {
-				return s.trUI("no adapters configured for this platform") + " · " + s.trUI("n new") + " · " + s.trUI("esc close")
+			keys := []string{s.trUI("n new")}
+			if spec.ID == "wechat" {
+				// The QR login needs no adapter: with none configured it creates the first one (S4#12).
+				keys = append([]string{s.trUI("a scan QR to log in")}, keys...)
 			}
-			return fmt.Sprintf("%d/%d %s · %s · %s · %s · %s · %s", n, len(cfgs), s.trUI("adapters"), s.trUI("tab list"), s.trUI("enter mute/unmute"), s.trUI("n new"), s.trUI("q QR"), s.trUI("esc close"))
+			if len(cfgs) == 0 {
+				return s.trUI("no adapters configured for this platform") + " · " + strings.Join(keys, " · ") + " · " + s.trUI("esc close")
+			}
+			parts := []string{fmt.Sprintf("%d/%d", n, len(cfgs)), s.trUI("adapters"), s.trUI("tab list"), s.trUI("enter mute/unmute")}
+			parts = append(parts, keys...)
+			parts = append(parts, s.trUI("q QR"), s.trUI("esc close"))
+			return strings.Join(parts, " · ")
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.imPanelAction("mute", item.ID)
@@ -960,6 +982,17 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 				return false
 			}
 			switch ev.Rune {
+			case 'a', 'A':
+				if spec.ID != "wechat" {
+					return false
+				}
+				// Legacy `a`: scan a login QR; with no adapter selected the host creates one (S4#12).
+				name := ""
+				if item, ok := pl.selected(); ok {
+					name = item.ID
+				}
+				s.startIMWechatLogin(name)
+				return true
 			case 'n', 'N':
 				s.openIMFormFor(spec, "", true, spec.ID)
 				return true
@@ -986,7 +1019,7 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 		},
 		PollInterval: 4 * time.Second,
 		OnClose:      func() { s.imPanel = nil },
-		Actions: []listPanelAction{
+		Actions: append([]listPanelAction{
 			{
 				Label:   func(pl *listPanelState) string { return "New " + spec.Title + " adapter" },
 				OnClick: func(pl *listPanelState) { s.openIMFormFor(spec, "", true, spec.ID) },
@@ -1069,9 +1102,29 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 					}
 				},
 			},
-		},
+		}, s.imPlatformExtraActions(spec)...),
 	})
 	s.imPanel = p
+}
+
+// imPlatformExtraActions lists the footer actions only one platform has, so
+// the generic panel does not grow a button per platform: WeChat's QR login
+// (legacy `a`, S4#12).
+func (s *Shell) imPlatformExtraActions(spec imPlatformSpec) []listPanelAction {
+	var out []listPanelAction
+	if spec.ID == "wechat" {
+		out = append(out, listPanelAction{
+			Label: func(*listPanelState) string { return s.trUI("Scan QR to log in") },
+			OnClick: func(pl *listPanelState) {
+				name := ""
+				if item, ok := pl.selected(); ok {
+					name = item.ID
+				}
+				s.startIMWechatLogin(name)
+			},
+		})
+	}
+	return out
 }
 
 func (s *Shell) imInfoByName(name string) *IMAdapterInfo {

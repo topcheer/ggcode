@@ -200,14 +200,21 @@ func (a *WechatAdapter) Close() error {
 	return nil
 }
 
-func (a *WechatAdapter) AuthenticateQRCode(ctx context.Context) (qrcode string, imgBase64 string, err error) {
-	url := a.baseURL + ilinkGetQRCodePath + "?bot_type=3"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// wechatQRClient serves the QR login requests, which have no adapter behind
+// them yet: the adapter is only created once the user confirms on the phone.
+var wechatQRClient = util.NewInsecureAwareClient(15 * time.Second)
+
+// WechatRequestQRCode asks iLink for a login QR (the legacy wechat panel's
+// `a`): token identifies the pending authorization for WechatPollQRCode and
+// imgContent is what the QR encodes. baseURL "" is the public iLink host; a
+// configured adapter passes its base_url (tui2-retirement S4#12).
+func WechatRequestQRCode(ctx context.Context, baseURL string) (token, imgContent string, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wechatQRURL(baseURL, ilinkGetQRCodePath)+"?bot_type=3", nil)
 	if err != nil {
 		return "", "", fmt.Errorf("create qrcode request: %w", err)
 	}
-	a.setCommonHeaders(req, "")
-	resp, err := a.httpClient.Do(req)
+	setWechatHeaders(req, "")
+	resp, err := wechatQRClient.Do(req)
 	if err != nil {
 		return "", "", fmt.Errorf("qrcode request: %w", err)
 	}
@@ -220,20 +227,22 @@ func (a *WechatAdapter) AuthenticateQRCode(ctx context.Context) (qrcode string, 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return "", "", fmt.Errorf("decode qrcode response: %w", err)
 	}
-	if result.QRCode == "" {
+	if strings.TrimSpace(result.QRCode) == "" {
 		return "", "", fmt.Errorf("empty qrcode token in response")
 	}
 	return result.QRCode, result.QRCodeImgContent, nil
 }
 
-func (a *WechatAdapter) PollQRCodeStatus(ctx context.Context, qrcode string) (status string, botToken string, err error) {
-	url := a.baseURL + ilinkGetQRCodeStatus + "?qrcode=" + qrcode
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// WechatPollQRCode reports the state of a QR login: "wait" or "" until the
+// phone saw it, "scanned" once it did, "confirmed" together with the bot
+// token once the user approved; any other status means the login ended.
+func WechatPollQRCode(ctx context.Context, baseURL, token string) (status, botToken string, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wechatQRURL(baseURL, ilinkGetQRCodeStatus)+"?qrcode="+token, nil)
 	if err != nil {
 		return "", "", fmt.Errorf("create status request: %w", err)
 	}
-	a.setCommonHeaders(req, "")
-	resp, err := a.httpClient.Do(req)
+	setWechatHeaders(req, "")
+	resp, err := wechatQRClient.Do(req)
 	if err != nil {
 		return "", "", fmt.Errorf("status request: %w", err)
 	}
@@ -243,6 +252,24 @@ func (a *WechatAdapter) PollQRCodeStatus(ctx context.Context, qrcode string) (st
 		return "", "", fmt.Errorf("decode status response: %w", err)
 	}
 	return result.Status, result.BotToken, nil
+}
+
+// wechatQRURL is the iLink endpoint for a QR request; an empty base URL means
+// the public host.
+func wechatQRURL(baseURL, path string) string {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" {
+		baseURL = ilinkBaseURL
+	}
+	return baseURL + path
+}
+
+func (a *WechatAdapter) AuthenticateQRCode(ctx context.Context) (qrcode string, imgBase64 string, err error) {
+	return WechatRequestQRCode(ctx, a.baseURL)
+}
+
+func (a *WechatAdapter) PollQRCodeStatus(ctx context.Context, qrcode string) (status string, botToken string, err error) {
+	return WechatPollQRCode(ctx, a.baseURL, qrcode)
 }
 
 func (a *WechatAdapter) SetBotToken(token string) {
@@ -312,7 +339,7 @@ func (a *WechatAdapter) pollLoop(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("create getupdates request: %w", err)
 	}
-	a.setCommonHeaders(req, token)
+	setWechatHeaders(req, token)
 
 	resp, err := a.lpClient.Do(req)
 	if err != nil {
@@ -524,7 +551,7 @@ func (a *WechatAdapter) sendTextToUser(ctx context.Context, toUserID, content, c
 	if err != nil {
 		return fmt.Errorf("create sendmessage request: %w", err)
 	}
-	a.setCommonHeaders(req, token)
+	setWechatHeaders(req, token)
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
@@ -685,7 +712,7 @@ func (a *WechatAdapter) sendSingleImage(ctx context.Context, token, toUserID, co
 	if err != nil {
 		return fmt.Errorf("create image sendmessage request: %w", err)
 	}
-	a.setCommonHeaders(req, token)
+	setWechatHeaders(req, token)
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("send image: %w", err)
@@ -736,7 +763,7 @@ func (a *WechatAdapter) sendSingleChunk(ctx context.Context, token, toUserID, co
 	if err != nil {
 		return fmt.Errorf("create sendmessage request: %w", err)
 	}
-	a.setCommonHeaders(req, token)
+	setWechatHeaders(req, token)
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
@@ -814,7 +841,9 @@ func truncateWechatBytes(s string, maxBytes int) string {
 	return s[:maxBytes]
 }
 
-func (a *WechatAdapter) setCommonHeaders(req *http.Request, token string) {
+// setWechatHeaders is the header set every iLink request carries, bot token or
+// not (the QR login has no token yet).
+func setWechatHeaders(req *http.Request, token string) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("AuthorizationType", "ilink_bot_token")
 	var buf [4]byte
