@@ -180,21 +180,7 @@ func (s *Shell) OpenModelDropdown(anchor *core.Node) {
 		s.toast("No configured models are available", s.theme.Warning)
 		return
 	}
-	items := make([]widgets.SelectItem, 0, len(s.modelOptions)+1)
-	selected := 0
-	for i, opt := range s.modelOptions {
-		cur := s.isCurrentModel(opt)
-		if cur {
-			selected = len(items)
-		}
-		items = append(items, widgets.SelectItem{
-			ID:          fmt.Sprintf("model-%d", i),
-			Label:       opt.Model,
-			Description: s.modelOptionDetail(opt, cur),
-			Disabled:    opt.KeyMissing,
-		})
-	}
-	items = append(items, widgets.SelectItem{ID: "model.picker", Label: s.trUI("Search models…"), Description: s.trUI("filter · vendors · endpoints")})
+	items, selected := s.modelDropdownItems()
 	panel, border, sel, hover, desc := s.dropdownStyles()
 	d := widgets.NewDropdown(widgets.DropdownOptions{
 		ID:            "tui2.status.model.dropdown",
@@ -208,6 +194,7 @@ func (s *Shell) OpenModelDropdown(anchor *core.Node) {
 		SelectedStyle: sel,
 		HoverStyle:    hover,
 		Description:   desc,
+		OnClose:       func() { s.modelDropdown = nil },
 		OnSelect: func(item widgets.SelectItem, _ int) {
 			if item.ID == "model.picker" {
 				s.OpenModelPicker()
@@ -220,7 +207,32 @@ func (s *Shell) OpenModelDropdown(anchor *core.Node) {
 			s.switchModel(s.modelOptions[i])
 		},
 	})
-	s.openDropdown(d, anchor)
+	if !s.openDropdown(d, anchor) {
+		return
+	}
+	s.modelDropdown = d
+}
+
+// modelDropdownItems builds the status-bar dropdown rows from modelOptions:
+// one row per option (key-missing rows disabled) plus the "Search models…" entry
+// that opens the full picker. selected is the row of the current model.
+func (s *Shell) modelDropdownItems() (items []widgets.SelectItem, selected int) {
+	items = make([]widgets.SelectItem, 0, len(s.modelOptions)+1)
+	selected = 0
+	for i, opt := range s.modelOptions {
+		cur := s.isCurrentModel(opt)
+		if cur {
+			selected = len(items)
+		}
+		items = append(items, widgets.SelectItem{
+			ID:          fmt.Sprintf("model-%d", i),
+			Label:       opt.Model,
+			Description: s.modelOptionDetail(opt, cur),
+			Disabled:    opt.KeyMissing,
+		})
+	}
+	items = append(items, widgets.SelectItem{ID: "model.picker", Label: s.trUI("Search models…"), Description: s.trUI("filter · vendors · endpoints")})
+	return items, selected
 }
 
 // OpenModeDropdown opens the permission-mode switcher (supervised / bypass)

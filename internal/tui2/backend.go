@@ -122,6 +122,31 @@ type SettingInfo struct {
 	Value string
 }
 
+// ConnectInfo is one row of the /connect page: an endpoint of a vendor. It never carries a key value.
+type ConnectInfo struct {
+	Vendor, VendorName, Endpoint, EndpointName string
+	Protocol, BaseURL, AuthType                string
+	KeyStatus                                  string // "key ready" | "vendor key" | "key missing" | "oauth" | "connected" | "not connected" (translated by the shell)
+	KeyEnvVar                                  string // environment variable NAME the key comes from, "" when none
+	Models                                     []string
+	ContextWindow, MaxTokens                   int
+	Active                                     bool // current vendor/endpoint selection
+	SupportsDiscovery                          bool
+	Deletable                                  bool // false for built-in / login-based vendors
+}
+
+// ConnectConfigInfo is one save from the /connect forms.
+type ConnectConfigInfo struct {
+	Mode                                       string // "vendor" (new vendor + its first endpoint) | "endpoint" (new endpoint) | "key" | "url" | "limits" | "models"
+	Vendor, VendorName, Endpoint, EndpointName string
+	Protocol, BaseURL                          string
+	APIKey                                     string `json:"-"` // "" = keep the current key (unless ClearKey); never serialized - it is the typed secret
+	ClearKey                                   bool   // remove the key (endpoint scope, or vendor scope when VendorScoped)
+	VendorScoped                               bool   // Mode "key": edit the vendor-level key
+	Models                                     []string
+	ContextWindow, MaxTokens                   int
+}
+
 // SessionSearchHit is one cross-session content match shown by /search.
 type SessionSearchHit struct {
 	SessionID string

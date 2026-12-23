@@ -285,6 +285,38 @@ func (s *Shell) updateModelPickerHint() {
 	}
 }
 
+// SetModelOptions replaces the picker's option snapshot. modelOptions is read
+// by the /model picker (filterModels / highlightedModelOption), the status-bar
+// dropdown (OpenModelDropdown) and the onboarding summary, all of which take a
+// copy in New() - a vendor or model added through /connect stayed invisible
+// until restart. The host calls this after every connect save/delete; the call
+// is marshalled onto the UI goroutine because the host's callbacks run on the
+// UI thread already in practice, but a background save may not. An open picker
+// is re-filtered around its current query (selection kept when the model still
+// exists), and an open status dropdown has its rows rebuilt in place.
+func (s *Shell) SetModelOptions(opts []ModelOption) {
+	if s == nil {
+		return
+	}
+	apply := func() {
+		s.modelOptions = append([]ModelOption(nil), opts...)
+		if s.modelOpen && s.modelIn != nil && s.modelSel != nil {
+			// Re-run the filter: the cursor lands on the current model like a
+			// fresh open does, so a newly added current model is selected.
+			s.filterModels(s.modelIn.Value())
+		}
+		if s.modelDropdown != nil {
+			items, selected := s.modelDropdownItems()
+			s.modelDropdown.SetItems(items)
+			s.modelDropdown.Select.SetSelected(selected)
+		}
+		if s.onboardPanel != nil {
+			s.onboardPanel.refresh(true)
+		}
+	}
+	s.ui(apply)
+}
+
 // logoutHighlightedVendor drops ggcode's login of the highlighted login-based
 // vendor (ctrl+x). It reports whether the key was consumed: a vendor without
 // a login to drop leaves the key alone.
