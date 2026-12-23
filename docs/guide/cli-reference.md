@@ -144,7 +144,7 @@ ggcode im bindings                     # List channel bindings
 ggcode im bind <adapter>               # Bind a channel to an adapter
 ggcode im unbind [<adapter>]           # Unbind a channel
 ggcode im pair <adapter>               # Start interactive pairing
-ggcode im share                        # Generate a PrivateClaw share link
+ggcode im share                        # Stub: create and share a PrivateClaw session with /pc in the TUI
 ```
 
 Binding options:

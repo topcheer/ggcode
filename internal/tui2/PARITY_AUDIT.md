@@ -66,7 +66,7 @@ Remaining gaps and owners are tracked in `UX_MATRIX.md`.
 | `/nick` | done (live lanchat.Hub SetNickRole) |
 | `/nostr` | superseded-by `/im` (Nostr platform wizard) |
 | `/notify` | done (mode/bell/desktop/min_duration persisted to config) |
-| `/pc` | superseded-by `/im` (PrivateClaw platform wizard) |
+| `/pc` | done (`/pc`, A9: PrivateClaw relay sessions over the existing client) |
 | `/pin-session` | superseded-by `/pin` |
 | `/qq` | superseded-by `/im` (QQ platform wizard) |
 | `/reflect` | done (project auto-memory reflection) |

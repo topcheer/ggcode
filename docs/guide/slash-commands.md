@@ -61,6 +61,7 @@ Slash commands are typed directly in the chat input within the TUI.
 |---------|-------------|
 | `/mcp` | Show MCP server status |
 | `/im` | Show IM adapter status |
+| `/pc` | (also `/privateclaw`) Open the PrivateClaw sessions page: list relay sessions, create 1:1 or group sessions, show the invite QR, renew, close (confirm), bind the workspace to a session. See [PrivateClaw](./privateclaw.md). |
 | `/skills` | Manage skills. The agent can also search skills by keyword via the skill tool (prefix `?`, e.g. `"?deploy"`). |
 | `/skill suggest` | List the skill suggestions recorded by the `skill_suggest` gate (a workflow that succeeded twice) |
 | `/skill accept <n> [confirm\|draft] [name]` | Preview suggestion `<n>` as a `SKILL.md` scaffold; `confirm` writes it to `.ggcode/skills/<name>/SKILL.md` and consumes the suggestion line, `draft` asks the agent to distil the suggestion into a skill draft instead |

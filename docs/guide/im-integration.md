@@ -22,6 +22,7 @@ Connect ggcode to instant messaging platforms so you can send prompts and receiv
 | Synology Chat | `synology` | `url`, `token` |
 | Twitch | `twitch` | `token`, `client_id` |
 | WhatsApp | `whatsapp` | `phone_number` |
+| PrivateClaw | `privateclaw` | none (relay invite; optional `relay_base_url`) |
 
 ## Configuration
 
@@ -238,3 +239,7 @@ ggcode im share
 ```
 
 This mirrors the agent's output to the IM channel, allowing remote monitoring and interaction.
+
+For PrivateClaw, `ggcode im share` is a stub: open `/pc` in the TUI to create a
+relay session and scan its invite QR on the phone (see
+[PrivateClaw](./privateclaw.md)).
