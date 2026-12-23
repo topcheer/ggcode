@@ -61,7 +61,7 @@
 ### 应补（P2，可在删除旧 TUI 后排期）
 | 条目 | 处置 | 理由 |
 |---|---|---|
-| `S3#57` | P2 应补 | 审批对话框与按钮硬编码英文（dialogs.go:614/689-716），中文用户看到的是混合语言；先过 catalog 再谈多语言。 |
+| `S3#57` | P2 已排期（L1，多语言的前置） | 审批对话框与按钮硬编码英文（dialogs.go:614/689-716），中文用户看到的是混合语言；先过 catalog 再谈多语言。 |
 | `S5#10` `S2#24` `S5#37` `F3` | ✅ 已补（#6222） | provider/密钥/base URL/自定义模型的 TUI 内编辑：密钥轮换与增删 endpoint 没有任何 TUI 路径。做一张 tui2 原生的"连接与密钥"设置页即可；5 步新 vendor 向导（S5#38/S5#39）按需。 |
 | `S5#38` `S5#39` `S5#35` | ✅ 已补（#6222，单表单覆盖向导字段） | 新 vendor / 新 endpoint 向导；context window 与 max tokens 可编辑并持久化。 |
 | `S5#34` `S5#53` | P2 应补 | `/model` 无 DiscoverModels：配置里没有的模型不可见（onboarding 的模型步骤同样只列预设）。 |
@@ -89,7 +89,7 @@
 | `S4#9` | P2 应补 | Nostr 向导只填名字时不生成密钥/默认 relay，表单提示是假的。 **done（#6221）**（v1.3.311）：`/nostr` 表单空白私钥即生成（hex 持久化到 `extra.private_key`），已填写的私钥先经 `ValidateNostrPrivateKey` 校验，空白 relays 写入默认三件套（`relay.damus.io` / `nos.lol` / `relay.nostr.band`）；保存后以 "Nostr — Public Key" 对话框展示 npub 二维码（编码 `nostr:npub`），状态行与 toast 一次性给出 nsec（"已为 %s 生成密钥 — 请保存此 nsec: %s"），nsec 不进 transcript；适配器发布 ContactURI，`q` 可随时看联系二维码；既有无密钥适配器可用 "生成 Nostr 密钥" 动作补生成并重启。 |
 | `S4#10` | P2 应补 | Signal 向导缺 signal-cli REST 守护进程检查/安装步骤。 **done（#6225）**（发布说明见 PR 正文，合并入统一发布说明）：`/signal` 表单内置 "signal-cli Daemon" 状态行（检查中 / ✓ signal-cli-rest-api 可达 / ✕ 不可达 + 安装提示 / 正在安装 / 未在 PATH 中找到 docker），打开表单即对输入的 `base_url` 探测（`GET /v1/about`，3 s，UI 线程外），`r` 重新检查，`d` 通过 Docker 安装（仅当 PATH 上有 docker 才提供；命令 `docker run -d --name signal-cli-rest-api -p 8080:8080 -v signal-cli-config:/home/.local/share/signal-cli/ bbernhard/signal-cli-rest-api:latest`，120 s，完成后重新探测），守护进程状态不阻塞保存；中英文案沿用旧 TUI（"signal-cli 守护进程" / "检查中..." / "按 d 通过 Docker 安装，按 r 重新检查"）。 |
 | `S4#12` `S4#14` | P2 应补 | 微信扫码登录（iLink 二维码 + 轮询）缺，只能手填 bot_token——对中文用户是硬门槛；WhatsApp 向导缺（`/whatsapp` 落到未过滤的 `/im`，im_platforms.go 无 spec，复审补充）。 **done（#6221）**（v1.3.311）：`/wechat` `a`（"扫码登录"）向 iLink 请求登录二维码并每 1.5 s 轮询，scanned 原地更新状态行（"已扫码！等待确认中..."），confirmed 保存 bot_token（无适配器时创建 `wechat` / `wechat-N` 并启动；"微信机器人授权成功！（name）"），其它状态提示 "扫码授权已结束（%s）。按 'a' 重新开始。"，连续 8 次轮询失败或关闭对话框即停；im_platforms.go 新增 whatsapp spec（仅名称即可创建，store_dir / proxy 可选），`/whatsapp`、`/wa` 落到按平台过滤的面板，保存后自动打开运行中适配器给出的登录二维码（"适配器 %q 已创建 — 扫码配对"，未就绪时重试数秒）。 |
-| `S4#16` `F8` | P2 应补 | PrivateClaw `/pc` 会话管理（list/create/QR/renew/close/bind）在 tui2 零实现；PARITY_AUDIT 的 "superseded-by /im" 不成立。 |
+| `S4#16` `F8` | P2 保留（A9） | PrivateClaw `/pc` 会话管理（list/create/QR/renew/close/bind）在 tui2 零实现；PARITY_AUDIT 的 "superseded-by /im" 不成立。 |
 | `S5#12` | P2 应补 | LSP 状态（ready/unavailable + 安装）从 TUI 消失。 |
 | `S5#40` `S5#41` | P2 应补 | Copilot device login（含 enterprise URL）与 Claude OAuth login/logout 无 TUI 路径。 |
 | `S6#37` | ✅ 已补（#6215） | `watch:` 文件监听触发器静默不工作（配置存在、文档存在）。接线便宜（复用 cron emit）；否则删配置与文档。 |
@@ -136,7 +136,7 @@
 | `S1#80` | 已拆除/随决定拆除 | 主动 context-window 探测已随 #6179 删除；模型切换后 relay 目录刷新可并入 `/model` 发现（S5#34）。 |
 | `S1#22` | 噪音 | Ctrl+X tmux 菜单与 `GGCODE_TMUX_SETUP_LAYOUT` 启动布局：不迁（`/tmux enter\|attach` 见 P2）。复审纠正。 |
 | `S1#99` | 噪音 | tmux 命令面板（side pane tail 工具日志）。 |
-| `S1#100` `S5#63` `S5#64` | 需拍板 | 9 种语言（ja/ko/es/fr/de/ru/pt/vi/zh-TW）整体消失。旧目录只有 434-458/1292 键的覆盖，直接导入是半翻译界面。默认建议：不导入；先把审批/对话框全部过 catalog（S3#57），之后如需多语言用一次性 LLM 翻译生成完整目录再评估。 |
+| `S1#100` `S5#63` `S5#64` | 已拍板：排期 L1 → L2 | 9 种语言（ja/ko/es/fr/de/ru/pt/vi/zh-TW）整体消失。旧目录只有 434-458/1292 键的覆盖，直接导入是半翻译界面。默认建议：不导入；先把审批/对话框全部过 catalog（S3#57），之后如需多语言用一次性 LLM 翻译生成完整目录再评估。 |
 | `S2#6` `S5#44` | 噪音 | `/impersonate` 的预设/版本/自定义 header 编辑：tui2 明确不激活 impersonation header，属于开发调试特性；保留配置级能力即可。 |
 | `S2#13` | 噪音 | `/files` 列出 agent 改过的文件——命令名已被复用。 |
 | `S2#21` `S5#4` | 噪音 | `/export <id>` 导出任意会话：当前会话可导出到剪贴板。 |
@@ -155,8 +155,8 @@
 | `S5#60` | 噪音 | onboarding 的 `s` 跳过键。 |
 | `S6#63` | 噪音 | config 热重载的 UI 通知（探测重启已删；providerChanged 的表头刷新可顺手）。语言相关的 S5#65 已升为 P1。 |
 | `S6#78` `S6#82` | 噪音 | stdout 健康监控 / 启动 trace marks（开发诊断）。 |
-| `S6#38` | 需拍板 | Intentions 引擎（#5260，有 ADR 与文档）：`intention_*` 工具不在 tui2 注册表，已存意图静默失效。默认建议：接线（注册工具很便宜）；若用户认为该特性无人用则连引擎与文档一起退役。 |
-| `S6#39` | 需拍板 | idle maintenance / consolidation（"Sleep-Time Compute"，`cfg.idle`）：空闲时自动压缩/整理会消耗 token。默认建议：不迁，删除配置键与文档（与本轮"静默花费的启发式一律拆除"一致）。 |
+| `S6#38` | 已拍板：接线（D5） | Intentions 引擎（#5260，有 ADR 与文档）：`intention_*` 工具不在 tui2 注册表，已存意图静默失效。默认建议：接线（注册工具很便宜）；若用户认为该特性无人用则连引擎与文档一起退役。 |
+| `S6#39` | 已拍板：删除（D5） | idle maintenance / consolidation（"Sleep-Time Compute"，`cfg.idle`）：空闲时自动压缩/整理会消耗 token。默认建议：不迁，删除配置键与文档（与本轮"静默花费的启发式一律拆除"一致）。 |
 
 ### 随 Knight 整体拆除（用户决定）
 | 条目 | 处置 | 理由 |
@@ -192,7 +192,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | Phase 2 删除后按域排期（P2 → U5 U6 U9 U10 U11 U12；**进行中**，见 §6 末尾） | 连接与密钥页（F3 F4）、多席位工作台其余（S4#36 S5#45 S4#34 S4#38 S4#22）、IM 远程面补全（S4#12 S4#14 S4#9 S4#10 S4#18 S4#19）、移动端/WebUI 一致、终端集成、P2/P3 池 | 按 U 表逐项验收 |
 | Phase 3 删除 ✅（#6202 + #6205） | 移除 `internal/tui`、`cmd/ggcode/resume_picker.go`、`--tui` 开关（保留 `--plain`），`go.mod` 去掉 bubbletea/lipgloss 直接依赖；更新 `docs/design/tui2-default-migration.md`、`docs/guide/desktop-control-tool.md` 等引用；release note 把本文件 §2 的"噪音"与"已拆除"逐条列为**有意放弃** | `make verify-ci` 通过；`--plain`/dumb 终端首次运行向导可用 |
 
-## 5. 需要用户拍板（已给默认建议）
+## 5. 需要用户拍板（2026-12-23 已拍板）
 
 | 条目 | 问题 | 默认建议 |
 |---|---|---|
@@ -200,6 +200,15 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | S6#38 | Intentions 引擎（#5260）在 tui2 不注册 `intention_*` 工具，已存意图静默失效 | 接线：镜像 daemon.go 的 store + engine + RegisterIntentionTools 几行即可，store 是工作区级的；若确认无人用，则连引擎、ADR 与文档一起退役 |
 | S6#39 | idle maintenance / consolidation（`cfg.idle`，"Sleep-Time Compute"）在 tui2 从不运行 | 不迁；但若删除配置键，须在同一 PR 里删除 daemon 侧接线（`daemon.go` 的 ApplyIdleMaintenance）与 `docs/guide/configuration.md` 条目，否则 daemon 模式下该键仍然生效、release note 说谎。与本轮"静默花费的启发式一律拆除"一致 |
 | S4#16 F8 | PrivateClaw `/pc` 会话管理是否保留 | 保留（P2）：它是 PrivateClaw 产品面，统一 `/im` 面板无法创建/绑定/续期 PC 会话；若 PrivateClaw 有真实用户，它是现有 client 之上一个很小的 CRUD 面板，可提前进 Phase 1 |
+
+**决定（2026-12-23，用户）**：
+
+| 条目 | 决定 | 落地 |
+|---|---|---|
+| S1#100 S5#63 S5#64 | 恢复多语言，但不导入旧目录：先把审批/对话框全部过 catalog（`S3#57`），再用一次性 LLM 翻译生成**完整**目录并交叉校对 | L1：目录基础设施（按语言分文件、键集与 `zhUIStrings` 对齐的测试、`/lang` 接受 9 个代码）+ `S3#57` + zh-TW / ja / ko 首批；L2：es / fr / de / ru / pt / vi |
+| S6#38 | 接线：tui2 注册 `intention_*` 工具（镜像 daemon.go 的 store + engine + RegisterIntentionTools） | D5 |
+| S6#39 | 不迁；同一 PR 里删除 `cfg.idle` 配置键、daemon 侧接线（`ApplyIdleMaintenance`）与配置文档条目 | D5 |
+| S4#16 F8 | 保留为 P2：现有 client 之上一个小的 CRUD 面板（list / create / QR / renew / close / bind） | A9 |
 
 ## 6. 落地记录（Phase 0-3，2026-12-22 ~ 12-23）
 
