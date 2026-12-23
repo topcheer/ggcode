@@ -277,12 +277,18 @@ func TestSuggestionHelpers(t *testing.T) {
 }
 
 func TestCanonicalLanguage(t *testing.T) {
-	for in, want := range map[string]string{"zh": "zh", "zh-CN": "zh", "zh-TW": "zh", "CHINESE": "zh", "中文": "zh", "en": "en", "en-US": "en", "english": "en"} {
+	for in, want := range map[string]string{
+		"zh": "zh", "zh-CN": "zh", "zh-Hans": "zh", "CHINESE": "zh", "中文": "zh",
+		"zh-TW": "zh-TW", "zh-hk": "zh-TW", "tw": "zh-TW", "ja": "ja", "ja-JP": "ja", "ko": "ko", "ko-KR": "ko",
+		"en": "en", "en-US": "en", "english": "en",
+	} {
 		if got, ok := CanonicalLanguage(in); !ok || got != want {
 			t.Fatalf("CanonicalLanguage(%q) = %q, %v; want %q", in, got, ok, want)
 		}
 	}
-	for _, in := range []string{"ja", "fr", "", "klingon"} {
+	// The L2 codes have no catalog yet: tui2 must not accept them (only /lang
+	// explains them), and unknown codes stay rejected.
+	for _, in := range []string{"es", "fr", "de", "ru", "pt", "vi", "", "klingon"} {
 		if got, ok := CanonicalLanguage(in); ok {
 			t.Fatalf("CanonicalLanguage(%q) = %q, ok; tui2 cannot render it", in, got)
 		}
@@ -295,8 +301,12 @@ func TestCanonicalLanguage(t *testing.T) {
 		t.Fatalf("SetLanguage(zh-CN) left language %q, want zh", sh.language)
 	}
 	sh.SetLanguage("ja")
+	if sh.language != "ja" {
+		t.Fatalf("SetLanguage(ja) left language %q, want ja", sh.language)
+	}
+	sh.SetLanguage("fr")
 	if sh.language != "en" {
-		t.Fatalf("SetLanguage(ja) left language %q, want en", sh.language)
+		t.Fatalf("SetLanguage(fr) left language %q, want en", sh.language)
 	}
 }
 
@@ -321,14 +331,24 @@ func TestSettingsFormValidatesAndAppliesLanguage(t *testing.T) {
 	waitText(t, app, sim, "Configuration")
 	clickText(t, sim, app, "Edit settings")
 	waitForUI(t, app, "settings form open", func() bool { return sh.settingsForm != nil })
-	uiEval(t, app, func() bool { sh.settingsForm.language.SetValue("ja"); return true })
+	uiEval(t, app, func() bool { sh.settingsForm.language.SetValue("fr"); return true })
 	clickText(t, sim, app, "Save")
 	waitForUI(t, app, "unsupported language rejected", func() bool {
-		return sh.settingsForm != nil && strings.Contains(sh.settingsForm.errText.Value, "zh or en")
+		return sh.settingsForm != nil && strings.Contains(sh.settingsForm.errText.Value, "en, zh, zh-TW, ja, ko")
 	})
+	// A catalog language (ja) is saved under its canonical code and applied live.
+	uiEval(t, app, func() bool { sh.settingsForm.language.SetValue("ja-jp"); return true })
+	clickText(t, sim, app, "Save")
+	waitForUI(t, app, "ja saved and applied", func() bool {
+		return len(saved) == 1 && saved[0].Language == "ja" && sh.language == "ja" && sh.settingsForm == nil
+	})
+	typeAndEnter(sim, "/config")
+	waitText(t, app, sim, "Configuration")
+	clickText(t, sim, app, "Edit settings")
+	waitForUI(t, app, "settings form reopened", func() bool { return sh.settingsForm != nil })
 	uiEval(t, app, func() bool { sh.settingsForm.language.SetValue("zh-CN"); return true })
 	clickText(t, sim, app, "Save")
 	waitForUI(t, app, "language saved and applied", func() bool {
-		return len(saved) == 1 && saved[0].Language == "zh" && sh.language == "zh" && sh.settingsForm == nil
+		return len(saved) == 2 && saved[1].Language == "zh" && sh.language == "zh" && sh.settingsForm == nil
 	})
 }

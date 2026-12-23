@@ -19,7 +19,7 @@ func (s *Shell) userFacingError(err error) string {
 	s.languageMu.RLock()
 	lang := s.language
 	s.languageMu.RUnlock()
-	if lang == "zh" {
+	if zhFamily(lang) {
 		return provider.UserFacingErrorLang(err, "zh-CN")
 	}
 	return provider.UserFacingErrorLang(err, "en")

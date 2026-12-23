@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/uilang"
 )
 
 // handleSlashCommand executes local slash commands typed in the composer.
@@ -614,33 +615,36 @@ func (s *Shell) handleForecastSlash(arg string) {
 	s.SetStatus("Forecast")
 }
 
+// handleLanguageSlash applies /lang <code>. Codes with a shipped catalog
+// switch live; the L2 codes are recognised and answered with the "coming in
+// the next release" line instead of silently rendering English; anything else
+// gets the usage line. The persisted value is the canonical code.
 func (s *Shell) handleLanguageSlash(arg string) {
 	lang := strings.ToLower(strings.TrimSpace(arg))
 	if lang == "" {
 		s.OpenSettingsForm()
 		return
 	}
-	if canon, ok := CanonicalLanguage(lang); ok {
-		lang = canon
-	} else {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "Usage: /lang zh|en"}, true)
+	canon, ok := CanonicalLanguage(lang)
+	if !ok {
+		if norm := string(uilang.NormalizeLanguage(lang)); pendingLanguages[norm] {
+			s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("%s is coming in the next release; interface languages available now: en, zh, zh-TW, ja, ko"), norm)}, true)
+			return
+		}
+		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Usage: /lang en|zh|zh-TW|ja|ko")}, true)
 		return
 	}
 	if s.opts.OnLanguageChange == nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "Language switching is not available in this session."}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Language switching is not available in this session.")}, true)
 		return
 	}
-	s.SetLanguage(lang)
-	if err := s.opts.OnLanguageChange(lang); err != nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: "Language change failed: " + err.Error()}, true)
+	s.SetLanguage(canon)
+	if err := s.opts.OnLanguageChange(canon); err != nil {
+		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Language change failed: ") + err.Error()}, true)
 		return
 	}
-	if lang == "zh" {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "界面语言已切换为中文（部分面板文本仍为英文）。"}, true)
-	} else {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Language set to English (some panel text may remain English)."}, true)
-	}
-	s.SetStatus("Language: " + lang)
+	s.appendEntry(&Entry{Kind: EntrySystem, Text: languageSwitchedMessage(canon)}, true)
+	s.SetStatus(s.trUI("Language: ") + canon)
 }
 
 func (s *Shell) handleStyleSlash(arg string) {

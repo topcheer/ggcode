@@ -130,7 +130,7 @@ func (s *Shell) saveSettingsForm(st *settingsFormState) {
 	if canon, ok := CanonicalLanguage(in.Language); ok {
 		in.Language = canon
 	} else {
-		st.errText.SetText("Language must be zh or en (the two catalogs this interface renders).")
+		st.errText.SetText(s.trUI("Language must be one of en, zh, zh-TW, ja, ko (the catalogs this interface renders)."))
 		s.app.Focus(st.language.Node)
 		return
 	}

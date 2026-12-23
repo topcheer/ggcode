@@ -3109,7 +3109,7 @@ func (s *Shell) SetLanguageExternal(lang string) {
 	}
 	s.ui(func() {
 		s.SetLanguage(lang)
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("Language changed to %s (from remote)", strings.ToUpper(s.language))}, true)
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf(s.trUI("Language changed to %s (from remote)"), strings.ToUpper(s.language))}, true)
 	})
 }
 
@@ -4222,10 +4222,12 @@ var _ = context.Background
 // SetLanguage swaps the core chrome strings live. Full legacy i18n catalog
 // parity is tracked separately; this covers composer, welcome, sidebar hint,
 // panel titles/actions and status labels.
-// CanonicalLanguage maps a configured or typed language code to the one of
-// the two catalogs tui2 renders ("zh" or "en"); ok is false for a code tui2
-// cannot render at all (audit S5#65: "ja" used to be accepted and silently
-// rendered as English).
+// CanonicalLanguage maps a configured or typed language code to one of the
+// catalogs tui2 renders ("en", "zh", "zh-TW", "ja", "ko"); ok is false for a
+// code tui2 cannot render at all (audit S5#65: "ja" used to be accepted and
+// silently rendered as English). The L2 codes (es fr de ru pt vi) stay
+// unrenderable here so cfg.Language never holds a language without a catalog;
+// /lang recognises them and explains (pendingLanguages).
 func CanonicalLanguage(code string) (string, bool) {
 	raw := strings.ToLower(strings.TrimSpace(code))
 	if raw == "chinese" || raw == "中文" {
@@ -4235,8 +4237,14 @@ func CanonicalLanguage(code string) (string, bool) {
 	// legacy TUI took (zh_CN, zh_hans, cn, zh-sg, zh-hk, ...); unknown codes
 	// fall back to English there, so only real English spellings map to "en".
 	switch lang := uilang.NormalizeLanguage(code); lang {
-	case uilang.LangZhCN, uilang.LangZhTW:
+	case uilang.LangZhCN:
 		return "zh", true
+	case uilang.LangZhTW: // zh-tw zh-Hant zh-hk zh-mo tw
+		return "zh-TW", true
+	case uilang.LangJa:
+		return "ja", true
+	case uilang.LangKo:
+		return "ko", true
 	case uilang.LangEnglish:
 		switch strings.ReplaceAll(raw, "_", "-") {
 		case "en", "en-us", "en-gb", "english":
@@ -4248,7 +4256,8 @@ func CanonicalLanguage(code string) (string, bool) {
 
 func (s *Shell) SetLanguage(lang string) {
 	// Any zh* code (the wizard stores "zh-CN") selects the Chinese catalog;
-	// anything else falls back to English.
+	// zh-hk/zh-mo/tw select Traditional Chinese; anything unrenderable falls
+	// back to English.
 	if canon, ok := CanonicalLanguage(lang); ok {
 		lang = canon
 	} else {

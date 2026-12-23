@@ -38,8 +38,9 @@ func (b *AgentBackend) TurnMetricsDigest(lang string) string {
 	if !ok {
 		return ""
 	}
+	// zh-TW shares the zh-CN digest formatter until a Traditional variant exists.
 	switch strings.ToLower(strings.TrimSpace(lang)) {
-	case "zh", "zh-cn":
+	case "zh", "zh-cn", "zh-tw":
 		lang = "zh-CN"
 	default:
 		lang = "en"

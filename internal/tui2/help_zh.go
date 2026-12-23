@@ -102,9 +102,11 @@ const helpTextZH = `# 键盘快捷键
 - **Esc** 关闭对话框或取消
 `
 
-// helpDocumentFor returns the help document for the active language.
+// helpDocumentFor returns the help document for the active language. Only the
+// zh family has a translated document; ja/ko render the English prose (the
+// catalog's charter excludes help prose, L1 follow-up).
 func helpDocumentFor(lang string) string {
-	if lang == "zh" {
+	if zhFamily(lang) {
 		return helpTextZH
 	}
 	return helpText

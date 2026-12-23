@@ -1,7 +1,6 @@
 package tui2
 
 import (
-	"strings"
 	"sync/atomic"
 
 	"github.com/gdamore/tcell/v2"
@@ -17,10 +16,10 @@ import (
 // same table as the rest of the chrome instead of a second inline copy.
 func homeWarnText(lang string) (title, message, continueLabel, exitLabel string) {
 	// The dialog runs before a Shell exists, so the language is only a code
-	// from the CLI/config; any zh* spelling selects the Chinese catalog.
+	// from the CLI/config; it picks the catalog the way SetLanguage would.
 	l := "en"
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "zh") {
-		l = "zh"
+	if canon, ok := CanonicalLanguage(lang); ok {
+		l = canon
 	}
 	return trUILang(l, "⚠  You are in your HOME directory"),
 		trUILang(l, "ggcode works best when launched inside a project directory.\nRunning in HOME may expose personal files and produce noisy results.\n\nPlease cd into your project folder and try again."),
