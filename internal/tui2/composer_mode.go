@@ -158,9 +158,6 @@ func (s *Shell) composerModePlaceholder() string {
 	case composerChat:
 		return s.trUI(composerChatPlaceholder)
 	default:
-		if s.language == "zh" {
-			return "输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板）"
-		}
-		return composerIdlePlaceholder
+		return s.trUI(composerIdlePlaceholder)
 	}
 }

@@ -921,6 +921,101 @@ var zhUIStrings = map[string]string{
 	"Key removed - applies from the next request":    "密钥已移除 - 下次请求起生效",
 	"Key updated - applies from the next request":    "密钥已更新 - 下次请求起生效",
 	"Saved": "已保存",
+
+	// S3#57 (#L1): approval / confirm dialogs, buttons and toasts. Keys are the
+	// English literals the code wraps in trUI; prefix keys keep their trailing
+	// space because dynamic text (tool name, path, error) is appended.
+	"Allow %s to run?": "允许运行 %s？",
+	"Review the arguments before allowing. Esc denies and keeps the run safe.": "允许前请先检查参数。Esc 拒绝并保持本次运行安全。",
+	"Changes to ": "变更文件：",
+	"Choose an action below. Enter allows once; Esc denies.": "请选择下方操作。Enter 允许一次；Esc 拒绝。",
+	"Allow once [y]":          "允许一次 [y]",
+	"Run this tool one time.": "本次运行此工具一次。",
+	"Always allow [a]":        "总是允许 [a]",
+	"Save a rule (command prefix for shell commands) in permission_rules.json.": "在 permission_rules.json 中保存一条规则（shell 命令保存命令前缀）。",
+	"Allow for this session [p]":                             "本会话允许 [p]",
+	"Remember this tool until the session ends (not saved).": "记住此工具直到会话结束（不保存）。",
+	"Deny [n]":                       "拒绝 [n]",
+	"Do not run this tool.":          "不运行此工具。",
+	"esc deny · enter allow":         "Esc 拒绝 · Enter 允许",
+	"Approval needed: ":              "需要审批：",
+	"Waiting for approval: ":         "等待审批：",
+	"Allowing %s for this session":   "本会话允许 %s",
+	"Allowed %s":                     "已允许 %s",
+	"Denied %s":                      "已拒绝 %s",
+	"Approval %s":                    "审批 %s",
+	"Resuming run…":                  "恢复运行…",
+	"Always allowing %s (saved)":     "总是允许 %s（已保存）",
+	"Always allowing %s (%s, saved)": "总是允许 %s（%s，已保存）",
+	"Actions":                        "操作",
+	"Copied last response":           "已复制最近回复",
+	"No assistant response to copy":  "没有可复制的助手回复",
+	"Create AGENTS.md?":              "创建 AGENTS.md？",
+	"No AGENTS.md found in this project.\n\nCreate %s with repository-specific guidance for coding agents?": "此项目中未找到 AGENTS.md。\n\n是否创建 %s，并写入面向编码代理的仓库专属指引？",
+	"[y] Create AGENTS.md":                 "[y] 创建 AGENTS.md",
+	"[n] Skip for now":                     "[n] 暂时跳过",
+	"↑↓ select · enter confirm · esc skip": "↑↓ 选择 · Enter 确认 · Esc 跳过",
+	"Delete “%s”?":                         "删除“%s”？",
+	"This permanently removes the session transcript and cannot be undone.": "这将永久删除该会话记录，且无法撤销。",
+	"y confirm · n / esc cancel · tab switches buttons":                     "y 确认 · n / Esc 取消 · Tab 切换按钮",
+	"Clarification":                "澄清",
+	"← Back":                       "← 返回",
+	"Submit":                       "提交",
+	"Next →":                       "下一步 →",
+	"IM pairing":                   "IM 配对",
+	"IM bound":                     "IM 已绑定",
+	"Waiting for pairing request…": "等待配对请求…",
+	"Correct code completes binding automatically · Esc rejects": "输入正确配对码后自动完成绑定 · Esc 拒绝",
+	"The code appears here · Esc cancels":                        "配对码将显示在这里 · Esc 取消",
+	"%s pairing":                                                 "%s 配对",
+	"This bot is already bound to another channel. Enter the 4-digit code below in %s to switch this workspace to the new channel.": "此机器人已绑定到另一个频道。请在 %s 中输入下方的 4 位配对码，将当前工作区切换到新频道。",
+	"A %s channel is requesting to bind this workspace. Enter the 4-digit code below in %s to complete binding.":                    "一个 %s 频道正在请求绑定当前工作区。请在 %s 中输入下方的 4 位配对码以完成绑定。",
+	"Send \"bind\" in the new %s channel. The 4-digit pairing code will appear here.":                                               "在新的 %s 频道中发送 \"bind\"。4 位配对码将显示在这里。",
+	"Send \"bind\" in the %s channel. The 4-digit pairing code will appear here.":                                                   "在 %s 频道中发送 \"bind\"。4 位配对码将显示在这里。",
+	"Update apply is unavailable":                    "无法应用更新",
+	"Update download already in progress":            "更新下载已在进行中",
+	"Downloading update…":                            "正在下载更新…",
+	"Update failed: ":                                "更新失败：",
+	"Update failed":                                  "更新失败",
+	"Update prepared":                                "更新已就绪",
+	"No update available.":                           "没有可用更新。",
+	"Update available.":                              "有可用更新。",
+	"Release notes are not available in this build.": "此构建未提供发行说明。",
+	"⚠  You are in your HOME directory":              "⚠  你正在 HOME 目录下启动",
+	"ggcode works best when launched inside a project directory.\nRunning in HOME may expose personal files and produce noisy results.\n\nPlease cd into your project folder and try again.": "ggcode 在项目目录下运行效果最佳。\n在 HOME 目录运行可能会暴露个人文件并产生嘈杂的结果。\n\n请先 cd 到你的项目目录再启动。",
+	"Continue anyway":                     "仍然继续",
+	"Exit — I'll cd into a project first": "退出 — 我先切换到项目目录",
+	// Composer placeholder / sidebar toggle hint (SetLanguage used to hardcode
+	// the zh copy outside the catalog).
+	"Message or /command…  (enter send · ctrl+j newline · ctrl+p palette)": "输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板）",
+	"%s · %d image(s) attached": "%s · 已附加 %d 张图片",
+	"ctrl+b sidebar":            "ctrl+b 侧栏",
+	// Command palette titles that were not cataloged (descriptions stay English, L1b).
+	"Clear transcript (view only)": "清空对话记录（仅视图）",
+	"Shell command":                "Shell 命令",
+	"LAN chat":                     "LAN 聊天",
+	"Insert file mention":          "插入文件引用",
+	"Theme picker":                 "主题选择器",
+	"Search all sessions":          "搜索所有会话",
+	"Browse skills":                "浏览技能",
+	"Browse tools":                 "浏览工具",
+	"Browse files":                 "浏览文件",
+	"View git diff":                "查看 git diff",
+	"Toggle sidebar":               "切换侧栏",
+	"Copy last response":           "复制最近回复",
+	"Copy transcript as Markdown":  "复制对话记录为 Markdown",
+	"Edit last prompt":             "编辑上一条提示",
+	"Retry last prompt":            "重试上一条提示",
+	"Toggle latest expandable row": "展开/折叠最近的可展开行",
+	"Scroll transcript to top":     "滚动到对话顶部",
+	"Scroll transcript to bottom":  "滚动到对话底部",
+	"Compact context":              "压缩上下文",
+	"Rename current session":       "重命名当前会话",
+	"Unpin current session":        "取消固定当前会话",
+	"Pin current session":          "固定当前会话",
+	"Delete current session":       "删除当前会话",
+	"Switch session: %s":           "切换会话：%s",
+	"Focus composer":               "聚焦输入框",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or
@@ -933,6 +1028,12 @@ func (s *Shell) trUI(text string) string {
 	s.languageMu.RLock()
 	lang := s.language
 	s.languageMu.RUnlock()
+	return trUILang(lang, text)
+}
+
+// trUILang is the language-explicit form of trUI for code that runs before a
+// Shell exists (the HOME warning dialog only receives the configured code).
+func trUILang(lang, text string) string {
 	if lang != "zh" {
 		return text
 	}

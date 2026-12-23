@@ -116,7 +116,7 @@ func (s *Shell) openConnectionPanel(id, title string, width int, render func(*co
 				},
 			})
 		}
-		addDialogActionList(dlg.Body, id, dialogActions, th)
+		addDialogActionList(dlg.Body, id, s.trUI("Actions"), dialogActions, th)
 	}
 	hint := widgets.NewText(id+".hint", widgets.TextOptions{
 		Text:  "esc close",

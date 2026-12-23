@@ -28,7 +28,7 @@ func (s *Shell) OpenInitPrompt(target string) {
 	cleanup := func() { s.initPromptDLG = nil }
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "init-prompt",
-		Title:       "Create AGENTS.md?",
+		Title:       s.trUI("Create AGENTS.md?"),
 		Width:       68,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Warning},
@@ -38,7 +38,7 @@ func (s *Shell) OpenInitPrompt(target string) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
 	msg := widgets.NewText("init-prompt.message", widgets.TextOptions{
-		Text:  fmt.Sprintf("No AGENTS.md found in this project.\n\nCreate %s with repository-specific guidance for coding agents?", target),
+		Text:  fmt.Sprintf(s.trUI("No AGENTS.md found in this project.\n\nCreate %s with repository-specific guidance for coding agents?"), target),
 		Style: core.Style{Fg: th.Text},
 		Wrap:  textutil.WrapWord,
 	})
@@ -46,8 +46,8 @@ func (s *Shell) OpenInitPrompt(target string) {
 	dlg.Body.AddChild(msg.Node)
 	sel := widgets.NewSelect("init-prompt.options", widgets.SelectOptions{
 		Items: []widgets.SelectItem{
-			{ID: "create", Label: "[y] Create AGENTS.md"},
-			{ID: "skip", Label: "[n] Skip for now"},
+			{ID: "create", Label: s.trUI("[y] Create AGENTS.md")},
+			{ID: "skip", Label: s.trUI("[n] Skip for now")},
 		},
 		Style:         core.Style{Fg: th.Text},
 		SelectedStyle: core.Style{Fg: th.Success, Bold: true},
@@ -61,7 +61,7 @@ func (s *Shell) OpenInitPrompt(target string) {
 	})
 	dlg.Body.AddChild(sel.Node)
 	hint := widgets.NewText("init-prompt.hint", widgets.TextOptions{
-		Text:  "\u2191\u2193 select \u00b7 enter confirm \u00b7 esc skip",
+		Text:  s.trUI("\u2191\u2193 select \u00b7 enter confirm \u00b7 esc skip"),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})

@@ -22,19 +22,20 @@ type dialogAction struct {
 
 // addDialogActionList appends a vertical action list to parent. Buttons do not
 // shrink, so their labels are never truncated; the description takes the
-// remaining width and wraps.
-func addDialogActionList(parent *core.Node, id string, actions []dialogAction, th Theme) {
+// remaining width and wraps. title is the list heading, already translated by
+// the caller (the approval dialog passes s.trUI("Actions"), S3#57).
+func addDialogActionList(parent *core.Node, id, title string, actions []dialogAction, th Theme) {
 	if parent == nil || len(actions) == 0 {
 		return
 	}
-	title := widgets.NewText(id+".actions.title", widgets.TextOptions{
-		Text:  "Actions",
+	heading := widgets.NewText(id+".actions.title", widgets.TextOptions{
+		Text:  title,
 		Style: core.Style{Fg: th.Muted, Bold: true},
 		Wrap:  textutil.NoWrap,
 	})
-	title.Node.Style.Height = core.Px(1)
-	title.Node.Style.Margin = core.Insets{Top: 1}
-	parent.AddChild(title.Node)
+	heading.Node.Style.Height = core.Px(1)
+	heading.Node.Style.Margin = core.Insets{Top: 1}
+	parent.AddChild(heading.Node)
 
 	for i := range actions {
 		a := actions[i]

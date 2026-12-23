@@ -1461,7 +1461,7 @@ func (s *Shell) openIMConfirmDialog(slot **widgets.Dialog, o imConfirmDialog) {
 		},
 	})
 	cancel := widgets.NewButton(o.ID+".cancel", widgets.ButtonOptions{
-		Label: "Cancel", Style: core.Style{Fg: th.Muted}, Padding: core.Symmetric(0, 1), OnClick: dlg.Close,
+		Label: s.trUI("Cancel"), Style: core.Style{Fg: th.Muted}, Padding: core.Symmetric(0, 1), OnClick: dlg.Close,
 	})
 	confirm.Node.Style.FlexShrink = 0
 	cancel.Node.Style.FlexShrink = 0

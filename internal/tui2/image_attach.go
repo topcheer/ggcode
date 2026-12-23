@@ -346,16 +346,9 @@ func (s *Shell) refreshComposerPlaceholder() {
 		s.composer.Node.MarkDirty()
 		return
 	}
-	base := composerIdlePlaceholder
-	if s.language == "zh" {
-		base = "输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板）"
-	}
+	base := s.trUI(composerIdlePlaceholder)
 	if n := len(s.pendingImages); n > 0 {
-		if s.language == "zh" {
-			base = fmt.Sprintf("%s · 已附加 %d 张图片", base, n)
-		} else {
-			base = fmt.Sprintf("%s · %d image(s) attached", base, n)
-		}
+		base = fmt.Sprintf(s.trUI("%s · %d image(s) attached"), base, n)
 	}
 	s.composer.Placeholder = base
 	s.composer.Node.MarkDirty()

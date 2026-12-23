@@ -43,7 +43,7 @@ func (s *Shell) openRenameSessionFor(id, title string) {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "rename",
-		Title:       "Rename session",
+		Title:       s.trUI("Rename session"),
 		Width:       62,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Accent},
@@ -218,7 +218,7 @@ func (s *Shell) OpenDeleteSession() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "delete-session",
-		Title:       "Delete session",
+		Title:       s.trUI("Delete session"),
 		Width:       60,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Danger},
@@ -229,33 +229,33 @@ func (s *Shell) OpenDeleteSession() {
 	}
 	dlg.Body.Style.Gap = 1
 	msg := widgets.NewText("delete.msg", widgets.TextOptions{
-		Text:  fmt.Sprintf("Delete \u201c%s\u201d?", title),
+		Text:  fmt.Sprintf(s.trUI("Delete \u201c%s\u201d?"), title),
 		Style: core.Style{Fg: th.Text, Bold: true},
 		Wrap:  textutil.WrapWord,
 	})
 	dlg.Body.AddChild(msg.Node)
 	detail := widgets.NewText("delete.detail", widgets.TextOptions{
-		Text:  "This permanently removes the session transcript and cannot be undone.",
+		Text:  s.trUI("This permanently removes the session transcript and cannot be undone."),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.WrapWord,
 	})
 	dlg.Body.AddChild(detail.Node)
 	hint := widgets.NewText("delete.hint", widgets.TextOptions{
-		Text:  "y confirm \u00b7 n / esc cancel \u00b7 tab switches buttons",
+		Text:  s.trUI("y confirm \u00b7 n / esc cancel \u00b7 tab switches buttons"),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
 	dlg.Body.AddChild(hint.Node)
 
 	cancelBtn := widgets.NewButton("delete.cancel", widgets.ButtonOptions{
-		Label:   "Cancel",
+		Label:   s.trUI("Cancel"),
 		Style:   core.Style{Fg: th.Text, Bg: th.Panel},
 		Hover:   core.Style{Fg: th.Text, Bg: th.Hover},
 		Padding: core.Symmetric(0, 1),
 		OnClick: func() { dlg.Close() },
 	})
 	deleteBtn := widgets.NewButton("delete.confirm", widgets.ButtonOptions{
-		Label:   "Delete",
+		Label:   s.trUI("Delete"),
 		Style:   core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true},
 		Hover:   core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true, Reverse: true},
 		Padding: core.Symmetric(0, 1),

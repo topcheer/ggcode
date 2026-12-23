@@ -358,7 +358,7 @@ func (s *Shell) paletteCommands() []paletteCommand {
 		sess := sess
 		cmds = append(cmds, paletteCommand{
 			id:    "session.switch." + sess.ID,
-			title: "Switch session: " + sess.Title,
+			title: fmt.Sprintf("Switch session: %s", sess.Title),
 			desc:  "Open the session \"" + sess.Title + "\"",
 			run:   func() { s.SelectSession(sess.ID) },
 		})
@@ -406,7 +406,7 @@ func (s *Shell) filterPalette(query string) {
 		}
 		items = append(items, widgets.SelectItem{
 			ID:          c.id,
-			Label:       c.title,
+			Label:       s.trUI(c.title), // titles are catalog keys; descriptions stay English (L1b)
 			Description: s.paletteDescription(c, filtered),
 		})
 	}
@@ -450,11 +450,11 @@ func (s *Shell) copyLastResponse() {
 			continue
 		}
 		if s.app.CopyText(e.Text) {
-			s.SetStatus("Copied last response")
+			s.SetStatus(s.trUI("Copied last response"))
 		}
 		return
 	}
-	s.toast("No assistant response to copy", s.theme.Warning)
+	s.toast(s.trUI("No assistant response to copy"), s.theme.Warning)
 }
 
 // --- permission approval modal -------------------------------------------
@@ -604,7 +604,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "approval",
-		Title:       "Permission required",
+		Title:       s.trUI("Permission required"),
 		Width:       78,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Warning},
@@ -623,7 +623,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		name = "tool"
 	}
 	what := widgets.NewText("approval.what", widgets.TextOptions{
-		Text:  fmt.Sprintf("Allow %s to run?", name),
+		Text:  fmt.Sprintf(s.trUI("Allow %s to run?"), name),
 		Style: core.Style{Fg: th.Text, Bold: true},
 		Wrap:  textutil.WrapWord,
 	})
@@ -638,7 +638,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		dlg.Body.AddChild(summary.Node)
 	}
 	risk := widgets.NewText("approval.risk", widgets.TextOptions{
-		Text:  "Review the arguments before allowing. Esc denies and keeps the run safe.",
+		Text:  s.trUI("Review the arguments before allowing. Esc denies and keeps the run safe."),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.WrapWord,
 	})
@@ -647,7 +647,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	var approvalScroll *widgets.ScrollBox
 	if path, preview, ok := approvalPreview(toolName, input); ok && preview != "" {
 		previewLabel := widgets.NewText("approval.diff.label", widgets.TextOptions{
-			Text:     "Changes to " + path,
+			Text:     s.trUI("Changes to ") + path,
 			Style:    core.Style{Fg: th.Muted},
 			Wrap:     textutil.NoWrap,
 			Truncate: true,
@@ -689,17 +689,17 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		approvalScroll = scroll
 	}
 	hint := widgets.NewText("approval.hint", widgets.TextOptions{
-		Text:  "Choose an action below. Enter allows once; Esc denies.",
+		Text:  s.trUI("Choose an action below. Enter allows once; Esc denies."),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.WrapWord,
 	})
 	hint.Node.Style.Height = core.Px(1)
 	dlg.Body.AddChild(hint.Node)
 
-	addDialogActionList(dlg.Body, "approval", []dialogAction{
+	addDialogActionList(dlg.Body, "approval", s.trUI("Actions"), []dialogAction{
 		{
-			Label: "Allow once [y]",
-			Desc:  "Run this tool one time.",
+			Label: s.trUI("Allow once [y]"),
+			Desc:  s.trUI("Run this tool one time."),
 			Style: core.Style{Fg: th.Bg, Bg: th.Success, Bold: true},
 			Hover: core.Style{Fg: th.Bg, Bg: th.Success, Bold: true, Reverse: true},
 			OnClick: func() {
@@ -707,8 +707,8 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 			},
 		},
 		{
-			Label: "Always allow [a]",
-			Desc:  "Save a rule (command prefix for shell commands) in permission_rules.json.",
+			Label: s.trUI("Always allow [a]"),
+			Desc:  s.trUI("Save a rule (command prefix for shell commands) in permission_rules.json."),
 			Style: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
 			Hover: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
 			OnClick: func() {
@@ -716,8 +716,8 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 			},
 		},
 		{
-			Label: "Allow for this session [p]",
-			Desc:  "Remember this tool until the session ends (not saved).",
+			Label: s.trUI("Allow for this session [p]"),
+			Desc:  s.trUI("Remember this tool until the session ends (not saved)."),
 			Style: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
 			Hover: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
 			OnClick: func() {
@@ -725,8 +725,8 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 			},
 		},
 		{
-			Label: "Deny [n]",
-			Desc:  "Do not run this tool.",
+			Label: s.trUI("Deny [n]"),
+			Desc:  s.trUI("Do not run this tool."),
 			Style: core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true},
 			Hover: core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true, Reverse: true},
 			OnClick: func() {
@@ -735,7 +735,7 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		},
 	}, th)
 	dlg.Footer.AddChild(widgets.NewText("approval.footer", widgets.TextOptions{
-		Text:  "esc deny · enter allow",
+		Text:  s.trUI("esc deny · enter allow"),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	}).Node)
@@ -777,10 +777,10 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	// closed; the modal keeps the floor, so the item has no open action.
 	s.inboxAddNow(InboxItem{
 		ID: "approval:" + id, Kind: InboxApproval,
-		Title:  "Approval needed: " + toolName,
+		Title:  s.trUI("Approval needed: ") + toolName,
 		Detail: compactOneLine(input, 200),
 	})
-	s.SetStatus("Waiting for approval: " + name)
+	s.SetStatus(s.trUI("Waiting for approval: ") + name)
 	if s.opts.ApprovalBridge != nil {
 		s.opts.ApprovalBridge.ApprovalRequested(id, toolName, input)
 	}
@@ -828,16 +828,16 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 		case permission.Allow:
 			switch scope {
 			case approvalToolAlways:
-				s.toast(alwaysAllowToast(st.toolName, st.rule), s.theme.Success)
+				s.toast(s.alwaysAllowToast(st.toolName, st.rule), s.theme.Success)
 			case approvalProjectAlways:
-				s.toast("Allowing "+st.toolName+" for this session", s.theme.Success)
+				s.toast(fmt.Sprintf(s.trUI("Allowing %s for this session"), st.toolName), s.theme.Success)
 			default:
-				s.toast("Allowed "+st.toolName, s.theme.Success)
+				s.toast(fmt.Sprintf(s.trUI("Allowed %s"), st.toolName), s.theme.Success)
 			}
 		case permission.Deny:
-			s.toast("Denied "+st.toolName, s.theme.Danger)
+			s.toast(fmt.Sprintf(s.trUI("Denied %s"), st.toolName), s.theme.Danger)
 		default:
-			s.toast("Approval "+decision.String(), s.theme.Warning)
+			s.toast(fmt.Sprintf(s.trUI("Approval %s"), decision.String()), s.theme.Warning)
 		}
 		if s.approval != nil {
 			// A queued approval took the freed slot; its own status stands.
@@ -845,9 +845,9 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 		}
 		if s.running {
 			s.osc.working()
-			s.SetStatus("Resuming run\u2026")
+			s.SetStatus(s.trUI("Resuming run\u2026"))
 		} else {
-			s.SetStatus("Ready")
+			s.SetStatus(s.trUI("Ready"))
 		}
 	}()
 	if !s.nav.Pop() && st.dialog != nil {
@@ -953,10 +953,11 @@ func (s *Shell) resolveApprovalExternal(id string, decision permission.Decision,
 }
 
 // alwaysAllowToast names the rule "Always allow" recorded: the command prefix
-// pattern for shell commands, the tool otherwise.
-func alwaysAllowToast(toolName, rule string) string {
+// pattern for shell commands, the tool otherwise. The two shapes are catalog
+// keys (S3#57) so zh users read the toast in Chinese.
+func (s *Shell) alwaysAllowToast(toolName, rule string) string {
 	if rule == "" || rule == toolName {
-		return "Always allowing " + toolName + " (saved)"
+		return fmt.Sprintf(s.trUI("Always allowing %s (saved)"), toolName)
 	}
-	return "Always allowing " + toolName + " (" + rule + ", saved)"
+	return fmt.Sprintf(s.trUI("Always allowing %s (%s, saved)"), toolName, rule)
 }

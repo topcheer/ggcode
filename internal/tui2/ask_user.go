@@ -129,7 +129,7 @@ func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp ch
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
-		title = "Clarification"
+		title = s.trUI("Clarification")
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "askuser",
@@ -270,21 +270,21 @@ func (s *Shell) openAskUserDialog(id string, req toolpkg.AskUserRequest, resp ch
 	dlg.Body.AddChild(st.hint.Node)
 
 	st.back = widgets.NewButton("ask.back", widgets.ButtonOptions{
-		Label:   "\u2190 Back",
+		Label:   s.trUI("\u2190 Back"),
 		Style:   core.Style{Fg: th.Muted, Bg: th.Panel},
 		Hover:   core.Style{Fg: th.Text, Bg: th.Hover},
 		Padding: core.Symmetric(0, 1),
 		OnClick: func() { s.askUserSwitch(st, st.index-1) },
 	})
 	st.primary = widgets.NewButton("ask.primary", widgets.ButtonOptions{
-		Label:   "Submit",
+		Label:   s.trUI("Submit"),
 		Style:   core.Style{Fg: th.Bg, Bg: th.Accent, Bold: true},
 		Hover:   core.Style{Fg: th.Bg, Bg: th.Accent, Bold: true, Reverse: true},
 		Padding: core.Symmetric(0, 1),
 		OnClick: func() { s.askUserPrimary(st) },
 	})
 	st.cancelBtn = widgets.NewButton("ask.cancel", widgets.ButtonOptions{
-		Label:   "Cancel",
+		Label:   s.trUI("Cancel"),
 		Style:   core.Style{Fg: th.Muted, Bg: th.Panel},
 		Hover:   core.Style{Fg: th.Text, Bg: th.Hover},
 		Padding: core.Symmetric(0, 1),
@@ -864,9 +864,9 @@ func (s *Shell) askUserUpdateMeta(st *askUserState) {
 	}
 	if st.primary != nil {
 		if st.index < total-1 {
-			st.primary.SetLabel("Next \u2192")
+			st.primary.SetLabel(s.trUI("Next \u2192"))
 		} else {
-			st.primary.SetLabel("Submit")
+			st.primary.SetLabel(s.trUI("Submit"))
 		}
 	}
 	if st.back != nil {

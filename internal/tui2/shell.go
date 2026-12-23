@@ -4260,30 +4260,18 @@ func (s *Shell) SetLanguage(lang string) {
 	if s.composer == nil {
 		return
 	}
-	if lang == "zh" {
-		s.composer.Placeholder = "输入消息或 /命令…（Enter 发送 · Ctrl+J 换行 · Ctrl+P 命令面板）"
-		if s.welcome != nil {
-			s.welcome.MarkDirty()
-		}
-		if s.sidebarHint != nil {
-			s.sidebarHint.SetText("ctrl+b · alt+f · ctrl+n")
-		}
-		if s.sidebarToggleHint != nil {
-			s.sidebarToggleHint.SetText("ctrl+b 侧栏")
-			s.sidebarToggleHint.Node.MarkDirty()
-		}
-	} else {
-		s.composer.Placeholder = composerIdlePlaceholder
-		if s.welcome != nil {
-			s.welcome.MarkDirty()
-		}
-		if s.sidebarHint != nil {
-			s.sidebarHint.SetText("ctrl+b · alt+f · ctrl+n")
-		}
-		if s.sidebarToggleHint != nil {
-			s.sidebarToggleHint.SetText("ctrl+b sidebar")
-			s.sidebarToggleHint.Node.MarkDirty()
-		}
+	// The placeholder and the sidebar toggle hint are catalog keys (S3#57), so
+	// every language takes the same path and a live switch re-translates them.
+	s.composer.Placeholder = s.trUI(composerIdlePlaceholder)
+	if s.welcome != nil {
+		s.welcome.MarkDirty()
+	}
+	if s.sidebarHint != nil {
+		s.sidebarHint.SetText("ctrl+b · alt+f · ctrl+n")
+	}
+	if s.sidebarToggleHint != nil {
+		s.sidebarToggleHint.SetText(s.trUI("ctrl+b sidebar"))
+		s.sidebarToggleHint.Node.MarkDirty()
 	}
 	if s.sidebarFilter != nil {
 		s.sidebarFilter.Placeholder = s.trUI("Filter sessions…")

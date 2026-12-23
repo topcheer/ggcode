@@ -510,7 +510,7 @@ func (s *Shell) handleAllowSlash(arg string) {
 	}
 	s.appendEntry(&Entry{Kind: EntrySystem, Text: "Always allowing tool: " + rule + " (saved to permission_rules.json)"}, true)
 	s.SetStatus("Always allowing tool: " + rule)
-	s.toast(alwaysAllowToast(toolName, rule), s.theme.Success)
+	s.toast(s.alwaysAllowToast(toolName, rule), s.theme.Success)
 }
 
 func (s *Shell) handleInitSlash() {
