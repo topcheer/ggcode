@@ -39,7 +39,7 @@ func openTUIMCPOAuthLogin(ctx context.Context, mgr *plugin.MCPManager, server st
 	}
 	oauthErr := mgr.PendingOAuthByName(server)
 	if oauthErr == nil || oauthErr.Handler == nil {
-		return fmt.Errorf("MCP server %q is not waiting for a login", server)
+		return errors.New("This server is not waiting for a login")
 	}
 	handler := oauthErr.Handler
 	// RegisterClient starts the loopback callback listener even when the
@@ -121,7 +121,7 @@ func mcpOAuthAuthCodeLogin(ctx context.Context, handler *mcp.OAuthHandler, note 
 func openTUIMCPOAuthReconnect(mgr *plugin.MCPManager, server string) error {
 	mgr.ClearPendingOAuth(server)
 	if !mgr.Retry(server) {
-		return fmt.Errorf("MCP server %q not found for reconnect", server)
+		return errors.New("MCP server not found for reconnect")
 	}
 	return nil
 }

@@ -403,6 +403,12 @@ func TestMCPOAuthResetDeletesTokenAndReparks(t *testing.T) {
 	if err := openTUIMCPOAuthLogin(context.Background(), mgr, "fake-oauth", func(tui2.MCPOAuthPrompt) { f.approve() }); err != nil {
 		t.Fatalf("login: %v", err)
 	}
+	// Reset from the settled state (connected): a reset issued while the
+	// post-login reconnect is still in flight races two connectOne runs.
+	waitFor(t, 15*time.Second, func() bool {
+		s, _ := snapshotByName(mgr, "fake-oauth")
+		return s.Status == plugin.MCPStatusConnected && !s.OAuthRequired
+	}, "the server must connect before the reset")
 	shared := &auth.Info{ProviderID: "mcp-shared:issuer|resource", Type: "oauth", AccessToken: "shared-" + fakeOAuthBodyMarker, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := store.Save(shared); err != nil {
 		t.Fatalf("seed shared key: %v", err)

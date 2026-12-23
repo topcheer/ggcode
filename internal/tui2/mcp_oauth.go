@@ -245,7 +245,7 @@ func (s *Shell) mcpOAuthFinished(name string, fl *mcpOAuthFlow, err error) {
 	}
 	fl.cancel()
 	if err != nil {
-		fl.errText = security.RedactForDisplay(strings.TrimSpace(err.Error()))
+		fl.errText = security.RedactForDisplay(s.trUI(strings.TrimSpace(err.Error())))
 		fl.state = mcpOAuthFailed
 		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "expired") {
 			fl.state = mcpOAuthExpired
@@ -465,7 +465,10 @@ func (s *Shell) mcpOAuthBannerLines(info MCPInfo, md bool) []string {
 	if code := strings.TrimSpace(fl.prompt.UserCode); code != "" {
 		lines = append(lines, fmt.Sprintf(s.trUI("Visit %s and enter:"), url))
 		if md {
-			lines = append(lines, strings.TrimSpace(mdCodeBlock(code)))
+			// Inline code, not a fenced block: the renderer prefixes fenced
+			// lines with a line-number gutter ("1 UC-1") - the user code must
+			// read exactly as typed.
+			lines = append(lines, "`"+code+"`")
 		} else {
 			lines = append(lines, strings.Join(strings.Split(code, ""), "   "))
 		}
