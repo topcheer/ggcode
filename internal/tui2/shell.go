@@ -185,7 +185,7 @@ type Options struct {
 	OnMCPAction       func(action, name string) error
 	IMProvider        func() []IMAdapterInfo
 	IMPairingProvider func() *IMPairingInfo
-	OnIMAction        func(action, name string) error
+	OnIMAction        func(action, name string) (int, error) // batch actions ("mute-all" etc.) use name "" and report the count (S4#19)
 	TaskProvider      func() []TaskInfo
 	OnTaskStatus      func(id, status string) error
 	CronProvider      func() []CronInfo
@@ -244,10 +244,17 @@ type Options struct {
 	OnIMClearChannel  func(name string) error
 	OnIMQR            func(name string) (IMQRSource, error)
 	OnIMPairingReject func() error
-	SettingsProvider  func() SettingsInput
-	OnSettingsSave    func(SettingsInput) error
-	PluginProvider    func() []PluginInfo
-	Theme             *Theme
+	// IMOutputModeProvider reports the global output mode ("" = verbose); the
+	// /im panel shows it and o cycles it through OnIMOutputMode. O cycles the
+	// selected adapter's own override through OnIMAdapterOutputMode ("" =
+	// inherit) (tui2-retirement S4#18).
+	IMOutputModeProvider  func() string
+	OnIMOutputMode        func(mode string) error
+	OnIMAdapterOutputMode func(name, mode string) error
+	SettingsProvider      func() SettingsInput
+	OnSettingsSave        func(SettingsInput) error
+	PluginProvider        func() []PluginInfo
+	Theme                 *Theme
 	// StatusLine enables the user-scripted status line (docs/guide/statusline.md):
 	// a command runs at run boundaries and its first stdout line renders as a
 	// persistent bar above the composer; OSC7501 emits the OSC 7501 program-status
@@ -584,6 +591,7 @@ type Shell struct {
 	imPicker               *imPickerState
 	imPairing              *imPairingState
 	imDeleteDlg            *widgets.Dialog
+	imConfirmDlg           *widgets.Dialog // batch-action confirmation (mute-all / disable-all)
 	settingsForm           *settingsFormState
 	pluginsPanel           *listPanelState
 	hooksPanel             *listPanelState

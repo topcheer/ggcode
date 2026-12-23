@@ -500,6 +500,11 @@ func (e *IMEmitter) SetOutputMode(mode string) {
 	e.mu.Lock()
 	e.outputMode = mode
 	e.mu.Unlock()
+	// The manager filters events per adapter at delivery against the global
+	// mode, so it must see the same value the gating runs under.
+	if e.manager != nil {
+		e.manager.SetOutputMode(mode)
+	}
 }
 
 func (e *IMEmitter) OutputMode() string {

@@ -80,9 +80,9 @@
 | `S1#94` | ✅ 已补（#6215） | `statusline.command` 用户脚本（Claude Code 兼容，有独立文档）从未被读取。便宜；否则删配置键与文档。 |
 | `S3#54` `S4#48` `S6#50` | P2 应补 | WebUI 不显示排队中的提示词（queue 事件 + `/api/chat/queue` 快照未接）。 |
 | `S4#43` `S4#54` | P2 应补 | 移动端投影：加入时缺历史回放，子代理/队友活动不镜像；系统行不推到手机（/model switched、分享链接等）。 |
-| `S4#18` `S4#19` | P2 应补 | IM 输出模式 verbose/quiet/summary 切换与 mute-all/disable-all 批量操作。 |
+| `S4#18` `S4#19` | P2 应补 | IM 输出模式 verbose/quiet/summary 切换与 mute-all/disable-all 批量操作。 **done（#6217）**（v1.3.350）：`/im` 面板 `o` / `O` 切换全局 / 适配器自己的 `output_mode`（运行时按适配器过滤投递，微信默认 summary，旧版单模式门控改为带模式掩码）；`M` / `U` / `D` / `E` 批量静音 / 取消静音 / 禁用 / 启用（M、D 先确认；只持久化有绑定的适配器，一次 Save）。 |
 | `S4#56` `S2#34` `S6#74` | P2 应补 | tmux：只保留 `/tmux enter\|attach`（exec 进 tmux 并恢复）这一 handoff；布局管理器、Ctrl+X 菜单、`GGCODE_TMUX_SETUP_LAYOUT` 不迁（S2#34 是 S4#56 的跨片重复）。 |
-| `S4#22` | P2 应补 | 配对被拒时 IM 对端收不到任何反馈（旧版在频道回复 rejected）。 |
+| `S4#22` | P2 应补 | 配对被拒时 IM 对端收不到任何反馈（旧版在频道回复 rejected）。 **done（#6217）**（v1.3.350）：`RejectPendingPairing` 自己把拒绝回执发到对端频道（en / zh；达三次后为黑名单文案），与旧版一致。 |
 | `S4#34` `S4#38` | P2 应补 | LAN 回执 / 加入离开通知不可见；对端看不到本席位的模型与配额/鉴权健康状态。 |
 | `S4#36` `S5#45` | P2 应补 | `/chat` 只剩只读报告：缺在线列表、可滚动历史、输入行、@mention 补全的交互面板。 |
 | `S1#58` | P2 应补 | 端点无视觉时本轮切换到视觉模型（`agentruntime.VisionTurnModel` 已有，只有 daemon 路径接了，tui2_open 未接）。 |
@@ -177,7 +177,7 @@
 | U6 | **多席位工作台**：LAN chat 收件箱（入站消息进 transcript、未读、回执、@mention 补全）+ 可交互 `/chat` 面板 + 对端 DM 审批弹窗 + 对端健康（模型/配额/鉴权）；`/peers` 面板承载 A2A introspector 的 8 个面（status / inflight / conversation / activity / children / schedule / env / plan，带游标翻页） | 一个终端里看懂并操作整个局域网机队 | S4#33 S4#35 F7 S4#36 S5#45 S4#34 S4#38 S6#23 S4#22 | PR-L1（LAN 入站 + 审批）/ PR-L2（introspector 8 面）；其余 Phase 2 | L |
 | U7 | **命令与技能热层**：`.ggcode/commands` 自定义命令（$DIR/$ARGS、补全、2s 热重载、用量记录）+ "Did you mean" + 参数占位提示 + Ctrl+P 面板同时搜内置/自定义命令与会话 | 项目命令即写即用，不用重启 | F1 S1#86 S2#76 S2#108 S6#65 S1#87 S2#77 S2#78 S2#79 | PR-C1 | M |
 | U8 | **渲染与反馈打磨**：`__redacted_thinking__` 过滤、provider 错误走 i18n 友好映射并脱敏、状态栏加运行计时 / 当前工具 / 排队数 / tokens/s、composer 与侧栏常驻成本、会话标题二次精修、`/clear` 改为开新会话、`/regen` 丢弃上一条 assistant、`/lang` 保存即生效 | 日常可感知的"更顺" | S1#45 S1#69 S1#96 S1#75 S1#66 S2#95 S1#24 S2#7 S1#62 S2#50 S5#65 S5#66 | PR-S（S1#69）/ PR-C2（/clear /regen S5#65 S5#66）/ PR-R2（S1#45） | S |
-| U9 | **IM 远程面**：远程命令走 IM 注册表 + `im.remote_dangerous_commands` 门禁 + 频道回执；`/quit` 不可远程；输出模式 v/q/s、mute-all / disable-all；编辑即重启适配器；微信扫码登录、Nostr 密钥生成、WhatsApp 向导、配对拒绝回执 | 手机上遥控既安全又有反馈 | F6 S3#21 S4#28 S3#22 S4#18 S4#19 S4#21 S4#22 S4#12 S4#14 S4#9 S4#10 | PR-S（门禁 + 回执）/ PR-IM（适配器重启）；其余 Phase 2 | M |
+| U9 | **IM 远程面**：远程命令走 IM 注册表 + `im.remote_dangerous_commands` 门禁 + 频道回执；`/quit` 不可远程；编辑即重启适配器；微信扫码登录、Nostr 密钥生成、WhatsApp 向导 | 手机上遥控既安全又有反馈 | F6 S3#21 S4#28 S3#22 S4#18 S4#19 S4#21 S4#22 S4#12 S4#14 S4#9 S4#10 | PR-S（门禁 + 回执）/ PR-IM（适配器重启）/（#6217：S4#18 输出模式 o/O + 适配器 output_mode、S4#19 mute-all / disable-all、S4#22 配对拒绝回执）；剩余 S4#12 / S4#14 / S4#9（D2） | M |
 | U10 | **多表面一致**：排队提示词镜像到 WebUI/手机；子代理/队友活动投影；手机加入时历史回放；`/share` 刷新邀请不换会话；系统行推到手机 | 手机与浏览器不再是二等公民 | S3#54 S4#48 S6#50 S4#43 S4#40 S4#54 | PR-IM（S4#40，relay 侧 `agentruntime/tunnel_host.go`）；其余 Phase 2 | M |
 | U11 | **终端与进程礼仪**：OSC 7501 / 进度序列、`statusline.command` 脚本（或删除这两个配置键与文档）、SIGHUP 优雅退出、ACP `CloseAll`、退出清理空会话与 IM 绑定、cron 随会话重绑、手动 `/compact` 触发 hooks、`watch:` 触发器接线 | 关终端不留脏状态；配置不再静默失效 | S1#93 S4#55 S6#58 S3#16 S1#94 S6#75 S2#109 S6#20 S6#73 S2#99 S6#70 S2#104 S6#35 S1#79 S2#29 S6#37 | PR-K2（SIGHUP / 退出清理 / cron 重绑）/ PR-C2（compact hooks）/ #6215（statusline.command / OSC 7501 / watch: 触发器，v1.3.349） | S |
 | U12 | **P2/P3 池**：`/mcp answers`、`/memory` 纠错面、技能 enable/disable、`/hooks` 编辑器、`/pin` 上下文钉住、`/guidance` 对齐、`/rewind` 记忆注入、历史过滤、LSP 状态与安装、PrivateClaw `/pc`、A2A 事件行、skill-fork 用量、启动时更新检查、代码索引预热、`/model <name>` 参数、`/instructions remove`、`restart` 工具、视觉回退 | 按用量排期 | S2#10 S5#24 S2#11 S5#7 S5#27 S3#47 S2#68 S2#66 S2#54 S2#122 S5#12 S4#16 S6#24 S6#44 S6#60 S1#82 S2#105 S6#66 S2#3 S2#2 S2#102 S5#3 S3#6 S1#89 S1#56 S1#58 S4#56 S2#34 S6#74 S2#130 S2#4 S2#5 S5#14 S5#15 S2#75 S2#117 S1#66 S2#95 | Phase 2 | M |
@@ -210,17 +210,17 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 |---|---|---|---|
 | #6181 PR-S 安全包 | IM 远程命令门禁 + 回执、`/quit` 守卫、PermissionMode 随会话还原、API key 脱敏 + 友好错误、`a` 前缀规则持久化 | `F6` `S3#21` `S4#28` `S3#22` `S2#86` `S1#69` `F5` `S3#3` | v1.3.317 |
 | #6182 Knight 拆除 | 删除 `internal/knight*` 与 daemon/root/skill-tool 接线（228 文件，-22605 行） | §5 "随 Knight 整体拆除" 全部 | v1.3.318 |
-| #6183 PR-C2 命令语义 | `/clear`/Ctrl+L 开新会话、`/regen` 真重生成、手动 `/compact` 跑钩子、`/skill suggest|accept`、`/lang` 保存即生效（zh→zh-CN 归一） | `S1#24` `S2#7` `S1#62` `S2#50` `S5#65` `S5#66` | v1.3.319 |
-| #6184 PR-C1 项目命令 | `.ggcode/commands` 的 `/name`：展开、补全、用量记录、2s 热重载；IM 侧不可达 | `F1` `S1#86` `S2#76` | v1.3.320 |
+| #6183 PR-C2 命令语义 | `/clear`/Ctrl+L 开新会话、`/regen` 真重生成、手动 `/compact` 跑钩子、`/skill suggest|accept`、`/lang` 保存即生效（zh→zh-CN 归一） | `S1#24` `S2#7` `S1#62` `S2#50` `S5#65` `S5#66` `S1#79` `S2#29` `S1#85` `S5#30` | v1.3.319 |
+| #6184 PR-C1 项目命令 | `.ggcode/commands` 的 `/name`：展开、补全、用量记录、2s 热重载；IM 侧不可达 | `F1` `S1#86` `S2#76` `S2#108` `S6#65` | v1.3.320 |
 | #6185 PR-L1 LAN chat 收件箱 | 入站消息进 transcript + 未读 + `#` 回复预填、对端 agent DM 审批弹窗（enter/a/t/n/方向键/esc）、`/lanchat approvals`、批准后本地起一轮 | `S4#33` `S4#35` `F7` | v1.3.321 |
 | #6186 PR-C3 跟进 | `/help`（中英）与补全追上 `/regen` `/skill` 新 `/clear`；`/regen` 压缩期守卫；LAN 收件箱与 `/regen` `/skill` 文案过 `trUI`；`y` 批准；`/lanchat approvals` 被占时 toast；文档：内置命令优先于同名文件 | #6183/#6184/#6185 评审的非阻塞项 | v1.3.322 |
 | #6187 PR-L2 LAN chat 对齐 | 回执/上下线/改昵称进 `/lanchat` 面板的 Events 段（改昵称的 A→A 噪音过滤，行宽 400 runes 上限）；运行期 `SetAgentBusy`；一轮结束向对端发 Completed/NotCompleted 回执（失败与取消都是 NotCompleted，两条批准路径）；打开面板清未读；`PendingApprovals` 读时清理过期项 | U6 的"回执"、§2 评审遗留 | v1.3.323 |
 | #6188 PR-K2 任务板持久化 | 任务板随会话存取（与旧 TUI 同一 `TasksJSON`/`TasksEnvJSON` 字段，跨前端可往返）；切换/`/new`/branch 前快照；恢复时对账提示层 | `S2#90` `S2#91` `S3#38` | v1.3.324 |
 | #6190 Phase 0 B2 语言词汇 | `Language`/`Lang*`/`NormalizeLanguage` 迁到中立的 `internal/uilang`（旧包保留别名）；plain 模式不再 import 旧包；tui2 `/lang` 接受旧版地区变体（`zh_CN` `zh_Hans` `cn` `zh-hk` `tw` …） | Phase 0 B2（`S6#86` 的一部分） | v1.3.325 |
-| #6191 PR-K1 会话连续性 | 每次会话激活统一钩子：崩溃恢复/续点提示（各一次）+ 崩溃重放保护播种（#6179）、cron 按会话重绑、SIGHUP 优雅退出、退出时取消在途轮次并等待后再落盘 | `S2#88` `S2#99` `S2#104` `S2#109` `S6#35` `S6#70` `S6#73` `S6#75` | v1.3.326 |
+| #6191 PR-K1 会话连续性 | 每次会话激活统一钩子：崩溃恢复/续点提示（各一次）+ 崩溃重放保护播种（#6179）、cron 按会话重绑、SIGHUP 优雅退出、退出时取消在途轮次并等待后再落盘 | `S2#88` `S2#99` `S2#104` `S2#109` `S6#35` `S6#20` `S6#70` `S6#73` `S6#75` | v1.3.326 |
 | #6192 Phase 0 B1 反思流水线 | `SetupReflection` 及其 skill 建议/漏用技能/snippet 蒸馏/经验记录从 `internal/tui` 迁到 `internal/agentruntime`；tui2 与旧 TUI 共用同一函数；`cmd/ggcode/tui2_open.go` 不再 import 旧包 | Phase 0 B1（`S6#40`） | v1.3.327 |
 
-| #6194 PR-R2 快修 | `__redacted_thinking__` 过滤、`runtime` 工具实时 provider（tui2 下不再是"未配置"降级输出）、取消恢复排队提示词与图片、纯图片提交、剪贴板图片落盘到 `ggcode-images` 供路径提示 | `S1#45` `S6#64` `S1#72` `S1#34` `S1#29` | v1.3.329 |
+| #6194 PR-R2 快修 | `__redacted_thinking__` 过滤、`runtime` 工具实时 provider（tui2 下不再是"未配置"降级输出）、取消恢复排队提示词与图片、纯图片提交、剪贴板图片落盘到 `ggcode-images` 供路径提示 | `S1#45` `S6#64` `S1#72` `S1#34` `F2` `S1#29` | v1.3.329 |
 | #6197 PR-R2b 取消后不开跑 | #6194 评审遗留：取消运行后不再自动开跑下一条排队提示词（隐藏的 cron 提示词留到用户下次提交），与旧 TUI 的 `!wasCanceled` 一致 | `S1#72` | v1.3.332 |
 | #6193 Phase 0 B3 纯文本向导 / picker | `--plain` / `TERM=dumb` 的首次运行向导改为逐行编号菜单（`cmd/ggcode/plain_onboard.go`：语言/供应商/端点/API key/模型/模式/A2A，自定义供应商），`--resume-picker` 改为编号文本列表；这些路径不再启动 Bubble Tea 向导/选择器。密钥提示只显示环境变量名 | Phase 0 B3（`S6#87`） | v1.3.328 |
 | #6196 PR-N 通知 | 完成铃声/桌面通知与"需要输入"延迟响铃按 `/notify` 触发（同一事件源） | `F9` `S1#67` `S1#68` `S3#15` `S6#59` | v1.3.331 |
@@ -232,6 +232,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | PR-IM follow-up（#6214） | #6208 评审的非阻塞项：已保存的密钥 `env.*` 键删除后加回且留空时显示"留空保留当前值"占位（保存本就保留旧值，之前是静默的）；保存后恢复对其他已绑定、未运行的适配器的 revive（先启动被编辑的适配器，避免二次启动；禁用/启动失败时也 revive）；删除无调用方的 `DeleteIMAdapterExtra`；`ShareBroker()` 对已关闭会话返回 nil（与 `GetShareInfo` 一致）；share 面板注释走 `trUI`（zh 文案） | `S4#21` 评审 | v1.3.348 |
 | #6211 PR-R1b follow-up 2 | #6209 评审遗留：`▶ follow · +N lines` 改为计数生产者真正流出的行数——`run_command`/`wait_command` 每 300 ms 只发 5 行窗口（≤ 4 个换行），旧的按 payload 计数最多显示 +4；两个生产者现在随每个窗口上报累计行数（`tool.ToolProgressLinesFunc` → agent → tui2 合并器），行优先用该计数并在暂停时快照；回放测试用生产接线（`RunCommand{JobManager}`）下真实 `run_command` 捕获的 payload 验证 +N == 暂停后到达的行数（每 300 ms 轮询一窗 + 结束一窗），`streamJobOutput`/`wait_command` 的每窗口 `TotalLines` 计数与 `cmd.Run()` 流式分支（stdout/stderr 共用一个计数器）各有测试钉住，两条路径的计数规则写在 `ToolProgressLinesFunc` 文档；resume 一并清掉 PausedLines，body 缓存键去掉冗余的 newLines；标志移到 actions 行以免 80x24 下被截断；turn 结束与正常完成一并清掉 PausedLines；新增 approval 叠在输出面板之上的键位测试，每个键以自己的 toast 记录为证；guide 补充“自带同名键的面板优先” | `U1` 余项 | v1.3.345 |
 | #6215 U11 remainder（statusline / OSC 7501 / watch:） | `statusline.command` 接回 tui2 运行时：`sh -c` 收文档化的 stdin JSON（核心 Claude Code 字段 + ggcode context/cost），`timeout_ms` 默认 2000 + 进程组 kill，首行 stdout 为状态行，超时/非零退出保留上一好行，首成前不渲染；只在 run 边界刷新，在飞时合并为至多一次后续（携最新 payload）；composer 上方一行状态栏。OSC 7501 记录按协议边界发射（idle/working/blocked:kind=permission|question/done/error，msg ≤ 120 rune base64，TTY-only，尽力而为，`statusline.osc_7501` 门控）。`watch:` 触发器随会话 cron 调度器启停（复用 `scheduler.Emit`） | `S1#94` `S1#93` `S4#55` `S6#58` `S3#16` `S6#37` | v1.3.349 |
+| D1 IM 远程面（#6217） | `/im` 面板：配对拒绝回执重新发到对端频道（`RejectPendingPairing` 自己发，en/zh，黑名单文案）；`M`/`U`/`D`/`E` 批量静音 / 取消静音 / 禁用 / 启用（M、D 先确认；disable/enable 只持久化有绑定的适配器，一次 Save；toast 带数量）；输出模式按适配器生效：门控改为事件带模式掩码、manager 投递时按适配器 `output_mode` → 微信默认 → 全局 `im.output_mode` 过滤，面板 `o` 切全局、`O` 切选中适配器（inherit → verbose → quiet → summary），新增 `SetIMOutputMode` / `SetIMAdapterOutputMode`；tui2 镜像补上 quiet/summary 的紧凑摘要（旧 TUI 从未 flush） | `S4#22` `S4#19` `S4#18` | v1.3.350 |
 
 | Phase 3 D1 移除 Bubble Tea 入口（#6202） | `--tui=bubbletea`/`legacy` 改为明确报错（`--tui=opentui` 保留为弃用 no-op，重启/更新握手不再传该 flag）；删除 `cmd/ggcode` 中的旧 REPL fork 及其 WebUI/IM/A2A 桥接、Bubble Tea 向导入口、`resume_picker.go`、Bubble Tea HOME 警告（纯文本版迁入 `cmd/ggcode/home_warn_plain.go`）；`cmd/ggcode` 不再 import `internal/tui`（仅剩 citestselect，随 D2 删除） | Phase 3 | v1.3.337 |
 

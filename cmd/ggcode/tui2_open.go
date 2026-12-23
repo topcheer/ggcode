@@ -1608,7 +1608,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return nil
 		},
 		IMProvider: func() []tui2.IMAdapterInfo { return openTUIIMInfos(cfg, deps.imMgr, workingDir, storeDir) },
-		OnIMAction: func(action, name string) error {
+		OnIMAction: func(action, name string) (int, error) {
 			return openTUIIMAction(cfg, deps.imMgr, action, name, workingDir)
 		},
 		IMConfigProvider: func() []tui2.IMAdapterConfigInfo {
@@ -1629,7 +1629,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				}
 				out = append(out, tui2.IMAdapterConfigInfo{
 					Name: name, Platform: acfg.Platform, Enabled: acfg.Enabled,
-					Workspace: workspace, Extra: extra, Env: env,
+					Workspace: workspace, OutputMode: strings.TrimSpace(acfg.OutputMode), Extra: extra, Env: env,
 				})
 			}
 			return out
@@ -1708,11 +1708,23 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			if deps.imMgr == nil {
 				return fmt.Errorf("IM runtime unavailable")
 			}
+			// The challenge is not needed here: the manager sends the
+			// pairing-rejected receipt to the peer itself (tui2-retirement
+			// S4#22), so every caller of RejectPendingPairing delivers it.
 			_, _, err := deps.imMgr.RejectPendingPairing()
 			if err != nil && !errors.Is(err, im.ErrNoPendingPairing) {
 				return err
 			}
 			return nil
+		},
+		// /im output modes (tui2-retirement S4#18): o persists the global
+		// im.output_mode and switches the emitter (which forwards it to the
+		// runtime); O persists the adapter's own output_mode and reloads the
+		// per-adapter modes the delivery filter runs under.
+		IMOutputModeProvider: func() string { return imEmitter.OutputMode() },
+		OnIMOutputMode:       func(mode string) error { return setOpenTUIIMOutputMode(cfg, imEmitter, mode) },
+		OnIMAdapterOutputMode: func(name, mode string) error {
+			return setOpenTUIIMAdapterOutputMode(cfg, deps.imMgr, name, mode)
 		},
 		IMPairingProvider: func() *tui2.IMPairingInfo {
 			if deps.imMgr == nil {
@@ -2297,10 +2309,12 @@ func bindOpenTUIIMSession(mgr *im.Manager, cfg *config.Config, sessionID, worksp
 	}
 	if cfg != nil {
 		adapters := make(map[string]bool)
-		for name, acfg := range cfg.IMSnapshot().Adapters {
+		imCfg := cfg.IMSnapshot()
+		for name, acfg := range imCfg.Adapters {
 			adapters[name] = acfg.Enabled
 		}
 		mgr.ApplyAdapterConfig(adapters)
+		mgr.ApplyAdapterOutputModes(imAdapterOutputModes(imCfg))
 	}
 	mgr.StartUnstartedOwnedAdapters()
 }
@@ -2807,12 +2821,14 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager, workingDir, sessionStor
 	names := map[string]bool{}
 	platforms := map[string]string{}
 	enabled := map[string]bool{}
+	outputModes := map[string]string{}
 	workspaces := map[string]string{}
 	if cfg != nil {
 		for name, acfg := range cfg.IM.Adapters {
 			names[name] = true
 			platforms[name] = acfg.Platform
 			enabled[name] = acfg.Enabled
+			outputModes[name] = strings.TrimSpace(acfg.OutputMode)
 			if ws, ok := acfg.Extra["workspace"].(string); ok {
 				workspaces[name] = ws
 			}
@@ -2866,7 +2882,7 @@ func openTUIIMInfos(cfg *config.Config, mgr *im.Manager, workingDir, sessionStor
 	sort.Strings(ordered)
 	out := make([]tui2.IMAdapterInfo, 0, len(ordered))
 	for _, name := range ordered {
-		info := tui2.IMAdapterInfo{Name: name, Platform: platforms[name], Workspace: workspaces[name]}
+		info := tui2.IMAdapterInfo{Name: name, Platform: platforms[name], Workspace: workspaces[name], OutputMode: outputModes[name]}
 		if en, ok := enabled[name]; ok {
 			info.Enabled = en
 		} else {
@@ -2965,43 +2981,125 @@ func imBindingOwnerActive(sessionStoreDir string, b im.ChannelBinding) bool {
 	return session.ProbeLockHolderPID(sessionStoreDir, sid) > 0
 }
 
-// openTUIIMAction applies enable/disable or mute/unmute for the IM panel.
-func openTUIIMAction(cfg *config.Config, mgr *im.Manager, action, name, workingDir string) error {
+// openTUIIMAction applies enable/disable or mute/unmute for the IM panel,
+// for one adapter or for every bound adapter at once (the batch actions
+// mute-all, unmute-all, disable-all, enable-all - the legacy TUI's M/U/D/E,
+// tui2-retirement S4#19). It returns how many adapters the action changed.
+func openTUIIMAction(cfg *config.Config, mgr *im.Manager, action, name, workingDir string) (int, error) {
+	switch action {
+	case "mute-all", "unmute-all", "disable-all", "enable-all":
+		return openTUIIMBulkAction(cfg, mgr, action, cfg.Save)
+	}
 	if strings.TrimSpace(name) == "" {
-		return fmt.Errorf("missing adapter name")
+		return 0, fmt.Errorf("missing adapter name")
 	}
 	switch action {
 	case "toggle":
 		if cfg == nil {
-			return fmt.Errorf("config unavailable")
+			return 0, fmt.Errorf("config unavailable")
 		}
 		if mgr == nil {
-			return fmt.Errorf("IM runtime unavailable")
+			return 0, fmt.Errorf("IM runtime unavailable")
 		}
 		acfg, ok := cfg.IM.Adapters[name]
 		if !ok {
-			return fmt.Errorf("IM adapter %q is not configured", name)
+			return 0, fmt.Errorf("IM adapter %q is not configured", name)
 		}
 		if !acfg.Enabled {
-			return enableOpenTUIIMAdapter(cfg, mgr, name, workingDir)
+			return 1, enableOpenTUIIMAdapter(cfg, mgr, name, workingDir)
 		}
 		if err := mgr.DisableBinding(name); err != nil && !errors.Is(err, im.ErrNoChannelBound) {
-			return err
+			return 0, err
 		}
 		if err := cfg.SetIMAdapterEnabled(name, false); err != nil {
-			return err
+			return 0, err
 		}
-		return cfg.Save()
+		return 1, cfg.Save()
 	case "mute":
 		if mgr == nil {
-			return fmt.Errorf("IM runtime unavailable")
+			return 0, fmt.Errorf("IM runtime unavailable")
 		}
 		if mgr.IsMuted(name) {
-			return mgr.UnmuteBinding(name)
+			return 1, mgr.UnmuteBinding(name)
 		}
-		return mgr.MuteBinding(name)
+		return 1, mgr.MuteBinding(name)
 	}
-	return fmt.Errorf("unknown IM action %q", action)
+	return 0, fmt.Errorf("unknown IM action %q", action)
+}
+
+// openTUIIMBulkAction runs a batch action on every bound adapter. mute-all and
+// unmute-all are runtime-only (mute is never persisted). disable-all moves the
+// bindings to disabled and switches the adapters off in the config; enable-all
+// is its undo. Unlike the legacy TUI, only adapters that have a binding are
+// persisted: a configured adapter that was never bound is not the runtime's
+// to switch off. save runs once per action.
+func openTUIIMBulkAction(cfg *config.Config, mgr *im.Manager, action string, save func() error) (int, error) {
+	if mgr == nil {
+		return 0, fmt.Errorf("IM runtime unavailable")
+	}
+	switch action {
+	case "mute-all":
+		return mgr.MuteAll()
+	case "unmute-all":
+		return mgr.UnmuteAll()
+	case "disable-all", "enable-all":
+	default:
+		return 0, fmt.Errorf("unknown IM batch action %q", action)
+	}
+	if cfg == nil {
+		return 0, fmt.Errorf("config unavailable")
+	}
+	var (
+		names []string
+		count int
+		err   error
+	)
+	if action == "enable-all" {
+		// The adapters to switch back on in the config are the ones disabled
+		// right now. EnableAll restarts them through onRestart, which reads
+		// the config, so the flags go first.
+		names = disabledBindingAdapters(mgr)
+		if err = setIMAdaptersEnabled(cfg, names, true); err != nil {
+			return 0, err
+		}
+		count, err = mgr.EnableAll()
+	} else {
+		count, err = mgr.DisableAll()
+		if err == nil {
+			names = disabledBindingAdapters(mgr)
+			err = setIMAdaptersEnabled(cfg, names, false)
+		}
+	}
+	if err != nil || len(names) == 0 {
+		return count, err
+	}
+	return count, save()
+}
+
+// setIMAdaptersEnabled persists the enabled flag of the configured adapters
+// among names; a binding whose adapter has left the config is skipped.
+func setIMAdaptersEnabled(cfg *config.Config, names []string, enabled bool) error {
+	configured := cfg.IMSnapshot().Adapters
+	for _, name := range names {
+		if _, ok := configured[name]; !ok {
+			continue
+		}
+		if err := cfg.SetIMAdapterEnabled(name, enabled); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// disabledBindingAdapters lists the adapters of the bindings that are disabled
+// right now, in a stable order.
+func disabledBindingAdapters(mgr *im.Manager) []string {
+	names := make([]string, 0)
+	for _, b := range mgr.DisabledBindings() {
+		names = append(names, b.Adapter)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // enableOpenTUIIMAdapter enables an adapter and makes sure it is actually
@@ -3252,7 +3350,8 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 			return imSnapshotToWebUI(deps.imMgr.Snapshot(), cfg)
 		})
 		srv.SetIMActionFn(func(adapter, action string) error {
-			return openTUIIMAction(cfg, deps.imMgr, action, adapter, sh.Workspace())
+			_, err := openTUIIMAction(cfg, deps.imMgr, action, adapter, sh.Workspace())
+			return err
 		})
 	}
 	if deps.mcpMgr != nil {

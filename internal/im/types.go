@@ -141,6 +141,13 @@ const (
 	OutboundEventApprovalResult  OutboundEventKind = "approval_result"
 )
 
+// Output-mode bits for OutboundEvent.ModeMask.
+const (
+	ModeVerbose uint8 = 1 << iota
+	ModeQuiet
+	ModeSummary
+)
+
 type OutboundEvent struct {
 	Kind      OutboundEventKind
 	Text      string
@@ -150,6 +157,26 @@ type OutboundEvent struct {
 	Approval  *ApprovalRequest
 	Result    *ApprovalResult
 	CreatedAt time.Time
+	// ModeMask restricts which output modes deliver the event (0 = every
+	// mode). The gating code stopped deciding by one effective mode and
+	// instead emits every gated event with the modes that want it - a
+	// successful tool result is verbose-only, a failed one quiet|verbose, the
+	// compact round summary quiet|summary - and the manager filters per bound
+	// adapter at delivery, so each adapter's own output_mode (or the global
+	// one) decides what its channel receives (tui2-retirement S4#18).
+	ModeMask uint8
+}
+
+// ModeBit returns the ModeMask bit of an output mode; "" and unknown modes
+// are verbose, like IMEmitter.OutputMode.
+func ModeBit(mode string) uint8 {
+	switch mode {
+	case "quiet":
+		return ModeQuiet
+	case "summary":
+		return ModeSummary
+	}
+	return ModeVerbose
 }
 
 type ToolCallInfo struct {

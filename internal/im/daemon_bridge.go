@@ -933,126 +933,127 @@ func (b *DaemonBridge) runAgentStream(ctx context.Context, content []provider.Co
 
 	err := b.agent.RunStreamWithContent(ctx, content, func(event provider.StreamEvent) {
 		defer safego.Recover("im.daemonBridge.streamCallback")
-
-		b.broadcastEvent(event)
-
-		switch event.Type {
-		case provider.StreamEventText:
-
-			round.AppendText(event.Text)
-			b.emitter.TriggerTyping()
-			if sink != nil {
-				sink.OnStreamText(event.Text)
-			}
-
-		case provider.StreamEventToolCallDone:
-			toolName := strings.TrimSpace(event.Tool.Name)
-			if toolName == "ask_user" {
-				round.SetAskUser(b.emitter.FormatAskUserPrompt(string(event.Tool.Arguments)))
-			}
-			if !isDaemonSkippedTool(toolName) {
-				round.NoteToolCall()
-			}
-
-			if toolName == "enter_plan_mode" {
-				label := "📝 Planning..."
-				if toolLang(b.language) == ToolLangZhCN {
-					label = "📝 正在规划..."
-				}
-				var args struct {
-					Description string `json:"description"`
-				}
-				if json.Unmarshal([]byte(event.Tool.Arguments), &args) == nil && args.Description != "" {
-					label = "📝 " + args.Description
-				}
-				_ = b.emitter.EmitText(label)
-			}
-
-			if toolName == "sleep" && b.resolveEffectiveOutputMode() == "verbose" {
-				b.emitter.EmitEvent(OutboundEvent{
-					Kind: OutboundEventToolCall,
-					ToolCall: &ToolCallInfo{
-						ToolName: "sleep",
-						Args:     string(event.Tool.Arguments),
-						Detail:   formatSleepDuration(string(event.Tool.Arguments)),
-					},
-				})
-			}
-
-			b.emitter.TriggerTyping()
-
-		case provider.StreamEventToolResult:
-			round.NoteToolResult(event.IsError)
-			toolInfo := ToolResultInfo{
-				ToolName: event.Tool.Name,
-				Args:     string(event.Tool.Arguments),
-				Result:   event.Result,
-				IsError:  event.IsError,
-				Lang:     b.language,
-			}
-
-			switch b.resolveEffectiveOutputMode() {
-			case "summary":
-
-				round.PendingTools = append(round.PendingTools, toolInfo)
-			case "quiet":
-
-				if event.IsError {
-					b.emitter.EmitEvent(OutboundEvent{
-						Kind:    OutboundEventToolResult,
-						ToolRes: &toolInfo,
-					})
-				} else {
-					round.PendingTools = append(round.PendingTools, toolInfo)
-				}
-			default:
-				b.emitter.EmitEvent(OutboundEvent{
-					Kind:    OutboundEventToolResult,
-					ToolRes: &toolInfo,
-				})
-			}
-			b.emitter.TriggerTyping()
-			if sink != nil {
-				sink.OnToolResult(event.Tool.Name, string(event.Tool.Arguments), event.Result, event.IsError)
-			}
-
-		case provider.StreamEventDone:
-			text := round.Text()
-			mode := b.resolveEffectiveOutputMode()
-
-			if (mode == "quiet" || mode == "summary") && len(round.PendingTools) > 0 {
-				summary := formatToolSummary(b.language, round.PendingTools, round.ToolCalls, round.ToolSuccesses, round.ToolFailures)
-				if summary != "" {
-					_ = b.emitter.EmitText(summary)
-				}
-			}
-
-			if strings.TrimSpace(text) != "" {
-				b.emitter.EmitRoundSummary(text, round.ToolCalls, round.ToolSuccesses, round.ToolFailures)
-			}
-
-			b.appendAssistantMessages()
-			round.Reset()
-			if sink != nil {
-				sink.OnRoundDone()
-			}
-
-		case provider.StreamEventError:
-			if !errors.Is(event.Error, context.Canceled) {
-				_ = b.emitter.EmitText(provider.UserFacingError(event.Error))
-			}
-
-			round.Reset()
-			if sink != nil {
-				sink.OnError(event.Error)
-			}
-		}
+		b.handleStreamEvent(event, round, sink)
 	}, agent.OriginHuman)
 
 	if ctx.Err() == nil {
 		memory.CapturePreferences(b.agent.WorkingDir(), extractText(content))
 	}
 	return err
+}
+
+// handleStreamEvent mirrors one provider stream event to the IM channels and
+// updates the round state. It is a method of its own (not a closure inside
+// runAgentStream) so the output-mode gating can be driven without an agent.
+func (b *DaemonBridge) handleStreamEvent(event provider.StreamEvent, round *daemonRoundState, sink daemon.FollowSink) {
+
+	b.broadcastEvent(event)
+
+	switch event.Type {
+	case provider.StreamEventText:
+
+		round.AppendText(event.Text)
+		b.emitter.TriggerTyping()
+		if sink != nil {
+			sink.OnStreamText(event.Text)
+		}
+
+	case provider.StreamEventToolCallDone:
+		toolName := strings.TrimSpace(event.Tool.Name)
+		if toolName == "ask_user" {
+			round.SetAskUser(b.emitter.FormatAskUserPrompt(string(event.Tool.Arguments)))
+		}
+		if !isDaemonSkippedTool(toolName) {
+			round.NoteToolCall()
+		}
+
+		if toolName == "enter_plan_mode" {
+			label := "📝 Planning..."
+			if toolLang(b.language) == ToolLangZhCN {
+				label = "📝 正在规划..."
+			}
+			var args struct {
+				Description string `json:"description"`
+			}
+			if json.Unmarshal([]byte(event.Tool.Arguments), &args) == nil && args.Description != "" {
+				label = "📝 " + args.Description
+			}
+			_ = b.emitter.EmitText(label)
+		}
+
+		// Every gated event carries the mask of the modes that want it and the
+		// manager filters per adapter at delivery (tui2-retirement S4#18); the
+		// legacy effective-mode switch decided the same per adapter: the sleep
+		// notice is verbose-only.
+		if toolName == "sleep" {
+			b.emitter.EmitEvent(OutboundEvent{
+				Kind:     OutboundEventToolCall,
+				ModeMask: ModeVerbose,
+				ToolCall: &ToolCallInfo{
+					ToolName: "sleep",
+					Args:     string(event.Tool.Arguments),
+					Detail:   formatSleepDuration(string(event.Tool.Arguments)),
+				},
+			})
+		}
+
+		b.emitter.TriggerTyping()
+
+	case provider.StreamEventToolResult:
+		round.NoteToolResult(event.IsError)
+		toolInfo := ToolResultInfo{
+			ToolName: event.Tool.Name,
+			Args:     string(event.Tool.Arguments),
+			Result:   event.Result,
+			IsError:  event.IsError,
+			Lang:     b.language,
+		}
+
+		// Legacy semantics per mode: verbose gets every tool result at once,
+		// quiet only the failed ones (successes follow in the compact summary
+		// at round end), summary nothing until that summary. One event with the
+		// right mask serves all three - failed results also go to quiet.
+		round.PendingTools = append(round.PendingTools, toolInfo)
+		mask := uint8(ModeVerbose)
+		if event.IsError {
+			mask |= ModeQuiet
+		}
+		b.emitter.EmitEvent(OutboundEvent{
+			Kind:     OutboundEventToolResult,
+			ToolRes:  &toolInfo,
+			ModeMask: mask,
+		})
+		b.emitter.TriggerTyping()
+		if sink != nil {
+			sink.OnToolResult(event.Tool.Name, string(event.Tool.Arguments), event.Result, event.IsError)
+		}
+
+	case provider.StreamEventDone:
+		text := round.Text()
+		if len(round.PendingTools) > 0 {
+			b.emitToolSummary(round)
+		}
+
+		if strings.TrimSpace(text) != "" {
+			b.emitter.EmitRoundSummary(text, round.ToolCalls, round.ToolSuccesses, round.ToolFailures)
+		}
+
+		b.appendAssistantMessages()
+		round.Reset()
+		if sink != nil {
+			sink.OnRoundDone()
+		}
+
+	case provider.StreamEventError:
+		if !errors.Is(event.Error, context.Canceled) {
+			_ = b.emitter.EmitText(provider.UserFacingError(event.Error))
+		}
+
+		round.Reset()
+		if sink != nil {
+			sink.OnError(event.Error)
+		}
+	}
 }
 
 func (b *DaemonBridge) appendUserMessage(content []provider.ContentBlock) {
@@ -1341,25 +1342,40 @@ func (b *DaemonBridge) handleSlashCommand(ctx context.Context, text string, msg 
 	return nil
 }
 
-func (b *DaemonBridge) resolveEffectiveOutputMode() string {
-	globalMode := b.emitter.OutputMode()
-	if b.manager == nil {
-		return globalMode
+// ToolSummaryEvents returns the compact tool summary for a round's pending
+// tools as the events the non-verbose modes receive: quiet listed only the
+// successes in the legacy TUI (failures were delivered as they happened),
+// summary lists every tool. When the two lists are the same - no failures, or
+// nothing but failures - one event carries both masks; the quiet summary is
+// left out when there is nothing to list. The final text follows for every
+// mode via EmitRoundSummary. Both the daemon bridge and the tui2 mirror use
+// it, so the modes mean the same from either frontend.
+func ToolSummaryEvents(lang ToolLanguage, pending []ToolResultInfo, total, successes, failures int) []OutboundEvent {
+	if len(pending) == 0 {
+		return nil
 	}
-	snapshot := b.manager.Snapshot()
-	for _, binding := range snapshot.CurrentBindings {
-		if binding.Muted {
-			continue
-		}
-		for _, adapter := range snapshot.Adapters {
-			if adapter.Name == binding.Adapter && adapter.Platform == PlatformWechat {
-				if globalMode == "" || globalMode == "verbose" {
-					return WechatDefaultOutputMode
-				}
-			}
+	full := formatToolSummary(string(lang), pending, total, successes, failures)
+	successOnly := make([]ToolResultInfo, 0, len(pending))
+	for _, t := range pending {
+		if !t.IsError {
+			successOnly = append(successOnly, t)
 		}
 	}
-	return globalMode
+	quiet := formatToolSummary(string(lang), successOnly, total, successes, failures)
+	if quiet == full {
+		return []OutboundEvent{{Kind: OutboundEventText, Text: full, ModeMask: ModeQuiet | ModeSummary}}
+	}
+	events := []OutboundEvent{{Kind: OutboundEventText, Text: full, ModeMask: ModeSummary}}
+	if quiet != "" {
+		events = append(events, OutboundEvent{Kind: OutboundEventText, Text: quiet, ModeMask: ModeQuiet})
+	}
+	return events
+}
+
+func (b *DaemonBridge) emitToolSummary(round *daemonRoundState) {
+	for _, ev := range ToolSummaryEvents(ToolLanguage(b.language), round.PendingTools, round.ToolCalls, round.ToolSuccesses, round.ToolFailures) {
+		b.emitter.EmitEvent(ev)
+	}
 }
 
 func extractText(blocks []provider.ContentBlock) string {

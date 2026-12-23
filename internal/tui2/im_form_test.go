@@ -105,7 +105,7 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 			qrShown = name
 			return IMQRSource{Kind: IMQRContact, Platform: "Slack", QR: "IM-QR-LINE", URI: "https://discord.com/users/123", Hint: "Scan to open the chat"}, nil
 		},
-		OnIMAction: func(action, name string) error {
+		OnIMAction: func(action, name string) (int, error) {
 			switch action {
 			case "toggle":
 				for i := range configs {
@@ -114,7 +114,7 @@ func TestIMPlatformWizardCreateEditDeleteAndExistingActions(t *testing.T) {
 					}
 				}
 			}
-			return nil
+			return 1, nil
 		},
 		OnIMBind: func(name string) error {
 			bindActions = append(bindActions, "bind:"+name)

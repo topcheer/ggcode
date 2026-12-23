@@ -1123,6 +1123,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		runtimeInit, err := im.InitRuntime(im.RuntimeInitOptions{
 			Workspace:        workingDir,
 			EnabledAdapters:  adapters,
+			OutputModes:      imAdapterOutputModes(cfg.IMSnapshot()),
 			RegisterInstance: false,
 		})
 		if err != nil {

@@ -323,6 +323,7 @@ type IMAdapterConfigInfo struct {
 	Platform   string
 	Enabled    bool
 	Workspace  string
+	OutputMode string // per-adapter output_mode override ("" = inherit)
 	Extra      map[string]string
 	Env        map[string]string
 	EnvRemoved []string
@@ -341,6 +342,11 @@ type IMAdapterInfo struct {
 	Bound     bool
 	Muted     bool
 	Disabled  bool
+
+	// OutputMode is the adapter's own output_mode override from the config
+	// ("" = inherit the global im.output_mode); the panel shows and cycles it
+	// with O (tui2-retirement S4#18).
+	OutputMode string
 
 	// OwnerSession is the session that last claimed the binding (its binding
 	// store LastSessionID); OwnerActive reports whether a live ggcode process

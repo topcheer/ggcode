@@ -184,6 +184,8 @@ var zhUIStrings = map[string]string{
 	"Starting share tunnel":                     "正在启动共享隧道",
 	"Starting share tunnel…":                    "正在启动共享隧道…",
 	"Share failed":                              "共享失败",
+	"Start the share first.":                    "请先启动共享。",
+	"Stop failed":                               "停止失败",
 	"Share active.":                             "共享已开启。",
 	"Share is already active.":                  "共享已处于开启状态。",
 	"Share tunnel active":                       "共享隧道已建立",
@@ -611,6 +613,47 @@ var zhUIStrings = map[string]string{
 	"Running tool: abort the run":                 "运行中工具：中止本轮运行",
 	"Close the dialog first":                      "请先关闭当前对话框",
 	"enter approve once · a always for nick · t trust node · n reject · ↑↓ browse · esc later": "enter 批准一次 · a 总是允许该昵称 · t 信任节点 · n 拒绝 · ↑↓ 切换 · esc 稍后",
+
+	// /im panel batch actions - mute-all / disable-all (tui2-retirement S4#19),
+	// a separate block so the long keys do not re-align the table above.
+	"M mute all":                "M 全部静音",
+	"U unmute all":              "U 全部取消静音",
+	"D disable all":             "D 全部禁用",
+	"E enable all":              "E 全部启用",
+	"Mute all adapters":         "全部静音",
+	"Disable all adapters":      "全部禁用",
+	"Mute all":                  "全部静音",
+	"Disable all":               "全部禁用",
+	"U unmutes all":             "按 U 全部取消静音",
+	"E enables all":             "按 E 全部启用",
+	"Muted %d adapters":         "已静音 %d 个适配器",
+	"Unmuted %d adapters":       "已取消静音 %d 个适配器",
+	"Disabled %d adapters":      "已禁用 %d 个适配器",
+	"Enabled %d adapters":       "已启用 %d 个适配器",
+	"IM: all adapters muted":    "IM：全部适配器已静音",
+	"IM: all adapters unmuted":  "IM：全部适配器已取消静音",
+	"IM: all adapters disabled": "IM：全部适配器已禁用",
+	"IM: all adapters enabled":  "IM：全部适配器已启用",
+
+	"Mute every bound adapter: connections drop, bindings stay.":                                              "将全部已绑定的适配器静音：连接会断开，绑定保留。",
+	"Disable every bound adapter: bindings move to disabled and the adapters are switched off in the config.": "将全部已绑定的适配器禁用：绑定移入已禁用，并在配置中关闭这些适配器。",
+
+	// /im panel output modes - o cycles the global mode, O the adapter's own
+	// (tui2-retirement S4#18). The mode names stay as the config values.
+	"o output mode":                   "o 输出模式",
+	"O adapter output mode":           "O 适配器输出模式",
+	"inherit":                         "继承全局",
+	"output: %s (o)":                  "输出模式：%s（o）",
+	" · output: %s (O)":               " · 输出模式：%s（O）",
+	"Output mode: %s":                 "输出模式：%s",
+	"IM: output mode %s":              "IM：输出模式 %s",
+	"%s output mode: %s":              "%s 输出模式：%s",
+	"IM: %s output mode %s":           "IM：%s 输出模式 %s",
+	"IM output modes are unavailable": "IM 输出模式不可用",
+
+	"verbose - every tool result sent individually": "verbose - 每个工具结果单独发送",
+	"quiet - aggregated summary + errors":           "quiet - 汇总摘要 + 错误",
+	"summary - final LLM text only":                 "summary - 仅最终 LLM 文本",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or

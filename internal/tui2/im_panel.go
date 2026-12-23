@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +34,39 @@ var imPanelKeybinds = []imPanelKeybind{
 	{key: "b", action: "bind", hint: "b bind/rebind"},
 	{key: "q", action: "qr", hint: "q QR"},
 	{key: "m", action: "mute", hint: "m mute"},
+	{key: "o", action: "output-mode", hint: "o output mode"},
+	{key: "O", action: "adapter-output-mode", hint: "O adapter output mode"},
+}
+
+// imPanelBatchKeybind is one batch key: it acts on every bound adapter at once
+// (the legacy TUI's M/U/D/E, tui2-retirement S4#19) and is not bound to Enter or
+// to the selected adapter. The footer hint is generated from this table for
+// the same reason as imPanelKeybinds: advertised keys cannot drift away from
+// what the panel does. mute-all and disable-all ask for confirmation first;
+// unmute-all and enable-all are their undo and act at once.
+type imPanelBatchKeybind struct {
+	key    rune
+	action string
+	hint   string // i18n key / English fallback
+}
+
+var imPanelBatchKeybinds = []imPanelBatchKeybind{
+	{key: 'M', action: "mute-all", hint: "M mute all"},
+	{key: 'U', action: "unmute-all", hint: "U unmute all"},
+	{key: 'D', action: "disable-all", hint: "D disable all"},
+	{key: 'E', action: "enable-all", hint: "E enable all"},
+}
+
+// imPanelBatchActionForKey returns the batch action bound to key, or "" when
+// unbound. Batch keys are case sensitive: lowercase m stays the per-adapter
+// mute and lowercase e the edit form.
+func imPanelBatchActionForKey(key rune) string {
+	for _, kb := range imPanelBatchKeybinds {
+		if kb.key == key {
+			return kb.action
+		}
+	}
+	return ""
 }
 
 // imPanelActionForKey returns the action bound to key, or "" when unbound.
@@ -48,9 +82,12 @@ func imPanelActionForKey(key string) string {
 // imPanelHintText renders the footer hint from imPanelKeybinds so the hint and
 // the actual key bindings share one source of truth.
 func (s *Shell) imPanelHintText(count, total int) string {
-	parts := make([]string, 0, len(imPanelKeybinds)+4)
-	parts = append(parts, fmt.Sprintf("%d/%d", count, total), s.trUI("adapters"), s.trUI("tab list"))
+	parts := make([]string, 0, len(imPanelKeybinds)+6)
+	parts = append(parts, fmt.Sprintf("%d/%d", count, total), s.trUI("adapters"), s.imGlobalOutputModeHint(), s.trUI("tab list"))
 	for _, kb := range imPanelKeybinds {
+		parts = append(parts, s.trUI(kb.hint))
+	}
+	for _, kb := range imPanelBatchKeybinds {
 		parts = append(parts, s.trUI(kb.hint))
 	}
 	parts = append(parts, s.trUI("esc close"))
@@ -68,6 +105,10 @@ func (s *Shell) imPanelDispatch(action, name string) {
 		s.imBindSelected(name)
 	case "qr":
 		s.showIMQR(name)
+	case "output-mode":
+		s.imCycleOutputMode()
+	case "adapter-output-mode":
+		s.imCycleAdapterOutputMode(name)
 	}
 }
 
@@ -88,6 +129,38 @@ func imToggleToastText(name string, enabled bool) string {
 		return "Enabled " + name
 	}
 	return "Disabled " + name
+}
+
+// imBulkToastText returns the toast for a batch action that changed count
+// adapters. The format string is the i18n key, so zh users see the count in
+// their language.
+func (s *Shell) imBulkToastText(action string, count int) string {
+	switch action {
+	case "mute-all":
+		return fmt.Sprintf(s.trUI("Muted %d adapters"), count)
+	case "unmute-all":
+		return fmt.Sprintf(s.trUI("Unmuted %d adapters"), count)
+	case "disable-all":
+		return fmt.Sprintf(s.trUI("Disabled %d adapters"), count)
+	case "enable-all":
+		return fmt.Sprintf(s.trUI("Enabled %d adapters"), count)
+	}
+	return "IM: " + action + " " + strconv.Itoa(count) + " adapters"
+}
+
+// imBulkStatusText is the status-bar line for a batch action.
+func (s *Shell) imBulkStatusText(action string, count int) string {
+	switch action {
+	case "mute-all":
+		return s.trUI("IM: all adapters muted")
+	case "unmute-all":
+		return s.trUI("IM: all adapters unmuted")
+	case "disable-all":
+		return s.trUI("IM: all adapters disabled")
+	case "enable-all":
+		return s.trUI("IM: all adapters enabled")
+	}
+	return "IM: " + action
 }
 
 func (s *Shell) imStatusSummary(info IMAdapterInfo) string {
@@ -263,7 +336,7 @@ func (s *Shell) openIMPanel(initialQuery string) {
 			case 'n', 'N':
 				s.imAddAdapter()
 				return true
-			case 'e', 'E':
+			case 'e':
 				if ok {
 					s.OpenIMForm(item.ID)
 				}
@@ -278,10 +351,31 @@ func (s *Shell) openIMPanel(initialQuery string) {
 					s.showIMQR(item.ID)
 				}
 				return true
-			case 'm', 'M':
+			case 'm':
 				if ok {
 					s.imPanelAction("mute", item.ID)
 				}
+				return true
+			case 'o':
+				s.imCycleOutputMode()
+				return true
+			case 'O':
+				if ok {
+					s.imCycleAdapterOutputMode(item.ID)
+				}
+				return true
+			}
+			// The uppercase batch keys (legacy M/U/D/E) act on every bound
+			// adapter, not on the selected one, so they need no selection.
+			switch imPanelBatchActionForKey(ev.Rune) {
+			case "mute-all":
+				s.OpenIMMuteAllConfirm()
+				return true
+			case "disable-all":
+				s.OpenIMDisableAllConfirm()
+				return true
+			case "unmute-all", "enable-all":
+				s.imPanelBulkAction(imPanelBatchActionForKey(ev.Rune))
 				return true
 			}
 			return false
@@ -332,6 +426,7 @@ func (s *Shell) imWorkspaceInfos() []IMAdapterInfo {
 					out[idx].Platform = cfg.Platform
 				}
 				out[idx].Enabled = cfg.Enabled
+				out[idx].OutputMode = cfg.OutputMode
 				continue
 			}
 			// A config entry of another workspace that the provider did not
@@ -342,7 +437,7 @@ func (s *Shell) imWorkspaceInfos() []IMAdapterInfo {
 			index[cfg.Name] = len(out)
 			out = append(out, IMAdapterInfo{
 				Name: cfg.Name, Platform: cfg.Platform, Workspace: cfg.Workspace,
-				Enabled: cfg.Enabled, Status: "configured",
+				Enabled: cfg.Enabled, OutputMode: cfg.OutputMode, Status: "configured",
 			})
 		}
 	}
@@ -503,6 +598,13 @@ func (s *Shell) imDetailBuilder(p *listPanelState) *core.Node {
 	if info.Platform != "" {
 		heading += " · " + info.Platform
 	}
+	// The pane title carries the adapter's own output mode (selection-driven,
+	// so it is never stale) instead of a detail row: extra rows pushed the
+	// action buttons under the fold on small terminals.
+	heading += fmt.Sprintf(s.trUI(" · output: %s (O)"), s.imAdapterOutputModeLabel(*info))
+	if p.rightTitle != nil {
+		p.rightTitle.SetText(heading)
+	}
 	s.imDetailText(root, "im.detail.title", heading, s.theme.Accent)
 	s.imDetailText(root, "im.detail.state", "State: "+s.imStatusSummary(*info), s.theme.Text)
 	if info.Workspace != "" {
@@ -569,6 +671,151 @@ func (s *Shell) imDetailBuilder(p *listPanelState) *core.Node {
 	}
 	s.imDetailButton(left, "im.detail.delete", "Delete adapter", s.theme.Danger, func() { s.OpenIMDeleteConfirm(info.Name) })
 	return root
+}
+
+// imOutputModeDescriptions are the legacy panel.im.output_mode.* strings, shown
+// in the toast when a mode is switched to; the mode names stay as the config
+// values (verbose / quiet / summary).
+var imOutputModeDescriptions = []string{
+	"verbose - every tool result sent individually",
+	"quiet - aggregated summary + errors",
+	"summary - final LLM text only",
+}
+
+// imOutputModeDescription returns the description of mode ("" for unknown
+// modes).
+func imOutputModeDescription(mode string) string {
+	for _, desc := range imOutputModeDescriptions {
+		if strings.HasPrefix(desc, mode+" ") {
+			return desc
+		}
+	}
+	return ""
+}
+
+// imGlobalOutputMode is the global output mode the panel shows ("" = verbose).
+func (s *Shell) imGlobalOutputMode() string {
+	if s.opts.IMOutputModeProvider != nil {
+		if mode := strings.TrimSpace(s.opts.IMOutputModeProvider()); mode != "" {
+			return mode
+		}
+	}
+	return "verbose"
+}
+
+// imGlobalOutputModeHint is the status-line view of the global output mode
+// (tui2-retirement S4#18). It lives in the footer hint, which is re-read on
+// every refresh, rather than in detail rows: those pushed the action buttons
+// under the fold on small terminals. The selected adapter's own mode sits in
+// the detail pane title (see imDetailBuilder).
+func (s *Shell) imGlobalOutputModeHint() string {
+	return fmt.Sprintf(s.trUI("output: %s (o)"), s.imGlobalOutputMode())
+}
+
+// imAdapterOutputModeLabel names the adapter's own override ("" = inherit).
+func (s *Shell) imAdapterOutputModeLabel(info IMAdapterInfo) string {
+	if mode := strings.TrimSpace(info.OutputMode); mode != "" {
+		return mode
+	}
+	return s.trUI("inherit")
+}
+
+// cycleIMOutputMode is the o order: verbose -> quiet -> summary -> verbose.
+func cycleIMOutputMode(mode string) string {
+	switch mode {
+	case "verbose", "":
+		return "quiet"
+	case "quiet":
+		return "summary"
+	}
+	return "verbose"
+}
+
+// cycleIMAdapterOutputMode is the O order: inherit -> verbose -> quiet ->
+// summary -> inherit. An unknown stored value counts as inherit.
+func cycleIMAdapterOutputMode(mode string) string {
+	switch mode {
+	case "verbose":
+		return "quiet"
+	case "quiet":
+		return "summary"
+	case "summary":
+		return ""
+	}
+	return "verbose"
+}
+
+// imCycleOutputMode advances the global output mode and persists it through
+// OnIMOutputMode (config im.output_mode + the emitter).
+func (s *Shell) imCycleOutputMode() {
+	if s.running {
+		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		return
+	}
+	if s.opts.OnIMOutputMode == nil {
+		s.toast("IM output modes are unavailable", s.theme.Warning)
+		return
+	}
+	next := cycleIMOutputMode(s.imGlobalOutputMode())
+	if err := s.opts.OnIMOutputMode(next); err != nil {
+		s.toast("IM output mode failed: "+err.Error(), s.theme.Danger)
+		s.SetStatus("IM output mode failed")
+		return
+	}
+	s.toast(s.imOutputModeToastText(next), s.theme.Success)
+	s.SetStatus(fmt.Sprintf(s.trUI("IM: output mode %s"), next))
+	if s.imPanel != nil {
+		s.imPanel.refresh(true)
+	}
+}
+
+// imOutputModeToastText names the mode and, from the legacy descriptions, what
+// it means.
+func (s *Shell) imOutputModeToastText(mode string) string {
+	if desc := imOutputModeDescription(mode); desc != "" {
+		return fmt.Sprintf(s.trUI("Output mode: %s"), s.trUI(desc))
+	}
+	return fmt.Sprintf(s.trUI("Output mode: %s"), mode)
+}
+
+// imCycleAdapterOutputMode advances the selected adapter's own override and
+// persists it through OnIMAdapterOutputMode (config im.adapters.<name>.
+// output_mode + the runtime's delivery filter).
+func (s *Shell) imCycleAdapterOutputMode(name string) {
+	if strings.TrimSpace(name) == "" {
+		return
+	}
+	if s.running {
+		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		return
+	}
+	if s.opts.OnIMAdapterOutputMode == nil {
+		s.toast("IM output modes are unavailable", s.theme.Warning)
+		return
+	}
+	current := ""
+	if info := s.imInfoByName(name); info != nil {
+		current = strings.TrimSpace(info.OutputMode)
+	}
+	next := cycleIMAdapterOutputMode(current)
+	if err := s.opts.OnIMAdapterOutputMode(name, next); err != nil {
+		s.toast("IM adapter output mode failed: "+err.Error(), s.theme.Danger)
+		s.SetStatus("IM adapter output mode failed")
+		return
+	}
+	label := s.trUI("inherit")
+	if next != "" {
+		label = next
+		if desc := imOutputModeDescription(next); desc != "" {
+			label = s.trUI(desc)
+		}
+	}
+	s.imInfos = s.imWorkspaceInfos()
+	s.toast(fmt.Sprintf(s.trUI("%s output mode: %s"), name, label), s.theme.Success)
+	s.SetStatus(fmt.Sprintf(s.trUI("IM: %s output mode %s"), name, label))
+	if s.imPanel != nil {
+		s.imPanel.refresh(true)
+	}
 }
 
 func (s *Shell) imDetailText(root *core.Node, id, text string, fg core.Color) {
@@ -935,7 +1182,7 @@ func (s *Shell) imPanelAction(action, name string) {
 			s.toast("IM actions are unavailable", s.theme.Warning)
 			return
 		}
-		err = s.opts.OnIMAction(action, name)
+		_, err = s.opts.OnIMAction(action, name)
 	default:
 		s.toast("Unknown IM action "+action, s.theme.Warning)
 		return
@@ -1009,39 +1256,146 @@ func (s *Shell) OpenIMDeleteConfirm(name string) {
 	if s.imDeleteDlg != nil {
 		return
 	}
+	s.openIMConfirmDialog(&s.imDeleteDlg, imConfirmDialog{
+		ID: "im.delete", Title: "Delete IM adapter", Width: 62,
+		Body:         "Remove " + name + "?\nThis deletes its configuration and unbinds the channel. This cannot be undone.",
+		ConfirmLabel: "Delete permanently", ConfirmColor: s.theme.Danger,
+		OnConfirm: func() { s.deleteIMAdapter(name) },
+	})
+}
+
+// imConfirmDialog is the content of a destructive-action confirmation.
+type imConfirmDialog struct {
+	ID           string
+	Title        string
+	Width        int
+	Body         string // one or two lines separated by \n
+	ConfirmLabel string
+	ConfirmColor core.Color
+	OnConfirm    func()
+}
+
+// openIMConfirmDialog is the shared confirmation for IM actions that should
+// not run on a misclick: a modal dialog with one body, a confirm button and
+// Cancel. Cancel and Esc only close it; OnConfirm runs on the confirm button
+// after the dialog is closed, so a follow-up dialog (none today) would not
+// stack on top of this one. The dialog is tracked in *slot while open so a
+// second request is ignored; *slot is cleared when it closes.
+func (s *Shell) openIMConfirmDialog(slot **widgets.Dialog, o imConfirmDialog) {
 	th := s.theme
 	dlg := widgets.NewDialog(widgets.DialogOptions{
-		ID: "im.delete", Title: "Delete IM adapter", Width: 62,
-		Style: core.Style{Bg: th.Surface, Fg: th.Text}, BorderStyle: core.Style{Fg: th.Danger},
-		OnClose: func() { s.imDeleteDlg = nil },
+		ID: o.ID, Title: o.Title, Width: o.Width,
+		Style: core.Style{Bg: th.Surface, Fg: th.Text}, BorderStyle: core.Style{Fg: o.ConfirmColor},
+		OnClose: func() { *slot = nil },
 	})
 	dlg.Root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) { ctx.Fill(n.Bounds, core.Style{Bg: th.Bg}) }
-	dlg.Card.Style.Height = core.Px(9)
-	body := widgets.NewText("im.delete.body", widgets.TextOptions{
-		Text:  "Remove " + name + "?\nThis deletes its configuration and unbinds the channel. This cannot be undone.",
+	lines := imConfirmBodyLines(o.Body, o.Width)
+	dlg.Card.Style.Height = core.Px(6 + lines)
+	body := widgets.NewText(o.ID+".body", widgets.TextOptions{
+		Text:  o.Body,
 		Style: core.Style{Fg: th.Text}, Wrap: textutil.WrapWord,
 	})
-	body.Node.Style.Height = core.Px(3)
+	body.Node.Style.Height = core.Px(lines)
 	dlg.Body.AddChild(body.Node)
-	del := widgets.NewButton("im.delete.confirm", widgets.ButtonOptions{
-		Label: "Delete permanently", Style: core.Style{Fg: th.Danger, Bold: true}, Padding: core.Symmetric(0, 1),
+	confirm := widgets.NewButton(o.ID+".confirm", widgets.ButtonOptions{
+		Label: o.ConfirmLabel, Style: core.Style{Fg: o.ConfirmColor, Bold: true}, Padding: core.Symmetric(0, 1),
 		OnClick: func() {
 			dlg.Close()
-			s.deleteIMAdapter(name)
+			o.OnConfirm()
 		},
 	})
-	cancel := widgets.NewButton("im.delete.cancel", widgets.ButtonOptions{
+	cancel := widgets.NewButton(o.ID+".cancel", widgets.ButtonOptions{
 		Label: "Cancel", Style: core.Style{Fg: th.Muted}, Padding: core.Symmetric(0, 1), OnClick: dlg.Close,
 	})
-	del.Node.Style.FlexShrink = 0
+	confirm.Node.Style.FlexShrink = 0
 	cancel.Node.Style.FlexShrink = 0
-	dlg.Footer.AddChild(del.Node)
+	dlg.Footer.AddChild(confirm.Node)
 	dlg.Footer.AddChild(cancel.Node)
-	s.imDeleteDlg = dlg
-	r := route.Route{Kind: route.Dialog, ID: "im.delete"}
+	*slot = dlg
+	r := route.Route{Kind: route.Dialog, ID: o.ID}
 	s.nav.Bind(r, opentui.ViewBinding{Node: dlg.Root, Focus: cancel.Node, Modal: true, Close: dlg.Close, OnClose: dlg.Close})
 	if !s.nav.Push(r) {
-		s.imDeleteDlg = nil
+		*slot = nil
 		dlg.Close()
 	}
+}
+
+// imConfirmBodyLines estimates the rendered height of a confirmation body at
+// the dialog width, counting wrapped lines, so no line is clipped.
+func imConfirmBodyLines(body string, width int) int {
+	usable := width - 8
+	if usable < 20 {
+		usable = 20
+	}
+	lines := 0
+	for _, line := range strings.Split(body, "\n") {
+		n := (len([]rune(line)) + usable - 1) / usable
+		if n < 1 {
+			n = 1
+		}
+		lines += n
+	}
+	return lines
+}
+
+// OpenIMMuteAllConfirm asks before muting every bound adapter (legacy M).
+func (s *Shell) OpenIMMuteAllConfirm() {
+	if s.imConfirmDlg != nil {
+		return
+	}
+	s.openIMConfirmDialog(&s.imConfirmDlg, imConfirmDialog{
+		ID: "im.mute-all", Title: s.trUI("Mute all adapters"), Width: 72,
+		Body:         s.trUI("Mute every bound adapter: connections drop, bindings stay.") + "\n" + s.trUI("U unmutes all"),
+		ConfirmLabel: s.trUI("Mute all"), ConfirmColor: s.theme.Warning,
+		OnConfirm: func() { s.imPanelBulkAction("mute-all") },
+	})
+}
+
+// OpenIMDisableAllConfirm asks before disabling every bound adapter (legacy D).
+func (s *Shell) OpenIMDisableAllConfirm() {
+	if s.imConfirmDlg != nil {
+		return
+	}
+	s.openIMConfirmDialog(&s.imConfirmDlg, imConfirmDialog{
+		ID: "im.disable-all", Title: s.trUI("Disable all adapters"), Width: 72,
+		Body:         s.trUI("Disable every bound adapter: bindings move to disabled and the adapters are switched off in the config.") + "\n" + s.trUI("E enables all"),
+		ConfirmLabel: s.trUI("Disable all"), ConfirmColor: s.theme.Danger,
+		OnConfirm: func() { s.imPanelBulkAction("disable-all") },
+	})
+}
+
+// imPanelBulkAction runs a batch action (mute-all, unmute-all, disable-all,
+// enable-all) through OnIMAction with no adapter name. The count comes from
+// the manager, so the toast reports what the action did ("Muted 3 adapters"),
+// not how many adapters happen to be muted afterwards.
+func (s *Shell) imPanelBulkAction(action string) {
+	if s.running {
+		s.toast("Run in progress · IM actions are read-only while running", s.theme.Warning)
+		return
+	}
+	if s.opts.OnIMAction == nil {
+		s.toast("IM actions are unavailable", s.theme.Warning)
+		return
+	}
+	count, err := s.opts.OnIMAction(action, "")
+	if err != nil {
+		s.toast("IM "+action+" failed: "+err.Error(), s.theme.Danger)
+		s.SetStatus("IM " + action + " failed")
+		return
+	}
+	s.imInfos = s.imWorkspaceInfos()
+	s.toast(s.imBulkToastText(action, count), s.imBulkToastColor(action))
+	s.SetStatus(s.imBulkStatusText(action, count))
+	if s.imPanel != nil {
+		s.imPanel.refresh(true)
+	}
+}
+
+// imBulkToastColor: muting and disabling are warnings, their undo is a success.
+func (s *Shell) imBulkToastColor(action string) core.Color {
+	switch action {
+	case "mute-all", "disable-all":
+		return s.theme.Warning
+	}
+	return s.theme.Success
 }

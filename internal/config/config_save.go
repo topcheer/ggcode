@@ -734,6 +734,67 @@ func (c *Config) SetIMAdapterEnabled(name string, enabled bool) error {
 	})
 }
 
+// ValidIMOutputModes are the output modes an IM channel can run in ("" means
+// inherit for the per-adapter override).
+var ValidIMOutputModes = map[string]bool{"verbose": true, "quiet": true, "summary": true}
+
+func validateIMOutputMode(mode string) error {
+	mode = strings.TrimSpace(mode)
+	if mode != "" && !ValidIMOutputModes[mode] {
+		return fmt.Errorf("invalid IM output mode %q (verbose, quiet or summary)", mode)
+	}
+	return nil
+}
+
+// SetIMAdapterOutputMode sets one adapter's output_mode override ("" = inherit
+// the global im.output_mode) and patches it into the saved config, like
+// SetIMAdapterEnabled. The override decides what the adapter's channel
+// receives at delivery (tui2-retirement S4#18).
+func (c *Config) SetIMAdapterOutputMode(name, mode string) error {
+	if c == nil {
+		return fmt.Errorf("config is nil")
+	}
+	if err := validateIMOutputMode(mode); err != nil {
+		return err
+	}
+	mode = strings.TrimSpace(mode)
+	c.imAdaptersMu.Lock()
+	defer c.imAdaptersMu.Unlock()
+	name = strings.TrimSpace(name)
+	if c.IM.Adapters == nil {
+		return fmt.Errorf("IM adapter %q not found", name)
+	}
+	adapter, ok := c.IM.Adapters[name]
+	if !ok {
+		return fmt.Errorf("IM adapter %q not found", name)
+	}
+	adapter.OutputMode = mode
+	c.IM.Adapters[name] = adapter
+	return c.patchIMAdapterUnlocked(name, func(a map[string]interface{}) {
+		if mode == "" {
+			delete(a, "output_mode")
+		} else {
+			a["output_mode"] = mode
+		}
+	})
+}
+
+// SetIMOutputMode sets the global im.output_mode and saves the config, like
+// the im.output_mode config key does (config_access setIMSectionKey).
+func (c *Config) SetIMOutputMode(mode string) error {
+	if c == nil {
+		return fmt.Errorf("config is nil")
+	}
+	if err := validateIMOutputMode(mode); err != nil {
+		return err
+	}
+	c.imAdaptersMu.Lock()
+	c.IM.OutputMode = strings.TrimSpace(mode)
+	scope := c.GetSaveScope()
+	c.imAdaptersMu.Unlock()
+	return c.SaveScoped(scope)
+}
+
 func (c *Config) SetIMAdapterExtra(name, key, value string) error {
 	if c == nil {
 		return fmt.Errorf("config is nil")

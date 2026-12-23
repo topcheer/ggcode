@@ -62,7 +62,7 @@ Open `/im`, select an adapter and press `q` (**Show QR**). Each platform hands o
 
 A configured QQ adapter is started on the way and the workspace's QQ channel is pre-bound, so the share link is available right after configuration - no login step exists for the official QQ bot API. An adapter bound in *another* workspace is not started from this seat (its QR belongs to the session that owns it). When a platform has nothing to show yet, the panel says what it still needs (start the adapter, start the signal-cli REST API, wait for the login QR) instead of a generic "no pairing contact".
 
-**The pairing code goes in the chat, not the composer.** When a channel asks to bind, the dialog shows the 4-digit code and waits for it to arrive *from that chat*; typing it into the composer is recognised (a transcript line tells you where to send it and the dialog comes back) and is never sent to the model. `Esc` in the dialog rejects the request; three rejects blacklist the channel for 15 minutes.
+**The pairing code goes in the chat, not the composer.** When a channel asks to bind, the dialog shows the 4-digit code and waits for it to arrive *from that chat*; typing it into the composer is recognised (a transcript line tells you where to send it and the dialog comes back) and is never sent to the model. `Esc` in the dialog rejects the request; three rejects blacklist the channel for 15 minutes. The peer is not left waiting either way: a reject answers in the requesting channel with "The current pairing request has been rejected. Please re-initiate to continue." (zh: "当前配对请求已被拒绝，如需继续请重新发起。"), and the reject that blacklists the channel answers "This channel has been blacklisted due to multiple rejections." (zh: "该渠道因多次被拒绝，已被加入黑名单。") - the language follows the IM runtime's language.
 
 ## Slash Commands Over IM
 
@@ -132,6 +132,34 @@ All status/bindings are workspace-scoped: the tool only shows and operates on ad
 
 The IM runtime includes a **binding hot watcher** (`binding_watcher.go`) that monitors `~/.ggcode/im-bindings.json` for changes by other ggcode instances. The watcher polls every 3 seconds and detects when another instance claims a binding (different `LastSessionID`). When this happens, the watcher auto-mutes the affected adapter to prevent conflicts. This ensures only one instance per session can actively use an IM channel. The watcher stops on `UnbindSession` and restarts on `BindSession` with the new session ID.
 
+## Output modes
+
+How much of a run reaches the IM channel is decided per adapter, by its output mode:
+
+| Mode | Tool results | Compact round summary | Final LLM text |
+|------|--------------|-----------------------|----------------|
+| `verbose` (default) | every result, as it happens | - | yes |
+| `quiet` | only **failed** results, as they happen | yes (the successful tools) | yes |
+| `summary` | none | yes (every tool) | yes |
+
+- The global default is `im.output_mode` in the config (`verbose`, `quiet` or `summary`).
+- An adapter can override it with its own `im.adapters.<name>.output_mode` (same values); without the key the adapter inherits the global. A WeChat adapter with no explicit mode defaults to `summary` unless the global already asks for `quiet` or `summary`.
+- In the `/im` panel the status line shows the global mode (`output: verbose (o)`) and the detail pane title the selected adapter's own mode (`· output: inherit (O)`); switching a mode toasts its description from the table above. `o` cycles the global mode (`verbose` → `quiet` → `summary`) and persists `im.output_mode`; `O` (shift+O) cycles the selected adapter's mode (`inherit` → `verbose` → `quiet` → `summary`) and persists its `output_mode`. Both apply at once - the next event is filtered by them.
+- Filtering happens at delivery, so two adapters bound to the same round can sit in different modes and each gets what its mode promises. Long-running tool status lines, the prompt echo, approval requests, `ask_user` questions and run errors are not gated by the mode.
+
+## Mute all / disable all
+
+In the `/im` panel four keys act on every bound adapter at once (the legacy TUI's batch keys):
+
+| Key | Action | Confirmation |
+|-----|--------|---------------|
+| `M` | mute every bound adapter: connections drop, bindings stay | yes (undo hint: `U`)
+| `U` | unmute all - the undo of `M` | no, acts at once |
+| `D` | disable every bound adapter: bindings move to disabled and the adapters are switched off in the config | yes (undo hint: `E`)
+| `E` | enable all - the undo of `D` | no, acts at once |
+
+Mute is runtime-only (not persisted; a restart recovers adapters unmuted) while disable also writes `enabled: false` to the config - only for adapters that have a binding, a configured adapter that was never bound is left alone. Each action saves the config at most once and the toast reports how many adapters changed ("Muted 3 adapters"). Lowercase `m` stays the per-adapter mute and `Ctrl+D` the per-adapter enable/disable toggle. The IM-side `/muteall` slash command (mute every other channel from a chat) still exists and is unchanged.
+
 ## Runtime Behavior
 
 - IM adapters **auto-start** when the daemon launches, and when an interactive
@@ -147,9 +175,11 @@ The IM runtime includes a **binding hot watcher** (`binding_watcher.go`) that mo
   the next question — instead of starting a new turn.
 - IM adapters can be enabled/disabled/muted at runtime without restarting — via slash commands, the TUI IM panel, or the `im` tool.
 - Mute state is in-memory — daemon restart recovers all adapters unmuted. Disable state is also in-memory.
-- Tool result delivery granularity is controlled by `im.output_mode`:
+- Tool result delivery granularity is controlled by the output mode - the global
+  `im.output_mode`, overridden per adapter by `im.adapters.<name>.output_mode`
+  (see [Output modes](#output-modes)):
   - `verbose` (default) — full tool results
-  - `quiet` — minimal output (only failed tool results)
+  - `quiet` — minimal output (only failed tool results) plus the compact summary
   - `summary` — summarized results (tool results are held back; the round
     summary carries the turn's text). WeChat adapters default to `summary`.
 - Each instance registers itself under `<workspace>/.ggcode/instances/`. When
