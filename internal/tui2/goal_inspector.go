@@ -103,6 +103,7 @@ func (s *Shell) OpenInspector() {
 		{"stats", "Session stats", "Latency, token, tool and per-turn metrics", s.OpenStats},
 		{"usage", "Vendor usage", "Quota and balance usage for the current endpoint", s.OpenUsage},
 		{"config", "Configuration", "Browse safe configuration settings", s.OpenConfig},
+		{"connect", "Connections", "Vendors, endpoints, API keys and models", s.OpenConnect},
 		{"goal", "Goal graph", "Workspace goal, milestones and tasks", s.OpenGoal},
 	}
 	s.inspectorPanel = s.openListPanel(listPanelConfig{
@@ -172,6 +173,7 @@ func (s *Shell) openInspectorEntry(pl *listPanelState, item widgets.SelectItem) 
 		{"stats", "", "", s.OpenStats},
 		{"usage", "", "", s.OpenUsage},
 		{"config", "", "", s.OpenConfig},
+		{"connect", "", "", s.OpenConnect},
 		{"goal", "", "", s.OpenGoal},
 	}
 	var open func()

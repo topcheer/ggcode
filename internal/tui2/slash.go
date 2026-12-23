@@ -59,6 +59,11 @@ func (s *Shell) handleSlashCommand(text string) bool {
 		s.Quit()
 	case "/model", "/models", "/provider":
 		s.OpenModelPicker()
+	case "/connect", "/providers", "/endpoints":
+		// /provider stays on the picker: the slash guide documents it as the
+		// switch command for both the local TUI and IM, and the IM registry
+		// keeps it as a remote switch.
+		s.OpenConnect()
 	case "/find":
 		s.OpenFind()
 	case "/history":

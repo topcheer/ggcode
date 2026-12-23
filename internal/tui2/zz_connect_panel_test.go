@@ -39,6 +39,7 @@ func connectTestShell(t *testing.T, language string, infos []ConnectInfo) (*Shel
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	sh := New(Options{
 		App: app, SessionName: "connect", Backend: &fakeBackend{info: SessionInfo{Vendor: "openai", Endpoint: "default", Model: "gpt-a", Mode: "supervised"}},
+		ModelOptions: []ModelOption{{Vendor: "openai", Endpoint: "default", Model: "gpt-a"}},
 		ConnectProvider: func() []ConnectInfo {
 			st.mu.Lock()
 			defer st.mu.Unlock()

@@ -31,7 +31,7 @@ func TestGoalDialogAndInspectorHubOpenPanels(t *testing.T) {
 	waitForUI(t, app, "focus after goal", func() bool { return app.Focused() == sh.composer.Node })
 
 	typeAndEnter(sim, "/inspector")
-	waitText(t, app, sim, "Panels (21)") // /inbox joined the hub (U2)
+	waitText(t, app, sim, "Panels (22)") // /inbox joined the hub (U2), /connect followed (U5 F3)
 	waitText(t, app, sim, "MCP servers")
 	sim.InjectKeyBytes([]byte("configuration"))
 	waitForUI(t, app, "inspector filter", func() bool {
