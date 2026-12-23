@@ -709,8 +709,13 @@ type Shell struct {
 	// SetModelOptions can re-render its rows in place after the host changed the
 	// option list (/connect saves).
 	modelDropdown *widgets.Dropdown
-	// connectPanel is the open /connect list panel (U5 F3).
-	connectPanel *listPanelState
+	// connectPanel is the open /connect list panel (U5 F3); connectForm is its
+	// open edit dialog; connectConfirm its delete confirmation;
+	// connectDiscoverBusy keeps one discovery running at a time.
+	connectPanel        *listPanelState
+	connectForm         *connectFormState
+	connectConfirm      *widgets.Dialog
+	connectDiscoverBusy bool
 	// vendorLoginBusy keeps one browser login running at a time.
 	vendorLoginBusy bool
 
