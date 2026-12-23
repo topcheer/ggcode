@@ -25,6 +25,7 @@ type connectionPanelState struct {
 	width   int
 	dlg     *widgets.Dialog
 	body    *widgets.Text
+	caption *widgets.Text // the footer "esc close" line, trUI'd
 	render  func(*connectionPanelState) string
 	actions map[rune]*connectionPanelAction
 	noteMu  sync.Mutex
@@ -116,14 +117,15 @@ func (s *Shell) openConnectionPanel(id, title string, width int, render func(*co
 				},
 			})
 		}
-		addDialogActionList(dlg.Body, id, dialogActions, th)
+		addDialogActionList(dlg.Body, id, s.trUI("Actions"), dialogActions, th)
 	}
 	hint := widgets.NewText(id+".hint", widgets.TextOptions{
-		Text:  "esc close",
+		Text:  s.trUI("esc close"),
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.NoWrap,
 	})
 	hint.Node.Style.Height = core.Px(1)
+	st.caption = hint
 	dlg.Footer.AddChild(hint.Node)
 	st.baseBody = append([]*core.Node(nil), dlg.Body.ChildNodes...)
 	st.baseFooter = append([]*core.Node(nil), dlg.Footer.ChildNodes...)

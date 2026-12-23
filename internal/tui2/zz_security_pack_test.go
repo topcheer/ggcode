@@ -43,10 +43,11 @@ func TestAgentBackendAllowAlwaysPersistsPrefixRule(t *testing.T) {
 }
 
 func TestAlwaysAllowToastNamesTheRule(t *testing.T) {
-	if got := alwaysAllowToast("run_command", "npm test*"); !strings.Contains(got, "npm test*") || !strings.Contains(got, "saved") {
+	var sh *Shell // nil Shell: trUI passes English through
+	if got := sh.alwaysAllowToast("run_command", "npm test*"); !strings.Contains(got, "npm test*") || !strings.Contains(got, "saved") {
 		t.Fatalf("toast = %q", got)
 	}
-	if got := alwaysAllowToast("write_file", "write_file"); strings.Contains(got, "*") || !strings.Contains(got, "saved") {
+	if got := sh.alwaysAllowToast("write_file", "write_file"); strings.Contains(got, "*") || !strings.Contains(got, "saved") {
 		t.Fatalf("tool-only toast should name the tool and say it is saved: %q", got)
 	}
 }

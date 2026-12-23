@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -36,7 +37,7 @@ func (s *Shell) OpenIMPairingWait(adapter, platform string, rebind bool) {
 		s.imPairing.adapter = adapter
 		s.imPairing.platform = platform
 		s.imPairing.rebind = rebind
-		s.imPairing.apply()
+		s.imPairing.apply(s)
 		return
 	}
 	th := s.theme
@@ -48,7 +49,7 @@ func (s *Shell) OpenIMPairingWait(adapter, platform string, rebind bool) {
 		Style: core.Style{Fg: th.Text}, Wrap: textutil.WrapWord,
 	})
 	code := widgets.NewText("im.pairing.code", widgets.TextOptions{
-		Text: "Waiting for pairing request…", Style: core.Style{Fg: th.Text, Bold: true}, Wrap: textutil.WrapWord,
+		Text: s.trUI("Waiting for pairing request…"), Style: core.Style{Fg: th.Text, Bold: true}, Wrap: textutil.WrapWord,
 	})
 	hint := widgets.NewText("im.pairing.hint", widgets.TextOptions{
 		Style: core.Style{Fg: th.Muted}, Wrap: textutil.WrapWord,
@@ -59,7 +60,7 @@ func (s *Shell) OpenIMPairingWait(adapter, platform string, rebind bool) {
 	hint.Node.Style.Width = core.Percent(100)
 	st.title, st.body, st.code, st.hint = title, body, code, hint
 	dlg := widgets.NewDialog(widgets.DialogOptions{
-		ID: "im.pairing", Title: "IM pairing", Width: 66,
+		ID: "im.pairing", Title: s.trUI("IM pairing"), Width: 66,
 		Style: core.Style{Bg: th.Surface, Fg: th.Text}, BorderStyle: core.Style{Fg: th.Accent},
 		OnClose: func() {
 			s.imPairing = nil
@@ -80,13 +81,13 @@ func (s *Shell) OpenIMPairingWait(adapter, platform string, rebind bool) {
 	hint.Node.Style.Height = core.Px(2)
 	dlg.Body.AddChild(hint.Node)
 	cancel := widgets.NewButton("im.pairing.cancel", widgets.ButtonOptions{
-		Label: "Cancel", Style: core.Style{Fg: th.Muted}, Padding: core.Symmetric(0, 1), OnClick: dlg.Close,
+		Label: s.trUI("Cancel"), Style: core.Style{Fg: th.Muted}, Padding: core.Symmetric(0, 1), OnClick: dlg.Close,
 	})
 	cancel.Node.Style.FlexShrink = 0
 	dlg.Footer.AddChild(cancel.Node)
 	st.cancel = cancel
 	s.imPairing = st
-	st.apply()
+	st.apply(s)
 	r := route.Route{Kind: route.Dialog, ID: "im.pairing"}
 	s.nav.Bind(r, opentui.ViewBinding{Node: dlg.Root, Focus: cancel.Node, Modal: true, Close: dlg.Close, OnClose: dlg.Close})
 	if !s.nav.Push(r) {
@@ -119,7 +120,7 @@ func (s *Shell) ShowIMPairingUI(info *IMPairingInfo) {
 		s.imPairLastAt = time.Now()
 	}
 	s.imPairing.info = info
-	s.imPairing.apply()
+	s.imPairing.apply(s)
 }
 
 // HandleIMPairing is called by the IM runtime on every snapshot. A non-nil
@@ -136,8 +137,8 @@ func (s *Shell) HandleIMPairing(info *IMPairingInfo) {
 		}
 		s.imPairing.resolved = true
 		s.imPairing.dlg.Close()
-		s.toast("IM bound", s.theme.Success)
-		s.SetStatus("IM bound")
+		s.toast(s.trUI("IM bound"), s.theme.Success)
+		s.SetStatus(s.trUI("IM bound"))
 		if s.imPanel != nil {
 			s.imInfos = s.imWorkspaceInfos()
 			s.imPanel.refresh(true)
@@ -145,7 +146,9 @@ func (s *Shell) HandleIMPairing(info *IMPairingInfo) {
 	})
 }
 
-func (st *imPairingState) apply() {
+// apply refreshes the dialog copy for the current platform / challenge state.
+// It takes the Shell for trUI (S3#57): every line is a catalog key.
+func (st *imPairingState) apply(s *Shell) {
 	if st == nil {
 		return
 	}
@@ -154,29 +157,29 @@ func (st *imPairingState) apply() {
 		platform = "IM"
 	}
 	if st.info != nil {
-		st.title.SetText(platform + " pairing")
+		st.title.SetText(fmt.Sprintf(s.trUI("%s pairing"), platform))
 		if st.rebind {
-			st.body.SetText("This bot is already bound to another channel. Enter the 4-digit code below in " + platform + " to switch this workspace to the new channel.")
+			st.body.SetText(fmt.Sprintf(s.trUI("This bot is already bound to another channel. Enter the 4-digit code below in %s to switch this workspace to the new channel."), platform))
 		} else {
-			st.body.SetText("A " + platform + " channel is requesting to bind this workspace. Enter the 4-digit code below in " + platform + " to complete binding.")
+			st.body.SetText(fmt.Sprintf(s.trUI("A %s channel is requesting to bind this workspace. Enter the 4-digit code below in %s to complete binding."), platform, platform))
 		}
 		st.code.SetText("    " + strings.Join(strings.Split(st.info.Code, ""), "   ") + "    ")
-		st.hint.SetText("Correct code completes binding automatically · Esc rejects")
+		st.hint.SetText(s.trUI("Correct code completes binding automatically · Esc rejects"))
 		if st.cancel != nil {
-			st.cancel.SetLabel("Reject")
+			st.cancel.SetLabel(s.trUI("Reject"))
 		}
 		return
 	}
-	st.title.SetText(platform + " pairing")
+	st.title.SetText(fmt.Sprintf(s.trUI("%s pairing"), platform))
 	if st.rebind {
-		st.body.SetText("Send \"bind\" in the new " + platform + " channel. The 4-digit pairing code will appear here.")
+		st.body.SetText(fmt.Sprintf(s.trUI("Send \"bind\" in the new %s channel. The 4-digit pairing code will appear here."), platform))
 	} else {
-		st.body.SetText("Send \"bind\" in the " + platform + " channel. The 4-digit pairing code will appear here.")
+		st.body.SetText(fmt.Sprintf(s.trUI("Send \"bind\" in the %s channel. The 4-digit pairing code will appear here."), platform))
 	}
-	st.code.SetText("Waiting for pairing request…")
-	st.hint.SetText("The code appears here · Esc cancels")
+	st.code.SetText(s.trUI("Waiting for pairing request…"))
+	st.hint.SetText(s.trUI("The code appears here · Esc cancels"))
 	if st.cancel != nil {
-		st.cancel.SetLabel("Cancel")
+		st.cancel.SetLabel(s.trUI("Cancel"))
 	}
 }
 

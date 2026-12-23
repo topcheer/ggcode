@@ -13,7 +13,7 @@ func (s *Shell) appendTurnSummary(canceled, failed bool, at time.Time) {
 	if !canceled && !failed {
 		if provider, ok := s.backend.(TurnSummaryProvider); ok && provider != nil {
 			lang := "en"
-			if s.language == "zh" {
+			if zhFamily(s.language) {
 				lang = "zh-CN"
 			}
 			if digest := strings.TrimSpace(provider.TurnMetricsDigest(lang)); digest != "" {

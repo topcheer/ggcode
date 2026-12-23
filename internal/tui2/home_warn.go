@@ -1,7 +1,6 @@
 package tui2
 
 import (
-	"strings"
 	"sync/atomic"
 
 	"github.com/gdamore/tcell/v2"
@@ -13,17 +12,19 @@ import (
 
 // HomeWarnText returns the localized HOME-directory warning copy. It is kept
 // in tui2 so the default frontend never needs the legacy Bubble Tea dialog.
+// Every line is a catalog key (S3#57): zh and any later catalog come from the
+// same table as the rest of the chrome instead of a second inline copy.
 func homeWarnText(lang string) (title, message, continueLabel, exitLabel string) {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "zh") {
-		return "⚠  你正在 HOME 目录下启动",
-			"ggcode 在项目目录下运行效果最佳。\n在 HOME 目录运行可能会暴露个人文件并产生嘈杂的结果。\n\n请先 cd 到你的项目目录再启动。",
-			"仍然继续",
-			"退出 — 我先切换到项目目录"
+	// The dialog runs before a Shell exists, so the language is only a code
+	// from the CLI/config; it picks the catalog the way SetLanguage would.
+	l := "en"
+	if canon, ok := CanonicalLanguage(lang); ok {
+		l = canon
 	}
-	return "⚠  You are in your HOME directory",
-		"ggcode works best when launched inside a project directory.\nRunning in HOME may expose personal files and produce noisy results.\n\nPlease cd into your project folder and try again.",
-		"Continue anyway",
-		"Exit — I'll cd into a project first"
+	return trUILang(l, "⚠  You are in your HOME directory"),
+		trUILang(l, "ggcode works best when launched inside a project directory.\nRunning in HOME may expose personal files and produce noisy results.\n\nPlease cd into your project folder and try again."),
+		trUILang(l, "Continue anyway"),
+		trUILang(l, "Exit — I'll cd into a project first")
 }
 
 type homeWarnResult struct {

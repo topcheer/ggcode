@@ -56,7 +56,7 @@ func (s *Shell) OpenHistory() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "history",
-		Title:       "Prompt history",
+		Title:       s.trUI("Prompt history"),
 		Width:       68,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Accent},
@@ -69,7 +69,7 @@ func (s *Shell) OpenHistory() {
 		Style:       core.Style{Bg: th.Panel, Fg: th.Text},
 		FocusStyle:  core.Style{Bg: th.Panel, Fg: th.Text},
 		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
-		Placeholder: "Filter earlier prompts\u2026",
+		Placeholder: s.trUI("Filter earlier prompts\u2026"),
 		OnChange:    s.filterHistory,
 		OnSubmit:    func(string) { s.loadSelectedHistory() },
 		OnCancel:    func() { dlg.Close() },

@@ -20,13 +20,13 @@ func (s *Shell) OpenUpdateReview(review UpdateReview) {
 	if s.updatePanel != nil || s.approval != nil || s.liveTopLayer() != nil {
 		return
 	}
-	status := "No update available."
+	status := s.trUI("No update available.")
 	if review.HasUpdate {
-		status = "Update available."
+		status = s.trUI("Update available.")
 	}
 	notes := review.Notes
 	if notes == "" {
-		notes = "Release notes are not available in this build."
+		notes = s.trUI("Release notes are not available in this build.")
 	}
 	detail := fmt.Sprintf("## %s\n\nCurrent version: **%s**\n\nLatest version: **%s**\n\n%s", status, review.CurrentVersion, review.LatestVersion, notes)
 	s.updatePanel = s.openListPanel(listPanelConfig{
@@ -42,10 +42,10 @@ func (s *Shell) OpenUpdateReview(review UpdateReview) {
 		Hint:           func(int) string { return s.trUI("confirm apply · esc cancel") },
 		Actions: []listPanelAction{
 			{
-				Label: func(*listPanelState) string { return "Confirm" },
+				Label: func(*listPanelState) string { return s.trUI("Confirm") },
 				OnClick: func(pl *listPanelState) {
 					if s.opts.OnUpdateApply == nil {
-						s.toast("Update apply is unavailable", s.theme.Warning)
+						s.toast(s.trUI("Update apply is unavailable"), s.theme.Warning)
 						return
 					}
 					// OnUpdateApply downloads the binary before it returns, so it must
@@ -53,12 +53,12 @@ func (s *Shell) OpenUpdateReview(review UpdateReview) {
 					// the whole download. Close the panel at once, hand the download to
 					// a safego goroutine and apply the result back on the UI thread.
 					if !updateApplyInflight.CompareAndSwap(false, true) {
-						s.toast("Update download already in progress", s.theme.Warning)
+						s.toast(s.trUI("Update download already in progress"), s.theme.Warning)
 						return
 					}
 					apply := s.opts.OnUpdateApply
 					pl.close()
-					s.SetStatus("Downloading update…")
+					s.SetStatus(s.trUI("Downloading update…"))
 					safego.Go("tui2-update-apply", func() {
 						// Reset on every exit path (including a recovered panic) so a
 						// failed download can be retried.
@@ -66,21 +66,21 @@ func (s *Shell) OpenUpdateReview(review UpdateReview) {
 						result, err := apply()
 						s.ui(func() {
 							if err != nil {
-								s.appendEntry(&Entry{Kind: EntryError, Text: "Update failed: " + err.Error()}, true)
-								s.toast("Update failed", s.theme.Danger)
-								s.SetStatus("Update failed")
+								s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Update failed: ") + err.Error()}, true)
+								s.toast(s.trUI("Update failed"), s.theme.Danger)
+								s.SetStatus(s.trUI("Update failed"))
 								return
 							}
 							if result != "" {
 								s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
 							}
-							s.SetStatus("Update prepared")
+							s.SetStatus(s.trUI("Update prepared"))
 						})
 					})
 				},
 			},
 			{
-				Label:   func(*listPanelState) string { return "Cancel" },
+				Label:   func(*listPanelState) string { return s.trUI("Cancel") },
 				OnClick: func(pl *listPanelState) { pl.close() },
 			},
 		},

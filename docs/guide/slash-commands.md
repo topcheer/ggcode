@@ -34,7 +34,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/provider [vendor] [endpoint]` | Show or switch LLM provider |
 | `/connect` | (default `tui2` interface; also `/providers`, `/endpoints`) Open the Connections page: vendors → endpoints with masked key status, edit / rotate / clear API keys, base URL, context window / max tokens, model list, discover models, add or delete vendors and endpoints. See [Providers](./providers.md). |
 | `/impersonate [provider/model]` | Impersonate a provider/model for testing |
-| `/lang [en\|zh-CN]` | Switch interface language; the settings form applies the language on save too. Any `zh*` code (the first-run wizard stores `zh-CN`) selects the Chinese catalog; other codes are rejected because only the zh and en catalogs ship. |
+| `/lang [en\|zh\|zh-TW\|ja\|ko]` | Switch interface language; the settings form applies the language on save too. Any simplified `zh*` code (the first-run wizard stores `zh-CN`) selects the Chinese catalog, `zh-hk` / `zh-mo` / `tw` select Traditional Chinese (`zh-TW`), `ja` / `ko` their own catalogs - each ships the full key set (`internal/tui2/i18n_*.go`, pinned by `TestCatalogKeyParity`). `es fr de ru pt vi` are recognised and answer "coming in the next release" (L2); other codes are rejected. The persisted value is the canonical code. `/help` body prose, model output and provider errors follow the zh family only (ja/ko help text stays English). |
 | `/stream` | Toggle stream mode |
 | `/pc` | Open provider config panel |
 

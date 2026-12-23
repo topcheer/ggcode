@@ -29,7 +29,7 @@ func (s *Shell) OpenFind() {
 	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "find",
-		Title:       "Find in transcript",
+		Title:       s.trUI("Find in transcript"),
 		Width:       68,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Cyan},
@@ -42,7 +42,7 @@ func (s *Shell) OpenFind() {
 		Style:       core.Style{Bg: th.Panel, Fg: th.Text},
 		FocusStyle:  core.Style{Bg: th.Panel, Fg: th.Text},
 		CursorStyle: core.Style{Bg: th.Accent, Fg: th.Bg},
-		Placeholder: "Search messages, thinking and tool output\u2026",
+		Placeholder: s.trUI("Search messages, thinking and tool output\u2026"),
 		OnChange:    s.filterFind,
 		OnSubmit:    func(string) { s.jumpToFindSelection() },
 		OnCancel:    func() { dlg.Close() },

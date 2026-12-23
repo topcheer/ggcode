@@ -166,18 +166,22 @@ func TestSlashCompletionListsRegenerateAndSkill(t *testing.T) {
 
 // CanonicalLanguage accepts the regional/underscored variants the legacy TUI
 // took (review note on #6183) through the shared uilang normalizer, and still
-// rejects unknown codes instead of silently picking English.
+// rejects unknown codes instead of silently picking English. zh-tw/zh-Hant/
+// zh-hk/zh-mo/tw select the Traditional Chinese catalog (L1).
 func TestCanonicalLanguageLegacyVariants(t *testing.T) {
 	for in, want := range map[string]string{
-		"zh": "zh", "zh-CN": "zh", "zh_CN": "zh", "zh_Hans": "zh", "cn": "zh", "zh-sg": "zh",
-		"zh-tw": "zh", "zh-Hant": "zh", "zh-hk": "zh", "tw": "zh", "chinese": "zh", "中文": "zh",
+		"zh": "zh", "zh-CN": "zh", "zh_CN": "zh", "zh_Hans": "zh", "cn": "zh", "zh-sg": "zh", "zh_hans": "zh",
+		"zh-tw": "zh-TW", "zh-Hant": "zh-TW", "zh-hk": "zh-TW", "zh-mo": "zh-TW", "tw": "zh-TW", "zh_TW": "zh-TW",
+		"chinese": "zh", "中文": "zh", "ja": "ja", "ja-jp": "ja", "japanese": "ja", "jp": "ja",
+		"ko": "ko", "ko-kr": "ko", "korean": "ko", "kr": "ko",
 		"en": "en", "en-us": "en", "EN_GB": "en", "english": "en",
 	} {
 		if got, ok := CanonicalLanguage(in); !ok || got != want {
 			t.Errorf("CanonicalLanguage(%q) = %q, %v; want %q", in, got, ok, want)
 		}
 	}
-	for _, in := range []string{"", "pt", "klingon", "fr"} {
+	// The L2 codes (es fr de ru pt vi) are recognised by /lang only.
+	for _, in := range []string{"", "pt", "klingon", "fr", "es", "de", "ru", "vi"} {
 		if got, ok := CanonicalLanguage(in); ok {
 			t.Errorf("CanonicalLanguage(%q) = %q, true; want rejected", in, got)
 		}
