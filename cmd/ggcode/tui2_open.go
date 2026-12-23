@@ -1937,7 +1937,12 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		})
 	}
 	wireOpenTUIAskUser(registry, sh)
+	// #6229: the meta + plain enqueue so fired jobs (watch:, cron, Load) reach
+	// the shell; nil-safe on the scheduler.
 	installOpenTUICronEnqueue(sh, cronScheduler)
+	// D4 (S4#54): transcript system rows and projected host notices reach the
+	// mobile share through the tunnel host's system_message frame.
+	wireOpenTUISystemRows(sh, shareHost)
 	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps, backend, func(m *swarm.Manager) {
 		swarmMgr = m
 		// Fresh sessions have an empty resumeID; the swarm manager must be

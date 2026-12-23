@@ -592,6 +592,12 @@ type Shell struct {
 	// goroutine (same shape as agentEventSink).
 	queueEventMu   sync.Mutex
 	queueEventSink func(event, text string, count int)
+	// systemRowSink mirrors transcript system rows - and host notices projected
+	// through ProjectSystemLine - to the mobile share (D4, S4#54). Guarded by
+	// its own mutex: installed from the host thread, called from the UI
+	// goroutine by appendEntry.
+	systemRowMu   sync.Mutex
+	systemRowSink func(text string)
 
 	mcpPanel *listPanelState
 	mcpInfos []MCPInfo
@@ -1793,6 +1799,12 @@ func (s *Shell) appendEntry(e *Entry, scroll bool) *Entry {
 	s.entries = append(s.entries, e)
 	s.updateTranscriptVisibility()
 	s.list.SetCount(len(s.entries))
+	// D4 (S4#54): durable system rows also reach the mobile share. appendEntry
+	// always runs on the UI goroutine; transient notices (appendSystemNotice)
+	// are excluded because they are rewritten in place, never a real row.
+	if e.Kind == EntrySystem && !e.notice {
+		s.projectSystemRow(e.Text)
+	}
 	if scroll {
 		s.list.ScrollToBottom()
 	}
@@ -1824,7 +1836,7 @@ func (s *Shell) appendSystemNotice(text string) {
 		s.refreshEntry(s.systemStatusEntry)
 		return
 	}
-	s.systemStatusEntry = s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true}, false)
+	s.systemStatusEntry = s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true, notice: true}, false)
 }
 
 // syncJumpBottom toggles the "jump to latest" hotspot: it is visible whenever

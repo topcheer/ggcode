@@ -407,13 +407,19 @@ func (s *Shell) switchModel(opt ModelOption) bool {
 	}
 	s.updateInfo()
 	s.SetStatus(fmt.Sprintf("Model: %s · %s", opt.Model, s.modelOptionDetail(opt, false)))
+	// D4 (S4#54): the phone sees the same (translated) notice as the toast,
+	// projected without a transcript row.
 	if s.running {
 		// The provider is swapped under the agent lock; the in-flight turn's
 		// next request picks it up.
-		s.toast(s.trUI("Switched model to")+" "+opt.Model+" · "+s.trUI("applies from the next request"), s.theme.Success)
+		msg := s.trUI("Switched model to") + " " + opt.Model + " · " + s.trUI("applies from the next request")
+		s.toast(msg, s.theme.Success)
+		s.ProjectSystemLine(msg)
 		return true
 	}
-	s.toast(s.trUI("Switched model to")+" "+opt.Model, s.theme.Success)
+	msg := s.trUI("Switched model to") + " " + opt.Model
+	s.toast(msg, s.theme.Success)
+	s.ProjectSystemLine(msg)
 	return true
 }
 

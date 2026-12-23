@@ -144,6 +144,12 @@ func afterActivateSession(deps tui2AfterActivateDeps, ses *session.Session) {
 	rebindOpenTUISwarm(deps.SwarmMgr, ses.ID)
 	if deps.Shell != nil {
 		deps.Shell.ResetAgents()
+		// D4 (S4#54): the phone has no sidebar, so the session switch the
+		// terminal just performed is projected as a system line - same wording
+		// and translation as the "Switched to" toasts, no transcript row.
+		if label := strings.TrimSpace(ses.Title); label != "" {
+			deps.Shell.ProjectSwitchedTo(label)
+		}
 	}
 	if deps.ShareHost != nil {
 		bindOpenTUITunnelSession(deps.ShareHost, ses, deps.Store, deps.Backend, deps.Cfg, deps.WorkingDir)

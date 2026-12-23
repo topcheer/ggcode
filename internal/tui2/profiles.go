@@ -132,5 +132,8 @@ func (s *Shell) switchProfile(path string) {
 			name = s.profiles[i].Name
 		}
 	}
-	s.toast(s.trUI("Switched to")+" "+name, s.theme.Success)
+	msg := s.trUI("Switched to") + " " + name
+	s.toast(msg, s.theme.Success)
+	// D4 (S4#54): the same notice reaches the mobile share, without a row.
+	s.ProjectSystemLine(msg)
 }

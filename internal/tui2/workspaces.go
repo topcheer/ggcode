@@ -141,5 +141,8 @@ func (s *Shell) switchWorkspace(path string) {
 	for i := range s.workspaces {
 		s.workspaces[i].Active = s.workspaces[i].Path == path
 	}
-	s.toast(s.trUI("Switched to")+" "+filepath.Base(path), s.theme.Success)
+	msg := s.trUI("Switched to") + " " + filepath.Base(path)
+	s.toast(msg, s.theme.Success)
+	// D4 (S4#54): the same notice reaches the mobile share, without a row.
+	s.ProjectSystemLine(msg)
 }

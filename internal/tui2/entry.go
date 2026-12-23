@@ -125,6 +125,12 @@ type Entry struct {
 	// referenced it, so rescans can append more images after existing ones.
 	ImageParentID string
 
+	// notice marks a transient provider/agent status notice (appendSystemNotice):
+	// rewritten in place and never a durable system row, so the mobile
+	// projection skips it (D4, S4#54). Unexported: not part of the exported
+	// transcript.
+	notice bool
+
 	// ReasoningStarted records when a thinking block first received text. The
 	// zero value (restored history) means the timing is unknown and the header
 	// falls back to the character count.
