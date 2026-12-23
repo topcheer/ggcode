@@ -82,7 +82,7 @@ func (s *Shell) OpenMCP() {
 		ID:          "mcp.panel",
 		Title:       "MCP servers",
 		Placeholder: "Filter MCP servers\u2026",
-		Width:       82,
+		Width:       100,
 		Items: func(q string) []widgets.SelectItem {
 			q = strings.ToLower(strings.TrimSpace(q))
 			items := make([]widgets.SelectItem, 0, len(s.mcpInfos))
@@ -105,6 +105,9 @@ func (s *Shell) OpenMCP() {
 					continue
 				}
 				var parts []string
+				if banner := s.mcpOAuthBannerPlain(info); banner != "" {
+					parts = append(parts, banner)
+				}
 				parts = append(parts, s.trUI("server")+": "+info.Name+" \u00b7 "+s.mcpStatusSummary(info))
 				if len(info.ToolNames) > 0 {
 					parts = append(parts, s.trUI("tools")+": "+compactOneLine(strings.Join(info.ToolNames, ", "), 110))
@@ -133,7 +136,9 @@ func (s *Shell) OpenMCP() {
 			if len(s.mcpInfos) == 0 {
 				return s.trUI("no MCP servers configured") + " \u00b7 " + s.trUI("add one with `ggcode mcp install`") + " \u00b7 " + s.trUI("esc close")
 			}
-			return fmt.Sprintf("%d/%d %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s", n, len(s.mcpInfos), s.trUI("servers"), s.trUI("enter reconnect"), s.trUI("ctrl+d disable/enable"), s.trUI("ctrl+f refresh"), s.trUI("esc close"))
+			return fmt.Sprintf("%d/%d %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s \u00b7 %s", n, len(s.mcpInfos),
+				s.trUI("servers"), s.trUI("enter reconnect"), s.trUI("ctrl+d disable/enable"), s.trUI("ctrl+f refresh"),
+				s.trUI("l log in"), s.trUI("c copy code"), s.trUI("o open browser"), s.trUI("a reset auth"), s.trUI("x uninstall"), s.trUI("esc close"))
 		},
 		OnSelect: func(pl *listPanelState, item widgets.SelectItem, _ int) {
 			s.mcpPanelAction("reconnect", item.ID)
@@ -147,6 +152,31 @@ func (s *Shell) OpenMCP() {
 				case 'e', 'E':
 					if item, ok := pl.selected(); ok {
 						s.OpenMCPForm(item.ID)
+					}
+					return true
+				case 'l', 'L':
+					if item, ok := pl.selected(); ok {
+						s.mcpOAuthLoginKey(item.ID)
+					}
+					return true
+				case 'c', 'C':
+					if item, ok := pl.selected(); ok {
+						s.mcpOAuthCopyKey(item.ID)
+					}
+					return true
+				case 'o', 'O':
+					if item, ok := pl.selected(); ok {
+						s.mcpOAuthOpenKey(item.ID)
+					}
+					return true
+				case 'a', 'A':
+					if item, ok := pl.selected(); ok {
+						s.mcpOAuthResetKey(item.ID)
+					}
+					return true
+				case 'x', 'X':
+					if item, ok := pl.selected(); ok {
+						s.mcpOAuthUninstallKey(item.ID)
 					}
 					return true
 				}
@@ -189,12 +219,24 @@ func (s *Shell) OpenMCP() {
 			next := s.opts.MCPProvider()
 			if !reflect.DeepEqual(next, s.mcpInfos) {
 				s.mcpInfos = next
+				s.mcpOAuthSettled()
 				return true
 			}
 			return flowChanged
 		},
 		PollInterval: 4 * time.Second,
-		OnClose:      func() { s.mcpPanel = nil },
+		OnClose: func() {
+			// A login belongs to the panel's lifetime: its ctx goes with the
+			// panel unless the edit form is about to reopen it
+			// (mcpKeepFlowsOnClose). cleanup runs twice per close (the dialog's
+			// OnClose and the navigator's), so only the first - while the panel
+			// is still the open one - decides.
+			wasOpen := s.mcpPanel != nil
+			s.mcpPanel = nil
+			if wasOpen && !s.mcpKeepFlowsOnClose {
+				s.mcpOAuthCancelAll()
+			}
+		},
 		Actions: []listPanelAction{
 			{
 				Label:   func(*listPanelState) string { return "New server" },
@@ -246,6 +288,39 @@ func (s *Shell) OpenMCP() {
 				OnClick: func(pl *listPanelState) {
 					if item, ok := pl.selected(); ok {
 						s.mcpPanelAction("refresh", item.ID)
+					}
+				},
+			},
+			{
+				// The label flips to a retry once a login ended in expired /
+				// failed, so the button reads as the same action as `l`.
+				Label: func(pl *listPanelState) string {
+					if item, ok := pl.selected(); ok {
+						if fl := s.mcpOAuth[item.ID]; fl != nil && (fl.state == mcpOAuthExpired || fl.state == mcpOAuthFailed) {
+							return "Retry log in"
+						}
+					}
+					return "Log in"
+				},
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.mcpOAuthLoginKey(item.ID)
+					}
+				},
+			},
+			{
+				Label: func(*listPanelState) string { return "Reset auth" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.mcpOAuthResetKey(item.ID)
+					}
+				},
+			},
+			{
+				Label: func(*listPanelState) string { return "Uninstall" },
+				OnClick: func(pl *listPanelState) {
+					if item, ok := pl.selected(); ok {
+						s.mcpOAuthUninstallKey(item.ID)
 					}
 				},
 			},

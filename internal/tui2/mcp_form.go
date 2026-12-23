@@ -37,7 +37,12 @@ func (s *Shell) OpenMCPForm(editName string) {
 	}
 	reopenPanel := s.mcpPanel != nil
 	if reopenPanel {
+		// A login in progress must survive this round trip: the panel's
+		// OnClose keeps the flows while the flag is up. Dialog.Close runs
+		// OnClose synchronously, so the flag can come straight back down.
+		s.mcpKeepFlowsOnClose = true
 		s.mcpPanel.close()
+		s.mcpKeepFlowsOnClose = false
 	}
 	var cfg MCPServerConfigInfo
 	if editName != "" {
