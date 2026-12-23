@@ -11,6 +11,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
+	"github.com/topcheer/go-opentui/widgets"
 )
 
 // The whatsapp setup recipe is the legacy panel's name-only create: nothing
@@ -232,6 +233,52 @@ func TestIMWhatsAppCreateReportsNotYetAfterRetries(t *testing.T) {
 	}
 	if got := imBulkLastToast(sh); got != "IM pairing QR failed" {
 		t.Fatalf("toast = %q", got)
+	}
+}
+
+// The post-create auto-open resolves once per retry and ends in exactly one
+// dialog: two "not yet" answers make the QR the third resolve, nothing is
+// resolved again once it is up, and `q` on the panel afterwards opens the QR
+// once more (a fourth resolve, a new dialog) (#6221 follow-up).
+func TestIMWhatsAppAutoOpenOpensOneDialogThenQReopens(t *testing.T) {
+	sh, sim, app, st := imWhatsAppCreateShell(t, "", 2)
+	clickText(t, sim, app, "Save & connect")
+	waitForUI(t, app, "QR opened on the third resolve", func() bool {
+		_, qrCalls := st.snapshot()
+		return sh.qrDlg != nil && len(qrCalls) == 3
+	})
+	first := uiEval(t, app, func() *widgets.Dialog { return sh.qrDlg })
+	// Settle window: several retry intervals after the open, the loop must be
+	// over - the same dialog is still up and no further resolve happened.
+	time.Sleep(10 * imQRWhenReadyInterval)
+	if got := uiEval(t, app, func() bool { return sh.qrDlg == first }); !got {
+		t.Fatal("the auto-open must leave exactly the one dialog it opened")
+	}
+	if _, qrCalls := st.snapshot(); len(qrCalls) != 3 {
+		t.Fatalf("resolves = %d, want 3 (two not-yet, then the QR) and none after the dialog opened", len(qrCalls))
+	}
+	if got := uiEval(t, app, func() string { return sh.qrDlg.Title.Value }); got != "WhatsApp - login QR" {
+		t.Fatalf("title = %q", got)
+	}
+
+	// Close it, then `q` on the whatsapp panel resolves once more and opens
+	// a new dialog for the same adapter.
+	uiEval(t, app, func() bool { sh.qrDlg.Close(); return true })
+	waitForUI(t, app, "dialog closed", func() bool { return sh.qrDlg == nil })
+	waitForUI(t, app, "panel back", func() bool { return sh.imPanel != nil })
+	uiEval(t, app, func() bool { app.Focus(sh.imPanel.sel.Node); return true })
+	sim.InjectKey(tcell.KeyRune, 'q', 0)
+	waitForUI(t, app, "q opened the QR again", func() bool {
+		_, qrCalls := st.snapshot()
+		return sh.qrDlg != nil && sh.qrDlg != first && len(qrCalls) == 4
+	})
+	_, qrCalls := st.snapshot()
+	if qrCalls[3] != "wa-main" {
+		t.Fatalf("the fourth resolve was for %v, want wa-main", qrCalls)
+	}
+	time.Sleep(10 * imQRWhenReadyInterval)
+	if _, qrCalls := st.snapshot(); len(qrCalls) != 4 {
+		t.Fatalf("resolves after q = %d, want 4 (one resolve, one dialog)", len(qrCalls))
 	}
 }
 
