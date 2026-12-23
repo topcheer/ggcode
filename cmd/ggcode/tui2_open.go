@@ -1936,11 +1936,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		})
 	}
 	wireOpenTUIAskUser(registry, sh)
-	if cronScheduler != nil {
-		// The meta variant names the fired job so the turn can file a
-		// cron_result inbox item (tui2 U2).
-		cronScheduler.SetEnqueueMeta(cronInboxEnqueue(sh))
-	}
+	installOpenTUICronEnqueue(sh, cronScheduler)
 	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps, backend, func(m *swarm.Manager) {
 		swarmMgr = m
 		// Fresh sessions have an empty resumeID; the swarm manager must be
@@ -3689,6 +3685,34 @@ func cronInboxEnqueue(sh *tui2.Shell) func(prompt string, queueIfBusy bool, meta
 	return func(prompt string, queueIfBusy bool, meta cron.EnqueueMeta) {
 		sh.SubmitCronJob(prompt, queueIfBusy, tui2.CronTurnInfo{JobID: meta.ID, OneShot: !meta.Recurring})
 	}
+}
+
+// installOpenTUICronEnqueue routes both of the session scheduler's enqueue
+// paths into the shell, once the shell exists. runOpenTUI builds the scheduler
+// with a nil enqueue (NewSessionCronScheduler runs before there is a shell,
+// and cron.NewScheduler turns nil into a no-op), so until this runs nothing
+// the scheduler emits reaches the agent:
+//   - the meta variant (fireJob, the cron jobs) names the fired job so the
+//     turn can file a cron_result inbox item (tui2 U2);
+//   - the plain variant (Emit, the `watch:` triggers bound by
+//     startOpenTUIWatchTriggers, S6#37) carries no job. Its prompt is
+//     agent-authored like a cron firing, not a user submission, so it takes
+//     SubmitCron: a "[cron] firing" turn that never echoes the prompt as a
+//     user message, queues silently while a run is in progress and skips only
+//     when the trigger's queue_if_busy is false. Emit resolves the enqueue at
+//     call time, so the poller started before the shell picks this up. Only
+//     the meta variant was installed before, which left `watch:` triggers
+//     silently dead in the TUI.
+//
+// Both entry points go through Shell.ui, which drops the call once the
+// shell's loop has stopped: a trigger racing the runtime's exit (the poller's
+// stop runs before the deferred scheduler.Shutdown) touches nothing closed.
+func installOpenTUICronEnqueue(sh *tui2.Shell, cronScheduler *cron.Scheduler) {
+	if sh == nil || cronScheduler == nil {
+		return
+	}
+	cronScheduler.SetEnqueueMeta(cronInboxEnqueue(sh))
+	cronScheduler.SetEnqueue(sh.SubmitCron)
 }
 
 func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.PermissionPolicy, cfg *config.Config, registry *toolpkg.Registry, workingDir, resumeID string, deps tui2RuntimeDeps, backend *tui2.AgentBackend, onSwarmReady func(*swarm.Manager)) {

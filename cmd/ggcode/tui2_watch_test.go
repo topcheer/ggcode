@@ -15,6 +15,14 @@ import (
 // a watched file fires the trigger's prompt exactly once into the session cron
 // scheduler's emit (the path a cron prompt takes), and the poller is stopped
 // on exit.
+//
+// This seam injects a real closure into NewSessionCronScheduler so the emit
+// is observable in isolation. Production (runOpenTUI) constructs the
+// scheduler with a nil enqueue - cron.NewScheduler turns that into a no-op -
+// and installs the shell's enqueue afterwards via installOpenTUICronEnqueue;
+// that production wiring is pinned by
+// TestOpenTUIWatchTriggerReachesTheShellThroughTheProductionScheduler in
+// tui2_watch_emit_test.go.
 func TestStartOpenTUIWatchTriggersFiresIntoTheScheduler(t *testing.T) {
 	// The session scheduler loads its job store from $HOME; keep it in the test.
 	t.Setenv("HOME", t.TempDir())
