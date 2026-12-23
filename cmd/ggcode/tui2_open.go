@@ -572,14 +572,13 @@ func runOpenTUI(
 	// approval / ask_user items arm it when filed and cancel it when resolved.
 	inboxAdded, inboxResolved := inboxNotifyHooks(notifier)
 	imagePlan := detectImagePlan(os.Getenv, true)
-	// applyModelSwitch is the one provider/model switch path: the local /model
-	// picker (OnModelSwitch) and the IM /provider, /model commands share it.
-	applyModelSwitch := func(vendor, endpoint, model string) error {
+	// syncProvider re-resolves the config's selection, swaps the agent's
+	// provider (the next request carries the new key / URL / limits), saves
+	// the config and refreshes the sidebar's usage row. applyModelSwitch and
+	// the /connect host (a key or URL edit on the live endpoint) share it.
+	syncProvider := func(reason string) error {
 		if cfg == nil {
 			return fmt.Errorf("config unavailable")
-		}
-		if err := cfg.SetActiveSelection(vendor, endpoint, model); err != nil {
-			return err
 		}
 		resolved, prov, err := agentruntime.ResolveCurrentSelection(cfg)
 		if err != nil {
@@ -594,7 +593,26 @@ func runOpenTUI(
 			deps.lanchat.SetModel(resolved.Model)
 		}
 		if err := cfg.Save(); err != nil {
-			debug.Log("tui2", "save config after model switch: %v", err)
+			debug.Log("tui2", "save config after %s: %v", reason, err)
+		}
+		if cur := backend.Session(); cur != nil {
+			// The sidebar usage row reads the session's provider; re-probe now
+			// instead of waiting for the next 60 s tick.
+			sh.RefreshUsage()
+		}
+		return nil
+	}
+	// applyModelSwitch is the one provider/model switch path: the local /model
+	// picker (OnModelSwitch) and the IM /provider, /model commands share it.
+	applyModelSwitch := func(vendor, endpoint, model string) error {
+		if cfg == nil {
+			return fmt.Errorf("config unavailable")
+		}
+		if err := cfg.SetActiveSelection(vendor, endpoint, model); err != nil {
+			return err
+		}
+		if err := syncProvider("model switch"); err != nil {
+			return err
 		}
 		if cur := backend.Session(); cur != nil {
 			cur.Vendor = vendor
@@ -607,11 +625,22 @@ func runOpenTUI(
 				}
 			}
 			sh.SetSessions(summaries(cur.ID, cur.Title), cur.ID)
-			// The sidebar usage row reads the session's provider; re-probe now
-			// instead of waiting for the next 60 s tick.
-			sh.RefreshUsage()
 		}
 		return nil
+	}
+	// connect hosts the /connect page: secret-free rows from the config, saves
+	// through the config setters, discovery off the UI thread. The hub learns
+	// the model of a re-synced provider like on a switch.
+	connect := &tuiConnect{
+		cfg:        cfg,
+		ag:         ag,
+		hub:        deps.lanchat,
+		curSession: backend.Session,
+		modelsChanged: func() {
+			if sh != nil {
+				sh.SetModelOptions(openTUIModelOptions(cfg))
+			}
+		},
 	}
 	// restartOpenTUI execs a fresh process on the current session; the local
 	// /restart and the IM /restart share it.
@@ -1530,7 +1559,11 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			sh.SetSessions(summaries(activeID, activeTitle), activeID)
 			return nil
 		},
-		OnModelSwitch: applyModelSwitch,
+		OnModelSwitch:     applyModelSwitch,
+		ConnectProvider:   connect.infos,
+		OnConnectSave:     connect.save,
+		OnConnectDelete:   connect.remove,
+		OnConnectDiscover: connect.discover,
 		// DevEco Code takes a login instead of a key: the picker starts it (the
 		// page opens in the browser) and applies the switch once it is done.
 		OnVendorLogin: func(vendor string, onOpen func(url string, openErr error)) (string, error) {

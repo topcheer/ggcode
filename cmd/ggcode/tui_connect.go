@@ -1,0 +1,455 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/agentruntime"
+	"github.com/topcheer/ggcode/internal/auth"
+	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/lanchat"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/util"
+)
+
+// connectDiscoveryProtocols are the protocols whose model listing the
+// discovery client speaks (provider.modelDiscoveryCandidates); the page hides
+// the discover action for the others.
+var connectDiscoveryProtocols = map[string]bool{
+	"openai": true, "openai-responses": true, "anthropic": true, "gemini": true, "copilot": true,
+}
+
+// connectKeyStatus values are translated by the shell (trUI); the first three
+// are shared with the /model picker's ModelOption.KeyStatus.
+const (
+	connectKeyReady    = "key ready"
+	connectVendorKey   = "vendor key"
+	connectKeyMissing  = "key missing"
+	connectOAuth       = "oauth"
+	connectLoggedIn    = "logged in"
+	connectNotLoggedIn = "not logged in: enter to log in"
+	connectNoEndpoint  = "(no endpoint)"
+)
+
+// connectDiscoveryTimeout bounds one ForceDiscoverModels call.
+const connectDiscoveryTimeout = 20 * time.Second
+
+// tuiConnect hosts the /connect page. It turns the config into secret-free
+// rows (ConnectInfo never carries a key value) and applies the page's saves
+// through the config setters, so the YAML keeps `${VAR}` references and
+// keys.env stays the only secret store. Nothing here writes a key into a
+// string that reaches the shell.
+type tuiConnect struct {
+	cfg *config.Config
+	ag  *agent.Agent
+	hub *lanchat.Hub
+	// curSession is the live session: when it carries its own selection the
+	// agent runs that, not the config's (applySessionProvider).
+	curSession func() *session.Session
+	// modelsChanged re-reads the /model options after a structural change;
+	// it must be safe to call from any thread.
+	modelsChanged func()
+}
+
+// connectUsableRef reports whether an api_key reference resolves to a value:
+// empty and unexpanded `${VAR}` references do not.
+func connectUsableRef(ref string) bool {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return false
+	}
+	v := strings.TrimSpace(config.ExpandEnv(ref))
+	return v != "" && !strings.Contains(v, "${")
+}
+
+// connectEffectiveKeyRef mirrors config.resolveEffectiveAPIKeyRef for the
+// status row: the endpoint key when it resolves, else the vendor key. Only the
+// reference is handled here; the secret is expanded where it is used.
+func connectEffectiveKeyRef(vendor config.VendorConfig, ep config.EndpointConfig) string {
+	if connectUsableRef(ep.APIKey) {
+		return strings.TrimSpace(ep.APIKey)
+	}
+	return strings.TrimSpace(vendor.APIKey)
+}
+
+// connectKeyStatus classifies the credential of an endpoint without exposing
+// it: the status word, the env var NAME the key comes from ("" when none) and
+// whether a request can be made with it.
+func connectKeyStatus(vendor string, vc config.VendorConfig, endpoint string, ep config.EndpointConfig) (status, envVar string, usable bool) {
+	authType := strings.ToLower(strings.TrimSpace(ep.AuthType))
+	if authType == "oauth" {
+		return connectOAuth, config.PreferredAPIKeyEnvVar(vendor, endpoint, vc.APIKey, ep.APIKey), false
+	}
+	if vendor == auth.ProviderDevEco {
+		// The channel takes a login, not a key (OnVendorLogin starts it).
+		if auth.HasDevEcoLogin() {
+			return connectLoggedIn, "", true
+		}
+		return connectNotLoggedIn, "", false
+	}
+	ref := connectEffectiveKeyRef(vc, ep)
+	envVar = config.PreferredAPIKeyEnvVar(vendor, endpoint, vc.APIKey, ep.APIKey)
+	switch {
+	case !connectUsableRef(ref):
+		return connectKeyMissing, envVar, false
+	case !connectUsableRef(ep.APIKey):
+		return connectVendorKey, envVar, true
+	default:
+		return connectKeyReady, envVar, true
+	}
+}
+
+// connectEndpointModels lists the models the picker offers for an endpoint:
+// the configured list plus the selected / default model, unique, in order.
+func connectEndpointModels(cfg *config.Config, vendor, endpoint string) []string {
+	vc, ok := cfg.Vendors[vendor]
+	if !ok {
+		return nil
+	}
+	ep := vc.Endpoints[endpoint]
+	models := make([]string, 0, len(ep.Models)+2)
+	add := func(m string) {
+		m = strings.TrimSpace(m)
+		if m == "" {
+			return
+		}
+		for _, existing := range models {
+			if existing == m {
+				return
+			}
+		}
+		models = append(models, m)
+	}
+	for _, m := range ep.Models {
+		add(m)
+	}
+	add(ep.SelectedModel)
+	add(ep.DefaultModel)
+	if cfg.Vendor == vendor && cfg.Endpoint == endpoint {
+		add(cfg.Model)
+	}
+	return models
+}
+
+// connectMergeModels is the list SetEndpointModels receives: the current
+// models (discovery appends, it never drops a configured model) plus the new
+// ones, unique.
+func connectMergeModels(cfg *config.Config, vendor, endpoint string, add []string) []string {
+	models := connectEndpointModels(cfg, vendor, endpoint)
+	for _, m := range add {
+		m = strings.TrimSpace(m)
+		if m == "" {
+			continue
+		}
+		dup := false
+		for _, existing := range models {
+			if existing == m {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			models = append(models, m)
+		}
+	}
+	return models
+}
+
+// infos builds the page rows: one per endpoint, sorted by vendor then
+// endpoint; a vendor without endpoints gets one placeholder row.
+func (c *tuiConnect) infos() []tui2.ConnectInfo {
+	if c == nil || c.cfg == nil {
+		return nil
+	}
+	cfg := c.cfg
+	vendors := make([]string, 0, len(cfg.Vendors))
+	for vendor := range cfg.Vendors {
+		vendors = append(vendors, vendor)
+	}
+	sort.Strings(vendors)
+	out := make([]tui2.ConnectInfo, 0)
+	for _, vendor := range vendors {
+		vc := cfg.Vendors[vendor]
+		vendorName, _ := cfg.ResolveDisplayName(vendor, "")
+		endpoints := make([]string, 0, len(vc.Endpoints))
+		for endpoint := range vc.Endpoints {
+			endpoints = append(endpoints, endpoint)
+		}
+		sort.Strings(endpoints)
+		if len(endpoints) == 0 {
+			out = append(out, tui2.ConnectInfo{
+				Vendor: vendor, VendorName: vendorName, EndpointName: connectNoEndpoint,
+				Deletable: vendor != auth.ProviderDevEco,
+			})
+			continue
+		}
+		for _, endpoint := range endpoints {
+			ep := vc.Endpoints[endpoint]
+			_, endpointName := cfg.ResolveDisplayName(vendor, endpoint)
+			status, envVar, _ := connectKeyStatus(vendor, vc, endpoint, ep)
+			protocol := strings.TrimSpace(ep.Protocol)
+			if protocol == "" {
+				protocol = "openai"
+			}
+			out = append(out, tui2.ConnectInfo{
+				Vendor:            vendor,
+				VendorName:        vendorName,
+				Endpoint:          endpoint,
+				EndpointName:      endpointName,
+				Protocol:          protocol,
+				BaseURL:           strings.TrimSpace(ep.BaseURL),
+				AuthType:          strings.ToLower(strings.TrimSpace(ep.AuthType)),
+				KeyStatus:         status,
+				KeyEnvVar:         envVar,
+				Models:            connectEndpointModels(cfg, vendor, endpoint),
+				ContextWindow:     ep.ContextWindow,
+				MaxTokens:         ep.MaxTokens,
+				Active:            cfg.Vendor == vendor && cfg.Endpoint == endpoint,
+				SupportsDiscovery: connectDiscoveryProtocols[protocol],
+				Deletable:         vendor != auth.ProviderDevEco,
+			})
+		}
+	}
+	return out
+}
+
+// connectRedact strips a typed key from an error text: the setters never echo
+// a key, this is the belt on top.
+func connectRedact(err error, secret string) error {
+	if err == nil || strings.TrimSpace(secret) == "" {
+		return err
+	}
+	msg := err.Error()
+	if strings.Contains(msg, secret) {
+		return fmt.Errorf("%s", strings.ReplaceAll(msg, secret, "[REDACTED]"))
+	}
+	return err
+}
+
+// save applies one form. Order matters (config_keys writes keys.env and the
+// process env before the YAML is saved): structural change first, saved, then
+// the key, then saved again - a failed save never leaves a vendor that exists
+// only in memory with its key already in keys.env.
+func (c *tuiConnect) save(in tui2.ConnectConfigInfo) error {
+	if c == nil || c.cfg == nil {
+		return fmt.Errorf("config unavailable")
+	}
+	cfg := c.cfg
+	vendor := strings.TrimSpace(in.Vendor)
+	endpoint := strings.TrimSpace(in.Endpoint)
+	secret := strings.TrimSpace(in.APIKey)
+	var err error
+	switch in.Mode {
+	case "vendor":
+		// A new vendor and its first endpoint: the single-form equivalent of
+		// the legacy five-step wizard.
+		if vendor == "" || endpoint == "" {
+			return fmt.Errorf("vendor and endpoint names are required")
+		}
+		if err = cfg.AddVendor(vendor, strings.TrimSpace(in.VendorName), ""); err != nil {
+			break
+		}
+		if err = cfg.SaveScoped("global"); err != nil {
+			err = fmt.Errorf("vendor %q added, but writing the config failed: %w", vendor, err)
+			break
+		}
+		if err = cfg.AddEndpoint(vendor, endpoint, in.Protocol, strings.TrimSpace(in.BaseURL), ""); err != nil {
+			break
+		}
+		if secret != "" {
+			if err = cfg.SetEndpointAPIKey(vendor, endpoint, secret, false); err != nil {
+				break
+			}
+		}
+		err = cfg.SaveScoped("global")
+	case "endpoint":
+		if err = cfg.AddEndpoint(vendor, endpoint, in.Protocol, strings.TrimSpace(in.BaseURL), ""); err != nil {
+			break
+		}
+		if secret != "" {
+			if err = cfg.SetEndpointAPIKey(vendor, endpoint, secret, false); err != nil {
+				break
+			}
+		}
+		err = cfg.SaveScoped("global")
+	case "key":
+		if secret == "" && !in.ClearKey {
+			// Blank keeps the current key (the form's "leave blank to keep").
+			return nil
+		}
+		if err = cfg.SetEndpointAPIKey(vendor, endpoint, secret, in.VendorScoped); err != nil {
+			break
+		}
+		if err = cfg.Save(); err != nil {
+			break
+		}
+		// Rotate / clear applies to the live agent now: the next turn uses it.
+		if err = c.resyncProvider(vendor, endpoint); err != nil {
+			err = fmt.Errorf("key saved, but the live provider could not be refreshed: %w", err)
+		}
+	case "url":
+		if err = cfg.AddEndpoint(vendor, endpoint, in.Protocol, strings.TrimSpace(in.BaseURL), ""); err != nil {
+			break
+		}
+		if err = cfg.SaveScoped("global"); err != nil {
+			break
+		}
+		err = c.resyncProvider(vendor, endpoint)
+	case "limits":
+		if err = cfg.SetEndpointModelLimits(vendor, endpoint, in.ContextWindow, in.MaxTokens); err != nil {
+			break
+		}
+		err = c.resyncProvider(vendor, endpoint)
+	case "models":
+		if err = cfg.SetEndpointModels(vendor, endpoint, connectMergeModels(cfg, vendor, endpoint, in.Models)); err != nil {
+			break
+		}
+		err = cfg.SaveScoped("global")
+	default:
+		return fmt.Errorf("unknown connect form %q", in.Mode)
+	}
+	if err != nil {
+		return connectRedact(err, secret)
+	}
+	c.modelsChanged()
+	return nil
+}
+
+// remove deletes an endpoint (clearing its keys.env entry first -
+// config.RemoveEndpoint would orphan it) or a vendor (config.RemoveVendor
+// clears its keys). The active selection is refused: point at /model first.
+func (c *tuiConnect) remove(kind, vendor, endpoint string) error {
+	if c == nil || c.cfg == nil {
+		return fmt.Errorf("config unavailable")
+	}
+	cfg := c.cfg
+	var err error
+	switch kind {
+	case "endpoint":
+		if cfg.Vendor == vendor && cfg.Endpoint == endpoint {
+			return fmt.Errorf("%s/%s is the active endpoint - switch with /model first", vendor, endpoint)
+		}
+		if err = cfg.SetEndpointAPIKey(vendor, endpoint, "", false); err != nil {
+			break
+		}
+		err = cfg.RemoveEndpoint(vendor, endpoint)
+	case "vendor":
+		if cfg.Vendor == vendor {
+			return fmt.Errorf("%s is the active vendor - switch with /model first", vendor)
+		}
+		err = cfg.RemoveVendor(vendor)
+	default:
+		return fmt.Errorf("unknown delete kind %q", kind)
+	}
+	if err != nil {
+		return err
+	}
+	if err = cfg.SaveScoped("global"); err != nil {
+		return err
+	}
+	c.modelsChanged()
+	return nil
+}
+
+// discover lists the endpoint's models with the discovery cache bypassed (a
+// key change must reach the endpoint) and appends them to the configured
+// list, so the picker offers them. It runs off the UI thread.
+func (c *tuiConnect) discover(vendor, endpoint string) ([]string, error) {
+	if c == nil || c.cfg == nil {
+		return nil, fmt.Errorf("config unavailable")
+	}
+	cfg := c.cfg
+	resolved, err := cfg.ResolveEndpoint(vendor, endpoint)
+	if err != nil {
+		// An endpoint without a model yet (just added) still lists its models.
+		if resolved, err = c.resolveForDiscovery(vendor, endpoint); err != nil {
+			return nil, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), connectDiscoveryTimeout)
+	defer cancel()
+	models, err := provider.ForceDiscoverModels(ctx, resolved)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.SetEndpointModels(vendor, endpoint, connectMergeModels(cfg, vendor, endpoint, models)); err != nil {
+		return models, err
+	}
+	if err := cfg.SaveScoped("global"); err != nil {
+		return models, err
+	}
+	c.modelsChanged()
+	return models, nil
+}
+
+// resolveForDiscovery resolves an endpoint the way ResolveEndpointSelection
+// does, minus the model requirement (the key reference is expanded here and
+// handed to the discovery client, which redacts it in its errors).
+func (c *tuiConnect) resolveForDiscovery(vendor, endpoint string) (*config.ResolvedEndpoint, error) {
+	cfg := c.cfg
+	vc, ok := cfg.Vendors[vendor]
+	if !ok {
+		return nil, fmt.Errorf("vendor %q is not configured", vendor)
+	}
+	ep, ok := vc.Endpoints[endpoint]
+	if !ok {
+		return nil, fmt.Errorf("endpoint %q is not configured for vendor %q", endpoint, vendor)
+	}
+	baseURL := strings.TrimSpace(ep.BaseURL)
+	if baseURL == "" {
+		return nil, fmt.Errorf("endpoint %q has no base_url configured", endpoint)
+	}
+	authType := strings.ToLower(strings.TrimSpace(ep.AuthType))
+	if authType == "" {
+		authType = "api_key"
+	}
+	return &config.ResolvedEndpoint{
+		VendorID:     vendor,
+		EndpointID:   endpoint,
+		EndpointName: endpoint,
+		Protocol:     ep.Protocol,
+		AuthType:     authType,
+		BaseURL:      baseURL,
+		APIKey:       config.ExpandEnv(connectEffectiveKeyRef(vc, ep)),
+	}, nil
+}
+
+// resyncProvider re-resolves the live selection and swaps the agent's
+// provider, so the next request carries the new key / URL / limits. The live
+// selection is the session's when it carries one (applySessionProvider), the
+// config's otherwise; an edit to another endpoint needs nothing - activation
+// resolves a fresh provider.
+func (c *tuiConnect) resyncProvider(vendor, endpoint string) error {
+	if c.ag == nil {
+		return nil
+	}
+	v, e, m := c.cfg.Vendor, c.cfg.Endpoint, c.cfg.Model
+	if cur := c.curSession(); cur != nil && (strings.TrimSpace(cur.Vendor) != "" || strings.TrimSpace(cur.Endpoint) != "") {
+		v = util.FirstNonEmpty(strings.TrimSpace(cur.Vendor), v)
+		e = util.FirstNonEmpty(strings.TrimSpace(cur.Endpoint), e)
+		m = util.FirstNonEmpty(strings.TrimSpace(cur.Model), m)
+	}
+	if v != vendor || e != endpoint {
+		return nil
+	}
+	resolved, prov, err := agentruntime.ResolveSelection(c.cfg, v, e, m)
+	if err != nil {
+		return err
+	}
+	agentruntime.ApplyProviderToAgent(c.ag, prov, resolved)
+	if c.hub != nil {
+		c.hub.SetModel(resolved.Model)
+	}
+	return nil
+}
+
+// connectCallbacks wires the four Options callbacks.
+func (c *tuiConnect) connectCallbacks() (func() []tui2.ConnectInfo, func(tui2.ConnectConfigInfo) error, func(string, string, string) error, func(string, string) ([]string, error)) {
+	return c.infos, c.save, c.remove, c.discover
+}
