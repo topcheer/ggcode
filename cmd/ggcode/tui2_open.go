@@ -1973,6 +1973,14 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	// #6229: the meta + plain enqueue so fired jobs (watch:, cron, Load) reach
 	// the shell; nil-safe on the scheduler.
 	installOpenTUICronEnqueue(sh, cronScheduler)
+	// S6#38 (D5): the intention layer - store, poll engine and the `intention`
+	// tool on the agent's registry. A fired cue enters the session through
+	// sh.SubmitCron like a cron firing (not the scheduler's Emit, which is a
+	// no-op under tui2 until the enqueue above is installed); the engine ends
+	// with the runtime.
+	if stop := wireOpenTUIIntentions(sh, registry, workingDir); stop != nil {
+		defer stop()
+	}
 	// D4 (S4#54): transcript system rows and projected host notices reach the
 	// mobile share through the tunnel host's system_message frame.
 	wireOpenTUISystemRows(sh, shareHost)

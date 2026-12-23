@@ -339,33 +339,6 @@ watch:
   starts the poller with its session cron scheduler and stops it on exit
   (v1.3.311).
 
-## Idle Maintenance (Sleep-Time Compute)
-
-Cron and watch triggers fire prompts; idle maintenance does the opposite -
-it exploits the ABSENCE of activity. When the session has been idle for
-`after_min` minutes (default 360, i.e. 6 hours) and no agent run is in
-flight, ggcode uses
-the window to pre-compact the context if usage is at/above
-`precompact_ratio` (default 0.6). The compaction LLM call happens while you
-are away instead of adding latency to your next message.
-
-Every idle fire additionally re-runs the memory consolidation sweep
-(staleness / contradiction / near-duplicate scan), independent of the
-pre-compact ratio gate — so long-lived sessions surface stale or
-conflicting memories without waiting for the next process start.
-
-```yaml
-idle:
-  enabled: true
-  after_min: 360
-  precompact_ratio: 0.6
-```
-
-- Fires at most once per idle period; any user activity or agent run re-arms it.
-- Reuses the existing snapshot-based pre-compact machinery (safe at run
-  boundaries, reentry-guarded, cooldown-respected).
-- Disabled by default; no behavior change without the `idle:` section.
-
 ## A2A (Agent-to-Agent)
 
 Configure the A2A server for cross-instance communication:

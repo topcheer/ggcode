@@ -320,12 +320,6 @@ type WatchTriggerConfig struct {
 	CooldownSec int      `yaml:"cooldown_sec,omitempty" json:"cooldown_sec,omitempty"`
 }
 
-type IdleConfig struct {
-	Enabled         bool    `yaml:"enabled" json:"enabled"`
-	AfterMin        int     `yaml:"after_min,omitempty" json:"after_min,omitempty"`
-	PrecompactRatio float64 `yaml:"precompact_ratio,omitempty" json:"precompact_ratio,omitempty"`
-}
-
 type Config struct {
 	Vendor   string `yaml:"vendor" json:"vendor"`
 	Endpoint string `yaml:"endpoint" json:"endpoint"`
@@ -362,7 +356,6 @@ type Config struct {
 	ETunnel             ETunnelConfig              `yaml:"etunnel,omitempty" json:"etunnel,omitempty"`
 	LanChat             LanChatConfig              `yaml:"lanchat,omitempty" json:"lanchat,omitempty"`
 	Watch               []WatchTriggerConfig       `yaml:"watch,omitempty" json:"watch,omitempty"`
-	Idle                IdleConfig                 `yaml:"idle,omitempty" json:"idle,omitempty"`
 	Stream              stream.StreamConfig        `yaml:"stream,omitempty" json:"stream,omitempty"`
 	LSPServers          map[string]LSPServerConfig `yaml:"lsp_servers,omitempty" json:"lsp_servers,omitempty"`
 	ProbeContext        bool                       `yaml:"probe_context,omitempty" json:"probe_context,omitempty"`
@@ -1315,6 +1308,11 @@ func Load(path string) (*Config, error) {
 	if hasLegacyProviderKeys(raw) {
 		return nil, fmt.Errorf("legacy provider/providers config is no longer supported; use vendor/endpoint/vendors instead")
 	}
+	// S6#39: idle maintenance (Sleep-Time Compute) was removed; a file that
+	// still carries the key loads with it ignored and says so.
+	if _, has := raw["idle"]; has {
+		noteRemovedKey(path, "idle", "idle maintenance was removed; remove the 'idle:' section")
+	}
 	migrateLegacyA2AAPIKey(raw)
 	skipAuto := skipAutoConfig()
 	if !skipAuto && shouldApplyFirstLaunchAnthropicBootstrap(raw) {
@@ -1788,6 +1786,36 @@ func warnRepairedSelection(oldVendor, oldEndpoint, newVendor, newEndpoint string
 		oldVendor, oldEndpoint, newVendor, newEndpoint)
 	fmt.Fprintf(os.Stderr, "warning: endpoint %q is no longer configured for vendor %q; using %q / %q instead (run 'ggcode config' to review)\n",
 		oldEndpoint, oldVendor, newVendor, newEndpoint)
+}
+
+// removedKeyNotices records the notices Load produced for config keys that no
+// longer exist (S6#39: `idle`), so the front ends can show them once at
+// startup next to the other startup notices (root.go, --plain).
+var removedKeyNotices struct {
+	sync.Mutex
+	notes []string
+}
+
+// DeprecatedKeyNotices returns the notices recorded so far for removed config
+// keys and clears them, so a front end consumes each notice once.
+func DeprecatedKeyNotices() []string {
+	removedKeyNotices.Lock()
+	defer removedKeyNotices.Unlock()
+	out := append([]string(nil), removedKeyNotices.notes...)
+	removedKeyNotices.notes = nil
+	return out
+}
+
+// noteRemovedKey reports a config file that still carries a key ggcode no
+// longer reads: the loader's existing stderr `warning:` shape plus a recorded
+// startup notice (the same text) for the interactive front ends.
+func noteRemovedKey(path, key, what string) {
+	notice := fmt.Sprintf("config key '%s' in %s is ignored: %s", key, path, what)
+	debug.Log("config", "%s", notice)
+	fmt.Fprintf(os.Stderr, "warning: %s\n", notice)
+	removedKeyNotices.Lock()
+	removedKeyNotices.notes = append(removedKeyNotices.notes, notice)
+	removedKeyNotices.Unlock()
 }
 
 func hasLegacyProviderKeys(raw map[string]interface{}) bool {

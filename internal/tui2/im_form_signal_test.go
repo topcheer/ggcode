@@ -234,8 +234,20 @@ func TestIMSignalFormInstallOnlyWithDocker(t *testing.T) {
 		t.Fatalf("installs = %d, want none offered", installs)
 	}
 	imSignalKey(t, app, sh, 'd')
-	if _, installs := st.snapshot(); installs != 0 {
-		t.Fatal("`d` must not install when docker is not on PATH")
+	// Bounded "never enters Installing" wait instead of one synchronous read:
+	// the Installing line is set on the UI thread but the install itself is
+	// recorded by a goroutine, so an install that slipped past the docker
+	// gate could land just after a single snapshot. Poll both for well past
+	// the 10 ms daemon settle (JollyFinch's item from #6230).
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		installing := uiEval(t, app, func() bool {
+			return imSignalStatusText(sh) == "Installing signal-cli-rest-api via Docker (this may take a minute)..."
+		})
+		if _, installs := st.snapshot(); installing || installs != 0 {
+			t.Fatalf("`d` must not install when docker is not on PATH (installing=%v, installs=%d)", installing, installs)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	// Re-check is still there as a button.
 	clickText(t, sim, app, "Re-check (r)")

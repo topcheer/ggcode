@@ -1,6 +1,7 @@
 package config
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1939,8 +1940,14 @@ func TestLoad_WatchSection(t *testing.T) {
 	}
 }
 
-func TestLoad_IdleSection(t *testing.T) {
+// S6#39 (D5): idle maintenance was removed, so a config file that still
+// carries `idle:` must load (never reject the file), ignore the key, warn on
+// stderr and record a startup notice naming the key and the fix; a file
+// without the key records nothing.
+func TestLoad_IdleKeyIsIgnoredWithNotice(t *testing.T) {
 	withTestHome(t)
+	// Drain any notice an earlier Load in this process recorded.
+	_ = DeprecatedKeyNotices()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ggcode.yaml")
 	yaml := "idle:\n" +
@@ -1950,24 +1957,66 @@ func TestLoad_IdleSection(t *testing.T) {
 	if err := os.WriteFile(path, []byte(yaml), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	stderr := captureStderr(t)
 	cfg, err := Load(path)
+	stderrDone := stderr()
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("Load() with a stale idle section must succeed, error = %v", err)
 	}
-	if !cfg.Idle.Enabled || cfg.Idle.AfterMin != 15 || cfg.Idle.PrecompactRatio != 0.7 {
-		t.Errorf("idle section not parsed: %+v", cfg.Idle)
+	if cfg == nil {
+		t.Fatal("Load() returned no config")
+	}
+	for _, want := range []string{"warning:", "'idle'", "ignored", path} {
+		if !strings.Contains(stderrDone, want) {
+			t.Errorf("stderr must contain %q, got:\n%s", want, stderrDone)
+		}
+	}
+	notices := DeprecatedKeyNotices()
+	if len(notices) != 1 {
+		t.Fatalf("deprecated-key notices = %q, want exactly one", notices)
+	}
+	for _, want := range []string{"idle", "ignored", "remove", path} {
+		if !strings.Contains(notices[0], want) {
+			t.Errorf("notice must contain %q, got %q", want, notices[0])
+		}
+	}
+	// Consumed once: the accessor clears what it returned.
+	if again := DeprecatedKeyNotices(); len(again) != 0 {
+		t.Fatalf("notices after consuming = %q, want none", again)
 	}
 
 	path2 := filepath.Join(dir, "empty.yaml")
 	if err := os.WriteFile(path2, []byte("extra_prompt: \"x\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg2, err := Load(path2)
+	stderr = captureStderr(t)
+	if _, err := Load(path2); err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got := stderr(); strings.Contains(got, "idle") {
+		t.Errorf("a config without the idle key must not warn about it, got:\n%s", got)
+	}
+	if notices := DeprecatedKeyNotices(); len(notices) != 0 {
+		t.Fatalf("a config without the idle key recorded notices %q", notices)
+	}
+}
+
+// captureStderr redirects os.Stderr for the duration of the returned probe
+// and returns the function that restores it and yields what was written.
+func captureStderr(t *testing.T) (stop func() string) {
+	t.Helper()
+	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg2.Idle.Enabled || cfg2.Idle.AfterMin != 0 || cfg2.Idle.PrecompactRatio != 0 {
-		t.Errorf("idle defaults wrong: %+v", cfg2.Idle)
+	old := os.Stderr
+	os.Stderr = w
+	t.Cleanup(func() { os.Stderr = old })
+	return func() string {
+		os.Stderr = old
+		w.Close()
+		out, _ := io.ReadAll(r)
+		return string(out)
 	}
 }
 

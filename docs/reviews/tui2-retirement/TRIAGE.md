@@ -155,8 +155,8 @@
 | `S5#60` | 噪音 | onboarding 的 `s` 跳过键。 |
 | `S6#63` | 噪音 | config 热重载的 UI 通知（探测重启已删；providerChanged 的表头刷新可顺手）。语言相关的 S5#65 已升为 P1。 |
 | `S6#78` `S6#82` | 噪音 | stdout 健康监控 / 启动 trace marks（开发诊断）。 |
-| `S6#38` | 已拍板：接线（D5） | Intentions 引擎（#5260，有 ADR 与文档）：`intention_*` 工具不在 tui2 注册表，已存意图静默失效。默认建议：接线（注册工具很便宜）；若用户认为该特性无人用则连引擎与文档一起退役。 |
-| `S6#39` | 已拍板：删除（D5） | idle maintenance / consolidation（"Sleep-Time Compute"，`cfg.idle`）：空闲时自动压缩/整理会消耗 token。默认建议：不迁，删除配置键与文档（与本轮"静默花费的启发式一律拆除"一致）。 |
+| `S6#38` | 已接线（D5 #6239） | Intentions 引擎（#5260，有 ADR 与文档）：`intention` 工具（单个工具，非 `intention_*`）此前不在 tui2 注册表，已存意图静默失效。已镜像 daemon.go 的 store + engine + RegisterIntentionTools 接入 `runOpenTUI`；触发提示词经 `sh.SubmitCron` 进入会话（同 cron 轮次，不走调度器的 `Emit`——tui2 下其为 no-op，#6229）；空 store 零提示词、零文件。 |
+| `S6#39` | 已拆除（D5 #6239） | idle maintenance / consolidation（"Sleep-Time Compute"，`cfg.idle`）：空闲时自动压缩/整理会消耗 token。不迁：`cfg.idle`/`IdleConfig`、daemon 接线（ApplyIdleMaintenance/AttachIdleConsolidation）、`IdleMaintainer` 及其测试、configuration.md 与 example.yaml 条目在同一 commit 删除；含 `idle:` 的配置加载时 stderr 警告 + 启动提示“已忽略，请删除”（与本轮"静默花费的启发式一律拆除"一致）。 |
 
 ### 随 Knight 整体拆除（用户决定）
 | 条目 | 处置 | 理由 |
@@ -197,8 +197,8 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | 条目 | 问题 | 默认建议 |
 |---|---|---|
 | S1#100 S5#63 S5#64 | 9 种界面语言（ja/ko/es/fr/de/ru/pt/vi/zh-TW）是否恢复 | 不直接导入旧目录（覆盖不到 40%，是半翻译界面）；先把审批/对话框全部过 catalog（S3#57），之后若要多语言，用一次性 LLM 翻译生成**完整**目录并校对，再按 zh-TW/ja/ko 顺序评估。S5#65/S5#66（`zh-CN` 被渲染成英文）是独立的现行 bug，已进 P1，不在此决策内 |
-| S6#38 | Intentions 引擎（#5260）在 tui2 不注册 `intention_*` 工具，已存意图静默失效 | 接线：镜像 daemon.go 的 store + engine + RegisterIntentionTools 几行即可，store 是工作区级的；若确认无人用，则连引擎、ADR 与文档一起退役 |
-| S6#39 | idle maintenance / consolidation（`cfg.idle`，"Sleep-Time Compute"）在 tui2 从不运行 | 不迁；但若删除配置键，须在同一 PR 里删除 daemon 侧接线（`daemon.go` 的 ApplyIdleMaintenance）与 `docs/guide/configuration.md` 条目，否则 daemon 模式下该键仍然生效、release note 说谎。与本轮"静默花费的启发式一律拆除"一致 |
+| S6#38 | Intentions 引擎（#5260）在 tui2 不注册 `intention` 工具（单个工具，非 `intention_*`），已存意图静默失效 | 已决定并落地（D5 #6239）：接线——镜像 daemon.go 的 store + engine + RegisterIntentionTools 几行即可，store 按 `$HOME` 共享（`~/.ggcode/intentions/intentions.json`）；若确认无人用，则连引擎、ADR 与文档一起退役 |
+| S6#39 | idle maintenance / consolidation（`cfg.idle`，"Sleep-Time Compute"）在 tui2 从不运行 | 已决定并落地（D5 #6239）：不迁；删除配置键，并在同一 PR 里删除 daemon 侧接线（`daemon.go` 的 ApplyIdleMaintenance）与 `docs/guide/configuration.md` 条目，否则 daemon 模式下该键仍然生效、release note 说谎。与本轮"静默花费的启发式一律拆除"一致 |
 | S4#16 F8 | PrivateClaw `/pc` 会话管理是否保留 | 保留（P2）：它是 PrivateClaw 产品面，统一 `/im` 面板无法创建/绑定/续期 PC 会话；若 PrivateClaw 有真实用户，它是现有 client 之上一个很小的 CRUD 面板，可提前进 Phase 1 |
 
 **决定（2026-12-23，用户）**：
@@ -206,8 +206,8 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | 条目 | 决定 | 落地 |
 |---|---|---|
 | S1#100 S5#63 S5#64 | 恢复多语言，但不导入旧目录：先把审批/对话框全部过 catalog（`S3#57`），再用一次性 LLM 翻译生成**完整**目录并交叉校对 | L1：目录基础设施（按语言分文件、键集与 `zhUIStrings` 对齐的测试、`/lang` 接受 9 个代码）+ `S3#57` + zh-TW / ja / ko 首批；L2：es / fr / de / ru / pt / vi。**L1 已落地（#6235）** |
-| S6#38 | 接线：tui2 注册 `intention_*` 工具（镜像 daemon.go 的 store + engine + RegisterIntentionTools） | D5 |
-| S6#39 | 不迁；同一 PR 里删除 `cfg.idle` 配置键、daemon 侧接线（`ApplyIdleMaintenance`）与配置文档条目 | D5 |
+| S6#38 | 接线：tui2 注册 `intention` 工具（镜像 daemon.go 的 store + engine + RegisterIntentionTools） | D5 ✅（#6239） |
+| S6#39 | 不迁；同一 PR 里删除 `cfg.idle` 配置键、daemon 侧接线（`ApplyIdleMaintenance`）与配置文档条目 | D5 ✅（#6239） |
 | S4#16 F8 | 保留为 P2：现有 client 之上一个小的 CRUD 面板（list / create / QR / renew / close / bind） | A9 |
 
 ## 6. 落地记录（Phase 0-3，2026-12-22 ~ 12-23）
@@ -252,12 +252,13 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6224 U5 PR-B MCP OAuth | tui2 `/mcp` 面板：`OAuthRequired` 的服务器显示 *MCP Device Authorization* 横幅（用户码、验证链接、剩余时间、DCR 提示、token 健康）；`l` 登录在面板自己的 goroutine 上阻塞（关闭即取消，编辑表单的重开保留，二次 `l` 拒绝），`c` 复制用户码、`o` 开浏览器；`a` reset auth（确认）同步删除本服务器凭据并强制重连，`x` uninstall（确认）删除条目与凭据；host `cmd/ggcode/tui2_mcp_oauth.go` 编排 DCR / device-code / 授权码、按稳定标记映射错误（响应体 / token 不进 UI）；假 OAuth MCP 服务器测试 + 13 个突变全红 + pty 真实路径 | `S5#23` `S5#20` `S5#21` `F4` | v1.3.311（PR 正文折叠） |
 | watch 触发器接线修复 + 到期一次性任务补投（#6229） | tui2 的会话 scheduler 以 nil enqueue 构造，`Scheduler.Emit` 恒为 no-op，`watch:` 触发器（S6#37）自 #6215 起从未投递提示词；现由 `installOpenTUICronEnqueue` 同时安装 `SetEnqueueMeta`（cron 任务，带 JobID）与 `SetEnqueue`（→ `sh.SubmitCron`，"[cron] firing" 轮次、忙时静默排队）；钉测试走生产构造路径端到端（文件变更 → `NewFileWatchTrigger` → `Emit` → `SubmitCron` → 后端收到提示词）并断言 meta 路径仍带 JobID；同类陷阱扫描：`cron.Scheduler.SetSession` 为无生产调用方的死 API（已记录，不在本 PR 修）；同 PR 第二提交：`Scheduler.Load` 对停机期间到期的持久一次性任务的投递改为延后到 enqueue 安装后再发（经 meta 路径，带 JobID），不再在 tui2 里丢失 | `S6#37` | #6229 |
 | #6235 L1 多语言目录 | 按语言分文件（i18n_zh.go 原样迁出、i18n_zh_tw/ja/ko.go 完整目录 974 键）、`catalogs` 注册表、键集/占位符对齐测试（TestCatalogKeyParity）、`/lang` 接受 zh-TW/ja/ko 并对 L2 代码（es fr de ru pt vi）答 "coming in the next release"、S3#57 全部审批/确认文案过 trUI（+88 键）、pty 验收 zh-TW/ja/ko | `S3#57` `S1#100` `S5#63` `S5#64` | v1.3.311（PR 正文折叠） |
+| D5 Intentions 接线 + 拆除 idle maintenance（#6239） | ① tui2 接入 Intentions 引擎（S6#38）：`cmd/ggcode/tui2_intentions.go` 镜像 daemon.go 的 store（`~/.ggcode/intentions/intentions.json`）+ engine + `RegisterIntentionTools`，在 `runOpenTUI` 紧随 `installOpenTUICronEnqueue` 之后接入；触发提示词经 `sh.SubmitCron` 进入会话（"[cron] firing" 轮次、忙时静默排队），不走调度器 `Emit`（tui2 下为 no-op，#6229）；空 store 零提示词、零文件。钉测试：注册 / 空 store list、store 写入经工具可见、真实 shell 收到触发提示词、空 store 2.5 s 零 turn 零文件、源码钉（调用必须在 runOpenTUI 内）；`RegisterIntentionTools` nil-safe。② 同 PR 第二提交拆除 idle maintenance（S6#39）：删除 `cfg.idle`/`IdleConfig`、`ApplyIdleMaintenance`/`AttachIdleConsolidation`、`IdleMaintainer`（agent 字段 / RunBegin-RunEnd 钩子）与四个测试文件、daemon 接线、configuration.md 条目与 example.yaml 示例；含 `idle:` 的配置仍可加载，stderr `warning:` + 启动提示（tui2 / --plain）说明已忽略并请删除；钉测试：`TestLoad_IdleKeyIsIgnoredWithNotice`、daemon 源码钉、root.go 启动提示源码钉，编译级 grep 零命中 | `S6#38` `S6#39` | 本 PR |
 
 **Phase 0 进度**：B1 ✅（#6192）、B2 ✅（#6190）、B3 ✅（#6193）、B4 ✅（#6205）。
 
 | Phase 3 D2 删除 `internal/tui`（#6205） | 390 文件 / ~90k 行删除；B4（citestselect 不再特殊处理）；`go mod tidy` 去掉 bubbletea/bubbles/clipboard/reflow 直接依赖（lipgloss 由 `internal/chat` 使用，保留）；`make test` / CI / release 工作流不再过滤该树；`GGCODE_DEBUG_BUBBLETEA` 接线随唯一消费者移除；AGENTS.md / ARCHITECTURE / 三篇 guide / 迁移设计文档收口；release note 逐条列出有意放弃的项（§2 噪音 + 已拆除） | Phase 3 | v1.3.311 |
 
-**Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：§2 的 P2/P3 池——**Phase 2 已开始**：U11 终端集成第一批（`S1#93` `S4#55` `S6#58` `S3#16` `S1#94` `S6#37` → #6215 ✅）、U9 IM 远程面第一批（`S4#18` `S4#19` `S4#22` → #6217 ✅）、U2 统一待处理收件箱（`F9` `S1#67` `S1#68` `S3#15` `F7` `S4#33` → #6218 ✅）、U6 的 LAN 回执 / 加入离开通知进 transcript + 对端健康广播（`S4#34` `S4#38` → #6219 ✅）、U9 IM 远程面第二批（`S4#12` `S4#14` `S4#9` → #6221 ✅；`S4#10` → #6225 ✅，发布说明见 PR 正文；U9 完成）、U5 连接与密钥页 PR-A（`/connect`：`S5#10` `S2#24` `S5#37` `S5#38` `S5#39` `S5#35` → #6222 ✅；F4 MCP OAuth → #6224 ✅）；其余按 §4 的 U 表排期。
+**Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：§2 的 P2/P3 池——**Phase 2 已开始**：U11 终端集成第一批（`S1#93` `S4#55` `S6#58` `S3#16` `S1#94` `S6#37` → #6215 ✅）、U9 IM 远程面第一批（`S4#18` `S4#19` `S4#22` → #6217 ✅）、U2 统一待处理收件箱（`F9` `S1#67` `S1#68` `S3#15` `F7` `S4#33` → #6218 ✅）、U6 的 LAN 回执 / 加入离开通知进 transcript + 对端健康广播（`S4#34` `S4#38` → #6219 ✅）、U9 IM 远程面第二批（`S4#12` `S4#14` `S4#9` → #6221 ✅；`S4#10` → #6225 ✅，发布说明见 PR 正文；U9 完成）、U5 连接与密钥页 PR-A（`/connect`：`S5#10` `S2#24` `S5#37` `S5#38` `S5#39` `S5#35` → #6222 ✅；F4 MCP OAuth → #6224 ✅）、D5 Intentions 接线 + `cfg.idle` 拆除（`S6#38` `S6#39` → #6239 ✅）；其余按 §4 的 U 表排期。
 **未关闭、仍按 §4 排队**：`S4#34` / `S4#38` 随 #6219 关闭；#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
 
 **交叉评审遗留（非阻塞，P2 排期）**：
