@@ -342,12 +342,20 @@ func TestSettingsFormValidatesAndAppliesLanguage(t *testing.T) {
 	waitForUI(t, app, "ja saved and applied", func() bool {
 		return len(saved) == 1 && saved[0].Language == "ja" && sh.language == "ja" && sh.settingsForm == nil
 	})
-	typeAndEnter(sim, "/config")
-	waitText(t, app, sim, "Configuration")
-	clickText(t, sim, app, "Edit settings")
+	// The shell now renders ja, so the settings panel carries the ja labels
+	// (the sim pads wide cells with blanks, so clickText cannot match them);
+	// the form is reopened directly and saved through the same path.
+	ja := langCatalog("ja")
+	if !strings.Contains(sh.composer.Placeholder, ja["Message or /command…  (enter send · ctrl+j newline · ctrl+p palette)"]) {
+		t.Fatalf("ja composer placeholder = %q", sh.composer.Placeholder)
+	}
+	uiEval(t, app, func() bool { sh.OpenSettingsForm(); return true })
 	waitForUI(t, app, "settings form reopened", func() bool { return sh.settingsForm != nil })
-	uiEval(t, app, func() bool { sh.settingsForm.language.SetValue("zh-CN"); return true })
-	clickText(t, sim, app, "Save")
+	uiEval(t, app, func() bool {
+		sh.settingsForm.language.SetValue("zh-CN")
+		sh.saveSettingsForm(sh.settingsForm)
+		return true
+	})
 	waitForUI(t, app, "language saved and applied", func() bool {
 		return len(saved) == 2 && saved[1].Language == "zh" && sh.language == "zh" && sh.settingsForm == nil
 	})
