@@ -112,6 +112,7 @@ var zhUIStrings = map[string]string{
 	"MCP server %s authenticated successfully":           "MCP 服务器 %s 认证成功",
 	"authorized · reconnecting...":                       "已授权 · 正在重连...",
 	"Device code expired, please try again":              "设备码已过期，请重试",
+	"Login failed; see the debug log for details":        "登录失败；详情见调试日志",
 	// Host-mapped OAuth failures (cmd/ggcode/tui2_mcp_oauth.go mcpOAuthUserError)
 	// and the login preconditions - shown through the failed state / toast.
 	"Authorization was denied": "授权被拒绝",

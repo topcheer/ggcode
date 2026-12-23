@@ -199,22 +199,32 @@ func mcpServerURL(cfg *config.Config, server string) string {
 
 // mcpOAuthError keeps a cancelled login silent (the panel closed) and maps
 // every other failure to text that carries neither a server body nor a token.
+// A deadline is never shown raw: the device code's expires_in bound on the
+// poll (or the flow cap) running out is "expired" to the user, not Go's
+// "context deadline exceeded" wrapped around the token endpoint URL (#6224
+// review). The text keeps the "expired" marker so the panel lands in its
+// expired state and offers the `l` retry.
 func mcpOAuthError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
 	if ctx != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-		return ctx.Err()
+		err = ctx.Err()
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) {
 		return err
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("Device code expired, please try again")
 	}
 	return errors.New(mcpOAuthUserError(err))
 }
 
 // mcpOAuthUserError maps handler failures to user text by their stable
 // markers. Handler errors embed response bodies and URLs
-// ("client registration failed: 400 {..."); those stay out of the UI.
+// ("client registration failed: 400 {..."); those stay out of the UI. An
+// error that matches no marker becomes one fixed generic line: the redacted
+// raw text still carried the endpoint URL and Go's dial error (#6224 review).
 func mcpOAuthUserError(err error) string {
 	if err == nil {
 		return ""
@@ -246,9 +256,12 @@ func mcpOAuthUserError(err error) string {
 	case strings.Contains(msg, "context deadline exceeded"):
 		return "Timed out waiting for authorization"
 	}
-	text := security.RedactForDisplay(msg)
-	if len(text) > 200 {
-		text = text[:200] + "..."
-	}
-	return text
+	// No marker matched: the raw text is Go's *url.Error (the token /
+	// registration endpoint URL plus the dial error) or the callback's
+	// "OAuth error: <error> <error_description>" - neither belongs in a
+	// status line, a toast or the prompt note (#6224 review). The redacted
+	// detail goes to the debug log for diagnosis; the panel gets the generic
+	// text, translated by the shell's exact-key zh table.
+	debug.Log("tui2-mcp-oauth", "unmapped login error: %s", security.RedactForDisplay(msg))
+	return "Login failed; see the debug log for details"
 }
