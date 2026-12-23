@@ -160,7 +160,10 @@ func (s *Shell) mcpPanelRefresh() {
 // mcpOAuthLoginKey is `l` on the list: start the login for a server the host
 // says needs authentication, or retry one whose earlier flow expired / failed.
 // A waiting flow is the per-server busy guard; a connected server has nothing
-// to log in to.
+// to log in to. An authorized flow is final once the reconnected server is no
+// longer asking for a login; while the host still reports OAuthRequired (the
+// post-save reconnect was refused), `l` restarts the login instead of being a
+// dead key (#6224 review).
 func (s *Shell) mcpOAuthLoginKey(name string) {
 	fl := s.mcpOAuth[name]
 	if fl != nil && fl.state == mcpOAuthWaiting {
@@ -168,7 +171,9 @@ func (s *Shell) mcpOAuthLoginKey(name string) {
 		return
 	}
 	if fl != nil && fl.state == mcpOAuthAuthorized {
-		return
+		if info := s.mcpInfoByName(name); info == nil || !info.OAuthRequired {
+			return
+		}
 	}
 	if fl == nil {
 		info := s.mcpInfoByName(name)

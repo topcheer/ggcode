@@ -264,9 +264,12 @@ func (h *TunnelHost) StartShare(cfg ShareConfig) (*ShareResult, error) {
 
 // liveShareInvite returns the invite of the active share while its relay
 // session is still alive, or nil when there is no active share or the session
-// is dead (closed: relay dropped for good / stopped behind the host's back, or
-// never started so there is no invite). StartShare reuses the live invite and
-// starts a fresh session for the nil case, like it did before S4#40.
+// is dead (closed: its relay client was stopped by the host's own close path -
+// Stop / StopGracefully / DestroyGracefully - and never reconnects, so the
+// invite is unreachable. A relay disconnect on its own is not closure: the
+// client keeps reconnecting to the same room), or never started so there is no
+// invite. StartShare reuses the live invite and starts a fresh session for the
+// nil case, like it did before S4#40.
 func (h *TunnelHost) liveShareInvite() *ShareResult {
 	h.mu.Lock()
 	defer h.mu.Unlock()

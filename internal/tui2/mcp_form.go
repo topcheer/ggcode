@@ -55,6 +55,14 @@ func (s *Shell) OpenMCPForm(editName string) {
 			}
 		}
 		if !found {
+			// The panel closed with the keep flag up, so its OnClose left the
+			// login flows alive for a form that is not opening after all: end
+			// them here exactly like a plain panel close would have, instead of
+			// leaving a poll running with no panel to cancel or show it (#6224
+			// review).
+			if reopenPanel {
+				s.mcpOAuthCancelAll()
+			}
 			s.toast("MCP server not found", s.theme.Warning)
 			return
 		}
