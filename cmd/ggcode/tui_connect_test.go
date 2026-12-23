@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/agentruntime"
@@ -35,6 +37,14 @@ type connectFakeVendor struct {
 	models   []string
 	mu       sync.Mutex
 	modelGET int
+	// modelsPark, when set, parks every /models request for that long after a
+	// signal on modelsEntered - the discovery window. The park ends on a timer,
+	// never by the test goroutine's hand: a release from the goroutine that
+	// plays the UI would order the discovery goroutine's later writes after the
+	// UI's (net/http's pooled buffers are race-annotated), hiding the race the
+	// window exists to expose.
+	modelsEntered chan struct{}
+	modelsPark    time.Duration
 }
 
 func newConnectFakeVendor(t *testing.T) *connectFakeVendor {
@@ -46,7 +56,12 @@ func newConnectFakeVendor(t *testing.T) *connectFakeVendor {
 			fv.mu.Lock()
 			fv.modelGET++
 			models := fv.models
+			gate, entered := fv.modelsPark, fv.modelsEntered
 			fv.mu.Unlock()
+			if gate > 0 {
+				entered <- struct{}{}
+				time.Sleep(gate)
+			}
 			data := make([]map[string]string, 0, len(models))
 			for _, m := range models {
 				data = append(data, map[string]string{"id": m})
@@ -75,6 +90,28 @@ func (fv *connectFakeVendor) authHeaders() []string {
 	fv.mu.Lock()
 	defer fv.mu.Unlock()
 	return append([]string(nil), fv.auth...)
+}
+
+// parkModels makes the /models requests park for d after signalling
+// waitModelsEntered: the discovery window a test acts in. d must stay under
+// the discovery client's 8 s timeout.
+func (fv *connectFakeVendor) parkModels(d time.Duration) {
+	fv.mu.Lock()
+	defer fv.mu.Unlock()
+	fv.modelsPark = d
+	fv.modelsEntered = make(chan struct{}, 4)
+}
+
+func (fv *connectFakeVendor) waitModelsEntered(t *testing.T) {
+	t.Helper()
+	fv.mu.Lock()
+	entered := fv.modelsEntered
+	fv.mu.Unlock()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the discovery request never reached the fake vendor")
+	}
 }
 
 // newConnectTestHost builds a config in a temp HOME with the fake vendor's
@@ -393,12 +430,21 @@ func TestConnectDiscoverAppendsModelsAndPersists(t *testing.T) {
 	if err := cfg.SetEndpointModels("fakeco", "default", []string{"manual-model"}); err != nil {
 		t.Fatalf("SetEndpointModels: %v", err)
 	}
-	models, err := c.discover("fakeco", "default")
+	// The panel's sequencing: resolve on the UI goroutine, list off it, persist
+	// back on it.
+	list, err := c.discover("fakeco", "default")
 	if err != nil {
 		t.Fatalf("discover: %v", err)
 	}
+	models, err := list()
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
 	if strings.Join(models, ",") != "model-a,model-b" {
 		t.Fatalf("models = %q", models)
+	}
+	if err := c.discovered("fakeco", "default", models); err != nil {
+		t.Fatalf("discovered: %v", err)
 	}
 	if got := strings.Join(cfg.Vendors["fakeco"].Endpoints["default"].Models, ","); got != "manual-model,model-a,model-b" {
 		t.Fatalf("configured models = %q, want manual + discovered", got)
@@ -422,13 +468,23 @@ func TestConnectDiscoverAppendsModelsAndPersists(t *testing.T) {
 	fv.mu.Lock()
 	fv.models = []string{"model-c"}
 	fv.mu.Unlock()
-	models, err = c.discover("fakeco", "default")
-	if err != nil || strings.Join(models, ",") != "model-c" {
-		t.Fatalf("second discover = %q, %v", models, err)
+	list, err = c.discover("fakeco", "default")
+	if err != nil {
+		t.Fatalf("second discover: %v", err)
 	}
-	// An endpoint the fake does not know is an error, not a panic.
-	if _, err := c.discover("fakeco", "nope"); err == nil {
-		t.Fatal("unknown endpoint must fail")
+	if models, err = list(); err != nil || strings.Join(models, ",") != "model-c" {
+		t.Fatalf("second listing = %q, %v", models, err)
+	}
+	// An endpoint the fake does not know is an error from the resolve, not a
+	// panic and not a listing.
+	if list, err := c.discover("fakeco", "nope"); err == nil || list != nil {
+		t.Fatalf("unknown endpoint discover = %v, want an error and no listing", err)
+	}
+	if _, err := (&tuiConnect{}).discover("fakeco", "default"); err == nil {
+		t.Fatal("nil config discover must fail")
+	}
+	if err := (&tuiConnect{}).discovered("fakeco", "default", nil); err == nil {
+		t.Fatal("nil config discovered must fail")
 	}
 }
 
@@ -441,14 +497,57 @@ func TestConnectRemoveRefusesActiveAndClearsKeysEnv(t *testing.T) {
 	if err := cfg.SetActiveSelection("fakeco", "default", "model-a"); err != nil {
 		t.Fatalf("SetActiveSelection: %v", err)
 	}
-	if err := c.remove("endpoint", "fakeco", "default"); err == nil || !strings.Contains(err.Error(), "/model") {
+	err := c.remove("endpoint", "fakeco", "default")
+	if err == nil || !strings.Contains(err.Error(), "/model") {
 		t.Fatalf("removing the active endpoint = %v, want a refusal pointing at /model", err)
+	}
+	var refusal *tui2.ConnectRefusal
+	if !errors.As(err, &refusal) || refusal == nil {
+		t.Fatalf("the active-endpoint refusal = %T (%v), want *tui2.ConnectRefusal so the panel shows the reason", err, err)
 	}
 	if err := c.remove("vendor", "fakeco", ""); err == nil {
 		t.Fatal("removing the active vendor must be refused")
 	}
+	// A session-scoped run keeps its own endpoint even when it is not the
+	// config's active one (applySessionProvider): deleting it - or its vendor -
+	// is refused with the reason and the /model hint, and nothing is removed
+	// (#6222 review: this used to succeed silently).
+	c.curSession = func() *session.Session { return &session.Session{Vendor: "fakeco", Endpoint: "eu"} }
+	err = c.remove("endpoint", "fakeco", "eu")
+	if err == nil || !strings.Contains(err.Error(), "/model") || !strings.Contains(err.Error(), "session") {
+		t.Fatalf("removing the session's endpoint = %v, want a refusal naming the session and pointing at /model", err)
+	}
+	refusal = nil
+	if !errors.As(err, &refusal) || refusal == nil {
+		t.Fatalf("the session refusal = %T (%v), want *tui2.ConnectRefusal so the panel shows the reason", err, err)
+	}
+	if err := c.remove("vendor", "fakeco", ""); err == nil || !strings.Contains(err.Error(), "/model") {
+		t.Fatalf("removing the session's (also active) vendor = %v, want a refusal pointing at /model", err)
+	}
+	if _, ok := cfg.Vendors["fakeco"].Endpoints["eu"]; !ok {
+		t.Fatal("the refused delete removed eu anyway")
+	}
+	// Another session's endpoint is not protected: the refusal is specific.
+	c.curSession = func() *session.Session { return &session.Session{Vendor: "fakeco", Endpoint: "default"} }
 	if err := c.remove("endpoint", "fakeco", "eu"); err != nil {
-		t.Fatalf("remove eu: %v", err)
+		t.Fatalf("remove eu while the session runs default: %v", err)
+	}
+	// The session's vendor without an endpoint still protects the vendor (a
+	// non-active one, or the active-vendor refusal would fire first).
+	if err := cfg.AddVendor("otherco", "Other", ""); err != nil {
+		t.Fatalf("AddVendor otherco: %v", err)
+	}
+	c.curSession = func() *session.Session { return &session.Session{Vendor: "otherco"} }
+	if err := c.remove("vendor", "otherco", ""); err == nil || !strings.Contains(err.Error(), "/model") || !strings.Contains(err.Error(), "session") {
+		t.Fatalf("removing the session's vendor (no session endpoint) = %v, want a refusal pointing at /model", err)
+	}
+	if _, ok := cfg.Vendors["otherco"]; !ok {
+		t.Fatal("the refused delete removed otherco anyway")
+	}
+	// Without a live session the config's active selection is the only guard.
+	c.curSession = func() *session.Session { return nil }
+	if err := c.remove("vendor", "otherco", ""); err != nil {
+		t.Fatalf("remove otherco without a session: %v", err)
 	}
 	keys, err := os.ReadFile(filepath.Join(home, ".ggcode", "keys.env"))
 	if err != nil && !os.IsNotExist(err) {
@@ -472,6 +571,109 @@ func TestConnectRemoveRefusesActiveAndClearsKeysEnv(t *testing.T) {
 	}
 	if err := c.remove("other", "fakeco", "eu"); err == nil {
 		t.Fatal("unknown kind must fail")
+	}
+}
+
+// #6222 review (D5-3): an OAuth row carries no key variable (the login is the
+// credential), and a vendor-key row names the vendor's variable - the one in
+// use - not the endpoint reference that failed to resolve.
+func TestConnectKeyStatusEnvHints(t *testing.T) {
+	status, envVar, usable := connectKeyStatus("copilot", config.VendorConfig{APIKey: "${COPILOT_API_KEY}"}, "default",
+		config.EndpointConfig{AuthType: "oauth", APIKey: "${COPILOT_DEFAULT_API_KEY}"})
+	if status != connectOAuth || usable || envVar != "" {
+		t.Fatalf("oauth row = (%q, %q, %v), want (oauth, no env hint, not key-usable)", status, envVar, usable)
+	}
+	t.Setenv("RELAY_API_KEY", "sk-relay-KEY")
+	t.Setenv("RELAY_EU_API_KEY", "sk-eu-KEY")
+	vc := config.VendorConfig{APIKey: "${RELAY_API_KEY}"}
+	// The endpoint's own reference does not expand: the vendor key is in use.
+	status, envVar, usable = connectKeyStatus("relay", vc, "eu", config.EndpointConfig{APIKey: "${UNSET_ENDPOINT_VAR}"})
+	if status != connectVendorKey || !usable || envVar != "RELAY_API_KEY" {
+		t.Fatalf("vendor-key row = (%q, %q, %v), want (vendor key, RELAY_API_KEY, usable)", status, envVar, usable)
+	}
+	// An endpoint without a reference inherits the vendor key and its name.
+	status, envVar, usable = connectKeyStatus("relay", vc, "eu", config.EndpointConfig{})
+	if status != connectVendorKey || !usable || envVar != "RELAY_API_KEY" {
+		t.Fatalf("inherited vendor-key row = (%q, %q, %v), want (vendor key, RELAY_API_KEY, usable)", status, envVar, usable)
+	}
+	// A resolving endpoint key names its own variable.
+	status, envVar, usable = connectKeyStatus("relay", vc, "eu", config.EndpointConfig{APIKey: "${RELAY_EU_API_KEY}"})
+	if status != connectKeyReady || !usable || envVar != "RELAY_EU_API_KEY" {
+		t.Fatalf("ready row = (%q, %q, %v), want (key ready, RELAY_EU_API_KEY, usable)", status, envVar, usable)
+	}
+	// A missing key names the variable to set: the endpoint's reference when
+	// it has one, else the vendor's.
+	status, envVar, usable = connectKeyStatus("relay", config.VendorConfig{}, "eu", config.EndpointConfig{APIKey: "${UNSET_ENDPOINT_VAR}"})
+	if status != connectKeyMissing || usable || envVar != "UNSET_ENDPOINT_VAR" {
+		t.Fatalf("missing row = (%q, %q, %v), want (key missing, UNSET_ENDPOINT_VAR, not usable)", status, envVar, usable)
+	}
+	status, envVar, usable = connectKeyStatus("relay", config.VendorConfig{APIKey: "${UNSET_VENDOR_VAR}"}, "eu", config.EndpointConfig{})
+	if status != connectKeyMissing || usable || envVar != "UNSET_VENDOR_VAR" {
+		t.Fatalf("missing vendor row = (%q, %q, %v), want (key missing, UNSET_VENDOR_VAR, not usable)", status, envVar, usable)
+	}
+}
+
+// #6222 review (D5-1): Config has no lock, so a discovery may touch it on the
+// UI goroutine only - the resolve before the listing and the persist after
+// it; just the listing runs on another goroutine, exactly as the panel
+// sequences it (connectDiscover). Run under -race: a /model switch on the
+// goroutine playing the UI during the listing window must not race - the
+// pre-fix host persisted on the discovery goroutine and this scenario
+// reported DATA RACEs (connectMergeModels vs SetActiveSelection) - and the
+// listing must still be persisted after the switch.
+func TestConnectDiscoveryKeepsConfigAccessOnTheUIGoroutine(t *testing.T) {
+	fv := newConnectFakeVendor(t)
+	// The vendor parks on a timer: a release by the UI goroutine would order
+	// the discovery goroutine's later work after the UI's write and hide a
+	// race (net/http's pooled buffers are race-annotated).
+	fv.parkModels(1500 * time.Millisecond)
+	c, cfg, _, changed := newConnectTestHost(t, fv, "sk-disco-KEY")
+	// UI goroutine: the resolve.
+	list, err := c.discover("fakeco", "default")
+	if err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	type listing struct {
+		models []string
+		err    error
+	}
+	done := make(chan listing, 1)
+	go func() {
+		models, err := list()
+		done <- listing{models, err}
+	}()
+	fv.waitModelsEntered(t)
+	// UI goroutine during the window: a /model switch (SetActiveSelection
+	// writes the plain vendor/endpoint/model fields). Nothing pooled (fmt,
+	// debug.Log) may run on this goroutine after the write until the listing
+	// returns: sync.Pool's race annotations would order the discovery
+	// goroutine's later work after it and hide a race.
+	if err := cfg.SetActiveSelection("fakeco", "default", "model-b"); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("listing: %v", got.err)
+	}
+	if strings.Join(got.models, ",") != "model-a,model-b" {
+		t.Fatalf("listing = %q", got.models)
+	}
+	// UI goroutine: the persist, after the switch.
+	if err := c.discovered("fakeco", "default", got.models); err != nil {
+		t.Fatalf("discovered: %v", err)
+	}
+	if got := strings.Join(cfg.Vendors["fakeco"].Endpoints["default"].Models, ","); got != "model-b,model-a" {
+		t.Fatalf("configured models = %q, want the switched model first, then the listing", got)
+	}
+	if *changed != 1 {
+		t.Fatalf("modelsChanged = %d, want 1", *changed)
+	}
+	reloaded, err := config.Load(cfg.FilePath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := strings.Join(reloaded.Vendors["fakeco"].Endpoints["default"].Models, ","); got != "model-b,model-a" || reloaded.Model != "model-b" {
+		t.Fatalf("persisted models = %q selection %q, want the listing and the switch on disk", got, reloaded.Model)
 	}
 }
 

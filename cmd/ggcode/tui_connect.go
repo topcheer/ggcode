@@ -84,7 +84,8 @@ func connectEffectiveKeyRef(vendor config.VendorConfig, ep config.EndpointConfig
 func connectKeyStatus(vendor string, vc config.VendorConfig, endpoint string, ep config.EndpointConfig) (status, envVar string, usable bool) {
 	authType := strings.ToLower(strings.TrimSpace(ep.AuthType))
 	if authType == "oauth" {
-		return connectOAuth, config.PreferredAPIKeyEnvVar(vendor, endpoint, vc.APIKey, ep.APIKey), false
+		// An OAuth login has no key variable to set: no env hint (#6222 review).
+		return connectOAuth, "", false
 	}
 	if vendor == auth.ProviderDevEco {
 		// The channel takes a login, not a key (OnVendorLogin starts it).
@@ -94,14 +95,15 @@ func connectKeyStatus(vendor string, vc config.VendorConfig, endpoint string, ep
 		return connectNotLoggedIn, "", false
 	}
 	ref := connectEffectiveKeyRef(vc, ep)
-	envVar = config.PreferredAPIKeyEnvVar(vendor, endpoint, vc.APIKey, ep.APIKey)
 	switch {
 	case !connectUsableRef(ref):
-		return connectKeyMissing, envVar, false
+		return connectKeyMissing, config.PreferredAPIKeyEnvVar(vendor, endpoint, vc.APIKey, ep.APIKey), false
 	case !connectUsableRef(ep.APIKey):
-		return connectVendorKey, envVar, true
+		// The vendor's key is the one in use: name its variable, not the
+		// endpoint reference that did not resolve (#6222 review).
+		return connectVendorKey, config.PreferredAPIKeyEnvVar(vendor, "", vc.APIKey, ""), true
 	default:
-		return connectKeyReady, envVar, true
+		return connectKeyReady, config.PreferredAPIKeyEnvVar(vendor, endpoint, vc.APIKey, ep.APIKey), true
 	}
 }
 
@@ -323,7 +325,13 @@ func (c *tuiConnect) save(in tui2.ConnectConfigInfo) error {
 
 // remove deletes an endpoint (clearing its keys.env entry first -
 // config.RemoveEndpoint would orphan it) or a vendor (config.RemoveVendor
-// clears its keys). The active selection is refused: point at /model first.
+// clears its keys). The active selection is refused, and so is the endpoint
+// (or vendor) the live session runs on its own - applySessionProvider keeps
+// running it even when it is not the config's active one, so deleting it left
+// that run pointing at a removed endpoint (#6222 review). Every refusal is a
+// *tui2.ConnectRefusal naming the selection and pointing at /model: the
+// panel shows that reason as the delete error instead of the provider
+// fallback, which would drop the hint.
 func (c *tuiConnect) remove(kind, vendor, endpoint string) error {
 	if c == nil || c.cfg == nil {
 		return fmt.Errorf("config unavailable")
@@ -333,7 +341,10 @@ func (c *tuiConnect) remove(kind, vendor, endpoint string) error {
 	switch kind {
 	case "endpoint":
 		if cfg.Vendor == vendor && cfg.Endpoint == endpoint {
-			return fmt.Errorf("%s/%s is the active endpoint - switch with /model first", vendor, endpoint)
+			return &tui2.ConnectRefusal{Reason: fmt.Sprintf("%s/%s is the active endpoint - switch with /model first", vendor, endpoint)}
+		}
+		if v, e, ok := c.sessionSelection(); ok && v == vendor && e == endpoint {
+			return &tui2.ConnectRefusal{Reason: fmt.Sprintf("%s/%s is the endpoint of the current session - switch with /model first", vendor, endpoint)}
 		}
 		if err = cfg.SetEndpointAPIKey(vendor, endpoint, "", false); err != nil {
 			break
@@ -341,7 +352,10 @@ func (c *tuiConnect) remove(kind, vendor, endpoint string) error {
 		err = cfg.RemoveEndpoint(vendor, endpoint)
 	case "vendor":
 		if cfg.Vendor == vendor {
-			return fmt.Errorf("%s is the active vendor - switch with /model first", vendor)
+			return &tui2.ConnectRefusal{Reason: fmt.Sprintf("%s is the active vendor - switch with /model first", vendor)}
+		}
+		if v, _, ok := c.sessionSelection(); ok && v == vendor {
+			return &tui2.ConnectRefusal{Reason: fmt.Sprintf("%s is the vendor of the current session - switch with /model first", vendor)}
 		}
 		err = cfg.RemoveVendor(vendor)
 	default:
@@ -357,10 +371,32 @@ func (c *tuiConnect) remove(kind, vendor, endpoint string) error {
 	return nil
 }
 
-// discover lists the endpoint's models with the discovery cache bypassed (a
-// key change must reach the endpoint) and appends them to the configured
-// list, so the picker offers them. It runs off the UI thread.
-func (c *tuiConnect) discover(vendor, endpoint string) ([]string, error) {
+// sessionSelection is the selection the live session runs (the same
+// resolution as resyncProvider / applySessionProvider): the session's own
+// vendor/endpoint when it carries one, the config's otherwise. ok is false
+// without a live session.
+func (c *tuiConnect) sessionSelection() (vendor, endpoint string, ok bool) {
+	if c.curSession == nil {
+		return "", "", false
+	}
+	cur := c.curSession()
+	if cur == nil {
+		return "", "", false
+	}
+	curVendor, curEndpoint := strings.TrimSpace(cur.Vendor), strings.TrimSpace(cur.Endpoint)
+	if curVendor == "" && curEndpoint == "" {
+		return "", "", false
+	}
+	return util.FirstNonEmpty(curVendor, c.cfg.Vendor), util.FirstNonEmpty(curEndpoint, c.cfg.Endpoint), true
+}
+
+// discover prepares a model listing for the endpoint with the discovery
+// cache bypassed (a key change must reach the endpoint): it resolves the
+// endpoint and returns the network listing. It runs on the UI goroutine -
+// Config has no lock, so the resolve must not race a UI save - and only the
+// returned listing runs off the UI thread (#6222 review); the result is
+// persisted by discovered, back on the UI goroutine.
+func (c *tuiConnect) discover(vendor, endpoint string) (list func() ([]string, error), err error) {
 	if c == nil || c.cfg == nil {
 		return nil, fmt.Errorf("config unavailable")
 	}
@@ -372,20 +408,30 @@ func (c *tuiConnect) discover(vendor, endpoint string) ([]string, error) {
 			return nil, err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), connectDiscoveryTimeout)
-	defer cancel()
-	models, err := provider.ForceDiscoverModels(ctx, resolved)
-	if err != nil {
-		return nil, err
+	return func() ([]string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), connectDiscoveryTimeout)
+		defer cancel()
+		return provider.ForceDiscoverModels(ctx, resolved)
+	}, nil
+}
+
+// discovered merges a listing into the endpoint's configured models (it
+// never drops a configured model), saves and refreshes the /model options so
+// the picker offers them. It writes the config, so it must run on the UI
+// goroutine (#6222 review); the panel calls it from its UI post.
+func (c *tuiConnect) discovered(vendor, endpoint string, models []string) error {
+	if c == nil || c.cfg == nil {
+		return fmt.Errorf("config unavailable")
 	}
+	cfg := c.cfg
 	if err := cfg.SetEndpointModels(vendor, endpoint, connectMergeModels(cfg, vendor, endpoint, models)); err != nil {
-		return models, err
+		return err
 	}
 	if err := cfg.SaveScoped("global"); err != nil {
-		return models, err
+		return err
 	}
 	c.modelsChanged()
-	return models, nil
+	return nil
 }
 
 // resolveForDiscovery resolves an endpoint the way ResolveEndpointSelection
@@ -449,7 +495,7 @@ func (c *tuiConnect) resyncProvider(vendor, endpoint string) error {
 	return nil
 }
 
-// connectCallbacks wires the four Options callbacks.
-func (c *tuiConnect) connectCallbacks() (func() []tui2.ConnectInfo, func(tui2.ConnectConfigInfo) error, func(string, string, string) error, func(string, string) ([]string, error)) {
-	return c.infos, c.save, c.remove, c.discover
+// connectCallbacks wires the five Options callbacks.
+func (c *tuiConnect) connectCallbacks() (func() []tui2.ConnectInfo, func(tui2.ConnectConfigInfo) error, func(string, string, string) error, func(string, string) (func() ([]string, error), error), func(string, string, []string) error) {
+	return c.infos, c.save, c.remove, c.discover, c.discovered
 }

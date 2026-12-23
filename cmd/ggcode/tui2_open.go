@@ -1558,11 +1558,12 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			sh.SetSessions(summaries(activeID, activeTitle), activeID)
 			return nil
 		},
-		OnModelSwitch:     applyModelSwitch,
-		ConnectProvider:   connect.infos,
-		OnConnectSave:     connect.save,
-		OnConnectDelete:   connect.remove,
-		OnConnectDiscover: connect.discover,
+		OnModelSwitch:       applyModelSwitch,
+		ConnectProvider:     connect.infos,
+		OnConnectSave:       connect.save,
+		OnConnectDelete:     connect.remove,
+		OnConnectDiscover:   connect.discover,
+		OnConnectDiscovered: connect.discovered,
 		// DevEco Code takes a login instead of a key: the picker starts it (the
 		// page opens in the browser) and applies the switch once it is done.
 		OnVendorLogin: func(vendor string, onOpen func(url string, openErr error)) (string, error) {

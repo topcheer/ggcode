@@ -191,13 +191,18 @@ type Options struct {
 	// ConnectProvider and never renders a key value - ConnectInfo carries status
 	// strings and the env var NAME, never the key. OnConnectSave receives the
 	// typed key from the masked form input; OnConnectDelete removes a vendor
-	// ("vendor") or endpoint ("endpoint"); OnConnectDiscover runs off the UI
-	// thread (ForceDiscoverModels) and returns model IDs only.
-	ConnectProvider   func() []ConnectInfo
-	OnConnectSave     func(ConnectConfigInfo) error
-	OnConnectDelete   func(kind, vendor, endpoint string) error // kind "vendor" | "endpoint"
-	OnConnectDiscover func(vendor, endpoint string) ([]string, error)
-	OnTurnComplete    func()
+	// ("vendor") or endpoint ("endpoint"). Model discovery is split so the
+	// host's config (which has no lock) is only ever touched on the UI
+	// goroutine (#6222 review): OnConnectDiscover runs on the UI goroutine,
+	// resolves vendor/endpoint and returns the network listing to run off the
+	// UI thread; OnConnectDiscovered receives the listed model IDs on the UI
+	// goroutine and persists them.
+	ConnectProvider     func() []ConnectInfo
+	OnConnectSave       func(ConnectConfigInfo) error
+	OnConnectDelete     func(kind, vendor, endpoint string) error // kind "vendor" | "endpoint"
+	OnConnectDiscover   func(vendor, endpoint string) (list func() ([]string, error), err error)
+	OnConnectDiscovered func(vendor, endpoint string, models []string) error
+	OnTurnComplete      func()
 	// OnTurnFinished reports how the run ended (failed or canceled by the
 	// user); hosts use it for receipts and presence (LAN chat busy flag).
 	OnTurnFinished func(failed, canceled bool)
