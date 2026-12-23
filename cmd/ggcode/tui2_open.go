@@ -158,6 +158,11 @@ type tui2RuntimeDeps struct {
 	core                *agentruntime.InteractiveRuntimeCore
 	acpMgr              *acpclient.ClientManager
 	refreshSystemPrompt func()
+	// shareBroker returns the broker of the active mobile share (nil when
+	// none) so the runtime wiring can mirror sub-agent/teammate activity to
+	// the phone without owning the share host (D4, S4#43 S4#54). Filled by
+	// runOpenTUI once the host exists.
+	shareBroker func() *tunnel.Broker
 }
 
 // newOpenTUITunnelHost returns the runtime-owned tunnel host. The host is
@@ -265,6 +270,18 @@ func bindOpenTUITunnelSession(host *agentruntime.TunnelHost, ses *session.Sessio
 	if broker := host.ShareBroker(); broker != nil {
 		host.PrepareOnlineShare(broker)
 	}
+}
+
+// rebindOpenTUITunnelSessionFromUI is bindOpenTUITunnelSession for callers
+// on the UI goroutine (session switch, /branch). The rebind asks the share
+// broker for a snapshot whose History the provider reads through
+// Shell.TranscriptTail - a hand-over to the very loop the caller is blocking
+// (#6233 review: 10 s stall, nil History). The tail is therefore cached on the
+// UI goroutine first, so that read - and the broker's concurrent one on a
+// relay (re)connect - is served from the cache instead of waiting for the loop.
+func rebindOpenTUITunnelSessionFromUI(sh *tui2.Shell, host *agentruntime.TunnelHost, ses *session.Session, store session.Store, backend *tui2.AgentBackend, cfg *config.Config, workingDir string) {
+	sh.SeedTranscriptTail(tui2ShareHistoryMaxEntries, tui2ShareHistoryMaxBytes)
+	bindOpenTUITunnelSession(host, ses, store, backend, cfg, workingDir)
 }
 
 // registerOpenTUILanChatTool exposes the LAN chat tool to the tui2 agent. The
@@ -505,6 +522,7 @@ func runOpenTUI(
 	streamMgr := stream.NewManager(cfg.Stream)
 	shareHost := newOpenTUITunnelHost(deps.core)
 	defer shareHost.StopShare()
+	deps.shareBroker = shareHost.ShareBroker
 	bindOpenTUITunnelSession(shareHost, ses, store, backend, cfg, workingDir)
 	var shareMu sync.Mutex
 	if cfg != nil {
@@ -751,9 +769,12 @@ func runOpenTUI(
 				return fmt.Errorf("loading session: %w", err)
 			}
 			notices := activateTUISession(ag, backend, store, loaded, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
+			// Reload the transcript BEFORE the activation hooks: the share rebind
+			// they run snapshots the transcript tail as the new session's History
+			// (#6233 review round 2 - it must never be the previous session's rows).
+			sh.SetMessages(messagesFromSession(loaded))
 			afterActivate(loaded)
 			applySessionProvider(ag, cfg, loaded, deps.lanchat)
-			sh.SetMessages(messagesFromSession(loaded))
 			appendOpenTUISystemNotices(sh, notices)
 			sh.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
 			sh.SetStatus("Switched to " + loaded.Title)
@@ -772,8 +793,9 @@ func runOpenTUI(
 				}
 			}
 			activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
-			afterActivate(ns)
+			// Transcript first, then the activation hooks (see OnSessionSelect).
 			sh.SetMessages(nil)
+			afterActivate(ns)
 			sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 			sh.SetStatus("Started new session")
 		},
@@ -1211,12 +1233,15 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				Version:   version.Version,
 				Language:  cfg.Language,
 				ClientTag: "tui2",
-				SnapshotProvider: func() tunnel.BrokerSnapshot {
-					return tunnel.BrokerSnapshot{
-						SessionInfo: snapshotInfo(),
-						Status:      tunnelRun.snapshot(),
+				SnapshotProvider: tui2SnapshotProvider(snapshotInfo, tunnelRun.snapshot, func() []tui2.TranscriptTailItem {
+					// D4 (S4#43): a phone joining an empty relay room learns the
+					// conversation from the terminal transcript - its newest rows
+					// within the join replay bounds - instead of an empty screen.
+					if sh == nil {
+						return nil
 					}
-				},
+					return sh.TranscriptTail(tui2ShareHistoryMaxEntries, tui2ShareHistoryMaxBytes)
+				}),
 				OnCommand: func(cmd tunnel.GatewayMessage) {
 					agentruntime.RouteTunnelCommand(cmd, agentruntime.TunnelCommandHooks{
 						OnUserMessage: func(data tunnel.MessageData) {
@@ -1488,9 +1513,16 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				}
 				rebindOpenTUISwarm(swarmMgr, branchID)
 				sh.ResetAgents()
-				bindOpenTUITunnelSession(shareHost, backend.Session(), store, backend, cfg, workingDir)
+				// The share rebind waits for OnSessionBranchLoaded: the shell has
+				// not reloaded the branched session's transcript yet (#6233 review
+				// round 2).
 			}
 			return result, err
+		},
+		OnSessionBranchLoaded: func() {
+			// On the UI goroutine, after SetMessages(res.Messages): the seeded
+			// rebind snapshots the branched session's own transcript.
+			rebindOpenTUITunnelSessionFromUI(sh, shareHost, backend.Session(), store, backend, cfg, workingDir)
 		},
 		OnSessionBranches: func() []tui2.BranchInfo {
 			return openTUIBranchList(backend, store)
@@ -1601,8 +1633,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 					debug.Log("tui2", "lock replacement session: %v", err)
 				}
 				activateTUISession(ag, backend, store, ns, deps.imMgr, deps.lanchat, cfg, deps.subMgr, cronScheduler)
-				afterActivate(ns)
+				// Transcript first, then the activation hooks (see OnSessionSelect).
 				sh.SetMessages(nil)
+				afterActivate(ns)
 				sh.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
 				sh.SetStatus("Deleted session \u00b7 started new session")
 				return nil
@@ -1937,7 +1970,12 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		})
 	}
 	wireOpenTUIAskUser(registry, sh)
+	// #6229: the meta + plain enqueue so fired jobs (watch:, cron, Load) reach
+	// the shell; nil-safe on the scheduler.
 	installOpenTUICronEnqueue(sh, cronScheduler)
+	// D4 (S4#54): transcript system rows and projected host notices reach the
+	// mobile share through the tunnel host's system_message frame.
+	wireOpenTUISystemRows(sh, shareHost)
 	wireOpenTUIRuntime(sh, ag, policy, cfg, registry, workingDir, resumeID, deps, backend, func(m *swarm.Manager) {
 		swarmMgr = m
 		// Fresh sessions have an empty resumeID; the swarm manager must be
@@ -3369,6 +3407,13 @@ type tui2WebUIShell interface {
 	// SetAgentEventSink installs the subagent/teammate event fan-out used by a
 	// hosted WebUI (workstream 5b1); nil clears it.
 	SetAgentEventSink(func(provider.StreamEvent))
+	// SetQueueEventSink installs the prompt-queue mirror (D4, S3#54 S4#48
+	// S6#50): every append/dequeue/clear is announced to a hosted WebUI;
+	// nil clears it.
+	SetQueueEventSink(func(event, text string, count int))
+	// QueueSnapshot returns the visible queued prompts (hidden cron prompts
+	// excluded) for the WebUI's /api/chat/queue and connect-time frame.
+	QueueSnapshot() []string
 	// AgentSnapshot returns tracked subagent/teammate states so a reconnecting
 	// browser can replay them (workstream 5b2b).
 	AgentSnapshot() []tui2.AgentState
@@ -3411,6 +3456,13 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 		// the sink stays nil, so the TUI-only path is untouched.
 		sh.SetAgentEventSink(bridge.BroadcastEvent)
 	}
+	// D4 (S3#54 S4#48 S6#50): the browser mirrors the prompt queue from the
+	// tui2 host itself. The server has no REPL to ask any more, so the shell
+	// supplies the visible snapshot (connect frame + GET /api/chat/queue) and
+	// announces every mutation; wired outside the bridge guard because the
+	// queue exists even when the agent bridge is absent.
+	srv.SetQueueSnapshotFn(sh.QueueSnapshot)
+	sh.SetQueueEventSink(srv.EmitQueueEvent)
 	// 5b2b: WebUI 重连/刷新后恢复 agent 面板。Shell 聚合 subagent 与
 	// teammate,连接建立时由 server 回放一次(仍走 subagent_delta/done 契约)。
 	srv.SetAgentSnapshotFn(func() []webui.AgentSnapshot {
@@ -3743,6 +3795,10 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	if leaderInbox != nil {
 		sh.StartLeaderInboxIdleWake(leaderInbox, openTUISessionIDGetter(ag, resumeID))
 	}
+	// D4 (S4#43 S4#54): sub-agent/teammate activity is mirrored to the mobile
+	// share. The managers keep one callback per hook, so the projection is
+	// called from the callbacks installed below, right after each TUI update.
+	subagentTunnel := wireOpenTUISubagentTunnel(nil, deps.shareBroker)
 	if deps.subMgr != nil {
 		deps.subMgr.SetOnUpdate(func(sa *subagent.SubAgent) {
 			if sa == nil {
@@ -3752,6 +3808,8 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 				ID: sa.ID, Name: sa.Name, Kind: "subagent",
 				Status: string(sa.Status), CurrentTool: sa.CurrentTool,
 			})
+			// D4 (S4#43 S4#54): the same agent reaches the mobile share.
+			subagentTunnel.onUpdate(sa)
 		})
 		deps.subMgr.SetOnComplete(func(sa *subagent.SubAgent) {
 			if sa == nil {
@@ -3776,20 +3834,26 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 			// TUI2-hosted WebUI closes the sub-agent stream. Exactly-once is
 			// enforced by the shell (cancel + backfill double-Complete).
 			sh.EmitAgentDone(sa.ID, text, isErr)
+			// D4 (S4#43 S4#54): the phone gets a bounded summary, not the body.
+			subagentTunnel.onComplete(sa)
 		})
 		deps.subMgr.SetOnStreamText(func(id, text string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "streaming", StreamKind: "text", Text: text})
 			sh.EmitAgentDelta(id, "text", text)
+			subagentTunnel.onStreamText(id, text)
 		})
 		deps.subMgr.SetOnReasoning(func(id, text string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "thinking", StreamKind: "reasoning", Text: text})
 			sh.EmitAgentDelta(id, "reasoning", text)
+			subagentTunnel.onReasoning(id, text)
 		})
 		deps.subMgr.SetOnToolCall(func(id, toolID, toolName, displayName, args, detail string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "working", CurrentTool: toolName})
+			subagentTunnel.onToolCall(id, toolID, toolName, displayName, args, detail)
 		})
 		deps.subMgr.SetOnToolResult(func(id, toolID, toolName, displayName, detail, result string, isError bool) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Status: "working"})
+			subagentTunnel.onToolResult(id, toolID, toolName, displayName, detail, result, isError)
 		})
 		deps.subMgr.SetOnSystem(func(id, text string) {
 			sh.HandleAgentUpdate(tui2.AgentUpdate{ID: id, Kind: "subagent", Text: "\n" + text + "\n"})
@@ -3918,6 +3982,7 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		return
 	}
 	swarmMgr.JournalsEnabled = true
+	subagentTunnel.setSwarmMgr(swarmMgr)
 	swarmMgr.SetWorkingDir(workingDir)
 	if leaderInbox != nil {
 		// US3 fallback: a teammate's completion note whose team leader is not
@@ -4030,6 +4095,8 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		// HandleAgentUpdate stays the TUI path; the fan-out mirrors only what
 		// the TUI itself applied (idle without a result only parks a teammate).
 		emitSwarmAgentEvent(sh, ev)
+		// D4 (S4#43 S4#54): and to the mobile share, result bodies bounded.
+		subagentTunnel.onSwarmEvent(ev)
 	})
 	swarmMgr.StartStreamBatcher()
 	for _, ts := range swarmMgr.ListTeamStatuses() {

@@ -115,9 +115,13 @@ type Options struct {
 	OnSessionTags       func(id string, add, remove []string) ([]string, error)
 	OnSessionBranch     func(dropRounds int, rewind bool) (BranchResult, error)
 	OnSessionBranches   func() []BranchInfo
-	ConfigProvider      func() []SettingInfo
-	StatsProvider       func() string
-	UsageProvider       func() []UsageInfo
+	// OnSessionBranchLoaded runs on the UI goroutine after a /branch has
+	// replaced the transcript with the branched session's messages - the
+	// moment a share rebind may snapshot the tail as that session's History.
+	OnSessionBranchLoaded func()
+	ConfigProvider        func() []SettingInfo
+	StatsProvider         func() string
+	UsageProvider         func() []UsageInfo
 	// UsageRetry makes the next UsageProvider call re-probe instead of
 	// returning a cached failure (called when the usage panel opens or the
 	// user refreshes it).
@@ -327,6 +331,11 @@ type queuedPrompt struct {
 	entry  *Entry
 	images []attachedImage
 	hidden bool
+	// display is the composer-facing text (prompt plus image markers) copied
+	// at enqueue time so QueueSnapshot can serve a hosted WebUI from any
+	// goroutine without dereferencing entry, which belongs to the UI
+	// goroutine. Empty for hidden prompts (D4, S3#54).
+	display string
 	// origin is forwarded as TurnRequest.Origin (humanTurnOrigin unless a
 	// scheduler wrote the prompt).
 	origin string
@@ -581,6 +590,24 @@ type Shell struct {
 	agentEventMu   sync.Mutex
 	agentEventSink func(provider.StreamEvent)
 	agentDoneSent  map[string]bool
+	// queueEventSink mirrors every prompt-queue mutation to a hosted WebUI
+	// (D4, S3#54 S4#48 S6#50). Guarded by its own mutex because the sink is
+	// installed from the host thread while emitQueueEvent runs on the UI
+	// goroutine (same shape as agentEventSink).
+	queueEventMu   sync.Mutex
+	queueEventSink func(event, text string, count int)
+	// systemRowSink mirrors transcript system rows - and host notices projected
+	// through ProjectSystemLine - to the mobile share (D4, S4#54). Guarded by
+	// its own mutex: installed from the host thread, called from the UI
+	// goroutine by appendEntry.
+	systemRowMu   sync.Mutex
+	systemRowSink func(text string)
+	// tailCache is the newest bounded transcript tail, computed on the UI
+	// goroutine (transcript_tail.go): TranscriptTail serves it fresh instead of
+	// hopping to the UI goroutine, which stalls when that goroutine is the
+	// caller or is blocked on the reader (session switch while sharing, #6233
+	// review). Nil until first computed; dropped by invalidateTranscriptTail.
+	tailCache atomic.Pointer[transcriptTailCache]
 
 	mcpPanel *listPanelState
 	mcpInfos []MCPInfo
@@ -1782,6 +1809,12 @@ func (s *Shell) appendEntry(e *Entry, scroll bool) *Entry {
 	s.entries = append(s.entries, e)
 	s.updateTranscriptVisibility()
 	s.list.SetCount(len(s.entries))
+	// D4 (S4#54): durable system rows also reach the mobile share. appendEntry
+	// always runs on the UI goroutine; transient notices (appendSystemNotice)
+	// are excluded because they are rewritten in place, never a real row.
+	if e.Kind == EntrySystem && !e.notice {
+		s.projectSystemRow(e.Text)
+	}
 	if scroll {
 		s.list.ScrollToBottom()
 	}
@@ -1813,7 +1846,7 @@ func (s *Shell) appendSystemNotice(text string) {
 		s.refreshEntry(s.systemStatusEntry)
 		return
 	}
-	s.systemStatusEntry = s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true}, false)
+	s.systemStatusEntry = s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true, notice: true}, false)
 }
 
 // syncJumpBottom toggles the "jump to latest" hotspot: it is visible whenever
@@ -2004,6 +2037,7 @@ func (s *Shell) SubmitCronJob(text string, queueIfBusy bool, meta CronTurnInfo) 
 			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true, origin: humanTurnOrigin, cron: &info})
 			s.queuedMu.Unlock()
 			s.updateHeaderHint()
+			s.emitQueueEvent("append", "")
 			return
 		}
 		if s.backend == nil {
@@ -2257,10 +2291,11 @@ func (s *Shell) Submit(text string) {
 		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true}, true)
 		s.appendImageRefsForAttachments(entry, imgs)
 		s.queuedMu.Lock()
-		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs, origin: humanTurnOrigin})
+		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs, display: display, origin: humanTurnOrigin})
 		n := len(s.queued)
 		s.queuedMu.Unlock()
 		s.updateHeaderHint()
+		s.emitQueueEvent("append", display)
 		s.SetStatus(fmt.Sprintf("Waiting \u00b7 %d queued", n))
 		s.toast(fmt.Sprintf("Queued \u00b7 %d waiting", n), s.theme.Accent)
 		return
@@ -2329,6 +2364,59 @@ func (s *Shell) SetAgentEventSink(fn func(provider.StreamEvent)) {
 	s.agentEventMu.Lock()
 	s.agentEventSink = fn
 	s.agentEventMu.Unlock()
+}
+
+// SetQueueEventSink installs the WebUI prompt-queue mirror (D4, S3#54
+// S4#48 S6#50): every queue mutation then announces append/dequeue/clear
+// through fn. A nil fn clears the sink, so a TUI-only session is unaffected.
+func (s *Shell) SetQueueEventSink(fn func(event, text string, count int)) {
+	if s == nil {
+		return
+	}
+	s.queueEventMu.Lock()
+	s.queueEventSink = fn
+	s.queueEventMu.Unlock()
+}
+
+// QueueSnapshot returns the visible queued prompts as display text, oldest
+// first, as a fresh slice the caller may keep or mutate freely. It is safe to
+// call from any goroutine (a hosted WebUI calls it from HTTP/WS goroutines):
+// only queuedMu-guarded value fields are read, never the entry pointers, which
+// belong to the UI goroutine. Hidden scheduler prompts are excluded on
+// purpose - cron prompt text must not leave the TUI - so the length can be
+// lower than the TUI header's "N queued", which counts them.
+func (s *Shell) QueueSnapshot() []string {
+	if s == nil {
+		return []string{}
+	}
+	s.queuedMu.Lock()
+	defer s.queuedMu.Unlock()
+	out := make([]string, 0, len(s.queued))
+	for i := range s.queued {
+		if q := &s.queued[i]; !q.hidden {
+			out = append(out, q.display)
+		}
+	}
+	return out
+}
+
+// emitQueueEvent announces a queue mutation to the installed sink. It runs on
+// the UI goroutine right after updateHeaderHint at each mutation site. text
+// is the affected prompt's display text ("" for hidden prompts and for a
+// clear, whose items are restored to the composer rather than announced);
+// count is the full queue length including hidden entries - a WebUI with a
+// snapshot function overrides it with the visible length.
+func (s *Shell) emitQueueEvent(event, text string) {
+	if s == nil {
+		return
+	}
+	s.queueEventMu.Lock()
+	sink := s.queueEventSink
+	s.queueEventMu.Unlock()
+	if sink == nil {
+		return
+	}
+	sink(event, text, s.queuedCount())
 }
 
 // EmitAgentDelta fans out one live sub-agent/teammate text or reasoning
@@ -2463,6 +2551,7 @@ func (s *Shell) cancelQueued() {
 		s.refreshPendingPreview()
 	}
 	s.updateHeaderHint()
+	s.emitQueueEvent("clear", "")
 }
 
 // updateHeaderHint refreshes the right-side header hint with the queue count.
@@ -2548,6 +2637,7 @@ func (s *Shell) drainQueuedInterrupt(turn int) []provider.ContentBlock {
 			s.refreshEntry(next.entry)
 		}
 		s.updateHeaderHint()
+		s.emitQueueEvent("dequeue", next.display)
 		if s.running {
 			s.SetStatus(fmt.Sprintf("Interrupted \u00b7 %d queued", s.queuedCount()))
 		}
@@ -2581,6 +2671,7 @@ func (s *Shell) startNextQueued() bool {
 		}
 	}
 	s.updateHeaderHint()
+	s.emitQueueEvent("dequeue", next.display)
 	s.cronTurnPending = next.cron
 	s.startTurnAs(next.text, next.images, next.origin)
 	return true
@@ -2892,6 +2983,7 @@ func (s *Shell) SetMessages(msgs []Message) {
 	if s.running {
 		return
 	}
+	s.invalidateTranscriptTail()
 	s.entries = nil
 	s.currentAssistant = nil
 	s.currentReasoning = nil
@@ -3129,6 +3221,7 @@ func (s *Shell) ClearTranscript() {
 		s.toast("Cannot clear while running \u00b7 esc to cancel", s.theme.Warning)
 		return
 	}
+	s.invalidateTranscriptTail()
 	s.entries = nil
 	s.currentAssistant = nil
 	s.currentReasoning = nil

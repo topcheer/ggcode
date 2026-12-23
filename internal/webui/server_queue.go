@@ -16,7 +16,8 @@ const queueEventSendTimeout = 5 * time.Second
 // that were delivered out of order by the per-sink goroutines below.
 var queueSeq atomic.Int64
 
-// SetQueueSnapshotFn 注入队列快照面(REPL.QueuedSubmissions,连接建立时全量同步)
+// SetQueueSnapshotFn 注入队列快照面(tui2 宿主的 Shell.QueueSnapshot:可见排队项,不含隐藏的
+// cron 提示词,所以条数可少于 TUI 头部的 N queued;连接建立时全量同步)
 func (s *Server) SetQueueSnapshotFn(fn func() []string) {
 	s.wsMu.Lock()
 	s.queueSnapshotFn = fn
@@ -38,7 +39,8 @@ func (s *Server) registerQueueSink(out *wsOutbound) func() {
 	}
 }
 
-// EmitQueueEvent TUI 队列事件入口(root 经 repl.SetQueueNotifyFn 注入本方法):
+// EmitQueueEvent TUI 队列事件入口(tui2 宿主经 Shell.SetQueueEventSink 注入本方法,D4;旧 REPL 的
+// repl.SetQueueNotifyFn 已随 legacy TUI 删除):
 // 广播 append/dequeue/clear 到所有活跃 WS 连接,前端镜像排队区。
 // 每个事件都附带当前全量 items 快照与递增 seq:前端以快照为准,事件只是触发;
 // 丢一个事件不再造成队列区永久陈旧(旧实现写泵满即丢,dequeue 丢失后横幅不消失)。

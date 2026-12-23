@@ -64,6 +64,13 @@ In the terminal frontend, `/share` shows the same invite as a QR code in the dia
 - The workspace sheet's drag handle is a real **Dismiss** control: tap it (or the scrim) to close the sheet; screen readers and UI automation get the same action.
 - While the agent is running you can still send: once the composer has a draft, **Send** appears next to **Stop** (an empty draft keeps Stop only).
 
+### Joining a terminal (tui2) share mid-session
+
+- **Bounded history on join**: when the phone joins a share whose relay buffer is empty, the host replays only the newest events of the projection — at most 200 events and 256 KiB in total (`tunnel.DefaultJoinReplayMaxEvents` / `DefaultJoinReplayMaxBytes`) — instead of every event since the share started. A share started from the opentui terminal (tui2) additionally seeds the conversation from the terminal transcript: the newest user / assistant / reasoning / system / error rows within the same budget (tool, sub-agent, image, shell and LAN chat rows are not part of it). The newest event is always delivered even if it alone exceeds the budget. Live events and a reconnecting phone whose relay history still matches are unaffected.
+- **Tool output is omitted from the replay**: a `tool_result` keeps its `tool_id`, name, error flag and one-line summary but no body; `tool_call` arguments are cut to 200 characters. The full output stays in the terminal.
+- **Sub-agent and teammate panels**: delegation from the terminal is mirrored while the share is active — spawn, status (current tool), text and reasoning progress, tool calls (arguments cut to 200 characters) — and completion arrives as a single line of at most 240 characters (whitespace-collapsed, share credentials redacted, never empty: an agent that ends without a final text reports its status instead). Full result bodies never go to the phone; the terminal keeps them.
+- **System lines**: durable system rows written by the terminal reach the phone too, including `/model switched …` and `session switched …` (shown as toasts in the terminal, never as transcript rows). A share URL or WebUI URL in such a line is redacted before it leaves the host: the values of `auth_ticket`, `renew_token`, `kx_pub` and `#token` are replaced by `<redacted>`, so the phone never receives the terminal's own credentials.
+
 ### Testing the app itself
 
 The `mobile_device` tool drives iOS simulators through idb (auto-installed on

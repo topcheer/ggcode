@@ -665,6 +665,20 @@ func (h *TunnelHost) PushUserMessageData(data tunnel.MessageData) {
 	broker.PushUserMessageData(data)
 }
 
+// PushSystemMessageData forwards one system line to the projection broker as a
+// system_message frame - the kind the phone already renders live - so a tui2
+// transcript system row or projected host notice (D4, S4#54) reaches it. The
+// caller redacts share credentials before handing the text over.
+func (h *TunnelHost) PushSystemMessageData(data tunnel.MessageData) {
+	h.mu.Lock()
+	broker := h.projBroker
+	h.mu.Unlock()
+	if broker == nil {
+		return
+	}
+	broker.PushSystemMessageData(data)
+}
+
 func (h *TunnelHost) PushStatus(status, message string) {
 	h.mu.Lock()
 	broker := h.projBroker

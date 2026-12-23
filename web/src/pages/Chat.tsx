@@ -9,6 +9,9 @@ import WelcomeScreen from "@/pages/WelcomeScreen";
 import PanelModal from "@/panels/PanelModal";
 import { submitCommand, type PanelDirective } from "@/panels/types";
 
+/** 排队条最多列出的最近条数;更早的只计数 */
+const QUEUE_PREVIEW_LIMIT = 5;
+
 /** Chat 页:TUI session 镜像(WS 增量+/api/chat/history 初始全量);ws=/api/chat/ws 同源提供 */
 export default function Chat() {
   const messages = useChat((s) => s.messages);
@@ -82,14 +85,33 @@ export default function Chat() {
             <MessageList />
           </div>
           {queueItems.length > 0 && (
-            // 排队条:居中的窄条(与阅读列同宽),不横跨整个窗口;长文本单行截断
-            <div className="border-t border-border px-4 py-1.5">
-              <div className="mx-auto flex max-w-[48rem] items-center gap-2 text-ui-xs text-foreground-subtle">
-                <span className="shrink-0">排队中 {queueItems.length} 条</span>
-                <span className="min-w-0 flex-1 truncate text-foreground-subtlest" title={queueItems[queueItems.length - 1]}>
-                  {queueItems[queueItems.length - 1]}
-                </span>
-                <span className="shrink-0 text-foreground-subtlest">本轮结束后依次发送</span>
+            // 排队条:居中的窄条(与阅读列同宽),不横跨整个窗口;最多列出最近 5 条,每条单行截断。
+            // 条目由 tui2 宿主镜像(Shell.QueueSnapshot):调度器排入的隐藏 cron 提示词不显示、也不计入条数。
+            <div
+              className="border-t border-border px-4 py-1.5"
+              title={`最多显示最近 ${QUEUE_PREVIEW_LIMIT} 条;调度器排入的隐藏 cron 提示词不计入、不显示`}
+            >
+              <div className="mx-auto flex max-w-[48rem] flex-col gap-0.5 text-ui-xs text-foreground-subtle">
+                <div className="flex items-center gap-2">
+                  <span className="shrink-0">排队中 {queueItems.length} 条</span>
+                  {queueItems.length > QUEUE_PREVIEW_LIMIT && (
+                    <span className="min-w-0 flex-1 truncate text-foreground-subtlest">
+                      …前 {queueItems.length - QUEUE_PREVIEW_LIMIT} 条已省略
+                    </span>
+                  )}
+                  <span className="ml-auto shrink-0 text-foreground-subtlest">本轮结束后依次发送</span>
+                </div>
+                {queueItems.slice(-QUEUE_PREVIEW_LIMIT).map((item, i) => {
+                  const index = queueItems.length - Math.min(queueItems.length, QUEUE_PREVIEW_LIMIT) + i + 1;
+                  return (
+                    <div key={`${index}-${item}`} className="flex items-center gap-2">
+                      <span className="shrink-0 text-foreground-subtlest">{index}.</span>
+                      <span className="min-w-0 flex-1 truncate text-foreground-subtlest" title={item}>
+                        {item}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

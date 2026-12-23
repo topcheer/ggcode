@@ -44,6 +44,12 @@ type Broker struct {
 	snapshotMu       sync.RWMutex
 	snapshotProvider func() BrokerSnapshot
 
+	// joinReplayMaxEvents / joinReplayMaxBytes bound what a client receives
+	// when it joins an empty relay room (replayTail, D4 S4#43); guarded by
+	// snapshotMu, zero means the package defaults.
+	joinReplayMaxEvents int
+	joinReplayMaxBytes  int
+
 	statusMu         sync.RWMutex
 	currentStatus    StatusData
 	hasCurrentStatus bool
@@ -1178,6 +1184,10 @@ func (b *Broker) handleRelayConnected(info RelayConnectedState) {
 			} else {
 				suffix = nil
 			}
+			// D4 (S4#43): a client joining an empty relay room gets the newest
+			// events within the join bounds, without tool bodies - not the whole
+			// projection since the share started.
+			suffix = b.boundJoinReplay(suffix)
 			if len(suffix) > 0 {
 				if replayed := b.replayCanonicalEvents(true, suffix); replayed {
 					b.enqueueControl(EventReplayDone, nil)
