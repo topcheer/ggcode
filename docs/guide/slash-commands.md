@@ -222,7 +222,7 @@ Everything that waits on you lands in one inbox, and the status bar carries one 
 | `cron_result` | a cron job **failed**, or a one-shot job finished while you were away (no keypress for 5 min; recurring successes never file) | opening the item (the cron panel) |
 | `subagent_done` / `leader_report` | the idle digest drains a finished report or a worker-to-leader report | opening the item (its digest row) |
 
-Result items are one glance and done (opening the panel clears them); the others are resolved only by the surface that filed them, so a prompt cannot be dismissed by reading about it. The badge is per-session (it does not survive a restart). The completion bell and the delayed "input needed" ring below subscribe to the same events: an `approval` or `ask_user` item resolved before the delay cancels the ring.
+Result items are one glance and done (opening them from `/inbox` with `Enter` clears them - `/cron` itself does not); the others are resolved only by the surface that filed them, so a prompt cannot be dismissed by reading about it. The badge is per-session (it does not survive a restart). The delayed "input needed" ring below subscribes to the same events: an `approval` or `ask_user` item resolved before the delay cancels the ring. The completion bell / desktop notification are unchanged: they fire when a run finishes, not from the inbox.
 
 ### Running tool rows (default `tui2` interface)
 
