@@ -45,7 +45,7 @@
 | 条目 | 处置 | 理由 |
 |---|---|---|
 | `S1#39` `S6#46` | P1 删前必补 | 长命令没有实时输出，2 分钟的命令跑完才可见。日常最大的一项回退。 |
-| `S1#67` `S1#68` `S3#15` `S6#59` `F9` | P1 删前必补 | 完成铃声/桌面通知与"需要输入"延迟响铃从不触发——`/notify` 的配置界面是死的。 |
+| `S1#67` `S1#68` `S3#15` `S6#59` `F9` | ✅ 已补（#6196 通知；统一收件箱 #6218） | 完成铃声/桌面通知与"需要输入"延迟响铃从不触发——`/notify` 的配置界面是死的。 |
 | `S1#49` `S6#45` | P1 删前必补 | 自动验证（auto-verify）仍运行但无进度行和 ✅/❌ 结果证据行。 |
 | `S1#86` `S2#76` `S2#108` `F1` | P1 删前必补 | 自定义斜杠命令 `.ggcode/commands/*.md` 在 tui2 直接 `Unknown command`（文档化的功能整体失效），含补全与 2s 热重载。 |
 | `S6#65` | P1 删前必补 | 命令/技能 2s 热重载没了：新建或编辑的技能/命令要重启才可见。随 F1 一起做。 |
@@ -170,7 +170,7 @@
 | # | 提升项 | 用户得到什么 | 覆盖的条目 | 其中 P0/P1 由谁交付 | 体量 |
 |---|---|---|---|---|---|
 | U1 | **运行中工具的实时输出**：每个工具行边跑边流式显示，follow/暂停、展开折叠、跳到侧栏全屏、行内中止；验证（auto-verify）的进度行与 ✅/❌ 证据行同管线 | 长命令不再"黑盒两分钟"；失败的命令一眼看到 tail | S1#39 S6#46 S1#49 S6#45 S1#45 | PR-R1（流式）/ PR-R2（redacted-thinking）/ PR-R1b（follow/暂停、全量输出面板、行内中止） | M |
-| U2 | **统一待处理收件箱**：审批 / ask_user / LAN DM 审批 / cron 结果 / 子代理完成，汇成一个按优先级排序的收件箱，状态栏未读角标 + 完成铃声与桌面通知 + `input_bell_delay` 后的"需要输入"通知 + IM/移动端推送同一事件源 | 离开终端也不会错过阻塞点；回来一眼看到所有等待自己的事 | F9 S1#67 S1#68 S3#15 F7 S4#33 S4#34 | PR-N（通知）/ PR-L1（LAN 审批与收件箱） | M |
+| U2 | **统一待处理收件箱**（✅ #6218；`S4#34` 对端健康仍开放）：审批 / ask_user / LAN DM 审批 / cron 结果 / 子代理完成，汇成一个按优先级排序的收件箱，状态栏未读角标 + 完成铃声与桌面通知 + `input_bell_delay` 后的"需要输入"通知 + IM/移动端推送同一事件源 | 离开终端也不会错过阻塞点；回来一眼看到所有等待自己的事 | F9 S1#67 S1#68 S3#15 F7 S4#33 S4#34 | PR-N（通知）/ PR-L1（LAN 审批与收件箱） | M |
 | U3 | **会话连续性卡片**：恢复会话时的"欢迎回来"卡片（标题 / 消息数 / tokens / 触碰文件 / 最后一条预览 / 分支-HEAD-dirty 指纹对账 / 任务板 / 崩溃窗口提示） | 切会话与重启不再丢任务板与上下文；崩溃恢复真正生效（并给 #6179 的重放保护播种） | S2#88 S2#89 S2#90 S2#91 S3#38 S2#83 | PR-K1 | M |
 | U4 | **权限透明化**：`/permissions` 面板展示当前模式、已持久化的前缀规则、会话级/项目级作用域如实标注；`a` 生成可编辑的前缀规则并 SaveRules；恢复会话还原模式；审批对话框全部过 i18n catalog | "始终允许"真的持久；不会再出现 supervised 会话恢复成 bypass | F5 S3#3 S2#86 S3#57 | PR-S | S |
 | U5 | **连接与密钥设置页**：vendor/endpoint 的 key、base URL、自定义模型、context window / max tokens 可编辑，`DiscoverModels` 列出端点真实模型，OAuth 登录（Copilot device / Claude / MCP DCR + device-code 横幅），reset auth / uninstall，保存即同步 provider 并脱敏显示 | 轮换密钥、加端点、登 OAuth 不用回 shell 重跑 onboard | F3 F4 S5#10 S2#24 S5#37 S5#38 S5#39 S5#35 S5#34 S5#53 S5#40 S5#41 S5#20 S5#21 | Phase 2 | L |
@@ -233,6 +233,7 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 | #6211 PR-R1b follow-up 2 | #6209 评审遗留：`▶ follow · +N lines` 改为计数生产者真正流出的行数——`run_command`/`wait_command` 每 300 ms 只发 5 行窗口（≤ 4 个换行），旧的按 payload 计数最多显示 +4；两个生产者现在随每个窗口上报累计行数（`tool.ToolProgressLinesFunc` → agent → tui2 合并器），行优先用该计数并在暂停时快照；回放测试用生产接线（`RunCommand{JobManager}`）下真实 `run_command` 捕获的 payload 验证 +N == 暂停后到达的行数（每 300 ms 轮询一窗 + 结束一窗），`streamJobOutput`/`wait_command` 的每窗口 `TotalLines` 计数与 `cmd.Run()` 流式分支（stdout/stderr 共用一个计数器）各有测试钉住，两条路径的计数规则写在 `ToolProgressLinesFunc` 文档；resume 一并清掉 PausedLines，body 缓存键去掉冗余的 newLines；标志移到 actions 行以免 80x24 下被截断；turn 结束与正常完成一并清掉 PausedLines；新增 approval 叠在输出面板之上的键位测试，每个键以自己的 toast 记录为证；guide 补充“自带同名键的面板优先” | `U1` 余项 | v1.3.345 |
 | #6215 U11 remainder（statusline / OSC 7501 / watch:） | `statusline.command` 接回 tui2 运行时：`sh -c` 收文档化的 stdin JSON（核心 Claude Code 字段 + ggcode context/cost），`timeout_ms` 默认 2000 + 进程组 kill，首行 stdout 为状态行，超时/非零退出保留上一好行，首成前不渲染；只在 run 边界刷新，在飞时合并为至多一次后续（携最新 payload）；composer 上方一行状态栏。OSC 7501 记录按协议边界发射（idle/working/blocked:kind=permission|question/done/error，msg ≤ 120 rune base64，TTY-only，尽力而为，`statusline.osc_7501` 门控）。`watch:` 触发器随会话 cron 调度器启停（复用 `scheduler.Emit`） | `S1#94` `S1#93` `S4#55` `S6#58` `S3#16` `S6#37` | v1.3.349 |
 | D1 IM 远程面（#6217） | `/im` 面板：配对拒绝回执重新发到对端频道（`RejectPendingPairing` 自己发，en/zh，黑名单文案）；`M`/`U`/`D`/`E` 批量静音 / 取消静音 / 禁用 / 启用（M、D 先确认；disable/enable 只持久化有绑定的适配器，一次 Save；toast 带数量）；输出模式按适配器生效：门控改为事件带模式掩码、manager 投递时按适配器 `output_mode` → 微信默认 → 全局 `im.output_mode` 过滤，面板 `o` 切全局、`O` 切选中适配器（inherit → verbose → quiet → summary），新增 `SetIMOutputMode` / `SetIMAdapterOutputMode`；tui2 镜像补上 quiet/summary 的紧凑摘要（旧 TUI 从未 flush） | `S4#22` `S4#19` `S4#18` | v1.3.350 |
+| #6218 U2 统一待处理收件箱 | tui2 统一待处理收件箱：审批 / ask_user / LAN DM 审批（含被其它对话框压后时）/ LAN 私信 / cron 结果 / 子代理完成 / 领导者报告七类按优先级汇入一个会话级 store，状态栏常驻角标（`N pending (kind)`，点击打开 `/inbox`，窄终端省略类别、更窄隐藏；原 header 栏已不在布局中，旧的 " · N LAN unread" 从未真正渲染）；由生产者落项、生产者解决（决策 / 提交 / 取消 / 关闭 / LAN 同步 / `#` 回复 / 打开面板），结果类打开即清；cron 结果只在失败或用户离开（5 分钟无按键）时的一次性任务完成时落项，循环成功不落（scheduler 新增可选的带元数据 enqueue，排队的提示词保留 job 身份）；`/inbox` 面板（cron 面板键盘模型：过滤、Enter 打开对应表面、m/r 标记已读、Esc 关闭；分组标题，标题带最高优先级类别，打开期间实时刷新，中英 i18n；Ctrl+P hub 第 21 个面板、`/help` 收录）；store 发出 item-added / item-resolved 事件，"需要输入"延迟铃订阅它（延迟前解决即取消），桥接不再各自调用通知 | `F9` `S1#67` `S1#68` `S3#15` `F7` `S4#33` | v1.3.351 |
 
 | Phase 3 D1 移除 Bubble Tea 入口（#6202） | `--tui=bubbletea`/`legacy` 改为明确报错（`--tui=opentui` 保留为弃用 no-op，重启/更新握手不再传该 flag）；删除 `cmd/ggcode` 中的旧 REPL fork 及其 WebUI/IM/A2A 桥接、Bubble Tea 向导入口、`resume_picker.go`、Bubble Tea HOME 警告（纯文本版迁入 `cmd/ggcode/home_warn_plain.go`）；`cmd/ggcode` 不再 import `internal/tui`（仅剩 citestselect，随 D2 删除） | Phase 3 | v1.3.337 |
 
@@ -240,9 +241,9 @@ Knight 拆除是独立 PR，先行合入（用户决定，不依赖本分诊）�
 
 | Phase 3 D2 删除 `internal/tui`（#6205） | 390 文件 / ~90k 行删除；B4（citestselect 不再特殊处理）；`go mod tidy` 去掉 bubbletea/bubbles/clipboard/reflow 直接依赖（lipgloss 由 `internal/chat` 使用，保留）；`make test` / CI / release 工作流不再过滤该树；`GGCODE_DEBUG_BUBBLETEA` 接线随唯一消费者移除；AGENTS.md / ARCHITECTURE / 三篇 guide / 迁移设计文档收口；release note 逐条列出有意放弃的项（§2 噪音 + 已拆除） | Phase 3 | v1.3.342 |
 
-**Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：§2 的 P2/P3 池——**Phase 2 已开始**：U11 终端集成第一批（`S1#93` `S4#55` `S6#58` `S3#16` `S1#94` `S6#37` → #6215 ✅）、U9 IM 远程面第一批（`S4#18` `S4#19` `S4#22`，进行中）；其余按 §4 的 U 表排期。
+**Phase 3 进度**：D1 移除入口 ✅（#6202）；D2 删除 `internal/tui` ✅（#6205）——**旧 TUI 退役完成**。删除后仍开放的：§2 的 P2/P3 池——**Phase 2 已开始**：U11 终端集成第一批（`S1#93` `S4#55` `S6#58` `S3#16` `S1#94` `S6#37` → #6215 ✅）、U9 IM 远程面第一批（`S4#18` `S4#19` `S4#22` → #6217 ✅）、U2 统一待处理收件箱（`F9` `S1#67` `S1#68` `S3#15` `F7` `S4#33` → #6218 ✅）；其余按 §4 的 U 表排期。
 
-**未关闭、仍按 §4 排队**：`S4#34`（对端健康：模型/配额/鉴权）与 U2 统一收件箱（P2）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
+**未关闭、仍按 §4 排队**：`S4#34`（对端健康：模型/配额/鉴权；U2 的共同条目，随 #6218 保留开放）。#6186 之后的剩余非阻塞项（legacy 的 `y` 之外键位、SubmitExternal 在压缩期丢弃已批准提示词）与 tui2 共用路径一致，列入 P2。
 
 **交叉评审遗留（非阻塞，P2 排期）**：
 - PR-L2（#6187）：`noteApproved` 在 submit 之前置位，压缩期丢弃已批准提示词会让下一轮 unrelated 的运行误发 Completed；hub `HandlePresence` 无条件覆盖 endpoint（`hub.go:910`，应加 `p.Endpoint != ""` 守卫）。
