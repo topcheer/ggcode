@@ -9,7 +9,6 @@ import (
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/provider"
-	"github.com/topcheer/ggcode/internal/session"
 )
 
 // wireOpenTUILanChatHealth hands the LAN hub the three inputs the legacy TUI
@@ -27,7 +26,7 @@ func wireOpenTUILanChatHealth(hub *lanchat.Hub, ag *agent.Agent, cfg *config.Con
 	if ag != nil {
 		ag.SetRunHealthHandler(lanChatRunHealthHandler(hub))
 	}
-	hub.SetModel(lanChatEffectiveModel(cfg, nil))
+	hub.SetModel(lanChatEffectiveModel(cfg))
 }
 
 // lanChatHealthProber is what the hub runs while this seat is degraded: the
@@ -58,17 +57,13 @@ func lanChatRunHealthHandler(hub *lanchat.Hub) func(error) {
 	}
 }
 
-// lanChatEffectiveModel is the model the seat runs with for ses: the
-// session's own selection when it carries one, else the config's (the same
-// precedence applySessionProvider applies to the agent).
-func lanChatEffectiveModel(cfg *config.Config, ses *session.Session) string {
+// lanChatEffectiveModel is the model the seat advertises at wiring time: the
+// config's selection (trimmed). A session's own model reaches the hub later,
+// through applySessionProvider / applyModelSwitch, which is where the session
+// is at hand - so there is no session parameter here (#6219 review).
+func lanChatEffectiveModel(cfg *config.Config) string {
 	if cfg == nil {
 		return ""
 	}
-	if ses != nil {
-		if m := strings.TrimSpace(ses.Model); m != "" {
-			return m
-		}
-	}
-	return cfg.Model
+	return strings.TrimSpace(cfg.Model)
 }

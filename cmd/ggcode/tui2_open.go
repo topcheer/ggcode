@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	etunnel "github.com/topcheer/etunnel/sdk"
 	"github.com/topcheer/ggcode/internal/a2a"
@@ -4150,52 +4149,10 @@ func lanChatDisplay(s string) string {
 	return b.String()
 }
 
-// lanChatReceiptLine formats a delivery receipt for the Events log the way
-// the legacy chat buffer did; "" for receipts that are not shown (agents'
-// receipts, unknown statuses).
-func lanChatReceiptLine(r lanchat.Receipt) string {
-	if r.FromRole == lanchat.RoleAgent {
-		return ""
-	}
-	id := r.MessageID
-	if utf8.RuneCountInString(id) > 8 {
-		id = string([]rune(id)[:8])
-	}
-	from := lanChatDisplay(r.FromNick)
-	if from == "" {
-		from = lanChatDisplay(r.FromNodeID)
-		if utf8.RuneCountInString(from) > 8 {
-			from = string([]rune(from)[:8])
-		}
-	}
-	suffix := id
-	if from != "" {
-		suffix = fmt.Sprintf("%s from %s", id, from)
-	}
-	switch r.Status {
-	case lanchat.StatusDelivered:
-		return fmt.Sprintf("  [delivered] %s", suffix)
-	case lanchat.StatusPending:
-		return fmt.Sprintf("  [pending approval] %s", suffix)
-	case lanchat.StatusApproved:
-		return fmt.Sprintf("  [approved] %s", suffix)
-	case lanchat.StatusProcessing:
-		return fmt.Sprintf("  [agent running] %s", suffix)
-	case lanchat.StatusCompleted:
-		return fmt.Sprintf("  [completed] %s", suffix)
-	case lanchat.StatusRejected:
-		reason := lanChatDisplay(r.Reason)
-		if reason == "" {
-			reason = "(no reason given)"
-		}
-		return fmt.Sprintf("  [rejected] %s: %s", suffix, reason)
-	}
-	return ""
-}
-
 // wireOpenTUILanChatEvents feeds the receipt and presence callbacks the legacy
 // TUI showed in its chat buffer: delivery/approval/completion receipts for
-// messages this seat sent, peers coming online/offline and nick changes.
+// messages this seat sent, peers coming online/offline and nick changes - as
+// templates the shell translates (tui2_lan_notices.go).
 func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell) {
 	hub.SetCallbacks(
 		func(msg lanchat.Message) {
@@ -4205,61 +4162,25 @@ func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell) {
 			})
 		},
 		func(r lanchat.Receipt) {
-			if line := lanChatReceiptLine(r); line != "" {
-				sh.InboundLANChatEvent(line)
+			if tmpl, args := lanChatReceiptEvent(r); tmpl != "" {
+				sh.InboundLANChatEventf(tmpl, args...)
 			}
 		},
 		func(p lanchat.Participant) {
-			nick := lanChatDisplay(p.HumanNick)
-			if nick == "" {
-				nick = "(unknown)"
-			}
-			ep := lanChatDisplay(p.Endpoint)
-			ep = strings.TrimPrefix(strings.TrimPrefix(ep, "https://"), "http://")
-			wsInfo := ""
-			if pn := lanChatDisplay(p.ProjectName); pn != "" {
-				wsInfo = " · " + pn
-			} else if ws := lanChatDisplay(p.Workspace); ws != "" {
-				if parts := strings.Split(ws, "/"); len(parts) > 0 {
-					wsInfo = " · " + parts[len(parts)-1]
-				}
-			}
-			if len(p.Languages) > 0 {
-				clean := make([]string, 0, len(p.Languages))
-				for _, l := range p.Languages {
-					if c := lanChatDisplay(l); c != "" {
-						clean = append(clean, c)
-					}
-				}
-				if len(clean) > 0 {
-					wsInfo += fmt.Sprintf(" [%s]", strings.Join(clean, ","))
-				}
-			}
-			sh.InboundLANChatEvent(fmt.Sprintf("[LAN Chat] %s is online (from %s)%s", nick, ep, wsInfo))
+			tmpl, args := lanChatOnlineEvent(p)
+			sh.InboundLANChatEventf(tmpl, args...)
 		},
 		func(nodeID, humanNick string) {
-			nick := lanChatDisplay(humanNick)
-			if nick == "" {
-				nick = "(unknown)"
-			}
-			sh.InboundLANChatEvent(fmt.Sprintf("[LAN Chat] %s went offline", nick))
+			tmpl, args := lanChatOfflineEvent(humanNick)
+			sh.InboundLANChatEventf(tmpl, args...)
 		},
 		func(lanchat.PendingAgentMsg) { sh.RequestLANChatApproval() },
 		func(nodeID, oldNick, newNick string) {
 			// #5625: the hub does not filter no-op changes; "alice is now
-			// alice" is noise (legacy parity).
-			if lanChatDisplay(oldNick) == lanChatDisplay(newNick) {
-				return
+			// alice" is noise (legacy parity) - lanChatRenameEvent answers "".
+			if tmpl, args := lanChatRenameEvent(oldNick, newNick); tmpl != "" {
+				sh.InboundLANChatEventf(tmpl, args...)
 			}
-			old := lanChatDisplay(oldNick)
-			if old == "" {
-				old = "(unknown)"
-			}
-			nick := lanChatDisplay(newNick)
-			if nick == "" {
-				nick = "(unknown)"
-			}
-			sh.InboundLANChatEvent(fmt.Sprintf("[LAN Chat] %s is now known as %s", old, nick))
 		},
 	)
 }

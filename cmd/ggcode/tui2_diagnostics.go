@@ -332,32 +332,51 @@ func openTUILanChatNick(hub *lanchat.Hub, input string) (string, error) {
 // openTUILanChatReport renders LAN chat node status, peers and messages.
 // lanChatOnlinePeersBlock lists the online peers with what their presence
 // carries - model, busy flag and health status (quota / auth / rate_limited) -
-// so a degraded seat is visible without /lanchat peers (S4#38). Offline
-// peers stay in /lanchat peers; this seat and an empty roster return "".
+// so a degraded seat is visible without /lanchat peers (S4#38), by nick:
+// Participants() comes out of a map, so the report would otherwise list the
+// same roster in a different order every time (#6219 review). Offline peers
+// stay in /lanchat peers; this seat and an empty roster return "".
 func lanChatOnlinePeersBlock(participants []lanchat.Participant, selfNodeID string) string {
-	var lines []string
+	type peerLine struct{ nick, line string }
+	var lines []peerLine
 	for _, p := range participants {
 		// Participants() leads with this seat itself; the block lists peers.
 		if !p.Online || p.NodeID == selfNodeID {
 			continue
 		}
 		if line := strings.TrimSpace(lanChatPeerLine(p)); line != "" {
-			lines = append(lines, "  • "+line)
+			lines = append(lines, peerLine{nick: lanChatPeerNick(p), line: "  • " + line})
 		}
 	}
 	if len(lines) == 0 {
 		return ""
 	}
-	return "online peers (" + strconv.Itoa(len(lines)) + "):\n" + strings.Join(lines, "\n")
+	// Insertion sort by nick (a handful of peers); ties keep the roster order.
+	for i := 1; i < len(lines); i++ {
+		for j := i; j > 0 && lines[j].nick < lines[j-1].nick; j-- {
+			lines[j], lines[j-1] = lines[j-1], lines[j]
+		}
+	}
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		out = append(out, l.line)
+	}
+	return "online peers (" + strconv.Itoa(len(out)) + "):\n" + strings.Join(out, "\n")
+}
+
+// lanChatPeerNick is the peer's display nick: the human's, else the agent's.
+func lanChatPeerNick(p lanchat.Participant) string {
+	if nick := lanChatDisplay(p.HumanNick); nick != "" {
+		return nick
+	}
+	return lanChatDisplay(p.AgentNick)
 }
 
 // lanChatPeerLine is one peer as "nick (role) · model · busy · status"; the
-// status word is the wire token the hub broadcasts, shown only when degraded.
+// status word is the wire token the hub broadcasts ("" when healthy, the
+// AgentStatusOK sentinel), shown only when degraded.
 func lanChatPeerLine(p lanchat.Participant) string {
-	nick := lanChatDisplay(p.HumanNick)
-	if nick == "" {
-		nick = lanChatDisplay(p.AgentNick)
-	}
+	nick := lanChatPeerNick(p)
 	role := lanChatDisplay(p.Role)
 	var b strings.Builder
 	if nick != "" && role != "" {
@@ -371,7 +390,7 @@ func lanChatPeerLine(p lanchat.Participant) string {
 	if p.AgentBusy {
 		b.WriteString(" · busy")
 	}
-	if st := lanChatDisplay(p.AgentStatus); st != "" && st != lanchat.AgentStatusOK {
+	if st := lanChatDisplay(p.AgentStatus); st != "" {
 		b.WriteString(" · " + st)
 	}
 	return b.String()

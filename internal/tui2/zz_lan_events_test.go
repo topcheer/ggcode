@@ -174,3 +174,30 @@ func TestOnTurnFinishedReportsOutcome(t *testing.T) {
 		t.Fatalf("outcomes = %+v, want failed then ok", outcomes)
 	}
 }
+
+// A host that composes a row from a template hands the template and its args
+// to InboundLANChatEventf: the shell translates the template in its language
+// (the zh catalog keys on the English wording) and fills it, so a zh shell
+// renders zh receipt and presence rows while the English shell renders the
+// legacy text unchanged; an empty template records nothing (#6219 review).
+func TestLANChatEventfTranslatesTheTemplate(t *testing.T) {
+	inbox := &fakeLANInbox{}
+	sh, app, _ := newLANInboxShell(t, inbox)
+	sh.InboundLANChatEventf("  [delivered] %s from %s", "abcd1234", "alice")
+	sh.InboundLANChatEventf("[LAN Chat] %s is now known as %s", "alice", "alice2")
+	sh.InboundLANChatEventf("", "ignored")
+	waitForUI(t, app, "en events recorded", func() bool { return len(sh.lanChatEvents) == 2 })
+	events := uiEval(t, app, func() []string { return append([]string(nil), sh.lanChatEvents...) })
+	if want := "[delivered] abcd1234 from alice|[LAN Chat] alice is now known as alice2"; strings.Join(events, "|") != want {
+		t.Fatalf("en events = %q, want %q", events, want)
+	}
+	uiEval(t, app, func() bool { sh.SetLanguage("zh"); return true })
+	sh.InboundLANChatEventf("  [delivered] %s from %s", "abcd1234", "alice")
+	sh.InboundLANChatEventf("[LAN Chat] %s is now known as %s", "alice", "alice2")
+	sh.InboundLANChatEventf("[LAN Chat] %s went offline", "bob")
+	waitForUI(t, app, "zh events recorded", func() bool { return len(sh.lanChatEvents) == 5 })
+	events = uiEval(t, app, func() []string { return append([]string(nil), sh.lanChatEvents...) })
+	if want := "[已送达] abcd1234 来自 alice|[局域网聊天] alice 现在称为 alice2|[局域网聊天] bob 已离线"; strings.Join(events[2:], "|") != want {
+		t.Fatalf("zh events = %q, want %q", events[2:], want)
+	}
+}
