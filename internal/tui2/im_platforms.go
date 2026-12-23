@@ -134,10 +134,10 @@ var imPlatformSpecs = []imPlatformSpec{
 	},
 	{
 		ID: "nostr", Title: "Nostr", Summary: "Private key + relays",
-		Setup: "Paste a Nostr private key (or leave blank to generate one) and relay URLs.",
+		Setup: "Leave the private key blank to generate one (the nsec is shown once after saving) or paste your own; relays default to a public trio when left blank.",
 		Fields: []imFieldSpec{
 			{Key: "private_key", Label: "Private Key (optional)", Placeholder: "leave blank to generate", Secret: true},
-			requiredText("relays", "Relays", "wss://relay.example.com"),
+			{Key: "relays", Label: "Relays (optional)", Placeholder: "wss://relay.example.com,wss://…"},
 		},
 	},
 	{

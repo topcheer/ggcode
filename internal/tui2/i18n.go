@@ -707,6 +707,14 @@ var zhUIStrings = map[string]string{
 	"Adapter %q created — scan QR code to pair":                                   "适配器 %q 已创建 — 扫码配对",
 	"%s is waiting for WhatsApp to emit the login QR - press q again in a moment": "%s 正在等待 WhatsApp 给出登录二维码 - 稍后再按 q",
 	"%s has no login QR: press a to scan one with WeChat":                         "%s 没有登录二维码：按 a 用微信扫码",
+	// Nostr keygen (S4#9, legacy internal/tui/i18n_nostr.go wording)
+	"Nostr — Public Key":                        "Nostr — 公钥",
+	"Generated key for %s — save this nsec: %s": "已为 %s 生成密钥 — 请保存此 nsec: %s",
+	"Generate Nostr keys":                       "生成 Nostr 密钥",
+	"Nostr key generation is unavailable":       "Nostr 密钥生成不可用",
+	"Nostr key generation failed: ":             "Nostr 密钥生成失败：",
+	"IM adapter created":                        "IM 适配器已创建",
+	"IM adapter updated":                        "IM 适配器已更新",
 }
 
 // trUI translates a fixed UI label for the active language. Unknown or

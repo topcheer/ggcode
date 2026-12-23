@@ -488,7 +488,8 @@ func (s *Shell) saveIMForm(st *imFormState) {
 		}
 		in.Env[key] = value
 	}
-	if err := s.opts.OnIMSave(st.original, in); err != nil {
+	result, err := s.opts.OnIMSave(st.original, in)
+	if err != nil {
 		st.errText.SetText(compactOneLine(err.Error(), 120))
 		return
 	}
@@ -505,6 +506,18 @@ func (s *Shell) saveIMForm(st *imFormState) {
 			s.SetStatus("IM adapter updated")
 		}
 		s.showIMQRWhenReady(in.Name)
+		return
+	}
+	if result.QR != nil {
+		// A save that produced a QR (the Nostr keygen's npub, with the one-time
+		// nsec as its notice) shows it in the QR dialog instead of a plain toast
+		// (S4#9).
+		s.showIMSaveResult(in.Platform, result)
+		if st.original == "" {
+			s.SetStatus(s.trUI("IM adapter created"))
+		} else {
+			s.SetStatus(s.trUI("IM adapter updated"))
+		}
 		return
 	}
 	if st.original == "" {

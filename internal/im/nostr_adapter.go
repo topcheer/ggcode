@@ -72,11 +72,7 @@ func newNostrAdapter(name string, _ config.IMConfig, adapterCfg config.IMAdapter
 
 	relays := parseCommaList(stringValue(adapterCfg.Extra, "relays"), os.Getenv("NOSTR_RELAYS"))
 	if len(relays) == 0 {
-		relays = []string{
-			"wss://relay.damus.io",
-			"wss://nos.lol",
-			"wss://relay.nostr.band",
-		}
+		relays = append([]string(nil), NostrDefaultRelays...)
 	}
 
 	proxy := resolveProxy(stringValue(adapterCfg.Extra, "proxy"), "NOSTR_PROXY")
@@ -452,6 +448,47 @@ func NormalizeNostrPrivateKey(key string) string {
 	return normalizeNostrKey(key)
 }
 
+// NostrDefaultRelays is the relay trio a Nostr adapter uses when none is
+// configured - the legacy panel's default; the tui2 form also writes it into
+// Extra.relays on a save so the config shows what is in use (S4#9).
+var NostrDefaultRelays = []string{
+	"wss://relay.damus.io",
+	"wss://nos.lol",
+	"wss://relay.nostr.band",
+}
+
+// GenerateNostrKey makes a fresh Nostr identity (the legacy panel's name-only
+// create, S4#9): hexKey is what to persist in Extra.private_key, nsec is shown
+// to the user once and npub is the public half for the contact QR.
+func GenerateNostrKey() (hexKey, nsec, npub string, err error) {
+	hexKey = nostr.GeneratePrivateKey()
+	if len(hexKey) != 64 {
+		return "", "", "", fmt.Errorf("generate private key: got %d hex chars, want 64", len(hexKey))
+	}
+	pubKey, err := nostr.GetPublicKey(hexKey)
+	if err != nil {
+		return "", "", "", fmt.Errorf("derive public key: %w", err)
+	}
+	if nsec, err = nip19.EncodePrivateKey(hexKey); err != nil {
+		return "", "", "", fmt.Errorf("encode nsec: %w", err)
+	}
+	if npub, err = nip19.EncodePublicKey(pubKey); err != nil {
+		return "", "", "", fmt.Errorf("encode npub: %w", err)
+	}
+	return hexKey, nsec, npub, nil
+}
+
+// nostrContactURI is the npub link of a pubkey ("" when it does not encode):
+// published as the adapter's ContactURI, the /im panel's `q` shows the contact
+// QR after creation like the chat platforms do (S4#9).
+func nostrContactURI(pubKey string) string {
+	npub, err := nip19.EncodePublicKey(pubKey)
+	if err != nil {
+		return ""
+	}
+	return "nostr:" + npub
+}
+
 func normalizeNostrKey(key string) string {
 	key = strings.TrimSpace(key)
 	if strings.HasPrefix(key, "nsec1") {
@@ -493,12 +530,13 @@ func (a *nostrAdapter) publishState(healthy bool, status, lastErr string) {
 		return
 	}
 	a.manager.PublishAdapterState(AdapterState{
-		Name:      a.name,
-		Platform:  PlatformNostr,
-		Healthy:   healthy,
-		Status:    status,
-		LastError: lastErr,
-		UpdatedAt: time.Now(),
+		Name:       a.name,
+		Platform:   PlatformNostr,
+		Healthy:    healthy,
+		Status:     status,
+		LastError:  lastErr,
+		UpdatedAt:  time.Now(),
+		ContactURI: nostrContactURI(a.pubKey),
 	})
 }
 

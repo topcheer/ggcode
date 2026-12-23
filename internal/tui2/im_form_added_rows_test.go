@@ -102,9 +102,9 @@ func TestIMFormAddedSecretEnvRowsKeepTypedValue(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "im-added-secret", Backend: &fakeBackend{},
 		IMConfigProvider: func() []IMAdapterConfigInfo { return configs },
-		OnIMSave: func(_ string, in IMAdapterConfigInfo) error {
+		OnIMSave: func(_ string, in IMAdapterConfigInfo) (IMSaveResult, error) {
 			saved = append(saved, in)
-			return nil
+			return IMSaveResult{}, nil
 		},
 	})
 	startRun(t, app)
@@ -163,9 +163,9 @@ func TestIMFormBlankSecretRowsKeepCurrentValues(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "im-blank-secret", Backend: &fakeBackend{},
 		IMConfigProvider: func() []IMAdapterConfigInfo { return configs },
-		OnIMSave: func(_ string, in IMAdapterConfigInfo) error {
+		OnIMSave: func(_ string, in IMAdapterConfigInfo) (IMSaveResult, error) {
 			saved = append(saved, in)
-			return nil
+			return IMSaveResult{}, nil
 		},
 	})
 	startRun(t, app)
@@ -220,9 +220,9 @@ func TestIMFormReAddedSavedSecretKeyBlankKeepsSavedValue(t *testing.T) {
 	sh := New(Options{
 		App: app, SessionName: "im-readded-secret", Backend: &fakeBackend{},
 		IMConfigProvider: func() []IMAdapterConfigInfo { return configs },
-		OnIMSave: func(_ string, in IMAdapterConfigInfo) error {
+		OnIMSave: func(_ string, in IMAdapterConfigInfo) (IMSaveResult, error) {
 			saved = append(saved, in)
-			return nil
+			return IMSaveResult{}, nil
 		},
 	})
 	startRun(t, app)

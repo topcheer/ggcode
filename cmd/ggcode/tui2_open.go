@@ -1645,8 +1645,11 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			}
 			return out
 		},
-		OnIMSave: func(original string, in tui2.IMAdapterConfigInfo) error {
+		OnIMSave: func(original string, in tui2.IMAdapterConfigInfo) (tui2.IMSaveResult, error) {
 			return saveOpenTUIIMAdapter(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), original, in)
+		},
+		OnIMNostrKeygen: func(name string) (tui2.IMSaveResult, error) {
+			return nostrKeygenOpenTUIIMAdapter(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), name)
 		},
 		OnIMWechatConfirm: func(name, botToken string) (string, error) {
 			return confirmOpenTUIWechatLogin(openTUIIMSaveDeps(cfg, deps.imMgr, workingDir), name, botToken)

@@ -111,12 +111,12 @@ func imWhatsAppCreateShell(t *testing.T, language string, notYetTimes int) (*She
 			defer st.mu.Unlock()
 			return append([]IMAdapterConfigInfo(nil), st.adapters...)
 		},
-		OnIMSave: func(original string, in IMAdapterConfigInfo) error {
+		OnIMSave: func(original string, in IMAdapterConfigInfo) (IMSaveResult, error) {
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			st.saved = append(st.saved, in)
 			st.adapters = append(st.adapters, in)
-			return nil
+			return IMSaveResult{}, nil
 		},
 		OnIMQR: func(name string) (IMQRSource, error) {
 			st.mu.Lock()

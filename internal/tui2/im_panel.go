@@ -408,12 +408,33 @@ func (s *Shell) openIMPanel(initialQuery string) {
 		},
 		PollInterval: 2 * time.Second,
 		OnClose:      func() { s.imPanel = nil },
+		Actions:      s.imPanelExtraActions(),
 	})
 	s.imPanel = p
 	s.imLastPairingSignature = s.imPairingSignature()
 	if pending := s.pendingIMPairingFor(""); pending != nil {
 		s.ShowIMPairingUI(pending)
 	}
+}
+
+// imPanelExtraActions is the unified /im panel's conditional footer actions,
+// hidden (empty label) unless they apply to the selection: "Generate Nostr
+// keys" while a nostr adapter without a private key is selected (S4#9) -
+// the platform panel carries the same action.
+func (s *Shell) imPanelExtraActions() []listPanelAction {
+	return []listPanelAction{{
+		Label: func(pl *listPanelState) string {
+			if item, ok := pl.selected(); ok && !imIsSectionHeader(item.ID) && s.imAdapterMissingNostrKey(item.ID) {
+				return s.trUI("Generate Nostr keys")
+			}
+			return ""
+		},
+		OnClick: func(pl *listPanelState) {
+			if item, ok := pl.selected(); ok {
+				s.imNostrKeygen(item.ID)
+			}
+		},
+	}}
 }
 
 // imWorkspaceInfos merges the provider snapshot (config + live runtime, every
@@ -1121,7 +1142,8 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 
 // imPlatformExtraActions lists the footer actions only one platform has, so
 // the generic panel does not grow a button per platform: WeChat's QR login
-// (legacy `a`, S4#12).
+// (legacy `a`, S4#12) and Nostr's keygen for an adapter without a key (S4#9).
+// An empty label hides the button (list_panel.go).
 func (s *Shell) imPlatformExtraActions(spec imPlatformSpec) []listPanelAction {
 	var out []listPanelAction
 	if spec.ID == "wechat" {
@@ -1133,6 +1155,21 @@ func (s *Shell) imPlatformExtraActions(spec imPlatformSpec) []listPanelAction {
 					name = item.ID
 				}
 				s.startIMWechatLogin(name)
+			},
+		})
+	}
+	if spec.ID == "nostr" {
+		out = append(out, listPanelAction{
+			Label: func(pl *listPanelState) string {
+				if item, ok := pl.selected(); ok && s.imAdapterMissingNostrKey(item.ID) {
+					return s.trUI("Generate Nostr keys")
+				}
+				return ""
+			},
+			OnClick: func(pl *listPanelState) {
+				if item, ok := pl.selected(); ok {
+					s.imNostrKeygen(item.ID)
+				}
 			},
 		})
 	}
@@ -1440,7 +1477,9 @@ func (s *Shell) openIMConfirmDialog(slot **widgets.Dialog, o imConfirmDialog) {
 }
 
 // imConfirmBodyLines estimates the rendered height of a confirmation body at
-// the dialog width, counting wrapped lines, so no line is clipped.
+// the dialog width, counting wrapped lines, so no line is clipped. Lines are
+// measured in terminal cells (displayWidth), not runes: a Chinese body is two
+// cells per rune and used to be promised half the lines it needs (#6217).
 func imConfirmBodyLines(body string, width int) int {
 	usable := width - 8
 	if usable < 20 {
@@ -1448,7 +1487,7 @@ func imConfirmBodyLines(body string, width int) int {
 	}
 	lines := 0
 	for _, line := range strings.Split(body, "\n") {
-		n := (len([]rune(line)) + usable - 1) / usable
+		n := (displayWidth(line) + usable - 1) / usable
 		if n < 1 {
 			n = 1
 		}

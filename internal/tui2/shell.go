@@ -246,7 +246,8 @@ type Options struct {
 	MCPConfigProvider func() []MCPServerConfigInfo
 	OnMCPSave         func(MCPServerConfigInfo) error
 	IMConfigProvider  func() []IMAdapterConfigInfo
-	OnIMSave          func(original string, in IMAdapterConfigInfo) error
+	OnIMSave          func(original string, in IMAdapterConfigInfo) (IMSaveResult, error)
+	OnIMNostrKeygen   func(name string) (IMSaveResult, error)
 	OnIMDelete        func(name string) error
 	OnIMBind          func(name string) error
 	OnIMRebind        func(name string) error
