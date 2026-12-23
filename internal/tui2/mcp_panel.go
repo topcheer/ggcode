@@ -180,15 +180,18 @@ func (s *Shell) OpenMCP() {
 			return false
 		},
 		Poll: func(pl *listPanelState) bool {
+			// A login flow's state, prompt or countdown changing refreshes the
+			// banner even when the host's server list did not change.
+			flowChanged := s.mcpOAuthPoll()
 			if s.opts.MCPProvider == nil {
-				return false
+				return flowChanged
 			}
 			next := s.opts.MCPProvider()
-			if reflect.DeepEqual(next, s.mcpInfos) {
-				return false
+			if !reflect.DeepEqual(next, s.mcpInfos) {
+				s.mcpInfos = next
+				return true
 			}
-			s.mcpInfos = next
-			return true
+			return flowChanged
 		},
 		PollInterval: 4 * time.Second,
 		OnClose:      func() { s.mcpPanel = nil },
