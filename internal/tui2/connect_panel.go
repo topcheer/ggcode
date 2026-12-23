@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -17,15 +18,31 @@ import (
 // when it has no specific mapping (" Raw error: ..." / "。原始错误：...").
 var connectRawErrorMarks = []string{" Raw error: ", "。原始错误："}
 
+// ConnectRefusal is a host's reasoned "no" to a /connect action - the active
+// or session-scoped selection refuses a delete, and the reason says what to
+// do instead. connectSafeError shows its text verbatim (redacted): the
+// provider mapping would replace it with "Request failed. Please retry
+// shortly" and the raw tail that carried the reason is dropped (#6222 review).
+type ConnectRefusal struct{ Reason string }
+
+func (e *ConnectRefusal) Error() string { return e.Reason }
+
 // connectSafeError is the only way a host error of the /connect page reaches
 // the screen. The page is where keys are typed, so a discovery / save error is
 // the likeliest place for a gateway to echo a key back; the friendly mapping
 // is shown and the raw tail is dropped (not merely masked: the display
 // redactor only recognises key-shaped values of realistic length, and a relay
 // may echo anything). The raw text is never logged either - only the fact.
+// A *ConnectRefusal is the host's own sentence, not a relay's: it is shown
+// as written, redacted.
 func (s *Shell) connectSafeError(op, vendor, endpoint string, err error) string {
 	if err == nil {
 		return ""
+	}
+	var refusal *ConnectRefusal
+	if errors.As(err, &refusal) && refusal != nil {
+		debug.Log("tui2-connect", "%s refused for %s/%s", op, vendor, endpoint)
+		return security.RedactForDisplay(strings.TrimSpace(refusal.Reason))
 	}
 	debug.Log("tui2-connect", "%s failed for %s/%s", op, vendor, endpoint)
 	msg := s.userFacingError(err)
@@ -54,12 +71,14 @@ const (
 func connectRowID(vendor, endpoint string) string { return vendor + "\x1f" + endpoint }
 
 // connectGlyph is the row marker by key status: filled for a usable credential
-// (own key, vendor key, oauth or connected), hollow for key missing / not
-// connected. Unknown statuses (a host extending the vocabulary) read as hollow
-// so they never claim a working credential.
+// (own key, vendor key, oauth, connected or logged in - the host emits "logged
+// in" for a DevEco login, so a logged-in row must not read hollow, #6222
+// review), hollow for key missing / not logged in / not connected. Unknown
+// statuses (a host extending the vocabulary) read as hollow so they never
+// claim a working credential.
 func connectGlyph(keyStatus string) string {
 	switch keyStatus {
-	case "key ready", "vendor key", "oauth", "connected":
+	case "key ready", "vendor key", "oauth", "connected", "logged in":
 		return "\u25cf"
 	}
 	return "\u25cb"
@@ -429,10 +448,11 @@ func (s *Shell) connectDeleteKey(info ConnectInfo, r rune, reopen func(string)) 
 }
 
 // connectHasKey reports whether the row shows any credential (the key form's
-// "leave blank to keep current" hint only makes sense when there is one).
+// "leave blank to keep current" hint only makes sense when there is one). A
+// login ("logged in") counts, like oauth (#6222 review).
 func connectHasKey(info ConnectInfo) bool {
 	switch info.KeyStatus {
-	case "key ready", "vendor key", "oauth", "connected":
+	case "key ready", "vendor key", "oauth", "connected", "logged in":
 		return true
 	}
 	return false
@@ -464,10 +484,14 @@ func (s *Shell) connectActions(reopen func(string)) []listPanelAction {
 	}
 }
 
-// connectDiscover runs model discovery off the UI thread and reports the
-// count; errors reach the toast only through userFacingError (redacted, never
-// the raw host error). The list reopens on the same row so the detail pane
-// shows the refreshed models.
+// connectDiscover lists the endpoint's models off the UI thread and reports
+// the count; errors reach the toast only through userFacingError (redacted,
+// never the raw host error). The host's config has no lock, so the host may
+// touch it on the UI goroutine only (#6222 review): OnConnectDiscover
+// resolves the endpoint here and returns the network listing to run on the
+// goroutine, and OnConnectDiscovered persists the result back here through
+// s.ui - a persist on the discovery goroutine raced a UI-goroutine save. The
+// list reopens on the same row so the detail pane shows the refreshed models.
 func (s *Shell) connectDiscover(info ConnectInfo, reopen func(string)) {
 	if s.opts.OnConnectDiscover == nil {
 		s.toast(s.trUI("Model discovery is unavailable in this session"), s.theme.Warning)
@@ -481,21 +505,37 @@ func (s *Shell) connectDiscover(info ConnectInfo, reopen func(string)) {
 		s.toast(s.trUI("Discovery already in progress"), s.theme.Warning)
 		return
 	}
-	s.connectDiscoverBusy = true
 	label := info.Vendor
 	if info.Endpoint != "" {
 		label += " / " + info.Endpoint
 	}
+	fail := func(err error) {
+		s.toast(s.trUI("Discovery failed")+": "+s.connectSafeError("discover", info.Vendor, info.Endpoint, err), s.theme.Danger)
+		s.SetStatus(s.trUI("Discovery failed") + " \u00b7 " + label)
+		reopen(connectRowID(info.Vendor, info.Endpoint))
+	}
+	// UI goroutine: the host reads the config here (the resolve); only the
+	// listing it returns runs off the UI thread.
+	list, err := s.opts.OnConnectDiscover(info.Vendor, info.Endpoint)
+	if err != nil {
+		fail(err)
+		return
+	}
+	s.connectDiscoverBusy = true
 	s.SetStatus(s.trUI("Discovering models") + " \u00b7 " + label)
 	safego.Go("tui2-connect-discover", func() {
-		models, err := s.opts.OnConnectDiscover(info.Vendor, info.Endpoint)
+		models, err := list()
 		s.ui(func() {
 			s.connectDiscoverBusy = false
 			if err != nil {
-				s.toast(s.trUI("Discovery failed")+": "+s.connectSafeError("discover", info.Vendor, info.Endpoint, err), s.theme.Danger)
-				s.SetStatus(s.trUI("Discovery failed") + " \u00b7 " + label)
-				reopen(connectRowID(info.Vendor, info.Endpoint))
+				fail(err)
 				return
+			}
+			if s.opts.OnConnectDiscovered != nil {
+				if err := s.opts.OnConnectDiscovered(info.Vendor, info.Endpoint, models); err != nil {
+					fail(err)
+					return
+				}
 			}
 			s.toast(fmt.Sprintf(s.trUI("Discovered %d models"), len(models))+" \u00b7 "+label, s.theme.Success)
 			s.SetStatus(fmt.Sprintf(s.trUI("Discovered %d models"), len(models)) + " \u00b7 " + label)

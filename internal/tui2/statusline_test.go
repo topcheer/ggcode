@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/cost"
+	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -284,17 +286,25 @@ func TestStatusLineRunnerCoalescesRealProcesses(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		r.request(statusLinePayload{})
 	}
-	<-done
-	<-done
+	// Both deliveries (the in-flight run and its coalesced follow-up) must
+	// land: a broken follow-up fails here instead of hanging until the go
+	// test timeout (#6215 review).
+	for i := 1; i <= 2; i++ {
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Fatalf("statusline delivery %d did not arrive: the follow-up did not run", i)
+		}
+	}
+	if _, _, spawns := r.snapshot(); spawns != 2 {
+		t.Fatalf("spawns = %d, want 2", spawns)
+	}
 	raw, err := os.ReadFile(count)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n := strings.Count(string(raw), "x"); n != 2 {
 		t.Fatalf("the script ran %d times for 5 rapid boundaries, want 2 (one in flight + one follow-up)", n)
-	}
-	if _, _, spawns := r.snapshot(); spawns != 2 {
-		t.Fatalf("spawns = %d, want 2", spawns)
 	}
 }
 
@@ -354,5 +364,227 @@ func TestStatusLineBarRendersAboveTheComposerAtRunBoundaries(t *testing.T) {
 	})
 	if !strings.Contains(screenText(sim), "SL model=m1 ctx=7%") {
 		t.Fatal("the bar must keep showing the status line after the run")
+	}
+}
+
+// stop() at shell exit drops a follow-up that was coalesced while the last
+// invocation was in flight: that invocation still delivers its outcome, the
+// follow-up never spawns, and a later request is a no-op (#6215 review: one
+// statusline process could start after the TUI was gone).
+func TestStatusLineRunnerStopDropsPendingFollowUp(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan string, 4)
+	// The runner clears `running` before it calls deliver, so idle does not
+	// mean delivered: wait on the delivery itself (#6232 review - the slice
+	// read raced the deliver call and flaked under -race at load).
+	delivered := make(chan string, 4)
+	r := newStatusLineRunner("unused", time.Second, func(text string, _ bool) {
+		delivered <- text
+	})
+	r.run = func(_ string, payload statusLinePayload, _ time.Duration) (string, bool) {
+		entered <- payload.SessionID
+		<-release
+		return payload.SessionID, true
+	}
+	waitIdle := func(desc string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if _, running, _ := r.snapshot(); !running {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("runner still busy: %s", desc)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	r.request(statusLinePayload{SessionID: "A"})
+	if got := <-entered; got != "A" {
+		t.Fatalf("first invocation got %q, want A", got)
+	}
+	r.request(statusLinePayload{SessionID: "B"}) // coalesced behind A
+	r.stop()
+	close(release)
+	waitIdle("the in-flight invocation after stop()")
+	// B must not have started; the in-flight A still delivered.
+	select {
+	case got := <-entered:
+		t.Fatalf("a follow-up spawned after stop(): %q", got)
+	default:
+	}
+	select {
+	case got := <-delivered:
+		if got != "A" {
+			t.Fatalf("delivered %q, want only the in-flight A", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the in-flight invocation never delivered its outcome after stop()")
+	}
+	select {
+	case got := <-delivered:
+		t.Fatalf("a second delivery after stop(): %q", got)
+	default:
+	}
+	if _, running, spawns := r.snapshot(); running || spawns != 1 {
+		t.Fatalf("after stop: running=%v spawns=%d, want idle with 1 spawn", running, spawns)
+	}
+	// request is a no-op once stopped.
+	r.request(statusLinePayload{SessionID: "C"})
+	select {
+	case got := <-entered:
+		t.Fatalf("request after stop() spawned %q", got)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, running, spawns := r.snapshot(); running || spawns != 1 {
+		t.Fatalf("request after stop: running=%v spawns=%d, want idle with 1 spawn", running, spawns)
+	}
+}
+
+// cost.session_usd is the documented estimate (v1.3.349): the session's token
+// totals priced together at the CURRENT vendor/endpoint/model rate - not a sum
+// of per-entry rates, which would need per-entry rate history. The value is
+// pinned by the formula on a metered rate (#6215 review).
+func TestStatusLineSessionCostPricesAggregateAtCurrentRate(t *testing.T) {
+	orig := statusLineResolveRate
+	t.Cleanup(func() { statusLineResolveRate = orig })
+	metered := cost.ModelRate{Type: cost.PricingPerToken, InputPerM: 3, OutputPerM: 15, CacheReadPerM: 0.3, CacheWritePerM: 3.75}
+	statusLineResolveRate = func(_, _, _ string) cost.ModelRate { return metered }
+	// 1000*3 + 200*15 + 4000*0.3 + 100*3.75 = 7575 per million.
+	got := statusLineSessionCost(SessionInfo{InputTokens: 1000, OutputTokens: 200, CacheReadTokens: 4000, CacheWriteTokens: 100})
+	if want := 0.007575; math.Abs(got-want) > 1e-9 {
+		t.Fatalf("aggregate cost = %v, want %v", got, want)
+	}
+	// The billed input is the prompt total minus the cached reads: 1000 - 400.
+	got = statusLineSessionCost(SessionInfo{InputTokens: 1000, PromptTokensTotal: 1000, CacheReadTokens: 400})
+	if want := 600*3/1e6 + 400*0.3/1e6; math.Abs(got-want) > 1e-9 {
+		t.Fatalf("cost with prompt total = %v, want %v (input priced as 600)", got, want)
+	}
+	// The rate is looked up once for the session's vendor/endpoint/model.
+	var lookups [3]string
+	statusLineResolveRate = func(vendor, endpoint, model string) cost.ModelRate {
+		lookups[0], lookups[1], lookups[2] = vendor, endpoint, model
+		return metered
+	}
+	statusLineSessionCost(SessionInfo{Vendor: "v1", Endpoint: "e1", Model: "m1", InputTokens: 10})
+	if lookups != [3]string{"v1", "e1", "m1"} {
+		t.Fatalf("rate lookup args = %v, want the session's vendor/endpoint/model", lookups)
+	}
+	// A subscription / coding-plan rate reports 0 even when it carries
+	// per-token prices: the session is not metered.
+	statusLineResolveRate = func(_, _, _ string) cost.ModelRate {
+		return cost.ModelRate{Type: cost.PricingSubscription, Plan: "plan", InputPerM: 3, OutputPerM: 15}
+	}
+	if got := statusLineSessionCost(SessionInfo{InputTokens: 1000, OutputTokens: 200}); got != 0 {
+		t.Fatalf("unmetered cost = %v, want 0", got)
+	}
+	// An unknown rate reports 0 as well.
+	statusLineResolveRate = func(_, _, _ string) cost.ModelRate { return cost.ModelRate{} }
+	if got := statusLineSessionCost(SessionInfo{InputTokens: 1000, OutputTokens: 200}); got != 0 {
+		t.Fatalf("unknown-rate cost = %v, want 0", got)
+	}
+}
+
+// timeout_ms unset (0 or negative) means the documented 2 s default on the
+// runner; an explicit value is kept (#6215 review: M13a).
+func TestStatusLineRunnerDefaultTimeoutIsTwoSeconds(t *testing.T) {
+	if got := newStatusLineRunner("x", 0, nil).timeout; got != 2*time.Second {
+		t.Fatalf("default timeout = %s, want 2s", got)
+	}
+	if got := newStatusLineRunner("x", -time.Second, nil).timeout; got != 2*time.Second {
+		t.Fatalf("negative timeout = %s, want the 2s default", got)
+	}
+	if got := newStatusLineRunner("x", 1500*time.Millisecond, nil).timeout; got != 1500*time.Millisecond {
+		t.Fatalf("explicit timeout = %s, want 1.5s", got)
+	}
+}
+
+// The default is enforced on a real process: with timeout_ms unset, `sleep 5`
+// is killed at about two seconds (plus the pipe grace), not left to finish.
+func TestRunStatusLineCommandAppliesDefaultTimeout(t *testing.T) {
+	cmd := statuslineCommand(t, `sleep 5`)
+	start := time.Now()
+	got, ok := runStatusLineCommand(cmd, statusLinePayload{}, 0)
+	elapsed := time.Since(start)
+	if ok || got != "" {
+		t.Fatalf("unset timeout run = (%q, %v), want (empty, false)", got, ok)
+	}
+	if elapsed < 1500*time.Millisecond || elapsed > 4*time.Second {
+		t.Fatalf("unset timeout returned after %s, want the 2 s default (plus the kill grace)", elapsed)
+	}
+}
+
+// An empty first stdout line is a successful run that renders nothing: the bar
+// stays hidden (legacy parity) instead of revealing a blank row, and the next
+// non-empty line reveals it again (#6215 review).
+func TestStatusLineEmptyFirstLineHidesBar(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh-based statusline script test is unix-only")
+	}
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	backend := &fakeBackend{info: SessionInfo{WorkingDir: t.TempDir(), SessionID: "statusline", Model: "m1"}}
+	sh := New(Options{
+		App: app, SessionName: "statusline", Backend: backend,
+		StatusLine: statusLineConfigFor(`printf '\nsecond line\n'`),
+	})
+	// Record the runner's deliveries so the test waits for the refresh rather
+	// than for the (unchanged) hidden widget.
+	delivered := make(chan string, 4)
+	base := sh.statusLine.deliver
+	sh.statusLine.deliver = func(text string, ok bool) {
+		base(text, ok)
+		delivered <- text
+	}
+	if sh.statusLine == nil || sh.statusLineBar == nil || sh.statusLineBar.Node.Visible {
+		t.Fatal("an enabled status line must build a hidden bar")
+	}
+	stop := startRun(t, app)
+	defer stop()
+	waitText(t, app, sim, "Ask a question")
+	typeAndEnter(sim, "hello")
+	waitForUI(t, app, "run finished", func() bool { return !sh.Running() })
+	// Both boundaries (run start, run complete) delivered the empty first line.
+	for i := 1; i <= 2; i++ {
+		select {
+		case text := <-delivered:
+			if text != "" {
+				t.Fatalf("delivery %d = %q, want the empty first line", i, text)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatalf("statusline delivery %d did not arrive", i)
+		}
+	}
+	// Drain the UI queue behind the deliveries (app.Post is FIFO).
+	type barState struct {
+		visible bool
+		height  core.Dimension
+	}
+	bar := func() barState {
+		return uiEval(t, app, func() barState {
+			return barState{visible: sh.statusLineBar.Node.Visible, height: sh.statusLineBar.Node.Style.Height}
+		})
+	}
+	uiEval(t, app, func() bool { return true })
+	if st := bar(); st.visible || st.height != core.Px(0) {
+		t.Fatalf("an empty first line revealed a blank bar: visible=%v height=%v", st.visible, st.height)
+	}
+	if screen := screenText(sim); strings.Contains(screen, "second line") {
+		t.Fatalf("the second stdout line must never render:\n%s", screen)
+	}
+	if _, running, spawns := sh.statusLine.snapshot(); running || spawns != 2 {
+		t.Fatalf("two boundaries must spawn two refreshes: running=%v spawns=%d", running, spawns)
+	}
+	// The next non-empty line reveals the bar again.
+	uiEval(t, app, func() bool { sh.statusLineDelivered("SL visible", true); return true })
+	waitText(t, app, sim, "SL visible")
+	if st := bar(); !st.visible || st.height != core.Px(1) {
+		t.Fatalf("a non-empty line must reveal the bar: visible=%v height=%v", st.visible, st.height)
+	}
+	// And an empty line afterwards hides it again.
+	uiEval(t, app, func() bool { sh.statusLineDelivered("", true); return true })
+	waitForUI(t, app, "bar hidden again", func() bool { return !sh.statusLineBar.Node.Visible })
+	if st := bar(); st.visible || st.height != core.Px(0) {
+		t.Fatalf("hidden bar = visible:%v height:%v, want hidden with height 0", st.visible, st.height)
 	}
 }

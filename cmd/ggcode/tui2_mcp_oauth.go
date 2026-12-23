@@ -88,7 +88,10 @@ func mcpOAuthDeviceLogin(ctx context.Context, handler *mcp.OAuthHandler, dev *mc
 	}
 	tok, err := handler.PollDeviceToken(pollCtx)
 	if err != nil {
-		return mcpOAuthError(ctx, err)
+		// pollCtx carries the expires_in bound: its deadline is the device
+		// code running out; a DeadlineExceeded that is not pollCtx's is the
+		// handler's http.Client timing out while the code may still be valid.
+		return mcpOAuthError(pollCtx, err)
 	}
 	if err := handler.SaveToken(tok); err != nil {
 		return mcpOAuthError(ctx, err)
@@ -215,7 +218,15 @@ func mcpOAuthError(ctx context.Context, err error) error {
 		return err
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return errors.New("Device code expired, please try again")
+		// The flow's own deadline (the expires_in bound or the 15-min cap)
+		// means the device code is gone. A *url.Error also wraps
+		// DeadlineExceeded when the handler's http.Client timed out while the
+		// ctx still has time: a slow authorization server, not an expired code
+		// (#6228 review).
+		if ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errors.New("Device code expired, please try again")
+		}
+		return errors.New("Login timed out; check the connection and try again")
 	}
 	return errors.New(mcpOAuthUserError(err))
 }

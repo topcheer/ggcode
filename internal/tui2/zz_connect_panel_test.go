@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/core"
@@ -77,20 +78,29 @@ func connectTestShell(t *testing.T, language string, infos []ConnectInfo) (*Shel
 			st.infos = kept
 			return nil
 		},
-		OnConnectDiscover: func(vendor, endpoint string) ([]string, error) {
+		OnConnectDiscover: func(vendor, endpoint string) (func() ([]string, error), error) {
+			st.mu.Lock()
+			st.discoveries = append(st.discoveries, vendor+"/"+endpoint)
+			err := st.discoverErr
+			var models []string
+			if err == nil {
+				models = []string{"m-1", "m-2", "m-3"}
+			}
+			st.mu.Unlock()
+			// The listing runs off the UI thread; a configured error surfaces
+			// from it so the goroutine -> UI error path stays covered.
+			return func() ([]string, error) { return models, err }, nil
+		},
+		OnConnectDiscovered: func(vendor, endpoint string, models []string) error {
 			st.mu.Lock()
 			defer st.mu.Unlock()
-			st.discoveries = append(st.discoveries, vendor+"/"+endpoint)
-			if st.discoverErr != nil {
-				return nil, st.discoverErr
-			}
 			// The host persists the discovered list; the panel must re-read it.
 			for i := range st.infos {
 				if st.infos[i].Vendor == vendor && st.infos[i].Endpoint == endpoint {
-					st.infos[i].Models = []string{"m-1", "m-2", "m-3"}
+					st.infos[i].Models = append([]string(nil), models...)
 				}
 			}
-			return []string{"m-1", "m-2", "m-3"}, nil
+			return nil
 		},
 	})
 	st.infos = append([]ConnectInfo(nil), infos...)
@@ -139,6 +149,10 @@ func TestConnectPanelStatusGlyphAndDescription(t *testing.T) {
 		{"key missing", "\u25cb", "key missing", "密钥缺失"},
 		{"oauth", "\u25cf", "oauth", "OAuth 登录"},
 		{"connected", "\u25cf", "connected", "已连接"},
+		// The host emits "logged in" for a login-based vendor (DevEco): a
+		// logged-in row must read filled (#6222 review).
+		{"logged in", "\u25cf", "logged in", "已登录"},
+		{"not logged in: enter to log in", "\u25cb", "not logged in: enter to log in", "未登录：回车登录（打开浏览器）"},
 		{"not connected", "\u25cb", "not connected", "未连接"},
 	}
 	en := &Shell{}
@@ -324,6 +338,40 @@ func TestConnectPanelDeleteRequiresConfirm(t *testing.T) {
 	}
 }
 
+// #6222 review (D5-2): a host refusal is a *ConnectRefusal and the panel
+// shows its reason verbatim - the "/model" hint must reach the screen. A plain
+// host error keeps the provider mapping with the raw tail dropped (a relay may
+// echo a key), as before.
+func TestConnectPanelDeleteRefusalShowsTheReason(t *testing.T) {
+	sh, sim, app, _ := connectTestShell(t, "", nil)
+	uiEval(t, app, func() bool {
+		sh.opts.OnConnectDelete = func(kind, vendor, endpoint string) error {
+			return &ConnectRefusal{Reason: vendor + "/" + endpoint + " is the endpoint of the current session - switch with /model first"}
+		}
+		return true
+	})
+	selectRow(t, app, sh, "relay", "eu")
+	sim.InjectKey(tcell.KeyRune, 'd', 0)
+	waitForUI(t, app, "delete confirmation open", func() bool { return sh.connectConfirm != nil })
+	clickIMConfirm(t, app, sh.connectConfirm, "connect.delete.confirm")
+	want := "Delete failed: relay/eu is the endpoint of the current session - switch with /model first"
+	waitForUI(t, app, "refusal toast carries the reason", func() bool { return connectLastToast(sh) == want })
+	// A plain error still goes through the provider mapping, raw tail dropped.
+	uiEval(t, app, func() bool {
+		sh.opts.OnConnectDelete = func(kind, vendor, endpoint string) error {
+			return errors.New(`GET https://relay.test/models: status 401: {"error":"bad key sk-sentinel-123"}`)
+		}
+		sh.OpenConnect()
+		return true
+	})
+	waitForUI(t, app, "panel reopened", func() bool { return sh.connectPanel != nil && len(sh.connectPanel.sel.Items) > 0 })
+	selectRow(t, app, sh, "relay", "eu")
+	sim.InjectKey(tcell.KeyRune, 'd', 0)
+	waitForUI(t, app, "delete confirmation reopen", func() bool { return sh.connectConfirm != nil })
+	clickIMConfirm(t, app, sh.connectConfirm, "connect.delete.confirm")
+	waitForUI(t, app, "mapped toast without the raw tail", func() bool { return connectLastToast(sh) == "Delete failed: Request failed. Please retry shortly" })
+}
+
 // enter activates the row through OnModelSwitch with the row's first model (or
 // "" when the endpoint has no models).
 func TestConnectPanelEnterActivatesThroughOnModelSwitch(t *testing.T) {
@@ -378,12 +426,116 @@ func TestConnectPanelDiscoverCountsAndRedactsErrors(t *testing.T) {
 			t.Fatalf("raw discovery error leaked into rendered text: %q", rendered)
 		}
 	}
-	// Unsupported endpoints and a second concurrent press are refused.
+	// An unsupported endpoint is refused with a toast. (A second press while a
+	// discovery is in flight is pinned by TestConnectPanelDiscoveryPersistsOnTheUIGoroutine.)
 	selectRow(t, app, sh, "deveco", "")
 	uiEval(t, app, func() bool { return sh.connectPanel.cfg.OnKey(sh.connectPanel, keyRune('r')) })
 	waitForUI(t, app, "unsupported toast", func() bool {
 		return connectLastToast(sh) == "This endpoint does not support model discovery"
 	})
+}
+
+// #6222 review (D5-3): "logged in" - what the host emits for a DevEco login -
+// is a credential: filled glyph, and the key form offers to keep it.
+func TestConnectGlyphFilledForLoggedIn(t *testing.T) {
+	info := ConnectInfo{Vendor: "deveco", VendorName: "DevEco", Protocol: "anthropic", KeyStatus: "logged in", Deletable: false}
+	if got := connectGlyph(info.KeyStatus); got != "\u25cf" {
+		t.Fatalf("glyph for a logged-in row = %q, want filled", got)
+	}
+	if !connectHasKey(info) {
+		t.Fatal("a logged-in row must count as having a credential (connectHasKey)")
+	}
+	item := (&Shell{}).connectItem(info)
+	if !strings.HasPrefix(item.Label, "\u25cf deveco") || !strings.Contains(item.Description, "logged in") {
+		t.Fatalf("logged-in row = %+v, want the filled glyph and the status", item)
+	}
+	req := (&Shell{}).connectFormRequestFor(info, 'k', []ConnectInfo{info})
+	if !req.hasKey || req.keyEnvVar != "" {
+		t.Fatalf("key form request for a logged-in row = %+v, want hasKey and no env var", req)
+	}
+	if connectHasKey(ConnectInfo{KeyStatus: "not logged in: enter to log in"}) {
+		t.Fatal("a not-logged-in row must not count as having a credential")
+	}
+}
+
+// #6222 review (D5-1): the host's config has no lock, so the panel lets the
+// host touch it on the UI goroutine only - OnConnectDiscover resolves here,
+// the returned listing runs on the discovery goroutine, OnConnectDiscovered
+// persists back here through s.ui. The persist's goroutine is checked
+// deterministically: the UI loop is single-threaded, so a post made from
+// inside the callback can only run once the callback returns - a post that
+// completes while the callback waits proves it is on another goroutine. (The
+// race itself is pinned under -race on the real host in cmd/ggcode; here the
+// live UI's allocation churn and the discovery goroutine's libc calls create
+// happens-before edges that hide it from the race detector.) A key rotate
+// during the window is driven through the real form, and the second press
+// while in flight is pinned.
+func TestConnectPanelDiscoveryPersistsOnTheUIGoroutine(t *testing.T) {
+	sh, sim, app, _ := connectTestShell(t, "", nil)
+	var onUI bool
+	var persisted []string
+	saved := make(chan string, 1)
+	uiEval(t, app, func() bool {
+		sh.opts.OnConnectDiscover = func(vendor, endpoint string) (func() ([]string, error), error) {
+			return func() ([]string, error) {
+				time.Sleep(1500 * time.Millisecond) // the network window
+				return []string{"m-1", "m-2"}, nil
+			}, nil
+		}
+		sh.opts.OnConnectDiscovered = func(vendor, endpoint string, models []string) error {
+			posted := make(chan struct{})
+			app.Post(func() { close(posted) })
+			select {
+			case <-posted:
+				onUI = false
+			case <-time.After(1500 * time.Millisecond):
+				onUI = true
+			}
+			persisted = append([]string(nil), models...)
+			return nil
+		}
+		sh.opts.OnConnectSave = func(in ConnectConfigInfo) error {
+			saved <- in.APIKey
+			return nil
+		}
+		return true
+	})
+	selectRow(t, app, sh, "relay", "eu")
+	sim.InjectKey(tcell.KeyRune, 'r', 0)
+	waitForUI(t, app, "discovering", func() bool { return sh.connectDiscoverBusy })
+	// A second press while in flight is refused.
+	sim.InjectKey(tcell.KeyRune, 'r', 0)
+	waitForUI(t, app, "second press refused", func() bool { return connectLastToast(sh) == "Discovery already in progress" })
+	// A key rotate during the window, on the UI goroutine (k -> typed -> save).
+	sim.InjectKey(tcell.KeyRune, 'k', 0)
+	waitForUI(t, app, "key form", func() bool { return sh.connectForm != nil && sh.connectForm.apiKey != nil })
+	uiEval(t, app, func() bool { app.Focus(sh.connectForm.apiKey.Node); return true })
+	sim.InjectKeyBytes([]byte("sk-rotated-KEY"))
+	waitForUI(t, app, "typed", func() bool { return sh.connectForm.apiKey.Value() == "sk-rotated-KEY" })
+	sim.InjectKey(tcell.KeyCtrlS, 0, 0)
+	select {
+	case got := <-saved:
+		if got != "sk-rotated-KEY" {
+			t.Fatalf("save carried %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the key rotate never reached the host")
+	}
+	if !uiEval(t, app, func() bool { return sh.connectDiscoverBusy }) {
+		t.Fatal("the save must land inside the discovery window (the listing still parked)")
+	}
+	// The discovery completes and persists after the save.
+	waitForUI(t, app, "persisted", func() bool { return persisted != nil })
+	waitForUI(t, app, "discovery toast", func() bool { return connectLastToast(sh) == "Discovered 2 models \u00b7 relay / eu" })
+	if busy := uiEval(t, app, func() bool { return sh.connectDiscoverBusy }); busy {
+		t.Fatal("discovery still marked busy after its result")
+	}
+	if got := uiEval(t, app, func() []string { return persisted }); strings.Join(got, ",") != "m-1,m-2" {
+		t.Fatalf("persisted models = %q", got)
+	}
+	if !uiEval(t, app, func() bool { return onUI }) {
+		t.Fatal("OnConnectDiscovered ran off the UI goroutine: a persist there races a UI-goroutine save (#6222 review)")
+	}
 }
 
 // The single-key actions only fire when the filter is not focused: typing "k"

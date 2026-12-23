@@ -592,22 +592,36 @@ func TestMCPOAuthUserErrorMapping(t *testing.T) {
 // treats it as silent, and it must never read as expired either.
 func TestMCPOAuthErrorMapsDeadlineExceededToExpiredText(t *testing.T) {
 	const expired = "Device code expired, please try again"
+	const timedOut = "Login timed out; check the connection and try again"
 	wrapped := fmt.Errorf("device token poll failed: %w", &url.Error{Op: "Post", URL: "https://token-host-marker.invalid/token", Err: context.DeadlineExceeded})
+	// A client timeout while the ctx still has time: the code may still be
+	// valid, so this reads as a timeout, never as expired (#6228 review).
 	for _, in := range []error{wrapped, context.DeadlineExceeded} {
 		err := mcpOAuthError(context.Background(), in)
-		if err == nil || err.Error() != expired {
-			t.Fatalf("deadline %v -> %v, want %q", in, err, expired)
+		if err == nil || err.Error() != timedOut {
+			t.Fatalf("client timeout %v -> %v, want %q", in, err, timedOut)
 		}
 		if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "token-host-marker") || strings.Contains(err.Error(), "://") {
-			t.Fatalf("deadline %v -> %v still carries the raw error", in, err)
+			t.Fatalf("client timeout %v -> %v still carries the raw error", in, err)
+		}
+		if strings.Contains(strings.ToLower(err.Error()), "expired") {
+			t.Fatalf("client timeout %v -> %q reads as expired", in, err)
 		}
 	}
-	// The flow cap: the ctx handed in is the one that expired.
+	// The flow's own deadline: the expires_in bound / the 15-min cap firing -
+	// the ctx handed in is the one that expired, whether the error wraps it,
+	// wraps a bare DeadlineExceeded or is the poll's own wrapped failure.
 	capped, cancel := context.WithTimeout(context.Background(), time.Millisecond)
 	defer cancel()
 	time.Sleep(5 * time.Millisecond)
-	if err := mcpOAuthError(capped, fmt.Errorf("device token poll failed: %w", &url.Error{Op: "Post", URL: "https://token-host-marker.invalid/token", Err: capped.Err()})); err == nil || err.Error() != expired {
-		t.Fatalf("flow cap -> %v, want %q", err, expired)
+	for _, in := range []error{
+		fmt.Errorf("device token poll failed: %w", &url.Error{Op: "Post", URL: "https://token-host-marker.invalid/token", Err: capped.Err()}),
+		&url.Error{Op: "Post", URL: "https://token-host-marker.invalid/token", Err: context.DeadlineExceeded},
+		wrapped,
+	} {
+		if err := mcpOAuthError(capped, in); err == nil || err.Error() != expired {
+			t.Fatalf("flow cap %v -> %v, want %q", in, err, expired)
+		}
 	}
 	// Canceled: bare, wrapped in *url.Error (the HTTP request cut short), and
 	// through a cancelled ctx - always the raw context error, never expired.

@@ -63,7 +63,7 @@ func (s *Shell) OpenMCPForm(editName string) {
 			if reopenPanel {
 				s.mcpOAuthCancelAll()
 			}
-			s.toast("MCP server not found", s.theme.Warning)
+			s.toast(s.trUI("MCP server not found"), s.theme.Warning)
 			return
 		}
 	}

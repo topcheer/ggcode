@@ -39,7 +39,12 @@ to a file stays clean.
 
 - The command runs through `sh -c` (Linux/macOS) or `cmd /c` (Windows).
 - **stdin**: one JSON object (schema below).
-- **stdout**: the first line becomes the status line; the rest is ignored.
+- **stdout**: only the first line becomes the status line (surrounding
+  whitespace and a trailing `\r` are trimmed); the rest is ignored. A UTF-8
+  byte-order mark is not stripped, exactly like the legacy status line, so
+  scripts should print plain UTF-8. A first line that is empty or whitespace
+  only is a successful refresh that renders nothing: the bar stays hidden (or
+  hides again if it was showing) until the next non-empty line.
 - Each invocation is capped at `timeout_ms` (default 2s). A timeout or
   non-zero exit keeps the last good output; nothing is rendered until the
   first successful refresh.
@@ -50,7 +55,9 @@ Refreshes fire at run boundaries, never per render frame: when an agent run
 starts and when it completes (including cancel). While an invocation is in
 flight, further requests are coalesced — at most one follow-up runs after the
 in-flight one completes. In practice this means at most one process spawn per
-turn boundary.
+turn boundary. When the TUI exits, a follow-up that was still coalesced is
+dropped: no statusline process starts after the TUI is gone (the invocation
+in flight may still finish; its result is discarded).
 
 ## stdin JSON schema
 

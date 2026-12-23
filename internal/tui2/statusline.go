@@ -176,6 +176,10 @@ type statusLineRunner struct {
 
 	mu      sync.Mutex
 	running bool
+	// stopped is set by stop() at shell exit: a follow-up still pending is
+	// dropped (stop clears it under mu) and later requests are ignored; the
+	// invocation in flight finishes and delivers (#6215 review).
+	stopped bool
 	// pending is the latest request that arrived while an invocation was
 	// in flight; it becomes the single follow-up once that one completes.
 	pending *statusLinePayload
@@ -192,11 +196,33 @@ func newStatusLineRunner(command string, timeout time.Duration, deliver func(tex
 	return r
 }
 
+// stop ends the runner at shell exit: a follow-up coalesced while the last
+// invocation was in flight is dropped instead of spawning after the TUI is
+// gone, and request becomes a no-op. The invocation in flight still delivers
+// its outcome (production posts to a closed UI, which drops it). stop clears
+// pending under the same mutex loop dequeues it with, so the loop needs no
+// stopped check: whichever side holds mu first decides whether the follow-up
+// had already started.
+func (r *statusLineRunner) stop() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.stopped = true
+	r.pending = nil
+	r.mu.Unlock()
+}
+
 // request starts one invocation unless one is in flight, in which case only
 // the latest payload is remembered and becomes the single follow-up once the
-// in-flight one completes (the protocol's coalescing rule).
+// in-flight one completes (the protocol's coalescing rule). After stop() it
+// is a no-op.
 func (r *statusLineRunner) request(payload statusLinePayload) {
 	r.mu.Lock()
+	if r.stopped {
+		r.mu.Unlock()
+		return
+	}
 	if r.running {
 		r.pending = &payload
 		r.mu.Unlock()
@@ -266,10 +292,19 @@ func (s *Shell) buildStatusLineBar(root *core.Node) {
 
 // statusLineDelivered applies a finished refresh on the UI thread: a success
 // renders the line (the first one reveals the bar), a failure keeps the last
-// good line. Coalesced follow-ups are the runner's own loop, not a UI request.
+// good line. A success whose first stdout line is empty (or whitespace) hides
+// the bar instead of revealing a blank row - legacy parity (#6215 review);
+// the next non-empty line reveals it again. Coalesced follow-ups are the
+// runner's own loop, not a UI request.
 func (s *Shell) statusLineDelivered(text string, ok bool) {
 	s.ui(func() {
 		if !ok || s.statusLineBar == nil {
+			return
+		}
+		if strings.TrimSpace(text) == "" {
+			s.statusLineBar.Node.Style.Height = core.Px(0)
+			s.statusLineBar.Node.Visible = false
+			s.statusLineBar.Node.MarkDirty()
 			return
 		}
 		s.statusLineBar.SetText(" " + text)

@@ -194,6 +194,29 @@ func TestOpenMCPFormMissingServerCancelsKeptFlows(t *testing.T) {
 	}
 }
 
+// #6228 review: the missing-server notice goes through trUI.
+func TestOpenMCPFormMissingServerToastLocalizedZh(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "mcp-oauth-form-zh", Backend: &fakeBackend{}, Language: "zh",
+		MCPProvider: func() []MCPInfo {
+			return []MCPInfo{{Name: "srv", Transport: "http"}}
+		},
+		MCPConfigProvider: func() []MCPServerConfigInfo {
+			return []MCPServerConfigInfo{{Name: "srv", Type: "http", URL: "http://127.0.0.1:1/mcp"}}
+		},
+		OnMCPSave: func(MCPServerConfigInfo) error { return nil },
+	})
+	stop := startRun(t, app)
+	defer stop()
+	uiEval(t, app, func() bool { sh.OpenMCPForm("ghost"); return true })
+	waitForUI(t, app, "the missing-server toast", func() bool { return lastToastMessage(sh) != "" })
+	if got := lastToastMessage(sh); got != "未找到 MCP 服务器" {
+		t.Fatalf("toast = %q, want the zh missing-server notice", got)
+	}
+}
+
 // A2 on the finished path (#6224 review): the host's expired text lands the
 // flow in its expired state (the `l` retry) with no endpoint in the status
 // line or the toast; a cancelled login never reads as expired - on a live
@@ -268,6 +291,8 @@ func TestMCPOAuthGenericFailureTextLocalizedZh(t *testing.T) {
 	cases := []struct{ key, want string }{
 		{"Login failed; see the debug log for details", "登录失败；详情见调试日志"},
 		{"Device code expired, please try again", "设备码已过期，请重试"},
+		{"Login timed out; check the connection and try again", "登录超时；请检查网络连接后重试"},
+		{"MCP server not found", "未找到 MCP 服务器"},
 	}
 	for _, tc := range cases {
 		sh := &Shell{language: "zh"}
