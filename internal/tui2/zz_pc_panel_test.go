@@ -804,7 +804,7 @@ func TestPCPanelZhStrings(t *testing.T) {
 // The four action buttons go through the catalog (#6240 review nit: the keys
 // existed in every catalog but the labels bypassed trUI).
 func TestPCPanelActionLabelsLocalized(t *testing.T) {
-	for _, lang := range []string{"zh", "zh-TW", "ja", "ko"} {
+	for _, lang := range append([]string{"zh"}, catalogLanguages()...) {
 		sh, _, app, _ := pcTestShell(t, lang, nil)
 		cat := langCatalog(lang)
 		if lang == "zh" {
@@ -829,7 +829,7 @@ func TestPCPanelActionLabelsLocalized(t *testing.T) {
 
 // pcPanelStrings is every fixed string the page passes through trUI, in
 // English; each must have an entry in every catalog (TestCatalogKeyParity
-// keeps the other three in step with zh).
+// keeps the other nine in step with zh).
 var pcPanelStrings = []string{
 	"PrivateClaw sessions", "Sessions", "Filter sessions by label or id\u2026", "PrivateClaw is unavailable in this session",
 	"PrivateClaw operation already in progress", "not running", "connecting", "idle", "Relay", "Session", "Label", "State", "Mode",
@@ -847,12 +847,16 @@ var pcPanelStrings = []string{
 	"Session not found: it may have been closed.", "No active session - open a session first",
 }
 
-// zh-TW / ja / ko: every /pc label resolves through its catalog.
+// Every catalog language: each /pc label resolves through its catalog (an
+// allowlisted language-neutral term such as "Base URL" is the one exception).
 func TestPCCatalogLanguagesResolveEveryLabel(t *testing.T) {
-	for _, lang := range []string{"zh-TW", "ja", "ko"} {
+	for _, lang := range catalogLanguages() {
 		sh := &Shell{}
 		sh.SetLanguage(lang)
 		for _, key := range pcPanelStrings {
+			if untranslatedOK[key] {
+				continue
+			}
 			if got := sh.trUI(key); got == key {
 				t.Errorf("%s: translation missing for %q", lang, key)
 			}
