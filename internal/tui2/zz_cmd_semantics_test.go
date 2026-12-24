@@ -281,14 +281,17 @@ func TestCanonicalLanguage(t *testing.T) {
 		"zh": "zh", "zh-CN": "zh", "zh-Hans": "zh", "CHINESE": "zh", "中文": "zh",
 		"zh-TW": "zh-TW", "zh-hk": "zh-TW", "tw": "zh-TW", "ja": "ja", "ja-JP": "ja", "ko": "ko", "ko-KR": "ko",
 		"en": "en", "en-US": "en", "english": "en",
+		"es": "es", "es-ES": "es", "spanish": "es", "fr": "fr", "french": "fr", "de-DE": "de", "german": "de",
+		"ru-RU": "ru", "russian": "ru", "pt-BR": "pt", "pt-PT": "pt", "portuguese": "pt", "vi": "vi", "vietnamese": "vi",
 	} {
 		if got, ok := CanonicalLanguage(in); !ok || got != want {
 			t.Fatalf("CanonicalLanguage(%q) = %q, %v; want %q", in, got, ok, want)
 		}
 	}
-	// The L2 codes have no catalog yet: tui2 must not accept them (only /lang
-	// explains them), and unknown codes stay rejected.
-	for _, in := range []string{"es", "fr", "de", "ru", "pt", "vi", "", "klingon"} {
+	// Unknown codes stay rejected: tui2 must not accept a language it cannot
+	// render ("it" is a real language the shared normalizer does not know, so
+	// it falls to English there and the raw spelling is not an English one).
+	for _, in := range []string{"", "klingon", "it"} {
 		if got, ok := CanonicalLanguage(in); ok {
 			t.Fatalf("CanonicalLanguage(%q) = %q, ok; tui2 cannot render it", in, got)
 		}
@@ -305,8 +308,12 @@ func TestCanonicalLanguage(t *testing.T) {
 		t.Fatalf("SetLanguage(ja) left language %q, want ja", sh.language)
 	}
 	sh.SetLanguage("fr")
+	if sh.language != "fr" {
+		t.Fatalf("SetLanguage(fr) left language %q, want fr", sh.language)
+	}
+	sh.SetLanguage("it")
 	if sh.language != "en" {
-		t.Fatalf("SetLanguage(fr) left language %q, want en", sh.language)
+		t.Fatalf("SetLanguage(it) left language %q, want en", sh.language)
 	}
 }
 
@@ -331,10 +338,10 @@ func TestSettingsFormValidatesAndAppliesLanguage(t *testing.T) {
 	waitText(t, app, sim, "Configuration")
 	clickText(t, sim, app, "Edit settings")
 	waitForUI(t, app, "settings form open", func() bool { return sh.settingsForm != nil })
-	uiEval(t, app, func() bool { sh.settingsForm.language.SetValue("fr"); return true })
+	uiEval(t, app, func() bool { sh.settingsForm.language.SetValue("klingon"); return true })
 	clickText(t, sim, app, "Save")
 	waitForUI(t, app, "unsupported language rejected", func() bool {
-		return sh.settingsForm != nil && strings.Contains(sh.settingsForm.errText.Value, "en, zh, zh-TW, ja, ko")
+		return sh.settingsForm != nil && strings.Contains(sh.settingsForm.errText.Value, "en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi")
 	})
 	// A catalog language (ja) is saved under its canonical code and applied live.
 	uiEval(t, app, func() bool { sh.settingsForm.language.SetValue("ja-jp"); return true })
@@ -359,4 +366,20 @@ func TestSettingsFormValidatesAndAppliesLanguage(t *testing.T) {
 	waitForUI(t, app, "language saved and applied", func() bool {
 		return len(saved) == 2 && saved[1].Language == "zh" && sh.language == "zh" && sh.settingsForm == nil
 	})
+	// An L2 code through the same path: pt-BR is saved under its canonical
+	// code and applied live (the shell renders the Portuguese catalog).
+	uiEval(t, app, func() bool { sh.OpenSettingsForm(); return true })
+	waitForUI(t, app, "settings form reopened for pt", func() bool { return sh.settingsForm != nil })
+	uiEval(t, app, func() bool {
+		sh.settingsForm.language.SetValue("pt-BR")
+		sh.saveSettingsForm(sh.settingsForm)
+		return true
+	})
+	waitForUI(t, app, "pt saved and applied", func() bool {
+		return len(saved) == 3 && saved[2].Language == "pt" && sh.language == "pt" && sh.settingsForm == nil
+	})
+	pt := langCatalog("pt")
+	if !strings.Contains(sh.composer.Placeholder, pt[composerIdlePlaceholder]) {
+		t.Fatalf("pt composer placeholder = %q", sh.composer.Placeholder)
+	}
 }

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/opentui"
 )
@@ -50,64 +49,6 @@ func TestUpdatePanelLabelsLocalizedZh(t *testing.T) {
 		if strings.Contains(detail, english) || title == english || listTitle == english {
 			t.Fatalf("update review still carries the English label %q: title=%q list=%q detail=%q", english, title, listTitle, detail)
 		}
-	}
-}
-
-// D7 (#6235 L1b): the onboarding wizard offers the four catalog languages,
-// every offered code is one the shell can render (a registered catalog or
-// English), and the wizard's own normaliser keeps them intact.
-func TestOnboardWizardOffersCatalogLanguages(t *testing.T) {
-	var codes []string
-	for _, l := range onboardLanguages {
-		codes = append(codes, l.code)
-	}
-	if got := strings.Join(codes, ","); got != "en,zh-CN,zh-TW,ja,ko" {
-		t.Fatalf("onboardLanguages codes = %q, want en, zh-CN, zh-TW, ja, ko (en first: the existing wizard tests arrow down once to 简体中文)", got)
-	}
-	w := &onboardWizard{}
-	var itemIDs []string
-	for _, item := range w.languageItems() {
-		itemIDs = append(itemIDs, item.ID)
-	}
-	if strings.Join(itemIDs, ",") != strings.Join(codes, ",") {
-		t.Fatalf("language picker items = %v, want %v", itemIDs, codes)
-	}
-	for _, code := range codes {
-		canon, ok := CanonicalLanguage(code)
-		if !ok {
-			t.Fatalf("CanonicalLanguage(%q) rejected the offered code", code)
-		}
-		if canon != "en" {
-			if _, ok := catalogs[canon]; !ok {
-				t.Errorf("offered language %q resolves to %q, which has no catalog", code, canon)
-			}
-		}
-	}
-	// Same tolerance as the shell (CanonicalLanguage): zh-hk / tw are
-	// Traditional Chinese, ko-kr is Korean, the L2 codes and unknowns are
-	// English (the wizard has no prose for them).
-	for in, want := range map[string]string{
-		"zh-TW": "zh-TW", "zh_tw": "zh-TW", "zh-hk": "zh-TW", "JA": "ja", "japanese": "ja", "ko": "ko", "ko-KR": "ko",
-		"zh-CN": "zh-CN", "zh": "zh-CN", "zh_Hans": "zh-CN", "en": "en", "en_US": "en", "": "en", "fr": "en",
-	} {
-		if got := normalizeWizardLang(in); got != want {
-			t.Errorf("normalizeWizardLang(%q) = %q, want %q", in, got, want)
-		}
-	}
-	// The picker maps to the configured language: a wizard started in ja
-	// preselects ja and reports it back as cfg.Language.
-	cfg := config.DefaultConfig()
-	cfg.Language = "ja"
-	sim := newSim(t, 100, 36)
-	app, wiz := newOnboardWizard(cfg, sim)
-	stop := startRun(t, app)
-	defer stop()
-	waitText(t, app, sim, "Choose language")
-	if wiz.lang != "ja" || wiz.languageIndex() != 3 {
-		t.Fatalf("wizard lang = %q index = %d, want ja preselected at index 3", wiz.lang, wiz.languageIndex())
-	}
-	if sel := wiz.selection(); sel == nil || sel.Language != "ja" {
-		t.Fatalf("wizard selection language = %+v, want ja", sel)
 	}
 }
 
@@ -188,10 +129,14 @@ func TestNormalizeWizardLangAliasTable(t *testing.T) {
 		"ko":       "ko",
 		"ko-kr":    "ko",
 		"KO_KR":    "ko",
-		"fr":       "en", // no catalog, no wizard prose
-		"de-DE":    "en",
-		"klingon":  "en",
-		"  ja  ":   "ja",
+		// L2 (#6252): every catalog language is offered, so its aliases land on
+		// their row instead of English.
+		"fr":         "fr",
+		"de-DE":      "de",
+		"pt-BR":      "pt",
+		"vietnamese": "vi",
+		"klingon":    "en",
+		"  ja  ":     "ja",
 	}
 	for in, want := range cases {
 		if got := normalizeWizardLang(in); got != want {

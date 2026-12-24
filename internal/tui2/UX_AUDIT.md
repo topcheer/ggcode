@@ -12,7 +12,7 @@ baseline and the prioritized backlog for making it a complete daily driver.
 | Tool approvals | Preview + `y` allow once, `p` always this project, `a` always tool, `n`/`Esc` deny | Project allow list is session-scoped (not persisted across restarts) |
 | Sessions | Sidebar, Alt+Up/Down, `/sessions`, `/search`, rename/pin/delete, sidebar filter (`Alt+F`), grouping by recency or project (`/group`) | None (project headers use basename + ellipsis; footer shows workspace/branch) |
 | Images | Auto-detect, thumbnails, fullscreen preview, native Kitty/iTerm2/Sixel, half-block fallback; Ctrl+V image paste; preview zoom/rotate/reset | None |
-| Customization | `/model`, `/mode`, `/theme`, `/lang`, `/config`, `/onboard`; zh chrome, help, panel hints/details and diagnostic chrome translated | Raw diagnostic report bodies (debug entries, diff lines, goal graph content) remain source format by design |
+| Customization | `/model`, `/mode`, `/theme`, `/lang`, `/config`, `/onboard`; zh / zh-TW / ja / ko / es / fr / de / ru / pt / vi chrome and panel hints/details translated; help body zh-family only | Raw diagnostic report bodies (debug entries, diff lines, goal graph content) remain source format by design |
 | Recovery | Retry, compact, checkpoints, `/debug`, guided error rows for auth, quota, context limit, missing model/endpoint, network/timeout and 5xx | Unknown errors show the raw provider message |
 | Help | `/help` with filter row, `/help <query>` pre-filter, Ctrl+P palette with shortcut hints and recents, inline slash suggestions | None |
 

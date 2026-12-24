@@ -1072,14 +1072,13 @@ var koUIStrings = map[string]string{
 	"Scan on the phone · c copies the link": "휴대폰에서 스캔 · c로 링크 복사",
 	"Session not found: it may have been closed.": "세션을 찾을 수 없습니다. 이미 종료되었을 수 있습니다.",
 	"No active session - open a session first":    "활성 세션이 없습니다 - 먼저 세션을 여십시오",
-	// /lang and the language plumbing (#L1).
-	"%s is coming in the next release; interface languages available now: en, zh, zh-TW, ja, ko": "%s은(는) 다음 릴리스에서 제공될 예정입니다; 현재 사용 가능한 인터페이스 언어: en, zh, zh-TW, ja, ko",
-	"Usage: /lang en|zh|zh-TW|ja|ko":                       "사용법: /lang en|zh|zh-TW|ja|ko",
+	// /lang and the language plumbing (#L1, #L2).
+	"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi":     "사용법: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
 	"Language switching is not available in this session.": "이 세션에서는 언어를 전환할 수 없습니다.",
 	"Language change failed: ":                             "언어 변경 실패: ",
 	"Language: ":                                           "언어: ",
 	"Language changed to %s (from remote)":                 "언어가 %s(으)로 변경되었습니다 (원격에서)",
-	"Language must be one of en, zh, zh-TW, ja, ko (the catalogs this interface renders).": "언어는 en, zh, zh-TW, ja, ko 중 하나여야 합니다 (이 인터페이스가 렌더링하는 카탈로그).",
+	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "언어는 en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi 중 하나여야 합니다 (이 인터페이스가 렌더링하는 카탈로그).",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s은(는) 현재 활성 엔드포인트입니다. 먼저 /model로 전환하세요",
 	"%s/%s is the endpoint of the current session - switch with /model first": "%s/%s은(는) 현재 세션의 엔드포인트입니다. 먼저 /model로 전환하세요",

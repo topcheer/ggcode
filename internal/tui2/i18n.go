@@ -2,7 +2,8 @@ package tui2
 
 // Per-language UI catalogs. The zh catalog (i18n_zh.go) is the reference key
 // set; every other registered catalog (i18n_zh_tw.go, i18n_ja.go,
-// i18n_ko.go) carries exactly the same keys (TestCatalogKeyParity), so trUI
+// i18n_ko.go, i18n_es.go, i18n_fr.go, i18n_de.go, i18n_ru.go, i18n_pt.go,
+// i18n_vi.go) carries exactly the same keys (TestCatalogKeyParity), so trUI
 // translates a label for any language with one map lookup and a language
 // without a catalog renders the English key verbatim.
 
@@ -14,15 +15,17 @@ var catalogs = map[string]map[string]string{
 	"zh-TW": zhTWUIStrings,
 	"ja":    jaUIStrings,
 	"ko":    koUIStrings,
+	"es":    esUIStrings,
+	"fr":    frUIStrings,
+	"de":    deUIStrings,
+	"ru":    ruUIStrings,
+	"pt":    ptUIStrings,
+	"vi":    viUIStrings,
 }
 
-// pendingLanguages are real interface languages whose catalogs are not shipped
-// yet (L2). /lang recognises them and says so instead of rendering English.
-var pendingLanguages = map[string]bool{"es": true, "fr": true, "de": true, "ru": true, "pt": true, "vi": true}
-
 // langCatalog returns the catalog of a canonical language. The zero value is
-// nil, and a nil-map lookup is false, so English, pending and unknown codes
-// all render verbatim without a special case.
+// nil, and a nil-map lookup is false, so English and unknown codes all render
+// verbatim without a special case.
 func langCatalog(lang string) map[string]string { return catalogs[lang] }
 
 // zhFamily reports whether lang reads Chinese prose from the shared zh sources
@@ -67,6 +70,18 @@ func languageSwitchedMessage(canon string) string {
 		return "表示言語を日本語に切り替えました（一部のパネルのテキストは英語のままです）。"
 	case "ko":
 		return "인터페이스 언어를 한국어로 전환했습니다 (일부 패널 텍스트는 영어로 표시됩니다)."
+	case "es":
+		return "El idioma de la interfaz se ha cambiado a español (algunos textos de los paneles siguen en inglés)."
+	case "fr":
+		return "La langue de l'interface a été changée en français (certains textes de panneaux restent en anglais)."
+	case "de":
+		return "Die Sprache der Oberfläche wurde auf Deutsch umgestellt (einige Paneeltexte bleiben auf Englisch)."
+	case "ru":
+		return "Язык интерфейса переключён на русский (часть текста панелей остаётся на английском)."
+	case "pt":
+		return "O idioma da interface foi alterado para português (alguns textos de painéis permanecem em inglês)."
+	case "vi":
+		return "Đã chuyển ngôn ngữ giao diện sang tiếng Việt (một số văn bản bảng điều khiển vẫn còn bằng tiếng Anh)."
 	}
 	return "Language set to English (some panel text may remain English)."
 }

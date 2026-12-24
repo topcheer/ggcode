@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/safego"
-	"github.com/topcheer/ggcode/internal/uilang"
 )
 
 // handleSlashCommand executes local slash commands typed in the composer.
@@ -619,9 +618,8 @@ func (s *Shell) handleForecastSlash(arg string) {
 	s.SetStatus("Forecast")
 }
 
-// handleLanguageSlash applies /lang <code>. Codes with a shipped catalog
-// switch live; the L2 codes are recognised and answered with the "coming in
-// the next release" line instead of silently rendering English; anything else
+// handleLanguageSlash applies /lang <code>. Every code with a shipped catalog
+// (and the aliases CanonicalLanguage accepts) switches live; anything else
 // gets the usage line. The persisted value is the canonical code.
 func (s *Shell) handleLanguageSlash(arg string) {
 	lang := strings.ToLower(strings.TrimSpace(arg))
@@ -631,11 +629,7 @@ func (s *Shell) handleLanguageSlash(arg string) {
 	}
 	canon, ok := CanonicalLanguage(lang)
 	if !ok {
-		if norm := string(uilang.NormalizeLanguage(lang)); pendingLanguages[norm] {
-			s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("%s is coming in the next release; interface languages available now: en, zh, zh-TW, ja, ko"), norm)}, true)
-			return
-		}
-		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Usage: /lang en|zh|zh-TW|ja|ko")}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi")}, true)
 		return
 	}
 	if s.opts.OnLanguageChange == nil {

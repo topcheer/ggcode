@@ -54,13 +54,13 @@ const (
 	owSummary
 )
 
-// onboardLanguages lists the codes the wizard offers: English and the four
-// catalog languages (L1 / L1b, #6235 second opinion (3)). The wizard's own
-// prose is English and Chinese (w.tr): zh-TW renders the wizard in Chinese,
-// ja / ko render it in English, and the interface follows the catalog from the
-// first screen after onboarding (cfg.Language). The nine other legacy codes
-// stay out on purpose - they produced a wizard choice that rendered as
-// English (tui2-retirement audit S5#66).
+// onboardLanguages lists the codes the wizard offers, under their native
+// names: every catalog language (L2). Each offered code has a tui2 catalog, so
+// the choice renders - the tui2-retirement audit S5#66 defect was a wizard
+// choice that rendered as English. zh-CN stays the stored Simplified code
+// (the wizard persists l.code; CanonicalLanguage maps it to zh). The wizard
+// copy itself is en/zh only (not cataloged, L1b): for the other languages
+// the wizard runs in English and the chosen language applies after it.
 var onboardLanguages = []struct {
 	code string
 	name string
@@ -70,6 +70,12 @@ var onboardLanguages = []struct {
 	{"zh-TW", "繁體中文"},
 	{"ja", "日本語"},
 	{"ko", "한국어"},
+	{"es", "Español"},
+	{"fr", "Français"},
+	{"de", "Deutsch"},
+	{"ru", "Русский"},
+	{"pt", "Português"},
+	{"vi", "Tiếng Việt"},
 }
 
 var onboardProtocols = []string{"openai", "anthropic", "ollama"}
@@ -104,12 +110,9 @@ type onboardWizard struct {
 	done   bool
 }
 
-// normalizeWizardLang maps a configured language to one of the offered codes
-// with the same spelling tolerance the shell applies (CanonicalLanguage via
-// uilang.NormalizeLanguage: zh_CN, zh_Hans, zh_tw, JA, japanese, ko-kr, ...).
-// Simplified Chinese is offered as "zh-CN" (the canonical "zh" maps to it);
-// anything the shell cannot render is English - the wizard has no prose for
-// it and the shell would render English anyway.
+// normalizeWizardLang maps a configured language onto a wizard row: a code
+// CanonicalLanguage accepts lands on its row (pt-BR -> pt, zh-Hant -> zh-TW,
+// chinese -> zh-CN), anything else on English.
 func normalizeWizardLang(lang string) string {
 	lang = strings.TrimSpace(lang)
 	if lang == "" {

@@ -32,9 +32,13 @@ func lastEntry(t *testing.T, app *opentui.App, sh *Shell, before int) string {
 	return sh.entries[len(sh.entries)-1].Text
 }
 
-// TestLangSlashAcceptsCatalogLanguages: /lang zh-TW|ja|ko switches live and
-// persists the canonical code (the registry maps it back to its catalog on
-// the next start), with a per-language transcript line and status prefix.
+// TestLangSlashAcceptsCatalogLanguages: /lang <code> switches live through
+// the real command path for every catalog language and alias (the registry
+// maps the code back to its catalog on the next start), prints a
+// per-language transcript line, and the chrome follows - the composer
+// placeholder becomes the new language's catalog value, not the English key
+// (a language dropped from the registry or registered with an empty catalog
+// leaves the English placeholder here).
 func TestLangSlashAcceptsCatalogLanguages(t *testing.T) {
 	sh, app, sim, persisted := newLangShell(t, "lang-catalogs")
 	for _, tc := range []struct{ typed, canon, message string }{
@@ -43,6 +47,12 @@ func TestLangSlashAcceptsCatalogLanguages(t *testing.T) {
 		{"ja", "ja", "日本語に切り替えました"},
 		{"korean", "ko", "한국어로 전환했습니다"},
 		{"zh-CN", "zh", "界面语言已切换为中文"},
+		{"es", "es", "El idioma de la interfaz se ha cambiado a español"},
+		{"pt-BR", "pt", "O idioma da interface foi alterado para português"},
+		{"french", "fr", "La langue de l'interface a été changée en français"},
+		{"de-DE", "de", "Die Sprache der Oberfläche wurde auf Deutsch umgestellt"},
+		{"russian", "ru", "Язык интерфейса переключён на русский"},
+		{"vi", "vi", "Đã chuyển ngôn ngữ giao diện sang tiếng Việt"},
 		{"en", "en", "Language set to English"},
 	} {
 		before := len(sh.entries)
@@ -61,50 +71,78 @@ func TestLangSlashAcceptsCatalogLanguages(t *testing.T) {
 		if !strings.HasSuffix(sh.statusRaw, tc.canon) {
 			t.Errorf("/lang %s: status = %q", tc.typed, sh.statusRaw)
 		}
+		want := composerIdlePlaceholder
+		if tc.canon != "en" {
+			want = langCatalog(tc.canon)[composerIdlePlaceholder]
+			if want == "" || want == composerIdlePlaceholder {
+				t.Errorf("/lang %s: %s catalog has no composer placeholder translation", tc.typed, tc.canon)
+			}
+		}
+		waitForUI(t, app, tc.canon+" composer placeholder", func() bool {
+			return sh.composer != nil && sh.composer.Placeholder == want
+		})
 	}
 }
 
-// TestLangSlashPendingAndUnknownCodes: the L2 codes answer with the
-// "coming in the next release" line and leave the language untouched;
-// anything else gets the usage line.
-func TestLangSlashPendingAndUnknownCodes(t *testing.T) {
-	sh, app, sim, persisted := newLangShell(t, "lang-pending")
+// TestLangSlashUnknownCode: a code without a catalog gets the usage line
+// (listing all ten languages) and leaves the language untouched. Nothing is
+// pending any more, so no code is "recognised but explained".
+func TestLangSlashUnknownCode(t *testing.T) {
+	sh, app, sim, persisted := newLangShell(t, "lang-unknown")
 	before := sh.language // "" is English for a shell that never switched
-	for _, tc := range []struct{ typed, norm string }{{"es", "es"}, {"fr", "fr"}, {"FR", "fr"}, {"de", "de"}, {"ru", "ru"}, {"pt", "pt"}, {"pt-BR", "pt"}, {"vi", "vi"}} {
+	for _, code := range []string{"klingon", "it"} {
 		n := len(sh.entries)
-		typeAndEnter(sim, "/lang "+tc.typed)
-		answer := lastEntry(t, app, sh, n)
-		if !strings.Contains(answer, "is coming in the next release") || !strings.HasPrefix(answer, tc.norm+" ") {
-			t.Errorf("/lang %s: answer %q", tc.typed, answer)
+		typeAndEnter(sim, "/lang "+code)
+		if got := lastEntry(t, app, sh, n); got != "Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi" {
+			t.Errorf("/lang %s: answer %q", code, got)
 		}
 		if sh.language != before || len(*persisted) != 0 {
-			t.Fatalf("/lang %s switched language to %q (persisted %v)", tc.typed, sh.language, *persisted)
+			t.Fatalf("/lang %s switched language to %q (persisted %v)", code, sh.language, *persisted)
 		}
-	}
-	n := len(sh.entries)
-	typeAndEnter(sim, "/lang klingon")
-	if got := lastEntry(t, app, sh, n); got != "Usage: /lang en|zh|zh-TW|ja|ko" {
-		t.Errorf("/lang klingon: answer %q", got)
-	}
-	if sh.language != before {
-		t.Fatalf("/lang klingon switched language to %q", sh.language)
 	}
 }
 
-// TestLangSlashPendingLineTranslatedInZh: the pending / usage lines are
-// catalog keys, so a zh shell reads them in Chinese.
-func TestLangSlashPendingLineTranslatedInZh(t *testing.T) {
-	sh, app, sim, _ := newLangShell(t, "lang-pending-zh")
+// TestLangSlashUsageLineTranslatedInZh: the usage line is a catalog key, so
+// a zh shell reads it in Chinese; a catalog language such as fr is applied,
+// not explained.
+func TestLangSlashUsageLineTranslatedInZh(t *testing.T) {
+	sh, app, sim, _ := newLangShell(t, "lang-usage-zh")
 	uiEval(t, app, func() bool { sh.SetLanguage("zh"); return true })
 	n := len(sh.entries)
-	typeAndEnter(sim, "/lang fr")
-	want := strings.Replace(zhUIStrings["%s is coming in the next release; interface languages available now: en, zh, zh-TW, ja, ko"], "%s", "fr", 1)
-	if got := lastEntry(t, app, sh, n); got != want {
-		t.Errorf("zh pending line = %q, want %q", got, want)
+	typeAndEnter(sim, "/lang klingon")
+	if got := lastEntry(t, app, sh, n); got != zhUIStrings["Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi"] {
+		t.Errorf("zh usage line = %q", got)
 	}
 	n = len(sh.entries)
-	typeAndEnter(sim, "/lang klingon")
-	if got := lastEntry(t, app, sh, n); got != zhUIStrings["Usage: /lang en|zh|zh-TW|ja|ko"] {
-		t.Errorf("zh usage line = %q", got)
+	typeAndEnter(sim, "/lang fr")
+	if got := lastEntry(t, app, sh, n); !strings.Contains(got, "français") {
+		t.Errorf("zh shell /lang fr: answer %q", got)
+	}
+	if sh.language != "fr" {
+		t.Errorf("zh shell /lang fr left language %q, want fr", sh.language)
+	}
+}
+
+// TestLangListKeysTranslatedInEveryCatalog: the two keys that carry the
+// language list (the /lang usage line and the settings-form error) are
+// translated in every catalog - the L2 rename re-translated the L1-proofread
+// zh-TW / ja / ko values as well - and the retired "coming in the next
+// release" key is gone.
+func TestLangListKeysTranslatedInEveryCatalog(t *testing.T) {
+	for _, key := range []string{
+		"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
+		"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).",
+	} {
+		if zhUIStrings[key] == key {
+			t.Errorf("zh has no translation for %q", key)
+		}
+		for _, lang := range catalogLanguages() {
+			if got := trUILang(lang, key); got == key || got == "" {
+				t.Errorf("%s: %q is untranslated (%q)", lang, key, got)
+			}
+		}
+	}
+	if _, ok := zhUIStrings["%s is coming in the next release; interface languages available now: en, zh, zh-TW, ja, ko"]; ok {
+		t.Error("the pending /lang line must be gone from the zh catalog")
 	}
 }
