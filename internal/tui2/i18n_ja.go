@@ -1078,6 +1078,9 @@ var jaUIStrings = map[string]string{
 	"Language change failed: ":                             "言語の切り替えに失敗しました: ",
 	"Language: ":                                           "言語: ",
 	"Language changed to %s (from remote)":                 "言語を %s に切り替えました (リモートから)",
+	// L2b a3: the /lang confirmation is one catalog key; %s is the language's own name
+	// and the sentence fits one 76-column row at 80 columns in every language.
+	"Language set to %s (some panel text may remain English).":                                                     "表示言語を%sに切り替えました（一部のテキストは英語のままです）",
 	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "言語は en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi のいずれかである必要があります (このインターフェースが描画するカタログ)。",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s は現在アクティブなエンドポイントです。先に /model で切り替えてください",

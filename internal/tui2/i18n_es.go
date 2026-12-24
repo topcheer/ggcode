@@ -313,9 +313,9 @@ var esUIStrings = map[string]string{
 	"Checking usage…":                              "Comprobando uso…",
 	"fetching vendor quota":                        "obteniendo cuota del proveedor",
 	"Usage":                                        "Uso",
-	"Finished at":                                  "Finalizado",
-	"Canceled at":                                  "Cancelado",
-	"Failed at":                                    "Falló",
+	"Finished at":                                  "Finalizado a",
+	"Canceled at":                                  "Cancelado a",
+	"Failed at":                                    "Falló a",
 	"balance":                                      "saldo",
 	"probe failed":                                 "sondeo fallido",
 	"rate limited":                                 "limitado por tasa",
@@ -1078,6 +1078,9 @@ var esUIStrings = map[string]string{
 	"Language change failed: ":                             "Error al cambiar el idioma: ",
 	"Language: ":                                           "Idioma: ",
 	"Language changed to %s (from remote)":                 "Idioma cambiado a %s (desde el remoto)",
+	// L2b a3: the /lang confirmation is one catalog key; %s is the language's own name
+	// and the sentence fits one 76-column row at 80 columns in every language.
+	"Language set to %s (some panel text may remain English).":                                                     "Idioma de la interfaz: %s (algunos textos siguen en inglés).",
 	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "El idioma debe ser uno de en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (los catálogos que esta interfaz renderiza).",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s es el punto de acceso activo - cambie primero con /model",

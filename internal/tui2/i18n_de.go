@@ -1078,6 +1078,9 @@ var deUIStrings = map[string]string{
 	"Language change failed: ":                             "Sprachwechsel fehlgeschlagen: ",
 	"Language: ":                                           "Sprache: ",
 	"Language changed to %s (from remote)":                 "Sprache auf %s geändert (von der Gegenstelle)",
+	// L2b a3: the /lang confirmation is one catalog key; %s is the language's own name
+	// and the sentence fits one 76-column row at 80 columns in every language.
+	"Language set to %s (some panel text may remain English).":                                                     "Oberflächensprache: %s (einige Texte bleiben auf Englisch).",
 	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "Die Sprache muss eine von en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi sein (die Sprachkataloge, die diese Oberfläche darstellt).",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s ist der aktive Endpunkt - wechseln Sie zuerst mit /model",

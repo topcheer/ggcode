@@ -1078,6 +1078,9 @@ var ptUIStrings = map[string]string{
 	"Language change failed: ":                             "Falha ao mudar o idioma: ",
 	"Language: ":                                           "Idioma: ",
 	"Language changed to %s (from remote)":                 "Idioma alterado para %s (via remoto)",
+	// L2b a3: the /lang confirmation is one catalog key; %s is the language's own name
+	// and the sentence fits one 76-column row at 80 columns in every language.
+	"Language set to %s (some panel text may remain English).":                                                     "Idioma da interface: %s (alguns textos continuam em inglês).",
 	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "O idioma deve ser um destes: en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (os catálogos que esta interface renderiza).",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s é o ponto de acesso ativo - troque com /model primeiro",

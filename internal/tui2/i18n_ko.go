@@ -1078,6 +1078,9 @@ var koUIStrings = map[string]string{
 	"Language change failed: ":                             "언어 변경 실패: ",
 	"Language: ":                                           "언어: ",
 	"Language changed to %s (from remote)":                 "언어가 %s(으)로 변경되었습니다 (원격에서)",
+	// L2b a3: the /lang confirmation is one catalog key; %s is the language's own name
+	// and the sentence fits one 76-column row at 80 columns in every language.
+	"Language set to %s (some panel text may remain English).":                                                     "인터페이스 언어를 %s(으)로 전환했습니다 (일부 패널 텍스트는 영어)",
 	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "언어는 en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi 중 하나여야 합니다 (이 인터페이스가 렌더링하는 카탈로그).",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s은(는) 현재 활성 엔드포인트입니다. 먼저 /model로 전환하세요",

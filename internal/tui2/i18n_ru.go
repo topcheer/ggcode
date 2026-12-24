@@ -1078,6 +1078,9 @@ var ruUIStrings = map[string]string{
 	"Language change failed: ":                             "Не удалось сменить язык: ",
 	"Language: ":                                           "Язык: ",
 	"Language changed to %s (from remote)":                 "Язык изменён на %s (с удалённого устройства)",
+	// L2b a3: the /lang confirmation is one catalog key; %s is the language's own name
+	// and the sentence fits one 76-column row at 80 columns in every language.
+	"Language set to %s (some panel text may remain English).":                                                     "Язык интерфейса: %s (часть текста панелей — на английском).",
 	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "Язык должен быть одним из: en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (каталоги, которые отображает этот интерфейс).",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s - активная конечная точка, сначала переключитесь с помощью /model",

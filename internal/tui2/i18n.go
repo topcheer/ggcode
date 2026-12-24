@@ -1,5 +1,7 @@
 package tui2
 
+import "fmt"
+
 // Per-language UI catalogs. The zh catalog (i18n_zh.go) is the reference key
 // set; every other registered catalog (i18n_zh_tw.go, i18n_ja.go,
 // i18n_ko.go, i18n_es.go, i18n_fr.go, i18n_de.go, i18n_ru.go, i18n_pt.go,
@@ -56,32 +58,38 @@ func trUILang(lang, text string) string {
 	return text
 }
 
-// languageSwitchedMessage is the transcript line /lang prints after a switch.
-// Each line names the language it switched to and the caveat that still
-// applies to it (help prose, model output and provider errors stay English
-// outside the zh family).
+// languageSelfName is each UI language's own name - the %s of the /lang
+// confirmation. A language names itself in the sentence that announces it, so
+// the name is never translated (a French shell reads "中文" for zh too).
+var languageSelfName = map[string]string{
+	"en":    "English",
+	"zh":    "中文",
+	"zh-TW": "繁體中文",
+	"ja":    "日本語",
+	"ko":    "한국어",
+	"es":    "español",
+	"fr":    "français",
+	"de":    "Deutsch",
+	"ru":    "русский",
+	"pt":    "português",
+	"vi":    "Tiếng Việt",
+}
+
+// languageSwitchedKey is the /lang confirmation: one catalog sentence whose %s
+// is the language's own name (languageSelfName).
+const languageSwitchedKey = "Language set to %s (some panel text may remain English)."
+
+// languageSwitchedMessage is the transcript line /lang prints after a switch:
+// ONE catalog key rendered in the language just switched to, naming it by its
+// own name and keeping the caveat that still applies (help prose, model output
+// and provider errors stay English outside the zh family). Proofreaders edit
+// the sentence in the catalogs; TestLanguageSwitchedMessageFitsOneLineAt80
+// keeps every rendering on one 80-column row. A code without a catalog (never
+// produced by CanonicalLanguage) gets the English sentence with its own name.
 func languageSwitchedMessage(canon string) string {
-	switch canon {
-	case "zh":
-		return "界面语言已切换为中文（部分面板文本仍为英文）。"
-	case "zh-TW":
-		return "介面語言已切換為繁體中文（部分面板文字仍為英文）。"
-	case "ja":
-		return "表示言語を日本語に切り替えました（一部のパネルのテキストは英語のままです）。"
-	case "ko":
-		return "인터페이스 언어를 한국어로 전환했습니다 (일부 패널 텍스트는 영어로 표시됩니다)."
-	case "es":
-		return "El idioma de la interfaz se ha cambiado a español (algunos textos de los paneles siguen en inglés)."
-	case "fr":
-		return "La langue de l'interface a été changée en français (certains textes de panneaux restent en anglais)."
-	case "de":
-		return "Die Sprache der Oberfläche wurde auf Deutsch umgestellt (einige Paneeltexte bleiben auf Englisch)."
-	case "ru":
-		return "Язык интерфейса переключён на русский (часть текста панелей остаётся на английском)."
-	case "pt":
-		return "O idioma da interface foi alterado para português (alguns textos de painéis permanecem em inglês)."
-	case "vi":
-		return "Đã chuyển ngôn ngữ giao diện sang tiếng Việt (một số văn bản bảng điều khiển vẫn còn bằng tiếng Anh)."
+	name, ok := languageSelfName[canon]
+	if !ok {
+		name = canon
 	}
-	return "Language set to English (some panel text may remain English)."
+	return fmt.Sprintf(trUILang(canon, languageSwitchedKey), name)
 }

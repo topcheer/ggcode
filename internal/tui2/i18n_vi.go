@@ -1078,6 +1078,9 @@ var viUIStrings = map[string]string{
 	"Language change failed: ":                             "Chuyển ngôn ngữ thất bại: ",
 	"Language: ":                                           "Ngôn ngữ: ",
 	"Language changed to %s (from remote)":                 "Đã chuyển ngôn ngữ sang %s (từ xa)",
+	// L2b a3: the /lang confirmation is one catalog key; %s is the language's own name
+	// and the sentence fits one 76-column row at 80 columns in every language.
+	"Language set to %s (some panel text may remain English).":                                                     "Ngôn ngữ giao diện: %s (một số văn bản vẫn là tiếng Anh).",
 	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "Ngôn ngữ phải là một trong en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (các danh mục ngôn ngữ mà giao diện này hiển thị).",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s là điểm cuối đang hoạt động - hãy chuyển bằng /model trước",

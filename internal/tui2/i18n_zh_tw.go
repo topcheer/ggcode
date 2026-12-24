@@ -1079,6 +1079,9 @@ var zhTWUIStrings = map[string]string{
 	"Language change failed: ":                             "語言切換失敗： ",
 	"Language: ":                                           "語言： ",
 	"Language changed to %s (from remote)":                 "語言已切換為 %s（來自遠端）",
+	// L2b a3: the /lang confirmation is one catalog key; %s is the language's own name
+	// and the sentence fits one 76-column row at 80 columns in every language.
+	"Language set to %s (some panel text may remain English).":                                                     "介面語言已切換為%s（部分面板文字仍為英文）。",
 	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "語言必須是 en、zh、zh-TW、ja、ko、es、fr、de、ru、pt 或 vi 其中之一（此介面可呈現的語言目錄）。",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s 是目前的活動端點，請先用 /model 切換",

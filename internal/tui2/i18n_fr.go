@@ -979,7 +979,7 @@ var frUIStrings = map[string]string{
 	"Exit — I'll cd into a project first": "Quitter — je vais d'abord aller dans un projet",
 	// Composer placeholder / sidebar toggle hint (SetLanguage used to hardcode
 	// the zh copy outside the catalog).
-	"Message or /command…  (enter send · ctrl+j newline · ctrl+p palette)": "Message ou /commande…  (Enter envoie · ctrl+j saut de ligne · ctrl+p palette)",
+	"Message or /command…  (enter send · ctrl+j newline · ctrl+p palette)": "Message ou /commande…  (Enter envoie · ctrl+j ligne · ctrl+p palette)",
 	"%s · %d image(s) attached": "%s · %d image(s) jointe(s)",
 	"ctrl+b sidebar":            "ctrl+b barre latérale",
 	// Command palette titles that were not cataloged (descriptions stay English, L1b).
@@ -1078,6 +1078,9 @@ var frUIStrings = map[string]string{
 	"Language change failed: ":                             "Échec du changement de langue : ",
 	"Language: ":                                           "Langue : ",
 	"Language changed to %s (from remote)":                 "Langue modifiée en %s (à distance)",
+	// L2b a3: the /lang confirmation is one catalog key; %s is the language's own name
+	// and the sentence fits one 76-column row at 80 columns in every language.
+	"Language set to %s (some panel text may remain English).":                                                     "Langue de l'interface : %s (certains textes restent en anglais).",
 	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "La langue doit être l'une de en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (les catalogues que cette interface affiche).",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s est le point de terminaison actif - changez d'abord avec /model",
