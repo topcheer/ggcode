@@ -95,7 +95,11 @@ func TestCommandJobManagerWriteInputFailsForStoppedJob(t *testing.T) {
 	mgr := NewCommandJobManager(t.TempDir())
 	t.Cleanup(func() { mgr.ShutdownAll(5 * time.Second) })
 
-	started, err := mgr.Start(context.Background(), "printf 'done\\n'", false, 5*time.Second)
+	// Shell-neutral on purpose: on Windows the production runner resolves
+	// to PowerShell (DetectShell: powershell > git-bash > bash), where the
+	// POSIX printf builtin does not exist - the job would end "failed"
+	// before the status check (the Windows rig's 10/10 on this test).
+	started, err := mgr.Start(context.Background(), "echo done", false, 5*time.Second)
 	if err != nil {
 		t.Fatalf("start command job: %v", err)
 	}

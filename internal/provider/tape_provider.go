@@ -201,13 +201,14 @@ func (t *TapeProvider) take(key string) *llmTapeEntry {
 func (t *TapeProvider) append(e *llmTapeEntry) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.file == nil {
+		// Closed (Close) or a replay-mode tape: nothing to record into -
+		// decide before marshaling (review of record on #6260).
+		return
+	}
 	line, err := json.Marshal(e)
 	if err != nil {
 		debug.Log("provider", "%s record: marshal: %v", llmTapeEnv, err)
-		return
-	}
-	if t.file == nil {
-		// Closed (Close) or a replay-mode tape: nothing to record into.
 		return
 	}
 	if _, err := t.file.Write(append(line, '\n')); err != nil {
