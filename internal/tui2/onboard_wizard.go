@@ -81,15 +81,23 @@ var onboardLanguages = []struct {
 
 var onboardProtocols = []string{"openai", "anthropic", "ollama"}
 
-// onboardModes lists the permission modes with their wizard descriptions: the
-// English description is the catalog key, the zh text the inline fallback.
+// rootPadding frames the step card: one blank row above and below it, two
+// columns on each side. onboardCardWidth reads the horizontal part.
+var rootPadding = core.Symmetric(1, 2)
+
+// onboardModes lists the permission modes with the label and the description
+// the picker and the review show. Label and description are catalog keys
+// ("Supervised" / "Bypass" are the shell's mode names too), the zh text the
+// inline fallback.
 var onboardModes = []struct {
-	value string
-	desc  string
-	zh    string
+	value   string
+	label   string
+	labelZh string
+	desc    string
+	descZh  string
 }{
-	{"supervised", "Ask before risky tools", "高风险工具执行前询问"},
-	{"bypass", "Auto-approve safe edits, warn on dangerous", "自动批准安全编辑，危险操作仍警告"},
+	{"supervised", "Supervised", "监督模式", "Ask before risky tools", "高风险工具执行前询问"},
+	{"bypass", "Bypass", "绕过模式", "Auto-approve safe edits, warn on dangerous", "自动批准安全编辑，危险操作仍警告"},
 }
 
 type onboardWizard struct {
@@ -108,6 +116,10 @@ type onboardWizard struct {
 	apiKey         string
 	model          string
 	mode           string
+
+	// screenW is the terminal width the app's resize hook last reported; the
+	// step card's width derives from it (cardWidth).
+	screenW int
 
 	mu     sync.Mutex
 	result *OnboardSelection
@@ -211,8 +223,53 @@ func newOnboardWizard(cfg *config.Config, screen tcell.Screen) (*opentui.App, *o
 	km := w.app.Keymap()
 	km.Bind("esc", "onboard.back")
 	km.On("onboard.back", w.back)
+	// The card's width follows the terminal width (cardWidth). The hook runs
+	// before the first frame with the real size and again on every resize,
+	// where App.Size would still report the previous frame's buffer.
+	w.app.OnResize(func(width, _ int) {
+		w.screenW = width
+		w.render()
+	})
 	w.render()
 	return w.app, w
+}
+
+// onboardCardDesignWidth is the step card's width on a terminal that fits it;
+// a narrower terminal gets 96% of the root's inner width instead.
+const onboardCardDesignWidth = 84
+
+// cardWidth is the width render() gives the step card: onboardCardWidth of
+// the terminal width the resize hook reported, or of App.Size before the
+// first report. The explicit width takes the place of the MaxWidth clamp:
+// go-opentui measures a node's children at its explicit Width and clamps the
+// outer size afterwards, so an 84-wide card clamped to 72 on an 80-column
+// terminal was measured at 78 columns but drawn at 66. A subtitle that fit
+// 78 but wrapped at 66 (the en API-key prompt; the ja and ko ones) then drew
+// a line the card had not reserved and the hint row landed on the bottom
+// border (L2b F1 N4). With the clamped width set up front, measure and draw
+// see the same column count at every width; MaxWidth stays as the guard for
+// a width that has not caught up with a resize yet.
+func (w *onboardWizard) cardWidth() int {
+	screenW := w.screenW
+	if screenW <= 0 {
+		screenW, _ = w.app.Size()
+	}
+	return onboardCardWidth(screenW)
+}
+
+// onboardCardWidth is the step card's width on a screenW-column terminal: the
+// design width, or 96% of the root's inner width (the root pads two columns
+// on each side) - the value MaxWidth clamps the card to - whichever is smaller.
+func onboardCardWidth(screenW int) int {
+	if screenW <= 0 {
+		return onboardCardDesignWidth
+	}
+	inner := max(1, screenW-rootPadding.Horizontal())
+	w := int(float64(inner) * 96 / 100)
+	if w > onboardCardDesignWidth {
+		w = onboardCardDesignWidth
+	}
+	return max(1, w)
 }
 
 func normalizeWizardMode(mode string) string {
@@ -308,7 +365,7 @@ func (w *onboardWizard) render() {
 	root.Style.Height = core.Percent(100)
 	root.Style.Justify = core.JustifyCenter
 	root.Style.AlignItems = core.AlignCenter
-	root.Style.Padding = core.Symmetric(1, 2)
+	root.Style.Padding = rootPadding
 	root.DrawFunc = func(n *core.Node, ctx *core.DrawContext) {
 		ctx.Fill(n.Bounds, core.Style{Bg: th.Bg})
 	}
@@ -318,7 +375,7 @@ func (w *onboardWizard) render() {
 		Border:      true,
 		BorderStyle: core.Style{Fg: th.Accent},
 	})
-	card.Style.Width = core.Px(84)
+	card.Style.Width = core.Px(w.cardWidth())
 	card.Style.MaxWidth = core.Percent(96)
 	card.Style.Direction = core.Column
 	card.Style.Padding = core.Symmetric(1, 2)
@@ -483,7 +540,7 @@ func (w *onboardWizard) render() {
 		items := make([]widgets.SelectItem, 0, len(onboardModes))
 		idx := 0
 		for i, m := range onboardModes {
-			items = append(items, widgets.SelectItem{ID: m.value, Label: m.value, Description: w.tr(m.desc, m.zh)})
+			items = append(items, widgets.SelectItem{ID: m.value, Label: w.tr(m.label, m.labelZh), Description: w.tr(m.desc, m.descZh)})
 			if m.value == w.mode {
 				idx = i
 			}
@@ -600,9 +657,33 @@ func (w *onboardWizard) summaryText() string {
 		key = w.tr("(new key)", "（新 Key）")
 	}
 	fmt.Fprintf(&b, "%s: %s\n", w.tr("API key", "API Key"), key)
-	fmt.Fprintf(&b, "%s: %s\n", w.tr("Mode", "权限模式"), w.mode)
-	fmt.Fprintf(&b, "%s: %s\n", w.tr("Language", "语言"), w.lang)
+	fmt.Fprintf(&b, "%s: %s\n", w.tr("Mode", "权限模式"), w.modeLabel())
+	fmt.Fprintf(&b, "%s: %s\n", w.tr("Language", "语言"), onboardLanguageName(w.lang))
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// modeLabel is the review's name for the chosen permission mode: the catalog
+// label the picker shows ("Supervised" / "监督模式" ...), the stored value
+// itself for a mode the wizard does not list.
+func (w *onboardWizard) modeLabel() string {
+	for _, m := range onboardModes {
+		if m.value == w.mode {
+			return w.tr(m.label, m.labelZh)
+		}
+	}
+	return w.mode
+}
+
+// onboardLanguageName is the native name the language picker shows for a
+// wizard language code (English, 简体中文, ...), the code itself if it is not
+// one of the offered rows. Native names are deliberately untranslated.
+func onboardLanguageName(code string) string {
+	for _, l := range onboardLanguages {
+		if l.code == code {
+			return l.name
+		}
+	}
+	return code
 }
 
 func (w *onboardWizard) selection() *OnboardSelection {
