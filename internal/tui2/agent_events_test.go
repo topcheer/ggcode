@@ -133,6 +133,47 @@ func TestEmitAgentDoneExactlyOncePerID(t *testing.T) {
 	}
 }
 
+// D9-3: ResetAgentDone re-arms the per-ID dedupe so a teammate that starts a
+// second task can complete again at the sink, while the replay of the first
+// task stays collapsed. The reset is inert for an unknown or blank ID and
+// must not panic on a nil shell or a shell without a sink.
+func TestResetAgentDoneRearmsDedupe(t *testing.T) {
+	sink := &recordingAgentSink{}
+	sh := &Shell{}
+	sh.SetAgentEventSink(sink.fn)
+
+	sh.EmitAgentDone("tm-1", "task 1", false)
+	sh.EmitAgentDone("tm-1", "task 1 replay", false) // cancel + backfill: dropped
+	sh.ResetAgentDone("tm-1")
+	sh.EmitAgentDone("tm-1", "task 2", false)
+	sh.ResetAgentDone("tm-never-recorded") // no-op
+	sh.ResetAgentDone("")                  // no-op
+	sh.ResetAgentDone("  ")                // no-op
+
+	got := sink.snapshot()
+	want := []provider.SubagentEvent{
+		{ID: "tm-1", Result: "task 1"},
+		{ID: "tm-1", Result: "task 2"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("emitted %d done events, want %d", len(got), len(want))
+	}
+	for i, ev := range got {
+		if ev.Type != provider.StreamEventSubagentDone {
+			t.Errorf("event %d type = %v, want subagent_done", i, ev.Type)
+			continue
+		}
+		if ev.Subagent == nil || *ev.Subagent != want[i] {
+			t.Errorf("event %d subagent = %+v, want %+v", i, ev.Subagent, want[i])
+		}
+	}
+
+	// A nil shell and a shell without a sink must not panic.
+	var nilShell *Shell
+	nilShell.ResetAgentDone("tm-1")
+	(&Shell{}).ResetAgentDone("tm-1")
+}
+
 func TestEmitAgentDoneConcurrentExactlyOnce(t *testing.T) {
 	sink := &recordingAgentSink{}
 	sh := &Shell{}

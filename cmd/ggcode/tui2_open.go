@@ -3746,6 +3746,14 @@ func openTUIAgentContext(subMgr *subagent.Manager, swarmMgr *swarm.Manager, agen
 // streamed text is a delta, and only an idle carrying a task result closes the
 // teammate's stream (done). Other lifecycle events stay TUI-only; reconnect
 // snapshots are workstream 5b2.
+//
+// teammate_working is the one lifecycle event that touches the fan-out: it
+// emits no frame but re-arms the shell's done dedupe for that teammate (D9-3).
+// A teammate ID is stable across tasks and the manager emits teammate_working
+// before every task (internal/swarm/idle_runner.go), so this is what lets the
+// SECOND task's completion reach the WebUI - before it, only the first task
+// ever produced a subagent_done frame. A replayed idle for the same task has
+// no teammate_working in between and is still deduplicated.
 func emitSwarmAgentEvent(sh *tui2.Shell, ev swarm.Event) {
 	if sh == nil {
 		return
@@ -3753,6 +3761,8 @@ func emitSwarmAgentEvent(sh *tui2.Shell, ev swarm.Event) {
 	switch ev.Type {
 	case "teammate_text":
 		sh.EmitAgentDelta(ev.TeammateID, "text", ev.Result)
+	case "teammate_working":
+		sh.ResetAgentDone(ev.TeammateID)
 	case "teammate_idle":
 		if ev.Result != "" {
 			sh.EmitAgentDone(ev.TeammateID, ev.Result, ev.Error != nil)
