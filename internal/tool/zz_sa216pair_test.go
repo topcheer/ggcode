@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIssue3293_ClonePreservesSecLedger(t *testing.T) {
@@ -58,11 +59,19 @@ func TestIssue3294_StartCommandDenialsRecorded(t *testing.T) {
 
 	ledger := &SecurityLedger{}
 	tk := StartCommandTool{Manager: NewCommandJobManager(t.TempDir()), Policy: newBypassPolicy(), SecLedger: ledger}
+	defer tk.Manager.ShutdownAll(10 * time.Second)
 	if _, err := tk.Execute(context.Background(), mustJSON3294(t, map[string]any{"command": blockCmd})); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tk.Execute(context.Background(), mustJSON3294(t, map[string]any{"command": askProbeCmd})); err != nil {
 		t.Fatal(err)
+	}
+	// The bypass path STARTED the probe as a real job (a PowerShell spawn on
+	// Windows, ~300 ms under load). Reap it before t.TempDir's cleanup, or the
+	// cleanup races the live process's handles on Windows - the rig's 1-in-3
+	// flake (#6248 review item 7); ShutdownAll waits on the job's done channel.
+	if reaped := tk.Manager.ShutdownAll(10 * time.Second); reaped != 1 {
+		t.Logf("ShutdownAll reaped %d job(s), want the one the bypass path started", reaped)
 	}
 	events := ledgerEvents3294(ledger)
 	kinds := map[string]int{}
