@@ -9,8 +9,11 @@ import (
 // probe_context configured the proactive context probe that v1.3.311 removes
 // and was dropped from every config struct (D9-hygiene). The YAML loader is
 // non-strict, so a leftover key in ggcode.yaml is simply ignored; this pin
-// turns red the moment a field or yaml key with that name is added back
-// anywhere in the Config tree.
+// turns red the moment a field with that name comes back anywhere in the
+// Config tree - under a yaml, json or js tag (the desktop settings model is
+// generated from the json tags, so a json-only revival would reach users
+// too) or as the Go field name itself. Fields the loader cannot see
+// (yaml:"-") are skipped first: they are not config keys.
 func TestConfigHasNoProbeContextKey(t *testing.T) {
 	var walk func(rt reflect.Type, seen map[reflect.Type]bool) string
 	walk = func(rt reflect.Type, seen map[reflect.Type]bool) string {
@@ -26,12 +29,16 @@ func TestConfigHasNoProbeContextKey(t *testing.T) {
 			seen[rt] = true
 			for i := 0; i < rt.NumField(); i++ {
 				f := rt.Field(i)
-				tag := strings.Split(f.Tag.Get("yaml"), ",")[0]
-				if tag == "probe_context" || f.Name == "ProbeContext" {
-					return rt.Name() + "." + f.Name
-				}
 				if f.Tag.Get("yaml") == "-" {
 					continue
+				}
+				for _, kind := range []string{"yaml", "json", "js"} {
+					if strings.Split(f.Tag.Get(kind), ",")[0] == "probe_context" {
+						return rt.Name() + "." + f.Name + " (" + kind + " tag)"
+					}
+				}
+				if f.Name == "ProbeContext" {
+					return rt.Name() + "." + f.Name
 				}
 				if hit := walk(f.Type, seen); hit != "" {
 					return hit
