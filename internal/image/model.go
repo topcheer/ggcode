@@ -30,26 +30,40 @@ const ModelImageJPEGQuality = 70
 // image, and the endpoints downscale large images server-side anyway, so the
 // pixels above the cap are paid for and never seen.
 //
-// Formats that cannot be transcoded faithfully pass through unchanged: GIF
-// (the animation would be lost) and WebP (no decoder is registered), as does
-// anything that fails to decode or encode - a read must never lose an image
-// because of the compression step. Transparency is flattened onto white, since
-// JPEG has no alpha channel. An image whose MIME is empty is sniffed first.
+// A JPEG that already fits (long edge within the cap, upright) is returned as
+// is: re-encoding it would only lose quality, and it keeps the step
+// idempotent where an image fitted at one entry point passes another
+// (IM attachments are fitted on arrival and again at the tool-result choke
+// point). Formats that cannot be transcoded faithfully pass through unchanged:
+// GIF (the animation would be lost) and WebP (no decoder is registered), as
+// does anything that fails to decode or encode - a read must never lose an
+// image because of the compression step. The format is taken from the bytes,
+// not the declared MIME, so a GIF mislabelled image/png still passes through.
+// EXIF orientation is baked into the pixels first; transparency is flattened
+// onto white, since JPEG has no alpha channel. An image whose MIME is empty
+// is sniffed first.
 func FitForModel(img Image) Image {
 	if len(img.Data) == 0 {
 		return img
 	}
-	mime := img.MIME
-	if mime == "" {
-		mime = DetectMIME(img.Data)
+	if sniffed := DetectMIME(img.Data); sniffed != "" {
+		img.MIME = sniffed
 	}
-	switch mime {
+	switch img.MIME {
 	case MIMEGIF, MIMEWEBP:
 		return img
 	}
 	src, _, err := goimage.Decode(bytes.NewReader(img.Data))
 	if err != nil {
-		debug.Log("image", "FitForModel: %s body does not decode (%v); passing the original through", mime, err)
+		debug.Log("image", "FitForModel: %s body does not decode (%v); passing the original through", img.MIME, err)
+		return img
+	}
+	upright := true
+	if o := exifOrientation(img.Data); o >= 2 && o <= 8 {
+		src = orientImage(src, o)
+		upright = false
+	}
+	if w, h := src.Bounds().Dx(), src.Bounds().Dy(); upright && img.MIME == MIMEJPEG && max(w, h) <= ModelImageMaxEdge {
 		return img
 	}
 	flat := flattenOnWhite(src)
@@ -84,6 +98,12 @@ func FitForModelBase64(mime, b64 string) (string, string) {
 	}
 	out := FitForModel(Image{Data: data, MIME: mime})
 	if out.MIME != MIMEJPEG || bytes.Equal(out.Data, data) {
+		// Unchanged bytes; the MIME is the sniffed one when the bytes could be
+		// identified, so a mislabelled body reaches the provider under its
+		// real type.
+		if out.MIME != "" {
+			return out.MIME, b64
+		}
 		return mime, b64
 	}
 	return out.MIME, base64.StdEncoding.EncodeToString(out.Data)

@@ -112,3 +112,14 @@ func TestLLMCallRealImageIsFittedForModel(t *testing.T) {
 		t.Fatalf("encoded body = %s %dx%d, want jpeg 800x400", format, w, h)
 	}
 }
+
+// mobile observe screenshots (imageResult) reach the model fitted.
+func TestMobileObserveImageResultIsFittedForModel(t *testing.T) {
+	res := imageResult(fitTestPNG(t, 1600, 400), "png", 0, "desc")
+	if res.Images[0].MIME != "image/jpeg" {
+		t.Fatalf("MIME = %q, want image/jpeg", res.Images[0].MIME)
+	}
+	if format, w, h := jpegDimsOf(t, res.Images[0].Base64); format != "jpeg" || w != 800 || h != 200 {
+		t.Fatalf("encoded body = %s %dx%d, want jpeg 800x200", format, w, h)
+	}
+}

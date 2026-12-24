@@ -1133,7 +1133,10 @@ func (b *Browser) doScreenshot(ctx context.Context, profile, session, selector s
 		}
 	}
 
-	content := fmt.Sprintf("Screenshot captured (%d bytes, PNG). The image is included as an image block for visual analysis.", len(buf))
+	// The file on disk keeps the full-resolution PNG; only the model-bound
+	// copy is fitted (long edge capped, JPEG - see image.FitForModel).
+	fitted := image.FitForModel(image.Image{Data: buf, MIME: image.MIMEPNG})
+	content := fmt.Sprintf("Screenshot captured (%dx%d %s, %d bytes). The image is included as an image block for visual analysis.", fitted.Width, fitted.Height, fitted.MIME, len(fitted.Data))
 	if outputPath != "" {
 
 		abs, err := filepath.Abs(outputPath)
@@ -1148,9 +1151,6 @@ func (b *Browser) doScreenshot(ctx context.Context, profile, session, selector s
 		}
 		content += fmt.Sprintf(" Saved to: %s", abs)
 	}
-	// The file on disk keeps the full-resolution PNG; only the model-bound
-	// copy is fitted (long edge capped, JPEG - see image.FitForModel).
-	fitted := image.FitForModel(image.Image{Data: buf, MIME: image.MIMEPNG})
 	return Result{
 		Content: content,
 		Images:  []ResultImage{{MIME: fitted.MIME, Base64: base64.StdEncoding.EncodeToString(fitted.Data)}},

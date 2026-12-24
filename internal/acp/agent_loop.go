@@ -15,6 +15,7 @@ import (
 	"github.com/topcheer/ggcode/internal/checkpoint"
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/debug"
+	imagepkg "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/memory"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -617,7 +618,9 @@ func acpToProviderContent(blocks []ContentBlock) []provider.ContentBlock {
 		case "text":
 			out = append(out, provider.TextBlock(b.Text))
 		case "image":
-			out = append(out, provider.ImageBlock(b.ImageMIME, b.ImageData))
+			// Model-bound copy: long edge capped, JPEG (see image.FitForModel).
+			mime, data := imagepkg.FitForModelBase64(b.ImageMIME, b.ImageData)
+			out = append(out, provider.ImageBlock(mime, data))
 		case "tool_use":
 			out = append(out, provider.ContentBlock{
 				Type:     "tool_use",
