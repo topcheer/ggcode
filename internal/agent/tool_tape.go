@@ -110,6 +110,7 @@ func toolResultFromEntry(e toolreplay.Entry) (tool.Result, error) {
 				Width:      img.Width,
 				Height:     img.Height,
 				SourcePath: img.SourcePath,
+				NoFit:      img.NoFit,
 			})
 		}
 	}
@@ -141,6 +142,7 @@ func (a *Agent) recordToolCall(ctx context.Context, name string, args json.RawMe
 			Width:      img.Width,
 			Height:     img.Height,
 			SourcePath: img.SourcePath,
+			NoFit:      img.NoFit,
 		})
 	}
 	if err != nil {

@@ -35,6 +35,11 @@ type ResultImage struct {
 	Width      int    `json:"width"`
 	Height     int    `json:"height"`
 	SourcePath string `json:"source_path"`
+	// NoFit mirrors tool.ResultImage.NoFit: an observation shot whose result
+	// text carries coordinates in the image's pixel space must reach the
+	// model exactly as recorded - a replay that dropped the flag would let
+	// the choke point refit the picture under the replayed coordinates.
+	NoFit bool `json:"no_fit,omitempty"`
 }
 
 type Tape struct {
