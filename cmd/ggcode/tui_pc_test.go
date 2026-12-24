@@ -427,6 +427,32 @@ func TestTuiPCCreateWithTheRelayDownCarriesNoPayload(t *testing.T) {
 	}
 }
 
+// The host's LastError is redacted before it reaches the page (the
+// PCInfo.LastError contract, backend.go): the adapter publishes its error
+// verbatim (a relay may echo a key-shaped value), the page gets the sentence
+// with the value masked in place (L2b d1). Mutation: infos() hands out
+// st.LastError unredacted -> the secret assertion fails.
+func TestTuiPCInfosRedactsLastError(t *testing.T) {
+	pc, mgr, _ := pcHostSetup(t, true)
+	secret := "sk-" + strings.Repeat("a", 24)
+	mgr.PublishAdapterState(im.AdapterState{
+		Name: "privateclaw", Platform: im.PlatformPrivateClaw, Status: "error",
+		LastError: "dial wss://relay.example/ws/provider failed: " + secret,
+	})
+	info := pc.infos()
+	if info.Status != "error" || info.Adapter != "privateclaw" {
+		t.Fatalf("infos after the error state = %+v, want the error state for privateclaw", info)
+	}
+	if strings.Contains(info.LastError, secret) {
+		t.Fatalf("LastError carries the relay secret unmasked: %q", info.LastError)
+	}
+	// security.RedactForDisplay keeps the first and last four characters.
+	masked := "sk-a" + strings.Repeat("*", len(secret)-8) + "aaaa"
+	if want := "dial wss://relay.example/ws/provider failed: " + masked; info.LastError != want {
+		t.Fatalf("LastError = %q, want %q", info.LastError, want)
+	}
+}
+
 // ensure() starts the configured adapter through StartNamedAdapter (the legacy
 // page only knew StartPCAdapterOnly, which skips when a privateclaw adapter
 // is configured - the configured-but-unbound gap) and otherwise the builtin,
