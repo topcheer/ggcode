@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/opentui"
@@ -122,9 +124,19 @@ func TestBareLiteralsRoutedThroughCatalogZh(t *testing.T) {
 // statusRaw). The fmt.Sprintf status sites (branches.go "Switched to %s",
 // agents.go "Agent failed: %s", cmd/ggcode's TrUI "Switched to %s") keep their
 // inner trUI: the catalog is an exact-key map and the formatted sentence is
-// never a key, so there the inner call is what translates. Mutation: the inner
-// trUI back at either lifecycle site -> the zh line stays Chinese after the
-// switch to ja -> RED.
+// never a key, so there the inner call is what translates.
+//
+// Both lifecycle sites are pinned on the live switch (F2 #6274 note 1). The
+// old test observed only "Update failed" after a switch, so the inner trUI
+// re-added at "Preparing update" survived it. Slash dispatch and the apply
+// hook run on the UI goroutine, so the hook is the switch seam: it reports
+// the line it found (raw and rendered), waits for the test to read it, makes
+// the switch itself (the SetLanguage call the old test posted from outside)
+// and reports the line again - this is the in-flight "Preparing update" line
+// re-rendered in the new language - before failing as before. Mutation: the
+// inner trUI back at "Preparing update" -> statusRaw holds the zh text, which
+// SetLanguage cannot re-translate -> the in-flight and ja assertions RED; back
+// at "Update failed" -> statusRaw holds the ja text -> the key assertion RED.
 func TestUpdateStatusFollowsALiveLanguageSwitch(t *testing.T) {
 	for lang, cat := range catalogs {
 		for _, key := range []string{"Preparing update", "Update failed"} {
@@ -137,28 +149,64 @@ func TestUpdateStatusFollowsALiveLanguageSwitch(t *testing.T) {
 			}
 		}
 	}
+	type line struct{ raw, text string }
+	found := make(chan line, 1)    // the line the hook found when the apply began
+	switched := make(chan line, 1) // the same line after the live switch
+	release := make(chan struct{}) // the test reads, then lets the apply finish
+	var releaseOnce sync.Once
+	letFinish := func() { releaseOnce.Do(func() { close(release) }) }
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
-	sh := New(Options{
+	var sh *Shell
+	sh = New(Options{
 		App: app, SessionName: "status-lang", Backend: &fakeBackend{}, Language: "zh",
-		OnUpdateApply: func() (string, error) { return "", errors.New("download: 503") },
+		OnUpdateApply: func() (string, error) {
+			found <- line{raw: sh.statusRaw, text: sh.statusText.Value}
+			<-release
+			sh.SetLanguage("ja")
+			switched <- line{raw: sh.statusRaw, text: sh.statusText.Value}
+			return "", errors.New("download: 503")
+		},
 	})
 	stop := startRun(t, app)
 	defer stop()
+	// Deferred after stop, so it runs first: on a failure path the hook must not
+	// stay parked on the gate (the UI goroutine would never reach Quit).
+	defer letFinish()
 	waitStripped(t, app, sim, zhUIStrings["Ask a question or describe a task"])
 	typeAndEnter(sim, "/update")
+	read := func(ch chan line, what string) line {
+		t.Helper()
+		select {
+		case l := <-ch:
+			return l
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for the apply hook to report %s", what)
+			return line{}
+		}
+	}
+	// In flight: the zh line as set, and the catalog key behind it.
+	if got := read(found, "the in-flight line"); got.raw != "Preparing update" || got.text != zhUIStrings["Preparing update"] {
+		t.Fatalf("preparing line in flight = raw %q / text %q, want the key and the zh value %q", got.raw, got.text, zhUIStrings["Preparing update"])
+	}
+	letFinish()
+	// The live switch re-renders the preparing line in the new language.
+	if got := read(switched, "the switched line"); got.raw != "Preparing update" || got.text != jaUIStrings["Preparing update"] {
+		t.Fatalf("preparing line after the switch to ja = raw %q / text %q, want the key and the ja value %q", got.raw, got.text, jaUIStrings["Preparing update"])
+	}
 	waitForUI(t, app, "update failure toast", func() bool { return lastToastText(sh) == sh.trUI("Update failed") })
-	// At set time the zh line reads as before (the test above pins it too).
-	if got := uiEval(t, app, func() string { return sh.statusText.Value }); got != zhUIStrings["Update failed"] {
-		t.Fatalf("zh status after a failed update = %q, want %q", got, zhUIStrings["Update failed"])
+	// The failure line follows the same rule in the switched language: the
+	// rendered ja value over the raw key (what SetLanguage re-translates).
+	if got, want := uiEval(t, app, func() string { return sh.statusText.Value }), jaUIStrings["Update failed"]; got != want {
+		t.Fatalf("status after a failed update in ja = %q, want %q", got, want)
 	}
 	if got := uiEval(t, app, func() string { return sh.statusRaw }); got != "Update failed" {
 		t.Fatalf("statusRaw holds %q, want the catalog key (what SetLanguage re-translates)", got)
 	}
-	// A live switch re-renders the line in the new language.
-	uiEval(t, app, func() bool { sh.SetLanguage("ja"); return true })
-	if got, want := uiEval(t, app, func() string { return sh.statusText.Value }), jaUIStrings["Update failed"]; got != want {
-		t.Fatalf("status after the switch to ja = %q, want %q", got, want)
+	// And a later live switch re-renders that line too.
+	uiEval(t, app, func() bool { sh.SetLanguage("zh"); return true })
+	if got, want := uiEval(t, app, func() string { return sh.statusText.Value }), zhUIStrings["Update failed"]; got != want {
+		t.Fatalf("status after the switch back to zh = %q, want %q", got, want)
 	}
 }
 
