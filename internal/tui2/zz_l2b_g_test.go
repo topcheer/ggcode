@@ -3,6 +3,8 @@ package tui2
 import (
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -73,22 +75,94 @@ func TestSwitchedToToastLocalizedZh(t *testing.T) {
 // mixes registers on one screen (the login-timeout line and the four "switch
 // with /model first" refusals used to end in "하세요"). Every sentence of a
 // value is checked (the /lang confirmation carries a parenthetical after its
-// full stop) against every 해요체 ending - 어요 / 아요 / 여요 / 해요 / 하세요
-// / 보세요 / 주세요 / 가세요 / 오세요 / 이세요 - so "...전환했어요. (일부 ...)"
-// and "...전환했어요)" are caught as well: sentence closers (brackets,
-// quotes) are trimmed from the end of each segment before the suffix check.
+// full stop) against every 해요체 ending, so "...전환했어요. (일부 ...)" and
+// "...전환했어요)" are caught as well: sentence closers are trimmed from the
+// end of each segment before the suffix check.
 func TestKOCatalogUsesFormalImperative(t *testing.T) {
+	for _, offence := range koCatalogHaeYoChe(koUIStrings) {
+		t.Error(offence)
+	}
+}
+
+// koHaeYoChe reports whether a Korean UI string ends any of its sentences in
+// a 해요체 ending, and returns that segment with the ending. Sentences split
+// on ". ! ?". The closers trimmed from a segment's end are the half-width and
+// full-width brackets and quotes and the CJK brackets: "...전환했어요)" and
+// "...해제했어요）" are offences too (L2b F1 NB5: the cutset lacked the
+// full-width ）］｝, so a value ending in a full-width paren evaded the pin).
+// The endings are the plain 어요 / 아요 / 여요 / 해요 and the generic -(으)세요,
+// which covers 하세요 / 보세요 / 주세요 / 가세요 / 오세요 / 이세요 and any stem the
+// old enumerated list did not name ("누르세요"); the 합니다체 forms end in
+// 십시오 / 습니다 and never in 세요, so the generic suffix raises no false
+// positive.
+func koHaeYoChe(v string) (seg, suffix string, found bool) {
 	sentenceEnd := func(r rune) bool { return r == '.' || r == '!' || r == '?' }
-	closers := ")]})〕』」》”’\"\\ "
-	for k, v := range koUIStrings {
-		for _, seg := range strings.FieldsFunc(v, sentenceEnd) {
-			seg = strings.TrimRight(strings.TrimSpace(seg), closers)
-			for _, suffix := range []string{"어요", "아요", "여요", "해요", "하세요", "보세요", "주세요", "가세요", "오세요", "이세요"} {
-				if strings.HasSuffix(seg, suffix) {
-					t.Errorf("ko %q = %q ends a sentence in the 해요체 %q; use the 합니다체 form", k, v, suffix)
-					break
-				}
+	const closers = ")]})〕』」》”’\"\\ ）］｝"
+	for _, s := range strings.FieldsFunc(v, sentenceEnd) {
+		s = strings.TrimRight(strings.TrimSpace(s), closers)
+		for _, suffix := range []string{"어요", "아요", "여요", "해요", "세요"} {
+			if strings.HasSuffix(s, suffix) {
+				return s, suffix, true
 			}
+		}
+	}
+	return "", "", false
+}
+
+// koCatalogHaeYoChe lists the 해요체 endings in a Korean catalog, one line
+// per offending value in the pin's wording, sorted so the report is stable.
+func koCatalogHaeYoChe(cat map[string]string) []string {
+	var offences []string
+	for k, v := range cat {
+		if seg, suffix, found := koHaeYoChe(v); found {
+			offences = append(offences, fmt.Sprintf("ko %q = %q ends a sentence in the 해요체 %q (%q); use the 합니다체 form", k, v, suffix, seg))
+		}
+	}
+	sort.Strings(offences)
+	return offences
+}
+
+// TestKOCatalogPinClosersAndSeuyoForms pins the pin itself (L2b F1 NB5): the
+// full-width closers ）］｝ are trimmed, every -(으)세요 form is an offence
+// through the generic 세요 suffix - the ones the old list named and the ones
+// it did not - the plain 어요 / 아요 / 여요 / 해요 stay, and the 합니다체 forms
+// pass even behind a full-width closer. Each case runs through the catalog
+// loop the real pin uses, so a one-entry catalog stands in for a value that
+// slips into koUIStrings. Mutations: drop ）］｝ from the cutset -> the three
+// full-width cases RED; replace 세요 with the old enumerated list ->
+// "누르세요" RED; drop the 세요 check -> "보세요" and "누르세요" RED.
+func TestKOCatalogPinClosersAndSeuyoForms(t *testing.T) {
+	for _, tc := range []struct {
+		name, value, suffix string
+		offence             bool
+	}{
+		{"full-width paren closer", "설정을 해제했어요）", "어요", true},
+		{"full-width bracket closer", "설정을 해제했어요］", "어요", true},
+		{"full-width brace closer", "설정을 해제했어요｝", "어요", true},
+		{"half-width paren closer", "전환했어요)", "어요", true},
+		{"parenthetical after the full stop", "전환했어요. (일부 세션은 제외)", "어요", true},
+		{"아요", "취소됐아요", "아요", true},
+		{"여요", "그렇게 하여요", "여요", true},
+		{"해요", "완료해요", "해요", true},
+		{"하세요", "먼저 로그인하세요", "세요", true},
+		{"보세요", "도움말을 보세요", "세요", true},
+		{"-(으)세요 the old list did not name", "Enter를 누르세요", "세요", true},
+		{"-(으)세요 behind a full-width paren", "저장하세요）", "세요", true},
+		{"합니다체 imperative", "먼저 세션을 여십시오", "", false},
+		{"합니다체 declarative", "전환했습니다", "", false},
+		{"합니다체 behind a full-width paren", "해제했습니다）", "", false},
+		{"합니다체 with a parenthetical", "전환했습니다. (일부 세션은 제외)", "", false},
+		{"noun phrase", "API 키", "", false},
+		{"합니다체 in a longer sentence", "변경 사항을 기록합니다", "", false},
+	} {
+		got := koCatalogHaeYoChe(map[string]string{"k": tc.value})
+		switch {
+		case tc.offence && len(got) != 1:
+			t.Errorf("%s: %q reported %d offences, want one:\n%s", tc.name, tc.value, len(got), strings.Join(got, "\n"))
+		case tc.offence && !strings.Contains(got[0], "해요체 "+strconv.Quote(tc.suffix)):
+			t.Errorf("%s: %q reported %q, want the ending %q", tc.name, tc.value, got[0], tc.suffix)
+		case !tc.offence && len(got) != 0:
+			t.Errorf("%s: %q is 합니다체 but reported:\n%s", tc.name, tc.value, strings.Join(got, "\n"))
 		}
 	}
 }
