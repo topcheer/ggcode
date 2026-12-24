@@ -365,12 +365,11 @@ func (p *tuiPC) action(op string, req tui2.PCRequest) (func() (tui2.PCResult, er
 			defer cancel()
 			adapterName := name
 			if op == "bind" {
-				a, resolved, err := p.ensure(ctx, imCfg, configured)
+				_, resolved, err := p.ensure(ctx, imCfg, configured)
 				if err != nil {
 					return tui2.PCResult{}, err
 				}
 				adapterName = resolved
-				_ = a
 				// The adapter is bound to the workspace first (the /im bind
 				// rule: the binding auto-starts it on later launches), then
 				// the session is selected on it.
