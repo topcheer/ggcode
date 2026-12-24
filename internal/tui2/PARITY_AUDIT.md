@@ -58,7 +58,7 @@ Remaining gaps and owners are tracked in `UX_MATRIX.md`.
 | `/impersonate` | done (opens impersonate workbench) |
 | `/init` | done |
 | `/irc` | superseded-by `/im` (IRC platform wizard) |
-| `/lang` | done (config + settings workbench; tui2 panel strings remain English) |
+| `/lang` | done - ten catalogs (en + zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi) with the full UI key set each (`TestCatalogKeyParity`); help body zh-family only |
 | `/lark` | superseded-by `/im` (Feishu platform wizard) |
 | `/matrix` | superseded-by `/im` (Matrix platform wizard) |
 | `/mattermost` | superseded-by `/im` (Mattermost platform wizard) |
