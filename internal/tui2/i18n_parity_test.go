@@ -167,13 +167,15 @@ func TestCatalogKeyParity(t *testing.T) {
 }
 
 // TestTrUILiteralsAreCatalogued: every trUI("literal") call in the package's
-// non-test sources names a zh catalog key (L2b f2, #6252). A literal that is
-// not a key renders English in every language - the sixteen that had slipped
-// in (the History title, the compaction / busy notices, image-attached, the
-// agents / teams empty states, the IM adapter hints, the workspace label)
-// fell back silently because parity checks the catalogs against each other,
-// never against the call sites. Non-literal arguments (constants such as
-// composerIdlePlaceholder, variables) are pinned by their own tests.
+// non-test sources - and every wizard tr("literal", "zh") call, whose English
+// argument is the catalog key tr looks up first (L2b f3) - names a zh catalog
+// key. A literal that is not a key renders English in every language - the
+// sixteen that had slipped in (the History title, the compaction / busy
+// notices, image-attached, the agents / teams empty states, the IM adapter
+// hints, the workspace label) fell back silently because parity checks the
+// catalogs against each other, never against the call sites. Non-literal
+// arguments (constants such as composerIdlePlaceholder, variables) are pinned
+// by their own tests.
 func TestTrUILiteralsAreCatalogued(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -197,7 +199,7 @@ func TestTrUILiteralsAreCatalogued(t *testing.T) {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "trUI" {
+			if !ok || (sel.Sel.Name != "trUI" && sel.Sel.Name != "tr") {
 				return true
 			}
 			lit, ok := call.Args[0].(*ast.BasicLit)
@@ -210,17 +212,17 @@ func TestTrUILiteralsAreCatalogued(t *testing.T) {
 				return true
 			}
 			if _, ok := zhUIStrings[text]; !ok {
-				missing = append(missing, fset.Position(lit.Pos()).String()+" "+strconv.Quote(text))
+				missing = append(missing, fset.Position(lit.Pos()).String()+" "+sel.Sel.Name+" "+strconv.Quote(text))
 			}
 			return true
 		})
 	}
 	sort.Strings(missing)
 	for _, m := range missing {
-		t.Errorf("trUI literal is not a catalog key: %s", m)
+		t.Errorf("trUI / wizard tr literal is not a catalog key: %s", m)
 	}
 	if len(missing) > 0 {
-		t.Fatalf("%d uncatalogued trUI literals (add the key to all ten catalogs)", len(missing))
+		t.Fatalf("%d uncatalogued trUI / wizard tr literals (add the key to all ten catalogs)", len(missing))
 	}
 }
 
