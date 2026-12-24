@@ -163,6 +163,13 @@ type Agent struct {
 	cascade              modelCascadeState
 	cascadeSavedProvider provider.Provider
 
+	// retiredProviders holds providers that were this agent's provider and
+	// were replaced by SetProvider while something else could still run on
+	// them (RetireProvider); guarded by mu like provider. The owner that
+	// tears the agent down takes them with TakeRetiredProviders to release
+	// what they hold - the LLM tape's record file (agentruntime.CloseLLMTape).
+	retiredProviders []provider.Provider
+
 	// pendingAuditRationale: arg_rationale captured right before
 	// stripArgRationale (#decision-audit); consumed by the next
 	// auditToolResult call and cleared.
@@ -898,6 +905,43 @@ func (a *Agent) Provider() provider.Provider {
 	defer a.mu.Unlock()
 	return a.provider
 }
+
+// RetireProvider records a provider that was this agent's provider and has
+// been, or is about to be, replaced by SetProvider while something else may
+// still run on it: a sub-agent spawned before a model switch keeps the
+// provider it was started with (internal/tool/spawn_agent.go captures the
+// parent's provider at spawn and runs the child on it), so the superseded
+// provider's resources cannot be released at the switch. The agent keeps the
+// reference so the owner that tears it down can release them once nothing
+// runs on them (agentruntime.CloseLLMTape releases the record tape). Nil, the
+// current provider and a duplicate are ignored.
+func (a *Agent) RetireProvider(p provider.Provider) {
+	if p == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if p == a.provider {
+		return
+	}
+	for _, r := range a.retiredProviders {
+		if r == p {
+			return
+		}
+	}
+	a.retiredProviders = append(a.retiredProviders, p)
+}
+
+// TakeRetiredProviders returns the providers RetireProvider recorded, oldest
+// first, and clears the record: the caller takes over their release.
+func (a *Agent) TakeRetiredProviders() []provider.Provider {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := a.retiredProviders
+	a.retiredProviders = nil
+	return out
+}
+
 func (a *Agent) SetReasoningEffort(effort string) bool {
 	return a.setReasoningEffortInternal(effort)
 }

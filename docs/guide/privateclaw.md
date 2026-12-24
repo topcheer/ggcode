@@ -61,6 +61,19 @@ builtin adapter on the next launch. Closing a session also clears the
 selection, even when the relay call fails; a close that cannot reach the relay
 keeps the session (retry later) but still unbinds the workspace.
 
+An adapter is bound to **one workspace at a time** (the `/im` rule): binding
+it here replaces its binding to another workspace, and a live session in that
+other workspace notices the change and stops its adapter. When the bind fails
+here because the session selection could not be written, the workspace binding
+this bind made is rolled back and the adapter is brought back running and
+unbound, so the retry goes through; the error says if undoing that failed
+(the adapter may stay bound to this workspace) or if the adapter could not be
+restarted afterwards (it is unbound but may be stopped). The binding the other
+workspace had is **not** restored in that case: the bind replaced it before the
+session selection was written, and the rollback has no copy to put back. After
+a failed cross-workspace bind, bind again in the other workspace to restore its
+binding.
+
 ## Configuration
 
 PrivateClaw works with zero configuration: without an `im.adapters` entry the
