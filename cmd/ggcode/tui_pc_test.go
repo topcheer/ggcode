@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -450,6 +451,84 @@ func TestTuiPCInfosRedactsLastError(t *testing.T) {
 	masked := "sk-a" + strings.Repeat("*", len(secret)-8) + "aaaa"
 	if want := "dial wss://relay.example/ws/provider failed: " + masked; info.LastError != want {
 		t.Fatalf("LastError = %q, want %q", info.LastError, want)
+	}
+}
+
+// pcSessionWriteRefusingStore is the binding store with one failure seam
+// (L2b d3): while the refused count is positive, Save refuses a binding that
+// names a session - the /pc bind's BindChannel write - so the bind fails
+// after BindAdapterToWorkspace already bound the adapter to the workspace.
+// Every other call (the workspace bind's BindExclusive, the rollback's
+// Delete, the reads) goes through to the file store.
+type pcSessionWriteRefusingStore struct {
+	im.BindingStore
+	refused atomic.Int32
+}
+
+func (s *pcSessionWriteRefusingStore) refuseSessionWrites(n int32) { s.refused.Store(n) }
+
+func (s *pcSessionWriteRefusingStore) Save(b im.ChannelBinding) error {
+	if b.ChannelID != "" && s.refused.Add(-1) >= 0 {
+		return errors.New("session write: bindings file locked")
+	}
+	return s.BindingStore.Save(b)
+}
+
+// A bind whose session write fails after the workspace bind succeeded must
+// not leave the adapter bound to the workspace with no session: the binding
+// this bind created is rolled back (nothing persisted), the adapter is back
+// the way the bind found it - running, with its session rows - so the user
+// can retry, and the error stays the session write's. A workspace binding
+// that predates the bind is not the bind's to undo and survives the same
+// failure (L2b d3). Mutation: drop the rollback -> the first scenario
+// leaves the workspace binding in place -> RED.
+func TestTuiPCBindRollsBackTheWorkspaceBindingWhenTheChannelWriteFails(t *testing.T) {
+	pc, mgr, _ := pcHostSetup(t, true)
+	res := pcCreate(t, pc, "phone", false)
+	fileStore, err := im.NewJSONFileBindingStore(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &pcSessionWriteRefusingStore{BindingStore: fileStore}
+	if err := mgr.SetBindingStore(store); err != nil {
+		t.Fatal(err)
+	}
+	store.refuseSessionWrites(1)
+	_, err = runPC(t, pc, "bind", res.SessionID, "", false)
+	if err == nil || !strings.HasPrefix(err.Error(), "bind session: ") {
+		t.Fatalf("bind with a refused session write = %v, want bind session: ...", err)
+	}
+	if b := pcBindingFor(mgr, "privateclaw"); b != nil {
+		t.Fatalf("the adapter stayed workspace-bound after the failed bind: %+v", b)
+	}
+	if persisted, err := fileStore.List(); err != nil || len(persisted) != 0 {
+		t.Fatalf("persisted bindings after the rollback = %v, %v", persisted, err)
+	}
+	// The rollback stopped the adapter (UnbindAdapter) and brought it back:
+	// the session row is still there for a retry.
+	info := pc.infos()
+	if info.Status == "not running" || len(info.Sessions) != 1 || info.Sessions[0].SessionID != res.SessionID || info.Sessions[0].Bound {
+		t.Fatalf("the adapter must be running and unbound after the rollback: %+v", info)
+	}
+	if _, err := runPC(t, pc, "bind", res.SessionID, "", false); err != nil {
+		t.Fatalf("bind after the store takes writes again: %v", err)
+	}
+	if b := pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != res.SessionID || b.TargetID != res.SessionID {
+		t.Fatalf("binding after the retry = %+v", b)
+	}
+	// Unbind the session: the adapter stays bound to the workspace. That
+	// binding predates the next bind, so a failed session write must leave
+	// it alone.
+	if _, err := runPC(t, pc, "unbind", res.SessionID, "", false); err != nil {
+		t.Fatalf("unbind: %v", err)
+	}
+	store.refuseSessionWrites(1)
+	_, err = runPC(t, pc, "bind", res.SessionID, "", false)
+	if err == nil || !strings.HasPrefix(err.Error(), "bind session: ") {
+		t.Fatalf("bind on a bound adapter with a refused session write = %v, want bind session: ...", err)
+	}
+	if b := pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != "" || b.TargetID != "" {
+		t.Fatalf("the pre-existing workspace binding must survive the failed bind: %+v", b)
 	}
 }
 

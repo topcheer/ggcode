@@ -372,15 +372,26 @@ func (p *tuiPC) action(op string, req tui2.PCRequest) (func() (tui2.PCResult, er
 				adapterName = resolved
 				// The adapter is bound to the workspace first (the /im bind
 				// rule: the binding auto-starts it on later launches), then
-				// the session is selected on it.
+				// the session is selected on it. A workspace binding the
+				// adapter did not have before is this bind's to undo: when the
+				// session write fails the adapter must not stay bound to the
+				// workspace with no session (L2b d3). A binding that predates
+				// the bind is not ours and stays.
+				hadBinding := len(mgr.AdapterBindings(adapterName)) > 0
 				if err := mgr.BindAdapterToWorkspace(adapterName, workspace); err != nil {
 					return tui2.PCResult{}, fmt.Errorf("bind adapter: %w", err)
 				}
 				if _, err := mgr.BindChannel(im.ChannelBinding{
 					Platform: im.PlatformPrivateClaw, Adapter: adapterName, TargetID: req.SessionID, ChannelID: req.SessionID,
 				}); err != nil {
+					if !hadBinding {
+						p.rollbackBind(ctx, imCfg, configured, adapterName)
+					}
 					return tui2.PCResult{}, fmt.Errorf("bind session: %w", err)
 				}
+				// An unmute failure keeps reporting "Bind failed" (owner
+				// decision, L2b d3): the session is bound, but the adapter
+				// stayed muted, so the user does not read it as a success.
 				if mgr.IsMuted(adapterName) {
 					if err := mgr.UnmuteBinding(adapterName); err != nil {
 						return tui2.PCResult{}, fmt.Errorf("unmute: %w", err)
@@ -397,6 +408,24 @@ func (p *tuiPC) action(op string, req tui2.PCRequest) (func() (tui2.PCResult, er
 		}, nil
 	}
 	return nil, fmt.Errorf("unsupported /pc operation %q", op)
+}
+
+// rollbackBind undoes the workspace binding a failed bind created (L2b d3).
+// UnbindAdapter deletes every binding of the adapter - which is why action
+// only calls it for a binding the bind itself made - and stops the adapter,
+// so the adapter is brought back the way the bind found it: running and
+// unbound, its sessions reloaded from the store, so the page keeps its rows
+// and the user can retry. A failure on either step is logged only: the
+// error the page reports stays the session write's.
+func (p *tuiPC) rollbackBind(ctx context.Context, imCfg config.IMConfig, configured, adapterName string) {
+	if uerr := p.manager().UnbindAdapter(adapterName); uerr != nil {
+		debug.Log("tui2-pc", "bind %s: rolling back the workspace binding failed: %v", adapterName, uerr)
+	} else {
+		debug.Log("tui2-pc", "bind %s: session write failed, workspace binding rolled back", adapterName)
+	}
+	if _, _, rerr := p.ensure(ctx, imCfg, configured); rerr != nil {
+		debug.Log("tui2-pc", "bind %s: restarting the adapter after the rollback failed: %v", adapterName, rerr)
+	}
 }
 
 // done is the UI-goroutine finish: after a close the workspace must stop
