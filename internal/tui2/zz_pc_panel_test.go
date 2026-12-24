@@ -649,12 +649,21 @@ func TestPCPanelCloseSucceededButUnbindFailedWarnsInsteadOfFailing(t *testing.T)
 	if len(records) != 2 {
 		t.Fatalf("toasts = %d, want the success toast and the warning: %+v", len(records), records)
 	}
-	// The detail is the done error through pcSafeError - the mapping every /pc
-	// error line uses (a plain error becomes the generic friendly line) - and
-	// the toast carries the warning colour.
-	detail := uiEval(t, app, func() string { return sh.pcSafeError(pcOpClose, doneErr) })
-	if detail == "" || records[0].Message != "Closed, but the workspace was not unbound: "+detail || records[0].Fg != sh.theme.Warning {
-		t.Fatalf("warning toast = %+v, want %q with the done error mapped by pcSafeError (%q)", records[0], pcUnbindWarningKey, detail)
+	// The detail is the unbind error's own text, redacted and scrubbed (L2b N1)
+	// - the host's binding-store error, not a relay's, so it is not run through
+	// the generic friendly mapping that hid it - and the toast carries the
+	// warning colour.
+	detail := uiEval(t, app, func() string { return sh.pcUnbindDetail(doneErr) })
+	if detail != "unbind: store locked" {
+		t.Fatalf("pcUnbindDetail = %q, want the unbind error's text as written", detail)
+	}
+	// As written, but still redacted: a key-shaped value in the error is masked.
+	secret := "sk-" + strings.Repeat("a", 24)
+	if got := uiEval(t, app, func() string { return sh.pcUnbindDetail(errors.New("unbind: " + secret)) }); strings.Contains(got, secret) || !strings.Contains(got, "sk-a") {
+		t.Fatalf("pcUnbindDetail leaked a key-shaped value: %q", got)
+	}
+	if records[0].Message != "Closed, but the workspace was not unbound: "+detail || records[0].Fg != sh.theme.Warning {
+		t.Fatalf("warning toast = %+v, want %q with the unbind error's text (%q)", records[0], pcUnbindWarningKey, detail)
 	}
 	if records[1].Message != "Session phone closed" || records[1].Fg != sh.theme.Success {
 		t.Fatalf("success toast = %+v, want the plain close toast in the success colour", records[1])

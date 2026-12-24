@@ -102,6 +102,17 @@ func (s *Shell) pcSafeError(op string, err error) string {
 	return security.RedactForDisplay(strings.TrimSpace(pcScrubInvite(msg)))
 }
 
+// pcUnbindDetail is the unbind error's own text for the close warning: the
+// error is the host's (a binding-store write), not a relay's, so the sentence
+// is shown as written - redacted and scrubbed of invite material - instead of
+// the generic friendly mapping that hid what went wrong (L2b N1).
+func (s *Shell) pcUnbindDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	return security.RedactForDisplay(strings.TrimSpace(pcScrubInvite(err.Error())))
+}
+
 func pcShortID(id string) string {
 	r := []rune(strings.TrimSpace(id))
 	if len(r) <= pcShortLen {
@@ -580,7 +591,7 @@ func (s *Shell) pcDone(req PCRequest, res PCResult, err error, reopen func(strin
 		s.ProjectSystemLine(msg)
 		id = ""
 		if unbindErr != nil {
-			s.toast(fmt.Sprintf(s.trUI(pcUnbindWarningKey), s.pcSafeError(op, unbindErr)), s.theme.Warning)
+			s.toast(fmt.Sprintf(s.trUI(pcUnbindWarningKey), s.pcUnbindDetail(unbindErr)), s.theme.Warning)
 		}
 	case pcOpBind:
 		msg := fmt.Sprintf(s.trUI("Bound to session %s"), pcShortID(id))
