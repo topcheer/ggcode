@@ -23,11 +23,6 @@ var catalogs = map[string]map[string]string{
 	"vi":    viUIStrings,
 }
 
-// langCatalog returns the catalog of a canonical language. The zero value is
-// nil, and a nil-map lookup is false, so English and unknown codes all render
-// verbatim without a special case.
-func langCatalog(lang string) map[string]string { return catalogs[lang] }
-
 // zhFamily reports whether lang reads Chinese prose from the shared zh sources
 // that are not cataloged (help document, turn digest, provider error text).
 // zh-TW shares them: Simplified prose beats English until a Traditional

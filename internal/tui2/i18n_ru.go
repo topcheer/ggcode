@@ -1070,8 +1070,9 @@ var ruUIStrings = map[string]string{
 	"Unbinding session…":                    "Снятие привязки сессии…",
 	"PrivateClaw invite":                    "Приглашение PrivateClaw",
 	"Scan on the phone · c copies the link": "Отсканируйте на телефоне · c копирует ссылку",
-	"Session not found: it may have been closed.": "Сессия не найдена: возможно, она была закрыта.",
-	"No active session - open a session first":    "Нет активной сессии — сначала откройте сессию",
+	"Session not found: it may have been closed.":   "Сессия не найдена: возможно, она была закрыта.",
+	"No active session - open a session first":      "Нет активной сессии — сначала откройте сессию",
+	"Closed, but the workspace was not unbound: %s": "Сессия закрыта, но не удалось отвязать рабочую область: %s",
 	// /lang and the language plumbing (#L1, #L2).
 	"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi":     "Использование: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
 	"Language switching is not available in this session.": "Переключение языка недоступно в этой сессии.",

@@ -30,6 +30,9 @@ func (s *Shell) OpenInbox() {
 		FillList:    true,
 		Items:       func(q string) []widgets.SelectItem { return s.inboxPanelItems(q) },
 		Detail:      func(pl *listPanelState, _ int) string { return s.inboxPanelDetail(pl) },
+		// The footer counts pending items, not rows: the kind headers and the
+		// "nothing pending" placeholder are not items (N7).
+		Count: inboxPendingCount,
 		Hint: func(n int) string {
 			if n == 0 {
 				return s.trUI("nothing pending · esc close")
@@ -81,6 +84,20 @@ func (s *Shell) inboxPanelTitle() string {
 
 // inboxPanelGroupPrefix marks the non-selectable kind headers.
 const inboxPanelGroupPrefix = "kind:"
+
+// inboxPendingCount is the /inbox footer's Count: the enabled rows that are
+// real items. Kind headers (disabled, id under inboxPanelGroupPrefix) and the
+// "empty" placeholder are disabled too and never count as pending.
+func inboxPendingCount(items []widgets.SelectItem) int {
+	n := 0
+	for _, it := range items {
+		if it.Disabled || strings.HasPrefix(it.ID, inboxPanelGroupPrefix) || it.ID == "empty" {
+			continue
+		}
+		n++
+	}
+	return n
+}
 
 // inboxPanelItems filters the store's items and lays them out as a group per
 // kind (header rows are disabled, so the Select never lands on them).

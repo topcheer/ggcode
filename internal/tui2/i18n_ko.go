@@ -1070,8 +1070,9 @@ var koUIStrings = map[string]string{
 	"Unbinding session…":                    "세션 바인딩을 해제하는 중…",
 	"PrivateClaw invite":                    "PrivateClaw 초대",
 	"Scan on the phone · c copies the link": "휴대폰에서 스캔 · c로 링크 복사",
-	"Session not found: it may have been closed.": "세션을 찾을 수 없습니다. 이미 종료되었을 수 있습니다.",
-	"No active session - open a session first":    "활성 세션이 없습니다 - 먼저 세션을 여십시오",
+	"Session not found: it may have been closed.":   "세션을 찾을 수 없습니다. 이미 종료되었을 수 있습니다.",
+	"No active session - open a session first":      "활성 세션이 없습니다 - 먼저 세션을 여십시오",
+	"Closed, but the workspace was not unbound: %s": "세션이 종료되었지만 워크스페이스 바인딩을 해제하지 못했습니다: %s",
 	// /lang and the language plumbing (#L1, #L2).
 	"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi":     "사용법: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
 	"Language switching is not available in this session.": "이 세션에서는 언어를 전환할 수 없습니다.",
