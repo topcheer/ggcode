@@ -18,6 +18,7 @@ import (
 type wizardFrame struct {
 	card     core.Rect
 	subtitle core.Rect
+	summary  core.Rect
 	hint     core.Rect
 	hintText string
 	rows     []string
@@ -46,6 +47,7 @@ func captureWizardFrame(t *testing.T, app *opentui.App, sim tcell.SimulationScre
 		return wizardFrame{
 			card:     rect("onboard.card"),
 			subtitle: rect("onboard.subtitle"),
+			summary:  rect("onboard.summary"),
 			hint:     rect("onboard.hint"),
 			hintText: w.hint(),
 			rows:     strings.Split(screenText(sim), "\n"),
