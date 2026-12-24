@@ -782,7 +782,7 @@ func runOpenTUI(
 			applySessionProvider(ag, cfg, loaded, deps.lanchat)
 			appendOpenTUISystemNotices(sh, notices)
 			sh.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
-			sh.SetStatus("Switched to " + loaded.Title)
+			sh.SetStatus(fmt.Sprintf(sh.TrUI("Switched to %s"), loaded.Title))
 			return nil
 		},
 		OnNewSession: func() {

@@ -12,11 +12,11 @@ import (
 // and switches the shell to the resulting session in place.
 func (s *Shell) branchSession(rewind bool, arg string) {
 	if s.running {
-		s.toast("Run in progress · esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress · esc to cancel"), s.theme.Warning)
 		return
 	}
 	if s.compacting {
-		s.toast("Compacting context · please wait", s.theme.Warning)
+		s.toast(s.trUI("Compacting context · please wait"), s.theme.Warning)
 		return
 	}
 	if s.opts.OnSessionBranch == nil {
@@ -67,7 +67,7 @@ func (s *Shell) branchSession(rewind bool, arg string) {
 	}
 	s.rebuildSidebar()
 	s.updateHeader()
-	s.SetStatus("Switched to " + res.Summary.Title)
+	s.SetStatus(fmt.Sprintf(s.trUI("Switched to %s"), res.Summary.Title))
 	s.toast("Created "+res.Summary.Title, s.theme.Success)
 }
 

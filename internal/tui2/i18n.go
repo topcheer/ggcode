@@ -44,6 +44,12 @@ func (s *Shell) trUI(text string) string {
 	return trUILang(lang, text)
 }
 
+// TrUI is trUI for the host that drives a Shell from outside the package
+// (cmd/ggcode sets the status line of a session switch the way the shell's
+// own panels do, L2b N5): the catalog sentence for the active language, the
+// key verbatim without a translation.
+func (s *Shell) TrUI(text string) string { return s.trUI(text) }
+
 // trUILang is the language-explicit form of trUI for code that runs before a
 // Shell exists (the HOME warning dialog only receives the configured code).
 func trUILang(lang, text string) string {
