@@ -113,12 +113,16 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 			s.SetStatus("Update check complete")
 			return
 		}
-		s.SetStatus(s.trUI("Preparing update"))
+		// Exact catalog keys: SetStatus translates them itself (shell.go SetStatus
+		// keeps the key in statusRaw and renders trUI(key)), so no inner trUI -
+		// the second lookup was a no-op at set time and left the old language's
+		// text in statusRaw, which a live /lang switch re-translates (F1 NB4).
+		s.SetStatus("Preparing update")
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Preparing update…")}, true)
 		result, err := s.opts.OnUpdateApply()
 		if err != nil {
 			s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("Update failed: %s"), err.Error())}, true)
-			s.SetStatus(s.trUI("Update failed"))
+			s.SetStatus("Update failed")
 			s.toast(s.trUI("Update failed"), s.theme.Danger)
 			return
 		}

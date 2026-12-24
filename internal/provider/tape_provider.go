@@ -231,6 +231,16 @@ func (t *TapeProvider) Close() error {
 	return err
 }
 
+// Closed reports whether the record file is released - after Close, and for a
+// replay tape, which never opened one. It is the platform-independent proof
+// that an owner released the handle (on POSIX an open file can be unlinked
+// anyway, so os.Remove would prove nothing there).
+func (t *TapeProvider) Closed() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.file == nil
+}
+
 func (t *TapeProvider) load() error {
 	f, err := os.Open(t.path)
 	if err != nil {

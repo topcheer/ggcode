@@ -135,6 +135,56 @@ func TestApplyProviderToAgentWrapsLLMTapeFromEnv(t *testing.T) {
 	})
 }
 
+// CloseLLMTape releases the record handle the env feature wrapped around the
+// agent's provider (the #6260 follow-up: TapeProvider.Close existed but no
+// owner called it). Proof is platform-independent: TapeProvider.Closed.
+// Mutation: the Close call dropped -> "CloseLLMTape must release the record
+// handle" RED.
+func TestCloseLLMTapeReleasesTheRecordHandle(t *testing.T) {
+	base := config.ResolvedEndpoint{Protocol: "anthropic", Model: "m1"}
+	t.Setenv("GGCODE_LLM_TAPE", "record:"+filepath.Join(t.TempDir(), "t.jsonl"))
+	prov := &fakeApplyProvider{}
+	a := agent.NewAgent(prov, tool.NewRegistry(), "", 10)
+	ApplyProviderToAgent(a, prov, &base)
+	tp, ok := a.Provider().(*provider.TapeProvider)
+	if !ok {
+		t.Fatalf("record mode must wrap the provider, got %T", a.Provider())
+	}
+	if tp.Closed() {
+		t.Fatal("precondition: the record handle is open before the release")
+	}
+	CloseLLMTape(a)
+	if !tp.Closed() {
+		t.Fatal("CloseLLMTape must release the record handle")
+	}
+	CloseLLMTape(a) // idempotent
+	CloseLLMTape(nil)
+	// The fault layer sits outside the tape: looked through.
+	t.Setenv("GGCODE_LLM_FAULT", "crash@1")
+	b := agent.NewAgent(prov, tool.NewRegistry(), "", 10)
+	ApplyProviderToAgent(b, prov, &base)
+	fp, ok := b.Provider().(*provider.FaultProvider)
+	if !ok {
+		t.Fatalf("GGCODE_LLM_FAULT must wrap the provider, got %T", b.Provider())
+	}
+	inner, ok := fp.InnerProvider().(*provider.TapeProvider)
+	if !ok || inner.Closed() {
+		t.Fatalf("the tape inside the fault layer must hold the record handle open, got %T", fp.InnerProvider())
+	}
+	CloseLLMTape(b)
+	if !inner.Closed() {
+		t.Fatal("CloseLLMTape must look through the fault layer")
+	}
+	// Without the feature nothing is wrapped: a no-op, no panic - also for an
+	// agent without a provider.
+	t.Setenv("GGCODE_LLM_TAPE", "")
+	t.Setenv("GGCODE_LLM_FAULT", "")
+	c := agent.NewAgent(prov, tool.NewRegistry(), "", 10)
+	ApplyProviderToAgent(c, prov, &base)
+	CloseLLMTape(c)
+	CloseLLMTape(agent.NewAgent(nil, nil, "", 0))
+}
+
 func TestApplyProviderToAgentWrapsLLMFaultFromEnv(t *testing.T) {
 	base := config.ResolvedEndpoint{Protocol: "anthropic", Model: "m1"}
 
