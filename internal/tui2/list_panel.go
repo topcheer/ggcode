@@ -46,10 +46,14 @@ type listPanelConfig struct {
 	Poll         func(p *listPanelState) bool
 	PollInterval time.Duration
 	Hint         func(count int) string
-	OnSelect     func(p *listPanelState, item widgets.SelectItem, index int)
-	OnKey        func(p *listPanelState, ev *core.KeyEvent) bool
-	OnClose      func()
-	Actions      []listPanelAction
+	// Count derives the number Hint reports from the filtered rows. Nil counts
+	// every row; a panel whose rows include non-item entries (the inbox's kind
+	// headers and placeholder) passes a hook that counts only its items.
+	Count    func(items []widgets.SelectItem) int
+	OnSelect func(p *listPanelState, item widgets.SelectItem, index int)
+	OnKey    func(p *listPanelState, ev *core.KeyEvent) bool
+	OnClose  func()
+	Actions  []listPanelAction
 	// FillList sizes the list to the full pane height instead of a fixed row
 	// count, so a long list uses the space above the footer hint. The Select
 	// is re-windowed after the first layout and on every terminal resize.
@@ -449,7 +453,11 @@ func (p *listPanelState) applyFilter(query string, keepSel bool) {
 	}
 	p.updateDetail()
 	if p.hint != nil && p.cfg.Hint != nil {
-		p.hint.SetText(p.cfg.Hint(len(items)))
+		n := len(items)
+		if p.cfg.Count != nil {
+			n = p.cfg.Count(items)
+		}
+		p.hint.SetText(p.cfg.Hint(n))
 	}
 	p.syncActions()
 }
