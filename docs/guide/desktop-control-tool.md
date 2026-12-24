@@ -308,9 +308,8 @@ field are not scored. The same model decides whether a screen change during
 planning invalidates the plan (the replan watch): a clock or a cursor blink
 keeps the plan, a dialog or a navigation re-plans.
 
-`include_frame=true` attaches the annotated observation (refs drawn) to the
-planner prompt for vision-capable models; like every model-bound image it is
-downscaled to an 800 px long edge and sent as JPEG.
+`include_frame=true` attaches the annotated observation (refs drawn, max
+1280 px) to the planner prompt for vision-capable models.
 
 ## Safety
 

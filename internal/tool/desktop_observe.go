@@ -766,7 +766,6 @@ func desktopObserveCaptureOptions(target desktopCaptureRect, p desktopParams) im
 }
 
 func shotFromImage(img image.Image, path string) ResultImage {
-	img = image.FitForModel(img)
 	return ResultImage{
 		MIME: img.MIME, Base64: image.EncodeBase64(img),
 		Width: img.Width, Height: img.Height, SourcePath: path,
