@@ -473,7 +473,14 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 			imgs := make([]provider.ContentImage, len(result.Images))
 			for iter, ri := range result.Images {
 				// The choke point for every tool-result image, plugin gRPC
-				// results included; already-fitted JPEGs pass through.
+				// results included; already-fitted JPEGs pass through. A
+				// NoFit image stays exactly as produced: its result text
+				// carries coordinates in the image's pixel space (desktop
+				// observation shots), so a downscale would desync clicks.
+				if ri.NoFit {
+					imgs[iter] = provider.ContentImage{MIME: ri.MIME, Base64: ri.Base64}
+					continue
+				}
 				mime, b64 := imagepkg.FitForModelBase64(ri.MIME, ri.Base64)
 				imgs[iter] = provider.ContentImage{MIME: mime, Base64: b64}
 			}

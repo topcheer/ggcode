@@ -107,3 +107,16 @@ func TestFitForModel_TrustsBytesOverDeclaredMIME(t *testing.T) {
 		t.Fatalf("FitForModelBase64 = %s, want image/gif with the original body", mime)
 	}
 }
+
+// A small sideways JPEG is still turned: the passthrough only covers upright
+// images (dropping the orientation turn in FitForModel must fail here).
+func TestFitForModel_SmallSidewaysJPEGIsTurned(t *testing.T) {
+	src := jpegWithOrientation(t, fitTestJPEG(t, 300, 200, 95), 6)
+	out := FitForModel(Image{Data: src, MIME: MIMEJPEG})
+	if bytes.Equal(out.Data, src) {
+		t.Fatal("a sideways JPEG must not pass through unchanged")
+	}
+	if w, h := decodeJPEGDims(t, out.Data); w != 200 || h != 300 {
+		t.Fatalf("turned to %dx%d, want 200x300 (orientation 6 rotates 90 CW)", w, h)
+	}
+}

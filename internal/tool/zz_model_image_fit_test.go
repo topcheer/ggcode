@@ -8,10 +8,13 @@ import (
 	goimage "image"
 	"image/color"
 	"image/gif"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
+
+	ggimage "github.com/topcheer/ggcode/internal/image"
 )
 
 // fitTestPNG encodes a w x h opaque PNG.
@@ -122,4 +125,36 @@ func TestMobileObserveImageResultIsFittedForModel(t *testing.T) {
 	if format, w, h := jpegDimsOf(t, res.Images[0].Base64); format != "jpeg" || w != 800 || h != 200 {
 		t.Fatalf("encoded body = %s %dx%d, want jpeg 800x200", format, w, h)
 	}
+}
+
+// Observation shots carry coordinates in their pixel space, so they are
+// marked NoFit for the tool-result choke point - the annotated copy too.
+func TestObservationShotIsMarkedNoFit(t *testing.T) {
+	src := fitTestJPEG(t, 1440, 900, 90)
+	shot := shotFromImage(ggimage.Image{Data: src, MIME: ggimage.MIMEJPEG, Width: 1440, Height: 900}, "")
+	if !shot.NoFit {
+		t.Fatal("shotFromImage must mark observation shots NoFit")
+	}
+	annotated, err := annotateDesktopImage(shot, nil, desktopCaptureRect{X: 0, Y: 0, W: 1440, H: 900}, 1.0, "jpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !annotated.NoFit || annotated.Width != 1440 || annotated.Height != 900 {
+		t.Fatalf("annotated copy = NoFit=%v %dx%d, want NoFit=true 1440x900", annotated.NoFit, annotated.Width, annotated.Height)
+	}
+}
+
+func fitTestJPEG(t *testing.T, w, h, quality int) []byte {
+	t.Helper()
+	img := goimage.NewRGBA(goimage.Rect(0, 0, w, h))
+	for x := 0; x < w; x++ {
+		for y := 0; y < h; y++ {
+			img.Set(x, y, color.RGBA{uint8(x % 256), uint8(y % 256), 64, 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
