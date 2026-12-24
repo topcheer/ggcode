@@ -237,6 +237,7 @@ func TestPCSession_History(t *testing.T) {
 }
 
 func TestPCResolveRelayWSURL(t *testing.T) {
+	t.Setenv(pcRelayBaseURLEnv, "") // the default row pins the public relay, not a shell override
 	tests := []struct {
 		input string
 		want  string
@@ -256,6 +257,7 @@ func TestPCResolveRelayWSURL(t *testing.T) {
 }
 
 func TestPCResolveAppWsURL(t *testing.T) {
+	t.Setenv(pcRelayBaseURLEnv, "")
 	tests := []struct {
 		input string
 		want  string
@@ -271,6 +273,44 @@ func TestPCResolveAppWsURL(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("pcResolveAppWsURL(%q) = %q, want %q", tc.input, got, tc.want)
 		}
+	}
+}
+
+// GGCODE_PC_RELAY_BASE_URL overrides the builtin relay URL (L2b d6): with the
+// override, an empty base URL - the builtin adapter's, or an entry without
+// relay_base_url - resolves to it through the usual scheme rules; a configured
+// base URL still wins; without it the default is the public relay, unchanged.
+// Mutation: ignore the override -> the override rows fail; hard-code the
+// default -> the default rows still hold, so the pin is the pair.
+func TestPCRelayBaseURLOverride(t *testing.T) {
+	t.Setenv(pcRelayBaseURLEnv, "")
+	if got := pcResolveRelayWSURL(""); got != "wss://relay.privateclaw.us/ws/provider" {
+		t.Errorf("provider URL without the override = %q, want the default", got)
+	}
+	if got := pcResolveAppWsURL(""); got != "wss://relay.privateclaw.us/ws/app" {
+		t.Errorf("app URL without the override = %q, want the default", got)
+	}
+	t.Setenv(pcRelayBaseURLEnv, " http://127.0.0.1:8080 ")
+	if got := PCRelayBaseURLOverride(); got != "http://127.0.0.1:8080" {
+		t.Errorf("PCRelayBaseURLOverride() = %q, want the trimmed value", got)
+	}
+	if got := pcResolveRelayWSURL(""); got != "ws://127.0.0.1:8080/ws/provider" {
+		t.Errorf("provider URL with the override = %q", got)
+	}
+	if got := pcResolveAppWsURL(""); got != "ws://127.0.0.1:8080/ws/app" {
+		t.Errorf("app URL with the override = %q", got)
+	}
+	// A configured base URL wins over the override.
+	if got := pcResolveRelayWSURL("wss://relay.example.com"); got != "wss://relay.example.com" {
+		t.Errorf("provider URL with a configured base = %q", got)
+	}
+	if got := pcResolveAppWsURL("wss://app.example.com"); got != "wss://app.example.com" {
+		t.Errorf("app URL with a configured base = %q", got)
+	}
+	// A blank override is no override.
+	t.Setenv(pcRelayBaseURLEnv, "   ")
+	if got := pcResolveRelayWSURL(""); got != "wss://relay.privateclaw.us/ws/provider" {
+		t.Errorf("provider URL with a blank override = %q, want the default", got)
 	}
 }
 

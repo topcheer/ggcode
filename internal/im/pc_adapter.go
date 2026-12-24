@@ -40,8 +40,26 @@ const (
 	pcDefaultRelayPath     = "/ws/provider"
 )
 
+// pcRelayBaseURLEnv names the environment override of the builtin relay URL
+// (L2b d6). It is consulted only when no base URL resolves - the implicit
+// `_pc_builtin` adapter, which has no config entry, and an entry without
+// relay_base_url - so a test or a self-hosted relay never has to reach the
+// public default; a configured relay_base_url always wins. Documented in
+// docs/guide/privateclaw.md.
+const pcRelayBaseURLEnv = "GGCODE_PC_RELAY_BASE_URL"
+
+// PCRelayBaseURLOverride is the GGCODE_PC_RELAY_BASE_URL value ("" when unset
+// or blank): the relay base URL the builtin adapter dials when no entry
+// names one.
+func PCRelayBaseURLOverride() string {
+	return strings.TrimSpace(os.Getenv(pcRelayBaseURLEnv))
+}
+
 func pcResolveRelayWSURL(baseURL string) string {
 	baseURL = strings.TrimSpace(baseURL)
+	if baseURL == "" {
+		baseURL = PCRelayBaseURLOverride()
+	}
 	if baseURL == "" {
 		return fmt.Sprintf("%s://%s%s", pcDefaultRelayWSScheme, pcDefaultRelayHost, pcDefaultRelayPath)
 	}
@@ -63,6 +81,9 @@ func pcResolveRelayWSURL(baseURL string) string {
 
 func pcResolveAppWsURL(baseURL string) string {
 	baseURL = strings.TrimSpace(baseURL)
+	if baseURL == "" {
+		baseURL = PCRelayBaseURLOverride()
+	}
 	if baseURL == "" {
 		return "wss://relay.privateclaw.us/ws/app"
 	}

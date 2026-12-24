@@ -21,8 +21,9 @@ import (
 // a persisted binding under it auto-starts the adapter on the next launch.
 const pcBuiltinAdapter = "_pc_builtin"
 
-// pcDefaultRelayHost is shown when no relay_base_url resolves (the builtin
-// adapter has no config entry and always dials it).
+// pcDefaultRelayHost is shown when no relay_base_url and no
+// GGCODE_PC_RELAY_BASE_URL resolve (the builtin adapter has no config entry
+// and dials that default).
 const pcDefaultRelayHost = "relay.privateclaw.us"
 
 // pcOpTimeout bounds one relay round trip: dial 30 s + provider_ready 10 s +
@@ -163,7 +164,8 @@ func (p *tuiPC) adapterName() string {
 }
 
 // relayHost is the relay the adapter dials, host only, for the status line
-// (extra.relay_base_url, its relay_url alias, else the client default).
+// (extra.relay_base_url, its relay_url alias, else the GGCODE_PC_RELAY_BASE_URL
+// override of the builtin default - the one the builtin adapter dials).
 func (p *tuiPC) relayHost() string {
 	raw := ""
 	if p.cfg != nil {
@@ -177,6 +179,9 @@ func (p *tuiPC) relayHost() string {
 				}
 			}
 		}
+	}
+	if raw == "" {
+		raw = im.PCRelayBaseURLOverride()
 	}
 	return pcRelayDisplayHost(raw)
 }

@@ -206,6 +206,7 @@ func pcCreate(t *testing.T, pc *tuiPC, label string, group bool) tui2.PCResult {
 // Before any operation the page reports the configured adapter as not running
 // with the relay host and no sessions; the hooks are wired.
 func TestTuiPCInfosBeforeStartAndHooks(t *testing.T) {
+	t.Setenv("GGCODE_PC_RELAY_BASE_URL", "") // the status line pins the public default, not a shell override
 	pc, _, fr := pcHostSetup(t, true)
 	if pc.provider() == nil || pc.inviteHook() == nil || pc.actionHook() == nil || pc.doneHook() == nil {
 		t.Fatal("hooks must be wired with an IM runtime")
@@ -555,12 +556,19 @@ func TestTuiPCEnsurePicksTheConfiguredAdapterThenTheBuiltin(t *testing.T) {
 		t.Fatal("a configured adapter start must not create a builtin controller")
 	}
 
-	pcB, mgrB, _ := pcHostSetup(t, false)
-	// The builtin adapter dials the real default relay (it has no config
-	// entry), so the start path is exercised without a relay call.
+	pcB, mgrB, frB := pcHostSetup(t, false)
+	// The builtin adapter has no config entry, so it dials the default relay -
+	// here the GGCODE_PC_RELAY_BASE_URL override points that at the fake
+	// (L2b d6), so the start path is exercised offline and an eager start
+	// would hit the fake, never the public relay. The start is lazy: it dials
+	// nothing, and the status line names the override's host.
+	t.Setenv("GGCODE_PC_RELAY_BASE_URL", frB.url)
 	a, name, err := pcB.ensure(context.Background(), pcB.cfg.IMSnapshot(), pcB.configuredName())
 	if err != nil || a == nil || name != pcBuiltinAdapter {
 		t.Fatalf("ensure without a config = %v / %q, want the builtin adapter", err, name)
+	}
+	if seen := frB.seen(); len(seen) != 0 {
+		t.Fatalf("the builtin start must be lazy (no relay frame); the fake relay saw %q", seen)
 	}
 	if pcB.configuredName() != "" {
 		t.Fatal("no privateclaw entry may be configured in the builtin case")
@@ -574,8 +582,14 @@ func TestTuiPCEnsurePicksTheConfiguredAdapterThenTheBuiltin(t *testing.T) {
 	if !names[pcBuiltinAdapter] {
 		t.Fatalf("without a config the builtin adapter must start, got %v", names)
 	}
-	if info := pcB.infos(); info.Adapter != pcBuiltinAdapter {
-		t.Fatalf("infos name the adapter %q, want the builtin", info.Adapter)
+	if info := pcB.infos(); info.Adapter != pcBuiltinAdapter || info.Relay != frB.host {
+		t.Fatalf("infos name the adapter %q / relay %q, want the builtin / the override's host %q", info.Adapter, info.Relay, frB.host)
+	}
+	// "idle" is the lazy start's state; "connected" would mean the start
+	// dialed the relay (the connect sends no provider frame, so the frame
+	// check above alone could miss it).
+	if info := pcB.infos(); info.Status != "idle" {
+		t.Fatalf("the builtin start must be lazy: adapter status = %q, want idle", info.Status)
 	}
 	pcB.mu.Lock()
 	ctrl = pcB.ctrl
