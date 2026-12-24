@@ -93,17 +93,9 @@ func TestToolResultNoFitImagePassesTheChokePointUntouched(t *testing.T) {
 	if err := a.RunStream(context.Background(), "hi", func(provider.StreamEvent) {}); err != nil {
 		t.Fatal(err)
 	}
-	for _, msgs := range mp.capturedMsgs {
-		for _, m := range msgs {
-			for _, b := range m.Content {
-				if b.Type == "tool_result" && len(b.Images) > 0 {
-					if b.Images[0].MIME != "image/png" || b.Images[0].Base64 != original {
-						t.Fatalf("NoFit image was changed at the choke point: %s (%d bytes of base64)", b.Images[0].MIME, len(b.Images[0].Base64))
-					}
-					return
-				}
-			}
+	for _, imgs := range lastCallToolResultImages(t, mp) {
+		if len(imgs) != 1 || imgs[0].MIME != "image/png" || imgs[0].Base64 != original {
+			t.Fatalf("NoFit image was changed at the choke point: %+v (want one image/png block of %d bytes of base64)", imgs, len(original))
 		}
 	}
-	t.Fatal("no tool-result image reached the provider")
 }

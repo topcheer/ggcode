@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/provider"
@@ -115,19 +116,109 @@ func TestReplayedNoFitObservationCrossesTheChokePointUntouched(t *testing.T) {
 	if live.calls != 0 {
 		t.Fatalf("replay mode executed the live tool %d times, want 0", live.calls)
 	}
-	for _, msgs := range mp.capturedMsgs {
-		for _, m := range msgs {
-			for _, b := range m.Content {
-				if b.Type == "tool_result" && len(b.Images) > 0 {
-					if b.Images[0].MIME != want.MIME || b.Images[0].Base64 != want.Base64 {
-						t.Fatalf("replayed NoFit image was changed at the choke point: %s (%d bytes of base64, want %d)", b.Images[0].MIME, len(b.Images[0].Base64), len(want.Base64))
-					}
-					return
-				}
+	for _, imgs := range lastCallToolResultImages(t, mp) {
+		if len(imgs) != 1 || imgs[0].MIME != want.MIME || imgs[0].Base64 != want.Base64 {
+			t.Fatalf("replayed NoFit image was changed at the choke point: %+v (want one %s block of %d bytes of base64)", imgs, want.MIME, len(want.Base64))
+		}
+	}
+}
+
+// lastCallToolResultImages returns the image list of every tool-result block
+// in the provider's LAST call (which carries the whole history), so a test
+// verifies every image of every block instead of returning on the first one.
+func lastCallToolResultImages(t *testing.T, mp *mockProvider) [][]provider.ContentImage {
+	t.Helper()
+	if len(mp.capturedMsgs) == 0 {
+		t.Fatal("provider was never called")
+	}
+	var out [][]provider.ContentImage
+	for _, m := range mp.capturedMsgs[len(mp.capturedMsgs)-1] {
+		for _, b := range m.Content {
+			if b.Type == "tool_result" && len(b.Images) > 0 {
+				out = append(out, b.Images)
 			}
 		}
 	}
-	t.Fatal("no replayed tool-result image reached the provider")
+	if len(out) == 0 {
+		t.Fatal("no tool-result image reached the provider")
+	}
+	return out
+}
+
+// Two images in one result: the NoFit observation shot stays byte-identical
+// and the plain image next to it is still fitted - in either order, so the
+// scan cannot stop at the first block.
+func TestToolResultMixedImagesAreFittedIndependently(t *testing.T) {
+	shot := noFitObservationPNG(t)
+	plain := plainResultPNG(t, 1600, 400)
+	for _, tc := range []struct {
+		name   string
+		images []tool.ResultImage
+	}{
+		{"nofit-first", []tool.ResultImage{shot, plain}},
+		{"nofit-second", []tool.ResultImage{plain, shot}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := tool.NewRegistry()
+			if err := registry.Register(mockTool{name: "observe", result: tool.Result{Content: "two shots", Images: tc.images}}); err != nil {
+				t.Fatal(err)
+			}
+			mp := &mockProvider{chatResponses: []*provider.ChatResponse{
+				{Message: provider.Message{Role: "assistant", Content: []provider.ContentBlock{provider.ToolUseBlock("c1", "observe", []byte(`{}`))}}},
+				{Message: provider.Message{Role: "assistant", Content: []provider.ContentBlock{provider.TextBlock("done")}}},
+			}}
+			a := NewAgent(mp, registry, "", 2)
+			a.SetSupportsVision(true)
+			if err := a.RunStream(context.Background(), "hi", func(provider.StreamEvent) {}); err != nil {
+				t.Fatal(err)
+			}
+			blocks := lastCallToolResultImages(t, mp)
+			if len(blocks) != 1 || len(blocks[0]) != 2 {
+				t.Fatalf("tool-result image blocks = %d (first has %d images), want one block with two images", len(blocks), len(blocks[0]))
+			}
+			for i, got := range blocks[0] {
+				want := tc.images[i]
+				if want.NoFit {
+					if got.MIME != want.MIME || got.Base64 != want.Base64 {
+						t.Errorf("image %d (NoFit) was changed: %s", i, got.MIME)
+					}
+					continue
+				}
+				w, h := decodedDims(t, got)
+				if got.MIME != "image/jpeg" || w != 800 || h != 200 {
+					t.Errorf("image %d (plain) = %s %dx%d, want the fitted image/jpeg 800x200", i, got.MIME, w, h)
+				}
+			}
+		})
+	}
+}
+
+func plainResultPNG(t *testing.T, w, h int) tool.ResultImage {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for x := 0; x < w; x++ {
+		for y := 0; y < h; y++ {
+			img.Set(x, y, color.RGBA{R: uint8(y % 256), G: 200, B: 20, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return tool.ResultImage{MIME: "image/png", Base64: base64.StdEncoding.EncodeToString(buf.Bytes()), Width: w, Height: h}
+}
+
+func decodedDims(t *testing.T, img provider.ContentImage) (int, int) {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(img.Base64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.Width, cfg.Height
 }
 
 // liveProbeTool stands in for the real observation tool in replay mode: it
@@ -158,8 +249,9 @@ func TestToolTapeLegacyEntryWithoutNoFitLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A tape written by an older build is this file without the no_fit
-	// member (the field is omitempty).
+	// member and with version 1 (older writers never saw a NoFit entry).
 	legacy := legacyNoFitRe.ReplaceAllString(string(raw), "")
+	legacy = strings.Replace(legacy, `"version": 2`, `"version": 1`, 1)
 	if legacy == string(raw) {
 		t.Fatalf("no_fit member not found in the saved tape:\n%s", raw)
 	}
