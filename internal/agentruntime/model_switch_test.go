@@ -185,6 +185,75 @@ func TestCloseLLMTapeReleasesTheRecordHandle(t *testing.T) {
 	CloseLLMTape(agent.NewAgent(nil, nil, "", 0))
 }
 
+// A record tape an earlier apply wrapped is superseded by a later one but must
+// not outlive the agent's teardown (F2 #6274 note 3): ApplyProviderToAgent
+// wraps a fresh tape on every apply in record mode, and the superseded one
+// stayed open until process exit (the #6274 review's probe). It is not closed
+// at the switch - a sub-agent spawned before the switch still records on the
+// provider it was started with (internal/tool/spawn_agent.go captures the
+// parent's provider at spawn) - so the agent retires it, and CloseLLMTape
+// releases it with the current tape (its contract: the sub-agents are
+// cancelled first). Proof is TapeProvider.Closed. Mutation: the retire in
+// ApplyProviderToAgent, or the retired loop in CloseLLMTape, dropped ->
+// "CloseLLMTape must release the superseded tape too" RED.
+func TestCloseLLMTapeReleasesSupersededRecordHandles(t *testing.T) {
+	base := config.ResolvedEndpoint{Protocol: "anthropic", Model: "m1"}
+	t.Setenv("GGCODE_LLM_TAPE", "record:"+filepath.Join(t.TempDir(), "t.jsonl"))
+	openHandles := func(tapes ...*provider.TapeProvider) int {
+		n := 0
+		for _, tp := range tapes {
+			if !tp.Closed() {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("bare tapes", func(t *testing.T) {
+		prov := &fakeApplyProvider{}
+		a := agent.NewAgent(prov, tool.NewRegistry(), "", 10)
+		ApplyProviderToAgent(a, prov, &base)
+		first, ok := a.Provider().(*provider.TapeProvider)
+		if !ok {
+			t.Fatalf("record mode must wrap the provider, got %T", a.Provider())
+		}
+		// A second apply in record mode wraps a fresh tape around a fresh
+		// chain; the first is superseded.
+		ApplyProviderToAgent(a, prov, &base)
+		second, ok := a.Provider().(*provider.TapeProvider)
+		if !ok || second == first {
+			t.Fatalf("the second apply must wrap a fresh tape, got %T", a.Provider())
+		}
+		// Re-applying the agent's current provider retires nothing of its own.
+		ApplyProviderToAgent(a, a.Provider(), &base)
+		if openHandles(first, second) != 2 {
+			t.Fatal("precondition: both record handles are open while the agent runs")
+		}
+		CloseLLMTape(a)
+		if n := openHandles(first, second); n != 0 {
+			t.Fatalf("CloseLLMTape must release the superseded tape too: %d handle(s) still open", n)
+		}
+		CloseLLMTape(a) // idempotent
+	})
+
+	t.Run("under the fault layer", func(t *testing.T) {
+		t.Setenv("GGCODE_LLM_FAULT", "crash@1")
+		prov := &fakeApplyProvider{}
+		b := agent.NewAgent(prov, tool.NewRegistry(), "", 10)
+		ApplyProviderToAgent(b, prov, &base)
+		first := llmTapeOf(b.Provider())
+		ApplyProviderToAgent(b, prov, &base)
+		second := llmTapeOf(b.Provider())
+		if first == nil || second == nil || first == second {
+			t.Fatalf("precondition: two distinct tapes under the fault layer, got %v / %v", first, second)
+		}
+		CloseLLMTape(b)
+		if n := openHandles(first, second); n != 0 {
+			t.Fatalf("the fault-wrapped superseded tape must be released too: %d handle(s) still open", n)
+		}
+	})
+}
+
 func TestApplyProviderToAgentWrapsLLMFaultFromEnv(t *testing.T) {
 	base := config.ResolvedEndpoint{Protocol: "anthropic", Model: "m1"}
 

@@ -110,7 +110,23 @@ func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolv
 	if _, alreadyFaulted := prov.(*provider.FaultProvider); !alreadyFaulted {
 		prov = provider.WrapLLMFaultFromEnv(prov)
 	}
+
+	// A record tape the new provider supersedes is not closed here (F2 #6274
+	// note 3): a sub-agent spawned before the switch runs on the provider it
+	// was started with (internal/tool/spawn_agent.go captures the parent's
+	// provider at spawn and runs the child on it), and the interactive core
+	// keeps the provider for MCP sampling until the next SetConfigAgent
+	// (interactive_core.go SetConfigAgent), so the handle may still be written
+	// through. It is retired on the agent instead and released with the current
+	// tape by CloseLLMTape, whose contract is that the sub-agents are cancelled
+	// first. The same tape re-applied is not superseded.
+	cur := agentInst.Provider()
 	agentInst.SetProvider(prov)
+	if cur != prov {
+		if prev := llmTapeOf(cur); prev != nil && prev != llmTapeOf(prov) {
+			agentInst.RetireProvider(cur)
+		}
+	}
 	ApplyResolvedLimitsToAgent(agentInst, resolved)
 	agentInst.SetSupportsVision(resolved.SupportsVision)
 	agentInst.SetProbeKey(provider.MakeProbeKey(resolved.VendorID, resolved.BaseURL, resolved.Model))
@@ -125,20 +141,37 @@ func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolv
 // CloseLLMTape releases the record file of the LLM tape ApplyProviderToAgent
 // wrapped around the agent's provider (GGCODE_LLM_TAPE=record:<path>), for the
 // owner that tears its agent down: the desktop ChatBridge at Close, where the
-// sub-agents that may share the provider are cancelled first. It is not wired
-// into Agent.Close itself on purpose (#6260: a provider may be shared with
-// running sub-agents). A no-op for a nil agent, an agent without a provider and
-// when the env feature built no tape; the fault layer is looked through.
+// sub-agents that may share the provider are cancelled first. The tapes earlier
+// applies wrapped, superseded by later ones and retired on the agent (F2 #6274
+// note 3), are released with it: left open they outlived every switch until
+// process exit. It is not wired into Agent.Close itself on purpose (#6260: a
+// provider may be shared with running sub-agents). A no-op for a nil agent, an
+// agent without a provider and when the env feature built no tape; the fault
+// layer is looked through.
 func CloseLLMTape(agentInst *agent.Agent) {
 	if agentInst == nil {
 		return
 	}
-	prov := agentInst.Provider()
+	closeLLMTapeOf(agentInst.Provider())
+	for _, retired := range agentInst.TakeRetiredProviders() {
+		closeLLMTapeOf(retired)
+	}
+}
+
+// llmTapeOf is the record tape in a provider chain - the TapeProvider itself
+// or the one under the fault layer, which wraps outside the tape - and nil when
+// the chain holds none.
+func llmTapeOf(prov provider.Provider) *provider.TapeProvider {
 	if fp, ok := prov.(*provider.FaultProvider); ok {
 		prov = fp.InnerProvider()
 	}
-	tp, ok := prov.(*provider.TapeProvider)
-	if !ok {
+	tp, _ := prov.(*provider.TapeProvider)
+	return tp
+}
+
+func closeLLMTapeOf(prov provider.Provider) {
+	tp := llmTapeOf(prov)
+	if tp == nil {
 		return
 	}
 	if err := tp.Close(); err != nil {
