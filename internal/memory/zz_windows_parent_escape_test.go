@@ -1,6 +1,9 @@
 package memory
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -76,5 +79,39 @@ func TestEscapesViaDotDot_BothSeparators(t *testing.T) {
 		if got := escapesViaDotDot(tc.rel, tc.sep); got != tc.want {
 			t.Errorf("escapesViaDotDot(%q, %q) = %v, want %v", tc.rel, tc.sep, got, tc.want)
 		}
+	}
+}
+
+// TestIsOutsideWorkingDir_CallsEscapesViaDotDot is a source pin: the guard
+// must delegate the parent-escape check to escapesViaDotDot. Replacing the
+// call with the old "../"-only inline predicate survives the table above on
+// unix (both separators are "/" there) and only shows on Windows, so the
+// delegation itself is pinned here.
+func TestIsOutsideWorkingDir_CallsEscapesViaDotDot(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "project.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var guard *ast.FuncDecl
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == "isOutsideWorkingDir" {
+			guard = fd
+		}
+	}
+	if guard == nil {
+		t.Fatal("isOutsideWorkingDir not found in project.go")
+	}
+	calls := 0
+	ast.Inspect(guard.Body, func(n ast.Node) bool {
+		if ce, ok := n.(*ast.CallExpr); ok {
+			if id, ok := ce.Fun.(*ast.Ident); ok && id.Name == "escapesViaDotDot" {
+				calls++
+			}
+		}
+		return true
+	})
+	if calls == 0 {
+		t.Fatal("isOutsideWorkingDir must call escapesViaDotDot (the separator-aware parent-escape predicate)")
 	}
 }

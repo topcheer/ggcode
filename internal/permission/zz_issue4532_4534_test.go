@@ -4,9 +4,10 @@ package permission
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func issue452xPolicy(t *testing.T) *ConfigPolicy {
@@ -57,7 +58,7 @@ func TestIssue4533_ExplicitAskOutranksFastAllow(t *testing.T) {
 func TestIssue4534_ReadOnlyGrantSurvivesPlan(t *testing.T) {
 	p := issue452xPolicy(t)
 	p.mode = PlanMode
-	home, _ := os.UserHomeDir()
+	home := util.HomeDir()
 	granted := filepath.Join(home, "granted-refs")
 	p.sandbox = NewPathSandbox(nil)
 	p.readOnlySandbox = NewPathSandbox([]string{granted})

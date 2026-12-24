@@ -11,6 +11,7 @@ import (
 
 	"fmt"
 	"github.com/topcheer/ggcode/internal/lsp"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestLSPSymbolsToolWithInstalledGopls(t *testing.T) {
@@ -139,8 +140,8 @@ func TestLSPDocumentHighlightsToolWithInstalledGopls(t *testing.T) {
 }
 
 func TestLSPPositionToolsFallbackOnExternalCSharpFixture(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("home directory unavailable")
 	}
 	workspace := filepath.Join(home, "ggai", "csharp-message-board")
@@ -189,8 +190,8 @@ func TestLSPPositionToolsFallbackOnExternalCSharpFixture(t *testing.T) {
 }
 
 func TestLSPToolsWithExternalPythonFixture(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("home directory unavailable")
 	}
 	workspace := filepath.Join(home, "ggai", "python-message-board")

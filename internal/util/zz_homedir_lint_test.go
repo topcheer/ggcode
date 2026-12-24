@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// homedirLintAllow lists the only non-test files allowed to mention
-// os.UserHomeDir() without calling it, keyed by repo-relative slash path.
-// An entry whose file no longer contains the text fails the test (stale).
+// homedirLintAllow lists the only files allowed to mention os.UserHomeDir()
+// without calling it, keyed by repo-relative slash path. An entry whose file
+// no longer contains the text fails the test (stale).
 var homedirLintAllow = map[string]string{
 	"internal/agent/hardcoded_path_check.go": "message text, not a call",
 }
@@ -34,10 +34,13 @@ func homedirLintRepoRoot(t *testing.T) string {
 }
 
 // TestNoDirectOsUserHomeDirOutsideUtil pins the project convention that
-// home-directory lookups go through util.HomeDir(). os.UserHomeDir() ignores
-// $HOME on Windows, so a direct call escapes HOME-based test isolation and
-// reads/writes the real %USERPROFILE% - the exact class of bug that made the
-// browser-profile GC run against real profiles.
+// home-directory lookups go through util.HomeDir() - in production code AND in
+// test oracles. os.UserHomeDir() ignores $HOME on Windows, so a direct call
+// escapes HOME-based test isolation: in production it reads/writes the real
+// %USERPROFILE% (the browser-profile GC class), and as a test oracle it
+// diverges from code that honours an isolated HOME (#6245's seven Windows-only
+// oracle failures). internal/util's own tests are exempt: they exercise
+// HomeDir against the real environment variables.
 func TestNoDirectOsUserHomeDirOutsideUtil(t *testing.T) {
 	root := homedirLintRepoRoot(t)
 	seen := map[string]bool{}
@@ -55,7 +58,7 @@ func TestNoDirectOsUserHomeDirOutsideUtil(t *testing.T) {
 				}
 				return nil
 			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if !strings.HasSuffix(path, ".go") {
 				return nil
 			}
 			rel, err := filepath.Rel(root, path)
@@ -63,8 +66,8 @@ func TestNoDirectOsUserHomeDirOutsideUtil(t *testing.T) {
 				return err
 			}
 			rel = filepath.ToSlash(rel)
-			if rel == "internal/util/homedir.go" {
-				return nil // the implementation
+			if rel == "internal/util/homedir.go" || strings.HasPrefix(rel, "internal/util/") && strings.HasSuffix(rel, "_test.go") {
+				return nil // the implementation; the util package's own tests
 			}
 			data, err := os.ReadFile(path)
 			if err != nil {

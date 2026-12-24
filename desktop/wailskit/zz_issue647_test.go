@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestIssue647_ZeroOriginSurvivesDirtyMerge(t *testing.T) {
@@ -84,9 +86,9 @@ func TestIssue647_UntouchedInstanceKeepsDiskBounds(t *testing.T) {
 
 func homeDir647(t *testing.T) string {
 	t.Helper()
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
+	home := util.HomeDir()
+	if home == "" {
+		t.Fatal("home directory unavailable")
 	}
 	return home
 }

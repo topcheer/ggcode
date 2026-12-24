@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestRandomNick(t *testing.T) {
@@ -679,7 +681,7 @@ func TestDefaultTeamFor(t *testing.T) {
 			t.Errorf("DefaultTeamFor(%q) = %q, want %q", tc.workspace, got, tc.want)
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home := util.HomeDir(); home != "" {
 		if got := DefaultTeamFor(home); got != HomeTeam {
 			t.Errorf("DefaultTeamFor(home %q) = %q, want %q", home, got, HomeTeam)
 		}

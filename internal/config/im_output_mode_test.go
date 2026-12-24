@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func loadIMOutputModeTestConfig(t *testing.T) (string, *Config) {
 	t.Helper()
 	withTestHome(t)
-	home, _ := os.UserHomeDir()
+	home := util.HomeDir()
 	cfgDir := filepath.Join(home, ".ggcode")
 	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
 		t.Fatal(err)

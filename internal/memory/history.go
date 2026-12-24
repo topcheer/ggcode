@@ -268,6 +268,15 @@ func (am *AutoMemory) ReadMemoryAsOf(key string, asOf time.Time) (content string
 		return "", time.Time{}, false, readErr
 	}
 
+	if versions[chosen].live {
+		// The live file exists now, so every recorded deletion predates its
+		// write. Its mtime cannot prove that on a second-granularity
+		// filesystem: a delete + recreate inside one second leaves the live
+		// mtime at floor(T_recreate), below the tombstone's nanosecond
+		// filename stamp, which must not read as "written before the
+		// deletion" (an as_of after the recreate would then never find it).
+		return string(data), versions[chosen].modTime, true, nil
+	}
 	for _, t := range tombTimes {
 		if versions[chosen].modTime.Before(t) && !asOf.Before(t) {
 			debug.Log("memory", "as_of %s falls in the deleted gap of %q", asOf.Format(time.RFC3339), key)
