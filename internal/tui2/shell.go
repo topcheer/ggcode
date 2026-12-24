@@ -4251,11 +4251,11 @@ var _ = context.Background
 // parity is tracked separately; this covers composer, welcome, sidebar hint,
 // panel titles/actions and status labels.
 // CanonicalLanguage maps a configured or typed language code to one of the
-// catalogs tui2 renders ("en", "zh", "zh-TW", "ja", "ko"); ok is false for a
-// code tui2 cannot render at all (audit S5#65: "ja" used to be accepted and
-// silently rendered as English). The L2 codes (es fr de ru pt vi) stay
-// unrenderable here so cfg.Language never holds a language without a catalog;
-// /lang recognises them and explains (pendingLanguages).
+// catalogs tui2 renders ("en", "zh", "zh-TW", "ja", "ko", "es", "fr", "de",
+// "ru", "pt", "vi"); ok is false for a code tui2 cannot render at all
+// (audit S5#65: "ja" used to be accepted and silently rendered as English).
+// Only a code with a catalog is accepted, so cfg.Language never holds a
+// language that would silently render as English.
 func CanonicalLanguage(code string) (string, bool) {
 	raw := strings.ToLower(strings.TrimSpace(code))
 	if raw == "chinese" || raw == "中文" {
@@ -4273,6 +4273,18 @@ func CanonicalLanguage(code string) (string, bool) {
 		return "ja", true
 	case uilang.LangKo:
 		return "ko", true
+	case uilang.LangEs: // es es-es spanish
+		return "es", true
+	case uilang.LangFr: // fr fr-fr french
+		return "fr", true
+	case uilang.LangDe: // de de-de german
+		return "de", true
+	case uilang.LangRu: // ru ru-ru russian
+		return "ru", true
+	case uilang.LangPt: // pt pt-br pt-pt portuguese (one Portuguese catalog)
+		return "pt", true
+	case uilang.LangVi: // vi vi-vn vietnamese
+		return "vi", true
 	case uilang.LangEnglish:
 		switch strings.ReplaceAll(raw, "_", "-") {
 		case "en", "en-us", "en-gb", "english":

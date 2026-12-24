@@ -18,7 +18,7 @@ import (
 // language's catalog is pinned through the catalog itself, so the test reads
 // the expectations from the table it ships.
 func TestCatalogLanguagesRenderChrome(t *testing.T) {
-	for _, lang := range []string{"zh-TW", "ja", "ko"} {
+	for _, lang := range catalogLanguages() {
 		cat := langCatalog(lang)
 		if len(cat) == 0 {
 			t.Fatalf("%s catalog is empty", lang)
@@ -126,7 +126,7 @@ func waitStripped(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, wa
 // pre-fix code built "Switch session: <title>" first and looked that up, so
 // the row stayed English on every non-English palette (#6235 review).
 func TestCatalogLanguagesSessionSwitchRowTranslated(t *testing.T) {
-	for _, lang := range []string{"zh-TW", "ja", "ko"} {
+	for _, lang := range catalogLanguages() {
 		sim := newSim(t, 110, 30)
 		app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 		backend := &fakeBackend{info: SessionInfo{Model: "demo-model", Mode: "auto"}}
@@ -148,7 +148,7 @@ func TestCatalogLanguagesSessionSwitchRowTranslated(t *testing.T) {
 }
 
 func TestCatalogLanguagesApprovalDialog(t *testing.T) {
-	for _, lang := range []string{"zh-TW", "ja", "ko"} {
+	for _, lang := range catalogLanguages() {
 		cat := langCatalog(lang)
 		if len(cat) == 0 {
 			t.Fatalf("%s catalog is empty", lang)
@@ -193,9 +193,9 @@ func TestCatalogLanguagesApprovalDialog(t *testing.T) {
 }
 
 // TestHomeWarnTextFollowsCatalogs: the HOME warning (pre-Shell) reads each
-// catalog: zh-TW gets Traditional copy, ja/ko their own, English stays.
+// catalog: every catalog language gets its own copy, English stays.
 func TestHomeWarnTextFollowsCatalogs(t *testing.T) {
-	for _, lang := range []string{"zh-TW", "ja", "ko"} {
+	for _, lang := range catalogLanguages() {
 		cat := langCatalog(lang)
 		title, message, cont, exit := homeWarnText(strings.ToLower(lang))
 		if title != cat["⚠  You are in your HOME directory"] || message != cat["ggcode works best when launched inside a project directory.\nRunning in HOME may expose personal files and produce noisy results.\n\nPlease cd into your project folder and try again."] {

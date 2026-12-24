@@ -104,8 +104,8 @@ const helpTextZH = `# 键盘快捷键
 `
 
 // helpDocumentFor returns the help document for the active language. Only the
-// zh family has a translated document; ja/ko render the English prose (the
-// catalog's charter excludes help prose, L1 follow-up).
+// zh family has a translated document; every non-zh language renders the
+// English prose (the catalog's charter excludes help prose, L1 follow-up).
 func helpDocumentFor(lang string) string {
 	if zhFamily(lang) {
 		return helpTextZH

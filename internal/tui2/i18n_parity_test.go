@@ -147,20 +147,23 @@ func TestCatalogKeyParity(t *testing.T) {
 }
 
 // TestCatalogRegistry pins the registry itself: the canonical codes are the
-// keys, pending languages ship no catalog before L2, and lookups for
-// English / unknown codes are nil (safe to index).
+// keys, every catalog language is registered with a complete catalog and none
+// is missing from catalogLanguages(), and lookups for English / unknown codes
+// are nil (safe to index). A language dropped from the registry (or registered
+// with an empty map) fails here as well as in TestRegisteredCatalogsAreFilled.
 func TestCatalogRegistry(t *testing.T) {
-	for _, lang := range []string{"zh", "zh-TW", "ja", "ko"} {
-		if cat := langCatalog(lang); cat == nil {
-			t.Errorf("langCatalog(%q) = nil, want a registered catalog", lang)
-		}
+	if len(catalogs) != len(catalogLanguages())+1 {
+		t.Errorf("catalogs has %d entries, catalogLanguages()+zh has %d: keep the helper in step with the registry", len(catalogs), len(catalogLanguages())+1)
 	}
-	for lang := range pendingLanguages {
-		if _, ok := catalogs[lang]; ok {
-			t.Errorf("pending language %q must not ship a catalog before L2", lang)
-		}
-		if cat := langCatalog(lang); cat != nil {
-			t.Errorf("langCatalog(%q) = %d entries, want nil", lang, len(cat))
+	if langCatalog("zh") == nil {
+		t.Error("langCatalog(zh) = nil, want the zh reference catalog")
+	}
+	for _, lang := range catalogLanguages() {
+		cat := langCatalog(lang)
+		if cat == nil {
+			t.Errorf("langCatalog(%q) = nil, want a registered catalog", lang)
+		} else if len(cat) != len(zhUIStrings) {
+			t.Errorf("langCatalog(%q) has %d entries, zh has %d", lang, len(cat), len(zhUIStrings))
 		}
 	}
 	for _, lang := range []string{"en", "", "klingon", "zh-CN"} {
@@ -170,7 +173,8 @@ func TestCatalogRegistry(t *testing.T) {
 	}
 	// Every code CanonicalLanguage returns must be a registry key: that is
 	// what keeps cfg.Language always renderable.
-	for _, code := range []string{"zh", "zh-CN", "zh-TW", "zh-hk", "tw", "ja", "ja-jp", "ko", "ko-kr", "japanese", "korean"} {
+	for _, code := range []string{"zh", "zh-CN", "zh-TW", "zh-hk", "tw", "ja", "ja-jp", "ko", "ko-kr", "japanese", "korean",
+		"es", "es-ES", "spanish", "fr", "fr-fr", "french", "de", "de-DE", "german", "ru", "ru-RU", "russian", "pt", "pt-BR", "pt-PT", "portuguese", "vi", "vi-VN", "vietnamese"} {
 		canon, ok := CanonicalLanguage(code)
 		if !ok {
 			t.Fatalf("CanonicalLanguage(%q) rejected", code)
@@ -184,30 +188,45 @@ func TestCatalogRegistry(t *testing.T) {
 }
 
 func TestZhFamily(t *testing.T) {
-	for lang, want := range map[string]bool{"zh": true, "zh-TW": true, "en": false, "ja": false, "ko": false, "": false} {
+	for lang, want := range map[string]bool{"zh": true, "zh-TW": true, "en": false, "ja": false, "ko": false, "es": false, "fr": false, "de": false, "ru": false, "pt": false, "vi": false, "": false} {
 		if got := zhFamily(lang); got != want {
 			t.Errorf("zhFamily(%q) = %v, want %v", lang, got, want)
 		}
 	}
 	// The shared zh prose sources follow the family: zh-TW reads the zh help
-	// document; ja/ko fall back to the English prose.
+	// document; every other catalog language falls back to the English prose.
 	if helpDocumentFor("zh-TW") != helpTextZH || helpDocumentFor("zh") != helpTextZH {
 		t.Error("zh family must render the zh help document")
 	}
-	if helpDocumentFor("ja") != helpText || helpDocumentFor("ko") != helpText || helpDocumentFor("en") != helpText {
-		t.Error("ja/ko/en must render the English help document")
+	if helpDocumentFor("en") != helpText {
+		t.Error("en must render the English help document")
+	}
+	for _, lang := range catalogLanguages() {
+		if lang == "zh-TW" {
+			continue
+		}
+		if helpDocumentFor(lang) != helpText {
+			t.Errorf("%s must render the English help document", lang)
+		}
 	}
 }
 
-// TestTrUILangPassThrough: a language without a catalog (English, pending,
-// unknown) returns the key verbatim; zh-TW/ja/ko resolve through the registry
-// once their catalogs land (the catalog commit pins the rendered labels).
+// catalogLanguages is every registered catalog language except the zh
+// reference. Tests that pin the registry or render chrome iterate it, so a
+// new catalog cannot be forgotten (TestCatalogRegistry checks the length).
+func catalogLanguages() []string {
+	return []string{"zh-TW", "ja", "ko", "es", "fr", "de", "ru", "pt", "vi"}
+}
+
+// TestTrUILangPassThrough: a language without a catalog (English, unknown)
+// returns the key verbatim; every catalog language resolves through the
+// registry (the parity test pins the key set, this pins the lookup).
 func TestTrUILangPassThrough(t *testing.T) {
 	var sh *Shell
 	if got := sh.trUI("Ready"); got != "Ready" {
 		t.Errorf("nil shell trUI = %q", got)
 	}
-	for _, lang := range []string{"en", "fr", "", "klingon", "zh-CN"} {
+	for _, lang := range []string{"en", "", "klingon", "zh-CN"} {
 		if got := trUILang(lang, "Ready"); got != "Ready" {
 			t.Errorf("trUILang(%q, Ready) = %q, want the key", lang, got)
 		}
@@ -218,15 +237,50 @@ func TestTrUILangPassThrough(t *testing.T) {
 	if got := trUILang("zh", "not a key"); got != "not a key" {
 		t.Errorf("trUILang(zh, unknown) = %q", got)
 	}
+	for _, lang := range catalogLanguages() {
+		want := langCatalog(lang)["Ready"]
+		if want == "" || want == "Ready" {
+			t.Errorf("%s catalog has no translation for Ready: %q", lang, want)
+		}
+		if got := trUILang(lang, "Ready"); got != want {
+			t.Errorf("trUILang(%q, Ready) = %q, want %q", lang, got, want)
+		}
+	}
 }
 
-// TestRegisteredCatalogsAreFilled: the three L1 catalogs are complete. The
-// parity test alone also passes on an empty registry, so an empty or missing
-// catalog is a failure here.
+// TestRegisteredCatalogsAreFilled: every non-zh catalog is complete. The
+// parity test alone also passes on an empty catalog (it skips it), so an
+// empty or missing catalog is a failure here: a language dropped from the
+// registry, or registered with an empty map before its translation lands.
 func TestRegisteredCatalogsAreFilled(t *testing.T) {
-	for _, lang := range []string{"zh-TW", "ja", "ko"} {
+	for _, lang := range catalogLanguages() {
 		if len(catalogs[lang]) < len(zhUIStrings) {
-			t.Fatalf("%s catalog has %d entries, zh has %d", lang, len(catalogs[lang]), len(zhUIStrings))
+			t.Errorf("%s catalog has %d entries, zh has %d", lang, len(catalogs[lang]), len(zhUIStrings))
+		}
+	}
+}
+
+// TestCatalogValuesAreNFC: every catalog value is precomposed (no combining
+// diacritical marks U+0300-U+036F - the NFD form a model can emit for fr / vi)
+// and carries no non-breaking or typographic spaces: the catalogs must be
+// byte-stable and the width / whole-word checks assume plain ASCII spaces.
+func TestCatalogValuesAreNFC(t *testing.T) {
+	all := map[string]map[string]string{"zh": zhUIStrings}
+	for _, lang := range catalogLanguages() {
+		all[lang] = langCatalog(lang)
+	}
+	for lang, cat := range all {
+		for k, v := range cat {
+			for _, r := range v {
+				if r >= 0x0300 && r <= 0x036F {
+					t.Errorf("%s: combining mark U+%04X in %q (not NFC) for key %q", lang, r, v, k)
+					break
+				}
+				if r == 0x00A0 || (r >= 0x2000 && r <= 0x200A) || r == 0x202F || r == 0x205F {
+					t.Errorf("%s: exotic space U+%04X in %q for key %q (use a plain space)", lang, r, v, k)
+					break
+				}
+			}
 		}
 	}
 }

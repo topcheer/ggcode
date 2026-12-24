@@ -1072,14 +1072,13 @@ var jaUIStrings = map[string]string{
 	"Scan on the phone · c copies the link": "スマートフォンでスキャン · c でリンクをコピー",
 	"Session not found: it may have been closed.": "セッションが見つかりません。終了済みの可能性があります。",
 	"No active session - open a session first":    "アクティブなセッションがありません - 先にセッションを開いてください",
-	// /lang and the language plumbing (#L1).
-	"%s is coming in the next release; interface languages available now: en, zh, zh-TW, ja, ko": "%s は次回のリリースで提供予定です。現在利用可能なインターフェース言語: en, zh, zh-TW, ja, ko",
-	"Usage: /lang en|zh|zh-TW|ja|ko":                       "使い方: /lang en|zh|zh-TW|ja|ko",
+	// /lang and the language plumbing (#L1, #L2).
+	"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi":     "使い方: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
 	"Language switching is not available in this session.": "このセッションでは言語を切り替えられません。",
 	"Language change failed: ":                             "言語の切り替えに失敗しました: ",
 	"Language: ":                                           "言語: ",
 	"Language changed to %s (from remote)":                 "言語を %s に切り替えました (リモートから)",
-	"Language must be one of en, zh, zh-TW, ja, ko (the catalogs this interface renders).": "言語は en, zh, zh-TW, ja, ko のいずれかである必要があります (このインターフェースが描画するカタログ)。",
+	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "言語は en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi のいずれかである必要があります (このインターフェースが描画するカタログ)。",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s は現在アクティブなエンドポイントです。先に /model で切り替えてください",
 	"%s/%s is the endpoint of the current session - switch with /model first": "%s/%s は現在のセッションのエンドポイントです。先に /model で切り替えてください",
