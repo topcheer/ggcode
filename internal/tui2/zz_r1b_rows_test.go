@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -303,7 +305,20 @@ func TestPausedRowCountsLinesFromRealRunCommandPayloads(t *testing.T) {
 	dir := t.TempDir()
 	rc := toolpkg.RunCommand{WorkingDir: dir, JobManager: toolpkg.NewCommandJobManager(dir)}
 	started := time.Now()
-	input := json.RawMessage(`{"command": "for i in $(seq 1 300); do echo line-$i; sleep 0.01; done", "timeout": 60}`)
+	// The producer is this test binary re-run as the line emitter
+	// (zz_line_emitter_helper_test.go) through the production shell runner:
+	// 300 lines at 10 ms each, the cadence the bash `for i in $(seq ...)`
+	// loop used to provide - which the PowerShell runner on Windows cannot
+	// parse (parse error -> IsError before the first window). PowerShell
+	// needs the call operator in front of a quoted path.
+	emitCmd := fmt.Sprintf("'%s' '-test.run=^TestHelperEmitLines$' -- %d %s", os.Args[0], lineEmitterLines, lineEmitterInterval)
+	if runtime.GOOS == "windows" {
+		emitCmd = "& " + emitCmd
+	}
+	input, err := json.Marshal(map[string]any{"command": emitCmd, "timeout": 60})
+	if err != nil {
+		t.Fatalf("marshal run_command input: %v", err)
+	}
 	res, err := rc.Execute(ctx, input)
 	if err != nil {
 		t.Fatalf("run_command: %v", err)

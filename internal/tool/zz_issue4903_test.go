@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func runMultiFileEdit(t *testing.T, dir string, files []map[string]string, mode string) Result {
@@ -41,8 +40,8 @@ func TestAtomicPathRejectsStaleFile(t *testing.T) {
 	defaultFileTracker.RecordRead(a)
 	defaultFileTracker.RecordRead(b)
 
-	time.Sleep(2 * time.Millisecond)
 	os.WriteFile(a, []byte("original-a\nexternal-tail\n"), 0644)
+	bumpMtime(t, a)
 
 	res := runMultiFileEdit(t, dir, []map[string]string{
 		{"path": a, "old": "original-a", "new": "agent-a"},
@@ -69,8 +68,8 @@ func TestPartialPathRejectsStaleFile(t *testing.T) {
 
 	defaultFileTracker.RecordRead(a)
 	defaultFileTracker.RecordRead(b)
-	time.Sleep(2 * time.Millisecond)
 	os.WriteFile(b, []byte("original-b\nexternal-tail\n"), 0644)
+	bumpMtime(t, b)
 
 	res := runMultiFileEdit(t, dir, []map[string]string{
 		{"path": a, "old": "original-a", "new": "agent-a"},

@@ -2,6 +2,7 @@ package tool
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,7 +64,13 @@ func TestCodeSearchEmptyQuery(t *testing.T) {
 func TestCodeSearchNoFiles(t *testing.T) {
 	dir := t.TempDir()
 	tool := CodeSearch{}
-	input := []byte(`{"query": "anything", "path": "` + dir + `"}`)
+	// json.Marshal, never string concatenation: a t.TempDir() path carries
+	// backslashes on Windows, which inside a raw literal are invalid JSON
+	// escapes ("invalid input" before any search runs).
+	input, err := json.Marshal(searchArgs{Query: "anything", Path: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
 	result, err := tool.Execute(context.Background(), input)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -129,7 +136,10 @@ func TestCodeSearchTypeFilter(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "auth.txt"), []byte(content), 0644)
 
 	tool := CodeSearch{}
-	input := []byte(`{"query": "authentication", "path": "` + dir + `", "type": "go"}`)
+	input, err := json.Marshal(searchArgs{Query: "authentication", Path: dir, Type: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	result, err := tool.Execute(context.Background(), input)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -155,7 +165,10 @@ func TestCodeSearchLargeFileSkipped(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "small.go"), []byte("authentication password"), 0644)
 
 	tool := CodeSearch{}
-	input := []byte(`{"query": "authentication", "path": "` + dir + `"}`)
+	input, err := json.Marshal(searchArgs{Query: "authentication", Path: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
 	result, err := tool.Execute(context.Background(), input)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -163,6 +176,36 @@ func TestCodeSearchLargeFileSkipped(t *testing.T) {
 
 	if !csContains(result.Content, "small.go") {
 		t.Errorf("expected small.go in results: %s", result.Content)
+	}
+}
+
+// A Windows temp path is C:\\Users\\<u>\\AppData\\Local\\Temp\\..., so the
+// input's "path" value carries \\U, \\A, \\L, \\T. Concatenated into a raw
+// string literal those are invalid JSON escapes and the tool answered
+// "invalid input: invalid escape sequence `\\U` in string" instead of
+// searching - the three tests above failed on Windows only. The input is
+// marshalled now; this pin keeps the encoding out of the answer on every OS.
+func TestCodeSearchInputWithBackslashPathIsNotInvalidInput(t *testing.T) {
+	input, err := json.Marshal(searchArgs{Query: "authentication", Path: `C:\Users\x`, Type: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(input) {
+		t.Fatalf("marshalled input must be valid JSON: %s", input)
+	}
+	var roundTrip searchArgs
+	if err := json.Unmarshal(input, &roundTrip); err != nil || roundTrip.Path != `C:\Users\x` {
+		t.Fatalf("marshalled input must carry the backslash path verbatim: %s (err=%v, path=%q)", input, err, roundTrip.Path)
+	}
+	res, err := (CodeSearch{}).Execute(context.Background(), input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if csContains(res.Content, "invalid input") {
+		t.Fatalf("a backslash path must not be rejected as invalid input: %s", res.Content)
+	}
+	if res.Content == "" {
+		t.Fatal("expected an answer about the search, got empty content")
 	}
 }
 

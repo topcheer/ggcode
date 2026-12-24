@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -135,19 +137,47 @@ func swapSignalDaemonRunner(t *testing.T, runner func(context.Context, string) (
 
 // docker on PATH gates the install offer: exec.LookPath finds an executable
 // named docker in PATH, and does not when PATH has none (the real host
-// function; t.Setenv scopes the PATH to a temp dir).
+// function; t.Setenv scopes the PATH to a temp dir). Windows resolves a bare
+// name through PATHEXT only, so the fixture is docker.exe there - LookPath
+// only stats the file, the body never runs - and PATHEXT stays intact.
 func TestSignalDaemonDockerAvailableOpenTUI(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	if signalDaemonDockerAvailableOpenTUI() {
 		t.Fatal("no docker in PATH must report unavailable")
 	}
-	docker := filepath.Join(dir, "docker")
+	name := "docker"
+	if runtime.GOOS == "windows" {
+		name = "docker.exe"
+	}
+	docker := filepath.Join(dir, name)
 	if err := os.WriteFile(docker, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if !signalDaemonDockerAvailableOpenTUI() {
 		t.Fatal("an executable docker on PATH must report available")
+	}
+}
+
+// The host function asks LookPath for "docker" exactly once per call and
+// reports availability from its error alone - checked through the seam, since
+// a PATH fixture cannot show which name was looked up.
+func TestSignalDaemonDockerAvailableUsesLookPath(t *testing.T) {
+	var asked []string
+	if dockerAvailable(func(name string) (string, error) {
+		asked = append(asked, name)
+		return "", errors.New("exec: \"docker\": executable file not found in $PATH")
+	}) {
+		t.Fatal("a LookPath error must report unavailable")
+	}
+	if !dockerAvailable(func(name string) (string, error) {
+		asked = append(asked, name)
+		return "/usr/local/bin/docker", nil
+	}) {
+		t.Fatal("a resolved docker must report available")
+	}
+	if len(asked) != 2 || asked[0] != "docker" || asked[1] != "docker" {
+		t.Fatalf("LookPath asked for %v, want \"docker\" each time", asked)
 	}
 }
 
