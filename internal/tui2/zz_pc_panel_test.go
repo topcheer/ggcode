@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -670,6 +671,82 @@ func TestPCPanelCloseSucceededButUnbindFailedWarnsInsteadOfFailing(t *testing.T)
 	waitNoText(t, app, sim, "phone \u00b7 aaaa1111bbbb")
 	if got := st.donesSnapshot(); len(got) != 1 || got[0] != "close:aaaa1111bbbb2222:<nil>" {
 		t.Fatalf("done half saw %v, want the successful close", got)
+	}
+}
+
+// D4 projection (A10 d5): every /pc success toast reaches the mobile share
+// through SetSystemRowSink with the toast's own text and no transcript row,
+// like /connect's. A failure and the unbind warning carry host error text and
+// stay on the terminal.
+func TestPCPanelToastsReachTheMobileProjection(t *testing.T) {
+	rec := &projectionRecorder{}
+	sh, sim, app, st := pcTestShell(t, "", nil)
+	sh.SetSystemRowSink(rec.sink)
+	before := uiEval(t, app, func() int { return len(sh.entries) })
+	want := []string{"Session phone closed", "Session tablet renewed", "Unbound", "Bound to session cccc3333dddd", "Session demo created"}
+
+	// Close: x on the phone row, then the confirm button.
+	pcSelectRow(t, app, sh, "aaaa1111bbbb2222")
+	sim.InjectKey(tcell.KeyRune, 'x', 0)
+	waitForUI(t, app, "close confirmation open", func() bool { return sh.pcConfirm != nil })
+	clickIMConfirm(t, app, sh.pcConfirm, "pc.close.confirm")
+	waitForUI(t, app, "close projected", func() bool { return len(rec.list()) == 1 })
+	// Renew the tablet row.
+	pcSelectRow(t, app, sh, "cccc3333dddd4444")
+	sim.InjectKey(tcell.KeyRune, 'R', 0)
+	waitForUI(t, app, "renew projected", func() bool { return len(rec.list()) == 2 })
+	// Enter on the bound row asks, the confirm unbinds; enter again binds.
+	pcFocusList(t, app, sh)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "unbind confirmation open", func() bool { return sh.pcConfirm != nil })
+	clickIMConfirm(t, app, sh.pcConfirm, "pc.unbind.confirm")
+	waitForUI(t, app, "unbind projected", func() bool { return len(rec.list()) == 3 })
+	pcFocusList(t, app, sh)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "bind projected", func() bool { return len(rec.list()) == 4 })
+	// Create through the form; the invite QR dialog closes on esc.
+	pcFocusList(t, app, sh)
+	sim.InjectKey(tcell.KeyRune, 'n', 0)
+	waitForUI(t, app, "form open", func() bool { return sh.pcForm != nil && sh.pcForm.label != nil })
+	sim.InjectKeyBytes([]byte("demo"))
+	waitForUI(t, app, "label typed", func() bool { return sh.pcForm.label.Value() == "demo" })
+	sim.InjectKey(tcell.KeyCtrlS, 0, 0)
+	waitForUI(t, app, "create projected", func() bool { return len(rec.list()) == 5 })
+	// The QR dialog renders off the UI goroutine: wait for it before Esc.
+	waitForUI(t, app, "qr dialog open", func() bool { return sh.qrDlg != nil })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "qr dialog closed", func() bool { return sh.qrDlg == nil })
+	waitForUI(t, app, "list back after the QR dialog", func() bool { return sh.pcPanel != nil && sh.pcPanel.sel != nil })
+
+	if got := rec.list(); !slices.Equal(got, want) {
+		t.Fatalf("projected lines = %q, want the five success toasts %q", got, want)
+	}
+	after := uiEval(t, app, func() int { return len(sh.entries) })
+	if after != before {
+		t.Fatalf("projection added transcript rows: %d -> %d", before, after)
+	}
+	// A failed close is host error text: it stays on the terminal.
+	st.setErrs(nil, errors.New("close_session timed out after 30s"))
+	pcSelectRow(t, app, sh, "cccc3333dddd4444")
+	sim.InjectKey(tcell.KeyRune, 'x', 0)
+	waitForUI(t, app, "failing close confirmation open", func() bool { return sh.pcConfirm != nil })
+	clickIMConfirm(t, app, sh.pcConfirm, "pc.close.confirm")
+	waitForUI(t, app, "failure toast", func() bool { return strings.HasPrefix(pcLastToast(sh), "Close failed: ") })
+	if got := rec.list(); !slices.Equal(got, want) {
+		t.Fatalf("a failure reached the projection: %q", got)
+	}
+	// The unbind warning after a successful close is host error text too.
+	st.setErrs(nil, nil)
+	st.setDoneErr(errors.New("unbind: store locked"))
+	pcSelectRow(t, app, sh, "new0000sess1111")
+	sim.InjectKey(tcell.KeyRune, 'x', 0)
+	waitForUI(t, app, "closing close confirmation open", func() bool { return sh.pcConfirm != nil })
+	clickIMConfirm(t, app, sh.pcConfirm, "pc.close.confirm")
+	waitForUI(t, app, "unbind warning toast", func() bool {
+		return strings.HasPrefix(pcLastToast(sh), "Closed, but the workspace was not unbound: ")
+	})
+	if got := rec.list(); !slices.Equal(got, append(append([]string(nil), want...), "Session demo closed")) {
+		t.Fatalf("projected lines after the warned close = %q, want only the success toast added", got)
 	}
 }
 

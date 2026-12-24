@@ -555,27 +555,41 @@ func (s *Shell) pcDone(req PCRequest, res PCResult, err error, reopen func(strin
 		reopen(id)
 		return
 	}
+	// Each success toast is projected to the mobile share with the same text
+	// (D4, like /connect's), so the phone sharing the session learns what the
+	// terminal user saw. Failures, refusals and the unbind warning carry host
+	// error text and stay on the terminal (A10 d5).
 	switch op {
 	case pcOpCreate:
-		s.toast(fmt.Sprintf(s.trUI("Session %s created"), s.pcName(req.Label, id)), s.theme.Success)
-		s.SetStatus(fmt.Sprintf(s.trUI("Session %s created"), s.pcName(req.Label, id)))
+		msg := fmt.Sprintf(s.trUI("Session %s created"), s.pcName(req.Label, id))
+		s.toast(msg, s.theme.Success)
+		s.ProjectSystemLine(msg)
+		s.SetStatus(msg)
 		reopen(id)
 		// The invite arrives with the created session: it goes straight into
 		// the QR dialog, the one place it is visible.
 		s.pcOpenInviteQR(res.InviteURI, id)
 		return
 	case pcOpRenew:
-		s.toast(fmt.Sprintf(s.trUI("Session %s renewed"), s.pcName(req.Label, id)), s.theme.Success)
+		msg := fmt.Sprintf(s.trUI("Session %s renewed"), s.pcName(req.Label, id))
+		s.toast(msg, s.theme.Success)
+		s.ProjectSystemLine(msg)
 	case pcOpClose:
-		s.toast(fmt.Sprintf(s.trUI("Session %s closed"), s.pcName(req.Label, id)), s.theme.Success)
+		msg := fmt.Sprintf(s.trUI("Session %s closed"), s.pcName(req.Label, id))
+		s.toast(msg, s.theme.Success)
+		s.ProjectSystemLine(msg)
 		id = ""
 		if unbindErr != nil {
 			s.toast(fmt.Sprintf(s.trUI(pcUnbindWarningKey), s.pcSafeError(op, unbindErr)), s.theme.Warning)
 		}
 	case pcOpBind:
-		s.toast(fmt.Sprintf(s.trUI("Bound to session %s"), pcShortID(id)), s.theme.Success)
+		msg := fmt.Sprintf(s.trUI("Bound to session %s"), pcShortID(id))
+		s.toast(msg, s.theme.Success)
+		s.ProjectSystemLine(msg)
 	case pcOpUnbind:
-		s.toast(s.trUI("Unbound"), s.theme.Success)
+		msg := s.trUI("Unbound")
+		s.toast(msg, s.theme.Success)
+		s.ProjectSystemLine(msg)
 	}
 	s.SetStatus(s.trUI("PrivateClaw sessions"))
 	reopen(id)
