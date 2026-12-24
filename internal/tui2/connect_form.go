@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -173,7 +174,7 @@ func (s *Shell) openConnectForm(req connectFormReq, reopen func(string)) {
 		}
 		st.apiKey = input("connect.form.apikey", "", placeholder)
 		if req.keyEnvVar != "" {
-			addHint("connect.form.apikey.envhint", s.trUI("Current key env var:")+" "+req.keyEnvVar)
+			addHint("connect.form.apikey.envhint", fmt.Sprintf(s.trUI("Current key env var: %s"), req.keyEnvVar))
 		}
 		toggle := widgets.NewButton("connect.form.clearkey", widgets.ButtonOptions{
 			Label: s.trUI("Clear key: off"), Style: core.Style{Fg: th.Accent, Bold: true}, Padding: core.Symmetric(0, 1),
@@ -293,7 +294,7 @@ func (s *Shell) connectFormScope(req connectFormReq) string {
 	case connectModeVendor:
 		return s.trUI("new vendor")
 	case connectModeEndpoint:
-		return s.trUI("new endpoint under") + " " + req.vendor
+		return fmt.Sprintf(s.trUI("new endpoint under %s"), req.vendor)
 	default:
 		return connectRowLabel(req.vendor, req.endpoint)
 	}

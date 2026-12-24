@@ -135,7 +135,7 @@ func (s *Shell) OpenConfig() {
 			if ev.Key == core.KeyRune && ev.Mods == 0 && (ev.Rune == 'c' || ev.Rune == 'C') {
 				if st, ok := s.configSettingForItem(pl); ok {
 					if s.app.CopyText(st.Value) {
-						s.toast(s.trUI("Copied")+" "+st.Key, s.theme.Success)
+						s.toast(fmt.Sprintf(s.trUI("Copied %s"), st.Key), s.theme.Success)
 					}
 				}
 				return true
@@ -152,7 +152,7 @@ func (s *Shell) OpenConfig() {
 				OnClick: func(pl *listPanelState) {
 					if st, ok := s.configSettingForItem(pl); ok {
 						if s.app.CopyText(st.Value) {
-							s.toast(s.trUI("Copied")+" "+st.Key, s.theme.Success)
+							s.toast(fmt.Sprintf(s.trUI("Copied %s"), st.Key), s.theme.Success)
 						}
 					}
 				},

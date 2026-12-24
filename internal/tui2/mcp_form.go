@@ -31,7 +31,7 @@ func (s *Shell) OpenMCPForm(editName string) {
 		return
 	}
 	if s.opts.MCPConfigProvider == nil || s.opts.OnMCPSave == nil {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "MCP configuration editing is unavailable in this session."}, true)
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("MCP configuration editing is unavailable in this session.")}, true)
 		s.SetStatus("MCP editing unavailable")
 		return
 	}

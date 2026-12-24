@@ -117,7 +117,7 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Preparing update…"}, true)
 		result, err := s.opts.OnUpdateApply()
 		if err != nil {
-			s.appendEntry(&Entry{Kind: EntryError, Text: "Update failed: " + err.Error()}, true)
+			s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("Update failed: %s"), err.Error())}, true)
 			s.SetStatus("Update failed")
 			s.toast("Update failed", s.theme.Danger)
 			return
@@ -199,7 +199,7 @@ func (s *Shell) startShareAsync(cb func(ShareInvite, error)) {
 				cb(invite, err)
 			}
 			if err != nil {
-				s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Share failed") + ": " + err.Error()}, true)
+				s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("Share failed: %s"), err.Error())}, true)
 				s.SetStatus("Share failed")
 				s.toast(s.trUI("Share failed"), s.theme.Danger)
 				s.refreshConnectionPanel(s.sharePanel, nil)
@@ -241,7 +241,7 @@ func (s *Shell) stopShare() error {
 		return fmt.Errorf("sharing unavailable")
 	}
 	if err := s.opts.OnShareStop(); err != nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Stop share failed") + ": " + err.Error()}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("Stop share failed: %s"), err.Error())}, true)
 		s.SetStatus("Stop share failed")
 		return err
 	}

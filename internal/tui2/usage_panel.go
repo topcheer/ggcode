@@ -130,7 +130,7 @@ func (s *Shell) OpenUsage() {
 			for _, w := range u.Windows {
 				line := fmt.Sprintf("%s: %.1f%% %s", w.Label, w.UsedPercent, s.trUI("used"))
 				if w.ResetsAt != "" {
-					line += " · " + s.trUI("resets") + " " + w.ResetsAt
+					line += " · " + fmt.Sprintf(s.trUI("resets %s"), w.ResetsAt)
 				}
 				lines = append(lines, line)
 			}
@@ -219,13 +219,13 @@ func (s *Shell) usageDetailNode(pl *listPanelState) *core.Node {
 	root.AddChild(title.Node)
 	if u.Balance != "" {
 		bal := widgets.NewText("usage.detail.balance", widgets.TextOptions{
-			Text: s.trUI("Balance") + "  " + u.Balance, Style: core.Style{Fg: th.Success, Bold: true}, Wrap: textutil.NoWrap,
+			Text: fmt.Sprintf(s.trUI("Balance %s"), u.Balance), Style: core.Style{Fg: th.Success, Bold: true}, Wrap: textutil.NoWrap,
 		})
 		root.AddChild(bal.Node)
 	}
 	if u.Source != "" {
 		src := widgets.NewText("usage.detail.source", widgets.TextOptions{
-			Text: s.trUI("Source") + "  " + u.Source, Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
+			Text: fmt.Sprintf(s.trUI("Source %s"), u.Source), Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
 		})
 		root.AddChild(src.Node)
 	}
@@ -253,7 +253,7 @@ func (s *Shell) usageDetailNode(pl *listPanelState) *core.Node {
 		root.AddChild(meter.Node)
 		if w.ResetsAt != "" {
 			reset := widgets.NewText(fmt.Sprintf("usage.detail.reset.%d", i), widgets.TextOptions{
-				Text: s.trUI("resets") + " " + w.ResetsAt, Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
+				Text: fmt.Sprintf(s.trUI("resets %s"), w.ResetsAt), Style: core.Style{Fg: th.Muted}, Wrap: textutil.NoWrap,
 			})
 			root.AddChild(reset.Node)
 		}

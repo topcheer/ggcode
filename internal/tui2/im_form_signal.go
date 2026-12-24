@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -171,7 +172,7 @@ func (s *Shell) installIMSignalDaemon(st *imFormState) {
 			}
 			line := s.trUI("signal-cli-rest-api installed via Docker")
 			if err != nil {
-				line = s.trUI("signal-cli daemon install failed: ") + compactOneLine(err.Error(), 200)
+				line = fmt.Sprintf(s.trUI("signal-cli daemon install failed: %s"), compactOneLine(err.Error(), 200))
 			}
 			if o := compactOneLine(out, 200); o != "" {
 				line += " · " + o

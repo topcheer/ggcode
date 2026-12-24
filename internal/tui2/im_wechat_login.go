@@ -122,14 +122,14 @@ func (s *Shell) showIMWechatLoginQR(st *imWechatLoginState, imgContent, token st
 	}
 	if err != nil {
 		s.endIMWechatLogin(st)
-		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("WeChat QR request failed: ") + err.Error()}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("WeChat QR request failed: %s"), err.Error())}, true)
 		s.toast(s.trUI("WeChat QR request failed"), s.theme.Danger)
 		return
 	}
 	qr, err := qrcode.RenderCompact(imgContent)
 	if err != nil {
 		s.endIMWechatLogin(st)
-		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("WeChat QR render failed: ") + err.Error()}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("WeChat QR render failed: %s"), err.Error())}, true)
 		s.toast(s.trUI("WeChat QR render failed"), s.theme.Danger)
 		return
 	}
@@ -176,7 +176,7 @@ func (s *Shell) handleIMWechatPoll(st *imWechatLoginState, status, botToken stri
 			s.setQRDialogSubtitle(fmt.Sprintf(s.trUI("Poll failed %d times, stopped: %v"), st.failures, err))
 			return
 		}
-		s.setQRDialogSubtitle(s.trUI("Poll error: ") + err.Error())
+		s.setQRDialogSubtitle(fmt.Sprintf(s.trUI("Poll error: %s"), err.Error()))
 		s.scheduleIMWechatPoll(st)
 		return
 	}
@@ -207,7 +207,7 @@ func (s *Shell) confirmIMWechatLogin(name, botToken string) {
 		s.imPanel.refresh(true)
 	}
 	if err != nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("WeChat Bot authorized, but the adapter could not be saved or started: ") + err.Error()}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("WeChat Bot authorized, but the adapter could not be saved or started: %s"), err.Error())}, true)
 		s.toast(s.trUI("WeChat Bot authorized, but the adapter could not be saved or started"), s.theme.Danger)
 		s.SetStatus(s.trUI("WeChat QR login failed"))
 		return

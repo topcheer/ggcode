@@ -73,7 +73,7 @@ func (s *Shell) OpenMCP() {
 		return
 	}
 	if s.opts.MCPProvider == nil {
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "MCP is unavailable in this session."}, true)
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("MCP is unavailable in this session.")}, true)
 		s.SetStatus("MCP unavailable")
 		return
 	}
@@ -343,7 +343,7 @@ func (s *Shell) mcpPanelAction(action, name string) {
 		return
 	}
 	if s.opts.OnMCPAction == nil {
-		s.toast("MCP actions are unavailable", s.theme.Warning)
+		s.toast(s.trUI("MCP actions are unavailable"), s.theme.Warning)
 		return
 	}
 	if s.running {
@@ -351,7 +351,7 @@ func (s *Shell) mcpPanelAction(action, name string) {
 		return
 	}
 	if err := s.opts.OnMCPAction(action, name); err != nil {
-		s.toast("MCP "+action+" failed: "+err.Error(), s.theme.Danger)
+		s.toast(fmt.Sprintf(s.trUI("MCP %s failed: %s"), action, err.Error()), s.theme.Danger)
 		return
 	}
 	if s.opts.MCPProvider != nil {
@@ -359,15 +359,15 @@ func (s *Shell) mcpPanelAction(action, name string) {
 	}
 	switch action {
 	case "reconnect":
-		s.toast("Reconnecting "+name, s.theme.Success)
+		s.toast(fmt.Sprintf(s.trUI("Reconnecting %s"), name), s.theme.Success)
 	case "refresh":
-		s.toast("Refreshed "+name, s.theme.Success)
+		s.toast(fmt.Sprintf(s.trUI("Refreshed %s"), name), s.theme.Success)
 	case "disable":
-		s.toast("Disabled "+name, s.theme.Warning)
+		s.toast(fmt.Sprintf(s.trUI("Disabled %s"), name), s.theme.Warning)
 	case "enable":
-		s.toast("Enabled "+name, s.theme.Success)
+		s.toast(fmt.Sprintf(s.trUI("Enabled %s"), name), s.theme.Success)
 	}
-	s.SetStatus("MCP: " + action + " " + name)
+	s.SetStatus(fmt.Sprintf(s.trUI("MCP: %s %s"), action, name))
 	if s.mcpPanel != nil {
 		s.mcpPanel.refresh(true)
 	}

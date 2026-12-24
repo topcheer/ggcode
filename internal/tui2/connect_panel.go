@@ -157,7 +157,7 @@ func (s *Shell) connectDetail(info ConnectInfo) string {
 	b.WriteString("**" + s.trUI("Base URL") + "**: " + connectOrUnset(info.BaseURL, s.trUI("(not set)")) + "\n")
 	auth := s.trUI(info.KeyStatus)
 	if info.KeyEnvVar != "" {
-		auth += " \u00b7 " + s.trUI("env") + " " + info.KeyEnvVar
+		auth += " \u00b7 " + fmt.Sprintf(s.trUI("env %s"), info.KeyEnvVar)
 	}
 	if info.AuthType != "" {
 		auth += " \u00b7 " + info.AuthType
@@ -361,7 +361,7 @@ func (s *Shell) connectActivate(info ConnectInfo) {
 		model = info.Models[0]
 	}
 	if err := s.opts.OnModelSwitch(info.Vendor, info.Endpoint, model); err != nil {
-		s.toast(s.trUI("Switch failed")+": "+s.connectSafeError("switch", info.Vendor, info.Endpoint, err), s.theme.Danger)
+		s.toast(fmt.Sprintf(s.trUI("Switch failed: %s"), s.connectSafeError("switch", info.Vendor, info.Endpoint, err)), s.theme.Danger)
 		return
 	}
 	s.updateInfo()
@@ -369,7 +369,7 @@ func (s *Shell) connectActivate(info ConnectInfo) {
 	if info.Endpoint != "" {
 		label += " / " + info.Endpoint
 	}
-	msg := s.trUI("Switched to") + " " + label
+	msg := fmt.Sprintf(s.trUI("Switched to %s"), label)
 	s.toast(msg, s.theme.Success)
 	// D4 (S4#54): the same notice reaches the mobile share, without a row.
 	s.ProjectSystemLine(msg)
@@ -526,7 +526,7 @@ func (s *Shell) connectDiscover(info ConnectInfo, reopen func(string)) {
 		label += " / " + info.Endpoint
 	}
 	fail := func(err error) {
-		s.toast(s.trUI("Discovery failed")+": "+s.connectSafeError("discover", info.Vendor, info.Endpoint, err), s.theme.Danger)
+		s.toast(fmt.Sprintf(s.trUI("Discovery failed: %s"), s.connectSafeError("discover", info.Vendor, info.Endpoint, err)), s.theme.Danger)
 		s.SetStatus(s.trUI("Discovery failed") + " \u00b7 " + label)
 		reopen(connectRowID(info.Vendor, info.Endpoint))
 	}
@@ -589,13 +589,13 @@ func (s *Shell) connectDelete(kind, vendor, endpoint string, reopen func(string)
 		return
 	}
 	if err := s.opts.OnConnectDelete(kind, vendor, endpoint); err != nil {
-		s.toast(s.trUI("Delete failed")+": "+s.connectSafeError("delete", vendor, endpoint, err), s.theme.Danger)
+		s.toast(fmt.Sprintf(s.trUI("Delete failed: %s"), s.connectSafeError("delete", vendor, endpoint, err)), s.theme.Danger)
 		return
 	}
 	removed := vendor
 	if kind == "endpoint" {
 		removed = vendor + " / " + endpoint
 	}
-	s.toast(s.trUI("Deleted")+" "+removed, s.theme.Success)
+	s.toast(fmt.Sprintf(s.trUI("Deleted %s"), removed), s.theme.Success)
 	reopen("")
 }

@@ -80,13 +80,13 @@ func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) bool {
 	dlg.Footer.AddChild(hint.Node)
 	if url != "" {
 		copyBtn := widgets.NewButton("qr.copy", widgets.ButtonOptions{
-			Label:   "Copy URL",
+			Label:   s.trUI("Copy URL"),
 			Style:   core.Style{Fg: th.Bg, Bg: th.Accent, Bold: true},
 			Hover:   core.Style{Fg: th.Bg, Bg: th.Accent, Bold: true, Reverse: true},
 			Padding: core.Symmetric(0, 1),
 			OnClick: func() {
 				if s.app.CopyText(url) {
-					s.toast("Copied URL", s.theme.Success)
+					s.toast(s.trUI("Copied URL"), s.theme.Success)
 				}
 			},
 		})
@@ -97,7 +97,7 @@ func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) bool {
 	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
 		if ev.Key == core.KeyRune && ev.Mods == 0 && (ev.Rune == 'c' || ev.Rune == 'C') && url != "" {
 			if s.app.CopyText(url) {
-				s.toast("Copied URL", s.theme.Success)
+				s.toast(s.trUI("Copied URL"), s.theme.Success)
 			}
 			return true
 		}

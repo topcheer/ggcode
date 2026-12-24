@@ -34,8 +34,8 @@ var s357DialogKeys = []string{
 	"Do not run this tool.",
 	"esc deny · enter allow",
 	"Actions",
-	"Approval needed: ",
-	"Waiting for approval: ",
+	"Approval needed: %s",
+	"Waiting for approval: %s",
 	"Allowing %s for this session",
 	"Allowed %s",
 	"Denied %s",
@@ -75,7 +75,7 @@ var s357DialogKeys = []string{
 	"Update apply is unavailable",
 	"Update download already in progress",
 	"Downloading update…",
-	"Update failed: ",
+	"Update failed: %s",
 	"Update failed",
 	"Update prepared",
 	"No update available.",
@@ -210,15 +210,16 @@ func TestApprovalDialogStringsTranslatedInZh(t *testing.T) {
 			t.Errorf("approval row description %q is not translated", k)
 		}
 	}
-	// Status and inbox title are built from translated prefixes (plan B note).
-	if !strings.HasPrefix(sh.statusRaw, zhUIStrings["Waiting for approval: "]) {
-		t.Errorf("zh approval status = %q", sh.statusRaw)
+	// Status and inbox title are one translated sentence with the tool name in
+	// place (L2b g: the former "prefix + value" concatenation is a %s key).
+	if want := fmt.Sprintf(zhUIStrings["Waiting for approval: %s"], "write_file"); sh.statusRaw != want {
+		t.Errorf("zh approval status = %q, want %q", sh.statusRaw, want)
 	}
 	var item InboxItem
 	var ok bool
 	uiEval(t, app, func() bool { item, ok = sh.inbox.Get("approval:" + sh.approval.id); return true })
-	if !ok || !strings.HasPrefix(item.Title, zhUIStrings["Approval needed: "]) {
-		t.Errorf("zh approval inbox item = %+v (%v)", item, ok)
+	if want := fmt.Sprintf(zhUIStrings["Approval needed: %s"], "write_file"); !ok || item.Title != want {
+		t.Errorf("zh approval inbox item = %+v (%v), want title %q", item, ok, want)
 	}
 	// Deny through the key handler: the toast and the status line are zh too.
 	sim.InjectKey(tcell.KeyRune, 'n', 0)

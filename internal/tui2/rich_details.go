@@ -232,7 +232,7 @@ func (s *Shell) usageDetailMarkdown(u UsageInfo) string {
 	for _, w := range u.Windows {
 		line := fmt.Sprintf("- **%s:** %.1f%% %s", w.Label, w.UsedPercent, s.trUI("used"))
 		if w.ResetsAt != "" {
-			line += " · " + s.trUI("resets") + " " + w.ResetsAt
+			line += " · " + fmt.Sprintf(s.trUI("resets %s"), w.ResetsAt)
 		}
 		b.WriteString(line + "\n")
 	}

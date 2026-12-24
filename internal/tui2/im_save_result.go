@@ -86,7 +86,7 @@ func (s *Shell) imNostrKeygen(name string) {
 		// adapter: the nsec was generated either way and is shown once - never
 		// again (the keygen button disappears once a key exists).
 		s.showIMSaveResult("nostr", result)
-		s.toast(s.trUI("Nostr key generation failed: ")+err.Error(), s.theme.Danger)
+		s.toast(fmt.Sprintf(s.trUI("Nostr key generation failed: %s"), err.Error()), s.theme.Danger)
 		return
 	}
 	s.showIMSaveResult("nostr", result)

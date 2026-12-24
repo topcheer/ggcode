@@ -195,7 +195,7 @@ func (s *Shell) imStatusSummary(info IMAdapterInfo) string {
 		parts = append(parts, info.Platform)
 	}
 	if info.Bound && info.ChannelID != "" {
-		parts = append(parts, s.trUI("channel")+" "+compactOneLine(info.ChannelID, 28))
+		parts = append(parts, fmt.Sprintf(s.trUI("channel %s"), compactOneLine(info.ChannelID, 28)))
 	}
 	return strings.Join(parts, " \u00b7 ")
 }
@@ -970,7 +970,7 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 				}
 				lines := []string{spec.Title + " · " + cfg.Name}
 				if cfg.Workspace != "" {
-					lines = append(lines, s.trUI("workspace")+": "+cfg.Workspace)
+					lines = append(lines, fmt.Sprintf(s.trUI("workspace: %s"), cfg.Workspace))
 				}
 				if runtime := s.imInfoByName(cfg.Name); runtime != nil {
 					lines = append(lines, s.trUI("state")+": "+s.imStatusSummary(*runtime))
@@ -1197,7 +1197,7 @@ func (s *Shell) showIMQR(name string) {
 	// so the platform-specific QR is resolved off the UI goroutine and the
 	// dialog opens on it (#6168).
 	s.imQRPending = name
-	s.SetStatus(s.trUI("Generating QR...") + " " + name)
+	s.SetStatus(fmt.Sprintf(s.trUI("Generating QR... %s"), name))
 	onIMQR := s.opts.OnIMQR
 	safego.Go("tui2-im-qr", func() {
 		src, err := onIMQR(name)
@@ -1224,7 +1224,7 @@ func (s *Shell) showIMQRWhenReady(name string) {
 		return
 	}
 	s.imQRPending = name
-	s.SetStatus(s.trUI("Generating QR...") + " " + name)
+	s.SetStatus(fmt.Sprintf(s.trUI("Generating QR... %s"), name))
 	onIMQR := s.opts.OnIMQR
 	safego.Go("tui2-im-qr-ready", func() {
 		var src IMQRSource
@@ -1250,7 +1250,7 @@ func (s *Shell) showIMQRWhenReady(name string) {
 func (s *Shell) presentIMQR(src IMQRSource, err error) {
 	s.imQRPending = ""
 	if err != nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("IM pairing QR failed: ") + s.imQRErrText(err)}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("IM pairing QR failed: %s"), s.imQRErrText(err))}, true)
 		s.toast(s.trUI("IM pairing QR failed"), s.theme.Danger)
 		return
 	}

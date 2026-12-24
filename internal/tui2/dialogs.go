@@ -783,10 +783,10 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	// closed; the modal keeps the floor, so the item has no open action.
 	s.inboxAddNow(InboxItem{
 		ID: "approval:" + id, Kind: InboxApproval,
-		Title:  s.trUI("Approval needed: ") + toolName,
+		Title:  fmt.Sprintf(s.trUI("Approval needed: %s"), toolName),
 		Detail: compactOneLine(input, 200),
 	})
-	s.SetStatus(s.trUI("Waiting for approval: ") + name)
+	s.SetStatus(fmt.Sprintf(s.trUI("Waiting for approval: %s"), name))
 	if s.opts.ApprovalBridge != nil {
 		s.opts.ApprovalBridge.ApprovalRequested(id, toolName, input)
 	}

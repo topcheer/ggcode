@@ -121,7 +121,7 @@ func (s *Shell) switchProfile(path string) {
 		return
 	}
 	if err := s.opts.OnProfileSelect(path); err != nil {
-		s.toast(s.trUI("Switch failed")+": "+err.Error(), s.theme.Danger)
+		s.toast(fmt.Sprintf(s.trUI("Switch failed: %s"), err.Error()), s.theme.Danger)
 		return
 	}
 	s.opts.ActiveProfile = path
@@ -132,7 +132,7 @@ func (s *Shell) switchProfile(path string) {
 			name = s.profiles[i].Name
 		}
 	}
-	msg := s.trUI("Switched to") + " " + name
+	msg := fmt.Sprintf(s.trUI("Switched to %s"), name)
 	s.toast(msg, s.theme.Success)
 	// D4 (S4#54): the same notice reaches the mobile share, without a row.
 	s.ProjectSystemLine(msg)
