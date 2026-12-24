@@ -1070,8 +1070,9 @@ var jaUIStrings = map[string]string{
 	"Unbinding session…":                    "セッションのバインドを解除しています…",
 	"PrivateClaw invite":                    "PrivateClaw 招待",
 	"Scan on the phone · c copies the link": "スマートフォンでスキャン · c でリンクをコピー",
-	"Session not found: it may have been closed.": "セッションが見つかりません。終了済みの可能性があります。",
-	"No active session - open a session first":    "アクティブなセッションがありません - 先にセッションを開いてください",
+	"Session not found: it may have been closed.":   "セッションが見つかりません。終了済みの可能性があります。",
+	"No active session - open a session first":      "アクティブなセッションがありません - 先にセッションを開いてください",
+	"Closed, but the workspace was not unbound: %s": "セッションは終了しましたが、ワークスペースのバインドを解除できませんでした: %s",
 	// /lang and the language plumbing (#L1, #L2).
 	"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi":     "使い方: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
 	"Language switching is not available in this session.": "このセッションでは言語を切り替えられません。",

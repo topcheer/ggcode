@@ -1081,8 +1081,9 @@ var zhUIStrings = map[string]string{
 	"Unbinding session…":                    "正在解绑会话…",
 	"PrivateClaw invite":                    "PrivateClaw 邀请",
 	"Scan on the phone · c copies the link": "用手机扫码 · c 复制链接",
-	"Session not found: it may have been closed.": "会话不存在：可能已被关闭。",
-	"No active session - open a session first":    "没有活动会话 - 请先打开一个会话",
+	"Session not found: it may have been closed.":   "会话不存在：可能已被关闭。",
+	"No active session - open a session first":      "没有活动会话 - 请先打开一个会话",
+	"Closed, but the workspace was not unbound: %s": "会话已关闭，但工作区未能解绑：%s",
 	// /lang and the language plumbing (#L1, #L2).
 	"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi":     "用法：/lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
 	"Language switching is not available in this session.": "当前会话无法切换语言。",

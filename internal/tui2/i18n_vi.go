@@ -1070,8 +1070,9 @@ var viUIStrings = map[string]string{
 	"Unbinding session…":                    "Đang hủy liên kết phiên…",
 	"PrivateClaw invite":                    "Lời mời PrivateClaw",
 	"Scan on the phone · c copies the link": "Quét trên điện thoại · c sao chép liên kết",
-	"Session not found: it may have been closed.": "Không tìm thấy phiên: có thể phiên đã bị đóng.",
-	"No active session - open a session first":    "Không có phiên đang hoạt động - hãy mở một phiên trước",
+	"Session not found: it may have been closed.":   "Không tìm thấy phiên: có thể phiên đã bị đóng.",
+	"No active session - open a session first":      "Không có phiên đang hoạt động - hãy mở một phiên trước",
+	"Closed, but the workspace was not unbound: %s": "Đã đóng phiên nhưng không thể hủy liên kết không gian làm việc: %s",
 	// /lang and the language plumbing (#L1, #L2).
 	"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi":     "Cách dùng: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
 	"Language switching is not available in this session.": "Không thể chuyển ngôn ngữ trong phiên này.",

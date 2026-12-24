@@ -470,6 +470,11 @@ func pcFailKey(op string) string {
 	return "Invite failed"
 }
 
+// pcUnbindWarningKey is the warning toast for a close whose session did close
+// but whose workspace unbind failed (A10 d4): the success path stands and this
+// names the leftover; the detail is the done error through pcSafeError.
+const pcUnbindWarningKey = "Closed, but the workspace was not unbound: %s"
+
 // pcPrepare is the UI-goroutine half of an operation: the busy guard, then
 // the host's prepare (resolve adapter / session, in-memory validation). The
 // host hands back the blocking half for the goroutine, or a refusal.
@@ -523,12 +528,21 @@ func (s *Shell) pcDispatch(op string, req PCRequest, run func() (PCResult, error
 // binding dangling).
 func (s *Shell) pcDone(req PCRequest, res PCResult, err error, reopen func(string)) {
 	op := req.Op
+	// unbindErr is a close whose session did close but whose workspace unbind
+	// failed. The success path stands and the error becomes a warning toast
+	// beside the success toast - not "Close failed" for a session the relay
+	// closed (A10 d4). Any other op keeps the done error as its result, and
+	// the host's own callers still see it from the done half.
+	var unbindErr error
 	if s.opts.OnPCDone != nil {
 		if doneErr := s.opts.OnPCDone(op, req, res, err); doneErr != nil {
-			if err == nil {
-				err = doneErr
-			} else {
+			switch {
+			case err != nil:
 				debug.Log("tui2-pc", "%s: done half failed after the operation failed: %v", op, doneErr)
+			case op == pcOpClose:
+				unbindErr = doneErr
+			default:
+				err = doneErr
 			}
 		}
 	}
@@ -555,6 +569,9 @@ func (s *Shell) pcDone(req PCRequest, res PCResult, err error, reopen func(strin
 	case pcOpClose:
 		s.toast(fmt.Sprintf(s.trUI("Session %s closed"), s.pcName(req.Label, id)), s.theme.Success)
 		id = ""
+		if unbindErr != nil {
+			s.toast(fmt.Sprintf(s.trUI(pcUnbindWarningKey), s.pcSafeError(op, unbindErr)), s.theme.Warning)
+		}
 	case pcOpBind:
 		s.toast(fmt.Sprintf(s.trUI("Bound to session %s"), pcShortID(id)), s.theme.Success)
 	case pcOpUnbind:

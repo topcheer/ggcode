@@ -1070,8 +1070,9 @@ var deUIStrings = map[string]string{
 	"Unbinding session…":                    "Sitzung wird entkoppelt…",
 	"PrivateClaw invite":                    "PrivateClaw-Einladung",
 	"Scan on the phone · c copies the link": "Mit dem Telefon scannen · c kopiert den Link",
-	"Session not found: it may have been closed.": "Sitzung nicht gefunden: Möglicherweise wurde sie geschlossen.",
-	"No active session - open a session first":    "Keine aktive Sitzung - öffnen Sie zuerst eine Sitzung",
+	"Session not found: it may have been closed.":   "Sitzung nicht gefunden: Möglicherweise wurde sie geschlossen.",
+	"No active session - open a session first":      "Keine aktive Sitzung - öffnen Sie zuerst eine Sitzung",
+	"Closed, but the workspace was not unbound: %s": "Sitzung geschlossen, aber der Arbeitsbereich konnte nicht entkoppelt werden: %s",
 	// /lang and the language plumbing (#L1, #L2).
 	"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi":     "Verwendung: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
 	"Language switching is not available in this session.": "In dieser Sitzung ist kein Sprachwechsel möglich.",
