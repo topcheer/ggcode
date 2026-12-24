@@ -572,7 +572,6 @@ export namespace wailskit {
 	    extraPrompt: string;
 	    defaultMode: string;
 	    maxIterations: number;
-	    probeContext: boolean;
 	    impersonatePreset: string;
 	    impersonateCustomVersion: string;
 	    impersonateCustomHeaders: Record<string, string>;
@@ -605,7 +604,6 @@ export namespace wailskit {
 	        this.extraPrompt = source["extraPrompt"];
 	        this.defaultMode = source["defaultMode"];
 	        this.maxIterations = source["maxIterations"];
-	        this.probeContext = source["probeContext"];
 	        this.impersonatePreset = source["impersonatePreset"];
 	        this.impersonateCustomVersion = source["impersonateCustomVersion"];
 	        this.impersonateCustomHeaders = source["impersonateCustomHeaders"];

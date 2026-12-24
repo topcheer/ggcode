@@ -358,7 +358,6 @@ type Config struct {
 	Watch               []WatchTriggerConfig       `yaml:"watch,omitempty" json:"watch,omitempty"`
 	Stream              stream.StreamConfig        `yaml:"stream,omitempty" json:"stream,omitempty"`
 	LSPServers          map[string]LSPServerConfig `yaml:"lsp_servers,omitempty" json:"lsp_servers,omitempty"`
-	ProbeContext        bool                       `yaml:"probe_context,omitempty" json:"probe_context,omitempty"`
 	P2P                 P2PConfig                  `yaml:"p2p,omitempty" json:"p2p,omitempty"`
 	OutputStyle         string                     `yaml:"output_style,omitempty" json:"output_style,omitempty"`
 	StatusLine          StatusLineConfig           `yaml:"statusline,omitempty" json:"statusline,omitempty"`
