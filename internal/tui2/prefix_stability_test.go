@@ -234,8 +234,14 @@ func TestShellTurnsKeepProviderPrefixStable(t *testing.T) {
 
 	// UI state that must never reach the request: sidebar toggle, the Agents
 	// & teams panel, sub-agent notifications, a terminal resize.
-	sh.ToggleSidebar()
-	sh.HandleAgentUpdate(AgentUpdate{ID: "a-1", Name: "explorer", Kind: "subagent", Status: "working", CurrentTool: "read_file", Text: "sub-agent stream"})
+	// Every call below runs on the UI goroutine (uiEval): ToggleSidebar and
+	// HandleAgentUpdate mutate nodes that app.Run's render goroutine reads,
+	// so calling them from the test goroutine is a data race under -race.
+	uiEval(t, app, func() bool { sh.ToggleSidebar(); return true })
+	uiEval(t, app, func() bool {
+		sh.HandleAgentUpdate(AgentUpdate{ID: "a-1", Name: "explorer", Kind: "subagent", Status: "working", CurrentTool: "read_file", Text: "sub-agent stream"})
+		return true
+	})
 	uiEval(t, app, func() bool { sh.OpenAgents(); return true })
 	waitText(t, app, sim, "Agents & teams")
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
@@ -244,7 +250,10 @@ func TestShellTurnsKeepProviderPrefixStable(t *testing.T) {
 
 	turnAndWait(t, sh, sim, rp, 3, "second", "SENTINEL-ECHO-DONE")
 	turnAndWait(t, sh, sim, rp, 4, "third", "SENTINEL-THREE")
-	sh.HandleAgentUpdate(AgentUpdate{ID: "a-1", Name: "explorer", Kind: "subagent", Status: "done", Result: "sub-agent result", Done: true})
+	uiEval(t, app, func() bool {
+		sh.HandleAgentUpdate(AgentUpdate{ID: "a-1", Name: "explorer", Kind: "subagent", Status: "done", Result: "sub-agent result", Done: true})
+		return true
+	})
 	turnAndWait(t, sh, sim, rp, 5, "four", "SENTINEL-FOUR")
 
 	calls := rp.snapshot()
