@@ -139,7 +139,7 @@ func (s *Shell) openConnectionPanel(id, title string, width int, render func(*co
 			if st.qrActive {
 				if (ev.Rune == 'c' || ev.Rune == 'C') && st.qrURL != "" {
 					if s.app.CopyText(st.qrURL) {
-						s.toast("Copied URL", s.theme.Success)
+						s.toast(s.trUI("Copied URL"), s.theme.Success)
 					}
 					return true
 				}
@@ -245,13 +245,13 @@ func (s *Shell) showConnectionPanelQR(st *connectionPanelState, url, qr, subtitl
 	dlg.Footer.AddChild(hint.Node)
 	if st.qrURL != "" {
 		copyBtn := widgets.NewButton(st.id+".qr.copy", widgets.ButtonOptions{
-			Label:   "Copy URL",
+			Label:   s.trUI("Copy URL"),
 			Style:   core.Style{Fg: th.Bg, Bg: th.Accent, Bold: true},
 			Hover:   core.Style{Fg: th.Bg, Bg: th.Accent, Bold: true, Reverse: true},
 			Padding: core.Symmetric(0, 1),
 			OnClick: func() {
 				if s.app.CopyText(st.qrURL) {
-					s.toast("Copied URL", s.theme.Success)
+					s.toast(s.trUI("Copied URL"), s.theme.Success)
 				}
 			},
 		})
