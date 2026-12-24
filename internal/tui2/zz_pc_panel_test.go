@@ -796,10 +796,12 @@ func TestPCPanelToastsReachTheMobileProjection(t *testing.T) {
 // A bind failure is the host's own sentence and is shown as written (F1 NB3):
 // the /pc host folds a failed rollback into the bind error so the user learns
 // the adapter may still be bound to the workspace, and the friendly mapping
-// would have reduced that to "Request failed. Please retry shortly". As
-// written still means redacted and scrubbed of invite material. Mutation:
-// pcFail back to pcSafeError for bind -> the toast is the generic sentence ->
-// RED.
+// would have reduced that to "Request failed. Please retry shortly". The
+// sentence follows the failed rollback step (F2 #6274 note 2): a failed unbind
+// says the adapter may stay bound, a failed restart that it is unbound but may
+// be stopped - both as written. As written still means redacted and scrubbed
+// of invite material. Mutation: pcFail back to pcSafeError for bind -> the
+// toast is the generic sentence -> RED (first and third bind alike).
 func TestPCPanelBindFailureShowsTheHostSentence(t *testing.T) {
 	sh, sim, app, st := pcTestShell(t, "", nil)
 	pcSelectRow(t, app, sh, "aaaa1111bbbb2222")
@@ -828,6 +830,20 @@ func TestPCPanelBindFailureShowsTheHostSentence(t *testing.T) {
 	})
 	if pcLastToast(sh) == "" || strings.Contains(pcLastToast(sh), secret) || !strings.Contains(pcLastToast(sh), "sk-b") {
 		t.Fatalf("bind failure toast leaked a key-shaped value: %q", pcLastToast(sh))
+	}
+	// The restart-failure sentence (F2 #6274 note 2) reaches the screen the same
+	// way: the host's rollback unbound the adapter but could not restart it, so
+	// the sentence says it is unbound but may be stopped - shown as written,
+	// not the unbind sentence and not the generic mapping.
+	restartErr := errors.New(`bind session: session write: bindings file locked; the workspace binding was rolled back but the adapter was not restarted: it is unbound but may be stopped: restart adapter: start adapter "privateclaw": adapter bootstrap refused`)
+	st.setErrs(nil, restartErr)
+	pcSelectRow(t, app, sh, "aaaa1111bbbb2222")
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "restart-failure bind toast", func() bool {
+		return len(st.donesSnapshot()) == 3 && strings.HasPrefix(pcLastToast(sh), "Bind failed: ")
+	})
+	if toast := pcLastToast(sh); !strings.Contains(toast, "it is unbound but may be stopped") || strings.Contains(toast, "may stay bound to this workspace") || strings.Contains(toast, "Request failed") {
+		t.Fatalf("restart-failure bind toast = %q, want the host's stopped sentence as written", toast)
 	}
 }
 

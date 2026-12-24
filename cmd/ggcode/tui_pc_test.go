@@ -671,6 +671,125 @@ func TestTuiPCBindReportsAFailedRollback(t *testing.T) {
 	}
 }
 
+// The rollback's restart-failure branch (F2 #6274 note 2): the session write
+// fails, UnbindAdapter takes - the rows are deleted and the adapter stopped -
+// and the re-run ensure() cannot start the adapter again. The production start
+// cannot be made to fail from outside (newPCAdapter never errors;
+// StartNamedAdapter refuses only a muted or unconfigured adapter, neither of
+// which is possible here), so the start seam fails the one call that is the
+// restart: the bind's own ensure found the adapter running and never started
+// one. The error leads with the session write, carries the restart failure
+// (errors.Is through the fold), and the sentence says the adapter is unbound
+// but may be stopped - the state after UnbindAdapter took and the start did not
+// - never the unbind sentence, which describes the opposite state. On disk:
+// no row, no adapter. Mutation: rollbackBind ignoring the restart failure (the
+// reviewer's `rerr = nil`) -> the fold is gone -> RED; the two sentences
+// swapped -> the sentence assertion RED (and the unbind test above with it).
+func TestTuiPCBindReportsAFailedRollbackRestart(t *testing.T) {
+	pc, mgr, _ := pcHostSetup(t, true)
+	res := pcCreate(t, pc, "phone", false)
+	fileStore, err := im.NewJSONFileBindingStore(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &pcSessionWriteRefusingStore{BindingStore: fileStore}
+	if err := mgr.SetBindingStore(store); err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("adapter bootstrap refused")
+	starts := 0
+	pc.startAdapter = func(context.Context, config.IMConfig, string, *im.Manager) error {
+		starts++
+		return boom
+	}
+	store.refuseSessionWrites(1)
+	_, err = runPC(t, pc, "bind", res.SessionID, "", false)
+	if err == nil || !strings.HasPrefix(err.Error(), "bind session: ") {
+		t.Fatalf("bind with a refused session write = %v, want bind session: ...", err)
+	}
+	if starts != 1 {
+		t.Fatalf("the start seam ran %d times, want exactly the rollback's restart", starts)
+	}
+	// The primary error leads and the restart failure is folded after it,
+	// reachable for errors.Is; its text ends the line as the unbind's does.
+	if !errors.Is(err, boom) || !strings.HasSuffix(err.Error(), "restart adapter: start adapter \"privateclaw\": adapter bootstrap refused") {
+		t.Fatalf("bind error = %q, want the session write first and the restart failure last (errors.Is boom = %v)", err, errors.Is(err, boom))
+	}
+	if !strings.Contains(err.Error(), "it is unbound but may be stopped") {
+		t.Fatalf("bind error = %q, want it to say the adapter is unbound but may be stopped", err)
+	}
+	if strings.Contains(err.Error(), "may stay bound to this workspace") {
+		t.Fatalf("bind error = %q: the unbind sentence describes a state the restart failure did not leave", err)
+	}
+	// What the sentence describes is the state on disk: the unbind took (no
+	// row) and the restart did not (no adapter).
+	if rows := mgr.AdapterBindings("privateclaw"); len(rows) != 0 {
+		t.Fatalf("the rollback must have removed the workspace binding: %v", rows)
+	}
+	if persisted, err := fileStore.List(); err != nil || len(persisted) != 0 {
+		t.Fatalf("persisted bindings after the rollback = %v, %v", persisted, err)
+	}
+	// "disconnected" is the state the manager records when it stops an adapter
+	// (pcRunningAdapterName treats it as not live); no PC adapter is registered.
+	if info := pc.infos(); info.Status != "disconnected" || mgr.PCAdapter() != nil {
+		t.Fatalf("a failed restart leaves the adapter stopped: %+v", info)
+	}
+}
+
+// pcRollbackError names the step that failed and what it leaves behind (F2
+// #6274 note 2), for every combination rollbackBind can return: the text ends
+// with the failed step's own error as the bind error has since NB3, both causes
+// are reachable through errors.Is, and the sentence is the step's - the unbind
+// sentence only when the unbind failed, the stopped sentence only when the
+// restart did. Mutation: the two sentences swapped -> RED.
+func TestPCRollbackErrorNamesTheFailedStep(t *testing.T) {
+	unbindErr := errors.New("bindings file locked")
+	restartErr := errors.New("adapter bootstrap refused")
+	for _, tc := range []struct {
+		name         string
+		err          *pcRollbackError
+		wantText     string
+		wantSentence string
+		notSentence  string
+		isUnbind     bool
+		isRestart    bool
+	}{
+		{"unbind only", &pcRollbackError{unbind: unbindErr},
+			"unbind adapter: bindings file locked",
+			"rolling back the workspace binding failed, the adapter may stay bound to this workspace",
+			"unbound but may be stopped", true, false},
+		{"restart only", &pcRollbackError{restart: restartErr},
+			"restart adapter: adapter bootstrap refused",
+			"the workspace binding was rolled back but the adapter was not restarted: it is unbound but may be stopped",
+			"may stay bound to this workspace", false, true},
+		{"both", &pcRollbackError{unbind: unbindErr, restart: restartErr},
+			"unbind adapter: bindings file locked; restart adapter: adapter bootstrap refused",
+			"rolling back the workspace binding failed and the adapter was not restarted: it may stay bound to this workspace or be stopped",
+			"", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var err error = tc.err
+			if got := err.Error(); got != tc.wantText {
+				t.Fatalf("Error() = %q, want %q", got, tc.wantText)
+			}
+			if got := tc.err.Sentence(); got != tc.wantSentence {
+				t.Fatalf("Sentence() = %q, want %q", got, tc.wantSentence)
+			}
+			if tc.notSentence != "" && strings.Contains(tc.err.Sentence(), tc.notSentence) {
+				t.Fatalf("Sentence() = %q carries the other step's wording %q", tc.err.Sentence(), tc.notSentence)
+			}
+			if errors.Is(err, unbindErr) != tc.isUnbind || errors.Is(err, restartErr) != tc.isRestart {
+				t.Fatalf("errors.Is through the fold: unbind=%v restart=%v, want %v / %v", errors.Is(err, unbindErr), errors.Is(err, restartErr), tc.isUnbind, tc.isRestart)
+			}
+			// The bind error wraps it once more; both causes still resolve.
+			folded := fmt.Errorf("bind session: %w; %s: %w", errors.New("session write"), tc.err.Sentence(), tc.err)
+			if errors.Is(folded, unbindErr) != tc.isUnbind || errors.Is(folded, restartErr) != tc.isRestart {
+				t.Fatalf("errors.Is through the bind fold: unbind=%v restart=%v, want %v / %v", errors.Is(folded, unbindErr), errors.Is(folded, restartErr), tc.isUnbind, tc.isRestart)
+			}
+		})
+	}
+}
+
 // ensure() starts the configured adapter through StartNamedAdapter (the legacy
 // page only knew StartPCAdapterOnly, which skips when a privateclaw adapter
 // is configured - the configured-but-unbound gap) and otherwise the builtin,

@@ -46,6 +46,17 @@ type tuiPC struct {
 	cfg   *config.Config
 	imMgr func() *im.Manager
 
+	// startAdapter is the configured-adapter start ensure() goes through,
+	// im.StartNamedAdapter when nil. It is the one seam the rollback's
+	// restart-failure branch needs (F2 #6274 note 2): the production start
+	// cannot be made to fail from outside - newPCAdapter never returns an
+	// error, and StartNamedAdapter refuses only a muted or unconfigured
+	// adapter, neither of which the bind path leaves by the time the rollback
+	// re-runs ensure - so a test injects a failing starter for that one call.
+	// The builtin path has no seam: StartPCAdapterOnly cannot fail once the
+	// manager exists. Nil means the real start; unused costs one nil check.
+	startAdapter func(context.Context, config.IMConfig, string, *im.Manager) error
+
 	mu   sync.Mutex
 	ctrl *im.AdapterController // the StartPCAdapterOnly controller, stopped with the runtime
 }
@@ -399,10 +410,11 @@ func (p *tuiPC) action(op string, req tui2.PCRequest) (func() (tui2.PCResult, er
 					berr := fmt.Errorf("bind session: %w", err)
 					if !hadBinding {
 						// A failed rollback is part of what the user must know (F1
-						// NB3): the adapter may stay bound to the workspace with
-						// no session. The session write stays the main message.
+						// NB3): which step failed decides what may be left behind
+						// (F2 #6274 note 2, pcRollbackError.Sentence). The session
+						// write stays the main message.
 						if rerr := p.rollbackBind(ctx, imCfg, configured, adapterName); rerr != nil {
-							berr = fmt.Errorf("%w; rolling back the workspace binding failed, the adapter may stay bound to this workspace: %w", berr, rerr)
+							berr = fmt.Errorf("%w; %s: %w", berr, rerr.Sentence(), rerr)
 						}
 					}
 					return tui2.PCResult{}, berr
@@ -434,9 +446,9 @@ func (p *tuiPC) action(op string, req tui2.PCRequest) (func() (tui2.PCResult, er
 // so the adapter is brought back the way the bind found it: running and
 // unbound, its sessions reloaded from the store, so the page keeps its rows
 // and the user can retry. A failure on either step is logged and returned
-// (F1 NB3): the caller folds it into the bind error so the user learns the
-// adapter may still be bound; nil when both steps took.
-func (p *tuiPC) rollbackBind(ctx context.Context, imCfg config.IMConfig, configured, adapterName string) error {
+// (F1 NB3) as a pcRollbackError naming the step, so the caller folds it into
+// the bind error with the sentence that step warrants; nil when both took.
+func (p *tuiPC) rollbackBind(ctx context.Context, imCfg config.IMConfig, configured, adapterName string) *pcRollbackError {
 	uerr := p.manager().UnbindAdapter(adapterName)
 	if uerr != nil {
 		debug.Log("tui2-pc", "bind %s: rolling back the workspace binding failed: %v", adapterName, uerr)
@@ -447,15 +459,71 @@ func (p *tuiPC) rollbackBind(ctx context.Context, imCfg config.IMConfig, configu
 	if rerr != nil {
 		debug.Log("tui2-pc", "bind %s: restarting the adapter after the rollback failed: %v", adapterName, rerr)
 	}
-	switch {
-	case uerr != nil && rerr != nil:
-		return fmt.Errorf("unbind adapter: %w; restart adapter: %w", uerr, rerr)
-	case uerr != nil:
-		return fmt.Errorf("unbind adapter: %w", uerr)
-	case rerr != nil:
-		return fmt.Errorf("restart adapter: %w", rerr)
+	if uerr == nil && rerr == nil {
+		return nil
 	}
-	return nil
+	return &pcRollbackError{unbind: uerr, restart: rerr}
+}
+
+// pcRollbackError is a failed rollbackBind: which of its two steps failed,
+// and what that leaves behind (F2 #6274 note 2). The two steps fail in
+// different states, so one generic "the rollback failed" sentence hid which
+// one the user was in:
+//
+//   - unbind: UnbindAdapter returns on the first failed store Delete before
+//     stopAdapter runs (internal/im/runtime_bindings.go UnbindAdapter), so the
+//     rows are still there and the adapter is still up - it may stay bound to
+//     this workspace, session-less.
+//
+//   - restart: the unbind took (rows gone, adapter stopped) and the re-run
+//     ensure could not start the adapter - it is unbound but may be stopped.
+//
+//   - both: only reachable when the adapter went away between the two steps
+//     (a refused Delete leaves it running, and ensure then returns it); the
+//     sentence names both possibilities.
+//
+// Error keeps the "unbind adapter: ...; restart adapter: ..." text the bind
+// error has ended with since NB3, and Unwrap exposes both causes to
+// errors.Is / As.
+type pcRollbackError struct {
+	unbind  error // UnbindAdapter's failure: rows and adapter left as they were
+	restart error // the re-run ensure()'s failure: unbound, and not running
+}
+
+func (e *pcRollbackError) Error() string {
+	switch {
+	case e.unbind != nil && e.restart != nil:
+		return fmt.Sprintf("unbind adapter: %v; restart adapter: %v", e.unbind, e.restart)
+	case e.unbind != nil:
+		return fmt.Sprintf("unbind adapter: %v", e.unbind)
+	default:
+		return fmt.Sprintf("restart adapter: %v", e.restart)
+	}
+}
+
+// Unwrap exposes every failed step's cause to errors.Is / As.
+func (e *pcRollbackError) Unwrap() []error {
+	var out []error
+	if e.unbind != nil {
+		out = append(out, e.unbind)
+	}
+	if e.restart != nil {
+		out = append(out, e.restart)
+	}
+	return out
+}
+
+// Sentence names what the failed step may have left behind, for the bind
+// error after the session write's own message.
+func (e *pcRollbackError) Sentence() string {
+	switch {
+	case e.unbind != nil && e.restart != nil:
+		return "rolling back the workspace binding failed and the adapter was not restarted: it may stay bound to this workspace or be stopped"
+	case e.unbind != nil:
+		return "rolling back the workspace binding failed, the adapter may stay bound to this workspace"
+	default:
+		return "the workspace binding was rolled back but the adapter was not restarted: it is unbound but may be stopped"
+	}
 }
 
 // pcBindingNamesWorkspace reports whether rows - AdapterBindings' output, the
@@ -526,7 +594,11 @@ func (p *tuiPC) ensure(ctx context.Context, imCfg config.IMConfig, configured st
 	}
 	started := configured
 	if configured != "" {
-		if err := im.StartNamedAdapter(ctx, imCfg, configured, mgr); err != nil {
+		start := p.startAdapter
+		if start == nil {
+			start = im.StartNamedAdapter
+		}
+		if err := start(ctx, imCfg, configured, mgr); err != nil {
 			return nil, "", fmt.Errorf("start adapter %q: %w", configured, err)
 		}
 	} else {
