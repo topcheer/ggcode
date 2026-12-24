@@ -100,6 +100,44 @@ func TestPushTunnelSwarmEventMappedBoundsResults(t *testing.T) {
 	}
 }
 
+// D7 (D4 round 2 / round 4 survivor): a teammate that goes idle with no
+// Result and no Error pushed an empty completion summary, so desktop hosts
+// showed a blank "completed" row - the "mapper fallback" only existed on the
+// tui2 side. Three idle events: blank result, error, real result.
+func TestPushTunnelSwarmEventTeammateIdleSummaryNeverEmpty(t *testing.T) {
+	broker := tunnel.NewBroker(nil)
+	defer broker.Stop()
+	mobile := &recordingTransport{}
+	broker.SetP2PTransport(mobile)
+	cur := func() *tunnel.Broker { return broker }
+
+	PushTunnelSwarmEvent(cur, nil, swarm.Event{Type: "teammate_idle", TeammateID: "tm-1", TeammateName: "silent", Result: "   "}, nil, nil)
+	PushTunnelSwarmEvent(cur, nil, swarm.Event{Type: "teammate_idle", TeammateID: "tm-2", TeammateName: "failed", Error: errors.New("boom")}, nil, nil)
+	PushTunnelSwarmEvent(cur, nil, swarm.Event{Type: "teammate_idle", TeammateID: "tm-3", TeammateName: "done", Result: "done"}, nil, nil)
+
+	completes := framesOfType(waitRecordingFrames(t, mobile, 3), tunnel.EventSubagentComplete)
+	if len(completes) != 3 {
+		t.Fatalf("complete frames = %d, want 3 (%v)", len(completes), mobile.types())
+	}
+	want := []struct {
+		id, summary string
+		success     bool
+	}{
+		{"tm-1", "finished without a final message", true},
+		{"tm-2", "boom", false},
+		{"tm-3", "done", true},
+	}
+	for i, c := range completes {
+		var cd tunnel.SubagentCompleteData
+		if err := json.Unmarshal(c.Data, &cd); err != nil {
+			t.Fatal(err)
+		}
+		if cd.Summary != want[i].summary || cd.Success != want[i].success {
+			t.Errorf("complete %d = %+v, want summary %q success=%v", i, cd, want[i].summary, want[i].success)
+		}
+	}
+}
+
 // The legacy entry point (desktop) keeps the verbatim result text.
 func TestPushTunnelSwarmEventKeepsVerbatimResults(t *testing.T) {
 	broker := tunnel.NewBroker(nil)
