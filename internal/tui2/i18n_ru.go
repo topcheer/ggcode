@@ -812,7 +812,7 @@ var ruUIStrings = map[string]string{
 	"Generated key for %s — save this nsec: %s": "Ключ для %s сгенерирован — сохраните этот nsec: %s",
 	"Generate Nostr keys":                       "Сгенерировать ключи Nostr",
 	"Nostr key generation is unavailable":       "Генерация ключей Nostr недоступна",
-	"Nostr key generation failed: %s":           "Не удалось сгенерировать ключи Nostr: %s",
+	"Nostr key generation failed: %s":           "Не удалось сгенерировать ключ Nostr: %s",
 	"IM adapter created":                        "Адаптер IM создан",
 	"IM adapter updated":                        "Адаптер IM обновлён",
 	"Created IM adapter %s":                     "Создан адаптер IM %s",

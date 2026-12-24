@@ -49,7 +49,7 @@ func TestLangSlashAcceptsCatalogLanguages(t *testing.T) {
 		{"zh-TW", "zh-TW", "介面語言已切換為繁體中文"},
 		{"zh-hk", "zh-TW", "介面語言已切換為繁體中文"},
 		{"ja", "ja", "表示言語を日本語に切り替えました"},
-		{"korean", "ko", "인터페이스 언어를 한국어(으)로 전환했습니다"},
+		{"korean", "ko", "인터페이스 언어를 한국어로 전환했습니다"},
 		{"zh-CN", "zh", "界面语言已切换为中文"},
 		{"es", "es", "Idioma de la interfaz: español"},
 		{"pt-BR", "pt", "Idioma da interface: português"},

@@ -335,7 +335,7 @@ var deUIStrings = map[string]string{
 	"Switched model to %s":                         "Modell gewechselt zu %s",
 	"vendor":                                       "Anbieter",
 	"used":                                         "Verbraucht",
-	"resets %s":                                    "setzt %s zurück",
+	"resets %s":                                    "Zurücksetzung: %s",
 	"r refresh":                                    "r aktualisieren",
 	"Balance %s":                                   "Guthaben %s",
 	"Source %s":                                    "Quelle %s",
