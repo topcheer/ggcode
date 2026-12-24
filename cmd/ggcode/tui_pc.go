@@ -400,6 +400,16 @@ func (p *tuiPC) action(op string, req tui2.PCRequest) (func() (tui2.PCResult, er
 				// guard would skip the rollback exactly when the adapter was
 				// bound elsewhere and leave this workspace's session-less row
 				// behind.
+				//
+				// What the rollback cannot do is put that other workspace's row
+				// back (F2 #6274 note 4; a documented limit, see the Binding
+				// section of docs/guide/privateclaw.md): BindExclusive removed it
+				// before the session write ran and UnbindAdapter has no copy. A
+				// faithful restore needs a verbatim snapshot/restore manager API:
+				// BindChannel would claim the row's LastSessionID for this session
+				// and bind it into this session's in-memory map, and
+				// BindAdapterToWorkspace drops the session selection. The user
+				// re-binds in the other workspace.
 				hadBinding := pcBindingNamesWorkspace(mgr.AdapterBindings(adapterName), workspace)
 				if err := mgr.BindAdapterToWorkspace(adapterName, workspace); err != nil {
 					return tui2.PCResult{}, fmt.Errorf("bind adapter: %w", err)
@@ -445,7 +455,10 @@ func (p *tuiPC) action(op string, req tui2.PCRequest) (func() (tui2.PCResult, er
 // only calls it for a binding the bind itself made - and stops the adapter,
 // so the adapter is brought back the way the bind found it: running and
 // unbound, its sessions reloaded from the store, so the page keeps its rows
-// and the user can retry. A failure on either step is logged and returned
+// and the user can retry. By the time it runs only this workspace's row
+// exists (BindExclusive replaced any other workspace's), so the other
+// workspace's binding is not among what it can restore (F2 #6274 note 4).
+// A failure on either step is logged and returned
 // (F1 NB3) as a pcRollbackError naming the step, so the caller folds it into
 // the bind error with the sentence that step warrants; nil when both took.
 func (p *tuiPC) rollbackBind(ctx context.Context, imCfg config.IMConfig, configured, adapterName string) *pcRollbackError {

@@ -543,7 +543,12 @@ func TestTuiPCBindRollsBackTheWorkspaceBindingWhenTheChannelWriteFails(t *testin
 // file holds afterwards: nothing for the adapter - W1's row is not restored,
 // because BindExclusive removed it before the session write ran and the
 // rollback (UnbindAdapter) has no copy to put back; that replacement is what a
-// successful bind performs too. Mutation: the guard back to
+// successful bind performs too. That is a documented limit, not an oversight
+// (F2 #6274 note 4; docs/guide/privateclaw.md, Binding): a faithful restore
+// needs a verbatim snapshot/restore manager API - BindChannel would claim W1's
+// row for this session, BindAdapterToWorkspace drops its session selection -
+// so the two "nothing for the adapter" assertions below are the pin of the
+// documented state. Mutation: the guard back to
 // len(AdapterBindings) > 0 -> W2's row stays -> RED.
 func TestTuiPCBindRollbackIsScopedToThisWorkspace(t *testing.T) {
 	pc, mgr, _ := pcHostSetup(t, true)
