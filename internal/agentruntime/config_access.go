@@ -92,8 +92,6 @@ func (a *configAccess) getCoreSectionKey(key string) (string, bool, error) {
 		return strconv.Itoa(a.cfg.MaxIterations), true, nil
 	case key == "extra_prompt":
 		return a.cfg.ExtraPrompt, true, nil
-	case key == "probe_context":
-		return strconv.FormatBool(a.cfg.ProbeContext), true, nil
 	}
 	return "", false, nil
 }
@@ -281,13 +279,6 @@ func (a *configAccess) setCoreSectionKey(key, value string) (bool, error) {
 	case key == "extra_prompt":
 		a.cfg.ExtraPrompt = value
 		return true, a.saveAndPatch("extra_prompt", value)
-	case key == "probe_context":
-		b, err := strconv.ParseBool(value)
-		if err != nil {
-			return true, fmt.Errorf("invalid probe_context: %w", err)
-		}
-		a.cfg.ProbeContext = b
-		return true, a.saveAndPatch("probe_context", value)
 	}
 	return false, nil
 }
@@ -1026,10 +1017,10 @@ func (a *configAccess) setA2ASecret(field, value string) error {
 }
 
 func (a *configAccess) listSectionCore() string {
-	return fmt.Sprintf("== Core ==\n  vendor: %s\n  endpoint: %s\n  model: %s\n  language: %s\n  default_mode: %s\n  max_iterations: %d\n  session_token_budget: %d\n  extra_prompt: %s\n  probe_context: %v\n",
+	return fmt.Sprintf("== Core ==\n  vendor: %s\n  endpoint: %s\n  model: %s\n  language: %s\n  default_mode: %s\n  max_iterations: %d\n  session_token_budget: %d\n  extra_prompt: %s\n",
 		a.cfg.Vendor, a.cfg.Endpoint, a.cfg.Model, a.cfg.Language,
 		a.cfg.DefaultMode, a.cfg.MaxIterations, a.cfg.SessionTokenBudget,
-		util.Truncate(a.cfg.ExtraPrompt, 80), a.cfg.ProbeContext)
+		util.Truncate(a.cfg.ExtraPrompt, 80))
 }
 
 func (a *configAccess) listSectionAPIKey() string {

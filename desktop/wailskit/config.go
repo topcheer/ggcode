@@ -143,7 +143,6 @@ type FullConfig struct {
 	ExtraPrompt string `json:"extraPrompt"`
 	DefaultMode string `json:"defaultMode"`
 	MaxIter     int    `json:"maxIterations"`
-	ProbeCtx    bool   `json:"probeContext"`
 
 	ImpersonatePreset        string            `json:"impersonatePreset"`
 	ImpersonateCustomVersion string            `json:"impersonateCustomVersion"`
@@ -203,7 +202,6 @@ func GetFullConfig() (*FullConfig, error) {
 		ExtraPrompt: cfg.ExtraPrompt,
 		DefaultMode: cfg.DefaultMode,
 		MaxIter:     cfg.MaxIterations,
-		ProbeCtx:    cfg.ProbeContext,
 
 		ImpersonatePreset:        cfg.Impersonation.Preset,
 		ImpersonateCustomVersion: cfg.Impersonation.CustomVersion,
@@ -363,9 +361,6 @@ func UpdateConfig(values map[string]interface{}) error {
 	if v, ok := values["maxIterations"].(float64); ok {
 		cfg.MaxIterations = int(v)
 	}
-	if v, ok := values["probeContext"].(bool); ok {
-		cfg.ProbeContext = v
-	}
 	impersonationRequested := false
 	var pendingImpersonationPreset *provider.ImpersonationPreset
 
@@ -450,7 +445,6 @@ var updateConfigInstanceKeys = map[string]string{
 	"extraPrompt":              "system_prompt",
 	"defaultMode":              "default_mode",
 	"maxIterations":            "max_iterations",
-	"probeContext":             "probe_context",
 	"impersonatePreset":        "impersonation",
 	"impersonateCustomVersion": "impersonation",
 	"streamEncoder":            "stream",
