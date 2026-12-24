@@ -152,7 +152,16 @@ func executeCommandHook(h Hook, env HookEnv, payload HookPayload) HookResult {
 	ctx, cancel := context.WithTimeout(baseCtx, timeout)
 	defer cancel()
 
-	expanded := expandHookTemplate(h.Command, env, payloadJSON)
+	// The placeholders are expanded into the command text itself, so their
+	// quoting must follow the shell that will run the hook (#566 on Windows:
+	// a FILE_PATH with an apostrophe was quoted the POSIX way and PowerShell
+	// could not parse the command - every hook using $FILE_PATH failed before
+	// it ran). DetectShell is cached; an unknown shell keeps the POSIX form.
+	shell := ""
+	if spec, err := util.DetectShell(); err == nil {
+		shell = spec.Name
+	}
+	expanded := expandHookTemplateFor(h.Command, env, payloadJSON, shell)
 
 	c, _, err := util.NewShellCommandContext(ctx, expanded)
 	if err != nil {
@@ -207,30 +216,38 @@ func executeCommandHook(h Hook, env HookEnv, payload HookPayload) HookResult {
 	return HookResult{Allowed: true, Output: stdout.String()}
 }
 
+// expandHookTemplate expands the command with POSIX quoting (the historical
+// form; tests use it directly). The runner goes through expandHookTemplateFor
+// with the detected shell.
 func expandHookTemplate(command string, env HookEnv, payloadJSON string) string {
+	return expandHookTemplateFor(command, env, payloadJSON, "")
+}
+
+func expandHookTemplateFor(command string, env HookEnv, payloadJSON, shell string) string {
+	quote := func(s string) string { return shellQuoteFor(s, shell) }
 	return os.Expand(command, func(key string) string {
 		switch key {
 		case "TOOL_NAME":
-			return shellQuote(env.ToolName)
+			return quote(env.ToolName)
 		case "FILE_PATH":
-			return shellQuote(env.FilePath)
+			return quote(env.FilePath)
 		case "WORKING_DIR":
-			return shellQuote(env.WorkingDir)
+			return quote(env.WorkingDir)
 		case "RAW_INPUT":
 
-			return shellQuote(truncateHookEnvJSON(env.RawInput))
+			return quote(truncateHookEnvJSON(env.RawInput))
 		case "TOOL_SUCCESS":
 			return strconv.FormatBool(env.ToolSuccess)
 		case "TOOL_ERROR":
-			return shellQuote(env.ToolError)
+			return quote(env.ToolError)
 		case "TOOL_RESULT":
-			return shellQuote(env.ToolResult)
+			return quote(env.ToolResult)
 		case "TOOL_DURATION":
-			return shellQuote(env.ToolDuration)
+			return quote(env.ToolDuration)
 		case "EVENT":
-			return shellQuote(env.Event)
+			return quote(env.Event)
 		case "PAYLOAD":
-			return shellQuote(truncateHookEnvJSON(payloadJSON))
+			return quote(truncateHookEnvJSON(payloadJSON))
 		default:
 			return "${" + key + "}"
 		}
@@ -567,6 +584,19 @@ func stderrSuffix(stderr string) string {
 }
 
 func shellQuote(s string) string {
+	return shellQuoteFor(s, "")
+}
+
+// shellQuoteFor quotes s as one word for the shell that runs the hook
+// (util.ShellSpec.Name). PowerShell single quotes are literal except that an
+// apostrophe is doubled; the POSIX form (close, escaped quote, reopen) is a
+// parse error there, so a Windows path like `it's a file.txt` broke every
+// hook command that used $FILE_PATH (#566). Any other shell name - sh, bash,
+// git-bash, the empty name - gets the POSIX form.
+func shellQuoteFor(s, shell string) string {
+	if shell == "powershell" {
+		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
