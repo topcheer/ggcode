@@ -63,7 +63,23 @@ type tapeFile struct {
 	Entries []Entry `json:"entries"`
 }
 
-const tapeVersion = 1
+// Tape file versions.
+//
+//   - 1: the original format. Result images have no no_fit member; a tape
+//     without a NoFit image is still written as 1 so every older binary can
+//     read it.
+//   - 2: at least one result image carries no_fit. Binaries older than this
+//     release accept only version 1 and REFUSE such a tape outright instead
+//     of silently refitting a NoFit observation shot under the replayed
+//     coordinates - which is the whole point of the bump.
+//
+// This reader accepts both. Tapes the interim #6273 build wrote with the
+// member but version 1 load here with the flag honoured; an older binary
+// reading one of those still refits (inherent to that interim build).
+const (
+	tapeVersionBase  = 1
+	tapeVersionNoFit = 2
+)
 
 func HashInput(input json.RawMessage) string {
 	normalized := canonicalizeJSON(input)
@@ -162,7 +178,15 @@ func (t *Tape) Save(path string) error {
 		entries = append(entries, s.Entry)
 	}
 
-	data, err := json.MarshalIndent(tapeFile{Version: tapeVersion, Entries: entries}, "", "  ")
+	version := tapeVersionBase
+	for _, e := range entries {
+		for _, img := range e.Result.Images {
+			if img.NoFit {
+				version = tapeVersionNoFit
+			}
+		}
+	}
+	data, err := json.MarshalIndent(tapeFile{Version: version, Entries: entries}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal tape: %w", err)
 	}
@@ -187,8 +211,8 @@ func LoadTape(path string) (*Tape, error) {
 	if err := json.Unmarshal(data, &tf); err != nil {
 		return nil, fmt.Errorf("unmarshal tape: %w", err)
 	}
-	if tf.Version != tapeVersion {
-		return nil, fmt.Errorf("tape version mismatch: file has %d, expected %d", tf.Version, tapeVersion)
+	if tf.Version != tapeVersionBase && tf.Version != tapeVersionNoFit {
+		return nil, fmt.Errorf("tape version mismatch: file has %d, expected %d or %d", tf.Version, tapeVersionBase, tapeVersionNoFit)
 	}
 	tape := NewTape()
 	for _, e := range tf.Entries {
