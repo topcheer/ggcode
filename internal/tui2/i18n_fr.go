@@ -1070,8 +1070,9 @@ var frUIStrings = map[string]string{
 	"Unbinding session…":                    "Dissociation de la session…",
 	"PrivateClaw invite":                    "Invitation PrivateClaw",
 	"Scan on the phone · c copies the link": "Scannez sur le téléphone · c copie le lien",
-	"Session not found: it may have been closed.": "Session introuvable : elle a peut-être été fermée.",
-	"No active session - open a session first":    "Aucune session active - ouvrez d'abord une session",
+	"Session not found: it may have been closed.":   "Session introuvable : elle a peut-être été fermée.",
+	"No active session - open a session first":      "Aucune session active - ouvrez d'abord une session",
+	"Closed, but the workspace was not unbound: %s": "Session fermée, mais l'espace de travail n'a pas pu être dissocié : %s",
 	// /lang and the language plumbing (#L1, #L2).
 	"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi":     "Utilisation : /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
 	"Language switching is not available in this session.": "Le changement de langue n'est pas disponible dans cette session.",

@@ -128,6 +128,10 @@ func TestApplyProviderToAgentWrapsLLMTapeFromEnv(t *testing.T) {
 		if tp.Name() != prov.Name() {
 			t.Fatalf("wrapper must forward Name(): %q != %q", tp.Name(), prov.Name())
 		}
+		// Release the record file before t.TempDir's cleanup: Windows cannot
+		// unlink a file an open handle still names (the rig's 3/3 failure of
+		// this subtest - D9-4).
+		t.Cleanup(func() { _ = tp.Close() })
 	})
 }
 
@@ -159,6 +163,13 @@ func TestApplyProviderToAgentWrapsLLMFaultFromEnv(t *testing.T) {
 		if fp.Name() != prov.Name() {
 			t.Fatalf("wrapper must forward Name(): %q != %q", fp.Name(), prov.Name())
 		}
+		// The tape layer inside the fault layer holds the record file open
+		// (D9-4): release it before t.TempDir's cleanup on Windows.
+		t.Cleanup(func() {
+			if tape, ok := fp.InnerProvider().(*provider.TapeProvider); ok {
+				_ = tape.Close()
+			}
+		})
 	})
 
 	t.Run("hot switch does not double-wrap", func(t *testing.T) {

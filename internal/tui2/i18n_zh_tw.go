@@ -1071,8 +1071,9 @@ var zhTWUIStrings = map[string]string{
 	"Unbinding session…":                    "正在解除綁定工作階段…",
 	"PrivateClaw invite":                    "PrivateClaw 邀請",
 	"Scan on the phone · c copies the link": "在手機上掃描 · c 複製連結",
-	"Session not found: it may have been closed.": "找不到工作階段：可能已被關閉。",
-	"No active session - open a session first":    "沒有作用中的工作階段 - 請先開啟工作階段",
+	"Session not found: it may have been closed.":   "找不到工作階段：可能已被關閉。",
+	"No active session - open a session first":      "沒有作用中的工作階段 - 請先開啟工作階段",
+	"Closed, but the workspace was not unbound: %s": "工作階段已關閉，但工作區無法解除綁定：%s",
 	// /lang and the language plumbing (#L1, #L2).
 	"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi":     "用法：/lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
 	"Language switching is not available in this session.": "此工作階段無法切換語言。",

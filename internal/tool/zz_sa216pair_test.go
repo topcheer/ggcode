@@ -66,11 +66,19 @@ func TestIssue3294_StartCommandDenialsRecorded(t *testing.T) {
 	if _, err := tk.Execute(context.Background(), mustJSON3294(t, map[string]any{"command": askProbeCmd})); err != nil {
 		t.Fatal(err)
 	}
+	// The bypass path must have STARTED the probe as a real job (exactly one:
+	// the denied command above never starts) - asserted, not just inferred from
+	// the reap count below (#6251 review item 3).
+	if n := len(tk.Manager.List()); n != 1 {
+		t.Fatalf("the bypass path must start the probe as a real job, manager holds %d job(s)", n)
+	}
 	// The bypass path STARTED the probe as a real job (a PowerShell spawn on
 	// Windows, ~300 ms under load). Reap it before t.TempDir's cleanup, or the
 	// cleanup races the live process's handles on Windows - the rig's 1-in-3
 	// flake (#6248 review item 7); ShutdownAll waits on the job's done channel.
-	if reaped := tk.Manager.ShutdownAll(10 * time.Second); reaped != 1 {
+	// The count is logged, not asserted: a job that already finished on a fast
+	// machine is reaped as 0, a live one as 1.
+	if reaped := tk.Manager.ShutdownAll(10 * time.Second); reaped > 1 {
 		t.Logf("ShutdownAll reaped %d job(s), want the one the bypass path started", reaped)
 	}
 	events := ledgerEvents3294(ledger)

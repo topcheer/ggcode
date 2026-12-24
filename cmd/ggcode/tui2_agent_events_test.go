@@ -52,6 +52,53 @@ func TestEmitSwarmAgentEventFansOutTeammateStream(t *testing.T) {
 	}
 }
 
+// D9-3: a teammate's ID is stable across tasks, so the shell's done dedupe
+// must re-arm when the teammate starts working again. The manager emits
+// teammate_working before every task (internal/swarm/idle_runner.go); before
+// this reset the second task's completion was swallowed as a "replay" of the
+// first and a hosted WebUI never saw it. The same idle replayed for ONE task
+// (cancel then backfill) must still collapse to a single frame.
+func TestAgentDoneSentResetsOnTeammateWorking(t *testing.T) {
+	sh := &tui2.Shell{}
+	var got []provider.StreamEvent
+	sh.SetAgentEventSink(func(ev provider.StreamEvent) { got = append(got, ev) })
+
+	// Task 1: working -> done, then the manager replays the same idle.
+	emitSwarmAgentEvent(sh, swarm.Event{Type: "teammate_working", TeammateID: "tm-1"})
+	emitSwarmAgentEvent(sh, swarm.Event{Type: "teammate_text", TeammateID: "tm-1", Result: "working on 1"})
+	emitSwarmAgentEvent(sh, swarm.Event{Type: "teammate_idle", TeammateID: "tm-1", Result: "task 1 done"})
+	emitSwarmAgentEvent(sh, swarm.Event{Type: "teammate_idle", TeammateID: "tm-1", Result: "task 1 done"})
+	// Task 2: the SAME teammate starts working again and completes.
+	emitSwarmAgentEvent(sh, swarm.Event{Type: "teammate_working", TeammateID: "tm-1"})
+	emitSwarmAgentEvent(sh, swarm.Event{Type: "teammate_text", TeammateID: "tm-1", Result: "working on 2"})
+	emitSwarmAgentEvent(sh, swarm.Event{Type: "teammate_idle", TeammateID: "tm-1", Result: "task 2 done"})
+	// Replaying task 2's idle is still a replay of ONE task: no third frame.
+	emitSwarmAgentEvent(sh, swarm.Event{Type: "teammate_idle", TeammateID: "tm-1", Result: "task 2 done"})
+
+	var done []provider.SubagentEvent
+	for _, ev := range got {
+		if ev.Type != provider.StreamEventSubagentDone {
+			continue
+		}
+		if ev.Subagent == nil {
+			t.Fatalf("subagent_done frame without payload: %+v", ev)
+		}
+		done = append(done, *ev.Subagent)
+	}
+	want := []provider.SubagentEvent{
+		{ID: "tm-1", Result: "task 1 done"},
+		{ID: "tm-1", Result: "task 2 done"},
+	}
+	if len(done) != len(want) {
+		t.Fatalf("sink received %d done frames for two tasks of one teammate, want %d: %+v", len(done), len(want), done)
+	}
+	for i := range want {
+		if done[i] != want[i] {
+			t.Errorf("done frame %d = %+v, want %+v", i, done[i], want[i])
+		}
+	}
+}
+
 // Without a WebUI (nil sink) or without a shell, teammate fan-out is inert.
 func TestEmitSwarmAgentEventNilSinkNoOp(t *testing.T) {
 	sh := &tui2.Shell{}

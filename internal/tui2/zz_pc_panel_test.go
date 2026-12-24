@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -45,6 +46,7 @@ type pcTestState struct {
 	actionErr error // prepare half (UI goroutine)
 	runErr    error // blocking half (off the UI goroutine)
 	inviteErr error
+	doneErr   error // the done half's return (the unbind after a close)
 	runSleep  time.Duration
 	// runGoroutine / doneGoroutine / uiGoroutine are filled by the goroutine
 	// pins of the create test (runtime.Stack ids; no blocking posts).
@@ -76,6 +78,12 @@ func (st *pcTestState) setErrs(action, run error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.actionErr, st.runErr = action, run
+}
+
+func (st *pcTestState) setDoneErr(err error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.doneErr = err
 }
 
 func pcTestPCInfo(rows []PCSessionRow) PCInfo {
@@ -162,7 +170,7 @@ func pcTestShell(t *testing.T, language string, rows []PCSessionRow) (*Shell, tc
 			defer st.mu.Unlock()
 			st.doneGoroutine = pcGoroutineID()
 			st.dones = append(st.dones, fmt.Sprintf("%s:%s:%v", op, req.SessionID, err))
-			return nil
+			return st.doneErr
 		},
 	})
 	if language != "" {
@@ -621,6 +629,127 @@ func TestPCPanelCloseRequiresConfirmAndDoneRunsOnError(t *testing.T) {
 	waitNoText(t, app, sim, "tablet \u00b7 cccc3333dddd")
 }
 
+// A close the relay performed but whose workspace unbind failed is still a
+// closed session: the success toast stands and the unbind error is a second,
+// warning toast - never "Close failed" for a session that did close (A10 d4).
+// The host's done half still returns the error to its own callers.
+func TestPCPanelCloseSucceededButUnbindFailedWarnsInsteadOfFailing(t *testing.T) {
+	sh, sim, app, st := pcTestShell(t, "", nil)
+	pcSelectRow(t, app, sh, "aaaa1111bbbb2222")
+	doneErr := errors.New("unbind: store locked")
+	st.setDoneErr(doneErr)
+	sim.InjectKey(tcell.KeyRune, 'x', 0)
+	waitForUI(t, app, "close confirmation open", func() bool { return sh.pcConfirm != nil })
+	clickIMConfirm(t, app, sh.pcConfirm, "pc.close.confirm")
+	waitForUI(t, app, "warning toast", func() bool {
+		return strings.HasPrefix(pcLastToast(sh), "Closed, but the workspace was not unbound: ")
+	})
+	// Newest first: the warning, then the success toast; nothing says failed.
+	records := uiEval(t, app, func() []toastRecord { return sh.toastHistorySnapshot() })
+	if len(records) != 2 {
+		t.Fatalf("toasts = %d, want the success toast and the warning: %+v", len(records), records)
+	}
+	// The detail is the done error through pcSafeError - the mapping every /pc
+	// error line uses (a plain error becomes the generic friendly line) - and
+	// the toast carries the warning colour.
+	detail := uiEval(t, app, func() string { return sh.pcSafeError(pcOpClose, doneErr) })
+	if detail == "" || records[0].Message != "Closed, but the workspace was not unbound: "+detail || records[0].Fg != sh.theme.Warning {
+		t.Fatalf("warning toast = %+v, want %q with the done error mapped by pcSafeError (%q)", records[0], pcUnbindWarningKey, detail)
+	}
+	if records[1].Message != "Session phone closed" || records[1].Fg != sh.theme.Success {
+		t.Fatalf("success toast = %+v, want the plain close toast in the success colour", records[1])
+	}
+	for _, rec := range records {
+		if strings.HasPrefix(rec.Message, "Close failed") {
+			t.Fatalf("a closed session must not report a failure: %q", rec.Message)
+		}
+	}
+	if got := pcStatus(t, app, sh); strings.HasPrefix(got, "Close failed") {
+		t.Fatalf("status = %q, want the success path's status", got)
+	}
+	// The row is gone (the client dropped it) and the done half saw success.
+	waitNoText(t, app, sim, "phone \u00b7 aaaa1111bbbb")
+	if got := st.donesSnapshot(); len(got) != 1 || got[0] != "close:aaaa1111bbbb2222:<nil>" {
+		t.Fatalf("done half saw %v, want the successful close", got)
+	}
+}
+
+// D4 projection (A10 d5): every /pc success toast reaches the mobile share
+// through SetSystemRowSink with the toast's own text and no transcript row,
+// like /connect's. A failure and the unbind warning carry host error text and
+// stay on the terminal.
+func TestPCPanelToastsReachTheMobileProjection(t *testing.T) {
+	rec := &projectionRecorder{}
+	sh, sim, app, st := pcTestShell(t, "", nil)
+	sh.SetSystemRowSink(rec.sink)
+	before := uiEval(t, app, func() int { return len(sh.entries) })
+	want := []string{"Session phone closed", "Session tablet renewed", "Unbound", "Bound to session cccc3333dddd", "Session demo created"}
+
+	// Close: x on the phone row, then the confirm button.
+	pcSelectRow(t, app, sh, "aaaa1111bbbb2222")
+	sim.InjectKey(tcell.KeyRune, 'x', 0)
+	waitForUI(t, app, "close confirmation open", func() bool { return sh.pcConfirm != nil })
+	clickIMConfirm(t, app, sh.pcConfirm, "pc.close.confirm")
+	waitForUI(t, app, "close projected", func() bool { return len(rec.list()) == 1 })
+	// Renew the tablet row.
+	pcSelectRow(t, app, sh, "cccc3333dddd4444")
+	sim.InjectKey(tcell.KeyRune, 'R', 0)
+	waitForUI(t, app, "renew projected", func() bool { return len(rec.list()) == 2 })
+	// Enter on the bound row asks, the confirm unbinds; enter again binds.
+	pcFocusList(t, app, sh)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "unbind confirmation open", func() bool { return sh.pcConfirm != nil })
+	clickIMConfirm(t, app, sh.pcConfirm, "pc.unbind.confirm")
+	waitForUI(t, app, "unbind projected", func() bool { return len(rec.list()) == 3 })
+	pcFocusList(t, app, sh)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "bind projected", func() bool { return len(rec.list()) == 4 })
+	// Create through the form; the invite QR dialog closes on esc.
+	pcFocusList(t, app, sh)
+	sim.InjectKey(tcell.KeyRune, 'n', 0)
+	waitForUI(t, app, "form open", func() bool { return sh.pcForm != nil && sh.pcForm.label != nil })
+	sim.InjectKeyBytes([]byte("demo"))
+	waitForUI(t, app, "label typed", func() bool { return sh.pcForm.label.Value() == "demo" })
+	sim.InjectKey(tcell.KeyCtrlS, 0, 0)
+	waitForUI(t, app, "create projected", func() bool { return len(rec.list()) == 5 })
+	// The QR dialog renders off the UI goroutine: wait for it before Esc.
+	waitForUI(t, app, "qr dialog open", func() bool { return sh.qrDlg != nil })
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "qr dialog closed", func() bool { return sh.qrDlg == nil })
+	waitForUI(t, app, "list back after the QR dialog", func() bool { return sh.pcPanel != nil && sh.pcPanel.sel != nil })
+
+	if got := rec.list(); !slices.Equal(got, want) {
+		t.Fatalf("projected lines = %q, want the five success toasts %q", got, want)
+	}
+	after := uiEval(t, app, func() int { return len(sh.entries) })
+	if after != before {
+		t.Fatalf("projection added transcript rows: %d -> %d", before, after)
+	}
+	// A failed close is host error text: it stays on the terminal.
+	st.setErrs(nil, errors.New("close_session timed out after 30s"))
+	pcSelectRow(t, app, sh, "cccc3333dddd4444")
+	sim.InjectKey(tcell.KeyRune, 'x', 0)
+	waitForUI(t, app, "failing close confirmation open", func() bool { return sh.pcConfirm != nil })
+	clickIMConfirm(t, app, sh.pcConfirm, "pc.close.confirm")
+	waitForUI(t, app, "failure toast", func() bool { return strings.HasPrefix(pcLastToast(sh), "Close failed: ") })
+	if got := rec.list(); !slices.Equal(got, want) {
+		t.Fatalf("a failure reached the projection: %q", got)
+	}
+	// The unbind warning after a successful close is host error text too.
+	st.setErrs(nil, nil)
+	st.setDoneErr(errors.New("unbind: store locked"))
+	pcSelectRow(t, app, sh, "new0000sess1111")
+	sim.InjectKey(tcell.KeyRune, 'x', 0)
+	waitForUI(t, app, "closing close confirmation open", func() bool { return sh.pcConfirm != nil })
+	clickIMConfirm(t, app, sh.pcConfirm, "pc.close.confirm")
+	waitForUI(t, app, "unbind warning toast", func() bool {
+		return strings.HasPrefix(pcLastToast(sh), "Closed, but the workspace was not unbound: ")
+	})
+	if got := rec.list(); !slices.Equal(got, append(append([]string(nil), want...), "Session demo closed")) {
+		t.Fatalf("projected lines after the warned close = %q, want only the success toast added", got)
+	}
+}
+
 // Every client error reaches the screen as one translated line: a relay
 // timeout through the friendly mapping, a raw frame without its tail (and
 // never an invite it echoed), a refusal verbatim.
@@ -841,7 +970,8 @@ var pcPanelStrings = []string{
 	"The invite link is generated after the relay confirms; scan it on the phone.", "ctrl+s save \u00b7 esc cancel", "Save", "Cancel",
 	"Close session \u201c%s\u201d?", "Participants lose access; the invite link stops working. This cannot be undone.",
 	"Unbind session \u201c%s\u201d?", "Messages from this relay session no longer reach this workspace. The session itself stays open.",
-	"Session %s created", "Session %s renewed", "Session %s closed", "Bound to session %s", "Create failed", "Renew failed", "Close failed",
+	"Session %s created", "Session %s renewed", "Session %s closed", "Bound to session %s", "Closed, but the workspace was not unbound: %s",
+	"Create failed", "Renew failed", "Close failed",
 	"Bind failed", "Unbind failed", "Invite failed", "Creating session\u2026", "Renewing session\u2026", "Closing session\u2026", "Binding session\u2026",
 	"Unbinding session\u2026", "PrivateClaw invite", "Scan on the phone \u00b7 c copies the link", "Generating QR...",
 	"Session not found: it may have been closed.", "No active session - open a session first",

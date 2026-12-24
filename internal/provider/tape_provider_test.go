@@ -46,6 +46,7 @@ func TestLLMTapeRecordReplayRoundTrip(t *testing.T) {
 	if rp == rec {
 		t.Fatal("record mode must wrap the provider")
 	}
+	closeTape(t, rp) // release the record file before TempDir cleanup (D9-4)
 	msgs := []Message{{Role: "user", Content: []ContentBlock{{Type: "text", Text: "hello"}}}}
 	tools := []ToolDefinition{{Name: "read_file"}}
 	cr, err := rp.Chat(context.Background(), msgs, tools)
@@ -132,6 +133,7 @@ func TestLLMTapeRecordedFileIsJSONL(t *testing.T) {
 	tape := filepath.Join(dir, "t.jsonl")
 	t.Setenv("GGCODE_LLM_TAPE", "record:"+tape)
 	rp := WrapLLMTapeFromEnv(&fakeTapeProvider{})
+	closeTape(t, rp) // release the record file before TempDir cleanup (D9-4)
 	msgs := []Message{{Role: "user", Content: []ContentBlock{{Type: "text", Text: "q"}}}}
 	if _, err := rp.Chat(context.Background(), msgs, nil); err != nil {
 		t.Fatal(err)
@@ -146,5 +148,50 @@ func TestLLMTapeRecordedFileIsJSONL(t *testing.T) {
 	}
 	if e.Kind != "chat" || e.Response == nil {
 		t.Fatalf("entry kind=%q resp=%v", e.Kind, e.Response)
+	}
+}
+
+// closeTape registers the tape's Close as a test cleanup: Windows cannot
+// remove a TempDir while a record handle still names the file (D9-4).
+func closeTape(t *testing.T, p Provider) {
+	t.Helper()
+	if tp, ok := p.(*TapeProvider); ok {
+		t.Cleanup(func() { _ = tp.Close() })
+	}
+}
+
+// TestLLMTapeCloseReleasesTheRecordFile pins TapeProvider.Close (D9-4):
+// the record file used to stay open for the life of the process, which kept
+// it locked on Windows (TempDir cleanup could not unlink it). Close is
+// idempotent, a late append after Close is a no-op, and the file is gone
+// once removed.
+func TestLLMTapeCloseReleasesTheRecordFile(t *testing.T) {
+	tape := filepath.Join(t.TempDir(), "t.jsonl")
+	t.Setenv("GGCODE_LLM_TAPE", "record:"+tape)
+	rp := WrapLLMTapeFromEnv(&fakeTapeProvider{})
+	tp, ok := rp.(*TapeProvider)
+	if !ok {
+		t.Fatalf("record mode must wrap the provider, got %T", rp)
+	}
+	t.Cleanup(func() { _ = tp.Close() })
+	msgs := []Message{{Role: "user", Content: []ContentBlock{{Type: "text", Text: "q"}}}}
+	if _, err := tp.Chat(context.Background(), msgs, nil); err != nil {
+		t.Fatal(err)
+	}
+	if tp.file == nil {
+		t.Fatal("record mode must hold the tape file open while recording")
+	}
+	if err := tp.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if tp.file != nil {
+		t.Fatal("Close must release the record handle")
+	}
+	if err := tp.Close(); err != nil {
+		t.Fatalf("second Close must be a no-op, got %v", err)
+	}
+	tp.append(&llmTapeEntry{Kind: "chat"}) // late write after Close: no panic, no file
+	if err := os.Remove(tape); err != nil {
+		t.Fatalf("closed tape must be removable: %v", err)
 	}
 }

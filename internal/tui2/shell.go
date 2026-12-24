@@ -599,9 +599,11 @@ type Shell struct {
 	// events (workstream 5b1; production installs the WebUI bridge's
 	// BroadcastEvent). Nil - the TUI-only path - makes every emit a no-op.
 	// agentDoneSent dedupes subagent_done per agent ID because the manager can
-	// report the same completion twice (cancel then backfill). Both are
-	// guarded by agentEventMu: callbacks arrive from agent goroutines while the
-	// sink is installed on the UI thread.
+	// report the same completion twice (cancel then backfill). ResetAgentDone
+	// clears one ID when a swarm teammate starts working again, so a stable
+	// teammate ID completes once per task instead of once per session (D9-3).
+	// Both are guarded by agentEventMu: callbacks arrive from agent goroutines
+	// while the sink is installed on the UI thread.
 	agentEventMu   sync.Mutex
 	agentEventSink func(provider.StreamEvent)
 	agentDoneSent  map[string]bool
@@ -2390,6 +2392,27 @@ func (s *Shell) SetAgentEventSink(fn func(provider.StreamEvent)) {
 	s.agentEventMu.Unlock()
 }
 
+// ResetAgentDone re-arms the subagent_done dedupe for one agent: the next
+// EmitAgentDone for id reaches the sink again. A swarm teammate's ID is stable
+// across tasks and the manager emits teammate_working before every task
+// (internal/swarm/idle_runner.go), so the runtime calls this on that event -
+// without it only the teammate's first task ever produced a done frame at a
+// hosted WebUI (D9-3). A replayed idle for the SAME task carries no
+// teammate_working in between and stays collapsed. Inert for a nil shell, an
+// ID that was never recorded, and - like every emit - without a sink (delete
+// on a nil map is a no-op).
+func (s *Shell) ResetAgentDone(id string) {
+	if s == nil {
+		return
+	}
+	if id = strings.TrimSpace(id); id == "" {
+		return
+	}
+	s.agentEventMu.Lock()
+	delete(s.agentDoneSent, id)
+	s.agentEventMu.Unlock()
+}
+
 // SetQueueEventSink installs the WebUI prompt-queue mirror (D4, S3#54
 // S4#48 S6#50): every queue mutation then announces append/dequeue/clear
 // through fn. A nil fn clears the sink, so a TUI-only session is unaffected.
@@ -2453,7 +2476,8 @@ func (s *Shell) EmitAgentDelta(id, kind, text string) {
 // EmitAgentDone fans out one completion frame for a sub-agent or teammate.
 // The manager can report the same agent's completion twice (cancel then
 // backfill), and a remote frontend must close the agent's stream only once,
-// so done frames are emitted at most once per agent ID.
+// so done frames are emitted at most once per agent ID - until
+// ResetAgentDone re-arms that ID for the agent's next task.
 func (s *Shell) EmitAgentDone(id, result string, isError bool) {
 	s.emitAgentEvent(SubagentDoneEvent(id, result, isError))
 }

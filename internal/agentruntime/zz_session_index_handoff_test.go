@@ -69,6 +69,16 @@ func TestReleaseForRebuildWaitsForSessionIndexStartBeforeStop(t *testing.T) {
 	if wait < 0 || stop < 0 || wait > stop {
 		t.Fatalf("ReleaseForRebuild must wait on c.sessionIndexStarted (waitForSessionIndexStart) before c.sessionIndex.Stop():\n%s", body)
 	}
+	// The expiry branch must log (#6251 review item 2): that line is the only
+	// trace a Start() stuck on disk work leaves in a release. The branch is the
+	// negated wait, so the log must sit right behind it, before the Stop.
+	expiry := strings.Index(body, "!waitForSessionIndexStart(c.sessionIndexStarted")
+	if expiry < 0 || expiry > stop {
+		t.Fatalf("the bounded wait's expiry branch was not found before Stop():\n%s", body)
+	}
+	if logAt := strings.Index(body[expiry:], `debug.Log("sessionidx", "index Start did not return within`); logAt < 0 || expiry+logAt > stop {
+		t.Fatalf("the expiry branch must debug.Log(\"sessionidx\", \"index Start did not return within ...\") before Stop():\n%s", body)
+	}
 
 	// The start is a safego.Go("agentruntime.sessionidxStart", func...) call
 	// expression, not a go statement.

@@ -237,17 +237,17 @@ func TestGeminiProvider_ToolChoice(t *testing.T) {
 
 func TestGeminiCloneWithModel_PreservesSettings(t *testing.T) {
 	p := &GeminiProvider{
-		model:           "gemini-2.5-flash",
-		maxTokens:       8192,
-		reasoningEffort: "high",
-		toolChoice:      "required",
+		model:      "gemini-2.5-flash",
+		maxTokens:  8192,
+		toolChoice: "required",
 	}
+	p.SetReasoningEffort("high")
 	clone := p.CloneWithModel("gemini-2.5-pro").(*GeminiProvider)
 	if clone.model != "gemini-2.5-pro" {
 		t.Fatalf("expected cloned model gemini-2.5-pro, got %s", clone.model)
 	}
-	if clone.reasoningEffort != "high" {
-		t.Fatalf("expected reasoningEffort preserved as high, got %s", clone.reasoningEffort)
+	if clone.ReasoningEffort() != "high" {
+		t.Fatalf("expected reasoningEffort preserved as high, got %s", clone.ReasoningEffort())
 	}
 	if clone.toolChoice != "required" {
 		t.Fatalf("expected toolChoice preserved as required, got %s", clone.toolChoice)

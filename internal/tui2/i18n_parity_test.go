@@ -17,6 +17,12 @@ var fmtVerb = regexp.MustCompile(`%[-+ #0-9.*\[\]]*[a-zA-Z]`)
 
 var backtickSpan = regexp.MustCompile("`[^`]*`")
 
+// langCatalog returns the catalog of a canonical language - the tests' view of
+// the registry, which stays unexported. The zero value is nil, and a nil-map
+// lookup is false, so English and unknown codes all render verbatim without a
+// special case.
+func langCatalog(lang string) map[string]string { return catalogs[lang] }
+
 // untranslatedOK lists keys whose value may equal the key in a catalog: a
 // label that is already language-neutral. Proofreading kept the product
 // terms as-is where the catalog convention says so (ko "diff", ja "LAN

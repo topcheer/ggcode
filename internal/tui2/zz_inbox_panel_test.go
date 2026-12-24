@@ -7,7 +7,20 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/opentui"
 )
+
+// inboxFooter reads the /inbox panel's footer hint on the UI goroutine. It
+// counts pending items, never the kind headers or the placeholder row (N7).
+func inboxFooter(t *testing.T, app *opentui.App, sh *Shell) string {
+	t.Helper()
+	return uiEval(t, app, func() string {
+		if sh.inboxPanel == nil || sh.inboxPanel.hint == nil {
+			return ""
+		}
+		return sh.inboxPanel.hint.Value
+	})
+}
 
 // /inbox through the real shell: the panel lists by priority with a group
 // header per kind and the top kind in its title; m (with the list focused)
@@ -43,6 +56,11 @@ func TestInboxPanelListsByPriorityAndOpensSurfaces(t *testing.T) {
 	// The LAN row comes first: the list is priority sorted.
 	if strings.Index(screen, "is CI green?") > strings.Index(screen, "Cron job oneshot-9 finished") {
 		t.Fatalf("the LAN message must list before the cron result:\n%s", screen)
+	}
+	// The footer counts pending items, not rows: two items in two kinds are
+	// "2 pending", not four (two items + two kind headers).
+	if got := inboxFooter(t, app, sh); got != "2 pending · enter open · m mark read · esc close" {
+		t.Fatalf("footer after open = %q, want the item count without the kind headers", got)
 	}
 
 	// m (list focused) marks the selected LAN item read: the badge drops to
@@ -85,9 +103,13 @@ func TestInboxPanelListsByPriorityAndOpensSurfaces(t *testing.T) {
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "cron panel closed", func() bool { return sh.cronPanel == nil })
 
-	// Empty inbox: the plain title and the empty row; esc closes.
+	// Empty inbox: the plain title and the empty row; esc closes. The footer
+	// reads like an empty inbox, not "1 pending" for the placeholder row.
 	typeAndEnter(sim, "/inbox")
 	waitText(t, app, sim, "nothing pending")
+	if got := inboxFooter(t, app, sh); got != "nothing pending · esc close" {
+		t.Fatalf("footer on an empty inbox = %q", got)
+	}
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "inbox closed", func() bool { return sh.inboxPanel == nil })
 }
@@ -148,6 +170,19 @@ func TestInboxPanelFiltersAndRefreshesLive(t *testing.T) {
 	screen := waitText(t, app, sim, "── lan_dm (1) ──")
 	if strings.Contains(screen, "lunch?") || strings.Contains(screen, "review please") {
 		t.Fatalf("filter leaked other rows:\n%s", screen)
+	}
+	// The footer follows the filtered items: one row under its header is
+	// "1 pending", and a filter that matches nothing reads like an empty
+	// inbox (placeholder semantics) while the store keeps all three items.
+	if got := inboxFooter(t, app, sh); got != "1 pending · enter open · m mark read · esc close" {
+		t.Fatalf("footer with one matching row = %q", got)
+	}
+	sim.InjectKeyBytes([]byte("zzz"))
+	waitForUI(t, app, "filter matches nothing", func() bool {
+		return sh.inboxPanel.query() == "deployzzz" && len(sh.inboxPanel.sel.Items) == 1 && sh.inboxPanel.sel.Items[0].ID == "empty"
+	})
+	if got := inboxFooter(t, app, sh); got != "nothing pending · esc close" {
+		t.Fatalf("footer with no matching row = %q", got)
 	}
 	sim.InjectKey(tcell.KeyEsc, 0, 0)
 	waitForUI(t, app, "inbox closed", func() bool { return sh.inboxPanel == nil })

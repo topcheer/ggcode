@@ -201,6 +201,11 @@ func (t *TapeProvider) take(key string) *llmTapeEntry {
 func (t *TapeProvider) append(e *llmTapeEntry) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.file == nil {
+		// Closed (Close) or a replay-mode tape: nothing to record into -
+		// decide before marshaling (review of record on #6260).
+		return
+	}
 	line, err := json.Marshal(e)
 	if err != nil {
 		debug.Log("provider", "%s record: marshal: %v", llmTapeEnv, err)
@@ -209,6 +214,21 @@ func (t *TapeProvider) append(e *llmTapeEntry) {
 	if _, err := t.file.Write(append(line, '\n')); err != nil {
 		debug.Log("provider", "%s record: write: %v", llmTapeEnv, err)
 	}
+}
+
+// Close releases the record file (a no-op for a replay tape or a second
+// call). Until it existed the record file stayed open for the life of the
+// process - on Windows that keeps the file locked, so a test's TempDir
+// cleanup could not remove it (the Windows seat's record_env_wraps flake).
+func (t *TapeProvider) Close() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.file == nil {
+		return nil
+	}
+	err := t.file.Close()
+	t.file = nil
+	return err
 }
 
 func (t *TapeProvider) load() error {
