@@ -225,7 +225,7 @@ func (s *Shell) pcRelayLine(info PCInfo) string {
 	if info.Status == "error" && strings.TrimSpace(info.LastError) != "" {
 		status += ": " + compactOneLine(pcScrubInvite(info.LastError), 48)
 	}
-	return s.trUI("Relay") + " " + compactOneLine(relay, 36) + " \u00b7 " + status
+	return fmt.Sprintf(s.trUI("Relay %s"), compactOneLine(relay, 36)) + " \u00b7 " + status
 }
 
 // OpenPC opens the /pc page: one row per PrivateClaw relay session.

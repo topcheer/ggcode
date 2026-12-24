@@ -614,12 +614,12 @@ var connectPanelStrings = []string{
 	"(not set)", "none", "%d configured", "...", "no matching connections", "n new vendor", "esc close", "connections",
 	"enter activate", "k key", "b url", "l limits", "m models", "r discover", "n new", "e endpoint", "d delete",
 	"New vendor", "New endpoint", "Edit key", "Discover models", "Model switching is unavailable in this session",
-	"Run in progress \u00b7 esc to cancel", "Switch failed", "Switched to", "This vendor is built in or login based and cannot be deleted here",
+	"Run in progress \u00b7 esc to cancel", "Switch failed: %s", "Switched to %s", "This vendor is built in or login based and cannot be deleted here",
 	"This vendor has no endpoint to delete", "Model discovery is unavailable in this session",
 	"This endpoint does not support model discovery", "Discovery already in progress", "Discovering models",
 	"Discovery failed", "Discovered %d models", "Delete vendor", "Delete endpoint", "Remove vendor",
 	"and every endpoint and key under it", "Remove endpoint", "and its key", "Deleting is unavailable in this session",
-	"Delete failed", "Deleted",
+	"Delete failed: %s", "Deleted %s",
 }
 
 // selectRow moves the panel selection to the vendor/endpoint row and focuses
@@ -697,7 +697,7 @@ func TestConnectDeleteRefusalLocalizedZh(t *testing.T) {
 	sim.InjectKey(tcell.KeyRune, 'd', 0)
 	waitForUI(t, app, "delete confirmation open", func() bool { return sh.connectConfirm != nil })
 	clickIMConfirm(t, app, sh.connectConfirm, "connect.delete.confirm")
-	want := "删除失败: relay/eu 是当前会话的端点，请先用 /model 切换"
+	want := "删除失败：relay/eu 是当前会话的端点，请先用 /model 切换"
 	waitForUI(t, app, "zh refusal toast", func() bool { return connectLastToast(sh) == want })
 	if strings.Contains(connectLastToast(sh), "switch with /model first") {
 		t.Fatalf("the refusal stayed English: %q", connectLastToast(sh))
@@ -717,6 +717,6 @@ func TestConnectDeleteRefusalLocalizedZh(t *testing.T) {
 	waitForUI(t, app, "delete confirmation reopen", func() bool { return sh.connectConfirm != nil })
 	clickIMConfirm(t, app, sh.connectConfirm, "connect.delete.confirm")
 	waitForUI(t, app, "verbatim refusal with the translated prefix", func() bool {
-		return connectLastToast(sh) == "删除失败: relay/eu is the active endpoint - switch with /model first"
+		return connectLastToast(sh) == "删除失败：relay/eu is the active endpoint - switch with /model first"
 	})
 }

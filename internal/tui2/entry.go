@@ -309,7 +309,7 @@ func (s *Shell) entryHeader(e *Entry) string {
 		// show how long the model thought; restored history has no timing, so
 		// it shows the size instead.
 		if d := formatToolDuration(s.reasoningElapsed(e, time.Now())); d != "" {
-			return s.trUI("Thinking") + " " + d
+			return fmt.Sprintf(s.trUI("Thinking %s"), d)
 		}
 		n := len([]rune(strings.TrimSpace(e.Text)))
 		return fmt.Sprintf("%s \u00b7 %d %s", s.trUI("Thinking"), n, s.toolCountLabel(n, "char", "chars"))

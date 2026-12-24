@@ -68,7 +68,7 @@ func (s *Shell) OpenUpdateReview(review UpdateReview) {
 						result, err := apply()
 						s.ui(func() {
 							if err != nil {
-								s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Update failed: ") + err.Error()}, true)
+								s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("Update failed: %s"), err.Error())}, true)
 								s.toast(s.trUI("Update failed"), s.theme.Danger)
 								s.SetStatus(s.trUI("Update failed"))
 								return

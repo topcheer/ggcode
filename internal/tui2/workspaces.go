@@ -134,14 +134,14 @@ func (s *Shell) switchWorkspace(path string) {
 		return
 	}
 	if err := s.opts.OnWorkspaceSelect(path); err != nil {
-		s.toast(s.trUI("Switch failed")+": "+err.Error(), s.theme.Danger)
+		s.toast(fmt.Sprintf(s.trUI("Switch failed: %s"), err.Error()), s.theme.Danger)
 		return
 	}
 	s.opts.ActiveWorkspace = path
 	for i := range s.workspaces {
 		s.workspaces[i].Active = s.workspaces[i].Path == path
 	}
-	msg := s.trUI("Switched to") + " " + filepath.Base(path)
+	msg := fmt.Sprintf(s.trUI("Switched to %s"), filepath.Base(path))
 	s.toast(msg, s.theme.Success)
 	// D4 (S4#54): the same notice reaches the mobile share, without a row.
 	s.ProjectSystemLine(msg)

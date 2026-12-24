@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -65,7 +66,7 @@ func (s *Shell) ProjectSwitchedTo(label string) {
 	if s == nil || strings.TrimSpace(label) == "" {
 		return
 	}
-	s.ProjectSystemLine(s.trUI("Switched to") + " " + label)
+	s.ProjectSystemLine(fmt.Sprintf(s.trUI("Switched to %s"), label))
 }
 
 // projectSystemRow is the single funnel: redact, then hand the line to the

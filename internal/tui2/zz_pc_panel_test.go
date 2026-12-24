@@ -832,7 +832,7 @@ func TestPCPanelActionLabelsLocalized(t *testing.T) {
 // keeps the other nine in step with zh).
 var pcPanelStrings = []string{
 	"PrivateClaw sessions", "Sessions", "Filter sessions by label or id\u2026", "PrivateClaw is unavailable in this session",
-	"PrivateClaw operation already in progress", "not running", "connecting", "idle", "Relay", "Session", "Label", "State", "Mode",
+	"PrivateClaw operation already in progress", "not running", "connecting", "idle", "Relay %s", "Session", "Label", "State", "Mode",
 	"Participants", "Expires", "Binding", "active", "awaiting_hello", "group session", "(unnamed)", "%d participants", "expired",
 	"bound to this workspace", "not bound", "%d sessions", "no matching sessions", "n new", "enter bind", "q invite", "R renew",
 	"x close", "r refresh", "esc close", "New session", "Invite QR", "Renew", "Close session", "Unbind session", "Unbind",

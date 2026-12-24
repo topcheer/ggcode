@@ -186,8 +186,9 @@ func TestCatalogLanguagesApprovalDialog(t *testing.T) {
 				t.Errorf("%s: approval dialog still shows English %q:\n%s", lang, unwanted, text)
 			}
 		}
-		if !strings.HasPrefix(sh.statusRaw, cat["Waiting for approval: "]) {
-			t.Errorf("%s: approval status = %q", lang, sh.statusRaw)
+		// The status is one catalog sentence with the tool name in place (L2b g).
+		if want := fmt.Sprintf(cat["Waiting for approval: %s"], "write_file"); sh.statusRaw != want {
+			t.Errorf("%s: approval status = %q, want %q", lang, sh.statusRaw, want)
 		}
 	}
 }

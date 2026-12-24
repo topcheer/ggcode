@@ -332,7 +332,7 @@ func (s *Shell) logoutHighlightedVendor() bool {
 	name := modelOptionVendorName(opt)
 	stillLoggedIn, err := s.opts.OnVendorLogout(opt.Vendor)
 	if err != nil {
-		s.toast(s.trUI("Logout failed")+": "+err.Error(), s.theme.Danger)
+		s.toast(fmt.Sprintf(s.trUI("Logout failed: %s"), err.Error()), s.theme.Danger)
 		return true
 	}
 	s.markVendorLoggedOut(opt.Vendor, stillLoggedIn)
@@ -342,7 +342,7 @@ func (s *Shell) logoutHighlightedVendor() bool {
 		s.toast(s.trUI("Logged out")+" \u00b7 "+s.trUI("another login remains"), s.theme.Success)
 		s.SetStatus(name + ": " + s.trUI("logged in"))
 	default:
-		s.toast(s.trUI("Logged out of")+" "+name, s.theme.Success)
+		s.toast(fmt.Sprintf(s.trUI("Logged out of %s"), name), s.theme.Success)
 		s.SetStatus(name + ": " + s.trUI("not logged in"))
 	}
 	if s.modelOpen && s.modelIn != nil {
@@ -384,7 +384,7 @@ func (s *Shell) selectModelFromPicker() {
 // rejections keep it open with a toast.
 func (s *Shell) switchModel(opt ModelOption) bool {
 	if opt.KeyMissing {
-		s.toast(s.trUI("API key missing for")+" "+modelOptionVendorName(opt), s.theme.Warning)
+		s.toast(fmt.Sprintf(s.trUI("API key missing for %s"), modelOptionVendorName(opt)), s.theme.Warning)
 		return false
 	}
 	if opt.LoginNeeded {
@@ -412,12 +412,12 @@ func (s *Shell) switchModel(opt ModelOption) bool {
 	if s.running {
 		// The provider is swapped under the agent lock; the in-flight turn's
 		// next request picks it up.
-		msg := s.trUI("Switched model to") + " " + opt.Model + " · " + s.trUI("applies from the next request")
+		msg := fmt.Sprintf(s.trUI("Switched model to %s"), opt.Model) + " · " + s.trUI("applies from the next request")
 		s.toast(msg, s.theme.Success)
 		s.ProjectSystemLine(msg)
 		return true
 	}
-	msg := s.trUI("Switched model to") + " " + opt.Model
+	msg := fmt.Sprintf(s.trUI("Switched model to %s"), opt.Model)
 	s.toast(msg, s.theme.Success)
 	s.ProjectSystemLine(msg)
 	return true
@@ -452,16 +452,16 @@ func (s *Shell) startVendorLogin(opt ModelOption) {
 		s.ui(func() {
 			s.vendorLoginBusy = false
 			if err != nil {
-				s.toast(s.trUI("Login failed")+": "+err.Error(), s.theme.Danger)
+				s.toast(fmt.Sprintf(s.trUI("Login failed: %s"), err.Error()), s.theme.Danger)
 				s.SetStatus(name + ": " + s.trUI("login failed"))
 				return
 			}
 			s.markVendorLoggedIn(opt.Vendor)
 			if who = strings.TrimSpace(who); who != "" {
-				s.SetStatus(name + ": " + s.trUI("logged in as") + " " + who)
-				s.toast(s.trUI("Connected to")+" "+name+" ("+who+")", s.theme.Success)
+				s.SetStatus(name + ": " + fmt.Sprintf(s.trUI("logged in as %s"), who))
+				s.toast(fmt.Sprintf(s.trUI("Connected to %s"), name)+" ("+who+")", s.theme.Success)
 			} else {
-				s.toast(s.trUI("Connected to")+" "+name, s.theme.Success)
+				s.toast(fmt.Sprintf(s.trUI("Connected to %s"), name), s.theme.Success)
 			}
 			if s.modelOpen && s.modelIn != nil {
 				s.filterModels(s.modelIn.Value())

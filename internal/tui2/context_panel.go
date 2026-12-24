@@ -352,7 +352,7 @@ func (s *Shell) OpenGitDiff() {
 		fileList.SetItems(items)
 		if len(files) == 0 {
 			detailHeader.SetText("")
-			diffView.SetText(s.trUI("No uncommitted changes in") + " " + root)
+			diffView.SetText(fmt.Sprintf(s.trUI("No uncommitted changes in %s"), root))
 			dlg.Title.SetText("Working tree diff · clean")
 			return
 		}

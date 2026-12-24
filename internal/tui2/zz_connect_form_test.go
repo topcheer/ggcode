@@ -394,11 +394,11 @@ func TestConnectFormZhStrings(t *testing.T) {
 // connectFormStrings is every fixed string the form passes through trUI
 // (labels, hints, titles, buttons, validation messages, toasts).
 var connectFormStrings = []string{
-	"Editing connections is unavailable in this session", "Editing", "new vendor", "new endpoint under",
+	"Editing connections is unavailable in this session", "Editing", "new vendor", "new endpoint under %s",
 	"New vendor", "Vendor key", "Endpoint key", "Base URL and protocol", "Limits", "Models", "Connection",
 	"Vendor id (lowercase, e.g. openai, my-relay)", "Display name", "First endpoint name", "Endpoint name", "Protocol",
 	"API key (optional)", "paste the API key; empty to skip", "Context window (0 = relay default)", "Max tokens (0 = relay default)",
-	"API key", "paste the API key", "•••• (leave blank to keep current)", "Current key env var:",
+	"API key", "paste the API key", "•••• (leave blank to keep current)", "Current key env var: %s",
 	"Clear key: off", "Clear key: on", "Leave the key blank to keep the current one; Clear key removes it.",
 	"Models (one id per line)", "r on the list replaces these with the discovered models; one id per line.",
 	"ctrl+s save · esc cancel", "Save", "Cancel",

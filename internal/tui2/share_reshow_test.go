@@ -230,7 +230,7 @@ func TestSharePanelNotesLocalizedZh(t *testing.T) {
 	// strings have entries as well.
 	for key, want := range map[string]string{
 		"Share active.": "共享已开启。", "Share stopped.": "共享已停止。", "Sharing is not available.": "共享不可用。",
-		"Starting share tunnel…": "正在启动共享隧道…", "Start the share first.": "请先启动共享。", "Stop failed": "停止失败",
+		"Starting share tunnel…": "正在启动共享隧道…", "Start the share first.": "请先启动共享。", "Stop failed: %s": "停止失败：%s",
 	} {
 		if got := sh.trUI(key); got != want {
 			t.Fatalf("trUI(%q) = %q, want %q", key, got, want)
@@ -260,6 +260,6 @@ func TestShareStopUnavailableNoteLocalizedZh(t *testing.T) {
 		return true
 	})
 	waitForUI(t, app, "zh stop-failed prefix from the panel action", func() bool {
-		return strings.HasPrefix(sh.sharePanel.note, "停止失败: ")
+		return strings.HasPrefix(sh.sharePanel.note, "停止失败：")
 	})
 }

@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -164,7 +165,7 @@ func TestShellProjectSwitchedToTranslatedLikeToast(t *testing.T) {
 	if got := rec.list()[0]; got != "已切换到 sess-1" {
 		t.Fatalf("zh projection = %q, want the toast's translated wording", got)
 	}
-	if got := sh.trUI("Switched to"); got != "已切换到" {
+	if got := fmt.Sprintf(sh.trUI("Switched to %s"), "sess-1"); got != "已切换到 sess-1" {
 		t.Fatalf("toast wording = %q, want the projection's wording", got)
 	}
 }

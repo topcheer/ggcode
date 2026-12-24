@@ -638,11 +638,11 @@ func (s *Shell) handleLanguageSlash(arg string) {
 	}
 	s.SetLanguage(canon)
 	if err := s.opts.OnLanguageChange(canon); err != nil {
-		s.appendEntry(&Entry{Kind: EntryError, Text: s.trUI("Language change failed: ") + err.Error()}, true)
+		s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("Language change failed: %s"), err.Error())}, true)
 		return
 	}
 	s.appendEntry(&Entry{Kind: EntrySystem, Text: languageSwitchedMessage(canon)}, true)
-	s.SetStatus(s.trUI("Language: ") + canon)
+	s.SetStatus(fmt.Sprintf(s.trUI("Language: %s"), canon))
 }
 
 func (s *Shell) handleStyleSlash(arg string) {

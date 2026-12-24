@@ -322,7 +322,7 @@ func (s *Shell) mcpOAuthOpenKey(name string) {
 	s.SetStatus(fmt.Sprintf(s.trUI("Opening browser for MCP server %s authentication..."), name))
 	if err := s.openInBrowser(url); err != nil {
 		debug.Log("tui2-mcp-oauth", "open browser failed server=%s", name)
-		s.toast(s.trUI("the browser did not open; sign in at")+" "+url, s.theme.Danger)
+		s.toast(fmt.Sprintf(s.trUI("the browser did not open; sign in at %s"), url), s.theme.Danger)
 	}
 }
 
@@ -351,7 +351,7 @@ func (s *Shell) mcpOAuthResetKey(name string) {
 func (s *Shell) mcpOAuthReset(name string) {
 	if err := s.opts.OnMCPOAuthReset(name); err != nil {
 		debug.Log("tui2-mcp-oauth", "reset failed server=%s", name)
-		s.toast(s.trUI("Reset auth failed")+": "+security.RedactForDisplay(err.Error()), s.theme.Danger)
+		s.toast(fmt.Sprintf(s.trUI("Reset auth failed: %s"), security.RedactForDisplay(err.Error())), s.theme.Danger)
 		s.SetStatus(s.trUI("Reset auth failed") + " \u00b7 " + name)
 		return
 	}
@@ -389,7 +389,7 @@ func (s *Shell) mcpUninstall(name string) {
 	s.SetStatus(fmt.Sprintf(s.trUI("Uninstalling %s..."), name))
 	if err := s.opts.OnMCPDelete(name); err != nil {
 		debug.Log("tui2-mcp-oauth", "uninstall failed server=%s", name)
-		s.toast(s.trUI("Uninstall failed")+": "+security.RedactForDisplay(err.Error()), s.theme.Danger)
+		s.toast(fmt.Sprintf(s.trUI("Uninstall failed: %s"), security.RedactForDisplay(err.Error())), s.theme.Danger)
 		s.SetStatus(s.trUI("Uninstall failed") + " \u00b7 " + name)
 		return
 	}
@@ -481,7 +481,7 @@ func (s *Shell) mcpOAuthBannerLines(info MCPInfo, md bool) []string {
 		lines = append(lines, fmt.Sprintf(s.trUI("Visit %s"), url))
 	}
 	if fl.prompt.OpenErr != nil {
-		lines = append(lines, s.trUI("the browser did not open; sign in at")+" "+url)
+		lines = append(lines, fmt.Sprintf(s.trUI("the browser did not open; sign in at %s"), url))
 	}
 	if note := strings.TrimSpace(fl.prompt.Note); note != "" {
 		lines = append(lines, s.trUI(note))

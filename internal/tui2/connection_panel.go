@@ -450,7 +450,7 @@ func (s *Shell) OpenWebUIPanel() {
 		if s.opts.OnETunnelStop != nil {
 			actions = append(actions, connectionPanelAction{key: 'x', label: "Stop tunnel [x]", desc: "Stop the active public WebUI tunnel.", run: func(st *connectionPanelState) {
 				if err := s.opts.OnETunnelStop(); err != nil {
-					st.setNote(s.trUI("Stop failed") + ": " + err.Error())
+					st.setNote(fmt.Sprintf(s.trUI("Stop failed: %s"), err.Error()))
 					return
 				}
 				st.setNote("etunnel stopped.")
@@ -571,7 +571,7 @@ func (s *Shell) OpenSharePanel() {
 			st.setNote(s.trUI("Starting share tunnel…"))
 			s.startShareAsync(func(invite ShareInvite, err error) {
 				if err != nil {
-					st.setNote(s.trUI("Share failed") + ": " + err.Error())
+					st.setNote(fmt.Sprintf(s.trUI("Share failed: %s"), err.Error()))
 				} else {
 					st.setNote(s.trUI("Share active."))
 				}
@@ -579,7 +579,7 @@ func (s *Shell) OpenSharePanel() {
 		}},
 		{key: 'x', label: "Stop sharing [x]", desc: "Stop the active mobile pairing tunnel.", run: func(st *connectionPanelState) {
 			if err := s.stopShare(); err != nil {
-				st.setNote(s.trUI("Stop failed") + ": " + err.Error())
+				st.setNote(fmt.Sprintf(s.trUI("Stop failed: %s"), err.Error()))
 				return
 			}
 			st.setNote(s.trUI("Share stopped."))
