@@ -1,8 +1,13 @@
 package tui2
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -152,6 +157,64 @@ func TestCatalogKeyParity(t *testing.T) {
 		if !backtickDeviations["zh\x00"+k] && !backticksMatch(k, v) {
 			t.Errorf("zh: backticked spans differ for %q: %q", k, v)
 		}
+	}
+}
+
+// TestTrUILiteralsAreCatalogued: every trUI("literal") call in the package's
+// non-test sources names a zh catalog key (L2b f2, #6252). A literal that is
+// not a key renders English in every language - the sixteen that had slipped
+// in (the History title, the compaction / busy notices, image-attached, the
+// agents / teams empty states, the IM adapter hints, the workspace label)
+// fell back silently because parity checks the catalogs against each other,
+// never against the call sites. Non-literal arguments (constants such as
+// composerIdlePlaceholder, variables) are pinned by their own tests.
+func TestTrUILiteralsAreCatalogued(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missing []string
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "trUI" {
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			text, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Errorf("%s: %v", fset.Position(lit.Pos()), err)
+				return true
+			}
+			if _, ok := zhUIStrings[text]; !ok {
+				missing = append(missing, fset.Position(lit.Pos()).String()+" "+strconv.Quote(text))
+			}
+			return true
+		})
+	}
+	sort.Strings(missing)
+	for _, m := range missing {
+		t.Errorf("trUI literal is not a catalog key: %s", m)
+	}
+	if len(missing) > 0 {
+		t.Fatalf("%d uncatalogued trUI literals (add the key to all ten catalogs)", len(missing))
 	}
 }
 

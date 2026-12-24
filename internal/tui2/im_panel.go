@@ -970,7 +970,7 @@ func (s *Shell) OpenIMPlatformPanel(platformID string) {
 				}
 				lines := []string{spec.Title + " · " + cfg.Name}
 				if cfg.Workspace != "" {
-					lines = append(lines, s.trUI("workspace")+": "+cfg.Workspace)
+					lines = append(lines, fmt.Sprintf(s.trUI("workspace: %s"), cfg.Workspace))
 				}
 				if runtime := s.imInfoByName(cfg.Name); runtime != nil {
 					lines = append(lines, s.trUI("state")+": "+s.imStatusSummary(*runtime))
