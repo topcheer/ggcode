@@ -1080,4 +1080,14 @@ var koUIStrings = map[string]string{
 	"Language: ":                                           "언어: ",
 	"Language changed to %s (from remote)":                 "언어가 %s(으)로 변경되었습니다 (원격에서)",
 	"Language must be one of en, zh, zh-TW, ja, ko (the catalogs this interface renders).": "언어는 en, zh, zh-TW, ja, ko 중 하나여야 합니다 (이 인터페이스가 렌더링하는 카탈로그).",
+	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
+	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s은(는) 현재 활성 엔드포인트입니다. 먼저 /model로 전환하세요",
+	"%s/%s is the endpoint of the current session - switch with /model first": "%s/%s은(는) 현재 세션의 엔드포인트입니다. 먼저 /model로 전환하세요",
+	"%s is the active vendor - switch with /model first":                      "%s은(는) 현재 활성 공급자입니다. 먼저 /model로 전환하세요",
+	"%s is the vendor of the current session - switch with /model first":      "%s은(는) 현재 세션의 공급자입니다. 먼저 /model로 전환하세요",
+	"Created MCP server %s": "MCP 서버 %s 생성됨",
+	"MCP server created":    "MCP 서버가 생성되었습니다",
+	"Updated MCP server %s": "MCP 서버 %s 업데이트됨",
+	"MCP server updated":    "MCP 서버가 업데이트되었습니다",
+	"## %s\n\nCurrent version: **%s**\n\nLatest version: **%s**\n\n%s": "## %s\n\n현재 버전: **%s**\n\n최신 버전: **%s**\n\n%s",
 }

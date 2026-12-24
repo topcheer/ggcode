@@ -54,16 +54,22 @@ const (
 	owSummary
 )
 
-// onboardLanguages lists the codes the wizard offers. It predates the L1
-// catalogs (zh-TW / ja / ko): offering the other nine legacy languages
-// produced a wizard choice that rendered as English (tui2-retirement audit
-// S5#66); extending it to the L1 codes is a follow-up (L1b).
+// onboardLanguages lists the codes the wizard offers: English and the four
+// catalog languages (L1 / L1b, #6235 second opinion (3)). The wizard's own
+// prose is English and Chinese (w.tr): zh-TW renders the wizard in Chinese,
+// ja / ko render it in English, and the interface follows the catalog from the
+// first screen after onboarding (cfg.Language). The nine other legacy codes
+// stay out on purpose - they produced a wizard choice that rendered as
+// English (tui2-retirement audit S5#66).
 var onboardLanguages = []struct {
 	code string
 	name string
 }{
 	{"en", "English"},
 	{"zh-CN", "简体中文"},
+	{"zh-TW", "繁體中文"},
+	{"ja", "日本語"},
+	{"ko", "한국어"},
 }
 
 var onboardProtocols = []string{"openai", "anthropic", "ollama"}
@@ -98,21 +104,25 @@ type onboardWizard struct {
 	done   bool
 }
 
+// normalizeWizardLang maps a configured language to one of the offered codes
+// with the same spelling tolerance the shell applies (CanonicalLanguage via
+// uilang.NormalizeLanguage: zh_CN, zh_Hans, zh_tw, JA, japanese, ko-kr, ...).
+// Simplified Chinese is offered as "zh-CN" (the canonical "zh" maps to it);
+// anything the shell cannot render is English - the wizard has no prose for
+// it and the shell would render English anyway.
 func normalizeWizardLang(lang string) string {
 	lang = strings.TrimSpace(lang)
 	if lang == "" {
 		return "en"
 	}
-	lower := strings.ToLower(lang)
-	for _, l := range onboardLanguages {
-		if strings.ToLower(l.code) == lower {
-			return l.code
-		}
+	canon, ok := CanonicalLanguage(lang)
+	if !ok {
+		return "en"
 	}
-	if strings.HasPrefix(lower, "zh") {
+	if canon == "zh" {
 		return "zh-CN"
 	}
-	return "en"
+	return canon
 }
 
 func (w *onboardWizard) tr(en, zh string) string {

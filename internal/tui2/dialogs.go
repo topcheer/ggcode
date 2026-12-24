@@ -646,7 +646,10 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.WrapWord,
 	})
-	risk.Node.Style.Height = core.Px(1)
+	// No fixed Height here (nor on the hint below): the wrapped risk line is
+	// 77 cells in ko, two rows at the dialog's width, and Px(1) clipped the
+	// second row (#6235 second opinion (6), pinned by
+	// TestApprovalDialogRiskLineIsNotClipped). The dialog grows by that row.
 	dlg.Body.AddChild(risk.Node)
 	var approvalScroll *widgets.ScrollBox
 	if path, preview, ok := approvalPreview(toolName, input); ok && preview != "" {
@@ -697,7 +700,6 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		Style: core.Style{Fg: th.Muted},
 		Wrap:  textutil.WrapWord,
 	})
-	hint.Node.Style.Height = core.Px(1)
 	dlg.Body.AddChild(hint.Node)
 
 	addDialogActionList(dlg.Body, "approval", s.trUI("Actions"), []dialogAction{

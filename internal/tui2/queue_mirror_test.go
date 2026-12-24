@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/opentui"
@@ -263,5 +264,44 @@ func TestShellQueueSnapshotIsPrivatePerCall(t *testing.T) {
 	}
 	if len(final) == 0 {
 		t.Fatal("QueueSnapshot is empty after enqueueing prompts")
+	}
+}
+
+// D7 (D4 M2 pin gap, PR #6233 review rounds 1-2): emitQueueEvent copies the
+// sink under queueEventMu and calls it after Unlock (shell.go), while
+// SetQueueEventSink takes the same mutex. A host sink that re-enters the shell
+// from inside the callback - SetQueueEventSink(nil) and QueueSnapshot() - must
+// therefore never deadlock; with the call moved back under the Lock this
+// hangs until the timeout.
+func TestQueueEventSinkRunsOutsideQueueEventMu(t *testing.T) {
+	rec := &queueMirrorRecorder{}
+	sh, _, _, stop := newQueueMirrorShell(t, rec, func(context.Context, string) error { return nil })
+	defer stop()
+
+	var invoked bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sh.SetQueueEventSink(func(event, text string, count int) {
+			invoked = true
+			// Re-enter the shell from inside the sink: the first takes
+			// queueEventMu, the second queuedMu.
+			sh.SetQueueEventSink(nil)
+			_ = sh.QueueSnapshot()
+		})
+		sh.emitQueueEvent("append", "queued prompt")
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sink invoked under queueEventMu: SetQueueEventSink / QueueSnapshot from inside the sink deadlocked")
+	}
+	if !invoked {
+		t.Fatal("the sink was never invoked")
+	}
+	// The sink cleared itself; a later mutation emits nothing.
+	sh.emitQueueEvent("dequeue", "")
+	if got := rec.list(); len(got) != 0 {
+		t.Fatalf("the mirror recorder must not have been reinstalled, got %v", got)
 	}
 }

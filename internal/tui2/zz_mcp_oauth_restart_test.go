@@ -301,3 +301,58 @@ func TestMCPOAuthGenericFailureTextLocalizedZh(t *testing.T) {
 		}
 	}
 }
+
+// D7 (#6232 A8b-4): the create / update toasts after an MCP form save are
+// translated (they used to be "Created MCP server <name>" verbatim); the
+// status line reads its key through SetStatus, which needed the catalog entry.
+func TestOpenMCPFormSaveToastsLocalizedZh(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "mcp-form-save-zh", Backend: &fakeBackend{}, Language: "zh",
+		MCPProvider: func() []MCPInfo { return nil },
+		MCPConfigProvider: func() []MCPServerConfigInfo {
+			return []MCPServerConfigInfo{{Name: "srv", Type: "stdio", Command: "npx"}}
+		},
+		OnMCPSave: func(MCPServerConfigInfo) error { return nil },
+	})
+	stop := startRun(t, app)
+	defer stop()
+
+	status := func() string {
+		var got string
+		uiEval(t, app, func() bool { got = sh.statusText.Value; return true })
+		return got
+	}
+	uiEval(t, app, func() bool { sh.OpenMCPForm(""); return true })
+	waitForUI(t, app, "create form open", func() bool { return sh.mcpForm != nil })
+	uiEval(t, app, func() bool {
+		sh.mcpForm.name.SetValue("demo")
+		sh.mcpForm.command.SetValue("npx")
+		sh.saveMCPForm(sh.mcpForm)
+		return true
+	})
+	waitForUI(t, app, "create toast", func() bool { return lastToastMessage(sh) != "" })
+	if got := lastToastMessage(sh); got != "已创建 MCP 服务器 demo" {
+		t.Fatalf("create toast = %q, want the zh text", got)
+	}
+	if got := status(); got != "MCP 服务器已创建" {
+		t.Fatalf("create status = %q, want the zh text", got)
+	}
+
+	uiEval(t, app, func() bool { sh.OpenMCPForm("srv"); return true })
+	waitForUI(t, app, "edit form open", func() bool { return sh.mcpForm != nil && sh.mcpForm.editName == "srv" })
+	uiEval(t, app, func() bool {
+		sh.saveMCPForm(sh.mcpForm)
+		return true
+	})
+	waitForUI(t, app, "update toast", func() bool {
+		return lastToastMessage(sh) != "" && lastToastMessage(sh) != "已创建 MCP 服务器 demo"
+	})
+	if got := lastToastMessage(sh); got != "已更新 MCP 服务器 srv" {
+		t.Fatalf("update toast = %q, want the zh text", got)
+	}
+	if got := status(); got != "MCP 服务器已更新" {
+		t.Fatalf("update status = %q, want the zh text", got)
+	}
+}

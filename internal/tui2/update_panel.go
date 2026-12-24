@@ -28,11 +28,13 @@ func (s *Shell) OpenUpdateReview(review UpdateReview) {
 	if notes == "" {
 		notes = s.trUI("Release notes are not available in this build.")
 	}
-	detail := fmt.Sprintf("## %s\n\nCurrent version: **%s**\n\nLatest version: **%s**\n\n%s", status, review.CurrentVersion, review.LatestVersion, notes)
+	// The body and the titles go through trUI (#6235 L1 (2)): only status used
+	// to, so zh users read "删除失败"-style mixed screens here too.
+	detail := fmt.Sprintf(s.trUI("## %s\n\nCurrent version: **%s**\n\nLatest version: **%s**\n\n%s"), status, review.CurrentVersion, review.LatestVersion, notes)
 	s.updatePanel = s.openListPanel(listPanelConfig{
 		ID:          "update.review",
-		Title:       "Update Review",
-		ListTitle:   "Update",
+		Title:       s.trUI("Update Review"),
+		ListTitle:   s.trUI("Update"),
 		Placeholder: "Filter update details…",
 		Width:       90,
 		Items: func(string) []widgets.SelectItem {

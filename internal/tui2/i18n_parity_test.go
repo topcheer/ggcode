@@ -7,9 +7,13 @@ import (
 	"testing"
 )
 
-// fmtVerb matches the fmt verbs a catalog value must keep byte-identical to
-// its key (%s %d %v %q %t %c, with flags/width/precision).
-var fmtVerb = regexp.MustCompile(`%[-+ #0-9.]*[sdvqtc]`)
+// fmtVerb matches every fmt verb a catalog value must keep byte-identical to
+// its key: flags / width / precision, the %*dynamic and %[n]indexed forms, and
+// any verb letter (%s %d %v %q %t %c %f %x ...). A bare %% has no verb letter
+// and is not a placeholder, so it is deliberately not matched (#6235 second
+// opinion (4): the earlier pattern knew [sdvqtc] only and skipped the
+// backtick-deviation entries entirely).
+var fmtVerb = regexp.MustCompile(`%[-+ #0-9.*\[\]]*[a-zA-Z]`)
 
 var backtickSpan = regexp.MustCompile("`[^`]*`")
 
@@ -27,20 +31,53 @@ var backtickDeviations = map[string]bool{
 	"zh\x00Locked by a SUSPENDED instance (PID %d): `fg` in its terminal or `kill -CONT %d` to resume it, `kill -KILL %d` to stop it": true,
 }
 
-// placeholdersMatch reports whether val carries the same multiset of fmt verbs
-// as key (type-safe under reordering) and the same backticked spans.
-func placeholdersMatch(key, val string) bool {
+// verbsMatch reports whether key and val carry the same multiset of fmt verbs
+// (type-safe under reordering).
+func verbsMatch(key, val string) bool {
 	a, b := fmtVerb.FindAllString(key, -1), fmtVerb.FindAllString(val, -1)
 	sort.Strings(a)
 	sort.Strings(b)
-	if strings.Join(a, "\x00") != strings.Join(b, "\x00") {
-		return false
-	}
+	return strings.Join(a, "\x00") == strings.Join(b, "\x00")
+}
+
+// backticksMatch reports whether key and val carry the same backticked
+// identifier spans.
+func backticksMatch(key, val string) bool {
 	x, y := backtickSpan.FindAllString(key, -1), backtickSpan.FindAllString(val, -1)
-	if strings.Join(x, "\x00") != strings.Join(y, "\x00") {
-		return false
+	return strings.Join(x, "\x00") == strings.Join(y, "\x00")
+}
+
+// placeholdersMatch is both checks; a backtick deviation (backtickDeviations)
+// skips only backticksMatch, never the verb rule.
+func placeholdersMatch(key, val string) bool {
+	return verbsMatch(key, val) && backticksMatch(key, val)
+}
+
+// TestFmtVerbCoversFloatHexAndIndexedVerbs pins the verb pattern itself: %f,
+// %x, %-8s, %+.2f, %*d and %[1]s are placeholders, a bare %% is not; a
+// reordering of the same verbs matches and a changed verb does not.
+func TestFmtVerbCoversFloatHexAndIndexedVerbs(t *testing.T) {
+	for s, want := range map[string]string{
+		"cost %f and %x":    "%f\x00%x",
+		"%[1]s then %[2]d":  "%[1]s\x00%[2]d",
+		"%s %d %v %q %t %c": "%s\x00%d\x00%v\x00%q\x00%t\x00%c",
+		"%-8s %+.2f %*d":    "%-8s\x00%+.2f\x00%*d",
+		"100%% (done) %s":   "%s",
+		"no verbs here":     "",
+	} {
+		if got := strings.Join(fmtVerb.FindAllString(s, -1), "\x00"); got != want {
+			t.Errorf("fmtVerb(%q) = %q, want %q", s, got, want)
+		}
 	}
-	return true
+	if !verbsMatch("%[1]s/%[2]d", "%[2]d de %[1]s") {
+		t.Error("reordered indexed verbs must match")
+	}
+	if verbsMatch("%f", "%d") || verbsMatch("%s %s", "%s") {
+		t.Error("a changed verb multiset must not match")
+	}
+	if !backticksMatch("run `git` now", "execute `git` now") || backticksMatch("run `git` now", "run git now") {
+		t.Error("backticksMatch must compare the backticked spans only")
+	}
 }
 
 // TestCatalogKeyParity is the L1 contract: every registered non-empty catalog
@@ -71,8 +108,11 @@ func TestCatalogKeyParity(t *testing.T) {
 			if v == k && !untranslatedOK[k] {
 				t.Errorf("%s: value equals the English key %q (untranslated)", lang, k)
 			}
-			if !backtickDeviations[lang+"\x00"+k] && !placeholdersMatch(k, v) {
-				t.Errorf("%s: placeholders differ for %q: %q", lang, k, v)
+			if !verbsMatch(k, v) {
+				t.Errorf("%s: fmt verbs differ for %q: %q", lang, k, v)
+			}
+			if !backtickDeviations[lang+"\x00"+k] && !backticksMatch(k, v) {
+				t.Errorf("%s: backticked spans differ for %q: %q", lang, k, v)
 			}
 		}
 		for k := range zhUIStrings {
@@ -87,8 +127,11 @@ func TestCatalogKeyParity(t *testing.T) {
 		if v == k && !untranslatedOK[k] {
 			t.Errorf("zh: value equals the English key %q", k)
 		}
-		if !backtickDeviations["zh\x00"+k] && !placeholdersMatch(k, v) {
-			t.Errorf("zh: placeholders differ for %q: %q", k, v)
+		if !verbsMatch(k, v) {
+			t.Errorf("zh: fmt verbs differ for %q: %q", k, v)
+		}
+		if !backtickDeviations["zh\x00"+k] && !backticksMatch(k, v) {
+			t.Errorf("zh: backticked spans differ for %q: %q", k, v)
 		}
 	}
 }
