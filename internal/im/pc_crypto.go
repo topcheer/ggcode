@@ -82,6 +82,9 @@ func pcEncryptPayload(sessionID, sessionKeyB64 string, payload pcPayload) (*pcEn
 }
 
 func pcDecryptPayload(sessionID, sessionKeyB64 string, envelope *pcEncryptedEnvelope) (pcPayload, error) {
+	if envelope == nil {
+		return nil, fmt.Errorf("nil envelope")
+	}
 	if envelope.Version != pcEnvelopeVersion {
 		return nil, fmt.Errorf("unsupported envelope version: %d", envelope.Version)
 	}
@@ -94,6 +97,13 @@ func pcDecryptPayload(sessionID, sessionKeyB64 string, envelope *pcEncryptedEnve
 	iv, err := pcB64.DecodeString(envelope.IV)
 	if err != nil {
 		return nil, fmt.Errorf("decode iv: %w", err)
+	}
+	// aesgcm.Open PANICS ("crypto/cipher: incorrect nonce length given to
+	// GCM") on any nonce that is not exactly pcIVBytes long. The relay is an
+	// untrusted hop that can forward such an envelope, and a panic here
+	// unwinds the relay read loop goroutine, so reject it as an error instead.
+	if len(iv) != pcIVBytes {
+		return nil, fmt.Errorf("iv must be %d bytes, got %d", pcIVBytes, len(iv))
 	}
 
 	ciphertext, err := pcB64.DecodeString(envelope.Ciphertext)
@@ -113,6 +123,14 @@ func pcDecryptPayload(sessionID, sessionKeyB64 string, envelope *pcEncryptedEnve
 	aesgcm, err := cipher.NewGCM(block)
 	if err != nil {
 		return nil, err
+	}
+
+	// ciphertext+tag must carry at least the GCM tag. Open reports a bare
+	// "message authentication failed" for anything shorter, so name the
+	// lengths to keep a truncated envelope distinguishable from a forged one.
+	if tagSize := aesgcm.Overhead(); len(ciphertext)+len(tag) < tagSize {
+		return nil, fmt.Errorf("sealed payload too short: ciphertext %d + tag %d bytes is below the %d-byte GCM tag",
+			len(ciphertext), len(tag), tagSize)
 	}
 
 	sealed := append(ciphertext, tag...)
