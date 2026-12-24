@@ -5,12 +5,11 @@ package restart
 import (
 	"fmt"
 	"os/exec"
-	"strconv"
-	"strings"
 )
 
 // processAlive reports whether pid currently exists (tasklist probe; the
-// unix signal-0 trick has no direct Windows equivalent).
+// unix signal-0 trick has no direct Windows equivalent). The PID column is
+// parsed out of the CSV body - see tasklistCSVHasPID.
 func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -21,5 +20,5 @@ func processAlive(pid int) bool {
 		// falsely reported as dead-and-alarming.
 		return true
 	}
-	return strings.Contains(string(out), ","+strconv.Itoa(pid)+",")
+	return tasklistCSVHasPID(out, pid)
 }
