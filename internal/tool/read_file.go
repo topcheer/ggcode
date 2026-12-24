@@ -172,6 +172,8 @@ func (t ReadFile) Execute(ctx context.Context, input json.RawMessage) (Result, e
 		if err != nil {
 			return Result{IsError: true, Content: fmt.Sprintf("error decoding image: %v", err)}, nil
 		}
+		// Model-bound copy: long edge capped, JPEG (see image.FitForModel).
+		img = image.FitForModel(img)
 		b64 := image.EncodeBase64(img)
 		return Result{
 			Content: image.Placeholder(filepath.Base(args.Path), img),

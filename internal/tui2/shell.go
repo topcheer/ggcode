@@ -2642,7 +2642,8 @@ func (s *Shell) drainQueuedInterrupt(turn int) []provider.ContentBlock {
 		if len(img.img.Data) == 0 {
 			continue
 		}
-		blocks = append(blocks, provider.ImageBlock(img.img.MIME, ggimage.EncodeBase64(img.img)))
+		fitted := ggimage.FitForModel(img.img)
+		blocks = append(blocks, provider.ImageBlock(fitted.MIME, ggimage.EncodeBase64(fitted)))
 	}
 	if text := strings.TrimSpace(next.text); text != "" {
 		blocks = append(blocks, provider.TextBlock(text))

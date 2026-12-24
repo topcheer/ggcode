@@ -15,6 +15,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/debug"
+	imagepkg "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/safego"
 )
@@ -425,7 +426,9 @@ func buildUserContent(msg *wsUserMessage, send func(interface{})) []provider.Con
 		if img.MIME == "" || img.Data == "" {
 			continue
 		}
-		content = append(content, provider.ImageBlock(img.MIME, img.Data))
+		// Model-bound copy: long edge capped, JPEG (see image.FitForModel).
+		mime, data := imagepkg.FitForModelBase64(img.MIME, img.Data)
+		content = append(content, provider.ImageBlock(mime, data))
 	}
 	for _, f := range msg.Files {
 		if f.Name == "" || f.Data == "" {

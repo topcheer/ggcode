@@ -26,6 +26,7 @@ import (
 	"github.com/chromedp/chromedp/kb"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/safego"
 )
 
@@ -1147,9 +1148,12 @@ func (b *Browser) doScreenshot(ctx context.Context, profile, session, selector s
 		}
 		content += fmt.Sprintf(" Saved to: %s", abs)
 	}
+	// The file on disk keeps the full-resolution PNG; only the model-bound
+	// copy is fitted (long edge capped, JPEG - see image.FitForModel).
+	fitted := image.FitForModel(image.Image{Data: buf, MIME: image.MIMEPNG})
 	return Result{
 		Content: content,
-		Images:  []ResultImage{{MIME: "image/png", Base64: base64.StdEncoding.EncodeToString(buf)}},
+		Images:  []ResultImage{{MIME: fitted.MIME, Base64: base64.StdEncoding.EncodeToString(fitted.Data)}},
 	}, nil
 }
 

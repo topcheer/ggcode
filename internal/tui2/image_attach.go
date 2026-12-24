@@ -386,7 +386,8 @@ func (s *Shell) buildTurnContent(prompt string, imgs []attachedImage) []provider
 	}
 	content := []provider.ContentBlock{provider.TextBlock(text)}
 	for _, img := range imgs {
-		content = append(content, provider.ImageBlock(img.img.MIME, ggimage.EncodeBase64(img.img)))
+		fitted := ggimage.FitForModel(img.img)
+		content = append(content, provider.ImageBlock(fitted.MIME, ggimage.EncodeBase64(fitted)))
 	}
 	return content
 }

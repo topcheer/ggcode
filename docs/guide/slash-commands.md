@@ -66,7 +66,7 @@ Slash commands are typed directly in the chat input within the TUI.
 | `/skill suggest` | List the skill suggestions recorded by the `skill_suggest` gate (a workflow that succeeded twice) |
 | `/skill accept <n> [confirm\|draft] [name]` | Preview suggestion `<n>` as a `SKILL.md` scaffold; `confirm` writes it to `.ggcode/skills/<name>/SKILL.md` and consumes the suggestion line, `draft` asks the agent to distil the suggestion into a skill draft instead |
 | `/plugins` | Manage plugins |
-| `/image` | Image handling: `/image paste` (or `Ctrl+V`) attaches every image on the clipboard — a multi-select copy in Finder / Photos / Explorer attaches all of them (up to 16), non-image files in the selection are skipped. On macOS a HEIC/HEIF photo or a TIFF file copied in Finder is converted on paste (HEIC → JPEG with the portrait orientation baked in, TIFF → PNG); `/image list`, `/image remove` (or `Ctrl+H`); `/image <path>` attaches a file, the same formats plus HEIC/HEIF and TIFF on macOS |
+| `/image` | Image handling: `/image paste` (or `Ctrl+V`) attaches every image on the clipboard — a multi-select copy in Finder / Photos / Explorer attaches all of them (up to 16), non-image files in the selection are skipped. On macOS a HEIC/HEIF photo or a TIFF file copied in Finder is converted on paste (HEIC → JPEG with the portrait orientation baked in, TIFF → PNG); attached images are sent to the model downscaled to an 800 px long edge as JPEG (GIF/WebP and the original files are left as they are); `/image list`, `/image remove` (or `Ctrl+H`); `/image <path>` attaches a file, the same formats plus HEIC/HEIF and TIFF on macOS |
 | `/todo` | View/manage todo list |
 | `/status` | Show current status |
 | `/files` | Open file browser |

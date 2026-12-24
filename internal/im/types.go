@@ -94,6 +94,8 @@ func (m InboundMessage) ProviderContent() []provider.ContentBlock {
 				}
 			}
 			if mime != "" && b64 != "" {
+				// Model-bound copy: long edge capped, JPEG (see image.FitForModel).
+				mime, b64 = imagepkg.FitForModelBase64(mime, b64)
 				blocks = append(blocks, provider.ImageBlock(mime, b64))
 				continue
 			}
