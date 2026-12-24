@@ -674,6 +674,40 @@ func TestPCPanelCloseSucceededButUnbindFailedWarnsInsteadOfFailing(t *testing.T)
 	}
 }
 
+// L2b N3 (#6261 post-merge audit): a done-half error on an operation other
+// than close is the operation's result - the failure path (the "<op> failed"
+// toast with the mapped text, the failure status), no success toast and no
+// projection - even though the host's done half returns nil for non-close ops
+// today (cmd/ggcode/tui_pc.go done). The branch was unpinned: a mutation
+// there survived. Mutation: drop `default: err = doneErr` in pcDone -> the
+// renew "succeeds" -> RED.
+func TestPCPanelNonCloseDoneErrorFailsTheOperation(t *testing.T) {
+	rec := &projectionRecorder{}
+	sh, sim, app, st := pcTestShell(t, "", nil)
+	sh.SetSystemRowSink(rec.sink)
+	doneErr := errors.New("unbind: store locked")
+	st.setDoneErr(doneErr)
+	pcSelectRow(t, app, sh, "cccc3333dddd4444")
+	sim.InjectKey(tcell.KeyRune, 'R', 0)
+	detail := uiEval(t, app, func() string { return sh.pcSafeError(pcOpRenew, doneErr) })
+	want := "Renew failed: " + detail
+	waitForUI(t, app, "renew failure toast", func() bool { return pcLastToast(sh) == want })
+	for _, rec := range uiEval(t, app, func() []toastRecord { return sh.toastHistorySnapshot() }) {
+		if rec.Message == "Session tablet renewed" {
+			t.Fatalf("a renew whose done half failed must not toast success: %+v", rec)
+		}
+	}
+	if got := rec.list(); len(got) != 0 {
+		t.Fatalf("a failed operation must not reach the mobile projection: %v", got)
+	}
+	if got := pcStatus(t, app, sh); !strings.HasPrefix(got, "Renew failed \u00b7 cccc3333dddd") {
+		t.Fatalf("status = %q, want the renew failure status", got)
+	}
+	if got := st.donesSnapshot(); len(got) != 1 || got[0] != "renew:cccc3333dddd4444:<nil>" {
+		t.Fatalf("done half saw %v, want the successful renew", got)
+	}
+}
+
 // D4 projection (A10 d5): every /pc success toast reaches the mobile share
 // through SetSystemRowSink with the toast's own text and no transcript row,
 // like /connect's. A failure and the unbind warning carry host error text and
