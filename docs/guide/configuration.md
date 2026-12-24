@@ -381,7 +381,9 @@ IM adapters (QQ, Telegram, Discord, Slack, DingTalk, Feishu, etc.) are configure
 
 PrivateClaw (relay sessions for the phone / desktop app) needs no adapter entry
 by default; a configured entry takes `extra.relay_base_url` (or `relay_url`),
-`extra.provider_label`, `extra.session_ttl_ms` and `extra.welcome_message`. Its
+`extra.provider_label`, `extra.session_ttl_ms` and `extra.welcome_message`. The
+`GGCODE_PC_RELAY_BASE_URL` environment variable replaces the default relay for
+every adapter without `relay_base_url` (tests and self-hosted relays). Its
 sessions are managed with `/pc` - see [PrivateClaw](./privateclaw.md).
 
 ## Memory

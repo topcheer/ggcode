@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -110,6 +111,24 @@ func (fr *pcFakeRelay) seen() []string {
 	return append([]string(nil), fr.frames...)
 }
 
+// waitFrame polls the recorded frames until want is present (L2b c, A9): the
+// server's read loop records a frame asynchronously after the client's write
+// returns, and close_session has no reply to synchronise on (the create and
+// renew replies are what make those deterministic), so a read right after the
+// close races the read loop - not reproduced in 45 runs (#6252 comment 12),
+// but real under CI load.
+func (fr *pcFakeRelay) waitFrame(t *testing.T, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(strings.Join(fr.seen(), "\n"), want) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("relay did not see %q; frames:\n%s", want, strings.Join(fr.seen(), "\n"))
+}
+
 // kill takes the relay offline: the listener and every accepted connection
 // go, so the next relay call has to dial again and fails fast.
 func (fr *pcFakeRelay) kill() {
@@ -187,6 +206,7 @@ func pcCreate(t *testing.T, pc *tuiPC, label string, group bool) tui2.PCResult {
 // Before any operation the page reports the configured adapter as not running
 // with the relay host and no sessions; the hooks are wired.
 func TestTuiPCInfosBeforeStartAndHooks(t *testing.T) {
+	t.Setenv("GGCODE_PC_RELAY_BASE_URL", "") // the status line pins the public default, not a shell override
 	pc, _, fr := pcHostSetup(t, true)
 	if pc.provider() == nil || pc.inviteHook() == nil || pc.actionHook() == nil || pc.doneHook() == nil {
 		t.Fatal("hooks must be wired with an IM runtime")
@@ -279,11 +299,11 @@ func TestTuiPCCreateInviteRenewBindCloseOverFakeRelay(t *testing.T) {
 	if b = pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != "" {
 		t.Fatalf("binding after close = %+v", b)
 	}
-	frames := strings.Join(fr.seen(), "\n")
+	// The relay saw every frame. create and renew are recorded before their
+	// reply (deterministic); the close frame is fire-and-forget, so the
+	// relay's read loop may record it after close returned - waitFrame polls.
 	for _, want := range []string{"provider:create_session:", "provider:renew_session:" + res.SessionID, "provider:close_session:" + res.SessionID} {
-		if !strings.Contains(frames, want) {
-			t.Fatalf("relay did not see %q; frames:\n%s", want, frames)
-		}
+		fr.waitFrame(t, want)
 	}
 	// A group session carries groupMode.
 	gres := pcCreate(t, pc, "team", true)
@@ -409,6 +429,110 @@ func TestTuiPCCreateWithTheRelayDownCarriesNoPayload(t *testing.T) {
 	}
 }
 
+// The host's LastError is redacted before it reaches the page (the
+// PCInfo.LastError contract, backend.go): the adapter publishes its error
+// verbatim (a relay may echo a key-shaped value), the page gets the sentence
+// with the value masked in place (L2b d1). Mutation: infos() hands out
+// st.LastError unredacted -> the secret assertion fails.
+func TestTuiPCInfosRedactsLastError(t *testing.T) {
+	pc, mgr, _ := pcHostSetup(t, true)
+	secret := "sk-" + strings.Repeat("a", 24)
+	mgr.PublishAdapterState(im.AdapterState{
+		Name: "privateclaw", Platform: im.PlatformPrivateClaw, Status: "error",
+		LastError: "dial wss://relay.example/ws/provider failed: " + secret,
+	})
+	info := pc.infos()
+	if info.Status != "error" || info.Adapter != "privateclaw" {
+		t.Fatalf("infos after the error state = %+v, want the error state for privateclaw", info)
+	}
+	if strings.Contains(info.LastError, secret) {
+		t.Fatalf("LastError carries the relay secret unmasked: %q", info.LastError)
+	}
+	// security.RedactForDisplay keeps the first and last four characters.
+	masked := "sk-a" + strings.Repeat("*", len(secret)-8) + "aaaa"
+	if want := "dial wss://relay.example/ws/provider failed: " + masked; info.LastError != want {
+		t.Fatalf("LastError = %q, want %q", info.LastError, want)
+	}
+}
+
+// pcSessionWriteRefusingStore is the binding store with one failure seam
+// (L2b d3): while the refused count is positive, Save refuses a binding that
+// names a session - the /pc bind's BindChannel write - so the bind fails
+// after BindAdapterToWorkspace already bound the adapter to the workspace.
+// Every other call (the workspace bind's BindExclusive, the rollback's
+// Delete, the reads) goes through to the file store.
+type pcSessionWriteRefusingStore struct {
+	im.BindingStore
+	refused atomic.Int32
+}
+
+func (s *pcSessionWriteRefusingStore) refuseSessionWrites(n int32) { s.refused.Store(n) }
+
+func (s *pcSessionWriteRefusingStore) Save(b im.ChannelBinding) error {
+	if b.ChannelID != "" && s.refused.Add(-1) >= 0 {
+		return errors.New("session write: bindings file locked")
+	}
+	return s.BindingStore.Save(b)
+}
+
+// A bind whose session write fails after the workspace bind succeeded must
+// not leave the adapter bound to the workspace with no session: the binding
+// this bind created is rolled back (nothing persisted), the adapter is back
+// the way the bind found it - running, with its session rows - so the user
+// can retry, and the error stays the session write's. A workspace binding
+// that predates the bind is not the bind's to undo and survives the same
+// failure (L2b d3). Mutation: drop the rollback -> the first scenario
+// leaves the workspace binding in place -> RED.
+func TestTuiPCBindRollsBackTheWorkspaceBindingWhenTheChannelWriteFails(t *testing.T) {
+	pc, mgr, _ := pcHostSetup(t, true)
+	res := pcCreate(t, pc, "phone", false)
+	fileStore, err := im.NewJSONFileBindingStore(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &pcSessionWriteRefusingStore{BindingStore: fileStore}
+	if err := mgr.SetBindingStore(store); err != nil {
+		t.Fatal(err)
+	}
+	store.refuseSessionWrites(1)
+	_, err = runPC(t, pc, "bind", res.SessionID, "", false)
+	if err == nil || !strings.HasPrefix(err.Error(), "bind session: ") {
+		t.Fatalf("bind with a refused session write = %v, want bind session: ...", err)
+	}
+	if b := pcBindingFor(mgr, "privateclaw"); b != nil {
+		t.Fatalf("the adapter stayed workspace-bound after the failed bind: %+v", b)
+	}
+	if persisted, err := fileStore.List(); err != nil || len(persisted) != 0 {
+		t.Fatalf("persisted bindings after the rollback = %v, %v", persisted, err)
+	}
+	// The rollback stopped the adapter (UnbindAdapter) and brought it back:
+	// the session row is still there for a retry.
+	info := pc.infos()
+	if info.Status == "not running" || len(info.Sessions) != 1 || info.Sessions[0].SessionID != res.SessionID || info.Sessions[0].Bound {
+		t.Fatalf("the adapter must be running and unbound after the rollback: %+v", info)
+	}
+	if _, err := runPC(t, pc, "bind", res.SessionID, "", false); err != nil {
+		t.Fatalf("bind after the store takes writes again: %v", err)
+	}
+	if b := pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != res.SessionID || b.TargetID != res.SessionID {
+		t.Fatalf("binding after the retry = %+v", b)
+	}
+	// Unbind the session: the adapter stays bound to the workspace. That
+	// binding predates the next bind, so a failed session write must leave
+	// it alone.
+	if _, err := runPC(t, pc, "unbind", res.SessionID, "", false); err != nil {
+		t.Fatalf("unbind: %v", err)
+	}
+	store.refuseSessionWrites(1)
+	_, err = runPC(t, pc, "bind", res.SessionID, "", false)
+	if err == nil || !strings.HasPrefix(err.Error(), "bind session: ") {
+		t.Fatalf("bind on a bound adapter with a refused session write = %v, want bind session: ...", err)
+	}
+	if b := pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != "" || b.TargetID != "" {
+		t.Fatalf("the pre-existing workspace binding must survive the failed bind: %+v", b)
+	}
+}
+
 // ensure() starts the configured adapter through StartNamedAdapter (the legacy
 // page only knew StartPCAdapterOnly, which skips when a privateclaw adapter
 // is configured - the configured-but-unbound gap) and otherwise the builtin,
@@ -432,12 +556,19 @@ func TestTuiPCEnsurePicksTheConfiguredAdapterThenTheBuiltin(t *testing.T) {
 		t.Fatal("a configured adapter start must not create a builtin controller")
 	}
 
-	pcB, mgrB, _ := pcHostSetup(t, false)
-	// The builtin adapter dials the real default relay (it has no config
-	// entry), so the start path is exercised without a relay call.
+	pcB, mgrB, frB := pcHostSetup(t, false)
+	// The builtin adapter has no config entry, so it dials the default relay -
+	// here the GGCODE_PC_RELAY_BASE_URL override points that at the fake
+	// (L2b d6), so the start path is exercised offline and an eager start
+	// would hit the fake, never the public relay. The start is lazy: it dials
+	// nothing, and the status line names the override's host.
+	t.Setenv("GGCODE_PC_RELAY_BASE_URL", frB.url)
 	a, name, err := pcB.ensure(context.Background(), pcB.cfg.IMSnapshot(), pcB.configuredName())
 	if err != nil || a == nil || name != pcBuiltinAdapter {
 		t.Fatalf("ensure without a config = %v / %q, want the builtin adapter", err, name)
+	}
+	if seen := frB.seen(); len(seen) != 0 {
+		t.Fatalf("the builtin start must be lazy (no relay frame); the fake relay saw %q", seen)
 	}
 	if pcB.configuredName() != "" {
 		t.Fatal("no privateclaw entry may be configured in the builtin case")
@@ -451,8 +582,14 @@ func TestTuiPCEnsurePicksTheConfiguredAdapterThenTheBuiltin(t *testing.T) {
 	if !names[pcBuiltinAdapter] {
 		t.Fatalf("without a config the builtin adapter must start, got %v", names)
 	}
-	if info := pcB.infos(); info.Adapter != pcBuiltinAdapter {
-		t.Fatalf("infos name the adapter %q, want the builtin", info.Adapter)
+	if info := pcB.infos(); info.Adapter != pcBuiltinAdapter || info.Relay != frB.host {
+		t.Fatalf("infos name the adapter %q / relay %q, want the builtin / the override's host %q", info.Adapter, info.Relay, frB.host)
+	}
+	// "idle" is the lazy start's state; "connected" would mean the start
+	// dialed the relay (the connect sends no provider frame, so the frame
+	// check above alone could miss it).
+	if info := pcB.infos(); info.Status != "idle" {
+		t.Fatalf("the builtin start must be lazy: adapter status = %q, want idle", info.Status)
 	}
 	pcB.mu.Lock()
 	ctrl = pcB.ctrl

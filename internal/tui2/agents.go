@@ -224,9 +224,9 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 		entry.Done = st.Done
 		if st.Done {
 			if st.IsError {
-				s.SetStatus("Agent failed: " + label)
+				s.SetStatus(fmt.Sprintf(s.trUI("Agent failed: %s"), label))
 			} else {
-				s.SetStatus("Agent completed: " + label)
+				s.SetStatus(fmt.Sprintf(s.trUI("Agent completed: %s"), label))
 			}
 		} else if st.CurrentTool != "" {
 			s.SetStatus("Agent " + label + " \u00b7 " + st.CurrentTool + "\u2026")

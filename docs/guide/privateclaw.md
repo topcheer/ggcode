@@ -91,10 +91,26 @@ The CLI can add the entry for you: `ggcode im config add --platform privateclaw`
 (see [IM Integration](./im-integration.md)). `ggcode im share` is a stub - use
 `/pc` to create and share a session.
 
+### Relay URL override (tests and self-hosted relays)
+
+`GGCODE_PC_RELAY_BASE_URL` (environment) replaces the default relay URL -
+`wss://relay.privateclaw.us` - for every adapter that has no `relay_base_url`:
+the implicit `_pc_builtin` adapter and a configured entry that leaves the key
+out. The same forms as `relay_base_url` are accepted (`ws://`, `wss://`,
+`http://`, `https://` or a bare host), and a configured `relay_base_url` still
+wins. The `/pc` status line shows the override's host. It exists so the test
+suite and a self-hosted relay never have to reach the public relay; it is not
+a user setting:
+
+```bash
+GGCODE_PC_RELAY_BASE_URL=http://127.0.0.1:8080 ggcode
+```
+
 ## Limits
 
 - Renaming a session, kicking a participant and editing the adapter config
   from `/pc` are not implemented; edit the adapter under `/im` (the entry must
   exist in `im.adapters`).
-- The builtin adapter always dials the public default relay; point a configured
-  adapter's `relay_base_url` elsewhere to use another relay.
+- The builtin adapter dials the public default relay unless
+  `GGCODE_PC_RELAY_BASE_URL` overrides it; to use another relay as a setting,
+  point a configured adapter's `relay_base_url` there.

@@ -720,3 +720,74 @@ func TestConnectDeleteRefusalLocalizedZh(t *testing.T) {
 		return connectLastToast(sh) == "删除失败：relay/eu is the active endpoint - switch with /model first"
 	})
 }
+
+// connectHostSentences are the seven non-refusal sentences the host hands the
+// page as ConnectRefusal keys (L2b e1, cmd/ggcode/tui_connect.go hostSentence)
+// with sample args.
+var connectHostSentences = []struct {
+	key  string
+	args []any
+}{
+	{"config unavailable", nil},
+	{"vendor and endpoint names are required", nil},
+	{"vendor %s added, but writing the config failed: %s", []any{"newco", "config file path is empty"}},
+	{"key saved, but the live provider could not be refreshed: %s", []any{"no api key configured"}},
+	{"vendor %s is not configured", []any{"fakeco"}},
+	{"endpoint %s is not configured for vendor %s", []any{"eu", "fakeco"}},
+	{"endpoint %s has no base_url configured", []any{"eu"}},
+}
+
+// L2b e1 (#6252): the host's non-refusal sentences (a config that could not be
+// written, a live provider that could not be refreshed, a vendor / endpoint
+// that is not configured) are catalog keys like the refusals, so every path
+// that shows a host error - the form's error line, the delete and discovery
+// toasts - renders them in the interface language instead of
+// "<op> failed: <English>". connectSafeError is the one funnel, pinned here
+// in zh and fr; the discovery path is driven end to end in zh. (The host
+// side - each site returning the key - is pinned in cmd/ggcode,
+// TestConnectHostSentencesCarryCatalogKeys.)
+func TestConnectHostSentencesLocalizedZh(t *testing.T) {
+	for _, lang := range []string{"zh", "fr"} {
+		sh, _, _, _ := connectTestShell(t, lang, nil)
+		for _, tc := range connectHostSentences {
+			refusal := &ConnectRefusal{Reason: fmt.Sprintf(tc.key, tc.args...), Key: tc.key, Args: tc.args}
+			want := fmt.Sprintf(sh.trUI(tc.key), tc.args...)
+			if want == refusal.Reason {
+				t.Fatalf("%s: %q has no translation", lang, tc.key)
+			}
+			if got := sh.connectSafeError("discover", "fakeco", "eu", refusal); got != want {
+				t.Errorf("%s: %q rendered as %q, want the catalog sentence %q", lang, tc.key, got, want)
+			}
+		}
+	}
+	// The discovery path, end to end: the host's resolve error for an
+	// unknown vendor reaches the toast translated.
+	sh, sim, app, st := connectTestShell(t, "zh", nil)
+	uiEval(t, app, func() bool {
+		sh.opts.OnConnectDiscover = func(vendor, endpoint string) (func() ([]string, error), error) {
+			return nil, &ConnectRefusal{
+				Reason: fmt.Sprintf("vendor %s is not configured", vendor),
+				Key:    "vendor %s is not configured",
+				Args:   []any{vendor},
+			}
+		}
+		return true
+	})
+	selectRow(t, app, sh, "relay", "eu")
+	sim.InjectKey(tcell.KeyRune, 'r', 0)
+	waitForUI(t, app, "translated host sentence on the discovery toast", func() bool {
+		return connectLastToast(sh) == "发现失败：服务商 relay 未配置"
+	})
+	if strings.Contains(connectLastToast(sh), "is not configured") {
+		t.Fatalf("the host sentence stayed English: %q", connectLastToast(sh))
+	}
+	// The save path: the form's error line shows the translated sentence.
+	sh, sim, app, st = connectTestShell(t, "zh", nil)
+	openConnectFormIn(t, app, sh, connectKeyReq(false))
+	st.setSaveErr(&ConnectRefusal{Reason: "config unavailable", Key: "config unavailable"})
+	sim.InjectKey(tcell.KeyCtrlS, 0, 0)
+	waitForUI(t, app, "save attempted", func() bool { return len(st.savesSnapshot()) == 1 })
+	if errLine := uiEval(t, app, func() string { return sh.connectFormErrorTextIn() }); errLine != "配置不可用" {
+		t.Fatalf("form error line = %q, want the translated host sentence", errLine)
+	}
+}

@@ -643,6 +643,7 @@ type Shell struct {
 	imLastPairingSignature string
 	imVisibleAdapters      int
 	qrDlg                  *widgets.Dialog
+	qrCopyBtn              *widgets.Button     // the open QR dialog's Copy URL button (label pinned per language)
 	qrSubtitle             *widgets.Text       // the open QR dialog's status line (setQRDialogSubtitle)
 	imQRPending            string              // adapter whose QR is resolving off the UI goroutine ("" when idle)
 	imWechatLogin          *imWechatLoginState // a WeChat QR login polling while its dialog is up; nil when idle

@@ -73,14 +73,17 @@ func TestSwitchedToToastLocalizedZh(t *testing.T) {
 // mixes registers on one screen (the login-timeout line and the four "switch
 // with /model first" refusals used to end in "하세요"). Every sentence of a
 // value is checked (the /lang confirmation carries a parenthetical after its
-// full stop) against every 해요체 ending - 어요 / 아요 / 여요 / 해요 / 하세요 -
-// so "...전환했어요. (일부 ...)" is caught as well.
+// full stop) against every 해요체 ending - 어요 / 아요 / 여요 / 해요 / 하세요
+// / 보세요 / 주세요 / 가세요 / 오세요 / 이세요 - so "...전환했어요. (일부 ...)"
+// and "...전환했어요)" are caught as well: sentence closers (brackets,
+// quotes) are trimmed from the end of each segment before the suffix check.
 func TestKOCatalogUsesFormalImperative(t *testing.T) {
 	sentenceEnd := func(r rune) bool { return r == '.' || r == '!' || r == '?' }
+	closers := ")]})〕』」》”’\"\\ "
 	for k, v := range koUIStrings {
 		for _, seg := range strings.FieldsFunc(v, sentenceEnd) {
-			seg = strings.TrimSpace(seg)
-			for _, suffix := range []string{"어요", "아요", "여요", "해요", "하세요"} {
+			seg = strings.TrimRight(strings.TrimSpace(seg), closers)
+			for _, suffix := range []string{"어요", "아요", "여요", "해요", "하세요", "보세요", "주세요", "가세요", "오세요", "이세요"} {
 				if strings.HasSuffix(seg, suffix) {
 					t.Errorf("ko %q = %q ends a sentence in the 해요체 %q; use the 합니다체 form", k, v, suffix)
 					break

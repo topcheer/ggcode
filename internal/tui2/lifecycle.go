@@ -113,13 +113,13 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 			s.SetStatus("Update check complete")
 			return
 		}
-		s.SetStatus("Preparing update")
-		s.appendEntry(&Entry{Kind: EntrySystem, Text: "Preparing update…"}, true)
+		s.SetStatus(s.trUI("Preparing update"))
+		s.appendEntry(&Entry{Kind: EntrySystem, Text: s.trUI("Preparing update…")}, true)
 		result, err := s.opts.OnUpdateApply()
 		if err != nil {
 			s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("Update failed: %s"), err.Error())}, true)
-			s.SetStatus("Update failed")
-			s.toast("Update failed", s.theme.Danger)
+			s.SetStatus(s.trUI("Update failed"))
+			s.toast(s.trUI("Update failed"), s.theme.Danger)
 			return
 		}
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)

@@ -25,6 +25,7 @@ func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) bool {
 	cleanup := func() {
 		s.qrDlg = nil
 		s.qrSubtitle = nil
+		s.qrCopyBtn = nil
 		// The WeChat login polls while its QR dialog is up; closing the dialog
 		// ends the login instead of leaving polls running against nothing (S4#12).
 		if st := s.imWechatLogin; st != nil {
@@ -92,6 +93,7 @@ func (s *Shell) OpenQRDialog(title, url, qr, subtitle string) bool {
 		})
 		copyBtn.Node.Style.FlexShrink = 0
 		dlg.Footer.AddChild(copyBtn.Node)
+		s.qrCopyBtn = copyBtn
 	}
 	orig := dlg.Root.KeyFunc
 	dlg.Root.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {

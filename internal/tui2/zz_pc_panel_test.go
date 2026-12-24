@@ -649,12 +649,21 @@ func TestPCPanelCloseSucceededButUnbindFailedWarnsInsteadOfFailing(t *testing.T)
 	if len(records) != 2 {
 		t.Fatalf("toasts = %d, want the success toast and the warning: %+v", len(records), records)
 	}
-	// The detail is the done error through pcSafeError - the mapping every /pc
-	// error line uses (a plain error becomes the generic friendly line) - and
-	// the toast carries the warning colour.
-	detail := uiEval(t, app, func() string { return sh.pcSafeError(pcOpClose, doneErr) })
-	if detail == "" || records[0].Message != "Closed, but the workspace was not unbound: "+detail || records[0].Fg != sh.theme.Warning {
-		t.Fatalf("warning toast = %+v, want %q with the done error mapped by pcSafeError (%q)", records[0], pcUnbindWarningKey, detail)
+	// The detail is the unbind error's own text, redacted and scrubbed (L2b N1)
+	// - the host's binding-store error, not a relay's, so it is not run through
+	// the generic friendly mapping that hid it - and the toast carries the
+	// warning colour.
+	detail := uiEval(t, app, func() string { return sh.pcUnbindDetail(doneErr) })
+	if detail != "unbind: store locked" {
+		t.Fatalf("pcUnbindDetail = %q, want the unbind error's text as written", detail)
+	}
+	// As written, but still redacted: a key-shaped value in the error is masked.
+	secret := "sk-" + strings.Repeat("a", 24)
+	if got := uiEval(t, app, func() string { return sh.pcUnbindDetail(errors.New("unbind: " + secret)) }); strings.Contains(got, secret) || !strings.Contains(got, "sk-a") {
+		t.Fatalf("pcUnbindDetail leaked a key-shaped value: %q", got)
+	}
+	if records[0].Message != "Closed, but the workspace was not unbound: "+detail || records[0].Fg != sh.theme.Warning {
+		t.Fatalf("warning toast = %+v, want %q with the unbind error's text (%q)", records[0], pcUnbindWarningKey, detail)
 	}
 	if records[1].Message != "Session phone closed" || records[1].Fg != sh.theme.Success {
 		t.Fatalf("success toast = %+v, want the plain close toast in the success colour", records[1])
@@ -671,6 +680,40 @@ func TestPCPanelCloseSucceededButUnbindFailedWarnsInsteadOfFailing(t *testing.T)
 	waitNoText(t, app, sim, "phone \u00b7 aaaa1111bbbb")
 	if got := st.donesSnapshot(); len(got) != 1 || got[0] != "close:aaaa1111bbbb2222:<nil>" {
 		t.Fatalf("done half saw %v, want the successful close", got)
+	}
+}
+
+// L2b N3 (#6261 post-merge audit): a done-half error on an operation other
+// than close is the operation's result - the failure path (the "<op> failed"
+// toast with the mapped text, the failure status), no success toast and no
+// projection - even though the host's done half returns nil for non-close ops
+// today (cmd/ggcode/tui_pc.go done). The branch was unpinned: a mutation
+// there survived. Mutation: drop `default: err = doneErr` in pcDone -> the
+// renew "succeeds" -> RED.
+func TestPCPanelNonCloseDoneErrorFailsTheOperation(t *testing.T) {
+	rec := &projectionRecorder{}
+	sh, sim, app, st := pcTestShell(t, "", nil)
+	sh.SetSystemRowSink(rec.sink)
+	doneErr := errors.New("unbind: store locked")
+	st.setDoneErr(doneErr)
+	pcSelectRow(t, app, sh, "cccc3333dddd4444")
+	sim.InjectKey(tcell.KeyRune, 'R', 0)
+	detail := uiEval(t, app, func() string { return sh.pcSafeError(pcOpRenew, doneErr) })
+	want := "Renew failed: " + detail
+	waitForUI(t, app, "renew failure toast", func() bool { return pcLastToast(sh) == want })
+	for _, rec := range uiEval(t, app, func() []toastRecord { return sh.toastHistorySnapshot() }) {
+		if rec.Message == "Session tablet renewed" {
+			t.Fatalf("a renew whose done half failed must not toast success: %+v", rec)
+		}
+	}
+	if got := rec.list(); len(got) != 0 {
+		t.Fatalf("a failed operation must not reach the mobile projection: %v", got)
+	}
+	if got := pcStatus(t, app, sh); !strings.HasPrefix(got, "Renew failed \u00b7 cccc3333dddd") {
+		t.Fatalf("status = %q, want the renew failure status", got)
+	}
+	if got := st.donesSnapshot(); len(got) != 1 || got[0] != "renew:cccc3333dddd4444:<nil>" {
+		t.Fatalf("done half saw %v, want the successful renew", got)
 	}
 }
 

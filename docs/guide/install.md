@@ -115,7 +115,7 @@ Download the `.zip` from [GitHub Releases](https://github.com/topcheer/ggcode/re
 
 > `winget install topcheer.ggcode` is not available yet: the CLI has not been published to winget. Use the PowerShell installer.
 
-> **Terminal and fonts (zh / ja / ko interface text):** ggcode does not set a terminal font. In Windows Terminal, CJK UI text renders through per-glyph fallback; in the legacy conhost, pick a font that carries the glyphs (zh: NSimSun or SimSun from simsun.ttc, or SimHei) under Properties > Font, otherwise CJK text shows as '?' or boxes. Japanese UI needs a Japanese font installed (e.g. Meiryo or Yu Gothic) - a bare Windows image may not have one. The conhost behaviour is general Windows console behaviour, not ggcode-specific.
+> **Terminal and fonts (zh / ja / ko interface text):** ggcode does not set a terminal font. In Windows Terminal, CJK UI text renders through per-glyph fallback; in the legacy conhost, pick a font that carries the glyphs (zh: NSimSun or SimSun from simsun.ttc, or SimHei) under Properties > Font, otherwise CJK text shows as '?' or boxes. A bare Windows image may not carry these fonts: Japanese UI needs a Japanese font installed (e.g. Meiryo or Yu Gothic), and the zh fonts named above (NSimSun / SimSun / SimHei) may be absent just the same on a bare non-CJK image - check Properties > Font and install a CJK font before starting ggcode. The conhost behaviour is general Windows console behaviour, not ggcode-specific.
 
 ---
 
