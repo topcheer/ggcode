@@ -252,3 +252,16 @@ func TestConfigAccess_DeleteEtunnel(t *testing.T) {
 		t.Fatalf("second Delete(etunnel): %v", err)
 	}
 }
+
+// probe_context configured the retired proactive context probe (v1.3.311) and
+// was dropped from the config struct: both accessors must keep reporting it
+// as an unknown key, so a re-add cannot slip back in silently.
+func TestConfigAccess_ProbeContextKeyStaysGone(t *testing.T) {
+	access := NewConfigAccess(&config.Config{}, t.TempDir())
+	if _, err := access.Get("probe_context"); err == nil || !strings.Contains(err.Error(), "unknown config key") {
+		t.Fatalf("Get(probe_context) = %v, want the unknown-key error", err)
+	}
+	if err := access.Set("probe_context", "true"); err == nil || !strings.Contains(err.Error(), "unknown config key") {
+		t.Fatalf("Set(probe_context) = %v, want the unknown-key error", err)
+	}
+}

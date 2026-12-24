@@ -223,6 +223,8 @@ func (m *Model) renderStreamBuffer(renderMarkdown bool) {
 
 **文件**: `model.go:449-460`
 
+> 历史说明（v1.3.311 / D9-hygiene 之后）：主动上下文探测及其 `probe_context` 配置键已随旧 TUI 一起移除，下文引用的代码已不存在；配置结构体由 `internal/config/probe_context_absent_test.go` 钉住该键的缺失。本条仅作记录保留。
+
 ```go
 func (m *Model) startContextProbe() {
     if m.config == nil || !m.config.ProbeContext {
