@@ -117,6 +117,12 @@ func PushTunnelSwarmEventMapped(
 		// no Error (or a mapper that emptied both) would show hosts a blank
 		// "completed" row. tui2's mapper fallback (cmd/ggcode
 		// tui2_subagent_tunnel.go) covers its side; this path serves the rest.
+		// The two fallbacks are English literals - the same never-localised
+		// class as the cron transcript rows (#6248 review item 2); the host
+		// that renders them is the mobile app (connection_provider.dart
+		// `subagent_complete`), so cataloguing them belongs to that class's
+		// pass, not here. Both branches are pinned by
+		// TestPushTunnelSwarmEventTeammateIdleSummaryNeverEmpty.
 		if strings.TrimSpace(summary) == "" {
 			if ev.Error != nil {
 				summary = "failed"
