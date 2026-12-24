@@ -678,9 +678,9 @@ func (t SkillTool) handleImportSkill(rest, args string) Result {
 	}
 	destDir := strings.TrimSpace(args)
 	if destDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return Result{IsError: true, Content: fmt.Sprintf("cannot determine home directory: %v", err)}
+		home := util.HomeDir()
+		if home == "" {
+			return Result{IsError: true, Content: "cannot determine home directory"}
 		}
 		destDir = filepath.Join(home, ".ggcode", "skills")
 	}

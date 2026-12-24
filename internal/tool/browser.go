@@ -1819,6 +1819,5 @@ func (b *Browser) doDrag(ctx context.Context, profile, session, sourceSel, targe
 }
 
 func homeDir() string {
-	home, _ := os.UserHomeDir()
-	return home
+	return util.HomeDir()
 }

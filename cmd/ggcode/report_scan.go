@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type scanResult struct {
@@ -249,9 +250,9 @@ func scanAllSessions(sessionsDir string) ([]*scanResult, error) {
 }
 
 func findSessionsDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+	home := util.HomeDir()
+	if home == "" {
+		return "", fmt.Errorf("home directory is unknown")
 	}
 	dir := filepath.Join(home, ".ggcode", "sessions")
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {

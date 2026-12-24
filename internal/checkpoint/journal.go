@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -132,7 +133,7 @@ func defaultJournalDir() string {
 	if base, err := os.UserConfigDir(); err == nil && base != "" {
 		return filepath.Join(base, "ggcode", "checkpoints")
 	}
-	home, _ := os.UserHomeDir()
+	home := util.HomeDir()
 	if home == "" {
 		return ""
 	}

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestUserDeletionResurrectedFromUserClaudeSource(t *testing.T) {
@@ -18,7 +20,7 @@ func TestUserDeletionResurrectedFromUserClaudeSource(t *testing.T) {
 	}
 	setActiveChatBridge(t, ws)
 
-	home, _ := os.UserHomeDir()
+	home := util.HomeDir()
 	userClaude := filepath.Join(home, ".claude.json")
 	payload := map[string]any{
 		"mcpServers": map[string]any{

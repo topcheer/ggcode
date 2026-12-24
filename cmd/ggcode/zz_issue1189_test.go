@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/runfile"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestIssue1189PortFileCreatedForNewSessions(t *testing.T) {
@@ -40,9 +41,9 @@ func TestIssue1189PortFileCreatedForNewSessions(t *testing.T) {
 		t.Fatalf("runfile.Write with real SessionID failed: %v", err)
 	}
 
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatalf("failed to get home directory: %v", err)
+	homeDir := util.HomeDir()
+	if homeDir == "" {
+		t.Fatal("failed to get home directory: empty")
 	}
 	portFilePath := filepath.Join(homeDir, ".ggcode", "run", pfReal.SessionID+".json")
 	content, err := os.ReadFile(portFilePath)

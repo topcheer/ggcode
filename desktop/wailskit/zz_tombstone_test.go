@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestDeletedServerNotResurrectedWhenExternalAppRewritesSource(t *testing.T) {
@@ -18,7 +20,7 @@ func TestDeletedServerNotResurrectedWhenExternalAppRewritesSource(t *testing.T) 
 	}
 	setActiveChatBridge(t, ws)
 
-	home, _ := os.UserHomeDir()
+	home := util.HomeDir()
 	userClaude := filepath.Join(home, ".claude.json")
 
 	penEntry := func() map[string]any {

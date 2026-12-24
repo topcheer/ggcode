@@ -2,9 +2,10 @@ package permission
 
 import (
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func issue573PolicyWithMode(t *testing.T, mode PermissionMode) *ConfigPolicy {
@@ -295,9 +296,9 @@ func TestIssue573_F_SandboxFailsClosedWhenUnestablishable(t *testing.T) {
 
 func issue573Home(t *testing.T) string {
 	t.Helper()
-	h, err := os.UserHomeDir()
-	if err != nil {
-		t.Skipf("no home directory: %v", err)
+	h := util.HomeDir()
+	if h == "" {
+		t.Skip("no home directory")
 	}
 	if h == "" || !strings.HasPrefix(h, "/") {
 		t.Skip("no absolute home directory available")

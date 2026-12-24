@@ -7,6 +7,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/config"
 	"github.com/topcheer/ggcode/internal/im"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // The /im panel's output-mode callbacks write the config and switch the live
@@ -112,9 +113,9 @@ func TestIMAdapterOutputModesFromConfig(t *testing.T) {
 
 func homeDir(t *testing.T) string {
 	t.Helper()
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
+	home := util.HomeDir()
+	if home == "" {
+		t.Fatal("home directory unavailable")
 	}
 	return home
 }
@@ -122,7 +123,7 @@ func homeDir(t *testing.T) string {
 func withIMOutputModeHome(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
-	orig, _ := os.UserHomeDir()
+	orig := util.HomeDir()
 	t.Setenv("HOME", home)
 	t.Cleanup(func() { os.Setenv("HOME", orig) })
 	if err := os.MkdirAll(filepath.Join(home, ".ggcode"), 0o755); err != nil {

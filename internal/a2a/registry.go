@@ -13,6 +13,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type InstanceInfo struct {
@@ -490,8 +491,8 @@ func shouldSkipWorkspaceMetaDir(name string) bool {
 }
 
 func homeDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		return ""
 	}
 	return home

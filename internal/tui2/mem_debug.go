@@ -22,6 +22,7 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/memreclaim"
 	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // memUsage is the argument help /mem prints for anything it does not know.
@@ -78,9 +79,9 @@ func (s *Shell) memorySummary() string {
 // the native side and the image cache. transcriptEntries is the entry count
 // read on the UI goroutine (s.entries is UI-owned). Runs off the UI goroutine.
 func (s *Shell) dumpMemoryProfiles(transcriptEntries int) (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+	home := util.HomeDir()
+	if home == "" {
+		return "", fmt.Errorf("home directory is unknown")
 	}
 	// Millisecond resolution: two dumps in the same second must not overwrite.
 	dir := filepath.Join(home, ".ggcode", "debug", "mem-"+time.Now().Format("20060102-150405.000"))

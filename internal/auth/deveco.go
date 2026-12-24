@@ -51,8 +51,8 @@ func DevEcoConfigDir() string {
 	if dir := strings.TrimSpace(os.Getenv("DEVECO_CONFIG_DIR")); dir != "" {
 		return dir
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := util.HomeDir()
+	if home == "" {
 		return filepath.Join(".config", "deveco")
 	}
 	return filepath.Join(home, ".config", "deveco")
@@ -383,8 +383,8 @@ func DevEcoStateDir() string {
 	if dir := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); dir != "" {
 		return filepath.Join(dir, "deveco")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := util.HomeDir()
+	if home == "" {
 		return filepath.Join(".local", "share", "deveco")
 	}
 	return filepath.Join(home, ".local", "share", "deveco")

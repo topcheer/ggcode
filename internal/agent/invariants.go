@@ -10,6 +10,7 @@ import (
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/rexcache"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type Invariant struct {
@@ -90,8 +91,8 @@ func (e *invariantEngine) loadInvariants() {
 }
 
 func userGGCodeDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		return ""
 	}
 	return filepath.Join(home, ".ggcode")

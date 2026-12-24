@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 type LayoutPane struct {
@@ -33,7 +34,7 @@ type workspacePaneStore struct {
 func defaultPaneStorePath() string {
 	home := os.Getenv("HOME")
 	if strings.TrimSpace(home) == "" {
-		if userHome, err := os.UserHomeDir(); err == nil {
+		if userHome := util.HomeDir(); userHome != "" {
 			home = userHome
 		}
 	}

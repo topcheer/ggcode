@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/util"
 	"os"
 	"path/filepath"
 	"sort"
@@ -322,9 +323,9 @@ func TrajGlobalRemaining() (int, error) {
 	return len(entries), nil
 }
 func TrajGlobalPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+	home := util.HomeDir()
+	if home == "" {
+		return "", fmt.Errorf("home directory is unknown")
 	}
 	return filepath.Join(home, ".ggcode", "trajectory-learnings.jsonl"), nil
 }

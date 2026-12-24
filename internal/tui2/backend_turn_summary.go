@@ -10,6 +10,7 @@ import (
 	"github.com/topcheer/ggcode/internal/checkpoint"
 	"github.com/topcheer/ggcode/internal/diff"
 	"github.com/topcheer/ggcode/internal/metrics"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // TurnMetricsDigest formats the just-completed turn's metrics for the
@@ -170,7 +171,7 @@ func shortenRunPath(absPath, workingDir string) string {
 			return rel
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home := util.HomeDir(); home != "" {
 		if absPath == home || strings.HasPrefix(absPath, home+string(os.PathSeparator)) {
 			return "~" + absPath[len(home):]
 		}

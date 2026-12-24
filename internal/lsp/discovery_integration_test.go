@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestDocumentSymbolsWithInstalledTypeScriptLanguageServer(t *testing.T) {
@@ -152,8 +154,8 @@ public sealed class MessageBoard
 }
 
 func TestExternalCSharpFixtureLSPCalls(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("home directory unavailable")
 	}
 	workspace := filepath.Join(home, "ggai", "csharp-message-board")
@@ -257,8 +259,8 @@ func TestExternalCSharpFixtureLSPCalls(t *testing.T) {
 }
 
 func TestExternalCSharpFixtureMessageRecordHoverAndReferences(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("home directory unavailable")
 	}
 	workspace := filepath.Join(home, "ggai", "csharp-message-board")
@@ -283,8 +285,8 @@ func TestExternalCSharpFixtureMessageRecordHoverAndReferences(t *testing.T) {
 }
 
 func TestExternalPythonFixtureLSPCalls(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("home directory unavailable")
 	}
 	workspace := filepath.Join(home, "ggai", "python-message-board")
@@ -326,8 +328,8 @@ func TestExternalClangFixtureLSPCalls(t *testing.T) {
 	if _, err := exec.LookPath("clangd"); err != nil {
 		t.Skip("clangd not installed")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("home directory unavailable")
 	}
 	workspace := filepath.Join(home, "ggai", "clang-message-board")
@@ -379,8 +381,8 @@ func TestExternalSwiftFixtureLSPCalls(t *testing.T) {
 	if _, err := exec.LookPath("swift"); err != nil {
 		t.Skip("swift not installed")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("home directory unavailable")
 	}
 	workspace := filepath.Join(home, "ggai", "swift-message-board")
@@ -422,8 +424,8 @@ func TestExternalSwiftFixtureLSPCalls(t *testing.T) {
 }
 
 func TestExternalConfigFixtureLSPCalls(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("home directory unavailable")
 	}
 	workspace := filepath.Join(home, "ggai", "config-message-board")
@@ -473,8 +475,8 @@ func TestExternalConfigFixtureLSPCalls(t *testing.T) {
 }
 
 func TestExternalJavaFixtureDiagnosticsThenCodeActions(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("home directory unavailable")
 	}
 	if _, err := exec.LookPath("jdtls"); err != nil {

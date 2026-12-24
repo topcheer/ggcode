@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestLiveSessionContextAudit(t *testing.T) {
@@ -19,9 +20,9 @@ func TestLiveSessionContextAudit(t *testing.T) {
 	}
 	srcDir := os.Getenv("GGCODE_SESSION_DIR")
 	if srcDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			t.Fatal(err)
+		home := util.HomeDir()
+		if home == "" {
+			t.Fatal("home directory unavailable")
 		}
 		srcDir = filepath.Join(home, ".ggcode", "sessions")
 	}

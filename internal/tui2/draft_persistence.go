@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // draftDebounce is how long to wait after the last keystroke before writing the
@@ -23,8 +25,8 @@ const (
 // DefaultDraftsDir returns the per-user directory used for unsent composer
 // drafts. An empty result means drafts are unavailable (no home directory).
 func DefaultDraftsDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
+	home := util.HomeDir()
+	if strings.TrimSpace(home) == "" {
 		return ""
 	}
 	return filepath.Join(home, ".ggcode", "drafts")

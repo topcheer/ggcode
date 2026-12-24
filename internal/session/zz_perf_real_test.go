@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestRealStoreStartupLoad(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
+	home := util.HomeDir()
+	if home == "" {
+		t.Fatal("home directory unavailable")
 	}
 	dir := filepath.Join(home, ".ggcode", "sessions")
 	if os.Getenv("GGCODE_REAL_STORE") != "1" {

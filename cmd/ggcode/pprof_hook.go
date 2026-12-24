@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 // pprofEndpoint resolves the pprof listen port. GGCODE_PPROF wins; otherwise
@@ -20,8 +21,8 @@ func pprofEndpoint() (string, bool) {
 	if p := os.Getenv("GGCODE_PPROF"); p != "" {
 		return p, true
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		return "", false
 	}
 	b, err := os.ReadFile(filepath.Join(home, ".ggcode", "pprof-port"))

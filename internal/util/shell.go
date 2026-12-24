@@ -65,13 +65,33 @@ func DetectShell() (ShellSpec, error) {
 
 const ShellHealthProbeCommand = "echo ggcode-shell-health-probe-ok"
 
+// shellProbeCommand is what ShellAvailable runs through the detected shell.
+// It must exit 0 under every shell detectShell can pick (sh, Git Bash,
+// PowerShell): "true" is not a PowerShell cmdlet, so on Windows with
+// PowerShell the health probe always failed and ShellAvailable was always
+// false. "exit 0" is a builtin in PowerShell and in every bash/sh, so it is
+// the one string all three accept ("cmd /c exit 0" is not: Git Bash's MSYS
+// path conversion rewrites the /c argument to C:/).
+func shellProbeCommand(goos string) string {
+	if goos == "windows" {
+		return "exit 0"
+	}
+	return "sh -c exit 0"
+}
+
 func ShellAvailable() bool {
-	if _, err := DetectShell(); err != nil {
+	return shellAvailable(runtime.GOOS, DetectShell, NewShellCommandContext)
+}
+
+// shellAvailable is ShellAvailable with the OS and shell seams exposed so the
+// probe command can be checked per GOOS without spawning a process.
+func shellAvailable(goos string, detect func() (ShellSpec, error), build func(context.Context, string) (*exec.Cmd, ShellSpec, error)) bool {
+	if _, err := detect(); err != nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	probe, _, err := NewShellCommandContext(ctx, "true")
+	probe, _, err := build(ctx, shellProbeCommand(goos))
 	if err != nil {
 		return false
 	}

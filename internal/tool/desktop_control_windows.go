@@ -368,9 +368,22 @@ var enumCBOnce sync.Once
 
 var enumCB uintptr
 
+// enumMu serialises enumVisibleWindows; enumOut is the slice the
+// synchronous EnumWindows callback appends to while the lock is held.
+// (Handing the slice through lparam needed an unsafe.Pointer round trip
+// that go vet flags as a possible misuse; the callback only ever runs
+// inside the pEnumWindows.Call below.)
+var (
+	enumMu  sync.Mutex
+	enumOut *[]winWindowInfo
+)
+
 func initEnumCB() {
 	enumCB = syscall.NewCallback(func(hwnd uintptr, lparam uintptr) uintptr {
-		out := (*[]winWindowInfo)(unsafe.Pointer(lparam))
+		out := enumOut
+		if out == nil {
+			return 1
+		}
 		vis, _, _ := pIsWindowVisible.Call(hwnd)
 		if vis == 0 {
 			return 1
@@ -393,8 +406,12 @@ func initEnumCB() {
 
 func enumVisibleWindows() ([]winWindowInfo, error) {
 	enumCBOnce.Do(initEnumCB)
+	enumMu.Lock()
+	defer enumMu.Unlock()
 	var out []winWindowInfo
-	r, _, err := pEnumWindows.Call(enumCB, uintptr(unsafe.Pointer(&out)))
+	enumOut = &out
+	defer func() { enumOut = nil }()
+	r, _, err := pEnumWindows.Call(enumCB, 0)
 	if r == 0 {
 		return nil, fmt.Errorf("EnumWindows failed: %v", err)
 	}

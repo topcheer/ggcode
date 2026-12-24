@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/hooks"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func withTestHome(t *testing.T) {
@@ -45,7 +46,7 @@ func TestInstanceDir(t *testing.T) {
 			if !filepath.IsAbs(dir) {
 				t.Errorf("InstanceDir should return absolute path, got %s", dir)
 			}
-			home, _ := os.UserHomeDir()
+			home := util.HomeDir()
 			expectedBase := filepath.Join(home, ".ggcode", "instances")
 			if filepath.Dir(dir) != expectedBase {
 				t.Errorf("InstanceDir parent = %s, want %s", filepath.Dir(dir), expectedBase)

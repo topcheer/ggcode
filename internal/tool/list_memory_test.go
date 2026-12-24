@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -112,8 +113,15 @@ func TestListMemoryTool_AsOfRequiresKey(t *testing.T) {
 func TestListMemoryTool_AsOfReadsHistoricalVersion(t *testing.T) {
 	_, project := mkMemStores(t)
 
-	mid := time.Now()
-	time.Sleep(5 * time.Millisecond)
+	// Deterministic without sleeping: v1 is backdated one hour so that mid
+	// (30 minutes ago) lies strictly between v1's write and the archive
+	// stamp of v2's rewrite, even on second-granularity filesystems.
+	v1 := filepath.Join(project.Dir(), "build-process.md")
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(v1, past, past); err != nil {
+		t.Fatal(err)
+	}
+	mid := time.Now().Add(-30 * time.Minute)
 	if err := project.SaveMemory("build-process", "v2 content"); err != nil {
 		t.Fatal(err)
 	}

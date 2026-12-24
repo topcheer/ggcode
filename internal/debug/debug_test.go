@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestDisabledByDefault(t *testing.T) {
@@ -272,7 +274,7 @@ func TestResolveDebugDirReturnsUserPrivateDir(t *testing.T) {
 		t.Fatal("resolveDebugDir should not return empty")
 	}
 
-	home, _ := os.UserHomeDir()
+	home := util.HomeDir()
 	expectedDefault := filepath.Join(home, ".ggcode", "debug")
 	if dir == expectedDefault {
 

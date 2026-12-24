@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 const (
@@ -92,13 +93,13 @@ func prefixDriftOn() bool {
 		return prefixDriftEnabled
 	}
 	prefixDriftLastCheck = time.Now()
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		prefixDriftEnabled = false
 		return false
 	}
-	_, err = os.Stat(filepath.Join(home, ".ggcode", prefixDriftAnchorFile))
-	prefixDriftEnabled = err == nil
+	_, statErr := os.Stat(filepath.Join(home, ".ggcode", prefixDriftAnchorFile))
+	prefixDriftEnabled = statErr == nil
 	return prefixDriftEnabled
 }
 
@@ -213,8 +214,8 @@ func firstDiffBracket(a, b string) (int, string, string) {
 }
 
 func prefixDriftWrite(rec prefixDriftRecord) {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	home := util.HomeDir()
+	if home == "" {
 		return
 	}
 	dir := filepath.Join(home, ".ggcode", prefixDriftDir)

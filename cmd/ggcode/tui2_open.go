@@ -46,6 +46,7 @@ import (
 	"github.com/topcheer/ggcode/internal/tui2"
 	"github.com/topcheer/ggcode/internal/tunnel"
 	"github.com/topcheer/ggcode/internal/update"
+	"github.com/topcheer/ggcode/internal/util"
 	"github.com/topcheer/ggcode/internal/version"
 	"github.com/topcheer/ggcode/internal/webui"
 )
@@ -109,7 +110,7 @@ func openTUIProjectMemoryInitTarget(workingDir string) string {
 	if workingDir == "" {
 		return ""
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" &&
+	if home := util.HomeDir(); home != "" &&
 		filepath.Clean(workingDir) == filepath.Clean(home) {
 		return ""
 	}
