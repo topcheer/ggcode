@@ -241,11 +241,15 @@ const onboardCardDesignWidth = 84
 // cardWidth is the width render() gives the step card: onboardCardWidth of
 // the terminal width the resize hook reported, or of App.Size before the
 // first report. The explicit width takes the place of the MaxWidth clamp:
-// go-opentui measures a node's children at its explicit Width and clamps the
-// outer size afterwards, so an 84-wide card clamped to 72 on an 80-column
-// terminal was measured at 78 columns but drawn at 66. A subtitle that fit
-// 78 but wrapped at 66 (the en API-key prompt; the ja and ko ones) then drew
-// a line the card had not reserved and the hint row landed on the bottom
+// go-opentui measures a node's children at its explicit Width minus its
+// padding (layout/flex.go measure: outerW - Padding.Horizontal()) and clamps
+// the outer size afterwards, so an 84-wide card clamped to 72 on an 80-column
+// terminal was measured at 80 columns but drawn at 68. Only the 2 + 2 padding
+// comes off: the border is drawn in the outermost padding cells and is not
+// part of the layout (render()'s Padding assignment replaces the border bump
+// NewBox adds to the padding). A subtitle that fit 80 but wrapped at 68 (the
+// en API-key prompt is exactly 80 columns; the ja and ko ones) then drew a
+// line the card had not reserved and the hint row landed on the bottom
 // border (L2b F1 N4). With the clamped width set up front, measure and draw
 // see the same column count at every width; MaxWidth stays as the guard for
 // a width that has not caught up with a resize yet.

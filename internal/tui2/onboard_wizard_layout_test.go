@@ -166,14 +166,15 @@ func assertHintInsideCard(t *testing.T, f wizardFrame, label string) {
 // TestOnboardWizardHintStaysInsideCardWhenSubtitleWraps (L2b F1 N4): when a
 // step subtitle wraps to two or more lines, the hint row must sit strictly
 // inside the card, above an intact bottom border. The card used to carry
-// Width 84 and MaxWidth 96%: go-opentui measured the children at 78 columns
-// and clamped the card to 72 afterwards, so a subtitle that fit 78 but
-// wrapped at 66 (the en API-key prompt; the ja one) drew a line the card had
-// not reserved and the hint landed on the bottom border. The card's width is
-// now the clamped value up front (cardWidth). The tests run at the size the
-// sim really has once the app has initialised it (80x25), where the API-key
-// subtitle wraps in both languages. Mutation: Width back to Px(84) -> both
-// RED.
+// Width 84 and MaxWidth 96%: go-opentui measured the children at 80 columns
+// (84 minus the 2 + 2 padding; the border is not part of the layout) and
+// clamped the card to 72 afterwards, so a subtitle that fit 80 but wrapped
+// at 68 (the en API-key prompt is exactly 80 columns; the ja one) drew a
+// line the card had not reserved and the hint landed on the bottom border.
+// The card's width is now the clamped value up front (cardWidth). The tests
+// run at the size the sim really has once the app has initialised it
+// (80x25), where the API-key subtitle wraps in both languages. Mutation:
+// Width back to Px(84) -> both RED.
 func TestOnboardWizardHintStaysInsideCardWhenSubtitleWraps(t *testing.T) {
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) {
@@ -232,4 +233,30 @@ func TestOnboardWizardCardWidthFollowsTerminalResize(t *testing.T) {
 		t.Fatalf("at 64 columns the API-key subtitle is %d lines (card %d wide), want a wrapped subtitle", narrow.subtitle.H, narrow.card.W)
 	}
 	assertHintInsideCard(t, narrow, "64 columns")
+}
+
+// TestOnboardCardWidth pins onboardCardWidth's table: 96% of the root's inner
+// width on a terminal narrower than the design width (80 -> 72 and 64 -> 57,
+// the sizes the resize pin renders at), the design width on one that fits it
+// (100 -> 84, not 92), and the design width when the width is not known yet -
+// 0 or negative, before the first resize report or from an App.Size that has
+// nothing to say - so the first frame never gets a 1-column card. Mutation:
+// the `screenW <= 0` branch returning 1 -> the two unknown-width rows RED;
+// dropping the design-width cap -> the 100-column row RED.
+func TestOnboardCardWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		screenW int
+		want    int
+	}{
+		{"unknown width, zero", 0, 84},
+		{"unknown width, negative", -5, 84},
+		{"80-column terminal", 80, 72},
+		{"64-column terminal", 64, 57},
+		{"100-column terminal", 100, 84},
+	} {
+		if got := onboardCardWidth(tc.screenW); got != tc.want {
+			t.Errorf("%s: onboardCardWidth(%d) = %d, want %d", tc.name, tc.screenW, got, tc.want)
+		}
+	}
 }
