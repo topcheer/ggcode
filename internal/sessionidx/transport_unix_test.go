@@ -15,7 +15,10 @@ import (
 // #5149 S1 unix-transport pins: the leader endpoint on darwin/linux.
 // The socket file doubles as the leader "slot" - Listen fails while a
 // live leader exists and reclaims the file when the previous leader
-// died without unlinking it.
+// died without unlinking it. Everything here needs newUnixTransport /
+// UnixTransport (transport_unix.go, !windows), so the file is !windows;
+// the loopback pins in transport_test.go are platform-neutral and run
+// on Windows too.
 
 func newUnixTransport(t *testing.T) *UnixTransport {
 	t.Helper()
@@ -132,5 +135,24 @@ func TestUnixTransport_CarriesHTTP(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if string(body) != "pong" {
 		t.Fatalf("unexpected body: %q", body)
+	}
+}
+
+// Descriptor pin for the unix transport (the loopback twin lives in
+// transport_test.go). Moved here from the platform-neutral file: a
+// runtime t.Skip cannot fix a link error against newUnixTransport.
+func TestUnixTransport_Descriptor(t *testing.T) {
+	tr := newUnixTransport(t)
+	if got := tr.Descriptor(); got != "" {
+		t.Fatalf("Descriptor before Listen = %q, want empty", got)
+	}
+	ln, err := tr.Listen()
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	want := "unix:" + tr.path
+	if got := tr.Descriptor(); got != want {
+		t.Fatalf("Descriptor = %q, want %q", got, want)
 	}
 }
