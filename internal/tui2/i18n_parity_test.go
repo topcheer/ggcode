@@ -64,6 +64,16 @@ func TestFmtVerbCoversFloatHexAndIndexedVerbs(t *testing.T) {
 		"%-8s %+.2f %*d":    "%-8s\x00%+.2f\x00%*d",
 		"100%% (done) %s":   "%s",
 		"no verbs here":     "",
+		// Any verb letter, in prose too (#6248 review item 5, informational):
+		// fmt itself would read "50%off" as the verb %o - and "100% done" as
+		// the verb % d (the space is a fmt flag) - in an Sprintf call, so
+		// parity counts them on the key and on every translation alike. A
+		// translation that rewrites "50%off" as "50 % off" is (correctly)
+		// flagged as a placeholder difference. Pinned so a future narrowing
+		// to a fixed verb set is a deliberate decision, not an accident.
+		"50%off today":    "%o",
+		"100% done %s":    "% d\x00%s",
+		"50%off %d items": "%o\x00%d",
 	} {
 		if got := strings.Join(fmtVerb.FindAllString(s, -1), "\x00"); got != want {
 			t.Errorf("fmtVerb(%q) = %q, want %q", s, got, want)
