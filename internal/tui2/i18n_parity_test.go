@@ -36,6 +36,28 @@ func langCatalog(lang string) map[string]string { return catalogs[lang] }
 // with no natural-language content, so every catalog renders it as the key.
 var untranslatedOK = map[string]bool{"Base URL": true, "diff": true, "LAN chat": true, "API key": true, "%s (%s)": true}
 
+// untranslatedOKByLang lists "lang\x00key" pairs whose value may equal the key
+// in ONE catalog only, the same shape as backtickDeviations: a product term
+// that catalog keeps as the anglicism its own convention already uses while
+// every other catalog still translates it. de keeps the product nouns of its
+// panel and detail headers (L2b F2 proofreading): "Prompt" / "Prompts",
+// "Plugins", "Hooks", "Skills", "Tools", "Checkpoints" and the update
+// panel's "Update" list title - their dictionary translations
+// ("Eingabeaufforderung", "Einhängepunkte", "Fähigkeiten", "Werkzeuge",
+// "Prüfpunkte") were the outliers next to "Prompt-Verlauf", "keine Hooks
+// konfiguriert" and "Skills durchsuchen". Keyed per catalog on purpose:
+// adding these common nouns to the shared untranslatedOK would stop policing
+// them in the other nine catalogs.
+var untranslatedOKByLang = map[string]bool{
+	"de\x00Prompt": true, "de\x00Prompts": true, "de\x00Plugins": true, "de\x00Hooks": true,
+	"de\x00Skills": true, "de\x00Tools": true, "de\x00Checkpoints": true, "de\x00Update": true,
+}
+
+// valueEqualsKeyOK reports whether catalog lang may render key k as itself.
+func valueEqualsKeyOK(lang, k string) bool {
+	return untranslatedOK[k] || untranslatedOKByLang[lang+"\x00"+k]
+}
+
 // backtickDeviations lists "lang\x00key" pairs whose value legitimately drops
 // the key's backticked spans. zh predates the parity rule: its session-lock
 // message names the commands without backticks and stays byte-identical (L1
@@ -128,7 +150,7 @@ func TestCatalogKeyParity(t *testing.T) {
 			if strings.TrimSpace(v) == "" {
 				t.Errorf("%s: empty value for %q", lang, k)
 			}
-			if v == k && !untranslatedOK[k] {
+			if v == k && !valueEqualsKeyOK(lang, k) {
 				t.Errorf("%s: value equals the English key %q (untranslated)", lang, k)
 			}
 			// A key that ends with a space carries a separator ("X: <detail>"):
@@ -154,7 +176,7 @@ func TestCatalogKeyParity(t *testing.T) {
 	// zh itself is held to the verb rule (its one backtick deviation is
 	// allowlisted above), so a zh edit can never drift from its own keys.
 	for k, v := range zhUIStrings {
-		if v == k && !untranslatedOK[k] {
+		if v == k && !valueEqualsKeyOK("zh", k) {
 			t.Errorf("zh: value equals the English key %q", k)
 		}
 		if !verbsMatch(k, v) {
