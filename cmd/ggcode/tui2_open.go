@@ -2091,9 +2091,11 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 	defer stopSignalQuit()
 	err := sh.Run()
 	// The loop is gone: stop the intentions engine before anything below tears
-	// the shell down, while the UI goroutine is still alive for a cue that is
-	// mid-fire; a due cue from here on stays active for the next session
-	// instead of being consumed by a closed shell.
+	// the shell down. A cue whose fire is already past the engine's stopped
+	// check completes its store mutation here, but its emit is dropped by the
+	// closed shell (Shell.ui returns early once closed); a cue from here on
+	// stays active for the next session instead of being consumed by a shell
+	// nobody is looking at.
 	stop()
 	// The loop is gone: no notification may ring after the exit cleanup.
 	notifier.Stop()
