@@ -62,6 +62,12 @@ type ResultImage struct {
 	Width      int    `json:"width"`
 	Height     int    `json:"height"`
 	SourcePath string `json:"source_path"`
+	// NoFit keeps the image exactly as produced on its way to the model: the
+	// result text carries coordinates in this image's pixel space (desktop
+	// observation shots are 1:1 with logical points, "Elements (IMAGE
+	// coordinates)"), so the model-bound downscale would desync every click.
+	// The tool-result choke point (chat_tool_loop) leaves such images alone.
+	NoFit bool `json:"no_fit,omitempty"`
 }
 
 type Tool interface {

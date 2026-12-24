@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	imagepkg "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/mcp"
 	"github.com/topcheer/ggcode/internal/provider"
 )
@@ -132,7 +133,9 @@ func mcpSamplingHandlerWith(ctx context.Context, params mcp.SamplingParams, p pr
 				if mime == "" {
 					mime = "image/png"
 				}
-				pblock = provider.ImageBlock(mime, b.Data)
+				// Model-bound copy: long edge capped, JPEG (see image.FitForModel).
+				mime, data := imagepkg.FitForModelBase64(mime, b.Data)
+				pblock = provider.ImageBlock(mime, data)
 			default:
 
 				pblock = provider.TextBlock(b.Text)

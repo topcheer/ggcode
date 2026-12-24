@@ -63,7 +63,8 @@ func TestImageSlashAttachesImageToNextTurn(t *testing.T) {
 		if req.Content[0].Type != "text" || req.Content[1].Type != "image" {
 			t.Fatalf("content types = %s, %s", req.Content[0].Type, req.Content[1].Type)
 		}
-		if req.Content[1].ImageMIME != "image/png" || req.Content[1].ImageData == "" {
+		// The model-bound copy is fitted: JPEG, long edge capped (image.FitForModel).
+		if req.Content[1].ImageMIME != "image/jpeg" || req.Content[1].ImageData == "" {
 			t.Fatalf("image block = %+v", req.Content[1])
 		}
 	case <-time.After(2 * time.Second):
