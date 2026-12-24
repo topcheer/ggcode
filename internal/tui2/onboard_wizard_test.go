@@ -1,12 +1,14 @@
 package tui2
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/go-opentui/opentui"
 )
 
 func waitWizardDone(t *testing.T, w *onboardWizard) *OnboardSelection {
@@ -27,6 +29,14 @@ func moveDown(sim tcell.SimulationScreen, n int) {
 	for i := 0; i < n; i++ {
 		sim.InjectKey(tcell.KeyDown, 0, 0)
 	}
+}
+
+// waitWizardStep waits until the wizard is on step and its title - rendered
+// in the wizard's current language - is on screen.
+func waitWizardStep(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, w *onboardWizard, step owStep) {
+	t.Helper()
+	waitForUI(t, app, "wizard step "+strconv.Itoa(int(step)), func() bool { return w.step == step })
+	waitText(t, app, sim, uiEval(t, app, w.title))
 }
 
 func TestOnboardWizardPresetFlow(t *testing.T) {
@@ -173,8 +183,9 @@ func TestOnboardWizardOffersCatalogLanguages(t *testing.T) {
 		}
 	}
 	// Real form path: open the wizard, move the picker to "Français", confirm,
-	// and run the preset flow to the save step (the wizard copy is English for
-	// fr, as for every non-zh language).
+	// and run the preset flow to the save step. The wizard copy follows the
+	// pick from the next step on (L2b f3): every later step reads the fr
+	// catalog, so the waits use its values.
 	cfg := config.DefaultConfig()
 	cfg.Language = "en"
 	sim := newSim(t, 100, 36)
@@ -190,7 +201,10 @@ func TestOnboardWizardOffersCatalogLanguages(t *testing.T) {
 	}
 	moveDown(sim, fr)
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
-	waitText(t, app, sim, "Choose provider")
+	waitWizardStep(t, app, sim, w2, owVendor)
+	if got, want := uiEval(t, app, w2.title), trUILang("fr", "Choose provider"); got != want {
+		t.Fatalf("vendor step title after picking Français = %q, want the fr catalog value %q", got, want)
+	}
 	choice := 0
 	for i, p := range config.VendorPresets() {
 		if len(p.Endpoints) > 0 && p.Endpoints[0].DefaultModel != "" {
@@ -200,17 +214,17 @@ func TestOnboardWizardOffersCatalogLanguages(t *testing.T) {
 	}
 	moveDown(sim, choice)
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
-	waitText(t, app, sim, "Choose endpoint")
+	waitWizardStep(t, app, sim, w2, owEndpoint)
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
-	waitText(t, app, sim, "Paste the API key")
+	waitWizardStep(t, app, sim, w2, owAPIKey)
 	sim.InjectKey(tcell.KeyRune, 'k', 0)
 	sim.InjectKey(tcell.KeyRune, '1', 0)
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
-	waitText(t, app, sim, "Choose model")
+	waitWizardStep(t, app, sim, w2, owModel)
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
-	waitText(t, app, sim, "Permission mode")
+	waitWizardStep(t, app, sim, w2, owMode)
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
-	waitText(t, app, sim, "Review and save")
+	waitWizardStep(t, app, sim, w2, owSummary)
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	sel := waitWizardDone(t, w2)
 	if sel == nil {
@@ -230,11 +244,117 @@ func TestOnboardWizardOffersCatalogLanguages(t *testing.T) {
 	app2, w3 := newOnboardWizard(cfg2, sim2)
 	stop2 := startRun(t, app2)
 	defer stop2()
-	waitText(t, app2, sim2, "Choose language")
+	waitText(t, app2, sim2, "English")
+	if got, want := uiEval(t, app2, w3.title), trUILang("ja", "Choose language"); got != want {
+		t.Fatalf("ja wizard title = %q, want the ja catalog value %q", got, want)
+	}
 	if w3.lang != "ja" || w3.languageIndex() != 3 {
 		t.Fatalf("wizard lang = %q index = %d, want ja preselected at index 3", w3.lang, w3.languageIndex())
 	}
 	if sel := w3.selection(); sel == nil || sel.Language != "ja" {
 		t.Fatalf("wizard selection language = %+v, want ja", sel)
+	}
+}
+
+// TestOnboardWizardRendersCatalogLanguage (L2b f3, option A): the wizard's own
+// copy follows the selected language. tr consults the catalogs first, so a
+// wizard started in es or ja reads its catalog on the language step (title,
+// prompt and hint), zh-TW reads Traditional copy instead of the inline
+// Simplified pairs, the stored Simplified code zh-CN reads the zh catalog, and
+// the language picked on the first step drives the next step's copy. Reverting
+// tr to the en/zh pair turns this RED.
+func TestOnboardWizardRendersCatalogLanguage(t *testing.T) {
+	const (
+		titleKey  = "Choose language"
+		promptKey = "Pick the interface language. You can change it later with /lang."
+		hintKey   = "↑↓ move · enter select · esc back"
+	)
+	for _, lang := range []string{"es", "ja", "zh-TW"} {
+		want := trUILang(lang, titleKey)
+		if want == titleKey {
+			t.Fatalf("%s catalog has no %q", lang, titleKey)
+		}
+		cfg := config.DefaultConfig()
+		cfg.Language = lang
+		sim := newSim(t, 100, 36)
+		app, w := newOnboardWizard(cfg, sim)
+		stop := startRun(t, app)
+		// The simulated screen pads every wide glyph with a blank cell, so the
+		// CJK titles are compared through the wizard and the screen with its
+		// spaces stripped.
+		waitForUI(t, app, "language step in "+lang, func() bool { return w.step == owLanguage && w.title() == want })
+		if got := uiEval(t, app, w.subtitle); got != trUILang(lang, promptKey) {
+			t.Errorf("%s: prompt = %q, want %q", lang, got, trUILang(lang, promptKey))
+		}
+		if got := uiEval(t, app, w.hint); got != trUILang(lang, hintKey) {
+			t.Errorf("%s: hint = %q, want %q", lang, got, trUILang(lang, hintKey))
+		}
+		screen := uiText(t, app, sim)
+		compact := strings.ReplaceAll(screen, " ", "")
+		if !strings.Contains(compact, strings.ReplaceAll(want, " ", "")) {
+			t.Errorf("%s: the catalog title %q is not on screen:\n%s", lang, want, screen)
+		}
+		// The language step lists the native language names (English, 简体中文,
+		// ...), so only the wizard's own copy must not leak: neither the English
+		// title nor the inline Simplified pair is rendered.
+		if strings.Contains(screen, "Choose language") || strings.Contains(compact, "选择语言") {
+			t.Errorf("%s wizard shows English or Simplified copy:\n%s", lang, screen)
+		}
+		stop()
+	}
+	// zh-TW reads Traditional copy; the Simplified pair is the fallback only.
+	tw := &onboardWizard{lang: "zh-TW"}
+	if got, want := tw.tr(titleKey, "选择语言"), zhTWUIStrings[titleKey]; got != want || got == "选择语言" {
+		t.Errorf("zh-TW tr(%q) = %q, want the Traditional catalog value %q", titleKey, got, want)
+	}
+	// The stored Simplified code reads the zh catalog like the shell does.
+	if got, want := (&onboardWizard{lang: "zh-CN"}).tr("Choose provider", "fallback"), zhUIStrings["Choose provider"]; got != want {
+		t.Errorf("zh-CN tr = %q, want the zh catalog value %q", got, want)
+	}
+	// English stays English and an uncatalogued key falls back to the pair.
+	if got := (&onboardWizard{lang: "en"}).tr(titleKey, "选择语言"); got != titleKey {
+		t.Errorf("en tr = %q, want the key", got)
+	}
+	if got := (&onboardWizard{lang: "es"}).tr("not a catalog key", "回退"); got != "not a catalog key" {
+		t.Errorf("es tr on an uncatalogued key = %q, want the key", got)
+	}
+	if got := (&onboardWizard{lang: "zh-CN"}).tr("not a catalog key", "回退"); got != "回退" {
+		t.Errorf("zh-CN tr on an uncatalogued key = %q, want the zh fallback", got)
+	}
+	// The language picked on the first step applies to the next step: an English
+	// wizard whose user picks Español renders the vendor step in Spanish.
+	cfg := config.DefaultConfig()
+	cfg.Language = "en"
+	sim := newSim(t, 100, 36)
+	app, w := newOnboardWizard(cfg, sim)
+	startRun(t, app)
+	waitText(t, app, sim, "Choose language")
+	es := 0
+	for i, l := range onboardLanguages {
+		if l.code == "es" {
+			es = i
+		}
+	}
+	moveDown(sim, es)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitWizardStep(t, app, sim, w, owVendor)
+	for name, got := range map[string]string{
+		"title":  uiEval(t, app, w.title),
+		"prompt": uiEval(t, app, w.subtitle),
+		"hint":   uiEval(t, app, w.hint),
+	} {
+		key := map[string]string{"title": "Choose provider", "prompt": "Pick a built-in provider or configure a custom endpoint.", "hint": hintKey}[name]
+		if want := trUILang("es", key); got != want {
+			t.Errorf("vendor step %s after picking Español = %q, want the es catalog value %q", name, got, want)
+		}
+	}
+	// The permission-mode descriptions are catalog keys too (they were a
+	// hardcoded en/zh switch before L2b f3).
+	for _, m := range onboardModes {
+		for _, lang := range append([]string{"zh"}, catalogLanguages()...) {
+			if _, ok := langCatalog(lang)[m.desc]; !ok {
+				t.Errorf("%s catalog has no %q", lang, m.desc)
+			}
+		}
 	}
 }
