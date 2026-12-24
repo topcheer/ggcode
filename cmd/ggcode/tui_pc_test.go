@@ -110,6 +110,24 @@ func (fr *pcFakeRelay) seen() []string {
 	return append([]string(nil), fr.frames...)
 }
 
+// waitFrame polls the recorded frames until want is present (L2b c, A9): the
+// server's read loop records a frame asynchronously after the client's write
+// returns, and close_session has no reply to synchronise on (the create and
+// renew replies are what make those deterministic), so a read right after the
+// close races the read loop - not reproduced in 45 runs (#6252 comment 12),
+// but real under CI load.
+func (fr *pcFakeRelay) waitFrame(t *testing.T, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(strings.Join(fr.seen(), "\n"), want) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("relay did not see %q; frames:\n%s", want, strings.Join(fr.seen(), "\n"))
+}
+
 // kill takes the relay offline: the listener and every accepted connection
 // go, so the next relay call has to dial again and fails fast.
 func (fr *pcFakeRelay) kill() {
@@ -279,11 +297,11 @@ func TestTuiPCCreateInviteRenewBindCloseOverFakeRelay(t *testing.T) {
 	if b = pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != "" {
 		t.Fatalf("binding after close = %+v", b)
 	}
-	frames := strings.Join(fr.seen(), "\n")
+	// The relay saw every frame. create and renew are recorded before their
+	// reply (deterministic); the close frame is fire-and-forget, so the
+	// relay's read loop may record it after close returned - waitFrame polls.
 	for _, want := range []string{"provider:create_session:", "provider:renew_session:" + res.SessionID, "provider:close_session:" + res.SessionID} {
-		if !strings.Contains(frames, want) {
-			t.Fatalf("relay did not see %q; frames:\n%s", want, frames)
-		}
+		fr.waitFrame(t, want)
 	}
 	// A group session carries groupMode.
 	gres := pcCreate(t, pc, "team", true)
