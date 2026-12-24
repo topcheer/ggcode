@@ -1081,4 +1081,14 @@ var zhTWUIStrings = map[string]string{
 	"Language: ":                                           "語言： ",
 	"Language changed to %s (from remote)":                 "語言已切換為 %s（來自遠端）",
 	"Language must be one of en, zh, zh-TW, ja, ko (the catalogs this interface renders).": "語言必須是 en、zh、zh-TW、ja 或 ko 其中之一（此介面可呈現的語言目錄）。",
+	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
+	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s 是目前的活動端點，請先用 /model 切換",
+	"%s/%s is the endpoint of the current session - switch with /model first": "%s/%s 是目前工作階段的端點，請先用 /model 切換",
+	"%s is the active vendor - switch with /model first":                      "%s 是目前的活動供應商，請先用 /model 切換",
+	"%s is the vendor of the current session - switch with /model first":      "%s 是目前工作階段的供應商，請先用 /model 切換",
+	"Created MCP server %s": "已建立 MCP 伺服器 %s",
+	"MCP server created":    "MCP 伺服器已建立",
+	"Updated MCP server %s": "已更新 MCP 伺服器 %s",
+	"MCP server updated":    "MCP 伺服器已更新",
+	"## %s\n\nCurrent version: **%s**\n\nLatest version: **%s**\n\n%s": "## %s\n\n目前版本：**%s**\n\n最新版本：**%s**\n\n%s",
 }

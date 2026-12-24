@@ -28,7 +28,7 @@ func TestHookSubprocess_WithholdsSecretsFromParentEnv(t *testing.T) {
 	t.Setenv("MY_CUSTOM_CREDENTIAL", "cred_withheld-fixture")
 
 	out := hookEnvOutput(t, HookEnv{ToolName: "run_command", RawInput: `{}`},
-		[]Hook{{Match: "run_command", Command: "env"}})
+		[]Hook{{Match: "run_command", Command: hookCmd(t, "printenv-all")}})
 
 	for _, leak := range []string{"ghp_withheld-fixture", "sk_withheld-fixture", "aws_withheld-fixture", "cred_withheld-fixture"} {
 		if strings.Contains(out, leak) {
@@ -54,7 +54,7 @@ func TestHookSubprocess_PassEnvForwardsExplicitVars(t *testing.T) {
 	t.Setenv("OTHER_API_KEY", "other-withheld")
 
 	env := HookEnv{ToolName: "run_command", RawInput: `{}`, PassEnv: []string{"GITHUB_TOKEN", "MY_TOOL_*"}}
-	out := hookEnvOutput(t, env, []Hook{{Match: "run_command", Command: "env"}})
+	out := hookEnvOutput(t, env, []Hook{{Match: "run_command", Command: hookCmd(t, "printenv-all")}})
 
 	for _, want := range []string{"GITHUB_TOKEN=ghp_explicitly-shared", "MY_TOOL_API_KEY=mytool-shared"} {
 		if !strings.Contains(out, want) {
@@ -70,7 +70,7 @@ func TestDispatch_AppliesHookConfigPassEnv(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "ghp_via-config")
 	cfg := HookConfig{
 		PassEnv:     []string{"GITHUB_TOKEN"},
-		PostToolUse: []Hook{{Match: "run_command", Command: "env", InjectOutput: true}},
+		PostToolUse: []Hook{{Match: "run_command", Command: hookCmd(t, "printenv-all"), InjectOutput: true}},
 	}
 	res := Dispatch(cfg, HookEnv{Event: EventPostToolUse, ToolName: "run_command", RawInput: `{}`})
 	if res.Err != nil {
@@ -169,7 +169,7 @@ func TestValidateHooks_PassEnvPatterns(t *testing.T) {
 func TestHookSubprocess_ParentGGCODEHookPayloadNotInherited(t *testing.T) {
 	t.Setenv("GGCODE_HOOK_PAYLOAD", `{"stale":true}`)
 	env := HookEnv{ToolName: "run_command", RawInput: `{"command":"ls"}`}
-	out := hookEnvOutput(t, env, []Hook{{Match: "run_command", Command: "echo $GGCODE_HOOK_PAYLOAD"}})
+	out := hookEnvOutput(t, env, []Hook{{Match: "run_command", Command: hookCmd(t, "printenv", "GGCODE_HOOK_PAYLOAD")}})
 	if strings.Contains(out, "stale") || !strings.Contains(out, `"name":"run_command"`) {
 		t.Fatalf("stale parent GGCODE_HOOK_PAYLOAD won over the hook payload: %q", out)
 	}

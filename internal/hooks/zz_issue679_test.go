@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/hooks/hooktest"
 )
 
 func TestIssue679_TailStarAnchorsOnPath(t *testing.T) {
@@ -58,7 +60,7 @@ func TestIssue679_TailStarNoMisBlockEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns a shell process")
 	}
-	h := Hook{Match: "edit_file(internal/*)", Command: "exit 2"}
+	h := Hook{Match: "edit_file(internal/*)", Command: hookCmd(t, "exit", 2)}
 	env := HookEnv{
 		Event:    EventPreToolUse,
 		ToolName: "edit_file",
@@ -74,7 +76,7 @@ func TestIssue679_TailStarStillBlocksRealPath(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns a shell process")
 	}
-	h := Hook{Match: "edit_file(internal/*)", Command: "echo denied >&2; exit 2"}
+	h := Hook{Match: "edit_file(internal/*)", Command: hookCmd(t, "stderr-exit", 2, "denied")}
 	env := HookEnv{
 		Event:    EventPreToolUse,
 		ToolName: "edit_file",
@@ -91,7 +93,9 @@ func TestIssue679_TailStarStillBlocksRealPath(t *testing.T) {
 
 func runArgvSizeProbe(t *testing.T, tmpl, varName string, env HookEnv) int {
 	t.Helper()
-	h := Hook{Match: "*", Command: `printf '%s' $` + varName + ` | wc -c | tr -d ' '`}
+	// The template expands $<var> into a shell word; the helper reports its
+	// byte length, which is what `printf '%s' $VAR | wc -c` used to count.
+	h := Hook{Match: "*", Command: hookCmd(t, "arg-length", hooktest.Raw("$"+varName))}
 	env.Event = EventPreToolUse
 	res := executeCommandHook(h, env, BuildPayload(env))
 	if res.Err != nil {
@@ -136,7 +140,7 @@ func TestIssue679_NormalSizeArgvUntouched(t *testing.T) {
 	}
 	raw := `{"file_path":"/tmp/f.txt","content":"hello world"}`
 
-	h := Hook{Command: `test $RAW_INPUT = ` + shellQuote(raw) + " && echo verbatim"}
+	h := Hook{Command: hookCmd(t, "arg-eq", hooktest.Raw("$RAW_INPUT"), raw, hooktest.And, "echo", "verbatim")}
 	env := HookEnv{Event: EventPreToolUse, ToolName: "write_file", RawInput: raw}
 	res := executeCommandHook(h, env, BuildPayload(env))
 	if res.Err != nil {
@@ -152,9 +156,9 @@ func TestIssue679_PostToolUseExit2KeepsInjection(t *testing.T) {
 		t.Skip("spawns a shell process")
 	}
 	hooks := []Hook{
-		{Match: "write_file", Command: "echo first", InjectOutput: true},
-		{Match: "write_file", Command: "echo reason >&2; exit 2", InjectOutput: true},
-		{Match: "write_file", Command: "echo third", InjectOutput: true},
+		{Match: "write_file", Command: hookCmd(t, "echo", "first"), InjectOutput: true},
+		{Match: "write_file", Command: hookCmd(t, "stderr-exit", 2, "reason"), InjectOutput: true},
+		{Match: "write_file", Command: hookCmd(t, "echo", "third"), InjectOutput: true},
 	}
 	env := HookEnv{Event: EventPostToolUse, ToolName: "write_file", RawInput: `{}`}
 	res := RunPostHooks(hooks, env)
@@ -194,7 +198,7 @@ func TestIssue679_OnUserMessageExit2StillBlocks(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns a shell process")
 	}
-	h := Hook{Match: "*", Command: "exit 2"}
+	h := Hook{Match: "*", Command: hookCmd(t, "exit", 2)}
 	env := HookEnv{ToolName: "", RawInput: `{}`}
 	res := RunUserMessageHooks([]Hook{h}, env)
 	if res.Allowed {

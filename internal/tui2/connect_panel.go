@@ -23,7 +23,16 @@ var connectRawErrorMarks = []string{" Raw error: ", "。原始错误："}
 // do instead. connectSafeError shows its text verbatim (redacted): the
 // provider mapping would replace it with "Request failed. Please retry
 // shortly" and the raw tail that carried the reason is dropped (#6222 review).
-type ConnectRefusal struct{ Reason string }
+//
+// Reason is the English sentence and stays what Error() returns. Key is that
+// sentence as a catalog key with Args its placeholders, so the panel renders
+// the refusal in the interface language (#6232 A8b-1: zh users used to get
+// "删除失败：<English>"); with Key empty the Reason is shown as written.
+type ConnectRefusal struct {
+	Reason string
+	Key    string
+	Args   []any
+}
 
 func (e *ConnectRefusal) Error() string { return e.Reason }
 
@@ -42,7 +51,11 @@ func (s *Shell) connectSafeError(op, vendor, endpoint string, err error) string 
 	var refusal *ConnectRefusal
 	if errors.As(err, &refusal) && refusal != nil {
 		debug.Log("tui2-connect", "%s refused for %s/%s", op, vendor, endpoint)
-		return security.RedactForDisplay(strings.TrimSpace(refusal.Reason))
+		text := refusal.Reason
+		if refusal.Key != "" {
+			text = fmt.Sprintf(s.trUI(refusal.Key), refusal.Args...)
+		}
+		return security.RedactForDisplay(strings.TrimSpace(text))
 	}
 	debug.Log("tui2-connect", "%s failed for %s/%s", op, vendor, endpoint)
 	msg := s.userFacingError(err)

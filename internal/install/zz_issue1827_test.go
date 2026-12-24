@@ -1,6 +1,10 @@
 //go:build !windows
 
-// unix-only symbols (upsertPathBlockFor); a cross-platform redesign is D7 - excluding the file keeps the rest of the package's tests compiling on Windows.
+// Both tests exercise upsertPathBlockFor / pathMarkerStart, which exist only
+// in path_unix.go: Windows has no profile-file PATH block (path_windows.go
+// edits the user PATH through PowerShell instead), so there is nothing to
+// pin here on Windows. Every other test file in the package is untagged and
+// compiles and runs on Windows.
 
 package install
 

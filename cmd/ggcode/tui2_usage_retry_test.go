@@ -49,7 +49,7 @@ func usageRetryTestConfig() *config.Config {
 // drops it for the panel's refresh - except while a 429 Retry-After is running.
 func TestOpenTUIUsageRetryDropsCachedFailureButHonorsRetryAfter(t *testing.T) {
 	probe := &usageRetryProbe{}
-	usage.DefaultService().Register(probe)
+	registerUsageProbe(t, probe)
 	cfg := usageRetryTestConfig()
 
 	infos := openTUIUsageInfos(cfg, usageSelectionFor(cfg, nil))
@@ -81,6 +81,20 @@ func TestOpenTUIUsageRetryDropsCachedFailureButHonorsRetryAfter(t *testing.T) {
 	openTUIUsageRetry(&config.Config{}, usageSelection{})
 }
 
+// registerUsageProbe registers p on the shared default service and drops the
+// vendor's cached result on both sides of the test. The service caches an
+// answer for 3 min (45 s for a failure), so under -count=N the second run's
+// fresh probe was never called: the first run's cache answered first and the
+// call counters read 0. Invalidate is the live API for that; the cleanup
+// keeps this test's entries from leaking into the next one.
+func registerUsageProbe(t *testing.T, p usage.Probe) {
+	t.Helper()
+	svc := usage.DefaultService()
+	svc.Register(p)
+	svc.Invalidate(p.Vendor())
+	t.Cleanup(func() { svc.Invalidate(p.Vendor()) })
+}
+
 // usageSessionProbe stands for the restored session's vendor; a vendor of its
 // own keeps the shared service's cache from coupling this test to the one above.
 type usageSessionProbe struct{ calls atomic.Int32 }
@@ -103,7 +117,7 @@ func (p *usageSessionProbe) Fetch(ctx context.Context, baseURL, apiKey string) (
 // the global default vendor's quota beside a session talking to another one.
 func TestOpenTUIUsageInfosProbeTheSessionProviderNotTheConfigDefault(t *testing.T) {
 	probe := &usageSessionProbe{}
-	usage.DefaultService().Register(probe)
+	registerUsageProbe(t, probe)
 	cfg := usageRetryTestConfig()
 	cfg.Vendors["usage-session-test"] = config.VendorConfig{
 		Endpoints: map[string]config.EndpointConfig{
@@ -177,8 +191,8 @@ func (p *usageCfgProbe) Fetch(ctx context.Context, baseURL, apiKey string) (*usa
 // the retry hook must re-probe that same vendor.
 func TestOpenTUIUsageInfosFallBackToTheConfiguredSelectionWhenTheSessionCannotResolve(t *testing.T) {
 	probe := &usageCfgProbe{}
-	usage.DefaultService().Register(probe)
-	usage.DefaultService().Register(&usageSessionProbe{})
+	registerUsageProbe(t, probe)
+	registerUsageProbe(t, &usageSessionProbe{})
 	cfg := usageRetryTestConfig()
 	cfg.Vendor, cfg.Endpoint = "usage-cfg-test", "e"
 	cfg.Vendors["usage-cfg-test"] = config.VendorConfig{

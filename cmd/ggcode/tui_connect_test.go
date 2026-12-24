@@ -489,6 +489,22 @@ func TestConnectDiscoverAppendsModelsAndPersists(t *testing.T) {
 }
 
 func TestConnectRemoveRefusesActiveAndClearsKeysEnv(t *testing.T) {
+	// D7 (#6232 A8b-1): every refusal carries its catalog key and args so
+	// the /connect panel renders it in the interface language; Error() keeps
+	// the English sentence for every other caller.
+	assertRefusalKey := func(err error) {
+		t.Helper()
+		var r *tui2.ConnectRefusal
+		if !errors.As(err, &r) || r == nil {
+			t.Fatalf("refusal = %T (%v), want *tui2.ConnectRefusal", err, err)
+		}
+		if r.Key == "" || len(r.Args) == 0 || !strings.HasSuffix(r.Key, "switch with /model first") {
+			t.Fatalf("refusal key/args = %q / %v, want the catalog sentence with its placeholders", r.Key, r.Args)
+		}
+		if got := fmt.Sprintf(r.Key, r.Args...); got != r.Reason {
+			t.Fatalf("fmt.Sprintf(key, args...) = %q, want Reason %q", got, r.Reason)
+		}
+	}
 	fv := newConnectFakeVendor(t)
 	c, cfg, home, _ := newConnectTestHost(t, fv, "sk-default-KEY")
 	if err := cfg.AddEndpoint("fakeco", "eu", "openai", fv.server.URL+"/v1", "sk-eu-KEY"); err != nil {
@@ -505,8 +521,11 @@ func TestConnectRemoveRefusesActiveAndClearsKeysEnv(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal == nil {
 		t.Fatalf("the active-endpoint refusal = %T (%v), want *tui2.ConnectRefusal so the panel shows the reason", err, err)
 	}
+	assertRefusalKey(err)
 	if err := c.remove("vendor", "fakeco", ""); err == nil {
 		t.Fatal("removing the active vendor must be refused")
+	} else {
+		assertRefusalKey(err)
 	}
 	// A session-scoped run keeps its own endpoint even when it is not the
 	// config's active one (applySessionProvider): deleting it - or its vendor -
@@ -521,8 +540,11 @@ func TestConnectRemoveRefusesActiveAndClearsKeysEnv(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal == nil {
 		t.Fatalf("the session refusal = %T (%v), want *tui2.ConnectRefusal so the panel shows the reason", err, err)
 	}
+	assertRefusalKey(err)
 	if err := c.remove("vendor", "fakeco", ""); err == nil || !strings.Contains(err.Error(), "/model") {
 		t.Fatalf("removing the session's (also active) vendor = %v, want a refusal pointing at /model", err)
+	} else {
+		assertRefusalKey(err)
 	}
 	if _, ok := cfg.Vendors["fakeco"].Endpoints["eu"]; !ok {
 		t.Fatal("the refused delete removed eu anyway")

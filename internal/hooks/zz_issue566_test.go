@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/hooks/hooktest"
 )
 
 func TestIssue566_ShellQuote(t *testing.T) {
@@ -56,7 +58,7 @@ func TestIssue566_TruncateHookEnv(t *testing.T) {
 
 func TestIssue566_EnvNotTruncatedForNormalSize(t *testing.T) {
 	rawInput := `{"file_path":"/tmp/some file.txt","content":"hello"}`
-	h := Hook{Command: `test "$GGCODE_RAW_INPUT" != "" && test "$GGCODE_RAW_INPUT_TRUNCATED" = ""`}
+	h := Hook{Command: hookCmd(t, "env-ne", "GGCODE_RAW_INPUT", "", hooktest.And, "env-eq", "GGCODE_RAW_INPUT_TRUNCATED", "")}
 	env := HookEnv{
 		Event:    EventPreToolUse,
 		ToolName: "write_file",
@@ -73,7 +75,7 @@ func TestIssue566_LargeRawInputDoesNotBreakHookExec(t *testing.T) {
 		t.Skip("spawns a shell process")
 	}
 	big := strings.Repeat("x", 1024*1024)
-	h := Hook{Command: `test "$GGCODE_RAW_INPUT_TRUNCATED" = "1" && test ${#GGCODE_RAW_INPUT} -le 65536 && echo ok`}
+	h := Hook{Command: hookCmd(t, "env-eq", "GGCODE_RAW_INPUT_TRUNCATED", "1", hooktest.And, "env-max", "GGCODE_RAW_INPUT", 65536, hooktest.And, "echo", "ok")}
 	env := HookEnv{
 		Event:    EventPreToolUse,
 		ToolName: "write_file",
@@ -99,7 +101,7 @@ func TestIssue566_SpecialCharPathNotMisblocked(t *testing.T) {
 		t.Fatalf("write file: %v", err)
 	}
 
-	h := Hook{Command: `cat $FILE_PATH > /dev/null && echo seen`}
+	h := Hook{Command: hookCmd(t, "read-file", hooktest.Raw("$FILE_PATH"), hooktest.And, "echo", "seen")}
 	env := HookEnv{
 		Event:    EventPreToolUse,
 		ToolName: "edit_file",
@@ -122,7 +124,7 @@ func TestIssue566_RawInputInjectionNeutralized(t *testing.T) {
 	sentinel := dir + "/pwned566"
 	_ = os.Remove(sentinel)
 	malicious := "}; touch " + sentinel + " #"
-	h := Hook{Command: `printf '%s' "$RAW_INPUT" > /dev/null`}
+	h := Hook{Command: hookCmd(t, "arg-length", hooktest.Raw("$RAW_INPUT"))}
 	env := HookEnv{
 		Event:    EventPreToolUse,
 		ToolName: "write_file",

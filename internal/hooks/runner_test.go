@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/hooks/hooktest"
 )
 
 func TestMatchTool_SimpleName(t *testing.T) {
@@ -67,7 +69,7 @@ func TestExtractFilePath(t *testing.T) {
 func TestRunPreHooks_BlockOnExit2(t *testing.T) {
 	h := Hook{
 		Match:   "run_command(rm *)",
-		Command: "exit 2",
+		Command: hookCmd(t, "exit", 2),
 	}
 	env := HookEnv{ToolName: "run_command", RawInput: `{"command":"rm -rf /tmp/test"}`}
 	result := RunPreHooks([]Hook{h}, env)
@@ -79,7 +81,7 @@ func TestRunPreHooks_BlockOnExit2(t *testing.T) {
 func TestRunPreHooks_PassThrough(t *testing.T) {
 	h := Hook{
 		Match:   "write_file",
-		Command: "echo 'running pre hook'",
+		Command: hookCmd(t, "echo", "running pre hook"),
 	}
 	env := HookEnv{ToolName: "write_file", RawInput: `{}`}
 	result := RunPreHooks([]Hook{h}, env)
@@ -91,7 +93,7 @@ func TestRunPreHooks_PassThrough(t *testing.T) {
 func TestRunPreHooks_NoMatch(t *testing.T) {
 	h := Hook{
 		Match:   "write_file",
-		Command: "exit 2",
+		Command: hookCmd(t, "exit", 2),
 	}
 	env := HookEnv{ToolName: "read_file", RawInput: `{}`}
 	result := RunPreHooks([]Hook{h}, env)
@@ -103,7 +105,7 @@ func TestRunPreHooks_NoMatch(t *testing.T) {
 func TestRunPostHooks_InjectOutput(t *testing.T) {
 	h := Hook{
 		Match:        "write_file",
-		Command:      "echo 'formatted successfully'",
+		Command:      hookCmd(t, "echo", "formatted successfully"),
 		InjectOutput: true,
 	}
 	env := HookEnv{ToolName: "write_file", RawInput: `{}`}
@@ -119,7 +121,7 @@ func TestRunPostHooks_InjectOutput(t *testing.T) {
 func TestRunPostHooks_NoInject(t *testing.T) {
 	h := Hook{
 		Match:        "write_file",
-		Command:      "echo 'formatted successfully'",
+		Command:      hookCmd(t, "echo", "formatted successfully"),
 		InjectOutput: false,
 	}
 	env := HookEnv{ToolName: "write_file", RawInput: `{}`}
@@ -132,7 +134,7 @@ func TestRunPostHooks_NoInject(t *testing.T) {
 func TestRunPostHooks_ToolResultFields(t *testing.T) {
 	h := Hook{
 		Match:        "run_command",
-		Command:      "echo \"${TOOL_SUCCESS}|${TOOL_ERROR}|${TOOL_DURATION}\"",
+		Command:      hookCmd(t, "echo", hooktest.Raw("$TOOL_SUCCESS"), "|", hooktest.Raw("$TOOL_ERROR"), "|", hooktest.Raw("$TOOL_DURATION")),
 		InjectOutput: true,
 	}
 	env := HookEnv{
@@ -157,7 +159,7 @@ func TestRunPostHooks_ToolResultFields(t *testing.T) {
 func TestRunPostHooks_EnvVars(t *testing.T) {
 	h := Hook{
 		Match:        "run_command",
-		Command:      "echo $GGCODE_TOOL_SUCCESS:$GGCODE_TOOL_NAME",
+		Command:      hookCmd(t, "printenv", "GGCODE_TOOL_SUCCESS", "GGCODE_TOOL_NAME"),
 		InjectOutput: true,
 	}
 	env := HookEnv{
@@ -176,9 +178,9 @@ func TestRunPostHooks_EnvVars(t *testing.T) {
 
 func TestRunPreHooks_MultipleHooks(t *testing.T) {
 	hooks := []Hook{
-		{Match: "write_file", Command: "echo first"},
-		{Match: "write_file", Command: "exit 2"},
-		{Match: "write_file", Command: "echo should-not-run"},
+		{Match: "write_file", Command: hookCmd(t, "echo", "first")},
+		{Match: "write_file", Command: hookCmd(t, "exit", 2)},
+		{Match: "write_file", Command: hookCmd(t, "echo", "should-not-run")},
 	}
 	env := HookEnv{ToolName: "write_file", RawInput: `{}`}
 	result := RunPreHooks(hooks, env)
@@ -189,9 +191,9 @@ func TestRunPreHooks_MultipleHooks(t *testing.T) {
 
 func TestRunPostHooks_MultipleInject(t *testing.T) {
 	hooks := []Hook{
-		{Match: "write_file", Command: "echo first", InjectOutput: true},
-		{Match: "write_file", Command: "echo second", InjectOutput: true},
-		{Match: "write_file", Command: "echo no-inject", InjectOutput: false},
+		{Match: "write_file", Command: hookCmd(t, "echo", "first"), InjectOutput: true},
+		{Match: "write_file", Command: hookCmd(t, "echo", "second"), InjectOutput: true},
+		{Match: "write_file", Command: hookCmd(t, "echo", "no-inject"), InjectOutput: false},
 	}
 	env := HookEnv{ToolName: "write_file", RawInput: `{}`}
 	result := RunPostHooks(hooks, env)
@@ -212,7 +214,7 @@ func TestHookContextCancellation(t *testing.T) {
 
 	h := Hook{
 		Match:   "*",
-		Command: "sleep 30 && echo done",
+		Command: hookCmd(t, "sleep", "30s"),
 	}
 	env := HookEnv{
 		ToolName: "run_command",
@@ -233,7 +235,7 @@ func TestHookContextCancellation(t *testing.T) {
 func TestHookNilContextBackwardCompat(t *testing.T) {
 	h := Hook{
 		Match:   "write_file",
-		Command: "echo ok",
+		Command: hookCmd(t, "echo", "ok"),
 	}
 	env := HookEnv{
 		ToolName: "write_file",

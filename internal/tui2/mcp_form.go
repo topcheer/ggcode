@@ -284,11 +284,13 @@ func (s *Shell) saveMCPForm(st *mcpFormState) {
 		return
 	}
 	st.dlg.Close()
+	// The toasts carry a server name, so they go through trUI with the %s
+	// key; SetStatus runs trUI on its text itself.
 	if st.editName == "" {
-		s.toast("Created MCP server "+cfg.Name, s.theme.Success)
+		s.toast(fmt.Sprintf(s.trUI("Created MCP server %s"), cfg.Name), s.theme.Success)
 		s.SetStatus("MCP server created")
 	} else {
-		s.toast("Updated MCP server "+cfg.Name, s.theme.Success)
+		s.toast(fmt.Sprintf(s.trUI("Updated MCP server %s"), cfg.Name), s.theme.Success)
 		s.SetStatus("MCP server updated")
 	}
 }

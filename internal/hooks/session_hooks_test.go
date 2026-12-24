@@ -8,7 +8,7 @@ import (
 )
 
 func TestSessionStartHookBlocking(t *testing.T) {
-	cfg := HookConfig{OnSessionStart: []Hook{{Match: "*", Command: "echo locked >&2; exit 2"}}}
+	cfg := HookConfig{OnSessionStart: []Hook{{Match: "*", Command: hookCmd(t, "stderr-exit", 2, "locked")}}}
 	res := RunSessionStartHooks(cfg, HookEnv{SessionSource: "startup"})
 	if res.Allowed {
 		t.Fatal("expected on_session_start exit 2 to block")
@@ -19,7 +19,7 @@ func TestSessionStartHookBlocking(t *testing.T) {
 }
 
 func TestSessionStartHookOutputCollected(t *testing.T) {
-	cfg := HookConfig{OnSessionStart: []Hook{{Match: "*", Command: "echo branch: main"}}}
+	cfg := HookConfig{OnSessionStart: []Hook{{Match: "*", Command: hookCmd(t, "echo", "branch: main")}}}
 	res := RunSessionStartHooks(cfg, HookEnv{})
 	if !res.Allowed {
 		t.Fatalf("non-blocking hook must allow, output = %q", res.Output)
@@ -30,7 +30,7 @@ func TestSessionStartHookOutputCollected(t *testing.T) {
 }
 
 func TestSessionStartSourceEnvVar(t *testing.T) {
-	cfg := HookConfig{OnSessionStart: []Hook{{Match: "*", Command: "echo $GGCODE_SESSION_SOURCE"}}}
+	cfg := HookConfig{OnSessionStart: []Hook{{Match: "*", Command: hookCmd(t, "getenv", "GGCODE_SESSION_SOURCE")}}}
 	res := RunSessionStartHooks(cfg, HookEnv{SessionSource: "resume"})
 	if got := strings.TrimSpace(res.Output); got != "resume" {
 		t.Fatalf("GGCODE_SESSION_SOURCE = %q, want resume", got)
@@ -40,7 +40,7 @@ func TestSessionStartSourceEnvVar(t *testing.T) {
 func TestSessionEndHookRunsSynchronously(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "ended")
-	cfg := HookConfig{OnSessionEnd: []Hook{{Match: "*", Command: "touch ended"}}}
+	cfg := HookConfig{OnSessionEnd: []Hook{{Match: "*", Command: hookCmd(t, "touch", "ended")}}}
 	res := RunSessionEndHooks(cfg, HookEnv{WorkingDir: dir, SessionEndReason: "exit"})
 	if res.Err != nil {
 		t.Fatalf("on_session_end hook error: %v", res.Err)
@@ -51,7 +51,7 @@ func TestSessionEndHookRunsSynchronously(t *testing.T) {
 }
 
 func TestSessionEndIsNotBlocking(t *testing.T) {
-	cfg := HookConfig{OnSessionEnd: []Hook{{Match: "*", Command: "echo nope >&2; exit 2"}}}
+	cfg := HookConfig{OnSessionEnd: []Hook{{Match: "*", Command: hookCmd(t, "stderr-exit", 2, "nope")}}}
 	res := RunSessionEndHooks(cfg, HookEnv{SessionEndReason: "exit"})
 	if !res.Allowed {
 		t.Fatal("on_session_end must not block; a verdict cannot stop the exit")

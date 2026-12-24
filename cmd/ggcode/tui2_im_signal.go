@@ -36,7 +36,15 @@ func signalDaemonCheckOpenTUI(baseURL string) error {
 // exec.LookPath("docker") - the one place tui2's Signal form needs os/exec,
 // kept here so tui2 never imports it.
 func signalDaemonDockerAvailableOpenTUI() bool {
-	_, err := exec.LookPath("docker")
+	return dockerAvailable(exec.LookPath)
+}
+
+// dockerAvailable is signalDaemonDockerAvailableOpenTUI with the lookup
+// exposed, so the name it asks for and its error handling are testable
+// without a PATH fixture (the real-PATH test still covers LookPath itself,
+// per OS).
+func dockerAvailable(lookPath func(string) (string, error)) bool {
+	_, err := lookPath("docker")
 	return err == nil
 }
 

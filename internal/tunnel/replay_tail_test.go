@@ -300,3 +300,100 @@ func TestBrokerTrustedReconnectIgnoresJoinBounds(t *testing.T) {
 		t.Fatalf("expected the live event to continue the relay history, got %+v", msgs)
 	}
 }
+
+// hasType reports whether msgs carries a frame of the given type.
+func hasType(msgs []GatewayMessage, typ string) bool {
+	for _, m := range msgs {
+		if m.Type == typ {
+			return true
+		}
+	}
+	return false
+}
+
+// D7 (D4 M14 pin gap, PR #6233 review rounds 1-2): a trusted plan's suffix is
+// empty, so the diverted trusted path replays nothing - and with a snapshot
+// provider set the generic path would otherwise emit snapshot_reset plus a
+// snapshot. Two arms, both with a provider whose snapshot has history:
+//
+//   - seeded trusted reconnect: the short-circuit before the replay goroutine
+//     emits no frame at all (no session_info / active_session / replay_done),
+//     and a live event then continues the relay history;
+//   - unseeded fresh join whose relay history is complete: the in-goroutine
+//     trusted branch sends replay_done and seeds the projection, without
+//     snapshot_reset and without the snapshot.
+func TestBrokerTrustedReconnectSendsReplayDoneWithoutSnapshotReset(t *testing.T) {
+	provider := func() BrokerSnapshot {
+		return BrokerSnapshot{
+			SessionInfo: SessionInfoData{Workspace: "/tmp/project", Version: "dev"},
+			History:     []HistoryEntry{{Role: "user", Content: "hello from the snapshot"}},
+		}
+	}
+	trustedConnect := func(b *Broker, events []GatewayMessage) {
+		b.handleRelayConnected(RelayConnectedState{
+			Role:           "client",
+			SessionID:      "sess-local",
+			AuthorityEpoch: b.AuthorityEpoch(),
+			HistoryCount:   len(events),
+			LastEventID:    events[len(events)-1].EventID,
+			ProjectionHash: ProjectionHash(events),
+		})
+	}
+
+	t.Run("seeded trusted reconnect replays nothing", func(t *testing.T) {
+		b, d := newBrokerForTest()
+		defer b.Stop()
+		b.sessionID = "sess-local"
+		b.clientProjectionSeeded.Store(true)
+		events := syntheticReplayEvents(5, "chunk")
+		b.SetReplayProvider(func() []GatewayMessage { return events })
+		b.SetSnapshotProvider(provider)
+
+		trustedConnect(b, events)
+		b.waitProjectionSync()
+		if msgs := d.drain(); len(msgs) != 0 {
+			t.Fatalf("a seeded trusted reconnect must emit no frame (no session_info / active_session / snapshot_reset / snapshot / replay_done), got %v", msgTypes(msgs))
+		}
+		b.PushSystemMessage("still here")
+		time.Sleep(50 * time.Millisecond)
+		msgs := d.drain()
+		if len(msgs) != 1 || msgs[0].EventID != "ev-000000006" {
+			t.Fatalf("expected the live event to continue the relay history, got %+v", msgs)
+		}
+	})
+
+	t.Run("fresh trusted join sends replay_done without a snapshot reset", func(t *testing.T) {
+		b, d := newBrokerForTest()
+		defer b.Stop()
+		b.sessionID = "sess-local"
+		events := syntheticReplayEvents(5, "chunk")
+		b.SetReplayProvider(func() []GatewayMessage { return events })
+		b.SetSnapshotProvider(provider)
+
+		trustedConnect(b, events)
+		b.waitProjectionSync()
+		msgs := d.drain()
+		if !hasType(msgs, EventReplayDone) {
+			t.Fatalf("a trusted fresh join must end with replay_done, got %v", msgTypes(msgs))
+		}
+		if hasType(msgs, EventSnapshotReset) {
+			t.Fatalf("a trusted fresh join must not reset the projection, got %v", msgTypes(msgs))
+		}
+		for _, m := range msgs {
+			if strings.Contains(string(m.Data), "hello from the snapshot") {
+				t.Fatalf("a trusted fresh join must not send the snapshot, got %s", m.Data)
+			}
+		}
+		if !b.clientProjectionSeeded.Load() {
+			t.Fatal("the trusted branch must seed the client projection")
+		}
+	})
+}
+
+func msgTypes(msgs []GatewayMessage) []string {
+	out := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, m.Type)
+	}
+	return out
+}

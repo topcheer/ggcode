@@ -1794,7 +1794,10 @@ func warnRepairedSelection(oldVendor, oldEndpoint, newVendor, newEndpoint string
 // the (path, key, what) triples already recorded: a config that still carries
 // the key warns on stderr on every Load - hot reloads included - but is
 // appended to notes only the first time, so the slice never grows past the
-// startup drain.
+// startup drain. seen is deliberately never cleared: a removed key cannot
+// "come back" except by being written to the file again, which is the same
+// notice, not a new one; the map stays bounded by the distinct
+// (path, key, what) triples Load has seen.
 var removedKeyNotices struct {
 	sync.Mutex
 	notes []string

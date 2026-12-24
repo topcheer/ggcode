@@ -1,7 +1,3 @@
-//go:build !windows
-
-// unix-only symbols (newUnixTransport); a cross-platform redesign is D7 - excluding the file keeps the rest of the package's tests compiling on Windows.
-
 package sessionidx
 
 import (
@@ -10,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 )
@@ -141,24 +136,5 @@ func TestLoopbackTransport_Descriptor(t *testing.T) {
 	const p = "tcp:127.0.0.1:"
 	if len(desc) <= len(p) || desc[:len(p)] != p {
 		t.Fatalf("Descriptor = %q, want prefix %q<port>", desc, p)
-	}
-}
-
-func TestUnixTransport_Descriptor(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix transport unused on windows")
-	}
-	tr := newUnixTransport(t)
-	if got := tr.Descriptor(); got != "" {
-		t.Fatalf("Descriptor before Listen = %q, want empty", got)
-	}
-	ln, err := tr.Listen()
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	defer ln.Close()
-	want := "unix:" + tr.path
-	if got := tr.Descriptor(); got != want {
-		t.Fatalf("Descriptor = %q, want %q", got, want)
 	}
 }

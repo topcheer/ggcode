@@ -57,8 +57,15 @@ type InteractiveRuntimeCore struct {
 	// sessionIndex and memReclaimStop belong to this core's build, not to
 	// the process: a front-end that rebuilds the core in-process must stop
 	// them (ReleaseForRebuild), or every rebuild leaks their loops.
-	sessionIndex   *sessionidx.Manager
-	memReclaimStop func()
+	sessionIndex *sessionidx.Manager
+	// sessionIndexStarted closes once the goroutine running Start has
+	// returned - i.e. after Start spawned the loop and janitor that Stop's
+	// Wait covers. ReleaseForRebuild waits on it before Stop: a Stop that
+	// lands earlier sees the WaitGroup at zero and returns while Start is
+	// still mutating the manager (the -race between the sessionidxStart
+	// goroutine and ReleaseForRebuild).
+	sessionIndexStarted chan struct{}
+	memReclaimStop      func()
 
 	samplingProvider provider.Provider
 }
@@ -149,6 +156,7 @@ func BuildInteractiveRuntimeCore(cfg *config.Config, workingDir string, policy p
 	// Session-recall index: own-session writes + sibling-session read-only
 	// aggregation (background prewarm; refresh cadence per manager defaults).
 	var sessionIndex *sessionidx.Manager
+	var sessionIndexStarted chan struct{}
 	var memReclaimStop func()
 	if sessDir, err := session.DefaultDir(); err == nil {
 		home := filepath.Join(config.HomeDir(), ".ggcode")
@@ -159,8 +167,16 @@ func BuildInteractiveRuntimeCore(cfg *config.Config, workingDir string, policy p
 		// the socket. Host unreachable -> legacy local build at Start.
 		idxMgr.SetSelfProbe(func() bool { return sessionidxd.ProbeAlive(home) })
 		registry.SetSessionIndex(idxMgr)
-		safego.Go("agentruntime.sessionidxStart", idxMgr.Start)
+		// Start does disk work before it spawns anything; hand the completion
+		// off explicitly so ReleaseForRebuild never Stop()s a manager whose
+		// Start is still in flight (see sessionIndexStarted).
+		idxStarted := make(chan struct{})
+		safego.Go("agentruntime.sessionidxStart", func() {
+			defer close(idxStarted)
+			idxMgr.Start()
+		})
 		sessionIndex = idxMgr
+		sessionIndexStarted = idxStarted
 		// #5682: return freed heap to the OS on a slow conditional cadence
 		// (MADV_FREE pages otherwise pin RSS far above heap in-use).
 		memReclaimStop = memreclaim.Start()
@@ -209,22 +225,23 @@ func BuildInteractiveRuntimeCore(cfg *config.Config, workingDir string, policy p
 	th.SetP2PEnabled(webrtc.HostPeerFactory(), upgCfg)
 
 	*core = InteractiveRuntimeCore{
-		Registry:         registry,
-		MCPManager:       mcpMgr,
-		PluginManager:    pluginMgr,
-		GRPCPluginMgr:    grpcMgr,
-		AutoMemory:       autoMem,
-		ProjectAutoMem:   projectAutoMem,
-		SaveMemoryTool:   saveMemoryTool,
-		DeleteMemoryTool: deleteMemoryTool,
-		StartupAssets:    startupAssets,
-		StartupNotices:   notices,
-		CommandManager:   commandMgr,
-		Tunnel:           th,
-		configAccess:     cfgAccess,
-		workingDir:       workingDir,
-		sessionIndex:     sessionIndex,
-		memReclaimStop:   memReclaimStop,
+		Registry:            registry,
+		MCPManager:          mcpMgr,
+		PluginManager:       pluginMgr,
+		GRPCPluginMgr:       grpcMgr,
+		AutoMemory:          autoMem,
+		ProjectAutoMem:      projectAutoMem,
+		SaveMemoryTool:      saveMemoryTool,
+		DeleteMemoryTool:    deleteMemoryTool,
+		StartupAssets:       startupAssets,
+		StartupNotices:      notices,
+		CommandManager:      commandMgr,
+		Tunnel:              th,
+		configAccess:        cfgAccess,
+		workingDir:          workingDir,
+		sessionIndex:        sessionIndex,
+		sessionIndexStarted: sessionIndexStarted,
+		memReclaimStop:      memReclaimStop,
 	}
 	return core, nil
 }
@@ -313,8 +330,15 @@ func (c *InteractiveRuntimeCore) ReleaseForRebuild() {
 	}
 
 	if c.sessionIndex != nil {
+		// Stop's Wait only covers goroutines Start has already spawned; wait
+		// for the hand-off first, or a core released right after the build
+		// would race Start's disk work against Stop / the nil write.
+		if c.sessionIndexStarted != nil {
+			<-c.sessionIndexStarted
+		}
 		c.sessionIndex.Stop()
 		c.sessionIndex = nil
+		c.sessionIndexStarted = nil
 	}
 	if c.memReclaimStop != nil {
 		c.memReclaimStop()

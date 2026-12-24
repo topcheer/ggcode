@@ -1080,4 +1080,14 @@ var jaUIStrings = map[string]string{
 	"Language: ":                                           "言語: ",
 	"Language changed to %s (from remote)":                 "言語を %s に切り替えました (リモートから)",
 	"Language must be one of en, zh, zh-TW, ja, ko (the catalogs this interface renders).": "言語は en, zh, zh-TW, ja, ko のいずれかである必要があります (このインターフェースが描画するカタログ)。",
+	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
+	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s は現在アクティブなエンドポイントです。先に /model で切り替えてください",
+	"%s/%s is the endpoint of the current session - switch with /model first": "%s/%s は現在のセッションのエンドポイントです。先に /model で切り替えてください",
+	"%s is the active vendor - switch with /model first":                      "%s は現在アクティブなプロバイダーです。先に /model で切り替えてください",
+	"%s is the vendor of the current session - switch with /model first":      "%s は現在のセッションのプロバイダーです。先に /model で切り替えてください",
+	"Created MCP server %s": "MCP サーバー %s を作成しました",
+	"MCP server created":    "MCP サーバーを作成しました",
+	"Updated MCP server %s": "MCP サーバー %s を更新しました",
+	"MCP server updated":    "MCP サーバーを更新しました",
+	"## %s\n\nCurrent version: **%s**\n\nLatest version: **%s**\n\n%s": "## %s\n\n現在のバージョン: **%s**\n\n最新バージョン: **%s**\n\n%s",
 }

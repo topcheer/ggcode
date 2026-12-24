@@ -7,10 +7,11 @@ import (
 	"testing"
 )
 
-func writeMarkerHook(path string) Hook {
+func writeMarkerHook(t *testing.T, path string) Hook {
+	t.Helper()
 	return Hook{
 		Match:   "*",
-		Command: "echo fired >> " + shellQuote(path),
+		Command: hookCmd(t, "write", "fired", path),
 	}
 }
 
@@ -28,7 +29,7 @@ func readMarker(t *testing.T, path string) string {
 
 func TestDispatchPreCompactRunsSynchronously(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "marker.txt")
-	cfg := HookConfig{PreCompact: []Hook{writeMarkerHook(marker)}}
+	cfg := HookConfig{PreCompact: []Hook{writeMarkerHook(t, marker)}}
 
 	res := Dispatch(cfg, HookEnv{Event: EventPreCompact, TokenBefore: 100, CompactTrigger: "auto"})
 
@@ -43,7 +44,7 @@ func TestDispatchPreCompactRunsSynchronously(t *testing.T) {
 func TestDispatchPreCompactCannotBlock(t *testing.T) {
 	blocking := Hook{
 		Match:   "*",
-		Command: "echo 'no compaction' >&2; exit 2",
+		Command: hookCmd(t, "stderr-exit", 2, "no compaction"),
 	}
 	cfg := HookConfig{PreCompact: []Hook{blocking}}
 
@@ -56,7 +57,7 @@ func TestDispatchPreCompactCannotBlock(t *testing.T) {
 
 func TestDispatchPreCompactRoutesConfigNotOtherEvents(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "marker.txt")
-	cfg := HookConfig{PreCompact: []Hook{writeMarkerHook(marker)}}
+	cfg := HookConfig{PreCompact: []Hook{writeMarkerHook(t, marker)}}
 
 	Dispatch(cfg, HookEnv{Event: EventPreToolUse, ToolName: "write_file"})
 	if got := readMarker(t, marker); got != "" {
@@ -117,7 +118,7 @@ func TestValidateHooksPreCompact(t *testing.T) {
 
 func TestRunPreCompactHooksSetsEvent(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "marker.txt")
-	cfg := HookConfig{PreCompact: []Hook{writeMarkerHook(marker)}}
+	cfg := HookConfig{PreCompact: []Hook{writeMarkerHook(t, marker)}}
 
 	res := RunPreCompactHooks(cfg, HookEnv{TokenBefore: 7, CompactTrigger: "auto"})
 	if res.Err != nil {

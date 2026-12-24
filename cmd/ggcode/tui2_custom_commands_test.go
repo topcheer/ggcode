@@ -2,10 +2,12 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	commandspkg "github.com/topcheer/ggcode/internal/commands"
 	"github.com/topcheer/ggcode/internal/tui2"
@@ -27,17 +29,22 @@ func writeCommand(t *testing.T, dir, name, frontmatter, body string) {
 // unknown names fall through (audit F1, S1#86, S2#108, S6#65).
 func TestTUI2CustomCommandsCatalogOverRealManager(t *testing.T) {
 	t.Setenv("HOME", t.TempDir()) // skill_usage.json lives under HOME
+	// commands.RecordUsage debounces per skill name for a minute in
+	// process-global state (lastWriteByName) that this package cannot reset, so
+	// a fixed name is swallowed under -count=N and the file never appears under
+	// the second run's HOME. A name per run keeps the recording path honest.
+	name := fmt.Sprintf("deploy-%d", time.Now().UnixNano())
 	dir := t.TempDir()
-	writeCommand(t, dir, "deploy", "description: Deploy the app\nargument-hint: <target>\n", "Deploy the project to $ARGS from $DIR.\n")
+	writeCommand(t, dir, name, "description: Deploy the app\nargument-hint: <target>\n", "Deploy the project to $ARGS from $DIR.\n")
 	writeCommand(t, dir, "internal", "description: agent only\nuser-invocable: false\n", "Internal helper.\n")
 	mgr := commandspkg.NewManager(dir)
 	cat := newTUI2CustomCommands(mgr, func() string { return dir })
 
 	infos := cat.CustomCommands()
-	if len(infos) != 1 || infos[0].Name != "deploy" || infos[0].Description != "Deploy the app" || infos[0].ArgumentHint != "<target>" {
+	if len(infos) != 1 || infos[0].Name != name || infos[0].Description != "Deploy the app" || infos[0].ArgumentHint != "<target>" {
 		t.Fatalf("CustomCommands = %+v", infos)
 	}
-	got, err := cat.ExpandCustomCommand("deploy", "staging")
+	got, err := cat.ExpandCustomCommand(name, "staging")
 	if err != nil || got != "Deploy the project to staging from "+dir+"." {
 		t.Fatalf("ExpandCustomCommand = %q, %v", got, err)
 	}

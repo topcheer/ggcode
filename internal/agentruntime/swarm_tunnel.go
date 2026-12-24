@@ -113,6 +113,17 @@ func PushTunnelSwarmEventMapped(
 		if ev.Error != nil {
 			summary = resultText(ev.Error.Error())
 		}
+		// Never push an empty completion: an idle teammate with no Result and
+		// no Error (or a mapper that emptied both) would show hosts a blank
+		// "completed" row. tui2's mapper fallback (cmd/ggcode
+		// tui2_subagent_tunnel.go) covers its side; this path serves the rest.
+		if strings.TrimSpace(summary) == "" {
+			if ev.Error != nil {
+				summary = "failed"
+			} else {
+				summary = "finished without a final message"
+			}
+		}
 		broker.PushSubagentComplete(ev.TeammateID, ev.TeammateName, summary, success)
 
 	case "teammate_shutdown":

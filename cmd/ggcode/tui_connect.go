@@ -332,6 +332,14 @@ func (c *tuiConnect) save(in tui2.ConnectConfigInfo) error {
 // *tui2.ConnectRefusal naming the selection and pointing at /model: the
 // panel shows that reason as the delete error instead of the provider
 // fallback, which would drop the hint.
+// refusal is the host's reasoned "no" to a /connect delete: Reason is the
+// English sentence (Error()), Key/Args let the /connect panel render it in the
+// interface language (tui2.connectSafeError) instead of "删除失败：<English>"
+// (#6232 A8b-1). The keys live in all four tui2 catalogs.
+func refusal(format string, args ...any) *tui2.ConnectRefusal {
+	return &tui2.ConnectRefusal{Reason: fmt.Sprintf(format, args...), Key: format, Args: args}
+}
+
 func (c *tuiConnect) remove(kind, vendor, endpoint string) error {
 	if c == nil || c.cfg == nil {
 		return fmt.Errorf("config unavailable")
@@ -341,10 +349,10 @@ func (c *tuiConnect) remove(kind, vendor, endpoint string) error {
 	switch kind {
 	case "endpoint":
 		if cfg.Vendor == vendor && cfg.Endpoint == endpoint {
-			return &tui2.ConnectRefusal{Reason: fmt.Sprintf("%s/%s is the active endpoint - switch with /model first", vendor, endpoint)}
+			return refusal("%s/%s is the active endpoint - switch with /model first", vendor, endpoint)
 		}
 		if v, e, ok := c.sessionSelection(); ok && v == vendor && e == endpoint {
-			return &tui2.ConnectRefusal{Reason: fmt.Sprintf("%s/%s is the endpoint of the current session - switch with /model first", vendor, endpoint)}
+			return refusal("%s/%s is the endpoint of the current session - switch with /model first", vendor, endpoint)
 		}
 		if err = cfg.SetEndpointAPIKey(vendor, endpoint, "", false); err != nil {
 			break
@@ -352,10 +360,10 @@ func (c *tuiConnect) remove(kind, vendor, endpoint string) error {
 		err = cfg.RemoveEndpoint(vendor, endpoint)
 	case "vendor":
 		if cfg.Vendor == vendor {
-			return &tui2.ConnectRefusal{Reason: fmt.Sprintf("%s is the active vendor - switch with /model first", vendor)}
+			return refusal("%s is the active vendor - switch with /model first", vendor)
 		}
 		if v, _, ok := c.sessionSelection(); ok && v == vendor {
-			return &tui2.ConnectRefusal{Reason: fmt.Sprintf("%s is the vendor of the current session - switch with /model first", vendor)}
+			return refusal("%s is the vendor of the current session - switch with /model first", vendor)
 		}
 		err = cfg.RemoveVendor(vendor)
 	default:
@@ -493,9 +501,4 @@ func (c *tuiConnect) resyncProvider(vendor, endpoint string) error {
 		c.hub.SetModel(resolved.Model)
 	}
 	return nil
-}
-
-// connectCallbacks wires the five Options callbacks.
-func (c *tuiConnect) connectCallbacks() (func() []tui2.ConnectInfo, func(tui2.ConnectConfigInfo) error, func(string, string, string) error, func(string, string) (func() ([]string, error), error), func(string, string, []string) error) {
-	return c.infos, c.save, c.remove, c.discover, c.discovered
 }

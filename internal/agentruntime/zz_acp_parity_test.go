@@ -129,7 +129,11 @@ func TestWithoutSessionIndexHostTurnsTheElectionOff(t *testing.T) {
 	if core.Registry == nil || core.CommandManager == nil {
 		t.Fatal("the option must not change what the core builds")
 	}
-	core.Close()
+	// Not Close(): that is the process-final path (lsp.ShutdownAll is a
+	// one-shot) and must not run inside a test binary - a later run of
+	// TestReleaseForRebuildStopsCoreServicesAndKeepsLSP in the same process
+	// (-count=N) would otherwise find the LSP sessions shut down.
+	core.ReleaseForRebuild()
 }
 
 // A prompt hint that sends the model to a tool is only written when the
