@@ -72,6 +72,18 @@ func TestIssue566_ExpandHookTemplateQuotesForTheHookShell(t *testing.T) {
 	if a, b := expandHookTemplate(`x $FILE_PATH`, env, ""), expandHookTemplateFor(`x $FILE_PATH`, env, "", "sh"); a != b {
 		t.Errorf("expandHookTemplate = %q, POSIX form = %q", a, b)
 	}
+	// The brace form ${FILE_PATH} is the same placeholder through os.Expand
+	// (#6251 review item 4): it must get the shell's quoting too, under
+	// PowerShell as well as POSIX.
+	for shell, want := range map[string]string{
+		"powershell": `audit 'edit_file' '/tmp/it''s a file.txt' 'can''t' 'PreToolUse' true`,
+		"sh":         `audit 'edit_file' '/tmp/it'\''s a file.txt' 'can'\''t' 'PreToolUse' true`,
+	} {
+		got := expandHookTemplateFor(`audit ${TOOL_NAME} ${FILE_PATH} ${TOOL_ERROR} ${EVENT} ${TOOL_SUCCESS}`, env, "", shell)
+		if got != want {
+			t.Errorf("%s: brace-form expandHookTemplateFor = %q, want %q", shell, got, want)
+		}
+	}
 }
 
 func TestIssue566_TruncateHookEnv(t *testing.T) {
