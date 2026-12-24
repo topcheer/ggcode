@@ -1118,10 +1118,20 @@ var ruUIStrings = map[string]string{
 	"%s/%s is the endpoint of the current session - switch with /model first": "%s/%s - конечная точка текущей сессии, сначала переключитесь с помощью /model",
 	"%s is the active vendor - switch with /model first":                      "%s - активный провайдер, сначала переключитесь с помощью /model",
 	"%s is the vendor of the current session - switch with /model first":      "%s - провайдер текущей сессии, сначала переключитесь с помощью /model",
-	"Created MCP server %s": "Создан MCP-сервер %s",
-	"MCP server created":    "MCP-сервер создан",
-	"Updated MCP server %s": "Обновлён MCP-сервер %s",
-	"MCP server updated":    "MCP-сервер обновлён",
+	// L2b e1 (#6252): the host's other /connect sentences (cmd/ggcode/tui_connect.go hostSentence) -
+	// a config that could not be written, a vendor / endpoint that is not configured - rendered
+	// through the same ConnectRefusal keys as the refusals above.
+	"config unavailable":                                          "Конфигурация недоступна",
+	"vendor and endpoint names are required":                      "Необходимо указать имена провайдера и конечной точки",
+	"vendor %s added, but writing the config failed: %s":          "Провайдер %s добавлен, но записать конфигурацию не удалось: %s",
+	"key saved, but the live provider could not be refreshed: %s": "API-ключ сохранён, но обновить активного провайдера не удалось: %s",
+	"vendor %s is not configured":                                 "Провайдер %s не настроен",
+	"endpoint %s is not configured for vendor %s":                 "Конечная точка %s не настроена для провайдера %s",
+	"endpoint %s has no base_url configured":                      "Для конечной точки %s не задан base_url",
+	"Created MCP server %s":                                       "Создан MCP-сервер %s",
+	"MCP server created":                                          "MCP-сервер создан",
+	"Updated MCP server %s":                                       "Обновлён MCP-сервер %s",
+	"MCP server updated":                                          "MCP-сервер обновлён",
 	// L2b e3 (#6252): /mcp panel toasts and status lines (mcp_panel.go, mcp_form.go).
 	"MCP is unavailable in this session.": "MCP недоступен в этой сессии.",
 	"MCP unavailable":                     "MCP недоступен",

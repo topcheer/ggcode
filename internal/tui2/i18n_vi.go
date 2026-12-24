@@ -1118,10 +1118,20 @@ var viUIStrings = map[string]string{
 	"%s/%s is the endpoint of the current session - switch with /model first": "%s/%s là điểm cuối của phiên hiện tại - hãy chuyển bằng /model trước",
 	"%s is the active vendor - switch with /model first":                      "%s là nhà cung cấp đang hoạt động - hãy chuyển bằng /model trước",
 	"%s is the vendor of the current session - switch with /model first":      "%s là nhà cung cấp của phiên hiện tại - hãy chuyển bằng /model trước",
-	"Created MCP server %s": "Đã tạo máy chủ MCP %s",
-	"MCP server created":    "Đã tạo máy chủ MCP",
-	"Updated MCP server %s": "Đã cập nhật máy chủ MCP %s",
-	"MCP server updated":    "Đã cập nhật máy chủ MCP",
+	// L2b e1 (#6252): the host's other /connect sentences (cmd/ggcode/tui_connect.go hostSentence) -
+	// a config that could not be written, a vendor / endpoint that is not configured - rendered
+	// through the same ConnectRefusal keys as the refusals above.
+	"config unavailable":                                          "Cấu hình không khả dụng",
+	"vendor and endpoint names are required":                      "Tên nhà cung cấp và điểm cuối là bắt buộc",
+	"vendor %s added, but writing the config failed: %s":          "Đã thêm nhà cung cấp %s nhưng ghi cấu hình thất bại: %s",
+	"key saved, but the live provider could not be refreshed: %s": "Khóa API đã được lưu nhưng không thể làm mới nhà cung cấp đang dùng: %s",
+	"vendor %s is not configured":                                 "Nhà cung cấp %s chưa được cấu hình",
+	"endpoint %s is not configured for vendor %s":                 "Điểm cuối %s chưa được cấu hình cho nhà cung cấp %s",
+	"endpoint %s has no base_url configured":                      "Điểm cuối %s chưa cấu hình base_url",
+	"Created MCP server %s":                                       "Đã tạo máy chủ MCP %s",
+	"MCP server created":                                          "Đã tạo máy chủ MCP",
+	"Updated MCP server %s":                                       "Đã cập nhật máy chủ MCP %s",
+	"MCP server updated":                                          "Đã cập nhật máy chủ MCP",
 	// L2b e3 (#6252): /mcp panel toasts and status lines (mcp_panel.go, mcp_form.go).
 	"MCP is unavailable in this session.": "MCP không khả dụng trong phiên này.",
 	"MCP unavailable":                     "MCP không khả dụng",

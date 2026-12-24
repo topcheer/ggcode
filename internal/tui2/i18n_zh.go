@@ -1129,10 +1129,20 @@ var zhUIStrings = map[string]string{
 	"%s/%s is the endpoint of the current session - switch with /model first": "%s/%s 是当前会话的端点，请先用 /model 切换",
 	"%s is the active vendor - switch with /model first":                      "%s 是当前活动的服务商，请先用 /model 切换",
 	"%s is the vendor of the current session - switch with /model first":      "%s 是当前会话的服务商，请先用 /model 切换",
-	"Created MCP server %s": "已创建 MCP 服务器 %s",
-	"MCP server created":    "MCP 服务器已创建",
-	"Updated MCP server %s": "已更新 MCP 服务器 %s",
-	"MCP server updated":    "MCP 服务器已更新",
+	// L2b e1 (#6252): the host's other /connect sentences (cmd/ggcode/tui_connect.go hostSentence) -
+	// a config that could not be written, a vendor / endpoint that is not configured - rendered
+	// through the same ConnectRefusal keys as the refusals above.
+	"config unavailable":                                          "配置不可用",
+	"vendor and endpoint names are required":                      "必须填写服务商和端点名称",
+	"vendor %s added, but writing the config failed: %s":          "已添加服务商 %s，但写入配置失败：%s",
+	"key saved, but the live provider could not be refreshed: %s": "密钥已保存，但无法刷新当前服务商：%s",
+	"vendor %s is not configured":                                 "服务商 %s 未配置",
+	"endpoint %s is not configured for vendor %s":                 "端点 %s 未在服务商 %s 下配置",
+	"endpoint %s has no base_url configured":                      "端点 %s 未配置 base_url",
+	"Created MCP server %s":                                       "已创建 MCP 服务器 %s",
+	"MCP server created":                                          "MCP 服务器已创建",
+	"Updated MCP server %s":                                       "已更新 MCP 服务器 %s",
+	"MCP server updated":                                          "MCP 服务器已更新",
 	// L2b e3 (#6252): /mcp panel toasts and status lines (mcp_panel.go, mcp_form.go).
 	"MCP is unavailable in this session.": "当前会话无法使用 MCP。",
 	"MCP unavailable":                     "MCP 不可用",

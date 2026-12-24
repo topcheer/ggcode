@@ -731,3 +731,97 @@ func TestConnectSaveModelsLimitsAndURL(t *testing.T) {
 		t.Fatal("nil host rows must be nil")
 	}
 }
+
+// connectSentenceKey is the catalog key of a host error when the host handed
+// the page a sentence (a *tui2.ConnectRefusal), "" for a plain error.
+func connectSentenceKey(err error) string {
+	var refusal *tui2.ConnectRefusal
+	if errors.As(err, &refusal) && refusal != nil {
+		return refusal.Key
+	}
+	return ""
+}
+
+// L2b e1 (#6252): the host's seven user-facing sentences that are not refusals
+// - a config that could not be written, a live provider that could not be
+// refreshed, a vendor / endpoint that is not configured, names left blank -
+// reach the page as *tui2.ConnectRefusal carrying the catalog key, so the
+// panel renders them in the interface language (tui2.connectSafeError)
+// instead of "<op> failed: <English>". Reason stays the full English sentence
+// for Error(). Mutation: any site back to fmt.Errorf -> its row fails.
+func TestConnectHostSentencesCarryCatalogKeys(t *testing.T) {
+	fv := newConnectFakeVendor(t)
+	c, cfg, _, _ := newConnectTestHost(t, fv, "")
+	// config unavailable: four sites, one key.
+	for name, err := range map[string]error{
+		"save":       (&tuiConnect{}).save(tui2.ConnectConfigInfo{Mode: "key"}),
+		"remove":     (&tuiConnect{}).remove("endpoint", "fakeco", "default"),
+		"discover":   func() error { _, err := (*tuiConnect)(nil).discover("fakeco", "default"); return err }(),
+		"discovered": (*tuiConnect)(nil).discovered("fakeco", "default", nil),
+	} {
+		if got := connectSentenceKey(err); got != "config unavailable" {
+			t.Errorf("%s without a config: key = %q, err = %v, want config unavailable", name, got, err)
+		}
+	}
+	// Blank names on the vendor form (the form validates first; the host
+	// still answers with a sentence).
+	err := c.save(tui2.ConnectConfigInfo{Mode: "vendor", Vendor: "  ", Endpoint: ""})
+	if got := connectSentenceKey(err); got != "vendor and endpoint names are required" {
+		t.Fatalf("blank names: key = %q, err = %v", got, err)
+	}
+	// The vendor was added in memory but the YAML write failed.
+	cfg.FilePath = "" // Save() refuses: the write cannot reach a file
+	err = c.save(tui2.ConnectConfigInfo{Mode: "vendor", Vendor: "newco", VendorName: "New Vendor", Endpoint: "default",
+		Protocol: "openai", BaseURL: fv.server.URL + "/v1"})
+	if got := connectSentenceKey(err); got != "vendor %s added, but writing the config failed: %s" {
+		t.Fatalf("failed config write: key = %q, err = %v", got, err)
+	}
+	var refusal *tui2.ConnectRefusal
+	if !errors.As(err, &refusal) || len(refusal.Args) != 2 || refusal.Args[0] != "newco" {
+		t.Fatalf("failed config write: refusal = %+v", refusal)
+	}
+	if want := "vendor newco added, but writing the config failed: "; !strings.HasPrefix(refusal.Reason, want) {
+		t.Fatalf("Reason = %q, want prefix %q", refusal.Reason, want)
+	}
+	// The key was saved but the live provider could not be refreshed: with
+	// the active selection on the endpoint and an agent to resync, clearing
+	// the key leaves the selection without one.
+	c, cfg, _, _ = newConnectTestHost(t, fv, "sk-KEY")
+	if err := cfg.SetActiveSelection("fakeco", "default", "model-a"); err != nil {
+		t.Fatalf("SetActiveSelection: %v", err)
+	}
+	c.ag = &agent.Agent{} // nonzero, so resyncProvider resolves the selection
+	err = c.save(tui2.ConnectConfigInfo{Mode: "key", Vendor: "fakeco", Endpoint: "default", ClearKey: true})
+	if got := connectSentenceKey(err); got != "key saved, but the live provider could not be refreshed: %s" {
+		t.Fatalf("cleared key: key = %q, err = %v", got, err)
+	}
+	if errors.As(err, &refusal) && !strings.Contains(refusal.Reason, "no api key configured") {
+		t.Fatalf("Reason = %q, want the resolver's error in the sentence", refusal.Reason)
+	}
+	// Model discovery for an endpoint that is not configured (the discovery
+	// trio; the page shows them as "Discovery failed: ...").
+	if err := cfg.AddEndpoint("fakeco", "bare", "openai", "", ""); err != nil {
+		t.Fatalf("AddEndpoint bare: %v", err)
+	}
+	for _, tc := range []struct {
+		vendor, endpoint, key string
+	}{
+		{"ghost", "default", "vendor %s is not configured"},
+		{"fakeco", "nope", "endpoint %s is not configured for vendor %s"},
+		{"fakeco", "bare", "endpoint %s has no base_url configured"},
+	} {
+		_, err := c.resolveForDiscovery(tc.vendor, tc.endpoint)
+		if got := connectSentenceKey(err); got != tc.key {
+			t.Errorf("resolveForDiscovery(%s/%s): key = %q, err = %v, want %q", tc.vendor, tc.endpoint, got, err, tc.key)
+		}
+	}
+	// discover() hands the page the same sentence (the form-less path).
+	_, err = c.discover("ghost", "default")
+	if got := connectSentenceKey(err); got != "vendor %s is not configured" {
+		t.Fatalf("discover for an unknown vendor: key = %q, err = %v", got, err)
+	}
+	// A programming error stays a plain error.
+	if got := connectSentenceKey(c.remove("bogus", "fakeco", "default")); got != "" {
+		t.Fatalf("unknown delete kind = key %q, want a plain error", got)
+	}
+}

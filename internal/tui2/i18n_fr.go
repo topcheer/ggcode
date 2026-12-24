@@ -1118,10 +1118,20 @@ var frUIStrings = map[string]string{
 	"%s/%s is the endpoint of the current session - switch with /model first": "%s/%s est le point de terminaison de la session en cours - changez d'abord avec /model",
 	"%s is the active vendor - switch with /model first":                      "%s est le fournisseur actif - changez d'abord avec /model",
 	"%s is the vendor of the current session - switch with /model first":      "%s est le fournisseur de la session en cours - changez d'abord avec /model",
-	"Created MCP server %s": "Serveur MCP %s créé",
-	"MCP server created":    "Serveur MCP créé",
-	"Updated MCP server %s": "Serveur MCP %s mis à jour",
-	"MCP server updated":    "Serveur MCP mis à jour",
+	// L2b e1 (#6252): the host's other /connect sentences (cmd/ggcode/tui_connect.go hostSentence) -
+	// a config that could not be written, a vendor / endpoint that is not configured - rendered
+	// through the same ConnectRefusal keys as the refusals above.
+	"config unavailable":                                          "La configuration n'est pas disponible",
+	"vendor and endpoint names are required":                      "Les noms du fournisseur et du point de terminaison sont obligatoires",
+	"vendor %s added, but writing the config failed: %s":          "Le fournisseur %s a été ajouté, mais l'écriture de la configuration a échoué : %s",
+	"key saved, but the live provider could not be refreshed: %s": "La clé API est enregistrée, mais le fournisseur actif n'a pas pu être actualisé : %s",
+	"vendor %s is not configured":                                 "Le fournisseur %s n'est pas configuré",
+	"endpoint %s is not configured for vendor %s":                 "Le point de terminaison %s n'est pas configuré pour le fournisseur %s",
+	"endpoint %s has no base_url configured":                      "Le point de terminaison %s n'a pas de base_url configurée",
+	"Created MCP server %s":                                       "Serveur MCP %s créé",
+	"MCP server created":                                          "Serveur MCP créé",
+	"Updated MCP server %s":                                       "Serveur MCP %s mis à jour",
+	"MCP server updated":                                          "Serveur MCP mis à jour",
 	// L2b e3 (#6252): /mcp panel toasts and status lines (mcp_panel.go, mcp_form.go).
 	"MCP is unavailable in this session.": "MCP est indisponible dans cette session.",
 	"MCP unavailable":                     "MCP indisponible",

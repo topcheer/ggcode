@@ -240,7 +240,7 @@ func connectRedact(err error, secret string) error {
 // only in memory with its key already in keys.env.
 func (c *tuiConnect) save(in tui2.ConnectConfigInfo) error {
 	if c == nil || c.cfg == nil {
-		return fmt.Errorf("config unavailable")
+		return hostSentence("config unavailable")
 	}
 	cfg := c.cfg
 	vendor := strings.TrimSpace(in.Vendor)
@@ -252,13 +252,13 @@ func (c *tuiConnect) save(in tui2.ConnectConfigInfo) error {
 		// A new vendor and its first endpoint: the single-form equivalent of
 		// the legacy five-step wizard.
 		if vendor == "" || endpoint == "" {
-			return fmt.Errorf("vendor and endpoint names are required")
+			return hostSentence("vendor and endpoint names are required")
 		}
 		if err = cfg.AddVendor(vendor, strings.TrimSpace(in.VendorName), ""); err != nil {
 			break
 		}
 		if err = cfg.SaveScoped("global"); err != nil {
-			err = fmt.Errorf("vendor %q added, but writing the config failed: %w", vendor, err)
+			err = hostSentence("vendor %s added, but writing the config failed: %s", vendor, err)
 			break
 		}
 		if err = cfg.AddEndpoint(vendor, endpoint, in.Protocol, strings.TrimSpace(in.BaseURL), ""); err != nil {
@@ -293,7 +293,7 @@ func (c *tuiConnect) save(in tui2.ConnectConfigInfo) error {
 		}
 		// Rotate / clear applies to the live agent now: the next turn uses it.
 		if err = c.resyncProvider(vendor, endpoint); err != nil {
-			err = fmt.Errorf("key saved, but the live provider could not be refreshed: %w", err)
+			err = hostSentence("key saved, but the live provider could not be refreshed: %s", err)
 		}
 	case "url":
 		if err = cfg.AddEndpoint(vendor, endpoint, in.Protocol, strings.TrimSpace(in.BaseURL), ""); err != nil {
@@ -335,14 +335,27 @@ func (c *tuiConnect) save(in tui2.ConnectConfigInfo) error {
 // refusal is the host's reasoned "no" to a /connect delete: Reason is the
 // English sentence (Error()), Key/Args let the /connect panel render it in the
 // interface language (tui2.connectSafeError) instead of "删除失败：<English>"
-// (#6232 A8b-1). The keys live in all four tui2 catalogs.
+// (#6232 A8b-1). The keys live in all ten tui2 catalogs; hostSentence (below)
+// carries the host's non-refusal sentences in the same shape (L2b e1).
 func refusal(format string, args ...any) *tui2.ConnectRefusal {
+	return hostSentence(format, args...)
+}
+
+// hostSentence is the host's own user-facing sentence for a /connect failure
+// that is not a refusal - a config that could not be written, a live provider
+// that could not be refreshed, a vendor / endpoint that is not configured -
+// in the same *tui2.ConnectRefusal shape as refusal: the panel renders the
+// key in the interface language (tui2.connectSafeError) instead of
+// "<op> failed: <English>" (L2b e1). The underlying error is flattened into
+// the sentence (%s): nothing unwraps these, and the keys are catalog text.
+// The keys live in all ten tui2 catalogs.
+func hostSentence(format string, args ...any) *tui2.ConnectRefusal {
 	return &tui2.ConnectRefusal{Reason: fmt.Sprintf(format, args...), Key: format, Args: args}
 }
 
 func (c *tuiConnect) remove(kind, vendor, endpoint string) error {
 	if c == nil || c.cfg == nil {
-		return fmt.Errorf("config unavailable")
+		return hostSentence("config unavailable")
 	}
 	cfg := c.cfg
 	var err error
@@ -406,7 +419,7 @@ func (c *tuiConnect) sessionSelection() (vendor, endpoint string, ok bool) {
 // persisted by discovered, back on the UI goroutine.
 func (c *tuiConnect) discover(vendor, endpoint string) (list func() ([]string, error), err error) {
 	if c == nil || c.cfg == nil {
-		return nil, fmt.Errorf("config unavailable")
+		return nil, hostSentence("config unavailable")
 	}
 	cfg := c.cfg
 	resolved, err := cfg.ResolveEndpoint(vendor, endpoint)
@@ -429,7 +442,7 @@ func (c *tuiConnect) discover(vendor, endpoint string) (list func() ([]string, e
 // goroutine (#6222 review); the panel calls it from its UI post.
 func (c *tuiConnect) discovered(vendor, endpoint string, models []string) error {
 	if c == nil || c.cfg == nil {
-		return fmt.Errorf("config unavailable")
+		return hostSentence("config unavailable")
 	}
 	cfg := c.cfg
 	if err := cfg.SetEndpointModels(vendor, endpoint, connectMergeModels(cfg, vendor, endpoint, models)); err != nil {
@@ -449,15 +462,15 @@ func (c *tuiConnect) resolveForDiscovery(vendor, endpoint string) (*config.Resol
 	cfg := c.cfg
 	vc, ok := cfg.Vendors[vendor]
 	if !ok {
-		return nil, fmt.Errorf("vendor %q is not configured", vendor)
+		return nil, hostSentence("vendor %s is not configured", vendor)
 	}
 	ep, ok := vc.Endpoints[endpoint]
 	if !ok {
-		return nil, fmt.Errorf("endpoint %q is not configured for vendor %q", endpoint, vendor)
+		return nil, hostSentence("endpoint %s is not configured for vendor %s", endpoint, vendor)
 	}
 	baseURL := strings.TrimSpace(ep.BaseURL)
 	if baseURL == "" {
-		return nil, fmt.Errorf("endpoint %q has no base_url configured", endpoint)
+		return nil, hostSentence("endpoint %s has no base_url configured", endpoint)
 	}
 	authType := strings.ToLower(strings.TrimSpace(ep.AuthType))
 	if authType == "" {
