@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/commands"
@@ -60,10 +61,10 @@ type InteractiveRuntimeCore struct {
 	sessionIndex *sessionidx.Manager
 	// sessionIndexStarted closes once the goroutine running Start has
 	// returned - i.e. after Start spawned the loop and janitor that Stop's
-	// Wait covers. ReleaseForRebuild waits on it before Stop: a Stop that
-	// lands earlier sees the WaitGroup at zero and returns while Start is
-	// still mutating the manager (the -race between the sessionidxStart
-	// goroutine and ReleaseForRebuild).
+	// Wait covers. ReleaseForRebuild waits on it (bounded, see
+	// sessionIndexStartWait) before Stop: a Stop that lands earlier sees the
+	// WaitGroup at zero and returns while Start is still mutating the manager
+	// (the -race between the sessionidxStart goroutine and ReleaseForRebuild).
 	sessionIndexStarted chan struct{}
 	memReclaimStop      func()
 
@@ -332,9 +333,11 @@ func (c *InteractiveRuntimeCore) ReleaseForRebuild() {
 	if c.sessionIndex != nil {
 		// Stop's Wait only covers goroutines Start has already spawned; wait
 		// for the hand-off first, or a core released right after the build
-		// would race Start's disk work against Stop / the nil write.
-		if c.sessionIndexStarted != nil {
-			<-c.sessionIndexStarted
+		// would race Start's disk work against Stop / the nil write. The wait
+		// is bounded (#6248 review item 1): a Start() stuck on disk work must
+		// not block the rebuild path - after the bound the rebuild goes on.
+		if c.sessionIndexStarted != nil && !waitForSessionIndexStart(c.sessionIndexStarted, sessionIndexStartWait) {
+			debug.Log("sessionidx", "index Start did not return within %s; releasing the core anyway", sessionIndexStartWait)
 		}
 		c.sessionIndex.Stop()
 		c.sessionIndex = nil
@@ -343,6 +346,28 @@ func (c *InteractiveRuntimeCore) ReleaseForRebuild() {
 	if c.memReclaimStop != nil {
 		c.memReclaimStop()
 		c.memReclaimStop = nil
+	}
+}
+
+// sessionIndexStartWait bounds how long ReleaseForRebuild waits for the
+// session-index hand-off (sessionIndexStarted). Start does a small amount of
+// disk work (the self-index heap; seconds only on a cold network drive), so a
+// wait that outlives this bound means Start is stuck - the rebuild path must
+// stay live (#6248 review item 1), so the core is released anyway and the
+// index manager is stopped like before (the -race window the hand-off closes
+// reopens only in that stuck case).
+const sessionIndexStartWait = 2 * time.Second
+
+// waitForSessionIndexStart reports whether the sessionidxStart goroutine
+// closed started before timeout elapsed.
+func waitForSessionIndexStart(started <-chan struct{}, timeout time.Duration) bool {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-started:
+		return true
+	case <-timer.C:
+		return false
 	}
 }
 
