@@ -102,10 +102,11 @@ func (s *Shell) pcSafeError(op string, err error) string {
 	return security.RedactForDisplay(strings.TrimSpace(pcScrubInvite(msg)))
 }
 
-// pcUnbindDetail is the unbind error's own text for the close warning: the
-// error is the host's (a binding-store write), not a relay's, so the sentence
-// is shown as written - redacted and scrubbed of invite material - instead of
-// the generic friendly mapping that hid what went wrong (L2b N1).
+// pcUnbindDetail is a host error's own text as written - the close warning's
+// unbind error and the bind failure's sentence: the error is the host's (a
+// binding-store write, an adapter start), not a relay's, so the sentence is
+// shown as written - redacted and scrubbed of invite material - instead of the
+// generic friendly mapping that hid what went wrong (L2b N1, F1 NB3).
 func (s *Shell) pcUnbindDetail(err error) string {
 	if err == nil {
 		return ""
@@ -608,7 +609,11 @@ func (s *Shell) pcDone(req PCRequest, res PCResult, err error, reopen func(strin
 
 // pcFail reports an operation failure: a refusal (the host's reasoned no) as
 // written with a warning colour, a client / relay error as "<op> failed: …"
-// through pcSafeError in danger.
+// through pcSafeError in danger. A bind failure is the host's own sentence -
+// a binding-store write or an adapter start, never a relay's - and is shown as
+// written (F1 NB3): the host folds a failed rollback into it so the user
+// learns the adapter may still be bound, and the friendly mapping would reduce
+// that to "Request failed. Please retry shortly".
 func (s *Shell) pcFail(op string, id string, err error) {
 	var refusal *PCRefusal
 	if errors.As(err, &refusal) && refusal != nil {
@@ -617,7 +622,11 @@ func (s *Shell) pcFail(op string, id string, err error) {
 		s.SetStatus(msg)
 		return
 	}
-	msg := s.trUI(pcFailKey(op)) + ": " + s.pcSafeError(op, err)
+	detail := s.pcSafeError(op, err)
+	if op == pcOpBind {
+		detail = s.pcUnbindDetail(err)
+	}
+	msg := s.trUI(pcFailKey(op)) + ": " + detail
 	s.toast(msg, s.theme.Danger)
 	s.SetStatus(s.trUI(pcFailKey(op)) + " \u00b7 " + pcShortID(id))
 }

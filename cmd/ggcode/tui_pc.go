@@ -396,10 +396,16 @@ func (p *tuiPC) action(op string, req tui2.PCRequest) (func() (tui2.PCResult, er
 				if _, err := mgr.BindChannel(im.ChannelBinding{
 					Platform: im.PlatformPrivateClaw, Adapter: adapterName, TargetID: req.SessionID, ChannelID: req.SessionID,
 				}); err != nil {
+					berr := fmt.Errorf("bind session: %w", err)
 					if !hadBinding {
-						p.rollbackBind(ctx, imCfg, configured, adapterName)
+						// A failed rollback is part of what the user must know (F1
+						// NB3): the adapter may stay bound to the workspace with
+						// no session. The session write stays the main message.
+						if rerr := p.rollbackBind(ctx, imCfg, configured, adapterName); rerr != nil {
+							berr = fmt.Errorf("%w; rolling back the workspace binding failed, the adapter may stay bound to this workspace: %w", berr, rerr)
+						}
 					}
-					return tui2.PCResult{}, fmt.Errorf("bind session: %w", err)
+					return tui2.PCResult{}, berr
 				}
 				// An unmute failure keeps reporting "Bind failed" (owner
 				// decision, L2b d3): the session is bound, but the adapter
@@ -427,17 +433,29 @@ func (p *tuiPC) action(op string, req tui2.PCRequest) (func() (tui2.PCResult, er
 // only calls it for a binding the bind itself made - and stops the adapter,
 // so the adapter is brought back the way the bind found it: running and
 // unbound, its sessions reloaded from the store, so the page keeps its rows
-// and the user can retry. A failure on either step is logged only: the
-// error the page reports stays the session write's.
-func (p *tuiPC) rollbackBind(ctx context.Context, imCfg config.IMConfig, configured, adapterName string) {
-	if uerr := p.manager().UnbindAdapter(adapterName); uerr != nil {
+// and the user can retry. A failure on either step is logged and returned
+// (F1 NB3): the caller folds it into the bind error so the user learns the
+// adapter may still be bound; nil when both steps took.
+func (p *tuiPC) rollbackBind(ctx context.Context, imCfg config.IMConfig, configured, adapterName string) error {
+	uerr := p.manager().UnbindAdapter(adapterName)
+	if uerr != nil {
 		debug.Log("tui2-pc", "bind %s: rolling back the workspace binding failed: %v", adapterName, uerr)
 	} else {
 		debug.Log("tui2-pc", "bind %s: session write failed, workspace binding rolled back", adapterName)
 	}
-	if _, _, rerr := p.ensure(ctx, imCfg, configured); rerr != nil {
+	_, _, rerr := p.ensure(ctx, imCfg, configured)
+	if rerr != nil {
 		debug.Log("tui2-pc", "bind %s: restarting the adapter after the rollback failed: %v", adapterName, rerr)
 	}
+	switch {
+	case uerr != nil && rerr != nil:
+		return fmt.Errorf("unbind adapter: %w; restart adapter: %w", uerr, rerr)
+	case uerr != nil:
+		return fmt.Errorf("unbind adapter: %w", uerr)
+	case rerr != nil:
+		return fmt.Errorf("restart adapter: %w", rerr)
+	}
+	return nil
 }
 
 // pcBindingNamesWorkspace reports whether rows - AdapterBindings' output, the

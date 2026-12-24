@@ -793,6 +793,44 @@ func TestPCPanelToastsReachTheMobileProjection(t *testing.T) {
 	}
 }
 
+// A bind failure is the host's own sentence and is shown as written (F1 NB3):
+// the /pc host folds a failed rollback into the bind error so the user learns
+// the adapter may still be bound to the workspace, and the friendly mapping
+// would have reduced that to "Request failed. Please retry shortly". As
+// written still means redacted and scrubbed of invite material. Mutation:
+// pcFail back to pcSafeError for bind -> the toast is the generic sentence ->
+// RED.
+func TestPCPanelBindFailureShowsTheHostSentence(t *testing.T) {
+	sh, sim, app, st := pcTestShell(t, "", nil)
+	pcSelectRow(t, app, sh, "aaaa1111bbbb2222")
+	bindErr := errors.New("bind session: session write: bindings file locked; rolling back the workspace binding failed, the adapter may stay bound to this workspace: unbind adapter: bindings file locked")
+	st.setErrs(nil, bindErr)
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "bind failure toast", func() bool { return strings.HasPrefix(pcLastToast(sh), "Bind failed: ") })
+	toast := pcLastToast(sh)
+	want := "Bind failed: " + uiEval(t, app, func() string { return sh.pcUnbindDetail(bindErr) })
+	if toast != want || !strings.Contains(toast, "may stay bound to this workspace") {
+		t.Fatalf("bind failure toast = %q, want the host's sentence %q", toast, want)
+	}
+	if strings.Contains(toast, "Request failed") || strings.Contains(toast, "Raw error") {
+		t.Fatalf("the bind failure went through the generic mapping: %q", toast)
+	}
+	if !strings.HasPrefix(pcStatus(t, app, sh), "Bind failed \u00b7 aaaa1111bbbb") {
+		t.Fatalf("status after the bind failure = %q", pcStatus(t, app, sh))
+	}
+	// Redacted as written: a key-shaped value in the host's sentence is masked.
+	secret := "sk-" + strings.Repeat("b", 24)
+	st.setErrs(nil, fmt.Errorf("bind session: store said %s", secret))
+	pcSelectRow(t, app, sh, "aaaa1111bbbb2222")
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "second bind failure toast", func() bool {
+		return len(st.donesSnapshot()) == 2 && strings.HasPrefix(pcLastToast(sh), "Bind failed: ")
+	})
+	if pcLastToast(sh) == "" || strings.Contains(pcLastToast(sh), secret) || !strings.Contains(pcLastToast(sh), "sk-b") {
+		t.Fatalf("bind failure toast leaked a key-shaped value: %q", pcLastToast(sh))
+	}
+}
+
 // Every client error reaches the screen as one translated line: a relay
 // timeout through the friendly mapping, a raw frame without its tail (and
 // never an invite it echoed), a refusal verbatim.

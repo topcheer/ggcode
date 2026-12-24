@@ -599,6 +599,78 @@ func TestTuiPCBindRollbackIsScopedToThisWorkspace(t *testing.T) {
 	}
 }
 
+// pcUnbindRefusingStore is the second binding-store seam (F1 NB3), in the
+// d3 style: while the refused count is positive, Delete refuses - the
+// rollback's UnbindAdapter - so a failed bind's rollback fails after the
+// session write already did. It wraps the session-write seam so one store can
+// fail the write and then the rollback.
+type pcUnbindRefusingStore struct {
+	im.BindingStore
+	refused atomic.Int32
+}
+
+func (s *pcUnbindRefusingStore) refuseDeletes(n int32) { s.refused.Store(n) }
+
+func (s *pcUnbindRefusingStore) Delete(workspace, adapter string) error {
+	if s.refused.Add(-1) >= 0 {
+		return errors.New("bindings file locked")
+	}
+	return s.BindingStore.Delete(workspace, adapter)
+}
+
+// A failed rollback is reported, not only logged (F1 NB3): the session write
+// fails, UnbindAdapter fails too, so the adapter may stay bound to the
+// workspace - and the error the page toasts says so, after the session write's
+// own message (the primary error stays first: the "bind session:" prefix and
+// its wrapped cause still read the same, errors.Is / As on them hold). The
+// unbind failed before stopAdapter, so the adapter keeps running and the
+// workspace binding is exactly the leftover the sentence names. Mutation:
+// rollbackBind back to debug.Log only -> the error is "bind session: ..." alone
+// -> RED.
+func TestTuiPCBindReportsAFailedRollback(t *testing.T) {
+	pc, mgr, _ := pcHostSetup(t, true)
+	res := pcCreate(t, pc, "phone", false)
+	fileStore, err := im.NewJSONFileBindingStore(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeStore := &pcSessionWriteRefusingStore{BindingStore: fileStore}
+	store := &pcUnbindRefusingStore{BindingStore: writeStore}
+	if err := mgr.SetBindingStore(store); err != nil {
+		t.Fatal(err)
+	}
+	writeStore.refuseSessionWrites(1)
+	store.refuseDeletes(1)
+	_, err = runPC(t, pc, "bind", res.SessionID, "", false)
+	if err == nil {
+		t.Fatal("bind with a refused session write must fail")
+	}
+	// The primary error leads and still wraps its cause; the rollback failure
+	// follows in the same line, naming what may be left behind.
+	if !strings.HasPrefix(err.Error(), "bind session: ") || !strings.HasSuffix(err.Error(), "unbind adapter: bindings file locked") {
+		t.Fatalf("bind error = %q, want the session write first and the unbind failure last", err)
+	}
+	if !strings.Contains(err.Error(), "may stay bound to this workspace") {
+		t.Fatalf("bind error = %q, want it to say the adapter may stay bound", err)
+	}
+	// What the sentence describes is the state on disk: the unbind was refused
+	// before stopAdapter ran, so the adapter is up and the session-less
+	// workspace binding this bind made is still there.
+	if b := pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != "" {
+		t.Fatalf("after a refused unbind the workspace binding must still be in place: %+v", b)
+	}
+	if info := pc.infos(); info.Status == "not running" {
+		t.Fatalf("a refused unbind must not stop the adapter: %+v", info)
+	}
+	// With both seams spent the next bind takes and replaces the leftover.
+	if _, err := runPC(t, pc, "bind", res.SessionID, "", false); err != nil {
+		t.Fatalf("bind after the store takes writes and deletes again: %v", err)
+	}
+	if b := pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != res.SessionID {
+		t.Fatalf("binding after the retry = %+v", b)
+	}
+}
+
 // ensure() starts the configured adapter through StartNamedAdapter (the legacy
 // page only knew StartPCAdapterOnly, which skips when a privateclaw adapter
 // is configured - the configured-but-unbound gap) and otherwise the builtin,
