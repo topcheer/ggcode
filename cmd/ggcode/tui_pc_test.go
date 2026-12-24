@@ -533,6 +533,72 @@ func TestTuiPCBindRollsBackTheWorkspaceBindingWhenTheChannelWriteFails(t *testin
 	}
 }
 
+// The rollback guard is per workspace, not per adapter (F1 NB1). AdapterBindings
+// lists every workspace's row of the adapter and BindExclusive replaces another
+// workspace's row with this one, so with an adapter-global guard a bind in W2
+// while W1 had the adapter read as "already bound" and the rollback was
+// skipped: the failed bind left W2's session-less row behind, and W1's row had
+// already been replaced at bind time (the /im one-workspace rule), so W1 lost
+// its binding into the bargain. Now W2's row is rolled back. Precisely what the
+// file holds afterwards: nothing for the adapter - W1's row is not restored,
+// because BindExclusive removed it before the session write ran and the
+// rollback (UnbindAdapter) has no copy to put back; that replacement is what a
+// successful bind performs too. Mutation: the guard back to
+// len(AdapterBindings) > 0 -> W2's row stays -> RED.
+func TestTuiPCBindRollbackIsScopedToThisWorkspace(t *testing.T) {
+	pc, mgr, _ := pcHostSetup(t, true)
+	res := pcCreate(t, pc, "phone", false)
+	fileStore, err := im.NewJSONFileBindingStore(filepath.Join(t.TempDir(), "bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &pcSessionWriteRefusingStore{BindingStore: fileStore}
+	if err := mgr.SetBindingStore(store); err != nil {
+		t.Fatal(err)
+	}
+	// W1: another workspace the adapter is bound to, with a session of its own.
+	w1 := t.TempDir()
+	if err := fileStore.Save(im.ChannelBinding{Adapter: "privateclaw", Workspace: w1, TargetID: "sess-w1", ChannelID: "sess-w1"}); err != nil {
+		t.Fatal(err)
+	}
+	rows := mgr.AdapterBindings("privateclaw")
+	if len(rows) != 1 {
+		t.Fatalf("precondition: the adapter must be bound to W1 only, got %v", rows)
+	}
+	// The corner: the adapter-global guard reads this as bound, the
+	// workspace-scoped one does not (W1 != the session's /tmp/ws).
+	if pcBindingNamesWorkspace(rows, "/tmp/ws") {
+		t.Fatalf("W1's row %v must not count as this workspace's binding", rows)
+	}
+	// Bind in W2 with the session write refused.
+	store.refuseSessionWrites(1)
+	_, err = runPC(t, pc, "bind", res.SessionID, "", false)
+	if err == nil || !strings.HasPrefix(err.Error(), "bind session: ") {
+		t.Fatalf("bind with a refused session write = %v, want bind session: ...", err)
+	}
+	if rows := mgr.AdapterBindings("privateclaw"); len(rows) != 0 {
+		t.Fatalf("this workspace's row stayed after the failed bind: %v", rows)
+	}
+	if persisted, err := fileStore.List(); err != nil || len(persisted) != 0 {
+		t.Fatalf("persisted bindings after the rollback = %v, %v", persisted, err)
+	}
+	// The rollback stopped the adapter and brought it back: the session row is
+	// still there for a retry, unbound.
+	info := pc.infos()
+	if info.Status == "not running" || len(info.Sessions) != 1 || info.Sessions[0].SessionID != res.SessionID || info.Sessions[0].Bound {
+		t.Fatalf("the adapter must be running and unbound after the rollback: %+v", info)
+	}
+	if _, err := runPC(t, pc, "bind", res.SessionID, "", false); err != nil {
+		t.Fatalf("bind after the store takes writes again: %v", err)
+	}
+	if b := pcBindingFor(mgr, "privateclaw"); b == nil || b.ChannelID != res.SessionID || b.TargetID != res.SessionID {
+		t.Fatalf("binding after the retry = %+v", b)
+	}
+	if rows := mgr.AdapterBindings("privateclaw"); len(rows) != 1 || !pcBindingNamesWorkspace(rows, "/tmp/ws") {
+		t.Fatalf("after the retry this workspace must be the adapter's only binding, got %v", rows)
+	}
+}
+
 // ensure() starts the configured adapter through StartNamedAdapter (the legacy
 // page only knew StartPCAdapterOnly, which skips when a privateclaw adapter
 // is configured - the configured-but-unbound gap) and otherwise the builtin,

@@ -14,6 +14,7 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/im"
 	"github.com/topcheer/ggcode/internal/security"
+	"github.com/topcheer/ggcode/internal/session"
 	"github.com/topcheer/ggcode/internal/tui2"
 )
 
@@ -377,12 +378,18 @@ func (p *tuiPC) action(op string, req tui2.PCRequest) (func() (tui2.PCResult, er
 				adapterName = resolved
 				// The adapter is bound to the workspace first (the /im bind
 				// rule: the binding auto-starts it on later launches), then
-				// the session is selected on it. A workspace binding the
-				// adapter did not have before is this bind's to undo: when the
-				// session write fails the adapter must not stay bound to the
-				// workspace with no session (L2b d3). A binding that predates
-				// the bind is not ours and stays.
-				hadBinding := len(mgr.AdapterBindings(adapterName)) > 0
+				// the session is selected on it. A binding THIS workspace did
+				// not have before is this bind's to undo: when the session
+				// write fails the adapter must not stay bound to the workspace
+				// with no session (L2b d3). A binding this workspace already
+				// had predates the bind and stays. The guard is per workspace,
+				// not per adapter (F1 NB1): AdapterBindings lists every
+				// workspace's row of the adapter, and BindExclusive replaces
+				// another workspace's row with this one, so an adapter-global
+				// guard would skip the rollback exactly when the adapter was
+				// bound elsewhere and leave this workspace's session-less row
+				// behind.
+				hadBinding := pcBindingNamesWorkspace(mgr.AdapterBindings(adapterName), workspace)
 				if err := mgr.BindAdapterToWorkspace(adapterName, workspace); err != nil {
 					return tui2.PCResult{}, fmt.Errorf("bind adapter: %w", err)
 				}
@@ -431,6 +438,22 @@ func (p *tuiPC) rollbackBind(ctx context.Context, imCfg config.IMConfig, configu
 	if _, _, rerr := p.ensure(ctx, imCfg, configured); rerr != nil {
 		debug.Log("tui2-pc", "bind %s: restarting the adapter after the rollback failed: %v", adapterName, rerr)
 	}
+}
+
+// pcBindingNamesWorkspace reports whether rows - AdapterBindings' output, the
+// workspaces an adapter is bound to - names workspace. Both sides go through
+// session.NormalizeWorkspacePath, the normalizer BindAdapterToWorkspace stores
+// the row with (trim, symlinks resolved, cleaned): the comparison ListByWorkspace
+// makes, so a session workspace that differs from the stored row only by a
+// symlink or a trailing separator still counts as this workspace's binding.
+func pcBindingNamesWorkspace(rows []string, workspace string) bool {
+	want := session.NormalizeWorkspacePath(workspace)
+	for _, row := range rows {
+		if session.NormalizeWorkspacePath(row) == want {
+			return true
+		}
+	}
+	return false
 }
 
 // done is the UI-goroutine finish: after a close the workspace must stop
