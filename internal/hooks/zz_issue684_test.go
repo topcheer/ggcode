@@ -71,7 +71,7 @@ func TestIssue684_ExpandHookTemplate_KeepsJSONValid(t *testing.T) {
 func TestIssue684_PostExit2Reason_ReachesOutput(t *testing.T) {
 
 	h := Hook{
-		Command: `printf 'forbidden: secret file' >&2; exit 2`,
+		Command: hookCmd(t, "stderr-exit", 2, "forbidden: secret file"),
 		Match:   "*",
 	}
 	env := HookEnv{Event: EventPostToolUse, ToolName: "write_file"}
@@ -86,7 +86,7 @@ func TestIssue684_PostExit2Reason_ReachesOutput(t *testing.T) {
 
 func TestIssue684_RunPostHooks_FoldsReasonIntoOutput(t *testing.T) {
 
-	hooksList := []Hook{{Command: `printf 'no secrets in output' >&2; exit 2`, Match: "*"}}
+	hooksList := []Hook{{Command: hookCmd(t, "stderr-exit", 2, "no secrets in output"), Match: "*"}}
 	env := HookEnv{Event: EventPostToolUse, ToolName: "write_file"}
 	res := runSync(hooksList, env)
 	if !res.Allowed {
@@ -102,7 +102,7 @@ func TestIssue684_RunPostHooks_FoldsReasonIntoOutput(t *testing.T) {
 
 func TestIssue684_BlockingEvent_Exit2StillBlocks(t *testing.T) {
 
-	hooksList := []Hook{{Command: `printf 'denied' >&2; exit 2`, Match: "*"}}
+	hooksList := []Hook{{Command: hookCmd(t, "stderr-exit", 2, "denied"), Match: "*"}}
 	env := HookEnv{Event: EventPreToolUse, ToolName: "write_file"}
 	res := runSync(hooksList, env)
 	if res.Allowed {

@@ -138,7 +138,7 @@ func TestValidateHooks_OnCompaction_Invalid(t *testing.T) {
 func TestRunCompactionHooks_FireAndForget(t *testing.T) {
 	cfg := HookConfig{
 		OnCompaction: []Hook{
-			{Match: "*", Command: "true"},
+			{Match: "*", Command: hookCmd(t, "noop")},
 		},
 	}
 

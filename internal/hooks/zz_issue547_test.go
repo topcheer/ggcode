@@ -2,7 +2,6 @@ package hooks
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +12,7 @@ import (
 func TestIssue547_RunSyncPropagatesHookError(t *testing.T) {
 	h := Hook{
 		Match:   "write_file",
-		Command: "echo boom >&2; exit 1",
+		Command: hookCmd(t, "stderr-exit", 1, "boom"),
 	}
 	env := HookEnv{Event: EventPostToolUse, ToolName: "write_file", RawInput: `{}`}
 	result := RunPostHooks([]Hook{h}, env)
@@ -30,8 +29,8 @@ func TestIssue547_RunSyncPropagatesHookError(t *testing.T) {
 
 func TestIssue547_RunSyncJoinsMultipleHookErrors(t *testing.T) {
 	hooksList := []Hook{
-		{Match: "write_file", Command: "exit 3"},
-		{Match: "write_file", Command: "exit 4"},
+		{Match: "write_file", Command: hookCmd(t, "exit", 3)},
+		{Match: "write_file", Command: hookCmd(t, "exit", 4)},
 	}
 	env := HookEnv{Event: EventPreToolUse, ToolName: "write_file", RawInput: `{}`}
 	result := RunPreHooks(hooksList, env)
@@ -46,7 +45,7 @@ func TestIssue547_RunSyncJoinsMultipleHookErrors(t *testing.T) {
 }
 
 func TestIssue547_RunSyncSuccessKeepsErrNil(t *testing.T) {
-	h := Hook{Match: "write_file", Command: "echo fine"}
+	h := Hook{Match: "write_file", Command: hookCmd(t, "echo", "fine")}
 	env := HookEnv{Event: EventPostToolUse, ToolName: "write_file", RawInput: `{}`}
 	result := RunPostHooks([]Hook{h}, env)
 	if result.Err != nil {
@@ -66,7 +65,7 @@ func TestIssue547_AsyncStopHookSurvivesCallerCtxCancel(t *testing.T) {
 
 	cfg := HookConfig{
 		OnAgentStop: []Hook{
-			{Match: "*", Command: fmt.Sprintf("sleep 1 && echo done > %s", marker)},
+			{Match: "*", Command: hookCmd(t, "sleep-append", "1s", "done", marker)},
 		},
 	}
 	env := HookEnv{

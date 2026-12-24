@@ -11,10 +11,17 @@ import (
 	"time"
 )
 
+// noopCmd is the helper's silent success - the `true` the dispatch tests
+// used, which is not a PowerShell cmdlet.
+func noopCmd(t *testing.T) string {
+	t.Helper()
+	return hookCmd(t, "noop")
+}
+
 func TestDispatch_PreToolUse_Block(t *testing.T) {
 	cfg := HookConfig{
 		PreToolUse: []Hook{
-			{Match: "run_command(rm *)", Command: "exit 2"},
+			{Match: "run_command(rm *)", Command: hookCmd(t, "exit", 2)},
 		},
 	}
 	env := HookEnv{
@@ -31,7 +38,7 @@ func TestDispatch_PreToolUse_Block(t *testing.T) {
 func TestDispatch_PreToolUse_Allow(t *testing.T) {
 	cfg := HookConfig{
 		PreToolUse: []Hook{
-			{Match: "write_file", Command: "true"},
+			{Match: "write_file", Command: noopCmd(t)},
 		},
 	}
 	env := HookEnv{
@@ -48,7 +55,7 @@ func TestDispatch_PreToolUse_Allow(t *testing.T) {
 func TestDispatch_PostToolUse_InjectOutput(t *testing.T) {
 	cfg := HookConfig{
 		PostToolUse: []Hook{
-			{Match: "write_file", Command: "echo formatted", InjectOutput: true},
+			{Match: "write_file", Command: hookCmd(t, "echo", "formatted"), InjectOutput: true},
 		},
 	}
 	env := HookEnv{
@@ -69,7 +76,7 @@ func TestDispatch_OnAgentStop_Async(t *testing.T) {
 	var called int32
 	cfg := HookConfig{
 		OnAgentStop: []Hook{
-			{Match: "*", Command: "true"},
+			{Match: "*", Command: noopCmd(t)},
 		},
 	}
 	env := HookEnv{
@@ -90,7 +97,7 @@ func TestDispatch_OnAgentStop_Async(t *testing.T) {
 func TestDispatch_OnStreamStop_Async(t *testing.T) {
 	cfg := HookConfig{
 		OnStreamStop: []Hook{
-			{Match: "*", Command: "true"},
+			{Match: "*", Command: noopCmd(t)},
 		},
 	}
 	env := HookEnv{
@@ -105,7 +112,7 @@ func TestDispatch_OnStreamStop_Async(t *testing.T) {
 
 func TestDispatch_UnknownEvent_NoOp(t *testing.T) {
 	cfg := HookConfig{
-		PreToolUse: []Hook{{Match: "*", Command: "exit 2"}},
+		PreToolUse: []Hook{{Match: "*", Command: hookCmd(t, "exit", 2)}},
 	}
 	env := HookEnv{Event: "unknown_event"}
 	result := Dispatch(cfg, env)

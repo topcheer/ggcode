@@ -9,9 +9,25 @@ import (
 
 	ctxpkg "github.com/topcheer/ggcode/internal/context"
 	"github.com/topcheer/ggcode/internal/hooks"
+	"github.com/topcheer/ggcode/internal/hooks/hooktest"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/tool"
 )
+
+// TestHelperHookProcess is the helper process behind this file's hook
+// fixtures (hooktest.Serve re-runs this test binary as the hook command
+// instead of a POSIX one-liner); a plain `go test` run leaves it a no-op.
+func TestHelperHookProcess(t *testing.T) {
+	hooktest.Serve()
+}
+
+// hookCmd builds a hook command on the helper process and arms its env
+// guard for the test.
+func hookCmd(t *testing.T, args ...any) string {
+	t.Helper()
+	t.Setenv(hooktest.Env, "1")
+	return hooktest.Command(os.Args[0], args...)
+}
 
 func newSessionHookAgent(t *testing.T) *Agent {
 	t.Helper()
@@ -39,7 +55,7 @@ func TestSessionStartHookFiresOncePerAgent(t *testing.T) {
 	counter := filepath.Join(dir, "starts")
 	a := newSessionHookAgent(t)
 	a.SetHookConfig(hooks.HookConfig{
-		OnSessionStart: []hooks.Hook{{Match: "*", Command: "echo started >> " + counter}},
+		OnSessionStart: []hooks.Hook{{Match: "*", Command: hookCmd(t, "append", "started", counter)}},
 	})
 	if err := runSessionHookTurn(t, a); err != nil {
 		t.Fatalf("run 1: %v", err)
@@ -60,7 +76,7 @@ func TestSessionStartSourceStartupVsResume(t *testing.T) {
 	dir := t.TempDir()
 	srcFile := filepath.Join(dir, "src")
 	hookCfg := hooks.HookConfig{
-		OnSessionStart: []hooks.Hook{{Match: "*", Command: "echo $GGCODE_SESSION_SOURCE >> " + srcFile}},
+		OnSessionStart: []hooks.Hook{{Match: "*", Command: hookCmd(t, "append-env", "GGCODE_SESSION_SOURCE", srcFile)}},
 	}
 
 	fresh := newSessionHookAgent(t)
@@ -90,7 +106,7 @@ func TestSessionStartSourceStartupVsResume(t *testing.T) {
 func TestSessionStartHookCanBlock(t *testing.T) {
 	a := newSessionHookAgent(t)
 	a.SetHookConfig(hooks.HookConfig{
-		OnSessionStart: []hooks.Hook{{Match: "*", Command: "echo locked >&2; exit 2"}},
+		OnSessionStart: []hooks.Hook{{Match: "*", Command: hookCmd(t, "stderr-exit", 2, "locked")}},
 	})
 	err := runSessionHookTurn(t, a)
 	if err == nil || !strings.Contains(err.Error(), "session start blocked") {
@@ -101,7 +117,7 @@ func TestSessionStartHookCanBlock(t *testing.T) {
 func TestSessionStartHookOutputInjectedAsContext(t *testing.T) {
 	a := newSessionHookAgent(t)
 	a.SetHookConfig(hooks.HookConfig{
-		OnSessionStart: []hooks.Hook{{Match: "*", Command: "echo branch: main"}},
+		OnSessionStart: []hooks.Hook{{Match: "*", Command: hookCmd(t, "echo", "branch: main")}},
 	})
 	if err := runSessionHookTurn(t, a); err != nil {
 		t.Fatalf("run: %v", err)
@@ -128,7 +144,7 @@ func TestSessionEndHookFiresOnClose(t *testing.T) {
 	marker := filepath.Join(dir, "ended")
 	a := newSessionHookAgent(t)
 	a.SetHookConfig(hooks.HookConfig{
-		OnSessionEnd: []hooks.Hook{{Match: "*", Command: "touch " + marker}},
+		OnSessionEnd: []hooks.Hook{{Match: "*", Command: hookCmd(t, "touch", marker)}},
 	})
 	a.Close()
 	if _, err := os.Stat(marker); err != nil {
