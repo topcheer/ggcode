@@ -166,14 +166,15 @@ func assertHintInsideCard(t *testing.T, f wizardFrame, label string) {
 // TestOnboardWizardHintStaysInsideCardWhenSubtitleWraps (L2b F1 N4): when a
 // step subtitle wraps to two or more lines, the hint row must sit strictly
 // inside the card, above an intact bottom border. The card used to carry
-// Width 84 and MaxWidth 96%: go-opentui measured the children at 78 columns
-// and clamped the card to 72 afterwards, so a subtitle that fit 78 but
-// wrapped at 66 (the en API-key prompt; the ja one) drew a line the card had
-// not reserved and the hint landed on the bottom border. The card's width is
-// now the clamped value up front (cardWidth). The tests run at the size the
-// sim really has once the app has initialised it (80x25), where the API-key
-// subtitle wraps in both languages. Mutation: Width back to Px(84) -> both
-// RED.
+// Width 84 and MaxWidth 96%: go-opentui measured the children at 80 columns
+// (84 minus the 2 + 2 padding; the border is not part of the layout) and
+// clamped the card to 72 afterwards, so a subtitle that fit 80 but wrapped
+// at 68 (the en API-key prompt is exactly 80 columns; the ja one) drew a
+// line the card had not reserved and the hint landed on the bottom border.
+// The card's width is now the clamped value up front (cardWidth). The tests
+// run at the size the sim really has once the app has initialised it
+// (80x25), where the API-key subtitle wraps in both languages. Mutation:
+// Width back to Px(84) -> both RED.
 func TestOnboardWizardHintStaysInsideCardWhenSubtitleWraps(t *testing.T) {
 	for _, lang := range []string{"en", "ja"} {
 		t.Run(lang, func(t *testing.T) {
