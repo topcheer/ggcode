@@ -726,7 +726,7 @@ func TestDefaultDir_RespectsHomeOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := tmp + "/.ggcode/sessions"
+	want := filepath.Join(tmp, ".ggcode", "sessions")
 	if dir != want {
 		t.Errorf("DefaultDir() = %q, want %q", dir, want)
 	}

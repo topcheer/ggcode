@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -39,7 +40,7 @@ func TestConfigDir_RespectsHomeOverride(t *testing.T) {
 	os.Setenv("HOME", tmp)
 
 	got := ConfigDir()
-	want := tmp + "/.ggcode"
+	want := filepath.Join(tmp, ".ggcode")
 	if got != want {
 		t.Errorf("ConfigDir() = %q, want %q", got, want)
 	}
