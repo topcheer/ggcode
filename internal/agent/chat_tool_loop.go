@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	imagepkg "github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/util"
@@ -471,7 +472,17 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 		if len(result.Images) > 0 && a.SupportsVision() {
 			imgs := make([]provider.ContentImage, len(result.Images))
 			for iter, ri := range result.Images {
-				imgs[iter] = provider.ContentImage{MIME: ri.MIME, Base64: ri.Base64}
+				// The choke point for every tool-result image, plugin gRPC
+				// results included; already-fitted JPEGs pass through. A
+				// NoFit image stays exactly as produced: its result text
+				// carries coordinates in the image's pixel space (desktop
+				// observation shots), so a downscale would desync clicks.
+				if ri.NoFit {
+					imgs[iter] = provider.ContentImage{MIME: ri.MIME, Base64: ri.Base64}
+					continue
+				}
+				mime, b64 := imagepkg.FitForModelBase64(ri.MIME, ri.Base64)
+				imgs[iter] = provider.ContentImage{MIME: mime, Base64: b64}
 			}
 			toolResults = append(toolResults, provider.ToolResultWithImages(tc.ID, tc.Name, llmContent, imgs, result.IsError))
 		} else {

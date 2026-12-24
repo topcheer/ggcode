@@ -311,10 +311,11 @@ func TestShellImageTurnKeepsProviderPrefixStable(t *testing.T) {
 		t.Fatalf("model requests = %d, want 3", len(calls))
 	}
 	assertPrefixStable(t, calls)
-	// The image turn rode the new user message as an image block, and the
-	// turn after it still matched the earlier prefix byte for byte.
+	// The image turn rode the new user message as an image block (JPEG once
+	// fitted for the model), and the turn after it still matched the earlier
+	// prefix byte for byte.
 	second := calls[1].messages[len(calls[1].messages)-1]
-	if !bytes.Contains(second, []byte(`"type":"image"`)) || !bytes.Contains(second, []byte("image/png")) {
-		t.Fatalf("image turn's last message lacks the png block: %s", describeMessage(second))
+	if !bytes.Contains(second, []byte(`"type":"image"`)) || !bytes.Contains(second, []byte("image/jpeg")) {
+		t.Fatalf("image turn's last message lacks the jpeg block: %s", describeMessage(second))
 	}
 }

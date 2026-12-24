@@ -766,9 +766,13 @@ func desktopObserveCaptureOptions(target desktopCaptureRect, p desktopParams) im
 }
 
 func shotFromImage(img image.Image, path string) ResultImage {
+	// NoFit: the observation's element coordinates are in this image's pixel
+	// space (MaxWidth is the width that maps 1:1 onto logical points), so the
+	// model must see it at exactly this size.
 	return ResultImage{
 		MIME: img.MIME, Base64: image.EncodeBase64(img),
 		Width: img.Width, Height: img.Height, SourcePath: path,
+		NoFit: true,
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/util"
 )
 
@@ -489,8 +490,9 @@ func imageResult(data []byte, format string, quality int, desc string) Result {
 	if format == "jpeg" {
 		mime = "image/jpeg"
 	}
+	fitted := image.FitForModel(image.Image{Data: data, MIME: mime})
 	return Result{
 		Content: desc,
-		Images:  []ResultImage{{MIME: mime, Base64: base64.StdEncoding.EncodeToString(data)}},
+		Images:  []ResultImage{{MIME: fitted.MIME, Base64: base64.StdEncoding.EncodeToString(fitted.Data)}},
 	}
 }

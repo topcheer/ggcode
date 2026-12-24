@@ -89,6 +89,7 @@ func annotateDesktopImage(shot ResultImage, els []desktopElement, target desktop
 	return ResultImage{
 		MIME: mime, Base64: base64.StdEncoding.EncodeToString(buf.Bytes()),
 		Width: canvas.Bounds().Dx(), Height: canvas.Bounds().Dy(), SourcePath: shot.SourcePath,
+		NoFit: shot.NoFit,
 	}, nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/image"
 	"github.com/topcheer/ggcode/internal/provider"
 )
 
@@ -317,7 +318,10 @@ func (t LLMCallTool) buildBlocks(prompt string, imagePaths []string) ([]provider
 		if err != nil {
 			return nil, fmt.Errorf("llm_call: image %q: %v", raw, err)
 		}
-		blocks = append(blocks, provider.ImageBlock(mime, base64.StdEncoding.EncodeToString(data)))
+		// Model-bound copy: long edge capped, JPEG (see image.FitForModel); the
+		// size gate above still applies to the file on disk.
+		fitted := image.FitForModel(image.Image{Data: data, MIME: mime})
+		blocks = append(blocks, provider.ImageBlock(fitted.MIME, base64.StdEncoding.EncodeToString(fitted.Data)))
 	}
 	return blocks, nil
 }

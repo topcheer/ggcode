@@ -510,6 +510,8 @@ func buildPipePrompt(prompt string, stdinData []byte) (string, []provider.Conten
 	if mime != "" {
 		img, err := image.Decode(stdinData)
 		if err == nil {
+			// Model-bound copy: long edge capped, JPEG (see image.FitForModel).
+			img = image.FitForModel(img)
 			placeholder := image.Placeholder("stdin", img)
 			fmt.Fprintf(os.Stderr, "Detected image from stdin: %s\n", placeholder)
 			blocks := []provider.ContentBlock{

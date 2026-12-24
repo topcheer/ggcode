@@ -935,6 +935,8 @@ func (a *App) SendMessageWithImages(userMsg string, images []PastedImage) error 
 			if data == "" {
 				continue
 			}
+			// Model-bound copy: long edge capped, JPEG (see image.FitForModel).
+			mime, data = imgpkg.FitForModelBase64(mime, data)
 			content = append(content, provider.ImageBlock(mime, data))
 		}
 		if len(content) == 0 {
