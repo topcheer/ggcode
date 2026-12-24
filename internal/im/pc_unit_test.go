@@ -280,6 +280,16 @@ func TestPCResolveAppWsURL(t *testing.T) {
 // override, an empty base URL - the builtin adapter's, or an entry without
 // relay_base_url - resolves to it through the usual scheme rules; a configured
 // base URL still wins; without it the default is the public relay, unchanged.
+// TestPCRelayBaseURLEnvName pins the documented environment variable name by
+// its literal: TestPCRelayBaseURLOverride sets and reads through the same
+// constant, so a misspelled constant would stay green while the documented
+// override silently stopped working.
+func TestPCRelayBaseURLEnvName(t *testing.T) {
+	if pcRelayBaseURLEnv != "GGCODE_PC_RELAY_BASE_URL" {
+		t.Fatalf("pcRelayBaseURLEnv = %q, want the documented GGCODE_PC_RELAY_BASE_URL", pcRelayBaseURLEnv)
+	}
+}
+
 // Mutation: ignore the override -> the override rows fail; hard-code the
 // default -> the default rows still hold, so the pin is the pair.
 func TestPCRelayBaseURLOverride(t *testing.T) {
