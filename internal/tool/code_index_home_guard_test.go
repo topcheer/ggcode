@@ -1,16 +1,17 @@
 package tool
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestCodeIndexDisabledInHome(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("no home directory available")
 	}
 
@@ -35,8 +36,8 @@ func TestCodeIndexDisabledInHome(t *testing.T) {
 }
 
 func TestCodeIndexEnabledInProjectSubdirOfHome(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("no home directory available")
 	}
 
@@ -47,8 +48,8 @@ func TestCodeIndexEnabledInProjectSubdirOfHome(t *testing.T) {
 }
 
 func TestIsHomeDirectory(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("no home directory available")
 	}
 	if !isHomeDirectory(home) {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/topcheer/ggcode/internal/util"
 )
 
 func TestEmptyArrayRequiredNotMissing(t *testing.T) {
@@ -39,8 +41,8 @@ func TestEmptyArrayRequiredNotMissing(t *testing.T) {
 }
 
 func TestExpandHomePath(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("no home directory available")
 	}
 	cases := map[string]string{
@@ -62,8 +64,8 @@ func TestExpandHomePath(t *testing.T) {
 }
 
 func TestResolveToolPathTildeExpansion(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("no home directory available")
 	}
 	got, err := resolveToolPath("~/notes.txt", "/tmp/workdir")
@@ -76,8 +78,8 @@ func TestResolveToolPathTildeExpansion(t *testing.T) {
 }
 
 func TestWriteFileTildePath(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("no home directory available")
 	}
 	name := filepath.Join(home, ".ggcode-issue568-tilde-test.txt")
@@ -110,8 +112,8 @@ func TestWriteFileTildePath(t *testing.T) {
 }
 
 func TestFileOpsTildePath(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := util.HomeDir()
+	if home == "" {
 		t.Skip("no home directory available")
 	}
 	base := filepath.Join(home, ".ggcode-issue568-fileops")
