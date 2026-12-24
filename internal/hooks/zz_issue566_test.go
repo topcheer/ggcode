@@ -26,6 +26,54 @@ func TestIssue566_ShellQuote(t *testing.T) {
 	}
 }
 
+// TestIssue566_ShellQuoteForFollowsTheHookShell pins the shell-aware form the
+// runner uses (#566 on Windows, #6248 review item 6): under PowerShell an
+// apostrophe inside a single-quoted word is doubled, and the POSIX
+// close-escape-reopen form is a parse error - so a FILE_PATH such as
+// `it's a file.txt` used to fail every hook command that used $FILE_PATH
+// before it ran (the Windows seat's one surviving hooks failure). Any other
+// shell name keeps the POSIX form.
+func TestIssue566_ShellQuoteForFollowsTheHookShell(t *testing.T) {
+	cases := []struct{ in, shell, want string }{
+		{"it's a file.txt", "powershell", "'it''s a file.txt'"},
+		{"C:\\tmp\\it's.txt", "powershell", `'C:\tmp\it''s.txt'`},
+		{"plain", "powershell", "'plain'"},
+		{"", "powershell", "''"},
+		{"a; rm -rf /", "powershell", "'a; rm -rf /'"},
+		{"$(touch pwned)", "powershell", "'$(touch pwned)'"},
+		{"it's", "sh", `'it'\''s'`},
+		{"it's", "git-bash", `'it'\''s'`},
+		{"it's", "bash", `'it'\''s'`},
+		{"it's", "", `'it'\''s'`}, // unknown shell: the historical POSIX form
+	}
+	for _, tc := range cases {
+		if got := shellQuoteFor(tc.in, tc.shell); got != tc.want {
+			t.Errorf("shellQuoteFor(%q, %q) = %q, want %q", tc.in, tc.shell, got, tc.want)
+		}
+	}
+}
+
+// TestIssue566_ExpandHookTemplateQuotesForTheHookShell pins the expansion the
+// runner performs for each shell: every quoted placeholder follows the shell,
+// the boolean stays bare, and unknown ${...} references stay untouched.
+func TestIssue566_ExpandHookTemplateQuotesForTheHookShell(t *testing.T) {
+	env := HookEnv{Event: "PreToolUse", ToolName: "edit_file", FilePath: "/tmp/it's a file.txt", ToolError: "can't", ToolSuccess: true}
+	for shell, want := range map[string]string{
+		"powershell": `audit 'edit_file' '/tmp/it''s a file.txt' 'can''t' 'PreToolUse' true`,
+		"sh":         `audit 'edit_file' '/tmp/it'\''s a file.txt' 'can'\''t' 'PreToolUse' true`,
+		"":           `audit 'edit_file' '/tmp/it'\''s a file.txt' 'can'\''t' 'PreToolUse' true`,
+	} {
+		got := expandHookTemplateFor(`audit $TOOL_NAME $FILE_PATH $TOOL_ERROR $EVENT $TOOL_SUCCESS $KEEP_ME`, env, "", shell)
+		if got != want+" ${KEEP_ME}" {
+			t.Errorf("%s: expandHookTemplateFor = %q, want %q", shell, got, want+" ${KEEP_ME}")
+		}
+	}
+	// The POSIX wrapper is what the historical form expands to.
+	if a, b := expandHookTemplate(`x $FILE_PATH`, env, ""), expandHookTemplateFor(`x $FILE_PATH`, env, "", "sh"); a != b {
+		t.Errorf("expandHookTemplate = %q, POSIX form = %q", a, b)
+	}
+}
+
 func TestIssue566_TruncateHookEnv(t *testing.T) {
 
 	small := strings.Repeat("a", 1000)
@@ -136,5 +184,30 @@ func TestIssue566_RawInputInjectionNeutralized(t *testing.T) {
 	}
 	if _, err := os.Stat(sentinel); err == nil {
 		t.Fatalf("command injection executed! sentinel %s created", sentinel)
+	}
+}
+
+// TestIssue566_RunnerExpandsForTheDetectedShell pins the wiring: the runner
+// must hand the detected shell's name to the expansion, or the shell-aware
+// quoting is never used (mutation: shell := "" passed -> RED).
+func TestIssue566_RunnerExpandsForTheDetectedShell(t *testing.T) {
+	src, err := os.ReadFile("runner.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+	i := strings.Index(body, "func executeCommandHook(")
+	if i < 0 {
+		t.Fatal("executeCommandHook not found")
+	}
+	j := strings.Index(body[i:], "\nfunc ")
+	if j < 0 {
+		j = len(body) - i
+	}
+	fn := body[i : i+j]
+	k := strings.Index(fn, "shell = spec.Name")
+	call := strings.Index(fn, "expandHookTemplateFor(h.Command, env, payloadJSON, shell)")
+	if k < 0 || call < 0 || k > call {
+		t.Fatalf("executeCommandHook must detect the shell (shell = spec.Name) before expanding with it:\n%s", fn)
 	}
 }

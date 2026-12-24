@@ -103,7 +103,9 @@ func TestPushTunnelSwarmEventMappedBoundsResults(t *testing.T) {
 // D7 (D4 round 2 / round 4 survivor): a teammate that goes idle with no
 // Result and no Error pushed an empty completion summary, so desktop hosts
 // showed a blank "completed" row - the "mapper fallback" only existed on the
-// tui2 side. Three idle events: blank result, error, real result.
+// tui2 side. Four idle events: blank result, real error, real result, and an
+// error whose text is empty (the "failed" branch - #6248 review item 3: that
+// branch had no pin, so `"failed"` could drift unnoticed).
 func TestPushTunnelSwarmEventTeammateIdleSummaryNeverEmpty(t *testing.T) {
 	broker := tunnel.NewBroker(nil)
 	defer broker.Stop()
@@ -114,10 +116,11 @@ func TestPushTunnelSwarmEventTeammateIdleSummaryNeverEmpty(t *testing.T) {
 	PushTunnelSwarmEvent(cur, nil, swarm.Event{Type: "teammate_idle", TeammateID: "tm-1", TeammateName: "silent", Result: "   "}, nil, nil)
 	PushTunnelSwarmEvent(cur, nil, swarm.Event{Type: "teammate_idle", TeammateID: "tm-2", TeammateName: "failed", Error: errors.New("boom")}, nil, nil)
 	PushTunnelSwarmEvent(cur, nil, swarm.Event{Type: "teammate_idle", TeammateID: "tm-3", TeammateName: "done", Result: "done"}, nil, nil)
+	PushTunnelSwarmEvent(cur, nil, swarm.Event{Type: "teammate_idle", TeammateID: "tm-4", TeammateName: "blank-error", Error: errors.New("")}, nil, nil)
 
-	completes := framesOfType(waitRecordingFrames(t, mobile, 3), tunnel.EventSubagentComplete)
-	if len(completes) != 3 {
-		t.Fatalf("complete frames = %d, want 3 (%v)", len(completes), mobile.types())
+	completes := framesOfType(waitRecordingFrames(t, mobile, 4), tunnel.EventSubagentComplete)
+	if len(completes) != 4 {
+		t.Fatalf("complete frames = %d, want 4 (%v)", len(completes), mobile.types())
 	}
 	want := []struct {
 		id, summary string
@@ -126,6 +129,7 @@ func TestPushTunnelSwarmEventTeammateIdleSummaryNeverEmpty(t *testing.T) {
 		{"tm-1", "finished without a final message", true},
 		{"tm-2", "boom", false},
 		{"tm-3", "done", true},
+		{"tm-4", "failed", false},
 	}
 	for i, c := range completes {
 		var cd tunnel.SubagentCompleteData

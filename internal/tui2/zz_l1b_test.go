@@ -155,3 +155,53 @@ func TestApprovalDialogRiskLineIsNotClipped(t *testing.T) {
 		}
 	}
 }
+
+// TestNormalizeWizardLangAliasTable makes the wizard's spelling tolerance
+// explicit (#6248 review item 4): normalizeWizardLang delegates to
+// CanonicalLanguage (the shell's /lang rules), so the regional / underscored /
+// upper-case spellings resolve to the offered codes, "zh" lands on the
+// offered "zh-CN", and anything the shell cannot render is English - the
+// wizard has no prose for it. Until now this was exercised only through the
+// ko row of TestOnboardWizardOffersCatalogLanguages.
+func TestNormalizeWizardLangAliasTable(t *testing.T) {
+	cases := map[string]string{
+		"":         "en",
+		"   ":      "en",
+		"en":       "en",
+		"en_US":    "en",
+		"EN-gb":    "en",
+		"english":  "en",
+		"zh":       "zh-CN",
+		"zh-CN":    "zh-CN",
+		"zh_CN":    "zh-CN",
+		"zh_Hans":  "zh-CN",
+		"ZH-cn":    "zh-CN",
+		"chinese":  "zh-CN",
+		"中文":       "zh-CN",
+		"zh-TW":    "zh-TW",
+		"zh_tw":    "zh-TW",
+		"zh-HK":    "zh-TW",
+		"zh-Hant":  "zh-TW",
+		"ja":       "ja",
+		"JA":       "ja",
+		"japanese": "ja",
+		"ko":       "ko",
+		"ko-kr":    "ko",
+		"KO_KR":    "ko",
+		"fr":       "en", // no catalog, no wizard prose
+		"de-DE":    "en",
+		"klingon":  "en",
+		"  ja  ":   "ja",
+	}
+	for in, want := range cases {
+		if got := normalizeWizardLang(in); got != want {
+			t.Errorf("normalizeWizardLang(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// Every offered code normalizes to itself: the picker stores what it shows.
+	for _, l := range onboardLanguages {
+		if got := normalizeWizardLang(l.code); got != l.code {
+			t.Errorf("offered code %q normalizes to %q, want itself", l.code, got)
+		}
+	}
+}

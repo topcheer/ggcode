@@ -18,8 +18,9 @@ import (
 // TestReleaseForRebuildStopsCoreServicesAndKeepsLSP; this pin keeps the
 // shape from regressing quietly:
 //
-//   - ReleaseForRebuild receives from c.sessionIndexStarted before it calls
-//     c.sessionIndex.Stop();
+//   - ReleaseForRebuild waits on c.sessionIndexStarted (through
+//     waitForSessionIndexStart, bounded - see TestWaitForSessionIndexStartIsBounded)
+//     before it calls c.sessionIndex.Stop();
 //   - the goroutine BuildInteractiveRuntimeCore starts for the index runs
 //     idxMgr.Start() and closes that channel in a defer of the same goroutine,
 //     so the close happens after Start spawned the loop and janitor that
@@ -63,10 +64,10 @@ func TestReleaseForRebuildWaitsForSessionIndexStartBeforeStop(t *testing.T) {
 	}
 
 	body := render(release.Body)
-	wait := strings.Index(body, "<-c.sessionIndexStarted")
+	wait := strings.Index(body, "waitForSessionIndexStart(c.sessionIndexStarted")
 	stop := strings.Index(body, "c.sessionIndex.Stop()")
 	if wait < 0 || stop < 0 || wait > stop {
-		t.Fatalf("ReleaseForRebuild must receive <-c.sessionIndexStarted before c.sessionIndex.Stop():\n%s", body)
+		t.Fatalf("ReleaseForRebuild must wait on c.sessionIndexStarted (waitForSessionIndexStart) before c.sessionIndex.Stop():\n%s", body)
 	}
 
 	// The start is a safego.Go("agentruntime.sessionidxStart", func...) call
