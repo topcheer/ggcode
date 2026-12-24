@@ -25,7 +25,10 @@ type OpenAIResponsesProvider struct {
 
 	policy callPolicy
 
-	reasoningEffort   string
+	// reasoningEffort is written by SetReasoningEffort on the caller's goroutine
+	// while requests are built on another (D9-2): it is a cell, so every reader
+	// takes a snapshot instead of touching a shared string.
+	reasoningEffort   effortCell
 	textVerbosity     string
 	serviceTier       string
 	promptCacheKey    string
@@ -70,13 +73,13 @@ func newResponsesHTTPClient() *http.Client {
 func (p *OpenAIResponsesProvider) Name() string { return "openai-responses" }
 
 func (p *OpenAIResponsesProvider) SetReasoningEffort(effort string) {
-	p.reasoningEffort = normalizeResponsesEffort(effort)
+	p.reasoningEffort.Store(normalizeResponsesEffort(effort))
 	// A new effort value gets a fresh chance: the model behind the endpoint may
 	// have changed since the last rejection.
 	p.reasoningEffortRejected.Store(false)
 }
 
-func (p *OpenAIResponsesProvider) ReasoningEffort() string { return p.reasoningEffort }
+func (p *OpenAIResponsesProvider) ReasoningEffort() string { return p.reasoningEffort.Load() }
 
 func (p *OpenAIResponsesProvider) SetTextVerbosity(v string) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
@@ -344,8 +347,8 @@ func (p *OpenAIResponsesProvider) buildRequest(messages []Message, tools []ToolD
 	if budget > 0 {
 		req.MaxOutputTokens = budget
 	}
-	if p.reasoningEffort != "" && !p.reasoningEffortRejected.Load() {
-		req.Reasoning = &responsesReasoning{Effort: p.reasoningEffort}
+	if effort := p.reasoningEffort.Load(); effort != "" && !p.reasoningEffortRejected.Load() {
+		req.Reasoning = &responsesReasoning{Effort: effort}
 	}
 	if p.textVerbosity != "" {
 		req.Text = &responsesTextConfig{Verbosity: p.textVerbosity}

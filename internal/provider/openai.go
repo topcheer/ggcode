@@ -27,11 +27,14 @@ const (
 )
 
 type OpenAIProvider struct {
-	client          *openai.Client
-	model           string
-	maxTokens       int
-	cap             *adaptiveCap
-	reasoningEffort string
+	client    *openai.Client
+	model     string
+	maxTokens int
+	cap       *adaptiveCap
+	// reasoningEffort is written by SetReasoningEffort on the caller's
+	// goroutine while requests are built on another (D9-2): it is a cell, so
+	// every reader takes a snapshot instead of touching a shared string.
+	reasoningEffort effortCell
 	// reasoningEffortRejected is set once the server has rejected
 	// reasoning_effort for this model, so later requests skip the parameter
 	// instead of paying a failed request each time (the default effort is no
@@ -59,21 +62,21 @@ func (p *OpenAIProvider) CloneWithModel(model string) Provider {
 		model:     model,
 		maxTokens: p.maxTokens,
 
-		cap:             AdaptiveCapForModelSwap(p.cap, model, p.maxTokens),
-		policy:          p.policy,
-		reasoningEffort: p.reasoningEffort,
-		toolChoice:      p.toolChoice,
-		strictTools:     p.strictTools,
-		serviceTier:     p.serviceTier,
-		temperature:     p.temperature,
-		topP:            p.topP,
-		name:            p.name,
-		baseURL:         p.baseURL,
-		transport:       p.transport,
-		logprobs:        p.logprobs,
+		cap:         AdaptiveCapForModelSwap(p.cap, model, p.maxTokens),
+		policy:      p.policy,
+		toolChoice:  p.toolChoice,
+		strictTools: p.strictTools,
+		serviceTier: p.serviceTier,
+		temperature: p.temperature,
+		topP:        p.topP,
+		name:        p.name,
+		baseURL:     p.baseURL,
+		transport:   p.transport,
+		logprobs:    p.logprobs,
 
 		responseSchema: append(json.RawMessage(nil), p.responseSchema...),
 	}
+	clone.reasoningEffort.Store(p.reasoningEffort.Load())
 	if ov := p.samplingOverride.Load(); ov != nil {
 		clone.samplingOverride.Store(ov)
 	}
@@ -92,14 +95,14 @@ func (p *OpenAIProvider) SetReasoningEffort(effort string) {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	switch effort {
 	case "", "low", "medium", "high":
-		p.reasoningEffort = effort
+		p.reasoningEffort.Store(effort)
 		// A new effort value gets a fresh chance: the model behind the
 		// endpoint may have changed since the last rejection.
 		p.reasoningEffortRejected.Store(false)
 	}
 }
 
-func (p *OpenAIProvider) ReasoningEffort() string { return p.reasoningEffort }
+func (p *OpenAIProvider) ReasoningEffort() string { return p.reasoningEffort.Load() }
 
 func (p *OpenAIProvider) SetServiceTier(tier string) {
 	switch strings.ToLower(strings.TrimSpace(tier)) {
@@ -159,10 +162,13 @@ func (p *OpenAIProvider) probeChat(ctx context.Context, messages []Message) erro
 }
 
 func (p *OpenAIProvider) applyReasoningEffort(req *openai.ChatCompletionRequest) bool {
-	if p.reasoningEffort == "" || p.reasoningEffortRejected.Load() {
+	// One snapshot for the check and the assignment: a /effort switch during
+	// the build must neither race nor send two different values.
+	effort := p.reasoningEffort.Load()
+	if effort == "" || p.reasoningEffortRejected.Load() {
 		return false
 	}
-	req.ReasoningEffort = p.reasoningEffort
+	req.ReasoningEffort = effort
 	return true
 }
 
