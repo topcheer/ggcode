@@ -30,16 +30,19 @@ type AnthropicProvider struct {
 	transport        *headerInjectingTransport
 	calibrator       *tokenCountCalibrator
 	files            *fileUploader
-	reasoningEffort  string
-	toolChoice       string
-	temperature      float64
-	topP             float64
-	serverTools      []ServerToolConfig
-	memoryTool       bool
-	thinkingMode     string
-	contextEditing   atomic.Pointer[ContextEditingConfig]
-	strictTools      map[string]bool
-	toolSearchBeta   bool
+	// reasoningEffort is written by SetReasoningEffort on the caller's
+	// goroutine while requests are built on another (D9-2): it is a cell, so
+	// every reader takes a snapshot instead of touching a shared string.
+	reasoningEffort effortCell
+	toolChoice      string
+	temperature     float64
+	topP            float64
+	serverTools     []ServerToolConfig
+	memoryTool      bool
+	thinkingMode    string
+	contextEditing  atomic.Pointer[ContextEditingConfig]
+	strictTools     map[string]bool
+	toolSearchBeta  bool
 
 	ptcMu               sync.Mutex
 	ptcContainerID      string
@@ -60,19 +63,18 @@ func (p *AnthropicProvider) CloneWithModel(model string) Provider {
 		model:     model,
 		maxTokens: p.maxTokens,
 
-		cap:             AdaptiveCapForModelSwap(p.cap, model, p.maxTokens),
-		transport:       p.transport,
-		calibrator:      p.calibrator,
-		reasoningEffort: p.reasoningEffort,
-		toolChoice:      p.toolChoice,
-		strictTools:     p.strictTools,
-		temperature:     p.temperature,
-		topP:            p.topP,
-		serverTools:     p.serverTools,
-		memoryTool:      p.memoryTool,
-		toolSearchBeta:  p.toolSearchBeta,
-		thinkingMode:    p.thinkingMode,
-		policy:          p.policy,
+		cap:            AdaptiveCapForModelSwap(p.cap, model, p.maxTokens),
+		transport:      p.transport,
+		calibrator:     p.calibrator,
+		toolChoice:     p.toolChoice,
+		strictTools:    p.strictTools,
+		temperature:    p.temperature,
+		topP:           p.topP,
+		serverTools:    p.serverTools,
+		memoryTool:     p.memoryTool,
+		toolSearchBeta: p.toolSearchBeta,
+		thinkingMode:   p.thinkingMode,
+		policy:         p.policy,
 	}
 
 	clone.files = p.files
@@ -85,6 +87,7 @@ func (p *AnthropicProvider) CloneWithModel(model string) Provider {
 		clone.samplingOverride.Store(ov)
 	}
 
+	clone.reasoningEffort.Store(p.reasoningEffort.Load())
 	clone.effortCarrier.Store(p.effortCarrier.Load())
 	return clone
 }
@@ -93,11 +96,11 @@ func (p *AnthropicProvider) SetReasoningEffort(effort string) {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	switch effort {
 	case "", "low", "medium", "high", "xhigh", "max":
-		p.reasoningEffort = effort
+		p.reasoningEffort.Store(effort)
 	}
 }
 
-func (p *AnthropicProvider) ReasoningEffort() string { return p.reasoningEffort }
+func (p *AnthropicProvider) ReasoningEffort() string { return p.reasoningEffort.Load() }
 
 func (p *AnthropicProvider) SetThinkingMode(mode string) {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
@@ -143,7 +146,7 @@ func (p *AnthropicProvider) anthropicBetaHeader(hasTools bool) string {
 	if !hasTools || p.useAdaptiveThinking() {
 		return ""
 	}
-	if p.thinkingBudgetForEffort(p.reasoningEffort) > 0 {
+	if p.thinkingBudgetForEffort(p.reasoningEffort.Load()) > 0 {
 		return "interleaved-thinking-2025-05-14"
 	}
 	return ""
@@ -180,7 +183,7 @@ func (p *AnthropicProvider) beginEffortTracking() bool {
 	if !p.effortCarrier.Load() {
 		return false
 	}
-	effort := strings.ToLower(strings.TrimSpace(p.reasoningEffort))
+	effort := strings.ToLower(strings.TrimSpace(p.reasoningEffort.Load()))
 	if effort == "" {
 
 		p.lastCallEffort = ""
@@ -1217,8 +1220,11 @@ func (p *AnthropicProvider) buildParams(ctx context.Context, messages []Message,
 		params.TopP = param.NewOpt(p.topP)
 	}
 
-	effort := adaptiveEffort(p.reasoningEffort)
-	budget := p.thinkingBudgetForEffort(p.reasoningEffort)
+	// One snapshot feeds the budget and the adaptive effort, so a /effort
+	// switch mid-build cannot split the request (D9-2).
+	snapshot := p.reasoningEffort.Load()
+	effort := adaptiveEffort(snapshot)
+	budget := p.thinkingBudgetForEffort(snapshot)
 	useAdaptive := p.useAdaptiveThinking()
 	switch {
 	case useAdaptive && (budget > 0 || effort != ""):

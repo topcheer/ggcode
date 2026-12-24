@@ -28,3 +28,14 @@ func TestWaitForSessionIndexStartIsBounded(t *testing.T) {
 		t.Fatal("a closed hand-off must report true")
 	}
 }
+
+// TestSessionIndexStartWaitBoundIsTwoSeconds pins the production bound
+// (#6251 review item 8): the structural pin in zz_session_index_handoff_test.go
+// proves the wait sits before Stop, not the value passed to it. The TRIAGE
+// row and the code comment both state 2 s; a silent change would move the
+// worst-case ReleaseForRebuild latency without a word.
+func TestSessionIndexStartWaitBoundIsTwoSeconds(t *testing.T) {
+	if sessionIndexStartWait != 2*time.Second {
+		t.Fatalf("sessionIndexStartWait = %s, want 2s", sessionIndexStartWait)
+	}
+}

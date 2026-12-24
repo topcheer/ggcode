@@ -17,11 +17,14 @@ import (
 )
 
 type GeminiProvider struct {
-	client           *genai.Client
-	model            string
-	maxTokens        int
-	cap              *adaptiveCap
-	reasoningEffort  string
+	client    *genai.Client
+	model     string
+	maxTokens int
+	cap       *adaptiveCap
+	// reasoningEffort is written by SetReasoningEffort on the caller's
+	// goroutine while requests are built on another (D9-2): it is a cell, so
+	// every reader takes a snapshot instead of touching a shared string.
+	reasoningEffort  effortCell
 	toolChoice       string
 	temperature      float64
 	samplingOverride atomic.Pointer[SamplingOverride]
@@ -41,18 +44,18 @@ func (p *GeminiProvider) CloneWithModel(model string) Provider {
 		model:     model,
 		maxTokens: p.maxTokens,
 
-		cap:             AdaptiveCapForModelSwap(p.cap, model, p.maxTokens),
-		reasoningEffort: p.reasoningEffort,
-		toolChoice:      p.toolChoice,
-		temperature:     p.temperature,
-		topP:            p.topP,
-		transport:       p.transport,
-		serverTools:     append([]ServerToolConfig(nil), p.serverTools...),
-		policy:          p.policy,
-		logprobs:        p.logprobs,
+		cap:         AdaptiveCapForModelSwap(p.cap, model, p.maxTokens),
+		toolChoice:  p.toolChoice,
+		temperature: p.temperature,
+		topP:        p.topP,
+		transport:   p.transport,
+		serverTools: append([]ServerToolConfig(nil), p.serverTools...),
+		policy:      p.policy,
+		logprobs:    p.logprobs,
 
 		responseSchema: append(json.RawMessage(nil), p.responseSchema...),
 	}
+	clone.reasoningEffort.Store(p.reasoningEffort.Load())
 
 	if ov := p.samplingOverride.Load(); ov != nil {
 		clone.samplingOverride.Store(ov)
@@ -70,11 +73,11 @@ func (p *GeminiProvider) SetReasoningEffort(effort string) {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	switch effort {
 	case "", "low", "medium", "high":
-		p.reasoningEffort = effort
+		p.reasoningEffort.Store(effort)
 	}
 }
 
-func (p *GeminiProvider) ReasoningEffort() string { return p.reasoningEffort }
+func (p *GeminiProvider) ReasoningEffort() string { return p.reasoningEffort.Load() }
 
 func (p *GeminiProvider) SetTemperature(temp float64) { p.temperature = temp }
 
@@ -510,7 +513,10 @@ func isGemini3Model(model string) bool {
 }
 
 func (p *GeminiProvider) applyReasoningEffort(config *genai.GenerateContentConfig) {
-	if p.reasoningEffort == "" {
+	// One snapshot for every branch and log line: a /effort switch during the
+	// build must neither race nor pick two different levels (D9-2).
+	effort := p.reasoningEffort.Load()
+	if effort == "" {
 		return
 	}
 	maxTok := p.effectiveMaxTokens()
@@ -531,7 +537,7 @@ func (p *GeminiProvider) applyReasoningEffort(config *genai.GenerateContentConfi
 
 	if isGemini3Model(p.model) {
 		var level genai.ThinkingLevel
-		switch p.reasoningEffort {
+		switch effort {
 		case "low":
 			level = genai.ThinkingLevelLow
 		case "medium":
@@ -542,11 +548,11 @@ func (p *GeminiProvider) applyReasoningEffort(config *genai.GenerateContentConfi
 			return
 		}
 		config.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: level}
-		debug.Log("gemini", "thinking level=%s (effort=%s, gemini-3)", level, p.reasoningEffort)
+		debug.Log("gemini", "thinking level=%s (effort=%s, gemini-3)", level, effort)
 		return
 	}
 	var budget int32
-	switch p.reasoningEffort {
+	switch effort {
 	case "low":
 		budget = int32(maxTok) / 4
 	case "medium":
@@ -565,7 +571,7 @@ func (p *GeminiProvider) applyReasoningEffort(config *genai.GenerateContentConfi
 	config.ThinkingConfig = &genai.ThinkingConfig{
 		ThinkingBudget: &budget,
 	}
-	debug.Log("gemini", "thinking budget=%d (effort=%s maxTok=%d)", budget, p.reasoningEffort, maxTok)
+	debug.Log("gemini", "thinking budget=%d (effort=%s maxTok=%d)", budget, effort, maxTok)
 }
 
 func (p *GeminiProvider) applyToolChoice(config *genai.GenerateContentConfig, tools []ToolDefinition) {

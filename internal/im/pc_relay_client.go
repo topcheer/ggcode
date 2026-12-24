@@ -113,15 +113,36 @@ func (c *pcRelayClient) Connect(ctx context.Context) error {
 	safego.Go("im.pcRelay.heartbeat", func() { c.HeartbeatLoop(heartbeatCtx) })
 
 	safego.Go("im.pcRelay.readLoop", func() {
-		readErr := c.ReadLoop(lifecycleCtx)
-		heartbeatCancel()
-		lifecycleCancel()
+		// The teardown is deferred and registered BEFORE ReadLoop is entered so
+		// it also runs while a panic unwinds this goroutine (safego recovers
+		// the panic). As plain statements after ReadLoop it was skipped on the
+		// panic path and the client became a zombie: isAlive() stayed true,
+		// the conn was never closed and the adapter never reconnected.
+		// Deferred calls run LIFO, so the execution order is the reverse of
+		// the registration order below: cancel heartbeat, cancel lifecycle,
+		// close the conn, publish disconnected - identical to the previous
+		// normal-return sequence.
+		var readErr error
+		defer func() {
+			debug.Log("pc", "relay read loop exited: %v", readErr)
+			if c.onDisconnected != nil {
+				c.onDisconnected(fmt.Sprintf("read loop exited: %v", readErr))
+			}
+		}()
+		defer c.cleanupConn()
+		defer lifecycleCancel()
+		defer heartbeatCancel()
+		// On the panic path name the panic in the disconnect reason, then
+		// re-panic so safego still logs the PANIC with its stack. The deferred
+		// teardown registered above still runs during the second unwind.
+		defer func() {
+			if r := recover(); r != nil {
+				readErr = fmt.Errorf("panic: %v", r)
+				panic(r)
+			}
+		}()
 
-		c.cleanupConn()
-		debug.Log("pc", "relay read loop exited: %v", readErr)
-		if c.onDisconnected != nil {
-			c.onDisconnected(fmt.Sprintf("read loop exited: %v", readErr))
-		}
+		readErr = c.ReadLoop(lifecycleCtx)
 	})
 
 	debug.Log("pc", "relay websocket connected, waiting for provider_ready")

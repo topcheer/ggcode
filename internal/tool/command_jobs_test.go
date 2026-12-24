@@ -93,17 +93,51 @@ func stopJobTolerant(t *testing.T, mgr *CommandJobManager, id string) {
 
 func TestCommandJobManagerWriteInputFailsForStoppedJob(t *testing.T) {
 	mgr := NewCommandJobManager(t.TempDir())
+	t.Cleanup(func() { mgr.ShutdownAll(5 * time.Second) })
 
-	started, err := mgr.Start(context.Background(), "printf 'done\\n'", false, 5*time.Second)
+	// Shell-neutral on purpose: on Windows the production runner resolves
+	// to PowerShell (DetectShell: powershell > git-bash > bash), where the
+	// POSIX printf builtin does not exist - the job would end "failed"
+	// before the status check (the Windows rig's 10/10 on this test).
+	started, err := mgr.Start(context.Background(), "echo done", false, 5*time.Second)
 	if err != nil {
 		t.Fatalf("start command job: %v", err)
 	}
 
-	if _, err := mgr.Wait(context.Background(), started.ID, 2*time.Second, 20, 0); err != nil {
-		t.Fatalf("wait command job: %v", err)
+	// Wait on the finished STATUS, not on Wait's nil error: Wait returns nil
+	// on its own timeout too, and under a loaded rig printf had not exited
+	// within 2 s - the job was still running and Write legitimately worked
+	// (the Windows seat's flake, D9-4). Poll with a deadline instead.
+	snap := waitForFinishedCommandJob(t, mgr, started.ID)
+	if snap.Status != CommandJobCompleted {
+		t.Fatalf("job status = %q, want %q", snap.Status, CommandJobCompleted)
 	}
-	if _, err := mgr.Write(started.ID, "late input", true); err == nil {
-		t.Fatal("expected write to completed command job to fail")
+	// The status path specifically: a dead-pipe write error would also be
+	// "an error", so pin the message that proves the not-running check ran.
+	if _, err := mgr.Write(started.ID, "late input", true); err == nil || !strings.Contains(err.Error(), "is not running") {
+		t.Fatalf("expected the not-running error for a completed command job, got %v", err)
+	}
+}
+
+// waitForFinishedCommandJob polls the job's snapshot until its status is a
+// finished one and returns that snapshot; it fails the test if the job is
+// not finished within 30 s (no fixed sleep can guarantee that on a loaded
+// machine).
+func waitForFinishedCommandJob(t *testing.T, mgr *CommandJobManager, id string) CommandJobSnapshot {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		snap, err := mgr.Read(id, 10, 0)
+		if err != nil {
+			t.Fatalf("read command job %q: %v", id, err)
+		}
+		if isFinishedCommandStatus(snap.Status) {
+			return snap
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("command job %q still %q after 30 s", id, snap.Status)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
