@@ -122,6 +122,30 @@ func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolv
 	}
 }
 
+// CloseLLMTape releases the record file of the LLM tape ApplyProviderToAgent
+// wrapped around the agent's provider (GGCODE_LLM_TAPE=record:<path>), for the
+// owner that tears its agent down: the desktop ChatBridge at Close, where the
+// sub-agents that may share the provider are cancelled first. It is not wired
+// into Agent.Close itself on purpose (#6260: a provider may be shared with
+// running sub-agents). A no-op for a nil agent, an agent without a provider and
+// when the env feature built no tape; the fault layer is looked through.
+func CloseLLMTape(agentInst *agent.Agent) {
+	if agentInst == nil {
+		return
+	}
+	prov := agentInst.Provider()
+	if fp, ok := prov.(*provider.FaultProvider); ok {
+		prov = fp.InnerProvider()
+	}
+	tp, ok := prov.(*provider.TapeProvider)
+	if !ok {
+		return
+	}
+	if err := tp.Close(); err != nil {
+		debug.Log("provider", "GGCODE_LLM_TAPE record: releasing the tape on agent teardown: %v", err)
+	}
+}
+
 func ApplySessionTokenBudget(agentInst *agent.Agent, cfg *config.Config) {
 	if agentInst == nil || cfg == nil {
 		return

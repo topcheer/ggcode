@@ -3634,6 +3634,17 @@ func (b *ChatBridge) Close() {
 
 	b.stopA2A()
 
+	// Release the LLM tape's record file with the bridge (F1, the #6260
+	// follow-up): ApplyProviderToAgent wraps a TapeProvider around the agent's
+	// provider when GGCODE_LLM_TAPE records, and nothing closed it, so the
+	// file stayed open - locked on Windows - for the life of the process. The
+	// sub-agents that may share the provider are cancelled above, so the
+	// bridge is the one owner that can release it (Agent.Close cannot: #6260).
+	b.mu.Lock()
+	agentInst := b.agent
+	b.mu.Unlock()
+	agentruntime.CloseLLMTape(agentInst)
+
 	// Release the live runtime core with the bridge: its MCP servers
 	// (processes included), hot-reload watchers, tunnel host and
 	// session-index loop otherwise outlive it.
