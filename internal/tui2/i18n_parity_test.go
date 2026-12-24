@@ -21,7 +21,9 @@ var backtickSpan = regexp.MustCompile("`[^`]*`")
 // label that is already language-neutral. Proofreading kept the product
 // terms as-is where the catalog convention says so (ko "diff", ja "LAN
 // chat" / "API key"); the other catalogs translate them.
-var untranslatedOK = map[string]bool{"Base URL": true, "diff": true, "LAN chat": true, "API key": true}
+// "%s (%s)" is pure placeholder - "from (kind)", the inbox item title (inbox.go) -
+// with no natural-language content, so every catalog renders it as the key.
+var untranslatedOK = map[string]bool{"Base URL": true, "diff": true, "LAN chat": true, "API key": true, "%s (%s)": true}
 
 // backtickDeviations lists "lang\x00key" pairs whose value legitimately drops
 // the key's backticked spans. zh predates the parity rule: its session-lock
@@ -117,6 +119,13 @@ func TestCatalogKeyParity(t *testing.T) {
 			}
 			if v == k && !untranslatedOK[k] {
 				t.Errorf("%s: value equals the English key %q (untranslated)", lang, k)
+			}
+			// A key that ends with a space carries a separator ("X: <detail>"):
+			// every catalog keeps it so the detail does not glue to the label. zh
+			// is the exception by convention - its full-width colon "：" carries
+			// the spacing (#6256 review: a hand-applied vi row lost the space).
+			if strings.HasSuffix(k, " ") && lang != "zh" && !strings.HasSuffix(v, " ") {
+				t.Errorf("%s: value for %q must keep the key's trailing space: %q", lang, k, v)
 			}
 			if !verbsMatch(k, v) {
 				t.Errorf("%s: fmt verbs differ for %q: %q", lang, k, v)
