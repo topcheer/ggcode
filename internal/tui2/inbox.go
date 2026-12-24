@@ -487,6 +487,56 @@ func (s *Shell) awayAfter() time.Duration {
 type CronTurnInfo struct {
 	JobID   string
 	OneShot bool
+	// Origin labels what fired the turn: "" and "cron" are the session
+	// scheduler's jobs (the historical behaviour); CronOriginIntention a fired
+	// intention, whose transcript rows and inbox labels name the intention
+	// instead of a cron job.
+	Origin string
+}
+
+// CronOriginIntention is CronTurnInfo.Origin for a turn the intentions engine
+// fired. Its JobID then reads "intention <id>" (the engine's prompt prefix).
+const CronOriginIntention = "intention"
+
+// IsIntention reports whether the turn was fired by the intentions engine.
+func (i CronTurnInfo) IsIntention() bool { return i.Origin == CronOriginIntention }
+
+// tag is the source the transcript's literal system rows name for the turn:
+// "[cron] firing" or "[intention] firing".
+func (i CronTurnInfo) tag() string {
+	if i.IsIntention() {
+		return CronOriginIntention
+	}
+	return "cron"
+}
+
+// subject is the inbox item's subject: the cron job id, or the intention id
+// without the "intention " prefix the JobID carries; "?" when unknown.
+func (i CronTurnInfo) subject() string {
+	job := i.JobID
+	if i.IsIntention() {
+		job = strings.TrimPrefix(job, "intention ")
+	}
+	if job == "" {
+		return "?"
+	}
+	return job
+}
+
+// finishedKey and failedKey are the trUI keys of the inbox item the turn
+// files when it fails (or a one-shot finishes while the user is away).
+func (i CronTurnInfo) finishedKey() string {
+	if i.IsIntention() {
+		return "Intention %s finished"
+	}
+	return "Cron job %s finished"
+}
+
+func (i CronTurnInfo) failedKey() string {
+	if i.IsIntention() {
+		return "Intention %s failed"
+	}
+	return "Cron job %s failed"
 }
 
 // cronTurnInfoForPrompt resolves the job a prompt-only SubmitCron belongs to
@@ -510,10 +560,10 @@ func (s *Shell) cronTurnInfoForPrompt(text string) CronTurnInfo {
 	return best
 }
 
-// fileCronResult runs at turn end for a cron-fired turn: a failed run is
-// always an inbox item, a one-shot that finished while the user was away is
-// one too, and a recurring success (the user is watching, or the job will
-// fire again) never is.
+// fileCronResult runs at turn end for a cron-fired turn (or an intention-fired
+// one, labelled as such): a failed run is always an inbox item, a one-shot that
+// finished while the user was away is one too, and a recurring success (the
+// user is watching, or the job will fire again) never is.
 func (s *Shell) fileCronResult(turn int, failed, canceled bool, err error) {
 	info, ok := s.cronTurns[turn]
 	if !ok {
@@ -523,18 +573,15 @@ func (s *Shell) fileCronResult(turn int, failed, canceled bool, err error) {
 	if canceled || (!failed && !(info.OneShot && s.userAway())) {
 		return
 	}
-	job := info.JobID
-	if job == "" {
-		job = "?"
-	}
+	job := info.subject()
 	item := InboxItem{
 		ID:    fmt.Sprintf("cron:%s:%d", job, turn),
 		Kind:  InboxCronResult,
 		Open:  func() { s.OpenCron() },
-		Title: fmt.Sprintf(s.trUI("Cron job %s finished"), job),
+		Title: fmt.Sprintf(s.trUI(info.finishedKey()), job),
 	}
 	if failed {
-		item.Title = fmt.Sprintf(s.trUI("Cron job %s failed"), job)
+		item.Title = fmt.Sprintf(s.trUI(info.failedKey()), job)
 		item.Detail = compactOneLine(s.userFacingError(err), 200)
 	} else {
 		item.Detail = s.trUI("The one-shot run finished while you were away.")

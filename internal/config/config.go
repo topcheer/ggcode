@@ -1790,10 +1790,15 @@ func warnRepairedSelection(oldVendor, oldEndpoint, newVendor, newEndpoint string
 
 // removedKeyNotices records the notices Load produced for config keys that no
 // longer exist (S6#39: `idle`), so the front ends can show them once at
-// startup next to the other startup notices (root.go, --plain).
+// startup next to the other startup notices (root.go, --plain). seen holds
+// the (path, key, what) triples already recorded: a config that still carries
+// the key warns on stderr on every Load - hot reloads included - but is
+// appended to notes only the first time, so the slice never grows past the
+// startup drain.
 var removedKeyNotices struct {
 	sync.Mutex
 	notes []string
+	seen  map[string]bool
 }
 
 // DeprecatedKeyNotices returns the notices recorded so far for removed config
@@ -1808,13 +1813,21 @@ func DeprecatedKeyNotices() []string {
 
 // noteRemovedKey reports a config file that still carries a key ggcode no
 // longer reads: the loader's existing stderr `warning:` shape plus a recorded
-// startup notice (the same text) for the interactive front ends.
+// startup notice (the same text) for the interactive front ends. The warning
+// is printed on every Load; the notice is recorded once per (path, key, what).
 func noteRemovedKey(path, key, what string) {
 	notice := fmt.Sprintf("config key '%s' in %s is ignored: %s", key, path, what)
 	debug.Log("config", "%s", notice)
 	fmt.Fprintf(os.Stderr, "warning: %s\n", notice)
 	removedKeyNotices.Lock()
-	removedKeyNotices.notes = append(removedKeyNotices.notes, notice)
+	if removedKeyNotices.seen == nil {
+		removedKeyNotices.seen = make(map[string]bool)
+	}
+	dedupe := path + "\x00" + key + "\x00" + what
+	if !removedKeyNotices.seen[dedupe] {
+		removedKeyNotices.seen[dedupe] = true
+		removedKeyNotices.notes = append(removedKeyNotices.notes, notice)
+	}
 	removedKeyNotices.Unlock()
 }
 

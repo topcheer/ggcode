@@ -2001,6 +2001,53 @@ func TestLoad_IdleKeyIsIgnoredWithNotice(t *testing.T) {
 	}
 }
 
+// D5 follow-up: a config that still carries `idle` is Load-ed again on every
+// hot reload. Each Load still warns on stderr (the user may have missed the
+// earlier one), but the startup notice is recorded once per file and key -
+// after startup drained the notices once, reloads must not grow the slice
+// again.
+func TestLoad_IdleKeyNoticeIsRecordedOnceAcrossReloads(t *testing.T) {
+	withTestHome(t)
+	// Drain any notice an earlier Load in this process recorded.
+	_ = DeprecatedKeyNotices()
+	path := filepath.Join(t.TempDir(), "ggcode.yaml")
+	if err := os.WriteFile(path, []byte("idle:\n  enabled: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stderr := captureStderr(t)
+	for i := 1; i <= 2; i++ {
+		if _, err := Load(path); err != nil {
+			t.Fatalf("Load #%d error = %v", i, err)
+		}
+	}
+	got := stderr()
+	if n := strings.Count(got, "is ignored"); n != 2 {
+		t.Fatalf("stderr must warn once per Load (2), got %d:\n%s", n, got)
+	}
+	notices := DeprecatedKeyNotices()
+	if len(notices) != 1 {
+		t.Fatalf("deprecated-key notices after two Loads of the same file = %q, want exactly one", notices)
+	}
+	for _, want := range []string{"'idle'", path} {
+		if !strings.Contains(notices[0], want) {
+			t.Errorf("notice must contain %q, got %q", want, notices[0])
+		}
+	}
+	// A different file with the same key is a different notice.
+	other := filepath.Join(t.TempDir(), "other.yaml")
+	if err := os.WriteFile(other, []byte("idle:\n  enabled: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stderr = captureStderr(t)
+	if _, err := Load(other); err != nil {
+		t.Fatalf("Load(other) error = %v", err)
+	}
+	stderr()
+	if notices := DeprecatedKeyNotices(); len(notices) != 1 || !strings.Contains(notices[0], other) {
+		t.Fatalf("a second file must record its own notice, got %q", notices)
+	}
+}
+
 // captureStderr redirects os.Stderr for the duration of the returned probe
 // and returns the function that restores it and yields what was written.
 func captureStderr(t *testing.T) (stop func() string) {

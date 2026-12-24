@@ -271,8 +271,9 @@ type Options struct {
 	// OnTurnError fires when a turn ends in failure (not cancellation) so IM
 	// mirrors can push a user-facing error to remote channels.
 	OnTurnError func(err error)
-	// OnCronFiring receives the "[cron] firing" system row when a scheduled job
-	// actually starts a turn (not when it is queued or skipped).
+	// OnCronFiring receives the "[cron] firing" (or "[intention] firing")
+	// system row when a scheduled job actually starts a turn (not when it is
+	// queued or skipped).
 	OnCronFiring func(text string)
 	// OnAskUserQuestion is invoked when a questionnaire opens and again after a
 	// remote partial answer moves to the next unanswered question, so IM mirrors
@@ -2023,12 +2024,12 @@ func (s *Shell) SubmitCron(text string, queueIfBusy bool) {
 }
 
 // SubmitCronJob handles a scheduled-job firing. Unlike a human submission, the
-// prompt is agent-authored: the transcript gets a "[cron] firing" system row,
-// the prompt itself never appears as a user message, and a busy agent queues
-// it silently (or skips it when queue_if_busy is false), matching legacy TUI.
-// meta names the job (empty JobID = unknown); the turn it starts files a
-// cron_result inbox item when it fails or a one-shot finishes while the user
-// is away (U2).
+// prompt is agent-authored: the transcript gets a "[cron] firing" system row
+// ("[intention] firing" when meta names a fired intention), the prompt itself
+// never appears as a user message, and a busy agent queues it silently (or
+// skips it when queue_if_busy is false), matching legacy TUI. meta names the
+// job (empty JobID = unknown); the turn it starts files a cron_result inbox
+// item when it fails or a one-shot finishes while the user is away (U2).
 func (s *Shell) SubmitCronJob(text string, queueIfBusy bool, meta CronTurnInfo) {
 	if s == nil || strings.TrimSpace(text) == "" {
 		return
@@ -2036,6 +2037,7 @@ func (s *Shell) SubmitCronJob(text string, queueIfBusy bool, meta CronTurnInfo) 
 	if meta.JobID == "" {
 		meta = s.cronTurnInfoForPrompt(text)
 	}
+	tag := meta.tag()
 	text = WithCronDocSyncReminder(text)
 	s.ui(func() {
 		prev := s.composerMode
@@ -2050,10 +2052,10 @@ func (s *Shell) SubmitCronJob(text string, queueIfBusy bool, meta CronTurnInfo) 
 			// a busy agent, or skip it when queueing is not allowed. The queue is
 			// drained when the run or the compaction finishes.
 			if !queueIfBusy {
-				s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[cron] skipped (agent busy) (%s)", ts)}, true)
+				s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[%s] skipped (agent busy) (%s)", tag, ts)}, true)
 				return
 			}
-			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[cron] firing (queued) (%s)", ts)}, true)
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[%s] firing (queued) (%s)", tag, ts)}, true)
 			s.queuedMu.Lock()
 			info := meta
 			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true, origin: humanTurnOrigin, cron: &info})
@@ -2063,10 +2065,10 @@ func (s *Shell) SubmitCronJob(text string, queueIfBusy bool, meta CronTurnInfo) 
 			return
 		}
 		if s.backend == nil {
-			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[cron] skipped (no model attached) (%s)", ts)}, true)
+			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[%s] skipped (no model attached) (%s)", tag, ts)}, true)
 			return
 		}
-		sysMsg := fmt.Sprintf("[cron] firing (%s)", ts)
+		sysMsg := fmt.Sprintf("[%s] firing (%s)", tag, ts)
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: sysMsg}, true)
 		if s.opts.OnCronFiring != nil {
 			s.opts.OnCronFiring(sysMsg)
@@ -2683,10 +2685,14 @@ func (s *Shell) startNextQueued() bool {
 		s.refreshEntry(next.entry)
 	}
 	if next.hidden {
-		// A queued cron prompt was announced as "firing (queued)" when it was
-		// enqueued; mirror the real start now that the run is actually
-		// beginning, matching SubmitCron's immediate path.
-		sysMsg := fmt.Sprintf("[cron] firing (%s)", time.Now().Format("15:04:05"))
+		// A queued cron (or intention) prompt was announced as "firing
+		// (queued)" when it was enqueued; mirror the real start now that the
+		// run is actually beginning, matching SubmitCronJob's immediate path.
+		tag := CronTurnInfo{}.tag()
+		if next.cron != nil {
+			tag = next.cron.tag()
+		}
+		sysMsg := fmt.Sprintf("[%s] firing (%s)", tag, time.Now().Format("15:04:05"))
 		s.appendEntry(&Entry{Kind: EntrySystem, Text: sysMsg}, true)
 		if s.opts.OnCronFiring != nil {
 			s.opts.OnCronFiring(sysMsg)
