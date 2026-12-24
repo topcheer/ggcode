@@ -58,9 +58,10 @@ const (
 // names: every catalog language (L2). Each offered code has a tui2 catalog, so
 // the choice renders - the tui2-retirement audit S5#66 defect was a wizard
 // choice that rendered as English. zh-CN stays the stored Simplified code
-// (the wizard persists l.code; CanonicalLanguage maps it to zh). The wizard
-// copy itself is en/zh only (not cataloged, L1b): for the other languages
-// the wizard runs in English and the chosen language applies after it.
+// (the wizard persists l.code; CanonicalLanguage maps it to zh). The wizard's
+// own copy follows the selected language too (L2b f3, option A): every step
+// title, prompt, hint and label is a catalog key that tr looks up first, and
+// the language picked on the first step applies from the next step on.
 var onboardLanguages = []struct {
 	code string
 	name string
@@ -80,12 +81,15 @@ var onboardLanguages = []struct {
 
 var onboardProtocols = []string{"openai", "anthropic", "ollama"}
 
+// onboardModes lists the permission modes with their wizard descriptions: the
+// English description is the catalog key, the zh text the inline fallback.
 var onboardModes = []struct {
 	value string
 	desc  string
+	zh    string
 }{
-	{"supervised", "Ask before risky tools"},
-	{"bypass", "Auto-approve safe edits, warn on dangerous"},
+	{"supervised", "Ask before risky tools", "高风险工具执行前询问"},
+	{"bypass", "Auto-approve safe edits, warn on dangerous", "自动批准安全编辑，危险操作仍警告"},
 }
 
 type onboardWizard struct {
@@ -128,11 +132,31 @@ func normalizeWizardLang(lang string) string {
 	return canon
 }
 
+// tr renders a wizard string for the selected language. The catalogs come
+// first (L2b f3, option A): the English text is the catalog key, so es / ja /
+// ko / ... read their catalog and zh-TW reads Traditional copy. The inline zh
+// pair - the Simplified copy the wizard shipped with - stays as the fallback
+// for a key a catalog does not carry, then English. zh-CN is the wizard's
+// stored code for Simplified; the registry keys that catalog zh.
 func (w *onboardWizard) tr(en, zh string) string {
+	if t := trUILang(wizardCatalogLang(w.lang), en); t != en {
+		return t
+	}
 	if strings.HasPrefix(strings.ToLower(w.lang), "zh") {
 		return zh
 	}
 	return en
+}
+
+// wizardCatalogLang is the catalog key for a wizard language code: the
+// canonical code, except that the stored Simplified "zh-CN" reads the zh
+// catalog. English and unknown codes stay as they are (a nil-catalog lookup
+// renders the key verbatim).
+func wizardCatalogLang(lang string) string {
+	if canon, ok := CanonicalLanguage(lang); ok {
+		return canon
+	}
+	return lang
 }
 
 func (w *onboardWizard) push(next owStep) {
@@ -459,15 +483,7 @@ func (w *onboardWizard) render() {
 		items := make([]widgets.SelectItem, 0, len(onboardModes))
 		idx := 0
 		for i, m := range onboardModes {
-			desc := m.desc
-			if strings.HasPrefix(strings.ToLower(w.lang), "zh") {
-				if m.value == "supervised" {
-					desc = "高风险工具执行前询问"
-				} else {
-					desc = "自动批准安全编辑，危险操作仍警告"
-				}
-			}
-			items = append(items, widgets.SelectItem{ID: m.value, Label: m.value, Description: desc})
+			items = append(items, widgets.SelectItem{ID: m.value, Label: m.value, Description: w.tr(m.desc, m.zh)})
 			if m.value == w.mode {
 				idx = i
 			}

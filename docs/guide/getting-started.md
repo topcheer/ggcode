@@ -19,6 +19,10 @@ The onboarding wizard will:
 - Write the configuration to `~/.ggcode/ggcode.yaml`
 - Store the API key securely in `~/.ggcode/keys.env` (the vendor file keeps only a `${VAR}` reference)
 
+The wizard's own copy follows the language picked on its first step - all ten interface languages
+(`en`, `zh`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `ru`, `pt`, `vi`, with Traditional copy for `zh-TW`);
+the rest of the interface follows once ggcode restarts.
+
 If the wizard ever finishes without a usable key, it now says so instead of starting into a
 provider that answers 401 `API 密钥无效或未配置`:
 
