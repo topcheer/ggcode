@@ -19,8 +19,9 @@ The onboarding wizard will:
 - Write the configuration to `~/.ggcode/ggcode.yaml`
 - Store the API key securely in `~/.ggcode/keys.env` (the vendor file keeps only a `${VAR}` reference)
 
-The wizard's own copy follows the language picked on its first step - all ten interface languages
-(`en`, `zh`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `ru`, `pt`, `vi`, with Traditional copy for `zh-TW`);
+The wizard's own copy follows the language picked on its first step - all eleven interface languages
+(English plus the ten catalog languages `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `ru`, `pt`, `vi`;
+Simplified is stored as `zh-CN` and read from the `zh` catalog, `zh-TW` gets Traditional copy);
 the rest of the interface follows once ggcode restarts.
 
 If the wizard ever finishes without a usable key, it now says so instead of starting into a
