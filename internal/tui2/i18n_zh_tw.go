@@ -1073,14 +1073,13 @@ var zhTWUIStrings = map[string]string{
 	"Scan on the phone · c copies the link": "在手機上掃描 · c 複製連結",
 	"Session not found: it may have been closed.": "找不到工作階段：可能已被關閉。",
 	"No active session - open a session first":    "沒有作用中的工作階段 - 請先開啟工作階段",
-	// /lang and the language plumbing (#L1).
-	"%s is coming in the next release; interface languages available now: en, zh, zh-TW, ja, ko": "%s 將於下一個版本推出；目前可用的介面語言：en、zh、zh-TW、ja、ko",
-	"Usage: /lang en|zh|zh-TW|ja|ko":                       "用法：/lang en|zh|zh-TW|ja|ko",
+	// /lang and the language plumbing (#L1, #L2).
+	"Usage: /lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi":     "用法：/lang en|zh|zh-TW|ja|ko|es|fr|de|ru|pt|vi",
 	"Language switching is not available in this session.": "此工作階段無法切換語言。",
 	"Language change failed: ":                             "語言切換失敗： ",
 	"Language: ":                                           "語言： ",
 	"Language changed to %s (from remote)":                 "語言已切換為 %s（來自遠端）",
-	"Language must be one of en, zh, zh-TW, ja, ko (the catalogs this interface renders).": "語言必須是 en、zh、zh-TW、ja 或 ko 其中之一（此介面可呈現的語言目錄）。",
+	"Language must be one of en, zh, zh-TW, ja, ko, es, fr, de, ru, pt, vi (the catalogs this interface renders).": "語言必須是 en、zh、zh-TW、ja、ko、es、fr、de、ru、pt 或 vi 其中之一（此介面可呈現的語言目錄）。",
 	// D7: /connect delete refusals from the host (#6232 A8b-1), MCP save toasts (A8b-4), update review body (L1).
 	"%s/%s is the active endpoint - switch with /model first":                 "%s/%s 是目前的活動端點，請先用 /model 切換",
 	"%s/%s is the endpoint of the current session - switch with /model first": "%s/%s 是目前工作階段的端點，請先用 /model 切換",
