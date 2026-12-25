@@ -61,13 +61,14 @@ func (f *fakeHelper) Call(req *screencap.Request) (*screencap.Response, []byte, 
 // installHelper swaps the seams for one pin and restores them afterwards.
 func installHelper(t *testing.T, inProcess bool, h helperCaller) *fakeHelper {
 	t.Helper()
-	oldPath, oldClient, oldGrab := capturePathSafeFn, helperClientFn, grabWindowFn
+	oldPath, oldClient, oldGrab, oldGrant := capturePathSafeFn, helperClientFn, grabWindowFn, parentGrantFn
 	t.Cleanup(func() {
-		capturePathSafeFn, helperClientFn, grabWindowFn = oldPath, oldClient, oldGrab
+		capturePathSafeFn, helperClientFn, grabWindowFn, parentGrantFn = oldPath, oldClient, oldGrab, oldGrant
 		resetHelperForTest()
 	})
 	capturePathSafeFn = func() bool { return inProcess }
 	helperClientFn = func() helperCaller { return h }
+	parentGrantFn = func() bool { return true } // the pins decide the grant through the fake
 	// No pin may capture a real window: the in-process call answers the
 	// gate's refusal, exactly as it does for an external-disk executable.
 	grabWindowFn = func(int, string, screen.Rect, int) ([]byte, int, int, int, screen.Rect, error) {
@@ -122,6 +123,11 @@ func TestNativeCaptureRoutesThroughHelperOffBootDisk(t *testing.T) {
 	if h.windows != 1 {
 		t.Fatalf("helper saw %d window grabs, want 1", h.windows)
 	}
+	// Exactly one ping (readiness), one grab, one window: a helper that was
+	// re-probed on every call would show more.
+	if h.calls != 3 {
+		t.Fatalf("helper saw %d calls in total, want 3 (ping + grab + window)", h.calls)
+	}
 }
 
 // A helper that answers with an error or dies makes the caller take the CLI
@@ -168,14 +174,44 @@ func TestNativeCaptureHelperNeedsTheGrant(t *testing.T) {
 // macScreenRecordingGranted is the real grant of the test process.
 func macScreenRecordingGranted() bool { return mac.Permissions().ScreenCapture }
 
+// The helper is never consulted without this process's grant: consent is
+// shared, so placing a copy of the binary would buy nothing.
+func TestNativeCaptureHelperNeedsTheParentsGrant(t *testing.T) {
+	h := &fakeHelper{perms: true, grant: true}
+	installHelper(t, false, h)
+	parentGrantFn = func() bool { return false }
+	resetHelperForTest()
+	if helperReady() || h.calls != 0 {
+		t.Fatalf("helperReady() = true with %d calls without the parent's grant, want false and 0 calls", h.calls)
+	}
+	if nativeCaptureReady() || nativeScreenRingSource() != nil {
+		t.Fatal("capture paths open without the grant, want CLI only")
+	}
+}
+
 // On the boot disk the seat captures itself and never talks to the helper.
+// Skips cleanly without the Screen Recording grant: in-process capture is
+// the only path here, and without a grant there is nothing to exercise.
 func TestNativeCaptureInProcessIgnoresHelperOnBootDisk(t *testing.T) {
+	if !macScreenRecordingGranted() {
+		t.Skip("no Screen Recording grant in this process")
+	}
 	h := &fakeHelper{perms: true, grant: true}
 	installHelper(t, true, h)
+	if !nativeCaptureReady() {
+		t.Fatal("nativeCaptureReady() = false on the boot disk with the grant, want true")
+	}
+	if _, ok, err := nativeGrabRect(context.Background(), nativeGrabRequest{X: 0, Y: 0, W: 64, H: 64, OutWidth: 32}); !ok || err != nil {
+		t.Fatalf("in-process nativeGrabRect = %v, %v; want a frame", ok, err)
+	}
+	src := nativeScreenRingSource()
+	if src == nil {
+		t.Fatal("nativeScreenRingSource() = nil on the boot disk with the grant, want the in-process stream")
+	}
+	if got := src.grabber.Name(); got == "sck-helper" {
+		t.Fatal("ring grabber is the helper on the boot disk, want the in-process stream")
+	}
 	if h.calls != 0 {
 		t.Fatalf("helper saw %d calls on the boot disk, want 0", h.calls)
-	}
-	if nativeCaptureReady() != macScreenRecordingGranted() {
-		t.Fatalf("nativeCaptureReady() on the boot disk = %v, want the grant", nativeCaptureReady())
 	}
 }

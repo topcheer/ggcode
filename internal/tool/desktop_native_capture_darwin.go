@@ -81,7 +81,7 @@ func nativeGrabRect(ctx context.Context, req nativeGrabRequest) (goimage.Image, 
 	} else if helperReady() {
 		// Outside the boot disk the seat does not capture itself: the helper
 		// does, and its frame takes the same crop below.
-		full, err = helperGrab(dim, maxEdge, req.HideCursor)
+		full, err = helperGrab(ctx, dim, maxEdge, req.HideCursor)
 	}
 	if full == nil && err == nil {
 		return nil, false, nil

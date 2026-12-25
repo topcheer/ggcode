@@ -111,6 +111,7 @@ func desktopGrabWindowDarwin(pid int, title string, r screen.Rect, maxEdge int) 
 var grabWindowFn = mac.GrabWindow
 
 // errWindowCaptureOff is the refusal without a fast path: the executable is
-// outside the boot disk without a usable helper, or Screen Recording is not
-// granted. Callers degrade to the element list either way.
-var errWindowCaptureOff = errors.New("window capture off: executable outside the boot disk without the capture helper, or no Screen Recording grant")
+// outside the boot disk without a usable helper, Screen Recording is not
+// granted, or GGCODE_SCREEN_SCK=0 turned ScreenCaptureKit off everywhere.
+// Callers degrade to the element list either way.
+var errWindowCaptureOff = errors.New("window capture off: executable outside the boot disk without the capture helper, or no Screen Recording grant, or GGCODE_SCREEN_SCK=0")

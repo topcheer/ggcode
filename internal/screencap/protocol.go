@@ -48,7 +48,7 @@ type Request struct {
 	TimeoutMs  int    `json:"timeoutMs,omitempty"`
 	PID        int    `json:"pid,omitempty"`
 	Title      string `json:"title,omitempty"`
-	Frame      [4]int `json:"frame,omitempty"` // x, y, w, h in points
+	Frame      [4]int `json:"frame"` // x, y, w, h in points (arrays never omit)
 }
 
 // Response is one header line from the helper to the seat; Len bytes of

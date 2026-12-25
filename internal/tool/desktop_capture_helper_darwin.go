@@ -7,6 +7,7 @@ import (
 	"errors"
 	goimage "image"
 	"sync"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/screen"
@@ -59,9 +60,19 @@ func helperReady() bool {
 	return helperOK
 }
 
+// parentGrantFn reports this process's Screen Recording preflight; a seam
+// so the routing pins run on a machine without the grant.
+var parentGrantFn = func() bool { return mac.Permissions().ScreenCapture }
+
 func probeHelper() (bool, string) {
 	if mac.SCKForcedOff() {
 		return false, "GGCODE_SCREEN_SCK=0"
+	}
+	// Consent follows the responsible process, so the helper's preflight
+	// equals this one (pinned in screencap): without a grant here there is
+	// nothing to gain from placing a copy of the binary.
+	if !parentGrantFn() {
+		return false, "no Screen Recording grant in this process"
 	}
 	c := helperClientFn()
 	if c == nil || !c.Available() {
@@ -89,10 +100,15 @@ func resetHelperForTest() { helperOnce, helperOK, helperWhy = sync.Once{}, false
 // inProcessSCK reports whether the seat itself may capture.
 func inProcessSCK() bool { return capturePathSafeFn() && mac.Permissions().ScreenCapture }
 
-// helperGrab asks the helper for display d downscaled to maxEdge.
-func helperGrab(d screen.DisplayGeometry, maxEdge int, hideCursor bool) (goimage.Image, error) {
+// helperGrab asks the helper for display d downscaled to maxEdge; ctx bounds
+// the request (the ring cancels its grabs when it stops).
+func helperGrab(ctx context.Context, d screen.DisplayGeometry, maxEdge int, hideCursor bool) (goimage.Image, error) {
 	c := helperClientFn()
-	resp, payload, err := c.Call(&screencap.Request{Op: screencap.OpGrab, DisplayID: d.ID, MaxEdge: maxEdge, ShowCursor: !hideCursor, TimeoutMs: helperCallTimeoutMs})
+	timeoutMs, err := helperTimeoutMs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, payload, err := c.Call(&screencap.Request{Op: screencap.OpGrab, DisplayID: d.ID, MaxEdge: maxEdge, ShowCursor: !hideCursor, TimeoutMs: timeoutMs})
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +120,21 @@ func helperGrab(d screen.DisplayGeometry, maxEdge int, hideCursor bool) (goimage
 		return nil, err
 	}
 	return img, nil
+}
+
+// helperTimeoutMs is the request deadline: the caller's ctx deadline when it
+// is nearer than helperCallTimeoutMs.
+func helperTimeoutMs(ctx context.Context) (int, error) {
+	ms := helperCallTimeoutMs
+	if dl, ok := ctx.Deadline(); ok {
+		if until := int(time.Until(dl).Milliseconds()); until < ms {
+			ms = until
+		}
+	}
+	if ms <= 0 {
+		return 0, context.Canceled
+	}
+	return ms, nil
 }
 
 // helperGrabWindow asks the helper for one window of a process.
@@ -147,6 +178,6 @@ type helperRingGrabber struct{}
 
 func (helperRingGrabber) Name() string { return "sck-helper" }
 
-func (helperRingGrabber) Grab(_ context.Context, d screen.DisplayGeometry, maxEdge int) (goimage.Image, error) {
-	return helperGrab(d, maxEdge, true)
+func (helperRingGrabber) Grab(ctx context.Context, d screen.DisplayGeometry, maxEdge int) (goimage.Image, error) {
+	return helperGrab(ctx, d, maxEdge, true)
 }

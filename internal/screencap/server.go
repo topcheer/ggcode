@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/memreclaim"
@@ -56,8 +57,16 @@ func serve(in io.Reader, out io.Writer, b Backend, log io.Writer) error {
 	start := time.Now()
 	var lastMu sync.Mutex
 	last := start
+	var busy atomic.Bool // a request is being served: not idle
 	touch := func() { lastMu.Lock(); last = time.Now(); lastMu.Unlock() }
-	idleFor := func() time.Duration { lastMu.Lock(); defer lastMu.Unlock(); return time.Since(last) }
+	idleFor := func() time.Duration {
+		if busy.Load() {
+			return 0
+		}
+		lastMu.Lock()
+		defer lastMu.Unlock()
+		return time.Since(last)
+	}
 
 	policy := recyclingPolicy{idleExit: HelperIdleExit, maxLife: HelperMaxLife, poll: HelperFootprintPoll, warmup: HelperWarmup, footprintLimit: HelperFootprintLimit}
 	stop := make(chan struct{})
@@ -73,6 +82,7 @@ func serve(in io.Reader, out io.Writer, b Backend, log io.Writer) error {
 			return err
 		}
 		touch()
+		busy.Store(true)
 		resp, payload := dispatch(context.Background(), b, req)
 		wmu.Lock()
 		werr := writeMessage(bw, resp, payload)
@@ -80,6 +90,8 @@ func serve(in io.Reader, out io.Writer, b Backend, log io.Writer) error {
 			werr = ferr
 		}
 		wmu.Unlock()
+		busy.Store(false)
+		touch()
 		if werr != nil {
 			return werr
 		}

@@ -167,11 +167,26 @@ func TestProtocolRoundTripOverPipes(t *testing.T) {
 
 	rd3, wr3 := io.Pipe()
 	go func() {
+		// Writer stays open: the reader must refuse the header itself, not
+		// trip over an EOF - and a reader that forgot the cap would block
+		// on a 512 MB read, so the pin waits only briefly.
 		_, _ = wr3.Write([]byte("{\"ok\":true,\"len\":536870913}\n")) // > MaxPayload
-		_ = wr3.Close()
 	}()
-	if _, _, err := readMessage(bufio.NewReader(rd3)); !errors.Is(err, ErrPayload) {
-		t.Fatalf("oversized payload err = %v, want ErrPayload", err)
+	type answer struct {
+		err error
+	}
+	answers := make(chan answer, 1)
+	go func() {
+		_, _, err := readMessage(bufio.NewReader(rd3))
+		answers <- answer{err: err}
+	}()
+	select {
+	case a := <-answers:
+		if !errors.Is(a.err, ErrPayload) || !strings.Contains(a.err.Error(), "len 536870913") {
+			t.Fatalf("oversized payload err = %v, want ErrPayload naming len 536870913", a.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("readMessage did not refuse the oversized header (the MaxPayload cap is gone)")
 	}
 
 	var buf bytes.Buffer
@@ -315,11 +330,15 @@ func TestClientRespawnsAfterHelperExit(t *testing.T) {
 	if err != nil || resp == nil || !resp.OK {
 		t.Fatalf("ping = %+v, %v", resp, err)
 	}
-	// The child recycles after a short idle (TestHelperProcess sets it).
-	time.Sleep(900 * time.Millisecond)
-	deadline := time.Now().Add(5 * time.Second)
+	// The child recycles after its short idle (3 s, TestHelperProcess): wait
+	// for the reaper to notice the exit before asking again, so the test does
+	// not depend on timing under load.
+	deadline := time.Now().Add(15 * time.Second)
 	for c.cmdAlive() && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
+	}
+	if c.cmdAlive() {
+		t.Fatal("helper did not exit when idle")
 	}
 	resp, _, err = c.Call(&Request{Op: OpPing})
 	if err != nil || resp == nil || !resp.OK {
@@ -344,6 +363,70 @@ func TestClientTransportErrorRespawns(t *testing.T) {
 	}
 	if n := spawns.Load(); n != 2 {
 		t.Fatalf("spawns = %d, want 2 (each failed call respawned)", n)
+	}
+}
+
+// A helper that keeps dying is not respawned at the callers' rate: after
+// transportFailures consecutive losses the client refuses calls for the
+// cooldown without spawning, then allows one retry; an OK response resets
+// the count.
+func TestClientPausesAfterRepeatedTransportFailures(t *testing.T) {
+	spawns := &atomic.Int32{}
+	old := spawnFn
+	t.Cleanup(func() { spawnFn = old })
+	spawnFn = testSpawn(t, spawns, "exit-now")
+	c := New("test-binary")
+	t.Cleanup(c.Close)
+	for i := 0; i < transportFailures; i++ {
+		if _, _, err := c.Call(&Request{Op: OpPing}); err == nil {
+			t.Fatal("call to a helper that exits at once succeeded, want a transport error")
+		}
+	}
+	if n := spawns.Load(); n != transportFailures {
+		t.Fatalf("spawns = %d, want %d", n, transportFailures)
+	}
+	// Budget spent: the next calls are refused without a spawn...
+	for i := 0; i < 3; i++ {
+		if _, _, err := c.Call(&Request{Op: OpPing}); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("call during the cooldown err = %v, want ErrUnavailable", err)
+		}
+	}
+	if n := spawns.Load(); n != transportFailures {
+		t.Fatalf("spawns during the cooldown = %d, want %d (no respawn while paused)", n, transportFailures)
+	}
+	// ...until the cooldown passes: one retry, which may fail again.
+	c.mu.Lock()
+	c.blockedUntil = time.Now().Add(-time.Second)
+	c.mu.Unlock()
+	if _, _, err := c.Call(&Request{Op: OpPing}); err == nil {
+		t.Fatal("retry after the cooldown succeeded against exit-now, want a transport error")
+	}
+	if n := spawns.Load(); n != transportFailures+1 {
+		t.Fatalf("spawns after the cooldown = %d, want %d (exactly one retry)", n, transportFailures+1)
+	}
+	c.mu.Lock()
+	paused := time.Now().Before(c.blockedUntil)
+	c.mu.Unlock()
+	if paused {
+		t.Fatal("client paused again after a single post-cooldown failure, want the budget to start over")
+	}
+
+	// An OK answer resets the count: a healthy helper is never paused.
+	spawns.Store(0)
+	spawnFn = testSpawn(t, spawns, "serve")
+	c.mu.Lock()
+	c.blockedUntil = time.Time{}
+	c.cmd, c.in, c.br = nil, nil, nil
+	c.mu.Unlock()
+	resp, _, err := c.Call(&Request{Op: OpPing})
+	if err != nil || resp == nil || !resp.OK {
+		t.Fatalf("ping against a serving helper = %+v, %v", resp, err)
+	}
+	c.mu.Lock()
+	failures := c.failures
+	c.mu.Unlock()
+	if failures != 0 {
+		t.Fatalf("failures after an OK response = %d, want 0", failures)
 	}
 }
 
@@ -396,7 +479,10 @@ func TestHelperProcess(t *testing.T) {
 		t.Skip("helper child process, not a test")
 	}
 	mode := os.Args[len(os.Args)-1]
-	HelperIdleExit, HelperFootprintPoll = 300*time.Millisecond, 100*time.Millisecond
+	// Comfortably longer than a loaded machine's first round trip: a request
+	// in flight is never idle (serve's busy flag), but the gap before the
+	// first request is.
+	HelperIdleExit, HelperFootprintPoll = 3*time.Second, 100*time.Millisecond
 	switch mode {
 	case "serve":
 		if err := Serve(os.Stdin, os.Stdout); err != nil {

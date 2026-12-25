@@ -63,8 +63,16 @@ func copyHelper() (string, bool) {
 	if err != nil {
 		return refuse(err)
 	}
+	// Judge the user config dir (always present) before creating anything: a
+	// config dir on another disk means no helper - and no stray directory.
+	if !bootDiskFn(filepath.Dir(filepath.Dir(dir))) {
+		return refuse(fmt.Errorf("%s is not on the boot disk", filepath.Dir(filepath.Dir(dir))))
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return refuse(err)
+	}
+	if !bootDiskFn(dir) {
+		return refuse(fmt.Errorf("%s is not on the boot disk", dir))
 	}
 	if !bootDiskFn(dir) {
 		// The same sandbox rule that breaks replayd for an external

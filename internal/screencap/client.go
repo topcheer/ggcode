@@ -26,6 +26,16 @@ const callGrace = 5 * time.Second
 // closeWait bounds how long Close waits for the helper to exit on stdin EOF.
 const closeWait = 3 * time.Second
 
+// A helper that answers ping but dies on every grab would otherwise be
+// respawned at the ring rate (4 per second). After transportFailures
+// consecutive transport errors the client refuses calls for transportCooldown
+// (ErrUnavailable, the callers take their CLI fallback), then allows one
+// retry; any OK response resets the count.
+const (
+	transportFailures = 3
+	transportCooldown = time.Minute
+)
+
 // stderrCap bounds the helper's stderr the seat keeps for diagnostics.
 const stderrCap = 4 << 10
 
@@ -41,12 +51,14 @@ type Client struct {
 	path   string
 	stderr *lineBuffer
 
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	in     io.WriteCloser
-	br     *bufio.Reader
-	exited chan struct{} // closed once the current helper's Wait returned
-	closed bool
+	mu           sync.Mutex
+	cmd          *exec.Cmd
+	in           io.WriteCloser
+	br           *bufio.Reader
+	exited       chan struct{} // closed once the current helper's Wait returned
+	failures     int           // consecutive transport errors
+	blockedUntil time.Time     // no calls until then (see transportFailures)
+	closed       bool
 }
 
 // New returns a client for the helper binary at path ("" = unavailable).
@@ -95,6 +107,9 @@ func (c *Client) Call(req *Request) (*Response, []byte, error) {
 	if c.closed || c.path == "" {
 		return nil, nil, ErrUnavailable
 	}
+	if time.Now().Before(c.blockedUntil) {
+		return nil, nil, ErrUnavailable
+	}
 	if c.cmd == nil {
 		if err := c.start(); err != nil {
 			return nil, nil, err
@@ -125,6 +140,7 @@ func (c *Client) Call(req *Request) (*Response, []byte, error) {
 			c.markDead("transport error: " + r.err.Error())
 			return nil, nil, r.err
 		}
+		c.failures = 0
 		return r.resp, r.payload, nil
 	case <-time.After(limit):
 		c.kill("no answer within " + limit.String())
@@ -155,21 +171,41 @@ func (c *Client) start() error {
 	return nil
 }
 
-// markDead forgets the current helper after a transport error (the reaper
-// still waits on the process and closes exited); the next call respawns.
+// markDead forgets the current helper after a transport error and kills it
+// if it is still alive (our own child; its reaper closes exited); the next
+// call respawns unless the failure budget says otherwise.
 func (c *Client) markDead(why string) {
-	if c.cmd != nil && c.cmd.Process != nil {
+	c.noteTransportFailure("lost", why)
+	if c.cmd != nil {
+		if c.cmd.Process != nil {
+			_ = c.cmd.Process.Kill()
+		}
 		debug.Log("screen", "capture helper lost (%s); respawning on the next call", why)
 	}
 	c.cmd, c.in, c.br = nil, nil, nil
 }
 
-// kill ends a hung helper (our own child) and forgets it.
+// noteTransportFailure counts a lost round trip and pauses the helper once
+// the budget is spent.
+func (c *Client) noteTransportFailure(what, why string) {
+	c.failures++
+	if c.failures < transportFailures {
+		return
+	}
+	c.blockedUntil = time.Now().Add(transportCooldown)
+	c.failures = 0
+	debug.Log("screen", "capture helper %s %d times in a row (last: %s); pausing it for %s", what, transportFailures, why, transportCooldown)
+}
+
+// kill ends a hung helper (our own child) and forgets it; a hang counts
+// toward the failure budget like a transport error.
 func (c *Client) kill(why string) {
 	debug.Log("screen", "capture helper %s; killing it", why)
+	c.noteTransportFailure("hung", why)
 	if c.cmd != nil && c.cmd.Process != nil {
 		_ = c.cmd.Process.Kill()
 	}
+	c.cmd, c.in, c.br = nil, nil, nil
 }
 
 // Close stops the helper: stdin EOF lets it exit by itself; after closeWait
