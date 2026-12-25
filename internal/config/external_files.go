@@ -1,9 +1,12 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/debug"
@@ -67,12 +70,35 @@ func loadExternalSections(cfg *Config, mainConfigPath string) {
 	imPath := IMPath(configDir)
 	mcpPath := MCPServersPath(configDir)
 
-	if fileExists(vendorsPath) {
+	if data, err := os.ReadFile(vendorsPath); err == nil {
 		if v := loadVendorsFile(vendorsPath); v != nil {
-			cfg.Vendors = mergeVendors(cfg.Vendors, v)
+			// The baked-limits migration is one-shot: a vendors.yaml whose
+			// hash matches the sidecar marker was written by a build that
+			// never bakes, so nothing in it is a bake (a user's explicit
+			// value that happens to equal one is kept). A missing or stale
+			// marker means an older build or a hand edit produced the file:
+			// migrate, and say so.
+			migrate := !vendorsLimitsMigrated(vendorsPath, data)
+			cfg.Vendors = mergeVendors(cfg.Vendors, v, migrate)
+			noteLimitMigration(DefaultConfig().Vendors, v, cfg.Vendors)
 		}
 	} else if hasMainSection(mainConfigPath, "vendors") {
+		// The section moves to vendors.yaml as is - with whatever an older
+		// build persisted in the main config, baked limits included. It is
+		// loaded here, against the defaults and without a marker, so those
+		// migrate on THIS start ("the first start rewrites vendors.yaml
+		// without the stale limits" holds for this path too) instead of the
+		// save below stamping a file that was never migrated.
 		migrateSectionToExternal(mainConfigPath, configDir, "vendors")
+		if v := loadVendorsFile(vendorsPath); v != nil {
+			cfg.Vendors = DefaultConfig().Vendors
+			cfg.Vendors = mergeVendors(cfg.Vendors, v, true)
+			// mergeDefaultEndpoints (run before this, on the main section)
+			// folded legacy standalone gateway vendors into ai-gateway; the
+			// raw section carries them again, so fold once more (idempotent).
+			mergeDefaultEndpoints(cfg, DefaultConfig())
+			noteLimitMigration(DefaultConfig().Vendors, v, cfg.Vendors)
+		}
 	}
 
 	if fileExists(imPath) {
@@ -145,6 +171,7 @@ func SaveVendors(configDir string, vendors map[string]VendorConfig) error {
 			if fileExists(path) {
 				os.Remove(path)
 			}
+			os.Remove(limitsMarkerPath(path))
 			return nil
 		}
 	}
@@ -167,7 +194,49 @@ func SaveVendors(configDir string, vendors map[string]VendorConfig) error {
 	compacted := compactArraysInYAML(wrappedData)
 
 	out = stripFirstYAMLKey(compacted)
-	return writeSecureConfigFile(path, out)
+	if err := writeSecureConfigFile(path, out); err != nil {
+		return err
+	}
+	syncLimitsMarker(configDir)
+	return nil
+}
+
+// limitsMarkerPath is the sidecar of vendors.yaml that makes the baked-limits
+// migration one-shot (#6290 follow-up). It holds the sha256 of the
+// vendors.yaml a migration-aware build last WROTE (SaveVendors). A sidecar
+// file rather than a key in vendors.yaml: an unknown top-level key with a
+// non-vendor value breaks older builds' parsing of the file, so a downgrade
+// would lose every vendor instead of re-baking.
+func limitsMarkerPath(vendorsPath string) string { return vendorsPath + ".limits" }
+
+func vendorsLimitsMigrated(vendorsPath string, data []byte) bool {
+	marker, err := os.ReadFile(limitsMarkerPath(vendorsPath))
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(marker)) == vendorsLimitsHash(data)
+}
+
+// syncLimitsMarker re-derives the marker from the vendors.yaml ON DISK. Every
+// writer of the file calls it once it is done, because a save is a chain
+// (SaveVendors, then MigrateVendorsFilePlaintextAPIKeys moving plaintext
+// keys out) and only the final bytes count. A missing file removes the
+// marker.
+func syncLimitsMarker(configDir string) {
+	path := VendorsPath(configDir)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		os.Remove(limitsMarkerPath(path))
+		return
+	}
+	if err := os.WriteFile(limitsMarkerPath(path), []byte(vendorsLimitsHash(data)+"\n"), 0o600); err != nil {
+		debug.Log("config", "failed to write limits marker: %v", err)
+	}
+}
+
+func vendorsLimitsHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 func SaveIMConfig(configDir string, im *IMConfig) error {
@@ -432,7 +501,7 @@ func LoadMCPServersPublic(path string) []MCPServerConfig {
 	return loadMCPServersFile(path)
 }
 
-func mergeVendors(base, external map[string]VendorConfig) map[string]VendorConfig {
+func mergeVendors(base, external map[string]VendorConfig, migrateLimits bool) map[string]VendorConfig {
 	if external == nil {
 		return base
 	}
@@ -462,14 +531,15 @@ func mergeVendors(base, external map[string]VendorConfig) map[string]VendorConfi
 				cur.Endpoints[epName] = extEP
 				continue
 			}
-			cur.Endpoints[epName] = mergeEndpointConfig(curEP, extEP)
+			cur.Endpoints[epName] = mergeEndpointConfig(curEP, extEP, migrateLimits)
 		}
 		base[name] = cur
 	}
 	return base
 }
 
-func mergeEndpointConfig(base, ext EndpointConfig) EndpointConfig {
+func mergeEndpointConfig(base, ext EndpointConfig, migrateLimits bool) EndpointConfig {
+	builtinDefaultModel := base.DefaultModel // the built-in default, before the ext overrides below
 	if ext.DisplayName != "" {
 		base.DisplayName = ext.DisplayName
 	}
@@ -491,10 +561,49 @@ func mergeEndpointConfig(base, ext EndpointConfig) EndpointConfig {
 	if ext.SelectedModel != "" {
 		base.SelectedModel = ext.SelectedModel
 	}
-	if ext.ContextWindow > 0 {
+	// #6290 follow-up: builds before the per-model precedence fix baked the
+	// DEFAULT model's inferred limits into every built-in endpoint, and Save()
+	// wrote them to vendors.yaml as soon as a vendor differed from its default
+	// (e.g. an API key had been set in /connect). Those persisted values would
+	// now pass for explicit user limits and keep every model on the endpoint
+	// pinned to the default model's numbers (zai glm-5.3-flash stayed 128K).
+	// Built-in endpoints are automatic since #6290, so - on a load that
+	// migrates (see limitsMarkerPath) - a persisted value that equals what
+	// such a build baked for this endpoint's default model is a stale bake,
+	// not a user limit: it is dropped and the endpoint returns to per-model
+	// resolution. The bake is tried against BOTH default models, the one on
+	// disk (a hand-edited default_model) and the built-in one. The generic
+	// bake PAIR (an endpoint without a default model: the table defaults
+	// 128000 / 16384, what an older table reported for many models) is
+	// recognised whatever the default model; a pair that only partly matches
+	// is the user's. Defaults that pin a real ceiling (DevEco) and custom
+	// endpoints are never touched, and the loader names what was dropped and
+	// what stays (noteLimitMigration).
+	dropCW, dropMT := false, false
+	if migrateLimits && base.ContextWindow == 0 && base.MaxTokens == 0 {
+		bakeProto := ext.Protocol
+		if bakeProto == "" {
+			bakeProto = base.Protocol
+		}
+		for _, bakeModel := range []string{ext.DefaultModel, builtinDefaultModel} {
+			if bakeModel == "" {
+				continue
+			}
+			if ext.ContextWindow == inferContextWindow(bakeModel, bakeProto) {
+				dropCW = true
+			}
+			if ext.MaxTokens == inferMaxOutputTokens(bakeModel, bakeProto) {
+				dropMT = true
+			}
+		}
+		if ext.ContextWindow == defaultContextWindow && ext.MaxTokens == defaultMaxOutputTokens {
+			dropCW, dropMT = true, true
+		}
+	}
+	if ext.ContextWindow > 0 && !dropCW {
 		base.ContextWindow = ext.ContextWindow
 	}
-	if ext.MaxTokens > 0 {
+	if ext.MaxTokens > 0 && !dropMT {
 		base.MaxTokens = ext.MaxTokens
 	}
 	if len(ext.Models) > 0 {
@@ -503,7 +612,36 @@ func mergeEndpointConfig(base, ext EndpointConfig) EndpointConfig {
 	if len(ext.Tags) > 0 {
 		base.Tags = ext.Tags
 	}
+	copyRemainingEndpointFields(&base, ext)
 	return base
+}
+
+// endpointFieldsSetAbove are the EndpointConfig fields mergeEndpointConfig
+// decides itself (explicitly, or with the baked-limits migration).
+var endpointFieldsSetAbove = map[string]bool{
+	"DisplayName": true, "Protocol": true, "BaseURL": true, "AuthType": true,
+	"APIKey": true, "DefaultModel": true, "SelectedModel": true,
+	"ContextWindow": true, "MaxTokens": true, "Models": true, "Tags": true,
+}
+
+// copyRemainingEndpointFields carries every OTHER set field of ext over to
+// base, so an override on a built-in endpoint (tool_choice, reasoning_effort,
+// request_timeout, model_limits, ...) survives in vendors.yaml exactly as it
+// survived in the main config's vendors section. Before this, such a field was
+// kept only until the section had moved to vendors.yaml, then dropped on the
+// next load. Field by field, non-zero wins; a zero ext field leaves the
+// default. New EndpointConfig fields are covered automatically.
+func copyRemainingEndpointFields(base *EndpointConfig, ext EndpointConfig) {
+	b, e := reflect.ValueOf(base).Elem(), reflect.ValueOf(ext)
+	t := b.Type()
+	for i := 0; i < t.NumField(); i++ {
+		if endpointFieldsSetAbove[t.Field(i).Name] || !e.Field(i).CanInterface() {
+			continue
+		}
+		if !e.Field(i).IsZero() {
+			b.Field(i).Set(e.Field(i))
+		}
+	}
 }
 
 func mergeIMExternal(base, ext IMConfig) IMConfig {

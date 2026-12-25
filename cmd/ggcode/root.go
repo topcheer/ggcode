@@ -568,6 +568,10 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	// loads with that key ignored; surface the loader's notice once at
 	// startup, here and in --plain, like the MCP gate warnings.
 	startupNotices = append(startupNotices, config.DeprecatedKeyNotices()...)
+	// #6290 follow-up: a load that migrated baked endpoint limits off a
+	// vendors.yaml says so once (what it dropped, what still carries an
+	// explicit limit), so the user can clear the rest.
+	startupNotices = append(startupNotices, config.LimitMigrationNotices()...)
 	// #5367: post-exec self-check. If this process was started by a restart
 	// exec, verify the running image matches the recorded intent and surface
 	// the actually-running revision (loud banner on mismatch).

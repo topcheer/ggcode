@@ -62,7 +62,7 @@ func TestIssue559E_MergeVendorsPreservesUnmentionedBuiltInEndpoints(t *testing.T
 			},
 		},
 	}
-	merged := mergeVendors(base, external)
+	merged := mergeVendors(base, external, false)
 	vc, ok := merged["zai"]
 	if !ok {
 		t.Fatal("zai vendor missing after merge")

@@ -575,6 +575,7 @@ func MigrateVendorsFilePlaintextAPIKeys(vendorsPath, keysPath string) ([]APIKeyF
 	if err := writeSecureConfigFile(vendorsPath, updated); err != nil {
 		return nil, fmt.Errorf("writing migrated vendors.yaml %s: %w", vendorsPath, err)
 	}
+	syncLimitsMarker(filepath.Dir(vendorsPath)) // the baked-limits marker tracks the final bytes
 	return findings, nil
 }
 
