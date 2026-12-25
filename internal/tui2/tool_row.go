@@ -213,6 +213,10 @@ const (
 	toolBodyCheck
 	// toolBodyOutput is a panel of styled lines (terminal-like tool output).
 	toolBodyOutput
+	// toolBodyMarkdown is prose the model wrote for a reader (a message, a
+	// task brief): text is the raw markdown, drawn with the markdown widget in
+	// the tool tone (toolMarkdownOpts) and measured with it.
+	toolBodyMarkdown
 	// toolBodyActions is a running row's clickable affordance line (pause /
 	// full output / abort, PR-R1b); one row high, never cut.
 	toolBodyActions
@@ -936,7 +940,7 @@ func (s *Shell) toolItemHeight(item toolBodyItem, cw int) int {
 // toolBodyPartial reports whether an item can be cut to a line budget.
 func toolBodyPartial(kind toolBodyItemKind) bool {
 	switch kind {
-	case toolBodyMeta, toolBodyText, toolBodyRich, toolBodyCode, toolBodyOutput, toolBodyDiff:
+	case toolBodyMeta, toolBodyText, toolBodyRich, toolBodyCode, toolBodyOutput, toolBodyDiff, toolBodyMarkdown:
 		return true
 	}
 	return false
@@ -1045,6 +1049,8 @@ func (s *Shell) truncateToolBodyItem(item toolBodyItem, cw, maxLines int) toolBo
 		return s.truncateOutputItem(item, cw-2*outputPanelPad, maxLines)
 	case toolBodyCode:
 		return s.truncateCodeItem(item, cw, maxLines)
+	case toolBodyMarkdown:
+		return s.truncateMarkdownItem(item, cw, maxLines)
 	case toolBodyDiff:
 		lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(item.text, "\r\n", "\n"), "\n"), "\n")
 		if len(lines) > maxLines {
@@ -1146,6 +1152,65 @@ func (s *Shell) truncateCodeItem(item toolBodyItem, cw, maxLines int) toolBodyIt
 		} else {
 			hi = mid - 1
 		}
+	}
+	return candidate(lo)
+}
+
+// openFence returns the fence marker closing the block the lines end in, or
+// "" when the last line is outside any fence. Backtick and tilde fences are
+// tracked like splitMarkdownTables does.
+func openFence(lines []string) string {
+	fence := ""
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case fence == "" && strings.HasPrefix(trimmed, "```"):
+			fence = "```"
+		case fence == "" && strings.HasPrefix(trimmed, "~~~"):
+			fence = "~~~"
+		case fence != "" && strings.HasPrefix(trimmed, fence):
+			fence = ""
+		}
+	}
+	return fence
+}
+
+// truncateMarkdownItem keeps the largest prefix of source lines whose rendered
+// markdown (plus a trailing ellipsis paragraph) measures within maxLines, in
+// the style of truncateCodeItem. Markdown heights are monotonic in a line
+// prefix except for edge cases (a cut inside a table or fence), so the binary
+// search result is verified with the widget's own measure and walked back
+// until it fits; the preview height is exact by construction.
+func (s *Shell) truncateMarkdownItem(item toolBodyItem, cw, maxLines int) toolBodyItem {
+	lines := strings.Split(strings.ReplaceAll(item.text, "\r\n", "\n"), "\n")
+	if len(lines) <= 1 {
+		return item
+	}
+	candidate := func(k int) toolBodyItem {
+		cand := item
+		prefix := strings.TrimRight(strings.Join(lines[:k], "\n"), "\n")
+		// A cut inside a fenced block closes the fence first so the ellipsis
+		// is its own line, not a code line.
+		if fence := openFence(lines[:k]); fence != "" {
+			prefix += "\n" + fence
+		}
+		cand.text = prefix + "\n\n\u2026"
+		return cand
+	}
+	fits := func(k int) bool {
+		return s.markdownHeightWithTablesOpts(candidate(k).text, cw, s.toolMarkdownOpts) <= maxLines
+	}
+	lo, hi := 0, min(len(lines)-1, maxLines*2)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if fits(mid) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	for lo > 0 && !fits(lo) {
+		lo--
 	}
 	return candidate(lo)
 }

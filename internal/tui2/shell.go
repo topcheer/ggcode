@@ -1807,6 +1807,20 @@ func (s *Shell) mutedMarkdownOpts(text string) widgets.MarkdownOptions {
 	return opts
 }
 
+// toolMarkdownOpts is the tool-row tone for prose arguments (a message, a task
+// brief; see toolpkg proseArgKeys): the body reads at full contrast like the
+// other tool text, while headings, bullets and links stay muted so the row
+// does not out-shout the transcript around it; code and inline code keep
+// their colours. Measured and drawn with the same options (toolBodyMarkdown).
+func (s *Shell) toolMarkdownOpts(text string) widgets.MarkdownOptions {
+	th := s.theme
+	opts := s.markdownOptsBase(text, core.Style{Fg: th.Text})
+	opts.HeadingStyle = core.Style{Fg: th.Muted, Bold: true}
+	opts.BulletStyle = core.Style{Fg: th.Muted}
+	opts.LinkStyle = core.Style{Fg: th.Muted, Underline: true}
+	return opts
+}
+
 const (
 	composerIdlePlaceholder = "Message or /command\u2026  (enter send \u00b7 ctrl+j newline \u00b7 ctrl+p palette)"
 	composerBusyPlaceholder = "Follow-up\u2026  (enter queues \u00b7 esc cancels run)"

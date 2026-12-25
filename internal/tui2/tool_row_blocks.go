@@ -77,6 +77,10 @@ func (s *Shell) blockItems(blocks []toolpkg.PresBlock) []toolBodyItem {
 			if len(b.Lines) > 0 {
 				items = append(items, toolBodyItem{kind: toolBodyOutput, text: truncateToolText(b.PlainText()), lines: b.Lines})
 			}
+		case toolpkg.BlockMarkdown:
+			if strings.TrimSpace(b.Text) != "" {
+				items = append(items, toolBodyItem{kind: toolBodyMarkdown, text: truncateToolText(b.Text), tone: toolBodyToneText})
+			}
 		}
 	}
 	return items
@@ -123,6 +127,8 @@ func (s *Shell) itemHeight(item toolBodyItem, cw int) int {
 	case toolBodyOutput:
 		// RichText measures text only; the panel's padding narrows the text box.
 		return s.outputWidget("measure.output", item).HeightFor(cw - 2*outputPanelPad)
+	case toolBodyMarkdown:
+		return s.markdownHeightWithTablesOpts(item.text, cw, s.toolMarkdownOpts)
 	case toolBodyActions:
 		return 1
 	default:
@@ -281,6 +287,9 @@ func (s *Shell) addStructuredNode(id string, item toolBodyItem, add func(*core.N
 		return true
 	case toolBodyOutput:
 		add(s.outputWidget(id, item).Node)
+		return true
+	case toolBodyMarkdown:
+		add(s.newMarkdownNodeWith(id, item.text, s.toolMarkdownOpts))
 		return true
 	}
 	return false
