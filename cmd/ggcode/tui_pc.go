@@ -489,11 +489,12 @@ func (p *tuiPC) rollbackBind(ctx context.Context, imCfg config.IMConfig, configu
 //     this workspace, session-less.
 //
 //   - restart: the unbind took (rows gone, adapter stopped) and the re-run
-//     ensure could not start the adapter - it is unbound but may be stopped.
+//     ensure could not start the adapter - it is unbound and stopped.
 //
 //   - both: only reachable when the adapter went away between the two steps
 //     (a refused Delete leaves it running, and ensure then returns it); the
-//     sentence names both possibilities.
+//     sentence names both facts - the rows may still be there, the adapter
+//     is stopped.
 //
 // Error keeps the "unbind adapter: ...; restart adapter: ..." text the bind
 // error has ended with since NB3, and Unwrap exposes both causes to
@@ -526,16 +527,20 @@ func (e *pcRollbackError) Unwrap() []error {
 	return out
 }
 
-// Sentence names what the failed step may have left behind, for the bind
-// error after the session write's own message.
+// Sentence names what the failed step left behind, for the bind error after
+// the session write's own message. Every restart-failure path leaves the
+// adapter stopped (F3 #6280 note 1): UnbindAdapter stopped it before the
+// re-run ensure, and ensure cannot fail with an adapter running (a running
+// adapter is returned as is, a refused start leaves none), so the sentence
+// states the fact rather than hedging over it.
 func (e *pcRollbackError) Sentence() string {
 	switch {
 	case e.unbind != nil && e.restart != nil:
-		return "rolling back the workspace binding failed and the adapter was not restarted: it may stay bound to this workspace or be stopped"
+		return "rolling back the workspace binding failed and the adapter was not restarted: it may stay bound to this workspace and is stopped"
 	case e.unbind != nil:
 		return "rolling back the workspace binding failed, the adapter may stay bound to this workspace"
 	default:
-		return "the workspace binding was rolled back but the adapter was not restarted: it is unbound but may be stopped"
+		return "the workspace binding was rolled back but the adapter was not restarted: it is unbound and stopped"
 	}
 }
 

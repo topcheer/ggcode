@@ -2,7 +2,11 @@ package agentruntime
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/topcheer/ggcode/internal/agent"
@@ -252,6 +256,157 @@ func TestCloseLLMTapeReleasesSupersededRecordHandles(t *testing.T) {
 			t.Fatalf("the fault-wrapped superseded tape must be released too: %d handle(s) still open", n)
 		}
 	})
+}
+
+// Concurrent ApplyProviderToAgent calls on one agent must still retire every
+// superseded tape (F3 #6280 note 4). The read-SetProvider-retire hand-over was
+// three steps two applies could interleave: both read the same current
+// provider, both set their own, and the provider the first one set was then
+// superseded by the second without anyone having read it as "current" - never
+// retired, its record handle open for the life of the process. The hand-over
+// lock makes every apply read what the previous one set. Proof is
+// TapeProvider.Closed after CloseLLMTape: every tape but the current one is
+// retired, so every handle must be released. Each worker wraps the tape itself
+// (what ApplyProviderToAgent would wrap around the inner provider) so it can
+// report the handle it owns. Mutation: the hand-over lock dropped -> a round
+// leaves a tape neither current nor retired -> "handle(s) still open" RED -
+// intermittent by nature, which is why the test runs rounds behind a start
+// barrier (the observed rate is in the commit body).
+func TestConcurrentApplyProviderToAgentRetiresEverySupersededTape(t *testing.T) {
+	t.Setenv("GGCODE_LLM_TAPE", "record:"+filepath.Join(t.TempDir(), "t.jsonl"))
+	t.Setenv("GGCODE_LLM_FAULT", "")
+	base := config.ResolvedEndpoint{Protocol: "anthropic", Model: "m1"}
+	const rounds, workers = 25, 16
+	for round := 0; round < rounds; round++ {
+		prov := &fakeApplyProvider{}
+		a := agent.NewAgent(prov, tool.NewRegistry(), "", 10)
+		ApplyProviderToAgent(a, prov, &base)
+		initial, ok := a.Provider().(*provider.TapeProvider)
+		if !ok {
+			t.Fatalf("record mode must wrap the provider, got %T", a.Provider())
+		}
+		var tapes []*provider.TapeProvider
+		var applied []provider.Provider
+		for i := 0; i < workers; i++ {
+			wrapped := provider.WrapLLMTapeFromEnv(prov)
+			tp, ok := wrapped.(*provider.TapeProvider)
+			if !ok {
+				t.Fatalf("record mode must wrap the worker's provider, got %T", wrapped)
+			}
+			tapes = append(tapes, tp)
+			applied = append(applied, wrapped)
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for _, wrapped := range applied {
+			wg.Add(1)
+			go func(p provider.Provider) {
+				defer wg.Done()
+				<-start
+				ApplyProviderToAgent(a, p, &base)
+			}(wrapped)
+		}
+		close(start)
+		wg.Wait()
+		CloseLLMTape(a)
+		open := 0
+		for _, tp := range append([]*provider.TapeProvider{initial}, tapes...) {
+			if !tp.Closed() {
+				open++
+			}
+		}
+		if open != 0 {
+			t.Fatalf("round %d: %d of %d record handles still open after CloseLLMTape: a superseded tape was neither current nor retired", round, open, workers+1)
+		}
+	}
+}
+
+// coreCloseHelperEnv turns the test binary into the child of
+// TestInteractiveCoreCloseReleasesTheLLMTape (the os.Args[0] helper-process
+// pattern of TestHelperFakeMCPServerProcess): Close ends with lsp.ShutdownAll,
+// a process-wide one-shot that must not run inside this test binary
+// (interactive_core_release_test.go), so the real Close runs in a child.
+const coreCloseHelperEnv = "GGCODE_TEST_CORE_CLOSE_HELPER"
+
+// The CLI front-ends' process-final InteractiveRuntimeCore.Close releases the
+// agent's record tapes (F3 #6280 note 5). Until this the only owner that
+// released them was the desktop bridge; the pipe, TUI, daemon and ACP defer
+// core.Close and never called CloseLLMTape, so in record mode the retired list
+// grew by one provider with an open handle per switch for the life of the
+// process. The core remembers the agent SetConfigAgent bound; Close releases
+// the current tape and the retired one(s) after ReleaseForRebuild stopped the
+// MCP manager (the core's own consumer of the provider). Proof is
+// TapeProvider.Closed for both the retired and the current tape. Mutation: the
+// releaseConfigAgentLLMTape call dropped from Close -> the child fails "Close
+// must release the agent's record tapes: 2 of 2 handle(s) still open" ->
+// RED here.
+func TestInteractiveCoreCloseReleasesTheLLMTape(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperInteractiveCoreCloseLLMTape$", "-test.v")
+	cmd.Env = append(os.Environ(), coreCloseHelperEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("helper process running core.Close: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "--- PASS: TestHelperInteractiveCoreCloseLLMTape") {
+		t.Fatalf("the helper did not run the close (skipped or not selected):\n%s", out)
+	}
+	// The same release with nothing to release: a core without an agent, and
+	// one bound to an agent without a tape, close as before (the tape-less
+	// half runs in-process: no LSP session is touched before ShutdownAll).
+	t.Setenv("GGCODE_LLM_TAPE", "")
+	t.Setenv("GGCODE_LLM_FAULT", "")
+	(&InteractiveRuntimeCore{}).releaseConfigAgentLLMTape()
+	plain := agent.NewAgent(&fakeApplyProvider{}, tool.NewRegistry(), "", 10)
+	core := &InteractiveRuntimeCore{}
+	core.SetConfigAgent(plain)
+	core.releaseConfigAgentLLMTape()
+	core.SetConfigAgent(nil)
+	core.releaseConfigAgentLLMTape()
+}
+
+// TestHelperInteractiveCoreCloseLLMTape is the child half: it runs the real
+// Close on a core bound to an agent with one retired and one current record
+// tape, and fails unless both handles are released. A no-op without
+// coreCloseHelperEnv, so a plain package run skips it.
+func TestHelperInteractiveCoreCloseLLMTape(t *testing.T) {
+	if os.Getenv(coreCloseHelperEnv) == "" {
+		t.Skip("helper process: runs only as the child of TestInteractiveCoreCloseReleasesTheLLMTape")
+	}
+	t.Setenv("GGCODE_LLM_FAULT", "")
+	t.Setenv("GGCODE_LLM_TAPE", "record:"+filepath.Join(t.TempDir(), "t.jsonl"))
+	prov := &fakeApplyProvider{}
+	ag := agent.NewAgent(prov, tool.NewRegistry(), "", 10)
+	base := config.ResolvedEndpoint{Protocol: "anthropic", Model: "m1"}
+	ApplyProviderToAgent(ag, prov, &base)
+	retired, ok := ag.Provider().(*provider.TapeProvider)
+	if !ok {
+		t.Fatalf("record mode must wrap the provider, got %T", ag.Provider())
+	}
+	ApplyProviderToAgent(ag, prov, &base) // supersedes the first tape: retired on the agent
+	current, ok := ag.Provider().(*provider.TapeProvider)
+	if !ok || current == retired {
+		t.Fatalf("the second apply must wrap a fresh tape, got %T", ag.Provider())
+	}
+	if retired.Closed() || current.Closed() {
+		t.Fatal("precondition: both record handles are open before the core closes")
+	}
+	core := &InteractiveRuntimeCore{}
+	core.SetConfigAgent(ag)
+	core.Close()
+	if open := 2 - closedHandles(retired, current); open != 0 {
+		t.Fatalf("Close must release the agent's record tapes: %d of 2 handle(s) still open (retired closed=%v, current closed=%v)", open, retired.Closed(), current.Closed())
+	}
+	core.Close() // idempotent: a second close is a no-op on closed tapes
+}
+
+func closedHandles(tapes ...*provider.TapeProvider) int {
+	n := 0
+	for _, tp := range tapes {
+		if tp.Closed() {
+			n++
+		}
+	}
+	return n
 }
 
 func TestApplyProviderToAgentWrapsLLMFaultFromEnv(t *testing.T) {

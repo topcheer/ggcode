@@ -3,6 +3,7 @@ package agentruntime
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/config"
@@ -98,6 +99,16 @@ func ActivateCurrentSelection(cfg *config.Config, vendor, endpoint, model string
 	return ResolveCurrentSelection(cfg)
 }
 
+// providerHandoverMu makes ApplyProviderToAgent's read-SetProvider-retire
+// sequence one hand-over on an agent (F3 #6280 note 4). Package-level on
+// purpose: the section it guards is three mutex-guarded field updates with no
+// I/O, so serialising the hand-overs of every agent in the process costs
+// nothing measurable, while a per-agent lock would exist for this one caller.
+// It is taken and released inside the hand-over only - never held across the
+// per-apply limits / vision / probe calls that follow, and never by a caller
+// that could re-enter ApplyProviderToAgent.
+var providerHandoverMu sync.Mutex
+
 func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolved *config.ResolvedEndpoint) {
 	if agentInst == nil || prov == nil || resolved == nil {
 		return
@@ -120,6 +131,16 @@ func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolv
 	// through. It is retired on the agent instead and released with the current
 	// tape by CloseLLMTape, whose contract is that the sub-agents are cancelled
 	// first. The same tape re-applied is not superseded.
+	//
+	// The read-SetProvider-retire sequence is one hand-over (F3 #6280 note 4):
+	// two concurrent applies on one agent could both read the same current
+	// provider and both set their own, and the provider the first one set was
+	// then superseded by the second without anyone having read it as "current"
+	// - never retired, its tape open until process exit. Under the hand-over
+	// lock every apply reads what the previous one set. Not held across the
+	// resolved-limits / vision / probe calls below: they are per-apply state,
+	// not part of the hand-over.
+	providerHandoverMu.Lock()
 	cur := agentInst.Provider()
 	agentInst.SetProvider(prov)
 	if cur != prov {
@@ -127,6 +148,7 @@ func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolv
 			agentInst.RetireProvider(cur)
 		}
 	}
+	providerHandoverMu.Unlock()
 	ApplyResolvedLimitsToAgent(agentInst, resolved)
 	agentInst.SetSupportsVision(resolved.SupportsVision)
 	agentInst.SetProbeKey(provider.MakeProbeKey(resolved.VendorID, resolved.BaseURL, resolved.Model))
@@ -139,15 +161,19 @@ func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolv
 }
 
 // CloseLLMTape releases the record file of the LLM tape ApplyProviderToAgent
-// wrapped around the agent's provider (GGCODE_LLM_TAPE=record:<path>), for the
-// owner that tears its agent down: the desktop ChatBridge at Close, where the
-// sub-agents that may share the provider are cancelled first. The tapes earlier
-// applies wrapped, superseded by later ones and retired on the agent (F2 #6274
-// note 3), are released with it: left open they outlived every switch until
-// process exit. It is not wired into Agent.Close itself on purpose (#6260: a
-// provider may be shared with running sub-agents). A no-op for a nil agent, an
-// agent without a provider and when the env feature built no tape; the fault
-// layer is looked through.
+// wrapped around the agent's provider (GGCODE_LLM_TAPE=record:<path>), for an
+// owner that tears its agent down and has nothing running on it afterwards:
+// the desktop ChatBridge at Close, where the sub-agents that may share the
+// provider are cancelled first, and the CLI front-ends' process-final
+// InteractiveRuntimeCore.Close (pipe, TUI, daemon; F3 #6280 note 5 - the ACP
+// front-end binds no agent to its core, so nothing is released there). The
+// tapes earlier applies wrapped, superseded by later ones and retired on the
+// agent (F2 #6274 note 3), are released with it: left open they outlived every
+// switch until process exit. It is not wired into Agent.Close itself (#6260:
+// a provider may be shared with running sub-agents - and no front-end calls
+// that Close). A no-op for a nil agent, an agent without a provider and when
+// the env feature built no tape; the fault layer is looked through, and a
+// second call is a no-op on an already-closed tape.
 func CloseLLMTape(agentInst *agent.Agent) {
 	if agentInst == nil {
 		return

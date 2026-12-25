@@ -68,7 +68,8 @@ here because the session selection could not be written, the workspace binding
 this bind made is rolled back and the adapter is brought back running and
 unbound, so the retry goes through; the error says if undoing that failed
 (the adapter may stay bound to this workspace) or if the adapter could not be
-restarted afterwards (it is unbound but may be stopped). The binding the other
+restarted afterwards (it is unbound and stopped - that path always leaves the
+adapter stopped). The binding the other
 workspace had is **not** restored in that case: the bind replaced it before the
 session selection was written, and the rollback has no copy to put back. After
 a failed cross-workspace bind, bind again in the other workspace to restore its
