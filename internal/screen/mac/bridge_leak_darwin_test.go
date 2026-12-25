@@ -71,3 +71,23 @@ func TestGrabberCaptureDoesNotLeakNativeMemory(t *testing.T) {
 		t.Fatalf("150 failing grabs left %d live C allocations behind (%.1f per grab); failing grabs leak again", nodes, float64(nodes)/150)
 	}
 }
+
+// CGPreflightScreenCaptureAccess leaves one 64-byte object in the malloc zone
+// per call on macOS 27 (an autorelease pool does not drain it). Permissions
+// memoizes the answer - a grant for the process, a denial for
+// permRecheckInterval - so a tool polling readiness no longer grows the C
+// allocator; before the memo, 1,000 calls left 1,000 nodes behind.
+func TestPermissionsPreflightDoesNotGrowNativeMemory(t *testing.T) {
+	if memreclaim.Native().MallocNodes == 0 {
+		t.Skip("no malloc-zone hook")
+	}
+	Permissions() // warm-up: the first call may load the TCC machinery
+	before := memreclaim.Native()
+	for i := 0; i < 1000; i++ {
+		Permissions()
+	}
+	after := memreclaim.Native()
+	if nodes := int64(after.MallocNodes) - int64(before.MallocNodes); nodes > 10 {
+		t.Fatalf("1,000 Permissions() calls left %d live C allocations behind; the preflight is not memoized", nodes)
+	}
+}
