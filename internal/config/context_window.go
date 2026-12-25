@@ -626,6 +626,7 @@ var knownModelCapabilities = map[string]modelCapability{
 	"glm-5.3-flash-free":                                            {ContextWindow: 200000, MaxOutputTokens: 32000, SupportsVision: true},
 	"glm-5.3-flash@eu":                                              {ContextWindow: 1000000, MaxOutputTokens: 131072, SupportsVision: true},
 	"glm-5.3-flashx":                                                {ContextWindow: 1000000, MaxOutputTokens: 131072, SupportsVision: true},
+	"glm-5.3-flashx-legal":                                          {ContextWindow: 1000000, MaxOutputTokens: 131072, SupportsVision: true},
 	"glm-5.3-highspeed":                                             {ContextWindow: 1000000, MaxOutputTokens: 131072},
 	"glm-5.3@eu":                                                    {ContextWindow: 1048576, MaxOutputTokens: 131072},
 	"glm-5v-turbo":                                                  {ContextWindow: 200000, MaxOutputTokens: 131072, SupportsVision: true},
@@ -2128,9 +2129,40 @@ func inferVisionSupport(model, protocol string) bool {
 	return strings.EqualFold(strings.TrimSpace(protocol), "gemini")
 }
 
+// lookupModelCapability is the one resolver every capability reader goes
+// through: exact key (vendor-scoped rows like "z-ai/glm-5.3-flashx" and base
+// rows like "glm-5.3"), then @region-suffix strip ("glm-5.2@eu"), then the
+// last path segment for vendor-scoped input with no exact row
+// ("@cf/zai-org/glm-5.3-flashx" -> base row). Vendor-exact rows win over
+// base rows because deployments disagree (z-ai/glm-5.3-flashx=1048576 vs
+// base 1000000); the base-name fallback only kicks in when the exact vendor
+// deployment is not in the table. Before the fallbacks lived only in
+// LookupSyncedContextWindow, this resolver missed vendor-scoped ids and
+// ResolveEndpoint fell to the 128K glm- pattern floor.
 func lookupModelCapability(model string) (modelCapability, bool) {
-	cap, ok := knownModelCapabilities[strings.ToLower(strings.TrimSpace(model))]
-	return cap, ok
+	s := strings.ToLower(strings.TrimSpace(model))
+	if s == "" {
+		return modelCapability{}, false
+	}
+	if cap, ok := knownModelCapabilities[s]; ok {
+		return cap, true
+	}
+	// Region-suffixed base rows ("glm-5.2@eu"); never strips the leading "@"
+	// of vendor-scoped keys ("@cf/...") because LastIndex finds the LAST "@"
+	// and requires a non-empty prefix.
+	if i := strings.LastIndex(s, "@"); i > 0 {
+		if cap, ok := knownModelCapabilities[s[:i]]; ok {
+			return cap, true
+		}
+	}
+	// Vendor-scoped input with no exact row: the base name is the last path
+	// segment. Never strips a leading "/" (root-relative) or a trailing one.
+	if i := strings.LastIndex(s, "/"); i > 0 && i < len(s)-1 {
+		if cap, ok := knownModelCapabilities[s[i+1:]]; ok {
+			return cap, true
+		}
+	}
+	return modelCapability{}, false
 }
 
 func parseContextWindowHint(model string) int {
