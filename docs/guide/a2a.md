@@ -201,6 +201,7 @@ Per-workspace A2A config via `.ggcode/a2a.yaml` in the workspace root.
 - Multiple auth schemes can be enabled simultaneously (any matching scheme authenticates)
 - Without custom auth or lan_discovery, only localhost connections are accepted
 - 401 responses carry a machine-readable `X-Auth-Reason` header (`api_key_missing` / `api_key_invalid` / `bearer_validator_absent` / `bearer_invalid` / `mtls_client_cert_missing` / `unauthenticated_denied`) plus an RFC 7235 `WWW-Authenticate` challenge listing the accepted schemes — the CLI `a2a introspect` surfaces these as an actionable remediation hint
+- Sharp edge: a server configured with OAuth2 / OIDC / mTLS only has no API key at all, so a peer that still *presents* a key — a default-configured client always sends `ggcode-lan-a2a-v1` — is answered `401 api_key_invalid`, not "API keys are not accepted here" (a presented credential is classified before any other arm; pinned by `TestIssue125_KeylessServerDefaultKeyIsInvalid`). Such a peer must be configured with a credential the server accepts
 - `a2a.require_auth: true` refuses even unauthenticated same-machine (loopback) callers; default `false` preserves the legacy open arm
 - `a2a.introspect_same_workspace_only: true` restricts peer introspection (`runtime/snapshot`) to callers in the server's own workspace; default `false` lets any peer that passes the auth gate read the snapshot - the same reach `message/send` has
 - API keys support `${ENV_VAR}` expansion and are stored in `keys.env`

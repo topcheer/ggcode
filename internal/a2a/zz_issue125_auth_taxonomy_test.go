@@ -6,12 +6,19 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/topcheer/ggcode/internal/config"
 )
 
 // #125/G2: auth reason taxonomy - first failing arm is classified, and a
 // presented-but-invalid credential is rejected outright (no silent
 // fall-through to another arm).
 func TestIssue125_AuthReasonTaxonomy(t *testing.T) {
+	// keylessA2A models an mTLS-only server: HasAuth() is true, no API key is
+	// set, so EffectiveAPIKey() is "" and cmd/ggcode/root.go's
+	// ServerConfig{APIKey: a2aAPIKey(cfg)} yields a server with zero keys.
+	keylessA2A := config.A2AConfig{Auth: config.A2AAuthConfig{MTLS: &config.A2AMTLSConfig{}}}
+	keylessSrv := NewServer(ServerConfig{APIKey: keylessA2A.EffectiveAPIKey(), APIKeys: keylessA2A.Auth.APIKeys}, NewTaskHandler(t.TempDir(), nil, nil))
 	cases := []struct {
 		name   string
 		srv    *Server
@@ -32,6 +39,15 @@ func TestIssue125_AuthReasonTaxonomy(t *testing.T) {
 		{"mtls_missing", &Server{mtlsEnabled: true}, func(r *http.Request) {}, false, "mtls_client_cert_missing"},
 		{"open_arm_allowed", &Server{}, func(r *http.Request) {}, true, ""},
 		{"open_arm_refused", &Server{requireAuth: true}, func(r *http.Request) {}, false, "unauthenticated_denied"},
+		// Sharp edge (#6288 review finding 1): a keyless server (OAuth2/OIDC/
+		// mTLS-only, zero configured keys) that is PRESENTED the default key -
+		// what a default-configured peer sends via NewRemoteTool(reg, "") -
+		// answers api_key_invalid, not a clearer "API keys not accepted
+		// here". Pinned as the current intended precedence; see
+		// TestIssue125_KeylessServerDefaultKeyIsInvalid for the wire form.
+		{"keyless_server_default_key", keylessSrv, func(r *http.Request) {
+			r.Header.Set("X-API-Key", config.DefaultA2AAPIKey)
+		}, false, "api_key_invalid"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -42,6 +58,48 @@ func TestIssue125_AuthReasonTaxonomy(t *testing.T) {
 				t.Fatalf("got ok=%v reason=%q, want ok=%v reason=%q", ok, reason, tc.wantOK, tc.want)
 			}
 		})
+	}
+}
+
+// #125/G2 sharp edge on the wire (#6288 review finding 1): an OAuth2/OIDC/
+// mTLS-only server has EffectiveAPIKey()=="" and therefore zero configured
+// keys, while a default-configured peer (NewRemoteTool(reg, "") substitutes
+// config.DefaultA2AAPIKey) always presents the default key. The server answers
+// 401 api_key_invalid - "a presented credential that matches nothing is
+// invalid" - rather than "API keys are not accepted here". Pinned as the
+// CURRENT intended behaviour: a presented credential is classified before
+// any other arm, so a channel mismatch never silently falls through to the
+// open arm. Changing it is a product decision about #125 precedence, not a
+// test fix.
+func TestIssue125_KeylessServerDefaultKeyIsInvalid(t *testing.T) {
+	cfg := config.A2AConfig{Auth: config.A2AAuthConfig{MTLS: &config.A2AMTLSConfig{}}}
+	if !cfg.HasAuth() || cfg.EffectiveAPIKey() != "" {
+		t.Fatalf("precondition: mTLS-only config must be keyless, got HasAuth=%v key=%q", cfg.HasAuth(), cfg.EffectiveAPIKey())
+	}
+	// Wired the way cmd/ggcode/root.go builds the server: ServerConfig{APIKey:
+	// a2aAPIKey(cfg), APIKeys: cfg.A2A.Auth.APIKeys}, then the mTLS arm on.
+	srv := NewServer(ServerConfig{APIKey: cfg.EffectiveAPIKey(), APIKeys: cfg.Auth.APIKeys}, NewTaskHandler(t.TempDir(), nil, nil))
+	srv.SetMTLSEnabled(true)
+	if len(srv.apiKeys) != 0 {
+		t.Fatalf("precondition: server must have zero keys, got %d", len(srv.apiKeys))
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", srv.handleRPC)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"x"}`))
+	req.Header.Set("X-API-Key", config.DefaultA2AAPIKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401 for the default key on a keyless server", resp.StatusCode)
+	}
+	if reason := resp.Header.Get("X-Auth-Reason"); reason != "api_key_invalid" {
+		t.Fatalf("reason = %q, want api_key_invalid", reason)
 	}
 }
 
