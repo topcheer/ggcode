@@ -158,38 +158,36 @@ func TestToolResultMixedImagesAreFittedIndependently(t *testing.T) {
 		{"nofit-first", []tool.ResultImage{shot, plain}},
 		{"nofit-second", []tool.ResultImage{plain, shot}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			registry := tool.NewRegistry()
-			if err := registry.Register(mockTool{name: "observe", result: tool.Result{Content: "two shots", Images: tc.images}}); err != nil {
-				t.Fatal(err)
-			}
-			mp := &mockProvider{chatResponses: []*provider.ChatResponse{
-				{Message: provider.Message{Role: "assistant", Content: []provider.ContentBlock{provider.ToolUseBlock("c1", "observe", []byte(`{}`))}}},
-				{Message: provider.Message{Role: "assistant", Content: []provider.ContentBlock{provider.TextBlock("done")}}},
-			}}
-			a := NewAgent(mp, registry, "", 2)
-			a.SetSupportsVision(true)
-			if err := a.RunStream(context.Background(), "hi", func(provider.StreamEvent) {}); err != nil {
-				t.Fatal(err)
-			}
-			blocks := lastCallToolResultImages(t, mp)
-			if len(blocks) != 1 || len(blocks[0]) != 2 {
-				t.Fatalf("tool-result image blocks = %d (first has %d images), want one block with two images", len(blocks), len(blocks[0]))
-			}
-			for i, got := range blocks[0] {
-				want := tc.images[i]
-				if want.NoFit {
-					if got.MIME != want.MIME || got.Base64 != want.Base64 {
-						t.Errorf("image %d (NoFit) was changed: %s", i, got.MIME)
-					}
-					continue
+		registry := tool.NewRegistry()
+		if err := registry.Register(mockTool{name: "observe", result: tool.Result{Content: "two shots", Images: tc.images}}); err != nil {
+			t.Fatal(err)
+		}
+		mp := &mockProvider{chatResponses: []*provider.ChatResponse{
+			{Message: provider.Message{Role: "assistant", Content: []provider.ContentBlock{provider.ToolUseBlock("c1", "observe", []byte(`{}`))}}},
+			{Message: provider.Message{Role: "assistant", Content: []provider.ContentBlock{provider.TextBlock("done")}}},
+		}}
+		a := NewAgent(mp, registry, "", 2)
+		a.SetSupportsVision(true)
+		if err := a.RunStream(context.Background(), "hi", func(provider.StreamEvent) {}); err != nil {
+			t.Fatal(err)
+		}
+		blocks := lastCallToolResultImages(t, mp)
+		if len(blocks) != 1 || len(blocks[0]) != 2 {
+			t.Fatalf("%s: tool-result image blocks = %d (first has %d images), want one block with two images", tc.name, len(blocks), len(blocks[0]))
+		}
+		for i, got := range blocks[0] {
+			want := tc.images[i]
+			if want.NoFit {
+				if got.MIME != want.MIME || got.Base64 != want.Base64 {
+					t.Errorf("%s: image %d (NoFit) was changed: %s", tc.name, i, got.MIME)
 				}
-				w, h := decodedDims(t, got)
-				if got.MIME != "image/jpeg" || w != 800 || h != 200 {
-					t.Errorf("image %d (plain) = %s %dx%d, want the fitted image/jpeg 800x200", i, got.MIME, w, h)
-				}
+				continue
 			}
-		})
+			w, h, format := decodedImage(t, got)
+			if got.MIME != "image/jpeg" || format != "jpeg" || w != 800 || h != 200 {
+				t.Errorf("%s: image %d (plain) = %s/%s %dx%d, want the fitted image/jpeg 800x200", tc.name, i, got.MIME, format, w, h)
+			}
+		}
 	}
 }
 
@@ -208,17 +206,20 @@ func plainResultPNG(t *testing.T, w, h int) tool.ResultImage {
 	return tool.ResultImage{MIME: "image/png", Base64: base64.StdEncoding.EncodeToString(buf.Bytes()), Width: w, Height: h}
 }
 
-func decodedDims(t *testing.T, img provider.ContentImage) (int, int) {
+// decodedImage decodes the image header and returns width, height and the
+// decoded format name ("jpeg", "png", ...), so a pin asserts the bytes' real
+// format and not only the MIME string the choke point attached to them.
+func decodedImage(t *testing.T, img provider.ContentImage) (int, int, string) {
 	t.Helper()
 	raw, err := base64.StdEncoding.DecodeString(img.Base64)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cfg.Width, cfg.Height
+	return cfg.Width, cfg.Height, format
 }
 
 // liveProbeTool stands in for the real observation tool in replay mode: it
