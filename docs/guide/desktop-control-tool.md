@@ -87,8 +87,10 @@ Scrolling, moving, typing and detected reactions carry no such hint, and
 platforms without the native probe never claim a miss.
 
 Both settles read the resident capture ring when the platform has one
-(macOS 14+: a 4 fps ScreenCaptureKit stream; Windows and X11: 4 fps polling
-grabs). The ring starts with the first consumer, is shared by every settle
+(macOS 14+: a 4 fps ScreenCaptureKit stream, as long as the ggcode executable
+is on the boot disk - see [Platform notes](#platform-notes) - otherwise CLI
+probes; Windows and X11: 4 fps polling grabs). The ring starts with the first
+consumer, is shared by every settle
 and change watch in the process, and stops 20 s after the last one; the
 observation screenshot itself is always a fresh full-resolution capture,
 never a ring frame. macOS shows its screen-recording indicator while the
@@ -112,7 +114,7 @@ moves, and no keystroke is sent to the system. Platform support:
 
 | Platform | Walk and actions                                           | Window picture                                  |
 | -------- | ---------------------------------------------------------- | ----------------------------------------------- |
-| macOS    | Accessibility (needs the Accessibility permission)          | ScreenCaptureKit (needs Screen Recording)        |
+| macOS    | Accessibility (needs the Accessibility permission)          | ScreenCaptureKit (needs Screen Recording and a boot-disk executable; otherwise element list only - see [Platform notes](#platform-notes)) |
 | Windows  | UI Automation through PowerShell (no permission needed)     | PrintWindow (even when covered; needs a desktop) |
 | Linux    | AT-SPI (python3-gi + at-spi2-core on a session bus)         | none: element list only (no compositor contract) |
 
@@ -389,9 +391,12 @@ margin than a same-source one; the summary says which applied:
 - Keep the ggcode binary on the boot disk (`/usr/local/bin`, `~/bin`,
   `/Applications`, a package manager path). When the executable sits on an
   external or second disk, ggcode keeps ScreenCaptureKit off and captures
-  through the `screencapture` CLI instead (slower: ~110-160 ms per frame
-  instead of ~30-60 ms, and background window capture falls back to the
-  element list). The reason is a macOS leak: ScreenCaptureKit's ReplayKit
+  through the `screencapture` CLI instead (slower - measured on one machine
+  at ~110-160 ms per CLI frame against ~30-60 ms in-process - and background
+  window capture falls back to the element list). A symlinked install is
+  judged by the file it points at, so `/usr/local/bin/ggcode` may link to a
+  binary on the boot disk, not to the external one. The reason is a macOS
+  leak: ScreenCaptureKit's ReplayKit
   proxy lives for the rest of the process once the first capture ran, and
   after every replayd restart it re-connects in a tight loop when the sandboxed
   daemon cannot read the executable's path on that disk, leaking ~150 native

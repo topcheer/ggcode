@@ -97,6 +97,11 @@ func main() {
 	if len(os.Args) > 1 {
 		fmt.Sscanf(os.Args[1], "%d", &n)
 	}
+	if len(os.Args) > 2 && (os.Args[2] == "stream" || os.Args[2] == "grab" || os.Args[2] == "linger") && !mac.CapturePathSafe() {
+		// Every SCK path below refuses with ErrCapturePathUnsafe; say how to
+		// force the native path for a probe run before the numbers mislead.
+		fmt.Println("note: in-process ScreenCaptureKit is off for this executable's location (mac.CapturePathSafe); build the probe onto the boot disk or run with GGCODE_SCREEN_SCK=1")
+	}
 	if len(os.Args) > 2 && os.Args[2] == "stream" { // the ring's SCStream: native nodes left per DELIVERED frame
 		d, err := mac.MainDisplay()
 		if err != nil {

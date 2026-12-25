@@ -43,9 +43,10 @@ func CapturePathSafe() bool {
 var (
 	capturePathOnce sync.Once
 	capturePathSafe bool
-	// volumeIDFn is the seam the pin tests swap to place the executable on
-	// another disk.
-	volumeIDFn = volumeID
+	// volumeIDFn names the disk under a path; executableFn returns the running
+	// binary's path. Both are seams for the pin tests.
+	volumeIDFn   = volumeID
+	executableFn = os.Executable
 )
 
 func computeCapturePathSafe() bool {
@@ -57,10 +58,18 @@ func computeCapturePathSafe() bool {
 		debug.Log("screen", "in-process ScreenCaptureKit forced off by GGCODE_SCREEN_SCK")
 		return false
 	}
-	exe, err := os.Executable()
+	exe, err := executableFn()
 	if err != nil {
 		debug.Log("screen", "executable path unknown; in-process ScreenCaptureKit off: %v", err)
 		return false
+	}
+	// The kernel's executable path is not symlink-resolved: an install as a
+	// symlink (/usr/local/bin/ggcode -> the real binary) is judged by the file
+	// it points at. A link that cannot be resolved keeps its own path.
+	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		exe = resolved
+	} else {
+		debug.Log("screen", "executable path %s not resolved: %v", exe, rerr)
 	}
 	boot, ok := volumeIDFn("/")
 	if !ok {

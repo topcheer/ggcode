@@ -40,6 +40,10 @@ import (
 )
 
 func main() {
+	if !mac.CapturePathSafe() {
+		fmt.Println("malloc-probe: in-process ScreenCaptureKit is off for this executable's location (mac.CapturePathSafe); build the probe onto the boot disk or run with GGCODE_SCREEN_SCK=1")
+		os.Exit(2)
+	}
 	if !mac.Permissions().ScreenCapture {
 		fmt.Println("no screen recording permission for this process")
 		os.Exit(2)
