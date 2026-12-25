@@ -512,6 +512,28 @@ var esUIStrings = map[string]string{
 	// re-translates the line and keeps the count.
 	"Waiting · %d queued":     "Esperando · %d en cola",
 	"Interrupted · %d queued": "Interrumpido · %d en cola",
+	// Queue counts beside the status line (F6): the suffix statusDisplay
+	// appends to a literal status while prompts are queued (F4), the toast
+	// pushed when a prompt is queued behind a running turn (translated at
+	// emit time - a toast is a one-shot event) and the header hint (state
+	// only; the header bar is not in the layout). The count is rendered into
+	// the verb at draw time (suffix, hint), so a live /lang switch keeps it.
+	" · %d queued":                " · %d en cola",
+	"Queued · %d waiting":         "En cola · %d en espera",
+	"ctrl+p commands":             "ctrl+p comandos",
+	"ctrl+p commands · %d queued": "ctrl+p comandos · %d en cola",
+	// Run / cancel lines (F6 sweep): the "Cancelling…" and "Compacting
+	// context…" statuses, the two-step Esc / Ctrl+C confirm (the toast names
+	// the run, the status is its truncated form, the quit line is both) and
+	// the clear-while-running refusal. A status renders at draw time, a
+	// toast at emit time.
+	"Cancelling…":                                                             "Cancelando…",
+	"Compacting context…":                                                     "Compactando contexto…",
+	"Compaction is still running":                                             "La compactación sigue en curso",
+	"Cannot clear while running · esc to cancel":                              "No se puede limpiar durante la ejecución · esc para cancelar",
+	"Press Esc or Ctrl+C again to stop the run":                               "Pulse Esc o Ctrl+C de nuevo para detener la ejecución",
+	"Press Esc or Ctrl+C again to stop…":                                      "Esc o Ctrl+C de nuevo para detener…",
+	"Press Esc or Ctrl+C again to quit":                                       "Pulse Esc o Ctrl+C de nuevo para salir",
 	"Auth failed - check your API key or run /model to switch provider.":      "Autenticación fallida - compruebe su clave de API o ejecute /model para cambiar de proveedor.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Límite de tasa/cuota alcanzado - espere un momento, /model para cambiar, o /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Ventana de contexto excedida - ejecute /compact o inicie una nueva sesión.",

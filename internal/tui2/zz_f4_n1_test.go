@@ -19,7 +19,11 @@ import (
 // switch through SetLanguage (what /lang and the tunnel call) and through the
 // /lang slash command itself, then the drain that must drop the suffix.
 // Mutation: fold the suffix back into text before statusRaw is stored (the
-// pre-F4 SetStatus) -> RED at the raw/value pairs below.
+// pre-F4 SetStatus) -> RED at the raw/value pairs below. F6: the suffix is a
+// catalog key (statusQueuedSuffixKey) rendered per language at draw time, so
+// every leg expects its catalog's suffix; English stays the pre-F6 sentence
+// byte for byte. Reverting the suffix to the English sentence -> RED at the
+// zh / ja / fr legs.
 func TestQueuedStatusSuffixFollowsALiveLanguageSwitch(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
@@ -90,16 +94,22 @@ func TestQueuedStatusSuffixFollowsALiveLanguageSwitch(t *testing.T) {
 		return started(2)() && sh.running && sh.queuedCount() == 1
 	})
 	const suffix = " \u00b7 1 queued"
+	inLang := func(lang string) string {
+		if lang == "en" {
+			return suffix
+		}
+		return fmt.Sprintf(langCatalog(lang)[statusQueuedSuffixKey], 1)
+	}
 	type line struct{ raw, text string }
 	read := func() line {
 		return uiEval(t, app, func() line { return line{raw: sh.statusRaw, text: sh.statusText.Value} })
 	}
 	// In flight in zh: the catalog value with the count, the raw value still the key.
-	if got, want := read(), (line{raw: "Thinking…", text: zhUIStrings["Thinking…"] + suffix}); got != want {
+	if got, want := read(), (line{raw: "Thinking…", text: zhUIStrings["Thinking…"] + inLang("zh")}); got != want {
 		t.Fatalf("second turn in flight in zh = raw %q / text %q, want the key and %q", got.raw, got.text, want.text)
 	}
 	// The remote-approval projection hands out the rendered line, count included.
-	if got, want := uiEval(t, app, func() string { _, st := sh.TunnelRunState(); return st }), zhUIStrings["Thinking…"]+suffix; got != want {
+	if got, want := uiEval(t, app, func() string { _, st := sh.TunnelRunState(); return st }), zhUIStrings["Thinking…"]+inLang("zh"); got != want {
 		t.Fatalf("TunnelRunState status in flight = %q, want %q", got, want)
 	}
 	if got := uiEval(t, app, func() bool { busy, _ := sh.TunnelRunState(); return busy }); !got {
@@ -109,7 +119,7 @@ func TestQueuedStatusSuffixFollowsALiveLanguageSwitch(t *testing.T) {
 	// The live switch (/lang and SetLanguageExternal both call SetLanguage on the
 	// UI goroutine): the key re-translates and the count stays.
 	uiEval(t, app, func() bool { sh.SetLanguage("ja"); return true })
-	if got, want := read(), (line{raw: "Thinking…", text: jaUIStrings["Thinking…"] + suffix}); got != want {
+	if got, want := read(), (line{raw: "Thinking…", text: jaUIStrings["Thinking…"] + inLang("ja")}); got != want {
 		t.Fatalf("second turn after the switch to ja = raw %q / text %q, want the key and %q", got.raw, got.text, want.text)
 	}
 
@@ -118,7 +128,7 @@ func TestQueuedStatusSuffixFollowsALiveLanguageSwitch(t *testing.T) {
 	typeAndEnter(sim, "/lang fr")
 	waitForUI(t, app, "/lang fr applied", func() bool { return sh.language == "fr" })
 	frLang := fmt.Sprintf(frUIStrings["Language: %s"], "fr")
-	if got, want := read(), (line{raw: frLang, text: frLang + suffix}); got != want {
+	if got, want := read(), (line{raw: frLang, text: frLang + inLang("fr")}); got != want {
 		t.Fatalf("status after /lang fr with one queued = raw %q / text %q, want %q and %q", got.raw, got.text, want.raw, want.text)
 	}
 	if got := uiEval(t, app, func() string { return persisted[len(persisted)-1] }); got != "fr" {

@@ -8,7 +8,7 @@ import (
 // and updates local session metadata + sidebar rendering.
 func (s *Shell) applySessionTags(add, remove []string) {
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return
 	}
 	sess := s.activeSession()

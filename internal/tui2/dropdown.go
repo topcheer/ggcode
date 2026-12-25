@@ -169,11 +169,11 @@ func (s *Shell) OpenSidebarHistory(anchor *core.Node) {
 // model segment. The last row opens the full picker with its filter input.
 func (s *Shell) OpenModelDropdown(anchor *core.Node) {
 	if s.running {
-		s.toast("Run in progress · esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress · esc to cancel"), s.theme.Warning)
 		return
 	}
 	if s.compacting {
-		s.toast("Compacting context · please wait", s.theme.Warning)
+		s.toast(s.trUI("Compacting context · please wait"), s.theme.Warning)
 		return
 	}
 	if len(s.modelOptions) == 0 {

@@ -50,7 +50,7 @@ func (s *Shell) dispatchCustomCommand(cmd, arg string) bool {
 		return true
 	}
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return true
 	}
 	// The template's words, not the user's own: show the slash command in the

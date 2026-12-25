@@ -295,7 +295,7 @@ func (s *Shell) handleRenameSlash(cmd, arg string) {
 		return
 	}
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return
 	}
 	if arg == "" {
@@ -377,7 +377,7 @@ func lastUserPromptFromMessages(msgs []Message) string {
 // retryLastPrompt resends the most recent user prompt (legacy /retry).
 func (s *Shell) retryLastPrompt() {
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return
 	}
 	prompt := strings.TrimSpace(s.lastPrompt)
@@ -392,7 +392,7 @@ func (s *Shell) retryLastPrompt() {
 // editLastPrompt loads the last user prompt into the composer for editing.
 func (s *Shell) editLastPrompt() {
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return
 	}
 	prompt := strings.TrimSpace(s.lastPrompt)
@@ -414,7 +414,7 @@ func (s *Shell) editLastPrompt() {
 // token savings in a system row.
 func (s *Shell) compactContext() {
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return
 	}
 	if s.compacting {

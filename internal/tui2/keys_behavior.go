@@ -82,7 +82,7 @@ func (s *Shell) handleInterrupt() {
 				return
 			}
 			if s.compacting {
-				s.toast("Compaction is still running", s.theme.Warning)
+				s.toast(s.trUI("Compaction is still running"), s.theme.Warning)
 				return
 			}
 		}
@@ -92,11 +92,11 @@ func (s *Shell) handleInterrupt() {
 	s.confirmAction = want
 	s.confirmUntil = now.Add(interruptConfirmWindow)
 	if want == "cancel" {
-		s.toast("Press Esc or Ctrl+C again to stop the run", s.theme.Warning)
+		s.toast(s.trUI("Press Esc or Ctrl+C again to stop the run"), s.theme.Warning)
 		s.SetStatus("Press Esc or Ctrl+C again to stop\u2026")
 		return
 	}
-	s.toast("Press Esc or Ctrl+C again to quit", s.theme.Warning)
+	s.toast(s.trUI("Press Esc or Ctrl+C again to quit"), s.theme.Warning)
 	s.SetStatus("Press Esc or Ctrl+C again to quit")
 }
 

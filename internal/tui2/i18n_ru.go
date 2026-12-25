@@ -512,6 +512,28 @@ var ruUIStrings = map[string]string{
 	// re-translates the line and keeps the count.
 	"Waiting · %d queued":     "Ожидание · %d в очереди",
 	"Interrupted · %d queued": "Прервано · %d в очереди",
+	// Queue counts beside the status line (F6): the suffix statusDisplay
+	// appends to a literal status while prompts are queued (F4), the toast
+	// pushed when a prompt is queued behind a running turn (translated at
+	// emit time - a toast is a one-shot event) and the header hint (state
+	// only; the header bar is not in the layout). The count is rendered into
+	// the verb at draw time (suffix, hint), so a live /lang switch keeps it.
+	" · %d queued":                " · %d в очереди",
+	"Queued · %d waiting":         "В очереди · %d в ожидании",
+	"ctrl+p commands":             "ctrl+p команды",
+	"ctrl+p commands · %d queued": "ctrl+p команды · %d в очереди",
+	// Run / cancel lines (F6 sweep): the "Cancelling…" and "Compacting
+	// context…" statuses, the two-step Esc / Ctrl+C confirm (the toast names
+	// the run, the status is its truncated form, the quit line is both) and
+	// the clear-while-running refusal. A status renders at draw time, a
+	// toast at emit time.
+	"Cancelling…":                                                             "Отмена…",
+	"Compacting context…":                                                     "Сжатие контекста…",
+	"Compaction is still running":                                             "Сжатие ещё выполняется",
+	"Cannot clear while running · esc to cancel":                              "Во время выполнения нельзя очистить · esc отменяет",
+	"Press Esc or Ctrl+C again to stop the run":                               "Нажмите Esc или Ctrl+C ещё раз, чтобы остановить выполнение",
+	"Press Esc or Ctrl+C again to stop…":                                      "Esc или Ctrl+C ещё раз — остановка…",
+	"Press Esc or Ctrl+C again to quit":                                       "Нажмите Esc или Ctrl+C ещё раз, чтобы выйти",
 	"Auth failed - check your API key or run /model to switch provider.":      "Не удалось выполнить аутентификацию — проверьте API-ключ или выполните /model для смены провайдера.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Превышен лимит запросов/квоты — подождите немного, переключитесь через /model или выполните /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Контекстное окно переполнено — выполните /compact или начните новую сессию.",

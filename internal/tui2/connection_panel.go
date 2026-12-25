@@ -527,7 +527,7 @@ func (s *Shell) openInBrowser(target string) error {
 	if err := s.opts.OnOpenURL(target); err != nil {
 		return err
 	}
-	s.toast("Opened in browser", s.theme.Success)
+	s.toast(s.trUI("Opened in browser"), s.theme.Success)
 	return nil
 }
 

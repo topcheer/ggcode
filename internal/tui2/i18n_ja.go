@@ -512,6 +512,28 @@ var jaUIStrings = map[string]string{
 	// re-translates the line and keeps the count.
 	"Waiting · %d queued":     "待機中 · キューに %d 件",
 	"Interrupted · %d queued": "割り込み · キューに %d 件",
+	// Queue counts beside the status line (F6): the suffix statusDisplay
+	// appends to a literal status while prompts are queued (F4), the toast
+	// pushed when a prompt is queued behind a running turn (translated at
+	// emit time - a toast is a one-shot event) and the header hint (state
+	// only; the header bar is not in the layout). The count is rendered into
+	// the verb at draw time (suffix, hint), so a live /lang switch keeps it.
+	" · %d queued":                " · キューに %d 件",
+	"Queued · %d waiting":         "キューに追加 · %d 件待機中",
+	"ctrl+p commands":             "ctrl+p コマンド",
+	"ctrl+p commands · %d queued": "ctrl+p コマンド · キューに %d 件",
+	// Run / cancel lines (F6 sweep): the "Cancelling…" and "Compacting
+	// context…" statuses, the two-step Esc / Ctrl+C confirm (the toast names
+	// the run, the status is its truncated form, the quit line is both) and
+	// the clear-while-running refusal. A status renders at draw time, a
+	// toast at emit time.
+	"Cancelling…":                                                             "キャンセル中…",
+	"Compacting context…":                                                     "コンテキストを圧縮中…",
+	"Compaction is still running":                                             "圧縮はまだ実行中です",
+	"Cannot clear while running · esc to cancel":                              "実行中はクリアできません · Esc でキャンセル",
+	"Press Esc or Ctrl+C again to stop the run":                               "Esc または Ctrl+C をもう一度押すと実行を停止します",
+	"Press Esc or Ctrl+C again to stop…":                                      "Esc または Ctrl+C でもう一度で停止…",
+	"Press Esc or Ctrl+C again to quit":                                       "Esc または Ctrl+C をもう一度押すと終了します",
 	"Auth failed - check your API key or run /model to switch provider.":      "認証に失敗しました - API Key を確認するか、/model でプロバイダーを切り替えてください。",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "レート/クォータ制限 - 少々お待ちいただくか、/model で切り替え、または /retry を実行してください。",
 	"Context window exceeded - run /compact or start a new session.":          "コンテキストウィンドウを超過しました - /compact を実行するか、新しいセッションを開始してください。",
