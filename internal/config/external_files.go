@@ -491,10 +491,40 @@ func mergeEndpointConfig(base, ext EndpointConfig) EndpointConfig {
 	if ext.SelectedModel != "" {
 		base.SelectedModel = ext.SelectedModel
 	}
-	if ext.ContextWindow > 0 {
+	// #6290 follow-up: builds before the per-model precedence fix baked the
+	// DEFAULT model's inferred limits into every built-in endpoint, and Save()
+	// wrote them to vendors.yaml as soon as a vendor differed from its default
+	// (e.g. an API key had been set in /connect). Those persisted values would
+	// now pass for explicit user limits and keep every model on the endpoint
+	// pinned to the default model's numbers (zai glm-5.3-flash stayed 128K).
+	// Built-in endpoints are automatic since #6290, so a persisted value that
+	// equals what such a build baked for this endpoint's default model is a
+	// stale bake, not a user limit: it is dropped and the endpoint returns to
+	// per-model resolution. The generic bake PAIR (an endpoint without a
+	// default model -> 128000 / 16384, what an older table reported for many
+	// models) is recognised whatever the default model; a pair that only partly
+	// matches is the user's. Defaults that pin a real ceiling (DevEco) are never
+	// touched, and the loader names what stays (noteExplicitLimits).
+	dropCW, dropMT := false, false
+	if base.ContextWindow == 0 && base.MaxTokens == 0 {
+		bakeModel := ext.DefaultModel
+		if bakeModel == "" {
+			bakeModel = base.DefaultModel
+		}
+		bakeProto := ext.Protocol
+		if bakeProto == "" {
+			bakeProto = base.Protocol
+		}
+		dropCW = ext.ContextWindow == inferContextWindow(bakeModel, bakeProto)
+		dropMT = ext.MaxTokens == inferMaxOutputTokens(bakeModel, bakeProto)
+		if ext.ContextWindow == inferContextWindow("", bakeProto) && ext.MaxTokens == inferMaxOutputTokens("", bakeProto) {
+			dropCW, dropMT = true, true
+		}
+	}
+	if ext.ContextWindow > 0 && !dropCW {
 		base.ContextWindow = ext.ContextWindow
 	}
-	if ext.MaxTokens > 0 {
+	if ext.MaxTokens > 0 && !dropMT {
 		base.MaxTokens = ext.MaxTokens
 	}
 	if len(ext.Models) > 0 {

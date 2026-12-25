@@ -1395,6 +1395,7 @@ func Load(path string) (*Config, error) {
 	if !skipAuto {
 		loadExternalSections(cfg, path)
 	}
+	noteExplicitLimits(cfg)
 
 	cfg.expandEnvWithLookup(lookup)
 	cfg.normalizeActiveModel()
@@ -1836,6 +1837,75 @@ func noteRemovedKey(path, key, what string) {
 		removedKeyNotices.notes = append(removedKeyNotices.notes, notice)
 	}
 	removedKeyNotices.Unlock()
+}
+
+// explicitLimitNotices records the loader's notice for built-in endpoints that
+// still carry an explicit endpoint-level context window / max output after the
+// #6290 baked-limits migration dropped what it could recognise: every model on
+// such an endpoint resolves to that value instead of its own. Same contract as
+// removedKeyNotices - stderr on every Load, the startup notice once per distinct
+// text - so hot reloads neither flood nor lose it.
+var explicitLimitNotices struct {
+	sync.Mutex
+	notes []string
+	seen  map[string]bool
+}
+
+// ExplicitLimitNotices returns the explicit-limits notices recorded so far
+// and clears them, so a front end consumes each notice once.
+func ExplicitLimitNotices() []string {
+	explicitLimitNotices.Lock()
+	defer explicitLimitNotices.Unlock()
+	out := append([]string(nil), explicitLimitNotices.notes...)
+	explicitLimitNotices.notes = nil
+	return out
+}
+
+// noteExplicitLimits lists the built-in endpoints whose loaded config carries
+// an endpoint-level context window / max output. Built-in endpoints are
+// automatic since #6290, so such a value pins every model on the endpoint to
+// it; most of them are bakes older builds persisted that the load-time
+// migration cannot tell from a deliberate cap. At most three are named so the
+// line stays readable; the rest are counted.
+func noteExplicitLimits(cfg *Config) {
+	if cfg == nil {
+		return
+	}
+	defaults := DefaultConfig().Vendors
+	var items []string
+	for vName, vc := range cfg.Vendors {
+		for eName, ep := range vc.Endpoints {
+			if ep.ContextWindow <= 0 && ep.MaxTokens <= 0 {
+				continue
+			}
+			d, builtin := defaults[vName].Endpoints[eName]
+			if !builtin || d.ContextWindow > 0 || d.MaxTokens > 0 {
+				continue // custom endpoints, and defaults that pin a real ceiling
+			}
+			items = append(items, fmt.Sprintf("%s/%s: %d / %d", vName, eName, ep.ContextWindow, ep.MaxTokens))
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	sort.Strings(items)
+	shown, more := items, ""
+	if len(items) > 3 {
+		shown, more = items[:3], fmt.Sprintf(" and %d more", len(items)-3)
+	}
+	notice := fmt.Sprintf("%d built-in endpoint(s) carry an explicit context window / max output (%s%s); every model on them resolves to those limits instead of its own - set them to 0 in /connect (Limits) to return to automatic",
+		len(items), strings.Join(shown, ", "), more)
+	debug.Log("config", "%s", notice)
+	fmt.Fprintf(os.Stderr, "warning: %s\n", notice)
+	explicitLimitNotices.Lock()
+	if explicitLimitNotices.seen == nil {
+		explicitLimitNotices.seen = make(map[string]bool)
+	}
+	if !explicitLimitNotices.seen[notice] {
+		explicitLimitNotices.seen[notice] = true
+		explicitLimitNotices.notes = append(explicitLimitNotices.notes, notice)
+	}
+	explicitLimitNotices.Unlock()
 }
 
 func hasLegacyProviderKeys(raw map[string]interface{}) bool {
