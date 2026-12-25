@@ -626,6 +626,7 @@ var knownModelCapabilities = map[string]modelCapability{
 	"glm-5.3-flash-free":                                            {ContextWindow: 200000, MaxOutputTokens: 32000, SupportsVision: true},
 	"glm-5.3-flash@eu":                                              {ContextWindow: 1000000, MaxOutputTokens: 131072, SupportsVision: true},
 	"glm-5.3-flashx":                                                {ContextWindow: 1000000, MaxOutputTokens: 131072, SupportsVision: true},
+	"glm-5.3-flashx-legal":                                          {ContextWindow: 1000000, MaxOutputTokens: 131072, SupportsVision: true},
 	"glm-5.3-highspeed":                                             {ContextWindow: 1000000, MaxOutputTokens: 131072},
 	"glm-5.3@eu":                                                    {ContextWindow: 1048576, MaxOutputTokens: 131072},
 	"glm-5v-turbo":                                                  {ContextWindow: 200000, MaxOutputTokens: 131072, SupportsVision: true},

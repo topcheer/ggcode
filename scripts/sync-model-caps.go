@@ -93,6 +93,11 @@ func mergeProviderInto(dst, src *catwalkProvider) {
 }
 
 var localModelExtras = []modelEntry{
+	// models.dev carries glm-5.3-flashx-legal for zai/zhipuai (1M / 131072, vision like its vendor-scoped rows)
+	// but the weekly sync's diff is rejected wholesale while it would drop
+	// existing keys, so the row is pinned here until a sync lands it
+	// (identical values, so the dupe is harmless).
+	{ID: "glm-5.3-flashx-legal", ContextWindow: 1000000, MaxOutputTokens: 131072, SupportsVision: true, SourceProvider: "zai"},
 	{ID: "glm-4v-plus", ContextWindow: 128000, MaxOutputTokens: 128000, SupportsVision: true, SourceProvider: "zhipuai"},
 	// W47 calibration rows (#5693): not yet present upstream (models.dev
 	// lag); guaranteed here so the drift-guard pins survive regen. Remove
