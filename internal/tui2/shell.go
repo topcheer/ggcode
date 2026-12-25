@@ -2354,7 +2354,7 @@ func (s *Shell) Submit(text string) {
 		return
 	}
 	if s.compacting {
-		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		s.toast(s.trUI("Compacting context \u00b7 please wait"), s.theme.Warning)
 		return
 	}
 	s.clearDraftForSession(s.activeSess)
@@ -2945,7 +2945,7 @@ func (s *Shell) cycleReasoningEffort() {
 		return
 	}
 	if s.compacting {
-		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		s.toast(s.trUI("Compacting context \u00b7 please wait"), s.theme.Warning)
 		return
 	}
 	if s.backend == nil {
@@ -2976,7 +2976,7 @@ func (s *Shell) CycleSession(delta int) bool {
 		return false
 	}
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return false
 	}
 	if s.liveTopLayer() != nil || s.approval != nil {
@@ -3241,11 +3241,11 @@ func (s *Shell) selectSession(id string, allowOverlay bool) bool {
 		return false
 	}
 	if s.compacting {
-		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		s.toast(s.trUI("Compacting context \u00b7 please wait"), s.theme.Warning)
 		return false
 	}
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return false
 	}
 	idx := -1
@@ -3300,11 +3300,11 @@ func (s *Shell) NewSession() {
 	}
 	s.flushPendingDraft()
 	if s.compacting {
-		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		s.toast(s.trUI("Compacting context \u00b7 please wait"), s.theme.Warning)
 		return
 	}
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return
 	}
 	if s.opts.OnNewSession != nil {
@@ -3340,7 +3340,7 @@ func (s *Shell) ClearTranscript() {
 		return
 	}
 	if s.running {
-		s.toast("Cannot clear while running \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Cannot clear while running \u00b7 esc to cancel"), s.theme.Warning)
 		return
 	}
 	s.invalidateTranscriptTail()

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/opentui"
 )
 
@@ -180,4 +182,79 @@ func TestQueuedCountStringsFollowALiveLanguageSwitch(t *testing.T) {
 	}
 	letFinish("third")
 	waitForUI(t, app, "third turn finished", func() bool { return !sh.running })
+}
+
+// TestInterruptConfirmLinesFollowTheLanguage: the two-step Esc / Ctrl+C
+// confirm (the F6 sweep) in zh. Esc on an empty composer while a turn runs
+// pushes the zh toast ("Press Esc or Ctrl+C again to stop the run") and sets
+// the zh status (the truncated "Press Esc or Ctrl+C again to stop..."); the
+// second Esc cancels the turn and the run ends on the zh "Cancelled". Ctrl+C
+// while idle arms the quit confirm in zh - one key for the toast and the
+// status. The "Cancelling..." line CancelRun sets is transient (the run end
+// replaces it), so it is pinned through statusDisplay directly. Mutations:
+// revert a toast wrap -> RED at its toast leg; drop a key from a catalog ->
+// RED here and in parity.
+func TestInterruptConfirmLinesFollowTheLanguage(t *testing.T) {
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	cancelled := make(chan struct{}, 1)
+	backend := &fakeBackend{}
+	backend.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		<-ctx.Done()
+		cancelled <- struct{}{}
+		return ctx.Err()
+	}
+	sh := New(Options{App: app, SessionName: "interrupt-confirm-lang", Backend: backend, Language: "zh"})
+	stop := startRun(t, app)
+	defer stop()
+	waitStripped(t, app, sim, zhUIStrings["Ask a question or describe a task"])
+	status := func() string { return uiEval(t, app, func() string { return sh.statusText.Value }) }
+	lastToast := func() string {
+		return uiEval(t, app, func() string {
+			if h := sh.toastHistorySnapshot(); len(h) > 0 {
+				return h[0].Message
+			}
+			return ""
+		})
+	}
+	typeAndEnter(sim, "long task")
+	waitForUI(t, app, "turn running", func() bool { return sh.running })
+
+	// First Esc: the confirm toast names the run, the status is its
+	// truncated form - both in zh.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	waitForUI(t, app, "cancel confirm armed", func() bool { return sh.confirmAction == "cancel" })
+	if got, want := lastToast(), zhUIStrings["Press Esc or Ctrl+C again to stop the run"]; got != want {
+		t.Fatalf("cancel confirm toast in zh = %q, want %q", got, want)
+	}
+	if got, want := status(), zhUIStrings["Press Esc or Ctrl+C again to stop…"]; got != want {
+		t.Fatalf("cancel confirm status in zh = %q, want %q", got, want)
+	}
+	// The "Cancelling..." line CancelRun sets, in zh, before the run end
+	// replaces it.
+	if got, want := (&Shell{language: "zh", statusRaw: "Cancelling…"}).statusDisplay(), zhUIStrings["Cancelling…"]; got != want {
+		t.Fatalf("Cancelling... in zh = %q, want %q", got, want)
+	}
+	// Second Esc: the turn is cancelled and ends on the zh "Cancelled".
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second Esc did not cancel the turn")
+	}
+	waitForUI(t, app, "turn cancelled", func() bool { return !sh.running })
+	if got, want := status(), zhUIStrings["Cancelled"]; got != want {
+		t.Fatalf("status after the cancel in zh = %q, want %q", got, want)
+	}
+
+	// Ctrl+C while idle arms the quit confirm: one key for the toast and the
+	// status, both in zh.
+	sim.InjectKey(tcell.KeyCtrlC, 0, 0)
+	waitForUI(t, app, "quit confirm armed", func() bool { return sh.confirmAction == "quit" })
+	if got, want := lastToast(), zhUIStrings["Press Esc or Ctrl+C again to quit"]; got != want {
+		t.Fatalf("quit confirm toast in zh = %q, want %q", got, want)
+	}
+	if got, want := status(), zhUIStrings["Press Esc or Ctrl+C again to quit"]; got != want {
+		t.Fatalf("quit confirm status in zh = %q, want %q", got, want)
+	}
 }

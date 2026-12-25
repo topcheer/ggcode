@@ -17,7 +17,7 @@ func (s *Shell) OpenRenameSession() {
 	sess := s.activeSession()
 	if sess.ID == "" {
 		if s.running {
-			s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+			s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 			return
 		}
 		s.toast("No active session to rename", s.theme.Warning)
@@ -28,7 +28,7 @@ func (s *Shell) OpenRenameSession() {
 
 func (s *Shell) openRenameSessionFor(id, title string) {
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return
 	}
 	if s.renameOpen || s.approval != nil || s.liveTopLayer() != nil {
@@ -128,7 +128,7 @@ func (s *Shell) SetSessionPinned(pinned bool) bool {
 	sess := s.activeSession()
 	if sess.ID == "" {
 		if s.running {
-			s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+			s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 			return false
 		}
 		s.toast("No active session", s.theme.Warning)
@@ -140,7 +140,7 @@ func (s *Shell) SetSessionPinned(pinned bool) bool {
 // SetSessionPinnedByID pins or unpins any session in the sidebar.
 func (s *Shell) SetSessionPinnedByID(id string, pinned bool) bool {
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return false
 	}
 	var title string
@@ -194,7 +194,7 @@ type deleteSessionState struct {
 // OpenDeleteSession asks for confirmation before deleting the active session.
 func (s *Shell) OpenDeleteSession() {
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return
 	}
 	if s.deleteSess != nil || s.approval != nil || s.liveTopLayer() != nil {

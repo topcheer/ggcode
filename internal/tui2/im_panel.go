@@ -789,7 +789,7 @@ func (s *Shell) imCycleOutputMode() {
 		return
 	}
 	if s.opts.OnIMOutputMode == nil {
-		s.toast("IM output modes are unavailable", s.theme.Warning)
+		s.toast(s.trUI("IM output modes are unavailable"), s.theme.Warning)
 		return
 	}
 	next := cycleIMOutputMode(s.imGlobalOutputMode())
@@ -826,7 +826,7 @@ func (s *Shell) imCycleAdapterOutputMode(name string) {
 		return
 	}
 	if s.opts.OnIMAdapterOutputMode == nil {
-		s.toast("IM output modes are unavailable", s.theme.Warning)
+		s.toast(s.trUI("IM output modes are unavailable"), s.theme.Warning)
 		return
 	}
 	current := ""

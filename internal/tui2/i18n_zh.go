@@ -521,6 +521,18 @@ var zhUIStrings = map[string]string{
 	"Queued · %d waiting":         "已排队 · %d 条等待中",
 	"ctrl+p commands":             "ctrl+p 命令",
 	"ctrl+p commands · %d queued": "ctrl+p 命令 · 已排队 %d 条",
+	// Run / cancel lines (F6 sweep): the "Cancelling…" and "Compacting
+	// context…" statuses, the two-step Esc / Ctrl+C confirm (the toast names
+	// the run, the status is its truncated form, the quit line is both) and
+	// the clear-while-running refusal. A status renders at draw time, a
+	// toast at emit time.
+	"Cancelling…":                                                             "正在取消…",
+	"Compacting context…":                                                     "正在压缩上下文…",
+	"Compaction is still running":                                             "压缩仍在进行中",
+	"Cannot clear while running · esc to cancel":                              "运行中无法清空 · Esc 取消",
+	"Press Esc or Ctrl+C again to stop the run":                               "再按一次 Esc 或 Ctrl+C 停止运行",
+	"Press Esc or Ctrl+C again to stop…":                                      "再按一次 Esc 或 Ctrl+C 停止…",
+	"Press Esc or Ctrl+C again to quit":                                       "再按一次 Esc 或 Ctrl+C 退出",
 	"Auth failed - check your API key or run /model to switch provider.":      "认证失败 - 请检查 API Key，或运行 /model 切换服务商。",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "触发速率/额度限制 - 请稍后重试，/model 切换模型，或 /retry 重试。",
 	"Context window exceeded - run /compact or start a new session.":          "上下文窗口已满 - 运行 /compact 压缩，或新建会话。",

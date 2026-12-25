@@ -393,6 +393,76 @@ func literalString(e ast.Expr, known map[string]string) (string, bool) {
 	return "", false
 }
 
+// TestCataloguedToastLiteralsAreRouted: a toast is translated at emit time,
+// never at draw time (it is a one-shot event, then a history record), so a
+// toast("literal") call site whose literal IS a catalog key renders the
+// English key in every language - the translation exists, the site just never
+// asks for it. Every such site in the package's non-test sources must wrap the
+// literal in s.trUI (toast(s.trUI("literal")) or the fmt.Sprintf(s.trUI(
+// "literal"), ...) form). Sites whose literal is not a catalog key yet are a
+// different class - they need translations first - and are not this pin's
+// business. Mutations: revert one wrap -> RED naming the site.
+func TestCataloguedToastLiteralsAreRouted(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missing []string
+	routed := 0
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "toast" || len(call.Args) == 0 {
+				return true
+			}
+			arg := call.Args[0]
+			if lit, ok := literalString(arg, nil); ok {
+				if _, isKey := zhUIStrings[lit]; isKey {
+					missing = append(missing, fset.Position(arg.Pos()).String()+" toast "+strconv.Quote(lit))
+				}
+				return true
+			}
+			// A call: s.trUI("literal") or fmt.Sprintf(s.trUI("literal"), ...).
+			for depth := 0; depth < 2; depth++ {
+				inner, ok := arg.(*ast.CallExpr)
+				if !ok || len(inner.Args) == 0 {
+					break
+				}
+				if fn, ok := inner.Fun.(*ast.SelectorExpr); ok && fn.Sel.Name == "trUI" {
+					routed++
+					return true
+				}
+				arg = inner.Args[0]
+			}
+			return true
+		})
+	}
+	sort.Strings(missing)
+	for _, m := range missing {
+		t.Errorf("toast renders a catalog key verbatim (wrap it in s.trUI): %s", m)
+	}
+	if len(missing) > 0 {
+		t.Fatalf("%d toast sites render a catalogued literal untranslated", len(missing))
+	}
+	if routed == 0 {
+		t.Fatal("no toast(s.trUI(...)) sites found: the scan is blind")
+	}
+}
+
 // TestCatalogRegistry pins the registry itself: the canonical codes are the
 // keys, every catalog language is registered with a complete catalog and none
 // is missing from catalogLanguages(), and lookups for English / unknown codes

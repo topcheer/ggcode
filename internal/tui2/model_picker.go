@@ -113,7 +113,7 @@ func (s *Shell) OpenModelPicker() {
 	// model. Refusing with "Run in progress" left the human unable to switch
 	// models from the local UI while the IM /model command could.
 	if s.compacting {
-		s.toast("Compacting context \u00b7 please wait", s.theme.Warning)
+		s.toast(s.trUI("Compacting context \u00b7 please wait"), s.theme.Warning)
 		return
 	}
 	if s.modelOpen || s.approval != nil || s.liveTopLayer() != nil {
@@ -398,7 +398,7 @@ func (s *Shell) switchModel(opt ModelOption) bool {
 		return true
 	}
 	if s.opts.OnModelSwitch == nil {
-		s.toast("Model switching is unavailable in this session", s.theme.Warning)
+		s.toast(s.trUI("Model switching is unavailable in this session"), s.theme.Warning)
 		return false
 	}
 	if err := s.opts.OnModelSwitch(opt.Vendor, opt.Endpoint, opt.Model); err != nil {

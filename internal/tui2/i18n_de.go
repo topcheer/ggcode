@@ -522,6 +522,18 @@ var deUIStrings = map[string]string{
 	"Queued · %d waiting":         "In Warteschlange · %d wartend",
 	"ctrl+p commands":             "ctrl+p Befehle",
 	"ctrl+p commands · %d queued": "ctrl+p Befehle · %d in Warteschlange",
+	// Run / cancel lines (F6 sweep): the "Cancelling…" and "Compacting
+	// context…" statuses, the two-step Esc / Ctrl+C confirm (the toast names
+	// the run, the status is its truncated form, the quit line is both) and
+	// the clear-while-running refusal. A status renders at draw time, a
+	// toast at emit time.
+	"Cancelling…":                                                             "Abbrechen…",
+	"Compacting context…":                                                     "Kontext wird komprimiert…",
+	"Compaction is still running":                                             "Die Komprimierung läuft noch",
+	"Cannot clear while running · esc to cancel":                              "Während der Ausführung nicht löschbar · esc zum Abbrechen",
+	"Press Esc or Ctrl+C again to stop the run":                               "Esc oder Ctrl+C erneut drücken, um die Ausführung zu stoppen",
+	"Press Esc or Ctrl+C again to stop…":                                      "Esc oder Ctrl+C erneut drücken zum Stoppen…",
+	"Press Esc or Ctrl+C again to quit":                                       "Esc oder Ctrl+C erneut drücken, um ggcode zu beenden",
 	"Auth failed - check your API key or run /model to switch provider.":      "Authentifizierung fehlgeschlagen - prüfen Sie Ihren API-Schlüssel oder führen Sie /model aus, um den Anbieter zu wechseln.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Rate-/Kontingentlimit erreicht - warten Sie einen Moment, wechseln Sie mit /model oder führen Sie /retry aus.",
 	"Context window exceeded - run /compact or start a new session.":          "Kontextfenster überschritten - führen Sie /compact aus oder starten Sie eine neue Sitzung.",

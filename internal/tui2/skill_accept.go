@@ -175,7 +175,7 @@ func (s *Shell) draftSkillSuggestion(idxArg string, nameArgs []string) {
 		return
 	}
 	if s.running {
-		s.toast("Run in progress \u00b7 esc to cancel", s.theme.Warning)
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
 		return
 	}
 	lines := loadSkillSuggestions(s.skillWorkingDir())
