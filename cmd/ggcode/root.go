@@ -273,6 +273,7 @@ func NewRootCmd() *cobra.Command {
 	// run_command echo round-trip); driven by the restart tool's pre-arm
 	// smoke gate, also usable manually after a binary swap.
 	cmd.AddCommand(newSelfcheckCmd())
+	cmd.AddCommand(newScreenCaptureHelperCmd()) // ScreenCaptureKit in a recyclable helper (internal/screencap)
 
 	cmd.AddCommand(newConfigCmd(&cfgFile))
 

@@ -5,6 +5,8 @@ package mac
 import (
 	"context"
 	"image"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/screen"
@@ -22,6 +24,19 @@ func RequestScreenCapture() bool { return false }
 // CapturePathSafe is false without the native bridge: there is no in-process
 // ScreenCaptureKit to keep safe.
 func CapturePathSafe() bool { return false }
+
+// SCKForcedOff honours GGCODE_SCREEN_SCK=0 even without the native bridge.
+func SCKForcedOff() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("GGCODE_SCREEN_SCK"))) {
+	case "0", "false", "off":
+		return true
+	}
+	return false
+}
+
+// BootDiskPath is false without the native bridge: the volume rule needs
+// statfs on the boot disk, which the stub does not provide.
+func BootDiskPath(string) bool { return false }
 
 // Displays is unavailable without the native bridge.
 func Displays() ([]screen.DisplayGeometry, error) { return nil, ErrUnsupported }

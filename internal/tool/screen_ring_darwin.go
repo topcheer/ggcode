@@ -4,18 +4,22 @@ package tool
 
 import "github.com/topcheer/ggcode/internal/screen/mac"
 
-// nativeScreenRingSource returns the ScreenCaptureKit stream as the ring
-// backend. Without cgo the mac stub reports no Screen Recording permission,
-// and for an executable outside the boot disk the native path stays off
-// (mac.CapturePathSafe), so the ring stays off and the CLI probes keep
-// working.
+// nativeScreenRingSource returns the ring's capture backend on macOS: the
+// in-process ScreenCaptureKit stream when the executable sits on the boot
+// disk (mac.CapturePathSafe), else the capture helper polled at the ring
+// rate (v1). Without cgo, Screen Recording, or a usable helper the ring
+// stays off and the CLI probes keep working.
 func nativeScreenRingSource() *screenRingSource {
-	if !capturePathSafeFn() || !mac.Permissions().ScreenCapture {
+	inProcess := inProcessSCK()
+	if !inProcess && !helperReady() {
 		return nil
 	}
 	d, ok := nativeMainDisplay()
 	if !ok {
 		return nil
 	}
-	return &screenRingSource{grabber: &mac.StreamGrabber{HideCursor: true, FPS: screenRingFPS}, display: d}
+	if inProcess {
+		return &screenRingSource{grabber: &mac.StreamGrabber{HideCursor: true, FPS: screenRingFPS}, display: d}
+	}
+	return &screenRingSource{grabber: newPollingGrabber(helperRingGrabber{}), display: d}
 }
