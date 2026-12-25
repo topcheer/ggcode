@@ -372,6 +372,28 @@ func TestHandleWSClientNotifiesLiveServer(t *testing.T) {
 	if err := serverConn.WriteJSON(relayMessage{Type: "server_ready"}); err != nil {
 		t.Fatal(err)
 	}
+	// server_ready is applied by the server peer's read loop, which runs in
+	// the server connection's own handler goroutine, and the protocol carries
+	// no ack for it. Dialling the client right after the write raced that
+	// goroutine: under GOMAXPROCS=1 the client's admission check
+	// (handleWS: serverMissing || !serverReady) ran before onServerReady and
+	// answered server_offline (~1/300 runs). The read loop is FIFO and answers
+	// ping with pong, so a ping queued after server_ready is a deterministic
+	// barrier - the pong proves onServerReady has already run. Not a sleep or
+	// retry: the test waits for the exact state the admission check reads.
+	if err := serverConn.WriteJSON(relayMessage{Type: "ping"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := serverConn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var pong relayMessage
+	if err := serverConn.ReadJSON(&pong); err != nil {
+		t.Fatal(err)
+	}
+	if pong.Type != "pong" {
+		t.Fatalf("expected pong after server_ready (read-loop barrier), got %+v", pong)
+	}
 
 	clientURL := strings.Replace(server.URL, "http://", "ws://", 1) +
 		"/ws?role=client&proto=3&room_id=" + issued.RoomID + "&auth_ticket=" + issued.ClientAuthTicket + "&caps=share_v3"

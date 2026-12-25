@@ -160,7 +160,7 @@ func TestToolResultMixedImagesAreFittedIndependently(t *testing.T) {
 	} {
 		registry := tool.NewRegistry()
 		if err := registry.Register(mockTool{name: "observe", result: tool.Result{Content: "two shots", Images: tc.images}}); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: register: %v", tc.name, err)
 		}
 		mp := &mockProvider{chatResponses: []*provider.ChatResponse{
 			{Message: provider.Message{Role: "assistant", Content: []provider.ContentBlock{provider.ToolUseBlock("c1", "observe", []byte(`{}`))}}},
@@ -169,7 +169,7 @@ func TestToolResultMixedImagesAreFittedIndependently(t *testing.T) {
 		a := NewAgent(mp, registry, "", 2)
 		a.SetSupportsVision(true)
 		if err := a.RunStream(context.Background(), "hi", func(provider.StreamEvent) {}); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: run: %v", tc.name, err)
 		}
 		blocks := lastCallToolResultImages(t, mp)
 		if len(blocks) != 1 || len(blocks[0]) != 2 {

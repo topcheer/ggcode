@@ -23,6 +23,7 @@ import (
 	"sync"
 
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -433,43 +434,6 @@ func TestExtractText(t *testing.T) {
 	}
 }
 
-func TestPickToolForSkill(t *testing.T) {
-	tests := []struct {
-		skill string
-		input string
-		want  string
-	}{
-		{SkillFileSearch, "TODO", "search_files"},
-		{SkillFileSearch, "*.go", "glob"},
-		{SkillFileSearch, "main.test.js", "glob"},
-		{SkillGitOps, "show diff", "git_diff"},
-		{SkillGitOps, "recent log", "git_log"},
-		{SkillGitOps, "status", "git_status"},
-		{SkillCommandExec, "ls -la", "run_command"},
-		{"unknown", "anything", "search_files"},
-	}
-	for _, tt := range tests {
-		got := pickToolForSkill(tt.skill, tt.input)
-		if got != tt.want {
-			t.Errorf("pickToolForSkill(%s, %s) = %s, want %s", tt.skill, tt.input, got, tt.want)
-		}
-	}
-}
-
-func TestBuildToolInput(t *testing.T) {
-	input := buildToolInput("search_files", "TODO")
-	var m map[string]interface{}
-	if err := json.Unmarshal(input, &m); err != nil {
-		t.Fatal(err)
-	}
-	if m["pattern"] != "TODO" {
-		t.Errorf("expected pattern=TODO, got %v", m["pattern"])
-	}
-	if m["max_results"] != float64(50) {
-		t.Errorf("expected max_results=50, got %v", m["max_results"])
-	}
-}
-
 func TestBuildAgentPrompt(t *testing.T) {
 	if !contains(buildAgentPrompt(SkillCodeReview, "code"), "Review") {
 		t.Error("expected Review in code-review prompt")
@@ -737,10 +701,10 @@ func TestDetectWorkspaceMetaScansProjectSignals(t *testing.T) {
 	}
 
 	meta := detectWorkspaceMeta(project)
-	if !containsString(meta.Frameworks, "go-modules") {
+	if !slices.Contains(meta.Frameworks, "go-modules") {
 		t.Fatalf("expected go-modules framework, got %v", meta.Frameworks)
 	}
-	if !containsString(meta.Languages, "go") {
+	if !slices.Contains(meta.Languages, "go") {
 		t.Fatalf("expected go language, got %v", meta.Languages)
 	}
 	if !meta.HasTests {
@@ -2495,13 +2459,13 @@ func TestServerAuthenticateNoAuth(t *testing.T) {
 	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "test-key"}, handler)
 	req, _ := http.NewRequest("POST", "/", nil)
 	req.RemoteAddr = "127.0.0.1:12345"
-	if srv.authenticate(req) {
+	if ok, _ := srv.authenticateRequest(req); ok {
 		t.Error("expected no-auth to deny even localhost")
 	}
 
 	req2, _ := http.NewRequest("POST", "/", nil)
 	req2.RemoteAddr = "10.0.0.1:12345"
-	if srv.authenticate(req2) {
+	if ok, _ := srv.authenticateRequest(req2); ok {
 		t.Error("expected no-auth to deny remote")
 	}
 }
@@ -2511,17 +2475,17 @@ func TestServerAuthenticateAPIKey(t *testing.T) {
 	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "secret123"}, handler)
 
 	req, _ := http.NewRequest("POST", "/", nil)
-	if srv.authenticate(req) {
+	if ok, _ := srv.authenticateRequest(req); ok {
 		t.Error("expected rejection without API key")
 	}
 
 	req.Header.Set("X-API-Key", "wrong")
-	if srv.authenticate(req) {
+	if ok, _ := srv.authenticateRequest(req); ok {
 		t.Error("expected rejection with wrong key")
 	}
 
 	req.Header.Set("X-API-Key", "secret123")
-	if !srv.authenticate(req) {
+	if ok, _ := srv.authenticateRequest(req); !ok {
 		t.Error("expected allow with correct key")
 	}
 }
@@ -2531,7 +2495,7 @@ func TestServerAuthenticateBearerToken(t *testing.T) {
 	srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: "fallback-key"}, handler)
 	req, _ := http.NewRequest("POST", "/", nil)
 	req.Header.Set("Authorization", "Bearer some-token")
-	if srv.authenticate(req) {
+	if ok, _ := srv.authenticateRequest(req); ok {
 		t.Error("expected rejection when no token validator configured")
 	}
 }
@@ -2542,14 +2506,14 @@ func TestServerAuthenticateMTLS(t *testing.T) {
 	srv.SetMTLSEnabled(true)
 
 	req, _ := http.NewRequest("POST", "/", nil)
-	if srv.authenticate(req) {
+	if ok, _ := srv.authenticateRequest(req); ok {
 		t.Error("expected rejection without TLS client cert")
 	}
 
 	req.TLS = &tls.ConnectionState{
 		PeerCertificates: []*x509.Certificate{{}},
 	}
-	if !srv.authenticate(req) {
+	if ok, _ := srv.authenticateRequest(req); !ok {
 		t.Error("expected allow with peer cert")
 	}
 }

@@ -83,7 +83,7 @@ func TestAuthenticateMultipleAPIKeys(t *testing.T) {
 		if tt.key != "" {
 			r.Header.Set("X-API-Key", tt.key)
 		}
-		got := srv.authenticate(r)
+		got, _ := srv.authenticateRequest(r)
 		if got != tt.expected {
 			t.Errorf("key=%q expected=%v got=%v", tt.key, tt.expected, got)
 		}
@@ -98,14 +98,14 @@ func TestAuthenticateMergedAPIKeyAndAPIKeys(t *testing.T) {
 	for _, key := range []string{"legacy-key", "new-key-1", "new-key-2"} {
 		r := httptest.NewRequest("POST", "/", nil)
 		r.Header.Set("X-API-Key", key)
-		if !srv.authenticate(r) {
+		if ok, _ := srv.authenticateRequest(r); !ok {
 			t.Errorf("key=%q should authenticate", key)
 		}
 	}
 
 	r := httptest.NewRequest("POST", "/", nil)
 	r.Header.Set("X-API-Key", "wrong")
-	if srv.authenticate(r) {
+	if ok, _ := srv.authenticateRequest(r); ok {
 		t.Error("wrong key should not authenticate")
 	}
 }
@@ -117,13 +117,13 @@ func TestAuthenticateNoKeys(t *testing.T) {
 
 	r := httptest.NewRequest("POST", "/", nil)
 	r.RemoteAddr = "127.0.0.1:12345"
-	if !srv.authenticate(r) {
+	if ok, _ := srv.authenticateRequest(r); !ok {
 		t.Error("no auth configured should allow localhost")
 	}
 
 	r2 := httptest.NewRequest("POST", "/", nil)
 	r2.RemoteAddr = "192.168.1.100:12345"
-	if !srv.authenticate(r2) {
+	if ok, _ := srv.authenticateRequest(r2); !ok {
 		t.Error("no auth configured should allow remote (always-on A2A)")
 	}
 }
@@ -135,13 +135,13 @@ func TestAuthenticateSingleKey(t *testing.T) {
 
 	r := httptest.NewRequest("POST", "/", nil)
 	r.Header.Set("X-API-Key", "only-key")
-	if !srv.authenticate(r) {
+	if ok, _ := srv.authenticateRequest(r); !ok {
 		t.Error("single key should authenticate")
 	}
 
 	r2 := httptest.NewRequest("POST", "/", nil)
 	r2.Header.Set("X-API-Key", "wrong")
-	if srv.authenticate(r2) {
+	if ok, _ := srv.authenticateRequest(r2); ok {
 		t.Error("wrong key should not authenticate")
 	}
 }
