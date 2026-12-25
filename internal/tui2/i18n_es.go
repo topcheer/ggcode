@@ -507,6 +507,11 @@ var esUIStrings = map[string]string{
 	"Thinking…":             "Pensando…",
 	"SUPERVISED":            "SUPERVISADO",
 	"BYPASS":                "OMISIÓN",
+	// Queue-naming status lines (F5, #6293 review note 7): SetStatusf renders
+	// the queued count into the verb at draw time, so a live /lang switch
+	// re-translates the line and keeps the count.
+	"Waiting · %d queued":     "Esperando · %d en cola",
+	"Interrupted · %d queued": "Interrumpido · %d en cola",
 	"Auth failed - check your API key or run /model to switch provider.":      "Autenticación fallida - compruebe su clave de API o ejecute /model para cambiar de proveedor.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Límite de tasa/cuota alcanzado - espere un momento, /model para cambiar, o /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Ventana de contexto excedida - ejecute /compact o inicie una nueva sesión.",

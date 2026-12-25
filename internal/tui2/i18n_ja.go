@@ -507,6 +507,11 @@ var jaUIStrings = map[string]string{
 	"Thinking…":             "思考中…",
 	"SUPERVISED":            "監督",
 	"BYPASS":                "バイパス",
+	// Queue-naming status lines (F5, #6293 review note 7): SetStatusf renders
+	// the queued count into the verb at draw time, so a live /lang switch
+	// re-translates the line and keeps the count.
+	"Waiting · %d queued":     "待機中 · キューに %d 件",
+	"Interrupted · %d queued": "割り込み · キューに %d 件",
 	"Auth failed - check your API key or run /model to switch provider.":      "認証に失敗しました - API Key を確認するか、/model でプロバイダーを切り替えてください。",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "レート/クォータ制限 - 少々お待ちいただくか、/model で切り替え、または /retry を実行してください。",
 	"Context window exceeded - run /compact or start a new session.":          "コンテキストウィンドウを超過しました - /compact を実行するか、新しいセッションを開始してください。",

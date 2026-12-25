@@ -507,6 +507,11 @@ var zhTWUIStrings = map[string]string{
 	"Thinking…":             "思考中…",
 	"SUPERVISED":            "監督",
 	"BYPASS":                "略過",
+	// Queue-naming status lines (F5, #6293 review note 7): SetStatusf renders
+	// the queued count into the verb at draw time, so a live /lang switch
+	// re-translates the line and keeps the count.
+	"Waiting · %d queued":     "等待中 · 已排入佇列 %d 則",
+	"Interrupted · %d queued": "已中斷 · 已排入佇列 %d 則",
 	"Auth failed - check your API key or run /model to switch provider.":      "驗證失敗 - 請檢查 API key，或執行 /model 切換供應商。",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "速率/配額受限 - 請稍候，以 /model 切換，或使用 /retry。",
 	"Context window exceeded - run /compact or start a new session.":          "上下文視窗已超出 - 請執行 /compact 或開始新的工作階段。",

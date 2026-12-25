@@ -198,7 +198,10 @@ func TestCatalogKeyParity(t *testing.T) {
 // hints, the workspace label) fell back silently because parity checks the
 // catalogs against each other, never against the call sites. Non-literal
 // arguments (constants such as composerIdlePlaceholder, variables) are pinned
-// by their own tests.
+// by their own tests. SetStatusf("literal", n) is held to the same rule (F5):
+// its contract is an exact catalog key whose %d verb takes the count, so a
+// key the zh catalog lacks renders English in every language - the state the
+// two queue-naming lines were in before #6293 review note 7 was fixed.
 func TestTrUILiteralsAreCatalogued(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -222,7 +225,7 @@ func TestTrUILiteralsAreCatalogued(t *testing.T) {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || (sel.Sel.Name != "trUI" && sel.Sel.Name != "tr") {
+			if !ok || (sel.Sel.Name != "trUI" && sel.Sel.Name != "tr" && sel.Sel.Name != "SetStatusf") {
 				return true
 			}
 			lit, ok := call.Args[0].(*ast.BasicLit)
@@ -242,10 +245,10 @@ func TestTrUILiteralsAreCatalogued(t *testing.T) {
 	}
 	sort.Strings(missing)
 	for _, m := range missing {
-		t.Errorf("trUI / wizard tr literal is not a catalog key: %s", m)
+		t.Errorf("trUI / wizard tr / SetStatusf literal is not a catalog key: %s", m)
 	}
 	if len(missing) > 0 {
-		t.Fatalf("%d uncatalogued trUI / wizard tr literals (add the key to all ten catalogs)", len(missing))
+		t.Fatalf("%d uncatalogued trUI / wizard tr / SetStatusf literals (add the key to all ten catalogs)", len(missing))
 	}
 }
 

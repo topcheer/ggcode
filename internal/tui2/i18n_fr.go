@@ -507,6 +507,11 @@ var frUIStrings = map[string]string{
 	"Thinking…":             "Réflexion…",
 	"SUPERVISED":            "SUPERVISÉ",
 	"BYPASS":                "CONTOURNEMENT",
+	// Queue-naming status lines (F5, #6293 review note 7): SetStatusf renders
+	// the queued count into the verb at draw time, so a live /lang switch
+	// re-translates the line and keeps the count.
+	"Waiting · %d queued":     "En attente · %d en file d'attente",
+	"Interrupted · %d queued": "Interrompu · %d en file d'attente",
 	"Auth failed - check your API key or run /model to switch provider.":      "Échec de l'authentification - vérifiez votre API key ou exécutez /model pour changer de fournisseur.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Limite de débit/quota atteinte - patientez un instant, /model pour changer, ou /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Fenêtre de contexte dépassée - exécutez /compact ou démarrez une nouvelle session.",

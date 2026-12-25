@@ -507,6 +507,11 @@ var ptUIStrings = map[string]string{
 	"Thinking…":             "Pensando…",
 	"SUPERVISED":            "SUPERVISIONADO",
 	"BYPASS":                "SEM APROVAÇÃO",
+	// Queue-naming status lines (F5, #6293 review note 7): SetStatusf renders
+	// the queued count into the verb at draw time, so a live /lang switch
+	// re-translates the line and keeps the count.
+	"Waiting · %d queued":     "Aguardando · %d na fila",
+	"Interrupted · %d queued": "Interrompido · %d na fila",
 	"Auth failed - check your API key or run /model to switch provider.":      "Falha na autenticação - verifique sua chave de API ou execute /model para trocar de provedor.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Limite de taxa/cota - aguarde um momento, /model para trocar, ou /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Janela de contexto excedida - execute /compact ou inicie uma nova sessão.",

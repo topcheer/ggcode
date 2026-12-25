@@ -455,10 +455,17 @@ type Shell struct {
 	statusIcon            *widgets.Spinner
 	statusText            *widgets.Text
 	sidebarToggleHint     *widgets.Text
-	statusRaw             string
-	modeText              *widgets.Text
-	modelText             *widgets.Text
-	meter                 *widgets.Meter
+	// statusRaw is the status line's exact catalog key - a literal ("Ready")
+	// through SetStatus, or a key with one %d verb through SetStatusf, which
+	// also sets statusFmt (to the same key) and statusArg (the count): the
+	// pair is rendered at draw time by statusDisplay, so SetLanguage can
+	// re-translate the key and re-render the count on a live /lang switch.
+	statusRaw string
+	statusFmt string
+	statusArg int
+	modeText  *widgets.Text
+	modelText *widgets.Text
+	meter     *widgets.Meter
 	// meterCompact is the width-driven compact meter mode (no token usage in
 	// its text); meterInfo is the last SessionInfo so the text can be rebuilt
 	// when the mode changes on resize.
@@ -2001,12 +2008,30 @@ func (s *Shell) AppendMessage(m Message) {
 // it (SetLanguage); the queued follow-up count is a suffix statusDisplay adds
 // at render time, never part of statusRaw (#6286 note 1: folded in before the
 // store, it made the raw value a non-key and the line stayed in the old
-// language for as long as prompts were queued).
-func (s *Shell) SetStatus(text string) {
+// language for as long as prompts were queued). A status that carries a count
+// of its own goes through SetStatusf.
+func (s *Shell) SetStatus(text string) { s.setStatus(text, "", 0) }
+
+// SetStatusf is SetStatus for a status line that names the queue with its own
+// count: key is an exact catalog key carrying one %d verb ("Waiting \u00b7 %d
+// queued") and n the count to render into it. A formatted sentence cannot be
+// re-translated after the fact, so the key is stored raw exactly like a
+// literal status and the count beside it (statusFmt / statusArg);
+// statusDisplay renders both at draw time, which is what lets a live /lang
+// switch re-translate the key and keep the count (#6293 review note 7: the two
+// queue-naming lines were fmt.Sprintf English sentences, passed through the
+// "queued" guard as before and stayed English in every language). Every
+// catalog value keeps the verb (TestCatalogKeyParity), so the translated key
+// takes the count too.
+func (s *Shell) SetStatusf(key string, n int) { s.setStatus(key, key, n) }
+
+// setStatus stores a literal status (fmtKey "", n ignored) or a SetStatusf
+// pair (fmtKey == raw) and renders the line.
+func (s *Shell) setStatus(raw, fmtKey string, n int) {
 	if s.statusText == nil {
 		return
 	}
-	s.statusRaw = text
+	s.statusRaw, s.statusFmt, s.statusArg = raw, fmtKey, n
 	s.statusText.SetText(s.statusDisplay())
 	if w, _ := s.app.Size(); w > 0 {
 		s.updateShortcutHint(w)
@@ -2018,12 +2043,17 @@ func (s *Shell) SetStatus(text string) {
 // run is in flight. The count is read on every render (SetStatus, SetLanguage)
 // rather than folded into statusRaw, so the raw value stays an exact catalog
 // key. The suffix itself has no catalog entry (the catalogs' only "queued" key
-// is "Queued prompts"), so it stays English. A status that already names the
-// queue ("Waiting \u00b7 2 queued" when a prompt is queued, "Interrupted \u00b7 N
-// queued" on a drain) is passed through unchanged. TunnelRunState hands this
-// rendered line to remote approval bridges, so they see the count too.
+// is "Queued prompts"), so it stays English. The two lines that name the
+// queue themselves ("Waiting \u00b7 %d queued" when a prompt is queued,
+// "Interrupted \u00b7 %d queued" on a drain) come through SetStatusf: the count
+// is rendered into the translated key, and the suffix is never appended to
+// them - they carry it already. TunnelRunState hands this rendered line to
+// remote approval bridges, so they see the count too.
 func (s *Shell) statusDisplay() string {
 	text := s.trUI(s.statusRaw)
+	if s.statusFmt != "" {
+		return fmt.Sprintf(text, s.statusArg)
+	}
 	if n := s.queuedCount(); s.running && n > 0 && !strings.Contains(strings.ToLower(s.statusRaw), "queued") {
 		text = fmt.Sprintf("%s \u00b7 %d queued", text, n)
 	}
@@ -2341,7 +2371,7 @@ func (s *Shell) Submit(text string) {
 		s.queuedMu.Unlock()
 		s.updateHeaderHint()
 		s.emitQueueEvent("append", display)
-		s.SetStatus(fmt.Sprintf("Waiting \u00b7 %d queued", n))
+		s.SetStatusf("Waiting \u00b7 %d queued", n)
 		s.toast(fmt.Sprintf("Queued \u00b7 %d waiting", n), s.theme.Accent)
 		return
 	}
@@ -2707,7 +2737,7 @@ func (s *Shell) drainQueuedInterrupt(turn int) []provider.ContentBlock {
 		s.updateHeaderHint()
 		s.emitQueueEvent("dequeue", next.display)
 		if s.running {
-			s.SetStatus(fmt.Sprintf("Interrupted \u00b7 %d queued", s.queuedCount()))
+			s.SetStatusf("Interrupted \u00b7 %d queued", s.queuedCount())
 		}
 	})
 	return blocks

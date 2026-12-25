@@ -507,6 +507,11 @@ var viUIStrings = map[string]string{
 	"Thinking…":             "Đang suy nghĩ…",
 	"SUPERVISED":            "GIÁM SÁT",
 	"BYPASS":                "BỎ QUA KIỂM SOÁT",
+	// Queue-naming status lines (F5, #6293 review note 7): SetStatusf renders
+	// the queued count into the verb at draw time, so a live /lang switch
+	// re-translates the line and keeps the count.
+	"Waiting · %d queued":     "Đang chờ · %d trong hàng đợi",
+	"Interrupted · %d queued": "Bị gián đoạn · %d trong hàng đợi",
 	"Auth failed - check your API key or run /model to switch provider.":      "Xác thực thất bại - hãy kiểm tra khóa API của bạn hoặc chạy /model để đổi nhà cung cấp.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Bị giới hạn tốc độ/hạn mức - hãy chờ một lát, /model để chuyển, hoặc /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Đã vượt cửa sổ ngữ cảnh - hãy chạy /compact hoặc bắt đầu phiên mới.",
