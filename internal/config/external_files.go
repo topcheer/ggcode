@@ -79,8 +79,23 @@ func loadExternalSections(cfg *Config, mainConfigPath string) {
 			// marker means an older build or a hand edit produced the file:
 			// migrate, and say so.
 			migrate := !vendorsLimitsMigrated(vendorsPath, data)
+			// A vendors: section still in the main config next to the file
+			// is the legacy location; the file is the newer one and its
+			// values sit on top. But the main unmarshal already put the
+			// section's values under the file's, where a bake in it would
+			// pass for the default (the migration gate sees a non-zero base)
+			// and reach the file for good. The section is therefore re-read
+			// raw and fed through the same merge first: a bake in it drops
+			// and is noticed on this load, like one in the file.
+			onDisk := v
+			if section := loadMainVendorsSection(mainConfigPath); len(section) > 0 {
+				onDisk = mergeVendors(section, v, false)
+				cfg.Vendors = DefaultConfig().Vendors
+				cfg.Vendors = mergeVendors(cfg.Vendors, section, true)
+				mergeDefaultEndpoints(cfg, DefaultConfig()) // the legacy gateway fold, as for the main section
+			}
 			cfg.Vendors = mergeVendors(cfg.Vendors, v, migrate)
-			noteLimitMigration(DefaultConfig().Vendors, v, cfg.Vendors)
+			noteLimitMigration(DefaultConfig().Vendors, onDisk, cfg.Vendors)
 		}
 	} else if hasMainSection(mainConfigPath, "vendors") {
 		// The section moves to vendors.yaml as is - with whatever an older
@@ -432,11 +447,16 @@ func loadVendorsFile(path string) map[string]VendorConfig {
 	if err != nil {
 		return nil
 	}
+	return parseVendorsData(data)
+}
 
+// parseVendorsData parses a vendors document the way every vendor source is
+// parsed: env references expanded with the runtime lookup, then typed.
+func parseVendorsData(data []byte) map[string]VendorConfig {
 	lookup := runtimeEnvLookup(nil)
 	raw := map[string]interface{}{}
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		debug.Log("config", "failed to parse %s: %v", path, err)
+		debug.Log("config", "failed to parse vendors: %v", err)
 		return nil
 	}
 	expanded := ExpandEnvRecursiveWithLookup(raw, lookup)
@@ -444,10 +464,29 @@ func loadVendorsFile(path string) map[string]VendorConfig {
 
 	var vendors map[string]VendorConfig
 	if err := yaml.Unmarshal(expandedData, &vendors); err != nil {
-		debug.Log("config", "failed to parse vendors from %s: %v", path, err)
+		debug.Log("config", "failed to parse vendors: %v", err)
 		return nil
 	}
 	return vendors
+}
+
+// loadMainVendorsSection reads a vendors: section that is still in the main
+// config (the location before the external files split) as typed vendors,
+// nil when there is none. Read-only: it does not move the section.
+func loadMainVendorsSection(mainConfigPath string) map[string]VendorConfig {
+	raw, err := loadRawConfigMap(mainConfigPath)
+	if err != nil {
+		return nil
+	}
+	section, ok := raw["vendors"]
+	if !ok {
+		return nil
+	}
+	data, err := yaml.Marshal(section)
+	if err != nil {
+		return nil
+	}
+	return parseVendorsData(data)
 }
 
 func loadIMFile(path string) *IMConfig {
@@ -612,6 +651,19 @@ func mergeEndpointConfig(base, ext EndpointConfig, migrateLimits bool) EndpointC
 	if len(ext.Tags) > 0 {
 		base.Tags = ext.Tags
 	}
+	// Per-model limits merge per model: a user row overrides the built-in row
+	// for that model and the rest of the built-in table stays (DevEco
+	// publishes one); an empty table is a no-op, not a wipe.
+	if len(ext.ModelLimits) > 0 {
+		merged := make(map[string]ModelLimitConfig, len(base.ModelLimits)+len(ext.ModelLimits))
+		for model, limit := range base.ModelLimits {
+			merged[model] = limit
+		}
+		for model, limit := range ext.ModelLimits {
+			merged[model] = limit
+		}
+		base.ModelLimits = merged
+	}
 	copyRemainingEndpointFields(&base, ext)
 	return base
 }
@@ -622,6 +674,7 @@ var endpointFieldsSetAbove = map[string]bool{
 	"DisplayName": true, "Protocol": true, "BaseURL": true, "AuthType": true,
 	"APIKey": true, "DefaultModel": true, "SelectedModel": true,
 	"ContextWindow": true, "MaxTokens": true, "Models": true, "Tags": true,
+	"ModelLimits": true,
 }
 
 // copyRemainingEndpointFields carries every OTHER set field of ext over to
