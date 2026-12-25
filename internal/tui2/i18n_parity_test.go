@@ -474,6 +474,18 @@ func TestCatalogValuesHaveNoEdgeSpaces(t *testing.T) {
 // the check to the typo class without a per-character list, and a value that
 // ever needs a control character its key lacks is a value to fix (move it
 // into the call site's format string), not an entry to allow.
+//
+// F5 (#6292 cross-review): for "\n" the COUNT is pinned too, against the
+// key's. The presence rule let a translation re-wrap a help block into a
+// different number of lines, or drop one, unnoticed; the census at the F5
+// base (cd1aaf78d) found every one of the six multi-line keys keeping its
+// key's count in all ten catalogs - 6, 3, 3, 2, 2 and 2 newlines, 18 per
+// catalog, 180 across the ten - and no stray newline under a single-line
+// key, so the count is already the contract every catalog honours and is
+// pinned as one. Every other control character keeps the presence rule:
+// none is in the catalogs, so there is nothing to count. Mutations: add a
+// "\n" inside a multi-line value, or drop one -> RED naming lang / key with
+// both counts; the "\n\n%d of %d pending" values (2 each) stay GREEN.
 func TestCatalogValuesHaveNoStrayControlChars(t *testing.T) {
 	all := map[string]map[string]string{"zh": zhUIStrings}
 	for _, lang := range catalogLanguages() {
@@ -486,6 +498,9 @@ func TestCatalogValuesHaveNoStrayControlChars(t *testing.T) {
 					t.Errorf("%s: value for %q carries control char %q the key does not: %q", lang, k, string(r), v)
 					break
 				}
+			}
+			if got, want := strings.Count(v, "\n"), strings.Count(k, "\n"); got != want {
+				t.Errorf("%s: value for %q has %d newlines, want the key's %d: %q", lang, k, got, want, v)
 			}
 		}
 	}
