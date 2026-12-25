@@ -387,7 +387,15 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 		return 0
 	}
 	switch e.Kind {
-	case EntryUser, EntrySystem, EntryError:
+	case EntryUser:
+		// Rendered as markdown like assistant text (user turn, whatever its
+		// source), so it measures the same way.
+		h := s.markdownHeightWithTables(e.Text, cw)
+		if h < 1 {
+			h = 1
+		}
+		return h
+	case EntrySystem, EntryError:
 		return wrappedHeight(e.Text, cw, textutil.WrapWord)
 	case EntryAssistant:
 		h := s.markdownHeightWithTables(e.Text, cw)
@@ -689,12 +697,13 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 	add := func(n *core.Node) { content.AddChild(n) }
 	switch e.Kind {
 	case EntryUser:
-		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
-			Text:  e.Text,
-			Style: core.Style{Fg: th.Text},
-			Wrap:  textutil.WrapWord,
-		})
-		add(body.Node)
+		// The user's words are markdown too - lists, pasted code, links - from
+		// every source that lands in a user row (typed, queued, restored
+		// history, mobile/IM/LAN-chat/cron-injected prompts), in the same
+		// prose tone as assistant text: full-contrast body, accent headings and
+		// bullets, highlighted code. e.Text stays the raw message; export,
+		// /find and the transcript tail read that, never the rendered widget.
+		add(s.newMarkdownNode(row.ID+".body", e.Text))
 	case EntryAssistant:
 		add(s.newMarkdownNode(row.ID+".body", e.Text))
 	case EntryReasoning:
