@@ -9,11 +9,18 @@ import (
 // probe_context configured the proactive context probe that v1.3.311 removes
 // and was dropped from every config struct (D9-hygiene). The YAML loader is
 // non-strict, so a leftover key in ggcode.yaml is simply ignored; this pin
-// turns red the moment a field with that name comes back anywhere in the
-// Config tree - under a yaml, json or js tag (the desktop settings model is
-// generated from the json tags, so a json-only revival would reach users
-// too) or as the Go field name itself. Fields the loader cannot see
-// (yaml:"-") are skipped first: they are not config keys.
+// turns red the moment the key comes back anywhere in the Config tree, on
+// either surface:
+//   - serialization: a json or js tag named probe_context, on ANY field -
+//     the desktop settings model is generated from the json tags, so a
+//     json-only revival would reach users even where the YAML loader cannot
+//     see the field (yaml:"-");
+//   - loading: a yaml tag named probe_context, or the Go field name itself,
+//     on a field the loader can see. A yaml:"-" field named ProbeContext is
+//     not a config key and passes.
+//
+// Both surfaces are policed; the yaml:"-" skip applies to the loading check
+// only.
 func TestConfigHasNoProbeContextKey(t *testing.T) {
 	var walk func(rt reflect.Type, seen map[reflect.Type]bool) string
 	walk = func(rt reflect.Type, seen map[reflect.Type]bool) string {
@@ -29,15 +36,18 @@ func TestConfigHasNoProbeContextKey(t *testing.T) {
 			seen[rt] = true
 			for i := 0; i < rt.NumField(); i++ {
 				f := rt.Field(i)
-				if f.Tag.Get("yaml") == "-" {
-					continue
-				}
-				for _, kind := range []string{"yaml", "json", "js"} {
+				// Serialization surface: every field, regardless of its
+				// yaml tag.
+				for _, kind := range []string{"json", "js"} {
 					if strings.Split(f.Tag.Get(kind), ",")[0] == "probe_context" {
 						return rt.Name() + "." + f.Name + " (" + kind + " tag)"
 					}
 				}
-				if f.Name == "ProbeContext" {
+				// Loading surface: only fields the YAML loader can see.
+				if f.Tag.Get("yaml") == "-" {
+					continue
+				}
+				if strings.Split(f.Tag.Get("yaml"), ",")[0] == "probe_context" || f.Name == "ProbeContext" {
 					return rt.Name() + "." + f.Name
 				}
 				if hit := walk(f.Type, seen); hit != "" {
