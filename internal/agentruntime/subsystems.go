@@ -138,6 +138,7 @@ func NewSubAgentManager(
 		Provider:       prov,
 		ProviderGetter: providerGetter,
 		WorkingDir:     workingDir,
+		OnUsage:        onUsage,
 	})
 
 	_ = registry.Register(tool.BestOfNTool{

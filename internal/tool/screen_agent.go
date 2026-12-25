@@ -28,6 +28,13 @@ type ScreenAgentTool struct {
 	// provider's current model. The caller may override it per call.
 	FastModel  string
 	WorkingDir string
+	// OnUsage receives the token usage of every nested model call - each
+	// planner round, the done verifier, the fast-model risk score and the
+	// replan decision - so /cost and the session totals count a run's inner
+	// calls (#6285 review: chat() streams them and nothing else reads that
+	// stream, so the usage was dropped). Same callback shape as
+	// SpawnAgentTool / SkillTool / UseNamedAgentTool; nil = nobody listens.
+	OnUsage func(provider.TokenUsage)
 
 	// Seams for tests; nil means the real thing.
 	observeFn func(ctx context.Context, p desktopParams) (Result, error)
@@ -57,7 +64,7 @@ func (t ScreenAgentTool) Name() string { return "screen_agent" }
 func (t ScreenAgentTool) Clone() Tool {
 	return &ScreenAgentTool{
 		Provider: t.Provider, ProviderGetter: t.ProviderGetter,
-		FastModel: t.FastModel, WorkingDir: t.WorkingDir,
+		FastModel: t.FastModel, WorkingDir: t.WorkingDir, OnUsage: t.OnUsage,
 		observeFn: t.observeFn, probeFn: t.probeFn, chatFn: t.chatFn, sleepFn: t.sleepFn,
 	}
 }
@@ -682,6 +689,12 @@ func (t ScreenAgentTool) chat(ctx context.Context, p provider.Provider, msgs []p
 	}
 	var b strings.Builder
 	for ev := range ch {
+		// Usage rides the stream (every provider reports it on the Done event)
+		// and nothing else reads this channel: forward each report once, or a
+		// run's inner calls never reach /cost.
+		if ev.Usage != nil && t.OnUsage != nil {
+			t.OnUsage(*ev.Usage)
+		}
 		switch ev.Type {
 		case provider.StreamEventText:
 			b.WriteString(ev.Text)
