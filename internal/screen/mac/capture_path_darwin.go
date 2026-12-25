@@ -49,12 +49,47 @@ var (
 	executableFn = os.Executable
 )
 
-func computeCapturePathSafe() bool {
+// sckEnvOverride reads GGCODE_SCREEN_SCK: on (1/true/on/force) keeps the
+// in-process path even off the boot disk, off (0/false/off) disables
+// ScreenCaptureKit everywhere - in-process and the capture helper - so the
+// desktop tools use the screencapture CLI only.
+func sckEnvOverride() (on, off bool) {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("GGCODE_SCREEN_SCK"))) {
 	case "1", "true", "on", "force":
+		return true, false
+	case "0", "false", "off":
+		return false, true
+	}
+	return false, false
+}
+
+// SCKForcedOff reports whether GGCODE_SCREEN_SCK turned ScreenCaptureKit off
+// everywhere (see sckEnvOverride).
+func SCKForcedOff() bool {
+	_, off := sckEnvOverride()
+	return off
+}
+
+// BootDiskPath reports whether path sits on the boot disk - the rule
+// CapturePathSafe applies to the executable. The capture helper (internal/
+// screencap) is placed only where this holds, because replayd's sandbox
+// denies reading an executable path on another disk.
+func BootDiskPath(path string) bool {
+	boot, ok := volumeIDFn("/")
+	if !ok {
+		return false
+	}
+	id, ok := volumeIDFn(path)
+	return ok && id == boot
+}
+
+func computeCapturePathSafe() bool {
+	on, off := sckEnvOverride()
+	switch {
+	case on:
 		debug.Log("screen", "in-process ScreenCaptureKit forced on by GGCODE_SCREEN_SCK")
 		return true
-	case "0", "false", "off":
+	case off:
 		debug.Log("screen", "in-process ScreenCaptureKit forced off by GGCODE_SCREEN_SCK")
 		return false
 	}

@@ -288,9 +288,30 @@ being moved by someone else instead of failing.
   volumes) share an id. `GGCODE_SCREEN_SCK=1`/`=0` override the answer, a
   failed lookup fails closed, and the answer is computed once per process.
   `TestCapturePathSafe*` and `TestNativeCapturePathsOffOutsideBootDisk` pin it.
-  Left open: a short-lived capture helper process (frames over a pipe) as the
-  fast path for executables on other disks, so the proxy never lives in a
-  long-lived seat; the reconnect leak itself is Apple's (ReplayKit).
+- The fast path for executables on other disks is the capture helper
+  (`internal/screencap`): the seat copies its own binary to
+  `<user config dir>/ggcode/screen-capture/ggcode-screen-capture` (the boot
+  disk, verified with `mac.BootDiskPath` - the same volume rule - because
+  replayd would deny the helper's path otherwise; size and sha256 compared
+  once per process, temp file plus rename, 0755) and runs it as the hidden
+  `screen-capture-helper` subcommand: no TUI, no config, newline-JSON
+  headers on stdin/stdout with the RGBA frame after the header (`ping`,
+  `grab`, `grab_window`; payload capped at 512 MB; no socket). The helper
+  recycles itself - 5 min idle, 30 min alive, or 256 MB of footprint above a
+  30 s baseline, polled every 10 s - and the client respawns it on the next
+  call (mutex-guarded round trip, the request's timeout plus a grace, a hung
+  helper is killed and replaced). Routing in `internal/tool`: in-process when
+  `CapturePathSafe`, else the helper, else the `screencapture` CLI; the ring
+  polls the helper at its 4 fps in v1 (a streamed variant was deferred).
+  Consent follows the responsible process, so the helper inherits the
+  seat's Screen Recording grant (`TestHelperPingReportsTheParentsGrant`);
+  a helper without the grant, or one that cannot be placed, keeps the CLI
+  path. `GGCODE_SCREEN_SCK=1` still forces the in-process path, `=0` turns
+  ScreenCaptureKit off everywhere. Pins: `screencap_test.go` (copy and
+  refresh, unavailable paths, wire format, recycling, respawn through a real
+  child), `desktop_capture_helper_darwin_test.go` (routing with a fake
+  helper). Left open: the reconnect leak itself is Apple's (ReplayKit); a
+  streamed ring over the pipe instead of polling.
 - End-to-end with a fixture window on macOS; Xvfb on Linux CI.
 - `scripts/dev/screen-bench` measures capture ms, post ms, click-to-first-change
   ms and total per step with a budget assertion.

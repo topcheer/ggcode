@@ -87,9 +87,10 @@ Scrolling, moving, typing and detected reactions carry no such hint, and
 platforms without the native probe never claim a miss.
 
 Both settles read the resident capture ring when the platform has one
-(macOS 14+: a 4 fps ScreenCaptureKit stream, as long as the ggcode executable
-is on the boot disk - see [Platform notes](#platform-notes) - otherwise CLI
-probes; Windows and X11: 4 fps polling grabs). The ring starts with the first
+(macOS 14+: a 4 fps ScreenCaptureKit stream when the ggcode executable is on
+the boot disk, otherwise 4 fps grabs through the capture helper - see
+[Platform notes](#platform-notes); CLI probes only when neither is
+available; Windows and X11: 4 fps polling grabs). The ring starts with the first
 consumer, is shared by every settle
 and change watch in the process, and stops 20 s after the last one; the
 observation screenshot itself is always a fresh full-resolution capture,
@@ -388,24 +389,36 @@ margin than a same-source one; the summary says which applied:
   Settings > Privacy & Security) and Screen Recording for the observation.
   Input goes through CGEvent, the element tree through System Events (JXA),
   OCR through the Vision framework (zh-Hans / en-US, no language pack).
-- Keep the ggcode binary on the boot disk (`/usr/local/bin`, `~/bin`,
-  `/Applications`, a package manager path). When the executable sits on an
-  external or second disk, ggcode keeps ScreenCaptureKit off and captures
-  through the `screencapture` CLI instead (slower - measured on one machine
-  at ~110-160 ms per CLI frame against ~30-60 ms in-process - and background
-  window capture falls back to the element list). A symlinked install is
-  judged by the file it points at, so `/usr/local/bin/ggcode` may link to a
-  binary on the boot disk, not to the external one. The reason is a macOS
-  leak: ScreenCaptureKit's ReplayKit
-  proxy lives for the rest of the process once the first capture ran, and
-  after every replayd restart it re-connects in a tight loop when the sandboxed
+- ScreenCaptureKit never lives in a long-lived ggcode process that runs from
+  an external or second disk. The first in-process capture creates
+  ScreenCaptureKit's ReplayKit proxy for the life of the process, and after
+  every replayd restart it re-connects in a tight loop when the sandboxed
   daemon cannot read the executable's path on that disk, leaking ~150 native
   allocations per attempt (13 GB in three days from a single screenshot).
-  The debug log says `executable ... is outside the boot disk`. Set
-  `GGCODE_SCREEN_SCK=1` to force the native path on anyway (only after
-  granting the app that runs ggcode access to Removable Volumes under System
-  Settings > Privacy & Security > Files and Folders); `GGCODE_SCREEN_SCK=0`
-  forces the CLI path.
+  So the fast path depends on where the executable sits (a symlinked install
+  is judged by the file it points at):
+  - On the boot disk (`/usr/local/bin`, `~/bin`, `/Applications`, a package
+    manager path) ggcode captures in-process through ScreenCaptureKit.
+  - Anywhere else ggcode copies its own binary to
+    `~/Library/Application Support/ggcode/screen-capture/ggcode-screen-capture`
+    (the boot disk; refreshed when the binary changes) and captures through
+    that helper process, which serves frames over stdin/stdout and exits by
+    itself after 5 idle minutes, 30 minutes of life, or 256 MB of native
+    growth - so the leak can never accumulate. ggcode respawns it on the next
+    capture. Screen Recording consent follows the responsible process (the
+    terminal that runs ggcode), so the helper inherits the existing grant
+    without a second prompt; under a desktop app bundle or launchd context
+    the helper follows that process's grant, exactly as the in-process path
+    does. If the helper cannot be placed (the app-support directory is not
+    on the boot disk or not writable), or holds no grant, the desktop tools
+    fall back to the `screencapture` CLI: slower (~110-160 ms per frame
+    against ~30-60 ms through ScreenCaptureKit, measured on one machine) and
+    background window capture degrades to the element list.
+  `GGCODE_SCREEN_SCK=1` forces the in-process path regardless of the
+  executable's location (only after granting the app that runs ggcode access
+  to Removable Volumes under System Settings > Privacy & Security > Files and
+  Folders); `GGCODE_SCREEN_SCK=0` turns ScreenCaptureKit off everywhere -
+  in-process and the helper - leaving the CLI path only.
 - On macOS 15 and newer a Screen Recording grant can be time-limited: once it
   lapses, captures fail with the ScreenCaptureKit error, the tools log it and
   take the `screencapture` CLI fallback until ggcode is relaunched after the

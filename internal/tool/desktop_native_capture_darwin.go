@@ -18,12 +18,13 @@ import (
 // desktop_native_capture_common.go; ok=false from here keeps the caller on
 // the CLI path (no cgo, no Screen Recording permission).
 
-// nativeCaptureReady reports whether in-process capture can run at all. The
-// executable must also sit on the boot disk: once used, ScreenCaptureKit's
-// ReplayKit proxy lives for the rest of the process and leaks on every
-// reconnect attempt after replayd restarts (mac.CapturePathSafe). Off there,
+// nativeCaptureReady reports whether a fast capture path can run: in-process
+// when the executable sits on the boot disk (mac.CapturePathSafe - once
+// used, ScreenCaptureKit's ReplayKit proxy lives for the rest of the process
+// and leaks on every reconnect attempt after replayd restarts), else through
+// the recyclable capture helper (desktop_capture_helper_darwin.go). Off both,
 // the callers keep the screencapture CLI fallback.
-func nativeCaptureReady() bool { return capturePathSafeFn() && mac.Permissions().ScreenCapture }
+func nativeCaptureReady() bool { return inProcessSCK() || helperReady() }
 
 // capturePathSafeFn is mac.CapturePathSafe behind a seam the darwin pin swaps.
 var capturePathSafeFn = mac.CapturePathSafe
@@ -73,8 +74,18 @@ func nativeGrabRect(ctx context.Context, req nativeGrabRequest) (goimage.Image, 
 			maxEdge = req.OutWidth
 		}
 	}
-	g := &mac.Grabber{HideCursor: req.HideCursor}
-	full, err := g.Grab(ctx, dim, maxEdge)
+	var full goimage.Image
+	if inProcessSCK() {
+		g := &mac.Grabber{HideCursor: req.HideCursor}
+		full, err = g.Grab(ctx, dim, maxEdge)
+	} else if helperReady() {
+		// Outside the boot disk the seat does not capture itself: the helper
+		// does, and its frame takes the same crop below.
+		full, err = helperGrab(dim, maxEdge, req.HideCursor)
+	}
+	if full == nil && err == nil {
+		return nil, false, nil
+	}
 	if err != nil {
 		debug.Log("screen", "native capture failed: %v", err)
 		return nil, false, err

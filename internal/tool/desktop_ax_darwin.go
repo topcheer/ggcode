@@ -3,6 +3,7 @@
 package tool
 
 import (
+	"errors"
 	stdimage "image"
 	"strings"
 
@@ -86,17 +87,30 @@ func desktopAXWalkDarwin(pid, maxDepth int) (desktopFrontmostInfo, axActions, bo
 // window and nothing is raised. The frame the capture used comes back with
 // the picture (the walk's, else the window's own bounds).
 func desktopGrabWindowDarwin(pid int, title string, r screen.Rect, maxEdge int) (stdimage.Image, screen.Rect, error) {
-	pix, w, h, stride, used, err := mac.GrabWindow(pid, title, r, maxEdge)
-	if err != nil {
-		return nil, screen.Rect{}, err
-	}
-	img := stdimage.NewNRGBA(stdimage.Rect(0, 0, w, h))
-	copy(img.Pix, pix[:w*h*4])
-	if stride != w*4 {
-		// Stride-padded buffer: repack row by row.
-		for y := 0; y < h; y++ {
-			copy(img.Pix[y*w*4:(y+1)*w*4], pix[y*stride:y*stride+w*4])
+	if inProcessSCK() {
+		pix, w, h, stride, used, err := grabWindowFn(pid, title, r, maxEdge)
+		if err != nil {
+			return nil, screen.Rect{}, err
 		}
+		img, err := rgbaImage(pix, w, h, stride)
+		if err != nil {
+			return nil, screen.Rect{}, err
+		}
+		return img, used, nil
 	}
-	return img, used, nil
+	if helperReady() {
+		// Outside the boot disk the helper captures the window; the picture
+		// comes back as the same RGBA frame the bridge would have returned.
+		return helperGrabWindow(pid, title, r, maxEdge)
+	}
+	return nil, screen.Rect{}, errWindowCaptureOff
 }
+
+// grabWindowFn is mac.GrabWindow behind a seam the darwin pins swap so no
+// test captures a real window.
+var grabWindowFn = mac.GrabWindow
+
+// errWindowCaptureOff is the refusal without a fast path: the executable is
+// outside the boot disk without a usable helper, or Screen Recording is not
+// granted. Callers degrade to the element list either way.
+var errWindowCaptureOff = errors.New("window capture off: executable outside the boot disk without the capture helper, or no Screen Recording grant")
