@@ -524,7 +524,12 @@ func (s *Server) handleEndpointDetail(w http.ResponseWriter, r *http.Request) {
 		if v, ok := raw["model_limits"]; ok {
 			var ml map[string]config.ModelLimitConfig
 			_ = json.Unmarshal(v, &ml)
-			ep.ModelLimits = ml
+			// Per-model rows merge into the table (config.MergeModelLimitRows,
+			// the loader's contract): a row replaces the one for that model,
+			// rows not mentioned stay - the built-in ones included, which a
+			// wholesale replace dropped until the next load - and a zero row
+			// clears that model's override back to the built-in one.
+			ep.ModelLimits = config.MergeModelLimitRows(ep.ModelLimits, ml, config.BuiltinModelLimits(vendor, endpoint))
 		}
 		vc.Endpoints[endpoint] = ep
 		s.cfg.Vendors[vendor] = vc
