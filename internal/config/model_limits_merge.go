@@ -1,7 +1,7 @@
 package config
 
 // MergeModelLimitRows merges per-model limit rows into an endpoint's table -
-// the one contract for the loader (#6304) and the web UI handler (#6307):
+// the one contract for the loader (#6304) and the web UI handler (#6310):
 //
 //   - a row replaces the one for that model (the whole row);
 //   - rows not mentioned stay, the built-in ones included; {} is a no-op;

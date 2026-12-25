@@ -3,7 +3,7 @@ package config
 import "testing"
 
 // MergeModelLimitRows is the one contract for per-model limit rows - the
-// loader (#6304) and the web UI handler (#6307) both call it.
+// loader (#6304) and the web UI handler (#6310) both call it.
 func TestMergeModelLimitRows(t *testing.T) {
 	builtin := map[string]ModelLimitConfig{"GLM-5.3": {ContextWindow: 170000, MaxTokens: 32000}}
 	existing := map[string]ModelLimitConfig{

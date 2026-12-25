@@ -668,7 +668,7 @@ func mergeEndpointConfig(base, ext EndpointConfig, migrateLimits bool) EndpointC
 	if len(ext.Tags) > 0 {
 		base.Tags = ext.Tags
 	}
-	// Per-model limits merge per model (MergeModelLimitsRows): a user row
+	// Per-model limits merge per model (MergeModelLimitRows): a user row
 	// overrides the built-in row for that model and the rest of the built-in
 	// table stays (DevEco publishes one); an empty table is a no-op.
 	base.ModelLimits = MergeModelLimitRows(base.ModelLimits, ext.ModelLimits, base.ModelLimits)
