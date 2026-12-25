@@ -35,6 +35,10 @@ import (
 type Message struct {
 	Role string
 	Text string
+	// Origin is the stored source of a user message (provider.Message.Origin:
+	// "human" for the user's own words, "" for unknown or machine-written).
+	// It feeds Entry.Origin for the presentation split only.
+	Origin string
 	// Tool-row fields (Role == "tool") preserve historical tool calls and
 	// results when a session transcript is reloaded.
 	ToolID     string
@@ -1811,7 +1815,7 @@ const (
 func entryFromMessage(m Message) *Entry {
 	switch strings.ToLower(m.Role) {
 	case "user":
-		return &Entry{Kind: EntryUser, Text: m.Text}
+		return &Entry{Kind: EntryUser, Text: m.Text, Origin: m.Origin}
 	case "assistant":
 		return &Entry{Kind: EntryAssistant, Text: m.Text, Done: true}
 	case "reasoning", "thinking":
@@ -2377,7 +2381,7 @@ func (s *Shell) Submit(text string) {
 		imgs := s.takePendingImages()
 		display := displayPromptWithImages(text, imgs)
 		s.composer.Clear()
-		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true}, true)
+		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true, Origin: humanTurnOrigin}, true)
 		s.appendImageRefsForAttachments(entry, imgs)
 		s.queuedMu.Lock()
 		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs, display: display, origin: humanTurnOrigin})
@@ -2396,7 +2400,7 @@ func (s *Shell) Submit(text string) {
 	imgs := s.takePendingImages()
 	display := displayPromptWithImages(text, imgs)
 	s.composer.Clear()
-	entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display}, true)
+	entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Origin: humanTurnOrigin}, true)
 	s.appendImageRefsForAttachments(entry, imgs)
 	if s.backend == nil {
 		s.lastPrompt = text

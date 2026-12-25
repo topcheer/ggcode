@@ -148,6 +148,19 @@ type Entry struct {
 	ChatKind     string
 	ChatTarget   string
 
+	// Origin is the structured source of a user turn (provider.Message.Origin:
+	// humanTurnOrigin for the user's own words, "" for unknown or
+	// machine-written). It is a hint for the presentation split only
+	// (user_turn_segments.go); nothing else reads it.
+	Origin string
+
+	// segs memoizes the presentation split of a user turn (userSegments),
+	// keyed on the text and origin it was computed from.
+	segs    []userSegment
+	segText string
+	segOrig string
+	segOK   bool
+
 	imageScanSeen map[string]bool
 
 	// toolBody memoizes the width-independent expanded-body plan for EntryTool
@@ -411,8 +424,9 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 	switch e.Kind {
 	case EntryUser:
 		// Rendered as markdown like assistant text (user turn, whatever its
-		// source), so it measures the same way.
-		h := s.markdownHeightWithTables(e.Text, cw)
+		// source), harness-injected stretches in the muted tone (see
+		// user_turn_segments.go), so it measures the same way.
+		h := s.userBodyHeight(e, cw)
 		if h < 1 {
 			h = 1
 		}
@@ -508,6 +522,11 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 		}
 		if e.Queued {
 			return th.Warning
+		}
+		// A stored turn that is entirely harness-authored keeps the user arrow
+		// (it still marks the turn the run acted on) but muted, like the body.
+		if e.fullyInjected() {
+			return th.Muted
 		}
 		return th.Accent
 	case EntryAssistant:
@@ -733,9 +752,11 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 		// every source that lands in a user row (typed, queued, restored
 		// history, mobile/IM/LAN-chat/cron-injected prompts), in the same
 		// prose tone as assistant text: full-contrast body, accent headings and
-		// bullets, highlighted code. e.Text stays the raw message; export,
-		// /find and the transcript tail read that, never the rendered widget.
-		add(s.newMarkdownNode(row.ID+".body", e.Text))
+		// bullets, highlighted code. Stretches the harness injected into the
+		// stored turn render muted behind a left rule (user_turn_segments.go).
+		// e.Text stays the raw message; export, /find and the transcript tail
+		// read that, never the rendered widget.
+		add(s.userBodyNode(row.ID+".body", e))
 	case EntryAssistant:
 		add(s.newMarkdownNode(row.ID+".body", e.Text))
 	case EntryReasoning:
