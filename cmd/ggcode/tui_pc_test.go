@@ -685,11 +685,14 @@ func TestTuiPCBindReportsAFailedRollback(t *testing.T) {
 // restart: the bind's own ensure found the adapter running and never started
 // one. The error leads with the session write, carries the restart failure
 // (errors.Is through the fold), and the sentence says the adapter is unbound
-// but may be stopped - the state after UnbindAdapter took and the start did not
-// - never the unbind sentence, which describes the opposite state. On disk:
+// and stopped - the state after UnbindAdapter took and the start did not -
+// never the unbind sentence, which describes the opposite state, and never a
+// hedge: every restart-failure path leaves the adapter stopped (F3 #6280 note
+// 1), so the sentence states it. On disk:
 // no row, no adapter. Mutation: rollbackBind ignoring the restart failure (the
 // reviewer's `rerr = nil`) -> the fold is gone -> RED; the two sentences
-// swapped -> the sentence assertion RED (and the unbind test above with it).
+// swapped -> the sentence assertion RED (and the unbind test above with it);
+// the sentence back to "may be stopped" -> the hedge assertion RED.
 func TestTuiPCBindReportsAFailedRollbackRestart(t *testing.T) {
 	pc, mgr, _ := pcHostSetup(t, true)
 	res := pcCreate(t, pc, "phone", false)
@@ -720,11 +723,14 @@ func TestTuiPCBindReportsAFailedRollbackRestart(t *testing.T) {
 	if !errors.Is(err, boom) || !strings.HasSuffix(err.Error(), "restart adapter: start adapter \"privateclaw\": adapter bootstrap refused") {
 		t.Fatalf("bind error = %q, want the session write first and the restart failure last (errors.Is boom = %v)", err, errors.Is(err, boom))
 	}
-	if !strings.Contains(err.Error(), "it is unbound but may be stopped") {
-		t.Fatalf("bind error = %q, want it to say the adapter is unbound but may be stopped", err)
+	if !strings.Contains(err.Error(), "it is unbound and stopped") {
+		t.Fatalf("bind error = %q, want it to say the adapter is unbound and stopped", err)
 	}
 	if strings.Contains(err.Error(), "may stay bound to this workspace") {
 		t.Fatalf("bind error = %q: the unbind sentence describes a state the restart failure did not leave", err)
+	}
+	if strings.Contains(err.Error(), "may be stopped") {
+		t.Fatalf("bind error = %q: a failed restart leaves the adapter stopped, so the sentence must state it, not hedge over it", err)
 	}
 	// What the sentence describes is the state on disk: the unbind took (no
 	// row) and the restart did not (no adapter).
@@ -746,7 +752,8 @@ func TestTuiPCBindReportsAFailedRollbackRestart(t *testing.T) {
 // with the failed step's own error as the bind error has since NB3, both causes
 // are reachable through errors.Is, and the sentence is the step's - the unbind
 // sentence only when the unbind failed, the stopped sentence only when the
-// restart did. Mutation: the two sentences swapped -> RED.
+// restart did. Mutation: the two sentences swapped -> RED; the restart sentence
+// hedged ("may be stopped") -> RED.
 func TestPCRollbackErrorNamesTheFailedStep(t *testing.T) {
 	unbindErr := errors.New("bindings file locked")
 	restartErr := errors.New("adapter bootstrap refused")
@@ -762,14 +769,14 @@ func TestPCRollbackErrorNamesTheFailedStep(t *testing.T) {
 		{"unbind only", &pcRollbackError{unbind: unbindErr},
 			"unbind adapter: bindings file locked",
 			"rolling back the workspace binding failed, the adapter may stay bound to this workspace",
-			"unbound but may be stopped", true, false},
+			"unbound and stopped", true, false},
 		{"restart only", &pcRollbackError{restart: restartErr},
 			"restart adapter: adapter bootstrap refused",
-			"the workspace binding was rolled back but the adapter was not restarted: it is unbound but may be stopped",
+			"the workspace binding was rolled back but the adapter was not restarted: it is unbound and stopped",
 			"may stay bound to this workspace", false, true},
 		{"both", &pcRollbackError{unbind: unbindErr, restart: restartErr},
 			"unbind adapter: bindings file locked; restart adapter: adapter bootstrap refused",
-			"rolling back the workspace binding failed and the adapter was not restarted: it may stay bound to this workspace or be stopped",
+			"rolling back the workspace binding failed and the adapter was not restarted: it may stay bound to this workspace and is stopped",
 			"", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -782,6 +789,9 @@ func TestPCRollbackErrorNamesTheFailedStep(t *testing.T) {
 			}
 			if tc.notSentence != "" && strings.Contains(tc.err.Sentence(), tc.notSentence) {
 				t.Fatalf("Sentence() = %q carries the other step's wording %q", tc.err.Sentence(), tc.notSentence)
+			}
+			if tc.isRestart && strings.Contains(tc.err.Sentence(), "may be stopped") {
+				t.Fatalf("Sentence() = %q hedges over a state the failed restart always leaves (stopped)", tc.err.Sentence())
 			}
 			if errors.Is(err, unbindErr) != tc.isUnbind || errors.Is(err, restartErr) != tc.isRestart {
 				t.Fatalf("errors.Is through the fold: unbind=%v restart=%v, want %v / %v", errors.Is(err, unbindErr), errors.Is(err, restartErr), tc.isUnbind, tc.isRestart)
