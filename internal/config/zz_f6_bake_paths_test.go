@@ -32,6 +32,7 @@ vendors:
             cn-api-openai:
                 protocol: openai
                 base_url: https://open.bigmodel.cn/api/paas/v4
+                display_name: CN Standard (custom)
                 default_model: glm-4.5-air
                 context_window: 131072
                 max_tokens: 98304
@@ -72,6 +73,12 @@ vendors:
 	if err != nil || r.ContextWindow != 1000000 || r.APIKey != "sk-test-key" {
 		t.Fatalf("glm-5.3-flash resolved to %d (key %q, err %v), want 1000000 with the key", r.ContextWindow, r.APIKey, err)
 	}
+	// Only the bake is dropped: the section's other customisations survive
+	// the move (the end-of-load save deletes the section from ggcode.yaml,
+	// so anything not merged here would be lost for good).
+	if ep := cfg.Vendors["zai"].Endpoints["cn-api-openai"]; ep.DisplayName != "CN Standard (custom)" || ep.DefaultModel != "glm-4.5-air" {
+		t.Errorf("the section's customisations must survive: display_name %q default_model %q", ep.DisplayName, ep.DefaultModel)
+	}
 	notes := LimitMigrationNotices()
 	if len(notes) != 1 || !strings.Contains(notes[0], "baked into 2 built-in endpoint(s)") || !strings.Contains(notes[0], "zai/cn-api-openai (131072 / 98304 -> 0 / 0)") || !strings.Contains(notes[0], "zai/cn-coding-openai (200000 / 131072 -> 0 / 0)") {
 		t.Fatalf("notice = %q, want ONE notice naming the bake from each location", notes)
@@ -102,6 +109,9 @@ vendors:
 	raw2, _ := os.ReadFile(vendorsPath)
 	if strings.Contains(string(raw2), "context_window: 131072") {
 		t.Errorf("the reload let the section's bake back into vendors.yaml:\n%s", raw2)
+	}
+	if !strings.Contains(string(raw2), "CN Standard (custom)") {
+		t.Errorf("the section's customisations must be written to vendors.yaml:\n%s", raw2)
 	}
 }
 

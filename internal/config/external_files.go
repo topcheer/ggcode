@@ -89,10 +89,10 @@ func loadExternalSections(cfg *Config, mainConfigPath string) {
 			// and is noticed on this load, like one in the file.
 			onDisk := v
 			if section := loadMainVendorsSection(mainConfigPath); len(section) > 0 {
-				onDisk = mergeVendors(section, v, false)
 				cfg.Vendors = DefaultConfig().Vendors
 				cfg.Vendors = mergeVendors(cfg.Vendors, section, true)
 				mergeDefaultEndpoints(cfg, DefaultConfig()) // the legacy gateway fold, as for the main section
+				onDisk = unionVendors(section, v)           // the on-disk view, for the notice
 			}
 			cfg.Vendors = mergeVendors(cfg.Vendors, v, migrate)
 			noteLimitMigration(DefaultConfig().Vendors, onDisk, cfg.Vendors)
@@ -447,16 +447,17 @@ func loadVendorsFile(path string) map[string]VendorConfig {
 	if err != nil {
 		return nil
 	}
-	return parseVendorsData(data)
+	return parseVendorsData(data, path)
 }
 
 // parseVendorsData parses a vendors document the way every vendor source is
 // parsed: env references expanded with the runtime lookup, then typed.
-func parseVendorsData(data []byte) map[string]VendorConfig {
+// source names the document in the debug log.
+func parseVendorsData(data []byte, source string) map[string]VendorConfig {
 	lookup := runtimeEnvLookup(nil)
 	raw := map[string]interface{}{}
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		debug.Log("config", "failed to parse vendors: %v", err)
+		debug.Log("config", "failed to parse %s: %v", source, err)
 		return nil
 	}
 	expanded := ExpandEnvRecursiveWithLookup(raw, lookup)
@@ -464,10 +465,26 @@ func parseVendorsData(data []byte) map[string]VendorConfig {
 
 	var vendors map[string]VendorConfig
 	if err := yaml.Unmarshal(expandedData, &vendors); err != nil {
-		debug.Log("config", "failed to parse vendors: %v", err)
+		debug.Log("config", "failed to parse vendors from %s: %v", source, err)
 		return nil
 	}
 	return vendors
+}
+
+// unionVendors returns the on-disk view of two vendor sources - the file's
+// values on top of the section's - without mutating either (mergeVendors
+// writes into its base), so the section migrates from its pristine form.
+func unionVendors(section, file map[string]VendorConfig) map[string]VendorConfig {
+	union := make(map[string]VendorConfig, len(section))
+	for name, vc := range section {
+		endpoints := make(map[string]EndpointConfig, len(vc.Endpoints))
+		for epName, ep := range vc.Endpoints {
+			endpoints[epName] = ep
+		}
+		vc.Endpoints = endpoints
+		union[name] = vc
+	}
+	return mergeVendors(union, file, false)
 }
 
 // loadMainVendorsSection reads a vendors: section that is still in the main
@@ -486,7 +503,7 @@ func loadMainVendorsSection(mainConfigPath string) map[string]VendorConfig {
 	if err != nil {
 		return nil
 	}
-	return parseVendorsData(data)
+	return parseVendorsData(data, mainConfigPath+" (vendors: section)")
 }
 
 func loadIMFile(path string) *IMConfig {
@@ -655,7 +672,7 @@ func mergeEndpointConfig(base, ext EndpointConfig, migrateLimits bool) EndpointC
 	// for that model and the rest of the built-in table stays (DevEco
 	// publishes one); an empty table is a no-op, not a wipe.
 	if len(ext.ModelLimits) > 0 {
-		merged := make(map[string]ModelLimitConfig, len(base.ModelLimits)+len(ext.ModelLimits))
+		merged := make(map[string]ModelLimitConfig, len(base.ModelLimits))
 		for model, limit := range base.ModelLimits {
 			merged[model] = limit
 		}
