@@ -3,6 +3,7 @@ package agentruntime
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/config"
@@ -98,6 +99,16 @@ func ActivateCurrentSelection(cfg *config.Config, vendor, endpoint, model string
 	return ResolveCurrentSelection(cfg)
 }
 
+// providerHandoverMu makes ApplyProviderToAgent's read-SetProvider-retire
+// sequence one hand-over on an agent (F3 #6280 note 4). Package-level on
+// purpose: the section it guards is three mutex-guarded field updates with no
+// I/O, so serialising the hand-overs of every agent in the process costs
+// nothing measurable, while a per-agent lock would exist for this one caller.
+// It is taken and released inside the hand-over only - never held across the
+// per-apply limits / vision / probe calls that follow, and never by a caller
+// that could re-enter ApplyProviderToAgent.
+var providerHandoverMu sync.Mutex
+
 func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolved *config.ResolvedEndpoint) {
 	if agentInst == nil || prov == nil || resolved == nil {
 		return
@@ -120,6 +131,16 @@ func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolv
 	// through. It is retired on the agent instead and released with the current
 	// tape by CloseLLMTape, whose contract is that the sub-agents are cancelled
 	// first. The same tape re-applied is not superseded.
+	//
+	// The read-SetProvider-retire sequence is one hand-over (F3 #6280 note 4):
+	// two concurrent applies on one agent could both read the same current
+	// provider and both set their own, and the provider the first one set was
+	// then superseded by the second without anyone having read it as "current"
+	// - never retired, its tape open until process exit. Under the hand-over
+	// lock every apply reads what the previous one set. Not held across the
+	// resolved-limits / vision / probe calls below: they are per-apply state,
+	// not part of the hand-over.
+	providerHandoverMu.Lock()
 	cur := agentInst.Provider()
 	agentInst.SetProvider(prov)
 	if cur != prov {
@@ -127,6 +148,7 @@ func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolv
 			agentInst.RetireProvider(cur)
 		}
 	}
+	providerHandoverMu.Unlock()
 	ApplyResolvedLimitsToAgent(agentInst, resolved)
 	agentInst.SetSupportsVision(resolved.SupportsVision)
 	agentInst.SetProbeKey(provider.MakeProbeKey(resolved.VendorID, resolved.BaseURL, resolved.Model))
