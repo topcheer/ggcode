@@ -110,6 +110,8 @@ Switch vendors at runtime using the `/provider` slash command or the `config` to
 | `n` / `e` | new vendor (name, display name, first endpoint, protocol, base URL, key) / new endpoint under the selected vendor |
 | `d` / `D` | delete the endpoint / the vendor - both ask for confirmation; the active selection is refused, switch with `/model` first |
 
+**Context window / max tokens** (`l`): `0` means automatic - every model on the endpoint resolves its own limits from the built-in capability table (synced weekly from models.dev), while a non-zero value is an explicit cap that applies to every model on the endpoint instead. At startup ggcode names built-in endpoints that still carry an explicit value (most are limits an earlier version baked in from the endpoint's default model); set them to `0` to return to automatic. Non-chat models (TTS, embeddings) can list a max output above their context window: that is the provider's own declaration and is left as is - the context manager bounds the output reserve at a quarter of the window.
+
 Type to filter; `Esc` closes; `Ctrl+S` saves a form, `Esc` cancels it.
 
 Keys are never shown. The page reports `key ready` / `vendor key` (the endpoint inherits the vendor's key) / `key missing` / `oauth`, plus the env var **name** - never the value. The key input is masked and **blank keeps the current key**; a typed key replaces it (rotate) and applies from the next request, so there is no need to restart; `Clear key` removes it. Saving goes through the config setters, so the secret lands in `~/.ggcode/keys.env` and the YAML keeps a `${VAR}` reference; deleting an endpoint removes its `keys.env` entry.
