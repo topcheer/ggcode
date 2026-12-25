@@ -190,8 +190,8 @@ is saved to the session's metadata - not to this config file. This means:
 
 - Switching to `bypass` in one session doesn't affect other sessions
 - Resuming a session restores the mode that was active when it was last used
-- To change the global default for all future sessions, edit `default_mode` here
-  or use `config set default_mode=bypass`
+- To change the global default for all future sessions, edit `default_mode` in the
+  config file (`ggcode config` only prints it; `/mode` changes the current session)
 
 See [Permission Modes](./modes.md) for details.
 
