@@ -179,10 +179,12 @@ func (t *Tape) Save(path string) error {
 	}
 
 	version := tapeVersionBase
+scan:
 	for _, e := range entries {
 		for _, img := range e.Result.Images {
 			if img.NoFit {
 				version = tapeVersionNoFit
+				break scan
 			}
 		}
 	}

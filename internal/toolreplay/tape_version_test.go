@@ -3,6 +3,7 @@ package toolreplay
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -87,10 +88,22 @@ func TestLoadTapeAcceptsOneAndTwoRefusesOthers(t *testing.T) {
 	if _, err := LoadTapeFromString(t, v1); err != nil {
 		t.Fatalf("version 1 must load: %v", err)
 	}
-	for _, v := range []string{`"version": 0`, `"version": 3`} {
+	for _, v := range []string{`"version": 0`, `"version": 3`, `"version": -1`} {
 		if _, err := LoadTapeFromString(t, strings.Replace(string(raw), `"version": 2`, v, 1)); err == nil || !strings.Contains(err.Error(), "tape version mismatch") {
 			t.Fatalf("%s must be refused with the version mismatch error, got %v", v, err)
 		}
+	}
+	// A hand-edited or truncated file with no version member at all decodes
+	// to 0 and is refused like any other unknown version.
+	if _, err := LoadTapeFromString(t, strings.Replace(string(raw), `"version": 2`, `"version": null`, 1)); err == nil || !strings.Contains(err.Error(), "tape version mismatch") {
+		t.Fatalf("a null version must be refused with the version mismatch error, got %v", err)
+	}
+	noVersion := regexp.MustCompile(`\s*"version":\s*2,`).ReplaceAllString(string(raw), "")
+	if noVersion == string(raw) {
+		t.Fatalf("version member not found in the saved tape:\n%s", raw)
+	}
+	if _, err := LoadTapeFromString(t, noVersion); err == nil || !strings.Contains(err.Error(), "tape version mismatch") {
+		t.Fatalf("a missing version must be refused with the version mismatch error, got %v", err)
 	}
 }
 
