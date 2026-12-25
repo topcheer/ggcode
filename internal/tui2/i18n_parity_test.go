@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"regexp"
 	"sort"
@@ -250,6 +251,146 @@ func TestTrUILiteralsAreCatalogued(t *testing.T) {
 	if len(missing) > 0 {
 		t.Fatalf("%d uncatalogued trUI / wizard tr / SetStatusf literals (add the key to all ten catalogs)", len(missing))
 	}
+}
+
+// TestSetStatusfKeysAreCataloguedLiterals closes the gap the #6298
+// cross-review noted: the literal scan above covers a SetStatusf site whose
+// key is a BasicLit and silently skips every other first argument, so a call
+// site could pass fmt.Sprintf(...) or a variable and render English in every
+// language with nothing RED. SetStatusf's contract is an exact catalog key
+// with one %d verb (the count), so nothing else can be right: every call site
+// in the package's non-test sources must pass a string literal - or a
+// package-level const / var whose declared value resolves to a string literal
+// - that every catalog carries and that carries exactly one %d. The scan is an
+// AST walk (go/parser + go/ast), so escaped quotes never fool it, and it
+// fails when it finds no call site at all (a renamed method must not leave it
+// blind). Mutations: wrap a key in fmt.Sprintf(...) or pass a variable ->
+// RED naming the site; a key missing from one catalog -> RED naming the
+// catalog; a key with two %d -> RED.
+func TestSetStatusfKeysAreCataloguedLiterals(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []*ast.File
+	fset := token.NewFileSet()
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		files = append(files, f)
+	}
+	// stringConstants resolves every package-level const / var declared as a
+	// string literal (or a "+" of literals and of such constants) to its
+	// value; the loop runs until it stops finding new ones, so a const built
+	// from another const resolves too.
+	consts := map[string]string{}
+	for changed := true; changed; {
+		changed = false
+		for _, f := range files {
+			for _, decl := range f.Decls {
+				gen, ok := decl.(*ast.GenDecl)
+				if !ok || (gen.Tok != token.CONST && gen.Tok != token.VAR) {
+					continue
+				}
+				for _, spec := range gen.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+						continue
+					}
+					if _, done := consts[vs.Names[0].Name]; done {
+						continue
+					}
+					if v, ok := literalString(vs.Values[0], consts); ok {
+						consts[vs.Names[0].Name] = v
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	sites, bad := 0, 0
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "SetStatusf" {
+				return true
+			}
+			sites++
+			pos := fset.Position(call.Pos())
+			if len(call.Args) == 0 {
+				t.Errorf("%s: SetStatusf called without a key", pos)
+				bad++
+				return true
+			}
+			key, ok := literalString(call.Args[0], consts)
+			if !ok {
+				t.Errorf("%s: SetStatusf key must be a string literal or a string constant, got %s", pos, types.ExprString(call.Args[0]))
+				bad++
+				return true
+			}
+			for lang, cat := range catalogs {
+				if _, ok := cat[key]; !ok {
+					t.Errorf("%s: SetStatusf key %q is missing from the %s catalog", pos, key, lang)
+					bad++
+				}
+			}
+			if strings.Count(key, "%d") != 1 {
+				t.Errorf("%s: SetStatusf key %q must carry exactly one %%d verb for the count", pos, key)
+				bad++
+			}
+			return true
+		})
+	}
+	if sites == 0 {
+		t.Fatal("no SetStatusf call sites found: the scan is blind (method renamed?)")
+	}
+	if bad > 0 {
+		t.Fatalf("%d SetStatusf key problems across %d call sites", bad, sites)
+	}
+}
+
+// literalString resolves e to a string value when it is a string literal, a
+// parenthesised one, a "+" of such, or an identifier declared in known (the
+// package-level string constants collected by the scan).
+func literalString(e ast.Expr, known map[string]string) (string, bool) {
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		if x.Kind == token.STRING {
+			s, err := strconv.Unquote(x.Value)
+			return s, err == nil
+		}
+	case *ast.ParenExpr:
+		return literalString(x.X, known)
+	case *ast.Ident:
+		if v, ok := known[x.Name]; ok {
+			return v, true
+		}
+	case *ast.BinaryExpr:
+		if x.Op != token.ADD {
+			return "", false
+		}
+		a, ok := literalString(x.X, known)
+		if !ok {
+			return "", false
+		}
+		b, ok := literalString(x.Y, known)
+		if !ok {
+			return "", false
+		}
+		return a + b, true
+	}
+	return "", false
 }
 
 // TestCatalogRegistry pins the registry itself: the canonical codes are the
