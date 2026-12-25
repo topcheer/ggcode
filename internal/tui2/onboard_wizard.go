@@ -247,12 +247,16 @@ const onboardCardDesignWidth = 84
 // terminal was measured at 80 columns but drawn at 68. Only the 2 + 2 padding
 // comes off: the border is drawn in the outermost padding cells and is not
 // part of the layout (render()'s Padding assignment replaces the border bump
-// NewBox adds to the padding). A subtitle that fit 80 but wrapped at 68 (the
-// en API-key prompt is exactly 80 columns; the ja and ko ones) then drew a
-// line the card had not reserved and the hint row landed on the bottom
-// border (L2b F1 N4). With the clamped width set up front, measure and draw
-// see the same column count at every width; MaxWidth stays as the guard for
-// a width that has not caught up with a resize yet.
+// NewBox adds to the padding). A subtitle that fit 80 but wrapped at 68 then
+// drew a line the card had not reserved and the hint row landed on the bottom
+// border (L2b F1 N4). The en API-key prompt (exactly 80 columns by
+// uniseg.StringWidth - textutil.Width, what the text node measures with;
+// go-runewidth gives the same) and the ko one (71) are that case: both fit
+// the 80-column measure and wrap at the 68-column draw. The ja prompt is 88
+// - it wrapped at measure and draw alike. With
+// the clamped width set up front, measure and draw see the same column count
+// at every width; MaxWidth stays as the guard for a width that has not
+// caught up with a resize yet.
 func (w *onboardWizard) cardWidth() int {
 	screenW := w.screenW
 	if screenW <= 0 {

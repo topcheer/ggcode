@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // fmtVerb matches every fmt verb a catalog value must keep byte-identical to
@@ -382,6 +383,63 @@ func TestCatalogValuesAreNFC(t *testing.T) {
 					t.Errorf("%s: exotic space U+%04X in %q for key %q (use a plain space)", lang, r, v, k)
 					break
 				}
+			}
+		}
+	}
+}
+
+// leadingSpace is the run of whitespace at the start of s (every rune
+// unicode.IsSpace accepts) and trailingSpace the run at its end; "" when the
+// edge is not whitespace. The edge-space pin compares a value's runs with
+// its key's, so an indent's width is pinned too, not only its presence.
+func leadingSpace(s string) string {
+	return s[:len(s)-len(strings.TrimLeftFunc(s, unicode.IsSpace))]
+}
+
+func trailingSpace(s string) string {
+	return s[len(strings.TrimRightFunc(s, unicode.IsSpace)):]
+}
+
+// TestCatalogValuesHaveNoEdgeSpaces pins both edges of every catalog value in
+// all ten catalogs: the whitespace run a value starts with must be exactly
+// its key's, and the run it ends with must be nothing or the key's. Until
+// this check a value with a plain ASCII space glued to an edge passed every
+// test (#6279 review note 4): the parity test's trailing-space rule fires
+// only when the KEY ends in a space, and TestCatalogValuesAreNFC only flags
+// the exotic spaces. The keys that carry an edge space are conventions every
+// catalog - English included, which renders the key - keeps, so they pass by
+// construction and need no allowlist: a key ending in " " is a separator the
+// call site concatenates a detail onto ("Changes to " + path in dialogs.go,
+// "The image could not be read: " + reason in shell.go; zh is exempt from
+// KEEPING it, see the parity test, but a zh value that keeps it is no
+// offence), and a key starting with "  " - or with a space and the U+00B7
+// status separator - is a LAN-chat receipt row's indent
+// (cmd/ggcode/tui2_lan_notices.go) or a status-bar segment separator
+// (inbox.go, im_panel.go). No "lang\x00key" exception exists: when the check
+// landed, all 178 ASCII edge-space pairs in the ten catalogs were those two
+// conventions and none was stray - nothing to fix, nothing to allowlist. A
+// value that ever needs an edge space its key lacks is a value to fix (move
+// the space into the call site's format string), not an entry to add.
+//
+// "Space" is wider than U+0020 on purpose. TestCatalogValuesAreNFC forbids
+// U+00A0, U+2000-U+200A, U+202F and U+205F anywhere in a value; what it
+// leaves is U+3000 (the full-width space - the same typo class at the edge
+// of a zh or ja value; none in the catalogs today) and the control
+// characters, of which only the "\n\n%d of %d pending" key carries one, and
+// its values keep the key's "\n\n" in all ten catalogs. A trailing newline
+// or a U+3000 indent the key does not have is RED here as well.
+func TestCatalogValuesHaveNoEdgeSpaces(t *testing.T) {
+	all := map[string]map[string]string{"zh": zhUIStrings}
+	for _, lang := range catalogLanguages() {
+		all[lang] = langCatalog(lang)
+	}
+	for lang, cat := range all {
+		for k, v := range cat {
+			if got, want := leadingSpace(v), leadingSpace(k); got != want {
+				t.Errorf("%s: value for %q starts with %q, want the key's leading %q: %q", lang, k, got, want, v)
+			}
+			if got := trailingSpace(v); got != "" && got != trailingSpace(k) {
+				t.Errorf("%s: value for %q ends with %q, which the key does not carry: %q", lang, k, got, v)
 			}
 		}
 	}
