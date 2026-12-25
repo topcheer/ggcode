@@ -1395,7 +1395,6 @@ func Load(path string) (*Config, error) {
 	if !skipAuto {
 		loadExternalSections(cfg, path)
 	}
-	noteExplicitLimits(cfg)
 
 	cfg.expandEnvWithLookup(lookup)
 	cfg.normalizeActiveModel()
@@ -1839,73 +1838,82 @@ func noteRemovedKey(path, key, what string) {
 	removedKeyNotices.Unlock()
 }
 
-// explicitLimitNotices records the loader's notice for built-in endpoints that
-// still carry an explicit endpoint-level context window / max output after the
-// #6290 baked-limits migration dropped what it could recognise: every model on
-// such an endpoint resolves to that value instead of its own. Same contract as
-// removedKeyNotices - stderr on every Load, the startup notice once per distinct
-// text - so hot reloads neither flood nor lose it.
-var explicitLimitNotices struct {
+// limitMigrationNotices records the loader's notice for a load that dropped
+// baked endpoint limits (see mergeEndpointConfig): stderr on every such load,
+// the startup notice once per distinct text, like removedKeyNotices. A load
+// that drops nothing is silent, so the notice never becomes a per-command
+// nag - the migration is one-shot (limitsMarkerPath).
+var limitMigrationNotices struct {
 	sync.Mutex
 	notes []string
 	seen  map[string]bool
 }
 
-// ExplicitLimitNotices returns the explicit-limits notices recorded so far
-// and clears them, so a front end consumes each notice once.
-func ExplicitLimitNotices() []string {
-	explicitLimitNotices.Lock()
-	defer explicitLimitNotices.Unlock()
-	out := append([]string(nil), explicitLimitNotices.notes...)
-	explicitLimitNotices.notes = nil
+// LimitMigrationNotices returns the baked-limits migration notices recorded
+// so far and clears them, so a front end consumes each notice once.
+func LimitMigrationNotices() []string {
+	limitMigrationNotices.Lock()
+	defer limitMigrationNotices.Unlock()
+	out := append([]string(nil), limitMigrationNotices.notes...)
+	limitMigrationNotices.notes = nil
 	return out
 }
 
-// noteExplicitLimits lists the built-in endpoints whose loaded config carries
-// an endpoint-level context window / max output. Built-in endpoints are
-// automatic since #6290, so such a value pins every model on the endpoint to
-// it; most of them are bakes older builds persisted that the load-time
-// migration cannot tell from a deliberate cap. At most three are named so the
-// line stays readable; the rest are counted.
-func noteExplicitLimits(cfg *Config) {
-	if cfg == nil {
-		return
-	}
-	defaults := DefaultConfig().Vendors
-	var items []string
-	for vName, vc := range cfg.Vendors {
+// noteLimitMigration reports what a migrating load dropped (external values
+// that no longer reach the merged config) and, in the same line, the built-in
+// endpoints that still carry an explicit limit after it - hand-tuned values,
+// or bakes whose table row has since changed, which cannot be told apart. At
+// most three of each are named; the rest are counted. Nothing dropped means
+// no notice.
+func noteLimitMigration(defaults, external, merged map[string]VendorConfig) {
+	var dropped, staying []string
+	for vName, vc := range external {
 		for eName, ep := range vc.Endpoints {
-			if ep.ContextWindow <= 0 && ep.MaxTokens <= 0 {
-				continue
-			}
 			d, builtin := defaults[vName].Endpoints[eName]
 			if !builtin || d.ContextWindow > 0 || d.MaxTokens > 0 {
 				continue // custom endpoints, and defaults that pin a real ceiling
 			}
-			items = append(items, fmt.Sprintf("%s/%s: %d / %d", vName, eName, ep.ContextWindow, ep.MaxTokens))
+			m := merged[vName].Endpoints[eName]
+			cwDropped := ep.ContextWindow > 0 && m.ContextWindow == 0
+			mtDropped := ep.MaxTokens > 0 && m.MaxTokens == 0
+			if cwDropped || mtDropped {
+				dropped = append(dropped, fmt.Sprintf("%s/%s (%d / %d -> %d / %d)", vName, eName, ep.ContextWindow, ep.MaxTokens, m.ContextWindow, m.MaxTokens))
+			}
+			if m.ContextWindow > 0 || m.MaxTokens > 0 {
+				staying = append(staying, fmt.Sprintf("%s/%s: %d / %d", vName, eName, m.ContextWindow, m.MaxTokens))
+			}
 		}
 	}
-	if len(items) == 0 {
+	if len(dropped) == 0 {
 		return
 	}
-	sort.Strings(items)
-	shown, more := items, ""
-	if len(items) > 3 {
-		shown, more = items[:3], fmt.Sprintf(" and %d more", len(items)-3)
+	sort.Strings(dropped)
+	sort.Strings(staying)
+	notice := fmt.Sprintf("config: dropped the context window / max output an earlier build baked into %d built-in endpoint(s) (%s); vendors.yaml is rewritten without them on this start",
+		len(dropped), strings.Join(headOf(dropped, 3), ", "))
+	if len(staying) > 0 {
+		notice += fmt.Sprintf("; %d built-in endpoint(s) still carry explicit limits (%s) - set them to 0 in /connect (Limits) to return to automatic",
+			len(staying), strings.Join(headOf(staying, 3), ", "))
 	}
-	notice := fmt.Sprintf("%d built-in endpoint(s) carry an explicit context window / max output (%s%s); every model on them resolves to those limits instead of its own - set them to 0 in /connect (Limits) to return to automatic",
-		len(items), strings.Join(shown, ", "), more)
 	debug.Log("config", "%s", notice)
 	fmt.Fprintf(os.Stderr, "warning: %s\n", notice)
-	explicitLimitNotices.Lock()
-	if explicitLimitNotices.seen == nil {
-		explicitLimitNotices.seen = make(map[string]bool)
+	limitMigrationNotices.Lock()
+	if limitMigrationNotices.seen == nil {
+		limitMigrationNotices.seen = make(map[string]bool)
 	}
-	if !explicitLimitNotices.seen[notice] {
-		explicitLimitNotices.seen[notice] = true
-		explicitLimitNotices.notes = append(explicitLimitNotices.notes, notice)
+	if !limitMigrationNotices.seen[notice] {
+		limitMigrationNotices.seen[notice] = true
+		limitMigrationNotices.notes = append(limitMigrationNotices.notes, notice)
 	}
-	explicitLimitNotices.Unlock()
+	limitMigrationNotices.Unlock()
+}
+
+// headOf returns the first n items, appending "and K more" for the rest.
+func headOf(items []string, n int) []string {
+	if len(items) <= n {
+		return items
+	}
+	return append(append([]string(nil), items[:n]...), fmt.Sprintf("and %d more", len(items)-n))
 }
 
 func hasLegacyProviderKeys(raw map[string]interface{}) bool {
