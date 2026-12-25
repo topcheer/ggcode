@@ -506,6 +506,11 @@ var zhUIStrings = map[string]string{
 	"Thinking…":             "思考中…",
 	"SUPERVISED":            "监督",
 	"BYPASS":                "绕过",
+	// Queue-naming status lines (F5, #6293 review note 7): SetStatusf renders
+	// the queued count into the verb at draw time, so a live /lang switch
+	// re-translates the line and keeps the count.
+	"Waiting · %d queued":     "等待中 · 已排队 %d 条",
+	"Interrupted · %d queued": "已中断 · 已排队 %d 条",
 	"Auth failed - check your API key or run /model to switch provider.":      "认证失败 - 请检查 API Key，或运行 /model 切换服务商。",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "触发速率/额度限制 - 请稍后重试，/model 切换模型，或 /retry 重试。",
 	"Context window exceeded - run /compact or start a new session.":          "上下文窗口已满 - 运行 /compact 压缩，或新建会话。",

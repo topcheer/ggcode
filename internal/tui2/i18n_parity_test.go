@@ -198,7 +198,10 @@ func TestCatalogKeyParity(t *testing.T) {
 // hints, the workspace label) fell back silently because parity checks the
 // catalogs against each other, never against the call sites. Non-literal
 // arguments (constants such as composerIdlePlaceholder, variables) are pinned
-// by their own tests.
+// by their own tests. SetStatusf("literal", n) is held to the same rule (F5):
+// its contract is an exact catalog key whose %d verb takes the count, so a
+// key the zh catalog lacks renders English in every language - the state the
+// two queue-naming lines were in before #6293 review note 7 was fixed.
 func TestTrUILiteralsAreCatalogued(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -222,7 +225,7 @@ func TestTrUILiteralsAreCatalogued(t *testing.T) {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || (sel.Sel.Name != "trUI" && sel.Sel.Name != "tr") {
+			if !ok || (sel.Sel.Name != "trUI" && sel.Sel.Name != "tr" && sel.Sel.Name != "SetStatusf") {
 				return true
 			}
 			lit, ok := call.Args[0].(*ast.BasicLit)
@@ -242,10 +245,10 @@ func TestTrUILiteralsAreCatalogued(t *testing.T) {
 	}
 	sort.Strings(missing)
 	for _, m := range missing {
-		t.Errorf("trUI / wizard tr literal is not a catalog key: %s", m)
+		t.Errorf("trUI / wizard tr / SetStatusf literal is not a catalog key: %s", m)
 	}
 	if len(missing) > 0 {
-		t.Fatalf("%d uncatalogued trUI / wizard tr literals (add the key to all ten catalogs)", len(missing))
+		t.Fatalf("%d uncatalogued trUI / wizard tr / SetStatusf literals (add the key to all ten catalogs)", len(missing))
 	}
 }
 
@@ -471,6 +474,18 @@ func TestCatalogValuesHaveNoEdgeSpaces(t *testing.T) {
 // the check to the typo class without a per-character list, and a value that
 // ever needs a control character its key lacks is a value to fix (move it
 // into the call site's format string), not an entry to allow.
+//
+// F5 (#6292 cross-review): for "\n" the COUNT is pinned too, against the
+// key's. The presence rule let a translation re-wrap a help block into a
+// different number of lines, or drop one, unnoticed; the census at the F5
+// base (cd1aaf78d) found every one of the six multi-line keys keeping its
+// key's count in all ten catalogs - 6, 3, 3, 2, 2 and 2 newlines, 18 per
+// catalog, 180 across the ten - and no stray newline under a single-line
+// key, so the count is already the contract every catalog honours and is
+// pinned as one. Every other control character keeps the presence rule:
+// none is in the catalogs, so there is nothing to count. Mutations: add a
+// "\n" inside a multi-line value, or drop one -> RED naming lang / key with
+// both counts; the "\n\n%d of %d pending" values (2 each) stay GREEN.
 func TestCatalogValuesHaveNoStrayControlChars(t *testing.T) {
 	all := map[string]map[string]string{"zh": zhUIStrings}
 	for _, lang := range catalogLanguages() {
@@ -483,6 +498,9 @@ func TestCatalogValuesHaveNoStrayControlChars(t *testing.T) {
 					t.Errorf("%s: value for %q carries control char %q the key does not: %q", lang, k, string(r), v)
 					break
 				}
+			}
+			if got, want := strings.Count(v, "\n"), strings.Count(k, "\n"); got != want {
+				t.Errorf("%s: value for %q has %d newlines, want the key's %d: %q", lang, k, got, want, v)
 			}
 		}
 	}
