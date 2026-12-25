@@ -148,6 +148,19 @@ type Entry struct {
 	ChatKind     string
 	ChatTarget   string
 
+	// Origin is the structured source of a user turn (provider.Message.Origin:
+	// humanTurnOrigin for the user's own words, "" for unknown or
+	// machine-written). It is a hint for the presentation split only
+	// (user_turn_segments.go); nothing else reads it.
+	Origin string
+
+	// segs memoizes the presentation split of a user turn (userSegments),
+	// keyed on the text and origin it was computed from.
+	segs    []userSegment
+	segText string
+	segOrig string
+	segOK   bool
+
 	imageScanSeen map[string]bool
 
 	// toolBody memoizes the width-independent expanded-body plan for EntryTool
@@ -175,6 +188,26 @@ func wrappedHeight(text string, width int, mode textutil.Mode) int {
 		return 1
 	}
 	return len(lines)
+}
+
+// newPlainBodyNode is a message body as plain text: the word-wrapped text
+// widget, every "\n" a line - what user and system rows drew before markdown
+// and what a body without markdown syntax still draws (rendersAsMarkdown).
+func newPlainBodyNode(id, text string, fg core.Color) *core.Node {
+	body := widgets.NewText(id, widgets.TextOptions{
+		Text:  text,
+		Style: core.Style{Fg: fg},
+		Wrap:  textutil.WrapWord,
+	})
+	return body.Node
+}
+
+// systemBodyIsMarkdown reports whether an EntrySystem row's body renders as
+// markdown: free text that carries markdown syntax. Status notices are plain,
+// and so is markdown-free free text (its line breaks are kept). The height
+// model (entryBodyHeight) and the draw (buildEntryRow) both ask this.
+func (e *Entry) systemBodyIsMarkdown() bool {
+	return e.Kind == EntrySystem && !e.notice && rendersAsMarkdown(e.Text)
 }
 
 func truncateToolText(s string) string {
@@ -382,12 +415,64 @@ func (s *Shell) entryHeader(e *Entry) string {
 	return ""
 }
 
+// entryBodyHeight is the transcript's height model: the number of content
+// rows a body renders to at content width cw. Which bodies are markdown -
+// and therefore measured with the markdown model - follows one rule:
+//
+//   - EntryAssistant, EntryReasoning (expanded), EntrySubagent (expanded) and
+//     EntryUser are model- or user-authored prose: lists, code, tables and
+//     links get the same rendering whoever wrote them. A user turn is
+//     markdown whatever its source (typed, queued, restored history,
+//     mobile/IM/LAN-chat/cron-injected), so a pasted `*`/`_` shows emphasis -
+//     the same contract as assistant text.
+//   - EntrySystem free text (durable rows: the autopilot end-of-run summary,
+//     turn digests, skill previews, bug reports, verification lines) is
+//     markdown in the muted system tone.
+//   - A user or free-text system body that carries NO markdown syntax is plain
+//     text instead (rendersAsMarkdown, markdown_syntax.go): the parser joins
+//     the single newlines inside a paragraph, so a typed command list or a
+//     pasted log rendered as markdown would come out as one run-on row. The
+//     rule is deliberately conservative - a block construct (fence, list,
+//     heading, quote, table, rule, HTML block) makes the body markdown;
+//     inline-only markdown (a backtick, a link, emphasis) does so only when
+//     the text has no soft break to lose; everything else keeps its line
+//     breaks. The tool-row message preview (toolBodyMarkdown) follows the
+//     same rule.
+//   - Plain text, measured as word-wrapped lines: transient notices (notice
+//     rows - appendSystemNotice's provider/agent status lines, rewritten in
+//     place) are short status sentences, and re-parsing markdown on every
+//     rewrite of a fast-moving status line is churn without benefit;
+//     EntryError (error text byte-exact), EntryShell (raw command output) and
+//     the headers (single truncated lines) must read exactly as written.
+//
+// buildEntryRow draws each kind with the widget this model measures, so the
+// two must change together.
 func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 	if e == nil {
 		return 0
 	}
 	switch e.Kind {
-	case EntryUser, EntrySystem, EntryError:
+	case EntryUser:
+		// Rendered as markdown like assistant text (user turn, whatever its
+		// source) or, without markdown syntax, as plain text; harness-injected
+		// stretches in the muted tone (see user_turn_segments.go) - measured
+		// the same way each.
+		h := s.userBodyHeight(e, cw)
+		if h < 1 {
+			h = 1
+		}
+		return h
+	case EntrySystem:
+		if !e.systemBodyIsMarkdown() {
+			return wrappedHeight(e.Text, cw, textutil.WrapWord)
+		}
+		// Free text rendered as markdown (muted tone), so it measures the same way.
+		h := s.markdownHeightWithTablesOpts(e.Text, cw, s.mutedMarkdownOpts)
+		if h < 1 {
+			h = 1
+		}
+		return h
+	case EntryError:
 		return wrappedHeight(e.Text, cw, textutil.WrapWord)
 	case EntryAssistant:
 		h := s.markdownHeightWithTables(e.Text, cw)
@@ -468,6 +553,11 @@ func (s *Shell) entryRoleColor(e *Entry) core.Color {
 		}
 		if e.Queued {
 			return th.Warning
+		}
+		// A stored turn that is entirely harness-authored keeps the user arrow
+		// (it still marks the turn the run acted on) but muted, like the body.
+		if e.fullyInjected() {
+			return th.Muted
 		}
 		return th.Accent
 	case EntryAssistant:
@@ -689,27 +779,32 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 	add := func(n *core.Node) { content.AddChild(n) }
 	switch e.Kind {
 	case EntryUser:
-		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
-			Text:  e.Text,
-			Style: core.Style{Fg: th.Text},
-			Wrap:  textutil.WrapWord,
-		})
-		add(body.Node)
+		// The user's words are markdown too - lists, pasted code, links - from
+		// every source that lands in a user row (typed, queued, restored
+		// history, mobile/IM/LAN-chat/cron-injected prompts), in the same
+		// prose tone as assistant text: full-contrast body, accent headings and
+		// bullets, highlighted code. Stretches the harness injected into the
+		// stored turn render muted behind a left rule (user_turn_segments.go).
+		// e.Text stays the raw message; export, /find and the transcript tail
+		// read that, never the rendered widget.
+		add(s.userBodyNode(row.ID+".body", e))
 	case EntryAssistant:
 		add(s.newMarkdownNode(row.ID+".body", e.Text))
 	case EntryReasoning:
 		if e.Expanded {
 			// Thinking is model-authored markdown (lists, code, emphasis); it
 			// is only toned down, never rendered as one italic block.
-			add(s.newMarkdownNodeWith(row.ID+".body", e.Text, s.reasoningMarkdownOpts))
+			add(s.newMarkdownNodeWith(row.ID+".body", e.Text, s.mutedMarkdownOpts))
 		}
 	case EntrySystem:
-		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
-			Text:  e.Text,
-			Style: core.Style{Fg: th.Muted},
-			Wrap:  textutil.WrapWord,
-		})
-		add(body.Node)
+		if !e.systemBodyIsMarkdown() {
+			// A status notice, or free text without markdown syntax: plain muted
+			// text, line breaks kept (see entryBodyHeight).
+			add(newPlainBodyNode(row.ID+".body", e.Text, th.Muted))
+			break
+		}
+		// Free text with markdown syntax: markdown in the muted system tone.
+		add(s.newMarkdownNodeWith(row.ID+".body", e.Text, s.mutedMarkdownOpts))
 	case EntryShell:
 		body := widgets.NewText(row.ID+".shell", widgets.TextOptions{
 			Text:  e.ShellOutput,

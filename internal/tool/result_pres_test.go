@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -442,6 +443,65 @@ func TestArgBlocksLangAndDiff(t *testing.T) {
 	for _, b := range blocks {
 		if b.Kind == BlockCode {
 			t.Fatalf("short fields must not produce code blocks: %v", blockKinds(blocks))
+		}
+	}
+}
+
+// TestArgBlocksProseBodyIsMarkdown: a long prose argument (lanchat
+// send_message / report_to_leader `message`, spawn_agent `task`,
+// swarm_task_create `description`, cron_create `prompt`, team_review `note`)
+// keeps its "Label <dot> <size>" summary line and becomes a markdown block
+// with the body verbatim; content keys keep their code block and short
+// values stay inline. Mutations: drop Markdown from stringField -> RED (the
+// message is a plain BlockText); mark content as prose -> RED.
+func TestArgBlocksProseBodyIsMarkdown(t *testing.T) {
+	message := "Please:\n\n- render `rows` as markdown\n- keep the **queued** header\n\n```go\nadd(node)\n```"
+	for _, key := range []string{"message", "task", "prompt", "note", "question", "description"} {
+		raw, _ := json.Marshal(map[string]string{key: message})
+		// `description` is the row header for ordinary tools (and dropped there);
+		// swarm_task_create has a special label and keeps the contract as a body
+		// when a subject names the task (without one it becomes the header).
+		tool := "lanchat"
+		if key == "description" {
+			tool = "swarm_task_create"
+			raw, _ = json.Marshal(map[string]string{key: message, "subject": "Render rows as markdown"})
+		}
+		fields := DescribeToolArgs(tool, string(raw))
+		var prose *ArgField
+		for i := range fields {
+			if fields[i].Markdown {
+				prose = &fields[i]
+			}
+		}
+		if prose == nil {
+			t.Fatalf("%s: fields = %+v, want a markdown prose field", key, fields)
+		}
+		blocks := ArgBlocks(fields)
+		found := false
+		for i, b := range blocks {
+			if b.Kind == BlockMarkdown {
+				found = i > 0 && blocks[i-1].Kind == BlockRich && b.Text == message && firstSpanText(blocks[i-1]) != ""
+			}
+		}
+		if !found {
+			t.Fatalf("%s: blocks = %v, want summary line + markdown body", key, blockKinds(blocks))
+		}
+	}
+	// Content keeps its code treatment; a short prose value stays inline.
+	fields := DescribeToolArgs("write_file", `{"path":"/x/main.go","content":"package main\n\nfunc main() {}\n// long enough to exceed the inline limit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"}`)
+	for _, f := range fields {
+		if f.Markdown {
+			t.Fatalf("content must not be prose: %+v", f)
+		}
+	}
+	blocks := ArgBlocks(fields)
+	if blocks[len(blocks)-1].Kind != BlockCode {
+		t.Fatalf("content blocks: %v", blockKinds(blocks))
+	}
+	fields = DescribeToolArgs("send_message", `{"to":"tm-2","message":"short note"}`)
+	for _, b := range ArgBlocks(fields) {
+		if b.Kind == BlockMarkdown {
+			t.Fatalf("a short message must stay inline: %v", blockKinds(blocks))
 		}
 	}
 }

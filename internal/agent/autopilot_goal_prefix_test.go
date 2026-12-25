@@ -93,7 +93,7 @@ func TestAutopilotGoalRidesTurnContextTail(t *testing.T) {
 	// Not change-gated: every user turn while the goal is open carries it.
 	for _, prompt := range []string{"first", "second"} {
 		got := a.renderVolatileTurnContext(prompt)
-		if !strings.HasPrefix(got, volatileTurnContextHeader) {
+		if !strings.HasPrefix(got, VolatileTurnContextHeader) {
 			t.Fatalf("prompt %q: tail block missing the volatile header: %q", prompt, got)
 		}
 		if !strings.Contains(got, autopilotGoalTailHeading) || !strings.Contains(got, "migrate the config loader") {
@@ -192,7 +192,7 @@ func TestAutopilotGoalCrossesRunBoundaryWithoutHeadRewrite(t *testing.T) {
 	if turn == "" {
 		t.Fatalf("second user turn not found in the context")
 	}
-	if !strings.Contains(turn, volatileTurnContextHeader) || !strings.Contains(turn, autopilotGoalTailHeading) || !strings.Contains(turn, "tidy the docs") {
+	if !strings.Contains(turn, VolatileTurnContextHeader) || !strings.Contains(turn, autopilotGoalTailHeading) || !strings.Contains(turn, "tidy the docs") {
 		t.Fatalf("second user turn does not carry the goal in its tail: %q", turn)
 	}
 }

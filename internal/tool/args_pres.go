@@ -44,6 +44,12 @@ type ArgField struct {
 	// Lang is the CodeBlock language for a Long/Code body ("json" for nested
 	// values, "sh" for commands, a file language for content); empty means plain.
 	Lang string
+	// Markdown marks a Long body that is prose written for a reader (a message
+	// to a teammate or a chat, a task brief, a prompt to run later) rather than
+	// content: a renderer draws it as markdown so backticks, lists, links and
+	// paragraph breaks read as written. Set by proseArgKeys; never set together
+	// with Lang.
+	Markdown bool
 }
 
 // Line is the one-line form of the field: "Pattern  needle",
@@ -166,6 +172,17 @@ var argLangs = map[string]string{
 	"cron": "sh", "regex": "go",
 }
 
+// proseArgKeys are long-text argument keys whose body is prose the model wrote
+// for a reader rather than content: lanchat / send_message / report_to_leader
+// `message`, spawn_agent `task`, swarm_task_create `description`, cron_create
+// / delegate / llm_call `prompt`, team_review `note`. Their long bodies carry
+// markdown (backticked names, bulleted contracts, links, paragraph breaks) and
+// used to run on as one plain block with the markers visible. Content keys
+// (command, code, content, ...) keep their code treatment.
+var proseArgKeys = map[string]bool{
+	"message": true, "task": true, "description": true, "prompt": true, "note": true, "question": true,
+}
+
 func stringField(key, label, s string) ArgField {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -181,7 +198,7 @@ func stringField(key, label, s string) ArgField {
 	if lang == "" && key == "content" && IsUnifiedDiff(s) {
 		lang = "diff"
 	}
-	return ArgField{Key: key, Label: label, Value: textSummary(s), Body: s, Kind: ArgFieldLong, Lang: lang}
+	return ArgField{Key: key, Label: label, Value: textSummary(s), Body: s, Kind: ArgFieldLong, Lang: lang, Markdown: lang == "" && proseArgKeys[key]}
 }
 
 // listField joins short string lists inline and renders longer ones as a

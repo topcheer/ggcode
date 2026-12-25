@@ -265,11 +265,20 @@ func (s *Shell) newMarkdownNodeWith(id, text string, opts func(string) widgets.M
 }
 
 // markdownHeightWithTables returns the rendered height at width, matching
-// newMarkdownNode's segment layout.
+// newMarkdownNode's segment layout for the assistant option set.
 func (s *Shell) markdownHeightWithTables(text string, width int) int {
+	return s.markdownHeightWithTablesOpts(text, width, s.markdownOpts)
+}
+
+// markdownHeightWithTablesOpts is markdownHeightWithTables for a row rendered
+// with newMarkdownNodeWith and the same options builder: every segment is
+// measured with the options its widget draws with, so a row's height model and
+// its rendered height cannot disagree (code block padding, gutter and wrap
+// settings all live in the options).
+func (s *Shell) markdownHeightWithTablesOpts(text string, width int, opts func(string) widgets.MarkdownOptions) int {
 	segs := splitMarkdownTables(text)
 	if !hasMarkdownTables(segs) {
-		return widgets.MarkdownHeight(text, width, s.markdownOpts(text))
+		return widgets.MarkdownHeight(text, width, opts(text))
 	}
 	total := 0
 	for i, seg := range segs {
@@ -288,7 +297,7 @@ func (s *Shell) markdownHeightWithTables(text string, width int) int {
 		if strings.TrimSpace(seg.text) == "" {
 			continue
 		}
-		total += widgets.MarkdownHeight(seg.text, width, s.markdownOpts(seg.text))
+		total += widgets.MarkdownHeight(seg.text, width, opts(seg.text))
 	}
 	if total < 1 {
 		total = 1

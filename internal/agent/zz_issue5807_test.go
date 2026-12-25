@@ -68,7 +68,7 @@ func TestIssue5807HeadByteStableAcrossIntents(t *testing.T) {
 	if !strings.Contains(vol1, "PEER ALERT") || !strings.Contains(vol2, "PEER ALERT") {
 		t.Fatal("injector output must ride the volatile turn context")
 	}
-	if !strings.HasPrefix(vol1, volatileTurnContextHeader) {
+	if !strings.HasPrefix(vol1, VolatileTurnContextHeader) {
 		t.Fatalf("volatile context must be delimited by the turn-context header:\n%s", vol1)
 	}
 
@@ -89,7 +89,7 @@ func TestIssue5807HeadByteStableAcrossIntents(t *testing.T) {
 	if !strings.Contains(headText, "BASE PROMPT") || !strings.Contains(headText, "Current date/time: ") {
 		t.Fatalf("stable head lost base/temporal segments:\n%.300s", headText)
 	}
-	for _, forbidden := range []string{"PEER ALERT", "RULE-FOR-TEST-INTENT-A", "RULE-FOR-REFACTOR-INTENT-A", volatileTurnContextHeader} {
+	for _, forbidden := range []string{"PEER ALERT", "RULE-FOR-TEST-INTENT-A", "RULE-FOR-REFACTOR-INTENT-A", VolatileTurnContextHeader} {
 		if strings.Contains(headText, forbidden) {
 			t.Fatalf("stable head must not carry per-prompt segment %q (#5807)", forbidden)
 		}

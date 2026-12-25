@@ -61,6 +61,9 @@ const (
 	// BlockOutput is tool output in a panel: styled lines on a background, like
 	// a terminal transcript (command/console output, generic text results).
 	BlockOutput
+	// BlockMarkdown is prose the model wrote for a reader (a message, a task
+	// brief): Text is the raw markdown and a renderer draws it as such.
+	BlockMarkdown
 )
 
 // Align mirrors the renderer's column alignment without importing it.
@@ -189,6 +192,10 @@ func ArgBlocks(fields []ArgField) []PresBlock {
 				lang = langForPath(path)
 			}
 			switch {
+			case f.Markdown:
+				// A prose body keeps its summary line above and renders as markdown:
+				// backticks, lists, links and paragraph breaks as written.
+				out = append(out, PresBlock{Kind: BlockMarkdown, Text: f.Body})
 			case lang == "diff", f.Kind == ArgFieldLong && f.Lang == "" && IsUnifiedDiff(f.Body) && f.Key == "content":
 				out = append(out, PresBlock{Kind: BlockDiff, Text: f.Body})
 			case lang != "":

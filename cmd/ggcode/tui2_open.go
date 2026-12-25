@@ -2662,7 +2662,9 @@ func messagesFromSession(ses *session.Session) []tui2.Message {
 			}
 			if m.Role == "user" {
 				if text := strings.TrimSpace(strings.Join(textParts, "\n\n")); text != "" {
-					out = append(out, tui2.Message{Role: "user", Text: text})
+					// Origin rides along so the transcript can tell the user's
+					// own words from a machine-written turn (tui2 user_turn_segments.go).
+					out = append(out, tui2.Message{Role: "user", Text: text, Origin: m.Origin})
 				}
 			}
 		}
