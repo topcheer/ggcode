@@ -318,13 +318,17 @@ func (c *InteractiveRuntimeCore) Close() {
 // wrapped around the agent SetConfigAgent bound (GGCODE_LLM_TAPE=record:...):
 // the current one and the ones earlier applies retired on the agent (F2 #6274
 // note 3). Until this the only owner that released them was the desktop bridge
-// (CloseLLMTape at ChatBridge.Close); the CLI front-ends - pipe, TUI, daemon,
-// ACP - defer this Close and never called CloseLLMTape, so in record mode the
-// retired list grew by one provider with an open handle per switch for the
-// life of the process (#6280 review note 5). Close is the right owner: it is
-// the front-end's final teardown, nothing runs on the agent after it, and
-// ReleaseForRebuild has already stopped the MCP manager - the core's own
-// consumer of the agent's provider (samplingProvider). A sub-agent still
+// (CloseLLMTape at ChatBridge.Close); the CLI front-ends that bind their
+// agent to the core - pipe, TUI and daemon (SetConfigAgent callers: pipe.go,
+// root.go, daemon.go) - defer this Close and never called CloseLLMTape, so in
+// record mode the retired list grew by one provider with an open handle per
+// switch for the life of the process (#6280 review note 5). The ACP
+// front-end builds a core without SetConfigAgent (acp.go), so it has no
+// configAgent and this release is a no-op there - its record tapes are still
+// released only by process exit (unchanged, follow-up). Close is the right
+// owner: it is the front-end's final teardown, nothing runs on the agent after
+// it, and ReleaseForRebuild has already stopped the MCP manager - the core's
+// own consumer of the agent's provider (samplingProvider). A sub-agent still
 // winding down at exit loses nothing but its last recorded entries:
 // TapeProvider.Close is mutex-guarded and a later append returns early. Not
 // in ReleaseForRebuild: the desktop rebuilds the core under a live agent
