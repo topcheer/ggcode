@@ -3971,10 +3971,16 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		wireOpenTUIToolProgress(ag, sh)
 		_ = registry.Register(toolpkg.TaskOutputTool{Provider: deps.subMgr})
 		_ = registry.Register(spawn)
+		// llm_call's rounds bypass the agent loop, so the loop's usage accounting
+		// never sees them: same delegated sink as spawn / use_named_agent above
+		// (#6292 review note f).
 		_ = registry.Register(toolpkg.LLMCallTool{
 			Provider:       deps.prov,
 			ProviderGetter: providerGetter,
 			WorkingDir:     workingDir,
+			OnUsage: func(usage provider.TokenUsage) {
+				openTUIRecordDelegatedUsage(backend, ag, usage, "subagent")
+			},
 		})
 		_ = registry.Register(toolpkg.WaitAgentTool{Manager: deps.subMgr, ParentModel: spawnModel, CascadeHints: cascadeHints})
 		_ = registry.Register(toolpkg.ListAgentsTool{Manager: deps.subMgr, ParentModel: spawnModel, CascadeHints: cascadeHints})
