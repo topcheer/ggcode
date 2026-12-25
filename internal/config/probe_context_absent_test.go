@@ -12,7 +12,7 @@ import (
 // turns red the moment the key comes back anywhere in the Config tree, on
 // either surface:
 //   - serialization: a json or js tag named probe_context, on ANY field -
-//     the desktop settings model is generated from the json tags, so a
+//     the Config tree is JSON-serialized for the desktop (json tags), so a
 //     json-only revival would reach users even where the YAML loader cannot
 //     see the field (yaml:"-");
 //   - loading: a yaml tag named probe_context, or the Go field name itself,
