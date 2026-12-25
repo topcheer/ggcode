@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -208,6 +209,113 @@ func TestUpdateStatusFollowsALiveLanguageSwitch(t *testing.T) {
 	if got, want := uiEval(t, app, func() string { return sh.statusText.Value }), zhUIStrings["Update failed"]; got != want {
 		t.Fatalf("status after the switch back to zh = %q, want %q", got, want)
 	}
+}
+
+// The update *panel* path (OpenUpdateReview -> Confirm) sets the same kind of
+// exact-key status lines - "Downloading update…" at the click, "Update prepared"
+// or "Update failed" when the off-UI-thread apply lands (update_panel.go) - and
+// passed them through an inner s.trUI as lifecycle.go used to (F3 #6280 note
+// 2): in a non-English shell statusRaw then held the translated text, which
+// SetLanguage cannot re-translate, so a live /lang switch during or after an
+// update left the line in the old language. The two neighbours keep their trUI
+// on purpose: the failure toast (toast() renders verbatim) and the
+// "Update failed: %s" entry (formatted after translating).
+//
+// Pinned on the live switch. The apply hook runs off the UI thread here, so it
+// only parks on a gate; the test switches the language on the UI goroutine
+// while the download line is up and after each landing line, and reads raw and
+// rendered text through uiEval. Mutation: the inner trUI back at "Downloading
+// update…" -> RED "download line in flight" (raw "正在下载更新…"); at "Update
+// prepared" -> RED "prepared line in ja" (raw "更新の準備ができました"); at
+// "Update failed" -> RED "failed line in zh" (raw "更新失败") - each time the
+// raw key is the translated text, which SetLanguage cannot re-translate.
+func TestUpdatePanelStatusFollowsALiveLanguageSwitch(t *testing.T) {
+	for lang, cat := range catalogs {
+		for _, key := range []string{"Downloading update…", "Update prepared"} {
+			once := cat[key]
+			if once == "" || once == key {
+				t.Fatalf("%s catalog has no translation for %q", lang, key)
+			}
+			if twice := cat[once]; twice != "" {
+				t.Errorf("%s: %q translates twice (%q is itself a key -> %q): dropping the inner trUI would not be byte-identical", lang, key, once, twice)
+			}
+		}
+	}
+	type line struct{ raw, text string }
+	begun := make(chan struct{}, 1) // the apply began (off the UI thread): the download line is up
+	release := make(chan struct{})  // the test has read the line and switched: the apply may land
+	var releaseOnce sync.Once
+	letFinish := func() { releaseOnce.Do(func() { close(release) }) }
+	var failApply atomic.Bool
+	sim := newSim(t, 100, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	sh := New(Options{
+		App: app, SessionName: "panel-status-lang", Backend: &fakeBackend{}, Language: "zh",
+		OnUpdateReview: func() (UpdateReview, error) {
+			return UpdateReview{CurrentVersion: "v1.0.0", LatestVersion: "v1.1.0", HasUpdate: true}, nil
+		},
+		OnUpdateApply: func() (string, error) {
+			begun <- struct{}{}
+			<-release
+			if failApply.Load() {
+				return "", errors.New("download: 503")
+			}
+			return "updated to v1.1.0", nil
+		},
+	})
+	stop := startRun(t, app)
+	defer stop()
+	// Deferred after stop, so it runs first: on a failure path the apply must not
+	// stay parked on the gate (the UI goroutine would never reach Quit).
+	defer letFinish()
+	waitStripped(t, app, sim, zhUIStrings["Ask a question or describe a task"])
+	readLine := func() line {
+		return uiEval(t, app, func() line { return line{raw: sh.statusRaw, text: sh.statusText.Value} })
+	}
+	switchLang := func(lang string) { uiEval(t, app, func() bool { sh.SetLanguage(lang); return true }) }
+	wantLine := func(what, raw, text string) {
+		t.Helper()
+		if got := readLine(); got.raw != raw || got.text != text {
+			t.Fatalf("%s = raw %q / text %q, want raw %q and text %q", what, got.raw, got.text, raw, text)
+		}
+	}
+	confirm := func() {
+		t.Helper()
+		typeAndEnter(sim, "/update")
+		waitForUI(t, app, "update panel", func() bool { return sh.updatePanel != nil })
+		// The action label is catalogued too: look it up in the shell's language.
+		label := uiEval(t, app, func() string { return sh.trUI("Confirm") })
+		if found, _ := clickPanelAction(t, app, sh.updatePanel, label); !found {
+			t.Fatal("update panel has no Confirm action")
+		}
+	}
+
+	// Round 1, zh -> ja while the download line is up: the click's
+	// "Downloading update…" and the success landing's "Update prepared".
+	confirm()
+	select {
+	case <-begun:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for the apply to begin")
+	}
+	wantLine("download line in flight", "Downloading update…", zhUIStrings["Downloading update…"])
+	switchLang("ja")
+	wantLine("download line after the switch to ja", "Downloading update…", jaUIStrings["Downloading update…"])
+	letFinish()
+	waitForUI(t, app, "update prepared landing", func() bool { return sh.updatePanel == nil && lastEntryIs(sh, EntrySystem, "updated to v1.1.0") })
+	wantLine("prepared line in ja", "Update prepared", jaUIStrings["Update prepared"])
+	switchLang("zh")
+	wantLine("prepared line after the switch back to zh", "Update prepared", zhUIStrings["Update prepared"])
+
+	// Round 2, zh -> ja after the failure lands: the failure landing's
+	// "Update failed" (the gate is already open, so this apply returns at once).
+	failApply.Store(true)
+	focusComposer(t, app, sim, sh)
+	confirm()
+	waitForUI(t, app, "update failed landing", func() bool { return sh.updatePanel == nil && lastEntryIs(sh, EntryError, "download: 503") })
+	wantLine("failed line in zh", "Update failed", zhUIStrings["Update failed"])
+	switchLang("ja")
+	wantLine("failed line after the switch to ja", "Update failed", jaUIStrings["Update failed"])
 }
 
 // The two /branch guard toasts (branches.go) render through trUI (F1 NB6):

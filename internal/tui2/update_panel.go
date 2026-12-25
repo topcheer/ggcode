@@ -60,7 +60,12 @@ func (s *Shell) OpenUpdateReview(review UpdateReview) {
 					}
 					apply := s.opts.OnUpdateApply
 					pl.close()
-					s.SetStatus(s.trUI("Downloading update…"))
+					// Exact catalog keys: SetStatus translates them itself and keeps
+					// the key in statusRaw for SetLanguage to re-translate, so no
+					// inner trUI here (F3 #6280 note 2, the lifecycle.go rule) - in a
+					// non-English shell the translated text is what statusRaw held,
+					// and a live /lang switch left the line in the old language.
+					s.SetStatus("Downloading update…")
 					safego.Go("tui2-update-apply", func() {
 						// Reset on every exit path (including a recovered panic) so a
 						// failed download can be retried.
@@ -68,15 +73,16 @@ func (s *Shell) OpenUpdateReview(review UpdateReview) {
 						result, err := apply()
 						s.ui(func() {
 							if err != nil {
+								// The entry is formatted after translating, so its trUI stays.
 								s.appendEntry(&Entry{Kind: EntryError, Text: fmt.Sprintf(s.trUI("Update failed: %s"), err.Error())}, true)
-								s.toast(s.trUI("Update failed"), s.theme.Danger)
-								s.SetStatus(s.trUI("Update failed"))
+								s.toast(s.trUI("Update failed"), s.theme.Danger) // toast() renders verbatim: trUI required
+								s.SetStatus("Update failed")
 								return
 							}
 							if result != "" {
 								s.appendEntry(&Entry{Kind: EntrySystem, Text: result}, true)
 							}
-							s.SetStatus(s.trUI("Update prepared"))
+							s.SetStatus("Update prepared")
 						})
 					})
 				},
