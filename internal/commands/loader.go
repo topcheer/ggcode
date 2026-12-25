@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -50,8 +51,9 @@ type Loader struct {
 	targets    []loadTarget
 	projectDir string
 	// loadCalls counts Load() invocations (the parse-everything path) so a
-	// test can prove Reload skipped it.
-	loadCalls int
+	// test can prove Reload skipped it. Atomic: the periodic reload loops
+	// of one process call Reload() concurrently.
+	loadCalls atomic.Int64
 }
 
 func NewLoader(projectDir string) *Loader {
@@ -95,7 +97,7 @@ func canonicalTargetDir(dir string) string {
 }
 
 func (l *Loader) Load() map[string]*Command {
-	l.loadCalls++
+	l.loadCalls.Add(1)
 	cmds := make(map[string]*Command)
 	lockState := newSkillLockState(l.projectDir)
 	for _, target := range l.targets {
@@ -110,8 +112,13 @@ func (l *Loader) Load() map[string]*Command {
 // directory without SKILL.md, so its later appearance changes the digest).
 // Equal fingerprints mean the command set cannot have changed, which lets
 // Reload skip re-parsing every skill file on its periodic ticks: the
-// TUI's 2-second and the ACP/daemon reload loops otherwise parse ~200
+// TUI's 2-second and the ACP/daemon reload loops otherwise parse ~160
 // files and build the full signature several times a minute, per seat.
+//
+// Known limit: an edit that preserves both the file's size and its mtime
+// (a tool that restores timestamps) more than fingerprintFreshWindow after
+// the previous write is invisible to the digest; such a file is re-read on
+// the next unrelated change or restart.
 // fingerprintFreshWindow is how long after a file's mtime the fingerprint
 // also digests its content (see Fingerprint).
 const fingerprintFreshWindow = 3 * time.Second

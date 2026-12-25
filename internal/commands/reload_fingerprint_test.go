@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -14,6 +15,12 @@ import (
 func newReloadFixture(t *testing.T) (*Manager, string, string) {
 	t.Helper()
 	dir := t.TempDir()
+	// Hermetic: the loader also scans $HOME/.agents/skills and
+	// $HOME/.ggcode/skills, which on a developer machine hold ~130 skills.
+	t.Setenv("HOME", filepath.Join(dir, "home"))
+	if err := os.MkdirAll(filepath.Join(dir, "home"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	skillDir := filepath.Join(dir, ".ggcode", "skills", "deploy-app")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -40,16 +47,16 @@ func newReloadFixture(t *testing.T) (*Manager, string, string) {
 // moment a file changes.
 func TestReloadSkipsParseWhenNothingChanged(t *testing.T) {
 	m, skillPath, cmdPath := newReloadFixture(t)
-	if m.loader.loadCalls != 1 {
-		t.Fatalf("NewManager: loadCalls = %d, want 1", m.loader.loadCalls)
+	if m.loader.loadCalls.Load() != 1 {
+		t.Fatalf("NewManager: loadCalls = %d, want 1", m.loader.loadCalls.Load())
 	}
 	for i := 0; i < 5; i++ {
 		if m.Reload() {
 			t.Fatalf("Reload %d: changed=true with an untouched disk", i)
 		}
 	}
-	if m.loader.loadCalls != 1 {
-		t.Fatalf("unchanged reloads parsed the disk: loadCalls = %d, want 1", m.loader.loadCalls)
+	if m.loader.loadCalls.Load() != 1 {
+		t.Fatalf("unchanged reloads parsed the disk: loadCalls = %d, want 1", m.loader.loadCalls.Load())
 	}
 
 	// An mtime-only touch (same content) re-parses once, then settles again.
@@ -60,11 +67,11 @@ func TestReloadSkipsParseWhenNothingChanged(t *testing.T) {
 	if m.Reload() {
 		t.Fatal("mtime-only touch reported a change")
 	}
-	if m.loader.loadCalls != 2 {
-		t.Fatalf("mtime-only touch: loadCalls = %d, want 2", m.loader.loadCalls)
+	if m.loader.loadCalls.Load() != 2 {
+		t.Fatalf("mtime-only touch: loadCalls = %d, want 2", m.loader.loadCalls.Load())
 	}
-	if m.Reload() || m.loader.loadCalls != 2 {
-		t.Fatalf("settled reload after the touch: changed=true or loadCalls = %d", m.loader.loadCalls)
+	if m.Reload() || m.loader.loadCalls.Load() != 2 {
+		t.Fatalf("settled reload after the touch: changed=true or loadCalls = %d", m.loader.loadCalls.Load())
 	}
 
 	// A real edit of the skill body is picked up and reported.
@@ -77,17 +84,46 @@ func TestReloadSkipsParseWhenNothingChanged(t *testing.T) {
 	if got, _ := m.Get("deploy-app"); got == nil || !strings.Contains(got.Template, "Deploy steps v2") {
 		t.Fatalf("skill not reloaded after the edit: %+v", got)
 	}
-	// A same-size rewrite right after (inside the fresh-file window, where
-	// a coarse filesystem could keep the mtime) is still detected through
-	// the content digest of fresh files.
+	// A same-size rewrite right after, with the mtime RESTORED to the
+	// previous value (a tool that preserves timestamps; also what a coarse
+	// filesystem would do), is still detected through the content digest
+	// of fresh files.
+	v2Info, err := os.Stat(skillPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(skillPath, []byte("---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy steps v3"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chtimes(skillPath, v2Info.ModTime(), v2Info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
 	if !m.Reload() {
-		t.Fatal("a same-size rewrite of a fresh file was not reported as a change")
+		t.Fatal("a same-size, same-mtime rewrite of a fresh file was not reported as a change")
 	}
 	if got, _ := m.Get("deploy-app"); got == nil || !strings.Contains(got.Template, "Deploy steps v3") {
 		t.Fatalf("skill not reloaded after the same-size rewrite: %+v", got)
+	}
+	// A size change is detected through the size alone, even with the mtime
+	// preserved on an old value (outside the fresh window).
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(skillPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if m.Reload() {
+		t.Fatal("aging the file alone reported a change")
+	}
+	if err := os.WriteFile(skillPath, []byte("---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy steps v4, longer body"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(skillPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Reload() {
+		t.Fatal("a size change with a preserved (old) mtime was not reported as a change")
+	}
+	if got, _ := m.Get("deploy-app"); got == nil || !strings.Contains(got.Template, "Deploy steps v4") {
+		t.Fatalf("skill not reloaded after the size-only change: %+v", got)
 	}
 
 	// A new command file appears: the fingerprint changes through the
@@ -130,10 +166,38 @@ func TestReloadTracksLockFile(t *testing.T) {
 	if after := m.loader.Fingerprint(); after == before {
 		t.Fatal("fingerprint unchanged after the lock file appeared")
 	}
-	loads := m.loader.loadCalls
+	loads := m.loader.loadCalls.Load()
 	m.Reload()
-	if m.loader.loadCalls != loads+1 {
-		t.Fatalf("lock change short-circuited: loadCalls = %d, want %d", m.loader.loadCalls, loads+1)
+	if m.loader.loadCalls.Load() != loads+1 {
+		t.Fatalf("lock change short-circuited: loadCalls = %d, want %d", m.loader.loadCalls.Load(), loads+1)
+	}
+}
+
+// TestReloadConcurrentCallersRaceFree pins the counter the other pins
+// read: the periodic reload loops of one process call Reload() concurrently
+// (TUI ticker, skill hot-reload, create_skill, ACP), so Load() must not
+// mutate plain fields. Run under -race.
+func TestReloadConcurrentCallersRaceFree(t *testing.T) {
+	m, skillPath, _ := newReloadFixture(t)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i == 0 {
+				// Change the disk while the others reload.
+				_ = os.WriteFile(skillPath, []byte("---\nname: deploy-app\ndescription: Deploy the app\n---\n\nDeploy steps concurrent"), 0o644)
+			}
+			m.Reload()
+		}(i)
+	}
+	wg.Wait()
+	if m.loader.loadCalls.Load() < 2 {
+		t.Fatalf("concurrent reloads never parsed: loadCalls = %d", m.loader.loadCalls.Load())
+	}
+	m.Reload()
+	if got, _ := m.Get("deploy-app"); got == nil || !strings.Contains(got.Template, "Deploy steps concurrent") {
+		t.Fatalf("concurrent change not applied: %+v", got)
 	}
 }
 
@@ -190,9 +254,10 @@ func TestCommandSetSignatureIsADigest(t *testing.T) {
 
 // TestReloadUnchangedAllocationBudget pins the cost of the short cut: an
 // unchanged Reload used to parse every skill file and build a megabyte-scale
-// signature string (measured ~1 MB per call on a 130-skill machine, 3+ GB per
-// 30 min per seat); now it only stats the discovered files. The budget is
-// generous: this fixture has a handful of files, a real project has ~200.
+// signature string (measured ~5-7 MB per call on a 160-command machine, 3+ GB
+// per 30 min per seat); now it only stats the discovered files. Hermetic
+// (HOME redirected): the fixture has a handful of files; a real project has
+// ~160 and measured 71-86 KB per call.
 func TestReloadUnchangedAllocationBudget(t *testing.T) {
 	m, _, _ := newReloadFixture(t)
 	m.Reload() // settle on the current fingerprint
