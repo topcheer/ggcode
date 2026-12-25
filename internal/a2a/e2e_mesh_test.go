@@ -15,7 +15,6 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
-	"github.com/topcheer/ggcode/internal/auth"
 	"math/big"
 	"net"
 	"net/http"

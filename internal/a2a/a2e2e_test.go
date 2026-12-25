@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// clusterAPIKey is the shared credential of the in-process test cluster.
+const clusterAPIKey = "cluster-test-key"
+
 type discoveryCluster struct {
 	t         *testing.T
 	regDir    string
@@ -47,15 +50,19 @@ func newDiscoveryCluster(t *testing.T) *discoveryCluster {
 
 	for _, ws := range workspaces {
 		handler := NewTaskHandler(ws.dir, nil, nil)
-		srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0}, handler)
+		// Every node authenticates with the same key: RemoteTool always sends
+		// one (an empty key falls back to config.DefaultA2AAPIKey), and a
+		// server without keys rejects a presented key as invalid - which is
+		// how these tests failed with 401 once they compiled again.
+		srv := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: clusterAPIKey}, handler)
 		if err := srv.Start(); err != nil {
 			t.Fatalf("start %s: %v", ws.name, err)
 		}
 		t.Cleanup(srv.Stop)
 
 		reg := &Registry{}
-		remote := NewRemoteTool(reg, "")
-		client := NewClient(srv.Endpoint(), "")
+		remote := NewRemoteTool(reg, clusterAPIKey)
+		client := NewClient(srv.Endpoint(), clusterAPIKey)
 
 		c.instances = append(c.instances, &discoveryNode{
 			name: ws.name, server: srv,
@@ -239,7 +246,7 @@ func TestCluster_NewInstanceDiscovered(t *testing.T) {
 	t.Logf("Before: A sees 3 instances ✅")
 
 	handlerD := NewTaskHandler("/tmp/test-a2a/notification-service", nil, nil)
-	srvD := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0}, handlerD)
+	srvD := NewServer(ServerConfig{Host: "127.0.0.1", Port: 0, APIKey: clusterAPIKey}, handlerD)
 	if err := srvD.Start(); err != nil {
 		t.Fatal(err)
 	}
