@@ -386,6 +386,26 @@ margin than a same-source one; the summary says which applied:
   Settings > Privacy & Security) and Screen Recording for the observation.
   Input goes through CGEvent, the element tree through System Events (JXA),
   OCR through the Vision framework (zh-Hans / en-US, no language pack).
+- Keep the ggcode binary on the boot disk (`/usr/local/bin`, `~/bin`,
+  `/Applications`, a package manager path). When the executable sits on an
+  external or second disk, ggcode keeps ScreenCaptureKit off and captures
+  through the `screencapture` CLI instead (slower: ~110-160 ms per frame
+  instead of ~30-60 ms, and background window capture falls back to the
+  element list). The reason is a macOS leak: ScreenCaptureKit's ReplayKit
+  proxy lives for the rest of the process once the first capture ran, and
+  after every replayd restart it re-connects in a tight loop when the sandboxed
+  daemon cannot read the executable's path on that disk, leaking ~150 native
+  allocations per attempt (13 GB in three days from a single screenshot).
+  The debug log says `executable ... is outside the boot disk`. Set
+  `GGCODE_SCREEN_SCK=1` to force the native path on anyway (only after
+  granting the app that runs ggcode access to Removable Volumes under System
+  Settings > Privacy & Security > Files and Folders); `GGCODE_SCREEN_SCK=0`
+  forces the CLI path.
+- On macOS 15 and newer a Screen Recording grant can be time-limited: once it
+  lapses, captures fail with the ScreenCaptureKit error, the tools log it and
+  take the `screencapture` CLI fallback until ggcode is relaunched after the
+  grant is renewed (a grant made in System Settings is picked up at the next
+  capture; a revocation applies only after a relaunch).
 - The element walk has a time and node budget; large containers (terminal
   grids, long tables) are skipped and the result says
   `[element walk truncated by time/node budget]`. Use the screenshot for

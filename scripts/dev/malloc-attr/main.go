@@ -223,6 +223,26 @@ func main() {
 		})
 		return
 	}
+	if len(os.Args) > 2 && os.Args[2] == "linger" { // one SCK grab, then idle: native nodes/s left behind by background machinery (the replayd reconnect loop)
+		g := &mac.Grabber{}
+		d, err := mac.MainDisplay()
+		if err != nil {
+			fmt.Println("main display:", err)
+			os.Exit(2)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, gerr := g.Grab(ctx, d, 1024)
+		cancel()
+		fmt.Printf("pid %d, grab err: %v; watching %d s\n", os.Getpid(), gerr, n)
+		start := time.Now()
+		n0 := int64(C.probe_malloc_nodes())
+		for i := 0; i < n; i += 5 {
+			time.Sleep(5 * time.Second)
+			cur := int64(C.probe_malloc_nodes())
+			fmt.Printf("%4ds nodes=%d  (%+.0f/s since start)\n", int(time.Since(start).Seconds()), cur, float64(cur-n0)/time.Since(start).Seconds())
+		}
+		return
+	}
 
 	measure("exec /usr/bin/true", 3, n, func(int) error { return exec.Command("/usr/bin/true").Run() })
 	measure("exec sh -c true", 3, n, func(int) error { return exec.Command("/bin/sh", "-c", "true").Run() })

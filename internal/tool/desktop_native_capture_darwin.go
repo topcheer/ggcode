@@ -18,8 +18,15 @@ import (
 // desktop_native_capture_common.go; ok=false from here keeps the caller on
 // the CLI path (no cgo, no Screen Recording permission).
 
-// nativeCaptureReady reports whether in-process capture can run at all.
-func nativeCaptureReady() bool { return mac.Permissions().ScreenCapture }
+// nativeCaptureReady reports whether in-process capture can run at all. The
+// executable must also sit on the boot disk: once used, ScreenCaptureKit's
+// ReplayKit proxy lives for the rest of the process and leaks on every
+// reconnect attempt after replayd restarts (mac.CapturePathSafe). Off there,
+// the callers keep the screencapture CLI fallback.
+func nativeCaptureReady() bool { return capturePathSafeFn() && mac.Permissions().ScreenCapture }
+
+// capturePathSafeFn is mac.CapturePathSafe behind a seam the darwin pin swaps.
+var capturePathSafeFn = mac.CapturePathSafe
 
 // nativeGrabRect captures req by asking ScreenCaptureKit for the display
 // downscaled just enough that the cropped result is OutWidth pixels wide.
@@ -30,7 +37,7 @@ func nativeGrabRect(ctx context.Context, req nativeGrabRequest) (goimage.Image, 
 	if req.W <= 0 || req.H <= 0 {
 		return nil, false, nil
 	}
-	if !mac.Permissions().ScreenCapture {
+	if !nativeCaptureReady() {
 		return nil, false, nil
 	}
 	disps, err := mac.Displays()

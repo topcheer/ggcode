@@ -19,6 +19,10 @@ func Permissions() Perms { return Perms{} }
 // RequestScreenCapture cannot prompt without the native bridge.
 func RequestScreenCapture() bool { return false }
 
+// CapturePathSafe is false without the native bridge: there is no in-process
+// ScreenCaptureKit to keep safe.
+func CapturePathSafe() bool { return false }
+
 // Displays is unavailable without the native bridge.
 func Displays() ([]screen.DisplayGeometry, error) { return nil, ErrUnsupported }
 

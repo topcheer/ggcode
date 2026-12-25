@@ -20,6 +20,11 @@ var ErrUnsupported = errors.New("screen/mac: native bridge unavailable (built wi
 // needs (Screen Recording for capture, Accessibility for input and AX).
 var ErrPermission = errors.New("screen/mac: permission not granted")
 
+// ErrCapturePathUnsafe is returned by every ScreenCaptureKit call when the
+// executable sits outside the boot disk (see CapturePathSafe); callers stay
+// on the screencapture CLI fallback.
+var ErrCapturePathUnsafe = errors.New("screen/mac: in-process ScreenCaptureKit is off for an executable outside the boot disk (GGCODE_SCREEN_SCK=1 forces it on)")
+
 // Perms reports the two macOS permissions this stack needs.
 type Perms struct {
 	ScreenCapture bool

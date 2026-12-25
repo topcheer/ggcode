@@ -125,6 +125,9 @@ func CursorPosition() (float64, float64, error) {
 // pointer in the capture. backend selects the capture API: "" or "auto" and
 // "sck" both use ScreenCaptureKit; "cg" is rejected.
 func captureRaw(displayID uint32, maxEdge int, showCursor bool, backend string) (pix []byte, w, h, stride int, err error) {
+	if !CapturePathSafe() {
+		return nil, 0, 0, 0, ErrCapturePathUnsafe
+	}
 	if !Permissions().ScreenCapture {
 		return nil, 0, 0, 0, fmt.Errorf("%w: Screen Recording (System Settings > Privacy & Security > Screen Recording)", ErrPermission)
 	}
