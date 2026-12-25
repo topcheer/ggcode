@@ -14,23 +14,62 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/topcheer/ggcode/internal/screen"
 )
 
+// permRecheckInterval bounds how often a denied Screen Recording permission is
+// re-asked (see Permissions).
+const permRecheckInterval = 2 * time.Second
+
+var (
+	permMu      sync.Mutex
+	permGranted bool      // CGPreflightScreenCaptureAccess said yes once
+	permChecked time.Time // when it last said no
+)
+
 // Permissions reports the macOS permissions granted to this process.
+//
+// The Screen Recording answer is memoized: CGPreflightScreenCaptureAccess
+// leaves one 64-byte object in the malloc zone on every call (measured on
+// macOS 27; an autorelease pool does not drain it), so a tool polling
+// readiness would grow the C allocator for nothing. A grant holds for the
+// rest of the process (TCC applies a revocation only after a relaunch) and a
+// denial is re-asked at most once per permRecheckInterval, so a grant made in
+// System Settings is still picked up right away. RequestScreenCapture resets
+// the memo.
 func Permissions() Perms {
+	now := time.Now()
+	permMu.Lock()
+	granted := permGranted
+	if !granted && now.Sub(permChecked) >= permRecheckInterval {
+		granted = bool(C.gg_screen_capture_allowed())
+		permGranted, permChecked = granted, now
+	}
+	permMu.Unlock()
 	return Perms{
-		ScreenCapture: bool(C.gg_screen_capture_allowed()),
+		ScreenCapture: granted,
 		Accessibility: bool(C.gg_accessibility_trusted()),
 	}
 }
 
 // RequestScreenCapture asks macOS to show the Screen Recording prompt (it only
-// appears once per process) and returns the current state.
+// appears once per process) and returns the current state. The prompt can
+// change the answer, so the memo Permissions keeps is reset first.
 func RequestScreenCapture() bool {
-	return bool(C.gg_request_screen_capture())
+	permMu.Lock()
+	permGranted, permChecked = false, time.Time{}
+	permMu.Unlock()
+	granted := bool(C.gg_request_screen_capture())
+	if granted {
+		permMu.Lock()
+		permGranted, permChecked = true, time.Now()
+		permMu.Unlock()
+	}
+	return granted
 }
 
 // Displays returns the active displays in Quartz global points (top-left

@@ -259,6 +259,15 @@ being moved by someone else instead of failing.
   `internal/screen`.
 - Platform tests skip themselves when the process lacks Screen Recording or
   Accessibility permission (`AXIsProcessTrusted`, `CGPreflightScreenCaptureAccess`).
+- `mac.Permissions()` memoizes the Screen Recording answer, because
+  `CGPreflightScreenCaptureAccess` leaves one 64-byte malloc node behind on
+  every call on macOS 27 (an autorelease pool does not drain it): a grant holds
+  for the rest of the process (TCC applies a revocation only after a relaunch),
+  a denial is re-asked at most every 2 s so a grant made in System Settings is
+  picked up right away, and `RequestScreenCapture` resets the memo.
+  `TestPermissionsPreflightDoesNotGrowNativeMemory` pins it;
+  `scripts/dev/malloc-attr` (`-tags leakprobe`) attributes native growth to a
+  call path the way `scripts/dev/malloc-probe` does for grabs.
 - End-to-end with a fixture window on macOS; Xvfb on Linux CI.
 - `scripts/dev/screen-bench` measures capture ms, post ms, click-to-first-change
   ms and total per step with a budget assertion.
