@@ -358,7 +358,7 @@ func (s *Shell) agentRowsFromState(st *AgentState) []agentViewRow {
 
 // reasoningRow builds a thinking row. It carries a reasoning Entry so the
 // header and body reuse the main panel's helpers (entryHeader /
-// reasoningMarkdownOpts) instead of a second rendering path.
+// mutedMarkdownOpts) instead of a second rendering path.
 func reasoningRow(text string) agentViewRow {
 	return agentViewRow{kind: agentViewReasoning, text: text, entry: &Entry{Kind: EntryReasoning, Text: text}}
 }
@@ -628,7 +628,7 @@ func (v *agentViewState) build(s *Shell, index int) *core.Node {
 		add(s.newMarkdownNode(row.ID+".body", r.text))
 	case agentViewReasoning:
 		if expanded {
-			add(s.newMarkdownNodeWith(row.ID+".body", r.text, s.reasoningMarkdownOpts))
+			add(s.newMarkdownNodeWith(row.ID+".body", r.text, s.mutedMarkdownOpts))
 		}
 	case agentViewTool:
 		s.addToolBodyNodes(row.ID, r.entry, add)

@@ -382,6 +382,28 @@ func (s *Shell) entryHeader(e *Entry) string {
 	return ""
 }
 
+// entryBodyHeight is the transcript's height model: the number of content
+// rows a body renders to at content width cw. Which bodies are markdown -
+// and therefore measured with the markdown model - follows one rule:
+//
+//   - EntryAssistant, EntryReasoning (expanded), EntrySubagent (expanded) and
+//     EntryUser are model- or user-authored prose: lists, code, tables and
+//     links get the same rendering whoever wrote them. A user turn is
+//     markdown whatever its source (typed, queued, restored history,
+//     mobile/IM/LAN-chat/cron-injected), so a pasted `*`/`_` shows emphasis -
+//     the same contract as assistant text.
+//   - EntrySystem free text (durable rows: the autopilot end-of-run summary,
+//     turn digests, skill previews, bug reports, verification lines) is
+//     markdown in the muted system tone.
+//   - Plain text, measured as word-wrapped lines: transient notices (notice
+//     rows - appendSystemNotice's provider/agent status lines, rewritten in
+//     place) are short status sentences, and re-parsing markdown on every
+//     rewrite of a fast-moving status line is churn without benefit;
+//     EntryError (error text byte-exact), EntryShell (raw command output) and
+//     the headers (single truncated lines) must read exactly as written.
+//
+// buildEntryRow draws each kind with the widget this model measures, so the
+// two must change together.
 func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 	if e == nil {
 		return 0
@@ -395,7 +417,17 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 			h = 1
 		}
 		return h
-	case EntrySystem, EntryError:
+	case EntrySystem:
+		if e.notice {
+			return wrappedHeight(e.Text, cw, textutil.WrapWord)
+		}
+		// Free text rendered as markdown (muted tone), so it measures the same way.
+		h := s.markdownHeightWithTablesOpts(e.Text, cw, s.mutedMarkdownOpts)
+		if h < 1 {
+			h = 1
+		}
+		return h
+	case EntryError:
 		return wrappedHeight(e.Text, cw, textutil.WrapWord)
 	case EntryAssistant:
 		h := s.markdownHeightWithTables(e.Text, cw)
@@ -710,15 +742,20 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 		if e.Expanded {
 			// Thinking is model-authored markdown (lists, code, emphasis); it
 			// is only toned down, never rendered as one italic block.
-			add(s.newMarkdownNodeWith(row.ID+".body", e.Text, s.reasoningMarkdownOpts))
+			add(s.newMarkdownNodeWith(row.ID+".body", e.Text, s.mutedMarkdownOpts))
 		}
 	case EntrySystem:
-		body := widgets.NewText(row.ID+".body", widgets.TextOptions{
-			Text:  e.Text,
-			Style: core.Style{Fg: th.Muted},
-			Wrap:  textutil.WrapWord,
-		})
-		add(body.Node)
+		if e.notice {
+			body := widgets.NewText(row.ID+".body", widgets.TextOptions{
+				Text:  e.Text,
+				Style: core.Style{Fg: th.Muted},
+				Wrap:  textutil.WrapWord,
+			})
+			add(body.Node)
+			break
+		}
+		// Free text: markdown in the muted system tone (see entryBodyHeight).
+		add(s.newMarkdownNodeWith(row.ID+".body", e.Text, s.mutedMarkdownOpts))
 	case EntryShell:
 		body := widgets.NewText(row.ID+".shell", widgets.TextOptions{
 			Text:  e.ShellOutput,

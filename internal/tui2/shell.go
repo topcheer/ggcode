@@ -1789,10 +1789,12 @@ func (s *Shell) markdownOptsBase(text string, base core.Style) widgets.MarkdownO
 	}
 }
 
-// reasoningMarkdownOpts tones a thinking block down: muted base text with
-// muted headings, bullets and links instead of the accent colours assistant
-// prose gets. Code and inline code keep their colours so structure survives.
-func (s *Shell) reasoningMarkdownOpts(text string) widgets.MarkdownOptions {
+// mutedMarkdownOpts tones a block down: muted base text with muted headings,
+// bullets and links instead of the accent colours assistant prose gets. Code
+// and inline code keep their colours so structure survives. Shared by thinking
+// blocks (agent view and transcript), free-text system rows (digests, the
+// autopilot end-of-run summary) and harness-injected user-turn segments.
+func (s *Shell) mutedMarkdownOpts(text string) widgets.MarkdownOptions {
 	th := s.theme
 	opts := s.markdownOptsBase(text, core.Style{Fg: th.Muted})
 	opts.HeadingStyle = core.Style{Fg: th.Muted, Bold: true}
@@ -4029,8 +4031,18 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			return
 		}
 		text := ev.Text
+		rich := ev.SystemRich
 		s.ui(func() {
 			if int64(turn) != s.activeTurn.Load() {
+				return
+			}
+			if rich {
+				// A rich system event is a durable free-text row - the autopilot
+				// end-of-run summary, the external-wait notice - not a status
+				// line: it keeps its own row (a notice is rewritten by the next
+				// status line), renders as markdown like other system rows and
+				// reaches the mobile projection and late joiners.
+				s.appendEntry(&Entry{Kind: EntrySystem, Text: text, Done: true}, false)
 				return
 			}
 			s.appendSystemNotice(text)
