@@ -138,6 +138,9 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 	// acts through desktop_control.
 	_ = registry.Register(tool.ScreenAgentTool{Provider: prov, WorkingDir: workingDir})
 	if os.Getenv("GGCODE_TRIAL_FORK") != "" {
+		// No OnUsage: the non-interactive pipe has no session usage ledger (its
+		// skill and screen_agent above carry none either); a run's per-trial
+		// token counts still ride the tool's report.
 		_ = registry.Register(&tool.TrialForkTool{
 			Provider:     prov,
 			Tools:        registry,

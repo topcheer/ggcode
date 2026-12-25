@@ -26,8 +26,19 @@ type TrialForkTool struct {
 	Tools        *Registry
 	AgentFactory subagent.AgentFactory
 	WorkingDir   string
-	OnUsage      func(provider.TokenUsage)
-	OnMetric     func(metrics.MetricEvent)
+
+	// OnUsage receives the token usage of every model call the forked trials
+	// make. It is the ONLY exit those tokens have to the session ledger: each
+	// trial is a plain child agent (the factory's agent.NewAgent installs no
+	// usage handler) and subagent.Run installs this tool's per-trial closure
+	// on it, which counts res.Tokens for the report and forwards here - nothing
+	// else observes a trial's provider responses, so with a nil OnUsage (#6292
+	// review note f: every front-end until F5) the forks were free in /cost.
+	// Same callback shape as ScreenAgentTool / SpawnAgentTool / SkillTool /
+	// UseNamedAgentTool; nil = nobody listens (the pipe and daemon front-ends
+	// have no session usage ledger). Clone copies the field.
+	OnUsage  func(provider.TokenUsage)
+	OnMetric func(metrics.MetricEvent)
 }
 
 const (

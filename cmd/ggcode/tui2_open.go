@@ -3629,9 +3629,13 @@ func openTUISwarmAgentFactory(parent *agent.Agent, fallback *toolpkg.Registry) s
 
 // rebindOpenTUIChildFactories points tools that were registered before the
 // TUI2 runtime existed (skill/fork and trial_fork come from root.go's shared
-// registry) at the policy-inheriting child factory. Their own callbacks and
-// fields are preserved; only the factory and working dir are refreshed.
-func rebindOpenTUIChildFactories(registry *toolpkg.Registry, factory subagent.AgentFactory, workingDir string) {
+// registry) at the policy-inheriting child factory, and trial_fork at the
+// session usage sink: its forked trials' model calls are invisible to the
+// agent loop, so OnUsage is the only path their tokens take to /cost (#6292
+// review note f - the callback existed but no front-end set it). Their own
+// callbacks and fields are preserved; only the factory, the working dir and
+// (for trial_fork, when onUsage is non-nil) the usage sink are refreshed.
+func rebindOpenTUIChildFactories(registry *toolpkg.Registry, factory subagent.AgentFactory, workingDir string, onUsage func(provider.TokenUsage)) {
 	if registry == nil || factory == nil {
 		return
 	}
@@ -3651,6 +3655,9 @@ func rebindOpenTUIChildFactories(registry *toolpkg.Registry, factory subagent.Ag
 			rebound.AgentFactory = factory
 			if workingDir != "" {
 				rebound.WorkingDir = workingDir
+			}
+			if onUsage != nil {
+				rebound.OnUsage = onUsage
 			}
 			_ = registry.Unregister("trial_fork")
 			_ = registry.Register(&rebound)
@@ -3824,7 +3831,11 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	}
 	agentFactory := openTUISubagentFactory(ag, registry)
 	swarmAgentFactory := openTUISwarmAgentFactory(ag, registry)
-	rebindOpenTUIChildFactories(registry, agentFactory, workingDir)
+	// Same delegated sink spawn / use_named_agent / llm_call get below: the
+	// rebound trial_fork forwards each forked trial's usage through it.
+	rebindOpenTUIChildFactories(registry, agentFactory, workingDir, func(usage provider.TokenUsage) {
+		openTUIRecordDelegatedUsage(backend, ag, usage, "subagent")
+	})
 	// Session-scoped worker->leader report channel. Installed BEFORE any
 	// sub-agent/teammate toolset is cloned so report_to_leader reaches this
 	// session's inbox from every worker, and the agent's turn-start feed
@@ -3971,10 +3982,16 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		wireOpenTUIToolProgress(ag, sh)
 		_ = registry.Register(toolpkg.TaskOutputTool{Provider: deps.subMgr})
 		_ = registry.Register(spawn)
+		// llm_call's rounds bypass the agent loop, so the loop's usage accounting
+		// never sees them: same delegated sink as spawn / use_named_agent above
+		// (#6292 review note f).
 		_ = registry.Register(toolpkg.LLMCallTool{
 			Provider:       deps.prov,
 			ProviderGetter: providerGetter,
 			WorkingDir:     workingDir,
+			OnUsage: func(usage provider.TokenUsage) {
+				openTUIRecordDelegatedUsage(backend, ag, usage, "subagent")
+			},
 		})
 		_ = registry.Register(toolpkg.WaitAgentTool{Manager: deps.subMgr, ParentModel: spawnModel, CascadeHints: cascadeHints})
 		_ = registry.Register(toolpkg.ListAgentsTool{Manager: deps.subMgr, ParentModel: spawnModel, CascadeHints: cascadeHints})

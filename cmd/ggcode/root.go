@@ -700,6 +700,9 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	trace.Mark("register create_skill tool")
 
 	if os.Getenv("GGCODE_TRIAL_FORK") != "" {
+		// No OnUsage here: the session usage sink (tui2.AgentBackend) does not
+		// exist yet. The TUI runtime attaches it in rebindOpenTUIChildFactories
+		// (tui2_open.go) once the backend does - the same sink spawn gets.
 		_ = registry.Register(&tool.TrialForkTool{
 			Provider:     prov,
 			Tools:        registry,

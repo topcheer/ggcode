@@ -32,6 +32,18 @@ type LLMCallTool struct {
 	AvailableModels func() []string // live endpoint model list; the candidate universe for image-input fallback
 	WorkingDir      string
 	RequestModelSet func(model string) // optional: records resolved model for diagnostics
+
+	// OnUsage receives the token usage of every model call this tool makes:
+	// each provider Chat here is a real, billable call - a schema re-ask and
+	// an image-input fallback candidate each cost a round - but the call is
+	// made directly on the provider, so the parent agent loop never sees the
+	// response and its usage never reaches /cost or the session totals
+	// (#6292 review note f: the non-streaming Chat path read the text and
+	// dropped resp.Usage). Same callback shape as ScreenAgentTool /
+	// SpawnAgentTool / SkillTool / UseNamedAgentTool; nil = nobody listens.
+	// The tool is a value type, so Registry.Clone (shares the value) and
+	// WithWorkingDir (reflect-copies the struct) both carry the field along.
+	OnUsage func(provider.TokenUsage)
 }
 
 // llmCallMaxAttempts bounds schema-validation re-asks; the tool itself is
@@ -270,6 +282,7 @@ func (t LLMCallTool) callWithSchemaRetry(ctx context.Context, p provider.Provide
 		if err != nil {
 			return "", err
 		}
+		t.emitUsage(resp)
 		text := extractText(resp)
 		if len(schema) == 0 {
 			return text, nil
@@ -287,6 +300,17 @@ func (t LLMCallTool) callWithSchemaRetry(ctx context.Context, p provider.Provide
 		return text, nil
 	}
 	return "", fmt.Errorf("exhausted attempts") // unreachable
+}
+
+// emitUsage forwards one Chat response's usage to the sink, once per provider
+// call: every attempt reports (a schema re-ask and an image fallback each
+// consumed tokens; a provider that reports none forwards a zero, which no
+// ledger counts). A nil response (not produced by any provider today) or a
+// nil sink forwards nothing and never panics.
+func (t LLMCallTool) emitUsage(resp *provider.ChatResponse) {
+	if resp != nil && t.OnUsage != nil {
+		t.OnUsage(resp.Usage)
+	}
 }
 
 func (t LLMCallTool) currentProvider() provider.Provider {

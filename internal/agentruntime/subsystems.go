@@ -124,12 +124,15 @@ func NewSubAgentManager(
 	_ = registry.Register(spawnTool)
 
 	// Single-shot context-isolated LLM calls (translate/polish/SVG/...) share
-	// the same provider wiring as spawn but bypass the agent loop entirely.
+	// the same provider wiring as spawn but bypass the agent loop entirely -
+	// so the loop's own usage accounting never sees them; OnUsage is the only
+	// path a round's tokens take to the session ledger (#6292 review note f).
 	_ = registry.Register(tool.LLMCallTool{
 		Provider:        prov,
 		ProviderGetter:  providerGetter,
 		AvailableModels: availableModels,
 		WorkingDir:      workingDir,
+		OnUsage:         onUsage,
 	})
 
 	// The bounded GUI planner loop (M4 of docs/design/screen-control-go.md)
