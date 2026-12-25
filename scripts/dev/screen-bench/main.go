@@ -46,6 +46,10 @@ func main() {
 		*n = 1
 	}
 
+	if !mac.CapturePathSafe() {
+		fmt.Println("screen-bench: in-process ScreenCaptureKit is off for this executable's location (mac.CapturePathSafe); build onto the boot disk or run with GGCODE_SCREEN_SCK=1 - nothing to measure")
+		return
+	}
 	if !mac.Permissions().ScreenCapture {
 		fmt.Println("screen-bench: Screen Recording permission not granted (or unsupported platform) - nothing to measure")
 		return

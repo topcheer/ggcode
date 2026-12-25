@@ -97,6 +97,11 @@ func main() {
 	if len(os.Args) > 1 {
 		fmt.Sscanf(os.Args[1], "%d", &n)
 	}
+	if len(os.Args) > 2 && (os.Args[2] == "stream" || os.Args[2] == "grab" || os.Args[2] == "linger") && !mac.CapturePathSafe() {
+		// Every SCK path below refuses with ErrCapturePathUnsafe; say how to
+		// force the native path for a probe run before the numbers mislead.
+		fmt.Println("note: in-process ScreenCaptureKit is off for this executable's location (mac.CapturePathSafe); build the probe onto the boot disk or run with GGCODE_SCREEN_SCK=1")
+	}
 	if len(os.Args) > 2 && os.Args[2] == "stream" { // the ring's SCStream: native nodes left per DELIVERED frame
 		d, err := mac.MainDisplay()
 		if err != nil {
@@ -221,6 +226,26 @@ func main() {
 			_, err = g.Grab(context.Background(), d, 1024)
 			return err
 		})
+		return
+	}
+	if len(os.Args) > 2 && os.Args[2] == "linger" { // one SCK grab, then idle: native nodes/s left behind by background machinery (the replayd reconnect loop)
+		g := &mac.Grabber{}
+		d, err := mac.MainDisplay()
+		if err != nil {
+			fmt.Println("main display:", err)
+			os.Exit(2)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, gerr := g.Grab(ctx, d, 1024)
+		cancel()
+		fmt.Printf("pid %d, grab err: %v; watching %d s\n", os.Getpid(), gerr, n)
+		start := time.Now()
+		n0 := int64(C.probe_malloc_nodes())
+		for i := 0; i < n; i += 5 {
+			time.Sleep(5 * time.Second)
+			cur := int64(C.probe_malloc_nodes())
+			fmt.Printf("%4ds nodes=%d  (%+.0f/s since start)\n", int(time.Since(start).Seconds()), cur, float64(cur-n0)/time.Since(start).Seconds())
+		}
 		return
 	}
 

@@ -268,6 +268,29 @@ being moved by someone else instead of failing.
   `TestPermissionsPreflightDoesNotGrowNativeMemory` pins it;
   `scripts/dev/malloc-attr` (`-tags leakprobe`) attributes native growth to a
   call path the way `scripts/dev/malloc-probe` does for grabs.
+- `mac.CapturePathSafe()` keeps every ScreenCaptureKit entry point
+  (`captureRaw`, `StreamGrabber`, `GrabWindow`) off when the executable sits
+  outside the boot disk, and the tool layer gates `nativeCaptureReady`,
+  `nativeGrabRect` and the ring source on it so the desktop tools select the
+  `screencapture` CLI fallback. Why: the first capture creates ScreenCaptureKit's
+  ReplayKit daemon proxy for the life of the process; after every replayd
+  restart (launchd spawns it on screen-recording state changes) the proxy
+  re-connects, replayd re-identifies the client by its executable path, and
+  for a path on an external or second disk the sandboxed daemon is denied the
+  read (`Sandbox: replayd deny(1) file-read-data <executable dir>`) - so it
+  drops the connection and ReplayKit retries forever, 30-60 times per second,
+  each attempt leaking ~150 native allocations (the `NSXPCConnection`, its xpc
+  dictionaries and sandbox-extension strings). Observed on macOS 27 with the
+  binary on a USB disk: 3,000-9,600 malloc nodes per second in 2-4 hour bursts
+  after each replayd restart, 13 GB in three days, with a flat Go heap. The
+  disk identity comes from `statfs`: the mount's device minus its slice
+  suffix, so the sealed system volume and Data (one boot disk, two APFS
+  volumes) share an id. `GGCODE_SCREEN_SCK=1`/`=0` override the answer, a
+  failed lookup fails closed, and the answer is computed once per process.
+  `TestCapturePathSafe*` and `TestNativeCapturePathsOffOutsideBootDisk` pin it.
+  Left open: a short-lived capture helper process (frames over a pipe) as the
+  fast path for executables on other disks, so the proxy never lives in a
+  long-lived seat; the reconnect leak itself is Apple's (ReplayKit).
 - End-to-end with a fixture window on macOS; Xvfb on Linux CI.
 - `scripts/dev/screen-bench` measures capture ms, post ms, click-to-first-change
   ms and total per step with a budget assertion.

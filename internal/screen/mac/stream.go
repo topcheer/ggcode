@@ -210,6 +210,9 @@ func (g *StreamGrabber) Close() {
 // streamParams returns the stream the next Grab needs, starting it when
 // there is none or the display, size or rate changed.
 func (g *StreamGrabber) streamParams(d screen.DisplayGeometry, maxEdge int) (*streamState, error) {
+	if !CapturePathSafe() {
+		return nil, ErrCapturePathUnsafe
+	}
 	g.mu.Lock()
 	if g.closed {
 		g.mu.Unlock()

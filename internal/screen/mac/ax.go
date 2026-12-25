@@ -231,6 +231,9 @@ func FindPID(query string) int {
 // used (points, top-left origin): the given one, else the window's own bounds
 // when the walk reported none, else empty.
 func GrabWindow(pid int, title string, frame screen.Rect, maxEdge int) (pix []byte, w, h, stride int, used screen.Rect, err error) {
+	if !CapturePathSafe() {
+		return nil, 0, 0, 0, screen.Rect{}, ErrCapturePathUnsafe
+	}
 	if !Permissions().ScreenCapture {
 		return nil, 0, 0, 0, screen.Rect{}, fmt.Errorf("%w: Screen Recording (System Settings > Privacy & Security > Screen Recording)", ErrPermission)
 	}
