@@ -512,6 +512,16 @@ var koUIStrings = map[string]string{
 	// re-translates the line and keeps the count.
 	"Waiting · %d queued":     "대기 중 · 큐에 %d개",
 	"Interrupted · %d queued": "중단됨 · 큐에 %d개",
+	// Queue counts beside the status line (F6): the suffix statusDisplay
+	// appends to a literal status while prompts are queued (F4), the toast
+	// pushed when a prompt is queued behind a running turn (translated at
+	// emit time - a toast is a one-shot event) and the header hint (state
+	// only; the header bar is not in the layout). The count is rendered into
+	// the verb at draw time (suffix, hint), so a live /lang switch keeps it.
+	" · %d queued":                " · 큐에 %d개",
+	"Queued · %d waiting":         "큐에 추가됨 · %d개 대기 중",
+	"ctrl+p commands":             "ctrl+p 명령어",
+	"ctrl+p commands · %d queued": "ctrl+p 명령어 · 큐에 %d개",
 	"Auth failed - check your API key or run /model to switch provider.":      "인증 실패 - API 키를 확인하거나 /model을 실행해 공급자를 전환하십시오.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "속도/할당량 제한 - 잠시 기다리거나 /model로 전환하거나 /retry를 실행하십시오.",
 	"Context window exceeded - run /compact or start a new session.":          "컨텍스트 창 초과 - /compact를 실행하거나 새 세션을 시작하십시오.",

@@ -25,9 +25,12 @@ const (
 // SetStatusf pair (key + count) through every catalog, English byte-identical
 // to the pre-F5 Sprintf sentence, and never appends the F4 suffix to it even
 // while a run is in flight with prompts queued - the line carries its own
-// count. A literal key keeps the suffix byte-identical. Mutations: render
+// count. The suffix itself is a catalog key (F6, statusQueuedSuffixKey): a
+// literal key gets the translated suffix with the count in every catalog,
+// English byte-identical to the pre-F6 Sprintf sentence. Mutations: render
 // statusArg+1 -> RED at every count; append the suffix to a SetStatusf line
-// -> RED here; change a key's text -> RED at the en rendering.
+// -> RED here; change a key's text -> RED at the en rendering; revert the
+// suffix to the English sentence -> RED at every non-English catalog.
 func TestStatusDisplayRendersQueueCountPerCatalog(t *testing.T) {
 	for _, tc := range []struct{ key, english string }{
 		{statusWaitingKey, "Waiting \u00b7 2 queued"},
@@ -50,11 +53,23 @@ func TestStatusDisplayRendersQueueCountPerCatalog(t *testing.T) {
 			}
 		}
 	}
-	// A literal key keeps the F4 suffix byte-identical: the count is appended
-	// at draw time and the raw value stays the key.
-	sh := &Shell{language: "zh", running: true, queued: make([]queuedPrompt, 1), statusRaw: "Thinking…"}
-	if got, want := sh.statusDisplay(), zhUIStrings["Thinking…"]+" \u00b7 1 queued"; got != want {
-		t.Errorf("literal status with one queued = %q, want %q", got, want)
+	// A literal key keeps the F4 suffix, in the language: the count is
+	// rendered into the translated suffix key at draw time and the raw value
+	// stays the key. English is the pre-F6 sentence byte for byte.
+	for _, lang := range append([]string{"en"}, catalogLanguages()...) {
+		sh := &Shell{language: lang, running: true, queued: make([]queuedPrompt, 1), statusRaw: "Thinking…"}
+		want := "Thinking… \u00b7 1 queued"
+		if lang != "en" {
+			suffix, ok := langCatalog(lang)[statusQueuedSuffixKey]
+			if !ok || suffix == "" {
+				t.Errorf("%s catalog has no translation for %q", lang, statusQueuedSuffixKey)
+				continue
+			}
+			want = langCatalog(lang)["Thinking…"] + fmt.Sprintf(suffix, 1)
+		}
+		if got, raw := sh.statusDisplay(), sh.statusRaw; got != want || raw != "Thinking…" {
+			t.Errorf("%s: literal status with one queued = raw %q / %q, want the key and %q", lang, raw, got, want)
+		}
 	}
 }
 

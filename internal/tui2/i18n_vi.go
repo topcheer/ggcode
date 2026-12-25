@@ -512,6 +512,16 @@ var viUIStrings = map[string]string{
 	// re-translates the line and keeps the count.
 	"Waiting · %d queued":     "Đang chờ · %d trong hàng đợi",
 	"Interrupted · %d queued": "Bị gián đoạn · %d trong hàng đợi",
+	// Queue counts beside the status line (F6): the suffix statusDisplay
+	// appends to a literal status while prompts are queued (F4), the toast
+	// pushed when a prompt is queued behind a running turn (translated at
+	// emit time - a toast is a one-shot event) and the header hint (state
+	// only; the header bar is not in the layout). The count is rendered into
+	// the verb at draw time (suffix, hint), so a live /lang switch keeps it.
+	" · %d queued":                " · %d trong hàng đợi",
+	"Queued · %d waiting":         "Đã vào hàng đợi · %d đang chờ",
+	"ctrl+p commands":             "ctrl+p lệnh",
+	"ctrl+p commands · %d queued": "ctrl+p lệnh · %d trong hàng đợi",
 	"Auth failed - check your API key or run /model to switch provider.":      "Xác thực thất bại - hãy kiểm tra khóa API của bạn hoặc chạy /model để đổi nhà cung cấp.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Bị giới hạn tốc độ/hạn mức - hãy chờ một lát, /model để chuyển, hoặc /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Đã vượt cửa sổ ngữ cảnh - hãy chạy /compact hoặc bắt đầu phiên mới.",

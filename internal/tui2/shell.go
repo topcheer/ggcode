@@ -2003,6 +2003,16 @@ func (s *Shell) AppendMessage(m Message) {
 	s.syncTodosFromTool(m.ToolName, m.ToolArgs)
 }
 
+// statusQueuedSuffixKey is the suffix statusDisplay appends to a literal status
+// while a run is in flight with prompts queued ("Thinking\u2026 \u00b7 1 queued",
+// F4): a catalog key whose %d verb takes the live count, rendered at draw time
+// like a SetStatusf pair (F6 - until then it was an English fmt.Sprintf
+// sentence with no catalog entry). The English rendering is the pre-F6
+// sentence byte for byte, so the F4 / F5 real-flow pins stay identical in
+// English. The catalogs spell the separator as the literal U+00B7 character,
+// the same Go value as this escape.
+const statusQueuedSuffixKey = " \u00b7 %d queued"
+
 // SetStatus updates the bottom status line. text is kept raw in statusRaw - the
 // catalog key, or a formatted sentence - so a live /lang switch can re-translate
 // it (SetLanguage); the queued follow-up count is a suffix statusDisplay adds
@@ -2042,20 +2052,22 @@ func (s *Shell) setStatus(raw, fmtKey string, n int) {
 // the current language, with the live queued follow-up count appended while a
 // run is in flight. The count is read on every render (SetStatus, SetLanguage)
 // rather than folded into statusRaw, so the raw value stays an exact catalog
-// key. The suffix itself has no catalog entry (the catalogs' only "queued" key
-// is "Queued prompts"), so it stays English. The two lines that name the
-// queue themselves ("Waiting \u00b7 %d queued" when a prompt is queued,
-// "Interrupted \u00b7 %d queued" on a drain) come through SetStatusf: the count
-// is rendered into the translated key, and the suffix is never appended to
-// them - they carry it already. TunnelRunState hands this rendered line to
-// remote approval bridges, so they see the count too.
+// key. The suffix is a catalog key of its own (statusQueuedSuffixKey, F6): the
+// translated key takes the count at draw time, so a live /lang switch
+// re-translates it with the line - until F6 it was an English sentence that
+// stayed English in every language. The two lines that name the queue
+// themselves ("Waiting \u00b7 %d queued" when a prompt is queued, "Interrupted
+// \u00b7 %d queued" on a drain) come through SetStatusf: the count is rendered
+// into the translated key, and the suffix is never appended to them - they
+// carry it already. TunnelRunState hands this rendered line to remote
+// approval bridges, so they see the count too.
 func (s *Shell) statusDisplay() string {
 	text := s.trUI(s.statusRaw)
 	if s.statusFmt != "" {
 		return fmt.Sprintf(text, s.statusArg)
 	}
 	if n := s.queuedCount(); s.running && n > 0 && !strings.Contains(strings.ToLower(s.statusRaw), "queued") {
-		text = fmt.Sprintf("%s \u00b7 %d queued", text, n)
+		text += fmt.Sprintf(s.trUI(statusQueuedSuffixKey), n)
 	}
 	return text
 }
@@ -2372,7 +2384,11 @@ func (s *Shell) Submit(text string) {
 		s.updateHeaderHint()
 		s.emitQueueEvent("append", display)
 		s.SetStatusf("Waiting \u00b7 %d queued", n)
-		s.toast(fmt.Sprintf("Queued \u00b7 %d waiting", n), s.theme.Accent)
+		// A toast is a one-shot event (shown for three seconds, then kept as
+		// pushed in the notification history), so it cannot re-translate on a
+		// live /lang switch the way the status line does: the text is routed
+		// through the catalog at emit time, in the current language (F6).
+		s.toast(fmt.Sprintf(s.trUI("Queued \u00b7 %d waiting"), n), s.theme.Accent)
 		return
 	}
 	imgs := s.takePendingImages()
@@ -2652,13 +2668,17 @@ func (s *Shell) cancelQueued() {
 }
 
 // updateHeaderHint refreshes the right-side header hint with the queue count.
+// Both forms are catalog keys (F6): the count is rendered into the translated
+// key here, and SetLanguage calls this on a live /lang switch, so the hint
+// follows the language. (The header bar is no longer in the layout; the
+// widget is kept for state and for the inbox badge refresh below.)
 func (s *Shell) updateHeaderHint() {
 	if s.headerHint == nil {
 		return
 	}
-	text := "ctrl+p commands"
+	text := s.trUI("ctrl+p commands")
 	if n := s.queuedCount(); n > 0 {
-		text = fmt.Sprintf("ctrl+p commands \u00b7 %d queued", n)
+		text = fmt.Sprintf(s.trUI("ctrl+p commands \u00b7 %d queued"), n)
 	}
 	// The unified inbox badge (U2) replaces the LAN unread count: LAN
 	// messages are inbox items, so their unread count is a subset of it.
@@ -4417,6 +4437,10 @@ func (s *Shell) SetLanguage(lang string) {
 		s.statusText.SetText(s.statusDisplay())
 		s.statusText.Node.MarkDirty()
 	}
+	// The header hint's queue count is a catalog key pair updateHeaderHint
+	// renders (F6): rebuild it in the new language. The refresh also covers
+	// the status bar's inbox badge segment, a catalog sentence of its own.
+	s.updateHeaderHint()
 	if w, _ := s.app.Size(); w > 0 {
 		s.updateShortcutHint(w)
 	}

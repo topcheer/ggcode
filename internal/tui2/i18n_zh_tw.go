@@ -512,6 +512,16 @@ var zhTWUIStrings = map[string]string{
 	// re-translates the line and keeps the count.
 	"Waiting · %d queued":     "等待中 · 已排入佇列 %d 則",
 	"Interrupted · %d queued": "已中斷 · 已排入佇列 %d 則",
+	// Queue counts beside the status line (F6): the suffix statusDisplay
+	// appends to a literal status while prompts are queued (F4), the toast
+	// pushed when a prompt is queued behind a running turn (translated at
+	// emit time - a toast is a one-shot event) and the header hint (state
+	// only; the header bar is not in the layout). The count is rendered into
+	// the verb at draw time (suffix, hint), so a live /lang switch keeps it.
+	" · %d queued":                " · 已排入佇列 %d 則",
+	"Queued · %d waiting":         "已排入佇列 · %d 則等待中",
+	"ctrl+p commands":             "ctrl+p 指令",
+	"ctrl+p commands · %d queued": "ctrl+p 指令 · 已排入佇列 %d 則",
 	"Auth failed - check your API key or run /model to switch provider.":      "驗證失敗 - 請檢查 API key，或執行 /model 切換供應商。",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "速率/配額受限 - 請稍候，以 /model 切換，或使用 /retry。",
 	"Context window exceeded - run /compact or start a new session.":          "上下文視窗已超出 - 請執行 /compact 或開始新的工作階段。",

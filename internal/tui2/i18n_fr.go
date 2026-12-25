@@ -512,6 +512,16 @@ var frUIStrings = map[string]string{
 	// re-translates the line and keeps the count.
 	"Waiting · %d queued":     "En attente · %d en file d'attente",
 	"Interrupted · %d queued": "Interrompu · %d en file d'attente",
+	// Queue counts beside the status line (F6): the suffix statusDisplay
+	// appends to a literal status while prompts are queued (F4), the toast
+	// pushed when a prompt is queued behind a running turn (translated at
+	// emit time - a toast is a one-shot event) and the header hint (state
+	// only; the header bar is not in the layout). The count is rendered into
+	// the verb at draw time (suffix, hint), so a live /lang switch keeps it.
+	" · %d queued":                " · %d en file d'attente",
+	"Queued · %d waiting":         "En file d'attente · %d en attente",
+	"ctrl+p commands":             "ctrl+p commandes",
+	"ctrl+p commands · %d queued": "ctrl+p commandes · %d en file d'attente",
 	"Auth failed - check your API key or run /model to switch provider.":      "Échec de l'authentification - vérifiez votre API key ou exécutez /model pour changer de fournisseur.",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "Limite de débit/quota atteinte - patientez un instant, /model pour changer, ou /retry.",
 	"Context window exceeded - run /compact or start a new session.":          "Fenêtre de contexte dépassée - exécutez /compact ou démarrez une nouvelle session.",

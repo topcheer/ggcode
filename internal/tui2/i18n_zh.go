@@ -511,6 +511,16 @@ var zhUIStrings = map[string]string{
 	// re-translates the line and keeps the count.
 	"Waiting · %d queued":     "等待中 · 已排队 %d 条",
 	"Interrupted · %d queued": "已中断 · 已排队 %d 条",
+	// Queue counts beside the status line (F6): the suffix statusDisplay
+	// appends to a literal status while prompts are queued (F4), the toast
+	// pushed when a prompt is queued behind a running turn (translated at
+	// emit time - a toast is a one-shot event) and the header hint (state
+	// only; the header bar is not in the layout). The count is rendered into
+	// the verb at draw time (suffix, hint), so a live /lang switch keeps it.
+	" · %d queued":                " · 已排队 %d 条",
+	"Queued · %d waiting":         "已排队 · %d 条等待中",
+	"ctrl+p commands":             "ctrl+p 命令",
+	"ctrl+p commands · %d queued": "ctrl+p 命令 · 已排队 %d 条",
 	"Auth failed - check your API key or run /model to switch provider.":      "认证失败 - 请检查 API Key，或运行 /model 切换服务商。",
 	"Rate/quota limited - wait a moment, /model to switch, or /retry.":        "触发速率/额度限制 - 请稍后重试，/model 切换模型，或 /retry 重试。",
 	"Context window exceeded - run /compact or start a new session.":          "上下文窗口已满 - 运行 /compact 压缩，或新建会话。",
