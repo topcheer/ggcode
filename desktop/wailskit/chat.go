@@ -3639,7 +3639,12 @@ func (b *ChatBridge) Close() {
 	// provider when GGCODE_LLM_TAPE records, and nothing closed it, so the
 	// file stayed open - locked on Windows - for the life of the process. The
 	// sub-agents that may share the provider are cancelled above, so the
-	// bridge is the one owner that can release it (Agent.Close cannot: #6260).
+	// bridge can release it here (Agent.Close cannot: #6260). The bridge is
+	// the desktop's owner - its runtime core never sees this agent (the
+	// desktop rebuilds with ReleaseForRebuild, never Close); the CLI
+	// front-ends' owner is InteractiveRuntimeCore.Close (pipe, TUI, daemon;
+	// F3 #6280 note 5), and under ACP the tapes are released only by process
+	// exit (F4 #6286 note 2).
 	b.mu.Lock()
 	agentInst := b.agent
 	b.mu.Unlock()
