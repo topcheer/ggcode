@@ -10,6 +10,7 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
+	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
 )
 
@@ -194,7 +195,8 @@ func TestUserTurnOriginPrefersStructuredSource(t *testing.T) {
 // restored session whose user turn carries the turn-context tail. The user's
 // words render in the regular tone, the tail muted behind a left rule in the
 // same row, and the next row starts exactly one blank row below - the height
-// model sums the segments (the injected one measured one column narrower).
+// model sums the segments (the user's words carry no markdown, so they are
+// plain text; the injected one is markdown measured one column narrower).
 // Mutations: render the row as one markdown node -> RED (no injected node,
 // the rule column missing, the gap off); measure the injected segment at the
 // full width -> RED at the row gap when the long link wraps at that width.
@@ -233,8 +235,9 @@ func TestStoredUserTurnRendersInjectedTailMuted(t *testing.T) {
 		t.Fatalf("reply row starts at %d, live prompt at %d (want one blank row between):\n%s", next, live, screen)
 	}
 	idx := entryIndexFor(t, app, sh, EntryUser, storedTurnWithTail)
-	// The built row: a user markdown node, a gap, an injected wrapper with a
-	// rule (DrawFunc) whose markdown child measures at the narrower width.
+	// The built row: the user's plain text node (their words carry no
+	// markdown), a gap, an injected wrapper with a rule (DrawFunc) whose
+	// markdown child measures at the narrower width.
 	built := uiEval(t, app, func() *core.Node { return sh.buildEntryRow(idx) })
 	body := findNode(built, fmt.Sprintf("tui2.entry.%d.body", idx))
 	if body == nil {
@@ -243,7 +246,10 @@ func TestStoredUserTurnRendersInjectedTailMuted(t *testing.T) {
 	userMD := findNode(body, fmt.Sprintf("tui2.entry.%d.body.md.0", idx))
 	injected := findNode(body, fmt.Sprintf("tui2.entry.%d.body.injected.1", idx))
 	if userMD == nil || injected == nil || injected.DrawFunc == nil {
-		t.Fatalf("user markdown node %v, injected wrapper %v (draw %v)", userMD != nil, injected != nil, injected != nil && injected.DrawFunc != nil)
+		t.Fatalf("user text node %v, injected wrapper %v (draw %v)", userMD != nil, injected != nil, injected != nil && injected.DrawFunc != nil)
+	}
+	if name := bodyWidgetName(userMD); !strings.Contains(name, "widgets.(*Text).measure") {
+		t.Fatalf("the user's markdown-free words are not the plain text widget: %q", name)
 	}
 	if got := injected.Style.Padding.Left; got != injectedRuleWidth {
 		t.Fatalf("injected rule width = %d, want %d", got, injectedRuleWidth)
@@ -257,7 +263,7 @@ func TestStoredUserTurnRendersInjectedTailMuted(t *testing.T) {
 		t.Fatalf("segments = %+v", segs)
 	}
 	for _, cw := range []int{30, 60, 90} {
-		want := sh.markdownHeightWithTables(segs[0].text, cw) + userSegmentGap + sh.markdownHeightWithTablesOpts(segs[1].text, cw-injectedRuleWidth, sh.mutedMarkdownOpts)
+		want := wrappedHeight(segs[0].text, cw, textutil.WrapWord) + userSegmentGap + sh.markdownHeightWithTablesOpts(segs[1].text, cw-injectedRuleWidth, sh.mutedMarkdownOpts)
 		if got := sh.entryBodyHeight(sh.entries[idx], cw); got != want {
 			t.Fatalf("entryBodyHeight(%d) = %d, want the segment sum %d", cw, got, want)
 		}
@@ -279,7 +285,9 @@ func TestStoredUserTurnRendersInjectedTailMuted(t *testing.T) {
 // of the injected rule: a line exactly as wide as the body fits on one row at
 // the body width and wraps to two at the rule-narrowed width, so the next
 // row can sit one blank row below the wrapped line only when the model
-// measures the injected segment at cw-1. Mutation: measure the injected
+// measures the injected segment at cw-1. The relayed message carries no
+// markdown, so it renders as plain text behind the rule (line breaks kept);
+// the deduction applies to either widget. Mutation: measure the injected
 // segment at the full width -> RED at the row gap.
 func TestInjectedSegmentRuleColumnNarrowsTheWrap(t *testing.T) {
 	sim := newSim(t, 120, 30)
@@ -308,7 +316,7 @@ func TestInjectedSegmentRuleColumnNarrowsTheWrap(t *testing.T) {
 	if len([]rune(line)) != cw {
 		t.Fatalf("fixture line is %d cells, want %d", len([]rune(line)), cw)
 	}
-	if narrow, full := sh.markdownHeightWithTablesOpts(text, cw-1, sh.mutedMarkdownOpts), sh.markdownHeightWithTablesOpts(text, cw, sh.mutedMarkdownOpts); narrow != full+1 {
+	if narrow, full := wrappedHeight(text, cw-1, textutil.WrapWord), wrappedHeight(text, cw, textutil.WrapWord); narrow != full+1 {
 		t.Fatalf("fixture does not discriminate at width %d: narrow %d, full %d", cw, narrow, full)
 	}
 	uiEval(t, app, func() bool { sh.SetMessages([]Message{{Role: "user", Text: text}}); return true })
@@ -333,8 +341,8 @@ func TestInjectedSegmentRuleColumnNarrowsTheWrap(t *testing.T) {
 		t.Fatalf("live prompt row at %d, wrapped line at %d (want one blank row between):\n%s", live, wrapped, screen)
 	}
 	idx := entryIndexFor(t, app, sh, EntryUser, text)
-	if got, want := sh.entryBodyHeight(sh.entries[idx], cw), sh.markdownHeightWithTablesOpts(text, cw-1, sh.mutedMarkdownOpts); got != want {
-		t.Fatalf("entryBodyHeight = %d, want the narrowed markdown height %d", got, want)
+	if got, want := sh.entryBodyHeight(sh.entries[idx], cw), wrappedHeight(text, cw-1, textutil.WrapWord); got != want {
+		t.Fatalf("entryBodyHeight = %d, want the rule-narrowed wrap height %d", got, want)
 	}
 }
 

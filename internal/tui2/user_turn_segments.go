@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/textutil"
 	"github.com/topcheer/go-opentui/widgets"
 )
 
@@ -241,18 +242,16 @@ func (seg userSegment) opts(s *Shell) func(string) widgets.MarkdownOptions {
 	return s.markdownOpts
 }
 
-// userBodyHeight is the height model of a user row: each segment measured as
-// markdown at the width its widget gets (an injected segment's rule takes a
-// column), plus a blank row between segments. A row without an injected
-// stretch is measured on e.Text as a whole, exactly as before the split.
+// userBodyHeight is the height model of a user row: each segment measured
+// with its own widget at the width that widget gets (markdown for a segment
+// that carries markdown syntax, the word wrap for a plain one - see
+// rendersAsMarkdown; an injected segment's rule takes a column), plus a blank
+// row between segments. A row without an injected stretch is measured on
+// e.Text as a whole.
 func (s *Shell) userBodyHeight(e *Entry, cw int) int {
 	segs := userTurnSegments(e)
 	if !e.hasInjected() {
-		h := s.markdownHeightWithTables(e.Text, cw)
-		if h < 1 {
-			h = 1
-		}
-		return h
+		return s.userSegmentHeight(e.Text, cw, s.markdownOpts)
 	}
 	total := 0
 	for i, seg := range segs {
@@ -263,23 +262,34 @@ func (s *Shell) userBodyHeight(e *Entry, cw int) int {
 		if seg.injected {
 			w -= injectedRuleWidth
 		}
-		h := s.markdownHeightWithTablesOpts(seg.text, w, seg.opts(s))
-		if h < 1 {
-			h = 1
-		}
-		total += h
+		total += s.userSegmentHeight(seg.text, w, seg.opts(s))
 	}
 	return total
 }
 
+// userSegmentHeight measures one stretch of a user turn the way it is drawn
+// (userSegmentNode): markdown when the text carries markdown syntax, else the
+// word wrap that keeps every "\n" a line.
+func (s *Shell) userSegmentHeight(text string, w int, opts func(string) widgets.MarkdownOptions) int {
+	if !rendersAsMarkdown(text) {
+		return wrappedHeight(text, w, textutil.WrapWord)
+	}
+	h := s.markdownHeightWithTablesOpts(text, w, opts)
+	if h < 1 {
+		h = 1
+	}
+	return h
+}
+
 // userBodyNode builds a user row's body: the user's stretches as regular
 // markdown, harness-injected stretches in the muted tone behind a thin left
-// rule, a blank row between segments. A row without an injected stretch is
-// the single markdown widget it always was.
+// rule, a blank row between segments. A stretch without markdown syntax is
+// plain text (line breaks kept); a row without an injected stretch is the
+// single body it always was.
 func (s *Shell) userBodyNode(id string, e *Entry) *core.Node {
 	segs := userTurnSegments(e)
 	if !e.hasInjected() {
-		return s.newMarkdownNode(id, e.Text)
+		return s.userSegmentNode(id, e.Text, s.markdownOpts, s.theme.Text)
 	}
 	root := core.NewNode(id)
 	root.Style.Direction = core.Column
@@ -294,16 +304,28 @@ func (s *Shell) userBodyNode(id string, e *Entry) *core.Node {
 			root.AddChild(s.injectedSegmentNode(fmt.Sprintf("%s.injected.%d", id, i), seg.text))
 			continue
 		}
-		md := s.newMarkdown(fmt.Sprintf("%s.md.%d", id, i), s.markdownOpts(seg.text))
-		md.Node.Style.Width = core.Percent(100)
-		root.AddChild(md.Node)
+		node := s.userSegmentNode(fmt.Sprintf("%s.md.%d", id, i), seg.text, s.markdownOpts, s.theme.Text)
+		node.Style.Width = core.Percent(100)
+		root.AddChild(node)
 	}
 	return root
 }
 
-// injectedSegmentNode is one harness-authored stretch: muted markdown inside
-// a one-column left rule (the same rule glyph the sidebars use), so the eye
-// separates it from the user's words without a label to translate.
+// userSegmentNode is one user-authored stretch: the markdown widget (table-
+// aware, with the given options) when the text carries markdown syntax, else
+// the plain text widget in fg (line breaks kept) - the same choice
+// userSegmentHeight measures.
+func (s *Shell) userSegmentNode(id, text string, opts func(string) widgets.MarkdownOptions, fg core.Color) *core.Node {
+	if !rendersAsMarkdown(text) {
+		return newPlainBodyNode(id, text, fg)
+	}
+	return s.newMarkdownNodeWith(id, text, opts)
+}
+
+// injectedSegmentNode is one harness-authored stretch: muted markdown - or,
+// for text without markdown syntax, muted plain text with its line breaks -
+// inside a one-column left rule (the same rule glyph the sidebars use), so the
+// eye separates it from the user's words without a label to translate.
 func (s *Shell) injectedSegmentNode(id, text string) *core.Node {
 	th := s.theme
 	wrap := core.NewNode(id)
@@ -315,8 +337,8 @@ func (s *Shell) injectedSegmentNode(id, text string) *core.Node {
 			ctx.Text(n.Bounds.X, y, "\u2502", core.Style{Fg: th.Border}, "")
 		}
 	}
-	md := s.newMarkdown(id+".md", s.mutedMarkdownOpts(text))
-	md.Node.Style.Width = core.Percent(100)
-	wrap.AddChild(md.Node)
+	child := s.userSegmentNode(id+".md", text, s.mutedMarkdownOpts, th.Muted)
+	child.Style.Width = core.Percent(100)
+	wrap.AddChild(child)
 	return wrap
 }

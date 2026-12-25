@@ -79,7 +79,15 @@ func (s *Shell) blockItems(blocks []toolpkg.PresBlock) []toolBodyItem {
 			}
 		case toolpkg.BlockMarkdown:
 			if strings.TrimSpace(b.Text) != "" {
-				items = append(items, toolBodyItem{kind: toolBodyMarkdown, text: truncateToolText(b.Text), tone: toolBodyToneText})
+				// The tool layer marks the body as prose; whether it renders as
+				// markdown is the renderer's call (rendersAsMarkdown). A plain
+				// message - typed commands, a pasted log - stays a text item so the
+				// preview keeps its line breaks (the markdown parser joins them).
+				kind := toolBodyText
+				if rendersAsMarkdown(b.Text) {
+					kind = toolBodyMarkdown
+				}
+				items = append(items, toolBodyItem{kind: kind, text: truncateToolText(b.Text), tone: toolBodyToneText})
 			}
 		}
 	}

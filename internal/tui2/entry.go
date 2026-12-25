@@ -190,6 +190,26 @@ func wrappedHeight(text string, width int, mode textutil.Mode) int {
 	return len(lines)
 }
 
+// newPlainBodyNode is a message body as plain text: the word-wrapped text
+// widget, every "\n" a line - what user and system rows drew before markdown
+// and what a body without markdown syntax still draws (rendersAsMarkdown).
+func newPlainBodyNode(id, text string, fg core.Color) *core.Node {
+	body := widgets.NewText(id, widgets.TextOptions{
+		Text:  text,
+		Style: core.Style{Fg: fg},
+		Wrap:  textutil.WrapWord,
+	})
+	return body.Node
+}
+
+// systemBodyIsMarkdown reports whether an EntrySystem row's body renders as
+// markdown: free text that carries markdown syntax. Status notices are plain,
+// and so is markdown-free free text (its line breaks are kept). The height
+// model (entryBodyHeight) and the draw (buildEntryRow) both ask this.
+func (e *Entry) systemBodyIsMarkdown() bool {
+	return e.Kind == EntrySystem && !e.notice && rendersAsMarkdown(e.Text)
+}
+
 func truncateToolText(s string) string {
 	s = strings.TrimRight(s, "\n")
 	if len([]rune(s)) <= maxToolText {
@@ -408,6 +428,16 @@ func (s *Shell) entryHeader(e *Entry) string {
 //   - EntrySystem free text (durable rows: the autopilot end-of-run summary,
 //     turn digests, skill previews, bug reports, verification lines) is
 //     markdown in the muted system tone.
+//   - A user or free-text system body that carries NO markdown syntax is plain
+//     text instead (rendersAsMarkdown, markdown_syntax.go): the parser joins
+//     the single newlines inside a paragraph, so a typed command list or a
+//     pasted log rendered as markdown would come out as one run-on row. The
+//     rule is deliberately conservative - a block construct (fence, list,
+//     heading, quote, table, rule, HTML block) makes the body markdown;
+//     inline-only markdown (a backtick, a link, emphasis) does so only when
+//     the text has no soft break to lose; everything else keeps its line
+//     breaks. The tool-row message preview (toolBodyMarkdown) follows the
+//     same rule.
 //   - Plain text, measured as word-wrapped lines: transient notices (notice
 //     rows - appendSystemNotice's provider/agent status lines, rewritten in
 //     place) are short status sentences, and re-parsing markdown on every
@@ -424,15 +454,16 @@ func (s *Shell) entryBodyHeight(e *Entry, cw int) int {
 	switch e.Kind {
 	case EntryUser:
 		// Rendered as markdown like assistant text (user turn, whatever its
-		// source), harness-injected stretches in the muted tone (see
-		// user_turn_segments.go), so it measures the same way.
+		// source) or, without markdown syntax, as plain text; harness-injected
+		// stretches in the muted tone (see user_turn_segments.go) - measured
+		// the same way each.
 		h := s.userBodyHeight(e, cw)
 		if h < 1 {
 			h = 1
 		}
 		return h
 	case EntrySystem:
-		if e.notice {
+		if !e.systemBodyIsMarkdown() {
 			return wrappedHeight(e.Text, cw, textutil.WrapWord)
 		}
 		// Free text rendered as markdown (muted tone), so it measures the same way.
@@ -766,16 +797,13 @@ func (s *Shell) buildEntryRow(index int) *core.Node {
 			add(s.newMarkdownNodeWith(row.ID+".body", e.Text, s.mutedMarkdownOpts))
 		}
 	case EntrySystem:
-		if e.notice {
-			body := widgets.NewText(row.ID+".body", widgets.TextOptions{
-				Text:  e.Text,
-				Style: core.Style{Fg: th.Muted},
-				Wrap:  textutil.WrapWord,
-			})
-			add(body.Node)
+		if !e.systemBodyIsMarkdown() {
+			// A status notice, or free text without markdown syntax: plain muted
+			// text, line breaks kept (see entryBodyHeight).
+			add(newPlainBodyNode(row.ID+".body", e.Text, th.Muted))
 			break
 		}
-		// Free text: markdown in the muted system tone (see entryBodyHeight).
+		// Free text with markdown syntax: markdown in the muted system tone.
 		add(s.newMarkdownNodeWith(row.ID+".body", e.Text, s.mutedMarkdownOpts))
 	case EntryShell:
 		body := widgets.NewText(row.ID+".shell", widgets.TextOptions{

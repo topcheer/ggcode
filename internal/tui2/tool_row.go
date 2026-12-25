@@ -214,8 +214,11 @@ const (
 	// toolBodyOutput is a panel of styled lines (terminal-like tool output).
 	toolBodyOutput
 	// toolBodyMarkdown is prose the model wrote for a reader (a message, a
-	// task brief): text is the raw markdown, drawn with the markdown widget in
-	// the tool tone (toolMarkdownOpts) and measured with it.
+	// task brief) that carries markdown syntax: text is the raw markdown, drawn
+	// with the markdown widget in the tool tone (toolMarkdownOpts) and measured
+	// with it. A prose body without markdown syntax is a toolBodyText item
+	// instead (blockItems), so its line breaks survive the parser's soft-break
+	// join.
 	toolBodyMarkdown
 	// toolBodyActions is a running row's clickable affordance line (pause /
 	// full output / abort, PR-R1b); one row high, never cut.
