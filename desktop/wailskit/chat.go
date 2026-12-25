@@ -3883,7 +3883,14 @@ func (b *ChatBridge) OnConfigProviderChanged() {
 		b.cfg.Vendor, b.cfg.Endpoint, resolvedNew.Model, p.Name(), agent != nil)
 
 	if agent != nil {
-		agent.SetProvider(p)
+		// Through the same hand-over as every other switch path, this
+		// bridge's included (LoadSession, SwitchModel, the vision turn): a bare
+		// SetProvider here skipped the read-SetProvider-retire sequence under
+		// providerHandoverMu, so a switch racing an apply superseded a
+		// provider nobody retired - its record tape open until process exit -
+		// and this one path also skipped the tape, limits and vision flags the
+		// other paths apply (F4 #6286 note 3).
+		agentruntime.ApplyProviderToAgent(agent, p, resolvedNew)
 	}
 
 	if b.EmitEvent != nil {
