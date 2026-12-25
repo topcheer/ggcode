@@ -225,6 +225,9 @@ func runDaemon(cfg *config.Config, cfgFile string, bypass bool, followActive boo
 
 	skillTool := agentruntime.NewSkillTool(commandMgr, mcpMgr, prov, registry, skillAgentFactory, workingDir, nil, nil, nil)
 	if os.Getenv("GGCODE_TRIAL_FORK") != "" {
+		// No OnUsage: the IM daemon has no session usage ledger (its skill and
+		// screen_agent below carry none either); a run's per-trial token counts
+		// still ride the tool's report.
 		_ = registry.Register(&tool.TrialForkTool{
 			Provider:     prov,
 			Tools:        registry,

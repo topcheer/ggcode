@@ -531,7 +531,8 @@ func TestRebindOpenTUIChildFactoriesRetargetsSkillAndTrialFork(t *testing.T) {
 		t.Fatalf("register trial_fork: %v", err)
 	}
 
-	rebindOpenTUIChildFactories(registry, openTUISubagentFactory(parent, registry), "/new/workdir")
+	usageSink := &usageSinkRecorder{}
+	rebindOpenTUIChildFactories(registry, openTUISubagentFactory(parent, registry), "/new/workdir", usageSink.cb)
 
 	skillTool, ok := registry.Get("skill")
 	if !ok {
@@ -557,6 +558,105 @@ func TestRebindOpenTUIChildFactoriesRetargetsSkillAndTrialFork(t *testing.T) {
 	trialChild := trial.AgentFactory(nil, registry, "child", 1).(*agent.Agent)
 	if got := trialChild.PermissionPolicy(); got != parentPolicy {
 		t.Fatal("rebound trial fork factory did not inherit the parent policy")
+	}
+	if trial.OnUsage == nil {
+		t.Fatal("rebind dropped the trial_fork usage sink: forked trials would be free in /cost")
+	}
+	trial.OnUsage(provider.TokenUsage{InputTokens: 1})
+	if len(usageSink.got) != 1 || usageSink.got[0].InputTokens != 1 {
+		t.Errorf("trial_fork OnUsage forwarded %v, want one report with input 1", usageSink.got)
+	}
+}
+
+// usageSinkRecorder records what a usage sink receives.
+type usageSinkRecorder struct {
+	got []provider.TokenUsage
+}
+
+func (r *usageSinkRecorder) cb(u provider.TokenUsage) { r.got = append(r.got, u) }
+
+// #6292 review note (f): TrialForkTool.OnUsage existed but no front-end set
+// it, so every forked trial's model calls were free in /cost. The TUI's
+// trial_fork comes from root.go's shared registry (registered before the
+// session backend exists), so rebindOpenTUIChildFactories is where the sink
+// is attached - the same openTUIRecordDelegatedUsage sink spawn gets. Pinned:
+// a nil-sink tool gains the sink and it forwards every field; a nil onUsage
+// leaves the field nil (nil in -> nil out); a pre-existing sink survives a
+// nil rebind (the function preserves the tool's own callbacks); and
+// Registry.Clone (the scoped registries sub-agents run with) carries it.
+func TestRebindOpenTUIChildFactoriesWiresTrialForkUsage(t *testing.T) {
+	factory := func(provider.Provider, interface{}, string, int) subagent.AgentRunner { return nil }
+	full := provider.TokenUsage{InputTokens: 17, OutputTokens: 6, CacheRead: 2, CacheWrite: 1, PromptTokensTotal: 19}
+
+	registry := toolpkg.NewRegistry()
+	if err := registry.Register(&toolpkg.TrialForkTool{AgentFactory: factory, Tools: registry, WorkingDir: "old"}); err != nil {
+		t.Fatalf("register trial_fork: %v", err)
+	}
+	sink := &usageSinkRecorder{}
+	rebindOpenTUIChildFactories(registry, factory, "/new/workdir", sink.cb)
+	trial, ok := registry.Get("trial_fork")
+	if !ok {
+		t.Fatal("trial_fork disappeared after rebind")
+	}
+	tf, ok := trial.(*toolpkg.TrialForkTool)
+	if !ok {
+		t.Fatalf("trial_fork registered as %T, want *toolpkg.TrialForkTool", trial)
+	}
+	if tf.OnUsage == nil {
+		t.Fatal("rebind with a usage sink left trial_fork.OnUsage nil")
+	}
+	tf.OnUsage(full)
+	if len(sink.got) != 1 || sink.got[0] != full {
+		t.Errorf("sink got %v, want [%v] (every field, once)", sink.got, full)
+	}
+
+	// A scoped registry hands out clones; the Cloner must carry the sink.
+	cloned, ok := registry.Clone().Get("trial_fork")
+	if !ok {
+		t.Fatal("trial_fork missing from the cloned registry")
+	}
+	ctf, ok := cloned.(*toolpkg.TrialForkTool)
+	if !ok || ctf.OnUsage == nil {
+		t.Fatalf("Registry.Clone dropped trial_fork's OnUsage (registered as %T)", cloned)
+	}
+	ctf.OnUsage(provider.TokenUsage{InputTokens: 2})
+	if len(sink.got) != 2 || sink.got[1].InputTokens != 2 {
+		t.Errorf("cloned trial_fork forwarded %v, want a second report with input 2", sink.got)
+	}
+
+	// nil in -> nil out.
+	plain := toolpkg.NewRegistry()
+	if err := plain.Register(&toolpkg.TrialForkTool{AgentFactory: factory, Tools: plain, WorkingDir: "old"}); err != nil {
+		t.Fatalf("register trial_fork: %v", err)
+	}
+	rebindOpenTUIChildFactories(plain, factory, "/new/workdir", nil)
+	if raw, ok := plain.Get("trial_fork"); !ok {
+		t.Fatal("trial_fork disappeared after a nil-sink rebind")
+	} else if ptf, ok := raw.(*toolpkg.TrialForkTool); !ok || ptf.OnUsage != nil {
+		t.Errorf("a nil onUsage must leave trial_fork.OnUsage nil, got %+v", raw)
+	}
+
+	// The tool's own callbacks are preserved when the caller passes none.
+	kept := &usageSinkRecorder{}
+	plain2 := toolpkg.NewRegistry()
+	if err := plain2.Register(&toolpkg.TrialForkTool{AgentFactory: factory, Tools: plain2, WorkingDir: "old", OnUsage: kept.cb}); err != nil {
+		t.Fatalf("register trial_fork: %v", err)
+	}
+	rebindOpenTUIChildFactories(plain2, factory, "/new/workdir", nil)
+	raw, ok := plain2.Get("trial_fork")
+	if !ok {
+		t.Fatal("trial_fork disappeared after a nil-sink rebind")
+	}
+	ktf, ok := raw.(*toolpkg.TrialForkTool)
+	if !ok {
+		t.Fatalf("trial_fork registered as %T, want *toolpkg.TrialForkTool", raw)
+	}
+	if ktf.OnUsage == nil {
+		t.Fatal("a nil-sink rebind dropped the tool's pre-existing OnUsage")
+	}
+	ktf.OnUsage(provider.TokenUsage{InputTokens: 3})
+	if len(kept.got) != 1 || kept.got[0].InputTokens != 3 {
+		t.Errorf("pre-existing sink got %v, want one report with input 3", kept.got)
 	}
 }
 
