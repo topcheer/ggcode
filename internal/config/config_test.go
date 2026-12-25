@@ -1161,12 +1161,10 @@ func TestResolveActiveEndpointInfersXiaoMiMIMOCapabilities(t *testing.T) {
 
 func TestDefaultConfigUsesGLMCapabilitiesForZaiCatalog(t *testing.T) {
 	cfg := DefaultConfig()
-	ep := cfg.Vendors["zai"].Endpoints["cn-coding-openai"]
-	if ep.ContextWindow != 200000 {
-		t.Fatalf("expected default ZAI coding context 200000, got %d", ep.ContextWindow)
-	}
-	if ep.MaxTokens != 131072 {
-		t.Fatalf("expected default ZAI coding max output 131072, got %d", ep.MaxTokens)
+	// Endpoint-level limits stay automatic (#limits-precedence): the default
+	// model's capabilities must come out of the resolution chain.
+	if cw, mt := resolvedDefaultLimits(t, cfg, "zai", "cn-coding-openai"); cw != 200000 || mt != 131072 {
+		t.Fatalf("expected default ZAI coding model glm-5-turbo to resolve to 200000 / 131072, got %d / %d", cw, mt)
 	}
 	if cfg.Vendors["zai"].Endpoints["cn-coding-anthropic"].DefaultModel != "glm-5-turbo" {
 		t.Fatalf("expected anthropic endpoint default model glm-5-turbo")
@@ -1179,12 +1177,8 @@ func TestDefaultConfigIncludesKimiCodingPlanCapabilities(t *testing.T) {
 	if ep.DefaultModel != "kimi-for-coding" {
 		t.Fatalf("expected kimi default model kimi-for-coding, got %q", ep.DefaultModel)
 	}
-	if ep.ContextWindow != 1048576 {
-
-		t.Fatalf("expected kimi context window 1048576, got %d", ep.ContextWindow)
-	}
-	if ep.MaxTokens != 32768 {
-		t.Fatalf("expected kimi max output 32768, got %d", ep.MaxTokens)
+	if cw, mt := resolvedDefaultLimits(t, cfg, "kimi", "coding-openai"); cw != 1048576 || mt != 32768 {
+		t.Fatalf("expected kimi default model to resolve to context 1048576 / max 32768, got %d / %d", cw, mt)
 	}
 }
 
@@ -1273,11 +1267,8 @@ func TestDefaultConfigIncludesMiniMaxTokenPlanCapabilities(t *testing.T) {
 	if ep.DefaultModel != "MiniMax-M2.7" {
 		t.Fatalf("expected minimax default model MiniMax-M2.7, got %q", ep.DefaultModel)
 	}
-	if ep.ContextWindow != 204800 {
-		t.Fatalf("expected minimax context window 204800, got %d", ep.ContextWindow)
-	}
-	if ep.MaxTokens != 131072 {
-		t.Fatalf("expected minimax max output 131072, got %d", ep.MaxTokens)
+	if cw, mt := resolvedDefaultLimits(t, cfg, "minimax", "token-plan-openai"); cw != 204800 || mt != 131072 {
+		t.Fatalf("expected minimax token plan default to resolve to context 204800 / max 131072, got %d / %d", cw, mt)
 	}
 	global := cfg.Vendors["minimax"].Endpoints["global-openai"]
 	if global.BaseURL != "https://api.minimax.io/v1" {
@@ -1286,11 +1277,8 @@ func TestDefaultConfigIncludesMiniMaxTokenPlanCapabilities(t *testing.T) {
 	if global.DefaultModel != "MiniMax-M2.7" {
 		t.Fatalf("expected minimax global default model MiniMax-M2.7, got %q", global.DefaultModel)
 	}
-	if global.ContextWindow != 204800 {
-		t.Fatalf("expected minimax global context window 204800, got %d", global.ContextWindow)
-	}
-	if global.MaxTokens != 131072 {
-		t.Fatalf("expected minimax global max output 131072, got %d", global.MaxTokens)
+	if cw, mt := resolvedDefaultLimits(t, cfg, "minimax", "global-openai"); cw != 204800 || mt != 131072 {
+		t.Fatalf("expected minimax global default to resolve to context 204800 / max 131072, got %d / %d", cw, mt)
 	}
 }
 
@@ -1303,18 +1291,15 @@ func TestDefaultConfigIncludesArkCodingPlanCapabilities(t *testing.T) {
 	if openai.DefaultModel != "ark-code-latest" {
 		t.Fatalf("expected ark default model ark-code-latest, got %q", openai.DefaultModel)
 	}
-	if openai.ContextWindow != 200000 {
-		t.Fatalf("expected ark context window 200000, got %d", openai.ContextWindow)
-	}
-	if openai.MaxTokens != 16384 {
-		t.Fatalf("expected ark default max output 16384, got %d", openai.MaxTokens)
+	if cw, mt := resolvedDefaultLimits(t, cfg, "ark", "coding-openai"); cw != 200000 || mt != 16384 {
+		t.Fatalf("expected ark default model to resolve to context 200000 / max 16384, got %d / %d", cw, mt)
 	}
 	anthropic := cfg.Vendors["ark"].Endpoints["coding-anthropic"]
 	if anthropic.BaseURL != "https://ark.cn-beijing.volces.com/api/coding" {
 		t.Fatalf("expected ark anthropic base url, got %q", anthropic.BaseURL)
 	}
-	if anthropic.ContextWindow != 200000 {
-		t.Fatalf("expected ark anthropic context window 200000, got %d", anthropic.ContextWindow)
+	if cw, _ := resolvedDefaultLimits(t, cfg, "ark", "coding-anthropic"); cw != 200000 {
+		t.Fatalf("expected ark anthropic default model to resolve to context 200000, got %d", cw)
 	}
 }
 

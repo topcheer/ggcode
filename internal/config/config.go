@@ -778,14 +778,19 @@ type A2AMTLSConfig struct {
 
 func defaultEndpoint(displayName, protocol, baseURL, defaultModel string, tags ...string) EndpointConfig {
 	ep := EndpointConfig{
-		DisplayName:   displayName,
-		Protocol:      protocol,
-		BaseURL:       baseURL,
-		AuthType:      "api_key",
-		ContextWindow: inferContextWindow(defaultModel, protocol),
-		MaxTokens:     inferMaxOutputTokens(defaultModel, protocol),
-		DefaultModel:  defaultModel,
-		Tags:          append([]string(nil), tags...),
+		DisplayName: displayName,
+		Protocol:    protocol,
+		BaseURL:     baseURL,
+		AuthType:    "api_key",
+		// Endpoint-level limits stay 0 (= automatic): ResolveEndpoint falls
+		// through to the per-model capability table. Baking the DEFAULT
+		// model's inferred window here used to pin every other model on the
+		// endpoint to it (zai "glm-5.3-flash" on the Standard API endpoints
+		// resolved to glm-4.5-air's 128K instead of its own 1M) and also
+		// blocked the relay-catalog refresh, which only runs on unset limits.
+		// Callers that pin a real ceiling (devecoEndpoint) set it after this.
+		DefaultModel: defaultModel,
+		Tags:         append([]string(nil), tags...),
 	}
 	if defaultModel != "" {
 		ep.SelectedModel = defaultModel
