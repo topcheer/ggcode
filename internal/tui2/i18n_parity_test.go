@@ -425,9 +425,11 @@ func trailingSpace(s string) string {
 // U+00A0, U+2000-U+200A, U+202F and U+205F anywhere in a value; what it
 // leaves is U+3000 (the full-width space - the same typo class at the edge
 // of a zh or ja value; none in the catalogs today) and the control
-// characters, of which only the "\n\n%d of %d pending" key carries one, and
-// its values keep the key's "\n\n" in all ten catalogs. A trailing newline
-// or a U+3000 indent the key does not have is RED here as well.
+// characters, of which only the "\n\n%d of %d pending" key carries one at an
+// edge, and its values keep the key's "\n\n" in all ten catalogs. A trailing
+// newline or a U+3000 indent the key does not have is RED here as well. A
+// control character in the INTERIOR of a value is the sibling pin's job
+// (TestCatalogValuesHaveNoStrayControlChars).
 func TestCatalogValuesHaveNoEdgeSpaces(t *testing.T) {
 	all := map[string]map[string]string{"zh": zhUIStrings}
 	for _, lang := range catalogLanguages() {
@@ -440,6 +442,47 @@ func TestCatalogValuesHaveNoEdgeSpaces(t *testing.T) {
 			}
 			if got := trailingSpace(v); got != "" && got != trailingSpace(k) {
 				t.Errorf("%s: value for %q ends with %q, which the key does not carry: %q", lang, k, got, v)
+			}
+		}
+	}
+}
+
+// TestCatalogValuesHaveNoStrayControlChars pins the interior of every catalog
+// value in all ten catalogs: a control character may appear in a value only
+// when its key carries the same one. The edge-space pin above sees a control
+// character only at an edge (as a whitespace run); a newline INSIDE a value
+// whose key has none passed every test (#6285 cross-review note: a line break
+// typed into a translation splits a one-line label into two, and the parity
+// tests compare verbs and backticks, never layout). The rule is keyed on the
+// key because the key is the English text every catalog renders verbatim:
+// six keys carry "\n" on purpose (the /mem help block, the AGENTS.md and
+// HOME-directory dialogs, the ask-agent and update notices, and the
+// "\n\n%d of %d pending" line - 18 newline runes per catalog) and every
+// translation keeps the key's line structure: when this pin landed all 180
+// "\n" in the ten catalogs were those six keys' and nothing was stray, so no
+// allowlist exists, exactly like the edge-space pin.
+//
+// Scope: every rune unicode.IsControl accepts, not only "\n" and "\r". A
+// lone "\r" is the CRLF-paste typo (a terminal treats it as "return to column
+// zero", which overwrites the line's start), and the rest of C0, DEL and C1
+// (ESC, BEL, BS, a tab whose width every terminal renders differently) are
+// never layout in a UI label - in a terminal they are an injection vector.
+// None is in the catalogs today; the one rule "the key must carry it" keeps
+// the check to the typo class without a per-character list, and a value that
+// ever needs a control character its key lacks is a value to fix (move it
+// into the call site's format string), not an entry to allow.
+func TestCatalogValuesHaveNoStrayControlChars(t *testing.T) {
+	all := map[string]map[string]string{"zh": zhUIStrings}
+	for _, lang := range catalogLanguages() {
+		all[lang] = langCatalog(lang)
+	}
+	for lang, cat := range all {
+		for k, v := range cat {
+			for _, r := range v {
+				if unicode.IsControl(r) && !strings.ContainsRune(k, r) {
+					t.Errorf("%s: value for %q carries control char %q the key does not: %q", lang, k, string(r), v)
+					break
+				}
 			}
 		}
 	}
