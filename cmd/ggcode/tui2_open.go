@@ -3629,12 +3629,12 @@ func openTUISwarmAgentFactory(parent *agent.Agent, fallback *toolpkg.Registry) s
 
 // rebindOpenTUIChildFactories points tools that were registered before the
 // TUI2 runtime existed (skill/fork and trial_fork come from root.go's shared
-// registry) at the policy-inheriting child factory, and trial_fork at the
-// session usage sink: its forked trials' model calls are invisible to the
+// registry) at the policy-inheriting child factory, and skill and trial_fork at
+// the session usage sink: their nested agents' model calls are invisible to the
 // agent loop, so OnUsage is the only path their tokens take to /cost (#6292
-// review note f - the callback existed but no front-end set it). Their own
-// callbacks and fields are preserved; only the factory, the working dir and
-// (for trial_fork, when onUsage is non-nil) the usage sink are refreshed.
+// review note f, #6300 finding 1 - the callbacks existed but no front-end set
+// them). Their own callbacks and fields are preserved; only the factory, the
+// working dir and (when onUsage is non-nil) the usage sink are refreshed.
 func rebindOpenTUIChildFactories(registry *toolpkg.Registry, factory subagent.AgentFactory, workingDir string, onUsage func(provider.TokenUsage)) {
 	if registry == nil || factory == nil {
 		return
@@ -3644,6 +3644,9 @@ func rebindOpenTUIChildFactories(registry *toolpkg.Registry, factory subagent.Ag
 			st.AgentFactory = factory
 			if workingDir != "" {
 				st.WorkingDir = workingDir
+			}
+			if onUsage != nil {
+				st.OnUsage = onUsage
 			}
 			_ = registry.Unregister("skill")
 			_ = registry.Register(st)
@@ -3832,7 +3835,7 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	agentFactory := openTUISubagentFactory(ag, registry)
 	swarmAgentFactory := openTUISwarmAgentFactory(ag, registry)
 	// Same delegated sink spawn / use_named_agent / llm_call get below: the
-	// rebound trial_fork forwards each forked trial's usage through it.
+	// rebound skill and trial_fork forward each nested run's usage through it.
 	rebindOpenTUIChildFactories(registry, agentFactory, workingDir, func(usage provider.TokenUsage) {
 		openTUIRecordDelegatedUsage(backend, ag, usage, "subagent")
 	})
