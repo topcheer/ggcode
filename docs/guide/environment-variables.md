@@ -21,7 +21,7 @@ ggcode reads configuration from `GGCODE_*` environment variables. Unless noted o
 |----------|---------|-----------------|
 | `GGCODE_FILES_API` | Force the Anthropic Files API on/off for gateways that do not advertise `/v1/files` forwarding. | `1` force-enable, `0` disable everywhere; empty = auto-detect. |
 | `GGCODE_STREAM_IDLE_TIMEOUT` | Idle timeout for streaming LLM responses. | Duration string (e.g. `120s`). |
-| `GGCODE_LLM_TAPE` | Record/replay all LLM traffic for deterministic offline runs. | `record:<path>` or `replay:<path>`. |
+| `GGCODE_LLM_TAPE` | Record/replay all LLM traffic for deterministic offline runs. | `record:<path>` or `replay:<path>`. The TUI, pipe, daemon and desktop close their record handles on teardown; under `ggcode acp` they live for the process lifetime (released at exit, see [ACP](acp.md)). |
 | `GGCODE_LLM_FAULT` | Fault injection composed with `GGCODE_LLM_TAPE=replay` for resilience testing. | Injection spec (see `internal/provider/fault_inject.go`). |
 | `GGCODE_TOOL_TAPE` | Record/replay tool-call results (deterministic replay harness). | `record:<path>` or `replay:<path>`. |
 | `GGCODE_GITHUB_COPILOT_CLIENT_ID` | Override the GitHub Copilot device-flow client ID. | Client ID string. |

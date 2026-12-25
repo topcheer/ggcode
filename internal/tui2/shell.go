@@ -1996,20 +1996,38 @@ func (s *Shell) AppendMessage(m Message) {
 	s.syncTodosFromTool(m.ToolName, m.ToolArgs)
 }
 
-// SetStatus updates the bottom status line, appending the queued follow-up
-// count while a run is in flight.
+// SetStatus updates the bottom status line. text is kept raw in statusRaw - the
+// catalog key, or a formatted sentence - so a live /lang switch can re-translate
+// it (SetLanguage); the queued follow-up count is a suffix statusDisplay adds
+// at render time, never part of statusRaw (#6286 note 1: folded in before the
+// store, it made the raw value a non-key and the line stayed in the old
+// language for as long as prompts were queued).
 func (s *Shell) SetStatus(text string) {
 	if s.statusText == nil {
 		return
 	}
-	if n := s.queuedCount(); s.running && n > 0 && !strings.Contains(strings.ToLower(text), "queued") {
-		text = fmt.Sprintf("%s \u00b7 %d queued", text, n)
-	}
 	s.statusRaw = text
-	s.statusText.SetText(s.trUI(text))
+	s.statusText.SetText(s.statusDisplay())
 	if w, _ := s.app.Size(); w > 0 {
 		s.updateShortcutHint(w)
 	}
+}
+
+// statusDisplay is the status line as rendered: the raw status translated for
+// the current language, with the live queued follow-up count appended while a
+// run is in flight. The count is read on every render (SetStatus, SetLanguage)
+// rather than folded into statusRaw, so the raw value stays an exact catalog
+// key. The suffix itself has no catalog entry (the catalogs' only "queued" key
+// is "Queued prompts"), so it stays English. A status that already names the
+// queue ("Waiting \u00b7 2 queued" when a prompt is queued, "Interrupted \u00b7 N
+// queued" on a drain) is passed through unchanged. TunnelRunState hands this
+// rendered line to remote approval bridges, so they see the count too.
+func (s *Shell) statusDisplay() string {
+	text := s.trUI(s.statusRaw)
+	if n := s.queuedCount(); s.running && n > 0 && !strings.Contains(strings.ToLower(s.statusRaw), "queued") {
+		text = fmt.Sprintf("%s \u00b7 %d queued", text, n)
+	}
+	return text
 }
 
 // Running reports whether a turn is in flight.
@@ -4360,11 +4378,13 @@ func (s *Shell) SetLanguage(lang string) {
 	}
 	s.updateInfo()
 	if s.statusText != nil {
-		raw := s.statusRaw
-		if raw == "" {
-			raw = s.statusText.Value
+		if s.statusRaw == "" {
+			// Never set through SetStatus: adopt the constructor's text ("Ready")
+			// as the raw key, so the next switch re-translates that key rather
+			// than the already-translated widget value.
+			s.statusRaw = s.statusText.Value
 		}
-		s.statusText.SetText(s.trUI(raw))
+		s.statusText.SetText(s.statusDisplay())
 		s.statusText.Node.MarkDirty()
 	}
 	if w, _ := s.app.Size(); w > 0 {

@@ -324,8 +324,11 @@ func (c *InteractiveRuntimeCore) Close() {
 // record mode the retired list grew by one provider with an open handle per
 // switch for the life of the process (#6280 review note 5). The ACP
 // front-end builds a core without SetConfigAgent (acp.go), so it has no
-// configAgent and this release is a no-op there - its record tapes are still
-// released only by process exit (unchanged, follow-up). Close is the right
+// configAgent and this release is a no-op there: one agent per session in its
+// handler's loops plus the sub-agents, so a single slot does not fit, and its
+// record tapes are released only by process exit (F4 #6286 note 2, documented
+// in docs/guide/acp.md "Record Tapes" and pinned by internal/acp's
+// zz_f4_n2_tape_lifetime_test.go). Close is the right
 // owner: it is the front-end's final teardown, nothing runs on the agent after
 // it, and ReleaseForRebuild has already stopped the MCP manager - the core's
 // own consumer of the agent's provider (samplingProvider). A sub-agent still

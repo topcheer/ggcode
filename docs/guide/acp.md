@@ -131,6 +131,10 @@ An ACP session runs on the same runtime as the interactive app, not on a reduced
 
 Each session holds its own tool scope. What it adds - its MCP servers, the tools bound to the turn's agent, its `ask_user` dispatcher - is invisible to the other sessions of the process, and a session that lives in another directory than the process gets that directory's skills and project memory.
 
+### Record Tapes (`GGCODE_LLM_TAPE=record:`)
+
+With `GGCODE_LLM_TAPE=record:<path>` every agent the process builds - one per session, plus the sub-agents a session spawns - records its LLM traffic to `<path>` (see [Environment variables](environment-variables.md)). The ACP front-end is the one front-end that does not close those record handles when a session ends or when its runtime core shuts down: the core has a single agent slot and an ACP process has one agent per session, so nothing is bound and the tapes live for the process lifetime, released at exit. Recording is unbuffered (every entry is appended as it happens), so a tape is complete up to the last request without an explicit close; the cost is one open handle per agent for the life of the process, plus one per model switch - a switch's superseded tape is retired on the agent and, under ACP, released only at exit as well.
+
 ### Tool Call Display
 
 Tool calls appear in the IDE with human-readable titles, the same format as the TUI:
