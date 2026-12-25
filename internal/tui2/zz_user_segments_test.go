@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
@@ -20,19 +21,31 @@ import (
 // raw, injected stretches render muted behind a left rule, and a structured
 // origin (Entry.Origin) wins when a message carries a non-human one.
 
+// The fixtures below are built from the producers' constants, never from a
+// re-typed copy: a wording change at a producer would otherwise leave this
+// file green on its stale copy while the classifier's regexes stop matching
+// real turns. TestInjectedMarkerProducersKeepWording holds the literal end.
+
 // storedTurnWithTail is what a reloaded session shows for a typed prompt
 // whose turn carried the volatile turn-context tail: the text blocks of the
-// user message are joined with blank lines (cmd/ggcode/tui2_open.go).
-const storedTurnWithTail = "Please fix the flaky test\n\n" +
-	"[Turn context - agent-assembled for this prompt]\n\n" +
+// user message are joined with blank lines (cmd/ggcode/tui2_open.go), the
+// header being agent.VolatileTurnContextHeader.
+var storedTurnWithTail = "Please fix the flaky test\n\n" +
+	agent.VolatileTurnContextHeader + "\n\n" +
 	"## Active autopilot goal\n" +
 	"- ship the fix\n\n" +
 	"See [the ratchet](https://example.com/a/very/long/url/that/wraps/around/at/narrow/widths)."
 
+// interruptionPreamble is agent.interruptionPreamble(InterruptionInsert)
+// (unexported there); its literal prefix is pinned in
+// TestInjectedMarkerProducersKeepWording like the other producers'.
 const interruptionPreamble = "New user guidance arrived while you were working, and it appears to be a SEPARATE task " +
 	"unrelated to your current main thread. Consider handling it as an insertion rather than a goal change."
 
-const cronReminderSuffix = "[Reminder] If this task involves code changes, update related documentation (docs/guide/, README.md, docs/design/) to keep them in sync."
+// cronReminderSuffix is the reminder paragraph as a stored turn carries it:
+// the producer's constant minus the blank line that separates it from the
+// cron prompt (cronDocSyncReminderSuffix, internal/tui2/cron_prompt.go).
+var cronReminderSuffix = strings.TrimPrefix(cronDocSyncReminderSuffix, "\n\n")
 
 // TestSplitUserTurnClassifier pins the pure classifier against the producers'
 // exact wording: plain text stays one user segment; a turn-context tail, a
@@ -104,6 +117,48 @@ func TestSplitUserTurnClassifier(t *testing.T) {
 			if got[i] != tc.want[i] {
 				t.Fatalf("%s: segment %d = %+v, want %+v", tc.name, i, got[i], tc.want[i])
 			}
+		}
+	}
+}
+
+// TestInjectedMarkerProducersKeepWording is the tripwire behind the fixture
+// builders above: the classifier's regexes were written against these exact
+// words, so the producer constants must still carry them. A producer that
+// drifts fails here (and, once its regex stops matching, in the classifier
+// table) and must update the marker table in the same change. The
+// interruption preamble is quoted by hand (its producer is unexported), so
+// its literal is pinned the same way. Mutations: reword the cron reminder at
+// the producer -> RED at the reminder case; reword the agent's turn-context
+// header -> RED at the header case.
+func TestInjectedMarkerProducersKeepWording(t *testing.T) {
+	if !strings.HasPrefix(cronDocSyncReminderSuffix, "\n\n[Reminder] ") {
+		t.Fatalf("the reminder's separator changed: %q", cronDocSyncReminderSuffix)
+	}
+	if strings.HasPrefix(cronReminderSuffix, "\n") || strings.HasSuffix(cronReminderSuffix, "\n") {
+		t.Fatalf("the reminder fixture must be the bare paragraph: %q", cronReminderSuffix)
+	}
+	cases := []struct {
+		name   string
+		text   string
+		prefix string
+		scope  injectedScope
+	}{
+		{"cron doc-sync reminder", cronReminderSuffix,
+			"[Reminder] If this task involves code changes, update related documentation (docs/guide/, README.md, docs/design/) to keep them in sync.",
+			injectedToEOF},
+		{"agent turn-context header", agent.VolatileTurnContextHeader,
+			"[Turn context - agent-assembled for this prompt]", injectedToEOF},
+		{"interruption preamble", interruptionPreamble,
+			"New user guidance arrived while you were working", injectedParagraph},
+	}
+	for _, tc := range cases {
+		if !strings.HasPrefix(tc.text, tc.prefix) {
+			t.Errorf("%s: producer wording drifted: %q does not start with %q", tc.name, tc.text, tc.prefix)
+			continue
+		}
+		m := injectedMarkerAt(tc.text)
+		if m == nil || m.scope != tc.scope {
+			t.Errorf("%s: the marker table does not match the producer's text at scope %v", tc.name, m)
 		}
 	}
 }

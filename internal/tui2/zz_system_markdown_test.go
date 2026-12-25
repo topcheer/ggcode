@@ -141,33 +141,72 @@ func TestAutopilotSummarySystemRowRendersMarkdown(t *testing.T) {
 
 // TestPlainSystemNoticeStaysPlain pins the other half of the rule: a
 // transient notice is a plain text row measured as word-wrapped lines, even
-// when its text contains markdown-looking characters. Mutations: render
-// notices as markdown -> RED at both the widget measure and the height model.
+// when its text carries markdown - a block construct (a list marker on the
+// second line: the markdown model would set the item off with a blank row and
+// a bullet glyph) or inline markers (the markdown model strips them, so at a
+// width where the markers are the overflow it wraps one row less). Both the
+// height model and the drawn widget are checked at widths where the plain and
+// the markdown heights differ, and the screen shows the raw words on
+// consecutive rows. Mutations: render notices as markdown (height + draw) ->
+// RED for both fixtures at the widget measure, the height model and the screen.
 func TestPlainSystemNoticeStaysPlain(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	sh := New(Options{App: app, SessionName: "system-notice-plain", Backend: &fakeBackend{}})
 	startRun(t, app)
-	const notice = "Reconnecting\u2026 2/5 *attempt* with `code` and _underscores_"
-	idx := uiEval(t, app, func() int {
-		sh.appendSystemNotice(notice)
-		return sh.entryIndex(sh.systemStatusEntry)
-	})
-	if idx < 0 || !sh.entries[idx].notice {
-		t.Fatalf("notice row = %d", idx)
+	cases := []struct {
+		name   string
+		notice string
+		lines  []string // the raw lines as the screen must show them, in order
+		widths []int
+	}{
+		{"block construct", "Reconnecting\u2026\n- attempt one",
+			[]string{"Reconnecting\u2026", "- attempt one"}, []int{20, 40, 60}},
+		{"inline markers", "Reconnecting\u2026 2/5 *attempt* with `code` and _underscores_",
+			[]string{"*attempt*", "`code`"}, []int{20}},
 	}
-	m := measureEntryBody(t, app, sh, idx, 60)
-	if !m.ok {
-		t.Fatal("notice row body has no measure function")
-	}
-	if want := wrappedHeight(notice, m.width, textutil.WrapWord); m.height != want {
-		t.Fatalf("notice body measures %d, want the wrap height %d", m.height, want)
-	}
-	if got := sh.entryBodyHeight(sh.entries[idx], 40); got != wrappedHeight(notice, 40, textutil.WrapWord) {
-		t.Fatalf("notice height model = %d, want the wrap height", got)
+	for _, tc := range cases {
+		idx := uiEval(t, app, func() int {
+			sh.appendSystemNotice(tc.notice)
+			return sh.entryIndex(sh.systemStatusEntry)
+		})
+		if idx < 0 || !sh.entries[idx].notice {
+			t.Fatalf("%s: notice row = %d", tc.name, idx)
+		}
+		for _, w := range tc.widths {
+			want := wrappedHeight(tc.notice, w, textutil.WrapWord)
+			if md := sh.markdownHeightWithTablesOpts(tc.notice, w, sh.mutedMarkdownOpts); md == want {
+				t.Fatalf("%s: width %d does not discriminate (plain and markdown both %d)", tc.name, w, want)
+			}
+			if got := sh.entryBodyHeight(sh.entries[idx], w); got != want {
+				t.Fatalf("%s: notice height model = %d at %d, want the wrap height %d", tc.name, got, w, want)
+			}
+			m := measureEntryBody(t, app, sh, idx, w)
+			if !m.ok {
+				t.Fatalf("%s: notice row body has no measure function", tc.name)
+			}
+			if want := wrappedHeight(tc.notice, m.width, textutil.WrapWord); m.height != want {
+				t.Fatalf("%s: notice body measures %d at %d, want the wrap height %d", tc.name, m.height, m.width, want)
+			}
+		}
+		screen := waitText(t, app, sim, tc.lines[len(tc.lines)-1])
+		prev := -1
+		for _, line := range tc.lines {
+			row := rowContaining(screen, line)
+			if row < 0 {
+				t.Fatalf("%s: notice line %q not on screen:\n%s", tc.name, line, screen)
+			}
+			if prev >= 0 && row != prev+1 {
+				t.Fatalf("%s: notice line %q at row %d, previous at %d (want consecutive rows):\n%s", tc.name, line, row, prev, screen)
+			}
+			prev = row
+		}
 	}
 	// A rewrite in place keeps the plain model.
-	uiEval(t, app, func() bool { sh.appendSystemNotice("Reconnected"); return true })
+	idx := uiEval(t, app, func() int {
+		sh.appendSystemNotice("Reconnected")
+		return sh.entryIndex(sh.systemStatusEntry)
+	})
 	if got := sh.entryBodyHeight(sh.entries[idx], 40); sh.entries[idx].Text != "Reconnected" || got != 1 {
 		t.Fatalf("rewritten notice text=%q height=%d", sh.entries[idx].Text, got)
 	}

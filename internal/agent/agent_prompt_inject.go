@@ -10,10 +10,13 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 )
 
-// volatileTurnContextHeader delimits the per-prompt dynamic context block
+// VolatileTurnContextHeader delimits the per-prompt dynamic context block
 // (#5807) that rides inside the new user turn as a trailing text block, so
-// the model can tell agent-assembled context apart from user prose.
-const volatileTurnContextHeader = "[Turn context - agent-assembled for this prompt]"
+// the model can tell agent-assembled context apart from user prose. Exported
+// for the TUI, whose injected-marker table (internal/tui2
+// user_turn_segments.go) recognises this block in stored turns and pins its
+// wording against this constant.
+const VolatileTurnContextHeader = "[Turn context - agent-assembled for this prompt]"
 
 // maybeInjectStableSystemHead assembles the STABLE system head (messages[0]).
 //
@@ -188,7 +191,7 @@ func (a *Agent) renderVolatileTurnContext(runPrompt string) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return volatileTurnContextHeader + "\n\n" + strings.Join(parts, "\n\n")
+	return VolatileTurnContextHeader + "\n\n" + strings.Join(parts, "\n\n")
 }
 
 // queueTurnContext stages a per-turn observation that must reach the model with

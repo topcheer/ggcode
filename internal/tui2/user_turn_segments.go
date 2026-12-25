@@ -58,7 +58,8 @@ type injectedMarker struct {
 var injectedMarkers = []injectedMarker{
 	// Per-prompt volatile turn context, attached as the trailing text block
 	// of the user's own turn: internal/agent/agent_prompt_inject.go
-	// (volatileTurnContextHeader) through context.Manager.AppendUserTurnWithVolatileTail.
+	// (VolatileTurnContextHeader) through context.Manager.AppendUserTurnWithVolatileTail.
+	// zz_user_segments_test.go pins this wording against the producer.
 	{regexp.MustCompile(`^\[Turn context - agent-assembled for this prompt\]`), injectedToEOF},
 	// Doc-sync reminder appended to every cron prompt: internal/tui2/cron_prompt.go
 	// (WithCronDocSyncReminder, applied in SubmitCronJob) and
