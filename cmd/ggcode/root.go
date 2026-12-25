@@ -588,17 +588,15 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 	commandMgr := startupAssets.CommandManager
 	trace.Mark("build interactive runtime core")
 
-	var skillUsageHandler func(provider.TokenUsage)
 	skillAgentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
 		a := agent.NewAgent(prov, tools.(*tool.Registry), systemPrompt, maxTurns)
 		a.SetWorkingDir(ag.WorkingDir())
 		return a
 	}
-	skillTool := agentruntime.NewSkillTool(commandMgr, mcpMgr, prov, registry, skillAgentFactory, workingDir, func(usage provider.TokenUsage) {
-		if skillUsageHandler != nil {
-			skillUsageHandler(usage)
-		}
-	}, nil, nil)
+	// No OnUsage here: the session usage sink (tui2.AgentBackend) does not
+	// exist yet. The TUI runtime attaches it in rebindOpenTUIChildFactories
+	// (tui2_open.go) once the backend does - the same sink spawn gets.
+	skillTool := agentruntime.NewSkillTool(commandMgr, mcpMgr, prov, registry, skillAgentFactory, workingDir, nil, nil, nil)
 
 	var subMgr *subagent.Manager
 

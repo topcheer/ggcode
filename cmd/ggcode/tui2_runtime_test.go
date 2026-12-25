@@ -546,6 +546,9 @@ func TestRebindOpenTUIChildFactoriesRetargetsSkillAndTrialFork(t *testing.T) {
 	if got := skillChild.PermissionPolicy(); got != parentPolicy {
 		t.Fatal("rebound skill fork factory did not inherit the parent policy")
 	}
+	if skill.OnUsage == nil {
+		t.Fatal("rebind dropped the skill usage sink: skill forks would be free in /cost")
+	}
 
 	trialTool, ok := registry.Get("trial_fork")
 	if !ok {
@@ -655,6 +658,108 @@ func TestRebindOpenTUIChildFactoriesWiresTrialForkUsage(t *testing.T) {
 		t.Fatal("a nil-sink rebind dropped the tool's pre-existing OnUsage")
 	}
 	ktf.OnUsage(provider.TokenUsage{InputTokens: 3})
+	if len(kept.got) != 1 || kept.got[0].InputTokens != 3 {
+		t.Errorf("pre-existing sink got %v, want one report with input 3", kept.got)
+	}
+}
+
+// #6300 finding 1: root.go declared skillUsageHandler and read it inside the
+// skill tool's OnUsage closure, but never assigned it, so in the TUI every
+// skill fork's model calls were free in /cost while ACP and the desktop host
+// pass real sinks. SkillTool hands OnUsage straight to subagent.RunnerConfig
+// like trial_fork (subagent.Run installs it on the child with SetUsageHandler,
+// which replaces and never chains), so OnUsage is the only exit - and the
+// TUI's skill tool comes from root.go's shared registry before the session
+// backend exists, so rebindOpenTUIChildFactories is where the sink is
+// attached, the same openTUIRecordDelegatedUsage sink trial_fork gets. Pinned:
+// a nil-sink tool gains the sink and forwards every field while the factory
+// and working dir are still refreshed; a nil onUsage leaves the field nil
+// (nil in -> nil out); a pre-existing sink survives a nil rebind (the function
+// preserves the tool's own callbacks); and Registry.Clone (the scoped
+// registries sub-agents run with) carries it.
+func TestRebindOpenTUIChildFactoriesWiresSkillUsage(t *testing.T) {
+	full := provider.TokenUsage{InputTokens: 17, OutputTokens: 6, CacheRead: 2, CacheWrite: 1, PromptTokensTotal: 19}
+	factory := func(provider.Provider, interface{}, string, int) subagent.AgentRunner { return nil }
+
+	parent := agent.NewAgent(nil, nil, "parent", 0)
+	parentPolicy := permission.NewConfigPolicyWithMode(nil, nil, permission.SupervisedMode)
+	parent.SetPermissionPolicy(parentPolicy)
+	registry := toolpkg.NewRegistry()
+	if err := registry.Register(toolpkg.SkillTool{AgentFactory: factory, Tools: registry, WorkingDir: "old"}); err != nil {
+		t.Fatalf("register skill: %v", err)
+	}
+	sink := &usageSinkRecorder{}
+	rebindOpenTUIChildFactories(registry, openTUISubagentFactory(parent, registry), "/new/workdir", sink.cb)
+	raw, ok := registry.Get("skill")
+	if !ok {
+		t.Fatal("skill disappeared after rebind")
+	}
+	st, ok := raw.(toolpkg.SkillTool)
+	if !ok {
+		t.Fatalf("skill registered as %T, want toolpkg.SkillTool", raw)
+	}
+	if st.OnUsage == nil {
+		t.Fatal("rebind with a usage sink left skill.OnUsage nil: skill forks would be free in /cost")
+	}
+	st.OnUsage(full)
+	if len(sink.got) != 1 || sink.got[0] != full {
+		t.Errorf("sink got %v, want [%v] (every field, once)", sink.got, full)
+	}
+	// The sink is additive: the rebind still retargets the factory and the
+	// working dir.
+	if st.WorkingDir != "/new/workdir" {
+		t.Errorf("skill working dir = %q, want /new/workdir", st.WorkingDir)
+	}
+	if got := st.AgentFactory(nil, registry, "child", 1).(*agent.Agent).PermissionPolicy(); got != parentPolicy {
+		t.Fatal("rebound skill fork factory did not inherit the parent policy")
+	}
+
+	// A scoped registry hands out clones (sub-agents run with those); the
+	// value-type Cloner must carry the sink.
+	cloned, ok := registry.Clone().Get("skill")
+	if !ok {
+		t.Fatal("skill missing from the cloned registry")
+	}
+	cst, ok := cloned.(toolpkg.SkillTool)
+	if !ok || cst.OnUsage == nil {
+		t.Fatalf("Registry.Clone dropped skill's OnUsage (registered as %T)", cloned)
+	}
+	cst.OnUsage(provider.TokenUsage{InputTokens: 2})
+	if len(sink.got) != 2 || sink.got[1].InputTokens != 2 {
+		t.Errorf("cloned skill forwarded %v, want a second report with input 2", sink.got)
+	}
+
+	// nil in -> nil out.
+	plain := toolpkg.NewRegistry()
+	if err := plain.Register(toolpkg.SkillTool{AgentFactory: factory, Tools: plain, WorkingDir: "old"}); err != nil {
+		t.Fatalf("register skill: %v", err)
+	}
+	rebindOpenTUIChildFactories(plain, factory, "/new/workdir", nil)
+	if raw, ok := plain.Get("skill"); !ok {
+		t.Fatal("skill disappeared after a nil-sink rebind")
+	} else if pst, ok := raw.(toolpkg.SkillTool); !ok || pst.OnUsage != nil {
+		t.Errorf("a nil onUsage must leave skill.OnUsage nil, got %+v", raw)
+	}
+
+	// The tool's own callbacks are preserved when the caller passes none.
+	kept := &usageSinkRecorder{}
+	plain2 := toolpkg.NewRegistry()
+	if err := plain2.Register(toolpkg.SkillTool{AgentFactory: factory, Tools: plain2, WorkingDir: "old", OnUsage: kept.cb}); err != nil {
+		t.Fatalf("register skill: %v", err)
+	}
+	rebindOpenTUIChildFactories(plain2, factory, "/new/workdir", nil)
+	raw, ok = plain2.Get("skill")
+	if !ok {
+		t.Fatal("skill disappeared after a nil-sink rebind")
+	}
+	kst, ok := raw.(toolpkg.SkillTool)
+	if !ok {
+		t.Fatalf("skill registered as %T, want toolpkg.SkillTool", raw)
+	}
+	if kst.OnUsage == nil {
+		t.Fatal("a nil-sink rebind dropped the skill tool's pre-existing OnUsage")
+	}
+	kst.OnUsage(provider.TokenUsage{InputTokens: 3})
 	if len(kept.got) != 1 || kept.got[0].InputTokens != 3 {
 		t.Errorf("pre-existing sink got %v, want one report with input 3", kept.got)
 	}
