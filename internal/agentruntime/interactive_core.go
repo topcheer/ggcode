@@ -69,6 +69,12 @@ type InteractiveRuntimeCore struct {
 	memReclaimStop      func()
 
 	samplingProvider provider.Provider
+
+	// configAgent is the agent SetConfigAgent bound the core to, for the one
+	// thing the core owes it at the process-final Close: the release of its LLM
+	// record tape(s) (releaseConfigAgentLLMTape). Written at setup like
+	// samplingProvider, read once at Close.
+	configAgent *agent.Agent
 }
 
 // CoreOption shapes what BuildInteractiveRuntimeCore sets up beyond the tools
@@ -248,6 +254,7 @@ func BuildInteractiveRuntimeCore(cfg *config.Config, workingDir string, policy p
 }
 
 func (c *InteractiveRuntimeCore) SetConfigAgent(ag *agent.Agent) {
+	c.configAgent = ag
 	if c.configAccess != nil {
 		c.configAccess.SetAgent(ag)
 	}
@@ -295,13 +302,37 @@ func (c *InteractiveRuntimeCore) StartBackgroundServices() {
 	}
 }
 
-// Close releases everything the core owns and then shuts the process-wide LSP
-// sessions down. It is final: lsp.ShutdownAll is a one-shot, so a front-end
-// that rebuilds the core in the same process (desktop InitAgent on /clear,
-// session switch or workspace switch) must call ReleaseForRebuild instead.
+// Close releases everything the core owns, then the agent's LLM record tape
+// (the CLI front-ends' final teardown, F3 #6280 note 5), and then shuts the
+// process-wide LSP sessions down. It is final: lsp.ShutdownAll is a one-shot,
+// so a front-end that rebuilds the core in the same process (desktop InitAgent
+// on /clear, session switch or workspace switch) must call ReleaseForRebuild
+// instead.
 func (c *InteractiveRuntimeCore) Close() {
 	c.ReleaseForRebuild()
+	c.releaseConfigAgentLLMTape()
 	lsp.ShutdownAll()
+}
+
+// releaseConfigAgentLLMTape closes the record tape(s) ApplyProviderToAgent
+// wrapped around the agent SetConfigAgent bound (GGCODE_LLM_TAPE=record:...):
+// the current one and the ones earlier applies retired on the agent (F2 #6274
+// note 3). Until this the only owner that released them was the desktop bridge
+// (CloseLLMTape at ChatBridge.Close); the CLI front-ends - pipe, TUI, daemon,
+// ACP - defer this Close and never called CloseLLMTape, so in record mode the
+// retired list grew by one provider with an open handle per switch for the
+// life of the process (#6280 review note 5). Close is the right owner: it is
+// the front-end's final teardown, nothing runs on the agent after it, and
+// ReleaseForRebuild has already stopped the MCP manager - the core's own
+// consumer of the agent's provider (samplingProvider). A sub-agent still
+// winding down at exit loses nothing but its last recorded entries:
+// TapeProvider.Close is mutex-guarded and a later append returns early. Not
+// in ReleaseForRebuild: the desktop rebuilds the core under a live agent
+// there and keeps its bridge as the owner (idempotent on TapeProvider, so a
+// double release is a no-op). Nil-safe for a core without an agent or an
+// agent without a tape.
+func (c *InteractiveRuntimeCore) releaseConfigAgentLLMTape() {
+	CloseLLMTape(c.configAgent)
 }
 
 // ReleaseForRebuild stops the per-core background services - the MCP context

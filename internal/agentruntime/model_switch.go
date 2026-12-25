@@ -161,15 +161,18 @@ func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolv
 }
 
 // CloseLLMTape releases the record file of the LLM tape ApplyProviderToAgent
-// wrapped around the agent's provider (GGCODE_LLM_TAPE=record:<path>), for the
-// owner that tears its agent down: the desktop ChatBridge at Close, where the
-// sub-agents that may share the provider are cancelled first. The tapes earlier
-// applies wrapped, superseded by later ones and retired on the agent (F2 #6274
-// note 3), are released with it: left open they outlived every switch until
-// process exit. It is not wired into Agent.Close itself on purpose (#6260: a
-// provider may be shared with running sub-agents). A no-op for a nil agent, an
-// agent without a provider and when the env feature built no tape; the fault
-// layer is looked through.
+// wrapped around the agent's provider (GGCODE_LLM_TAPE=record:<path>), for an
+// owner that tears its agent down and has nothing running on it afterwards:
+// the desktop ChatBridge at Close, where the sub-agents that may share the
+// provider are cancelled first, and the CLI front-ends' process-final
+// InteractiveRuntimeCore.Close (pipe, TUI, daemon, ACP; F3 #6280 note 5). The
+// tapes earlier applies wrapped, superseded by later ones and retired on the
+// agent (F2 #6274 note 3), are released with it: left open they outlived every
+// switch until process exit. It is not wired into Agent.Close itself (#6260:
+// a provider may be shared with running sub-agents - and no front-end calls
+// that Close). A no-op for a nil agent, an agent without a provider and when
+// the env feature built no tape; the fault layer is looked through, and a
+// second call is a no-op on an already-closed tape.
 func CloseLLMTape(agentInst *agent.Agent) {
 	if agentInst == nil {
 		return
