@@ -455,7 +455,7 @@ memory:
 | `GGCODE_MEM_SAMPLE_TOP` | Number of top allocation sites kept per sampling record (default `10`) |
 | `GGCODE_MEM_SAMPLE_JSONL_DIR` | Directory for the sampling JSONL records (default `~/.ggcode`) |
 | `GGCODE_TOOL_TAPE` | Deterministic tool-call cassette: `record:<path>` or `replay:<path>` (one indented JSON document, `{"version": N, "entries": [...]}`). Replay misses fail closed — never a silent live call. A tape that records a `NoFit` observation shot is written with `"version": 2`; binaries older than v1.3.311 refuse it (version mismatch) instead of refitting the shot under the replayed coordinates. Tapes without one stay version 1 and load everywhere |
-| `GGCODE_LLM_TAPE` | LLM response cassette: `record:<path>` or `replay:<path>` (JSONL). Set together with `GGCODE_TOOL_TAPE` to reproduce a full trajectory offline with zero network calls |
+| `GGCODE_LLM_TAPE` | LLM response cassette: `record:<path>` or `replay:<path>` (JSONL). Set together with `GGCODE_TOOL_TAPE` to reproduce a full trajectory offline with zero network calls. The TUI, pipe, daemon and desktop close their record handles on teardown; under `ggcode acp` they live for the process lifetime (released at exit, see [ACP](acp.md)) |
 | `GGCODE_LLM_FAULT` | Deterministic LLM fault injection for agent chaos testing (sa-65): comma-separated `<kind>@<call>` directives with 1-based call index; kinds `crash`, `omit-tool`, `omit-content`, `value-args`, `value-text`. Pairs with `GGCODE_LLM_TAPE=replay:<path>` to test resilience mechanisms offline; invalid directives are skipped |
 | `${ENV_VAR}` | Expansion syntax used throughout YAML config |
 

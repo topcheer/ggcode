@@ -165,8 +165,11 @@ func ApplyProviderToAgent(agentInst *agent.Agent, prov provider.Provider, resolv
 // owner that tears its agent down and has nothing running on it afterwards:
 // the desktop ChatBridge at Close, where the sub-agents that may share the
 // provider are cancelled first, and the CLI front-ends' process-final
-// InteractiveRuntimeCore.Close (pipe, TUI, daemon; F3 #6280 note 5 - the ACP
-// front-end binds no agent to its core, so nothing is released there). The
+// InteractiveRuntimeCore.Close (pipe, TUI, daemon; F3 #6280 note 5). Not the
+// ACP front-end: it binds no agent to its core - one agent per session in
+// the handler's loops plus the sub-agents, so the single configAgent slot
+// does not fit - and its record tapes live for the process lifetime, released
+// at exit (F4 #6286 note 2; docs/guide/acp.md "Record Tapes"). The
 // tapes earlier applies wrapped, superseded by later ones and retired on the
 // agent (F2 #6274 note 3), are released with it: left open they outlived every
 // switch until process exit. It is not wired into Agent.Close itself (#6260:
