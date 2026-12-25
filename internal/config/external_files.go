@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/debug"
@@ -82,7 +83,22 @@ func loadExternalSections(cfg *Config, mainConfigPath string) {
 			noteLimitMigration(DefaultConfig().Vendors, v, cfg.Vendors)
 		}
 	} else if hasMainSection(mainConfigPath, "vendors") {
+		// The section moves to vendors.yaml as is - with whatever an older
+		// build persisted in the main config, baked limits included. It is
+		// loaded here, against the defaults and without a marker, so those
+		// migrate on THIS start ("the first start rewrites vendors.yaml
+		// without the stale limits" holds for this path too) instead of the
+		// save below stamping a file that was never migrated.
 		migrateSectionToExternal(mainConfigPath, configDir, "vendors")
+		if v := loadVendorsFile(vendorsPath); v != nil {
+			cfg.Vendors = DefaultConfig().Vendors
+			cfg.Vendors = mergeVendors(cfg.Vendors, v, true)
+			// mergeDefaultEndpoints (run before this, on the main section)
+			// folded legacy standalone gateway vendors into ai-gateway; the
+			// raw section carries them again, so fold once more (idempotent).
+			mergeDefaultEndpoints(cfg, DefaultConfig())
+			noteLimitMigration(DefaultConfig().Vendors, v, cfg.Vendors)
+		}
 	}
 
 	if fileExists(imPath) {
@@ -596,7 +612,36 @@ func mergeEndpointConfig(base, ext EndpointConfig, migrateLimits bool) EndpointC
 	if len(ext.Tags) > 0 {
 		base.Tags = ext.Tags
 	}
+	copyRemainingEndpointFields(&base, ext)
 	return base
+}
+
+// endpointFieldsSetAbove are the EndpointConfig fields mergeEndpointConfig
+// decides itself (explicitly, or with the baked-limits migration).
+var endpointFieldsSetAbove = map[string]bool{
+	"DisplayName": true, "Protocol": true, "BaseURL": true, "AuthType": true,
+	"APIKey": true, "DefaultModel": true, "SelectedModel": true,
+	"ContextWindow": true, "MaxTokens": true, "Models": true, "Tags": true,
+}
+
+// copyRemainingEndpointFields carries every OTHER set field of ext over to
+// base, so an override on a built-in endpoint (tool_choice, reasoning_effort,
+// request_timeout, model_limits, ...) survives in vendors.yaml exactly as it
+// survived in the main config's vendors section. Before this, such a field was
+// kept only until the section had moved to vendors.yaml, then dropped on the
+// next load. Field by field, non-zero wins; a zero ext field leaves the
+// default. New EndpointConfig fields are covered automatically.
+func copyRemainingEndpointFields(base *EndpointConfig, ext EndpointConfig) {
+	b, e := reflect.ValueOf(base).Elem(), reflect.ValueOf(ext)
+	t := b.Type()
+	for i := 0; i < t.NumField(); i++ {
+		if endpointFieldsSetAbove[t.Field(i).Name] || !e.Field(i).CanInterface() {
+			continue
+		}
+		if !e.Field(i).IsZero() {
+			b.Field(i).Set(e.Field(i))
+		}
+	}
 }
 
 func mergeIMExternal(base, ext IMConfig) IMConfig {
@@ -790,9 +835,6 @@ func migrateSectionToExternal(mainConfigPath, configDir, section string) {
 	if err := writeSecureConfigFile(extPath, outData); err != nil {
 		debug.Log("config", "failed to write %s during migration: %v", extPath, err)
 		return
-	}
-	if section == "vendors" {
-		syncLimitsMarker(configDir) // this path writes vendors.yaml outside SaveVendors
 	}
 
 	delete(raw, section)

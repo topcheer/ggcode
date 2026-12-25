@@ -378,3 +378,107 @@ func TestMergeEndpointConfigNeverTouchesPinnedDefaults(t *testing.T) {
 		t.Errorf("bake-equal override on a pinned default: got %d / %d, want 200000 / 131072 kept (explicit override semantics)", got.ContextWindow, got.MaxTokens)
 	}
 }
+
+// A vendors section still in the MAIN config (builds before the external
+// files split, or a restored old ggcode.yaml) moves to vendors.yaml on the
+// first start. The moved file must migrate on that same load - the move
+// alone must not be stamped as "migrated" while it still carries the bake
+// (review of #6296, finding 1) - and the reload is silent.
+func TestMainConfigVendorsSectionMigratesOnTheSameLoad(t *testing.T) {
+	withTestHome(t)
+	resetLimitMigrationNoticesForTest()
+	dir := t.TempDir()
+	ws := t.TempDir()
+	main := filepath.Join(dir, "ggcode.yaml")
+	mainYAML := `vendor: zai
+endpoint: cn-api-openai
+model: glm-5.3-flash
+vendors:
+    zai:
+        display_name: Z.ai (mine)
+        api_key: sk-test-key
+        endpoints:
+            cn-api-openai:
+                protocol: openai
+                base_url: https://open.bigmodel.cn/api/paas/v4
+                default_model: glm-4.5-air
+                context_window: 131072
+                max_tokens: 98304
+`
+	if err := os.WriteFile(main, []byte(mainYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := LoadWithInstance(main, ws)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	ep := cfg.Vendors["zai"].Endpoints["cn-api-openai"]
+	if ep.ContextWindow != 0 || ep.MaxTokens != 0 {
+		t.Fatalf("first load kept the bake from the main-config vendors section: got %d / %d, want 0 / 0", ep.ContextWindow, ep.MaxTokens)
+	}
+	if r, err := cfg.ResolveActiveEndpoint(); err != nil || r.ContextWindow != 1000000 || r.APIKey != "sk-test-key" {
+		t.Fatalf("glm-5.3-flash resolved to %d (key %q, err %v), want 1000000 with the vendor key intact", r.ContextWindow, r.APIKey, err)
+	}
+	notes := LimitMigrationNotices()
+	if len(notes) != 1 || !strings.Contains(notes[0], "zai/cn-api-openai (131072 / 98304 -> 0 / 0)") {
+		t.Fatalf("first load notice = %q, want the bake from the main section named", notes)
+	}
+	vendorsPath := filepath.Join(dir, "vendors.yaml")
+	raw, err := os.ReadFile(vendorsPath)
+	if err != nil {
+		t.Fatalf("vendors.yaml after the move: %v", err)
+	}
+	if strings.Contains(string(raw), "context_window: 131072") || !vendorsLimitsMigrated(vendorsPath, raw) {
+		t.Fatalf("vendors.yaml after the first load must be free of the bake and carry a matching marker:\n%s", raw)
+	}
+	mainRaw, _ := os.ReadFile(main)
+	if strings.Contains(string(mainRaw), "vendors:") {
+		t.Errorf("the vendors section must have moved out of the main config:\n%s", mainRaw)
+	}
+	if _, err := LoadWithInstance(main, ws); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if notes := LimitMigrationNotices(); len(notes) != 0 {
+		t.Fatalf("reload must be silent; got %q", notes)
+	}
+}
+
+// An override of any other endpoint field on a BUILT-IN endpoint (tool_choice,
+// reasoning_effort, a per-model limit) survives in vendors.yaml. Before the
+// field carry-over in mergeEndpointConfig these were dropped as soon as the
+// section lived in vendors.yaml (the first load from the main config kept
+// them only because the main unmarshal bypassed the merge).
+func TestVendorsFileKeepsOtherEndpointOverrides(t *testing.T) {
+	withTestHome(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ggcode.yaml")
+	if err := os.WriteFile(path, []byte("vendor: zai\nendpoint: cn-coding-openai\nmodel: glm-5-turbo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vendors := `zai:
+    display_name: Z.ai (mine)
+    endpoints:
+        cn-coding-openai:
+            tool_choice: required
+            reasoning_effort: high
+            max_retries: 7
+            model_limits:
+                glm-5-turbo:
+                    context_window: 123456
+`
+	if err := os.WriteFile(filepath.Join(dir, "vendors.yaml"), []byte(vendors), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for load := 1; load <= 2; load++ {
+		cfg, err := LoadWithInstance(path, t.TempDir())
+		if err != nil {
+			t.Fatalf("load %d: %v", load, err)
+		}
+		ep := cfg.Vendors["zai"].Endpoints["cn-coding-openai"]
+		r, _ := cfg.ResolveActiveEndpoint()
+		if ep.ToolChoice != "required" || r.ToolChoice != "required" || ep.ReasoningEffort != "high" || ep.MaxRetries != 7 || ep.ModelLimits["glm-5-turbo"].ContextWindow != 123456 {
+			t.Fatalf("load %d lost endpoint overrides: tool_choice=%q resolved=%q reasoning=%q retries=%d model_limits=%v", load, ep.ToolChoice, r.ToolChoice, ep.ReasoningEffort, ep.MaxRetries, ep.ModelLimits)
+		}
+	}
+}
