@@ -1,6 +1,9 @@
 package commands
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
 	"sort"
 	"strings"
 	"sync"
@@ -8,10 +11,13 @@ import (
 )
 
 type Manager struct {
-	loader         *Loader
-	mu             sync.RWMutex
-	commands       map[string]*Command
-	signature      string
+	loader    *Loader
+	mu        sync.RWMutex
+	commands  map[string]*Command
+	signature string
+	// fingerprint is the loader digest the current commands were loaded
+	// under; Reload returns early while it is unchanged (stat-only).
+	fingerprint    string
 	extraProviders []func() []*Command
 }
 
@@ -25,11 +31,21 @@ func (m *Manager) Reload() bool {
 	if m == nil {
 		return false
 	}
+	// Nothing Load() reads can have changed: skip the parse entirely. The
+	// periodic reload loops call this every few seconds per seat.
+	fp := m.loader.Fingerprint()
+	m.mu.RLock()
+	unchanged := fp != "" && fp == m.fingerprint
+	m.mu.RUnlock()
+	if unchanged {
+		return false
+	}
 	cmds := m.loader.Load()
 	ApplyDisabledState(cmds)
 	sig := commandSetSignature(cmds)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.fingerprint = fp
 	if sig == m.signature {
 		return false
 	}
@@ -180,29 +196,36 @@ func (m *Manager) combinedCommands() map[string]*Command {
 	return out
 }
 
+// commandSetSignature identifies the loaded command set by content: the
+// same fields that decide what a prompt or a slash expansion produces,
+// hashed (sha256) instead of concatenated - the concatenated form held a
+// copy of every skill's description, when-to-use and template (about a
+// megabyte for ~130 skills) on each reload, several times a minute per
+// seat, which showed up as the top Go allocation site of long-running
+// sessions. Equality of the digest means equality of the set.
 func commandSetSignature(cmds map[string]*Command) string {
+	if len(cmds) == 0 {
+		return ""
+	}
 	names := make([]string, 0, len(cmds))
 	for name := range cmds {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	var b strings.Builder
+	h := sha256.New()
 	for _, name := range names {
 		cmd := cmds[name]
-		b.WriteString(name)
-		b.WriteString("|")
-		b.WriteString(string(cmd.Source))
-		b.WriteString("|")
-		b.WriteString(string(cmd.LoadedFrom))
-		b.WriteString("|")
-		b.WriteString(cmd.Path)
-		b.WriteString("|")
-		b.WriteString(cmd.Description)
-		b.WriteString("|")
-		b.WriteString(cmd.WhenToUse)
-		b.WriteString("|")
-		b.WriteString(cmd.Template)
-		b.WriteString("\n")
+		for _, part := range []string{
+			name, "|",
+			string(cmd.Source), "|",
+			string(cmd.LoadedFrom), "|",
+			cmd.Path, "|",
+			cmd.Description, "|",
+			cmd.WhenToUse, "|",
+			cmd.Template, "\n",
+		} {
+			_, _ = io.WriteString(h, part)
+		}
 	}
-	return b.String()
+	return hex.EncodeToString(h.Sum(nil))
 }
