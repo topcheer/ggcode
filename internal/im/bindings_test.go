@@ -283,10 +283,16 @@ func TestJSONFileBindingStore_OldFileWithoutContextToken(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "bindings.json")
 
-	key := "/tmp/ws\x00wechat"
+	// A real workspace directory, keyed the way the store does: Save
+	// normalizes the path (on macOS /tmp/ws resolves to /private/tmp/ws),
+	// so a hard-coded "/tmp/ws" key only matched the old row while that
+	// directory did not exist - with it present the old row survived next
+	// to the rewritten one and the test read whichever came first.
+	ws := t.TempDir()
+	key := normalizeWorkspace(ws) + "\x00wechat"
 	oldMap := map[string]ChannelBinding{
 		key: {
-			Workspace: "/tmp/ws",
+			Workspace: ws,
 			Platform:  PlatformWechat,
 			Adapter:   "wechat",
 			ChannelID: "user-123",
@@ -320,11 +326,17 @@ func TestJSONFileBindingStore_OldFileWithoutContextToken(t *testing.T) {
 		t.Fatalf("Save with token: %v", err)
 	}
 	all, _ = store.List()
+	if len(all) != 1 {
+		t.Fatalf("after save: expected the old-format row to be rewritten in place, got %d bindings: %+v", len(all), all)
+	}
 	if all[0].ContextToken != "fresh-token" {
 		t.Errorf("after save, ContextToken: got %q", all[0].ContextToken)
 	}
 	if all[0].ChannelID != "user-123" {
 		t.Errorf("ChannelID preserved: got %q", all[0].ChannelID)
+	}
+	if all[0].Workspace != normalizeWorkspace(ws) {
+		t.Errorf("Workspace normalized: got %q, want %q", all[0].Workspace, normalizeWorkspace(ws))
 	}
 }
 
