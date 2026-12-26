@@ -77,27 +77,7 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 	}
 
 	allowedDirs = effectivePipeAllowedDirs(cfg, cfgPath, workingDir, allowedDirs)
-	rules := make(map[string]permission.Decision)
-	for name, perm := range cfg.ToolPerms {
-		switch config.ToolPermission(perm) {
-		case "allow":
-			rules[name] = permission.Allow
-		case "deny":
-			rules[name] = permission.Deny
-		}
-	}
-	mode := pipePermissionMode(bypass, cfg.DefaultMode)
-	policy := permission.NewConfigPolicyWithModeAndReadOnlyDirs(rules, allowedDirs, readOnlyAllowedDirs, mode)
-	// The persisted rules (TUI "always allow" / deny / command patterns) apply
-	// to pipe mode exactly as to the interactive one; skipping them let a
-	// TUI-saved `deny` run silently under `ggcode -p`.
-	agentruntime.ApplyPersistedPermissionRules(policy, permission.RulesFilePath(config.ConfigDir()))
-
-	if len(allowedTools) > 0 {
-		for _, t := range allowedTools {
-			policy.SetOverride(t, permission.Allow)
-		}
-	}
+	policy := pipePolicy(cfg, allowedDirs, readOnlyAllowedDirs, allowedTools, bypass)
 
 	var ag *agent.Agent
 	core, err := agentruntime.BuildInteractiveRuntimeCore(cfg, workingDir, policy)
@@ -167,7 +147,7 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 
 	buildCurrentSystemPrompt := func() string {
 		gitStatus := detectGitStatus(workingDir)
-		systemPrompt := agentruntime.BuildInteractiveSystemPrompt(cfg, workingDir, mode, registry, commandMgr, autoMem, projectAutoMem, gitStatus, "")
+		systemPrompt := agentruntime.BuildInteractiveSystemPrompt(cfg, workingDir, policy.Mode(), registry, commandMgr, autoMem, projectAutoMem, gitStatus, "")
 		// One-shot prompt: there is no later turn to attach the repo-state tail
 		// to, so the live state is appended here. No cache to protect.
 		if repoState := agentruntime.VolatileRepoState(workingDir); repoState != "" {
@@ -421,6 +401,32 @@ func pipeOutputIsValidJSON(s string) bool {
 		return json.Valid([]byte(strings.TrimSpace(rest)))
 	}
 	return false
+}
+
+// pipePolicy builds the pipe-mode permission policy in the order the layers
+// must win: the config's tool permissions, then the persisted
+// permission_rules.json (TUI "always allow" / deny / command patterns), then
+// the explicit --allow flags on top.
+func pipePolicy(cfg *config.Config, allowedDirs, readOnlyAllowedDirs, allowedTools []string, bypass bool) *permission.ConfigPolicy {
+	rules := make(map[string]permission.Decision)
+	for name, perm := range cfg.ToolPerms {
+		switch config.ToolPermission(perm) {
+		case "allow":
+			rules[name] = permission.Allow
+		case "deny":
+			rules[name] = permission.Deny
+		}
+	}
+	mode := pipePermissionMode(bypass, cfg.DefaultMode)
+	policy := permission.NewConfigPolicyWithModeAndReadOnlyDirs(rules, allowedDirs, readOnlyAllowedDirs, mode)
+	// The persisted rules (TUI "always allow" / deny / command patterns) apply
+	// to pipe mode exactly as to the interactive one; skipping them let a
+	// TUI-saved `deny` run silently under `ggcode -p`.
+	agentruntime.ApplyPersistedPermissionRules(policy, permission.RulesFilePath(config.ConfigDir()))
+	for _, t := range allowedTools {
+		policy.SetOverride(t, permission.Allow)
+	}
+	return policy
 }
 
 func pipePermissionMode(bypass bool, defaultMode string) permission.PermissionMode {

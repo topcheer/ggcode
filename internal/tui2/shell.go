@@ -3097,6 +3097,14 @@ func (s *Shell) SetSessions(list []SessionSummary, activeID string) {
 	if s.activeSess == "" {
 		s.activeSess = s.sessions[0].ID
 	}
+	// The session-wide "allow" memory belongs to the session it was granted in
+	// ("until the session ends"). Installing another active id is a session
+	// switch whichever host callback asked for it (/new, a branch switch, the
+	// replacement after a delete), so it starts clean exactly like
+	// selectSession; a same-id refresh (list reload, pin, model switch) keeps it.
+	if s.activeSess != prev {
+		s.resetProjectAllows()
+	}
 	// A real switch changes the provider the usage row must describe; probe
 	// it now rather than at the next tick (a restored session bound to another
 	// vendor showed the previous one's quota for up to a minute).
@@ -3334,6 +3342,8 @@ func (s *Shell) NewSession() {
 		s.pendingImages = nil
 		s.composer.SetValue("")
 		s.clearSidebarFilter(false)
+		// The host installs the fresh session through SetSessions, which drops
+		// the previous session's grants when the active id changes.
 		s.opts.OnNewSession()
 		return
 	}
