@@ -2,6 +2,7 @@ package im
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -12,6 +13,12 @@ import (
 type AdapterController struct {
 	cancel context.CancelFunc
 }
+
+// ErrUnsupportedPlatform is returned by the factory for an adapter whose
+// platform is not a canonical registry ID (no start case). Startup logs and
+// skips such an adapter; an explicit start (the IM form, /im start) reports
+// it instead of reading as a success that starts nothing.
+var ErrUnsupportedPlatform = errors.New("unsupported IM platform")
 
 type startableSink interface {
 	Sink
@@ -76,6 +83,12 @@ func StartCurrentBindingAdapter(parent context.Context, cfg config.IMConfig, mgr
 			continue
 		}
 		if err := startConfiguredAdapter(ctx, cfg, binding.Adapter, adapterCfg, mgr); err != nil {
+			if errors.Is(err, ErrUnsupportedPlatform) {
+				// A recipe-less platform bound in im.yaml: keep the other
+				// bindings running, as before the factory reported this.
+				debug.Log("im", "binding adapter %q: %v", binding.Adapter, err)
+				continue
+			}
 			cancel()
 			return nil, err
 		}
@@ -230,9 +243,8 @@ func startConfiguredAdapter(ctx context.Context, cfg config.IMConfig, name strin
 		}
 		start(adapter)
 	default:
-
 		adapterCancel()
-		debug.Log("im", "adapter %q: unknown platform %q (expected canonical registry ID e.g. \"telegram\"), skipping start", name, adapterCfg.Platform)
+		return fmt.Errorf("%w: adapter %q has platform %q (expected a canonical registry ID such as \"telegram\")", ErrUnsupportedPlatform, name, adapterCfg.Platform)
 	}
 	return nil
 }
