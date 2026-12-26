@@ -252,7 +252,8 @@ func (a *agentSidebarState) rebuild(s *Shell) {
 			icon:    agentStatusIcon(st),
 			name:    agentDisplayName(st),
 			right:   right,
-			running: !st.Done,
+			// A parked teammate is not working: same neutral colour as done.
+			running: agentIsActive(st),
 			failed:  st.IsError || st.Status == "failed",
 		})
 	}
