@@ -308,3 +308,58 @@ func TestCombinedCommandsConcurrentReadersRaceFree(t *testing.T) {
 		t.Fatalf("provider output missing after the race: %v %v", got, ok)
 	}
 }
+
+// A toggle through SetEnabled for a bundled or provider command changes the
+// process-wide disabled set, not a loaded *Command: the memo must drop the
+// moment PersistEnabledState lands, so the skill the user just disabled is
+// refused on the very next request (#6333 CI: the agentruntime skill-tool
+// pin caught the memo serving the pre-toggle state for up to a TTL).
+func TestCombinedCommandsInvalidatedByDisabledSet(t *testing.T) {
+	m, prov, clock := newCombinedFixture(t)
+	if c, ok := m.Get("prov-skill"); !ok || c == nil || !c.Enabled {
+		t.Fatalf("prov-skill before the toggle = %+v, want enabled", c)
+	}
+	m.SetEnabled("prov-skill", false)
+	clock.advance(0) // no TTL wait: the very next call must already see it
+	if c, ok := m.Get("prov-skill"); !ok || c == nil || c.Enabled {
+		t.Fatalf("prov-skill right after SetEnabled(false) = %+v, want disabled on the very next call (the disabled set must invalidate the memo, not the TTL)", c)
+	}
+	if prov.count() < 2 {
+		t.Fatalf("provider calls = %d, want a rebuild after the toggle", prov.count())
+	}
+	m.SetEnabled("prov-skill", true)
+	if c, ok := m.Get("prov-skill"); !ok || c == nil || !c.Enabled {
+		t.Fatalf("prov-skill after re-enabling = %+v, want enabled on the very next call", c)
+	}
+}
+
+// A provider swap that lands while a build is under way must not be pinned by
+// that build: providers run without the lock, so a same-arity swap from inside
+// one (the one input change the signature and the provider count cannot see)
+// bumps the generation, the finished build is not published, and the next call
+// rebuilds with the new provider immediately (#6333 review).
+func TestCombinedCommandsMidBuildSwapIsNotPinned(t *testing.T) {
+	m, _, clock := newCombinedFixture(t)
+	var swapped atomic.Bool
+	replacing := &countingProvider{}
+	replacing.set("prov-new")
+	old := &countingProvider{}
+	old.set("prov-old")
+	swapping := func() []*Command {
+		if swapped.CompareAndSwap(false, true) {
+			m.SetExtraProviders(replacing.fn)
+		}
+		return old.fn()
+	}
+	m.SetExtraProviders(swapping)
+	if c, ok := m.Get("prov-old"); !ok || c == nil {
+		t.Fatalf("first build must still return the provider it ran (prov-old)")
+	}
+	clock.advance(0) // no TTL wait
+	if c, ok := m.Get("prov-new"); !ok || c == nil {
+		t.Fatal("prov-new not visible right after a mid-build same-arity swap: the stale build was published")
+	}
+	if _, ok := m.Get("prov-old"); ok {
+		t.Fatal("prov-old still visible after a mid-build swap")
+	}
+}

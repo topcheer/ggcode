@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/topcheer/ggcode/internal/config"
 )
@@ -13,6 +14,12 @@ var (
 	disabledMu      sync.RWMutex
 	disabledCache   map[string]bool
 	disabledCacheOK bool
+	// disabledGen counts changes of the in-memory disabled set (first load and
+	// every PersistEnabledState) so the Manager's combined-list memo can be
+	// dropped the moment a toggle lands: a skill the user just disabled must
+	// be refused on the very next request, not after the memo's TTL (#6333
+	// CI: TestSkillToolLoadsMCPPromptSkillThroughManager).
+	disabledGen atomic.Uint64
 )
 
 func disabledStatePath() (string, error) {
@@ -31,6 +38,9 @@ func loadDisabledSet() map[string]bool {
 
 	disabledMu.Lock()
 	defer disabledMu.Unlock()
+	if !disabledCacheOK {
+		defer disabledGen.Add(1)
+	}
 	return loadDisabledSetLocked()
 }
 
@@ -123,4 +133,5 @@ func PersistEnabledState(name string, enabled bool) {
 
 	disabledCache = disabled
 	disabledCacheOK = true
+	disabledGen.Add(1)
 }

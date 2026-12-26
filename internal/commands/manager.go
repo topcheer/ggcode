@@ -38,6 +38,11 @@ type Manager struct {
 	combinedAt        time.Time
 	combinedSig       string
 	combinedProviders int
+	combinedDisabled  uint64
+	combinedGen       uint64
+	// gen counts input changes (Reload replacing the set, SetExtraProviders);
+	// the memo records the generation it was built from.
+	gen uint64
 	// now is the clock seam for the TTL (tests advance it); nil means time.Now.
 	now func() time.Time
 }
@@ -75,6 +80,7 @@ func (m *Manager) Reload() bool {
 	// The memo was built from the previous command set: drop it so the next
 	// reader rebuilds immediately instead of waiting out the TTL.
 	m.combined = nil
+	m.gen++
 	return true
 }
 
@@ -171,8 +177,11 @@ func (m *Manager) SetExtraProviders(providers ...func() []*Command) {
 	m.extraProviders = append([]func() []*Command(nil), providers...)
 	// The memo was built from the previous providers; the provider count
 	// recorded on the memo also guards the fast path, but drop it explicitly
-	// so a same-arity replacement is seen on the next call, not after the TTL.
+	// and bump the generation so a same-arity replacement is seen on the next
+	// call, not after the TTL - and a build that was under way when the swap
+	// landed cannot publish itself.
 	m.combined = nil
+	m.gen++
 }
 
 func (m *Manager) WatchedDirs() []string {
@@ -212,7 +221,7 @@ func (m *Manager) cachedCombined() map[string]*Command {
 	if m.combined == nil {
 		return nil
 	}
-	if m.combinedSig != m.signature || m.combinedProviders != len(m.extraProviders) {
+	if m.combinedSig != m.signature || m.combinedProviders != len(m.extraProviders) || m.combinedGen != m.gen || m.combinedDisabled != disabledGen.Load() {
 		return nil
 	}
 	if m.clock().Sub(m.combinedAt) >= combinedCommandsTTL {
@@ -241,7 +250,7 @@ func (m *Manager) combinedCommands() map[string]*Command {
 		base[name] = cmd
 	}
 	providers := append([]func() []*Command(nil), m.extraProviders...)
-	sig, nProviders := m.signature, len(m.extraProviders)
+	sig, nProviders, gen := m.signature, len(m.extraProviders), m.gen
 	m.mu.RUnlock()
 
 	out := make(map[string]*Command)
@@ -266,6 +275,10 @@ func (m *Manager) combinedCommands() map[string]*Command {
 		out[name] = cmd
 	}
 	m.mu.Lock()
+	// The disabled set is read inside ApplyDisabledState; a toggle that lands
+	// during the build must not be pinned under the new generation with the
+	// old state, so publish only when the generation did not move.
+	genBefore := disabledGen.Load()
 	ApplyDisabledState(out)
 	// Publish the memo only if the inputs it was built from are still the
 	// current ones: a Reload or SetExtraProviders that landed mid-build has
@@ -273,11 +286,13 @@ func (m *Manager) combinedCommands() map[string]*Command {
 	// pin them for a TTL. (Same-arity provider swaps are the one case the
 	// inputs cannot distinguish; they are startup-time only and bounded by
 	// the TTL anyway.)
-	if sig == m.signature && nProviders == len(m.extraProviders) {
+	if genAfter := disabledGen.Load(); sig == m.signature && nProviders == len(m.extraProviders) && m.gen == gen && genBefore == genAfter {
 		m.combined = out
 		m.combinedAt = m.clock()
 		m.combinedSig = sig
 		m.combinedProviders = nProviders
+		m.combinedDisabled = genAfter
+		m.combinedGen = gen
 	}
 	m.mu.Unlock()
 	return out
