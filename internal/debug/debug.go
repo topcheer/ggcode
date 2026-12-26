@@ -233,6 +233,11 @@ var Categories = []Category{
 		Tags:        []string{"runfile"},
 	},
 	{
+		Name: "session", EnvSuffix: "SESSION",
+		Description: "JSONL session store: load passes, caller, migration, backfills",
+		Tags:        []string{"session"},
+	},
+	{
 		Name: "memreclaim", EnvSuffix: "MEMRECLAIM",
 		Description: "Freed-heap reclaims, GC defaults, memory sampling (memreclaim package)",
 		Tags:        []string{"mem", "memreclaim"},
@@ -423,6 +428,34 @@ func IsVerbose(pkg string) bool {
 	}
 	cat := tagToCategory[pkg]
 	return verbose[cat]
+}
+
+// CategoryForTag returns the registered category a Log tag belongs to, or ""
+// for an unregistered tag. An unregistered tag is dropped by Log whenever a
+// filter is active, so callers that guard expensive log preparation should
+// check this (or Enabled) rather than assume the line is written.
+func CategoryForTag(pkg string) string {
+	mu.RLock()
+	defer mu.RUnlock()
+	return tagToCategory[pkg]
+}
+
+// Enabled reports whether Log(pkg, ...) would reach the file log right now:
+// logging is on, the tag is registered, and the active filter (if any)
+// selects its category. Lets a caller skip building a message (a frame
+// walk, a large formatting) that would only be dropped.
+func Enabled(pkg string) bool {
+	mu.RLock()
+	defer mu.RUnlock()
+	if !enabled {
+		return false
+	}
+	cat := tagToCategory[pkg]
+	if cat == "" {
+		return false
+	}
+	filt := tagFilter
+	return filt == nil || filt[cat]
 }
 
 func truncateMessage(msg string) string {

@@ -1482,7 +1482,7 @@ func TestMigrateMessageIDsSkipsWhenLockHeld(t *testing.T) {
 	}
 
 	before, _ := os.ReadFile(path)
-	migrated, err := store.migrateMessageIDs(ses.ID)
+	migrated, err := store.migrateMessageIDs(ses.ID, nil)
 
 	if err != nil {
 		t.Fatalf("migration under foreign lock must skip without error, got %v", err)
