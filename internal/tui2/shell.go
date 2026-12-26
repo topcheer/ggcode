@@ -405,6 +405,8 @@ type Shell struct {
 	sidebarSkillCountAt    time.Time
 	sidebarMCPValueCache   string
 	sidebarMCPValueAt      time.Time
+	sidebarIMValueCache    string
+	sidebarIMValueAt       time.Time
 	sidebarNew             *core.Node
 	sidebarList            *widgets.VirtualList
 	sidebarTodayList       *widgets.VirtualList

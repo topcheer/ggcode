@@ -184,7 +184,24 @@ func (s *Shell) sidebarMCPValue() string {
 	return value
 }
 
+// sidebarIMValue summarizes the IM adapters for the dashboard row with the
+// same 1-s cache sidebarMCPValue uses. The provider (cmd/ggcode/tui2_open.go
+// openTUIIMInfos) re-reads the binding store from disk - os.ReadFile + JSON
+// per call, EvalSymlinks per foreign binding, a lock probe per bound adapter
+// - and the dashboard is redrawn on every MarkDirty frame (~30/s on the
+// surveyed seat, ~3 MB/s for a value that changes once a minute at most). The
+// open IM panel keeps reading the provider directly: it is user-facing.
 func (s *Shell) sidebarIMValue() string {
+	if time.Since(s.sidebarIMValueAt) < time.Second {
+		return s.sidebarIMValueCache
+	}
+	value := s.sidebarIMValueUncached()
+	s.sidebarIMValueCache = value
+	s.sidebarIMValueAt = time.Now()
+	return value
+}
+
+func (s *Shell) sidebarIMValueUncached() string {
 	if s.opts.IMProvider == nil {
 		return "unavailable"
 	}

@@ -28,8 +28,15 @@ type Adapter struct {
 	serverName string
 	caller     toolCaller
 	tools      []ToolDefinition
-	readOnly   bool
-	mu         sync.Mutex
+	// toolNames is the mcp__<server>__<tool> form of tools, filled once by
+	// the constructors: tools never changes afterwards, and ToolNames sits on
+	// the TUI sidebar's per-frame path (MCP snapshot -> plugin Info -> here),
+	// where a Sprintf per tool - 155 tools on the surveyed seat, ~271 rebuilds/s
+	// - was a measurable share of the seat's allocation rate. Immutable, so
+	// ToolNames reads it without the mutex; it hands out a copy.
+	toolNames []string
+	readOnly  bool
+	mu        sync.Mutex
 
 	registeredTools []string
 
@@ -43,6 +50,7 @@ func NewAdapter(serverName string, caller toolCaller, tools []ToolDefinition) *A
 		serverName: serverName,
 		caller:     caller,
 		tools:      tools,
+		toolNames:  toolNamesFor(serverName, tools),
 		breaker:    newServerBreaker(serverName),
 	}
 }
@@ -52,9 +60,20 @@ func NewReadOnlyAdapter(serverName string, caller toolCaller, tools []ToolDefini
 		serverName: serverName,
 		caller:     caller,
 		tools:      tools,
+		toolNames:  toolNamesFor(serverName, tools),
 		readOnly:   true,
 		breaker:    newServerBreaker(serverName),
 	}
+}
+
+// toolNamesFor builds the same mcp__<server>__<tool> shape RegisterTools
+// registers the tools under, in tools order.
+func toolNamesFor(serverName string, tools []ToolDefinition) []string {
+	names := make([]string, len(tools))
+	for i, td := range tools {
+		names[i] = fmt.Sprintf("mcp__%s__%s", serverName, td.Name)
+	}
+	return names
 }
 
 const serverInstructionsMaxRunes = 1200
@@ -121,14 +140,15 @@ func (a *Adapter) RegisteredNames() []string {
 	return out
 }
 
+// ToolNames returns the mcp__<server>__<tool> names of the server's tools as a
+// fresh slice: callers may keep or mutate the result. The names themselves
+// were computed at construction (see Adapter.toolNames).
 func (a *Adapter) ToolNames() []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	names := make([]string, len(a.tools))
-	for i, td := range a.tools {
-		names[i] = fmt.Sprintf("mcp__%s__%s", a.serverName, td.Name)
-	}
-	return names
+	// make+copy rather than append(nil, ...): an empty server keeps handing
+	// out a non-nil empty slice, exactly as the per-call build did.
+	out := make([]string, len(a.toolNames))
+	copy(out, a.toolNames)
+	return out
 }
 
 func (a *Adapter) ServerName() string { return a.serverName }

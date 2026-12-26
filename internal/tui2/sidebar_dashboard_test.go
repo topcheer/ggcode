@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -438,5 +439,43 @@ func TestSidebarSkillCountIsCachedAcrossFrames(t *testing.T) {
 	backend.mu.Unlock()
 	if calls > 2 {
 		t.Fatalf("skill catalog enumerated %d times for 200 frames", calls)
+	}
+}
+
+// TestSidebarIMValueCached pins the IM row's 1-s cache, the same bound the
+// MCP row has: the provider re-reads the binding store from disk on every
+// call and the dashboard is redrawn on every MarkDirty frame (~30/s on the
+// surveyed seat), so 100 frames within a second must cost one provider call,
+// and a frame after the second must refresh.
+func TestSidebarIMValueCached(t *testing.T) {
+	sim := newSim(t, 80, 25)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var calls atomic.Int32
+	sh := New(Options{
+		App:         app,
+		SessionName: "im-cache",
+		Backend:     &fakeBackend{},
+		IMProvider: func() []IMAdapterInfo {
+			calls.Add(1)
+			return []IMAdapterInfo{{Name: "slack", Enabled: true, Healthy: true}}
+		},
+	})
+	sh.sidebarIMValueAt = time.Time{} // force a miss whatever New() already computed
+	base := calls.Load()
+	for i := 0; i < 100; i++ {
+		_, text := findDashRow(t, sh, "IM")
+		if !strings.Contains(text, "1/1 connected") {
+			t.Fatalf("IM row = %q, want 1/1 connected", text)
+		}
+	}
+	if got, want := int(calls.Load()-base), 1; got != want {
+		t.Fatalf("IM provider called %d times for 100 dashboard frames within a second, want %d", got, want)
+	}
+	// Advance the clock the way the package's other time-based pins do
+	// (zz_inbox_shell_test.go rewinds lastActivityAt): age the cache stamp.
+	sh.sidebarIMValueAt = time.Now().Add(-2 * time.Second)
+	sh.sidebarDashboardRows()
+	if got, want := int(calls.Load()-base), 2; got != want {
+		t.Fatalf("IM provider called %d times after the cache expired, want %d", got, want)
 	}
 }
