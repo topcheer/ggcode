@@ -63,7 +63,7 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           prior=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$WF_FILE/runs?event=push&per_page=30" \
-            --jq '.workflow_runs[] | select(.head_branch == "${{ github.ref_name }}" and .status == "completed" and .conclusion == "success" and .id != ${{ github.run_id }}) | .id' | head -n1 || true)
+            --jq '.workflow_runs[] | select(.head_branch == "${{ github.ref_name }}" and .head_sha == "${{ github.sha }}" and .status == "completed" and .conclusion == "success" and .id != ${{ github.run_id }}) | .id' | head -n1 || true)
           # #5480 hardening: on a gh api HTTP error the error body is
           # written to stdout, so $prior would hold JSON junk and read as a
           # prior success - silently skipping the whole pipeline
@@ -103,8 +103,13 @@ jobs:
             echo "desktop=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          CHANGED="$(git diff --name-only "${PREV}..${GITHUB_SHA}")"
-          has() { echo "$CHANGED" | grep -qE "$1" && echo true || echo false; }
+          # No pipe (release-mas.yml #6323): `echo "$CHANGED" | grep -q`
+          # under pipefail reports false for a large diff - grep -q exits on
+          # the first match, the echo still mid-write fails with a broken pipe,
+          # and pipefail turns that into "no change" (v1.3.311: the desktop
+          # build was skipped although internal/ had changed).
+          git diff --name-only "${PREV}..${GITHUB_SHA}" > "${RUNNER_TEMP}/changed-files.txt"
+          has() { grep -qE "$1" "${RUNNER_TEMP}/changed-files.txt" && echo true || echo false; }
           {
             echo "desktop=$(has '^(desktop/|internal/|cmd/|scripts/release/|go\\.(mod|sum)|\\.github/workflows/(release-mas|deploy-mas)\\.yml)')"
           } >> "$GITHUB_OUTPUT"
