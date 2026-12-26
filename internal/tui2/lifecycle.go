@@ -12,7 +12,9 @@ import (
 // /share is the mobile pairing tunnel; /et and /webui share the unified WebUI
 // panel (local WebUI plus public etunnel controls).
 func (s *Shell) handleLifecycleSlash(cmd, arg string) {
-	arg = strings.TrimSpace(strings.ToLower(arg))
+	// arg keeps its case: only the subcommand word is matched case-insensitively
+	// below, so an /et setup token is passed through verbatim.
+	arg = strings.TrimSpace(arg)
 	switch cmd {
 	case "/webui":
 		if s.opts.OnWebUIURL == nil && s.opts.OnETunnelStatus == nil && s.opts.OnETunnelStart == nil && s.opts.OnETunnelStop == nil && s.opts.OnETunnelLogin == nil && s.opts.OnETunnelSetup == nil {
@@ -37,7 +39,7 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 		s.SetStatus("WebUI: " + url)
 		s.OpenWebUIPanel()
 	case "/share", "/tunnel":
-		switch arg {
+		switch strings.ToLower(arg) {
 		case "stop", "off":
 			_ = s.stopShare()
 		case "status", "show":
@@ -57,7 +59,7 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 			s.SetStatus("Restart unavailable")
 			return
 		}
-		debugMode := arg == "debug"
+		debugMode := strings.EqualFold(arg, "debug")
 		msg := "Restarting ggcode..."
 		if debugMode {
 			msg += " (debug mode enabled)"
@@ -66,7 +68,7 @@ func (s *Shell) handleLifecycleSlash(cmd, arg string) {
 		s.SetStatus("Restarting")
 		s.opts.OnRestart(debugMode)
 	case "/update":
-		if arg == "check" {
+		if strings.EqualFold(arg, "check") {
 			if s.opts.OnUpdateCheck == nil {
 				s.appendEntry(&Entry{Kind: EntryError, Text: "Update checking is not available in this session."}, true)
 				s.SetStatus("Update unavailable")
@@ -267,7 +269,7 @@ func (s *Shell) handleETunnelSlash(arg string) {
 	fields := strings.Fields(arg)
 	sub := ""
 	if len(fields) > 0 {
-		sub = fields[0]
+		sub = strings.ToLower(fields[0])
 	}
 	switch sub {
 	case "on", "start":
@@ -387,7 +389,9 @@ func (s *Shell) handleETunnelSetup(args []string) {
 		s.SetStatus("etunnel setup usage")
 		return
 	}
-	if err := s.opts.OnETunnelSetup(strings.TrimSpace(args[0]), strings.TrimSpace(args[1])); err != nil {
+	// The subdomain is DNS (lower-cased); the token is an opaque credential and
+	// travels verbatim, like the connection panel's GUI path.
+	if err := s.opts.OnETunnelSetup(strings.ToLower(strings.TrimSpace(args[0])), strings.TrimSpace(args[1])); err != nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "etunnel setup failed: " + err.Error()}, true)
 		s.SetStatus("etunnel setup failed")
 		s.toast("etunnel setup failed", s.theme.Danger)
