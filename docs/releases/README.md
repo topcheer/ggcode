@@ -20,8 +20,10 @@ folded into one file (`scripts/release/consolidate_notes.py` reproduces the merg
 v1.3.310 (2026-12-15) - the legacy Bubble Tea TUI retirement, the Knight removal and the
 tui2 work that replaced them.
 
-## Current draft
+## Current release and the next draft
 
-`docs/releases/v1.3.311.md` is the draft for the next release (the tag number is fixed at
-release time; if the release is numbered differently, rename the file to match the tag
-before tagging and update the `# ggcode vX.Y.Z` heading and the Compare link inside it). The last published release is `v1.3.310`.
+`docs/releases/v1.3.311.md` is the current release note (tagged `v1.3.311` on 2026-12-26). The
+next release starts a new draft `docs/releases/vX.Y.Z.md`; its tag number is fixed at release
+time - if the release is numbered differently, rename the file to match the tag before tagging
+and update the `# ggcode vX.Y.Z` heading and the Compare link inside it. The previous published
+release is `v1.3.310`.

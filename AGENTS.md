@@ -20,7 +20,7 @@ Cross-CLI agent instructions for this repo. `GGCODE.md` is only a pointer stub t
 | Build tag | **`goolm`** on every `go build` / `go test` / `go vet` (without it mautrix `crypto/libolm` fails: `olm/olm.h` not found) |
 | Release | tag-driven (`vX.Y.Z`); playbook in `docs/release-process.md` |
 | Sibling modules | `desktop/ggcode-desktop-wails` (`.../desktop/wails`), `ggcode-relay` — separate `go.mod`, each with its own CI job |
-| Current release | `v1.3.310` (update this row on every release — `docs/release-process.md` §2 requires it) |
+| Current release | `v1.3.311` (update this row on every release — `docs/release-process.md` §2 requires it) |
 
 ## Validation
 
