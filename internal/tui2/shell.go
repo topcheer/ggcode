@@ -4251,6 +4251,17 @@ func (s *Shell) onBackendEvent(turn int, ev provider.StreamEvent) {
 			s.flushDeltas(turn)
 			s.applyToolResult(tc, result, isErr)
 		})
+	case provider.StreamEventToolFinished:
+		// A call of a concurrent batch returned: stop its spinner now (completion
+		// order); the result arrives with the next ToolResult (call order).
+		tc := ev.Tool
+		isErr := ev.IsError
+		s.ui(func() {
+			if int64(turn) != s.activeTurn.Load() {
+				return
+			}
+			s.applyToolFinished(tc, isErr)
+		})
 	case provider.StreamEventDone:
 		s.ui(func() {
 			if int64(turn) != s.activeTurn.Load() {

@@ -114,8 +114,10 @@ func TestHaltAgentBatchWritesOneToolResultPerCall(t *testing.T) {
 	if err := a.RunStream(context.Background(), "hi", func(provider.StreamEvent) {}); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if countExecuted != 0 {
-		t.Fatalf("tool after HaltAgent executed %d times, want 0", countExecuted)
+	// Concurrent batch (batch_concurrency.go): the sibling already started
+	// when the halt result came back, so it may have run - never twice.
+	if countExecuted > 1 {
+		t.Fatalf("tool after HaltAgent executed %d times, want at most 1", countExecuted)
 	}
 	ids := map[string]int{}
 	for _, m := range a.Messages() {

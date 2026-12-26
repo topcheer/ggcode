@@ -36,7 +36,7 @@ func TestIssue3851_WriteInvalidatesSeenReadOnly(t *testing.T) {
 	if !strings.Contains(src, "dedupInvalidation.MutatedSource") {
 		t.Fatal("#3851: stream loop no longer consumes the dedup mutation watcher")
 	}
-	if !strings.Contains(src, "seenReadOnly = make(map[dedupKey]int)") {
+	if !strings.Contains(src, "reusable = make(map[int]string)") {
 		t.Fatal("#3851: dedup cache rebinding site missing (dedup removed?)")
 	}
 }

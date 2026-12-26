@@ -175,11 +175,19 @@ type Agent struct {
 	// auditToolResult call and cleared.
 	pendingAuditRationale string
 
-	tools                      *tool.Registry
-	contextManager             ctxpkg.ContextManager
-	maxIter                    int
-	policy                     permission.PermissionPolicy
-	onApproval                 ApprovalFunc
+	tools          *tool.Registry
+	contextManager ctxpkg.ContextManager
+	maxIter        int
+	policy         permission.PermissionPolicy
+	onApproval     ApprovalFunc
+	// toolExecMu serializes the Agent-side bookkeeping around a tool call
+	// (crash-replay guard, hooks, checkpoints, caches) when the calls of one
+	// batch run concurrently; the tool's own I/O runs outside it through a
+	// toolExecYield (batch_concurrency.go).
+	toolExecMu sync.Mutex
+	// approvalMu serializes user-facing prompts (permission approvals,
+	// ask_user questionnaires) so concurrent batch calls never stack dialogs.
+	approvalMu                 sync.Mutex
 	onUsage                    func(usage provider.TokenUsage)
 	usageSource                string
 	onMetric                   func(metrics.MetricEvent)

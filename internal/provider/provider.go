@@ -190,6 +190,11 @@ const (
 	StreamEventSystem
 	StreamEventSubagentDelta // 子代理实时流(§6.1):Subagent.ID 标识来源,Text 为增量
 	StreamEventSubagentDone  // 子代理运行完结:Subagent.Result/IsError
+	// StreamEventToolFinished: a call of a concurrent batch returned (Tool, IsError; no
+	// content) - emitted the moment it ends, in completion order, so a frontend can
+	// stop its spinner early. The processed content still travels on the
+	// StreamEventToolResult event in call order. Single-call turns do not emit it.
+	StreamEventToolFinished
 )
 
 // SubagentEvent carries live sub-agent stream data on the main event bus so

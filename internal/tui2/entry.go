@@ -32,11 +32,16 @@ const (
 
 // ToolState is the mutable state of one tool call block.
 type ToolState struct {
-	ID       string
-	Name     string
-	Args     string
-	Result   string
-	Running  bool
+	ID      string
+	Name    string
+	Args    string
+	Result  string
+	Running bool
+	// Finished marks a call that returned (StreamEventToolFinished, concurrent
+	// batches) while its processed result has not arrived yet: the spinner
+	// stops and the duration freezes, the body says the result is pending,
+	// and the later ToolResult attaches in place. False once Result is set.
+	Finished bool
 	IsError  bool
 	Expanded bool
 	// StartedAt records when the transcript row was first created (streaming

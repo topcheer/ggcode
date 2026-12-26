@@ -37,6 +37,49 @@ func (s *Shell) findRunningTool(tc provider.ToolCallDelta) *Entry {
 	return nil
 }
 
+// findFinishedTool returns the row a StreamEventToolFinished event parked for
+// this call (returned, result pending) so the later ToolResult attaches in
+// place instead of appending a second row. Only id-matched: a finished row is
+// always preceded by a start event that carried the id.
+func (s *Shell) findFinishedTool(tc provider.ToolCallDelta) *Entry {
+	id := strings.TrimSpace(tc.ID)
+	if id == "" {
+		return nil
+	}
+	for i := len(s.entries) - 1; i >= 0; i-- {
+		e := s.entries[i]
+		if e.Kind == EntryTool && e.Tool.Finished && e.Tool.ID == id {
+			return e
+		}
+	}
+	return nil
+}
+
+// applyToolFinished parks a running tool row the moment its call returned
+// (concurrent batches announce completions in completion order, long before
+// the batch's results arrive in call order): the spinner stops, the duration
+// freezes, the body says the result is pending. The processed result lands
+// with applyToolResult, which attaches to the parked row.
+func (s *Shell) applyToolFinished(tc provider.ToolCallDelta, isErr bool) {
+	if hiddenAgentTool(tc.Name) {
+		return
+	}
+	target := s.findRunningTool(tc)
+	if target == nil {
+		// No start event was ever seen: the result event renders the row.
+		return
+	}
+	target.Tool.Running = false
+	target.Tool.Finished = true
+	target.Tool.IsError = isErr
+	target.Tool.Paused = false
+	target.Tool.PausedOutput = ""
+	target.Tool.PausedLines = 0
+	target.Tool.Duration = toolDurationSince(target.Tool.StartedAt, time.Now())
+	s.refreshEntry(target)
+	s.refreshToolOutputPanel()
+}
+
 // applyToolChunk renders a tool call as soon as its name/arguments stream in
 // so long tool-call generation is visible before ToolCallDone arrives.
 func (s *Shell) applyToolChunk(tc provider.ToolCallDelta) {
@@ -135,6 +178,9 @@ func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr 
 	}
 	target := s.findRunningTool(tc)
 	if target == nil {
+		target = s.findFinishedTool(tc)
+	}
+	if target == nil {
 		s.currentAssistant = nil
 		// A tool call ends the thinking block; its duration freezes here.
 		s.endReasoning(time.Now())
@@ -171,8 +217,12 @@ func (s *Shell) applyToolResult(tc provider.ToolCallDelta, result string, isErr 
 		target.Tool.PausedLines = 0
 		// Freeze the measured elapsed time; a row that never recorded a start
 		// (provider emitted only a result) keeps Duration zero so no bogus
-		// timing is shown.
-		target.Tool.Duration = toolDurationSince(target.Tool.StartedAt, time.Now())
+		// timing is shown. A row parked by a finished event already froze it at
+		// the moment the call returned - the result only travels later.
+		if target.Tool.Duration == 0 {
+			target.Tool.Duration = toolDurationSince(target.Tool.StartedAt, time.Now())
+		}
+		target.Tool.Finished = false
 		target.Done = true
 		s.refreshEntry(target)
 		s.refreshToolOutputPanel()

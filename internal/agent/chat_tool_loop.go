@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
 	imagepkg "github.com/topcheer/ggcode/internal/image"
@@ -14,28 +13,34 @@ import (
 	"github.com/topcheer/ggcode/internal/util"
 )
 
-// runToolBatch executes one iteration's tool-call batch verbatim from
+// runToolBatch executes one iteration's tool-call batch from
 // RunStreamWithContent (#5543 knife-3): dedup/memo prechecks, execution with
 // adaptive timeout, the inform families (post-tool watchers consume via the
 // registry), result assembly and context injection. Loop-level `continue`
 // keeps its in-loop meaning; function-level returns become chatTurnFatal
 // signals (nil = clean stop such as session handover). msgs flows in and
 // back out.
+//
+// The calls run CONCURRENTLY (batch_concurrency.go) in three stages: plan
+// (call order on the loop goroutine: prechecks, cache hits, dedup twins),
+// execute (every call on its own goroutine, wait-family calls in a second
+// wave), finalize (call order on the loop goroutine: every post-result hook,
+// result block and event) - so the transcript the next LLM turn sees is
+// exactly what the serial loop produced.
 func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEvent), msgs []provider.Message, toolCalls []provider.ToolCallDelta, iter int, textBuf string, reasoningChars int, userPromptForStats string, preExecuted map[int]preExecutedResult, waitPreExecuted map[int]preExecutedResult, runStats *RunStats, st *loopState) (chatTurnAction, error, []provider.Message) {
 	var toolResults []provider.ContentBlock
 	// #5635 P2: inflight face - clear the main-agent current-tool marker
 	// when the batch ends (any exit path, hence the defer).
 	defer a.currentTool.clear()
-	// Wait-family tools (wait_agent / teammate_results) execute after every
-	// other call of the batch so a spawn_agent earlier in the same batch has
-	// run before the waits observe it; pre-executed results follow their call.
+	// Wait-family tools (wait_agent / teammate_results) run in the second
+	// wave so a spawn_agent earlier in the same batch has run before the
+	// waits observe it; pre-executed results follow their call.
 	if reordered, perm := orderWaitToolsLast(toolCalls); perm != nil {
 		preExecuted = remapPreExecuted(preExecuted, perm)
 		waitPreExecuted = remapPreExecuted(waitPreExecuted, perm)
 		toolCalls = reordered
 	}
 	batchConflictWarnings := detectBatchEditConflicts(toolCalls)
-	seenReadOnly := make(map[dedupKey]int)
 
 	a.cascade.beginBatch()
 
@@ -44,22 +49,32 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 	}
 
 	_ = a.mindlessAction.recordStep(len(textBuf)+reasoningChars, true)
-	for idx, tc := range toolCalls {
+
+	// Stage 1 - plan, in call order.
+	calls := make([]batchCall, len(toolCalls))
+	planStop := batchNone
+	firstReadOnly := make(map[dedupKey]int)
+	for idx := range toolCalls {
+		tc := toolCalls[idx]
+		c := &calls[idx]
+		c.tc = tc
 		if err := ctx.Err(); err != nil {
-
-			a.fillCancelledToolResults(toolCalls[idx:], &toolResults)
-			return chatTurnFatal, err, msgs
+			// Nothing has executed yet: the whole batch is a cancelled fill.
+			markCancelledFrom(calls, 0, batchCtx)
+			planStop = batchCtx
+			break
 		}
-		if a.takeMidToolStop() {
-
-			debug.Log("agent", "Iteration %d: mid-tool retraction-stop: aborting remaining %d tool call(s)", iter+1, len(toolCalls)-idx)
-			a.fillCancelledToolResults(toolCalls[idx:], &toolResults)
-			a.flushStagedMidToolInterruptions(iter + 1)
-			return chatTurnFatal, context.Canceled, msgs
+		if idx == 0 {
+			if a.takeMidToolStop() {
+				debug.Log("agent", "Iteration %d: mid-tool retraction-stop: aborting all %d tool call(s)", iter+1, len(toolCalls))
+				markCancelledFrom(calls, 0, batchRetract)
+				planStop = batchRetract
+				break
+			}
+			// #5635 P2: inflight face - the batch's first call marks the
+			// main agent's current tool while the batch executes.
+			a.currentTool.begin(tc.Name, string(tc.Arguments))
 		}
-		// #5635 P2: inflight face - mark this call as the main agent's
-		// current tool while it executes.
-		a.currentTool.begin(tc.Name, string(tc.Arguments))
 		if mc, mf, mt := a.pendingProjectMemoryForTool(tc); len(mf) > 0 && strings.TrimSpace(mc) != "" {
 			if st.deferredMemoryContent == "" {
 				st.deferredMemoryContent = mc
@@ -70,80 +85,134 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 
 		dedupK := dedupKey{tool: tc.Name, args: string(tc.Arguments)}
 		if speculativeSafeTools[tc.Name] {
-			if firstIdx, ok := seenReadOnly[dedupK]; ok && firstIdx < len(toolResults) {
-				dedupContent := toolResults[firstIdx].Text
-				debug.Log("agent", "in-turn dedup: %s already executed in this response, reusing result", tc.Name)
-				toolResults = append(toolResults, provider.ToolResultNamedBlock(tc.ID, tc.Name, dedupContent, false))
-				onEvent(provider.StreamEvent{
-					Type:    provider.StreamEventToolResult,
-					Tool:    tc,
-					Result:  dedupContent,
-					IsError: false,
-				})
+			if firstIdx, ok := firstReadOnly[dedupK]; ok {
+				// The twin executes once; this copy reuses its result (or
+				// runs itself in the finalize stage if the twin failed).
+				c.kind = callDedupCopy
+				c.twin = firstIdx
 				continue
 			}
+			firstReadOnly[dedupK] = idx
 		}
 
-		askAdvisory := ""
 		if tc.Name == "ask_user" {
 			if blockMsg, advMsg := a.checkAskQualityGate(string(tc.Arguments)); blockMsg != "" {
-				toolResults = append(toolResults, provider.ToolResultNamedBlock(tc.ID, tc.Name, blockMsg, true))
-				onEvent(provider.StreamEvent{
-					Type:    provider.StreamEventToolResult,
-					Tool:    tc,
-					Result:  blockMsg,
-					IsError: true,
-				})
+				c.kind = callResolved
+				c.result = tool.Result{Content: blockMsg, IsError: true}
 				continue
 			} else if advMsg != "" {
-				askAdvisory = advMsg
+				c.askAdvisory = advMsg
 			}
 		}
 
 		if redactWarn := checkRedactedInWrite(tc.Name, string(tc.Arguments)); redactWarn != "" {
-			toolResults = append(toolResults, provider.ToolResultNamedBlock(tc.ID, tc.Name, redactWarn, true))
-			onEvent(provider.StreamEvent{
-				Type:    provider.StreamEventToolResult,
-				Tool:    tc,
-				Result:  redactWarn,
-				IsError: true,
-			})
+			c.kind = callResolved
+			c.result = tool.Result{Content: redactWarn, IsError: true}
 			continue
 		}
 
 		runStats.recordToolCall(tc.Name)
 		a.toolCallBudget.record()
 		extractPathsFromToolCall(tc.Name, tc.Arguments, runStats)
-		var result tool.Result
-		memoHit := false
 		if memoResult, hit := a.toolMemo.get(tc.Name, tc.Arguments); hit && a.speculativeHitAllowed(ctx, tc) {
-			result = memoResult
-			memoHit = true
-
-			if result.Content != "" && !result.IsError {
-				result.Content = fmt.Sprintf("[cached - %s returned identical content since your last call]\n%s", tc.Name, result.Content)
+			c.kind = callCacheHit
+			c.memoHit = true
+			c.result = memoResult
+			if c.result.Content != "" && !c.result.IsError {
+				c.result.Content = fmt.Sprintf("[cached - %s returned identical content since your last call]\n%s", tc.Name, c.result.Content)
 			}
 			debug.Log("memoize", "memo hit for %s (saved tool execution)", tc.Name)
 		} else if cachedResult, hit := a.speculator.getCached(tc.Name, tc.Arguments); hit && a.speculativeHitAllowed(ctx, tc) {
-
-			result = cachedResult
+			c.kind = callCacheHit
+			c.result = cachedResult
 			debug.Log("speculate", "speculative cache hit for %s (saved tool execution)", tc.Name)
 		} else if pre, ok := preExecuted[idx]; ok {
-
-			result = a.usePreExecutedWithPermission(ctx, tc, pre)
+			c.kind = callGatePre
+			c.pre = pre
 		} else if pre, ok := waitPreExecuted[idx]; ok {
-
-			result = a.usePreExecutedWithPermission(ctx, tc, pre)
+			c.kind = callGatePre
+			c.pre = pre
 		} else if cmdCached, hit := a.checkCommandCache(tc.Name, tc.Arguments); hit && a.speculativeHitAllowed(ctx, tc) {
-
-			result = cmdCached
+			c.kind = callCacheHit
+			c.result = cmdCached
 		} else {
-			execStart := time.Now()
-			result = a.executeToolWithPermissionGate(ctx, tc, onEvent)
-			if isWaitClassTool(tc.Name) {
-				runStats.addWaitTime(time.Since(execStart))
-			}
+			c.kind = callExecute
+		}
+	}
 
+	// Stage 2 - execute: every call that needs the gate or the tool runs on
+	// its own goroutine (wait family after the first wave).
+	stop := planStop
+	if stop == batchNone {
+		stop = a.executeToolBatch(ctx, calls, onEvent)
+	}
+
+	// Stage 3 - finalize, in call order.
+	reusable := make(map[int]string) // speculative-safe successes a later twin reuses (#in-turn dedup)
+	haltSeen := false
+	haltTool := ""
+	for idx := range calls {
+		c := &calls[idx]
+		tc := c.tc
+		if ctx.Err() != nil && !c.hasResult(reusable) {
+			// Cancelled before this call ran: it gets the balanced cancelled fill
+			// below. Calls that already ran - concurrently, before the
+			// cancellation - keep their real results; the run still stops after
+			// the loop.
+			c.kind = callCancelled
+			c.stop = batchCtx
+		}
+		if c.kind == callCancelled {
+			// Never launched (the batch stopped before its wave, or the run was
+			// cancelled before the call started): a balanced cancelled fill keeps
+			// one tool_result per tool_use. Calls after it that already ran are
+			// collected by their own iteration - a fill from here would report
+			// them as never executed.
+			toolResults = append(toolResults, provider.ToolResultNamedBlock(tc.ID, tc.Name, "operation cancelled by user", true))
+			onEvent(provider.StreamEvent{
+				Type:    provider.StreamEventToolResult,
+				Tool:    tc,
+				Result:  "operation cancelled by user",
+				IsError: true,
+			})
+			continue
+		}
+		if c.kind == callDedupCopy {
+			if text, ok := reusable[c.twin]; ok {
+				debug.Log("agent", "in-turn dedup: %s already executed in this response, reusing result", tc.Name)
+				toolResults = append(toolResults, provider.ToolResultNamedBlock(tc.ID, tc.Name, text, false))
+				onEvent(provider.StreamEvent{
+					Type:    provider.StreamEventToolResult,
+					Tool:    tc,
+					Result:  text,
+					IsError: false,
+				})
+				continue
+			}
+			// The twin failed or never produced a reusable result: run the
+			// copy now, in call order.
+			debug.Log("agent", "in-turn dedup: twin of %s did not succeed, executing the copy", tc.Name)
+			c.kind = callExecute
+			c.run(ctx, a, onEvent, false)
+		}
+		if c.kind == callResolved {
+			toolResults = append(toolResults, provider.ToolResultNamedBlock(tc.ID, tc.Name, c.result.Content, c.result.IsError))
+			onEvent(provider.StreamEvent{
+				Type:    provider.StreamEventToolResult,
+				Tool:    tc,
+				Result:  c.result.Content,
+				IsError: c.result.IsError,
+			})
+			continue
+		}
+
+		result := c.result
+		askAdvisory := c.askAdvisory
+		memoHit := c.memoHit
+		if c.kind == callExecute {
+			if isWaitClassTool(tc.Name) {
+				runStats.addWaitTime(c.dur)
+			}
 			a.storeCommandResult(tc.Name, tc.Arguments, result)
 
 			if adv := a.checkoutAdvisory(tc.Name, tc.Arguments); adv != "" {
@@ -496,14 +565,14 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 		})
 
 		if speculativeSafeTools[tc.Name] && !result.IsError {
-			seenReadOnly[dedupK] = len(toolResults) - 1
+			reusable[idx] = toolResults[len(toolResults)-1].Text
 		} else if dedupInvalidation.MutatedSource(tc, result) {
 			// #5153/#3851: source mutation (success or wrote-despite-error,
 			// non-speculative) drops cached read-only results - same
 			// condition as the toolMemo invalidation (#2991).
-			if len(seenReadOnly) > 0 {
-				debug.Log("agent", "in-turn dedup invalidated: %s mutated state, %d cached read-only results dropped", tc.Name, len(seenReadOnly))
-				seenReadOnly = make(map[dedupKey]int)
+			if len(reusable) > 0 {
+				debug.Log("agent", "in-turn dedup invalidated: %s mutated state, %d cached read-only results dropped", tc.Name, len(reusable))
+				reusable = make(map[int]string)
 			}
 		}
 		var pathsRead []string
@@ -512,50 +581,55 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 		}
 		isRedundant := false
 		if a.tokenWasteBudget != nil {
-
 			a.tokenWasteBudget.recordToolResultLen(tc.Name, result.Content, measuredLen, result.IsError, isRedundant, pathsRead)
-		}
-		if err := ctx.Err(); err != nil {
-
-			a.fillCancelledToolResults(toolCalls[idx+1:], &toolResults)
-
-			if len(toolCalls[idx+1:]) == 0 && len(toolResults) > 0 {
-				a.contextManager.Add(provider.Message{
-					Role:    "user",
-					Content: toolResults,
-				})
-			}
-			return chatTurnFatal, err, msgs
 		}
 
 		// #5520: a successful tool result carrying HaltAgent (restart) ends
-		// the run right here — any further turn in this process is wasted
-		// work, and the tool has already armed whatever durable handover
-		// it needs (resume nudge). Remaining calls in this batch are
-		// cancelled-fill so the provider transcript stays balanced, the
-		// collected results land in context for the resumed session, and
-		// the run unwinds cleanly.
-		if result.HaltAgent && !result.IsError {
-			debug.Log("agent", "halt-agent: %s requested immediate loop stop; cancelling %d remaining tool calls in batch", tc.Name, len(toolCalls)-idx-1)
-			a.fillCancelledToolResults(toolCalls[idx+1:], &toolResults)
-			// fillCancelledToolResults already flushes the whole result slice
-			// when it filled anything; adding it again here wrote a second
-			// tool_result per tool_use_id into the transcript (the provider then
-			// rejects the next request with duplicate tool_result ids). Only
-			// the no-pending case is left for this call site - same shape as the
-			// ctx.Err() branch above.
-			if len(toolCalls[idx+1:]) == 0 && len(toolResults) > 0 {
-				a.contextManager.Add(provider.Message{
-					Role:    "user",
-					Content: toolResults,
-				})
-			}
-			onEvent(provider.StreamEvent{
-				Type: provider.StreamEventSystem,
-				Text: fmt.Sprintf("Agent loop stopped: %s requested immediate termination (session handover in progress, e.g. pending restart).", tc.Name),
-			})
-			return chatTurnFatal, nil, msgs
+		// the run right here - any further turn in this process is wasted
+		// work, and the tool has already armed whatever durable handover it
+		// needs (resume nudge). Calls that already ran concurrently keep
+		// their results; the wait wave is cancelled-filled, so the provider
+		// transcript stays balanced and the collected results land in
+		// context for the resumed session.
+		if result.HaltAgent && !result.IsError && !haltSeen {
+			haltSeen = true
+			haltTool = tc.Name
+			debug.Log("agent", "halt-agent: %s requested immediate loop stop; the rest of the batch is collected or cancelled", tc.Name)
+			// Calls after this one that did not run (the wait wave) get the
+			// balanced cancelled fill on their own iteration; calls that already
+			// ran concurrently keep their results. The run ends after the loop.
 		}
+	}
+	if haltSeen {
+		// #5520: a successful tool result carrying HaltAgent (restart) ends
+		// the run right here - any further turn in this process is wasted
+		// work, and the tool has already armed whatever durable handover it
+		// needs (resume nudge). The provider transcript stays balanced (one
+		// tool_result per tool_use_id) and the collected results land in
+		// context for the resumed session.
+		if len(toolResults) > 0 {
+			a.contextManager.Add(provider.Message{
+				Role:    "user",
+				Content: toolResults,
+			})
+		}
+		onEvent(provider.StreamEvent{
+			Type: provider.StreamEventSystem,
+			Text: fmt.Sprintf("Agent loop stopped: %s requested immediate termination (session handover in progress, e.g. pending restart).", haltTool),
+		})
+		return chatTurnFatal, nil, msgs
+	}
+	if stop == batchRetract {
+		// Every call had run before the retraction landed: the results are
+		// collected, then the run stops as the serial loop did.
+		if len(toolResults) > 0 {
+			a.contextManager.Add(provider.Message{
+				Role:    "user",
+				Content: toolResults,
+			})
+		}
+		a.flushStagedMidToolInterruptions(iter + 1)
+		return chatTurnFatal, context.Canceled, msgs
 	}
 	if err := ctx.Err(); err != nil {
 
@@ -576,4 +650,13 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 		Content: toolResults,
 	})
 	return chatTurnContinue, nil, msgs
+}
+
+// markCancelledFrom marks every call from index on as never-run with the
+// given reason.
+func markCancelledFrom(calls []batchCall, from int, why batchStop) {
+	for i := from; i < len(calls); i++ {
+		calls[i].kind = callCancelled
+		calls[i].stop = why
+	}
 }
