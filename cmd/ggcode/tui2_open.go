@@ -4313,10 +4313,15 @@ func lanChatDisplay(s string) string {
 	return b.String()
 }
 
-// wireOpenTUILanChatEvents feeds the receipt and presence callbacks the legacy
-// TUI showed in its chat buffer: delivery/approval/completion receipts for
-// messages this seat sent, peers coming online/offline and nick changes - as
-// templates the shell translates (tui2_lan_notices.go).
+// wireOpenTUILanChatEvents feeds the receipt callback the legacy TUI showed in
+// its chat buffer: delivery/approval/completion receipts for messages this
+// seat sent, as templates the shell translates (tui2_lan_notices.go). Presence
+// is not announced any more: the startup burst of "X is online" rows and the
+// online/offline/rename flapping of seats drowned the conversation (owner
+// decision, 2026-12-26). Who is on the LAN stays visible in the /lanchat
+// roster and the status bar's peer count; the hub still tracks joins and
+// leaves (its notifiedJoin / notifiedLeave flags), only the three callback
+// slots are no-ops.
 func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell) {
 	hub.SetCallbacks(
 		func(msg lanchat.Message) {
@@ -4330,22 +4335,10 @@ func wireOpenTUILanChatEvents(hub *lanchat.Hub, sh *tui2.Shell) {
 				sh.InboundLANChatEventf(tmpl, args...)
 			}
 		},
-		func(p lanchat.Participant) {
-			tmpl, args := lanChatOnlineEvent(p)
-			sh.InboundLANChatEventf(tmpl, args...)
-		},
-		func(nodeID, humanNick string) {
-			tmpl, args := lanChatOfflineEvent(humanNick)
-			sh.InboundLANChatEventf(tmpl, args...)
-		},
+		func(lanchat.Participant) {}, // peer online: not announced
+		func(string, string) {},      // peer offline: not announced
 		func(lanchat.PendingAgentMsg) { sh.RequestLANChatApproval() },
-		func(nodeID, oldNick, newNick string) {
-			// #5625: the hub does not filter no-op changes; "alice is now
-			// alice" is noise (legacy parity) - lanChatRenameEvent answers "".
-			if tmpl, args := lanChatRenameEvent(oldNick, newNick); tmpl != "" {
-				sh.InboundLANChatEventf(tmpl, args...)
-			}
-		},
+		func(string, string, string) {}, // nick change: not announced
 	)
 }
 

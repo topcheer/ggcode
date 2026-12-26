@@ -699,9 +699,6 @@ var jaUIStrings = map[string]string{
 	"[LAN Chat] %s: %s — # to reply":                 "[LAN Chat] %s: %s — # で返信",
 	// LAN chat receipt and presence rows (#6219 review): the host hands the
 	// legacy wording over as a template, the shell translates it.
-	"[LAN Chat] %s is online (from %s)%s":        "[LAN Chat] %s がオンラインになりました (%s から)%s",
-	"[LAN Chat] %s went offline":                 "[LAN Chat] %s がオフラインになりました",
-	"[LAN Chat] %s is now known as %s":           "[LAN Chat] %s のニックネームが %s に変更されました",
 	"  [delivered] %s":                           "  [配信済み] %s",
 	"  [delivered] %s from %s":                   "  [配信済み] %s (%s から)",
 	"  [pending approval] %s":                    "  [承認待ち] %s",

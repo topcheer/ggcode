@@ -89,13 +89,15 @@ const (
 	lanChatEventLineRunes = 400
 )
 
-// InboundLANChatEvent records a receipt or presence line (delivered /
-// approved / completed, peer online / offline, nick change) in two places the
-// legacy TUI had: the LAN chat panel's Events section and the main transcript
-// as a system row (the legacy chat-mode buffer showed both messages and these
-// lines together, tui2-retirement audit S4#34). They never become inbox items
-// - a receipt is a confirmation, not something that waits on the user - and
-// they leave the LAN unread counter alone.
+// InboundLANChatEvent records a receipt line (delivered /
+// approved / completed) in two places the legacy TUI had: the LAN chat panel's
+// Events section and the main transcript as a system row (the legacy
+// chat-mode buffer showed both messages and these lines together,
+// tui2-retirement audit S4#34). Presence rows (peer online / offline, nick
+// change) used to ride the same intake; the host no longer forwards them
+// (owner decision, 2026-12-26). They never become inbox items - a receipt is a
+// confirmation, not something that waits on the user - and they leave the LAN
+// unread counter alone.
 func (s *Shell) InboundLANChatEvent(text string) {
 	if s == nil {
 		return
@@ -124,8 +126,8 @@ func (s *Shell) InboundLANChatEvent(text string) {
 // InboundLANChatEventf is InboundLANChatEvent for a notice the host composes
 // from a template: the template is translated in the shell's language (the
 // zh catalog keys on the English wording) and the args fill it, so the
-// receipt and presence rows are not English-only while the DM row was
-// translated already (#6219 review). An empty template records nothing.
+// receipt rows are not English-only while the DM row was translated already
+// (#6219 review). An empty template records nothing.
 func (s *Shell) InboundLANChatEventf(template string, args ...any) {
 	if s == nil || template == "" {
 		return
@@ -145,6 +147,15 @@ func (s *Shell) lanChatEventsSection() string {
 		b.WriteByte('\n')
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// LanChatEventsText is the panel's Events section for callers outside the
+// shell (the host's end-to-end tests read it to prove a row was not filed).
+func (s *Shell) LanChatEventsText() string {
+	if s == nil {
+		return ""
+	}
+	return s.lanChatEventsSection()
 }
 
 // prefillLANChatReply addresses the last sender and clears the counter.

@@ -699,9 +699,6 @@ var ruUIStrings = map[string]string{
 	"[LAN Chat] %s: %s — # to reply":                 "[LAN-чат] %s: %s — # для ответа",
 	// LAN chat receipt and presence rows (#6219 review): the host hands the
 	// legacy wording over as a template, the shell translates it.
-	"[LAN Chat] %s is online (from %s)%s":        "[LAN-чат] %s в сети (от %s)%s",
-	"[LAN Chat] %s went offline":                 "[LAN-чат] %s больше не в сети",
-	"[LAN Chat] %s is now known as %s":           "[LAN-чат] %s теперь называется %s",
 	"  [delivered] %s":                           "  [доставлено] %s",
 	"  [delivered] %s from %s":                   "  [доставлено] %s от %s",
 	"  [pending approval] %s":                    "  [ожидает подтверждения] %s",
