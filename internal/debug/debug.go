@@ -237,6 +237,11 @@ var Categories = []Category{
 		Description: "JSONL session store: load passes, caller, migration, backfills",
 		Tags:        []string{"session"},
 	},
+	{
+		Name: "memreclaim", EnvSuffix: "MEMRECLAIM",
+		Description: "Freed-heap reclaims, GC defaults, memory sampling (memreclaim package)",
+		Tags:        []string{"mem", "memreclaim"},
+	},
 }
 
 var tagToCategory map[string]string

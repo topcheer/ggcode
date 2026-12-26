@@ -6,6 +6,17 @@
 // vs 52MB) — the gap is idle-but-not-returned spans. A conditional
 // debug.FreeOSMemory() (only when idle spans exceed a threshold) shrinks
 // RSS back near in-use at the cost of one short STW GC per interval.
+//
+// Two more levers live here because they share the evidence (the
+// 2026-12-26 seat survey: 36 TUI seats, 22 GB of footprint for ~100 MB of
+// live heap each): ApplyGCDefaults caps how far the heap grows before the
+// GC runs - at GOGC=100 a churn spike doubles the heap, and on a
+// memory-pressured macOS the compressor takes the freed pages before any
+// later reclaim can hand them back (measured: FreeOSMemory drops a fresh
+// process from 1031 MB to 13 MB, but a seat whose pages were already
+// compressed stays at its footprint) - and the idle pass of Start reclaims
+// at the prompt threshold whenever no turn is running, instead of waiting
+// for the 30-minute interval.
 package memreclaim
 
 import (
@@ -25,15 +36,41 @@ import (
 //
 //	GGCODE_MEMRECLAIM_INTERVAL   (time.Duration-ish seconds, 0 disables)
 //	GGCODE_MEMRECLAIM_THRESHOLD  (bytes of idle spans before a reclaim)
+//	GGCODE_MEM_DEFAULTS          (=0 keeps Go's GC defaults: no soft limit, GOGC 100)
 const (
 	DefaultInterval  = 30 * time.Minute
 	DefaultThreshold = 512 << 20 // 512MB idle spans
 	minimumThreshold = 64 << 20  // never scavenge below this - not worth a STW
+
+	// DefaultMemoryLimit is the soft heap ceiling ApplyGCDefaults sets for a
+	// long-lived seat. Live heaps measured on the seats: median ~100MB, p90
+	// ~200MB, max ~330MB. At GOGC 50 the GC goal (1.5x live) meets a 768 MiB
+	// ceiling only at ~512 MB of live heap, so the limit stays inert for every
+	// measured seat and just stops the 1-2.5 GB growth spikes; a 512 MiB
+	// ceiling would already bite at ~340 MB live and turn into GC thrash
+	// beyond 450 MB (#6329 review).
+	DefaultMemoryLimit = 768 << 20
+	// DefaultGCPercent halves the growth target between cycles (Go's default
+	// is 100). The cost is one extra GC per 50MB of allocation on busy seats
+	// (~5-10ms CPU each at these live sizes) - negligible next to the
+	// 40-80 MB/s of allocation the TUI layout produces on a busy seat.
+	DefaultGCPercent = 50
+
+	// IdleGrace is how long a seat must have been without a turn before the
+	// idle pass may reclaim (registered by the TUI as its predicate).
+	IdleGrace = time.Minute
 )
 
 var (
 	forceFn atomic.Pointer[func()]                  // test seam
 	statsFn atomic.Pointer[func(*runtime.MemStats)] // test seam
+	// idlePredicateFn is the "no turn is running" probe the idle pass consults
+	// (SetIdlePredicate); nil means no probe - the idle pass stays off.
+	idlePredicateFn atomic.Pointer[func() bool]
+
+	// IdlePassInterval / IdleReclaimGap are variables for the tests only.
+	IdlePassInterval = time.Minute
+	IdleReclaimGap   = 2 * time.Minute
 )
 
 func init() {
@@ -65,6 +102,11 @@ func Threshold() uint64 {
 
 // Start launches the reclaim loop. Zero interval (explicit disable) is a
 // no-op returning a nil-safe stop func. Safe to call once per process.
+//
+// Two passes share the loop: the slow interval pass (Threshold, 30 minutes)
+// and, once a predicate is registered, the idle pass (IdlePassInterval) that
+// reclaims at PromptThreshold only while no turn is running and at least
+// IdleReclaimGap passed since the last reclaim.
 func Start() (stop func()) {
 	interval := Interval()
 	if interval <= 0 {
@@ -72,12 +114,18 @@ func Start() (stop func()) {
 		return func() {}
 	}
 	threshold := Threshold()
+	// Captured before the goroutine starts: the tuning vars are only meant
+	// to be set between Start calls (tests), never while a loop runs.
+	idleEvery, gap := IdlePassInterval, IdleReclaimGap
 
 	var once sync.Once
 	done := make(chan struct{})
 	safego.Go("memreclaim.loop", func() {
 		t := time.NewTicker(interval)
 		defer t.Stop()
+		idle := time.NewTicker(idleEvery)
+		defer idle.Stop()
+		var lastReclaim time.Time
 		for {
 			select {
 			case <-done:
@@ -86,11 +134,50 @@ func Start() (stop func()) {
 				var ms runtime.MemStats
 				(*statsFn.Load())(&ms)
 				writeStatsLine(&ms, false) // #5682 stats: no-op unless GGCODE_MEM_SAMPLE=1
-				reclaimIfIdle(&ms, threshold, "interval")
+				if reclaimIfIdle(&ms, threshold, "interval") {
+					lastReclaim = time.Now()
+				}
+			case <-idle.C:
+				var ms runtime.MemStats
+				(*statsFn.Load())(&ms)
+				if idleOf(&ms) < PromptThreshold || time.Since(lastReclaim) < gap {
+					continue
+				}
+				p := idlePredicateFn.Load()
+				if p == nil || !(*p)() {
+					continue // a turn is running (or no probe): never reclaim mid-work
+				}
+				if reclaimIfIdle(&ms, PromptThreshold, "idle") {
+					lastReclaim = time.Now()
+				}
 			}
 		}
 	})
 	return func() { once.Do(func() { close(done) }) }
+}
+
+// SetIdlePredicate registers the "no turn is running" probe the idle pass
+// consults before reclaiming at the prompt threshold. The probe must be
+// safe for concurrent use and cheap (it runs once a minute).
+func SetIdlePredicate(f func() bool) { idlePredicateFn.Store(&f) }
+
+// ApplyGCDefaults gives a long-lived seat a soft heap ceiling and a lower
+// GC growth target unless the operator set GOMEMLIMIT / GOGC (those win) or
+// opted out with GGCODE_MEM_DEFAULTS=0. Call it before the first large
+// allocation (the TUI entry does) so the targets apply from the start.
+func ApplyGCDefaults() {
+	if os.Getenv("GGCODE_MEM_DEFAULTS") == "0" {
+		debug.Log("memreclaim", "gc defaults: disabled (GGCODE_MEM_DEFAULTS=0)")
+		return
+	}
+	if os.Getenv("GOMEMLIMIT") == "" {
+		prev := stddebug.SetMemoryLimit(DefaultMemoryLimit)
+		debug.Log("memreclaim", "gc defaults: soft memory limit %s (was %s)", MiB(DefaultMemoryLimit), MiB(uint64(max(prev, 0))))
+	}
+	if os.Getenv("GOGC") == "" {
+		prev := stddebug.SetGCPercent(DefaultGCPercent)
+		debug.Log("memreclaim", "gc defaults: GOGC %d (was %d)", DefaultGCPercent, prev)
+	}
 }
 
 // PromptThreshold is the idle-span bound ReclaimIfIdle uses after a known

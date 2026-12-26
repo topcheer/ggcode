@@ -125,13 +125,17 @@ func resolveUsageSelection(cfg *config.Config, sel usageSelection) *config.Resol
 }
 
 // openTUIUsageInfos fetches quota/balance usage for the active endpoint using
-// the same usage probes as the legacy Bubble Tea TUI. It is called from a
-// background goroutine by the usage panel.
+// the same usage probes as the legacy Bubble Tea TUI. The resolution reads the
+// live config and the active session (UI-thread state); the fetch runs on the
+// probe goroutine. Hosts that spawn the probe off the UI thread resolve first
+// (UI thread) and hand the result to openTUIUsageInfosFor.
 func openTUIUsageInfos(cfg *config.Config, sel usageSelection) []tui2.UsageInfo {
-	if cfg == nil {
-		return nil
-	}
-	resolved := resolveUsageSelection(cfg, sel)
+	return openTUIUsageInfosFor(resolveUsageSelection(cfg, sel))
+}
+
+// openTUIUsageInfosFor is the probe half of openTUIUsageInfos for an endpoint
+// that was already resolved: it touches no shared state.
+func openTUIUsageInfosFor(resolved *config.ResolvedEndpoint) []tui2.UsageInfo {
 	if resolved == nil || resolved.APIKey == "" {
 		return nil
 	}

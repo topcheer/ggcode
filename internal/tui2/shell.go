@@ -126,6 +126,11 @@ type Options struct {
 	ConfigProvider        func() []SettingInfo
 	StatsProvider         func() string
 	UsageProvider         func() []UsageInfo
+	// UsageResolver, when set, is called on the UI thread right before a probe
+	// spawns and returns the provider for that probe. The host resolves the
+	// config/session selection here (both are UI-thread state) instead of on
+	// the probe goroutine; UsageProvider is the fallback for hosts without one.
+	UsageResolver func() func() []UsageInfo
 	// UsageRetry makes the next UsageProvider call re-probe instead of
 	// returning a cached failure (called when the usage panel opens or the
 	// user refreshes it).
@@ -361,6 +366,11 @@ type queuedPrompt struct {
 	// cron is the scheduled job a queued cron prompt belongs to, so the turn
 	// it starts can file a cron_result item (nil for every other prompt).
 	cron *CronTurnInfo
+	// session is the active session when the prompt was queued. A hidden
+	// (scheduler-written) prompt survives a cancel by design and must still
+	// fire in that session only: startNextQueued drops it if the user has
+	// since switched sessions. Empty = unscoped (never dropped).
+	session string
 }
 
 // Shell is the opentui ggcode shell: header, session sidebar, transcript,
@@ -2141,7 +2151,7 @@ func (s *Shell) SubmitCronJob(text string, queueIfBusy bool, meta CronTurnInfo) 
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[%s] firing (queued) (%s)", tag, ts)}, true)
 			s.queuedMu.Lock()
 			info := meta
-			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true, origin: humanTurnOrigin, cron: &info})
+			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true, origin: humanTurnOrigin, cron: &info, session: s.activeSess})
 			s.queuedMu.Unlock()
 			s.updateHeaderHint()
 			s.emitQueueEvent("append", "")
@@ -2398,7 +2408,7 @@ func (s *Shell) Submit(text string) {
 		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true, Origin: humanTurnOrigin}, true)
 		s.appendImageRefsForAttachments(entry, imgs)
 		s.queuedMu.Lock()
-		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs, display: display, origin: humanTurnOrigin})
+		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs, display: display, origin: humanTurnOrigin, session: s.activeSess})
 		n := len(s.queued)
 		s.queuedMu.Unlock()
 		s.updateHeaderHint()
@@ -2463,6 +2473,21 @@ func (s *Shell) cancelSubagents() {
 	}
 }
 
+// cancelSubagentsAsync is cancelSubagents off the UI thread: the manager's
+// CancelAll waits up to 5 s per agent for its runner to exit, and on the run
+// loop nothing paints during that wait.
+func (s *Shell) cancelSubagentsAsync() {
+	if s == nil {
+		return
+	}
+	s.subagentCancelMu.Lock()
+	fn := s.subagentCanceler
+	s.subagentCancelMu.Unlock()
+	if fn != nil {
+		safego.Go("tui2-cancel-subagents", fn)
+	}
+}
+
 // SetAgentEventSink installs the optional fan-out target for sub-agent and
 // swarm-teammate events (workstream 5b1). The runtime installer passes the
 // WebUI bridge's BroadcastEvent once the bridge exists; without a WebUI the
@@ -2499,7 +2524,7 @@ func (s *Shell) ResetAgentDone(id string) {
 }
 
 // SetQueueEventSink installs the WebUI prompt-queue mirror (D4, S3#54
-// S4#48 S6#50): every queue mutation then announces append/dequeue/clear
+// S4#48 S6#50): every queue mutation then announces append/dequeue/drop/clear
 // through fn. A nil fn clears the sink, so a TUI-only session is unaffected.
 func (s *Shell) SetQueueEventSink(fn func(event, text string, count int)) {
 	if s == nil {
@@ -2534,8 +2559,9 @@ func (s *Shell) QueueSnapshot() []string {
 
 // emitQueueEvent announces a queue mutation to the installed sink. It runs on
 // the UI goroutine right after updateHeaderHint at each mutation site. text
-// is the affected prompt's display text ("" for hidden prompts and for a
-// clear, whose items are restored to the composer rather than announced);
+// is the affected prompt's display text ("" for hidden prompts, for a
+// clear - whose items are restored to the composer rather than announced -
+// and for the drop of another session's stale entries);
 // count is the full queue length including hidden entries - a WebUI with a
 // snapshot function overrides it with the visible length.
 func (s *Shell) emitQueueEvent(event, text string) {
@@ -2601,7 +2627,15 @@ func (s *Shell) emitAgentEvent(ev provider.StreamEvent) {
 }
 
 // CancelRun cancels the in-flight turn and any follow-ups queued behind it.
+// The sub-agent cancellation runs off the UI thread (see cancelSubagentsAsync)
+// and the "Cancelling..." status is set before it, so the run loop stays live.
 func (s *Shell) CancelRun() {
+	s.cancelRun(true)
+}
+
+// cancelRun is CancelRun; Quit uses the synchronous form so the children are
+// gone before the runtime's exit cleanup runs.
+func (s *Shell) cancelRun(asyncSubagents bool) {
 	if s.running && s.cancel != nil {
 		s.cancelRequested = true
 		// An interrupted parent must not be woken by a late idle report
@@ -2615,8 +2649,12 @@ func (s *Shell) CancelRun() {
 		s.cancel()
 		// Cancelling the turn also stops that turn's sub-agents; the silent
 		// idle reports above cover the reports their cancellation enqueues.
-		s.cancelSubagents()
 		s.SetStatus("Cancelling\u2026")
+		if asyncSubagents {
+			s.cancelSubagentsAsync()
+		} else {
+			s.cancelSubagents()
+		}
 	}
 }
 
@@ -2626,7 +2664,7 @@ func (s *Shell) CancelRun() {
 // the runtime's exit cleanup (session persist, lock release, ACP CloseAll).
 func (s *Shell) Quit() {
 	if s.running {
-		s.CancelRun()
+		s.cancelRun(false)
 	}
 	s.app.Quit()
 }
@@ -2786,14 +2824,47 @@ func (s *Shell) drainQueuedInterrupt(turn int) []provider.ContentBlock {
 // startNextQueued promotes and starts the oldest queued follow-up, if any.
 func (s *Shell) startNextQueued() bool {
 	s.queuedMu.Lock()
+	// A prompt queued for a session the user has since left must not fire
+	// here, in a session it was never written for: the realistic case is a
+	// hidden cron prompt that survived a cancel (cancelQueued keeps those)
+	// followed by a session switch. Unstamped entries are never dropped. A
+	// dropped visible row is marked cancelled like cancelQueued does.
+	var stale []*Entry
+	dropped := 0
+	if s.activeSess != "" {
+		kept := s.queued[:0]
+		for _, q := range s.queued {
+			if q.session != "" && q.session != s.activeSess {
+				dropped++
+				debug.Log("tui2", "queue: dropping stale prompt queued for session %s (active %s, hidden %v)", q.session, s.activeSess, q.hidden)
+				if q.entry != nil {
+					q.entry.Queued = false
+					q.entry.Cancelled = true
+					stale = append(stale, q.entry)
+				}
+				continue
+			}
+			kept = append(kept, q)
+		}
+		s.queued = kept
+	}
 	if len(s.queued) == 0 || s.running {
 		s.queuedMu.Unlock()
+		for _, e := range stale {
+			s.refreshEntry(e)
+		}
 		s.updateHeaderHint()
+		if dropped > 0 {
+			s.emitQueueEvent("drop", "")
+		}
 		return false
 	}
 	next := s.queued[0]
 	s.queued = s.queued[1:]
 	s.queuedMu.Unlock()
+	for _, e := range stale {
+		s.refreshEntry(e)
+	}
 	if next.entry != nil {
 		next.entry.Queued = false
 		s.refreshEntry(next.entry)
@@ -2813,6 +2884,9 @@ func (s *Shell) startNextQueued() bool {
 		}
 	}
 	s.updateHeaderHint()
+	if dropped > 0 {
+		s.emitQueueEvent("drop", "")
+	}
 	s.emitQueueEvent("dequeue", next.display)
 	s.cronTurnPending = next.cron
 	s.startTurnAs(next.text, next.images, next.origin)
@@ -3097,6 +3171,14 @@ func (s *Shell) SetSessions(list []SessionSummary, activeID string) {
 	if s.activeSess == "" {
 		s.activeSess = s.sessions[0].ID
 	}
+	// The session-wide "allow" memory belongs to the session it was granted in
+	// ("until the session ends"). Installing another active id is a session
+	// switch whichever host callback asked for it (/new, a branch switch, the
+	// replacement after a delete), so it starts clean exactly like
+	// selectSession; a same-id refresh (list reload, pin, model switch) keeps it.
+	if s.activeSess != prev {
+		s.resetProjectAllows()
+	}
 	// A real switch changes the provider the usage row must describe; probe
 	// it now rather than at the next tick (a restored session bound to another
 	// vendor showed the previous one's quota for up to a minute).
@@ -3242,6 +3324,38 @@ func (s *Shell) SetPermissionModeExternal(raw string) error {
 	}
 }
 
+// AgentSnapshotSync returns AgentSnapshot computed on the UI thread for a
+// caller outside it: the hosted WebUI's connect-time replay runs on the
+// WebSocket connection goroutine (webui.handleChatWS -> SetAgentSnapshotFn).
+// s.agents and s.agentOrder are UI-thread state with no lock of their own, so
+// a direct AgentSnapshot() from the reader raced with applyAgentUpdate's map
+// insert and pruneTerminalAgents' delete - a runtime "concurrent map read and
+// map write" under load. Mirrors SetPermissionModeExternal: the result hop
+// has a 5 s deadline so a stopping or stuck loop never hangs a connection
+// handshake; nil means "nothing to replay". Before the loop runs, s.ui runs
+// the callback inline, so a host wiring the WebUI before Run still gets the
+// current state.
+func (s *Shell) AgentSnapshotSync() []AgentState {
+	if s == nil {
+		return nil
+	}
+	if s.closed != nil {
+		select {
+		case <-s.closed:
+			return nil
+		default:
+		}
+	}
+	ch := make(chan []AgentState, 1)
+	s.ui(func() { ch <- s.AgentSnapshot() })
+	select {
+	case out := <-ch:
+		return out
+	case <-time.After(5 * time.Second):
+		return nil
+	}
+}
+
 // SetLanguageExternal applies a language change requested from a remote
 // surface (mobile tunnel) and records it in the transcript. Safe to call from
 // any goroutine.
@@ -3310,6 +3424,9 @@ func (s *Shell) selectSession(id string, allowOverlay bool) bool {
 	s.lastSelectErr = nil
 	s.restoreDraftForSession(id)
 	s.clearSidebarFilter(false)
+	// The session-wide "allow" memory belongs to the session it was granted
+	// in ("until the session ends").
+	s.resetProjectAllows()
 	return true
 }
 
@@ -3331,6 +3448,8 @@ func (s *Shell) NewSession() {
 		s.pendingImages = nil
 		s.composer.SetValue("")
 		s.clearSidebarFilter(false)
+		// The host installs the fresh session through SetSessions, which drops
+		// the previous session's grants when the active id changes.
 		s.opts.OnNewSession()
 		return
 	}
@@ -3340,6 +3459,7 @@ func (s *Shell) NewSession() {
 	s.sessions = append(s.sessions, SessionSummary{ID: id, Title: title, Detail: s.sessionDetail(), UpdatedAt: time.Now()})
 	s.activeSess = id
 	s.ClearTranscript()
+	s.resetProjectAllows()
 	s.lastPrompt = ""
 	s.history = nil
 	// A fresh session owns a fresh todo list; the sidebar section hides with
@@ -3637,10 +3757,24 @@ func (s *Shell) Workspace() string {
 }
 
 // TerminalTitle returns the static terminal title for a workspace and model.
+// sanitizeTitlePart strips control characters (C0, DEL, C1) from a title
+// component: the title reaches the terminal as an OSC 2 string, where an ESC
+// or BEL inside a directory name could inject sequences (title spoofing, OSC 8
+// links, OSC 52 on lenient terminals). The cell buffer is safe; this is the
+// only bypass.
+func sanitizeTitlePart(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 // The title deliberately ignores activity so terminal tabs stay stable; it
 // only tracks the workspace/model context.
 func TerminalTitle(workspace, model string) string {
-	workspace = strings.TrimSpace(workspace)
+	workspace = sanitizeTitlePart(strings.TrimSpace(workspace))
 	if workspace != "" {
 		workspace = strings.TrimSpace(filepath.Base(filepath.Clean(workspace)))
 	}
@@ -3648,7 +3782,7 @@ func TerminalTitle(workspace, model string) string {
 	case "", ".", string(filepath.Separator):
 		workspace = ""
 	}
-	model = strings.TrimSpace(model)
+	model = sanitizeTitlePart(strings.TrimSpace(model))
 	switch {
 	case workspace != "" && model != "":
 		return workspace + " [" + model + "]"

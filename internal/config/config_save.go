@@ -923,6 +923,9 @@ func (c *Config) patchIMAdapterUnlocked(name string, patch func(adapter map[stri
 	defer unlock()
 
 	raw := map[string]interface{}{}
+	// existingRaw is the file as it was on disk; it keeps the ${VAR}
+	// references the in-memory config (and therefore a patch) carries expanded.
+	existingRaw := map[string]interface{}{}
 	data, err := os.ReadFile(imPath)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("reading im config %s: %w", imPath, err)
@@ -930,6 +933,9 @@ func (c *Config) patchIMAdapterUnlocked(name string, patch func(adapter map[stri
 	if len(data) > 0 {
 
 		if err := yaml.Unmarshal(data, &raw); err != nil {
+			return fmt.Errorf("parsing im config %s: %w", imPath, err)
+		}
+		if err := yaml.Unmarshal(data, &existingRaw); err != nil {
 			return fmt.Errorf("parsing im config %s: %w", imPath, err)
 		}
 	}
@@ -946,11 +952,7 @@ func (c *Config) patchIMAdapterUnlocked(name string, patch func(adapter map[stri
 	adaptersRaw[name] = adapterRaw
 	raw["adapters"] = adaptersRaw
 
-	out, err := yaml.Marshal(raw)
-	if err != nil {
-		return fmt.Errorf("marshaling im config: %w", err)
-	}
-	return writeSecureConfigFile(imPath, out)
+	return writeIMExternalFile(imPath, existingRaw, raw)
 }
 
 func (c *Config) patchExternalFile(section string, patch func(raw map[string]interface{})) error {
@@ -961,6 +963,7 @@ func (c *Config) patchExternalFile(section string, patch func(raw map[string]int
 	defer unlock()
 
 	raw := map[string]interface{}{}
+	existingRaw := map[string]interface{}{}
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 
@@ -971,15 +974,52 @@ func (c *Config) patchExternalFile(section string, patch func(raw map[string]int
 		if err := yaml.Unmarshal(data, &raw); err != nil {
 			return fmt.Errorf("parsing %s: %w", section, err)
 		}
+		if section == "im" {
+			if err := yaml.Unmarshal(data, &existingRaw); err != nil {
+				return fmt.Errorf("parsing %s: %w", section, err)
+			}
+		}
 	}
 
 	patch(raw)
+
+	// im.yaml holds secrets: a patch carries the in-memory (expanded) values,
+	// so finish it the way SaveIMConfig finishes a full save.
+	if section == "im" {
+		return writeIMExternalFile(path, existingRaw, raw)
+	}
 
 	out, err := yaml.Marshal(raw)
 	if err != nil {
 		return fmt.Errorf("marshaling %s: %w", section, err)
 	}
 	return writeSecureConfigFile(path, out)
+}
+
+// writeIMExternalFile finishes an im.yaml patch the way SaveIMConfig finishes
+// a full save: values the file held as ${VAR} references go back to those
+// references (the in-memory config carries the expanded secret, and the IM
+// form pre-fills from it, so a plain rewrite would put the secret back in
+// plaintext), and whatever is still plaintext is migrated into keys.env.
+func writeIMExternalFile(imPath string, existingRaw, raw map[string]interface{}) error {
+	if len(existingRaw) > 0 {
+		if restored, ok := restoreEnvRefs(existingRaw, raw, runtimeEnvLookup(nil)).(map[string]interface{}); ok {
+			raw = restored
+		}
+	}
+	out, err := yaml.Marshal(raw)
+	if err != nil {
+		return fmt.Errorf("marshaling im config: %w", err)
+	}
+	if err := writeSecureConfigFile(imPath, out); err != nil {
+		return err
+	}
+	if migrated, migrateErr := MigrateIMFilePlaintextAPIKeys(imPath, ""); migrateErr != nil {
+		return fmt.Errorf("im.yaml saved, but migrating plaintext secrets out of %s failed (they remain readable on disk): %w", imPath, migrateErr)
+	} else if len(migrated) > 0 {
+		debug.Log("config", "im.yaml patch: migrated %d plaintext secrets out of im.yaml", len(migrated))
+	}
+	return nil
 }
 
 func (c *Config) externalConfigDir() string {

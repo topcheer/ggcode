@@ -1,0 +1,127 @@
+package memreclaim
+
+import (
+	"runtime"
+	stddebug "runtime/debug"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// The seat gets the soft limit and GOGC 50 only where the operator set no
+// env for that knob: the 2026-12-26 seat survey attributed 22 GB of footprint
+// (36 seats) to GOGC=100 growth spikes over ~100 MB of live heap.
+func TestApplyGCDefaultsRespectsEnvAndOptOut(t *testing.T) {
+	t.Setenv("GGCODE_MEM_DEFAULTS", "")
+	t.Setenv("GOMEMLIMIT", "")
+	t.Setenv("GOGC", "")
+	savedLimit, savedPct := stddebug.SetMemoryLimit(-1), stddebug.SetGCPercent(-1)
+	t.Cleanup(func() {
+		stddebug.SetMemoryLimit(savedLimit)
+		stddebug.SetGCPercent(savedPct)
+	})
+
+	ApplyGCDefaults()
+	if got := stddebug.SetMemoryLimit(-1); got != int64(DefaultMemoryLimit) {
+		t.Fatalf("soft limit = %d, want %d", got, int64(DefaultMemoryLimit))
+	}
+	if got := stddebug.SetGCPercent(-1); got != DefaultGCPercent {
+		t.Fatalf("GOGC = %d, want %d", got, int64(DefaultGCPercent))
+	}
+
+	// Operator env wins: an explicit GOGC is left alone.
+	stddebug.SetGCPercent(80)
+	t.Setenv("GOGC", "80")
+	ApplyGCDefaults()
+	if got := stddebug.SetGCPercent(-1); got != 80 {
+		t.Fatalf("GOGC overridden despite GOGC env: %d", got)
+	}
+
+	// Operator env wins per knob: an explicit GOMEMLIMIT is left alone while
+	// the unset GOGC still gets the default (#6329 review: this was unpinned).
+	const explicitLimit = 4 << 30
+	stddebug.SetMemoryLimit(explicitLimit)
+	stddebug.SetGCPercent(-1)
+	t.Setenv("GOGC", "")
+	t.Setenv("GOMEMLIMIT", "4GiB")
+	ApplyGCDefaults()
+	if got := stddebug.SetMemoryLimit(-1); got != explicitLimit {
+		t.Fatalf("soft limit changed despite GOMEMLIMIT env: %d, want %d", got, int64(explicitLimit))
+	}
+	if got := stddebug.SetGCPercent(-1); got != DefaultGCPercent {
+		t.Fatalf("GOGC = %d despite unset GOGC next to an explicit GOMEMLIMIT, want %d", got, int64(DefaultGCPercent))
+	}
+
+	// Opt-out keeps both untouched.
+	stddebug.SetGCPercent(90)
+	t.Setenv("GOGC", "")
+	t.Setenv("GGCODE_MEM_DEFAULTS", "0")
+	ApplyGCDefaults()
+	if got := stddebug.SetGCPercent(-1); got != 90 {
+		t.Fatalf("GOGC changed despite GGCODE_MEM_DEFAULTS=0: %d", got)
+	}
+}
+
+// The idle pass reclaims above the prompt threshold only while the probe
+// says no turn is running, at most once per gap, and not at all without a
+// probe: a reclaim mid-turn pays the STW and the heap grows straight back.
+func TestIdlePassReclaimsOnlyWhileIdleAndSpaced(t *testing.T) {
+	var calls int32
+	savedForce, savedStats, savedPred := *forceFn.Load(), *statsFn.Load(), idlePredicateFn.Load()
+	savedPass, savedGap := IdlePassInterval, IdleReclaimGap
+	t.Cleanup(func() {
+		forceFn.Store(&savedForce)
+		statsFn.Store(&savedStats)
+		idlePredicateFn.Store(savedPred)
+		IdlePassInterval, IdleReclaimGap = savedPass, savedGap
+	})
+	f := func() { atomic.AddInt32(&calls, 1) }
+	forceFn.Store(&f)
+	high := func(ms *runtime.MemStats) { // 1GiB idle: above the prompt threshold
+		ms.HeapIdle = 1 << 30
+		ms.HeapInuse = 1 << 20
+	}
+	statsFn.Store(&high)
+	IdlePassInterval, IdleReclaimGap = 20*time.Millisecond, 10*time.Minute
+	var idle int32 // 0 = a turn is running
+	SetIdlePredicate(func() bool { return atomic.LoadInt32(&idle) == 1 })
+	t.Setenv("GGCODE_MEMRECLAIM_INTERVAL", "3600") // the slow pass never fires here
+
+	// Phase 1 - a long gap: busy never reclaims, idle reclaims exactly once.
+	stop := Start()
+	time.Sleep(150 * time.Millisecond)
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Fatalf("reclaimed while a turn was running: %d calls", n)
+	}
+	atomic.StoreInt32(&idle, 1)
+	time.Sleep(150 * time.Millisecond)
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Fatalf("idle reclaim calls = %d, want exactly 1", n)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Fatalf("second reclaim inside the gap: %d calls", n)
+	}
+	stop()
+	time.Sleep(50 * time.Millisecond) // let the loop goroutine exit before retuning
+
+	// Phase 2 - no probe: the idle pass stays off even with no gap.
+	IdleReclaimGap = 0
+	idlePredicateFn.Store(nil)
+	stop = Start()
+	time.Sleep(120 * time.Millisecond)
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Fatalf("idle reclaim without a probe: 1 -> %d calls", n)
+	}
+	stop()
+	time.Sleep(50 * time.Millisecond) // let the loop goroutine exit before retuning
+
+	// Phase 3 - a probe and no gap: a still-idle seat reclaims on every pass.
+	SetIdlePredicate(func() bool { return true })
+	stop = Start()
+	defer stop()
+	time.Sleep(150 * time.Millisecond)
+	if n := atomic.LoadInt32(&calls); n < 2 {
+		t.Fatalf("no reclaim after the gap: %d calls", n)
+	}
+}

@@ -33,21 +33,26 @@ type imFormState struct {
 	platform       imPlatformSpec
 	returnPanel    bool
 	returnPlatform string
-	dlg            *widgets.Dialog
-	name           *widgets.Input
-	workspace      *widgets.Input
-	fields         []imFormField
-	enabled        bool
-	toggleBtn      *widgets.Button
-	errText        *widgets.Text
-	originalExtra  map[string]string
-	originalEnv    map[string]string
-	extraFields    []imKVField
-	envFields      []imKVField
-	envRemoved     []string
-	newKeyInput    *widgets.Input
-	newValueInput  *widgets.Input
-	addKeyNodes    []*core.Node
+	// recipelessPlatform is the saved platform of an adapter that has no form
+	// recipe and is therefore edited with the custom layout. The platform is
+	// kept on save: the factory only starts canonical registry IDs, so
+	// rewriting it to "custom" would leave an adapter that never starts.
+	recipelessPlatform string
+	dlg                *widgets.Dialog
+	name               *widgets.Input
+	workspace          *widgets.Input
+	fields             []imFormField
+	enabled            bool
+	toggleBtn          *widgets.Button
+	errText            *widgets.Text
+	originalExtra      map[string]string
+	originalEnv        map[string]string
+	extraFields        []imKVField
+	envFields          []imKVField
+	envRemoved         []string
+	newKeyInput        *widgets.Input
+	newValueInput      *widgets.Input
+	addKeyNodes        []*core.Node
 	// daemon is the Signal form's signal-cli daemon block (nil for every
 	// other platform, S4#10).
 	daemon *imSignalDaemonState
@@ -192,9 +197,14 @@ func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel 
 		cfg.Enabled = true
 	}
 	th := s.theme
+	recipeless := ""
+	if original != "" && spec.ID == "custom" && cfg.Platform != "" && cfg.Platform != "custom" {
+		recipeless = cfg.Platform
+	}
 	st := &imFormState{
 		original: original, platform: spec, returnPanel: returnPanel, returnPlatform: returnPlatform,
 		enabled: cfg.Enabled, originalExtra: cfg.Extra, originalEnv: cfg.Env,
+		recipelessPlatform: recipeless,
 	}
 	cleanup := func() {
 		s.imForm = nil
@@ -418,13 +428,22 @@ func (s *Shell) openIMFormFor(spec imPlatformSpec, original string, returnPanel 
 	}
 }
 
+// savedPlatform is the platform the form writes: the picked one, except that
+// the custom fallback editing a recipe-less platform keeps that platform.
+func (st *imFormState) savedPlatform() string {
+	if st.recipelessPlatform != "" && st.platform.ID == "custom" {
+		return st.recipelessPlatform
+	}
+	return st.platform.ID
+}
+
 func (s *Shell) saveIMForm(st *imFormState) {
 	if st == nil {
 		return
 	}
 	st.errText.SetText("")
 	in := IMAdapterConfigInfo{
-		Name: strings.TrimSpace(st.name.Value()), Platform: st.platform.ID,
+		Name: strings.TrimSpace(st.name.Value()), Platform: st.savedPlatform(),
 		Enabled: st.enabled, Workspace: strings.TrimSpace(st.workspace.Value()),
 		Extra: map[string]string{},
 	}

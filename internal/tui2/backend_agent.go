@@ -2,11 +2,13 @@ package tui2
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
@@ -66,6 +68,52 @@ type AgentBackend struct {
 	// events arrive without one, so the backend stamps them here before they
 	// are persisted; the transcript digest reads the same index.
 	usageTurnIndex int
+
+	// turns counts the agent turns in flight (RunTurn, UndoCheckpointRun,
+	// RunChangeSummary register through beginTurn) and lastTurnEnd is when
+	// the latest one finished. IdleFor reads both lock-free: it runs on the
+	// memreclaim goroutine, not the UI thread.
+	turns       atomic.Int32
+	lastTurnEnd atomic.Int64
+}
+
+// beginTurn marks an agent turn in flight and returns its end function
+// (deferred by the caller).
+func (b *AgentBackend) beginTurn() func() {
+	b.turns.Add(1)
+	return func() {
+		b.turns.Add(-1)
+		// Strictly increasing even on a coarse clock: macOS arm64 advances
+		// time.Now in 1 µs steps, so two turns ending within one step read the
+		// same stamp. Bumping past the previous value keeps every end visible
+		// to IdleFor's grace restart (#6329 review).
+		for {
+			old := b.lastTurnEnd.Load()
+			nv := time.Now().UnixNano()
+			if nv <= old {
+				nv = old + 1
+			}
+			if b.lastTurnEnd.CompareAndSwap(old, nv) {
+				return
+			}
+		}
+	}
+}
+
+// IdleFor reports whether no agent turn has run for at least grace. The
+// memreclaim idle pass (memreclaim.SetIdlePredicate) uses it to hand freed
+// spans back only while the seat is quiet: a reclaim mid-turn pays the STW
+// and the heap grows straight back. A process that has not run a turn yet
+// counts as idle.
+func (b *AgentBackend) IdleFor(grace time.Duration) bool {
+	if b.turns.Load() > 0 {
+		return false
+	}
+	end := b.lastTurnEnd.Load()
+	if end == 0 {
+		return true
+	}
+	return time.Since(time.Unix(0, end)) >= grace
 }
 
 // NewAgentBackend wraps ag and its live permission policy.
@@ -525,6 +573,21 @@ func (b *AgentBackend) AllowToolAlways(toolName, input string) string {
 	return toolName
 }
 
+// BlocksAlwaysApprove reports whether the policy's dangerous floor applies to
+// this call (ApprovalFloor): the shell's session-wide "allow" memory must not
+// answer such calls without the dialog, exactly as the learned-approval path
+// refuses to auto-approve them (agent_tool.go, BlocksAutoApprove).
+func (b *AgentBackend) BlocksAlwaysApprove(toolName, input string) bool {
+	pol := b.policy
+	if pol == nil && b.ag != nil {
+		pol = b.ag.PermissionPolicy()
+	}
+	if pol == nil {
+		return false
+	}
+	return pol.BlocksAutoApprove(toolName, json.RawMessage(input))
+}
+
 // persistPermissionRules writes the live overrides and command patterns to
 // permission_rules.json (the same snapshot the legacy TUI wrote after every "always
 // allow"); a failed write is logged, the in-memory rule still applies.
@@ -562,6 +625,7 @@ func (b *AgentBackend) AgentContext(ctx context.Context, agentID string) (*Agent
 }
 
 func (b *AgentBackend) RunTurn(ctx context.Context, prompt string, req TurnRequest) error {
+	defer b.beginTurn()()
 	if b.ag == nil {
 		return fmt.Errorf("tui2: agent backend is not initialized")
 	}
@@ -1041,6 +1105,7 @@ func (b *AgentBackend) UndoLastCheckpoint() (string, error) {
 
 // UndoCheckpointRun restores all files changed by the current/latest run.
 func (b *AgentBackend) UndoCheckpointRun() ([]string, error) {
+	defer b.beginTurn()()
 	if b.ag == nil {
 		return nil, fmt.Errorf("agent unavailable")
 	}

@@ -518,6 +518,18 @@ func (s *Shell) handleAllowSlash(arg string) {
 }
 
 func (s *Shell) handleInitSlash() {
+	// Slash commands are dispatched before Submit's running check, so the
+	// guard lives here like in /retry, /regen, /branch: a second startTurnAs
+	// would overwrite s.cancel and activeTurn, and the first turn's finish
+	// would be dropped by finishTurn's turn guard.
+	if s.running {
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
+		return
+	}
+	if s.compacting {
+		s.toast(s.trUI("Compacting context \u00b7 please wait"), s.theme.Warning)
+		return
+	}
 	if s.opts.OnInitProject == nil {
 		s.appendEntry(&Entry{Kind: EntryError, Text: "Project initialization is not available in this session."}, true)
 		s.SetStatus("Init unavailable")

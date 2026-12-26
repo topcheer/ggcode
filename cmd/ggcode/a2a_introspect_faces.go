@@ -27,6 +27,7 @@ import (
 	"github.com/topcheer/ggcode/internal/memory"
 	"github.com/topcheer/ggcode/internal/plugin"
 	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/shareurl"
 	"github.com/topcheer/ggcode/internal/subagent"
 	"github.com/topcheer/ggcode/internal/swarm"
 	"github.com/topcheer/ggcode/internal/task"
@@ -350,7 +351,10 @@ func a2aEnvFrom(in a2aEnvInputs) *a2a.RuntimeEnv {
 		ev.IMAdapters = append(ev.IMAdapters, a2a.RuntimeEnvService{Name: a.Name, State: state, Error: a.LastError})
 	}
 	if in.mobile != nil {
-		ev.Mobile = &a2a.RuntimeMobileState{Connected: in.mobile.Connected, RelayURL: in.mobile.RelayURL, SessionID: in.mobile.SessionID}
+		// The env face travels to A2A peers (same workspace by default, other
+		// workspaces when allowed): the share URL's auth ticket must not ride
+		// along (projection.go's rule - a relay credential does not travel).
+		ev.Mobile = &a2a.RuntimeMobileState{Connected: in.mobile.Connected, RelayURL: shareurl.Redact(in.mobile.RelayURL), SessionID: in.mobile.SessionID}
 	}
 	return ev
 }

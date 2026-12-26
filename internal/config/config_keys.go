@@ -53,6 +53,10 @@ func (c *Config) SetEndpointAPIKey(vendor, endpoint, apiKey string, vendorScoped
 			vc.Endpoints[endpoint] = ep
 			c.Vendors[vendor] = vc
 		}
+		// The in-memory value changed (a ${VAR} reference or a cleared key);
+		// mark the vendor so Save() writes it back instead of preferring the
+		// snapshot.
+		c.markVendorEdited(vendor)
 		return nil
 	}
 

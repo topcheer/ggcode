@@ -500,14 +500,19 @@ func plainSetEndpointAPIKey(cfg *config.Config, apikey string) {
 		return
 	}
 	v := cfg.Vendors[cfg.Vendor]
-	ep, ok := v.Endpoints[cfg.Endpoint]
-	if !ok {
+	if _, ok := v.Endpoints[cfg.Endpoint]; !ok {
 		fmt.Printf(plainTr(plainLang, "setkey.nofound")+"\n", cfg.Endpoint, cfg.Vendor)
 		return
 	}
-	ep.APIKey = apikey
-	v.Endpoints[cfg.Endpoint] = ep
-	cfg.Vendors[cfg.Vendor] = v
+	// The marking setters, not a direct map write: the plain REPL always runs
+	// with a config snapshot, and Save() writes a vendor back only when it was
+	// marked edited - a direct ep.APIKey / ep.Models change stayed in memory
+	// (setkey.ok printed) and was gone on the next start. SetEndpointAPIKey
+	// also keeps the key out of vendors.yaml (keys.env + ${VAR}).
+	if err := cfg.SetEndpointAPIKey(cfg.Vendor, cfg.Endpoint, apikey, false); err != nil {
+		fmt.Println(plainTr(plainLang, "setkey.savefail"), err)
+		return
+	}
 	if err := cfg.Save(); err != nil {
 		fmt.Println(plainTr(plainLang, "setkey.savefail"), err)
 		return
@@ -540,15 +545,29 @@ func plainAddModel(cfg *config.Config, model, apikey string) {
 			return
 		}
 	}
-	ep.Models = append(ep.Models, model)
+	// Direct map writes were dropped by Save() (snapshot preference, see
+	// plainSetEndpointAPIKey); the setters mark the vendor edited. SetEndpointModels
+	// writes the whole in-memory endpoint back, so the DefaultModel set here
+	// travels with it.
+	models := append([]string(nil), ep.Models...)
+	models = append(models, model)
+	if err := cfg.SetEndpointModels(cfg.Vendor, cfg.Endpoint, models); err != nil {
+		fmt.Println(plainTr(plainLang, "addmodel.savefail"), err)
+		return
+	}
 	if ep.DefaultModel == "" {
-		ep.DefaultModel = model
+		v := cfg.Vendors[cfg.Vendor]
+		cur := v.Endpoints[cfg.Endpoint]
+		cur.DefaultModel = model
+		v.Endpoints[cfg.Endpoint] = cur
+		cfg.Vendors[cfg.Vendor] = v
 	}
 	if apikey != "" {
-		ep.APIKey = apikey
+		if err := cfg.SetEndpointAPIKey(cfg.Vendor, cfg.Endpoint, apikey, false); err != nil {
+			fmt.Println(plainTr(plainLang, "addmodel.savefail"), err)
+			return
+		}
 	}
-	v.Endpoints[cfg.Endpoint] = ep
-	cfg.Vendors[cfg.Vendor] = v
 	if err := cfg.Save(); err != nil {
 		fmt.Println(plainTr(plainLang, "addmodel.savefail"), err)
 		return

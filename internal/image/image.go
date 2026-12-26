@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
 
 const MaxSize = 20 * 1024 * 1024
@@ -24,16 +25,36 @@ const MaxSize = 20 * 1024 * 1024
 // after the cheap DecodeConfig header parse, before the allocating decode.
 const MaxPixels = 50_000_000
 
+// decodePixelBudget is the pixel count checkPixelBudget enforces: MaxPixels
+// unless a test lowers it through SetDecodePixelBudget. Atomic because
+// decodes run on background goroutines.
+var decodePixelBudget atomic.Int64
+
+func init() { decodePixelBudget.Store(MaxPixels) }
+
+// DecodePixelBudget returns the pixel budget Decode and DecodeVerified enforce.
+func DecodePixelBudget() int64 { return decodePixelBudget.Load() }
+
+// SetDecodePixelBudget overrides the pixel budget (tests) and returns the
+// function that restores the previous value. n <= 0 keeps the current budget.
+func SetDecodePixelBudget(n int64) (restore func()) {
+	prev := decodePixelBudget.Load()
+	if n > 0 {
+		decodePixelBudget.Store(n)
+	}
+	return func() { decodePixelBudget.Store(prev) }
+}
+
 // checkPixelBudget rejects dimensions whose decoded bitmap would exceed
-// MaxPixels. Non-positive dimensions are left to the decoder, which reports
-// the real format error.
+// the pixel budget. Non-positive dimensions are left to the decoder, which
+// reports the real format error.
 func checkPixelBudget(width, height int) error {
 	if width <= 0 || height <= 0 {
 		return nil
 	}
 	pixels := int64(width) * int64(height)
-	if pixels > MaxPixels {
-		return fmt.Errorf("image dimensions %dx%d (%d pixels) exceed the %d pixel limit", width, height, pixels, MaxPixels)
+	if budget := decodePixelBudget.Load(); pixels > budget {
+		return fmt.Errorf("image dimensions %dx%d (%d pixels) exceed the %d pixel limit", width, height, pixels, budget)
 	}
 	return nil
 }
@@ -139,6 +160,31 @@ func Decode(data []byte) (Image, error) {
 
 func EncodeBase64(img Image) string {
 	return base64.StdEncoding.EncodeToString(img.Data)
+}
+
+// DecodeVerified decodes data into a bitmap after the same byte-cap and
+// pixel-budget checks as Decode. Display code that needs the image.Image
+// itself (transcript thumbnails, native re-encode, preview transforms) must
+// use it instead of image.Decode: the stdlib decoders allocate the full
+// bitmap from the header before reading a single pixel, so a tiny PNG whose
+// IHDR declares 65535x65535 asks for ~17 GB there (see MaxPixels). The
+// format decoders must be registered by the caller, as for Decode.
+func DecodeVerified(data []byte) (image.Image, error) {
+	if len(data) > MaxSize {
+		return nil, fmt.Errorf("image too large: %d bytes (max %d)", len(data), MaxSize)
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode image header: %w", err)
+	}
+	if err := checkPixelBudget(cfg.Width, cfg.Height); err != nil {
+		return nil, err
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	return img, nil
 }
 
 // webpDimensions parses the canvas size out of a RIFF/WEBP header without

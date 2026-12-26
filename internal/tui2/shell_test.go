@@ -60,6 +60,9 @@ type fakeBackend struct {
 	hooks         []HookInfo
 	goal          string
 
+	// floor models a backend on the policy's dangerous floor (ApprovalFloor).
+	floor func(toolName, input string) bool
+
 	compactBefore int
 	compactAfter  int
 	compactErr    error
@@ -231,6 +234,14 @@ func (f *fakeBackend) AllowToolAlways(toolName, input string) string {
 	return toolName
 }
 
+// BlocksAlwaysApprove makes fakeBackend an ApprovalFloor backend.
+func (f *fakeBackend) BlocksAlwaysApprove(toolName, input string) bool {
+	if f.floor == nil {
+		return false
+	}
+	return f.floor(toolName, input)
+}
+
 func (f *fakeBackend) AgentContext(ctx context.Context, agentID string) (*AgentContextSnapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -373,7 +384,12 @@ func uiText(t *testing.T, app *opentui.App, sim tcell.SimulationScreen) string {
 
 func waitForUI(t *testing.T, app *opentui.App, desc string, cond func() bool) {
 	t.Helper()
+	// The race detector makes decode-heavy paths (thumbnails, images) several
+	// times slower; the perf-shaped tests still fit in the wider deadline.
 	deadline := time.Now().Add(3 * time.Second)
+	if raceEnabled {
+		deadline = time.Now().Add(12 * time.Second)
+	}
 	for time.Now().Before(deadline) {
 		if uiEval(t, app, cond) {
 			return

@@ -81,6 +81,18 @@ func (s *Shell) switchBranchByID(id string) {
 		s.SetStatus("Already in this session")
 		return
 	}
+	// selectSession refuses a switch while a turn runs, but that guard only
+	// covers the in-list path below; the direct OnSessionSelect call for a
+	// branch outside the sidebar would DetachSession + ag.Clear() under the
+	// running backend. Refuse up front, for both paths, like /branch does.
+	if s.running {
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
+		return
+	}
+	if s.compacting {
+		s.toast(s.trUI("Compacting context \u00b7 please wait"), s.theme.Warning)
+		return
+	}
 	for _, sess := range s.sessions {
 		if sess.ID == id {
 			s.SelectSession(id)
@@ -196,6 +208,16 @@ func (s *Shell) OpenBranches() {
 
 func (s *Shell) switchBranchFromPanel(pl *listPanelState, item widgets.SelectItem) {
 	id := item.ID
+	// Same guard as switchBranchByID, before the panel closes: a running
+	// turn must not lose its session to the direct OnSessionSelect path.
+	if s.running {
+		s.toast(s.trUI("Run in progress \u00b7 esc to cancel"), s.theme.Warning)
+		return
+	}
+	if s.compacting {
+		s.toast(s.trUI("Compacting context \u00b7 please wait"), s.theme.Warning)
+		return
+	}
 	pl.close()
 	if id == s.activeSess {
 		return

@@ -592,7 +592,10 @@ func decodeImageRef(ref ImageRef) (image.Image, error) {
 			return nil, fmt.Errorf("image exceeds %d bytes", ggimage.MaxSize)
 		}
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	// Vetted decode: stdlib image.Decode allocates the full bitmap from the
+	// header, and this input is often a path merely mentioned in transcript
+	// text (no ggimage.Decode on the way in), so the pixel budget applies here.
+	img, err := ggimage.DecodeVerified(data)
 	if err != nil {
 		return nil, err
 	}
@@ -1079,7 +1082,7 @@ func encodeNativeImage(ref ImageRef) ([]byte, error) {
 	if ggimage.DetectMIME(data) == ggimage.MIMEPNG {
 		return data, nil
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, err := ggimage.DecodeVerified(data)
 	if err != nil {
 		return nil, err
 	}
@@ -1724,7 +1727,7 @@ func transformPreviewRef(ref ImageRef, zoom, rotate int) (ImageRef, bool) {
 	} else {
 		return ref, false
 	}
-	src, _, err := image.Decode(bytes.NewReader(data))
+	src, err := ggimage.DecodeVerified(data)
 	if err != nil {
 		return ref, false
 	}

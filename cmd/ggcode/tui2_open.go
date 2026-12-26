@@ -394,6 +394,11 @@ func runOpenTUI(
 	registry *toolpkg.Registry,
 	deps tui2RuntimeDeps,
 ) error {
+	// The seat is long-lived: give it a soft heap ceiling and a lower GC
+	// growth target before the first large allocation (session restore,
+	// render buffers). GOMEMLIMIT / GOGC set by the operator win; see
+	// memreclaim.ApplyGCDefaults for the measured rationale.
+	memreclaim.ApplyGCDefaults()
 	if deps.core != nil {
 		deps.core.StartBackgroundServices()
 		defer deps.core.Close()
@@ -449,6 +454,9 @@ func runOpenTUI(
 	}
 
 	backend := tui2.NewAgentBackend(ag, policy)
+	// Freed spans go back to the OS while no turn is running (the memreclaim
+	// idle pass); mid-turn the heap would only grow straight back.
+	memreclaim.SetIdlePredicate(func() bool { return backend.IdleFor(memreclaim.IdleGrace) })
 	currentSessionID := func() string {
 		if cur := backend.Session(); cur != nil && cur.ID != "" {
 			return cur.ID
@@ -829,8 +837,15 @@ func runOpenTUI(
 		ConfigProvider: func() []tui2.SettingInfo { return openTUISettingInfos(cfg) },
 		StatsProvider:  func() string { return backend.SessionStatsMarkdown() },
 		UsageProvider:  func() []tui2.UsageInfo { return openTUIUsageInfos(cfg, usageSelectionFor(cfg, backend.Session())) },
-		UsageRetry:     func() { openTUIUsageRetry(cfg, usageSelectionFor(cfg, backend.Session())) },
-		GoalProvider:   func() string { return openTUIGoalReport(workingDir) },
+		// The sidebar probes from a goroutine; resolve the selection (config and
+		// session are UI-thread state) here, on the run loop, and let the probe
+		// touch only the resolved copy.
+		UsageResolver: func() func() []tui2.UsageInfo {
+			resolved := resolveUsageSelection(cfg, usageSelectionFor(cfg, backend.Session()))
+			return func() []tui2.UsageInfo { return openTUIUsageInfosFor(resolved) }
+		},
+		UsageRetry:   func() { openTUIUsageRetry(cfg, usageSelectionFor(cfg, backend.Session())) },
+		GoalProvider: func() string { return openTUIGoalReport(workingDir) },
 		OnThemeSelect: func(name string) error {
 			canon, ok := tui2.CanonicalThemeName(name)
 			if !ok {
@@ -1359,7 +1374,11 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		OnETunnelLogin: func(onAuthURL func(string)) (<-chan tui2.ETunnelLoginResult, error) {
 			ch := make(chan tui2.ETunnelLoginResult, 1)
 			safego.Go("tui2-etunnel-login", func() {
-				creds, err := etunnel.Login(context.Background(), tui2ETLoginServer(), func(authURL string) error {
+				// Bounded: the login used to run on context.Background(), so a
+				// browser that never came back left the goroutine for good.
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+				defer cancel()
+				creds, err := etunnel.Login(ctx, tui2ETLoginServer(), func(authURL string) error {
 					if onAuthURL != nil {
 						onAuthURL(authURL)
 					}
@@ -1370,14 +1389,18 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 					ch <- tui2.ETunnelLoginResult{Err: err}
 					return
 				}
-				cfg.ETunnel.Token = creds.APIToken
-				cfg.ETunnel.Plan = creds.Plan
-				cfg.ETunnel.Subdomains = creds.Subdomains
-				if err := cfg.Save(); err != nil {
-					ch <- tui2.ETunnelLoginResult{Err: err}
-					return
-				}
-				ch <- tui2.ETunnelLoginResult{Plan: creds.Plan, Subdomains: creds.Subdomains}
+				// cfg is UI-thread state (the panel reads cfg.ETunnel, Save()
+				// marshals every map): write it on the run loop, not from here.
+				sh.Post(func() {
+					cfg.ETunnel.Token = creds.APIToken
+					cfg.ETunnel.Plan = creds.Plan
+					cfg.ETunnel.Subdomains = creds.Subdomains
+					if err := cfg.Save(); err != nil {
+						ch <- tui2.ETunnelLoginResult{Err: err}
+						return
+					}
+					ch <- tui2.ETunnelLoginResult{Plan: creds.Plan, Subdomains: creds.Subdomains}
+				})
 			})
 			return ch, nil
 		},
@@ -2068,6 +2091,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 				Config:           cfg,
 				SwitchMode:       func(mode string) error { return sh.SetPermissionModeExternal(mode) },
 				ApplyModelSwitch: applyModelSwitch,
+				// The IM adapter goroutine must not mutate the shell / config / session
+				// directly; the registry hops to the run loop for the switch.
+				UIPost: func(fn func()) { sh.Post(fn) },
 				OnRestart: func(debugMode bool) (string, error) {
 					restartOpenTUI(debugMode)
 					if debugMode {
@@ -3448,9 +3474,10 @@ type tui2WebUIShell interface {
 	// QueueSnapshot returns the visible queued prompts (hidden cron prompts
 	// excluded) for the WebUI's /api/chat/queue and connect-time frame.
 	QueueSnapshot() []string
-	// AgentSnapshot returns tracked subagent/teammate states so a reconnecting
-	// browser can replay them (workstream 5b2b).
-	AgentSnapshot() []tui2.AgentState
+	// AgentSnapshotSync returns tracked subagent/teammate states so a
+	// reconnecting browser can replay them (workstream 5b2b), computed on the
+	// UI thread because the caller is the WebSocket connection goroutine.
+	AgentSnapshotSync() []tui2.AgentState
 }
 
 // tui2AgentSnapshotsToWebUI converts shell agent states into the WebUI
@@ -3499,8 +3526,10 @@ func wireOpenTUIWebUI(srv *webui.Server, sh tui2WebUIShell, ag webui.TUIAgent, d
 	sh.SetQueueEventSink(srv.EmitQueueEvent)
 	// 5b2b: WebUI 重连/刷新后恢复 agent 面板。Shell 聚合 subagent 与
 	// teammate,连接建立时由 server 回放一次(仍走 subagent_delta/done 契约)。
+	// The connection goroutine must not walk s.agents itself: AgentSnapshotSync
+	// takes the snapshot on the UI thread (nil on timeout -> no frames).
 	srv.SetAgentSnapshotFn(func() []webui.AgentSnapshot {
-		return tui2AgentSnapshotsToWebUI(sh.AgentSnapshot())
+		return tui2AgentSnapshotsToWebUI(sh.AgentSnapshotSync())
 	})
 	srv.SetChatCommandFn(func(text string) error {
 		sh.SubmitExternal(text)

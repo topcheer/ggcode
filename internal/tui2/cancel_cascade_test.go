@@ -2,14 +2,27 @@ package tui2
 
 import (
 	"testing"
+	"time"
 )
+
+// The sub-agent canceler runs off the UI thread (cancelSubagentsAsync), so
+// pins observe it through a channel instead of a synchronous return.
+func waitCanceler(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the sub-agent canceler never ran")
+	}
+}
 
 // Workstream 4a / US3-1: cancelling the running turn must also stop the
 // turn's sub-agents through the wired canceler.
 func TestCancelRunInvokesSubagentCanceler(t *testing.T) {
 	sh, _ := newIdleWakeShell(t)
 	calls := 0
-	sh.SetSubagentCanceler(func() { calls++ })
+	done := make(chan struct{})
+	sh.SetSubagentCanceler(func() { calls++; close(done) })
 
 	cancelled := uiEval(t, sh.app, func() bool {
 		sh.running = true
@@ -20,6 +33,7 @@ func TestCancelRunInvokesSubagentCanceler(t *testing.T) {
 	if !cancelled {
 		t.Fatal("CancelRun did not mark the turn as cancel-requested")
 	}
+	waitCanceler(t, done)
 	if calls != 1 {
 		t.Fatalf("subagent canceler calls = %d, want 1", calls)
 	}
@@ -50,9 +64,11 @@ func TestCancelRunSilencesIdleBeforeCancellingSubagents(t *testing.T) {
 	sh.startSubagentIdleWake(src)
 
 	observedSilenced := false
+	done := make(chan struct{})
 	sh.SetSubagentCanceler(func() {
 		_, _, silenced := src.stats()
 		observedSilenced = silenced
+		close(done)
 	})
 
 	uiEval(t, sh.app, func() bool {
@@ -61,6 +77,7 @@ func TestCancelRunSilencesIdleBeforeCancellingSubagents(t *testing.T) {
 		sh.CancelRun()
 		return true
 	})
+	waitCanceler(t, done)
 	if !observedSilenced {
 		t.Fatal("subagent canceler must run after idle reports are silenced")
 	}

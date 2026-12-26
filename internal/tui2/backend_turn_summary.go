@@ -53,6 +53,7 @@ func (b *AgentBackend) TurnMetricsDigest(lang string) string {
 // additions/deletions from the checkpoint manager, matching the legacy TUI's
 // post-run system line.
 func (b *AgentBackend) RunChangeSummary() string {
+	defer b.beginTurn()()
 	if b.ag == nil {
 		return ""
 	}
