@@ -384,7 +384,12 @@ func uiText(t *testing.T, app *opentui.App, sim tcell.SimulationScreen) string {
 
 func waitForUI(t *testing.T, app *opentui.App, desc string, cond func() bool) {
 	t.Helper()
+	// The race detector makes decode-heavy paths (thumbnails, images) several
+	// times slower; the perf-shaped tests still fit in the wider deadline.
 	deadline := time.Now().Add(3 * time.Second)
+	if raceEnabled {
+		deadline = time.Now().Add(12 * time.Second)
+	}
 	for time.Now().Before(deadline) {
 		if uiEval(t, app, cond) {
 			return

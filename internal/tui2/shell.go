@@ -126,6 +126,11 @@ type Options struct {
 	ConfigProvider        func() []SettingInfo
 	StatsProvider         func() string
 	UsageProvider         func() []UsageInfo
+	// UsageResolver, when set, is called on the UI thread right before a probe
+	// spawns and returns the provider for that probe. The host resolves the
+	// config/session selection here (both are UI-thread state) instead of on
+	// the probe goroutine; UsageProvider is the fallback for hosts without one.
+	UsageResolver func() func() []UsageInfo
 	// UsageRetry makes the next UsageProvider call re-probe instead of
 	// returning a cached failure (called when the usage panel opens or the
 	// user refreshes it).
@@ -2468,6 +2473,21 @@ func (s *Shell) cancelSubagents() {
 	}
 }
 
+// cancelSubagentsAsync is cancelSubagents off the UI thread: the manager's
+// CancelAll waits up to 5 s per agent for its runner to exit, and on the run
+// loop nothing paints during that wait.
+func (s *Shell) cancelSubagentsAsync() {
+	if s == nil {
+		return
+	}
+	s.subagentCancelMu.Lock()
+	fn := s.subagentCanceler
+	s.subagentCancelMu.Unlock()
+	if fn != nil {
+		safego.Go("tui2-cancel-subagents", fn)
+	}
+}
+
 // SetAgentEventSink installs the optional fan-out target for sub-agent and
 // swarm-teammate events (workstream 5b1). The runtime installer passes the
 // WebUI bridge's BroadcastEvent once the bridge exists; without a WebUI the
@@ -2607,7 +2627,15 @@ func (s *Shell) emitAgentEvent(ev provider.StreamEvent) {
 }
 
 // CancelRun cancels the in-flight turn and any follow-ups queued behind it.
+// The sub-agent cancellation runs off the UI thread (see cancelSubagentsAsync)
+// and the "Cancelling..." status is set before it, so the run loop stays live.
 func (s *Shell) CancelRun() {
+	s.cancelRun(true)
+}
+
+// cancelRun is CancelRun; Quit uses the synchronous form so the children are
+// gone before the runtime's exit cleanup runs.
+func (s *Shell) cancelRun(asyncSubagents bool) {
 	if s.running && s.cancel != nil {
 		s.cancelRequested = true
 		// An interrupted parent must not be woken by a late idle report
@@ -2621,8 +2649,12 @@ func (s *Shell) CancelRun() {
 		s.cancel()
 		// Cancelling the turn also stops that turn's sub-agents; the silent
 		// idle reports above cover the reports their cancellation enqueues.
-		s.cancelSubagents()
 		s.SetStatus("Cancelling\u2026")
+		if asyncSubagents {
+			s.cancelSubagentsAsync()
+		} else {
+			s.cancelSubagents()
+		}
 	}
 }
 
@@ -2632,7 +2664,7 @@ func (s *Shell) CancelRun() {
 // the runtime's exit cleanup (session persist, lock release, ACP CloseAll).
 func (s *Shell) Quit() {
 	if s.running {
-		s.CancelRun()
+		s.cancelRun(false)
 	}
 	s.app.Quit()
 }
@@ -3289,6 +3321,38 @@ func (s *Shell) SetPermissionModeExternal(raw string) error {
 		return o.err
 	case <-time.After(5 * time.Second):
 		return fmt.Errorf("mode switch timed out")
+	}
+}
+
+// AgentSnapshotSync returns AgentSnapshot computed on the UI thread for a
+// caller outside it: the hosted WebUI's connect-time replay runs on the
+// WebSocket connection goroutine (webui.handleChatWS -> SetAgentSnapshotFn).
+// s.agents and s.agentOrder are UI-thread state with no lock of their own, so
+// a direct AgentSnapshot() from the reader raced with applyAgentUpdate's map
+// insert and pruneTerminalAgents' delete - a runtime "concurrent map read and
+// map write" under load. Mirrors SetPermissionModeExternal: the result hop
+// has a 5 s deadline so a stopping or stuck loop never hangs a connection
+// handshake; nil means "nothing to replay". Before the loop runs, s.ui runs
+// the callback inline, so a host wiring the WebUI before Run still gets the
+// current state.
+func (s *Shell) AgentSnapshotSync() []AgentState {
+	if s == nil {
+		return nil
+	}
+	if s.closed != nil {
+		select {
+		case <-s.closed:
+			return nil
+		default:
+		}
+	}
+	ch := make(chan []AgentState, 1)
+	s.ui(func() { ch <- s.AgentSnapshot() })
+	select {
+	case out := <-ch:
+		return out
+	case <-time.After(5 * time.Second):
+		return nil
 	}
 }
 

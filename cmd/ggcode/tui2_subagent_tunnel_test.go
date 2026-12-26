@@ -3,9 +3,11 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -385,5 +387,73 @@ func TestSubagentTunnelForgetsFinishedAgents(t *testing.T) {
 	proj.onComplete(&subagent.SubAgent{ID: "sa-1", Name: "researcher", Status: subagent.StatusCompleted, Result: "done"})
 	if len(proj.seen) != 0 {
 		t.Fatalf("seen = %v after completion, want it forgotten", proj.seen)
+	}
+}
+
+// Manager.Complete runs onComplete and then notifyUpdate for the same
+// terminal agent (internal/subagent/manager.go Complete). The second call
+// used to find the first-sight memory gone and announce a second spawn right
+// after the complete frame; a terminal update must never spawn, while a later
+// run of the same ID is still announced because nothing was recorded for it.
+func TestSubagentTunnelTerminalUpdateAfterCompleteDoesNotRespawn(t *testing.T) {
+	proj, phone, _ := newSubagentTunnelPhone(t)
+	proj.onUpdate(&subagent.SubAgent{ID: "sa-1", Name: "researcher", Status: subagent.StatusRunning})
+	proj.onComplete(&subagent.SubAgent{ID: "sa-1", Name: "researcher", Status: subagent.StatusCompleted, Result: "done"})
+	// What Manager.Complete does right after onComplete: notifyUpdate(sa).
+	proj.onUpdate(&subagent.SubAgent{ID: "sa-1", Name: "researcher", Status: subagent.StatusCompleted})
+	// A cancelled agent first seen in its terminal state is not announced
+	// either (cancelAgent -> notifyUpdate with StatusCancelled).
+	proj.onUpdate(&subagent.SubAgent{ID: "sa-2", Name: "cancelled one", Status: subagent.StatusCancelled})
+
+	waitPhoneFrameType(t, phone, tunnel.EventSubagentComplete)
+	// Let the broker flush anything the terminal updates might have pushed.
+	time.Sleep(150 * time.Millisecond)
+	msgs := phone.frames()
+	if got := len(phoneFramesOfType(msgs, tunnel.EventSubagentSpawn)); got != 1 {
+		t.Fatalf("spawn frames = %d, want exactly the first-sight spawn; got %v", got, typesOf(msgs))
+	}
+	for _, m := range msgs {
+		if strings.Contains(string(m.Data), "sa-2") {
+			t.Fatalf("a cancelled-at-first-sight agent reached the phone: %s %s", m.Type, m.Data)
+		}
+	}
+
+	before := len(msgs)
+	proj.onUpdate(&subagent.SubAgent{ID: "sa-1", Name: "researcher", Status: subagent.StatusRunning})
+	waitPhoneFrames(t, phone, before+1)
+	if got := len(phoneFramesOfType(phone.frames(), tunnel.EventSubagentSpawn)); got != 2 {
+		t.Fatalf("spawn frames after a re-run of the same ID = %d, want 2", got)
+	}
+}
+
+// onUpdate runs from the stream batcher goroutine and onComplete from the
+// runner goroutine, so both touch p.seen at the same time around a
+// completion. Every access has to be under p.mu (-race pins it).
+func TestSubagentTunnelConcurrentUpdatesAndCompletesAreRaceFree(t *testing.T) {
+	proj, _, _ := newSubagentTunnelPhone(t)
+	const agents = 24
+	var wg sync.WaitGroup
+	for i := 0; i < agents; i++ {
+		id := fmt.Sprintf("sa-%d", i)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for k := 0; k < 50; k++ {
+				proj.onUpdate(&subagent.SubAgent{ID: id, Name: "worker", Status: subagent.StatusRunning, CurrentTool: fmt.Sprintf("tool-%d", k)})
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for k := 0; k < 50; k++ {
+				proj.onComplete(&subagent.SubAgent{ID: id, Name: "worker", Status: subagent.StatusCompleted, Result: "done"})
+				proj.onUpdate(&subagent.SubAgent{ID: id, Name: "worker", Status: subagent.StatusCompleted})
+			}
+		}()
+	}
+	wg.Wait()
+	proj.mu.Lock()
+	defer proj.mu.Unlock()
+	if len(proj.seen) > agents {
+		t.Fatalf("seen holds %d entries for %d agents", len(proj.seen), agents)
 	}
 }

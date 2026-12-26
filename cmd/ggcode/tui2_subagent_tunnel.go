@@ -90,15 +90,32 @@ func (p *subagentTunnelProjection) swarmManager() *swarm.Manager {
 	return p.swarmMgr
 }
 
+// subagentTerminalStatus reports whether sa carries a terminal status: the
+// manager notifies the terminal update right after onComplete, which already
+// sent the complete frame and dropped the first-sight memory.
+func subagentTerminalStatus(st subagent.Status) bool {
+	switch st {
+	case subagent.StatusCompleted, subagent.StatusFailed, subagent.StatusCancelled:
+		return true
+	}
+	return false
+}
+
 // onUpdate announces an agent at first sight, then every tool change as a
 // running status. Without a share nothing is marked as seen, so the first
-// update after a share starts is still announced as a spawn.
+// update after a share starts is still announced as a spawn. A terminal
+// update announces nothing: the complete frame was sent by onComplete, and
+// the spawn that a "first sight" after that delete produced was a duplicate.
 func (p *subagentTunnelProjection) onUpdate(sa *subagent.SubAgent) {
 	broker := p.broker()
 	if broker == nil || sa == nil || sa.ID == "" {
 		return
 	}
 	p.mu.Lock()
+	if subagentTerminalStatus(sa.Status) {
+		p.mu.Unlock()
+		return
+	}
 	last, seen := p.seen[sa.ID]
 	p.seen[sa.ID] = sa.CurrentTool
 	p.mu.Unlock()
@@ -162,8 +179,12 @@ func (p *subagentTunnelProjection) onComplete(sa *subagent.SubAgent) {
 			summary = "finished without a final message"
 		}
 	}
-	// The agent is done: its first-sight memory has no further use.
+	// The agent is done: its first-sight memory has no further use. onUpdate
+	// inserts under p.mu from other goroutines (runner, stream batcher), so the
+	// delete takes the same lock - an unlocked delete is a fatal map race.
+	p.mu.Lock()
 	delete(p.seen, sa.ID)
+	p.mu.Unlock()
 	broker.PushSubagentComplete(sa.ID, sa.Name, boundedTunnelSummary(summary), success)
 }
 

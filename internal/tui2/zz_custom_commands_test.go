@@ -76,18 +76,26 @@ func TestCustomCommandDispatchExpandsTemplateAndRecordsUse(t *testing.T) {
 	if prompts[0] != "Deploy the project to staging using the shell." {
 		t.Fatalf("prompt = %q", prompts[0])
 	}
-	if len(cat.uses) != 1 || cat.uses[0] != "deploy" {
-		t.Fatalf("usage recorded = %v, want [deploy]", cat.uses)
-	}
+	waitForUI(t, cs.app, "custom command finished", func() bool { return !cs.sh.Running() })
+	// sh.entries and the usage record are UI-thread state (finishTurn appends
+	// the assistant row from the run loop): read them on the UI thread.
 	sh := cs.sh
-	users := 0
-	for _, e := range sh.entries {
-		if e.Kind == EntryUser {
-			users++
-			if e.Text != "/deploy staging" {
-				t.Fatalf("user row = %q, want the slash command", e.Text)
+	users, uses := 0, []string(nil)
+	uiEval(t, cs.app, func() bool {
+		users = 0
+		for _, e := range sh.entries {
+			if e.Kind == EntryUser {
+				users++
+				if e.Text != "/deploy staging" {
+					t.Errorf("user row = %q, want the slash command", e.Text)
+				}
 			}
 		}
+		uses = append(uses, cat.uses...)
+		return true
+	})
+	if len(uses) != 1 || uses[0] != "deploy" {
+		t.Fatalf("usage recorded = %v, want [deploy]", uses)
 	}
 	if users != 1 {
 		t.Fatalf("user rows = %d, want 1", users)

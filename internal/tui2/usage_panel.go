@@ -39,6 +39,14 @@ func (s *Shell) OpenUsage() {
 		s.usageInflight = true
 		s.usageLoaded = false
 		provider := s.opts.UsageProvider
+		if s.opts.UsageResolver != nil {
+			// On the UI thread (panel open / refresh button).
+			provider = s.opts.UsageResolver()
+		}
+		if provider == nil {
+			s.usageInflight = false
+			return
+		}
 		// safego.Go only adds panic recovery; the provider still runs off the
 		// UI thread and the result is still applied through s.ui.
 		safego.Go("tui2-usage-fetch", func() {
