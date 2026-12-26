@@ -448,6 +448,58 @@ func TestToolBatchCancelKeepsCompletedResults(t *testing.T) {
 	}
 }
 
+// A cache hit goes through the common post-result block like any executed call
+// (reviewer P1 on #6336): the command cache stores the raw output, so a hit
+// must be redacted before it reaches the transcript - and the tool must not
+// execute.
+func TestToolBatchCacheHitIsRedacted(t *testing.T) {
+	args := json.RawMessage(`{"command":"make verify-ci","working_dir":"/tmp/repo"}`)
+	token := "ghp_" + strings.Repeat("a", 36)
+	marker := "[REDACTED:" + "github_token]"
+	reg := tool.NewRegistry()
+	probe := &batchProbeTool{name: "run_command"}
+	if err := reg.Register(probe); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	a := NewAgent(&mockProvider{}, reg, "", 4)
+	a.policy = &stubDecisionPolicy{mode: permission.AutoMode, decision: permission.Allow}
+	a.storeCommandResult("run_command", args, tool.Result{Content: "GITHUB_TOKEN=" + token})
+	toolCalls := []provider.ToolCallDelta{{ID: "h1", Name: "run_command", Arguments: args}}
+	action, err, _ := a.runToolBatch(context.Background(), func(provider.StreamEvent) {}, a.contextManager.Messages(), toolCalls, 0, "", 0, "cached", nil, nil, newRunStats("cached"), &loopState{detectorContinueBudget: 2})
+	if err != nil || action != chatTurnContinue {
+		t.Fatalf("batch action=%v err=%v, want a clean continue", action, err)
+	}
+	if executed, _ := probe.counts(); executed != 0 {
+		t.Fatalf("tool executed %d times, want a cache hit", executed)
+	}
+	texts := toolResultTexts(a.contextManager.Messages())
+	if strings.Contains(texts["h1"], token) || !strings.Contains(texts["h1"], marker) {
+		t.Fatalf("cache hit reached the transcript unredacted: %q", texts["h1"])
+	}
+}
+
+// The deferred close in the gate relies on close being idempotent and on a
+// closed yield never re-locking (reviewer P1 3 on #6336).
+func TestToolExecYieldCloseReleasesOnce(t *testing.T) {
+	var mu sync.Mutex
+	y := newToolExecYield(&mu)
+	y.acquire()
+	if mu.TryLock() {
+		t.Fatal("acquire must hold the target")
+	}
+	y.close()
+	y.close() // the deferred second call
+	if !mu.TryLock() {
+		t.Fatal("close must release the target exactly once")
+	}
+	mu.Unlock()
+	y.reacquire()
+	if !mu.TryLock() {
+		t.Fatal("reacquire after close must not lock the target")
+	}
+	mu.Unlock()
+}
+
 // Identical read-only calls of one batch execute once; the twin reuses the
 // first result (#in-turn dedup under concurrency). Pinned at the batch level
 // so the streaming pre-execution cannot run the twin ahead of the plan.

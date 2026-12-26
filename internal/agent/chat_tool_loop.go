@@ -115,7 +115,7 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 		a.toolCallBudget.record()
 		extractPathsFromToolCall(tc.Name, tc.Arguments, runStats)
 		if memoResult, hit := a.toolMemo.get(tc.Name, tc.Arguments); hit && a.speculativeHitAllowed(ctx, tc) {
-			c.kind = callResolved
+			c.kind = callCacheHit
 			c.memoHit = true
 			c.result = memoResult
 			if c.result.Content != "" && !c.result.IsError {
@@ -123,7 +123,7 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 			}
 			debug.Log("memoize", "memo hit for %s (saved tool execution)", tc.Name)
 		} else if cachedResult, hit := a.speculator.getCached(tc.Name, tc.Arguments); hit && a.speculativeHitAllowed(ctx, tc) {
-			c.kind = callResolved
+			c.kind = callCacheHit
 			c.result = cachedResult
 			debug.Log("speculate", "speculative cache hit for %s (saved tool execution)", tc.Name)
 		} else if pre, ok := preExecuted[idx]; ok {
@@ -133,7 +133,7 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 			c.kind = callGatePre
 			c.pre = pre
 		} else if cmdCached, hit := a.checkCommandCache(tc.Name, tc.Arguments); hit && a.speculativeHitAllowed(ctx, tc) {
-			c.kind = callResolved
+			c.kind = callCacheHit
 			c.result = cmdCached
 		} else {
 			c.kind = callExecute

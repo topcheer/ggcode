@@ -61,6 +61,15 @@ never started get the balanced `operation cancelled by user` fill. The serial lo
 "from the current index" because nothing after it had run - under concurrency that would report
 an executed call as never run (reviewer repro on #6336).
 
+Cache hits are their own kind (`callCacheHit`): the common post-result block runs on them - redaction,
+prompt-injection guard, compression, the dedup registry - minus the executed-only bookkeeping
+(`storeCommandResult`, checkout advisory, effect record), exactly where the serial loop fell through.
+Only the precheck short-circuits (ask_user quality gate, redacted write) skip the block. The
+command cache stores the raw output, so this is what keeps a hit from replaying a secret.
+
+The gate's `toolExecYield` is closed through a `defer` as well: `close` is idempotent, and a panic
+in the tool seam (recovered upstream) must not leave `toolExecMu` locked for the session.
+
 ## Semantics that deliberately changed
 
 | Situation | Serial loop | Concurrent batch |
@@ -91,7 +100,8 @@ concurrency counter, events and next-turn `tool_result` ids in call order), seri
 order), cancellation keeps the transcript balanced, a call that completed before the cancel
 keeps its real result, dedup twin executes once, completion-order finish notices (three probes
 finish fast/mid/slow: the notices come in that order, all before the first result; a single-call
-turn emits none). The serial
+turn emits none), a command-cache hit is redacted and does not execute, the yield close releases
+exactly once. The serial
 "remaining calls never execute" expectations in `agent_test.go`, `halt_workdir_regression_test.go`,
 `zz_issue5520_test.go` and `zz_issue5842_midtool_test.go` became "at most once", and the #5520
 pin now checks that the sibling which ran with the halt keeps its real result.

@@ -254,6 +254,10 @@ func (a *Agent) executeToolWithPermissionGate(ctx context.Context, tc provider.T
 	// yield through the context - batch_concurrency.go).
 	yield := newToolExecYield(&a.toolExecMu)
 	yield.acquire()
+	// close is idempotent: the deferred call only matters when the tool seam
+	// panics (recovered upstream by the batch / RunStream) - without it
+	// toolExecMu would stay locked for the rest of the session.
+	defer yield.close()
 	ctx = withToolExecYield(ctx, yield)
 	result := a.executeToolWithTimeout(ctx, tc)
 	yield.close()

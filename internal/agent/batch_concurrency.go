@@ -38,9 +38,15 @@ const (
 	// callGatePre only re-runs the permission gate over a pre-executed result
 	// (streaming pre-execution / wait pre-execution).
 	callGatePre
-	// callResolved already holds its result (memo, speculative or command
-	// cache hit, ask_user quality gate, redacted-write block).
+	// callResolved already holds its result from a precheck (ask_user quality
+	// gate, redacted-write block): finalize emits it as is, no common block -
+	// exactly the pre-PR short-circuit.
 	callResolved
+	// callCacheHit holds a cached result (memo, speculative or command cache):
+	// finalize runs the common post-result block on it - redaction, prompt guard,
+	// compression - minus the executed-only bookkeeping (storeCommandResult,
+	// advisory, effect record), exactly where the serial loop fell through.
+	callCacheHit
 	// callDedupCopy reuses the result of an identical earlier read-only call
 	// of the batch and only executes itself if that twin failed.
 	callDedupCopy
@@ -69,7 +75,7 @@ type batchCall struct {
 // only the latter.
 func (c *batchCall) hasResult(reusable map[int]string) bool {
 	switch c.kind {
-	case callResolved:
+	case callResolved, callCacheHit:
 		return true
 	case callDedupCopy:
 		_, ok := reusable[c.twin]
