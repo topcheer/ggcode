@@ -3,7 +3,6 @@ package tui2
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/topcheer/ggcode/internal/provider"
 	"github.com/topcheer/go-opentui/opentui"
@@ -30,15 +29,17 @@ func TestIMFormKeepsRecipelessPlatform(t *testing.T) {
 	uiEval(t, app, func() bool { sh.OpenIMForm("lab-bot"); return true })
 	waitForUI(t, app, "edit form open", func() bool { return sh.imForm != nil })
 	clickText(t, sim, app, "Save & connect")
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && saved.Platform == "" {
-		time.Sleep(15 * time.Millisecond)
+	// The save callback writes on the UI goroutine: wait for it and read
+	// the value there too (a poll from the test goroutine is a data race
+	// under -race).
+	waitForUI(t, app, "adapter saved", func() bool { return saved.Platform != "" })
+	var got IMAdapterConfigInfo
+	uiEval(t, app, func() bool { got = saved; return true })
+	if got.Platform != "dummy" {
+		t.Fatalf("saved platform = %q, want the adapter's own platform kept", got.Platform)
 	}
-	if saved.Platform != "dummy" {
-		t.Fatalf("saved platform = %q, want the adapter's own platform kept", saved.Platform)
-	}
-	if saved.Name != "lab-bot" {
-		t.Fatalf("saved name = %q", saved.Name)
+	if got.Name != "lab-bot" {
+		t.Fatalf("saved name = %q", got.Name)
 	}
 }
 
@@ -62,11 +63,13 @@ func TestETSetupTokenCasePreserved(t *testing.T) {
 	})
 	startRun(t, app)
 	typeAndEnter(sim, "/et setup MySub.Example Et_ABCdef123")
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && gotToken == "" {
-		time.Sleep(15 * time.Millisecond)
-	}
-	if gotSub != "mysub.example" || gotToken != "Et_ABCdef123" {
-		t.Fatalf("OnETunnelSetup got subdomain=%q token=%q, want mysub.example / Et_ABCdef123 (subdomain is DNS, token is verbatim)", gotSub, gotToken)
+	// OnETunnelSetup writes on the UI goroutine: wait for it and read the
+	// values there (a poll from the test goroutine is a data race under
+	// -race).
+	waitForUI(t, app, "et setup delivered", func() bool { return gotToken != "" })
+	var sub, token string
+	uiEval(t, app, func() bool { sub, token = gotSub, gotToken; return true })
+	if sub != "mysub.example" || token != "Et_ABCdef123" {
+		t.Fatalf("OnETunnelSetup got subdomain=%q token=%q, want mysub.example / Et_ABCdef123 (subdomain is DNS, token is verbatim)", sub, token)
 	}
 }
