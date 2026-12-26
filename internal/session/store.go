@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -170,6 +171,12 @@ type JSONLStore struct {
 	lastIndexUpdate map[string]time.Time
 
 	fullLoad bool
+
+	// migrationCheckedMu guards migrationChecked: the per-file-version memory
+	// of the message-ID migration scan (load-pass budget B2). It is separate
+	// from mu because repairIndex adopts orphan sessions with mu released.
+	migrationCheckedMu sync.Mutex
+	migrationChecked   map[string]migrationCheck
 }
 
 const indexUpdateDebounce = 5 * time.Second
@@ -346,46 +353,34 @@ func quickIsDialogueRole(line []byte) bool {
 	return bytes.Equal(role, []byte("user")) || bytes.Equal(role, []byte("assistant"))
 }
 
-func findMessageCutoff(path string) (int64, int, time.Time) {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, 0, time.Time{}
+// msgOff is one message record's position in a session file: the byte offset
+// of its line, its top-level timestamp and whether it is a real dialogue turn.
+type msgOff struct {
+	offset     int64
+	ts         time.Time
+	isDialogue bool
+}
+
+// appendMessageOffset records line as a message record starting at pos when
+// its raw record type is "message". This is the per-line rule the cutoff has
+// always used - a raw scan, no JSON decode, so malformed lines count too - and
+// loadSession applies it to the very lines it decodes (B1 of the load-pass
+// budget), which is what makes the fused cutoff equal to findMessageCutoff.
+func appendMessageOffset(offsets []msgOff, line []byte, pos int64) []msgOff {
+	if quickRecordType(line) != "message" {
+		return offsets
 	}
-	defer f.Close()
+	return append(offsets, msgOff{offset: pos, ts: quickExtractTimestamp(line), isDialogue: quickIsDialogueRole(line)})
+}
 
-	type msgOff struct {
-		offset     int64
-		ts         time.Time
-		isDialogue bool
-	}
-	var offsets []msgOff
-	var pos int64
-
-	br := bufio.NewReader(f)
-	const maxLine = 10 * 1024 * 1024
-	for {
-		raw, consumed, rerr := readLineLimitedCounted(br, maxLine)
-		if rerr == errLineTooLong {
-			pos += consumed
-			continue
-		}
-		if rerr != nil && !errors.Is(rerr, io.EOF) {
-
-			debug.Log("session", "findMessageCutoff %s: I/O error at offset %d after %d message records: cutoff computed from PARTIAL file", path, pos, len(offsets))
-		}
-		if line := bytes.TrimRight(raw, "\r\n"); len(line) > 0 {
-
-			if rt := quickRecordType(line); rt == "message" {
-				ts := quickExtractTimestamp(line)
-				offsets = append(offsets, msgOff{offset: pos, ts: ts, isDialogue: quickIsDialogueRole(line)})
-			}
-		}
-		pos += consumed
-		if rerr != nil {
-			break
-		}
-	}
-
+// messageCutoffFromOffsets derives the windowed-load cutoff from the message
+// offsets of one file scan: (byte offset of the first record inside the
+// window, total message records, anchor timestamp). Fewer than
+// recentMessageThreshold records means no window; otherwise the window is the
+// RecentMessageWindow ending at the last user/assistant record (falling back
+// to the last record), and a zero timestamp is treated conservatively as
+// inside the window (#709).
+func messageCutoffFromOffsets(offsets []msgOff) (int64, int, time.Time) {
 	totalMsgs := len(offsets)
 	if totalMsgs < recentMessageThreshold {
 		return 0, totalMsgs, time.Time{}
@@ -424,6 +419,107 @@ func findMessageCutoff(path string) (int64, int, time.Time) {
 	}
 
 	return offsets[lo].offset, totalMsgs, last
+}
+
+// findMessageCutoff returns the windowed-load cutoff for the session file at
+// path. loadSession no longer calls it (it derives the cutoff from its own
+// read, see appendMessageOffset); it stays for tests and other callers.
+func findMessageCutoff(path string) (int64, int, time.Time) {
+	noteLoadPass("cutoff")
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0, time.Time{}
+	}
+	defer f.Close()
+
+	var offsets []msgOff
+	var pos int64
+
+	br := bufio.NewReader(f)
+	const maxLine = 10 * 1024 * 1024
+	for {
+		raw, consumed, rerr := readLineLimitedCounted(br, maxLine)
+		if rerr == errLineTooLong {
+			pos += consumed
+			continue
+		}
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+
+			debug.Log("session", "findMessageCutoff %s: I/O error at offset %d after %d message records: cutoff computed from PARTIAL file", path, pos, len(offsets))
+		}
+		if line := bytes.TrimRight(raw, "\r\n"); len(line) > 0 {
+			offsets = appendMessageOffset(offsets, line, pos)
+		}
+		pos += consumed
+		if rerr != nil {
+			break
+		}
+	}
+
+	return messageCutoffFromOffsets(offsets)
+}
+
+// loadTrace collects the file passes one loadSession made - for the caller
+// log and for the test seam. A nil receiver keeps nothing locally but still
+// feeds loadPassHook, so package-level helpers report their passes too.
+type loadTrace struct {
+	passes []string
+}
+
+// loadPassHook is a test seam (zz_load_passes_test.go): when set it receives
+// the name of every file pass made while loading a session. Nil in
+// production, so the cost is one nil check per pass.
+var loadPassHook func(pass string)
+
+// loadWindowHook is a test seam receiving the (cutoff, total, anchor) the
+// fused main pass derived for a windowed load. Nil in production.
+var loadWindowHook func(cutoff int64, total int, last time.Time)
+
+func (lt *loadTrace) note(pass string) {
+	if lt != nil {
+		lt.passes = append(lt.passes, pass)
+	}
+	if loadPassHook != nil {
+		loadPassHook(pass)
+	}
+}
+
+// noteLoadPass reports a file pass made outside any loadSession trace; it
+// feeds only the test hook.
+func noteLoadPass(pass string) {
+	(*loadTrace)(nil).note(pass)
+}
+
+// sessionPkgPrefix identifies this package's frames in loadCallerChain.
+const sessionPkgPrefix = "github.com/topcheer/ggcode/internal/session."
+
+// loadCallerChain names the first max callers of loadSession that live
+// outside this package, innermost first, as "pkg.func file:line" joined by
+// " <- ". The idle-seat survey needs to see WHO re-loads a session (WebUI
+// detail handler, introspection, TUI restore); the pass counts alone cannot
+// tell. Only called while debug logging is active.
+func loadCallerChain(max int) string {
+	pcs := make([]uintptr, 32)
+	n := runtime.Callers(2, pcs)
+	if n == 0 {
+		return ""
+	}
+	frames := runtime.CallersFrames(pcs[:n])
+	parts := make([]string, 0, max)
+	for {
+		frame, more := frames.Next()
+		if !strings.HasPrefix(frame.Function, sessionPkgPrefix) {
+			fn := strings.TrimPrefix(frame.Function, "github.com/topcheer/ggcode/")
+			parts = append(parts, fmt.Sprintf("%s %s:%d", fn, filepath.Base(frame.File), frame.Line))
+			if len(parts) == max {
+				break
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	return strings.Join(parts, " <- ")
 }
 
 func messageHasToolResult(msg provider.Message) bool {
@@ -950,9 +1046,42 @@ func capContextTail(msgs []provider.Message) []provider.Message {
 		Role: "system",
 		Content: []provider.ContentBlock{{
 			Type: "text",
-			Text: fmt.Sprintf("[Note: %d earlier messages were truncated to fit the context window. The conversation starts mid-way. Re-read relevant files if you need earlier context.]", omitted),
+			Text: truncationNoteText(omitted),
 		}},
 	}}, msgs[start:]...)
+}
+
+// truncationNotePrefix and truncationNoteSuffix are the exact marker
+// capContextTail writes for its synthetic head message. The note exists only
+// in memory (ContextMessages is never persisted), which is why loadSession
+// must recognise it by this marker rather than treat it as an ID-less record.
+const (
+	truncationNotePrefix = "[Note: "
+	truncationNoteSuffix = " earlier messages were truncated to fit the context window. The conversation starts mid-way. Re-read relevant files if you need earlier context.]"
+)
+
+func truncationNoteText(omitted int) string {
+	return truncationNotePrefix + strconv.Itoa(omitted) + truncationNoteSuffix
+}
+
+// isTruncationNoteMessage reports whether m is the synthetic truncation note
+// capContextTail prepends. It matches the marker exactly - prefix, a run of
+// digits, suffix - and never the role, so a user message whose text merely
+// contains the note still gets an ID.
+func isTruncationNoteMessage(m *provider.Message) bool {
+	if m == nil {
+		return false
+	}
+	for _, b := range m.Content {
+		if b.Type != "text" || !strings.HasPrefix(b.Text, truncationNotePrefix) || !strings.HasSuffix(b.Text, truncationNoteSuffix) {
+			continue
+		}
+		digits := b.Text[len(truncationNotePrefix) : len(b.Text)-len(truncationNoteSuffix)]
+		if _, err := strconv.Atoi(digits); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func appendPostCheckpointExtras(ses *Session, entries []localLightweightEntry, summaryMsgID string) {
@@ -970,23 +1099,19 @@ func appendPostCheckpointExtras(ses *Session, entries []localLightweightEntry, s
 func (s *JSONLStore) loadSession(id string) (*Session, error) {
 	path := s.sessionPath(id)
 
-	var msgCutoff int64
-	var totalMsgCount int
-	if !s.fullLoad {
-		msgCutoff, totalMsgCount, _ = findMessageCutoff(path)
-		if msgCutoff > 0 {
-			debug.Log("session", "loadSession %s: time-windowed load, cutoff at offset %d (%d total messages)", id, msgCutoff, totalMsgCount)
+	// B4 of the load-pass budget: name WHO loads, not only how often. The
+	// frame walk and the formatting run only while debug logging is active.
+	var trace loadTrace
+	defer func() {
+		if debug.Active() {
+			debug.Log("session", "load %s: caller=%s passes=%v", id, loadCallerChain(3), trace.passes)
 		}
-	}
+	}()
 
-	if migrated, err := s.migrateMessageIDs(id); err != nil {
+	if migrated, err := s.migrateMessageIDs(id, &trace); err != nil {
 		debug.Log("session", "loadSession: migration failed for %s: %v (continuing with original file)", id, err)
 	} else if migrated > 0 {
 		debug.Log("session", "loadSession: migrated %d message IDs in session %s", migrated, id)
-
-		if !s.fullLoad {
-			msgCutoff, totalMsgCount, _ = findMessageCutoff(path)
-		}
 	}
 
 	f, err := os.Open(path)
@@ -1003,8 +1128,19 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 	br := bufio.NewReader(f)
 	const maxLine = 10 * 1024 * 1024
 	skippedLong := 0
+	trace.note("main")
 
 	type lightweightEntry = localLightweightEntry
+
+	// replayEntry is a decoded record whose effect depends on its position in
+	// the file: a checkpoint snapshot resets the post-checkpoint tail,
+	// message_remove pops it, and whether a message joins allMessages depends
+	// on the cutoff - which is only known once the whole file has been read.
+	type replayEntry struct {
+		recType   string
+		record    jsonlRecord
+		lineStart int64
+	}
 	var (
 		metaRecords        []jsonlRecord
 		lastCpMessages     []provider.Message
@@ -1018,12 +1154,20 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 		instructionRecords []jsonlRecord
 		refusalRecords     []jsonlRecord
 		haveCheckpoint     bool
+		replay             []replayEntry
+
+		// offsets is the index findMessageCutoff builds, collected alongside
+		// the decode so a windowed load reads the file once instead of twice
+		// (B1 of the load-pass budget: the pre-scan alone allocated 1.83 GB
+		// per 30 min on an idle seat).
+		offsets []msgOff
 	)
 
 	var byteOffset int64
 	var ioErr error
 	for {
 		raw, consumed, rerr := readLineLimitedCounted(br, maxLine)
+		lineStart := byteOffset
 		byteOffset += consumed
 		if rerr == errLineTooLong {
 			skippedLong++
@@ -1032,9 +1176,8 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 		if rerr != nil && !errors.Is(rerr, io.EOF) {
 
 			ioErr = rerr
-			debug.Log("session", "loadSession %s: I/O error at offset %d after %d message records: %v", id, byteOffset, len(allMessages), rerr)
+			debug.Log("session", "loadSession %s: I/O error at offset %d after %d message records: %v", id, byteOffset, len(offsets), rerr)
 		}
-		lineLen := consumed
 		// Trim and decode in place (#6162): readLineLimitedCounted returns a
 		// private slice, so the string(raw) + []byte(line) pair this replaced
 		// copied every line twice more. On a large session that doubled the
@@ -1048,18 +1191,62 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 			}
 			continue
 		}
+		offsets = appendMessageOffset(offsets, line, lineStart)
 		var rec jsonlRecord
 		if err := json.Unmarshal(line, &rec); err != nil {
 
-			debug.Log("session", "loadSession %s: skipping malformed JSONL line at offset %d: %v", id, byteOffset-lineLen, err)
+			debug.Log("session", "loadSession %s: skipping malformed JSONL line at offset %d: %v", id, lineStart, err)
 			continue
 		}
-
-		lineStart := byteOffset - lineLen
 
 		switch rec.Type {
 		case "meta":
 			metaRecords = append(metaRecords, rec)
+		case "usage":
+			allUsage = append(allUsage, rec)
+		case "instruction":
+			instructionRecords = append(instructionRecords, rec)
+		case "refusal":
+			refusalRecords = append(refusalRecords, rec)
+		case "metric":
+			allMetrics = append(allMetrics, rec)
+		case "checkpoint", "message", "cost", "message_remove":
+			replay = append(replay, replayEntry{recType: rec.Type, record: rec, lineStart: lineStart})
+		case "tunnel_event":
+
+		}
+		if rerr != nil {
+
+			break
+		}
+	}
+	if skippedLong > 0 {
+		debug.Log("session", "loadSession %s: skipped %d over-long line(s) >10MB — session remains loadable (#656)", id, skippedLong)
+	}
+	f.Close()
+	if ioErr != nil {
+
+		return nil, fmt.Errorf("loadSession %s: I/O error reading session file (partial read of %d messages, refusing to return truncated state): %w", id, len(offsets), ioErr)
+	}
+
+	var msgCutoff int64
+	var totalMsgCount int
+	if !s.fullLoad {
+		var anchor time.Time
+		msgCutoff, totalMsgCount, anchor = messageCutoffFromOffsets(offsets)
+		if loadWindowHook != nil {
+			loadWindowHook(msgCutoff, totalMsgCount, anchor)
+		}
+		if msgCutoff > 0 {
+			debug.Log("session", "loadSession %s: time-windowed load, cutoff at offset %d (%d total messages)", id, msgCutoff, totalMsgCount)
+		}
+	}
+	offsets = nil
+
+	for i := range replay {
+		entry := &replay[i]
+		rec := &entry.record
+		switch entry.recType {
 		case "checkpoint":
 
 			if rec.CheckpointSummaryMsgID != "" {
@@ -1080,59 +1267,43 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 				lastCpSummaryMsgID = ""
 				haveCheckpoint = true
 			}
-		case "usage":
-
-			allUsage = append(allUsage, rec)
-		case "instruction":
-			instructionRecords = append(instructionRecords, rec)
-		case "refusal":
-			refusalRecords = append(refusalRecords, rec)
-		case "metric":
-
-			allMetrics = append(allMetrics, rec)
 		case "message":
 
-			if msgCutoff > 0 && lineStart < msgCutoff {
+			if msgCutoff > 0 && entry.lineStart < msgCutoff {
 
-				postCPEntries = append(postCPEntries, lightweightEntry{recType: rec.Type, record: rec})
+				postCPEntries = append(postCPEntries, lightweightEntry{recType: rec.Type, record: *rec})
 				continue
 			}
 
-			allMessages = append(allMessages, rec)
+			allMessages = append(allMessages, *rec)
 
-			postCPEntries = append(postCPEntries, lightweightEntry{recType: rec.Type, record: rec})
+			postCPEntries = append(postCPEntries, lightweightEntry{recType: rec.Type, record: *rec})
 		case "cost":
-			postCPEntries = append(postCPEntries, lightweightEntry{recType: rec.Type, record: rec})
+			postCPEntries = append(postCPEntries, lightweightEntry{recType: rec.Type, record: *rec})
 		case "message_remove":
 
 			allMessages = popLastUserRecord(allMessages)
 			postCPEntries = popLastUserLightweightEntry(postCPEntries)
-		case "tunnel_event":
-
-		}
-		if rerr != nil {
-
-			break
 		}
 	}
-	if skippedLong > 0 {
-		debug.Log("session", "loadSession %s: skipped %d over-long line(s) >10MB — session remains loadable (#656)", id, skippedLong)
-	}
-	f.Close()
-	if ioErr != nil {
-
-		return nil, fmt.Errorf("loadSession %s: I/O error reading session file (partial read of %d messages, refusing to return truncated state): %w", id, len(allMessages), ioErr)
-	}
+	replay = nil
 
 	anyMissing := false
 	for _, m := range allMessages {
-		if m.Timestamp.IsZero() {
+		// backfillTimestamps skips summary notes by design, so a summary-only
+		// gap can never be filled: the pass would re-read the whole file on
+		// every load and rewrite nothing (the migration writes the summary
+		// record without a timestamp, so every migrated session hit this).
+		// Same shape as the truncation-note case below.
+		if m.Timestamp.IsZero() && !isSummaryNoteMessage(m.Message) {
 			anyMissing = true
 			break
 		}
 	}
 	if len(allMessages) > 0 && anyMissing {
-		s.backfillTimestamps(id)
+		if s.backfillTimestamps(id) {
+			trace.note("ts-backfill")
+		}
 	}
 
 	for _, rec := range metaRecords {
@@ -1282,6 +1453,14 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 	if len(ses.ContextMessages) > 0 {
 		needsID := false
 		for i := range ses.ContextMessages {
+			// The synthetic truncation note never exists on disk, so it can never
+			// be backfilled. Counting it made every windowed load of a session
+			// with > MaxContextMessages messages re-scan the whole file for
+			// nothing (B3 of the load-pass budget) - and repeat forever, since
+			// the scan found no line to rewrite.
+			if isTruncationNoteMessage(&ses.ContextMessages[i]) {
+				continue
+			}
 			if ses.ContextMessages[i].ID == "" {
 				needsID = true
 				break
@@ -1291,7 +1470,7 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 
 			updates := make(map[string]provider.Message)
 			for i := range ses.ContextMessages {
-				if ses.ContextMessages[i].ID == "" {
+				if ses.ContextMessages[i].ID == "" && !isTruncationNoteMessage(&ses.ContextMessages[i]) {
 					ses.ContextMessages[i].ID = newSessionMessageID()
 					fp := messageFingerprint(&ses.ContextMessages[i])
 					updates[fp] = ses.ContextMessages[i]
@@ -1307,7 +1486,9 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 				}
 			}
 
-			s.backfillIDs(ses.ID, updates)
+			if s.backfillIDs(ses.ID, updates) {
+				trace.note("backfill")
+			}
 		}
 
 	}
@@ -2401,8 +2582,43 @@ func hasNewFormatCheckpoint(path string) bool {
 	return false
 }
 
-func (s *JSONLStore) migrateMessageIDs(id string) (int, error) {
+// migrationCheck is the file version - size and mtime - for which the
+// message-ID migration scan last completed under the session lock.
+type migrationCheck struct {
+	size    int64
+	modTime time.Time
+}
+
+// migrationCheckedFor reports whether id's migration scan already completed
+// for exactly this file version.
+func (s *JSONLStore) migrationCheckedFor(id string, st os.FileInfo) bool {
+	s.migrationCheckedMu.Lock()
+	defer s.migrationCheckedMu.Unlock()
+	c, ok := s.migrationChecked[id]
+	return ok && c.size == st.Size() && c.modTime.Equal(st.ModTime())
+}
+
+func (s *JSONLStore) markMigrationChecked(id string, st os.FileInfo) {
+	s.migrationCheckedMu.Lock()
+	if s.migrationChecked == nil {
+		s.migrationChecked = make(map[string]migrationCheck)
+	}
+	s.migrationChecked[id] = migrationCheck{size: st.Size(), modTime: st.ModTime()}
+	s.migrationCheckedMu.Unlock()
+}
+
+func (s *JSONLStore) migrateMessageIDs(id string, trace *loadTrace) (int, error) {
 	path := s.sessionPath(id)
+
+	// Once per file version (B2 of the load-pass budget): the two scans below
+	// each read the whole file, and for a never-compacted session they found
+	// nothing to migrate on every single load (2026-12-26 seat survey). An
+	// unchanged file - same size and mtime as the last completed check - skips
+	// both; an append by this process or a rewrite by another one changes the
+	// size, so the next load re-checks.
+	if st, err := os.Stat(path); err == nil && s.migrationCheckedFor(id, st) {
+		return 0, nil
+	}
 
 	unlock, lockErr := lockWithBackoff(func() (func(), error) { return lockSessionFile(path) }, "migrateMessageIDs", "session")
 	if lockErr != nil {
@@ -2415,10 +2631,26 @@ func (s *JSONLStore) migrateMessageIDs(id string) (int, error) {
 		}
 	}()
 
+	// Re-stat under the lock: another process may have finished the migration
+	// while this one waited for the flock. A lock skip above never marks the
+	// file - the scan simply did not happen, so the next load must run it.
+	st, statErr := os.Stat(path)
+	if statErr == nil && s.migrationCheckedFor(id, st) {
+		return 0, nil
+	}
+	checked := func() {
+		if statErr == nil {
+			s.markMigrationChecked(id, st)
+		}
+	}
+
+	trace.note("checkpoint-scan")
 	if hasNewFormatCheckpoint(path) {
+		checked()
 		return 0, nil
 	}
 
+	trace.note("migrate-scan")
 	scan, err := scanMigratableSession(path)
 	if err != nil {
 		return 0, err
@@ -2426,11 +2658,13 @@ func (s *JSONLStore) migrateMessageIDs(id string) (int, error) {
 	lines, lastOldCpIdx := scan.lines, scan.oldCpIdx
 	if scan.newFormatCp {
 
+		checked()
 		return 0, nil
 	}
 
 	if lastOldCpIdx < 0 {
 
+		checked()
 		return 0, nil
 	}
 	lastOldCpSummary, lastOldCpLastMsg := scan.summary, scan.lastMsg
@@ -2494,6 +2728,9 @@ func (s *JSONLStore) migrateMessageIDs(id string) (int, error) {
 	}
 	migrated += added
 
+	// Deliberately not marked as checked: the rewrite produced a new file
+	// version, and the next load's checkpoint scan verifies it before the
+	// version is remembered.
 	debug.Log("session", "migrateMessageIDs: migrated session %s: summary_msg_id=%s last_msg_id=%s backfilled=%d",
 		id, lastOldCpSummary.ID, lastMsgID, migrated)
 	return migrated, nil
@@ -2810,14 +3047,18 @@ func messageFingerprint(msg *provider.Message) string {
 	return sb.String()
 }
 
-func (s *JSONLStore) backfillIDs(sessionID string, updates map[string]provider.Message) {
+// backfillIDs rewrites sessionID's file so that ID-less message records whose
+// fingerprint is in updates carry the given ID. The result reports whether
+// the file was actually read (a lock skip or open failure reads nothing), so
+// the caller's pass trace stays honest.
+func (s *JSONLStore) backfillIDs(sessionID string, updates map[string]provider.Message) (scanned bool) {
 	path := s.sessionPath(sessionID)
 
 	unlock, lockErr := lockSessionFile(path)
 	if lockErr != nil {
 
 		debug.Log("session", "backfillIDs: session lock unavailable, skipping: %v", lockErr)
-		return
+		return false
 	}
 	defer func() {
 		if unlock != nil {
@@ -2828,7 +3069,7 @@ func (s *JSONLStore) backfillIDs(sessionID string, updates map[string]provider.M
 	f, err := os.Open(path)
 	if err != nil {
 		debug.Log("session", "backfillIDsAsync: open failed: %v", err)
-		return
+		return false
 	}
 
 	var lines []string
@@ -2840,8 +3081,9 @@ func (s *JSONLStore) backfillIDs(sessionID string, updates map[string]provider.M
 	f.Close()
 	if err := sc.Err(); err != nil {
 		debug.Log("session", "backfillIDsAsync: scan failed: %v", err)
-		return
+		return false
 	}
+	scanned = true
 
 	changed := false
 	for i, line := range lines {
@@ -2904,16 +3146,20 @@ func (s *JSONLStore) backfillIDs(sessionID string, updates map[string]provider.M
 		return
 	}
 	debug.Log("session", "backfillIDsAsync: backfilled IDs in session %s", sessionID)
+	return scanned
 }
 
-func (s *JSONLStore) backfillTimestamps(sessionID string) {
+// backfillTimestamps gives timestamp-less message records a monotonic
+// timestamp. The result reports whether the file was actually read, like
+// backfillIDs.
+func (s *JSONLStore) backfillTimestamps(sessionID string) (scanned bool) {
 	path := s.sessionPath(sessionID)
 
 	unlock, lockErr := lockSessionFile(path)
 	if lockErr != nil {
 
 		debug.Log("session", "backfillTimestamps: session lock unavailable, skipping: %v", lockErr)
-		return
+		return false
 	}
 	defer func() {
 		if unlock != nil {
@@ -2924,7 +3170,7 @@ func (s *JSONLStore) backfillTimestamps(sessionID string) {
 	f, err := os.Open(path)
 	if err != nil {
 		debug.Log("session", "backfillTimestamps: open failed: %v", err)
-		return
+		return false
 	}
 
 	var lines []string
@@ -2936,8 +3182,9 @@ func (s *JSONLStore) backfillTimestamps(sessionID string) {
 	f.Close()
 	if err := sc.Err(); err != nil {
 		debug.Log("session", "backfillTimestamps: scan failed: %v", err)
-		return
+		return false
 	}
+	scanned = true
 
 	var firstRealTimestamp time.Time
 	for _, line := range lines {
@@ -3046,6 +3293,7 @@ func (s *JSONLStore) backfillTimestamps(sessionID string) {
 		return
 	}
 	debug.Log("session", "backfillTimestamps: backfilled timestamps in session %s", sessionID)
+	return scanned
 }
 
 func isSummaryNoteMessage(m *provider.Message) bool {
