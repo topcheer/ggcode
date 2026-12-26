@@ -477,7 +477,13 @@ func (s *Shell) agentOverviewDetail(pl *listPanelState, _ int) string {
 		facts = append(facts, "stream: "+st.StreamKind)
 	}
 	if !st.StartedAt.IsZero() {
-		facts = append(facts, "started: "+st.StartedAt.Local().Format("15:04:05"))
+		// After a task the teammate's StartedAt is re-stamped at the park
+		// instant: that is when it went idle, not when it started.
+		label := "started: "
+		if agentParkedIdle(st) {
+			label = "idle since: "
+		}
+		facts = append(facts, label+st.StartedAt.Local().Format("15:04:05"))
 	}
 	if st.Duration > 0 {
 		// A finished agent ran once; a parked teammate shows its last task.

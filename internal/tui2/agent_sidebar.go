@@ -65,9 +65,11 @@ func restoredEntry(m Message) *Entry {
 // --- Timing --------------------------------------------------------------------
 
 // agentElapsed renders an agent's elapsed time: the frozen Duration once it
-// is done, otherwise the time since it was first seen. Unknown timing (a
-// zero StartedAt, for example in tests that inject state directly) renders
-// empty so no fabricated value is shown.
+// is done, otherwise the time since its current task started. Unknown timing
+// (a zero StartedAt, for example in tests that inject state directly) renders
+// empty so no fabricated value is shown. A parked (idle) teammate has no
+// running clock: nothing is executing, so no elapsed time is shown - the
+// status card keeps the last task's duration and the idle-since time instead.
 func agentElapsed(st *AgentState, now time.Time) string {
 	if st == nil {
 		return ""
@@ -75,7 +77,17 @@ func agentElapsed(st *AgentState, now time.Time) string {
 	if st.Done {
 		return formatToolDuration(st.Duration)
 	}
+	if agentParkedIdle(st) {
+		return ""
+	}
 	return formatToolDuration(toolDurationSince(st.StartedAt, now))
+}
+
+// agentParkedIdle reports whether the agent sits idle between tasks (a
+// persistent teammate after a task, or one that was shut down) - not working,
+// so no elapsed clock applies.
+func agentParkedIdle(st *AgentState) bool {
+	return st != nil && !st.Done && (st.Status == "idle" || st.Status == "shutdown")
 }
 
 // trackedAgentCount counts agents with live state in display order.

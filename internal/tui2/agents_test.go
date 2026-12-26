@@ -363,12 +363,13 @@ func TestAgentsPanelShowsStatusOnlyAndRowsAreHotspots(t *testing.T) {
 	uiEval(t, app, func() bool { sh.OpenAgents(); return true })
 	waitText(t, app, sim, "Agents & teams")
 	text := waitText(t, app, sim, "ops-infra")
-	for _, want := range []string{"idle", "1m30s", "backend-svc", "working", "run_command", "2 agents · 1 active"} {
+	for _, want := range []string{"idle", "backend-svc", "working", "run_command", "2 agents · 1 active"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("agents panel missing %q:\n%s", want, text)
 		}
 	}
-	for _, banned := range []string{"SECRET-TASK-TEXT", "SECRET-BODY-TEXT", "waiting for output"} {
+	// The idle teammate has no running clock: its 90 s idle time is not shown.
+	for _, banned := range []string{"SECRET-TASK-TEXT", "SECRET-BODY-TEXT", "waiting for output", "1m30s"} {
 		if strings.Contains(text, banned) {
 			t.Fatalf("agents panel leaks %q:\n%s", banned, text)
 		}
@@ -385,6 +386,17 @@ func TestAgentsPanelShowsStatusOnlyAndRowsAreHotspots(t *testing.T) {
 	if strings.Contains(card, "SECRET-BODY-TEXT") {
 		t.Fatalf("status card leaks the agent's text:\n%s", card)
 	}
+	// The idle teammate's card names the park instant, not a start, and no clock.
+	uiEval(t, app, func() bool { sh.agentsPanel.sel.SetSelected(0); return true })
+	idleCard := uiEval(t, app, func() string { return sh.agentOverviewDetail(sh.agentsPanel, 0) })
+	for _, want := range []string{"# ops-infra", "idle", "idle since: "} {
+		if !strings.Contains(idleCard, want) {
+			t.Fatalf("idle status card missing %q:\n%s", want, idleCard)
+		}
+	}
+	if strings.Contains(idleCard, "started:") || strings.Contains(idleCard, "1m30s") {
+		t.Fatalf("idle status card shows a start/clock:\n%s", idleCard)
+	}
 	items := uiEval(t, app, func() string {
 		var b strings.Builder
 		for _, it := range sh.agentOverviewItems("") {
@@ -392,7 +404,8 @@ func TestAgentsPanelShowsStatusOnlyAndRowsAreHotspots(t *testing.T) {
 		}
 		return b.String()
 	})
-	for _, want := range []string{"ops-infra | idle · 1m30s", "backend-svc | working · ", "s · run_command"} {
+	// The idle row carries no elapsed clock: its description is just "idle".
+	for _, want := range []string{"ops-infra | idle\n", "backend-svc | working · ", "s · run_command"} {
 		if !strings.Contains(items, want) {
 			t.Fatalf("rows missing %q:\n%s", want, items)
 		}
