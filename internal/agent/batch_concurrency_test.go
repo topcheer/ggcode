@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -153,6 +154,26 @@ func toolResultIDs(msgs []provider.Message) []string {
 	return nil
 }
 
+// toolResultTexts returns id -> output of the tool_result blocks of the last
+// user message that carries tool results.
+func toolResultTexts(msgs []provider.Message) map[string]string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role != "user" {
+			continue
+		}
+		out := map[string]string{}
+		for _, b := range msgs[i].Content {
+			if b.Type == "tool_result" {
+				out[b.ToolID] = b.Output
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return nil
+}
+
 // The calls of one LLM turn run concurrently (owner decision 2026-12-26) and
 // their results are collected in call order: three 240 ms calls finish in
 // well under the serial 720 ms, every tool executes exactly once, and the
@@ -179,11 +200,17 @@ func TestToolBatchRunsConcurrentlyAndCollectsInOrder(t *testing.T) {
 	}
 	a := NewAgent(mp, reg, "", 4)
 
-	var resultOrder []string
+	var resultOrder, finishedOrder []string
+	var seq []string // event kinds in arrival order: finished/result tags with the call id
 	start := time.Now()
 	err := a.RunStream(context.Background(), "run the batch", func(ev provider.StreamEvent) {
-		if ev.Type == provider.StreamEventToolResult {
+		switch ev.Type {
+		case provider.StreamEventToolResult:
 			resultOrder = append(resultOrder, ev.Tool.ID)
+			seq = append(seq, "result:"+ev.Tool.ID)
+		case provider.StreamEventToolFinished:
+			finishedOrder = append(finishedOrder, ev.Tool.ID)
+			seq = append(seq, "finished:"+ev.Tool.ID)
 		}
 	})
 	elapsed := time.Since(start)
@@ -203,11 +230,55 @@ func TestToolBatchRunsConcurrentlyAndCollectsInOrder(t *testing.T) {
 	if got := resultOrder; len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
 		t.Fatalf("tool result events = %v, want call order %v", got, want)
 	}
+	// The completion notices come the moment each call returns - completion
+	// order (fast, mid, slow) - and all of them before the first result, which
+	// only starts after the whole batch finished.
+	if got := finishedOrder; len(got) != 3 || got[0] != "c3" || got[1] != "c2" || got[2] != "c1" {
+		t.Fatalf("tool finished events = %v, want completion order [c3 c2 c1]", got)
+	}
+	firstResult := -1
+	for i, s := range seq {
+		if strings.HasPrefix(s, "result:") {
+			firstResult = i
+			break
+		}
+	}
+	if firstResult != 3 {
+		t.Fatalf("event sequence = %v, want the three finished notices before any result", seq)
+	}
 	mp.mu.Lock()
 	captured := append([]provider.Message(nil), mp.capturedMsgs[len(mp.capturedMsgs)-1]...)
 	mp.mu.Unlock()
 	if got := toolResultIDs(captured); len(got) != 3 || got[0] != "c1" || got[1] != "c2" || got[2] != "c3" {
 		t.Fatalf("next-turn tool_result ids = %v, want call order [c1 c2 c3]", got)
+	}
+}
+
+// A single-call turn announces nothing: its event sequence stays exactly the
+// historical one (the result event is the only tool event after the call).
+func TestToolBatchSingleCallEmitsNoFinishedNotice(t *testing.T) {
+	mp := &mockProvider{chatResponses: []*provider.ChatResponse{
+		toolCallResponse(provider.ToolUseBlock("s1", "only", []byte(`{}`))),
+		finalTextResponse(),
+	}}
+	reg := tool.NewRegistry()
+	if err := reg.Register(&batchProbeTool{name: "only"}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	a := NewAgent(mp, reg, "", 4)
+	var seq []string
+	if err := a.RunStream(context.Background(), "one call", func(ev provider.StreamEvent) {
+		switch ev.Type {
+		case provider.StreamEventToolResult:
+			seq = append(seq, "result:"+ev.Tool.ID)
+		case provider.StreamEventToolFinished:
+			seq = append(seq, "finished:"+ev.Tool.ID)
+		}
+	}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(seq) != 1 || seq[0] != "result:s1" {
+		t.Fatalf("tool events = %v, want exactly [result:s1]", seq)
 	}
 }
 
@@ -337,6 +408,43 @@ func TestToolBatchCancellationKeepsTranscriptBalanced(t *testing.T) {
 	msgs := a.contextManager.Messages()
 	if got := toolResultIDs(msgs); len(got) != 2 || got[0] != "k1" || got[1] != "k2" {
 		t.Fatalf("tool_result ids = %v, want one per tool_use in call order", got)
+	}
+}
+
+// A call that completed before the cancellation keeps its real result: the
+// cancelled fill is for calls that never ran (reviewer repro for #6336 - the
+// finalize stage used to report every call after the stop index as cancelled).
+func TestToolBatchCancelKeepsCompletedResults(t *testing.T) {
+	mp := &mockProvider{chatResponses: []*provider.ChatResponse{
+		toolCallResponse(
+			provider.ToolUseBlock("k1", "blocker", []byte(`{"n":1}`)),
+			provider.ToolUseBlock("k2", "quick", []byte(`{}`)),
+		),
+		finalTextResponse(),
+	}}
+	reg := tool.NewRegistry()
+	if err := reg.Register(&batchProbeTool{name: "blocker", untilCtx: true}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if err := reg.Register(&batchProbeTool{name: "quick", sleep: 20 * time.Millisecond}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	a := NewAgent(mp, reg, "", 4)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(150*time.Millisecond, cancel)
+	err := a.RunStream(ctx, "cancel", func(provider.StreamEvent) {})
+	if err != nil && err != context.Canceled {
+		t.Fatalf("run: %v", err)
+	}
+	texts := toolResultTexts(a.contextManager.Messages())
+	if len(texts) != 2 {
+		t.Fatalf("tool_result blocks = %v, want one per tool_use", texts)
+	}
+	if !strings.Contains(texts["k2"], "quick ok") {
+		t.Fatalf("k2 completed before the cancel and must keep its result, got %q", texts["k2"])
+	}
+	if texts["k1"] == "" || texts["k1"] == "operation cancelled by user" {
+		t.Fatalf("k1 ran until the cancellation and must carry its own result, got %q", texts["k1"])
 	}
 }
 

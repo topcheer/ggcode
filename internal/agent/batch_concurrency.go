@@ -59,23 +59,58 @@ type batchCall struct {
 	pre         preExecutedResult
 	twin        int       // callDedupCopy: index of the executed twin
 	stop        batchStop // callCancelled: why it never ran
+	ran         bool      // the gate + tool were actually started (not bailed on a cancelled ctx)
 }
 
-// run executes the call on a batch goroutine and records its result.
-func (c *batchCall) run(ctx context.Context, a *Agent, onEvent func(provider.StreamEvent)) {
+// hasResult reports whether the call already holds the result it will hand
+// back - it ran, was resolved during planning, or is a dedup copy with a
+// reusable twin - as opposed to never having run when the batch was stopped.
+// The finalize stage keeps the real results of the former and cancel-fills
+// only the latter.
+func (c *batchCall) hasResult(reusable map[int]string) bool {
+	switch c.kind {
+	case callResolved:
+		return true
+	case callDedupCopy:
+		_, ok := reusable[c.twin]
+		return ok
+	case callExecute, callGatePre:
+		return c.ran
+	}
+	return false
+}
+
+// run executes the call on a batch goroutine and records its result. With notify
+// set (a batch of several calls) it announces the moment the call returned so
+// a frontend marks the row finished in completion order; the processed
+// content still follows with the ToolResult event in call order.
+func (c *batchCall) run(ctx context.Context, a *Agent, onEvent func(provider.StreamEvent), notify bool) {
 	defer safego.Recover("agent.toolBatch")
 	if err := ctx.Err(); err != nil {
 		c.result = tool.Result{Content: err.Error(), IsError: true}
 		return
 	}
+	c.ran = true
 	if c.kind == callGatePre {
 		c.result = a.usePreExecutedWithPermission(ctx, c.tc, c.pre)
 		c.dur = c.pre.duration
+		c.announceFinished(onEvent, notify)
 		return
 	}
 	start := time.Now()
 	c.result = a.executeToolWithPermissionGate(ctx, c.tc, onEvent)
 	c.dur = time.Since(start)
+	c.announceFinished(onEvent, notify)
+}
+
+// announceFinished emits the id-only completion notice for the call. The
+// result content is deliberately left out: redaction and the output guard run
+// in the finalize stage, and the frontend already has the arguments.
+func (c *batchCall) announceFinished(onEvent func(provider.StreamEvent), notify bool) {
+	if !notify || onEvent == nil {
+		return
+	}
+	onEvent(provider.StreamEvent{Type: provider.StreamEventToolFinished, Tool: c.tc, IsError: c.result.IsError})
 }
 
 // executeToolBatch runs every call that still needs the gate or the tool.
@@ -111,9 +146,12 @@ func (a *Agent) executeToolBatch(ctx context.Context, calls []batchCall, onEvent
 			evMu.Unlock()
 		}
 	}
+	// Only a batch of several calls announces completions: a single call keeps
+	// its exact historical event sequence.
+	notify := len(wave1)+len(wave2) > 1
 	run := func(idxs []int) {
 		if len(idxs) == 1 {
-			calls[idxs[0]].run(ctx, a, safeEvent)
+			calls[idxs[0]].run(ctx, a, safeEvent, notify)
 			return
 		}
 		var wg sync.WaitGroup
@@ -121,7 +159,7 @@ func (a *Agent) executeToolBatch(ctx context.Context, calls []batchCall, onEvent
 			wg.Add(1)
 			safego.Go("agent.toolBatch", func() {
 				defer wg.Done()
-				calls[i].run(ctx, a, safeEvent)
+				calls[i].run(ctx, a, safeEvent, notify)
 			})
 		}
 		wg.Wait()

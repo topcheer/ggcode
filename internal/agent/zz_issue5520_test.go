@@ -78,6 +78,12 @@ func TestRunStreamHaltAgentStopsRemainingToolCalls(t *testing.T) {
 	if mp.streamCalls != 1 {
 		t.Fatalf("expected no further LLM stream call after halt, got %d", mp.streamCalls)
 	}
+	// The sibling ran (same wave as the instant halt) and keeps its real
+	// result - only calls that never ran get the cancelled fill.
+	texts := toolResultTexts(a.contextManager.Messages())
+	if countCount == 1 && (!strings.Contains(texts["call_2"], "ok") || !strings.Contains(texts["call_1"], "handover armed")) {
+		t.Fatalf("tool results after halt = %v, want the halt result and the sibling's real result kept", texts)
+	}
 
 	stopped := false
 	for _, n := range sysNotes {

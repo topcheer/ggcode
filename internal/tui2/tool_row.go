@@ -372,6 +372,11 @@ func toolBodyTextTone(t *ToolState) toolBodyTone {
 // toolBodyEmptyItem renders the "waiting"/"no output" placeholder so an
 // expanded row is never a blank block.
 func (s *Shell) toolBodyEmptyItem(t *ToolState) toolBodyItem {
+	if t.Finished && strings.TrimSpace(t.Result) == "" {
+		// Returned in a concurrent batch; the processed result is still on
+		// its way (call order) - not "no output".
+		return toolBodyItem{kind: toolBodyText, text: s.trUI("waiting for result…"), tone: toolBodyToneMuted}
+	}
 	if t.Running {
 		// Live output of the running call (S1#39): the streamed tail until
 		// the result arrives. The plan cuts it to the newest lines at the row's

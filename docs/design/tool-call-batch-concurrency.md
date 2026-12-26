@@ -40,6 +40,27 @@ Two locks make the concurrent stage safe without touching the 2000-line tool sea
 The run's stream callback is invoked under one lock (`executeToolBatch`): the frontend never
 sees two events at once, and the result events are emitted by the finalize stage in order.
 
+### Completion-order marking for the UI
+
+The processed results travel in call order, but a frontend should not keep a 50 ms `read_file`
+spinning until a 2-minute `run_command` sibling ends. A batch of **several** calls therefore
+emits a `StreamEventToolFinished` notice (id + raw error flag, **no content** - redaction and the
+output guard run in finalize) the moment each call returns, i.e. in completion order; a
+single-call turn emits nothing and keeps its historical event sequence. The TUI (`tui2`) parks
+the row as *finished, result pending*: the spinner stops, the duration freezes, the body says
+"waiting for result…", and the later `ToolResult` attaches to that row in place (the duration
+measured at the return is kept). Consumers that do not know the event ignore it (plain, pipe,
+WebUI, IM mirror): they keep marking rows with the result events in call order.
+
+### Stopping a batch: per call, not per index
+
+When the run is cancelled, retracted or halted, the finalize stage classifies **every call on its
+own**: a call that already holds a result (it ran, was resolved during planning, or is a dedup
+copy with a reusable twin) is processed and delivered like any other result; only calls that
+never started get the balanced `operation cancelled by user` fill. The serial loop could fill
+"from the current index" because nothing after it had run - under concurrency that would report
+an executed call as never run (reviewer repro on #6336).
+
 ## Semantics that deliberately changed
 
 | Situation | Serial loop | Concurrent batch |
@@ -67,6 +88,13 @@ executes itself if the first one failed.
 `internal/agent/batch_concurrency_test.go`: overlap + ordered collection (3 probes, shared
 concurrency counter, events and next-turn `tool_result` ids in call order), serialized approvals
 (max one prompt in flight, three approved executions), wait family after the spawns (timing and
-order), cancellation keeps the transcript balanced, dedup twin executes once. The serial
+order), cancellation keeps the transcript balanced, a call that completed before the cancel
+keeps its real result, dedup twin executes once, completion-order finish notices (three probes
+finish fast/mid/slow: the notices come in that order, all before the first result; a single-call
+turn emits none). The serial
 "remaining calls never execute" expectations in `agent_test.go`, `halt_workdir_regression_test.go`,
-`zz_issue5520_test.go` and `zz_issue5842_midtool_test.go` became "at most once".
+`zz_issue5520_test.go` and `zz_issue5842_midtool_test.go` became "at most once", and the #5520
+pin now checks that the sibling which ran with the halt keeps its real result.
+`internal/tui2/tool_finished_test.go`: a parked row stops spinning with a frozen duration and
+the pending placeholder, a finish notice without a start event renders nothing, the result
+attaches in place (no second row, duration kept), a failed call reads "failed" at once.

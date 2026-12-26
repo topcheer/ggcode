@@ -150,21 +150,24 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 	// Stage 3 - finalize, in call order.
 	reusable := make(map[int]string) // speculative-safe successes a later twin reuses (#in-turn dedup)
 	haltSeen := false
+	haltTool := ""
 	for idx := range calls {
 		c := &calls[idx]
 		tc := c.tc
-		if err := ctx.Err(); err != nil {
-			a.fillCancelledToolResults(toolCalls[idx:], &toolResults)
-			return chatTurnFatal, err, msgs
+		if ctx.Err() != nil && !c.hasResult(reusable) {
+			// Cancelled before this call ran: it gets the balanced cancelled fill
+			// below. Calls that already ran - concurrently, before the
+			// cancellation - keep their real results; the run still stops after
+			// the loop.
+			c.kind = callCancelled
+			c.stop = batchCtx
 		}
 		if c.kind == callCancelled {
-			if c.stop == batchRetract {
-				a.fillCancelledToolResults(toolCalls[idx:], &toolResults)
-				a.flushStagedMidToolInterruptions(iter + 1)
-				return chatTurnFatal, context.Canceled, msgs
-			}
-			// Never launched (the batch stopped after the first wave): a
-			// balanced cancelled fill keeps one tool_result per tool_use.
+			// Never launched (the batch stopped before its wave, or the run was
+			// cancelled before the call started): a balanced cancelled fill keeps
+			// one tool_result per tool_use. Calls after it that already ran are
+			// collected by their own iteration - a fill from here would report
+			// them as never executed.
 			toolResults = append(toolResults, provider.ToolResultNamedBlock(tc.ID, tc.Name, "operation cancelled by user", true))
 			onEvent(provider.StreamEvent{
 				Type:    provider.StreamEventToolResult,
@@ -190,7 +193,7 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 			// copy now, in call order.
 			debug.Log("agent", "in-turn dedup: twin of %s did not succeed, executing the copy", tc.Name)
 			c.kind = callExecute
-			c.run(ctx, a, onEvent)
+			c.run(ctx, a, onEvent, false)
 		}
 		if c.kind == callResolved {
 			toolResults = append(toolResults, provider.ToolResultNamedBlock(tc.ID, tc.Name, c.result.Content, c.result.IsError))
@@ -590,23 +593,31 @@ func (a *Agent) runToolBatch(ctx context.Context, onEvent func(provider.StreamEv
 		// context for the resumed session.
 		if result.HaltAgent && !result.IsError && !haltSeen {
 			haltSeen = true
+			haltTool = tc.Name
 			debug.Log("agent", "halt-agent: %s requested immediate loop stop; the rest of the batch is collected or cancelled", tc.Name)
-			a.fillCancelledToolResults(toolCalls[idx+1:], &toolResults)
-			// fillCancelledToolResults already flushed the whole result slice
-			// when it filled anything; only the no-pending case is left for
-			// this call site (one tool_result per tool_use_id, #5520).
-			if len(toolCalls[idx+1:]) == 0 && len(toolResults) > 0 {
-				a.contextManager.Add(provider.Message{
-					Role:    "user",
-					Content: toolResults,
-				})
-			}
-			onEvent(provider.StreamEvent{
-				Type: provider.StreamEventSystem,
-				Text: fmt.Sprintf("Agent loop stopped: %s requested immediate termination (session handover in progress, e.g. pending restart).", tc.Name),
-			})
-			return chatTurnFatal, nil, msgs
+			// Calls after this one that did not run (the wait wave) get the
+			// balanced cancelled fill on their own iteration; calls that already
+			// ran concurrently keep their results. The run ends after the loop.
 		}
+	}
+	if haltSeen {
+		// #5520: a successful tool result carrying HaltAgent (restart) ends
+		// the run right here - any further turn in this process is wasted
+		// work, and the tool has already armed whatever durable handover it
+		// needs (resume nudge). The provider transcript stays balanced (one
+		// tool_result per tool_use_id) and the collected results land in
+		// context for the resumed session.
+		if len(toolResults) > 0 {
+			a.contextManager.Add(provider.Message{
+				Role:    "user",
+				Content: toolResults,
+			})
+		}
+		onEvent(provider.StreamEvent{
+			Type: provider.StreamEventSystem,
+			Text: fmt.Sprintf("Agent loop stopped: %s requested immediate termination (session handover in progress, e.g. pending restart).", haltTool),
+		})
+		return chatTurnFatal, nil, msgs
 	}
 	if stop == batchRetract {
 		// Every call had run before the retraction landed: the results are
