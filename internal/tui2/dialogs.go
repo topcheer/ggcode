@@ -389,8 +389,12 @@ func (s *Shell) paletteCommands() []paletteCommand {
 			run: func() { s.app.Focus(s.composer.Node) },
 		},
 		paletteCommand{
+			// Shell.Quit, not app.Quit: an in-flight turn is cancelled first so
+			// the exit cleanup can persist within its grace period, exactly like
+			// Ctrl+Q, /quit and SIGHUP (RequestQuit). Binding app.Quit left the
+			// agent goroutine writing at exit and skipped the final session sync.
 			id: "app.quit", title: "Quit ggcode", desc: "Exit the opentui shell",
-			run: s.app.Quit,
+			run: s.Quit,
 		},
 	)
 	return cmds
