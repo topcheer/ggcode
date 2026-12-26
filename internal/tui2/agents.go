@@ -162,13 +162,50 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 	if up.TeamID != "" {
 		st.TeamID = up.TeamID
 	}
+	// Teammates are persistent: a live update for one the UI had parked as
+	// finished (a task result marked it done under the old host mapping, a
+	// shutdown, a restore) means it is back, and the new task starts its own
+	// clock with a clean error flag.
+	// A shutdown is terminal: the stream batcher's trailing text after
+	// teammate_shutdown (<=500 ms old) must not revive the teammate (#6334);
+	// a restore arrives as a fresh Done=false state and is unaffected.
+	if st.Kind == "teammate" && st.Done && !up.Done && st.Status != "shutdown" {
+		st.Done = false
+		st.IsError = false
+		st.Duration = 0
+		st.StartedAt = time.Now()
+		st.CurrentTool = ""
+	}
+	// The shutdown is sticky: once parked by teammate_shutdown, a live-looking
+	// update (a late stream event the batcher still delivered) changes nothing
+	// - not the status, not the stream, not the error flag - so a second late
+	// event cannot revive the teammate either (#6334 hardening). A restore
+	// arrives as a fresh Done=false state and never reaches this.
+	if st.Kind == "teammate" && st.Done && !up.Done && st.Status == "shutdown" {
+		return
+	}
 	if up.CurrentTool != "" {
 		st.CurrentTool = up.CurrentTool
 	}
+	prevStatus := st.Status
 	if up.Status != "" {
 		st.Status = up.Status
 	} else if !st.Done && st.Status == "" {
 		st.Status = "working"
+	}
+	if st.Kind == "teammate" && !st.Done {
+		switch {
+		case st.Status == "idle" && prevStatus != "" && prevStatus != "idle" && !st.StartedAt.IsZero():
+			// Parked after a task: remember the task's duration for the status
+			// card and let the elapsed column count the idle time.
+			st.Duration = toolDurationSince(st.StartedAt, time.Now())
+			st.StartedAt = time.Now()
+			st.CurrentTool = ""
+		case st.Status != "idle" && prevStatus == "idle":
+			// Back to work: the new task starts its own clock.
+			st.Duration = 0
+			st.StartedAt = time.Now()
+		}
 	}
 	if up.StreamKind != "" {
 		st.StreamKind = up.StreamKind
@@ -191,6 +228,14 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 		} else if st.Status == "" || st.Status == "working" || st.Status == "streaming" || st.Status == "running" {
 			st.Status = "done"
 		}
+		st.IsError = up.IsError
+		if up.Result != "" {
+			st.Result = up.Result
+		}
+	} else if st.Kind == "teammate" {
+		// A live teammate update (the next task) replaces the previous task's
+		// error flag instead of latching it for the teammate's lifetime; a
+		// task result is kept while the teammate parks at idle.
 		st.IsError = up.IsError
 		if up.Result != "" {
 			st.Result = up.Result
@@ -239,15 +284,17 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 	s.pruneTerminalAgents()
 }
 
-// pruneTerminalAgents caps the number of finished agents kept in the UI maps.
+// pruneTerminalAgents caps the number of finished subagents kept in the UI maps.
 // agentOrder is append-ordered (oldest first), so the oldest terminals are
 // dropped first; the running agent in front of them and every unfinished one
-// stay. Only the UI bookkeeping is touched - manager records, wait_agent and
-// exports of the live transcript are unaffected.
+// stay. Teammates are never pruned: they are persistent (idle between board
+// tasks, restored with their team) and bounded by the team size. Only the UI
+// bookkeeping is touched - manager records, wait_agent and exports of the
+// live transcript are unaffected.
 func (s *Shell) pruneTerminalAgents() {
 	terminals := 0
 	for _, id := range s.agentOrder {
-		if st := s.agents[id]; st != nil && st.Done {
+		if st := s.agents[id]; st != nil && st.Done && st.Kind != "teammate" {
 			terminals++
 		}
 	}
@@ -258,7 +305,7 @@ func (s *Shell) pruneTerminalAgents() {
 	kept := s.agentOrder[:0]
 	for _, id := range s.agentOrder {
 		st := s.agents[id]
-		if drop > 0 && st != nil && st.Done {
+		if drop > 0 && st != nil && st.Done && st.Kind != "teammate" {
 			delete(s.agents, id)
 			delete(s.agentEntries, id)
 			drop--
@@ -432,8 +479,13 @@ func (s *Shell) agentOverviewDetail(pl *listPanelState, _ int) string {
 	if !st.StartedAt.IsZero() {
 		facts = append(facts, "started: "+st.StartedAt.Local().Format("15:04:05"))
 	}
-	if st.Done && st.Duration > 0 {
-		facts = append(facts, "ran: "+st.Duration.Round(time.Second).String())
+	if st.Duration > 0 {
+		// A finished agent ran once; a parked teammate shows its last task.
+		label := "ran: "
+		if !st.Done {
+			label = "last task: "
+		}
+		facts = append(facts, label+st.Duration.Round(time.Second).String())
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n**%s**\n\n", name, status)

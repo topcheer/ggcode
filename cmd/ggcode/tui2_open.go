@@ -3811,6 +3811,64 @@ func emitSwarmAgentEvent(sh *tui2.Shell, ev swarm.Event) {
 	}
 }
 
+// swarmEventAgentUpdate maps a swarm event onto the TUI's agent update. A
+// teammate is persistent: finishing a task parks it at idle with the result
+// kept (never Done - only shutdown and errors are terminal), so the sidebar
+// SubAgents section and the Agents & teams panel show "idle" between tasks
+// and "working" again on the next one instead of a frozen "done".
+func swarmEventAgentUpdate(ev swarm.Event) (tui2.AgentUpdate, bool) {
+	base := tui2.AgentUpdate{
+		ID: ev.TeammateID, Name: ev.TeammateName, Kind: "teammate",
+		TeamID: ev.TeamID,
+	}
+	switch ev.Type {
+	case "teammate_text":
+		base.Status = "working"
+		base.StreamKind = "text"
+		base.Text = ev.Result
+	case "teammate_spawned":
+		base.Status = "idle"
+	case "teammate_working":
+		base.Status = "working"
+	case "teammate_tool_call":
+		base.Status = "working"
+		base.CurrentTool = ev.CurrentTool
+	case "teammate_tool_result":
+		base.Status = "working"
+	case "teammate_idle":
+		base.Status = "idle"
+		base.Result = ev.Result
+		base.IsError = ev.Error != nil
+	case "teammate_error":
+		base.Status = "failed"
+		base.IsError = true
+		if ev.Error != nil {
+			base.Result = ev.Error.Error()
+		}
+		base.Done = true
+	case "teammate_shutdown":
+		base.Status = "shutdown"
+		base.Done = true
+	default:
+		base.Status = "working"
+	}
+	if base.ID == "" && base.Name == "" {
+		return base, false
+	}
+	return base, true
+}
+
+// teammateRestoreUpdate is the startup snapshot of one teammate: a
+// persistent teammate that already finished a task is idle (result kept),
+// never done; the swarm status vocabulary (idle/working/shutting_down) is
+// what the panels display.
+func teammateRestoreUpdate(teamID string, tm swarm.TeammateStatusInfo) tui2.AgentUpdate {
+	return tui2.AgentUpdate{
+		ID: tm.ID, Name: tm.Name, Kind: "teammate", TeamID: teamID,
+		Status: string(tm.Status), CurrentTool: tm.CurrentTask, Result: tm.LastResult,
+	}
+}
+
 // wireOpenTUIRuntime wires subagent/swarm streaming events into the shell and
 // registers team/subagent tools that the legacy REPL normally installs.
 // cronInboxEnqueue routes the session scheduler's metadata-aware enqueue into
@@ -4140,50 +4198,11 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 		debug.Log("tui2", "auto-restored session team %s (%s): %d member(s)", snap.ID, snap.Name, len(snap.Teammates))
 	}
 	swarmMgr.SetOnUpdate(func(ev swarm.Event) {
-		base := tui2.AgentUpdate{
-			ID: ev.TeammateID, Name: ev.TeammateName, Kind: "teammate",
-			TeamID: ev.TeamID,
-		}
-		switch ev.Type {
-		case "teammate_text":
-			base.Status = "working"
-			base.StreamKind = "text"
-			base.Text = ev.Result
-		case "teammate_spawned":
-			base.Status = "idle"
-		case "teammate_working":
-			base.Status = "working"
-		case "teammate_tool_call":
-			base.Status = "working"
-			base.CurrentTool = ev.CurrentTool
-		case "teammate_tool_result":
-			base.Status = "working"
-		case "teammate_idle":
-			if ev.Result != "" {
-				base.Status = "done"
-				base.Result = ev.Result
-				base.IsError = ev.Error != nil
-				base.Done = true
-			} else {
-				base.Status = "idle"
-			}
-		case "teammate_error":
-			base.Status = "failed"
-			base.IsError = true
-			if ev.Error != nil {
-				base.Result = ev.Error.Error()
-			}
-			base.Done = true
-		case "teammate_shutdown":
-			base.Status = "shutdown"
-			base.Done = true
-		default:
-			base.Status = "working"
-		}
-		if base.ID == "" && base.Name == "" {
+		up, ok := swarmEventAgentUpdate(ev)
+		if !ok {
 			return
 		}
-		sh.HandleAgentUpdate(base)
+		sh.HandleAgentUpdate(up)
 		// 5b1: the same teammate progress also reaches a TUI2-hosted WebUI.
 		// HandleAgentUpdate stays the TUI path; the fan-out mirrors only what
 		// the TUI itself applied (idle without a result only parks a teammate).
@@ -4194,15 +4213,7 @@ func wireOpenTUIRuntime(sh *tui2.Shell, ag *agent.Agent, policy permission.Permi
 	swarmMgr.StartStreamBatcher()
 	for _, ts := range swarmMgr.ListTeamStatuses() {
 		for _, tm := range ts.Teammates {
-			up := tui2.AgentUpdate{
-				ID: tm.ID, Name: tm.Name, Kind: "teammate", TeamID: ts.ID,
-				Status: string(tm.Status), CurrentTool: tm.CurrentTask, Result: tm.LastResult,
-			}
-			if tm.Status == swarm.TeammateIdle && tm.LastResult != "" {
-				up.Status = "done"
-				up.Done = true
-			}
-			sh.HandleAgentUpdate(up)
+			sh.HandleAgentUpdate(teammateRestoreUpdate(ts.ID, tm))
 		}
 	}
 	if registry != nil {

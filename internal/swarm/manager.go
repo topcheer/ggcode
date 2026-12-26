@@ -1105,6 +1105,11 @@ func (m *Manager) ShutdownTeammate(teamID, tmID string) error {
 	// the persisted manifest.
 	m.flushTeammateFooter(tm, footer)
 	team.removeTeammate(tmID)
+	// The stream batcher flushes on a ticker: text buffered in the last
+	// interval would otherwise reach the UI after the shutdown event and
+	// (with the persistent-teammate status model) read as a live update
+	// (#6334). Drop the buffers; flushStreamBatch also filters dead ids.
+	m.dropStreamBuffers(tmID)
 	if err := m.removeManifestTeammate(teamID, tmID); err != nil {
 		debug.Log("swarm", "manifest member removal for %s/%s failed: %v", teamID, tmID, err)
 	}
@@ -1516,26 +1521,71 @@ func (m *Manager) flushStreamBatch() {
 		return
 	}
 
+	// Only live teammates may still speak: text that streamed in the last
+	// interval before a shutdown (ShutdownTeammate, CancelAll, team_delete)
+	// must not arrive after the shutdown event - every consumer treats a
+	// teammate_text as "working" (#6334).
+	live := m.liveTeammateIDs()
 	for id, buf := range textBufs {
-		if buf.Len() > 0 {
-			fn(Event{
-				Type:       "teammate_text",
-				TeammateID: id,
-				Result:     buf.String(),
-				Timestamp:  time.Now(),
-			})
+		if buf.Len() == 0 {
+			continue
 		}
+		if !live[id] {
+			debug.Log("swarm", "stream batch: dropping %d bytes of late text for shut-down teammate %s", buf.Len(), id)
+			continue
+		}
+		fn(Event{
+			Type:       "teammate_text",
+			TeammateID: id,
+			Result:     buf.String(),
+			Timestamp:  time.Now(),
+		})
 	}
 	for id, buf := range rsnBufs {
-		if buf.Len() > 0 {
-			fn(Event{
-				Type:       "teammate_reasoning",
-				TeammateID: id,
-				Result:     buf.String(),
-				Timestamp:  time.Now(),
-			})
+		if buf.Len() == 0 {
+			continue
 		}
+		if !live[id] {
+			debug.Log("swarm", "stream batch: dropping %d bytes of late reasoning for shut-down teammate %s", buf.Len(), id)
+			continue
+		}
+		fn(Event{
+			Type:       "teammate_reasoning",
+			TeammateID: id,
+			Result:     buf.String(),
+			Timestamp:  time.Now(),
+		})
 	}
+}
+
+// liveTeammateIDs snapshots the ids of teammates that can still stream: a
+// current member of a team that is not shutting down (#6334).
+func (m *Manager) liveTeammateIDs() map[string]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	live := make(map[string]bool)
+	for _, team := range m.teams {
+		team.mu.RLock()
+		for id, tm := range team.Teammates {
+			tm.mu.Lock()
+			down := tm.Status == TeammateShuttingDown
+			tm.mu.Unlock()
+			if !down {
+				live[id] = true
+			}
+		}
+		team.mu.RUnlock()
+	}
+	return live
+}
+
+// dropStreamBuffers forgets whatever a teammate streamed since the last
+// flush - used when it is removed so nothing of it is flushed afterwards.
+func (m *Manager) dropStreamBuffers(tmID string) {
+	m.streamBatchMu.Lock()
+	delete(m.streamTextBuf, tmID)
+	delete(m.streamRsnBuf, tmID)
+	m.streamBatchMu.Unlock()
 }
 
 func (m *Manager) FlushStreamBatch() {
