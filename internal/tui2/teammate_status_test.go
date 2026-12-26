@@ -114,3 +114,23 @@ func TestPruneKeepsTeammates(t *testing.T) {
 		t.Fatalf("tracked = %d, want %d subagents + the teammate", n, maxTrackedTerminalAgents+1)
 	}
 }
+
+// The stream batcher's trailing text (<=500 ms old) arrives after
+// teammate_shutdown as a live-looking update; a shutdown is terminal, so it
+// must not revive the teammate (#6334 review) - team_delete / CancelAll shut
+// every streaming teammate down at once and would leave N "working" ghosts.
+func TestTeammateShutdownIsNotRevivedByLateStreamText(t *testing.T) {
+	sh := newBareTeammateShell()
+	for i := 0; i < 3; i++ {
+		id := fmt.Sprintf("tm-%d", i)
+		sh.applyAgentUpdate(AgentUpdate{ID: id, Name: "coder", Kind: "teammate", TeamID: "t-1", Status: "shutdown", Done: true})
+		sh.applyAgentUpdate(AgentUpdate{ID: id, Kind: "teammate", Status: "working", Text: "late text", StreamKind: "text"})
+		st := sh.agents[id]
+		if !st.Done || agentIsActive(st) {
+			t.Fatalf("%s revived by late stream text: done=%v status=%q", id, st.Done, statusWord(st))
+		}
+	}
+	if n := sh.activeAgentCount(); n != 0 {
+		t.Fatalf("active = %d, want no ghost after a team-wide shutdown", n)
+	}
+}

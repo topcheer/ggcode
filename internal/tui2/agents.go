@@ -166,7 +166,10 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 	// finished (a task result marked it done under the old host mapping, a
 	// shutdown, a restore) means it is back, and the new task starts its own
 	// clock with a clean error flag.
-	if st.Kind == "teammate" && st.Done && !up.Done {
+	// A shutdown is terminal: the stream batcher's trailing text after
+	// teammate_shutdown (<=500 ms old) must not revive the teammate (#6334);
+	// a restore arrives as a fresh Done=false state and is unaffected.
+	if st.Kind == "teammate" && st.Done && !up.Done && st.Status != "shutdown" {
 		st.Done = false
 		st.IsError = false
 		st.Duration = 0
