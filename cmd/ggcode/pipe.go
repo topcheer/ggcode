@@ -88,6 +88,10 @@ func RunPipe(cfg *config.Config, cfgPath, prompt string, allowedTools, allowedDi
 	}
 	mode := pipePermissionMode(bypass, cfg.DefaultMode)
 	policy := permission.NewConfigPolicyWithModeAndReadOnlyDirs(rules, allowedDirs, readOnlyAllowedDirs, mode)
+	// The persisted rules (TUI "always allow" / deny / command patterns) apply
+	// to pipe mode exactly as to the interactive one; skipping them let a
+	// TUI-saved `deny` run silently under `ggcode -p`.
+	agentruntime.ApplyPersistedPermissionRules(policy, permission.RulesFilePath(config.ConfigDir()))
 
 	if len(allowedTools) > 0 {
 		for _, t := range allowedTools {

@@ -3310,6 +3310,9 @@ func (s *Shell) selectSession(id string, allowOverlay bool) bool {
 	s.lastSelectErr = nil
 	s.restoreDraftForSession(id)
 	s.clearSidebarFilter(false)
+	// The session-wide "allow" memory belongs to the session it was granted
+	// in ("until the session ends").
+	s.resetProjectAllows()
 	return true
 }
 
@@ -3340,6 +3343,7 @@ func (s *Shell) NewSession() {
 	s.sessions = append(s.sessions, SessionSummary{ID: id, Title: title, Detail: s.sessionDetail(), UpdatedAt: time.Now()})
 	s.activeSess = id
 	s.ClearTranscript()
+	s.resetProjectAllows()
 	s.lastPrompt = ""
 	s.history = nil
 	// A fresh session owns a fresh todo list; the sidebar section hides with
@@ -3637,10 +3641,24 @@ func (s *Shell) Workspace() string {
 }
 
 // TerminalTitle returns the static terminal title for a workspace and model.
+// sanitizeTitlePart strips control characters (C0, DEL, C1) from a title
+// component: the title reaches the terminal as an OSC 2 string, where an ESC
+// or BEL inside a directory name could inject sequences (title spoofing, OSC 8
+// links, OSC 52 on lenient terminals). The cell buffer is safe; this is the
+// only bypass.
+func sanitizeTitlePart(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 // The title deliberately ignores activity so terminal tabs stay stable; it
 // only tracks the workspace/model context.
 func TerminalTitle(workspace, model string) string {
-	workspace = strings.TrimSpace(workspace)
+	workspace = sanitizeTitlePart(strings.TrimSpace(workspace))
 	if workspace != "" {
 		workspace = strings.TrimSpace(filepath.Base(filepath.Clean(workspace)))
 	}
@@ -3648,7 +3666,7 @@ func TerminalTitle(workspace, model string) string {
 	case "", ".", string(filepath.Separator):
 		workspace = ""
 	}
-	model = strings.TrimSpace(model)
+	model = sanitizeTitlePart(strings.TrimSpace(model))
 	switch {
 	case workspace != "" && model != "":
 		return workspace + " [" + model + "]"

@@ -498,6 +498,15 @@ type ToolAllower interface {
 	AllowToolAlways(toolName, input string) string
 }
 
+// ApprovalFloor is implemented by backends whose permission policy keeps a
+// dangerous floor (extremely dangerous commands, exfiltration). The shell's
+// "allow for this session" memory must not skip the dialog for such calls -
+// the learned-approval path already refuses them (PermissionPolicy.
+// BlocksAutoApprove) and the dialog hides the session-wide action for them.
+type ApprovalFloor interface {
+	BlocksAlwaysApprove(toolName, input string) bool
+}
+
 // SkillCatalog is implemented by backends that can enumerate skills.
 type SkillCatalog interface {
 	Skills() []SkillInfo

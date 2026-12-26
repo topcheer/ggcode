@@ -266,6 +266,25 @@ func TestA2AConversationFaceReadsTheLiveSession(t *testing.T) {
 	}
 }
 
+// The env face travels to A2A peers: the share URL's auth ticket is the
+// phone's credential and must not ride along.
+func TestA2AEnvFaceRedactsShareURLCredentials(t *testing.T) {
+	registry := toolpkg.NewRegistry()
+	url := "https://relay.example.com/s/abc?proto=2&room_id=r1&auth_ticket=T0k-SECRET&kx_pub=KP#token=FR"
+	if err := registry.Register(toolpkg.RuntimeTool{Provider: fakeRuntimeProvider{mobile: toolpkg.RuntimeMobileInfo{Connected: true, RelayURL: url, SessionID: "share-1"}}}); err != nil {
+		t.Fatal(err)
+	}
+	face := a2aEnvFace(openTUIA2ADeps{cfg: &config.Config{Vendor: "zhipu"}, registry: registry, workingDir: t.TempDir(), gitOut: func(...string) string { return "" }})
+	ev := face()
+	if ev.Mobile == nil || !ev.Mobile.Connected {
+		t.Fatalf("mobile = %+v", ev.Mobile)
+	}
+	want := "https://relay.example.com/s/abc?proto=2&room_id=r1"
+	if ev.Mobile.RelayURL != want {
+		t.Fatalf("env face relay URL = %q, want %q", ev.Mobile.RelayURL, want)
+	}
+}
+
 func TestA2AEnvFaceMapsManagersAndStates(t *testing.T) {
 	home := t.TempDir()
 	autoMem := memory.NewProjectAutoMemory(home) // rooted at <home>/.ggcode/memory

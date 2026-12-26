@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/topcheer/ggcode/internal/shareurl"
 )
 
 type RuntimeStatusProvider interface {
@@ -126,7 +128,9 @@ func (f runtimeStatusFormatter) String() string {
 			b = append(b, fmt.Sprintf("    Session: %s\n", mobile.SessionID)...)
 		}
 		if mobile.RelayURL != "" {
-			b = append(b, fmt.Sprintf("    Relay: %s\n", mobile.RelayURL)...)
+			// The share URL carries the phone's auth ticket; the tool output
+			// reaches the model, transcripts and peer summaries.
+			b = append(b, fmt.Sprintf("    Relay: %s\n", shareurl.Redact(mobile.RelayURL))...)
 		}
 		if mobile.ConnectCode != "" {
 			b = append(b, fmt.Sprintf("    Connect code: %s\n", mobile.ConnectCode)...)

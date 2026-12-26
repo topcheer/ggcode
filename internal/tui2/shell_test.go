@@ -60,6 +60,9 @@ type fakeBackend struct {
 	hooks         []HookInfo
 	goal          string
 
+	// floor models a backend on the policy's dangerous floor (ApprovalFloor).
+	floor func(toolName, input string) bool
+
 	compactBefore int
 	compactAfter  int
 	compactErr    error
@@ -229,6 +232,14 @@ func (f *fakeBackend) AllowToolAlways(toolName, input string) string {
 	defer f.mu.Unlock()
 	f.allow = append(f.allow, toolName)
 	return toolName
+}
+
+// BlocksAlwaysApprove makes fakeBackend an ApprovalFloor backend.
+func (f *fakeBackend) BlocksAlwaysApprove(toolName, input string) bool {
+	if f.floor == nil {
+		return false
+	}
+	return f.floor(toolName, input)
 }
 
 func (f *fakeBackend) AgentContext(ctx context.Context, agentID string) (*AgentContextSnapshot, error) {
