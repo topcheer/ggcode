@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/memreclaim"
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 // The helper's recycling policy: it exits by itself once any budget is hit,
@@ -71,7 +72,8 @@ func serve(in io.Reader, out io.Writer, b Backend, log io.Writer) error {
 	policy := recyclingPolicy{idleExit: HelperIdleExit, maxLife: HelperMaxLife, poll: HelperFootprintPoll, warmup: HelperWarmup, footprintLimit: HelperFootprintLimit}
 	stop := make(chan struct{})
 	defer close(stop)
-	go watchdog(watchdogArgs{start: start, idleFor: idleFor, policy: policy, exit: exitFn, footprint: footprintFn, wmu: &wmu, bw: bw, log: log, stop: stop})
+	args := watchdogArgs{start: start, idleFor: idleFor, policy: policy, exit: exitFn, footprint: footprintFn, wmu: &wmu, bw: bw, log: log, stop: stop}
+	safego.Go("screencap.watchdog", func() { watchdog(args) })
 
 	for {
 		req, err := readRequest(br)
