@@ -361,6 +361,11 @@ type queuedPrompt struct {
 	// cron is the scheduled job a queued cron prompt belongs to, so the turn
 	// it starts can file a cron_result item (nil for every other prompt).
 	cron *CronTurnInfo
+	// session is the active session when the prompt was queued. A hidden
+	// (scheduler-written) prompt survives a cancel by design and must still
+	// fire in that session only: startNextQueued drops it if the user has
+	// since switched sessions. Empty = unscoped (never dropped).
+	session string
 }
 
 // Shell is the opentui ggcode shell: header, session sidebar, transcript,
@@ -2141,7 +2146,7 @@ func (s *Shell) SubmitCronJob(text string, queueIfBusy bool, meta CronTurnInfo) 
 			s.appendEntry(&Entry{Kind: EntrySystem, Text: fmt.Sprintf("[%s] firing (queued) (%s)", tag, ts)}, true)
 			s.queuedMu.Lock()
 			info := meta
-			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true, origin: humanTurnOrigin, cron: &info})
+			s.queued = append(s.queued, queuedPrompt{text: text, hidden: true, origin: humanTurnOrigin, cron: &info, session: s.activeSess})
 			s.queuedMu.Unlock()
 			s.updateHeaderHint()
 			s.emitQueueEvent("append", "")
@@ -2398,7 +2403,7 @@ func (s *Shell) Submit(text string) {
 		entry := s.appendEntry(&Entry{Kind: EntryUser, Text: display, Queued: true, Origin: humanTurnOrigin}, true)
 		s.appendImageRefsForAttachments(entry, imgs)
 		s.queuedMu.Lock()
-		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs, display: display, origin: humanTurnOrigin})
+		s.queued = append(s.queued, queuedPrompt{text: text, entry: entry, images: imgs, display: display, origin: humanTurnOrigin, session: s.activeSess})
 		n := len(s.queued)
 		s.queuedMu.Unlock()
 		s.updateHeaderHint()
@@ -2786,14 +2791,41 @@ func (s *Shell) drainQueuedInterrupt(turn int) []provider.ContentBlock {
 // startNextQueued promotes and starts the oldest queued follow-up, if any.
 func (s *Shell) startNextQueued() bool {
 	s.queuedMu.Lock()
+	// A prompt queued for a session the user has since left must not fire
+	// here, in a session it was never written for: the realistic case is a
+	// hidden cron prompt that survived a cancel (cancelQueued keeps those)
+	// followed by a session switch. Unstamped entries are never dropped. A
+	// dropped visible row is marked cancelled like cancelQueued does.
+	var stale []*Entry
+	if s.activeSess != "" {
+		kept := s.queued[:0]
+		for _, q := range s.queued {
+			if q.session != "" && q.session != s.activeSess {
+				if q.entry != nil {
+					q.entry.Queued = false
+					q.entry.Cancelled = true
+					stale = append(stale, q.entry)
+				}
+				continue
+			}
+			kept = append(kept, q)
+		}
+		s.queued = kept
+	}
 	if len(s.queued) == 0 || s.running {
 		s.queuedMu.Unlock()
+		for _, e := range stale {
+			s.refreshEntry(e)
+		}
 		s.updateHeaderHint()
 		return false
 	}
 	next := s.queued[0]
 	s.queued = s.queued[1:]
 	s.queuedMu.Unlock()
+	for _, e := range stale {
+		s.refreshEntry(e)
+	}
 	if next.entry != nil {
 		next.entry.Queued = false
 		s.refreshEntry(next.entry)
