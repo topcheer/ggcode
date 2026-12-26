@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/provider"
 )
 
@@ -602,6 +603,15 @@ func TestIsTruncationNoteMessage(t *testing.T) {
 }
 
 func TestLoadCallerLogNamesExternalCaller(t *testing.T) {
+	// The caller line is only useful if GGCODE_DEBUG=session actually emits
+	// it: the tag must map to a registered category (an unregistered tag is
+	// dropped whenever a filter is active - #6332 review).
+	if got := debug.CategoryForTag("session"); got != "session" {
+		t.Fatalf(`debug.CategoryForTag("session") = %q, want "session" (registered category)`, got)
+	}
+	if debug.Enabled("session") {
+		t.Fatal("debug.Enabled(session) must be false while logging is off")
+	}
 	// Frames inside internal/session are skipped; the first outside frame
 	// of a load issued from a subtest closure is testing.tRunner.
 	var chain string

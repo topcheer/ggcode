@@ -1100,10 +1100,12 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 	path := s.sessionPath(id)
 
 	// B4 of the load-pass budget: name WHO loads, not only how often. The
-	// frame walk and the formatting run only while debug logging is active.
+	// frame walk and the formatting run only when the session category will
+	// actually reach the log (the category is registered since #6332: an
+	// unregistered tag is dropped whenever a filter is active).
 	var trace loadTrace
 	defer func() {
-		if debug.Active() {
+		if debug.Enabled("session") {
 			debug.Log("session", "load %s: caller=%s passes=%v", id, loadCallerChain(3), trace.passes)
 		}
 	}()
@@ -1285,6 +1287,11 @@ func (s *JSONLStore) loadSession(id string) (*Session, error) {
 			allMessages = popLastUserRecord(allMessages)
 			postCPEntries = popLastUserLightweightEntry(postCPEntries)
 		}
+		// The record has been copied into allMessages/postCPEntries; release
+		// the replay slot so an old-format checkpoint (full message copies)
+		// does not stay live until the whole file has been replayed (#6332
+		// review: the old loop streamed one record at a time).
+		replay[i] = replayEntry{}
 	}
 	replay = nil
 
