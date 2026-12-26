@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // newBareTeammateShell is a shell without a running UI loop: the pins below
@@ -14,8 +15,8 @@ func newBareTeammateShell() *Shell {
 }
 
 // A teammate is persistent: finishing a task parks it at idle (result kept,
-// never done), the panels show idle with the task's duration, and the next
-// task shows it working again.
+// never done), the panels show idle without a running clock (the card keeps
+// the task's duration), and the next task shows it working again.
 func TestTeammateIdleWithResultStaysIdleAndWorksAgain(t *testing.T) {
 	sh := newBareTeammateShell()
 	sh.applyAgentUpdate(AgentUpdate{ID: "tm-1", Name: "coder", Kind: "teammate", TeamID: "t-1", Status: "working", CurrentTool: "run_command"})
@@ -135,5 +136,41 @@ func TestTeammateShutdownIsNotRevivedByLateStreamText(t *testing.T) {
 	}
 	if n := sh.activeAgentCount(); n != 0 {
 		t.Fatalf("active = %d, want no ghost after a team-wide shutdown", n)
+	}
+}
+
+// An idle teammate has no running clock (owner: an idle teammate must not sit
+// there timing): the sidebar row, the overview line and agentElapsed show just
+// "idle" however long the idle period is; the clock only runs for a task.
+func TestTeammateIdleShowsNoTimer(t *testing.T) {
+	sh := newBareTeammateShell()
+	sh.applyAgentUpdate(AgentUpdate{ID: "tm-1", Name: "coder", Kind: "teammate", TeamID: "t-1", Status: "working", CurrentTool: "run_command"})
+	sh.applyAgentUpdate(AgentUpdate{ID: "tm-1", Kind: "teammate", Status: "idle", Result: "task ok"})
+	st := sh.agents["tm-1"]
+	// A long idle period: without the guard the row would tick "1m30s idle".
+	st.StartedAt = time.Now().Add(-90 * time.Second)
+	if got := agentElapsed(st, time.Now()); got != "" {
+		t.Fatalf("idle teammate elapsed = %q, want no running clock", got)
+	}
+	if line := agentOverviewLine(st); line != "idle" {
+		t.Fatalf("overview line = %q, want just idle", line)
+	}
+	sh.agentSidebar = &agentSidebarState{hover: -1, sel: -1}
+	sh.agentSidebar.rebuild(sh)
+	var right string
+	for i := range sh.agentSidebar.rows {
+		if sh.agentSidebar.rows[i].agentID == "tm-1" {
+			right = sh.agentSidebar.rows[i].right
+		}
+	}
+	sh.agentSidebar = nil // node-less: no further refresh may touch it
+	if right != "idle" {
+		t.Fatalf("sidebar row = %q, want just idle (no elapsed prefix)", right)
+	}
+	// Back to work: the new task runs its own clock.
+	sh.applyAgentUpdate(AgentUpdate{ID: "tm-1", Kind: "teammate", Status: "working", CurrentTool: "read_file"})
+	st = sh.agents["tm-1"]
+	if got := agentElapsed(st, time.Now().Add(5*time.Second)); got == "" {
+		t.Fatal("a working teammate must show its elapsed time")
 	}
 }
