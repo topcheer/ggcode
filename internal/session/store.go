@@ -2616,6 +2616,7 @@ func (s *JSONLStore) migrateMessageIDs(id string, trace *loadTrace) (int, error)
 	// unchanged file - same size and mtime as the last completed check - skips
 	// both; an append by this process or a rewrite by another one changes the
 	// size, so the next load re-checks.
+	// codeql[go/path-injection] The session id is validated by sessionPath (validSessionID rejects separators); this is the same path the lock and scans below already open.
 	if st, err := os.Stat(path); err == nil && s.migrationCheckedFor(id, st) {
 		return 0, nil
 	}
@@ -2634,6 +2635,7 @@ func (s *JSONLStore) migrateMessageIDs(id string, trace *loadTrace) (int, error)
 	// Re-stat under the lock: another process may have finished the migration
 	// while this one waited for the flock. A lock skip above never marks the
 	// file - the scan simply did not happen, so the next load must run it.
+	// codeql[go/path-injection] Same validated session path as the pre-lock check above.
 	st, statErr := os.Stat(path)
 	if statErr == nil && s.migrationCheckedFor(id, st) {
 		return 0, nil
