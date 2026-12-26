@@ -44,9 +44,12 @@ const (
 
 	// DefaultMemoryLimit is the soft heap ceiling ApplyGCDefaults sets for a
 	// long-lived seat. Live heaps measured on the seats: median ~100MB, p90
-	// ~200MB, max ~330MB; 512MB keeps GC headroom above the largest live set
-	// without letting a churn spike grow the heap to the 1-2GB the survey saw.
-	DefaultMemoryLimit = 512 << 20
+	// ~200MB, max ~330MB. At GOGC 50 the GC goal (1.5x live) meets a 768 MiB
+	// ceiling only at ~512 MB of live heap, so the limit stays inert for every
+	// measured seat and just stops the 1-2.5 GB growth spikes; a 512 MiB
+	// ceiling would already bite at ~340 MB live and turn into GC thrash
+	// beyond 450 MB (#6329 review).
+	DefaultMemoryLimit = 768 << 20
 	// DefaultGCPercent halves the growth target between cycles (Go's default
 	// is 100). The cost is one extra GC per 50MB of allocation on busy seats
 	// (~5-10ms CPU each at these live sizes) - negligible next to the

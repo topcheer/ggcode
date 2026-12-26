@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// The seat gets the soft limit and GOGC 50 only when the operator set
-// neither env: the 2026-12-26 seat survey attributed 22 GB of footprint
+// The seat gets the soft limit and GOGC 50 only where the operator set no
+// env for that knob: the 2026-12-26 seat survey attributed 22 GB of footprint
 // (36 seats) to GOGC=100 growth spikes over ~100 MB of live heap.
 func TestApplyGCDefaultsRespectsEnvAndOptOut(t *testing.T) {
 	t.Setenv("GGCODE_MEM_DEFAULTS", "")
@@ -35,6 +35,21 @@ func TestApplyGCDefaultsRespectsEnvAndOptOut(t *testing.T) {
 	ApplyGCDefaults()
 	if got := stddebug.SetGCPercent(-1); got != 80 {
 		t.Fatalf("GOGC overridden despite GOGC env: %d", got)
+	}
+
+	// Operator env wins per knob: an explicit GOMEMLIMIT is left alone while
+	// the unset GOGC still gets the default (#6329 review: this was unpinned).
+	const explicitLimit = 4 << 30
+	stddebug.SetMemoryLimit(explicitLimit)
+	stddebug.SetGCPercent(-1)
+	t.Setenv("GOGC", "")
+	t.Setenv("GOMEMLIMIT", "4GiB")
+	ApplyGCDefaults()
+	if got := stddebug.SetMemoryLimit(-1); got != explicitLimit {
+		t.Fatalf("soft limit changed despite GOMEMLIMIT env: %d, want %d", got, int64(explicitLimit))
+	}
+	if got := stddebug.SetGCPercent(-1); got != DefaultGCPercent {
+		t.Fatalf("GOGC = %d despite unset GOGC next to an explicit GOMEMLIMIT, want %d", got, int64(DefaultGCPercent))
 	}
 
 	// Opt-out keeps both untouched.

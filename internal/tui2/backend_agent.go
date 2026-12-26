@@ -82,7 +82,20 @@ func (b *AgentBackend) beginTurn() func() {
 	b.turns.Add(1)
 	return func() {
 		b.turns.Add(-1)
-		b.lastTurnEnd.Store(time.Now().UnixNano())
+		// Strictly increasing even on a coarse clock: macOS arm64 advances
+		// time.Now in 1 µs steps, so two turns ending within one step read the
+		// same stamp. Bumping past the previous value keeps every end visible
+		// to IdleFor's grace restart (#6329 review).
+		for {
+			old := b.lastTurnEnd.Load()
+			nv := time.Now().UnixNano()
+			if nv <= old {
+				nv = old + 1
+			}
+			if b.lastTurnEnd.CompareAndSwap(old, nv) {
+				return
+			}
+		}
 	}
 }
 
