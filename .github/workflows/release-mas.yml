@@ -181,11 +181,27 @@ jobs:
         run: |
           chmod +x ./scripts/release/render-notes.sh
           ./scripts/release/render-notes.sh "${GITHUB_REF_NAME}" "${GITHUB_REPOSITORY}" > /tmp/release-notes.md
+          test "$(wc -c < /tmp/release-notes.md)" -le 125000 || { echo "::error::rendered notes exceed GitHub's 125,000-character body limit"; exit 1; }
+      - name: Attach the full release notes as an asset
+        # The body is capped (render-notes.sh); the complete file rides along.
+        if: github.event_name != 'workflow_dispatch' && hashFiles(format('docs/releases/{0}.md', github.ref_name)) != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          cp "docs/releases/${GITHUB_REF_NAME}.md" "/tmp/release-notes-${GITHUB_REF_NAME}.md"
+          attempt=0
+          until gh release upload "${GITHUB_REF_NAME}" "/tmp/release-notes-${GITHUB_REF_NAME}.md" --clobber; do
+            attempt=$((attempt + 1)); if [ "${attempt}" -ge 3 ]; then echo "::error::release notes asset upload failed after ${attempt} attempts"; exit 1; fi; sleep 15
+          done
       - name: Apply release notes
         if: github.event_name != 'workflow_dispatch'
         env:
           GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
-        run: gh release edit "${GITHUB_REF_NAME}" --notes-file /tmp/release-notes.md
+        run: |
+          attempt=0
+          until gh release edit "${GITHUB_REF_NAME}" --notes-file /tmp/release-notes.md; do
+            attempt=$((attempt + 1)); if [ "${attempt}" -ge 3 ]; then echo "::error::gh release edit failed after ${attempt} attempts"; exit 1; fi; sleep 15
+          done
       - name: Upload GoReleaser dist artifacts
         uses: actions/upload-artifact@v4
         with:
