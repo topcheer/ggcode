@@ -430,6 +430,44 @@ func TestClientPausesAfterRepeatedTransportFailures(t *testing.T) {
 	}
 }
 
+// The round-trip goroutine must never touch the client's pipe fields after a
+// timeout cleared them. With the launcher deferred past the timeout (the
+// goroutine had not run yet when kill() ran), the captured pipes answer
+// with an error on the buffered channel and nothing dereferences nil; a lazy
+// field read panics here - a seat crash before #6320's safego, a stderr
+// PANIC after it.
+func TestClientCallGoroutineSurvivesAClearedHelper(t *testing.T) {
+	spawns := &atomic.Int32{}
+	oldSpawn, oldGo, oldGrace := spawnFn, goCall, callGrace
+	t.Cleanup(func() { spawnFn, goCall, callGrace = oldSpawn, oldGo, oldGrace })
+	spawnFn = testSpawn(t, spawns, "serve")
+	callGrace = 20 * time.Millisecond
+	var deferred func()
+	goCall = func(_ string, fn func()) { deferred = fn }
+	c := New("test-binary")
+	t.Cleanup(c.Close)
+	_, _, err := c.Call(&Request{Op: OpPing, TimeoutMs: 10})
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("call with a deferred round trip err = %v, want ErrTimeout", err)
+	}
+	if deferred == nil {
+		t.Fatal("the launcher was not called")
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		deferred() // the pipes were cleared meanwhile: dead, not nil
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the deferred round trip did not return")
+	}
+	if c.cmdAlive() {
+		t.Fatal("helper still attached after the timeout, want killed")
+	}
+}
+
 // An unavailable client answers ErrUnavailable without spawning anything.
 func TestUnavailableClientNeverSpawns(t *testing.T) {
 	old := spawnFn
