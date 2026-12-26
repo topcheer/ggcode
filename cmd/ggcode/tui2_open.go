@@ -394,6 +394,11 @@ func runOpenTUI(
 	registry *toolpkg.Registry,
 	deps tui2RuntimeDeps,
 ) error {
+	// The seat is long-lived: give it a soft heap ceiling and a lower GC
+	// growth target before the first large allocation (session restore,
+	// render buffers). GOMEMLIMIT / GOGC set by the operator win; see
+	// memreclaim.ApplyGCDefaults for the measured rationale.
+	memreclaim.ApplyGCDefaults()
 	if deps.core != nil {
 		deps.core.StartBackgroundServices()
 		defer deps.core.Close()
@@ -449,6 +454,9 @@ func runOpenTUI(
 	}
 
 	backend := tui2.NewAgentBackend(ag, policy)
+	// Freed spans go back to the OS while no turn is running (the memreclaim
+	// idle pass); mid-turn the heap would only grow straight back.
+	memreclaim.SetIdlePredicate(func() bool { return backend.IdleFor(memreclaim.IdleGrace) })
 	currentSessionID := func() string {
 		if cur := backend.Session(); cur != nil && cur.ID != "" {
 			return cur.ID

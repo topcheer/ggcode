@@ -232,6 +232,11 @@ var Categories = []Category{
 		Description: "Port file write/read/cleanup for instance discovery",
 		Tags:        []string{"runfile"},
 	},
+	{
+		Name: "memreclaim", EnvSuffix: "MEMRECLAIM",
+		Description: "Freed-heap reclaims, GC defaults, memory sampling (memreclaim package)",
+		Tags:        []string{"mem", "memreclaim"},
+	},
 }
 
 var tagToCategory map[string]string
