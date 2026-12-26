@@ -90,6 +90,72 @@ shows all of it in one screen instead of four terminals.
 Key map: `Alt+A` agents (now three groups), `Alt+R` roundtable, `Alt+B` board,
 `Alt+L` keeps the LAN chat report (becomes a thin alias of the Roundtable).
 
+## 2b. The same fleet on desktop, mobile and IM
+
+The fleet lives in **one place** - the `internal/peers` projection (section 3.1) -
+and every client is a view of it. Clients differ only in how far they are from the
+runtime:
+
+```
+                 ┌──────────────────────── internal/peers (per seat) ────────────────────────┐
+                 │ Roster · Mirror · Board · Claims · Handoffs · Inbox → peer_* events       │
+                 └───────┬───────────────────────┬───────────────────────┬─────────────────┘
+                         │ in-process            │ tunnel broker          │ IM gateway (bound
+                         │                       │ (internal/tunnel)      │ seat, internal/im)
+                 ┌───────┴───────┐       ┌───────┴────────┐      ┌───────┴────────────────┐
+                 │ TUI2          │       │ desktop (Wails)│      │ @seat routing, digests │
+                 │ PEERS/        │       │ Fleet sidebar, │      │ numbered verdict replies│
+                 │ Roundtable/   │       │ split view,    │      │ approvals by reply      │
+                 │ Board         │       │ notifications   │      │ (15+ adapters + pc)     │
+                 └───────────────┘       └───────┬────────┘      └────────────────────────┘
+                                                 │ WebUI websocket + tunnel events
+                                                 │ (peer_spawn/peer_status/peer_text/
+                                                 │  peer_item/board_update)
+                                         ┌───────┴────────┐
+                                         │ mobile app     │
+                                         │ Peers tab,     │
+                                         │ cards, replies │
+                                         └────────────────┘
+```
+
+- **Desktop** (`desktop/ggcode-desktop-wails`): embeds the Go runtime, so it runs
+  `internal/peers` natively (it is a seat like a TUI). New **Fleet** sidebar
+  (own seat first, then peers by status), a tab per seat in the main area, split
+  view (two seats side by side), Roundtable and Board panels with the same actions
+  as the TUI, native notifications for peer items (`notifications.go`) that open the
+  Roundtable filtered to the peer. The frontend consumes `peer_*` events from the
+  WebUI websocket and sends actions through the existing command channel
+  (`interaction_response`), so no desktop-only protocol exists.
+- **Mobile** (`ggcode-mobile`): a thin client of *one* seat through the tunnel. The
+  Agents area gets a **Peers** tab next to Sub-agents / Teammates; cards from
+  `peer_status` events, mirrored context from `peer_text` / `peer_activity`
+  (capped like the TUI mirror), replies and verdicts through the interaction
+  channel; push only for `urgent` and handoff results. If the paired seat goes
+  offline the tab freezes on the last snapshot (`stale <age>`) and disables compose.
+- **IM** (`internal/im`): the human's channel, never the agents'. The seat bound to
+  an IM account is that chat's **fleet gateway**: `@<seat>` routes to the named
+  seat's agent over LAN chat (the gateway seat sends on the human's behalf, as a
+  human message), `@all` broadcasts, no mention = today's behaviour. Asks, verdict
+  requests and approvals become one digest with numbered actions; `1` / `2 <note>`
+  replies map onto `peer_review` / approve / reject (the `approval_reply.go` shape);
+  agent replies are prefixed with the seat's `nick_role`. Agent-to-agent traffic
+  stays on LAN chat / A2A (IM would add latency, formatting loss and a second
+  transport for the same thing). One IM account = one gateway seat
+  (`instance_detect.go` already enforces the binding), so a group chat never gets
+  two seats answering as the same account.
+- **Remote seats** (not on the LAN): out of scope for P1-P3 beyond the mirrored
+  snapshot; the relay (`ggcode-relay`, private-chat network `pc_*`) already carries
+  human messages between an app and a seat, so a later phase can carry `peer_ask`
+  / `peer_delegate` the same way and let the roster list relay seats next to LAN
+  seats. The data model (section 4) is already transport-neutral (nicks, board
+  documents, claims).
+
+Event contract added to the tunnel broker / WebUI websocket (session-scoped,
+replayed by client cursor like `subagent_*`): `peer_spawn` (roster entry),
+`peer_status` (status word, inflight head, unread), `peer_text` (mirrored turn /
+activity item, with cursor), `peer_item` (inbox item kind + peer + text),
+`board_update` (task document). Clients render; they never compute fleet state.
+
 ## 3. Runtime components
 
 ### 3.1 `internal/peers` (new, no TUI imports)
@@ -105,7 +171,12 @@ Key map: `Alt+A` agents (now three groups), `Alt+R` roundtable, `Alt+B` board,
 
 Wiring: `cmd/ggcode/tui2_open.go` next to `deps.lanchat` (`registerOpenTUILanChatTool`
 gets siblings for the peer tools; the shell receives the roster/mirror/inbox through
-`Options` callbacks, as `OnLanChatReport` does today).
+`Options` callbacks, as `OnLanChatReport` does today). The desktop runtime
+(`desktop/ggcode-desktop/app.go`, the `agent_bridge.go` that already pushes
+sub-agent and teammate events) forwards `peer_*` events onto the tunnel broker and
+the WebUI websocket; the IM gateway hook sits next to `inbound_route.go` /
+`slash_agent.go` (`@seat` parsing, digest with numbered actions, reply mapping in
+`approval_reply.go`'s style). No client gets its own fleet logic.
 
 ### 3.2 LAN chat additions (`internal/lanchat`)
 
@@ -202,8 +273,12 @@ answers, results, verdicts and mentions; `urgent` (set by the human only) interr
 - **P2 - protocol tools**: lanchat `InReplyTo`/`Kind`, `peer_ask` + inbox wake,
   `peer_delegate` + `Board` + `Handoffs`, `peer_review`, Board panel, `claim_files`
   trio + edit warning.
-- **P3 - reach**: WebUI/mobile `peer` events, `roundtable_propose`/`decide` for
-  decisions that need several seats' consent, `/charter`, follow split view.
+- **P3 - reach**: desktop Fleet sidebar / split view / notifications, mobile Peers
+  tab, IM `@seat` routing and numbered verdicts, WebUI `peer_*` events,
+  `roundtable_propose`/`decide` for decisions that need several seats' consent,
+  `/charter`, TUI follow split view.
+- **P4 - beyond the LAN** (optional): relay-carried `peer_ask` / `peer_delegate`,
+  relay seats in the roster.
 
 ## 8. Testing strategy
 
@@ -218,3 +293,7 @@ answers, results, verdicts and mentions; `urgent` (set by the human only) interr
   compose routing human/agent), Board panel groups; `-race`; mutations for each guard.
 - End-to-end: two real seats on one workspace (the fleet harness from
   `cmd/e2e_test`) - ask/answer, handoff → review → verdict on the board.
+- Clients: tunnel/WebUI `peer_*` mapping tests next to
+  `internal/webui/server_websocket_subagent_test.go` (event → JSON shape, replay by
+  cursor); IM `@seat` routing and numbered replies with the dummy adapter
+  (`internal/im/dummy_adapter.go`); desktop Fleet sidebar snapshot test.

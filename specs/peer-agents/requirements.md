@@ -34,6 +34,21 @@ Feature: `peer-agents` · Scope: `internal/tui2` (sidebar, agent view, panels), 
   with ←/→ switching (`agent_view.go`), the inbox (`inbox_panel.go`), the idle
   wake that starts one digest turn for queued reports (`StartLeaderInboxIdleWake`,
   wired in `cmd/ggcode/tui2_open.go`), the task board panel (`tasks_panel.go`).
+- **The other clients are consoles over the same seat**: the desktop app
+  (`desktop/ggcode-desktop-wails`) embeds the Go runtime and is itself a seat;
+  `desktop/ggcode-desktop/agent_bridge.go` already forwards sub-agent and teammate
+  events to mobile through the tunnel broker (`internal/tunnel`, events
+  `subagent_*`, reconnect replay per client cursor); the mobile app
+  (`ggcode-mobile`) renders Sub-agents / Teammate tabs over that stream
+  (`docs/design/mobile-subagent-teammate-tabs.md`); the WebUI
+  (`internal/webui/server_websocket.go`) maps agent events to the browser.
+  None of them knows about peers.
+- **IM is already a remote console for one seat**: `internal/im` ships 15+ adapters
+  plus the encrypted private-chat channel (`pc_*`, relay `ggcode-relay`), approvals
+  by reply (`approval_reply.go`), round digests (`round_state.go`), slash commands
+  (`slash_agent.go`), and multi-instance detection that stops two seats binding one
+  account (`instance_detect.go`). Nothing addresses the *fleet*: a group chat cannot
+  route `@seat`, and peer items (asks, verdicts) never reach IM.
 
 ## Goal
 
@@ -177,15 +192,73 @@ without the human relaying between terminals.
   DM SHALL trigger at most one agent loop on the receiving seat (the current
   `as_agent` approval semantics).
 
-### US9 - Peers on mobile / WebUI (later phase)
+### US9 - Desktop app: the richest console
 
-- WHEN the WebUI or mobile client is attached, THEN it SHALL receive the PEERS
-  section and the board through the existing agent-event stream (kind `peer`),
-  read-only; no new transport.
+- WHEN the desktop app (`desktop/ggcode-desktop-wails`, which embeds the Go runtime
+  and is itself a seat) starts, THEN it SHALL run the same `internal/peers` roster,
+  mirror, board, claims and handoffs as the TUI and SHALL show a **Fleet** sidebar
+  with one entry per seat (own seat first), status, inflight head and unread badge.
+- WHEN the human selects a seat, THEN the main area SHALL show that seat's context:
+  the own seat live (its transcript and input), a peer as a mirrored view
+  (conversation, activity, plan; 2 s poll; `stale` marker), and a split mode SHALL
+  show two seats side by side (own + one peer, or two peers).
+- WHEN a peer item arrives (answer, handoff result, verdict, pending approval,
+  mention), THEN the desktop app SHALL raise a native notification
+  (`notifications.go`) with the peer and the kind; clicking it opens the Roundtable
+  filtered to that peer.
+- WHEN the human opens the Roundtable or the Board in the desktop app, THEN the same
+  actions as in the TUI SHALL be available (compose as human / as agent, approve /
+  reject, claim, reassign, review with verdict), through the WebUI command channel
+  the desktop frontend already uses.
+- WHEN several desktop windows are open for one seat, THEN they SHALL show the same
+  projection (the event stream is session-scoped and replayed per client).
 
-### US10 - Documentation
+### US10 - Mobile app: the fleet in your pocket
+
+- WHEN the mobile app is paired with a seat (tunnel), THEN the Agents area SHALL
+  gain a **Peers** tab next to Sub-agents and Teammates (`docs/design/mobile-subagent-teammate-tabs.md`):
+  one card per seat with status word, inflight head, unread badge; a seat with no
+  clock while idle (#6337 contract).
+- WHEN the human opens a peer card, THEN the app SHALL show the mirrored context
+  (last 20 turns / 50 events, 2 s poll while open) and a **Reply** action that sends
+  a human message to that peer through the paired seat's LAN chat hub.
+- WHEN a pending approval or a verdict request exists, THEN the app SHALL show it as
+  an actionable card (approve / reject, approve / changes / reject with a note)
+  using the existing interaction-response channel; the result is the same as acting
+  in the TUI.
+- WHEN an `urgent` item or a handoff result arrives, THEN the app SHALL raise a push
+  notification through the existing notification path; ordinary peer traffic SHALL
+  NOT notify (it updates the badge only).
+- IF the paired seat is offline (tunnel down), THEN the Peers tab SHALL show the
+  last snapshot with `stale <age>` and disable compose.
+
+### US11 - IM: the human's channel to the fleet
+
+- WHEN a seat is bound to an IM adapter (`internal/im`: QQ, Telegram, WeChat, WeCom,
+  DingTalk, Feishu, Slack, Discord, Matrix, IRC, Signal, WhatsApp, Twitch, Nostr,
+  Mattermost, private chat), THEN the human SHALL be able to address the fleet from
+  that chat: `@<seat>` routes the message to that seat's agent (LAN), no mention keeps
+  today's behaviour (the bound seat's own agent), `@all` is a human broadcast.
+- WHEN an agent-addressed message needs approval or a verdict (`lanchat pending`,
+  `peer_review` requests), THEN the IM shall receive one digest message with
+  numbered actions (`1 approve · 2 changes · 3 reject`) and a reply `1`/`2 3 <note>`
+  SHALL apply it (the `approval_reply.go` pattern); the Roundtable shows the same
+  item as acted.
+- WHEN several seats would answer in one IM chat, THEN each reply SHALL be prefixed
+  with the seat's `nick_role` so the human can tell them apart; one message from the
+  human SHALL trigger at most one agent loop per addressed seat.
+- Agent-to-agent traffic SHALL NOT travel through IM (LAN chat / A2A only); the IM
+  channel carries human ↔ fleet traffic and fleet digests (handoff results,
+  verdicts, `urgent` mentions), rate-limited and batched like today's round digests.
+- WHEN two seats try to bind the same IM account, THEN the existing multi-instance
+  detection (`instance_detect.go`) SHALL refuse the second binding; an IM account
+  belongs to exactly one seat, which acts as the fleet's gateway for that chat.
+
+### US12 - Documentation
 
 - `docs/guide/multi-agent-modes.md` SHALL describe peers as the fourth mode next to
-  sub-agents, teammates and A2A tasks; `docs/guide/lan-chat.md` SHALL document the
-  correlation field, the Roundtable and the noise rules; the design note SHALL live
-  in `specs/peer-agents/design.md` with a pointer from `docs/ARCHITECTURE.md`.
+  sub-agents, teammates and A2A tasks, and how the TUI, desktop, mobile and IM show
+  the same fleet; `docs/guide/lan-chat.md` SHALL document the correlation field, the
+  Roundtable and the noise rules; the IM guide SHALL document `@seat` routing and the
+  numbered verdict replies; the design note SHALL live in `specs/peer-agents/design.md`
+  with a pointer from `docs/ARCHITECTURE.md`.
