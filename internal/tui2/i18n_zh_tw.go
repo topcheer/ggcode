@@ -699,9 +699,6 @@ var zhTWUIStrings = map[string]string{
 	"[LAN Chat] %s: %s — # to reply":                 "[LAN Chat] %s：%s — # 回覆",
 	// LAN chat receipt and presence rows (#6219 review): the host hands the
 	// legacy wording over as a template, the shell translates it.
-	"[LAN Chat] %s is online (from %s)%s":        "[LAN Chat] %s 已上線（來自 %s）%s",
-	"[LAN Chat] %s went offline":                 "[LAN Chat] %s 已離線",
-	"[LAN Chat] %s is now known as %s":           "[LAN Chat] %s 現在稱為 %s",
 	"  [delivered] %s":                           "  [已送達] %s",
 	"  [delivered] %s from %s":                   "  [已送達] %s 來自 %s",
 	"  [pending approval] %s":                    "  [待核准] %s",

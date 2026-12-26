@@ -210,11 +210,16 @@ prefixed `[LAN Chat from nick]:`.
 `/lanchat` opens the LAN chat workbench: node status, the online peers with
 model / busy / health, recent messages and an **Events** section (newest
 first, last 50) with the delivery receipts for messages you sent (`delivered`,
-`pending approval`, `approved`, `agent running`, `completed`, `rejected`),
-peers coming online or going offline and nick changes. The same lines also
-land in the main transcript as system rows (as the legacy chat buffer showed
-them), so you see them without opening the panel; they never become inbox
-items - a receipt is a confirmation, not something that waits on you.
+`pending approval`, `approved`, `agent running`, `completed`, `rejected`).
+The same receipt lines also land in the main transcript as system rows (as
+the legacy chat buffer showed them), so you see them without opening the
+panel; they never become inbox items - a receipt is a confirmation, not
+something that waits on you. Presence is **not** announced: a peer coming
+online (including the burst when your seat starts and discovers the LAN),
+going offline, or changing its nick files no Events row and no transcript
+row - who is on the LAN is what the roster above and the status bar's peer
+count are for (the rows used to be `X is online (from host)`, `X went
+offline`, `X is now known as Y`).
 Opening the panel clears the unread count, as `#` does. While a turn
 runs your seat is marked busy in presence, and when the turn that an approved
 peer message started ends, the peer gets a `completed` receipt (a rejection

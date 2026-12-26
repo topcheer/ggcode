@@ -171,9 +171,11 @@ func (e *lanReceiptE2E) renamePeer(t *testing.T, nick string) {
 // End to end over the hub's HTTP transport, both seats on loopback httptest
 // servers: a human DM reaches the receiver, its "delivered" receipt travels
 // back and lands in the sender's transcript with the legacy wording (S4#34),
-// and a peer's rename lands with the legacy wording while a no-op rename
-// renders nothing. The no-op check syncs on a second real rename instead of
-// sleeping: its notice proves the hub's callback goroutines drained up to it.
+// and a peer's rename renders nothing - presence is not announced any more
+// (owner decision, 2026-12-26). The negative pin syncs on the hub's own
+// record (the renamed nick shows in its participants) and then gives the
+// callback goroutine a grace window; re-enabling the rename forwarder makes
+// the row land well inside it.
 func TestWireOpenTUILanChatReceiptAndRenameEndToEnd(t *testing.T) {
 	e := newLANReceiptE2E(t, "")
 	id := shortReceiptID(e.got()[0].ID)
@@ -193,35 +195,58 @@ func TestWireOpenTUILanChatReceiptAndRenameEndToEnd(t *testing.T) {
 		t.Fatalf("receipt became an inbox item: %q", n)
 	}
 	e.renamePeer(t, "receiver2")
-	waitPost(t, e.app, "rename notice in the sender transcript", func() bool {
-		return strings.Contains(e.sh.TranscriptMarkdown(), "[LAN Chat] receiver is now known as receiver2")
-	})
-	// A no-op rename is noise and renders nothing: the next real rename is
-	// the sync point for the no-op's callback goroutine.
-	e.renamePeer(t, "receiver2")
-	e.renamePeer(t, "receiver3")
-	waitPost(t, e.app, "second rename notice", func() bool {
-		return strings.Count(e.sh.TranscriptMarkdown(), "is now known as") == 2 &&
-			strings.Contains(e.sh.TranscriptMarkdown(), "[LAN Chat] receiver2 is now known as receiver3")
-	})
-	if md := postString(t, e.app, func() string { return e.sh.TranscriptMarkdown() }); strings.Contains(md, "receiver2 is now known as receiver2") {
-		t.Fatalf("no-op rename rendered a notice: %q", md)
+	e.requireNickKnown(t, "receiver2")
+	requireNoPresenceRow(t, e, "is now known as", "is online", "went offline")
+}
+
+// requireNickKnown waits until the sender's hub has recorded the renamed nick:
+// the hub launches the onNickChange callback right after that write, so this
+// is the sync point for the callback goroutine.
+func (e *lanReceiptE2E) requireNickKnown(t *testing.T, nick string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, p := range e.sender.Participants() {
+			if p.HumanNick == nick {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("sender hub never recorded nick %q", nick)
+}
+
+// requireNoPresenceRow samples the transcript for a grace window (the hub's
+// presence callbacks run on their own goroutines) and fails on any presence
+// row - a rename, an online or an offline notice - in the transcript or the
+// LAN chat panel's Events section.
+func requireNoPresenceRow(t *testing.T, e *lanReceiptE2E, needles ...string) {
+	t.Helper()
+	for i := 0; i < 5; i++ {
+		time.Sleep(100 * time.Millisecond)
+		md := postString(t, e.app, func() string {
+			return e.sh.TranscriptMarkdown() + "\n" + e.sh.LanChatEventsText()
+		})
+		for _, n := range needles {
+			if strings.Contains(md, n) {
+				t.Fatalf("presence row %q rendered after %d ms:\n%s", n, (i+1)*100, md)
+			}
+		}
 	}
 }
 
-// The same rows in a zh shell come out in Chinese: the host hands the legacy
-// wording over as a template and the shell translates it (#6219 review).
-func TestWireOpenTUILanChatReceiptAndRenameEndToEndZh(t *testing.T) {
+// The receipt row in a zh shell still comes out in Chinese: the host hands the
+// legacy wording over as a template and the shell translates it (#6219
+// review) - only the presence rows are gone, in every language.
+func TestWireOpenTUILanChatReceiptEndToEndZh(t *testing.T) {
 	e := newLANReceiptE2E(t, "zh")
 	id := shortReceiptID(e.got()[0].ID)
 	waitPost(t, e.app, "zh delivered receipt in the sender transcript", func() bool {
 		return strings.Contains(e.sh.TranscriptMarkdown(), "[已送达] "+id+" 来自 ")
 	})
 	e.renamePeer(t, "receiver2")
-	waitPost(t, e.app, "zh rename notice in the sender transcript", func() bool {
-		md := e.sh.TranscriptMarkdown()
-		return strings.Contains(md, "[局域网聊天] receiver 现在称为 receiver2") && !strings.Contains(md, "is now known as")
-	})
+	e.requireNickKnown(t, "receiver2")
+	requireNoPresenceRow(t, e, "现在称为", "已上线", "已离线", "is now known as")
 }
 
 // End to end over the hub's HTTP transport: a peer's human broadcast lands in
@@ -339,50 +364,6 @@ func TestLanChatReceiptLine(t *testing.T) {
 	if got := lanChatReceiptLine(lanchat.Receipt{MessageID: "id5", FromNick: "a\x1b[31mlice", FromRole: lanchat.RoleHuman, Status: lanchat.StatusDelivered}); got != "  [delivered] id5 from a[31mlice" {
 		t.Fatalf("control runes stripped: %q", got)
 	}
-}
-
-// The presence notices are templates plus args with the legacy wording: the
-// online row carries the nick, the endpoint without its scheme and the
-// project (else the workspace's last path element) with the languages, the
-// offline row the nick, and a rename is "" for a no-op change (#5625) - all
-// with control runes stripped and a missing nick shown as "(unknown)"
-// (#6219 review).
-func TestLanChatNoticeEvents(t *testing.T) {
-	if tmpl, args := lanChatOnlineEvent(lanchat.Participant{
-		HumanNick: "ala\x1b[31mice", Endpoint: "http://10.0.0.5:7777/", ProjectName: "ggcode", Languages: []string{"go", "", "py"},
-	}); tmpl != "[LAN Chat] %s is online (from %s)%s" || strings.Join(anyStrings(args...), "|") != "ala[31mice|10.0.0.5:7777/| · ggcode [go,py]" {
-		t.Fatalf("online = %q %v", tmpl, args)
-	}
-	if _, args := lanChatOnlineEvent(lanchat.Participant{Endpoint: "https://seat.example.com/x", Workspace: "/Volumes/new/ggai/ggcode"}); args[2] != " · ggcode" {
-		t.Fatalf("workspace suffix = %q, want the last path element", args[2])
-	}
-	if _, args := lanChatOnlineEvent(lanchat.Participant{}); args[0] != "(unknown)" || args[1] != "" || args[2] != "" {
-		t.Fatalf("empty presence = %v, want (unknown) with no endpoint / suffix", args)
-	}
-	if tmpl, args := lanChatOfflineEvent("bob"); tmpl != "[LAN Chat] %s went offline" || len(args) != 1 || args[0] != "bob" {
-		t.Fatalf("offline = %q %v", tmpl, args)
-	}
-	if _, args := lanChatOfflineEvent(""); args[0] != "(unknown)" {
-		t.Fatalf("offline without a nick = %v", args)
-	}
-	if tmpl, args := lanChatRenameEvent("ali\x1b[31mce", "alice2"); tmpl != "[LAN Chat] %s is now known as %s" || args[0] != "ali[31mce" || args[1] != "alice2" {
-		t.Fatalf("rename = %q %v", tmpl, args)
-	}
-	if tmpl, args := lanChatRenameEvent("", "alice"); tmpl != "[LAN Chat] %s is now known as %s" || args[0] != "(unknown)" {
-		t.Fatalf("rename from no nick = %q %v", tmpl, args)
-	}
-	if tmpl, args := lanChatRenameEvent("alice", "alice"); tmpl != "" || args != nil {
-		t.Fatalf("a no-op rename must answer an empty template, got %q %v", tmpl, args)
-	}
-}
-
-func anyStrings(vs ...any) []string {
-	out := make([]string, 0, len(vs))
-	for _, v := range vs {
-		s, _ := v.(string)
-		out = append(out, s)
-	}
-	return out
 }
 
 // The receipt rows are templates plus args with the legacy wording (the

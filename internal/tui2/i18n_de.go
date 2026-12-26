@@ -699,9 +699,6 @@ var deUIStrings = map[string]string{
 	"[LAN Chat] %s: %s — # to reply":                 "[LAN-Chat] %s: %s — # zum Antworten",
 	// LAN chat receipt and presence rows (#6219 review): the host hands the
 	// legacy wording over as a template, the shell translates it.
-	"[LAN Chat] %s is online (from %s)%s":        "[LAN-Chat] %s ist online (von %s)%s",
-	"[LAN Chat] %s went offline":                 "[LAN-Chat] %s ist offline gegangen",
-	"[LAN Chat] %s is now known as %s":           "[LAN-Chat] %s heißt jetzt %s",
 	"  [delivered] %s":                           "  [zugestellt] %s",
 	"  [delivered] %s from %s":                   "  [zugestellt] %s von %s",
 	"  [pending approval] %s":                    "  [Genehmigung ausstehend] %s",

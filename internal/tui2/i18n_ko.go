@@ -699,9 +699,6 @@ var koUIStrings = map[string]string{
 	"[LAN Chat] %s: %s — # to reply":                 "[LAN 채팅] %s: %s — # 답변",
 	// LAN chat receipt and presence rows (#6219 review): the host hands the
 	// legacy wording over as a template, the shell translates it.
-	"[LAN Chat] %s is online (from %s)%s":        "[LAN 채팅] %s 님이 온라인입니다 (%s에서)%s",
-	"[LAN Chat] %s went offline":                 "[LAN 채팅] %s 님이 오프라인입니다",
-	"[LAN Chat] %s is now known as %s":           "[LAN 채팅] %s 님이 이제 %s 님입니다",
 	"  [delivered] %s":                           "  [전달됨] %s",
 	"  [delivered] %s from %s":                   "  [전달됨] %s (발신: %s)",
 	"  [pending approval] %s":                    "  [승인 대기] %s",

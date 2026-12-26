@@ -699,9 +699,6 @@ var viUIStrings = map[string]string{
 	"[LAN Chat] %s: %s — # to reply":                 "[Trò chuyện LAN] %s: %s — # để trả lời",
 	// LAN chat receipt and presence rows (#6219 review): the host hands the
 	// legacy wording over as a template, the shell translates it.
-	"[LAN Chat] %s is online (from %s)%s":        "[Trò chuyện LAN] %s đang trực tuyến (từ %s)%s",
-	"[LAN Chat] %s went offline":                 "[Trò chuyện LAN] %s đã ngoại tuyến",
-	"[LAN Chat] %s is now known as %s":           "[Trò chuyện LAN] %s nay được gọi là %s",
 	"  [delivered] %s":                           "  [đã gửi] %s",
 	"  [delivered] %s from %s":                   "  [đã gửi] %s từ %s",
 	"  [pending approval] %s":                    "  [chờ phê duyệt] %s",

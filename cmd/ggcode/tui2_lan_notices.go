@@ -2,81 +2,20 @@ package main
 
 import (
 	"fmt"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/topcheer/ggcode/internal/lanchat"
 )
 
-// The LAN chat rows the legacy chat buffer showed (internal/tui/lanchat_panel.go
-// at 850ae9aea) as templates plus their args. The shell translates the
-// template (zh) and fills it (tui2 InboundLANChatEventf), so the receipt and
-// presence rows are not English-only while the DM row was translated already
-// (#6219 review); the English text stays byte-identical to the legacy wording.
-const (
-	lanChatOnlineTemplate  = "[LAN Chat] %s is online (from %s)%s"
-	lanChatOfflineTemplate = "[LAN Chat] %s went offline"
-	lanChatRenameTemplate  = "[LAN Chat] %s is now known as %s"
-)
-
-// lanChatOnlineEvent is the "peer came online" notice: the args are the nick,
-// the endpoint without its scheme and the workspace / languages suffix (""
-// when the presence carries neither).
-func lanChatOnlineEvent(p lanchat.Participant) (string, []any) {
-	nick := lanChatDisplay(p.HumanNick)
-	if nick == "" {
-		nick = "(unknown)"
-	}
-	ep := lanChatDisplay(p.Endpoint)
-	ep = strings.TrimPrefix(strings.TrimPrefix(ep, "https://"), "http://")
-	wsInfo := ""
-	if pn := lanChatDisplay(p.ProjectName); pn != "" {
-		wsInfo = " · " + pn
-	} else if ws := lanChatDisplay(p.Workspace); ws != "" {
-		if parts := strings.Split(ws, "/"); len(parts) > 0 {
-			wsInfo = " · " + parts[len(parts)-1]
-		}
-	}
-	if len(p.Languages) > 0 {
-		clean := make([]string, 0, len(p.Languages))
-		for _, l := range p.Languages {
-			if c := lanChatDisplay(l); c != "" {
-				clean = append(clean, c)
-			}
-		}
-		if len(clean) > 0 {
-			wsInfo += fmt.Sprintf(" [%s]", strings.Join(clean, ","))
-		}
-	}
-	return lanChatOnlineTemplate, []any{nick, ep, wsInfo}
-}
-
-// lanChatOfflineEvent is the "peer went offline" notice: the nick,
-// "(unknown)" when the presence carries none.
-func lanChatOfflineEvent(humanNick string) (string, []any) {
-	nick := lanChatDisplay(humanNick)
-	if nick == "" {
-		nick = "(unknown)"
-	}
-	return lanChatOfflineTemplate, []any{nick}
-}
-
-// lanChatRenameEvent is the rename notice; "" for a no-op change (#5625: the
-// hub does not filter them, "alice is now alice" is noise, legacy parity).
-func lanChatRenameEvent(oldNick, newNick string) (string, []any) {
-	if lanChatDisplay(oldNick) == lanChatDisplay(newNick) {
-		return "", nil
-	}
-	old := lanChatDisplay(oldNick)
-	if old == "" {
-		old = "(unknown)"
-	}
-	nick := lanChatDisplay(newNick)
-	if nick == "" {
-		nick = "(unknown)"
-	}
-	return lanChatRenameTemplate, []any{old, nick}
-}
+// The LAN chat rows the legacy chat buffer still shows (internal/tui/lanchat_panel.go
+// at 850ae9aea) as templates plus their args: the delivery receipts. The shell
+// translates the template (zh) and fills it (tui2 InboundLANChatEventf), so
+// the receipt rows are not English-only (#6219 review); the English text
+// stays byte-identical to the legacy wording. The presence rows the legacy
+// buffer also carried ("X is online (from host)", "X went offline", "X is now
+// known as Y") are gone: the startup burst and the seats' flapping drowned
+// the conversation (owner decision, 2026-12-26) - the roster in /lanchat and
+// the status bar's peer count show who is on the LAN.
 
 // lanChatReceiptEvent is a delivery receipt as a template plus its args, the
 // way the legacy chat buffer showed it; "" for receipts that are not shown

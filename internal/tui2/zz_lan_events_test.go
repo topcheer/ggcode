@@ -178,26 +178,30 @@ func TestOnTurnFinishedReportsOutcome(t *testing.T) {
 // A host that composes a row from a template hands the template and its args
 // to InboundLANChatEventf: the shell translates the template in its language
 // (the zh catalog keys on the English wording) and fills it, so a zh shell
-// renders zh receipt and presence rows while the English shell renders the
-// legacy text unchanged; an empty template records nothing (#6219 review).
+// renders zh receipt rows while the English shell renders the legacy text
+// unchanged; an empty template records nothing (#6219 review). The presence
+// rows (online / offline / rename) are no longer forwarded by the host and
+// their catalog keys are gone: in a zh shell such a template now passes
+// through in English, which pins the removal (owner decision, 2026-12-26).
 func TestLANChatEventfTranslatesTheTemplate(t *testing.T) {
 	inbox := &fakeLANInbox{}
 	sh, app, _ := newLANInboxShell(t, inbox)
 	sh.InboundLANChatEventf("  [delivered] %s from %s", "abcd1234", "alice")
-	sh.InboundLANChatEventf("[LAN Chat] %s is now known as %s", "alice", "alice2")
+	sh.InboundLANChatEventf("  [rejected] %s from %s: %s", "abcd1235", "bob", "busy")
 	sh.InboundLANChatEventf("", "ignored")
 	waitForUI(t, app, "en events recorded", func() bool { return len(sh.lanChatEvents) == 2 })
 	events := uiEval(t, app, func() []string { return append([]string(nil), sh.lanChatEvents...) })
-	if want := "[delivered] abcd1234 from alice|[LAN Chat] alice is now known as alice2"; strings.Join(events, "|") != want {
+	if want := "[delivered] abcd1234 from alice|[rejected] abcd1235 from bob: busy"; strings.Join(events, "|") != want {
 		t.Fatalf("en events = %q, want %q", events, want)
 	}
 	uiEval(t, app, func() bool { sh.SetLanguage("zh"); return true })
 	sh.InboundLANChatEventf("  [delivered] %s from %s", "abcd1234", "alice")
 	sh.InboundLANChatEventf("[LAN Chat] %s is now known as %s", "alice", "alice2")
 	sh.InboundLANChatEventf("[LAN Chat] %s went offline", "bob")
-	waitForUI(t, app, "zh events recorded", func() bool { return len(sh.lanChatEvents) == 5 })
+	sh.InboundLANChatEventf("[LAN Chat] %s is online (from %s)%s", "carol", "10.0.0.5", "")
+	waitForUI(t, app, "zh events recorded", func() bool { return len(sh.lanChatEvents) == 6 })
 	events = uiEval(t, app, func() []string { return append([]string(nil), sh.lanChatEvents...) })
-	if want := "[已送达] abcd1234 来自 alice|[局域网聊天] alice 现在称为 alice2|[局域网聊天] bob 已离线"; strings.Join(events[2:], "|") != want {
+	if want := "[已送达] abcd1234 来自 alice|[LAN Chat] alice is now known as alice2|[LAN Chat] bob went offline|[LAN Chat] carol is online (from 10.0.0.5)"; strings.Join(events[2:], "|") != want {
 		t.Fatalf("zh events = %q, want %q", events[2:], want)
 	}
 }
