@@ -510,10 +510,30 @@ func (s *Shell) projectAllowsTool(toolName string) bool {
 	return s.projectAllows[toolName]
 }
 
+// resetProjectAllows drops the session-wide "allow" memory: the dialog
+// promises "until the session ends", so a new session and a session switch
+// start with a clean slate instead of carrying the previous session's grants.
+func (s *Shell) resetProjectAllows() {
+	s.projectAllowsMu.Lock()
+	s.projectAllows = nil
+	s.projectAllowsMu.Unlock()
+}
+
+// approvalFloorBlocks reports whether the backend's permission policy keeps a
+// dangerous floor for this call (ApprovalFloor). Session-wide grants never
+// apply to it: one `p` on an earlier run_command must not let an extremely
+// dangerous command run silently later, audited as user-approved.
+func (s *Shell) approvalFloorBlocks(toolName, input string) bool {
+	if floor, ok := s.backend.(ApprovalFloor); ok {
+		return floor.BlocksAlwaysApprove(toolName, input)
+	}
+	return false
+}
+
 // requestApproval blocks the calling backend goroutine until the user resolves
 // the permission modal or the run context is cancelled.
 func (s *Shell) requestApproval(ctx context.Context, toolName, input string) permission.Decision {
-	if s.projectAllowsTool(toolName) {
+	if s.projectAllowsTool(toolName) && !s.approvalFloorBlocks(toolName, input) {
 		return permission.Allow
 	}
 	id := fmt.Sprintf("approval-%d", s.approvalID.Add(1))
@@ -706,44 +726,11 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 	})
 	dlg.Body.AddChild(hint.Node)
 
-	addDialogActionList(dlg.Body, "approval", s.trUI("Actions"), []dialogAction{
-		{
-			Label: s.trUI("Allow once [y]"),
-			Desc:  s.trUI("Run this tool one time."),
-			Style: core.Style{Fg: th.Bg, Bg: th.Success, Bold: true},
-			Hover: core.Style{Fg: th.Bg, Bg: th.Success, Bold: true, Reverse: true},
-			OnClick: func() {
-				s.resolveApproval(id, permission.Allow, approvalOnce)
-			},
-		},
-		{
-			Label: s.trUI("Always allow [a]"),
-			Desc:  s.trUI("Save a rule (command prefix for shell commands) in permission_rules.json."),
-			Style: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
-			Hover: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
-			OnClick: func() {
-				s.resolveApproval(id, permission.Allow, approvalToolAlways)
-			},
-		},
-		{
-			Label: s.trUI("Allow for this session [p]"),
-			Desc:  s.trUI("Remember this tool until the session ends (not saved)."),
-			Style: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true},
-			Hover: core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true},
-			OnClick: func() {
-				s.resolveApproval(id, permission.Allow, approvalProjectAlways)
-			},
-		},
-		{
-			Label: s.trUI("Deny [n]"),
-			Desc:  s.trUI("Do not run this tool."),
-			Style: core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true},
-			Hover: core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true, Reverse: true},
-			OnClick: func() {
-				s.resolveApproval(id, permission.Deny, approvalOnce)
-			},
-		},
-	}, th)
+	addDialogActionList(dlg.Body, "approval", s.trUI("Actions"), s.approvalActions(toolName, input, func(scope approvalScope) {
+		s.resolveApproval(id, permission.Allow, scope)
+	}, func() {
+		s.resolveApproval(id, permission.Deny, approvalOnce)
+	}), th)
 	dlg.Footer.AddChild(widgets.NewText("approval.footer", widgets.TextOptions{
 		Text:  s.trUI("esc deny · enter allow"),
 		Style: core.Style{Fg: th.Muted},
@@ -771,8 +758,12 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 				s.resolveApproval(id, permission.Allow, approvalToolAlways)
 				return true
 			case 'p', 'P':
-				s.resolveApproval(id, permission.Allow, approvalProjectAlways)
-				return true
+				// The session-wide grant is not offered for a call on the policy's
+				// dangerous floor (it would not apply to it anyway).
+				if !s.approvalFloorBlocks(toolName, input) {
+					s.resolveApproval(id, permission.Allow, approvalProjectAlways)
+					return true
+				}
 			case 'n', 'N':
 				s.resolveApproval(id, permission.Deny, approvalOnce)
 				return true
@@ -803,6 +794,48 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		cleanup()
 		dlg.Close()
 	}
+}
+
+// approvalActions builds the approval dialog's action list. The session-wide
+// "allow" is offered only for calls that are not on the policy's dangerous
+// floor (ApprovalFloor): it would never apply to those, so offering it would
+// promise a silence the shell does not deliver.
+func (s *Shell) approvalActions(toolName, input string, allow func(approvalScope), deny func()) []dialogAction {
+	th := s.theme
+	success := core.Style{Fg: th.Bg, Bg: th.Success, Bold: true}
+	successHover := core.Style{Fg: th.Bg, Bg: th.Success, Bold: true, Reverse: true}
+	warn := core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true}
+	warnHover := core.Style{Fg: th.Bg, Bg: th.Warning, Bold: true, Reverse: true}
+	danger := core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true}
+	dangerHover := core.Style{Fg: th.Bg, Bg: th.Danger, Bold: true, Reverse: true}
+	actions := []dialogAction{
+		{
+			Label: s.trUI("Allow once [y]"),
+			Desc:  s.trUI("Run this tool one time."),
+			Style: success, Hover: successHover,
+			OnClick: func() { allow(approvalOnce) },
+		},
+		{
+			Label: s.trUI("Always allow [a]"),
+			Desc:  s.trUI("Save a rule (command prefix for shell commands) in permission_rules.json."),
+			Style: warn, Hover: warnHover,
+			OnClick: func() { allow(approvalToolAlways) },
+		},
+	}
+	if !s.approvalFloorBlocks(toolName, input) {
+		actions = append(actions, dialogAction{
+			Label: s.trUI("Allow for this session [p]"),
+			Desc:  s.trUI("Remember this tool until the session ends (not saved)."),
+			Style: warn, Hover: warnHover,
+			OnClick: func() { allow(approvalProjectAlways) },
+		})
+	}
+	return append(actions, dialogAction{
+		Label: s.trUI("Deny [n]"),
+		Desc:  s.trUI("Do not run this tool."),
+		Style: danger, Hover: dangerHover,
+		OnClick: deny,
+	})
 }
 
 func (s *Shell) resolveApproval(id string, decision permission.Decision, scope approvalScope) {

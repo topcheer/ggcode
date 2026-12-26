@@ -3139,6 +3139,14 @@ func (s *Shell) SetSessions(list []SessionSummary, activeID string) {
 	if s.activeSess == "" {
 		s.activeSess = s.sessions[0].ID
 	}
+	// The session-wide "allow" memory belongs to the session it was granted in
+	// ("until the session ends"). Installing another active id is a session
+	// switch whichever host callback asked for it (/new, a branch switch, the
+	// replacement after a delete), so it starts clean exactly like
+	// selectSession; a same-id refresh (list reload, pin, model switch) keeps it.
+	if s.activeSess != prev {
+		s.resetProjectAllows()
+	}
 	// A real switch changes the provider the usage row must describe; probe
 	// it now rather than at the next tick (a restored session bound to another
 	// vendor showed the previous one's quota for up to a minute).
@@ -3352,6 +3360,9 @@ func (s *Shell) selectSession(id string, allowOverlay bool) bool {
 	s.lastSelectErr = nil
 	s.restoreDraftForSession(id)
 	s.clearSidebarFilter(false)
+	// The session-wide "allow" memory belongs to the session it was granted
+	// in ("until the session ends").
+	s.resetProjectAllows()
 	return true
 }
 
@@ -3373,6 +3384,8 @@ func (s *Shell) NewSession() {
 		s.pendingImages = nil
 		s.composer.SetValue("")
 		s.clearSidebarFilter(false)
+		// The host installs the fresh session through SetSessions, which drops
+		// the previous session's grants when the active id changes.
 		s.opts.OnNewSession()
 		return
 	}
@@ -3382,6 +3395,7 @@ func (s *Shell) NewSession() {
 	s.sessions = append(s.sessions, SessionSummary{ID: id, Title: title, Detail: s.sessionDetail(), UpdatedAt: time.Now()})
 	s.activeSess = id
 	s.ClearTranscript()
+	s.resetProjectAllows()
 	s.lastPrompt = ""
 	s.history = nil
 	// A fresh session owns a fresh todo list; the sidebar section hides with
@@ -3679,10 +3693,24 @@ func (s *Shell) Workspace() string {
 }
 
 // TerminalTitle returns the static terminal title for a workspace and model.
+// sanitizeTitlePart strips control characters (C0, DEL, C1) from a title
+// component: the title reaches the terminal as an OSC 2 string, where an ESC
+// or BEL inside a directory name could inject sequences (title spoofing, OSC 8
+// links, OSC 52 on lenient terminals). The cell buffer is safe; this is the
+// only bypass.
+func sanitizeTitlePart(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 // The title deliberately ignores activity so terminal tabs stay stable; it
 // only tracks the workspace/model context.
 func TerminalTitle(workspace, model string) string {
-	workspace = strings.TrimSpace(workspace)
+	workspace = sanitizeTitlePart(strings.TrimSpace(workspace))
 	if workspace != "" {
 		workspace = strings.TrimSpace(filepath.Base(filepath.Clean(workspace)))
 	}
@@ -3690,7 +3718,7 @@ func TerminalTitle(workspace, model string) string {
 	case "", ".", string(filepath.Separator):
 		workspace = ""
 	}
-	model = strings.TrimSpace(model)
+	model = sanitizeTitlePart(strings.TrimSpace(model))
 	switch {
 	case workspace != "" && model != "":
 		return workspace + " [" + model + "]"

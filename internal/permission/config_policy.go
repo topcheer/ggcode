@@ -289,10 +289,30 @@ func (p *ConfigPolicy) IsDangerous(command string) bool {
 	return p.dangerousDetector().IsDangerous(command)
 }
 
+// BlocksAutoApprove reports whether a grant must not answer this call silently
+// (the learned "always allow" patterns, the TUI's session-wide `p`): the
+// dangerous floor for commands - dangerous or exfiltrating commands, redirects
+// into sensitive paths - and the sensitive-path write gate. These are the
+// predicates Check applies in supervised/auto mode, so the floor is never
+// narrower than the dialog Check would have opened.
 func (p *ConfigPolicy) BlocksAutoApprove(toolName string, input json.RawMessage) bool {
 	if isCommandTool(toolName) {
 		for _, cmd := range extractCommandsForTool(toolName, input) {
 			if p.dangerousDetector().IsDangerous(cmd) || IsNetworkExfiltrate(cmd) {
+				return true
+			}
+			for _, tgt := range extractRedirectTargets(cmd) {
+				if isSensitivePath(expandTilde(tgt)) {
+					debug.Log("permission", "redirect to sensitive path kept from auto-approve")
+					return true
+				}
+			}
+		}
+	}
+	if isWriteFileTool(toolName) {
+		for _, path := range extractFilePaths(input) {
+			if path != "" && isSensitivePath(expandTilde(path)) {
+				debug.Log("permission", "write to sensitive path kept from auto-approve")
 				return true
 			}
 		}

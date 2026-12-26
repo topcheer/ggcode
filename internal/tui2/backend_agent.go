@@ -2,6 +2,7 @@ package tui2
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -523,6 +524,21 @@ func (b *AgentBackend) AllowToolAlways(toolName, input string) string {
 		persistPermissionRules(cp)
 	}
 	return toolName
+}
+
+// BlocksAlwaysApprove reports whether the policy's dangerous floor applies to
+// this call (ApprovalFloor): the shell's session-wide "allow" memory must not
+// answer such calls without the dialog, exactly as the learned-approval path
+// refuses to auto-approve them (agent_tool.go, BlocksAutoApprove).
+func (b *AgentBackend) BlocksAlwaysApprove(toolName, input string) bool {
+	pol := b.policy
+	if pol == nil && b.ag != nil {
+		pol = b.ag.PermissionPolicy()
+	}
+	if pol == nil {
+		return false
+	}
+	return pol.BlocksAutoApprove(toolName, json.RawMessage(input))
 }
 
 // persistPermissionRules writes the live overrides and command patterns to
