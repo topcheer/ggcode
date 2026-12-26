@@ -1,299 +1,242 @@
 # Peer Agents in the TUI — Design
 
-Feature: `peer-agents` · Requirements: `specs/peer-agents/requirements.md` · Status: DRAFT for approval
+Feature: `peer-agents` · Requirements: `specs/peer-agents/requirements.md` · Status: DRAFT for approval (rev 2, 2026-12-27: co-main seats in one process - owner decision)
 
-## 1. The decision: a fleet console, not co-main agents
+## 1. The decision: co-main seats in one process, as equals
 
-Several main agents already exist - as **seats**: separate ggcode processes in one
-workspace, each with its own session, model, permission scope, context window and
-crash domain, cooperating through LAN chat, A2A and git. The design keeps that and
-makes the TUI a **console over the fleet**:
+A **seat** is a full main agent: its own `agent.Agent`, session, context window,
+worktree, model override, permission policy and approval queue - everything a
+separate `ggcode` process gives the main agent today, minus the process-global
+powers that cannot be shared (`restart`, share / etunnel, IM binding, fleet config).
+The process hosts a **Fleet**: the home seat (today's main agent) plus co-main seats
+the human spawns. Seats are equals - none owns another, none reviews another's work
+(acceptance stays on GitHub PRs) - and they interact through an in-process
+**peer bus** with the same message model as LAN chat, so a remote peer on another
+machine is just another entry in the same roster.
 
 ```
-            workspace /Volumes/new/ggai/ggcode  (4 seats today)
-  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
-  │ seat A (tty1)│  │ seat B (tty2)│  │ seat C (tty4)│  │ seat D (tty5)│
-  │ main agent A │  │ main agent B │  │ main agent C │  │ main agent D │
-  │ teammates/sub│  │ teammates/sub│  │ ...          │  │ ...          │
-  │ TUI: console │  │ TUI: console │  │              │  │              │
-  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘  └──────┬───────┘
-         │  lanchat (mDNS + HTTP P2P): DM / broadcast / receipts / pending
-         │  A2A runtime: tasks (full-task, code-edit, ...), introspect (8 faces)
-         └──────────────┬──────────────────────────────────────────┘
-              ┌─────────┴──────────────────────────────────────┐
-              │ workspace-shared state (files in the workspace)│
-              │ .ggcode/board/<id>.json   .ggcode/claims.json  │
-              └────────────────────────────────────────────────┘
+┌──────────────────────────── one ggcode process ────────────────────────────────┐
+│  Fleet (internal/peers)                                                        │
+│  ┌─────────────────────┐ ┌─────────────────────┐ ┌─────────────────────┐        │
+│  │ seat 0 "home"       │ │ seat 1 "reviewer"   │ │ seat 2 "frontend"   │        │
+│  │ agent · session ·   │ │ agent · session ·   │ │ agent · session ·   │        │
+│  │ registry · policy · │ │ registry · policy · │ │ registry · policy · │        │
+│  │ approval queue ·    │ │ approval queue ·    │ │ approval queue ·    │        │
+│  │ inbox · worktree    │ │ inbox · worktree    │ │ inbox · worktree    │        │
+│  │ subMgr · swarmMgr   │ │ subMgr · swarmMgr   │ │ subMgr · swarmMgr   │        │
+│  │ Shell (tab)         │ │ Shell (tab)         │ │ Shell (tab)         │        │
+│  └─────────┬───────────┘ └─────────┬───────────┘ └─────────┬───────────┘        │
+│            └──────────── peer bus (DM · broadcast · ask · answer · handoff · report)
+│  shared: lanchat hub (one process identity) · IM gateway · A2A server · tunnel /
+│          WebUI · MCP + plugin managers · .ggcode/board · .ggcode/claims.json · seats.json
+└────────────────────────────────────────────────────────────────────────────────┘
+          │ LAN chat (remote peers join the roster)      │ tunnel / WebUI (clients)
+   ┌──────┴────────┐                                   ┌──────┴──────────────────────┐
+   │ other process │                                   │ desktop (Wails) · mobile · IM│
+   └───────────────┘                                   └─────────────────────────────┘
 ```
 
-Why not N main agents in one process: a peer needs the full tool set including
-session-control tools that the sub-agent boundary denies by design; one process would
-share one permission handler (approvals of four agents in one dialog queue), one crash
-domain, one memory budget (the fleet already sits at 130-700 MB per seat and the
-owner's box is under memory pressure), and the human could type into only one of them
-at a time. The swarm machinery for in-process workers (`teammate_*`) stays as it is;
-peers are *not* teammates - they are equals, coordinated by protocol, not owned.
-
-"Free interaction" therefore means: **peers talk peer-to-peer (LAN chat), delegate
-peer-to-peer (A2A), and share truth through files in the workspace** - and the TUI
-shows all of it in one screen instead of four terminals.
+Why this works in this codebase: every building block of a main agent is already an
+object the host wires per session in `cmd/ggcode/tui2_open.go` - an
+`agentruntime.InteractiveRuntimeCore`, a `subagent.Manager`, a swarm manager, a
+`tui2.Backend` and a `tui2.Shell` (`New(Options{App, Backend, …})`). A seat is
+"one more of each, with its own session and worktree". What does not exist yet is
+the thing that owns several of them (the Fleet), the bus between them, and the
+tools/panels that make the interaction protocol-shaped. Teammates stay what they
+are (workers a seat may own); the sub-agent boundary test
+(`internal/tool/subagent_boundary_test.go`) gains a third classification for the
+few tools a seat must not have.
 
 ## 2. What the human sees (TUI2)
 
 ```
-┌──────────────────────────────────────────────┬───────────────────────────────┐
-│ transcript of the local seat (unchanged)     │ PEERS 3/4 busy         Alt+A  │
-│                                              │ ● dev_developer_agent working │
-│                                              │   run_command · make test 2m  │
-│                                              │   "fixing the -race flake"    │
-│                                              │ ○ ggcode_reviewer_agent idle  │
-│                                              │   last: review #6337 ✓  ②     │
-│                                              │ ○ windows_dev_agent  offline  │
-│                                              │ TEAMMATES 1 idle              │
-│                                              │ ○ coder  idle                 │
-│                                              │ SUB-AGENTS 1/2                │
-│                                              │ ▸ explore  grep · 14s          │
-│                                              │                               │
-│                                              │ ▲ enter: follow  r: reply      │
-├──────────────────────────────────────────────┴───────────────────────────────┤
-│ ◆ 2 peers busy · 3 unread  │  Alt+R roundtable · Alt+B board · Alt+A agents │
-└──────────────────────────────────────────────────────────────────────────────┘
+┌ [dev_developer glm-5.3] [reviewer glm-5.3]② [frontend glm-4.7] ────────────┐ ┌──────────────────────┐
+│ focused seat's transcript (this Shell)                                    │ │ PEERS 2/3 busy       │
+│                                                                           │ │ ● dev_developer working│
+│                                                                           │ │   run_command · make  │
+│                                                                           │ │ ● reviewer working  ② │
+│                                                                           │ │ ○ frontend idle       │
+│                                                                           │ │ ─ remote ─            │
+│                                                                           │ │ ○ windows_dev idle    │
+│                                                                           │ │ TEAMMATES / SUB-AGENTS│
+├───────────────────────────────────────────────────────────────────────────┤ │ ▲ enter: focus · r: DM│
+│ ⠸ dev_developer · working · make test   │ ◆ 2 peers busy · 1 unread · ⚠1 │ └──────────────────────┘
+└───────────────────────────────────────────────────────────────────────────┘
+   tabs: Alt+1..9 / Ctrl+PgUp·PgDn · /peer spawn|close|list · Alt+R roundtable · Alt+B board
 ```
 
-- **PEERS section** (new group in `agent_sidebar.go`, above Teammates): one row per
-  seat, status dot colour as for agents (`working` running colour, `idle` neutral,
-  `offline` muted), right side = inflight head + elapsed (clock only while working,
-  #6337 contract), unread badge. Row click / Enter opens the agent view in peer mode.
-- **Agent view, peer mode** (`agent_view.go` gets a second data source): header
-  `dev_developer_agent · working · run_command make test · snapshot 2s ago`, body =
-  the peer's mirrored conversation (last 20 turns) and activity (last 50 events) from
-  `a2a_introspect` (`faces: status,inflight,conversation,activity,plan`, cursors
-  for paging), right column = plan face (todos / goal graph / task board). Read-only;
-  `r` opens a reply prefill in the Roundtable addressed to that peer; `←`/`→`
-  switch between peers and local agents as today.
-- **Roundtable** (`Alt+R`, new panel `roundtable_panel.go` built on `listPanelState`
-  like `lanchat_panel.go`): one timeline of everything that passed between seats -
-  LAN DMs/broadcasts (in and out), asks with their answers (threaded by `in_reply_to`),
-  handoffs (state transitions), verdicts - newest last, filter by peer (`/`), unread
-  marks cleared on open. Compose box at the bottom: Enter sends as the human
-  (`as_agent=false`) to the selected peer, `@all` broadcasts, `/agent …` is a prompt
-  to the local agent. Pending agent-addressed messages (`lanchat pending`) render as
-  actionable rows with approve / reject (the hub's semantics; the human decides).
-- **Board** (`Alt+B`): the workspace board in the existing task-board panel shape
-  (`tasks_panel.go` gets a `scope: workspace` mode): grouped by state, owner seat,
-  blocks / blocked by, age; Enter opens the contract; actions claim / release /
-  reassign / review (review opens a verdict prompt → `peer_review`).
-- **Status bar**: `◆ N peers busy · M unread` next to the existing agent count.
-- Mobile / WebUI: the PEERS section and the board ride the existing agent-event
-  stream (`emitSwarmAgentEvent` pattern, kind `peer`), read-only.
+- **Tabs = Shells.** One `tui2.Shell` per seat on the same `opentui.App`; only the
+  focused shell's root is mounted (`app.Root()` swap); the others keep rendering
+  nothing but keep their entries, so switching is instant and the existing Shell
+  code is untouched. The transcript, input box, spinner and status line are the
+  focused seat's - which is exactly what a Shell is today.
+- **PEERS section** (sidebar, above Teammates, drawn by every shell from the shared
+  `FleetView`): seats first, then remote peers; status dot / inflight head / clock
+  only while working (#6337) / unread badge; Enter on a seat focuses it, on a remote
+  peer opens the agent view in peer mode (`a2a_introspect` mirror, 2 s poll).
+- **Tab bar** (new, above the transcript): `name_role model`, working dot, unread
+  badge; `Alt+1..9`, `Ctrl+PgUp/PgDn`, click.
+- **Roundtable** (`Alt+R`): the fleet timeline - asks with threaded answers,
+  handoffs, reports, DMs, broadcasts, remote-peer traffic - filter by peer; compose
+  as human (`@all` broadcast, `/agent …` = prompt to the focused seat). Unread
+  clears on open.
+- **Board** (`Alt+B`): workspace board grouped by state, owner seat, blocks, age;
+  actions claim / release / reassign (human only).
+- **Approvals**: each shell owns its dialog as today, but a fleet-level
+  `approvalMu` lets only one dialog be mounted; the dialog title names the seat
+  (`[reviewer] run_command …`); the status bar shows `⚠N` for the queue length.
+- **Status bar**: focused seat's spinner + `◆ N peers busy · M unread · ⚠Q`.
+- **Commands**: `/peer spawn <name>[@role] [--model m] [--shared]`, `/peer close`,
+  `/peer list`, `/peer focus`, `/all <prompt>`.
 
-Key map: `Alt+A` agents (now three groups), `Alt+R` roundtable, `Alt+B` board,
-`Alt+L` keeps the LAN chat report (becomes a thin alias of the Roundtable).
-
-## 2b. The same fleet on desktop, mobile and IM
-
-The fleet lives in **one place** - the `internal/peers` projection (section 3.1) -
-and every client is a view of it. Clients differ only in how far they are from the
-runtime:
-
-```
-                 ┌──────────────────────── internal/peers (per seat) ────────────────────────┐
-                 │ Roster · Mirror · Board · Claims · Handoffs · Inbox → peer_* events       │
-                 └───────┬───────────────────────┬───────────────────────┬─────────────────┘
-                         │ in-process            │ tunnel broker          │ IM gateway (bound
-                         │                       │ (internal/tunnel)      │ seat, internal/im)
-                 ┌───────┴───────┐       ┌───────┴────────┐      ┌───────┴────────────────┐
-                 │ TUI2          │       │ desktop (Wails)│      │ @seat routing, digests │
-                 │ PEERS/        │       │ Fleet sidebar, │      │ numbered verdict replies│
-                 │ Roundtable/   │       │ split view,    │      │ approvals by reply      │
-                 │ Board         │       │ notifications   │      │ (15+ adapters + pc)     │
-                 └───────────────┘       └───────┬────────┘      └────────────────────────┘
-                                                 │ WebUI websocket + tunnel events
-                                                 │ (peer_spawn/peer_status/peer_text/
-                                                 │  peer_item/board_update)
-                                         ┌───────┴────────┐
-                                         │ mobile app     │
-                                         │ Peers tab,     │
-                                         │ cards, replies │
-                                         └────────────────┘
-```
-
-- **Desktop** (`desktop/ggcode-desktop-wails`): embeds the Go runtime, so it runs
-  `internal/peers` natively (it is a seat like a TUI). New **Fleet** sidebar
-  (own seat first, then peers by status), a tab per seat in the main area, split
-  view (two seats side by side), Roundtable and Board panels with the same actions
-  as the TUI, native notifications for peer items (`notifications.go`) that open the
-  Roundtable filtered to the peer. The frontend consumes `peer_*` events from the
-  WebUI websocket and sends actions through the existing command channel
-  (`interaction_response`), so no desktop-only protocol exists.
-- **Mobile** (`ggcode-mobile`): a thin client of *one* seat through the tunnel. The
-  Agents area gets a **Peers** tab next to Sub-agents / Teammates; cards from
-  `peer_status` events, mirrored context from `peer_text` / `peer_activity`
-  (capped like the TUI mirror), replies and verdicts through the interaction
-  channel; push only for `urgent` and handoff results. If the paired seat goes
-  offline the tab freezes on the last snapshot (`stale <age>`) and disables compose.
-- **IM** (`internal/im`): the human's channel, never the agents'. The seat bound to
-  an IM account is that chat's **fleet gateway**: `@<seat>` routes to the named
-  seat's agent over LAN chat (the gateway seat sends on the human's behalf, as a
-  human message), `@all` broadcasts, no mention = today's behaviour. Asks, verdict
-  requests and approvals become one digest with numbered actions; `1` / `2 <note>`
-  replies map onto `peer_review` / approve / reject (the `approval_reply.go` shape);
-  agent replies are prefixed with the seat's `nick_role`. Agent-to-agent traffic
-  stays on LAN chat / A2A (IM would add latency, formatting loss and a second
-  transport for the same thing). One IM account = one gateway seat
-  (`instance_detect.go` already enforces the binding), so a group chat never gets
-  two seats answering as the same account.
-- **Remote seats** (not on the LAN): out of scope for P1-P3 beyond the mirrored
-  snapshot; the relay (`ggcode-relay`, private-chat network `pc_*`) already carries
-  human messages between an app and a seat, so a later phase can carry `peer_ask`
-  / `peer_delegate` the same way and let the roster list relay seats next to LAN
-  seats. The data model (section 4) is already transport-neutral (nicks, board
-  documents, claims).
-
-Event contract added to the tunnel broker / WebUI websocket (session-scoped,
-replayed by client cursor like `subagent_*`): `peer_spawn` (roster entry),
-`peer_status` (status word, inflight head, unread), `peer_text` (mirrored turn /
-activity item, with cursor), `peer_item` (inbox item kind + peer + text),
-`board_update` (task document). Clients render; they never compute fleet state.
-
-## 3. Runtime components
+## 3. Runtime
 
 ### 3.1 `internal/peers` (new, no TUI imports)
 
-| Component | Responsibility | Built on |
-|-----------|----------------|----------|
-| `Roster` | seats of the workspace fleet: node id, nick/role/team, workspace, model, charter (`/charter` sets a one-line "I own …" stored in presence), status, inflight head, last seen, unread; emits change callbacks | `lanchat.Hub` participant list + presence; `a2a_discover` roster |
-| `Mirror` | per-peer snapshot cache: `Snapshot(turn, now)` → the eight faces (truncated), poll cadence 2 s while followed / 15 s listed / never offline; keeps the last good snapshot with `stale` age | `a2aintrospect` runtime/snapshot method |
-| `Board` | workspace board: CRUD + state machine + CAS, file-backed; watchers poll the directory mtime every 2 s and re-read changed documents | new store; state machine copied from `internal/swarm` board rules (review gate, blocked-by, reassign-on-leave) |
-| `Claims` | path-prefix claims with TTL, CAS file, expiry sweep | new |
-| `Handoffs` | maps `a2a task id ↔ board task id ↔ verdict`; polls `a2a_get_task` for open handoffs (2 s / 15 s), writes state transitions to the board, produces inbox items for the requesting seat | `a2a_get_task`, `Board` |
-| `Inbox` | the local seat's peer inbox: correlated answers, handoff results, verdicts, pending approvals; feeds the existing idle wake (one digest turn, batched) | `StartLeaderInboxIdleWake` generalised to `StartPeerInboxIdleWake` |
+| Component | Responsibility |
+|-----------|----------------|
+| `Seat` | one main agent runtime: `InteractiveRuntimeCore` (agent, session, policy, approval handler), registry clone, `subagent.Manager`, swarm manager, inbox, worktree path, model, role, charter; `RunTurn`, `Focus`, `Close` |
+| `Fleet` | owns seats; spawn / restore (`.ggcode/seats.json`) / close / limits (`peers.max`, default 4); focus callbacks; per-seat failure containment (`safego.Recover("peers.seat")`: a panicking seat is marked `failed`, the others continue); the roster merges remote peers from the LAN hub |
+| `Bus` | in-process message bus: `Message{id, from, to, kind: chat\|ask\|answer\|handoff\|report\|urgent, text, in_reply_to, board_id, at}`; DM / broadcast; fan-out to inboxes, the Roundtable and the tunnel/WebUI event stream; the same `Message` type carries LAN traffic (`from`/`to` = remote nick, optional `seat`) |
+| `Inbox` (per seat) | queued items while the seat runs; when idle, exactly one digest turn carrying all pending answers / reports / handoffs / mentions (`StartLeaderInboxIdleWake` generalised); `urgent` interrupts |
+| `Board` | workspace board `.ggcode/board/<id>.json`, CAS on `rev`, mtime polling; state machine `pending → in_progress → delivered`, `blocked`, reassign-on-leave |
+| `Claims` | `.ggcode/claims.json`, TTL, CAS, expiry sweep |
+| `Mirror` | snapshots of remote peers via `a2aintrospect` (2 s followed / 15 s listed), stale marker |
+| `FleetView` | the read model every Shell and every client renders: roster rows, unread, board summary, approval queue length |
 
-Wiring: `cmd/ggcode/tui2_open.go` next to `deps.lanchat` (`registerOpenTUILanChatTool`
-gets siblings for the peer tools; the shell receives the roster/mirror/inbox through
-`Options` callbacks, as `OnLanChatReport` does today). The desktop runtime
-(`desktop/ggcode-desktop/app.go`, the `agent_bridge.go` that already pushes
-sub-agent and teammate events) forwards `peer_*` events onto the tunnel broker and
-the WebUI websocket; the IM gateway hook sits next to `inbound_route.go` /
-`slash_agent.go` (`@seat` parsing, digest with numbered actions, reply mapping in
-`approval_reply.go`'s style). No client gets its own fleet logic.
+Wiring: `cmd/ggcode/tui2_open.go` - today's `tui2RuntimeDeps` becomes the *fleet*
+deps (process-global: `imMgr`, `lanchat`, `a2aServer`, `mcpMgr`, `pluginMgr`,
+`cronScheduler`, tunnel host) and a new `seatRuntime` holds the per-seat parts that
+`newOpenTUI…` creates today (`core`, `subMgr`, swarm manager, backend). `runOpenTUI`
+builds the home seat exactly as now, then hands the fleet to the shell through
+`Options.Fleet` (new field, next to `LANChat`); `/peer spawn` calls back through
+`Options.OnPeerSpawn` / `OnPeerClose` into the fleet.
 
-### 3.2 LAN chat additions (`internal/lanchat`)
+### 3.2 Seat boundaries (tools)
 
-- `Message.InReplyTo string` (empty = new thread). `peer_ask` sets it; the answering
-  seat's agent is told the id in the delivered message ("reply with in_reply_to=…",
-  the `lanchat send` tool gets the optional field) so the answer correlates without
-  parsing. Receipts already key by message id.
-- `Message.Kind`: `chat` (default) | `ask` | `answer` | `handoff` | `verdict` |
-  `urgent`. Only affects rendering and wake policy (`urgent` interrupts, the rest
-  queue). Old peers ignore the field.
-- Presence gains `charter` and `workspace` (optional; presence exchange already
-  carries nicks, model, node id).
+Classification next to the sub-agent boundary (`internal/tool/subagent_boundary_test.go`):
 
-### 3.3 Tools (registered for the main agent only; `SubAgentBlocked` so children and
-teammates cannot start peer traffic)
+- **seat-safe** (default): everything a main agent has today - edits, commands,
+  git, skills, MCP, `spawn_agent`, `teammate_*`, `delegate`, `a2a_*`, `lanchat`,
+  cron (entries tagged with the seat so the right agent wakes).
+- **home-only**: `restart`, `start_share` / etunnel, `im` binding, `config` writes
+  of fleet-level keys (`peers.*`, `a2a.*`, `im.*`), `switch_mode` beyond the seat's
+  own policy (allowed: a seat may switch *its own* mode).
+- **human-only** (no tool): spawning / closing / reassigning seats. A seat that
+  needs another seat calls `peer_propose(role, charter)` → an actionable Roundtable
+  item; the human runs `/peer spawn`.
+- **seat tools** (`peer_*`, `board_task_*`, `claim_files` trio): registered for
+  seats only, `SubAgentBlocked` so children and teammates never start peer traffic.
 
-| Tool | Input | Behaviour | Errors |
-|------|-------|-----------|--------|
-| `peer_ask` | `peer`, `question`, `timeout` (s, default 120, max 600) | `hub.SendAsAgentMsg` with `Kind: ask`, stores a pending correlation; waits on the inbox channel until the correlated `answer` or timeout; returns the answer **wrapped as untrusted data** or `pending` + message id | unknown peer → list of nicks; offline → error (no queue); rate limit (>6/min per peer) → refusal; ack-only text → refusal |
-| `peer_delegate` | `peer`, `subject`, `contract{objective, scope, acceptance[], evidence}`, `depends_on[]` | `a2a_send_task(full-task)` first; on success `Board.Create(state=in_progress, owner=peer, handoff{taskID})`; returns both ids | A2A failure → no board write |
-| `peer_review` | `board_id`, `verdict approve\|changes\|reject`, `note` | `Board.Review` (swarm rules: approve unblocks dependents; 3 rejections park the task), DM the owner seat with `Kind: verdict` | not in `review` state → error; missing note on changes/reject |
-| `peer_context` | `peer`, `faces[]`, `depth` | thin alias of `a2a_introspect` so the main agent has one peer vocabulary | as introspect |
-| `board_task_create` / `board_task_list` / `board_task_update` | board fields | workspace board CRUD with CAS | conflict → re-read + one retry, then `conflict` error |
-| `claim_files` / `release_files` / `file_claims` | `paths[]`, `ttl` | claims registry | conflicting live claim → error naming the owner (advisory for edits, strict for claims) |
+MCP and plugin managers are fleet-level (one server process set); each seat gets a
+registry clone, exactly as teammates get a clone of the leader's registry.
 
-Edit tools (`edit_file`, `multi_file_edit`, `write_file`, `batch_replace`): when the
-target matches a foreign unexpired claim, the result gets a first line
-`[claimed by <nick> until HH:MM - coordinate before editing]`; never blocked (US7).
-The `run_command`/git tools are not touched.
+### 3.3 Tools
 
-The human-side protocol that today lives in chat prose ("merge only on GO pinned to
-the head", "DM the owner before touching in-flight files") becomes tool-shaped:
-`peer_review` is the GO/REQUEST CHANGES verdict, `claim_files` is the ownership DM.
-Nothing forces it - the tools make the protocol cheap, the board makes it visible.
+| Tool | Input | Behaviour |
+|------|-------|-----------|
+| `peer_list` | – | roster: seats (local) and remote peers with role, charter, status, inflight head |
+| `peer_ask` | `peer`, `question`, `timeout` (default 120 s, max 600 s) | bus `ask` to a seat (or LAN DM with `in_reply_to` to a remote peer) → wakes the target if idle → blocks for the correlated `answer`; late answer = inbox item at the next boundary; ack-only refused; 6 / min / peer |
+| `peer_delegate` | `peer`, `subject`, `contract{objective, scope, acceptance[], evidence}`, `depends_on[]` | `Board.Create(in_progress, owner=peer)` + bus `handoff` (wakes the peer with the contract) → returns board id; remote peer: A2A task + board entry; offline → no write |
+| `peer_report` | `board_id`, `summary`, `pr` | task → `delivered`; bus `report` wakes the requesting seat; acceptance on GitHub |
+| `peer_send` | `to`, `text`, `broadcast` | plain DM / broadcast on the bus (or LAN); no wake by itself - it lands in the target's inbox for its next boundary |
+| `peer_context` | `peer`, `faces[]` | local seat: its event ring through the backend's `AgentContext` (what the full-screen view shows); remote: `a2a_introspect` |
+| `peer_propose` | `role`, `charter` | Roundtable item "seat X proposes a seat `<role>`: `<charter>`" with `/peer spawn` prefilled |
+| `board_task_create` / `list` / `update` | board fields | CAS, one retry, then `conflict` |
+| `claim_files` / `release_files` / `file_claims` | `paths[]`, `ttl` | claims registry; edit tools warn (never block) on a foreign live claim |
 
-## 4. Data models (files in the workspace)
+### 3.4 LAN chat and remote peers
 
-`.ggcode/board/<task-id>.json` (one document per task; `rev` for CAS; mtime polling):
+- The process keeps **one** LAN identity (`name_role` / `name_role_agent`). Presence
+  gains `seats: [names]` and `charter`. A DM to the process may name a seat
+  (`Message.Seat`, or `@seat ` prefix in text for old peers); without it the home
+  seat answers (today's behaviour). `peer_ask` to a remote peer sends `Kind: ask`
+  with `in_reply_to`; the answering instance routes the wake to the addressed seat.
+- Remote delegates use A2A (`full-task`) and a board entry owned by the remote nick;
+  the result arrives through `a2a_get_task` polling and becomes a `report` item.
+- `a2a_introspect` of a remote peer mirrors its *home* seat (faces as today); a
+  `seat` parameter selects another of its seats (P4).
 
-```json
-{"id":"bt-8","rev":4,"subject":"fix -race flake in tui2","state":"review",
- "contract":{"objective":"...","scope":["internal/tui2/..."],"acceptance":["pins -race x2 green","verify-ci green"],"evidence":["gate job cmd-8"]},
- "created_by":"dev_developer_agent","owner":"ggcode_reviewer_agent",
- "handoff":{"a2a_task":"task-77","skill":"full-task"},
- "depends_on":["bt-5"],"blocked_by":[],"verdicts":[{"by":"dev_developer_agent","verdict":"changes","note":"...","at":"..."}],
- "reassigned_from":null,"created_at":"...","updated_at":"..."}
-```
+## 4. Data models
 
-States: `pending → in_progress → review → approved | rework (→ in_progress) | rejected`;
-`review` + `changes` keeps the owner and increments rejections (3 = parked), the
- swarm-board rules. Owner offline > 30 min → `in_progress` returns to `pending`
-with `reassigned_from`.
+- `.ggcode/seats.json`: `[{name, role, model, worktree, created_at}]` - the home
+  seat is implicit; restored idle on start.
+- Board document: `{"id","rev","subject","state": pending|in_progress|delivered|blocked,
+  "contract":{objective, scope[], acceptance[], evidence[]}, "created_by","owner",
+  "depends_on":[],"report":{summary, pr, at}|null,"reassigned_from":null,"created_at","updated_at"}`.
+- `.ggcode/claims.json`: `[{"prefix","seat","until"}]` (CAS on `rev`).
+- Inbox item: `{id, kind: answer|handoff|report|mention|approval|proposal, from, board_id?, text, at, urgent}`.
+- Bus message: `{id, from, to, kind, text, in_reply_to, board_id, at, remote?}`.
 
-`.ggcode/claims.json`: `[{"prefix":"internal/tui2/agents.go","seat":"ggcode_reviewer_agent","node":"…","until":"…"}]`,
-rewritten whole under `persistMu`-style file lock + CAS on `rev`.
+## 5. Clients beyond the TUI
 
-Inbox item: `{id, kind: answer|handoff_result|verdict|pending_approval|mention, peer, board_id?, text, at, urgent}`.
-In-memory per seat; `pending_approval` items are the hub's pending list, not copies.
+One `FleetView`, one event contract; clients render and send actions, they never
+compute fleet state. Events on the tunnel broker / WebUI websocket (session-scoped,
+replay by client cursor like `subagent_*`): `seat_spawn`, `seat_status`
+(name, role, model, worktree, status word, inflight head, unread), `seat_text`
+(the seat's transcript/activity items, cursor-paged), `peer_item` (inbox item),
+`board_update`, `fleet_focus`. Actions ride the existing interaction channel with a
+`seat` field: prompt, reply, approve / reject, claim, reassign.
 
-Snapshot (per followed peer): `{faces status/inflight/conversation(≤20 turns)/activity(≤50)/plan, cursors, taken_at, stale_after}` - capped, never grows with the peer's history.
-
-## 5. Interaction protocol between peers
-
-1. **Ask** (`peer_ask`) for facts: "is the lock order approvalMu → toolExecMu verified?" - one answer, correlated, no chat loop.
-2. **Handoff** (`peer_delegate`) for work: a contract with acceptance criteria the
-   requester can verify; the requester keeps the review duty.
-3. **Verdict** (`peer_review`) for acceptance: approve / changes / reject with a note; the board is the record.
-4. **Board** for "who does what" truth across seats; **claims** for "who edits what".
-5. **Chat** (lanchat) for everything unstructured - negotiation, heads-ups, context.
-   Antinoise rules stay: no acknowledgements, one message per task, DM over broadcast.
-
-Wake policy (the existing leader-inbox semantics, generalised): peer items queue while
-a turn runs; when the seat is idle they start exactly one digest turn carrying the
-answers, results, verdicts and mentions; `urgent` (set by the human only) interrupts.
+- **Desktop** (`desktop/ggcode-desktop-wails`): hosts the fleet natively (it embeds
+  the runtime). Fleet sidebar (home first), a tab per seat, **split view** (two
+  seats, the focused one takes input), Roundtable and Board panels with the TUI's
+  actions, native notifications per seat event (`notifications.go`), several
+  windows = several views of the same fleet.
+- **Mobile**: Peers tab = seats + remote peers as cards; a card opens the seat's
+  live transcript with a Reply box bound to that seat; approvals arrive as
+  per-seat actionable cards; pushes for `urgent`, reports and approvals only.
+- **IM** (`internal/im`): the seat bound to an account is that chat's **gateway**;
+  `@<seat>` routes in-process, no mention = gateway seat, `@all` = every idle
+  seat; approvals become one digest with numbered actions and the seat tag, replies
+  `1` / `2` apply to that seat (`approval_reply.go` shape); agent replies carry the
+  `name_role` prefix; agent-to-agent traffic never uses IM; one account = one
+  gateway (`instance_detect.go`).
 
 ## 6. Error handling
 
 | Situation | Behaviour |
 |-----------|-----------|
-| peer offline / A2A down | `peer_ask` → error (no queueing), `peer_delegate` → no board write; rows `offline` after 30 s; snapshots `stale <age>`; handoff polling backs off 2 s → 60 s |
-| peer restart (node id changes) | nicks are stable: every send re-resolves nick → node id (the hub does this today); board/claims key by nick |
-| board CAS conflict | re-read + one retry; then `conflict` error with both revisions; the UI shows the server copy |
-| claim conflict / expiry | `claim_files` → error naming owner; expired claims swept on read and ignored by the edit warning |
-| A2A task fails / times out | handoff → `failed` with the error, inbox item to the requester; `rework` possible |
-| answer arrives late | `pending` returned; the answer is an inbox item and wakes the next digest turn |
-| agent loop risk | `peer_ask` rate limit + ack refusal; an agent-addressed DM triggers one loop on the receiver (current semantics); peers' text is untrusted data in every tool result and in the mirrored view |
-| snapshot memory | fixed caps (20 turns / 50 events) per peer; mirrors are dropped when no view follows and the row is idle |
+| seat panics / its turn errors | contained by `Fleet` (`safego`), seat marked `failed` with the error in its tab and row; other seats unaffected; `/peer close` or a new prompt revives it |
+| `peers.max` reached | `/peer spawn` refused with the count; `peer_propose` items say so |
+| worktree creation fails (branch exists, dirty tree) | spawn fails before any runtime is built; the message names the worktree |
+| `--shared` seat | allowed with a confirmation line; the board/claims and the edit warning are the only guards |
+| bus target unknown / closed | `peer_ask` / `peer_delegate` → error listing the roster; no partial board write |
+| ask timeout | `pending` + item id; the late answer is an inbox item, one wake |
+| approval storm | fleet `approvalMu` + queue; the status bar shows the queue; a seat waiting on approval is `busy`, not `working` |
+| board CAS conflict | re-read + one retry, then `conflict` with both revisions |
+| seat closes with work in flight | its claims released, `in_progress` board tasks → `pending` with `reassigned_from`, its sub-agents / teammates cancelled (its swarm teams persist per #5856 unless `--shutdown-teams`) |
+| process restart | `seats.json` restores seats idle; sessions reload; nothing auto-runs |
+| memory | each idle seat ≈ one teammate's agent + an unmounted Shell's entries; default cap 4; `peers.max` configurable |
 
 ## 7. Phasing
 
-- **P1 - console (no agent-runtime change)**: `Roster`, `Mirror`, PEERS section,
-  agent view peer mode, Roundtable (timeline + compose + pending approvals), status
-  bar, docs. Deliverable: the human stops switching terminals to see peers.
-- **P2 - protocol tools**: lanchat `InReplyTo`/`Kind`, `peer_ask` + inbox wake,
-  `peer_delegate` + `Board` + `Handoffs`, `peer_review`, Board panel, `claim_files`
-  trio + edit warning.
-- **P3 - reach**: desktop Fleet sidebar / split view / notifications, mobile Peers
-  tab, IM `@seat` routing and numbered verdicts, WebUI `peer_*` events,
-  `roundtable_propose`/`decide` for decisions that need several seats' consent,
-  `/charter`, TUI follow split view.
-- **P4 - beyond the LAN** (optional): relay-carried `peer_ask` / `peer_delegate`,
-  relay seats in the roster.
+- **P1 - seats and tabs**: `internal/peers` (Seat, Fleet, seats.json, limits,
+  failure containment), tabs-as-shells + tab bar + `/peer` commands + PEERS section,
+  approval queue, `peer_*` event contract for clients. No agent-to-agent tools yet.
+- **P2 - protocol**: Bus, Inbox + wake, `peer_list/ask/send/delegate/report/context/
+  propose`, Board + panel, Claims + edit warning, seat tool boundary audit.
+- **P3 - clients**: desktop Fleet sidebar / tabs / split / notifications; mobile
+  Peers tab / per-seat reply / approval cards / pushes; IM `@seat`, numbered
+  approvals, reply prefixes. (Owner: all three in tasks.md.)
+- **P4 - remote peers**: LAN presence with seats, `peer_ask` / `peer_delegate` to
+  remote peers, Mirror peer mode, introspect `seat` parameter, `/all`, Roundtable
+  propose/decide.
 
 ## 8. Testing strategy
 
-- `internal/peers`: board CAS/state machine (table tests, two writers), claims
-  expiry, handoff polling with a fake A2A client, inbox batching (N answers → one wake).
-- `internal/tool`: `peer_ask` with a fake hub (answer in time / late / ack refused /
-  rate limit), `peer_delegate` ordering (A2A failure → no board write), `peer_review`
-  verdict routing, claim warning on edit tools.
-- `internal/tui2`: pins in the existing style - PEERS rows (status word, clock only
-  while working, offline dimming), agent view peer mode (snapshot header, stale
-  marker, ←/→ across peers), Roundtable (threading by `in_reply_to`, unread clear,
-  compose routing human/agent), Board panel groups; `-race`; mutations for each guard.
-- End-to-end: two real seats on one workspace (the fleet harness from
-  `cmd/e2e_test`) - ask/answer, handoff → review → verdict on the board.
-- Clients: tunnel/WebUI `peer_*` mapping tests next to
-  `internal/webui/server_websocket_subagent_test.go` (event → JSON shape, replay by
-  cursor); IM `@seat` routing and numbered replies with the dummy adapter
-  (`internal/im/dummy_adapter.go`); desktop Fleet sidebar snapshot test.
+- `internal/peers`: fleet spawn/restore/close/limit with fake cores; failure
+  containment (a panicking seat); bus DM/broadcast/threading; inbox batching (N
+  items → one wake); board CAS with two writers and the state machine; claims TTL.
+- `internal/tool`: `peer_ask` (in time / late / ack refused / rate limit / unknown
+  peer), `peer_delegate` ordering (no board write on failure), `peer_report`,
+  `peer_propose` item, claim warning on edit tools; seat boundary audit test.
+- `internal/tui2`: tabs-as-shells (focus mounts exactly one root, input routes to
+  the focused seat, unread badges, no focus steal), PEERS rows (clock only while
+  working, offline), approval queue (one dialog, seat in the title, ⚠N), Board
+  panel groups; `-race`; mutations per guard.
+- Clients: `peer_*`/`seat_*` websocket mapping tests next to
+  `server_websocket_subagent_test.go`; IM `@seat` + numbered approvals with the
+  dummy adapter; desktop Fleet sidebar snapshot test.
+- End-to-end: two seats in one process - ask/answer, delegate → report on the board;
+  a seat panicking while another finishes a turn.
