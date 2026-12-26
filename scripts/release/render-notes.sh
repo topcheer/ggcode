@@ -17,8 +17,10 @@ if [[ -f "${notes_file}" ]]; then
     printf '%s\n' "${body}"
     exit 0
   fi
-  keep="$(printf '%s\n' "${body}" | awk -v cap="${max_body}" '
-    { n = length($0) + 1; if (kept + n > cap) { exit } print; kept += n }')"
+  # awk reads the file itself: `printf ... | awk` under pipefail dies with
+  # SIGPIPE (exit 141) once the overflow exceeds the pipe buffer.
+  keep="$(awk -v cap="${max_body}" '
+    { n = length($0) + 1; if (kept + n > cap) { exit } print; kept += n }' "${notes_file}")"
   # Drop a dangling section heading / blank tail so the pointer follows a bullet.
   keep="$(printf '%s\n' "${keep}" | sed -e :a -e '/^\(#.*\)\?$/{$d;N;ba' -e '}')"
   total="$(grep -c '^- ' "${notes_file}" || true)"
