@@ -2504,7 +2504,7 @@ func (s *Shell) ResetAgentDone(id string) {
 }
 
 // SetQueueEventSink installs the WebUI prompt-queue mirror (D4, S3#54
-// S4#48 S6#50): every queue mutation then announces append/dequeue/clear
+// S4#48 S6#50): every queue mutation then announces append/dequeue/drop/clear
 // through fn. A nil fn clears the sink, so a TUI-only session is unaffected.
 func (s *Shell) SetQueueEventSink(fn func(event, text string, count int)) {
 	if s == nil {
@@ -2539,8 +2539,9 @@ func (s *Shell) QueueSnapshot() []string {
 
 // emitQueueEvent announces a queue mutation to the installed sink. It runs on
 // the UI goroutine right after updateHeaderHint at each mutation site. text
-// is the affected prompt's display text ("" for hidden prompts and for a
-// clear, whose items are restored to the composer rather than announced);
+// is the affected prompt's display text ("" for hidden prompts, for a
+// clear - whose items are restored to the composer rather than announced -
+// and for the drop of another session's stale entries);
 // count is the full queue length including hidden entries - a WebUI with a
 // snapshot function overrides it with the visible length.
 func (s *Shell) emitQueueEvent(event, text string) {
@@ -2797,10 +2798,13 @@ func (s *Shell) startNextQueued() bool {
 	// followed by a session switch. Unstamped entries are never dropped. A
 	// dropped visible row is marked cancelled like cancelQueued does.
 	var stale []*Entry
+	dropped := 0
 	if s.activeSess != "" {
 		kept := s.queued[:0]
 		for _, q := range s.queued {
 			if q.session != "" && q.session != s.activeSess {
+				dropped++
+				debug.Log("tui2", "queue: dropping stale prompt queued for session %s (active %s, hidden %v)", q.session, s.activeSess, q.hidden)
 				if q.entry != nil {
 					q.entry.Queued = false
 					q.entry.Cancelled = true
@@ -2818,6 +2822,9 @@ func (s *Shell) startNextQueued() bool {
 			s.refreshEntry(e)
 		}
 		s.updateHeaderHint()
+		if dropped > 0 {
+			s.emitQueueEvent("drop", "")
+		}
 		return false
 	}
 	next := s.queued[0]
@@ -2845,6 +2852,9 @@ func (s *Shell) startNextQueued() bool {
 		}
 	}
 	s.updateHeaderHint()
+	if dropped > 0 {
+		s.emitQueueEvent("drop", "")
+	}
 	s.emitQueueEvent("dequeue", next.display)
 	s.cronTurnPending = next.cron
 	s.startTurnAs(next.text, next.images, next.origin)

@@ -361,3 +361,59 @@ func TestHiddenQueueFiresInItsOwnSession(t *testing.T) {
 		t.Fatalf("the hidden prompt must still fire in its own session; backend got %v", fx.recordedPrompts())
 	}
 }
+
+// Mirror pin for the never-drop invariant in startNextQueued: the stale
+// filter drops only entries STAMPED with another session. An entry queued
+// while no session was active has no stamp (queuedPrompt.session == "") and
+// must survive the same turn boundary and still be delivered. The two tests
+// above pin the stamped half; a mutation that dropped unstamped entries too
+// passed the whole suite before this one.
+func TestUnstampedQueueEntriesSurviveSessionSwitch(t *testing.T) {
+	sh, app, sim, fx := newTwoSessionShell(t)
+	// Two unstamped entries behind the stamped hidden prompt: a hidden
+	// (scheduler-style) one and a visible follow-up row, both unscoped.
+	row := uiEval(t, app, func() *Entry {
+		row := sh.appendEntry(&Entry{Kind: EntryUser, Text: "unstamped follow-up", Queued: true}, true)
+		sh.queued = append(sh.queued,
+			queuedPrompt{text: "unstamped digest", hidden: true},
+			queuedPrompt{text: "unstamped follow-up", entry: row})
+		return row
+	})
+	for i, q := range uiEval(t, app, func() []queuedPrompt {
+		sh.queuedMu.Lock()
+		defer sh.queuedMu.Unlock()
+		return append([]queuedPrompt(nil), sh.queued...)
+	}) {
+		want := ""
+		if i == 0 {
+			want = "a" // the hidden prompt newTwoSessionShell queued in session a
+		}
+		if q.session != want {
+			t.Fatalf("queued entry %d stamped %q, want %q", i, q.session, want)
+		}
+	}
+	if ok := uiEval(t, app, func() bool { return sh.SelectSession("b") }); !ok {
+		t.Fatal("switch to session b failed")
+	}
+	typeAndEnter(sim, "hello")
+	// Session b's turn boundary drops the stamped entry, then promotes the two
+	// unstamped ones in order as turns 3 and 4.
+	waitForUI(t, app, "unstamped entries delivered after the switch", func() bool { return !sh.running && fx.runs.Load() == 4 })
+	if n := sh.queuedCount(); n != 0 {
+		t.Fatalf("both unstamped entries must have been delivered, queued = %d", n)
+	}
+	if uiEval(t, app, func() bool { return row.Queued || row.Cancelled }) {
+		t.Fatal("the unstamped visible row must be delivered, not left queued or cancelled")
+	}
+	var sawDigest, sawFollowUp bool
+	for _, p := range fx.recordedPrompts() {
+		if strings.Contains(p, "scheduled digest") {
+			t.Fatalf("the stamped entry must still be dropped in session b: %q", p)
+		}
+		sawDigest = sawDigest || strings.Contains(p, "unstamped digest")
+		sawFollowUp = sawFollowUp || strings.Contains(p, "unstamped follow-up")
+	}
+	if !sawDigest || !sawFollowUp {
+		t.Fatalf("unstamped entries not delivered: digest=%v follow-up=%v; backend got %q", sawDigest, sawFollowUp, fx.recordedPrompts())
+	}
+}
