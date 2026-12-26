@@ -22,7 +22,7 @@ var (
 
 // callGrace is added to a request's own timeout before the seat gives up
 // on the round trip (the helper enforces the request deadline itself).
-const callGrace = 5 * time.Second
+var callGrace = 5 * time.Second
 
 // closeWait bounds how long Close waits for the helper to exit on stdin EOF.
 const closeWait = 3 * time.Second
@@ -99,6 +99,10 @@ func spawnHelper(path string, stderr io.Writer) (*exec.Cmd, io.WriteCloser, io.R
 	return cmd, in, out, nil
 }
 
+// goCall launches the round-trip goroutine; a seam so the nil-pipe pin can
+// defer it until after a timeout.
+var goCall = safego.Go
+
 // Call sends one request and reads one response. A transport error marks the
 // helper dead (the next call respawns it) and is returned to the caller,
 // which then takes its CLI fallback.
@@ -122,12 +126,17 @@ func (c *Client) Call(req *Request) (*Response, []byte, error) {
 		err     error
 	}
 	done := make(chan result, 1)
-	safego.Go("screencap.call", func() {
-		if err := writeRequest(c.in, req); err != nil {
+	// Capture the pipes under the mutex: a timeout or a transport error
+	// clears c.in/c.br (kill, markDead) while this goroutine may still be
+	// between starting and its first read - on the captured values it sees
+	// a dead pipe (an error, or EOF) instead of a nil dereference.
+	in, br := c.in, c.br
+	goCall("screencap.call", func() {
+		if err := writeRequest(in, req); err != nil {
 			done <- result{err: err}
 			return
 		}
-		resp, payload, err := readMessage(c.br)
+		resp, payload, err := readMessage(br)
 		done <- result{resp: resp, payload: payload, err: err}
 	})
 	limit := time.Duration(req.TimeoutMs) * time.Millisecond
