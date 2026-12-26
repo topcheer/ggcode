@@ -6,7 +6,26 @@ repo="${2:-${GITHUB_REPOSITORY:-topcheer/ggcode}}"
 notes_file="docs/releases/${tag}.md"
 
 if [[ -f "${notes_file}" ]]; then
-  cat "${notes_file}"
+  # GitHub rejects a release body over 125,000 characters (HTTP 422 "body is
+  # too long"); v1.3.311's consolidated notes are ~152k, so its body stayed
+  # GoReleaser's auto changelog. Keep the heading and as many whole lines
+  # (bullets stay intact) as fit under the cap, then point at the full notes,
+  # which the workflow attaches as an asset.
+  max_body=120000
+  body="$(cat "${notes_file}")"
+  if (( ${#body} <= max_body )); then
+    printf '%s\n' "${body}"
+    exit 0
+  fi
+  keep="$(printf '%s\n' "${body}" | awk -v cap="${max_body}" '
+    { n = length($0) + 1; if (kept + n > cap) { exit } print; kept += n }')"
+  # Drop a dangling section heading / blank tail so the pointer follows a bullet.
+  keep="$(printf '%s\n' "${keep}" | sed -e :a -e '/^\(#.*\)\?$/{$d;N;ba' -e '}')"
+  total="$(grep -c '^- ' "${notes_file}" || true)"
+  kept="$(printf '%s\n' "${keep}" | grep -c '^- ' || true)"
+  printf '%s\n' "${keep}"
+  printf '\n… %d more items omitted: GitHub caps a release body at 125,000 characters. Full notes: https://github.com/%s/blob/%s/%s (also attached to this release as `release-notes-%s.md`).\n' \
+    "$(( total - kept ))" "${repo}" "${tag}" "${notes_file}" "${tag}"
   exit 0
 fi
 
