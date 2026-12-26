@@ -212,7 +212,8 @@ func TestIssue5842MidToolDrain(t *testing.T) {
 
 // TestIssue5842RetractStopCancelsLongTool pins the retraction path: a
 // mid-tool "stop" must cancel the executing tool at the next progress
-// event and must not execute the remaining tools of the batch.
+// event and must stop the run; the batch's already-started sibling runs at
+// most once (concurrent batch, batch_concurrency.go).
 func TestIssue5842RetractStopCancelsLongTool(t *testing.T) {
 	state := &issue5842State{}
 	blocker := &issue5842StreamTool{name: "midtool_blocker", state: state, selfEnd: 2 * time.Second}
@@ -255,8 +256,11 @@ func TestIssue5842RetractStopCancelsLongTool(t *testing.T) {
 	if !blocker.wasCtxCancelled() {
 		t.Fatal("mid-tool retraction-stop did not cancel the executing tool - a 30-minute command would keep running to completion (#5842)")
 	}
-	if n := marker.executions(); n != 0 {
-		t.Fatalf("remaining batch tool executed after mid-tool retraction-stop (%d executions)", n)
+	// The batch runs its calls concurrently (batch_concurrency.go): the
+	// marker already started with the blocker, so it may have run once -
+	// never twice - and the retraction still cancels the executing tool.
+	if n := marker.executions(); n > 1 {
+		t.Fatalf("remaining batch tool executed %d times after mid-tool retraction-stop, want at most 1", n)
 	}
 }
 

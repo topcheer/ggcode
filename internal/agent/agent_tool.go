@@ -112,6 +112,24 @@ func (a *Agent) executeToolWithPermissionGate(ctx context.Context, tc provider.T
 	onApproval := a.onApproval
 	a.mu.RUnlock()
 	userApproved := false
+	// approvalHeld: the Ask path holds a.approvalMu from the learned-approval
+	// lookup through the approval-boundary checkpoint, so the calls of one
+	// concurrent batch take their turn at the user (one dialog at a time) and
+	// the interruption drain below never runs twice at once. ask_user's
+	// questionnaire is a user-facing prompt too: it holds the turn through its
+	// execution whatever the policy says.
+	approvalHeld := false
+	releaseApproval := func() {
+		if approvalHeld {
+			a.approvalMu.Unlock()
+			approvalHeld = false
+		}
+	}
+	defer releaseApproval()
+	if tc.Name == "ask_user" {
+		a.approvalMu.Lock()
+		approvalHeld = true
+	}
 	// mandatoryApprovalTools ask the user in every mode and under every
 	// rule, and no learned approval stands in for them: ending a refusal
 	// rule is the user's move, not the model's.
@@ -136,7 +154,10 @@ func (a *Agent) executeToolWithPermissionGate(ctx context.Context, tc provider.T
 				IsError: true,
 			}
 		case permission.Ask:
-
+			if !approvalHeld {
+				a.approvalMu.Lock()
+				approvalHeld = true
+			}
 			if !mandatory && a.approvalMemory != nil && policy != nil {
 				a.approvalMemory.EnsureModeScope(policy.Mode())
 			}
@@ -221,9 +242,21 @@ func (a *Agent) executeToolWithPermissionGate(ctx context.Context, tc provider.T
 		}
 	}
 
+	if tc.Name != "ask_user" {
+		releaseApproval()
+	}
+
 	toolStart := time.Now()
 	stopHeartbeat := a.startApprovedToolHeartbeat(onEvent, tc.Name, userApproved)
+	// The Agent-side bookkeeping around the call is not goroutine-safe, so the
+	// calls of a concurrent batch serialize it on toolExecMu; the tool's own
+	// I/O runs outside the lock (safeExecute and the file-write confirmation
+	// yield through the context - batch_concurrency.go).
+	yield := newToolExecYield(&a.toolExecMu)
+	yield.acquire()
+	ctx = withToolExecYield(ctx, yield)
 	result := a.executeToolWithTimeout(ctx, tc)
+	yield.close()
 	stopHeartbeat()
 	toolDur := time.Since(toolStart)
 
@@ -940,7 +973,7 @@ func (a *Agent) safeExecute(t tool.Tool, ctx context.Context, args json.RawMessa
 
 	// #decision-audit: persist the rationale the model attached (it is
 	// about to be stripped from args and would otherwise be lost).
-	a.pendingAuditRationale = extractArgRationale(args)
+	a.setPendingAuditRationale(extractArgRationale(args))
 	args = stripArgRationale(args)
 
 	if res, err, handled := a.replayToolCall(t.Name(), args); handled {
@@ -959,6 +992,12 @@ func (a *Agent) safeExecute(t tool.Tool, ctx context.Context, args json.RawMessa
 		err    error
 	}
 	ch := make(chan execResult, 1)
+	// The tool's own I/O is the concurrent part of a batch: drop toolExecMu
+	// while it runs and take it back for the bookkeeping below. A holder that
+	// gave up on the call (timeout) closes the yield so this goroutine never
+	// re-locks the mutex after the holder moved on (batch_concurrency.go).
+	yield := toolExecYieldFromContext(ctx)
+	yield.release()
 	safego.Go("agent.safeExecute", func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -975,10 +1014,12 @@ func (a *Agent) safeExecute(t tool.Tool, ctx context.Context, args json.RawMessa
 
 	select {
 	case r := <-ch:
+		yield.reacquire()
 		a.recordToolCall(ctx, t.Name(), args, r.result, r.err)
 		a.auditToolExecution(t.Name(), args, r.result, r.err, time.Since(startTime))
 		return r.result, r.err
 	case <-ctx.Done():
+		yield.reacquire()
 		debug.Log("agent", "tool %s cancelled via context (Execute did not honor cancellation, goroutine leaked)", t.Name())
 
 		a.auditToolResult(t.Name(), args, audit.StatusCancelled,
@@ -1009,7 +1050,13 @@ func (a *Agent) executeFileTool(ctx context.Context, t tool.Tool, tc provider.To
 
 	if diffFn != nil && diff.HasChanges(oldContent, newContent) {
 		diffText := diff.Stats(oldContent, newContent) + "\n" + diff.UnifiedDiff(oldContent, newContent, 3)
-		if !diffFn(ctx, filePath, diffText) {
+		// The confirmation is a user prompt: it must not hold up the
+		// bookkeeping of the other calls in the batch (batch_concurrency.go).
+		yield := toolExecYieldFromContext(ctx)
+		yield.release()
+		approved := diffFn(ctx, filePath, diffText)
+		yield.reacquire()
+		if !approved {
 			return tool.Result{Content: fmt.Sprintf("File write to %s cancelled by user.", filePath), IsError: true}
 		}
 	}

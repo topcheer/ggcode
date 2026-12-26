@@ -29,6 +29,7 @@ All optimization layers are deterministic and run in-process without extra LLM c
 | Speculative execution | `speculate.go` | Bigram-based prediction and pre-execution of likely next read-only tools (PASTE-inspired) |
 | Tool memoization | `memoize.go` | LRU cache for read-only tool results with mtime/TTL invalidation (ToolCaching-inspired) |
 | Parallel pre-execution | `parallel_tools.go` | Execute read-only tools from a batch concurrently (max 3) |
+| Concurrent batches | `batch_concurrency.go` | Execute every tool call of a batch concurrently (plan / execute / finalize; results in call order, user prompts serialized) - `docs/design/tool-call-batch-concurrency.md` |
 | Dynamic tool pruning | `tool/relevance.go` | Filter low-relevance MCP tools when total tool count >30, using BM25 relevance scoring (RAG-MCP-inspired) |
 | Tool output guard | `tool_output_guard.go` | Progressive output truncation by context fill level |
 | Exit code intelligence | `exit_code_intel.go` | Translates signal-based exit codes (137=OOM, 139=segfault, 134=abort, etc.) into actionable diagnostic hints appended to command failure messages |

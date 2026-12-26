@@ -700,6 +700,7 @@ The agent loop (`internal/agent/`) includes multiple research-inspired optimizat
 | Speculative execution | `speculate.go` | PASTE (arXiv:2603.18897) | Pre-execute likely next read-only tools during LLM generation |
 | Tool memoization | `memoize.go` | ToolCaching (arXiv:2601.15335) | Cache read-only tool results with mtime/TTL invalidation |
 | Parallel execution | `parallel_tools.go` | LLMCompiler (ICML 2024) | Concurrent read-only tools per LLM batch (max 3) |
+| Concurrent batches | `batch_concurrency.go` + `chat_tool_loop.go` | - | Every tool call of an LLM turn runs concurrently (no cap, no read-only gate); results collected in call order; approvals serialized - see `docs/design/tool-call-batch-concurrency.md` |
 | Tool output guard | `tool_output_guard.go` | Chroma context fill study | Progressive truncation by context fill % |
 | Error classifier | `error_classifier.go` | AgentDebug (arXiv:2509.25370) | 10-category tool-error classification; state only - feeds the weakness signal / Turn Impact (the per-error guidance hint was removed with the advisory sweep) |
 | Confidence scorer | `confidence.go` | HTC (arXiv:2601.15778) | Holistic 6-signal trajectory quality metric |

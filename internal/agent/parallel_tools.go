@@ -163,7 +163,10 @@ func (a *Agent) usePreExecutedWithPermission(ctx context.Context, tc provider.To
 				IsError: true,
 			}
 		case permission.Ask:
-
+			// One user prompt at a time across the concurrent calls of a batch
+			// (batch_concurrency.go); held through the approval-boundary drain.
+			a.approvalMu.Lock()
+			defer a.approvalMu.Unlock()
 			if a.approvalMemory != nil && policy != nil {
 				a.approvalMemory.EnsureModeScope(policy.Mode())
 			}

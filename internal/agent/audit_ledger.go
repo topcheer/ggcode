@@ -55,6 +55,10 @@ func (a *Agent) auditToolResult(name string, args json.RawMessage, status, errMs
 	if len(invariantID) > 0 {
 		ev.InvariantID = invariantID[0]
 	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	// The pending rationale is read under the ledger lock: concurrent batch
+	// calls set it from their own goroutines (setPendingAuditRationale).
 	if a != nil && a.pendingAuditRationale != "" {
 		ev.Rationale = a.pendingAuditRationale
 		a.pendingAuditRationale = ""
@@ -62,11 +66,20 @@ func (a *Agent) auditToolResult(name string, args json.RawMessage, status, errMs
 	if a != nil {
 		ev.Session = a.SessionID()
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	if _, err := st.ledger.Append(ev); err != nil {
 		debug.Log("agent", "[audit-ledger] append failed for %s: %v", name, err)
 	}
+}
+
+// setPendingAuditRationale records the rationale the model attached to a call
+// for its next audit event, under the ledger lock: the calls of one batch
+// execute on their own goroutines (batch_concurrency.go).
+func (a *Agent) setPendingAuditRationale(rationale string) {
+	if st := a.auditLedger; st != nil {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+	}
+	a.pendingAuditRationale = rationale
 }
 
 func (a *Agent) auditToolExecution(name string, args json.RawMessage, result tool.Result, err error, dur time.Duration) {
