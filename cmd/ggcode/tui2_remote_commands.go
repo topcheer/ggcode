@@ -13,6 +13,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/agent"
 	"github.com/topcheer/ggcode/internal/config"
@@ -31,8 +32,14 @@ type tui2RemoteSlashOptions struct {
 	// ApplyModelSwitch performs the provider/model switch the local /model
 	// picker uses (OnModelSwitch); empty fields are resolved by the caller.
 	ApplyModelSwitch func(vendor, endpoint, model string) error
-	OnRestart        func(debugMode bool) (string, error)
-	Etunnel          func(args []string) (string, error)
+	// UIPost runs fn on the frontend's run loop. The remote slash runs on the
+	// IM adapter goroutine; a /model switch mutates config maps, the live
+	// session and shell widgets, which are UI-thread state, so the switch
+	// hops (the same hop SetPermissionModeExternal is for /mode). Without it
+	// the switch runs inline (tests, hosts without a run loop).
+	UIPost    func(fn func())
+	OnRestart func(debugMode bool) (string, error)
+	Etunnel   func(args []string) (string, error)
 	// RemoteDangerous overrides the im.remote_dangerous_commands config
 	// lookup (tests only; production reads the instance config).
 	RemoteDangerous *bool
@@ -74,19 +81,52 @@ func (h *tui2RemoteSlash) handle(text, selfAdapter string) (string, bool) {
 		}, im.IMSlashHelpLines()...),
 		OnRestart: h.opts.OnRestart,
 		OnProvider: func(vendor, endpoint string) (string, error) {
-			return tui2SwitchModel(h.opts.Config, h.opts.ApplyModelSwitch, vendor, endpoint, "")
+			return h.onUIThread(func() (string, error) {
+				return tui2SwitchModel(h.opts.Config, h.opts.ApplyModelSwitch, vendor, endpoint, "")
+			})
 		},
 		OnModel: func(model string) (string, error) {
-			return tui2SwitchModel(h.opts.Config, h.opts.ApplyModelSwitch, "", "", model)
+			return h.onUIThread(func() (string, error) {
+				return tui2SwitchModel(h.opts.Config, h.opts.ApplyModelSwitch, "", "", model)
+			})
 		},
 		OnConfig: func() (string, error) {
-			return tui2SwitchModel(h.opts.Config, h.opts.ApplyModelSwitch, "", "", "")
+			return h.onUIThread(func() (string, error) {
+				return tui2SwitchModel(h.opts.Config, h.opts.ApplyModelSwitch, "", "", "")
+			})
 		},
 		OnExtra: func(parts []string) (string, bool) {
 			return im.ExecuteRegistrySlashCommand(h.deps, strings.Join(parts, " "))
 		},
 	})
 	return result.Response, result.Handled
+}
+
+// remoteSwitchTimeout bounds the wait for the run loop to apply a switch; the
+// IM adapter goroutine must always answer the sender.
+const remoteSwitchTimeout = 5 * time.Second
+
+// onUIThread runs fn on the frontend's run loop when one is wired and waits
+// for its result (timeout: remoteSwitchTimeout); otherwise it runs inline.
+func (h *tui2RemoteSlash) onUIThread(fn func() (string, error)) (string, error) {
+	if h == nil || h.opts.UIPost == nil {
+		return fn()
+	}
+	type result struct {
+		text string
+		err  error
+	}
+	ch := make(chan result, 1)
+	h.opts.UIPost(func() {
+		text, err := fn()
+		ch <- result{text: text, err: err}
+	})
+	select {
+	case r := <-ch:
+		return r.text, r.err
+	case <-time.After(remoteSwitchTimeout):
+		return "", fmt.Errorf("switch timed out")
+	}
 }
 
 // tui2SwitchModel is the remote /provider, /model and /config surface with the

@@ -362,7 +362,7 @@ func (fakeWebUIShell) PendingAskUser() (string, toolpkg.AskUserRequest, bool) {
 }
 func (fakeWebUIShell) ResolveAskUserRemote(string, toolpkg.AskUserResponse) bool { return false }
 func (fakeWebUIShell) SetAgentEventSink(func(provider.StreamEvent))              {}
-func (fakeWebUIShell) AgentSnapshot() []tui2.AgentState                          { return nil }
+func (fakeWebUIShell) AgentSnapshotSync() []tui2.AgentState                      { return nil }
 func (fakeWebUIShell) SetQueueEventSink(func(event, text string, count int))     {}
 func (fakeWebUIShell) QueueSnapshot() []string                                   { return nil }
 

@@ -18,7 +18,7 @@ type snapshotWebUIShell struct {
 	agents []tui2.AgentState
 }
 
-func (s snapshotWebUIShell) AgentSnapshot() []tui2.AgentState { return s.agents }
+func (s snapshotWebUIShell) AgentSnapshotSync() []tui2.AgentState { return s.agents }
 
 // 钉测(5b2b):tui2.AgentState → webui.AgentSnapshot 的字段映射,Shell 聚合的
 // subagent/teammate 记录原样进入 WebUI 快照契约,空输入不产生 nil 恐慌。

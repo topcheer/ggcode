@@ -116,18 +116,32 @@ func TestRegenerateFallsBackToRetryWithoutRegenerator(t *testing.T) {
 	sim := newSim(t, 100, 30)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	inner := &fakeBackend{info: SessionInfo{Model: "demo", Mode: "supervised"}}
+	// runFn appends on the backend goroutine while the waits below read on the
+	// test goroutine: guard the slice (test-only race under -race).
+	var promptsMu sync.Mutex
 	var prompts []string
 	inner.runFn = func(ctx context.Context, prompt string, req TurnRequest) error {
+		promptsMu.Lock()
 		prompts = append(prompts, prompt)
+		promptsMu.Unlock()
 		return nil
+	}
+	promptCount := func() int {
+		promptsMu.Lock()
+		defer promptsMu.Unlock()
+		return len(prompts)
 	}
 	sh := New(Options{App: app, SessionName: "regen-fallback", Backend: struct{ Backend }{inner}})
 	startRun(t, app)
 	waitText(t, app, sim, "Ask a question")
 	typeAndEnter(sim, "hello")
-	waitForUI(t, app, "first turn done", func() bool { return len(prompts) == 1 && !sh.Running() })
+	waitForUI(t, app, "first turn done", func() bool { return promptCount() == 1 && !sh.Running() })
 	typeAndEnter(sim, "/regen")
-	waitForUI(t, app, "/regen resends without a regenerator", func() bool { return len(prompts) == 2 && prompts[1] == "hello" })
+	waitForUI(t, app, "/regen resends without a regenerator", func() bool {
+		promptsMu.Lock()
+		defer promptsMu.Unlock()
+		return len(prompts) == 2 && prompts[1] == "hello"
+	})
 }
 
 // The agent backend removes the assistant group from the live context and

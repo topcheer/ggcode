@@ -17,7 +17,7 @@ const sidebarUsageRefreshInterval = 60 * time.Second
 // three minutes, so the one-minute UI tick mostly reads the cache while still
 // picking up Retry-After pacing and endpoint switches.
 func (s *Shell) startSidebarUsage() {
-	if s.opts.UsageProvider == nil || s.sidebarUsageStop != nil {
+	if (s.opts.UsageProvider == nil && s.opts.UsageResolver == nil) || s.sidebarUsageStop != nil {
 		return
 	}
 	s.sidebarUsageStop = s.app.AddTicker(sidebarUsageRefreshInterval, func(time.Time) {
@@ -52,7 +52,7 @@ func (s *Shell) stopSidebarUsage() {
 // /model re-run); an older probe still in flight is invalidated by the
 // generation bump and its result is dropped when it lands.
 func (s *Shell) RefreshUsage() {
-	if s.opts.UsageProvider == nil {
+	if s.opts.UsageProvider == nil && s.opts.UsageResolver == nil {
 		return
 	}
 	s.sidebarUsageGen++
@@ -62,11 +62,22 @@ func (s *Shell) RefreshUsage() {
 // refreshSidebarUsage runs UsageProvider off the UI thread. It is called from
 // the ticker, the startup kick, and tests through the UI event loop.
 func (s *Shell) refreshSidebarUsage() {
-	if s.opts.UsageProvider == nil || s.sidebarUsageInflight {
+	if s.opts.UsageProvider == nil && s.opts.UsageResolver == nil {
+		return
+	}
+	if s.sidebarUsageInflight {
+		return
+	}
+	// On the UI thread (ticker, startup kick, RefreshUsage): resolve the
+	// selection here, run only the probe on the goroutine.
+	provider := s.opts.UsageProvider
+	if s.opts.UsageResolver != nil {
+		provider = s.opts.UsageResolver()
+	}
+	if provider == nil {
 		return
 	}
 	s.sidebarUsageInflight = true
-	provider := s.opts.UsageProvider
 	gen := s.sidebarUsageGen
 	safego.Go("tui2-sidebar-usage", func() {
 		returned := false
