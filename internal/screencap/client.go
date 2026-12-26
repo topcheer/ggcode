@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/safego"
 )
 
 // Errors of the client side.
@@ -121,14 +122,14 @@ func (c *Client) Call(req *Request) (*Response, []byte, error) {
 		err     error
 	}
 	done := make(chan result, 1)
-	go func() {
+	safego.Go("screencap.call", func() {
 		if err := writeRequest(c.in, req); err != nil {
 			done <- result{err: err}
 			return
 		}
 		resp, payload, err := readMessage(c.br)
 		done <- result{resp: resp, payload: payload, err: err}
-	}()
+	})
 	limit := time.Duration(req.TimeoutMs) * time.Millisecond
 	if limit <= 0 {
 		limit = defaultTimeout
@@ -159,7 +160,7 @@ func (c *Client) start() error {
 	c.br = bufio.NewReaderSize(out, 1<<20)
 	c.exited = make(chan struct{})
 	exited := c.exited
-	go func() {
+	safego.Go("screencap.reaper", func() {
 		cmd.Wait() // closes the pipes, so a blocked round trip returns
 		c.mu.Lock()
 		if c.cmd == cmd {
@@ -167,7 +168,7 @@ func (c *Client) start() error {
 		}
 		c.mu.Unlock()
 		close(exited)
-	}()
+	})
 	return nil
 }
 
