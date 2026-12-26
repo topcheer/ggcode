@@ -176,6 +176,14 @@ func (s *Shell) applyAgentUpdate(up AgentUpdate) {
 		st.StartedAt = time.Now()
 		st.CurrentTool = ""
 	}
+	// The shutdown is sticky: once parked by teammate_shutdown, a live-looking
+	// update (a late stream event the batcher still delivered) changes nothing
+	// - not the status, not the stream, not the error flag - so a second late
+	// event cannot revive the teammate either (#6334 hardening). A restore
+	// arrives as a fresh Done=false state and never reaches this.
+	if st.Kind == "teammate" && st.Done && !up.Done && st.Status == "shutdown" {
+		return
+	}
 	if up.CurrentTool != "" {
 		st.CurrentTool = up.CurrentTool
 	}

@@ -124,10 +124,13 @@ func TestTeammateShutdownIsNotRevivedByLateStreamText(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		id := fmt.Sprintf("tm-%d", i)
 		sh.applyAgentUpdate(AgentUpdate{ID: id, Name: "coder", Kind: "teammate", TeamID: "t-1", Status: "shutdown", Done: true})
+		// One flush delivers text then reasoning for the same id: two late
+		// events. The shutdown is sticky - neither may change anything.
 		sh.applyAgentUpdate(AgentUpdate{ID: id, Kind: "teammate", Status: "working", Text: "late text", StreamKind: "text"})
+		sh.applyAgentUpdate(AgentUpdate{ID: id, Kind: "teammate", Status: "working", Text: "late reasoning", StreamKind: "reasoning", IsError: true, CurrentTool: "run_command"})
 		st := sh.agents[id]
-		if !st.Done || agentIsActive(st) {
-			t.Fatalf("%s revived by late stream text: done=%v status=%q", id, st.Done, statusWord(st))
+		if !st.Done || agentIsActive(st) || st.Status != "shutdown" || st.IsError || st.Text != "" || st.Reasoning != "" || st.CurrentTool != "" {
+			t.Fatalf("%s revived by late stream text: done=%v status=%q err=%v text=%q reasoning=%q tool=%q", id, st.Done, statusWord(st), st.IsError, st.Text, st.Reasoning, st.CurrentTool)
 		}
 	}
 	if n := sh.activeAgentCount(); n != 0 {
