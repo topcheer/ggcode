@@ -63,6 +63,7 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	fleet.ResolveSpec = host.resolveSpec
 	ui := newFleetUI(sh.App(), fleet, host, cfg)
 	host.ui = ui
+	host.homeShell = func() *tui2.Shell { return sh }
 	fleet.Notice = func(text string) { ui.notice(text) }
 	host.registerPeersTools = func(reg *toolpkg.Registry, f *peers.Fleet, agentName string) error {
 		return registerPeersToolsFor(reg, f, agentName, store)
@@ -174,6 +175,8 @@ func (ui *fleetUI) ShowAgent(name string) {
 	ui.screens.Show(frame)
 	sh.BindKeys()
 	sh.FocusComposer()
+	// Approvals queued while the panel was hidden open now (one at a time).
+	sh.ResumeApprovals()
 	ui.fleet.Room().MarkRead(name)
 	ui.fleet.SetUnread(name, 0)
 	ui.refresh()
@@ -290,6 +293,7 @@ func modelOr(m string) string {
 func (ui *fleetUI) spawnCommand(arg string) {
 	spec := peers.AgentSpec{SpawnedBy: "human"}
 	role := ""
+	explicitSession := false
 	toks := splitArgs(arg)
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
@@ -309,8 +313,10 @@ func (ui *fleetUI) spawnCommand(arg string) {
 			spec.Model = next()
 		case t == "--session" || t == "-s":
 			spec.SessionID = next()
+			explicitSession = true
 		case t == "--new":
 			spec.SessionID = ""
+			explicitSession = true
 		case t == "--charter" || t == "-c":
 			spec.Charter = next()
 		case strings.HasPrefix(t, "-"):
@@ -337,6 +343,48 @@ func (ui *fleetUI) spawnCommand(arg string) {
 		ui.notice(fmt.Sprintf("agent %s 已存在", spec.Name))
 		return
 	}
+	if !explicitSession && ui.host.homeShell != nil {
+		// Ask which session the newcomer loads (the workspace's sessions,
+		// keyword search, "new session" on top).
+		ui.pickSessionThenSpawn(spec)
+		return
+	}
+	ui.launchSpawn(spec)
+}
+
+// pickSessionThenSpawn loads the target workspace's session list and opens
+// the picker on the home shell; the spawn runs with the chosen session.
+func (ui *fleetUI) pickSessionThenSpawn(spec peers.AgentSpec) {
+	ws := spec.Workspace
+	if ws == "" {
+		ws = ui.fleet.HostWorkspace()
+	} else if resolved, err := resolveSpawnWorkspace(ui.fleet.HostWorkspace(), ws); err == nil {
+		ws = resolved
+	}
+	go func() {
+		var sessions []tui2.SessionSummary
+		if ui.host.store != nil {
+			sessions = loadSessionSummaries(ui.host.store, ws, "", "")
+		}
+		ui.app.Post(func() {
+			sh := ui.host.homeShell()
+			if sh == nil {
+				ui.launchSpawn(spec)
+				return
+			}
+			sh.OpenSpawnSessionPicker(tui2.SpawnSessionPickerOptions{Role: spec.Name, Workspace: ws, Sessions: sessions,
+				OnPick: func(id string) {
+					if id != tui2.SpawnNewSessionID {
+						spec.SessionID = id
+					}
+					ui.launchSpawn(spec)
+				}})
+		})
+	}()
+}
+
+// launchSpawn builds the agent in the background and announces it.
+func (ui *fleetUI) launchSpawn(spec peers.AgentSpec) {
 	ui.notice(fmt.Sprintf("正在创建 %s …", spec.Name))
 	go func() {
 		a, err := ui.fleet.SpawnBuilt(spec, spec.Model)

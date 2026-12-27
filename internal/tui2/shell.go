@@ -121,6 +121,13 @@ type Options struct {
 	// OnApprovalQueue reports how many approval requests of this shell are
 	// open or queued (the fleet shows them as badges on hidden panels).
 	OnApprovalQueue func(pending int)
+	// IsForeground reports whether this shell is the screen the human looks
+	// at. A shell that is not foreground keeps approval requests queued (the
+	// fleet shows a badge) and opens them when it comes back
+	// (ResumeApprovals). nil means always foreground.
+	IsForeground func() bool
+	// AgentLabel names the agent in dialog titles ("Permission required · x").
+	AgentLabel string
 	// OnSessionSelect activates a session after the shell switched its sidebar
 	// selection. A non-nil error rolls the selection back to the previous
 	// session (the caller is expected to keep serving it).
@@ -1810,6 +1817,10 @@ func (s *Shell) BindKeys() { s.bindKeys() }
 
 // FocusComposer moves keyboard focus to the composer.
 func (s *Shell) FocusComposer() { s.app.Focus(s.composer.Node) }
+
+// ResumeApprovals opens the next queued approval (if any) on the UI thread -
+// the fleet host calls it when the shell becomes the foreground screen.
+func (s *Shell) ResumeApprovals() { s.ui(func() { s.openNextApproval() }) }
 
 // App returns the underlying opentui App.
 func (s *Shell) App() *opentui.App { return s.app }

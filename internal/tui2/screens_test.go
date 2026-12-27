@@ -1,11 +1,17 @@
 package tui2
 
 import (
+	"context"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/topcheer/go-opentui/core"
 	"github.com/topcheer/go-opentui/opentui"
+
+	"github.com/topcheer/ggcode/internal/permission"
 )
 
 func newFrameShell(app *opentui.App, frame *core.Node, name string, onBack func()) *Shell {
@@ -122,4 +128,89 @@ func TestBindKeysRetakesTheSharedKeymap(t *testing.T) {
 		t.Fatalf("unexpected route on shA: %+v", r)
 	}
 	_ = shB
+}
+
+// A hidden fleet panel keeps approval requests queued (badge only) and opens
+// them, one at a time with the agent's name, when it becomes foreground.
+func TestHiddenPanelQueuesApprovalsUntilForeground(t *testing.T) {
+	sim := newSim(t, 120, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	var mu sync.Mutex
+	foreground, pending := false, 0
+	frame := core.NewNode("tui2.frame.hidden")
+	sh := New(Options{
+		App:             app,
+		FrameHost:       frame,
+		NoFocus:         true,
+		Backend:         &fakeBackend{info: SessionInfo{Model: "m"}},
+		ActiveSessionID: "s-hidden",
+		AgentLabel:      "reviewer",
+		IsForeground:    func() bool { mu.Lock(); defer mu.Unlock(); return foreground },
+		OnApprovalQueue: func(n int) { mu.Lock(); pending = n; mu.Unlock() },
+	})
+	sc := NewScreens(app)
+	sc.Show(frame)
+	// Like the fleet host: the shell is built and mounted before the loop.
+	startRun(t, app)
+	got := make(chan permission.Decision, 1)
+	go func() { got <- sh.RequestApproval(context.Background(), "run_command", `{"command":"ls"}`) }()
+	// Hidden: queued, no dialog, badge counts it.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		p := pending
+		mu.Unlock()
+		if p == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	state := make(chan string, 1)
+	app.Post(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if sh.approval == nil && len(sh.approvalQueue) == 1 && pending == 1 {
+			state <- "queued"
+			return
+		}
+		state <- "open"
+	})
+	queued := <-state == "queued"
+	if !queued {
+		t.Fatalf("hidden panel must queue the approval (pending=%d)", pending)
+	}
+	select {
+	case d := <-got:
+		t.Fatalf("answered %v without a dialog", d)
+	case <-time.After(150 * time.Millisecond):
+	}
+	// Foreground: the queued request opens with the agent's name.
+	mu.Lock()
+	foreground = true
+	mu.Unlock()
+	sh.ResumeApprovals()
+	text := waitText(t, app, sim, "Permission required · reviewer")
+	if strings.Contains(text, "room · host") {
+		t.Fatal("unexpected room text")
+	}
+	sim.InjectKey(tcell.KeyRune, 'n', 0)
+	select {
+	case d := <-got:
+		if d != permission.Deny {
+			t.Fatalf("decision = %v, want deny", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("dialog did not resolve")
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		p := pending
+		mu.Unlock()
+		if p == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("pending badge must drop to 0 after the dialog resolves")
 }

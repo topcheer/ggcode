@@ -40,6 +40,8 @@ type peerHost struct {
 	fleet   *peers.Fleet
 	// ui is the TUI side of the fleet (screens, Room view, commands).
 	ui *fleetUI
+	// homeShell returns the home agent's shell (hosts the spawn picker).
+	homeShell func() *tui2.Shell
 	// store is the process session store (spawn-time session validation).
 	store   session.Store
 	seatsMu sync.Mutex
@@ -430,6 +432,10 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 				h.fleet.SetApprovals(name, pending)
 			}
 		},
+		IsForeground: func() bool {
+			return h.ui == nil || h.ui.screens.IsCurrent(s.frame)
+		},
+		AgentLabel:      name,
 		OnSkillsChanged: refreshAgentSystemPrompt,
 	}
 	// The shell and its wiring touch the shared App (frames, keymap, panels):

@@ -286,3 +286,45 @@ func TestFleetUISpawnCommandBuildsThroughFleet(t *testing.T) {
 		t.Fatalf("fleet count = %d, want 3", n)
 	}
 }
+
+// /agent spawn without --session/--new asks which session the newcomer loads;
+// --new skips the picker.
+func TestFleetUISpawnAsksForSessionUnlessNew(t *testing.T) {
+	hostWs := t.TempDir()
+	fleet := newTestFleet(t, hostWs)
+	fleet.Build = func(spec peers.AgentSpec) (peers.Runner, error) { return &fakeRunner{}, nil }
+	sim := newCmdSim(t, 120, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	homeFrame := core.NewNode("tui2.frame.home")
+	home := tui2.New(tui2.Options{App: app, FrameHost: homeFrame, NoFocus: true, OnSubmit: func(string) {}, ActiveSessionID: "s-home"})
+	host := &peerHost{fleet: fleet, app: app, homeShell: func() *tui2.Shell { return home }}
+	ui := newFleetUI(app, fleet, host, config.DefaultConfig())
+	_ = fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{})
+	ui.RegisterAgent(homeAgentName, homeFrame, home)
+	ui.screens.Show(homeFrame)
+	stop := runCmdApp(t, app, sim, 120, 30)
+	defer stop()
+	waitScreen(t, app, sim, "AI CODING CLI TOOL")
+
+	// Explicit --new: no picker, straight to the spawn.
+	app.Post(func() { ui.Command("/agent spawn tester --new") })
+	// home + tester + the Room host the spawn creates.
+	waitScreen(t, app, sim, "3 agents")
+	if _, ok := fleet.Agent("tester"); !ok {
+		t.Fatal("tester must be spawned without the picker")
+	}
+
+	// No session flag: the picker opens on the home shell over the Room.
+	app.Post(func() { ui.Command("/agent spawn reviewer") })
+	waitScreen(t, app, sim, "load a session")
+	if _, ok := fleet.Agent("reviewer"); ok {
+		t.Fatal("the spawn must wait for the picker")
+	}
+	// Enter picks "New session" (first row) and the spawn runs.
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitScreen(t, app, sim, "4 agents")
+	a, ok := fleet.Agent("reviewer")
+	if !ok || a.SessionID != "" {
+		t.Fatalf("reviewer must spawn with a fresh session: %+v", a)
+	}
+}

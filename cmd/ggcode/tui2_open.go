@@ -709,6 +709,9 @@ func runOpenTUI(
 		OnCommand: func(text string) bool {
 			return deps.fleetUI != nil && deps.fleetUI.Command(text)
 		},
+		IsForeground: func() bool {
+			return deps.fleetUI == nil || deps.fleetUI.screens.Current() == homeFrame
+		},
 		Theme:                &theme,
 		ThemeName:            themeName,
 		Language:             cfg.Language,

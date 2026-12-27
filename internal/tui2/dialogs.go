@@ -563,13 +563,19 @@ type pendingApproval struct {
 // buttons resolved an id that was no longer current), so the tool call behind
 // it waited until the run was cancelled.
 func (s *Shell) showOrQueueApproval(req *pendingApproval) {
-	if s.approval == nil {
+	// A hidden panel (fleet) keeps the request queued until it is shown.
+	if s.approval == nil && (s.opts.IsForeground == nil || s.opts.IsForeground()) {
 		s.openApprovalDialog(req.id, req.toolName, req.input, req.resp)
 		s.noteApprovalQueue()
 		return
 	}
 	s.approvalQueue = append(s.approvalQueue, req)
 	s.noteApprovalQueue()
+}
+
+// foreground reports whether this shell is the screen the human looks at.
+func (s *Shell) foreground() bool {
+	return s.opts.IsForeground == nil || s.opts.IsForeground()
 }
 
 // noteApprovalQueue reports the number of open + queued approvals.
@@ -586,7 +592,7 @@ func (s *Shell) noteApprovalQueue() {
 
 // openNextApproval gives the freed modal slot to the next queued request.
 func (s *Shell) openNextApproval() {
-	if s.approval != nil || len(s.approvalQueue) == 0 {
+	if s.approval != nil || len(s.approvalQueue) == 0 || !s.foreground() {
 		return
 	}
 	req := s.approvalQueue[0]
@@ -641,15 +647,20 @@ func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permiss
 		if s.approval != nil && s.approval.id == id {
 			s.approval = nil
 			s.approvalResolvedAt = time.Now()
+			s.noteApprovalQueue()
 			s.inboxResolveNow("approval:" + id)
 			// The modal went away without a user decision (session switch,
 			// nav clear): hand the slot to the next queued request.
 			s.ui(func() { s.openNextApproval() })
 		}
 	}
+	title := s.trUI("Permission required")
+	if label := strings.TrimSpace(s.opts.AgentLabel); label != "" {
+		title = fmt.Sprintf("%s · %s", title, label)
+	}
 	dlg := widgets.NewDialog(widgets.DialogOptions{
 		ID:          "approval",
-		Title:       s.trUI("Permission required"),
+		Title:       title,
 		Width:       78,
 		Style:       core.Style{Bg: th.Surface, Fg: th.Text},
 		BorderStyle: core.Style{Fg: th.Warning},
