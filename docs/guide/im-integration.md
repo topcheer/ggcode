@@ -230,6 +230,80 @@ Mute is runtime-only (not persisted; a restart recovers adapters unmuted) while 
   another live instance shares the workspace, channels it owns are auto-muted so
   two instances never both answer the same channel.
 
+## IM is the Room
+
+When the process runs a [fleet of agents](./peer-agents.md) (the interactive
+`ggcode` session with its Room), a chat bound to that process **is the Room for
+you**: the bound chat and the terminal's Room composer are the same surface.
+Nothing changes for a single-agent session or for the daemon - the mapping
+below switches on the Room being there (the IM runtime feature-detects it), so
+the single-agent relay described in [Runtime Behavior](#runtime-behavior) stays
+byte-for-byte what it was.
+
+**One account = one gateway.** The bot account belongs to the process, not to
+one agent: every adapter bound to the process speaks for the whole fleet, and
+one relay per process feeds them. A second adapter bound to the same process
+sees the same Room (and the `[User] …` echo of a message you sent from the
+first one, as today).
+
+**What you see**
+
+- Your messages appear in the Room as **your** posts (the Room log records them
+  like a composer line), so the terminal shows them too. The chat you wrote in
+  never gets them echoed back.
+- Agents' Room posts (`room_say`, assignments, answers) arrive with a
+  `name_role` prefix - `alice_dev: the tests pass`, `room_host: …` for the Room
+  agent - **batched into one digest** like the round summaries: posts that land
+  within about a second of each other go out as one message, so a short
+  exchange is one line group instead of a storm.
+- Join / leave / notice rows arrive as `[room] …` lines.
+- A question an agent asks another (`peer_ask`) is marked `❓` and goes out at
+  once, carrying its reply token: `❓ alice_dev: @bob_qa does the build pass? [reply_to=57]`.
+
+**Mentions wake agents**, exactly as in the composer:
+
+- a bare message reaches the **Room agent** when two or more agents exist (it
+  answers, routes with an @mention, spawns or plans); with one agent it goes to
+  that agent directly, as today's chat;
+- `@name …` wakes that agent; `@all …` wakes everyone; `@room …` the Room agent.
+  `/agents` lists the roster (`name · role · status`) and `/all <text>` is the
+  shorthand that mentions every agent for you.
+
+**Answering a question.** Reply with `@asker <answer> [reply_to=N]`, copying the
+token from the line: the reply is posted as the answer to that question
+(threaded under it in every client) and the asker is mentioned so it wakes; a
+mention is added for you when you leave it out. Without the token the same text
+is a plain Room post.
+
+**Approvals are numbered actions.** When any agent needs one - home, a spawned
+agent, the Room agent's own tools - the chat gets the request with the agent's
+name and its number:
+
+```
+🔒 Approval required · alice_dev · dev · #1
+   Write README.md
+
+Reply 1 allow · a 1 always allow · n 1 deny
+Pending: #1 alice_dev · #2 bob_qa
+```
+
+- `1` allows approval #1 - **that agent's** request, never another's; `n 1`
+  denies it and `a 1` always allows it (`n 2` / `2 always` work in either order).
+- A bare `y` / `n` / `a` keeps its meaning: it answers the **oldest** pending
+  approval, so the single-agent habit still works.
+- A number with nothing pending is a plain message again. The outcome comes back
+  naming the agent: `✅ Allowed: Write README.md — alice_dev`.
+- The terminal shows the same request in that agent's panel (its `⚠` badge),
+  and answering it on either side resolves it on both.
+
+An `ask_user` questionnaire still works as before: replying from IM while one
+is open answers it instead of starting a turn.
+
+**Not relayed:** your own posts (the terminal shows them), tool calls and tool
+results of agents that are not the home agent (open the agent's panel or the
+WebUI for those), and the conversation guard's refusal (post or `/continue` in
+the Room to reset it).
+
 ## Sharing Sessions
 
 Share a session with an IM channel:

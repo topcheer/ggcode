@@ -21,7 +21,6 @@ import (
 	"github.com/topcheer/ggcode/internal/session"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
-	"github.com/topcheer/ggcode/internal/tunnel"
 )
 
 // homeAgentName is the roster name of the agent the process was started with.
@@ -72,6 +71,13 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	host.ui = ui
 	host.homeShell = func() *tui2.Shell { return sh }
 	fleet.Notice = func(text string) { ui.notice(text) }
+	// fleet_im hook (peer-agents US9): the bound IM chat is the Room for the
+	// human - one relay per process on the IM manager, fed from the fleet sink
+	// below. nil without an IM manager: nothing can be bound, nothing changes.
+	var fim *fleetIM
+	if deps.imMgr != nil {
+		fim = newFleetIM(deps.imMgr, fleet, host, ui)
+	}
 	// Client events (#11): one fleet sink feeds every client of the process -
 	// the hosted WebUI (frames to each browser, (re)connect replay after a
 	// cursor, room_post / fleet_focus actions) and the mobile share (the
@@ -81,18 +87,30 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	if deps.webuiSrv != nil {
 		deps.webuiSrv.SetFleetSource(fleet)
 	}
+	// LAN relay of the Room (design §3.7): with a Room host, LAN chat talks
+	// to the Room - inbound messages enter it, local posts go out under the
+	// process identity. nil without LAN chat: the legacy path stays.
+	deps.fleetLAN = newFleetLAN(deps.lanchat, fleet)
+	// Mobile share (#19): a broker created later (the /share command) is
+	// wired when it appears; one that exists now (online mode) right away.
+	deps.onShareBroker = host.wireFleetTunnel
+	host.wireFleetTunnel(deps.shareBroker())
+	ui.fleetLAN = deps.fleetLAN
 	fleet.SetEventSink(func(ev peers.FleetEvent) {
 		if deps.webuiSrv != nil {
 			deps.webuiSrv.EmitFleetEvent(ev)
 		}
 		if deps.shareBroker != nil {
-			pushFleetTunnelEvent(deps.shareBroker(), ev)
+			// The whole frame, cursor and timestamp included: the phone
+			// resumes after that cursor (tasks.md #19). A broker that just
+			// appeared gets the fleet faces first.
+			if br := host.tunnelBroker(); br != nil {
+				br.PushFleetFrame(ev)
+			}
 		}
-	// LAN relay of the Room (design §3.7): with a Room host, LAN chat talks
-	// to the Room - inbound messages enter it, local posts go out under the
-	// process identity. nil without LAN chat: the legacy path stays.
-	deps.fleetLAN = newFleetLAN(deps.lanchat, fleet)
-	ui.fleetLAN = deps.fleetLAN
+		if fim != nil {
+			fim.onFleetEvent(ev) // fleet_im hook
+		}
 	})
 	host.registerPeersTools = func(reg *toolpkg.Registry, f *peers.Fleet, agentName string) error {
 		return registerPeersToolsFor(reg, f, agentName, store)
@@ -128,26 +146,6 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 		ui.refreshAsync()
 	})
 	return fleet, nil
-}
-
-// pushFleetTunnelEvent mirrors one fleet event to the mobile share: the
-// broker of the active share (nil without one - every hook is a no-op, like
-// the subagent mirror), the event kind as the gateway type, the agent as the
-// stream id ("room" / "board" / "focus" for the fleet-wide kinds).
-func pushFleetTunnelEvent(broker *tunnel.Broker, ev peers.FleetEvent) {
-	if broker == nil || ev.Data == nil {
-		return
-	}
-	stream := ev.Agent
-	switch ev.Kind {
-	case peers.EventRoomPost:
-		stream = "room"
-	case peers.EventBoardUpdate:
-		stream = "board"
-	case peers.EventFleetFocus:
-		stream = "focus"
-	}
-	broker.PushFleetEvent(ev.Kind, stream, ev.Data)
 }
 
 func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *config.Config) *fleetUI {
@@ -803,6 +801,13 @@ func (ui *fleetUI) refresh() {
 		unread += a.Unread
 		approvals += a.Approvals
 	}
+	// Remote members (LAN, design §3.7) come after the local roster: a
+	// read-only row - no panel, no unread count.
+	if ui.fleetLAN != nil {
+		for _, name := range ui.fleetLAN.remoteMembers() {
+			agentRows = append(agentRows, tui2.AgentRow{Name: name, Role: "remote", Status: "remote"})
+		}
+	}
 	g := ui.fleet.Guard()
 	ui.room.Update(tui2.RoomSnapshot{Messages: rows, Agents: agentRows, GuardStreak: g.Streak(), GuardLimit: g.Limit(),
 		GuardTripped: g.Tripped(), Working: working, Unread: unread, Approvals: approvals})
@@ -813,13 +818,6 @@ func (ui *fleetUI) refresh() {
 	for _, a := range agents {
 		if !a.IsRoom() {
 			count++
-	// Remote members (LAN, design §3.7) come after the local roster: a
-	// read-only row - no panel, no unread count.
-	if ui.fleetLAN != nil {
-		for _, name := range ui.fleetLAN.remoteMembers() {
-			agentRows = append(agentRows, tui2.AgentRow{Name: name, Role: "remote", Status: "remote"})
-		}
-	}
 		}
 	}
 	landing := count >= 2

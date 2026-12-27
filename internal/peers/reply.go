@@ -138,9 +138,12 @@ func (r *Room) Ask(ctx context.Context, from, peer, text string, timeout time.Du
 // that peer which addresses its asker and is not a question itself. Without a
 // waiter, a message carrying a token returns the asker of that token for the
 // late-reply hook ("" when the token is unknown or the reply is the asker's
-// own). System rows and human messages are never routed.
+// own). System rows are never routed. A human's token reply is an answer
+// whoever was asked (the human can answer on a peer's behalf): it resolves
+// the pending ask, or, when nobody waits any more, reaches the asker through
+// the late-reply hook. Other human messages are never routed.
 func (r *Room) routeLocked(m Message) (w *replyWaiter, late string) {
-	if IsSystem(m) || m.From == Human {
+	if IsSystem(m) {
 		return nil, ""
 	}
 	if m.InReplyTo != 0 {
@@ -148,13 +151,24 @@ func (r *Room) routeLocked(m Message) (w *replyWaiter, late string) {
 			if w.id != m.InReplyTo {
 				continue
 			}
-			if w.peer == m.From {
+			if w.peer == m.From || m.From == Human {
 				r.waiters = append(r.waiters[:i], r.waiters[i+1:]...)
 				return w, ""
 			}
 			break
 		}
+		if m.From == Human {
+			// Only a reply to a question is routed: one threaded under a plain
+			// post is an ordinary human message.
+			if asker, ok := r.questionAskerLocked(m.InReplyTo); ok {
+				return nil, asker
+			}
+			return nil, ""
+		}
 		return nil, r.askerOfLocked(m.InReplyTo, m.From)
+	}
+	if m.From == Human {
+		return nil, ""
 	}
 	if strings.Contains(m.Text, "[reply_to=") {
 		return nil, "" // a question is never the answer to another question
@@ -166,6 +180,26 @@ func (r *Room) routeLocked(m Message) (w *replyWaiter, late string) {
 		}
 	}
 	return nil, ""
+}
+
+// QuestionAsker reports whether the message with id is a question (a post
+// carrying its own reply token) and names its asker. The fleet routes a human's
+// token reply by it: the ask delivers the answer (or the late-reply hook
+// does), so it must not also wake the asker as a mention.
+func (r *Room) QuestionAsker(id int64) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.questionAskerLocked(id)
+}
+
+// questionAskerLocked is QuestionAsker with r.mu held.
+func (r *Room) questionAskerLocked(id int64) (string, bool) {
+	for i := len(r.msgs) - 1; i >= 0; i-- {
+		if m := r.msgs[i]; m.ID == id {
+			return m.From, m.Kind == KindPost && strings.Contains(m.Text, "[reply_to=")
+		}
+	}
+	return "", false
 }
 
 // askerOfLocked names the member who posted the message with id, "" when

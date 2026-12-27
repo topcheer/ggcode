@@ -65,6 +65,10 @@ type Manager struct {
 
 	language string
 
+	// room is the fleet host's Room relay (IM = Room, peer-agents US9); nil is
+	// the legacy single-agent relay.
+	room *RoomRelay
+
 	bindingWatcherCtx    context.Context
 	bindingWatcherCancel context.CancelFunc
 }
@@ -155,6 +159,30 @@ func (m *Manager) SetInteractiveCallback(fn func(InteractiveCallback)) {
 	m.mu.Lock()
 	m.onInteractiveCallback = fn
 	m.mu.Unlock()
+}
+
+// SetRoom installs the Room relay of a fleet host (IM = Room, peer-agents
+// US9): from then on a human message becomes a Room post, approvals arrive
+// numbered with the agent's name and agent posts relay with name_role
+// prefixes. nil removes it - the legacy single-agent relay again.
+func (m *Manager) SetRoom(r *RoomRelay) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.room = r
+	m.mu.Unlock()
+}
+
+// Room returns the installed Room relay, nil without a fleet (every caller
+// feature-detects on it). Safe on a nil Manager.
+func (m *Manager) Room() *RoomRelay {
+	if m == nil {
+		return nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.room
 }
 
 func (m *Manager) HandleInteractiveCallback(cb InteractiveCallback) {

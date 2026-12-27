@@ -28,6 +28,7 @@ import (
 	"github.com/topcheer/ggcode/internal/task"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
 	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/tunnel"
 )
 
 // peerHost is the process-level context every spawned main agent shares: the
@@ -52,6 +53,10 @@ type peerHost struct {
 	// registerPeersTools adds the Room/fleet tools to a seat's registry
 	// (room_say, agent_spawn, ...). nil in tests.
 	registerPeersTools func(reg *toolpkg.Registry, fleet *peers.Fleet, agentName string) error
+	// tunnelMu guards wiredTunnel: the mobile share broker that already got
+	// the fleet faces (fleet_tunnel_hooks.go); nil until one does.
+	tunnelMu    sync.Mutex
+	wiredTunnel *tunnel.Broker
 }
 
 // roomToolAllowed reports whether a tool is in the Room agent's allowlist.
@@ -431,13 +436,18 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 				h.fleet.Notice(fmt.Sprintf("%s 出错：%v", name, err))
 			}
 		},
+		ApprovalBridge: h.approvalBridgeFor(name),
 		OnApprovalQueue: func(pending int) {
 			if h.fleet != nil {
 				h.fleet.SetApprovals(name, pending)
 			}
 		},
 		IsForeground: func() bool {
-			return h.ui == nil || h.ui.screens.IsCurrent(s.frame)
+			// IM = Room (US9) / mobile (US8) / WebUI (US10): with a remote human
+			// who can answer, a hidden panel opens its approval dialog right away
+			// (on its own frame) so the request reaches that surface's card;
+			// otherwise it waits for the panel (fleet_ui).
+			return h.ui == nil || h.ui.screens.IsCurrent(s.frame) || h.remoteBound()
 		},
 		OnRoomToggle: func() bool {
 			if h.ui == nil {

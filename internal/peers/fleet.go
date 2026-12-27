@@ -681,6 +681,14 @@ func (f *Fleet) humanLike(from string) bool {
 // recipientsLocked decides who a message addresses.
 func (f *Fleet) recipientsLocked(msg Message) []*Agent {
 	var out []*Agent
+	if f.humanLike(msg.From) && msg.InReplyTo != 0 {
+		if _, ok := f.room.QuestionAsker(msg.InReplyTo); ok {
+			// The human's token reply answers a question: the ask delivers
+			// it to the asker (or the late-reply notice does), so it must not
+			// also wake the asker - or the Room agent - as a plain post.
+			return nil
+		}
+	}
 	if f.plainForLocked(msg) {
 		return []*Agent{f.agents[0]}
 	}

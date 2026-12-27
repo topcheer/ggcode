@@ -30,7 +30,11 @@ func (b *tui2ApprovalBridge) ApprovalRequested(id, toolName, input string) {
 		return
 	}
 	lang := tui2IMLanguage(b.lang)
-	if b.emitter != nil {
+	// IM = Room (US9): with a fleet the request is numbered under the home
+	// agent's name by the relay; the legacy prompt is the no-fleet path.
+	if r := b.roomRelay(); r != nil {
+		r.ApprovalRequested(homeAgentName, id, toolName, input)
+	} else if b.emitter != nil {
 		_ = b.emitter.EmitText(im.FormatApprovalRequest(lang, toolName, input))
 	}
 	if broker := b.broker(); broker != nil {
@@ -41,7 +45,8 @@ func (b *tui2ApprovalBridge) ApprovalRequested(id, toolName, input string) {
 	}
 	if b.webui != nil {
 		b.webui.PublishInteraction(webui.InteractionEvent{
-			Kind: webui.InteractionKindApproval, ID: id, ToolName: toolName, Input: input,
+			Agent: homeAgentName,
+			Kind:  webui.InteractionKindApproval, ID: id, ToolName: toolName, Input: input,
 		})
 	}
 }
@@ -51,7 +56,9 @@ func (b *tui2ApprovalBridge) ApprovalResolved(id, toolName, decision string) {
 		return
 	}
 	lang := tui2IMLanguage(b.lang)
-	if b.emitter != nil {
+	if r := b.roomRelay(); r != nil {
+		r.ApprovalResolved(homeAgentName, id, toolName, decision)
+	} else if b.emitter != nil {
 		if msg := im.FormatApprovalResult(lang, toolName, decision); msg != "" {
 			_ = b.emitter.EmitText(msg)
 		}
@@ -76,6 +83,16 @@ func (b *tui2ApprovalBridge) ApprovalResolved(id, toolName, decision string) {
 	if b.webui != nil {
 		b.webui.ResolveInteraction(webui.InteractionKindApproval, id, decision)
 	}
+}
+
+// roomRelay is the process's Room relay over IM when the startFleet hook
+// installed one (fleet_im.go); the manager behind this bridge's emitter is
+// the one every IM surface of the process shares. nil = no fleet.
+func (b *tui2ApprovalBridge) roomRelay() *im.RoomRelay {
+	if b == nil || b.emitter == nil {
+		return nil
+	}
+	return b.emitter.Manager().Room()
 }
 
 // tui2IMBridge is the IM -> tui2 inbound bridge. In the opentui frontend the
@@ -123,6 +140,11 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 	// answers on the channel, keeps the im.remote_dangerous_commands gate on
 	// /mode, and refuses TUI-only commands (a remote /quit must not exit the
 	// TUI). Unknown commands get the registry's "Unknown command" receipt.
+	// The Room's own commands (/agents, /all) come first when a fleet is up.
+	room := b.roomRelay()
+	if room != nil && room.HandleSlash(text) {
+		return nil
+	}
 	if strings.HasPrefix(text, "/") && !im.IsInboundShellCommand(text) && b.remote != nil {
 		if receipt, handled := b.remote.handle(text, msg.Envelope.Adapter); handled {
 			if receipt != "" && b.emitter != nil {
@@ -130,6 +152,12 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 			}
 			return nil
 		}
+	}
+	// IM = Room (US9): with a fleet the chat is the human's Room composer -
+	// numbered approvals, reply tokens and Room posts - instead of the home
+	// agent's prompt path; a questionnaire answer above still wins.
+	if room != nil && room.HandleInbound(ctx, msg) {
+		return nil
 	}
 	if decision, ok := im.ParseApprovalReply(text); ok {
 		if b.rejectStaleApprovalReply(sh, msg) {
@@ -150,6 +178,20 @@ func (b *tui2IMBridge) SubmitInboundMessage(ctx context.Context, msg im.InboundM
 		if reason := sh.SubmitExternalContent(msg.Envelope.Adapter, promptText, imageBlocksOnly(blocks)); reason != "" && b.emitter != nil {
 			_ = b.emitter.EmitText(reason)
 		}
+	}
+	return nil
+}
+
+// roomRelay is the process's Room relay over IM when the startFleet hook
+// installed one on the manager behind the emitter (fleet_im.go). The
+// production emitter is *im.IMEmitter; a test recorder has no manager, so
+// the bridge behaves as without a fleet. nil = no fleet.
+func (b *tui2IMBridge) roomRelay() *im.RoomRelay {
+	if b == nil || b.emitter == nil {
+		return nil
+	}
+	if m, ok := b.emitter.(interface{ Manager() *im.Manager }); ok {
+		return m.Manager().Room()
 	}
 	return nil
 }

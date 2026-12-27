@@ -177,6 +177,12 @@ type tui2RuntimeDeps struct {
 	// webuiSrv is the hosted WebUI server (nil without a config); the fleet
 	// is injected into it as a client-events source when it starts (#11).
 	webuiSrv *webui.Server
+	// webuiBridge resolves the home chat bridge (its interaction hub carries
+	// the agents' approval cards to the browser tabs, named per agent).
+	webuiBridge func() *webui.TUIChatBridge
+	// onShareBroker runs when a mobile share broker exists (set by startFleet
+	// when there is a fleet: the broker gets the fleet faces, tasks.md #19).
+	onShareBroker func(*tunnel.Broker)
 	// bypass is the process permission mode (spawned agents inherit it).
 	bypass bool
 }
@@ -566,6 +572,7 @@ func runOpenTUI(
 	})
 	var sh *tui2.Shell
 	var webuiBridge *webui.TUIChatBridge
+	deps.webuiBridge = func() *webui.TUIChatBridge { return webuiBridge }
 	// swarmMgr is created by wireOpenTUIRuntime (after the shell exists) and is
 	// rebound whenever the active session changes, like the legacy TUI.
 	var swarmMgr *swarm.Manager
@@ -717,7 +724,13 @@ func runOpenTUI(
 			return deps.fleetUI != nil && deps.fleetUI.Command(text)
 		},
 		IsForeground: func() bool {
-			return deps.fleetUI == nil || deps.fleetUI.screens.Current() == homeFrame
+			// fleet_im (US9) / mobile (US8) / WebUI (US10): while a remote
+			// human can answer, the approval dialog opens even when the home
+			// panel is hidden (the Room or another agent is the screen), so
+			// the request reaches that surface - the same rule the seats use
+			// (peerHost.remoteBound).
+			return deps.fleetUI == nil || deps.fleetUI.screens.Current() == homeFrame ||
+				deps.imMgr.Room() != nil || (deps.shareBroker != nil && deps.shareBroker() != nil) || webuiBridge != nil
 		},
 		OnRoomToggle: func() bool {
 			if deps.fleetUI == nil {
@@ -1358,6 +1371,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			})
 			if err != nil {
 				return tui2.ShareInvite{}, err
+			}
+			if deps.onShareBroker != nil {
+				deps.onShareBroker(host.ShareBroker())
 			}
 			return tui2.ShareInvite{URL: res.ConnectURL, QRCode: res.QRCode, QRCodePNG: res.QRCodePNG}, nil
 		},

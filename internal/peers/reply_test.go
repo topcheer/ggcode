@@ -446,3 +446,109 @@ func TestFleetTranscriptAndAgentInfo(t *testing.T) {
 		t.Fatal("AgentInfo of an unknown agent must report false")
 	}
 }
+
+// The human answers a pending question with its token (the IM = Room relay's
+// [reply_to=N] path): the ask resolves with the human's message whoever was
+// asked. A human token reply to a question nobody waits for reaches the late
+// hook; one threaded under a plain post is an ordinary human message (no
+// hook), and a human's plain post is never routed.
+func TestRoomHumanTokenReplyResolvesAsk(t *testing.T) {
+	r, _ := OpenRoomAt("")
+	var late []string
+	r.SetOnLateReply(func(asker string, m Message) { late = append(late, asker+"|"+m.Text) })
+
+	q, done := askAsync(t, r, context.Background(), "alice", "bob", "status?", time.Second)
+	reply, err := r.PostReply(Human, "green, I checked", q.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil || got.out.Reply == nil || got.out.Reply.From != Human ||
+		got.out.Reply.Text != "green, I checked" || got.out.Reply.ID != reply.ID || got.out.Reply.InReplyTo != q.ID {
+		t.Fatalf("Ask = %+v err %v, want the human's reply", got.out, got.err)
+	}
+	if waitersLeft(r) != 0 {
+		t.Fatalf("waiters = %d, want 0 after the human's reply", waitersLeft(r))
+	}
+	// Nobody waits any more: the late human reply goes to the hook for alice.
+	if _, err := r.PostReply(Human, "and the lint too", q.ID); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := r.Post(Human, "@bob a plain post", KindPost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.PostReply(Human, "threaded under a plain post", plain.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Post(Human, "bare human post", KindPost); err != nil {
+		t.Fatal(err)
+	}
+	if len(late) != 1 || late[0] != "alice|and the lint too" {
+		t.Fatalf("late replies = %v, want only the human's late token reply", late)
+	}
+}
+
+// waitDigests waits until the runner has at least n wake digests and returns them.
+func waitDigests(t *testing.T, r *fakeRunner, n int) []string {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := r.texts(); len(got) >= n {
+			return got
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := r.texts()
+	t.Fatalf("runner got %d digests, want %d: %q", len(got), n, got)
+	return nil
+}
+
+// Through the fleet: the human's token reply ends alice's wait and wakes
+// nobody - alice hears it once, through the ask, not as a Room copy or a
+// bare post routed to the Room agent - while the guard still counts the human
+// post. A late human reply posts the notice that mentions the asker.
+func TestFleetHumanReplyResolvesAskWithoutWake(t *testing.T) {
+	f, alice := newAskFleet(t, 0, &fakeRunner{})
+	question, done := askAsync(t, f.Room(), context.Background(), "alice", "bob", "status?", time.Second)
+	// The human talks meanwhile: an ordinary bare post, routed to the Room
+	// agent (alice, the first agent without a host) - one wake.
+	if _, err := f.HumanSay("the build is green"); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitDigests(t, alice, 1); len(got) != 1 {
+		t.Fatalf("alice digests = %q, want the bare human post only", got)
+	}
+	if _, err := f.Room().PostReply(Human, "green, I checked", question.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil || got.out.Reply == nil || got.out.Reply.From != Human || got.out.Reply.Text != "green, I checked" {
+		t.Fatalf("Ask = %+v err %v, want the human's reply", got.out, got.err)
+	}
+	// The human's token reply woke nobody: the ask delivered it.
+	time.Sleep(30 * time.Millisecond)
+	if digests := alice.texts(); len(digests) != 1 {
+		t.Fatalf("alice digests = %q, want none for the human's token reply", digests[1:])
+	}
+	if f.guard.Streak() != 0 {
+		t.Fatalf("guard streak = %d, want 0: the human's posts count as human input", f.guard.Streak())
+	}
+	// Late: the human answers a question nobody waits for; the asker gets the
+	// notice mentioning it, posted in the human's name.
+	out, err := f.Ask(context.Background(), "alice", "bob", "and the lint?", 20*time.Millisecond)
+	if err != nil || out.Reply != nil {
+		t.Fatalf("Ask = %+v err %v, want a timeout", out, err)
+	}
+	if _, err := f.Room().PostReply(Human, "lint is clean too", out.Question.ID); err != nil {
+		t.Fatal(err)
+	}
+	digests := waitDigests(t, alice, 2)
+	if !strings.Contains(digests[1], "> "+Human+": @alice 迟到的回复：lint is clean too") {
+		t.Fatalf("alice digests = %q, want the notice naming the human as its sender", digests)
+	}
+	msgs := memberPosts(f.Room())
+	if n := len(msgs); n != 6 || msgs[n-1].From != Human || msgs[n-1].InReplyTo != 0 {
+		t.Fatalf("room = %+v, want the notice as a plain human row", msgs)
+	}
+}

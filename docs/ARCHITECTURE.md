@@ -157,6 +157,7 @@ internal/
     reply.go              # peer_ask / reply routing: a question's id is the reply token (in_reply_to)
     claims.go             # File claims of agents sharing a directory (claims.json, TTL, released on leave)
     events.go             # Typed fleet events for the clients (roster, room, board, approvals)
+    lan.go                # LAN relay of the Room: remote members, "@nick-agent" aliases, cross-machine reply tokens
 
   permission/              # Permission and sandbox policy
     mode.go                # PermissionMode enum (supervised/plan/auto/bypass/autopilot)
@@ -638,6 +639,18 @@ directories through the file claims (`claim_files` / `release_files` / `file_cla
 line on the edit tools - never a refusal). The Room host is a peer whose registry is stripped to an
 allowlist. The Board panel (`Alt+B`, `internal/tui2/board_view.go`) shows plans grouped with their
 tasks and takes the human actions: accept, reopen with a note, reassign, drop, delegate acceptance.
+Every other surface talks to the same Room through one fleet event sink (`Fleet.SetEventSink`,
+`cmd/ggcode/fleet_ui.go`): the hosted WebUI (`internal/webui/server_websocket_fleet*.go`: replay by
+cursor plus the validated actions `room_post` / `fleet_focus` / `agent_spawn` / `agent_close` /
+`session_search` / `board_action` / `catch_up`, served by type-asserted optional faces of the
+fleet; the React console in `web/src/fleet/`), the mobile share (`internal/tunnel/broker_fleet.go`:
+the same actions over the tunnel protocol, filtered `notification` pushes, replay after a cursor;
+host side `cmd/ggcode/fleet_tunnel_hooks.go`), IM (`internal/im/room_bridge.go`: the bound chat is
+the Room - numbered approvals, `[reply_to=N]` answers, batched `name_role` digests; adapted by
+`cmd/ggcode/fleet_im.go`) and the desktop (`desktop/ggcode-desktop-wails/agent_bridge.go`, one
+`fleet:frame` Wails event). A human's token reply resolves the pending `peer_ask` it answers
+(`Room.routeLocked`). Per-agent approval cards reach every surface through the seat's
+`agentApprovalBridge` (`cmd/ggcode/fleet_im.go`).
 Design: `specs/peer-agents/design.md`; user guide: `docs/guide/peer-agents.md`.
 
 ## A2A Authentication Architecture

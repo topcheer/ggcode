@@ -1,0 +1,234 @@
+package main
+
+import (
+	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/im"
+	"github.com/topcheer/ggcode/internal/peers"
+	"github.com/topcheer/ggcode/internal/permission"
+	"github.com/topcheer/ggcode/internal/tui2"
+	"github.com/topcheer/ggcode/internal/webui"
+)
+
+// IM = Room (peer-agents US9): the process's IM gateway speaks to the
+// process's Room. This file is the whole seam - the RoomBridge over
+// *peers.Fleet, the relay's feed of Room events and the per-agent approval
+// bridges - plus the hook in startFleet (fleet_ui.go) that installs it.
+// internal/im never imports the fleet or the TUI: it only calls RoomBridge.
+
+// fleetIM is the IM side of the fleet: the relay installed on the process's
+// IM manager and the fleet it mirrors. It is the relay's RoomBridge.
+type fleetIM struct {
+	relay *im.RoomRelay
+	fleet *peers.Fleet
+	host  *peerHost
+	ui    *fleetUI
+}
+
+// newFleetIM installs the Room relay on mgr: from now on every adapter bound
+// to this process talks to the Room (one account = one gateway). The relay
+// emits through its own emitter over the same manager, so the adapters'
+// output modes and language apply to the relayed digests too.
+func newFleetIM(mgr *im.Manager, fleet *peers.Fleet, host *peerHost, ui *fleetUI) *fleetIM {
+	f := &fleetIM{fleet: fleet, host: host, ui: ui}
+	if host != nil && host.ui == nil {
+		host.ui = ui // the panels agentShell resolves seats through
+	}
+	lang := mgr.Language()
+	f.relay = im.NewRoomRelay(f, im.NewIMEmitter(mgr, lang, fleet.HostWorkspace()), im.ToolLanguage(lang))
+	mgr.SetRoom(f.relay)
+	debug.Log("peers", "im = room: relay installed for %s", fleet.HostWorkspace())
+	return f
+}
+
+// onFleetEvent feeds one fleet event to the relay: Room posts become IM
+// digests; the other kinds (roster, board, focus) are the clients' business.
+func (f *fleetIM) onFleetEvent(ev peers.FleetEvent) {
+	if f == nil || f.relay == nil || ev.Kind != peers.EventRoomPost {
+		return
+	}
+	switch d := ev.Data.(type) {
+	case peers.RoomPostData:
+		f.relay.Post(imRoomPost(f.fleet, ev.Cursor, d))
+	case *peers.RoomPostData:
+		if d != nil {
+			f.relay.Post(imRoomPost(f.fleet, ev.Cursor, *d))
+		}
+	}
+}
+
+// imRoomPost converts one room_post event into the relay's RoomPost: the
+// speaker's roster role feeds the name_role prefix (the Room agent is shown
+// as "host", the way the agents list shows it).
+func imRoomPost(fleet *peers.Fleet, id int64, d peers.RoomPostData) im.RoomPost {
+	role := ""
+	if fleet != nil {
+		if info, ok := fleet.AgentInfo(d.From); ok {
+			role = info.Role
+			if info.Role == peers.RoleRoom {
+				role = "host"
+			}
+		}
+	}
+	return im.RoomPost{ID: id, From: d.From, Role: role, Kind: string(d.Kind), Text: d.Text,
+		Mentions: d.Mentions, InReplyTo: d.InReplyTo, Urgent: d.Urgent}
+}
+
+// HumanSay implements im.RoomBridge: the same path the Room composer uses.
+func (f *fleetIM) HumanSay(text string) (int64, error) {
+	m, err := f.fleet.HumanSay(text)
+	return m.ID, err
+}
+
+// HumanReply implements im.RoomBridge: the human's threaded answer.
+func (f *fleetIM) HumanReply(text string, replyTo int64) (int64, error) {
+	m, err := f.fleet.Room().PostReply(peers.Human, text, replyTo)
+	return m.ID, err
+}
+
+// Agents implements im.RoomBridge: the roster, the Room agent as "host".
+func (f *fleetIM) Agents() []im.RoomAgent {
+	agents := f.fleet.Agents()
+	out := make([]im.RoomAgent, 0, len(agents))
+	for _, a := range agents {
+		role := a.Role
+		if a.IsRoom() {
+			role = "host"
+		}
+		out = append(out, im.RoomAgent{Name: a.Name, Role: role, Status: a.Status})
+	}
+	return out
+}
+
+// ResolveApproval implements im.RoomBridge: the answer goes to the agent's
+// own shell (its panel, or the home shell for home) by request id.
+func (f *fleetIM) ResolveApproval(agent, id, decision string) bool {
+	sh := f.shell(agent)
+	if sh == nil {
+		return false
+	}
+	switch decision {
+	case im.RoomDecisionAllow:
+		return sh.ResolveApprovalByID(id, permission.Allow, false)
+	case im.RoomDecisionAlways:
+		return sh.ResolveApprovalByID(id, permission.Allow, true)
+	case im.RoomDecisionDeny:
+		return sh.ResolveApprovalByID(id, permission.Deny, false)
+	}
+	return false
+}
+
+// shell returns the agent's shell: a peer's mounted panel, the home shell,
+// or nil when the agent has no seat.
+func (f *fleetIM) shell(name string) *tui2.Shell {
+	if f == nil {
+		return nil
+	}
+	return f.host.agentShell(name)
+}
+
+// agentShell returns the agent's shell: a peer's mounted panel, the home
+// shell for home, or nil when the agent has no seat.
+func (h *peerHost) agentShell(name string) *tui2.Shell {
+	if h == nil {
+		return nil
+	}
+	if h.ui != nil {
+		if sh, _, ok := h.ui.panel(name); ok {
+			return sh
+		}
+	}
+	if name == homeAgentName && h.homeShell != nil {
+		return h.homeShell()
+	}
+	return nil
+}
+
+// agentApprovalBridge is the tui2.ApprovalBridge of one agent's shell: with a
+// Room over IM the relay numbers the request under the agent's name and the
+// numbered reply resolves it on the agent's shell; the mobile share gets the
+// per-agent card (tasks.md #19) and the browser tabs the card named after the
+// agent (US10). A hidden panel opens its approval dialog on its own frame
+// whenever one of these surfaces is live (IsForeground, peer_seat.go).
+type agentApprovalBridge struct {
+	relay *im.RoomRelay // nil without IM
+	agent string
+	host  *peerHost
+}
+
+func (b *agentApprovalBridge) ApprovalRequested(id, toolName, input string) {
+	if b == nil || b.host == nil {
+		return
+	}
+	if b.relay != nil {
+		b.relay.ApprovalRequested(b.agent, id, toolName, input)
+	}
+	if br := b.host.tunnelBroker(); br != nil {
+		br.PushAgentApproval(b.agent, id, toolName, input)
+	}
+	if w := b.host.webuiBridge(); w != nil {
+		w.PublishInteraction(webui.InteractionEvent{
+			Agent: b.agent, Kind: webui.InteractionKindApproval, ID: id, ToolName: toolName, Input: input,
+		})
+	}
+}
+
+func (b *agentApprovalBridge) ApprovalResolved(id, toolName, decision string) {
+	if b == nil || b.host == nil {
+		return
+	}
+	if b.relay != nil {
+		b.relay.ApprovalResolved(b.agent, id, toolName, decision)
+	}
+	if br := b.host.tunnelBroker(); br != nil {
+		br.PushAgentApprovalResolved(b.agent, id, decision)
+	}
+	if w := b.host.webuiBridge(); w != nil {
+		w.ResolveInteraction(webui.InteractionKindApproval, id, decision)
+	}
+}
+
+// approvalBridgeFor returns the approval bridge of agent's shell: the IM
+// relay when the process has a Room over IM, plus the mobile and browser
+// mirrors (a no-op bridge without any of them, so every seat behaves the
+// same).
+func (h *peerHost) approvalBridgeFor(agent string) tui2.ApprovalBridge {
+	return &agentApprovalBridge{relay: h.imRoom(), agent: agent, host: h}
+}
+
+// remoteBound reports whether a human outside the terminal can answer an
+// approval right now: over IM (the Room relay is installed), on the phone
+// (an active mobile share) or in a browser (the hosted WebUI). A hidden
+// panel then opens its approval dialog right away - on its own hidden frame,
+// as the home panel always did - so the request reaches them instead of
+// waiting for someone to open the panel (fleet_ui.go ShowAgent / ResumeApprovals
+// still work for the terminal).
+func (h *peerHost) remoteBound() bool {
+	if h.imRoom() != nil {
+		return true
+	}
+	if h.deps.shareBroker != nil && h.deps.shareBroker() != nil {
+		return true
+	}
+	return h.webuiBridge() != nil
+}
+
+// webuiBridge is the home chat bridge of the hosted WebUI (nil without one).
+func (h *peerHost) webuiBridge() *webui.TUIChatBridge {
+	if h == nil || h.deps.webuiBridge == nil {
+		return nil
+	}
+	return h.deps.webuiBridge()
+}
+
+// imRoom is the process's Room relay over IM (fleet_im.go, installed by the
+// startFleet hook); nil without an IM manager or without a fleet.
+func (h *peerHost) imRoom() *im.RoomRelay {
+	if h == nil || h.deps.imMgr == nil {
+		return nil
+	}
+	return h.deps.imMgr.Room()
+}
+
+// imBound reports whether a remote human can answer over IM (the Room relay
+// is installed).
+func (h *peerHost) imBound() bool { return h.imRoom() != nil }

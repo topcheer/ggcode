@@ -6,8 +6,8 @@ store, config, model and reasoning effort - and all of them share one **Room**:
 a chat the human and the agents post into, with `@name` mentions that wake the
 addressed agent. A task **Board** (P2) and the LAN relay (P4) build on it.
 
-This page describes the terminal UI (the desktop, mobile and WebUI surfaces
-mirror it in P3).
+This page describes the terminal UI; the other surfaces of the same Room
+(desktop, WebUI, mobile, IM) are listed under [Other surfaces](#other-surfaces).
 
 ## The Room
 
@@ -206,6 +206,30 @@ with `{"type":"error","error":"unknown agent \"x\"","agent":"x"}`:
   `room_post` event itself reaches the sender like every other subscriber.
 - `{"type":"fleet_focus","agent":"name"}` (or `"room"`) records which agent the
   client looks at; every subscriber receives the `fleet_focus` event.
+
+## Other surfaces
+
+Every surface talks to the **same** Room, roster and Board of the process:
+
+- **Desktop** (Wails) - `Alt+R` Room / `Alt+B` Board: the Room stream with
+  the agents list, a per-agent panel with `← Room`, the Board with the human
+  actions, spawn with the workspace and session pickers, catch-up, close;
+  native notifications name the agent. The desktop cannot build another
+  agent's runtime yet: spawn shows the reason and non-home agents open as
+  transcript panels. See [desktop.md](desktop.md#room-and-agents).
+- **WebUI** - one URL per process: once a fleet exists the **fleet console**
+  replaces the chat page (Room | Board, agents list, a per-agent WebUI with a
+  back button, spawn, close, catch-up, per-agent approval cards); with one
+  agent the chat is unchanged. See [webui.md](webui.md#fleet-console).
+- **Mobile** - the Room tab (stream, compose as the human, agents list),
+  per-agent panels and approval cards; pushes only for `@human` mentions,
+  `urgent` posts and approvals. See [mobile.md](mobile.md#room-and-agents).
+- **IM** - a bound IM chat **is** the Room: your messages become Room posts
+  (bare ones reach the Room host, `[reply_to=N]` answers a question), agent
+  posts arrive as batched `name_role` digests, approvals are numbered per
+  agent (`1` allows, `n 1` denies). See
+  [im-integration.md](im-integration.md#im-is-the-room).
+- **LAN chat** - remote members and cross-machine asks, see above.
 
 ## Notes
 
