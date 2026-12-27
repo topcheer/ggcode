@@ -192,8 +192,13 @@ func TestFleetUILandingRoomAndPanels(t *testing.T) {
 		ui.afterSpawn(spawned)
 	})
 	text := waitScreen(t, app, sim, "AGENTS")
-	// The workspace path is truncated in the list; its prefix must show.
-	for _, want := range []string{"Room", "reviewer", "room · host", "/var/"} {
+	// The workspace path is truncated in the list; its prefix must show (the
+	// temp dir differs by platform: /var/folders on macOS, /tmp on Linux).
+	wsPrefix := hostWs
+	if len(wsPrefix) > 5 {
+		wsPrefix = wsPrefix[:5]
+	}
+	for _, want := range []string{"Room", "reviewer", "room · host", wsPrefix} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Room landing must show %q:\n%s", want, text)
 		}
