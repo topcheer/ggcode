@@ -146,7 +146,7 @@ IM show the same Room, agent list and board.
   (`mentions` is the default, `none` silences); an agent SHALL be able to change its
   own subscription (`room_subscribe`), the human too (`/agent subscribe <name> all`).
 - WHEN the human types in the Room compose, THEN the message is posted as the human
-  (`@name` to address, `@all` to wake every agent, no mention = the home agent);
+  (`@name` to address, `@all` to wake every agent, no mention = the Room agent, US2b);
   `/agent <name> <text>` SHALL inject the text as a direct prompt into that
   agent's session without posting to the Room (US3).
 - WHEN agents talk to each other without a human in the loop, THEN the Room SHALL
