@@ -642,6 +642,16 @@ func (ui *fleetUI) launchSpawn(spec peers.AgentSpec) {
 	ui.notice(fmt.Sprintf("正在创建 %s …", spec.Name))
 	safego.Go("fleet.spawn", func() {
 		a, err := ui.fleet.SpawnBuilt(spec, spec.Model)
+		if err == nil && a != nil && !a.IsRoom() {
+			// The first worker brings the Room host into being. Building a
+			// seat constructs its shell, which hops to the UI thread - so this
+			// must run here, never inside the posted afterSpawn: from the UI
+			// thread the build would wait for the UI thread to run its own
+			// request (the first /agent spawn froze the TUI that way).
+			if _, herr := ui.fleet.EnsureHost(); herr != nil {
+				debug.Log("peers", "room host: %v", herr)
+			}
+		}
 		ui.app.Post(func() {
 			if err != nil {
 				ui.notice("创建失败：" + err.Error())
@@ -677,7 +687,10 @@ func splitArgs(s string) []string {
 }
 
 // afterSpawn runs on the UI thread once a spawn finished: the Room becomes
-// the landing screen and the newcomer is selected in the agents list.
+// the landing screen and the newcomer is selected in the agents list. It must
+// not build anything: a seat build hops to the UI thread (peerHost.onUI) and
+// would wait for itself here. launchSpawn brings the Room host up before
+// posting.
 func (ui *fleetUI) afterSpawn(a *peers.Agent) {
 	if a == nil {
 		return
@@ -685,9 +698,6 @@ func (ui *fleetUI) afterSpawn(a *peers.Agent) {
 	if a.IsRoom() {
 		ui.refresh()
 		return
-	}
-	if _, err := ui.fleet.EnsureHost(); err != nil {
-		debug.Log("peers", "room host: %v", err)
 	}
 	if _, _, ok := ui.panel(a.Name); ok {
 		ui.ShowRoom()

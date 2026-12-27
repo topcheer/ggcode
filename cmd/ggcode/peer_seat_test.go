@@ -75,24 +75,38 @@ func TestBuildPeerSeatRealRuntime(t *testing.T) {
 	stop := runCmdApp(t, app, sim, 120, 30)
 	defer stop()
 
-	// A worker in its own workspace, with its own model.
-	a, err := fleet.SpawnBuilt(peers.AgentSpec{Name: "reviewer", Role: "main", Workspace: peerWs, Model: "test-model", Charter: "review everything"}, "test-model")
-	if err != nil {
-		t.Fatalf("SpawnBuilt: %v", err)
+	// The process's own agent is the fleet's home (startFleet registers it
+	// the same way before any spawn): the Room host comes with the second
+	// agent, so without it nothing below would exercise the landing rule.
+	homeAgent := &peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(peers.DefaultRingSize)}
+	if err := fleet.Add(homeAgent, homeSeat{}); err != nil {
+		t.Fatalf("home agent registration: %v", err)
 	}
+	// A worker in its own workspace, with its own model, spawned through the
+	// UI's own launch path: the first worker makes the fleet build the Room
+	// host, and a seat build hops to the UI thread - so nothing in that
+	// path may run on the UI thread itself (the first /agent spawn used to
+	// freeze there: afterSpawn built the host and waited for itself).
+	ui.launchSpawn(peers.AgentSpec{Name: "reviewer", Role: "main", Workspace: peerWs, Model: "test-model", Charter: "review everything"})
+	a := waitAgent(t, fleet, "reviewer")
 	if a.Workspace != peerWs || a.Status != peers.StatusIdle {
 		t.Fatalf("agent record: %+v", a)
 	}
-	host.seatsMu.Lock()
-	seat := host.seats["reviewer"]
-	host.seatsMu.Unlock()
-	if seat == nil || seat.shell == nil {
+	seat := waitSeat(t, host, "reviewer")
+	if seat.shell == nil {
 		t.Fatal("the seat and its shell must exist")
 	}
+	// The Room is the landing screen and the UI thread is alive (the probe
+	// has a deadline: a blocked UI thread fails here instead of hanging).
+	uiProbe(t, app, func() {
+		if !ui.IsLanding() || ui.screens.Current() != ui.roomFrame {
+			t.Errorf("after the first spawn the Room must be the landing screen (landing=%v)", ui.IsLanding())
+		}
+	})
 	// The panel's chrome is mounted under its own hidden frame - never under
 	// the App root, where it would draw over every screen and no screen
 	// switcher could hide it (the overlapping-panels bug after a spawn).
-	host.onUI(func() {
+	uiProbe(t, app, func() {
 		if seat.frame == nil || seat.shell.MountRoot() != seat.frame {
 			t.Errorf("the seat's shell must mount on its own frame: frame=%v mount=%v", seat.frame, seat.shell.MountRoot())
 		}
@@ -123,20 +137,13 @@ func TestBuildPeerSeatRealRuntime(t *testing.T) {
 		t.Fatal("the roster must record the session id")
 	}
 
-	// The Room host: same builder, tools stripped to the allowlist.
-	room, err := fleet.SpawnBuilt(peers.AgentSpec{Name: peers.NameRoom, Role: peers.RoleRoom}, "")
-	if err != nil {
-		t.Fatalf("room host: %v", err)
-	}
+	// The Room host comes with the first worker (EnsureHost, same builder,
+	// tools stripped to the allowlist).
+	room := waitAgent(t, fleet, peers.NameRoom)
 	if room.Workspace != hostWs {
 		t.Fatalf("the room host must live in the host workspace, got %s", room.Workspace)
 	}
-	host.seatsMu.Lock()
-	roomSeat := host.seats[peers.NameRoom]
-	host.seatsMu.Unlock()
-	if roomSeat == nil {
-		t.Fatal("the room seat must exist")
-	}
+	roomSeat := waitSeat(t, host, peers.NameRoom)
 	for _, tl := range roomSeat.ag.ToolRegistry().List() {
 		if !roomToolAllowed(tl.Name()) {
 			t.Errorf("room host must not have %s", tl.Name())
@@ -169,7 +176,56 @@ func TestBuildPeerSeatRealRuntime(t *testing.T) {
 			t.Fatal("the room seat must be retired with the host")
 		}
 	}
-	if n := fleet.Count(); n != 0 {
-		t.Fatalf("fleet count after closes = %d, want 0", n)
+	if n := fleet.Count(); n != 1 {
+		t.Fatalf("fleet count after closes = %d, want 1 (the home agent)", n)
+	}
+}
+
+// waitAgent polls the roster until name appears (a spawn runs in its own
+// goroutine through the UI's launch path).
+func waitAgent(t *testing.T, f *peers.Fleet, name string) *peers.Agent {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if a, ok := f.Agent(name); ok {
+			return a
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("agent %s did not appear in the roster", name)
+	return nil
+}
+
+// waitSeat polls the host's seats until name has one.
+func waitSeat(t *testing.T, host *peerHost, name string) *peerSeat {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		host.seatsMu.Lock()
+		s := host.seats[name]
+		host.seatsMu.Unlock()
+		if s != nil && s.shell != nil {
+			return s
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("seat %s did not appear", name)
+	return nil
+}
+
+// uiProbe runs fn on the UI thread under a deadline: a UI thread blocked
+// on itself (a seat build that hops to the UI thread from the UI thread)
+// fails the test here instead of hanging it.
+func uiProbe(t *testing.T, app *opentui.App, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	app.Post(func() {
+		fn()
+		close(done)
+	})
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the UI thread did not run the probe: it is blocked")
 	}
 }

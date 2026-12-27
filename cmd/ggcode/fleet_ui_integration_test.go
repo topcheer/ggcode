@@ -181,16 +181,16 @@ func TestFleetUILandingRoomAndPanels(t *testing.T) {
 	}
 
 	// Second agent: the Room becomes the landing screen, the host is created.
-	var spawned *peers.Agent
-	app.Post(func() {
-		var err error
-		spawned, err = fleet.SpawnBuilt(peers.AgentSpec{Name: "reviewer", Role: "main", Workspace: hostWs, Charter: "review"}, "")
-		if err != nil {
-			t.Errorf("spawn: %v", err)
-			return
-		}
-		ui.afterSpawn(spawned)
-	})
+	// Like launchSpawn: the host comes up before afterSpawn (a real host
+	// build hops to the UI thread, so afterSpawn itself must not build it).
+	spawned, err := fleet.SpawnBuilt(peers.AgentSpec{Name: "reviewer", Role: "main", Workspace: hostWs, Charter: "review"}, "")
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if _, err := fleet.EnsureHost(); err != nil {
+		t.Fatalf("room host: %v", err)
+	}
+	app.Post(func() { ui.afterSpawn(spawned) })
 	text := waitScreen(t, app, sim, "AGENTS")
 	// The workspace path is truncated in the list; its prefix must show (the
 	// temp dir differs by platform: /var/folders on macOS, /tmp on Linux).

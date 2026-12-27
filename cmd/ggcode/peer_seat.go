@@ -648,8 +648,17 @@ type homeSeat struct {
 	shell func() *tui2.Shell
 }
 
+// live returns the home shell, or nil when the process has none (a fleet
+// whose home was registered without a UI, as tests do).
+func (h homeSeat) live() *tui2.Shell {
+	if h.shell == nil {
+		return nil
+	}
+	return h.shell()
+}
+
 func (h homeSeat) Submit(text string) error {
-	sh := h.shell()
+	sh := h.live()
 	if sh == nil {
 		return errors.New("home shell not ready")
 	}
@@ -658,12 +667,12 @@ func (h homeSeat) Submit(text string) error {
 }
 
 func (h homeSeat) Busy() bool {
-	sh := h.shell()
+	sh := h.live()
 	return sh != nil && sh.Running()
 }
 
 func (h homeSeat) Cancel() error {
-	if sh := h.shell(); sh != nil {
+	if sh := h.live(); sh != nil {
 		sh.CancelRunExternal()
 	}
 	return nil
