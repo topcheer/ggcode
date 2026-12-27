@@ -81,3 +81,13 @@ func (g *Guard) Streak() int {
 	defer g.mu.Unlock()
 	return g.streak
 }
+
+// Continue lifts a tripped guard (/continue): the streak restarts and agent
+// posts are accepted again.
+func (g *Guard) Continue() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.streak = 0
+	g.activity = false
+	g.tripped = false
+}

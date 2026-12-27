@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -108,6 +109,10 @@ type Fleet struct {
 	byName        map[string]*Agent
 	guard         *Guard
 	Build         Builder
+	// ResolveSpec settles a spawn request before anything is built: the
+	// default workspace (a fresh worktree), a session id that decides the
+	// workspace. Optional.
+	ResolveSpec func(spec AgentSpec) (AgentSpec, error)
 	// OnChange is called (outside the lock) when the roster or a status
 	// changed and the UI should refresh.
 	OnChange func()
@@ -142,6 +147,11 @@ func NewFleet(cfg FleetConfig) (*Fleet, error) {
 			return nil, err
 		}
 		cfg.RoomDir = dir
+	}
+	// A fresh host workspace has no Room yet: create the directory before the
+	// log (the board creates its own).
+	if err := os.MkdirAll(cfg.RoomDir, 0o700); err != nil {
+		return nil, fmt.Errorf("peers: creating room dir %s: %w", cfg.RoomDir, err)
 	}
 	room := cfg.Room
 	if room == nil {
@@ -268,6 +278,13 @@ func (f *Fleet) Spawn(spec AgentSpec, runner Runner, model string) (*Agent, erro
 	if err := spec.Validate(); err != nil {
 		return nil, err
 	}
+	// The record carries the settled spec (default worktree, session-bound
+	// workspace); ResolveSpec is idempotent, the builder ran it already.
+	if f.ResolveSpec != nil {
+		if resolved, err := f.ResolveSpec(spec); err == nil {
+			spec = resolved
+		}
+	}
 	a := &Agent{Name: spec.Name, Role: spec.Role, Workspace: spec.Workspace, Model: model,
 		SessionID: spec.SessionID, Charter: spec.Charter, SpawnedBy: spec.SpawnedBy, Home: spec.Home}
 	if err := f.Add(a, runner); err != nil {
@@ -342,10 +359,23 @@ func (f *Fleet) Close(name, by string, force bool) (bool, error) {
 	}
 	runner := a.runner
 	f.removeLocked(a)
+	// The Room host only exists while two or more agents do: a fleet back
+	// to one agent behaves like a plain session again.
+	var hostRunner Runner
+	if !a.IsRoom() && f.workerCountLocked() < 2 {
+		if host, ok := f.byName[NameRoom]; ok {
+			hostRunner = host.runner
+			f.removeLocked(host)
+		}
+	}
 	err := f.persistLocked()
 	f.mu.Unlock()
 	if runner != nil {
 		_ = runner.Close()
+	}
+	if hostRunner != nil {
+		_ = hostRunner.Close()
+		f.notice("room 主持人已退出")
 	}
 	f.reassignOnLeave(a.Name)
 	f.notice(fmt.Sprintf("%s 离开（by %s）", a.Name, by))
@@ -361,6 +391,17 @@ func (f *Fleet) removeLocked(a *Agent) {
 		}
 	}
 	delete(f.byName, a.Name)
+}
+
+// workerCountLocked counts the agents that are not the Room host.
+func (f *Fleet) workerCountLocked() int {
+	n := 0
+	for _, a := range f.agents {
+		if !a.IsRoom() {
+			n++
+		}
+	}
+	return n
 }
 
 func (f *Fleet) reassignOnLeave(agent string) {
@@ -431,6 +472,30 @@ func (f *Fleet) SetApprovals(name string, n int) {
 	f.changed()
 }
 
+// SetAgentModel records the model an agent runs now (after its own /model) and
+// persists the roster.
+func (f *Fleet) SetAgentModel(name, model string) {
+	f.mu.Lock()
+	if a, ok := f.byName[name]; ok {
+		a.Model = model
+		_ = f.persistLocked()
+	}
+	f.mu.Unlock()
+	f.changed()
+}
+
+// SetAgentSession records the agent's current session id and persists the
+// roster so a restart resumes the same sessions.
+func (f *Fleet) SetAgentSession(name, id string) {
+	f.mu.Lock()
+	if a, ok := f.byName[name]; ok {
+		a.SessionID = id
+		_ = f.persistLocked()
+	}
+	f.mu.Unlock()
+	f.changed()
+}
+
 // Guards reports the conversation guard.
 func (f *Fleet) Guard() *Guard { return f.guard }
 
@@ -474,11 +539,12 @@ func (f *Fleet) EnsureHost() (*Agent, error) {
 		return a, nil
 	}
 	f.mu.Unlock()
-	r, err := f.Build(AgentSpec{Name: NameRoom, Role: RoleRoom, Workspace: f.hostWorkspace, SpawnedBy: Human})
+	roomSpec := AgentSpec{Name: NameRoom, Role: RoleRoom, Workspace: f.hostWorkspace, SpawnedBy: Human, Charter: RoomAgentCharter}
+	r, err := f.Build(roomSpec)
 	if err != nil {
 		return nil, err
 	}
-	return f.Spawn(AgentSpec{Name: NameRoom, Role: RoleRoom, Workspace: f.hostWorkspace, SpawnedBy: Human}, r, "")
+	return f.Spawn(roomSpec, r, "")
 }
 
 // SystemFrom is the speaker of system rows (join / leave / notices).

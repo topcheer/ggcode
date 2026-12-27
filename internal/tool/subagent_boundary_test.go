@@ -183,6 +183,16 @@ func sensitiveChildTools() []Tool {
 		EnterPlanModeTool{},
 		ExitPlanModeTool{},
 		LeaderInboxTool{},
+
+		// Room / fleet tools of the main agents (peer-agents design 3.4); the
+		// names are also in TeammateDeniedTools, so both audits stay in sync.
+		&RoomSayTool{},
+		&RoomHistoryTool{},
+		&RoomSubscribeTool{},
+		&AgentSpawnTool{},
+		&AgentCloseTool{},
+		&FleetSummaryTool{},
+		&SessionSearchTool{},
 	}
 }
 

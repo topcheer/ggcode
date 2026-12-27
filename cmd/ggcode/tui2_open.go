@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"sort"
 	"strconv"
+
+	"github.com/topcheer/go-opentui/core"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,7 @@ import (
 	"github.com/topcheer/ggcode/internal/memory"
 	"github.com/topcheer/ggcode/internal/memreclaim"
 	"github.com/topcheer/ggcode/internal/metrics"
+	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/permission"
 	"github.com/topcheer/ggcode/internal/plugin"
 	"github.com/topcheer/ggcode/internal/provider"
@@ -164,6 +167,12 @@ type tui2RuntimeDeps struct {
 	// the phone without owning the share host (D4, S4#43 S4#54). Filled by
 	// runOpenTUI once the host exists.
 	shareBroker func() *tunnel.Broker
+	// fleet is the main-agent fleet of the process (nil until the home shell
+	// exists); fleetUI is its TUI side.
+	fleet   *peers.Fleet
+	fleetUI *fleetUI
+	// bypass is the process permission mode (spawned agents inherit it).
+	bypass bool
 }
 
 // newOpenTUITunnelHost returns the runtime-owned tunnel host. The host is
@@ -692,7 +701,14 @@ func runOpenTUI(
 		}
 	}
 	lanSink := newTUI2LanChatSink(deps.lanchat)
+	// The home shell is the first frame of the main-agent fleet: the Room view
+	// and the other agent panels mount on the same App (cmd/ggcode/fleet_ui.go).
+	homeFrame := core.NewNode("tui2.frame.home")
 	sh = tui2.New(tui2.Options{
+		FrameHost: homeFrame,
+		OnCommand: func(text string) bool {
+			return deps.fleetUI != nil && deps.fleetUI.Command(text)
+		},
 		Theme:                &theme,
 		ThemeName:            themeName,
 		Language:             cfg.Language,
@@ -1405,6 +1421,14 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return ch, nil
 		},
 		OnStreamEvent: func(ev provider.StreamEvent) {
+			if deps.fleet != nil {
+				if a, ok := deps.fleet.Agent(homeAgentName); ok && a.Ring != nil {
+					a.Ring.Add(ev)
+				}
+				if ev.Type == provider.StreamEventToolCallDone || ev.Type == provider.StreamEventToolResult {
+					deps.fleet.NoteActivity()
+				}
+			}
 			shareMu.Lock()
 			host := shareHost
 			shareMu.Unlock()
@@ -1423,6 +1447,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			imMirror.UserPrompt(text, sourceAdapter)
 		},
 		OnTurnStart: func() {
+			if deps.fleet != nil {
+				deps.fleet.SetStatus(homeAgentName, true)
+			}
 			shareMu.Lock()
 			host := shareHost
 			shareMu.Unlock()
@@ -1433,10 +1460,18 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			notifier.TurnStarted()
 		},
 		OnTurnFinished: func(failed, canceled bool) {
+			if deps.fleet != nil {
+				deps.fleet.SetStatus(homeAgentName, false)
+			}
 			if lanSink != nil {
 				lanSink.RunFinished(failed, canceled)
 			}
 			notifier.TurnFinished(failed, canceled)
+		},
+		OnApprovalQueue: func(pending int) {
+			if deps.fleet != nil {
+				deps.fleet.SetApprovals(homeAgentName, pending)
+			}
 		},
 		OnTurnError: func(err error) {
 			tunnelRun.idle(shareHost, "error")
@@ -1973,6 +2008,11 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			return fmt.Errorf("unknown cron action %q", action)
 		},
 	})
+	if fleet, err := startFleet(sh, ag, cfg, store, workingDir, registry, &deps, deps.bypass); err != nil {
+		debug.Log("tui2", "fleet not started: %v", err)
+	} else if fleet != nil {
+		deps.fleetUI.screens.Show(homeFrame)
+	}
 	if startupResumeNote != "" {
 		sh.AppendSystemNote(startupResumeNote)
 	}

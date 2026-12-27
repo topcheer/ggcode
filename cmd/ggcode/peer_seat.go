@@ -1,0 +1,671 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/opentui"
+
+	"github.com/topcheer/ggcode/internal/acpclient"
+	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/agentruntime"
+	"github.com/topcheer/ggcode/internal/checkpoint"
+	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/cron"
+	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/peers"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/session"
+	"github.com/topcheer/ggcode/internal/subagent"
+	"github.com/topcheer/ggcode/internal/swarm"
+	"github.com/topcheer/ggcode/internal/task"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
+	"github.com/topcheer/ggcode/internal/tui2"
+)
+
+// peerHost is the process-level context every spawned main agent shares: the
+// config file the process was started with, the bypass flag, the host App
+// the shells mount on, the process-global managers and the fleet.
+type peerHost struct {
+	cfgFile string
+	bypass  bool
+	app     *opentui.App
+	fleet   *peers.Fleet
+	// ui is the TUI side of the fleet (screens, Room view, commands).
+	ui *fleetUI
+	// store is the process session store (spawn-time session validation).
+	store   session.Store
+	seatsMu sync.Mutex
+	seats   map[string]*peerSeat
+	// deps holds the process-global parts of tui2RuntimeDeps (lanchat, a2a
+	// server); the per-agent parts are rebuilt for every seat.
+	deps tui2RuntimeDeps
+	// registerPeersTools adds the Room/fleet tools to a seat's registry
+	// (room_say, agent_spawn, ...). nil in tests.
+	registerPeersTools func(reg *toolpkg.Registry, fleet *peers.Fleet, agentName string) error
+}
+
+// roomToolAllowed reports whether a tool is in the Room agent's allowlist.
+func roomToolAllowed(name string) bool {
+	for _, p := range roomTools {
+		if strings.HasSuffix(p, "_") {
+			if strings.HasPrefix(name, p) {
+				return true
+			}
+			continue
+		}
+		if name == p {
+			return true
+		}
+	}
+	return false
+}
+
+// restrictRoomTools strips everything outside the Room agent's allowlist from
+// a registry (the Room agent never edits files or runs commands).
+func restrictRoomTools(reg *toolpkg.Registry) int {
+	removed := 0
+	for _, t := range reg.List() {
+		if roomToolAllowed(t.Name()) {
+			continue
+		}
+		if reg.Unregister(t.Name()) {
+			removed++
+		}
+	}
+	return removed
+}
+
+// peerSeat is everything one spawned main agent owns: a full runtime built
+// from its workspace exactly like a standalone instance (config, provider,
+// policy, registry, session store, sub-agent and swarm managers), a headless
+// Shell that is mounted on the host App when the human focuses the agent, and
+// the services that live as long as the seat does. It implements
+// peers.Runner: Submit starts a turn when idle and queues the text for the
+// next LLM round when busy (the same path as a message typed into the panel).
+type peerSeat struct {
+	host     *peerHost
+	spec     peers.AgentSpec
+	cfg      *config.Config
+	ag       *agent.Agent
+	core     *agentruntime.InteractiveRuntimeCore
+	store    *session.JSONLStore
+	locks    *tui2SessionLocks
+	backend  *tui2.AgentBackend
+	taskMgr  *task.Manager
+	cron     *cron.Scheduler
+	subMgr   *subagent.Manager
+	acpMgr   *acpclient.ClientManager
+	swarmMgr *swarm.Manager
+	shell    *tui2.Shell
+	frame    *core.Node
+	stops    []func()
+	once     sync.Once
+}
+
+// buildPeerSeat builds a main agent for spec on the host.
+func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
+	if spec.Role != peers.RoleRoom {
+		if _, err := os.Stat(spec.Workspace); err != nil {
+			return nil, fmt.Errorf("workspace %s: %w", spec.Workspace, err)
+		}
+	}
+	wd := spec.Workspace
+	cfg, err := config.LoadWithInstance(h.cfgFile, wd)
+	if err != nil {
+		return nil, fmt.Errorf("loading config for %s: %w", wd, err)
+	}
+	if m := strings.TrimSpace(spec.Model); m != "" {
+		cfg.Model = m
+	}
+	prov, resolved, err := ResolveProvider(cfg)
+	if err != nil {
+		return nil, err
+	}
+	policy := agentruntime.BuildInteractivePermissionPolicy(cfg, wd, h.bypass)
+	mode := agentruntime.InteractivePermissionMode(cfg, h.bypass)
+
+	s := &peerSeat{host: h, spec: spec, cfg: cfg}
+
+	// The session index host is process-global (the home agent owns it).
+	rt, err := agentruntime.BuildInteractiveRuntimeCore(cfg, wd, policy, agentruntime.WithoutSessionIndexHost())
+	if err != nil {
+		return nil, err
+	}
+	rt.SetConfigPath(h.cfgFile)
+	s.core = rt
+	s.stops = append(s.stops, rt.Close)
+	registry := rt.Registry
+	mcpMgr := rt.MCPManager
+	autoMem := rt.AutoMemory
+	projectAutoMem := rt.ProjectAutoMem
+	saveMemoryTool := rt.SaveMemoryTool
+	commandMgr := rt.StartupAssets.CommandManager
+	rt.StartBackgroundServices()
+
+	agentruntime.EnsureSectionCollector(wd)
+
+	skillAgentFactory := func(prov provider.Provider, tools interface{}, systemPrompt string, maxTurns int) subagent.AgentRunner {
+		a := agent.NewAgent(prov, tools.(*toolpkg.Registry), systemPrompt, maxTurns)
+		a.SetWorkingDir(s.ag.WorkingDir())
+		return a
+	}
+	skillTool := agentruntime.NewSkillTool(commandMgr, mcpMgr, prov, registry, skillAgentFactory, wd, nil, nil, nil)
+
+	s.acpMgr = agentruntime.NewACPClientManager(wd, policy, nil)
+	agentruntime.RegisterDelegateTool(registry, s.acpMgr, func() *subagent.Manager { return s.subMgr }, wd, func() string {
+		if s.ag != nil {
+			return s.ag.WorkingDir()
+		}
+		return wd
+	})
+
+	systemPrompt := agentruntime.BuildInteractiveSystemPrompt(cfg, wd, mode, registry, commandMgr, autoMem, projectAutoMem, detectGitStatus(wd), "")
+	skillTool.SystemPromptBuilder = func(task, agentType string) string {
+		return agentruntime.BuildSubAgentSystemPrompt(agentruntime.SubAgentPromptContext{
+			Cfg:            cfg,
+			WorkingDir:     wd,
+			Registry:       registry,
+			CommandMgr:     commandMgr,
+			GlobalAutoMem:  autoMem,
+			ProjectAutoMem: projectAutoMem,
+			GitStatus:      func() string { return detectGitStatus(wd) },
+		}, task, agentType)
+	}
+	_ = registry.Register(skillTool)
+	_ = registry.Register(toolpkg.CreateSkillTool{CommandMgr: commandMgr, WorkingDir: wd})
+
+	s.subMgr = subagent.NewManager(cfg.SubAgents)
+	s.stops = append(s.stops, s.subMgr.Shutdown)
+
+	ag := agent.NewAgent(prov, registry, systemPrompt, cfg.MaxIterations)
+	s.ag = ag
+	// The charter is the one thing that tells this agent who it is in the fleet.
+	if c := strings.TrimSpace(spec.Charter); c != "" {
+		ag.AddTurnContextSection("fleet-charter", func() string {
+			return "Fleet charter: you are main agent \"" + spec.Name + "\" (role " + spec.Role + ") in workspace " + wd + ". " + c
+		})
+	}
+	agentruntime.RegisterCompactContextTool(registry, ag)
+	agentruntime.RegisterRecallCompactedTool(registry, ag)
+	agentruntime.RegisterSetGoalTool(registry, ag)
+	agentruntime.RegisterRefusalRuleTools(registry, ag)
+	rt.SetConfigAgent(ag)
+	leaderInboxStore := toolpkg.NewLeaderInboxStore()
+	_ = registry.Register(toolpkg.NewReportToLeaderTool(leaderInboxStore, func() string { return ag.SessionID() }))
+	_ = registry.Register(toolpkg.NewLeaderInboxTool(leaderInboxStore, func() string { return ag.SessionID() }))
+
+	refreshAgentSystemPrompt := func() {
+		systemPrompt = agentruntime.BuildInteractiveSystemPrompt(cfg, wd, mode, registry, commandMgr, autoMem, projectAutoMem, detectGitStatus(wd), "")
+		ag.UpdateSystemPrompt(systemPrompt)
+	}
+	saveMemoryTool.SetAfterSave(refreshAgentSystemPrompt)
+	agentruntime.ApplyResolvedLimitsToAgent(ag, resolved)
+	agentruntime.ApplyVerifyConfigToAgent(ag, cfg)
+	agentruntime.StartAsyncRelayModelLimitRefresh(cfg, resolved, ag, nil)
+	ag.SetPermissionPolicy(policy)
+	ag.SetHookConfig(cfg.Hooks)
+	ag.SetAuxModel(resolved, cfg.AuxModel)
+	ag.SetWorkingDir(wd)
+	ag.SetCheckpointManager(checkpoint.NewPersistentManager(50, wd))
+	toolpkg.AddPreWriteHook(toolpkg.CheckpointSaver(ag.CheckpointManager()))
+	ag.SetSupportsVision(resolved.SupportsVision)
+
+	store, err := session.NewDefaultStore()
+	if err != nil {
+		s.Close()
+		return nil, fmt.Errorf("creating session store: %w", err)
+	}
+	s.store = store
+	var ses *session.Session
+	if id := strings.TrimSpace(spec.SessionID); id != "" {
+		if loaded, err := store.Load(id); err == nil && loaded != nil {
+			ses = loaded
+		} else {
+			debug.Log("peers", "agent %s: resume %s failed: %v", spec.Name, id, err)
+		}
+	}
+	if ses == nil {
+		ses = newOpenTUISession(cfg, wd)
+		if err := store.Save(ses); err != nil {
+			debug.Log("peers", "save new session: %v", err)
+		}
+	}
+	storeDir, _ := session.DefaultDir()
+	s.locks = newTUI2SessionLocks(storeDir, nil)
+	s.stops = append(s.stops, s.locks.release)
+	if err := s.locks.switchTo(ses.ID); err != nil {
+		debug.Log("peers", "agent %s: session lock %s: %v", spec.Name, ses.ID, err)
+	}
+
+	backend := tui2.NewAgentBackend(ag, policy)
+	s.backend = backend
+	s.taskMgr = task.NewManager()
+	s.cron = agentruntime.NewSessionCronScheduler(ses.ID, wd, nil)
+	if s.cron != nil {
+		s.stops = append(s.stops, s.cron.Shutdown)
+	}
+	if stop := startOpenTUIWatchTriggers(cfg, wd, s.cron); stop != nil {
+		s.stops = append(s.stops, stop)
+	}
+	ag.SetTaskBoardSnapshotter(func() string { return s.taskMgr.Digest(20, 1200) })
+	resumeNotes := &resumeNoteHolder{}
+	ag.AddSystemPromptLayer("resume-reconciliation", resumeNotes.get)
+	continuity := activateTUISession(ag, backend, store, ses, nil, nil, cfg, s.subMgr, s.cron)
+	restoreOpenTUITaskBoard(s.taskMgr, ses)
+	startupResumeNote := reconcileOpenTUIResume(resumeNotes, ses, wd)
+	_ = startupResumeNote
+	applySessionProvider(ag, cfg, ses, nil)
+
+	msgs := make([]tui2.Message, 0, 1+len(ses.Messages))
+	msgs = append(msgs, messagesFromSession(ses)...)
+	msgs = openTUISystemNotices(msgs, continuity)
+
+	themeName := strings.TrimSpace(cfg.UI.Theme)
+	if envTheme := strings.TrimSpace(os.Getenv("GGCODE_TUI_THEME")); envTheme != "" {
+		themeName = envTheme
+	}
+	theme, themeName := tui2.ThemeByName(themeName)
+	imagePlan := detectImagePlan(os.Getenv, true)
+	summaries := func(activeID, activeTitle string) []tui2.SessionSummary {
+		out := loadSessionSummaries(store, wd, activeID, activeTitle)
+		s.locks.annotate(out, activeID)
+		return out
+	}
+	name := spec.Name
+	opts := tui2.Options{
+		App:                  h.app,
+		FrameHost:            s.frame,
+		NoFocus:              true,
+		BackLabel:            "← Room",
+		OnBack:               func() { h.ui.ShowRoom() },
+		Theme:                &theme,
+		ThemeName:            themeName,
+		Language:             cfg.Language,
+		ImageProtocol:        imagePlan.Protocol,
+		ImageTmuxPassthrough: imagePlan.TmuxPassthrough,
+		ImageKittyPlace:      imagePlan.KittyPlace,
+		DraftsDir:            tui2.DefaultDraftsDir(),
+		Keybindings:          cfg.UI.Keybindings,
+		ProfileProvider:      func() []tui2.ProfileInfo { return openTUIProfiles(h.cfgFile) },
+		ActiveProfile:        h.cfgFile,
+		Title:                tui2.TerminalTitle(wd, cfg.Model),
+		StatusLine:           cfg.StatusLine,
+		SessionName:          ses.Title,
+		Model:                cfg.Model,
+		Vendor:               cfg.Vendor,
+		Backend:              backend,
+		Messages:             msgs,
+		Sessions:             summaries(ses.ID, ses.Title),
+		ActiveSessionID:      ses.ID,
+		ModelOptions:         openTUIModelOptions(cfg),
+		BeforeSessionSelect:  func(id string) error { return s.locks.switchTo(id) },
+		OnSessionSelect: func(id string) error {
+			if err := s.locks.switchTo(id); err != nil {
+				return err
+			}
+			snapshotOpenTUITaskBoard(backend, s.taskMgr, wd)
+			loaded, err := store.Load(id)
+			if err != nil || loaded == nil {
+				if prev := backend.Session(); prev != nil {
+					_ = s.locks.switchTo(prev.ID)
+				}
+				if err == nil {
+					err = fmt.Errorf("session %q not found", id)
+				}
+				return fmt.Errorf("loading session: %w", err)
+			}
+			notices := activateTUISession(ag, backend, store, loaded, nil, nil, cfg, s.subMgr, s.cron)
+			s.shell.SetMessages(messagesFromSession(loaded))
+			applySessionProvider(ag, cfg, loaded, nil)
+			appendOpenTUISystemNotices(s.shell, notices)
+			s.shell.SetSessions(summaries(loaded.ID, loaded.Title), loaded.ID)
+			s.syncRosterSession(loaded.ID)
+			return nil
+		},
+		OnNewSession: func() {
+			ns := newOpenTUISession(cfg, wd)
+			if err := s.locks.switchTo(ns.ID); err != nil {
+				s.shell.SetStatus("Session lock unavailable: " + err.Error())
+				return
+			}
+			snapshotOpenTUITaskBoard(backend, s.taskMgr, wd)
+			if err := store.Save(ns); err != nil {
+				debug.Log("peers", "save new session: %v", err)
+			}
+			activateTUISession(ag, backend, store, ns, nil, nil, cfg, s.subMgr, s.cron)
+			s.shell.SetMessages(nil)
+			s.shell.SetSessions(summaries(ns.ID, ns.Title), ns.ID)
+			s.shell.SetStatus("Started new session")
+			s.syncRosterSession(ns.ID)
+		},
+		OnSessionRename: func(id, title string) error {
+			target, err := store.Load(id)
+			if err != nil {
+				return err
+			}
+			if target == nil {
+				return fmt.Errorf("session not found")
+			}
+			target.Title = title
+			target.UpdatedAt = time.Now()
+			if err := store.AppendMetaToDisk(target); err != nil {
+				return err
+			}
+			if cur := backend.Session(); cur != nil && cur.ID == id {
+				cur.Title = title
+				cur.UpdatedAt = target.UpdatedAt
+			}
+			return nil
+		},
+		SessionSearch: func(query string, limit int) []tui2.SessionSearchHit {
+			return searchSessionsForWorkspace(store, wd, query, limit)
+		},
+		ConfigProvider: func() []tui2.SettingInfo { return openTUISettingInfos(cfg) },
+		StatsProvider:  func() string { return backend.SessionStatsMarkdown() },
+		GoalProvider:   func() string { return openTUIGoalReport(wd) },
+		OnThemeSelect: func(name string) error {
+			canon, ok := tui2.CanonicalThemeName(name)
+			if !ok {
+				return fmt.Errorf("unknown theme %q", name)
+			}
+			cfg.UI.Theme = canon
+			return cfg.Save()
+		},
+		SettingsProvider: func() tui2.SettingsInput {
+			return tui2.SettingsInput{Theme: cfg.UI.Theme, Language: cfg.Language, DefaultMode: cfg.DefaultMode,
+				MaxIterations: cfg.MaxIterations, SubagentsTimeout: cfg.SubAgents.Timeout.String()}
+		},
+		OnSettingsSave: func(in tui2.SettingsInput) error {
+			canon, ok := tui2.CanonicalThemeName(in.Theme)
+			if !ok {
+				return fmt.Errorf("unknown theme %q", in.Theme)
+			}
+			timeout, err := time.ParseDuration(in.SubagentsTimeout)
+			if err != nil {
+				return fmt.Errorf("invalid subagent timeout: %w", err)
+			}
+			cfg.UI.Theme = canon
+			cfg.Language = in.Language
+			cfg.DefaultMode = in.DefaultMode
+			cfg.MaxIterations = in.MaxIterations
+			cfg.SubAgents.Timeout = timeout
+			return cfg.Save()
+		},
+		OnModelSwitch: s.applyModelSwitch,
+		OnStreamEvent: func(ev provider.StreamEvent) {
+			if h.fleet != nil {
+				if a, ok := h.fleet.Agent(name); ok && a.Ring != nil {
+					a.Ring.Add(ev)
+				}
+				if ev.Type == provider.StreamEventToolCallDone || ev.Type == provider.StreamEventToolResult {
+					h.fleet.NoteActivity()
+				}
+			}
+		},
+		OnTurnStart: func() {
+			if h.fleet != nil {
+				h.fleet.SetStatus(name, true)
+			}
+		},
+		OnTurnFinished: func(failed, canceled bool) {
+			if h.fleet != nil {
+				h.fleet.SetStatus(name, false)
+			}
+		},
+		OnTurnError: func(err error) {
+			if h.fleet != nil && err != nil {
+				h.fleet.Notice(fmt.Sprintf("%s 出错：%v", name, err))
+			}
+		},
+		OnApprovalQueue: func(pending int) {
+			if h.fleet != nil {
+				h.fleet.SetApprovals(name, pending)
+			}
+		},
+		OnSkillsChanged: refreshAgentSystemPrompt,
+	}
+	// The shell and its wiring touch the shared App (frames, keymap, panels):
+	// they run on the UI thread; the runtime above was built off it.
+	h.onUI(func() {
+		s.frame = core.NewNode("tui2.frame.peer." + spec.Name)
+		sh := tui2.New(opts)
+		s.shell = sh
+		deps := tui2RuntimeDeps{
+			mcpMgr: mcpMgr, pluginMgr: rt.PluginManager, subMgr: s.subMgr, prov: prov,
+			commandMgr: commandMgr, systemPromptBuilder: skillTool.SystemPromptBuilder,
+			taskMgr: s.taskMgr, cronScheduler: s.cron, configPath: h.cfgFile, core: rt, acpMgr: s.acpMgr,
+			refreshSystemPrompt: refreshAgentSystemPrompt,
+			lanchat:             h.deps.lanchat,
+		}
+		wireOpenTUIAskUser(registry, sh)
+		installOpenTUICronEnqueue(sh, s.cron)
+		if stop := wireOpenTUIIntentions(sh, registry, wd); stop != nil {
+			s.stops = append(s.stops, stop)
+		}
+		wireOpenTUIRuntime(sh, ag, policy, cfg, registry, wd, ses.ID, deps, backend, func(m *swarm.Manager) { s.swarmMgr = m })
+		s.acpMgr.SetApprovalHandler(sh.RequestApproval)
+		if h.registerPeersTools != nil && h.fleet != nil {
+			_ = h.registerPeersTools(registry, h.fleet, name)
+		}
+		if spec.Role == peers.RoleRoom {
+			if n := restrictRoomTools(registry); n > 0 {
+				debug.Log("peers", "room host: %d tools outside the allowlist removed", n)
+			}
+		}
+		h.rememberSeat(name, s)
+		if stop := startTUI2CommandReload(commandMgr, refreshAgentSystemPrompt); stop != nil {
+			s.stops = append(s.stops, stop)
+		}
+		h.ui.RegisterAgent(spec.Name, s.frame, sh)
+	})
+	return s, nil
+}
+
+// applyModelSwitch persists the per-session model selection of this agent only
+// (the config's active selection is process-global, so only the session and
+// the agent change).
+func (s *peerSeat) applyModelSwitch(vendor, endpoint, model string) error {
+	if s.cfg == nil {
+		return fmt.Errorf("config unavailable")
+	}
+	resolved, prov, err := agentruntime.ResolveSelection(s.cfg, vendor, endpoint, model)
+	if err != nil {
+		return err
+	}
+	agentruntime.ApplyProviderToAgent(s.ag, prov, resolved)
+	cur := s.backend.Session()
+	if cur == nil {
+		ses, err := s.store.Load(s.ag.SessionID())
+		if err == nil {
+			cur = ses
+		}
+	}
+	if cur != nil {
+		cur.Vendor, cur.Endpoint, cur.Model = vendor, endpoint, model
+		cur.UpdatedAt = time.Now()
+		if err := s.store.AppendMetaToDisk(cur); err != nil {
+			debug.Log("peers", "persist model switch: %v", err)
+		}
+		s.shell.SetSessions(loadSessionSummaries(s.store, s.spec.Workspace, cur.ID, cur.Title), cur.ID)
+		s.shell.RefreshUsage()
+	}
+	if s.host.fleet != nil {
+		if a, ok := s.host.fleet.Agent(s.spec.Name); ok {
+			s.host.fleet.SetAgentModel(a.Name, model)
+		}
+	}
+	return nil
+}
+
+// syncRosterSession records the agent's current session in the roster.
+func (s *peerSeat) syncRosterSession(id string) {
+	if s.host.fleet != nil {
+		s.host.fleet.SetAgentSession(s.spec.Name, id)
+	}
+}
+
+// Submit implements peers.Runner: starts a turn when idle, queues the text
+// for the next LLM round when busy (Shell.Submit's own queue).
+func (s *peerSeat) Submit(text string) error {
+	if s.shell == nil {
+		return errors.New("seat not ready")
+	}
+	s.shell.SubmitExternal(text)
+	return nil
+}
+
+// Busy reports whether a turn is running.
+func (s *peerSeat) Busy() bool { return s.shell != nil && s.shell.Running() }
+
+// Cancel aborts the running turn.
+func (s *peerSeat) Cancel() error {
+	if s.shell != nil {
+		s.shell.CancelRunExternal()
+	}
+	return nil
+}
+
+// Close releases the seat: services in reverse order, the session lock, the
+// frame, and the runtime.
+func (s *peerSeat) Close() error {
+	var err error
+	s.once.Do(func() {
+		for i := len(s.stops) - 1; i >= 0; i-- {
+			if s.stops[i] == nil {
+				continue
+			}
+			if e := safeStop(s.stops[i]); e != nil && err == nil {
+				err = e
+			}
+		}
+		if s.frame != nil {
+			s.host.ui.screens.Remove(s.frame)
+		}
+		if s.acpMgr != nil {
+			s.acpMgr.SetApprovalHandler(nil)
+		}
+	})
+	return err
+}
+
+func safeStop(fn func()) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("stop panicked: %v", r)
+		}
+	}()
+	fn()
+	return nil
+}
+
+// build is the peers.Builder for the host.
+// onUI runs fn on the App's UI thread and waits for it. Agents are built
+// from background goroutines (roster restore, spawn tool); everything that
+// mutates the shared node tree must go through here.
+func (h *peerHost) onUI(fn func()) {
+	if h.app == nil {
+		fn()
+		return
+	}
+	done := make(chan struct{})
+	h.app.Post(func() {
+		defer close(done)
+		fn()
+	})
+	<-done
+}
+
+func (h *peerHost) build(spec peers.AgentSpec) (peers.Runner, error) {
+	if h.fleet != nil && h.fleet.ResolveSpec != nil {
+		resolved, err := h.fleet.ResolveSpec(spec)
+		if err != nil {
+			return nil, err
+		}
+		spec = resolved
+	}
+	seat, err := h.buildPeerSeat(spec)
+	if err != nil {
+		return nil, err
+	}
+	return seat, nil
+}
+
+var _ = filepath.Clean
+
+// homeSeat adapts the home agent's existing Shell to peers.Runner.
+type homeSeat struct {
+	shell func() *tui2.Shell
+}
+
+func (h homeSeat) Submit(text string) error {
+	sh := h.shell()
+	if sh == nil {
+		return errors.New("home shell not ready")
+	}
+	sh.SubmitExternal(text)
+	return nil
+}
+
+func (h homeSeat) Busy() bool {
+	sh := h.shell()
+	return sh != nil && sh.Running()
+}
+
+func (h homeSeat) Cancel() error {
+	if sh := h.shell(); sh != nil {
+		sh.CancelRunExternal()
+	}
+	return nil
+}
+
+// Close is a no-op: the home agent's lifetime is the process.
+func (h homeSeat) Close() error { return nil }
+
+// searchSessionsForWorkspace narrows the store's search to one workspace.
+func searchSessionsForWorkspace(store session.Store, workspace, query string, limit int) []tui2.SessionSearchHit {
+	if limit <= 0 {
+		limit = 20
+	}
+	jsonl, ok := store.(*session.JSONLStore)
+	if !ok {
+		return nil
+	}
+	hits, err := jsonl.SearchSessions(query, limit*4)
+	if err != nil {
+		return nil
+	}
+	out := make([]tui2.SessionSearchHit, 0, limit)
+	for _, hit := range hits {
+		if len(out) >= limit {
+			break
+		}
+		ses, err := store.Load(hit.SessionID)
+		if err != nil || ses == nil || !agentruntime.WorkspaceMatches(ses.Workspace, workspace) {
+			continue
+		}
+		out = append(out, tui2.SessionSearchHit{SessionID: hit.SessionID, Title: hit.Title, Role: hit.Role, Snippet: hit.Snippet, Timestamp: hit.Timestamp.Format(time.RFC3339)})
+	}
+	return out
+}
+
+// resolveSpawnWorkspace resolves the workspace argument of a spawn relative to
+// the host workspace (../x); empty means a fresh worktree of the host.
+func resolveSpawnWorkspace(hostWorkspace, arg string) (string, error) {
+	if strings.TrimSpace(arg) == "" {
+		return "", nil
+	}
+	if filepath.IsAbs(arg) {
+		return filepath.Clean(arg), nil
+	}
+	return filepath.Clean(filepath.Join(hostWorkspace, arg)), nil
+}
+
+var _ = context.Background

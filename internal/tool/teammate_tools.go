@@ -20,6 +20,12 @@ package tool
 //     the worktree tools (enter/exit/merge_worktree), subagent_context and
 //     task_output - a teammate owns its own seat, not the parent's session
 //     or another agent's run.
+//   - the Room / fleet tools of the main agents (peer-agents design 3.4):
+//     room_say / room_history / room_subscribe / agent_spawn / agent_close /
+//     fleet_summary / session_search - a teammate never posts, subscribes,
+//     spawns or closes in the Room, nor picks sessions for a spawn. They are
+//     SubAgentBlocked too; TeammateRegistry filters by this list only, so
+//     the names must be here as well.
 var TeammateDeniedTools = []string{
 	"ask_user",
 	"compact_context",
@@ -64,6 +70,14 @@ var TeammateDeniedTools = []string{
 	"lanchat",
 	"a2a_remote",
 	"a2a_send_task",
+
+	"room_say",
+	"room_history",
+	"room_subscribe",
+	"agent_spawn",
+	"agent_close",
+	"fleet_summary",
+	"session_search",
 }
 
 // TeammateRegistry clones src into the tool set a teammate may use: every

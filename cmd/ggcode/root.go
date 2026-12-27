@@ -1159,6 +1159,7 @@ func run(cfg *config.Config, cfgFile, resumeID string, bypass, plain bool) error
 		imMgr:               imMgr,
 		subMgr:              subMgr,
 		a2aServer:           a2aServer,
+		bypass:              bypass,
 		prov:                prov,
 		commandMgr:          commandMgr,
 		configPath:          cfgFile,

@@ -1,0 +1,698 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/topcheer/go-opentui/core"
+	"github.com/topcheer/go-opentui/opentui"
+
+	"github.com/topcheer/ggcode/internal/agent"
+	"github.com/topcheer/ggcode/internal/agentruntime"
+	"github.com/topcheer/ggcode/internal/config"
+	"github.com/topcheer/ggcode/internal/debug"
+	"github.com/topcheer/ggcode/internal/peers"
+	"github.com/topcheer/ggcode/internal/provider"
+	"github.com/topcheer/ggcode/internal/session"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
+	"github.com/topcheer/ggcode/internal/tui2"
+)
+
+// homeAgentName is the roster name of the agent the process was started with.
+const homeAgentName = "home"
+
+// roomTools is the allowlist of the Room agent (the Room's host): it routes,
+// answers, spawns and plans; it never edits files or runs commands.
+var roomTools = []string{"room_say", "room_history", "room_subscribe", "session_search", "fleet_summary",
+	"agent_spawn", "agent_close", "peer_ask", "peer_context", "plan_", "task_"}
+
+// fleetUI is the TUI side of the fleet: the screen switcher between the Room
+// view and the agent panels, the fleet keys (Alt+R) and the slash commands
+// (/agent, /all, /continue, /room). With one agent nothing changes: the home
+// panel is the landing screen and the Room stays in the background.
+type fleetUI struct {
+	app       *opentui.App
+	screens   *tui2.Screens
+	room      *tui2.RoomView
+	roomFrame *core.Node
+	fleet     *peers.Fleet
+	host      *peerHost
+	theme     tui2.Theme
+
+	mu      sync.Mutex
+	panels  map[string]*tui2.Shell
+	frames  map[string]*core.Node
+	last    string // the agent panel shown before the Room
+	landing bool   // true while the Room is the landing screen (>= 2 agents)
+}
+
+// startFleet wires the fleet into a running home shell: the fleet on the host
+// workspace, the UI (screens, Room view, keys), the home agent and the roster
+// restore. It returns the fleet (also stored in deps for the tools).
+func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store session.Store, workingDir string, registry *toolpkg.Registry, deps *tui2RuntimeDeps, bypass bool) (*peers.Fleet, error) {
+	fleet, err := peers.NewFleet(peers.FleetConfig{HostWorkspace: workingDir, TalkGuard: 6})
+	if err != nil {
+		return nil, err
+	}
+	host := &peerHost{cfgFile: deps.configPath, bypass: bypass, app: sh.App(), fleet: fleet, deps: *deps, store: store}
+	fleet.Build = host.build
+	fleet.ResolveSpec = host.resolveSpec
+	ui := newFleetUI(sh.App(), fleet, host, cfg)
+	host.ui = ui
+	fleet.Notice = func(text string) { ui.notice(text) }
+	host.registerPeersTools = func(reg *toolpkg.Registry, f *peers.Fleet, agentName string) error {
+		return registerPeersToolsFor(reg, f, agentName, store)
+	}
+	deps.fleet = fleet
+	deps.fleetUI = ui
+
+	home := &peers.Agent{Name: homeAgentName, Role: "main", Workspace: workingDir, Model: cfg.Model, Home: true,
+		SessionID: ag.SessionID(), Status: peers.StatusIdle, Ring: peers.NewRing(peers.DefaultRingSize)}
+	if err := fleet.Add(home, homeSeat{shell: func() *tui2.Shell { return sh }}); err != nil {
+		debug.Log("peers", "home agent registration: %v", err)
+	}
+	// The home agent's session is the live one once the backend activates it.
+	fleet.SetAgentSession(homeAgentName, ag.SessionID())
+	// The home agent gets the Room/fleet tools too (it is a main agent).
+	if registry != nil {
+		if err := host.registerPeersTools(registry, fleet, homeAgentName); err != nil {
+			debug.Log("peers", "home fleet tools: %v", err)
+		}
+	}
+	// Wakes are mirrored into the agent's ring so the agents list and
+	// peer_context show them.
+	fleet.OnWake = func(a *peers.Agent, text string) {
+		if a.Ring != nil {
+			a.Ring.Add(provider.StreamEvent{Type: provider.StreamEventText, Text: "[wake] " + text})
+		}
+	}
+
+	// The roster restore builds full runtimes (seconds each): off the UI
+	// thread, the shells mount through app.Post.
+	go func() {
+		if err := fleet.Restore(); err != nil {
+			debug.Log("peers", "roster restore: %v", err)
+		}
+		ui.refreshAsync()
+	}()
+	return fleet, nil
+}
+
+func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *config.Config) *fleetUI {
+	themeName := strings.TrimSpace(cfg.UI.Theme)
+	if envTheme := strings.TrimSpace(os.Getenv("GGCODE_TUI_THEME")); envTheme != "" {
+		themeName = envTheme
+	}
+	theme, _ := tui2.ThemeByName(themeName)
+	ui := &fleetUI{
+		app:    app,
+		fleet:  fleet,
+		host:   host,
+		theme:  theme,
+		panels: map[string]*tui2.Shell{},
+		frames: map[string]*core.Node{},
+	}
+	ui.room = tui2.NewRoomView(tui2.RoomViewOptions{
+		App:   app,
+		Theme: &theme,
+		OnSay: ui.onSay,
+		OnOpenAgent: func(name string) {
+			app.Post(func() { ui.ShowAgent(name) })
+		},
+		OnCloseAgent: func(name string) { app.Post(func() { ui.closeAgent(name, false) }) },
+		OnCatchUp:    func() { app.Post(ui.catchUp) },
+	})
+	ui.roomFrame = ui.room.Frame()
+	ui.screens = tui2.NewScreens(app)
+	ui.screens.Register(ui.roomFrame)
+	km := app.Keymap()
+	km.Bind("alt+r", "fleet.room")
+	km.On("fleet.room", func() { app.Post(ui.toggle) })
+	fleet.OnChange = ui.refreshAsync
+	return ui
+}
+
+// RegisterAgent mounts an agent panel (hidden) on the shared App.
+func (ui *fleetUI) RegisterAgent(name string, frame *core.Node, sh *tui2.Shell) {
+	ui.mu.Lock()
+	ui.panels[name] = sh
+	ui.frames[name] = frame
+	ui.mu.Unlock()
+	ui.screens.Register(frame)
+}
+
+func (ui *fleetUI) panel(name string) (*tui2.Shell, *core.Node, bool) {
+	ui.mu.Lock()
+	defer ui.mu.Unlock()
+	sh, ok := ui.panels[name]
+	if !ok {
+		return nil, nil, false
+	}
+	return sh, ui.frames[name], true
+}
+
+// ShowRoom makes the Room the visible screen.
+func (ui *fleetUI) ShowRoom() {
+	ui.screens.Show(ui.roomFrame)
+	ui.room.Focus()
+	ui.refresh()
+}
+
+// ShowAgent makes the agent's panel the visible screen and marks the Room
+// read for it.
+func (ui *fleetUI) ShowAgent(name string) {
+	sh, frame, ok := ui.panel(name)
+	if !ok {
+		ui.notice(fmt.Sprintf("agent %s 没有可显示的面板", name))
+		return
+	}
+	ui.last = name
+	ui.screens.Show(frame)
+	sh.BindKeys()
+	sh.FocusComposer()
+	ui.fleet.Room().MarkRead(name)
+	ui.fleet.SetUnread(name, 0)
+	ui.refresh()
+}
+
+func (ui *fleetUI) toggle() {
+	if ui.screens.Current() == ui.roomFrame {
+		if ui.last != "" {
+			ui.ShowAgent(ui.last)
+			return
+		}
+		ui.ShowAgent(homeAgentName)
+		return
+	}
+	ui.ShowRoom()
+}
+
+// Command handles the fleet slash commands from any composer. It returns
+// false for commands it does not own.
+func (ui *fleetUI) Command(text string) bool {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return false
+	}
+	cmd := strings.ToLower(fields[0])
+	arg := strings.TrimSpace(text[len(fields[0]):])
+	switch {
+	case cmd == "/room":
+		ui.ShowRoom()
+		return true
+	case cmd == "/continue":
+		ui.fleet.Guard().Continue()
+		ui.notice("已解除对话限制，agent 可以继续发言")
+		return true
+	case cmd == "/all":
+		if arg == "" {
+			ui.notice("用法：/all <要告诉所有 agent 的内容>")
+			return true
+		}
+		ui.onSay(ui.mentionAll(arg))
+		return true
+	case cmd == "/agent":
+		ui.agentCommand(arg)
+		return true
+	}
+	return false
+}
+
+func (ui *fleetUI) mentionAll(text string) string {
+	var names []string
+	for _, a := range ui.fleet.Agents() {
+		if a.IsRoom() {
+			continue
+		}
+		names = append(names, "@"+a.Name)
+	}
+	return strings.Join(names, " ") + " " + text
+}
+
+// agentCommand implements /agent spawn|close|list|subscribe and the direct
+// form /agent <name> <text>.
+func (ui *fleetUI) agentCommand(arg string) {
+	fields := strings.Fields(arg)
+	if len(fields) == 0 {
+		ui.notice("用法：/agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C] · /agent close <name> · /agent list · /agent <name> <text>")
+		return
+	}
+	switch strings.ToLower(fields[0]) {
+	case "spawn", "add", "new":
+		ui.spawnCommand(strings.Join(fields[1:], " "))
+	case "close", "remove", "rm":
+		if len(fields) < 2 {
+			ui.notice("用法：/agent close <name>")
+			return
+		}
+		ui.closeAgent(fields[1], len(fields) > 2 && strings.ToLower(fields[2]) == "force")
+	case "list", "ls":
+		var b strings.Builder
+		for _, a := range ui.fleet.Agents() {
+			b.WriteString(fmt.Sprintf("- %s · %s · %s · %s\n", a.Name, a.Status, a.Workspace, modelOr(a.Model)))
+		}
+		ui.notice(strings.TrimRight(b.String(), "\n"))
+	case "subscribe":
+		if len(fields) < 3 {
+			ui.notice("用法：/agent subscribe <name> mentions|all|none")
+			return
+		}
+		if err := ui.fleet.Subscribe(fields[1], peers.Subscription(strings.ToLower(fields[2]))); err != nil {
+			ui.notice(err.Error())
+			return
+		}
+		ui.notice(fmt.Sprintf("%s 的唤醒规则已改为 %s", fields[1], fields[2]))
+	default:
+		name := fields[0]
+		rest := strings.TrimSpace(arg[len(name):])
+		if rest == "" {
+			ui.ShowAgent(name)
+			return
+		}
+		if err := ui.fleet.Direct(name, rest); err != nil {
+			ui.notice(err.Error())
+		}
+	}
+}
+
+func modelOr(m string) string {
+	if m == "" {
+		return "default model"
+	}
+	return m
+}
+
+// spawnCommand parses "/agent spawn" arguments and spawns in the background.
+func (ui *fleetUI) spawnCommand(arg string) {
+	spec := peers.AgentSpec{SpawnedBy: "human"}
+	role := ""
+	toks := splitArgs(arg)
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		next := func() string {
+			i++
+			if i >= len(toks) {
+				return ""
+			}
+			return toks[i]
+		}
+		switch {
+		case t == "--workspace" || t == "-w":
+			spec.Workspace = next()
+		case t == "--worktree":
+			spec.Workspace = ""
+		case t == "--model" || t == "-m":
+			spec.Model = next()
+		case t == "--session" || t == "-s":
+			spec.SessionID = next()
+		case t == "--new":
+			spec.SessionID = ""
+		case t == "--charter" || t == "-c":
+			spec.Charter = next()
+		case strings.HasPrefix(t, "-"):
+			ui.notice("未知参数：" + t)
+			return
+		default:
+			if role == "" {
+				role = t
+			} else if spec.Charter == "" {
+				spec.Charter = strings.Join(toks[i:], " ")
+				i = len(toks)
+			}
+		}
+	}
+	if role == "" {
+		ui.notice("用法：/agent spawn <role> [--workspace W|--worktree] [--model M] [--session ID|--new] [--charter C]")
+		return
+	}
+	if spec.Name == "" {
+		spec.Name = role
+	}
+	spec.Role = "main"
+	if _, exists := ui.fleet.Agent(spec.Name); exists {
+		ui.notice(fmt.Sprintf("agent %s 已存在", spec.Name))
+		return
+	}
+	ui.notice(fmt.Sprintf("正在创建 %s …", spec.Name))
+	go func() {
+		a, err := ui.fleet.SpawnBuilt(spec, spec.Model)
+		ui.app.Post(func() {
+			if err != nil {
+				ui.notice("创建失败：" + err.Error())
+				return
+			}
+			ui.afterSpawn(a)
+		})
+	}()
+}
+
+// splitArgs splits a command line into tokens, honouring double quotes.
+func splitArgs(s string) []string {
+	var out []string
+	var cur strings.Builder
+	inQ := false
+	for _, r := range s {
+		switch {
+		case r == '"':
+			inQ = !inQ
+		case r == ' ' && !inQ:
+			if cur.Len() > 0 {
+				out = append(out, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+// afterSpawn runs on the UI thread once a spawn finished: the Room becomes
+// the landing screen and the newcomer is selected in the agents list.
+func (ui *fleetUI) afterSpawn(a *peers.Agent) {
+	if a == nil {
+		return
+	}
+	if a.IsRoom() {
+		ui.refresh()
+		return
+	}
+	if _, err := ui.fleet.EnsureHost(); err != nil {
+		debug.Log("peers", "room host: %v", err)
+	}
+	if _, _, ok := ui.panel(a.Name); ok {
+		ui.ShowRoom()
+	}
+	ui.refresh()
+}
+
+// closeAgent closes an agent from the UI (its seat is released).
+func (ui *fleetUI) closeAgent(name string, force bool) {
+	if name == homeAgentName {
+		ui.notice("home agent 不能关闭")
+		return
+	}
+	pending, err := ui.fleet.Close(name, "human", force)
+	if err != nil {
+		ui.notice(err.Error())
+		return
+	}
+	if pending {
+		ui.notice(fmt.Sprintf("%s 正在工作，已询问；加 force 立即关闭", name))
+		return
+	}
+	ui.retirePanel(name)
+	// The fleet drops the Room host once fewer than two agents remain.
+	if _, ok := ui.fleet.Agent(peers.NameRoom); !ok {
+		ui.retirePanel(peers.NameRoom)
+	}
+	if ui.last == name || ui.last == peers.NameRoom {
+		ui.last = ""
+	}
+	ui.refresh()
+	// With one agent left the home panel is the screen again; otherwise the
+	// Room stays when the closed panel was the one shown.
+	if !ui.landing {
+		ui.ShowAgent(homeAgentName)
+	} else if cur := ui.screens.Current(); cur == nil {
+		ui.ShowRoom()
+	}
+}
+
+// retirePanel removes a closed agent's panel and releases its seat.
+func (ui *fleetUI) retirePanel(name string) {
+	ui.mu.Lock()
+	frame := ui.frames[name]
+	delete(ui.panels, name)
+	delete(ui.frames, name)
+	ui.mu.Unlock()
+	if frame != nil {
+		ui.screens.Remove(frame)
+	}
+	ui.host.retireSeat(name)
+}
+
+// catchUp asks the Room host (or every agent) for a progress digest.
+func (ui *fleetUI) catchUp() {
+	if a, ok := ui.fleet.Agent(peers.NameRoom); ok && a.Status != peers.StatusFailed {
+		_ = ui.fleet.Direct(peers.NameRoom, "请根据 Room 最近的内容给出当前进展摘要（谁在做什么、有什么阻塞），并 @ 合适的 agent 继续推进。")
+		return
+	}
+	for _, a := range ui.fleet.Agents() {
+		if a.IsRoom() {
+			continue
+		}
+		_ = ui.fleet.Direct(a.Name, "请用 3 行以内汇报你当前的进展和阻塞。")
+	}
+}
+
+// onSay receives the Room composer's text: a slash command or a human post.
+func (ui *fleetUI) onSay(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	if strings.HasPrefix(text, "/") && ui.Command(text) {
+		return
+	}
+	if _, err := ui.fleet.HumanSay(text); err != nil {
+		ui.notice(err.Error())
+	}
+}
+
+// notice appends a system row to the Room (shown in the stream).
+func (ui *fleetUI) notice(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	_, _ = ui.fleet.Room().Append(peers.Message{From: peers.SystemFrom, Kind: peers.KindNotice, Text: text})
+}
+
+func (ui *fleetUI) refreshAsync() { ui.app.Post(ui.refresh) }
+
+// refresh rebuilds the Room snapshot from the fleet and applies the landing
+// rule (one agent: home panel; two or more: Room).
+func (ui *fleetUI) refresh() {
+	agents := ui.fleet.Agents()
+	msgs := ui.fleet.Room().Messages()
+	start := 0
+	if len(msgs) > 200 {
+		start = len(msgs) - 200
+	}
+	rows := make([]tui2.RoomRow, 0, len(msgs)-start)
+	for _, m := range msgs[start:] {
+		rows = append(rows, tui2.RoomRow{From: m.From, Text: m.Text, At: m.At, Kind: m.Kind, Mentioned: mentionsHuman(m.Text)})
+	}
+	agentRows := make([]tui2.AgentRow, 0, len(agents))
+	working, unread, approvals := 0, 0, 0
+	for _, a := range agents {
+		row := tui2.AgentRow{Name: a.Name, Role: a.Role, Status: a.Status, Model: modelOr(a.Model), Workspace: a.Workspace,
+			Unread: a.Unread, Approvals: a.Approvals, IsRoom: a.IsRoom()}
+		if a.Ring != nil {
+			row.Tool = currentToolLabel(a.Ring)
+		}
+		agentRows = append(agentRows, row)
+		if a.Busy() || a.Status == peers.StatusWorking {
+			working++
+		}
+		unread += a.Unread
+		approvals += a.Approvals
+	}
+	g := ui.fleet.Guard()
+	ui.room.Update(tui2.RoomSnapshot{Messages: rows, Agents: agentRows, GuardStreak: g.Streak(), GuardLimit: g.Limit(),
+		GuardTripped: g.Tripped(), Working: working, Unread: unread, Approvals: approvals})
+
+	// Landing rule: with two or more agents the Room is home and every panel
+	// gets the back button; with one, the home panel is the only screen.
+	count := 0
+	for _, a := range agents {
+		if !a.IsRoom() {
+			count++
+		}
+	}
+	landing := count >= 2
+	ui.mu.Lock()
+	changed := landing != ui.landing
+	ui.landing = landing
+	panels := make([]*tui2.Shell, 0, len(ui.panels))
+	for _, sh := range ui.panels {
+		panels = append(panels, sh)
+	}
+	ui.mu.Unlock()
+	for _, sh := range panels {
+		if landing {
+			sh.SetBackAction("← Room", ui.ShowRoom)
+		} else {
+			sh.SetBackAction("", nil)
+		}
+	}
+	if changed && landing && ui.screens.Current() != ui.roomFrame {
+		ui.ShowRoom()
+		return
+	}
+	if ui.screens.Current() == nil {
+		if landing {
+			ui.ShowRoom()
+		} else {
+			ui.ShowAgent(homeAgentName)
+		}
+	}
+}
+
+// currentToolLabel returns the tool an agent is running now (or its last one).
+func currentToolLabel(r *peers.Ring) string {
+	entries, _ := r.Since(0)
+	for i := len(entries) - 1; i >= 0; i-- {
+		ev := entries[i].Ev
+		switch ev.Type {
+		case provider.StreamEventToolCallChunk, provider.StreamEventToolCallDone:
+			name := strings.TrimSpace(ev.Tool.Name)
+			if name == "" {
+				continue
+			}
+			if ev.Type == provider.StreamEventToolCallChunk {
+				return name
+			}
+			return name + " ✓"
+		}
+	}
+	return ""
+}
+
+// mentionsHuman reports whether a message @mentions the human.
+func mentionsHuman(text string) bool {
+	for _, m := range peers.ParseMentions(text) {
+		switch strings.ToLower(m) {
+		case "human", "you", "user", "人类", "我":
+			return true
+		}
+	}
+	return false
+}
+
+// registerPeersToolsFor registers the Room/fleet tools for one agent (the
+// concrete tool package function; kept here so the seat builder does not
+// depend on its signature).
+func registerPeersToolsFor(reg *toolpkg.Registry, fleet *peers.Fleet, agentName string, store session.Store) error {
+	jsonl, _ := store.(*session.JSONLStore)
+	if jsonl == nil {
+		return toolpkg.RegisterPeersTools(reg, fleet, agentName, nil)
+	}
+	return toolpkg.RegisterPeersTools(reg, fleet, agentName, jsonl)
+}
+
+// resolveSpec settles a spawn request: the Room agent lives in the host
+// workspace; a session id decides (or must match) the workspace; no
+// workspace means a fresh worktree of the host workspace.
+func (h *peerHost) resolveSpec(spec peers.AgentSpec) (peers.AgentSpec, error) {
+	hostWs := h.fleet.HostWorkspace()
+	if spec.Role == peers.RoleRoom {
+		spec.Workspace = hostWs
+		return spec, nil
+	}
+	if id := strings.TrimSpace(spec.SessionID); id != "" {
+		ses, err := h.store.Load(id)
+		if err != nil || ses == nil {
+			return spec, fmt.Errorf("session %q not found - use session_search to list persisted sessions", id)
+		}
+		switch {
+		case strings.TrimSpace(spec.Workspace) == "":
+			if strings.TrimSpace(ses.Workspace) == "" {
+				spec.Workspace = hostWs
+			} else {
+				spec.Workspace = ses.Workspace
+			}
+		default:
+			ws, err := resolveSpawnWorkspace(hostWs, spec.Workspace)
+			if err != nil {
+				return spec, err
+			}
+			if !agentruntime.WorkspaceMatches(ses.Workspace, ws) {
+				return spec, fmt.Errorf("session %q belongs to workspace %s, not %s (omit --workspace to resume it there)", id, ses.Workspace, ws)
+			}
+			spec.Workspace = ws
+		}
+		return spec, nil
+	}
+	if strings.TrimSpace(spec.Workspace) == "" {
+		dir, err := createPeerWorktree(hostWs, spec.Name)
+		if err != nil {
+			// Not a git repository (or git missing): share the host workspace
+			// and say so in the Room.
+			spec.Workspace = hostWs
+			spec.Charter = strings.TrimSpace(spec.Charter + " (shares the host workspace: " + err.Error() + ")")
+			return spec, nil
+		}
+		spec.Workspace = dir
+		return spec, nil
+	}
+	ws, err := resolveSpawnWorkspace(hostWs, spec.Workspace)
+	if err != nil {
+		return spec, err
+	}
+	spec.Workspace = ws
+	return spec, nil
+}
+
+// createPeerWorktree creates (or reuses) .ggcode/worktrees/<name> of the host
+// repository on a branch named after the agent.
+func createPeerWorktree(hostWs, name string) (string, error) {
+	if err := (peers.AgentSpec{Name: name}).Validate(); err != nil {
+		return "", err
+	}
+	git := func(args ...string) (string, error) {
+		cmd := exec.Command("git", append([]string{"-C", hostWs}, args...)...)
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	if _, err := git("rev-parse", "--is-inside-work-tree"); err != nil {
+		return "", fmt.Errorf("%s is not a git repository", hostWs)
+	}
+	dir := filepath.Join(hostWs, ".ggcode", "worktrees", name)
+	if st, err := os.Stat(dir); err == nil && st.IsDir() {
+		return dir, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return "", err
+	}
+	if _, err := git("show-ref", "--verify", "--quiet", "refs/heads/"+name); err != nil {
+		if _, err := git("worktree", "add", "-b", name, dir); err != nil {
+			return "", fmt.Errorf("git worktree add: %s", err)
+		}
+		return dir, nil
+	}
+	if _, err := git("worktree", "add", dir, name); err != nil {
+		return "", fmt.Errorf("git worktree add: %s", err)
+	}
+	return dir, nil
+}
+
+// retireSeat releases the seat of a closed agent.
+func (h *peerHost) retireSeat(name string) {
+	h.seatsMu.Lock()
+	seat := h.seats[name]
+	if h.seats != nil {
+		delete(h.seats, name)
+	}
+	h.seatsMu.Unlock()
+	if seat != nil {
+		_ = seat.Close()
+	}
+}
+
+// rememberSeat records a built seat so close can release it.
+func (h *peerHost) rememberSeat(name string, seat *peerSeat) {
+	h.seatsMu.Lock()
+	if h.seats == nil {
+		h.seats = map[string]*peerSeat{}
+	}
+	h.seats[name] = seat
+	h.seatsMu.Unlock()
+}

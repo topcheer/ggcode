@@ -565,9 +565,23 @@ type pendingApproval struct {
 func (s *Shell) showOrQueueApproval(req *pendingApproval) {
 	if s.approval == nil {
 		s.openApprovalDialog(req.id, req.toolName, req.input, req.resp)
+		s.noteApprovalQueue()
 		return
 	}
 	s.approvalQueue = append(s.approvalQueue, req)
+	s.noteApprovalQueue()
+}
+
+// noteApprovalQueue reports the number of open + queued approvals.
+func (s *Shell) noteApprovalQueue() {
+	if s.opts.OnApprovalQueue == nil {
+		return
+	}
+	n := len(s.approvalQueue)
+	if s.approval != nil {
+		n++
+	}
+	s.opts.OnApprovalQueue(n)
 }
 
 // openNextApproval gives the freed modal slot to the next queued request.
@@ -578,6 +592,7 @@ func (s *Shell) openNextApproval() {
 	req := s.approvalQueue[0]
 	s.approvalQueue = s.approvalQueue[1:]
 	s.openApprovalDialog(req.id, req.toolName, req.input, req.resp)
+	s.noteApprovalQueue()
 }
 
 // cancelApproval drops req from the queue (nobody will ever see its modal) or
@@ -592,9 +607,11 @@ func (s *Shell) cancelApproval(id string, d permission.Decision) {
 		case req.resp <- d:
 		default:
 		}
+		s.noteApprovalQueue()
 		return
 	}
 	s.resolveApproval(id, d, approvalOnce)
+	s.noteApprovalQueue()
 }
 
 func (s *Shell) openApprovalDialog(id, toolName, input string, resp chan permission.Decision) {
@@ -845,6 +862,7 @@ func (s *Shell) resolveApproval(id string, decision permission.Decision, scope a
 	}
 	st.resolved = true
 	s.approvalResolvedAt = time.Now()
+	s.noteApprovalQueue()
 	if decision == permission.Allow {
 		switch scope {
 		case approvalToolAlways:

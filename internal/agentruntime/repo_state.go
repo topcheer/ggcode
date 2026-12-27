@@ -294,10 +294,8 @@ func RepoStateTurnSection(workingDir string) func() string {
 }
 
 func globalRepoStateFor(workingDir string) (string, bool) {
-	globalCollectorMu.Lock()
-	sc := globalSectionCollector
-	globalCollectorMu.Unlock()
-	if sc == nil || sc.working != workingDir {
+	sc := sectionCollectorFor(workingDir)
+	if sc == nil {
 		return "", false
 	}
 	sc.mu.RLock()

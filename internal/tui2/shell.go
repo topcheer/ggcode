@@ -103,6 +103,24 @@ type Options struct {
 	Sessions        []SessionSummary
 	ActiveSessionID string
 	OnSubmit        func(string)
+	// FrameHost mounts the shell's chrome under this node instead of the app
+	// root, so several shells (one per agent) and other screens can share one
+	// App and be shown one at a time (see Screens). The node must be unparented.
+	FrameHost *core.Node
+	// NoFocus skips focusing the composer at construction (shells built while
+	// another screen is shown).
+	NoFocus bool
+	// BackLabel / OnBack add a leading status-bar button ("← Room") that returns
+	// to the fleet screen the shell was opened from.
+	BackLabel string
+	OnBack    func()
+	// OnCommand lets the host handle slash commands the shell does not know
+	// (/agent, /all, /continue of the fleet). Returning true marks the command
+	// handled; the shell never sends it to the model.
+	OnCommand func(text string) bool
+	// OnApprovalQueue reports how many approval requests of this shell are
+	// open or queued (the fleet shows them as badges on hidden panels).
+	OnApprovalQueue func(pending int)
 	// OnSessionSelect activates a session after the shell switched its sidebar
 	// selection. A non-nil error rolls the selection back to the previous
 	// session (the caller is expected to keep serving it).
@@ -469,6 +487,8 @@ type Shell struct {
 	slashList             []slashCommandSpec
 	slashIdx              int
 	statusIcon            *widgets.Spinner
+	backButton            *widgets.Button
+	statusBar             *core.Node
 	statusText            *widgets.Text
 	sidebarToggleHint     *widgets.Text
 	// statusRaw is the status line's exact catalog key - a literal ("Ready")
@@ -902,6 +922,9 @@ func New(opts Options) *Shell {
 	}
 
 	root := s.app.Root()
+	if opts.FrameHost != nil {
+		root = opts.FrameHost
+	}
 	root.Style.Direction = core.Column
 	root.Style.Width = core.Percent(100)
 	root.Style.Height = core.Percent(100)
@@ -945,7 +968,9 @@ func New(opts Options) *Shell {
 		s.composer.SetValue(draft)
 		s.scheduleDraftSave(draft)
 	}
-	s.app.Focus(s.composer.Node)
+	if !opts.NoFocus {
+		s.app.Focus(s.composer.Node)
+	}
 	// Startup is the idle boundary of the OSC 7501 protocol.
 	s.osc = newOSCStatus(opts.StatusLine.OSC7501)
 	s.osc.idle()
@@ -1526,6 +1551,7 @@ func (s *Shell) updateMeterWidth(w int) {
 func (s *Shell) buildStatus(root *core.Node) {
 	th := s.theme
 	bar := core.NewNode("tui2.status.bar")
+	s.statusBar = bar
 	bar.Style.Direction = core.Row
 	bar.Style.AlignItems = core.AlignCenter
 	bar.Style.Height = core.Px(1)
@@ -1544,6 +1570,11 @@ func (s *Shell) buildStatus(root *core.Node) {
 	s.statusIcon.Node.Style.FlexShrink = 0
 	s.statusIcon.Node.Style.Margin = core.Insets{Right: 1}
 	bar.AddChild(s.statusIcon.Node)
+
+	// Without a label the button stays hidden (see SetBackAction).
+	if label := strings.TrimSpace(s.opts.BackLabel); label != "" {
+		s.SetBackAction(label, s.opts.OnBack)
+	}
 
 	s.statusText = widgets.NewText("tui2.status", widgets.TextOptions{
 		Text:     "Ready",
@@ -1744,6 +1775,43 @@ func (s *Shell) TunnelRunState() (busy bool, status string) {
 }
 
 // App returns the underlying opentui application.
+// SetBackAction shows (label non-empty) or hides the status-bar back button
+// that returns to the fleet screen. The fleet host calls it when the fleet
+// grows to several agents or shrinks back to one.
+func (s *Shell) SetBackAction(label string, fn func()) {
+	label = strings.TrimSpace(label)
+	if s.backButton == nil {
+		if label == "" {
+			return
+		}
+		th := s.theme
+		back := widgets.NewButton("tui2.status.back", widgets.ButtonOptions{
+			Label: label,
+			Style: core.Style{Fg: th.Accent, Bg: th.Panel},
+			Hover: core.Style{Fg: th.Bg, Bg: th.Accent},
+		})
+		back.Node.Style.Height = core.Px(1)
+		back.Node.Style.FlexShrink = 0
+		back.Node.Style.Margin = core.Insets{Right: 1}
+		back.Node.Visible = false
+		s.statusBar.AddChild(back.Node)
+		s.backButton = back
+	}
+	s.backButton.SetLabel(label)
+	s.backButton.OnClick = fn
+	s.backButton.Node.Visible = label != "" && fn != nil
+	s.backButton.Node.MarkDirty()
+}
+
+// BindKeys re-registers this shell's shortcuts on the shared App keymap. With
+// several shells on one App only the shown shell must own the keys, so the
+// host calls this right after showing the shell's frame.
+func (s *Shell) BindKeys() { s.bindKeys() }
+
+// FocusComposer moves keyboard focus to the composer.
+func (s *Shell) FocusComposer() { s.app.Focus(s.composer.Node) }
+
+// App returns the underlying opentui App.
 func (s *Shell) App() *opentui.App { return s.app }
 
 // Run starts the opentui event loop.
