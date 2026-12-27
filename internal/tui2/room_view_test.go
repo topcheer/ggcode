@@ -412,7 +412,7 @@ func TestRoomViewMentionCompletion(t *testing.T) {
 		}
 		t.Fatalf("%s: composer = %q, want %q", step, value(), want)
 	}
-	v.Focus()
+	uiEval(t, app, func() bool { v.Focus(); return true })
 	sim.InjectKeyBytes([]byte("@al"))
 	waitValue("typed", "@al")
 	sim.InjectKey(tcell.KeyTab, 0, 0)

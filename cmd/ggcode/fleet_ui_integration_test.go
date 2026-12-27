@@ -354,3 +354,80 @@ func TestFleetUISpawnAsksForSessionUnlessNew(t *testing.T) {
 	app.Post(func() { ui.ShowAgent("reviewer") })
 	waitScreen(t, app, sim, "Alt+R Room")
 }
+
+// Alt+B opens the Board from the Room; 'a' accepts the delivered task through
+// the Board's CAS API; Alt+B returns to the Room. Alt+R toggles a panel and
+// the Room.
+func TestFleetUIBoardAcceptsDeliveredTaskAndAltKeys(t *testing.T) {
+	hostWs := t.TempDir()
+	fleet := newTestFleet(t, hostWs)
+	fleet.Build = func(spec peers.AgentSpec) (peers.Runner, error) { return &fakeRunner{}, nil }
+	sim := newCmdSim(t, 120, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	homeFrame := core.NewNode("tui2.frame.home")
+	var ui *fleetUI
+	home := tui2.New(tui2.Options{App: app, FrameHost: homeFrame, NoFocus: true, OnSubmit: func(string) {}, ActiveSessionID: "s-home",
+		OnRoomToggle: func() bool { ui.toggle(); return true },
+		OnBoard:      func() bool { ui.ToggleBoard(); return true },
+	})
+	host := &peerHost{fleet: fleet, app: app, homeShell: func() *tui2.Shell { return home }}
+	ui = newFleetUI(app, fleet, host, config.DefaultConfig())
+	_ = fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{})
+	ui.RegisterAgent(homeAgentName, homeFrame, home)
+	stop := runCmdApp(t, app, sim, 120, 30)
+	defer stop()
+	waitScreen(t, app, sim, "AI CODING CLI TOOL")
+	// A second worker makes the Room the landing screen.
+	app.Post(func() { ui.Command("/agent spawn tester --new") })
+	waitScreen(t, app, sim, "Room")
+
+	// A plan with one delivered task (the human accepts).
+	b := fleet.Board()
+	p, err := b.CreatePlan("refactor login", "ship it", homeAgentName, []peers.TaskSpec{{Title: "write the form", Owner: "tester"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID := p.Tasks[0].ID
+	p, err = b.StartTask(p.ID, p.Rev, taskID, "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = b.DoneTask(p.ID, p.Rev, taskID, "tester", "done", "login.go"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Alt+B on the Room opens the Board with the plan and its task.
+	sim.InjectKey(tcell.KeyRune, 'b', tcell.ModAlt)
+	text := waitScreen(t, app, sim, "coordinator")
+	for _, want := range []string{"Board", taskID, "delivered", "tester"} {
+		if !strings.Contains(strings.ReplaceAll(text, " ", ""), want) {
+			t.Fatalf("board must show %q:\n%s", want, text)
+		}
+	}
+	// 'a' accepts the selected (only) task through the Board.
+	sim.InjectKey(tcell.KeyRune, 'a', 0)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		got, _ := fleet.Board().Plan(p.ID)
+		if got.Tasks[0].State == "accepted" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got, _ := fleet.Board().Plan(p.ID)
+	if got.Tasks[0].State != "accepted" {
+		t.Fatalf("task state = %s, want accepted", got.Tasks[0].State)
+	}
+	waitScreen(t, app, sim, "accepted "+taskID)
+	// Alt+B returns to the Room (landing).
+	sim.InjectKey(tcell.KeyRune, 'b', tcell.ModAlt)
+	waitScreen(t, app, sim, "Room")
+
+	// Alt+R from the Room shows the last panel; Alt+R again the Room.
+	app.Post(func() { ui.ShowAgent(homeAgentName) })
+	waitScreen(t, app, sim, "Alt+R Room")
+	sim.InjectKey(tcell.KeyRune, 'r', tcell.ModAlt)
+	waitScreen(t, app, sim, "Room")
+	sim.InjectKey(tcell.KeyRune, 'r', tcell.ModAlt)
+	waitScreen(t, app, sim, "Alt+R Room")
+}

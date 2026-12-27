@@ -108,7 +108,7 @@ func (t ApplyPatch) Execute(ctx context.Context, input json.RawMessage) (Result,
 	if err != nil {
 		return Result{IsError: true, Content: "Error: " + err.Error()}, nil
 	}
-	return Result{Content: summary}, nil
+	return Result{Content: summary + claimWarning(ctx, resolved)}, nil
 }
 
 type v4aSection struct {

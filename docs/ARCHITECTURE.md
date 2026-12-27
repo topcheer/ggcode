@@ -153,6 +153,10 @@ internal/
     room.go               # Append-only Room log (room.jsonl), per-agent read cursors, mentions
     guard.go              # Conversation guard (idle ping-pong streak) and /continue
     fleet_api.go          # FleetAPI facade used by the Room/fleet tools (internal/tool/peers_tools.go)
+    board.go              # Shared plan / task Board (board/plan-<id>.json, CAS on rev, task state machine)
+    reply.go              # peer_ask / reply routing: a question's id is the reply token (in_reply_to)
+    claims.go             # File claims of agents sharing a directory (claims.json, TTL, released on leave)
+    events.go             # Typed fleet events for the clients (roster, room, board, approvals)
 
   permission/              # Permission and sandbox policy
     mode.go                # PermissionMode enum (supervised/plan/auto/bypass/autopilot)
@@ -627,7 +631,13 @@ the append-only Room log with per-agent read cursors (`Room`), the wake rules (m
 `@room` / bare message to the Room host) and the conversation guard. A 400-event `Ring` per agent
 feeds `fleet_summary`, the Room agents list and the client events. Agents get the Room through
 main-agent-only tools (`room_say`, `room_history`, `room_subscribe`, `session_search`, `agent_spawn`,
-`agent_close`, `fleet_summary`); the Room host is a peer whose registry is stripped to an allowlist.
+`agent_close`, `fleet_summary`), the Board through `plan_create` / `plan_list` / the `task_*` tools
+(`task_progress` records progress; `task_accept` is human or the delegated coordinator), each other
+through `peer_ask` (mention + reply token, waits for `in_reply_to`) and `peer_context`, and shared
+directories through the file claims (`claim_files` / `release_files` / `file_claims`, a warning
+line on the edit tools - never a refusal). The Room host is a peer whose registry is stripped to an
+allowlist. The Board panel (`Alt+B`, `internal/tui2/board_view.go`) shows plans grouped with their
+tasks and takes the human actions: accept, reopen with a note, reassign, drop, delegate acceptance.
 Design: `specs/peer-agents/design.md`; user guide: `docs/guide/peer-agents.md`.
 
 ## A2A Authentication Architecture

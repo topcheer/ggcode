@@ -118,6 +118,12 @@ type Options struct {
 	// (/agent, /all, /continue of the fleet). Returning true marks the command
 	// handled; the shell never sends it to the model.
 	OnCommand func(text string) bool
+	// OnRoomToggle shows the Room or the last panel (Alt+R); nil keeps Alt+R
+	// unbound (a shell that runs alone). It returns true when handled.
+	OnRoomToggle func() bool
+	// OnBoard opens the fleet Board (Alt+B); nil, or returning false, keeps
+	// Alt+B on its normal action (bookmark the latest response).
+	OnBoard func() bool
 	// OnApprovalQueue reports how many approval requests of this shell are
 	// open or queued (the fleet shows them as badges on hidden panels).
 	OnApprovalQueue func(pending int)
@@ -1723,7 +1729,19 @@ func (s *Shell) bindKeys() {
 		{"image.preview_latest", "alt+i", "Preview latest image", s.OpenLatestImagePreview},
 		{"toasts.open", "alt+t", "Notification history", s.OpenToastHistory},
 		{"agents.open", "alt+a", "Agents & teams", s.OpenAgents},
-		{"bookmark.toggle", "alt+b", "Bookmark latest response", s.toggleBookmarkLatest},
+		{"bookmark.toggle", "alt+b", "Bookmark latest response", func() {
+			// In a fleet Alt+B opens the Board first; the bookmark stays one
+			// key away when the Board is not shown.
+			if s.opts.OnBoard != nil && s.opts.OnBoard() {
+				return
+			}
+			s.toggleBookmarkLatest()
+		}},
+		{"fleet.room_toggle", "alt+r", "Room / last agent panel", func() {
+			if s.opts.OnRoomToggle != nil {
+				s.opts.OnRoomToggle()
+			}
+		}},
 		{"message.copy_last", "alt+c", "Copy latest response", s.copyLastResponse},
 		{"selection.copy", "ctrl+shift+c", "Copy selection", func() { s.app.CopySelection() }},
 		{"clipboard.paste", "ctrl+v", "Paste image or text", s.pasteClipboard},

@@ -38,6 +38,14 @@ type fakeFleet struct {
 	closePending bool
 	closeErr     error
 	summary      string
+
+	board        *peers.Board
+	boardChanged int
+	askCalls     []askCall
+	askOut       peers.AskOutcome
+	askErr       error
+	replies      []replyCall
+	transcript   map[string][]peers.TranscriptItem
 }
 
 type sayCall struct{ agent, text string }
@@ -134,9 +142,25 @@ func (s *fakeSessions) RecentMessages(id string, n int) []session.RecentMessage 
 	return s.recent[id]
 }
 
+// peersToolNames lists every Room / fleet / Board tool in the registry's
+// (sorted) order; peersToolNamesNoSessions is the set without a session store.
 var peersToolNames = []string{
-	"agent_close", "agent_spawn", "fleet_summary",
-	"room_history", "room_say", "room_subscribe", "session_search",
+	"agent_close", "agent_spawn", "fleet_summary", "peer_ask", "peer_context",
+	"plan_create", "plan_list", "room_history", "room_say", "room_subscribe",
+	"session_search", "task_accept", "task_assign", "task_decline", "task_done",
+	"task_progress", "task_start", "task_take",
+}
+
+var peersToolNamesNoSessions = withoutToolName(peersToolNames, "session_search")
+
+func withoutToolName(names []string, drop string) []string {
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if n != drop {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func newPeersRegistry(t *testing.T, fleet peers.FleetAPI, agent string, sessions SessionLister) *Registry {
@@ -217,7 +241,7 @@ func toStrings(v []any) []string {
 func TestPeersToolsRegisterAllOrNothing(t *testing.T) {
 	fleet := &fakeFleet{}
 	reg := newPeersRegistry(t, fleet, "alice", nil)
-	want := peersToolNames[:6]
+	want := peersToolNamesNoSessions
 	if got := strings.Join(reg.ToolNames(), ","); got != strings.Join(want, ",") {
 		t.Fatalf("tools without a session store = %v, want %v", got, want)
 	}

@@ -170,11 +170,7 @@ func simTextCJK(t *testing.T, app *opentui.App, sim tcell.SimulationScreen) stri
 func TestApprovalDialogStringsTranslatedInZh(t *testing.T) {
 	sh, sim, app, decisions := openApprovalForLanguage(t, "zh")
 	waitText(t, app, sim, "需 要 权 限")
-	// The action rows render a frame after the title (visible under -race):
-	// wait for the last row before reading the screen.
-	waitStripped(t, app, sim, zhUIStrings["esc deny · enter allow"])
-	text := simTextCJK(t, app, sim)
-	for _, want := range []string{
+	wants := []string{
 		fmt.Sprintf(zhUIStrings["Allow %s to run?"], "write_file"),
 		zhUIStrings["Changes to "] + "a.txt",
 		zhUIStrings["Choose an action below. Enter allows once; Esc denies."],
@@ -184,16 +180,32 @@ func TestApprovalDialogStringsTranslatedInZh(t *testing.T) {
 		zhUIStrings["Allow for this session [p]"],
 		zhUIStrings["Deny [n]"],
 		zhUIStrings["esc deny · enter allow"],
-	} {
-		if want = strings.ReplaceAll(want, " ", ""); !strings.Contains(text, want) {
-			t.Errorf("zh approval dialog missing %q:\n%s", want, text)
-		}
+	}
+	for i := range wants {
+		wants[i] = strings.ReplaceAll(wants[i], " ", "")
 	}
 	// The risk line is the one WrapWord line long enough to wrap in the sim;
 	// its first wrapped segment must still be the catalog text.
 	risk := strings.ReplaceAll(zhUIStrings["Review the arguments before allowing. Esc denies and keeps the run safe."], " ", "")
-	if !strings.Contains(text, risk[:36]) {
-		t.Errorf("zh approval dialog missing the risk line %q:\n%s", risk[:36], text)
+	wants = append(wants, risk[:36])
+	// The dialog renders over the shell in frames: the action rows come a
+	// frame after the title and, under -race, a shell re-layout (status bar,
+	// composer hint) can still be painted through the modal for one frame -
+	// wait for the complete, settled dialog before reading the screen.
+	waitForUI(t, app, "zh approval dialog complete", func() bool {
+		text := strings.ReplaceAll(screenText(sim), " ", "")
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				return false
+			}
+		}
+		return true
+	})
+	text := simTextCJK(t, app, sim)
+	for _, want := range wants {
+		if !strings.Contains(text, want) {
+			t.Errorf("zh approval dialog missing %q:\n%s", want, text)
+		}
 	}
 	for _, unwanted := range []string{
 		"Permissionrequired", "Allowonce", "Alwaysallow", "Allowforthissession", "Deny[n]", "Actions",

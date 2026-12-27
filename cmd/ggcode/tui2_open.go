@@ -716,6 +716,20 @@ func runOpenTUI(
 		IsForeground: func() bool {
 			return deps.fleetUI == nil || deps.fleetUI.screens.Current() == homeFrame
 		},
+		OnRoomToggle: func() bool {
+			if deps.fleetUI == nil {
+				return false
+			}
+			deps.fleetUI.toggle()
+			return true
+		},
+		OnBoard: func() bool {
+			if deps.fleetUI == nil || !deps.fleetUI.IsLanding() {
+				return false
+			}
+			deps.fleetUI.ToggleBoard()
+			return true
+		},
 		Theme:                &theme,
 		ThemeName:            themeName,
 		Language:             cfg.Language,

@@ -1,9 +1,11 @@
 package peers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/topcheer/ggcode/internal/provider"
 )
@@ -34,10 +36,30 @@ type FleetAPI interface {
 	// role, status, model, workspace, current tool when known, charter),
 	// the conversation guard and the board (plans with task counts).
 	Summary(forAgent string) string
+	// Board returns the shared plan / task board; the plan_* and task_* tools
+	// are thin wrappers over it and call BoardChanged after every mutation.
+	Board() *Board
+	// BoardChanged announces a plan / task mutation to the clients (the
+	// board_update event, reason "change").
+	BoardChanged()
+	// AgentInfo returns a copy of the agent's announced fields (safe to read
+	// without the fleet lock); false for an unknown agent.
+	AgentInfo(name string) (AgentInfo, bool)
+	// Transcript returns the agent's last limit transcript items (text,
+	// reasoning, tool calls and results, already truncated), oldest first.
+	Transcript(agent string, limit int) ([]TranscriptItem, error)
+	// Ask posts a question from agent to peer (a mention carrying the
+	// question's id as the reply token) and waits up to timeout for peer's
+	// reply (reply.go). The guard refusal is returned verbatim.
+	Ask(ctx context.Context, agent, peer, text string, timeout time.Duration) (AskOutcome, error)
+	// Reply posts the agent's reply to the message inReplyTo (room_say with
+	// reply_to): a waiting Ask receives it.
+	Reply(agent, text string, inReplyTo int64) (Message, error)
 }
 
-// *Fleet is the FleetAPI. Say, Subscribe, Agents and Close are its own
-// methods; History, SpawnBuilt and Summary live here.
+// *Fleet is the FleetAPI. Say, Subscribe, Agents, Close, Board and BoardChanged
+// are its own methods; History, SpawnBuilt, Summary, AgentInfo and Transcript
+// live here, Ask and Reply in reply.go.
 var _ FleetAPI = (*Fleet)(nil)
 
 // Bounds of a room_history page (the tool applies the same defaults).
@@ -273,4 +295,85 @@ func currentTool(a *Agent, status string) string {
 // oneLine collapses whitespace runs (charters are often multi-line).
 func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// AgentInfo is a copy of an agent's announced fields - the roster row
+// peer_context shows - taken under the fleet lock (the live Agent is written
+// under it; a reader outside must not race with that).
+type AgentInfo struct {
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	Status    string `json:"status"`
+	Reason    string `json:"reason,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	Charter   string `json:"charter,omitempty"`
+	SpawnedBy string `json:"spawned_by,omitempty"`
+	Home      bool   `json:"home,omitempty"`
+	Unread    int    `json:"unread"`
+	Approvals int    `json:"approvals"`
+}
+
+// AgentInfo implements FleetAPI.
+func (f *Fleet) AgentInfo(name string) (AgentInfo, bool) {
+	for _, s := range f.snapshot() {
+		if s.name != name {
+			continue
+		}
+		return AgentInfo{Name: s.name, Role: s.role, Status: s.status, Reason: s.reason, Model: s.model,
+			Workspace: s.workspace, Charter: s.charter, SpawnedBy: s.spawnedBy, Home: s.home,
+			Unread: s.unread, Approvals: s.approvals}, true
+	}
+	return AgentInfo{}, false
+}
+
+// TranscriptItem is one transcript item of an agent's ring: the client form
+// of the event (AgentTextData) with its sequence and time.
+type TranscriptItem struct {
+	Seq uint64    `json:"seq"`
+	At  time.Time `json:"at"`
+	AgentTextData
+}
+
+// Bounds of a Transcript page (peer_context applies the same defaults).
+const (
+	DefaultTranscriptLimit = 40
+	MaxTranscriptLimit     = 100
+)
+
+// Transcript implements FleetAPI: the newest limit transcript items of the
+// agent's ring (the events a transcript shows, mapped by agentTextData),
+// oldest first. An agent without a ring has an empty transcript.
+func (f *Fleet) Transcript(agent string, limit int) ([]TranscriptItem, error) {
+	var ring *Ring
+	found := false
+	for _, s := range f.snapshot() {
+		if s.name == agent {
+			ring, found = s.ring, true
+			break
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("peers: agent %q not found", agent)
+	}
+	if limit <= 0 {
+		limit = DefaultTranscriptLimit
+	}
+	if limit > MaxTranscriptLimit {
+		limit = MaxTranscriptLimit
+	}
+	out := []TranscriptItem{}
+	if ring == nil {
+		return out, nil
+	}
+	entries, _ := ring.Since(0)
+	for _, e := range entries {
+		if data, ok := agentTextData(e.Ev); ok {
+			out = append(out, TranscriptItem{Seq: e.Seq, At: e.At, AgentTextData: data})
+		}
+	}
+	if len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
 }

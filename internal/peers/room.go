@@ -112,6 +112,12 @@ type Room struct {
 	lastRead map[string]int64
 	subs     map[string]Subscription
 	OnPost   func(Message) // called (outside the lock) after every appended message
+	// waiters are the pending Ask questions (reply.go), oldest first.
+	waiters []*replyWaiter
+	// OnLateReply is called (outside the lock) with the asker of a reply whose
+	// question nobody waits for any more (see Ask): the Fleet posts a notice
+	// to the asker. Optional; install it with SetOnLateReply.
+	OnLateReply func(asker string, reply Message)
 }
 
 // OpenRoom opens the Room of a host workspace (creating the log if needed)
@@ -193,13 +199,24 @@ func (r *Room) Post(from, text string, kind MessageKind) (Message, error) {
 // Append appends a fully formed message (used for join / leave / assignment
 // rows that carry extra fields).
 func (r *Room) Append(m Message) (Message, error) {
+	return r.appendWith(func(int64) Message { return m })
+}
+
+// appendWith assigns the next id and lets build finalize the message with it
+// (Ask embeds the id - the reply token - in the question text and registers
+// its waiter in the same critical section, so no reply can slip between the
+// post and the registration). After the unlock the message goes to the
+// waiter it answers, then to OnPost, then - when it is a reply nobody waits
+// for - to OnLateReply (reply.go).
+func (r *Room) appendWith(build func(id int64) Message) (Message, error) {
+	r.mu.Lock()
+	m := build(r.nextID)
 	if m.At.IsZero() {
 		m.At = time.Now()
 	}
 	if m.Mentions == nil {
 		m.Mentions = ParseMentions(m.Text)
 	}
-	r.mu.Lock()
 	m.ID = r.nextID
 	r.nextID++
 	if r.f != nil {
@@ -213,10 +230,20 @@ func (r *Room) Append(m Message) (Message, error) {
 		}
 	}
 	r.msgs = append(r.msgs, m)
-	fn := r.OnPost
+	w, asker := r.routeLocked(m)
+	fn, lateFn := r.OnPost, r.OnLateReply
 	r.mu.Unlock()
+	if w != nil {
+		select {
+		case w.ch <- m:
+		default:
+		}
+	}
 	if fn != nil {
 		fn(m)
+	}
+	if w == nil && asker != "" && lateFn != nil {
+		lateFn(asker, m)
 	}
 	return m, nil
 }

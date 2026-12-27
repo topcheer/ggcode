@@ -199,6 +199,7 @@ func (t EditFile) Execute(ctx context.Context, input json.RawMessage) (Result, e
 	msg += postEditDiagnostics(t.WorkingDir, args.FilePath)
 	msg += CheckContentForConflicts(newContent)
 	msg += swallowedDeclarationWarning(oldText, newText)
+	msg += claimWarning(ctx, args.FilePath)
 
 	defaultFileTracker.RecordWrite(args.FilePath)
 

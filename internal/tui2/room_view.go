@@ -67,6 +67,10 @@ type RoomViewOptions struct {
 	OnCloseAgent func(name string)
 	// OnCatchUp asks the host for a catch-up digest (c).
 	OnCatchUp func()
+	// OnToggle asks the host to show the last agent panel (Alt+R / Alt+B).
+	OnToggle func()
+	// OnBoard asks the host to show the Board (Alt+B when the host maps it so).
+	OnBoard func()
 }
 
 // RoomRow is one line of the Room stream.
@@ -691,6 +695,19 @@ func (v *RoomView) closeSelected() {
 // the composer and the AGENTS list. Nothing else is claimed here, so keys
 // bubble from the focused widget (the composer consumes text itself).
 func (v *RoomView) key(ev *core.KeyEvent) bool {
+	// Alt+R toggles Room / last panel; Alt+B opens the Board.
+	if ev.Key == core.KeyRune && ev.Mods == core.ModAlt && (ev.Rune == 'r' || ev.Rune == 'b') {
+		if ev.Rune == 'b' {
+			if fn := v.opts.OnBoard; fn != nil {
+				fn()
+				return true
+			}
+		}
+		if fn := v.opts.OnToggle; fn != nil {
+			fn()
+		}
+		return true
+	}
 	switch ev.Key {
 	case core.KeyTab, core.KeyBacktab:
 		if v.app == nil {

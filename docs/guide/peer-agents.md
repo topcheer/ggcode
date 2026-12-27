@@ -60,11 +60,11 @@ takes a few seconds; the Room shows `正在创建 <name> …` meanwhile.
 
 ## Where state lives
 
-Room, roster and board live in the global ggcode home keyed by the **host**
-workspace - `~/.ggcode/rooms/<key>/room.jsonl`, `agents.json`, `board/` - so a
-restart of the process restores the fleet: every agent is rebuilt in its own
-workspace on the session it had, idle, and nothing is re-run. An agent whose
-workspace has disappeared is listed as `unavailable`.
+Room, roster, board and claims live in the global ggcode home keyed by the
+**host** workspace - `~/.ggcode/rooms/<key>/room.jsonl`, `agents.json`, `board/`,
+`claims.json` - so a restart of the process restores the fleet: every agent is
+rebuilt in its own workspace on the session it had, idle, and nothing is
+re-run. An agent whose workspace has disappeared is listed as `unavailable`.
 
 ## Tools the agents get
 
@@ -82,10 +82,65 @@ Main agents (and the Room host) can use:
   matches; a session of another workspace is refused unless `workspace` was
   omitted (then the session's workspace is adopted).
 - `agent_close(agent, force?)`, `fleet_summary()`.
-- `peer_ask`, `peer_context` (read-only look at another agent).
+- `plan_create(subject, goal, tasks, coordinator?)`, `plan_list()` - the
+  shared Board (below).
+- `task_assign(plan_id, task_id, owner)`, `task_take`, `task_start`,
+  `task_decline(reason)`, `task_done(summary, evidence)`, `task_progress`,
+  `task_accept` - the task lifecycle on the Board.
+- `peer_ask(agent, text, timeout_sec?)` - ask another agent and wait for its
+  answer; `peer_context(agent)` - a read-only look at another agent.
+- `claim_files(paths, ttl_minutes?)`, `release_files(paths)`, `file_claims(path?)` -
+  the file claims, for agents that share a directory (below).
 
 The Room host only has these and the planning tools - it cannot edit files or
 run commands. Sub-agents and teammates never get these tools.
+
+### Board tools
+
+Every main agent works on the shared Board through the same tools the Board
+panel shows (`Alt+B`):
+
+- `plan_create` writes a plan with its tasks (a task may `depends_on`
+  earlier tasks) and names the coordinator - the agent that accepts delivered
+  work when acceptance is delegated to it.
+- `task_assign` hands a task to an owner and posts a Room mention that wakes
+  it; `task_decline` gives the task back with the reason posted in the Room
+  so the coordinator sees why. `task_take` picks up a task assigned to you
+  (or an unassigned one).
+- `task_start` refuses a task whose dependencies are not accepted yet (the
+  error names them); `task_progress(progress, note?)` records a status line
+  on a task you own - the tool is named `task_progress` because the session's
+  own task board already has `task_update`.
+- `task_done` delivers the task with a summary and the evidence (changed
+  files, commands, PR / MR link); `task_accept` is human-only from the Board
+  panel, or the coordinator's when the plan delegates acceptance to it, and
+  is refused for every other agent.
+- `peer_ask` posts the question as a mention carrying a reply token and
+  returns the peer's `room_say(..., reply_to)` answer: in time (`ok`), late
+  (`late: true`, the reply still arrives in the Room), an ack-only reply
+  (`ack: true` - ask again for substance) or the conversation guard's refusal
+  verbatim. At most 6 asks per minute.
+
+### File claims
+
+Agents spawned with `--workspace` into the **same directory** (the default
+worktrees never overlap) step on each other's files. Before editing, an agent
+calls `claim_files` with the files or directories it is about to touch; a
+directory claim covers everything below it. A claim holds for `ttl_minutes`
+(default 30, at most 240) and claiming again extends it. `claim_files` **fails
+when another agent holds a live claim** on the path (or above or below it) and
+names the holder and the expiry - coordinate in the Room (`@holder`) or wait
+instead of editing. `file_claims` lists every claim (and with `path`, names its
+holder); `release_files` frees the agent's own claims, and everything it holds
+is released when it is closed or when its claims expire.
+
+The edit tools never block on a claim - `edit_file`, `write_file`,
+`multi_edit_file`, `multi_file_write` and `apply_patch` append a warning line
+to a successful result when the file is claimed by another agent
+(`WARNING: <path> is claimed by <holder> until <time> (file_claims); coordinate
+in the Room before editing`). The claims live in `claims.json` of the Room dir
+with a revision, so two agents (also two processes) never overwrite each
+other's claims.
 
 ## Client events
 

@@ -116,7 +116,13 @@ type Fleet struct {
 	agents        []*Agent
 	byName        map[string]*Agent
 	guard         *Guard
-	Build         Builder
+	// roomDir is where room.jsonl / agents.json / board / claims.json live;
+	// claims (file claims of agents sharing a directory) opens lazily on the
+	// first Claims() call, claimsErr remembering a file that failed to open.
+	roomDir   string
+	claims    *Claims
+	claimsErr error
+	Build     Builder
 	// ResolveSpec settles a spawn request before anything is built: the
 	// default workspace (a fresh worktree), a session id that decides the
 	// workspace. Optional.
@@ -188,6 +194,7 @@ func NewFleet(cfg FleetConfig) (*Fleet, error) {
 		room:          room,
 		board:         board,
 		rosterPath:    filepath.Join(cfg.RoomDir, "agents.json"),
+		roomDir:       cfg.RoomDir,
 		byName:        map[string]*Agent{},
 		Build:         cfg.Build,
 		guard:         NewGuard(cfg.TalkGuard),
@@ -203,6 +210,31 @@ func (f *Fleet) Room() *Room { return f.room }
 
 // Board returns the fleet's Board.
 func (f *Fleet) Board() *Board { return f.board }
+
+// Claims returns the Room's file-claims store (claims.json in the Room dir),
+// opening it on first use; nil when the fleet has no Room dir or the file is
+// malformed (fix or remove it and restart). Every write goes through its own
+// lock and file, never under f.mu.
+func (f *Fleet) Claims() *Claims {
+	f.mu.Lock()
+	c, dir, err := f.claims, f.roomDir, f.claimsErr
+	f.mu.Unlock()
+	if c != nil || dir == "" || err != nil {
+		return c
+	}
+	opened, err := OpenClaims(dir)
+	f.mu.Lock()
+	if f.claims == nil && f.claimsErr == nil {
+		if err != nil {
+			f.claimsErr = err
+		} else {
+			f.claims = opened
+		}
+	}
+	c = f.claims
+	f.mu.Unlock()
+	return c
+}
 
 // HostWorkspace returns the workspace the process was started in.
 func (f *Fleet) HostWorkspace() string { return f.hostWorkspace }
@@ -406,9 +438,22 @@ func (f *Fleet) Close(name, by string, force bool) (bool, error) {
 		f.OnRetired(a.Name)
 	}
 	f.reassignOnLeave(a.Name)
+	f.releaseClaims(a.Name)
+	if hostRunner != nil {
+		f.releaseClaims(NameRoom)
+	}
 	f.notice(fmt.Sprintf("%s 离开（by %s）", a.Name, by))
 	f.changed()
 	return false, err
+}
+
+// releaseClaims drops every file claim of the agent that left (outside f.mu:
+// the store does its own file IO). A stale view is retried inside; other
+// errors are dropped - an expired claim goes away on its own.
+func (f *Fleet) releaseClaims(agent string) {
+	if c := f.Claims(); c != nil {
+		_ = c.ReleaseAll(agent)
+	}
 }
 
 func (f *Fleet) removeLocked(a *Agent) {

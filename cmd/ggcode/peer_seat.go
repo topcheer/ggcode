@@ -439,6 +439,20 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		IsForeground: func() bool {
 			return h.ui == nil || h.ui.screens.IsCurrent(s.frame)
 		},
+		OnRoomToggle: func() bool {
+			if h.ui == nil {
+				return false
+			}
+			h.ui.toggle()
+			return true
+		},
+		OnBoard: func() bool {
+			if h.ui == nil {
+				return false
+			}
+			h.ui.ToggleBoard()
+			return true
+		},
 		AgentLabel:      name,
 		OnSkillsChanged: refreshAgentSystemPrompt,
 	}

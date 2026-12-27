@@ -37,13 +37,15 @@ var roomTools = []string{"room_say", "room_history", "room_subscribe", "session_
 // (/agent, /all, /continue, /room). With one agent nothing changes: the home
 // panel is the landing screen and the Room stays in the background.
 type fleetUI struct {
-	app       *opentui.App
-	screens   *tui2.Screens
-	room      *tui2.RoomView
-	roomFrame *core.Node
-	fleet     *peers.Fleet
-	host      *peerHost
-	theme     tui2.Theme
+	app        *opentui.App
+	screens    *tui2.Screens
+	room       *tui2.RoomView
+	roomFrame  *core.Node
+	board      *tui2.BoardView
+	boardFrame *core.Node
+	fleet      *peers.Fleet
+	host       *peerHost
+	theme      tui2.Theme
 
 	mu      sync.Mutex
 	panels  map[string]*tui2.Shell
@@ -163,6 +165,8 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 		},
 		OnCloseAgent: func(name string) { app.Post(func() { ui.closeAgent(name, false) }) },
 		OnCatchUp:    func() { app.Post(ui.catchUp) },
+		OnToggle:     func() { app.Post(ui.toggle) },
+		OnBoard:      func() { app.Post(ui.ToggleBoard) },
 	})
 	ui.roomFrame = ui.room.Frame()
 	ui.screens = tui2.NewScreens(app)
@@ -204,6 +208,13 @@ func (ui *fleetUI) panel(name string) (*tui2.Shell, *core.Node, bool) {
 	return sh, ui.frames[name], true
 }
 
+// IsLanding reports whether the Room is the landing screen (two or more agents).
+func (ui *fleetUI) IsLanding() bool {
+	ui.mu.Lock()
+	defer ui.mu.Unlock()
+	return ui.landing
+}
+
 // ShowRoom makes the Room the visible screen.
 func (ui *fleetUI) ShowRoom() {
 	ui.screens.Show(ui.roomFrame)
@@ -232,6 +243,176 @@ func (ui *fleetUI) ShowAgent(name string) {
 	ui.refresh()
 }
 
+// ShowBoard shows the Board (plans, tasks, the human's acceptance actions);
+// Alt+B / Alt+B again or the back action return to the previous screen.
+func (ui *fleetUI) ShowBoard() {
+	if ui.board == nil {
+		ui.board = tui2.NewBoardView(tui2.BoardViewOptions{
+			App: ui.app, Theme: &ui.theme,
+			OnAccept:   ui.boardAccept,
+			OnReopen:   ui.boardReopen,
+			OnReassign: ui.boardReassign,
+			OnDropPlan: ui.boardDropPlan,
+			OnDelegate: ui.boardDelegate,
+			OnBack:     func() { ui.app.Post(ui.boardBack) },
+		})
+		ui.boardFrame = ui.board.Frame()
+		ui.screens.Register(ui.boardFrame)
+	}
+	if cur := ui.screens.Current(); cur != ui.boardFrame && cur != ui.roomFrame {
+		if name := ui.panelNameOf(cur); name != "" {
+			ui.last = name
+		}
+	}
+	ui.refreshBoard()
+	ui.screens.Show(ui.boardFrame)
+	ui.board.Focus()
+	ui.setFocus("")
+}
+
+// ToggleBoard is the Alt+B action of every panel's Shell (a global chord, so
+// it fires with the Board on screen too): show the Board, or - when it is
+// the current screen - leave it the way its own Alt+B does.
+func (ui *fleetUI) ToggleBoard() {
+	if ui.boardFrame != nil && ui.screens.Current() == ui.boardFrame {
+		ui.boardBack()
+		return
+	}
+	ui.ShowBoard()
+}
+
+// boardBack returns from the Board to the Room (landing) or the last panel.
+func (ui *fleetUI) boardBack() {
+	if ui.landing {
+		ui.ShowRoom()
+		return
+	}
+	if ui.last != "" {
+		ui.ShowAgent(ui.last)
+		return
+	}
+	ui.ShowRoom()
+}
+
+// panelNameOf maps a shown frame back to its agent name ("" for none).
+func (ui *fleetUI) panelNameOf(frame *core.Node) string {
+	ui.mu.Lock()
+	defer ui.mu.Unlock()
+	for name, f := range ui.frames {
+		if f == frame {
+			return name
+		}
+	}
+	return ""
+}
+
+// refreshBoard pushes the plans and the roster names into the Board view.
+func (ui *fleetUI) refreshBoard() {
+	if ui.board == nil {
+		return
+	}
+	snap := tui2.BoardSnapshot{Agents: []string{}}
+	if b := ui.fleet.Board(); b != nil {
+		snap.Plans = append(snap.Plans, b.Plans()...)
+	}
+	for _, a := range ui.fleet.Agents() {
+		if !a.IsRoom() {
+			snap.Agents = append(snap.Agents, a.Name)
+		}
+	}
+	ui.board.Update(snap)
+}
+
+// boardPlan loads a plan with its current rev for a CAS action.
+func (ui *fleetUI) boardPlan(planID string) (peers.Plan, bool) {
+	b := ui.fleet.Board()
+	if b == nil {
+		return peers.Plan{}, false
+	}
+	p, err := b.Plan(planID)
+	if err != nil {
+		ui.board.SetMessage(err.Error())
+		return peers.Plan{}, false
+	}
+	return p, true
+}
+
+// boardResult reports a Board action's outcome and refreshes the Board, the
+// Room and the clients.
+func (ui *fleetUI) boardResult(err error, ok string) {
+	if err != nil {
+		ui.board.SetMessage(err.Error())
+		return
+	}
+	if ui.board != nil {
+		ui.board.SetMessage(ok)
+	}
+	ui.fleet.BoardChanged()
+	ui.refreshBoard()
+	ui.refresh()
+}
+
+// boardAccept accepts a delivered task on the human's behalf.
+func (ui *fleetUI) boardAccept(planID, taskID string) {
+	p, ok := ui.boardPlan(planID)
+	if !ok {
+		return
+	}
+	_, err := ui.fleet.Board().AcceptTask(planID, p.Rev, taskID, peers.Human, "")
+	ui.boardResult(err, "accepted "+taskID)
+}
+
+// boardReopen reopens a task with the human's note.
+func (ui *fleetUI) boardReopen(planID, taskID, note string) {
+	p, ok := ui.boardPlan(planID)
+	if !ok {
+		return
+	}
+	_, err := ui.fleet.Board().ReopenTask(planID, p.Rev, taskID, peers.Human, note)
+	ui.boardResult(err, "reopened "+taskID)
+}
+
+// boardReassign hands a task to another agent and wakes it with a mention.
+func (ui *fleetUI) boardReassign(planID, taskID, owner string) {
+	p, ok := ui.boardPlan(planID)
+	if !ok {
+		return
+	}
+	var title string
+	var deps []string
+	for _, t := range p.Tasks {
+		if t.ID == taskID {
+			title, deps = t.Title, t.DependsOn
+		}
+	}
+	if _, _, err := ui.fleet.Board().AssignTask(planID, p.Rev, taskID, title, owner, deps); err != nil {
+		ui.boardResult(err, "")
+		return
+	}
+	_, _ = ui.fleet.Say(peers.Human, fmt.Sprintf("@%s 任务 %s 改派给你（plan %s）", owner, title, p.Subject))
+	ui.boardResult(nil, "reassigned "+taskID+" to "+owner)
+}
+
+// boardDropPlan drops the selected task's plan.
+func (ui *fleetUI) boardDropPlan(planID string) {
+	p, ok := ui.boardPlan(planID)
+	if !ok {
+		return
+	}
+	_, err := ui.fleet.Board().DropPlan(planID, p.Rev)
+	ui.boardResult(err, "dropped "+p.Subject)
+}
+
+// boardDelegate hands the plan's acceptance to its coordinator.
+func (ui *fleetUI) boardDelegate(planID string) {
+	p, ok := ui.boardPlan(planID)
+	if !ok {
+		return
+	}
+	_, err := ui.fleet.Board().SetAcceptance(planID, p.Rev, "coordinator")
+	ui.boardResult(err, "acceptance delegated to "+p.Coordinator)
+}
+
 // setFocus tells the fleet (and through it the clients) which agent the human
 // looks at now; the panel-less Room is "".
 func (ui *fleetUI) setFocus(name string) {
@@ -241,6 +422,10 @@ func (ui *fleetUI) setFocus(name string) {
 }
 
 func (ui *fleetUI) toggle() {
+	if ui.screens.Current() == ui.boardFrame && ui.boardFrame != nil {
+		ui.boardBack()
+		return
+	}
 	if ui.screens.Current() == ui.roomFrame {
 		if ui.last != "" {
 			ui.ShowAgent(ui.last)
@@ -583,6 +768,9 @@ func (ui *fleetUI) refreshAsync() { ui.app.Post(ui.refresh) }
 // rule (one agent: home panel; two or more: Room).
 func (ui *fleetUI) refresh() {
 	agents := ui.fleet.Agents()
+	if ui.board != nil && ui.screens.Current() == ui.boardFrame {
+		ui.refreshBoard()
+	}
 	msgs := ui.fleet.Room().Messages()
 	start := 0
 	if len(msgs) > 200 {
@@ -692,9 +880,15 @@ func mentionsHuman(text string) bool {
 func registerPeersToolsFor(reg *toolpkg.Registry, fleet *peers.Fleet, agentName string, store session.Store) error {
 	jsonl, _ := store.(*session.JSONLStore)
 	if jsonl == nil {
-		return toolpkg.RegisterPeersTools(reg, fleet, agentName, nil)
+		if err := toolpkg.RegisterPeersTools(reg, fleet, agentName, nil); err != nil {
+			return err
+		}
+	} else if err := toolpkg.RegisterPeersTools(reg, fleet, agentName, jsonl); err != nil {
+		return err
 	}
-	return toolpkg.RegisterPeersTools(reg, fleet, agentName, jsonl)
+	// The file claims (tasks.md #17): the agents that share a Room may share
+	// a directory, and the claims live in the Room dir.
+	return toolpkg.RegisterClaimsTools(reg, fleet.Claims(), agentName)
 }
 
 // resolveSpec settles a spawn request: the Room agent lives in the host

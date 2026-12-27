@@ -38,7 +38,8 @@ func TestSpawnSessionPickerListsSearchesAndPicks(t *testing.T) {
 			OnPick: onPick,
 		})
 	})
-	text := waitText(t, app, sim, "New session")
+	// The home sidebar also shows "+ New session": wait for the picker's title.
+	text := waitText(t, app, sim, "load a session")
 	for _, want := range []string{"fix login bug", "write docs", "reviewer"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("picker must list %q:\n%s", want, text)
@@ -70,7 +71,7 @@ func TestSpawnSessionPickerListsSearchesAndPicks(t *testing.T) {
 		sh.OpenSpawnSessionPicker(SpawnSessionPickerOptions{Role: "x", Workspace: "/w",
 			Sessions: []SessionSummary{{ID: "b", Title: "only"}}, OnPick: onPick})
 	})
-	waitText(t, app, sim, "only")
+	waitText(t, app, sim, "load a session")
 	sim.InjectKey(tcell.KeyEscape, 0, 0)
 	waitForPick(t, 3*time.Second, func() bool { return !panelOpen() })
 	if pickedLen() != 1 {
