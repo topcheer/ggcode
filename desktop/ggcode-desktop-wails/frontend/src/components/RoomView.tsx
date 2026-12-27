@@ -20,7 +20,11 @@ interface Props {
   onTab: (tab: RoomTab) => void
   onOpenAgent: (name: string) => void
   onCloseAgent: (name: string) => void
+  /** The agent whose close is armed (first click on a working agent); its row says so. */
+  closeArmed?: string
   onSpawn: () => void
+  /** Whether the host can spawn (FleetCapabilities.canSpawn): false labels the button and the dialog explains. */
+  canSpawn?: boolean
   onCatchUp: (agent?: string) => void
   onPost: (text: string) => void
   onOpenHome: () => void
@@ -51,11 +55,12 @@ function speakerColor(name: string): string {
 }
 
 /** One agent row of the list: status dot + word, the current tool while working, model, workspace, badges. */
-export function AgentRow({ agent, onOpen, onClose, onCatchUp }: {
+export function AgentRow({ agent, onOpen, onClose, onCatchUp, closeArmed }: {
   agent: FleetAgent
   onOpen: (name: string) => void
   onClose: (name: string) => void
   onCatchUp: (name: string) => void
+  closeArmed?: boolean
 }) {
   const { t } = useTranslation()
   const working = agent.status === 'working'
@@ -113,7 +118,7 @@ export function AgentRow({ agent, onOpen, onClose, onCatchUp }: {
         <button className="room-agent-open" onClick={() => onOpen(agent.name)} style={miniBtn}>{t('room.open')}</button>
         <button onClick={() => onCatchUp(agent.name)} title={t('room.catchUp')} style={miniBtn}><RefreshCw size={12} /></button>
         {agent.canClose && (
-          <button data-testid={`agent-close-${agent.name}`} onClick={() => onClose(agent.name)} title={t('room.close')} style={{ ...miniBtn, color: 'var(--color-error)' }}><X size={12} /></button>
+          <button data-testid={`agent-close-${agent.name}`} data-armed={closeArmed ? 'true' : undefined} onClick={() => onClose(agent.name)} title={closeArmed ? t('room.closeConfirm') : t('room.close')} style={{ ...miniBtn, color: 'var(--color-error)' }}>{closeArmed ? t('room.closeConfirm') : <X size={12} />}</button>
         )}
       </div>
     </div>
@@ -169,15 +174,48 @@ export function RoomView(props: Props) {
   const { t } = useTranslation()
   const [draft, setDraft] = useState('')
   const streamRef = useRef<HTMLDivElement>(null)
+  // Auto-scroll follows the stream only while the human reads at its bottom;
+  // scrolled up, new messages wait behind a "new messages" pill instead of
+  // yanking the stream away from what is being read.
+  const stickRef = useRef(true)
+  const [newBelow, setNewBelow] = useState(false)
   const workers = nonRoomAgents(props.agents)
   const working = props.agents.filter(a => a.status === 'working').length
   const approvals = props.agents.reduce((n, a) => n + (a.approvals || 0), 0)
   const unread = props.agents.reduce((n, a) => n + (a.unread || 0), 0)
+  const canSpawn = props.canSpawn !== false
 
   useEffect(() => {
     const el = streamRef.current
+    if (!el) return
+    if (stickRef.current) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
+    if (props.messages.length > 0) setNewBelow(true)
+  }, [props.messages.length])
+
+  // Back on the Room tab (the stream remounted): land at the bottom again.
+  useEffect(() => {
+    if (props.tab !== 'room') return
+    stickRef.current = true
+    setNewBelow(false)
+    const el = streamRef.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [props.messages.length, props.tab])
+  }, [props.tab])
+
+  const onStreamScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    if (stickRef.current) setNewBelow(false)
+  }
+
+  const jumpToBottom = () => {
+    const el = streamRef.current
+    if (el) el.scrollTop = el.scrollHeight
+    stickRef.current = true
+    setNewBelow(false)
+  }
 
   const submit = () => {
     const text = draft.trim()
@@ -209,7 +247,7 @@ export function RoomView(props: Props) {
         </span>
         <button onClick={props.onOpenHome} title={t('room.home')} style={{ ...miniBtn, fontSize: 12 }}><Home size={13} /> {t('room.home')}</button>
         <button onClick={() => props.onCatchUp()} title={t('room.catchUp')} style={{ ...miniBtn, fontSize: 12 }}><RefreshCw size={13} /> {t('room.catchUp')}</button>
-        <button data-testid="room-spawn" onClick={props.onSpawn} style={{ ...miniBtn, fontSize: 12, background: 'var(--color-primary)', color: '#fff', borderColor: 'var(--color-primary)' }}><MessageSquarePlus size={13} /> {t('room.spawn')}</button>
+        <button data-testid="room-spawn" onClick={props.onSpawn} title={canSpawn ? t('room.spawn') : t('spawn.unavailable')} aria-disabled={!canSpawn} style={{ ...miniBtn, fontSize: 12, background: canSpawn ? 'var(--color-primary)' : 'transparent', color: canSpawn ? '#fff' : 'var(--text-tertiary)', borderColor: canSpawn ? 'var(--color-primary)' : 'var(--color-border)' }}><MessageSquarePlus size={13} /> {canSpawn ? t('room.spawn') : t('room.spawnUnavailable')}</button>
       </div>
 
       {props.error && (
@@ -225,7 +263,7 @@ export function RoomView(props: Props) {
       ) : (
         <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
           <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
-            <div ref={streamRef} className="room-stream" style={{ flex: 1, overflowY: 'auto', padding: '8px 0' }}>
+            <div ref={streamRef} className="room-stream" onScroll={onStreamScroll} style={{ flex: 1, overflowY: 'auto', padding: '8px 0' }}>
               {props.messages.length === 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, color: 'var(--text-tertiary)', padding: 40, fontSize: 12 }}>
                   <Inbox size={20} />
@@ -234,6 +272,11 @@ export function RoomView(props: Props) {
               )}
               {props.messages.map(m => <RoomMessage key={m.id} msg={m} />)}
             </div>
+            {newBelow && (
+              <div style={{ display: 'flex', justifyContent: 'center', marginTop: -30, marginBottom: 4, position: 'relative', zIndex: 1, pointerEvents: 'none' }}>
+                <button data-testid="room-new-messages" onClick={jumpToBottom} style={{ ...miniBtn, pointerEvents: 'auto', background: 'var(--color-primary)', color: '#fff', borderColor: 'var(--color-primary)', borderRadius: 12, fontSize: 11, fontWeight: 600, boxShadow: 'var(--shadow-md)' }}>↓ {t('room.newMessages')}</button>
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 8, padding: '8px 12px', borderTop: '1px solid var(--color-border)' }}>
               <textarea
                 data-testid="room-compose"
@@ -268,7 +311,7 @@ export function RoomView(props: Props) {
             </div>
             <div style={{ flex: 1, overflowY: 'auto', padding: '4px 8px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
               {props.agents.map(a => (
-                <AgentRow key={a.name} agent={a} onOpen={props.onOpenAgent} onClose={props.onCloseAgent} onCatchUp={props.onCatchUp} />
+                <AgentRow key={a.name} agent={a} onOpen={props.onOpenAgent} onClose={props.onCloseAgent} onCatchUp={props.onCatchUp} closeArmed={props.closeArmed === a.name} />
               ))}
             </div>
           </aside>

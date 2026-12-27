@@ -7,6 +7,9 @@ import type { FleetAgent, FleetFrame, FleetPlanDigest, FleetRoomMessage, FleetTr
 
 export const FLEET_FRAME_EVENT = 'fleet:frame'
 
+/** The bridge's frame that drops the previous Room before a replay (or alone, when the fleet is gone). */
+export const FLEET_RESET_FRAME = 'fleet_reset'
+
 /** Ring size the Go side keeps per agent (agent_text frames are capped alike). */
 export const TEXT_RING_SIZE = 400
 
@@ -16,8 +19,10 @@ export const ROOM_STREAM_SIZE = 400
 export type FleetView = 'single' | 'room' | 'board' | 'agent'
 
 export interface FleetState {
-  /** A fleet is present: the replay ended (or a live frame arrived). */
+  /** A fleet is present: the roster named it, a replay was announced or ended, or a live frame arrived. */
   active: boolean
+  /** The frames of a replay are streaming in (a fleet_reset announced them; fleet_replay_done ends it). */
+  replaying: boolean
   /** The roster as the Go side orders it: `room` first, then `home`. */
   agents: FleetAgent[]
   /** The Room stream, oldest first, deduped by cursor. */
@@ -36,6 +41,7 @@ export interface FleetState {
 
 export const emptyFleetState: FleetState = {
   active: false,
+  replaying: false,
   agents: [],
   messages: [],
   texts: {},
@@ -133,10 +139,11 @@ export function applyFleetFrame(state: FleetState, frame: FleetFrame): FleetStat
         delete texts[frame.agent]
         return { ...state, active: true, agents: state.agents.filter(a => a.name !== frame.agent), texts }
       }
-      // Only the fields the frame carries (omitempty on the wire) change.
-      const patch: Partial<FleetAgent> & { name: string } = { name: frame.agent, status: frame.status ?? 'idle', unread: frame.unread ?? 0, approvals: frame.approvals ?? 0 }
+      // Only the fields the frame carries (omitempty on the wire) change - but
+      // the current tool is the status frame's to clear: an idle agent's frame
+      // carries no inflight (omitempty) and the header must not keep the last one.
+      const patch: Partial<FleetAgent> & { name: string } = { name: frame.agent, status: frame.status ?? 'idle', unread: frame.unread ?? 0, approvals: frame.approvals ?? 0, inflight: frame.inflight ?? '' }
       if (frame.reason !== undefined) patch.reason = frame.reason
-      if (frame.inflight !== undefined) patch.inflight = frame.inflight
       if (frame.model !== undefined) patch.model = frame.model
       if (frame.workspace !== undefined) patch.workspace = frame.workspace
       if (frame.role !== undefined) patch.role = frame.role
@@ -165,16 +172,29 @@ export function applyFleetFrame(state: FleetState, frame: FleetFrame): FleetStat
       return { ...state, active: true, board: Array.isArray(frame.plans) ? frame.plans : [] }
     case 'fleet_focus':
       return { ...state, active: true, focus: frame.agent ?? '' }
+    case 'fleet_reset':
+      // A new Room (a workspace switch, a replay on demand) or none at all:
+      // the previous stream, roster, rings and Board go, so two Rooms whose
+      // cursors both start at 1 never merge. `replay` says a fleet's frames
+      // follow: the fleet is present (the shell keeps its Room) but its roster
+      // is not here yet - the done frame ends that.
+      return { ...emptyFleetState, active: frame.replay === true, replaying: frame.replay === true }
     case 'fleet_replay_done':
-      return { ...state, active: true, cursor: typeof frame.cursor === 'string' ? frame.cursor : '' }
+      return { ...state, active: true, replaying: false, cursor: typeof frame.cursor === 'string' ? frame.cursor : '' }
     default:
       return state
   }
 }
 
-/** setAgents replaces the roster from FleetAgents (the initial load / a refresh). */
+/**
+ * setAgents replaces the roster from FleetAgents (the initial load / a refresh).
+ * A non-empty roster means a fleet is present: the landing rule and the Room
+ * button must not wait for the first live frame (which would flip the view
+ * mid-chat).
+ */
 export function setAgents(state: FleetState, agents: FleetAgent[]): FleetState {
-  return { ...state, agents: sortAgents(agents ?? []) }
+  const sorted = sortAgents(agents ?? [])
+  return { ...state, agents: sorted, active: sorted.length > 0 ? true : state.active }
 }
 
 /** setError records an action's error text (null clears it). */

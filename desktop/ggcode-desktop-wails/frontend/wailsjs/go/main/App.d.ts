@@ -60,13 +60,17 @@ export function FleetBoard():Promise<Array<main.FleetPlan>>;
 
 export function FleetBoardAction(arg1:main.FleetBoardAction):Promise<Array<main.FleetPlan>>;
 
-export function FleetCatchUp(arg1:string):Promise<void>;
+export function FleetCapabilities():Promise<main.FleetCapabilities>;
 
-export function FleetClose(arg1:string):Promise<void>;
+export function FleetCatchUp(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function FleetClose(arg1:string,arg2:boolean):Promise<void>;
 
 export function FleetOpenAgent(arg1:string):Promise<main.FleetAgentInfo>;
 
 export function FleetPost(arg1:string,arg2:string):Promise<void>;
+
+export function FleetReplay():Promise<void>;
 
 export function FleetSpawn(arg1:main.FleetSpawnRequest):Promise<main.FleetAgentInfo>;
 

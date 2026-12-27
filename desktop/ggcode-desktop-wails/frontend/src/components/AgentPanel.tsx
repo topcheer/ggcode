@@ -17,11 +17,22 @@ interface Props {
   onBack: () => void
   onSend: (text: string) => void
   onClose: () => void
+  /** The first click on a working agent only armed the close (second click sends force). */
+  closeArmed?: boolean
   onCatchUp: () => void
 }
 
 function TranscriptItem({ item }: { item: FleetTranscriptItem }) {
+  const { t } = useTranslation()
   const time = timeLabel(item.at)
+  if (item.kind === 'prompt') {
+    // The Room digest the agent was woken with: the human's words, not the agent's.
+    return (
+      <div data-testid={`agent-prompt-${item.seq}`} style={{ padding: '3px 14px', fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', borderLeft: '2px solid var(--color-primary)', margin: '2px 14px', borderRadius: 'var(--radius-sm, 6px)' }}>
+        {time && <span style={{ marginRight: 8, color: 'var(--text-tertiary)' }}>{time}</span>}↳ {t('room.wokenPrompt')} · {item.text}
+      </div>
+    )
+  }
   if (item.kind === 'reasoning') {
     return (
       <div style={{ padding: '3px 14px', fontSize: 12, color: 'var(--text-tertiary)', fontStyle: 'italic', whiteSpace: 'pre-wrap' }}>
@@ -53,7 +64,7 @@ function TranscriptItem({ item }: { item: FleetTranscriptItem }) {
   )
 }
 
-export function AgentPanel({ agent, items, onBack, onSend, onClose, onCatchUp }: Props) {
+export function AgentPanel({ agent, items, onBack, onSend, onClose, onCatchUp, closeArmed }: Props) {
   const { t } = useTranslation()
   const [draft, setDraft] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -77,6 +88,10 @@ export function AgentPanel({ agent, items, onBack, onSend, onClose, onCatchUp }:
   }
 
   const unavailable = agent.status === 'unavailable'
+  // A dead agent cannot be addressed: the composer stays disabled with the
+  // reason as its placeholder (the row above already says why it is down).
+  const composePlaceholder = unavailable ? (agent.reason || t('room.unavailable')) : t('room.agentPlaceholder', { 0: agent.name })
+  const canSend = !unavailable && !!draft.trim()
 
   return (
     <div data-testid="agent-panel" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}>
@@ -90,8 +105,8 @@ export function AgentPanel({ agent, items, onBack, onSend, onClose, onCatchUp }:
           <RefreshCw size={11} /> {t('room.catchUp')}
         </button>
         {agent.canClose && (
-          <button data-testid="agent-panel-close" onClick={onClose} title={t('room.close')} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, padding: '2px 8px', borderRadius: 'var(--radius-sm, 6px)', border: '1px solid var(--color-border)', background: 'transparent', color: 'var(--color-error)', cursor: 'pointer' }}>
-            <X size={11} /> {t('room.close')}
+          <button data-testid="agent-panel-close" data-armed={closeArmed ? 'true' : undefined} onClick={onClose} title={closeArmed ? t('room.closeConfirm') : t('room.close')} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, padding: '2px 8px', borderRadius: 'var(--radius-sm, 6px)', border: '1px solid var(--color-border)', background: 'transparent', color: 'var(--color-error)', cursor: 'pointer' }}>
+            <X size={11} /> {closeArmed ? t('room.closeConfirm') : t('room.close')}
           </button>
         )}
       </div>
@@ -111,22 +126,27 @@ export function AgentPanel({ agent, items, onBack, onSend, onClose, onCatchUp }:
         )}
         {items.map(item => <TranscriptItem key={item.seq} item={item} />)}
       </div>
-      <div style={{ display: 'flex', gap: 8, padding: '8px 12px', borderTop: '1px solid var(--color-border)' }}>
+      <div data-testid="agent-compose-hint" style={{ padding: '4px 12px 0', fontSize: 11, color: 'var(--text-tertiary)', borderTop: '1px solid var(--color-border)' }}>
+        {t('room.composePublic', { 0: agent.name })}
+      </div>
+      <div style={{ display: 'flex', gap: 8, padding: '4px 12px 8px' }}>
         <textarea
           data-testid="agent-compose"
           value={draft}
           onChange={e => setDraft(e.target.value)}
           onKeyDown={submitWithShiftGuard}
           rows={2}
-          placeholder={t('room.agentPlaceholder', { 0: agent.name })}
+          disabled={unavailable}
+          placeholder={composePlaceholder}
           style={{
             flex: 1, resize: 'none', padding: '6px 10px', borderRadius: 'var(--radius-md, 8px)', fontSize: 'var(--font-size-base, 13px)',
             border: '1px solid var(--color-border)', background: 'var(--color-bg)', color: 'var(--text-primary)', fontFamily: 'inherit',
+            opacity: unavailable ? 0.6 : 1, cursor: unavailable ? 'not-allowed' : 'text',
           }}
         />
-        <button data-testid="agent-send" onClick={submit} disabled={!draft.trim()} style={{
-          padding: '0 12px', borderRadius: 'var(--radius-md, 8px)', border: 'none', cursor: draft.trim() ? 'pointer' : 'default',
-          background: 'var(--color-primary)', color: '#fff', opacity: draft.trim() ? 1 : 0.5, display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12,
+        <button data-testid="agent-send" onClick={submit} disabled={!canSend} style={{
+          padding: '0 12px', borderRadius: 'var(--radius-md, 8px)', border: 'none', cursor: canSend ? 'pointer' : 'default',
+          background: 'var(--color-primary)', color: '#fff', opacity: canSend ? 1 : 0.5, display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12,
         }}><Send size={12} /> {t('room.send')}</button>
       </div>
     </div>

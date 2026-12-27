@@ -141,6 +141,51 @@ describe('RoomView', () => {
     renderRoom({ messages: [] })
     expect(screen.getByText('room.empty')).toBeTruthy()
   })
+
+  // P2: auto-scroll only while the human reads at the bottom; scrolled up, a
+  // new message waits behind a "new messages" pill until they come back.
+  it('follows the stream at the bottom and shows a new-messages pill when scrolled up', () => {
+    const r = renderRoom()
+    const stream = r.container.querySelector('.room-stream') as HTMLDivElement
+    // jsdom has no layout: give the stream a height so "near the bottom" is a
+    // real question, and put the reader far from the end.
+    Object.defineProperty(stream, 'scrollHeight', { value: 1000, configurable: true })
+    Object.defineProperty(stream, 'clientHeight', { value: 200, configurable: true })
+    stream.scrollTop = 1000
+    expect(screen.queryByTestId('room-new-messages')).toBeNull()
+    // Scrolled up to read: new messages do not yank the stream.
+    stream.scrollTop = 100
+    fireEvent.scroll(stream)
+    const more = [...messages, { id: 5, at: '2026-12-27T10:00:20Z', from: 'alice', kind: 'post', text: 'a late one' }]
+    r.rerender(<RoomView {...r.props} messages={more} />)
+    expect(stream.scrollTop).toBe(100)
+    const pill = screen.getByTestId('room-new-messages')
+    expect(pill.textContent).toContain('room.newMessages')
+    // Back at the bottom (by hand or by the pill): the pill goes and the stream follows again.
+    fireEvent.click(pill)
+    expect(stream.scrollTop).toBe(1000)
+    expect(screen.queryByTestId('room-new-messages')).toBeNull()
+    // At the bottom, the next message scrolls with it and shows no pill.
+    r.rerender(<RoomView {...r.props} messages={[...more, { id: 6, at: '2026-12-27T10:00:30Z', from: 'bob', kind: 'post', text: 'me too' }]} />)
+    expect(stream.scrollTop).toBe(1000)
+    expect(screen.queryByTestId('room-new-messages')).toBeNull()
+  })
+
+  // P1-4: when the host cannot spawn, the Room's Spawn button says so (it
+  // still opens the dialog, which explains) instead of promising an agent.
+  it('labels the Spawn button as unavailable when the host cannot spawn', () => {
+    const r = renderRoom({ canSpawn: false })
+    const spawnBtn = screen.getByTestId('room-spawn')
+    expect(spawnBtn.textContent).toContain('room.spawnUnavailable')
+    expect(spawnBtn.getAttribute('aria-disabled')).toBe('true')
+    expect(spawnBtn.getAttribute('title')).toContain('spawn.unavailable')
+    fireEvent.click(spawnBtn)
+    expect(r.onSpawn).toHaveBeenCalledTimes(1)
+    // The default keeps today's button.
+    cleanup()
+    renderRoom()
+    expect(screen.getByTestId('room-spawn').textContent).toContain('room.spawn')
+  })
 })
 
 describe('AgentPanelHeader', () => {

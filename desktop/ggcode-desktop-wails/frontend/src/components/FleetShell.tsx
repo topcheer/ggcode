@@ -34,8 +34,30 @@ function FleetShellInner() {
   const fleet = useFleet()
   const { t } = useTranslation()
   const [spawnOpen, setSpawnOpen] = useState(false)
-  const { state, view, plans } = fleet
+  // A working agent is closed on the second click within 5 s: the first only
+  // arms (the row / panel says so); an idle one closes at once.
+  const [armedClose, setArmedClose] = useState('')
+  useEffect(() => {
+    if (!armedClose) return
+    const id = setTimeout(() => setArmedClose(''), 5000)
+    return () => clearTimeout(id)
+  }, [armedClose])
+  const requestClose = useCallback((name: string, working: boolean) => {
+    if (!working) {
+      setArmedClose('')
+      void fleet.close(name, false)
+      return
+    }
+    if (armedClose === name) {
+      setArmedClose('')
+      void fleet.close(name, true)
+      return
+    }
+    setArmedClose(name)
+  }, [armedClose, fleet])
+  const { state, view, plans, capabilities } = fleet
   const active = state.active
+  const canSpawn = capabilities.canSpawn
   const hostWorkspace = useMemo(() => state.agents.find(a => a.home)?.workspace ?? '', [state.agents])
   const openAgent: FleetAgent | undefined = state.agents.find(a => a.name === fleet.openAgentName)
   const roomTab: RoomTab = view === 'board' ? 'board' : 'room'
@@ -43,12 +65,14 @@ function FleetShellInner() {
 
   // Alt+R: back to the Room from a panel, the Room from the single view, and
     // back to the single view when the Room is not the landing view; Alt+B:
-    // the Board (US3 / US4). Only while a fleet is present.
+    // the Board (US3 / US4). Only while a fleet is present. The physical key
+  // (e.code) decides: on macOS Option+R is the glyph "®" in e.key, which
+  // killed the shortcut there; e.key stays for keyboards that report no code.
   useEffect(() => {
     if (!active) return
     const handler = (e: KeyboardEvent) => {
       if (!e.altKey || e.metaKey || e.ctrlKey) return
-      const k = e.key.toLowerCase()
+      const k = e.code === 'KeyR' || e.code === 'KeyB' ? e.code.slice(3).toLowerCase() : e.key.toLowerCase()
       if (k === 'r') {
         e.preventDefault()
         if (view === 'agent') void fleet.back()
@@ -77,7 +101,7 @@ function FleetShellInner() {
       <>
         <Layout onOpenRoom={active ? fleet.showRoom : undefined} />
         {active && state.error && <FleetErrorBar error={state.error} onDismiss={fleet.clearError} />}
-        <SpawnDialog open={spawnOpen} agents={state.agents} hostWorkspace={hostWorkspace} onClose={() => setSpawnOpen(false)} onSpawn={spawn} error={state.error} onDismissError={fleet.clearError} />
+        <SpawnDialog open={spawnOpen} agents={state.agents} hostWorkspace={hostWorkspace} canSpawn={canSpawn} onClose={() => setSpawnOpen(false)} onSpawn={spawn} error={fleet.spawnError} onDismissError={fleet.clearSpawnError} />
       </>
     )
   }
@@ -104,7 +128,8 @@ function FleetShellInner() {
           items={state.texts[openAgent.name] ?? []}
           onBack={() => { void fleet.back() }}
           onSend={text => { void fleet.post(text, openAgent.name) }}
-          onClose={() => { void fleet.close(openAgent.name) }}
+          onClose={() => { void requestClose(openAgent.name, openAgent.status === 'working') }}
+          closeArmed={armedClose === openAgent.name}
           onCatchUp={() => { void fleet.catchUp(openAgent.name) }}
         />
         {state.error && <FleetErrorBar error={state.error} onDismiss={fleet.clearError} />}
@@ -121,8 +146,10 @@ function FleetShellInner() {
         tab={roomTab}
         onTab={tab => (tab === 'board' ? fleet.showBoard() : fleet.showRoom())}
         onOpenAgent={name => { void fleet.openAgent(name) }}
-        onCloseAgent={name => { void fleet.close(name) }}
+        onCloseAgent={name => { void requestClose(name, (state.agents.find(a => a.name === name)?.status ?? '') === 'working') }}
+        closeArmed={armedClose}
         onSpawn={() => setSpawnOpen(true)}
+        canSpawn={canSpawn}
         onCatchUp={agent => { void fleet.catchUp(agent) }}
         onPost={text => { void fleet.post(text) }}
         onOpenHome={() => {
@@ -134,7 +161,7 @@ function FleetShellInner() {
         error={state.error}
         onDismissError={fleet.clearError}
       />
-      <SpawnDialog open={spawnOpen} agents={state.agents} hostWorkspace={hostWorkspace} onClose={() => setSpawnOpen(false)} onSpawn={spawn} error={state.error} onDismissError={fleet.clearError} />
+      <SpawnDialog open={spawnOpen} agents={state.agents} hostWorkspace={hostWorkspace} canSpawn={canSpawn} onClose={() => setSpawnOpen(false)} onSpawn={spawn} error={fleet.spawnError} onDismissError={fleet.clearSpawnError} />
     </>
   )
 }

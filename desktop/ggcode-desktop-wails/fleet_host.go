@@ -16,6 +16,7 @@ package main
 // workspace-scoped bridge.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -23,6 +24,9 @@ import (
 	"github.com/topcheer/ggcode/desktop/wailskit"
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/peers"
+	"github.com/topcheer/ggcode/internal/safego"
+	"github.com/topcheer/ggcode/internal/session"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
 
 // defaultTalkGuard is the conversation guard of the TUI host (agents.talkGuard).
@@ -31,21 +35,53 @@ const defaultTalkGuard = 6
 // errNoPeerBuilder is the builder's answer for every agent but home.
 var errNoPeerBuilder = errors.New("the desktop process cannot build another agent's runtime yet; start it from a ggcode TUI session on this workspace")
 
+// desktopCanSpawn reports whether this process can build the runtime of
+// another agent (desktopPeerBuilder). False until wailskit grows a
+// workspace-scoped bridge: FleetCapabilities hands it to the spawn dialog, which
+// says so up front instead of failing after the whole form.
+const desktopCanSpawn = false
+
+// FleetCapabilities is what the desktop host can do for the fleet.
+type FleetCapabilities struct {
+	// CanSpawn: a spawn from the dialog can build the newcomer's runtime here.
+	CanSpawn bool `json:"canSpawn"`
+}
+
+// FleetCapabilities answers the frontend before it opens the spawn dialog.
+func (a *App) FleetCapabilities() FleetCapabilities {
+	return FleetCapabilities{CanSpawn: desktopCanSpawn}
+}
+
 // chatRunner adapts the home agent's ChatBridge to peers.Runner: a Room wake
 // is a normal turn of the desktop runtime (shown in its panel as a message
-// from the Room), steering when a turn runs; its lifetime is the process.
+// from the Room, steering when a turn runs); its lifetime is the process.
 type chatRunner struct {
-	chat *wailskit.ChatBridge
+	chat  *wailskit.ChatBridge
+	fleet *peers.Fleet
 }
 
 var _ peers.Runner = chatRunner{}
 var _ peers.SessionReporter = chatRunner{}
 
+// Submit starts the turn of a Room wake in the home chat. The turn itself runs
+// on its own goroutine: SendNonUIMessage returns when the turn ends, and the
+// fleet calls Submit on the path of the human's post (outside its lock) -
+// blocking here would hold that post's fleet frames back until the home agent
+// finished answering. A turn error marks home failed in the roster, as the
+// fleet does for a refused Submit; the home chat shows it on its own.
 func (r chatRunner) Submit(text string) error {
 	if r.chat == nil {
 		return errors.New("home runtime not ready")
 	}
-	return r.chat.SendNonUIMessage(text, "room", "")
+	safego.Go("desktop-room-wake", func() {
+		if err := r.chat.SendNonUIMessage(text, "room", ""); err != nil && !errors.Is(err, context.Canceled) {
+			debug.Log("desktop", "fleet: home wake: %v", err)
+			if r.fleet != nil {
+				r.fleet.Fail(homeAgentName, err.Error())
+			}
+		}
+	})
+	return nil
 }
 
 func (r chatRunner) Busy() bool { return r.chat != nil && r.chat.IsWorking() }
@@ -88,7 +124,7 @@ func (a *App) startFleet(workDir string, chat *wailskit.ChatBridge) {
 	if err != nil {
 		debug.Log("desktop", "fleet: session store: %v (spawns resolve workspaces without sessions)", err)
 	}
-	home := chatRunner{chat: chat}
+	home := chatRunner{chat: chat, fleet: fleet}
 	fleet.ResolveSpec = func(spec peers.AgentSpec) (peers.AgentSpec, error) {
 		if store == nil {
 			return resolveSpecWithoutStore(spec, workDir)
@@ -116,7 +152,55 @@ func (a *App) startFleet(workDir string, chat *wailskit.ChatBridge) {
 		fleet.SetAgentModel(homeAgentName, model)
 		fleet.SetAgentSession(homeAgentName, homeSessionID(chat))
 	}
+	// The home agent gets the Room/fleet tools too (it is a main agent), the
+	// calls of the TUI's registerPeersToolsFor: without room_say a Room post
+	// wakes home, whose prompt says "answer with room_say", into a registry
+	// that has none - the Room never got a reply. The runtime rebuilds its
+	// registry on every InitAgent (after startup here, then per /clear or
+	// session switch), so the hook re-adds them each time; a registry that
+	// exists already (the session was resumed first) gets them now.
+	if chat != nil {
+		if reg := chat.Registry(); reg != nil {
+			_ = registerHomeFleetTools(reg, fleet, store)
+		}
+		chat.OnRegistryBuilt = func(reg *toolpkg.Registry) { _ = registerHomeFleetTools(reg, fleet, store) }
+	}
+	// Wakes are mirrored into the woken agent's ring as the TUI does, so its
+	// panel, peer_context and the clients see them; the wake itself is a turn
+	// of the home runtime (chatRunner.Submit) whose reply reaches the Room
+	// through room_say.
+	fleet.OnWake = fleetWakeMirror(fleet)
 	a.fleet.Attach(fleet)
+}
+
+// registerHomeFleetTools registers the Room/fleet tools and the file claims
+// for the home agent on one of its registries (the two calls of the TUI's
+// registerPeersToolsFor, cmd/ggcode/fleet_ui.go). A failure is logged and
+// returned: the runtime keeps its core tools, the Room stays one-way for that
+// registry.
+func registerHomeFleetTools(reg *toolpkg.Registry, fleet *peers.Fleet, store *session.JSONLStore) error {
+	var sessions toolpkg.SessionLister
+	if store != nil {
+		sessions = store
+	}
+	if err := toolpkg.RegisterPeersTools(reg, fleet, homeAgentName, sessions); err != nil {
+		debug.Log("desktop", "fleet: home peers tools: %v", err)
+		return err
+	}
+	if err := toolpkg.RegisterClaimsTools(reg, fleet.Claims(), homeAgentName); err != nil {
+		debug.Log("desktop", "fleet: home claims tools: %v", err)
+		return err
+	}
+	return nil
+}
+
+// fleetWakeMirror is the fleet's OnWake for the desktop (the TUI's): the wake
+// text lands in the woken agent's ring as a prompt item - the human's words,
+// not the agent's - so its panel, peer_context and the clients see it.
+func fleetWakeMirror(fleet *peers.Fleet) func(*peers.Agent, string) {
+	return func(a *peers.Agent, text string) {
+		fleet.RecordPrompt(a.Name, text)
+	}
 }
 
 // desktopPeerBuilder is the fleet's peers.Builder: the home agent binds to

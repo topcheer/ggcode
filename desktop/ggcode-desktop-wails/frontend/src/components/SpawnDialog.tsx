@@ -6,7 +6,7 @@
 // an unknown action, a builder that cannot run the agent yet - shows inline.
 
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { FolderOpen, Search, X, Loader2 } from 'lucide-react'
+import { AlertTriangle, FolderOpen, Search, X, Loader2 } from 'lucide-react'
 import { useTranslation } from '../i18n'
 import * as App from '../../wailsjs/go/main/App'
 import type { FleetAgent, FleetSessionHit, FleetSpawnRequest } from '../types'
@@ -21,7 +21,10 @@ interface Props {
   onClose: () => void
   /** Returns the agent or null; the dialog shows the error text itself. */
   onSpawn: (req: FleetSpawnRequest) => Promise<FleetAgent | null>
-  /** The last error of the controller (shown while the dialog is open). */
+  /** Whether the host can build a newcomer's runtime (FleetCapabilities.canSpawn);
+   * false: a notice says why and Submit stays disabled instead of failing after the form. */
+  canSpawn?: boolean
+  /** The last spawn error (the controller's spawnError, never the Room's error bar). */
   error?: string | null
   onDismissError?: () => void
 }
@@ -38,7 +41,7 @@ const btn: React.CSSProperties = {
 
 const NEW_SESSION = '__new__'
 
-export function SpawnDialog({ open, agents, hostWorkspace, onClose, onSpawn, error, onDismissError }: Props) {
+export function SpawnDialog({ open, agents, hostWorkspace, onClose, onSpawn, canSpawn = true, error, onDismissError }: Props) {
   const { t } = useTranslation()
   const [name, setName] = useState('')
   const [role, setRole] = useState('dev')
@@ -94,10 +97,15 @@ export function SpawnDialog({ open, agents, hostWorkspace, onClose, onSpawn, err
   if (!open) return null
 
   const shownError = localError ?? error ?? null
+  const unavailable = canSpawn === false
 
   const submit = async () => {
     setLocalError(null)
     onDismissError?.()
+    if (unavailable) {
+      setLocalError(t('spawn.unavailable'))
+      return
+    }
     if (!charter.trim() && !name.trim()) {
       setLocalError(t('spawn.error.charter'))
       return
@@ -134,6 +142,13 @@ export function SpawnDialog({ open, agents, hostWorkspace, onClose, onSpawn, err
           <span id={titleId} style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: 14, flex: 1 }}>{t('spawn.title')}</span>
           <button onClick={onClose} aria-label={t('spawn.cancel')} style={{ ...btn, border: 'none' }}><X size={14} /></button>
         </div>
+
+        {unavailable && (
+          <div role="status" data-testid="spawn-unavailable" style={{ fontSize: 12, color: 'var(--color-warning)', display: 'flex', gap: 6, alignItems: 'flex-start', padding: '6px 10px', borderRadius: 'var(--radius-sm, 6px)', border: '1px solid var(--color-warning)' }}>
+            <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>{t('spawn.unavailable')}</span>
+          </div>
+        )}
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--text-secondary)' }}>
@@ -215,7 +230,7 @@ export function SpawnDialog({ open, agents, hostWorkspace, onClose, onSpawn, err
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
           <button onClick={onClose} style={btn}>{t('spawn.cancel')}</button>
-          <button data-testid="spawn-submit" onClick={submit} disabled={busy} style={{ ...btn, background: 'var(--color-primary)', color: '#fff', borderColor: 'var(--color-primary)', opacity: busy ? 0.6 : 1 }}>
+          <button data-testid="spawn-submit" onClick={submit} disabled={busy || unavailable} aria-disabled={busy || unavailable} title={unavailable ? t('spawn.unavailable') : undefined} style={{ ...btn, background: 'var(--color-primary)', color: '#fff', borderColor: 'var(--color-primary)', opacity: busy || unavailable ? 0.6 : 1, cursor: unavailable ? 'not-allowed' : 'pointer' }}>
             {busy ? t('spawn.spawning') : t('spawn.submit')}
           </button>
         </div>

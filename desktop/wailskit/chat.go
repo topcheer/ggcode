@@ -114,6 +114,13 @@ type ChatBridge struct {
 
 	EmitEvent func(name string, payload ...interface{})
 
+	// OnRegistryBuilt is called at the end of every InitAgent with the tool
+	// registry the runtime core just built. Each (re)init rebuilds the registry
+	// (a /clear, a session switch), so a host that adds its own tools to the
+	// home agent - the desktop's Room/fleet tools - must re-add them here, not
+	// once at startup (the first registry only exists after the first init).
+	OnRegistryBuilt func(*tool.Registry)
+
 	spawnedSet map[string]bool
 
 	Emitter *im.IMEmitter
@@ -217,6 +224,16 @@ func shouldEmitSwarmBoardUpdate(eventType string) bool {
 
 func (b *ChatBridge) WorkingDir() string {
 	return b.workingDir
+}
+
+// Registry returns the live tool registry of the runtime, nil before the first
+// InitAgent (and for a nil bridge). The host adds its own tools to it through
+// OnRegistryBuilt - a registry that exists already can be extended right away.
+func (b *ChatBridge) Registry() *tool.Registry {
+	if b == nil {
+		return nil
+	}
+	return b.registry
 }
 
 // cronSchedulerLive resolves the live cron scheduler for run-completion
@@ -1849,6 +1866,11 @@ func (b *ChatBridge) InitAgent(_ ...context.Context) error {
 	}
 
 	b.bindTunnelProjectionSession()
+	// The host's tools (the desktop's Room/fleet tools of the home agent) join
+	// the registry the core built - every time, since each init is a new one.
+	if b.OnRegistryBuilt != nil {
+		b.OnRegistryBuilt(b.registry)
+	}
 	return nil
 }
 

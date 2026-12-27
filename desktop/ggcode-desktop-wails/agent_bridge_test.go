@@ -141,6 +141,13 @@ func (s *frameSink) types() []string {
 	return out
 }
 
+// clear forgets the frames recorded so far (the next replay is read alone).
+func (s *frameSink) clear() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.frames, s.names = nil, nil
+}
+
 // note is one native notification the bridge asked for.
 type note struct{ title, body string }
 
@@ -336,9 +343,15 @@ func TestFleetAttachReplaysAndForwardsLiveFrames(t *testing.T) {
 	}
 	rig.attach()
 
+	// The replay opens with fleet_reset (the frontend drops a previous Room:
+	// cursors restart at 1) flagged as followed by a replay, and ends with
+	// fleet_replay_done.
 	types := rig.sink.types()
-	if len(types) == 0 || types[len(types)-1] != fleetReplayDone {
-		t.Fatalf("replay must end with %s, got %v", fleetReplayDone, types)
+	if len(types) < 2 || types[0] != fleetReset || types[len(types)-1] != fleetReplayDone {
+		t.Fatalf("replay must open with %s and end with %s, got %v", fleetReset, fleetReplayDone, types)
+	}
+	if first := rig.sink.of(fleetReset)[0]; first["replay"] != true {
+		t.Fatalf("the reset that opens a replay must say so: %v", first)
 	}
 	var spawns, statuses, posts, boards int
 	for _, ty := range types {
@@ -520,7 +533,7 @@ func TestSessionSearchThenSpawnWithSearchedSession(t *testing.T) {
 		t.Errorf("a failing spawn must not build anything")
 	}
 	// Close from the UI: the panel-less agent leaves and the roster shrinks.
-	if err := rig.app.FleetClose("carol"); err != nil {
+	if err := rig.app.FleetClose("carol", true); err != nil {
 		t.Fatalf("close carol: %v", err)
 	}
 	if _, ok := rig.fleet.Agent("carol"); ok {
@@ -532,7 +545,8 @@ func TestSessionSearchThenSpawnWithSearchedSession(t *testing.T) {
 }
 
 // tasks.md #18: "catch-up" - the Room agent when it exists, one agent when
-// named, every agent when there is no Room agent.
+// named, every agent when there is no Room agent. The prompts are English
+// (the frontend passes its translations; blank keeps the default).
 func TestFleetCatchUpRoutes(t *testing.T) {
 	hostWs := t.TempDir()
 	rig := newRig(t, hostWs)
@@ -541,11 +555,11 @@ func TestFleetCatchUpRoutes(t *testing.T) {
 	rig.attach()
 
 	// One worker: no Room agent yet - every agent is asked for its progress.
-	if err := rig.app.FleetCatchUp(""); err != nil {
+	if err := rig.app.FleetCatchUp("", "", ""); err != nil {
 		t.Fatalf("catch up: %v", err)
 	}
-	if got := alice.got(); len(got) != 1 || !strings.Contains(got[0], "进展") {
-		t.Errorf("alice got %v, want the progress prompt", got)
+	if got := alice.got(); len(got) != 1 || !strings.Contains(got[0], "progress") || strings.Contains(got[0], "进展") {
+		t.Errorf("alice got %v, want the English progress prompt", got)
 	}
 	if got := rig.home.got(); len(got) != 1 {
 		t.Errorf("home got %v, want the progress prompt too", got)
@@ -556,27 +570,27 @@ func TestFleetCatchUpRoutes(t *testing.T) {
 		t.Fatalf("ensure host: %v", err)
 	}
 	roomRunner := rig.build.runner(peers.NameRoom)
-	if err := rig.app.FleetCatchUp(""); err != nil {
+	if err := rig.app.FleetCatchUp("", "", "请根据 Room 最近的内容给出进展摘要。"); err != nil {
 		t.Fatalf("catch up: %v", err)
 	}
-	if got := roomRunner.got(); len(got) != 1 || !strings.Contains(got[0], "Room") {
-		t.Errorf("room got %v, want the Room digest prompt", got)
+	if got := roomRunner.got(); len(got) != 1 || !strings.Contains(got[0], "进展摘要") || strings.Contains(got[0], "Summarize") {
+		t.Errorf("room got %v, want the translated Room digest prompt", got)
 	}
 	if got := alice.got(); len(got) != 1 {
 		t.Errorf("alice got %v, want nothing more", got)
 	}
 
-	// Named: that agent only.
-	if err := rig.app.FleetCatchUp("alice"); err != nil {
+	// Named: that agent only, with the frontend's translation of the copy.
+	if err := rig.app.FleetCatchUp("alice", "请用 3 行以内汇报进展。", ""); err != nil {
 		t.Fatalf("catch up alice: %v", err)
 	}
-	if got := alice.got(); len(got) != 2 {
-		t.Errorf("alice got %v, want a second prompt", got)
+	if got := alice.got(); len(got) != 2 || !strings.Contains(got[1], "汇报进展") {
+		t.Errorf("alice got %v, want the translated prompt as a second one", got)
 	}
 	if got := roomRunner.got(); len(got) != 1 {
 		t.Errorf("room got %v, want nothing for a named catch-up", got)
 	}
-	if err := rig.app.FleetCatchUp("nobody"); err == nil {
+	if err := rig.app.FleetCatchUp("nobody", "", ""); err == nil {
 		t.Fatalf("catch up an unknown agent must fail")
 	}
 }
@@ -747,8 +761,11 @@ func TestFleetActionByNameAndUnknownAction(t *testing.T) {
 	if reply.Type != fleetAck || reply.Action != "fleet_focus" || reply.Result.Name != "alice" {
 		t.Fatalf("ack = %+v", reply)
 	}
-	if _, err := rig.app.FleetAction("catch_up", `{"agent":"alice"}`); err != nil {
+	if _, err := rig.app.FleetAction("catch_up", `{"agent":"alice","prompt":"请汇报进展"}`); err != nil {
 		t.Fatalf("catch_up: %v", err)
+	}
+	if got := rig.build.runner("alice").got(); len(got) != 1 || got[0] != "请汇报进展" {
+		t.Fatalf("the catch_up action must pass the translated prompt, got %v", got)
 	}
 	if _, err := rig.app.FleetAction("session_search", `{"query":"x"}`); err != nil {
 		t.Fatalf("session_search: %v", err)
@@ -776,6 +793,11 @@ func TestFleetActionByNameAndUnknownAction(t *testing.T) {
 	}
 	if plans := bare.FleetBoard(); len(plans) != 0 {
 		t.Fatalf("board without a fleet = %+v, want none", plans)
+	}
+	// A bare App (no bridge at all) answers the replay and the capabilities.
+	(&App{}).FleetReplay()
+	if (&App{}).FleetCapabilities().CanSpawn {
+		t.Fatalf("an App without a host must not claim it can spawn")
 	}
 }
 
@@ -974,7 +996,7 @@ func TestStartFleetRegistersHomeAndRestoresRoster(t *testing.T) {
 	if _, err := app.FleetSpawn(FleetSpawnRequest{Name: "carol", Role: "dev", Workspace: hostWs}); err == nil || !strings.Contains(err.Error(), "cannot build") {
 		t.Fatalf("spawn err = %v, want the builder's reason", err)
 	}
-	if err := app.FleetClose(homeAgentName); err == nil {
+	if err := app.FleetClose(homeAgentName, true); err == nil {
 		t.Fatalf("the home agent cannot be closed")
 	}
 	app.fleet.Detach()

@@ -383,6 +383,18 @@ export namespace main {
 	        this.rev = source["rev"];
 	    }
 	}
+	export class FleetCapabilities {
+	    canSpawn: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetCapabilities(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.canSpawn = source["canSpawn"];
+	    }
+	}
 	export class FleetTask {
 	    id: string;
 	    title: string;

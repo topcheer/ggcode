@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest'
 import type { FleetAgent, FleetFrame } from '../types'
 import {
-  applyFleetFrame, defaultView, emptyFleetState, errorText, mentionsHuman, nonRoomAgents, roomLanding, setAgents, sortAgents, workspaceLabel,
+  applyFleetFrame, defaultView, emptyFleetState, errorText, mentionsHuman, nonRoomAgents, roomLanding, setAgents, setError, sortAgents, workspaceLabel,
 } from './fleetState'
 
 const agent = (over: Partial<FleetAgent>): FleetAgent => ({
@@ -32,6 +32,66 @@ describe('fleetState reducer', () => {
     const s = setAgents(emptyFleetState, [agent({ name: 'alice', workspace: '/a' }), agent({ name: 'home', home: true, canClose: false }), agent({ name: 'room', role: 'room', isRoom: true, canClose: false })])
     expect(s.agents.map(a => a.name)).toEqual(['room', 'home', 'alice'])
     expect(sortAgents([agent({ name: 'zed' }), agent({ name: 'amy' })]).map(a => a.name)).toEqual(['zed', 'amy']) // spawn order kept
+  })
+
+  // P0-2: the roster alone (FleetAgents, before any frame) says a fleet is
+  // present - the Room button and the landing rule must not wait for the first
+  // live frame, which flipped the view mid-chat.
+  it('setAgents marks the fleet present with a roster and lands on the Room with two workers, no frame needed', () => {
+    const roster = [agent({ name: 'home', home: true, canClose: false }), agent({ name: 'alice' }), agent({ name: 'bob' })]
+    const s = setAgents(emptyFleetState, roster)
+    expect(s.active).toBe(true)
+    expect(roomLanding(s)).toBe(true)
+    expect(defaultView(s)).toBe('room')
+    // An empty roster does not by itself retire a fleet that frames announced.
+    const kept = setAgents({ ...s, active: true }, [])
+    expect(kept.active).toBe(true)
+    expect(kept.agents).toEqual([])
+    expect(setAgents(emptyFleetState, []).active).toBe(false)
+  })
+
+  // P0-2 / P1-5: a replay (the mount, a workspace switch) opens with
+  // fleet_reset - the previous Room's stream, roster, rings and Board go, so
+  // two Rooms whose cursors both start at 1 never merge; `replay` says frames
+  // follow and the done frame ends that.
+  it('fleet_reset clears the previous Room and fleet_replay_done ends the replay', () => {
+    let s = applyFleetFrame(emptyFleetState, spawn('home', { home: true }))
+    s = applyFleetFrame(s, spawn('alice'))
+    s = applyFleetFrame(s, { type: 'room_post', agent: 'alice', cursor: 1, at: '2026-12-27T10:00:00Z', kind: 'post', text: 'from the old Room' })
+    s = applyFleetFrame(s, { type: 'agent_text', agent: 'alice', cursor: 7, kind: 'text', text: 'ring item' })
+    s = applyFleetFrame(s, { type: 'board_update', reason: 'replay', plans: [{ id: '1', subject: 'Add login', state: 'active', rev: 1, coordinator: 'alice', acceptance: 'human', tasks: {} }] })
+    s = applyFleetFrame(s, { type: 'fleet_focus', agent: 'alice' })
+    s = applyFleetFrame(s, { type: 'fleet_replay_done', cursor: 'room=1' })
+    s = setError(s, 'fleet: unknown action')
+    expect(s.messages).toHaveLength(1)
+    expect(s.texts.alice).toHaveLength(1)
+    s = applyFleetFrame(s, { type: 'fleet_reset', replay: true })
+    // A replay is announced: the fleet is present (the shell keeps its Room), nothing of the old one is.
+    expect(s).toEqual({ ...emptyFleetState, active: true, replaying: true })
+    expect(roomLanding(s)).toBe(false) // ...and with no roster yet, nothing lands on it until the done frame
+    // The new Room's cursor 1 is a different message, not a duplicate.
+    s = applyFleetFrame(s, { type: 'room_post', agent: 'bob', cursor: 1, at: '2026-12-28T09:00:00Z', kind: 'post', text: 'from the new Room' })
+    expect(s.messages.map(m => m.text)).toEqual(['from the new Room'])
+    s = applyFleetFrame(s, { type: 'fleet_replay_done', cursor: 'room=1' })
+    expect(s.active).toBe(true)
+    expect(s.replaying).toBe(false)
+    expect(s.cursor).toBe('room=1')
+    // Without a fleet only the reset comes (nothing follows): the view is
+    // cleared and the fleet is gone.
+    s = applyFleetFrame(s, { type: 'fleet_reset' })
+    expect(s).toEqual(emptyFleetState)
+    expect(roomLanding(s)).toBe(false)
+  })
+
+  // P2: an idle agent's status frame carries no inflight (omitempty) - the
+  // header must not keep showing the tool of the turn that ended.
+  it('clears a stale inflight when the status frame carries none', () => {
+    let s = applyFleetFrame(emptyFleetState, spawn('home', { home: true }))
+    s = applyFleetFrame(s, { type: 'agent_status', agent: 'home', status: 'working', inflight: 'read_file', unread: 0, approvals: 0 })
+    expect(s.agents[0].inflight).toBe('read_file')
+    s = applyFleetFrame(s, { type: 'agent_status', agent: 'home', status: 'idle', unread: 0, approvals: 0 })
+    expect(s.agents[0].inflight).toBe('')
+    expect(s.agents[0].status).toBe('idle')
   })
 
   it('updates status, tool, unread and approvals from agent_status and keeps the identity', () => {

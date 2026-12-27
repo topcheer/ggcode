@@ -110,12 +110,16 @@ export function FleetBoardAction(arg1) {
   return window['go']['main']['App']['FleetBoardAction'](arg1);
 }
 
-export function FleetCatchUp(arg1) {
-  return window['go']['main']['App']['FleetCatchUp'](arg1);
+export function FleetCapabilities() {
+  return window['go']['main']['App']['FleetCapabilities']();
 }
 
-export function FleetClose(arg1) {
-  return window['go']['main']['App']['FleetClose'](arg1);
+export function FleetCatchUp(arg1, arg2, arg3) {
+  return window['go']['main']['App']['FleetCatchUp'](arg1, arg2, arg3);
+}
+
+export function FleetClose(arg1,arg2) {
+  return window['go']['main']['App']['FleetClose'](arg1,arg2);
 }
 
 export function FleetOpenAgent(arg1) {
@@ -124,6 +128,10 @@ export function FleetOpenAgent(arg1) {
 
 export function FleetPost(arg1, arg2) {
   return window['go']['main']['App']['FleetPost'](arg1, arg2);
+}
+
+export function FleetReplay() {
+  return window['go']['main']['App']['FleetReplay']();
 }
 
 export function FleetSpawn(arg1) {

@@ -33,10 +33,14 @@ import (
 	"github.com/topcheer/ggcode/internal/provider"
 )
 
-// Fleet frame events (Wails). Every fleet frame rides fleetFrameEvent; the
-// replay that follows Attach ends with a frame of type fleetReplayDone.
+// Fleet frame events (Wails). Every fleet frame rides fleetFrameEvent; a replay
+// (Attach, FleetReplay) opens with a frame of type fleetReset - the frontend
+// drops the previous Room before the frames of the new one - and ends with a
+// frame of type fleetReplayDone. Detach emits the reset alone: no replay
+// follows, the Room of the workspace that closed is simply gone.
 const (
 	fleetFrameEvent = "fleet:frame"
+	fleetReset      = "fleet_reset"
 	fleetReplayDone = "fleet_replay_done"
 	fleetAck        = "fleet_ack"
 )
@@ -58,10 +62,12 @@ const (
 const homeAgentName = "home"
 
 // What the catch-up action asks for: the Room agent summarizes the Room, a
-// single agent reports its own progress.
+// single agent reports its own progress. English so an English UI gets an
+// English digest; the frontend passes its translated prompts (FleetCatchUp)
+// and these are the fallbacks.
 const (
-	catchUpPrompt     = "请用 3 行以内汇报你当前的进展和阻塞。"
-	catchUpRoomPrompt = "请根据 Room 最近的内容给出当前进展摘要（谁在做什么、有什么阻塞），并 @ 合适的 agent 继续推进。"
+	catchUpPrompt     = "Report your current progress and blockers in 3 lines or fewer."
+	catchUpRoomPrompt = "Summarize the current progress from the recent Room content (who is doing what, what is blocked) and @ the right agent to continue."
 )
 
 // notifyBodyMaxRunes bounds a notification body.
@@ -124,29 +130,35 @@ func NewAgentBridge(emit func(name string, payload interface{}), notify func() f
 // Attach connects the bridge to src: the bridge becomes the fleet's event
 // sink (one sink per fleet - the host fans out; here the desktop is the only
 // client) and replays the roster, the Room, the rings and the Board to the
-// frontend, closed by a fleet_replay_done frame. A previous source is
-// detached first (a workspace switch).
+// frontend, opened by a fleet_reset frame (the frontend drops the previous
+// workspace's Room: its cursors restart at 1 and would merge into this one)
+// and closed by a fleet_replay_done frame. A previous source is detached
+// first (a workspace switch).
 func (b *AgentBridge) Attach(src FleetSource) {
 	if b == nil || src == nil {
 		return
 	}
-	b.Detach()
+	b.detach(false)
 	b.mu.Lock()
 	b.src = src
 	b.approvals = map[string]int{}
 	b.mu.Unlock()
 	src.SetEventSink(b.onFleetEvent)
-	for _, ev := range src.Replay(peers.FleetCursor{Text: map[string]uint64{}}, 0, 0) {
-		b.emitFrame(ev)
-	}
-	cursor := src.Cursor().String()
-	b.emit(fleetFrameEvent, map[string]interface{}{"type": fleetReplayDone, "cursor": cursor})
-	debug.Log("desktop", "fleet attached: %d agent(s), room cursor %q", len(src.Agents()), cursor)
+	b.Replay()
 }
 
 // Detach disconnects the bridge from its fleet (the sink is removed and the
-// Room log closed); the frontend keeps its last frames.
+// Room log closed); the frontend is told with a lone fleet_reset frame, so the
+// Room it showed does not outlive the workspace.
 func (b *AgentBridge) Detach() {
+	if b == nil {
+		return
+	}
+	b.detach(true)
+}
+
+// detach removes the source; with announce the frontend gets a fleet_reset.
+func (b *AgentBridge) detach(announce bool) {
 	if b == nil {
 		return
 	}
@@ -161,7 +173,37 @@ func (b *AgentBridge) Detach() {
 			_ = r.Close()
 		}
 	}
+	if announce {
+		b.emit(fleetFrameEvent, map[string]interface{}{"type": fleetReset})
+	}
 }
+
+// Replay resends the fleet to the frontend: a fleet_reset frame (a replay
+// follows), every replay frame of the fleet from the beginning, and the
+// fleet_replay_done frame. The frontend asks for it on mount (startup ran the
+// Attach replay before it subscribed) and on a workspace change. Without a
+// fleet only the reset is sent: nothing is present, nothing follows.
+func (b *AgentBridge) Replay() {
+	if b == nil {
+		return
+	}
+	src := b.Source()
+	if src == nil {
+		b.emit(fleetFrameEvent, map[string]interface{}{"type": fleetReset})
+		return
+	}
+	b.emit(fleetFrameEvent, map[string]interface{}{"type": fleetReset, "replay": true})
+	for _, ev := range src.Replay(peers.FleetCursor{Text: map[string]uint64{}}, 0, 0) {
+		b.emitFrame(ev)
+	}
+	cursor := src.Cursor().String()
+	b.emit(fleetFrameEvent, map[string]interface{}{"type": fleetReplayDone, "cursor": cursor})
+	debug.Log("desktop", "fleet replay: %d agent(s), room cursor %q", len(src.Agents()), cursor)
+}
+
+// FleetReplay replays the fleet to the frontend (the mount of the fleet
+// subscription, a workspace change).
+func (a *App) FleetReplay() { a.fleet.Replay() }
 
 // Source returns the connected fleet (nil when the desktop runs without one
 // or the App was built without a bridge - tests construct App values).
@@ -525,48 +567,63 @@ func (b *AgentBridge) Spawn(req FleetSpawnRequest) (*FleetAgentInfo, error) {
 	return &info, nil
 }
 
-// FleetClose closes an agent (agent_close); the home agent cannot be closed
-// and a working one is cancelled first.
-func (a *App) FleetClose(name string) error { return a.fleet.Close(name) }
+// FleetClose closes an agent (agent_close); the home agent cannot be closed.
+// A working agent is cancelled only with force (the UI asks first), so a
+// mis-click never ends a run.
+func (a *App) FleetClose(name string, force bool) error { return a.fleet.Close(name, force) }
 
-// Close removes name from the roster (by the human).
-func (b *AgentBridge) Close(name string) error {
+// Close removes name from the roster (by the human); without force a working
+// agent stays (the fleet asks the Room instead of cancelling its run).
+func (b *AgentBridge) Close(name string, force bool) error {
 	src := b.Source()
 	if src == nil {
 		return errNoFleet
 	}
-	_, err := src.Close(strings.TrimSpace(name), peers.Human, true)
+	_, err := src.Close(strings.TrimSpace(name), peers.Human, force)
 	return err
 }
 
 // FleetCatchUp asks for a progress digest (catch_up): the Room agent when it
-// exists, else every agent; with an agent, that agent only.
-func (a *App) FleetCatchUp(agent string) error { return a.fleet.CatchUp(agent) }
+// exists, else every agent; with an agent, that agent only. The prompts are
+// the frontend's translations of the catch-up copy (blank: the English ones).
+func (a *App) FleetCatchUp(agent, prompt, roomPrompt string) error {
+	return a.fleet.CatchUp(agent, prompt, roomPrompt)
+}
 
-// CatchUp asks the Room agent (agent "") or one agent for a digest.
-func (b *AgentBridge) CatchUp(agent string) error {
+// CatchUp asks the Room agent (agent "") or one agent for a digest. The two
+// prompts are the per-agent and the Room-digest texts; a blank one keeps the
+// English default.
+func (b *AgentBridge) CatchUp(agent, prompt, roomPrompt string) error {
 	src := b.Source()
 	if src == nil {
 		return errNoFleet
 	}
+	agentPrompt := strings.TrimSpace(prompt)
+	if agentPrompt == "" {
+		agentPrompt = catchUpPrompt
+	}
+	digestPrompt := strings.TrimSpace(roomPrompt)
+	if digestPrompt == "" {
+		digestPrompt = catchUpRoomPrompt
+	}
+	asked := func(name, text string) error { return src.Direct(name, text) }
 	agent = strings.TrimSpace(agent)
 	if agent != "" {
 		if _, ok := src.Agent(agent); !ok {
 			return fmt.Errorf("fleet: agent %q not found", agent)
 		}
 		if agent == peers.NameRoom {
-			return src.Direct(agent, catchUpRoomPrompt)
+			return asked(agent, digestPrompt)
 		}
-		return src.Direct(agent, catchUpPrompt)
+		return asked(agent, agentPrompt)
 	}
 	if room, ok := src.Agent(peers.NameRoom); ok && room.Status != peers.StatusFailed {
-		return src.Direct(peers.NameRoom, catchUpRoomPrompt)
+		return asked(peers.NameRoom, digestPrompt)
 	}
 	for _, ag := range src.Agents() {
-		if ag.IsRoom() {
-			continue
+		if !ag.IsRoom() {
+			_ = asked(ag.Name, agentPrompt)
 		}
-		_ = src.Direct(ag.Name, catchUpPrompt)
 	}
 	return nil
 }
@@ -669,9 +726,10 @@ func (b *AgentBridge) Action(action string, payload json.RawMessage) (string, er
 	case actionAgentClose:
 		var p struct {
 			Agent string `json:"agent"`
+			Force bool   `json:"force"`
 		}
 		if err = decode(&p); err == nil {
-			err = b.Close(p.Agent)
+			err = b.Close(p.Agent, p.Force)
 		}
 	case actionSessionSearch:
 		var p struct {
@@ -689,10 +747,12 @@ func (b *AgentBridge) Action(action string, payload json.RawMessage) (string, er
 		}
 	case actionCatchUp:
 		var p struct {
-			Agent string `json:"agent"`
+			Agent      string `json:"agent"`
+			Prompt     string `json:"prompt"`
+			RoomPrompt string `json:"room_prompt"`
 		}
 		if err = decode(&p); err == nil {
-			err = b.CatchUp(p.Agent)
+			err = b.CatchUp(p.Agent, p.Prompt, p.RoomPrompt)
 		}
 	default:
 		return "", fmt.Errorf("fleet: unknown action %q", action)

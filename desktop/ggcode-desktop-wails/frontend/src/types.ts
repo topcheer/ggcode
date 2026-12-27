@@ -125,6 +125,14 @@ export interface FleetFrame {
   approvals?: number
   // board_update / replay_done
   plans?: FleetPlanDigest[]
+  // fleet_reset: a replay follows (the frames of the new Room stream in)
+  replay?: boolean
+}
+
+/** What the desktop host can do for the fleet (FleetCapabilities). */
+export interface FleetCapabilities {
+  /** A spawn from the dialog can build the newcomer's runtime in this process. */
+  canSpawn: boolean
 }
 
 export interface FleetPlanDigest {
