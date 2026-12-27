@@ -732,6 +732,11 @@ func runOpenTUI(
 			return deps.fleetUI == nil || deps.fleetUI.screens.Current() == homeFrame ||
 				deps.imMgr.Room() != nil || (deps.shareBroker != nil && deps.shareBroker() != nil) || webuiBridge != nil
 		},
+		IsVisible: func() bool {
+			// Hidden under the Room or another panel, the home shell's
+			// shortcuts must not act (the keymap is application-wide).
+			return deps.fleetUI == nil || deps.fleetUI.screens.Current() == homeFrame
+		},
 		OnRoomToggle: func() bool {
 			if deps.fleetUI == nil {
 				return false
@@ -1501,7 +1506,7 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		},
 		OnTurnFinished: func(failed, canceled bool) {
 			if deps.fleet != nil {
-				deps.fleet.SetStatus(homeAgentName, false)
+				deps.fleet.TurnDone(homeAgentName, failed, canceled)
 			}
 			if lanSink != nil {
 				lanSink.RunFinished(failed, canceled)
@@ -1514,6 +1519,9 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 			}
 		},
 		OnTurnError: func(err error) {
+			if deps.fleet != nil && err != nil {
+				deps.fleet.Fail(homeAgentName, err.Error())
+			}
 			tunnelRun.idle(shareHost, "error")
 			imMirror.TurnError(err)
 		},
@@ -2052,6 +2060,8 @@ Heuristically detected hints (VERIFY each against the repository; discard anythi
 		debug.Log("tui2", "fleet not started: %v", err)
 	} else if fleet != nil {
 		deps.fleetUI.screens.Show(homeFrame)
+		// The home panel is the focused screen: its output is read, not a badge.
+		deps.fleetUI.setFocus(homeAgentName)
 	}
 	if startupResumeNote != "" {
 		sh.AppendSystemNote(startupResumeNote)

@@ -274,6 +274,7 @@ func (f *Fleet) Reply(agent, text string, inReplyTo int64) (Message, error) {
 	if err := f.guardRefusal(); err != nil {
 		return Message{}, err
 	}
+	f.markSaid(agent)
 	return f.room.PostReply(agent, text, inReplyTo)
 }
 

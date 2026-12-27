@@ -436,3 +436,81 @@ func TestFleetUIBoardAcceptsDeliveredTaskAndAltKeys(t *testing.T) {
 	sim.InjectKey(tcell.KeyRune, 'r', tcell.ModAlt)
 	waitScreen(t, app, sim, "Alt+R Room")
 }
+
+// TestFleetUILandingGuardKeepsATypedDraft pins the landing guard: when the
+// second agent joins while the human has a draft in the panel they look at,
+// the Room is announced (once) instead of replacing the screen; the switch
+// lands by itself once the draft is gone, and opening a panel on purpose
+// cancels it.
+func TestFleetUILandingGuardKeepsATypedDraft(t *testing.T) {
+	hostWs := t.TempDir()
+	fleet := newTestFleet(t, hostWs)
+	fleet.Build = func(spec peers.AgentSpec) (peers.Runner, error) { return &fakeRunner{}, nil }
+	sim := newCmdSim(t, 120, 30)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	host := &peerHost{fleet: fleet, app: app}
+	ui := newFleetUI(app, fleet, host, config.DefaultConfig())
+	homeFrame := core.NewNode("tui2.frame.home")
+	home := tui2.New(tui2.Options{App: app, FrameHost: homeFrame, NoFocus: true, OnSubmit: func(string) {}, SessionName: "Ask a question",
+		ActiveSessionID: "s-home", Sessions: []tui2.SessionSummary{{ID: "s-home", Title: "Ask a question"}}})
+	if err := fleet.Add(&peers.Agent{Name: homeAgentName, Role: "main", Workspace: hostWs, Home: true, Status: peers.StatusIdle, Ring: peers.NewRing(10)}, &fakeRunner{}); err != nil {
+		t.Fatal(err)
+	}
+	ui.RegisterAgent(homeAgentName, homeFrame, home)
+	ui.refresh()
+	stop := runCmdApp(t, app, sim, 120, 30)
+	defer stop()
+	waitScreen(t, app, sim, "Ask a question")
+
+	// A draft in the home panel: the Room is announced, the panel stays.
+	app.Post(func() { home.SetComposerText("half-typed") })
+	if _, err := fleet.SpawnBuilt(peers.AgentSpec{Name: "reviewer", Role: "main", Workspace: hostWs, Charter: "review"}, ""); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if _, err := fleet.EnsureHost(); err != nil {
+		t.Fatalf("room host: %v", err)
+	}
+	spawned, _ := fleet.Agent("reviewer")
+	app.Post(func() { ui.afterSpawn(spawned) })
+	waitRoomText(t, fleet, "Room 就绪")
+	if cur := currentFrameOn(app, ui); cur != homeFrame {
+		t.Fatalf("a typed draft must keep the panel on screen, current = %p want %p", cur, homeFrame)
+	}
+	// Another refresh while the draft is there: no second notice.
+	app.Post(func() { ui.refresh() })
+	waitScreen(t, app, sim, "Ask a question")
+	if n := countRoomNotices(fleet, "Room 就绪"); n != 1 {
+		t.Fatalf("the Room notice must be posted once, got %d", n)
+	}
+
+	// The draft goes away: the next refresh lands the Room by itself.
+	app.Post(func() { home.SetComposerText(""); ui.refresh() })
+	waitScreen(t, app, sim, "AGENTS")
+
+	// Opening a panel on purpose cancels the pending switch: the next
+	// refresh does not pull the human back to the Room.
+	app.Post(func() { ui.ShowAgent(homeAgentName) })
+	waitScreen(t, app, sim, "Ask a question")
+	app.Post(func() { ui.refresh() })
+	time.Sleep(100 * time.Millisecond)
+	if cur := currentFrameOn(app, ui); cur != homeFrame {
+		t.Fatalf("a panel opened on purpose must stay, current = %p want %p", cur, homeFrame)
+	}
+}
+
+func countRoomNotices(fleet *peers.Fleet, needle string) int {
+	n := 0
+	for _, m := range fleet.Room().Messages() {
+		if m.Kind == peers.KindNotice && strings.Contains(m.Text, needle) {
+			n++
+		}
+	}
+	return n
+}
+
+// currentFrameOn reads the shown screen on the UI thread.
+func currentFrameOn(app *opentui.App, ui *fleetUI) *core.Node {
+	done := make(chan *core.Node, 1)
+	app.Post(func() { done <- ui.screens.Current() })
+	return <-done
+}

@@ -434,13 +434,21 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		},
 		OnTurnFinished: func(failed, canceled bool) {
 			if h.fleet != nil {
-				h.fleet.SetStatus(name, false)
+				// A failed turn is the news (no "said nothing" notice), a
+				// canceled one is silent, a finished one ends through SetStatus.
+				h.fleet.TurnDone(name, failed, canceled)
 			}
 		},
 		OnTurnError: func(err error) {
 			if h.fleet != nil && err != nil {
-				h.fleet.Notice(fmt.Sprintf("%s 出错：%v", name, err))
+				h.fleet.Fail(name, err.Error())
 			}
+		},
+		IsVisible: func() bool {
+			// The keymap is application-wide: a hidden panel's shortcuts
+			// (Shift+Tab, Ctrl+C...) must not act on the screen the human
+			// looks at.
+			return h.ui == nil || h.ui.screens.IsCurrent(s.frame)
 		},
 		ApprovalBridge: h.approvalBridgeFor(name),
 		OnApprovalQueue: func(pending int) {

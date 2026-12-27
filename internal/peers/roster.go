@@ -70,11 +70,32 @@ func LoadRoster(path string) ([]*Agent, error) {
 }
 
 // persistLocked writes the roster; the caller holds f.mu.
+// persistLocked writes the roster. Until the first Restore has run, the
+// records still on disk that are not in memory are kept: a host registers
+// its own agent (Add -> persist) before it restores the rest, and that write
+// must not erase the Room the restart is about to bring back.
 func (f *Fleet) persistLocked() error {
 	if f.rosterPath == "" {
 		return nil
 	}
-	return PersistRoster(f.rosterPath, f.agents)
+	agents := f.agents
+	if !f.restored {
+		if disk, err := LoadRoster(f.rosterPath); err == nil {
+			inMemory := make(map[string]bool, len(f.agents))
+			for _, a := range f.agents {
+				inMemory[a.Name] = true
+			}
+			merged := make([]*Agent, 0, len(f.agents)+len(disk))
+			merged = append(merged, f.agents...)
+			for _, a := range disk {
+				if !inMemory[a.Name] {
+					merged = append(merged, a)
+				}
+			}
+			agents = merged
+		}
+	}
+	return PersistRoster(f.rosterPath, agents)
 }
 
 func (f *Fleet) loadRoster() ([]*Agent, error) {

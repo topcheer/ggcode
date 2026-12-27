@@ -19,21 +19,44 @@ This page describes the terminal UI; the other surfaces of the same Room
 - `Enter` (or a click) on an agent opens **its panel**: the same shell as a
   standalone instance (transcript, composer, sessions sidebar, `/model`,
   settings, approvals) with a `← Room` button in the status bar. `Alt+R`
-  switches between the Room and the last panel. Hidden panels keep running
-  their turns; the status bar of every panel carries the fleet summary
-  (`◆ 2 working · ① 3 unread · ⚠ 1 approvals · Alt+R Room`).
+  switches between the Room and the last panel. The **home** agent (the one
+  the process was started with) is in the list too - `Enter` on `home` is the
+  panel you had before the Room. Hidden panels keep running their turns; the
+  status bar of every panel carries the fleet summary
+  (`◆ 2 working · ① 3 unread · ⚠ 1 approvals · Alt+R Room`). The shortcuts of a
+  hidden panel (`Shift+Tab`, `Ctrl+C`, …) never act on the screen you are
+  looking at; `Alt+R` and `Alt+B` work everywhere.
+- When the second agent joins, the Room becomes the landing screen - unless
+  you are typing in a panel or a dialog is open there: then you stay and a
+  notice says `Room 就绪 · Alt+R 查看`.
+- **Badges**: `① N` on an agent is output you have not seen (its tool calls,
+  results and replies while its panel was not the one open); opening the panel
+  or the agent's own Room post clears it. `⚠ N` is open approvals. A working
+  row shows `thinking…` until its first tool call, then the tool name and a
+  running clock (`m:ss`). `PgUp` / `PgDn` scroll the stream.
 - **Approvals** open one dialog at a time and name the agent in the title
   (`Permission required · reviewer`). A request on a hidden panel only raises
   its `⚠` badge (and the summary); open the panel and it comes up.
 - Posting a message **without an @mention** reaches the **Room host** - a small
   agent (`room`) that answers fleet questions, hands work to the right agent by
   @mention, spawns agents when none fits and creates plans. With exactly one
-  agent, bare messages go straight to it (today's chat).
-- Posting `@name text` wakes that agent with the message. **`Tab` completes
-  the `@` you are typing** (agent names, then `human` and `all`; `Shift+Tab`
-  cycles back). An @ to a **busy** agent is inserted at its next LLM round
-  (like typing in its panel) - a running tool call is never interrupted; only
-  you can cancel it.
+  agent, bare messages go straight to it (today's chat); if the host cannot
+  run, the home agent gets the message.
+- Posting `@name text` wakes that agent with the message. Names match without
+  regard to case (`@Dev` wakes `dev`). Typing `@` shows the matching names
+  above the composer: `↑`/`↓` choose, `Tab` / `Shift+Tab` cycle, `Enter`
+  completes (it does not send), `Esc` closes the list. An @ to a **busy** agent
+  is inserted at its next LLM round (like typing in its panel) - a running tool
+  call is never interrupted; only you can cancel it.
+- **Turn ends**: a turn the Room started that ends without a Room post is
+  announced once (`reviewer 完成了本回合（没有在 Room 发言）· Enter 打开面板查看`);
+  a failed turn marks the agent `failed: <reason>` until its next turn; a
+  canceled one is silent. A reply to a message renders with `↳` in front of it.
+- An unknown `/command` is refused with the list of the Room's commands; it is
+  never posted to the agents.
+- `x` on an agent in the list closes it in two steps: the first `x` arms
+  (`再按 x 关闭 <name>`, 3 s), the second closes. A working agent is cancelled
+  by that second press.
 - **Conversation guard**: when agents talk to each other for 6 messages without
   anyone doing any tool or board work, agent posts stop and the Room asks for
   your input. `/continue` lifts it. Working conversations are never stopped.
@@ -46,9 +69,9 @@ Typed in the Room's compose box or in any agent panel:
 | Command | Effect |
 | --- | --- |
 | `/agent spawn <role> [--workspace W] [--model M] [--session ID] [--charter C]` | creates a main agent named `<role>` (letters, digits, `-`). Without `--workspace` it gets a **fresh worktree** of the host repository at `.ggcode/worktrees/<role>` (branch `<role>`). `--workspace ../other` takes a relative path (resolved against the host workspace); **`Tab` completes directories** after `--workspace` (`./`, `../`, `/` or `~` - first match, then cycling through the candidates shown above the composer). `--session ID` resumes a persisted session of that workspace; `--new` starts a fresh one. With neither, a **picker lists that workspace's sessions** (keyword search over titles and previews; *New session* on top) and the spawn runs with your pick. `--model` sets the agent's model (it can change it later with its own `/model`). `--charter` is the agent's standing instructions. |
-| `/agent close <name> [force]` | closes an agent. A working agent is only closed by its spawner or with `force`; otherwise the Room asks it to wrap up. |
+| `/agent close <name> [force]` | closes an agent. A working agent is only closed by its spawner or with `force`; otherwise the Room asks it to wrap up (the same rule on every surface: the phone answers `pending`, the WebUI and the Room list take a second confirmation). |
 | `/agent list` | roster with status, workspace and model. |
-| `/agent subscribe <name> mentions\|all\|none` | changes when the agent is woken: mentions only (default), every message, or never. |
+| `/agent subscribe <name> mentions\|all\|none` | changes when the agent is woken: mentions only (default), every message, or never - `none` is never woken, not even by a mention or `@all` (the message stays in the Room). |
 | `/agent <name> <text>` | sends `text` straight to the agent (not posted in the Room). |
 | `/all <text>` | posts `text` mentioning every agent. |
 | `/continue` | lifts the conversation guard. |
@@ -64,7 +87,15 @@ Room, roster, board and claims live in the global ggcode home keyed by the
 **host** workspace - `~/.ggcode/rooms/<key>/room.jsonl`, `agents.json`, `board/`,
 `claims.json` - so a restart of the process restores the fleet: every agent is
 rebuilt in its own workspace on the session it had, idle, and nothing is
-re-run. An agent whose workspace has disappeared is listed as `unavailable`.
+re-run (`N 个 agent 已恢复` in the stream). The home agent is never rebuilt -
+it is the process. History from before the restart counts as read: the first
+message after a restart wakes the agent with that message, not with a digest
+of the old session. An agent whose workspace has disappeared (or that cannot be
+built) is listed as `unavailable` with the reason; a message that would wake it
+is answered with a notice instead of vanishing. A Room host that cannot be
+rebuilt is dropped and the next spawn brings a new one up. The roster on disk
+is left untouched until the restore has run, so starting the process never
+erases the Room it is about to bring back.
 
 ## Tools the agents get
 
@@ -177,7 +208,7 @@ agent it is about in an `agent` field; payload fields are snake_case.
 | `room_post` | `agent` (speaker), `cursor` (message id), `at`, `from`, `kind` (`post`, `assignment`, `declination`, `join`, `leave`, `notice`), `text`, `mentions`, `in_reply_to`, `task`, `urgent` | every message appended to the Room log |
 | `agent_spawn` | `agent`, `at`, `name`, `role`, `model`, `workspace`, `session_id`, `charter`, `spawned_by`, `home`, `status` | an agent joins the roster (spawn or restore) |
 | `agent_status` | `agent`, `status` (or `closed` when the agent left), `reason`, `inflight` (the agent's current tool: the latest open tool call of its ring), `unread`, `approvals`, `model`, `workspace`, `role` | status, unread, approval or model changes; an agent leaving |
-| `agent_text` | `agent`, `cursor` (ring sequence), `at`, `kind` (`text`, `reasoning`, `tool_call`, `tool_result`), `text`, `tool`, `tool_id`, `is_error` | one transcript item of an agent (tool results are cut at 2000 runes, call arguments at 500) |
+| `agent_text` | `agent`, `cursor` (ring sequence), `at`, `kind` (`text`, `reasoning`, `tool_call`, `tool_result`, `prompt`), `text`, `tool`, `tool_id`, `is_error` | one transcript item of an agent (tool results are cut at 2000 runes, call arguments at 500); `prompt` is the text a Room wake started the turn with - the human's words, rendered as a prompt, never a badge |
 | `board_update` | `reason` (`leave`, `change`, `replay`), `plans[]` (`id`, `subject`, `state`, `rev`, `coordinator`, `acceptance`, `tasks` counts by state) | an agent leaves (its tasks go back to unassigned), the board tools call `Fleet.BoardChanged()`, the (re)connect replay |
 | `fleet_focus` | `agent` (`""` = the Room view) | the human switches the panel they look at |
 
@@ -193,7 +224,8 @@ finally `fleet_replay_done` with the cursor to resume from next time. Pages are
 the newest 200 messages and 100 ring items per agent. A cursor of `0` for an
 agent means "nothing seen". Delivery is at-least-once: dedupe by
 (`type`, `agent`, `cursor`). On the mobile share the same frames are recorded
-with event ids, so the tunnel's own `last_event_id` replay carries them.
+with event ids once the phone opted into the Room (its first fleet action), so
+the tunnel's own `last_event_id` replay carries them.
 
 **Actions.** A browser addresses the Room through the same socket; an action
 that names an agent must carry it in `agent`, and an unknown agent is answered
@@ -213,22 +245,28 @@ Every surface talks to the **same** Room, roster and Board of the process:
 
 - **Desktop** (Wails) - `Alt+R` Room / `Alt+B` Board: the Room stream with
   the agents list, a per-agent panel with `← Room`, the Board with the human
-  actions, spawn with the workspace and session pickers, catch-up, close;
-  native notifications name the agent. The desktop cannot build another
-  agent's runtime yet: spawn shows the reason and non-home agents open as
-  transcript panels. See [desktop.md](desktop.md#room-and-agents).
+  actions, spawn with the workspace and session pickers, catch-up, close
+  (two steps for a working agent); native notifications name the agent; the
+  Room is replayed on start and after a workspace switch, and `home` answers
+  in the Room (it carries the Room tools). The desktop cannot build another
+  agent's runtime yet: the Spawn button says so up front and non-home agents
+  open as transcript panels. See [desktop.md](desktop.md#room-and-agents).
 - **WebUI** - one URL per process: once a fleet exists the **fleet console**
   replaces the chat page (Room | Board, agents list, a per-agent WebUI with a
-  back button, spawn, close, catch-up, per-agent approval cards); with one
-  agent the chat is unchanged. See [webui.md](webui.md#fleet-console).
-- **Mobile** - the Room tab (stream, compose as the human, agents list),
-  per-agent panels and approval cards; pushes only for `@human` mentions,
-  `urgent` posts and approvals. See [mobile.md](mobile.md#room-and-agents).
+  back button, spawn, close, catch-up, per-agent approval cards, a status
+  strip for the connection and action errors); with one agent the chat is
+  unchanged and offers *+ 新建 agent*. See [webui.md](webui.md#fleet-console).
+- **Mobile** - the host side of the Room is complete (roster, stream, panels,
+  approval cards, spawn, `done` / `left` / mention / urgent / approval pushes,
+  opt-in relay, replay by cursor) and pinned by broker tests; **the phone
+  app's Room tab is not built yet** (the current app shows the Chat tab and
+  ignores fleet frames). See [mobile.md](mobile.md#room-and-agents).
 - **IM** - a bound IM chat **is** the Room: your messages become Room posts
-  (bare ones reach the Room host, `[reply_to=N]` answers a question), agent
-  posts arrive as batched `name_role` digests, approvals are numbered per
-  agent (`1` allows, `n 1` denies). See
-  [im-integration.md](im-integration.md#im-is-the-room).
+  (bare ones reach the Room host - or the agent that asked you `@human` in the
+  last three minutes; `[reply_to=N]` answers a question), agent posts arrive
+  as batched `name_role` digests, approvals are numbered per agent (`1`
+  allows, `n 1` denies; only `y` / `n` / `a` count as words - `ok` or `好的`
+  is a message). See [im-integration.md](im-integration.md#im-is-the-room).
 - **LAN chat** - remote members and cross-machine asks, see above.
 
 ## Notes

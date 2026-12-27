@@ -1,6 +1,7 @@
 package tui2
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -85,6 +86,13 @@ func (c *roomCallbacks) catchUps() int {
 	return c.catchUp
 }
 
+// says is how many texts OnSay received.
+func (c *roomCallbacks) says() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.said)
+}
+
 // The Room screen is designed for 120x30.
 const (
 	roomTestW      = 120
@@ -93,22 +101,28 @@ const (
 	roomSidebarInX = roomSidebarX + 1             // its inner (padded) column: block borders
 )
 
-// roomRunAtSize runs the app loop and makes the simulation screen 120x30
-// again: tcell's Init() (called by App.Run) resets a simulation screen to
-// 80x25, so the size newSim set is restored here and the stale 80-wide cells
-// are wiped before the first full-size frame is awaited.
+// roomRunAtSize runs the app loop and makes the simulation screen 120x30.
 func roomRunAtSize(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, frame *core.Node) {
+	t.Helper()
+	roomRunAtSizeWH(t, app, sim, frame, roomTestW, roomTestH)
+}
+
+// roomRunAtSizeWH runs the app loop and makes the simulation screen w x h:
+// tcell's Init() (called by App.Run) resets a simulation screen to 80x25, so
+// the size newSim set is restored here and the stale cells are wiped before
+// the first full-size frame is awaited.
+func roomRunAtSizeWH(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, frame *core.Node, w, h int) {
 	t.Helper()
 	startRun(t, app)
 	uiEval(t, app, func() bool {
-		sim.SetSize(roomTestW, roomTestH)
+		sim.SetSize(w, h)
 		sim.Clear()
 		sim.Show()
 		app.RequestRender()
 		return true
 	})
-	waitForUI(t, app, "frame laid out at 120x30", func() bool {
-		return frame.Bounds.W == roomTestW && frame.Bounds.H == roomTestH
+	waitForUI(t, app, fmt.Sprintf("frame laid out at %dx%d", w, h), func() bool {
+		return frame.Bounds.W == w && frame.Bounds.H == h
 	})
 }
 
@@ -116,8 +130,14 @@ func roomRunAtSize(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, f
 // shown screen (Screens.Show) and runs the app loop at 120x30.
 func newRoomView(t *testing.T, snap RoomSnapshot) (*RoomView, *opentui.App, tcell.SimulationScreen, *roomCallbacks) {
 	t.Helper()
+	return newRoomViewAt(t, snap, roomTestW, roomTestH)
+}
+
+// newRoomViewAt is newRoomView at an arbitrary terminal size.
+func newRoomViewAt(t *testing.T, snap RoomSnapshot, w, h int) (*RoomView, *opentui.App, tcell.SimulationScreen, *roomCallbacks) {
+	t.Helper()
 	cb := &roomCallbacks{}
-	sim := newSim(t, roomTestW, roomTestH)
+	sim := newSim(t, w, h)
 	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
 	v := NewRoomView(RoomViewOptions{
 		App:          app,
@@ -128,7 +148,7 @@ func newRoomView(t *testing.T, snap RoomSnapshot) (*RoomView, *opentui.App, tcel
 	})
 	v.Update(snap)
 	NewScreens(app).Show(v.Frame())
-	roomRunAtSize(t, app, sim, v.Frame())
+	roomRunAtSizeWH(t, app, sim, v.Frame(), w, h)
 	return v, app, sim, cb
 }
 
@@ -138,6 +158,59 @@ func newRoomView(t *testing.T, snap RoomSnapshot) (*RoomView, *opentui.App, tcel
 func roomStripped(t *testing.T, app *opentui.App, sim tcell.SimulationScreen) string {
 	t.Helper()
 	return strings.ReplaceAll(uiText(t, app, sim), " ", "")
+}
+
+// roomWaitText waits until want shows on the screen (compared blank-free, so a
+// zh label with wide glyphs matches) on two identical consecutive captures
+// (the simulation screen can be read mid-blit) and returns the screen text.
+func roomWaitText(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, want string) string {
+	t.Helper()
+	want = strings.ReplaceAll(want, " ", "")
+	deadline := time.Now().Add(3 * time.Second)
+	var last, prev string
+	for time.Now().Before(deadline) {
+		last = uiText(t, app, sim)
+		if last == prev && strings.Contains(strings.ReplaceAll(last, " ", ""), want) {
+			return last
+		}
+		prev = last
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %q; screen:\n%s", want, last)
+	return last
+}
+
+// roomWaitNoText waits until want is gone from the screen (blank-free) on two
+// identical consecutive captures.
+func roomWaitNoText(t *testing.T, app *opentui.App, sim tcell.SimulationScreen, unwanted string) string {
+	t.Helper()
+	unwanted = strings.ReplaceAll(unwanted, " ", "")
+	deadline := time.Now().Add(3 * time.Second)
+	var last, prev string
+	for time.Now().Before(deadline) {
+		last = uiText(t, app, sim)
+		if last == prev && !strings.Contains(strings.ReplaceAll(last, " ", ""), unwanted) {
+			return last
+		}
+		prev = last
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %q to disappear; screen:\n%s", unwanted, last)
+	return last
+}
+
+// roomWaitCellFg waits until the cell at (x, y) holds the rune in the colour.
+func roomWaitCellFg(t *testing.T, sim tcell.SimulationScreen, x, y int, want rune, fg tcell.Color, desc string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if r, c := roomCellColor(sim, x, y); r == want && c == fg {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	r, c := roomCellColor(sim, x, y)
+	t.Fatalf("%s: cell (%d,%d) = %q fg %v, want %q fg %v", desc, x, y, r, c, want, fg)
 }
 
 // roomRowContaining returns the index of the screen line whose blank-free text
@@ -173,9 +246,9 @@ func TestRoomViewRendersStreamAgentsAndHeader(t *testing.T) {
 	v, app, sim, _ := newRoomView(t, roomTestSnapshot())
 	text := waitText(t, app, sim, "AGENTS")
 	roomWantAll(t, strings.ReplaceAll(text, " ", ""),
-		// Header: title, counts, right-aligned key hint.
+		// Header: title, counts, right-aligned short key hint.
 		"Room · 3 agents", "◆ 1 working", "① 2 unread", "⚠ 1 approvals",
-		"enter 打开面板 · x 关闭 · c 补进度 · Alt+B board",
+		"enter 打开 · Alt+B board",
 		// Stream: "name_role  text" (the host reads as "host").
 		"room_host  welcome to the room",
 		"human  @alpha please check the build",
@@ -185,8 +258,8 @@ func TestRoomViewRendersStreamAgentsAndHeader(t *testing.T) {
 		"● working 0:12  alpha", "① 2", "go test ./...", "/ws/alpha · glm-5.3",
 		"○ idle  room · host", "⚠ 1", "last task", "/ws/host · glm-5.3",
 		"○ idle  beta", "/ws/beta · glm-5.3",
-		// Status bar: guard meter and the hint.
-		"guard ▮▮▮▮▯▯ 4/6", "Alt+R 切换 · Alt+B board",
+		// Status bar: guard meter and the full key hint.
+		"guard ▮▮▮▮▯▯ 4/6", "Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Shift+Enter 换行",
 	)
 
 	// The Room host block comes first even though the roster lists it second.
@@ -198,6 +271,10 @@ func TestRoomViewRendersStreamAgentsAndHeader(t *testing.T) {
 	welcome, beta := roomRowContaining(text, "welcome to the room"), roomRowContaining(text, "can you review my PR?")
 	if welcome < 0 || beta < welcome {
 		t.Fatalf("stream must render oldest first: welcome row %d, beta row %d:\n%s", welcome, beta, text)
+	}
+	// The header keeps the hint and the counts on one line at 120 cols.
+	if head := strings.Split(text, "\n")[0]; !strings.Contains(head, "Alt+B board") || strings.Contains(head, "…") {
+		t.Fatalf("header at 120 cols must show the counts and the hint: %q", head)
 	}
 
 	// The default selection is the host block: accent left border, while the
@@ -216,6 +293,58 @@ func TestRoomViewRendersStreamAgentsAndHeader(t *testing.T) {
 	if r, fg := roomCellColor(sim, strings.Index(line, "@human"), beta); r != '@' || fg != tcell.PaletteColor(220) {
 		t.Fatalf("mentioned text cell = %q fg %v, want @ in the warning colour", r, fg)
 	}
+	// No mention strip while the composer is empty: the rule sits right above
+	// the prompt.
+	if prompt := roomRowContaining(text, "❯"); prompt != roomRowContaining(text, strings.Repeat("─", 20))+1 {
+		t.Fatalf("the composer rule must sit right above the prompt:\n%s", text)
+	}
+}
+
+// TestRoomViewHeaderKeepsCountsAt80Cols pins the header priority: the counts
+// win, the hint is dropped when narrow, so "⚠ 1 approvals" is never the part
+// that gets truncated.
+func TestRoomViewHeaderKeepsCountsAt80Cols(t *testing.T) {
+	v, app, sim, _ := newRoomViewAt(t, roomTestSnapshot(), 80, 25)
+	text := waitText(t, app, sim, "AGENTS")
+	head := strings.ReplaceAll(strings.Split(text, "\n")[0], " ", "")
+	roomWantAll(t, head, "Room·3agents", "◆1working", "①2unread", "⚠1approvals")
+	if strings.Contains(head, "Alt+B") || strings.Contains(head, "…") {
+		t.Fatalf("at 80 cols the hint must give way to the full counts: %q", head)
+	}
+	// The sidebar takes 35% of the width at this size (28 cells).
+	if got := uiEval(t, app, func() int { return v.agents.Bounds.W }); got != 28 {
+		t.Fatalf("sidebar width at 80 cols = %d, want 28", got)
+	}
+	// Wider, both fit again (and the sidebar gets its full 35%).
+	v2, app2, sim2, _ := newRoomViewAt(t, roomTestSnapshot(), 100, 25)
+	text2 := waitText(t, app2, sim2, "AGENTS")
+	head2 := strings.ReplaceAll(strings.Split(text2, "\n")[0], " ", "")
+	roomWantAll(t, head2, "⚠1approvals", "enter打开·Alt+Bboard")
+	if strings.Contains(head2, "…") {
+		t.Fatalf("at 100 cols nothing should truncate: %q", head2)
+	}
+	if got := uiEval(t, app2, func() int { return v2.agents.Bounds.W }); got != 35 {
+		t.Fatalf("sidebar width at 100 cols = %d, want 35", got)
+	}
+}
+
+// TestRoomViewSidebarWidthClamps pins the AGENTS column to 35% of the width
+// clamped to [24, 40], so a 60-col terminal keeps a readable stream.
+func TestRoomViewSidebarWidthClamps(t *testing.T) {
+	for w, want := range map[int]int{40: 24, 60: 24, 80: 28, 100: 35, 120: 40, 200: 40} {
+		if got := roomSidebarWidthFor(w); got != want {
+			t.Errorf("roomSidebarWidthFor(%d) = %d, want %d", w, got, want)
+		}
+	}
+	v, app, sim, _ := newRoomViewAt(t, roomTestSnapshot(), 60, 25)
+	waitText(t, app, sim, "AGENTS")
+	widths := uiEval(t, app, func() [2]int { return [2]int{v.agents.Bounds.W, v.stream.Node.Bounds.W} })
+	if widths != [2]int{24, 36} {
+		t.Fatalf("at 60 cols sidebar/stream widths = %v, want [24 36]", widths)
+	}
+	// The stream keeps 36 columns and the sidebar still reads (long names
+	// truncate, the workspace line fits).
+	roomWantAll(t, roomStripped(t, app, sim), "AGENTS", "/ws/host·glm-5.3", "guard▮▮▮▮▯▯4/6", "welcome to the room")
 }
 
 func TestRoomViewComposerSubmitsAndClears(t *testing.T) {
@@ -251,8 +380,11 @@ func TestRoomViewAgentsListKeys(t *testing.T) {
 	waitForUI(t, app, "k moves up", func() bool { return v.SelectedAgent() == "room" })
 	sim.InjectKey(tcell.KeyEnter, 0, 0)
 	waitForUI(t, app, "enter opens the selected agent", func() bool { return cb.has("open", "room") })
+	// x arms first; the second x closes.
 	sim.InjectKeyBytes([]byte("x"))
-	waitForUI(t, app, "x closes the selected agent", func() bool { return cb.has("close", "room") })
+	roomWaitText(t, app, sim, "再按 x 关闭 room")
+	sim.InjectKeyBytes([]byte("x"))
+	waitForUI(t, app, "second x closes the selected agent", func() bool { return cb.has("close", "room") })
 	sim.InjectKeyBytes([]byte("c"))
 	waitForUI(t, app, "c asks for a catch-up", func() bool { return cb.catchUps() == 1 })
 
@@ -276,6 +408,66 @@ func TestRoomViewAgentsListKeys(t *testing.T) {
 	waitForUI(t, app, "click opens the clicked agent", func() bool {
 		return cb.has("open", "beta") && v.SelectedAgent() == "beta"
 	})
+}
+
+// TestRoomViewCloseArmsThenCloses pins the two-step close: the first x only
+// shows the notice, any other key disarms, the second x on the same agent
+// within the window closes it.
+func TestRoomViewCloseArmsThenCloses(t *testing.T) {
+	v, app, sim, cb := newRoomView(t, roomTestSnapshot())
+	waitText(t, app, sim, "AGENTS")
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "agents list focused", func() bool { return app.Focused() == v.agents })
+
+	sim.InjectKeyBytes([]byte("x"))
+	roomWaitText(t, app, sim, "再按 x 关闭 room")
+	if cb.has("close", "room") {
+		t.Fatal("the first x must only arm the close")
+	}
+	// Any other key disarms: j moves the selection and drops the notice.
+	sim.InjectKeyBytes([]byte("j"))
+	waitForUI(t, app, "j moves to alpha and disarms", func() bool { return v.SelectedAgent() == "alpha" && v.armedName == "" })
+	roomWaitNoText(t, app, sim, "再按")
+	// x on the new selection arms afresh (it must not close alpha at once)...
+	sim.InjectKeyBytes([]byte("x"))
+	roomWaitText(t, app, sim, "再按 x 关闭 alpha")
+	sim.InjectKeyBytes([]byte("x"))
+	waitForUI(t, app, "the second x closes alpha", func() bool { return cb.has("close", "alpha") })
+	roomWaitNoText(t, app, sim, "再按")
+	if cb.has("close", "room") {
+		t.Fatal("room was never confirmed: it must not be closed")
+	}
+	// Typing in the composer also cancels a pending close (the list still
+	// holds the focus, so x arms alpha again first).
+	sim.InjectKeyBytes([]byte("x"))
+	roomWaitText(t, app, sim, "再按 x 关闭 alpha")
+	sim.InjectKeyBytes([]byte("h"))
+	waitForUI(t, app, "typing in the composer disarms", func() bool { return v.armedName == "" && v.composer.Value() == "h" })
+	if got := uiEval(t, app, func() int { return v.stripH }); got != 0 {
+		t.Fatalf("strip height after disarm = %d, want 0", got)
+	}
+}
+
+// TestRoomViewCloseArmExpires pins the timeout: an armed close that is not
+// confirmed within roomCloseArmTTL disarms itself, so a later x arms again
+// instead of closing.
+func TestRoomViewCloseArmExpires(t *testing.T) {
+	old := roomCloseArmTTL
+	roomCloseArmTTL = 300 * time.Millisecond
+	t.Cleanup(func() { roomCloseArmTTL = old })
+	v, app, sim, cb := newRoomView(t, roomTestSnapshot())
+	waitText(t, app, sim, "AGENTS")
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "agents list focused", func() bool { return app.Focused() == v.agents })
+	sim.InjectKeyBytes([]byte("x"))
+	roomWaitText(t, app, sim, "再按 x 关闭 room")
+	roomWaitNoText(t, app, sim, "再按")
+	waitForUI(t, app, "the arm expired", func() bool { return v.armedName == "" })
+	sim.InjectKeyBytes([]byte("x"))
+	roomWaitText(t, app, sim, "再按 x 关闭 room")
+	if cb.has("close", "room") {
+		t.Fatal("an x after the timeout must arm again, not close")
+	}
 }
 
 func TestRoomViewUpdateReplacesRowsAndKeepsSelection(t *testing.T) {
@@ -384,6 +576,10 @@ func TestRoomViewFrameIsOneUnparentedRoot(t *testing.T) {
 	if app.Focused() != v.composer.Node {
 		t.Fatal("construction must focus the composer")
 	}
+	// The strip sits between the main row and the composer, hidden by default.
+	if v.strip.ParentNode != frame || v.strip.Style.Height != core.Px(0) {
+		t.Fatalf("mention strip must be a hidden child of the frame: parent %v height %v", v.strip.ParentNode, v.strip.Style.Height)
+	}
 	NewScreens(app).Show(frame)
 	roomRunAtSize(t, app, sim, frame)
 	// A blank Room: title, empty AGENTS sidebar, placeholder, guard 0/0.
@@ -440,4 +636,303 @@ func TestRoomViewMentionCompletion(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("Tab without a mention must focus the agents list")
+}
+
+// roomMentionSnapshot adds a "reviewer" agent so "@re" lists two matches:
+// the Room host ("room") first, then reviewer.
+func roomMentionSnapshot() RoomSnapshot {
+	snap := roomTestSnapshot()
+	snap.Agents = []AgentRow{snap.Agents[0], snap.Agents[1], {Name: "reviewer", Role: "dev", Status: peers.StatusIdle, Workspace: "/ws/reviewer"}, snap.Agents[2]}
+	return snap
+}
+
+// TestRoomViewMentionStrip pins the visible @mention completion: the strip
+// above the composer lists the matches with the selected one highlighted,
+// ▲/▼ move the highlight, Enter completes (with a trailing space) instead of
+// submitting, Esc closes the strip, Tab keeps cycling.
+func TestRoomViewMentionStrip(t *testing.T) {
+	v, app, sim, cb := newRoomView(t, roomMentionSnapshot())
+	waitText(t, app, sim, "AGENTS")
+	// Nothing is shown for plain text.
+	sim.InjectKeyBytes([]byte("hey "))
+	roomWaitText(t, app, sim, "hey")
+	if text := uiText(t, app, sim); roomRowContaining(text, "Tab 切换") >= 0 {
+		t.Fatalf("no mention strip for plain text:\n%s", text)
+	}
+
+	// "@re" matches reviewer (room does not): the strip lists it right above
+	// the composer rule with the key hint, highlighted in the accent colour.
+	sim.InjectKeyBytes([]byte("@re"))
+	text := roomWaitText(t, app, sim, "Tab 切换 · Enter 补全 · Esc 关闭")
+	strip, prompt := roomRowContaining(text, "Tab 切换"), roomRowContaining(text, "❯")
+	if strip < 0 || prompt < 0 || strip != prompt-2 {
+		t.Fatalf("the mention strip must sit right above the composer rule: strip row %d, prompt row %d:\n%s", strip, prompt, text)
+	}
+	line := strings.Split(text, "\n")[strip]
+	roomWantAll(t, line, "@reviewer")
+	if strings.Contains(line, "@room") || strings.Contains(line, "@alpha") {
+		t.Fatalf("@re must list reviewer only: %q", line)
+	}
+	roomWaitCellFg(t, sim, strings.Index(line, "@reviewer"), strip, '@', tcell.PaletteColor(75), "the only match is highlighted")
+	// Enter completes the highlighted mention with a trailing space instead
+	// of submitting, and the strip goes away.
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "Enter completes the mention", func() bool { return v.composer.Value() == "hey @reviewer " })
+	if n := cb.says(); n != 0 {
+		t.Fatalf("Enter completed a mention but OnSay fired %d time(s)", n)
+	}
+	roomWaitNoText(t, app, sim, "Tab 切换")
+
+	// A bare "@" lists every candidate with the first one highlighted; ▼/▲
+	// move the highlight (and write the name into the composer).
+	sim.InjectKeyBytes([]byte("@"))
+	text = roomWaitText(t, app, sim, "Tab 切换")
+	line = strings.Split(text, "\n")[strip]
+	roomWantAll(t, line, "@room", "@alpha", "@reviewer", "@beta", "@human", "@all")
+	roomWaitCellFg(t, sim, strings.Index(line, "@room"), strip, '@', tcell.PaletteColor(75), "first candidate highlighted")
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	waitForUI(t, app, "▼ moves to alpha", func() bool { return v.composer.Value() == "hey @reviewer @alpha" })
+	roomWaitCellFg(t, sim, strings.Index(line, "@alpha"), strip, '@', tcell.PaletteColor(75), "alpha highlighted after ▼")
+	if r, fg := roomCellColor(sim, strings.Index(line, "@room"), strip); r != '@' || fg == tcell.PaletteColor(75) {
+		t.Fatalf("room must lose the highlight after ▼: %q fg %v", r, fg)
+	}
+	sim.InjectKey(tcell.KeyDown, 0, 0)
+	waitForUI(t, app, "▼ moves to reviewer", func() bool { return v.composer.Value() == "hey @reviewer @reviewer" })
+	sim.InjectKey(tcell.KeyUp, 0, 0)
+	waitForUI(t, app, "▲ moves back to alpha", func() bool { return v.composer.Value() == "hey @reviewer @alpha" })
+
+	// Esc closes the strip and keeps the text; Tab on the unchanged text
+	// leaves the composer instead of completing.
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	roomWaitNoText(t, app, sim, "Tab 切换")
+	if got := uiEval(t, app, func() string { return v.composer.Value() }); got != "hey @reviewer @alpha" {
+		t.Fatalf("Esc must keep the typed text, composer = %q", got)
+	}
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "Tab on a dismissed mention focuses the list", func() bool { return app.Focused() == v.agents })
+	// Any edit reopens it: backspacing leaves "@alph", a fresh query.
+	sim.InjectKey(tcell.KeyBacktab, 0, 0)
+	waitForUI(t, app, "back to the composer", func() bool { return app.Focused() == v.composer.Node })
+	sim.InjectKey(tcell.KeyBackspace, 0, 0)
+	roomWaitText(t, app, sim, "Tab 切换")
+	// Tab writes the highlighted match; with a single match it stays there
+	// (TestRoomViewMentionCompletion pins the cycle through siblings).
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "Tab completes the reopened query", func() bool { return v.composer.Value() == "hey @reviewer @alpha" })
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "Tab on a single match keeps it", func() bool { return v.composer.Value() == "hey @reviewer @alpha" })
+	// Enter on the completed mention still completes (trailing space)...
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "Enter completes the cycled mention", func() bool { return v.composer.Value() == "hey @reviewer @alpha " })
+	// ...and the next Enter, with no mention open, submits the text.
+	roomWaitNoText(t, app, sim, "Tab 切换")
+	sim.InjectKey(tcell.KeyEnter, 0, 0)
+	waitForUI(t, app, "Enter submits the completed text", func() bool { return cb.has("say", "hey @reviewer @alpha") })
+}
+
+// TestRoomViewMentionCandidates pins the pure helpers: the "@" must sit at a
+// word start and end the text; the candidates are the agents (host first),
+// then "human" and "all", prefix-matched case-insensitively.
+func TestRoomViewMentionCandidates(t *testing.T) {
+	for text, want := range map[string]int{"@al": 0, "hi @AL": 3, "hi @": 3, "mail@example.com": -1, "@a b": -1, "a@b": -1, "@a\n": -1, "": -1} {
+		if at, ok := roomMentionAt(text); ok != (want >= 0) || (ok && at != want) {
+			t.Errorf("roomMentionAt(%q) = %d,%v; want at %d", text, at, ok, want)
+		}
+	}
+	v := &RoomView{agentsRows: []AgentRow{{Name: "room", IsRoom: true}, {Name: "alpha"}, {Name: "beta"}}}
+	got := v.mentionCandidates("")
+	if strings.Join(got, ",") != "room,alpha,beta,human,all" {
+		t.Errorf("candidates for an empty prefix = %v", got)
+	}
+	if got := v.mentionCandidates("AL"); strings.Join(got, ",") != "alpha,all" {
+		t.Errorf("candidates for AL = %v (prefix match must be case-insensitive)", got)
+	}
+	if got := v.mentionCandidates("zzz"); len(got) != 0 {
+		t.Errorf("candidates for zzz = %v, want none", got)
+	}
+}
+
+// TestRoomViewWorkingRowShowsThinking pins the sidebar's second line: a
+// working agent without a current tool reads "thinking…", an idle one keeps
+// the last-task placeholder, and the host's elapsed clock renders as given.
+func TestRoomViewWorkingRowShowsThinking(t *testing.T) {
+	snap := roomTestSnapshot()
+	snap.Agents[0].Tool = ""
+	snap.Agents[0].Elapsed = "12:34"
+	_, app, sim, _ := newRoomView(t, snap)
+	text := waitText(t, app, sim, "AGENTS")
+	alpha := roomRowContaining(text, "/ws/alpha")
+	host := roomRowContaining(text, "/ws/host")
+	if alpha < 1 || host < 1 {
+		t.Fatalf("agent blocks not rendered:\n%s", text)
+	}
+	if line := strings.ReplaceAll(strings.Split(text, "\n")[alpha-1], " ", ""); !strings.Contains(line, "thinking…") || strings.Contains(line, "lasttask") {
+		t.Fatalf("a working agent without a tool must show thinking…, got %q", line)
+	}
+	if line := strings.ReplaceAll(strings.Split(text, "\n")[host-1], " ", ""); !strings.Contains(line, "lasttask") || strings.Contains(line, "thinking") {
+		t.Fatalf("an idle agent keeps the last-task placeholder, got %q", line)
+	}
+	roomWantAll(t, strings.ReplaceAll(text, " ", ""), "● working 12:34  alpha")
+}
+
+// TestRoomViewPageKeysScrollStream pins PgUp/PgDn on the stream once it has
+// more rows than fit: PgUp pages toward the oldest rows, PgDn back down.
+func TestRoomViewPageKeysScrollStream(t *testing.T) {
+	snap := roomTestSnapshot()
+	snap.Messages = make([]RoomRow, 40)
+	for i := range snap.Messages {
+		snap.Messages[i] = RoomRow{From: "room", Text: fmt.Sprintf("line %02d", i), Kind: peers.KindNotice}
+	}
+	v, app, sim, _ := newRoomView(t, snap)
+	text := waitText(t, app, sim, "line 39")
+	if roomRowContaining(text, "line 00") >= 0 {
+		t.Fatalf("the oldest rows must be scrolled out at the bottom:\n%s", text)
+	}
+	first := uiEval(t, app, func() int {
+		idx := v.stream.VisibleIndices()
+		if len(idx) == 0 {
+			return -1
+		}
+		return idx[0]
+	})
+	if first <= 0 {
+		t.Fatalf("stream must start at the bottom with a 40-row history, first visible = %d", first)
+	}
+	sim.InjectKey(tcell.KeyPgUp, 0, 0)
+	waitForUI(t, app, "PgUp scrolls the stream up", func() bool {
+		idx := v.stream.VisibleIndices()
+		return len(idx) > 0 && idx[0] < first
+	})
+	text = roomWaitText(t, app, sim, "line 00")
+	if roomRowContaining(text, "line 39") >= 0 {
+		t.Fatalf("PgUp must leave the newest rows out of view:\n%s", text)
+	}
+	sim.InjectKey(tcell.KeyPgDn, 0, 0)
+	roomWaitText(t, app, sim, "line 39")
+	if roomRowContaining(uiText(t, app, sim), "line 00") >= 0 {
+		t.Fatalf("PgDn must scroll back toward the newest rows")
+	}
+	// The composer keeps the focus and the typed text throughout.
+	if got := uiEval(t, app, func() bool { return app.Focused() == v.composer.Node }); !got {
+		t.Fatal("paging the stream must not move the focus")
+	}
+}
+
+// TestRoomViewReplyThreading pins reply rows: "↳ " before the text when
+// InReplyTo is set, the raw "[reply_to=N]" token stripped from the rendering
+// while the model text keeps it.
+func TestRoomViewReplyThreading(t *testing.T) {
+	snap := roomTestSnapshot()
+	snap.Messages = []RoomRow{
+		{From: "human", Text: "please check the build", Kind: peers.KindPost},
+		{From: "alpha", Text: "[reply_to=1] on it,\nrunning go test now", Kind: peers.KindPost, InReplyTo: 1},
+		{From: "beta", Text: "[reply_to=1] plain token, no threading field", Kind: peers.KindPost},
+		{From: "room", Text: "not a reply", Kind: peers.KindNotice},
+	}
+	v, app, sim, _ := newRoomView(t, snap)
+	text := waitText(t, app, sim, "AGENTS")
+	got := strings.ReplaceAll(text, " ", "")
+	roomWantAll(t, got,
+		"alpha_dev↳onit,runninggotestnow",
+		"beta_dev↳plaintoken,nothreadingfield",
+		"humanpleasecheckthebuild",
+		"room_hostnotareply",
+	)
+	if strings.Contains(got, "reply_to") {
+		t.Fatalf("the raw reply token must not render:\n%s", text)
+	}
+	y := roomRowContaining(text, "on it, running go test now")
+	line := strings.Split(text, "\n")[y]
+	if r, _ := roomCellColor(sim, strings.Index(line, "↳"), y); r != '↳' {
+		t.Fatalf("reply row must start with ↳, got %q:\n%s", r, text)
+	}
+	// The model text is untouched.
+	if v.snap.Messages[1].Text != "[reply_to=1] on it,\nrunning go test now" {
+		t.Fatalf("Update must keep the message text verbatim, got %q", v.snap.Messages[1].Text)
+	}
+	// The pure helper: arrow from InReplyTo, from the token, never for a plain row.
+	for _, tc := range []struct {
+		row  RoomRow
+		want string
+	}{
+		{RoomRow{Text: "plain"}, "plain"},
+		{RoomRow{Text: "plain", InReplyTo: 7}, "↳ plain"},
+		{RoomRow{Text: "a [reply_to=3]  b"}, "↳ a b"},
+		{RoomRow{Text: "[reply_to=3] x", InReplyTo: 3}, "↳ x"},
+	} {
+		if got := messageText(tc.row); got != tc.want {
+			t.Errorf("messageText(%q) = %q, want %q", tc.row.Text, got, tc.want)
+		}
+	}
+}
+
+// roomTestEN maps the view's zh strings to English for the Tr test.
+var roomTestEN = map[string]string{
+	roomComposerPlaceholder: "post to the Room (@agent names one)…",
+	roomHeaderHint:          "enter open · Alt+B board",
+	roomStatusHint:          "Tab agent · enter open · x close · c progress · Alt+B board · Shift+Enter newline",
+	roomMentionHint:         "Tab cycle · Enter complete · Esc close",
+	roomCloseArmNotice:      "press x again to close %s",
+	roomThinkingPlaceholder: "thinking hard…",
+	roomLastTaskPlaceholder: "last job",
+	roomHostLabel:           "room · host",
+	roomAgentsTitle:         "PEERS",
+}
+
+// TestRoomViewTrLocalizesStrings pins RoomViewOptions.Tr: every fixed string
+// the view draws (placeholder, hints, status placeholders, the arm notice)
+// goes through it, and nil keeps the Chinese defaults.
+func TestRoomViewTrLocalizesStrings(t *testing.T) {
+	sim := newSim(t, roomTestW, roomTestH)
+	app := opentui.New(opentui.Options{Screen: sim, Mouse: true})
+	v := NewRoomView(RoomViewOptions{
+		App: app,
+		Tr: func(s string) string {
+			if en, ok := roomTestEN[s]; ok {
+				return en
+			}
+			return s
+		},
+		OnSay: func(string) {},
+	})
+	snap := roomTestSnapshot()
+	snap.Agents[0].Tool = "" // alpha working: the thinking placeholder shows
+	v.Update(snap)
+	NewScreens(app).Show(v.Frame())
+	roomRunAtSize(t, app, sim, v.Frame())
+	text := roomStripped(t, app, sim)
+	roomWantAll(t, text,
+		"posttotheRoom(@agentnamesone)…",
+		"enteropen·Alt+Bboard",
+		"Tabagent·enteropen·xclose·cprogress·Alt+Bboard·Shift+Enternewline",
+		"thinkinghard…",
+		"lastjob",
+		"PEERS",
+		// Unknown keys (the status words) pass through unchanged.
+		"●working0:12alpha",
+		"○idleroom·host",
+	)
+	for _, zh := range []string{"发到", "打开", "关闭", "进度", "换行", "点名", "切换"} {
+		if strings.Contains(text, zh) {
+			t.Errorf("untranslated %q on the screen", zh)
+		}
+	}
+	// The strip strings too: the mention hint and the close-arm notice.
+	sim.InjectKeyBytes([]byte("@al"))
+	roomWaitText(t, app, sim, "Tab cycle · Enter complete · Esc close")
+	roomWantAll(t, roomStripped(t, app, sim), "@alpha", "@all")
+	sim.InjectKey(tcell.KeyEsc, 0, 0)
+	roomWaitNoText(t, app, sim, "Tab cycle")
+	sim.InjectKey(tcell.KeyTab, 0, 0)
+	waitForUI(t, app, "agents list focused", func() bool { return app.Focused() == v.agents })
+	sim.InjectKeyBytes([]byte("x"))
+	roomWaitText(t, app, sim, "press x again to close room")
+	if got := v.trf(roomCloseArmNotice, "room"); got != "press x again to close room" {
+		t.Fatalf("trf = %q", got)
+	}
+	// nil Tr keeps the defaults.
+	bare := NewRoomView(RoomViewOptions{})
+	if bare.tr(roomHeaderHint) != roomHeaderHint {
+		t.Fatal("a nil Tr must be the identity")
+	}
 }

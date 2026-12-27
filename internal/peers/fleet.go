@@ -65,8 +65,13 @@ type Agent struct {
 	Status       string       `json:"-"`
 	Reason       string       `json:"-"` // why unavailable / failed
 	Unread       int          `json:"-"`
+	unreadAt     time.Time    // last badge announcement (throttled)
 	Approvals    int          `json:"-"`
-	Ring         *Ring        `json:"-"`
+	// WorkingSince is when the current turn started (zero while idle).
+	WorkingSince time.Time `json:"-"`
+	Ring         *Ring     `json:"-"`
+	roomWake     bool      // woken by a Room message/digest or /agent: a turn that ends without a Room post gets a notice
+	roomSaid     bool      // posted to the Room since that wake
 	runner       Runner
 }
 
@@ -114,9 +119,12 @@ type Fleet struct {
 	room          *Room
 	board         *Board
 	rosterPath    string
-	agents        []*Agent
-	byName        map[string]*Agent
-	guard         *Guard
+	// restored is set once Restore has run: until then persistLocked keeps
+	// the records that are on disk but not yet in memory (see roster.go).
+	restored bool
+	agents   []*Agent
+	byName   map[string]*Agent
+	guard    *Guard
 	// roomDir is where room.jsonl / agents.json / board / claims.json live;
 	// claims (file claims of agents sharing a directory) opens lazily on the
 	// first Claims() call, claimsErr remembering a file that failed to open.
@@ -369,31 +377,72 @@ func modelLabel(model string) string {
 // through f.Build (so its session lock and services are live) but nothing
 // runs. An agent whose workspace is missing, or whose build fails, is
 // registered as unavailable with the reason.
+// Restore rebuilds the persisted roster. The process's own agent is never
+// rebuilt: a host registers it live before the restore (its roster entry
+// only keeps the file complete), and building a seat for it would create a
+// second runtime for the home agent. An entry that cannot be built is added
+// as unavailable; an entry that cannot be added is reported and its seat
+// released the way every removal is (OnRetired, on the UI thread) - one bad
+// record must not hide the whole Room. A Room host that cannot come back is
+// dropped instead, so the next spawn brings a fresh one up. History from
+// before the restart is marked read: the first wake after a restart answers
+// the new message, not a digest of the old session.
 func (f *Fleet) Restore() error {
 	specs, err := f.loadRoster()
 	if err != nil {
 		return err
 	}
+	var errs []error
+	restored := 0
 	for _, a := range specs {
+		if a.Home {
+			continue
+		}
+		if _, exists := f.Agent(a.Name); exists {
+			continue
+		}
 		var r Runner
 		if f.Build != nil {
 			r, err = f.Build(AgentSpec{Name: a.Name, Role: a.Role, Workspace: a.Workspace,
-				Model: a.Model, SessionID: a.SessionID, Charter: a.Charter, SpawnedBy: a.SpawnedBy, Home: a.Home})
+				Model: a.Model, SessionID: a.SessionID, Charter: a.Charter, SpawnedBy: a.SpawnedBy})
 			if err != nil {
 				a.Status, a.Reason, r = StatusUnavailable, err.Error(), nil
+				if a.Role == RoleRoom {
+					continue
+				}
 			}
 		}
 		if err := f.Add(a, r); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("peers: restoring %q: %w", a.Name, err))
+			if r != nil {
+				if f.OnRetired != nil {
+					f.OnRetired(a.Name)
+				} else {
+					_ = r.Close()
+				}
+			}
+			continue
 		}
+		f.room.MarkRead(a.Name)
+		restored++
 	}
-	return nil
+	f.mu.Lock()
+	f.restored = true
+	f.mu.Unlock()
+	if restored > 0 {
+		f.notice(fmt.Sprintf("%d 个 agent 已恢复", restored))
+	}
+	return errors.Join(errs...)
 }
 
 // Close removes an agent. A working agent may only be closed by its spawner,
 // the human, or with force; otherwise the Fleet asks in the Room and returns
 // pending=true.
 func (f *Fleet) Close(name, by string, force bool) (bool, error) {
+	// A live removal ends the pre-restore window (roster.go).
+	f.mu.Lock()
+	f.restored = true
+	f.mu.Unlock()
 	f.mu.Lock()
 	a, ok := f.byName[name]
 	if !ok {
@@ -405,7 +454,10 @@ func (f *Fleet) Close(name, by string, force bool) (bool, error) {
 		return false, errors.New("peers: the home agent cannot be closed")
 	}
 	busy := a.Busy()
-	if busy && !force && by != Human && by != a.SpawnedBy {
+	if busy && !force && by != a.SpawnedBy {
+		// The same rule on every surface, the human included: a working
+		// agent is asked (or closed with force / by its spawner); the UIs
+		// turn that into their own confirmation step.
 		text := fmt.Sprintf("@%s 请求关闭正在工作的 %s——回复 /agent close %s 确认（或等它空闲）", by, a.Name, a.Name)
 		f.mu.Unlock()
 		f.notice(text)
@@ -500,28 +552,79 @@ func (f *Fleet) SetStatus(name string, working bool) {
 		f.mu.Unlock()
 		return
 	}
-	if a.Status == StatusFailed || a.Status == StatusUnavailable {
+	if a.Status == StatusUnavailable {
+		// No runner: nothing can change until a restore rebuilds it.
 		f.mu.Unlock()
 		return
 	}
+	if !working && a.Status == StatusFailed {
+		// The failure is the news of this turn; it stays until the next one.
+		a.roomWake, a.roomSaid = false, false
+		a.WorkingSince = time.Time{}
+		f.mu.Unlock()
+		return
+	}
+	var finished string
 	if working {
 		a.Status = StatusWorking
+		a.Reason = ""
+		if a.WorkingSince.IsZero() {
+			a.WorkingSince = time.Now()
+		}
 	} else {
 		a.Status = StatusIdle
+		a.WorkingSince = time.Time{}
+		// A turn the Room started (a mention, the digest, /agent) that ended
+		// without a Room post would otherwise be invisible in the Room: the
+		// list just flips back to idle. Say so, once per turn.
+		if a.roomWake && !a.roomSaid {
+			finished = fmt.Sprintf("%s 完成了本回合（未在 Room 发言，Enter 打开面板查看）", a.Name)
+		}
+		a.roomWake, a.roomSaid = false, false
 	}
 	f.mu.Unlock()
 	f.changed()
+	if finished != "" {
+		f.notice(finished)
+	}
+}
+
+// TurnDone ends a turn the way the shell reports it. A failed turn marks the
+// agent failed (the failure is the news - no "said nothing" notice), a
+// canceled turn goes idle silently, a finished one through SetStatus (which
+// notices when a Room-started turn ended without a Room post).
+func (f *Fleet) TurnDone(name string, failed, canceled bool) {
+	if failed {
+		f.Fail(name, "turn failed")
+		return
+	}
+	if canceled {
+		f.mu.Lock()
+		a, ok := f.byName[name]
+		if ok && a.Status != StatusUnavailable {
+			a.Status = StatusIdle
+			a.WorkingSince = time.Time{}
+			a.roomWake, a.roomSaid = false, false
+		}
+		f.mu.Unlock()
+		f.changed()
+		return
+	}
+	f.SetStatus(name, false)
 }
 
 // Fail marks an agent failed (a panic or a turn error) with a reason.
 func (f *Fleet) Fail(name, reason string) {
 	f.mu.Lock()
 	a, ok := f.byName[name]
-	if !ok {
+	if !ok || a.Status == StatusUnavailable {
+		// No runner: the reason it is unavailable is the news, not a turn.
 		f.mu.Unlock()
 		return
 	}
 	a.Status, a.Reason = StatusFailed, reason
+	a.WorkingSince = time.Time{}
+	a.roomWake, a.roomSaid = false, false
 	f.mu.Unlock()
 	f.notice(fmt.Sprintf("%s 失败：%s", a.Name, reason))
 	f.changed()
@@ -583,7 +686,20 @@ func (f *Fleet) Say(agent, text string) (Message, error) {
 	if f.guard.Tripped() {
 		return Message{}, fmt.Errorf("guard: human input needed - the agents have been talking without doing anything for %d messages; post in the Room or /continue", f.guard.Streak())
 	}
+	f.markSaid(agent)
 	return f.room.Post(agent, text, KindPost)
+}
+
+// markSaid records that the agent spoke in the Room: the turn the Room
+// started is answered (no "said nothing" notice) and its words are read
+// (the badge was for output the human had not seen).
+func (f *Fleet) markSaid(agent string) {
+	f.mu.Lock()
+	if a, ok := f.byName[agent]; ok {
+		a.roomSaid = true
+		a.Unread = 0
+	}
+	f.mu.Unlock()
 }
 
 // HumanSay posts to the Room as the human; onPost resets the guard and routes.
@@ -679,6 +795,33 @@ func (f *Fleet) humanLike(from string) bool {
 }
 
 // recipientsLocked decides who a message addresses.
+// liveLocked returns the agent that stands in for the Room host when there
+// is none: the home agent if it can run, else the first agent that can.
+func (f *Fleet) liveLocked() *Agent {
+	if h := f.homeLocked(); h != nil && h.runner != nil && h.Status != StatusUnavailable {
+		return h
+	}
+	for _, a := range f.agents {
+		if a.runner != nil && a.Status != StatusUnavailable {
+			return a
+		}
+	}
+	return nil
+}
+
+func (f *Fleet) homeLocked() *Agent {
+	for _, a := range f.agents {
+		if a.Home {
+			return a
+		}
+	}
+	return nil
+}
+
+// recipientsLocked decides who a message addresses. A bare human message
+// goes to the Room host, else to the home agent, else to the first agent that
+// can run; a mention of an agent that cannot run still reaches wake, which
+// announces it instead of dropping the message.
 func (f *Fleet) recipientsLocked(msg Message) []*Agent {
 	var out []*Agent
 	if f.humanLike(msg.From) && msg.InReplyTo != 0 {
@@ -690,19 +833,28 @@ func (f *Fleet) recipientsLocked(msg Message) []*Agent {
 		}
 	}
 	if f.plainForLocked(msg) {
-		return []*Agent{f.agents[0]}
+		if a := f.liveLocked(); a != nil {
+			return []*Agent{a}
+		}
+		return nil
 	}
 	if f.humanLike(msg.From) && len(ParseMentions(msg.Text)) == 0 {
-		// A bare human message: the Room agent routes it (or the first agent
-		// when there is no host yet).
-		if host, ok := f.byName[NameRoom]; ok {
+		// A bare human message: the Room agent routes it (or the home agent
+		// when there is no host yet - or the host cannot run).
+		if host, ok := f.byName[NameRoom]; ok && host.runner != nil && host.Status != StatusUnavailable {
 			return []*Agent{host}
 		}
-		return []*Agent{f.agents[0]}
+		if a := f.liveLocked(); a != nil {
+			return []*Agent{a}
+		}
+		return nil
 	}
 	for _, a := range f.agents {
 		if a.Name == msg.From {
 			continue
+		}
+		if f.room.Subscription(a.Name) == SubNone {
+			continue // "none": never woken, mentions included
 		}
 		if Addressed(msg, a.Name) || (f.room.Subscription(a.Name) == SubAll && f.humanLike(msg.From)) {
 			out = append(out, a)
@@ -730,10 +882,15 @@ func (f *Fleet) Direct(name, text string) error {
 func (f *Fleet) wake(a *Agent, msg Message, plain bool) {
 	f.mu.Lock()
 	r := a.runner
-	f.mu.Unlock()
 	if r == nil {
+		// An unavailable agent must not swallow the message silently.
+		reason := a.Reason
+		f.mu.Unlock()
+		f.notice(fmt.Sprintf("%s 无法唤醒：%s", a.Name, reason))
 		return
 	}
+	a.roomWake, a.roomSaid = true, false
+	f.mu.Unlock()
 	text := msg.Text
 	if !plain {
 		unread, _ := f.room.Unread(a.Name, f.unreadMsgs, f.unreadBytes)

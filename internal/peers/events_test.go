@@ -107,10 +107,15 @@ func TestFleetSinkEmitsEvents(t *testing.T) {
 	// chunk is stored (the ring keeps it) but not announced.
 	f.RecordStream("alice", toolCallEvent("read_file", `{"path":"a.go"}`))
 	events = sink.take()
-	if got := kinds(events); got != "agent_text:alice:0" {
+	// The first unseen output also announces the status (the unread badge
+	// rides on agent_status), then the tool_call item at seq 0.
+	if got := kinds(events); got != "agent_status:alice agent_text:alice:0" {
 		t.Fatalf("after tool call = %q", got)
 	}
-	if d := events[0].Data.(AgentTextData); d.Kind != TextKindToolCall || d.Tool != "read_file" || d.ToolID != "tc-1" || !strings.Contains(d.Text, "a.go") {
+	if st := events[0].Data.(AgentStatusData); st.Unread != 1 {
+		t.Fatalf("status after the first unseen tool call = %#v, want Unread 1", st)
+	}
+	if d := events[1].Data.(AgentTextData); d.Kind != TextKindToolCall || d.Tool != "read_file" || d.ToolID != "tc-1" || !strings.Contains(d.Text, "a.go") {
 		t.Fatalf("tool_call item = %#v", d)
 	}
 	f.RecordStream("alice", provider.StreamEvent{Type: provider.StreamEventToolCallChunk, Tool: provider.ToolCallDelta{ID: "tc-1", Name: "read_file"}})
@@ -158,11 +163,12 @@ func TestFleetSinkEmitsEvents(t *testing.T) {
 		t.Fatalf("text item = %#v", d)
 	}
 
-	// Focus: announced on change only; an unknown agent is refused.
+	// Focus: announced on change only (and the status of the agent whose
+	// badge it clears); an unknown agent is refused.
 	if err := f.SetFocus("alice"); err != nil {
 		t.Fatalf("SetFocus: %v", err)
 	}
-	if got := kinds(sink.take()); got != "fleet_focus:alice" {
+	if got := kinds(sink.take()); got != "fleet_focus:alice agent_status:alice" {
 		t.Fatalf("after SetFocus = %q", got)
 	}
 	if err := f.SetFocus("alice"); err != nil {

@@ -372,13 +372,15 @@ func (r *Room) Subscription(member string) Subscription {
 
 // Addressed reports whether msg addresses the member: a direct @mention or
 // @all. Subscription is not considered here (see Fleet).
+// Addressed reports whether msg mentions member (or everyone). Names are
+// matched case-insensitively: a human typing @Dev means the agent "dev".
 func Addressed(msg Message, member string) bool {
 	mentions := msg.Mentions
 	if mentions == nil {
 		mentions = ParseMentions(msg.Text)
 	}
 	for _, n := range mentions {
-		if n == member || n == AllMention {
+		if strings.EqualFold(n, member) || strings.EqualFold(n, AllMention) {
 			return true
 		}
 	}

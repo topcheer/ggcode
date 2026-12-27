@@ -17,6 +17,8 @@ import (
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/ggcode/internal/provider"
+	"time"
+
 	"github.com/topcheer/ggcode/internal/safego"
 	"github.com/topcheer/ggcode/internal/session"
 	toolpkg "github.com/topcheer/ggcode/internal/tool"
@@ -52,8 +54,12 @@ type fleetUI struct {
 	mu      sync.Mutex
 	panels  map[string]*tui2.Shell
 	frames  map[string]*core.Node
-	last    string // the agent panel shown before the Room
-	landing bool   // true while the Room is the landing screen (>= 2 agents)
+	last    string          // the agent panel shown before the Room
+	landing bool            // true while the Room is the landing screen (>= 2 agents)
+	noticed map[string]bool // noticeOnce keys
+	// roomPending: the Room is the landing screen but the switch was deferred
+	// (a typed draft or an open dialog); retried on every refresh.
+	roomPending bool
 }
 
 // startFleet wires the fleet into a running home shell: the fleet on the host
@@ -70,6 +76,23 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	ui := newFleetUI(sh.App(), fleet, host, cfg)
 	host.ui = ui
 	host.homeShell = func() *tui2.Shell { return sh }
+	// The home panel is a panel like the others: once the Room is the landing
+	// screen (two agents or more) it stays reachable - Alt+R, Enter on its
+	// row - instead of being the hidden screen under it.
+	if root := sh.MountRoot(); root != nil && root != sh.App().Root() {
+		ui.RegisterAgent(homeAgentName, root, sh)
+	}
+	// The working clock (m:ss on a working row) ticks once a second while
+	// any agent works; a refresh is cheap and skips when nothing changes.
+	safego.Go("fleet.ui.clock", func() {
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for range tick.C {
+			if ui.anyWorking() {
+				ui.refreshAsync()
+			}
+		}
+	})
 	fleet.Notice = func(text string) { ui.notice(text) }
 	// fleet_im hook (peer-agents US9): the bound IM chat is the Room for the
 	// human - one relay per process on the IM manager, fed from the fleet sink
@@ -134,7 +157,8 @@ func startFleet(sh *tui2.Shell, ag *agent.Agent, cfg *config.Config, store sessi
 	// Wakes are mirrored into the agent's ring so the agents list and
 	// peer_context show them (and the clients, as an agent_text item).
 	fleet.OnWake = func(a *peers.Agent, text string) {
-		fleet.RecordStream(a.Name, provider.StreamEvent{Type: provider.StreamEventText, Text: "[wake] " + text})
+		// The wake text is the human's prompt: clients show it as one.
+		fleet.RecordPrompt(a.Name, text)
 	}
 
 	// The roster restore builds full runtimes (seconds each): off the UI
@@ -155,12 +179,13 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 	}
 	theme, _ := tui2.ThemeByName(themeName)
 	ui := &fleetUI{
-		app:    app,
-		fleet:  fleet,
-		host:   host,
-		theme:  theme,
-		panels: map[string]*tui2.Shell{},
-		frames: map[string]*core.Node{},
+		app:     app,
+		fleet:   fleet,
+		host:    host,
+		theme:   theme,
+		panels:  map[string]*tui2.Shell{},
+		frames:  map[string]*core.Node{},
+		noticed: map[string]bool{},
 	}
 	ui.room = tui2.NewRoomView(tui2.RoomViewOptions{
 		App:   app,
@@ -169,7 +194,9 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 		OnOpenAgent: func(name string) {
 			app.Post(func() { ui.ShowAgent(name) })
 		},
-		OnCloseAgent: func(name string) { app.Post(func() { ui.closeAgent(name, false) }) },
+		// The view arms the first x (再按 x 关闭): the second press is the
+		// confirmation, so it closes a working agent with force.
+		OnCloseAgent: func(name string) { app.Post(func() { ui.closeAgent(name, true) }) },
 		OnCatchUp:    func() { app.Post(ui.catchUp) },
 		OnToggle:     func() { app.Post(ui.toggle) },
 		OnBoard:      func() { app.Post(ui.ToggleBoard) },
@@ -243,6 +270,9 @@ func (ui *fleetUI) ShowAgent(name string) {
 		return
 	}
 	ui.last = name
+	ui.mu.Lock()
+	ui.roomPending = false
+	ui.mu.Unlock()
 	ui.screens.Show(frame)
 	sh.BindKeys()
 	sh.FocusComposer()
@@ -767,7 +797,13 @@ func (ui *fleetUI) onSay(text string) {
 	if text == "" {
 		return
 	}
-	if strings.HasPrefix(text, "/") && ui.Command(text) {
+	if strings.HasPrefix(text, "/") {
+		if ui.Command(text) {
+			return
+		}
+		// An unknown slash is refused, never posted: the agents would read a
+		// command the human meant for the Room.
+		ui.notice("未知命令 " + strings.Fields(text)[0] + " · 可用：/agent spawn|close|list · /all <内容> · /continue · /room · /help")
 		return
 	}
 	if _, err := ui.fleet.HumanSay(text); err != nil {
@@ -785,6 +821,54 @@ func (ui *fleetUI) notice(text string) {
 
 func (ui *fleetUI) refreshAsync() { ui.app.Post(ui.refresh) }
 
+// anyWorking reports whether any agent works (the clock only ticks then).
+func (ui *fleetUI) anyWorking() bool {
+	for _, a := range ui.fleet.Agents() {
+		if a.Busy() || a.Status == peers.StatusWorking {
+			return true
+		}
+	}
+	return false
+}
+
+// canSwitchToRoom reports whether the human can be moved to the Room right
+// now: no dialog open on the shown panel and nothing typed in its composer.
+func (ui *fleetUI) canSwitchToRoom() bool {
+	cur := ui.screens.Current()
+	if cur == nil {
+		return true
+	}
+	ui.mu.Lock()
+	panels := make([]*tui2.Shell, 0, len(ui.panels))
+	for _, sh := range ui.panels {
+		panels = append(panels, sh)
+	}
+	ui.mu.Unlock()
+	for _, sh := range panels {
+		if sh.MountRoot() == cur {
+			return !sh.DialogOpen() && strings.TrimSpace(sh.ComposerText()) == ""
+		}
+	}
+	return true
+}
+
+// noticeOnce posts a notice once per key (repeated conditions stay quiet).
+func (ui *fleetUI) noticeOnce(key, text string) {
+	ui.mu.Lock()
+	first := !ui.noticed[key]
+	ui.noticed[key] = true
+	ui.mu.Unlock()
+	if first {
+		ui.notice(text)
+	}
+}
+
+// elapsedLabel renders a running clock as m:ss.
+func elapsedLabel(d time.Duration) string {
+	d = d.Round(time.Second)
+	return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
+}
+
 // refresh rebuilds the Room snapshot from the fleet and applies the landing
 // rule (one agent: home panel; two or more: Room).
 func (ui *fleetUI) refresh() {
@@ -799,7 +883,7 @@ func (ui *fleetUI) refresh() {
 	}
 	rows := make([]tui2.RoomRow, 0, len(msgs)-start)
 	for _, m := range msgs[start:] {
-		rows = append(rows, tui2.RoomRow{From: m.From, Text: m.Text, At: m.At, Kind: m.Kind, Mentioned: mentionsHuman(m.Text)})
+		rows = append(rows, tui2.RoomRow{From: m.From, Text: m.Text, At: m.At, Kind: m.Kind, Mentioned: mentionsHuman(m.Text), InReplyTo: m.InReplyTo})
 	}
 	agentRows := make([]tui2.AgentRow, 0, len(agents))
 	working, unread, approvals := 0, 0, 0
@@ -808,6 +892,9 @@ func (ui *fleetUI) refresh() {
 			Unread: a.Unread, Approvals: a.Approvals, IsRoom: a.IsRoom()}
 		if a.Ring != nil {
 			row.Tool = currentToolLabel(a.Ring)
+		}
+		if (a.Busy() || a.Status == peers.StatusWorking) && !a.WorkingSince.IsZero() {
+			row.Elapsed = elapsedLabel(time.Since(a.WorkingSince))
 		}
 		agentRows = append(agentRows, row)
 		if a.Busy() || a.Status == peers.StatusWorking {
@@ -858,9 +945,24 @@ func (ui *fleetUI) refresh() {
 			sh.SetBackAction("", nil)
 		}
 	}
-	if changed && landing && ui.screens.Current() != ui.roomFrame {
-		ui.ShowRoom()
-		return
+	if landing && ui.screens.Current() != ui.roomFrame {
+		// The Room became the landing screen (now, or earlier while the human
+		// was typing / had a dialog open): the switch waits for a free panel
+		// and is announced once; opening a panel on purpose cancels it.
+		ui.mu.Lock()
+		pending := changed || ui.roomPending
+		ui.roomPending = pending
+		ui.mu.Unlock()
+		if pending {
+			if ui.canSwitchToRoom() {
+				ui.mu.Lock()
+				ui.roomPending = false
+				ui.mu.Unlock()
+				ui.ShowRoom()
+				return
+			}
+			ui.noticeOnce("room-ready", "Room 就绪 · Alt+R 查看")
+		}
 	}
 	if ui.screens.Current() == nil {
 		if landing {
@@ -916,7 +1018,12 @@ func registerPeersToolsFor(reg *toolpkg.Registry, fleet *peers.Fleet, agentName 
 	}
 	// The file claims (tasks.md #17): the agents that share a Room may share
 	// a directory, and the claims live in the Room dir.
-	return toolpkg.RegisterClaimsTools(reg, fleet.Claims(), agentName)
+	if err := toolpkg.RegisterClaimsTools(reg, fleet.Claims(), agentName); err != nil {
+		return err
+	}
+	// Members do not drive the LAN chat themselves (the Room is relayed).
+	guardFleetLanChat(reg)
+	return nil
 }
 
 // resolveSpec settles a spawn request: the Room agent lives in the host

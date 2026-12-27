@@ -35,7 +35,9 @@ const (
 
 // Kinds of an agent_text item.
 const (
-	TextKindText       = "text"
+	TextKindText = "text"
+	// TextKindPrompt is the text a turn was started with (a Room wake).
+	TextKindPrompt     = "prompt"
 	TextKindReasoning  = "reasoning"
 	TextKindToolCall   = "tool_call"
 	TextKindToolResult = "tool_result"
@@ -431,6 +433,10 @@ func (f *Fleet) SetFocus(name string) error {
 	if changed {
 		f.emit(focusEvent(name))
 	}
+	// Looking at an agent is reading it.
+	if name != "" {
+		f.SetUnread(name, 0)
+	}
 	return nil
 }
 
@@ -472,7 +478,43 @@ func (f *Fleet) RecordStream(name string, ev provider.StreamEvent) {
 	if !ok {
 		return
 	}
+	// Badge: output the human does not see lands as unread on the agent
+	// (its panel is not the focused one). The first one and then at most
+	// one per half second ask for a re-render, so a streaming agent does
+	// not flood the clients while the badge still follows the stream.
+	focused := f.Focus() == name
+	f.mu.Lock()
+	announce := false
+	if !focused && a.Role != RoleRoom {
+		announce = a.Unread == 0 || time.Since(a.unreadAt) > 500*time.Millisecond
+		a.unreadAt = time.Now()
+		a.Unread++
+	}
+	f.mu.Unlock()
+	if announce {
+		f.changed()
+	}
 	f.emit(FleetEvent{Kind: EventAgentText, Agent: name, Cursor: int64(e.Seq), At: e.At, Data: data})
+}
+
+// wakePrefix marks the ring entry that carries a wake (the Room digest a
+// turn was started with): clients render it as the human's prompt, not as
+// the agent's words.
+const wakePrefix = "[wake] "
+
+// RecordPrompt stores the text a turn was started with (a Room wake) in the
+// agent's ring and announces it as a prompt item. It is the human's words:
+// it never counts as unread.
+func (f *Fleet) RecordPrompt(name, text string) {
+	f.mu.Lock()
+	a, ok := f.byName[name]
+	f.mu.Unlock()
+	if !ok || a.Ring == nil || text == "" {
+		return
+	}
+	e := a.Ring.Add(provider.StreamEvent{Type: provider.StreamEventSystem, Text: wakePrefix + text})
+	f.emit(FleetEvent{Kind: EventAgentText, Agent: name, Cursor: int64(e.Seq), At: e.At,
+		Data: AgentTextData{Kind: TextKindPrompt, Text: text}})
 }
 
 // agentTextData maps a ring event to its client form; false for the events a
@@ -482,6 +524,10 @@ func agentTextData(ev provider.StreamEvent) (AgentTextData, bool) {
 	case provider.StreamEventText, provider.StreamEventSystem:
 		if ev.Text == "" {
 			return AgentTextData{}, false
+		}
+		if strings.HasPrefix(ev.Text, wakePrefix) {
+			// A replay of the ring sees the wake entries as prompts too.
+			return AgentTextData{Kind: TextKindPrompt, Text: strings.TrimPrefix(ev.Text, wakePrefix)}, true
 		}
 		return AgentTextData{Kind: TextKindText, Text: ev.Text}, true
 	case provider.StreamEventReasoning:

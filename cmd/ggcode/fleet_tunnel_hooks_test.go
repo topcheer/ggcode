@@ -83,12 +83,31 @@ func TestFleetTunnelHooksMirrorAndResolveSeatApprovals(t *testing.T) {
 	host.wireFleetTunnel(online)
 	startTUI2App(t, app)
 
+	// The Room is opt-in from the phone (fleetWanted): a fleet-aware app
+	// sends fleet_resume after "connected"; frames (approval cards included)
+	// flow only afterwards.
+	online.HandleP2PMessage(mustMarshalGateway(t, tunnel.CmdFleetResume, json.RawMessage(`{"cursor":""}`)))
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && !online.FleetWanted() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !online.FleetWanted() {
+		t.Fatal("fleet_resume must open the fleet stream")
+	}
+
 	decisions := make(chan permission.Decision, 1)
 	go func() {
 		decisions <- reviewer.RequestApproval(context.Background(), "write_file", `{"path":"src/a.go"}`)
 	}()
-	frames := waitPhoneFrames(t, phone, 1)
-	cards := phoneFramesOfType(frames, tunnel.EventAgentApproval)
+	// The replay that the opt-in triggered arrives first; the card is the
+	// frame this test is about, so wait for it by type.
+	var cards []tunnel.GatewayMessage
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		if cards = phoneFramesOfType(phone.frames(), tunnel.EventAgentApproval); len(cards) == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if len(cards) != 1 {
 		t.Fatalf("phone frames = %v, want the agent's approval card", typesOf(phone.frames()))
 	}
@@ -111,7 +130,11 @@ func TestFleetTunnelHooksMirrorAndResolveSeatApprovals(t *testing.T) {
 	if resolver.ResolveApproval("reviewer", card.ID, tunnel.DecisionDeny) {
 		t.Fatal("a resolved request is no longer pending")
 	}
-	frames = waitPhoneFrames(t, phone, 2)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) &&
+		len(phoneFramesOfType(phone.frames(), tunnel.EventAgentApproval)) < 2; {
+		time.Sleep(20 * time.Millisecond)
+	}
+	frames := phone.frames()
 	if resolved := phoneFramesOfType(frames, tunnel.EventAgentApproval); len(resolved) != 2 ||
 		!strings.Contains(string(resolved[1].Data), `"resolved":true`) {
 		t.Fatalf("phone frames = %v, want the resolved card", typesOf(frames))

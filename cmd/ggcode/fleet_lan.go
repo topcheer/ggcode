@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"strings"
 
 	"github.com/topcheer/ggcode/internal/debug"
 	"github.com/topcheer/ggcode/internal/lanchat"
 	"github.com/topcheer/ggcode/internal/peers"
+	toolpkg "github.com/topcheer/ggcode/internal/tool"
 )
 
 // LAN relay of the Room (peer-agents design §3.7, tasks.md #22).
@@ -55,6 +58,65 @@ func (s hubSender) BroadcastAsAgent(ctx context.Context, content string) error {
 // procNick is the process's LAN name: the nick without its _role suffix.
 func procNick(nick string) string {
 	return strings.TrimSpace(strings.SplitN(nick, "_", 2)[0])
+}
+
+// --- Agents on the LAN chat -------------------------------------------------------
+//
+// The Room is what the LAN chat talks to (above): the process relays it.
+// A fleet member driving lanchat itself duplicates that at best - at worst
+// one woken home agent DM'ed every peer on the LAN and broadcast twice, and
+// every ggcode instance in the office got the spam. Fleet members therefore
+// get a lanchat tool whose outbound actions are refused (list, history,
+// receipt, pending, approve and reject stay); GGCODE_FLEET_LANCHAT=1 lifts
+// the guard for a process whose human wants its agents on the LAN.
+
+var fleetLANChatBlocked = map[string]bool{
+	"send": true, "broadcast": true, "broadcast_all": true, "send_team": true, "set_identity": true,
+}
+
+const fleetLANChatRefused = "refused: agents in a Room do not use the LAN chat themselves - the Room is already relayed to the LAN. " +
+	"Ask the human to relay, or to start the process with GGCODE_FLEET_LANCHAT=1."
+
+// fleetLANChatAllowed reports whether the human lifted the guard for this
+// process (GGCODE_FLEET_LANCHAT=1 or true).
+func fleetLANChatAllowed() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("GGCODE_FLEET_LANCHAT")))
+	return v == "1" || v == "true" || v == "yes"
+}
+
+// guardedLanChat wraps the registry's lanchat tool and refuses its outbound
+// actions; everything else (the schema, the description, the read-only and
+// approval actions) is the inner tool's.
+type guardedLanChat struct {
+	toolpkg.Tool
+}
+
+func (g guardedLanChat) Execute(ctx context.Context, input json.RawMessage) (toolpkg.Result, error) {
+	var in struct {
+		Action string `json:"action"`
+	}
+	_ = json.Unmarshal(input, &in)
+	if fleetLANChatBlocked[strings.ToLower(strings.TrimSpace(in.Action))] {
+		return toolpkg.Result{Content: fleetLANChatRefused, IsError: true}, nil
+	}
+	return g.Tool.Execute(ctx, input)
+}
+
+// guardFleetLanChat replaces the registry's lanchat tool with the guarded
+// one: a no-op without a lanchat tool or when the guard is lifted. In a
+// scope the guarded tool shadows the parent's lanchat.
+func guardFleetLanChat(reg *toolpkg.Registry) {
+	if reg == nil || fleetLANChatAllowed() {
+		return
+	}
+	t, ok := reg.Get("lanchat")
+	if !ok || t == nil {
+		return
+	}
+	reg.Unregister("lanchat")
+	if err := reg.Register(guardedLanChat{Tool: t}); err != nil {
+		debug.Log("peers", "lanchat guard: %v", err)
+	}
 }
 
 // room takes one LAN message into the Room. It reports false (the caller

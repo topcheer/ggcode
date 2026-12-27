@@ -169,6 +169,7 @@ func TestFleetRestoreAndUnavailable(t *testing.T) {
 	roster := filepath.Join(dir, "agents.json")
 	if err := PersistRoster(roster, []*Agent{
 		{Name: "dev", Role: "developer", Workspace: "/host/ws", Home: true},
+		{Name: "bad name", Role: "reviewer", Workspace: "/host/ws"},
 		{Name: "reviewer", Role: "reviewer", Workspace: "/gone", Model: "glm-5.3", SessionID: "s-1"},
 	}); err != nil {
 		t.Fatal(err)
@@ -178,22 +179,33 @@ func TestFleetRestoreAndUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Restore(); err != nil {
+	// Like startFleet: the process's own agent is registered live before the
+	// restore; the roster's home entry must not build a second runtime for it.
+	if err := f.Add(&Agent{Name: "dev", Role: "developer", Workspace: "/host/ws", Home: true, Status: StatusIdle}, &fakeRunner{}); err != nil {
 		t.Fatal(err)
 	}
+	// The invalid record is reported, but it does not stop the restore.
+	if err := f.Restore(); err == nil || !strings.Contains(err.Error(), "bad name") {
+		t.Fatalf("Restore must report the record it could not add, got %v", err)
+	}
 	if f.Count() != 2 {
-		t.Fatalf("Count = %d, want 2", f.Count())
+		t.Fatalf("Count = %d, want 2 (live home + reviewer)", f.Count())
+	}
+	if runners["dev"] != nil {
+		t.Fatal("the home agent must not be rebuilt by the restore")
 	}
 	rv, _ := f.Agent("reviewer")
-	if rv.Status != StatusUnavailable || !strings.Contains(rv.Reason, "/gone") || rv.Busy() {
+	if rv == nil || rv.Status != StatusUnavailable || !strings.Contains(rv.Reason, "/gone") || rv.Busy() {
 		t.Fatalf("missing workspace must be unavailable: %+v", rv)
 	}
 	if rv.SessionID != "s-1" || rv.Model != "glm-5.3" {
 		t.Fatalf("identity must be restored: %+v", rv)
 	}
 	// Nothing auto-runs on restore.
-	if len(runners["dev"].texts()) != 0 {
-		t.Fatal("restore must not start turns")
+	for name, r := range runners {
+		if len(r.texts()) != 0 {
+			t.Fatalf("restore must not start turns (%s)", name)
+		}
 	}
 	// The roster survives a round trip with the room agent added later.
 	if _, err := f.EnsureHost(); err != nil {

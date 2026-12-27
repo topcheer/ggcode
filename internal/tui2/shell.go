@@ -132,6 +132,13 @@ type Options struct {
 	// fleet shows a badge) and opens them when it comes back
 	// (ResumeApprovals). nil means always foreground.
 	IsForeground func() bool
+	// IsVisible reports whether this shell is the screen on display (its
+	// frame is the current one). The keymap is application-wide and every
+	// shell binds the same chords, so a hidden panel's actions must not fire:
+	// Shift+Tab once flipped a hidden agent's permission mode. nil means
+	// always visible (a shell that runs alone). App-level chords (quit, paste,
+	// copy, the Room toggle) stay live on every shell.
+	IsVisible func() bool
 	// AgentLabel names the agent in dialog titles ("Permission required · x").
 	AgentLabel string
 	// OnSessionSelect activates a session after the shell switched its sidebar
@@ -1719,6 +1726,31 @@ func (s *Shell) buildStatus(root *core.Node) {
 	bar.AddChild(s.meter.Node)
 }
 
+// SetComposerText replaces the composer's text (what typing would leave)
+// and runs the change hooks (slash completion, mention strip).
+func (s *Shell) SetComposerText(text string) {
+	if s == nil || s.composer == nil {
+		return
+	}
+	s.composer.SetValue(text)
+	s.onComposerChange(text)
+}
+
+// ComposerText returns the composer's current text (the fleet checks it
+// before moving the human off a panel they are typing in).
+func (s *Shell) ComposerText() string {
+	if s == nil || s.composer == nil {
+		return ""
+	}
+	return s.composer.Value()
+}
+
+// DialogOpen reports whether the shell shows a top layer (dialog, picker,
+// palette) - the fleet does not switch screens under an open dialog.
+func (s *Shell) DialogOpen() bool {
+	return s != nil && s.liveTopLayer() != nil
+}
+
 func (s *Shell) bindKeys() {
 	km := s.app.Keymap()
 	type bindingDef struct {
@@ -1793,6 +1825,18 @@ func (s *Shell) bindKeys() {
 	for _, b := range bindings {
 		km.Bind(b.key, b.action)
 		// Every bound key is a local keypress for the inbox's "away" rule.
+		on := b.on
+		switch b.action {
+		case "app.quit", "clipboard.paste", "selection.copy", "fleet.room_toggle":
+			// App-level: live on every shell, shown or hidden.
+		default:
+			b.on = func() {
+				if s.opts.IsVisible != nil && !s.opts.IsVisible() {
+					return
+				}
+				on()
+			}
+		}
 		km.On(b.action, func() { s.noteActivity(); b.on() })
 		defaults[b.action] = b.key
 		s.keyBindings[b.action] = b.key

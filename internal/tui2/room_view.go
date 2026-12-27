@@ -3,8 +3,10 @@ package tui2
 import (
 	"fmt"
 	"hash/fnv"
+	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/topcheer/ggcode/internal/peers"
 	"github.com/topcheer/go-opentui/core"
@@ -21,22 +23,31 @@ import (
 //
 // Layout at 120x30:
 //
-//	Room · 3 agents · ◆ 1 working · ① 2 unread · ⚠ 1 approvals   enter 打开面板 · …
+//	Room · 3 agents · ◆ 1 working · ① 2 unread · ⚠ 1 approvals  enter 打开 · Alt+B board
 //	│ stream, newest last                        ││ AGENTS
 //	│ human  @alpha please check the build       ││ ▌● working 0:12  alpha    ① 2
-//	│ alpha_dev  on it, running go test now      ││ ▌go test ./...
+//	│ alpha_dev  ↳ on it, running go test now    ││ ▌go test ./...
 //	│                                            ││ ▌/ws/alpha · glm-5.3
 //	│                                            ││ ○ idle  room · host        ⚠ 1
+//	@re  @room  @reviewer          Tab 切换 · Enter 补全 · Esc 关闭   ← mention strip
+//	────────────────────────────────────────────────────────────────
 //	❯ 发到 Room（@agent 点名，不 @ 交给 room 主持人）…
-//	guard ▮▮▮▮▯▯ 4/6                                      Alt+R 切换 · Alt+B board
+//	guard ▮▮▮▮▯▯ 4/6     Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Shift+Enter 换行
 //
 // Keyboard: the composer holds the focus by default, so keys typed anywhere in
 // the view go to it; Tab toggles the focus to the AGENTS list, whose KeyFunc
-// handles ▲/▼, j/k, enter, x and c only while it has focus.
+// handles ▲/▼, j/k, enter, x and c only while it has focus (x arms the close;
+// a second x within roomCloseArmTTL closes). While an @mention is being typed
+// the strip above the composer claims ▲/▼ (highlight), Tab (cycle), Enter
+// (complete instead of submit) and Esc (close); PgUp/PgDn page the stream.
 
 const (
-	// roomSidebarWidth is the fixed width (cells) of the AGENTS column.
-	roomSidebarWidth = 40
+	// The AGENTS column takes roomSidebarPercent of the terminal width,
+	// clamped to [roomSidebarMinWidth, roomSidebarWidth]: a 60-col terminal
+	// keeps a readable stream, a wide one gets the full 40 cells.
+	roomSidebarPercent  = 35
+	roomSidebarMinWidth = 24
+	roomSidebarWidth    = 40
 	// roomAgentBlockH is the height of one agent block: status, tool, workspace.
 	roomAgentBlockH = 3
 	// roomNameMaxWidth caps a stream row's speaker label so a long name still
@@ -46,24 +57,43 @@ const (
 	// (the filled share is scaled to the shown blocks).
 	roomMaxGuardBlocks = 20
 
+	roomTitle               = "Room"
+	roomAgentsTitle         = "AGENTS"
 	roomComposerPlaceholder = "发到 Room（@agent 点名，不 @ 交给 room 主持人）…"
-	roomHeaderHint          = "enter 打开面板 · x 关闭 · c 补进度 · Alt+B board"
-	roomStatusHint          = "Alt+R 切换 · Alt+B board"
+	roomHeaderSummary       = " · %d agents · ◆ %d working · ① %d unread · ⚠ %d approvals"
+	roomHeaderHint          = "enter 打开 · Alt+B board"
+	roomStatusHint          = "Tab 选 agent · enter 打开 · x 关闭 · c 进度 · Alt+B board · Shift+Enter 换行"
+	roomMentionHint         = "Tab 切换 · Enter 补全 · Esc 关闭"
+	roomCloseArmNotice      = "再按 x 关闭 %s"
 	roomGuardTrippedText    = "guard: 需要人类输入 — /continue"
 	roomHostLabel           = "room · host"
 	roomLastTaskPlaceholder = "last task"
+	roomThinkingPlaceholder = "thinking…"
 )
+
+// roomCloseArmTTL is how long the first x stays armed: a second x within it
+// closes the selected agent, any other key or the timeout disarms it. A
+// variable so tests can shorten it.
+var roomCloseArmTTL = 3 * time.Second
+
+// roomReplyTokenRE matches the raw reply marker a message may still carry
+// ("[reply_to=12]"): the stream draws the ↳ arrow from it (or from
+// RoomRow.InReplyTo) instead of the token, and leaves the model text alone.
+var roomReplyTokenRE = regexp.MustCompile(`\[reply_to=\d+\]`)
 
 // RoomViewOptions configures the Room screen and its callbacks to the host.
 type RoomViewOptions struct {
 	App *opentui.App
 	// Theme overrides DefaultTheme (nil = default dark palette).
 	Theme *Theme
+	// Tr localizes the view's fixed UI strings (placeholder, hints, status
+	// placeholders, the close notice); nil keeps the default Chinese text.
+	Tr func(string) string
 	// OnSay receives the composer's submitted text.
 	OnSay func(text string)
 	// OnOpenAgent asks the host to show the agent's panel (enter / click).
 	OnOpenAgent func(name string)
-	// OnCloseAgent asks the host to close the selected agent (x).
+	// OnCloseAgent asks the host to close the selected agent (x twice).
 	OnCloseAgent func(name string)
 	// OnCatchUp asks the host for a catch-up digest (c).
 	OnCatchUp func()
@@ -81,6 +111,9 @@ type RoomRow struct {
 	Kind peers.MessageKind
 	// Mentioned is true when the message @mentions the human ("human" or "you").
 	Mentioned bool
+	// InReplyTo is the sequence number of the message this one replies to
+	// (0 = not a reply); the stream prefixes such rows with "↳".
+	InReplyTo int64
 }
 
 // AgentRow is one block of the AGENTS sidebar.
@@ -91,7 +124,7 @@ type AgentRow struct {
 	Tool      string
 	Model     string
 	Workspace string
-	// Elapsed is the running clock; "" when idle.
+	// Elapsed is the running clock the host formats; "" when idle.
 	Elapsed   string
 	Unread    int
 	Approvals int
@@ -112,8 +145,8 @@ type RoomSnapshot struct {
 	Approvals    int
 }
 
-// RoomView is the Room screen: header, stream, AGENTS sidebar, composer and
-// status bar under one root node (Frame).
+// RoomView is the Room screen: header, stream, AGENTS sidebar, mention strip,
+// composer and status bar under one root node (Frame).
 type RoomView struct {
 	opts     RoomViewOptions
 	app      *opentui.App
@@ -122,6 +155,8 @@ type RoomView struct {
 	header   *core.Node
 	stream   *widgets.VirtualList
 	agents   *core.Node
+	strip    *core.Node
+	stripH   int
 	composer *widgets.Textarea
 	status   *core.Node
 
@@ -131,14 +166,38 @@ type RoomView struct {
 	hover      int        // hovered block index; -1 when none
 	top        int        // first block drawn (keeps the selection in view)
 
-	// Tab cycles the @mention being typed: the text up to the "@", the prefix
-	// the human typed, the matches and where the cycle is. The state lets a
-	// second Tab continue the cycle from the typed prefix although the
-	// composer now holds a completed name.
-	mentionBase    string
-	mentionPrefix  string
-	mentionMatches []string
-	mentionIdx     int
+	// mention is the @mention being typed at the end of the composer; while
+	// it is active the strip lists the matches and ▲▼/Tab move the highlight.
+	mention roomMention
+
+	// armedName is the agent the first x selected ("" = disarmed); the strip
+	// shows the notice until armedUntil, and armGen lets a stale timer
+	// callback see that the arm it belonged to is gone.
+	armedName  string
+	armedUntil time.Time
+	armGen     int
+	armTimer   *time.Timer
+}
+
+// roomMention is the @mention being typed: the text up to and including the
+// "@", the typed partial name, the matches and the highlighted one. The list
+// built for the first prefix survives while the human types on (narrowed) or
+// after the keys wrote one of its matches, so Tab keeps cycling through the
+// siblings although the composer now holds a completed name.
+type roomMention struct {
+	active        bool
+	base          string   // the text up to and including the "@"
+	prefix        string   // the typed partial name, lowercased
+	matches       []string // agents (host first), then "human" and "all"
+	idx           int      // highlighted match
+	dismissedText string   // Esc closed the strip for exactly this composer text ("" = none)
+}
+
+// holding reports whether the composer text is the base plus the highlighted
+// match, i.e. the keys already wrote the completion.
+func (m *roomMention) holding(text string) bool {
+	return m.active && m.idx >= 0 && m.idx < len(m.matches) &&
+		strings.EqualFold(text, m.base+m.matches[m.idx])
 }
 
 // NewRoomView builds the Room screen and focuses its composer. The host shows
@@ -168,6 +227,7 @@ func NewRoomView(opts RoomViewOptions) *RoomView {
 
 	v.buildHeader(root)
 	v.buildMain(root)
+	v.buildStrip(root)
 	v.buildComposer(root)
 	v.buildStatus(root)
 	v.Focus()
@@ -183,6 +243,19 @@ func (v *RoomView) Focus() {
 	if v.app != nil && v.composer != nil {
 		v.app.Focus(v.composer.Node)
 	}
+}
+
+// tr localizes a fixed UI string through the host's translator.
+func (v *RoomView) tr(s string) string {
+	if v.opts.Tr == nil {
+		return s
+	}
+	return v.opts.Tr(s)
+}
+
+// trf localizes a format string and fills it in.
+func (v *RoomView) trf(format string, args ...any) string {
+	return fmt.Sprintf(v.tr(format), args...)
 }
 
 // SelectedAgent returns the name of the selected AGENTS block ("" when none).
@@ -219,7 +292,16 @@ func (v *RoomView) Update(snap RoomSnapshot) {
 		v.hover = -1
 	}
 	v.top = 0
+	if v.armedName != "" && v.SelectedAgent() != v.armedName {
+		v.disarmClose()
+	}
 	v.reloadStream()
+	if v.mention.active {
+		// The roster may have changed the candidates.
+		v.recomputeMention()
+	} else {
+		v.refreshStrip()
+	}
 	// The custom-drawn rows read the snapshot live; the dirty marks request the
 	// frame that repaints them all.
 	v.root.MarkDirty()
@@ -264,25 +346,25 @@ func (v *RoomView) buildHeader(root *core.Node) {
 			return
 		}
 		y := n.Bounds.Y
-		const title = "Room"
+		title := v.tr(roomTitle)
 		titleW := textutil.Width(title)
 		ctx.Text(x, y, title, core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel}, "")
-		hint := roomHeaderHint
+		// The counts have priority: the hint sits right-aligned beside them
+		// and is dropped entirely when both do not fit, so "⚠ N approvals"
+		// survives on an 80-col terminal instead of being truncated first.
+		avail := w - titleW
+		summary := v.headerSummary()
+		hint := v.tr(roomHeaderHint)
 		hintW := textutil.Width(hint)
-		// The summary yields first; the hint only truncates on a very narrow
-		// terminal where the title alone leaves no room for it.
-		summaryW := w - titleW - hintW - 2
-		if summaryW < 0 {
-			hint = textutil.Truncate(hint, max(0, w-titleW-1), "…")
-			hintW = textutil.Width(hint)
-			summaryW = 0
-		}
-		if summaryW > 0 {
-			ctx.Text(x+titleW, y, textutil.Truncate(v.headerSummary(), summaryW, "…"),
-				core.Style{Fg: th.Muted, Bg: th.Panel}, "")
+		if hintW > 0 && textutil.Width(summary)+1+hintW > avail {
+			hint, hintW = "", 0
 		}
 		if hintW > 0 {
 			ctx.Text(right-hintW, y, hint, core.Style{Fg: th.Muted, Dim: true, Bg: th.Panel}, "")
+		}
+		if avail > 0 {
+			ctx.Text(x+titleW, y, textutil.Truncate(summary, avail, "…"),
+				core.Style{Fg: th.Muted, Bg: th.Panel}, "")
 		}
 	}
 	root.AddChild(h)
@@ -293,8 +375,7 @@ func (v *RoomView) buildHeader(root *core.Node) {
 // ① unread · ⚠ approvals".
 func (v *RoomView) headerSummary() string {
 	s := v.snap
-	return fmt.Sprintf(" · %d agents · ◆ %d working · ① %d unread · ⚠ %d approvals",
-		len(s.Agents), s.Working, s.Unread, s.Approvals)
+	return v.trf(roomHeaderSummary, len(s.Agents), s.Working, s.Unread, s.Approvals)
 }
 
 // --- Main row: stream + AGENTS sidebar -----------------------------------------
@@ -322,7 +403,10 @@ func (v *RoomView) buildMain(root *core.Node) {
 	row.AddChild(v.stream.Node)
 
 	v.agents = core.NewNode("tui2.room.agents")
-	v.agents.Style.Width = core.Px(roomSidebarWidth)
+	// 35% of the width clamped to [24, 40] cells (roomSidebarWidthFor).
+	v.agents.Style.Width = core.Percent(roomSidebarPercent)
+	v.agents.Style.MinWidth = core.Px(roomSidebarMinWidth)
+	v.agents.Style.MaxWidth = core.Px(roomSidebarWidth)
 	v.agents.Style.FlexShrink = 0
 	v.agents.Style.Padding = core.Insets{Left: 1, Right: 1}
 	v.agents.Focusable = true
@@ -332,12 +416,34 @@ func (v *RoomView) buildMain(root *core.Node) {
 	row.AddChild(v.agents)
 }
 
+// roomSidebarWidthFor is the AGENTS column width at a terminal width: 35% of
+// it, clamped to [roomSidebarMinWidth, roomSidebarWidth] like the layout.
+func roomSidebarWidthFor(w int) int {
+	return min(max(w*roomSidebarPercent/100, roomSidebarMinWidth), roomSidebarWidth)
+}
+
 // buildMessageRow returns the node of one stream line; the text is drawn
 // live from the snapshot so Update never has to touch cached rows.
 func (v *RoomView) buildMessageRow(index int) *core.Node {
 	row := core.NewNode(fmt.Sprintf("tui2.room.msg.%d", index))
 	row.DrawFunc = func(n *core.Node, ctx *core.DrawContext) { v.drawMessage(n, ctx, index) }
 	return row
+}
+
+// messageText is a stream row's rendered text: newlines read as spaces, a raw
+// "[reply_to=N]" token is dropped (the model keeps it) and a reply gets the
+// "↳ " arrow, from RoomRow.InReplyTo or from the token the host still sends.
+func messageText(m RoomRow) string {
+	text := strings.ReplaceAll(m.Text, "\n", " ")
+	reply := m.InReplyTo != 0
+	if roomReplyTokenRE.MatchString(text) {
+		reply = true
+		text = strings.Join(strings.Fields(roomReplyTokenRE.ReplaceAllString(text, "")), " ")
+	}
+	if reply {
+		text = "↳ " + text
+	}
+	return text
 }
 
 // drawMessage paints one message as "name_role  text": the speaker in its
@@ -368,7 +474,7 @@ func (v *RoomView) drawMessage(n *core.Node, ctx *core.DrawContext, index int) {
 	x = ctx.Text(x, y, name, nameStyle, "")
 	if rest := n.Bounds.X + w - x; rest > 2 {
 		// One line per message: a newline inside the text reads as a space.
-		ctx.Text(x, y, textutil.Truncate("  "+strings.ReplaceAll(m.Text, "\n", " "), rest, "…"), textStyle, "")
+		ctx.Text(x, y, textutil.Truncate("  "+messageText(m), rest, "…"), textStyle, "")
 	}
 }
 
@@ -432,7 +538,7 @@ func (v *RoomView) drawAgents(n *core.Node, ctx *core.DrawContext) {
 	if n.Focused {
 		titleStyle = core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel}
 	}
-	ctx.Text(inner.X, inner.Y, "AGENTS", titleStyle, "")
+	ctx.Text(inner.X, inner.Y, v.tr(roomAgentsTitle), titleStyle, "")
 	if len(v.agentsRows) == 0 {
 		return
 	}
@@ -499,7 +605,7 @@ func (v *RoomView) drawAgentBlock(ctx *core.DrawContext, r core.Rect, idx int) {
 	x0 = ctx.Text(x0, r.Y, lead+"  ", core.Style{Fg: th.Muted, Bg: bg}, "")
 	name := a.Name
 	if a.IsRoom {
-		name = roomHostLabel
+		name = v.tr(roomHostLabel)
 	}
 	badges := ""
 	if a.Unread > 0 {
@@ -527,10 +633,15 @@ func (v *RoomView) drawAgentBlock(ctx *core.DrawContext, r core.Rect, idx int) {
 		ctx.Text(tx+tw-textutil.Width(badges), r.Y, badges, core.Style{Fg: th.Warning, Bg: bg, Bold: true}, "")
 	}
 
-	// Line 2: the current tool, or the last-task placeholder while idle.
+	// Line 2: the current tool; a working agent without one is "thinking…",
+	// an idle one shows the last-task placeholder.
 	tool := a.Tool
 	if tool == "" {
-		tool = roomLastTaskPlaceholder
+		if a.Status == peers.StatusWorking {
+			tool = v.tr(roomThinkingPlaceholder)
+		} else {
+			tool = v.tr(roomLastTaskPlaceholder)
+		}
 	}
 	ctx.Text(tx, r.Y+1, textutil.Truncate(tool, tw, "…"), core.Style{Fg: th.Muted, Bg: bg, Dim: true}, "")
 
@@ -551,16 +662,16 @@ func (v *RoomView) drawAgentBlock(ctx *core.DrawContext, r core.Rect, idx int) {
 func (v *RoomView) agentStatus(a AgentRow) (icon, status string, color core.Color) {
 	switch a.Status {
 	case peers.StatusWorking:
-		return "●", a.Status, v.theme.Accent
+		return "●", v.tr(a.Status), v.theme.Accent
 	case peers.StatusFailed:
-		return "●", a.Status, v.theme.Danger
+		return "●", v.tr(a.Status), v.theme.Danger
 	case peers.StatusUnavailable:
-		return "○", a.Status, v.theme.Danger
+		return "○", v.tr(a.Status), v.theme.Danger
 	}
 	if a.Status == "" {
-		return "○", peers.StatusIdle, v.theme.Muted
+		return "○", v.tr(peers.StatusIdle), v.theme.Muted
 	}
-	return "○", a.Status, v.theme.Muted
+	return "○", v.tr(a.Status), v.theme.Muted
 }
 
 // agentsEvent tracks the hovered block; a click selects the block and opens it.
@@ -583,6 +694,7 @@ func (v *RoomView) agentsEvent(n *core.Node, ev *core.Event) bool {
 		return true
 	case core.MouseClick:
 		if idx := v.agentAt(n, ev.Mouse.X, ev.Mouse.Y); idx >= 0 {
+			v.disarmClose()
 			v.selectAgent(idx)
 			v.openSelected()
 			return true
@@ -608,13 +720,23 @@ func (v *RoomView) agentAt(n *core.Node, x, y int) int {
 	return idx
 }
 
+// roomIsCloseArmKey reports whether ev is the plain "x" that arms or fires the
+// close of the selected agent.
+func roomIsCloseArmKey(ev *core.KeyEvent) bool {
+	return ev.Key == core.KeyRune && ev.Mods&(core.ModCtrl|core.ModAlt) == 0 && strings.EqualFold(string(ev.Rune), "x")
+}
+
 // agentsKey handles the list's keys only while it holds the focus: ▲/▼ and j/k
-// move the selection, Enter opens, x closes, c catches up. Any other typed
-// character goes to the composer and moves the focus there, so typing anywhere
-// in the view always lands in the composer.
+// move the selection, Enter opens, x arms then closes, c catches up. Any other
+// typed character goes to the composer and moves the focus there, so typing
+// anywhere in the view always lands in the composer. Every key but the arming
+// x cancels a pending close.
 func (v *RoomView) agentsKey(n *core.Node, ev *core.KeyEvent) bool {
 	if !n.Focused {
 		return false
+	}
+	if !roomIsCloseArmKey(ev) {
+		v.disarmClose()
 	}
 	switch ev.Key {
 	case core.KeyUp:
@@ -638,7 +760,7 @@ func (v *RoomView) agentsKey(n *core.Node, ev *core.KeyEvent) bool {
 			v.moveSelection(-1)
 			return true
 		case "x":
-			v.closeSelected()
+			v.armOrCloseSelected()
 			return true
 		case "c":
 			if fn := v.opts.OnCatchUp; fn != nil {
@@ -683,18 +805,70 @@ func (v *RoomView) openSelected() {
 	}
 }
 
-func (v *RoomView) closeSelected() {
-	if fn := v.opts.OnCloseAgent; fn != nil {
-		if name := v.SelectedAgent(); name != "" {
+// --- Close arm (x twice) ---------------------------------------------------------
+
+// armOrCloseSelected is the list's x: the first press arms the close of the
+// selected agent and shows the notice in the strip; a second press on the same
+// agent within roomCloseArmTTL fires OnCloseAgent.
+func (v *RoomView) armOrCloseSelected() {
+	name := v.SelectedAgent()
+	if name == "" {
+		return
+	}
+	if v.armedName == name && time.Now().Before(v.armedUntil) {
+		v.disarmClose()
+		if fn := v.opts.OnCloseAgent; fn != nil {
 			fn(name)
 		}
+		return
+	}
+	v.armClose(name)
+}
+
+// armClose arms the close of name for roomCloseArmTTL and schedules the
+// disarm on the UI thread.
+func (v *RoomView) armClose(name string) {
+	if v.armTimer != nil {
+		v.armTimer.Stop()
+	}
+	v.armedName = name
+	v.armedUntil = time.Now().Add(roomCloseArmTTL)
+	v.armGen++
+	gen := v.armGen
+	v.refreshStrip()
+	if v.app != nil {
+		v.armTimer = time.AfterFunc(roomCloseArmTTL, func() {
+			v.app.Post(func() {
+				if v.armGen == gen {
+					v.disarmClose()
+				}
+			})
+		})
 	}
 }
 
+// disarmClose cancels a pending close (any other key, a click, the timeout).
+func (v *RoomView) disarmClose() {
+	if v.armedName == "" {
+		return
+	}
+	if v.armTimer != nil {
+		v.armTimer.Stop()
+		v.armTimer = nil
+	}
+	v.armedName, v.armedUntil = "", time.Time{}
+	v.armGen++
+	v.refreshStrip()
+}
+
+// --- Frame keys ------------------------------------------------------------------
+
 // key is the frame's own handler: Tab (and Shift+Tab) toggle the focus between
-// the composer and the AGENTS list. Nothing else is claimed here, so keys
-// bubble from the focused widget (the composer consumes text itself).
+// the composer and the AGENTS list (unless the composer's mention strip claims
+// Tab first), Alt+R / Alt+B toggle panels, PgUp/PgDn page the stream. Nothing
+// else is claimed here, so keys bubble from the focused widget.
 func (v *RoomView) key(ev *core.KeyEvent) bool {
+	v.disarmClose()
 	// Alt+R toggles Room / last panel; Alt+B opens the Board.
 	if ev.Key == core.KeyRune && ev.Mods == core.ModAlt && (ev.Rune == 'r' || ev.Rune == 'b') {
 		if ev.Rune == 'b' {
@@ -713,68 +887,303 @@ func (v *RoomView) key(ev *core.KeyEvent) bool {
 		if v.app == nil {
 			return false
 		}
-		if v.app.Focused() == v.composer.Node && v.completeMention(ev.Key == core.KeyBacktab) {
-			return true
-		}
 		if v.app.Focused() == v.agents {
 			v.Focus()
 		} else {
 			v.app.Focus(v.agents)
 		}
 		return true
+	case core.KeyPgUp, core.KeyPgDn:
+		return v.scrollStream(ev.Key == core.KeyPgDn)
 	}
 	return false
 }
 
-// completeMention finishes the @mention at the end of the composer text with
-// the next matching agent name ("human" and "all" included); Tab cycles
-// forward, Shift+Tab backward. It reports whether a mention was completed.
-func (v *RoomView) completeMention(backward bool) bool {
-	text := v.composer.Value()
-	at := strings.LastIndex(text, "@")
-	if at < 0 || (at > 0 && !isRoomSpace(rune(text[at-1]))) {
+// scrollStream pages the stream (PgUp/PgDn) when it has more rows than fit;
+// it reports whether the key was claimed.
+func (v *RoomView) scrollStream(down bool) bool {
+	if v.stream == nil || v.stream.MaxOffset() <= 0 {
 		return false
+	}
+	page := v.stream.Node.Bounds.Inset(v.stream.Node.Style.Padding).H - 1
+	if page < 1 {
+		page = 10
+	}
+	if down {
+		v.stream.ScrollBy(page)
+	} else {
+		v.stream.ScrollBy(-page)
+	}
+	return true
+}
+
+// --- @mention strip --------------------------------------------------------------
+
+// roomMentionAt returns the index of the "@" whose partial word ends the text
+// (the "@" must sit at a word start), or ok=false when the text does not end
+// in an @mention.
+func roomMentionAt(text string) (at int, ok bool) {
+	at = strings.LastIndex(text, "@")
+	if at < 0 {
+		return 0, false
+	}
+	if at > 0 {
+		prev, _ := utf8.DecodeLastRuneInString(text[:at])
+		if !isRoomSpace(prev) {
+			return 0, false
+		}
 	}
 	for _, r := range text[at+1:] {
 		if isRoomSpace(r) {
-			return false
+			return 0, false
 		}
+	}
+	return at, true
+}
+
+// mentionCandidates lists the names matching a prefix (case-insensitive): the
+// agents (Room host first, as the sidebar lists them), then "human" and "all".
+func (v *RoomView) mentionCandidates(prefix string) []string {
+	prefix = strings.ToLower(prefix)
+	seen := make(map[string]bool, len(v.agentsRows)+2)
+	out := make([]string, 0, len(v.agentsRows)+2)
+	add := func(name string) {
+		if seen[name] || !strings.HasPrefix(strings.ToLower(name), prefix) {
+			return
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	for _, a := range v.agentsRows {
+		add(a.Name)
+	}
+	add("human")
+	add("all")
+	return out
+}
+
+// recomputeMention refreshes the mention state from the composer text and
+// reports whether the strip is shown. The text must end with an "@" at a word
+// start plus a partial name. A list built for a shorter prefix survives while
+// the human types on (narrowed to the new prefix) or after the keys wrote one
+// of its matches, so Tab keeps cycling through the siblings.
+func (v *RoomView) recomputeMention() bool {
+	m := &v.mention
+	text := v.composer.Value()
+	at, ok := roomMentionAt(text)
+	if !ok {
+		m.active = false
+		v.refreshStrip()
+		return false
 	}
 	base, prefix := text[:at+1], strings.ToLower(text[at+1:])
-	// Continuing a cycle: the composer holds exactly the completion we made.
-	cycling := v.mentionPrefix != "" && base == v.mentionBase && len(v.mentionMatches) > 0 &&
-		strings.TrimPrefix(text, base) == v.mentionMatches[v.mentionIdx]
-	if !cycling {
-		candidates := make([]string, 0, len(v.agentsRows)+2)
-		for _, a := range v.agentsRows {
-			candidates = append(candidates, a.Name)
-		}
-		candidates = append(candidates, "human", "all")
-		matches := make([]string, 0, len(candidates))
-		for _, c := range candidates {
-			if strings.HasPrefix(strings.ToLower(c), prefix) {
-				matches = append(matches, c)
+	switch {
+	case m.holding(text) && m.base == base:
+		// The composer shows the highlighted match (Tab / ▲▼ wrote it).
+	case m.active && m.base == base && strings.HasPrefix(prefix, m.prefix):
+		// The human typed on: narrow the list, keeping the highlight when the
+		// selected name still matches.
+		kept := make([]string, 0, len(m.matches))
+		idx := 0
+		for i, name := range m.matches {
+			if !strings.HasPrefix(strings.ToLower(name), prefix) {
+				continue
 			}
+			if i == m.idx {
+				idx = len(kept)
+			}
+			kept = append(kept, name)
 		}
-		if len(matches) == 0 {
-			return false
+		m.matches, m.idx, m.prefix, m.active = kept, idx, prefix, len(kept) > 0
+	default:
+		if m.dismissedText == text {
+			// Esc closed the strip for exactly this text; any edit reopens it.
+			m.active = false
+			break
 		}
-		v.mentionBase, v.mentionPrefix, v.mentionMatches, v.mentionIdx = base, prefix, matches, 0
-		v.composer.SetValue(base + matches[0])
-		return true
+		m.base, m.prefix = base, prefix
+		m.matches = v.mentionCandidates(prefix)
+		m.idx, m.active, m.dismissedText = 0, len(m.matches) > 0, ""
 	}
-	if backward {
-		v.mentionIdx--
-	} else {
-		v.mentionIdx++
+	v.refreshStrip()
+	return m.active
+}
+
+// completeMention finishes the @mention at the end of the composer with a
+// matching name (agents first, then "human"/"all"): the first Tab writes the
+// highlighted match, the following ones cycle forward, Shift+Tab backward. It
+// reports whether a mention was completed.
+func (v *RoomView) completeMention(backward bool) bool {
+	if !v.recomputeMention() {
+		return false
 	}
-	n := len(v.mentionMatches)
-	v.mentionIdx = ((v.mentionIdx % n) + n) % n
-	v.composer.SetValue(v.mentionBase + v.mentionMatches[v.mentionIdx])
+	m := &v.mention
+	if m.holding(v.composer.Value()) {
+		if backward {
+			m.idx--
+		} else {
+			m.idx++
+		}
+	} else if backward {
+		m.idx--
+	}
+	n := len(m.matches)
+	m.idx = ((m.idx % n) + n) % n
+	v.writeMention()
+	return true
+}
+
+// moveMention moves the highlight by delta (wrapping) and writes the match.
+func (v *RoomView) moveMention(delta int) {
+	m := &v.mention
+	if !m.active || len(m.matches) == 0 {
+		return
+	}
+	n := len(m.matches)
+	m.idx = ((m.idx+delta)%n + n) % n
+	v.writeMention()
+}
+
+// writeMention puts the highlighted match after the "@" (no trailing space, so
+// the cycle can continue).
+func (v *RoomView) writeMention() {
+	m := &v.mention
+	v.composer.SetValue(m.base + m.matches[m.idx])
+	v.refreshStrip()
+}
+
+// acceptMention completes the highlighted mention with a trailing space, which
+// closes the strip, instead of submitting.
+func (v *RoomView) acceptMention() {
+	m := &v.mention
+	if !m.active || len(m.matches) == 0 {
+		return
+	}
+	v.composer.SetValue(m.base + m.matches[m.idx] + " ")
+	v.recomputeMention()
+}
+
+// dismissMention closes the strip (Esc) and keeps the typed text; the strip
+// stays closed for that exact text and reopens once the text changes.
+func (v *RoomView) dismissMention() {
+	v.mention.active = false
+	v.mention.dismissedText = v.composer.Value()
+	v.refreshStrip()
+}
+
+// mentionKey handles the composer keys the strip claims while a mention is
+// open: ▲/▼ move the highlight, Tab/Shift+Tab cycle, Enter completes instead
+// of submitting (Shift+Enter still inserts a newline), Esc closes.
+func (v *RoomView) mentionKey(ev *core.KeyEvent) bool {
+	switch ev.Key {
+	case core.KeyUp, core.KeyDown, core.KeyTab, core.KeyBacktab, core.KeyEnter, core.KeyEsc:
+	default:
+		return false
+	}
+	if !v.recomputeMention() {
+		return false
+	}
+	switch ev.Key {
+	case core.KeyUp:
+		v.moveMention(-1)
+	case core.KeyDown:
+		v.moveMention(1)
+	case core.KeyTab, core.KeyBacktab:
+		v.completeMention(ev.Key == core.KeyBacktab)
+	case core.KeyEnter:
+		if ev.Mods&(core.ModShift|core.ModAlt|core.ModCtrl) != 0 {
+			return false // Shift+Enter keeps inserting a newline
+		}
+		v.acceptMention()
+	case core.KeyEsc:
+		v.dismissMention()
+	}
 	return true
 }
 
 func isRoomSpace(r rune) bool { return r == ' ' || r == '\n' || r == '\t' }
+
+// buildStrip adds the one-line strip between the stream and the composer: the
+// @mention candidates while one is being typed, or the pending-close notice.
+// Its height is 0 while there is nothing to show.
+func (v *RoomView) buildStrip(root *core.Node) {
+	s := core.NewNode("tui2.room.strip")
+	s.Style.Height = core.Px(0)
+	s.Style.FlexShrink = 0
+	s.Style.Padding = core.Insets{Left: 1, Right: 1}
+	s.DrawFunc = v.drawStrip
+	root.AddChild(s)
+	v.strip = s
+}
+
+// refreshStrip shows the strip while a mention is open or a close is armed
+// and hides it otherwise; a height change relayouts the frame.
+func (v *RoomView) refreshStrip() {
+	if v.strip == nil {
+		return
+	}
+	h := 0
+	if v.mention.active || v.armedName != "" {
+		h = 1
+	}
+	if h == 0 && v.stripH == 0 {
+		return
+	}
+	v.stripH = h
+	v.strip.Style.Height = core.Px(h)
+	v.strip.MarkDirty()
+}
+
+// drawStrip paints the strip: the pending-close notice first (warning
+// colour), else the "@name" candidates with the highlighted one in the accent
+// colour and the key hint right-aligned when it fits.
+func (v *RoomView) drawStrip(n *core.Node, ctx *core.DrawContext) {
+	th := v.theme
+	if n.Bounds.W <= 0 || n.Bounds.H <= 0 {
+		return
+	}
+	ctx.Fill(n.Bounds, core.Style{Bg: th.Panel})
+	x, right := n.Bounds.X+1, n.Bounds.Right()-1
+	w := right - x
+	if w <= 0 {
+		return
+	}
+	y := n.Bounds.Y
+	if v.armedName != "" {
+		ctx.Text(x, y, textutil.Truncate(v.trf(roomCloseArmNotice, v.armedName), w, "…"),
+			core.Style{Fg: th.Warning, Bold: true, Bg: th.Panel}, "")
+		return
+	}
+	m := v.mention
+	if !m.active || len(m.matches) == 0 {
+		return
+	}
+	avail := w
+	hint := v.tr(roomMentionHint)
+	hintW := textutil.Width(hint)
+	if hintW > 0 && hintW+2 <= w {
+		avail = w - hintW - 2
+		ctx.Text(right-hintW, y, hint, core.Style{Fg: th.Muted, Dim: true, Bg: th.Panel}, "")
+	}
+	cx := x
+	for i, name := range m.matches {
+		if avail <= 0 {
+			break
+		}
+		full := "@" + name
+		label := textutil.Truncate(full, avail, "…")
+		style := core.Style{Fg: th.Muted, Bg: th.Panel}
+		if i == m.idx {
+			style = core.Style{Fg: th.Accent, Bold: true, Bg: th.Panel}
+		}
+		cx = ctx.Text(cx, y, label, style, "")
+		if textutil.Width(label) < textutil.Width(full) {
+			break
+		}
+		avail -= textutil.Width(label) + 2
+		cx += 2
+	}
+}
 
 // --- Composer -------------------------------------------------------------------
 
@@ -805,21 +1214,36 @@ func (v *RoomView) buildComposer(root *core.Node) {
 		Style:        core.Style{Bg: th.Panel, Fg: th.Text},
 		FocusStyle:   core.Style{Bg: th.Panel, Fg: th.Text},
 		CursorStyle:  core.Style{Bg: th.AccentSoft, Fg: th.Text},
-		Placeholder:  roomComposerPlaceholder,
+		Placeholder:  v.tr(roomComposerPlaceholder),
 		MinLines:     1,
 		MaxLines:     4,
 		EnterSubmits: true,
+		OnChange:     func(string) { v.recomputeMention() },
 		OnSubmit:     v.submit,
 	})
 	v.composer.Node.Style.FlexGrow = 1
 	v.composer.Node.Style.FlexShrink = 1
 	wrap.AddChild(v.composer.Node)
+
+	// The focused textarea claims ▲/▼, Enter, Esc and Tab before they bubble
+	// to the frame (Enter goes through OnSubmit inside its own handler), so
+	// the mention strip hooks them here. Any key typed in the composer also
+	// cancels a pending close.
+	orig := v.composer.Node.KeyFunc
+	v.composer.Node.KeyFunc = func(n *core.Node, ev *core.KeyEvent) bool {
+		v.disarmClose()
+		if v.mentionKey(ev) {
+			return true
+		}
+		return orig(n, ev)
+	}
 }
 
 // submit clears the composer and hands the text to OnSay (blank input is
 // dropped, matching the Shell's Submit).
 func (v *RoomView) submit(text string) {
 	v.composer.Clear()
+	v.recomputeMention()
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
@@ -845,20 +1269,27 @@ func (v *RoomView) buildStatus(root *core.Node) {
 			return
 		}
 		y := n.Bounds.Y
-		hint := roomStatusHint
+		// The guard meter wins: the hint takes what is left of the line,
+		// truncated with an ellipsis, and goes when less than a few cells
+		// remain.
+		left := v.guardText()
+		leftW := textutil.Width(left)
+		hint := v.tr(roomStatusHint)
 		hintW := textutil.Width(hint)
-		leftW := w - hintW - 2
-		if leftW < 0 {
-			hint = textutil.Truncate(hint, w, "…")
-			hintW = textutil.Width(hint)
-			leftW = 0
+		if room := w - leftW - 2; hintW > room {
+			if room < 8 {
+				hint, hintW = "", 0
+			} else {
+				hint = textutil.Truncate(hint, room, "…")
+				hintW = textutil.Width(hint)
+			}
 		}
 		style := core.Style{Fg: th.Text, Bg: th.Panel}
 		if v.snap.GuardTripped {
 			style = core.Style{Fg: th.Warning, Bold: true, Bg: th.Panel}
 		}
 		if leftW > 0 {
-			ctx.Text(x, y, textutil.Truncate(v.guardText(), leftW, "…"), style, "")
+			ctx.Text(x, y, textutil.Truncate(left, w, "…"), style, "")
 		}
 		if hintW > 0 {
 			ctx.Text(right-hintW, y, hint, core.Style{Fg: th.Muted, Dim: true, Bg: th.Panel}, "")
@@ -873,7 +1304,7 @@ func (v *RoomView) buildStatus(root *core.Node) {
 func (v *RoomView) guardText() string {
 	s := v.snap
 	if s.GuardTripped {
-		return roomGuardTrippedText
+		return v.tr(roomGuardTrippedText)
 	}
 	limit := max(0, s.GuardLimit)
 	filled := min(max(0, s.GuardStreak), limit)
@@ -883,6 +1314,7 @@ func (v *RoomView) guardText() string {
 		shown = roomMaxGuardBlocks
 		filled = filled * shown / limit
 	}
+	// "guard" is the meter's label, left as is (not a catalog key).
 	return "guard " + strings.Repeat("▮", filled) + strings.Repeat("▯", shown-filled) +
 		fmt.Sprintf(" %d/%d", s.GuardStreak, s.GuardLimit)
 }
