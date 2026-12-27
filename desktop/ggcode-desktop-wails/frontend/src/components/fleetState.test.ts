@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { describe, it, expect } from 'vitest'
+import type { FleetAgent, FleetFrame } from '../types'
+import {
+  applyFleetFrame, defaultView, emptyFleetState, errorText, mentionsHuman, nonRoomAgents, roomLanding, setAgents, sortAgents, workspaceLabel,
+} from './fleetState'
+
+const agent = (over: Partial<FleetAgent>): FleetAgent => ({
+  name: 'x', role: 'dev', status: 'idle', isRoom: false, unread: 0, approvals: 0, canClose: true, ...over,
+})
+
+const spawn = (name: string, over: Partial<FleetFrame> = {}): FleetFrame => ({ type: 'agent_spawn', agent: name, role: 'dev', workspace: '/ws/' + name, ...over })
+
+describe('fleetState reducer', () => {
+  it('keeps the roster room · host first whatever order the frames arrive in', () => {
+    let s = emptyFleetState
+    s = applyFleetFrame(s, spawn('alice'))
+    s = applyFleetFrame(s, spawn('bob', { workspace: '/host/.ggcode/worktrees/bob' }))
+    s = applyFleetFrame(s, spawn('home', { home: true, workspace: '/host' }))
+    s = applyFleetFrame(s, spawn('room', { role: 'room', workspace: '/host' }))
+    expect(s.agents.map(a => a.name)).toEqual(['room', 'home', 'alice', 'bob'])
+    expect(s.agents[0].isRoom).toBe(true)
+    expect(s.agents[0].canClose).toBe(false)
+    expect(s.agents[1].home).toBe(true)
+    expect(s.agents[1].canClose).toBe(false)
+    expect(s.agents[2].canClose).toBe(true)
+    expect(s.agents[2].workspace).toBe('/ws/alice')
+    expect(s.active).toBe(true)
+  })
+
+  it('setAgents sorts an initial roster the same way', () => {
+    const s = setAgents(emptyFleetState, [agent({ name: 'alice', workspace: '/a' }), agent({ name: 'home', home: true, canClose: false }), agent({ name: 'room', role: 'room', isRoom: true, canClose: false })])
+    expect(s.agents.map(a => a.name)).toEqual(['room', 'home', 'alice'])
+    expect(sortAgents([agent({ name: 'zed' }), agent({ name: 'amy' })]).map(a => a.name)).toEqual(['zed', 'amy']) // spawn order kept
+  })
+
+  it('updates status, tool, unread and approvals from agent_status and keeps the identity', () => {
+    let s = applyFleetFrame(emptyFleetState, spawn('alice', { model: 'glm-5', workspace: '/ws/alice' }))
+    s = applyFleetFrame(s, { type: 'agent_status', agent: 'alice', status: 'working', inflight: 'read_file', unread: 2, approvals: 1 })
+    const a = s.agents[0]
+    expect(a.status).toBe('working')
+    expect(a.inflight).toBe('read_file')
+    expect(a.unread).toBe(2)
+    expect(a.approvals).toBe(1)
+    expect(a.model).toBe('glm-5')
+    expect(a.workspace).toBe('/ws/alice')
+    // A status frame without model/workspace must not blank them (omitempty on the wire).
+    s = applyFleetFrame(s, { type: 'agent_status', agent: 'alice', status: 'idle', unread: 0, approvals: 0 })
+    expect(s.agents[0].model).toBe('glm-5')
+    expect(s.agents[0].workspace).toBe('/ws/alice')
+    expect(s.agents[0].status).toBe('idle')
+  })
+
+  it('removes a closed agent and its ring', () => {
+    let s = applyFleetFrame(emptyFleetState, spawn('alice'))
+    s = applyFleetFrame(s, { type: 'agent_text', agent: 'alice', cursor: 3, kind: 'text', text: 'hi' })
+    expect(s.texts.alice).toHaveLength(1)
+    s = applyFleetFrame(s, { type: 'agent_status', agent: 'alice', status: 'closed' })
+    expect(s.agents).toHaveLength(0)
+    expect(s.texts.alice).toBeUndefined()
+  })
+
+  it('appends Room messages by cursor and drops duplicates', () => {
+    let s = emptyFleetState
+    s = applyFleetFrame(s, { type: 'room_post', agent: 'alice', cursor: 1, at: '2026-12-27T10:00:00Z', kind: 'post', text: 'first', mentions: ['human'] })
+    s = applyFleetFrame(s, { type: 'room_post', agent: 'alice', cursor: 1, at: '2026-12-27T10:00:00Z', kind: 'post', text: 'first' })
+    s = applyFleetFrame(s, { type: 'room_post', agent: 'system', cursor: 2, kind: 'notice', text: 'alice 加入' })
+    expect(s.messages.map(m => m.id)).toEqual([1, 2])
+    expect(s.messages[0]).toMatchObject({ from: 'alice', kind: 'post', text: 'first', mentions: ['human'] })
+    expect(s.messages[1].kind).toBe('notice')
+  })
+
+  it('ignores unknown frame types and malformed frames', () => {
+    const s = applyFleetFrame(emptyFleetState, spawn('alice'))
+    expect(applyFleetFrame(s, { type: 'teleport' })).toBe(s)
+    expect(applyFleetFrame(s, { type: 42 } as unknown as FleetFrame)).toBe(s)
+    expect(applyFleetFrame(s, null as unknown as FleetFrame)).toBe(s)
+  })
+
+  it('keeps a per-agent text ring deduped by sequence', () => {
+    let s = emptyFleetState
+    s = applyFleetFrame(s, { type: 'agent_text', agent: 'alice', cursor: 1, kind: 'text', text: 'a' })
+    s = applyFleetFrame(s, { type: 'agent_text', agent: 'alice', cursor: 1, kind: 'text', text: 'a' })
+    s = applyFleetFrame(s, { type: 'agent_text', agent: 'alice', cursor: 2, kind: 'tool_call', tool: 'bash', text: '{}' })
+    s = applyFleetFrame(s, { type: 'agent_text', agent: 'bob', cursor: 1, kind: 'text', text: 'b' })
+    expect(s.texts.alice.map(t => t.seq)).toEqual([1, 2])
+    expect(s.texts.alice[1].tool).toBe('bash')
+    expect(s.texts.bob).toHaveLength(1)
+  })
+
+  it('applies the landing rule: Room with two workers, single view with one', () => {
+    let s = emptyFleetState
+    expect(roomLanding(s)).toBe(false)
+    expect(defaultView(s)).toBe('single')
+    s = applyFleetFrame(s, { type: 'fleet_replay_done', cursor: 'room=0' })
+    s = applyFleetFrame(s, spawn('home', { home: true }))
+    s = applyFleetFrame(s, spawn('room', { role: 'room' }))
+    expect(s.active).toBe(true)
+    expect(s.cursor).toBe('room=0')
+    expect(nonRoomAgents(s.agents).map(a => a.name)).toEqual(['home'])
+    expect(roomLanding(s)).toBe(false) // the Room agent alone does not make the Room the landing view
+    expect(defaultView(s)).toBe('single')
+    s = applyFleetFrame(s, spawn('alice'))
+    expect(roomLanding(s)).toBe(true)
+    expect(defaultView(s)).toBe('room')
+  })
+
+  it('tracks the focus and the board digest', () => {
+    let s = applyFleetFrame(emptyFleetState, { type: 'fleet_focus', agent: 'alice' })
+    expect(s.focus).toBe('alice')
+    s = applyFleetFrame(s, { type: 'fleet_focus', agent: '' })
+    expect(s.focus).toBe('')
+    s = applyFleetFrame(s, { type: 'board_update', reason: 'replay', plans: [{ id: '1', subject: 'Add login', state: 'active', rev: 2, coordinator: 'alice', acceptance: 'human', tasks: { delivered: 1 } }] })
+    expect(s.board[0].subject).toBe('Add login')
+  })
+
+  it('helpers', () => {
+    expect(mentionsHuman('@human please')).toBe(true)
+    expect(mentionsHuman('mail@example.com')).toBe(false)
+    expect(mentionsHuman('@alice hi')).toBe(false)
+    expect(workspaceLabel('/a/b/c/d')).toBe('…/c/d')
+    expect(workspaceLabel('/a')).toBe('/a')
+    expect(errorText(new Error('fleet: unknown action "teleport"'))).toBe('fleet: unknown action "teleport"')
+    expect(errorText('plain')).toBe('plain')
+    expect(errorText(null)).toBe('')
+  })
+})

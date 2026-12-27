@@ -55,6 +55,7 @@ Download from GitHub Releases:
 - **Etunnel public mapping** (#5574) — Settings > Integrations card that exposes this desktop instance on a public https domain via the built-in etunnel tunnel. Start/Stop/Status mirror the WebUI `/et` commands; **Setup** persists a paid subdomain + API token (`etunnel_subdomain` / `etunnel_token` in `~/.ggcode/desktop-config.json`). The tunnel targets a loopback-only embedded WebUI (127.0.0.1 + `#token` fragment — the auth fragment never enters the tunnel target), state flips push to the UI via the `etunnel:state` event, and shutdown tears the tunnel down cleanly. Browser login (paid accounts) is guided by the reply text.
 
 ### Collaboration
+- **Room and agents** — when the workspace has a fleet of agents, the desktop lands on the Room (stream + agents list, Board tab, spawn dialog); see [Room and agents](#room-and-agents)
 - **LAN Chat** — real-time messaging with other ggcode instances on your local network. Multi-room view with broadcast + DM rooms, unread badges, file attachments, and @agent message approvals. See [LAN Chat](./lan-chat.md).
 - **Tunnel sharing** — share sessions to mobile devices via relay
 - **Team board** — manage swarm teammates and task assignments
@@ -68,6 +69,18 @@ A right-hand panel with two modes for everything you look at in a browser while 
 - **Agent** — a live mirror of the tab the agent drives with the built-in `browser` tool, so you watch exactly what it sees (same Chrome, same logins). Every `browser` call switches the panel to this mode; pin Live (the pin icon) when you want to keep watching your own app while the agent browses elsewhere. The mirror is read-only in this version; the agent's browser stays alive while you watch and is cleaned up three minutes after you close the panel. Each agent action (click, type, scroll, hover, select, drag, upload) is marked where it happens - a red ripple with a short caption such as `click #submit` - so you can follow what it is doing without reading the tool log. The Desktop / Tablet / Phone switch in the header resizes the agent's viewport so you can watch it work at a phone width. The mouse-pointer button turns on **Take control**: your clicks and scrolls on the mirror are forwarded to the agent's tab (a banner reminds you while it is on), which is handy for a login or captcha the agent cannot pass; the agent stays in charge and its next action goes wherever it decides.
 
 Detection only covers servers the agent starts; servers started in your own terminal can be previewed by pasting their URL.
+
+### Room and agents
+
+When the workspace has a **fleet** of agents (the peer-agents model: every agent is a full runtime bound to its own workspace, sharing one **Room** and one **Board**), the desktop app shows the Room instead of a single chat:
+
+- **Landing view = the Room.** The left side is the Room stream (posts, assignments, join / leave notices; rows that @mention you or are flagged `urgent` are highlighted), the right side the **agents list**: every agent with its status dot and word, the tool it is running *while it works*, its model and its workspace path, unread and approval badges. The `room` agent (the Room's host) and `home` (the workspace the app was started in) come first. With only the `home` agent the app looks exactly as before; the Room stays one click away (the Room button in the nav rail, or `Alt+R`).
+- **Agent panels.** Click an agent (or press `Enter` on its row) to open its panel with a **"← Room"** button (`Alt+R` returns). The `home` agent's panel *is* the single-instance desktop UI (chat, sessions, settings, dialogs) under that header; the panel of an agent that runs elsewhere shows its live transcript (text, reasoning, tool calls and results), its status card and a composer that addresses it in the Room as the human (`@name` is added for you). `Catch up` asks the Room agent for a progress digest (or the agent itself when clicked on its row); `×` closes an agent (not `home`).
+- **Board tab.** Plans grouped by task with owner / state / progress / blocked-by and age; delivered rows show the agent's summary and evidence. Human actions: **Accept**, **Reopen** with a note, **Reassign** / **Assign** to another agent (the Room wakes it with a mention), **Delegate acceptance** to the plan's coordinator (and take it back), **Drop plan**. `Alt+B` toggles the Board.
+- **Spawn dialog.** Role, optional name, charter, the **workspace picker** (a path, relative to the host workspace, or a native directory picker; quick picks from the workspaces already in the roster) and the **session picker with keyword search** (the persisted sessions of that workspace; picking one resumes it - and decides the workspace when none is given). Optional model override.
+- **Notifications name the agent.** A Room post that @mentions you or is urgent, and an approval waiting on an agent, raise a native notification titled with the agent's name (`alice`, not "GGCode"); the home agent's own banners read `GGCode · home` once the fleet has other members.
+
+The desktop process hosts its own runtime as the `home` agent and shares the Room of the workspace with a `ggcode` TUI session started in the same directory: the Room log and the Board it left behind are what the desktop opens (replayed on start; a TUI session running at the same time is not mirrored live), and the agents that session persisted appear as *unavailable* with the reason. Building the runtime of a second agent inside the desktop process is not wired yet: the spawn dialog then shows the builder's reason instead of failing silently.
 
 ### Power Features
 - **File browser** — fullscreen file browser with side-by-side preview
@@ -103,6 +116,8 @@ Desktop-specific shortcuts:
 | `⌘⇧S` | Share session (mobile tunnel) |
 | `⌥⌘G` | Toggle window visibility (global, any app) |
 | `⌘,` | Settings |
+| `Alt+R` | Room / back to the Room from an agent panel (with a fleet) |
+| `Alt+B` | Board tab (with a fleet) |
 | `⌘+` / `⌘-` / `⌘0` | Zoom in / out / reset |
 | `⌘1`-`⌘7` | Switch view (chat, files, IM, MCP, settings, debug, LAN chat) |
 | `?` | Show keyboard shortcuts |

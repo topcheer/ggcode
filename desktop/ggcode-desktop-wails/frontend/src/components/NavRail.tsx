@@ -1,5 +1,5 @@
 import React from 'react'
-import { MessageSquare, FolderOpen, Settings, Radio, Server, Terminal, PanelLeft, Users, Clock } from 'lucide-react'
+import { MessageSquare, FolderOpen, Settings, Radio, Server, Terminal, PanelLeft, Users, Clock, MessagesSquare } from 'lucide-react'
 import { ViewMode } from '../types'
 import { useTranslation } from '../i18n'
 import { modKey } from '../utils/platform'
@@ -11,6 +11,8 @@ interface Props {
   lanChatUnread?: number
   sidebarOpen?: boolean
   onToggleSidebar?: () => void
+  /** Opens the Room (peer-agents US7); undefined hides the button - no fleet. */
+  onOpenRoom?: () => void
 }
 
 function NavItems() {
@@ -33,7 +35,7 @@ function NavItems() {
   }))
 }
 
-export function NavRail({ view, onViewChange, onAbout, lanChatUnread = 0, sidebarOpen, onToggleSidebar }: Props) {
+export function NavRail({ view, onViewChange, onAbout, lanChatUnread = 0, sidebarOpen, onToggleSidebar, onOpenRoom }: Props) {
   const navItems = NavItems()
   return (
     <div style={{
@@ -59,6 +61,28 @@ export function NavRail({ view, onViewChange, onAbout, lanChatUnread = 0, sideba
           style={{ width: 32, height: 32 }}
         />
       </button>
+
+      {}
+      {onOpenRoom && (
+        <button
+          onClick={onOpenRoom}
+          title="Room (Alt+R)"
+          aria-label="Room"
+          data-testid="nav-room"
+          className="nav-rail-btn"
+          style={{
+            width: 36, height: 36, borderRadius: 6,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            background: 'transparent',
+            color: 'var(--text-secondary)',
+            border: 'none', cursor: 'pointer',
+            transition: 'background 0.15s, color 0.15s',
+            marginBottom: 4,
+          }}
+        >
+          <MessagesSquare size={18} />
+        </button>
+      )}
 
       {}
       <button onClick={onToggleSidebar} title={sidebarOpen ? `Hide sessions (⌘B)` : `Show sessions (⌘B)`} style={{

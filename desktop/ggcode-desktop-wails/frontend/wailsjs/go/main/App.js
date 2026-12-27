@@ -86,6 +86,50 @@ export function FetchModels(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['FetchModels'](arg1, arg2, arg3, arg4);
 }
 
+export function FleetAction(arg1, arg2) {
+  return window['go']['main']['App']['FleetAction'](arg1, arg2);
+}
+
+export function FleetAgentTranscript(arg1, arg2) {
+  return window['go']['main']['App']['FleetAgentTranscript'](arg1, arg2);
+}
+
+export function FleetAgents() {
+  return window['go']['main']['App']['FleetAgents']();
+}
+
+export function FleetBack() {
+  return window['go']['main']['App']['FleetBack']();
+}
+
+export function FleetBoard() {
+  return window['go']['main']['App']['FleetBoard']();
+}
+
+export function FleetBoardAction(arg1) {
+  return window['go']['main']['App']['FleetBoardAction'](arg1);
+}
+
+export function FleetCatchUp(arg1) {
+  return window['go']['main']['App']['FleetCatchUp'](arg1);
+}
+
+export function FleetClose(arg1) {
+  return window['go']['main']['App']['FleetClose'](arg1);
+}
+
+export function FleetOpenAgent(arg1) {
+  return window['go']['main']['App']['FleetOpenAgent'](arg1);
+}
+
+export function FleetPost(arg1, arg2) {
+  return window['go']['main']['App']['FleetPost'](arg1, arg2);
+}
+
+export function FleetSpawn(arg1) {
+  return window['go']['main']['App']['FleetSpawn'](arg1);
+}
+
 export function ForceReauthMCPServer(arg1) {
   return window['go']['main']['App']['ForceReauthMCPServer'](arg1);
 }
@@ -314,8 +358,16 @@ export function PreviewDetach() {
   return window['go']['main']['App']['PreviewDetach']();
 }
 
+export function PreviewInput(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['PreviewInput'](arg1, arg2, arg3, arg4);
+}
+
 export function PreviewProbeURL(arg1) {
   return window['go']['main']['App']['PreviewProbeURL'](arg1);
+}
+
+export function PreviewSetDevice(arg1, arg2) {
+  return window['go']['main']['App']['PreviewSetDevice'](arg1, arg2);
 }
 
 export function PreviewState() {
@@ -412,6 +464,10 @@ export function SendMessage(arg1) {
 
 export function SendMessageWithImages(arg1, arg2) {
   return window['go']['main']['App']['SendMessageWithImages'](arg1, arg2);
+}
+
+export function SessionSearch(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SessionSearch'](arg1, arg2, arg3);
 }
 
 export function SetEndpointLimits(arg1, arg2, arg3, arg4) {
@@ -512,12 +568,4 @@ export function UpdateConfig(arg1) {
 
 export function UpdateCronJob(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['UpdateCronJob'](arg1, arg2, arg3, arg4);
-}
-
-export function PreviewSetDevice(arg1, arg2) {
-  return window['go']['main']['App']['PreviewSetDevice'](arg1, arg2);
-}
-
-export function PreviewInput(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['PreviewInput'](arg1, arg2, arg3, arg4);
 }

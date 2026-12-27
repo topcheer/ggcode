@@ -82,6 +82,10 @@ type App struct {
 	shutdownOnce sync.Once
 
 	logStream *wailskit.LogStream
+
+	// fleet forwards the Room / roster / Board frames of the workspace's
+	// fleet to the frontend and dispatches the fleet actions back (agent_bridge.go).
+	fleet *AgentBridge
 }
 
 type uiEvent struct {
@@ -95,7 +99,14 @@ type StreamEventEnvelope struct {
 }
 
 func NewApp() *App {
-	return &App{previewToken: newPreviewToken()}
+	app := &App{previewToken: newPreviewToken()}
+	app.fleet = NewAgentBridge(app.enqueueUIEvent, func() fleetNotifier {
+		if app.notifications == nil {
+			return nil
+		}
+		return app.notifications
+	})
+	return app
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -271,6 +282,9 @@ func (a *App) initWorkspace(dir string) error {
 	}
 	a.chat = chat
 	wailskit.SetChatBridge(chat)
+	// The runtime is the fleet's home agent: open the Room of this workspace
+	// and forward its frames (the single-agent experience stays with one agent).
+	a.startFleet(dir, chat)
 	// Install the dev-server detector hook now so servers started before the
 	// Preview panel is opened still produce preview:candidate events.
 	_ = chat.Preview()
@@ -328,6 +342,21 @@ func (a *App) emitStreamEvent(eventType string, data json.RawMessage) {
 		"data": envelope.Data,
 	})
 
+	// The home agent's ring and roster state (the fleet's agent_text /
+	// agent_status frames ride on these desktop events).
+	a.fleet.RecordStream(eventType, data)
+	switch eventType {
+	case "user_message", "pending_consumed",
+		"text", "reasoning", "tool_call_chunk", "tool_call_done", "tool_result":
+		a.fleet.SetHomeWorking(true)
+	case "run_done":
+		a.fleet.SetHomeWorking(false)
+	case "approval:request":
+		a.fleet.SetHomeApprovals(a.pendingApprovals() + 1)
+	case "approval:cancel":
+		a.fleet.SetHomeApprovals(a.pendingApprovals())
+	}
+
 	if eventType == "ask_user:request" || eventType == "approval:request" ||
 		eventType == "ask_user:cancel" || eventType == "approval:cancel" {
 		var parsed interface{}
@@ -340,20 +369,31 @@ func (a *App) emitStreamEvent(eventType string, data json.RawMessage) {
 	}
 
 	if a.notifications != nil {
+		// The banner names the agent once the fleet has other members.
+		title := a.notifyTitle()
 		switch eventType {
 		case "run_done":
 
 			if streamEventStringField(data, "error") == "" {
-				a.notifications.Notify("GGCode", notifyCompleteBody(data))
+				a.notifications.Notify(title, notifyCompleteBody(data))
 			}
 		case "error":
-			a.notifications.Notify("GGCode", notifyErrorBody(data))
+			a.notifications.Notify(title, notifyErrorBody(data))
 		case "approval:request":
-			a.notifications.NotifyApprovalNeeded("GGCode", notifyApprovalBody(data))
+			a.notifications.NotifyApprovalNeeded(title, notifyApprovalBody(data))
 		case "ask_user:request":
-			a.notifications.NotifyApprovalNeeded("GGCode", notifyAskUserBody(data))
+			a.notifications.NotifyApprovalNeeded(title, notifyAskUserBody(data))
 		}
 	}
+}
+
+// pendingApprovals counts the approvals waiting on the home runtime (only
+// asked while a fleet is attached: a bare bridge has no interaction broker).
+func (a *App) pendingApprovals() int {
+	if a.chat == nil || !a.fleet.Attached() {
+		return 0
+	}
+	return len(a.chat.PendingApprovalIDs())
 }
 
 func streamEventStringField(data json.RawMessage, key string) string {
@@ -426,6 +466,7 @@ func notifyErrorBody(data json.RawMessage) string {
 func (a *App) teardownChatBridge() {
 	a.stopShare()
 	a.stopIMAdapters()
+	a.fleet.Detach()
 	if a.chat != nil {
 		a.chat.Cancel()
 		a.chat.Close()
@@ -469,6 +510,7 @@ func (a *App) shutdown(_ context.Context) {
 		a.stopIMAdapters()
 		a.removeGlobalHotkey()
 		a.removeSystemTray()
+		a.fleet.Detach()
 		if a.chat != nil {
 			a.chat.Cancel()
 

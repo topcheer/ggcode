@@ -31,7 +31,7 @@ import { ToastContainer, ToastMessage, ToastType } from './Toast'
 import { EventsOn } from '../../wailsjs/runtime/runtime'
 import * as App from '../../wailsjs/go/main/App'
 
-function LayoutInner() {
+function LayoutInner({ onOpenRoom, hideDragBar }: { onOpenRoom?: () => void; hideDragBar?: boolean }) {
   const { toggle: toggleTheme } = useTheme()
 
   const { zoom, zoomIn, zoomOut, resetZoom } = useZoom()
@@ -487,11 +487,11 @@ function LayoutInner() {
       ) : (
         <>
           {}
-          <TopDragBar subtitle={currentWorkspace ? currentWorkspace.split('/').filter(Boolean).slice(-2).join(' / ') : undefined} />
+          {!hideDragBar && <TopDragBar subtitle={currentWorkspace ? currentWorkspace.split('/').filter(Boolean).slice(-2).join(' / ') : undefined} />}
 
           {}
           <div style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}>
-            <NavRail view={view} onViewChange={setView} onAbout={() => setAboutDialogOpen(true)} lanChatUnread={view === 'lanchat' ? 0 : lanChatUnread} sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
+            <NavRail view={view} onViewChange={setView} onAbout={() => setAboutDialogOpen(true)} lanChatUnread={view === 'lanchat' ? 0 : lanChatUnread} sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} onOpenRoom={onOpenRoom} />
 
             {view === 'chat' && (
               <div
@@ -583,7 +583,7 @@ function LayoutInner() {
   )
 }
 
-export function Layout() {
+export function Layout({ onOpenRoom, hideDragBar }: { onOpenRoom?: () => void; hideDragBar?: boolean } = {}) {
   const initialFromOS = useMemo(() => detectSystemLocale(), [])
 
   const handleLocaleChange = useCallback(async (locale: Locale) => {
@@ -595,7 +595,7 @@ export function Layout() {
 
   return (
     <I18nProvider initialLocale={initialFromOS} onLocaleChange={handleLocaleChange}>
-      <LayoutInner />
+      <LayoutInner onOpenRoom={onOpenRoom} hideDragBar={hideDragBar} />
     </I18nProvider>
   )
 }
