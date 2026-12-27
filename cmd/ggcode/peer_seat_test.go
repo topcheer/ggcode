@@ -89,6 +89,20 @@ func TestBuildPeerSeatRealRuntime(t *testing.T) {
 	if seat == nil || seat.shell == nil {
 		t.Fatal("the seat and its shell must exist")
 	}
+	// The panel's chrome is mounted under its own hidden frame - never under
+	// the App root, where it would draw over every screen and no screen
+	// switcher could hide it (the overlapping-panels bug after a spawn).
+	host.onUI(func() {
+		if seat.frame == nil || seat.shell.MountRoot() != seat.frame {
+			t.Errorf("the seat's shell must mount on its own frame: frame=%v mount=%v", seat.frame, seat.shell.MountRoot())
+		}
+		if seat.frame != nil && seat.frame.ParentNode == app.Root() {
+			t.Error("a spawned agent's panel must stay detached until it is shown")
+		}
+		if len(seat.frame.ChildNodes) == 0 {
+			t.Error("the hidden frame must carry the panel's chrome")
+		}
+	})
 	if seat.ag.WorkingDir() != peerWs {
 		t.Fatalf("the agent must work in its own workspace, got %s", seat.ag.WorkingDir())
 	}

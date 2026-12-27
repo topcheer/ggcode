@@ -197,6 +197,11 @@ func newFleetUI(app *opentui.App, fleet *peers.Fleet, host *peerHost, cfg *confi
 
 // RegisterAgent mounts an agent panel (hidden) on the shared App.
 func (ui *fleetUI) RegisterAgent(name string, frame *core.Node, sh *tui2.Shell) {
+	if sh != nil && frame != nil && sh.MountRoot() != frame {
+		// A panel shell mounted anywhere else (the App root, when its
+		// FrameHost was nil) can never be hidden: it draws over every screen.
+		debug.Log("peers", "panel %s: shell is not mounted on its own frame", name)
+	}
 	ui.mu.Lock()
 	ui.panels[name] = sh
 	ui.frames[name] = frame

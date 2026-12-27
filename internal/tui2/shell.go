@@ -552,6 +552,9 @@ type Shell struct {
 	sidebarShown      bool
 	autoSidebarHidden bool
 	wasNarrow         bool
+	// mountRoot is the node the chrome was built under: the App root, or the
+	// FrameHost the Options named (a hidden panel's frame - see MountRoot).
+	mountRoot *core.Node
 
 	running    bool
 	compacting bool
@@ -943,6 +946,7 @@ func New(opts Options) *Shell {
 	if opts.FrameHost != nil {
 		root = opts.FrameHost
 	}
+	s.mountRoot = root
 	root.Style.Direction = core.Column
 	root.Style.Width = core.Percent(100)
 	root.Style.Height = core.Percent(100)
@@ -1569,6 +1573,20 @@ func (s *Shell) updateMeterWidth(w int) {
 	}
 }
 
+// MountRoot returns the node the shell's chrome is mounted under: the App
+// root for the one screen of a single-agent process, or the FrameHost the
+// Options named - a hidden panel's frame, which its owner attaches to and
+// detaches from the App root to show and hide the panel (tui2.Screens). A
+// nil FrameHost therefore mounts the shell on the App root itself, where no
+// screen switcher can hide it: owners of hidden panels must pass one.
+func (s *Shell) MountRoot() *core.Node {
+	if s == nil {
+		return nil
+	}
+	return s.mountRoot
+}
+
+// buildStatus assembles the bottom status bar.
 func (s *Shell) buildStatus(root *core.Node) {
 	th := s.theme
 	bar := core.NewNode("tui2.status.bar")

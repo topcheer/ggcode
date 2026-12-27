@@ -291,6 +291,12 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 		return out
 	}
 	name := spec.Name
+	// The hidden panel frame must exist before the options capture it as
+	// their FrameHost: a nil host mounts the shell on the App root itself,
+	// where no screen switcher can hide it (every spawned agent then draws
+	// over the current screen). Creating a detached node is safe off the UI
+	// thread; only attaching it (Screens.Show) touches the tree.
+	s.frame = core.NewNode("tui2.frame.peer." + spec.Name)
 	opts := tui2.Options{
 		App:                  h.app,
 		FrameHost:            s.frame,
@@ -469,7 +475,6 @@ func (h *peerHost) buildPeerSeat(spec peers.AgentSpec) (*peerSeat, error) {
 	// The shell and its wiring touch the shared App (frames, keymap, panels):
 	// they run on the UI thread; the runtime above was built off it.
 	h.onUI(func() {
-		s.frame = core.NewNode("tui2.frame.peer." + spec.Name)
 		sh := tui2.New(opts)
 		s.shell = sh
 		deps := tui2RuntimeDeps{
